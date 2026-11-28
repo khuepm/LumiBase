@@ -9,7 +9,26 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
+_No unreleased changes yet._
+
+## [2.3.0] - 2026-11-29
+
+### Version
+- `v2.3.0`
+
+### Date
+- `2026-11-29`
+
+### Highlights
+- A small release on purpose: two epics, each complete, so the release could be tested end to end (#1058).
+- **Visual page composer (epic #667, V06 #684):** compose a delivery page from registered blocks in the Studio, drag-and-drop by region, with server-side validation and page preview. Preview now also covers a whole release and a single content version (V04 #682). This finishes epic #667.
+- **Figma import (epic #677, #758):** turn a Figma frame into a working block template and map its design tokens to the Studio theme. This finishes epic #677.
+
 ### Added
+- **Page composer (#684).** Mark a collection as a page block (`meta.pageBlock: true`, or **Data model → Display → Use as a page block**); `GET /api/v1/pages/blocks` lists the palette. **Pages** in the Studio sidebar lists pages and opens the composer: blocks on the left, regions and their sections in the middle (drag by handle, keyboard included; move between regions, duplicate, remove), section settings on the right using the item form's field editors, so `blocks` fields nest. **Visible in** limits a section to some locales; **Data source** binds it to a collection's latest published items. The layout is stored as `layoutConfig` v1 (`version: 1`, `regions`, `sections[].styleConfig.region` / `locales`, optional `source`), so `GET /api/v1/deliver/page/:site_id/:slug` is unchanged. `selectPageSections()` in `@lumibase/contracts` picks a region's sections for a locale. See [Page composer](docs/en/features/page-composer.md).
+- **Write-time page validation.** `POST`/`PATCH /api/v1/pages` reject a v1 layout with `400` and a `field` path per problem (`sections.1.data.title`) when a block is not registered, block data does not match its fields, a region is undeclared, a section id repeats, a `source` names a missing collection or asks for anything other than published items, or block data fills an encrypted or pii/phi field.
+- **Page preview.** **Settings → Preview → Page URL** (`pageUrl`) opens the page beside the composer and reloads it after each save. Saving, creating or deleting a page purges the site's cached page payloads (app cache and edge). `GET /api/v1/deliver/preview/:site_id/page/:slug` reads a page through a preview token (`private, no-store`).
+- **Preview a release or a content version (#682).** **Preview release** on the Releases screen mints a token per release and locale and links each member item through `meta.previewUrl`; the item preview pane can switch to a stored content version (`versionKey`), which turns off live patch streaming while a version is shown.
 - **Figma import: one frame → a working block (#758, epic #677).** `POST /api/v1/integrations/figma/import` reads a frame through the Figma REST API with the site's token, which is stored as the encrypted tool secret `FIGMA_TOKEN` via `PUT …/token` and never returned. It creates a hidden block-template collection in one transaction:
   - text layers become `string`/`input` or `text`/`input-multiline` fields, image fills become `file` fields, and button / CTA / link layers also get a `_url` field;
   - layers named `#field` choose the fields explicitly;
@@ -19,6 +38,19 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ### Fixed
 - Creating or renaming a page to a slug that already exists on the site answers `409 CONFLICT` again instead of `500 INTERNAL`. drizzle wraps the Postgres error as `Failed query: …` with the unique violation (`23505`) as its cause, so the page service no longer recognised it; it now reads the SQLSTATE on the error and its cause chain.
+- Apple social login: the client secret reads the clock once, so it can no longer live 301 s when a second boundary falls between `iat` and `exp`.
+- API reference: fields are managed under `/api/v1/collections/:name/fields` (`GET`, `PUT /:field`, `DELETE /:field`), not `/api/v1/fields/:collection`, and relations have no `PATCH`; fixed in `hono-api-spec`, the agent setup prompt and `docs/openapi.yaml` (en, vi).
+
+### Changed
+- Release freeze: `.github/release-freeze.json` takes `allowedEpics`, the epics a release selected; the guard lets those epic branches and `release(epic #N)` PRs into `main` and keeps every other epic held (#1059).
+
+### Upgrade notes
+- No migrations and no `rls-policies.sql` change since v2.2.2.
+- Public page delivery never returns draft content through a section `source`, whatever the layout says (since v2.2.0, #1006). `?preview=true` / `?draft=true` on public delivery only skip caches; draft preview goes through a preview token.
+- The Figma token is stored per site as the encrypted tool secret `FIGMA_TOKEN`; nothing is sent to Figma until a site admin saves one.
+
+### Migrations
+- None.
 
 ## [2.2.2] - 2026-11-27
 
