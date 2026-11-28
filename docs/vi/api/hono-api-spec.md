@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 67
-lastUpdated: 2026-11-27T13:25:58.677Z
+version: 70
+lastUpdated: 2026-11-28T18:31:20.093Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e97a56fbdff41910
+sourceHash: 0dab389402a82342
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-27T13:25:58.677Z
-codeVerifiedHash: e97a56fbdff41910
-codeVerifiedClaims: 660
+codeVerified: 2026-11-28T18:31:20.093Z
+codeVerifiedHash: 0dab389402a82342
+codeVerifiedClaims: 670
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -547,24 +547,27 @@ Client: `client.schema.indexAdvice(collection, path, cast?)` trong SDK, và tab 
 
 ### Fields
 
+Trường nằm dưới collection của nó. Không có route `/api/v1/fields` riêng.
+
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
-| `GET` | `/api/v1/fields/:collection` | Liệt kê các trường trong collection |
-| `POST` | `/api/v1/fields/:collection` | Thêm một trường |
-| `GET` | `/api/v1/fields/:collection/:field` | Lấy chi tiết trường |
-| `PATCH` | `/api/v1/fields/:collection/:field` | Cập nhật cấu hình trường |
-| `DELETE` | `/api/v1/fields/:collection/:field` | Xóa trường |
+| `GET` | `/api/v1/collections/:name/fields` | Liệt kê các trường trong collection (`schema:read`) |
+| `PUT` | `/api/v1/collections/:name/fields/:field` | Tạo hoặc cập nhật một trường (`schema:update`) |
+| `DELETE` | `/api/v1/collections/:name/fields/:field` | Xóa trường (`schema:delete`); query `force`, `backupToRevisions`, `confirmRiskyChange` |
 
-**Request tạo trường:**
+Tên trường lấy từ đường dẫn. `PUT` tạo trường khi chưa có và cập nhật khi đã
+có; gửi `renameFrom` để đổi tên một trường đang có (giá trị trong các item
+chuyển sang key mới).
+
+**Request tạo trường** (`PUT /api/v1/collections/articles/fields/title`):
 ```json
 {
-  "field": "title",
   "type": "string",
   "interface": "input",
   "display": "raw",
   "options": { "placeholder": "Article title" },
   "required": true,
-  "sort": 1
+  "sortOrder": 1
 }
 ```
 
@@ -574,7 +577,6 @@ Client: `client.schema.indexAdvice(collection, path, cast?)` trong SDK, và tab 
 |--------|------|-------------|
 | `GET` | `/api/v1/relations` | Liệt kê tất cả các quan hệ |
 | `POST` | `/api/v1/relations` | Tạo quan hệ |
-| `PATCH` | `/api/v1/relations/:id` | Cập nhật quan hệ |
 | `DELETE` | `/api/v1/relations/:id` | Xóa quan hệ |
 
 ### Code-First Configuration (Config Manifest)
@@ -619,12 +621,22 @@ CRUD đã xác thực Studio trên `lumibase_pages` (được tiêu thụ bởi 
 |--------|------|-------------|
 | `GET` | `/api/v1/pages` | Liệt kê các trang của site đang hoạt động |
 | `POST` | `/api/v1/pages` | Tạo `{ slug, title, layoutConfig? }`. `400 VALIDATION` (`field: sections.N.source.status`) khi một `source` của section đòi status khác `published` (#1006). `403 SOURCE_FORBIDDEN` khi một `source` của section trỏ tới collection mà người gọi không đọc được toàn bộ (mọi field, không có bộ lọc dòng) |
+| `GET` | `/api/v1/pages/blocks` | Các page block đã đăng ký (collection có `meta.pageBlock: true`) cùng field của chúng — bảng block của composer |
 | `GET` | `/api/v1/pages/:id` | Lấy chi tiết một trang |
 | `PATCH` | `/api/v1/pages/:id` | Cập nhật một phần (`slug` / `title` / `layoutConfig`). `400 VALIDATION` khi `source.status` không phải published, như khi tạo. `403 SOURCE_FORBIDDEN` khi layout mới thêm `source` trên collection mà người gọi không đọc được toàn bộ; các source trang đã có thì không kiểm tra lại |
 | `DELETE` | `/api/v1/pages/:id` | Xóa trang |
 
 Định dạng slug khớp với quy tắc kiểm tra của Delivery (`^[a-z0-9]+(?:[/_-][a-z0-9]+)*$`, ≤200).
 
+**Layout của composer** (`layoutConfig.version: 1`, epic #667 V06) được kiểm khi
+tạo và khi patch: mọi `sections[].component` phải là một page block đã đăng ký,
+`data` được kiểm theo field của block đó (gồm cả field `blocks` lồng nhau; từ
+chối field lạ, field mã hoá và field pii/phi), region phải được khai trong
+`regions`, và `source` chỉ đọc item đã xuất bản. Lỗi trả `400` với mỗi vấn đề
+một mục, mỗi mục có đường dẫn `field` như `sections.2.data.title`. Layout không
+có `version` vẫn được lưu như trước, ngoại trừ quy tắc `source.status` chỉ
+published ở trên (#1006). Định dạng được mô tả ở
+[Page composer](../features/page-composer.md); delivery không đổi.
 **Quyền truy cập (#986).** Trang được phát công khai sau khi deliver, nên mọi route cần permission `lumibase_pages::<action>` (`read` / `create` / `update` / `delete`); site admin được bỏ qua. Thiếu quyền thì route trả `403 FORBIDDEN`. Rule theo dòng của grant được đánh giá trên `{ id, slug, title }` — ví dụ `{ "slug": { "_starts_with": "landing/" } }` giới hạn một editor vào các trang landing. Trang nằm ngoài phạm vi của caller trả `404`, còn thao tác tạo hoặc đổi tên khiến trang rơi ra ngoài phạm vi trả `403`. Field whitelist và preset trên permission `lumibase_pages` không được áp dụng. Mỗi lần ghi tạo một dòng `activity` (collection `lumibase_pages`) với người thực hiện cùng slug, title và SHA-256 của layout trước và sau.
 
 Admin cache purge (control-plane): `POST /api/v1/utils/cache/purge` với `{ tags?: string[], keys?: string[] }` — mọi tag/key phải chứa `siteId` đang hoạt động.
@@ -1597,6 +1609,27 @@ Public (không có phiên làm việc; xác minh chữ ký hoặc trạng thái 
 | `POST` | `/api/v1/integrations/git/webhook/:provider/:siteId/:integrationId` | Bộ nhận webhook — GitHub HMAC-SHA256 (`X-Hub-Signature-256`) / GitLab token (`X-Gitlab-Token`); idempotent theo delivery id |
 
 Môi trường xem trước là opt-in cho từng tích hợp (`sync_config.preview = true`): khi PR mở/đồng bộ, LumiBase khởi tạo một site tạm thời (`${siteId}__pr-${number}`) được phục vụ tại `/api/v1/deliver/page/${ephemeralSiteId}/...`; khi đóng/gộp PR nó sẽ bị hủy. Thất bại CI ghi lại một `agent_incident` (role `git-sync`) + một mục audit `git_ci_failed`.
+
+---
+
+## 12d. Nhập từ Figma (#758)
+
+Chỉ site admin. Biến một frame Figma thành block template (collection ẩn với
+các trường đã ánh xạ + display template). Xem
+[Nhập từ Figma](../features/figma-import.md).
+
+| Phương thức | Đường dẫn | Mô tả |
+|--------|------|-------------|
+| `GET` | `/api/v1/integrations/figma` | `{ hasToken }` |
+| `PUT/DELETE` | `/api/v1/integrations/figma/token` | Lưu `{ token }` (tool secret mã hoá `FIGMA_TOKEN` của site, không bao giờ trả về) / xoá nó |
+| `POST` | `/api/v1/integrations/figma/preview` | `{ url, collection?, label? }` → `{ collection, label, fields, displayTemplate, tokens, theme, warnings, source }`; không ghi |
+| `POST` | `/api/v1/integrations/figma/import` | `{ url, collection?, label?, addToBlocksField?: { collection, field } }` → `201`; `409 COLLECTION_EXISTS`, `404 BLOCKS_FIELD_NOT_FOUND`, `422 FIGMA_NO_FIELDS` |
+
+Lỗi Figma: `400 FIGMA_URL_INVALID`, `422 FIGMA_TOKEN_REJECTED` (cả khi chưa lưu
+token), `404 FIGMA_NOT_FOUND`, `422 FIGMA_NOT_A_FRAME`, `429 FIGMA_RATE_LIMITED`,
+`502 FIGMA_UNAVAILABLE`. Các agent skill `mapDesignTokens` (chỉ đọc) và
+`applyThemeOverrides` (được quản trị, HITL) ánh xạ `tokens` của bản xem trước
+sang theme override của Studio.
 
 ---
 

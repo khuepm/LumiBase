@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 3
-lastUpdated: 2026-08-23T18:41:40.372Z
+version: 4
+lastUpdated: 2026-11-28T18:20:52.382Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 4de63659a994cc69
+sourceHash: 2ef44d65108f727d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-08-23T18:41:40.372Z
-codeVerifiedHash: 4de63659a994cc69
-codeVerifiedClaims: 36
+codeVerified: 2026-11-28T18:20:52.382Z
+codeVerifiedHash: 2ef44d65108f727d
+codeVerifiedClaims: 38
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -111,8 +111,8 @@ DELETE /api/v1/items/:collection/:id      # Delete item
 ```
 GET    /api/v1/collections                # List collections
 POST   /api/v1/collections                # Create collection
-GET    /api/v1/fields/:collection         # List fields
-POST   /api/v1/fields/:collection         # Create field
+GET    /api/v1/collections/:name/fields          # List fields
+PUT    /api/v1/collections/:name/fields/:field   # Create or update a field
 ```
 
 ### Flows / Automation
