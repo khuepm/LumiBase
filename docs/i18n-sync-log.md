@@ -2,6 +2,54 @@
 
 Append-only history of automated EN ⇄ VI documentation syncs. Each run records language detection, preserved content and translation actions so no source content is silently lost.
 
+## 2026-11-27T15:07:50.993Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 215
+
+Summary — up-to-date: 215, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-27T13:22:38.645Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 214
+
+Summary — up-to-date: 214, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-24T17:16:50.260Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 214
+
+Summary — up-to-date: 214, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-21T11:31:33.243Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 214
+
+Summary — up-to-date: 214, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-21T11:14:06.281Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 214
+
+Summary — up-to-date: 214, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-21T10:29:58.576Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 214
+
+Summary — up-to-date: 214, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
 ## 2026-11-20T05:50:17.755Z — mode `preserve-only` (effective `preserve-only`)
 
 Engine: `claude` · API key: absent · files scanned: 211

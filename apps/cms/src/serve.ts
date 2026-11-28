@@ -136,6 +136,11 @@ async function main() {
       port,
     });
     console.log(`[lumibase-cms] Started in ${runtime.runtime} mode on port ${port} (role=${role})`);
+    // #1009: extension egress is an operator-level control; say when it is missing.
+    void import('./extensions/host/process-host').then(({ extensionEgressWarning }) => {
+      const warning = extensionEgressWarning(process.env);
+      if (warning) console.warn(warning);
+    });
   } else {
     console.log(`[lumibase-cms] HTTP API disabled (role=${role})`);
     workerHealthServer = startWorkerHealthServer(workerHealthPort);
@@ -252,6 +257,14 @@ async function main() {
       async () => {
         await runScheduledRotation(rotatorDb);
         void runScheduledRefreshTokenPrune(rotatorDb);
+        // Unregistered presigned uploads older than a day (#993).
+        void import('./services/files/orphan-sweep').then(({ runScheduledOrphanSweep }) =>
+          runScheduledOrphanSweep({ db: rotatorDb, storage: runtime.storage }),
+        );
+        // Weekly "what went live" digest to site admins (#989).
+        void import('./modules/content-integrity/digest').then(({ runWeeklyContentDigest }) =>
+          runWeeklyContentDigest({ db: rotatorDb, realtime: runtime.realtime }),
+        );
         void runScheduledReviewRunPurge(rotatorDb, process.env.DECISION_REVIEW_RETENTION_DAYS);
         // Opt-in anonymous usage telemetry. Off unless the operator enabled it
         // AND named an endpoint; when off it touches neither DB nor network.

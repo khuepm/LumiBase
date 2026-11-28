@@ -8,7 +8,8 @@ import { and, eq, sql } from 'drizzle-orm';
 import { roles, systemState, users, userSites } from '@lumibase/database';
 import type { AppEnv } from '../env';
 import { runDetached } from '../lib/detached';
-import { hashPassword, verifyPassword } from '../services/auth/password';
+import { hashPassword, passwordNeedsRehash, passwordPolicyKey, targetPasswordPolicy, verifyPassword, type PasswordHashPolicy } from '../services/auth/password';
+import { isSelfRegistrationEnabled } from '../services/auth/registration-settings';
 import { ensureSubscriberRole } from '../services/auth/frontend-role';
 import {
   TOKEN_AUDIENCE,
@@ -28,6 +29,7 @@ import {
   revokeSessionById,
   revokeOtherSessions,
   newSessionId,
+  amrHasSecondFactor,
 } from '../services/auth/refresh-token';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import {
@@ -95,6 +97,39 @@ function isUniqueViolation(err: unknown): boolean {
   const code = (e: unknown): string | undefined =>
     e && typeof e === 'object' && 'code' in e ? String((e as { code: unknown }).code) : undefined;
   return code(err) === '23505' || code((err as { cause?: unknown })?.cause) === '23505';
+}
+
+/**
+ * Read and validate a JSON request body (#1046). A body that is not JSON, or
+ * that fails `schema`, answers 400 `VALIDATION` instead of letting a
+ * `SyntaxError` / `ZodError` escape to `app.onError` as a 500. Same shape as
+ * the passkey routes. The messages describe only the shape of the payload,
+ * never anything about an account, so they cannot be used to enumerate users.
+ */
+async function readJsonBody<S extends z.ZodType>(
+  c: Context<AppEnv>,
+  schema: S,
+): Promise<{ ok: true; data: z.infer<S> } | { ok: false; res: Response }> {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return {
+      ok: false,
+      res: c.json({ errors: [{ code: 'VALIDATION', message: 'Body must be valid JSON.' }] }, 400),
+    };
+  }
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      res: c.json(
+        { errors: parsed.error.issues.map((i) => ({ code: 'VALIDATION', message: i.message })) },
+        400,
+      ),
+    };
+  }
+  return { ok: true, data: parsed.data };
 }
 
 export const authRouter = new Hono<AppEnv>();
@@ -198,7 +233,9 @@ meRouter.post('/change-password', async (c) => {
     return c.json({ errors: [{ code: 'UNAUTHENTICATED', message: 'No active session.' }] }, 401);
   }
 
-  const input = changePasswordSchema.parse(await c.req.json());
+  const read = await readJsonBody(c, changePasswordSchema);
+  if (!read.ok) return read.res;
+  const input = read.data;
 
   const [user] = await db
     .select({ id: users.id, email: users.email, passwordHash: users.passwordHash })
@@ -226,7 +263,7 @@ meRouter.post('/change-password', async (c) => {
   });
   if (policyFailure) return c.json(passwordPolicyErrorBody(policyFailure), 400);
 
-  const passwordHash = await hashPassword(input.newPassword);
+  const passwordHash = await hashPassword(input.newPassword, targetPasswordPolicy(c.env as unknown as Record<string, unknown>));
   const now = new Date();
   await db
     .update(users)
@@ -595,6 +632,17 @@ authRouter.post('/register', async (c) => {
   const ip = extractClientIp(c);
   const userAgent = c.req.header('user-agent') ?? null;
 
+  // Self-registration switch (#994). A site that has no public audience can
+  // close the subscriber sign-up surface entirely instead of relying on rate
+  // limits and email verification. Checked before anything else, so a closed
+  // site does no hashing and creates nothing.
+  if (!(await isSelfRegistrationEnabled(db, siteId))) {
+    return c.json(
+      { errors: [{ code: 'REGISTRATION_DISABLED', message: 'Self-registration is not available on this site.' }] },
+      403,
+    );
+  }
+
   // (3) Best-effort per-IP abuse brake. Runs before body parse / hashing
   // so a flood is cheap to reject.
   const rate = await checkAuthFlowRate(
@@ -660,7 +708,7 @@ authRouter.post('/register', async (c) => {
     .limit(1);
 
   if (!existing) {
-    const passwordHash = await hashPassword(input.password);
+    const passwordHash = await hashPassword(input.password, targetPasswordPolicy(c.env as unknown as Record<string, unknown>));
     // (1) Server-resolved least-privilege role. Never from the body.
     const subscriberRoleId = await ensureSubscriberRole(db, siteId);
 
@@ -887,8 +935,9 @@ authRouter.post('/resend-verification', async (c) => {
     );
   }
 
-  const body = await c.req.json();
-  const input = resendVerificationSchema.parse(body);
+  const read = await readJsonBody(c, resendVerificationSchema);
+  if (!read.ok) return read.res;
+  const input = read.data;
   const emailLower = normalizeEmail(input.email);
   // #794: resolve the account under the instance email identity mode
   // (`root` mode matches any +tag / Gmail-dot alias of the stored address).
@@ -990,8 +1039,9 @@ authRouter.post('/forgot-password', async (c) => {
     );
   }
 
-  const body = await c.req.json();
-  const input = forgotPasswordSchema.parse(body);
+  const read = await readJsonBody(c, forgotPasswordSchema);
+  if (!read.ok) return read.res;
+  const input = read.data;
   const emailLower = normalizeEmail(input.email);
   // #794: resolve the account under the instance email identity mode
   // (`root` mode matches any +tag / Gmail-dot alias of the stored address).
@@ -1067,8 +1117,9 @@ authRouter.post('/reset-password', async (c) => {
     );
   }
 
-  const body = await c.req.json();
-  const input = resetPasswordSchema.parse(body);
+  const read = await readJsonBody(c, resetPasswordSchema);
+  if (!read.ok) return read.res;
+  const input = read.data;
 
   const claims = await verifyPasswordResetToken(input.token, jwtSecret);
   // Reject expired / tampered / wrong-audience / cross-tenant tokens with
@@ -1116,7 +1167,7 @@ authRouter.post('/reset-password', async (c) => {
   const policyFailure = await checkNewPassword(c, input.password, { userInputs: [user.email] });
   if (policyFailure) return c.json(passwordPolicyErrorBody(policyFailure), 400);
 
-  const passwordHash = await hashPassword(input.password);
+  const passwordHash = await hashPassword(input.password, targetPasswordPolicy(c.env as unknown as Record<string, unknown>));
   // Single winner (#732): compare-and-swap on the session generation read
   // above. A concurrent request with the same link already bumped it, so
   // this one updates nothing and the link reads as spent.
@@ -1171,15 +1222,20 @@ authRouter.use('/login', loginGuardMiddleware());
  * The dummy hash is computed lazily on the first failed login so the
  * cold-start cost doesn't pad the first successful login.
  */
-let DUMMY_PASSWORD_HASH: string | null = null;
-async function getDummyPasswordHash(): Promise<string> {
-  if (DUMMY_PASSWORD_HASH) return DUMMY_PASSWORD_HASH;
+// Keyed by work factor (#994): the dummy must cost what a real account's hash
+// costs (per scheme and cost, B230), or a different policy would make unknown emails
+// answer faster than known ones.
+const DUMMY_PASSWORD_HASHES = new Map<string, string>();
+async function getDummyPasswordHash(policy: PasswordHashPolicy): Promise<string> {
+  const cached = DUMMY_PASSWORD_HASHES.get(passwordPolicyKey(policy));
+  if (cached) return cached;
   const seed = crypto.getRandomValues(new Uint8Array(32));
   const seedStr = Array.from(seed)
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
-  DUMMY_PASSWORD_HASH = await hashPassword(seedStr);
-  return DUMMY_PASSWORD_HASH;
+  const hash = await hashPassword(seedStr, policy);
+  DUMMY_PASSWORD_HASHES.set(passwordPolicyKey(policy), hash);
+  return hash;
 }
 
 /**
@@ -1217,8 +1273,9 @@ authRouter.post('/login', async (c) => {
 
   // Hono caches the parsed body, so this re-read doesn't re-parse the
   // stream that the LoginGuard middleware consumed.
-  const body = await c.req.json();
-  const input = loginSchema.parse(body);
+  const read = await readJsonBody(c, loginSchema);
+  if (!read.ok) return read.res;
+  const input = read.data;
 
   // Email normalisation (admin-setup-wizard Req 7.1, design §6.5):
   // delegate to the shared `normalizeEmail` helper so the
@@ -1284,7 +1341,7 @@ authRouter.post('/login', async (c) => {
     // missing-user branch matches the existing-user branch in CPU
     // time (Req 7.5). The verify always returns false, but we don't
     // even check the result — the only point is the wall clock.
-    await verifyPassword(input.password, await getDummyPasswordHash());
+    await verifyPassword(input.password, await getDummyPasswordHash(targetPasswordPolicy(c.env as unknown as Record<string, unknown>)));
 
     await recordLoginFailure(
       db,
@@ -1360,6 +1417,22 @@ authRouter.post('/login', async (c) => {
       { errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] },
       403,
     );
+  }
+
+  // Re-hash on a successful login when the stored hash uses a weaker or different
+  // scheme or cost than the configured target (#994, B230). Best-effort: a failed write
+  // never fails the login, and the password itself is unchanged, so sessions
+  // and tokenVersion are left alone.
+  const targetPolicy = targetPasswordPolicy(c.env as unknown as Record<string, unknown>);
+  if (passwordNeedsRehash(user.passwordHash, targetPolicy)) {
+    try {
+      await db
+        .update(users)
+        .set({ passwordHash: await hashPassword(input.password, targetPolicy) })
+        .where(eq(users.id, user.id));
+    } catch (err) {
+      console.warn('[auth] password re-hash failed', formatSafeError(err));
+    }
   }
 
   const siteId = c.get('siteId');
@@ -1779,6 +1852,10 @@ authRouter.post('/refresh', async (c) => {
       tokenVersion: user.tokenVersion ?? 0,
       // Same session across rotation — see the login path.
       sid: outcome.familyId,
+      // A family started by a second-factor login renews TFA-verified (#987).
+      // Without this, `enforceTfa` refused the user as soon as the first
+      // access token expired.
+      ...(amrHasSecondFactor(outcome.amr) ? { tfaVerified: true, amr: outcome.amr } : {}),
     },
     jwtSecret,
     audience,
