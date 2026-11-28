@@ -17,6 +17,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
   `addToBlocksField` adds the new block to a `blocks` field's `allowedBlocks`, so editors can use it in Studio at once. `POST …/preview` shows the mapping, the design tokens (colours by use, fonts, radii) and a Studio theme suggestion without writing anything. Two new agent skills map tokens to the theme: `mapDesignTokens` (read-only) and `applyThemeOverrides` (governed, HITL). There is no Studio dialog yet (backlog B237).
 
+### Fixed
+- Creating or renaming a page to a slug that already exists on the site answers `409 CONFLICT` again instead of `500 INTERNAL`. drizzle wraps the Postgres error as `Failed query: …` with the unique violation (`23505`) as its cause, so the page service no longer recognised it; it now reads the SQLSTATE on the error and its cause chain.
+
 ## [2.2.2] - 2026-11-27
 
 ### Version

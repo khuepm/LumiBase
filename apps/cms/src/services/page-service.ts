@@ -485,11 +485,26 @@ export class PageService {
   }
 
   private rethrowUnique(err: unknown): void {
-    const message = err instanceof Error ? err.message : String(err);
-    if (/unique|duplicate/i.test(message)) {
+    if (isUniqueViolation(err)) {
       throw new PageServiceError('CONFLICT', 'A page with this slug already exists on the site.', 409);
     }
   }
+}
+
+/**
+ * True for a Postgres unique violation (SQLSTATE 23505). drizzle wraps the
+ * driver error as `Failed query: …` with the original as `cause`, so the code
+ * and the message are read on the error and on its cause chain.
+ */
+export function isUniqueViolation(err: unknown): boolean {
+  let current: unknown = err;
+  for (let depth = 0; current && depth < 5; depth += 1) {
+    const e = current as { code?: unknown; message?: unknown; cause?: unknown };
+    if (e.code === '23505') return true;
+    if (typeof e.message === 'string' && /duplicate key|unique constraint/i.test(e.message)) return true;
+    current = e.cause;
+  }
+  return false;
 }
 
 /** Slug, title and a SHA-256 of the canonical layout JSON. */

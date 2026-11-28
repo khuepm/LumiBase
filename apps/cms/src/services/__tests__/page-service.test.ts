@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MemoryCacheProvider } from '@lumibase/runtime';
 import { activity } from '@lumibase/database';
-import { PAGE_ACTIVITY_COLLECTION, PageService, PageServiceError, snapshot, unpublishedSourceIssues } from '../page-service';
+import { PAGE_ACTIVITY_COLLECTION, PageService, PageServiceError, isUniqueViolation, snapshot, unpublishedSourceIssues } from '../page-service';
 import { negativePageKey } from '../negative-cache';
 
 type PageRow = {
@@ -276,5 +276,48 @@ describe('PageService delivery purge (#684)', () => {
     const svc = new PageService({ db: makeDb({ rows: [existing()] }) as never, siteId: 'site-a', cache });
     await expect(svc.patch('pg_1', { title: 'New' })).resolves.toMatchObject({ title: 'New' });
     warn.mockRestore();
+  });
+});
+
+describe('duplicate slug is a 409, not a 500', () => {
+  // drizzle >= 0.44 wraps the driver error: the message is `Failed query: …`
+  // and the Postgres error (code 23505) is the cause.
+  function drizzleUniqueError(): Error {
+    const pg = Object.assign(new Error('duplicate key value violates unique constraint "lumibase_pages_site_slug_unique"'), { code: '23505' });
+    return new Error('Failed query: insert into "lumibase_pages" (…) values (…)', { cause: pg });
+  }
+
+  it('recognises a unique violation on the error or its cause', () => {
+    expect(isUniqueViolation(Object.assign(new Error('x'), { code: '23505' }))).toBe(true);
+    expect(isUniqueViolation(drizzleUniqueError())).toBe(true);
+    expect(isUniqueViolation(new Error('Failed query: insert into "lumibase_pages"', { cause: Object.assign(new Error('boom'), { code: '23503' }) }))).toBe(false);
+    expect(isUniqueViolation(new Error('connection reset'))).toBe(false);
+    expect(isUniqueViolation(undefined)).toBe(false);
+  });
+
+  it('create maps a wrapped unique violation to CONFLICT 409', async () => {
+    const store = { rows: [] as PageRow[] };
+    const db = makeDb(store);
+    const svc = new PageService({
+      db: { ...db, transaction: async () => { throw drizzleUniqueError(); } } as never,
+      siteId: 'site-a',
+      cache: new MemoryCacheProvider(),
+    });
+    const err = await svc.create({ slug: 'home', title: 'Home', layoutConfig: { sections: [] } }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PageServiceError);
+    expect((err as PageServiceError).status).toBe(409);
+    expect((err as PageServiceError).code).toBe('CONFLICT');
+  });
+
+  it('other database errors are not turned into a conflict', async () => {
+    const store = { rows: [] as PageRow[] };
+    const db = makeDb(store);
+    const boom = new Error('Failed query: insert', { cause: Object.assign(new Error('timeout'), { code: '57014' }) });
+    const svc = new PageService({
+      db: { ...db, transaction: async () => { throw boom; } } as never,
+      siteId: 'site-a',
+      cache: new MemoryCacheProvider(),
+    });
+    await expect(svc.create({ slug: 'home', title: 'Home', layoutConfig: { sections: [] } })).rejects.toBe(boom);
   });
 });
