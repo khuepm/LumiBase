@@ -9,7 +9,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Fixed
+- Creating or renaming a page to a slug that already exists on the site answers `409 CONFLICT` again instead of `500 INTERNAL`. drizzle wraps the Postgres error as `Failed query: …` with the unique violation (`23505`) as its cause, so the page service no longer recognised it; it now reads the SQLSTATE on the error and its cause chain.
 
 ## [2.2.2] - 2026-11-27
 
