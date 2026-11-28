@@ -25,10 +25,12 @@
   "enabledBy": {
     "release": "theo trạng thái phát hành",
     "site": "đã chọn cho site này",
+    "organization": "mặc định của organization",
     "site-default": "mặc định của site"
   },
   "toggle": "Bật {{key}} cho site này",
   "useDefault": "Dùng mặc định ({{value}})",
+  "useOrganizationDefault": "Dùng mặc định của organization ({{value}})",
   "notSwitchable": "Không bật/tắt được theo site.",
   "gateClosed": "Chưa phát hành trên deployment này nên không bật được cho site.",
   "saving": "Đang lưu…",

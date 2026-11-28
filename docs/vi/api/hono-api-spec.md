@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 64
-lastUpdated: 2026-11-21T01:11:44.322Z
+version: 65
+lastUpdated: 2026-11-28T18:08:36.549Z
 sourceLang: en
 translatedFrom: en
-sourceHash: c2a06d08a4ff8982
+sourceHash: 9d9dcc8202ee7ea9
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-21T01:11:44.322Z
-codeVerifiedHash: c2a06d08a4ff8982
-codeVerifiedClaims: 656
+codeVerified: 2026-11-28T18:08:36.549Z
+codeVerifiedHash: 9d9dcc8202ee7ea9
+codeVerifiedClaims: 658
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -307,8 +307,10 @@ bằng một manifest có chữ ký, và được chọn bật theo từng site.
 
 | Method | Path | Auth | Mô tả |
 |--------|------|------|-------------|
-| `GET` | `/api/v1/release-flags` | member | `{ key, enabled }[]` chỉ gồm flag đã phát hành của site đang chọn; admin của site nhận mọi flag cùng stage, `releasedBy`, `enabledBy`, `siteValue`, owner và `removeBy` |
+| `GET` | `/api/v1/release-flags` | member | `{ key, enabled }[]` chỉ gồm flag đã phát hành của site đang chọn; admin của site nhận mọi flag cùng stage, `releasedBy`, `enabledBy` (`release` / `site` / `organization` / `site-default`), `siteValue`, `organizationValue`, owner và `removeBy` |
 | `PUT` | `/api/v1/release-flags/site` | site-admin | Body `{ flags: { "<key>": true \| false \| null } }`; `null` xoá lựa chọn. Các công tắc có trước registry (`content-os.*`, `ai-decisions.flows`/`drift`) được ghi vào object settings gốc (`contentOs`, `aiDecisions`). `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE` |
+| `GET` | `/api/v1/orgs/{orgId}/release-flags` | thành viên org (`org:read`) | Các flag mà organization đặt mặc định được: trạng thái phát hành, `siteDefault`, `organizationValue`. Vai trò không có `org:settings:write` chỉ thấy flag đã phát hành |
+| `PUT` | `/api/v1/orgs/{orgId}/release-flags` | owner/admin của org (`org:settings:write`), chỉ người | Body `{ flags: { "<key>": true \| false \| null } }`; `null` xoá mặc định. Lựa chọn riêng của site vẫn thắng. `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE` / `NOT_ORGANIZATION_DEFAULT`; `403` với key organization |
 | `GET` | `/api/v1/release-flags/manifest` | bootstrap admin | Manifest đã chấp nhận, các key id được tin cậy, cấu hình pull, kết quả lần pull gần nhất trong process này (`lastPull`) và lịch sử pull chung của deployment (`pullHistory`) |
 | `PUT` | `/api/v1/release-flags/manifest` | bootstrap admin | Body `{ keyId, payload, signature }` (Ed25519 trên payload sau khi giải base64). `422` / `409` `MANIFEST_REJECTED` kèm `reason` |
 | `POST` | `/api/v1/release-flags/manifest/pull` | bootstrap admin | Tải ngay từ `LUMIBASE_RELEASE_MANIFEST_URL`. `409 PULL_NOT_CONFIGURED`, `502 PULL_FAILED` |

@@ -26,6 +26,7 @@ import {
   type StoredManifest,
 } from './state';
 import { asRecord, composeSiteValues, groupSiteChanges } from './storage';
+import { loadSiteOrganizationReleaseValues, resetOrganizationReleaseStateForTests } from './organization';
 import { parseReleaseFlagOverrides, resolveReleaseFlag, type ReleaseFlagState } from './resolver';
 
 export { loadAcceptedManifest, trustedAcceptedManifest, type ReleaseEnv, type StoredManifest } from './state';
@@ -41,6 +42,8 @@ export { loadAcceptedManifest, trustedAcceptedManifest, type ReleaseEnv, type St
  *    `lumibase_settings` (key `release.flags`, already under `site_isolation`)
  *    and cached under `release-flags:site:v2:{siteId}`; legacy switches (#896)
  *    keep their choice in their original settings object (`./storage`).
+ *  - **Per organization**: defaults an organization sets for its sites that
+ *    never chose (#869 task 13, `./organization`).
  */
 
 export const SITE_RELEASE_FLAGS_KEY = SITE_RELEASE_FLAGS_SETTINGS_KEY;
@@ -464,11 +467,14 @@ export async function evaluateReleaseFlags(args: {
     warnedOverrides.add(entry);
     console.warn('[release-flags] ignoring LUMIBASE_RELEASE_FLAGS entry', { entry });
   }
-  const [manifest, siteValues] = await Promise.all([
+  const [manifest, siteValues, organizationValues] = await Promise.all([
     loadAcceptedManifest(args.systemDb).then((stored) => trustedAcceptedManifest(stored, args.env)),
     args.siteId ? loadSiteReleaseValues(args.db, args.cache, args.siteId, registry) : Promise.resolve({}),
+    args.siteId
+      ? loadSiteOrganizationReleaseValues(args.systemDb, args.cache, args.siteId, registry)
+      : Promise.resolve({}),
   ]);
-  const inputs = { envOverrides: overrides, manifestFlags: manifest?.flags ?? null, siteValues };
+  const inputs = { envOverrides: overrides, manifestFlags: manifest?.flags ?? null, siteValues, organizationValues };
   const states = new Map<string, ReleaseFlagState>();
   for (const def of registry.values()) states.set(def.key, resolveReleaseFlag(def, inputs));
   return states;
@@ -477,6 +483,7 @@ export async function evaluateReleaseFlags(args: {
 /** Test hook: forget process-level state. */
 export function resetReleaseFlagStateForTests(): void {
   resetReleaseStateForTests();
+  resetOrganizationReleaseStateForTests();
   lastPullAttemptAt = 0;
   lastPullStatus = null;
   warnedOverrides.clear();

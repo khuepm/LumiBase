@@ -17,9 +17,10 @@
 
 ## Part 1 — Tiếp theo
 
-- [ ] 11. Studio: trang chỉ đọc "Release flags" (trạng thái, nguồn quyết định) và công tắc theo site cho admin
-- [ ] 12. Chuyển các cờ hiện có vào registry hoặc khai báo chúng (`contentOs.*`, `files.dam`, `openapi`, …) — giữ tương thích dữ liệu `settings` cũ
-- [ ] 13. Lớp organization (đọc + đường ghi), nếu còn cần sau khi có billing (ADR-013)
+- [x] 11. Studio: trang chỉ đọc "Release flags" (trạng thái, nguồn quyết định) và công tắc theo site cho admin — #895 (PR #950)
+- [x] 12. Chuyển các cờ hiện có vào registry hoặc khai báo chúng (`contentOs.*`, `files.dam`, `openapi`, …) — giữ tương thích dữ liệu `settings` cũ — #896 (PR #949)
+- [x] 13. Lớp organization (đọc + đường ghi), nếu còn cần sau khi có billing (ADR-013) — mặc định của organization giữa lựa chọn site và `siteDefault` (không đè lựa chọn site, không mở cổng phát hành); lưu `organizations.settings.releaseFlags`; `GET/PUT /api/v1/orgs/{orgId}/release-flags`; tab Studio Organization → Release flags; công tắc có từ trước registry không nhận mặc định organization
+- [x] 21. Mọi flag trong registry được chạy cả ON và OFF trong CI (`every-flag.test.ts`: env, manifest, site, organization)
 - [x] 14. Nạp manifest khi khởi động / cron thay vì chỉ khi có request (instance ít traffic) — #897: `runScheduledReleasePull` (start + `node-cron` Docker, `scheduled` Workers), lịch sử pull dùng chung qua cache, `/health` `releaseManifest`, metric `lumibase_release_manifest_*`
 - [x] 15. Hạ tầng phát hành của LumiBase: nơi giữ khoá riêng, CI ký và đăng manifest — #897: secret của environment `release-manifest` (reviewer bắt buộc) + bản offline; workflow `release-manifest.yml` (`sign --key-env` → `verify` → R2); audience theo `LUMIBASE_INSTANCE_ID` từng môi trường; runbook xoay khoá trong docs
 

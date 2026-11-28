@@ -1,11 +1,11 @@
 ---
-version: 6
-lastUpdated: 2026-11-19T08:17:22.428Z
+version: 7
+lastUpdated: 2026-11-28T18:08:36.118Z
 sourceLang: en
-contentHash: f879fd38950937f2
-codeVerified: 2026-11-19T08:17:22.428Z
-codeVerifiedHash: f879fd38950937f2
-codeVerifiedClaims: 46
+contentHash: 7bd5b241f7da2b58
+codeVerified: 2026-11-28T18:08:36.118Z
+codeVerifiedHash: 7bd5b241f7da2b58
+codeVerifiedClaims: 50
 ---
 
 # Release Flags
@@ -16,7 +16,8 @@ signed manifest, or an operator forces it on. Once released, a site admin can
 choose whether their site uses it.
 
 This is the first part of [#869](https://github.com/khuepm/LumiBase/issues/869).
-The in-app **Upgrade** button described there is not implemented yet.
+The in-app **Upgrade** button, the second part, is described in
+[Upgrades](../operations/upgrades.md).
 
 ## How a flag is decided
 
@@ -32,11 +33,30 @@ layers.
 | 2 | The accepted signed manifest | LumiBase |
 | 3 | The flag's stage | The code: `ga` is released, `dark` and `beta` are not |
 
-**2. Site choice.** Only for released flags declared `siteToggle`: the value
-the site admin chose, otherwise the flag's `siteDefault`.
+**2. Site choice.** Only for released flags declared `siteToggle`. The first
+source that has a value wins:
 
-A site can never turn on a feature the release gate keeps off. The resolver is
-`apps/cms/src/modules/release-flags/resolver.ts`.
+| Order | Source | Set by |
+|---|---|---|
+| 1 | The site's choice | A site admin (`PUT /api/v1/release-flags/site`) |
+| 2 | The organization default | An owner or admin of the organization that owns the site (`PUT /api/v1/orgs/{orgId}/release-flags`) |
+| 3 | The flag's `siteDefault` | The code |
+
+A site can never turn on a feature the release gate keeps off, and neither can
+its organization. The organization default only fills in for sites that never
+chose: it never overrides a site admin's choice. An organization owner or
+admin already administers every site of the organization
+([ADR-013](../architecture/decisions/adr-013-organization-plane.md)), so a
+choice that must hold on one particular site is made on that site.
+
+Organization defaults apply only to flags whose site choice is stored under
+`release.flags`. The switches that predate the registry (see
+[Existing switches](#existing-switches)) keep their choice in each site's own
+settings and take no organization default: their feature readers treat "never
+chose" as off, and an organization default must not be able to turn on, for
+example, `/api/v1/mcp` on sites whose admins never opted in.
+
+The resolver is `apps/cms/src/modules/release-flags/resolver.ts`.
 
 ## Releasing a feature (LumiBase side)
 
@@ -181,6 +201,8 @@ because the accepted manifest stays in force. `/metrics` exposes
 |---|---|---|
 | `GET /api/v1/release-flags` | Any member | Members get `{ key, enabled }` for released flags only, so unreleased keys stay hidden; site admins get every flag with stage, source, owner and removal date. |
 | `PUT /api/v1/release-flags/site` | Site admin | `{ "flags": { "<key>": true \| false \| null } }`. `null` clears the choice. |
+| `GET /api/v1/orgs/{orgId}/release-flags` | Organization member (`org:read`), including an `lbo_` key | The flags an organization can default, with the deployment's release state, `siteDefault` and the organization's `organizationValue`. Roles without `org:settings:write` see released flags only. |
+| `PUT /api/v1/orgs/{orgId}/release-flags` | Organization owner or admin (`org:settings:write`), as a person | `{ "flags": { "<key>": true \| false \| null } }`. `null` clears the default. Refuses `UNKNOWN_FLAG`, `NOT_SITE_TOGGLE` and `NOT_ORGANIZATION_DEFAULT` (a switch that predates the registry). Organization keys get `403`, like other organization settings. |
 | `GET /api/v1/release-flags/manifest` | Bootstrap admin | Accepted manifest (with `trusted`: whether its key is still trusted), trusted key ids, last pull result. |
 | `PUT /api/v1/release-flags/manifest` | Bootstrap admin | Submit a signed envelope. |
 | `POST /api/v1/release-flags/manifest/pull` | Bootstrap admin | Fetch from the configured URL now. |
@@ -190,6 +212,14 @@ The manifest endpoints refuse API keys. A rejected manifest answers
 expired, not yet valid, wrong audience or malformed payload; `409` for `STALE`
 (older than the accepted one) or when no trusted key is configured.
 
+The organization defaults are stored in `lumibase_organizations.settings`
+under `releaseFlags`. `PATCH /api/v1/orgs/{orgId}` can also write that object;
+only booleans for flags that take an organization default are read from it,
+so any other value there is ignored. Each change through
+`PUT /api/v1/orgs/{orgId}/release-flags` is audited as
+`release_flags.organization_updated` at instance scope, in addition to the
+generic `organization_mutation` entry.
+
 ## Studio
 
 **Settings → System → Release flags** lists the flags for the active site.
@@ -197,13 +227,19 @@ expired, not yet valid, wrong audience or malformed payload; `409` for `STALE`
 - Site admins see every declared flag: description, stage, whether this
   deployment released it and why (the operator, the LumiBase manifest or the
   stage default), whether it is on for this site and why (follows the release,
-  chosen for this site, or site default), owner and removal date.
+  chosen for this site, organization default, or site default), owner and
+  removal date.
 - A released flag declared `siteToggle` has a switch for the site, and a
-  **Use default** button clears the site's choice (`null`). The switch is
+  **Use default** button clears the site's choice (`null`). When the
+  organization set a default, the button reads **Use organization default**. The switch is
   disabled with an explanation while the deployment has not released the flag.
 - Members see only the released flags and whether each is on, read-only.
 - Managing the signed manifest stays an API for the bootstrap admin; Studio
   has no page for it.
+
+**Organization → Release flags** lists the flags an organization can default.
+Owners and admins switch the default on or off for the organization's sites,
+or clear it with **Clear default**; other roles see it read-only.
 
 Other Studio screens hide the UI of a feature whose flag is off with
 `useReleaseFlag(key)` or `<ReleaseFlagGate flag="…">` from
@@ -300,6 +336,10 @@ Configuration values stay where they are, read by their own endpoints:
   the generic settings endpoint to `release.flags`, `contentOs` or
   `aiDecisions` drops the cached copy, so it is visible on the next request
   too; a change made directly in the database can take up to 60 seconds.
+  An organization default written through either organization endpoint is
+  visible on the next request; one written directly in the database can take
+  up to 60 seconds, and a site moved to another organization picks up the new
+  organization's defaults within 10 minutes (the site → organization cache).
 
 ## Multi-tenancy
 
@@ -309,8 +349,13 @@ Configuration values stay where they are, read by their own endpoints:
 | `LUMIBASE_RELEASE_FLAGS`, trusted keys, pull URL | Deployment-wide | Operator configuration. |
 | Site choices (`lumibase_settings`, key `release.flags`, and `contentOs` / `aiDecisions` for existing switches) | Per site | Under the existing `site_isolation` RLS policy. |
 | Cache entry `release-flags:site:v2:{siteId}` | Per site | The key contains the site id. |
+| Organization defaults (`lumibase_organizations.settings.releaseFlags`) | Per organization | Read for a site through the site's own `organization_id`; written only through organization routes guarded by membership of that organization. |
+| Cache entry `release-flags:org:v1:{organizationId}` | Per organization | The key contains the organization id. |
 
 Verified by `apps/cms/src/modules/release-flags/__tests__/release-flags.db.integration.test.ts`
 , `legacy-switches.db.integration.test.ts` and `routes.db.integration.test.ts`
 in the same folder: a choice on one site does
 not change another site, and a gated route opens only on the site that chose it.
+`organization-defaults.db.integration.test.ts` checks that an organization
+default reaches only that organization's sites and that other organizations,
+site keys and organization keys cannot change it.

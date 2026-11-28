@@ -204,6 +204,18 @@ export function expiredReleaseFlags(
   return [...registry.values()].filter((def) => def.removeBy < today).map((def) => def.key);
 }
 
+/**
+ * Whether an organization may set a default for the flag (#869 task 13): a
+ * site toggle whose choice lives under `release.flags`. Legacy switches
+ * (`siteSetting`, #896) are excluded on purpose — their feature readers read
+ * the stored site value directly and treat "never chose" as OFF, and an
+ * organization default must not be able to switch on, say, `/api/v1/mcp` for
+ * sites whose admins never opted in.
+ */
+export function organizationDefaultable(def: ReleaseFlagDefinition): boolean {
+  return def.siteToggle && !def.siteSetting;
+}
+
 /** Settings keys a site's choices are read from: `release.flags` plus every legacy key. */
 export function siteSettingsKeysOf(registry: ReadonlyMap<string, ReleaseFlagDefinition>): string[] {
   const keys = new Set<string>([SITE_RELEASE_FLAGS_SETTINGS_KEY]);

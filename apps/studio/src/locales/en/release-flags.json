@@ -25,10 +25,12 @@
   "enabledBy": {
     "release": "follows the release",
     "site": "chosen for this site",
+    "organization": "organization default",
     "site-default": "site default"
   },
   "toggle": "Turn {{key}} on for this site",
   "useDefault": "Use default ({{value}})",
+  "useOrganizationDefault": "Use organization default ({{value}})",
   "notSwitchable": "Not switchable per site.",
   "gateClosed": "Not released on this deployment, so it cannot be turned on for a site.",
   "saving": "Saving…",
