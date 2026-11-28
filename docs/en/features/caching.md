@@ -1,12 +1,12 @@
 ---
 title: Caching
 description: Edge HTTP cache, application CacheProvider, and cache-penetration defences
-version: 11
-lastUpdated: 2026-11-23T11:10:20.987Z
+version: 12
+lastUpdated: 2026-11-28T18:01:37.379Z
 sourceLang: en
-contentHash: 957c988596ff7568
-codeVerified: 2026-11-23T11:10:20.987Z
-codeVerifiedHash: 957c988596ff7568
+contentHash: ac8961f529a06ce6
+codeVerified: 2026-11-28T18:01:37.379Z
+codeVerifiedHash: ac8961f529a06ce6
 codeVerifiedClaims: 18
 ---
 
@@ -40,7 +40,7 @@ Purging by tag is one call however many URLs are affected, and it reaches copies
 
 The fallback is why the URL index exists at all. Where tag purge works, the index is redundant; where it does not, it is the whole mechanism.
 
-The URL recorded there is the **canonical** edge key, not the raw request URL: only `locale`, `lang`, `provenance=true` and `preview=true` (or `draft=true`, stored as `preview=true`) survive, in that order. Any other query parameter is dropped before `edgeCache.match/put`, so `?utm_source=…` or `?r=<random>` neither creates a new edge copy nor pushes real page URLs out of the 200-entry index.
+The URL recorded there is the **canonical** edge key, not the raw request URL: only `locale`, `lang`, `provenance=true` and `preview=true` (or `draft=true`, stored as `preview=true`) survive, in that order. Any other query parameter is dropped before `edgeCache.match/put`, so `?utm_source=…` or `?r=<random>` neither creates a new edge copy nor pushes real page URLs out of the 200-entry index. A preview read (`preview=true` or `draft=true`) never touches the edge: it skips `edgeCache.match/put` and the application cache and answers `Cache-Control: no-store`, so a just-saved page shows at once and the preview response never becomes a shared copy.
 
 A `304 Not Modified` is never written to the edge. It answers one client's conditional request, and the edge key carries no request headers, so a stored 304 would be served with an empty body to the next client that has nothing cached. An edge hit answers `If-None-Match` itself by comparing it with the stored copy's `ETag`.
 
