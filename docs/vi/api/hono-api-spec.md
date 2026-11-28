@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 68
-lastUpdated: 2026-11-28T18:01:20.117Z
+version: 69
+lastUpdated: 2026-11-28T18:20:12.153Z
 sourceLang: en
 translatedFrom: en
-sourceHash: bf4046f5ea9b886e
+sourceHash: 236ad6ba5ce0f1c6
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-28T18:01:20.117Z
-codeVerifiedHash: bf4046f5ea9b886e
-codeVerifiedClaims: 666
+codeVerified: 2026-11-28T18:20:12.153Z
+codeVerifiedHash: 236ad6ba5ce0f1c6
+codeVerifiedClaims: 668
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -547,24 +547,27 @@ Client: `client.schema.indexAdvice(collection, path, cast?)` trong SDK, và tab 
 
 ### Fields
 
+Trường nằm dưới collection của nó. Không có route `/api/v1/fields` riêng.
+
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
-| `GET` | `/api/v1/fields/:collection` | Liệt kê các trường trong collection |
-| `POST` | `/api/v1/fields/:collection` | Thêm một trường |
-| `GET` | `/api/v1/fields/:collection/:field` | Lấy chi tiết trường |
-| `PATCH` | `/api/v1/fields/:collection/:field` | Cập nhật cấu hình trường |
-| `DELETE` | `/api/v1/fields/:collection/:field` | Xóa trường |
+| `GET` | `/api/v1/collections/:name/fields` | Liệt kê các trường trong collection (`schema:read`) |
+| `PUT` | `/api/v1/collections/:name/fields/:field` | Tạo hoặc cập nhật một trường (`schema:update`) |
+| `DELETE` | `/api/v1/collections/:name/fields/:field` | Xóa trường (`schema:delete`); query `force`, `backupToRevisions`, `confirmRiskyChange` |
 
-**Request tạo trường:**
+Tên trường lấy từ đường dẫn. `PUT` tạo trường khi chưa có và cập nhật khi đã
+có; gửi `renameFrom` để đổi tên một trường đang có (giá trị trong các item
+chuyển sang key mới).
+
+**Request tạo trường** (`PUT /api/v1/collections/articles/fields/title`):
 ```json
 {
-  "field": "title",
   "type": "string",
   "interface": "input",
   "display": "raw",
   "options": { "placeholder": "Article title" },
   "required": true,
-  "sort": 1
+  "sortOrder": 1
 }
 ```
 
@@ -574,7 +577,6 @@ Client: `client.schema.indexAdvice(collection, path, cast?)` trong SDK, và tab 
 |--------|------|-------------|
 | `GET` | `/api/v1/relations` | Liệt kê tất cả các quan hệ |
 | `POST` | `/api/v1/relations` | Tạo quan hệ |
-| `PATCH` | `/api/v1/relations/:id` | Cập nhật quan hệ |
 | `DELETE` | `/api/v1/relations/:id` | Xóa quan hệ |
 
 ### Code-First Configuration (Config Manifest)

@@ -1,11 +1,11 @@
 ---
-version: 69
-lastUpdated: 2026-11-28T18:01:20.117Z
+version: 70
+lastUpdated: 2026-11-28T18:20:12.153Z
 sourceLang: en
-contentHash: bf4046f5ea9b886e
-codeVerified: 2026-11-28T18:01:20.117Z
-codeVerifiedHash: bf4046f5ea9b886e
-codeVerifiedClaims: 666
+contentHash: 236ad6ba5ce0f1c6
+codeVerified: 2026-11-28T18:20:12.153Z
+codeVerifiedHash: 236ad6ba5ce0f1c6
+codeVerifiedClaims: 668
 ---
 
 # Hono API Specification — LumiBase
@@ -613,24 +613,27 @@ expression, the DDL with a copy button, and the notes.
 
 ### Fields
 
+Fields live under their collection. There is no separate `/api/v1/fields` route.
+
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/v1/fields/:collection` | List fields in a collection |
-| `POST` | `/api/v1/fields/:collection` | Add a field |
-| `GET` | `/api/v1/fields/:collection/:field` | Get field detail |
-| `PATCH` | `/api/v1/fields/:collection/:field` | Update field config |
-| `DELETE` | `/api/v1/fields/:collection/:field` | Remove field |
+| `GET` | `/api/v1/collections/:name/fields` | List fields in a collection (`schema:read`) |
+| `PUT` | `/api/v1/collections/:name/fields/:field` | Create or update a field (`schema:update`) |
+| `DELETE` | `/api/v1/collections/:name/fields/:field` | Remove a field (`schema:delete`); query `force`, `backupToRevisions`, `confirmRiskyChange` |
 
-**Create field request:**
+The field name comes from the path. `PUT` creates the field when it does not
+exist and updates it otherwise; send `renameFrom` to rename an existing field
+(its item values move to the new key).
+
+**Create field request** (`PUT /api/v1/collections/articles/fields/title`):
 ```json
 {
-  "field": "title",
   "type": "string",
   "interface": "input",
   "display": "raw",
   "options": { "placeholder": "Article title" },
   "required": true,
-  "sort": 1
+  "sortOrder": 1
 }
 ```
 
@@ -640,7 +643,6 @@ expression, the DDL with a copy button, and the notes.
 |--------|------|-------------|
 | `GET` | `/api/v1/relations` | List all relations |
 | `POST` | `/api/v1/relations` | Create relation |
-| `PATCH` | `/api/v1/relations/:id` | Update relation |
 | `DELETE` | `/api/v1/relations/:id` | Remove relation |
 
 ### Code-First Configuration (Config Manifest)
