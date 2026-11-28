@@ -1,11 +1,11 @@
 ---
-version: 68
-lastUpdated: 2026-11-27T13:25:58.677Z
+version: 69
+lastUpdated: 2026-11-28T18:01:20.117Z
 sourceLang: en
-contentHash: e97a56fbdff41910
-codeVerified: 2026-11-27T13:25:58.677Z
-codeVerifiedHash: e97a56fbdff41910
-codeVerifiedClaims: 660
+contentHash: bf4046f5ea9b886e
+codeVerified: 2026-11-28T18:01:20.117Z
+codeVerifiedHash: bf4046f5ea9b886e
+codeVerifiedClaims: 666
 ---
 
 # Hono API Specification — LumiBase
@@ -1835,6 +1835,27 @@ on PR open/sync LumiBase seeds an ephemeral site (`${siteId}__pr-${number}`)
 served at `/api/v1/deliver/page/${ephemeralSiteId}/...`; on close/merge it is
 torn down. CI failure records an `agent_incident` (role `git-sync`) + a
 `git_ci_failed` audit entry.
+
+---
+
+## 12d. Figma import (#758)
+
+Site admin only. Turns a Figma frame into a block template (hidden collection
+with mapped fields + display template). See
+[Figma import](../features/figma-import.md).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/v1/integrations/figma` | `{ hasToken }` |
+| `PUT/DELETE` | `/api/v1/integrations/figma/token` | Store `{ token }` (encrypted site tool secret `FIGMA_TOKEN`, never returned) / remove it |
+| `POST` | `/api/v1/integrations/figma/preview` | `{ url, collection?, label? }` → `{ collection, label, fields, displayTemplate, tokens, theme, warnings, source }`; no writes |
+| `POST` | `/api/v1/integrations/figma/import` | `{ url, collection?, label?, addToBlocksField?: { collection, field } }` → `201`; `409 COLLECTION_EXISTS`, `404 BLOCKS_FIELD_NOT_FOUND`, `422 FIGMA_NO_FIELDS` |
+
+Figma errors: `400 FIGMA_URL_INVALID`, `422 FIGMA_TOKEN_REJECTED` (also when no
+token is stored), `404 FIGMA_NOT_FOUND`, `422 FIGMA_NOT_A_FRAME`,
+`429 FIGMA_RATE_LIMITED`, `502 FIGMA_UNAVAILABLE`. Agent skills
+`mapDesignTokens` (read-only) and `applyThemeOverrides` (governed, HITL) map the
+preview's `tokens` to Studio theme overrides.
 
 ---
 
