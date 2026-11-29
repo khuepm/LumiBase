@@ -35,6 +35,7 @@ import { authRouter, meRouter } from './routes/auth';
 import { tfaAuthRouter, tfaMeRouter } from './routes/tfa';
 import { securityHistoryRouter } from './modules/security-history/routes';
 import { passkeyAuthRouter, passkeyMeRouter } from './routes/passkeys';
+import { accountDeletionRouter } from './routes/account-deletion';
 import { adminSecurityRouter } from './routes/admin-security';
 import { adminEmailIdentityRouter } from './routes/admin-email-identity';
 import { adminPasswordPolicyRouter } from './routes/admin-password-policy';
@@ -296,6 +297,8 @@ meRouter.route('/', tfaMeRouter);
 meRouter.route('/', passkeyMeRouter);
 // Linked social identities (#736): list / link / unlink.
 meRouter.route('/identities', socialIdentitiesRouter);
+// Self-service account deletion (#1049): preflight, passkey step-up, delete.
+meRouter.route('/delete', accountDeletionRouter);
 api.route('/me', meRouter);
 // `/me/consents` — self-service consent management (GDPR Art. 7, PDPD).
 // Separate router from `meRouter`; mounted under the same authenticated `api`
