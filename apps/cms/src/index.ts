@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import type { AppEnv } from './env';
 import { resolveCorsOrigin } from './config/cors';
+import { resolveSiteDomainCorsOrigin } from './config/cors-site-domains';
 import { adminPathGuard } from './middleware/admin-path-guard';
 import { withAuditContext } from './middleware/audit-context';
 import { withJsonBodyLimit } from './middleware/body-limit';
@@ -145,7 +146,16 @@ app.use('*', withUsage());
 app.use(
   '*',
   cors({
-    origin: (origin, c) => resolveCorsOrigin(origin, c.env),
+    // Deployment allowlist first (unchanged); otherwise a verified domain of
+    // the site the request host resolves to, never a wildcard — see
+    // `config/cors-site-domains.ts`.
+    origin: async (origin, c) =>
+      resolveCorsOrigin(origin, c.env) ??
+      (await resolveSiteDomainCorsOrigin(
+        origin,
+        { host: c.req.header('host'), siteHeader: c.req.header('x-lumi-site') },
+        (c.get('runtime') as AppEnv['Variables']['runtime'] | undefined)?.cache,
+      )),
     credentials: true,
     // `If-Match` / `ETag`: optimistic concurrency on item writes
     // (content-environments Phase A). Studio and the Tauri shell are
