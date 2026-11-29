@@ -51,7 +51,11 @@ export interface AudienceClientOptions {
    * short-lived audience ticket; never sent over the socket.
    */
   token: string;
-  siteId: string;
+  /**
+   * Site ID sent as `X-Lumi-Site` on the ticket request. Optional: when omitted
+   * the server resolves the site from the host of `baseUrl`.
+   */
+  siteId?: string;
   /** Channels to request access to (subject to the server-side allowlist). */
   channels?: string[];
   initialBackoffMs?: number;
@@ -147,7 +151,7 @@ export class AudienceClient {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${this.opts.token}`,
-          'X-Lumi-Site': this.opts.siteId,
+          ...(this.opts.siteId ? { 'X-Lumi-Site': this.opts.siteId } : {}),
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ channels: Array.from(this.channels) }),

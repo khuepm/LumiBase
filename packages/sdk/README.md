@@ -28,6 +28,27 @@ const articles = await client.request(
 )
 ```
 
+### Connect a client app with a public config
+
+A browser or mobile app needs only the API URL and a **publishable key**
+(`lbk_pub_…`). Leave out `siteId` and the server resolves the site from the
+host of `url` — a verified custom domain or free subdomain of the site:
+
+```ts
+import { createClient } from '@lumibase/sdk'
+
+const lumi = createClient({ url: 'https://api.acme.com', apiKey: 'lbk_pub_…' })
+```
+
+- `createClient` is an alias of `createLumiClient`.
+- Without `siteId` no `X-Lumi-Site` header is sent (REST, silent refresh and
+  realtime tickets alike). Pass `siteId` when `url` is a shared API host that
+  serves many sites; existing code that passes it behaves exactly as before.
+- `apiKey` is the bearer only while no `token` is set. Once a user signs in,
+  pass their `token`: writes are authorised by that user's permissions, not by
+  the key or the page origin. A publishable key is public by construction —
+  never ship a secret `lbk_` key in a client.
+
 ## What you get
 
 | Surface | Entry | Notes |
