@@ -1,14 +1,14 @@
 ---
-version: 20
-lastUpdated: 2026-11-27T13:26:02.687Z
+version: 21
+lastUpdated: 2026-11-29T07:59:26.573Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ae9521af1f24cd8c
+sourceHash: 81fc901e3b051fc8
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-27T13:26:02.687Z
-codeVerifiedHash: ae9521af1f24cd8c
-codeVerifiedClaims: 132
+codeVerified: 2026-11-29T07:59:26.573Z
+codeVerifiedHash: 81fc901e3b051fc8
+codeVerifiedClaims: 146
 ---
 
 # User Management Best Practices
@@ -279,6 +279,9 @@ cho nó.
 | `GET /api/v1/me/sessions` | bearer | Các session đang hoạt động của caller (refresh token còn sống), đã redact. |
 | `DELETE /api/v1/me/sessions/:id` | bearer | Revoke một trong các session của chính caller (`:id` = `sessionId`); có hiệu lực ngay. |
 | `DELETE /api/v1/me/sessions` | bearer | Revoke TẤT CẢ session của caller (logout mọi nơi); `?scope=others` giữ lại session hiện tại. |
+| `GET /api/v1/me/delete` | bearer | Preflight xoá tài khoản: `{email,password,secondFactors,recoveryCodes,blockers,reauthAvailable}`. |
+| `POST /api/v1/me/delete/passkey-options` | bearer | Bắt đầu một ceremony passkey step-up gắn với caller (dùng khi xoá tài khoản). |
+| `POST /api/v1/me/delete` | bearer | Body `{confirmEmail,password?,code?,recoveryCode?,passkey?}`. Soft delete tài khoản của caller (§4e). |
 | `GET /api/v1/auth/me` | bearer | Principal hiện tại kèm `isFrontendUser`. |
 
 ### Guardrail được nướng sẵn vào
@@ -459,6 +462,60 @@ nó (bất kỳ giá trị non-empty nào).
 
   Studio hiển thị danh sách ở **Settings → Security → Active sessions**,
   với nút "Sign out" cho từng thiết bị và "Sign out other sessions".
+
+- **Xoá tài khoản (#1049).** `POST /me/delete` (POST chứ không phải
+  `DELETE /me`: request mang theo bí mật, và một số proxy bỏ body của
+  DELETE). `GET /me/delete` là preflight mà Studio đọc trước.
+  - **Gõ để xác nhận**: `confirmEmail` phải trùng email của tài khoản
+    (không phân biệt hoa thường, đã trim), nếu không trả
+    `400 EMAIL_CONFIRMATION_MISMATCH`.
+  - **Xác thực lại**, do tài khoản quyết định chứ không do body: tài khoản
+    có mật khẩu gửi `password` (`400 PASSWORD_REQUIRED`,
+    `401 INVALID_CREDENTIALS`) cùng một yếu tố thứ hai đã enroll — `code`
+    (TOTP), `recoveryCode`, hoặc `passkey` — nếu không trả
+    `401 SECOND_FACTOR_REQUIRED` (kèm `methods`), `401 INVALID_CODE`,
+    `401 INVALID_PASSKEY`. Tài khoản không có mật khẩu phải trình một
+    passkey có user verification (`401 PASSKEY_REQUIRED`); riêng recovery
+    code là không đủ trong trường hợp này. Tài khoản không có cả mật khẩu
+    lẫn passkey (SSO, Cloudflare Access) nhận `409 REAUTH_UNAVAILABLE`: chỉ
+    có một session còn sống thì không phải là xác thực lại, nên quản trị
+    viên (hoặc SCIM) sẽ gỡ tài khoản đó. Passkey lấy từ
+    `POST /me/delete/passkey-options` → `{ceremonyId, options}`, một
+    ceremony `stepup` gắn với caller và không dùng để đăng nhập được.
+    Mỗi lần thử đều trừ vào hạn mức verify TOTP của caller (`429`).
+  - **Chặn** (`409`, mỗi điều kiện chặn là một error, mỗi error có `ids`):
+    `LAST_ORGANIZATION_OWNER` (owner *đang active* duy nhất của một
+    organization), `LAST_SITE_ADMIN` (giữ role `admin_access` trên một site
+    mà không còn tài khoản active nào khác quản trị được — người giữ role
+    admin khác, owner/admin của organization, hoặc bootstrap admin), và
+    `LAST_INSTANCE_ADMIN` (bootstrap admin trong khi không còn tài khoản
+    active nào khác giữ role administrator). Các kiểm tra này chạy trước
+    khi kiểm tra mật khẩu và yếu tố thứ hai, nên recovery code không bao
+    giờ bị tiêu cho một request bị từ chối.
+  - **Khi thành công** (`{ data: { status: 'deleted' } }`), trong một
+    transaction: `users.status = 'deleted'`, `tokenVersion + 1` (mọi access
+    JWT chết), `passwordChangedAt = now` (mọi link reset chết), mọi refresh
+    token trên **mọi** site bị revoke, passkey, TOTP credential và recovery
+    code bị xoá, API key do user tạo bị revoke. Cookie refresh bị xoá và
+    sự kiện `account_deleted` được ghi audit (phương thức xác thực lại và
+    các con số nằm trong `metadata`).
+  - `deleted` là trạng thái **cuối**: login, refresh, đăng nhập bằng
+    passkey và social, Cloudflare Access, reset mật khẩu, xác minh email và
+    gửi lại email xác minh, invite, SCIM `PUT`/`PATCH`/`DELETE` và
+    `PATCH /users/:id` của admin đều không bao giờ đưa nó về lại `active`
+    (thao tác của admin trả `409 ACCOUNT_DELETED`; đặt `status: 'deleted'`
+    ở đó bị từ chối vì sẽ bỏ qua bước thu hồi credential).
+  - **Ngoài phạm vi** hiện tại: xử lý profile và nội dung, item, revision
+    do user tạo (xoá cứng, ẩn danh hoá, thời gian ân hạn), admin xoá tài
+    khoản của người khác, và xử lý yêu cầu GDPR Art. 17. Hàng `users`,
+    các membership và email vẫn giữ nguyên; không đăng ký lại được bằng
+    địa chỉ đó.
+
+  Studio: **Settings → Security → Delete account**, một khu vực danger
+  zone có nút "Download my data" (`GET /me/data-export`) và một hộp thoại
+  hỏi email, mật khẩu, và mã TOTP chỉ khi đã enroll TOTP (hoặc recovery
+  code hay passkey). Khi thành công, Studio đăng xuất cục bộ và quay về
+  trang đăng nhập.
 
 ## 4f. Xác thực hai yếu tố (TOTP)
 
