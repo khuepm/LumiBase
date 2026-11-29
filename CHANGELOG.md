@@ -123,7 +123,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [2.2.0] - 2026-11-21
 
 ### Version
-- `v2.2.0`
+- `v2.2.0` (never tagged: versioned on `main` on 2026-11-21 but not published. Its npm packages, Docker image and production deploy first shipped with [2.2.1](#221---2026-11-25).)
 
 ### Date
 - `2026-11-21`
@@ -246,8 +246,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - Rich text: the Markdown importer no longer has quadratic paths on deeply nested or unclosed input (inline HTML, link destinations, list indentation) (#698, #700).
 
 ### Known limitations
-- Server extensions on Cloudflare Workers, or on Node with `EXTENSION_RUNTIME=in-process`, still verify a bundle's signature on one download and import its URL separately; the Studio extension loader does the same. An origin that answers the two requests differently could run unverified code. Only the Node out-of-process host verifies the exact bytes it runs. Tracked in #1008.
-- Out-of-process extension children can still open their own network connections outside `ctx.fetch` (no CMS credentials, but no capability check, SSRF guard or audit). Restrict egress at the container or network level in production. Tracked in #1009.
+These applied to the 2.2.0 code; [2.2.2](#222---2026-11-27) fixed the first and added a mitigation for the second:
+- Server extensions on Cloudflare Workers, or on Node with `EXTENSION_RUNTIME=in-process`, verified a bundle's signature on one download and imported its URL separately, and so did the Studio extension loader. An origin that answered the two requests differently could run unverified code; only the Node out-of-process host verified the exact bytes it ran (#1008).
+- Out-of-process extension children could open their own network connections outside `ctx.fetch` (no CMS credentials, but no capability check, SSRF guard or audit) (#1009). 2.2.2 adds an opt-in egress policy to the Helm chart (`networkPolicy.egress.restrict`); other deployments restrict egress at the container or network level.
 
 ### Migrations
 - `0035_items_site_scoped_pk`: item ids become unique per site (primary key `(site_id, id)`, same-site composite foreign keys). **Rebuilds the items primary key under an ACCESS EXCLUSIVE lock: run it in a maintenance window on large tables.** This change and `0036` are described in the 2.1.0 notes but first ship in this release.
