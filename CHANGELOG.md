@@ -9,7 +9,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Security
+- **Dependency advisories (dev-only and examples).** `glob@13` is overridden to `^14.0.6` ([GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4)) and `minimatch@10` to `^11.0.9` ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)); both are reached only by dev tooling (Storybook docgen, typescript-eslint), with no backport on those majors. `examples/hono-webhook` and `examples/extension-email-setup` move to `zod ^4.6.7` ([GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)). No runtime change to the CMS or Studio.
 
 ## [2.3.0] - 2026-11-29
 
