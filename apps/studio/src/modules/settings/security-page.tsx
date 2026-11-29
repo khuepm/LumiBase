@@ -7,6 +7,7 @@ import { SESSIONS_QUERY_KEY, SessionsSection } from './sessions-section';
 import { ChangePasswordSection } from './change-password-section';
 import { SECURITY_HISTORY_QUERY_KEY, SecurityHistorySection } from './security-history-section';
 import { PasskeysSection } from './passkeys-section';
+import { DeleteAccountSection } from './delete-account-section';
 import {
   adoptUpgradedSession,
   isTfaVerificationRequired,
@@ -159,7 +160,7 @@ export function SecuritySettingsPage() {
           Security
         </h1>
         <p className="text-sm text-muted-foreground">
-          Manage two-factor authentication, your password and the devices signed in to your account, and review your security history.
+          Manage two-factor authentication, your password and the devices signed in to your account, review your security history, or delete your account.
         </p>
       </header>
 
@@ -346,6 +347,8 @@ export function SecuritySettingsPage() {
       <SessionsSection />
 
       <SecurityHistorySection />
+
+      <DeleteAccountSection />
     </div>
   );
 }

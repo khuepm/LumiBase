@@ -83,15 +83,15 @@ describe('consumeEmailVerification', () => {
 });
 
 describe('consumePasswordReset', () => {
-  it('compare-and-swaps on token_version and refuses suspended accounts in the same statement', async () => {
+  it('compare-and-swaps on token_version and refuses suspended or deleted accounts in the same statement', async () => {
     const { db, recorded } = fakeDb({ updated: [{ id: 'u1' }] });
     const now = new Date('2026-11-14T00:00:00Z');
     expect(
       await consumePasswordReset(db, { userId: 'u1', expectedTokenVersion: 3, passwordHash: 'h', now }),
     ).toBe(true);
     expect(recorded.where).toMatch(/"token_version" = \$\d/);
-    expect(recorded.where).toMatch(/"status" <> \$\d/);
-    expect(recorded.params).toEqual(['u1', 3, 'suspended']);
+    expect(recorded.where).toMatch(/"status" not in \(\$\d, \$\d\)/);
+    expect(recorded.params).toEqual(['u1', 3, 'suspended', 'deleted']);
     expect(recorded.set?.passwordHash).toBe('h');
     expect(recorded.set?.passwordChangedAt).toBe(now);
   });
