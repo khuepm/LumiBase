@@ -1,9 +1,19 @@
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { injectCfBeacon } from '@lumibase/analytics-consent';
+import { defineConfig, type Plugin } from 'vite';
 import docsConfig from './docs.config.json';
 import pkg from './package.json';
 import vitePluginDocsLoader from './src/plugins/vite-plugin-docs-loader';
+
+// Cloudflare Web Analytics (#1045). Production builds only, and only when the
+// deploy sets VITE_CF_BEACON_TOKEN; prerender copies dist/index.html, so every
+// prerendered page carries the tag.
+const cfBeacon: Plugin = {
+  name: 'lumibase-cf-beacon',
+  apply: 'build',
+  transformIndexHtml: (html) => injectCfBeacon(html, process.env.VITE_CF_BEACON_TOKEN),
+};
 
 export default defineConfig({
   // `__APP_VERSION__` is inlined at build time from the package version, which
@@ -13,6 +23,7 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    cfBeacon,
     vitePluginDocsLoader({
       docsDir: path.resolve(__dirname, '../../docs'),
       config: { i18n: docsConfig.i18n },
