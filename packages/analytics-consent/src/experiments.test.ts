@@ -37,4 +37,15 @@ describe('experiment reporting (#763)', () => {
     });
     expect(await sendExperimentEvents('granted', exposuresFor(arms), { cmsUrl: 'x', siteId: 's', visitor: 'visitor-123', fetch: vi.fn().mockRejectedValue(new Error('offline')) })).toBe(false);
   });
+  it('trims trailing slashes from cmsUrl in linear time', async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    const arms = [{ key: 'hero', arm: 'b' }];
+    expect(await sendExperimentEvents('granted', exposuresFor(arms), { cmsUrl: 'https://cms.example///', siteId: 's', visitor: 'visitor-123', fetch })).toBe(true);
+    expect(fetch.mock.calls[0]![0]).toBe('https://cms.example/api/v1/experiment-events/s');
+    const hostile = `x${'/'.repeat(100_000)}x`;
+    const started = Date.now();
+    await sendExperimentEvents('granted', exposuresFor(arms), { cmsUrl: hostile, siteId: 's', visitor: 'visitor-123', fetch });
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(fetch.mock.calls[1]![0]).toBe(`${hostile}/api/v1/experiment-events/s`);
+  });
 });

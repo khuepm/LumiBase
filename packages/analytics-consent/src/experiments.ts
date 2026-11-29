@@ -50,6 +50,13 @@ export interface SendExperimentEventsOptions {
   fetch?: typeof fetch;
 }
 
+/** Strip trailing `/` in linear time (a `/\/+$/` regex backtracks quadratically). */
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47 /* '/' */) end -= 1;
+  return end === value.length ? value : value.slice(0, end);
+}
+
 /**
  * Report events (at most 10 per call, as the beacon accepts). Returns `false`
  * and sends nothing without a grant or without events.
@@ -62,7 +69,7 @@ export async function sendExperimentEvents(
   if (consent !== 'granted' || events.length === 0 || !/^[A-Za-z0-9_-]{8,128}$/.test(opts.visitor)) return false;
   const doFetch = opts.fetch ?? globalThis.fetch;
   if (typeof doFetch !== 'function') return false;
-  const url = `${opts.cmsUrl.replace(/\/+$/, '')}/api/v1/experiment-events/${encodeURIComponent(opts.siteId)}`;
+  const url = `${trimTrailingSlashes(opts.cmsUrl)}/api/v1/experiment-events/${encodeURIComponent(opts.siteId)}`;
   const body = {
     events: events.slice(0, 10).map((e) => ({
       experiment: e.key,
