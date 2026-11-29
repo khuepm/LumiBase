@@ -1,11 +1,11 @@
 ---
-version: 9
+version: 10
 sourceLang: en
-lastUpdated: 2026-11-21T09:19:22.119Z
-contentHash: cbfdcdc63e111b7b
-codeVerified: 2026-11-21T09:19:22.119Z
-codeVerifiedHash: cbfdcdc63e111b7b
-codeVerifiedClaims: 30
+lastUpdated: 2026-11-29T10:10:27.642Z
+contentHash: 391f03fa0f3fe5c7
+codeVerified: 2026-11-29T10:10:27.642Z
+codeVerifiedHash: 391f03fa0f3fe5c7
+codeVerifiedClaims: 58
 ---
 
 # Digital Asset Management

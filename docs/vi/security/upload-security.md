@@ -1,13 +1,13 @@
 ---
-version: 7
+version: 8
 sourceLang: en
 translatedFrom: en
 mtEngine: manual
 syncStatus: human-translated
-lastUpdated: 2026-11-21T09:33:18.501Z
-sourceHash: 3761b10584f2fe4a
-codeVerified: 2026-11-21T09:33:18.501Z
-codeVerifiedHash: 3761b10584f2fe4a
+lastUpdated: 2026-11-29T10:10:27.806Z
+sourceHash: f6bcc7158c8ec6df
+codeVerified: 2026-11-29T10:10:27.806Z
+codeVerifiedHash: f6bcc7158c8ec6df
 codeVerifiedClaims: 16
 ---
 

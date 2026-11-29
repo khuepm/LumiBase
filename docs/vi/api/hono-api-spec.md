@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 71
-lastUpdated: 2026-11-29T08:16:19.610Z
+version: 72
+lastUpdated: 2026-11-29T10:10:25.664Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 82077bf19cd2f041
+sourceHash: 94ad495579e322fb
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T08:16:19.610Z
-codeVerifiedHash: 82077bf19cd2f041
-codeVerifiedClaims: 672
+codeVerified: 2026-11-29T10:10:25.664Z
+codeVerifiedHash: 94ad495579e322fb
+codeVerifiedClaims: 688
 ---
 
 <!-- check-parity: allow inline-code -->
