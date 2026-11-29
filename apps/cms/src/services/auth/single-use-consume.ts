@@ -17,7 +17,7 @@
  * else gets zero rows and is told the token is spent.
  */
 
-import { and, eq, ne, sql } from 'drizzle-orm';
+import { and, eq, notInArray, sql } from 'drizzle-orm';
 import { users, type Database } from '@lumibase/database';
 
 /** The subset of the Drizzle client these helpers use. */
@@ -98,8 +98,9 @@ export async function consumePasswordReset(
       and(
         eq(users.id, input.userId),
         eq(users.tokenVersion, input.expectedTokenVersion),
-        // A suspension landing between the check and the write still wins.
-        ne(users.status, 'suspended'),
+        // A suspension (or self-deletion, #1049) landing between the check
+        // and the write still wins.
+        notInArray(users.status, ['suspended', 'deleted']),
       ),
     )
     .returning({ id: users.id });

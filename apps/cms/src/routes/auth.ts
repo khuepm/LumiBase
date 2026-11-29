@@ -522,7 +522,8 @@ function setRefreshCookie(c: Context<AppEnv>, token: string, audience: string): 
 }
 
 /** Clear the refresh cookie using the same path/domain it was set with. */
-function clearRefreshCookie(c: Context<AppEnv>): void {
+/** Expire the refresh cookie (also used by `routes/account-deletion.ts`). */
+export function clearRefreshCookie(c: Context<AppEnv>): void {
   const { path, domain } = refreshCookieBase(c);
   deleteCookie(c, REFRESH_COOKIE, { path, ...(domain ? { domain } : {}) });
 }
@@ -858,7 +859,7 @@ authRouter.post('/verify-email', async (c) => {
   if (user.status === 'active') {
     return c.json({ data: { status: 'already_verified' } });
   }
-  if (user.status === 'suspended') {
+  if (user.status === 'suspended' || user.status === 'deleted') {
     return c.json(
       { errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] },
       403,
@@ -951,8 +952,9 @@ authRouter.post('/resend-verification', async (c) => {
 
   // Eligible = exists, not yet activated, and password-based (a self-service
   // registrant). Active accounts have nothing to verify; passwordless
-  // accounts (SSO / staff invite) use a different onboarding path.
-  if (user && user.status !== 'active' && user.passwordHash) {
+  // accounts (SSO / staff invite) use a different onboarding path; suspended
+  // and deleted (#1049) accounts are not mailed a link at all.
+  if (user && user.status === 'invited' && user.passwordHash) {
     const jwtSecret = c.env.JWT_SECRET || process.env.JWT_SECRET;
     if (jwtSecret) {
       const token = await signVerificationToken({ userId: user.id, siteId }, jwtSecret);
@@ -1149,7 +1151,7 @@ authRouter.post('/reset-password', async (c) => {
       400,
     );
   }
-  if (user.status === 'suspended') {
+  if (user.status === 'suspended' || user.status === 'deleted') {
     return c.json(
       { errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] },
       403,
