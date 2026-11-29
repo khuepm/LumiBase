@@ -1,11 +1,11 @@
 ---
-version: 15
-lastUpdated: 2026-11-17T19:23:30.212Z
+version: 23
+lastUpdated: 2026-11-29T09:09:58.813Z
 sourceLang: en
-contentHash: c4cf5c68f57e9896
-codeVerified: 2026-11-17T19:23:30.212Z
-codeVerifiedHash: c4cf5c68f57e9896
-codeVerifiedClaims: 122
+contentHash: 618cb9d283f49ec4
+codeVerified: 2026-11-29T09:09:58.813Z
+codeVerifiedHash: 618cb9d283f49ec4
+codeVerifiedClaims: 154
 ---
 
 # User Management Best Practices
@@ -239,18 +239,47 @@ Visitor (Next.js)            CMS                              Email
 
 | Endpoint | Auth | Notes |
 |----------|------|-------|
-| `POST /api/v1/auth/register` | public | Creates `subscriber`, `status=invited`. Per-IP rate-limited. Returns generic `202` (no enumeration). |
+| `POST /api/v1/auth/register` | public | Creates `subscriber`, `status=invited`. Per-IP rate-limited. Returns generic `202` (no enumeration). A site that sets `auth.registration` to `{ "enabled": false }` answers `403 REGISTRATION_DISABLED` before any other work (#994). |
 | `POST /api/v1/auth/verify-email` | public | Body `{token}` (or `?token=`). Flips `invited`→`active`. Idempotent (`already_verified`). |
 | `POST /api/v1/auth/login` | public | Issues `frontend`/`studio` JWT. Gated on `status='active'`, LoginGuard, anomaly detector. |
 | `POST /api/v1/auth/resend-verification` | public | Body `{email}`. Per-IP rate-limited. Generic `202`; re-emails the activation link only for a not-yet-active, password-based account (lost-email recovery). |
 | `POST /api/v1/auth/forgot-password` | public | Body `{email}`. Per-IP rate-limited. Generic `202` (no enumeration); emails a reset link only for an active, password-based account. |
 | `POST /api/v1/auth/reset-password` | public | Body `{token,password}`. Consumes a stateless `password-reset` token (1h TTL), sets the new password hash, and revokes all refresh tokens. |
+| `POST /api/v1/auth/accept-invite` | public | Body `{token,password,firstName?,lastName?}`. Consumes the `invite-accept` token from an invite email (7-day TTL), sets the first password and flips a pending invitee `invited`→`active` in one conditional update (single use). Never matches a self-registration or an active account. Returns the admin path so the Studio can link to sign-in. |
 | `POST /api/v1/auth/refresh` | public | Rotates the presented refresh token (cookie or body `{refreshToken}`) → fresh access JWT + rotated refresh token. Reuse of a revoked token revokes the whole family. |
 | `POST /api/v1/auth/logout` | public | Revokes the presented refresh token's family and clears the cookie. Idempotent. |
+
+**Password hashing (#994, B230).** New passwords are hashed with the scheme
+`PASSWORD_HASH_SCHEME` picks:
+
+- `scrypt` (the default on Node/Docker): memory-hard, N=2^15, r=8, p=3
+  (32 MiB per hash, the OWASP minimum), stored as
+  `scrypt$N$r$p$salt$hash`. Node computes it natively.
+- `pbkdf2` (the default on Cloudflare Workers): PBKDF2-SHA256, 100,000
+  iterations, raised with `PASSWORD_PBKDF2_ITERATIONS` (100,000–2,000,000).
+  On Workers, *new* PBKDF2 hashes stay at 100,000 because Web Crypto refuses
+  more.
+
+A successful login re-hashes a password stored with another scheme or a lower
+cost than the target, so existing PBKDF2 hashes move to scrypt as users sign
+in. The "unknown email" path uses a dummy hash of the same scheme and cost, so
+login timing does not reveal which emails exist.
+
+Every stored hash verifies on every runtime, so moving a database from Docker
+to Workers locks nobody out. Workers verify scrypt hashes and PBKDF2 hashes
+above 100,000 iterations in JavaScript instead of Web Crypto, which costs about
+300 ms (scrypt) to 1 s (PBKDF2 at 600,000) of CPU per login. On a Workers plan
+with a tight CPU limit, keep `PASSWORD_HASH_SCHEME=pbkdf2` from the start, or
+expect logins of users hashed elsewhere to need that budget. Set
+`PASSWORD_HASH_SCHEME=scrypt` on Workers only on a plan whose CPU limit allows
+it.
 | `POST /api/v1/me/change-password` | bearer | Body `{currentPassword,newPassword}`. Verifies current password, sets new hash, revokes all refresh tokens. |
 | `GET /api/v1/me/sessions` | bearer | The caller's active sessions (live refresh tokens), redacted. |
 | `DELETE /api/v1/me/sessions/:id` | bearer | Revoke one of the caller's own sessions (`:id` = `sessionId`); effective immediately. |
 | `DELETE /api/v1/me/sessions` | bearer | Revoke ALL of the caller's sessions (logout everywhere); `?scope=others` keeps the current one. |
+| `GET /api/v1/me/delete` | bearer | Account-deletion preflight: `{email,password,secondFactors,recoveryCodes,blockers,reauthAvailable}`. |
+| `POST /api/v1/me/delete/passkey-options` | bearer | Start a passkey step-up ceremony bound to the caller (for deletion). |
+| `POST /api/v1/me/delete` | bearer | Body `{confirmEmail,password?,code?,recoveryCode?,passkey?}`. Soft-deletes the caller's account (§4e). |
 | `GET /api/v1/auth/me` | bearer | Current principal incl. `isFrontendUser`. |
 
 ### Guardrails baked in
@@ -418,14 +447,70 @@ For a logged-in user (`bearer`, under `/api/v1/me`):
     skip the check until they expire;
   - **confirming TOTP enrolment** (`POST /me/tfa/confirm`) signs out every
     *other* session — they were authenticated with the password alone —
-    and keeps the enrolling device. Password change/reset still kills every
-    session, including the current one (`tokenVersion` bump);
+    and keeps the enrolling device. When it is the first factor (TOTP or a
+    first passkey), the enrolling session itself is upgraded to TFA-verified
+    and the response returns its new token pair (#1048). Password
+    change/reset still kills every session, including the current one
+    (`tokenVersion` bump);
   - audit events: `session_revoked` (`sessionId`, `current`) and
     `sessions_revoked` (`scope: all | others`, `revoked`); `mfa_enrolled`
     gains `revokedOtherSessions`.
 
   Studio shows the list under **Settings → Security → Active sessions**,
   with "Sign out" per device and "Sign out other sessions".
+
+- **Delete account (#1049).** `POST /me/delete` (POST, not `DELETE /me`:
+  the request carries secrets, and some proxies drop a body on DELETE).
+  `GET /me/delete` is the preflight the Studio reads first.
+  - **Typed confirmation**: `confirmEmail` must equal the account email
+    (case-insensitive, trimmed), else `400 EMAIL_CONFIRMATION_MISMATCH`.
+  - **Re-authentication**, decided by the account, not by the body:
+    a password account sends `password` (`400 PASSWORD_REQUIRED`,
+    `401 INVALID_CREDENTIALS`) plus one enrolled second factor — `code`
+    (TOTP), `recoveryCode`, or `passkey` — else
+    `401 SECOND_FACTOR_REQUIRED` (with `methods`), `401 INVALID_CODE`,
+    `401 INVALID_PASSKEY`. An account without a password must present a
+    passkey with user verification (`401 PASSKEY_REQUIRED`); a recovery
+    code alone is not enough there. An account with neither a password nor
+    a passkey (SSO, Cloudflare Access) gets `409 REAUTH_UNAVAILABLE`: a live
+    session alone is not re-authentication, so an administrator (or SCIM)
+    removes it. The passkey comes from
+    `POST /me/delete/passkey-options` → `{ceremonyId, options}`, a
+    `stepup` ceremony bound to the caller that cannot be used to sign in.
+    Every attempt draws from the caller's TOTP verify budget (`429`).
+  - **Guards** (`409`, one error per blocker, each with `ids`):
+    `LAST_ORGANIZATION_OWNER` (the only *active* owner of an organization),
+    `LAST_SITE_ADMIN` (holds an `admin_access` role on a site no other
+    active account can administer — another admin role holder, an
+    organization owner/admin, or the bootstrap admin), and
+    `LAST_INSTANCE_ADMIN` (the bootstrap admin while no other active
+    account holds an administrator role). They run before the password and
+    second factor are checked, so a recovery code is never spent on a
+    refused request.
+  - **On success** (`{ data: { status: 'deleted' } }`), in one transaction:
+    `users.status = 'deleted'`, `tokenVersion + 1` (every access JWT dies),
+    `passwordChangedAt = now` (every reset link dies), every refresh token
+    on **every** site revoked, passkeys, TOTP credential and recovery codes
+    deleted, API keys the user created revoked. The refresh cookie is
+    cleared and `account_deleted` is audited (re-auth method and counts in
+    `metadata`).
+  - `deleted` is **terminal**: login, refresh, passkey and social sign-in,
+    Cloudflare Access, password reset, email verification and its resend,
+    invites, SCIM `PUT`/`PATCH`/`DELETE` and the admin `PATCH /users/:id`
+    never turn it back into `active` (the admin edit answers
+    `409 ACCOUNT_DELETED`; setting `status: 'deleted'` there is refused
+    because it would skip the credential sweep).
+  - **Out of scope** for now: what happens to the profile and to content,
+    items and revisions the user authored (hard delete, anonymisation,
+    grace period), admin deletion of another account, and GDPR Art. 17
+    request handling. The `users` row, its memberships and its email stay; the
+    address cannot be re-registered.
+
+  Studio: **Settings → Security → Delete account**, a danger-zone section
+  with "Download my data" (`GET /me/data-export`) and a dialog that asks
+  for the email, the password, and the TOTP code only when TOTP is
+  enrolled (or a recovery code or passkey). On success it signs out locally
+  and returns to the login page.
 
 ## 4f. Two-factor authentication (TOTP)
 
@@ -498,6 +583,54 @@ the password (`amr: ["pwd","webauthn"]`) or as a passwordless staff sign-in
 `/auth/login` adds `methods` to the `mfa_required` response. Recovery codes are
 shared with TOTP. See [Passkeys](./passkeys.md).
 
+**Where `enforceTfa` applies.** A policy with `enforceTfa: true` requires a
+TFA-verified session for **every** route the session reaches — items, files,
+media, flows, imports, releases, AI and MCP as well as the Studio management
+API — whatever the client (Studio, SDK, script or `curl`). Before #987 the
+check ran only on requests that identified themselves as Studio or hit a
+Studio management prefix, so an un-enrolled user under an `enforceTfa` policy
+could still write content from a non-Studio client. The rules:
+
+- A user who must have 2FA but has not enrolled reaches the enrollment
+  endpoints (`/me/tfa`, `/me/tfa/setup`, `/me/tfa/confirm`, `/me/passkeys`,
+  `/me/passkeys/registration-options`) and nothing else; every other request
+  answers `403 TFA_REQUIRED`.
+- An enrolled user needs a session whose token carries `tfaVerified` (or an
+  `amr` with `totp` / `webauthn`); a password-only session answers
+  `403 TFA_REQUIRED`. The session that enrolls the first factor is the
+  exception: proving the factor upgrades it, and the enrolment response
+  carries its TFA-verified token pair (#1048).
+- API keys are non-interactive credentials and are **not** subject to
+  `enforceTfa`; restrict them with their own policies and expiry. Anonymous
+  (public-role) requests have no session and are not affected either.
+- `appAccess` is unchanged: it is still checked only on the Studio surface.
+- The Studio's boot reads (`GET /permissions/me`, `GET /me/preferences`,
+  `GET /me/admin-path`) are also open to an un-enrolled user, so the Studio
+  can load and route them.
+- Each `403 TFA_REQUIRED` says why in `errors[0].details.reason`:
+  `enrollment_required` (enrol a factor) or `verification_required` (sign in
+  again with it). The Studio uses it: the first sends the user to
+  **Settings → Security** with a banner, the second signs them out to the
+  login screen with a notice. After enrolling, the session is still
+  password-only, so the next request answers `verification_required` and the
+  user signs in once more with the new factor.
+
+**Administrator MFA at setup.** The setup wizard binds an **Administrator
+MFA** policy (key `administrator_mfa`, `enforceTfa: true`, no other access)
+to the Administrator role when `LUMIBASE_ADMIN_REQUIRE_MFA` is `true`, or,
+when that variable is unset, in production (`LUMIBASE_ENV` or `NODE_ENV` is
+`production`) with an encryption key configured — without one TOTP enrolment
+is not available. `LUMIBASE_ADMIN_REQUIRE_MFA=false` turns it off. To drop it
+later, detach or delete the policy in Settings → Access. Sites created later
+from an organization do not get the policy; add `enforceTfa` to their
+policies yourself.
+
+**Second factor across renewal.** The refresh-token family records the
+login's `amr` (`lumibase_refresh_tokens.amr`, migration `0044`), so
+`/auth/refresh` re-issues `tfaVerified` + `amr` for a session that started
+with TOTP or a passkey. Families minted before `0044` renew without the claim
+— those users sign in again once to start a family that carries it.
+
 ## 5. Staff onboarding (do NOT use self-service)
 
 Staff are created **invite-only**:
@@ -508,9 +641,39 @@ POST /api/v1/users/invite     (requireSiteAdmin)
 ```
 
 This creates/links the user with a Studio role (`appAccess: true`) and
-sends a best-effort invite email. Enforce TFA on admin roles via a policy
+sends a best-effort invite email. A new invitee is a pending placeholder
+(`status: 'invited'`, no password), so the email carries an accept link to the
+Studio page `/accept-invite?token=…`, where they set their first password
+(`POST /api/v1/auth/accept-invite`) and the account becomes `active`. The link
+is built from the inviting request's `Origin` only when that origin is already
+trusted (same origin as the API, `LUMIBASE_PUBLIC_URL`, or
+`CORS_ALLOWED_ORIGINS`); otherwise the email has no link. It expires after 7
+days; inviting the same address again sends a fresh one. Teammates invited in
+the Setup Wizard get the same email once setup completes. Enforce TFA on admin roles via a policy
 with `enforceTfa: true` (`withStudioAccess` then requires a TFA-verified
-session).
+session on every route, not only in Studio — see §4f).
+
+### Inviting teammates during setup
+
+The quick setup wizard's **Invite teammates (optional)** list sends
+`invites: [{ email, role }]` with `POST /api/v1/setup/complete`. Each invitee is
+created as a `status: 'invited'` user in the same transaction as the bootstrap
+admin. The roles, highest first (a new row defaults to `member`):
+
+| Role | What setup writes | Access once the account is active |
+|------|-------------------|-----------------------------------|
+| `owner` | `organization_members` role `owner` on the organization setup creates, plus `user_sites` and `user_roles` with the default site's `administrator` role | The bootstrap admin's access — every site and project of the organization, its members, keys and billing — without `isBootstrap` |
+| `admin` | `user_sites` with the `administrator` role | Administrator of the default site; no organization membership |
+| `member` | `user_sites` with the `member` role | Standard Studio access without admin privileges |
+
+- Only the bootstrap admin runs setup, so only the bootstrap admin can grant
+  `owner` there. Later changes go through `POST /api/v1/orgs/:orgId/members`,
+  where only an owner can add or change an owner.
+- Several owners are allowed. Removing or demoting the last owner is still
+  refused with `409 LAST_OWNER`.
+- The membership rows exist from the start but act for nothing while the
+  account is `invited`: organization authority requires `status: 'active'`.
+- Admin roles scoped to one site or project are not available in setup yet.
 
 ---
 

@@ -131,6 +131,7 @@ export async function loadExtensions(): Promise<ExtensionEntry[]> {
       type: string;
       enabled: boolean;
       bundleUrl: string;
+      bundleSha256?: string | null;
       manifest: Record<string, string>;
       capabilities?: unknown;
     }>;
@@ -141,6 +142,8 @@ export async function loadExtensions(): Promise<ExtensionEntry[]> {
 
       const bundleUrl = ext.bundleUrl;
       const name = ext.name;
+      const expectedSha256 = typeof ext.bundleSha256 === 'string' ? ext.bundleSha256 : null;
+      const load = () => importVerifiedBundle(name, bundleUrl, expectedSha256);
 
       // GRANTED capabilities (server-side subset of the manifest) scope which
       // intents this extension may claim.
@@ -150,15 +153,14 @@ export async function loadExtensions(): Promise<ExtensionEntry[]> {
       if (hasIntentCapability(capabilities)) {
         intentSources.set(name, {
           capabilities,
-          load: async () => (await import(/* @vite-ignore */ bundleUrl)) as Record<string, unknown>,
+          load,
         });
       }
 
       // Create a lazy component from the bundle's default export.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const LazyComponent = lazy(async (): Promise<{ default: ComponentType<any> }> => {
-        // eslint-disable-next-line @typescript-eslint/no-implied-eval
-        const mod = await import(/* @vite-ignore */ bundleUrl) as Record<string, unknown>;
+        const mod = await load();
         const component = (mod.default ?? mod.component) as ComponentType<unknown> | undefined;
         if (!component) throw new Error(`Extension "${name}" does not export a default component.`);
         return { default: component };
@@ -401,4 +403,63 @@ export function ExtensionComponent({ name, ...props }: ExtensionComponentProps) 
       </Suspense>
     </ExtensionErrorBoundary>
   );
+}
+
+/**
+ * The module importer (a seam for tests: a `blob:` module cannot be imported
+ * under jsdom). Production always uses the browser's dynamic `import()`.
+ */
+export const bundleImporter = {
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval
+  import: (url: string) => import(/* @vite-ignore */ url) as Promise<Record<string, unknown>>,
+};
+
+/**
+ * Import an extension bundle only if its bytes match the SHA-256 the server
+ * recorded for it (#990, #1008). The bundle is downloaded ONCE, its digest is
+ * checked, and the module is imported from a `blob:` URL of exactly those
+ * bytes, so neither a swapped file nor a server that answers a second request
+ * differently can run code the check did not see. That `blob:` import is why
+ * the Studio CSP `script-src` allows `blob:` (ADR-015).
+ *
+ * Rows without a recorded hash (installed under the `warn` signature policy)
+ * load from their URL as before, with a console warning: there is nothing to
+ * verify them against.
+ *
+ * A bundle that imports other files by relative URL (`./chunk.js`) cannot be
+ * resolved from a `blob:` URL; Studio extension bundles must be single-file.
+ */
+export async function importVerifiedBundle(
+  name: string,
+  bundleUrl: string,
+  expectedSha256: string | null,
+): Promise<Record<string, unknown>> {
+  if (!expectedSha256) {
+    console.warn(`[extension-loader] "${name}" has no recorded bundle hash; loading without an integrity check.`);
+    return bundleImporter.import(bundleUrl);
+  }
+  const bytes = await fetchVerifiedBundle(name, bundleUrl, expectedSha256);
+  const blobUrl = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'text/javascript' }));
+  try {
+    return await bundleImporter.import(blobUrl);
+  } finally {
+    URL.revokeObjectURL(blobUrl);
+  }
+}
+
+/** Download the bundle once and return its bytes if they match `expectedSha256`. */
+export async function fetchVerifiedBundle(name: string, bundleUrl: string, expectedSha256: string): Promise<Uint8Array> {
+  const res = await fetch(bundleUrl, { credentials: 'omit' });
+  if (!res.ok) throw new Error(`Extension "${name}": bundle could not be fetched for verification (${res.status}).`);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  const digest = await crypto.subtle.digest('SHA-256', bytes as BufferSource);
+  const actual = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  if (actual !== expectedSha256.toLowerCase()) {
+    throw new Error(`Extension "${name}": bundle content does not match its recorded SHA-256; refusing to load it.`);
+  }
+  return bytes;
+}
+
+export async function assertBundleIntegrity(name: string, bundleUrl: string, expectedSha256: string): Promise<void> {
+  await fetchVerifiedBundle(name, bundleUrl, expectedSha256);
 }

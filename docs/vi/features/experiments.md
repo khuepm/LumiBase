@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 3
-lastUpdated: 2026-11-20T06:20:32.124Z
+version: 4
+lastUpdated: 2026-11-29T15:16:58.175Z
 translatedFrom: en
-sourceHash: 41a7d799fc101f91
+sourceHash: c88d561b23d84232
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-20T06:20:32.124Z
-codeVerifiedHash: 41a7d799fc101f91
+codeVerified: 2026-11-29T15:16:58.175Z
+codeVerifiedHash: c88d561b23d84232
 codeVerifiedClaims: 16
 ---
 
@@ -197,7 +197,7 @@ Khi duyệt, quyền hiện tại của người yêu cầu được kiểm tra 
 
 ## Dữ liệu và multi-tenancy
 
-Migration `0045_experiments` thêm ba bảng, mỗi bảng có `site_id` và
+Migration `0047_experiments` thêm ba bảng, mỗi bảng có `site_id` và
 row-level security:
 
 - `lumibase_experiments`;

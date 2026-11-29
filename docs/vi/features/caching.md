@@ -2,14 +2,14 @@
 title: Caching
 description: HTTP cache ở edge, CacheProvider tầng ứng dụng, và các lớp phòng thủ cache penetration
 translatedFrom: en
-sourceHash: 6f078a3284a72a6e
-version: 11
-lastUpdated: 2026-11-19T06:12:12.364Z
+sourceHash: cd9f5d1442479d09
+version: 13
+lastUpdated: 2026-11-29T15:16:57.597Z
 sourceLang: en
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-19T06:12:12.364Z
-codeVerifiedHash: 6f078a3284a72a6e
+codeVerified: 2026-11-29T15:16:57.597Z
+codeVerifiedHash: cd9f5d1442479d09
 codeVerifiedClaims: 18
 ---
 
@@ -43,7 +43,7 @@ Purge theo tag là một lời gọi bất kể bao nhiêu URL bị ảnh hưở
 
 Chính cơ chế lùi này là lý do index URL tồn tại. Ở nơi purge theo tag chạy được, index là thừa; ở nơi không chạy được, nó là toàn bộ cơ chế.
 
-URL được ghi vào đó là key edge **chuẩn hoá**, không phải URL thô của request: chỉ giữ `locale`, `lang`, `provenance=true` và `preview=true` (hoặc `draft=true`, lưu thành `preview=true`), theo đúng thứ tự đó. Mọi query parameter khác bị bỏ trước `edgeCache.match/put`, nên `?utm_source=…` hay `?r=<random>` không tạo thêm bản edge mới và không đẩy URL trang thật ra khỏi index 200 entry.
+URL được ghi vào đó là key edge **chuẩn hoá**, không phải URL thô của request: chỉ giữ `locale`, `lang`, `provenance=true` và `preview=true` (hoặc `draft=true`, lưu thành `preview=true`), theo đúng thứ tự đó. Mọi query parameter khác bị bỏ trước `edgeCache.match/put`, nên `?utm_source=…` hay `?r=<random>` không tạo thêm bản edge mới và không đẩy URL trang thật ra khỏi index 200 entry. Một lượt đọc preview (`preview=true` hoặc `draft=true`) không bao giờ chạm tới edge: nó bỏ qua `edgeCache.match/put` và application cache, trả `Cache-Control: no-store`, nên trang vừa lưu hiện ra ngay và response preview không bao giờ thành bản dùng chung.
 
 `304 Not Modified` không bao giờ được ghi vào edge. Nó chỉ trả lời request có điều kiện của một client, mà key edge không mang header nào của request, nên một 304 đã lưu sẽ bị trả với body rỗng cho client kế tiếp chưa có bản cache nào. Khi hit edge, route tự trả lời `If-None-Match` bằng cách so với `ETag` của bản đã lưu.
 
@@ -91,9 +91,20 @@ thể sẽ bỏ danh sách audience đang cache và purge tag `deliver:<site>` c
 
 | URL | `Cache-Control` |
 |-----|-----------------|
-| `/api/v1/media/logo.png` | `public, max-age=300, must-revalidate` |
-| `/api/v1/media/logo.png?v=<contentHash>` (pin khớp bytes đang lưu) | `public, max-age=31536000, immutable` |
-| `/api/v1/media/logo.png?v=<stale>` (pin đã cũ, không khớp) | `public, max-age=300, must-revalidate` |
+| `/api/v1/media/logo.png` | `<scope>, max-age=300, must-revalidate` |
+| `/api/v1/media/logo.png?v=<contentHash>` (pin khớp bytes đang lưu) | `<scope>, max-age=31536000, immutable` |
+| `/api/v1/media/logo.png?v=<stale>` (pin đã cũ, không khớp) | `<scope>, max-age=300, must-revalidate` |
+
+`<scope>` quyết định ai được lưu response (#1012). Mọi lần đọc media đều kiểm
+`media:read` của người gọi, nên cache dùng chung hay CDN chỉ được giữ những
+byte mà bất kỳ ai cũng đọc được:
+
+- `public`, kèm `Vary: X-Lumi-Site`, khi role ẩn danh `public` của site được
+  cấp `media:read` không kèm row rule. Site công khai vẫn giữ được cache CDN,
+  và bộ chọn site nằm trong cache key.
+- `private` trong mọi trường hợp còn lại: không có truy cập công khai, quyền
+  công khai bị giới hạn bởi row rule, hoặc không xác định được kết quả kiểm
+  tra. Chỉ trình duyệt của chính người gọi lưu nó.
 
 Fingerprint được ghi vào metadata của storage (`contentHash`) lúc upload và trả về trong response upload dưới trường `version`. Một `GET` thường cũng báo giá trị này qua header `X-Lumi-Media-Version`, nên client dựng được URL có pin mà không cần thấy response upload. Response mang một `ETag` weak tính trên fingerprint và trả `304` cho `If-None-Match`.
 

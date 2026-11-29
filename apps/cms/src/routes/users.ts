@@ -1,5 +1,5 @@
 import { users, userSites, scopeSite } from '@lumibase/database';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { nanoid } from 'nanoid';
@@ -8,6 +8,7 @@ import type { AppEnv } from '../env';
 import { runDetached } from '../lib/detached';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import { sendTeammateInvite } from '../modules/email/invite';
+import { inviteAcceptUrl } from '../modules/email-identity/invite-link';
 import {
   grantSubscriberRead,
   revokeSubscriberRead,
@@ -184,12 +185,23 @@ usersRouter.post('/invite', async (c) => {
   // Best-effort invite email — sent AFTER the binding so a mail failure can't
   // affect the invite itself. Detached via waitUntil on Workers; the helper
   // never throws, so a fire-and-forget on Node is safe too.
+  // A pending invitee gets an accept link that sets their first password;
+  // re-inviting them mints a fresh one (the old link expires on its own).
+  const acceptUrl = await inviteAcceptUrl({
+    db,
+    env: c.env,
+    requestUrl: c.req.url,
+    origin: c.req.header('origin'),
+    siteId,
+    userId: invited.user.id,
+  });
   const inviteEmail = sendTeammateInvite({
     db,
     siteId,
     env: c.env,
     email: input.email,
     invitedBy: c.get('auth')?.email ?? undefined,
+    acceptUrl,
   });
   runDetached(c, inviteEmail);
 
@@ -223,9 +235,19 @@ usersRouter.patch('/:id', async (c) => {
   }
 
   if (input.status !== undefined) {
-    await db.update(users)
+    // `deleted` (#1049) is reached only through self-service deletion, which
+    // also destroys every credential; setting it here would skip that.
+    if (input.status === 'deleted') {
+      return c.json({ errors: [{ code: 'VALIDATION', message: 'Accounts are deleted by their owner, not by a status change.' }] }, 400);
+    }
+    // And it is terminal: an admin cannot quietly reactivate a deleted account.
+    const [updated] = await db.update(users)
       .set({ status: input.status, updatedAt: new Date() })
-      .where(eq(users.id, id));
+      .where(and(eq(users.id, id), ne(users.status, 'deleted')))
+      .returning({ id: users.id });
+    if (!updated) {
+      return c.json({ errors: [{ code: 'ACCOUNT_DELETED', message: 'This account was deleted by its owner.' }] }, 409);
+    }
   }
 
   return c.json({ data: { id } });

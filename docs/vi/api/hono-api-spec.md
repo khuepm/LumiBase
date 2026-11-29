@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 64
-lastUpdated: 2026-11-29T14:48:58.569Z
+version: 73
+lastUpdated: 2026-11-29T15:16:54.997Z
 sourceLang: en
 translatedFrom: en
-sourceHash: fb534e90166d8ddc
+sourceHash: d4205351c1bd3b95
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T14:48:58.569Z
-codeVerifiedHash: fb534e90166d8ddc
-codeVerifiedClaims: 664
+codeVerified: 2026-11-29T15:16:54.997Z
+codeVerifiedHash: d4205351c1bd3b95
+codeVerifiedClaims: 688
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -174,20 +174,21 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `POST` | `/api/v1/auth/resend-verification` | public | Gửi lại email kích hoạt (generic 202, giới hạn tốc độ) |
 | `POST` | `/api/v1/auth/forgot-password` | public | Gửi email link đặt lại mật khẩu (generic 202, giới hạn tốc độ) |
 | `POST` | `/api/v1/auth/reset-password` | public | Sử dụng token đặt lại, thiết lập mật khẩu mới, thu hồi các refresh token |
+| `POST` | `/api/v1/auth/accept-invite` | public | Đặt mật khẩu đầu tiên cho đồng đội được mời từ link trong email mời và kích hoạt tài khoản (dùng một lần) |
 | `POST` | `/api/v1/auth/refresh` | public | Xoay vòng (rotate) refresh token (cookie hoặc body) → access JWT mới + refresh token mới |
 | `POST` | `/api/v1/auth/logout` | public | Thu hồi họ (family) refresh token được xuất trình + xóa cookie |
 | `POST` | `/api/v1/auth/verify-totp` | public | Chặng thứ hai của login Studio hai bước — đổi MFA challenge token + TOTP code (hoặc recovery code) lấy một session |
 | `GET` | `/api/v1/auth/me` | bearer | Lấy thông tin người dùng hiện tại |
 | `GET` | `/api/v1/me/tfa` | bearer | Trạng thái enroll TOTP (`{ enabled, enrolledAt, recoveryCodesRemaining }`) |
 | `POST` | `/api/v1/me/tfa/setup` | bearer | Bắt đầu enroll (step-up mật khẩu) → `secret` + `otpauthUrl` dùng một lần |
-| `POST` | `/api/v1/me/tfa/confirm` | bearer | Xác nhận enroll bằng một code sống → recovery code dùng-một-lần |
+| `POST` | `/api/v1/me/tfa/confirm` | bearer | Xác nhận enroll bằng một code sống → recovery code dùng-một-lần + `session` (cặp token đã xác minh 2FA, chỉ với yếu tố đầu tiên) |
 | `POST` | `/api/v1/me/tfa/recovery-codes` | bearer | Tạo lại recovery code (mật khẩu + TOTP code) |
 | `DELETE` | `/api/v1/me/tfa` | bearer | Tắt TOTP (mật khẩu + một TOTP code hoặc một recovery code); thu hồi session và tăng `tokenVersion` |
 | `POST` | `/api/v1/auth/passkey/options` | public | Options xác thực passkey: có `challengeToken` = yếu tố thứ hai, không có = đăng nhập staff không mật khẩu → `{ ceremonyId, options }` |
 | `POST` | `/api/v1/auth/passkey/verify` | public | Hoàn tất nghi thức passkey → cùng payload session với login (`amr` chứa `webauthn`, `tfaVerified`) |
 | `GET` | `/api/v1/me/passkeys` | bearer | Các passkey của người gọi + `recoveryCodesRemaining`, `totpEnabled`, `available` |
 | `POST` | `/api/v1/me/passkeys/registration-options` | bearer | Bắt đầu đăng ký passkey (step-up mật khẩu) → `{ ceremonyId, options }` |
-| `POST` | `/api/v1/me/passkeys` | bearer | Hoàn tất đăng ký → `{ passkey, recoveryCodes }` (chỉ có code khi là yếu tố đầu tiên) |
+| `POST` | `/api/v1/me/passkeys` | bearer | Hoàn tất đăng ký → `{ passkey, recoveryCodes, session }` (chỉ có code và `session` khi là yếu tố đầu tiên) |
 | `PATCH` | `/api/v1/me/passkeys/:id` | bearer | Đổi tên passkey |
 | `DELETE` | `/api/v1/me/passkeys/:id` | bearer | Xóa passkey (mật khẩu); yếu tố thứ hai cuối cùng sẽ thu hồi session và tăng `tokenVersion` |
 | `POST` | `/api/v1/me/passkeys/recovery-codes` | bearer | Tạo lại recovery code (mật khẩu + phiên mở bằng passkey) |
@@ -214,6 +215,9 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/api/v1/me/consents` | bearer | Liệt kê các quyết định chấp thuận (consent) của người dùng hiện tại |
 | `PUT` | `/api/v1/me/consents/:type` | bearer | Cấp hoặc rút lại chấp thuận (GDPR Art. 7, PDPD) |
 | `GET` | `/api/v1/me/data-export` | bearer | Tải về dữ liệu cá nhân của người dùng hiện tại (GDPR Art. 15/20) |
+| `GET` | `/api/v1/me/delete` | bearer | Preflight xoá tài khoản: yêu cầu xác thực lại (`password`, `secondFactors`, `recoveryCodes`, `reauthAvailable`) và `blockers` |
+| `POST` | `/api/v1/me/delete/passkey-options` | bearer | Bắt đầu passkey step-up để xoá tài khoản → `{ ceremonyId, options }` |
+| `POST` | `/api/v1/me/delete` | bearer | Tự xoá tài khoản (#1049): `{ confirmEmail, password?, code? \| recoveryCode? \| passkey? }`; soft delete (`status: deleted`), thu hồi mọi session trên mọi site, passkey, TOTP, recovery code và API key của user; `409` `LAST_ORGANIZATION_OWNER` / `LAST_SITE_ADMIN` / `LAST_INSTANCE_ADMIN` / `REAUTH_UNAVAILABLE` — xem [Quản lý người dùng §4e](../security/user-management.md) |
 | `GET` | `/api/v1/me/restriction` | bearer | Trạng thái hạn chế xử lý dữ liệu hiện tại (GDPR Art. 18) |
 | `PUT` | `/api/v1/me/restriction` | bearer | Đặt hạn chế xử lý dữ liệu (`{ restricted, reason? }`) |
 | `GET` | `/api/v1/me/automated-decisions` | bearer | Các bản sửa đổi do Agent tạo trên nội dung của người dùng (GDPR Art. 22) |
@@ -250,6 +254,12 @@ enroll TOTP, và vẫn trả `401 MFA_REQUIRED` khi họ chưa enroll.
 Enroll là luồng hai bước có step-up mật khẩu: `POST /me/tfa/setup` trả secret
 base32 và `otpauthUrl` một lần (không đọc lại được), rồi `POST /me/tfa/confirm`
 chứng minh sở hữu bằng một code sống và trả về tám recovery code dùng-một-lần.
+Khi đây là yếu tố thứ hai đầu tiên của tài khoản, response còn có
+`session: { token, refreshToken, refreshTokenExpiresAt }`: chính session hiện
+tại, được nâng lên trạng thái đã xác minh 2FA (giữ nguyên `sid`, `amr` thêm
+`totp`), nên policy `enforceTfa` không từ chối nó ngay sau khi enroll. Refresh
+cookie cũng được xoay vòng. `session` là `null` với token không có `sid`.
+`POST /me/passkeys` làm tương tự với passkey đầu tiên (`amr` thêm `webauthn`).
 Seed TOTP chỉ được lưu dưới dạng envelope AEAD của KeyProvider, nên enroll ở
 production đòi `ENCRYPTION_KEY`; recovery code được lưu dưới dạng hash PBKDF2.
 Đặt `LUMIBASE_TOTP_ISSUER` để điều khiển nhãn hiện trong app authenticator (mặc
@@ -442,7 +452,7 @@ CRUD quản trị cho các nhà phát hành tin tưởng (chỉ admin):
 }
 ```
 
-> Cho việc truy cập server-to-server dài hạn, hãy tạo một API key (`POST /api/v1/api-keys`, tiền tố token `lbk_`) thay vì dùng token đăng nhập.
+> Cho việc truy cập server-to-server dài hạn, hãy tạo một API key (`POST /api/v1/api-keys`, tiền tố token `lbk_`) thay vì dùng token đăng nhập. Key tạo mà không có `expiresAt` sẽ hết hạn sau `API_KEY_DEFAULT_TTL_DAYS` (mặc định 90); gửi `"expiresAt": null` để có key không bao giờ hết hạn (#994). `GET /api/v1/api-keys/unused?days=90` liệt kê các key còn hiệu lực nhưng không được dùng trong số ngày đó, hoặc chưa từng được dùng — đó là những key cần xem lại và thu hồi.
 
 ---
 
@@ -541,24 +551,27 @@ Client: `client.schema.indexAdvice(collection, path, cast?)` trong SDK, và tab 
 
 ### Fields
 
+Trường nằm dưới collection của nó. Không có route `/api/v1/fields` riêng.
+
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
-| `GET` | `/api/v1/fields/:collection` | Liệt kê các trường trong collection |
-| `POST` | `/api/v1/fields/:collection` | Thêm một trường |
-| `GET` | `/api/v1/fields/:collection/:field` | Lấy chi tiết trường |
-| `PATCH` | `/api/v1/fields/:collection/:field` | Cập nhật cấu hình trường |
-| `DELETE` | `/api/v1/fields/:collection/:field` | Xóa trường |
+| `GET` | `/api/v1/collections/:name/fields` | Liệt kê các trường trong collection (`schema:read`) |
+| `PUT` | `/api/v1/collections/:name/fields/:field` | Tạo hoặc cập nhật một trường (`schema:update`) |
+| `DELETE` | `/api/v1/collections/:name/fields/:field` | Xóa trường (`schema:delete`); query `force`, `backupToRevisions`, `confirmRiskyChange` |
 
-**Request tạo trường:**
+Tên trường lấy từ đường dẫn. `PUT` tạo trường khi chưa có và cập nhật khi đã
+có; gửi `renameFrom` để đổi tên một trường đang có (giá trị trong các item
+chuyển sang key mới).
+
+**Request tạo trường** (`PUT /api/v1/collections/articles/fields/title`):
 ```json
 {
-  "field": "title",
   "type": "string",
   "interface": "input",
   "display": "raw",
   "options": { "placeholder": "Article title" },
   "required": true,
-  "sort": 1
+  "sortOrder": 1
 }
 ```
 
@@ -568,7 +581,6 @@ Client: `client.schema.indexAdvice(collection, path, cast?)` trong SDK, và tab 
 |--------|------|-------------|
 | `GET` | `/api/v1/relations` | Liệt kê tất cả các quan hệ |
 | `POST` | `/api/v1/relations` | Tạo quan hệ |
-| `PATCH` | `/api/v1/relations/:id` | Cập nhật quan hệ |
 | `DELETE` | `/api/v1/relations/:id` | Xóa quan hệ |
 
 ### Code-First Configuration (Config Manifest)
@@ -612,12 +624,24 @@ CRUD đã xác thực Studio trên `lumibase_pages` (được tiêu thụ bởi 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
 | `GET` | `/api/v1/pages` | Liệt kê các trang của site đang hoạt động |
-| `POST` | `/api/v1/pages` | Tạo `{ slug, title, layoutConfig? }`. `403 SOURCE_FORBIDDEN` khi một `source` của section trỏ tới collection mà người gọi không đọc được toàn bộ (mọi field, không có bộ lọc dòng) |
+| `POST` | `/api/v1/pages` | Tạo `{ slug, title, layoutConfig? }`. `400 VALIDATION` (`field: sections.N.source.status`) khi một `source` của section đòi status khác `published` (#1006). `403 SOURCE_FORBIDDEN` khi một `source` của section trỏ tới collection mà người gọi không đọc được toàn bộ (mọi field, không có bộ lọc dòng) |
+| `GET` | `/api/v1/pages/blocks` | Các page block đã đăng ký (collection có `meta.pageBlock: true`) cùng field của chúng — bảng block của composer |
 | `GET` | `/api/v1/pages/:id` | Lấy chi tiết một trang |
-| `PATCH` | `/api/v1/pages/:id` | Cập nhật một phần (`slug` / `title` / `layoutConfig`). `403 SOURCE_FORBIDDEN` khi layout mới thêm `source` trên collection mà người gọi không đọc được toàn bộ; các source trang đã có thì không kiểm tra lại |
+| `PATCH` | `/api/v1/pages/:id` | Cập nhật một phần (`slug` / `title` / `layoutConfig`). `400 VALIDATION` khi `source.status` không phải published, như khi tạo. `403 SOURCE_FORBIDDEN` khi layout mới thêm `source` trên collection mà người gọi không đọc được toàn bộ; các source trang đã có thì không kiểm tra lại |
 | `DELETE` | `/api/v1/pages/:id` | Xóa trang |
 
 Định dạng slug khớp với quy tắc kiểm tra của Delivery (`^[a-z0-9]+(?:[/_-][a-z0-9]+)*$`, ≤200).
+
+**Layout của composer** (`layoutConfig.version: 1`, epic #667 V06) được kiểm khi
+tạo và khi patch: mọi `sections[].component` phải là một page block đã đăng ký,
+`data` được kiểm theo field của block đó (gồm cả field `blocks` lồng nhau; từ
+chối field lạ, field mã hoá và field pii/phi), region phải được khai trong
+`regions`, và `source` chỉ đọc item đã xuất bản. Lỗi trả `400` với mỗi vấn đề
+một mục, mỗi mục có đường dẫn `field` như `sections.2.data.title`. Layout không
+có `version` vẫn được lưu như trước, ngoại trừ quy tắc `source.status` chỉ
+published ở trên (#1006). Định dạng được mô tả ở
+[Page composer](../features/page-composer.md); delivery không đổi.
+**Quyền truy cập (#986).** Trang được phát công khai sau khi deliver, nên mọi route cần permission `lumibase_pages::<action>` (`read` / `create` / `update` / `delete`); site admin được bỏ qua. Thiếu quyền thì route trả `403 FORBIDDEN`. Rule theo dòng của grant được đánh giá trên `{ id, slug, title }` — ví dụ `{ "slug": { "_starts_with": "landing/" } }` giới hạn một editor vào các trang landing. Trang nằm ngoài phạm vi của caller trả `404`, còn thao tác tạo hoặc đổi tên khiến trang rơi ra ngoài phạm vi trả `403`. Field whitelist và preset trên permission `lumibase_pages` không được áp dụng. Mỗi lần ghi tạo một dòng `activity` (collection `lumibase_pages`) với người thực hiện cùng slug, title và SHA-256 của layout trước và sau.
 
 Admin cache purge (control-plane): `POST /api/v1/utils/cache/purge` với `{ tags?: string[], keys?: string[] }` — mọi tag/key phải chứa `siteId` đang hoạt động.
 
@@ -808,6 +832,7 @@ hướng dẫn: [Live preview & visual editing](../features/visual-editing.md).
 | `GET` | `/api/v1/deliver/preview/:site_id` | Public: token nhắm tới gì (+ item / thành viên release) |
 | `GET` | `/api/v1/deliver/preview/:site_id/items/:collection` | Public: item đang live + overlay của token (`?limit=&offset=`, tối đa 100) |
 | `GET` | `/api/v1/deliver/preview/:site_id/items/:collection/:id` | Public: một item qua overlay |
+| `GET` | `/api/v1/deliver/preview/:site_id/page/:slug` | Public: một trang, mỗi `source` của section được đọc qua overlay (`{ data: { page, sections }, meta }`). Đây là cách đọc duy nhất hiện item chưa xuất bản trên trang |
 
 **Body khi mint** — một item (+ `versionKey` tuỳ chọn) hoặc một release:
 ```json
@@ -904,7 +929,7 @@ Tại `/media/:key`, các tham số biến đổi được xác thực đối v�
 
 **Quyền truy cập `/api/v1/files`.** Site admin có toàn quyền; thành viên khác cần một policy permission `files` mà rule của nó được đánh giá trên từng file theo `folder`, `folder_path`, `uploaded_by`, `mime` và `id` (phân quyền theo thư mục). Xem `docs/en/features/digital-asset-management.md` (epic #670).
 
-**Chính sách upload (`/api/v1/uploads/config`).** Được thực thi bởi bộ bảo vệ `file-upload-policy` trên mọi bề mặt upload (`POST /api/v1/files`, `PUT /api/v1/files/upload/:key`, `PUT /api/v1/files/:id/content`, `POST /api/v1/media/:key`): role public không thể upload; body bị giới hạn dung lượng trên độ dài byte thực tế; MIME được khai báo phải nằm trong danh sách cho phép và khớp với đuôi file; bytes thô được kiểm tra nội dung (magic bytes) và các file thực thi / SVG nội dung hoạt động bị từ chối; hình ảnh raster được quét payload script/executable chèn vào (polyglot) và bị từ chối. Danh sách cho phép + giới hạn giải quyết `per-site DB (settings key upload_policy) → env (FILE_UPLOAD_*) → default`. Xem spec tính năng `.kiro/specs/upload-file-controls/` và `docs/en/security/runtime-security-guards-plan.md` §3 để biết các đảm bảo đầy đủ.
+**Chính sách upload (`/api/v1/uploads/config`).** Được thực thi bởi bộ bảo vệ `file-upload-policy` trên mọi bề mặt upload (`POST /api/v1/files`, `PUT /api/v1/files/upload/:key`, `PUT /api/v1/files/:id/content`, `POST /api/v1/media/:key`): role public không thể upload; body bị giới hạn dung lượng trên độ dài byte thực tế; MIME được khai báo phải nằm trong danh sách cho phép và khớp với đuôi file; bytes thô được kiểm tra nội dung (magic bytes) và các file thực thi / SVG nội dung hoạt động bị từ chối; hình ảnh raster được quét payload script/executable chèn vào (polyglot) và bị từ chối. Danh sách cho phép + giới hạn giải quyết `per-site DB (settings key upload_policy) → env (FILE_UPLOAD_*, bị giới hạn theo catalogue loại upload trừ khi FILE_UPLOAD_ALLOW_UNCATALOGUED_MIME=true) → default`; đường upload ký sẵn dùng site của token. Key presigned gắn theo site (`sites/<siteId>/files/…`) và `POST /api/v1/files` từ chối `filenameDisk` nằm ngoài site của người gọi (`400 FILENAME_DISK_OUT_OF_SCOPE`, #993). Mỗi key presigned được gắn với principal đã xin nó: chỉ principal đó đăng ký được key, một lần và chỉ sau khi bytes đã upload xong (`400 UPLOAD_CLAIM_INVALID`, `409 UPLOAD_NOT_COMPLETE`), và key đã đăng ký từ chối mọi PUT ký sẵn tiếp theo (`409 UPLOAD_ALREADY_REGISTERED`; thay file qua `PUT /api/v1/files/:id/content`). Xem spec tính năng `.kiro/specs/upload-file-controls/` và `docs/en/security/runtime-security-guards-plan.md` §3 để biết các đảm bảo đầy đủ.
 
 ```
 GET  /api/v1/uploads/config
@@ -1405,6 +1430,8 @@ Gắn tại `/api/v1/admin/erasure`. Hủy mã hóa (bỏ DEK từng bản ghi) 
 
 **Ký tên & các extension chính thức.** Mọi đường dẫn cài đặt/tải (marketplace install, CRUD chung `POST /extensions`, điểm cuối gắn động, và điều phối hook) đều định tuyến qua một trình xác minh dùng chung. Chữ ký Ed25519 đính kèm được kiểm tra đối chiếu với key nhà xuất bản từ `MARKETPLACE_PUBLIC_KEYS` (env) gộp với bảng `lumibase_publisher_keys` (**DB ghi đè env** cho `official`/`revoked`). `isOfficial` được suy ra ở phía server (tên trong namespace `lumibase-` **và** chữ ký bởi key chính thức) — không bao giờ lấy từ khai báo manifest. Các extension chính thức hoạt động theo chế độ **fail-closed**: gói không thể xác minh sẽ không bao giờ tải. Việc thực thi phía thứ ba tuân theo `LUMIBASE_EXT_SIGNATURE_POLICY` (mặc định `require`, hoặc `warn`). Namespace `lumibase-` được bảo lưu: cộng đồng `/marketplace/submit` sẽ từ chối nó, và các extension chính thức có `autoInstall`/`enabledByDefault` sẽ được cài đặt trong quá trình setup / khi tạo site bởi reconciler. Ký gói với `@lumibase/extension-cli` (`lumibase-ext keygen|sign|verify`).
 
+Một lần `POST /extensions` trực tiếp (hoặc `PATCH /extensions/:id` với bundle mới) mang metadata chữ ký trong body: `bundleSha256` (64 ký tự hex), `signature` (base64), `publisherKeyId` và `signatureAlg` (`ed25519`). Metadata này được xác minh lúc cài và lưu trên dòng dữ liệu, và mọi lần tải sau đều xác minh theo nó. Thay đổi bất kỳ trường nào trong số này sẽ được xác minh lại như một bundle mới. Nếu thiếu, site theo chính sách `require` trả `400 SIGNATURE_REQUIRED` và nêu tên các trường còn thiếu (B228).
+
 ---
 
 ## 11a. Pageviews (visitor counting)
@@ -1606,6 +1633,27 @@ Public (không có phiên làm việc; xác minh chữ ký hoặc trạng thái 
 | `POST` | `/api/v1/integrations/git/webhook/:provider/:siteId/:integrationId` | Bộ nhận webhook — GitHub HMAC-SHA256 (`X-Hub-Signature-256`) / GitLab token (`X-Gitlab-Token`); idempotent theo delivery id |
 
 Môi trường xem trước là opt-in cho từng tích hợp (`sync_config.preview = true`): khi PR mở/đồng bộ, LumiBase khởi tạo một site tạm thời (`${siteId}__pr-${number}`) được phục vụ tại `/api/v1/deliver/page/${ephemeralSiteId}/...`; khi đóng/gộp PR nó sẽ bị hủy. Thất bại CI ghi lại một `agent_incident` (role `git-sync`) + một mục audit `git_ci_failed`.
+
+---
+
+## 12d. Nhập từ Figma (#758)
+
+Chỉ site admin. Biến một frame Figma thành block template (collection ẩn với
+các trường đã ánh xạ + display template). Xem
+[Nhập từ Figma](../features/figma-import.md).
+
+| Phương thức | Đường dẫn | Mô tả |
+|--------|------|-------------|
+| `GET` | `/api/v1/integrations/figma` | `{ hasToken }` |
+| `PUT/DELETE` | `/api/v1/integrations/figma/token` | Lưu `{ token }` (tool secret mã hoá `FIGMA_TOKEN` của site, không bao giờ trả về) / xoá nó |
+| `POST` | `/api/v1/integrations/figma/preview` | `{ url, collection?, label? }` → `{ collection, label, fields, displayTemplate, tokens, theme, warnings, source }`; không ghi |
+| `POST` | `/api/v1/integrations/figma/import` | `{ url, collection?, label?, addToBlocksField?: { collection, field } }` → `201`; `409 COLLECTION_EXISTS`, `404 BLOCKS_FIELD_NOT_FOUND`, `422 FIGMA_NO_FIELDS` |
+
+Lỗi Figma: `400 FIGMA_URL_INVALID`, `422 FIGMA_TOKEN_REJECTED` (cả khi chưa lưu
+token), `404 FIGMA_NOT_FOUND`, `422 FIGMA_NOT_A_FRAME`, `429 FIGMA_RATE_LIMITED`,
+`502 FIGMA_UNAVAILABLE`. Các agent skill `mapDesignTokens` (chỉ đọc) và
+`applyThemeOverrides` (được quản trị, HITL) ánh xạ `tokens` của bản xem trước
+sang theme override của Studio.
 
 ---
 

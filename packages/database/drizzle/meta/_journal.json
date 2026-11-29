@@ -314,14 +314,28 @@
       "idx": 44,
       "version": "7",
       "when": 1795939200000,
-      "tag": "0044_personalisation",
+      "tag": "0044_refresh_token_amr",
       "breakpoints": true
     },
     {
       "idx": 45,
       "version": "7",
-      "when": 1795939260000,
-      "tag": "0045_experiments",
+      "when": 1796025600000,
+      "tag": "0045_upload_claims",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1796112000000,
+      "tag": "0046_personalisation",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1796198400000,
+      "tag": "0047_experiments",
       "breakpoints": true
     }
   ]

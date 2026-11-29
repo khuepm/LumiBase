@@ -45,3 +45,11 @@ export {
   type ExperimentEventKind,
   type SendExperimentEventsOptions,
 } from './experiments';
+export {
+  CF_BEACON_SRC,
+  cfBeaconConfig,
+  cfBeaconTag,
+  injectCfBeacon,
+  isValidCfBeaconToken,
+  resolveCfBeaconToken,
+} from './cf-beacon';

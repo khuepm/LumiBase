@@ -2,7 +2,7 @@
 -- daily exposure rollup; see packages/database/src/schema/personalisation.ts.
 -- Additive, no backfill, re-runnable.
 --
--- 0044: first number after main's 0043_release_manifest on
+-- 0046: first number after main's 0045_upload_claims on
 -- epic/678-personalisation.
 --
 -- Rollback: DROP TABLE IF EXISTS lumibase_variant_exposures,

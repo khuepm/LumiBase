@@ -33,6 +33,12 @@ export async function sendTeammateInvite(opts: {
   email: string;
   /** Display name of the inviter, for the message body. */
   invitedBy?: string;
+  /**
+   * Studio link that sets the invitee's first password (`/accept-invite?token=`).
+   * Present for a pending invitation placeholder; an existing account just
+   * signs in as before.
+   */
+  acceptUrl?: string | null;
 }): Promise<InviteEmailResult> {
   const emailService = EmailService.fromEnv(opts.env);
   if (!emailService) {
@@ -60,7 +66,9 @@ export async function sendTeammateInvite(opts: {
     siteName: siteTitle,
     siteUrl,
     invitedBy: opts.invitedBy ?? siteTitle,
+    acceptUrl: opts.acceptUrl ?? '',
   };
+  const acceptUrl = opts.acceptUrl ?? '';
 
   try {
     // Prefer a stored template; fall back to a built-in message.
@@ -73,12 +81,16 @@ export async function sendTeammateInvite(opts: {
           to: [opts.email],
           inline: {
             subject: `You've been invited to ${siteTitle}`,
-            html: `<p>You've been invited to join <strong>${escape(siteTitle)}</strong> on LumiBase.</p>${
-              siteUrl ? `<p><a href="${escape(siteUrl)}">Open ${escape(siteTitle)}</a></p>` : ''
-            }<p>Sign in with this email address to accept.</p>`,
-            text: `You've been invited to join ${siteTitle} on LumiBase.${
-              siteUrl ? `\nOpen: ${siteUrl}` : ''
-            }\nSign in with this email address to accept.`,
+            html: acceptUrl
+              ? `<p>You've been invited to join <strong>${escape(siteTitle)}</strong> on LumiBase.</p><p><a href="${escape(acceptUrl)}">Accept the invitation and set your password</a></p><p>This link expires in 7 days. Ask whoever invited you for a new one if it has expired.</p>`
+              : `<p>You've been invited to join <strong>${escape(siteTitle)}</strong> on LumiBase.</p>${
+                  siteUrl ? `<p><a href="${escape(siteUrl)}">Open ${escape(siteTitle)}</a></p>` : ''
+                }<p>Sign in with this email address to accept.</p>`,
+            text: acceptUrl
+              ? `You've been invited to join ${siteTitle} on LumiBase.\nAccept the invitation and set your password: ${acceptUrl}\nThis link expires in 7 days.`
+              : `You've been invited to join ${siteTitle} on LumiBase.${
+                  siteUrl ? `\nOpen: ${siteUrl}` : ''
+                }\nSign in with this email address to accept.`,
           },
           variables: vars,
         });

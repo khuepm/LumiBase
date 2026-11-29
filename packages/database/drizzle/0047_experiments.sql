@@ -3,7 +3,7 @@
 -- one conversion); see packages/database/src/schema/experiments.ts.
 -- Additive, no backfill, re-runnable.
 --
--- 0045: follows 0044_personalisation (#762) on epic/678-personalisation.
+-- 0047: follows 0046_personalisation (#762) on epic/678-personalisation.
 --
 -- Rollback: DROP TABLE IF EXISTS lumibase_experiment_participants,
 --   lumibase_experiment_arms, lumibase_experiments;

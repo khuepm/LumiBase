@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 3
-lastUpdated: 2026-11-20T06:20:32.124Z
-contentHash: 41a7d799fc101f91
-codeVerified: 2026-11-20T06:20:32.124Z
-codeVerifiedHash: 41a7d799fc101f91
+version: 4
+lastUpdated: 2026-11-29T15:16:58.175Z
+contentHash: c88d561b23d84232
+codeVerified: 2026-11-29T15:16:58.175Z
+codeVerifiedHash: c88d561b23d84232
 codeVerifiedClaims: 16
 ---
 
@@ -193,7 +193,7 @@ that is already `completed` cannot be promoted a second time.
 
 ## Data and tenancy
 
-Migration `0045_experiments` adds three tables, each with `site_id` and
+Migration `0047_experiments` adds three tables, each with `site_id` and
 row-level security:
 
 - `lumibase_experiments`;

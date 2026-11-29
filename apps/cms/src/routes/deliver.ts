@@ -74,7 +74,10 @@ interface SectionConfig {
     collection: string;
     limit?: number;
     orderBy?: string;
-    /** Public delivery defaults to published items. */
+    /**
+     * Never honoured: delivery serves published items only, and page writes
+     * refuse any other value (#1006). Drafts are previewed with a preview token.
+     */
     status?: string;
     /** Emit a normalised `_seo` block per item (Req 14.1). */
     seo?: boolean | { jsonLdType?: string };
@@ -94,7 +97,7 @@ interface DeliveryItemRow {
   updatedAt: Date;
 }
 
-function clampLimit(limit: unknown): number {
+export function clampLimit(limit: unknown): number {
   if (typeof limit !== 'number' || !Number.isFinite(limit)) return DEFAULT_SECTION_LIMIT;
   return Math.min(Math.max(Math.floor(limit), 1), MAX_SECTION_LIMIT);
 }
@@ -119,7 +122,7 @@ function fieldExpression(name: string): SQL | undefined {
   }
 }
 
-function buildSort(orderBy?: string) {
+export function buildSort(orderBy?: string) {
   if (!orderBy) return [desc(schema.items.updatedAt)];
   const direction = orderBy.startsWith('-') ? 'desc' : 'asc';
   const field = orderBy.replace(/^-/, '');
@@ -636,6 +639,9 @@ deliverRouter.get('/page/:site_id/:slug', async (c) => {
   const audienceEdgeUrl = personal.active ? edgeUrlWithAudience(canonicalEdgeUrl, personal.token) : canonicalEdgeUrl;
   const edgeUrl = experiments.active ? edgeUrlWithExperiments(audienceEdgeUrl, experiments.token) : audienceEdgeUrl;
   const edgeRequest = new Request(edgeUrl, { method: 'GET' });
+  // Preview reads (`?preview=true`, `?draft=true`) bypass every shared cache in
+  // both directions: they must show a save at once, and their response must
+  // not become the copy the next visitor gets.
   const useDeliverCache = policy.cacheable && !isPreview;
   const appCache = useDeliverCache ? runtime?.cache : undefined;
   const variantHash = await deliveryVariantHash({
@@ -675,7 +681,7 @@ deliverRouter.get('/page/:site_id/:slug', async (c) => {
   };
 
   // Tier 1b — HTTP edge cache (Req 1.6): only for cacheable public traffic.
-  if (policy.cacheable && edgeCache) {
+  if (useDeliverCache && edgeCache) {
     const cached = await edgeCache.match(edgeRequest);
     if (cached) {
       // The edge key carries no request headers, so revalidation is answered
@@ -759,6 +765,11 @@ deliverRouter.get('/page/:site_id/:slug', async (c) => {
     const uncached = await buildPagePayload(db, siteId, page, withProvenance, payloadPersonal, experiments);
     experimentsHeader(c, uncached);
     return c.json(uncached);
+  }
+
+  if (isPreview) {
+    c.header('Cache-Control', 'no-store');
+    return c.json(await buildPagePayload(db, siteId, page, withProvenance));
   }
 
   const fingerprint = await contentFingerprint(db, siteId);

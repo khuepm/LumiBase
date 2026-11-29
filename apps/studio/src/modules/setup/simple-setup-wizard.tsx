@@ -1,6 +1,7 @@
 import { getApiBaseUrl } from '@/lib/api-base';
 import {
   AlertTriangle,
+  ArrowRight,
   BookOpen,
   Check,
   Copy,
@@ -23,6 +24,7 @@ import {
   type ReactNode,
 } from 'react';
 import { z } from 'zod';
+import type { SetupInviteRole } from '@lumibase/contracts';
 import {
   accountSchema,
   evaluatePasswordRules,
@@ -61,6 +63,7 @@ import {
   getEmailIdentityModeDraft,
   getPolicyDraft,
   inferActivePreset,
+  PRESET_EMAIL_IDENTITY_MODE,
   setEmailIdentityModeDraft,
   setPolicyDraft,
   type EmailIdentityMode,
@@ -74,7 +77,7 @@ import { defaultSiteUrl } from './default-site-url';
 
 type SimpleStep = 'essentials' | 'review' | 'recovery';
 
-type InviteRole = 'admin' | 'member';
+type InviteRole = SetupInviteRole;
 
 interface InviteDraft {
   email: string;
@@ -94,8 +97,10 @@ interface SimpleSetupDraft {
  * docs route is added in-app these can point there instead.
  */
 const DOCS_BASE_URL = 'https://docs.lumibase.dev';
-const DOCS_SECURITY_URL = 'https://docs.lumibase.dev/setup/security-presets';
-const DOCS_USERS_URL = 'https://docs.lumibase.dev/setup/users';
+// The docs site serves pages at `/<locale>/docs/<path>/` (#1039: the old
+// `/setup/*` paths never existed and 404'd).
+const DOCS_SECURITY_URL = `${DOCS_BASE_URL}/en/docs/security/security-presets/`;
+const DOCS_USERS_URL = `${DOCS_BASE_URL}/en/docs/security/user-management/`;
 
 interface SetupCompleteResponse {
   user: {
@@ -166,6 +171,14 @@ export function SimpleSetupWizard() {
     setEmailIdentityModeDraft(mode);
     setEmailIdentityMode(mode);
   }, []);
+  const handlePresetChange = useCallback(
+    (preset: PolicyPresetId) => {
+      setSecurityPreset(preset);
+      // Strict and above default to one account per mailbox (#1041).
+      handleEmailIdentityModeChange(PRESET_EMAIL_IDENTITY_MODE[preset]);
+    },
+    [handleEmailIdentityModeChange],
+  );
   const [draft, setDraft] = useState<SimpleSetupDraft | null>(null);
   const [invites, setInvites] = useState<InviteDraft[]>([]);
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -348,7 +361,7 @@ export function SimpleSetupWizard() {
               submitError={submitError}
               isSubmitting={isSubmitting}
               onBack={() => setStep('essentials')}
-              onPresetChange={setSecurityPreset}
+              onPresetChange={handlePresetChange}
               onInvitesChange={setInvites}
               onComplete={handleComplete}
               onAdvancedSetup={() => {
@@ -726,6 +739,14 @@ function ReviewStep({
             you need custom webhook notifications, anomaly thresholds, or exact
             lockout windows before the first admin account is created.
           </p>
+          <button
+            type="button"
+            onClick={onAdvancedSetup}
+            className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-amber-400 bg-white/60 px-3 py-1.5 text-sm font-medium text-amber-900 transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:border-amber-600 dark:bg-amber-900/40 dark:text-amber-100 dark:hover:bg-amber-900/70"
+          >
+            Switch to advanced setup
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </button>
         </div>
       </aside>
 
@@ -761,9 +782,11 @@ function ReviewStep({
   );
 }
 
-const INVITE_ROLE_OPTIONS: ReadonlyArray<{ value: InviteRole; label: string }> = [
-  { value: 'member', label: 'Member' },
-  { value: 'admin', label: 'Admin' },
+// Highest role first (#1042). A new row still defaults to Member.
+const INVITE_ROLE_OPTIONS: ReadonlyArray<{ value: InviteRole; label: string; description: string }> = [
+  { value: 'owner', label: 'Owner', description: 'Owns the organization: every site and project, its members, keys and billing.' },
+  { value: 'admin', label: 'Admin', description: 'Administrator of this site, without organization ownership.' },
+  { value: 'member', label: 'Member', description: 'Standard Studio access, without admin privileges.' },
 ];
 
 /**
@@ -827,6 +850,17 @@ function InviteUsersSection({
       </div>
 
       {invites.length > 0 ? (
+        <dl className="space-y-1 text-xs" aria-label="Invite roles">
+          {INVITE_ROLE_OPTIONS.map((option) => (
+            <div key={option.value} className="flex gap-1.5">
+              <dt className="font-medium text-foreground">{option.label}</dt>
+              <dd className="text-muted-foreground">{option.description}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+
+      {invites.length > 0 ? (
         <ul className="space-y-2">
           {invites.map((invite, index) => {
             const showInvalid =
@@ -865,7 +899,7 @@ function InviteUsersSection({
                   className={inputClass(false, 'sm:w-36')}
                 >
                   {INVITE_ROLE_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
+                    <option key={option.value} value={option.value} title={option.description}>
                       {option.label}
                     </option>
                   ))}
