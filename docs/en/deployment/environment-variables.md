@@ -1,11 +1,11 @@
 ---
-version: 29
-lastUpdated: 2026-11-23T15:00:08.272Z
+version: 30
+lastUpdated: 2026-11-29T09:41:14.017Z
 sourceLang: en
-contentHash: 4d08d55068c60af9
-codeVerified: 2026-11-23T15:00:08.272Z
-codeVerifiedHash: 4d08d55068c60af9
-codeVerifiedClaims: 104
+contentHash: 1036cdcd4136a37e
+codeVerified: 2026-11-29T09:41:14.017Z
+codeVerifiedHash: 1036cdcd4136a37e
+codeVerifiedClaims: 106
 ---
 
 # Environment Variables Reference
@@ -24,7 +24,7 @@ This page documents every environment variable and Cloudflare binding used by Lu
 |----------|----------|---------|-------------|
 | `LUMIBASE_ENV` | ✓ | — | Environment label: `development`, `staging`, `production` |
 | `LUMIBASE_RUNTIME` | Docker only | `cloudflare` | `docker` for Node.js/Docker; Cloudflare Workers infers from bindings |
-| `CORS_ALLOWED_ORIGINS` | ✓ in production | — | Comma-separated browser origins allowed to call the API; `*` is rejected in production. On Docker, when unset, the image entrypoint uses this deployment's own origin (`LUMIBASE_PUBLIC_URL`, then the platform's public URL) — the Studio is served from that origin. A value with no host, such as `https://`, counts as unset |
+| `CORS_ALLOWED_ORIGINS` | ✓ in production | — | Comma-separated browser origins allowed to call the API; `*` is rejected in production. On Docker, when unset, the image entrypoint uses this deployment's own origin (`LUMIBASE_PUBLIC_URL`, then the platform's public URL) — the Studio is served from that origin. A value with no host, such as `https://`, counts as unset. Separately, a request whose `Host` is an active domain of a site also accepts, as its origin, another active domain of that same site — exactly `https://<host>` on the default port, never a wildcard, and not when `X-Lumi-Site` names another site (`apps/cms/src/config/cors-site-domains.ts`) |
 | `LUMIBASE_PUBLIC_URL` | ✗ | — | Public origin of this deployment, e.g. `https://cms.example.com`. Read by the image entrypoint to default `CORS_ALLOWED_ORIGINS` and to print the setup wizard URL. Without it the entrypoint uses `RENDER_EXTERNAL_URL`, `RAILWAY_PUBLIC_DOMAIN` or `FLY_APP_NAME` when the platform sets them. See [One-click deploys](./one-click.md). The server also uses it to build the MCP OAuth resource URI (`<origin>/api/v1/mcp…`) that a token's `aud` must match. Without it that origin comes from the request (upgraded to `https` by `X-Forwarded-Proto`), so **set it behind a TLS-terminating proxy** when you use the [remote MCP connector](../agent-setup/oauth-connector.md) |
 | `JWT_SECRET` | ✓ | — | Secret for signing/verifying application JWTs. Min 32 chars. **For Cloudflare production, set with `wrangler secret put JWT_SECRET --env production`; never commit or place in `[env.production.vars]`.** |
 | `LUMIBASE_DEV_AUTH` | Local dev only | `false` | Set to `true` to bypass Logto auth in local dev. **Never enable in production; `pnpm release:check` fails if production resolves to `true`.** |
