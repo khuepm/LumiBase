@@ -1,10 +1,10 @@
 ---
-version: 63
-lastUpdated: 2026-11-19T08:59:51.572Z
+version: 64
+lastUpdated: 2026-11-29T14:49:05.070Z
 sourceLang: en
-contentHash: 4332c321ef301d10
-codeVerified: 2026-11-19T08:59:51.572Z
-codeVerifiedHash: 4332c321ef301d10
+contentHash: 227d6f9fdd92e7db
+codeVerified: 2026-11-29T14:49:05.070Z
+codeVerifiedHash: 227d6f9fdd92e7db
 codeVerifiedClaims: 662
 ---
 
@@ -690,9 +690,9 @@ matching negative-cache tombstones immediately.
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/v1/pages` | List pages for the active site |
-| `POST` | `/api/v1/pages` | Create `{ slug, title, layoutConfig? }` |
+| `POST` | `/api/v1/pages` | Create `{ slug, title, layoutConfig? }`. `403 SOURCE_FORBIDDEN` when a section `source` names a collection the caller cannot read in full (every field, no row filter) |
 | `GET` | `/api/v1/pages/:id` | Get one page |
-| `PATCH` | `/api/v1/pages/:id` | Partial update (`slug` / `title` / `layoutConfig`) |
+| `PATCH` | `/api/v1/pages/:id` | Partial update (`slug` / `title` / `layoutConfig`). `403 SOURCE_FORBIDDEN` when the new layout adds a `source` on a collection the caller cannot read in full; sources the page already had are not re-checked |
 | `DELETE` | `/api/v1/pages/:id` | Delete page |
 
 Slug shape matches the Delivery guard (`^[a-z0-9]+(?:[/_-][a-z0-9]+)*$`, ≤200).
