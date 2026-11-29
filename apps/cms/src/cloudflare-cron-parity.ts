@@ -18,6 +18,8 @@ import { formatSafeError } from '@lumibase/contracts/utils';
  * - `sweepAllSites` (deployment status): guarded updates, idempotent.
  * - `runCdcDispatchSweep`: best-effort lane lock, at-least-once delivery by design.
  * - `sweepDueVetoCommits`: `pending → deciding` claim per approval (B131).
+ * - `reconcileBackendTemplateInstallations`: idempotent effects, conditional
+ *   `effects_completed_at` mark (epic #900 review).
  *
  * Cadence differs from Docker where Workers cannot match it: the shortest
  * Cron Trigger is one minute (Docker polls deployments and CDC every 30s), and
@@ -103,6 +105,12 @@ const vetoCommits: Sweep = async ({ db, runtime }) => {
   return sweepDueVetoCommits({ db, cache: runtime.cache, search: runtime.search, queue: runtime.queue });
 };
 
+/** Backend template installs whose post-commit effects a dead worker left owed (epic #900). */
+const templateInstallEffects: Sweep = async ({ db, runtime }) => {
+  const { reconcileBackendTemplateInstallations } = await import('./services/backend-templates/installer');
+  return reconcileBackendTemplateInstallations({ db, cache: runtime.cache, edgeCache: runtime.edgeCache, queue: runtime.queue });
+};
+
 /** Retention policies (Req 12.2). Docker runs it hourly at :17. */
 const retention: Sweep = async ({ db, runtime }) => {
   const { sweepRetention } = await import('./services/scheduler-worker');
@@ -126,6 +134,7 @@ export const MINUTE_SWEEPS: Record<string, Sweep> = {
 /** Sweeps Docker runs every five minutes. */
 export const FIVE_MINUTE_SWEEPS: Record<string, Sweep> = {
   'veto-sweep': vetoCommits,
+  'backend-template-effects-sweep': templateInstallEffects,
 };
 
 /** Sweeps Docker runs hourly. */

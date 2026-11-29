@@ -10,7 +10,7 @@ Acceptance matrix for epic #900, keyed to the `BTxx-ACyy` IDs in
 |---|---|
 | Recorded | 2026-11-19 |
 | Runtime | Node v22.23.4, pnpm 9.12.0, PostgreSQL 16.15 (real server, not a mock) |
-| DB | `lumibase_e900`, migrated through `0046` with `packages/database/migrations/rls-policies.sql` |
+| DB | `lumibase_e900`, migrated through `0046` with `packages/database/migrations/rls-policies.sql` (2026-11-19). Re-run 2026-11-29 after syncing with `main` (v2.3.0): migrated through `0049` |
 | Storage / runtime supported | `jsonb` storage only; transactional runtime (Docker/Node with PostgreSQL). A runtime without `db.transaction` is refused (`INCOMPATIBLE_RUNTIME`) |
 
 Commands (`DATABASE_URL` points at the DB above):
@@ -88,7 +88,13 @@ Run on 2026-11-19 against PostgreSQL 16.15:
    - Result: the hash is identical before and after (`90f52c5c599ecb125a186f18066bbd03`), and there are 0 templates, plans and installations.
    - The re-run reports "Nothing to apply: the schema is already current."
 3. **Backfill:** none needed. The tables are new, and no existing row is rewritten.
-4. **Numbering:** migrations `0044`–`0046` are numbered after the epic base. They will be renumbered when the epic lands on `main`.
+4. **Numbering:** migrations `0044`–`0046` were numbered after the epic base. Syncing with `main` (2026-11-29), where `0044_refresh_token_amr` and `0045_upload_claims` had landed, renumbered them `0046`–`0048`; the review hardening adds `0049`.
+
+### Re-run after syncing with `main` (2026-11-29, PostgreSQL 16)
+
+1. **Fresh DB, migrated twice:** 50 applied migrations; 8 RLS policies on the 4 `lumibase_backend_template*` tables; the second run applies nothing.
+2. **Upgrade from `main`'s head:** `MIGRATE_TARGET=0045_upload_claims` (46 migrations, no template tables), add a site with a collection and a published item, then migrate to head: 4 migrations applied, the collections/fields/items/relations hash is identical before and after (`ebc83e6b7035ae9c6328d41305498030`), 0 templates, plans and installations; the re-run applies nothing.
+3. **`0049` scrub on legacy rows:** from `0048`, a plan and an installation holding two seed packs (`demo`, `private`). After `0049`: the schema-only open plan keeps no pack and is `invalidated`; the `demo` plan and its installation baseline keep only `demo`; `effects_completed_at` is NULL (the sweep replays the idempotent effects once).
 
 ## Release gate (BT09-AC07)
 

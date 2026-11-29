@@ -72,6 +72,19 @@ export function selectedSeedPack(input: Pick<TemplatePlanInput, 'seedMode' | 'se
   return input.seedPack ?? null;
 }
 
+/**
+ * The part of a template an install may keep (epic #900 review, P1): the
+ * schema plus ONLY the selected seed pack. Plans and installation baselines
+ * are stored in the TARGET site, so a pack the caller did not choose — from a
+ * private template of another site — must never be copied there. Schema-only
+ * keeps no seed pack at all. Pure: the input is not modified.
+ */
+export function restrictSeedPacks(template: BackendTemplate, seedPack: string | null): BackendTemplate {
+  const { seedPacks, ...rest } = template;
+  const kept = seedPack && seedPacks?.[seedPack] ? { [seedPack]: seedPacks[seedPack]! } : null;
+  return (kept ? { ...rest, seedPacks: kept } : rest) as BackendTemplate;
+}
+
 export type TemplateRef = z.infer<typeof TemplateRefSchema>;
 export type TemplateNamespace = z.infer<typeof TemplateNamespaceSchema>;
 export type TemplatePlanInput = z.infer<typeof TemplatePlanInputSchema>;

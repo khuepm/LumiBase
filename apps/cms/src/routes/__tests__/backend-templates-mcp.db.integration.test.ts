@@ -5,7 +5,9 @@ import { and, eq, inArray, like, sql } from 'drizzle-orm';
 import {
   agentApprovals,
   aiApprovals,
+  backendTemplateInstallations,
   backendTemplatePlans,
+  backendTemplateRevisions,
   collections,
   items,
   organizations,
@@ -28,6 +30,7 @@ import { withStudioAccess } from '../../middleware/studio-access';
 import { withControlPlaneAccessGuard } from '../../middleware/control-plane-access-guard';
 import { CONTENT_OS_SETTINGS_KEY } from '../../services/feature-flags';
 import { provisionSite } from '../../services/site-provisioning';
+import { BackendTemplateCatalogService } from '../../services/backend-templates/catalog-service';
 import { agentRouter } from '../agent';
 import { backendTemplatesRouter } from '../backend-templates';
 import { mcpRouter } from '../mcp';
@@ -42,6 +45,8 @@ import { mcpRouter } from '../mcp';
 
 const ORG = 'org_906_mcp';
 const SITE = 'site_906_mcp';
+/** A second site whose PRIVATE catalog is the template source. */
+const SRC = 'site_906_src';
 const ADMIN = 'usr_906_admin';
 const ADMIN2 = 'usr_906_admin2';
 const MEMBER = 'usr_906_member';
@@ -138,7 +143,8 @@ describe.skipIf(!hasDbIntegrationUrl)('#906 backend template MCP tools — real 
   }
 
   async function clean() {
-    await db.delete(sites).where(eq(sites.id, SITE));
+    await db.delete(backendTemplateRevisions).where(eq(backendTemplateRevisions.siteId, SRC));
+    await db.delete(sites).where(inArray(sites.id, [SITE, SRC]));
     await db.delete(organizations).where(eq(organizations.id, ORG));
     await db.delete(users).where(inArray(users.id, [ADMIN, ADMIN2, MEMBER]));
   }
@@ -319,6 +325,58 @@ describe.skipIf(!hasDbIntegrationUrl)('#906 backend template MCP tools — real 
     expect(second.data.id).toBe(first.data.id);
     expect((await collectionNames('o_')).length).toBe(8);
     expect(await itemCount()).toBe(0);
+  });
+
+  it('review P1 — private template of another site: only the chosen pack reaches the target, and source access is re-checked at approval', async () => {
+    const src = await provisionSite(db, { id: SRC, name: '906 source', organizationId: ORG });
+    await db.insert(userSites).values([{ userId: ADMIN, siteId: SRC, roleId: src.administratorRoleId }]);
+    const catalog = new BackendTemplateCatalogService({ db, siteId: SRC, userId: ADMIN });
+    const withPacks = {
+      ...blogTemplate(),
+      seedPacks: {
+        demo: { records: [{ key: 'n1', collection: 'notes', values: { title: 'Public demo note' } }] },
+        internal: { records: [{ key: 'n2', collection: 'notes', values: { title: 'SOURCE-SITE PRIVATE NOTE' } }] },
+      },
+    };
+    await catalog.publish((await catalog.createDraft(withPacks)).id);
+    const ref = { source: 'site', sourceSiteId: SRC, slug: 'tiny-blog', version: '1.0.0' };
+
+    // An admin of the target without access to SRC cannot even see the template.
+    const hidden = await call(ADMIN2, 'planBackendTemplate', { template: ref, targetSiteId: SITE });
+    expect(hidden.isError, JSON.stringify(hidden)).toBe(true);
+    expect(hidden.code).toBe('NOT_FOUND');
+
+    // Schema-only from SRC: nothing of either pack is stored in the target.
+    const plan = await call(ADMIN, 'planBackendTemplate', { template: ref, targetSiteId: SITE, namespace: { prefix: 'x_' } });
+    expect(plan.status, plan.message).toBe('executed');
+    const [stored] = await db.select().from(backendTemplatePlans).where(eq(backendTemplatePlans.id, plan.data.planId));
+    expect(JSON.stringify(stored)).not.toMatch(/PRIVATE NOTE|Public demo note/);
+
+    // Requester loses admin in the SOURCE site before the decision → nothing installed.
+    const parked = await call(ADMIN, 'instantiateBackendTemplate', { planId: plan.data.planId, expect: plan.data.binding });
+    expect(parked.status).toBe('pending_approval');
+    await db.update(userSites).set({ roleId: src.memberRoleId }).where(and(eq(userSites.userId, ADMIN), eq(userSites.siteId, SRC)));
+    const decided = await decide(ADMIN2, parked.agentApprovalId!, 'approved');
+    expect(decided.status).toBeGreaterThanOrEqual(400);
+    expect(JSON.stringify(decided.json)).toMatch(/FORBIDDEN|source template catalog/);
+    expect(await collectionNames('x_')).toEqual([]);
+
+    // Access restored, pack "demo" chosen: installed, and only "demo" is in the target.
+    await db.update(userSites).set({ roleId: src.administratorRoleId }).where(and(eq(userSites.userId, ADMIN), eq(userSites.siteId, SRC)));
+    const seeded = await call(ADMIN, 'planBackendTemplate', { template: ref, targetSiteId: SITE, namespace: { prefix: 'y_' }, seedMode: 'pack', seedPack: 'demo' });
+    const parked2 = await call(ADMIN, 'instantiateBackendTemplate', { planId: seeded.data.planId, expect: seeded.data.binding });
+    expect((await decide(ADMIN2, parked2.agentApprovalId!, 'approved')).status).toBe(200);
+    const installation = await call(ADMIN, 'getBackendTemplateInstallation', { installationId: seeded.data.planId });
+    expect(Object.keys(installation.data.baseline.seedPacks)).toEqual(['demo']);
+    const rest = await request(`/api/v1/backend-templates/installations/${installation.data.id}`, ADMIN);
+    expect(rest.status).toBe(200);
+    expect(JSON.stringify(rest.json)).not.toContain('SOURCE-SITE PRIVATE NOTE');
+    const targetRows = [
+      ...(await db.select().from(backendTemplatePlans).where(eq(backendTemplatePlans.siteId, SITE))),
+      ...(await db.select().from(backendTemplateInstallations).where(eq(backendTemplateInstallations.siteId, SITE))),
+      ...(await db.select().from(items).where(eq(items.siteId, SITE))),
+    ];
+    expect(JSON.stringify(targetRows)).not.toContain('SOURCE-SITE PRIVATE NOTE');
   });
 
   it('BT06-AC06 — missing site: no destination → MISSING_INPUT with guidance; no default site, no plan', async () => {

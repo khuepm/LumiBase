@@ -194,6 +194,7 @@ async function main() {
   let rotationTask: ScheduledTask | undefined;
   let pageviewFlushTask: ScheduledTask | undefined;
   let vetoSweepTask: ScheduledTask | undefined;
+  let templateEffectsSweepTask: ScheduledTask | undefined;
   let claimSweepTask: ScheduledTask | undefined;
   let staleRunSweepTask: ScheduledTask | undefined;
   let questionSweepTask: ScheduledTask | undefined;
@@ -457,6 +458,36 @@ async function main() {
         await sweepDueVetoCommits(vetoWorkerDeps).catch((err) => {
           console.error('[veto-sweep] failed', formatSafeError(err));
         });
+      },
+      lockOpts,
+    ),
+  );
+
+  // ── Backend template install effects (epic #900 review P1) ───────────────
+  //
+  // An install commits schema, seed, provenance, audit and CDC outbox rows in
+  // one transaction; cache invalidation and the CDC dispatch nudge run after
+  // commit. A process dying in between leaves `effects_completed_at` NULL —
+  // this sweep pays that debt (idempotent effects, conditional mark).
+  const { reconcileBackendTemplateInstallations } = await import('./services/backend-templates/installer');
+  templateEffectsSweepTask = cron.schedule(
+    '*/5 * * * *',
+    leaderLockedCallback(
+      'backend-template-effects-sweep',
+      240_000,
+      async () => {
+        await reconcileBackendTemplateInstallations({
+          db: rotatorDb,
+          cache: runtime.cache,
+          edgeCache: runtime.edgeCache,
+          queue: runtime.queue,
+        })
+          .then((summary) => {
+            if (summary.scanned > 0) console.log('[backend-template-effects-sweep] pass', JSON.stringify(summary));
+          })
+          .catch((err) => {
+            console.error('[backend-template-effects-sweep] failed', formatSafeError(err));
+          });
       },
       lockOpts,
     ),
@@ -787,6 +818,7 @@ async function main() {
     rotationTask?.stop();
     pageviewFlushTask?.stop();
     vetoSweepTask?.stop();
+    templateEffectsSweepTask?.stop();
     claimSweepTask?.stop();
     staleRunSweepTask?.stop();
     questionSweepTask?.stop();

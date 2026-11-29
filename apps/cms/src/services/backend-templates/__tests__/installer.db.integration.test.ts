@@ -24,7 +24,14 @@ import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/he
 import { SchemaService } from '../../schema-service';
 import { BackendTemplateCatalogService } from '../catalog-service';
 import { BackendTemplatePlanner } from '../planner';
-import { BackendTemplateInstaller, InstallError, type InstallStep, type InstallerDeps, type SeedHook } from '../installer';
+import {
+  BackendTemplateInstaller,
+  InstallError,
+  reconcileBackendTemplateInstallations,
+  type InstallStep,
+  type InstallerDeps,
+  type SeedHook,
+} from '../installer';
 
 /**
  * #904 (BT04) — atomic, governed installation against REAL PostgreSQL:
@@ -52,7 +59,11 @@ const blog = {
     ],
     relations: [{ manyCollection: 'articles', manyField: 'writer', oneCollection: 'writers', type: 'm2o' }],
   },
-  seedPacks: { demo: { records: [{ key: 'w1', collection: 'writers', values: { name: 'Ada' } }] } },
+  seedPacks: {
+    demo: { records: [{ key: 'w1', collection: 'writers', values: { name: 'Ada' } }] },
+    // Site A's private sample data: never chosen below, so it must never reach B.
+    internal: { records: [{ key: 'w2', collection: 'writers', values: { name: 'Private sample of site A' } }] },
+  },
 };
 
 describe.skipIf(!hasDbIntegrationUrl)('#904 backend template installer — DB integration', () => {
@@ -93,7 +104,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#904 backend template installer — DB in
   const planner = () => new BackendTemplatePlanner({ db, siteId: B, userId: ADMIN, dbForSite: () => db, canReadSourceCatalog: async () => true, cmsVersion: '2.2.0' });
   const plan = async (over: Record<string, unknown> = {}) =>
     (await planner().plan({ template: { source: 'site', sourceSiteId: A, slug: 'blog', version: '1.0.0' } as never, targetSiteId: B, ...over })).plan;
-  const installer = (over: Partial<InstallerDeps> = {}) => new BackendTemplateInstaller({ db, siteId: B, userId: ADMIN, authorize: async () => true, ...over });
+  const installer = (over: Partial<InstallerDeps> = {}) => new BackendTemplateInstaller({ db, siteId: B, userId: ADMIN, authorize: async () => true, authorizeSource: async () => true, ...over });
 
   /** Test seed hook: writes items through the transaction (BT05 supplies the real one). */
   const seedStub: SeedHook = async ({ tx, siteId, template, pack }) => {
@@ -238,6 +249,108 @@ describe.skipIf(!hasDbIntegrationUrl)('#904 backend template installer — DB in
     // Replays do not dispatch again.
     await installer({ cache, queue: queue as never }).install({ planId: p.id, idempotencyKey: 'ok' });
     expect(queue.enqueue).toHaveBeenCalledTimes(1);
+  });
+
+  it('review P1 — crash between commit and effects: the installation records the debt, a retry pays it once', async () => {
+    const cache = new MemoryCacheProvider();
+    const queue = { enqueue: vi.fn(async () => undefined) };
+    const live = new SchemaService({ db, siteId: B, cache });
+    expect(await live.getCompiled('writers')).toBeNull(); // negative-cached
+
+    const p = await plan();
+    const dying = installer({ cache, queue: queue as never, onStep: (s) => { if (s === 'committed') throw new Error('worker died after commit'); } });
+    await expect(dying.install({ planId: p.id, idempotencyKey: 'die-after-commit' })).rejects.toThrow('worker died after commit');
+    // Committed: schema, provenance and the success audit — effects still owed.
+    const [owed] = await db.select().from(backendTemplateInstallations).where(eq(backendTemplateInstallations.siteId, B));
+    expect(owed).toMatchObject({ planId: p.id, effectsCompletedAt: null });
+    expect(await db.select().from(auditLog).where(and(eq(auditLog.siteId, B), eq(auditLog.event, 'backend_template_installed')))).toHaveLength(1);
+    expect(queue.enqueue).not.toHaveBeenCalled();
+    expect(await live.getCompiled('writers')).toBeNull(); // stale cache: the debt is real
+
+    const retry = await installer({ cache, queue: queue as never }).install({ planId: p.id, idempotencyKey: 'die-after-commit' });
+    expect(retry).toMatchObject({ replayed: true, installation: { id: owed!.id } });
+    expect(retry.installation.effectsCompletedAt).toBeInstanceOf(Date);
+    expect(queue.enqueue).toHaveBeenCalledTimes(1);
+    expect(await live.getCompiled('writers')).toMatchObject({ name: 'writers' });
+    // Paid once: another replay runs nothing, and no second success audit.
+    await installer({ cache, queue: queue as never }).install({ planId: p.id, idempotencyKey: 'die-after-commit' });
+    expect(queue.enqueue).toHaveBeenCalledTimes(1);
+    expect(await db.select().from(auditLog).where(and(eq(auditLog.siteId, B), eq(auditLog.event, 'backend_template_installed')))).toHaveLength(1);
+  });
+
+  it('review P1 — with no retry, the reconcile sweep pays owed effects after the grace period, once', async () => {
+    const cache = new MemoryCacheProvider();
+    const queue = { enqueue: vi.fn(async () => undefined) };
+    const live = new SchemaService({ db, siteId: B, cache });
+    expect(await live.getCompiled('writers')).toBeNull();
+    const p = await plan();
+    await expect(installer({ cache, queue: queue as never, onStep: (s) => { if (s === 'committed') throw new Error('died'); } })
+      .install({ planId: p.id, idempotencyKey: 'swept' })).rejects.toThrow('died');
+
+    // Inside the grace period an in-flight install is left to its request.
+    expect(await reconcileBackendTemplateInstallations({ db, cache, queue: queue as never })).toMatchObject({ completed: 0 });
+    expect(queue.enqueue).not.toHaveBeenCalled();
+
+    const later = () => new Date(Date.now() + 10 * 60 * 1000);
+    const pass = await reconcileBackendTemplateInstallations({ db, cache, queue: queue as never, now: later });
+    expect(pass.completed).toBeGreaterThanOrEqual(1);
+    expect(queue.enqueue).toHaveBeenCalledWith(expect.any(String), 'dispatch', { siteId: B });
+    expect(await live.getCompiled('writers')).toMatchObject({ name: 'writers' });
+    const [row] = await db.select().from(backendTemplateInstallations).where(eq(backendTemplateInstallations.siteId, B));
+    expect(row!.effectsCompletedAt).toBeInstanceOf(Date);
+    const calls = queue.enqueue.mock.calls.length;
+    await reconcileBackendTemplateInstallations({ db, cache, queue: queue as never, now: later });
+    expect(queue.enqueue.mock.calls.length).toBe(calls);
+  });
+
+  it('review P1 — a failed effect leaves the debt for the sweep instead of marking it paid', async () => {
+    const cache = new MemoryCacheProvider();
+    const queue = { enqueue: vi.fn(async () => { throw new Error('queue down'); }) };
+    const p = await plan();
+    const { installation } = await installer({ cache, queue: queue as never }).install({ planId: p.id, idempotencyKey: 'queue-down' });
+    expect(installation.effectsCompletedAt).toBeNull();
+    const ok = { enqueue: vi.fn(async () => undefined) };
+    await reconcileBackendTemplateInstallations({ db, cache, queue: ok as never, now: () => new Date(Date.now() + 600_000) });
+    const [row] = await db.select().from(backendTemplateInstallations).where(eq(backendTemplateInstallations.id, installation.id));
+    expect(row!.effectsCompletedAt).toBeInstanceOf(Date);
+  });
+
+  it('review P1 — only the chosen seed pack is stored in the target: schema-only stores none', async () => {
+    const schemaOnly = await plan();
+    expect(schemaOnly.snapshot).not.toHaveProperty('seedPacks');
+    expect(JSON.stringify(schemaOnly)).not.toContain('Private sample of site A');
+    expect(schemaOnly.digest).not.toBe(schemaOnly.snapshotDigest); // identity of the source revision ≠ what B stores
+    const a = await installer().install({ planId: schemaOnly.id, idempotencyKey: 'redact-none' });
+    expect(a.installation.baseline).not.toHaveProperty('seedPacks');
+    expect(JSON.stringify(a.installation)).not.toContain('Ada');
+
+    const seeded = await plan({ seedPack: 'demo', namespace: { prefix: 'demo_' } });
+    expect(Object.keys((seeded.snapshot as { seedPacks: object }).seedPacks)).toEqual(['demo']);
+    const b = await installer({ seed: seedStub }).install({ planId: seeded.id, idempotencyKey: 'redact-demo' });
+    expect(Object.keys((b.installation.baseline as { seedPacks: object }).seedPacks)).toEqual(['demo']);
+    // Nothing of the unchosen pack anywhere in B: plans, installations, items, audit.
+    for (const table of [backendTemplatePlans, backendTemplateInstallations, items, auditLog] as const) {
+      const rows = await db.select().from(table as typeof items).where(eq((table as typeof items).siteId, B));
+      expect(JSON.stringify(rows), 'leak').not.toContain('Private sample of site A');
+    }
+  });
+
+  it('review P1 — losing read access to the source catalog after planning stops the install under the lock', async () => {
+    const p = await plan();
+    const before = await snapshot();
+    await expect(installer({ authorizeSource: async () => false }).install({ planId: p.id, idempotencyKey: 'src-revoked' }))
+      .rejects.toMatchObject({ code: 'FORBIDDEN', status: 403 });
+    // No source check wired at all is refused too (fail closed).
+    const p2 = await plan({ namespace: { prefix: 'z_' } });
+    await expect(installer({ authorizeSource: undefined }).install({ planId: p2.id, idempotencyKey: 'src-unwired' }))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(await snapshot()).toEqual(before);
+    expect((await planner().get(p.id)).status).toBe('invalidated');
+    // A plan whose stored snapshot was altered is refused.
+    const p3 = await plan({ namespace: { prefix: 'w_' } });
+    await db.update(backendTemplatePlans).set({ snapshot: { ...(p3.snapshot as object), displayName: 'tampered' } }).where(eq(backendTemplatePlans.id, p3.id));
+    await expect(installer().install({ planId: p3.id, idempotencyKey: 'tampered' })).rejects.toMatchObject({ code: 'STALE_PLAN' });
+    expect(await snapshot()).toEqual(before);
   });
 
   it('a seeded plan without a seed writer is refused before any write', async () => {

@@ -18,6 +18,7 @@ import { BackendTemplateInstaller, InstallError } from '../services/backend-temp
 import { createSeedWriter } from '../services/backend-templates/seed-writer';
 import type { BackendTemplateToolContext } from '../services/backend-templates/agent-tools';
 import { PermissionService } from '../services/permission-service';
+import type { MagicContext } from '../services/permission-dsl';
 import type { Database } from '@lumibase/database';
 
 /**
@@ -193,12 +194,39 @@ backendTemplatesRouter.get('/:id/revisions/:version', async (c) => {
 
 // ── Plans (#903) ───────────────────────────────────────────────────────────
 
-/** The same request, seen as if it targeted `siteId` (for a separate source-site check). */
-function asSite(c: Context<AppEnv>, siteId: string): Context<AppEnv> {
+/**
+ * The same request, seen as if it targeted `siteId` (for a separate source-site check).
+ *
+ * Everything the middleware resolved FOR THE TARGET SITE is hidden here, or
+ * the check would answer for the wrong site (epic #900 review): `access` is
+ * the target's compiled permission bundle — `resolveSiteAdminAccess` trusts
+ * `access.admin`, so passing it through made every target admin an "admin" of
+ * any source site — and `auth.roleId` is the target-site role. A user is
+ * resolved again from their own membership in `siteId`. Writes (`set`) stay
+ * on this view and never leak into the real request.
+ */
+export function asSite(c: Context<AppEnv>, siteId: string): Context<AppEnv> {
+  const local = new Map<string, unknown>();
+  const hidden = new Set(['access', 'siteAdminVia']);
   return new Proxy(c, {
     get(target, prop) {
       if (prop === 'get') {
-        return (key: string) => (key === 'siteId' ? siteId : key === 'db' ? scopedDbFor(c, siteId) : target.get(key as never));
+        return (key: string) => {
+          if (key === 'siteId') return siteId;
+          if (key === 'db') return scopedDbFor(c, siteId);
+          if (local.has(key)) return local.get(key);
+          if (hidden.has(key)) return undefined;
+          if (key === 'auth') {
+            const auth = target.get('auth');
+            return auth?.userId ? { ...auth, roleId: undefined } : auth;
+          }
+          return target.get(key as never);
+        };
+      }
+      if (prop === 'set') {
+        return (key: string, value: unknown) => {
+          local.set(key, value);
+        };
       }
       // Hono's Context keeps private fields: read them on the real object.
       const value = Reflect.get(target, prop, target) as unknown;
@@ -294,6 +322,9 @@ export function installerFor(c: Context<AppEnv>): BackendTemplateInstaller {
     // Authorization is checked again under the install lock: an admin
     // demoted between plan and apply is refused before any write.
     authorize: () => isSiteAdmin(c),
+    // A template from another site's private catalog: the source read access
+    // the planner checked is checked again under the lock (review P1).
+    authorizeSource: (sourceSiteId) => isSiteAdmin(asSite(c, sourceSiteId)),
     // Seed packs (#905): written through the CALLER's ItemService bound to the
     // install transaction — their item permissions and validation apply —
     // with every outward effect off until commit (no queue → no flows or
@@ -356,7 +387,7 @@ export function backendTemplateToolsFor(c: Context<AppEnv>): BackendTemplateTool
   return {
     catalog: (userId) => new BackendTemplateCatalogService({ db: c.get('db'), siteId: c.get('siteId'), userId: userId ?? c.get('auth').userId ?? null }),
     planner: () => plannerFor(c),
-    installer: ({ userId, authorize, seed }) => {
+    installer: ({ userId, authorize, authorizeSource, seed }) => {
       const runtime = c.get('runtime') as Partial<AppEnv['Variables']['runtime']> | undefined;
       return new BackendTemplateInstaller({
         db: c.get('db'),
@@ -366,13 +397,24 @@ export function backendTemplateToolsFor(c: Context<AppEnv>): BackendTemplateTool
         edgeCache: runtime?.edgeCache,
         queue: runtime?.queue,
         authorize,
+        authorizeSource,
         seed: createSeedWriter(seed),
         requestId: c.get('requestId') ?? null,
       });
     },
     callerIsAdmin: () => (callerAdmin ??= isSiteAdmin(c)),
     // No cache: a requester demoted a second ago must be refused now.
-    isAdmin: async (principal) => (await new PermissionService({ db: c.get('db'), ctx: principal }).bundle()).admin === true,
+    isAdmin: async (principal, siteId) => {
+      if (!siteId || siteId === c.get('siteId')) {
+        return (await new PermissionService({ db: c.get('db'), ctx: principal }).bundle()).admin === true;
+      }
+      // Another site (a private source catalog): the same USER, resolved in
+      // that site from scratch — roles, policies and API keys are per site,
+      // so nothing of the target-site context is carried over.
+      const ctx: MagicContext = { userId: principal.userId, siteId, roleId: null, ip: principal.ip, headers: principal.headers };
+      if (!ctx.userId) return false;
+      return (await new PermissionService({ db: scopedDbFor(c, siteId), ctx }).bundle()).admin === true;
+    },
     seedItems: (tx: Database, principal) => itemServiceForRequest(c, {
       db: tx,
       cache: undefined,

@@ -255,7 +255,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#905 seed packs — DB integration', () =
       db: tx, siteId: B, userId: EDITOR, suppressExtensionHooks: true,
       permissionCtx: { userId: EDITOR, siteId: B, roleId: 'role_905_editor', ip: null, headers: {} },
     });
-    const installer = new BackendTemplateInstaller({ db, siteId: B, userId: EDITOR, authorize: async () => true, seed: createSeedWriter(editorItems) });
+    const installer = new BackendTemplateInstaller({ db, siteId: B, userId: EDITOR, authorize: async () => true, authorizeSource: async () => true, seed: createSeedWriter(editorItems) });
     const error = await installer.install({ planId: plan.id, idempotencyKey: 'editor' }).then(() => null, (e: unknown) => e);
     expect(error).not.toBeNull();
     expect(String((error as { code?: string }).code ?? (error as Error).message)).toMatch(/FORBIDDEN|PERMISSION|denied|forbidden/i);

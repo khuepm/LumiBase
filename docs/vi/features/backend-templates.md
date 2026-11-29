@@ -226,8 +226,11 @@ nhất được ghi là dòng plan (`lumibase_backend_template_plans`, gắn v�
   `409 AMBIGUOUS_TEMPLATE` và liệt kê các ứng viên. `digest` (tuỳ chọn) ghim
   đúng revision.
 - **Phân quyền riêng.** Đọc catalog riêng của site khác cũng cần quyền site
-  admin trên site nguồn đó; là admin của site đích là chưa đủ. Không có quyền
-  thì template được báo là không tìm thấy.
+  admin trên site nguồn đó; là admin của site đích là chưa đủ. Phép kiểm tra
+  dựa trên chính membership của người gọi ở site nguồn; không có gì đã resolve
+  cho site đích (permission bundle hay role của nó) được tính. Không có quyền
+  thì template được báo là không tìm thấy. Quyền này được kiểm tra lại khi cài
+  plan (xem bên dưới).
 - **Namespace.** `prefix` được thêm vào trước mọi tên collection, và `map` đổi
   tên từng collection. Chỉ các tham chiếu cấu trúc được viết lại: tên collection
   trong collection, field, relation, junction và seed record. Mô tả, ghi chú,
@@ -252,7 +255,11 @@ chọn seed, điều kiện lưu trữ, các xung đột và số collection kh�
 hạn bị đóng là `expired`, plan có schema đích đã thay đổi kể từ lúc lập bị đóng
 là `invalidated`, và cả hai trả `409 STALE_PLAN`, sau đó bạn lập plan lại. Plan
 giữ một bản chụp của revision, nên các sửa đổi sau này ở catalog nguồn không
-làm thay đổi nó.
+làm thay đổi nó. Bản chụp chỉ giữ schema và **duy nhất seed pack được chọn**;
+plan chỉ-schema không giữ pack nào. Plan và bản cài được lưu ở site đích và
+admin của site đó đọc được, nên các pack bạn không chọn, có thể là dữ liệu mẫu
+riêng của site khác, không bao giờ rời site nguồn. `digest` vẫn là content
+address của revision nguồn; bản chụp được lưu có `snapshotDigest` riêng.
 
 ## Cài đặt
 
@@ -267,22 +274,34 @@ làm thay đổi nó.
   ghi dở dang.
 - **Kiểm tra lại dưới khoá.** Một khoá theo site xếp tuần tự các lần cài. Dưới
   khoá đó, plan phải còn mở và chưa hết hạn, schema đích phải khớp fingerprint
-  của plan, và người gọi phải vẫn là site admin. Nếu không, request bị từ chối
-  (`409 STALE_PLAN`, `403`) trước khi ghi bất cứ thứ gì. Một collection cùng tên
-  xuất hiện trong lúc đó là `409 NAME_CONFLICT`.
+  của plan, bản chụp được lưu phải vẫn khớp `snapshotDigest`, và người gọi phải
+  vẫn là site admin. Template lấy từ catalog riêng của site khác còn cần người
+  gọi vẫn là admin của site nguồn đó (nếu không là `403 FORBIDDEN`, và plan bị
+  vô hiệu). Nếu không, request bị từ chối (`409 STALE_PLAN`, `403`) trước khi
+  ghi bất cứ thứ gì. Một collection cùng tên xuất hiện trong lúc đó là
+  `409 NAME_CONFLICT`.
 - **Idempotent.** Key được gắn với payload của plan: site đích, plan, digest,
   namespace và seed pack. Thử lại với cùng key trả bản cài đã commit (`200`,
   `meta.replayed: true`) và không ghi thêm gì. Mười request giống hệt nhau
   chạy đồng thời chỉ tạo một bản cài. Dùng cùng key cho plan khác là
   `409 IDEMPOTENCY_CONFLICT`. Một plan chỉ được dùng một lần.
-- **Tác động sau commit.** Việc xoá cache schema, CDC dispatch và audit
-  `backend_template_installed` chỉ chạy sau commit. Sự kiện thay đổi schema là
-  các dòng outbox trong transaction, nên rollback không để lại sự kiện nào.
-  Lần cài thất bại để site đích y như trước, và được audit riêng
-  (`backend_template_install_failed`) mà không kèm giá trị seed.
+- **Audit và sự kiện thay đổi trong transaction.** Dòng audit
+  `backend_template_installed` và các sự kiện thay đổi schema (dòng outbox CDC)
+  được ghi trong transaction cài đặt, nên chúng tồn tại đúng khi bản cài tồn
+  tại; rollback không để lại gì. Lần cài thất bại để site đích y như trước, và
+  được audit riêng (`backend_template_install_failed`) mà không kèm giá trị
+  seed.
+- **Tác động sau commit, được nợ một cách bền vững.** Việc xoá cache schema và
+  lệnh nhắc CDC dispatch chạy sau commit. Bản cài commit với
+  `effectsCompletedAt: null`, giá trị này chỉ được đặt khi mọi tác động đã thành
+  công. Nếu worker chết giữa commit và các tác động, khoản nợ vẫn hiện rõ: thử
+  lại cùng lần cài (cùng key) chạy các tác động còn thiếu trước khi trả lời, và
+  `backend-template-effects-sweep` (năm phút một lần trên Docker và Workers, sau
+  thời gian chờ hai phút) chạy chúng khi không ai thử lại. Các tác động là
+  idempotent, nên chạy hai lần cũng vô hại.
 - **Provenance.** Bản cài ghi định danh và digest của template, namespace, seed
-  pack, template đã cài (sau namespace) làm baseline cho lần nâng cấp sau, và
-  các tài nguyên đã tạo. Publish một revision mới không bao giờ thay đổi một
+  pack, template đã cài (sau namespace) làm baseline cho lần nâng cấp sau (chỉ
+  schema và pack đã chọn), và các tài nguyên đã tạo. Publish một revision mới không bao giờ thay đổi một
   backend đã cài.
 
 `GET /api/v1/backend-templates/installations/:id` đọc một bản cài của site.

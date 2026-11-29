@@ -603,15 +603,15 @@ buộc vào `{ siteId, integrationId, field }`); plaintext không bao giờ đư
 
 Catalog template riêng của mỗi site (#902, epic #900) và plan cài đặt (#903).
 Mọi bảng đều có `site_id` (cascade) và được đăng ký cho RLS. Migration
-`0044_backend_templates`, `0045_backend_template_plans`,
-`0046_backend_template_installations`.
+`0046_backend_templates`, `0047_backend_template_plans`,
+`0048_backend_template_installations`, `0049_backend_template_review_hardening`.
 
 | Bảng (vật lý) | Mục đích | Cột chính |
 |-------|---------|-------------|
 | `lumibase_backend_templates` | Mỗi `(site, slug)` một draft có thể sửa | `slug`, `display_name`, `draft` (jsonb), `draft_revision` (bộ đếm optimistic), `created_by` |
 | `lumibase_backend_template_revisions` | Revision đã publish, bất biến | unique `(site_id, template_id, template_version)`; `digest` (`sha256:`), `document` (jsonb canonical), `published_by` |
-| `lumibase_backend_template_plans` | Plan cài đặt có hạn dùng (#903); `site_id` = site đích | `source_kind`, `source_site_id`, `slug`, `template_version`, `digest`, `snapshot` (jsonb), `namespace_map`, `seed_pack`, `target_fingerprint`, `inventory`, `status`, `expires_at` |
-| `lumibase_backend_template_installations` | Bản cài đã commit (#904), ghi trong transaction cài đặt | unique `(site_id, idempotency_key)` và `(site_id, plan_id)`; `payload_digest`, `digest`, `namespace_map`, `seed_pack`, `baseline`, `resources` |
+| `lumibase_backend_template_plans` | Plan cài đặt có hạn dùng (#903); `site_id` = site đích | `source_kind`, `source_site_id`, `slug`, `template_version`, `digest`, `snapshot` (jsonb), `snapshot_digest`, `namespace_map`, `seed_pack`, `target_fingerprint`, `inventory`, `status`, `expires_at` |
+| `lumibase_backend_template_installations` | Bản cài đã commit (#904), ghi trong transaction cài đặt | unique `(site_id, idempotency_key)` và `(site_id, plan_id)`; `payload_digest`, `digest`, `namespace_map`, `seed_pack`, `baseline`, `resources`, `effects_completed_at` |
 
 ## 12. Indexing & RLS
 

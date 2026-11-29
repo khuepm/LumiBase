@@ -227,7 +227,10 @@ scoped to the target site), and it expires after 15 minutes. Code:
   the exact revision.
 - **Separate authorization.** Reading another site's private catalog needs
   site admin on that source site as well; being admin of the target is not
-  enough. Without it the template is reported as not found.
+  enough. The check resolves the caller's own membership in the source site;
+  nothing resolved for the target (its permission bundle or role) counts.
+  Without it the template is reported as not found. It is checked again when
+  the plan is installed (see below).
 - **Namespace.** `prefix` is prepended to every collection name, and `map`
   renames individual collections. Only structural references are rewritten:
   collection names in collections, fields, relations, junctions and seed
@@ -255,7 +258,12 @@ and the number of unrelated collections. `GET /plans/:id` reads a plan.
 `expired`, a plan whose target schema changed since planning is closed as
 `invalidated`, and both answer `409 STALE_PLAN`, after which you plan again.
 The plan keeps a snapshot of the revision, so later edits to the source catalog
-do not change it.
+do not change it. The snapshot holds the schema and **only the chosen seed
+pack**; a schema-only plan holds no pack. Plans and installations are stored in
+the target site and readable by its admins, so the packs you did not choose,
+which may be another site's private sample data, never leave the source.
+`digest` stays the source revision's content address; the stored snapshot has
+its own `snapshotDigest`.
 
 ## Install
 
@@ -270,22 +278,35 @@ applies a plan to the site of the request. Site admins only. Code:
   partial fallback.
 - **Re-checked under a lock.** A per-site lock serialises installs. Under it,
   the plan must still be open and unexpired, the target schema must match the
-  plan's fingerprint, and the caller must still be a site admin. Otherwise the
-  request is refused (`409 STALE_PLAN`, `403`) before anything is written. A
+  plan's fingerprint, the stored snapshot must still match its
+  `snapshotDigest`, and the caller must still be a site admin. A template from
+  another site's private catalog also needs the caller to still be admin of that
+  source site (`403 FORBIDDEN` otherwise, and the plan is invalidated). Otherwise
+  the request is refused (`409 STALE_PLAN`, `403`) before anything is written. A
   same-name collection that appeared in the meantime is `409 NAME_CONFLICT`.
 - **Idempotent.** The key is bound to the plan payload: target, plan, digest,
   namespace and seed pack. Retrying with the same key returns the committed
   installation (`200`, `meta.replayed: true`) and writes nothing new. Ten
   concurrent identical requests produce one installation. Using the same key
   with another plan is `409 IDEMPOTENCY_CONFLICT`. A plan is consumed once.
-- **Effects after commit.** Schema-cache invalidation, the CDC dispatch and the
-  `backend_template_installed` audit run only after commit. Schema change
-  events are outbox rows inside the transaction, so a rollback leaves none. A
-  failed install leaves the target exactly as it was, and is audited
-  separately (`backend_template_install_failed`) without seed values.
+- **Audit and change events in the transaction.** The
+  `backend_template_installed` audit row and the schema change events (CDC
+  outbox rows) are written inside the install transaction, so they exist
+  exactly when the install does; a rollback leaves none. A failed install
+  leaves the target exactly as it was, and is audited separately
+  (`backend_template_install_failed`) without seed values.
+- **Effects after commit, owed durably.** Schema-cache invalidation and the CDC
+  dispatch nudge run after commit. The installation commits with
+  `effectsCompletedAt: null`, which is set only once every effect succeeded. If
+  the worker dies between commit and effects, the debt stays visible: retrying
+  the same install (same key) runs the missing effects before replying, and the
+  `backend-template-effects-sweep` (every five minutes on Docker and Workers,
+  after a two-minute grace period) runs them when nobody retries. The effects
+  are idempotent, so running them twice is harmless.
 - **Provenance.** The installation records the template identity and digest,
   the namespace, the seed pack, the installed (namespaced) template as the
-  baseline for a future upgrade, and the created resources. Publishing a new
+  baseline for a future upgrade (schema and the chosen pack only), and the
+  created resources. Publishing a new
   revision never changes an installed backend.
 
 `GET /api/v1/backend-templates/installations/:id` reads an installation of the

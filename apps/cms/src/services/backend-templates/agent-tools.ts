@@ -42,12 +42,14 @@ export interface BackendTemplateToolContext {
   installer(opts: {
     userId: string | null;
     authorize: () => Promise<boolean>;
+    /** May the requester still read this other site's private catalog? */
+    authorizeSource?: (sourceSiteId: string) => Promise<boolean>;
     seed: (tx: Database) => ItemService;
   }): BackendTemplateInstaller;
   /** Is the principal of THIS request a site admin? */
   callerIsAdmin(): Promise<boolean>;
-  /** Is the principal with this permission context a site admin now? */
-  isAdmin(principal: MagicContext): Promise<boolean>;
+  /** Is the principal with this permission context a site admin now (of `siteId`, default the request's site)? */
+  isAdmin(principal: MagicContext, siteId?: string): Promise<boolean>;
   /** A transaction-bound ItemService enforcing `principal`'s permissions, outward effects off. */
   seedItems(tx: Database, principal: MagicContext): ItemService;
   /** Reads items for seed capture with the caller's own item permissions. */
@@ -268,6 +270,8 @@ export function backendTemplateSkills(
             userId,
             // Under the install lock: is the requester still an admin of the target?
             authorize: () => ctx.isAdmin(principal),
+            // ...and may the requester still read the private source catalog?
+            authorizeSource: (sourceSiteId) => ctx.isAdmin(principal, sourceSiteId),
             seed: (tx) => ctx.seedItems(tx, principal),
           })
           .install({

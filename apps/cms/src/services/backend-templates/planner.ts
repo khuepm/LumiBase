@@ -9,6 +9,7 @@ import {
   TEMPLATE_SUPPORTED_STORAGE_MODES,
   applyNamespace,
   namespaceMap,
+  restrictSeedPacks,
   satisfiesVersionRange,
   selectedSeedPack,
   templateDigest,
@@ -306,6 +307,14 @@ export class BackendTemplatePlanner {
       );
     }
 
+    // Only the schema and the CHOSEN seed pack are stored in the target site
+    // (P1 review): the plan row and the installation baseline it becomes are
+    // readable by the target's admins, so the packs the caller did not pick —
+    // possibly private sample data of another site — never leave the source.
+    // `digest` stays the source revision's content address (the identity the
+    // caller named); `snapshotDigest` addresses what is actually stored.
+    const snapshot = restrictSeedPacks(resolved.document, seedPack);
+    const snapshotDigest = await templateDigest(snapshot);
     const [plan] = await this.deps.db
       .insert(backendTemplatePlans)
       .values({
@@ -315,7 +324,8 @@ export class BackendTemplatePlanner {
         slug: resolved.document.slug,
         templateVersion: resolved.document.templateVersion,
         digest: resolved.digest,
-        snapshot: resolved.document,
+        snapshot,
+        snapshotDigest,
         namespaceMap: map,
         seedPack,
         targetFingerprint: fingerprint,
