@@ -75,7 +75,7 @@ describe('createGuardedSql', () => {
     const { base, events } = makeFakeSql();
     const { guard, calls } = recordingGuard(events);
     const sql = createGuardedSql(base, guard);
-    await sql.begin(async (tx) => tx.unsafe('select 1'));
+    await sql.begin(async (tx: { unsafe: (t: string) => PromiseLike<unknown> }) => tx.unsafe('select 1'));
     expect(events).toEqual(['1:BEGIN', '1:guard', '1:select 1', '1:COMMIT']);
     expect(calls).toEqual(['write']);
   });
