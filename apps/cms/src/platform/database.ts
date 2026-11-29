@@ -28,8 +28,9 @@ import type { CmsSeamContext } from './types';
  *    every failure is a refusal (`DatabaseUnavailable`, 503). No helper here
  *    returns, or falls back to, the runtime database.
  *
- * Request path: `middleware/db.ts`. Background work: `backgroundTargets`
- * (scheduled sweeps) and `routeForSite` (queue consumers).
+ * Request path: `middleware/db.ts`. Background work: `forEachSweepTarget`
+ * (scheduled sweeps) and `siteJobDatabase` (queue consumers), used by the
+ * Workers entry and by the Node entry (`node-background.ts`).
  */
 
 /** Whether a deployment registered a database resolver. */
@@ -288,6 +289,33 @@ export function databaseForRoute(
   const guard = statementGuardFor(route, guardSite ? { siteId: guardSite } : null);
   if (guard) sql = createGuardedSql(sql, guard);
   return drizzle(sql, { schema }) as unknown as Database;
+}
+
+/**
+ * System-role db for one queue job, on the target the resolver names for the
+ * site the job carries, guarded for that site when the route asks for it.
+ * Rejects with `DatabaseUnavailable` (the job is retried); never the runtime
+ * database. Shared by the Workers queue consumers and the Node workers.
+ */
+export async function siteJobDatabase(ctx: CmsSeamContext, siteId: string): Promise<Database> {
+  const route = await routeForSite(ctx, siteId);
+  return databaseForRoute(route, 'system', siteId, null);
+}
+
+/**
+ * Let the resolver release its targets' connections (`DatabaseResolver.close`).
+ * Called once by the Node entry on shutdown. A no-op when no resolver is
+ * registered or it has no `close`; a failure is logged, never thrown.
+ */
+export async function closeDatabaseResolver(): Promise<void> {
+  if (!databaseSeamEnabled()) return;
+  const r = resolver();
+  if (typeof r.close !== 'function') return;
+  try {
+    await r.close();
+  } catch (err) {
+    console.error('[lumibase-cms] database resolver close failed', { seam: 'database', err: formatSafeError(err) });
+  }
 }
 
 /**

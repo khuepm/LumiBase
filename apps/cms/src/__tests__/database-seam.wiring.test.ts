@@ -187,7 +187,7 @@ describe('database seam — the runtime database is reached only when nothing is
   it('Workers queue resources route per message before they could open the runtime db', () => {
     const src = code(join(CMS_SRC, 'cloudflare-queue-common.ts'));
     before(src, 'if (databaseSeamEnabled())', 'createCloudflareSystemDb(env)');
-    expect(src).toMatch(/routeForSite\(/);
+    expect(src).toMatch(/siteJobDatabase\(/);
   });
 
   it('every Workers queue consumer takes its db per message when routed', () => {

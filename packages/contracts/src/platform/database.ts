@@ -76,6 +76,13 @@ export interface DatabaseResolver<TRuntime = unknown> {
   guardWrite?(tx: unknown, scope: GuardScope, generation: number | null): Promise<void>;
   /** Same as `guardWrite`, at the start of a read transaction. */
   guardRead?(sql: unknown, scope: GuardScope, generation: number | null): Promise<void>;
+  /**
+   * Release the connections the targets hold. The resolver owns them: the CMS
+   * only wraps what `connection()` returns and never opens or closes a client
+   * itself, so `connection()` should hand back the same client on every call.
+   * The Node entry calls this once on shutdown; Workers never call it.
+   */
+  close?(): Promise<void>;
 }
 
 /** Error code of a refusal for which the target cannot serve the tenant (503). */

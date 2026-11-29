@@ -3,7 +3,7 @@ import { createCloudflareRuntime, type RuntimeContext } from '@lumibase/runtime'
 import { z } from 'zod';
 import { createCloudflareSystemDb } from './cloudflare-system-db';
 import type { Bindings } from './env';
-import { databaseForRoute, databaseSeamEnabled, routeForSite } from './platform/database';
+import { databaseSeamEnabled, siteJobDatabase } from './platform/database';
 import { backgroundSeamContext } from './platform/request';
 
 /**
@@ -74,10 +74,7 @@ export function openWorkerQueueResources(env: Bindings, label: string): WorkerQu
 
   if (databaseSeamEnabled()) {
     const ctx = backgroundSeamContext(runtime);
-    const dbForSite = async (siteId: string): Promise<Database> => {
-      const route = await routeForSite(ctx, siteId);
-      return databaseForRoute(route, 'system', siteId, null);
-    };
+    const dbForSite = (siteId: string): Promise<Database> => siteJobDatabase(ctx, siteId);
     return { db: null, dbForSite, runtime, workerEnv };
   }
 
