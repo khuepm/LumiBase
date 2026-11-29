@@ -2,6 +2,30 @@
 
 Append-only history of automated EN ⇄ VI documentation syncs. Each run records language detection, preserved content and translation actions so no source content is silently lost.
 
+## 2026-11-28T18:42:08.782Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 217
+
+Summary — up-to-date: 217, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-28T18:31:17.476Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 217
+
+Summary — up-to-date: 217, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-28T18:19:30.332Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 216
+
+Summary — up-to-date: 216, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
 ## 2026-11-27T15:07:50.993Z — mode `preserve-only` (effective `preserve-only`)
 
 Engine: `claude` · API key: absent · files scanned: 215

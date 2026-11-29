@@ -1,11 +1,11 @@
 ---
-version: 68
-lastUpdated: 2026-11-27T13:25:58.677Z
+version: 71
+lastUpdated: 2026-11-28T18:31:20.093Z
 sourceLang: en
-contentHash: e97a56fbdff41910
-codeVerified: 2026-11-27T13:25:58.677Z
-codeVerifiedHash: e97a56fbdff41910
-codeVerifiedClaims: 660
+contentHash: 0dab389402a82342
+codeVerified: 2026-11-28T18:31:20.093Z
+codeVerifiedHash: 0dab389402a82342
+codeVerifiedClaims: 670
 ---
 
 # Hono API Specification — LumiBase
@@ -613,24 +613,27 @@ expression, the DDL with a copy button, and the notes.
 
 ### Fields
 
+Fields live under their collection. There is no separate `/api/v1/fields` route.
+
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/v1/fields/:collection` | List fields in a collection |
-| `POST` | `/api/v1/fields/:collection` | Add a field |
-| `GET` | `/api/v1/fields/:collection/:field` | Get field detail |
-| `PATCH` | `/api/v1/fields/:collection/:field` | Update field config |
-| `DELETE` | `/api/v1/fields/:collection/:field` | Remove field |
+| `GET` | `/api/v1/collections/:name/fields` | List fields in a collection (`schema:read`) |
+| `PUT` | `/api/v1/collections/:name/fields/:field` | Create or update a field (`schema:update`) |
+| `DELETE` | `/api/v1/collections/:name/fields/:field` | Remove a field (`schema:delete`); query `force`, `backupToRevisions`, `confirmRiskyChange` |
 
-**Create field request:**
+The field name comes from the path. `PUT` creates the field when it does not
+exist and updates it otherwise; send `renameFrom` to rename an existing field
+(its item values move to the new key).
+
+**Create field request** (`PUT /api/v1/collections/articles/fields/title`):
 ```json
 {
-  "field": "title",
   "type": "string",
   "interface": "input",
   "display": "raw",
   "options": { "placeholder": "Article title" },
   "required": true,
-  "sort": 1
+  "sortOrder": 1
 }
 ```
 
@@ -640,7 +643,6 @@ expression, the DDL with a copy button, and the notes.
 |--------|------|-------------|
 | `GET` | `/api/v1/relations` | List all relations |
 | `POST` | `/api/v1/relations` | Create relation |
-| `PATCH` | `/api/v1/relations/:id` | Update relation |
 | `DELETE` | `/api/v1/relations/:id` | Remove relation |
 
 ### Code-First Configuration (Config Manifest)
@@ -701,12 +703,23 @@ matching negative-cache tombstones immediately.
 |--------|------|-------------|
 | `GET` | `/api/v1/pages` | List pages for the active site |
 | `POST` | `/api/v1/pages` | Create `{ slug, title, layoutConfig? }`. `400 VALIDATION` (`field: sections.N.source.status`) when a section `source` asks for a status other than `published` (#1006). `403 SOURCE_FORBIDDEN` when a section `source` names a collection the caller cannot read in full (every field, no row filter) |
+| `GET` | `/api/v1/pages/blocks` | Registered page blocks (collections with `meta.pageBlock: true`) and their fields — the composer palette |
 | `GET` | `/api/v1/pages/:id` | Get one page |
 | `PATCH` | `/api/v1/pages/:id` | Partial update (`slug` / `title` / `layoutConfig`). `400 VALIDATION` for a non-published `source.status`, as on create. `403 SOURCE_FORBIDDEN` when the new layout adds a `source` on a collection the caller cannot read in full; sources the page already had are not re-checked |
 | `DELETE` | `/api/v1/pages/:id` | Delete page |
 
 Slug shape matches the Delivery guard (`^[a-z0-9]+(?:[/_-][a-z0-9]+)*$`, ≤200).
 
+**Composer layouts** (`layoutConfig.version: 1`, epic #667 V06) are validated on
+create and patch: every `sections[].component` must be a registered page block,
+`data` is validated against that block's fields (nested `blocks` fields
+included; unknown, encrypted and pii/phi fields are refused), regions must be
+declared in `regions`, and `source` reads published items only. Errors are
+`400` with one entry per problem, each carrying a `field` path such as
+`sections.2.data.title`. Layouts without `version` are stored as before, apart
+from the published-only `source.status` rule above (#1006). The
+format is described in [Page composer](../features/page-composer.md); delivery
+is unchanged.
 **Access (#986).** Pages are public once delivered, so every route needs a
 `lumibase_pages::<action>` permission (`read` / `create` / `update` /
 `delete`); site admins bypass. Without it the route answers
@@ -1835,6 +1848,27 @@ on PR open/sync LumiBase seeds an ephemeral site (`${siteId}__pr-${number}`)
 served at `/api/v1/deliver/page/${ephemeralSiteId}/...`; on close/merge it is
 torn down. CI failure records an `agent_incident` (role `git-sync`) + a
 `git_ci_failed` audit entry.
+
+---
+
+## 12d. Figma import (#758)
+
+Site admin only. Turns a Figma frame into a block template (hidden collection
+with mapped fields + display template). See
+[Figma import](../features/figma-import.md).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/v1/integrations/figma` | `{ hasToken }` |
+| `PUT/DELETE` | `/api/v1/integrations/figma/token` | Store `{ token }` (encrypted site tool secret `FIGMA_TOKEN`, never returned) / remove it |
+| `POST` | `/api/v1/integrations/figma/preview` | `{ url, collection?, label? }` → `{ collection, label, fields, displayTemplate, tokens, theme, warnings, source }`; no writes |
+| `POST` | `/api/v1/integrations/figma/import` | `{ url, collection?, label?, addToBlocksField?: { collection, field } }` → `201`; `409 COLLECTION_EXISTS`, `404 BLOCKS_FIELD_NOT_FOUND`, `422 FIGMA_NO_FIELDS` |
+
+Figma errors: `400 FIGMA_URL_INVALID`, `422 FIGMA_TOKEN_REJECTED` (also when no
+token is stored), `404 FIGMA_NOT_FOUND`, `422 FIGMA_NOT_A_FRAME`,
+`429 FIGMA_RATE_LIMITED`, `502 FIGMA_UNAVAILABLE`. Agent skills
+`mapDesignTokens` (read-only) and `applyThemeOverrides` (governed, HITL) map the
+preview's `tokens` to Studio theme overrides.
 
 ---
 
