@@ -1,13 +1,13 @@
 ---
-version: 29
-lastUpdated: 2026-11-25T04:49:36.738Z
+version: 30
+lastUpdated: 2026-11-29T15:16:57.799Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 416a55b78bf90ec5
+sourceHash: 629f67fb2e1ed0cf
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-25T04:49:36.738Z
-codeVerifiedHash: 416a55b78bf90ec5
+codeVerified: 2026-11-29T15:16:57.799Z
+codeVerifiedHash: 629f67fb2e1ed0cf
 codeVerifiedClaims: 24
 ---
 
@@ -42,6 +42,8 @@ Các file schema được chia theo domain:
 | `imports.ts` | `lumibase_import_jobs` |
 | `locale-generation.ts` | `lumibase_locale_generation_jobs`, `lumibase_translation_suggestions` |
 | `activation.ts` | `lumibase_activation_milestones`, `lumibase_telemetry_state` |
+| `personalisation.ts` | `lumibase_audiences`, `lumibase_content_variants`, `lumibase_variant_exposures` |
+| `experiments.ts` | `lumibase_experiments`, `lumibase_experiment_arms`, `lumibase_experiment_participants` |
 
 Migration nằm ở `packages/database/migrations/` và `packages/database/drizzle/`.
 
@@ -305,6 +307,28 @@ Khi seed local/staging/prod, phải seed permission cho system collection một 
 ### `upload_claims`
 - `siteId`, `storageKey` (cùng làm khoá chính), `principal` (`user:<id>` hoặc `api_key:<id>`), `state` (`issued` → `uploading` → `uploaded` → `registered`), `createdAt`, `expiresAt`. Migration `0045`.
 - Một dòng cho mỗi key mà `POST /files/presigned-url` cấp (#993): chỉ principal đó đăng ký được key, một lần, sau khi upload xong, và key đã đăng ký từ chối mọi PUT ký sẵn tiếp theo. Bị dọn sau 24 giờ. Xem [bảo mật upload](./security/upload-security.md).
+
+## Cá nhân hoá (`personalisation.ts`, #762)
+
+### `audiences`
+- `id`, `siteId`, `key` (duy nhất theo site), `name`, `description`, `rules jsonb` (`{ match, conditions[] }`), `priority`, `enabled`, `createdAt`, `updatedAt`.
+
+### `content_variants`
+- `id`, `siteId`, `subjectType` (`page`/`item`), `subjectId` (id của page hoặc item), `audienceId` (FK cascade), `overrides jsonb`, `status` (`draft`/`published`), `createdBy`, `createdAt`, `updatedAt`. Duy nhất theo `(siteId, subjectType, subjectId, audienceId)`.
+
+### `variant_exposures`
+- `id`, `siteId`, `day`, `subjectType`, `subjectId`, `audienceKey` (`_` = nội dung mặc định), `count`, `updatedAt`. Duy nhất theo `(siteId, day, subjectType, subjectId, audienceKey)`; chỉ tăng khi có consent phân tích, không lưu dữ liệu khách. Migration `0046_personalisation`. Xem [Cá nhân hoá](./features/personalisation.md).
+
+## Thử nghiệm A/B (`experiments.ts`, #763)
+
+### `experiments`
+- `id`, `siteId`, `key` (duy nhất theo site), `name`, `hypothesis`, `subjectType` (`page`/`item`), `subjectId`, `goal`, `status` (`draft`/`running`/`stopped`/`completed`), `minSampleSize`, `startedAt`, `endedAt`, `winnerArm`, `createdBy`, `createdAt`, `updatedAt`.
+
+### `experiment_arms`
+- `id`, `siteId`, `experimentId` (FK cascade), `key` (`control` hoặc key khác), `name`, `weight`, `overrides jsonb`, `createdAt`, `updatedAt`. Duy nhất theo `(siteId, experimentId, key)`.
+
+### `experiment_participants`
+- `id`, `siteId`, `experimentId` (FK cascade), `visitorHash` (SHA-256 của `<experiment id>:<visitor id>`; bản thân id khách không bao giờ được lưu), `armKey`, `exposedAt`, `convertedAt`. Duy nhất theo `(siteId, experimentId, visitorHash)`: một exposure mỗi khách, và tối đa một chuyển đổi, chỉ được ghi trên một exposure có sẵn của cùng arm. Chỉ ghi khi có consent phân tích. Migration `0047_experiments`. Xem [Thử nghiệm A/B](./features/experiments.md).
 
 ## 5. UX state (`platform.ts`)
 

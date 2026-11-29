@@ -1,16 +1,16 @@
 ---
-version: 8
-lastUpdated: 2026-11-07T22:02:15.899Z
+version: 9
+lastUpdated: 2026-11-29T16:54:28.024Z
 sourceLang: vi
 translatedFrom: en
 sourceHash: ecc8983d3122446b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-07T22:02:15.899Z
-codeVerifiedHash: 80e544c4c41dcb0c
+codeVerified: 2026-11-29T16:54:28.024Z
+codeVerifiedHash: ee507e2dd037cec2
 codeVerifiedClaims: 30
 
-contentHash: 80e544c4c41dcb0c
+contentHash: ee507e2dd037cec2
 ---
 
 # AI Copilot (HITL)
@@ -197,7 +197,9 @@ Hệ thống có 15 property tests (fast-check, ≥100 iterations) được li�
 ## Ngân sách ngữ cảnh và trích dẫn nguồn
 
 Đặt `LLM_CONTEXT_WINDOW_TOKENS` theo cửa sổ mà mô hình triển khai hỗ trợ.
-Nếu chưa đặt, mô hình đã biết dùng mức trần ứng dụng 32.768. Tên mô hình tùy
+Nếu chưa đặt, mô hình đã biết dùng mức trần ứng dụng 128.000 (`gpt-4o-mini`,
+`gpt-4.1-nano`, các mô hình Claude và Gemini mặc định, Llama 3.1 8B trên NVIDIA)
+hoặc 32.768 (Llama 3.1 8B trên Workers AI). Tên mô hình tùy
 chỉnh cần khai báo cửa sổ. Thiếu cửa sổ hoặc giá trị không hợp lệ thì mỗi lần
 gọi mô hình trả `LLM_CONTEXT_LIMIT` trước khi gọi mạng; route không gọi mô hình
 (ví dụ MCP `tools/list`) vẫn chạy bình thường. Trước khi gọi mạng, provider tính byte UTF-8 sau

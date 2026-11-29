@@ -1,11 +1,11 @@
 ---
-version: 73
-lastUpdated: 2026-11-29T09:10:05.748Z
+version: 67
+lastUpdated: 2026-11-29T15:25:56.889Z
 sourceLang: en
-contentHash: c5f24ba4b1890a15
-codeVerified: 2026-11-29T09:10:05.748Z
-codeVerifiedHash: c5f24ba4b1890a15
-codeVerifiedClaims: 676
+contentHash: 4451fbaab774b162
+codeVerified: 2026-11-29T15:25:56.889Z
+codeVerifiedHash: 4451fbaab774b162
+codeVerifiedClaims: 696
 ---
 
 # Hono API Specification — LumiBase
@@ -1806,6 +1806,26 @@ identifiers.
 limit? }`. `field` is required for non-`count` aggregates. A field outside the
 collection whitelist returns `400 { errors: [{ code: 'INVALID_FIELD' }] }`.
 
+### Experiments (A/B tests, #763)
+
+Site admins only. An experiment splits a page's or an item's traffic between
+arms; a winner is promoted only through an approval. See
+[A/B experiments](../features/experiments.md).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET/POST` | `/api/v1/experiments` | List (`?status=`) / create `{ key, name, hypothesis?, subjectType, subjectId, goal, minSampleSize?, arms[] }`; `404 SUBJECT_NOT_FOUND`, `409 EXPERIMENT_KEY_TAKEN` |
+| `GET/PATCH/DELETE` | `/api/v1/experiments/:id` | Detail with `report` / update (`arms` only while `draft`) / delete (not while `running`) |
+| `POST` | `/api/v1/experiments/:id/start` | `draft`/`stopped` → `running`; `409 SUBJECT_BUSY`, `409 TOO_MANY_RUNNING` (5 per site) |
+| `POST` | `/api/v1/experiments/:id/stop` | `running` → `stopped` |
+| `GET` | `/api/v1/experiments/:id/report` | `{ experiment, report: { arms[], totals, sampleReached, recommendation }, daily[] }` |
+| `POST` | `/api/v1/experiments/:id/promote` | `{ arm, rationale? }` → `202` with a parked `promoteExperimentWinner` approval; never promotes directly |
+| `POST` | `/api/v1/experiment-events/:site_id` | Public beacon `{ events: [{ experiment, arm, kind, goal? }] }` (≤ 10), needs `X-Lumi-Consent: analytics` and `X-Lumi-Visitor`. Per visitor: one exposure, in the arm assignment gives them, and at most one conversion after it, which must carry the experiment's `goal`. Always `204`, except `400` for a conversion without `goal`, a missing or malformed `X-Lumi-Visitor`, or a malformed body |
+
+Arms: 2–4, one `control` (no overrides). Per arm the report gives exposures,
+conversions, `rate`, `uplift`, `z`, `pValue` (two-proportion z-test against
+control) and `significant` (alpha 0.05, Bonferroni-corrected).
+
 ### Activation milestones
 
 | Method | Path | Description |
@@ -1876,6 +1896,22 @@ preview's `tokens` to Studio theme overrides.
 
 ---
 
+## 12e. Commerce adapters (#764)
+
+Site admins connect Medusa or Shopify; products and promotions sync into the
+`commerce_products` / `commerce_promotions` collections. See
+[Commerce content](../features/commerce.md).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/v1/integrations/commerce` | Providers with `connected`, `apiUrl` / `shopDomain` and `webhookUrl` (never a secret) |
+| `PUT` | `/api/v1/integrations/commerce/:provider` | Connect `medusa` `{ apiUrl, apiKey, webhookSecret }` or `shopify` `{ shopDomain, accessToken, webhookSecret }`; credentials are checked first (`?verify=false` skips); `422 COMMERCE_CREDENTIALS_REJECTED`, `502 COMMERCE_UNREACHABLE` |
+| `DELETE` | `/api/v1/integrations/commerce/:provider` | Disconnect |
+| `POST` | `/api/v1/integrations/commerce/:provider/sync` | Full sync → `{ products, promotions, truncated }` (created / updated / deleted counts) |
+| `POST` | `/api/v1/commerce-webhooks/:site_id/:provider` | **Public**, signed provider webhook (`X-Lumi-Signature` for Medusa, `X-Shopify-Hmac-Sha256` for Shopify); `401` bad signature, `404` not connected |
+
+---
+
 ## 13. Delivery (Public)
 
 No `Authorization` header needed. Permission applied via `public` role.
@@ -1908,6 +1944,34 @@ disables public caching), `LUMIBASE_DELIVER_SWR` (seconds, default `300`),
 `LUMIBASE_NEGATIVE_CACHE_TTL` (seconds, default `30`, `0` disables
 tombstones), `LUMIBASE_DELIVER_RATE_LIMIT` (req/min/IP, default `1200`,
 `0` disables). See [Caching — penetration](../features/caching.md).
+
+**Personalisation** (#762): when the site has audiences, the page route
+resolves one from `CF-IPCountry` / `X-Vercel-IP-Country` /
+`CloudFront-Viewer-Country`, `?locale=`, `utm_*` and `X-Lumi-Attrs` (the last
+two only with `X-Lumi-Consent: personalization`; `DNT` / `Sec-GPC` withdraw
+it), applies that audience's published page and item variants, and returns
+`personalisation: { audience, variants }` plus `X-Lumi-Variant: <key|_>`.
+`Vary` then lists those headers, and the edge key, app-cache key and `ETag`
+include the audience. With `X-Lumi-Consent: analytics` one exposure is
+counted per day, slug and audience. See
+[Personalisation](../features/personalisation.md).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET/POST` | `/api/v1/personalisation/audiences` | List / create audiences (site admin); `409 AUDIENCE_EXISTS` |
+| `PATCH/DELETE` | `/api/v1/personalisation/audiences/:id` | Update / delete (its variants are deleted too) |
+| `GET/POST` | `/api/v1/personalisation/variants` | List (`?subjectType=&subjectId=&audienceId=`) / create `{ subjectType, subjectId, audienceId, overrides, status? }`; `404 SUBJECT_NOT_FOUND` / `AUDIENCE_NOT_FOUND`, `409 VARIANT_EXISTS`, `413 OVERRIDES_TOO_LARGE` |
+| `PATCH/DELETE` | `/api/v1/personalisation/variants/:id` | `{ overrides?, status? }` / delete |
+| `GET` | `/api/v1/personalisation/exposures` | Daily exposure counts per slug and audience (`?from=&to=`, ≤ 366 days) with `meta.totals` |
+
+**A/B experiments** (#763): with running experiments that touch the page, a
+visitor sending `X-Lumi-Visitor` and `X-Lumi-Consent: analytics` is assigned
+an arm deterministically and gets that arm's content, with
+`experiments: [{ key, arm }]` and `X-Lumi-Experiments: key=arm,…`. Without
+them the visitor gets `control` and is not listed. `Vary` adds
+`X-Lumi-Visitor`; the edge key (`__exp=`), app-cache key and `ETag` include
+the assigned arms, never the visitor id. See
+[A/B experiments](../features/experiments.md).
 
 ---
 
