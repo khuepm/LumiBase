@@ -207,7 +207,23 @@ async function main() {
   let localeJobTask: ScheduledTask | undefined;
   let loadGuardTimer: ReturnType<typeof setInterval> | undefined;
 
-  if (runWorkers) {
+  // ── Database resolver seam ─────────────────────────────────────────────
+  //
+  // Every worker, cron and queue consumer below is bound at start to ONE db
+  // (`rotatorDb`, the runtime's system connection). With a database resolver
+  // registered that would sweep and consume on the runtime database
+  // implicitly, which the seam forbids. Until these consumers resolve per
+  // target / per message, they are not started at all: fail closed, loudly.
+  // (The Workers entry routes its sweeps and queue consumers per target.)
+  const databaseSeam = (await import('./platform/database')).databaseSeamEnabled();
+  if (runWorkers && databaseSeam) {
+    console.error(
+      '[lumibase-cms] a database resolver is registered: Node workers, cron sweeps and queue consumers are ' +
+        'not target-aware yet and were NOT started (they would run on the runtime database).',
+    );
+  }
+
+  if (runWorkers && !databaseSeam) {
   // ── Audit-log retention rotation (admin-setup-wizard task 11.4; Req 15.5;
   //    design §10.2) ─────────────────────────────────────────────────────────
   //

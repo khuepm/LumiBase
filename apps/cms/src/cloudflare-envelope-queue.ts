@@ -33,11 +33,14 @@ export async function processCloudflareEnvelopeMigrationQueue(
 ): Promise<void> {
   const messages = ackHealthProbes(batch.messages);
   if (messages.length === 0) return;
-  const { db, runtime } = openWorkerQueueResources(env, 'Envelope migration queue');
+  const resources = openWorkerQueueResources(env, 'Envelope migration queue');
+  const { runtime } = resources;
   const queue: QueueProvider = runtime.queue;
   for (const m of messages) {
     try {
       const { data } = message.parse(m.body);
+      // The batch db, or (database resolver registered) the db of this job's site.
+      const db = resources.db ?? (await resources.dbForSite(data.siteId));
       const result = await runEnvelopeMigration(
         { db, siteId: data.siteId, keyProvider: runtime.keys },
         { maxBatches: WORKER_MAX_BATCHES },
