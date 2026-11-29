@@ -110,7 +110,33 @@ describe.skipIf(!hasDbIntegrationUrl)('#907 wordpress-alike — DB integration',
     expect(child).toMatchObject({ title: 'Team', parent: { title: 'About' } });
   });
 
-  it('BT07-AC03 — field rules: required titles/names and declared options are enforced; defaults are the documented Studio defaults; nullable references accept null', async () => {
+  it('BT07-AC02 — invalid targets are rejected: a missing, deleted or other-site reference writes nothing (B241)', async () => {
+    const installationB = await install(B, 'demo');
+    const keysB = (installationB.resources as { seedKeys: Record<string, string> }).seedKeys;
+    const installationA = await install(A, 'demo');
+    const keysA = (installationA.resources as { seedKeys: Record<string, string> }).seedKeys;
+    const service = itemsOf(B);
+    const before = (await rows(B, 'posts')).length;
+    // No such author.
+    await expect(service.create('posts', { data: { title: 'Ghost', slug: 'ghost', author: 'no-such-author' } }))
+      .rejects.toMatchObject({ code: 'INVALID_FOREIGN_KEY', status: 400 });
+    // An author of ANOTHER site (same template, same collection name) is not a target in B.
+    await expect(service.create('posts', { data: { title: 'Cross', slug: 'cross', author: keysA['author-ana'] } }))
+      .rejects.toMatchObject({ code: 'INVALID_FOREIGN_KEY' });
+    // Self-referencing trees too: a page parent must exist.
+    await expect(service.create('pages', { data: { title: 'Orphan', slug: 'orphan', parent: 'missing-page' } }))
+      .rejects.toMatchObject({ code: 'INVALID_FOREIGN_KEY' });
+    // Changing a reference to a deleted target is refused; the existing post is unchanged.
+    const extra = (await service.create('authors', { data: { name: 'Temp', slug: 'temp' } })) as { id: string };
+    await service.softDelete('authors', extra.id);
+    await expect(service.patch('posts', keysB['post-hello']!, { data: { author: extra.id } })).rejects.toMatchObject({ code: 'INVALID_FOREIGN_KEY' });
+    expect((await rows(B, 'posts')).length).toBe(before);
+    // A live target in the same site is accepted.
+    const ok = (await service.create('posts', { data: { title: 'Real', slug: 'real', author: keysB['author-ana'] } })) as { data: Record<string, unknown> };
+    expect(ok.data['author']).toBe(keysB['author-ana']);
+  });
+
+  it('BT07-AC03 — field rules: required, options, unique slugs and API defaults are enforced; nullable references accept null (B240, B242)', async () => {
     await install(B, null);
     const service = itemsOf(B);
     await expect(service.create('posts', { data: { slug: 'no-title' } })).rejects.toMatchObject({ status: 400 });
@@ -118,15 +144,31 @@ describe.skipIf(!hasDbIntegrationUrl)('#907 wordpress-alike — DB integration',
     await expect(service.create('posts', { data: { title: 'T', slug: 't', status: 'archived' } })).rejects.toMatchObject({ status: 400 });
     await expect(service.create('comments', { data: { author_name: 'x', body: 'y', status: 'deleted', post: 'p' } })).rejects.toMatchObject({ status: 400 });
     // Nullable references accept null; declared choices accept their values.
-    const post = (await service.create('posts', { data: { title: 'OK', slug: 'ok', status: 'published', author: null } })) as { data: Record<string, unknown> };
+    const post = (await service.create('posts', { data: { title: 'OK', slug: 'ok', status: 'published', author: null } })) as { id: string; data: Record<string, unknown> };
     expect(post.data).toMatchObject({ status: 'published', author: null });
-    // Defaults are declared for forms (Studio pre-fills them); the item API
-    // stores what it receives and does not fill them in.
+    // Defaults apply through the item API too, not only in Studio forms.
     const live = await new ConfigExportService({ db, siteId: B }).export({ scope: 'schema' });
     const status = live.fields.find((f) => f.collection === 'posts' && f.field === 'status')!;
     expect(status).toMatchObject({ defaultValue: 'draft' });
-    const bare = (await service.create('posts', { data: { title: 'Bare', slug: 'bare' } })) as { data: Record<string, unknown> };
-    expect(bare.data['status']).toBeUndefined();
+    const bare = (await service.create('posts', { data: { title: 'Bare', slug: 'bare' } })) as { id: string; data: Record<string, unknown> };
+    expect(bare.data).toMatchObject({ status: 'draft', comment_status: 'open', featured: false });
+    // ...but an explicit value (null included) is kept.
+    const explicit = (await service.create('pages', { data: { title: 'P', slug: 'p', menu_order: 7 } })) as { data: Record<string, unknown> };
+    expect(explicit.data).toMatchObject({ menu_order: 7, status: 'draft' });
+    // Unique slugs: a duplicate is refused on create and on update; another collection may reuse it.
+    await expect(service.create('posts', { data: { title: 'Again', slug: 'ok' } })).rejects.toMatchObject({ code: 'RECORD_NOT_UNIQUE', status: 409 });
+    await expect(service.patch('posts', bare.id, { data: { slug: 'ok' } })).rejects.toMatchObject({ code: 'RECORD_NOT_UNIQUE' });
+    await service.create('pages', { data: { title: 'Same slug, other collection', slug: 'ok' } });
+    // Re-saving an item with its own slug is not a conflict; a deleted item frees its slug.
+    await service.patch('posts', post.id, { data: { slug: 'ok', title: 'OK 2' } });
+    await service.softDelete('posts', post.id);
+    await service.create('posts', { data: { title: 'Reused', slug: 'ok' } });
+    // Concurrent creates of one slug: exactly one wins.
+    const results = await Promise.allSettled(
+      Array.from({ length: 5 }, (_, i) => service.create('tags', { data: { name: `Race ${i}`, slug: 'race' } })),
+    );
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((r) => r.status === 'rejected').every((r) => (r as PromiseRejectedResult).reason?.code === 'RECORD_NOT_UNIQUE')).toBe(true);
   });
 
   it('BT07-AC04 — lightweight: no seed → all 8 collections empty, and the same schema fingerprint as the demo install', async () => {
