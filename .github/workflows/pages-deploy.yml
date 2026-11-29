@@ -148,6 +148,8 @@ jobs:
         # STORYBOOK_REQUIRED=1 fails the build if /storybook/ would be missing.
         env:
           VITE_GA_ID: ${{ vars.VITE_GA_ID }}
+          # Cloudflare Web Analytics (#1045). Public token, cookieless beacon.
+          VITE_CF_BEACON_TOKEN: 9c5df9a6053a4038897cb91c143cc109
           STORYBOOK_REQUIRED: "1"
         run: pnpm docs:build
 
@@ -213,6 +215,8 @@ jobs:
         # cookie banner — Cloudflare Web Analytics is cookieless and needs neither.
         env:
           NEXT_PUBLIC_GA_ID: ${{ vars.NEXT_PUBLIC_GA_ID }}
+          # Cloudflare Web Analytics (#1045). Public token, cookieless beacon.
+          NEXT_PUBLIC_CF_BEACON_TOKEN: 9c5df9a6053a4038897cb91c143cc109
         run: pnpm landing:build
 
       - name: Deploy landing to Cloudflare Pages

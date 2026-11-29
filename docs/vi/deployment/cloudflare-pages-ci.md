@@ -1,14 +1,14 @@
 ---
-version: 4
-lastUpdated: 2026-11-24T17:12:14.598Z
+version: 5
+lastUpdated: 2026-11-29T02:35:47.321Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 40b6d29d4842c2b9
+sourceHash: bbfdba8cfa5eb305
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-24T17:12:14.598Z
-codeVerifiedHash: 40b6d29d4842c2b9
-codeVerifiedClaims: 4
+codeVerified: 2026-11-29T02:35:47.321Z
+codeVerifiedHash: bbfdba8cfa5eb305
+codeVerifiedClaims: 12
 ---
 
 # Thiết lập deploy Cloudflare Pages qua CI
@@ -78,6 +78,25 @@ curl -s -o /dev/null -w "%{http_code} %{size_download}\n" \
   "https://docs.lumibase.dev/en/docs/data-model/?cb=$(date +%s)"   # mong đợi 200 ~200000
 curl -s -o /dev/null -w "%{http_code}\n" "https://lumibase.dev/llms.txt?cb=$(date +%s)"  # mong đợi 200
 ```
+
+## Tuỳ chọn: Cloudflare Web Analytics cho docs và landing
+
+`docs.lumibase.dev` và `lumibase.dev` tải beacon Cloudflare Web Analytics khi
+bản build có token: `VITE_CF_BEACON_TOKEN` cho build docs
+(`apps/docs/vite.config.ts`) và `NEXT_PUBLIC_CF_BEACON_TOKEN` cho build landing
+(`apps/landing/src/app/layout.tsx`). `.github/workflows/pages-deploy.yml` đặt
+cả hai. Thẻ script do `injectCfBeacon` và `resolveCfBeaconToken` trong
+`packages/analytics-consent/src/cf-beacon.ts` tạo ra.
+
+- Giá trị là token công khai của site trong mục "manual JS snippet" của Web
+  Analytics (32 ký tự hex thường). Không đặt hoặc sai định dạng thì không có
+  beacon.
+- Beacon không dùng cookie nên không nằm sau banner đồng ý của GA.
+- Studio không có beacon. Hãy tắt chế độ tự chèn của Cloudflare cho
+  `studio.lumibase.dev`: `script-src 'self' blob:` của nó chặn script được chèn
+  và console sẽ báo lỗi CSP.
+- Trên docs và landing chỉ dùng manual snippet, không bật thêm chế độ tự chèn,
+  nếu không trang sẽ tải beacon hai lần.
 
 ## Phương án thủ công (không dùng CI)
 
