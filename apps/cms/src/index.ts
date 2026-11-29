@@ -52,6 +52,8 @@ import { dataExportRouter } from './routes/data-export';
 import { restrictionRouter } from './routes/restriction';
 import { retentionRouter } from './routes/retention';
 import { personalisationRouter } from './modules/personalisation/routes';
+import { commerceRouter } from './modules/commerce/routes';
+import { commerceWebhookRouter } from './modules/commerce/webhook';
 import { experimentsRouter } from './modules/experiments/routes';
 import { experimentEventsPublicRouter } from './modules/experiments/beacon';
 import { emailPublicRouter } from './routes/email-public';
@@ -309,6 +311,8 @@ api.route('/me/automated-decisions', automatedDecisionsRouter);
 api.route('/retention', retentionRouter);
 // Audience rules + content variants (#762), site admin.
 api.route('/personalisation', personalisationRouter);
+// Commerce adapters (#764): Medusa / Shopify connection + sync, site admin.
+api.route('/integrations/commerce', commerceRouter);
 // A/B experiments + Insights report (#763), site admin.
 api.route('/experiments', experimentsRouter);
 api.route('/collections', collectionsRouter);
@@ -507,6 +511,9 @@ app.route('/api/v1/deliver', deliverRouter);
 app.use('/api/v1/pageviews/:site_id/hit', withDb(), withRateLimit());
 app.route('/api/v1/pageviews', pageviewsPublicRouter);
 
+// Commerce provider webhooks (#764) — signed, unauthenticated, site in the URL.
+app.use('/api/v1/commerce-webhooks/:site_id/:provider', withDb(), withRateLimit());
+app.route('/api/v1/commerce-webhooks', commerceWebhookRouter);
 // Public experiment beacon (#763) — exposures / conversions, same shape and
 // guards as the pageview beacon (site in the URL, unauthenticated).
 app.use('/api/v1/experiment-events/:site_id', withDb(), withRateLimit());

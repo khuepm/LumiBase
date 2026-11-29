@@ -1,11 +1,11 @@
 ---
-version: 65
-lastUpdated: 2026-11-29T14:48:58.569Z
+version: 66
+lastUpdated: 2026-11-29T15:07:34.888Z
 sourceLang: en
-contentHash: fb534e90166d8ddc
-codeVerified: 2026-11-29T14:48:58.569Z
-codeVerifiedHash: fb534e90166d8ddc
-codeVerifiedClaims: 664
+contentHash: 4d7d9e778bda5858
+codeVerified: 2026-11-29T15:07:34.888Z
+codeVerifiedHash: 4d7d9e778bda5858
+codeVerifiedClaims: 672
 ---
 
 # Hono API Specification — LumiBase
@@ -1816,6 +1816,22 @@ on PR open/sync LumiBase seeds an ephemeral site (`${siteId}__pr-${number}`)
 served at `/api/v1/deliver/page/${ephemeralSiteId}/...`; on close/merge it is
 torn down. CI failure records an `agent_incident` (role `git-sync`) + a
 `git_ci_failed` audit entry.
+
+---
+
+## 12e. Commerce adapters (#764)
+
+Site admins connect Medusa or Shopify; products and promotions sync into the
+`commerce_products` / `commerce_promotions` collections. See
+[Commerce content](../features/commerce.md).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/v1/integrations/commerce` | Providers with `connected`, `apiUrl` / `shopDomain` and `webhookUrl` (never a secret) |
+| `PUT` | `/api/v1/integrations/commerce/:provider` | Connect `medusa` `{ apiUrl, apiKey, webhookSecret }` or `shopify` `{ shopDomain, accessToken, webhookSecret }`; credentials are checked first (`?verify=false` skips); `422 COMMERCE_CREDENTIALS_REJECTED`, `502 COMMERCE_UNREACHABLE` |
+| `DELETE` | `/api/v1/integrations/commerce/:provider` | Disconnect |
+| `POST` | `/api/v1/integrations/commerce/:provider/sync` | Full sync → `{ products, promotions, truncated }` (created / updated / deleted counts) |
+| `POST` | `/api/v1/commerce-webhooks/:site_id/:provider` | **Public**, signed provider webhook (`X-Lumi-Signature` for Medusa, `X-Shopify-Hmac-Sha256` for Shopify); `401` bad signature, `404` not connected |
 
 ---
 
