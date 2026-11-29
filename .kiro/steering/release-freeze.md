@@ -2,7 +2,7 @@
 
 > Quyết định của owner (khuepm) ngày 2026-11-20, áp dụng lần đầu cho v2.2.0 (#890).
 > Từ 2026-11-29 đang áp dụng cho **v2.3.0** (theo dõi ở #1058), phạm vi chỉ gồm
-> epic #667 và #677. Cấu hình máy đọc: `.github/release-freeze.json`.
+> epic #667, #677, #678 và #1038. Cấu hình máy đọc: `.github/release-freeze.json`.
 > Guard CI: `.github/workflows/release-freeze.yml` → `scripts/check-release-freeze.mjs`.
 
 ## Vì sao
@@ -67,7 +67,7 @@ tiêu đề `release(epic #N)`. Epic trong danh sách được merge (trừ khi 
 phá vỡ mà không có label `security`); mọi epic khác vẫn bị chặn. `allowedEpics`
 không mở `main` cho `feat` lẻ.
 
-v2.3.0: `allowedEpics: [667, 677, 1038]`. Lý do chọn và GO gate ở #1058; #1038 (lỗi và hai feature nhỏ tìm thấy khi test sản phẩm: role Owner khi mời, tự xoá tài khoản) được thêm theo quyết định của owner ngày 2026-11-29.
+v2.3.0: `allowedEpics: [667, 677, 678, 1038]`. Lý do chọn và GO gate ở #1058; #1038 (lỗi và hai feature nhỏ tìm thấy khi test sản phẩm: role Owner khi mời, tự xoá tài khoản) được thêm theo quyết định của owner ngày 2026-11-29. #678 (Personalisation, A/B testing & commerce adapters: A/B tests #763, adapter Medusa/Shopify #764) được thêm theo quyết định của owner ngày 2026-11-29.
 
 ## Gỡ freeze
 
