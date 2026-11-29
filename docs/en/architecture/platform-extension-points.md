@@ -1,11 +1,11 @@
 ---
-version: 4
-lastUpdated: 2026-11-29T09:17:30.019Z
+version: 5
+lastUpdated: 2026-11-29T13:32:39.677Z
 sourceLang: en
-contentHash: dd4050a0bf14aadd
-codeVerified: 2026-11-29T09:17:30.019Z
-codeVerifiedHash: dd4050a0bf14aadd
-codeVerifiedClaims: 54
+contentHash: 7a2e19a7a709014a
+codeVerified: 2026-11-29T13:57:44.440Z
+codeVerifiedHash: 7a2e19a7a709014a
+codeVerifiedClaims: 56
 ---
 
 # Platform extension points
@@ -430,8 +430,14 @@ registerPlatformSeams({
 A `DatabaseTarget` has an `id`, `connection(role)` (`'app'` or `'system'`,
 returning the same kind of client as the runtime's `DatabaseProvider`) and
 `hasSystemConnection()`. A `DatabaseRoute` is `{ target, generation, fencing }`.
-`registerPlatformSeams()` throws when `resolve` or `targets` is missing or a
-guard is not a function.
+`registerPlatformSeams()` throws when `resolve` or `targets` is missing, or when
+a guard or `close` is not a function.
+
+The resolver owns its targets' connections. The CMS only wraps the client
+`connection(role)` returns and never opens or closes one, so `connection()`
+should return the same client on every call rather than a new pool. The
+optional `close()` releases them: the Node entry calls it once on `SIGTERM`,
+after the runtime database is closed. Workers never call it.
 
 ### Not registered
 
@@ -474,9 +480,34 @@ request, one target:
   not stop the others.
 - **Workers queue consumers:** each message is routed by the `siteId` it
   carries. A routing failure retries the message.
-- **Node (`serve.ts`):** the workers, cron sweeps and queue consumers are bound
-  to one database at start and are not target-aware yet. With a resolver
-  registered they are not started, and the process logs why.
+- **Node (`serve.ts`):** every cron sweep and queue consumer gets its database
+  from `apps/cms/src/node-background.ts`. With nothing registered that is the
+  runtime's system connection, used exactly as before. With a resolver:
+  - each cron callback runs once per target, with the same rules as Workers
+    `scheduled` (valid targets only, deduplicated, nothing on an empty list or
+    a failure, one failing target does not stop the others). This includes the
+    hourly pass (audit rotation, refresh-token prune, orphan uploads, weekly
+    digest, review-run purge, telemetry), the pageview flush, veto, approval
+    claim, stale run and question sweeps, the content scheduler, retention,
+    revision retention, import and locale resume, goal dispatch, the
+    deployment poll, the flow schedule and the 30-second change-feed backstop;
+  - each queue job is routed by the `siteId` it carries, like Workers queue
+    consumers: `agent-runs`, `content-indexing`, `revalidation-dispatch`,
+    `audit-log`, `cdc-dispatch`, `flow-events`, `flow-runs`,
+    `agent-veto-commits`, `deployment-status` and
+    `encryption-envelope-migration`. A routing failure fails the job and the
+    queue retries it. A job without a `siteId` is refused and logged, never run
+    on the runtime database;
+  - the `content-scheduler` job carries no site (it means "run the tick now"),
+    so it runs the tick once per target, like the cron;
+  - the audit batcher is not used, because a batch mixes sites. As on Workers,
+    `AuditLogger` writes each row on the db it was given (the request's routed
+    db or a sweep's target db). Jobs already in `audit-log` are written one row
+    per job on their site's target.
+
+  The setup-token startup (`runSetupTokenStartup`) stays on the runtime's
+  system connection: minting the token is instance bootstrap, and no tenant,
+  so no route, exists yet.
 
 ### Generation and guards
 

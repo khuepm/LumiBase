@@ -1,14 +1,14 @@
 ---
-version: 4
-lastUpdated: 2026-11-29T09:17:30.019Z
+version: 5
+lastUpdated: 2026-11-29T13:32:39.677Z
 sourceLang: en
 translatedFrom: en
-sourceHash: dd4050a0bf14aadd
+sourceHash: 7a2e19a7a709014a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T09:17:30.019Z
-codeVerifiedHash: dd4050a0bf14aadd
-codeVerifiedClaims: 54
+codeVerified: 2026-11-29T13:57:44.440Z
+codeVerifiedHash: 7a2e19a7a709014a
+codeVerifiedClaims: 56
 ---
 
 # Điểm mở rộng nền tảng
@@ -432,7 +432,13 @@ Một `DatabaseTarget` có `id`, `connection(role)` (`'app'` hoặc `'system'`, 
 về cùng loại client với `DatabaseProvider` của runtime) và
 `hasSystemConnection()`. Một `DatabaseRoute` là `{ target, generation, fencing }`.
 `registerPlatformSeams()` ném lỗi khi thiếu `resolve` hoặc `targets`, hoặc khi
-một guard không phải là function.
+một guard hay `close` không phải là function.
+
+Resolver sở hữu các kết nối của đích. CMS chỉ bọc client mà `connection(role)`
+trả về và không bao giờ tự mở hay đóng client, vì vậy `connection()` nên trả về
+cùng một client ở mọi lần gọi thay vì một pool mới. `close()` (tùy chọn) giải
+phóng chúng: entry Node gọi nó một lần khi nhận `SIGTERM`, sau khi database của
+runtime đã đóng. Workers không bao giờ gọi nó.
 
 ### Không đăng ký
 
@@ -473,9 +479,34 @@ giữ route trên context (`databaseRoute`). `scopedDbFor`, `systemDbFor` và
   các đích khác.
 - **Consumer queue trên Workers:** mỗi message được định tuyến theo `siteId` mà
   nó mang. Định tuyến lỗi thì message được retry.
-- **Node (`serve.ts`):** các worker, vòng quét cron và consumer queue được gắn
-  vào một database lúc khởi động và chưa biết đến đích. Khi đã đăng ký resolver,
-  chúng không được khởi động, và process ghi log lý do.
+- **Node (`serve.ts`):** mọi vòng quét cron và consumer queue lấy database từ
+  `apps/cms/src/node-background.ts`. Không đăng ký gì thì đó là kết nối system
+  của runtime, dùng y như trước. Khi có resolver:
+  - mỗi callback cron chạy một lần cho mỗi đích, cùng quy tắc với `scheduled`
+    trên Workers (chỉ đích hợp lệ, khử trùng, không chạy gì khi danh sách rỗng
+    hoặc lỗi, lỗi ở một đích không chặn các đích khác). Bao gồm lượt chạy hằng
+    giờ (xoay vòng audit, dọn refresh token, upload mồ côi, bản tin hằng tuần,
+    xóa review run, telemetry), flush pageview, các vòng quét veto, claim phê
+    duyệt, run bị bỏ dở và câu hỏi, bộ lập lịch nội dung, retention, retention
+    revision, tiếp tục import và locale, điều phối goal, poll deployment, lịch
+    flow và vòng quét dự phòng 30 giây của change feed;
+  - mỗi job trong queue được định tuyến theo `siteId` mà nó mang, như consumer
+    queue trên Workers: `agent-runs`, `content-indexing`,
+    `revalidation-dispatch`, `audit-log`, `cdc-dispatch`, `flow-events`,
+    `flow-runs`, `agent-veto-commits`, `deployment-status` và
+    `encryption-envelope-migration`. Định tuyến lỗi thì job thất bại và queue
+    retry nó. Job không có `siteId` bị từ chối và ghi log, không bao giờ chạy
+    trên database của runtime;
+  - job `content-scheduler` không mang site (nghĩa là "chạy tick ngay"), nên nó
+    chạy tick một lần cho mỗi đích, như cron;
+  - bộ gom batch audit không được dùng, vì một batch trộn nhiều site. Như trên
+    Workers, `AuditLogger` ghi từng dòng trên db mà nó được giao (db đã định
+    tuyến của request hoặc db đích của vòng quét). Job đã có sẵn trong
+    `audit-log` được ghi mỗi job một dòng trên đích của site đó.
+
+  Bước khởi động setup token (`runSetupTokenStartup`) vẫn dùng kết nối system
+  của runtime: tạo token là bootstrap của instance, và khi đó chưa có tenant
+  nào, nên cũng chưa có route.
 
 ### Generation và guard
 
