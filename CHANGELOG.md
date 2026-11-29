@@ -13,6 +13,10 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Extension loads no longer download the bundle on every request (#1008 follow-up).** Since the verified-bytes fix, each Node extension load (one per request with hooks) downloaded and hashed its bundle again. A pinned bundle (recorded `bundleSha256`) is now kept in memory under that digest (at most 64 bundles, 64 MB) and reused; the signature is still checked on every load, so revoking a publisher key takes effect at once. Unpinned bundles are downloaded each time, as before.
 - **Dependency advisories (dev-only and examples).** `glob@13` is overridden to `^14.0.6` ([GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4)) and `minimatch@10` to `^11.0.9` ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)); both are reached only by dev tooling (Storybook docgen, typescript-eslint), with no backport on those majors. `examples/hono-webhook` and `examples/extension-email-setup` move to `zod ^4.6.7` ([GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)). No runtime change to the CMS or Studio.
 
+### Fixed
+- Out-of-process extensions (`EXTENSION_RUNTIME=process`, #990) load on macOS when the host script is bundled on demand (source checkout: `pnpm dev`, tests). The child runs under `--permission` with read access to its own directory only, and resolving its entry through the `/var` → `/private/var` symlink of `os.tmpdir()` was denied, so every load timed out. The host now forks from the script's real path.
+- Tests: the doc-drift fixture drops inherited `GIT_*` variables, so running `scripts:test` from the pre-commit hook can no longer re-initialise the real repository (`core.bare = true`); the extension-host env probe ignores `__CF_USER_TEXT_ENCODING`, which macOS adds to every process.
+
 ## [2.3.0] - 2026-11-29
 
 ### Version
