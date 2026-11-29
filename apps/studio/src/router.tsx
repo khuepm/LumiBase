@@ -127,6 +127,7 @@ let setupBackupCodes: readonly string[] = [];
 // run `SetupStateGate` (which 404s an initialized instance). See design §5.1.
 // ---------------------------------------------------------------------------
 const BackupCodePage = lazy(() => import('./modules/recovery/backup-code-page').then((m) => ({ default: m.BackupCodePage })));
+const AcceptInvitePage = lazy(() => import('./modules/auth/accept-invite-page').then((m) => ({ default: m.AcceptInvitePage })));
 const ForgotPathPage = lazy(() => import('./modules/recovery/forgot-path-page').then((m) => ({ default: m.ForgotPathPage })));
 
 // ---------------------------------------------------------------------------
@@ -482,6 +483,14 @@ const adminPathRecoveryForgotPathRoute = createRoute({
   getParentRoute: () => publicLayoutRoute,
   path: '/$adminPath/recovery/forgot-path',
   component: withSuspense(ForgotPathPage),
+});
+
+// Public: an invited teammate sets their first password from the invite email
+// link. Like recovery, it runs without a session and outside the setup gate.
+const acceptInviteRoute = createRoute({
+  getParentRoute: () => publicLayoutRoute,
+  path: '/accept-invite',
+  component: withSuspense(AcceptInvitePage),
 });
 
 const adminLoginRoute = createRoute({
@@ -1619,6 +1628,7 @@ const routeTree = rootRoute.addChildren([
     recoveryForgotPathRoute,
     adminPathRecoveryBackupCodeRoute,
     adminPathRecoveryForgotPathRoute,
+    acceptInviteRoute,
     adminLoginRoute,
   ]),
 ]);

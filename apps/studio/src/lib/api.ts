@@ -140,7 +140,7 @@ export function handleUnauthorized(): void {
   // Already on a login/recovery page → clearing + redirecting would loop.
   const adminBase = getAdminBase(pathname);
   const rest = adminBase ? pathname.slice(adminBase.length) : pathname;
-  if (rest.startsWith('/login') || rest.startsWith('/recovery')) {
+  if (rest.startsWith('/login') || rest.startsWith('/recovery') || rest.startsWith('/accept-invite')) {
     clearActiveToken();
     return;
   }
@@ -262,7 +262,7 @@ export function isTenantNotFound(body: unknown): boolean {
 
 /** Pages that work without a session and must never be navigated away from. */
 function isPublicPath(rest: string): boolean {
-  return ['/setup', '/login', '/recovery'].some((p) => rest === p || rest.startsWith(`${p}/`));
+  return ['/setup', '/login', '/recovery', '/accept-invite'].some((p) => rest === p || rest.startsWith(`${p}/`));
 }
 
 let tenantRecoveryInFlight = false;
