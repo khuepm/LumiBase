@@ -72,6 +72,7 @@
           "features/locale-generator",
           "features/visual-editing",
           "features/personalisation",
+          "features/commerce",
           "features/experiments",
           "features/figma-import",
           "features/page-composer",

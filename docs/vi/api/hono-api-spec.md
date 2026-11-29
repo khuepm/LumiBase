@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 73
-lastUpdated: 2026-11-29T15:16:54.997Z
+version: 66
+lastUpdated: 2026-11-29T15:25:56.889Z
 sourceLang: en
 translatedFrom: en
-sourceHash: d4205351c1bd3b95
+sourceHash: 4451fbaab774b162
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T15:16:54.997Z
-codeVerifiedHash: d4205351c1bd3b95
-codeVerifiedClaims: 688
+codeVerified: 2026-11-29T15:25:56.889Z
+codeVerifiedHash: 4451fbaab774b162
+codeVerifiedClaims: 696
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1654,6 +1654,22 @@ token), `404 FIGMA_NOT_FOUND`, `422 FIGMA_NOT_A_FRAME`, `429 FIGMA_RATE_LIMITED`
 `502 FIGMA_UNAVAILABLE`. Các agent skill `mapDesignTokens` (chỉ đọc) và
 `applyThemeOverrides` (được quản trị, HITL) ánh xạ `tokens` của bản xem trước
 sang theme override của Studio.
+
+---
+
+## 12e. Commerce adapters (#764)
+
+Site admin kết nối Medusa hoặc Shopify; sản phẩm và khuyến mãi được đồng bộ
+vào các collection `commerce_products` / `commerce_promotions`. Xem
+[Nội dung thương mại](../features/commerce.md).
+
+| Phương thức | Đường dẫn | Mô tả |
+|--------|------|-------------|
+| `GET` | `/api/v1/integrations/commerce` | Các nhà cung cấp kèm `connected`, `apiUrl` / `shopDomain` và `webhookUrl` (không bao giờ trả secret) |
+| `PUT` | `/api/v1/integrations/commerce/:provider` | Kết nối `medusa` `{ apiUrl, apiKey, webhookSecret }` hoặc `shopify` `{ shopDomain, accessToken, webhookSecret }`; thông tin xác thực được kiểm tra trước (`?verify=false` bỏ qua); `422 COMMERCE_CREDENTIALS_REJECTED`, `502 COMMERCE_UNREACHABLE` |
+| `DELETE` | `/api/v1/integrations/commerce/:provider` | Ngắt kết nối |
+| `POST` | `/api/v1/integrations/commerce/:provider/sync` | Đồng bộ toàn bộ → `{ products, promotions, truncated }` (số lượng created / updated / deleted) |
+| `POST` | `/api/v1/commerce-webhooks/:site_id/:provider` | Webhook **công khai** có chữ ký của nhà cung cấp (`X-Lumi-Signature` cho Medusa, `X-Shopify-Hmac-Sha256` cho Shopify); `401` sai chữ ký, `404` chưa kết nối |
 
 ---
 

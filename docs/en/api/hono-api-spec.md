@@ -1,11 +1,11 @@
 ---
-version: 74
-lastUpdated: 2026-11-29T15:16:54.997Z
+version: 67
+lastUpdated: 2026-11-29T15:25:56.889Z
 sourceLang: en
-contentHash: d4205351c1bd3b95
-codeVerified: 2026-11-29T15:16:54.997Z
-codeVerifiedHash: d4205351c1bd3b95
-codeVerifiedClaims: 688
+contentHash: 4451fbaab774b162
+codeVerified: 2026-11-29T15:25:56.889Z
+codeVerifiedHash: 4451fbaab774b162
+codeVerifiedClaims: 696
 ---
 
 # Hono API Specification — LumiBase
@@ -1893,6 +1893,22 @@ token is stored), `404 FIGMA_NOT_FOUND`, `422 FIGMA_NOT_A_FRAME`,
 `429 FIGMA_RATE_LIMITED`, `502 FIGMA_UNAVAILABLE`. Agent skills
 `mapDesignTokens` (read-only) and `applyThemeOverrides` (governed, HITL) map the
 preview's `tokens` to Studio theme overrides.
+
+---
+
+## 12e. Commerce adapters (#764)
+
+Site admins connect Medusa or Shopify; products and promotions sync into the
+`commerce_products` / `commerce_promotions` collections. See
+[Commerce content](../features/commerce.md).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/v1/integrations/commerce` | Providers with `connected`, `apiUrl` / `shopDomain` and `webhookUrl` (never a secret) |
+| `PUT` | `/api/v1/integrations/commerce/:provider` | Connect `medusa` `{ apiUrl, apiKey, webhookSecret }` or `shopify` `{ shopDomain, accessToken, webhookSecret }`; credentials are checked first (`?verify=false` skips); `422 COMMERCE_CREDENTIALS_REJECTED`, `502 COMMERCE_UNREACHABLE` |
+| `DELETE` | `/api/v1/integrations/commerce/:provider` | Disconnect |
+| `POST` | `/api/v1/integrations/commerce/:provider/sync` | Full sync → `{ products, promotions, truncated }` (created / updated / deleted counts) |
+| `POST` | `/api/v1/commerce-webhooks/:site_id/:provider` | **Public**, signed provider webhook (`X-Lumi-Signature` for Medusa, `X-Shopify-Hmac-Sha256` for Shopify); `401` bad signature, `404` not connected |
 
 ---
 
