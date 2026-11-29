@@ -254,6 +254,34 @@ export class LLMContextLimitError extends Error {
 
 export const DEFAULT_CONTEXT_WINDOW_TOKENS = 32_768;
 
+/**
+ * Application ceiling for the default models' windows when
+ * `LLM_CONTEXT_WINDOW_TOKENS` is unset. The system prompt and the full tool
+ * catalogue are counted against the window, and that catalogue grows with every
+ * skill: under the flat 32,768 default it already used ~28 KB, so a 20-message
+ * history (#582) was silently trimmed. Every model below supports at least this
+ * much; Workers AI's 8B Llama keeps the conservative default.
+ */
+export const KNOWN_MODEL_CONTEXT_WINDOW_TOKENS = 128_000;
+const LARGE_WINDOW_MODELS: ReadonlySet<string> = new Set([
+  'gpt-4o-mini',
+  'gpt-4.1-nano',
+  'claude-sonnet-4-20250514',
+  'claude-3-5-haiku-latest',
+  'gemini-3.5-flash',
+  'meta/llama-3.1-8b-instruct',
+]);
+
+/** `options` with the model's default window when the caller set none. */
+function withDefaultWindow(options: LLMChatOptions, model: string): LLMChatOptions {
+  return options.contextWindowTokens === undefined ? { ...options, contextWindowTokens: defaultContextWindowTokens(model) } : options;
+}
+
+/** Default window for a known model when no override is configured. */
+export function defaultContextWindowTokens(model: string): number {
+  return LARGE_WINDOW_MODELS.has(model) ? KNOWN_MODEL_CONTEXT_WINDOW_TOKENS : DEFAULT_CONTEXT_WINDOW_TOKENS;
+}
+
 /** UTF-8 bytes conservatively bound text tokens, plus framing/tool overhead. */
 export function boundLLMContext(messages: LLMMessage[], options: LLMChatOptions): LLMMessage[] {
   const window = options.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS;
@@ -462,7 +490,7 @@ export class OpenAIProvider implements LLMProvider {
   }
 
   async chat(messages: LLMMessage[], options: LLMChatOptions = {}): Promise<LLMResponse> {
-    messages = boundLLMContext(messages, options);
+    messages = boundLLMContext(messages, withDefaultWindow(options, this.model));
     const body = {
       model: this.model,
       messages: [{ role: 'system', content: options.systemPrompt ?? SYSTEM_PROMPT }, ...messages],
@@ -555,7 +583,7 @@ export class AnthropicProvider implements LLMProvider {
   }
 
   async chat(messages: LLMMessage[], options: LLMChatOptions = {}): Promise<LLMResponse> {
-    messages = boundLLMContext(messages, options);
+    messages = boundLLMContext(messages, withDefaultWindow(options, this.model));
     // Anthropic separates system from messages
     const userMessages = messages.map((m) => ({
       role: m.role === 'system' ? ('user' as const) : m.role,
@@ -626,7 +654,7 @@ export class GeminiProvider implements LLMProvider {
   }
 
   async chat(messages: LLMMessage[], options: LLMChatOptions = {}): Promise<LLMResponse> {
-    messages = boundLLMContext(messages, options);
+    messages = boundLLMContext(messages, withDefaultWindow(options, this.model));
     const body = buildGeminiRequestBody(messages, options);
 
     const res = await sendLLMRequest(
@@ -685,7 +713,7 @@ export class VertexProvider implements LLMProvider {
   }
 
   async chat(messages: LLMMessage[], options: LLMChatOptions = {}): Promise<LLMResponse> {
-    messages = boundLLMContext(messages, options);
+    messages = boundLLMContext(messages, withDefaultWindow(options, this.model));
     const body = buildGeminiRequestBody(messages, options);
 
     const url =
@@ -730,7 +758,7 @@ export class WorkersAIProvider implements LLMProvider {
   }
 
   async chat(messages: LLMMessage[], options: LLMChatOptions = {}): Promise<LLMResponse> {
-    messages = boundLLMContext(messages, options);
+    messages = boundLLMContext(messages, withDefaultWindow(options, this.model));
     const allMessages = [
       {
         role: 'system' as const,

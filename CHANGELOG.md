@@ -27,6 +27,10 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Extension loads no longer download the bundle on every request (#1008 follow-up).** Since the verified-bytes fix, each Node extension load (one per request with hooks) downloaded and hashed its bundle again. A pinned bundle (recorded `bundleSha256`) is now kept in memory under that digest (at most 64 bundles, 64 MB) and reused; the signature is still checked on every load, so revoking a publisher key takes effect at once. Unpinned bundles are downloaded each time, as before.
 - **Dependency advisories (dev-only and examples).** `glob@13` is overridden to `^14.0.6` ([GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4)) and `minimatch@10` to `^11.0.9` ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)); both are reached only by dev tooling (Storybook docgen, typescript-eslint), with no backport on those majors. `examples/hono-webhook` and `examples/extension-email-setup` move to `zod ^4.6.7` ([GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)). No runtime change to the CMS or Studio.
 
+### Fixed
+- Copilot no longer silently drops the oldest chat history once the skill catalogue grows. The system prompt and the full tool catalogue count against the model window, and under the flat 32,768-token default the catalogue alone took about 28 KB, so even a short conversation lost its earliest turns. The default models now get a 128,000-token window (`gpt-4o-mini`, `gpt-4.1-nano`, the default Claude and Gemini models, Llama 3.1 8B on NVIDIA); Llama 3.1 8B on Workers AI and unknown models keep 32,768. `LLM_CONTEXT_WINDOW_TOKENS` still overrides it.
+
+
 ## [2.3.0] - 2026-11-29
 
 ### Version
