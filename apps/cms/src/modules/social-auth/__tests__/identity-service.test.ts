@@ -130,6 +130,20 @@ describe('known identity', () => {
     expect(await errCode(resolveSocialLogin(repo, { siteId: 's', profile: profile() }))).toBe('ACCOUNT_SUSPENDED');
   });
 
+  it('refuses a self-deleted account (#1049)', async () => {
+    const repo = new MemoryIdentityRepo();
+    const u = repo.addUser({ email: 'a@x.io', status: 'deleted' });
+    repo.addIdentity(u.id, 'https://accounts.google.com', 'g-1');
+    expect(await errCode(resolveSocialLogin(repo, { siteId: 's', profile: profile() }))).toBe('ACCOUNT_DISABLED');
+    expect(repo.memberships.has(`${u.id}|s`)).toBe(false);
+  });
+
+  it('does not link a provider to a self-deleted account by email (#1049)', async () => {
+    const repo = new MemoryIdentityRepo();
+    repo.addUser({ email: 'ann@example.com', status: 'deleted' });
+    expect(await errCode(resolveSocialLogin(repo, { siteId: 's', profile: profile() }))).toBe('ACCOUNT_DISABLED');
+  });
+
   it('signs in by (issuer, subject) even if the provider email changed', async () => {
     const repo = new MemoryIdentityRepo();
     const u = repo.addUser({ email: 'old@x.io' });

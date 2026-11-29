@@ -1,5 +1,5 @@
 import { users, userSites, scopeSite } from '@lumibase/database';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { nanoid } from 'nanoid';
@@ -235,9 +235,19 @@ usersRouter.patch('/:id', async (c) => {
   }
 
   if (input.status !== undefined) {
-    await db.update(users)
+    // `deleted` (#1049) is reached only through self-service deletion, which
+    // also destroys every credential; setting it here would skip that.
+    if (input.status === 'deleted') {
+      return c.json({ errors: [{ code: 'VALIDATION', message: 'Accounts are deleted by their owner, not by a status change.' }] }, 400);
+    }
+    // And it is terminal: an admin cannot quietly reactivate a deleted account.
+    const [updated] = await db.update(users)
       .set({ status: input.status, updatedAt: new Date() })
-      .where(eq(users.id, id));
+      .where(and(eq(users.id, id), ne(users.status, 'deleted')))
+      .returning({ id: users.id });
+    if (!updated) {
+      return c.json({ errors: [{ code: 'ACCOUNT_DELETED', message: 'This account was deleted by its owner.' }] }, 409);
+    }
   }
 
   return c.json({ data: { id } });

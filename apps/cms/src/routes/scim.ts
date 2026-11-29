@@ -245,6 +245,16 @@ async function getSiteUser(db: AppEnv["Variables"]["db"], siteId: string, id: st
  *   - not suspend the global account — `active: false` / DELETE remove this
  *     site's membership instead, which is what deprovisioning means here.
  */
+/**
+ * A self-deleted account (#1049) is terminal: no SCIM write may flip it back
+ * to `active` (PUT / PATCH `active: true`) or overwrite it with `suspended`.
+ * Such a row falls through to {@link writeSharedSiteUser}, which only reads it
+ * back (reported `active: false`) or drops this site's membership.
+ */
+function notDeleted() {
+  return ne(users.status, "deleted");
+}
+
 function notOnAnotherSite(siteId: string) {
   return (db: AppEnv["Variables"]["db"]) =>
     notExists(
@@ -483,7 +493,7 @@ scimRouter.put("/Users/:id", async (c) => {
         status: body.active === false ? "suspended" : "active",
         updatedAt: new Date(),
       })
-      .where(and(eq(users.id, id), inArray(users.id, siteUserIds(siteId)(db)), notOnAnotherSite(siteId)(db)))
+      .where(and(eq(users.id, id), notDeleted(), inArray(users.id, siteUserIds(siteId)(db)), notOnAnotherSite(siteId)(db)))
       .returning();
   } catch (err) {
     // A new userName that another account (or strict-site member) already owns.
@@ -531,7 +541,7 @@ scimRouter.patch("/Users/:id", async (c) => {
     updated = await db
       .update(users)
       .set(set)
-      .where(and(eq(users.id, id), inArray(users.id, siteUserIds(siteId)(db)), notOnAnotherSite(siteId)(db)))
+      .where(and(eq(users.id, id), notDeleted(), inArray(users.id, siteUserIds(siteId)(db)), notOnAnotherSite(siteId)(db)))
       .returning();
   } catch (err) {
     if (isEmailIdentityConflict(err)) return scimUniqueness(c);
@@ -555,7 +565,7 @@ scimRouter.delete("/Users/:id", async (c) => {
   const updated = await db
     .update(users)
     .set({ status: "suspended", updatedAt: new Date() })
-    .where(and(eq(users.id, id), inArray(users.id, siteUserIds(siteId)(db)), notOnAnotherSite(siteId)(db)))
+    .where(and(eq(users.id, id), notDeleted(), inArray(users.id, siteUserIds(siteId)(db)), notOnAnotherSite(siteId)(db)))
     .returning({ id: users.id });
   if (updated.length === 0) {
     if (await writeSharedSiteUser(c, id, true)) return c.body(null, 204);

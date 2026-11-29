@@ -152,11 +152,13 @@ describe('AI decisions settings', () => {
     const tooMany = Array.from({ length: MAX_PILOT_COLLECTIONS + 1 }, (_, i) => `c${i}`);
     stored = { ...stored, review: { enabled: true, pilotCollections: tooMany, mode: 'baseline' } };
     renderPage();
-    await screen.findByTestId('ai-decisions-status');
+    // 101 stored collections make this the heaviest render in the file; on a
+    // loaded CI runner it outlived the 1s query and 5s test defaults.
+    await screen.findByTestId('ai-decisions-status', {}, { timeout: 5000 });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Choose at most 100 pilot collections.');
+    expect(await screen.findByRole('alert', {}, { timeout: 5000 })).toHaveTextContent('Choose at most 100 pilot collections.');
     expect(set).not.toHaveBeenCalled();
-  });
+  }, 20_000);
   it('starts from everything off when the setting does not exist', async () => {
     stored = null;
     renderPage();

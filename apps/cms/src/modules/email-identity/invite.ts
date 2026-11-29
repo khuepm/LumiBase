@@ -93,6 +93,9 @@ export async function isInviteBindable(db: Pick<Database, 'select'>, userId: str
     .where(eq(users.id, userId))
     .limit(1);
   if (!account) return false;
+  // A self-deleted account (#1049) is never re-bound: an invite or SCIM
+  // provisioning must not quietly give it a membership again.
+  if (account.status === 'deleted') return false;
   if (account.status === 'invited') return isPendingInvitePlaceholder(account);
   if (account.hasPassword) return true;
   const [identity] = await db

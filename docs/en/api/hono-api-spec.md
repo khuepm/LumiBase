@@ -1,11 +1,11 @@
 ---
-version: 73
-lastUpdated: 2026-11-29T10:10:25.664Z
+version: 74
+lastUpdated: 2026-11-29T13:15:56.161Z
 sourceLang: en
-contentHash: 94ad495579e322fb
-codeVerified: 2026-11-29T10:10:25.664Z
-codeVerifiedHash: 94ad495579e322fb
-codeVerifiedClaims: 688
+contentHash: f867d02c0d52b26e
+codeVerified: 2026-11-29T13:15:56.161Z
+codeVerifiedHash: f867d02c0d52b26e
+codeVerifiedClaims: 692
 ---
 
 # Hono API Specification — LumiBase
@@ -236,6 +236,9 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/api/v1/me/consents` | bearer | List the current user's consent decisions |
 | `PUT` | `/api/v1/me/consents/:type` | bearer | Grant or withdraw a consent (GDPR Art. 7, PDPD) |
 | `GET` | `/api/v1/me/data-export` | bearer | Download the current user's personal data (GDPR Art. 15/20) |
+| `GET` | `/api/v1/me/delete` | bearer | Account-deletion preflight: required re-auth (`password`, `secondFactors`, `recoveryCodes`, `reauthAvailable`) and `blockers` |
+| `POST` | `/api/v1/me/delete/passkey-options` | bearer | Begin a passkey step-up for deletion → `{ ceremonyId, options }` |
+| `POST` | `/api/v1/me/delete` | bearer | Self-service account deletion (#1049): `{ confirmEmail, password?, code? \| recoveryCode? \| passkey? }`; soft-deletes (`status: deleted`), revokes every session on every site, passkeys, TOTP, recovery codes and the user's API keys; `409` `LAST_ORGANIZATION_OWNER` / `LAST_SITE_ADMIN` / `LAST_INSTANCE_ADMIN` / `REAUTH_UNAVAILABLE` — see [User management §4e](../security/user-management.md) |
 | `GET` | `/api/v1/me/restriction` | bearer | Current restriction-of-processing state (GDPR Art. 18) |
 | `PUT` | `/api/v1/me/restriction` | bearer | Set restriction of processing (`{ restricted, reason? }`) |
 | `GET` | `/api/v1/me/automated-decisions` | bearer | Agent-authored revisions on the user's content (GDPR Art. 22) |

@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 72
-lastUpdated: 2026-11-29T10:10:25.664Z
+version: 73
+lastUpdated: 2026-11-29T13:15:56.161Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 94ad495579e322fb
+sourceHash: f867d02c0d52b26e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T10:10:25.664Z
-codeVerifiedHash: 94ad495579e322fb
-codeVerifiedClaims: 688
+codeVerified: 2026-11-29T13:15:56.161Z
+codeVerifiedHash: f867d02c0d52b26e
+codeVerifiedClaims: 692
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -215,6 +215,9 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/api/v1/me/consents` | bearer | Liệt kê các quyết định chấp thuận (consent) của người dùng hiện tại |
 | `PUT` | `/api/v1/me/consents/:type` | bearer | Cấp hoặc rút lại chấp thuận (GDPR Art. 7, PDPD) |
 | `GET` | `/api/v1/me/data-export` | bearer | Tải về dữ liệu cá nhân của người dùng hiện tại (GDPR Art. 15/20) |
+| `GET` | `/api/v1/me/delete` | bearer | Preflight xoá tài khoản: yêu cầu xác thực lại (`password`, `secondFactors`, `recoveryCodes`, `reauthAvailable`) và `blockers` |
+| `POST` | `/api/v1/me/delete/passkey-options` | bearer | Bắt đầu passkey step-up để xoá tài khoản → `{ ceremonyId, options }` |
+| `POST` | `/api/v1/me/delete` | bearer | Tự xoá tài khoản (#1049): `{ confirmEmail, password?, code? \| recoveryCode? \| passkey? }`; soft delete (`status: deleted`), thu hồi mọi session trên mọi site, passkey, TOTP, recovery code và API key của user; `409` `LAST_ORGANIZATION_OWNER` / `LAST_SITE_ADMIN` / `LAST_INSTANCE_ADMIN` / `REAUTH_UNAVAILABLE` — xem [Quản lý người dùng §4e](../security/user-management.md) |
 | `GET` | `/api/v1/me/restriction` | bearer | Trạng thái hạn chế xử lý dữ liệu hiện tại (GDPR Art. 18) |
 | `PUT` | `/api/v1/me/restriction` | bearer | Đặt hạn chế xử lý dữ liệu (`{ restricted, reason? }`) |
 | `GET` | `/api/v1/me/automated-decisions` | bearer | Các bản sửa đổi do Agent tạo trên nội dung của người dùng (GDPR Art. 22) |

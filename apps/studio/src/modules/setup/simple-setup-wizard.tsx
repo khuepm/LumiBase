@@ -24,6 +24,7 @@ import {
   type ReactNode,
 } from 'react';
 import { z } from 'zod';
+import type { SetupInviteRole } from '@lumibase/contracts';
 import {
   accountSchema,
   evaluatePasswordRules,
@@ -76,7 +77,7 @@ import { defaultSiteUrl } from './default-site-url';
 
 type SimpleStep = 'essentials' | 'review' | 'recovery';
 
-type InviteRole = 'admin' | 'member';
+type InviteRole = SetupInviteRole;
 
 interface InviteDraft {
   email: string;
@@ -781,9 +782,11 @@ function ReviewStep({
   );
 }
 
-const INVITE_ROLE_OPTIONS: ReadonlyArray<{ value: InviteRole; label: string }> = [
-  { value: 'member', label: 'Member' },
-  { value: 'admin', label: 'Admin' },
+// Highest role first (#1042). A new row still defaults to Member.
+const INVITE_ROLE_OPTIONS: ReadonlyArray<{ value: InviteRole; label: string; description: string }> = [
+  { value: 'owner', label: 'Owner', description: 'Owns the organization: every site and project, its members, keys and billing.' },
+  { value: 'admin', label: 'Admin', description: 'Administrator of this site, without organization ownership.' },
+  { value: 'member', label: 'Member', description: 'Standard Studio access, without admin privileges.' },
 ];
 
 /**
@@ -847,6 +850,17 @@ function InviteUsersSection({
       </div>
 
       {invites.length > 0 ? (
+        <dl className="space-y-1 text-xs" aria-label="Invite roles">
+          {INVITE_ROLE_OPTIONS.map((option) => (
+            <div key={option.value} className="flex gap-1.5">
+              <dt className="font-medium text-foreground">{option.label}</dt>
+              <dd className="text-muted-foreground">{option.description}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+
+      {invites.length > 0 ? (
         <ul className="space-y-2">
           {invites.map((invite, index) => {
             const showInvalid =
@@ -885,7 +899,7 @@ function InviteUsersSection({
                   className={inputClass(false, 'sm:w-36')}
                 >
                   {INVITE_ROLE_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
+                    <option key={option.value} value={option.value} title={option.description}>
                       {option.label}
                     </option>
                   ))}
