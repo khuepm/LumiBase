@@ -1,11 +1,11 @@
 ---
-version: 22
-lastUpdated: 2026-11-29T08:57:33.358Z
+version: 23
+lastUpdated: 2026-11-29T09:09:58.813Z
 sourceLang: en
-contentHash: 48c21219d348b339
-codeVerified: 2026-11-29T08:57:33.358Z
-codeVerifiedHash: 48c21219d348b339
-codeVerifiedClaims: 150
+contentHash: 618cb9d283f49ec4
+codeVerified: 2026-11-29T09:09:58.813Z
+codeVerifiedHash: 618cb9d283f49ec4
+codeVerifiedClaims: 154
 ---
 
 # User Management Best Practices
@@ -245,6 +245,7 @@ Visitor (Next.js)            CMS                              Email
 | `POST /api/v1/auth/resend-verification` | public | Body `{email}`. Per-IP rate-limited. Generic `202`; re-emails the activation link only for a not-yet-active, password-based account (lost-email recovery). |
 | `POST /api/v1/auth/forgot-password` | public | Body `{email}`. Per-IP rate-limited. Generic `202` (no enumeration); emails a reset link only for an active, password-based account. |
 | `POST /api/v1/auth/reset-password` | public | Body `{token,password}`. Consumes a stateless `password-reset` token (1h TTL), sets the new password hash, and revokes all refresh tokens. |
+| `POST /api/v1/auth/accept-invite` | public | Body `{token,password,firstName?,lastName?}`. Consumes the `invite-accept` token from an invite email (7-day TTL), sets the first password and flips a pending invitee `invited`→`active` in one conditional update (single use). Never matches a self-registration or an active account. Returns the admin path so the Studio can link to sign-in. |
 | `POST /api/v1/auth/refresh` | public | Rotates the presented refresh token (cookie or body `{refreshToken}`) → fresh access JWT + rotated refresh token. Reuse of a revoked token revokes the whole family. |
 | `POST /api/v1/auth/logout` | public | Revokes the presented refresh token's family and clears the cookie. Idempotent. |
 
@@ -640,7 +641,15 @@ POST /api/v1/users/invite     (requireSiteAdmin)
 ```
 
 This creates/links the user with a Studio role (`appAccess: true`) and
-sends a best-effort invite email. Enforce TFA on admin roles via a policy
+sends a best-effort invite email. A new invitee is a pending placeholder
+(`status: 'invited'`, no password), so the email carries an accept link to the
+Studio page `/accept-invite?token=…`, where they set their first password
+(`POST /api/v1/auth/accept-invite`) and the account becomes `active`. The link
+is built from the inviting request's `Origin` only when that origin is already
+trusted (same origin as the API, `LUMIBASE_PUBLIC_URL`, or
+`CORS_ALLOWED_ORIGINS`); otherwise the email has no link. It expires after 7
+days; inviting the same address again sends a fresh one. Teammates invited in
+the Setup Wizard get the same email once setup completes. Enforce TFA on admin roles via a policy
 with `enforceTfa: true` (`withStudioAccess` then requires a TFA-verified
 session on every route, not only in Studio — see §4f).
 

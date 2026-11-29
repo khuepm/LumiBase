@@ -1,14 +1,14 @@
 ---
-version: 22
-lastUpdated: 2026-11-29T08:57:33.358Z
+version: 23
+lastUpdated: 2026-11-29T09:09:58.813Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 48c21219d348b339
+sourceHash: 618cb9d283f49ec4
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T08:57:33.358Z
-codeVerifiedHash: 48c21219d348b339
-codeVerifiedClaims: 150
+codeVerified: 2026-11-29T09:09:58.813Z
+codeVerifiedHash: 618cb9d283f49ec4
+codeVerifiedClaims: 154
 ---
 
 # User Management Best Practices
@@ -249,6 +249,7 @@ Visitor (Next.js)            CMS                              Email
 | `POST /api/v1/auth/resend-verification` | public | Body `{email}`. Rate-limit theo IP. `202` chung; chỉ gửi lại link kích hoạt cho một tài khoản dựa-trên-mật-khẩu chưa active (khôi phục khi mất email). |
 | `POST /api/v1/auth/forgot-password` | public | Body `{email}`. Rate-limit theo IP. `202` chung (không enumeration); chỉ gửi link reset cho một tài khoản active, dựa-trên-mật-khẩu. |
 | `POST /api/v1/auth/reset-password` | public | Body `{token,password}`. Tiêu thụ một token `password-reset` stateless (TTL 1h), đặt hash mật khẩu mới, và revoke tất cả refresh token. |
+| `POST /api/v1/auth/accept-invite` | public | Body `{token,password,firstName?,lastName?}`. Tiêu thụ token `invite-accept` trong email mời (TTL 7 ngày), đặt mật khẩu đầu tiên và lật người được mời đang chờ `invited`→`active` trong một lệnh update có điều kiện (dùng một lần). Không bao giờ khớp tài khoản tự đăng ký hoặc tài khoản đã active. Trả về admin path để Studio dẫn sang trang đăng nhập. |
 | `POST /api/v1/auth/refresh` | public | Xoay refresh token được trình ra (cookie hoặc body `{refreshToken}`) → access JWT mới + refresh token đã xoay. Việc dùng lại một token đã revoke sẽ revoke toàn bộ family. |
 | `POST /api/v1/auth/logout` | public | Revoke family của refresh token được trình ra và xóa cookie. Idempotent. |
 
@@ -645,7 +646,15 @@ POST /api/v1/users/invite     (requireSiteAdmin)
 ```
 
 Việc này tạo/liên kết user với một role Studio (`appAccess: true`) và gửi một
-email mời best-effort. Cưỡng chế TFA trên các admin role qua một policy với
+email mời best-effort. Người được mời mới là một placeholder đang chờ
+(`status: 'invited'`, chưa có mật khẩu), nên email có link chấp nhận dẫn tới
+trang Studio `/accept-invite?token=…`, nơi họ đặt mật khẩu đầu tiên
+(`POST /api/v1/auth/accept-invite`) và tài khoản chuyển sang `active`. Link được
+dựng từ `Origin` của request mời, chỉ khi origin đó đã được tin cậy (cùng
+origin với API, `LUMIBASE_PUBLIC_URL`, hoặc `CORS_ALLOWED_ORIGINS`); nếu không
+thì email không có link. Link hết hạn sau 7 ngày; mời lại cùng địa chỉ sẽ gửi
+link mới. Đồng đội được mời trong Setup Wizard nhận cùng email này khi setup
+hoàn tất. Cưỡng chế TFA trên các admin role qua một policy với
 `enforceTfa: true` (`withStudioAccess` khi đó yêu cầu một session đã verify
 TFA trên mọi route, không chỉ trong Studio — xem §4f).
 

@@ -8,6 +8,7 @@ import type { AppEnv } from '../env';
 import { runDetached } from '../lib/detached';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import { sendTeammateInvite } from '../modules/email/invite';
+import { inviteAcceptUrl } from '../modules/email-identity/invite-link';
 import {
   grantSubscriberRead,
   revokeSubscriberRead,
@@ -184,12 +185,23 @@ usersRouter.post('/invite', async (c) => {
   // Best-effort invite email — sent AFTER the binding so a mail failure can't
   // affect the invite itself. Detached via waitUntil on Workers; the helper
   // never throws, so a fire-and-forget on Node is safe too.
+  // A pending invitee gets an accept link that sets their first password;
+  // re-inviting them mints a fresh one (the old link expires on its own).
+  const acceptUrl = await inviteAcceptUrl({
+    db,
+    env: c.env,
+    requestUrl: c.req.url,
+    origin: c.req.header('origin'),
+    siteId,
+    userId: invited.user.id,
+  });
   const inviteEmail = sendTeammateInvite({
     db,
     siteId,
     env: c.env,
     email: input.email,
     invitedBy: c.get('auth')?.email ?? undefined,
+    acceptUrl,
   });
   runDetached(c, inviteEmail);
 

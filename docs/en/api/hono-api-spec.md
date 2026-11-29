@@ -1,11 +1,11 @@
 ---
-version: 72
-lastUpdated: 2026-11-29T07:59:26.927Z
+version: 73
+lastUpdated: 2026-11-29T09:10:05.748Z
 sourceLang: en
-contentHash: 3930f1413ae65934
-codeVerified: 2026-11-29T07:59:26.927Z
-codeVerifiedHash: 3930f1413ae65934
-codeVerifiedClaims: 674
+contentHash: c5f24ba4b1890a15
+codeVerified: 2026-11-29T09:10:05.748Z
+codeVerifiedHash: c5f24ba4b1890a15
+codeVerifiedClaims: 676
 ---
 
 # Hono API Specification — LumiBase
@@ -195,6 +195,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `POST` | `/api/v1/auth/resend-verification` | public | Re-send the activation email (generic 202, rate-limited) |
 | `POST` | `/api/v1/auth/forgot-password` | public | Email a password-reset link (generic 202, rate-limited) |
 | `POST` | `/api/v1/auth/reset-password` | public | Consume a reset token, set new password, revoke refresh tokens |
+| `POST` | `/api/v1/auth/accept-invite` | public | Set an invited teammate's first password from the invite link and activate the account (single use) |
 | `POST` | `/api/v1/auth/refresh` | public | Rotate the refresh token (cookie or body) → fresh access JWT + new refresh token |
 | `POST` | `/api/v1/auth/logout` | public | Revoke the presented refresh token's family + clear the cookie |
 | `POST` | `/api/v1/auth/verify-totp` | public | Second leg of a two-step Studio login — exchange an MFA challenge token + TOTP (or recovery) code for a session |
