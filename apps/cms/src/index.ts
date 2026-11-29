@@ -17,6 +17,7 @@ import { withRuntime } from './middleware/runtime';
 import { requireSetupComplete } from './middleware/setup-required';
 import { withSiteMembership } from './middleware/site-membership';
 import { withStudioAccess } from './middleware/studio-access';
+import { withAdminChangeAudit } from './middleware/admin-change-audit';
 import { withControlPlaneAccessGuard } from './middleware/control-plane-access-guard';
 import { withFileUploadPolicy } from './middleware/file-upload-policy';
 import { apiSurface, withEntitlement } from './middleware/entitlement';
@@ -52,6 +53,7 @@ import { consentRouter } from './routes/consent';
 import { dataExportRouter } from './routes/data-export';
 import { restrictionRouter } from './routes/restriction';
 import { retentionRouter } from './routes/retention';
+import { figmaRouter } from './modules/figma/routes';
 import { emailPublicRouter } from './routes/email-public';
 import { deliverRouter } from './routes/deliver';
 import { deploymentsRouter, deploymentsWebhookRouter } from './routes/deployments';
@@ -113,6 +115,7 @@ import { emailRouter } from './modules/email/routes';
 import { setupRouter } from './modules/setup/routes';
 import { recoveryRouter } from './modules/recovery/routes';
 import { auditRouter } from './modules/audit/routes';
+import { contentIntegrityRouter } from './modules/content-integrity/routes';
 import { cdcRouter } from './modules/cdc';
 import { releaseFlagsRouter } from './modules/release-flags';
 import { cdcFeedRouter } from './modules/cdc/change-feed/routes';
@@ -122,8 +125,7 @@ import {
   gitRouter,
   gitPublicRouter,
 } from './modules/git-integration/routes';
-import { formatSafeError } from '@lumibase/contracts/utils';
-import { captureOpsError } from './modules/ops/capture';
+import { appErrorHandler } from './lib/app-error-handler';
 import { opsRouter } from './modules/ops/routes';
 import { ENTITLEMENT_DIMENSIONS } from '@lumibase/contracts/platform';
 
@@ -272,6 +274,11 @@ api.use('*', withTenant(), withDb(), withTenantExists(), withAiIpRateLimit(), wi
 // guards reject is never put to the resolver, and the chain line above stays
 // exactly as the security-guards wiring test pins it.
 api.use('*', withEntitlement({ dimension: ENTITLEMENT_DIMENSIONS.apiRequests, surface: apiSurface }));
+// Admin-plane change audit (#988): one `admin_change` audit row per successful
+// mutation under an admin prefix (extensions, pages, flows, webhooks, settings,
+// schema, access, users, domains, keys, …). After the guard chain, so denied
+// requests never reach it (the guards audit those themselves).
+api.use('*', withAdminChangeAudit());
 // Sub-routers must be attached to their parent BEFORE the parent is mounted
 // on `api`: Hono's `route()` copies the child's routes at call time, so
 // anything registered on `authRouter`/`meRouter` afterwards is invisible to
@@ -402,6 +409,8 @@ api.route('/admin/social-providers', adminSocialProvidersRouter);
 // `withAuth`. Same disjoint-leaf-path coexistence the recovery router
 // relies on.
 api.route('/admin/security', auditRouter);
+// "What went live" digest (#989); disjoint leaf path, admin-gated inside.
+api.route('/admin/security', contentIntegrityRouter);
 api.route('/tm', tmRouter);
 // One-shot translation generator for a new locale (#714) — control plane.
 api.route('/locale-generation', localeGenerationRouter);
@@ -461,6 +470,8 @@ api.route('/firebase-sync', lumibaseFirebaseSyncRouter);
 // `requireSiteAdmin()` gate. The public OAuth-callback + webhook routes are
 // mounted above on the top-level `app` and win for their disjoint leaf paths.
 api.route('/integrations/git', gitRouter);
+// Figma → block template import (#758), site admin.
+api.route('/integrations/figma', figmaRouter);
 
 // Share links are public. The opaque token resolves the site and share role.
 app.use('/api/v1/shares/*', withDb());
@@ -514,15 +525,7 @@ app.route('/api/v1', api);
 app.notFound((c) =>
   c.json({ errors: [{ code: 'NOT_FOUND', message: 'Route not found.' }] }, 404),
 );
-app.onError((err, c) => {
-  const requestId = c.get('requestId');
-  console.error('[lumibase-cms] unhandled error', { requestId, err: formatSafeError(err) });
-  captureOpsError(c, { err, status: 500, errorCode: 'INTERNAL' });
-  return c.json(
-    { errors: [{ code: 'INTERNAL', message: 'Internal Server Error', requestId }] },
-    500,
-  );
-});
+app.onError(appErrorHandler);
 
 export default app;
 

@@ -35,6 +35,14 @@
       "source"
     ]
   },
+  "applyThemeOverrides": {
+    "properties": [
+      "themeOverrides"
+    ],
+    "required": [
+      "themeOverrides"
+    ]
+  },
   "askUser": {
     "properties": [
       "allowFreeText",
@@ -458,6 +466,14 @@
       "offset"
     ],
     "required": []
+  },
+  "mapDesignTokens": {
+    "properties": [
+      "tokens"
+    ],
+    "required": [
+      "tokens"
+    ]
   },
   "planBackendTemplate": {
     "properties": [

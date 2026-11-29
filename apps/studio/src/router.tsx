@@ -43,6 +43,8 @@ const IntentPage = lazy(() => import('./modules/intents/intent-page').then((m) =
 const ItemsListPage = lazy(() => import('./modules/content/items-list').then((m) => ({ default: m.ItemsListPage })));
 const ReviewQueuePage = lazy(() => import('./modules/editorial/review-queue').then((m) => ({ default: m.ReviewQueuePage })));
 const ReleasesPage = lazy(() => import('./modules/editorial/releases-page').then((m) => ({ default: m.ReleasesPage })));
+const PagesListPage = lazy(() => import('./modules/pages/pages-list').then((m) => ({ default: m.PagesListPage })));
+const PageComposerPage = lazy(() => import('./modules/pages/page-composer').then((m) => ({ default: m.PageComposerPage })));
 const CollectionsListPage = lazy(() => import('./modules/data-model/list').then((m) => ({ default: m.CollectionsListPage })));
 const McpSetupPage = lazy(() => import('./modules/data-model/mcp-setup').then((m) => ({ default: m.McpSetupPage })));
 const TemplatesPage = lazy(() => import('./modules/data-model/templates/page').then((m) => ({ default: m.TemplatesPage })));
@@ -71,6 +73,7 @@ const EncryptionSettingsPage = lazy(() => import('./modules/settings/encryption-
 const SecuritySettingsPage = lazy(() => import('./modules/settings/security-page').then((m) => ({ default: m.SecuritySettingsPage })));
 const ExtensionsPage = lazy(() => import('./modules/settings/extensions-page').then((m) => ({ default: m.ExtensionsPage })));
 const UploadsSettingsPage = lazy(() => import('./modules/settings/uploads-page').then((m) => ({ default: m.UploadsSettingsPage })));
+const ContentIntegritySettingsPage = lazy(() => import('./modules/settings/content-integrity-page').then((m) => ({ default: m.ContentIntegritySettingsPage })));
 const AiDecisionsSettingsPage = lazy(() => import('./modules/settings/ai-decisions-settings').then((m) => ({ default: m.AiDecisionsSettingsPage })));
 const MarketplacePage = lazy(() => import('./modules/settings/marketplace-page').then((m) => ({ default: m.MarketplacePage })));
 const UpdatesPage = lazy(() => import('./modules/settings/updates-page').then((m) => ({ default: m.UpdatesPage })));
@@ -526,6 +529,28 @@ const adminPathReleasesRoute = createRoute({
   component: withSuspense(ReleasesPage),
 });
 
+// Visual page composer (epic #667, V06 #684).
+const pagesRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/pages',
+  component: withSuspense(PagesListPage),
+});
+const pageComposerRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/pages/$id',
+  component: withSuspense(PageComposerPage),
+});
+const adminPathPagesRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/$adminPath/pages',
+  component: withSuspense(PagesListPage),
+});
+const adminPathPageComposerRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/$adminPath/pages/$id',
+  component: withSuspense(PageComposerPage),
+});
+
 const contentItemRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/content/$collection/$id',
@@ -801,6 +826,11 @@ const uploadsSettingsRoute = createRoute({
   path: 'uploads',
   component: withSuspense(UploadsSettingsPage),
 });
+const contentIntegritySettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'content-integrity',
+  component: withSuspense(ContentIntegritySettingsPage),
+});
 const aiDecisionsSettingsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: 'ai-decisions',
@@ -989,6 +1019,11 @@ const adminPathUploadsSettingsRoute = createRoute({
   getParentRoute: () => adminPathSettingsRoute,
   path: 'uploads',
   component: withSuspense(UploadsSettingsPage),
+});
+const adminPathContentIntegritySettingsRoute = createRoute({
+  getParentRoute: () => adminPathSettingsRoute,
+  path: 'content-integrity',
+  component: withSuspense(ContentIntegritySettingsPage),
 });
 const adminPathAiDecisionsSettingsRoute = createRoute({
   getParentRoute: () => adminPathSettingsRoute,
@@ -1433,6 +1468,8 @@ const routeTree = rootRoute.addChildren([
     contentCollectionRoute,
     contentReviewsRoute,
     releasesRoute,
+    pagesRoute,
+    pageComposerRoute,
     contentItemRoute,
     intentRoute,
     dataModelRoute,
@@ -1467,6 +1504,7 @@ const routeTree = rootRoute.addChildren([
       extensionsRoute,
       uploadsSettingsRoute,
       aiDecisionsSettingsRoute,
+      contentIntegritySettingsRoute,
       marketplaceRoute,
       updatesRoute,
       agentHarnessRoute,
@@ -1518,6 +1556,8 @@ const routeTree = rootRoute.addChildren([
     adminPathContentCollectionRoute,
     adminPathContentReviewsRoute,
     adminPathReleasesRoute,
+    adminPathPagesRoute,
+    adminPathPageComposerRoute,
     adminPathContentItemRoute,
     adminPathIntentRoute,
     adminPathDataModelRoute,
@@ -1552,6 +1592,7 @@ const routeTree = rootRoute.addChildren([
       adminPathExtensionsRoute,
       adminPathUploadsSettingsRoute,
       adminPathAiDecisionsSettingsRoute,
+      adminPathContentIntegritySettingsRoute,
       adminPathMarketplaceRoute,
       adminPathUpdatesRoute,
       adminPathAgentHarnessRoute,
