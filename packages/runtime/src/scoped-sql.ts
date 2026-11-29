@@ -70,7 +70,7 @@ type Mode = 'rows' | 'values';
  * until it is awaited, so `.values()` can still switch the result format, as
  * with the real driver.
  */
-class ScopedQuery<T = unknown> implements PromiseLike<T> {
+export class ScopedQuery<T = unknown> implements PromiseLike<T> {
   private mode: Mode = 'rows';
   private promise: Promise<T> | undefined;
 
