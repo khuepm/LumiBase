@@ -67,7 +67,7 @@ tiêu đề `release(epic #N)`. Epic trong danh sách được merge (trừ khi 
 phá vỡ mà không có label `security`); mọi epic khác vẫn bị chặn. `allowedEpics`
 không mở `main` cho `feat` lẻ.
 
-v2.3.0: `allowedEpics: [667, 677]`. Lý do chọn và GO gate ở #1058.
+v2.3.0: `allowedEpics: [667, 677, 1038]`. Lý do chọn và GO gate ở #1058; #1038 (lỗi và hai feature nhỏ tìm thấy khi test sản phẩm: role Owner khi mời, tự xoá tài khoản) được thêm theo quyết định của owner ngày 2026-11-29.
 
 ## Gỡ freeze
 
