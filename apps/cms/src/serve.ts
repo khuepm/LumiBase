@@ -234,7 +234,8 @@ async function main() {
   if (databaseSeam) {
     background = routedBackgroundDatabase(runtime);
     console.log(
-      '[lumibase-cms] a database resolver is registered: cron sweeps run per database target',
+      '[lumibase-cms] a database resolver is registered: cron sweeps run per database target and queue jobs ' +
+        'are routed by their siteId',
     );
   } else {
   // ── Audit-log retention rotation (admin-setup-wizard task 11.4; Req 15.5;
@@ -273,17 +274,6 @@ async function main() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rotatorDb = drizzle(runtime.database.getSystemConnection() as any, { schema });
     background = runtimeBackgroundDatabase(rotatorDb);
-  }
-  // Queue consumers are not target-aware yet: with a resolver they are not
-  // started (they would need a db per job). Cron sweeps below already are.
-  const consumers: Pick<NodeBackgroundDatabase, 'consumeSiteJobs' | 'consumeSweepJobs'> = background.routed
-    ? { consumeSiteJobs: () => undefined, consumeSweepJobs: () => undefined }
-    : background;
-  if (background.routed) {
-    console.error(
-      '[lumibase-cms] a database resolver is registered: Node queue consumers are not target-aware yet and ' +
-        'were NOT started (they would run on the runtime database).',
-    );
   }
 
   // Hourly cron. `runScheduledRotation` is best-effort and never throws, so the
@@ -373,7 +363,7 @@ async function main() {
   // codepath (capabilities, risk, budget, audit). Cloudflare Workers wire the
   // same handler via their queue consumer export.
   const { AGENT_RUNS_QUEUE, registerAgentRunWorker } = await import('./services/agent-run-worker');
-  consumers.consumeSiteJobs(runtime.queue, AGENT_RUNS_QUEUE, (db, queue) => {
+  background.consumeSiteJobs(runtime.queue, AGENT_RUNS_QUEUE, (db, queue) => {
     registerAgentRunWorker({
       db,
       cache: runtime.cache,
@@ -399,7 +389,7 @@ async function main() {
   // (index names are `{siteId}__{collection}`), so a consumer registered per
   // routed job does not re-apply the index settings on every job (#863).
   const configuredIndexes = makeConfiguredSet();
-  consumers.consumeSiteJobs(runtime.queue, CONTENT_INDEXING_QUEUE, (db, queue) => {
+  background.consumeSiteJobs(runtime.queue, CONTENT_INDEXING_QUEUE, (db, queue) => {
     registerContentIndexingWorker(
       {
         // Re-read the item before applying a snapshot, so a retried job cannot
@@ -414,7 +404,7 @@ async function main() {
 
   // ── ISR revalidation dispatch (high-load-cache-readiness task 9.4) ────────
   const { REVALIDATION_DISPATCH_QUEUE, registerRevalidationWorker } = await import('./services/content-invalidation');
-  consumers.consumeSiteJobs(runtime.queue, REVALIDATION_DISPATCH_QUEUE, (db, queue) => {
+  background.consumeSiteJobs(runtime.queue, REVALIDATION_DISPATCH_QUEUE, (db, queue) => {
     registerRevalidationWorker({ db, queue });
   });
 
@@ -427,11 +417,11 @@ async function main() {
   // queue are still drained, one row per job on its site's target.
   const { AUDIT_LOG_QUEUE, registerAuditLogWorker, writeAuditQueueJob } = await import('./modules/audit/worker');
   if (background.routed) {
-    consumers.consumeSiteJobs(runtime.queue, AUDIT_LOG_QUEUE, (db, queue) => {
+    background.consumeSiteJobs(runtime.queue, AUDIT_LOG_QUEUE, (db, queue) => {
       queue.process<AuditQueueJob>(AUDIT_LOG_QUEUE, (job) => writeAuditQueueJob(db, job.data));
     });
   } else {
-    consumers.consumeSiteJobs(runtime.queue, AUDIT_LOG_QUEUE, (db, queue) => {
+    background.consumeSiteJobs(runtime.queue, AUDIT_LOG_QUEUE, (db, queue) => {
       registerAuditLogWorker({ db, queue });
     });
   }
@@ -490,7 +480,7 @@ async function main() {
         }),
     };
   };
-  consumers.consumeSiteJobs(runtime.queue, CDC_DISPATCH_QUEUE, (db, queue) => {
+  background.consumeSiteJobs(runtime.queue, CDC_DISPATCH_QUEUE, (db, queue) => {
     registerCdcDispatchWorker({
       queue,
       ...cdcDepsOn(db),
@@ -513,7 +503,7 @@ async function main() {
   // matching active event-flow on create/update/delete; this worker executes
   // the flow and records the run. Without it, event flows never fire.
   const { FLOW_EVENTS_QUEUE, registerFlowEventWorker } = await import('./services/flow-dispatch');
-  consumers.consumeSiteJobs(runtime.queue, FLOW_EVENTS_QUEUE, (db, queue) => {
+  background.consumeSiteJobs(runtime.queue, FLOW_EVENTS_QUEUE, (db, queue) => {
     registerFlowEventWorker({
       cache: runtime.cache,
       db,
@@ -525,7 +515,7 @@ async function main() {
 
   // ── Manual flow runs + AI chat async (high-load task 17) ────────────────
   const { FLOW_RUNS_QUEUE, registerFlowRunsWorker } = await import('./services/flow-run-service');
-  consumers.consumeSiteJobs(runtime.queue, FLOW_RUNS_QUEUE, (db, queue) => {
+  background.consumeSiteJobs(runtime.queue, FLOW_RUNS_QUEUE, (db, queue) => {
     registerFlowRunsWorker({
       cache: runtime.cache,
       db,
@@ -544,7 +534,7 @@ async function main() {
   const { VETO_COMMITS_QUEUE, registerVetoCommitWorker, sweepDueVetoCommits } = await import(
     './services/veto-commit-worker'
   );
-  consumers.consumeSiteJobs(runtime.queue, VETO_COMMITS_QUEUE, (db, queue) => {
+  background.consumeSiteJobs(runtime.queue, VETO_COMMITS_QUEUE, (db, queue) => {
     registerVetoCommitWorker({ db, cache: runtime.cache, search: runtime.search, queue });
   });
   vetoSweepTask = cron.schedule(
@@ -683,7 +673,7 @@ async function main() {
   const { SCHEDULER_QUEUE, registerSchedulerWorker, runSchedulerTick, sweepRetention } = await import(
     './services/scheduler-worker'
   );
-  consumers.consumeSweepJobs(runtime.queue, SCHEDULER_QUEUE, (db, queue) => {
+  background.consumeSweepJobs(runtime.queue, SCHEDULER_QUEUE, (db, queue) => {
     registerSchedulerWorker({ db, queue });
   });
   schedulerTask = cron.schedule(
@@ -836,7 +826,7 @@ async function main() {
   const { DEPLOYMENT_POLL_QUEUE, registerStatusPoller, sweepAllSites } = await import(
     './services/deployment/status-poller'
   );
-  consumers.consumeSiteJobs(runtime.queue, DEPLOYMENT_POLL_QUEUE, (db, queue) => {
+  background.consumeSiteJobs(runtime.queue, DEPLOYMENT_POLL_QUEUE, (db, queue) => {
     registerStatusPoller({ db, keys: runtime.keys, queue });
   });
   deploymentPollTask = cron.schedule(
@@ -885,7 +875,7 @@ async function main() {
   const { ENVELOPE_MIGRATION_QUEUE, registerEnvelopeMigrationWorker } = await import(
     './services/envelope-migration-worker'
   );
-  consumers.consumeSiteJobs(runtime.queue, ENVELOPE_MIGRATION_QUEUE, (db, queue) => {
+  background.consumeSiteJobs(runtime.queue, ENVELOPE_MIGRATION_QUEUE, (db, queue) => {
     registerEnvelopeMigrationWorker({ db, keyProvider: runtime.keys, queue });
   });
   } // runWorkers

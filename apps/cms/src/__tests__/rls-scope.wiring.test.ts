@@ -199,7 +199,7 @@ describe('T3 — workers, cron and queue consumers use the system connection', (
     // system connection otherwise. rotatorDb is only ever handed to it.
     expect(src).toMatch(/background = runtimeBackgroundDatabase\(rotatorDb\);/);
     expect(src.match(/\brotatorDb\b/g)).toHaveLength(2); // declared once, given to `background` once
-    const fromBackground = [...src.matchAll(/(?:background|consumers)\.(?:sweep|consumeSiteJobs|consumeSweepJobs)\(/g)];
+    const fromBackground = [...src.matchAll(/background\.(?:sweep|consumeSiteJobs|consumeSweepJobs)\(/g)];
     expect(fromBackground.length).toBeGreaterThan(15);
   });
 

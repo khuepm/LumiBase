@@ -235,7 +235,7 @@ describe('database seam — the runtime database is reached only when nothing is
     for (const m of registrations) {
       const head = src.slice(Math.max(0, m.index! - 160), m.index);
       expect(head, `${m[0]} must be inside background.consumeSiteJobs/consumeSweepJobs`).toMatch(
-        /(?:background|consumers)\.consume(?:Site|Sweep)Jobs\([^;]*$/,
+        /background\.consume(?:Site|Sweep)Jobs\([^;]*$/,
       );
     }
   });
