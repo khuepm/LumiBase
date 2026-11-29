@@ -1,14 +1,14 @@
 ---
-version: 21
-lastUpdated: 2026-11-29T07:59:26.573Z
+version: 22
+lastUpdated: 2026-11-29T08:57:33.358Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 81fc901e3b051fc8
+sourceHash: 48c21219d348b339
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T07:59:26.573Z
-codeVerifiedHash: 81fc901e3b051fc8
-codeVerifiedClaims: 146
+codeVerified: 2026-11-29T08:57:33.358Z
+codeVerifiedHash: 48c21219d348b339
+codeVerifiedClaims: 150
 ---
 
 # User Management Best Practices
@@ -648,6 +648,28 @@ Việc này tạo/liên kết user với một role Studio (`appAccess: true`) v
 email mời best-effort. Cưỡng chế TFA trên các admin role qua một policy với
 `enforceTfa: true` (`withStudioAccess` khi đó yêu cầu một session đã verify
 TFA trên mọi route, không chỉ trong Studio — xem §4f).
+
+### Mời teammate trong lúc setup
+
+Danh sách **Invite teammates (optional)** của quick setup wizard gửi
+`invites: [{ email, role }]` cùng `POST /api/v1/setup/complete`. Mỗi người được
+mời được tạo thành một user `status: 'invited'` trong cùng transaction với
+bootstrap admin. Các role, từ cao xuống thấp (một dòng mới mặc định là `member`):
+
+| Role | Setup ghi gì | Quyền khi tài khoản đã active |
+|------|--------------|-------------------------------|
+| `owner` | `organization_members` role `owner` trên organization mà setup tạo, cộng `user_sites` và `user_roles` với role `administrator` của site mặc định | Quyền của bootstrap admin — mọi site và project của organization, thành viên, key và billing — nhưng không có `isBootstrap` |
+| `admin` | `user_sites` với role `administrator` | Administrator của site mặc định; không là thành viên organization |
+| `member` | `user_sites` với role `member` | Quyền Studio tiêu chuẩn, không có đặc quyền admin |
+
+- Chỉ bootstrap admin chạy setup, nên chỉ bootstrap admin cấp được `owner` ở
+  đó. Thay đổi về sau đi qua `POST /api/v1/orgs/:orgId/members`, nơi chỉ một
+  owner mới thêm hoặc đổi được một owner.
+- Cho phép nhiều owner. Xoá hoặc hạ cấp owner cuối cùng vẫn bị từ chối với
+  `409 LAST_OWNER`.
+- Các dòng membership có ngay từ đầu nhưng không có tác dụng khi tài khoản còn
+  `invited`: quyền organization yêu cầu `status: 'active'`.
+- Role admin giới hạn theo một site hoặc project chưa có trong setup.
 
 ---
 

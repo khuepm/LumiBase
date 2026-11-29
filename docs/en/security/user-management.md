@@ -1,11 +1,11 @@
 ---
-version: 21
-lastUpdated: 2026-11-29T07:59:26.573Z
+version: 22
+lastUpdated: 2026-11-29T08:57:33.358Z
 sourceLang: en
-contentHash: 81fc901e3b051fc8
-codeVerified: 2026-11-29T07:59:26.573Z
-codeVerifiedHash: 81fc901e3b051fc8
-codeVerifiedClaims: 146
+contentHash: 48c21219d348b339
+codeVerified: 2026-11-29T08:57:33.358Z
+codeVerifiedHash: 48c21219d348b339
+codeVerifiedClaims: 150
 ---
 
 # User Management Best Practices
@@ -643,6 +643,28 @@ This creates/links the user with a Studio role (`appAccess: true`) and
 sends a best-effort invite email. Enforce TFA on admin roles via a policy
 with `enforceTfa: true` (`withStudioAccess` then requires a TFA-verified
 session on every route, not only in Studio — see §4f).
+
+### Inviting teammates during setup
+
+The quick setup wizard's **Invite teammates (optional)** list sends
+`invites: [{ email, role }]` with `POST /api/v1/setup/complete`. Each invitee is
+created as a `status: 'invited'` user in the same transaction as the bootstrap
+admin. The roles, highest first (a new row defaults to `member`):
+
+| Role | What setup writes | Access once the account is active |
+|------|-------------------|-----------------------------------|
+| `owner` | `organization_members` role `owner` on the organization setup creates, plus `user_sites` and `user_roles` with the default site's `administrator` role | The bootstrap admin's access — every site and project of the organization, its members, keys and billing — without `isBootstrap` |
+| `admin` | `user_sites` with the `administrator` role | Administrator of the default site; no organization membership |
+| `member` | `user_sites` with the `member` role | Standard Studio access without admin privileges |
+
+- Only the bootstrap admin runs setup, so only the bootstrap admin can grant
+  `owner` there. Later changes go through `POST /api/v1/orgs/:orgId/members`,
+  where only an owner can add or change an owner.
+- Several owners are allowed. Removing or demoting the last owner is still
+  refused with `409 LAST_OWNER`.
+- The membership rows exist from the start but act for nothing while the
+  account is `invited`: organization authority requires `status: 'active'`.
+- Admin roles scoped to one site or project are not available in setup yet.
 
 ---
 
