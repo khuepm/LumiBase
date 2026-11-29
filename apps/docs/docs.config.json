@@ -73,6 +73,7 @@
           "features/visual-editing",
           "features/personalisation",
           "features/commerce",
+          "features/experiments",
           "features/external-action-tools",
           "features/draft-review",
           "features/studio-rtl-layout",
