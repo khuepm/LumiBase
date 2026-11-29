@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 70
-lastUpdated: 2026-11-28T18:31:20.093Z
+version: 71
+lastUpdated: 2026-11-29T08:16:19.610Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 0dab389402a82342
+sourceHash: 82077bf19cd2f041
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-28T18:31:20.093Z
-codeVerifiedHash: 0dab389402a82342
-codeVerifiedClaims: 670
+codeVerified: 2026-11-29T08:16:19.610Z
+codeVerifiedHash: 82077bf19cd2f041
+codeVerifiedClaims: 672
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -174,6 +174,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `POST` | `/api/v1/auth/resend-verification` | public | Gửi lại email kích hoạt (generic 202, giới hạn tốc độ) |
 | `POST` | `/api/v1/auth/forgot-password` | public | Gửi email link đặt lại mật khẩu (generic 202, giới hạn tốc độ) |
 | `POST` | `/api/v1/auth/reset-password` | public | Sử dụng token đặt lại, thiết lập mật khẩu mới, thu hồi các refresh token |
+| `POST` | `/api/v1/auth/accept-invite` | public | Đặt mật khẩu đầu tiên cho đồng đội được mời từ link trong email mời và kích hoạt tài khoản (dùng một lần) |
 | `POST` | `/api/v1/auth/refresh` | public | Xoay vòng (rotate) refresh token (cookie hoặc body) → access JWT mới + refresh token mới |
 | `POST` | `/api/v1/auth/logout` | public | Thu hồi họ (family) refresh token được xuất trình + xóa cookie |
 | `POST` | `/api/v1/auth/verify-totp` | public | Chặng thứ hai của login Studio hai bước — đổi MFA challenge token + TOTP code (hoặc recovery code) lấy một session |
