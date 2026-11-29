@@ -1,11 +1,11 @@
 ---
-version: 71
-lastUpdated: 2026-11-28T18:31:20.093Z
+version: 72
+lastUpdated: 2026-11-29T02:51:05.382Z
 sourceLang: en
-contentHash: 0dab389402a82342
-codeVerified: 2026-11-28T18:31:20.093Z
-codeVerifiedHash: 0dab389402a82342
-codeVerifiedClaims: 670
+contentHash: a349d093e08f8a1d
+codeVerified: 2026-11-29T02:51:05.382Z
+codeVerifiedHash: a349d093e08f8a1d
+codeVerifiedClaims: 694
 ---
 
 # Hono API Specification — LumiBase
@@ -775,6 +775,25 @@ any version; a weak tag (`W/"3"`) never matches. Successful `PATCH`/`PUT`
 responses carry the new `ETag`. Cross-origin clients can send `If-Match` and
 read `ETag` (both are in the CORS allow/expose lists). The SDK takes the tag as
 `items(name).patch(id, input, { ifMatch: row.version })`.
+
+**Write-time integrity (B240–B242).** Field values live in JSONB, so the
+item service enforces what the schema declares on every write path (REST, MCP,
+flows, imports and template seeds):
+- **Defaults.** On create, a field with a `defaultValue` that the payload does
+  not send gets that value before validation, so a field that is `required` and
+  has a default can be left out. An explicit value, `null` included, is kept.
+  Updates never fill defaults.
+- **Unique.** A `unique` field refuses a value another live item of the same
+  site and collection holds: **409 `RECORD_NOT_UNIQUE`**, on create, bulk create
+  (also within the batch) and update. Concurrent writers of one value are
+  serialised in the database, so exactly one succeeds. Soft-deleted items free
+  their value. Encrypted fields are not checked (their ciphertexts differ).
+- **References.** An m2o value (and the foreign key of an o2m's many side) must
+  be the id of a live item of the related collection in the same site:
+  **400 `INVALID_FOREIGN_KEY`** otherwise, and the target stays locked until the
+  write commits. Relations to system or external collections are not checked.
+  An update checks only the values it changes, so an existing dangling value
+  does not block an unrelated edit.
 
 **Dependent records.** Because item references live in JSONB (not physical FK
 columns), a relation's `onDelete` is enforced in the application layer. On

@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 70
-lastUpdated: 2026-11-28T18:31:20.093Z
+version: 71
+lastUpdated: 2026-11-29T02:51:05.382Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 0dab389402a82342
+sourceHash: a349d093e08f8a1d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-28T18:31:20.093Z
-codeVerifiedHash: 0dab389402a82342
-codeVerifiedClaims: 670
+codeVerified: 2026-11-29T02:51:05.382Z
+codeVerifiedHash: a349d093e08f8a1d
+codeVerifiedClaims: 694
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -681,6 +681,25 @@ không bao giờ khớp. Response `PATCH`/`PUT` thành công mang `ETag` mới. 
 khác origin gửi được `If-Match` và đọc được `ETag` (cả hai đã có trong danh sách
 allow/expose của CORS). SDK nhận tag qua
 `items(name).patch(id, input, { ifMatch: row.version })`.
+
+**Toàn vẹn dữ liệu khi ghi (B240–B242).** Giá trị field nằm trong JSONB, nên
+item service thực thi những gì schema khai báo trên mọi đường ghi (REST, MCP,
+flow, import và seed của template):
+- **Default.** Khi tạo, một field có `defaultValue` mà payload không gửi sẽ nhận
+  giá trị đó trước khi validate, nên field vừa `required` vừa có default có thể
+  bỏ trống. Giá trị tường minh, kể cả `null`, được giữ nguyên. Cập nhật không bao
+  giờ điền default.
+- **Unique.** Field `unique` từ chối giá trị mà một item còn sống khác cùng site
+  và collection đang giữ: **409 `RECORD_NOT_UNIQUE`**, khi tạo, tạo hàng loạt
+  (cả trong cùng lô) và cập nhật. Các lần ghi đồng thời cùng một giá trị được
+  xếp tuần tự trong cơ sở dữ liệu, nên đúng một lần thành công. Item đã xoá mềm
+  giải phóng giá trị của nó. Field mã hoá không được kiểm tra (ciphertext khác nhau).
+- **Tham chiếu.** Giá trị m2o (và foreign key ở phía many của o2m) phải là id
+  của một item còn sống thuộc collection liên quan trong cùng site: nếu không là
+  **400 `INVALID_FOREIGN_KEY`**, và item đích bị khoá cho tới khi lần ghi commit.
+  Quan hệ tới collection hệ thống hoặc external không được kiểm tra. Cập nhật chỉ
+  kiểm tra các giá trị nó thay đổi, nên một giá trị treo có sẵn không chặn một
+  lần sửa không liên quan.
 
 **Các bản ghi phụ thuộc (Dependent records).** Vì các tham chiếu item nằm trong JSONB (không phải cột FK vật lý), `onDelete` của một quan hệ được thực thi ở lớp ứng dụng. Khi `DELETE`, nếu một quan hệ khai báo `restrict` vẫn còn bản ghi trỏ tới item, lệnh xóa sẽ bị chặn với **409 `DEPENDENT_RECORDS_EXIST`** và một mảng `dependents`. (`set null`/`cascade` **không** tự động áp dụng khi xóa mềm — điều đó sẽ làm hỏng khả năng phục hồi của xóa mềm; trình biên tập phải xóa chúng một cách tường minh.) Rich text liên kết tới hoặc nhúng item cũng chặn lệnh xóa: các nhóm đó có `kind: "richtext"`, `relation: "richtext:<collection>.<field>"` và `onDelete: "restrict"`, và được gỡ bằng cách sửa nội dung đang tham chiếu (xem [Rich text](../features/rich-text.md)). `GET …/dependents` trả về `{ data: { blocking, dependents: [{ relation, kind, collection, field, onDelete, count, sample }] } }`. `POST …/resolve-dependents` nhận `{ action: "set_null"|"delete"|"reassign", relation, newTargetId?, hard? }` và chạy trong một transaction (lệnh delete ủy quyền cho đường dẫn xóa item thông thường). Lỗi: `DEPENDENT_RECORDS_EXIST` (409), `FIELD_REQUIRED` (409, set_null trên trường bắt buộc), `INVALID_TARGET` (422, reassign), `RICHTEXT_REFERENCE` (422, không thể xử lý hàng loạt nhóm rich text), `NOT_FOUND` (404).
 

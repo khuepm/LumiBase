@@ -21,6 +21,14 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - Backend template catalog (#902, epic #900 BT02): each site keeps private templates under `/api/v1/backend-templates` (site admins). Drafts use optimistic `draftRevision` edits. Published revisions are immutable and content-addressed (`sha256` of the canonical document): an identical retry returns the existing revision, and different content under a published version is refused. Capture turns selected collections of the site into a draft, failing with `MISSING_DEPENDENCY` instead of widening; it is schema-only unless seed capture is asked for, which reads items with the caller's own permissions and drops secrets. Official templates are read-only bundle assets. Migration `0044_backend_templates` (site-isolated; re-apply `rls-policies.sql`).
 - Backend template contract (#901, epic #900 BT01): `lumibase.template@v1`, a JSON document that embeds a `lumibase.config@v1` manifest (collections, fields, relations) with optional named seed packs that use logical record keys. `@lumibase/contracts/backend-templates` provides strict ingestion (duplicate JSON keys refused, never last-wins), structural and cross-reference validation with stable codes and JSON paths, limits (2 MiB, depth 32, 100 collections, 2000 fields, 500 relations, 1000 seed records, 1 MiB seed values), a generated JSON Schema, and a canonical SHA-256 digest that ignores key and list order. Templates cannot carry ids, site ids, SQL, webhooks, settings, permissions or secrets. Contract only: the catalog, plan, install, MCP tools and Studio come with #902–#909. See [Backend templates](docs/en/features/backend-templates.md).
 
+### Changed
+- **Item writes enforce what the schema declares (B240–B242, epic #900 dependency).** Values of JSONB collections had no database constraint behind `unique`, `defaultValue` or an m2o relation. On every write path (REST, MCP, flows, imports, template seeds): a `unique` field refuses a value another live item of the site and collection holds (`409 RECORD_NOT_UNIQUE`; concurrent writers of one value: exactly one wins); an m2o value, and the foreign key on an o2m's many side, must name a live item of the related collection in the same site (`400 INVALID_FOREIGN_KEY`); a create fills absent keys from `defaultValue` before validation. Updates check only the values they change. Encrypted fields are not checked for uniqueness, and relations to system or external collections are not checked.
+
+### Upgrade notes
+- Existing duplicates and dangling references are left as they are, and do not block edits of other fields. A client that wrote a duplicate `unique` value or a reference to a missing, deleted or other-site item now gets `409`/`400` instead of a stored row.
+- Migration `0049_backend_template_review_hardening` closes open backend template plans; plan again after upgrading.
+
+
 ## [2.3.0] - 2026-11-29
 
 ### Version

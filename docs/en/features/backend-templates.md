@@ -1,10 +1,10 @@
 ---
-version: 8
-lastUpdated: 2026-11-19T08:44:53.651Z
+version: 9
+lastUpdated: 2026-11-29T02:51:07.754Z
 sourceLang: en
-contentHash: b87d4567c9d1098d
-codeVerified: 2026-11-19T09:00:27.683Z
-codeVerifiedHash: b87d4567c9d1098d
+contentHash: 723e3e829eebc347
+codeVerified: 2026-11-29T02:51:07.754Z
+codeVerifiedHash: 723e3e829eebc347
 codeVerifiedClaims: 30
 ---
 
@@ -448,11 +448,14 @@ junctions are explicit collections.
 - **Authors are content profiles, not login accounts.** An author cannot sign
   in, and installing the template creates no user, role or permission.
 - **Choices.** The `status` and `comment_status` choices are enforced on
-  write. Their defaults (`draft`, `open`, `pending`) are pre-filled in Studio
-  forms; the item API stores what it receives and does not fill them in.
-- **Uniqueness.** `slug` fields are declared `unique`, but item writes do not
-  enforce uniqueness on JSONB collections yet (backlog B240). Relation fields
-  are not checked for an existing target on write either (B241).
+  write. Their defaults (`draft`, `open`, `pending`) are filled in by the item
+  API when a create leaves them out, as Studio forms pre-fill them.
+- **Uniqueness.** `slug` fields are `unique` per collection and site: a
+  duplicate is `409 RECORD_NOT_UNIQUE`, on create and on update.
+- **References.** Every relation field must name a live record of the same
+  site (`400 INVALID_FOREIGN_KEY` otherwise): an author, a parent page or
+  category, a comment's post, author and parent, and both sides of the
+  taxonomy joins. See [Items: write-time integrity](../api/hono-api-spec.md#3-items-generic-crud).
 - **Demo pack.** Without a seed pack the install is schema-only, and all eight
   collections are empty. The `demo` pack adds synthetic records to every
   collection and through every relation, including a child page, a child

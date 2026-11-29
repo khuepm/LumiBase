@@ -9,16 +9,34 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * wire (site header, body, idempotency key), not only what is rendered.
  */
 
+const activeSite = vi.hoisted(() => ({ id: 'site_a' }));
 vi.mock('@/lib/api', () => ({
-  getActiveSite: () => 'site_a',
+  ACTIVE_SITE_EVENT: 'lumibase:active-site',
+  ACTIVE_SITE_STORAGE_KEY: 'lumibase.dev.site',
+  getActiveSite: () => activeSite.id,
   getActiveToken: () => 'tok',
   setActiveSite: vi.fn(),
   getApiClient: () => ({ orgs: { list: async () => [], sites: { list: async () => [] } } }),
 }));
+/** What the Studio site switcher does: change the site, announce it. */
+function switchSite(id: string) {
+  activeSite.id = id;
+  window.dispatchEvent(new CustomEvent('lumibase:active-site', { detail: { siteId: id } }));
+}
 vi.mock('@/lib/api-base', () => ({ getApiBaseUrl: () => 'https://cms.test' }));
 
 import { TemplatesPage } from '../page';
-import { choicesKey, EMPTY_CHOICES, installKey, isPreviewCurrent, planRequest } from '../install-state';
+import { act } from '@testing-library/react';
+import {
+  PENDING_INSTALL_KEY,
+  choicesKey,
+  EMPTY_CHOICES,
+  installKey,
+  isPreviewCurrent,
+  isTerminalInstallError,
+  loadPendingInstall,
+  planRequest,
+} from '../install-state';
 
 type Sent = { url: string; method: string; site: string | null; body: any };
 let sent: Sent[];
@@ -47,6 +65,8 @@ const planReply = (over: Record<string, unknown> = {}) => ({
 beforeEach(() => {
   sent = [];
   planSeq = 0;
+  activeSite.id = 'site_a';
+  window.sessionStorage.clear();
   routes = [
     { match: (s) => s.url.endsWith('/backend-templates/official'), reply: () => ({ status: 200, body: { data: official } }) },
     { match: (s) => s.url.includes('/backend-templates/?limit'), reply: () => ({ status: 200, body: { data: [], meta: { total: 0 } } }) },
@@ -222,6 +242,97 @@ describe('#908 install review', () => {
     expect(screen.getByRole('button', { name: /Preview/ }).tagName).toBe('BUTTON');
     // Requests use the shell-safe origin and Studio token accessors (C1, C2).
     expect(sent.every((s) => s.url.startsWith('https://cms.test/api/v1/backend-templates'))).toBe(true);
+  });
+});
+
+describe('epic #900 review — reload recovery and site switches', () => {
+  it('an install in flight survives a reload: Resume sends the SAME plan and key to the same target site', async () => {
+    await choose();
+    pickSite('site_b');
+    routes.push({ match: (s) => s.url.endsWith('/plans'), reply: () => planReply() });
+    await preview();
+    // The tab dies while the install request is on the wire.
+    let release!: () => void;
+    routes.push({ match: (s) => s.url.endsWith('/installations'), reply: () => new Promise((resolve) => { release = () => resolve({ status: 503, body: {} }); }) });
+    fireEvent.click(installButton());
+    await waitFor(() => expect(installs()).toHaveLength(1));
+    expect(loadPendingInstall()).toMatchObject({ phase: 'installing', planId: 'plan_1', targetSiteId: 'site_b' });
+    cleanup(); // reload: React state is gone, sessionStorage is not
+    release();
+
+    routes.push({ match: (s) => s.url.endsWith('/installations'), reply: () => ({ status: 200, body: { data: installation('plan_1'), meta: { replayed: true } } }) });
+    renderPage();
+    const resume = await screen.findByRole('button', { name: /Resume install/ });
+    expect(screen.getByText(/started before this page was reloaded/)).toHaveTextContent('site_b');
+    // Choices are restored too.
+    await waitFor(() => expect(screen.getByLabelText('Target site (required)')).toHaveValue('site_b'));
+    fireEvent.click(resume);
+    await screen.findByText(/Installed in site_b/);
+    expect(installs().map((s) => [s.site, s.body.planId, s.body.idempotencyKey])).toEqual([
+      ['site_b', 'plan_1', 'studio:plan_1'],
+      ['site_b', 'plan_1', 'studio:plan_1'],
+    ]);
+    expect(loadPendingInstall()).toBeNull(); // settled: nothing left to resume
+  });
+
+  it('a preview survives a reload: it is read back from the target site, and an expired one is dropped', async () => {
+    await choose();
+    pickSite('site_b');
+    routes.push({ match: (s) => s.url.endsWith('/plans'), reply: () => planReply() });
+    await preview();
+    cleanup();
+
+    routes.push({ match: (s) => s.url.endsWith('/plans/plan_1') && s.method === 'GET', reply: () => ({ status: 200, body: { data: planReply().body.data } }) });
+    renderPage();
+    await screen.findByTestId('plan-preview');
+    expect(sent.find((s) => s.url.endsWith('/plans/plan_1'))).toMatchObject({ site: 'site_b' });
+    expect(installButton()).toBeEnabled();
+    cleanup();
+
+    routes.push({ match: (s) => s.url.endsWith('/plans/plan_1') && s.method === 'GET', reply: () => ({ status: 200, body: { data: { ...planReply().body.data, status: 'expired' } } }) });
+    renderPage();
+    await waitFor(() => expect(loadPendingInstall()).toBeNull());
+    expect(screen.queryByTestId('plan-preview')).toBeNull();
+  });
+
+  it('switching site mid-request drops the late result; the new site starts clean and can resume', async () => {
+    await choose();
+    pickSite('site_b');
+    routes.push({ match: (s) => s.url.endsWith('/plans'), reply: () => planReply() });
+    await preview();
+    let release!: () => void;
+    routes.push({
+      match: (s) => s.url.endsWith('/installations'),
+      reply: () => new Promise((resolve) => { release = () => resolve({ status: 201, body: { data: installation('plan_1') } }); }),
+    });
+    fireEvent.click(installButton());
+    await waitFor(() => expect(installs()).toHaveLength(1));
+    act(() => switchSite('site_c'));
+    // The page re-rendered for site C: no preview, no result of site A's review.
+    expect(screen.queryByTestId('plan-preview')).toBeNull();
+    expect(screen.getByLabelText('Target site (required)')).toHaveValue('');
+    await act(async () => { release(); });
+    expect(screen.queryByText(/Installed in/)).toBeNull();
+    // The pending record belongs to site A's review; site C does not offer it.
+    expect(screen.queryByRole('button', { name: /Resume install/ })).toBeNull();
+  });
+
+  it('terminal vs retryable install errors', () => {
+    expect(isTerminalInstallError('STALE_PLAN', 409)).toBe(true);
+    expect(isTerminalInstallError('FORBIDDEN', 403)).toBe(true);
+    expect(isTerminalInstallError('NETWORK', 0)).toBe(false);
+    expect(isTerminalInstallError('HTTP_503', 503)).toBe(false);
+    expect(isTerminalInstallError('HTTP_429', 429)).toBe(false);
+  });
+
+  it('corrupt or stale storage is ignored and removed', () => {
+    window.sessionStorage.setItem(PENDING_INSTALL_KEY, '{"phase":"installing"}');
+    expect(loadPendingInstall()).toBeNull();
+    expect(window.sessionStorage.getItem(PENDING_INSTALL_KEY)).toBeNull();
+    window.sessionStorage.setItem(PENDING_INSTALL_KEY, JSON.stringify({
+      phase: 'previewed', planId: 'p', targetSiteId: 's', choicesKey: 'k', choices: EMPTY_CHOICES, activeSite: 'site_a', savedAt: Date.now() - 16 * 60_000,
+    }));
+    expect(loadPendingInstall()).toBeNull();
   });
 });
 

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, Download, FileJson, LayoutTemplate, Loader2, Upload } from 'lucide-react';
-import { useId, useMemo, useRef, useState } from 'react';
-import { getActiveSite, getApiClient, setActiveSite } from '@/lib/api';
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { ACTIVE_SITE_EVENT, ACTIVE_SITE_STORAGE_KEY, getActiveSite, getApiClient, setActiveSite } from '@/lib/api';
 import { getAdminBase } from '@/lib/admin-base';
 import {
   TemplateApiError,
@@ -14,12 +14,17 @@ import {
 import {
   EMPTY_CHOICES,
   choicesKey,
+  clearPendingInstall,
   describeTemplateError,
   installKey,
   isPreviewCurrent,
+  isTerminalInstallError,
+  loadPendingInstall,
   missingChoices,
   planRequest,
+  savePendingInstall,
   type InstallChoices,
+  type PendingInstall,
 } from './install-state';
 
 /**
@@ -56,8 +61,40 @@ async function loadSiteOptions(): Promise<SiteOption[]> {
   return [...options.values()];
 }
 
+/**
+ * The active site, live: this tab's `setActiveSite` and another tab's change
+ * (a `storage` event) both re-render. The page is keyed by it, so switching
+ * sites never leaves a preview, a plan or a result of the previous site on
+ * screen (epic #900 review); an install already sent is recovered from the
+ * stored pending install instead.
+ */
+function subscribeActiveSite(notify: () => void): () => void {
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === null || e.key === ACTIVE_SITE_STORAGE_KEY) notify();
+  };
+  window.addEventListener(ACTIVE_SITE_EVENT, notify);
+  window.addEventListener('storage', onStorage);
+  return () => {
+    window.removeEventListener(ACTIVE_SITE_EVENT, notify);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
+export function useActiveSite(): string {
+  return useSyncExternalStore(subscribeActiveSite, getActiveSite, getActiveSite);
+}
+
 export function TemplatesPage({ loadSites = loadSiteOptions }: { loadSites?: () => Promise<SiteOption[]> } = {}) {
-  const [choices, setChoices] = useState<InstallChoices>(EMPTY_CHOICES);
+  const site = useActiveSite();
+  return <TemplatesForSite key={site} site={site} loadSites={loadSites} />;
+}
+
+function TemplatesForSite({ site, loadSites }: { site: string; loadSites: () => Promise<SiteOption[]> }) {
+  // A pending install of THIS tab restores its choices (reload recovery).
+  const [choices, setChoices] = useState<InstallChoices>(() => {
+    const pending = loadPendingInstall();
+    return pending && pending.activeSite === site ? pending.choices : EMPTY_CHOICES;
+  });
   return (
     <div className="space-y-6 p-6">
       <header className="flex items-start gap-3">
@@ -70,16 +107,15 @@ export function TemplatesPage({ loadSites = loadSiteOptions }: { loadSites?: () 
           </p>
         </div>
       </header>
-      <Catalog onPick={(pick) => setChoices({ ...EMPTY_CHOICES, ...pick })} />
-      <InstallReview choices={choices} onChange={setChoices} loadSites={loadSites} />
+      <Catalog site={site} onPick={(pick) => setChoices({ ...EMPTY_CHOICES, ...pick })} />
+      <InstallReview site={site} choices={choices} onChange={setChoices} loadSites={loadSites} />
     </div>
   );
 }
 
 // ── Catalog ────────────────────────────────────────────────────────────────
 
-function Catalog({ onPick }: { onPick: (pick: Partial<InstallChoices>) => void }) {
-  const site = getActiveSite();
+function Catalog({ site, onPick }: { site: string; onPick: (pick: Partial<InstallChoices>) => void }) {
   const official = useQuery({ queryKey: ['backend-templates', 'official', site], queryFn: () => templatesApi.official(site) });
   const mine = useQuery({ queryKey: ['backend-templates', 'site', site], queryFn: () => templatesApi.list(site) });
   const rows: TemplateSummary[] = [...(official.data ?? []), ...(mine.data ?? [])];
@@ -254,19 +290,20 @@ function CaptureForm({ site, onDone }: { site: string; onDone: () => void }) {
 // ── Install review ─────────────────────────────────────────────────────────
 
 function InstallReview({
+  site,
   choices,
   onChange,
   loadSites,
 }: {
+  site: string;
   choices: InstallChoices;
   onChange: (next: InstallChoices) => void;
   loadSites: () => Promise<SiteOption[]>;
 }) {
   const id = useId();
-  const site = getActiveSite();
   const official = useQuery({ queryKey: ['backend-templates', 'official', site], queryFn: () => templatesApi.official(site) });
   const mine = useQuery({ queryKey: ['backend-templates', 'site', site], queryFn: () => templatesApi.list(site) });
-  const sites = useQuery({ queryKey: ['backend-templates', 'target-sites'], queryFn: loadSites });
+  const sites = useQuery({ queryKey: ['backend-templates', 'target-sites', site], queryFn: loadSites });
   const templates = useMemo(
     () => [...(official.data ?? []), ...(mine.data ?? [])].filter((t) => t.versions.length > 0),
     [official.data, mine.data],
@@ -278,30 +315,95 @@ function InstallReview({
   const current = isPreviewCurrent(preview?.key ?? null, choices);
   // One install request per plan, however often Install is pressed.
   const inFlight = useRef<string | null>(null);
+  // Results are applied only while this review is mounted for the site it
+  // started on: a response that lands after a site switch is dropped (the
+  // stored pending install carries what is needed to pick it back up).
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const stillHere = () => alive.current && getActiveSite() === site;
+
+  // Reload recovery: an install of this tab that was in flight, or a preview.
+  const [resumable, setResumable] = useState<PendingInstall | null>(() => {
+    const pending = loadPendingInstall();
+    return pending && pending.activeSite === site ? pending : null;
+  });
 
   const planMutation = useMutation({
     mutationFn: async () => {
       const key = choicesKey(choices);
+      const snapshot = choices;
       const plan = await templatesApi.plan(planRequest(choices));
+      savePendingInstall({
+        phase: 'previewed', planId: plan.id, targetSiteId: plan.report.targetSiteId,
+        choicesKey: key, choices: snapshot, activeSite: site, savedAt: Date.now(),
+      });
       return { key, plan };
     },
     onMutate: () => {
       setPreview(null);
       setInstallation(null);
+      setResumable(null);
     },
-    onSuccess: (result) => setPreview(result),
+    onSuccess: (result) => {
+      if (stillHere()) setPreview(result);
+    },
   });
 
   const installMutation = useMutation({
-    mutationFn: async (plan: PlanResult) => {
-      const { data } = await templatesApi.install(plan.report.targetSiteId, plan.id, installKey(plan.id));
-      return data;
+    mutationFn: async (target: { planId: string; targetSiteId: string; choicesKey: string; choices: InstallChoices }) => {
+      // Recorded BEFORE the request: if the tab dies now, Resume knows the plan.
+      savePendingInstall({ phase: 'installing', ...target, activeSite: site, savedAt: Date.now() });
+      try {
+        const { data } = await templatesApi.install(target.targetSiteId, target.planId, installKey(target.planId));
+        clearPendingInstall(target.planId);
+        return { data, targetSiteId: target.targetSiteId };
+      } catch (err) {
+        if (err instanceof TemplateApiError && isTerminalInstallError(err.code, err.status)) clearPendingInstall(target.planId);
+        throw err;
+      }
     },
-    onSuccess: (data) => setInstallation(data),
+    onSuccess: (result) => {
+      if (!stillHere()) return;
+      setInstallation(result.data);
+      setResumable(null);
+    },
     onSettled: () => {
       inFlight.current = null;
     },
   });
+
+  // A stored preview is fetched again from its target site; one that can no
+  // longer install (expired, used, closed) is dropped instead of shown.
+  const restoredPreview = useQuery({
+    queryKey: ['backend-templates', 'restored-plan', resumable?.targetSiteId, resumable?.planId],
+    enabled: resumable?.phase === 'previewed',
+    retry: false,
+    queryFn: () => templatesApi.getPlan(resumable!.targetSiteId, resumable!.planId),
+  });
+  useEffect(() => {
+    if (!resumable || resumable.phase !== 'previewed') return;
+    if (restoredPreview.data) {
+      const open = ['planned', 'awaiting_approval'].includes(restoredPreview.data.status)
+        && new Date(restoredPreview.data.expiresAt).getTime() > Date.now();
+      if (open) setPreview({ key: resumable.choicesKey, plan: restoredPreview.data });
+      else clearPendingInstall(resumable.planId);
+      setResumable(null);
+    } else if (restoredPreview.isError) {
+      clearPendingInstall(resumable.planId);
+      setResumable(null);
+    }
+  }, [resumable, restoredPreview.data, restoredPreview.isError]);
+
+  const startInstall = (target: { planId: string; targetSiteId: string; choicesKey: string; choices: InstallChoices }) => {
+    if (inFlight.current === target.planId) return;
+    inFlight.current = target.planId;
+    installMutation.mutate(target);
+  };
 
   const update = (patch: Partial<InstallChoices>) => {
     installMutation.reset();
@@ -402,9 +504,7 @@ function InstallReview({
           disabled={!current || !preview || preview.plan.report.conflicts.length > 0 || installMutation.isPending || installation !== null}
           onClick={() => {
             if (!preview || !current) return;
-            if (inFlight.current === preview.plan.id) return;
-            inFlight.current = preview.plan.id;
-            installMutation.mutate(preview.plan);
+            startInstall({ planId: preview.plan.id, targetSiteId: preview.plan.report.targetSiteId, choicesKey: preview.key, choices });
           }}
         >
           {installMutation.isPending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />} Install
@@ -417,6 +517,35 @@ function InstallReview({
       </div>
 
       <div aria-live="polite">
+        {resumable?.phase === 'installing' && !installation && (
+          <div role="status" className="flex flex-wrap items-center gap-2 rounded-md border border-amber-600/40 p-3 text-sm">
+            <AlertTriangle className="h-4 w-4 text-amber-600" aria-hidden />
+            <span>
+              An install of <code>{resumable.choices.slug}@{resumable.choices.version}</code> into{' '}
+              <code>{resumable.targetSiteId}</code> was started before this page was reloaded, and its result is unknown.
+              Resuming is safe: the same install is completed or returned, never repeated.
+            </span>
+            <button
+              type="button"
+              className={PRIMARY}
+              disabled={installMutation.isPending}
+              onClick={() => startInstall(resumable)}
+            >
+              {installMutation.isPending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />} Resume install
+            </button>
+            <button
+              type="button"
+              className={BUTTON}
+              disabled={installMutation.isPending}
+              onClick={() => {
+                clearPendingInstall(resumable.planId);
+                setResumable(null);
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         {preview && !current && (
           <p role="status" className="text-sm text-amber-700">
             The choices changed since this preview. Preview again before installing.
@@ -424,8 +553,15 @@ function InstallReview({
         )}
         {planMutation.isError && <ErrorPanel error={planMutation.error} />}
         {preview && current && <PlanPreview plan={preview.plan} />}
-        {installMutation.isError && <ErrorPanel error={installMutation.error} retry={() => preview && installMutation.mutate(preview.plan)} />}
-        {installation && <InstallResult installation={installation} targetSiteId={preview?.plan.report.targetSiteId ?? ''} />}
+        {installMutation.isError && (
+          <ErrorPanel
+            error={installMutation.error}
+            retry={installMutation.variables ? () => startInstall(installMutation.variables!) : undefined}
+          />
+        )}
+        {installation && (
+          <InstallResult installation={installation} targetSiteId={installMutation.data?.targetSiteId ?? preview?.plan.report.targetSiteId ?? ''} />
+        )}
       </div>
       <p className="text-xs text-muted-foreground">
         Installing here runs with your own site-admin rights. An install requested by an agent over MCP waits for a

@@ -1,13 +1,13 @@
 ---
-version: 8
-lastUpdated: 2026-11-19T08:44:53.651Z
+version: 9
+lastUpdated: 2026-11-29T02:51:07.754Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b87d4567c9d1098d
+sourceHash: 723e3e829eebc347
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-19T09:00:27.683Z
-codeVerifiedHash: b87d4567c9d1098d
+codeVerified: 2026-11-29T02:51:07.754Z
+codeVerifiedHash: 723e3e829eebc347
 codeVerifiedClaims: 30
 ---
 
@@ -438,11 +438,14 @@ taxonomy là collection tường minh.
   không thể đăng nhập, và việc cài template không tạo user, role hay
   permission nào.
 - **Lựa chọn.** Các lựa chọn của `status` và `comment_status` được kiểm tra
-  khi ghi. Giá trị mặc định của chúng (`draft`, `open`, `pending`) được điền
-  sẵn trong form Studio; item API lưu đúng những gì nhận được và không tự điền.
-- **Tính duy nhất.** Các field `slug` được khai báo `unique`, nhưng việc ghi
-  item chưa bắt buộc tính duy nhất trên collection JSONB (backlog B240). Field
-  relation cũng chưa được kiểm tra đích có tồn tại khi ghi (B241).
+  khi ghi. Giá trị mặc định của chúng (`draft`, `open`, `pending`) được item
+  API tự điền khi một lần tạo bỏ trống chúng, giống như form Studio điền sẵn.
+- **Tính duy nhất.** Các field `slug` là `unique` theo collection và site: giá
+  trị trùng là `409 RECORD_NOT_UNIQUE`, khi tạo và khi cập nhật.
+- **Tham chiếu.** Mọi field relation phải trỏ tới một record còn sống của cùng
+  site (nếu không là `400 INVALID_FOREIGN_KEY`): tác giả, trang hoặc chuyên mục
+  cha, bài viết, tác giả và bình luận cha của một bình luận, và cả hai phía của
+  các bảng nối taxonomy. Xem [Items: toàn vẹn dữ liệu khi ghi](../api/hono-api-spec.md#3-items-generic-crud).
 - **Demo pack.** Không có seed pack thì lần cài chỉ có schema, và cả tám
   collection đều trống. Pack `demo` thêm record tổng hợp vào mọi collection và
   qua mọi relation, gồm một trang con, một category con và một comment trả lời.

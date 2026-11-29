@@ -145,6 +145,9 @@ export const templatesApi = {
     call<TemplateDetail>(site, '/capture', { method: 'POST', body: input }).then((r) => r.data),
   /** Sent to the TARGET site: a plan always belongs to the site it installs into. */
   plan: (input: PlanRequest) => call<PlanResult>(input.targetSiteId, '/plans', { method: 'POST', body: input }).then((r) => r.data),
+  /** Re-reads a plan from its TARGET site (reload recovery). */
+  getPlan: (targetSiteId: string, planId: string) =>
+    call<PlanResult>(targetSiteId, `/plans/${encodeURIComponent(planId)}`).then((r) => r.data),
   install: (targetSiteId: string, planId: string, idempotencyKey: string) =>
     call<Installation>(targetSiteId, '/installations', { method: 'POST', body: { planId, idempotencyKey } }),
 };

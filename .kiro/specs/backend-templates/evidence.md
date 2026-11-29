@@ -61,9 +61,9 @@ Test files, abbreviated below:
 | BT05-AC01…AC07 | pass | `seed` |
 | BT06-AC01…AC07 | pass | `mcp` (real middleware chain → `/mcp` → AISecureHarness → `/agent/approvals/:id/decide`) |
 | BT07-AC01, AC04, AC05, AC06 | pass | `wordpress` |
-| BT07-AC02 | **partial** | Relations resolve and expand (`wordpress`). "Invalid targets are rejected" is **blocked**: the item API does not check that an m2o target exists (backlog B241) |
-| BT07-AC03 | **partial** | Required fields, choices and nullable refs pass. "Duplicate unique slug fails" is **blocked**: `unique` is not enforced on JSONB collections (B240). Defaults are not applied by the item API (B242) |
-| BT08-AC01…AC06 | pass (jsdom) | `studio`: every request is recorded (site header, body, idempotency key). A real-browser E2E against a live CMS is **pending** |
+| BT07-AC02 | pass | Relations resolve and expand (`wordpress`). Invalid targets are rejected since the review fix of B241: a missing, other-site or soft-deleted target is `400 INVALID_FOREIGN_KEY` and writes nothing (`wordpress` "invalid targets are rejected") |
+| BT07-AC03 | pass | Required fields, choices and nullable refs; a duplicate slug is `409 RECORD_NOT_UNIQUE` on create and update, and of 5 concurrent creates of one slug exactly one wins (B240); defaults are filled by the item API (B242) (`wordpress` AC03, `item-integrity.test.ts`) |
+| BT08-AC01…AC06 | pass (jsdom + Chromium) | `studio`: every request is recorded (site header, body, idempotency key). Real browser: `apps/studio/e2e/backend-templates.e2e.mjs` (Chromium, Vite-served Studio, stateful fake template API): install once on double click, a real reload mid-install then Resume with the same plan/key/target (1 installation), a reload after preview restores the plan, a site switch from another tab drops the late result. CI: `studio-backend-templates-e2e` |
 | BT09-AC01 | pass | this file |
 | BT09-AC02 | pass | `isolation`: two admins each install `wordpress-alike` + demo **through the RLS app role**; neither scope reads, finds or writes the other's templates, revisions, plans, installations, collections, fields, relations or items; unscoped sees nothing |
 | BT09-AC03 | pass | `mcp` BT06-AC02 (author → publish), BT06-AC03 (agent install, no seed), BT09-AC03 (agent demo install, then MCP `createItem` under normal permissions; member refused); `studio` (Studio install); `seed` BT05-AC06 (later population) |
@@ -108,6 +108,18 @@ Run on 2026-11-19 against PostgreSQL 16.15:
   - There is no default target site.
   - No public grants are created.
 - [x] BT10 is marked future and not implemented.
-- [ ] Reviewer decision on the blocked parts of BT07-AC02/AC03 (B240, B241, B242).
-- [ ] Real-browser E2E for the Studio install review (BT08).
+- [x] BT07-AC02/AC03 unblocked: B240, B241, B242 fixed in LumiBase Core (`services/item-integrity.ts`), a dependency of this epic.
+- [x] Real-browser E2E for the Studio install review (BT08), Chromium. It runs against a stateful fake of the template API, not a live CMS; the server side of the same rules is covered on PostgreSQL by the DB suites.
+- [x] Epic #900 review P1s closed (2026-11-29), see below.
 - [ ] Reviewer sign-off.
+
+## Review P1s (2026-11-29)
+
+The epic review raised four P1s. Each is fixed on the stacked branch after syncing with `main` (v2.3.0), with the tests that carry the evidence:
+
+| P1 | Fix | Evidence |
+|---|---|---|
+| Cross-site leak (BT03–BT06): unchosen seed packs of a private source template stored in the target; source access not re-checked at apply | Plans and baselines keep the schema and only the chosen pack (`restrictSeedPacks`, `snapshot_digest`); `asSite()` no longer lets the target's permission bundle (`access`) or role answer for the source site — before the fix any target admin read every private catalog; source access re-checked under the install lock for REST and for the approval requester | `installer` "only the chosen seed pack is stored", "losing read access to the source catalog"; `mcp` "private template of another site" (a target admin without source access gets `NOT_FOUND`; requester demoted in the source → nothing installed; only `demo` reaches the target, checked in plans, installations, items and the REST read) |
+| Crash recovery (BT04): effects lost if the worker dies after commit | Success audit and CDC outbox rows in the transaction; cache invalidation and the dispatch nudge owed durably (`effects_completed_at`), paid by a retry of the same install or by `backend-template-effects-sweep` (5 min, Docker + Workers) | `installer` "crash between commit and effects", "the reconcile sweep pays owed effects", "a failed effect leaves the debt"; `cloudflare-cron-parity` |
+| Data integrity (BT07): B240 unique, B241 m2o target, B242 defaults | Core fix in `ItemService` via `services/item-integrity.ts`, all write paths | `wordpress` BT07-AC02/AC03, `item-integrity.test.ts`; two older fixtures that wrote dangling references were corrected (`dependents-service`, `editorial-ux`) |
+| Studio recovery (BT08): plan id only in React state; site-switch race; no real-browser E2E | Pending install in `sessionStorage` (Resume = same plan + key + target), preview restored from the target site, page keyed by the live active site with late results dropped; Chromium e2e | `studio` "reload recovery and site switches" (5 cases); `backend-templates.e2e.mjs` (4 cases) |
