@@ -16,6 +16,10 @@
  *    An implementation that wants to refuse while its own backing store is
  *    unavailable returns that refusal itself.
  *
+ * One deliberate exception: the `database` resolver (`./database`) fails
+ * closed. It chooses where a tenant's queries go, so a failure there answers
+ * 503 instead of falling back to the runtime's own database.
+ *
  * Pure types: this package stays free of runtime dependencies, so the runtime
  * handle is a type parameter that the CMS pins to its own `RuntimeContext`.
  */
@@ -144,3 +148,7 @@ export * from './usage';
 // ─── External-action tools ────────────────────────────────────────────────────
 
 export * from './external-actions';
+
+// ─── Database resolver ────────────────────────────────────────────────────────
+
+export * from './database';
