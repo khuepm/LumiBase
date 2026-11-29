@@ -1,11 +1,11 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T14:59:15.675Z
+version: 4
+lastUpdated: 2026-11-29T09:17:30.019Z
 sourceLang: en
-contentHash: b65445cc77793e33
-codeVerified: 2026-11-15T14:59:15.675Z
-codeVerifiedHash: b65445cc77793e33
-codeVerifiedClaims: 42
+contentHash: dd4050a0bf14aadd
+codeVerified: 2026-11-29T09:17:30.019Z
+codeVerifiedHash: dd4050a0bf14aadd
+codeVerifiedClaims: 54
 ---
 
 # Platform extension points
@@ -24,10 +24,12 @@ Three properties hold for every seam:
   particular answer. With the defaults, every limit is unlimited.
 - **A failing implementation never fails a request.** If an implementation
   throws, the CMS logs the failure and continues as if the default had answered.
+  The one exception is the database resolver, which fails closed (see
+  [Database resolver](#database-resolver)).
 
 This page covers the registry, the composable entry points, the cached
-site-to-organization lookup, the entitlement resolver, the usage emitter, and the
-external-action tool source.
+site-to-organization lookup, the entitlement resolver, the usage emitter, the
+external-action tool source, and the database resolver.
 
 ## Where things live
 
@@ -42,6 +44,9 @@ external-action tool source.
 | Usage scope and `recordUsage()` | `apps/cms/src/platform/usage.ts` |
 | Usage middleware | `apps/cms/src/middleware/usage.ts` |
 | Site-to-organization lookup | `apps/cms/src/services/domains/site-organization-cache.ts` |
+| Database resolver contracts | `packages/contracts/src/platform/database.ts` |
+| Database resolver helpers | `apps/cms/src/platform/database.ts` |
+| Guarded connection wrapper | `packages/runtime/src/guarded-sql.ts` |
 
 The contracts package has no runtime dependencies, so the runtime handle in
 `SeamContext` is a type parameter. The CMS pins it to `RuntimeContext`.
@@ -405,11 +410,103 @@ Default: no tools. The declaration format, the decision rule and the optional
 pre-execution policy are described in
 [External-action tools](../features/external-action-tools.md).
 
+## Database resolver
+
+By default every request, queue job and scheduled sweep uses the one database
+the runtime was configured with. The `database` seam lets a deployment put some
+tenants on a different Postgres — to shard a large instance, or to keep a site's
+data in a given region — by choosing a target per tenant before the first
+tenant-data query.
+
+```ts
+registerPlatformSeams({
+  database: {
+    resolve: async (ctx, tenant, host) => ({ target, generation: 4, fencing: 'none' }),
+    targets: async (ctx) => [targetA, targetB],
+  },
+});
+```
+
+A `DatabaseTarget` has an `id`, `connection(role)` (`'app'` or `'system'`,
+returning the same kind of client as the runtime's `DatabaseProvider`) and
+`hasSystemConnection()`. A `DatabaseRoute` is `{ target, generation, fencing }`.
+`registerPlatformSeams()` throws when `resolve` or `targets` is missing or a
+guard is not a function.
+
+### Not registered
+
+Call sites check `isPlatformSeamRegistered('database')` first. With nothing
+registered they use the runtime's `DatabaseProvider` exactly as before, with no
+extra work or I/O.
+
+### Fail closed
+
+Unlike the other seams, a failure here is a refusal. A resolver that throws,
+times out (5 seconds), or returns `null`, `undefined` or a malformed route
+answers **503 `DATABASE_UNAVAILABLE`**. Once a resolver is registered the CMS
+never falls back to the runtime database, because a wrong answer would send one
+tenant's queries to another tenant's database. A deployment that keeps some
+tenants on the original database returns it as an explicit target.
+
+```json
+{ "errors": [{ "code": "DATABASE_UNAVAILABLE", "message": "The database for this tenant is unavailable.", "retryable": true }] }
+```
+
+### Request path
+
+`withDb()` and `withSystemDb()` (`apps/cms/src/middleware/db.ts`) ask the
+resolver once per request with the site set by `withTenant` and the request
+host, and keep the route on the context (`databaseRoute`). `scopedDbFor`,
+`systemDbFor` and `organizationScopedDbFor` build from that same target. One
+request, one target:
+
+- `scopedDbFor(c, siteId)` for a site other than the request's own is refused
+  (503) unless the handler first called `routeSiteDatabase(c, siteId)`, which
+  resolves that site and refuses when it lives on another target.
+- `LUMIBASE_DB_RLS=enforce` works unchanged: `createSiteScopedSql` wraps the
+  connection the target returns.
+
+### Scheduled work and queues
+
+- **Workers `scheduled`:** sweeps only the valid targets `targets()` returns,
+  deduplicated by `id`. An empty list or a failure sweeps nothing and is logged;
+  the runtime database is never swept implicitly. A failure on one target does
+  not stop the others.
+- **Workers queue consumers:** each message is routed by the `siteId` it
+  carries. A routing failure retries the message.
+- **Node (`serve.ts`):** the workers, cron sweeps and queue consumers are bound
+  to one database at start and are not target-aware yet. With a resolver
+  registered they are not started, and the process logs why.
+
+### Generation and guards
+
+`generation` is the tenant's route generation (per tenant, not per target).
+With `fencing: 'required'`, the resolver must supply `guardWrite` and
+`guardRead` and the route must carry a generation, otherwise the request answers
+503 before any query. When a route has guards, every statement and transaction
+on its connections runs as `BEGIN; <guard>; <statement>; COMMIT`: `guardRead`
+for a plain `SELECT`, `guardWrite` for everything else and for `begin()`, with
+scope `{ siteId }`. A guard that throws `StaleRoute` answers **409
+`STALE_ROUTE`**; `DatabaseUnavailable` or any other error answers 503, and the
+transaction rolls back. With `fencing: 'required'` a request without a site
+(an organization route) is refused, because the sites it touches are unknown.
+
+Current limits: scheduled sweeps run unguarded on each target, queue messages do
+not carry the generation they were created with, a system write is guarded
+with the request's own site only, and Durable Object flushes are not routed.
+
+### Operational routes
+
+`/health`, the ops diagnostics and the RLS startup check keep reporting on the
+runtime's own database. `apps/cms/src/__tests__/database-seam.wiring.test.ts`
+fails when any other module obtains a connection from the runtime.
+
 ## Multi-tenancy
 
 - **Isolated per tenant:** the site-to-organization cache entry (keyed by site
   id), the memoised tenant and snapshot (kept on the per-request context), the
-  usage scope (one per request or job, attributed per site).
+  usage scope (one per request or job, attributed per site), the database route
+  (kept on the per-request context; a queue message is routed by its own site).
 - **Shared across the deployment:** the registry. One registration applies to
   every site in the process or isolate. The same emitter object receives every
   site's events; each event carries its own tenant.
@@ -420,3 +517,6 @@ side and assert that neither sees the other's owner or decision.
 `apps/cms/src/routes/__tests__/site-organization-cache.db.integration.test.ts`
 checks invalidation against PostgreSQL. `apps/cms/src/platform/__tests__/usage.test.ts`
 covers attribution of request and service events to their site.
+`apps/cms/src/middleware/__tests__/db-resolver-seam.test.ts` maps two sites to two
+targets and asserts that a request for one site runs statements on its target
+only, and that every resolver failure leaves the runtime database untouched.

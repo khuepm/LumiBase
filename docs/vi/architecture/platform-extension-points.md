@@ -1,14 +1,14 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T14:59:15.675Z
+version: 4
+lastUpdated: 2026-11-29T09:17:30.019Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b65445cc77793e33
+sourceHash: dd4050a0bf14aadd
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T14:59:15.675Z
-codeVerifiedHash: b65445cc77793e33
-codeVerifiedClaims: 42
+codeVerified: 2026-11-29T09:17:30.019Z
+codeVerifiedHash: dd4050a0bf14aadd
+codeVerifiedClaims: 54
 ---
 
 # Điểm mở rộng nền tảng
@@ -28,10 +28,12 @@ Ba tính chất đúng với mọi seam:
   đều là không giới hạn.
 - **Cài đặt lỗi không bao giờ làm hỏng request.** Nếu một cài đặt ném lỗi, CMS ghi
   log và tiếp tục như thể cài đặt mặc định đã trả lời.
+  Ngoại lệ duy nhất là database resolver, vốn fail closed (xem
+  [Database resolver](#database-resolver)).
 
 Trang này trình bày registry, các entry point ghép được, phép tra cứu
-site → organization có cache, entitlement resolver, usage emitter, và nguồn
-external-action tool.
+site → organization có cache, entitlement resolver, usage emitter, nguồn
+external-action tool, và database resolver.
 
 ## Vị trí các thành phần
 
@@ -46,6 +48,9 @@ external-action tool.
 | Usage scope và `recordUsage()` | `apps/cms/src/platform/usage.ts` |
 | Middleware usage | `apps/cms/src/middleware/usage.ts` |
 | Tra cứu site → organization | `apps/cms/src/services/domains/site-organization-cache.ts` |
+| Hợp đồng database resolver | `packages/contracts/src/platform/database.ts` |
+| Helper database resolver | `apps/cms/src/platform/database.ts` |
+| Lớp bọc kết nối có guard | `packages/runtime/src/guarded-sql.ts` |
 
 Gói contracts không có phụ thuộc lúc chạy, nên runtime trong `SeamContext` là một
 tham số kiểu. CMS gắn nó với `RuntimeContext`.
@@ -406,11 +411,103 @@ Mặc định: không có tool nào. Định dạng bản khai, quy tắc quyế
 trước khi thực thi (tuỳ chọn) được mô tả ở
 [External-action tools](../features/external-action-tools.md).
 
+## Database resolver
+
+Mặc định mọi request, job trong queue và vòng quét định kỳ đều dùng một database
+duy nhất mà runtime được cấu hình. Seam `database` cho phép một bản triển khai
+đặt một số tenant lên một Postgres khác — để chia shard một instance lớn, hoặc
+giữ dữ liệu của một site ở một vùng nhất định — bằng cách chọn đích (target)
+cho từng tenant trước truy vấn dữ liệu tenant đầu tiên.
+
+```ts
+registerPlatformSeams({
+  database: {
+    resolve: async (ctx, tenant, host) => ({ target, generation: 4, fencing: 'none' }),
+    targets: async (ctx) => [targetA, targetB],
+  },
+});
+```
+
+Một `DatabaseTarget` có `id`, `connection(role)` (`'app'` hoặc `'system'`, trả
+về cùng loại client với `DatabaseProvider` của runtime) và
+`hasSystemConnection()`. Một `DatabaseRoute` là `{ target, generation, fencing }`.
+`registerPlatformSeams()` ném lỗi khi thiếu `resolve` hoặc `targets`, hoặc khi
+một guard không phải là function.
+
+### Không đăng ký
+
+Call site kiểm `isPlatformSeamRegistered('database')` trước. Không đăng ký gì thì
+chúng dùng `DatabaseProvider` của runtime y như trước, không thêm việc hay I/O.
+
+### Fail closed
+
+Khác các seam còn lại, lỗi ở đây là từ chối. Resolver ném lỗi, quá thời gian
+(5 giây), hoặc trả `null`, `undefined` hay một route sai hình dạng thì request
+nhận **503 `DATABASE_UNAVAILABLE`**. Khi đã đăng ký resolver, CMS không bao giờ
+quay về database của runtime, vì một câu trả lời sai sẽ đưa truy vấn của tenant
+này vào database của tenant khác. Bản triển khai nào giữ một số tenant trên
+database gốc thì trả database đó như một đích tường minh.
+
+```json
+{ "errors": [{ "code": "DATABASE_UNAVAILABLE", "message": "The database for this tenant is unavailable.", "retryable": true }] }
+```
+
+### Đường request
+
+`withDb()` và `withSystemDb()` (`apps/cms/src/middleware/db.ts`) hỏi resolver
+một lần cho mỗi request, với site do `withTenant` đặt và host của request, rồi
+giữ route trên context (`databaseRoute`). `scopedDbFor`, `systemDbFor` và
+`organizationScopedDbFor` đều dựng từ cùng đích đó. Một request, một đích:
+
+- `scopedDbFor(c, siteId)` cho một site khác site của request bị từ chối (503),
+  trừ khi handler đã gọi `routeSiteDatabase(c, siteId)` trước; hàm này phân giải
+  site đó và từ chối khi nó nằm ở một đích khác.
+- `LUMIBASE_DB_RLS=enforce` hoạt động như cũ: `createSiteScopedSql` bọc kết nối
+  mà đích trả về.
+
+### Việc định kỳ và queue
+
+- **`scheduled` trên Workers:** chỉ quét các đích hợp lệ do `targets()` trả về,
+  khử trùng theo `id`. Danh sách rỗng hoặc lỗi thì không quét gì và ghi log;
+  database của runtime không bao giờ bị quét ngầm. Lỗi ở một đích không chặn
+  các đích khác.
+- **Consumer queue trên Workers:** mỗi message được định tuyến theo `siteId` mà
+  nó mang. Định tuyến lỗi thì message được retry.
+- **Node (`serve.ts`):** các worker, vòng quét cron và consumer queue được gắn
+  vào một database lúc khởi động và chưa biết đến đích. Khi đã đăng ký resolver,
+  chúng không được khởi động, và process ghi log lý do.
+
+### Generation và guard
+
+`generation` là route generation của tenant (theo tenant, không theo đích).
+Với `fencing: 'required'`, resolver phải cung cấp `guardWrite` và `guardRead`
+và route phải mang generation, nếu không request nhận 503 trước mọi truy vấn.
+Khi route có guard, mọi câu lệnh và transaction trên các kết nối của nó chạy
+dưới dạng `BEGIN; <guard>; <statement>; COMMIT`: `guardRead` cho một `SELECT`
+thuần, `guardWrite` cho mọi câu lệnh khác và cho `begin()`, với scope
+`{ siteId }`. Guard ném `StaleRoute` thì request nhận **409 `STALE_ROUTE`**;
+`DatabaseUnavailable` hoặc lỗi khác thì nhận 503, và transaction bị rollback.
+Với `fencing: 'required'`, request không có site (route organization) bị từ
+chối, vì không xác định được các site mà nó chạm tới.
+
+Giới hạn hiện tại: vòng quét định kỳ chạy không có guard trên từng đích, message
+trong queue không mang generation lúc được tạo, một thao tác ghi bằng kết nối
+system chỉ được guard theo site của chính request, và phần flush của Durable
+Object chưa được định tuyến.
+
+### Route vận hành
+
+`/health`, phần chẩn đoán ops và bước kiểm RLS lúc khởi động vẫn báo cáo về
+database của chính runtime. `apps/cms/src/__tests__/database-seam.wiring.test.ts`
+báo lỗi khi bất kỳ module nào khác lấy kết nối từ runtime.
+
 ## Multi-tenancy
 
 - **Cô lập theo tenant:** mục cache site → organization (khoá theo id của site),
   tenant và snapshot đã ghi nhớ (giữ trên context của từng request), usage scope
-  (một cho mỗi request hoặc job, gán theo từng site).
+  (một cho mỗi request hoặc job, gán theo từng site), database route (giữ trên
+  context của từng request; message trong queue được định tuyến theo site của
+  chính nó).
 - **Dùng chung toàn deployment:** registry. Một lần đăng ký áp dụng cho mọi site
   trong process hoặc isolate. Cùng một đối tượng emitter nhận sự kiện của
   mọi site; mỗi sự kiện mang tenant của riêng nó.
@@ -421,3 +518,6 @@ và khẳng định không site nào thấy chủ sở hữu hay quyết định
 `apps/cms/src/routes/__tests__/site-organization-cache.db.integration.test.ts`
 kiểm tra việc vô hiệu hoá trên PostgreSQL. `apps/cms/src/platform/__tests__/usage.test.ts`
 kiểm tra việc gán sự kiện request và sự kiện service cho đúng site của chúng.
+`apps/cms/src/middleware/__tests__/db-resolver-seam.test.ts` ánh xạ hai site vào
+hai đích và khẳng định request của một site chỉ chạy câu lệnh trên đích của nó,
+và mọi lỗi của resolver đều để database của runtime nguyên vẹn.
