@@ -75,7 +75,7 @@ Owner (hoặc release owner) gỡ freeze **sau khi** tag phiên bản đang kho�
 `chore(release): lift vX.Y.Z freeze` đặt `"active": false`. Chuyển thẳng sang bản kế
 tiếp thì đổi `version`, `since`, `tracking` và `allowedEpics` trong cùng PR.
 
-v2.2.0 được tag (nội dung ship ở v2.2.1, v2.2.2); freeze chuyển sang v2.3.0 ngày 2026-11-29.
+v2.2.0 không được tag: version 2.2.0 nằm trên `main` nhưng chưa từng publish, bộ tính năng của nó ship lần đầu ở v2.2.1 (sau đó v2.2.2). Freeze chuyển sang v2.3.0 ngày 2026-11-29.
 
 Muốn guard thật sự chặn merge: owner thêm check `release-freeze` vào required
 status checks trong branch protection của `main`.
