@@ -1,5 +1,7 @@
+import { DatabaseUnavailable } from '@lumibase/contracts/platform';
 import type {
   AuthorizeDecision,
+  DatabaseResolver,
   EntitlementResolver,
   EntitlementSnapshot,
   ExternalActionToolSource,
@@ -58,8 +60,20 @@ export const defaultExternalActionToolSource: ExternalActionToolSource = Object.
   tools: () => [],
 });
 
+/**
+ * Database placeholder. Never consulted for routing: every call site checks
+ * `isPlatformSeamRegistered('database')` first and, with nothing registered,
+ * uses the runtime's `DatabaseProvider` directly. Should a call site skip that
+ * check, this refuses (and lists no target) rather than route anywhere.
+ */
+export const defaultDatabaseResolver: DatabaseResolver<RuntimeContext> = Object.freeze({
+  resolve: () => Promise.reject(new DatabaseUnavailable('No database resolver is registered.')),
+  targets: () => Promise.resolve([]),
+});
+
 export const DEFAULT_PLATFORM_SEAMS: PlatformSeams = Object.freeze({
   entitlements: defaultEntitlementResolver,
   usage: defaultUsageEmitter,
   externalActions: defaultExternalActionToolSource,
+  database: defaultDatabaseResolver,
 });

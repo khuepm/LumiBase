@@ -100,6 +100,13 @@ const DB_CONSTRUCTION_ALLOWLIST: Record<string, { class: DbClass; tokens: Token[
     tokens: ['drizzle(', 'getConnection()', 'getSystemConnection()'],
     reason: 'The one request-side factory: withDb / scopedDbFor / withSystemDb / systemDbFor.',
   },
+  'apps/cms/src/platform/database.ts': {
+    class: 'request-factory',
+    tokens: ['drizzle('],
+    reason:
+      'Database resolver seam: builds dbs on a resolved target (databaseForRoute for requests via ' +
+      'middleware/db.ts and for queue messages; databaseForTarget for scheduled sweeps). Never the runtime database.',
+  },
   'apps/cms/src/serve.ts': {
     class: 'system',
     tokens: ['drizzle(', 'getSystemConnection()'],

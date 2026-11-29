@@ -51,6 +51,25 @@ export function loadExternalActionTools(
 }
 
 /**
+ * Refuses a `database` resolver that cannot work, at boot rather than on the
+ * first request: one that is registered is the only source of tenant
+ * connections, so a broken one would take every request down with 503.
+ */
+export function assertDatabaseResolver(resolver: unknown): void {
+  if (!resolver || typeof resolver !== 'object') {
+    throw new Error('database: the resolver must be an object.');
+  }
+  const r = resolver as Record<string, unknown>;
+  if (typeof r.resolve !== 'function') throw new Error('database: resolve() is required.');
+  if (typeof r.targets !== 'function') throw new Error('database: targets() is required.');
+  for (const guard of ['guardWrite', 'guardRead'] as const) {
+    if (r[guard] !== undefined && typeof r[guard] !== 'function') {
+      throw new Error(`database: ${guard} must be a function when present.`);
+    }
+  }
+}
+
+/**
  * Supply implementations for one or more seams. Callable once, and only before
  * the first `platform()` read: a registration that arrives after a request has
  * already been answered on the defaults would apply to some requests and not
@@ -68,6 +87,7 @@ export function registerPlatformSeams(seams: Partial<PlatformSeams>): void {
     const implementation = seams[name];
     if (implementation !== undefined) accepted[name] = implementation;
   }
+  if (seams.database !== undefined) assertDatabaseResolver(seams.database);
   // Tools are loaded now, not on first read: a bad definition fails the entry
   // at boot, and the harness, `tools/list` and MCP all see the same set from
   // the first request on. Nothing is recorded if loading fails.
