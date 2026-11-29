@@ -1,10 +1,31 @@
+import {
+  DatabaseUnavailable,
+  databaseRouteErrorBody,
+  findDatabaseRouteError,
+  type TenantRef,
+} from '@lumibase/contracts/platform';
 import { schema, type Database } from '@lumibase/database';
-import { createOrganizationScopedSql, scopedOrganizationIdOf, createSiteScopedSql, isSiteScopedSql, scopedSiteIdOf, unscopedSqlOf } from '@lumibase/runtime';
+import {
+  createOrganizationScopedSql,
+  scopedOrganizationIdOf,
+  createSiteScopedSql,
+  isSiteScopedSql,
+  scopedSiteIdOf,
+  unscopedSqlOf,
+} from '@lumibase/runtime';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import type { Context, MiddlewareHandler } from 'hono';
 import postgres from 'postgres';
 import { DbRlsConfigError, resolveDbRlsMode, rlsErrorBody, type DbRlsMode } from '../config/db-rls';
 import type { AppEnv } from '../env';
+import {
+  databaseForRoute,
+  databaseSeamEnabled,
+  resolveDatabaseRoute,
+  routeForSite,
+  type DatabaseRouteMemo,
+} from '../platform/database';
+import type { CmsSeamContext } from '../platform/types';
 
 /**
  * Per-request database clients (B130, `.kiro/specs/rls-request-scope/`).
@@ -27,7 +48,12 @@ import type { AppEnv } from '../env';
  * and the "system" db is that same connection unless `DATABASE_SYSTEM_URL` /
  * `HYPERDRIVE_SYSTEM` is configured.
  *
- * Connection resolution order (unchanged):
+ * With a `database` resolver registered (platform seam, `platform/database.ts`)
+ * none of the order below applies: the request is routed once, every db of
+ * the request comes from the routed target, and a failure answers 503 without
+ * touching the runtime database. See "Database resolver seam" below.
+ *
+ * Connection resolution order (no resolver registered — unchanged):
  * 1. In local development: create a fresh connection per request and close it
  *    when the request ends. This avoids Wrangler's strict "Cannot perform I/O
  *    on behalf of a different request" error caused by sharing TCP sockets
@@ -44,13 +70,19 @@ type AnySql = postgres.Sql<any>;
 
 type Resolved =
   | { ok: true; sql: AnySql; hasSystemConnection: boolean }
-  | { ok: false; status: 500; body: unknown };
+  | { ok: false; status: 500 | 503; body: unknown };
 
 function isDevEnv(c: AppContext): boolean {
   return c.env?.LUMIBASE_ENV === 'development' || process.env.LUMIBASE_ENV === 'development';
 }
 
 function resolveSql(c: AppContext, kind: Kind): Resolved {
+  // Registered resolver: never the runtime database, never a dev connection.
+  // The registered branches below build from the route instead; reaching this
+  // line with a resolver registered is a bug, and it refuses.
+  if (databaseSeamEnabled()) {
+    return { ok: false, status: 503, body: databaseRouteErrorBody(new DatabaseUnavailable()) };
+  }
   if (isDevEnv(c)) {
     const appUrl =
       c.env.DATABASE_URL || process.env.DATABASE_URL || 'postgresql://lumibase:lumibase@localhost:5432/lumibase';
@@ -96,6 +128,7 @@ function resolveSql(c: AppContext, kind: Kind): Resolved {
 
 /** Is a dedicated system connection configured? (Never opens one.) */
 function hasDedicatedSystemConnection(c: AppContext): boolean {
+  if (databaseSeamEnabled()) return c.get('databaseRoute')?.route.target.hasSystemConnection() === true;
   if (isDevEnv(c)) return Boolean(c.env.DATABASE_SYSTEM_URL || process.env.DATABASE_SYSTEM_URL);
   const db = c.get('runtime')?.database;
   if (db) return db.hasSystemConnection?.() ?? false;
@@ -135,6 +168,92 @@ function scoped(sql: AnySql, siteId: string): Database {
   return drizzle(createSiteScopedSql(sql, siteId), { schema }) as unknown as Database;
 }
 
+// ─── Database resolver seam (registered path) ────────────────────────────────
+//
+// With a `database` resolver registered (`platform/database.ts`) the runtime
+// `DatabaseProvider`, the development fresh-connection path and the Hyperdrive
+// fallback above are all bypassed: the request asks the resolver once, keeps
+// the route on the context (`databaseRoute`) and builds every db of the
+// request from that route's target. Every failure answers 503 (409 for a
+// stale route) and nothing is ever opened on the runtime database.
+//
+// Clients are built by `databaseForRoute` (scope, then guard, then statement
+// inside each transaction).
+
+/** Requests already resolving their route, so concurrent callers share one call. */
+const pendingRoutes = new WeakMap<object, Promise<DatabaseRouteMemo>>();
+
+/** Same as `seamContextFor` in `platform/request.ts` (which imports this module). */
+function requestSeamContext(c: AppContext): CmsSeamContext {
+  return { runtime: c.get('runtime'), requestId: c.get('requestId') ?? null };
+}
+
+function requestHost(c: AppContext): string | null {
+  const host = (c.req.header('host') ?? '').split(':')[0]?.toLowerCase() ?? '';
+  return host || null;
+}
+
+/**
+ * Resolve (once) and memoise this request's database route. The tenant is the
+ * site `withTenant` set, if any; the organization is passed only when a
+ * verified principal already named it, because routing must not probe a
+ * tenant database to find it out.
+ */
+export function ensureDatabaseRoute(c: AppContext): Promise<DatabaseRouteMemo> {
+  const memo = c.get('databaseRoute');
+  if (memo) return Promise.resolve(memo);
+  let pending = pendingRoutes.get(c);
+  if (!pending) {
+    const siteId = c.get('siteId') ?? null;
+    const tenant: TenantRef = { siteId, organizationId: c.get('organization')?.id ?? null };
+    pending = resolveDatabaseRoute(requestSeamContext(c), tenant, requestHost(c)).then((route) => {
+      const routed: DatabaseRouteMemo = { route, siteId, sites: new Map() };
+      if (siteId) routed.sites.set(siteId, route);
+      c.set('databaseRoute', routed);
+      return routed;
+    });
+    pendingRoutes.set(c, pending);
+    // A failed resolution is not cached as a success, but it is not retried
+    // within the request either: every later caller sees the same refusal.
+  }
+  return pending;
+}
+
+/**
+ * Admit `siteId` to this request's target, for handlers that learn the site
+ * after `withDb` (from the path or a verified token). Resolves the site and
+ * refuses (`DatabaseUnavailable`, 503) when it lives on a different target
+ * than the one the request is already bound to: one request, one target.
+ * No-op when no resolver is registered.
+ */
+export async function routeSiteDatabase(c: AppContext, siteId: string): Promise<void> {
+  if (!databaseSeamEnabled()) return;
+  const memo = await ensureDatabaseRoute(c);
+  if (memo.sites.has(siteId)) return;
+  const route = await routeForSite(requestSeamContext(c), siteId);
+  if (route.target.id !== memo.route.target.id) {
+    throw new DatabaseUnavailable(
+      `Site ${siteId} is served by another database target than the one this request is bound to.`,
+    );
+  }
+  memo.sites.set(siteId, route);
+}
+
+function requireRoute(c: AppContext): DatabaseRouteMemo {
+  const memo = c.get('databaseRoute');
+  if (!memo) {
+    throw new DatabaseUnavailable('No database route for this request: withDb()/withSystemDb() must run first.');
+  }
+  return memo;
+}
+
+/** The answer for a refusal raised while routing, or rethrow anything else. */
+function refusal(c: AppContext, err: unknown): Response {
+  const typed = findDatabaseRouteError(err);
+  if (!typed) throw err;
+  return c.json(databaseRouteErrorBody(typed), typed.status);
+}
+
 export const withDb = (): MiddlewareHandler<AppEnv> => async (c, next) => {
   if (c.get('db')) {
     await next();
@@ -143,6 +262,19 @@ export const withDb = (): MiddlewareHandler<AppEnv> => async (c, next) => {
 
   const mode = modeOf(c);
   if (mode instanceof DbRlsConfigError) return misconfigured(c, mode.message);
+
+  if (databaseSeamEnabled()) {
+    try {
+      const memo = await ensureDatabaseRoute(c);
+      const siteId = c.get('siteId') ?? null;
+      if (mode === 'enforce' && !memo.route.target.hasSystemConnection()) return misconfigured(c, MISSING_SYSTEM);
+      c.set('db', databaseForRoute(memo.route, 'app', siteId, mode === 'enforce' && siteId ? { siteId } : null));
+    } catch (err) {
+      return refusal(c, err);
+    }
+    await next();
+    return;
+  }
 
   const resolved = resolveSql(c, 'app');
   if (!resolved.ok) return c.json(resolved.body as Record<string, unknown>, resolved.status);
@@ -171,6 +303,19 @@ export const withSystemDb = (): MiddlewareHandler<AppEnv> => async (c, next) => 
   }
   const mode = modeOf(c);
   if (mode instanceof DbRlsConfigError) return misconfigured(c, mode.message);
+  if (databaseSeamEnabled()) {
+    try {
+      const memo = await ensureDatabaseRoute(c);
+      if (mode === 'enforce' && !memo.route.target.hasSystemConnection()) return misconfigured(c, MISSING_SYSTEM);
+      const db = databaseForRoute(memo.route, 'system', memo.siteId, null);
+      c.set('systemDb', db);
+      c.set('db', db);
+    } catch (err) {
+      return refusal(c, err);
+    }
+    await next();
+    return;
+  }
   const resolved = resolveSql(c, 'system');
   if (!resolved.ok) return c.json(resolved.body as Record<string, unknown>, resolved.status);
   if (mode === 'enforce' && !resolved.hasSystemConnection) return misconfigured(c, MISSING_SYSTEM);
@@ -197,6 +342,19 @@ export function systemDbFor(c: AppContext): Database {
   // Flag off with no dedicated system connection: the request db IS the
   // system db, exactly as before (no new connection, no runtime lookup).
   const current = c.get('db');
+  if (databaseSeamEnabled()) {
+    // Same target as the request db (one request, one target), system role.
+    const memo = requireRoute(c);
+    const hasSystem = memo.route.target.hasSystemConnection();
+    if (mode === 'off' && !hasSystem && current && !isSiteScopedSql(dbClientOf(current))) {
+      c.set('systemDb', current);
+      return current;
+    }
+    if (mode === 'enforce' && !hasSystem) throw new DbRlsConfigError(MISSING_SYSTEM);
+    const db = databaseForRoute(memo.route, 'system', memo.siteId, null);
+    c.set('systemDb', db);
+    return db;
+  }
   if (mode === 'off' && !hasDedicatedSystemConnection(c) && current && !isSiteScopedSql(dbClientOf(current))) {
     c.set('systemDb', current);
     return current;
@@ -221,6 +379,7 @@ export function scopedDbFor(c: AppContext, siteId: string): Database {
   if (!current) throw new Error('scopedDbFor: withDb() must run before the handler');
   const mode = modeOf(c);
   if (mode instanceof DbRlsConfigError) throw mode;
+  if (databaseSeamEnabled()) return routedScopedDb(c, current, siteId, mode);
   if (mode === 'off') return current;
   if (scopedSiteIdOf(dbClientOf(current)) === siteId) return current;
 
@@ -237,6 +396,32 @@ export function scopedDbFor(c: AppContext, siteId: string): Database {
   return db;
 }
 
+/**
+ * `scopedDbFor` with a resolver registered. The site must already be admitted
+ * to this request's target (the request's own site, or one passed to
+ * `routeSiteDatabase`); any other site is refused with 503, because whether
+ * it lives on the same target cannot be known without resolving it.
+ */
+function routedScopedDb(c: AppContext, current: Database, siteId: string, mode: DbRlsMode): Database {
+  const memo = requireRoute(c);
+  const route = memo.sites.get(siteId);
+  if (!route) {
+    throw new DatabaseUnavailable(`Site ${siteId} is not routed for this request.`);
+  }
+  if (siteId === memo.siteId && (mode === 'off' || scopedSiteIdOf(dbClientOf(current)) === siteId)) return current;
+  let perSite = scopedCache.get(c);
+  if (!perSite) {
+    perSite = new Map();
+    scopedCache.set(c, perSite);
+  }
+  let db = perSite.get(siteId);
+  if (!db) {
+    db = databaseForRoute(route, 'app', siteId, mode === 'enforce' ? { siteId } : null);
+    perSite.set(siteId, db);
+  }
+  return db;
+}
+
 /** Re-scope only AFTER the organization guard has verified the principal. */
 export function organizationScopedDbFor(c: AppContext, organizationId: string): Database {
   if (!organizationId) throw new Error('organizationScopedDbFor: organizationId is required');
@@ -246,6 +431,12 @@ export function organizationScopedDbFor(c: AppContext, organizationId: string): 
   if (mode instanceof DbRlsConfigError) throw mode;
   if (mode === 'off') return current;
   if (scopedOrganizationIdOf(dbClientOf(current)) === organizationId) return current;
+  if (databaseSeamEnabled()) {
+    // Same target as the request; the guard scope stays the request's site
+    // (none on organization routes, which fencing 'required' refuses).
+    const memo = requireRoute(c);
+    return databaseForRoute(memo.route, 'app', memo.siteId, { organizationId });
+  }
   return drizzle(createOrganizationScopedSql(
     unscopedSqlOf(dbClientOf(current) as AnySql), organizationId,
   ), { schema }) as unknown as Database;
