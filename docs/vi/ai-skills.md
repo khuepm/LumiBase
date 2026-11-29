@@ -1,13 +1,13 @@
 ---
-version: 5
-lastUpdated: 2026-11-15T13:42:40.951Z
+version: 8
+lastUpdated: 2026-11-29T02:51:05.206Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 8221209427f28e25
+sourceHash: f2bca16b2177c95b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T13:42:40.951Z
-codeVerifiedHash: 8221209427f28e25
+codeVerified: 2026-11-29T02:51:05.206Z
+codeVerifiedHash: f2bca16b2177c95b
 codeVerifiedClaims: 6
 ---
 
@@ -80,6 +80,10 @@ Các kỹ năng chạy qua **điểm cuối được kiểm soát** `POST /api/v
 
 **Phân loại rủi ro.** Một kỹ năng là nguy hiểm (được kiểm soát bởi HITL/tự trị) khi nó (a) đặt cờ `dangerous`, (b) yêu cầu capability thay đổi dữ liệu `schema:*`, hoặc (c) có tên bắt đầu bằng `delete*`. Thao tác CRUD mục lưu trữ (Item) vẫn an toàn. Các kỹ năng không thể đảo ngược (`deleteCollection`, `deleteField`, `deleteRole`, `deletePolicy`, `deleteRelation`, `revokeApiKey`, `removeUser`) bị giới hạn cứng ở mức tự trị **L2** và không bao giờ chạy tự động hoàn toàn.
 
+**Không bao giờ tự trị (#991).** Các kỹ năng mở rộng chính quyền hạn hoặc mã của hệ thống dùng chung trần L2 đó và luôn bị coi là nguy hiểm, nên chúng luôn chờ người duyệt ở mọi mức (hoặc bị từ chối ở L0): `installExtension`, `updateExtension`, `uninstallExtension`, `createApiKey`, `rotateApiKey`, `createWebhook`, `updateWebhook`, `createFlow`, `upsertSetting`, `deleteSetting`, `createRole`, `createPolicy`, `inviteUser`, `updateUser` (`NEVER_AUTONOMOUS_SKILLS` trong `ai-harness.ts`). Tự trị "kiếm được" chỉ áp dụng cho thao tác nội dung, không cho những kỹ năng này.
+
+**Xuất bản ở L4 (#991).** Một lần xuất bản agent tự thực hiện — `createItem` với `status: 'published'`, đổi trạng thái, hoặc sửa một item đang live — còn phải qua constitution đang hoạt động của tenant (các evaluator chặn, chạy trên nội dung kết quả) và nằm trong ngân sách xuất bản theo giờ của role: `budget.maxPublishesPerHour` trên intent, mặc định 30. Ngân sách vẫn đúng khi chạy song song: mỗi lần xuất bản giữ chỗ dưới một khoá database theo site và role trước khi chạy, nên các lượt chạy song song trên bao nhiêu worker cũng không vượt được, và lần xuất bản thất bại sẽ trả lại chỗ. Không đạt một trong hai thì lời gọi chờ duyệt với `riskReason` là `constitution_blocked` hoặc `publish_budget_exceeded` thay vì thực thi. Nội dung do agent tạo mà bộ giám sát toàn vẹn nội dung gắn cờ sẽ ghi một incident `content_integrity`, làm hạ cấp role đó (xem [Toàn vẹn nội dung](./security/content-integrity.md)).
+
 | Skill | Capability | Risk |
 |-------|-----------|------|
 | `listCollections` / `listItems` | `schema:read` / `items:read` | safe |
@@ -105,6 +109,7 @@ Các kỹ năng chạy qua **điểm cuối được kiểm soát** `POST /api/v
 | `listDeploymentTargets` / `listDeployments` / `getDeploymentStatus` / `triggerDeployment` | `deployments:read` / `deployments:write` | safe / dangerous (`trigger` gated by HITL below autopilot) |
 | `listCdcSubscriptions` / `getCdcSubscriptionStatus` / `createCdcSubscription` / `replayCdcSubscription` / `deleteCdcSubscription` | `cdc:manage` | reads safe; `create`/`replay`/`delete` are control-plane → HITL below autopilot. `create`/`replay` carry an explicit `dangerous` flag, `delete` via the `delete` name prefix — so the agent/MCP path matches the admin-only `/api/v1/cdc` REST surface |
 | `askUser` / `getUserAnswer` | `items:read` | an toàn — `askUser` đỗ run ở `waiting_user` tới khi một người trả lời trong Mission Control (hoặc hết hạn / bị huỷ); `getUserAnswer` chỉ trả câu trả lời cho người đã hỏi, dưới dạng dữ liệu không tin cậy. Không nằm trên thang autonomy: được hỏi ở mọi mức. Không được cung cấp cho Copilot chat, vốn không có run nào để tạm dừng. Xem [agent harness](features/agent-harness-layer.md#54-hỏi-người-dùng-askuser-710) |
+| `listBackendTemplates` / `getBackendTemplate` / `validateBackendTemplate` / `planBackendTemplate` / `getBackendTemplateInstallation` · `createBackendTemplate` / `updateBackendTemplate` / `publishBackendTemplate` / `captureBackendTemplate` · `instantiateBackendTemplate` | `schema:read` · `config:write` · `schema:create` | chỉ site admin; đọc và soạn catalog là an toàn, `instantiate` là control-plane → luôn chờ duyệt, gắn với plan. Chỉ nối trên `POST /api/v1/mcp` và các route duyệt; không cung cấp cho Copilot chat. Xem [Backend templates](features/backend-templates.md#mcp-và-agent-tool) |
 
 **Tên bộ sưu tập dành riêng.** `createCollection` (và mọi thao tác đổi tên qua `updateCollection`) từ chối các tên bắt đầu bằng tiền tố `lumibase_`, vốn thuộc sở hữu của nền tảng (bảng đồng bộ CDC/Firebase, cấu hình nội bộ). Cơ chế bảo vệ nằm trong `SchemaService.ensureName`, áp dụng đồng nhất cho AI harness, các route builder/Studio và bất kỳ caller nào khác; vi phạm sẽ trả về `RESERVED_NAME` (HTTP 422).
 

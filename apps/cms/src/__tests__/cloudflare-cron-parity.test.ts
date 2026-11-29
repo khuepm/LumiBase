@@ -8,6 +8,7 @@ import { sweepAllSites } from '../services/deployment/status-poller';
 import { sweepDueVetoCommits } from '../services/veto-commit-worker';
 import { sweepRevisionRetention } from '../services/revision-retention';
 import { runCdcDispatchSweep } from '../modules/cdc/change-feed/dispatcher';
+import { reconcileBackendTemplateInstallations } from '../services/backend-templates/installer';
 
 /**
  * Workers counterparts of the Docker node-cron sweeps (B131). Each sweep gets
@@ -25,6 +26,9 @@ vi.mock('../services/goal-dispatch-service', () => ({
 }));
 vi.mock('../services/deployment/status-poller', () => ({ sweepAllSites: vi.fn(async () => ({ checked: 0, errors: 0 })) }));
 vi.mock('../services/veto-commit-worker', () => ({ sweepDueVetoCommits: vi.fn(async () => 0) }));
+vi.mock('../services/backend-templates/installer', () => ({
+  reconcileBackendTemplateInstallations: vi.fn(async () => ({ scanned: 0, completed: 0 })),
+}));
 vi.mock('../modules/cdc/change-feed/dispatcher', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../modules/cdc/change-feed/dispatcher')>();
   return { ...actual, runCdcDispatchSweep: vi.fn(async () => {}) };
@@ -33,6 +37,7 @@ vi.mock('../modules/cdc/change-feed/dispatcher', async (importOriginal) => {
 const db = { marker: 'db' } as unknown as Database;
 const runtime = {
   cache: { marker: 'cache' },
+  edgeCache: { marker: 'edgeCache' },
   search: { marker: 'search' },
   keys: { marker: 'keys' },
   queue: { marker: 'queue' },
@@ -44,7 +49,7 @@ beforeEach(() => vi.clearAllMocks());
 describe('sweep schedule (B131)', () => {
   it('splits the sweeps by the cadence Docker runs them at', () => {
     expect(Object.keys(MINUTE_SWEEPS).sort()).toEqual(['cdc-dispatch', 'content-scheduler', 'deployment-poll', 'goal-dispatch']);
-    expect(Object.keys(FIVE_MINUTE_SWEEPS)).toEqual(['veto-sweep']);
+    expect(Object.keys(FIVE_MINUTE_SWEEPS)).toEqual(['veto-sweep', 'backend-template-effects-sweep']);
     expect(Object.keys(HOURLY_SWEEPS)).toEqual(['retention-sweep', 'revision-retention']);
   });
 });
@@ -63,6 +68,9 @@ describe('runWorkerSweeps passes the Docker providers (B131)', () => {
     expect(sweepDueVetoCommits).toHaveBeenCalledWith({ db, cache: runtime.cache, search: runtime.search, queue: runtime.queue });
     expect(sweepRetention).toHaveBeenCalledWith({ db, queue: runtime.queue });
     expect(sweepRevisionRetention).toHaveBeenCalledWith({ db });
+    expect(reconcileBackendTemplateInstallations).toHaveBeenCalledWith({
+      db, cache: runtime.cache, edgeCache: runtime.edgeCache, queue: runtime.queue,
+    });
   });
 
   it('the CDC sweep delivers to webhooks only, so extension lanes are skipped, not failed', async () => {

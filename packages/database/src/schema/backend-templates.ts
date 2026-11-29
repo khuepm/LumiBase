@@ -84,8 +84,13 @@ export const backendTemplatePlans = pgTable(
     slug: text('slug').notNull(),
     templateVersion: text('template_version').notNull(),
     digest: text('digest').notNull(),
-    /** The resolved revision document, as published (immutable snapshot). */
+    /**
+     * The resolved revision, restricted to the schema and the chosen seed pack
+     * (never the other packs: this row lives in the TARGET site).
+     */
     snapshot: jsonb('snapshot').notNull(),
+    /** `sha256:<hex>` of `snapshot` (integrity check under the install lock); null on pre-0049 rows. */
+    snapshotDigest: text('snapshot_digest'),
     /** Template collection name → target collection name. */
     namespaceMap: jsonb('namespace_map').notNull(),
     /** Chosen seed pack, or null for schema only. */
@@ -135,6 +140,12 @@ export const backendTemplateInstallations = pgTable(
     /** Created collections, field/relation counts, seed logical key → item id. */
     resources: jsonb('resources').notNull(),
     status: text('status').default('completed').notNull(),
+    /**
+     * When the effects that leave the database (cache invalidation, CDC
+     * dispatch) finished after commit. NULL = still owed: a retry of the same
+     * install or `reconcileBackendTemplateInstallations` runs them (0049).
+     */
+    effectsCompletedAt: timestamp('effects_completed_at'),
     createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },

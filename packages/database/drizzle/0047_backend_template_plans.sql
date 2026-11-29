@@ -1,4 +1,4 @@
--- 0045_backend_template_plans — expiring install plans (#903, epic #900 BT03).
+-- 0047_backend_template_plans — expiring install plans (#903, epic #900 BT03).
 --
 -- One new site-scoped table (site_id = the TARGET site); additive only, no
 -- backfill. A plan pins an exact revision snapshot, namespace mapping, seed

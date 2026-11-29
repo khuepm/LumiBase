@@ -136,6 +136,11 @@ async function main() {
       port,
     });
     console.log(`[lumibase-cms] Started in ${runtime.runtime} mode on port ${port} (role=${role})`);
+    // #1009: extension egress is an operator-level control; say when it is missing.
+    void import('./extensions/host/process-host').then(({ extensionEgressWarning }) => {
+      const warning = extensionEgressWarning(process.env);
+      if (warning) console.warn(warning);
+    });
   } else {
     console.log(`[lumibase-cms] HTTP API disabled (role=${role})`);
     workerHealthServer = startWorkerHealthServer(workerHealthPort);
@@ -189,6 +194,7 @@ async function main() {
   let rotationTask: ScheduledTask | undefined;
   let pageviewFlushTask: ScheduledTask | undefined;
   let vetoSweepTask: ScheduledTask | undefined;
+  let templateEffectsSweepTask: ScheduledTask | undefined;
   let claimSweepTask: ScheduledTask | undefined;
   let staleRunSweepTask: ScheduledTask | undefined;
   let questionSweepTask: ScheduledTask | undefined;
@@ -252,6 +258,14 @@ async function main() {
       async () => {
         await runScheduledRotation(rotatorDb);
         void runScheduledRefreshTokenPrune(rotatorDb);
+        // Unregistered presigned uploads older than a day (#993).
+        void import('./services/files/orphan-sweep').then(({ runScheduledOrphanSweep }) =>
+          runScheduledOrphanSweep({ db: rotatorDb, storage: runtime.storage }),
+        );
+        // Weekly "what went live" digest to site admins (#989).
+        void import('./modules/content-integrity/digest').then(({ runWeeklyContentDigest }) =>
+          runWeeklyContentDigest({ db: rotatorDb, realtime: runtime.realtime }),
+        );
         void runScheduledReviewRunPurge(rotatorDb, process.env.DECISION_REVIEW_RETENTION_DAYS);
         // Opt-in anonymous usage telemetry. Off unless the operator enabled it
         // AND named an endpoint; when off it touches neither DB nor network.
@@ -444,6 +458,36 @@ async function main() {
         await sweepDueVetoCommits(vetoWorkerDeps).catch((err) => {
           console.error('[veto-sweep] failed', formatSafeError(err));
         });
+      },
+      lockOpts,
+    ),
+  );
+
+  // ── Backend template install effects (epic #900 review P1) ───────────────
+  //
+  // An install commits schema, seed, provenance, audit and CDC outbox rows in
+  // one transaction; cache invalidation and the CDC dispatch nudge run after
+  // commit. A process dying in between leaves `effects_completed_at` NULL —
+  // this sweep pays that debt (idempotent effects, conditional mark).
+  const { reconcileBackendTemplateInstallations } = await import('./services/backend-templates/installer');
+  templateEffectsSweepTask = cron.schedule(
+    '*/5 * * * *',
+    leaderLockedCallback(
+      'backend-template-effects-sweep',
+      240_000,
+      async () => {
+        await reconcileBackendTemplateInstallations({
+          db: rotatorDb,
+          cache: runtime.cache,
+          edgeCache: runtime.edgeCache,
+          queue: runtime.queue,
+        })
+          .then((summary) => {
+            if (summary.scanned > 0) console.log('[backend-template-effects-sweep] pass', JSON.stringify(summary));
+          })
+          .catch((err) => {
+            console.error('[backend-template-effects-sweep] failed', formatSafeError(err));
+          });
       },
       lockOpts,
     ),
@@ -774,6 +818,7 @@ async function main() {
     rotationTask?.stop();
     pageviewFlushTask?.stop();
     vetoSweepTask?.stop();
+    templateEffectsSweepTask?.stop();
     claimSweepTask?.stop();
     staleRunSweepTask?.stop();
     questionSweepTask?.stop();

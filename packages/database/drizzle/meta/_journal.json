@@ -313,22 +313,43 @@
     {
       "idx": 44,
       "version": "7",
-      "when": 1795939260000,
-      "tag": "0044_backend_templates",
+      "when": 1795939200000,
+      "tag": "0044_refresh_token_amr",
       "breakpoints": true
     },
     {
       "idx": 45,
       "version": "7",
-      "when": 1795939320000,
-      "tag": "0045_backend_template_plans",
+      "when": 1796025600000,
+      "tag": "0045_upload_claims",
       "breakpoints": true
     },
     {
       "idx": 46,
       "version": "7",
-      "when": 1795939380000,
-      "tag": "0046_backend_template_installations",
+      "when": 1796025660000,
+      "tag": "0046_backend_templates",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1796025720000,
+      "tag": "0047_backend_template_plans",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1796025780000,
+      "tag": "0048_backend_template_installations",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1796025840000,
+      "tag": "0049_backend_template_review_hardening",
       "breakpoints": true
     }
   ]

@@ -9,11 +9,14 @@ import {
   TEMPLATE_SUPPORTED_STORAGE_MODES,
   applyNamespace,
   namespaceMap,
+  restrictSeedPacks,
   satisfiesVersionRange,
+  selectedSeedPack,
   templateDigest,
   validateBackendTemplate,
   type BackendTemplate,
   type TemplateError,
+  type TemplatePlanBinding,
   type TemplatePlanInput,
   type TemplateRef,
 } from '@lumibase/contracts/backend-templates';
@@ -109,6 +112,32 @@ export async function schemaFingerprint(db: Database, siteId: string): Promise<{
 }
 
 export type PlanRow = typeof backendTemplatePlans.$inferSelect;
+
+/**
+ * What an install approval is bound to (#906): the plan's target, template,
+ * version, digest, seed choice, namespace and target schema. Returned by the
+ * plan tools and compared again inside the install transaction.
+ */
+export function planBinding(plan: PlanRow): TemplatePlanBinding {
+  return {
+    targetSiteId: plan.siteId,
+    source: plan.sourceKind === 'official' ? 'official' : 'site',
+    sourceSiteId: plan.sourceSiteId ?? null,
+    slug: plan.slug,
+    templateVersion: plan.templateVersion,
+    digest: plan.digest,
+    seedPack: plan.seedPack ?? null,
+    namespaceMap: { ...(plan.namespaceMap as Record<string, string>) },
+    targetFingerprint: plan.targetFingerprint,
+  };
+}
+
+/** Keys of `expected` that differ from the plan's binding (order-insensitive for the map). */
+export function bindingMismatches(plan: PlanRow, expected: TemplatePlanBinding): string[] {
+  const actual = planBinding(plan);
+  const canon = (v: unknown) => JSON.stringify(v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v);
+  return (Object.keys(actual) as Array<keyof TemplatePlanBinding>).filter((key) => canon(actual[key]) !== canon(expected[key]));
+}
 
 export class BackendTemplatePlanner {
   constructor(private readonly deps: PlannerDeps) {}
@@ -209,7 +238,10 @@ export class BackendTemplatePlanner {
     const revalidated = validateBackendTemplate(mapped, { supportedStorageModes: supported as never });
     if (!revalidated.ok) throw new PlanError('INVALID_TEMPLATE', 'The template is invalid after the namespace mapping.', 422, { errors: revalidated.errors });
 
-    const seedPack = input.seedPack ?? null;
+    if (input.seedMode === 'none' && input.seedPack) {
+      throw new PlanError('INVALID_TEMPLATE', 'seedMode "none" contradicts seedPack.', 422, { errors: [{ code: 'INVALID_TEMPLATE', path: '$.seedPack', message: 'seedMode "none" installs no seed; omit seedPack.' }] });
+    }
+    const seedPack = selectedSeedPack(input as TemplatePlanInput);
     if (seedPack && !mapped.seedPacks?.[seedPack]) {
       throw new PlanError('INVALID_TEMPLATE', `The template has no seed pack "${seedPack}".`, 422, {
         errors: [{ code: 'INVALID_TEMPLATE', path: '$.seedPack', message: `Available packs: ${Object.keys(mapped.seedPacks ?? {}).join(', ') || 'none'}.` }],
@@ -275,6 +307,14 @@ export class BackendTemplatePlanner {
       );
     }
 
+    // Only the schema and the CHOSEN seed pack are stored in the target site
+    // (P1 review): the plan row and the installation baseline it becomes are
+    // readable by the target's admins, so the packs the caller did not pick —
+    // possibly private sample data of another site — never leave the source.
+    // `digest` stays the source revision's content address (the identity the
+    // caller named); `snapshotDigest` addresses what is actually stored.
+    const snapshot = restrictSeedPacks(resolved.document, seedPack);
+    const snapshotDigest = await templateDigest(snapshot);
     const [plan] = await this.deps.db
       .insert(backendTemplatePlans)
       .values({
@@ -284,7 +324,8 @@ export class BackendTemplatePlanner {
         slug: resolved.document.slug,
         templateVersion: resolved.document.templateVersion,
         digest: resolved.digest,
-        snapshot: resolved.document,
+        snapshot,
+        snapshotDigest,
         namespaceMap: map,
         seedPack,
         targetFingerprint: fingerprint,

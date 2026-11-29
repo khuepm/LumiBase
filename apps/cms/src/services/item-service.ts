@@ -22,6 +22,12 @@ import {
 import { and, asc, desc, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { SchemaService } from './schema-service';
 import { validateItem, type ValidationIssue } from './validation';
+import {
+  ItemIntegrityError,
+  applyFieldDefaults,
+  assertManyToOneTargets,
+  assertUniqueValues,
+} from './item-integrity';
 import { applyHiddenValuePolicy, parseFormLayout } from '@lumibase/contracts/form-layout';
 import { hasBlocksFields, resolveBlockTemplates } from './blocks';
 import {
@@ -73,6 +79,7 @@ import { nanoid } from 'nanoid';
 import { ExtensionSandbox, type ExtensionActorDataAccess } from '../extensions/sandbox';
 import { HookDispatcher } from '../extensions/hook-dispatcher';
 import { buildSandboxVerifyOptions } from './extension-verifier';
+import { checkContentIntegrity, type ContentIntegrityActor } from '../modules/content-integrity/monitor';
 import type { Bindings } from '../env';
 import {
   OutboxWriter,
@@ -1307,6 +1314,7 @@ export class ItemService {
     if (primaryKey.id) {
       await this.assertItemIdAvailable(primaryKey.id);
     }
+    const integrityFields = (await this.schemaService.getCompiled(collectionName))?.fields;
     const row = await runSiteTransaction(this.deps.db, this.deps.siteId, async (tx) => {
       const placement = tree
         ? await this.placeNewTreeItem(tx, coll.id, tree, recordId, {
@@ -1356,12 +1364,17 @@ export class ItemService {
         itemId: inserted.id,
         payload: { data: payload.data },
       });
+      // B240/B241: unique values and m2o targets, in this transaction.
+      await this.enforceIntegrity(tx, coll.id, collectionName, integrityFields, [{ id: inserted.id, data }]);
       return inserted;
     }).catch((err: unknown) => {
       throw itemIdConflict(err, recordId) ?? err;
     });
     const storedData = row.data;
     row.data = await this.processCrypto(collectionName, row.data as Record<string, unknown>, 'decrypt', row.id, false, false, undefined, { dekWrapped: cryptoOut.wrappedDek ?? null });
+    // Before any fan-out (search, realtime, sync, flows, CDC), so an item the
+    // integrity policy sends back to draft is never announced as published.
+    await this.contentIntegrityGate(collectionName, row, row.status === 'published');
     await this.indexItem(collectionName, row.id, row.data as Record<string, unknown>, storedData);
     await this.publishRealtimeEvent(collectionName, 'create', row.id);
     await this.dispatchFirebaseSync(collectionName, 'create', row.id, row.data as Record<string, unknown>);
@@ -1523,6 +1536,7 @@ export class ItemService {
         )
       : pinnedFields;
 
+    const integrityFields = (await this.schemaService.getCompiled(collectionName))?.fields;
     const [row] = await runSiteTransaction(this.deps.db, this.deps.siteId, async (tx) => {
       const [updated] = await tx
         .update(items)
@@ -1560,6 +1574,13 @@ export class ItemService {
           ? preconditionFailed(id)
           : new ItemServiceError('UPDATE_FAILED', 'Failed to update item.');
       }
+      // B240/B241 for the values this write changes: an untouched legacy
+      // value (a duplicate, a reference to an item deleted since) does not
+      // block an unrelated edit.
+      const changed = Object.fromEntries(
+        Object.entries(finalData).filter(([key, value]) => !sameItemData({ v: value }, { v: currentData[key] })),
+      );
+      await this.enforceIntegrity(tx, coll.id, collectionName, integrityFields, [{ id, data: changed }]);
       if (this.shouldSaveRevision()) await tx.insert(revisions).values({
         siteId: this.deps.siteId,
         collectionId: coll.id,
@@ -1598,6 +1619,13 @@ export class ItemService {
     if (!row) throw new ItemServiceError('UPDATE_FAILED', 'Failed to update item.');
     const storedData = row.data;
     row.data = await this.processCrypto(collectionName, row.data as Record<string, unknown>, 'decrypt', row.id, false, false, undefined, { dekWrapped: cryptoOut.wrappedDek ?? null });
+    // Before any fan-out, as on create. A first publish is this write moving
+    // `firstPublishedAt` from unset to set — not any save within a minute of it.
+    await this.contentIntegrityGate(
+      collectionName,
+      row,
+      rawRow.firstPublishedAt == null && row.firstPublishedAt != null,
+    );
     await this.indexItem(collectionName, row.id, row.data as Record<string, unknown>, storedData);
     await this.publishRealtimeEvent(collectionName, 'update', row.id);
     await this.dispatchFirebaseSync(collectionName, 'update', row.id, row.data as Record<string, unknown>);
@@ -1631,6 +1659,9 @@ export class ItemService {
   ): Promise<Record<string, unknown>> {
     const compiled = await this.schemaService.getCompiled(collectionName);
     if (!compiled) return data;
+    // B242: a create fills absent keys from `defaultValue` before validation,
+    // so `required` + default works through the API as in the Studio form.
+    if (!partial) data = applyFieldDefaults(compiled.fields, data);
     const layout = parseFormLayout(compiled.meta?.formLayout);
     // Dynamic zones (#748): resolve the block templates reachable from this
     // collection so each block validates against its own template schema.
@@ -1647,6 +1678,31 @@ export class ItemService {
     }
     if (partial || !layout) return result.data;
     return applyHiddenValuePolicy(compiled.fields, result.data, layout).data;
+  }
+
+  /**
+   * B240/B241 inside a write transaction, after the rows are written: unique
+   * values and m2o targets (same site, live). Plaintext values only.
+   */
+  private async enforceIntegrity(
+    tx: Database,
+    collectionId: string,
+    collectionName: string,
+    /** Resolved BEFORE the transaction: nothing here may wait for another pool connection. */
+    fields: readonly CompiledField[] | undefined,
+    entries: Array<{ id: string; data: Record<string, unknown> }>,
+  ): Promise<void> {
+    if (!fields) return;
+    const scope = { siteId: this.deps.siteId, collectionId, collectionName, fields };
+    try {
+      await assertUniqueValues(tx, scope, entries);
+      await assertManyToOneTargets(tx, scope, entries);
+    } catch (err) {
+      if (err instanceof ItemIntegrityError) {
+        throw new ItemServiceError(err.code, err.message, err.status);
+      }
+      throw err;
+    }
   }
 
   /** Drop stale values of fields hidden with `hiddenValue: 'clear'` (#750). */
@@ -2276,6 +2332,7 @@ export class ItemService {
       });
     }
 
+    const integrityFields = (await this.schemaService.getCompiled(collectionName))?.fields;
     const rows = await runSiteTransaction(this.deps.db, this.deps.siteId, async (tx) => {
       const inserted: ItemRow[] = [];
       for (let i = 0; i < prepared.length; i += BULK_INSERT_CHUNK) {
@@ -2326,6 +2383,7 @@ export class ItemService {
           })),
         );
       }
+      await this.enforceIntegrity(tx, coll.id, collectionName, integrityFields, prepared.map((p) => ({ id: p.recordId, data: p.rawData })));
       return inserted;
     }).catch((err: unknown) => {
       throw itemIdConflict(err, null) ?? err;
@@ -3029,6 +3087,50 @@ export class ItemService {
       await this.invalidateContentCache(collection);
     }
     return collections;
+  }
+
+  /**
+   * Content-integrity check for content that is live after this write (#989,
+   * see modules/content-integrity). Under the site's `unpublish` policy, an
+   * item carrying a download link or an off-site SEO URL goes back to draft
+   * here — its revision is kept — and the returned row says so. Never throws.
+   */
+  private async contentIntegrityGate(
+    collectionName: string,
+    row: { id: string; status: string; data: unknown },
+    firstPublish: boolean,
+  ): Promise<void> {
+    if (row.status !== 'published') return;
+    const actor: ContentIntegrityActor =
+      this.provenance.authorType === 'agent'
+        ? { type: 'agent', runId: this.provenance.runId ?? null }
+        : this.deps.cdcActor?.type === 'api_key'
+          ? { type: 'api_key' }
+          : this.deps.userId
+            ? { type: 'user', userId: this.deps.userId }
+            : { type: 'system' };
+    const outcome = await checkContentIntegrity(
+      { db: this.deps.db, siteId: this.deps.siteId, actor },
+      { collection: collectionName, itemId: row.id, content: row.data, firstPublish },
+    );
+    if (!outcome.unpublish) return;
+    try {
+      await this.deps.db
+        .update(items)
+        .set({ status: 'draft', updatedAt: new Date() })
+        .where(and(eq(items.siteId, this.deps.siteId), eq(items.id, row.id)));
+      await this.deps.db.insert(activity).values({
+        siteId: this.deps.siteId,
+        action: 'integrity_unpublish',
+        userId: null,
+        collection: collectionName,
+        itemId: row.id,
+        payload: { signals: outcome.signals },
+      });
+      row.status = 'draft';
+    } catch (err) {
+      console.error('[content-integrity] unpublish failed', formatSafeError(err));
+    }
   }
 
   /** Per-write invalidation: immediate normally, deferred while coalescing. */

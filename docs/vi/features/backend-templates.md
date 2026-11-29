@@ -1,14 +1,14 @@
 ---
-version: 4
-lastUpdated: 2026-11-19T07:17:00.031Z
+version: 9
+lastUpdated: 2026-11-29T02:51:07.754Z
 sourceLang: en
 translatedFrom: en
-sourceHash: fdc741104b73ea16
+sourceHash: 723e3e829eebc347
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-19T07:17:00.031Z
-codeVerifiedHash: fdc741104b73ea16
-codeVerifiedClaims: 22
+codeVerified: 2026-11-29T02:51:07.754Z
+codeVerifiedHash: 723e3e829eebc347
+codeVerifiedClaims: 30
 ---
 
 # Backend templates
@@ -23,8 +23,8 @@ cùng model đó vào một site khác. Epic #900; đặc tả
 > `@lumibase/contracts/backend-templates` (#901), và **catalog** riêng của mỗi
 > site (#902): draft, revision đã publish và capture, và **plan** (#903), dùng
 > để xem trước một lần cài mà không thay đổi gì, và **cài schema** từ một plan
-> (#904). Seed pack, MCP tool và màn hình Studio do #905–#909 đảm nhận; cho tới
-> khi #905 xong, plan chọn seed pack sẽ bị từ chối.
+> (#904), kể cả seed pack tuỳ chọn (#905). MCP tool và màn hình Studio do
+> #906–#909 đảm nhận.
 
 Code: `packages/contracts/src/backend-templates/` (`envelope.ts`, `validate.ts`, `ingest.ts`, `canonical.ts`, `limits.ts`). Test: `packages/contracts/src/backend-templates/__tests__/backend-template-contract.test.ts`.
 
@@ -226,8 +226,11 @@ nhất được ghi là dòng plan (`lumibase_backend_template_plans`, gắn v�
   `409 AMBIGUOUS_TEMPLATE` và liệt kê các ứng viên. `digest` (tuỳ chọn) ghim
   đúng revision.
 - **Phân quyền riêng.** Đọc catalog riêng của site khác cũng cần quyền site
-  admin trên site nguồn đó; là admin của site đích là chưa đủ. Không có quyền
-  thì template được báo là không tìm thấy.
+  admin trên site nguồn đó; là admin của site đích là chưa đủ. Phép kiểm tra
+  dựa trên chính membership của người gọi ở site nguồn; không có gì đã resolve
+  cho site đích (permission bundle hay role của nó) được tính. Không có quyền
+  thì template được báo là không tìm thấy. Quyền này được kiểm tra lại khi cài
+  plan (xem bên dưới).
 - **Namespace.** `prefix` được thêm vào trước mọi tên collection, và `map` đổi
   tên từng collection. Chỉ các tham chiếu cấu trúc được viết lại: tên collection
   trong collection, field, relation, junction và seed record. Mô tả, ghi chú,
@@ -240,8 +243,10 @@ nhất được ghi là dòng plan (`lumibase_backend_template_plans`, gắn v�
   (`compatibility.cmsVersionRange`) và runtime có transaction được kiểm tra
   trước khi phát hành plan. Không đạt thì trả `422 INCOMPATIBLE_RUNTIME`. Khi
   phiên bản CMS không được gắn, plan kèm một cảnh báo thay vào đó.
-- **Seed.** `seedPack` mặc định là không có, và pack không tồn tại là
-  `422 INVALID_TEMPLATE`.
+- **Seed.** `seedMode` là `none` (mặc định) hoặc `pack`, với `seedPack` nêu
+  tên pack. Một `seedPack` không kèm `seedMode` nghĩa là `pack`. `none` kèm
+  pack, hoặc `pack` không kèm pack, bị từ chối với `400`, và pack không tồn tại
+  là `422 INVALID_TEMPLATE`.
 
 Response (`201`) có `id` của plan, `expiresAt`, `targetFingerprint` của schema
 đích và một `report`. Report liệt kê các collection, relation và số lượng, lựa
@@ -250,7 +255,11 @@ chọn seed, điều kiện lưu trữ, các xung đột và số collection kh�
 hạn bị đóng là `expired`, plan có schema đích đã thay đổi kể từ lúc lập bị đóng
 là `invalidated`, và cả hai trả `409 STALE_PLAN`, sau đó bạn lập plan lại. Plan
 giữ một bản chụp của revision, nên các sửa đổi sau này ở catalog nguồn không
-làm thay đổi nó.
+làm thay đổi nó. Bản chụp chỉ giữ schema và **duy nhất seed pack được chọn**;
+plan chỉ-schema không giữ pack nào. Plan và bản cài được lưu ở site đích và
+admin của site đó đọc được, nên các pack bạn không chọn, có thể là dữ liệu mẫu
+riêng của site khác, không bao giờ rời site nguồn. `digest` vẫn là content
+address của revision nguồn; bản chụp được lưu có `snapshotDigest` riêng.
 
 ## Cài đặt
 
@@ -265,22 +274,182 @@ làm thay đổi nó.
   ghi dở dang.
 - **Kiểm tra lại dưới khoá.** Một khoá theo site xếp tuần tự các lần cài. Dưới
   khoá đó, plan phải còn mở và chưa hết hạn, schema đích phải khớp fingerprint
-  của plan, và người gọi phải vẫn là site admin. Nếu không, request bị từ chối
-  (`409 STALE_PLAN`, `403`) trước khi ghi bất cứ thứ gì. Một collection cùng tên
-  xuất hiện trong lúc đó là `409 NAME_CONFLICT`.
+  của plan, bản chụp được lưu phải vẫn khớp `snapshotDigest`, và người gọi phải
+  vẫn là site admin. Template lấy từ catalog riêng của site khác còn cần người
+  gọi vẫn là admin của site nguồn đó (nếu không là `403 FORBIDDEN`, và plan bị
+  vô hiệu). Nếu không, request bị từ chối (`409 STALE_PLAN`, `403`) trước khi
+  ghi bất cứ thứ gì. Một collection cùng tên xuất hiện trong lúc đó là
+  `409 NAME_CONFLICT`.
 - **Idempotent.** Key được gắn với payload của plan: site đích, plan, digest,
   namespace và seed pack. Thử lại với cùng key trả bản cài đã commit (`200`,
   `meta.replayed: true`) và không ghi thêm gì. Mười request giống hệt nhau
   chạy đồng thời chỉ tạo một bản cài. Dùng cùng key cho plan khác là
   `409 IDEMPOTENCY_CONFLICT`. Một plan chỉ được dùng một lần.
-- **Tác động sau commit.** Việc xoá cache schema, CDC dispatch và audit
-  `backend_template_installed` chỉ chạy sau commit. Sự kiện thay đổi schema là
-  các dòng outbox trong transaction, nên rollback không để lại sự kiện nào.
-  Lần cài thất bại để site đích y như trước, và được audit riêng
-  (`backend_template_install_failed`) mà không kèm giá trị seed.
+- **Audit và sự kiện thay đổi trong transaction.** Dòng audit
+  `backend_template_installed` và các sự kiện thay đổi schema (dòng outbox CDC)
+  được ghi trong transaction cài đặt, nên chúng tồn tại đúng khi bản cài tồn
+  tại; rollback không để lại gì. Lần cài thất bại để site đích y như trước, và
+  được audit riêng (`backend_template_install_failed`) mà không kèm giá trị
+  seed.
+- **Tác động sau commit, được nợ một cách bền vững.** Việc xoá cache schema và
+  lệnh nhắc CDC dispatch chạy sau commit. Bản cài commit với
+  `effectsCompletedAt: null`, giá trị này chỉ được đặt khi mọi tác động đã thành
+  công. Nếu worker chết giữa commit và các tác động, khoản nợ vẫn hiện rõ: thử
+  lại cùng lần cài (cùng key) chạy các tác động còn thiếu trước khi trả lời, và
+  `backend-template-effects-sweep` (năm phút một lần trên Docker và Workers, sau
+  thời gian chờ hai phút) chạy chúng khi không ai thử lại. Các tác động là
+  idempotent, nên chạy hai lần cũng vô hại.
 - **Provenance.** Bản cài ghi định danh và digest của template, namespace, seed
-  pack, template đã cài (sau namespace) làm baseline cho lần nâng cấp sau, và
-  các tài nguyên đã tạo. Publish một revision mới không bao giờ thay đổi một
+  pack, template đã cài (sau namespace) làm baseline cho lần nâng cấp sau (chỉ
+  schema và pack đã chọn), và các tài nguyên đã tạo. Publish một revision mới không bao giờ thay đổi một
   backend đã cài.
 
 `GET /api/v1/backend-templates/installations/:id` đọc một bản cài của site.
+
+## Seed pack khi cài
+
+Mặc định một lần cài chỉ tạo schema, với không item content nào, kể cả khi
+template có kèm pack. Plan lập với `seedMode: "pack"` và một `seedPack` sẽ cài
+các record của pack đó bên trong transaction cài đặt. Code:
+`apps/cms/src/services/backend-templates/seed-writer.ts`.
+
+- **Với tư cách người gọi.** Mỗi record được tạo qua chính item service của
+  người gọi, gắn với transaction, nên quyền item và validation field của họ
+  được áp dụng. Một record người gọi không được tạo sẽ làm cả lần cài thất bại,
+  và không schema hay content nào còn lại.
+- **Id mới.** Khoá logic của record trở thành id mới. Cùng một pack cài vào hai
+  site sẽ có id khác nhau, và các reference của nó được giải quyết trong từng
+  site. Bản cài giữ bảng ánh xạ khoá sang id trong `resources.seedKeys`.
+- **Reference.** Record được tạo theo thứ tự mà mọi reference bắt buộc đều đã
+  tồn tại. Reference tuỳ chọn tới một record được tạo sau sẽ được gán ở lượt
+  thứ hai, nên vòng tuỳ chọn như hai bài viết trỏ lẫn nhau vẫn hoạt động. Vòng
+  bắt buộc bị validator từ chối trước khi ghi bất cứ thứ gì.
+- **Không gì ngoài dữ liệu.** Việc seed không tạo user, credential hay file, và
+  không tải gì về. Flow, webhook, search index và extension hook không chạy
+  trên content seed, vì item service gắn với transaction không có queue,
+  search, cache hay hook.
+- **Một lần.** Thử lại một lần cài đã hoàn tất trả về chính nó mà không seed
+  lại. Content người dùng đã sửa sau đó giữ nguyên như đã sửa. Thêm content sau
+  này qua item API hoặc MCP thông thường.
+
+## MCP và agent tool
+
+Cùng catalog, planner và installer đó được cung cấp dưới dạng tool có quản
+trị trên `POST /api/v1/mcp` (và trên các route quyết định duyệt). Code nằm ở
+`apps/cms/src/services/backend-templates/agent-tools.ts`, còn schema đầu vào
+nằm ở `packages/contracts/src/backend-templates/tools.ts`. `tools/list`
+quảng bá đúng các schema này.
+
+| Tool | Capability | Việc nó làm |
+|---|---|---|
+| `listBackendTemplates` | `schema:read` | Template chính thức cùng catalog riêng của site |
+| `getBackendTemplate` | `schema:read` | Một template theo `source` + `slug`, có thể kèm một `version` đã publish |
+| `validateBackendTemplate` | `schema:read` | Kiểm tra một document mà không lưu |
+| `createBackendTemplate` / `updateBackendTemplate` | `config:write` | Soạn draft (`draftRevision` như REST) |
+| `publishBackendTemplate` | `config:write` | Revision bất biến; không cài gì |
+| `captureBackendTemplate` | `config:write` + `schema:read` | Draft từ chính các collection của site |
+| `planBackendTemplate` | `schema:read` | Plan và inventory; trả về `binding` |
+| `instantiateBackendTemplate` | `schema:create` | Cài một plan, **luôn sau khi một người duyệt** |
+| `getBackendTemplateInstallation` | `schema:read` | Một installation, theo id của nó hoặc theo `planId` mà nó được cài từ |
+
+- **Chỉ site admin.** Mọi tool đều dành cho site admin, như mọi route REST.
+  Người gọi khác không thấy các tool này trong `tools/list`, và lời gọi bị
+  từ chối. Với một approval, quyền admin của người yêu cầu ban đầu được kiểm
+  tra lại khi việc cài chạy, chứ không chỉ quyền của người duyệt.
+- **Không có site mặc định.** `planBackendTemplate` thiếu `targetSiteId` trả
+  về `MISSING_INPUT` và bảo agent hỏi người dùng về đích.
+- **Approval gắn với plan.** Plan trả về một `binding`: site đích, template,
+  version, digest, seed pack, namespace và fingerprint schema đích.
+  `instantiateBackendTemplate` phải gửi lại nó nguyên vẹn, và lời gọi chờ
+  duyệt. Khi được duyệt, installer so binding với plan bên trong transaction
+  cài. Nó cũng kiểm tra template đã lưu vẫn băm ra đúng digest. Bất kỳ khác
+  biệt nào là `BINDING_MISMATCH`. Không gì được ghi, và plan bị vô hiệu, nên
+  cần plan mới và approval mới.
+- **Một lần.** Approval đã quyết thì không quyết lại được. Instantiate lại
+  cùng plan dùng idempotency key `plan:<planId>` và trả về cùng installation.
+  Approval bị từ chối, hết hạn hoặc bị thu hồi quyền thì không ghi gì.
+- **Đọc kết quả.** Route quyết định không trả về installation. Đọc nó bằng
+  `getBackendTemplateInstallation`, truyền vào `planId`.
+- **Văn bản template là dữ liệu.** Tên, mô tả, ghi chú và giá trị seed đến từ
+  tác giả template. Chúng không bao giờ được đọc như chỉ dẫn, và không thể đổi
+  đích, lựa chọn seed hay những gì người gọi được phép làm.
+- **Khác biệt so với REST.** Tool plan chỉ gọi template theo `slug`. Cách tìm
+  theo `displayName` của REST không được cung cấp, vì "slug hoặc displayName"
+  là một lựa chọn loại trừ mà schema của tool không quảng bá được. Việc kiểm
+  tra một draft đã lưu được làm khi publish.
+- **Không có trong Copilot chat.** Chat không có ngữ cảnh template, nên các
+  tool này bị loại khỏi danh sách tool của nó.
+
+## Studio
+
+**Data model → Backend templates** (`/data-model/templates`,
+`apps/studio/src/modules/data-model/templates/`) dùng cùng các route REST như
+mọi client khác.
+
+- **Catalog.** Các template chính thức và catalog riêng của site đang hoạt
+  động. Từ đây bạn có thể nhập một document JSON (dán vào hoặc dưới dạng file
+  `.json`) thành draft, capture các collection của site đang hoạt động thành
+  draft, publish một draft và export một revision đã publish. Một lần nhập bị
+  từ chối sẽ liệt kê mã lỗi và đường dẫn JSON của server.
+- **Xem lại trước khi cài.** Chọn một template và một revision cụ thể, rồi một
+  **site đích**. Không có đích mặc định. Danh sách gồm site đang hoạt động cùng
+  các site trong tổ chức của bạn. Bạn cũng có thể đặt tiền tố cho tên
+  collection, và chọn dùng một seed pack, vốn **tắt** theo mặc định.
+  *Preview* gửi plan tới site đích và hiển thị version, digest, số collection,
+  field, relation và seed record, các collection và relation, và mọi xung đột
+  tên.
+- **Một preview ứng với một bộ lựa chọn.** Đổi template, revision, site đích,
+  tiền tố hoặc lựa chọn seed làm nó cũ. Khi đó *Install* bị tắt cho tới khi
+  bạn preview lại, và plan cũ không bao giờ được gửi.
+- **Mỗi plan cài một lần.** Yêu cầu cài dùng idempotency key
+  `studio:<planId>`. Bấm đúp, tải lại trang hoặc thử lại sau lỗi mạng đều trả
+  về cùng installation thay vì tạo cái thứ hai.
+- **Lỗi có hướng xử lý.** Xung đột tên, plan hết hạn hoặc đã cũ, thiếu quyền
+  admin và runtime không hỗ trợ đều nói rõ bước tiếp theo, kèm mã của server.
+  Không gì được hiển thị là đã cài nếu server chưa commit.
+- **Kết quả.** Installation liệt kê các collection đã tạo. *Open* chuyển sang
+  site đích trước khi mở một collection.
+- **Approval.** Cài từ Studio chạy với quyền site admin của chính bạn. Một yêu
+  cầu cài từ agent qua MCP sẽ chờ ở Mission Control → Inbox (xem ở trên).
+
+## Template chính thức: `wordpress-alike` 1.0.0
+
+Một backend blog dựng theo các khái niệm quen thuộc của WordPress. Nó đi kèm
+CMS (`GET /api/v1/backend-templates/official`). Asset là
+`apps/cms/src/services/backend-templates/official/wordpress-alike.template.json`,
+và nó nhắm tới CMS `>=2.1.0 <3.0.0`.
+
+| Collection | Field | Relation |
+|---|---|---|
+| `authors` | `name`*, `slug`*, `email`, `bio` | — |
+| `posts` | `title`*, `slug`*, `excerpt`, `body`, `status` (draft · published · private), `published_at`, `author`, `comment_status` (open · closed), `featured` | `author` → `authors` |
+| `pages` | `title`*, `slug`*, `body`, `status`, `parent`, `author`, `menu_order` | `parent` → `pages`, `author` → `authors` |
+| `categories` | `name`*, `slug`*, `description`, `parent` | `parent` → `categories` |
+| `tags` | `name`*, `slug`* | — |
+| `post_categories` | `post`*, `category`* | junction: `post` → `posts`, `category` → `categories` |
+| `post_tags` | `post`*, `tag`* | junction: `post` → `posts`, `tag` → `tags` |
+| `comments` | `post`*, `author`, `author_name`*, `author_email`, `body`*, `status` (pending · approved · spam), `parent` | `post` → `posts`, `author` → `authors`, `parent` → `comments` |
+
+`*` đánh dấu field bắt buộc. Mọi relation đều là m2o, và alias của nó là tên
+field, nên `author.name` hoặc `parent.title` đọc được qua nó. Các junction
+taxonomy là collection tường minh.
+
+- **Author là hồ sơ nội dung, không phải tài khoản đăng nhập.** Một author
+  không thể đăng nhập, và việc cài template không tạo user, role hay
+  permission nào.
+- **Lựa chọn.** Các lựa chọn của `status` và `comment_status` được kiểm tra
+  khi ghi. Giá trị mặc định của chúng (`draft`, `open`, `pending`) được item
+  API tự điền khi một lần tạo bỏ trống chúng, giống như form Studio điền sẵn.
+- **Tính duy nhất.** Các field `slug` là `unique` theo collection và site: giá
+  trị trùng là `409 RECORD_NOT_UNIQUE`, khi tạo và khi cập nhật.
+- **Tham chiếu.** Mọi field relation phải trỏ tới một record còn sống của cùng
+  site (nếu không là `400 INVALID_FOREIGN_KEY`): tác giả, trang hoặc chuyên mục
+  cha, bài viết, tác giả và bình luận cha của một bình luận, và cả hai phía của
+  các bảng nối taxonomy. Xem [Items: toàn vẹn dữ liệu khi ghi](../api/hono-api-spec.md#3-items-generic-crud).
+- **Demo pack.** Không có seed pack thì lần cài chỉ có schema, và cả tám
+  collection đều trống. Pack `demo` thêm record tổng hợp vào mọi collection và
+  qua mọi relation, gồm một trang con, một category con và một comment trả lời.
+  Nó không chứa người thật, tài khoản, file hay secret nào.
+- **Những gì nó không phải.** Không có PHP và không tương thích WordPress REST
+  API, và không có plugin, theme, nội dung thư viện media hay hosting. Đây là
+  một content model, không phải bản sao WordPress.

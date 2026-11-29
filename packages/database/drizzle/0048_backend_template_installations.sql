@@ -1,4 +1,4 @@
--- 0046_backend_template_installations — installation provenance (#904, epic #900 BT04).
+-- 0048_backend_template_installations — installation provenance (#904, epic #900 BT04).
 --
 -- One new site-scoped table; additive only, no backfill. A row is written in
 -- the same transaction as the schema (and seed) it describes, so it exists
