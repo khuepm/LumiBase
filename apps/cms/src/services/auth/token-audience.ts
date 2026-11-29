@@ -37,6 +37,8 @@ export const TOKEN_AUDIENCE = {
   passwordReset: 'password-reset',
   /** Single-purpose MFA step-up token after password verify (not a session). */
   mfaChallenge: 'mfa-challenge',
+  /** Single-purpose teammate-invite link token: set a first password (not a session). */
+  inviteAccept: 'invite-accept',
 } as const;
 
 export type TokenAudience = (typeof TOKEN_AUDIENCE)[keyof typeof TOKEN_AUDIENCE];

@@ -17,7 +17,7 @@
  * else gets zero rows and is told the token is spent.
  */
 
-import { and, eq, ne, sql } from 'drizzle-orm';
+import { and, eq, isNull, like, ne, or, sql } from 'drizzle-orm';
 import { users, type Database } from '@lumibase/database';
 
 /** The subset of the Drizzle client these helpers use. */
@@ -100,6 +100,49 @@ export async function consumePasswordReset(
         eq(users.tokenVersion, input.expectedTokenVersion),
         // A suspension landing between the check and the write still wins.
         ne(users.status, 'suspended'),
+      ),
+    )
+    .returning({ id: users.id });
+  return updated.length > 0;
+}
+
+export interface InviteAcceptConsume {
+  readonly userId: string;
+  readonly passwordHash: string;
+  readonly firstName?: string;
+  readonly lastName?: string;
+  readonly now?: Date;
+}
+
+/**
+ * Accept an invite: set the first password and activate the account, iff it
+ * is still a pending invitation placeholder (`invited`, no password, no
+ * external login — see `isPendingInvitePlaceholder`).
+ *
+ * The predicate is the single-use guard: the winning request gives the
+ * account a password and `active`, so a replayed or concurrent link matches
+ * nothing. A self-registration (`invited` with a password) never matches and
+ * keeps activating through email verification.
+ */
+export async function consumeInviteAccept(db: ConsumeDb, input: InviteAcceptConsume): Promise<boolean> {
+  const now = input.now ?? new Date();
+  const updated = await db
+    .update(users)
+    .set({
+      passwordHash: input.passwordHash,
+      passwordChangedAt: now,
+      status: 'active',
+      ...(input.firstName !== undefined ? { firstName: input.firstName } : {}),
+      ...(input.lastName !== undefined ? { lastName: input.lastName } : {}),
+      tokenVersion: sql`${users.tokenVersion} + 1`,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(users.id, input.userId),
+        eq(users.status, 'invited'),
+        isNull(users.passwordHash),
+        or(isNull(users.externalId), like(users.externalId, 'shadow\\_%')),
       ),
     )
     .returning({ id: users.id });
