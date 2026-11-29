@@ -9,7 +9,116 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Security
+- **Extension loads no longer download the bundle on every request (#1008 follow-up).** Since the verified-bytes fix, each Node extension load (one per request with hooks) downloaded and hashed its bundle again. A pinned bundle (recorded `bundleSha256`) is now kept in memory under that digest (at most 64 bundles, 64 MB) and reused; the signature is still checked on every load, so revoking a publisher key takes effect at once. Unpinned bundles are downloaded each time, as before.
+- **Dependency advisories (dev-only and examples).** `glob@13` is overridden to `^14.0.6` ([GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4)) and `minimatch@10` to `^11.0.9` ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)); both are reached only by dev tooling (Storybook docgen, typescript-eslint), with no backport on those majors. `examples/hono-webhook` and `examples/extension-email-setup` move to `zod ^4.6.7` ([GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)). No runtime change to the CMS or Studio.
+
+## [2.3.0] - 2026-11-29
+
+### Version
+- `v2.3.0`
+
+### Date
+- `2026-11-29`
+
+### Highlights
+- A small release on purpose: two epics, each complete, so the release could be tested end to end (#1058).
+- **Visual page composer (epic #667, V06 #684):** compose a delivery page from registered blocks in the Studio, drag-and-drop by region, with server-side validation and page preview. Preview now also covers a whole release and a single content version (V04 #682). This finishes epic #667.
+- **Figma import (epic #677, #758):** turn a Figma frame into a working block template and map its design tokens to the Studio theme. This finishes epic #677.
+
+### Added
+- **Page composer (#684).** Mark a collection as a page block (`meta.pageBlock: true`, or **Data model → Display → Use as a page block**); `GET /api/v1/pages/blocks` lists the palette. **Pages** in the Studio sidebar lists pages and opens the composer: blocks on the left, regions and their sections in the middle (drag by handle, keyboard included; move between regions, duplicate, remove), section settings on the right using the item form's field editors, so `blocks` fields nest. **Visible in** limits a section to some locales; **Data source** binds it to a collection's latest published items. The layout is stored as `layoutConfig` v1 (`version: 1`, `regions`, `sections[].styleConfig.region` / `locales`, optional `source`), so `GET /api/v1/deliver/page/:site_id/:slug` is unchanged. `selectPageSections()` in `@lumibase/contracts` picks a region's sections for a locale. See [Page composer](docs/en/features/page-composer.md).
+- **Write-time page validation.** `POST`/`PATCH /api/v1/pages` reject a v1 layout with `400` and a `field` path per problem (`sections.1.data.title`) when a block is not registered, block data does not match its fields, a region is undeclared, a section id repeats, a `source` names a missing collection or asks for anything other than published items, or block data fills an encrypted or pii/phi field.
+- **Page preview.** **Settings → Preview → Page URL** (`pageUrl`) opens the page beside the composer and reloads it after each save. Saving, creating or deleting a page purges the site's cached page payloads (app cache and edge). `GET /api/v1/deliver/preview/:site_id/page/:slug` reads a page through a preview token (`private, no-store`).
+- **Preview a release or a content version (#682).** **Preview release** on the Releases screen mints a token per release and locale and links each member item through `meta.previewUrl`; the item preview pane can switch to a stored content version (`versionKey`), which turns off live patch streaming while a version is shown.
+- **Figma import: one frame → a working block (#758, epic #677).** `POST /api/v1/integrations/figma/import` reads a frame through the Figma REST API with the site's token, which is stored as the encrypted tool secret `FIGMA_TOKEN` via `PUT …/token` and never returned. It creates a hidden block-template collection in one transaction:
+  - text layers become `string`/`input` or `text`/`input-multiline` fields, image fills become `file` fields, and button / CTA / link layers also get a `_url` field;
+  - layers named `#field` choose the fields explicitly;
+  - the display template is `{{<first text field>}}`.
+
+  `addToBlocksField` adds the new block to a `blocks` field's `allowedBlocks`, so editors can use it in Studio at once. `POST …/preview` shows the mapping, the design tokens (colours by use, fonts, radii) and a Studio theme suggestion without writing anything. Two new agent skills map tokens to the theme: `mapDesignTokens` (read-only) and `applyThemeOverrides` (governed, HITL). There is no Studio dialog yet (backlog B237).
+
+### Fixed
+- Creating or renaming a page to a slug that already exists on the site answers `409 CONFLICT` again instead of `500 INTERNAL`. drizzle wraps the Postgres error as `Failed query: …` with the unique violation (`23505`) as its cause, so the page service no longer recognised it; it now reads the SQLSTATE on the error and its cause chain.
+- Apple social login: the client secret reads the clock once, so it can no longer live 301 s when a second boundary falls between `iat` and `exp`.
+- API reference: fields are managed under `/api/v1/collections/:name/fields` (`GET`, `PUT /:field`, `DELETE /:field`), not `/api/v1/fields/:collection`, and relations have no `PATCH`; fixed in `hono-api-spec`, the agent setup prompt and `docs/openapi.yaml` (en, vi).
+
+### Changed
+- Release freeze: `.github/release-freeze.json` takes `allowedEpics`, the epics a release selected; the guard lets those epic branches and `release(epic #N)` PRs into `main` and keeps every other epic held (#1059).
+
+### Upgrade notes
+- No migrations and no `rls-policies.sql` change since v2.2.2.
+- Public page delivery never returns draft content through a section `source`, whatever the layout says (since v2.2.0, #1006). `?preview=true` / `?draft=true` on public delivery only skip caches; draft preview goes through a preview token.
+- The Figma token is stored per site as the encrypted tool secret `FIGMA_TOKEN`; nothing is sent to Figma until a site admin saves one.
+
+### Migrations
+- None.
+
+## [2.2.2] - 2026-11-27
+
+### Version
+- `v2.2.2`
+
+### Date
+- `2026-11-27`
+
+### Highlights
+- Security close-out of epic #985: extensions run only verified bytes, opt-in egress restriction for extensions, private caching for access-restricted media, signed direct extension installs and scrypt password hashing on Node.
+- 2FA: enrolling a first second factor under `enforceTfa` keeps the session usable, and TOTP setup shows a QR code.
+- Fixes for auth error codes, stale Studio site ids, field renames, the setup wizard and AI embedding resolution.
+
+### Security
+- **Extensions run only the bytes that were verified (#1008, ADR-015).** On Node with `EXTENSION_RUNTIME=in-process`, an extension bundle was verified on one download and then imported from its URL with a second, unchecked one. It is now downloaded once, checked against the recorded SHA-256 and the signature on that buffer, and imported from a `data:` URL of those exact bytes, as the out-of-process host already did. The Studio loader likewise downloads a UI bundle once, checks its SHA-256 and imports a `blob:` URL of those bytes; the CMS and Studio Pages CSP `script-src` now allow `blob:` for that. On Cloudflare Workers, which cannot import `data:`/`blob:` modules, the two-fetch load is an accepted risk with an operator requirement (immutable, content-addressed bundle origins you control); `lumibase doctor --security` reports `extension-workers-bundle-origin`.
+- **Media responses no longer publicly cacheable when access is restricted (#1012).** `GET`/`HEAD /api/v1/media/:key` checks `media:read` for every caller but sent `Cache-Control: public` (`immutable` for a year on a pinned `?v=`), so a shared cache or CDN could serve bytes an authorised user fetched to a caller without access, and, with the site picked by `X-Lumi-Site`, to another site. The response is now `public` (with `Vary: X-Lumi-Site`) only when the site's anonymous `public` role grants `media:read` with no row rule, and `private` otherwise; transformed derivatives and redirects follow the same rule.
+- **Direct extension installs carry their signature (B228, epic #985).** `POST /api/v1/extensions` verified every install with empty signature metadata, so under the default `require` policy only marketplace installs could succeed, and a row stored without metadata could never be verified at load. The body now accepts `bundleSha256`, `signature`, `publisherKeyId` and `signatureAlg`; they are verified and stored, and an update re-verifies a new bundle against its new metadata (it used the old bundle's before, so every update failed).
+- **scrypt password hashing; no Workers lockout (B230, epic #985).** New password hashes use scrypt (memory-hard, N=2^15 r=8 p=3, the OWASP minimum) by default on Node/Docker, computed natively; `PASSWORD_HASH_SCHEME` (`scrypt` | `pbkdf2`) overrides, and Cloudflare Workers keep `pbkdf2` by default because scrypt runs in JavaScript there. A successful login re-hashes a password stored with another scheme or a lower cost, so PBKDF2 hashes move to scrypt as users sign in. Workers now verify scrypt hashes and PBKDF2 hashes above 100,000 iterations in JavaScript, so a database hashed on Docker no longer locks its users out when served by Workers. Adds `@noble/hashes` (pure JavaScript, no install scripts).
+- **Extension network egress (#1009, ADR-015).** Extension code can open connections outside the capability-checked `ctx.fetch`; Node's permission model has no network control. The Helm chart gains `networkPolicy.egress.restrict`: an egress policy for the CMS and worker pods that allows DNS, the release's bundled services, `networkPolicy.egress.allowTo` peers and public addresses, and blocks cloud metadata (`169.254.0.0/16`), private, CGNAT and loopback ranges. It is off by default and recommended in production. With extensions enabled in production, the CMS logs a startup warning and `lumibase doctor --security` reports `extension-egress-unrestricted` until `LUMIBASE_EGRESS_RESTRICTED=true` (set by the chart with the policy).
+
+### Fixed
+- Enrolling a first second factor (TOTP, or a first passkey) under an `enforceTfa` policy no longer locks the session out. `POST /me/tfa/confirm` and `POST /me/passkeys` upgrade the current session to TFA-verified (same `sid`) and return the new token pair as `session`; Studio stores it and never leaves the page while the recovery codes are shown (#1048).
+- Studio Settings → Security shows "Sign in again with 2FA" for a `403 TFA_REQUIRED` instead of a generic load error (#1048).
+- TOTP setup shows a QR code, drawn in the browser from the `otpauth://` URI (never sent to an outside service), with the secret as a copyable fallback (#1047).
+- Auth routes answer `400 VALIDATION` instead of `500 INTERNAL` for an empty, invalid or non-JSON body (`POST /auth/login`, `/auth/forgot-password`, `/auth/reset-password`, `/auth/resend-verification`, `/me/change-password`). The app error handler maps a `ZodError` or a request-body JSON `SyntaxError` to `400` and no longer reports it as an ops error (#1046).
+- Studio recovers from a stale site id. A `404 TENANT_NOT_FOUND` clears the stored site (and the token, when it was issued for that site) and reloads or returns to login once; the setup pages no longer fetch `/site` or UI translations, and queries no longer retry `4xx` errors (#1044).
+- Renaming a field moves each item's value to the new key, in the same transaction, including soft-deleted items, and bumps the item `version`. Renaming an encrypted field that holds data is refused with `409 ENCRYPTED_FIELD_RENAME_UNSUPPORTED`. `updateSchema` with `renameFrom` no longer deletes the field it renames.
+- Setup: the "How to choose a preset" and invite docs links resolve (#1039); enabled buttons show the pointer cursor again (#1040); the Strict preset defaults to "One account per mailbox" (#1041); the advanced-settings notice has a "Switch to advanced setup" button (#1043).
+- AI embeddings are resolved explicitly: missing credentials or an unknown configuration fail at provider resolution instead of silently falling back to the Echo provider, which now needs explicit selection (#1026).
+- CDC: the keyset antisymmetry property test no longer fails on `-0` (#980).
+
+### Changed
+- Dependencies: 54 minor/patch updates (#1037), `actions/checkout` 7.0.1, `actions/upload-artifact` 7.0.2, `ossf/scorecard-action` 2.6.0 and the `distroless/nodejs22-debian13` base image digest.
+
+### Upgrade notes
+- **Passwords (B230).** On Node/Docker, new and re-hashed passwords are scrypt by default: each login of a user with a PBKDF2 hash re-hashes it once (about 200 ms of CPU, natively). To keep PBKDF2, set `PASSWORD_HASH_SCHEME=pbkdf2`. If the database may be served by Cloudflare Workers, note that Workers verify scrypt in JavaScript (about 300 ms of CPU per login); on a plan with a tight CPU limit, set `PASSWORD_HASH_SCHEME=pbkdf2` on Docker too.
+- **Media caching (#1012).** On sites without anonymous `media:read`, `/api/v1/media` responses are now `private`: a CDN in front of the CMS stops caching them. Grant `media:read` to the `public` role (no row rule) for media that should be CDN-cached, or serve public assets from a dedicated public origin.
+- **Studio extensions (#1008).** A Studio extension bundle with a recorded hash is imported from a `blob:` URL, so it must be a single file: relative imports (`./chunk.js`) do not resolve. A custom CSP in front of the Studio must allow `blob:` in `script-src`.
+- **Node with `EXTENSION_RUNTIME=in-process` (#1008).** A remote `https` bundle now loads (the host downloads it); before, Node could not import it at all.
+- **Egress (#1009).** Before enabling `networkPolicy.egress.restrict`, list in `networkPolicy.egress.allowTo` any private-address peer the CMS needs (an external database, SMTP relay or object store on a private network). Outside the chart, restrict egress yourself and set `LUMIBASE_EGRESS_RESTRICTED=true`.
+
+### Migrations
+- None. Re-applying `rls-policies.sql` is not required.
+
+## [2.2.1] - 2026-11-25
+
+### Version
+- `v2.2.1`
+
+### Date
+- `2026-11-25`
+
+### Highlights
+- Production moves to a new Cloudflare account. The production CMS Worker, Pages apps, Hyperdrive, KV, R2 and queues now live in the new account, and the production database is a PostgreSQL instance reached through Hyperdrive.
+- First published build of the 2.2.0 feature set. `v2.2.0` was versioned on `main` but never tagged, so its npm packages, Docker image and production deploy ship with this release. See the `2.2.0` section below for what it contains.
+
+### Changed
+- `apps/cms/wrangler.toml`: production Hyperdrive, KV and R2 bindings point at resources in the new Cloudflare account (#1020).
+- Deployment docs (en, vi) no longer hard-code a Cloudflare account id (#1020).
+
+### Notes
+- Self-hosted and Docker installs are unaffected by the account move. Upgrading from 2.1.x follows the 2.2.0 notes: back up PostgreSQL, apply migrations `0035`–`0045` and re-apply `rls-policies.sql`.
+
+### Migrations
+- None beyond those listed for 2.2.0.
 
 ## [2.2.0] - 2026-11-21
 

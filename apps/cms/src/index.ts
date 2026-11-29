@@ -35,6 +35,7 @@ import { authRouter, meRouter } from './routes/auth';
 import { tfaAuthRouter, tfaMeRouter } from './routes/tfa';
 import { securityHistoryRouter } from './modules/security-history/routes';
 import { passkeyAuthRouter, passkeyMeRouter } from './routes/passkeys';
+import { accountDeletionRouter } from './routes/account-deletion';
 import { adminSecurityRouter } from './routes/admin-security';
 import { adminEmailIdentityRouter } from './routes/admin-email-identity';
 import { adminPasswordPolicyRouter } from './routes/admin-password-policy';
@@ -52,6 +53,7 @@ import { consentRouter } from './routes/consent';
 import { dataExportRouter } from './routes/data-export';
 import { restrictionRouter } from './routes/restriction';
 import { retentionRouter } from './routes/retention';
+import { figmaRouter } from './modules/figma/routes';
 import { emailPublicRouter } from './routes/email-public';
 import { deliverRouter } from './routes/deliver';
 import { deploymentsRouter, deploymentsWebhookRouter } from './routes/deployments';
@@ -123,8 +125,7 @@ import {
   gitRouter,
   gitPublicRouter,
 } from './modules/git-integration/routes';
-import { formatSafeError } from '@lumibase/contracts/utils';
-import { captureOpsError } from './modules/ops/capture';
+import { appErrorHandler } from './lib/app-error-handler';
 import { opsRouter } from './modules/ops/routes';
 import { ENTITLEMENT_DIMENSIONS } from '@lumibase/contracts/platform';
 
@@ -296,6 +297,8 @@ meRouter.route('/', tfaMeRouter);
 meRouter.route('/', passkeyMeRouter);
 // Linked social identities (#736): list / link / unlink.
 meRouter.route('/identities', socialIdentitiesRouter);
+// Self-service account deletion (#1049): preflight, passkey step-up, delete.
+meRouter.route('/delete', accountDeletionRouter);
 api.route('/me', meRouter);
 // `/me/consents` — self-service consent management (GDPR Art. 7, PDPD).
 // Separate router from `meRouter`; mounted under the same authenticated `api`
@@ -467,6 +470,8 @@ api.route('/firebase-sync', lumibaseFirebaseSyncRouter);
 // `requireSiteAdmin()` gate. The public OAuth-callback + webhook routes are
 // mounted above on the top-level `app` and win for their disjoint leaf paths.
 api.route('/integrations/git', gitRouter);
+// Figma → block template import (#758), site admin.
+api.route('/integrations/figma', figmaRouter);
 
 // Share links are public. The opaque token resolves the site and share role.
 app.use('/api/v1/shares/*', withDb());
@@ -520,15 +525,7 @@ app.route('/api/v1', api);
 app.notFound((c) =>
   c.json({ errors: [{ code: 'NOT_FOUND', message: 'Route not found.' }] }, 404),
 );
-app.onError((err, c) => {
-  const requestId = c.get('requestId');
-  console.error('[lumibase-cms] unhandled error', { requestId, err: formatSafeError(err) });
-  captureOpsError(c, { err, status: 500, errorCode: 'INTERNAL' });
-  return c.json(
-    { errors: [{ code: 'INTERNAL', message: 'Internal Server Error', requestId }] },
-    500,
-  );
-});
+app.onError(appErrorHandler);
 
 export default app;
 

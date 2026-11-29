@@ -7,7 +7,9 @@
  * CI/build/chore, reverts and the release PR itself. New features, epic
  * branches, epic release PRs and breaking changes wait until the freeze is
  * lifted. Security fixes are the exception: a `security` / `fix(security)`
- * title, or the `security` label, always passes.
+ * title, or the `security` label, always passes. Epics the release selected
+ * (`allowedEpics`, by issue number) may merge their epic branch and their
+ * `release(epic #N)` PR; every other epic stays held.
  *
  * Policy: .kiro/steering/release-freeze.md
  *
@@ -34,10 +36,18 @@ export function parseTitle(title) {
   return { type: m[1].toLowerCase(), scopes, breaking: m[3] === '!' };
 }
 
+/** Epic issue number a PR belongs to, from `epic/<n>-…` or `release(epic #<n>)`, or null. */
+export function epicOf(pr) {
+  const ref = /^epic\/(\d+)(?:-|$)/.exec(String(pr.headRef ?? ''));
+  if (ref) return Number(ref[1]);
+  const title = /^release\(\s*epic\s*#(\d+)\s*\)/i.exec(String(pr.title ?? '').trim());
+  return title ? Number(title[1]) : null;
+}
+
 /**
  * Decide whether a PR may merge into `main` under the freeze.
  * @param {{ title: string, headRef?: string, labels?: string[] }} pr
- * @param {{ active: boolean, version?: string, allowedTypes: string[], exceptionLabels?: string[] }} freeze
+ * @param {{ active: boolean, version?: string, allowedTypes: string[], exceptionLabels?: string[], allowedEpics?: number[] }} freeze
  * @returns {{ allowed: boolean, reason: string }}
  */
 export function evaluate(pr, freeze) {
@@ -50,6 +60,11 @@ export function evaluate(pr, freeze) {
   if (hit) return { allowed: true, reason: `security exception (label "${hit}")` };
 
   const headRef = String(pr.headRef ?? '');
+  const epic = epicOf(pr);
+  const selected = epic !== null && (freeze.allowedEpics ?? []).map(Number).includes(epic);
+  if (selected && !parseTitle(pr.title)?.breaking) {
+    return { allowed: true, reason: `epic #${epic} is in the ${version} scope (allowedEpics)` };
+  }
   if (headRef.startsWith('epic/')) {
     return { allowed: false, reason: `epic branch "${headRef}" cannot merge into main during the ${version} freeze` };
   }
@@ -85,6 +100,9 @@ export function loadFreeze(path) {
   const freeze = JSON.parse(readFileSync(path, 'utf8'));
   if (typeof freeze.active !== 'boolean' || !Array.isArray(freeze.allowedTypes)) {
     throw new Error(`${path}: needs boolean "active" and array "allowedTypes"`);
+  }
+  if (freeze.allowedEpics !== undefined && (!Array.isArray(freeze.allowedEpics) || !freeze.allowedEpics.every(Number.isInteger))) {
+    throw new Error(`${path}: "allowedEpics" must be an array of epic issue numbers`);
   }
   return freeze;
 }

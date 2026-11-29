@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-21T11:31:33.243Z",
+  "generatedAt": "2026-11-29T09:23:06.404Z",
   "mode": "preserve-only",
   "effectiveMode": "preserve-only",
   "engine": "claude",
@@ -8,7 +8,7 @@
     "translated": 0,
     "preserved": 0,
     "conflicts": 0,
-    "upToDate": 214,
+    "upToDate": 217,
     "planned": 0
   },
   "actions": [
@@ -1453,6 +1453,18 @@
       "missingPlaceholders": 0
     },
     {
+      "rel": "features/figma-import.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
       "rel": "features/firebase-sync.md",
       "type": "up-to-date",
       "reason": "in sync",
@@ -1658,6 +1670,18 @@
     },
     {
       "rel": "features/organizations.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
+      "rel": "features/page-composer.md",
       "type": "up-to-date",
       "reason": "in sync",
       "enLang": "en",
@@ -2450,6 +2474,18 @@
     },
     {
       "rel": "security/security-history.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
+      "rel": "security/security-presets.md",
       "type": "up-to-date",
       "reason": "in sync",
       "enLang": "en",

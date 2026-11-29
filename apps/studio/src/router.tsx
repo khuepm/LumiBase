@@ -43,6 +43,8 @@ const IntentPage = lazy(() => import('./modules/intents/intent-page').then((m) =
 const ItemsListPage = lazy(() => import('./modules/content/items-list').then((m) => ({ default: m.ItemsListPage })));
 const ReviewQueuePage = lazy(() => import('./modules/editorial/review-queue').then((m) => ({ default: m.ReviewQueuePage })));
 const ReleasesPage = lazy(() => import('./modules/editorial/releases-page').then((m) => ({ default: m.ReleasesPage })));
+const PagesListPage = lazy(() => import('./modules/pages/pages-list').then((m) => ({ default: m.PagesListPage })));
+const PageComposerPage = lazy(() => import('./modules/pages/page-composer').then((m) => ({ default: m.PageComposerPage })));
 const CollectionsListPage = lazy(() => import('./modules/data-model/list').then((m) => ({ default: m.CollectionsListPage })));
 const McpSetupPage = lazy(() => import('./modules/data-model/mcp-setup').then((m) => ({ default: m.McpSetupPage })));
 const CollectionDetailPage = lazy(() => import('./modules/data-model/detail').then((m) => ({ default: m.CollectionDetailPage })));
@@ -125,6 +127,7 @@ let setupBackupCodes: readonly string[] = [];
 // run `SetupStateGate` (which 404s an initialized instance). See design §5.1.
 // ---------------------------------------------------------------------------
 const BackupCodePage = lazy(() => import('./modules/recovery/backup-code-page').then((m) => ({ default: m.BackupCodePage })));
+const AcceptInvitePage = lazy(() => import('./modules/auth/accept-invite-page').then((m) => ({ default: m.AcceptInvitePage })));
 const ForgotPathPage = lazy(() => import('./modules/recovery/forgot-path-page').then((m) => ({ default: m.ForgotPathPage })));
 
 // ---------------------------------------------------------------------------
@@ -482,6 +485,14 @@ const adminPathRecoveryForgotPathRoute = createRoute({
   component: withSuspense(ForgotPathPage),
 });
 
+// Public: an invited teammate sets their first password from the invite email
+// link. Like recovery, it runs without a session and outside the setup gate.
+const acceptInviteRoute = createRoute({
+  getParentRoute: () => publicLayoutRoute,
+  path: '/accept-invite',
+  component: withSuspense(AcceptInvitePage),
+});
+
 const adminLoginRoute = createRoute({
   getParentRoute: () => publicLayoutRoute,
   path: '/$adminPath/login',
@@ -524,6 +535,28 @@ const adminPathReleasesRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/$adminPath/releases',
   component: withSuspense(ReleasesPage),
+});
+
+// Visual page composer (epic #667, V06 #684).
+const pagesRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/pages',
+  component: withSuspense(PagesListPage),
+});
+const pageComposerRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/pages/$id',
+  component: withSuspense(PageComposerPage),
+});
+const adminPathPagesRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/$adminPath/pages',
+  component: withSuspense(PagesListPage),
+});
+const adminPathPageComposerRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/$adminPath/pages/$id',
+  component: withSuspense(PageComposerPage),
 });
 
 const contentItemRoute = createRoute({
@@ -1431,6 +1464,8 @@ const routeTree = rootRoute.addChildren([
     contentCollectionRoute,
     contentReviewsRoute,
     releasesRoute,
+    pagesRoute,
+    pageComposerRoute,
     contentItemRoute,
     intentRoute,
     dataModelRoute,
@@ -1516,6 +1551,8 @@ const routeTree = rootRoute.addChildren([
     adminPathContentCollectionRoute,
     adminPathContentReviewsRoute,
     adminPathReleasesRoute,
+    adminPathPagesRoute,
+    adminPathPageComposerRoute,
     adminPathContentItemRoute,
     adminPathIntentRoute,
     adminPathDataModelRoute,
@@ -1591,6 +1628,7 @@ const routeTree = rootRoute.addChildren([
     recoveryForgotPathRoute,
     adminPathRecoveryBackupCodeRoute,
     adminPathRecoveryForgotPathRoute,
+    acceptInviteRoute,
     adminLoginRoute,
   ]),
 ]);

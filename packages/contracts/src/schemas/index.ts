@@ -377,6 +377,16 @@ export {
   type PasskeyLoginVerifyInput,
 } from './tfa';
 export {
+  ACCOUNT_DELETION_BLOCKER_CODES,
+  AccountDeletionPasskeySchema,
+  AccountDeletionRequestSchema,
+  type AccountDeletionBlocker,
+  type AccountDeletionBlockerCode,
+  type AccountDeletionPasskeyInput,
+  type AccountDeletionPreflight,
+  type AccountDeletionRequestInput,
+} from './account-deletion';
+export {
   PAGEVIEW_STRATEGIES,
   PAGEVIEWS_SETTINGS_KEY,
   PageviewSettingsSchema,
@@ -410,3 +420,4 @@ export * from './field-options';
 export { GeoPointSchema, GeoNearSchema, GeoBBoxSchema } from './geopoint';
 export { richTextValueSchema, RichTextDocumentSchema } from './richtext';
 export * from './preview';
+export * from './page-layout';
