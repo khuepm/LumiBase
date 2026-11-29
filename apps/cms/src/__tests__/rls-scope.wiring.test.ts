@@ -188,11 +188,19 @@ describe('T3 — workers, cron and queue consumers use the system connection', (
 
   it('every `db:` handed to a worker in serve.ts is the system db', () => {
     const src = code(join(CMS_SRC, 'serve.ts'));
-    const values = [...src.matchAll(/\bdb:\s*([^,}\n]+)/g)].map((m) => m[1]!.trim());
-    expect(values.length).toBeGreaterThan(5);
+    const values = [...src.matchAll(/\bdb:\s*([^,}\n]+)/g)]
+      .map((m) => m[1]!.trim())
+      .filter((v) => !/^Database\b/.test(v)); // a `(db: Database)` parameter annotation
     for (const v of values) {
       expect(v, `serve.ts db: ${v}`).toMatch(/^(rotatorDb|drizzle\(runtime\.database\.getSystemConnection\(\))/);
     }
+    // Workers and cron take `db` from `background` (node-background.ts): the
+    // system db above when no database resolver is registered, a target's
+    // system connection otherwise. rotatorDb is only ever handed to it.
+    expect(src).toMatch(/background = runtimeBackgroundDatabase\(rotatorDb\);/);
+    expect(src.match(/\brotatorDb\b/g)).toHaveLength(2); // declared once, given to `background` once
+    const fromBackground = [...src.matchAll(/(?:background|consumers)\.(?:sweep|consumeSiteJobs|consumeSweepJobs)\(/g)];
+    expect(fromBackground.length).toBeGreaterThan(15);
   });
 
   it('no Cloudflare entry file builds its own db (system db goes through cloudflare-system-db.ts)', () => {

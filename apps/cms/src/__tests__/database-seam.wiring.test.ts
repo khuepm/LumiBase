@@ -83,8 +83,9 @@ const RUNTIME_CONNECTION_ALLOWLIST: Record<string, { kind: Kind; tokens: Token[]
     kind: 'background-entry',
     tokens: ['getSystemConnection('],
     reason:
-      'Node entry. Workers/cron/queue consumers bound to rotatorDb are not started when registered; the ' +
-      'setup-token startup at boot is instance bootstrap on the runtime system connection.',
+      'Node entry. rotatorDb is built only when nothing is registered; with a resolver, workers/cron/queue ' +
+      'consumers run per target / per job (node-background.ts). The setup-token startup at boot is instance ' +
+      'bootstrap on the runtime system connection.',
   },
   'config/db-rls-startup.ts': {
     kind: 'operational',
@@ -201,9 +202,47 @@ describe('database seam — the runtime database is reached only when nothing is
     }
   });
 
-  it('serve.ts starts no rotatorDb consumer when a resolver is registered', () => {
+  it('serve.ts opens rotatorDb only on the unregistered branch, and routes everything through `background`', () => {
     const src = code(join(CMS_SRC, 'serve.ts'));
-    before(src, 'databaseSeamEnabled()', 'if (runWorkers && !databaseSeam) {');
-    before(src, 'if (runWorkers && !databaseSeam) {', 'const rotatorDb = drizzle(');
+    const workers = src.slice(src.indexOf('if (runWorkers) {'));
+    before(src, 'databaseSeamEnabled()', 'if (runWorkers) {');
+    // Registered branch first; the runtime system db is built only in `else`.
+    before(workers, 'if (databaseSeam) {', 'background = routedBackgroundDatabase(runtime);');
+    before(workers, 'background = routedBackgroundDatabase(runtime);', '} else {');
+    before(workers, '} else {', 'const rotatorDb = drizzle(');
+    expect(workers.split('getSystemConnection(').length - 1, 'one runtime system db for workers').toBe(1);
+    // The "not started" branch is gone: no worker is disabled under a resolver.
+    expect(src).not.toContain('runWorkers && !databaseSeam');
+    // No worker or cron reaches rotatorDb except through `background`.
+    expect(src.match(/\brotatorDb\b/g)).toHaveLength(2);
+  });
+
+  it('every serve.ts cron callback sweeps through `background` (per target under a resolver)', () => {
+    const src = code(join(CMS_SRC, 'serve.ts'));
+    const parts = src.split('leaderLockedCallback(').slice(1);
+    expect(parts.length, 'found the cron registrations').toBeGreaterThanOrEqual(14);
+    for (const part of parts) {
+      const name = /'([^']+)'/.exec(part)?.[1];
+      const body = part.slice(0, part.indexOf('lockOpts'));
+      expect(body, `${name} must run its work in background.sweep(...)`).toMatch(/await background\.sweep\(async \(db\) =>/);
+    }
+  });
+
+  it('every serve.ts queue consumer is registered through `background` (per job under a resolver)', () => {
+    const src = code(join(CMS_SRC, 'serve.ts'));
+    const registrations = [...src.matchAll(/\bregister\w+(?:Worker|Poller)\(/g)];
+    expect(registrations.length, 'found the consumer registrations').toBeGreaterThanOrEqual(11);
+    for (const m of registrations) {
+      const head = src.slice(Math.max(0, m.index! - 160), m.index);
+      expect(head, `${m[0]} must be inside background.consumeSiteJobs/consumeSweepJobs`).toMatch(
+        /(?:background|consumers)\.consume(?:Site|Sweep)Jobs\([^;]*$/,
+      );
+    }
+  });
+
+  it('serve.ts lets the resolver release its connections on shutdown', () => {
+    const src = code(join(CMS_SRC, 'serve.ts'));
+    const shutdown = src.slice(src.indexOf("process.on('SIGTERM'"));
+    expect(shutdown).toMatch(/closeDatabaseResolver\(\)/);
   });
 });

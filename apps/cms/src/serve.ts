@@ -9,7 +9,7 @@ import { createRuntime, leaderLockedCallback } from '@lumibase/runtime/node';
 import { getSharedRealtimeHub } from '@lumibase/runtime/docker';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import type { Sql } from 'postgres';
-import { schema } from '@lumibase/database';
+import { schema, type Database } from '@lumibase/database';
 import cron, { type ScheduledTask } from 'node-cron';
 import { loadSecretFiles, validateProductionConfig } from './config/production';
 import { runScheduledRotation } from './modules/audit/scheduled';
@@ -25,6 +25,8 @@ import { runSetupTokenStartup } from './modules/setup/startup';
 import { assertDbRlsStartup } from './config/db-rls-startup';
 import type { Bindings } from './env';
 import { nodeAutostartEnabled } from './node-autostart';
+import type { NodeBackgroundDatabase } from './node-background';
+import type { AuditQueueJob } from './modules/audit/worker';
 
 type ProcessRole = 'web' | 'worker' | 'all';
 
@@ -91,6 +93,9 @@ async function main() {
     // see `runSetupTokenStartup`.
     //
     // Runs before any site exists, so it uses the system connection (B130).
+    // It stays on the runtime's system connection even with a database
+    // resolver registered: minting the setup token is instance bootstrap, not
+    // tenant work, and no tenant (so no route) exists yet.
     // `getSystemConnection()` is typed `unknown` so the runtime package does
     // not depend on postgres-js; both adapters return a postgres-js `Sql`.
     await runSetupTokenStartup({
@@ -207,23 +212,31 @@ async function main() {
   let localeJobTask: ScheduledTask | undefined;
   let loadGuardTimer: ReturnType<typeof setInterval> | undefined;
 
+  let cdcRoutedSweepTimer: ReturnType<typeof setInterval> | undefined;
+
   // ── Database resolver seam ─────────────────────────────────────────────
   //
-  // Every worker, cron and queue consumer below is bound at start to ONE db
-  // (`rotatorDb`, the runtime's system connection). With a database resolver
-  // registered that would sweep and consume on the runtime database
-  // implicitly, which the seam forbids. Until these consumers resolve per
-  // target / per message, they are not started at all: fail closed, loudly.
-  // (The Workers entry routes its sweeps and queue consumers per target.)
+  // Every worker, cron and queue consumer below gets its database from
+  // `background` (`node-background.ts`), the Node counterpart of the Workers
+  // entry's per-target sweeps and per-message queue routing:
+  //
+  //  - no resolver registered: `background` is the runtime's system connection
+  //    (`rotatorDb`), used exactly as before — one client, same schedule;
+  //  - resolver registered: each sweep runs once per target `targets()` lists,
+  //    and each queue job runs on the target the resolver names for the job's
+  //    `siteId`. A routing failure fails the job (the queue retries it); the
+  //    runtime database is never used implicitly.
   const databaseSeam = (await import('./platform/database')).databaseSeamEnabled();
-  if (runWorkers && databaseSeam) {
-    console.error(
-      '[lumibase-cms] a database resolver is registered: Node workers, cron sweeps and queue consumers are ' +
-        'not target-aware yet and were NOT started (they would run on the runtime database).',
-    );
-  }
 
-  if (runWorkers && !databaseSeam) {
+  if (runWorkers) {
+  const { routedBackgroundDatabase, runtimeBackgroundDatabase } = await import('./node-background');
+  let background: NodeBackgroundDatabase;
+  if (databaseSeam) {
+    background = routedBackgroundDatabase(runtime);
+    console.log(
+      '[lumibase-cms] a database resolver is registered: cron sweeps run per database target',
+    );
+  } else {
   // ── Audit-log retention rotation (admin-setup-wizard task 11.4; Req 15.5;
   //    design §10.2) ─────────────────────────────────────────────────────────
   //
@@ -249,15 +262,29 @@ async function main() {
   // `recoverMissedExecutions`: ticks missed while the process was down are
   // not replayed (audit rotation / pageview flush catch up on the next cron).
   //
-  // Every worker, cron and queue consumer below shares this Drizzle client.
-  // It runs on the SYSTEM connection (B130): most jobs sweep across sites
-  // without a site scope, and the audit batcher inserts rows of several sites
-  // in one statement, so under `LUMIBASE_DB_RLS=enforce` they need a role
-  // with BYPASSRLS (`DATABASE_SYSTEM_URL`). Without a dedicated system
-  // connection `getSystemConnection()` is the main pool, as before.
-  // Tripwire T3 (`__tests__/rls-scope.wiring.test.ts`) keeps it that way.
+  // Without a resolver, every worker, cron and queue consumer below shares
+  // this Drizzle client. It runs on the SYSTEM connection (B130): most jobs
+  // sweep across sites without a site scope, and the audit batcher inserts
+  // rows of several sites in one statement, so under `LUMIBASE_DB_RLS=enforce`
+  // they need a role with BYPASSRLS (`DATABASE_SYSTEM_URL`). Without a
+  // dedicated system connection `getSystemConnection()` is the main pool, as
+  // before. Tripwire T3 (`__tests__/rls-scope.wiring.test.ts`) keeps it that
+  // way. (With a resolver, the targets' system connections play this role.)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rotatorDb = drizzle(runtime.database.getSystemConnection() as any, { schema });
+    background = runtimeBackgroundDatabase(rotatorDb);
+  }
+  // Queue consumers are not target-aware yet: with a resolver they are not
+  // started (they would need a db per job). Cron sweeps below already are.
+  const consumers: Pick<NodeBackgroundDatabase, 'consumeSiteJobs' | 'consumeSweepJobs'> = background.routed
+    ? { consumeSiteJobs: () => undefined, consumeSweepJobs: () => undefined }
+    : background;
+  if (background.routed) {
+    console.error(
+      '[lumibase-cms] a database resolver is registered: Node queue consumers are not target-aware yet and ' +
+        'were NOT started (they would run on the runtime database).',
+    );
+  }
 
   // Hourly cron. `runScheduledRotation` is best-effort and never throws, so the
   // callback is safe to fire-and-forget; the returned promise only logs the
@@ -265,35 +292,41 @@ async function main() {
   // prune) to keep startup side-effect-free — the count-trigger path in the
   // audit-context middleware already handles a backlog that accumulates between
   // ticks.
+  //
+  // With a resolver, the whole pass runs once per target (as the Workers
+  // hourly tick does), telemetry included: each target keeps its own one-time
+  // telemetry state.
   rotationTask = cron.schedule(
     '0 * * * *',
     leaderLockedCallback(
       'audit-rotation',
       3_300_000,
       async () => {
-        await runScheduledRotation(rotatorDb);
-        void runScheduledRefreshTokenPrune(rotatorDb);
-        // Unregistered presigned uploads older than a day (#993).
-        void import('./services/files/orphan-sweep').then(({ runScheduledOrphanSweep }) =>
-          runScheduledOrphanSweep({ db: rotatorDb, storage: runtime.storage }),
-        );
-        // Weekly "what went live" digest to site admins (#989).
-        void import('./modules/content-integrity/digest').then(({ runWeeklyContentDigest }) =>
-          runWeeklyContentDigest({ db: rotatorDb, realtime: runtime.realtime }),
-        );
-        void runScheduledReviewRunPurge(rotatorDb, process.env.DECISION_REVIEW_RETENTION_DAYS);
-        // Opt-in anonymous usage telemetry. Off unless the operator enabled it
-        // AND named an endpoint; when off it touches neither DB nor network.
-        void Promise.all([import('./modules/activation/telemetry'), import('./routes/system')])
-          .then(([{ runScheduledTelemetry }, { resolveBuildMetadata }]) =>
-            runScheduledTelemetry({
-              db: rotatorDb,
-              env: process.env,
-              runtime: 'docker',
-              version: resolveBuildMetadata().version,
-            }),
-          )
-          .catch(() => console.error('[telemetry] tick failed'));
+        await background.sweep(async (db) => {
+          await runScheduledRotation(db);
+          void runScheduledRefreshTokenPrune(db);
+          // Unregistered presigned uploads older than a day (#993).
+          void import('./services/files/orphan-sweep').then(({ runScheduledOrphanSweep }) =>
+            runScheduledOrphanSweep({ db, storage: runtime.storage }),
+          );
+          // Weekly "what went live" digest to site admins (#989).
+          void import('./modules/content-integrity/digest').then(({ runWeeklyContentDigest }) =>
+            runWeeklyContentDigest({ db, realtime: runtime.realtime }),
+          );
+          void runScheduledReviewRunPurge(db, process.env.DECISION_REVIEW_RETENTION_DAYS);
+          // Opt-in anonymous usage telemetry. Off unless the operator enabled it
+          // AND named an endpoint; when off it touches neither DB nor network.
+          void Promise.all([import('./modules/activation/telemetry'), import('./routes/system')])
+            .then(([{ runScheduledTelemetry }, { resolveBuildMetadata }]) =>
+              runScheduledTelemetry({
+                db,
+                env: process.env,
+                runtime: 'docker',
+                version: resolveBuildMetadata().version,
+              }),
+            )
+            .catch(() => console.error('[telemetry] tick failed'));
+        });
       },
       lockOpts,
     ),
@@ -308,7 +341,9 @@ async function main() {
       'pageview-flush',
       240_000,
       async () => {
-        await runScheduledPageviewFlush(rotatorDb, runtime);
+        await background.sweep(async (db) => {
+          await runScheduledPageviewFlush(db, runtime);
+        });
       },
       lockOpts,
     ),
@@ -333,20 +368,23 @@ async function main() {
   //
   // Long-lived Node process consumes the `agent-runs` queue so goals created
   // with `execution: 'async'` run outside the request runtime limit. The
-  // worker reuses the same Drizzle client as the audit rotator and executes
-  // through the harness codepath (capabilities, risk, budget, audit).
-  // Cloudflare Workers wire the same handler via their queue consumer export.
-  const { registerAgentRunWorker } = await import('./services/agent-run-worker');
-  registerAgentRunWorker({
-    db: rotatorDb,
-    cache: runtime.cache,
-    search: runtime.search,
-    queue: runtime.queue,
-    // Same KeyProvider the request path uses, so deployment skills work
-    // identically whether a run is executed sync or off the queue.
-    keys: runtime.keys,
-    env: process.env as Record<string, string | undefined>,
-    runtime,
+  // worker reuses the same Drizzle client as the audit rotator (with a
+  // resolver: the db of the job's site) and executes through the harness
+  // codepath (capabilities, risk, budget, audit). Cloudflare Workers wire the
+  // same handler via their queue consumer export.
+  const { AGENT_RUNS_QUEUE, registerAgentRunWorker } = await import('./services/agent-run-worker');
+  consumers.consumeSiteJobs(runtime.queue, AGENT_RUNS_QUEUE, (db, queue) => {
+    registerAgentRunWorker({
+      db,
+      cache: runtime.cache,
+      search: runtime.search,
+      queue,
+      // Same KeyProvider the request path uses, so deployment skills work
+      // identically whether a run is executed sync or off the queue.
+      keys: runtime.keys,
+      env: process.env as Record<string, string | undefined>,
+      runtime,
+    });
   });
 
   // ── Content indexing (search) ────────────────────────────────────────────
@@ -354,24 +392,49 @@ async function main() {
   // Consumes the `content-indexing` queue so create/update/delete keep the
   // search index in sync. Without this consumer the jobs ItemService enqueues
   // never run and search results go stale.
-  const { registerContentIndexingWorker } = await import(
+  const { CONTENT_INDEXING_QUEUE, makeConfiguredSet, registerContentIndexingWorker } = await import(
     './services/content-indexing-worker'
   );
-  registerContentIndexingWorker({
-    // Re-read the item before applying a snapshot, so a retried job cannot
-    // resurrect a deleted item or overwrite a newer one (#857).
-    db: rotatorDb,
-    search: runtime.search,
-    queue: runtime.queue,
+  // Index names already configured by this process. One set for the process
+  // (index names are `{siteId}__{collection}`), so a consumer registered per
+  // routed job does not re-apply the index settings on every job (#863).
+  const configuredIndexes = makeConfiguredSet();
+  consumers.consumeSiteJobs(runtime.queue, CONTENT_INDEXING_QUEUE, (db, queue) => {
+    registerContentIndexingWorker(
+      {
+        // Re-read the item before applying a snapshot, so a retried job cannot
+        // resurrect a deleted item or overwrite a newer one (#857).
+        db,
+        search: runtime.search,
+        queue,
+      },
+      { configured: configuredIndexes },
+    );
   });
 
   // ── ISR revalidation dispatch (high-load-cache-readiness task 9.4) ────────
-  const { registerRevalidationWorker } = await import('./services/content-invalidation');
-  registerRevalidationWorker({ db: rotatorDb, queue: runtime.queue });
+  const { REVALIDATION_DISPATCH_QUEUE, registerRevalidationWorker } = await import('./services/content-invalidation');
+  consumers.consumeSiteJobs(runtime.queue, REVALIDATION_DISPATCH_QUEUE, (db, queue) => {
+    registerRevalidationWorker({ db, queue });
+  });
 
   // ── Async audit-log batch writer (high-load-cache-readiness task 12.1) ───
-  const { registerAuditLogWorker } = await import('./modules/audit/worker');
-  registerAuditLogWorker({ db: rotatorDb, queue: runtime.queue });
+  //
+  // With a resolver the batcher and the shared audit queue are not used: a
+  // batch mixes sites, which may live on different targets. As on Workers,
+  // `AuditLogger` then writes each row synchronously on the db it was given
+  // (the request's routed db, or a sweep's target db). Jobs already in the
+  // queue are still drained, one row per job on its site's target.
+  const { AUDIT_LOG_QUEUE, registerAuditLogWorker, writeAuditQueueJob } = await import('./modules/audit/worker');
+  if (background.routed) {
+    consumers.consumeSiteJobs(runtime.queue, AUDIT_LOG_QUEUE, (db, queue) => {
+      queue.process<AuditQueueJob>(AUDIT_LOG_QUEUE, (job) => writeAuditQueueJob(db, job.data));
+    });
+  } else {
+    consumers.consumeSiteJobs(runtime.queue, AUDIT_LOG_QUEUE, (db, queue) => {
+      registerAuditLogWorker({ db, queue });
+    });
+  }
 
   // ── Change Feed dispatch (cdc-extension-integration Req 4.7) ────────────
   //
@@ -380,7 +443,10 @@ async function main() {
   // subscriptions. Without it, push subscriptions never receive events —
   // pull consumers are unaffected.
   const {
+    CDC_DISPATCH_QUEUE,
+    SWEEP_INTERVAL_MS: CDC_SWEEP_INTERVAL_MS,
     registerCdcDispatchWorker,
+    runCdcDispatchSweep,
     CdcDispatcher,
     createWebhookEnvelopeSender,
     DrizzleDeliveryLog,
@@ -390,62 +456,83 @@ async function main() {
   const { ExtensionEnvelopeSender, SandboxCdcSubscriberLoader } = await import(
     './modules/cdc/change-feed/extension-sender'
   );
-  const cdcSubscriptionStore = new DrizzleSubscriptionDispatchStore(rotatorDb);
   const { DrizzleRetentionStore, pruneChangeFeed, readRetentionDays } = await import(
     './modules/cdc/change-feed/retention'
   );
-  registerCdcDispatchWorker({
-    queue: runtime.queue,
-    subscriptions: cdcSubscriptionStore,
-    prune: async (siteId) => {
-      await pruneChangeFeed(
-        {
-          store: new DrizzleRetentionStore(rotatorDb),
-          retentionDays: await readRetentionDays(rotatorDb, siteId),
-        },
-        siteId,
-      );
-    },
-    buildDispatcher: () =>
-      new CdcDispatcher({
-        eventStore: new DrizzleCdcEventStore(rotatorDb),
-        subscriptions: cdcSubscriptionStore,
-        deliveryLog: new DrizzleDeliveryLog(rotatorDb),
-        senders: {
-          webhook: createWebhookEnvelopeSender(rotatorDb),
-          extension: new ExtensionEnvelopeSender({
-            loader: new SandboxCdcSubscriberLoader(
-              rotatorDb,
-              process.env as Record<string, unknown>,
-            ),
-          }),
-        },
-        cache: runtime.cache,
-      }),
+  const cdcDepsOn = (db: Database) => {
+    const cdcSubscriptionStore = new DrizzleSubscriptionDispatchStore(db);
+    return {
+      subscriptions: cdcSubscriptionStore,
+      prune: async (siteId: string) => {
+        await pruneChangeFeed(
+          {
+            store: new DrizzleRetentionStore(db),
+            retentionDays: await readRetentionDays(db, siteId),
+          },
+          siteId,
+        );
+      },
+      buildDispatcher: () =>
+        new CdcDispatcher({
+          eventStore: new DrizzleCdcEventStore(db),
+          subscriptions: cdcSubscriptionStore,
+          deliveryLog: new DrizzleDeliveryLog(db),
+          senders: {
+            webhook: createWebhookEnvelopeSender(db),
+            extension: new ExtensionEnvelopeSender({
+              loader: new SandboxCdcSubscriberLoader(
+                db,
+                process.env as Record<string, unknown>,
+              ),
+            }),
+          },
+          cache: runtime.cache,
+        }),
+    };
+  };
+  consumers.consumeSiteJobs(runtime.queue, CDC_DISPATCH_QUEUE, (db, queue) => {
+    registerCdcDispatchWorker({
+      queue,
+      ...cdcDepsOn(db),
+      // Unrouted: the consumer starts the 30s backstop on this db, as before.
+      // Routed: the backstop runs below, once per target.
+      backstop: !background.routed,
+    });
   });
+  if (background.routed) {
+    cdcRoutedSweepTimer = setInterval(
+      () => background.sweep((db) => runCdcDispatchSweep(cdcDepsOn(db))).catch(() => undefined),
+      CDC_SWEEP_INTERVAL_MS,
+    );
+    cdcRoutedSweepTimer.unref();
+  }
 
   // ── Flow event trigger (visual-flow-builder Req 1) ───────────────────────
   //
   // Consumes the `flow-events` queue: ItemService enqueues one job per
   // matching active event-flow on create/update/delete; this worker executes
   // the flow and records the run. Without it, event flows never fire.
-  const { registerFlowEventWorker } = await import('./services/flow-dispatch');
-  registerFlowEventWorker({
-    cache: runtime.cache,
-    db: rotatorDb,
-    queue: runtime.queue,
-    keys: runtime.keys,
-    env: process.env as Record<string, string | undefined>,
+  const { FLOW_EVENTS_QUEUE, registerFlowEventWorker } = await import('./services/flow-dispatch');
+  consumers.consumeSiteJobs(runtime.queue, FLOW_EVENTS_QUEUE, (db, queue) => {
+    registerFlowEventWorker({
+      cache: runtime.cache,
+      db,
+      queue,
+      keys: runtime.keys,
+      env: process.env as Record<string, string | undefined>,
+    });
   });
 
   // ── Manual flow runs + AI chat async (high-load task 17) ────────────────
-  const { registerFlowRunsWorker } = await import('./services/flow-run-service');
-  registerFlowRunsWorker({
-    cache: runtime.cache,
-    db: rotatorDb,
-    queue: runtime.queue,
-    keys: runtime.keys,
-    env: process.env as Record<string, string | undefined>,
+  const { FLOW_RUNS_QUEUE, registerFlowRunsWorker } = await import('./services/flow-run-service');
+  consumers.consumeSiteJobs(runtime.queue, FLOW_RUNS_QUEUE, (db, queue) => {
+    registerFlowRunsWorker({
+      cache: runtime.cache,
+      db,
+      queue,
+      keys: runtime.keys,
+      env: process.env as Record<string, string | undefined>,
+    });
   });
 
   // ── Veto-window commits (content-os task 14; Req 13.3/13.5) ─────────────
@@ -454,24 +541,24 @@ async function main() {
   // Safety net: a 5-minute sweep commits anything the queue missed (lost
   // jobs, queue-less runtimes). Both converge on VetoService.commit, which
   // re-checks status and deadline — no premature or double commits.
-  const { registerVetoCommitWorker, sweepDueVetoCommits } = await import(
+  const { VETO_COMMITS_QUEUE, registerVetoCommitWorker, sweepDueVetoCommits } = await import(
     './services/veto-commit-worker'
   );
-  const vetoWorkerDeps = {
-    db: rotatorDb,
-    cache: runtime.cache,
-    search: runtime.search,
-    queue: runtime.queue,
-  };
-  registerVetoCommitWorker(vetoWorkerDeps);
+  consumers.consumeSiteJobs(runtime.queue, VETO_COMMITS_QUEUE, (db, queue) => {
+    registerVetoCommitWorker({ db, cache: runtime.cache, search: runtime.search, queue });
+  });
   vetoSweepTask = cron.schedule(
     '*/5 * * * *',
     leaderLockedCallback(
       'veto-sweep',
       240_000,
       async () => {
-        await sweepDueVetoCommits(vetoWorkerDeps).catch((err) => {
-          console.error('[veto-sweep] failed', formatSafeError(err));
+        await background.sweep(async (db) => {
+          await sweepDueVetoCommits({ db, cache: runtime.cache, search: runtime.search, queue: runtime.queue }).catch(
+            (err) => {
+              console.error('[veto-sweep] failed', formatSafeError(err));
+            },
+          );
         });
       },
       lockOpts,
@@ -495,22 +582,24 @@ async function main() {
       'approval-claim-sweep',
       240_000,
       async () => {
-        await sweepStaleApprovalClaims({ db: rotatorDb })
-          .then((released) => {
-            for (const claim of released) {
-              console.warn(
-                '[approval-claim-sweep] quarantined abandoned claim',
-                JSON.stringify({
-                  approvalId: claim.approvalId,
-                  siteId: claim.siteId,
-                  heldForMs: claim.heldForMs,
-                }),
-              );
-            }
-          })
-          .catch((err) => {
-            console.error('[approval-claim-sweep] failed', formatSafeError(err));
-          });
+        await background.sweep(async (db) => {
+          await sweepStaleApprovalClaims({ db })
+            .then((released) => {
+              for (const claim of released) {
+                console.warn(
+                  '[approval-claim-sweep] quarantined abandoned claim',
+                  JSON.stringify({
+                    approvalId: claim.approvalId,
+                    siteId: claim.siteId,
+                    heldForMs: claim.heldForMs,
+                  }),
+                );
+              }
+            })
+            .catch((err) => {
+              console.error('[approval-claim-sweep] failed', formatSafeError(err));
+            });
+        });
       },
       lockOpts,
     ),
@@ -534,18 +623,20 @@ async function main() {
       'agent-run-stale-sweep',
       240_000,
       async () => {
-        await sweepStaleRuns({ db: rotatorDb })
-          .then((swept) => {
-            for (const run of swept) {
-              console.warn(
-                '[agent-run-stale-sweep] quarantined abandoned run',
-                JSON.stringify({ runId: run.runId, siteId: run.siteId, goalId: run.goalId }),
-              );
-            }
-          })
-          .catch((err) => {
-            console.error('[agent-run-stale-sweep] failed', formatSafeError(err));
-          });
+        await background.sweep(async (db) => {
+          await sweepStaleRuns({ db })
+            .then((swept) => {
+              for (const run of swept) {
+                console.warn(
+                  '[agent-run-stale-sweep] quarantined abandoned run',
+                  JSON.stringify({ runId: run.runId, siteId: run.siteId, goalId: run.goalId }),
+                );
+              }
+            })
+            .catch((err) => {
+              console.error('[agent-run-stale-sweep] failed', formatSafeError(err));
+            });
+        });
       },
       lockOpts,
     ),
@@ -565,15 +656,17 @@ async function main() {
       'agent-question-sweep',
       240_000,
       async () => {
-        await sweepExpiredQuestions({ db: rotatorDb })
-          .then((expired) => {
-            for (const question of expired) {
-              console.warn('[agent-question-sweep] question expired', JSON.stringify(question));
-            }
-          })
-          .catch((err) => {
-            console.error('[agent-question-sweep] failed', formatSafeError(err));
-          });
+        await background.sweep(async (db) => {
+          await sweepExpiredQuestions({ db })
+            .then((expired) => {
+              for (const question of expired) {
+                console.warn('[agent-question-sweep] question expired', JSON.stringify(question));
+              }
+            })
+            .catch((err) => {
+              console.error('[agent-question-sweep] failed', formatSafeError(err));
+            });
+        });
       },
       lockOpts,
     ),
@@ -584,19 +677,25 @@ async function main() {
   // A 1-minute tick applies due publish/unpublish transitions. Each flip is a
   // guarded conditional update so catch-up runs after downtime never
   // double-fire side-effects (Req 7.6).
-  const { registerSchedulerWorker, runSchedulerTick, sweepRetention } = await import(
+  //
+  // The `content-scheduler` queue job carries no site (it means "run the tick
+  // now"), so with a resolver it runs the tick once per target, like the cron.
+  const { SCHEDULER_QUEUE, registerSchedulerWorker, runSchedulerTick, sweepRetention } = await import(
     './services/scheduler-worker'
   );
-  const schedulerDeps = { db: rotatorDb, queue: runtime.queue };
-  registerSchedulerWorker(schedulerDeps);
+  consumers.consumeSweepJobs(runtime.queue, SCHEDULER_QUEUE, (db, queue) => {
+    registerSchedulerWorker({ db, queue });
+  });
   schedulerTask = cron.schedule(
     '* * * * *',
     leaderLockedCallback(
       'content-scheduler',
       50_000,
       async () => {
-        await runSchedulerTick(schedulerDeps).catch((err) => {
-          console.error('[content-scheduler] tick failed', formatSafeError(err));
+        await background.sweep(async (db) => {
+          await runSchedulerTick({ db, queue: runtime.queue }).catch((err) => {
+            console.error('[content-scheduler] tick failed', formatSafeError(err));
+          });
         });
       },
       lockOpts,
@@ -609,8 +708,10 @@ async function main() {
       'retention-sweep',
       3_300_000,
       async () => {
-        await sweepRetention(schedulerDeps).catch((err) => {
-          console.error('[retention-sweep] failed', formatSafeError(err));
+        await background.sweep(async (db) => {
+          await sweepRetention({ db, queue: runtime.queue }).catch((err) => {
+            console.error('[retention-sweep] failed', formatSafeError(err));
+          });
         });
       },
       lockOpts,
@@ -624,8 +725,10 @@ async function main() {
       'revision-retention',
       3_300_000,
       async () => {
-        await sweepRevisionRetention({ db: rotatorDb }).catch((err) => {
-          console.error('[revision-retention] failed', formatSafeError(err));
+        await background.sweep(async (db) => {
+          await sweepRevisionRetention({ db }).catch((err) => {
+            console.error('[revision-retention] failed', formatSafeError(err));
+          });
         });
       },
       lockOpts,
@@ -660,20 +763,20 @@ async function main() {
   // whose lease expired (restart, crash) and starts queued jobs that waited on
   // the per-site concurrency limit.
   const { runImportTick, resolveImportConfig } = await import('./services/import-service');
-  const importDeps = {
-    db: rotatorDb,
-    config: resolveImportConfig(process.env as Record<string, string | undefined>),
-    realtime: runtime.realtime,
-    env: process.env as Record<string, unknown>,
-  };
+  const importConfig = resolveImportConfig(process.env as Record<string, string | undefined>);
   importTask = cron.schedule(
     '* * * * *',
     leaderLockedCallback(
       'import-resume',
       55_000,
       async () => {
-        await runImportTick(importDeps, { budgetMs: 50_000 }).catch((err) => {
-          console.error('[import] tick failed', formatSafeError(err));
+        await background.sweep(async (db) => {
+          await runImportTick(
+            { db, config: importConfig, realtime: runtime.realtime, env: process.env as Record<string, unknown> },
+            { budgetMs: 50_000 },
+          ).catch((err) => {
+            console.error('[import] tick failed', formatSafeError(err));
+          });
         });
       },
       lockOpts,
@@ -691,8 +794,10 @@ async function main() {
       'locale-generation-resume',
       55_000,
       async () => {
-        await runLocaleJobTick(localeJobDeps(rotatorDb, process.env as unknown as Bindings), { budgetMs: 50_000 }).catch((err) => {
-          console.error('[locale-generation] tick failed', formatSafeError(err));
+        await background.sweep(async (db) => {
+          await runLocaleJobTick(localeJobDeps(db, process.env as unknown as Bindings), { budgetMs: 50_000 }).catch((err) => {
+            console.error('[locale-generation] tick failed', formatSafeError(err));
+          });
         });
       },
       lockOpts,
@@ -700,22 +805,23 @@ async function main() {
   );
 
   const { runGoalDispatchTick } = await import('./services/goal-dispatch-service');
-  const goalDispatchDeps = { db: rotatorDb, queue: runtime.queue };
   goalDispatchTask = cron.schedule(
     '* * * * *',
     leaderLockedCallback(
       'goal-dispatch',
       50_000,
       async () => {
-        await runGoalDispatchTick(goalDispatchDeps)
-          .then((summary) => {
-            if (summary.dispatched > 0 || summary.blocked > 0 || summary.completed > 0) {
-              console.log('[goal-dispatch] pass', JSON.stringify(summary));
-            }
-          })
-          .catch((err) => {
-            console.error('[goal-dispatch] tick failed', formatSafeError(err));
-          });
+        await background.sweep(async (db) => {
+          await runGoalDispatchTick({ db, queue: runtime.queue })
+            .then((summary) => {
+              if (summary.dispatched > 0 || summary.blocked > 0 || summary.completed > 0) {
+                console.log('[goal-dispatch] pass', JSON.stringify(summary));
+              }
+            })
+            .catch((err) => {
+              console.error('[goal-dispatch] tick failed', formatSafeError(err));
+            });
+        });
       },
       lockOpts,
     ),
@@ -727,17 +833,22 @@ async function main() {
   // Each sync is a guarded conditional update (only flips queued/building),
   // and a single provider error never aborts the sweep, so re-running is a
   // no-op (idempotent).
-  const { registerStatusPoller, sweepAllSites } = await import('./services/deployment/status-poller');
-  const deployPollerDeps = { db: rotatorDb, keys: runtime.keys, queue: runtime.queue };
-  registerStatusPoller(deployPollerDeps);
+  const { DEPLOYMENT_POLL_QUEUE, registerStatusPoller, sweepAllSites } = await import(
+    './services/deployment/status-poller'
+  );
+  consumers.consumeSiteJobs(runtime.queue, DEPLOYMENT_POLL_QUEUE, (db, queue) => {
+    registerStatusPoller({ db, keys: runtime.keys, queue });
+  });
   deploymentPollTask = cron.schedule(
     '*/30 * * * * *',
     leaderLockedCallback(
       'deployment-poll',
       25_000,
       async () => {
-        await sweepAllSites(deployPollerDeps).catch((err) => {
-          console.error('[deployment-poll] sweep failed', formatSafeError(err));
+        await background.sweep(async (db) => {
+          await sweepAllSites({ db, keys: runtime.keys, queue: runtime.queue }).catch((err) => {
+            console.error('[deployment-poll] sweep failed', formatSafeError(err));
+          });
         });
       },
       lockOpts,
@@ -757,8 +868,10 @@ async function main() {
       'flow-schedule',
       50_000,
       async () => {
-        await runDueScheduledFlows({ db: rotatorDb, queue: runtime.queue }).catch((err) => {
-          console.error('[flow-schedule] tick failed', formatSafeError(err));
+        await background.sweep(async (db) => {
+          await runDueScheduledFlows({ db, queue: runtime.queue }).catch((err) => {
+            console.error('[flow-schedule] tick failed', formatSafeError(err));
+          });
         });
       },
       lockOpts,
@@ -769,8 +882,12 @@ async function main() {
   //
   // Drains background migrations enqueued when an operator toggles
   // `encryption.envelope`. Batched, resumable, idempotent — safe to re-run.
-  const { registerEnvelopeMigrationWorker } = await import('./services/envelope-migration-worker');
-  registerEnvelopeMigrationWorker({ db: rotatorDb, keyProvider: runtime.keys, queue: runtime.queue });
+  const { ENVELOPE_MIGRATION_QUEUE, registerEnvelopeMigrationWorker } = await import(
+    './services/envelope-migration-worker'
+  );
+  consumers.consumeSiteJobs(runtime.queue, ENVELOPE_MIGRATION_QUEUE, (db, queue) => {
+    registerEnvelopeMigrationWorker({ db, keyProvider: runtime.keys, queue });
+  });
   } // runWorkers
 
   const closeServers = (onClosed: () => void) => {
@@ -821,6 +938,9 @@ async function main() {
     if (loadGuardTimer) {
       clearInterval(loadGuardTimer);
     }
+    if (cdcRoutedSweepTimer) {
+      clearInterval(cdcRoutedSweepTimer);
+    }
 
     // Force exit after 10 seconds if graceful shutdown stalls
     const forceTimeout = setTimeout(() => {
@@ -840,6 +960,10 @@ async function main() {
       } catch (err) {
         console.error('[lumibase-cms] Error closing database connection:', formatSafeError(err));
       }
+      // The database targets' connections belong to the resolver; let it
+      // release them. A no-op without a resolver (or one without `close`).
+      // Imported lazily like the rest of `./platform` here (loaded with the app).
+      await (await import('./platform/database')).closeDatabaseResolver();
       clearTimeout(forceTimeout);
       process.exit(0);
     });
