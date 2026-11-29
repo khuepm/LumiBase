@@ -1,10 +1,10 @@
 ---
 version: 5
-lastUpdated: 2026-11-27T14:36:38.975Z
+lastUpdated: 2026-11-29T02:35:47.321Z
 sourceLang: en
-contentHash: e1a8173bd29b2423
-codeVerified: 2026-11-27T14:36:38.975Z
-codeVerifiedHash: e1a8173bd29b2423
+contentHash: bbfdba8cfa5eb305
+codeVerified: 2026-11-29T02:35:47.321Z
+codeVerifiedHash: bbfdba8cfa5eb305
 codeVerifiedClaims: 12
 ---
 
@@ -77,23 +77,24 @@ curl -s -o /dev/null -w "%{http_code} %{size_download}\n" \
 curl -s -o /dev/null -w "%{http_code}\n" "https://lumibase.dev/llms.txt?cb=$(date +%s)"  # expect 200
 ```
 
-## Optional: Cloudflare Web Analytics for the Studio
+## Optional: Cloudflare Web Analytics for docs and landing
 
-The Studio build injects the Cloudflare Web Analytics beacon only when
-`LUMIBASE_CF_WEB_ANALYTICS_TOKEN` is set at build time
-(`apps/studio/vite-plugins/cf-web-analytics.ts`). The hosted
-`studio.lumibase.dev` deploys set it in
-`.github/workflows/deploy-studio-production.yml` and
-`.github/workflows/pages-deploy.yml`. Without it, which is the default for a
-self-hosted Studio, the page carries no beacon and reports nothing.
+`docs.lumibase.dev` and `lumibase.dev` load the Cloudflare Web Analytics beacon
+when their build sets a token: `VITE_CF_BEACON_TOKEN` for the docs build
+(`apps/docs/vite.config.ts`) and `NEXT_PUBLIC_CF_BEACON_TOKEN` for the landing
+build (`apps/landing/src/app/layout.tsx`). `.github/workflows/pages-deploy.yml`
+sets both. The tag comes from `injectCfBeacon` and `resolveCfBeaconToken` in
+`packages/analytics-consent/src/cf-beacon.ts`.
 
 - The value is the public site token from the Web Analytics "manual JS
-  snippet" (32 hex characters); any other value fails the build.
-- `apps/studio/public/_headers` allows `https://static.cloudflareinsights.com`
-  in `script-src` for this. The Studio served by the CMS (Docker) keeps
-  `script-src 'self' blob:`.
-- Use the manual snippet, not Cloudflare's automatic injection, or the page
-  loads the beacon twice.
+  snippet" (32 lowercase hex characters). An unset or invalid value ships no
+  beacon.
+- The beacon is cookieless, so it is not behind the GA consent banner.
+- The Studio gets no beacon. Turn off Cloudflare's automatic injection for
+  `studio.lumibase.dev`: its `script-src 'self' blob:` blocks the injected
+  script and the console logs a CSP error.
+- Use the manual snippet on docs and landing, not automatic injection as well,
+  or the page loads the beacon twice.
 
 ## Manual fallback (no CI)
 

@@ -1,13 +1,13 @@
 ---
 version: 5
-lastUpdated: 2026-11-27T14:36:38.975Z
+lastUpdated: 2026-11-29T02:35:47.321Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e1a8173bd29b2423
+sourceHash: bbfdba8cfa5eb305
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-27T14:36:38.975Z
-codeVerifiedHash: e1a8173bd29b2423
+codeVerified: 2026-11-29T02:35:47.321Z
+codeVerifiedHash: bbfdba8cfa5eb305
 codeVerifiedClaims: 12
 ---
 
@@ -79,23 +79,24 @@ curl -s -o /dev/null -w "%{http_code} %{size_download}\n" \
 curl -s -o /dev/null -w "%{http_code}\n" "https://lumibase.dev/llms.txt?cb=$(date +%s)"  # mong đợi 200
 ```
 
-## Tuỳ chọn: Cloudflare Web Analytics cho Studio
+## Tuỳ chọn: Cloudflare Web Analytics cho docs và landing
 
-Bản build Studio chỉ chèn beacon Cloudflare Web Analytics khi
-`LUMIBASE_CF_WEB_ANALYTICS_TOKEN` được đặt lúc build
-(`apps/studio/vite-plugins/cf-web-analytics.ts`). Các lần deploy
-`studio.lumibase.dev` đặt biến này trong
-`.github/workflows/deploy-studio-production.yml` và
-`.github/workflows/pages-deploy.yml`. Không đặt biến (mặc định của Studio tự
-host) thì trang không có beacon và không gửi số liệu nào.
+`docs.lumibase.dev` và `lumibase.dev` tải beacon Cloudflare Web Analytics khi
+bản build có token: `VITE_CF_BEACON_TOKEN` cho build docs
+(`apps/docs/vite.config.ts`) và `NEXT_PUBLIC_CF_BEACON_TOKEN` cho build landing
+(`apps/landing/src/app/layout.tsx`). `.github/workflows/pages-deploy.yml` đặt
+cả hai. Thẻ script do `injectCfBeacon` và `resolveCfBeaconToken` trong
+`packages/analytics-consent/src/cf-beacon.ts` tạo ra.
 
 - Giá trị là token công khai của site trong mục "manual JS snippet" của Web
-  Analytics (32 ký tự hex); giá trị khác sẽ làm build thất bại.
-- `apps/studio/public/_headers` cho phép `https://static.cloudflareinsights.com`
-  trong `script-src` để phục vụ việc này. Studio do CMS phục vụ (Docker) vẫn
-  giữ `script-src 'self' blob:`.
-- Dùng manual snippet, không dùng chế độ tự chèn của Cloudflare, nếu không
-  trang sẽ tải beacon hai lần.
+  Analytics (32 ký tự hex thường). Không đặt hoặc sai định dạng thì không có
+  beacon.
+- Beacon không dùng cookie nên không nằm sau banner đồng ý của GA.
+- Studio không có beacon. Hãy tắt chế độ tự chèn của Cloudflare cho
+  `studio.lumibase.dev`: `script-src 'self' blob:` của nó chặn script được chèn
+  và console sẽ báo lỗi CSP.
+- Trên docs và landing chỉ dùng manual snippet, không bật thêm chế độ tự chèn,
+  nếu không trang sẽ tải beacon hai lần.
 
 ## Phương án thủ công (không dùng CI)
 
