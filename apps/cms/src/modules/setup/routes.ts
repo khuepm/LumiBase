@@ -20,7 +20,7 @@
 
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { DEFAULT_PASSWORD_POLICY } from '@lumibase/contracts/schemas';
+import { DEFAULT_PASSWORD_POLICY, SetupInviteRoleSchema } from '@lumibase/contracts/schemas';
 import {
   NewPasswordInputSchema,
   checkNewPassword,
@@ -77,12 +77,13 @@ export const completeBodySchema = z.object({
   // Optional teammates to invite alongside the bootstrap admin. Each
   // becomes a `status: 'invited'` user bound to the default site with the
   // chosen role preset. Created in the same transaction as the admin, so a
-  // failure rolls them back too (Req 1.5).
+  // failure rolls them back too (Req 1.5). `owner` (#1042) also makes the
+  // invitee an owner of the organization setup creates.
   invites: z
     .array(
       z.object({
         email: z.string().email().max(254),
-        role: z.enum(['admin', 'member']).default('member'),
+        role: SetupInviteRoleSchema.default('member'),
       }),
     )
     .max(20)
