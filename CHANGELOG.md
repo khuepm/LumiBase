@@ -9,7 +9,25 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
+_No unreleased changes yet._
+
+## [2.3.1] - 2026-11-29
+
+### Version
+- `v2.3.1`
+
+### Date
+- `2026-11-29`
+
+### Highlights
+- **Personalisation, A/B experiments and commerce adapters (epic #678):** edge-resolved audiences and content variants, A/B tests on pages and items with an Insights report and approval-gated winners, and Medusa/Shopify product and promotion sync.
+- **Owner invites and self-service account deletion (epic #1038)**, and invited teammates can finally accept their invite and sign in.
+- Copilot keeps its whole chat history again on the default models (128k default window).
+
 ### Added
+- **Owner invites in the setup wizard (#1042, epic #1038).** A teammate invited as Owner during setup becomes an Owner of the organization the setup creates, with the Administrator role on the default site. Several Owners are allowed; the `LAST_OWNER` guard still applies.
+- **Self-service account deletion (#1049, epic #1038).** `GET /me/delete`, `POST /me/delete/passkey-options` and `POST /me/delete` let a user delete their own account after re-authenticating with their password (plus their second factor when enrolled) or a passkey; an SSO account without a passkey gets `REAUTH_UNAVAILABLE`. It is refused for the last Owner, site admin or instance admin. Deletion is a soft delete (`status='deleted'`) that revokes sessions, passkeys, TOTP, recovery codes and the user's API keys, and every path that could revive a deleted account is blocked. Studio: **Settings → Security → Delete account**.
+- **Cloudflare Web Analytics on the docs and landing sites (#1045).** With `VITE_CF_BEACON_TOKEN` (docs) or `NEXT_PUBLIC_CF_BEACON_TOKEN` (landing), a 32-hex-character token, the build adds the cookieless beacon; without a valid token there is none. The Studio never loads it.
 - **Commerce content adapters: Medusa and Shopify (#764, epic #678).** A site admin connects a store with `PUT /api/v1/integrations/commerce/:provider`:
   - Medusa v2 Admin REST with a secret API key; Shopify Admin GraphQL `2026-10` (supported until 2027-10-16) with an app token. A response served by another version (Shopify's fall-forward from a retired version) is refused with `COMMERCE_API_VERSION_MISMATCH`, a unit test fails 90 days before the pin's end of support, and the weekly `commerce-contract` workflow introspects a real development store (`SHOPIFY_CONTRACT_SHOP` / `SHOPIFY_CONTRACT_TOKEN` secrets).
   - The credentials are checked first and stored as one encrypted site tool secret, never returned.
@@ -28,8 +46,18 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Dependency advisories (dev-only and examples).** `glob@13` is overridden to `^14.0.6` ([GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4)) and `minimatch@10` to `^11.0.9` ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)); both are reached only by dev tooling (Storybook docgen, typescript-eslint), with no backport on those majors. `examples/hono-webhook` and `examples/extension-email-setup` move to `zod ^4.6.7` ([GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)). No runtime change to the CMS or Studio.
 
 ### Fixed
+- **Invited teammates can accept their invite and sign in (#1070, epic #1038).** A teammate invited from the setup wizard or `POST /users/invite` was created `invited` with no password and had no way to sign in. The invite email now links to `<studio origin>/accept-invite?token=…` (a single-use, 7-day token with its own audience); `POST /api/v1/auth/accept-invite` sets the first password under the password policy and activates the account in one conditional update, and only a pending invite placeholder can be activated. The setup wizard now sends the invite emails after `POST /setup/complete`. Instances without email configured still cannot deliver the link.
 - Copilot no longer silently drops the oldest chat history once the skill catalogue grows. The system prompt and the full tool catalogue count against the model window, and under the flat 32,768-token default the catalogue alone took about 28 KB, so even a short conversation lost its earliest turns. The default models now get a 128,000-token window (`gpt-4o-mini`, `gpt-4.1-nano`, the default Claude and Gemini models, Llama 3.1 8B on NVIDIA); Llama 3.1 8B on Workers AI and unknown models keep 32,768. `LLM_CONTEXT_WINDOW_TOKENS` still overrides it.
 
+### Migrations
+- `0046_personalisation`: audiences, content variants and the daily exposure rollup (#762); additive, no backfill.
+- `0047_experiments`: experiments, arms and per-visitor participation (#763); additive, no backfill.
+- Both are re-runnable, and their tables are in the `site_isolation` list of `packages/database/migrations/rls-policies.sql`: re-apply that file after migrating on instances with RLS enabled.
+
+### Upgrade notes
+- Back up PostgreSQL, apply migrations `0046`–`0047` and re-apply `rls-policies.sql` before starting the new CMS.
+- Copilot's default context window: deployments on the known default models now send up to 128,000 tokens per request instead of 32,768 (more history reaches the model, and token usage per long conversation can grow). Set `LLM_CONTEXT_WINDOW_TOKENS` to keep a lower ceiling.
+- Cloudflare Web Analytics: if automatic injection is enabled for the Studio's hostname in the Cloudflare dashboard, turn it off; the Studio's CSP blocks the injected script.
 
 ## [2.3.0] - 2026-11-29
 
