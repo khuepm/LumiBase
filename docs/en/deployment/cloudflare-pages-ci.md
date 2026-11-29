@@ -1,11 +1,11 @@
 ---
-version: 4
-lastUpdated: 2026-11-24T17:12:14.598Z
+version: 5
+lastUpdated: 2026-11-29T02:35:47.321Z
 sourceLang: en
-contentHash: 40b6d29d4842c2b9
-codeVerified: 2026-11-24T17:12:14.598Z
-codeVerifiedHash: 40b6d29d4842c2b9
-codeVerifiedClaims: 4
+contentHash: bbfdba8cfa5eb305
+codeVerified: 2026-11-29T02:35:47.321Z
+codeVerifiedHash: bbfdba8cfa5eb305
+codeVerifiedClaims: 12
 ---
 
 # Cloudflare Pages CI Deployment Setup
@@ -76,6 +76,25 @@ curl -s -o /dev/null -w "%{http_code} %{size_download}\n" \
   "https://docs.lumibase.dev/en/docs/data-model/?cb=$(date +%s)"   # expect 200 ~200000
 curl -s -o /dev/null -w "%{http_code}\n" "https://lumibase.dev/llms.txt?cb=$(date +%s)"  # expect 200
 ```
+
+## Optional: Cloudflare Web Analytics for docs and landing
+
+`docs.lumibase.dev` and `lumibase.dev` load the Cloudflare Web Analytics beacon
+when their build sets a token: `VITE_CF_BEACON_TOKEN` for the docs build
+(`apps/docs/vite.config.ts`) and `NEXT_PUBLIC_CF_BEACON_TOKEN` for the landing
+build (`apps/landing/src/app/layout.tsx`). `.github/workflows/pages-deploy.yml`
+sets both. The tag comes from `injectCfBeacon` and `resolveCfBeaconToken` in
+`packages/analytics-consent/src/cf-beacon.ts`.
+
+- The value is the public site token from the Web Analytics "manual JS
+  snippet" (32 lowercase hex characters). An unset or invalid value ships no
+  beacon.
+- The beacon is cookieless, so it is not behind the GA consent banner.
+- The Studio gets no beacon. Turn off Cloudflare's automatic injection for
+  `studio.lumibase.dev`: its `script-src 'self' blob:` blocks the injected
+  script and the console logs a CSP error.
+- Use the manual snippet on docs and landing, not automatic injection as well,
+  or the page loads the beacon twice.
 
 ## Manual fallback (no CI)
 
