@@ -50,6 +50,7 @@ const McpSetupPage = lazy(() => import('./modules/data-model/mcp-setup').then((m
 const CollectionDetailPage = lazy(() => import('./modules/data-model/detail').then((m) => ({ default: m.CollectionDetailPage })));
 const CollectionWizardPage = lazy(() => import('./modules/data-model/wizard').then((m) => ({ default: m.CollectionWizardPage })));
 const FilesPage = lazy(() => import('./modules/files').then((m) => ({ default: m.FilesPage })));
+const ConnectAppPage = lazy(() => import('./modules/settings/connect-app-page').then((m) => ({ default: m.ConnectAppPage })));
 const DeveloperTypesPage = lazy(() => import('./modules/settings/types-page').then((m) => ({ default: m.DeveloperTypesPage })));
 const TranslationsPage = lazy(() => import('./modules/translations').then((m) => ({ default: m.TranslationsPage })));
 const WebhooksPage = lazy(() => import('./modules/settings/webhooks-page').then((m) => ({ default: m.WebhooksPage })));
@@ -677,6 +678,12 @@ const settingsIndexRoute = createRoute({
   },
 });
 
+const settingsConnectRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'developer/connect',
+  component: withSuspense(ConnectAppPage),
+});
+
 const settingsTypesRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: 'developer/types',
@@ -861,6 +868,12 @@ const adminPathSettingsIndexRoute = createRoute({
       params: { adminPath: params.adminPath },
     });
   },
+});
+
+const adminPathSettingsConnectRoute = createRoute({
+  getParentRoute: () => adminPathSettingsRoute,
+  path: 'developer/connect',
+  component: withSuspense(ConnectAppPage),
 });
 
 const adminPathSettingsTypesRoute = createRoute({
@@ -1466,6 +1479,7 @@ const routeTree = rootRoute.addChildren([
     filesRoute,
     settingsRoute.addChildren([
       settingsIndexRoute,
+      settingsConnectRoute,
       settingsTypesRoute,
       translationsRoute,
       siteSettingsRoute,
@@ -1553,6 +1567,7 @@ const routeTree = rootRoute.addChildren([
     adminPathFilesRoute,
     adminPathSettingsRoute.addChildren([
       adminPathSettingsIndexRoute,
+      adminPathSettingsConnectRoute,
       adminPathSettingsTypesRoute,
       adminPathTranslationsRoute,
       adminPathSiteSettingsRoute,

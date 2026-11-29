@@ -57,6 +57,7 @@ const NAV_GROUPS: NavGroup[] = [
     id: 'developer',
     label: 'Developer',
     items: [
+      { id: 'connect', label: 'Connect your app', to: '/settings/developer/connect' },
       { id: 'types', label: 'TypeScript types', to: '/settings/developer/types' },
       { id: 'agent-harness', label: 'Agent harness', to: '/settings/agent-harness' },
       { id: 'materialize', label: 'Materialized views', to: '/settings/materialize' },
