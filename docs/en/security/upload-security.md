@@ -106,6 +106,7 @@ with the declared (normalised) MIME type:
 | `application/pdf` | `%PDF-` at offset 0 |
 | `image/svg+xml` | an SVG document with no active content (§3) |
 | `text/plain`, `text/csv` | text — not HTML, SVG or PHP dressed as text |
+| `text/vtt` | text that opens with the `WEBVTT` signature (#871 caption tracks) |
 | any other type an operator allowed via env | anything **except** an executable or an HTML/SVG/PHP document in disguise |
 
 Executables (PE, ELF, Mach-O, Java class, `#!` scripts) are refused under every
@@ -189,8 +190,8 @@ is never weaker than either.
 
 The checks sit on top of the existing per-site upload policy
 (**Studio → Settings → Uploads**, `GET/PUT /api/v1/uploads/config`): the MIME
-allowlist and size cap are applied first, unchanged. MP4 and WebM are now in the
-catalogue but **off by default** — a site admin opts in, and the sniffing and
+allowlist and size cap are applied first, unchanged. MP4, WebM and WebVTT (`.vtt`, video
+caption tracks) are in the catalogue but **off by default** — a site admin opts in, and the sniffing and
 polyglot checks then apply to them like any other type.
 
 ## What this is not

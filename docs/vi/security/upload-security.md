@@ -109,6 +109,7 @@ khai báo (đã chuẩn hoá):
 | `application/pdf` | `%PDF-` ở offset 0 |
 | `image/svg+xml` | tài liệu SVG không có nội dung động (§3) |
 | `text/plain`, `text/csv` | văn bản — không phải HTML, SVG hay PHP giả làm văn bản |
+| `text/vtt` | văn bản mở đầu bằng chữ ký `WEBVTT` (track phụ đề của #871) |
 | mọi loại khác operator cho phép qua env | bất kỳ thứ gì **trừ** file thực thi hoặc tài liệu HTML/SVG/PHP ngụy trang |
 
 File thực thi (PE, ELF, Mach-O, Java class, script `#!`) bị từ chối dưới mọi
@@ -192,8 +193,8 @@ yếu hơn bất kỳ policy nào.
 
 Các kiểm tra nằm chồng lên upload policy theo site sẵn có
 (**Studio → Settings → Uploads**, `GET/PUT /api/v1/uploads/config`): allowlist
-MIME và giới hạn kích thước được áp trước, không đổi. MP4 và WebM giờ có trong
-catalogue nhưng **tắt mặc định** — admin site chủ động bật, và khi đó các kiểm
+MIME và giới hạn kích thước được áp trước, không đổi. MP4, WebM và WebVTT (`.vtt`, track
+phụ đề video) có trong catalogue nhưng **tắt mặc định** — admin site chủ động bật, và khi đó các kiểm
 tra dò nội dung và polyglot áp dụng cho chúng như mọi loại khác.
 
 ## Những gì cơ chế này không phải
