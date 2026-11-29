@@ -28,6 +28,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - Existing duplicates and dangling references are left as they are, and do not block edits of other fields. A client that wrote a duplicate `unique` value or a reference to a missing, deleted or other-site item now gets `409`/`400` instead of a stored row.
 - Migration `0049_backend_template_review_hardening` closes open backend template plans; plan again after upgrading.
 
+### Security
+- **Extension loads no longer download the bundle on every request (#1008 follow-up).** Since the verified-bytes fix, each Node extension load (one per request with hooks) downloaded and hashed its bundle again. A pinned bundle (recorded `bundleSha256`) is now kept in memory under that digest (at most 64 bundles, 64 MB) and reused; the signature is still checked on every load, so revoking a publisher key takes effect at once. Unpinned bundles are downloaded each time, as before.
+- **Dependency advisories (dev-only and examples).** `glob@13` is overridden to `^14.0.6` ([GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4)) and `minimatch@10` to `^11.0.9` ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)); both are reached only by dev tooling (Storybook docgen, typescript-eslint), with no backport on those majors. `examples/hono-webhook` and `examples/extension-email-setup` move to `zod ^4.6.7` ([GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)). No runtime change to the CMS or Studio.
 
 ## [2.3.0] - 2026-11-29
 

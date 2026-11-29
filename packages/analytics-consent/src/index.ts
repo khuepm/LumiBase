@@ -28,3 +28,11 @@ export {
   type LoadGtagOptions,
 } from './gtag';
 export { notifyConsentChanged, revokeAnalyticsStorage, safeLocalStorage } from './browser';
+export {
+  CF_BEACON_SRC,
+  cfBeaconConfig,
+  cfBeaconTag,
+  injectCfBeacon,
+  isValidCfBeaconToken,
+  resolveCfBeaconToken,
+} from './cf-beacon';
