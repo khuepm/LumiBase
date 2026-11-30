@@ -149,7 +149,7 @@ export function fieldReadable(permission: CompiledPermission, name: string): boo
 
 interface ChunkHit {
   id: string;
-  itemId: string;
+  item: string;
   field: string;
   position: number;
   revision: number;
@@ -214,7 +214,7 @@ export class RetrievalService {
       {
         filter,
         limit: window,
-        attributesToRetrieve: ['id', 'itemId', 'field', 'position', 'revision'],
+        attributesToRetrieve: ['id', 'item', 'field', 'position', 'revision'],
         showRankingScore: true,
         ...(hybrid
           ? { vector: hybrid.vector, hybrid: { embedder: hybrid.embedder, semanticRatio: this.deps.policy.semanticRatio } }
@@ -226,10 +226,10 @@ export class RetrievalService {
     const candidates: Candidate[] = [];
     const seen = new Set<string>();
     for (const hit of result.hits) {
-      if (seen.has(hit.itemId)) continue;
-      seen.add(hit.itemId);
+      if (seen.has(hit.item)) continue;
+      seen.add(hit.item);
       candidates.push({
-        itemId: hit.itemId,
+        itemId: hit.item,
         field: hit.field,
         position: Number(hit.position) || 0,
         revision: Number(hit.revision),

@@ -4,7 +4,7 @@ import type { SearchIndexSettings, SearchOptions, SearchProvider, SearchResult }
  * In-memory stand-in for the Meilisearch adapters, for retrieval tests.
  *
  * Supports exactly what the retrieval code sends: term-overlap ranking on
- * `text`, the filters `itemId = "…"` and `field IN ["…", …]`, limit/offset,
+ * `text`, the filters `item = "…"` and `field IN ["…", …]`, limit/offset,
  * `attributesToRetrieve` and `_rankingScore`. Anything else in a filter
  * throws, so a test cannot pass on a filter the real engine would reject.
  */
@@ -25,6 +25,11 @@ export class MemorySearch implements SearchProvider {
 
   async index(index: string, documents: Record<string, unknown>[]): Promise<void> {
     this.calls.push({ op: 'index', index });
+    // Meilisearch infers the primary key from attribute names; mirror its refusal.
+    for (const doc of documents) {
+      const candidates = Object.keys(doc).filter((k) => /id$/i.test(k));
+      if (candidates.length !== 1) throw new Error(`primary key inference failed: ${candidates.join(', ')}`);
+    }
     if (this.failNextIndex) {
       this.failNextIndex = false;
       throw new Error('engine unavailable');
@@ -81,10 +86,10 @@ export function tokens(text: string): string[] {
 
 function parseFilter(filter: string | undefined): (doc: Record<string, unknown>) => boolean {
   if (!filter) return () => true;
-  const eq = /^itemId = "((?:[^"\\]|\\.)*)"$/.exec(filter);
+  const eq = /^item = "((?:[^"\\]|\\.)*)"$/.exec(filter);
   if (eq) {
     const value = eq[1]!.replace(/\\(.)/g, '$1');
-    return (doc) => doc.itemId === value;
+    return (doc) => doc.item === value;
   }
   const inList = /^field IN \[(.*)\]$/.exec(filter);
   if (inList) {

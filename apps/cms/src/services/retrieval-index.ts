@@ -56,8 +56,10 @@ export interface IndexableField {
 }
 
 export interface RetrievalChunk extends Record<string, unknown> {
+  /** Primary key. No other attribute may end in `id`: Meilisearch infers the key from the name. */
   id: string;
-  itemId: string;
+  /** Source item id. */
+  item: string;
   collection: string;
   field: string;
   position: number;
@@ -173,7 +175,7 @@ export async function buildItemChunks(
     for (const [position, part] of parts.entries()) {
       chunks.push({
         id: await chunkId(item.itemId, field.name, position),
-        itemId: item.itemId,
+        item: item.itemId,
         collection: item.collection,
         field: field.name,
         position,
@@ -191,8 +193,8 @@ export async function buildItemChunks(
 export function chunkIndexSettings(embedder?: Pick<ChunkEmbedder, 'model' | 'dimensions'> | null): SearchIndexSettings {
   return {
     searchableAttributes: ['text'],
-    filterableAttributes: ['itemId', 'field', 'collection', 'vectorVersion'],
-    displayedAttributes: ['id', 'itemId', 'collection', 'field', 'position', 'revision', 'vectorVersion'],
+    filterableAttributes: ['item', 'field', 'collection', 'vectorVersion'],
+    displayedAttributes: ['id', 'item', 'collection', 'field', 'position', 'revision', 'vectorVersion'],
     ...(embedder
       ? { embedders: { [embedderName(embedder.model, embedder.dimensions)]: { source: 'userProvided', dimensions: embedder.dimensions } } }
       : {}),
@@ -203,7 +205,7 @@ export function chunkIndexSettings(embedder?: Pick<ChunkEmbedder, 'model' | 'dim
 async function indexedChunkIds(search: SearchProvider, indexName: string, itemId: string): Promise<string[]> {
   try {
     const result = await search.search<{ id: string }>(indexName, '', {
-      filter: `itemId = ${filterString(itemId)}`,
+      filter: `item = ${filterString(itemId)}`,
       limit: 1000,
       attributesToRetrieve: ['id'],
     });
@@ -377,15 +379,15 @@ export async function rebuildRetrievalIndex(
   const indexName = retrievalIndexName(siteId, collection);
   const orphans = new Set<string>();
   for (let offset = 0; ; offset += 1000) {
-    let hits: Array<{ id: string; itemId: string }>;
+    let hits: Array<{ id: string; item: string }>;
     try {
-      ({ hits } = await deps.search.search<{ id: string; itemId: string }>(indexName, '', {
-        limit: 1000, offset, attributesToRetrieve: ['id', 'itemId'],
+      ({ hits } = await deps.search.search<{ id: string; item: string }>(indexName, '', {
+        limit: 1000, offset, attributesToRetrieve: ['id', 'item'],
       }));
     } catch {
       break;
     }
-    for (const hit of hits) if (!live.has(hit.itemId)) orphans.add(hit.id);
+    for (const hit of hits) if (!live.has(hit.item)) orphans.add(hit.id);
     if (hits.length < 1000) break;
   }
   if (orphans.size > 0) await deps.search.delete(indexName, [...orphans]);
