@@ -95,7 +95,8 @@ async function main() {
     // Runs before any site exists, so it uses the system connection (B130).
     // It stays on the runtime's system connection even with a database
     // resolver registered: minting the setup token is instance bootstrap, not
-    // tenant work, and no tenant (so no route) exists yet.
+    // tenant work, and no tenant (so no route) exists yet. The setup routes
+    // read and write that same database (`middleware/instance-bootstrap-db.ts`).
     // `getSystemConnection()` is typed `unknown` so the runtime package does
     // not depend on postgres-js; both adapters return a postgres-js `Sql`.
     await runSetupTokenStartup({

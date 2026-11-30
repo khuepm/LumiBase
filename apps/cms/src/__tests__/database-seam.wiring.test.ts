@@ -56,7 +56,7 @@ function hasToken(src: string, token: Token): boolean {
   return new RegExp(`(^|[^A-Za-z0-9_$])${escaped}`).test(src);
 }
 
-type Kind = 'request-factory' | 'background-entry' | 'operational' | 'external-source';
+type Kind = 'request-factory' | 'background-entry' | 'operational' | 'external-source' | 'instance-bootstrap';
 
 const RUNTIME_CONNECTION_ALLOWLIST: Record<string, { kind: Kind; tokens: Token[]; reason: string }> = {
   'middleware/db.ts': {
@@ -86,6 +86,14 @@ const RUNTIME_CONNECTION_ALLOWLIST: Record<string, { kind: Kind; tokens: Token[]
       'Node entry. rotatorDb is built only when nothing is registered; with a resolver, workers/cron/queue ' +
       'consumers run per target / per job (node-background.ts). The setup-token startup at boot is instance ' +
       'bootstrap on the runtime system connection.',
+  },
+  'middleware/instance-bootstrap-db.ts': {
+    kind: 'instance-bootstrap',
+    tokens: ['getSystemConnection('],
+    reason:
+      'Setup wizard routes only (/api/v1/setup/*): instance bootstrap on the runtime system connection, the ' +
+      'same database the setup-token startup in serve.ts writes. No tenant (so no route) exists during setup, ' +
+      'and a tenantless route is refused under fencing. Without a resolver it is withSystemDb().',
   },
   'config/db-rls-startup.ts': {
     kind: 'operational',
@@ -151,6 +159,23 @@ describe('database seam — only allow-listed modules obtain a runtime connectio
 
   it('no stale entries (the list may only shrink)', () => {
     expect(Object.keys(RUNTIME_CONNECTION_ALLOWLIST).filter((f) => !found.has(f))).toEqual([]);
+  });
+});
+
+describe('database seam — instance bootstrap db', () => {
+  it('only the setup router uses withInstanceBootstrapDb', () => {
+    const users = walk(CMS_SRC)
+      .filter((f) => /withInstanceBootstrapDb\(/.test(code(f)))
+      .map(rel)
+      .filter((f) => f !== 'middleware/instance-bootstrap-db.ts');
+    expect(users).toEqual(['modules/setup/routes.ts']);
+  });
+
+  it('it is withSystemDb() when nothing is registered', () => {
+    const src = code(join(CMS_SRC, 'middleware/instance-bootstrap-db.ts'));
+    const i = src.indexOf('if (!databaseSeamEnabled()) return unrouted(c, next)');
+    expect(i).toBeGreaterThan(-1);
+    expect(i).toBeLessThan(src.indexOf('getSystemConnection('));
   });
 });
 

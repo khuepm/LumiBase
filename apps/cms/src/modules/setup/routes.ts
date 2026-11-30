@@ -4,8 +4,9 @@
  * Mounted in `apps/cms/src/index.ts` *outside* the authenticated tenant
  * stack — these endpoints answer before any user exists. The wizard
  * needs them to be reachable on a fresh instance, so the router only
- * relies on `withSystemDb()` for the Drizzle client (system connection, no
- * site scope — B130). The CORS layer is
+ * relies on `withInstanceBootstrapDb()` for the Drizzle client (system
+ * connection, no site scope — B130; the runtime's own database even when a
+ * database resolver is registered). The CORS layer is
  * inherited from the global stack.
  *
  * Routes (design §4.1–4.3):
@@ -29,7 +30,7 @@ import {
 import type { RateLimiterProvider } from '@lumibase/runtime';
 import { MemoryRateLimiter, collectKeys } from '@lumibase/runtime';
 import type { AppEnv } from '../../env';
-import { withSystemDb } from '../../middleware/db';
+import { withInstanceBootstrapDb } from '../../middleware/instance-bootstrap-db';
 import { consumeRateLimit } from '../../middleware/rate-limit-helper';
 import {
   SetupService,
@@ -342,7 +343,10 @@ export const setupRouter = new Hono<AppEnv>();
 
 // All setup routes need the per-request Drizzle client.
 // System connection (B130): setup runs before any site exists, with no scope.
-setupRouter.use('*', withSystemDb());
+// The instance bootstrap db is the database the setup-token startup writes
+// (`serve.ts`), also when a database resolver is registered — see
+// `middleware/instance-bootstrap-db.ts`.
+setupRouter.use('*', withInstanceBootstrapDb());
 
 setupRouter.get('/state', async (c) => {
   const ip = extractClientIp(c.req.raw);

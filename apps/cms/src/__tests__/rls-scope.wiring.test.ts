@@ -112,6 +112,13 @@ const DB_CONSTRUCTION_ALLOWLIST: Record<string, { class: DbClass; tokens: Token[
     tokens: ['drizzle(', 'getSystemConnection()'],
     reason: 'Node workers, cron and the setup-token startup run on the system connection.',
   },
+  'apps/cms/src/middleware/instance-bootstrap-db.ts': {
+    class: 'system',
+    tokens: ['drizzle(', 'getSystemConnection()'],
+    reason:
+      'Setup wizard routes only: instance bootstrap on the runtime system connection (the database the ' +
+      'setup-token startup writes), unscoped; withSystemDb() when no database resolver is registered.',
+  },
   'apps/cms/src/cloudflare-system-db.ts': {
     class: 'system',
     tokens: ['createDb('],
@@ -289,7 +296,11 @@ describe('Router DB classes — every top-level mount declares how its db is sco
       const src = fileSrc(entry.file);
       switch (entry.class) {
         case 'system':
-          expect(`${chain} ${src}`, mount).toContain('withSystemDb(');
+          // Setup is instance bootstrap: its own allow-listed helper, which is
+          // withSystemDb() when no database resolver is registered.
+          expect(`${chain} ${src}`, mount).toContain(
+            mount === '/api/v1/setup' ? 'withInstanceBootstrapDb(' : 'withSystemDb(',
+          );
           expect(`${chain} ${src}`, mount).not.toMatch(/\bwithDb\(/);
           break;
         case 'request-scoped':
