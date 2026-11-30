@@ -122,6 +122,38 @@ interface IssueArgs {
   familyId?: string;
   ip?: string | null;
   userAgent?: string | null;
+  /**
+   * Authentication methods the login proved (#987). Stored on the row and
+   * copied on every rotation so `/refresh` can keep `tfaVerified`.
+   */
+  amr?: readonly string[] | null;
+}
+
+/**
+ * Second-factor methods that make a session TFA-verified. Kept in step with
+ * `isSessionTfaVerified` in `middleware/studio-access.ts`.
+ */
+const SECOND_FACTOR_METHODS = new Set(['mfa', 'otp', 'totp', 'webauthn']);
+
+/**
+ * Normalise an `amr` list for storage: strings only, de-duplicated, capped.
+ * Returns `null` for an empty or missing list so single-factor families keep
+ * the column NULL.
+ */
+export function normalizeAmr(amr: unknown): string[] | null {
+  if (!Array.isArray(amr)) return null;
+  const out: string[] = [];
+  for (const value of amr) {
+    if (typeof value !== 'string' || value.length === 0 || value.length > 32) continue;
+    if (!out.includes(value)) out.push(value);
+    if (out.length >= 8) break;
+  }
+  return out.length > 0 ? out : null;
+}
+
+/** True when `amr` records a second factor (TOTP, OTP, WebAuthn, MFA). */
+export function amrHasSecondFactor(amr: unknown): boolean {
+  return Array.isArray(amr) && amr.some((value) => SECOND_FACTOR_METHODS.has(String(value)));
 }
 
 /**
@@ -150,6 +182,7 @@ export async function issueRefreshToken(
       expiresAt,
       lastIp: args.ip ?? null,
       lastUserAgent: args.userAgent ?? null,
+      amr: normalizeAmr(args.amr),
     })
     .returning({ id: refreshTokens.id });
 
@@ -186,6 +219,8 @@ export type RefreshOutcome =
       expiresAt: Date;
       /** Session (rotation family) id — carried as the access JWT's `sid`. */
       familyId: string;
+      /** Authentication methods recorded on the family (#987); `null` if none. */
+      amr: string[] | null;
     }
   | {
       ok: false;
@@ -257,6 +292,7 @@ export async function rotateRefreshToken(
         familyId: row.familyId,
         ip: args.ip,
         userAgent: args.userAgent,
+        amr: row.amr ?? null,
       },
       env,
     );
@@ -273,7 +309,83 @@ export async function rotateRefreshToken(
       token: next.token,
       expiresAt: next.expiresAt,
       familyId: row.familyId,
+      amr: normalizeAmr(row.amr),
     } as const;
+  });
+}
+
+export interface SteppedUpFamily {
+  token: string;
+  expiresAt: Date;
+  familyId: string;
+  audience: string;
+  amr: string[];
+}
+
+/**
+ * Record a second factor on a live session (#1048). The user enrolled their
+ * first factor from this session and proved it there (a valid TOTP code, or a
+ * completed WebAuthn registration), so the session is now as strong as a
+ * second-factor login. The family's live row is rotated, exactly like
+ * `/auth/refresh` does it, into a successor that carries `amr` with the new
+ * method, so every later renewal stays TFA-verified.
+ *
+ * Same family on purpose: the session id (`sid`) the device already holds
+ * stays live, `revokeOtherSessions` keeps it, and nothing else about the
+ * session changes. Returns null when the family has no live row (an expired
+ * or already-revoked session): the caller then leaves the session as it is.
+ */
+export async function stepUpSessionFamily(
+  db: Database,
+  args: {
+    siteId: string;
+    userId: string;
+    familyId: string;
+    /** Methods the session already proved, from the access token. */
+    priorAmr: readonly string[];
+    method: 'totp' | 'webauthn';
+    ip?: string | null;
+    userAgent?: string | null;
+  },
+  env: RefreshTtlEnv | undefined,
+): Promise<SteppedUpFamily | null> {
+  return db.transaction(async (tx) => {
+    const claimed = await tx
+      .update(refreshTokens)
+      .set({ revokedAt: new Date() })
+      .where(
+        and(
+          eq(refreshTokens.siteId, args.siteId),
+          eq(refreshTokens.userId, args.userId),
+          eq(refreshTokens.familyId, args.familyId),
+          isNull(refreshTokens.revokedAt),
+          gt(refreshTokens.expiresAt, new Date()),
+        ),
+      )
+      .returning({ id: refreshTokens.id, audience: refreshTokens.audience, amr: refreshTokens.amr });
+    const current = claimed[0];
+    if (!current) return null;
+
+    const amr = normalizeAmr([...(current.amr ?? args.priorAmr), args.method]) ?? [args.method];
+    const next = await issueRefreshToken(
+      tx as unknown as Database,
+      {
+        siteId: args.siteId,
+        userId: args.userId,
+        audience: current.audience,
+        familyId: args.familyId,
+        ip: args.ip,
+        userAgent: args.userAgent,
+        amr,
+      },
+      env,
+    );
+    await tx
+      .update(refreshTokens)
+      .set({ replacedBy: next.id })
+      .where(and(eq(refreshTokens.siteId, args.siteId), inArray(refreshTokens.id, claimed.map((r) => r.id))));
+
+    return { token: next.token, expiresAt: next.expiresAt, familyId: args.familyId, audience: current.audience, amr };
   });
 }
 

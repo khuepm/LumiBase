@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CdcOperationSchema, CdcSubscriptionKindSchema } from '../schemas/cdc-feed';
+import { ThemeOverridesSchema } from '../schemas/site-config';
 
 /**
  * Nguồn schema **chuẩn duy nhất** cho agent tool (governed MCP contract, #454).
@@ -338,6 +339,18 @@ export const AgentToolSchemas = {
   // ── config ───────────────────────────────────────────────────────────────
   upsertSetting: z.object({ key: z.string().min(1), value: z.unknown(), scope: z.string().optional() }).strict(),
   deleteSetting: z.object({ key: z.string().min(1) }).strict(),
+  /** A/B experiments (#763): read the report / propose promoting the winner (HITL). */
+  analyzeExperiment: z.object({ experimentId: z.string().min(1) }).strict(),
+  promoteExperimentWinner: z
+    .object({ experimentId: z.string().min(1), arm: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/), rationale: z.string().max(2000).optional() })
+    .strict(),
+  /**
+   * Figma design tokens → Studio theme (#758). `tokens` is the `tokens` object a
+   * Figma preview returns; the handler checks its shape.
+   */
+  mapDesignTokens: z.object({ tokens: record }).strict(),
+  /** Replaces the site's Studio theme overrides; values use the Studio token whitelist. */
+  applyThemeOverrides: z.object({ themeOverrides: ThemeOverridesSchema }).strict(),
   createTranslation: z
     .object({
       language: z.string().min(1),

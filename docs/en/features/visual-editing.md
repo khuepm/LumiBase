@@ -1,11 +1,11 @@
 ---
-version: 1
-lastUpdated: 2026-11-15T19:48:28.979Z
+version: 4
+lastUpdated: 2026-11-21T13:49:43.114Z
 sourceLang: en
-contentHash: 65a41201b56dc214
-codeVerified: 2026-11-15T19:48:28.979Z
-codeVerifiedHash: 65a41201b56dc214
-codeVerifiedClaims: 14
+contentHash: 03cee90deba0d489
+codeVerified: 2026-11-21T13:49:43.114Z
+codeVerifiedHash: 03cee90deba0d489
+codeVerifiedClaims: 18
 ---
 
 # Live preview & visual editing
@@ -16,10 +16,9 @@ codeVerifiedClaims: 14
 > [ADR-014](../architecture/decisions/adr-014-preview-bridge-threat-model.md).
 
 **Status:** shipped — preview tokens (V01), Studio preview pane (V02),
-`@lumibase/visual-editing` overlay (V03), version/release/locale preview (V04
-API), CSP and threat model (V05). Not yet: a "Preview release" button in the
-Studio (there is no release view yet — use the API), and the visual page
-composer (V06, post-v1).
+`@lumibase/visual-editing` overlay (V03), version/release/locale preview (V04,
+including **Preview release** in the Studio), CSP and threat model (V05), and
+the visual page composer (V06, see [Page composer](./page-composer.md)).
 
 ## 1. How it fits together
 
@@ -55,7 +54,17 @@ Page rendered from the preview token  ◀──postMessage──▶  Studio (pat
 2. Open an item and click **Preview**. The pane opens beside the form:
    - drag the divider or focus it and use ←/→, Home/End, Enter (reset);
    - pick Desktop / Tablet (768 px) / Mobile (390 px);
-   - edits stream to the page (150 ms debounce); saving reloads it.
+   - edits stream to the page (150 ms debounce); saving reloads it;
+   - if the item has content versions, pick one under **Version**: the frame
+     shows that version (related items that have a version with the same key
+     read from it too). While a version is selected, unsaved form edits are not
+     streamed, because the form edits the item itself, not the version.
+3. **Preview a release:** Releases (`/releases`, linked from Content) → (release) → **Preview
+   release**. Optionally pick a locale, then **Create preview link**. One
+   release-scoped token is minted, and each member whose collection has a
+   Preview URL gets an **Open preview** link (`{release}` is filled in). Every
+   page you open through it shows the release's items as they will publish
+   and everything else as live.
 
 ## 3. Settings → Preview
 
@@ -99,9 +108,14 @@ Send the token in the `x-lumibase-preview` header (or `?__preview=`), from your
 GET /api/v1/deliver/preview/:site_id                         # what the token targets (+ the item)
 GET /api/v1/deliver/preview/:site_id/items/:collection        # live items + the preview overlay
 GET /api/v1/deliver/preview/:site_id/items/:collection/:id    # one item through the overlay
+GET /api/v1/deliver/preview/:site_id/page/:slug               # a page, its section sources through the overlay
 ```
 
-Responses are `private, no-store` and `noindex`. See
+Responses are `private, no-store` and `noindex`. The page read returns the same
+sections as `GET /deliver/page`, wrapped in `{ data, meta }`; each section
+`source` shows live items plus the token's draft, version or release. The
+public page route never shows unpublished items, whatever the layout says
+(#1006). See
 `examples/nextjs-blog` for a complete Next.js setup:
 `src/app/api/preview/route.ts` checks the token server-side, enables draft
 mode, keeps the token in an `httpOnly` cookie and redirects;

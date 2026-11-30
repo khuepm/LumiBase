@@ -88,7 +88,7 @@ export default defineDashboardWidget({
 
 ## Lưu trữ và quyền truy cập
 
-Bố cục nằm trong `lumibase_dashboard_layouts` (migration `0044`), một dòng cho
+Bố cục nằm trong `lumibase_dashboard_layouts` (migration `0056_dashboard_layouts`), một dòng cho
 mỗi người dùng và site cộng tối đa một bố cục mặc định của site (`user_id` null),
 theo phạm vi `site_id` và row-level security. Bố cục riêng cần người dùng đã đăng
 nhập: API key nhận `403 USER_REQUIRED` với `PUT`/`DELETE`. Các route bố cục mặc

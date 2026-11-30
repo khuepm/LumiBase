@@ -1,12 +1,12 @@
--- 0044_dashboard_layouts — Studio home dashboard layouts (#691, epic #668 C07).
+-- 0056_dashboard_layouts — Studio home dashboard layouts (#691, epic #668 C07).
 --
 -- Additive only: one new table, no backfill, nothing existing altered. One row
 -- per user per site, plus one site default (user_id NULL); two partial unique
 -- indexes keep both unique (NULLs are distinct in a plain unique index).
 -- Re-runnable (IF NOT EXISTS / duplicate_object guards). Site-isolated:
 -- re-apply packages/database/migrations/rls-policies.sql afterwards (the table
--- is in its site_isolation list). The number is relative to the epic branch and
--- is renumbered when epic/668-editorial-ux merges into main.
+-- is in its site_isolation list). Number fixed for v2.4.0 (#1089): after epic
+-- #670 (0048-0051) and #900 (0052-0055).
 -- Rollback: DROP TABLE IF EXISTS lumibase_dashboard_layouts; (users fall back
 -- to the built-in default layout).
 CREATE TABLE IF NOT EXISTS "lumibase_dashboard_layouts" (

@@ -124,6 +124,10 @@ DECLARE
     'lumibase_import_jobs', 'lumibase_import_chunks',
     -- Studio home dashboard layouts (#691).
     'lumibase_dashboard_layouts',
+    -- Presigned upload claims (#993). Presign and register run on the request
+    -- connection; the signed PUT (no tenant middleware) and the orphan sweep use
+    -- the system connection, scoped by site_id.
+    'lumibase_upload_claims',
     -- Locale generator (#714): jobs + review queue. Requests read/write their
     -- own site; the resume tick claims jobs across sites on the system connection.
     'lumibase_locale_generation_jobs', 'lumibase_translation_suggestions',
@@ -138,7 +142,11 @@ DECLARE
     'lumibase_agent_tool_secrets',
     -- Preview tokens (#679, site-isolated). Minted and read per site; the
     -- delivery read learns the site from the URL, never from the token.
-    'lumibase_preview_secrets'
+    'lumibase_preview_secrets',
+    -- Personalisation (#762): audiences, variants and the exposure rollup.
+    'lumibase_audiences', 'lumibase_content_variants', 'lumibase_variant_exposures',
+    -- A/B experiments (#763): experiments, arms and per-visitor participation.
+    'lumibase_experiments', 'lumibase_experiment_arms', 'lumibase_experiment_participants'
   ];
 BEGIN
   FOREACH tbl IN ARRAY tables LOOP

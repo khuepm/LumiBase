@@ -87,7 +87,7 @@ export default defineDashboardWidget({
 
 ## Storage and access
 
-Layouts live in `lumibase_dashboard_layouts` (migration `0044`), one row per
+Layouts live in `lumibase_dashboard_layouts` (migration `0056_dashboard_layouts`), one row per
 user and site plus at most one site default (`user_id` null), scoped by
 `site_id` and row-level security. A personal layout needs a signed-in user: an
 API key gets `403 USER_REQUIRED` on `PUT`/`DELETE`. The site default routes
