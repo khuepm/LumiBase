@@ -8,7 +8,7 @@ import { ExtensionsService } from './extensions-service';
 import { EffectiveCapabilityService } from './effective-capability-service';
 import { resolvePrincipalCapabilities } from './governed-capabilities';
 import { itemServiceForPrincipal, itemServiceForSystem } from './item-service-factory';
-import { createConfiguredLLMProvider, createLLMProvider } from './llm-provider';
+import { backgroundAiScope, resolveConfiguredLLM, resolveLLMProvider } from './ai-provider-resolution';
 import { SchemaService } from './schema-service';
 import { resolveCopilotPlaybooks } from './site-skill-service';
 import { markRunRunning, persistAiChatOutcome, type AiChatRunJob } from './flow-run-service';
@@ -56,7 +56,8 @@ export async function executeAiChatRun(
     );
     const siteSkillsMeta = playbooks.applied.length > 0 ? { siteSkills: playbooks.applied } : {};
 
-    const llmProvider = createLLMProvider(envRecord);
+    const aiScope = backgroundAiScope({ runtime: { cache }, env: envRecord, siteId: job.siteId, db });
+    const llmProvider = await resolveLLMProvider(aiScope);
     const llmResponse = await llmProvider.chat(
       llmMessages,
       playbooks.systemPrompt ? { systemPrompt: playbooks.systemPrompt } : undefined,
@@ -122,7 +123,7 @@ export async function executeAiChatRun(
         permissionCtx: capabilities.permissionContext,
         env: { ...envRecord, LUMIBASE_ENV: envRecord.LUMIBASE_ENV ?? 'production' },
       }),
-      llm: createConfiguredLLMProvider(envRecord),
+      llm: await resolveConfiguredLLM(aiScope),
       keys,
       cache,
     });

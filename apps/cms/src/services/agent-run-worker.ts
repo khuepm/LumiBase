@@ -14,7 +14,8 @@ import {
   type GovernedCapabilityResolution,
 } from './governed-capabilities';
 import { itemServiceForPrincipal, itemServiceForSystem } from './item-service-factory';
-import { createConfiguredLLMProvider, type LLMProviderEnv } from './llm-provider';
+import type { LLMProviderEnv } from './llm-provider';
+import { backgroundAiScope, resolveConfiguredLLM } from './ai-provider-resolution';
 import { SchemaService } from './schema-service';
 import {
   emitAgentNotification,
@@ -347,7 +348,10 @@ async function executeAgentRunJob(
       permissionCtx: capabilities.permissionContext, cache: deps.cache,
       env: { ...deps.env, LUMIBASE_ENV: deps.env?.LUMIBASE_ENV ?? 'production' },
     }),
-    llm: createConfiguredLLMProvider(deps.env),
+    llm: await resolveConfiguredLLM(backgroundAiScope({
+      runtime: { cache: deps.cache }, env: deps.env as Record<string, unknown> | undefined,
+      siteId: payload.siteId, db: deps.db,
+    })),
     queue: deps.queue,
     // Deployment skills need the KeyProvider to decrypt target tokens; a
     // queued run must be able to do exactly what the sync path does.

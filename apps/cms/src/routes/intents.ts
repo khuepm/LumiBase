@@ -4,7 +4,8 @@ import type { Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { IntentService, IntentServiceError, intentInputSchema } from '../services/intent-service';
-import { createConfiguredLLMProvider } from '../services/llm-provider';
+import type { ConfiguredLLM } from '../services/llm-provider';
+import { aiScopeFor, resolveConfiguredLLM } from '../services/ai-provider-resolution';
 
 /**
  * Content intent (SLO) API — /api/v1/agent/intents.
@@ -22,12 +23,13 @@ const compileSchema = z.object({
   collection: z.string().min(1).max(120),
 });
 
-function service(c: Context<AppEnv>) {
+/** `llm` is resolved only by the route that generates (`/compile`). */
+function service(c: Context<AppEnv>, llm: ConfiguredLLM | null = null) {
   return new IntentService({
     db: c.get('db'),
     siteId: c.get('siteId'),
     userId: c.get('auth').userId ?? null,
-    llm: createConfiguredLLMProvider(c.env as unknown as Record<string, string | undefined>),
+    llm,
   });
 }
 
@@ -202,7 +204,7 @@ intentsRouter.post('/compile', async (c) => {
   const parsed = compileSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return handleError(c, parsed.error);
   try {
-    const data = await service(c).compile(parsed.data.description, parsed.data.collection);
+    const data = await service(c, await resolveConfiguredLLM(aiScopeFor(c))).compile(parsed.data.description, parsed.data.collection);
     return c.json({ data });
   } catch (err) {
     return handleError(c, err);
