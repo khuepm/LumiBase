@@ -3,11 +3,11 @@ sourceLang: en
 translatedFrom: en
 mtEngine: manual
 syncStatus: human-translated
-version: 1
-lastUpdated: 2026-11-25T04:00:48.877Z
-sourceHash: a70da44e07706725
-codeVerified: 2026-11-25T04:00:48.877Z
-codeVerifiedHash: a70da44e07706725
+version: 2
+lastUpdated: 2026-11-30T20:28:14.061Z
+sourceHash: e3964ebc8a1828ac
+codeVerified: 2026-11-30T20:28:14.061Z
+codeVerifiedHash: e3964ebc8a1828ac
 codeVerifiedClaims: 14
 ---
 
@@ -30,7 +30,7 @@ Một environment là một **site con** của origin, cùng organization. Mọi
 đã cô lập theo site — query, row-level security, cache key, search index — cô
 lập luôn environment mà không cần sửa gì. Ba bảng giữ những gì một dòng site
 không giữ được (`packages/database/src/schema/environments.ts`, migration
-`0045_content_environments`):
+`0059_content_environments`):
 
 | Bảng | Thuộc về | Chứa |
 |---|---|---|

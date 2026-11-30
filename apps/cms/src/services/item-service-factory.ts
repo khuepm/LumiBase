@@ -194,7 +194,15 @@ export type SystemContextReason =
    * origin started the fork; the copy only decrypts/re-encrypts between the
    * two sites and never returns a value to a caller.
    */
-  | 'environment-fork';
+  | 'environment-fork'
+  /**
+   * Commerce catalogue sync (#764). Writes only the provider-owned rows of
+   * `commerce_products` / `commerce_promotions` (keyed by provider + external
+   * id), after a site admin connected the store, from a site-admin full sync or
+   * a webhook whose signature matched that site's secret. The content written
+   * is always re-read from the provider, never taken from the webhook body.
+   */
+  | 'commerce-sync';
 
 /**
  * Construct an ItemService that intentionally runs with system privileges

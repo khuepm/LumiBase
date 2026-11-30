@@ -1,0 +1,10 @@
+{
+  "active": true,
+  "version": "2.4.0",
+  "since": "2026-12-01",
+  "tracking": "https://github.com/khuepm/LumiBase/issues/1089",
+  "policy": ".kiro/steering/release-freeze.md",
+  "allowedTypes": ["fix", "security", "perf", "test", "docs", "chore", "ci", "build", "revert", "release"],
+  "exceptionLabels": ["security"],
+  "allowedEpics": [670, 900, 668, 671]
+}

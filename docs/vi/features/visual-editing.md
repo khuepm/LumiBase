@@ -1,14 +1,14 @@
 ---
-version: 1
-lastUpdated: 2026-11-15T19:48:28.979Z
+version: 4
+lastUpdated: 2026-11-21T13:49:43.114Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 65a41201b56dc214
+sourceHash: 03cee90deba0d489
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T19:48:28.979Z
-codeVerifiedHash: 65a41201b56dc214
-codeVerifiedClaims: 14
+codeVerified: 2026-11-21T13:49:43.114Z
+codeVerifiedHash: 03cee90deba0d489
+codeVerifiedClaims: 18
 ---
 
 # Live preview & visual editing
@@ -20,9 +20,8 @@ codeVerifiedClaims: 14
 
 **Status:** đã có — preview token (V01), khung preview trong Studio (V02),
 overlay `@lumibase/visual-editing` (V03), preview theo version/release/locale
-(V04, API), CSP và threat model (V05). Chưa có: nút "Preview release" trong
-Studio (Studio chưa có màn hình release — dùng API), và trình dựng trang trực
-quan (V06, sau v1).
+(V04, gồm cả **Preview release** trong Studio), CSP và threat model (V05), và
+trình dựng trang trực quan (V06, xem [Page composer](./page-composer.md)).
 
 ## 1. Các phần ghép với nhau thế nào
 
@@ -58,7 +57,17 @@ Page rendered from the preview token  ◀──postMessage──▶  Studio (pat
 2. Mở một item và bấm **Preview**. Khung preview mở cạnh form:
    - kéo thanh chia, hoặc focus vào nó rồi dùng ←/→, Home/End, Enter (về mặc định);
    - chọn Desktop / Tablet (768 px) / Mobile (390 px);
-   - chỉnh sửa được đẩy sang trang (debounce 150 ms); lưu thì trang tải lại.
+   - chỉnh sửa được đẩy sang trang (debounce 150 ms); lưu thì trang tải lại;
+   - nếu item có content version, chọn một version ở **Version**: frame hiển
+     thị version đó (item liên quan có version cùng key cũng đọc từ version
+     đó). Khi đang chọn version, chỉnh sửa chưa lưu trên form không được đẩy
+     sang, vì form sửa chính item chứ không phải version.
+3. **Preview một release:** Releases (`/releases`, có link từ Content) → (release) → **Preview
+   release**. Tuỳ chọn chọn locale, rồi bấm **Create preview link**. Studio mint
+   một token gắn với release, và mỗi thành viên có collection đặt Preview URL
+   sẽ có link **Open preview** (`{release}` được điền sẵn). Mọi trang mở qua
+   link này hiển thị các item của release như khi xuất bản, phần còn lại như
+   đang live.
 
 ## 3. Settings → Preview
 
@@ -102,9 +111,14 @@ của bạn:
 GET /api/v1/deliver/preview/:site_id                         # what the token targets (+ the item)
 GET /api/v1/deliver/preview/:site_id/items/:collection        # live items + the preview overlay
 GET /api/v1/deliver/preview/:site_id/items/:collection/:id    # one item through the overlay
+GET /api/v1/deliver/preview/:site_id/page/:slug               # a page, its section sources through the overlay
 ```
 
-Response là `private, no-store` và `noindex`. Xem `examples/nextjs-blog` để có
+Response là `private, no-store` và `noindex`. Cách đọc trang trả về cùng các
+section như `GET /deliver/page`, bọc trong `{ data, meta }`; mỗi `source` của
+section hiện các item đang live cộng với bản nháp, version hoặc release của
+token. Route trang công khai không bao giờ hiện item chưa xuất bản, dù layout
+ghi gì (#1006). Xem `examples/nextjs-blog` để có
 cấu hình Next.js đầy đủ: `src/app/api/preview/route.ts` kiểm token phía server,
 bật draft mode, giữ token trong cookie `httpOnly` rồi redirect;
 `src/app/posts/[id]/page.tsx` đọc qua token khi draft mode đang bật.

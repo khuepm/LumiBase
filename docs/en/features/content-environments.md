@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 1
-lastUpdated: 2026-11-25T04:00:48.877Z
-contentHash: a70da44e07706725
-codeVerified: 2026-11-25T04:00:48.877Z
-codeVerifiedHash: a70da44e07706725
+version: 2
+lastUpdated: 2026-11-30T20:28:14.061Z
+contentHash: e3964ebc8a1828ac
+codeVerified: 2026-11-30T20:28:14.061Z
+codeVerifiedHash: e3964ebc8a1828ac
 codeVerifiedClaims: 14
 ---
 
@@ -27,7 +27,7 @@ An environment is a **child site** of the origin, in the same organization.
 Everything that is already isolated per site — queries, row-level security,
 cache keys, search indexes — isolates the environment without any change. Three
 tables hold what a site row cannot (`packages/database/src/schema/environments.ts`,
-migration `0045_content_environments`):
+migration `0059_content_environments`):
 
 | Table | Belongs to | Holds |
 |---|---|---|

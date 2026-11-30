@@ -206,7 +206,8 @@ export const items = pgTable(
      * Optimistic-concurrency counter (content-environments Phase A, migration
      * 0036). Incremented by every write that changes the item's logical
      * content: `data`, `status`, pins, soft delete (incl. tree cascade),
-     * crypto-shred, moving the item in a tree. Descendant path rebases, sibling
+     * crypto-shred, moving the item in a tree, a field rename moving the
+     * value to the new key. Descendant path rebases, sibling
      * sort renumbering and key-rotation re-encryption leave it alone. Exposed as the strong ETag
      * of `GET /items/:collection/:id`; `If-Match` compares against it.
      */
@@ -611,7 +612,7 @@ export const contentVersions = pgTable(
       t.itemId,
       t.key,
     ),
-    /** Same-site item (migration 0044); erasure of the item removes this row. */
+    /** Same-site item (migration 0058); erasure of the item removes this row. */
     itemFk: foreignKey({
       name: 'lumibase_content_versions_item_fk',
       columns: [t.siteId, t.itemId],
@@ -769,7 +770,7 @@ export const previewSecrets = pgTable(
   (t) => ({
     tokenHashUnique: uniqueIndex('preview_secrets_token_hash_unique').on(t.tokenHash),
     siteActiveIdx: index('preview_secrets_site_active_idx').on(t.siteId, t.revokedAt, t.expiresAt),
-    /** Same-site item (migration 0044); erasure of the item removes this row. */
+    /** Same-site item (migration 0058); erasure of the item removes this row. */
     itemFk: foreignKey({
       name: 'lumibase_preview_secrets_item_fk',
       columns: [t.siteId, t.itemId],

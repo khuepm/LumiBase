@@ -276,7 +276,7 @@ export const shares = pgTable(
   },
   (t) => ({
     tokenHashUnique: uniqueIndex('shares_token_hash_unique').on(t.tokenHash),
-    /** Same-site item (migration 0044); erasure of the item removes this row. */
+    /** Same-site item (migration 0058); erasure of the item removes this row. */
     itemFk: foreignKey({
       name: 'lumibase_shares_item_fk',
       columns: [t.siteId, t.itemId],
@@ -376,6 +376,13 @@ export const refreshTokens = pgTable(
     revokedAt: timestamp('revoked_at'),
     lastIp: text('last_ip'),
     lastUserAgent: text('last_user_agent'),
+    /**
+     * Authentication methods the login that started this family proved
+     * (`['pwd','totp']`, `['webauthn']`, …). Copied to every rotation so a
+     * renewed access token keeps `tfaVerified` (#987). NULL = no record
+     * (families minted before migration 0044, or a single-factor login).
+     */
+    amr: jsonb('amr').$type<string[]>(),
     createdAt: createdAt(),
   },
   (t) => ({

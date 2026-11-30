@@ -198,7 +198,7 @@ Một phase chỉ được mở PR khi đạt đủ exit criteria của nó, và
 
 ### Phase B–D — những gì đã giao (2026-11-25)
 
-- Migration `0045_content_environments` (viết tay, additive) + journal + 3 bảng trong `rls-policies.sql`. Số migration và ID Setup Impact (`360`) là tạm, cấp lại lúc merge.
+- Migration `0059_content_environments` (viết tay, additive) + journal + 3 bảng trong `rls-policies.sql`. Số migration và ID Setup Impact (`360`) là tạm, cấp lại lúc merge.
 - `services/environments/`: `environment-service.ts` (create/list/get/delete/retry), `fork.ts` (worker theo pha), `isolation.ts` (marker + guard), `schema-promote.ts`, `content-promote.ts`, `classify.ts`, `base.ts`, `file-refs.ts`, `lock.ts`. Route `routes/environments.ts`. Studio: Settings → Environments + `EnvironmentBanner`.
 - Test trên Postgres thật (Node 22 trong môi trường này): `fork.db.integration.test.ts` (6), `schema-promote.db.integration.test.ts` (5), `content-promote.db.integration.test.ts` (8), `pure.test.ts` (property test `classify`, hash), Studio `environments-page.test.tsx` (5).
 
