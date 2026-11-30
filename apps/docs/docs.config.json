@@ -71,6 +71,7 @@
           "features/site-skills",
           "features/backend-templates",
           "features/agent-receipts",
+          "features/chat-agent",
           "features/locale-generator",
           "features/visual-editing",
           "features/personalisation",

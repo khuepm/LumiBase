@@ -22,6 +22,17 @@
       "collection"
     ]
   },
+  "aiSuggestField": {
+    "properties": [
+      "collection",
+      "description",
+      "maxSuggestions"
+    ],
+    "required": [
+      "collection",
+      "description"
+    ]
+  },
   "analyzeExperiment": {
     "properties": [
       "experimentId"
@@ -76,6 +87,18 @@
       "collections",
       "displayName",
       "slug"
+    ]
+  },
+  "compareVersion": {
+    "properties": [
+      "collection",
+      "itemId",
+      "key"
+    ],
+    "required": [
+      "collection",
+      "itemId",
+      "key"
     ]
   },
   "createApiKey": {
@@ -403,6 +426,49 @@
       "id"
     ]
   },
+  "describeImage": {
+    "properties": [
+      "fileId",
+      "language",
+      "maxLength"
+    ],
+    "required": [
+      "fileId"
+    ]
+  },
+  "extractFieldsFromPdf": {
+    "properties": [
+      "collection",
+      "fileId",
+      "instruction"
+    ],
+    "required": [
+      "collection",
+      "fileId"
+    ]
+  },
+  "generateApiDocs": {
+    "properties": [
+      "collections"
+    ],
+    "required": []
+  },
+  "generateAppSpec": {
+    "properties": [
+      "collections",
+      "targetApp"
+    ],
+    "required": []
+  },
+  "generateSeedData": {
+    "properties": [
+      "collection",
+      "count"
+    ],
+    "required": [
+      "collection"
+    ]
+  },
   "getBackendTemplate": {
     "properties": [
       "slug",
@@ -420,6 +486,22 @@
     ],
     "required": [
       "installationId"
+    ]
+  },
+  "getCdcSubscriptionStatus": {
+    "properties": [
+      "subscriptionId"
+    ],
+    "required": [
+      "subscriptionId"
+    ]
+  },
+  "getDeploymentStatus": {
+    "properties": [
+      "deploymentId"
+    ],
+    "required": [
+      "deploymentId"
     ]
   },
   "getUserAnswer": {
@@ -468,11 +550,103 @@
       "email"
     ]
   },
+  "listApiKeys": {
+    "properties": [],
+    "required": []
+  },
   "listBackendTemplates": {
     "properties": [
       "limit",
       "offset"
     ],
+    "required": []
+  },
+  "listCdcSubscriptions": {
+    "properties": [],
+    "required": []
+  },
+  "listCollections": {
+    "properties": [],
+    "required": []
+  },
+  "listDeploymentTargets": {
+    "properties": [],
+    "required": []
+  },
+  "listDeployments": {
+    "properties": [
+      "status",
+      "targetId"
+    ],
+    "required": []
+  },
+  "listExtensions": {
+    "properties": [],
+    "required": []
+  },
+  "listFlows": {
+    "properties": [],
+    "required": []
+  },
+  "listIntents": {
+    "properties": [],
+    "required": []
+  },
+  "listItems": {
+    "properties": [
+      "collection",
+      "limit",
+      "offset"
+    ],
+    "required": [
+      "collection"
+    ]
+  },
+  "listPolicies": {
+    "properties": [],
+    "required": []
+  },
+  "listRelations": {
+    "properties": [],
+    "required": []
+  },
+  "listRoles": {
+    "properties": [],
+    "required": []
+  },
+  "listSettings": {
+    "properties": [
+      "scope"
+    ],
+    "required": []
+  },
+  "listTeams": {
+    "properties": [],
+    "required": []
+  },
+  "listTranslations": {
+    "properties": [
+      "language",
+      "namespace"
+    ],
+    "required": []
+  },
+  "listUsers": {
+    "properties": [],
+    "required": []
+  },
+  "listVersions": {
+    "properties": [
+      "collection",
+      "itemId"
+    ],
+    "required": [
+      "collection",
+      "itemId"
+    ]
+  },
+  "listWebhooks": {
+    "properties": [],
     "required": []
   },
   "mapDesignTokens": {
@@ -529,6 +703,25 @@
       "collection",
       "itemId",
       "key"
+    ]
+  },
+  "proposeSiteSkill": {
+    "properties": [
+      "body",
+      "collections",
+      "description",
+      "name",
+      "rationale",
+      "slug",
+      "surfaces",
+      "tools",
+      "triggers"
+    ],
+    "required": [
+      "body",
+      "name",
+      "rationale",
+      "slug"
     ]
   },
   "publishBackendTemplate": {

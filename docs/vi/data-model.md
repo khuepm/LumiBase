@@ -650,6 +650,22 @@ Mọi bảng đều có `site_id` (cascade) và được đăng ký cho RLS. Mig
 | `lumibase_backend_template_plans` | Plan cài đặt có hạn dùng (#903); `site_id` = site đích | `source_kind`, `source_site_id`, `slug`, `template_version`, `digest`, `snapshot` (jsonb), `snapshot_digest`, `namespace_map`, `seed_pack`, `target_fingerprint`, `inventory`, `status`, `expires_at` |
 | `lumibase_backend_template_installations` | Bản cài đã commit (#904), ghi trong transaction cài đặt | unique `(site_id, idempotency_key)` và `(site_id, plan_id)`; `payload_digest`, `digest`, `namespace_map`, `seed_pack`, `baseline`, `resources`, `effects_completed_at` |
 
+## 11f. Chat agent (`chat-agent.ts`)
+
+Content Agent truy cập từ Slack hoặc từ một webhook chung có chữ ký (#711). Cả ba
+bảng đều có `site_id` (cascade) và được đăng ký cho RLS. Migration
+`0057_chat_agent`.
+
+| Bảng (vật lý) | Mục đích | Cột chính |
+|-------|---------|-------------|
+| `lumibase_chat_integrations` | Mỗi dòng là một Slack app hoặc webhook đã cài | `provider` (slack\|webhook), `name`, `external_id` (`team_id` của workspace Slack), `signing_secret_enc`, `bot_token_enc`, `enabled` |
+| `lumibase_chat_user_links` | User chat → user LumiBase của cùng site | unique `(integration_id, external_user_id)`; `user_id` |
+| `lumibase_chat_events` | Event đã nhận: chống xử lý trùng và thread → conversation | unique `(integration_id, event_key)`; `thread_key`, `external_user_id`, `conversation_id`, `status` |
+
+Signing secret và bot token được mã hoá at rest qua `CryptoService`
+(AES-GCM, AAD ràng buộc vào `{ siteId, collection: 'chat_integrations', field, recordId }`).
+Một liên kết chỉ có hiệu lực khi user của nó vẫn là thành viên của site.
+
 ## 12. Indexing & RLS
 
 - Bắt buộc index `(siteId, …)` ở mọi bảng domain.

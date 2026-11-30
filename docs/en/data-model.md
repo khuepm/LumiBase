@@ -647,6 +647,22 @@ Migrations `0052_backend_templates`, `0053_backend_template_plans`,
 | `lumibase_backend_template_plans` | Expiring install plans (#903); `site_id` = the target | `source_kind`, `source_site_id`, `slug`, `template_version`, `digest`, `snapshot` (jsonb), `snapshot_digest`, `namespace_map`, `seed_pack`, `target_fingerprint`, `inventory`, `status`, `expires_at` |
 | `lumibase_backend_template_installations` | Committed installations (#904), written in the install transaction | unique `(site_id, idempotency_key)` and `(site_id, plan_id)`; `payload_digest`, `digest`, `namespace_map`, `seed_pack`, `baseline`, `resources`, `effects_completed_at` |
 
+## 11f. Chat agent (`chat-agent.ts`)
+
+The Content Agent reached from Slack or a signed generic webhook (#711). All
+three tables carry `site_id` (cascade) and are registered for RLS. Migration
+`0057_chat_agent`.
+
+| Table (physical) | Purpose | Key columns |
+|-------|---------|-------------|
+| `lumibase_chat_integrations` | One installed Slack app or webhook per row | `provider` (slack\|webhook), `name`, `external_id` (Slack workspace `team_id`), `signing_secret_enc`, `bot_token_enc`, `enabled` |
+| `lumibase_chat_user_links` | Chat user → LumiBase user of the same site | unique `(integration_id, external_user_id)`; `user_id` |
+| `lumibase_chat_events` | Delivered events: idempotency and thread → conversation | unique `(integration_id, event_key)`; `thread_key`, `external_user_id`, `conversation_id`, `status` |
+
+The signing secret and bot token are encrypted at rest via `CryptoService`
+(AES-GCM, AAD-bound to `{ siteId, collection: 'chat_integrations', field, recordId }`).
+A link counts only while its user is still a member of the site.
+
 ## 12. Indexing & RLS
 
 - An index on `(siteId, …)` is mandatory on every domain table.

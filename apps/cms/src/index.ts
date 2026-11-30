@@ -110,6 +110,7 @@ import { usersRouter } from './routes/users';
 import { utilsRouter, cacheUtilsRouter } from './routes/utils';
 import { pagesRouter } from './routes/pages';
 import { webhooksRouter } from './routes/webhooks';
+import { chatAgentPublicRouter, chatAgentRouter } from './modules/chat-agent';
 import { testAuthRouter } from './routes/test-auth';
 import { aiRouter } from './routes/ai';
 import { aiReviewRouter } from './routes/ai-review';
@@ -274,6 +275,15 @@ app.route('/api/v1/integrations/git', gitPublicRouter);
 // scope their db with `scopedDbFor(c, siteId)` (B130).
 app.use('/api/v1/video/*', withDb());
 app.route('/api/v1/video', videoPublicRouter);
+// Chat agent (#711) public surface — Slack events / commands / interactions and
+// the generic signed webhook. PUBLIC on purpose: Slack and chat bots cannot
+// carry a session; the per-integration request signature is the gate, and the
+// router scopes every query to the site in the path (`scopedDbFor`). Each chat
+// message then runs as the LINKED LumiBase user. Leaf paths are disjoint from
+// the authenticated `/chat-agent/integrations*` admin surface below.
+app.use('/api/v1/chat-agent/slack/*', withDb());
+app.use('/api/v1/chat-agent/webhook/*', withDb());
+app.route('/api/v1/chat-agent', chatAgentPublicRouter);
 
 // Authenticated + tenant-scoped surface.
 const api = new Hono<AppEnv>();
@@ -500,6 +510,10 @@ api.route('/firebase-sync', lumibaseFirebaseSyncRouter);
 api.route('/integrations/git', gitRouter);
 // Figma → block template import (#758), site admin.
 api.route('/integrations/figma', figmaRouter);
+
+// Chat agent admin surface (#711): install Slack / webhook integrations and
+// link chat users — `/api/v1/chat-agent/integrations*`, site admins only.
+api.route('/chat-agent', chatAgentRouter);
 
 // Share links are public. The opaque token resolves the site and share role.
 app.use('/api/v1/shares/*', withDb());
