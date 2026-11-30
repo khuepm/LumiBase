@@ -10,6 +10,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Security
+- **Dev image and RTL e2e tooling pinned by hash (OpenSSF Scorecard PinnedDependencies).** `docker/Dockerfile.dev` now uses the same `node:22-slim@sha256:…` digest as `docker/Dockerfile` (Dependabot already tracks `/docker`). The Studio RTL e2e installs Playwright with `npm ci` from `.github/e2e-tools/package-lock.json` instead of `npm install --global`, so the package is verified against its lockfile integrity hash; Dependabot watches the new directory.
 - **Least-privilege `GITHUB_TOKEN` in every workflow (OpenSSF Scorecard TokenPermissions).** `codeql`, `docker`, `docker-publish`, `docs-i18n-sync` and `docs-self-heal` now declare `permissions: contents: read` at the top, and `sync-extensions-submodule` grants `contents: write` only to its one job instead of the whole workflow. The repository default is already `read` and every job declares its own permissions, so no job loses access. The remaining job-level `contents: write` grants (GitHub Release creation and asset upload in `release` / `release-apps`, the docs bot pushes) are required and stay.
 
 ## [2.3.1] - 2026-11-29
