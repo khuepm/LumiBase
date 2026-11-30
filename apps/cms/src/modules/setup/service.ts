@@ -32,6 +32,7 @@ import { ensureAdministratorMfaPolicy, finalizeSiteProvisioning, provisionSite, 
  */
 
 import { and, eq, sql } from 'drizzle-orm';
+import { SETUP_INVITE_ROLES, type SetupInviteRole } from '@lumibase/contracts';
 import { DEFAULT_SITE_ID } from './site-constants';
 import {
   adminBackupCodes,
@@ -51,7 +52,7 @@ import {
   type Database,
 } from '@lumibase/database';
 import { nanoid } from 'nanoid';
-import { targetPbkdf2Iterations, hashPassword } from '../../services/auth/password';
+import { targetPasswordPolicy, hashPassword } from '../../services/auth/password';
 import { ROLE_LIBRARY } from '../../services/agent-role-service';
 import { AUTONOMY_LEVELS } from '../../services/autonomy-service';
 import {
@@ -121,7 +122,13 @@ export interface SetupCompleteInput {
 
 export interface SetupCompleteInvite {
   readonly email: string;
-  readonly role: 'admin' | 'member';
+  /**
+   * `owner` (#1042): organization owner of the org setup creates plus the
+   * default site's Administrator role — the bootstrap admin's access minus
+   * `is_bootstrap`. Only the bootstrap admin runs setup, so only they can
+   * grant it here; later grants go through `/api/v1/orgs/:id/members`.
+   */
+  readonly role: SetupInviteRole;
 }
 
 export interface SetupCompleteProject {
@@ -616,7 +623,7 @@ export class SetupService {
         //       before reaching this point.
         const passwordHash = await hashPassword(
           input.account.password,
-          targetPbkdf2Iterations(this.deps.env as unknown as Record<string, unknown> | undefined),
+          targetPasswordPolicy(this.deps.env as unknown as Record<string, unknown> | undefined),
         );
         const plainBackupCodes: string[] = [];
         for (let i = 0; i < BACKUP_CODE_COUNT; i++) {
@@ -803,7 +810,7 @@ export class SetupService {
               throw new SetupAbort({ code: 'INTERNAL' });
             }
 
-            const roleId = invite.role === 'admin' ? adminRoleId : memberRoleId;
+            const roleId = invite.role === 'member' ? memberRoleId : adminRoleId;
             await tx
               .insert(userSites)
               .values({
@@ -812,6 +819,22 @@ export class SetupService {
                 roleId,
               })
               .onConflictDoNothing({ target: [userSites.userId, userSites.siteId] });
+            if (invite.role === 'owner') {
+              // #1042: an invited Owner gets exactly the bootstrap admin's
+              // bindings (org owner + Administrator via `user_roles`, step 9
+              // / 9a) except `is_bootstrap`. The rows exist from now on but
+              // grant nothing until the account is `active`
+              // (`resolveOrganizationActorRole` and login both require it).
+              // Adding owners never weakens the `LAST_OWNER` guard — it only
+              // counts owners, and the bootstrap admin stays one.
+              await tx.insert(organizationMembers).values({
+                userId: invitedUserId, organizationId: personalOrg.id, role: 'owner',
+              }).onConflictDoNothing();
+              await tx
+                .insert(userRoles)
+                .values({ userId: invitedUserId, siteId: DEFAULT_SITE_ID, roleId: adminRoleId })
+                .onConflictDoNothing();
+            }
             invitedCount += 1;
           }
         }
@@ -1159,7 +1182,7 @@ function normalizeInvites(
       issues.push({ path: ['invites', String(index), 'email'], message: 'invalid email' });
       return;
     }
-    if (invite.role !== 'admin' && invite.role !== 'member') {
+    if (!(SETUP_INVITE_ROLES as ReadonlyArray<string>).includes(invite.role)) {
       issues.push({ path: ['invites', String(index), 'role'], message: 'invalid role' });
       return;
     }

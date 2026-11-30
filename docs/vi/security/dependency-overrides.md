@@ -1,13 +1,13 @@
 ---
-version: 14
-lastUpdated: 2026-11-20T06:00:20.413Z
+version: 15
+lastUpdated: 2026-11-29T02:31:12.783Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e46cb356f5de0901
+sourceHash: 3d5b87b602096acc
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-20T06:00:20.413Z
-codeVerifiedHash: e46cb356f5de0901
+codeVerified: 2026-11-29T02:31:12.783Z
+codeVerifiedHash: 3d5b87b602096acc
 codeVerifiedClaims: 8
 ---
 
@@ -63,6 +63,8 @@ resolution / patch hash mới, rồi `pnpm settings:check` để xác nhận hai
 | `vite` | `^8.3.2` | Hợp nhất về một major Vite và kéo esbuild vượt advisory RCE `0.28.1`. **Chính entry này là lý do `pnpm drift:check` tồn tại:** nó đứng ở `^7.3.5` trong khi `apps/studio` và `apps/docs` đều khai `^8.1.3`, và vì override áp cả cho direct dependency, hai app build bằng Vite 7 suốt thời gian manifest tuyên bố Vite 8. Nâng entry này cùng nhịp với manifest, không thì cú bump chỉ là hình thức. | Workspace không còn cần ép một major Vite duy nhất. |
 | `brace-expansion@1` | `^1.1.16` | [GHSA-3jxr-9vmj-r5cp](https://github.com/advisories/GHSA-3jxr-9vmj-r5cp) — DoS do expansion thời gian mũ với các nhóm `{}` không expand liên tiếp (high), được backport về nhánh 1.x ở `1.1.16`. **Chỉ dev** — đi vào qua `minimatch@3` từ ESLint và các plugin, nên không bao giờ xuất hiện trong `pnpm audit --prod`. Key theo major (cùng dạng với scope `nanoid@3`) vì hai major không tương thích cùng tồn tại; xem [Advisory không vá được](#advisory-không-vá-được) để biết vì sao không gộp 1.x vào 5.x được. | Không còn gì trong cây resolve `minimatch@3` (`pnpm why brace-expansion -r`), lúc đó hai dòng `brace-expansion@*` gộp lại làm một. |
 | `brace-expansion@5` | `^5.0.8` | [GHSA-mh99-v99m-4gvg](https://github.com/advisories/GHSA-mh99-v99m-4gvg) — DoS do độ dài expansion không giới hạn gây crash OOM tiến trình (high), vá ở `5.0.8`. **Chỉ dev** — đi vào qua `minimatch@10` từ `glob`, `eslint`, `@typescript-eslint/typescript-estree`. Dependency trôi tự nhiên đã kéo phần lớn cây lên `5.0.9`, nhưng `minimatch@10.2.5` vẫn giữ một bản `5.0.7`; sàn này dọn nốt bản sót đó. | Giống dòng `@1`. |
+| `glob@13` | `^14.0.6` | [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) — `AbortSignal` bị huỷ nhưng việc duyệt filesystem vẫn tiếp tục sau timeout (moderate), ảnh hưởng `>=9.0.0 <=14.0.1` và **không có bản vá cho 13.x**. **Chỉ dev** — đi vào qua `apps/storybook > @storybook/react-vite > @joshwooding/vite-plugin-react-docgen-typescript@0.7.0`, gói này khai báo `^13`. Giới hạn ở `@13` để các major glob khác tự resolve. Đã kiểm tra bằng một lần `storybook build` đầy đủ. | `@joshwooding/vite-plugin-react-docgen-typescript` khai báo `glob >=14.0.2`. Kiểm tra bằng `pnpm why -r glob`. |
+| `minimatch@10` | `^11.0.9` | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) — DoS do khuếch đại globparts (moderate), ảnh hưởng `>=7.0.0 <11.0.1` và **không có bản vá cho 10.x**. **Chỉ dev** — đi vào qua `@typescript-eslint/typescript-estree@8.72.2` (ESLint của `apps/consumer` qua `eslint-config-next`). Giới hạn ở `@10`, nên `minimatch@3` (plugin ESLint, nằm dưới khoảng bị ảnh hưởng) và `@5` giữ nguyên. Đã kiểm tra bằng lint của `apps/consumer`. | `@typescript-eslint/typescript-estree` khai báo `minimatch >=11.0.1`. Kiểm tra bằng `pnpm why -r minimatch`. |
 | `proxy-addr` | `^2.0.8` | [GHSA-jqcg-44mw-7w3h](https://github.com/advisories/GHSA-jqcg-44mw-7w3h) (critical), chưa vá dưới `2.0.8`. Đi vào qua `packages/mcp-server` → `@modelcontextprotocol/sdk` → `express@5.2.1`, vốn khai `^2.0.7`. | `express` yêu cầu `proxy-addr >=2.0.8`. Kiểm tra bằng `pnpm why -r proxy-addr`. |
 | `source-map-js` | `^1.2.2` | [GHSA-68fv-2mgg-jv7q](https://github.com/advisories/GHSA-68fv-2mgg-jv7q) (high), chưa vá dưới `1.2.2`. Đi vào qua `postcss` (`next`, `vite`) và `css-tree` (`jsdom`). | `postcss` và `css-tree` yêu cầu `>=1.2.2`. |
 | `@graphql-tools/utils@11` | `^12.0.3` | [GHSA-7mx3-vvmw-hjmv](https://github.com/advisories/GHSA-7mx3-vvmw-hjmv) — prototype pollution trong `mergeDeep` (high), ảnh hưởng `<=12.0.0` và **không có bản vá cho nhánh 11.x**. `graphql-yoga@5.24` (dùng trong `apps/cms`) vẫn khai `^11.2.0`, nên override này nâng bản đó qua một major. Giới hạn ở selector `@11` để các consumer 12.x tự resolve. Đã kiểm chứng bằng test GraphQL của CMS và một lượt smoke `createYoga` (biến, lỗi được che, validation, introspection). | `graphql-yoga` khai `@graphql-tools/utils >=12.0.1`. |

@@ -99,3 +99,20 @@ describe('actionable provider failures', () => {
     }
   });
 });
+
+describe('default context window per known model', () => {
+  it('gives the large-window default models a 128k window and keeps 32k for the rest', async () => {
+    const { defaultContextWindowTokens, DEFAULT_CONTEXT_WINDOW_TOKENS, KNOWN_MODEL_CONTEXT_WINDOW_TOKENS } = await import('../llm-provider');
+    for (const model of ['gpt-4o-mini', 'gpt-4.1-nano', 'claude-sonnet-4-20250514', 'claude-3-5-haiku-latest', 'gemini-3.5-flash', 'meta/llama-3.1-8b-instruct']) {
+      expect(defaultContextWindowTokens(model), model).toBe(KNOWN_MODEL_CONTEXT_WINDOW_TOKENS);
+    }
+    expect(defaultContextWindowTokens('@cf/meta/llama-3.1-8b-instruct')).toBe(DEFAULT_CONTEXT_WINDOW_TOKENS);
+    expect(defaultContextWindowTokens('')).toBe(DEFAULT_CONTEXT_WINDOW_TOKENS);
+  });
+
+  it('fits the full tool catalogue plus a 20-message history in the default model window', () => {
+    const history = Array.from({ length: 20 }, (_, i) => ({ role: (i % 2 ? 'assistant' : 'user') as 'user' | 'assistant', content: `turn ${i}` }));
+    const kept = boundLLMContext(history, { contextWindowTokens: 128_000 });
+    expect(kept).toHaveLength(20);
+  });
+});

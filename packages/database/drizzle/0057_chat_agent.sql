@@ -1,4 +1,4 @@
--- 0046_chat_agent — Content Agent from chat tools (#711, epic #671 A03).
+-- 0057_chat_agent — Content Agent from chat tools (#711, epic #671 A03).
 --
 -- Three new site-scoped tables; additive only, no backfill:
 --   lumibase_chat_integrations  one installed Slack app / signed webhook per row;
@@ -14,8 +14,8 @@
 -- Hand-written to the 0040-0043 convention (re-runnable: IF NOT EXISTS /
 -- duplicate_object guards). The drizzle snapshot chain stops at 0000, so
 -- `drizzle-kit generate` re-emits every table since; only these DDL lines were
--- taken from its output. Number is provisional on the epic branch and is
--- renumbered when epic/671-ai-mcp merges into main.
+-- taken from its output. Number fixed for v2.4.0 (#1089): after #670
+-- (0048-0051), #900 (0052-0055) and #668 (0056).
 -- Rollback:
 --   DROP TABLE IF EXISTS lumibase_chat_events, lumibase_chat_user_links, lumibase_chat_integrations;
 CREATE TABLE IF NOT EXISTS "lumibase_chat_integrations" (

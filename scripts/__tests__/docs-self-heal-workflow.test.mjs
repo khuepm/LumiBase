@@ -51,7 +51,10 @@ test('no model call, no API key, no auto-merge, no third-party secrets', () => {
   assert.doesNotMatch(code, /ANTHROPIC|OPENAI|--apply|sync\.mjs/);
   assert.doesNotMatch(code, /secrets\./);
   assert.doesNotMatch(code, /auto-?merge|gh pr merge/i);
-  assert.doesNotMatch(code, /^permissions:/m, 'no workflow-wide grant; per-job only');
+  // A workflow-wide block may only be read-only (Scorecard TokenPermissions);
+  // every write is granted per job.
+  const top = code.match(/^permissions:\n((?:  .*\n)*)/m);
+  if (top) assert.doesNotMatch(top[1], /write/, 'no workflow-wide write grant; per-job only');
 });
 
 test('the range base is sticky across runs via the marker self-heal writes', async () => {

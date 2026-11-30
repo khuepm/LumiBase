@@ -869,6 +869,51 @@ export const CORE_SKILLS: Record<string, AISkillDefinition> = {
     },
     requiredCapabilities: ['config:write'],
   },
+  analyzeExperiment: {
+    name: 'analyzeExperiment',
+    description:
+      'Report an A/B experiment: exposures, conversions, rate per arm, uplift and significance against control, and the recommended winner (null when the data does not support one yet). Use before proposing a winner.',
+    parameters: { type: 'object', properties: { experimentId: { type: 'string' } }, required: ['experimentId'] },
+    requiredCapabilities: ['items:read'],
+  },
+  promoteExperimentWinner: {
+    name: 'promoteExperimentWinner',
+    description:
+      "Propose promoting an A/B experiment's winning arm: after approval its overrides become the published page / item and the experiment completes. Pass the arm analyzeExperiment recommends and a short rationale.",
+    parameters: {
+      type: 'object',
+      properties: { experimentId: { type: 'string' }, arm: { type: 'string' }, rationale: { type: 'string' } },
+      required: ['experimentId', 'arm'],
+    },
+    requiredCapabilities: ['items:write'],
+  },
+  mapDesignTokens: {
+    name: 'mapDesignTokens',
+    description:
+      'Map design tokens (colors with usage, fonts, radii — e.g. the `tokens` of a Figma import preview) to Studio theme overrides. Read-only; returns { light, rationale }.',
+    parameters: {
+      type: 'object',
+      properties: {
+        tokens: {
+          type: 'object',
+          description: '{ colors: [{ hex, count, usage: ("fill"|"text"|"button"|"frame")[] }], fonts: [{ family, sizes }], radii: [{ value, count }] }',
+        },
+      },
+      required: ['tokens'],
+    },
+    requiredCapabilities: ['config:read'],
+  },
+  applyThemeOverrides: {
+    name: 'applyThemeOverrides',
+    description:
+      "Replace the site's Studio theme overrides: { light, dark } maps of whitelisted CSS tokens (HSL triples like \"240 5.9% 10%\", --radius as a CSS length). Requires approval.",
+    parameters: {
+      type: 'object',
+      properties: { themeOverrides: { type: 'object', description: '{ light?: { "--primary": "H S% L%", ... }, dark?: {...} }' } },
+      required: ['themeOverrides'],
+    },
+    requiredCapabilities: ['config:write'],
+  },
   deleteSetting: {
     name: 'deleteSetting',
     description: 'Delete a site setting by key.',

@@ -1,14 +1,14 @@
 ---
 version: 9
-lastUpdated: 2026-11-19T17:22:21.230Z
+lastUpdated: 2026-11-29T16:54:28.024Z
 sourceLang: vi
 contentHash: ecc8983d3122446b
-codeVerified: 2026-11-19T17:22:21.230Z
-codeVerifiedHash: c3f2a89a328715e2
+codeVerified: 2026-11-29T16:54:28.024Z
+codeVerifiedHash: ee507e2dd037cec2
 codeVerifiedClaims: 30
 
 translatedFrom: vi
-sourceHash: c3f2a89a328715e2
+sourceHash: ee507e2dd037cec2
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -197,8 +197,10 @@ The system has 15 property tests (fast-check, ≥100 iterations) fully listed in
 ## Context budgets and grounded extraction
 
 Set `LLM_CONTEXT_WINDOW_TOKENS` to the supported window of the deployed model.
-Known model configurations use a conservative application ceiling of 32,768 when
-no override is set. Custom model names require a configured window. A missing or
+Known model configurations use an application ceiling of 128,000 when no override
+is set (`gpt-4o-mini`, `gpt-4.1-nano`, the default Claude and Gemini models, and
+Llama 3.1 8B on NVIDIA), or 32,768 (Llama 3.1 8B on Workers AI). Custom model
+names require a configured window. A missing or
 invalid window makes each model call return `LLM_CONTEXT_LIMIT` before any network
 call; routes that never call a model (for example MCP `tools/list`) keep working. Before a
 network call, the provider counts serialized UTF-8 bytes as a conservative text

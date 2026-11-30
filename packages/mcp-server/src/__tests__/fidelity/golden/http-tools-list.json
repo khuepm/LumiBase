@@ -83,6 +83,23 @@
       }
     },
     {
+      "name": "analyzeExperiment",
+      "description": "Report an A/B experiment (#763): exposures, conversions, rate per arm, uplift and significance against control, and the recommended winner (null when the data does not support one yet).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "experimentId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "experimentId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "applyContentMigrationSchema",
       "description": "Create the collections, fields and relations a content migration needs. Additive only; existing fields are never changed. Entries are imported with `lumibase migrate --apply`.",
       "inputSchema": {
@@ -132,6 +149,44 @@
         "required": [
           "source",
           "contentTypes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "applyThemeOverrides",
+      "description": "Replace the site's Studio theme overrides ({ light, dark } maps of whitelisted CSS tokens). Changes every editor's Studio, so it needs approval.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "themeOverrides": {
+            "type": "object",
+            "properties": {
+              "light": {
+                "default": {},
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "dark": {
+                "default": {},
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "themeOverrides"
         ],
         "additionalProperties": false
       }
@@ -1641,6 +1696,26 @@
       }
     },
     {
+      "name": "mapDesignTokens",
+      "description": "Map design tokens (e.g. from a Figma import preview: colors with usage, fonts, radii) to Studio theme overrides (HSL triples, --radius length). Read-only; returns { light, rationale }.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tokens": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "tokens"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "planContentMigration",
       "description": "Plan a migration from another CMS (Contentful): map its content types to collections and fields, compared with the current schema. Read-only.",
       "inputSchema": {
@@ -1690,6 +1765,32 @@
         "required": [
           "source",
           "contentTypes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "promoteExperimentWinner",
+      "description": "Promote an A/B experiment's winning arm (#763): its overrides become the published page / item and the experiment completes. Changes live content, so it always waits for approval.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "experimentId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "arm": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+          },
+          "rationale": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "experimentId",
+          "arm"
         ],
         "additionalProperties": false
       }

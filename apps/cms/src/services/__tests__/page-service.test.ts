@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MemoryCacheProvider } from '@lumibase/runtime';
 import { activity } from '@lumibase/database';
-import { PAGE_ACTIVITY_COLLECTION, PageService, PageServiceError, snapshot, unpublishedSourceIssues } from '../page-service';
+import { PAGE_ACTIVITY_COLLECTION, PageService, PageServiceError, isUniqueViolation, snapshot, unpublishedSourceIssues } from '../page-service';
 import { negativePageKey } from '../negative-cache';
 
 type PageRow = {
@@ -224,5 +224,100 @@ describe('PageService activity trail (#986)', () => {
     const a = await snapshot({ slug: 's', title: 't', layoutConfig: { a: 1, b: { c: 2, d: 3 } } });
     const b = await snapshot({ slug: 's', title: 't', layoutConfig: { b: { d: 3, c: 2 }, a: 1 } });
     expect(a.layoutSha256).toBe(b.layoutSha256);
+  });
+});
+
+describe('PageService delivery purge (#684)', () => {
+  const existing = (): PageRow => ({
+    id: 'pg_1',
+    siteId: 'site-a',
+    slug: 'home',
+    title: 'Home',
+    layoutConfig: {},
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+
+  it('drops the site deliver tag on create, patch and delete', async () => {
+    const cache = new MemoryCacheProvider();
+    const purge = vi.spyOn(cache, 'invalidateByTag');
+    const store = { rows: [] as PageRow[] };
+    const svc = new PageService({ db: makeDb(store) as never, siteId: 'site-a', cache });
+
+    await svc.create({ slug: 'home', title: 'Home', layoutConfig: { sections: [] } });
+    expect(purge).toHaveBeenLastCalledWith('deliver:site-a');
+    purge.mockClear();
+
+    await svc.patch(store.rows[0]!.id, { title: 'Home 2' });
+    expect(purge).toHaveBeenCalledWith('deliver:site-a');
+    purge.mockClear();
+
+    await svc.delete(store.rows[0]!.id);
+    expect(purge).toHaveBeenCalledWith('deliver:site-a');
+  });
+
+  it('purges the edge copies of the site too', async () => {
+    const cache = new MemoryCacheProvider();
+    const edgeCache = { match: vi.fn(), put: vi.fn(), purge: vi.fn(async () => 0), purgeByTag: vi.fn(async () => true) };
+    const svc = new PageService({
+      db: makeDb({ rows: [existing()] }) as never,
+      siteId: 'site-a',
+      cache,
+      edgeCache: edgeCache as never,
+    });
+    await svc.patch('pg_1', { title: 'New' });
+    expect(edgeCache.purgeByTag.mock.calls.length + edgeCache.purge.mock.calls.length).toBeGreaterThan(0);
+  });
+
+  it('does not fail the write when the purge throws', async () => {
+    const cache = new MemoryCacheProvider();
+    vi.spyOn(cache, 'invalidateByTag').mockRejectedValue(new Error('redis down'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const svc = new PageService({ db: makeDb({ rows: [existing()] }) as never, siteId: 'site-a', cache });
+    await expect(svc.patch('pg_1', { title: 'New' })).resolves.toMatchObject({ title: 'New' });
+    warn.mockRestore();
+  });
+});
+
+describe('duplicate slug is a 409, not a 500', () => {
+  // drizzle >= 0.44 wraps the driver error: the message is `Failed query: …`
+  // and the Postgres error (code 23505) is the cause.
+  function drizzleUniqueError(): Error {
+    const pg = Object.assign(new Error('duplicate key value violates unique constraint "lumibase_pages_site_slug_unique"'), { code: '23505' });
+    return new Error('Failed query: insert into "lumibase_pages" (…) values (…)', { cause: pg });
+  }
+
+  it('recognises a unique violation on the error or its cause', () => {
+    expect(isUniqueViolation(Object.assign(new Error('x'), { code: '23505' }))).toBe(true);
+    expect(isUniqueViolation(drizzleUniqueError())).toBe(true);
+    expect(isUniqueViolation(new Error('Failed query: insert into "lumibase_pages"', { cause: Object.assign(new Error('boom'), { code: '23503' }) }))).toBe(false);
+    expect(isUniqueViolation(new Error('connection reset'))).toBe(false);
+    expect(isUniqueViolation(undefined)).toBe(false);
+  });
+
+  it('create maps a wrapped unique violation to CONFLICT 409', async () => {
+    const store = { rows: [] as PageRow[] };
+    const db = makeDb(store);
+    const svc = new PageService({
+      db: { ...db, transaction: async () => { throw drizzleUniqueError(); } } as never,
+      siteId: 'site-a',
+      cache: new MemoryCacheProvider(),
+    });
+    const err = await svc.create({ slug: 'home', title: 'Home', layoutConfig: { sections: [] } }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PageServiceError);
+    expect((err as PageServiceError).status).toBe(409);
+    expect((err as PageServiceError).code).toBe('CONFLICT');
+  });
+
+  it('other database errors are not turned into a conflict', async () => {
+    const store = { rows: [] as PageRow[] };
+    const db = makeDb(store);
+    const boom = new Error('Failed query: insert', { cause: Object.assign(new Error('timeout'), { code: '57014' }) });
+    const svc = new PageService({
+      db: { ...db, transaction: async () => { throw boom; } } as never,
+      siteId: 'site-a',
+      cache: new MemoryCacheProvider(),
+    });
+    await expect(svc.create({ slug: 'home', title: 'Home', layoutConfig: { sections: [] } })).rejects.toBe(boom);
   });
 });

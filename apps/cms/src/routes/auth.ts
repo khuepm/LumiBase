@@ -8,7 +8,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { roles, systemState, users, userSites } from '@lumibase/database';
 import type { AppEnv } from '../env';
 import { runDetached } from '../lib/detached';
-import { hashPassword, passwordNeedsRehash, targetPbkdf2Iterations, verifyPassword } from '../services/auth/password';
+import { hashPassword, passwordNeedsRehash, passwordPolicyKey, targetPasswordPolicy, verifyPassword, type PasswordHashPolicy } from '../services/auth/password';
 import { isSelfRegistrationEnabled } from '../services/auth/registration-settings';
 import { ensureSubscriberRole } from '../services/auth/frontend-role';
 import {
@@ -48,7 +48,8 @@ import {
   DEFAULT_REGISTRATION_RATE_LIMIT,
   TOKEN_CONSUME_RATE_LIMIT,
 } from '../modules/auth/registration-guard';
-import { consumeEmailVerification, consumePasswordReset } from '../services/auth/single-use-consume';
+import { consumeEmailVerification, consumeInviteAccept, consumePasswordReset } from '../services/auth/single-use-consume';
+import { verifyInviteAcceptToken } from '../services/auth/invite-accept';
 import {
   loginGuardMiddleware,
   loadLockoutPolicyFromSettings,
@@ -97,6 +98,39 @@ function isUniqueViolation(err: unknown): boolean {
   const code = (e: unknown): string | undefined =>
     e && typeof e === 'object' && 'code' in e ? String((e as { code: unknown }).code) : undefined;
   return code(err) === '23505' || code((err as { cause?: unknown })?.cause) === '23505';
+}
+
+/**
+ * Read and validate a JSON request body (#1046). A body that is not JSON, or
+ * that fails `schema`, answers 400 `VALIDATION` instead of letting a
+ * `SyntaxError` / `ZodError` escape to `app.onError` as a 500. Same shape as
+ * the passkey routes. The messages describe only the shape of the payload,
+ * never anything about an account, so they cannot be used to enumerate users.
+ */
+async function readJsonBody<S extends z.ZodType>(
+  c: Context<AppEnv>,
+  schema: S,
+): Promise<{ ok: true; data: z.infer<S> } | { ok: false; res: Response }> {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return {
+      ok: false,
+      res: c.json({ errors: [{ code: 'VALIDATION', message: 'Body must be valid JSON.' }] }, 400),
+    };
+  }
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      res: c.json(
+        { errors: parsed.error.issues.map((i) => ({ code: 'VALIDATION', message: i.message })) },
+        400,
+      ),
+    };
+  }
+  return { ok: true, data: parsed.data };
 }
 
 export const authRouter = new Hono<AppEnv>();
@@ -200,7 +234,9 @@ meRouter.post('/change-password', async (c) => {
     return c.json({ errors: [{ code: 'UNAUTHENTICATED', message: 'No active session.' }] }, 401);
   }
 
-  const input = changePasswordSchema.parse(await c.req.json());
+  const read = await readJsonBody(c, changePasswordSchema);
+  if (!read.ok) return read.res;
+  const input = read.data;
 
   const [user] = await db
     .select({ id: users.id, email: users.email, passwordHash: users.passwordHash })
@@ -228,7 +264,7 @@ meRouter.post('/change-password', async (c) => {
   });
   if (policyFailure) return c.json(passwordPolicyErrorBody(policyFailure), 400);
 
-  const passwordHash = await hashPassword(input.newPassword, targetPbkdf2Iterations(c.env as unknown as Record<string, unknown>));
+  const passwordHash = await hashPassword(input.newPassword, targetPasswordPolicy(c.env as unknown as Record<string, unknown>));
   const now = new Date();
   await db
     .update(users)
@@ -487,7 +523,8 @@ function setRefreshCookie(c: Context<AppEnv>, token: string, audience: string): 
 }
 
 /** Clear the refresh cookie using the same path/domain it was set with. */
-function clearRefreshCookie(c: Context<AppEnv>): void {
+/** Expire the refresh cookie (also used by `routes/account-deletion.ts`). */
+export function clearRefreshCookie(c: Context<AppEnv>): void {
   const { path, domain } = refreshCookieBase(c);
   deleteCookie(c, REFRESH_COOKIE, { path, ...(domain ? { domain } : {}) });
 }
@@ -673,7 +710,7 @@ authRouter.post('/register', async (c) => {
     .limit(1);
 
   if (!existing) {
-    const passwordHash = await hashPassword(input.password, targetPbkdf2Iterations(c.env as unknown as Record<string, unknown>));
+    const passwordHash = await hashPassword(input.password, targetPasswordPolicy(c.env as unknown as Record<string, unknown>));
     // (1) Server-resolved least-privilege role. Never from the body.
     const subscriberRoleId = await ensureSubscriberRole(db, siteId);
 
@@ -823,7 +860,7 @@ authRouter.post('/verify-email', async (c) => {
   if (user.status === 'active') {
     return c.json({ data: { status: 'already_verified' } });
   }
-  if (user.status === 'suspended') {
+  if (user.status === 'suspended' || user.status === 'deleted') {
     return c.json(
       { errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] },
       403,
@@ -900,8 +937,9 @@ authRouter.post('/resend-verification', async (c) => {
     );
   }
 
-  const body = await c.req.json();
-  const input = resendVerificationSchema.parse(body);
+  const read = await readJsonBody(c, resendVerificationSchema);
+  if (!read.ok) return read.res;
+  const input = read.data;
   const emailLower = normalizeEmail(input.email);
   // #794: resolve the account under the instance email identity mode
   // (`root` mode matches any +tag / Gmail-dot alias of the stored address).
@@ -915,8 +953,9 @@ authRouter.post('/resend-verification', async (c) => {
 
   // Eligible = exists, not yet activated, and password-based (a self-service
   // registrant). Active accounts have nothing to verify; passwordless
-  // accounts (SSO / staff invite) use a different onboarding path.
-  if (user && user.status !== 'active' && user.passwordHash) {
+  // accounts (SSO / staff invite) use a different onboarding path; suspended
+  // and deleted (#1049) accounts are not mailed a link at all.
+  if (user && user.status === 'invited' && user.passwordHash) {
     const jwtSecret = c.env.JWT_SECRET || process.env.JWT_SECRET;
     if (jwtSecret) {
       const token = await signVerificationToken({ userId: user.id, siteId }, jwtSecret);
@@ -1003,8 +1042,9 @@ authRouter.post('/forgot-password', async (c) => {
     );
   }
 
-  const body = await c.req.json();
-  const input = forgotPasswordSchema.parse(body);
+  const read = await readJsonBody(c, forgotPasswordSchema);
+  if (!read.ok) return read.res;
+  const input = read.data;
   const emailLower = normalizeEmail(input.email);
   // #794: resolve the account under the instance email identity mode
   // (`root` mode matches any +tag / Gmail-dot alias of the stored address).
@@ -1080,8 +1120,9 @@ authRouter.post('/reset-password', async (c) => {
     );
   }
 
-  const body = await c.req.json();
-  const input = resetPasswordSchema.parse(body);
+  const read = await readJsonBody(c, resetPasswordSchema);
+  if (!read.ok) return read.res;
+  const input = read.data;
 
   const claims = await verifyPasswordResetToken(input.token, jwtSecret);
   // Reject expired / tampered / wrong-audience / cross-tenant tokens with
@@ -1111,7 +1152,7 @@ authRouter.post('/reset-password', async (c) => {
       400,
     );
   }
-  if (user.status === 'suspended') {
+  if (user.status === 'suspended' || user.status === 'deleted') {
     return c.json(
       { errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] },
       403,
@@ -1129,7 +1170,7 @@ authRouter.post('/reset-password', async (c) => {
   const policyFailure = await checkNewPassword(c, input.password, { userInputs: [user.email] });
   if (policyFailure) return c.json(passwordPolicyErrorBody(policyFailure), 400);
 
-  const passwordHash = await hashPassword(input.password, targetPbkdf2Iterations(c.env as unknown as Record<string, unknown>));
+  const passwordHash = await hashPassword(input.password, targetPasswordPolicy(c.env as unknown as Record<string, unknown>));
   // Single winner (#732): compare-and-swap on the session generation read
   // above. A concurrent request with the same link already bumped it, so
   // this one updates nothing and the link reads as spent.
@@ -1161,6 +1202,105 @@ authRouter.post('/reset-password', async (c) => {
   return c.json({ data: { status: 'reset' } });
 });
 
+const acceptInviteSchema = z.object({
+  token: z.string().min(1),
+  // Bounded here; the password policy (#733) runs once the token is valid.
+  password: NewPasswordInputSchema,
+  firstName: z.string().trim().min(1).max(100).optional(),
+  lastName: z.string().trim().min(1).max(100).optional(),
+});
+
+/**
+ * `POST /api/v1/auth/accept-invite` — public. Consumes the link from a
+ * teammate-invite email ({@link import('../services/auth/invite-accept')}):
+ * sets the invitee's first password and flips the account `invited → active`
+ * in one conditional update, so the link is single use. The invitee then signs
+ * in normally (2FA enrollment rules apply as for any account).
+ *
+ * The token is not tied to the request tenant: the account is
+ * instance-global, the token is signed and audience-pinned, and the Studio
+ * page that consumes it has no site context before the first sign-in. The
+ * response carries the admin path so that page can send the invitee to the
+ * login screen.
+ */
+authRouter.post('/accept-invite', async (c) => {
+  const db = c.get('db');
+  const ip = extractClientIp(c);
+  const userAgent = c.req.header('user-agent') ?? null;
+
+  const rate = await checkAuthFlowRate(c.get('runtime'), 'invite-accept-rate', c.get('siteId'), ip, TOKEN_CONSUME_RATE_LIMIT);
+  if (!rate.allowed) {
+    return rateLimitedResponse(c, rate.retryAfterSeconds, 'Too many requests. Please try again later.');
+  }
+
+  const jwtSecret = c.env.JWT_SECRET || process.env.JWT_SECRET;
+  if (!jwtSecret) {
+    return c.json(
+      { errors: [{ code: 'AUTH_NOT_CONFIGURED', message: 'JWT_SECRET configuration missing.' }] },
+      500,
+    );
+  }
+
+  const read = await readJsonBody(c, acceptInviteSchema);
+  if (!read.ok) return read.res;
+  const input = read.data;
+
+  const invalid = () =>
+    c.json(
+      {
+        errors: [
+          {
+            code: 'INVALID_TOKEN',
+            message: 'This invitation link is invalid, expired or already used. Ask for a new invitation.',
+          },
+        ],
+      },
+      400,
+    );
+
+  const claims = await verifyInviteAcceptToken(input.token, jwtSecret);
+  if (!claims) return invalid();
+
+  const [invitee] = await db
+    .select({ id: users.id, address: users.email, firstName: users.firstName, lastName: users.lastName })
+    .from(users)
+    .where(eq(users.id, claims.userId))
+    .limit(1);
+  if (!invitee) return invalid();
+
+  const policyFailure = await checkNewPassword(c, input.password, {
+    userInputs: [invitee.address, input.firstName ?? invitee.firstName ?? '', input.lastName ?? invitee.lastName ?? ''],
+  });
+  if (policyFailure) return c.json(passwordPolicyErrorBody(policyFailure), 400);
+
+  const passwordHash = await hashPassword(input.password, targetPasswordPolicy(c.env as unknown as Record<string, unknown>));
+  const won = await consumeInviteAccept(db, {
+    userId: invitee.id,
+    passwordHash,
+    firstName: input.firstName,
+    lastName: input.lastName,
+  });
+  if (!won) return invalid();
+
+  await new AuditLogger({ db, siteId: claims.siteId }).write({
+    event: 'invite_accepted',
+    actorEmail: invitee.address,
+    ip,
+    userAgent,
+    requestId: c.get('requestId') ?? null,
+    metadata: { userId: invitee.id, siteId: claims.siteId },
+  });
+
+  const [state] = await db
+    .select({ adminPath: systemState.adminPath })
+    .from(systemState)
+    .where(eq(systemState.id, 'singleton'))
+    .limit(1);
+
+  return c.json({ data: { status: 'accepted', email: invitee.address, adminPath: state?.adminPath ?? null } });
+});
+
+
 // Login Guard middleware (admin-setup-wizard task 6.1; Req 7.3, 8.3;
 // design §6.2). Mounted on `/login` only — the rate-limit and account
 // lockout checks are scoped to this single route. The middleware
@@ -1185,18 +1325,18 @@ authRouter.use('/login', loginGuardMiddleware());
  * cold-start cost doesn't pad the first successful login.
  */
 // Keyed by work factor (#994): the dummy must cost what a real account's hash
-// costs, or a raised PASSWORD_PBKDF2_ITERATIONS would make unknown emails
+// costs (per scheme and cost, B230), or a different policy would make unknown emails
 // answer faster than known ones.
-const DUMMY_PASSWORD_HASHES = new Map<number, string>();
-async function getDummyPasswordHash(iterations: number): Promise<string> {
-  const cached = DUMMY_PASSWORD_HASHES.get(iterations);
+const DUMMY_PASSWORD_HASHES = new Map<string, string>();
+async function getDummyPasswordHash(policy: PasswordHashPolicy): Promise<string> {
+  const cached = DUMMY_PASSWORD_HASHES.get(passwordPolicyKey(policy));
   if (cached) return cached;
   const seed = crypto.getRandomValues(new Uint8Array(32));
   const seedStr = Array.from(seed)
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
-  const hash = await hashPassword(seedStr, iterations);
-  DUMMY_PASSWORD_HASHES.set(iterations, hash);
+  const hash = await hashPassword(seedStr, policy);
+  DUMMY_PASSWORD_HASHES.set(passwordPolicyKey(policy), hash);
   return hash;
 }
 
@@ -1235,8 +1375,9 @@ authRouter.post('/login', async (c) => {
 
   // Hono caches the parsed body, so this re-read doesn't re-parse the
   // stream that the LoginGuard middleware consumed.
-  const body = await c.req.json();
-  const input = loginSchema.parse(body);
+  const read = await readJsonBody(c, loginSchema);
+  if (!read.ok) return read.res;
+  const input = read.data;
 
   // Email normalisation (admin-setup-wizard Req 7.1, design §6.5):
   // delegate to the shared `normalizeEmail` helper so the
@@ -1302,7 +1443,7 @@ authRouter.post('/login', async (c) => {
     // missing-user branch matches the existing-user branch in CPU
     // time (Req 7.5). The verify always returns false, but we don't
     // even check the result — the only point is the wall clock.
-    await verifyPassword(input.password, await getDummyPasswordHash(targetPbkdf2Iterations(c.env as unknown as Record<string, unknown>)));
+    await verifyPassword(input.password, await getDummyPasswordHash(targetPasswordPolicy(c.env as unknown as Record<string, unknown>)));
 
     await recordLoginFailure(
       db,
@@ -1380,16 +1521,16 @@ authRouter.post('/login', async (c) => {
     );
   }
 
-  // Re-hash on a successful login when the stored hash uses fewer PBKDF2
-  // iterations than the configured target (#994). Best-effort: a failed write
+  // Re-hash on a successful login when the stored hash uses a weaker or different
+  // scheme or cost than the configured target (#994, B230). Best-effort: a failed write
   // never fails the login, and the password itself is unchanged, so sessions
   // and tokenVersion are left alone.
-  const targetIterations = targetPbkdf2Iterations(c.env as unknown as Record<string, unknown>);
-  if (passwordNeedsRehash(user.passwordHash, targetIterations)) {
+  const targetPolicy = targetPasswordPolicy(c.env as unknown as Record<string, unknown>);
+  if (passwordNeedsRehash(user.passwordHash, targetPolicy)) {
     try {
       await db
         .update(users)
-        .set({ passwordHash: await hashPassword(input.password, targetIterations) })
+        .set({ passwordHash: await hashPassword(input.password, targetPolicy) })
         .where(eq(users.id, user.id));
     } catch (err) {
       console.warn('[auth] password re-hash failed', formatSafeError(err));

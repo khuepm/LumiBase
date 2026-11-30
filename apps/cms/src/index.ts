@@ -35,6 +35,7 @@ import { authRouter, meRouter } from './routes/auth';
 import { tfaAuthRouter, tfaMeRouter } from './routes/tfa';
 import { securityHistoryRouter } from './modules/security-history/routes';
 import { passkeyAuthRouter, passkeyMeRouter } from './routes/passkeys';
+import { accountDeletionRouter } from './routes/account-deletion';
 import { adminSecurityRouter } from './routes/admin-security';
 import { adminEmailIdentityRouter } from './routes/admin-email-identity';
 import { adminPasswordPolicyRouter } from './routes/admin-password-policy';
@@ -52,6 +53,12 @@ import { consentRouter } from './routes/consent';
 import { dataExportRouter } from './routes/data-export';
 import { restrictionRouter } from './routes/restriction';
 import { retentionRouter } from './routes/retention';
+import { personalisationRouter } from './modules/personalisation/routes';
+import { commerceRouter } from './modules/commerce/routes';
+import { commerceWebhookRouter } from './modules/commerce/webhook';
+import { experimentsRouter } from './modules/experiments/routes';
+import { experimentEventsPublicRouter } from './modules/experiments/beacon';
+import { figmaRouter } from './modules/figma/routes';
 import { emailPublicRouter } from './routes/email-public';
 import { deliverRouter } from './routes/deliver';
 import { deploymentsRouter, deploymentsWebhookRouter } from './routes/deployments';
@@ -124,8 +131,7 @@ import {
   gitRouter,
   gitPublicRouter,
 } from './modules/git-integration/routes';
-import { formatSafeError } from '@lumibase/contracts/utils';
-import { captureOpsError } from './modules/ops/capture';
+import { appErrorHandler } from './lib/app-error-handler';
 import { opsRouter } from './modules/ops/routes';
 import { ENTITLEMENT_DIMENSIONS } from '@lumibase/contracts/platform';
 
@@ -307,6 +313,8 @@ meRouter.route('/', tfaMeRouter);
 meRouter.route('/', passkeyMeRouter);
 // Linked social identities (#736): list / link / unlink.
 meRouter.route('/identities', socialIdentitiesRouter);
+// Self-service account deletion (#1049): preflight, passkey step-up, delete.
+meRouter.route('/delete', accountDeletionRouter);
 api.route('/me', meRouter);
 // `/me/consents` — self-service consent management (GDPR Art. 7, PDPD).
 // Separate router from `meRouter`; mounted under the same authenticated `api`
@@ -322,6 +330,12 @@ api.route('/me/restriction', restrictionRouter);
 api.route('/me/automated-decisions', automatedDecisionsRouter);
 // `/retention` — admin general data-retention pruning (site-admin only).
 api.route('/retention', retentionRouter);
+// Audience rules + content variants (#762), site admin.
+api.route('/personalisation', personalisationRouter);
+// Commerce adapters (#764): Medusa / Shopify connection + sync, site admin.
+api.route('/integrations/commerce', commerceRouter);
+// A/B experiments + Insights report (#763), site admin.
+api.route('/experiments', experimentsRouter);
 api.route('/collections', collectionsRouter);
 api.route('/relations', relationsRouter);
 api.route('/pages', pagesRouter);
@@ -478,6 +492,8 @@ api.route('/firebase-sync', lumibaseFirebaseSyncRouter);
 // `requireSiteAdmin()` gate. The public OAuth-callback + webhook routes are
 // mounted above on the top-level `app` and win for their disjoint leaf paths.
 api.route('/integrations/git', gitRouter);
+// Figma → block template import (#758), site admin.
+api.route('/integrations/figma', figmaRouter);
 
 // Chat agent admin surface (#711): install Slack / webhook integrations and
 // link chat users — `/api/v1/chat-agent/integrations*`, site admins only.
@@ -524,6 +540,14 @@ app.route('/api/v1/deliver', deliverRouter);
 app.use('/api/v1/pageviews/:site_id/hit', withDb(), withRateLimit());
 app.route('/api/v1/pageviews', pageviewsPublicRouter);
 
+// Commerce provider webhooks (#764) — signed, unauthenticated, site in the URL.
+app.use('/api/v1/commerce-webhooks/:site_id/:provider', withDb(), withRateLimit());
+app.route('/api/v1/commerce-webhooks', commerceWebhookRouter);
+// Public experiment beacon (#763) — exposures / conversions, same shape and
+// guards as the pageview beacon (site in the URL, unauthenticated).
+app.use('/api/v1/experiment-events/:site_id', withDb(), withRateLimit());
+app.route('/api/v1/experiment-events', experimentEventsPublicRouter);
+
 // RFC 9728 Protected Resource Metadata for the MCP endpoint (#346). Public
 // (discovery precedes the token) but tenant-resolved: the issuer list is per site.
 app.use('/.well-known/oauth-protected-resource', withTenant(), withDb(), withTenantExists());
@@ -535,15 +559,7 @@ app.route('/api/v1', api);
 app.notFound((c) =>
   c.json({ errors: [{ code: 'NOT_FOUND', message: 'Route not found.' }] }, 404),
 );
-app.onError((err, c) => {
-  const requestId = c.get('requestId');
-  console.error('[lumibase-cms] unhandled error', { requestId, err: formatSafeError(err) });
-  captureOpsError(c, { err, status: 500, errorCode: 'INTERNAL' });
-  return c.json(
-    { errors: [{ code: 'INTERNAL', message: 'Internal Server Error', requestId }] },
-    500,
-  );
-});
+app.onError(appErrorHandler);
 
 export default app;
 

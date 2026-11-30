@@ -27,3 +27,5 @@ export * from './ops';
 export * from './activation';
 export * from './social-auth';
 export * from './locale-generation';
+export * from './personalisation';
+export * from './experiments';

@@ -1,0 +1,168 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Hono } from 'hono';
+import { eq, inArray } from 'drizzle-orm';
+import { organizationMembers, organizations, sites, userSites, users, type Database } from '@lumibase/database';
+import { MemoryCacheProvider, MemoryRateLimiter } from '@lumibase/runtime';
+
+import type { AppEnv } from '../../env';
+import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
+import { usersRouter } from '../users';
+import { provisionSite } from '../../services/site-provisioning';
+
+/**
+ * Top-down delegation for site members (#1067). An admin of one site manages
+ * that site's members only: roles from this site, nobody who outranks the
+ * site (bootstrap, organization owner/admin), and no account-wide status
+ * change for someone who also belongs to another site. An organization owner
+ * is not limited by any of it.
+ *
+ * Skips without DATABASE_URL (see `__tests__/helpers/db-harness.ts`).
+ */
+
+const ORG = 'org_delegation';
+const SITE_A = 'site_delegation_a';
+const SITE_B = 'site_delegation_b';
+const SITE_ADMIN = 'user_delegation_site_admin';
+const OWNER = 'user_delegation_owner';
+const MEMBER = 'user_delegation_member';
+const MULTI = 'user_delegation_multi';
+const ALL_USERS = [SITE_ADMIN, OWNER, MEMBER, MULTI];
+
+interface UserRow {
+  id: string;
+  organizationRole: 'owner' | 'admin' | null;
+  manageable: boolean;
+}
+
+describe.skipIf(!hasDbIntegrationUrl)('/users delegation (Postgres)', () => {
+  let db: Database;
+  let app: Hono<AppEnv>;
+  let roleA: { admin: string; member: string };
+  let roleB: { admin: string; member: string };
+
+  const clean = async (): Promise<void> => {
+    await db.delete(sites).where(inArray(sites.id, [SITE_A, SITE_B]));
+    await db.delete(organizations).where(eq(organizations.id, ORG));
+    await db.delete(users).where(inArray(users.id, ALL_USERS));
+  };
+
+  const call = (actor: string, method: string, path: string, body?: unknown): Promise<Response> =>
+    Promise.resolve(
+      app.request(`/api/v1/users${path}`, {
+        method,
+        headers: { 'content-type': 'application/json', 'X-Lumi-Site': SITE_A, 'x-test-actor': actor },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+    );
+
+  const errorCode = async (res: Response): Promise<string | undefined> =>
+    ((await res.json()) as { errors?: Array<{ code: string }> }).errors?.[0]?.code;
+
+  const statusOf = async (id: string) =>
+    (await db.select({ status: users.status }).from(users).where(eq(users.id, id)))[0]?.status;
+
+  beforeAll(async () => {
+    db = await connectDbIntegration('users-delegation');
+    app = new Hono<AppEnv>();
+    app.use('*', async (c, next) => {
+      c.set('db', db);
+      c.set('systemDb', db);
+      c.set('runtime', { cache: new MemoryCacheProvider(), rateLimiter: new MemoryRateLimiter() } as never);
+      c.set('siteId', c.req.header('X-Lumi-Site') ?? '');
+      const actor = c.req.header('x-test-actor') ?? '';
+      c.set('auth', { userId: actor, roles: [], raw: {} } as never);
+      // Both actors pass `requireSiteAdmin`; the delegation rules are what differ.
+      c.set('access', { admin: true } as never);
+      await next();
+    });
+    app.route('/api/v1/users', usersRouter);
+  });
+
+  beforeEach(async () => {
+    await clean();
+    await db.insert(organizations).values({ id: ORG, slug: ORG, name: 'Delegation' });
+    const a = await provisionSite(db, { id: SITE_A, name: 'Site A', organizationId: ORG });
+    const b = await provisionSite(db, { id: SITE_B, name: 'Site B', organizationId: ORG });
+    roleA = { admin: a.administratorRoleId, member: a.memberRoleId };
+    roleB = { admin: b.administratorRoleId, member: b.memberRoleId };
+    await db.insert(users).values(ALL_USERS.map((id) => ({ id, email: `${id}@example.test`, status: 'active' })));
+    await db.insert(userSites).values([
+      { userId: SITE_ADMIN, siteId: SITE_A, roleId: roleA.admin },
+      { userId: OWNER, siteId: SITE_A, roleId: roleA.admin },
+      { userId: MEMBER, siteId: SITE_A, roleId: roleA.member },
+      { userId: MULTI, siteId: SITE_A, roleId: roleA.member },
+      { userId: MULTI, siteId: SITE_B, roleId: roleB.member },
+    ]);
+    await db.insert(organizationMembers).values({ organizationId: ORG, userId: OWNER, role: 'owner' });
+  });
+
+  afterAll(async () => {
+    if (db) await clean();
+  });
+
+  it('refuses a role from another site, on update and on invite', async () => {
+    const res = await call(SITE_ADMIN, 'PATCH', `/${MEMBER}`, { roleId: roleB.admin });
+    expect(res.status).toBe(400);
+    expect(await errorCode(res)).toBe('ROLE_NOT_IN_SITE');
+
+    const invite = await call(OWNER, 'POST', '/invite', { email: 'new-delegation@example.test', roleId: roleB.admin });
+    expect(invite.status).toBe(400);
+    expect(await errorCode(invite)).toBe('ROLE_NOT_IN_SITE');
+  });
+
+  it('lets a site admin promote a member to administrator of this site', async () => {
+    const res = await call(SITE_ADMIN, 'PATCH', `/${MEMBER}`, { roleId: roleA.admin, status: 'active' });
+    expect(res.status).toBe(200);
+    const [row] = await db.select({ roleId: userSites.roleId }).from(userSites)
+      .where(eq(userSites.userId, MEMBER));
+    expect(row?.roleId).toBe(roleA.admin);
+  });
+
+  it('keeps a site admin from changing, removing or impersonating an organization owner', async () => {
+    for (const [method, path, body] of [
+      ['PATCH', `/${OWNER}`, { roleId: roleA.member }],
+      ['PATCH', `/${OWNER}`, { status: 'suspended' }],
+      ['DELETE', `/${OWNER}`, undefined],
+      ['POST', `/${OWNER}/impersonate`, undefined],
+    ] as const) {
+      const res = await call(SITE_ADMIN, method, path, body);
+      expect(res.status, `${method} ${path}`).toBe(403);
+      expect(await errorCode(res)).toBe('OUTRANKS_SCOPE');
+    }
+    expect(await statusOf(OWNER)).toBe('active');
+  });
+
+  it('keeps a site admin from changing the account status of a member of another site', async () => {
+    const res = await call(SITE_ADMIN, 'PATCH', `/${MULTI}`, { status: 'suspended' });
+    expect(res.status).toBe(403);
+    expect(await errorCode(res)).toBe('STATUS_OUTSIDE_SCOPE');
+    expect(await statusOf(MULTI)).toBe('active');
+
+    // The unchanged status the Studio sends with a role change is not a change.
+    const roleOnly = await call(SITE_ADMIN, 'PATCH', `/${MULTI}`, { roleId: roleA.admin, status: 'active' });
+    expect(roleOnly.status).toBe(200);
+  });
+
+  it('lets a site admin suspend a member of this site only', async () => {
+    const res = await call(SITE_ADMIN, 'PATCH', `/${MEMBER}`, { status: 'suspended' });
+    expect(res.status).toBe(200);
+    expect(await statusOf(MEMBER)).toBe('suspended');
+  });
+
+  it('does not limit an organization owner', async () => {
+    expect((await call(OWNER, 'PATCH', `/${MULTI}`, { status: 'suspended' })).status).toBe(200);
+    expect(await statusOf(MULTI)).toBe('suspended');
+    expect((await call(OWNER, 'PATCH', `/${SITE_ADMIN}`, { roleId: roleA.member })).status).toBe(200);
+  });
+
+  it('lists the organization role and what the caller may manage', async () => {
+    const asSiteAdmin = (await (await call(SITE_ADMIN, 'GET', '')).json()) as { data: UserRow[] };
+    const owner = asSiteAdmin.data.find((u) => u.id === OWNER);
+    expect(owner?.organizationRole).toBe('owner');
+    expect(owner?.manageable).toBe(false);
+    expect(asSiteAdmin.data.find((u) => u.id === MEMBER)?.manageable).toBe(true);
+
+    const asOwner = (await (await call(OWNER, 'GET', '')).json()) as { data: UserRow[] };
+    expect(asOwner.data.every((u) => u.manageable)).toBe(true);
+  });
+});

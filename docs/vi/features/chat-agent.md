@@ -144,7 +144,7 @@ cũ ngừng xác minh được ngay.
 
 ## Nâng cấp
 
-Migration `0046_chat_agent` thêm ba bảng và không thay đổi gì có sẵn. Áp lại
+Migration `0057_chat_agent` thêm ba bảng và không thay đổi gì có sẵn. Áp lại
 `rls-policies.sql` sau khi migrate, như sau mọi lần nâng cấp. Đặt
 `ENCRYPTION_KEY` (vốn đã bắt buộc với Git integration) trước khi cài một
 integration.

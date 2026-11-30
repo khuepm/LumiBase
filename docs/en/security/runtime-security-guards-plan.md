@@ -1,11 +1,11 @@
 ---
-version: 7
-lastUpdated: 2026-11-14T02:15:35.397Z
+version: 9
+lastUpdated: 2026-11-29T15:26:01.109Z
 sourceLang: en
-contentHash: 40ce7652d5196dc5
-codeVerified: 2026-11-14T02:15:35.397Z
-codeVerifiedHash: 40ce7652d5196dc5
-codeVerifiedClaims: 36
+contentHash: a504a2f8b293a3cc
+codeVerified: 2026-11-29T15:26:01.109Z
+codeVerifiedHash: a504a2f8b293a3cc
+codeVerifiedClaims: 38
 ---
 
 # Task/Plan: Runtime security guards for LumiBase
@@ -79,7 +79,7 @@ team can understand, review, and later enforce Harness usage of it.
    (and its script executed) under the app origin when opened top-level. Full
    detail, including magic-byte sniffing, the polyglot corpus and the SVG
    sanitiser: [upload-security.md](./upload-security.md). This composes with the global CSP
-   (`script-src 'self'`, no `unsafe-inline`) as defense-in-depth. The storage
+   (`script-src 'self' blob:`, no `unsafe-inline`) as defense-in-depth. The storage
    adapters map the logical `contentType` onto the native R2 `httpMetadata` /
    S3 `ContentType` field so the served `Content-Type` round-trips correctly
    (previously it was written only to custom metadata and came back undefined).
@@ -167,7 +167,7 @@ Every `ItemService` construction goes through two explicit helpers in
   `overrides` cannot accidentally drop enforcement.
 - **`itemServiceForSystem(deps, reason)`** — used for system/background flows. It
   requires a `SystemContextReason` (`'scheduler'` | `'background-worker'` |
-  `'compliance-erasure'` | `'semantic-drift-scan'`) so the author must **state why** the fail-open posture
+  `'compliance-erasure'` | `'semantic-drift-scan'` | `'commerce-sync'`) so the author must **state why** the fail-open posture
   is safe.
 
 The regression test `apps/cms/src/__tests__/item-service-rbac-context.test.ts`
@@ -189,6 +189,7 @@ re-introduce a fail-open path without a reviewer noticing.
 | `services/agent-run-worker.ts` | principal (`itemServiceForPrincipal`) when the job carries a user or API-key principal; otherwise system `background-worker` | a job with a user or API-key principal enforces that principal's row/field RBAC, as the request path does (#580); reconciler (agent-role) and legacy capability-snapshot jobs have no principal and are gated by the harness (HITL/autonomy, agent role); a `dev` principal (development runtime + `admin` role only) resolves to a full admin bundle with no persisted role, so it keeps the system posture |
 | `services/erasure-service.ts` | system `compliance-erasure` | erasure/SAR gated by admin + dual-control at the service layer |
 | `services/review-content-access.ts` (`reviewContentAccessForDriftScan`) | system `semantic-drift-scan` | semantic drift pass (J12): reads only the rule's fields minus pinned fields, writes no item; sending content is gated by `aiDecisions.enabled` + `aiDecisions.drift` |
+| `modules/commerce/http.ts` (`syncDeps`) | request for the site-admin full sync; system `commerce-sync` for the provider webhook | the webhook has no principal: its signature must match the site's secret, it only names a product that is then re-read from the provider, and only the provider-owned rows of `commerce_products` / `commerce_promotions` are written (#764) |
 
 ### Checklist when adding a new ItemService
 

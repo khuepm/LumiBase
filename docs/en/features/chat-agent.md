@@ -142,7 +142,7 @@ and the old one stops verifying at once.
 
 ## Upgrading
 
-Migration `0046_chat_agent` adds the three tables and changes nothing that
+Migration `0057_chat_agent` adds the three tables and changes nothing that
 exists. Re-apply `rls-policies.sql` after migrating, as after every upgrade.
 Set `ENCRYPTION_KEY` (already required by Git integrations) before installing
 an integration.

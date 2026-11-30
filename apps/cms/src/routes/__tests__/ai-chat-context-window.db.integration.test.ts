@@ -46,14 +46,15 @@ const SITE = 'site_582_ctx';
 const OTHER_SITE = 'site_582_other';
 const ADMIN = 'usr_582_admin';
 const ADMIN_ROLE = 'role_582_admin';
-// The window under test is the message cap (COPILOT_HISTORY_MAX_MESSAGES), not the
-// token budget: the default 32k budget is mostly spent on the tool catalogue, so
-// every new skill would otherwise trim this history further. Budget trimming is
-// covered by the unit tests of `boundLLMContext`.
+// The window under test is the 20-message history cap (#582), on the stock
+// configuration (no LLM_CONTEXT_WINDOW_TOKENS). The default model's window must
+// leave room for the system prompt, the whole tool catalogue and 20 history
+// messages: under the old flat 32k default the catalogue alone took ~28 KB and
+// silently trimmed this history (byte-budget trimming itself is covered by
+// llm-context-budget.test.ts).
 const ENV = {
   LLM_PROVIDER: 'openai',
   OPENAI_API_KEY: 'sk-test-582-canary-not-a-key',
-  LLM_CONTEXT_WINDOW_TOKENS: '128000',
 };
 
 interface SentBody {
