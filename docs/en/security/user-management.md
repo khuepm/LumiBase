@@ -1,11 +1,11 @@
 ---
-version: 23
-lastUpdated: 2026-11-29T09:09:58.813Z
+version: 24
+lastUpdated: 2026-11-30T04:24:22.991Z
 sourceLang: en
-contentHash: 618cb9d283f49ec4
-codeVerified: 2026-11-29T09:09:58.813Z
-codeVerifiedHash: 618cb9d283f49ec4
-codeVerifiedClaims: 154
+contentHash: 661f96e966e23f38
+codeVerified: 2026-11-30T04:24:22.991Z
+codeVerifiedHash: 661f96e966e23f38
+codeVerifiedClaims: 156
 ---
 
 # User Management Best Practices
@@ -673,7 +673,35 @@ admin. The roles, highest first (a new row defaults to `member`):
   refused with `409 LAST_OWNER`.
 - The membership rows exist from the start but act for nothing while the
   account is `invited`: organization authority requires `status: 'active'`.
-- Admin roles scoped to one site or project are not available in setup yet.
+- Setup creates one site, so `admin` there is already scoped to it. Admin of
+  another site is granted later from that site's **Users** page (see below).
+
+### Admin scope and delegation
+
+Admin authority follows the existing data model; there is no separate project
+tier below a site:
+
+| Tier | How it is held | Administers |
+|------|----------------|-------------|
+| Organization | `organization_members` role `owner` or `admin`, or the bootstrap admin | Every site of the organization (inherited administrator role, audited as `organization_site_access`) |
+| Site | `user_sites` / `user_roles` with that site's `administrator` role | That one site |
+| Member | Any other role of the site | What the role's policies allow |
+
+Authority is delegated downward only:
+
+- Organization owners and admins are managed at `/api/v1/orgs/:orgId/members`.
+  Only an owner can add, change or remove an owner, and `LAST_OWNER` applies.
+- On `/api/v1/users` (`requireSiteAdmin`), the `roleId` on invite and update
+  must be one of the active site's roles, or `400 ROLE_NOT_IN_SITE`.
+- A site-scoped admin (not an organization owner/admin) cannot update, remove
+  or impersonate the bootstrap admin or an owner/admin of the site's
+  organization: `403 OUTRANKS_SCOPE`.
+- Account `status` is account-wide, so a site-scoped admin can change it only
+  for someone who belongs to no other site: `403 STATUS_OUTSIDE_SCOPE`.
+  Sending the unchanged status with a role change is not a change.
+- `GET /api/v1/users` returns `organizationRole` (`owner`, `admin` or null) and
+  `manageable` for each member. Studio's Users page shows the organization role
+  and offers no edit or remove action on members the caller cannot manage.
 
 ---
 

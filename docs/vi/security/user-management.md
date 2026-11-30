@@ -1,14 +1,14 @@
 ---
-version: 23
-lastUpdated: 2026-11-29T09:09:58.813Z
+version: 24
+lastUpdated: 2026-11-30T04:24:22.991Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 618cb9d283f49ec4
+sourceHash: 661f96e966e23f38
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T09:09:58.813Z
-codeVerifiedHash: 618cb9d283f49ec4
-codeVerifiedClaims: 154
+codeVerified: 2026-11-30T04:24:22.991Z
+codeVerifiedHash: 661f96e966e23f38
+codeVerifiedClaims: 156
 ---
 
 # User Management Best Practices
@@ -678,7 +678,37 @@ bootstrap admin. Các role, từ cao xuống thấp (một dòng mới mặc đ�
   `409 LAST_OWNER`.
 - Các dòng membership có ngay từ đầu nhưng không có tác dụng khi tài khoản còn
   `invited`: quyền organization yêu cầu `status: 'active'`.
-- Role admin giới hạn theo một site hoặc project chưa có trong setup.
+- Setup chỉ tạo một site, nên `admin` ở đó vốn đã giới hạn trong site này.
+  Quyền admin cho site khác được cấp sau, từ trang **Users** của site đó (xem
+  bên dưới).
+
+### Phạm vi admin và phân quyền
+
+Quyền admin đi theo mô hình dữ liệu hiện có; không có cấp project riêng dưới
+site:
+
+| Cấp | Cách nắm giữ | Quản trị |
+|------|----------------|-------------|
+| Organization | `organization_members` role `owner` hoặc `admin`, hoặc bootstrap admin | Mọi site của organization (role administrator kế thừa, ghi audit `organization_site_access`) |
+| Site | `user_sites` / `user_roles` với role `administrator` của site đó | Chỉ site đó |
+| Member | Role khác bất kỳ của site | Những gì policy của role cho phép |
+
+Quyền chỉ được uỷ xuống dưới:
+
+- Owner và admin của organization được quản lý tại
+  `/api/v1/orgs/:orgId/members`. Chỉ owner mới thêm, đổi hoặc gỡ được owner, và
+  `LAST_OWNER` vẫn áp dụng.
+- Trên `/api/v1/users` (`requireSiteAdmin`), `roleId` khi invite và update phải
+  là một role của site đang chọn, nếu không trả `400 ROLE_NOT_IN_SITE`.
+- Admin chỉ của site (không phải owner/admin của organization) không update,
+  gỡ hay impersonate được bootstrap admin hoặc owner/admin của organization sở
+  hữu site: `403 OUTRANKS_SCOPE`.
+- `status` áp dụng cho cả tài khoản, nên admin chỉ của site chỉ đổi được nó cho
+  người không thuộc site nào khác: `403 STATUS_OUTSIDE_SCOPE`. Gửi lại status
+  không đổi kèm thay đổi role thì không tính là thay đổi.
+- `GET /api/v1/users` trả về `organizationRole` (`owner`, `admin` hoặc null) và
+  `manageable` cho từng thành viên. Trang Users của Studio hiện role organization
+  và không có thao tác sửa hay gỡ với thành viên mà người gọi không quản lý được.
 
 ---
 
