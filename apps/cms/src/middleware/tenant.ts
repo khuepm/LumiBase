@@ -1,7 +1,7 @@
 import type { MiddlewareHandler } from 'hono';
 import { isOrganizationPath, isMcpPath } from '../services/organization-access';
 import type { AppEnv } from '../env';
-import { getHostMapping } from '../services/domains/host-cache';
+import { resolveHostSite } from '../services/domains/host-lookup';
 import { isValidSiteId } from '../services/identifier-guard';
 import { mcpSiteIdFromPath } from '../services/mcp-oauth';
 import { socialCallbackSiteId } from '../modules/social-auth/paths';
@@ -13,7 +13,9 @@ import { socialCallbackSiteId } from '../modules/social-auth/paths';
  *   1. Explicit `X-Lumi-Site` header (used by Studio + SDK).
  *   2. Exact host mapping: full `Host` header → `site-host:<fqdn>` KV lookup.
  *      Serves custom domains (`cms.acme.com`) and free `*.lumibase.dev`
- *      subdomains registered via `site_domains`.
+ *      subdomains registered via `site_domains`. On a cache miss the active
+ *      `site_domains` row is read through and cached again
+ *      (`services/domains/host-lookup.ts`).
  *   3. Legacy subdomain mapping: `<slug>.api.lumibase.dev` → `site-domain:<slug>`.
  *   4. Query string `?site=` (only when `LUMIBASE_DEV_AUTH=true`).
  *
@@ -80,9 +82,10 @@ export const withTenant = (): MiddlewareHandler<AppEnv> => async (c, next) => {
   const host = (c.req.header('host') ?? '').split(':')[0]?.toLowerCase() ?? '';
 
   // (2) Exact host → site mapping (custom domains + free subdomains).
-  const cache = c.get('runtime')?.cache;
+  const runtime = c.get('runtime');
+  const cache = runtime?.cache;
   if (host && cache) {
-    const byHost = await getHostMapping(cache, host);
+    const byHost = await resolveHostSite(runtime, host, c.get('requestId') ?? null);
     if (byHost) {
       c.set('siteId', byHost);
       return next();

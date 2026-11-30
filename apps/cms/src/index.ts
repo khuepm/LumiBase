@@ -4,6 +4,7 @@ import { cors } from 'hono/cors';
 import type { AppEnv } from './env';
 import { resolveCorsOrigin } from './config/cors';
 import { resolveSiteDomainCorsOrigin } from './config/cors-site-domains';
+import { hostSiteLookup } from './services/domains/host-lookup';
 import { adminPathGuard } from './middleware/admin-path-guard';
 import { withAuditContext } from './middleware/audit-context';
 import { withJsonBodyLimit } from './middleware/body-limit';
@@ -154,7 +155,7 @@ app.use(
       (await resolveSiteDomainCorsOrigin(
         origin,
         { host: c.req.header('host'), siteHeader: c.req.header('x-lumi-site') },
-        (c.get('runtime') as AppEnv['Variables']['runtime'] | undefined)?.cache,
+        hostSiteLookup(c.get('runtime') as AppEnv['Variables']['runtime'] | undefined, c.get('requestId') ?? null),
       )),
     credentials: true,
     // `If-Match` / `ETag`: optimistic concurrency on item writes

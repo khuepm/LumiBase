@@ -1,5 +1,4 @@
-import type { CacheProvider } from '@lumibase/runtime';
-import { getHostMapping } from '../services/domains/host-cache';
+import type { HostSiteLookup } from '../services/domains/host-lookup';
 
 /**
  * Per-site CORS: let a site's own verified domains call the API on another
@@ -13,6 +12,9 @@ import { getHostMapping } from '../services/domains/host-cache';
  * which is written only when a `site_domains` row reaches `active` (a custom
  * domain after its certificate is live, a free subdomain immediately) and is
  * deleted with the domain. So "in the mapping" means "verified and live".
+ * Lookups go through the same read-through as `withTenant`
+ * (`services/domains/host-lookup.ts`), so an active domain whose cache entry
+ * expired still gets its grant.
  *
  * Rules — all must hold, otherwise `undefined` (no CORS grant from here):
  *   - the request `Host` maps to a site (preflights carry no `X-Lumi-Site`,
@@ -30,9 +32,9 @@ import { getHostMapping } from '../services/domains/host-cache';
 export async function resolveSiteDomainCorsOrigin(
   requestOrigin: string | undefined,
   request: { host: string | undefined; siteHeader: string | undefined },
-  cache: CacheProvider | undefined,
+  lookup: HostSiteLookup | undefined,
 ): Promise<string | undefined> {
-  if (!requestOrigin || !cache) return undefined;
+  if (!requestOrigin || !lookup) return undefined;
 
   let origin: URL;
   try {
@@ -48,10 +50,10 @@ export async function resolveSiteDomainCorsOrigin(
   const requestHost = (request.host ?? '').split(':')[0]?.toLowerCase() ?? '';
   if (!requestHost || requestHost === origin.hostname) return undefined;
 
-  const requestSite = await getHostMapping(cache, requestHost);
+  const requestSite = await lookup(requestHost);
   if (!requestSite) return undefined;
   if (request.siteHeader && request.siteHeader !== requestSite) return undefined;
 
-  const originSite = await getHostMapping(cache, origin.hostname);
+  const originSite = await lookup(origin.hostname);
   return originSite === requestSite ? requestOrigin : undefined;
 }

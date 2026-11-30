@@ -153,6 +153,36 @@ export async function resolveDatabaseRoute(
   }
 }
 
+/**
+ * Ask the resolver which site an active domain `host` belongs to, for a
+ * host-cache miss (`services/domains/host-lookup.ts`). `{ siteId }` is the
+ * answer (`siteId: null`: no active domain with that hostname); `null` means
+ * there is no answer — the resolver has no `resolveHost`, or it failed,
+ * timed out or answered something malformed (logged) — and nothing may be
+ * concluded or cached. Only call when `databaseSeamEnabled()`.
+ */
+export async function resolveHostSiteViaResolver(
+  ctx: CmsSeamContext,
+  host: string,
+): Promise<{ siteId: string | null } | null> {
+  const r = resolver();
+  const resolveHost = r.resolveHost;
+  if (typeof resolveHost !== 'function') return null;
+  try {
+    const answer: unknown = await withTimeout(
+      Promise.resolve().then(() => resolveHost.call(r, ctx, host)),
+      'resolveHost',
+    );
+    if (answer === null) return { siteId: null };
+    const siteId = (answer as { siteId?: unknown } | undefined)?.siteId;
+    if (typeof siteId === 'string' && siteId.length > 0) return { siteId };
+    throw new TypeError('resolveHost() returned neither { siteId } nor null');
+  } catch (err) {
+    reportDatabaseSeamFailure('resolveHost', ctx.requestId, err);
+    return null;
+  }
+}
+
 /** Route for work that carries its site outside a request (queue messages). */
 export function routeForSite(ctx: CmsSeamContext, siteId: string): Promise<DatabaseRoute> {
   return resolveDatabaseRoute(ctx, { siteId, organizationId: null }, null);

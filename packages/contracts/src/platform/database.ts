@@ -113,6 +113,18 @@ export interface DatabaseResolver<TRuntime = unknown> {
    */
   leaseTarget?(ctx: SeamContext<TRuntime>, target: DatabaseTarget): Promise<TargetLease>;
   /**
+   * The site an **active** domain belongs to, for a request whose host is not
+   * in the CMS's host cache (the `site-host:<fqdn>` entry expired or was
+   * flushed). `null`: no active domain has this hostname. With a resolver
+   * registered the domain table may live on any target, so this is the only
+   * read-through the CMS does; without it a cache miss stays a miss and the
+   * request needs `X-Lumi-Site`. A throw, a timeout or a malformed answer
+   * counts as "no site" and is not cached.
+   *
+   * @param host lower-cased request host without port.
+   */
+  resolveHost?(ctx: SeamContext<TRuntime>, host: string): Promise<{ siteId: string } | null>;
+  /**
    * Release the connections the targets hold. The resolver owns them: the CMS
    * only wraps what `connection()` returns and never opens or closes a client
    * itself, so `connection()` should hand back the same client on every call.

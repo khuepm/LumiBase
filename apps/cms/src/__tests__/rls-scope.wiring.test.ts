@@ -119,6 +119,13 @@ const DB_CONSTRUCTION_ALLOWLIST: Record<string, { class: DbClass; tokens: Token[
       'Setup wizard routes only: instance bootstrap on the runtime system connection (the database the ' +
       'setup-token startup writes), unscoped; withSystemDb() when no database resolver is registered.',
   },
+  'apps/cms/src/services/domains/host-lookup.ts': {
+    class: 'system',
+    tokens: ['drizzle(', 'getSystemConnection()'],
+    reason:
+      'Host -> site read-through on a host-cache miss: one SELECT of the active lumibase_site_domains row by ' +
+      'hostname on the system connection (the site is what is being looked up). Never under a database resolver.',
+  },
   'apps/cms/src/cloudflare-system-db.ts': {
     class: 'system',
     tokens: ['createDb('],

@@ -95,6 +95,13 @@ const RUNTIME_CONNECTION_ALLOWLIST: Record<string, { kind: Kind; tokens: Token[]
       'same database the setup-token startup in serve.ts writes. No tenant (so no route) exists during setup, ' +
       'and a tenantless route is refused under fencing. Without a resolver it is withSystemDb().',
   },
+  'services/domains/host-lookup.ts': {
+    kind: 'background-entry',
+    tokens: ['getSystemConnection('],
+    reason:
+      'Host -> site read-through on a host-cache miss. Reads the runtime database only when no resolver is ' +
+      'registered; with one it asks DatabaseResolver.resolveHost, or nothing.',
+  },
   'config/db-rls-startup.ts': {
     kind: 'operational',
     tokens: ['getConnection(', 'getSystemConnection('],
@@ -208,6 +215,11 @@ describe('database seam — the runtime database is reached only when nothing is
     const body = src.slice(src.indexOf('async scheduled('));
     before(body, 'if (databaseSeamEnabled())', 'createCloudflareSystemDb(env)');
     expect(body).toMatch(/forEachSweepTarget\(/);
+  });
+
+  it('the host read-through asks the resolver before it could open the runtime db', () => {
+    const src = code(join(CMS_SRC, 'services/domains/host-lookup.ts'));
+    before(src, 'if (databaseSeamEnabled())', 'getSystemConnection(');
   });
 
   it('Workers queue resources route per message before they could open the runtime db', () => {
