@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { CdcOperationSchema, CdcSubscriptionKindSchema } from '../schemas/cdc-feed';
 import { DeploymentStatusSchema } from '../schemas/deployment';
+import { BackendTemplateToolSchemas } from '../backend-templates/tools';
 import { ThemeOverridesSchema } from '../schemas/site-config';
 
 /**
@@ -593,6 +594,8 @@ export const AgentToolSchemas = {
       instruction: z.string().max(1000).optional(),
     })
     .strict(),
+  // ── backend templates (#906) ─────────────────────────────────────────────
+  ...BackendTemplateToolSchemas,
 } as const satisfies Record<string, z.ZodType>;
 
 export type AgentToolName = keyof typeof AgentToolSchemas;

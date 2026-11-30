@@ -1,13 +1,13 @@
 ---
 version: 16
-lastUpdated: 2026-11-21T01:11:43.504Z
+lastUpdated: 2026-11-29T02:51:05.043Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 3c9315791668407c
+sourceHash: 92956ee527b6c902
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-21T01:11:43.504Z
-codeVerifiedHash: 3c9315791668407c
+codeVerified: 2026-11-29T02:51:05.043Z
+codeVerifiedHash: 92956ee527b6c902
 codeVerifiedClaims: 4
 ---
 
@@ -82,6 +82,7 @@ Technical documentation for LumiBase — an Edge-native **Content Operating Syst
   - [site-skills.md](./features/site-skills.md) — Site Skills: versioned playbooks injected into agent runs, skills-as-code CLI, MCP prompts.
   - [agent-receipts.md](./features/agent-receipts.md) — Agent receipts: runs, approvals, overrides, cost, drift and autonomy over a window; alert thresholds and CSV export.
   - [chat-agent.md](./features/chat-agent.md) — Chat agent: the Content Agent from Slack (mention, slash command, Approve / Reject buttons) or a signed generic webhook, running as the linked LumiBase user.
+  - [backend-templates.md](./features/backend-templates.md) — Backend templates: the `lumibase.template@v1` JSON format for a complete content model with optional seed packs; validation, limits and canonical digest.
   - [locale-generator.md](./features/locale-generator.md) — Locale generator: add a locale in one step; machine translations wait in a review queue.
   - [external-action-tools.md](./features/external-action-tools.md) — Governed agent tools whose effect lands outside the CMS: declared risk, human-only approval, per-site secrets.
   - [runtime-abstraction.md](./features/runtime-abstraction.md) — The `@lumibase/runtime` layer that allows running on Cloudflare and Docker.

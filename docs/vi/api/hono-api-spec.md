@@ -686,6 +686,25 @@ khác origin gửi được `If-Match` và đọc được `ETag` (cả hai đã
 allow/expose của CORS). SDK nhận tag qua
 `items(name).patch(id, input, { ifMatch: row.version })`.
 
+**Toàn vẹn dữ liệu khi ghi (B240–B242).** Giá trị field nằm trong JSONB, nên
+item service thực thi những gì schema khai báo trên mọi đường ghi (REST, MCP,
+flow, import và seed của template):
+- **Default.** Khi tạo, một field có `defaultValue` mà payload không gửi sẽ nhận
+  giá trị đó trước khi validate, nên field vừa `required` vừa có default có thể
+  bỏ trống. Giá trị tường minh, kể cả `null`, được giữ nguyên. Cập nhật không bao
+  giờ điền default.
+- **Unique.** Field `unique` từ chối giá trị mà một item còn sống khác cùng site
+  và collection đang giữ: **409 `RECORD_NOT_UNIQUE`**, khi tạo, tạo hàng loạt
+  (cả trong cùng lô) và cập nhật. Các lần ghi đồng thời cùng một giá trị được
+  xếp tuần tự trong cơ sở dữ liệu, nên đúng một lần thành công. Item đã xoá mềm
+  giải phóng giá trị của nó. Field mã hoá không được kiểm tra (ciphertext khác nhau).
+- **Tham chiếu.** Giá trị m2o (và foreign key ở phía many của o2m) phải là id
+  của một item còn sống thuộc collection liên quan trong cùng site: nếu không là
+  **400 `INVALID_FOREIGN_KEY`**, và item đích bị khoá cho tới khi lần ghi commit.
+  Quan hệ tới collection hệ thống hoặc external không được kiểm tra. Cập nhật chỉ
+  kiểm tra các giá trị nó thay đổi, nên một giá trị treo có sẵn không chặn một
+  lần sửa không liên quan.
+
 **Các bản ghi phụ thuộc (Dependent records).** Vì các tham chiếu item nằm trong JSONB (không phải cột FK vật lý), `onDelete` của một quan hệ được thực thi ở lớp ứng dụng. Khi `DELETE`, nếu một quan hệ khai báo `restrict` vẫn còn bản ghi trỏ tới item, lệnh xóa sẽ bị chặn với **409 `DEPENDENT_RECORDS_EXIST`** và một mảng `dependents`. (`set null`/`cascade` **không** tự động áp dụng khi xóa mềm — điều đó sẽ làm hỏng khả năng phục hồi của xóa mềm; trình biên tập phải xóa chúng một cách tường minh.) Rich text liên kết tới hoặc nhúng item cũng chặn lệnh xóa: các nhóm đó có `kind: "richtext"`, `relation: "richtext:<collection>.<field>"` và `onDelete: "restrict"`, và được gỡ bằng cách sửa nội dung đang tham chiếu (xem [Rich text](../features/rich-text.md)). `GET …/dependents` trả về `{ data: { blocking, dependents: [{ relation, kind, collection, field, onDelete, count, sample }] } }`. `POST …/resolve-dependents` nhận `{ action: "set_null"|"delete"|"reassign", relation, newTargetId?, hard? }` và chạy trong một transaction (lệnh delete ủy quyền cho đường dẫn xóa item thông thường). Lỗi: `DEPENDENT_RECORDS_EXIST` (409), `FIELD_REQUIRED` (409, set_null trên trường bắt buộc), `INVALID_TARGET` (422, reassign), `RICHTEXT_REFERENCE` (422, không thể xử lý hàng loạt nhóm rich text), `NOT_FOUND` (404).
 
 **Export.** `GET /items/:collection/export?format=csv|json&fields=&locales=&relations=id|slug|embed&filter=&sort=&status=` xuất theo luồng mọi dòng khớp (phân trang keyset, nên không giới hạn kích thước). Endpoint dùng quyền `read` của người gọi và cú pháp `filter`/`sort` của endpoint danh sách, chạy hook `items.export.before` của extension cho từng dòng, và ghi một mục audit `items_exported`. CSV ghi một cột `field.locale` cho mỗi locale của trường dịch được và vô hiệu hoá công thức bảng tính; JSON có dạng `{ collection, format: "lumibase-export@1", exportedAt, fields, locales, relations, items: [{ id, status, sort, created_at, updated_at, data }] }`. Lỗi trả về trước khi bắt đầu stream: `400 VALIDATION` / `400 UNKNOWN_FIELD` / `400 INVALID_FILTER`, `403 FORBIDDEN`, `404 NOT_FOUND`. Xem [Data export](../features/data-export.md).
@@ -909,6 +928,19 @@ Response: `Cache-Control: private, no-store`, `X-Robots-Tag: noindex, nofollow`,
 | `GET/PUT` | `/api/v1/files/settings` | Thiết lập DAM (`files.dam`); `PUT` cần site admin |
 | `GET` | `/api/v1/files/folders` · `/folders/tree` | Thư mục (dạng phẳng / lồng nhau kèm `path`) |
 | `POST/PATCH/DELETE` | `/api/v1/files/folders[/:id]` | Tạo / đổi tên+di chuyển (`409 FOLDER_CYCLE`) / xoá thư mục rỗng (`409 FOLDER_NOT_EMPTY`); site admin |
+| `OPTIONS` | `/api/v1/files/tus` | Khám phá TUS 1.0: `Tus-Version`, `Tus-Extension: creation,termination,expiration`, `Tus-Max-Size` |
+| `POST` | `/api/v1/files/tus` | Tạo upload tiếp tục được: `Upload-Length` + `Upload-Metadata` (`filename`, `filetype`, tuỳ chọn `folder`, `alt`) → `201` kèm `Location`, `Upload-Expires` |
+| `HEAD` | `/api/v1/files/tus/:id` | `Upload-Offset` / `Upload-Length` đã ghi; `X-Lumi-File-Id` khi hoàn tất; `410` khi đã hết hạn |
+| `PATCH` | `/api/v1/files/tus/:id` | Nối một chunk tại `Upload-Offset` (`application/offset+octet-stream`), tất cả hoặc không; `409 OFFSET_MISMATCH`; chunk cuối tạo file (`X-Lumi-File-Id`) |
+| `DELETE` | `/api/v1/files/tus/:id` | Huỷ: abort multipart upload và xoá các phần đã lưu |
+| `GET` | `/api/v1/files/:id/captions` | Các track phụ đề/caption của video dưới dạng dữ liệu `<track>` (`kind`, `locale`, `label`, `isDefault`, `src` ghim version) (#871) |
+| `POST` | `/api/v1/files/:id/captions` | Gắn file WebVTT: `{ captionFileId, locale, kind?, label?, isDefault? }`; `409 CAPTION_EXISTS`, `415 CAPTION_NOT_VTT`, `422 LOCALE_NOT_ENABLED` |
+| `PATCH/DELETE` | `/api/v1/files/:id/captions/:captionId` | Sửa track (một mặc định mỗi kind) / gỡ track (file WebVTT vẫn giữ) |
+| `GET` | `/api/v1/files/:id/video` | Trạng thái xử lý video (`uploaded`/`processing`/`ready`/`failed`); `meta.enabled`, `meta.providerConfigured` (#871) |
+| `POST` | `/api/v1/files/:id/video/retry` | Gửi lại video thất bại hoặc đang xếp hàng (files `update`); `409 VIDEO_NOT_RETRYABLE`, `503 VIDEO_PROVIDER_NOT_CONFIGURED` |
+| `GET` | `/api/v1/files/:id/video/playback` | `{ hls, poster, expiresAt }`, do provider ký và có hạn khi bật `video.signedPlayback`; `409 VIDEO_NOT_READY` |
+| `POST` | `/api/v1/video/webhook/:provider` | **Công khai**, callback của provider được kiểm chữ ký (`cloudflare-stream`, `mux`); `401` khi chữ ký sai |
+| `GET` | `/api/v1/video/source/:token` | **Công khai**, URL có chữ ký sống ngắn để provider kéo bản gốc; một `404` cho mọi lỗi |
 | `GET` | `/api/v1/assets/:id` | Phục vụ/biến đổi hình ảnh (tham số query bên dưới) |
 | `POST` | `/api/v1/media/:key` | Upload bytes media thô (RBAC `media:create`; bảo vệ upload áp dụng) |
 | `GET` | `/api/v1/media/:key` | Tải về media (phục vụ dạng `attachment` + `nosniff`); kèm tham số biến đổi → 302 tới file biến đổi |
@@ -929,7 +961,7 @@ Tại `/media/:key`, các tham số biến đổi được xác thực đối v�
 
 **Quyền truy cập `/api/v1/files`.** Site admin có toàn quyền; thành viên khác cần một policy permission `files` mà rule của nó được đánh giá trên từng file theo `folder`, `folder_path`, `uploaded_by`, `mime` và `id` (phân quyền theo thư mục). Xem `docs/en/features/digital-asset-management.md` (epic #670).
 
-**Chính sách upload (`/api/v1/uploads/config`).** Được thực thi bởi bộ bảo vệ `file-upload-policy` trên mọi bề mặt upload (`POST /api/v1/files`, `PUT /api/v1/files/upload/:key`, `PUT /api/v1/files/:id/content`, `POST /api/v1/media/:key`): role public không thể upload; body bị giới hạn dung lượng trên độ dài byte thực tế; MIME được khai báo phải nằm trong danh sách cho phép và khớp với đuôi file; bytes thô được kiểm tra nội dung (magic bytes) và các file thực thi / SVG nội dung hoạt động bị từ chối; hình ảnh raster được quét payload script/executable chèn vào (polyglot) và bị từ chối. Danh sách cho phép + giới hạn giải quyết `per-site DB (settings key upload_policy) → env (FILE_UPLOAD_*, bị giới hạn theo catalogue loại upload trừ khi FILE_UPLOAD_ALLOW_UNCATALOGUED_MIME=true) → default`; đường upload ký sẵn dùng site của token. Key presigned gắn theo site (`sites/<siteId>/files/…`) và `POST /api/v1/files` từ chối `filenameDisk` nằm ngoài site của người gọi (`400 FILENAME_DISK_OUT_OF_SCOPE`, #993). Mỗi key presigned được gắn với principal đã xin nó: chỉ principal đó đăng ký được key, một lần và chỉ sau khi bytes đã upload xong (`400 UPLOAD_CLAIM_INVALID`, `409 UPLOAD_NOT_COMPLETE`), và key đã đăng ký từ chối mọi PUT ký sẵn tiếp theo (`409 UPLOAD_ALREADY_REGISTERED`; thay file qua `PUT /api/v1/files/:id/content`). Xem spec tính năng `.kiro/specs/upload-file-controls/` và `docs/en/security/runtime-security-guards-plan.md` §3 để biết các đảm bảo đầy đủ.
+**Chính sách upload (`/api/v1/uploads/config`).** Được thực thi bởi bộ bảo vệ `file-upload-policy` trên mọi bề mặt upload (`POST /api/v1/files`, `PUT /api/v1/files/upload/:key`, `PUT /api/v1/files/:id/content`, `POST /api/v1/media/:key`, và khai báo tạo TUS `POST /api/v1/files/tus`): role public không thể upload; body bị giới hạn dung lượng trên độ dài byte thực tế; MIME được khai báo phải nằm trong danh sách cho phép và khớp với đuôi file; bytes thô được kiểm tra nội dung (magic bytes) và các file thực thi / SVG nội dung hoạt động bị từ chối; hình ảnh raster được quét payload script/executable chèn vào (polyglot) và bị từ chối. Danh sách cho phép + giới hạn giải quyết `per-site DB (settings key upload_policy) → env (FILE_UPLOAD_*, bị giới hạn theo catalogue loại upload trừ khi FILE_UPLOAD_ALLOW_UNCATALOGUED_MIME=true) → default`; đường upload ký sẵn dùng site của token. Key presigned gắn theo site (`sites/<siteId>/files/…`) và `POST /api/v1/files` từ chối `filenameDisk` nằm ngoài site của người gọi (`400 FILENAME_DISK_OUT_OF_SCOPE`, #993). Mỗi key presigned được gắn với principal đã xin nó: chỉ principal đó đăng ký được key, một lần và chỉ sau khi bytes đã upload xong (`400 UPLOAD_CLAIM_INVALID`, `409 UPLOAD_NOT_COMPLETE`), và key đã đăng ký từ chối mọi PUT ký sẵn tiếp theo (`409 UPLOAD_ALREADY_REGISTERED`; thay file qua `PUT /api/v1/files/:id/content`). Xem spec tính năng `.kiro/specs/upload-file-controls/` và `docs/en/security/runtime-security-guards-plan.md` §3 để biết các đảm bảo đầy đủ.
 
 ```
 GET  /api/v1/uploads/config
@@ -1685,6 +1717,28 @@ vào các collection `commerce_products` / `commerce_promotions`. Xem
 | `DELETE` | `/api/v1/integrations/commerce/:provider` | Ngắt kết nối |
 | `POST` | `/api/v1/integrations/commerce/:provider/sync` | Đồng bộ toàn bộ → `{ products, promotions, truncated }` (số lượng created / updated / deleted) |
 | `POST` | `/api/v1/commerce-webhooks/:site_id/:provider` | Webhook **công khai** có chữ ký của nhà cung cấp (`X-Lumi-Signature` cho Medusa, `X-Shopify-Hmac-Sha256` cho Shopify); `401` sai chữ ký, `404` chưa kết nối |
+
+## 12f. Backend templates (catalog)
+
+Catalog template riêng của mỗi site (#902, epic #900). Chỉ dành cho site admin;
+gắn với site của request. Xem [Backend templates](../features/backend-templates.md#catalog).
+
+| Method | Path | Mô tả |
+|--------|------|-------------|
+| `GET` | `/api/v1/backend-templates` | Template của site (`?limit=&offset=`), kèm `meta.total` |
+| `GET` | `/api/v1/backend-templates/official` | Template chính thức chỉ đọc đi kèm CMS |
+| `POST` | `/api/v1/backend-templates` | Tạo draft `{ document }` (object hoặc văn bản JSON thô) → `201`; `409 CONFLICT` khi slug trùng |
+| `GET` | `/api/v1/backend-templates/:id` | Một template theo id hoặc slug: draft, `draftRevision`, `validation`, các revision |
+| `PATCH` | `/api/v1/backend-templates/:id` | Thay draft `{ document, draftRevision }`; `409 DRAFT_CONFLICT` nếu draft đã đổi |
+| `POST` | `/api/v1/backend-templates/:id/validate` | `{ valid, digest }` hoặc `{ valid: false, errors }` |
+| `POST` | `/api/v1/backend-templates/:id/publish` | Publish một revision bất biến (`{ draftRevision? }`) → `201`, hoặc `200` khi publish lại y hệt; `409 IMMUTABLE_REVISION`; `422 INVALID_TEMPLATE` |
+| `GET` | `/api/v1/backend-templates/:id/revisions/:version` | Document canonical đã publish (export) |
+| `POST` | `/api/v1/backend-templates/capture` | Draft từ chính schema của site `{ collections, slug, displayName, templateVersion?, description?, seed? }` → `201`; `422 MISSING_DEPENDENCY` (kèm `missing`); `403` nếu không đọc được item để seed |
+| `POST` | `/api/v1/backend-templates/plans` | Xem trước một lần cài (#903) `{ template: { source, sourceSiteId?, slug \| displayName, version, digest? }, targetSiteId, namespace?, seedMode? (none\|pack), seedPack? }` → `201` plan kèm `report`; `400 MISSING_INPUT` / `SITE_MISMATCH`; `409 AMBIGUOUS_TEMPLATE` / `NAME_CONFLICT`; `422 INCOMPATIBLE_RUNTIME` / `INVALID_TEMPLATE`. Không ghi schema hay content |
+| `GET` | `/api/v1/backend-templates/plans/:planId` | Đọc một plan (chỉ site đích) |
+| `POST` | `/api/v1/backend-templates/plans/:planId/verify` | Kiểm tra lại thời hạn, fingerprint đích và runtime; `409 STALE_PLAN` đóng plan |
+| `POST` | `/api/v1/backend-templates/installations` | Áp dụng một plan một cách nguyên tử (#904) `{ planId, idempotencyKey }` → `201`, hoặc `200` (`meta.replayed`) khi thử lại; `409 STALE_PLAN` / `NAME_CONFLICT` / `IDEMPOTENCY_CONFLICT`; `403` nếu không còn là site admin; `422 INCOMPATIBLE_RUNTIME` |
+| `GET` | `/api/v1/backend-templates/installations/:installationId` | Đọc một bản cài (định danh, digest, namespace, seed pack, baseline, tài nguyên) |
 
 ---
 

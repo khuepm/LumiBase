@@ -31,6 +31,7 @@ import { accessRouter } from './routes/access';
 import { accessGrantsRouter } from './routes/access-grants';
 import { adminRouter } from './routes/admin';
 import { configRouter } from './routes/config';
+import { backendTemplatesRouter } from './routes/backend-templates';
 import { authRouter, meRouter } from './routes/auth';
 import { tfaAuthRouter, tfaMeRouter } from './routes/tfa';
 import { securityHistoryRouter } from './modules/security-history/routes';
@@ -62,8 +63,10 @@ import { figmaRouter } from './modules/figma/routes';
 import { emailPublicRouter } from './routes/email-public';
 import { deliverRouter } from './routes/deliver';
 import { deploymentsRouter, deploymentsWebhookRouter } from './routes/deployments';
+import { videoPublicRouter } from './routes/video-public';
 import { extensionsRouter } from './routes/extensions';
 import { filesRouter } from './routes/files';
+import { TUS_EXPOSE_HEADERS, TUS_REQUEST_HEADERS } from './services/files/tus/protocol';
 import { flowsRouter } from './routes/flows';
 import { itemsRouter } from './routes/items';
 import { importsRouter } from './routes/imports';
@@ -157,8 +160,10 @@ app.use(
     // `If-Match` / `ETag`: optimistic concurrency on item writes
     // (content-environments Phase A). Studio and the Tauri shell are
     // cross-origin, so both must be listed or the browser hides them.
-    allowHeaders: ['Authorization', 'Content-Type', 'X-Lumi-Site', 'X-Lumi-Client', 'X-Request-Id', 'X-Lumi-Share-Password', 'X-LumiBase-Refresh', 'X-Confirm-Delete', 'If-Match'],
-    exposeHeaders: ['X-Request-Id', 'Retry-After', 'ETag'],
+    allowHeaders: ['Authorization', 'Content-Type', 'X-Lumi-Site', 'X-Lumi-Client', 'X-Request-Id', 'X-Lumi-Share-Password', 'X-LumiBase-Refresh', 'X-Confirm-Delete', 'If-Match', ...TUS_REQUEST_HEADERS],
+    // TUS (#704): resumable-upload clients read Location / Upload-Offset, and
+    // Studio reads X-Lumi-File-Id from the completing PATCH.
+    exposeHeaders: ['X-Request-Id', 'Retry-After', 'ETag', ...TUS_EXPOSE_HEADERS, 'X-Lumi-File-Id'],
   }),
 );
 
@@ -263,6 +268,12 @@ app.route('/api/v1/deployments/webhook', deploymentsWebhookRouter);
 // `gitRouter` below.
 app.route('/api/v1/integrations/git', gitPublicRouter);
 
+// Video pipeline public surface (#871). PUBLIC on purpose: the provider signs
+// its webhooks and pulls sources with a short-lived signed token; neither can
+// carry a session. The tenant comes from the verified payload and both routes
+// scope their db with `scopedDbFor(c, siteId)` (B130).
+app.use('/api/v1/video/*', withDb());
+app.route('/api/v1/video', videoPublicRouter);
 // Chat agent (#711) public surface — Slack events / commands / interactions and
 // the generic signed webhook. PUBLIC on purpose: Slack and chat bots cannot
 // carry a session; the per-integration request signature is the gate, and the
@@ -365,6 +376,8 @@ api.route('/permissions', permissionsRouter);
 api.route('/access', accessGrantsRouter);
 api.route('/access', accessRouter);
 api.route('/config', configRouter);
+// Backend template catalog (#902, epic #900): site-admin only, site-scoped.
+api.route('/backend-templates', backendTemplatesRouter);
 api.route('/api-keys', apiKeysRouter);
 api.route('/search', searchRouter);
 api.route('/media', mediaRouter);

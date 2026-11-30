@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-30T17:28:22.204Z",
+  "generatedAt": "2026-11-30T18:14:18.036Z",
   "mode": "preserve-only",
   "effectiveMode": "preserve-only",
   "engine": "claude",
@@ -9,7 +9,7 @@
     "preserved": 0,
     "conflicts": 0,
     "upToDate": 220,
-    "planned": 0
+    "planned": 2
   },
   "actions": [
     {
@@ -194,13 +194,13 @@
     },
     {
       "rel": "api/hono-api-spec.md",
-      "type": "up-to-date",
-      "reason": "in sync",
+      "type": "translate",
+      "reason": "source changed since last sync",
       "enLang": "en",
       "viLang": "vi",
       "sourceLocale": "en",
       "targetLocale": "vi",
-      "willTranslate": false,
+      "willTranslate": true,
       "preservedTo": null,
       "missingPlaceholders": 0
     },
@@ -878,13 +878,13 @@
     },
     {
       "rel": "data-model.md",
-      "type": "up-to-date",
-      "reason": "in sync",
+      "type": "translate",
+      "reason": "source changed since last sync",
       "enLang": "en",
       "viLang": "vi",
       "sourceLocale": "en",
       "targetLocale": "vi",
-      "willTranslate": false,
+      "willTranslate": true,
       "preservedTo": null,
       "missingPlaceholders": 0
     },
@@ -1166,6 +1166,18 @@
     },
     {
       "rel": "features/async-agent-runs.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
+      "rel": "features/backend-templates.md",
       "type": "up-to-date",
       "reason": "in sync",
       "enLang": "en",
@@ -2582,6 +2594,18 @@
     },
     {
       "rel": "tutorials/astro-starter.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
+      "rel": "tutorials/backend-template-blog.md",
       "type": "up-to-date",
       "reason": "in sync",
       "enLang": "en",

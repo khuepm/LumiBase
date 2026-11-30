@@ -1,14 +1,14 @@
 ---
-version: 9
-lastUpdated: 2026-11-21T11:15:29.917Z
+version: 8
+lastUpdated: 2026-11-29T02:51:05.206Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b5f6a7299575cec5
+sourceHash: f2bca16b2177c95b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-21T11:15:29.917Z
-codeVerifiedHash: b5f6a7299575cec5
-codeVerifiedClaims: 10
+codeVerified: 2026-11-29T02:51:05.206Z
+codeVerifiedHash: f2bca16b2177c95b
+codeVerifiedClaims: 6
 ---
 
 # Tài liệu AI Skills phục vụ Phát triển LumiBase
@@ -111,6 +111,7 @@ Các kỹ năng chạy qua **điểm cuối được kiểm soát** `POST /api/v
 | `askUser` / `getUserAnswer` | `items:read` | an toàn — `askUser` đỗ run ở `waiting_user` tới khi một người trả lời trong Mission Control (hoặc hết hạn / bị huỷ); `getUserAnswer` chỉ trả câu trả lời cho người đã hỏi, dưới dạng dữ liệu không tin cậy. Không nằm trên thang autonomy: được hỏi ở mọi mức. Không được cung cấp cho Copilot chat, vốn không có run nào để tạm dừng. Xem [agent harness](features/agent-harness-layer.md#54-hỏi-người-dùng-askuser-710) |
 | `describeImage` / `extractFieldsFromPdf` | `items:read` | an toàn — chỉ đọc; file được đọc bằng quyền `files::read` của người gọi. `describeImage` trả alt text, `extractFieldsFromPdf` đề xuất giá trị field cho một item mới (việc tạo item là một lời gọi `createItem` riêng). Xem [Ảnh và PDF làm đầu vào](#ảnh-và-pdf-làm-đầu-vào-709) |
 | `proposeSiteSkill` | `config:write` | nguy hiểm — dưới autopilot luôn chờ một người duyệt; đề xuất được duyệt tạo ra một Site Skill **draft** (không bao giờ active, không ghi đè slug đã có), với tên agent và `rationale` trên version trail. Xem [Site Skills](features/site-skills.md#agent-đề-xuất-skill) |
+| `listBackendTemplates` / `getBackendTemplate` / `validateBackendTemplate` / `planBackendTemplate` / `getBackendTemplateInstallation` · `createBackendTemplate` / `updateBackendTemplate` / `publishBackendTemplate` / `captureBackendTemplate` · `instantiateBackendTemplate` | `schema:read` · `config:write` · `schema:create` | chỉ site admin; đọc và soạn catalog là an toàn, `instantiate` là control-plane → luôn chờ duyệt, gắn với plan. Chỉ nối trên `POST /api/v1/mcp` và các route duyệt; không cung cấp cho Copilot chat. Xem [Backend templates](features/backend-templates.md#mcp-và-agent-tool) |
 
 **Tên bộ sưu tập dành riêng.** `createCollection` (và mọi thao tác đổi tên qua `updateCollection`) từ chối các tên bắt đầu bằng tiền tố `lumibase_`, vốn thuộc sở hữu của nền tảng (bảng đồng bộ CDC/Firebase, cấu hình nội bộ). Cơ chế bảo vệ nằm trong `SchemaService.ensureName`, áp dụng đồng nhất cho AI harness, các route builder/Studio và bất kỳ caller nào khác; vi phạm sẽ trả về `RESERVED_NAME` (HTTP 422).
 

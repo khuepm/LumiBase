@@ -1,11 +1,11 @@
 ---
-version: 9
-lastUpdated: 2026-11-21T11:15:29.917Z
+version: 8
+lastUpdated: 2026-11-29T02:51:05.206Z
 sourceLang: en
-contentHash: b5f6a7299575cec5
-codeVerified: 2026-11-21T11:15:29.917Z
-codeVerifiedHash: b5f6a7299575cec5
-codeVerifiedClaims: 10
+contentHash: f2bca16b2177c95b
+codeVerified: 2026-11-29T02:51:05.206Z
+codeVerifiedHash: f2bca16b2177c95b
+codeVerifiedClaims: 6
 ---
 
 # AI Skills Documentation for LumiBase Development
@@ -108,6 +108,7 @@ Skills run through the **governed endpoint** `POST /api/v1/mcp` (gated by the pe
 | `askUser` / `getUserAnswer` | `items:read` | safe — `askUser` parks the run in `waiting_user` until a human answers in Mission Control (or it times out / is cancelled); `getUserAnswer` returns the answer to the requester only, as untrusted data. Not on the autonomy gradient: asking is allowed at every level. Not offered to the Copilot chat, which has no run to pause. See [agent harness](features/agent-harness-layer.md#asking-a-human-askuser-710) |
 | `describeImage` / `extractFieldsFromPdf` | `items:read` | safe — read-only; the file is read with the caller's `files::read` access. `describeImage` returns alt text, `extractFieldsFromPdf` proposes field values for a new item (creating it is a separate `createItem`). See [Images and PDFs as input](#images-and-pdfs-as-input-709) |
 | `proposeSiteSkill` | `config:write` | dangerous — always parks for a human's approval below autopilot; an approved proposal creates a **draft** Site Skill (never active, never overwrites an existing slug), with the agent and its `rationale` on the version trail. See [Site Skills](features/site-skills.md#agent-proposals) |
+| `listBackendTemplates` / `getBackendTemplate` / `validateBackendTemplate` / `planBackendTemplate` / `getBackendTemplateInstallation` · `createBackendTemplate` / `updateBackendTemplate` / `publishBackendTemplate` / `captureBackendTemplate` · `instantiateBackendTemplate` | `schema:read` · `config:write` · `schema:create` | site admins only; reads and catalog authoring are safe, `instantiate` is control-plane → always parks for approval, bound to the plan. Wired on `POST /api/v1/mcp` and the approval routes only; not offered to the Copilot chat. See [Backend templates](features/backend-templates.md#mcp-and-agent-tools) |
 
 **Reserved collection names.** `createCollection` (and any rename via `updateCollection`) rejects names starting with the `lumibase_` prefix, which is owned by the platform (CDC/Firebase sync tables, internal config). The guard lives in `SchemaService.ensureName`, so it applies uniformly to the AI harness, the builder/Studio routes, and any other caller; violations raise `RESERVED_NAME` (HTTP 422).
 

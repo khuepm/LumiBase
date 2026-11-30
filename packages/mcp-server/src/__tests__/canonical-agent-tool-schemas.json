@@ -74,6 +74,21 @@
       "question"
     ]
   },
+  "captureBackendTemplate": {
+    "properties": [
+      "collections",
+      "description",
+      "displayName",
+      "seed",
+      "slug",
+      "templateVersion"
+    ],
+    "required": [
+      "collections",
+      "displayName",
+      "slug"
+    ]
+  },
   "compareVersion": {
     "properties": [
       "collection",
@@ -95,6 +110,14 @@
     ],
     "required": [
       "name"
+    ]
+  },
+  "createBackendTemplate": {
+    "properties": [
+      "document"
+    ],
+    "required": [
+      "document"
     ]
   },
   "createCdcSubscription": {
@@ -446,6 +469,25 @@
       "collection"
     ]
   },
+  "getBackendTemplate": {
+    "properties": [
+      "slug",
+      "source",
+      "version"
+    ],
+    "required": [
+      "slug",
+      "source"
+    ]
+  },
+  "getBackendTemplateInstallation": {
+    "properties": [
+      "installationId"
+    ],
+    "required": [
+      "installationId"
+    ]
+  },
   "getCdcSubscriptionStatus": {
     "properties": [
       "subscriptionId"
@@ -488,6 +530,17 @@
       "version"
     ]
   },
+  "instantiateBackendTemplate": {
+    "properties": [
+      "expect",
+      "idempotencyKey",
+      "planId"
+    ],
+    "required": [
+      "expect",
+      "planId"
+    ]
+  },
   "inviteUser": {
     "properties": [
       "email",
@@ -499,6 +552,13 @@
   },
   "listApiKeys": {
     "properties": [],
+    "required": []
+  },
+  "listBackendTemplates": {
+    "properties": [
+      "limit",
+      "offset"
+    ],
     "required": []
   },
   "listCdcSubscriptions": {
@@ -597,6 +657,18 @@
       "tokens"
     ]
   },
+  "planBackendTemplate": {
+    "properties": [
+      "namespace",
+      "seedMode",
+      "seedPack",
+      "targetSiteId",
+      "template"
+    ],
+    "required": [
+      "template"
+    ]
+  },
   "planContentMigration": {
     "properties": [
       "collectionPrefix",
@@ -650,6 +722,15 @@
       "name",
       "rationale",
       "slug"
+    ]
+  },
+  "publishBackendTemplate": {
+    "properties": [
+      "draftRevision",
+      "templateId"
+    ],
+    "required": [
+      "templateId"
     ]
   },
   "removeTeamMember": {
@@ -739,6 +820,18 @@
     ],
     "required": [
       "id"
+    ]
+  },
+  "updateBackendTemplate": {
+    "properties": [
+      "document",
+      "draftRevision",
+      "templateId"
+    ],
+    "required": [
+      "document",
+      "draftRevision",
+      "templateId"
     ]
   },
   "updateExtension": {
@@ -832,6 +925,14 @@
     "required": [
       "key",
       "value"
+    ]
+  },
+  "validateBackendTemplate": {
+    "properties": [
+      "document"
+    ],
+    "required": [
+      "document"
     ]
   }
 }
