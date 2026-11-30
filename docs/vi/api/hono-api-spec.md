@@ -665,6 +665,8 @@ Admin cache purge (control-plane): `POST /api/v1/utils/cache/purge` với `{ tag
 | `POST` | `/api/v1/items/:collection/:id/move` | Di chuyển một item cùng cây con của nó trong collection dạng cây; liệt kê với `?tree=children\|subtree\|ancestors` ([Collection phân cấp](../features/hierarchical-collections.md)) |
 | `GET` | `/api/v1/items/:collection/:id/revisions` | Liệt kê các bản sửa đổi (revisions) |
 | `POST` | `/api/v1/items/:collection/:id/revert` | Khôi phục lại một bản sửa đổi |
+| `GET` | `/api/v1/items/:collection/:id/revisions/compare?from=&to=` | So sánh theo trường giữa hai snapshot: `from` = id revision hoặc `empty` (mặc định), `to` = id revision hoặc `current` (mặc định); che theo quyền đọc ([Editorial UX](../features/editorial-ux.md#so-sánh-revision)) |
+| `POST` | `/api/v1/items/:collection/:id/revisions/:revisionId/restore` | Khôi phục `{ fields?: string[] }` (tất cả khi bỏ trống) từ một revision qua PATCH; ghi một revision mới |
 | `GET` | `/api/v1/items/:collection/:id/versions` | Liệt kê các bản nháp có tên (mỗi bản có cờ `mainChanged`) |
 | `POST` | `/api/v1/items/:collection/:id/versions` | Tạo bản nháp `{ key, name }` (chụp lại main hiện tại) |
 | `GET` | `/api/v1/items/:collection/:id/versions/:key` | Lấy chi tiết một bản nháp |
@@ -1640,6 +1642,23 @@ các arm; arm thắng chỉ được promote qua phê duyệt. Xem
 Arm: 2–4, một arm `control` (không ghi đè). Với mỗi arm, báo cáo cho exposure,
 chuyển đổi, `rate`, `uplift`, `z`, `pValue` (kiểm định z hai tỉ lệ so với
 control) và `significant` (alpha 0.05, hiệu chỉnh Bonferroni).
+
+### Bố cục dashboard trang chủ Studio
+
+Lưới widget của trang chủ Studio (`/dashboard`). Một bố cục là
+`{ version: 1, widgets: [{ id, type, x, y, w, h, title?, config? }] }` trên lưới
+12 cột (`x + w ≤ 12`, tối đa 40 widget, `config` ≤ 4 KB, `id` không trùng);
+`type` là tên một widget có sẵn hoặc `extension:<name>` cho một UI extension
+slot `panel`. Bố cục không hợp lệ trả về `400 { errors: [{ code: 'VALIDATION' }] }`.
+
+| Phương thức | Đường dẫn | Mô tả |
+|--------|------|-------------|
+| `GET` | `/api/v1/dashboard/layout` | Bố cục hiệu lực của người gọi → `{ data: { layout, source } }`, `source` là một trong `user`, `site`, `default` (`layout: null` nghĩa là bố cục mặc định có sẵn). |
+| `PUT` | `/api/v1/dashboard/layout` | Lưu bố cục riêng của người gọi `{ layout }`. Cần người dùng đã đăng nhập (`403 USER_REQUIRED` với API key). |
+| `DELETE` | `/api/v1/dashboard/layout` | Bỏ bố cục riêng; trả về bố cục hiệu lực được dùng thay thế. |
+| `GET` | `/api/v1/dashboard/layout/site-default` | Bố cục mặc định của site. Chỉ admin site. |
+| `PUT` | `/api/v1/dashboard/layout/site-default` | Đặt bố cục mặc định `{ layout }`. Chỉ admin site; ghi audit `dashboard_default_set`. |
+| `DELETE` | `/api/v1/dashboard/layout/site-default` | Xoá bố cục mặc định. Chỉ admin site; ghi audit `dashboard_default_cleared`. |
 
 ### Mốc kích hoạt
 

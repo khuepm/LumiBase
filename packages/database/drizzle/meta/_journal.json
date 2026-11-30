@@ -395,6 +395,13 @@
       "breakpoints": true
     },
     {
+      "idx": 56,
+      "version": "7",
+      "when": 1796976000000,
+      "tag": "0056_dashboard_layouts",
+      "breakpoints": true
+    },
+    {
       "idx": 57,
       "version": "7",
       "when": 1797062400000,
