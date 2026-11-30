@@ -45,7 +45,9 @@ export interface NodeBackgroundDatabase {
   /**
    * For jobs that carry no site (a "run the sweep now" job). Unrouted: as
    * `consumeSiteJobs`. Routed: each job runs the installed handler once per
-   * target, like a sweep.
+   * target, like a sweep; every available target is visited, then the job
+   * rejects (and the queue retries it) when `targets()` failed or listed a
+   * malformed target, or the handler failed on any target.
    */
   consumeSweepJobs(queue: QueueProvider, queueName: string, register: RegisterOnDb): void;
 }
@@ -172,8 +174,13 @@ export function routedBackgroundDatabase(runtime: RuntimeContext): NodeBackgroun
 
     consumeSweepJobs(queue, queueName, register) {
       if (!installs(queue, queueName, register)) return;
+      // Unlike the cron, a failure must reach the queue so the job is
+      // retried: every available target is still visited, then the job
+      // rejects when `targets()` failed or any target failed.
       queue.process<unknown>(queueName, async (job) => {
-        await forEachSweepTarget(ctx(), (db) => handlerOn(db, queue, queueName, register)(job));
+        await forEachSweepTarget(ctx(), (db) => handlerOn(db, queue, queueName, register)(job), {
+          failOnError: true,
+        });
       });
     },
   };

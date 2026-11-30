@@ -324,6 +324,72 @@ describe('with a resolver: queue jobs are routed by their siteId', () => {
     expect(seen).toEqual(['target-a-sys', 'target-b-sys']);
     expect(calls.connection).toBe(0);
   });
+
+  it('a site-less job rejects (so the queue retries it) when targets() throws', async () => {
+    register({ targets: async () => Promise.reject(new Error('catalog down')) });
+    const { runtime } = fakeRuntime();
+    const { queue, run } = fakeQueue();
+    const handler = vi.fn(async () => undefined);
+    routedBackgroundDatabase(runtime).consumeSweepJobs(queue, 'tick', (_db, q) => q.process('tick', handler));
+    await expect(run('tick', {})).rejects.toMatchObject({ name: 'SweepIncomplete' });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('a site-less job still runs on the other targets when one fails, then rejects', async () => {
+    register({});
+    const { runtime } = fakeRuntime();
+    const { queue, run } = fakeQueue();
+    const seen: string[] = [];
+    let current = '';
+    routedBackgroundDatabase(runtime).consumeSweepJobs(queue, 'tick', (db, q) => {
+      q.process('tick', async () => {
+        current = labelOf(db);
+        seen.push(current);
+        if (current === 'target-a-sys') throw new Error('publish failed');
+      });
+    });
+    await expect(run('tick', {})).rejects.toMatchObject({ name: 'SweepIncomplete', failedTargets: ['target-a'] });
+    expect(seen).toEqual(['target-a-sys', 'target-b-sys']);
+  });
+
+  it('a site-less job rejects when targets() lists a malformed target, after running the valid ones', async () => {
+    register({ targets: async () => [A.target, { id: 'broken' } as unknown as DatabaseTarget] });
+    const { runtime } = fakeRuntime();
+    const { queue, run } = fakeQueue();
+    const handler = vi.fn(async () => undefined);
+    routedBackgroundDatabase(runtime).consumeSweepJobs(queue, 'tick', (_db, q) => q.process('tick', handler));
+    await expect(run('tick', {})).rejects.toMatchObject({ name: 'SweepIncomplete' });
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('a site-less job resolves when every target succeeds', async () => {
+    register({});
+    const { runtime } = fakeRuntime();
+    const { queue, run } = fakeQueue();
+    const handler = vi.fn(async () => undefined);
+    routedBackgroundDatabase(runtime).consumeSweepJobs(queue, 'tick', (_db, q) => q.process('tick', handler));
+    await expect(run('tick', {})).resolves.toBeUndefined();
+    expect(handler).toHaveBeenCalledTimes(2);
+  });
+
+  it('the cron sweep keeps absorbing failures (unchanged)', async () => {
+    register({ targets: async () => Promise.reject(new Error('catalog down')) });
+    const { runtime } = fakeRuntime();
+    await expect(routedBackgroundDatabase(runtime).sweep(async () => undefined)).resolves.toBeUndefined();
+  });
+
+  it('the cron sweep keeps absorbing a failing target (unchanged)', async () => {
+    register({});
+    const { runtime } = fakeRuntime();
+    const seen: string[] = [];
+    await expect(
+      routedBackgroundDatabase(runtime).sweep(async (db) => {
+        seen.push(labelOf(db));
+        throw new Error('tick failed');
+      }),
+    ).resolves.toBeUndefined();
+    expect(seen).toEqual(['target-a-sys', 'target-b-sys']);
+  });
 });
 
 describe('resolver close on shutdown', () => {

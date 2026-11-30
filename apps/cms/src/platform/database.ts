@@ -415,23 +415,52 @@ export async function acquireTargetLease(ctx: CmsSeamContext, target: DatabaseTa
   return answer;
 }
 
+/** Why scheduled work did not run, or did not complete, on every target. */
+export class SweepIncomplete extends Error {
+  constructor(
+    message: string,
+    readonly failedTargets: readonly string[],
+    options?: { cause?: unknown },
+  ) {
+    super(message, options);
+    this.name = 'SweepIncomplete';
+  }
+}
+
+export interface SweepOptions {
+  /**
+   * `false` (default, cron): every failure is logged and absorbed.
+   * `true` (a queue job that must be retried): every available target is still
+   * visited, then the call rejects with `SweepIncomplete` when `targets()`
+   * failed or listed a malformed target, or any target failed.
+   */
+  failOnError?: boolean;
+}
+
 /**
  * Run `work` once per target scheduled work must sweep, with that target's
  * system db, while holding the target's lease when one is needed
  * (`acquireTargetLease`). A failure on one target — including a refused or
  * missing lease — is logged and does not stop the others. With no valid
- * target nothing runs (`backgroundTargets` logs why).
+ * target nothing runs (`backgroundTargets` logs why). See `SweepOptions` for
+ * whether failures reach the caller.
  */
 export async function forEachSweepTarget(
   ctx: CmsSeamContext,
   work: (db: Database, target: DatabaseTarget) => void | Promise<void>,
+  options: SweepOptions = {},
 ): Promise<void> {
-  for (const target of await backgroundTargets(ctx)) {
+  const listing = await listBackgroundTargets(ctx);
+  const failed: string[] = [];
+  let firstError: unknown = listing.error;
+  for (const target of listing.targets) {
     let lease: TargetLease | null = null;
     try {
       lease = await acquireTargetLease(ctx, target);
       await work(databaseForTarget(target), target);
     } catch (err) {
+      failed.push(target.id);
+      firstError ??= err;
       console.error('[lumibase-cms] scheduled work failed on a database target', {
         target: target.id,
         err: formatSafeError(err),
@@ -439,5 +468,14 @@ export async function forEachSweepTarget(
     } finally {
       if (lease) await releaseTargetLease(lease, target, ctx.requestId);
     }
+  }
+  if (!options.failOnError) return;
+  if (listing.error !== null || failed.length > 0) {
+    const parts: string[] = [];
+    if (listing.error !== null) parts.push('the target list was incomplete');
+    if (failed.length > 0) parts.push(`it failed on ${failed.join(', ')}`);
+    throw new SweepIncomplete(`Scheduled work did not complete on every database target: ${parts.join('; ')}.`, failed, {
+      cause: firstError,
+    });
   }
 }

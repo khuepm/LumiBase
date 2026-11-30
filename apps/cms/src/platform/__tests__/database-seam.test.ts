@@ -11,6 +11,7 @@ import {
   forEachSweepTarget,
   targetRequiresFencing,
   setDatabaseResolveTimeoutForTests,
+  SweepIncomplete,
   validateDatabaseRoute,
 } from '../database';
 import { platform, registerPlatformSeams, resetPlatformSeamsForTests } from '../registry';
@@ -116,6 +117,34 @@ describe('backgroundTargets (scheduled work)', () => {
       if (t.id === 'a') throw new Error('sweep failed');
     });
     expect(seen).toEqual(['a:a', 'b:b']);
+  });
+
+  it('forEachSweepTarget with failOnError visits every target, then rejects naming the failed ones', async () => {
+    const a = target('a');
+    const b = target('b');
+    registerPlatformSeams({ database: resolverWith(async () => [a, b]) });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const seen: string[] = [];
+    const run = forEachSweepTarget(
+      ctx,
+      (_db, t) => {
+        seen.push(t.id);
+        if (t.id === 'a') throw new Error('sweep failed');
+      },
+      { failOnError: true },
+    );
+    await expect(run).rejects.toBeInstanceOf(SweepIncomplete);
+    await expect(run).rejects.toMatchObject({ failedTargets: ['a'] });
+    expect(seen).toEqual(['a', 'b']);
+  });
+
+  it('forEachSweepTarget with failOnError rejects when targets() fails, and resolves when all succeed', async () => {
+    registerPlatformSeams({ database: resolverWith(() => Promise.reject(new Error('x'))) });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(forEachSweepTarget(ctx, vi.fn(), { failOnError: true })).rejects.toBeInstanceOf(SweepIncomplete);
+    resetPlatformSeamsForTests();
+    registerPlatformSeams({ database: resolverWith(async () => [target('a')]) });
+    await expect(forEachSweepTarget(ctx, vi.fn(), { failOnError: true })).resolves.toBeUndefined();
   });
 
   it('forEachSweepTarget runs nothing when targets() fails', async () => {
