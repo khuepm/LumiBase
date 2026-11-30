@@ -2,11 +2,9 @@
 -- in packages/database/src/schema/platform.ts. Additive, no backfill,
 -- re-runnable.
 --
--- 0046: epic/670-dam renumbered after merging main, which took 0044
--- (0044_refresh_token_amr) and 0045 (0045_upload_claims). Epic order:
--- 0046_video_assets, 0047_file_captions, 0048_malware_scan_pending_idx,
--- 0049_upload_sessions; `when` already follows that order. Numbers are
--- reassigned again if main moves before the epic lands.
+-- 0048: number fixed for v2.4.0 (#1089). main took 0046_personalisation and
+-- 0047_experiments; the release order is epic #670 0048-0051, #900
+-- 0052-0055, #668 0056, #671 0057, so the four epics merge without colliding.
 --
 -- Rollback: DROP TABLE IF EXISTS lumibase_video_assets;
 CREATE TABLE IF NOT EXISTS "lumibase_video_assets" (

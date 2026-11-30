@@ -1560,6 +1560,14 @@ export interface UserResource {
   lastSeenAt: string | null;
   roleId: string | null;
   joinedAt: string;
+  /**
+   * Owner/admin role in the site's organization (#1067). Those members
+   * administer every site of the organization and are managed from the
+   * organization members, not from a site.
+   */
+  organizationRole?: 'owner' | 'admin' | null;
+  /** Whether the caller may change, remove or impersonate this member. */
+  manageable?: boolean;
 }
 
 export interface TeamResource {

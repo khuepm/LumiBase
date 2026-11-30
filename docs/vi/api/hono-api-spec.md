@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 73
-lastUpdated: 2026-11-29T13:15:56.161Z
+version: 66
+lastUpdated: 2026-11-29T15:25:56.889Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f867d02c0d52b26e
+sourceHash: 4451fbaab774b162
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T13:15:56.161Z
-codeVerifiedHash: f867d02c0d52b26e
-codeVerifiedClaims: 692
+codeVerified: 2026-11-29T15:25:56.889Z
+codeVerifiedHash: 4451fbaab774b162
+codeVerifiedClaims: 696
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1587,6 +1587,26 @@ Dashboard do người dùng xây dựng gồm các panel tổng hợp trên các
 
 `PanelQuery` (hợp đồng dùng chung `@lumibase/contracts`): `{ collection, aggregate (count|sum|avg|min|max), field?, groupBy?, filter? (quy tắc điều kiện), dateRange?, limit? }`. `field` is required for non-`count` aggregates. Trường nằm ngoài danh sách trắng của collection sẽ trả về `400 { errors: [{ code: 'INVALID_FIELD' }] }`.
 
+### Experiments (thử nghiệm A/B, #763)
+
+Chỉ site admin. Một experiment chia lưu lượng của một trang hoặc một item giữa
+các arm; arm thắng chỉ được promote qua phê duyệt. Xem
+[Thử nghiệm A/B](../features/experiments.md).
+
+| Phương thức | Đường dẫn | Mô tả |
+|--------|------|-------------|
+| `GET/POST` | `/api/v1/experiments` | Liệt kê (`?status=`) / tạo `{ key, name, hypothesis?, subjectType, subjectId, goal, minSampleSize?, arms[] }`; `404 SUBJECT_NOT_FOUND`, `409 EXPERIMENT_KEY_TAKEN` |
+| `GET/PATCH/DELETE` | `/api/v1/experiments/:id` | Chi tiết kèm `report` / cập nhật (`arms` chỉ khi còn `draft`) / xoá (không xoá khi đang `running`) |
+| `POST` | `/api/v1/experiments/:id/start` | `draft`/`stopped` → `running`; `409 SUBJECT_BUSY`, `409 TOO_MANY_RUNNING` (5 mỗi site) |
+| `POST` | `/api/v1/experiments/:id/stop` | `running` → `stopped` |
+| `GET` | `/api/v1/experiments/:id/report` | `{ experiment, report: { arms[], totals, sampleReached, recommendation }, daily[] }` |
+| `POST` | `/api/v1/experiments/:id/promote` | `{ arm, rationale? }` → `202` kèm một approval `promoteExperimentWinner` đang chờ; không bao giờ promote trực tiếp |
+| `POST` | `/api/v1/experiment-events/:site_id` | Beacon công khai `{ events: [{ experiment, arm, kind, goal? }] }` (≤ 10), cần `X-Lumi-Consent: analytics` và `X-Lumi-Visitor`. Theo khách: một exposure, ở arm mà phép gán dành cho họ, và tối đa một chuyển đổi sau đó, phải mang `goal` của experiment. Luôn `204`, trừ `400` khi chuyển đổi không có `goal`, thiếu hoặc sai dạng `X-Lumi-Visitor`, hoặc body sai dạng |
+
+Arm: 2–4, một arm `control` (không ghi đè). Với mỗi arm, báo cáo cho exposure,
+chuyển đổi, `rate`, `uplift`, `z`, `pValue` (kiểm định z hai tỉ lệ so với
+control) và `significant` (alpha 0.05, hiệu chỉnh Bonferroni).
+
 ### Mốc kích hoạt
 
 | Phương thức | Đường dẫn | Mô tả |
@@ -1650,6 +1670,22 @@ sang theme override của Studio.
 
 ---
 
+## 12e. Commerce adapters (#764)
+
+Site admin kết nối Medusa hoặc Shopify; sản phẩm và khuyến mãi được đồng bộ
+vào các collection `commerce_products` / `commerce_promotions`. Xem
+[Nội dung thương mại](../features/commerce.md).
+
+| Phương thức | Đường dẫn | Mô tả |
+|--------|------|-------------|
+| `GET` | `/api/v1/integrations/commerce` | Các nhà cung cấp kèm `connected`, `apiUrl` / `shopDomain` và `webhookUrl` (không bao giờ trả secret) |
+| `PUT` | `/api/v1/integrations/commerce/:provider` | Kết nối `medusa` `{ apiUrl, apiKey, webhookSecret }` hoặc `shopify` `{ shopDomain, accessToken, webhookSecret }`; thông tin xác thực được kiểm tra trước (`?verify=false` bỏ qua); `422 COMMERCE_CREDENTIALS_REJECTED`, `502 COMMERCE_UNREACHABLE` |
+| `DELETE` | `/api/v1/integrations/commerce/:provider` | Ngắt kết nối |
+| `POST` | `/api/v1/integrations/commerce/:provider/sync` | Đồng bộ toàn bộ → `{ products, promotions, truncated }` (số lượng created / updated / deleted) |
+| `POST` | `/api/v1/commerce-webhooks/:site_id/:provider` | Webhook **công khai** có chữ ký của nhà cung cấp (`X-Lumi-Signature` cho Medusa, `X-Shopify-Hmac-Sha256` cho Shopify); `401` sai chữ ký, `404` chưa kết nối |
+
+---
+
 ## 13. Delivery (Public)
 
 Không cần header `Authorization`. Quyền được áp dụng qua role `public`.
@@ -1673,6 +1709,33 @@ Không cần header `Authorization`. Quyền được áp dụng qua role `publi
 Conditional requests: gửi `If-None-Match` kèm theo `ETag` mới nhất; nếu khớp sẽ trả về `304 Not Modified` với body rỗng và bỏ qua hoàn toàn việc lấy dữ liệu các section. ETag là dấu vân tay nội dung cấp site — bất kỳ thao tác ghi item nào (hoặc việc xuất bản/hủy xuất bản theo lịch có hiệu lực) đều làm xoay vòng nó, vì vậy 304 cũ không bao giờ được phục vụ đổi lại tỷ lệ revalidation thấp hơn.
 
 Các biến có thể điều chỉnh (env): `LUMIBASE_DELIVER_SMAXAGE` (giây, mặc định `60`, `0` tắt shared cache), `LUMIBASE_DELIVER_SWR` (giây, mặc định `300`), `LUMIBASE_NEGATIVE_CACHE_TTL` (giây, mặc định `30`, `0` tắt tombstone), `LUMIBASE_DELIVER_RATE_LIMIT` (request/phút/IP, mặc định `1200`, `0` tắt). Xem [Caching — penetration](../features/caching.md).
+
+**Cá nhân hoá** (#762): khi site có audience, route page xác định một audience
+từ `CF-IPCountry` / `X-Vercel-IP-Country` / `CloudFront-Viewer-Country`,
+`?locale=`, `utm_*` và `X-Lumi-Attrs` (hai cái cuối chỉ khi có
+`X-Lumi-Consent: personalization`; `DNT` / `Sec-GPC` rút lại consent), áp dụng
+các biến thể page và item đã xuất bản của audience đó, và trả về
+`personalisation: { audience, variants }` cùng `X-Lumi-Variant: <key|_>`. Khi
+đó `Vary` liệt kê các header này, và edge key, app-cache key cùng `ETag` đều
+chứa audience. Với `X-Lumi-Consent: analytics`, mỗi ngày, slug và audience
+được tính một exposure. Xem [Personalisation](../features/personalisation.md).
+
+| Phương thức | Đường dẫn | Mô tả |
+|--------|------|-------------|
+| `GET/POST` | `/api/v1/personalisation/audiences` | Liệt kê / tạo audience (site admin); `409 AUDIENCE_EXISTS` |
+| `PATCH/DELETE` | `/api/v1/personalisation/audiences/:id` | Cập nhật / xoá (các biến thể của nó cũng bị xoá) |
+| `GET/POST` | `/api/v1/personalisation/variants` | Liệt kê (`?subjectType=&subjectId=&audienceId=`) / tạo `{ subjectType, subjectId, audienceId, overrides, status? }`; `404 SUBJECT_NOT_FOUND` / `AUDIENCE_NOT_FOUND`, `409 VARIANT_EXISTS`, `413 OVERRIDES_TOO_LARGE` |
+| `PATCH/DELETE` | `/api/v1/personalisation/variants/:id` | `{ overrides?, status? }` / xoá |
+| `GET` | `/api/v1/personalisation/exposures` | Số exposure theo ngày, slug và audience (`?from=&to=`, ≤ 366 ngày) kèm `meta.totals` |
+
+**Thử nghiệm A/B** (#763): khi có experiment đang chạy chạm tới trang, khách
+gửi `X-Lumi-Visitor` và `X-Lumi-Consent: analytics` được gán một arm một cách
+tất định và nhận nội dung của arm đó, kèm
+`experiments: [{ key, arm }]` và `X-Lumi-Experiments: key=arm,…`. Không có
+chúng, khách nhận `control` và không được liệt kê. `Vary` thêm
+`X-Lumi-Visitor`; key edge (`__exp=`), key app-cache và `ETag` chứa các arm
+được gán, không bao giờ chứa id khách. Xem
+[Thử nghiệm A/B](../features/experiments.md).
 
 ---
 

@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: sync-extensions-submodule
@@ -31,6 +31,9 @@ jobs:
     name: Bump extensions pointer to origin/main
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Pushes the pointer bump to main (only when the submodule moved).
+    permissions:
+      contents: write
     steps:
       - name: Checkout (extensions only)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

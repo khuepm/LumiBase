@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 8
-lastUpdated: 2026-11-21T12:08:31.863Z
+version: 9
+lastUpdated: 2026-11-29T15:26:01.109Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 46d9db0365e85cd5
+sourceHash: a504a2f8b293a3cc
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-21T12:08:31.863Z
-codeVerifiedHash: 46d9db0365e85cd5
-codeVerifiedClaims: 36
+codeVerified: 2026-11-29T15:26:01.109Z
+codeVerifiedHash: a504a2f8b293a3cc
+codeVerifiedClaims: 38
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -142,7 +142,7 @@ Mọi khởi tạo `ItemService` đi qua hai helper tường minh trong
   `permissionCtx` áp cuối cùng nên `overrides` không thể vô tình gỡ enforcement.
 - **`itemServiceForSystem(deps, reason)`** — dùng cho flow hệ thống/nền. Bắt buộc
   truyền `SystemContextReason` (`'scheduler'` | `'background-worker'` |
-  `'compliance-erasure'` | `'semantic-drift-scan'`) để tác giả phải **nêu lý do** tại sao fail-open an toàn.
+  `'compliance-erasure'` | `'semantic-drift-scan'` | `'commerce-sync'`) để tác giả phải **nêu lý do** tại sao fail-open an toàn.
 
 Test hồi quy `apps/cms/src/__tests__/item-service-rbac-context.test.ts` quét source
 và **fail CI** nếu có `new ItemService(...)` trực tiếp ngoài factory (trừ allowlist
@@ -162,6 +162,7 @@ và **fail CI** nếu có `new ItemService(...)` trực tiếp ngoài factory (t
 | `services/agent-run-worker.ts` | principal (`itemServiceForPrincipal`) khi job mang principal user hoặc API key; nếu không thì system `background-worker` | job có principal user hoặc API key áp RBAC row/field của principal đó, giống đường request (#580); job reconciler (agent-role) và job legacy chỉ có snapshot capability không có principal và được harness chặn (HITL/autonomy, agent role); principal `dev` (chỉ ở runtime development + role `admin`) resolve thành bundle admin đầy đủ, không có role lưu trong DB, nên giữ posture system |
 | `services/erasure-service.ts` | system `compliance-erasure` | erasure/SAR gated admin + dual-control ở tầng service |
 | `services/review-content-access.ts` (`reviewContentAccessForDriftScan`) | system `semantic-drift-scan` | pass drift ngữ nghĩa (J12): chỉ đọc các field của rule trừ field đã ghim, không ghi item nào; việc gửi nội dung bị chặn bởi `aiDecisions.enabled` + `aiDecisions.drift` |
+| `modules/commerce/http.ts` (`syncDeps`) | request cho full sync của site admin; system `commerce-sync` cho webhook của nhà cung cấp | webhook không có principal: chữ ký phải khớp secret của site, nó chỉ nêu một sản phẩm rồi sản phẩm được đọc lại từ nhà cung cấp, và chỉ các dòng do nhà cung cấp sở hữu trong `commerce_products` / `commerce_promotions` được ghi (#764) |
 
 ### Checklist khi thêm ItemService mới
 
