@@ -1,11 +1,11 @@
 ---
-version: 2
-lastUpdated: 2026-10-13T19:47:38.305Z
+version: 5
+lastUpdated: 2026-11-29T02:35:47.321Z
 sourceLang: en
-contentHash: ea64d1bb9cfe0d79
-codeVerified: 2026-10-17T15:52:19.373Z
-codeVerifiedHash: ea64d1bb9cfe0d79
-codeVerifiedClaims: 4
+contentHash: bbfdba8cfa5eb305
+codeVerified: 2026-11-29T02:35:47.321Z
+codeVerifiedHash: bbfdba8cfa5eb305
+codeVerifiedClaims: 12
 ---
 
 # Cloudflare Pages CI Deployment Setup
@@ -28,7 +28,7 @@ production stayed on the previous build.
 
 | Secret | Value |
 |---|---|
-| `CLOUDFLARE_ACCOUNT_ID` | `792c8e28da56d9568474df5fcf00cfc7` |
+| `CLOUDFLARE_ACCOUNT_ID` | `<your-cloudflare-account-id>` |
 | `CLOUDFLARE_API_TOKEN` | A scoped API token (create below) |
 
 ## 1. Create the Cloudflare API token
@@ -45,14 +45,14 @@ Permissions needed (covers Pages + the CMS Worker deploy):
 | User | Memberships | Read |
 
 Account Resources: include the account that owns `lumibase.dev` /
-`docs.lumibase.dev` (account id `792c8e28…`).
+`docs.lumibase.dev`.
 
 Copy the generated token (shown once).
 
 ## 2. Add the secrets to GitHub
 
 ```bash
-gh secret set CLOUDFLARE_ACCOUNT_ID --body "792c8e28da56d9568474df5fcf00cfc7"
+gh secret set CLOUDFLARE_ACCOUNT_ID --body "<your-cloudflare-account-id>"
 gh secret set CLOUDFLARE_API_TOKEN  # paste the token when prompted
 ```
 
@@ -76,6 +76,25 @@ curl -s -o /dev/null -w "%{http_code} %{size_download}\n" \
   "https://docs.lumibase.dev/en/docs/data-model/?cb=$(date +%s)"   # expect 200 ~200000
 curl -s -o /dev/null -w "%{http_code}\n" "https://lumibase.dev/llms.txt?cb=$(date +%s)"  # expect 200
 ```
+
+## Optional: Cloudflare Web Analytics for docs and landing
+
+`docs.lumibase.dev` and `lumibase.dev` load the Cloudflare Web Analytics beacon
+when their build sets a token: `VITE_CF_BEACON_TOKEN` for the docs build
+(`apps/docs/vite.config.ts`) and `NEXT_PUBLIC_CF_BEACON_TOKEN` for the landing
+build (`apps/landing/src/app/layout.tsx`). `.github/workflows/pages-deploy.yml`
+sets both. The tag comes from `injectCfBeacon` and `resolveCfBeaconToken` in
+`packages/analytics-consent/src/cf-beacon.ts`.
+
+- The value is the public site token from the Web Analytics "manual JS
+  snippet" (32 lowercase hex characters). An unset or invalid value ships no
+  beacon.
+- The beacon is cookieless, so it is not behind the GA consent banner.
+- The Studio gets no beacon. Turn off Cloudflare's automatic injection for
+  `studio.lumibase.dev`: its `script-src 'self' blob:` blocks the injected
+  script and the console logs a CSP error.
+- Use the manual snippet on docs and landing, not automatic injection as well,
+  or the page loads the beacon twice.
 
 ## Manual fallback (no CI)
 

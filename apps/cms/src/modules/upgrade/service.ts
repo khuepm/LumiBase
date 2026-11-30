@@ -89,7 +89,7 @@ async function latestRequest(systemDb: Database): Promise<UpgradeRequestRow | nu
       .limit(1);
     return row ?? null;
   } catch (err) {
-    // Schema without migration 0044 (N-1 rollout): no request recorded.
+    // Schema without migration 0058 (N-1 rollout): no request recorded.
     console.warn('[upgrade] could not read upgrade requests', formatSafeError(err));
     return null;
   }

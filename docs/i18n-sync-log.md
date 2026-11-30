@@ -2,6 +2,201 @@
 
 Append-only history of automated EN ⇄ VI documentation syncs. Each run records language detection, preserved content and translation actions so no source content is silently lost.
 
+## 2026-11-30T18:53:18.736Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 224
+
+Summary — up-to-date: 216, translated: 0, preserved: 0, conflicts: 0, planned: 8
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `api/hono-api-spec.md` | en → vi | source changed since last sync |
+| `data-model.md` | en → vi | source changed since last sync |
+| `features/ai-copilot.md` | vi → en | source changed since last sync |
+| `features/chat-agent.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+| `mcp/index.md` | vi → en | source changed since last sync |
+
+---
+
+## 2026-11-30T18:37:47.688Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 223
+
+Summary — up-to-date: 220, translated: 0, preserved: 0, conflicts: 0, planned: 3
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `api/hono-api-spec.md` | en → vi | source changed since last sync |
+| `data-model.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-11-30T18:14:18.036Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 222
+
+Summary — up-to-date: 220, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `api/hono-api-spec.md` | en → vi | source changed since last sync |
+| `data-model.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-11-30T17:57:24.277Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 220
+
+Summary — up-to-date: 218, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `api/hono-api-spec.md` | en → vi | source changed since last sync |
+| `data-model.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-11-30T17:28:22.204Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 220
+
+Summary — up-to-date: 220, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-29T17:05:16.654Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 220
+
+Summary — up-to-date: 220, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-29T09:23:06.404Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 217
+
+Summary — up-to-date: 217, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-29T08:57:24.093Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 217
+
+Summary — up-to-date: 217, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-29T02:58:39.357Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 217
+
+Summary — up-to-date: 217, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-29T02:45:23.419Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 217
+
+Summary — up-to-date: 217, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-29T02:39:43.715Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 217
+
+Summary — up-to-date: 217, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-28T18:42:08.782Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 217
+
+Summary — up-to-date: 217, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-28T18:31:17.476Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 217
+
+Summary — up-to-date: 217, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-28T18:19:30.332Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 216
+
+Summary — up-to-date: 216, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-27T15:07:50.993Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 215
+
+Summary — up-to-date: 215, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-27T13:22:38.645Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 214
+
+Summary — up-to-date: 214, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-24T17:16:50.260Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 214
+
+Summary — up-to-date: 214, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-21T11:31:33.243Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 214
+
+Summary — up-to-date: 214, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-21T11:14:06.281Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 214
+
+Summary — up-to-date: 214, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
+## 2026-11-21T10:29:58.576Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 214
+
+Summary — up-to-date: 214, translated: 0, preserved: 0, conflicts: 0, planned: 0
+
+---
+
 ## 2026-11-20T05:50:17.755Z — mode `preserve-only` (effective `preserve-only`)
 
 Engine: `claude` · API key: absent · files scanned: 211

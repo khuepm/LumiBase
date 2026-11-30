@@ -95,7 +95,12 @@ export const users = pgTable(
     firstName: text('first_name'),
     lastName: text('last_name'),
     avatar: text('avatar'),
-    /** `active` | `invited` | `suspended` */
+    /**
+     * `active` | `invited` | `suspended` | `deleted`. Plain text, not an enum.
+     * `deleted` (#1049) is a self-service soft delete: terminal for every
+     * sign-in, reset, verification, invite and SCIM path — nothing flips it
+     * back to `active`. Only `active` may authenticate.
+     */
     status: text('status').default('active').notNull(),
     /** `{ language, theme, timezone, defaultPresets }` */
     preferences: jsonb('preferences').default({}).notNull(),

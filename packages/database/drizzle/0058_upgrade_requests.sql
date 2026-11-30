@@ -1,4 +1,4 @@
--- 0044_upgrade_requests — in-app upgrade requests (#898, epic #869 part 2).
+-- 0058_upgrade_requests — in-app upgrade requests (#898, epic #869 part 2).
 --
 -- One new table recording each request the Upgrade button sent to the
 -- operator's deploy hook. Additive only; no backfill (no row = no upgrade was

@@ -1,3 +1,4 @@
+import { RouteErrorScreen } from './components/route-error-screen';
 import {
   createRootRoute,
   createRoute,
@@ -42,9 +43,13 @@ const ItemDetailPage = lazy(() => import('./modules/content/item-detail').then((
 const IntentPage = lazy(() => import('./modules/intents/intent-page').then((m) => ({ default: m.IntentPage })));
 const ItemsListPage = lazy(() => import('./modules/content/items-list').then((m) => ({ default: m.ItemsListPage })));
 const ReviewQueuePage = lazy(() => import('./modules/editorial/review-queue').then((m) => ({ default: m.ReviewQueuePage })));
+const HomeDashboardPage = lazy(() => import('./modules/home/dashboard-page').then((m) => ({ default: m.HomeDashboardPage })));
 const ReleasesPage = lazy(() => import('./modules/editorial/releases-page').then((m) => ({ default: m.ReleasesPage })));
+const PagesListPage = lazy(() => import('./modules/pages/pages-list').then((m) => ({ default: m.PagesListPage })));
+const PageComposerPage = lazy(() => import('./modules/pages/page-composer').then((m) => ({ default: m.PageComposerPage })));
 const CollectionsListPage = lazy(() => import('./modules/data-model/list').then((m) => ({ default: m.CollectionsListPage })));
 const McpSetupPage = lazy(() => import('./modules/data-model/mcp-setup').then((m) => ({ default: m.McpSetupPage })));
+const TemplatesPage = lazy(() => import('./modules/data-model/templates/page').then((m) => ({ default: m.TemplatesPage })));
 const CollectionDetailPage = lazy(() => import('./modules/data-model/detail').then((m) => ({ default: m.CollectionDetailPage })));
 const CollectionWizardPage = lazy(() => import('./modules/data-model/wizard').then((m) => ({ default: m.CollectionWizardPage })));
 const FilesPage = lazy(() => import('./modules/files').then((m) => ({ default: m.FilesPage })));
@@ -70,6 +75,7 @@ const EncryptionSettingsPage = lazy(() => import('./modules/settings/encryption-
 const SecuritySettingsPage = lazy(() => import('./modules/settings/security-page').then((m) => ({ default: m.SecuritySettingsPage })));
 const ExtensionsPage = lazy(() => import('./modules/settings/extensions-page').then((m) => ({ default: m.ExtensionsPage })));
 const UploadsSettingsPage = lazy(() => import('./modules/settings/uploads-page').then((m) => ({ default: m.UploadsSettingsPage })));
+const ContentIntegritySettingsPage = lazy(() => import('./modules/settings/content-integrity-page').then((m) => ({ default: m.ContentIntegritySettingsPage })));
 const AiDecisionsSettingsPage = lazy(() => import('./modules/settings/ai-decisions-settings').then((m) => ({ default: m.AiDecisionsSettingsPage })));
 const MarketplacePage = lazy(() => import('./modules/settings/marketplace-page').then((m) => ({ default: m.MarketplacePage })));
 const UpdatesPage = lazy(() => import('./modules/settings/updates-page').then((m) => ({ default: m.UpdatesPage })));
@@ -89,6 +95,7 @@ const MissionControlConstitutionPage = lazy(() => import('./modules/mission-cont
 const MissionControlSkillsPage = lazy(() => import('./modules/mission-control/skills-page').then((m) => ({ default: m.SkillsPage })));
 const InsightsListPage = lazy(() => import('./modules/insights/list-page').then((m) => ({ default: m.InsightsListPage })));
 const InsightsDashboardPage = lazy(() => import('./modules/insights/dashboard-page').then((m) => ({ default: m.DashboardViewPage })));
+const InsightsExperimentsPage = lazy(() => import('./modules/insights/experiments-page').then((m) => ({ default: m.ExperimentsPage })));
 const UsersLayout = lazy(() => import('./modules/users/layout').then((m) => ({ default: m.UsersLayout })));
 const TeamsPage = lazy(() => import('./modules/users/teams-page').then((m) => ({ default: m.TeamsPage })));
 const UsersPage = lazy(() => import('./modules/users/users-page').then((m) => ({ default: m.UsersPage })));
@@ -127,6 +134,7 @@ let setupBackupCodes: readonly string[] = [];
 // run `SetupStateGate` (which 404s an initialized instance). See design §5.1.
 // ---------------------------------------------------------------------------
 const BackupCodePage = lazy(() => import('./modules/recovery/backup-code-page').then((m) => ({ default: m.BackupCodePage })));
+const AcceptInvitePage = lazy(() => import('./modules/auth/accept-invite-page').then((m) => ({ default: m.AcceptInvitePage })));
 const ForgotPathPage = lazy(() => import('./modules/recovery/forgot-path-page').then((m) => ({ default: m.ForgotPathPage })));
 
 // ---------------------------------------------------------------------------
@@ -484,6 +492,14 @@ const adminPathRecoveryForgotPathRoute = createRoute({
   component: withSuspense(ForgotPathPage),
 });
 
+// Public: an invited teammate sets their first password from the invite email
+// link. Like recovery, it runs without a session and outside the setup gate.
+const acceptInviteRoute = createRoute({
+  getParentRoute: () => publicLayoutRoute,
+  path: '/accept-invite',
+  component: withSuspense(AcceptInvitePage),
+});
+
 const adminLoginRoute = createRoute({
   getParentRoute: () => publicLayoutRoute,
   path: '/$adminPath/login',
@@ -515,6 +531,19 @@ const contentReviewsRoute = createRoute({
   component: withSuspense(ReviewQueuePage),
 });
 
+// Studio home dashboard (#691).
+const homeDashboardRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/dashboard',
+  component: withSuspense(HomeDashboardPage),
+});
+
+const adminPathHomeDashboardRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/$adminPath/dashboard',
+  component: withSuspense(HomeDashboardPage),
+});
+
 // Content releases with the pre-publish validation summary (#692).
 const releasesRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
@@ -526,6 +555,28 @@ const adminPathReleasesRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/$adminPath/releases',
   component: withSuspense(ReleasesPage),
+});
+
+// Visual page composer (epic #667, V06 #684).
+const pagesRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/pages',
+  component: withSuspense(PagesListPage),
+});
+const pageComposerRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/pages/$id',
+  component: withSuspense(PageComposerPage),
+});
+const adminPathPagesRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/$adminPath/pages',
+  component: withSuspense(PagesListPage),
+});
+const adminPathPageComposerRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/$adminPath/pages/$id',
+  component: withSuspense(PageComposerPage),
 });
 
 const contentItemRoute = createRoute({
@@ -587,6 +638,12 @@ const dataModelMcpSetupRoute = createRoute({
   component: withSuspense(McpSetupPage),
 });
 
+const dataModelTemplatesRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/data-model/templates',
+  component: withSuspense(TemplatesPage),
+});
+
 const dataModelDetailRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/data-model/$name',
@@ -609,6 +666,12 @@ const adminPathDataModelMcpSetupRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/$adminPath/data-model/mcp-setup',
   component: withSuspense(McpSetupPage),
+});
+
+const adminPathDataModelTemplatesRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/$adminPath/data-model/templates',
+  component: withSuspense(TemplatesPage),
 });
 
 const adminPathDataModelDetailRoute = createRoute({
@@ -790,6 +853,11 @@ const uploadsSettingsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: 'uploads',
   component: withSuspense(UploadsSettingsPage),
+});
+const contentIntegritySettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'content-integrity',
+  component: withSuspense(ContentIntegritySettingsPage),
 });
 const aiDecisionsSettingsRoute = createRoute({
   getParentRoute: () => settingsRoute,
@@ -985,6 +1053,11 @@ const adminPathUploadsSettingsRoute = createRoute({
   getParentRoute: () => adminPathSettingsRoute,
   path: 'uploads',
   component: withSuspense(UploadsSettingsPage),
+});
+const adminPathContentIntegritySettingsRoute = createRoute({
+  getParentRoute: () => adminPathSettingsRoute,
+  path: 'content-integrity',
+  component: withSuspense(ContentIntegritySettingsPage),
 });
 const adminPathAiDecisionsSettingsRoute = createRoute({
   getParentRoute: () => adminPathSettingsRoute,
@@ -1183,6 +1256,19 @@ const insightsRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/insights',
   component: withSuspense(InsightsListPage),
+});
+
+// A/B experiment reports (#763). Static segment, so it wins over `$dashboardId`.
+const insightsExperimentsRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/insights/experiments',
+  component: withSuspense(InsightsExperimentsPage),
+});
+
+const adminPathInsightsExperimentsRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/$adminPath/insights/experiments',
+  component: withSuspense(InsightsExperimentsPage),
 });
 
 const insightsDashboardRoute = createRoute({
@@ -1435,11 +1521,15 @@ const routeTree = rootRoute.addChildren([
     contentCollectionRoute,
     contentReviewsRoute,
     releasesRoute,
+    homeDashboardRoute,
+    pagesRoute,
+    pageComposerRoute,
     contentItemRoute,
     intentRoute,
     dataModelRoute,
     dataModelNewRoute,
     dataModelMcpSetupRoute,
+    dataModelTemplatesRoute,
     dataModelDetailRoute,
     filesRoute,
     settingsRoute.addChildren([
@@ -1468,6 +1558,7 @@ const routeTree = rootRoute.addChildren([
       extensionsRoute,
       uploadsSettingsRoute,
       aiDecisionsSettingsRoute,
+      contentIntegritySettingsRoute,
       marketplaceRoute,
       updatesRoute,
       releaseFlagsRoute,
@@ -1497,8 +1588,10 @@ const routeTree = rootRoute.addChildren([
     adminPathMissionControlConstitutionRoute,
     adminPathMissionControlSkillsRoute,
     insightsRoute,
+    insightsExperimentsRoute,
     insightsDashboardRoute,
     adminPathInsightsRoute,
+    adminPathInsightsExperimentsRoute,
     adminPathInsightsDashboardRoute,
     cdcRoute,
     cdcNewRoute,
@@ -1520,11 +1613,15 @@ const routeTree = rootRoute.addChildren([
     adminPathContentCollectionRoute,
     adminPathContentReviewsRoute,
     adminPathReleasesRoute,
+    adminPathHomeDashboardRoute,
+    adminPathPagesRoute,
+    adminPathPageComposerRoute,
     adminPathContentItemRoute,
     adminPathIntentRoute,
     adminPathDataModelRoute,
     adminPathDataModelNewRoute,
     adminPathDataModelMcpSetupRoute,
+    adminPathDataModelTemplatesRoute,
     adminPathDataModelDetailRoute,
     adminPathFilesRoute,
     adminPathSettingsRoute.addChildren([
@@ -1553,6 +1650,7 @@ const routeTree = rootRoute.addChildren([
       adminPathExtensionsRoute,
       adminPathUploadsSettingsRoute,
       adminPathAiDecisionsSettingsRoute,
+      adminPathContentIntegritySettingsRoute,
       adminPathMarketplaceRoute,
       adminPathUpdatesRoute,
       adminPathReleaseFlagsRoute,
@@ -1595,11 +1693,13 @@ const routeTree = rootRoute.addChildren([
     recoveryForgotPathRoute,
     adminPathRecoveryBackupCodeRoute,
     adminPathRecoveryForgotPathRoute,
+    acceptInviteRoute,
     adminLoginRoute,
   ]),
 ]);
 
-export const router = createRouter({ routeTree, rewrite: adminBaseRewrite });
+// A route that throws shows a "Try again" screen, never a blank page (#694).
+export const router = createRouter({ routeTree, rewrite: adminBaseRewrite, defaultErrorComponent: RouteErrorScreen });
 
 declare module '@tanstack/react-router' {
   interface Register {

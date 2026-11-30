@@ -38,14 +38,20 @@ export const CEREMONY_TTL_SECONDS = 300;
 const CEREMONY_TIMEOUT_MS = CEREMONY_TTL_SECONDS * 1000;
 export const MAX_PASSKEYS_PER_USER = 20;
 
-export type CeremonyKind = 'register' | 'mfa' | 'login';
+/**
+ * `stepup` (#1049): an authenticated user re-proves possession of one of their
+ * own passkeys before a destructive self-service action (account deletion).
+ * Bound to the user like `mfa`, but user verification is required like
+ * `login`, because for a passwordless account it is the whole re-auth.
+ */
+export type CeremonyKind = 'register' | 'mfa' | 'login' | 'stepup';
 
 export interface CeremonyRecord {
   kind: CeremonyKind;
   challenge: string;
   rpId: string;
   origins: string[];
-  /** register + mfa: the user the ceremony is bound to. */
+  /** register + mfa + stepup: the user the ceremony is bound to. */
   userId?: string;
   /** mfa + login: the tenant the sign-in is for. */
   siteId?: string;
@@ -312,10 +318,11 @@ export async function beginPasskeyAuthentication(
   cache: CacheProvider,
   input:
     | { kind: 'mfa'; rp: WebAuthnRp; userId: string; siteId: string; jti: string }
+    | { kind: 'stepup'; rp: WebAuthnRp; userId: string; siteId: string }
     | { kind: 'login'; rp: WebAuthnRp; siteId: string },
 ): Promise<{ ceremonyId: string; options: PublicKeyCredentialRequestOptionsJSON }> {
   let allowCredentials: { id: string; transports?: string[] }[] | undefined;
-  if (input.kind === 'mfa') {
+  if (input.kind === 'mfa' || input.kind === 'stepup') {
     const rows = (await loadUserPasskeys(db, input.userId)).filter((p) => p.rpId === input.rp.rpId);
     if (rows.length === 0) {
       throw new PasskeyError('NO_PASSKEY', 'This account has no passkey for this domain.');
@@ -330,7 +337,7 @@ export async function beginPasskeyAuthentication(
     timeout: CEREMONY_TIMEOUT_MS,
     // Usernameless sign-in replaces the password, so the authenticator must
     // verify the user (PIN / biometric). As a second factor, presence is enough.
-    userVerification: input.kind === 'login' ? 'required' : 'preferred',
+    userVerification: input.kind === 'mfa' ? 'preferred' : 'required',
     ...(allowCredentials ? { allowCredentials } : {}),
   });
   const ceremonyId = await storeCeremony(cache, {
@@ -340,6 +347,7 @@ export async function beginPasskeyAuthentication(
     origins: input.rp.origins,
     siteId: input.siteId,
     ...(input.kind === 'mfa' ? { userId: input.userId, jti: input.jti } : {}),
+    ...(input.kind === 'stepup' ? { userId: input.userId } : {}),
   });
   return { ceremonyId, options };
 }
@@ -373,7 +381,7 @@ export async function verifyPasskeyAssertion(
 
   // Second factor: the credential must belong to the user who passed the
   // password leg. Usernameless: the user handle (if sent) must name the owner.
-  if (ceremony.kind === 'mfa' && row.userId !== ceremony.userId) {
+  if ((ceremony.kind === 'mfa' || ceremony.kind === 'stepup') && row.userId !== ceremony.userId) {
     return { ok: false, reason: 'user_mismatch', userId: ceremony.userId };
   }
   const userHandle = response.response.userHandle;
@@ -396,7 +404,7 @@ export async function verifyPasskeyAssertion(
       expectedChallenge: ceremony.challenge,
       expectedOrigin: ceremony.origins,
       expectedRPID: ceremony.rpId,
-      requireUserVerification: ceremony.kind === 'login',
+      requireUserVerification: ceremony.kind === 'login' || ceremony.kind === 'stepup',
       credential: {
         id: row.credentialId,
         publicKey: isoBase64URL.toBuffer(row.publicKey),

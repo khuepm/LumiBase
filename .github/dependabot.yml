@@ -53,6 +53,17 @@ updates:
         update-types: ["version-update:semver-major"]
 
   # Keep GitHub Actions pinned to current, maintained versions.
+  # Playwright for the Studio RTL e2e, installed with `npm ci` from its own
+  # lockfile outside the pnpm workspace (Scorecard PinnedDependencies).
+  - package-ecosystem: "npm"
+    directory: "/.github/e2e-tools"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels:
+      - "dependencies"
+      - "ci"
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

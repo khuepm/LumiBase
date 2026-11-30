@@ -1,6 +1,6 @@
 import { schema } from '@lumibase/database';
 import { and, asc, desc, eq, gt, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { recordEdgeUrl } from '@lumibase/runtime';
 import type { AppEnv, Variables } from '../env';
 import { scopedDbFor } from '../middleware/db';
@@ -27,6 +27,28 @@ import {
   resolveNegativeTtl,
 } from '../services/negative-cache';
 import { buildSeo } from '../services/seo-builder';
+import { PERSONALISATION_VARY } from '../modules/personalisation/context';
+import {
+  applyItemVariants,
+  applyPageVariant,
+  DEFAULT_AUDIENCE_TOKEN,
+  edgeUrlWithAudience,
+  resolveDeliveryAudience,
+  utcDay,
+  type DeliveryAudience,
+} from '../modules/personalisation/delivery';
+import { PersonalisationRepository } from '../modules/personalisation/repo';
+import {
+  NO_EXPERIMENTS,
+  applyItemExperiments,
+  applyPageExperiment,
+  edgeUrlWithExperiments,
+  experimentsHeaderValue,
+  resolveDeliveryExperiments,
+  EXPERIMENTS_HEADER,
+  type DeliveryExperiments,
+} from '../modules/experiments/delivery';
+import { ExperimentRepository } from '../modules/experiments/repo';
 
 /**
  * Delivery API — implements the "1-Roundtrip Rule" (Strict Rule #3).
@@ -52,7 +74,10 @@ interface SectionConfig {
     collection: string;
     limit?: number;
     orderBy?: string;
-    /** Public delivery defaults to published items. */
+    /**
+     * Never honoured: delivery serves published items only, and page writes
+     * refuse any other value (#1006). Drafts are previewed with a preview token.
+     */
     status?: string;
     /** Emit a normalised `_seo` block per item (Req 14.1). */
     seo?: boolean | { jsonLdType?: string };
@@ -72,7 +97,7 @@ interface DeliveryItemRow {
   updatedAt: Date;
 }
 
-function clampLimit(limit: unknown): number {
+export function clampLimit(limit: unknown): number {
   if (typeof limit !== 'number' || !Number.isFinite(limit)) return DEFAULT_SECTION_LIMIT;
   return Math.min(Math.max(Math.floor(limit), 1), MAX_SECTION_LIMIT);
 }
@@ -97,7 +122,7 @@ function fieldExpression(name: string): SQL | undefined {
   }
 }
 
-function buildSort(orderBy?: string) {
+export function buildSort(orderBy?: string) {
   if (!orderBy) return [desc(schema.items.updatedAt)];
   const direction = orderBy.startsWith('-') ? 'desc' : 'asc';
   const field = orderBy.replace(/^-/, '');
@@ -443,25 +468,68 @@ function sectionCollections(layoutConfig: unknown): string[] {
   return [...names];
 }
 
-/** Hydrate every section of a page into the delivery payload. */
+/** Personalisation inputs for {@link buildPagePayload} (#762). */
+interface PayloadPersonalisation {
+  repo: PersonalisationRepository;
+  audience: DeliveryAudience;
+}
+
+type PagePayload = Awaited<ReturnType<typeof buildPagePayload>>;
+
+/** Set `X-Lumi-Experiments` from what the payload says was applied (#763). */
+function experimentsHeader(c: Context<AppEnv>, body: { experiments?: Array<{ key: string; arm: string }> } | undefined) {
+  const value = experimentsHeaderValue(body?.experiments);
+  if (value) c.header(EXPERIMENTS_HEADER, value);
+}
+
+/**
+ * Hydrate every section of a page into the delivery payload. With an
+ * audience, the page's published variant replaces its title / layout first,
+ * and item variants are merged over the hydrated items.
+ */
 async function buildPagePayload(
   db: Variables['db'],
   siteId: string,
-  page: { title: string; slug: string; layoutConfig: unknown },
+  pageRow: { id: string; title: string; slug: string; layoutConfig: unknown },
   withProvenance: boolean,
+  personal?: PayloadPersonalisation,
+  experiments: DeliveryExperiments = NO_EXPERIMENTS,
 ) {
+  const audienceId = personal?.audience.audience?.id;
+  const pageVariant = audienceId
+    ? (await personal!.repo.publishedVariants('page', [pageRow.id], audienceId))[0]
+    : undefined;
+  // An experiment arm wins over an audience variant on the same page (#763).
+  const page = applyPageExperiment(applyPageVariant(pageRow, pageVariant), experiments);
   const layout = (page.layoutConfig ?? {}) as LayoutConfig;
   const sections = layout.sections ?? [];
   const resolved = await Promise.all(
     sections.map((section) => hydrateSection(db, siteId, section, withProvenance)),
   );
-  return {
+  const payload: {
+    page: { title: string; slug: string };
+    sections: typeof resolved;
+    personalisation?: { audience: string | null; variants: string[] };
+    experiments?: Array<{ key: string; arm: string }>;
+  } = {
     page: {
       title: page.title,
       slug: page.slug,
     },
     sections: resolved,
   };
+  if (personal?.audience.active) {
+    const itemVariants = audienceId ? await applyItemVariants(personal.repo, payload, audienceId) : [];
+    payload.personalisation = {
+      audience: personal.audience.audience?.key ?? null,
+      variants: [...(pageVariant ? [pageVariant.id] : []), ...itemVariants],
+    };
+  }
+  if (experiments.active) {
+    const applied = applyItemExperiments(payload, experiments, pageRow.id);
+    if (applied.length > 0) payload.experiments = applied;
+  }
+  return payload;
 }
 
 /**
@@ -522,15 +590,66 @@ deliverRouter.get('/page/:site_id/:slug', async (c) => {
 
   const runtime = c.get('runtime');
   const edgeCache = runtime?.edgeCache;
+
+  // Personalisation (#762): resolve the audience before any cache tier, so
+  // every tier is keyed by it. Sites without audiences pay one cached lookup.
+  const personalRepo = new PersonalisationRepository(db, siteId);
+  const personal: DeliveryAudience = await resolveDeliveryAudience({
+    repo: personalRepo,
+    cache: runtime?.cache,
+    headers: c.req.raw.headers,
+    url: new URL(c.req.url),
+  }).catch(() => ({
+    active: false,
+    audience: null,
+    ctx: { country: null, locale: null, utm: {}, attrs: {}, consent: { personalization: false, analytics: false } },
+    token: DEFAULT_AUDIENCE_TOKEN,
+  }));
+  // A/B experiments (#763): assign arms before any cache tier too.
+  const experimentRepo = new ExperimentRepository(db, siteId);
+  const experiments: DeliveryExperiments = await resolveDeliveryExperiments({
+    repo: experimentRepo,
+    cache: runtime?.cache,
+    headers: c.req.raw.headers,
+    slug,
+    analyticsConsent: personal.ctx.consent.analytics,
+  }).catch(() => NO_EXPERIMENTS);
+  if (personal.active || experiments.active) {
+    // Downstream shared caches key by URL + Vary; the audience and arm inputs are headers.
+    c.header(
+      'Vary',
+      [PUBLIC_DELIVERY_VARY, ...PERSONALISATION_VARY, ...(experiments.active ? ['X-Lumi-Visitor'] : [])].join(', '),
+    );
+  }
+  if (personal.active) c.header('X-Lumi-Variant', personal.token);
+  /** Count one exposure (analytics consent only), after the response. */
+  const recordExposure = () => {
+    if (!personal.active || !personal.ctx.consent.analytics) return;
+    const task = personalRepo.recordExposure(utcDay(), 'page', slug, personal.token).catch(() => undefined);
+    try {
+      c.executionCtx.waitUntil(task);
+    } catch {
+      void task;
+    }
+  };
+  const payloadPersonal = personal.active ? { repo: personalRepo, audience: personal } : undefined;
+
   // One key per real variant, shared by match/put and the purge index (#622 B2).
-  const edgeUrl = canonicalDeliverEdgeUrl(c.req.url);
+  const canonicalEdgeUrl = canonicalDeliverEdgeUrl(c.req.url);
+  const audienceEdgeUrl = personal.active ? edgeUrlWithAudience(canonicalEdgeUrl, personal.token) : canonicalEdgeUrl;
+  const edgeUrl = experiments.active ? edgeUrlWithExperiments(audienceEdgeUrl, experiments.token) : audienceEdgeUrl;
   const edgeRequest = new Request(edgeUrl, { method: 'GET' });
+  // Preview reads (`?preview=true`, `?draft=true`) bypass every shared cache in
+  // both directions: they must show a save at once, and their response must
+  // not become the copy the next visitor gets.
   const useDeliverCache = policy.cacheable && !isPreview;
   const appCache = useDeliverCache ? runtime?.cache : undefined;
   const variantHash = await deliveryVariantHash({
     locale: c.req.query('locale'),
     lang: c.req.query('lang'),
     provenance: withProvenance ? 'true' : undefined,
+    audience: personal.active ? personal.token : undefined,
+    experiments: experiments.active ? experiments.token : undefined,
   });
   const appCacheKey =
     appCache && useDeliverCache ? deliverAppCacheKey(siteId, slug, variantHash) : null;
@@ -562,7 +681,7 @@ deliverRouter.get('/page/:site_id/:slug', async (c) => {
   };
 
   // Tier 1b — HTTP edge cache (Req 1.6): only for cacheable public traffic.
-  if (policy.cacheable && edgeCache) {
+  if (useDeliverCache && edgeCache) {
     const cached = await edgeCache.match(edgeRequest);
     if (cached) {
       // The edge key carries no request headers, so revalidation is answered
@@ -572,8 +691,10 @@ deliverRouter.get('/page/:site_id/:slug', async (c) => {
         const headers = new Headers(cached.headers);
         headers.delete('content-length');
         headers.delete('content-type');
+        recordExposure();
         return new Response(null, { status: 304, headers });
       }
+      recordExposure();
       return cached;
     }
   }
@@ -589,8 +710,11 @@ deliverRouter.get('/page/:site_id/:slug', async (c) => {
         // A 304 answers one client's conditional request. The edge is keyed by
         // URL alone, so storing it would hand an empty 304 to the next client
         // that has nothing cached (#622 B1).
+        recordExposure();
         return c.body(null, 304);
       }
+      recordExposure();
+      experimentsHeader(c, cached.body as PagePayload);
       const response = c.json(cached.body);
       if (edgeCache) {
         await edgeCache.put(edgeRequest, response.clone());
@@ -637,6 +761,14 @@ deliverRouter.get('/page/:site_id/:slug', async (c) => {
 
   if (!policy.cacheable) {
     c.header('Cache-Control', policy.cacheControl);
+    recordExposure();
+    const uncached = await buildPagePayload(db, siteId, page, withProvenance, payloadPersonal, experiments);
+    experimentsHeader(c, uncached);
+    return c.json(uncached);
+  }
+
+  if (isPreview) {
+    c.header('Cache-Control', 'no-store');
     return c.json(await buildPagePayload(db, siteId, page, withProvenance));
   }
 
@@ -648,6 +780,10 @@ deliverRouter.get('/page/:site_id/:slug', async (c) => {
     page.updatedAt,
     fingerprint.maxUpdatedAt,
     fingerprint.visibleCount,
+    // A variant edit or a different audience must never revalidate as 304.
+    ...(personal.active ? [personal.token, await personalRepo.variantsFingerprint()] : []),
+    // Likewise an arm change or a different assignment (#763).
+    ...(experiments.active ? [experiments.token, await experimentRepo.fingerprint()] : []),
   ]);
 
   c.header('ETag', etag);
@@ -655,10 +791,13 @@ deliverRouter.get('/page/:site_id/:slug', async (c) => {
   tagResponse(sectionCollections(page.layoutConfig));
   if (etagMatches(c.req.header('if-none-match'), etag)) {
     // Never into the shared edge cache — see the app-cache branch (#622 B1).
+    recordExposure();
     return c.body(null, 304);
   }
 
-  const body = await buildPagePayload(db, siteId, page, withProvenance);
+  recordExposure();
+  const body = await buildPagePayload(db, siteId, page, withProvenance, payloadPersonal, experiments);
+  experimentsHeader(c, body);
   if (appCache && appCacheKey) {
     try {
       await appCache.set(appCacheKey, JSON.stringify({ body, etag } satisfies DeliverAppCacheEntry), {
