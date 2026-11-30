@@ -1311,7 +1311,8 @@ export function legacyRest() {
           return new RealtimeClient({
             baseUrl: client.url,
             token,
-            siteId: client.siteId ?? '',
+            // Undefined when the client resolves its site from the host.
+            siteId: client.siteId,
             ...opts,
           });
         },

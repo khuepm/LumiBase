@@ -48,8 +48,12 @@ interface RealtimeClientOptions {
   baseUrl: string;
   /** Bearer token passed as ?token= query param (WS handshake cannot carry Authorization headers in browsers). */
   token: string;
-  /** Site ID forwarded to the SiteRoom DO. */
-  siteId: string;
+  /**
+   * Site ID sent as `X-Lumi-Site` on the ticket request and as `?site=` on the
+   * socket URL. Optional: when omitted neither is sent and the server resolves
+   * the site from the host of `baseUrl`; the ticket itself is site-bound.
+   */
+  siteId?: string;
   /** Optional user ID included in presence meta. */
   userId?: string;
   /** Initial backoff in milliseconds. Default: 1000. */
@@ -169,12 +173,11 @@ export class RealtimeClient {
     // Fetch the short-lived ticket first
     let ticket: string;
     try {
+      const headers: Record<string, string> = { 'Authorization': `Bearer ${token}` };
+      if (siteId) headers['X-Lumi-Site'] = siteId;
       const res = await fetch(`${baseUrl}/api/v1/realtime/ticket`, {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'X-Lumi-Site': siteId,
-        },
+        headers,
       });
 
       if (!res.ok) {
@@ -207,9 +210,12 @@ export class RealtimeClient {
     }
     url.searchParams.set('ticket', ticket);
 
-    // Site ID is embedded in ticket, but passed here as well
-    url.searchParams.set('site', siteId);
-    url.searchParams.set('siteId', siteId);
+    // Site ID is embedded in the ticket; when known it is passed here as well
+    // (the server rejects a mismatch). Host-resolved clients omit it.
+    if (siteId) {
+      url.searchParams.set('site', siteId);
+      url.searchParams.set('siteId', siteId);
+    }
 
     let ws: WebSocket;
     try {

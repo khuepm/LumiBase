@@ -503,6 +503,12 @@ export interface CdcDispatchWorkerDeps {
   /** Retention prune, run per site on each sweep tick (Req 6.1). */
   prune?: (siteId: string) => Promise<void>;
   sweepIntervalMs?: number;
+  /**
+   * Start the 30s backstop sweep with the consumer (default `true`). `false`
+   * when the caller runs {@link runCdcDispatchSweep} itself — the Node entry
+   * does, once per database target, when a database resolver is registered.
+   */
+  backstop?: boolean;
 }
 
 /**
@@ -539,6 +545,8 @@ export function registerCdcDispatchWorker(deps: CdcDispatchWorkerDeps): () => vo
     if (!siteId) return;
     await deps.buildDispatcher().dispatchSite(siteId);
   });
+
+  if (deps.backstop === false) return () => undefined;
 
   const interval = setInterval(() => runCdcDispatchSweep(deps), deps.sweepIntervalMs ?? SWEEP_INTERVAL_MS);
   // Don't hold the process open just for the sweep.

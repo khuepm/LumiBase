@@ -34,10 +34,13 @@ export async function processCloudflareAgentQueue(
   const messages = ackHealthProbes(batch.messages);
   if (messages.length === 0) return;
   // Throws before claiming a run. Cloudflare retries the batch on infra failure.
-  const { db, runtime, workerEnv } = openWorkerQueueResources(env, 'Agent queue');
+  const resources = openWorkerQueueResources(env, 'Agent queue');
+  const { runtime, workerEnv } = resources;
   for (const message of messages) {
     try {
       const job = messageSchema.parse(message.body);
+      // The batch db, or (database resolver registered) the db of this job's site.
+      const db = resources.db ?? (await resources.dbForSite(job.data.siteId));
       await processAgentRunJob({
         db, cache: runtime.cache, search: runtime.search, queue: runtime.queue,
         keys: runtime.keys, env: workerEnv, runtime,

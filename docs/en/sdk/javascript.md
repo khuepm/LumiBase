@@ -1,11 +1,11 @@
 ---
-version: 8
-lastUpdated: 2026-11-16T02:07:12.243Z
+version: 10
+lastUpdated: 2026-11-30T02:56:42.798Z
 sourceLang: en
-contentHash: 2bc0c8e592654208
-codeVerified: 2026-11-17T19:25:58.420Z
-codeVerifiedHash: 2bc0c8e592654208
-codeVerifiedClaims: 8
+contentHash: 41f709706c478e50
+codeVerified: 2026-11-30T02:56:42.798Z
+codeVerifiedHash: 41f709706c478e50
+codeVerifiedClaims: 10
 ---
 
 # LumiBase JavaScript SDK
@@ -31,7 +31,8 @@ Two things to know before the examples, because they differ from most CMS client
    functions you pass to `request` — a command is a function that takes the
    client and returns a promise. This keeps the bundle tree-shakeable: you import
    only the commands you use.
-2. **There is no `login()`.** The client takes a `token` you already hold. Obtain
+2. **There is no `login()`.** The client takes a `token` you already hold (or,
+   for a client app, a publishable `apiKey` — see [Connect a client app](#connect-a-client-app)). Obtain
    it through your auth flow (Logto, or `dev:<logtoId>` in dev mode) and pass it
    in. The client can silently refresh it if you also supply a `refreshToken`.
 
@@ -61,15 +62,59 @@ const articles = await client.request(
 
 ---
 
+## Connect a client app
+
+A browser or mobile app connects with a public config only — the API URL and a
+**publishable key** (`lbk_pub_…`):
+
+```typescript
+import { createClient } from '@lumibase/sdk'
+
+const lumi = createClient({ url: 'https://api.acme.com', apiKey: 'lbk_pub_…' })
+```
+
+- `createClient` is an alias of `createLumiClient`.
+- **No `siteId`, no `X-Lumi-Site`.** The client then sends no `X-Lumi-Site` on
+  REST calls, on the silent refresh, or on realtime ticket requests, and the
+  server resolves the site from the host of `url` (`withTenant`: the
+  `site-host:<fqdn>` mapping of the site's active domains; when that cache
+  entry has expired, the active domain is read again from the domain table and
+  cached). Pass `siteId` when `url` is a shared API host that serves many
+  sites; code that passes it behaves as before.
+- **The key needs read access.** A new key has no role or policy, and reads
+  are granted by those bindings only, so `readItems` answers `403` until you
+  attach a role or policy that can read the collection (Studio: **Access → API
+  keys**). Grant read access to published content only.
+- **Site and key must agree.** A key that belongs to another site than the one
+  the host resolves to is refused with `401` and audited as `site_mismatch`.
+- **Origin allowlist.** A publishable key's allowlist (`allowedOrigins`) is
+  checked against `Origin` (then `Referer`). It stops another *website* from
+  using the key in a browser. A native, React Native or server caller sends no
+  `Origin` and is let through — origin is not identity there.
+- **Writes need a signed-in user.** `apiKey` is the bearer only while no `token`
+  is set. Once a user signs in, pass their `token`: what they may change is
+  decided by their roles, policies and row-level rules, never by the key or the
+  page origin. Never ship a secret `lbk_` key in a client.
+- **CORS.** A browser app must be allowed by CORS: list its origin in
+  `CORS_ALLOWED_ORIGINS`, or serve it from another active domain of the same
+  site (see [Environment variables](../deployment/environment-variables.md)).
+
+Studio shows this snippet with your site's host and keys under **Settings →
+Developer → Connect your app**, and warns when the selected key has no role or
+policy yet.
+
+---
+
 ## Client configuration
 
-`createLumiClient(opts: LumiClientOptions)` (`packages/sdk/src/client.ts`):
+`createLumiClient(opts: LumiClientOptions)` (`packages/sdk/src/client.ts`; `createClient` is an alias):
 
 | Option | Type | Required | Description |
 |--------|------|----------|-------------|
 | `url` | `string` | Yes | API base URL, e.g. `https://api.lumibase.dev` |
-| `token` | `string` | Yes | Bearer token (Logto access token, or `dev:<logtoId>` in dev mode) |
-| `siteId` | `string` | Yes | Active tenant id; sent as `X-Lumi-Site` |
+| `token` | `string` | No | Bearer token of the signed-in user (session access token, or `dev:<logtoId>` in dev mode). Wins over `apiKey` |
+| `apiKey` | `string` | No | Publishable key (`lbk_pub_…`); the bearer only while no `token` is set |
+| `siteId` | `string` | No | Active site id; sent as `X-Lumi-Site`. Omit it and no header is sent — the server resolves the site from the host of `url` |
 | `fetcher` | `typeof fetch` | No | Override fetch (Node/Workers polyfills); defaults to `globalThis.fetch` |
 | `headers` | `Record<string, string>` | No | Extra headers on every request |
 | `onUnauthorized` | `() => void` | No | Fires once on a `401`, before the `LumiError` throws — clear the stale token and route to login. With auto-refresh on, it fires only after a refresh attempt also fails |
@@ -83,7 +128,7 @@ The returned `LumiClient`:
 | `rawRequest<T>(path, init?)` | One HTTP call; returns `{ data, meta? }` |
 | `request<Output>(command)` | Runs a command function against this client |
 | `with(plugin)` | Returns the client extended by a plugin's members |
-| `url`, `token`, `siteId`, `fetcher` | The resolved configuration |
+| `url`, `token`, `siteId`, `fetcher` | The resolved configuration; `siteId` is `undefined` for a host-resolved client |
 
 Refresh is single-flight: a burst of parallel `401`s triggers one refresh, not one per request.
 
@@ -415,7 +460,9 @@ const rt = client.realtime.create(process.env.LUMIBASE_TOKEN!, {
 ```
 
 `RealtimeClient` and `AudienceClient` are also exported directly from
-`@lumibase/sdk` if you want to construct one without the plugin.
+`@lumibase/sdk` if you want to construct one without the plugin. Their `siteId`
+is optional too: without it the ticket request carries no `X-Lumi-Site` and the
+socket URL no `?site=`; the ticket itself is bound to the site.
 
 ---
 

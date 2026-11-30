@@ -8,10 +8,26 @@ import { DefaultSchema } from "./types";
 export interface LumiClientOptions {
   /** Base URL of the API, e.g. `http://127.0.0.1:1989` or `https://api.lumibase.dev`. */
   url: string;
-  /** Bearer token (Logto access token, or `dev:<logtoId>` in dev mode). */
-  token: string;
-  /** Active tenant id. Sent as `X-Lumi-Site`. */
-  siteId: string;
+  /**
+   * Bearer token for the signed-in user (session access token, or
+   * `dev:<logtoId>` in dev mode). Takes precedence over {@link apiKey}: once a
+   * user is signed in, their own permissions decide what the request may do.
+   */
+  token?: string;
+  /**
+   * Publishable API key (`lbk_pub_…`) a client app ships in its bundle. Sent
+   * as the bearer only while no {@link token} is set. It is public by
+   * construction — scope it as if it were already leaked, and never put a
+   * secret `lbk_` key here in browser or mobile code.
+   */
+  apiKey?: string;
+  /**
+   * Active site id, sent as `X-Lumi-Site`. Optional: when omitted no
+   * `X-Lumi-Site` header is sent and the server resolves the site from the
+   * host of {@link url} (a verified domain or free subdomain of the site).
+   * Pass it when `url` is a shared API host that serves many sites.
+   */
+  siteId?: string;
   /** Override fetch (Node/Workers polyfills). Defaults to `globalThis.fetch`. */
   fetcher?: typeof fetch;
   /** Additional headers sent with every request. */
@@ -127,8 +143,13 @@ function toErrorBody(status: number, body: unknown): LumiErrorBody {
 
 export interface LumiClient<TSchema extends DefaultSchema = DefaultSchema> {
   url: string;
+  /** Bearer currently sent: the user token, else the publishable key, else `""`. */
   token: string;
-  siteId: string;
+  /**
+   * Site id sent as `X-Lumi-Site`, or `undefined` when the client was created
+   * without one and the server resolves the site from the request host.
+   */
+  siteId: string | undefined;
   fetcher: typeof fetch;
   rawRequest: <T>(path: string, init?: RequestInit) => Promise<LumiResponse<T>>;
   /**
@@ -147,8 +168,9 @@ export function createLumiClient<TSchema extends DefaultSchema = DefaultSchema>(
   const fetcher = opts.fetcher ?? globalThis.fetch;
   const base = opts.url.replace(/\/$/, "");
 
-  // Mutable session state: the access token rotates on silent refresh.
-  let currentToken = opts.token;
+  // Mutable session state: the access token rotates on silent refresh. The
+  // publishable key is the fallback bearer while no user is signed in.
+  let currentToken = opts.token ?? opts.apiKey ?? "";
   let currentRefreshToken = opts.refreshToken;
   // Single-flight guard so a burst of parallel 401s triggers ONE refresh.
   let refreshInFlight: Promise<boolean> | null = null;
@@ -158,12 +180,13 @@ export function createLumiClient<TSchema extends DefaultSchema = DefaultSchema>(
     if (!refreshInFlight) {
       refreshInFlight = (async () => {
         try {
+          const refreshHeaders: Record<string, string> = {
+            "content-type": "application/json",
+          };
+          if (opts.siteId) refreshHeaders["x-lumi-site"] = opts.siteId;
           const res = await fetcher(`${base}/api/v1/auth/refresh`, {
             method: "POST",
-            headers: {
-              "content-type": "application/json",
-              "x-lumi-site": opts.siteId,
-            },
+            headers: refreshHeaders,
             // Body transport is CSRF-exempt (the token isn't ambient).
             body: JSON.stringify({ refreshToken: currentRefreshToken }),
           });
@@ -199,8 +222,9 @@ export function createLumiClient<TSchema extends DefaultSchema = DefaultSchema>(
     for (const [key, value] of Object.entries(opts.headers ?? {})) {
       headers.set(key, value);
     }
-    headers.set("authorization", `Bearer ${currentToken}`);
-    headers.set("x-lumi-site", opts.siteId);
+    if (currentToken) headers.set("authorization", `Bearer ${currentToken}`);
+    // No site id → no header: the server resolves the site from the host.
+    if (opts.siteId) headers.set("x-lumi-site", opts.siteId);
     // FormData sets its own multipart boundary; never override it.
     const isForm = typeof FormData !== "undefined" && init.body instanceof FormData;
     if (!headers.has("content-type") && init.body && !isForm) {
@@ -286,3 +310,13 @@ export function createLumiClient<TSchema extends DefaultSchema = DefaultSchema>(
 
   return baseClient as LumiClient<TSchema>;
 }
+
+/**
+ * Alias of {@link createLumiClient} for the app-connect snippet:
+ *
+ * ```ts
+ * const lumi = createClient({ url: "https://api.acme.com", apiKey: "lbk_pub_…" });
+ * ```
+ */
+export const createClient = createLumiClient;
+

@@ -16,7 +16,8 @@
  */
 
 import * as Sentry from '@sentry/cloudflare';
-import { createCloudflareRuntime } from '@lumibase/runtime';
+import type { Database } from '@lumibase/database';
+import { createCloudflareRuntime, type RuntimeContext } from '@lumibase/runtime';
 import app from './index';
 import { FIVE_MINUTE_SWEEPS, HOURLY_SWEEPS, MINUTE_SWEEPS, runWorkerSweeps } from './cloudflare-cron-parity';
 import { processCloudflareQueue } from './cloudflare-queue';
@@ -29,7 +30,146 @@ import { runScheduledTelemetry } from './modules/activation/telemetry';
 import { resolveBuildMetadata } from './routes/system';
 import { runScheduledPageviewFlush } from './modules/pageviews/scheduled';
 import { resolveSentryOptions } from './observability/sentry';
+import { databaseSeamEnabled, forEachSweepTarget } from './platform/database';
+import { backgroundSeamContext } from './platform/request';
 import { withWorkerRuntimeDefault } from './worker-runtime-default';
+
+/**
+ * The scheduled work of one cron tick on one database (`db`, a system-role
+ * client). Called once per tick with the runtime's system db, or, with a
+ * database resolver registered, once per target the resolver lists.
+ */
+function runScheduledWork(
+  controller: ScheduledController,
+  env: Bindings,
+  ctx: Pick<ExecutionContext, 'waitUntil'>,
+  db: Database,
+  runtime: RuntimeContext,
+): void {
+  // Three triggers share this handler (wrangler [triggers] crons):
+  //   "* * * * *"    → the minute sweeps Docker runs on node-cron (B131):
+  //                    content scheduler (incl. schedule flows, B118), goal
+  //                    dispatch, deployment poll, CDC backstop, plus the
+  //                    import resume tick (#726); only those
+  //   "*/5 * * * *"  → pageview flush + stale-claim/run sweeps + veto commits,
+  //                    and the minute sweeps again for profiles with no
+  //                    minute trigger (staging); overlap-safe, see
+  //                    cloudflare-cron-parity.ts
+  //   "0 * * * *"    → the 5-minute work plus audit rotation, refresh-token
+  //                    prune, review-run purge and retention (top of the hour)
+  // `controller.cron` names the schedule that fired; branch so the minute
+  // tick doesn't run the 5-minute work and the hourly work doesn't run 12×
+  // per hour.
+  const sweepDeps = { db, runtime };
+  if (controller.cron === '* * * * *') {
+    // The scheduler tick includes the schedule-flow sweep Docker's
+    // `flow-schedule` cron runs; overlapping ticks enqueue each due flow once
+    // (B132).
+    ctx.waitUntil(runWorkerSweeps(MINUTE_SWEEPS, sweepDeps));
+    // Resume background imports whose lease expired (#726). The guarded
+    // claim on `lease_until` keeps overlapping ticks from double-processing.
+    ctx.waitUntil(
+      import('./services/import-service')
+        .then(({ runImportTick, resolveImportConfig }) =>
+          runImportTick(
+            {
+              db,
+              config: resolveImportConfig(env as unknown as Record<string, string | undefined>),
+              realtime: runtime.realtime,
+              env: env as unknown as Record<string, unknown>,
+            },
+            { budgetMs: 25_000 },
+          ),
+        )
+        .catch(() => console.error('[import] tick failed')),
+    );
+    // Resume locale-generation jobs (#714), same lease guard as imports.
+    ctx.waitUntil(
+      Promise.all([import('./services/locale-generation-service'), import('./routes/locale-generation')])
+        .then(([{ runLocaleJobTick }, { localeJobDeps }]) =>
+          runLocaleJobTick(localeJobDeps(db, env as unknown as Bindings), { budgetMs: 25_000 }),
+        )
+        .catch(() => console.error('[locale-generation] tick failed')),
+    );
+    return;
+  }
+
+  ctx.waitUntil(runWorkerSweeps({ ...MINUTE_SWEEPS, ...FIVE_MINUTE_SWEEPS }, sweepDeps));
+  ctx.waitUntil(runScheduledPageviewFlush(db, runtime));
+
+  // Abandoned approval claims (#453). A Worker eviction mid-execution leaves
+  // the approval `deciding` — stuck, and filtered out of Mission Control's
+  // pending inbox. Runs on the 5-minute tick like the pageview flush; the
+  // sweep only ever quarantines claims past the staleness window, so
+  // overlapping invocations and a live execution are both safe.
+  ctx.waitUntil(
+    import('./services/approval-claim-sweeper')
+      .then(({ sweepStaleApprovalClaims }) => sweepStaleApprovalClaims({ db }))
+      .then((released) => {
+        for (const claim of released) {
+          console.warn(
+            '[approval-claim-sweep] quarantined abandoned claim',
+            JSON.stringify(claim),
+          );
+        }
+      })
+      .catch((err: unknown) => {
+        console.error(
+          '[approval-claim-sweep] failed',
+          err instanceof Error ? err.message : String(err),
+        );
+      }),
+  );
+
+  // Quarantine executions interrupted by a Worker eviction; never replay writes.
+  ctx.waitUntil(
+    import('./services/agent-run-service')
+      .then(({ sweepStaleRuns }) => sweepStaleRuns({ db }))
+      .catch(() => console.error('[agent-run-sweep] failed')),
+  );
+
+  // askUser question timeout (#710): expire overdue questions and fail their
+  // waiting runs (`question_timeout`). Same sweep as the Docker cron.
+  ctx.waitUntil(
+    import('./services/agent-question-service')
+      .then(({ sweepExpiredQuestions }) => sweepExpiredQuestions({ db }))
+      .then((expired) => {
+        for (const question of expired) {
+          console.warn('[agent-question-sweep] question expired', JSON.stringify(question));
+        }
+      })
+      .catch(() => console.error('[agent-question-sweep] failed')),
+  );
+
+  if (controller.cron === '0 * * * *') {
+    ctx.waitUntil(runScheduledRotation(db));
+    ctx.waitUntil(runScheduledRefreshTokenPrune(db));
+    // Unregistered presigned uploads older than a day (#993).
+    ctx.waitUntil(
+      import('./services/files/orphan-sweep').then(({ runScheduledOrphanSweep }) =>
+        runScheduledOrphanSweep({ db, storage: runtime.storage }),
+      ),
+    );
+    // Weekly "what went live" digest to site admins (#989).
+    ctx.waitUntil(
+      import('./modules/content-integrity/digest').then(({ runWeeklyContentDigest }) =>
+        runWeeklyContentDigest({ db, realtime: runtime.realtime }),
+      ),
+    );
+    ctx.waitUntil(runScheduledReviewRunPurge(db, env.DECISION_REVIEW_RETENTION_DAYS));
+    // Opt-in anonymous usage telemetry — same pass as the Docker hourly cron.
+    // Off unless enabled AND an endpoint is set; then it is a no-op.
+    ctx.waitUntil(
+      runScheduledTelemetry({
+        db,
+        env: env as unknown as Record<string, string | undefined>,
+        runtime: 'cloudflare',
+        version: resolveBuildMetadata(env).version,
+      }).then(() => undefined),
+    );
+    ctx.waitUntil(runWorkerSweeps(HOURLY_SWEEPS, sweepDeps));
+  }
+}
 
 // ── Default export: ExportedHandler (fetch + scheduled) ─────────────────────
 //
@@ -84,6 +224,24 @@ export default Sentry.withSentry(
     env: Bindings,
     ctx: ExecutionContext,
   ): Promise<void> {
+    const runtime = createCloudflareRuntime(env as unknown as Record<string, unknown>);
+
+    // Database resolver seam: sweep only the targets the resolver lists
+    // (deduplicated, valid ones). An empty list or a failing `targets()`
+    // sweeps nothing; the runtime database is never swept implicitly.
+    //
+    // The work a target's pass starts (each `waitUntil`) is awaited inside
+    // its turn, so the target's lease (`leaseTarget`, held by
+    // `forEachSweepTarget`) covers every write of that pass.
+    if (databaseSeamEnabled()) {
+      await forEachSweepTarget(backgroundSeamContext(runtime), async (db) => {
+        const pass: Promise<unknown>[] = [];
+        runScheduledWork(controller, env, { waitUntil: (p) => void pass.push(p) }, db, runtime);
+        await Promise.allSettled(pass);
+      });
+      return;
+    }
+
     const system = createCloudflareSystemDb(env);
     if (!system.db) {
       console.error(`[lumibase-cms] scheduled work skipped: ${system.error}`);
@@ -91,131 +249,9 @@ export default Sentry.withSentry(
     }
     const db = system.db;
 
-    // Three triggers share this handler (wrangler [triggers] crons):
-    //   "* * * * *"    → the minute sweeps Docker runs on node-cron (B131):
-    //                    content scheduler (incl. schedule flows, B118), goal
-    //                    dispatch, deployment poll, CDC backstop, plus the
-    //                    import resume tick (#726); only those
-    //   "*/5 * * * *"  → pageview flush + stale-claim/run sweeps + veto commits,
-    //                    and the minute sweeps again for profiles with no
-    //                    minute trigger (staging); overlap-safe, see
-    //                    cloudflare-cron-parity.ts
-    //   "0 * * * *"    → the 5-minute work plus audit rotation, refresh-token
-    //                    prune, review-run purge and retention (top of the hour)
-    // `controller.cron` names the schedule that fired; branch so the minute
-    // tick doesn't run the 5-minute work and the hourly work doesn't run 12×
-    // per hour.
-    const runtime = createCloudflareRuntime(env as unknown as Record<string, unknown>);
-
-    const sweepDeps = { db, runtime };
-    if (controller.cron === '* * * * *') {
-      // The scheduler tick includes the schedule-flow sweep Docker's
-      // `flow-schedule` cron runs; overlapping ticks enqueue each due flow once
-      // (B132).
-      ctx.waitUntil(runWorkerSweeps(MINUTE_SWEEPS, sweepDeps));
-      // Resume background imports whose lease expired (#726). The guarded
-      // claim on `lease_until` keeps overlapping ticks from double-processing.
-      ctx.waitUntil(
-        import('./services/import-service')
-          .then(({ runImportTick, resolveImportConfig }) =>
-            runImportTick(
-              {
-                db,
-                config: resolveImportConfig(env as unknown as Record<string, string | undefined>),
-                realtime: runtime.realtime,
-                env: env as unknown as Record<string, unknown>,
-              },
-              { budgetMs: 25_000 },
-            ),
-          )
-          .catch(() => console.error('[import] tick failed')),
-      );
-      // Resume locale-generation jobs (#714), same lease guard as imports.
-      ctx.waitUntil(
-        Promise.all([import('./services/locale-generation-service'), import('./routes/locale-generation')])
-          .then(([{ runLocaleJobTick }, { localeJobDeps }]) =>
-            runLocaleJobTick(localeJobDeps(db, env as unknown as Bindings), { budgetMs: 25_000 }),
-          )
-          .catch(() => console.error('[locale-generation] tick failed')),
-      );
-      return;
-    }
-
-    ctx.waitUntil(runWorkerSweeps({ ...MINUTE_SWEEPS, ...FIVE_MINUTE_SWEEPS }, sweepDeps));
-    ctx.waitUntil(runScheduledPageviewFlush(db, runtime));
-
-    // Abandoned approval claims (#453). A Worker eviction mid-execution leaves
-    // the approval `deciding` — stuck, and filtered out of Mission Control's
-    // pending inbox. Runs on the 5-minute tick like the pageview flush; the
-    // sweep only ever quarantines claims past the staleness window, so
-    // overlapping invocations and a live execution are both safe.
-    ctx.waitUntil(
-      import('./services/approval-claim-sweeper')
-        .then(({ sweepStaleApprovalClaims }) => sweepStaleApprovalClaims({ db }))
-        .then((released) => {
-          for (const claim of released) {
-            console.warn(
-              '[approval-claim-sweep] quarantined abandoned claim',
-              JSON.stringify(claim),
-            );
-          }
-        })
-        .catch((err: unknown) => {
-          console.error(
-            '[approval-claim-sweep] failed',
-            err instanceof Error ? err.message : String(err),
-          );
-        }),
-    );
-
-    // Quarantine executions interrupted by a Worker eviction; never replay writes.
-    ctx.waitUntil(
-      import('./services/agent-run-service')
-        .then(({ sweepStaleRuns }) => sweepStaleRuns({ db }))
-        .catch(() => console.error('[agent-run-sweep] failed')),
-    );
-
-    // askUser question timeout (#710): expire overdue questions and fail their
-    // waiting runs (`question_timeout`). Same sweep as the Docker cron.
-    ctx.waitUntil(
-      import('./services/agent-question-service')
-        .then(({ sweepExpiredQuestions }) => sweepExpiredQuestions({ db }))
-        .then((expired) => {
-          for (const question of expired) {
-            console.warn('[agent-question-sweep] question expired', JSON.stringify(question));
-          }
-        })
-        .catch(() => console.error('[agent-question-sweep] failed')),
-    );
-
-    if (controller.cron === '0 * * * *') {
-      ctx.waitUntil(runScheduledRotation(db));
-      ctx.waitUntil(runScheduledRefreshTokenPrune(db));
-      // Unregistered presigned uploads older than a day (#993).
-      ctx.waitUntil(
-        import('./services/files/orphan-sweep').then(({ runScheduledOrphanSweep }) =>
-          runScheduledOrphanSweep({ db, storage: runtime.storage }),
-        ),
-      );
-      // Weekly "what went live" digest to site admins (#989).
-      ctx.waitUntil(
-        import('./modules/content-integrity/digest').then(({ runWeeklyContentDigest }) =>
-          runWeeklyContentDigest({ db, realtime: runtime.realtime }),
-        ),
-      );
-      ctx.waitUntil(runScheduledReviewRunPurge(db, env.DECISION_REVIEW_RETENTION_DAYS));
-      // Opt-in anonymous usage telemetry — same pass as the Docker hourly cron.
-      // Off unless enabled AND an endpoint is set; then it is a no-op.
-      ctx.waitUntil(
-        runScheduledTelemetry({
-          db,
-          env: env as unknown as Record<string, string | undefined>,
-          runtime: 'cloudflare',
-          version: resolveBuildMetadata(env).version,
-        }).then(() => undefined),
-      );
-      ctx.waitUntil(runWorkerSweeps(HOURLY_SWEEPS, sweepDeps));
-    }
+    // Three triggers share this handler; `runScheduledWork` branches on
+    // `controller.cron`.
+    runScheduledWork(controller, env, ctx, db, runtime);
   },
   } satisfies ExportedHandler<Bindings>,
 );

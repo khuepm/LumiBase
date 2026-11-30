@@ -100,10 +100,31 @@ const DB_CONSTRUCTION_ALLOWLIST: Record<string, { class: DbClass; tokens: Token[
     tokens: ['drizzle(', 'getConnection()', 'getSystemConnection()'],
     reason: 'The one request-side factory: withDb / scopedDbFor / withSystemDb / systemDbFor.',
   },
+  'apps/cms/src/platform/database.ts': {
+    class: 'request-factory',
+    tokens: ['drizzle('],
+    reason:
+      'Database resolver seam: builds dbs on a resolved target (databaseForRoute for requests via ' +
+      'middleware/db.ts and for queue messages; databaseForTarget for scheduled sweeps). Never the runtime database.',
+  },
   'apps/cms/src/serve.ts': {
     class: 'system',
     tokens: ['drizzle(', 'getSystemConnection()'],
     reason: 'Node workers, cron and the setup-token startup run on the system connection.',
+  },
+  'apps/cms/src/middleware/instance-bootstrap-db.ts': {
+    class: 'system',
+    tokens: ['drizzle(', 'getSystemConnection()'],
+    reason:
+      'Setup wizard routes only: instance bootstrap on the runtime system connection (the database the ' +
+      'setup-token startup writes), unscoped; withSystemDb() when no database resolver is registered.',
+  },
+  'apps/cms/src/services/domains/host-lookup.ts': {
+    class: 'system',
+    tokens: ['drizzle(', 'getSystemConnection()'],
+    reason:
+      'Host -> site read-through on a host-cache miss: one SELECT of the active lumibase_site_domains row by ' +
+      'hostname on the system connection (the site is what is being looked up). Never under a database resolver.',
   },
   'apps/cms/src/cloudflare-system-db.ts': {
     class: 'system',
@@ -181,11 +202,19 @@ describe('T3 — workers, cron and queue consumers use the system connection', (
 
   it('every `db:` handed to a worker in serve.ts is the system db', () => {
     const src = code(join(CMS_SRC, 'serve.ts'));
-    const values = [...src.matchAll(/\bdb:\s*([^,}\n]+)/g)].map((m) => m[1]!.trim());
-    expect(values.length).toBeGreaterThan(5);
+    const values = [...src.matchAll(/\bdb:\s*([^,}\n]+)/g)]
+      .map((m) => m[1]!.trim())
+      .filter((v) => !/^Database\b/.test(v)); // a `(db: Database)` parameter annotation
     for (const v of values) {
       expect(v, `serve.ts db: ${v}`).toMatch(/^(rotatorDb|drizzle\(runtime\.database\.getSystemConnection\(\))/);
     }
+    // Workers and cron take `db` from `background` (node-background.ts): the
+    // system db above when no database resolver is registered, a target's
+    // system connection otherwise. rotatorDb is only ever handed to it.
+    expect(src).toMatch(/background = runtimeBackgroundDatabase\(rotatorDb\);/);
+    expect(src.match(/\brotatorDb\b/g)).toHaveLength(2); // declared once, given to `background` once
+    const fromBackground = [...src.matchAll(/background\.(?:sweep|consumeSiteJobs|consumeSweepJobs)\(/g)];
+    expect(fromBackground.length).toBeGreaterThan(15);
   });
 
   it('no Cloudflare entry file builds its own db (system db goes through cloudflare-system-db.ts)', () => {
@@ -274,7 +303,11 @@ describe('Router DB classes — every top-level mount declares how its db is sco
       const src = fileSrc(entry.file);
       switch (entry.class) {
         case 'system':
-          expect(`${chain} ${src}`, mount).toContain('withSystemDb(');
+          // Setup is instance bootstrap: its own allow-listed helper, which is
+          // withSystemDb() when no database resolver is registered.
+          expect(`${chain} ${src}`, mount).toContain(
+            mount === '/api/v1/setup' ? 'withInstanceBootstrapDb(' : 'withSystemDb(',
+          );
           expect(`${chain} ${src}`, mount).not.toMatch(/\bwithDb\(/);
           break;
         case 'request-scoped':

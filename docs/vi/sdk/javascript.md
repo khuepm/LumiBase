@@ -1,14 +1,14 @@
 ---
-version: 8
-lastUpdated: 2026-11-16T02:07:12.243Z
+version: 10
+lastUpdated: 2026-11-30T02:56:42.798Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 2bc0c8e592654208
+sourceHash: 41f709706c478e50
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-17T19:25:58.420Z
-codeVerifiedHash: 2bc0c8e592654208
-codeVerifiedClaims: 8
+codeVerified: 2026-11-30T02:56:42.798Z
+codeVerifiedHash: 41f709706c478e50
+codeVerifiedClaims: 10
 ---
 
 <!-- check-parity: allow code-fences -->
@@ -37,7 +37,8 @@ Có hai điều cần biết trước khi xem ví dụ, vì chúng khác với p
    riêng biệt mà bạn truyền vào `request` — một command là một hàm nhận client và
    trả về một promise. Cách này giữ cho bundle tree-shake được: bạn chỉ import
    những command mình dùng.
-2. **Không có `login()`.** Client nhận một `token` mà bạn đã có. Hãy lấy nó qua
+2. **Không có `login()`.** Client nhận một `token` mà bạn đã có (hoặc, với một
+   ứng dụng client, một `apiKey` publishable — xem [Kết nối một ứng dụng client](#kết-nối-một-ứng-dụng-client)). Hãy lấy nó qua
    luồng auth của bạn (Logto, hoặc `dev:<logtoId>` ở chế độ dev) rồi truyền vào.
    Client có thể refresh nó một cách âm thầm nếu bạn cũng cung cấp `refreshToken`.
 
@@ -67,15 +68,59 @@ const articles = await client.request(
 
 ---
 
+## Kết nối một ứng dụng client
+
+Một ứng dụng trình duyệt hoặc di động kết nối chỉ với cấu hình công khai — URL
+của API và một **khóa publishable** (`lbk_pub_…`):
+
+```typescript
+import { createClient } from '@lumibase/sdk'
+
+const lumi = createClient({ url: 'https://api.acme.com', apiKey: 'lbk_pub_…' })
+```
+
+- `createClient` là alias của `createLumiClient`.
+- **Không có `siteId`, không có `X-Lumi-Site`.** Khi đó client không gửi
+  `X-Lumi-Site` trên các lệnh gọi REST, trên lần refresh âm thầm, hay trên
+  request lấy ticket realtime, và server xác định site từ host của `url`
+  (`withTenant`: mapping `site-host:<fqdn>` của các domain đang active của
+  site; khi mục cache đó đã hết hạn, domain active được đọc lại từ bảng domain
+  và cache lại). Hãy truyền `siteId` khi `url` là một host API dùng chung phục
+  vụ nhiều site; code đang truyền nó vẫn chạy như trước.
+- **Khóa cần quyền đọc.** Khóa mới chưa có role hay policy nào, và quyền đọc
+  chỉ đến từ các liên kết đó, nên `readItems` trả `403` cho đến khi bạn gắn một
+  role hoặc policy đọc được collection (Studio: **Access → API keys**). Chỉ cấp
+  quyền đọc nội dung đã xuất bản.
+- **Site và khóa phải khớp.** Một khóa thuộc site khác với site mà host xác định
+  sẽ bị từ chối với `401` và được audit là `site_mismatch`.
+- **Allowlist origin.** Allowlist của khóa publishable (`allowedOrigins`) được
+  so với `Origin` (rồi `Referer`). Nó chặn một *website* khác dùng khóa trong
+  trình duyệt. Client native, React Native hay server không gửi `Origin` và vẫn
+  được cho qua — ở đó origin không phải là danh tính.
+- **Thao tác ghi cần người dùng đã đăng nhập.** `apiKey` chỉ là bearer khi chưa
+  đặt `token`. Khi người dùng đã đăng nhập, hãy truyền `token` của họ: họ được
+  sửa gì là do role, policy và quy tắc theo dòng của họ quyết định, không bao giờ
+  do khóa hay origin của trang. Đừng bao giờ đưa khóa bí mật `lbk_` vào client.
+- **CORS.** Ứng dụng trình duyệt phải được CORS cho phép: liệt kê origin của nó
+  trong `CORS_ALLOWED_ORIGINS`, hoặc phục vụ nó từ một domain active khác của
+  cùng site (xem [Biến môi trường](../deployment/environment-variables.md)).
+
+Studio hiển thị đoạn mã này với host và khóa của site bạn ở **Settings →
+Developer → Connect your app**, và cảnh báo khi khóa đang chọn chưa có role hay
+policy nào.
+
+---
+
 ## Cấu hình client
 
-`createLumiClient(opts: LumiClientOptions)` (`packages/sdk/src/client.ts`):
+`createLumiClient(opts: LumiClientOptions)` (`packages/sdk/src/client.ts`; `createClient` là alias):
 
 | Option | Type | Bắt buộc | Mô tả |
 |--------|------|----------|-------------|
 | `url` | `string` | Có | Base URL của API, ví dụ `https://api.lumibase.dev` |
-| `token` | `string` | Có | Bearer token (Logto access token, hoặc `dev:<logtoId>` ở chế độ dev) |
-| `siteId` | `string` | Có | Id tenant đang hoạt động; gửi dưới dạng `X-Lumi-Site` |
+| `token` | `string` | Không | Bearer token của người dùng đã đăng nhập (session access token, hoặc `dev:<logtoId>` ở chế độ dev). Được ưu tiên hơn `apiKey` |
+| `apiKey` | `string` | Không | Khóa publishable (`lbk_pub_…`); chỉ là bearer khi chưa đặt `token` |
+| `siteId` | `string` | Không | Id site đang hoạt động; gửi dưới dạng `X-Lumi-Site`. Bỏ nó đi thì không có header nào được gửi — server xác định site từ host của `url` |
 | `fetcher` | `typeof fetch` | Không | Ghi đè fetch (polyfill cho Node/Workers); mặc định là `globalThis.fetch` |
 | `headers` | `Record<string, string>` | Không | Header thêm cho mọi request |
 | `onUnauthorized` | `() => void` | Không | Chạy một lần khi gặp `401`, trước khi `LumiError` được throw — hãy xoá token cũ và điều hướng về login. Khi bật auto-refresh, nó chỉ chạy sau khi lần thử refresh cũng thất bại |
@@ -89,7 +134,7 @@ const articles = await client.request(
 | `rawRequest<T>(path, init?)` | Một lệnh gọi HTTP; trả về `{ data, meta? }` |
 | `request<Output>(command)` | Chạy một hàm command với client này |
 | `with(plugin)` | Trả về client đã được mở rộng bằng các thành phần của plugin |
-| `url`, `token`, `siteId`, `fetcher` | Cấu hình đã được resolve |
+| `url`, `token`, `siteId`, `fetcher` | Cấu hình đã được resolve; `siteId` là `undefined` với client xác định site từ host |
 
 Refresh là single-flight: một loạt `401` song song chỉ kích hoạt một lần refresh, không phải một lần cho mỗi request.
 
@@ -420,7 +465,9 @@ const rt = client.realtime.create(process.env.LUMIBASE_TOKEN!, {
 ```
 
 `RealtimeClient` và `AudienceClient` cũng được export trực tiếp từ
-`@lumibase/sdk` nếu bạn muốn tự khởi tạo mà không dùng plugin.
+`@lumibase/sdk` nếu bạn muốn tự khởi tạo mà không dùng plugin. `siteId` của
+chúng cũng là tuỳ chọn: khi không có, request lấy ticket không mang
+`X-Lumi-Site` và URL socket không có `?site=`; bản thân ticket đã gắn với site.
 
 ---
 

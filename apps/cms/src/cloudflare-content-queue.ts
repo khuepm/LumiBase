@@ -1,6 +1,7 @@
+import type { Database } from '@lumibase/database';
 import type { QueueProvider } from '@lumibase/runtime';
 import { z } from 'zod';
-import { ackHealthProbes, openWorkerQueueResources } from './cloudflare-queue-common';
+import { ackHealthProbes, drainSiteJobs, openWorkerQueueResources } from './cloudflare-queue-common';
 import type { Bindings } from './env';
 import {
   CONTENT_INDEXING_QUEUE,
@@ -66,27 +67,6 @@ function canHandleMessages(queue: QueueProvider): queue is MessageHandlingQueue 
   return typeof (queue as { handleMessage?: unknown }).handleMessage === 'function';
 }
 
-async function drain(
-  batch: MessageBatch<unknown>,
-  messages: readonly Message<unknown>[],
-  queue: MessageHandlingQueue,
-  logical: string,
-  schema: z.ZodType<{ id: string; jobName: string; data: unknown }>,
-  tag: string,
-): Promise<void> {
-  for (const message of messages) {
-    try {
-      const job = schema.parse(message.body);
-      await queue.handleMessage(logical, job);
-      message.ack();
-    } catch {
-      // Never log bodies: an index job carries the item's field values.
-      // Poison jobs exhaust bounded retries into the configured DLQ.
-      console.error(`[${tag}] message failed`, { queue: batch.queue, messageId: message.id });
-      message.retry({ delaySeconds: 30 });
-    }
-  }
-}
 
 /** `content-indexing`: `search:index` / `search:remove` for the tenant search index. */
 export async function processCloudflareContentIndexingQueue(
@@ -103,19 +83,26 @@ export async function processCloudflareContentIndexingQueue(
   }
   // The item row is re-read before a snapshot is applied (#857), so a retried
   // job can never resurrect a deleted item or overwrite a newer version.
-  const { db, runtime } = openWorkerQueueResources(env, 'Content indexing queue');
+  const resources = openWorkerQueueResources(env, 'Content indexing queue');
+  const { runtime } = resources;
   const queue = runtime.queue;
   // Infra misconfiguration: throw before claiming anything so Cloudflare retries the batch.
   if (!canHandleMessages(queue)) throw new Error('Content indexing queue requires the Cloudflare queue provider.');
-  registerContentIndexingWorker(
-    {
-      db,
-      search: runtime.search,
-      queue,
-    },
-    { configured: configuredIndexes },
+  const register = (db: Database) =>
+    registerContentIndexingWorker(
+      {
+        db,
+        search: runtime.search,
+        queue,
+      },
+      { configured: configuredIndexes },
+    );
+  await drainSiteJobs(
+    batch, messages, resources, register,
+    (job) => queue.handleMessage(CONTENT_INDEXING_QUEUE, job),
+    (body) => contentIndexingMessage.parse(body),
+    'content-indexing-queue',
   );
-  await drain(batch, messages, queue, CONTENT_INDEXING_QUEUE, contentIndexingMessage, 'content-indexing-queue');
 }
 
 /** `revalidation-dispatch`: POST the site's ISR revalidation targets for a changed collection. */
@@ -125,9 +112,15 @@ export async function processCloudflareRevalidationQueue(
 ): Promise<void> {
   const messages = ackHealthProbes(batch.messages);
   if (messages.length === 0) return;
-  const { db, runtime } = openWorkerQueueResources(env, 'Revalidation queue');
+  const resources = openWorkerQueueResources(env, 'Revalidation queue');
+  const { runtime } = resources;
   const queue = runtime.queue;
   if (!canHandleMessages(queue)) throw new Error('Revalidation queue requires the Cloudflare queue provider.');
-  registerRevalidationWorker({ db, queue });
-  await drain(batch, messages, queue, REVALIDATION_DISPATCH_QUEUE, revalidationMessage, 'revalidation-queue');
+  const register = (db: Database) => registerRevalidationWorker({ db, queue });
+  await drainSiteJobs(
+    batch, messages, resources, register,
+    (job) => queue.handleMessage(REVALIDATION_DISPATCH_QUEUE, job),
+    (body) => revalidationMessage.parse(body),
+    'revalidation-queue',
+  );
 }

@@ -1,13 +1,13 @@
 ---
-version: 7
-lastUpdated: 2026-11-19T19:39:17.847Z
+version: 8
+lastUpdated: 2026-11-30T02:46:09.384Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 6e9459c969d4e881
+sourceHash: 6198e112857ac90a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-19T19:39:17.847Z
-codeVerifiedHash: 6e9459c969d4e881
+codeVerified: 2026-11-30T02:46:09.384Z
+codeVerifiedHash: 6198e112857ac90a
 codeVerifiedClaims: 30
 ---
 
@@ -31,7 +31,7 @@ Mỗi lớp trả lời một câu hỏi, theo thứ tự:
 | `withStudioAccess` | Principal này có được dùng bề mặt Studio không? (`appAccess`, TFA) | 403 `APP_ACCESS_DENIED` / `TFA_REQUIRED` |
 | `withControlPlaneAccessGuard` | Đây có phải đường dẫn quản trị hệ thống không? Nếu vậy đòi hỏi một principal admin ngay cả khi route quên kiểm tra của chính nó. Principal admin là role có tên đúng `admin`/`administrator`, hoặc một **user** đã đăng nhập có role cấp quyền admin trong site đang dùng (`access.admin`); API key, principal ẩn danh và session audience `frontend` không bao giờ đủ điều kiện qua bundle. Một ngoại lệ: `GET /api/v1/permissions/me` cho qua mọi principal đã xác thực, vì nó chỉ trả bundle quyền của chính người gọi. | 403 `CONTROL_PLANE_FORBIDDEN` |
 | `withRls` | Kiểm tra đứng sau lớp chốt Postgres RLS: với `LUMIBASE_DB_RLS=enforce` nó trả `503 RLS_UNAVAILABLE` khi db của request chưa được scope theo site của request. Bản thân scope do `withDb` áp (B130). | — |
-| `withSystemDb` | Db của system role (BYPASSRLS, không scope) cho các router không có site scope: setup, recovery, `/scim/v2`, git OAuth callback (B130). | — |
+| `withSystemDb` | Db của system role (BYPASSRLS, không scope) cho các router không có site scope: recovery, `/scim/v2`, git OAuth callback (B130). Setup dùng `withInstanceBootstrapDb`, chính là `withSystemDb` trừ khi đã đăng ký database resolver, khi đó là kết nối system của runtime. | — |
 
 ## Quy tắc khi thêm hoặc thay đổi route
 

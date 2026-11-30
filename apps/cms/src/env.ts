@@ -430,6 +430,12 @@ export interface Variables {
    */
   entitlements?: Promise<import('@lumibase/contracts/platform').EntitlementSnapshot>;
   /**
+   * This request's database route, set by `withDb()` / `withSystemDb()` in
+   * `middleware/db.ts` only when a `database` resolver is registered. Every db
+   * of the request is built from its target; unset otherwise.
+   */
+  databaseRoute?: import('./platform/database').DatabaseRouteMemo;
+  /**
    * Internal response-type marker for observability/log enrichment.
    * Currently used by `adminPathGuard` (admin-setup-wizard Req 5.2) to
    * tag a request as serving the Studio HTML/asset bundle vs. a regular

@@ -1,6 +1,7 @@
+import type { Database } from '@lumibase/database';
 import type { QueueProvider } from '@lumibase/runtime';
 import { z } from 'zod';
-import { ackHealthProbes, openWorkerQueueResources, principalRefSchema } from './cloudflare-queue-common';
+import { ackHealthProbes, drainSiteJobs, openWorkerQueueResources, principalRefSchema } from './cloudflare-queue-common';
 import type { Bindings } from './env';
 import { FLOW_EVENTS_QUEUE, registerFlowEventWorker, type FlowEventJob } from './services/flow-dispatch';
 import { FLOW_RUNS_QUEUE, registerFlowRunsWorker, type FlowRunJob } from './services/flow-run-service';
@@ -61,59 +62,42 @@ function canHandleMessages(queue: QueueProvider): queue is MessageHandlingQueue 
   return typeof (queue as { handleMessage?: unknown }).handleMessage === 'function';
 }
 
-async function drain(
-  batch: MessageBatch<unknown>,
-  messages: readonly Message<unknown>[],
-  queue: MessageHandlingQueue,
-  logical: string,
-  schema: z.ZodType<{ id: string; jobName: string; data: unknown }>,
-  tag: string,
-): Promise<void> {
-  for (const message of messages) {
-    try {
-      const job = schema.parse(message.body);
-      await queue.handleMessage(logical, job);
-      message.ack();
-    } catch {
-      // Never log bodies (flow input, chat message) or provider credentials.
-      // Poison jobs exhaust bounded retries into the configured DLQ.
-      console.error(`[${tag}] message failed`, { queue: batch.queue, messageId: message.id });
-      message.retry({ delaySeconds: 30 });
-    }
-  }
-}
 
 /** `flow-runs`: manual flow runs (`flow:run`, J10 `ai:decision`) and async AI chat (`ai:chat`). */
 export async function processCloudflareFlowRunsQueue(batch: MessageBatch<unknown>, env: Bindings): Promise<void> {
   const messages = ackHealthProbes(batch.messages);
   if (messages.length === 0) return;
-  const { db, runtime, workerEnv } = openWorkerQueueResources(env, 'Flow runs queue');
+  const resources = openWorkerQueueResources(env, 'Flow runs queue');
+  const { runtime, workerEnv } = resources;
   const queue = runtime.queue;
   // Infra misconfiguration: throw before claiming anything so Cloudflare retries the batch.
   if (!canHandleMessages(queue)) throw new Error('Flow runs queue requires the Cloudflare queue provider.');
-  registerFlowRunsWorker({
-    cache: runtime.cache,
-    db,
-    queue,
-    keys: runtime.keys,
-    env: workerEnv,
-  });
-  await drain(batch, messages, queue, FLOW_RUNS_QUEUE, flowRunsMessage, 'flow-runs-queue');
+  const register = (db: Database) =>
+    registerFlowRunsWorker({
+      cache: runtime.cache,
+      db,
+      queue,
+      keys: runtime.keys,
+      env: workerEnv,
+    });
+  await drainSiteJobs(batch, messages, resources, register, (job) => queue.handleMessage(FLOW_RUNS_QUEUE, job), (body) => flowRunsMessage.parse(body), 'flow-runs-queue');
 }
 
 /** `flow-events`: event-triggered (`flow:event`) and scheduled (`flow:scheduled`) flow runs. */
 export async function processCloudflareFlowEventsQueue(batch: MessageBatch<unknown>, env: Bindings): Promise<void> {
   const messages = ackHealthProbes(batch.messages);
   if (messages.length === 0) return;
-  const { db, runtime, workerEnv } = openWorkerQueueResources(env, 'Flow events queue');
+  const resources = openWorkerQueueResources(env, 'Flow events queue');
+  const { runtime, workerEnv } = resources;
   const queue = runtime.queue;
   if (!canHandleMessages(queue)) throw new Error('Flow events queue requires the Cloudflare queue provider.');
-  registerFlowEventWorker({
-    cache: runtime.cache,
-    db,
-    queue,
-    keys: runtime.keys,
-    env: workerEnv,
-  });
-  await drain(batch, messages, queue, FLOW_EVENTS_QUEUE, flowEventsMessage, 'flow-events-queue');
+  const register = (db: Database) =>
+    registerFlowEventWorker({
+      cache: runtime.cache,
+      db,
+      queue,
+      keys: runtime.keys,
+      env: workerEnv,
+    });
+  await drainSiteJobs(batch, messages, resources, register, (job) => queue.handleMessage(FLOW_EVENTS_QUEUE, job), (body) => flowEventsMessage.parse(body), 'flow-events-queue');
 }

@@ -59,3 +59,6 @@ export type { CloudflareZonePurgeConfig } from './adapters/cloudflare/edge-cache
 // exported from `@lumibase/runtime/node` instead.
 
 export { createOrganizationScopedSql, scopedOrganizationIdOf } from './scoped-sql';
+// Worker-safe: `guarded-sql` imports `postgres` as a type only.
+export { createGuardedSql, isGuardedSql, classifyStatement, GUARDED_SQL } from './guarded-sql';
+export type { GuardedAccess, StatementGuard } from './guarded-sql';

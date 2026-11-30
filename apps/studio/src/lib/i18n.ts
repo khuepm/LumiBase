@@ -5,13 +5,14 @@ import { getApiClient } from './api';
 import { isSetupPath } from './admin-base';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { CONTENT_NS, registerContentBundles } from '@/modules/content/draft-review-i18n';
+import { CONNECT_NS, registerConnectBundles } from '@/modules/settings/connect-app-i18n';
 import { applyDocumentLanguage } from './text-direction';
 import { readStoredUiLanguage } from './ui-language';
 
 /**
  * Initializes i18next for the Studio UI.
  * Fetches the 'ui' namespace translations from the backend API, and registers
- * the bundled `content` namespace (`locales/{en,vi}/content.json`).
+ * the bundled `content` and `connect` namespaces (`locales/{en,vi}/*.json`).
  *
  * The fetch is optional: the UI renders from the bundled locales and the
  * components' default strings without it. It is skipped on the setup wizard,
@@ -37,7 +38,7 @@ export async function initI18n() {
       // Before sign-in. Once a session exists, `SiteLanguageSync` (mounted in
       // the admin layout) switches to the user's or the site's language.
       lng: initialLanguage,
-      ns: ['ui', CONTENT_NS],
+      ns: ['ui', CONTENT_NS, CONNECT_NS],
       defaultNS: 'ui',
       interpolation: {
         escapeValue: false, // React already escapes
@@ -45,6 +46,7 @@ export async function initI18n() {
       resources: {}, // We will load dynamically or inject
     });
   registerContentBundles(i18n);
+  registerConnectBundles(i18n);
   applyDocumentLanguage(initialLanguage);
 
   await loadUiTranslations(i18n);

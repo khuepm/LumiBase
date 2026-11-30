@@ -250,6 +250,18 @@ export function registerAuditLogWorker(deps: AuditLogWorkerDeps): AuditLogBatche
   return batcher;
 }
 
+/**
+ * Write one queued audit job now, on `db`, and reject when the row could not
+ * be written (so the queue retries the job). Used instead of the shared
+ * batcher when each job is routed to its own site's database: a batch would
+ * mix sites, and the database of one job is not the database of the next.
+ */
+export async function writeAuditQueueJob(db: Database, job: AuditQueueJob): Promise<void> {
+  const batcher = new AuditLogBatcher(db);
+  batcher.push(job);
+  await batcher.flush();
+}
+
 /** Test hook: process one job synchronously without the queue transport. */
 export function pushAuditJobForTest(batcher: AuditLogBatcher, job: AuditQueueJob): void {
   batcher.push(job);

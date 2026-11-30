@@ -1,5 +1,6 @@
 import type { Context } from 'hono';
 import { z } from 'zod';
+import { databaseRouteErrorBody, findDatabaseRouteError } from '@lumibase/contracts/platform';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import type { AppEnv } from '../env';
 import { captureOpsError } from '../modules/ops/capture';
@@ -48,12 +49,24 @@ export function clientValidationErrors(err: unknown, method: string): Validation
  * `app.onError` for the CMS. A route that calls `schema.parse()` or
  * `c.req.json()` directly lets a ZodError / JSON SyntaxError escape; that is
  * a bad request, not a server fault, so it answers 400 and stays out of the
- * ops error feed. Everything else is a 500 `INTERNAL`, logged and captured.
+ * ops error feed. A database-route refusal (`DatabaseUnavailable`,
+ * `StaleRoute`) answers 503 / 409. Everything else is a 500 `INTERNAL`, logged and captured.
  */
 export function appErrorHandler(err: Error, c: Context<AppEnv>): Response {
   const validation = clientValidationErrors(err, c.req.method);
   if (validation) {
     return c.json({ errors: validation }, 400);
+  }
+  // Database resolver seam: a refusal from routing or from a route guard
+  // (also when a query builder wrapped it) is a 503 / 409, not a fault.
+  const routeError = findDatabaseRouteError(err);
+  if (routeError) {
+    console.warn('[lumibase-cms] database route refused', {
+      requestId: c.get('requestId'),
+      code: routeError.code,
+      err: formatSafeError(err),
+    });
+    return c.json(databaseRouteErrorBody(routeError), routeError.status);
   }
   const requestId = c.get('requestId');
   console.error('[lumibase-cms] unhandled error', { requestId, err: formatSafeError(err) });
