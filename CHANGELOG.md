@@ -48,7 +48,18 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Dev image and RTL e2e tooling pinned by hash (OpenSSF Scorecard PinnedDependencies).** `docker/Dockerfile.dev` now uses the same `node:22-slim@sha256:…` digest as `docker/Dockerfile` (Dependabot already tracks `/docker`). The Studio RTL e2e installs Playwright with `npm ci` from `.github/e2e-tools/package-lock.json` instead of `npm install --global`, so the package is verified against its lockfile integrity hash; Dependabot watches the new directory.
 - **Least-privilege `GITHUB_TOKEN` in every workflow (OpenSSF Scorecard TokenPermissions).** `codeql`, `docker`, `docker-publish`, `docs-i18n-sync` and `docs-self-heal` now declare `permissions: contents: read` at the top, and `sync-extensions-submodule` grants `contents: write` only to its one job instead of the whole workflow. The repository default is already `read` and every job declares its own permissions, so no job loses access. The remaining job-level `contents: write` grants (GitHub Release creation and asset upload in `release` / `release-apps`, the docs bot pushes) are required and stay.
 
+### Migrations
+- `0048_video_assets` (`lumibase_video_assets`) and `0049_file_captions` (`lumibase_file_captions`): video pipeline and caption tracks (#871, epic #670).
+- `0050_malware_scan_pending_idx`: partial index for the pending-scan sweeper (#707, epic #670).
+- `0051_upload_sessions` (`lumibase_upload_sessions`): TUS resumable uploads (#704, epic #670).
+- `0052_backend_templates`, `0053_backend_template_plans`, `0054_backend_template_installations`: backend template catalog, plans and installations (#902–#904, epic #900).
+- `0055_backend_template_review_hardening`: drops unchosen seed packs from plans and baselines and closes open plans (epic #900).
+- `0056_dashboard_layouts` (`lumibase_dashboard_layouts`): Studio home dashboard layouts (#691, epic #668).
+- `0057_chat_agent` (`lumibase_chat_integrations`, `lumibase_chat_user_links`, `lumibase_chat_events`): Content Agent from Slack and signed webhooks (#711, epic #671).
+- All are additive and re-runnable; every new table is in the `site_isolation` list of `packages/database/migrations/rls-policies.sql`.
+
 ### Upgrade notes
+- Back up PostgreSQL, apply migrations `0048`–`0057` and re-apply `rls-policies.sql` before starting the new CMS.
 - Existing duplicates and dangling references are left as they are, and do not block edits of other fields. A client that wrote a duplicate `unique` value or a reference to a missing, deleted or other-site item now gets `409`/`400` instead of a stored row.
 - Migration `0055_backend_template_review_hardening` closes open backend template plans; plan again after upgrading.
 
