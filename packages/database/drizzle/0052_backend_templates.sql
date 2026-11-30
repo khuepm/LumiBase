@@ -13,8 +13,8 @@
 --
 -- Hand-written to the 0040-0043 convention (re-runnable: IF NOT EXISTS /
 -- duplicate_object guards); the drizzle snapshot chain stops at 0000, so
--- `drizzle-kit generate` re-emits every table. Number is provisional on the
--- epic/900 branch and is renumbered when the epic merges into main.
+-- `drizzle-kit generate` re-emits every table. Number fixed for
+-- v2.4.0 (#1089): epic #900 takes 0052-0055, after #670's 0048-0051.
 -- Rollback:
 --   DROP TABLE IF EXISTS lumibase_backend_template_revisions, lumibase_backend_templates;
 CREATE TABLE IF NOT EXISTS "lumibase_backend_templates" (
