@@ -4,7 +4,7 @@ import type { SearchIndexSettings, SearchOptions, SearchProvider, SearchResult }
  * In-memory stand-in for the Meilisearch adapters, for retrieval tests.
  *
  * Supports exactly what the retrieval code sends: term-overlap ranking on
- * `text`, the filters `item = "…"` and `field IN ["…", …]`, limit/offset,
+ * `text`, the filters `item = "…"`, `field IN […]` and `status IN […]` joined by AND, limit/offset,
  * `attributesToRetrieve` and `_rankingScore`. Anything else in a filter
  * throws, so a test cannot pass on a filter the real engine would reject.
  */
@@ -86,15 +86,21 @@ export function tokens(text: string): string[] {
 
 function parseFilter(filter: string | undefined): (doc: Record<string, unknown>) => boolean {
   if (!filter) return () => true;
-  const eq = /^item = "((?:[^"\\]|\\.)*)"$/.exec(filter);
+  const parts = filter.split(' AND ').map(parseCondition);
+  return (doc) => parts.every((p) => p(doc));
+}
+
+function parseCondition(condition: string): (doc: Record<string, unknown>) => boolean {
+  const eq = /^item = "((?:[^"\\]|\\.)*)"$/.exec(condition);
   if (eq) {
     const value = eq[1]!.replace(/\\(.)/g, '$1');
     return (doc) => doc.item === value;
   }
-  const inList = /^field IN \[(.*)\]$/.exec(filter);
+  const inList = /^(field|status) IN \[(.*)\]$/.exec(condition);
   if (inList) {
-    const values = [...inList[1]!.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]!.replace(/\\(.)/g, '$1'));
-    return (doc) => values.includes(String(doc.field));
+    const attribute = inList[1]!;
+    const values = [...inList[2]!.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]!.replace(/\\(.)/g, '$1'));
+    return (doc) => values.includes(String(doc[attribute]));
   }
-  throw new Error(`MemorySearch: unsupported filter ${filter}`);
+  throw new Error(`MemorySearch: unsupported filter ${condition}`);
 }

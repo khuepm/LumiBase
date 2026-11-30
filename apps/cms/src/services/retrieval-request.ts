@@ -12,7 +12,8 @@ import type { AppEnv } from '../env';
 import { aiScopeFor } from './ai-provider-resolution';
 import type { ListItemsParams } from './item-service';
 import { itemServiceForRequest, permissionServiceForRequest } from './item-service-factory';
-import { retrievalIndexEnabled } from './retrieval-indexer';
+import { retrievalEngine, retrievalIndexEnabled } from './retrieval-indexer';
+import { PgVectorStore } from './retrieval-vector-store';
 import { readRetrievalPolicy } from './retrieval-policy';
 import { RetrievalService } from './retrieval-service';
 
@@ -22,7 +23,9 @@ export function retrievalServiceForRequest(c: Context<AppEnv>): () => Promise<Re
     built ??= (async () => {
       const env = (c.env ?? {}) as unknown as Record<string, unknown>;
       const search = c.get('runtime')?.search;
-      if (!search || !retrievalIndexEnabled(env)) return null;
+      if (!retrievalIndexEnabled(env)) return null;
+      const pgvector = retrievalEngine(env) === 'pgvector';
+      if (!pgvector && !search) return null;
       const db = c.get('db');
       const siteId = c.get('siteId');
       const itemService = itemServiceForRequest(c);
@@ -30,7 +33,7 @@ export function retrievalServiceForRequest(c: Context<AppEnv>): () => Promise<Re
       return new RetrievalService({
         db,
         siteId,
-        search,
+        ...(pgvector ? { vectorStore: new PgVectorStore(db) } : { search }),
         items: { list: (collection, params) => itemService.list(collection, params as ListItemsParams) },
         permissions: { canAccess: (collection, action) => permissions.canAccess(collection, action) },
         policy: await readRetrievalPolicy(db, siteId, env),

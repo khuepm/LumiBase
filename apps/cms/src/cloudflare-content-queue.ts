@@ -9,7 +9,10 @@ import {
   type SearchIndexJob,
   type SearchRemoveJob,
 } from './services/content-indexing-worker';
-import { createRetrievalIndexer, retrievalIndexEnabled } from './services/retrieval-indexer';
+import { retrievalEngine, retrievalIndexEnabled, retrievalIndexerFor } from './services/retrieval-indexer';
+
+/** Retrieval chunk-index settings already applied in this isolate. */
+const configuredRetrievalIndexes = new Set<string>();
 import {
   REVALIDATION_DISPATCH_QUEUE,
   registerRevalidationWorker,
@@ -98,7 +101,9 @@ export async function processCloudflareContentIndexingQueue(
   if (messages.length === 0) return;
   // Search is optional. Without a Meilisearch host there is no index to keep in
   // step, so ack instead of retrying every write into the DLQ.
-  if (!env.MEILISEARCH_HOST) {
+  const bindings = env as unknown as Record<string, unknown>;
+  const pgvectorRetrieval = retrievalIndexEnabled(bindings) && retrievalEngine(bindings) === 'pgvector';
+  if (!env.MEILISEARCH_HOST && !pgvectorRetrieval) {
     for (const message of messages) message.ack();
     return;
   }
@@ -111,16 +116,17 @@ export async function processCloudflareContentIndexingQueue(
   registerContentIndexingWorker(
     {
       db,
-      search: runtime.search,
+      // The provider exists even without a host; only use it when one is configured.
+      search: env.MEILISEARCH_HOST ? runtime.search : undefined,
       queue,
       // Retrieval chunk index (ADR-016), opt-in with LUMIBASE_RETRIEVAL_INDEX.
-      ...(runtime.search && retrievalIndexEnabled(env as unknown as Record<string, unknown>)
-        ? {
-          retrieval: createRetrievalIndexer({
-            db, search: runtime.search, env: env as unknown as Record<string, unknown>, runtime,
-          }),
-        }
-        : {}),
+      ...((() => {
+        const retrieval = retrievalIndexerFor({
+          db, search: env.MEILISEARCH_HOST ? runtime.search : undefined, env: bindings, runtime,
+          configured: configuredRetrievalIndexes,
+        });
+        return retrieval ? { retrieval } : {};
+      })()),
     },
     { configured: configuredIndexes },
   );

@@ -68,7 +68,7 @@ function reader(rows: Row[], perm: CompiledPermission): RetrievalItemReader {
 
 async function indexAll(search: MemorySearch, rows: Row[], policy = defaultPolicy(), embedder?: ChunkEmbedder) {
   for (const row of rows) {
-    await syncItemChunks(search, { siteId: SITE, collection: COLLECTION, itemId: row.id, version: row.version, data: row.data },
+    await syncItemChunks(search, { siteId: SITE, collection: COLLECTION, itemId: row.id, version: row.version, status: row.status, data: row.data },
       FIELDS, policy, embedder);
   }
 }
@@ -125,7 +125,7 @@ describe('retrieval policy (B179)', () => {
 describe('chunk index lifecycle (R03, B181)', () => {
   it('chunks one field per chunk, skips encrypted, ungranted and non-text fields', async () => {
     const item: ItemSnapshot = {
-      siteId: SITE, collection: COLLECTION, itemId: 'x', version: 3,
+      siteId: SITE, collection: COLLECTION, itemId: 'x', version: 3, status: 'published',
       data: { title: 'T', body: 'B', email: 'ciphertext', rank: 7 },
     };
     const chunks = await buildItemChunks(item, FIELDS, defaultPolicy());
@@ -145,7 +145,7 @@ describe('chunk index lifecycle (R03, B181)', () => {
   it('upserts idempotently and removes chunks the current state no longer produces', async () => {
     const search = new MemorySearch();
     const index = retrievalIndexName(SITE, COLLECTION);
-    const long = { siteId: SITE, collection: COLLECTION, itemId: 'x', version: 1, data: { title: 'T', body: 'word '.repeat(600) } };
+    const long = { siteId: SITE, collection: COLLECTION, itemId: 'x', version: 1, status: 'published', data: { title: 'T', body: 'word '.repeat(600) } };
     await syncItemChunks(search, long, FIELDS, defaultPolicy());
     await syncItemChunks(search, long, FIELDS, defaultPolicy()); // retried job
     const first = search.indexes.get(index)!.size;
@@ -159,7 +159,7 @@ describe('chunk index lifecycle (R03, B181)', () => {
   it('a failed write propagates so the queue retries it', async () => {
     const search = new MemorySearch();
     search.failNextIndex = true;
-    await expect(syncItemChunks(search, { siteId: SITE, collection: COLLECTION, itemId: 'x', version: 1, data: { title: 'T' } },
+    await expect(syncItemChunks(search, { siteId: SITE, collection: COLLECTION, itemId: 'x', version: 1, status: 'published', data: { title: 'T' } },
       FIELDS, defaultPolicy())).rejects.toThrow('engine unavailable');
   });
 
@@ -177,8 +177,8 @@ describe('chunk index lifecycle (R03, B181)', () => {
     const title = docs.find((d) => d.field === 'title')!;
     const body = docs.find((d) => d.field === 'body')!;
     expect(title.vectorVersion).toBe('voyage-4-lite@4');
-    expect(title._vectors).toEqual({ lb_voyage_4_lite_4: [1, 0, 0, 0] });
-    expect(body._vectors).toEqual({ lb_voyage_4_lite_4: null });
+    expect(title._vectors).toEqual({ lb_voyage_4_lite_4: { embeddings: [[1, 0, 0, 0]], regenerate: false } });
+    expect(body._vectors).toEqual({ lb_voyage_4_lite_4: { embeddings: [], regenerate: false } });
     expect(search.settings.get(retrievalIndexName(SITE, COLLECTION))?.embedders).toEqual({
       lb_voyage_4_lite_4: { source: 'userProvided', dimensions: 4 },
     });
@@ -262,7 +262,15 @@ describe('observable signals for corpora that differ only in hidden data (R01 th
     expect(hidden.meta.diagnostics).toBeUndefined();
   });
 
-  it('documents the residual: hidden rows that fill the window shorten the result', async () => {
+  it('a status row rule is a pre-filter: hidden drafts that fill the window change nothing', async () => {
+    const drafts: Row[] = Array.from({ length: 20 }, (_, i) => ({
+      id: `d${String(i).padStart(2, '0')}`, version: 1, status: 'draft',
+      data: { title: 'solar panels', body: 'solar panels' },
+    }));
+    expect(await run([...BASE, ...drafts])).toEqual(await run(BASE));
+  });
+
+  it('documents the residual: a rule the index cannot express, with hidden rows filling the window, shortens the result', async () => {
     // A row rule that is not an index pre-filter leaves this short-result
     // signal (R01). It is the residual risk the owner is asked to accept; the
     // over-fetch factor (5×k) sets how many hidden matches it takes.
@@ -270,8 +278,15 @@ describe('observable signals for corpora that differ only in hidden data (R01 th
       id: `d${String(i).padStart(2, '0')}`, version: 1, status: 'draft',
       data: { title: 'solar panels', body: 'solar panels' },
     }));
-    const plain = await run(BASE);
-    const hidden = await run([...BASE, ...drafts]);
+    // Two conditions: not expressible as an engine filter, so enforced at hydration only.
+    const unexpressible = permission(['title', 'body'], { status: { _eq: 'published' }, sort: { _gte: 0 } });
+    const runWith = async (rows: Row[]) => {
+      const search = new MemorySearch();
+      await indexAll(search, rows);
+      return service(search, rows, unexpressible).retrieve({ collection: COLLECTION, query: 'solar panels', k: 3 });
+    };
+    const plain = await runWith(BASE);
+    const hidden = await runWith([...BASE, ...drafts]);
     expect(plain.items.length).toBeGreaterThan(hidden.items.length);
     // Even then, no count, score or window metadata reaches the caller.
     expect(Object.keys(hidden.meta).sort()).toEqual(['mode', 'reranked']);

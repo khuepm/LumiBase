@@ -12,6 +12,7 @@ import { backgroundUsageSource, runWithUsageScope, usageEnabled } from '../platf
 import { backgroundAiScope, resolveEmbeddingProvider, resolveModelRoute } from './ai-provider-resolution';
 import { reconcileRetrievalItem, type ChunkEmbedder, type ItemRef, type RetrievalIndexerDeps } from './retrieval-index';
 import { readRetrievalPolicy } from './retrieval-policy';
+import { PgVectorStore } from './retrieval-vector-store';
 
 /** Retrieval indexing is opt-in per deployment: it adds a second index per collection. */
 export function retrievalIndexEnabled(env: Record<string, unknown> | undefined): boolean {
@@ -19,17 +20,36 @@ export function retrievalIndexEnabled(env: Record<string, unknown> | undefined):
   return typeof value === 'string' && ['1', 'true', 'on'].includes(value.trim().toLowerCase());
 }
 
-export function createRetrievalIndexer(input: {
+/** `meili` (default) or `pgvector` (R05; needs migration 0058 on a pgvector server). */
+export function retrievalEngine(env: Record<string, unknown> | undefined): 'meili' | 'pgvector' {
+  return env?.LUMIBASE_RETRIEVAL_ENGINE === 'pgvector' ? 'pgvector' : 'meili';
+}
+
+/** The indexer for the configured engine, or null when that engine is not available. */
+export function retrievalIndexerFor(input: {
   db: Database;
-  search: SearchProvider;
+  search: SearchProvider | undefined;
   env: Record<string, unknown> | undefined;
   runtime?: Partial<RuntimeContext>;
+  configured?: Set<string>;
+}): RetrievalIndexerDeps | null {
+  if (!retrievalIndexEnabled(input.env)) return null;
+  if (retrievalEngine(input.env) === 'pgvector') return createRetrievalIndexer({ ...input, search: undefined });
+  return input.search ? createRetrievalIndexer({ ...input, search: input.search }) : null;
+}
+
+export function createRetrievalIndexer(input: {
+  db: Database;
+  search?: SearchProvider;
+  env: Record<string, unknown> | undefined;
+  runtime?: Partial<RuntimeContext>;
+  configured?: Set<string>;
 }): RetrievalIndexerDeps {
   const runtime = input.runtime ?? {};
   return {
     db: input.db,
-    search: input.search,
-    configured: new Set<string>(),
+    ...(input.search ? { search: input.search } : { vectorStore: new PgVectorStore(input.db) }),
+    configured: input.configured ?? new Set<string>(),
     policyFor: (siteId) => readRetrievalPolicy(input.db, siteId, input.env),
     embedderFor: async (siteId): Promise<ChunkEmbedder | null> => {
       const scope = backgroundAiScope({ runtime, env: input.env, siteId, db: input.db });

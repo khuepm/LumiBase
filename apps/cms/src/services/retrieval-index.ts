@@ -65,11 +65,18 @@ export interface RetrievalChunk extends Record<string, unknown> {
   position: number;
   /** Item `version` the chunk was built from. */
   revision: number;
+  /** Item status at that version; lets a status row rule pre-filter candidates. */
+  status: string;
   dataClasses: RetrievalDataClass[];
   text: string;
   /** `model@dimensions` of the vector, or null when the chunk has none. */
   vectorVersion: string | null;
-  _vectors?: Record<string, number[] | null>;
+  /**
+   * Meilisearch user-provided vectors, explicit form. A chunk that may not be
+   * embedded carries `embeddings: []` (no vector); a bare `null` is rejected by
+   * Meilisearch 1.11+ for a userProvided embedder. Needs Meilisearch >= 1.11.
+   */
+  _vectors?: Record<string, { embeddings: number[][]; regenerate: false }>;
 }
 
 /** Plain text of a field value, or null when it carries no retrievable text. */
@@ -155,6 +162,7 @@ export interface ItemSnapshot {
   collection: string;
   itemId: string;
   version: number;
+  status: string;
   data: Record<string, unknown>;
 }
 
@@ -180,6 +188,7 @@ export async function buildItemChunks(
         field: field.name,
         position,
         revision: item.version,
+        status: item.status,
         dataClasses,
         text: part,
         vectorVersion: null,
@@ -189,11 +198,35 @@ export async function buildItemChunks(
   return chunks;
 }
 
+/**
+ * Attach vectors to the chunks whose data classes may go to the embedder's
+ * destination (B179); the others get an explicit `null`. Returns how many were
+ * embedded. Vectors are versioned `model@dimensions`.
+ */
+export async function embedChunks(
+  chunks: RetrievalChunk[],
+  policy: RetrievalPolicy,
+  embedder: ChunkEmbedder,
+): Promise<number> {
+  const name = embedderName(embedder.model, embedder.dimensions);
+  const eligible = chunks.filter((c) => mayTransfer(policy, c.dataClasses, embedder.destinationId));
+  const vectors = eligible.length > 0 ? await embedder.embed(eligible.map((c) => c.text)) : [];
+  const byId = new Map(eligible.map((c, i) => [c.id, vectors[i]!]));
+  let embedded = 0;
+  for (const chunk of chunks) {
+    const vector = byId.get(chunk.id);
+    chunk._vectors = { [name]: { embeddings: vector ? [vector] : [], regenerate: false } };
+    chunk.vectorVersion = vector ? `${embedder.model}@${embedder.dimensions}` : null;
+    if (vector) embedded += 1;
+  }
+  return embedded;
+}
+
 /** Index settings for a chunk index; `embedder` adds the user-provided vector store. */
 export function chunkIndexSettings(embedder?: Pick<ChunkEmbedder, 'model' | 'dimensions'> | null): SearchIndexSettings {
   return {
     searchableAttributes: ['text'],
-    filterableAttributes: ['item', 'field', 'collection', 'vectorVersion'],
+    filterableAttributes: ['item', 'field', 'collection', 'status', 'vectorVersion'],
     displayedAttributes: ['id', 'item', 'collection', 'field', 'position', 'revision', 'vectorVersion'],
     ...(embedder
       ? { embedders: { [embedderName(embedder.model, embedder.dimensions)]: { source: 'userProvided', dimensions: embedder.dimensions } } }
@@ -232,19 +265,7 @@ export async function syncItemChunks(
 ): Promise<ChunkSyncResult> {
   const indexName = retrievalIndexName(item.siteId, item.collection);
   const chunks = await buildItemChunks(item, itemFields, policy);
-  let embedded = 0;
-  if (embedder) {
-    const name = embedderName(embedder.model, embedder.dimensions);
-    const eligible = chunks.filter((c) => mayTransfer(policy, c.dataClasses, embedder.destinationId));
-    const vectors = eligible.length > 0 ? await embedder.embed(eligible.map((c) => c.text)) : [];
-    const byId = new Map(eligible.map((c, i) => [c.id, vectors[i]!]));
-    for (const chunk of chunks) {
-      const vector = byId.get(chunk.id);
-      chunk._vectors = { [name]: vector ?? null };
-      chunk.vectorVersion = vector ? `${embedder.model}@${embedder.dimensions}` : null;
-      if (vector) embedded += 1;
-    }
-  }
+  const embedded = embedder ? await embedChunks(chunks, policy, embedder) : 0;
   const settingsKey = `${indexName}#${embedder ? embedderName(embedder.model, embedder.dimensions) : 'lexical'}`;
   if (!configured?.has(settingsKey)) {
     await search.configureIndex(indexName, chunkIndexSettings(embedder));
@@ -298,11 +319,27 @@ export async function readIndexableFields(
 export interface RetrievalIndexerDeps {
   /** System-scope connection: jobs of several sites share a queue. */
   db: Database;
-  search: SearchProvider;
+  /** Meilisearch chunk index (engine `meili`). */
+  search?: SearchProvider;
+  /** pgvector chunk store (engine `pgvector`, R05). */
+  vectorStore?: ChunkStore;
   policyFor(siteId: string): Promise<RetrievalPolicy>;
   /** Document embedder for a site, or null for a lexical-only index. */
   embedderFor?(siteId: string): Promise<ChunkEmbedder | null>;
   configured?: Set<string>;
+}
+
+/** The pgvector store's lifecycle surface (`retrieval-vector-store.ts`). */
+export interface ChunkStore {
+  syncItem(item: ItemSnapshot, fields: readonly IndexableField[], policy: RetrievalPolicy, embedder?: ChunkEmbedder | null): Promise<ChunkSyncResult>;
+  removeItem(siteId: string, collection: string, itemId: string): Promise<number>;
+}
+
+async function removeEverywhere(deps: RetrievalIndexerDeps, ref: ItemRef): Promise<ChunkSyncResult> {
+  let removed = 0;
+  if (deps.search) removed += await removeItemChunks(deps.search, ref.siteId, ref.collection, ref.id);
+  if (deps.vectorStore) removed += await deps.vectorStore.removeItem(ref.siteId, ref.collection, ref.id);
+  return { indexed: 0, removed, embedded: 0 };
 }
 
 export interface ItemRef {
@@ -317,33 +354,27 @@ export interface ItemRef {
  */
 export async function reconcileRetrievalItem(deps: RetrievalIndexerDeps, ref: ItemRef): Promise<ChunkSyncResult> {
   const meta = await readIndexableFields(deps.db, ref.siteId, ref.collection);
-  if (!meta) {
-    return { indexed: 0, removed: await removeItemChunks(deps.search, ref.siteId, ref.collection, ref.id), embedded: 0 };
-  }
+  if (!meta) return removeEverywhere(deps, ref);
   const [row] = await deps.db
-    .select({ data: items.data, version: items.version, deletedAt: items.deletedAt })
+    .select({ data: items.data, version: items.version, status: items.status, deletedAt: items.deletedAt })
     .from(items)
     .where(and(scopeSite(items.siteId, ref.siteId), eq(items.collectionId, meta.collectionId), eq(items.id, ref.id)))
     .limit(1);
-  if (!row || row.deletedAt) {
-    return { indexed: 0, removed: await removeItemChunks(deps.search, ref.siteId, ref.collection, ref.id), embedded: 0 };
-  }
+  if (!row || row.deletedAt) return removeEverywhere(deps, ref);
   const policy = await deps.policyFor(ref.siteId);
   const embedder = deps.embedderFor ? await deps.embedderFor(ref.siteId) : null;
-  return syncItemChunks(
-    deps.search,
-    {
-      siteId: ref.siteId,
-      collection: ref.collection,
-      itemId: ref.id,
-      version: row.version,
-      data: (row.data ?? {}) as Record<string, unknown>,
-    },
-    meta.fields,
-    policy,
-    embedder,
-    deps.configured,
-  );
+  const snapshot: ItemSnapshot = {
+    siteId: ref.siteId,
+    collection: ref.collection,
+    itemId: ref.id,
+    version: row.version,
+    status: row.status,
+    data: (row.data ?? {}) as Record<string, unknown>,
+  };
+  let result: ChunkSyncResult = { indexed: 0, removed: 0, embedded: 0 };
+  if (deps.search) result = await syncItemChunks(deps.search, snapshot, meta.fields, policy, embedder, deps.configured);
+  if (deps.vectorStore) result = await deps.vectorStore.syncItem(snapshot, meta.fields, policy, embedder);
+  return result;
 }
 
 /** Reconcile every live item of a collection, then drop chunks of items that are gone. */
@@ -376,6 +407,7 @@ export async function rebuildRetrievalIndex(
     }
     after = rows[rows.length - 1]!.id;
   }
+  if (!deps.search) return { items: live.size, orphansRemoved: 0 };
   const indexName = retrievalIndexName(siteId, collection);
   const orphans = new Set<string>();
   for (let offset = 0; ; offset += 1000) {

@@ -36,7 +36,9 @@ import {
   resolveRerankProvider,
   type AiCallScope,
 } from './ai-provider-resolution';
+import type { EmbeddingProvider } from './embedding-service';
 import type { CompiledPermission } from './permission-service';
+import type { VectorCandidateQuery } from './retrieval-vector-store';
 import {
   chunkText,
   embedderName,
@@ -48,15 +50,18 @@ import {
 } from './retrieval-index';
 import { QUERY_DATA_CLASS, fieldDataClasses, mayIndex, mayTransfer, type RetrievalPolicy } from './retrieval-policy';
 
-export type RetrievalMode = 'lexical' | 'hybrid';
+/** `vector`: semantic only (E3/E4); `hybrid`: lexical and semantic fused. */
+export type RetrievalMode = 'lexical' | 'hybrid' | 'vector';
 
 export interface RetrievalRequest {
   collection: string;
   query: string;
   /** Items to return. Default 3 (the content-assist sample size), max 50. */
   k?: number;
-  /** `hybrid` falls back to `lexical` when no permitted query embedding exists. */
+  /** `hybrid`/`vector` fall back to `lexical` when no permitted query embedding exists. */
   mode?: RetrievalMode;
+  /** pgvector only: `false` forces an exact scan instead of the HNSW index (E3 vs E4). */
+  ann?: boolean;
   rerank?: boolean;
 }
 
@@ -106,15 +111,29 @@ export interface RetrievalPermissionReader {
   canAccess(collection: string, action: 'read'): Promise<CompiledPermission | null>;
 }
 
+/** pgvector candidate source (`retrieval-vector-store.ts`). */
+export interface VectorCandidateSource {
+  candidates(q: VectorCandidateQuery): Promise<Array<{ item: string; field: string; position: number; revision: number; score: number }>>;
+}
+
 export interface RetrievalServiceDeps {
   db: Database;
   siteId: string;
-  search: SearchProvider;
+  /** Meilisearch chunk index; used unless `vectorStore` is set. */
+  search?: SearchProvider;
+  /** pgvector engine (R05); takes precedence over `search`. */
+  vectorStore?: VectorCandidateSource;
   items: RetrievalItemReader;
   permissions: RetrievalPermissionReader;
   policy: RetrievalPolicy;
   /** Model calls (query embedding, reranking). Absent: lexical only, no rerank. */
   ai?: AiCallScope;
+  /**
+   * A query embedder already resolved by the caller (evaluation harness,
+   * tests). The B179 transfer check still runs on its `destinationId`.
+   * Production code passes `ai` instead.
+   */
+  queryEmbedding?: { destinationId: string; provider: Pick<EmbeddingProvider, 'embed' | 'model' | 'dimensions'> };
   /** Candidate window as a multiple of `k`. */
   overFetch?: number;
   /** Field metadata loader; defaults to the site-scoped schema read. */
@@ -139,12 +158,37 @@ function rowRestricted(permission: CompiledPermission): boolean {
   return !!permission.rule && Object.keys(permission.rule as Record<string, unknown>).length > 0;
 }
 
+/**
+ * The statuses a row rule restricts to, when the whole rule is exactly one
+ * status condition (`{ status: { _eq } }` or `{ status: { _in } }`); `null`
+ * otherwise. Any other rule is still enforced at hydration — post-filtering is
+ * the fallback (decision 8), and the residual short-result signal applies.
+ */
+export function statusPrefilter(permission: CompiledPermission): string[] | null {
+  const rule = permission.rule as Record<string, unknown> | null;
+  if (!rule || Object.keys(rule).length !== 1 || !('status' in rule)) return null;
+  const condition = rule.status as Record<string, unknown> | null;
+  if (!condition || typeof condition !== 'object' || Object.keys(condition).length !== 1) return null;
+  if (typeof condition._eq === 'string') return [condition._eq];
+  if (Array.isArray(condition._in) && condition._in.every((v) => typeof v === 'string')) return condition._in as string[];
+  return null;
+}
+
 /** Same reading of the whitelist as the items API: `*`, names, and `-name` exclusions. */
 export function fieldReadable(permission: CompiledPermission, name: string): boolean {
   if (!fieldRestricted(permission)) return true;
   const excludes = permission.fields.filter((f) => f.startsWith('-')).map((f) => f.slice(1));
   if (excludes.includes(name)) return false;
   return permission.fields.includes('*') || permission.fields.includes(name);
+}
+
+interface QueryVector {
+  vector: number[];
+  /** Meilisearch embedder name. */
+  embedder: string;
+  /** `model@dimensions`, the chunk vector version it may be compared with. */
+  version: string;
+  dimensions: number;
 }
 
 interface ChunkHit {
@@ -201,26 +245,17 @@ export class RetrievalService {
 
     // 2. Candidates, pre-filtered to readable, indexable fields.
     const window = Math.min(k * (this.deps.overFetch ?? 5), MAX_WINDOW);
-    const filter = `field IN [${searchable.map((f) => filterString(f.name)).join(', ')}]`;
+    // Decision 8: a row rule the engine can express is a pre-filter, not a post-filter.
+    const statuses = statusPrefilter(permission);
+    const filter = `field IN [${searchable.map((f) => filterString(f.name)).join(', ')}]`
+      + (statuses ? ` AND status IN [${statuses.map(filterString).join(', ')}]` : '');
     let mode: RetrievalMode = 'lexical';
-    let hybrid: { vector: number[]; embedder: string } | null = null;
-    if (request.mode === 'hybrid') {
+    let hybrid: QueryVector | null = null;
+    if (request.mode === 'hybrid' || request.mode === 'vector') {
       hybrid = await this.queryVector(request.query, degraded);
-      if (hybrid) mode = 'hybrid';
+      if (hybrid) mode = request.mode;
     }
-    const result = await this.deps.search.search<ChunkHit>(
-      retrievalIndexName(this.deps.siteId, request.collection),
-      request.query,
-      {
-        filter,
-        limit: window,
-        attributesToRetrieve: ['id', 'item', 'field', 'position', 'revision'],
-        showRankingScore: true,
-        ...(hybrid
-          ? { vector: hybrid.vector, hybrid: { embedder: hybrid.embedder, semanticRatio: this.deps.policy.semanticRatio } }
-          : {}),
-      },
-    );
+    const result = await this.candidateHits(request, filter, searchable.map((f) => f.name), statuses, window, mode, hybrid);
 
     // Best chunk per item, in engine order.
     const candidates: Candidate[] = [];
@@ -280,15 +315,58 @@ export class RetrievalService {
     };
   }
 
+  /** Chunk hits from the configured engine, in rank order. */
+  private async candidateHits(
+    request: RetrievalRequest,
+    filter: string,
+    fields: string[],
+    statuses: string[] | null,
+    window: number,
+    mode: RetrievalMode,
+    vector: QueryVector | null,
+  ): Promise<{ hits: ChunkHit[] }> {
+    if (this.deps.vectorStore) {
+      const rows = await this.deps.vectorStore.candidates({
+        siteId: this.deps.siteId,
+        collection: request.collection,
+        fields,
+        statuses,
+        limit: window,
+        query: request.query,
+        vector: vector ? { values: vector.vector, version: vector.version, dimensions: vector.dimensions } : null,
+        mode: mode === 'hybrid' ? 'hybrid' : mode === 'vector' ? (request.ann === false ? 'exact' : 'hnsw') : 'lexical',
+      });
+      return { hits: rows.map((r) => ({ id: '', item: r.item, field: r.field, position: r.position, revision: r.revision, _rankingScore: r.score })) };
+    }
+    if (!this.deps.search) throw new Error('RetrievalService needs a search provider or a vector store.');
+    return this.deps.search.search<ChunkHit>(
+      retrievalIndexName(this.deps.siteId, request.collection),
+      mode === 'vector' ? '' : request.query,
+      {
+        filter,
+        limit: window,
+        attributesToRetrieve: ['id', 'item', 'field', 'position', 'revision'],
+        showRankingScore: true,
+        ...(vector
+          ? {
+            vector: vector.vector,
+            hybrid: { embedder: vector.embedder, semanticRatio: mode === 'vector' ? 1 : this.deps.policy.semanticRatio },
+          }
+          : {}),
+      },
+    );
+  }
+
   private async queryVector(
     query: string,
     degraded: NonNullable<RetrievalResult['meta']['degraded']>,
-  ): Promise<{ vector: number[]; embedder: string } | null> {
-    if (!this.deps.ai) {
+  ): Promise<QueryVector | null> {
+    const preset = this.deps.queryEmbedding;
+    if (!this.deps.ai && !preset) {
       degraded.push('query-embedding-unavailable');
       return null;
     }
-    const route = await resolveModelRoute(this.deps.ai, 'query-embedding');
+    const route = preset ? { destinationId: preset.destinationId } : await resolveModelRoute(this.deps.ai!, 'query-embedding');
     if (!route) {
       degraded.push('query-embedding-unavailable');
       return null;
@@ -298,13 +376,18 @@ export class RetrievalService {
       degraded.push('query-transfer-denied');
       return null;
     }
-    const provider = await resolveEmbeddingProvider(this.deps.ai, 'query-embedding');
+    const provider = preset ? preset.provider : await resolveEmbeddingProvider(this.deps.ai!, 'query-embedding');
     if (!provider) {
       degraded.push('query-embedding-unavailable');
       return null;
     }
     const [vector] = await provider.embed([query], { inputType: 'query' });
-    return { vector: vector!, embedder: embedderName(provider.model, provider.dimensions) };
+    return {
+      vector: vector!,
+      embedder: embedderName(provider.model, provider.dimensions),
+      version: `${provider.model}@${provider.dimensions}`,
+      dimensions: provider.dimensions,
+    };
   }
 
   private async authorize(

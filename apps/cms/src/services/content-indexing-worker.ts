@@ -208,16 +208,17 @@ export function registerContentIndexingWorker(
   options: ContentIndexingWorkerOptions = {},
 ): void {
   const { queue, search, db, retrieval } = deps;
-  if (!queue || !search) return;
+  // A pgvector-only retrieval deployment has no Meilisearch but still needs the jobs.
+  if (!queue || (!search && !retrieval)) return;
 
   const configured = options.configured ?? makeConfiguredSet();
   const readCurrent = db ? dbCurrentItemReader(db) : undefined;
 
   queue.process<SearchIndexJob | SearchRemoveJob>(CONTENT_INDEXING_QUEUE, async (job) => {
     try {
-      if (job.name === 'search:index') {
+      if (search && job.name === 'search:index') {
         await processSearchIndexJob(search, job.data as SearchIndexJob, configured, readCurrent);
-      } else if (job.name === 'search:remove') {
+      } else if (search && job.name === 'search:remove') {
         await processSearchRemoveJob(search, job.data as SearchRemoveJob);
       }
       if (retrieval && (job.name === 'search:index' || job.name === 'search:remove')) {
