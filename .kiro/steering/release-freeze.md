@@ -69,6 +69,8 @@ không mở `main` cho `feat` lẻ.
 
 v2.3.0: `allowedEpics: [667, 677, 678, 1038]`. Lý do chọn và GO gate ở #1058; #1038 (lỗi và hai feature nhỏ tìm thấy khi test sản phẩm: role Owner khi mời, tự xoá tài khoản) được thêm theo quyết định của owner ngày 2026-11-29. #678 (Personalisation, A/B testing & commerce adapters: A/B tests #763, adapter Medusa/Shopify #764) được thêm theo quyết định của owner ngày 2026-11-29.
 
+v2.4.0: `allowedEpics: [670, 900, 668, 671]`. Owner chọn bốn epic ngày 2026-12-01 (nhiều hơn mức 2–3 thường lệ, theo quyết định của owner); cả bốn đã code xong trên nhánh epic. Scope, thứ tự merge, số migration đặt trước và GO gate ở #1089.
+
 ## Gỡ freeze
 
 Owner (hoặc release owner) gỡ freeze **sau khi** tag phiên bản đang khoá, bằng một PR
@@ -77,7 +79,7 @@ tiếp thì đổi `version`, `since`, `tracking` và `allowedEpics` trong cùng
 
 v2.2.0 không được tag: version 2.2.0 nằm trên `main` nhưng chưa từng publish, bộ tính năng của nó ship lần đầu ở v2.2.1 (sau đó v2.2.2). Freeze chuyển sang v2.3.0 ngày 2026-11-29.
 
-Freeze v2.3.0 được gỡ ngày 2026-12-01, sau khi tag v2.3.0 và v2.3.1 (v2.3.1 ship #678 và phần đầu của #1038; #1067 merge vào `main` ngày 2026-11-30, chưa tag). `active: false`; `version`, `allowedEpics` giữ nguyên làm lịch sử cho tới lần freeze kế tiếp.
+Freeze chuyển từ v2.3.0 sang v2.4.0 ngày 2026-12-01, sau khi tag v2.3.0 và v2.3.1 (v2.3.1 ship #678 và phần đầu của #1038; #1067 merge vào `main` ngày 2026-11-30, ship ở v2.4.0).
 
 Muốn guard thật sự chặn merge: owner thêm check `release-freeze` vào required
 status checks trong branch protection của `main`.
