@@ -785,7 +785,7 @@ function ReviewStep({
 // Highest role first (#1042). A new row still defaults to Member.
 const INVITE_ROLE_OPTIONS: ReadonlyArray<{ value: InviteRole; label: string; description: string }> = [
   { value: 'owner', label: 'Owner', description: 'Owns the organization: every site and project, its members, keys and billing.' },
-  { value: 'admin', label: 'Admin', description: 'Administrator of this site, without organization ownership.' },
+  { value: 'admin', label: 'Admin', description: 'Administrator of this site only, without organization ownership. Owners can make them admin of other sites later.' },
   { value: 'member', label: 'Member', description: 'Standard Studio access, without admin privileges.' },
 ];
 
