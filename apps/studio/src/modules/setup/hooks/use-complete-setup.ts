@@ -1,6 +1,6 @@
 import { getApiBaseUrl } from '@/lib/api-base';
 import { isDesktopShell } from '@/lib/shell';
-import { setShellAdminPath } from '@/lib/shell-server';
+import { setShellAdminPath } from '@/lib/shell-admin-path';
 import {
   useMutation,
   type UseMutationResult,

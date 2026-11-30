@@ -9,7 +9,9 @@ import viShell from '@/locales/vi/shell.json';
  *
  * It renders before any server is chosen, so the CMS-fetched `ui` namespace
  * can never be there; the strings ship with the bundle as the `shell`
- * namespace (`locales/{en,vi}/shell.json`), registered by `initI18n`. Without
+ * namespace (`locales/{en,vi}/shell.json`). Only shell screens import this
+ * module, and they are lazy chunks, so the bundles register on first use
+ * instead of weighing on every browser's boot chunk. Without
  * an initialised i18next instance (component tests) the English bundle is
  * used directly, so raw keys never reach the screen.
  */
@@ -45,6 +47,7 @@ export type ShellT = (key: string, vars?: Vars) => string;
 /** `t('onboarding.server.title')` → the `shell:` string in the active language. */
 export function useShellT(): ShellT {
   const { t, i18n } = useTranslation(SHELL_NS);
+  if (i18n?.isInitialized && typeof i18n.hasResourceBundle === 'function') registerShellBundles(i18n);
   return useCallback(
     (key: string, vars?: Vars) => {
       if (i18n?.isInitialized && i18n.exists(key, { ns: SHELL_NS })) {

@@ -6,7 +6,6 @@ import { isSetupPath } from './admin-base';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { CONTENT_NS, registerContentBundles } from '@/modules/content/draft-review-i18n';
 import { applyDocumentLanguage } from './text-direction';
-import { SHELL_NS, registerShellBundles } from './shell-i18n';
 import { readStoredUiLanguage } from './ui-language';
 
 /**
@@ -38,7 +37,7 @@ export async function initI18n() {
       // Before sign-in. Once a session exists, `SiteLanguageSync` (mounted in
       // the admin layout) switches to the user's or the site's language.
       lng: initialLanguage,
-      ns: ['ui', CONTENT_NS, SHELL_NS],
+      ns: ['ui', CONTENT_NS],
       defaultNS: 'ui',
       interpolation: {
         escapeValue: false, // React already escapes
@@ -46,7 +45,6 @@ export async function initI18n() {
       resources: {}, // We will load dynamically or inject
     });
   registerContentBundles(i18n);
-  registerShellBundles(i18n);
   applyDocumentLanguage(initialLanguage);
 
   await loadUiTranslations(i18n);

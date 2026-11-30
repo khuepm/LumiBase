@@ -1,6 +1,6 @@
 import { getApiBaseUrl } from '@/lib/api-base';
 import { isDesktopShell } from '@/lib/shell';
-import { getShellAdminPath } from '@/lib/shell-server';
+import { getShellAdminPath } from '@/lib/shell-admin-path';
 
 type SetupRuntimeEnv = Pick<
   ImportMetaEnv,

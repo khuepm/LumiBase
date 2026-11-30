@@ -1,15 +1,19 @@
 import { RouterProvider } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { router } from './router';
 import { initI18n } from './lib/i18n';
 import { SiteThemeStyle } from './components/site-theme';
 import { getApiBaseUrl } from './lib/api-base';
 import { isDesktopShell } from './lib/shell';
-import { ServerConnection } from './components/server-connection';
 import { ConnectionProblemDialog } from './components/connection-problem-dialog';
 import { hydrateTokens } from './lib/token-store';
 import { MediaPickerProvider } from './modules/files/media-picker';
 import { listenForShellIntentLinks } from './lib/intents/shell-deep-link';
+
+// Shell-only onboarding: a separate chunk, so browsers never download it.
+const ServerConnection = lazy(() =>
+  import('./components/server-connection').then((m) => ({ default: m.ServerConnection })),
+);
 
 /**
  * Root component. Hands off to TanStack Router; AppShell + active module
@@ -42,7 +46,11 @@ export function App() {
   }
 
   if (!connected) {
-    return <ServerConnection onConnected={() => setConnected(true)} />;
+    return (
+      <Suspense fallback={<div className="flex h-screen items-center justify-center text-sm text-muted-foreground">Loading Studio…</div>}>
+        <ServerConnection onConnected={() => setConnected(true)} />
+      </Suspense>
+    );
   }
 
   return (
