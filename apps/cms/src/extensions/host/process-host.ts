@@ -174,7 +174,11 @@ export class ExtensionProcess {
   }
 
   static async spawn(opts: { heapMb?: number; onExit: () => void }): Promise<ExtensionProcess> {
-    const script = await resolveHostScript();
+    // Resolve symlinks first: the child resolves its entry with realpath, and
+    // under `--permission` it may not stat a symlinked ancestor outside the
+    // allowed dir (macOS `os.tmpdir()` is under `/var` → `/private/var`).
+    const { realpathSync } = await nodeImport('node:fs');
+    const script = realpathSync(await resolveHostScript());
     const { fork } = await nodeImport('node:child_process');
     const { dirname } = await nodeImport('node:path');
     const child = fork(script, [], {
