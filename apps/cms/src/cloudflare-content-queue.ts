@@ -9,6 +9,7 @@ import {
   type SearchIndexJob,
   type SearchRemoveJob,
 } from './services/content-indexing-worker';
+import { createRetrievalIndexer, retrievalIndexEnabled } from './services/retrieval-indexer';
 import {
   REVALIDATION_DISPATCH_QUEUE,
   registerRevalidationWorker,
@@ -112,6 +113,14 @@ export async function processCloudflareContentIndexingQueue(
       db,
       search: runtime.search,
       queue,
+      // Retrieval chunk index (ADR-016), opt-in with LUMIBASE_RETRIEVAL_INDEX.
+      ...(runtime.search && retrievalIndexEnabled(env as unknown as Record<string, unknown>)
+        ? {
+          retrieval: createRetrievalIndexer({
+            db, search: runtime.search, env: env as unknown as Record<string, unknown>, runtime,
+          }),
+        }
+        : {}),
     },
     { configured: configuredIndexes },
   );

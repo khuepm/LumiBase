@@ -8,6 +8,8 @@ import { collections, items, scopeSite, type Database } from '@lumibase/database
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq } from 'drizzle-orm';
 import { buildSearchDocument } from './search-document';
+import type { RetrievalIndexerDeps } from './retrieval-index';
+import { reconcileInUsageScope } from './retrieval-indexer';
 
 /**
  * Content indexing worker (search).
@@ -56,6 +58,12 @@ export interface ContentIndexingWorkerDeps {
   db?: Database;
   search?: SearchProvider;
   queue?: QueueProvider;
+  /**
+   * Retrieval chunk index (ADR-016, R03). When set, every job for an item also
+   * reconciles that item's chunks with its current row. A failure fails the
+   * job, so the queue retries it (B181).
+   */
+  retrieval?: RetrievalIndexerDeps;
 }
 
 /** The item's current stored state, or `null` when the row no longer exists. */
@@ -199,7 +207,7 @@ export function registerContentIndexingWorker(
   deps: ContentIndexingWorkerDeps,
   options: ContentIndexingWorkerOptions = {},
 ): void {
-  const { queue, search, db } = deps;
+  const { queue, search, db, retrieval } = deps;
   if (!queue || !search) return;
 
   const configured = options.configured ?? makeConfiguredSet();
@@ -211,6 +219,10 @@ export function registerContentIndexingWorker(
         await processSearchIndexJob(search, job.data as SearchIndexJob, configured, readCurrent);
       } else if (job.name === 'search:remove') {
         await processSearchRemoveJob(search, job.data as SearchRemoveJob);
+      }
+      if (retrieval && (job.name === 'search:index' || job.name === 'search:remove')) {
+        const { siteId, collection, id } = job.data as SearchRemoveJob;
+        await reconcileInUsageScope(retrieval, { siteId, collection, id });
       }
     } catch (err) {
       // Indexing is non-critical to content correctness; log and let the queue
