@@ -6,10 +6,15 @@ import './index.css';
 import { applyDocumentLanguage } from './lib/text-direction';
 import { readStoredUiLanguage } from './lib/ui-language';
 import { createResilientQueryClient } from './lib/request-resilience';
+import { installShellApiFetch } from './lib/shell-fetch';
 
 // Set `<html lang dir>` before the first paint so an RTL user does not see the
 // loading screen flash left-to-right (#761). `initI18n` keeps it in sync after.
 applyDocumentLanguage(readStoredUiLanguage() ?? 'en');
+
+// Desktop/mobile shell only: route root-relative `/api/…` calls to the server
+// chosen in onboarding (the page itself is served from `tauri://localhost`).
+installShellApiFetch();
 
 // Transient failures (offline, 429, 502–504) retry with backoff and surface a
 // "Try again" dialog instead of blanking the page (#694).

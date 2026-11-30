@@ -1,3 +1,4 @@
+import { ShellServerSwitcher } from '@/components/shell-server-switcher';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   shouldShowSetupStateError,
@@ -199,6 +200,8 @@ function SetupRetryScreen({ onRetry, isRetrying = false }: SetupRetryScreenProps
           ) : null}
           {isRetrying ? 'Checking…' : 'Try again'}
         </button>
+        {/* Shell only: a wrong server must not be a dead end. */}
+        <ShellServerSwitcher className="border-t border-border pt-4" />
       </div>
     </GateShell>
   );

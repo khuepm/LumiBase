@@ -1,0 +1,60 @@
+{
+  "onboarding": {
+    "stepOf": "Step {{current}} of {{total}}",
+    "welcome": {
+      "title": "Welcome to LumiBase Studio",
+      "lead": "This app is the admin for your LumiBase Content OS. Before you sign in, tell it which LumiBase server to manage.",
+      "pointServer": "Connect to your LumiBase server — self-hosted or cloud.",
+      "pointSignIn": "Sign in with an admin account on that server.",
+      "pointKeychain": "Your session is kept in the system keychain on this device.",
+      "start": "Get started"
+    },
+    "server": {
+      "title": "Connect to your server",
+      "lead": "Enter the address of your LumiBase CMS (the API server, not the Studio web page).",
+      "label": "Server URL",
+      "placeholder": "https://cms.example.com",
+      "recent": "Recent servers",
+      "forget": "Remove {{url}} from recent servers",
+      "submit": "Check connection",
+      "checking": "Checking…",
+      "back": "Back"
+    },
+    "admin": {
+      "title": "Your admin path",
+      "lead": "This server's Studio is only reachable under the private admin path chosen during setup, so the app needs it once.",
+      "label": "Admin path",
+      "placeholder": "/lumi-7f3a9c",
+      "hint": "Paste the admin URL saved at the end of setup, or just its path. It stays on this device and is checked against the server after you sign in.",
+      "invalid": "Enter the admin path from setup, like /lumi-7f3a9c (4–64 lowercase letters, digits or hyphens).",
+      "submit": "Continue"
+    },
+    "errors": {
+      "empty": "Enter your LumiBase server URL.",
+      "invalid": "That doesn't look like a valid address.",
+      "unsupportedScheme": "Only http:// and https:// addresses are supported.",
+      "unreachable": "Could not reach {{url}}. Check the address and your network. If this is a self-hosted server, it also has to allow this app's origin in CORS_ALLOWED_ORIGINS:",
+      "timeout": "{{url}} did not answer in time. Check the address and your network.",
+      "protected": "{{url}} is behind a login or access gateway (HTTP {{status}}), so the app can't reach the CMS directly. Allow public access to /health and /api on that host, or use the server's direct API address.",
+      "notLumibase": "{{url}} answered, but it isn't a LumiBase CMS. If you entered the Studio web address, use the API server address instead (for example https://api.example.com).",
+      "serverError": "{{url}} is a LumiBase server but it returned an error (HTTP {{status}}). Try again later or check the server logs."
+    },
+    "connected": {
+      "title": "Server found",
+      "lead": "LumiBase is running at:",
+      "degraded": "The server reports degraded health. Some features may be unavailable until it recovers.",
+      "continue": "Continue to sign in",
+      "change": "Use a different server",
+      "server": "Server",
+      "adminPath": "Admin path",
+      "needsSetup": "This server hasn't been set up yet. The setup wizard will create the first admin account and choose the admin path.",
+      "startSetup": "Start setup"
+    },
+    "copy": "Copy",
+    "copied": "Copied"
+  },
+  "switcher": {
+    "connectedTo": "Server: {{url}}",
+    "change": "Change server"
+  }
+}

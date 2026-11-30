@@ -11,6 +11,10 @@ import {
   setActiveSite,
 } from '@/lib/api';
 import { ADMIN_PATH_REGEX } from '@/modules/setup/schemas/admin-path-rules';
+import { ShellServerSwitcher } from '@/components/shell-server-switcher';
+import { getApiBaseUrl } from '@/lib/api-base';
+import { isDesktopShell } from '@/lib/shell';
+import { fetchSignedInAdminPath, setShellAdminPath } from '@/lib/shell-server';
 import { sanitizeIntentReturnTo } from '@/lib/intents/paths';
 import { passkeyErrorMessage, passkeysSupported, promptPasskey } from '@/lib/passkeys';
 import type { AuthenticationResponseJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
@@ -63,13 +67,30 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
   }, [goAfterLogin, normalizedAdminPath]);
 
   const finishLogin = useCallback(
-    (token: string, refreshToken?: string) => {
-      setActiveSite(getActiveSite());
+    async (token: string, refreshToken?: string) => {
+      const site = getActiveSite();
+      setActiveSite(site);
       setActiveToken(token);
       if (refreshToken) setActiveRefreshToken(refreshToken);
+
+      // Desktop/mobile shell: the admin path came from what the user typed in
+      // onboarding. Now that there is a session, ask the server for the real
+      // one and remember it, so a typo never strands the app on a wrong path.
+      if (isDesktopShell() && normalizedAdminPath) {
+        const base = getApiBaseUrl();
+        const actual = await fetchSignedInAdminPath(base, token, site);
+        if (actual) {
+          setShellAdminPath(base, actual);
+          if (actual !== normalizedAdminPath) {
+            const suffix = returnTo ? returnTo.slice(normalizedAdminPath.length) : '';
+            navigate({ href: `${actual}${suffix}`, replace: true });
+            return;
+          }
+        }
+      }
       goAfterLogin();
     },
-    [goAfterLogin],
+    [goAfterLogin, navigate, normalizedAdminPath, returnTo],
   );
 
   const onSubmitCredentials = useCallback(
@@ -120,7 +141,7 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
           return;
         }
 
-        finishLogin(body.data.token, body.data.refreshToken);
+        await finishLogin(body.data.token, body.data.refreshToken);
       } catch {
         setStatus('error');
         setMessage('Could not reach the login service.');
@@ -164,7 +185,7 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
           return;
         }
 
-        finishLogin(body.data.token, body.data.refreshToken);
+        await finishLogin(body.data.token, body.data.refreshToken);
       } catch {
         setStatus('error');
         setMessage('Could not reach the login service.');
@@ -233,7 +254,7 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
           setMessage(verifyBody?.errors?.[0]?.message ?? 'Passkey sign-in failed.');
           return;
         }
-        finishLogin(verifyBody.data.token, verifyBody.data.refreshToken);
+        await finishLogin(verifyBody.data.token, verifyBody.data.refreshToken);
       } catch {
         setStatus('error');
         setMessage('Could not reach the login service.');
@@ -430,6 +451,8 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
             </a>
           </div>
         ) : null}
+
+        <ShellServerSwitcher className="border-t border-border pt-4" />
       </section>
     </main>
   );

@@ -5,32 +5,30 @@ Unified **Tauri 2** desktop + mobile shell for **LumiBase Studio**.
 The shell is a thin native wrapper: it does not reimplement any UI. Desktop builds
 add signed auto-update; mobile builds are distributed through the app stores.
 
-## Frontend delivery — hybrid
+## Frontend delivery — bundled, with onboarding
 
-The Studio SPA reaches the app in a **hybrid** model (`src/lib.rs`):
+The compiled `apps/studio/dist` assets are **bundled** into the app and are what
+it runs — instantly, and offline-capable. `tauri dev` uses the Vite dev server
+on port 2026 instead. On first launch the app shows an onboarding flow (see
+[Onboarding](#onboarding)) rather than a web page.
 
-1. The compiled `apps/studio/dist` assets are **bundled** into the app and load
-   first — instantly, and fully offline-capable. This is also what `tauri dev`
-   uses (via the Vite dev server on port 2026).
-2. On desktop **release** builds, once the window is up the shell probes the
-   configured remote Studio deployment. If it answers within 3s, the webview
-   navigates there, so the always-current hosted UI is used when online — a web
-   deploy reaches users without any app update. If it is unreachable, the app
-   quietly stays on the bundled assets.
-
-The remote deployment defaults to production (`https://studio.lumibase.dev`) and
-is overridable at build time:
+Earlier builds navigated the webview to the hosted Studio
+(`https://studio.lumibase.dev`) whenever it answered. That was wrong for most
+users: a hosted Studio is bound to its own CMS, can sit behind an access
+gateway, and keeps its private admin path off `/` (which answers "Not found" by
+design), so the app skipped onboarding and stranded the user. It is now
+**opt-in** at build time:
 
 ```bash
-# Target a non-prod environment or a self-hosted Studio:
-export LUMIBASE_STUDIO_URL="https://staging.lumibase.dev"
+# Prefer a hosted Studio when it answers 2xx (release builds only):
+export LUMIBASE_STUDIO_URL="https://studio.example.com"
 
-# Force pure-bundled (never navigate away from embedded assets):
-export LUMIBASE_STUDIO_URL=""
+# Default (unset or empty): always use the bundled SPA + onboarding.
 ```
 
-> The remote upgrade is skipped in dev builds, so `pnpm dev` always uses the
-> local Vite server.
+A 401/403, a redirect (to a login page) or a timeout keeps the bundled SPA.
+Note that a remote page loses the shell's IPC (keychain, deep links) unless the
+capabilities allow that origin, so the bundled default is the supported mode.
 
 The API base URL the SPA talks to is a separate concern (see the Studio
 `VITE_API_URL` handling), tracked independently from asset delivery.
@@ -129,16 +127,40 @@ locally end-to-end (`.deb` + `.rpm` produced from a signed release build).
   `pnpm check:all`) catches the drift on the PR; fix it with
   `cargo update -p <crate>` in `src-tauri/`.
 
-## Server connection
+## Onboarding
 
-Because the bundled app is served from `tauri://localhost` with no co-located
-backend, on first run inside the shell Studio shows a **Connect to LumiBase**
-screen (`apps/studio/src/components/server-connection.tsx`). The entered origin
-is validated against the CMS `/health` endpoint and persisted as a runtime
-API-base override (`lib/api-base.ts`). Self-hosted CMS servers must allow the
-shell origin (`tauri://localhost`, `https://tauri.localhost` on Windows) via
-`CORS_ALLOWED_ORIGINS`. In remote (hosted) mode this is same-origin and no CORS
-is involved.
+The bundled app is served from `tauri://localhost` with no co-located backend,
+so on first run Studio shows an onboarding flow
+(`apps/studio/src/components/server-connection.tsx`):
+
+1. **Welcome** — what the app needs (skipped once a server has been used).
+2. **Server** — the CMS address, with recently used servers one click away.
+   It is validated against `GET {server}/health`, which must answer with a
+   LumiBase health document. Errors are specific: unreachable (with the
+   shell origin to add to `CORS_ALLOWED_ORIGINS`), timeout, **behind an
+   access gateway** (401/403/redirect), **not a LumiBase CMS** (e.g. the Studio
+   web address was entered instead of the API), or a server error. Then
+   `GET {server}/api/v1/setup/state` decides the next step.
+3. **Admin path** — only for an initialized server. Its Studio lives under the
+   private admin path chosen in setup and `/` is a deliberate "Not found", so
+   the app asks once (a pasted admin URL works) and remembers it **per server**
+   (`lumibase.shell.adminPaths`). It cannot be checked before sign-in; after
+   sign-in the login page reads the real path from `GET /api/v1/me/admin-path`
+   and corrects it. A server that has not run setup skips this step and opens
+   the setup wizard, whose chosen path is remembered the same way.
+4. **Summary** — nothing is persisted until the user confirms. The server is
+   then stored as the runtime API-base override (`lib/api-base.ts`).
+
+The sign-in page (and the root "Not found" page) show the connected server
+with a **Change server** action, which clears the session and reopens
+onboarding. Self-hosted CMS servers must allow the shell origin
+(`tauri://localhost`, `https://tauri.localhost` / `http://tauri.localhost` on
+Windows/Android) via `CORS_ALLOWED_ORIGINS`.
+
+Inside the shell only, `lib/shell-fetch.ts` routes root-relative
+`fetch('/api/…')` calls to the chosen server, because several Studio call sites
+(sign-in, MFA, recovery, some settings pages) still build same-origin URLs.
+New code must still use `getApiBaseUrl()` (C2); the shim is a safety net.
 
 ## Deep links
 
@@ -214,7 +236,8 @@ shell working** (see the "Shell impact" step in
 | C4 | Studio dev server runs on port **2026**. | `apps/studio/vite.config.ts` ↔ `beforeDevCommand`/`devUrl` in `tauri.conf.json` | `pnpm -F @lumibase/shell dev` loads a blank window. |
 | C5 | New browser APIs must degrade gracefully — the shell runs WKWebView (macOS/iOS), WebView2 (Windows), WebKitGTK (Linux). | Studio features | a feature works in Chrome but throws in the shell. |
 | C6 | Cross-origin auth: in bundled mode the SPA calls the CMS from `tauri://localhost`. Auth flows must work with the token-in-body path (not only same-origin cookies), and new SPA-called endpoints must be CORS-reachable (`CORS_ALLOWED_ORIGINS`). | CMS auth/CORS, `@lumibase/sdk` refresh | login/refresh fails only in the bundled shell. |
-| C7 | The server-connection probe hits `GET {origin}/health` (public, no auth). | `apps/studio/src/components/server-connection.tsx` ↔ CMS `/health` | the "Connect to LumiBase" screen can never validate a server. |
+| C7 | Onboarding probes `GET {origin}/health` (public, no auth, JSON `{ status: 'healthy' \| 'degraded' }`) and `GET {origin}/api/v1/setup/state` (public). | `apps/studio/src/components/server-connection.tsx`, `lib/shell-server.ts` ↔ CMS `/health`, `/api/v1/setup/state` | onboarding can never validate a server, or never knows whether to ask for the admin path. |
+| C10 | `GET /api/v1/me/admin-path` returns the instance's admin path to a signed-in user; `/` stays "Not found" in production. | CMS `routes/auth.ts` ↔ `admin-login-page.tsx`, `setup-environment.ts` (`resolveAutoAdminPath`) | a mistyped admin path from onboarding is never corrected, or the app opens on "Not found". |
 | C8 | Deep links arrive as the `shell://deep-link` event; auth callbacks should consume it rather than assume a browser redirect. | `src/lib.rs` | OAuth/magic-link callbacks silently drop on desktop/mobile. |
 | C9 | Release bumps `apps/shell/package.json` **and** `src-tauri/Cargo.toml` + `tauri.conf.json` together (package.json is in `sync-version.mjs`; the Rust/Tauri versions are not — bump them by hand). | `/release` flow | updater version math / store version is wrong. |
 

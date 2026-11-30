@@ -1,9 +1,10 @@
+import { ShellServerSwitcher } from '@/components/shell-server-switcher';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { useEffect, useState, type ReactNode } from 'react';
 import { hasActiveToken } from '@/lib/api';
 import { getAdminBase } from '@/lib/admin-base';
 import { isIntentPathname, loginUrlForIntent } from '@/lib/intents/paths';
-import { shouldAutoRedirectToAdmin } from './setup-environment';
+import { resolveAutoAdminPath } from './setup-environment';
 import { selectAdminPath, useSetupStore } from './setup-store';
 import {
   shouldShowSetupStateError,
@@ -23,7 +24,8 @@ interface AdminReadyGateProps {
 export function AdminReadyGate({ children }: AdminReadyGateProps) {
   const navigate = useNavigate();
   const { location } = useRouterState();
-  const adminPath = useSetupStore(selectAdminPath);
+  const storeAdminPath = useSetupStore(selectAdminPath);
+  const adminPath = resolveAutoAdminPath(storeAdminPath);
   const query = useSetupStateQuery();
   const [hasFailed, setHasFailed] = useState(false);
 
@@ -42,7 +44,7 @@ export function AdminReadyGate({ children }: AdminReadyGateProps) {
       // the user to that login page reveals nothing new; the link survives
       // sign-in as a sanitised `next` (internal intent paths only).
       const base =
-        getAdminBase(location.pathname) || (adminPath && shouldAutoRedirectToAdmin() ? adminPath : '');
+        getAdminBase(location.pathname) || adminPath || '';
       const href = loginUrlForIntent(base, location.pathname, location.searchStr);
       if (href) {
         navigate({ href, replace: true });
@@ -52,8 +54,7 @@ export function AdminReadyGate({ children }: AdminReadyGateProps) {
     if (
       query.data?.state === 'initialized' &&
       !hasActiveToken() &&
-      adminPath &&
-      shouldAutoRedirectToAdmin()
+      adminPath
     ) {
       navigate({ to: `${adminPath}/login` });
     }
@@ -155,6 +156,8 @@ function AdminReadyErrorScreen({
             ) : null}
             {isRetrying ? 'Checking…' : 'Try again'}
           </button>
+          {/* Shell only: a wrong server must not be a dead end. */}
+          <ShellServerSwitcher className="border-t border-border pt-4" />
         </div>
       </div>
     </div>
