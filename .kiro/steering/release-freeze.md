@@ -77,5 +77,7 @@ tiếp thì đổi `version`, `since`, `tracking` và `allowedEpics` trong cùng
 
 v2.2.0 không được tag: version 2.2.0 nằm trên `main` nhưng chưa từng publish, bộ tính năng của nó ship lần đầu ở v2.2.1 (sau đó v2.2.2). Freeze chuyển sang v2.3.0 ngày 2026-11-29.
 
+Freeze v2.3.0 được gỡ ngày 2026-12-01, sau khi tag v2.3.0 và v2.3.1 (v2.3.1 ship #678 và phần đầu của #1038; #1067 merge vào `main` ngày 2026-11-30, chưa tag). `active: false`; `version`, `allowedEpics` giữ nguyên làm lịch sử cho tới lần freeze kế tiếp.
+
 Muốn guard thật sự chặn merge: owner thêm check `release-freeze` vào required
 status checks trong branch protection của `main`.
