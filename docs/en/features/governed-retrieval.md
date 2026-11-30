@@ -1,11 +1,11 @@
 ---
-version: 2
+version: 3
 sourceLang: en
-lastUpdated: 2026-11-30T20:38:04.221Z
-contentHash: 3c4d195d644114eb
-codeVerified: 2026-11-30T20:38:04.221Z
-codeVerifiedHash: 3c4d195d644114eb
-codeVerifiedClaims: 12
+lastUpdated: 2026-11-30T21:11:49.074Z
+contentHash: fe523c69deb8e22d
+codeVerified: 2026-11-30T21:11:49.074Z
+codeVerifiedHash: fe523c69deb8e22d
+codeVerifiedClaims: 18
 ---
 
 # Governed retrieval
@@ -26,7 +26,16 @@ Status: in development on `epic/1027-governed-retrieval`. Off by default.
 2. Set `LUMIBASE_RETRIEVAL_INDEX=true`. The `content-indexing` queue consumer then keeps the chunk index in step on every create, update and delete.
 3. Optionally, configure an embedding and a rerank provider (`EMBEDDING_PROVIDER`, `RERANK_PROVIDER`, `VOYAGE_API_KEY`, see [Environment variables](../deployment/environment-variables.md)) and grant the site the transfers they need (below). Without them retrieval is lexical.
 
-Existing items enter the chunk index when they are next written, or all at once with `rebuildRetrievalIndex` (`apps/cms/src/services/retrieval-index.ts`).
+Existing items enter the chunk index when they are next written, or all at once with `rebuildRetrievalIndex` (`apps/cms/src/services/retrieval-index.ts`). Rebuild after turning on embeddings or changing `EMBEDDING_MODEL` / `EMBEDDING_DIMENSIONS`: vectors are versioned by model and size and are never compared across versions.
+
+## Engines
+
+| `LUMIBASE_RETRIEVAL_ENGINE` | Store | Needs |
+| --- | --- | --- |
+| `meili` (default) | the `__rag` index next to each full-text index | MeiliSearch; hybrid search needs Meilisearch 1.11 or later |
+| `pgvector` | the `lumibase_retrieval_chunks` table (`apps/cms/src/services/retrieval-vector-store.ts`) | PostgreSQL with the `vector` extension (pgvector 0.8 or later for filtered HNSW scans) |
+
+Migration `0058_retrieval_vectors` creates the pgvector table only where the extension is available, and is a no-op elsewhere. The table carries the item status, so a status row rule filters candidates inside the engine; the same holds for the Meilisearch index. Vector search orders equal distances by chunk id, so hidden rows cannot reorder visible results through ties.
 
 ## The data-egress policy (B179)
 
@@ -71,4 +80,6 @@ Embedding, reranking and generation are configured separately, and all of them r
 
 ## Evaluation
 
-`pnpm -F @lumibase/cms eval:retrieval` runs the R02 suite in `apps/cms/eval/retrieval/`: 80 queries in seven categories over a fixture corpus with a second site, drafts and hidden fields. The Gate A criteria in `criteria.v1.json` were frozen before any candidate was compared with the lexical baseline, and the held-out split is refused until the dataset is reviewed by a person.
+`pnpm -F @lumibase/cms eval:retrieval` runs the R02 suite in `apps/cms/eval/retrieval/`: 80 queries in seven categories over a fixture corpus with a second site, drafts and hidden fields. Every strategy is also run on a control corpus without the hidden data; a result that differs from its control counts as a leak. The Gate A criteria in `criteria.v1.json` were frozen before any candidate was compared with the lexical baseline, and the held-out split is refused until the dataset is reviewed by a person.
+
+`pnpm -F @lumibase/cms eval:retrieval:gate` applies those criteria to a held-out report (`apps/cms/eval/retrieval/gate.ts`). The decision it supports is recorded in [R06](../architecture/decisions/adr-016-r06.md).

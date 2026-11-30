@@ -1,14 +1,14 @@
 ---
-version: 2
+version: 3
 sourceLang: en
-lastUpdated: 2026-11-30T20:38:04.221Z
+lastUpdated: 2026-11-30T21:11:49.074Z
 translatedFrom: en
-sourceHash: 3c4d195d644114eb
+sourceHash: fe523c69deb8e22d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-30T20:38:04.221Z
-codeVerifiedHash: 3c4d195d644114eb
-codeVerifiedClaims: 12
+codeVerified: 2026-11-30T21:11:49.074Z
+codeVerifiedHash: fe523c69deb8e22d
+codeVerifiedClaims: 18
 ---
 
 # Governed retrieval
@@ -29,7 +29,16 @@ Trạng thái: đang phát triển trên `epic/1027-governed-retrieval`. Mặc �
 2. Đặt `LUMIBASE_RETRIEVAL_INDEX=true`. Khi đó consumer của queue `content-indexing` giữ chỉ mục chunk khớp với dữ liệu ở mỗi lần tạo, sửa và xoá.
 3. Tuỳ chọn: cấu hình một provider embedding và một provider rerank (`EMBEDDING_PROVIDER`, `RERANK_PROVIDER`, `VOYAGE_API_KEY`, xem [Biến môi trường](../deployment/environment-variables.md)) và cấp cho site các grant chuyển dữ liệu mà chúng cần (bên dưới). Không có chúng thì retrieval là lexical.
 
-Item có sẵn vào chỉ mục chunk ở lần ghi tiếp theo, hoặc tất cả cùng lúc bằng `rebuildRetrievalIndex` (`apps/cms/src/services/retrieval-index.ts`).
+Item có sẵn vào chỉ mục chunk ở lần ghi tiếp theo, hoặc tất cả cùng lúc bằng `rebuildRetrievalIndex` (`apps/cms/src/services/retrieval-index.ts`). Phải rebuild sau khi bật embedding hoặc đổi `EMBEDDING_MODEL` / `EMBEDDING_DIMENSIONS`: vector có phiên bản theo model và số chiều, và không bao giờ được so sánh giữa hai phiên bản.
+
+## Engine
+
+| `LUMIBASE_RETRIEVAL_ENGINE` | Nơi lưu | Cần |
+| --- | --- | --- |
+| `meili` (mặc định) | index `__rag` bên cạnh mỗi index full-text | MeiliSearch; hybrid search cần Meilisearch 1.11 trở lên |
+| `pgvector` | bảng `lumibase_retrieval_chunks` (`apps/cms/src/services/retrieval-vector-store.ts`) | PostgreSQL có extension `vector` (pgvector 0.8 trở lên để quét HNSW có lọc) |
+
+Migration `0058_retrieval_vectors` chỉ tạo bảng pgvector khi extension có sẵn, và không làm gì ở nơi khác. Bảng lưu cả status của item, nên row rule theo status lọc candidate ngay trong engine; index Meilisearch cũng vậy. Vector search sắp các khoảng cách bằng nhau theo id của chunk, nên row bị ẩn không thể đổi thứ tự kết quả nhìn thấy qua các điểm hoà.
 
 ## Policy data egress (B179)
 
@@ -74,4 +83,6 @@ Embedding, rerank và generation được cấu hình riêng, và tất cả đ�
 
 ## Đánh giá
 
-`pnpm -F @lumibase/cms eval:retrieval` chạy bộ R02 trong `apps/cms/eval/retrieval/`: 80 query thuộc bảy nhóm trên một corpus fixture có site thứ hai, bản nháp và field ẩn. Tiêu chí Gate A trong `criteria.v1.json` đã được chốt trước khi bất kỳ ứng viên nào được so với baseline lexical, và split held-out bị từ chối cho tới khi dataset được người duyệt.
+`pnpm -F @lumibase/cms eval:retrieval` chạy bộ R02 trong `apps/cms/eval/retrieval/`: 80 query thuộc bảy nhóm trên một corpus fixture có site thứ hai, bản nháp và field ẩn. Mỗi chiến lược còn được chạy trên một corpus đối chứng đã bỏ hết dữ liệu ẩn; kết quả nào khác với đối chứng thì tính là rò rỉ. Tiêu chí Gate A trong `criteria.v1.json` đã được chốt trước khi bất kỳ ứng viên nào được so với baseline lexical, và split held-out bị từ chối cho tới khi dataset được người duyệt.
+
+`pnpm -F @lumibase/cms eval:retrieval:gate` áp các tiêu chí đó lên một báo cáo held-out (`apps/cms/eval/retrieval/gate.ts`). Quyết định mà nó hỗ trợ được ghi ở [R06](../architecture/decisions/adr-016-r06.md).

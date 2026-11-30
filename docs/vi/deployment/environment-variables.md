@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 30
-lastUpdated: 2026-11-30T20:38:05.882Z
+version: 31
+lastUpdated: 2026-11-30T21:11:49.968Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b8c4e7c34acb5c24
+sourceHash: cd108aac2ccf3ba0
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-30T20:38:05.882Z
-codeVerifiedHash: b8c4e7c34acb5c24
-codeVerifiedClaims: 108
+codeVerified: 2026-11-30T21:11:49.968Z
+codeVerifiedHash: cd108aac2ccf3ba0
+codeVerifiedClaims: 110
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -235,6 +235,7 @@ Cấu hình tách khỏi `LLM_PROVIDER`. Mọi lời gọi model — generation,
 | `RERANK_PROVIDER` | ✗ | `voyage` hoặc `none` (mặc định). |
 | `RERANK_MODEL` | ✗ | Model rerank, ví dụ `rerank-3-lite` (mặc định của Voyage). |
 | `LUMIBASE_RETRIEVAL_INDEX` | ✗ | `true` bật chỉ mục chunk cho retrieval, do consumer `content-indexing` duy trì, và cho `aiContentAssist` lấy mẫu theo độ liên quan. Cần MeiliSearch. Mặc định tắt. |
+| `LUMIBASE_RETRIEVAL_ENGINE` | ✗ | `meili` (mặc định) hoặc `pgvector`. `pgvector` lưu chunk trong PostgreSQL (cần extension `vector` và migration 0058) và không cần MeiliSearch. |
 | `RETRIEVAL_INDEX_DESTINATION` | ✗ | Mã đích của search engine khi nó được host bên ngoài deployment. Khi đó việc index còn cần thêm grant `transfer` tới đích này. |
 
 Nội dung nào được index hay được gửi tới provider là policy theo từng site (setting `aiRetrieval`), không phải biến môi trường. Không có setting này thì field `none` và `internal` được index và không có gì được gửi ra provider bên ngoài.

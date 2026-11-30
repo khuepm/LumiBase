@@ -1,11 +1,11 @@
 ---
-version: 30
-lastUpdated: 2026-11-30T20:38:05.882Z
+version: 31
+lastUpdated: 2026-11-30T21:11:49.968Z
 sourceLang: en
-contentHash: b8c4e7c34acb5c24
-codeVerified: 2026-11-30T20:38:05.882Z
-codeVerifiedHash: b8c4e7c34acb5c24
-codeVerifiedClaims: 108
+contentHash: cd108aac2ccf3ba0
+codeVerified: 2026-11-30T21:11:49.968Z
+codeVerifiedHash: cd108aac2ccf3ba0
+codeVerifiedClaims: 110
 ---
 
 # Environment Variables Reference
@@ -229,6 +229,7 @@ Configured separately from `LLM_PROVIDER`. Every model call — generation, deci
 | `RERANK_PROVIDER` | ✗ | `voyage` or `none` (default). |
 | `RERANK_MODEL` | ✗ | Rerank model, e.g. `rerank-3-lite` (Voyage default). |
 | `LUMIBASE_RETRIEVAL_INDEX` | ✗ | `true` turns on the retrieval chunk index, kept by the `content-indexing` consumer, and relevance-based samples in `aiContentAssist`. Needs MeiliSearch. Default off. |
+| `LUMIBASE_RETRIEVAL_ENGINE` | ✗ | `meili` (default) or `pgvector`. `pgvector` stores chunks in PostgreSQL (needs the `vector` extension and migration 0058) and does not need MeiliSearch. |
 | `RETRIEVAL_INDEX_DESTINATION` | ✗ | Destination id of the search engine when it is hosted outside the deployment. Indexing then also needs a `transfer` grant to that destination. |
 
 What content may be indexed or sent to a provider is a per-site policy (setting `aiRetrieval`), not an environment variable. Without it, `none` and `internal` fields are indexed and nothing is sent to an external provider.
