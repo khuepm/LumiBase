@@ -127,4 +127,19 @@ describe('ReleaseFlagsPage', () => {
     expect(screen.getByText('On')).toBeTruthy();
     expect(screen.queryByRole('checkbox')).toBeNull();
   });
+
+  it('labels an organization default and offers to clear back to it (#869 task 13)', async () => {
+    rawRequest.mockResolvedValue({
+      data: [
+        detail({ key: 'content-environments', enabled: true, enabledBy: 'organization', organizationValue: true }),
+        detail({ key: 'other.flag', enabled: false, enabledBy: 'site', siteValue: false, organizationValue: true }),
+      ],
+    });
+    renderPage();
+
+    const inherited = (await screen.findByText('content-environments')).closest('tr')!;
+    expect(within(inherited).getByText('organization default')).toBeTruthy();
+    const chosen = screen.getByText('other.flag').closest('tr')!;
+    expect(within(chosen).getByText('Use organization default (On)')).toBeTruthy();
+  });
 });

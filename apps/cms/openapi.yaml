@@ -6583,8 +6583,12 @@ paths:
                         stage: { type: string, enum: [dark, beta, ga] }
                         released: { type: boolean }
                         releasedBy: { type: string, enum: [env, manifest, stage] }
-                        enabledBy: { type: string, enum: [release, site, site-default] }
+                        enabledBy: { type: string, enum: [release, site, organization, site-default] }
                         siteValue: { type: boolean, nullable: true }
+                        organizationValue:
+                          type: boolean
+                          nullable: true
+                          description: Default set by the site's organization (#869 task 13).
                         siteToggle: { type: boolean }
                         siteDefault: { type: boolean }
                         description: { type: string }
@@ -6622,6 +6626,68 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '403': { description: Not a site admin }
+  /orgs/{orgId}/release-flags:
+    parameters:
+      - { name: orgId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Release Flags]
+      summary: Release flags an organization can default for its sites (#869 task 13)
+      description: >-
+        Organization members (`org:read`, including an `lbo_` key). Roles
+        without `org:settings:write` see released flags only. Switches that
+        predate the registry take no organization default and are not listed.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key: { type: string }
+                        description: { type: string }
+                        stage: { type: string, enum: [dark, beta, ga] }
+                        released: { type: boolean }
+                        releasedBy: { type: string, enum: [env, manifest, stage] }
+                        siteDefault: { type: boolean }
+                        organizationValue: { type: boolean, nullable: true }
+                        owner: { type: string }
+                        removeBy: { type: string, format: date }
+        '404': { description: Not a member of this organization }
+    put:
+      tags: [Release Flags]
+      summary: Set or clear organization defaults (owner or admin, person only)
+      description: >-
+        A default applies only to the organization's sites that never chose,
+        and only once the deployment released the flag. `null` clears it.
+        Organization keys get 403, like other organization settings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [flags]
+              properties:
+                flags:
+                  type: object
+                  minProperties: 1
+                  maxProperties: 100
+                  additionalProperties: { type: boolean, nullable: true }
+      responses:
+        '200': { description: Stored defaults and the resulting list }
+        '400':
+          description: Validation error, `UNKNOWN_FLAG`, `NOT_SITE_TOGGLE` or `NOT_ORGANIZATION_DEFAULT`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403': { description: Role without `org:settings:write`, or an organization or site key }
+        '404': { description: Not a member of this organization }
   /release-flags/manifest:
     get:
       tags: [Release Flags]

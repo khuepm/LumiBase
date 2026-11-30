@@ -1,14 +1,14 @@
 ---
-version: 6
-lastUpdated: 2026-11-19T08:17:22.428Z
+version: 7
+lastUpdated: 2026-11-28T18:08:36.118Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f879fd38950937f2
+sourceHash: 7bd5b241f7da2b58
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-19T08:17:22.428Z
-codeVerifiedHash: f879fd38950937f2
-codeVerifiedClaims: 46
+codeVerified: 2026-11-28T18:08:36.118Z
+codeVerifiedHash: 7bd5b241f7da2b58
+codeVerifiedClaims: 50
 ---
 
 # Release Flags
@@ -19,7 +19,8 @@ hành nó bằng một manifest có chữ ký, hoặc operator ép bật. Sau kh
 hành, admin của site chọn có dùng nó cho site của mình hay không.
 
 Đây là phần đầu của [#869](https://github.com/khuepm/LumiBase/issues/869). Nút
-**Upgrade** trong ứng dụng mô tả ở issue đó chưa được làm.
+**Upgrade** trong ứng dụng, phần thứ hai, được mô tả ở
+[Nâng cấp](../operations/upgrades.md).
 
 ## Cách quyết định một flag
 
@@ -35,11 +36,30 @@ lớp.
 | 2 | Manifest có chữ ký đã được chấp nhận | LumiBase |
 | 3 | Stage của flag | Code: `ga` là đã phát hành, `dark` và `beta` thì chưa |
 
-**2. Lựa chọn của site.** Chỉ áp cho flag đã phát hành và khai báo `siteToggle`:
-giá trị admin của site đã chọn, nếu chưa chọn thì dùng `siteDefault` của flag.
+**2. Lựa chọn của site.** Chỉ áp cho flag đã phát hành và khai báo `siteToggle`.
+Nguồn đầu tiên có giá trị sẽ thắng:
 
-Một site không bao giờ bật được tính năng mà cổng phát hành đang giữ tắt. Bộ
-giải quyết nằm ở `apps/cms/src/modules/release-flags/resolver.ts`.
+| Thứ tự | Nguồn | Ai đặt |
+|---|---|---|
+| 1 | Lựa chọn của site | Admin của site (`PUT /api/v1/release-flags/site`) |
+| 2 | Mặc định của organization | Owner hoặc admin của organization sở hữu site (`PUT /api/v1/orgs/{orgId}/release-flags`) |
+| 3 | `siteDefault` của flag | Code |
+
+Một site không bao giờ bật được tính năng mà cổng phát hành đang giữ tắt, và
+organization của nó cũng vậy. Mặc định của organization chỉ điền vào cho những
+site chưa từng chọn: nó không bao giờ đè lên lựa chọn của admin site. Owner
+hoặc admin của organization vốn đã quản trị mọi site của organization
+([ADR-013](../architecture/decisions/adr-013-organization-plane.md)), nên một
+lựa chọn buộc phải giữ trên một site cụ thể thì đặt ngay trên site đó.
+
+Mặc định của organization chỉ áp cho các flag lưu lựa chọn của site dưới
+`release.flags`. Các công tắc có từ trước registry (xem
+[Các công tắc có sẵn](#các-công-tắc-có-sẵn)) giữ lựa chọn trong settings riêng
+của từng site và không nhận mặc định của organization: reader của tính năng coi
+"chưa chọn" là tắt, và mặc định của organization không được phép bật, chẳng
+hạn, `/api/v1/mcp` trên những site mà admin chưa từng opt-in.
+
+Bộ giải quyết nằm ở `apps/cms/src/modules/release-flags/resolver.ts`.
 
 ## Phát hành một tính năng (phía LumiBase)
 
@@ -184,6 +204,8 @@ manifest đã chấp nhận vẫn có hiệu lực. `/metrics` có
 |---|---|---|
 | `GET /api/v1/release-flags` | Mọi thành viên | Thành viên chỉ nhận `{ key, enabled }` của các flag đã phát hành, nên key chưa phát hành vẫn bị ẩn; admin của site nhận mọi flag kèm stage, nguồn quyết định, owner và ngày gỡ. |
 | `PUT /api/v1/release-flags/site` | Admin của site | `{ "flags": { "<key>": true \| false \| null } }`. `null` xoá lựa chọn. |
+| `GET /api/v1/orgs/{orgId}/release-flags` | Thành viên organization (`org:read`), kể cả key `lbo_` | Các flag mà organization đặt mặc định được, kèm trạng thái phát hành của deployment, `siteDefault` và `organizationValue` của organization. Vai trò không có `org:settings:write` chỉ thấy flag đã phát hành. |
+| `PUT /api/v1/orgs/{orgId}/release-flags` | Owner hoặc admin của organization (`org:settings:write`), là người | `{ "flags": { "<key>": true \| false \| null } }`. `null` xoá mặc định. Từ chối `UNKNOWN_FLAG`, `NOT_SITE_TOGGLE` và `NOT_ORGANIZATION_DEFAULT` (công tắc có từ trước registry). Key organization nhận `403`, như các settings khác của organization. |
 | `GET /api/v1/release-flags/manifest` | Bootstrap admin | Manifest đã chấp nhận (kèm `trusted`: khoá ký còn được tin cậy hay không), các key id được tin cậy, kết quả lần pull gần nhất. |
 | `PUT /api/v1/release-flags/manifest` | Bootstrap admin | Gửi một envelope có chữ ký. |
 | `POST /api/v1/release-flags/manifest/pull` | Bootstrap admin | Tải ngay từ URL đã cấu hình. |
@@ -193,6 +215,13 @@ Các endpoint manifest từ chối API key. Manifest bị từ chối trả về
 tới hiệu lực, sai audience hoặc payload sai dạng; `409` khi `STALE` (cũ hơn bản
 đã chấp nhận) hoặc khi chưa cấu hình khoá tin cậy nào.
 
+Mặc định của organization lưu trong `lumibase_organizations.settings` dưới
+`releaseFlags`. `PATCH /api/v1/orgs/{orgId}` cũng ghi được object đó; chỉ giá
+trị boolean của các flag nhận mặc định organization mới được đọc, nên mọi giá
+trị khác ở đó bị bỏ qua. Mỗi thay đổi qua `PUT /api/v1/orgs/{orgId}/release-flags`
+được audit là `release_flags.organization_updated` ở phạm vi instance, bên cạnh
+mục `organization_mutation` chung.
+
 ## Studio
 
 **Settings → System → Release flags** liệt kê các flag của site đang chọn.
@@ -200,14 +229,19 @@ tới hiệu lực, sai audience hoặc payload sai dạng; `409` khi `STALE` (c
 - Admin của site thấy mọi flag đã khai báo: mô tả, giai đoạn, deployment này
   đã phát hành flag hay chưa và vì sao (do operator, theo manifest của LumiBase
   hoặc theo mặc định của giai đoạn), flag có đang bật cho site này không và vì
-  sao (theo trạng thái phát hành, đã chọn cho site, hoặc mặc định của site),
-  người phụ trách và ngày gỡ.
+  sao (theo trạng thái phát hành, đã chọn cho site, mặc định của organization,
+  hoặc mặc định của site), người phụ trách và ngày gỡ.
 - Flag đã phát hành và khai báo `siteToggle` có công tắc cho site, và nút
-  **Dùng mặc định** xoá lựa chọn của site (`null`). Công tắc bị khoá kèm lời giải
+  **Dùng mặc định** xoá lựa chọn của site (`null`). Khi organization đã đặt mặc
+  định, nút này là **Dùng mặc định của organization**. Công tắc bị khoá kèm lời giải
   thích khi deployment chưa phát hành flag.
 - Thành viên chỉ thấy các flag đã phát hành và trạng thái bật/tắt, chỉ đọc.
 - Quản lý manifest có chữ ký vẫn là API dành cho bootstrap admin; Studio không
   có trang cho việc này.
+
+**Organization → Release flags** liệt kê các flag mà organization đặt mặc định
+được. Owner và admin bật hoặc tắt mặc định cho các site của organization, hoặc
+xoá nó bằng **Clear default**; các vai trò khác chỉ xem.
 
 Các màn hình khác của Studio ẩn giao diện của tính năng có flag đang tắt bằng
 `useReleaseFlag(key)` hoặc `<ReleaseFlagGate flag="…">` trong
@@ -300,7 +334,10 @@ Giá trị cấu hình giữ nguyên chỗ, đọc qua endpoint riêng của ch�
   của site đặt qua API có hiệu lực ở request tiếp theo. Ghi qua endpoint
   settings chung vào `release.flags`, `contentOs` hoặc `aiDecisions` sẽ xoá bản
   cache, nên cũng có hiệu lực ở request tiếp theo; thay đổi sửa thẳng trong
-  database có thể mất tới 60 giây.
+  database có thể mất tới 60 giây. Mặc định của organization ghi qua một trong
+  hai endpoint organization có hiệu lực ở request tiếp theo; ghi thẳng trong
+  database có thể mất tới 60 giây, và site chuyển sang organization khác nhận
+  mặc định của organization mới trong vòng 10 phút (cache site → organization).
 
 ## Đa tenant
 
@@ -310,8 +347,13 @@ Giá trị cấu hình giữ nguyên chỗ, đọc qua endpoint riêng của ch�
 | `LUMIBASE_RELEASE_FLAGS`, khoá tin cậy, URL pull | Toàn deployment | Cấu hình của operator. |
 | Lựa chọn của site (`lumibase_settings`, key `release.flags`, và `contentOs` / `aiDecisions` cho các công tắc có sẵn) | Theo site | Nằm dưới policy RLS `site_isolation` sẵn có. |
 | Cache `release-flags:site:v2:{siteId}` | Theo site | Key chứa site id. |
+| Mặc định của organization (`lumibase_organizations.settings.releaseFlags`) | Theo organization | Đọc cho một site qua chính `organization_id` của site; chỉ ghi qua các route organization có kiểm tra thành viên của organization đó. |
+| Cache `release-flags:org:v1:{organizationId}` | Theo organization | Key chứa organization id. |
 
 Kiểm chứng bằng `apps/cms/src/modules/release-flags/__tests__/release-flags.db.integration.test.ts`
 , `legacy-switches.db.integration.test.ts` và `routes.db.integration.test.ts`
 trong cùng thư mục: lựa chọn ở một site không
 làm đổi site khác, và một route có gắn cờ chỉ mở trên site đã chọn bật.
+`organization-defaults.db.integration.test.ts` kiểm tra rằng mặc định của một
+organization chỉ tới các site của organization đó, và organization khác, key
+site và key organization không đổi được nó.

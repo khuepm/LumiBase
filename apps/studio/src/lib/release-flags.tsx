@@ -20,7 +20,7 @@ export const RELEASE_FLAGS_SITE_PATH = '/api/v1/release-flags/site';
 
 export type ReleaseStage = 'dark' | 'beta' | 'ga';
 export type ReleasedBy = 'env' | 'manifest' | 'stage';
-export type EnabledBy = 'release' | 'site' | 'site-default';
+export type EnabledBy = 'release' | 'site' | 'organization' | 'site-default';
 
 /** What every member receives. */
 export interface ReleaseFlagSummary {
@@ -35,6 +35,8 @@ export interface ReleaseFlagDetail extends ReleaseFlagSummary {
   releasedBy: ReleasedBy;
   enabledBy: EnabledBy;
   siteValue: boolean | null;
+  /** Default set by the site's organization (#869 task 13); `null` when none. */
+  organizationValue?: boolean | null;
   description: string;
   siteToggle: boolean;
   siteDefault: boolean;

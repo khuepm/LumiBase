@@ -130,6 +130,10 @@ function FlagRow({
   const switchable = flag.siteToggle && flag.released;
   const hintId = `release-flag-${flag.key}-hint`;
   const hint = !flag.siteToggle ? t('notSwitchable') : !flag.released ? t('gateClosed') : null;
+  // Clearing the site's choice falls back to the organization's default when it
+  // set one (#869 task 13), else to the flag's site default.
+  const inheritsOrganization = typeof flag.organizationValue === 'boolean';
+  const inherited = inheritsOrganization ? flag.organizationValue === true : flag.siteDefault;
 
   return (
     <tr className="align-top">
@@ -174,7 +178,9 @@ function FlagRow({
             disabled={busy}
             onClick={() => onChange(null)}
           >
-            {t('useDefault', { value: flag.siteDefault ? t('enabled.on') : t('enabled.off') })}
+            {inheritsOrganization
+              ? t('useOrganizationDefault', { value: inherited ? t('enabled.on') : t('enabled.off') })
+              : t('useDefault', { value: inherited ? t('enabled.on') : t('enabled.off') })}
           </button>
         )}
       </td>
