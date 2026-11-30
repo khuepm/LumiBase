@@ -57,6 +57,7 @@ export const ADMIN_CHANGE_AUDIT_PREFIXES = [
   '/api/v1/deployments',
   '/api/v1/domains',
   '/api/v1/email',
+  '/api/v1/environments',
   '/api/v1/extensions',
   '/api/v1/files/folders',
   '/api/v1/files/presigned-url',
