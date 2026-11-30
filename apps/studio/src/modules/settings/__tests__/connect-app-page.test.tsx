@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ApiKeyResource, DomainResource } from '@lumibase/sdk';
+import type { ReactNode } from 'react';
 
 const domainsList = vi.fn();
 const keysList = vi.fn();
@@ -20,8 +21,15 @@ vi.mock('@/lib/api', () => ({
   getActiveSite: () => 'site_a',
 }));
 vi.mock('@/lib/api-base', () => ({ getApiBaseUrl: () => 'https://cms.example.test' }));
+vi.mock('@tanstack/react-router', () => ({
+  Link: (props: { to: string; className?: string; children?: ReactNode }) => (
+    <a href={props.to} className={props.className}>
+      {props.children}
+    </a>
+  ),
+}));
 
-import { ConnectAppPage, activeDomains, usablePublishableKeys } from '../connect-app-page';
+import { ConnectAppPage, activeDomains, keyHasNoAccess, usablePublishableKeys } from '../connect-app-page';
 import { buildConnectSnippets } from '../connect-snippets';
 
 function domain(overrides: Partial<DomainResource>): DomainResource {
@@ -60,6 +68,8 @@ function key(overrides: Partial<ApiKeyResource>): ApiKeyResource {
     metadata: {},
     publishable: true,
     allowedOrigins: [],
+    roles: [],
+    policies: [],
     ...overrides,
   } as ApiKeyResource;
 }
@@ -115,6 +125,12 @@ describe('helpers', () => {
     expect(list.map((d) => d.hostname)).toEqual(['primary.test', 'b.test']);
   });
 
+  it('a key with no role and no policy has no access', () => {
+    expect(keyHasNoAccess({ roles: [], policies: [] })).toBe(true);
+    expect(keyHasNoAccess({ roles: [{ roleId: 'r', priority: 0 }], policies: [] })).toBe(false);
+    expect(keyHasNoAccess({ roles: [], policies: [{ policyId: 'p', priority: 0 }] })).toBe(false);
+  });
+
   it('keeps usable publishable keys only', () => {
     const now = Date.parse('2026-11-29T00:00:00.000Z');
     const list = usablePublishableKeys(
@@ -167,5 +183,27 @@ describe('ConnectAppPage', () => {
     await waitFor(() => expect(snippetText()).toContain("apiKey: 'lbk_pub_new1_full'"));
     expect(keysCreate).toHaveBeenCalledWith({ name: 'Mobile', publishable: true, allowedOrigins: [] });
     expect(screen.getByRole('status').textContent).toContain('Key created');
+    // A new key is unbound: the page says it cannot read yet and where to grant access.
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('has no role or policy yet');
+    expect(alert.textContent).toContain('403');
+    expect(alert.querySelector('a')?.getAttribute('href')).toBe('/access/api-keys');
+  });
+
+  it('shows no access warning for a key that already has a policy', async () => {
+    domainsList.mockResolvedValue({ data: [domain({})] });
+    keysList.mockResolvedValue({ data: [key({ policies: [{ policyId: 'pol_read', priority: 0 }] })] });
+    renderPage();
+
+    await waitFor(() => expect(snippetText()).toContain("apiKey: 'lbk_pub_abcd…'"));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('warns for an existing key with no role or policy', async () => {
+    domainsList.mockResolvedValue({ data: [domain({})] });
+    keysList.mockResolvedValue({ data: [key({})] });
+    renderPage();
+
+    expect((await screen.findByRole('alert')).textContent).toContain('cannot read anything');
   });
 });

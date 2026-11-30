@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ApiKeyResource, ApiKeySecretResult, DomainResource } from '@lumibase/sdk';
-import { Check, Copy, KeyRound, Smartphone } from 'lucide-react';
+import { Link } from '@tanstack/react-router';
+import { Check, Copy, KeyRound, ShieldAlert, Smartphone } from 'lucide-react';
 import { useId, useState } from 'react';
 import { getActiveSite, getApiClient } from '@/lib/api';
 import { getApiBaseUrl } from '@/lib/api-base';
@@ -22,6 +23,15 @@ export function usablePublishableKeys(keys: ApiKeyResource[], now = Date.now()):
   return keys.filter(
     (k) => k.publishable && !k.revokedAt && (!k.expiresAt || Date.parse(k.expiresAt) > now),
   );
+}
+
+/**
+ * A key with no role and no policy: the items endpoint resolves read access
+ * from those bindings only, so such a key is answered 403. A key created here
+ * is always one (create takes no role or policy).
+ */
+export function keyHasNoAccess(key: Pick<ApiKeyResource, 'roles' | 'policies'>): boolean {
+  return (key.roles?.length ?? 0) === 0 && (key.policies?.length ?? 0) === 0;
 }
 
 /**
@@ -152,6 +162,17 @@ export function ConnectAppPage() {
           </p>
         ) : selectedKey ? (
           <p className="text-xs text-muted-foreground">{t('keyPrefixHint')}</p>
+        ) : null}
+        {selectedKey && keyHasNoAccess(selectedKey) ? (
+          <div role="alert" className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+            <div className="space-y-1">
+              <p>{t('keyNoAccess')}</p>
+              <Link to="/access/api-keys" className="font-medium underline">
+                {t('keyNoAccessLink')}
+              </Link>
+            </div>
+          </div>
         ) : null}
 
         <form

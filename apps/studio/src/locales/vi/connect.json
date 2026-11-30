@@ -11,6 +11,8 @@
     "keyLabel": "Khóa publishable",
     "keyNone": "Chưa có khóa publishable",
     "keyPrefixHint": "Hệ thống chỉ lưu tiền tố của khóa. Dán khóa đầy đủ bạn đã lưu khi tạo, hoặc tạo khóa mới.",
+    "keyNoAccess": "Khóa này chưa có vai trò hay chính sách nào nên chưa đọc được gì: đoạn mã sẽ trả 403 cho đến khi bạn cấp quyền đọc nội dung đã xuất bản.",
+    "keyNoAccessLink": "Cấp quyền ở Truy cập → API keys",
     "keysUnavailable": "Không tải được danh sách khóa publishable.",
     "createTitle": "Tạo khóa publishable",
     "createName": "Tên khóa",

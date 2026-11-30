@@ -11,6 +11,8 @@
     "keyLabel": "Publishable key",
     "keyNone": "No publishable key yet",
     "keyPrefixHint": "Only the key's prefix is stored. Paste the full key you saved when it was created, or create a new one.",
+    "keyNoAccess": "This key has no role or policy yet, so it cannot read anything: the snippet answers 403 until you grant it read access to published content.",
+    "keyNoAccessLink": "Grant access under Access → API keys",
     "keysUnavailable": "Publishable keys could not be loaded.",
     "createTitle": "Create a publishable key",
     "createName": "Key name",
