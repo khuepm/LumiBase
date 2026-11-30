@@ -630,6 +630,20 @@ ephemeral preview environments, and commit↔content provenance. All tables carr
 Tokens + webhook secrets are encrypted at rest via `CryptoService` (AES-GCM,
 AAD-bound to `{ siteId, integrationId, field }`); plaintext is never stored.
 
+## 11e. Backend templates (`backend-templates.ts`)
+
+Each site's private template catalog (#902, epic #900) and install plans
+(#903). Every table carries `site_id` (cascade) and is registered for RLS.
+Migrations `0052_backend_templates`, `0053_backend_template_plans`,
+`0054_backend_template_installations`, `0055_backend_template_review_hardening`.
+
+| Table (physical) | Purpose | Key columns |
+|-------|---------|-------------|
+| `lumibase_backend_templates` | One editable draft per `(site, slug)` | `slug`, `display_name`, `draft` (jsonb), `draft_revision` (optimistic counter), `created_by` |
+| `lumibase_backend_template_revisions` | Immutable published revisions | unique `(site_id, template_id, template_version)`; `digest` (`sha256:`), `document` (canonical jsonb), `published_by` |
+| `lumibase_backend_template_plans` | Expiring install plans (#903); `site_id` = the target | `source_kind`, `source_site_id`, `slug`, `template_version`, `digest`, `snapshot` (jsonb), `snapshot_digest`, `namespace_map`, `seed_pack`, `target_fingerprint`, `inventory`, `status`, `expires_at` |
+| `lumibase_backend_template_installations` | Committed installations (#904), written in the install transaction | unique `(site_id, idempotency_key)` and `(site_id, plan_id)`; `payload_digest`, `digest`, `namespace_map`, `seed_pack`, `baseline`, `resources`, `effects_completed_at` |
+
 ## 12. Indexing & RLS
 
 - An index on `(siteId, …)` is mandatory on every domain table.

@@ -293,8 +293,10 @@ describe.skipIf(!hasDbIntegrationUrl)('#668 editorial UX — DB integration', ()
     });
 
     it('copies as a draft, resets the slug, keeps m2o and copies m2m links', async () => {
+      // A real author: an m2o value must name a live item of the site (B241).
+      const a1 = ((await svc.create(AUTHORS, { data: { name: 'Ada' } })) as { id: string }).id;
       const src = (await svc.create(POSTS, {
-        data: { title: 'Hello', slug: 'hello', author: 'a1', headline: { en: 'Hi', vi: 'Chào' } },
+        data: { title: 'Hello', slug: 'hello', author: a1, headline: { en: 'Hi', vi: 'Chào' } },
         status: 'published',
       })) as { id: string };
       await svc.create('posts_tags', { data: { post_id: src.id, tag_id: 't1' } });
@@ -302,7 +304,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#668 editorial UX — DB integration', ()
 
       const first = await dup().duplicate(POSTS, src.id);
       expect(first.item.status).toBe('draft');
-      expect(first.item.data).toMatchObject({ title: 'Hello', slug: 'hello-copy', author: 'a1' });
+      expect(first.item.data).toMatchObject({ title: 'Hello', slug: 'hello-copy', author: a1 });
       expect((await row(db, first.item.id)).firstPublishedAt).toBeNull();
       expect(first.related.posts_tags).toHaveLength(1);
       expect(first.related.comments).toBeUndefined();

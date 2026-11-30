@@ -780,6 +780,25 @@ responses carry the new `ETag`. Cross-origin clients can send `If-Match` and
 read `ETag` (both are in the CORS allow/expose lists). The SDK takes the tag as
 `items(name).patch(id, input, { ifMatch: row.version })`.
 
+**Write-time integrity (B240–B242).** Field values live in JSONB, so the
+item service enforces what the schema declares on every write path (REST, MCP,
+flows, imports and template seeds):
+- **Defaults.** On create, a field with a `defaultValue` that the payload does
+  not send gets that value before validation, so a field that is `required` and
+  has a default can be left out. An explicit value, `null` included, is kept.
+  Updates never fill defaults.
+- **Unique.** A `unique` field refuses a value another live item of the same
+  site and collection holds: **409 `RECORD_NOT_UNIQUE`**, on create, bulk create
+  (also within the batch) and update. Concurrent writers of one value are
+  serialised in the database, so exactly one succeeds. Soft-deleted items free
+  their value. Encrypted fields are not checked (their ciphertexts differ).
+- **References.** An m2o value (and the foreign key of an o2m's many side) must
+  be the id of a live item of the related collection in the same site:
+  **400 `INVALID_FOREIGN_KEY`** otherwise, and the target stays locked until the
+  write commits. Relations to system or external collections are not checked.
+  An update checks only the values it changes, so an existing dangling value
+  does not block an unrelated edit.
+
 **Dependent records.** Because item references live in JSONB (not physical FK
 columns), a relation's `onDelete` is enforced in the application layer. On
 `DELETE`, if a relation declared `restrict` still has records pointing at the
@@ -1923,6 +1942,28 @@ Site admins connect Medusa or Shopify; products and promotions sync into the
 | `DELETE` | `/api/v1/integrations/commerce/:provider` | Disconnect |
 | `POST` | `/api/v1/integrations/commerce/:provider/sync` | Full sync → `{ products, promotions, truncated }` (created / updated / deleted counts) |
 | `POST` | `/api/v1/commerce-webhooks/:site_id/:provider` | **Public**, signed provider webhook (`X-Lumi-Signature` for Medusa, `X-Shopify-Hmac-Sha256` for Shopify); `401` bad signature, `404` not connected |
+
+## 12f. Backend templates (catalog)
+
+Each site's private template catalog (#902, epic #900). Site admins only;
+scoped to the request's site. See [Backend templates](../features/backend-templates.md#catalog).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/v1/backend-templates` | Site templates (`?limit=&offset=`), with `meta.total` |
+| `GET` | `/api/v1/backend-templates/official` | Read-only official templates bundled with the CMS |
+| `POST` | `/api/v1/backend-templates` | Create a draft `{ document }` (object or raw JSON text) → `201`; `409 CONFLICT` on a duplicate slug |
+| `GET` | `/api/v1/backend-templates/:id` | One template by id or slug: draft, `draftRevision`, `validation`, revisions |
+| `PATCH` | `/api/v1/backend-templates/:id` | Replace the draft `{ document, draftRevision }`; `409 DRAFT_CONFLICT` if it moved on |
+| `POST` | `/api/v1/backend-templates/:id/validate` | `{ valid, digest }` or `{ valid: false, errors }` |
+| `POST` | `/api/v1/backend-templates/:id/publish` | Publish an immutable revision (`{ draftRevision? }`) → `201`, or `200` for an identical retry; `409 IMMUTABLE_REVISION`; `422 INVALID_TEMPLATE` |
+| `GET` | `/api/v1/backend-templates/:id/revisions/:version` | The published canonical document (export) |
+| `POST` | `/api/v1/backend-templates/capture` | Draft from the site's own schema `{ collections, slug, displayName, templateVersion?, description?, seed? }` → `201`; `422 MISSING_DEPENDENCY` (with `missing`); `403` if seed items cannot be read |
+| `POST` | `/api/v1/backend-templates/plans` | Preview an install (#903) `{ template: { source, sourceSiteId?, slug \| displayName, version, digest? }, targetSiteId, namespace?, seedMode? (none\|pack), seedPack? }` → `201` plan with `report`; `400 MISSING_INPUT` / `SITE_MISMATCH`; `409 AMBIGUOUS_TEMPLATE` / `NAME_CONFLICT`; `422 INCOMPATIBLE_RUNTIME` / `INVALID_TEMPLATE`. Writes no schema or content |
+| `GET` | `/api/v1/backend-templates/plans/:planId` | Read a plan (target site only) |
+| `POST` | `/api/v1/backend-templates/plans/:planId/verify` | Re-check expiry, target fingerprint and runtime; `409 STALE_PLAN` closes it |
+| `POST` | `/api/v1/backend-templates/installations` | Apply a plan atomically (#904) `{ planId, idempotencyKey }` → `201`, or `200` (`meta.replayed`) for a retry; `409 STALE_PLAN` / `NAME_CONFLICT` / `IDEMPOTENCY_CONFLICT`; `403` if no longer site admin; `422 INCOMPATIBLE_RUNTIME` |
+| `GET` | `/api/v1/backend-templates/installations/:installationId` | Read an installation (identity, digest, namespace, seed pack, baseline, resources) |
 
 ---
 

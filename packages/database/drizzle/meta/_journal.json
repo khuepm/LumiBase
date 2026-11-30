@@ -365,6 +365,34 @@
       "when": 1796544000000,
       "tag": "0051_upload_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1796630400000,
+      "tag": "0052_backend_templates",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1796716800000,
+      "tag": "0053_backend_template_plans",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1796803200000,
+      "tag": "0054_backend_template_installations",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1796889600000,
+      "tag": "0055_backend_template_review_hardening",
+      "breakpoints": true
     }
   ]
 }
