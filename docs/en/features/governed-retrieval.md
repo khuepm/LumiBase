@@ -1,0 +1,74 @@
+---
+version: 2
+sourceLang: en
+lastUpdated: 2026-11-30T20:38:04.221Z
+contentHash: 3c4d195d644114eb
+codeVerified: 2026-11-30T20:38:04.221Z
+codeVerifiedHash: 3c4d195d644114eb
+codeVerifiedClaims: 12
+---
+
+# Governed retrieval
+
+Governed retrieval gives AI skills the content that is relevant to their instruction, under the same tenant, row and field rules as the items API, and with an explicit per-site policy for what may be indexed or sent to an external provider. The design is ADR-016 (#1025); the work is epic #1027.
+
+Status: in development on `epic/1027-governed-retrieval`. Off by default.
+
+## What changes when it is on
+
+- `aiContentAssist` samples the items most relevant to the instruction instead of the three most recently edited ones.
+- Each collection gets a second search index, `{siteId}__{collection}__rag`, next to the full-text one. Every document in it is a *chunk*: text from exactly one field of one item.
+- Retrieval results are re-read through `ItemService` before they are used, so a deleted item, a revoked field or an edit the index has not caught up with is never answered from the index.
+
+## Turning it on
+
+1. Run MeiliSearch (`MEILISEARCH_HOST`, `MEILISEARCH_API_KEY`).
+2. Set `LUMIBASE_RETRIEVAL_INDEX=true`. The `content-indexing` queue consumer then keeps the chunk index in step on every create, update and delete.
+3. Optionally, configure an embedding and a rerank provider (`EMBEDDING_PROVIDER`, `RERANK_PROVIDER`, `VOYAGE_API_KEY`, see [Environment variables](../deployment/environment-variables.md)) and grant the site the transfers they need (below). Without them retrieval is lexical.
+
+Existing items enter the chunk index when they are next written, or all at once with `rebuildRetrievalIndex` (`apps/cms/src/services/retrieval-index.ts`).
+
+## The data-egress policy (B179)
+
+Reading an item does not imply that it may be indexed or sent to a third party. The site setting `aiRetrieval` holds two kinds of grant, per data class:
+
+- `index`: content of that class may enter the chunk index the deployment operates.
+- `transfer` to a destination: content of that class may leave to that destination, such as a model vendor for embedding or reranking, or an externally hosted index.
+
+Data classes come from the field definition: `none`, `internal`, `pii`, `phi`, plus `encrypted` for encrypted fields. A query typed by a person is treated as `internal`.
+
+```json
+POST /api/v1/settings
+{
+  "key": "aiRetrieval",
+  "value": {
+    "grants": [
+      { "action": "index", "dataClass": "none" },
+      { "action": "index", "dataClass": "internal" },
+      { "action": "transfer", "dataClass": "none", "destinationId": "voyage" },
+      { "action": "transfer", "dataClass": "internal", "destinationId": "voyage" }
+    ],
+    "semanticRatio": 0.5
+  }
+}
+```
+
+- With no `aiRetrieval` setting, `none` and `internal` fields are indexed and nothing is transferred.
+- A stored policy replaces that default entirely. A malformed one denies everything.
+- Encrypted fields are never chunked: the indexer reads stored data and does not decrypt it.
+- Hybrid search embeds the query only with a `transfer` grant for `internal` content to the embedding provider; otherwise it runs lexical and reports `query-transfer-denied`.
+- Reranking runs only when the query and every candidate may be sent to the reranker; otherwise it is skipped and reported as `rerank-transfer-denied`.
+
+## What a caller can observe
+
+A caller restricted by a row rule or a field whitelist gets the visible items and nothing that counts what it cannot see: no engine or reranker scores, no candidate counts, no window metadata. Hidden fields are never candidates, because the query is filtered to readable fields before ranking.
+
+One residual signal remains and is documented: a row rule that the index cannot express as a filter is checked after ranking. When enough hidden rows match a query to fill the candidate window (five times the requested count), fewer visible items come back. The tests in `apps/cms/src/services/__tests__/retrieval.test.ts` pin both the protected cases and this residual.
+
+## Model providers
+
+Embedding, reranking and generation are configured separately, and all of them resolve through one path, `apps/cms/src/services/ai-provider-resolution.ts`. With nothing registered, calls resolve from instance configuration. A deployment can register an `aiProviders` resolver (`registerPlatformSeams`) that returns, per site and operation, a provider, a model, a destination id and the name of the instance secret to use. A resolver failure or a missing credential stops the call with `503 AI_PROVIDER_RESOLUTION_FAILED`; there is no silent switch to another provider.
+
+## Evaluation
+
+`pnpm -F @lumibase/cms eval:retrieval` runs the R02 suite in `apps/cms/eval/retrieval/`: 80 queries in seven categories over a fixture corpus with a second site, drafts and hidden fields. The Gate A criteria in `criteria.v1.json` were frozen before any candidate was compared with the lexical baseline, and the held-out split is refused until the dataset is reviewed by a person.

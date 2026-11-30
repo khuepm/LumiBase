@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 29
-lastUpdated: 2026-11-23T15:00:08.272Z
+version: 30
+lastUpdated: 2026-11-30T20:38:05.882Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 4d08d55068c60af9
+sourceHash: b8c4e7c34acb5c24
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-23T15:00:08.272Z
-codeVerifiedHash: 4d08d55068c60af9
-codeVerifiedClaims: 104
+codeVerified: 2026-11-30T20:38:05.882Z
+codeVerifiedHash: b8c4e7c34acb5c24
+codeVerifiedClaims: 108
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -221,6 +221,23 @@ Phục vụ `POST /api/v1/ai/decisions`: trả về câu trả lời có kiểu 
 | `DECISION_REFUSAL_AUDIT_WINDOW_SECONDS` | ✗ | Cửa sổ gộp các request decision bị từ chối (`403 FORBIDDEN`) trong audit log (#564): một event `ai_decision` cho mỗi site, caller và lý do trong mỗi cửa sổ, rồi ghi lại khi đếm tới 10, 100, 1000 … (mặc định `300`, khoảng 0–86400; `0` = một event cho mỗi lần từ chối). Tổng chính xác nằm ở `lumibase_ai_decision_refusals_total`. Xem [Đặc tả Hono API — AI decisions](../api/hono-api-spec.md). |
 
 Giá trị không hợp lệ ở các biến này sẽ bị bỏ qua kèm cảnh báo và dùng giá trị mặc định. Site có thể siết ba mức trần `DECISION_SITE_*` qua setting `aiDecisions`, nhưng không thể nâng lên. Decision cũng bị tắt với một site cho tới khi site admin opt-in ở setting đó (xem [API spec → Governance](../api/hono-api-spec.md)).
+
+### Embedding, rerank và governed retrieval (ADR-016)
+
+Cấu hình tách khỏi `LLM_PROVIDER`. Mọi lời gọi model — generation, decision, embedding, rerank — đi qua một đường phân giải duy nhất (`apps/cms/src/services/ai-provider-resolution.ts`); một deployment có thể đăng ký resolver `aiProviders` để chọn provider, model và credential theo từng site. Xem [Governed retrieval](../features/governed-retrieval.md).
+
+| Biến | Bắt buộc | Mô tả |
+|----------|----------|-------------|
+| `EMBEDDING_PROVIDER` | ✗ | `voyage`, `openai`, `workers-ai`, `echo` (chỉ development/test) hoặc `none` (tắt). Đã đặt thì không bao giờ fallback sang provider khác; thiếu credential là lỗi. Không đặt thì giữ cách chọn cũ theo `LLM_PROVIDER`. |
+| `EMBEDDING_MODEL` | ✗ | Model embedding, ví dụ `voyage-4-lite` (mặc định của Voyage). |
+| `EMBEDDING_DIMENSIONS` | ✗ | Số chiều đầu ra cho Voyage: `256`, `512`, `1024` (mặc định) hoặc `2048`. |
+| `VOYAGE_API_KEY` | Nếu embedding hoặc rerank là `voyage` | API key của Voyage AI. |
+| `RERANK_PROVIDER` | ✗ | `voyage` hoặc `none` (mặc định). |
+| `RERANK_MODEL` | ✗ | Model rerank, ví dụ `rerank-3-lite` (mặc định của Voyage). |
+| `LUMIBASE_RETRIEVAL_INDEX` | ✗ | `true` bật chỉ mục chunk cho retrieval, do consumer `content-indexing` duy trì, và cho `aiContentAssist` lấy mẫu theo độ liên quan. Cần MeiliSearch. Mặc định tắt. |
+| `RETRIEVAL_INDEX_DESTINATION` | ✗ | Mã đích của search engine khi nó được host bên ngoài deployment. Khi đó việc index còn cần thêm grant `transfer` tới đích này. |
+
+Nội dung nào được index hay được gửi tới provider là policy theo từng site (setting `aiRetrieval`), không phải biến môi trường. Không có setting này thì field `none` và `internal` được index và không có gì được gửi ra provider bên ngoài.
 
 ---
 <!-- check-parity: allow inline-code -->
