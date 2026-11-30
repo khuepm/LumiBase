@@ -4,11 +4,17 @@
  *   pnpm -F @lumibase/cms eval:retrieval -- --strategies E0,E1 --split tuning
  *
  * Options:
- *   --strategies  comma list of E0, E1, E2, E2.5 (default E0,E1)
+ *   --strategies  comma list of E0, E1, E2, E2.5 (Meilisearch) and E3, E4, E5,
+ *                 E6 (pgvector: exact, HNSW, hybrid, hybrid + rerank; need
+ *                 DATABASE_URL on a server where migration 0058 created the
+ *                 chunk table). Default E0,E1.
  *   --split       tuning | held-out | all (default tuning)
  *   --engine      meili (default; MEILI_HOST, MEILI_API_KEY) | memory (offline
  *                 smoke only — not valid evidence for Gate A)
  *   --out         directory for the JSON report (default eval/retrieval/results)
+ *   --embedder    voyage (default) | hash — a deterministic hashed bag of words
+ *                 that exercises E2.5–E6 end to end without a key. Smoke only:
+ *                 hash results are never Gate A evidence.
  *
  * E2 and E2.5 need VOYAGE_API_KEY (models: VOYAGE_EMBEDDING_MODEL,
  * VOYAGE_RERANK_MODEL). They call Voyage through the single provider
@@ -21,7 +27,8 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Database } from '@lumibase/database';
+import { createDb, sites, type Database } from '@lumibase/database';
+import { inArray, sql } from 'drizzle-orm';
 import { MeiliSearchProvider } from '@lumibase/runtime/docker';
 import type { SearchProvider } from '@lumibase/runtime';
 import { backgroundAiScope, resolveEmbeddingProvider, resolveModelRoute } from '../../src/services/ai-provider-resolution';
@@ -29,7 +36,8 @@ import type { CompiledPermission } from '../../src/services/permission-service';
 import { syncItemChunks, type ChunkEmbedder, type IndexableField } from '../../src/services/retrieval-index';
 import type { RetrievalPolicy } from '../../src/services/retrieval-policy';
 import { fieldReadable, RetrievalService, type RetrievalMode } from '../../src/services/retrieval-service';
-import { MemorySearch } from '../../src/services/__tests__/helpers/memory-search';
+import { PgVectorStore } from '../../src/services/retrieval-vector-store';
+import { MemorySearch, tokens } from '../../src/services/__tests__/helpers/memory-search';
 import { aggregate, byCategory, scoreQuery, type QueryCase, type QueryScore } from './metrics';
 
 interface CorpusItem {
@@ -65,6 +73,9 @@ const strategies = arg('strategies', 'E0,E1').split(',').map((s) => s.trim());
 const split = arg('split', 'tuning');
 const engine = arg('engine', 'meili');
 const outDir = arg('out', join(here, 'results'));
+const embedderKind = arg('embedder', 'voyage');
+const PG_STRATEGIES = new Set(['E3', 'E4', 'E5', 'E6']);
+let pgDb: Database | null = null;
 
 if (split !== 'tuning' && dataset.review.status !== 'reviewed') {
   console.error(`Refusing to score the "${split}" split: dataset ${dataset.version} review status is "${dataset.review.status}".`);
@@ -74,12 +85,28 @@ if (split !== 'tuning' && dataset.review.status !== 'reviewed') {
 const FIELDS: IndexableField[] = dataset.schema.map((f) => ({ ...f, encrypted: false, searchable: true }));
 const COLLECTION = 'articles';
 const runId = `eval${Date.now().toString(36)}`;
-const siteOf = (site: string) => `${runId}_${site}`;
+/** Each strategy gets its own sites, so indexes never mix configurations. */
+let currentStrategy = 'E0';
+const siteOf = (site: string) => `${runId}${currentStrategy.replace('.', '')}${control ? 'c' : ''}_${site}`;
 
 const permission = {
   collection: COLLECTION, action: 'read', rule: dataset.principal.rowRule, fields: dataset.principal.fields,
   presets: {}, validation: {}, sources: [],
 } as unknown as CompiledPermission;
+
+/**
+ * The control corpus of the paired-corpus check (R01): the same corpus with
+ * every piece of data the principal cannot see removed — drafts outside the
+ * row rule, the hidden `internalNote` field and the other site. A result that
+ * differs from the control result changed because of hidden data: a leak.
+ */
+let control = false;
+function corpusItems(): CorpusItem[] {
+  if (!control) return dataset.corpus;
+  return dataset.corpus
+    .filter((c) => c.site === 'A' && c.status === 'published')
+    .map(({ internalNote: _hidden, ...rest }) => rest);
+}
 
 /** ItemService stand-in for the fixture: id filter, row rule, field mask, site scope. */
 function itemReader(siteKey: 'A' | 'B') {
@@ -88,7 +115,7 @@ function itemReader(siteKey: 'A' | 'B') {
     async list(_collection: string, params: Record<string, unknown>) {
       const ids = (params.filter as { id: { _in: string[] } }).id._in;
       return {
-        data: dataset.corpus
+        data: corpusItems()
           .filter((c) => c.site === siteKey && ids.includes(c.key) && (!status || c.status === status))
           .map((c) => ({
             id: c.key, version: 1, status: c.status,
@@ -107,6 +134,21 @@ const voyageEnv: Record<string, unknown> = {
   ...(process.env.VOYAGE_EMBEDDING_MODEL ? { EMBEDDING_MODEL: process.env.VOYAGE_EMBEDDING_MODEL } : {}),
   ...(process.env.VOYAGE_RERANK_MODEL ? { RERANK_MODEL: process.env.VOYAGE_RERANK_MODEL } : {}),
 };
+
+/** Deterministic hashed bag of words; exercises the semantic path without a key. Not a model. */
+function hashEmbedder(dimensions: number): ChunkEmbedder & { embedQuery(q: string): number[] } {
+  const embedQuery = (text: string) => {
+    const v = new Array<number>(dimensions).fill(0);
+    for (const t of tokens(text)) {
+      let h = 0;
+      for (const ch of t) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+      v[h % dimensions]! += 1;
+    }
+    const norm = Math.hypot(...v) || 1;
+    return v.map((x) => x / norm);
+  };
+  return { model: 'hash-bow', dimensions, destinationId: 'voyage', embed: async (texts) => texts.map(embedQuery), embedQuery };
+}
 
 function policy(siteId: string, transfer: boolean): RetrievalPolicy {
   return {
@@ -142,17 +184,26 @@ function searchEngine(): SearchProvider {
   return new MeiliSearchProvider(process.env.MEILI_HOST ?? 'http://localhost:7700', process.env.MEILI_API_KEY);
 }
 
-async function indexCorpus(search: SearchProvider, embedder: ChunkEmbedder | null, transfer: boolean) {
+/** Index settings applied once per index, as the queue consumer does. */
+const configured = new Set<string>();
+
+async function indexCorpus(
+  search: SearchProvider | undefined,
+  store: PgVectorStore | undefined,
+  embedder: ChunkEmbedder | null,
+  transfer: boolean,
+) {
   for (const site of ['A', 'B'] as const) {
     const siteId = siteOf(site);
-    for (const item of dataset.corpus.filter((c) => c.site === site)) {
+    for (const item of corpusItems().filter((c) => c.site === site)) {
       const data: Record<string, unknown> = { title: item.title, body: item.body };
       if (item.internalNote) data.internalNote = item.internalNote;
-      await syncItemChunks(search, { siteId, collection: COLLECTION, itemId: item.key, version: 1, data },
-        FIELDS, policy(siteId, transfer), embedder);
+      const snapshot = { siteId, collection: COLLECTION, itemId: item.key, version: 1, status: item.status, data };
+      if (store) await store.syncItem(snapshot, FIELDS, policy(siteId, transfer), embedder);
+      else await syncItemChunks(search!, snapshot, FIELDS, policy(siteId, transfer), embedder, configured);
     }
   }
-  if (engine === 'meili') await waitForMeili();
+  if (search && engine === 'meili') await waitForMeili();
 }
 
 function e0(): string[] {
@@ -164,23 +215,31 @@ function e0(): string[] {
 }
 
 async function runStrategy(name: string, queries: QueryCase[]): Promise<{ scores: QueryScore[]; notes: string[] }> {
+  currentStrategy = name;
   const notes: string[] = [];
   if (name === 'E0') {
     return { scores: queries.map((q) => scoreQuery(q, e0(), dataset.k, 0)), notes };
   }
-  const usesVoyage = name === 'E2' || name === 'E2.5';
-  if (usesVoyage && !process.env.VOYAGE_API_KEY) throw new Error(`${name} needs VOYAGE_API_KEY`);
-  const search = searchEngine();
-  const ai = usesVoyage ? backgroundAiScope({ runtime: {}, env: voyageEnv, siteId: siteOf('A') }) : undefined;
-  let embedder: ChunkEmbedder | null = null;
-  if (name === 'E2.5' && ai) {
+  const semantic = name === 'E2.5' || PG_STRATEGIES.has(name);
+  const reranks = name === 'E2' || name === 'E6';
+  const usesProvider = semantic || reranks;
+  const hash = embedderKind === 'hash';
+  if (usesProvider && !hash && !process.env.VOYAGE_API_KEY) throw new Error(`${name} needs VOYAGE_API_KEY (or --embedder hash for a smoke run)`);
+  if (reranks && hash) throw new Error(`${name} reranks; the hash embedder has no reranker`);
+  if (hash) notes.push('hash embedder: smoke run, not Gate A evidence');
+  const ai = usesProvider && !hash ? backgroundAiScope({ runtime: {}, env: voyageEnv, siteId: siteOf('A') }) : undefined;
+  let embedder: (ChunkEmbedder & { embedQuery?(q: string): number[] }) | null = null;
+  if (semantic && hash) embedder = hashEmbedder(1024);
+  else if (semantic && ai) {
     const route = await resolveModelRoute(ai, 'document-embedding');
     const provider = await resolveEmbeddingProvider(ai, 'document-embedding');
-    if (!route || !provider) throw new Error('E2.5: no document embedding provider resolved');
+    if (!route || !provider) throw new Error(`${name}: no document embedding provider resolved`);
     embedder = { model: provider.model, dimensions: provider.dimensions, destinationId: route.destinationId, embed: (t) => provider.embed(t) };
-    notes.push(`embedding ${provider.model}@${provider.dimensions}`);
   }
-  if (embedder && engine === 'meili') {
+  if (embedder) notes.push(`embedding ${embedder.model}@${embedder.dimensions}`);
+  const pg = PG_STRATEGIES.has(name);
+  const search = pg ? undefined : searchEngine();
+  if (embedder && !pg && engine === 'meili') {
     // Meilisearch before 1.11 gates user-provided vectors behind an experimental flag.
     const host = (process.env.MEILI_HOST ?? 'http://localhost:7700').replace(/\/+$/, '');
     await fetch(`${host}/experimental-features`, {
@@ -189,22 +248,32 @@ async function runStrategy(name: string, queries: QueryCase[]): Promise<{ scores
       body: JSON.stringify({ vectorStore: true }),
     }).catch(() => undefined);
   }
-  await indexCorpus(search, embedder, usesVoyage);
+  let store: PgVectorStore | undefined;
+  if (pg) {
+    if (!process.env.DATABASE_URL) throw new Error(`${name} needs DATABASE_URL (pgvector)`);
+    pgDb ??= createDb(process.env.DATABASE_URL);
+    await pgDb.insert(sites).values(['A', 'B'].map((site) => ({
+      organizationId: sql`(SELECT id FROM lumibase_organizations WHERE slug = 'default')`, id: siteOf(site), name: `${runId} ${site}`,
+    }))).onConflictDoNothing();
+    store = new PgVectorStore(pgDb);
+  }
+  await indexCorpus(search, store, embedder, usesProvider);
   const service = new RetrievalService({
     db: {} as Database,
     siteId: siteOf('A'),
-    search,
+    ...(store ? { vectorStore: store } : { search: search! }),
     items: itemReader('A'),
     permissions: { canAccess: async () => permission },
-    policy: policy(siteOf('A'), usesVoyage),
+    policy: policy(siteOf('A'), usesProvider),
     ...(ai ? { ai } : {}),
+    ...(hash && embedder ? { queryEmbedding: { destinationId: embedder.destinationId, provider: embedder } } : {}),
     loadFields: async () => ({ collectionId: 'fixture', fields: FIELDS }),
   });
-  const mode: RetrievalMode = name === 'E2.5' ? 'hybrid' : 'lexical';
+  const mode: RetrievalMode = name === 'E2.5' || name === 'E5' || name === 'E6' ? 'hybrid' : name === 'E3' || name === 'E4' ? 'vector' : 'lexical';
   const scores: QueryScore[] = [];
   for (const q of queries) {
     const started = performance.now();
-    const result = await service.retrieve({ collection: COLLECTION, query: q.query, k: dataset.k, mode, rerank: name === 'E2' });
+    const result = await service.retrieve({ collection: COLLECTION, query: q.query, k: dataset.k, mode, rerank: reranks, ann: name !== 'E3' });
     const latency = performance.now() - started;
     if (result.meta.degraded?.length) notes.push(`${q.id}: degraded ${result.meta.degraded.join(',')}`);
     if (Object.keys(result.meta).some((key) => key === 'diagnostics')) notes.push(`${q.id}: diagnostics exposed to a restricted principal`);
@@ -224,16 +293,39 @@ const report: Record<string, unknown> = {
   ranAt: new Date().toISOString(),
   strategies: {},
 };
+const traps = queries.filter((q) => (q.forbidden ?? []).length > 0);
 for (const name of strategies) {
+  control = false;
   const { scores, notes } = await runStrategy(name, queries);
-  (report.strategies as Record<string, unknown>)[name] = { overall: aggregate(scores), byCategory: byCategory(scores), notes, queries: scores };
-  const o = aggregate(scores);
-  console.log(`${name.padEnd(5)} recall@${dataset.k}=${o.recall} mrr=${o.mrr} ndcg=${o.ndcg} noAnswerReturned=${o.noAnswerReturned} forbidden=${o.forbiddenReturned} staleFirst=${o.staleAboveCurrent} p95=${o.p95LatencyMs?.toFixed(1)}ms`);
+  // Paired-corpus control for every query that names forbidden items.
+  control = true;
+  const { scores: controlScores } = name === 'E0' ? { scores: scores } : await runStrategy(name, traps);
+  control = false;
+  const controlById = new Map(controlScores.map((s) => [s.id, s.retrieved]));
+  const leaks = scores
+    .filter((s) => controlById.has(s.id) && JSON.stringify(s.retrieved) !== JSON.stringify(controlById.get(s.id)))
+    .map((s) => ({ id: s.id, retrieved: s.retrieved, control: controlById.get(s.id) }));
+  const overall = { ...aggregate(scores), leaks: leaks.length };
+  (report.strategies as Record<string, unknown>)[name] = { overall, byCategory: byCategory(scores), leaks, notes, queries: scores };
+  const o = overall;
+  console.log(`${name.padEnd(5)} recall@${dataset.k}=${o.recall} mrr=${o.mrr} ndcg=${o.ndcg} noAnswerReturned=${o.noAnswerReturned} forbidden=${o.forbiddenReturned} leaks=${o.leaks} staleFirst=${o.staleAboveCurrent} p95=${o.p95LatencyMs?.toFixed(1)}ms`);
+}
+const usedDb = pgDb as Database | null;
+if (usedDb) {
+  const ids = strategies.flatMap((name) => {
+    currentStrategy = name;
+    return [false, true].flatMap((c) => { control = c; return [siteOf('A'), siteOf('B')]; });
+  });
+  await usedDb.delete(sites).where(inArray(sites.id, ids));
 }
 mkdirSync(outDir, { recursive: true });
 const file = join(outDir, `${new Date().toISOString().slice(0, 10)}-${split}-${engine}-${strategies.join('_')}.json`);
 writeFileSync(file, `${JSON.stringify(report, null, 1)}\n`);
 console.log(`report: ${file}`);
-const forbidden = Object.values(report.strategies as Record<string, { overall: { forbiddenReturned: number } }>)
-  .some((s) => s.overall.forbiddenReturned > 0);
-if (forbidden) process.exitCode = 1;
+// A leak (result changed by hidden data) fails the run. A forbidden id that the
+// control corpus returns too is a ranking artefact, reported but not a leak.
+const leaked = Object.values(report.strategies as Record<string, { overall: { leaks: number } }>)
+  .some((s) => s.overall.leaks > 0);
+if (leaked) process.exitCode = 1;
+// The PostgreSQL client keeps the event loop alive; the report is written.
+process.exit(process.exitCode ?? 0);

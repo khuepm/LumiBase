@@ -51,3 +51,35 @@ describe('R02 dataset and pre-registered criteria', () => {
     expect(criteria).toMatchObject({ status: 'frozen-before-E2', baseline: 'E1' });
   });
 });
+
+describe('Gate A evaluator', async () => {
+  const { evaluateGate, gateOutcome } = await import('../gate');
+  const criteria = JSON.parse(readFileSync(join(__dirname, '..', 'criteria.v1.json'), 'utf8'));
+  const overall = (recall: number, mrr: number, extra: Record<string, unknown> = {}) =>
+    ({ recall, mrr, forbiddenReturned: 0, leaks: 0, p95LatencyMs: 100, ...extra });
+  const report = (strategies: Record<string, unknown>, split = 'held-out', reviewStatus = 'reviewed') =>
+    ({ dataset: 'x', reviewStatus, split, engine: 'meilisearch http://h', strategies } as never);
+
+  it('passes E2.5 on gain, security, latency and cost, and applies the stop rule', () => {
+    const r = report({
+      E1: { overall: overall(0.3, 0.3), byCategory: {}, notes: [] },
+      'E2.5': { overall: overall(0.45, 0.5), byCategory: {}, notes: [] },
+      E2: { overall: overall(0.35, 0.4), byCategory: {}, notes: [] },
+    });
+    const { verdicts, refused } = evaluateGate(r, criteria, { 'E2.5': 0.1, E2: 0.2 }, 20);
+    expect(verdicts.find((v) => v.candidate === 'E2.5')?.pass).toBe(true);
+    expect(verdicts.find((v) => v.candidate === 'E2')?.reasons.join()).toContain('Recall@3 gain');
+    expect(gateOutcome(verdicts, refused)).toMatch(/^PASS with E2\.5/);
+  });
+
+  it('a leak, a missing cost or a draft dataset blocks the gate', () => {
+    const leaky = report({
+      E1: { overall: overall(0.3, 0.3), byCategory: {}, notes: [] },
+      'E2.5': { overall: overall(0.6, 0.6, { leaks: 1 }), byCategory: {}, notes: [] },
+    });
+    const { verdicts } = evaluateGate(leaky, criteria, {}, 20);
+    expect(verdicts[0]!.reasons.join()).toMatch(/hidden data.*no measured cost/);
+    const draft = evaluateGate(report({ E1: { overall: overall(0.3, 0.3), byCategory: {}, notes: [] } }, 'tuning', 'draft'), criteria, {}, null);
+    expect(gateOutcome(draft.verdicts, draft.refused)).toMatch(/^REFUSED/);
+  });
+});

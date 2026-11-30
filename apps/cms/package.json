@@ -42,7 +42,8 @@
     "eval:ai": "tsx scripts/ai-audit.ts",
     "bench:model-routing": "tsx eval/model-routing/bench.ts",
     "eval:grounding": "tsx eval/grounding/run.ts",
-    "eval:retrieval": "tsx eval/retrieval/run.ts"
+    "eval:retrieval": "tsx eval/retrieval/run.ts",
+    "eval:retrieval:gate": "tsx eval/retrieval/gate.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",

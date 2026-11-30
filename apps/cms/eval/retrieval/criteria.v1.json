@@ -9,7 +9,7 @@
   "baseline": "E1",
   "relevance": {
     "metric": "macro Recall@3 and MRR@3 over held-out queries with at least one permitted relevant item",
-    "minRecallGainOverBaseline": 0.10,
+    "minRecallGainOverBaseline": 0.1,
     "maxMrrDropFromBaseline": 0.02,
     "categoryFloor": "no category with permitted relevant items may score below the baseline by more than 0.10 Recall@3"
   },
@@ -36,5 +36,12 @@
     "Otherwise E2 meets all four: stop; Gate A passes with Meili lexical plus rerank.",
     "Otherwise: Gate A fails; R05 runs E3-E6 on pgvector with the same embeddings and these criteria.",
     "Tuning uses the tuning split only. Each candidate configuration scores the held-out split once."
+  ],
+  "clarifications": [
+    {
+      "date": "2026-12-01",
+      "change": "Definition only; no threshold changed. A 'forbidden item in a result' disqualifies when it is a leak: the result for that query differs from the result on the paired control corpus (the same corpus with drafts, hidden fields and the other site removed, R01). A forbidden id the control corpus also returns is a ranking artefact (equal scores), reported as forbiddenReturned but not a leak.",
+      "reason": "The first hash-embedder smoke run returned visible item a02 for two permission-trap queries in pure vector modes because every candidate scored equally; the control corpus returned the same ids, while a real leak (heap-order ties on pgvector, fixed by an id tie-break) only showed up through the control. Without the control the metric could not tell the two apart. Recorded before any Voyage candidate ran."
+    }
   ]
 }
