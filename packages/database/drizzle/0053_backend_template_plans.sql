@@ -1,4 +1,4 @@
--- 0047_backend_template_plans — expiring install plans (#903, epic #900 BT03).
+-- 0053_backend_template_plans — expiring install plans (#903, epic #900 BT03).
 --
 -- One new site-scoped table (site_id = the TARGET site); additive only, no
 -- backfill. A plan pins an exact revision snapshot, namespace mapping, seed
@@ -6,8 +6,8 @@
 -- never schema or content. Added to the site_isolation list in
 -- rls-policies.sql — re-apply it after migrating.
 --
--- Hand-written to the 0040-0043 convention (re-runnable). Number is
--- provisional on the epic/900 branch and is renumbered at merge into main.
+-- Hand-written to the 0040-0043 convention (re-runnable). Number fixed
+-- for v2.4.0 (#1089): epic #900 takes 0052-0055, after #670's 0048-0051.
 -- Rollback:
 --   DROP TABLE IF EXISTS lumibase_backend_template_plans;
 CREATE TABLE IF NOT EXISTS "lumibase_backend_template_plans" (

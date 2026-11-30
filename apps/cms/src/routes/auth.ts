@@ -48,7 +48,8 @@ import {
   DEFAULT_REGISTRATION_RATE_LIMIT,
   TOKEN_CONSUME_RATE_LIMIT,
 } from '../modules/auth/registration-guard';
-import { consumeEmailVerification, consumePasswordReset } from '../services/auth/single-use-consume';
+import { consumeEmailVerification, consumeInviteAccept, consumePasswordReset } from '../services/auth/single-use-consume';
+import { verifyInviteAcceptToken } from '../services/auth/invite-accept';
 import {
   loginGuardMiddleware,
   loadLockoutPolicyFromSettings,
@@ -522,7 +523,8 @@ function setRefreshCookie(c: Context<AppEnv>, token: string, audience: string): 
 }
 
 /** Clear the refresh cookie using the same path/domain it was set with. */
-function clearRefreshCookie(c: Context<AppEnv>): void {
+/** Expire the refresh cookie (also used by `routes/account-deletion.ts`). */
+export function clearRefreshCookie(c: Context<AppEnv>): void {
   const { path, domain } = refreshCookieBase(c);
   deleteCookie(c, REFRESH_COOKIE, { path, ...(domain ? { domain } : {}) });
 }
@@ -858,7 +860,7 @@ authRouter.post('/verify-email', async (c) => {
   if (user.status === 'active') {
     return c.json({ data: { status: 'already_verified' } });
   }
-  if (user.status === 'suspended') {
+  if (user.status === 'suspended' || user.status === 'deleted') {
     return c.json(
       { errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] },
       403,
@@ -951,8 +953,9 @@ authRouter.post('/resend-verification', async (c) => {
 
   // Eligible = exists, not yet activated, and password-based (a self-service
   // registrant). Active accounts have nothing to verify; passwordless
-  // accounts (SSO / staff invite) use a different onboarding path.
-  if (user && user.status !== 'active' && user.passwordHash) {
+  // accounts (SSO / staff invite) use a different onboarding path; suspended
+  // and deleted (#1049) accounts are not mailed a link at all.
+  if (user && user.status === 'invited' && user.passwordHash) {
     const jwtSecret = c.env.JWT_SECRET || process.env.JWT_SECRET;
     if (jwtSecret) {
       const token = await signVerificationToken({ userId: user.id, siteId }, jwtSecret);
@@ -1149,7 +1152,7 @@ authRouter.post('/reset-password', async (c) => {
       400,
     );
   }
-  if (user.status === 'suspended') {
+  if (user.status === 'suspended' || user.status === 'deleted') {
     return c.json(
       { errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] },
       403,
@@ -1198,6 +1201,105 @@ authRouter.post('/reset-password', async (c) => {
 
   return c.json({ data: { status: 'reset' } });
 });
+
+const acceptInviteSchema = z.object({
+  token: z.string().min(1),
+  // Bounded here; the password policy (#733) runs once the token is valid.
+  password: NewPasswordInputSchema,
+  firstName: z.string().trim().min(1).max(100).optional(),
+  lastName: z.string().trim().min(1).max(100).optional(),
+});
+
+/**
+ * `POST /api/v1/auth/accept-invite` — public. Consumes the link from a
+ * teammate-invite email ({@link import('../services/auth/invite-accept')}):
+ * sets the invitee's first password and flips the account `invited → active`
+ * in one conditional update, so the link is single use. The invitee then signs
+ * in normally (2FA enrollment rules apply as for any account).
+ *
+ * The token is not tied to the request tenant: the account is
+ * instance-global, the token is signed and audience-pinned, and the Studio
+ * page that consumes it has no site context before the first sign-in. The
+ * response carries the admin path so that page can send the invitee to the
+ * login screen.
+ */
+authRouter.post('/accept-invite', async (c) => {
+  const db = c.get('db');
+  const ip = extractClientIp(c);
+  const userAgent = c.req.header('user-agent') ?? null;
+
+  const rate = await checkAuthFlowRate(c.get('runtime'), 'invite-accept-rate', c.get('siteId'), ip, TOKEN_CONSUME_RATE_LIMIT);
+  if (!rate.allowed) {
+    return rateLimitedResponse(c, rate.retryAfterSeconds, 'Too many requests. Please try again later.');
+  }
+
+  const jwtSecret = c.env.JWT_SECRET || process.env.JWT_SECRET;
+  if (!jwtSecret) {
+    return c.json(
+      { errors: [{ code: 'AUTH_NOT_CONFIGURED', message: 'JWT_SECRET configuration missing.' }] },
+      500,
+    );
+  }
+
+  const read = await readJsonBody(c, acceptInviteSchema);
+  if (!read.ok) return read.res;
+  const input = read.data;
+
+  const invalid = () =>
+    c.json(
+      {
+        errors: [
+          {
+            code: 'INVALID_TOKEN',
+            message: 'This invitation link is invalid, expired or already used. Ask for a new invitation.',
+          },
+        ],
+      },
+      400,
+    );
+
+  const claims = await verifyInviteAcceptToken(input.token, jwtSecret);
+  if (!claims) return invalid();
+
+  const [invitee] = await db
+    .select({ id: users.id, address: users.email, firstName: users.firstName, lastName: users.lastName })
+    .from(users)
+    .where(eq(users.id, claims.userId))
+    .limit(1);
+  if (!invitee) return invalid();
+
+  const policyFailure = await checkNewPassword(c, input.password, {
+    userInputs: [invitee.address, input.firstName ?? invitee.firstName ?? '', input.lastName ?? invitee.lastName ?? ''],
+  });
+  if (policyFailure) return c.json(passwordPolicyErrorBody(policyFailure), 400);
+
+  const passwordHash = await hashPassword(input.password, targetPasswordPolicy(c.env as unknown as Record<string, unknown>));
+  const won = await consumeInviteAccept(db, {
+    userId: invitee.id,
+    passwordHash,
+    firstName: input.firstName,
+    lastName: input.lastName,
+  });
+  if (!won) return invalid();
+
+  await new AuditLogger({ db, siteId: claims.siteId }).write({
+    event: 'invite_accepted',
+    actorEmail: invitee.address,
+    ip,
+    userAgent,
+    requestId: c.get('requestId') ?? null,
+    metadata: { userId: invitee.id, siteId: claims.siteId },
+  });
+
+  const [state] = await db
+    .select({ adminPath: systemState.adminPath })
+    .from(systemState)
+    .where(eq(systemState.id, 'singleton'))
+    .limit(1);
+
+  return c.json({ data: { status: 'accepted', email: invitee.address, adminPath: state?.adminPath ?? null } });
+});
+
 
 // Login Guard middleware (admin-setup-wizard task 6.1; Req 7.3, 8.3;
 // design §6.2). Mounted on `/login` only — the rate-limit and account

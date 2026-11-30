@@ -327,29 +327,43 @@
     {
       "idx": 46,
       "version": "7",
-      "when": 1796025660000,
-      "tag": "0046_backend_templates",
+      "when": 1796112000000,
+      "tag": "0046_personalisation",
       "breakpoints": true
     },
     {
       "idx": 47,
       "version": "7",
-      "when": 1796025720000,
-      "tag": "0047_backend_template_plans",
+      "when": 1796198400000,
+      "tag": "0047_experiments",
       "breakpoints": true
     },
     {
-      "idx": 48,
+      "idx": 52,
       "version": "7",
-      "when": 1796025780000,
-      "tag": "0048_backend_template_installations",
+      "when": 1796630400000,
+      "tag": "0052_backend_templates",
       "breakpoints": true
     },
     {
-      "idx": 49,
+      "idx": 53,
       "version": "7",
-      "when": 1796025840000,
-      "tag": "0049_backend_template_review_hardening",
+      "when": 1796716800000,
+      "tag": "0053_backend_template_plans",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1796803200000,
+      "tag": "0054_backend_template_installations",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1796889600000,
+      "tag": "0055_backend_template_review_hardening",
       "breakpoints": true
     }
   ]

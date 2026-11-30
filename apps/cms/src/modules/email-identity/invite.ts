@@ -46,6 +46,22 @@ export type InviteResult =
 const INVITE_PLACEHOLDER_PREFIX = 'shadow_';
 
 /**
+ * A pending invitation placeholder: `invited`, no password, and no external
+ * login (`externalId` null or an invite's own `shadow_…`). Only such an
+ * account may accept an invite link (`POST /auth/accept-invite`), which sets
+ * its first password and activates it. A self-registration is `invited` with
+ * a password and activates through email verification instead.
+ */
+export function isPendingInvitePlaceholder(account: {
+  readonly status: string;
+  readonly hasPassword: boolean;
+  readonly externalId: string | null;
+}): boolean {
+  if (account.status !== 'invited' || account.hasPassword) return false;
+  return account.externalId === null || account.externalId.startsWith(INVITE_PLACEHOLDER_PREFIX);
+}
+
+/**
  * Whether an existing account found by an invite's email lookup may be bound
  * to the invite (#856). There is no `email_verified` column, so this reads
  * the evidence the account's history leaves:
@@ -77,10 +93,10 @@ export async function isInviteBindable(db: Pick<Database, 'select'>, userId: str
     .where(eq(users.id, userId))
     .limit(1);
   if (!account) return false;
-  if (account.status === 'invited') {
-    if (account.hasPassword) return false;
-    return account.externalId === null || account.externalId.startsWith(INVITE_PLACEHOLDER_PREFIX);
-  }
+  // A self-deleted account (#1049) is never re-bound: an invite or SCIM
+  // provisioning must not quietly give it a membership again.
+  if (account.status === 'deleted') return false;
+  if (account.status === 'invited') return isPendingInvitePlaceholder(account);
   if (account.hasPassword) return true;
   const [identity] = await db
     .select({ id: userIdentities.id })

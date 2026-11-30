@@ -30,6 +30,99 @@ components:
       schema: { type: string }
       description: Active tenant id. Required for every authenticated endpoint.
   schemas:
+    CommerceSyncCounts:
+      type: object
+      properties:
+        created: { type: integer }
+        updated: { type: integer }
+        deleted: { type: integer }
+    ExperimentArmInput:
+      type: object
+      required: [key]
+      additionalProperties: false
+      properties:
+        key: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,39}$', description: 'One arm must be `control`' }
+        name: { type: string }
+        weight: { type: integer, minimum: 0, maximum: 100, default: 50 }
+        overrides: { type: object, description: 'Page: `{ title?, layoutConfig? }`; item: partial `data`. Empty for `control`.' }
+    ExperimentInput:
+      type: object
+      required: [key, name, subjectType, subjectId, goal, arms]
+      additionalProperties: false
+      properties:
+        key: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,39}$' }
+        name: { type: string }
+        hypothesis: { type: string }
+        subjectType: { type: string, enum: [page, item] }
+        subjectId: { type: string }
+        goal: { type: string }
+        minSampleSize: { type: integer, minimum: 10, default: 100 }
+        arms: { type: array, minItems: 2, maxItems: 4, items: { $ref: '#/components/schemas/ExperimentArmInput' } }
+    ExperimentReport:
+      type: object
+      properties:
+        arms:
+          type: array
+          items:
+            type: object
+            properties:
+              key: { type: string }
+              exposures: { type: integer }
+              conversions: { type: integer }
+              rate: { type: number }
+              uplift: { type: number, nullable: true }
+              z: { type: number, nullable: true }
+              pValue: { type: number, nullable: true }
+              significant: { type: boolean }
+        totals: { type: object, properties: { exposures: { type: integer }, conversions: { type: integer } } }
+        sampleReached: { type: boolean }
+        recommendation: { type: object, nullable: true, properties: { arm: { type: string }, reason: { type: string } } }
+    AudienceRules:
+      type: object
+      required: [conditions]
+      properties:
+        match: { type: string, enum: [all, any], default: all }
+        conditions:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            required: [attribute, op]
+            properties:
+              attribute: { type: string, description: 'country | locale | utm.<source|medium|campaign|term|content> | attr.<name>' }
+              op: { type: string, enum: [eq, neq, in, nin, prefix, exists] }
+              value: { description: 'string, or string[] for in/nin; omitted for exists' }
+    AudienceInput:
+      type: object
+      properties:
+        key: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,39}$' }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        rules: { $ref: '#/components/schemas/AudienceRules' }
+        priority: { type: integer, minimum: 0, maximum: 10000, default: 100 }
+        enabled: { type: boolean, default: true }
+    Audience:
+      allOf:
+        - $ref: '#/components/schemas/AudienceInput'
+        - type: object
+          properties:
+            id: { type: string }
+            needsConsent: { type: boolean }
+            createdAt: { type: string, format: date-time }
+            updatedAt: { type: string, format: date-time }
+    ContentVariant:
+      type: object
+      properties:
+        id: { type: string }
+        subjectType: { type: string, enum: [page, item] }
+        subjectId: { type: string }
+        audienceId: { type: string }
+        overrides: { type: object }
+        status: { type: string, enum: [draft, published] }
+        createdBy: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
     FigmaImportInput:
       type: object
       required: [url]
@@ -2778,6 +2871,388 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+  /integrations/commerce:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+    get:
+      summary: Commerce providers and connection state (#764, site admin)
+      description: Never returns a secret; `webhookUrl` is the URL to register at the provider.
+      responses:
+        '200': { description: '`{ data: { providers: [{ provider, connected, apiUrl? | shopDomain?, webhookUrl }], collections } }`' }
+  /integrations/commerce/{provider}:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: provider, in: path, required: true, schema: { type: string, enum: [medusa, shopify] } }
+    put:
+      summary: Connect a commerce provider (credentials stored encrypted, checked first)
+      parameters:
+        - { name: verify, in: query, schema: { type: string, enum: ['false'] }, description: Skip the credential check }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  title: Medusa
+                  required: [apiUrl, apiKey, webhookSecret]
+                  additionalProperties: false
+                  properties: { apiUrl: { type: string, format: uri }, apiKey: { type: string, minLength: 8 }, webhookSecret: { type: string, minLength: 8 } }
+                - type: object
+                  title: Shopify
+                  required: [shopDomain, accessToken, webhookSecret]
+                  additionalProperties: false
+                  properties: { shopDomain: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}\.myshopify\.com$' }, accessToken: { type: string, minLength: 8 }, webhookSecret: { type: string, minLength: 8 } }
+      responses:
+        '200': { description: Connected; `createdCollections` lists the synced collections and block templates created on first connect }
+        '400': { description: VALIDATION, COMMERCE_CONFIG_INVALID }
+        '404': { description: Unknown provider }
+        '422': { description: COMMERCE_CREDENTIALS_REJECTED }
+        '502': { description: COMMERCE_UNAVAILABLE, COMMERCE_UNREACHABLE (incl. private / loopback / metadata URLs) }
+    delete:
+      summary: Disconnect a commerce provider
+      responses:
+        '200': { description: '`{ data: { provider, connected: false } }`' }
+  /integrations/commerce/{provider}/sync:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: provider, in: path, required: true, schema: { type: string, enum: [medusa, shopify] } }
+    post:
+      summary: Full sync of products and promotions; prunes rows the provider no longer has
+      responses:
+        '200':
+          description: Counts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      products: { $ref: '#/components/schemas/CommerceSyncCounts' }
+                      promotions: { $ref: '#/components/schemas/CommerceSyncCounts' }
+                      truncated: { type: boolean }
+        '404': { description: COMMERCE_NOT_CONFIGURED }
+        '422': { description: COMMERCE_CREDENTIALS_REJECTED }
+        '429': { description: COMMERCE_RATE_LIMITED }
+        '502': { description: COMMERCE_UNAVAILABLE, COMMERCE_UNREACHABLE }
+  /commerce-webhooks/{site_id}/{provider}:
+    post:
+      summary: Provider webhook (#764) — public, signed
+      description: >-
+        Medusa: `X-Lumi-Signature: sha256=<hex HMAC-SHA256 of the raw body>` and
+        `{ event, data: { id } }`. Shopify: `X-Shopify-Hmac-Sha256` (base64) and
+        `X-Shopify-Topic` `products/create|update|delete`. The event only names
+        the product; it is re-read from the provider. Rate-limited.
+      security: []
+      parameters:
+        - { name: site_id, in: path, required: true, schema: { type: string } }
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [medusa, shopify] } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses:
+        '200': { description: '`{ data: { product, result } }` (created / updated / deleted / missing), `{ data: { promotions } }`, or `{ data: { ignored } }`' }
+        '401': { description: INVALID_SIGNATURE }
+        '404': { description: Unknown site or provider, or the provider is not connected }
+  /personalisation/audiences:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+    get:
+      summary: List audiences (site admin, #762)
+      responses:
+        '200':
+          description: Audiences by priority, with `needsConsent` when a rule uses UTM or custom attributes
+          content:
+            application/json:
+              schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/Audience' } } } }
+    post:
+      summary: Create an audience
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AudienceInput' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Audience' } } } } } }
+        '400': { description: VALIDATION (key format, rule attributes/operators) }
+        '409': { description: AUDIENCE_EXISTS }
+  /personalisation/audiences/{id}:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      summary: Update an audience (partial)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AudienceInput' }
+      responses:
+        '200': { description: Updated }
+        '404': { description: NOT_FOUND }
+        '409': { description: AUDIENCE_EXISTS }
+    delete:
+      summary: Delete an audience and its variants
+      responses:
+        '200': { description: '`{ data: null }`' }
+        '404': { description: NOT_FOUND }
+  /personalisation/variants:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+    get:
+      summary: List content variants
+      parameters:
+        - { name: subjectType, in: query, schema: { type: string, enum: [page, item] } }
+        - { name: subjectId, in: query, schema: { type: string } }
+        - { name: audienceId, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Variants, content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/ContentVariant' } } } } } } }
+    post:
+      summary: Create a variant of a page or item for one audience
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subjectType, subjectId, audienceId, overrides]
+              additionalProperties: false
+              properties:
+                subjectType: { type: string, enum: [page, item] }
+                subjectId: { type: string, description: Page id or item id }
+                audienceId: { type: string }
+                overrides: { type: object, description: 'Page: `{ title?, layoutConfig? }`. Item: data fields (not id/status/sort/createdAt/updatedAt).' }
+                status: { type: string, enum: [draft, published], default: draft }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/ContentVariant' } } } } } }
+        '400': { description: VALIDATION }
+        '404': { description: SUBJECT_NOT_FOUND or AUDIENCE_NOT_FOUND }
+        '409': { description: VARIANT_EXISTS }
+        '413': { description: OVERRIDES_TOO_LARGE (64 KiB) }
+  /personalisation/variants/{id}:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      summary: Update a variant's overrides or status
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                overrides: { type: object }
+                status: { type: string, enum: [draft, published] }
+      responses:
+        '200': { description: Updated }
+        '404': { description: NOT_FOUND }
+    delete:
+      summary: Delete a variant
+      responses:
+        '200': { description: '`{ data: null }`' }
+        '404': { description: NOT_FOUND }
+  /experiments:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+    get:
+      summary: List A/B experiments (#763, site admin)
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [draft, running, stopped, completed] } }
+      responses:
+        '200': { description: '`{ data: Experiment[] }`' }
+    post:
+      summary: Create an A/B experiment (draft) with its arms
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExperimentInput' }
+      responses:
+        '201': { description: The experiment with its arms }
+        '400': { description: VALIDATION (arms need one `control` without overrides, 2–4 arms, overrides fit the subject) }
+        '404': { description: SUBJECT_NOT_FOUND }
+        '409': { description: EXPERIMENT_KEY_TAKEN }
+  /experiments/{id}:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Experiment with its arms and report
+      responses:
+        '200': { description: '`{ data: Experiment & { arms, report } }`' }
+        '404': { description: NOT_FOUND }
+    patch:
+      summary: Update name, hypothesis, goal, minSampleSize; arms only while draft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: { type: string }
+                hypothesis: { type: string, nullable: true }
+                goal: { type: string }
+                minSampleSize: { type: integer, minimum: 10 }
+                arms: { type: array, minItems: 2, maxItems: 4, items: { $ref: '#/components/schemas/ExperimentArmInput' } }
+      responses:
+        '200': { description: The updated experiment }
+        '409': { description: INVALID_STATE (completed, or arms outside draft) }
+    delete:
+      summary: Delete an experiment that is not running
+      responses:
+        '200': { description: '`{ data: { id, deleted: true } }`' }
+        '409': { description: INVALID_STATE }
+  /experiments/{id}/start:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Start splitting traffic (draft or stopped → running)
+      responses:
+        '200': { description: The running experiment }
+        '404': { description: NOT_FOUND, SUBJECT_NOT_FOUND }
+        '409': { description: INVALID_STATE, SUBJECT_BUSY (one running experiment per subject), TOO_MANY_RUNNING (5 per site) }
+  /experiments/{id}/stop:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Stop splitting traffic (running → stopped)
+      responses:
+        '200': { description: The stopped experiment }
+        '409': { description: INVALID_STATE }
+  /experiments/{id}/report:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Insights report — per-arm rates, uplift and significance against control, recommendation, daily series
+      responses:
+        '200':
+          description: Report
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      experiment: { type: object }
+                      report: { $ref: '#/components/schemas/ExperimentReport' }
+                      daily:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            day: { type: string, format: date }
+                            armKey: { type: string }
+                            kind: { type: string, enum: [exposure, conversion] }
+                            count: { type: integer }
+        '404': { description: NOT_FOUND }
+  /experiments/{id}/promote:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Request promotion of an arm — parks a promoteExperimentWinner approval (HITL), never promotes directly
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [arm]
+              additionalProperties: false
+              properties:
+                arm: { type: string }
+                rationale: { type: string, maxLength: 2000 }
+      responses:
+        '202': { description: '`{ data: { status: pending_approval, approvalId } }`' }
+        '403': { description: DENIED }
+        '404': { description: NOT_FOUND, ARM_NOT_FOUND }
+        '409': { description: INVALID_STATE }
+  /experiment-events/{site_id}:
+    post:
+      summary: Public beacon — report experiment exposures and conversions (#763)
+      description: >-
+        Unauthenticated, rate-limited. Needs `X-Lumi-Consent analytics` and the
+        `X-Lumi-Visitor` the page was delivered with; bots, DNT and Sec-GPC are
+        dropped. Counted per visitor (stored as SHA-256 of experiment id + visitor
+        id): one exposure, only in the arm deterministic assignment gives the
+        visitor (replays are no-ops), and at most one conversion, which must carry
+        the experiment's goal and follow an exposure of the same arm, so
+        conversions never exceed exposures.
+      security: []
+      parameters:
+        - { name: site_id, in: path, required: true, schema: { type: string } }
+        - { name: X-Lumi-Consent, in: header, schema: { type: string }, description: Must include `analytics` }
+        - { name: X-Lumi-Visitor, in: header, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,128}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [events]
+              additionalProperties: false
+              properties:
+                events:
+                  type: array
+                  minItems: 1
+                  maxItems: 10
+                  items:
+                    type: object
+                    required: [experiment, arm, kind]
+                    additionalProperties: false
+                    properties:
+                      experiment: { type: string }
+                      arm: { type: string }
+                      kind: { type: string, enum: [exposure, conversion] }
+                      goal: { type: string, description: Required when `kind` is `conversion`; must equal the experiment's goal to count }
+      responses:
+        '204': { description: Accepted (also when not counted) }
+        '400': { description: 'INVALID_BODY (incl. a conversion without `goal`), VISITOR_REQUIRED' }
+  /personalisation/exposures:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+    get:
+      summary: Daily exposure counts per page and audience
+      description: Counted on delivery only with analytics consent (`X-Lumi-Consent analytics`, no DNT / Sec-GPC). `audienceKey` `_` is the default content.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: Defaults to 29 days before `to` }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Defaults to today (UTC) }
+        - { name: subjectType, in: query, schema: { type: string, enum: [page, item] } }
+        - { name: subjectId, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Rows plus `meta.totals` per audience key
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        day: { type: string, format: date }
+                        subjectType: { type: string }
+                        subjectId: { type: string }
+                        audienceKey: { type: string }
+                        count: { type: integer }
+                  meta:
+                    type: object
+                    properties:
+                      from: { type: string }
+                      to: { type: string }
+                      totals: { type: object, additionalProperties: { type: integer } }
+        '400': { description: VALIDATION (dates, range over 366 days) }
   /integrations/figma:
     parameters:
       - $ref: '#/components/parameters/SiteHeader'

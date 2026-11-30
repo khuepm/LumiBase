@@ -1,10 +1,10 @@
 ---
 version: 30
-lastUpdated: 2026-11-29T02:51:07.480Z
+lastUpdated: 2026-11-29T15:16:57.799Z
 sourceLang: en
-contentHash: 9896bac71c698cdf
-codeVerified: 2026-11-29T02:51:07.480Z
-codeVerifiedHash: 9896bac71c698cdf
+contentHash: 629f67fb2e1ed0cf
+codeVerified: 2026-11-29T15:16:57.799Z
+codeVerifiedHash: 629f67fb2e1ed0cf
 codeVerifiedClaims: 24
 ---
 
@@ -38,6 +38,8 @@ Schema files are split by domain:
 | `imports.ts` | `lumibase_import_jobs` |
 | `locale-generation.ts` | `lumibase_locale_generation_jobs`, `lumibase_translation_suggestions` |
 | `activation.ts` | `lumibase_activation_milestones`, `lumibase_telemetry_state` |
+| `personalisation.ts` | `lumibase_audiences`, `lumibase_content_variants`, `lumibase_variant_exposures` |
+| `experiments.ts` | `lumibase_experiments`, `lumibase_experiment_arms`, `lumibase_experiment_participants` |
 
 Migrations live in `packages/database/migrations/` and `packages/database/drizzle/`.
 
@@ -301,6 +303,28 @@ When seeding local/staging/prod, seed system collection permissions explicitly. 
 ### `upload_claims`
 - `siteId`, `storageKey` (primary key together), `principal` (`user:<id>` or `api_key:<id>`), `state` (`issued` → `uploading` → `uploaded` → `registered`), `createdAt`, `expiresAt`. Migration `0045`.
 - One row per key `POST /files/presigned-url` issues (#993): only that principal can register the key, once, after its upload finished, and a registered key refuses further signed PUTs. Swept after 24 hours. See [upload security](./security/upload-security.md).
+
+## Personalisation (`personalisation.ts`, #762)
+
+### `audiences`
+- `id`, `siteId`, `key` (unique per site), `name`, `description`, `rules jsonb` (`{ match, conditions[] }`), `priority`, `enabled`, `createdAt`, `updatedAt`.
+
+### `content_variants`
+- `id`, `siteId`, `subjectType` (`page`/`item`), `subjectId` (page id or item id), `audienceId` (FK cascade), `overrides jsonb`, `status` (`draft`/`published`), `createdBy`, `createdAt`, `updatedAt`. Unique `(siteId, subjectType, subjectId, audienceId)`.
+
+### `variant_exposures`
+- `id`, `siteId`, `day`, `subjectType`, `subjectId`, `audienceKey` (`_` = default content), `count`, `updatedAt`. Unique `(siteId, day, subjectType, subjectId, audienceKey)`; incremented only with analytics consent, no visitor data. Migration `0046_personalisation`. See [Personalisation](./features/personalisation.md).
+
+## A/B experiments (`experiments.ts`, #763)
+
+### `experiments`
+- `id`, `siteId`, `key` (unique per site), `name`, `hypothesis`, `subjectType` (`page`/`item`), `subjectId`, `goal`, `status` (`draft`/`running`/`stopped`/`completed`), `minSampleSize`, `startedAt`, `endedAt`, `winnerArm`, `createdBy`, `createdAt`, `updatedAt`.
+
+### `experiment_arms`
+- `id`, `siteId`, `experimentId` (FK cascade), `key` (`control` or another key), `name`, `weight`, `overrides jsonb`, `createdAt`, `updatedAt`. Unique `(siteId, experimentId, key)`.
+
+### `experiment_participants`
+- `id`, `siteId`, `experimentId` (FK cascade), `visitorHash` (SHA-256 of `<experiment id>:<visitor id>`; the visitor id itself is never stored), `armKey`, `exposedAt`, `convertedAt`. Unique `(siteId, experimentId, visitorHash)`: one exposure per visitor, and at most one conversion, set only on an existing exposure of the same arm. Written only with analytics consent. Migration `0047_experiments`. See [A/B experiments](./features/experiments.md).
 
 ## 5. UX state (`platform.ts`)
 
@@ -600,8 +624,8 @@ AAD-bound to `{ siteId, integrationId, field }`); plaintext is never stored.
 
 Each site's private template catalog (#902, epic #900) and install plans
 (#903). Every table carries `site_id` (cascade) and is registered for RLS.
-Migrations `0046_backend_templates`, `0047_backend_template_plans`,
-`0048_backend_template_installations`, `0049_backend_template_review_hardening`.
+Migrations `0052_backend_templates`, `0053_backend_template_plans`,
+`0054_backend_template_installations`, `0055_backend_template_review_hardening`.
 
 | Table (physical) | Purpose | Key columns |
 |-------|---------|-------------|

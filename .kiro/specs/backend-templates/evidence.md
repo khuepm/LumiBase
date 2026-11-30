@@ -88,7 +88,7 @@ Run on 2026-11-19 against PostgreSQL 16.15:
    - Result: the hash is identical before and after (`90f52c5c599ecb125a186f18066bbd03`), and there are 0 templates, plans and installations.
    - The re-run reports "Nothing to apply: the schema is already current."
 3. **Backfill:** none needed. The tables are new, and no existing row is rewritten.
-4. **Numbering:** migrations `0044`–`0046` were numbered after the epic base. Syncing with `main` (2026-11-29), where `0044_refresh_token_amr` and `0045_upload_claims` had landed, renumbered them `0046`–`0048`; the review hardening adds `0049`.
+4. **Numbering:** migrations `0044`–`0046` were numbered after the epic base. Syncing with `main` (2026-11-29), where `0044_refresh_token_amr` and `0045_upload_claims` had landed, renumbered them `0046`–`0048`; the review hardening adds `0049`. For v2.4.0 (#1089, 2026-12-01) main had taken `0046`–`0047` and epic #670 takes `0048`–`0051`, so the four migrations are `0052`–`0055`.
 
 ### Re-run after syncing with `main` (2026-11-29, PostgreSQL 16)
 

@@ -16,6 +16,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 vi.mock('../passkeys-section', () => ({ PasskeysSection: () => null }));
 vi.mock('../sessions-section', () => ({ SESSIONS_QUERY_KEY: ['me-sessions'], SessionsSection: () => null }));
 vi.mock('../change-password-section', () => ({ ChangePasswordSection: () => null }));
+vi.mock('../delete-account-section', () => ({ DeleteAccountSection: () => null }));
 vi.mock('../security-history-section', () => ({
   SECURITY_HISTORY_QUERY_KEY: ['me-security-history'],
   SecurityHistorySection: () => null,

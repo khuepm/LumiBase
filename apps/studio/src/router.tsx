@@ -90,6 +90,7 @@ const MissionControlConstitutionPage = lazy(() => import('./modules/mission-cont
 const MissionControlSkillsPage = lazy(() => import('./modules/mission-control/skills-page').then((m) => ({ default: m.SkillsPage })));
 const InsightsListPage = lazy(() => import('./modules/insights/list-page').then((m) => ({ default: m.InsightsListPage })));
 const InsightsDashboardPage = lazy(() => import('./modules/insights/dashboard-page').then((m) => ({ default: m.DashboardViewPage })));
+const InsightsExperimentsPage = lazy(() => import('./modules/insights/experiments-page').then((m) => ({ default: m.ExperimentsPage })));
 const UsersLayout = lazy(() => import('./modules/users/layout').then((m) => ({ default: m.UsersLayout })));
 const TeamsPage = lazy(() => import('./modules/users/teams-page').then((m) => ({ default: m.TeamsPage })));
 const UsersPage = lazy(() => import('./modules/users/users-page').then((m) => ({ default: m.UsersPage })));
@@ -128,6 +129,7 @@ let setupBackupCodes: readonly string[] = [];
 // run `SetupStateGate` (which 404s an initialized instance). See design §5.1.
 // ---------------------------------------------------------------------------
 const BackupCodePage = lazy(() => import('./modules/recovery/backup-code-page').then((m) => ({ default: m.BackupCodePage })));
+const AcceptInvitePage = lazy(() => import('./modules/auth/accept-invite-page').then((m) => ({ default: m.AcceptInvitePage })));
 const ForgotPathPage = lazy(() => import('./modules/recovery/forgot-path-page').then((m) => ({ default: m.ForgotPathPage })));
 
 // ---------------------------------------------------------------------------
@@ -483,6 +485,14 @@ const adminPathRecoveryForgotPathRoute = createRoute({
   getParentRoute: () => publicLayoutRoute,
   path: '/$adminPath/recovery/forgot-path',
   component: withSuspense(ForgotPathPage),
+});
+
+// Public: an invited teammate sets their first password from the invite email
+// link. Like recovery, it runs without a session and outside the setup gate.
+const acceptInviteRoute = createRoute({
+  getParentRoute: () => publicLayoutRoute,
+  path: '/accept-invite',
+  component: withSuspense(AcceptInvitePage),
 });
 
 const adminLoginRoute = createRoute({
@@ -1218,6 +1228,19 @@ const insightsRoute = createRoute({
   component: withSuspense(InsightsListPage),
 });
 
+// A/B experiment reports (#763). Static segment, so it wins over `$dashboardId`.
+const insightsExperimentsRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/insights/experiments',
+  component: withSuspense(InsightsExperimentsPage),
+});
+
+const adminPathInsightsExperimentsRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/$adminPath/insights/experiments',
+  component: withSuspense(InsightsExperimentsPage),
+});
+
 const insightsDashboardRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/insights/$dashboardId',
@@ -1533,8 +1556,10 @@ const routeTree = rootRoute.addChildren([
     adminPathMissionControlConstitutionRoute,
     adminPathMissionControlSkillsRoute,
     insightsRoute,
+    insightsExperimentsRoute,
     insightsDashboardRoute,
     adminPathInsightsRoute,
+    adminPathInsightsExperimentsRoute,
     adminPathInsightsDashboardRoute,
     cdcRoute,
     cdcNewRoute,
@@ -1634,6 +1659,7 @@ const routeTree = rootRoute.addChildren([
     recoveryForgotPathRoute,
     adminPathRecoveryBackupCodeRoute,
     adminPathRecoveryForgotPathRoute,
+    acceptInviteRoute,
     adminLoginRoute,
   ]),
 ]);

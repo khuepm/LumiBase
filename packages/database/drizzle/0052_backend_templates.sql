@@ -1,4 +1,4 @@
--- 0046_backend_templates — private backend template catalog (#902, epic #900 BT02).
+-- 0052_backend_templates — private backend template catalog (#902, epic #900 BT02).
 --
 -- Two new site-scoped tables; additive only, no backfill (existing sites get
 -- no template and no content):
