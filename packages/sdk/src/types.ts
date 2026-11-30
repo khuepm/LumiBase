@@ -528,6 +528,26 @@ export interface ListItemsParams {
 
 export type PublicationState = 'live' | 'preview' | 'all';
 
+/** A revision named in a comparison (#686). */
+export interface RevisionRef {
+  id: string;
+  createdAt: string;
+  userId: string | null;
+  authorType: string;
+  staged: boolean;
+}
+
+/** `items(name).compareRevisions()` result (#686). */
+export interface RevisionComparison {
+  /** `null` = the empty state before the item existed. */
+  from: RevisionRef | null;
+  /** `'current'` = the live item. */
+  to: RevisionRef | 'current';
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+  changes: Array<{ key: string; state: 'added' | 'removed' | 'changed' | 'unchanged'; before: unknown; after: unknown }>;
+}
+
 /** Options for `items(name).duplicate()` — `POST /items/:collection/:id/duplicate` (#689). */
 export interface DuplicateItemOptions {
   /** `reference` (default) copies m2m links; `deep` also copies o2m children; `none` copies the item alone. */
@@ -1668,6 +1688,56 @@ export interface DamSettingsResource {
   stripGpsOnPublic: boolean;
   extractMetadata: boolean;
   scan: { enabled: boolean; provider: "http"; onError: "quarantine" | "allow" };
+  /** Video pipeline (#871): transcoding through the deployment's provider. */
+  video: { enabled: boolean; signedPlayback: boolean; playbackTtlSeconds: number };
+}
+
+export type VideoStatus = "uploaded" | "processing" | "ready" | "failed";
+
+/** Processing state of a video file (#871). */
+export interface VideoAssetResource {
+  fileId: string;
+  fileVersion: number;
+  provider: string;
+  status: VideoStatus;
+  error: string | null;
+  attempts: number;
+  durationMs: number | null;
+  width: number | null;
+  height: number | null;
+  renditions: Array<{ width: number; height: number; bitrate?: number }>;
+  signedPlayback: boolean;
+  submittedAt: string | null;
+  readyAt: string | null;
+  updatedAt: string;
+}
+
+/** HLS manifest + poster of a ready video; provider-signed URLs expire at `expiresAt`. */
+export interface VideoPlaybackResource {
+  hls: string;
+  poster: string | null;
+  expiresAt: string | null;
+  durationMs: number | null;
+  width: number | null;
+  height: number | null;
+}
+
+export type CaptionKind = "subtitles" | "captions" | "descriptions" | "chapters";
+
+/** A caption / subtitle track of a video: a WebVTT file linked for one locale and kind (#871). */
+export interface CaptionTrackResource {
+  id: string;
+  fileId: string;
+  captionFileId: string;
+  locale: string;
+  kind: CaptionKind;
+  label: string;
+  isDefault: boolean;
+  /** Version-pinned delivery URL of the WebVTT file; null when the caller cannot see it. */
+  src: string | null;
+  captionVersion: number | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface UploadTypeCatalogueEntry {

@@ -17,12 +17,14 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   GripVertical,
+  LayoutDashboard,
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/cn';
 import { NotificationsPanel } from '@/components/notifications-panel';
+import { AIAssistant } from '@/components/ai-assistant';
 import { ReleaseUpdateNotice } from '@/components/release-update-notice';
 import { ConnectionStatusDot } from '@/components/connection-status-dot';
 import { MissionControlBadge, ModuleNavItem, type ModuleDef } from '@/components/module-nav-item';
@@ -41,6 +43,8 @@ import { mePreferencesQueryOptions, permissionsQueryOptions } from '@/lib/me-que
 
 const MODULES: ModuleDef[] = [
   { id: 'content', label: 'Content', icon: FileText, to: '/' },
+  // Studio home dashboard with a layout composer (#691).
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, to: '/dashboard' },
   { id: 'pages', label: 'Pages', icon: LayoutTemplate, to: '/pages' },
   { id: 'files', label: 'Files', icon: Layers, to: '/files' },
   { id: 'users', label: 'Users', icon: Users, to: '/users' },
@@ -194,7 +198,9 @@ export function AppShell({ children }: AppShellProps) {
   const appPath = adminBase && location.pathname.startsWith(adminBase)
     ? location.pathname.slice(adminBase.length) || '/'
     : location.pathname;
-  const activeModule = appPath.startsWith('/data-model')
+  const activeModule = appPath.startsWith('/dashboard')
+    ? 'dashboard'
+    : appPath.startsWith('/data-model')
     ? 'data-model'
     : appPath.startsWith('/mission-control')
       ? 'mission-control'
@@ -326,6 +332,9 @@ export function AppShell({ children }: AppShellProps) {
 
       {/* Mobile Bottom Nav — replaces the sidebar on small screens */}
       <BottomNav activeModule={activeModule} adminBase={adminBase} />
+
+      {/* Copilot chat (floating). Images / PDFs can be attached to a turn (#709). */}
+      <AIAssistant />
 
       {paletteOpen && (
         <Suspense fallback={null}>
