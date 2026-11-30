@@ -393,6 +393,13 @@
       "when": 1796889600000,
       "tag": "0055_backend_template_review_hardening",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1796976000000,
+      "tag": "0056_dashboard_layouts",
+      "breakpoints": true
     }
   ]
 }
