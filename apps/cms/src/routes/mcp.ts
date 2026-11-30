@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import { retrievalServiceForRequest } from '../services/retrieval-request';
 import { organizations } from '@lumibase/database';
 import { systemDbFor } from '../middleware/db';
 import { organizationActorFromAuth, resolveOrganizationActorRole } from '../services/organization-operations';
@@ -129,6 +130,7 @@ async function handleMcp(c: Context<AppEnv>) {
   const backendTemplates = backendTemplateToolsFor(c);
   const templateToolNames = new Set<string>(BACKEND_TEMPLATE_TOOL_NAMES);
   const harness = new AISecureHarness({
+    retrieval: retrievalServiceForRequest(c),
     db,
     siteId,
     organizationId,

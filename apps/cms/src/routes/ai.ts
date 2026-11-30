@@ -1,4 +1,5 @@
 import { publicLLMFailure } from '../services/llm-provider';
+import { retrievalServiceForRequest } from '../services/retrieval-request';
 import { aiApprovals, aiConversations, aiMessages } from '@lumibase/database';
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
@@ -178,6 +179,7 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
   });
 
   return new AISecureHarness({
+    retrieval: retrievalServiceForRequest(c),
     db,
     siteId,
     schemaService: new SchemaService({ db, siteId, cache: runtime.cache }),
@@ -442,6 +444,7 @@ aiRouter.post('/chat', async (c) => {
     const itemService = itemServiceForRequest(c);
 
     const harness = new AISecureHarness({
+      retrieval: retrievalServiceForRequest(c),
       db,
       siteId,
       schemaService,
