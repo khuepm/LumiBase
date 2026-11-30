@@ -9,6 +9,10 @@ import viBundle from '@/locales/vi/release-flags.json';
  * locale under the `releaseFlags` namespace (`locales/{en,vi}/release-flags.json`).
  * Without an initialised i18next instance (component tests) the English
  * bundle is used, so the page never renders raw keys.
+ *
+ * The bundles are registered by `useReleaseFlagsT` on first use rather than at
+ * i18n start-up, so they ship in the page's lazy chunk and stay out of the
+ * initial Studio bundle (budget: `apps/studio/bundle-budget.json`).
  */
 
 export const RELEASE_FLAGS_NS = 'releaseFlags';
@@ -44,6 +48,8 @@ function interpolate(template: string, vars: Vars = {}): string {
 export type ReleaseFlagsT = (key: string, vars?: Vars) => string;
 
 export function useReleaseFlagsT(): ReleaseFlagsT {
+  const { i18n: instance } = useTranslation();
+  if (instance?.isInitialized) registerReleaseFlagBundles(instance);
   const { t, i18n } = useTranslation(RELEASE_FLAGS_NS);
   return useCallback(
     (key: string, vars?: Vars) => {
