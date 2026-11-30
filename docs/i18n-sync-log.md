@@ -2,6 +2,22 @@
 
 Append-only history of automated EN ⇄ VI documentation syncs. Each run records language detection, preserved content and translation actions so no source content is silently lost.
 
+## 2026-11-30T18:37:47.688Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 223
+
+Summary — up-to-date: 220, translated: 0, preserved: 0, conflicts: 0, planned: 3
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `api/hono-api-spec.md` | en → vi | source changed since last sync |
+| `data-model.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
 ## 2026-11-30T18:14:18.036Z — mode `preserve-only` (effective `preserve-only`)
 
 Engine: `claude` · API key: absent · files scanned: 222
