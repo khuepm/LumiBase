@@ -150,6 +150,16 @@ describe.skipIf(!hasDbIntegrationUrl)('pgvector retrieval engine (R05) — DB in
     expect(await count(OTHER)).toBe(1);
   });
 
+  it('rls-policies.sql puts the table under site isolation when it exists', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const file = readFileSync(resolve(__dirname, '../../../../../packages/database/migrations/rls-policies.sql'), 'utf8');
+    await db.execute(sql.raw(file));
+    const result = await db.execute(sql`SELECT policyname FROM pg_policies WHERE tablename = 'lumibase_retrieval_chunks' ORDER BY policyname`);
+    const rows = (Array.isArray(result) ? result : (result as { rows?: unknown[] }).rows ?? []) as Array<{ policyname: string }>;
+    expect(rows.map((r) => r.policyname)).toEqual(['site_isolation', 'site_isolation_permit']);
+  });
+
   it('RetrievalService on the pgvector engine re-authorizes every hit', async () => {
     const embedder = hashedEmbedder(1024);
     await index(embedder);

@@ -782,6 +782,13 @@ export const aiAutomationActions = pgTable(
 // Governed retrieval — pgvector chunk store (ADR-016, R05 #1032)
 // ---------------------------------------------------------------------------
 
+/**
+ * Tables that exist only where the extension they need is installed
+ * (migration 0058 skips them otherwise). Schema-drift checks treat their
+ * absence as expected; `rls-policies.sql` keeps the same list.
+ */
+export const OPTIONAL_EXTENSION_TABLES: readonly string[] = ['lumibase_retrieval_chunks'];
+
 /** pgvector `vector` without a fixed size: each row records its own model and size. */
 const pgVector = customType<{ data: number[]; driverData: string }>({
   dataType: () => 'vector',
