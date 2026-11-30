@@ -5,6 +5,7 @@ import {
   type DatabaseRoute,
   type DatabaseTarget,
   type GuardScope,
+  type TargetLease,
   type TenantRef,
 } from '@lumibase/contracts/platform';
 import { formatSafeError } from '@lumibase/contracts/utils';
@@ -70,7 +71,10 @@ function reportDatabaseSeamFailure(operation: string, requestId: string | null, 
   });
 }
 
-/** A value with the shape of a `DatabaseTarget` (an `id` and the two functions). */
+/**
+ * A value with the shape of a `DatabaseTarget` (an `id`, the two functions,
+ * and a `fencing` that is absent, `'required'` or `'none'`).
+ */
 export function isDatabaseTarget(value: unknown): value is DatabaseTarget {
   if (!value || typeof value !== 'object') return false;
   const t = value as Record<string, unknown>;
@@ -78,7 +82,8 @@ export function isDatabaseTarget(value: unknown): value is DatabaseTarget {
     typeof t.id === 'string' &&
     t.id.length > 0 &&
     typeof t.connection === 'function' &&
-    typeof t.hasSystemConnection === 'function'
+    typeof t.hasSystemConnection === 'function' &&
+    (t.fencing === undefined || t.fencing === 'required' || t.fencing === 'none')
   );
 }
 
@@ -153,28 +158,33 @@ export function routeForSite(ctx: CmsSeamContext, siteId: string): Promise<Datab
   return resolveDatabaseRoute(ctx, { siteId, organizationId: null }, null);
 }
 
-/**
- * The targets scheduled work sweeps when a resolver is registered: only valid
- * targets, deduplicated by `id` (first one wins). An empty list, a throw or a
- * timeout yields `[]` and is logged — the runtime database is never added.
- */
-export async function backgroundTargets(ctx: CmsSeamContext): Promise<DatabaseTarget[]> {
+interface TargetListing {
+  targets: DatabaseTarget[];
+  /** Why the list is incomplete (`targets()` failed, or listed a malformed target), or `null`. */
+  error: unknown;
+}
+
+async function listBackgroundTargets(ctx: CmsSeamContext): Promise<TargetListing> {
   let listed: unknown;
   try {
     listed = await withTimeout(Promise.resolve().then(() => resolver().targets(ctx)), 'targets');
   } catch (err) {
     reportDatabaseSeamFailure('targets', ctx.requestId, err);
-    return [];
+    return { targets: [], error: err };
   }
   if (!Array.isArray(listed)) {
-    reportDatabaseSeamFailure('targets', ctx.requestId, new TypeError('targets() did not return an array'));
-    return [];
+    const err = new TypeError('targets() did not return an array');
+    reportDatabaseSeamFailure('targets', ctx.requestId, err);
+    return { targets: [], error: err };
   }
   const seen = new Set<string>();
   const out: DatabaseTarget[] = [];
+  let error: unknown = null;
   for (const target of listed as unknown[]) {
     if (!isDatabaseTarget(target)) {
-      reportDatabaseSeamFailure('targets', ctx.requestId, new TypeError('targets() listed a malformed target; skipped'));
+      const err = new TypeError('targets() listed a malformed target; skipped');
+      reportDatabaseSeamFailure('targets', ctx.requestId, err);
+      error ??= err;
       continue;
     }
     if (seen.has(target.id)) continue;
@@ -186,7 +196,16 @@ export async function backgroundTargets(ctx: CmsSeamContext): Promise<DatabaseTa
       requestId: ctx.requestId,
     });
   }
-  return out;
+  return { targets: out, error };
+}
+
+/**
+ * The targets scheduled work sweeps when a resolver is registered: only valid
+ * targets, deduplicated by `id` (first one wins). An empty list, a throw or a
+ * timeout yields `[]` and is logged — the runtime database is never added.
+ */
+export async function backgroundTargets(ctx: CmsSeamContext): Promise<DatabaseTarget[]> {
+  return (await listBackgroundTargets(ctx)).targets;
 }
 
 /**
@@ -320,31 +339,105 @@ export async function closeDatabaseResolver(): Promise<void> {
 
 /**
  * System-role db on a target listed by `targets()`, for scheduled sweeps.
- * Unguarded: a sweep crosses the target's sites and `targets()` carries no
- * per-site generation. Splitting sweeps per site so each transaction can be
- * guarded is not done yet.
+ * Its statements carry no route guard: a sweep crosses the target's sites and
+ * `targets()` carries no per-site generation. What fences it instead is the
+ * target lease `forEachSweepTarget` holds around the sweep (`leaseTarget`).
+ * Only `forEachSweepTarget` should call it.
  */
 export function databaseForTarget(target: DatabaseTarget): Database {
   return drizzle(targetConnection(target, 'system') as AnySql, { schema }) as unknown as Database;
 }
 
 /**
+ * Whether scheduled work on `target` must be fenced: the target's own
+ * `fencing`, or, when it says nothing, whether the resolver fences requests
+ * (supplies `guardWrite` or `guardRead`).
+ */
+export function targetRequiresFencing(target: DatabaseTarget): boolean {
+  if (target.fencing === 'required') return true;
+  if (target.fencing === 'none') return false;
+  const r = resolver();
+  return typeof r.guardWrite === 'function' || typeof r.guardRead === 'function';
+}
+
+function isTargetLease(value: unknown): value is TargetLease {
+  return !!value && typeof value === 'object' && typeof (value as { release?: unknown }).release === 'function';
+}
+
+async function releaseTargetLease(lease: TargetLease, target: DatabaseTarget, requestId: string | null): Promise<void> {
+  try {
+    await lease.release();
+  } catch (err) {
+    console.error('[lumibase-cms] database target lease release failed', {
+      seam: 'database',
+      target: target.id,
+      requestId,
+      err: formatSafeError(err),
+    });
+  }
+}
+
+/**
+ * The lease a sweep on `target` must hold, or `null` when it needs none (no
+ * `leaseTarget` and the target is not fenced). Throws `DatabaseUnavailable`
+ * when the target requires fencing and the resolver has no `leaseTarget`, or
+ * when `leaseTarget` throws, times out or answers without `release`. A lease
+ * granted after the timeout is released as soon as it arrives.
+ */
+export async function acquireTargetLease(ctx: CmsSeamContext, target: DatabaseTarget): Promise<TargetLease | null> {
+  const r = resolver();
+  const leaseTarget = r.leaseTarget;
+  if (typeof leaseTarget !== 'function') {
+    if (targetRequiresFencing(target)) {
+      throw new DatabaseUnavailable(
+        `Target ${target.id} requires fencing but the resolver supplies no leaseTarget; the sweep is refused on it.`,
+      );
+    }
+    return null;
+  }
+  const pending = Promise.resolve().then(() => leaseTarget.call(r, ctx, target));
+  let answer: unknown;
+  try {
+    answer = await withTimeout(pending, 'leaseTarget');
+  } catch (err) {
+    // A lease that arrives after the timeout is not used; give it back.
+    void pending.then(
+      (late) => (isTargetLease(late) ? releaseTargetLease(late, target, ctx.requestId) : undefined),
+      () => undefined,
+    );
+    const typed = findDatabaseRouteError(err);
+    if (typed) throw typed;
+    throw new DatabaseUnavailable(`The lease on target ${target.id} was refused.`, { cause: err });
+  }
+  if (!isTargetLease(answer)) {
+    throw new DatabaseUnavailable(`leaseTarget returned no lease (with a release function) for target ${target.id}.`);
+  }
+  return answer;
+}
+
+/**
  * Run `work` once per target scheduled work must sweep, with that target's
- * system db. A failure on one target is logged and does not stop the others.
- * With no valid target nothing runs (`backgroundTargets` logs why).
+ * system db, while holding the target's lease when one is needed
+ * (`acquireTargetLease`). A failure on one target — including a refused or
+ * missing lease — is logged and does not stop the others. With no valid
+ * target nothing runs (`backgroundTargets` logs why).
  */
 export async function forEachSweepTarget(
   ctx: CmsSeamContext,
   work: (db: Database, target: DatabaseTarget) => void | Promise<void>,
 ): Promise<void> {
   for (const target of await backgroundTargets(ctx)) {
+    let lease: TargetLease | null = null;
     try {
+      lease = await acquireTargetLease(ctx, target);
       await work(databaseForTarget(target), target);
     } catch (err) {
       console.error('[lumibase-cms] scheduled work failed on a database target', {
         target: target.id,
         err: formatSafeError(err),
       });
+    } finally {
+      if (lease) await releaseTargetLease(lease, target, ctx.requestId);
     }
   }
 }

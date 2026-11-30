@@ -294,28 +294,33 @@ async function main() {
       async () => {
         await background.sweep(async (db) => {
           await runScheduledRotation(db);
-          void runScheduledRefreshTokenPrune(db);
-          // Unregistered presigned uploads older than a day (#993).
-          void import('./services/files/orphan-sweep').then(({ runScheduledOrphanSweep }) =>
-            runScheduledOrphanSweep({ db, storage: runtime.storage }),
-          );
-          // Weekly "what went live" digest to site admins (#989).
-          void import('./modules/content-integrity/digest').then(({ runWeeklyContentDigest }) =>
-            runWeeklyContentDigest({ db, realtime: runtime.realtime }),
-          );
-          void runScheduledReviewRunPurge(db, process.env.DECISION_REVIEW_RETENTION_DAYS);
-          // Opt-in anonymous usage telemetry. Off unless the operator enabled it
-          // AND named an endpoint; when off it touches neither DB nor network.
-          void Promise.all([import('./modules/activation/telemetry'), import('./routes/system')])
-            .then(([{ runScheduledTelemetry }, { resolveBuildMetadata }]) =>
-              runScheduledTelemetry({
-                db,
-                env: process.env,
-                runtime: 'docker',
-                version: resolveBuildMetadata().version,
-              }),
-            )
-            .catch(() => console.error('[telemetry] tick failed'));
+          // The rest of the pass runs concurrently and is awaited here (each
+          // part handles or ignores its own failure, as before), so a
+          // target's sweep lease (`leaseTarget`) covers all of it.
+          await Promise.allSettled([
+            runScheduledRefreshTokenPrune(db),
+            // Unregistered presigned uploads older than a day (#993).
+            import('./services/files/orphan-sweep').then(({ runScheduledOrphanSweep }) =>
+              runScheduledOrphanSweep({ db, storage: runtime.storage }),
+            ),
+            // Weekly "what went live" digest to site admins (#989).
+            import('./modules/content-integrity/digest').then(({ runWeeklyContentDigest }) =>
+              runWeeklyContentDigest({ db, realtime: runtime.realtime }),
+            ),
+            runScheduledReviewRunPurge(db, process.env.DECISION_REVIEW_RETENTION_DAYS),
+            // Opt-in anonymous usage telemetry. Off unless the operator enabled it
+            // AND named an endpoint; when off it touches neither DB nor network.
+            Promise.all([import('./modules/activation/telemetry'), import('./routes/system')])
+              .then(([{ runScheduledTelemetry }, { resolveBuildMetadata }]) =>
+                runScheduledTelemetry({
+                  db,
+                  env: process.env,
+                  runtime: 'docker',
+                  version: resolveBuildMetadata().version,
+                }),
+              )
+              .catch(() => console.error('[telemetry] tick failed')),
+          ]);
         });
       },
       lockOpts,

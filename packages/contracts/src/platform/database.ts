@@ -32,6 +32,28 @@ export interface DatabaseTarget {
   connection(role: DatabaseRole): unknown;
   /** Whether `connection('system')` is a distinct, RLS-bypassing connection. */
   hasSystemConnection(): boolean;
+  /**
+   * Whether scheduled work on this target must be fenced. Scheduled sweeps
+   * write across the target's sites with the system role and no per-site
+   * generation, so with `required` the CMS runs a sweep on this target only
+   * while it holds a lease from {@link DatabaseResolver.leaseTarget}, and
+   * refuses the sweep on this target when the resolver has no `leaseTarget`.
+   *
+   * Omitted: `required` when the resolver supplies `guardWrite` or
+   * `guardRead` (a resolver that fences requests fences sweeps too), `none`
+   * otherwise. Set it to `required` on every target that serves a tenant whose
+   * route says `fencing: 'required'`.
+   */
+  fencing?: 'required' | 'none';
+}
+
+/**
+ * A hold on one target for the duration of one scheduled sweep, returned by
+ * {@link DatabaseResolver.leaseTarget}.
+ */
+export interface TargetLease {
+  /** Called once when the sweep on the target ends, whether it succeeded or not. */
+  release(): Promise<void>;
 }
 
 export interface DatabaseRoute {
@@ -76,6 +98,20 @@ export interface DatabaseResolver<TRuntime = unknown> {
   guardWrite?(tx: unknown, scope: GuardScope, generation: number | null): Promise<void>;
   /** Same as `guardWrite`, at the start of a read transaction. */
   guardRead?(sql: unknown, scope: GuardScope, generation: number | null): Promise<void>;
+  /**
+   * Hold `target` for one scheduled sweep. `targets()` is a snapshot, so a
+   * tenant can start moving off a target after it was listed; while the lease
+   * is held the resolver must not cut any tenant over away from (or onto)
+   * this target, and it must refuse (throw) when a cutover is already under
+   * way or the target stopped serving. The CMS calls `release()` when the
+   * sweep on the target ends. A throw, a timeout or an answer without a
+   * `release` function skips the target and counts as a failed target; the
+   * sweep never runs on it unleased.
+   *
+   * Required for sweeps on a target whose fencing is `required` (see
+   * {@link DatabaseTarget.fencing}); when present it is used on every target.
+   */
+  leaseTarget?(ctx: SeamContext<TRuntime>, target: DatabaseTarget): Promise<TargetLease>;
   /**
    * Release the connections the targets hold. The resolver owns them: the CMS
    * only wraps what `connection()` returns and never opens or closes a client

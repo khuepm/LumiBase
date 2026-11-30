@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { DatabaseResolver, DatabaseTarget } from '@lumibase/contracts/platform';
+import type { DatabaseResolver, DatabaseTarget, TargetLease } from '@lumibase/contracts/platform';
 import type { RuntimeContext } from '@lumibase/runtime';
 import type { WorkerQueueResources } from '../../cloudflare-queue-common';
 import { drainSiteJobs } from '../../cloudflare-queue-common';
 import { dbClientOf } from '../../middleware/db';
 import {
+  acquireTargetLease,
   backgroundTargets,
   databaseSeamEnabled,
   forEachSweepTarget,
+  targetRequiresFencing,
   setDatabaseResolveTimeoutForTests,
   validateDatabaseRoute,
 } from '../database';
@@ -57,6 +59,12 @@ describe('registration', () => {
         database: { ...resolverWith(async () => []), guardWrite: 'yes' } as unknown as DatabaseResolver<RuntimeContext>,
       }),
     ).toThrow(/guardWrite/);
+    resetPlatformSeamsForTests();
+    expect(() =>
+      registerPlatformSeams({
+        database: { ...resolverWith(async () => []), leaseTarget: {} } as unknown as DatabaseResolver<RuntimeContext>,
+      }),
+    ).toThrow(/leaseTarget/);
     expect(databaseSeamEnabled()).toBe(false);
   });
 
@@ -116,6 +124,127 @@ describe('backgroundTargets (scheduled work)', () => {
     const work = vi.fn();
     await forEachSweepTarget(ctx, work);
     expect(work).not.toHaveBeenCalled();
+  });
+});
+
+describe('scheduled sweeps and fencing (target leases)', () => {
+  function fenced(id: string, fencing?: 'required' | 'none'): DatabaseTarget & { conn: { label: string } } {
+    const t = target(id);
+    return fencing ? { ...t, fencing } : t;
+  }
+  const guard = async () => undefined;
+
+  it('a target with an invalid fencing value is malformed and skipped', async () => {
+    const ok = target('ok');
+    const bad = { ...target('bad'), fencing: 'maybe' } as unknown as DatabaseTarget;
+    registerPlatformSeams({ database: resolverWith(async () => [bad, ok]) });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await backgroundTargets(ctx)).toEqual([ok]);
+  });
+
+  it('targetRequiresFencing: the target says so, or else the resolver fences requests', () => {
+    registerPlatformSeams({ database: resolverWith(async () => []) });
+    expect(targetRequiresFencing(fenced('a'))).toBe(false);
+    expect(targetRequiresFencing(fenced('a', 'required'))).toBe(true);
+    resetPlatformSeamsForTests();
+    registerPlatformSeams({ database: { ...resolverWith(async () => []), guardWrite: guard } });
+    expect(targetRequiresFencing(fenced('a'))).toBe(true);
+    expect(targetRequiresFencing(fenced('a', 'none'))).toBe(false);
+  });
+
+  it('refuses to sweep a fenced target when the resolver has no leaseTarget, and still sweeps the others', async () => {
+    const strict = fenced('strict', 'required');
+    const open = fenced('open', 'none');
+    registerPlatformSeams({ database: resolverWith(async () => [strict, open]) });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const seen: string[] = [];
+    await forEachSweepTarget(ctx, (_db, t) => {
+      seen.push(t.id);
+    });
+    expect(seen).toEqual(['open']);
+    expect(errors).toHaveBeenCalledWith(
+      expect.stringContaining('scheduled work failed on a database target'),
+      expect.objectContaining({ target: 'strict' }),
+    );
+  });
+
+  it('a resolver with guards but no leaseTarget gets no unguarded sweep on targets that do not opt out', async () => {
+    const a = fenced('a');
+    registerPlatformSeams({ database: { ...resolverWith(async () => [a]), guardWrite: guard, guardRead: guard } });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const work = vi.fn();
+    await forEachSweepTarget(ctx, work);
+    expect(work).not.toHaveBeenCalled();
+  });
+
+  it('holds the lease for the whole sweep on each target and releases it after, even when the work fails', async () => {
+    const a = fenced('a', 'required');
+    const b = fenced('b', 'required');
+    const events: string[] = [];
+    const leaseTarget = vi.fn(async (_ctx: unknown, t: DatabaseTarget) => {
+      events.push(`lease:${t.id}`);
+      return {
+        release: async () => {
+          events.push(`release:${t.id}`);
+        },
+      };
+    });
+    registerPlatformSeams({ database: { ...resolverWith(async () => [a, b]), leaseTarget } });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await forEachSweepTarget(ctx, async (_db, t) => {
+      await Promise.resolve();
+      events.push(`work:${t.id}`);
+      if (t.id === 'a') throw new Error('sweep failed');
+    });
+    expect(events).toEqual(['lease:a', 'work:a', 'release:a', 'lease:b', 'work:b', 'release:b']);
+    expect(leaseTarget.mock.calls.map(([c]) => c)).toEqual([ctx, ctx]);
+  });
+
+  it('a refused lease (cutover under way) skips that target only', async () => {
+    const a = fenced('a', 'required');
+    const b = fenced('b', 'required');
+    const leaseTarget = async (_ctx: unknown, t: DatabaseTarget) => {
+      if (t.id === 'a') throw new Error('target a is draining');
+      return { release: async () => undefined };
+    };
+    registerPlatformSeams({ database: { ...resolverWith(async () => [a, b]), leaseTarget } });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const seen: string[] = [];
+    await forEachSweepTarget(ctx, (_db, t) => {
+      seen.push(t.id);
+    });
+    expect(seen).toEqual(['b']);
+  });
+
+  it('a lease without release, or one that times out, skips the target; a late lease is released', async () => {
+    const a = fenced('a', 'required');
+    const work = vi.fn();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    registerPlatformSeams({
+      database: { ...resolverWith(async () => [a]), leaseTarget: async () => ({}) as unknown as TargetLease },
+    });
+    await forEachSweepTarget(ctx, work);
+    expect(work).not.toHaveBeenCalled();
+
+    resetPlatformSeamsForTests();
+    setDatabaseResolveTimeoutForTests(20);
+    const lateRelease = vi.fn(async () => undefined);
+    registerPlatformSeams({
+      database: {
+        ...resolverWith(async () => [a]),
+        leaseTarget: () => new Promise((resolve) => setTimeout(() => resolve({ release: lateRelease }), 60)),
+      },
+    });
+    await forEachSweepTarget(ctx, work);
+    expect(work).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(lateRelease).toHaveBeenCalledTimes(1));
+  });
+
+  it('acquireTargetLease needs nothing for an unfenced target without leaseTarget', async () => {
+    registerPlatformSeams({ database: resolverWith(async () => []) });
+    await expect(acquireTargetLease(ctx, fenced('a', 'none'))).resolves.toBeNull();
+    await expect(acquireTargetLease(ctx, fenced('a', 'required'))).rejects.toMatchObject({ code: 'DATABASE_UNAVAILABLE' });
   });
 });
 

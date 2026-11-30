@@ -42,7 +42,7 @@ import { withWorkerRuntimeDefault } from './worker-runtime-default';
 function runScheduledWork(
   controller: ScheduledController,
   env: Bindings,
-  ctx: ExecutionContext,
+  ctx: Pick<ExecutionContext, 'waitUntil'>,
   db: Database,
   runtime: RuntimeContext,
 ): void {
@@ -229,9 +229,15 @@ export default Sentry.withSentry(
     // Database resolver seam: sweep only the targets the resolver lists
     // (deduplicated, valid ones). An empty list or a failing `targets()`
     // sweeps nothing; the runtime database is never swept implicitly.
+    //
+    // The work a target's pass starts (each `waitUntil`) is awaited inside
+    // its turn, so the target's lease (`leaseTarget`, held by
+    // `forEachSweepTarget`) covers every write of that pass.
     if (databaseSeamEnabled()) {
-      await forEachSweepTarget(backgroundSeamContext(runtime), (db) => {
-        runScheduledWork(controller, env, ctx, db, runtime);
+      await forEachSweepTarget(backgroundSeamContext(runtime), async (db) => {
+        const pass: Promise<unknown>[] = [];
+        runScheduledWork(controller, env, { waitUntil: (p) => void pass.push(p) }, db, runtime);
+        await Promise.allSettled(pass);
       });
       return;
     }

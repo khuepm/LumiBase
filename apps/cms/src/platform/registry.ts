@@ -62,7 +62,7 @@ export function assertDatabaseResolver(resolver: unknown): void {
   const r = resolver as Record<string, unknown>;
   if (typeof r.resolve !== 'function') throw new Error('database: resolve() is required.');
   if (typeof r.targets !== 'function') throw new Error('database: targets() is required.');
-  for (const guard of ['guardWrite', 'guardRead', 'close'] as const) {
+  for (const guard of ['guardWrite', 'guardRead', 'leaseTarget', 'close'] as const) {
     if (r[guard] !== undefined && typeof r[guard] !== 'function') {
       throw new Error(`database: ${guard} must be a function when present.`);
     }
