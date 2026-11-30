@@ -1,13 +1,13 @@
 ---
-version: 9
-lastUpdated: 2026-11-29T09:41:13.729Z
+version: 10
+lastUpdated: 2026-11-30T02:56:42.798Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 4fda98d960703c34
+sourceHash: 41f709706c478e50
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T09:41:13.729Z
-codeVerifiedHash: 4fda98d960703c34
+codeVerified: 2026-11-30T02:56:42.798Z
+codeVerifiedHash: 41f709706c478e50
 codeVerifiedClaims: 10
 ---
 
@@ -84,8 +84,13 @@ const lumi = createClient({ url: 'https://api.acme.com', apiKey: 'lbk_pub_…' }
   `X-Lumi-Site` trên các lệnh gọi REST, trên lần refresh âm thầm, hay trên
   request lấy ticket realtime, và server xác định site từ host của `url`
   (`withTenant`: mapping `site-host:<fqdn>` của các domain đang active của
-  site). Hãy truyền `siteId` khi `url` là một host API dùng chung phục vụ nhiều
-  site; code đang truyền nó vẫn chạy như trước.
+  site; khi mục cache đó đã hết hạn, domain active được đọc lại từ bảng domain
+  và cache lại). Hãy truyền `siteId` khi `url` là một host API dùng chung phục
+  vụ nhiều site; code đang truyền nó vẫn chạy như trước.
+- **Khóa cần quyền đọc.** Khóa mới chưa có role hay policy nào, và quyền đọc
+  chỉ đến từ các liên kết đó, nên `readItems` trả `403` cho đến khi bạn gắn một
+  role hoặc policy đọc được collection (Studio: **Access → API keys**). Chỉ cấp
+  quyền đọc nội dung đã xuất bản.
 - **Site và khóa phải khớp.** Một khóa thuộc site khác với site mà host xác định
   sẽ bị từ chối với `401` và được audit là `site_mismatch`.
 - **Allowlist origin.** Allowlist của khóa publishable (`allowedOrigins`) được
@@ -101,7 +106,8 @@ const lumi = createClient({ url: 'https://api.acme.com', apiKey: 'lbk_pub_…' }
   cùng site (xem [Biến môi trường](../deployment/environment-variables.md)).
 
 Studio hiển thị đoạn mã này với host và khóa của site bạn ở **Settings →
-Developer → Connect your app**.
+Developer → Connect your app**, và cảnh báo khi khóa đang chọn chưa có role hay
+policy nào.
 
 ---
 

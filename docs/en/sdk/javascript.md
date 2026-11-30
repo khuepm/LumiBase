@@ -1,10 +1,10 @@
 ---
-version: 9
-lastUpdated: 2026-11-29T09:41:13.729Z
+version: 10
+lastUpdated: 2026-11-30T02:56:42.798Z
 sourceLang: en
-contentHash: 4fda98d960703c34
-codeVerified: 2026-11-29T09:41:13.729Z
-codeVerifiedHash: 4fda98d960703c34
+contentHash: 41f709706c478e50
+codeVerified: 2026-11-30T02:56:42.798Z
+codeVerifiedHash: 41f709706c478e50
 codeVerifiedClaims: 10
 ---
 
@@ -77,9 +77,14 @@ const lumi = createClient({ url: 'https://api.acme.com', apiKey: 'lbk_pub_…' }
 - **No `siteId`, no `X-Lumi-Site`.** The client then sends no `X-Lumi-Site` on
   REST calls, on the silent refresh, or on realtime ticket requests, and the
   server resolves the site from the host of `url` (`withTenant`: the
-  `site-host:<fqdn>` mapping of the site's active domains). Pass `siteId` when
-  `url` is a shared API host that serves many sites; code that passes it
-  behaves as before.
+  `site-host:<fqdn>` mapping of the site's active domains; when that cache
+  entry has expired, the active domain is read again from the domain table and
+  cached). Pass `siteId` when `url` is a shared API host that serves many
+  sites; code that passes it behaves as before.
+- **The key needs read access.** A new key has no role or policy, and reads
+  are granted by those bindings only, so `readItems` answers `403` until you
+  attach a role or policy that can read the collection (Studio: **Access → API
+  keys**). Grant read access to published content only.
 - **Site and key must agree.** A key that belongs to another site than the one
   the host resolves to is refused with `401` and audited as `site_mismatch`.
 - **Origin allowlist.** A publishable key's allowlist (`allowedOrigins`) is
@@ -95,7 +100,8 @@ const lumi = createClient({ url: 'https://api.acme.com', apiKey: 'lbk_pub_…' }
   site (see [Environment variables](../deployment/environment-variables.md)).
 
 Studio shows this snippet with your site's host and keys under **Settings →
-Developer → Connect your app**.
+Developer → Connect your app**, and warns when the selected key has no role or
+policy yet.
 
 ---
 
