@@ -9,7 +9,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Security
+- **Least-privilege `GITHUB_TOKEN` in every workflow (OpenSSF Scorecard TokenPermissions).** `codeql`, `docker`, `docker-publish`, `docs-i18n-sync` and `docs-self-heal` now declare `permissions: contents: read` at the top, and `sync-extensions-submodule` grants `contents: write` only to its one job instead of the whole workflow. The repository default is already `read` and every job declares its own permissions, so no job loses access. The remaining job-level `contents: write` grants (GitHub Release creation and asset upload in `release` / `release-apps`, the docs bot pushes) are required and stay.
 
 ## [2.3.1] - 2026-11-29
 
