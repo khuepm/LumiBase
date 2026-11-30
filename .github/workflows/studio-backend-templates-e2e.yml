@@ -1,0 +1,80 @@
+name: Studio backend templates e2e
+
+# Epic #900 review (BT08): drives the backend templates install review in a
+# real Chromium — install, a real reload mid-install then Resume with the same
+# plan and idempotency key, preview restore, and a site switch from another
+# tab. The Studio is served by Vite and /api is answered by a stateful fake of
+# the template API, so no CMS, database or secrets are needed.
+
+on:
+  pull_request:
+    paths:
+      - 'apps/studio/src/modules/data-model/templates/**'
+      - 'apps/studio/src/lib/api.ts'
+      - 'apps/studio/e2e/backend-templates.e2e.mjs'
+      - '.github/workflows/studio-backend-templates-e2e.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'apps/studio/src/modules/data-model/templates/**'
+      - 'apps/studio/e2e/backend-templates.e2e.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-backend-templates-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: 24
+  PLAYWRIGHT_VERSION: 1.63.0
+
+jobs:
+  backend-templates:
+    name: Studio backend templates (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 9.12.0
+          run_install: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Playwright is not a workspace dependency; the e2e script resolves it
+      # with require(), so a global install on NODE_PATH is enough.
+      - name: Install Playwright + Chromium
+        run: |
+          npm install --global "playwright@${PLAYWRIGHT_VERSION}"
+          npx --yes "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium
+          echo "NODE_PATH=$(npm root --global)" >> "$GITHUB_ENV"
+
+      - name: Backend templates e2e
+        working-directory: apps/studio
+        run: node e2e/backend-templates.e2e.mjs
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: studio-backend-templates-screenshots
+          path: apps/studio/e2e/artifacts/
+          if-no-files-found: warn
+          retention-days: 14

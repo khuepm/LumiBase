@@ -22,6 +22,12 @@ import {
 import { and, asc, desc, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { SchemaService } from './schema-service';
 import { validateItem, type ValidationIssue } from './validation';
+import {
+  ItemIntegrityError,
+  applyFieldDefaults,
+  assertManyToOneTargets,
+  assertUniqueValues,
+} from './item-integrity';
 import { applyHiddenValuePolicy, parseFormLayout } from '@lumibase/contracts/form-layout';
 import { hasBlocksFields, resolveBlockTemplates } from './blocks';
 import {
@@ -1329,6 +1335,7 @@ export class ItemService {
     if (primaryKey.id) {
       await this.assertItemIdAvailable(primaryKey.id);
     }
+    const integrityFields = (await this.schemaService.getCompiled(collectionName))?.fields;
     const row = await runSiteTransaction(this.deps.db, this.deps.siteId, async (tx) => {
       const placement = tree
         ? await this.placeNewTreeItem(tx, coll.id, tree, recordId, {
@@ -1378,6 +1385,8 @@ export class ItemService {
         itemId: inserted.id,
         payload: { data: payload.data },
       });
+      // B240/B241: unique values and m2o targets, in this transaction.
+      await this.enforceIntegrity(tx, coll.id, collectionName, integrityFields, [{ id: inserted.id, data }]);
       return inserted;
     }).catch((err: unknown) => {
       throw itemIdConflict(err, recordId) ?? err;
@@ -1548,6 +1557,7 @@ export class ItemService {
         )
       : pinnedFields;
 
+    const integrityFields = (await this.schemaService.getCompiled(collectionName))?.fields;
     const [row] = await runSiteTransaction(this.deps.db, this.deps.siteId, async (tx) => {
       const [updated] = await tx
         .update(items)
@@ -1585,6 +1595,13 @@ export class ItemService {
           ? preconditionFailed(id)
           : new ItemServiceError('UPDATE_FAILED', 'Failed to update item.');
       }
+      // B240/B241 for the values this write changes: an untouched legacy
+      // value (a duplicate, a reference to an item deleted since) does not
+      // block an unrelated edit.
+      const changed = Object.fromEntries(
+        Object.entries(finalData).filter(([key, value]) => !sameItemData({ v: value }, { v: currentData[key] })),
+      );
+      await this.enforceIntegrity(tx, coll.id, collectionName, integrityFields, [{ id, data: changed }]);
       if (this.shouldSaveRevision()) await tx.insert(revisions).values({
         siteId: this.deps.siteId,
         collectionId: coll.id,
@@ -1663,6 +1680,9 @@ export class ItemService {
   ): Promise<Record<string, unknown>> {
     const compiled = await this.schemaService.getCompiled(collectionName);
     if (!compiled) return data;
+    // B242: a create fills absent keys from `defaultValue` before validation,
+    // so `required` + default works through the API as in the Studio form.
+    if (!partial) data = applyFieldDefaults(compiled.fields, data);
     const layout = parseFormLayout(compiled.meta?.formLayout);
     // Dynamic zones (#748): resolve the block templates reachable from this
     // collection so each block validates against its own template schema.
@@ -1679,6 +1699,31 @@ export class ItemService {
     }
     if (partial || !layout) return result.data;
     return applyHiddenValuePolicy(compiled.fields, result.data, layout).data;
+  }
+
+  /**
+   * B240/B241 inside a write transaction, after the rows are written: unique
+   * values and m2o targets (same site, live). Plaintext values only.
+   */
+  private async enforceIntegrity(
+    tx: Database,
+    collectionId: string,
+    collectionName: string,
+    /** Resolved BEFORE the transaction: nothing here may wait for another pool connection. */
+    fields: readonly CompiledField[] | undefined,
+    entries: Array<{ id: string; data: Record<string, unknown> }>,
+  ): Promise<void> {
+    if (!fields) return;
+    const scope = { siteId: this.deps.siteId, collectionId, collectionName, fields };
+    try {
+      await assertUniqueValues(tx, scope, entries);
+      await assertManyToOneTargets(tx, scope, entries);
+    } catch (err) {
+      if (err instanceof ItemIntegrityError) {
+        throw new ItemServiceError(err.code, err.message, err.status);
+      }
+      throw err;
+    }
   }
 
   /** Drop stale values of fields hidden with `hiddenValue: 'clear'` (#750). */
@@ -2308,6 +2353,7 @@ export class ItemService {
       });
     }
 
+    const integrityFields = (await this.schemaService.getCompiled(collectionName))?.fields;
     const rows = await runSiteTransaction(this.deps.db, this.deps.siteId, async (tx) => {
       const inserted: ItemRow[] = [];
       for (let i = 0; i < prepared.length; i += BULK_INSERT_CHUNK) {
@@ -2358,6 +2404,7 @@ export class ItemService {
           })),
         );
       }
+      await this.enforceIntegrity(tx, coll.id, collectionName, integrityFields, prepared.map((p) => ({ id: p.recordId, data: p.rawData })));
       return inserted;
     }).catch((err: unknown) => {
       throw itemIdConflict(err, null) ?? err;

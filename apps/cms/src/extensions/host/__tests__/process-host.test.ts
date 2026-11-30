@@ -20,7 +20,8 @@ export default (ctx) => ({
   hooks: {
     'items.create.before': async (input) => {
       calls += 1;
-      const out = { calls, envKeys: Object.keys(process.env).length, echo: input.collection };
+      // macOS injects __CF_USER_TEXT_ENCODING into every process; the host passes nothing.
+      const out = { calls, envKeys: Object.keys(process.env).filter((k) => k !== '__CF_USER_TEXT_ENCODING').length, echo: input.collection };
       try { (await import('node:fs')).writeFileSync('/tmp/lumibase-ext-escape', 'x'); out.wrote = true; }
       catch (err) { out.writeError = err.code ?? String(err); }
       try { await import('node:child_process').then((m) => m.execSync('true')); out.spawned = true; }

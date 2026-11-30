@@ -86,7 +86,7 @@ DECLARE
   tables text[] := ARRAY[
     'lumibase_collections', 'lumibase_fields', 'lumibase_relations',
     'lumibase_items', 'lumibase_revisions', 'lumibase_activity',
-    'lumibase_files', 'lumibase_file_versions', 'lumibase_folders', 'lumibase_presets', 'lumibase_translations',
+    'lumibase_files', 'lumibase_file_versions', 'lumibase_upload_sessions', 'lumibase_file_captions', 'lumibase_video_assets', 'lumibase_folders', 'lumibase_presets', 'lumibase_translations',
     'lumibase_settings', 'lumibase_webhooks', 'lumibase_extensions',
     'lumibase_email_layouts', 'lumibase_email_templates', 'lumibase_push_subscriptions',
     'lumibase_roles', 'lumibase_policies', 'lumibase_user_policies',
@@ -106,6 +106,9 @@ DECLARE
     -- Git integration (GitHub / GitLab) — site-isolated.
     'lumibase_git_integrations', 'lumibase_git_pull_requests', 'lumibase_git_ci_runs',
     'lumibase_git_webhook_events', 'lumibase_git_preview_envs', 'lumibase_git_provenance',
+    -- Backend template catalog (#902): private drafts and immutable revisions.
+    'lumibase_backend_templates', 'lumibase_backend_template_revisions', 'lumibase_backend_template_plans',
+    'lumibase_backend_template_installations',
     -- Flow engine (visual-flow-builder + high-load async runs).
     'lumibase_flows', 'lumibase_flow_runs',
     -- Draft review profiles, runs and feedback (Jev J05, site-isolated). The
