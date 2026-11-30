@@ -1,11 +1,11 @@
 ---
-version: 5
-lastUpdated: 2026-11-29T13:32:39.677Z
+version: 6
+lastUpdated: 2026-11-30T02:46:09.129Z
 sourceLang: en
-contentHash: 7a2e19a7a709014a
-codeVerified: 2026-11-29T13:57:44.440Z
-codeVerifiedHash: 7a2e19a7a709014a
-codeVerifiedClaims: 56
+contentHash: 2baf096e75504d53
+codeVerified: 2026-11-30T02:46:09.129Z
+codeVerifiedHash: 2baf096e75504d53
+codeVerifiedClaims: 64
 ---
 
 # Platform extension points
@@ -429,9 +429,11 @@ registerPlatformSeams({
 
 A `DatabaseTarget` has an `id`, `connection(role)` (`'app'` or `'system'`,
 returning the same kind of client as the runtime's `DatabaseProvider`) and
-`hasSystemConnection()`. A `DatabaseRoute` is `{ target, generation, fencing }`.
-`registerPlatformSeams()` throws when `resolve` or `targets` is missing, or when
-a guard or `close` is not a function.
+`hasSystemConnection()`, and optionally `fencing` (see
+[Fencing scheduled sweeps](#fencing-scheduled-sweeps)). A `DatabaseRoute` is
+`{ target, generation, fencing }`. `registerPlatformSeams()` throws when
+`resolve` or `targets` is missing, or when a guard, `leaseTarget`,
+`resolveHost` or `close` is not a function.
 
 The resolver owns its targets' connections. The CMS only wraps the client
 `connection(role)` returns and never opens or closes one, so `connection()`
@@ -499,15 +501,72 @@ request, one target:
     queue retries it. A job without a `siteId` is refused and logged, never run
     on the runtime database;
   - the `content-scheduler` job carries no site (it means "run the tick now"),
-    so it runs the tick once per target, like the cron;
+    so it runs the tick once per target, like the cron. Unlike the cron it
+    does not absorb failures: it still visits every available target, then
+    fails (so the queue retries it) when `targets()` failed or listed a
+    malformed target, or the tick failed on any target;
   - the audit batcher is not used, because a batch mixes sites. As on Workers,
     `AuditLogger` writes each row on the db it was given (the request's routed
     db or a sweep's target db). Jobs already in `audit-log` are written one row
     per job on their site's target.
 
-  The setup-token startup (`runSetupTokenStartup`) stays on the runtime's
-  system connection: minting the token is instance bootstrap, and no tenant,
-  so no route, exists yet.
+### Fencing scheduled sweeps
+
+A sweep writes across a target's sites with the system role (scheduler
+publish and unpublish, retention, audit rotation), and `targets()` is a
+snapshot, so its statements carry no per-site guard. The target is fenced
+instead:
+
+- A target may set `fencing: 'required'` or `'none'`. When it says nothing, it
+  is `required` if the resolver supplies `guardWrite` or `guardRead`, and
+  `none` otherwise. Any other value makes the target malformed, and it is
+  skipped.
+- The optional `leaseTarget(ctx, target)` returns `{ release() }`. The CMS
+  takes the lease before the sweep on that target and calls `release()` after
+  it, whether the sweep succeeded or not. While the lease is held the resolver
+  must not cut any tenant over away from or onto that target, and it must
+  throw when a cutover is under way or the target stopped serving. When
+  `leaseTarget` is present it is used on every target.
+- A `required` target is never swept without a lease. No `leaseTarget`, a
+  throw, a timeout (5 seconds) or an answer without `release` skips the target
+  and is logged as a failed target; the other targets still run. A lease
+  granted after the timeout is released as soon as it arrives.
+- The Workers `scheduled` pass and the Node hourly pass wait for the work they
+  start on a target before its lease is released.
+
+### Host resolution
+
+`withTenant` resolves a request without `X-Lumi-Site` from its host, through
+the `site-host:<fqdn>` cache entry. The entry expires after 24 hours (or the
+cache is flushed), so a miss is read through
+(`apps/cms/src/services/domains/host-lookup.ts`):
+
+- No resolver: the `lumibase_site_domains` row for that hostname with
+  `status = 'active'`, read on the runtime system connection, and the cache
+  entry is written again.
+- Resolver registered: the domain table may live on any target, so the CMS
+  asks only the optional `resolveHost(ctx, host)`, which returns `{ siteId }`
+  for an active domain or `null`. Without `resolveHost` nothing is queried, a
+  miss stays a miss and the request needs `X-Lumi-Site`.
+
+A host with no active domain is remembered as a miss for 60 seconds, until the
+domain becomes active. A throw, a timeout or a malformed answer counts as no
+site and is not cached. The CORS grant for a site's own domains
+(`apps/cms/src/config/cors-site-domains.ts`) uses the same lookup.
+
+### Instance bootstrap (setup)
+
+Setup is instance bootstrap, not tenant work. The setup-token startup
+(`runSetupTokenStartup` in `serve.ts`) and the `/api/v1/setup/*` routes use
+the same database, the runtime's system connection, also with a resolver
+registered. The routes get it from `withInstanceBootstrapDb()`
+(`apps/cms/src/middleware/instance-bootstrap-db.ts`), which is
+`withSystemDb()` when nothing is registered. The resolver is not asked: a
+setup request has no tenant, and a tenantless route is refused under
+`fencing: 'required'`. `POST /setup/complete` therefore creates the first site
+and its admin on the runtime database; a deployment that serves that site
+returns the runtime database for it as an explicit target. Only the setup
+router may use this helper (`database-seam.wiring.test.ts`).
 
 ### Generation and guards
 
@@ -522,8 +581,8 @@ scope `{ siteId }`. A guard that throws `StaleRoute` answers **409
 transaction rolls back. With `fencing: 'required'` a request without a site
 (an organization route) is refused, because the sites it touches are unknown.
 
-Current limits: scheduled sweeps run unguarded on each target, queue messages do
-not carry the generation they were created with, a system write is guarded
+Current limits: scheduled sweeps are fenced per target (a lease), not per site,
+queue messages do not carry the generation they were created with, a system write is guarded
 with the request's own site only, and Durable Object flushes are not routed.
 
 ### Operational routes

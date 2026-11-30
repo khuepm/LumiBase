@@ -1,14 +1,14 @@
 ---
-version: 5
-lastUpdated: 2026-11-29T13:32:39.677Z
+version: 6
+lastUpdated: 2026-11-30T02:46:09.129Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 7a2e19a7a709014a
+sourceHash: 2baf096e75504d53
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T13:57:44.440Z
-codeVerifiedHash: 7a2e19a7a709014a
-codeVerifiedClaims: 56
+codeVerified: 2026-11-30T02:46:09.129Z
+codeVerifiedHash: 2baf096e75504d53
+codeVerifiedClaims: 64
 ---
 
 # Điểm mở rộng nền tảng
@@ -430,9 +430,11 @@ registerPlatformSeams({
 
 Một `DatabaseTarget` có `id`, `connection(role)` (`'app'` hoặc `'system'`, trả
 về cùng loại client với `DatabaseProvider` của runtime) và
-`hasSystemConnection()`. Một `DatabaseRoute` là `{ target, generation, fencing }`.
-`registerPlatformSeams()` ném lỗi khi thiếu `resolve` hoặc `targets`, hoặc khi
-một guard hay `close` không phải là function.
+`hasSystemConnection()`, và tùy chọn `fencing` (xem
+[Fencing vòng quét định kỳ](#fencing-vòng-quét-định-kỳ)). Một `DatabaseRoute` là
+`{ target, generation, fencing }`. `registerPlatformSeams()` ném lỗi khi thiếu
+`resolve` hoặc `targets`, hoặc khi một guard, `leaseTarget`, `resolveHost` hay
+`close` không phải là function.
 
 Resolver sở hữu các kết nối của đích. CMS chỉ bọc client mà `connection(role)`
 trả về và không bao giờ tự mở hay đóng client, vì vậy `connection()` nên trả về
@@ -498,15 +500,72 @@ giữ route trên context (`databaseRoute`). `scopedDbFor`, `systemDbFor` và
     retry nó. Job không có `siteId` bị từ chối và ghi log, không bao giờ chạy
     trên database của runtime;
   - job `content-scheduler` không mang site (nghĩa là "chạy tick ngay"), nên nó
-    chạy tick một lần cho mỗi đích, như cron;
+    chạy tick một lần cho mỗi đích, như cron. Khác cron, nó không nuốt lỗi:
+    nó vẫn đi qua mọi đích hiện có, rồi thất bại (để queue retry) khi
+    `targets()` lỗi hoặc liệt kê một đích sai hình dạng, hoặc tick lỗi ở bất kỳ
+    đích nào;
   - bộ gom batch audit không được dùng, vì một batch trộn nhiều site. Như trên
     Workers, `AuditLogger` ghi từng dòng trên db mà nó được giao (db đã định
     tuyến của request hoặc db đích của vòng quét). Job đã có sẵn trong
     `audit-log` được ghi mỗi job một dòng trên đích của site đó.
 
-  Bước khởi động setup token (`runSetupTokenStartup`) vẫn dùng kết nối system
-  của runtime: tạo token là bootstrap của instance, và khi đó chưa có tenant
-  nào, nên cũng chưa có route.
+### Fencing vòng quét định kỳ
+
+Một vòng quét ghi xuyên qua các site của một đích bằng system role (bộ lập lịch
+xuất bản và gỡ xuất bản, retention, xoay vòng audit), và `targets()` chỉ là
+một ảnh chụp, nên câu lệnh của nó không mang guard theo site. Thay vào đó, đích
+được fence:
+
+- Một đích có thể đặt `fencing: 'required'` hoặc `'none'`. Khi không nói gì,
+  đích là `required` nếu resolver cung cấp `guardWrite` hoặc `guardRead`, và
+  `none` trong trường hợp còn lại. Giá trị khác làm đích sai hình dạng, và nó bị
+  bỏ qua.
+- `leaseTarget(ctx, target)` (tùy chọn) trả về `{ release() }`. CMS lấy lease
+  trước vòng quét trên đích đó và gọi `release()` sau đó, dù vòng quét thành
+  công hay không. Trong lúc giữ lease, resolver không được chuyển (cutover)
+  tenant nào ra khỏi hoặc vào đích đó, và phải ném lỗi khi đang có cutover hoặc
+  đích đã ngừng phục vụ. Khi có `leaseTarget`, nó được dùng cho mọi đích.
+- Đích `required` không bao giờ bị quét khi không có lease. Không có
+  `leaseTarget`, ném lỗi, quá thời gian (5 giây) hoặc câu trả lời không có
+  `release` thì đích bị bỏ qua và được ghi log như một đích lỗi; các đích khác
+  vẫn chạy. Lease được cấp sau khi quá thời gian sẽ được trả lại ngay khi tới.
+- Lượt `scheduled` trên Workers và lượt chạy hằng giờ trên Node chờ phần việc
+  chúng khởi chạy trên một đích xong rồi mới trả lease của đích đó.
+
+### Phân giải host
+
+`withTenant` phân giải một request không có `X-Lumi-Site` từ host của nó, qua
+mục cache `site-host:<fqdn>`. Mục này hết hạn sau 24 giờ (hoặc cache bị xóa),
+nên một lần miss được đọc xuyên (read-through)
+(`apps/cms/src/services/domains/host-lookup.ts`):
+
+- Không có resolver: dòng `lumibase_site_domains` của hostname đó có
+  `status = 'active'`, đọc trên kết nối system của runtime, rồi ghi lại mục
+  cache.
+- Đã đăng ký resolver: bảng domain có thể nằm ở bất kỳ đích nào, nên CMS chỉ
+  hỏi `resolveHost(ctx, host)` (tùy chọn), hàm này trả `{ siteId }` cho một
+  domain active hoặc `null`. Không có `resolveHost` thì không truy vấn gì, miss
+  vẫn là miss và request cần `X-Lumi-Site`.
+
+Một host không có domain active được nhớ là miss trong 60 giây, cho tới khi
+domain chuyển sang active. Ném lỗi, quá thời gian hoặc câu trả lời sai hình
+dạng được coi là không có site và không được cache. CORS cấp cho các domain của
+chính site (`apps/cms/src/config/cors-site-domains.ts`) dùng cùng phép tra cứu
+này.
+
+### Bootstrap instance (setup)
+
+Setup là bootstrap của instance, không phải việc của tenant. Bước khởi động
+setup token (`runSetupTokenStartup` trong `serve.ts`) và các route
+`/api/v1/setup/*` dùng cùng một database, kết nối system của runtime, kể cả khi
+đã đăng ký resolver. Các route lấy nó từ `withInstanceBootstrapDb()`
+(`apps/cms/src/middleware/instance-bootstrap-db.ts`), chính là `withSystemDb()`
+khi không đăng ký gì. Resolver không được hỏi: request setup không có tenant,
+và route không có tenant bị từ chối khi `fencing: 'required'`.
+Vì vậy `POST /setup/complete` tạo site đầu tiên và admin của nó trên database
+của runtime; bản triển khai nào phục vụ site đó thì trả database của runtime
+cho nó như một đích tường minh. Chỉ router setup được dùng helper này
+(`database-seam.wiring.test.ts`).
 
 ### Generation và guard
 
@@ -521,8 +580,8 @@ thuần, `guardWrite` cho mọi câu lệnh khác và cho `begin()`, với scope
 Với `fencing: 'required'`, request không có site (route organization) bị từ
 chối, vì không xác định được các site mà nó chạm tới.
 
-Giới hạn hiện tại: vòng quét định kỳ chạy không có guard trên từng đích, message
-trong queue không mang generation lúc được tạo, một thao tác ghi bằng kết nối
+Giới hạn hiện tại: vòng quét định kỳ được fence theo đích (một lease), không
+theo site, message trong queue không mang generation lúc được tạo, một thao tác ghi bằng kết nối
 system chỉ được guard theo site của chính request, và phần flush của Durable
 Object chưa được định tuyến.
 

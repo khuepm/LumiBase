@@ -1,10 +1,10 @@
 ---
-version: 7
-lastUpdated: 2026-11-19T19:39:17.847Z
+version: 8
+lastUpdated: 2026-11-30T02:46:09.384Z
 sourceLang: en
-contentHash: 6e9459c969d4e881
-codeVerified: 2026-11-19T19:39:17.847Z
-codeVerifiedHash: 6e9459c969d4e881
+contentHash: 6198e112857ac90a
+codeVerified: 2026-11-30T02:46:09.384Z
+codeVerifiedHash: 6198e112857ac90a
 codeVerifiedClaims: 30
 ---
 
@@ -28,7 +28,7 @@ Each layer answers one question, in order:
 | `withStudioAccess` | May this principal use the Studio surface? (`appAccess`, TFA) | 403 `APP_ACCESS_DENIED` / `TFA_REQUIRED` |
 | `withControlPlaneAccessGuard` | Is this a system-administration path? Then require an admin principal even if the route forgets its own check. An admin principal is a role literally named `admin`/`administrator`, or a signed-in **user** whose role grants admin access in the active site (`access.admin`); API keys, anonymous and `frontend`-audience sessions never qualify through the bundle. One exception: `GET /api/v1/permissions/me` passes for any authenticated principal, because it only returns the caller's own permission bundle. | 403 `CONTROL_PLANE_FORBIDDEN` |
 | `withRls` | Assertion behind the Postgres RLS backstop: with `LUMIBASE_DB_RLS=enforce` it answers `503 RLS_UNAVAILABLE` when the request db is not scoped to the request site. The scope itself is applied by `withDb` (B130). | — |
-| `withSystemDb` | System-role db (BYPASSRLS, unscoped) for routers with no site scope: setup, recovery, `/scim/v2`, git OAuth callback (B130). | — |
+| `withSystemDb` | System-role db (BYPASSRLS, unscoped) for routers with no site scope: recovery, `/scim/v2`, git OAuth callback (B130). Setup uses `withInstanceBootstrapDb`, which is `withSystemDb` unless a database resolver is registered, and then the runtime's system connection. | — |
 
 ## Rules when adding or changing routes
 
