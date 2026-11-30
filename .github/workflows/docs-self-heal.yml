@@ -46,6 +46,10 @@ env:
   NODE_VERSION: 24
   HEAL_BRANCH: docs/self-heal
 
+# Least privilege: read-only by default; a job that writes asks for it itself.
+permissions:
+  contents: read
+
 jobs:
   gate:
     name: Doc claims still match the code
