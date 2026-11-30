@@ -59,6 +59,7 @@ import {
 } from './filter-guard';
 import { PermissionService, type CompiledPermission, type PermissionAction } from './permission-service';
 import { applyFieldMask, evaluate, type MagicContext } from './permission-dsl';
+import { sqlInList } from './sql-in-list';
 import type { PolicyRule } from '@lumibase/contracts';
 import { diffFields, type Change } from '@lumibase/contracts';
 import { isZonedDateTimeField, normalizeZonedDateTime, ZonedDateTimeError } from '@lumibase/contracts/field';
@@ -582,6 +583,13 @@ function castOrThrow(raw: unknown, kind: CastKind, key: string, op: string): SQL
   }
 }
 
+/** `_in` / `_nin` take an array; anything else is a client error, not a SQL error. */
+function asFilterArray(raw: unknown, op: string): unknown[] {
+  if (!Array.isArray(raw)) throw new ItemServiceError('INVALID_FILTER', `Operator "${op}" expects an array.`);
+  return raw;
+}
+
+
 /**
  * Typed comparison clause. Returns `undefined` for a text comparison so the
  * caller keeps the original (byte-identical) SQL for backward compatibility.
@@ -724,10 +732,10 @@ export function buildFilter(
           clauses.push(sql`${expr} <> ${raw}`);
           break;
         case '_in':
-          clauses.push(sql`${expr} = any(${raw as unknown[]})`);
+          clauses.push(sqlInList(expr, asFilterArray(raw, op), false));
           break;
         case '_nin':
-          clauses.push(sql`${expr} <> all(${raw as unknown[]})`);
+          clauses.push(sqlInList(expr, asFilterArray(raw, op), true));
           break;
         case '_gt':
           clauses.push(sql`${expr} > ${raw}`);
