@@ -10,7 +10,9 @@ import { fileURLToPath } from 'node:url';
 import { epicOf, evaluate, loadFreeze, parseTitle } from '../check-release-freeze.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const freeze = loadFreeze(join(root, '.github', 'release-freeze.json'));
+// The rules are tested against an active freeze whatever the file's state today:
+// between releases it is lifted (`active: false`) and every PR would pass.
+const freeze = { ...loadFreeze(join(root, '.github', 'release-freeze.json')), active: true };
 const pr = (title, headRef = 'fix/x', labels = []) => evaluate({ title, headRef, labels }, freeze);
 
 test('parseTitle reads type, scopes and the breaking marker', () => {
