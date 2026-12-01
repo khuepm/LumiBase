@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 66
-lastUpdated: 2026-11-29T15:25:56.889Z
+version: 67
+lastUpdated: 2026-12-01T01:39:10.059Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 4451fbaab774b162
+sourceHash: ec2ac0ecfeb9a915
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T15:25:56.889Z
-codeVerifiedHash: 4451fbaab774b162
-codeVerifiedClaims: 696
+codeVerified: 2026-12-01T01:39:10.059Z
+codeVerifiedHash: ec2ac0ecfeb9a915
+codeVerifiedClaims: 766
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1082,8 +1082,8 @@ Công khai (không có phiên; xác thực bằng chữ ký):
 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
-| `POST` | `/api/v1/deployments/webhook/:provider/:siteId` | Inbound status webhook (`vercel` \| `netlify`) mang tenant trong path (hoạt động trên shared API host mà không cần `X-Lumi-Site`). `404 UNKNOWN_PROVIDER`, `400 TENANT_INVALID` / `TENANT_MISMATCH`, `401 INVALID_SIGNATURE`; còn lại `200 { data: null }`, kể cả khi body không khớp deployment nào |
-| `POST` | `/api/v1/deployments/webhook/:provider` | Inbound status webhook (`vercel` \| `netlify`). Tenant lấy từ `withTenant` (`X-Lumi-Site` hoặc host mapping). `404 UNKNOWN_PROVIDER`, `401 INVALID_SIGNATURE`; còn lại `200 { data: null }`, kể cả khi body không khớp deployment nào |
+| `POST` | `/api/v1/deployments/webhook/:provider/:siteId` | Inbound status webhook (`vercel` \| `netlify`) mang tenant trong path (hoạt động trên shared API host mà không cần `X-Lumi-Site`). `404 UNKNOWN_PROVIDER`, `400 TENANT_INVALID` / `TENANT_MISMATCH`, `401 INVALID_SIGNATURE`, `429 RATE_LIMITED` (theo IP, `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT`); còn lại `200 { data: null }`, kể cả khi body không khớp deployment nào |
+| `POST` | `/api/v1/deployments/webhook/:provider` | Inbound status webhook (`vercel` \| `netlify`). Tenant lấy từ `withTenant` (`X-Lumi-Site` hoặc host mapping). `404 UNKNOWN_PROVIDER`, `401 INVALID_SIGNATURE`, `429 RATE_LIMITED` (theo IP, `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT`); còn lại `200 { data: null }`, kể cả khi body không khớp deployment nào |
 
 **Shape của target** (`data` của các route target): `{ id, provider, name, projectId, defaultBranch, productionUrl, status, createdAt, updatedAt }`.
 
