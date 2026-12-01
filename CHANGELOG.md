@@ -43,6 +43,10 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ### Fixed
 - Copilot: the tool catalogue no longer eats the default context budget. It was counted at one byte per token (31,133 of the default 32,768 tokens with system prompt and output reserve), leaving almost no room for history or files when `LLM_CONTEXT_WINDOW_TOKENS` is unset. The code-defined catalogue now counts at 3 bytes per token (measured ≈ 4.7); messages and the system prompt, which carry user and tenant text, still count one byte per token. A test fails if the catalogue grows past half the default window (epic #671).
+- Studio backend templates: the private catalog and **Import as draft** called `/api/v1/backend-templates/` with a trailing slash, which the router answers with `404`, so the page showed "The template or revision no longer exists" and imports failed. Both now call `/api/v1/backend-templates` (epic #900).
+- Item editor: restoring a field from **Revisions → Compare** (or reverting a revision) no longer reports the editor's own restore as "a newer version … saved by someone else". The draft now re-hydrates after the item refetch, not from the cached pre-restore copy (epic #668).
+- TUS discovery: `OPTIONS /api/v1/files/tus` without `Access-Control-Request-Method` now reaches the files route and returns `Tus-Version`, `Tus-Extension` and `Tus-Max-Size`. The CORS middleware used to answer it as a preflight with none of them (epic #670).
+- CORS: `Prefer` is an allowed request header, so the Copilot's `Prefer: respond-async` call to `POST /api/v1/ai/chat` passes the preflight when Studio is on another origin (the desktop shell, a split Studio/API domain).
 
 ### Security
 - **Dev image and RTL e2e tooling pinned by hash (OpenSSF Scorecard PinnedDependencies).** `docker/Dockerfile.dev` now uses the same `node:22-slim@sha256:…` digest as `docker/Dockerfile` (Dependabot already tracks `/docker`). The Studio RTL e2e installs Playwright with `npm ci` from `.github/e2e-tools/package-lock.json` instead of `npm install --global`, so the package is verified against its lockfile integrity hash; Dependabot watches the new directory.
