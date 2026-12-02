@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 67
-lastUpdated: 2026-12-01T01:39:10.059Z
+version: 68
+lastUpdated: 2026-12-02T13:38:24.813Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ec2ac0ecfeb9a915
+sourceHash: a4dc12a7f50770e7
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-01T01:39:10.059Z
-codeVerifiedHash: ec2ac0ecfeb9a915
-codeVerifiedClaims: 766
+codeVerified: 2026-12-02T13:38:24.813Z
+codeVerifiedHash: a4dc12a7f50770e7
+codeVerifiedClaims: 810
 version: 62
 lastUpdated: 2026-11-21T01:11:21.227Z
 sourceLang: en
@@ -1570,6 +1570,19 @@ Member Portal (`404 PORTAL_DISABLED` cho tới khi bật):
 | `POST` | `/api/v1/portal/magic-link/verify` | public | `{ token }` → session `frontend` (cùng hình dạng với `/auth/login`); `400 MAGIC_LINK_INVALID`, `409 PASSWORD_LOGIN_REQUIRED` với tài khoản staff |
 | `GET/PATCH/DELETE` | `/api/v1/portal/me` | member | Hồ sơ; `{ name?, newsletters?: { [id]: boolean }, unsubscribeAll? }`; rời đi |
 | `POST` | `/api/v1/portal/me/tier` | member | `{ tier, interval?, returnUrl? }` → `{ status: 'switched' }` (free tier) hoặc `{ status: 'checkout', checkoutUrl }`; `402 PAYMENT_PROVIDER_NOT_CONFIGURED` |
+| `GET` | `/api/v1/portal/comments?collection=&item=` | người đọc (phiên member hoặc role `public`) | Bình luận đã duyệt + bình luận đang bị giữ của chính người đọc. `404 COMMENTS_DISABLED` trừ khi collection mở bình luận; `404` khi người gọi không đọc được item (#725) |
+| `POST` | `/api/v1/portal/comments` | member; bất kỳ ai khi `access = 'open'` | `{ collection, itemId, body, parentId?, name?, website? }` (honeypot `website`). Được sàng lọc: từ bị chặn, link, trùng lặp → `pending`. `401 MEMBERS_ONLY`, `403 PAID_MEMBERS_ONLY`, `404 PARENT_NOT_FOUND`, `429 RATE_LIMITED` |
+| `PATCH/DELETE` | `/api/v1/portal/comments/:id` | tác giả | Sửa trong `editWindowMinutes` (`409 EDIT_WINDOW_CLOSED`), xoá |
+| `GET` | `/api/v1/comments?status=&collection=&before=` | site-admin | Hàng chờ kiểm duyệt kèm `flags`, `memberEmail`; `meta.counts` theo status |
+| `POST` | `/api/v1/comments/moderate` | site-admin | `{ ids, status: pending \| approved \| rejected \| spam }` |
+| `DELETE` | `/api/v1/comments/:id` | site-admin | Xoá (cùng các trả lời của nó) |
+| `GET/PUT` | `/api/v1/comments/settings` | site-admin | `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes` |
+| `GET/PUT` | `/api/v1/activitypub/settings` | site-admin | `enabled`, `baseUrl` (origin https), `handle`, `displayName`, `summary`, `iconUrl`, `collections` (`[{ collection, titleField, summaryField?, contentField?, urlTemplate, mode: summary \| full }]`). Bật sẽ tạo khoá của actor (#724) |
+| `GET` / `DELETE` | `/api/v1/activitypub/followers[/:id]` | site-admin | Danh sách follower / xoá một follower |
+| `POST` | `/api/v1/activitypub/sync` | site-admin | Đăng ngay các `Create` / `Update` / `Delete` đang chờ |
+| `GET` | `/.well-known/webfinger?resource=acct:handle@host` | public | JRD trỏ tới actor; `404` khi đang tắt |
+| `GET` | `/api/ap/actor`, `/api/ap/outbox[?page=]`, `/api/ap/followers`, `/api/ap/objects/:collection/:id` | public | `application/activity+json`; `404` khi đang tắt |
+| `POST` | `/api/ap/inbox` | HTTP Signature | `Follow` / `Undo` / `Delete` có chữ ký; người ký phải là actor của activity. Ngược lại `401`, `413` khi quá 256 KiB |
 | `GET/POST` | `/api/v1/portal/email/unsubscribe?token=` | public | Huỷ đăng ký của member. `GET` chỉ hiển thị form xác nhận và không thay đổi gì (trình quét email tải trước link); `POST` là thao tác thay đổi duy nhất: one-click RFC 8058 (`List-Unsubscribe=One-Click` → `200`, rỗng) hoặc form (→ trang xác nhận) |
 | `GET` | `/api/v1/portal/email/o?t=` | public | Pixel mở thư (theo dõi phải bật) |
 | `GET` | `/api/v1/portal/email/c?t=` | public | Redirect click chỉ tới URL đã ký |

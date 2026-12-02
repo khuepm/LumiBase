@@ -139,6 +139,12 @@ DECLARE
     -- Memberships & newsletters (epic #672). Requests read/write their own
     -- site; the members tick (newsletter batches, sequence steps, DKIM
     -- rotation) claims work across sites on the system connection.
+    -- ActivityPub (#724): admin + public routes scope to their site; the
+    -- delivery tick reads across sites on the system connection, by site_id.
+    'lumibase_ap_settings', 'lumibase_ap_followers', 'lumibase_ap_objects',
+    'lumibase_ap_activities', 'lumibase_ap_deliveries',
+    -- Reader comments (#725): requests read/write their own site only.
+    'lumibase_comment_settings', 'lumibase_comments',
     'lumibase_member_settings', 'lumibase_member_tiers', 'lumibase_members',
     'lumibase_member_newsletters', 'lumibase_member_login_tokens',
     'lumibase_member_segments', 'lumibase_newsletters', 'lumibase_newsletter_sends',

@@ -1,13 +1,13 @@
 ---
-version: 30
-lastUpdated: 2026-11-29T15:16:57.799Z
+version: 31
+lastUpdated: 2026-12-02T13:38:28.538Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 629f67fb2e1ed0cf
+sourceHash: 8ce828a2dd6c7c9a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T15:16:57.799Z
-codeVerifiedHash: 629f67fb2e1ed0cf
+codeVerified: 2026-12-02T13:38:28.538Z
+codeVerifiedHash: 8ce828a2dd6c7c9a
 codeVerifiedClaims: 24
 version: 27
 lastUpdated: 2026-11-19T04:12:34.474Z
@@ -52,6 +52,8 @@ Các file schema được chia theo domain:
 | `imports.ts` | `lumibase_import_jobs` |
 | `locale-generation.ts` | `lumibase_locale_generation_jobs`, `lumibase_translation_suggestions` |
 | `members.ts` | `lumibase_member_settings`, `lumibase_member_tiers`, `lumibase_members`, `lumibase_member_newsletters`, `lumibase_member_login_tokens`, `lumibase_member_segments`, `lumibase_newsletters`, `lumibase_newsletter_sends`, `lumibase_newsletter_deliveries`, `lumibase_email_sequences`, `lumibase_sequence_enrollments`, `lumibase_sending_domains` |
+| `comments.ts` | `lumibase_comment_settings`, `lumibase_comments` |
+| `activitypub.ts` | `lumibase_ap_settings`, `lumibase_ap_followers`, `lumibase_ap_objects`, `lumibase_ap_activities`, `lumibase_ap_deliveries` |
 | `activation.ts` | `lumibase_activation_milestones`, `lumibase_telemetry_state` |
 | `personalisation.ts` | `lumibase_audiences`, `lumibase_content_variants`, `lumibase_variant_exposures` |
 | `experiments.ts` | `lumibase_experiments`, `lumibase_experiment_arms`, `lumibase_experiment_participants` |
@@ -694,6 +696,18 @@ Migration `0058_members`, chỉ thêm mới. Mọi bảng có `site_id` và nằ
 | `lumibase_email_sequences` | Định nghĩa sequence: `trigger`, `trigger_options`, `steps` |
 | `lumibase_sequence_enrollments` | Vị trí theo từng member: `step_index`, `next_run_at`, lease, `status` / `stopped_reason`; duy nhất `(sequence_id, member_id)` |
 | `lumibase_sending_domains` | Domain, DKIM selector + public key + private key đã niêm phong, khoá next/previous cho việc xoay, `checks`, `status` |
+
+Bình luận của người đọc (#725, migration `0059_comments`) và ActivityPub (#724, migration `0060_activitypub`), đều chỉ thêm mới, mọi bảng có `site_id` và nằm trong danh sách RLS:
+
+| Bảng | Chứa |
+|---|---|
+| `lumibase_comment_settings` | Một dòng cho mỗi site: `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes` |
+| `lumibase_comments` | `collectionId`, `itemId` (FK ghép tới item), `parentId`, `memberId` (cascade: bình luận của member bị xoá cùng member), `authorName`, `body`, `status`, `flags`, `ipHash` (có salt, cho bình luận ẩn danh), dấu kiểm duyệt |
+| `lumibase_ap_settings` | Một dòng cho mỗi site: `enabled`, `baseUrl`, `handle`, hồ sơ, `collections`, public key của actor + private key đã niêm phong |
+| `lumibase_ap_followers` | Actor từ xa, inbox, shared inbox, handle. Unique `(siteId, actorUri)` |
+| `lumibase_ap_objects` | Item → object id, hash của nội dung đã gửi, `deletedAt` (dẫn tới `Update` / `Delete`) |
+| `lumibase_ap_activities` | Outbox, chỉ ghi thêm; `public = false` với `Accept` |
+| `lumibase_ap_deliveries` | Một POST có chữ ký cho mỗi inbox: `status`, `attempts`, `nextAttemptAt`, `lastError`. Unique `(activityId, inboxUrl)` |
 
 ## 12. Indexing & RLS
 

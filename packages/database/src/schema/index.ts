@@ -31,3 +31,5 @@ export * from './locale-generation';
 export * from './personalisation';
 export * from './experiments';
 export * from './members';
+export * from './comments';
+export * from './activitypub';

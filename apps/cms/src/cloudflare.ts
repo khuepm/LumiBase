@@ -147,6 +147,13 @@ export default Sentry.withSentry(
           )
           .catch(() => console.error('[members] tick failed')),
       );
+      // ActivityPub (#724): sync published items, deliver signed activities
+      // (deliveries are claimed with a lease, so overlapping ticks are safe).
+      ctx.waitUntil(
+        import('./modules/activitypub/federation')
+          .then(({ runActivityPubTick }) => runActivityPubTick({ db, keys: runtime.keys, budgetMs: 25_000 }))
+          .catch(() => console.error('[activitypub] tick failed')),
+      );
       return;
     }
 

@@ -238,6 +238,8 @@ const ROUTER_DB_CLASS: Record<string, { class: RouterClass; file?: string; note?
   '/api/v1/video': { class: 'self-scoped', file: 'routes/video-public.ts', note: 'provider webhook + signed source pull (#871): site from the verified payload / token' },
   '/api/v1': { class: 'request-scoped' },
   '/.well-known/oauth-protected-resource': { class: 'request-scoped', note: 'MCP OAuth metadata (#346): public, tenant-resolved issuer list' },
+  '/.well-known/webfinger': { class: 'request-scoped', note: 'ActivityPub discovery (#724): public, tenant from Host, 404 while disabled' },
+  '/api/ap': { class: 'request-scoped', note: 'ActivityPub actor/outbox/inbox (#724): public, tenant from Host; inbox acts only on verified HTTP Signatures' },
   '/api/v1/shares': { class: 'self-scoped', file: 'routes/shares.ts' },
   '/api/v1/email': { class: 'self-scoped', file: 'routes/email-public.ts' },
   '/api/v1/portal/email': {

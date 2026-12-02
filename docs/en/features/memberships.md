@@ -1,19 +1,20 @@
 ---
-version: 2
-lastUpdated: 2026-11-16T06:46:05.816Z
+version: 3
+lastUpdated: 2026-12-02T13:38:24.492Z
 sourceLang: en
-contentHash: b29eea0dc869cc91
-codeVerified: 2026-11-16T06:46:05.816Z
-codeVerifiedHash: b29eea0dc869cc91
-codeVerifiedClaims: 28
+contentHash: e661f3485b1f65d7
+codeVerified: 2026-12-02T13:38:24.492Z
+codeVerifiedHash: e661f3485b1f65d7
+codeVerifiedClaims: 48
 ---
 
 # Memberships & newsletters
 
 LumiBase can run an audience: **members** with free, paid or complimentary access on a **tier**,
 **newsletters** members toggle on and off, **saved segments** that keep themselves current,
-automated **email sequences**, custom **sending domains** with DKIM, and an embeddable
-**Portal** for sign-up, sign-in and account management (epic #672). Studio: **Settings →
+automated **email sequences**, custom **sending domains** with DKIM, an embeddable
+**Portal** for sign-up, sign-in and account management, **reader comments**, and publishing to
+the **Fediverse** (epic #672). Studio: **Settings →
 Audience → Members & newsletters** (`/settings/audience`).
 
 Payments are not processed here: a paid tier carries prices and payment-provider ids, and a
@@ -227,12 +228,84 @@ check has seen it published for more than an hour, signing switches to it, and t
 stays listed for 7 more days so mail signed with it still verifies. After that the wizard marks
 the old record as removable.
 
+## Reader comments
+
+Comments on items, for members or for anyone (#725). Off until a site admin turns them on in
+**Audience → Comments** (or `PUT /api/v1/comments/settings`) and lists the collections they are
+open on.
+
+| Setting | Values |
+|---|---|
+| `access` | `members` (any member, default), `paid` (paid or comped members), `open` (anyone, with a name) |
+| `moderation` | `flagged` (default: publish unless screening flags it), `all` (every comment waits for review) |
+| `collections` | Collection names comments are open on |
+| `blockedTerms`, `maxLinks` | Screening rules |
+| `editWindowMinutes` | How long an author may edit (default 15) |
+
+**Who sees a thread.** Every reader call first asks the permission engine whether the caller may
+read the item, as `GET /items/:collection/:id` would: a member reads the thread of a tier-gated
+post only if their tier lets them read the post, and an anonymous reader is the site's `public`
+role (`404` for anything else, `401` without public access).
+
+**Screening holds, it never decides.** A comment is held for review (`pending`) when it contains a
+blocked term, more links than `maxLinks`, or repeats the author's comment from the last 24 hours;
+a filled honeypot field marks it `spam`. Held comments are visible only to their author until
+staff approve them. Anonymous comments store a salted hash of the IP, never the IP; a member's
+comments are deleted with the member.
+
+| Method and path | Who | Purpose |
+|---|---|---|
+| `GET /api/v1/portal/comments?collection=&item=` | Readers | Approved comments, plus the reader's own held ones |
+| `POST /api/v1/portal/comments` | Members; anyone when `open` | `{ collection, itemId, body, parentId?, name?, website? }`. Rate-limited per IP |
+| `PATCH` / `DELETE /api/v1/portal/comments/:id` | The author | Edit within the window (screened again), delete |
+| `GET /api/v1/comments?status=` | Site admin | Moderation queue with screening flags and counts |
+| `POST /api/v1/comments/moderate` | Site admin | `{ ids, status }` |
+| `GET` / `PUT /api/v1/comments/settings` | Site admin | Settings |
+
+`@lumibase/portal` renders a thread with `<lumi-comments api site collection item>` or
+`mountComments()`; it uses the member session `<lumi-portal>` stored.
+
+## Fediverse (ActivityPub)
+
+The site can publish to Mastodon and the rest of the Fediverse as one account, `@handle@host`
+(#724). Turn it on in **Audience → Fediverse** with:
+
+- the **public base URL**, the https origin that serves this site (its custom domain): that host
+  must route `/.well-known/webfinger` and `/api/ap/*` to the CMS;
+- a **handle** and display name;
+- the **collections** to publish, each with its title, summary and content fields, a URL template
+  for an item's public page (`https://blog.example.com/posts/{slug}`) and a **mode**:
+  `summary` (default) sends the title, summary and link; `full` also sends the content.
+
+The Fediverse has no notion of tiers: use `full` only for public collections. The actor's RSA key
+pair is created when you enable it; the private key is sealed with the key provider.
+
+**What happens.** A Fediverse server looks up `acct:handle@host` with WebFinger, fetches the actor
+(`/api/ap/actor`) and sends a signed `Follow` to `/api/ap/inbox`. The inbox acts only on requests
+whose HTTP Signature verifies against the key of the actor that signed them, and that actor must be
+the activity's `actor`; the follower is stored and a signed `Accept` is sent back. Every minute
+(Docker leader-locked cron, Workers minute trigger) the site's published items in the listed
+collections are compared with what was sent: a new item goes out as `Create` with an `Article`, a
+changed one as `Update`, an unpublished or deleted one as `Delete`. Deliveries are signed, sent
+once per shared inbox, retried with backoff for up to 8 attempts, and dropped on a refusal (4xx
+other than 408/429). Remote actors are fetched through the SSRF guard, https only.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /.well-known/webfinger?resource=acct:handle@host` | Discovery |
+| `GET /api/ap/actor`, `/api/ap/outbox`, `/api/ap/followers`, `/api/ap/objects/:collection/:id` | Actor, outbox, follower count, an item's `Article` |
+| `POST /api/ap/inbox` | Signed `Follow`, `Undo` (Follow) and `Delete` (actor) |
+| `GET` / `PUT /api/v1/activitypub/settings`, `GET /api/v1/activitypub/followers`, `DELETE /api/v1/activitypub/followers/:id`, `POST /api/v1/activitypub/sync` | Site admin |
+
+Everything public answers `404` until the site enables ActivityPub.
+
 ## Multi-tenancy
 
 Every new table has `site_id`, is in the RLS `site_isolation` list and every query is site-bound;
 segment sub-selects (tiers, newsletters) repeat the site condition. Isolated per site: members,
 tiers and their policies, segments, newsletters, sends, deliveries, sequences, enrolments,
-sending domains and their keys, magic-link tokens and Portal settings. Shared by the deployment:
+sending domains and their keys, magic-link tokens, Portal settings, comments and their settings, and
+the ActivityPub actor, followers, objects, outbox and deliveries. Shared by the deployment:
 the email transport, `JWT_SECRET` (signs unsubscribe and tracking links; each token names its site
 and the handler scopes its database handle to it) and the key provider (DKIM private keys are
 sealed with an AAD naming site, domain and selector). The members tick runs on the system
@@ -250,4 +323,5 @@ it arrives on).
 | `JWT_SECRET` | Signs member link tokens (already required). |
 | `LUMIBASE_SMTP_URL` / MailChannels | Transport, as for all mail. |
 
-The members tick runs every minute on Docker (leader-locked) and on the Workers minute trigger.
+The members tick runs every minute on Docker (leader-locked) and on the Workers minute trigger. So does the
+ActivityPub tick (`runActivityPubTick`); its deliveries are also claimed with a lease.

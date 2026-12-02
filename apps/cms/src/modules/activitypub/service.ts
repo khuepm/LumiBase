@@ -1,0 +1,437 @@
+import {
+  apActivities,
+  apDeliveries,
+  apFollowers,
+  apObjects,
+  apSettings,
+  collections,
+  items,
+  type Database,
+} from '@lumibase/database';
+import type { KeyProvider } from '@lumibase/runtime';
+import { isRichTextDocument, richTextToHtml } from '@lumibase/contracts/richtext';
+import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { stableStringify } from '../../services/agent-artifact-service';
+import { openSecret, sealSecret } from '../../services/crypto/sealed-secret';
+import { MemberError } from '../members/errors';
+import { generateActorKeyPair } from './http-signature';
+
+/**
+ * ActivityPub publishing (epic #672 N08, #724).
+ *
+ * The site is one actor (`Service`, `@handle@host`). Published items of the
+ * collections a site admin lists go out as `Article`s to followers' inboxes;
+ * an edit goes out as `Update`, unpublishing or deleting as `Delete`.
+ *
+ * What leaves the site is opt-in per collection, and by default only the
+ * title, a summary and the link (`mode: 'summary'`): the Fediverse has no
+ * notion of tiers, so a paid post must not be sent in full unless the admin
+ * chooses `mode: 'full'` for a public collection.
+ */
+
+export const AP_CONTENT_TYPE = 'application/activity+json';
+export const AP_CONTEXT = ['https://www.w3.org/ns/activitystreams', 'https://w3id.org/security/v1'];
+const PUBLIC = 'https://www.w3.org/ns/activitystreams#Public';
+const OUTBOX_PAGE = 20;
+
+const fieldName = z.string().regex(/^[A-Za-z0-9_]{1,64}$/);
+
+export const apCollectionSchema = z
+  .object({
+    collection: z.string().min(1).max(128),
+    titleField: fieldName,
+    summaryField: fieldName.optional(),
+    contentField: fieldName.optional(),
+    /** Public page of an item: `https://blog.example.com/posts/{slug}` (`{id}` or any field). */
+    urlTemplate: z.string().url().max(500).refine((u) => /^https:\/\//.test(u), 'Use an https URL.'),
+    /** `summary` (title, summary, link — default) or `full` (also the content). */
+    mode: z.enum(['summary', 'full']).default('summary'),
+  })
+  .strict();
+export type ApCollection = z.output<typeof apCollectionSchema>;
+
+export const apSettingsSchema = z
+  .object({
+    enabled: z.boolean(),
+    baseUrl: z
+      .string()
+      .url()
+      .refine((u) => /^https:\/\/[^/]+$/.test(u.replace(/\/+$/, '')), 'Use the https origin only, e.g. https://blog.example.com.'),
+    handle: z.string().regex(/^[a-z0-9_]{1,30}$/, 'Lowercase letters, digits and _ only.'),
+    displayName: z.string().trim().max(100).nullable(),
+    summary: z.string().trim().max(500).nullable(),
+    iconUrl: z.string().url().max(500).nullable(),
+    collections: z.array(apCollectionSchema).max(20),
+  })
+  .partial()
+  .strict();
+
+export interface ApSettingsView {
+  enabled: boolean;
+  baseUrl: string | null;
+  handle: string;
+  displayName: string | null;
+  summary: string | null;
+  iconUrl: string | null;
+  collections: ApCollection[];
+  publicKeyPem: string | null;
+  /** `@handle@host`, once a base URL is set. */
+  address: string | null;
+}
+
+type SettingsRow = typeof apSettings.$inferSelect;
+
+const keyAad = (siteId: string) => `activitypub:actor:${siteId}`;
+
+async function sha256Hex(value: string): Promise<string> {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
+}
+
+/** The value as HTML: rich text through the sanitising renderer, anything else escaped. */
+export function fieldHtml(value: unknown): string {
+  if (isRichTextDocument(value)) return richTextToHtml(value);
+  if (typeof value === 'string') return `<p>${escapeHtml(value)}</p>`;
+  return '';
+}
+
+function fieldText(value: unknown): string {
+  return typeof value === 'string' ? value : value === null || value === undefined ? '' : String(value);
+}
+
+/** `urlTemplate` with `{id}` / `{field}` filled in (URL-encoded). */
+export function itemUrl(template: string, itemId: string, data: Record<string, unknown>): string {
+  return template.replace(/\{([A-Za-z0-9_]+)\}/g, (_, name: string) =>
+    encodeURIComponent(name === 'id' ? itemId : fieldText(data[name])),
+  );
+}
+
+export class ActivityPubService {
+  constructor(private readonly deps: { db: Database; siteId: string; keys?: KeyProvider; now?: () => Date }) {}
+
+  private get now(): Date {
+    return this.deps.now?.() ?? new Date();
+  }
+
+  // ── Settings ──────────────────────────────────────────────────────────────
+
+  private async row(): Promise<SettingsRow | null> {
+    const [row] = await this.deps.db.select().from(apSettings).where(eq(apSettings.siteId, this.deps.siteId)).limit(1);
+    return row ?? null;
+  }
+
+  private view(row: SettingsRow | null): ApSettingsView {
+    const baseUrl = row?.baseUrl ?? null;
+    const handle = row?.handle ?? 'blog';
+    return {
+      enabled: row?.enabled ?? false,
+      baseUrl,
+      handle,
+      displayName: row?.displayName ?? null,
+      summary: row?.summary ?? null,
+      iconUrl: row?.iconUrl ?? null,
+      collections: Array.isArray(row?.collections) ? (row!.collections as ApCollection[]) : [],
+      publicKeyPem: row?.publicKeyPem ?? null,
+      address: baseUrl ? `@${handle}@${new URL(baseUrl).host}` : null,
+    };
+  }
+
+  async settings(): Promise<ApSettingsView> {
+    return this.view(await this.row());
+  }
+
+  /** Update settings; enabling needs a base URL and creates the actor key once. */
+  async updateSettings(patch: z.output<typeof apSettingsSchema>): Promise<ApSettingsView> {
+    const current = await this.row();
+    const next = { ...this.view(current), ...patch };
+    if (patch.baseUrl) next.baseUrl = patch.baseUrl.replace(/\/+$/, '');
+    if (next.enabled && !next.baseUrl) throw new MemberError('BASE_URL_REQUIRED', 400, 'Set the public base URL before enabling.');
+    let keys: { publicKeyPem: string; privateKeySealed: string } | null = null;
+    if (next.enabled && !current?.privateKeySealed) {
+      if (!this.deps.keys) throw new MemberError('KEYS_NOT_CONFIGURED', 503, 'An encryption key provider is required to sign activities.');
+      const pair = await generateActorKeyPair();
+      const sealed = await sealSecret(this.deps.keys, keyAad(this.deps.siteId), pair.privateKeyPem);
+      keys = { publicKeyPem: pair.publicKeyPem, privateKeySealed: sealed.ciphertext };
+    }
+    const values = {
+      enabled: next.enabled,
+      baseUrl: next.baseUrl,
+      handle: next.handle,
+      displayName: next.displayName,
+      summary: next.summary,
+      iconUrl: next.iconUrl,
+      collections: next.collections,
+      ...(keys ?? {}),
+      updatedAt: this.now,
+    };
+    await this.deps.db
+      .insert(apSettings)
+      .values({ siteId: this.deps.siteId, ...values })
+      .onConflictDoUpdate({ target: apSettings.siteId, set: values });
+    return this.settings();
+  }
+
+  /** The enabled settings, or `404` (so a disabled site looks like any other 404). */
+  async active(): Promise<ApSettingsView & { baseUrl: string }> {
+    const s = await this.settings();
+    if (!s.enabled || !s.baseUrl || !s.publicKeyPem) throw new MemberError('NOT_FOUND', 404, 'Not found.');
+    return s as ApSettingsView & { baseUrl: string };
+  }
+
+  async privateKeyPem(): Promise<string> {
+    const row = await this.row();
+    if (!row?.privateKeySealed || !this.deps.keys) throw new MemberError('KEYS_NOT_CONFIGURED', 503, 'Signing key unavailable.');
+    return openSecret(this.deps.keys, keyAad(this.deps.siteId), row.privateKeySealed);
+  }
+
+  // ── Documents ─────────────────────────────────────────────────────────────
+
+  static actorId(baseUrl: string): string {
+    return `${baseUrl}/api/ap/actor`;
+  }
+
+  actorDocument(s: ApSettingsView & { baseUrl: string }) {
+    const id = ActivityPubService.actorId(s.baseUrl);
+    return {
+      '@context': AP_CONTEXT,
+      id,
+      type: 'Service',
+      preferredUsername: s.handle,
+      name: s.displayName ?? s.handle,
+      summary: s.summary ? `<p>${escapeHtml(s.summary)}</p>` : '',
+      url: s.baseUrl,
+      inbox: `${s.baseUrl}/api/ap/inbox`,
+      outbox: `${s.baseUrl}/api/ap/outbox`,
+      followers: `${s.baseUrl}/api/ap/followers`,
+      manuallyApprovesFollowers: false,
+      discoverable: true,
+      ...(s.iconUrl ? { icon: { type: 'Image', url: s.iconUrl } } : {}),
+      endpoints: { sharedInbox: `${s.baseUrl}/api/ap/inbox` },
+      publicKey: { id: `${id}#main-key`, owner: id, publicKeyPem: s.publicKeyPem },
+    };
+  }
+
+  webfinger(s: ApSettingsView & { baseUrl: string }, resource: string | undefined) {
+    const host = new URL(s.baseUrl).host;
+    const acct = `acct:${s.handle}@${host}`.toLowerCase();
+    const r = resource?.trim() ?? '';
+    if (r.toLowerCase() !== acct && r !== ActivityPubService.actorId(s.baseUrl)) return null;
+    return {
+      subject: `acct:${s.handle}@${host}`,
+      aliases: [ActivityPubService.actorId(s.baseUrl)],
+      links: [
+        { rel: 'self', type: AP_CONTENT_TYPE, href: ActivityPubService.actorId(s.baseUrl) },
+        { rel: 'http://webfinger.net/rel/profile-page', type: 'text/html', href: s.baseUrl },
+      ],
+    };
+  }
+
+  async followersDocument(s: ApSettingsView & { baseUrl: string }) {
+    const [row] = await this.deps.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(apFollowers)
+      .where(eq(apFollowers.siteId, this.deps.siteId));
+    return { '@context': AP_CONTEXT, id: `${s.baseUrl}/api/ap/followers`, type: 'OrderedCollection', totalItems: Number(row?.n ?? 0) };
+  }
+
+  /** The outbox: a collection, or one page (`?page=<before ISO>`), newest first. */
+  async outboxDocument(s: ApSettingsView & { baseUrl: string }, page: string | undefined) {
+    const id = `${s.baseUrl}/api/ap/outbox`;
+    const where = and(eq(apActivities.siteId, this.deps.siteId), eq(apActivities.public, true));
+    if (page === undefined) {
+      const [row] = await this.deps.db.select({ n: sql<number>`count(*)::int` }).from(apActivities).where(where);
+      return { '@context': AP_CONTEXT, id, type: 'OrderedCollection', totalItems: Number(row?.n ?? 0), first: `${id}?page=true` };
+    }
+    const before = page !== 'true' && Number.isFinite(Date.parse(page)) ? new Date(page) : null;
+    const rows = await this.deps.db
+      .select()
+      .from(apActivities)
+      .where(and(where, before ? lt(apActivities.createdAt, before) : undefined))
+      .orderBy(desc(apActivities.createdAt))
+      .limit(OUTBOX_PAGE);
+    const last = rows.at(-1);
+    return {
+      '@context': AP_CONTEXT,
+      id: `${id}?page=${encodeURIComponent(page)}`,
+      type: 'OrderedCollectionPage',
+      partOf: id,
+      orderedItems: rows.map((r) => r.activity),
+      ...(rows.length === OUTBOX_PAGE && last ? { next: `${id}?page=${encodeURIComponent(last.createdAt.toISOString())}` } : {}),
+    };
+  }
+
+  /** The current `Article` of a published item, if it is (still) federated. */
+  async objectDocument(collection: string, itemId: string) {
+    const [row] = await this.deps.db
+      .select()
+      .from(apObjects)
+      .where(and(eq(apObjects.siteId, this.deps.siteId), eq(apObjects.collection, collection), eq(apObjects.itemId, itemId), isNull(apObjects.deletedAt)))
+      .limit(1);
+    if (!row) return null;
+    const [act] = await this.deps.db
+      .select({ activity: apActivities.activity })
+      .from(apActivities)
+      .where(and(eq(apActivities.siteId, this.deps.siteId), sql`${apActivities.activity}->'object'->>'id' = ${row.objectUri}`, inArray(apActivities.type, ['Create', 'Update'])))
+      .orderBy(desc(apActivities.createdAt))
+      .limit(1);
+    const object = (act?.activity as { object?: Record<string, unknown> } | undefined)?.object;
+    return object ? { '@context': AP_CONTEXT, ...object } : null;
+  }
+
+  // ── Followers (inbox side) ───────────────────────────────────────────────
+
+  async addFollower(input: { actorUri: string; inboxUrl: string; sharedInboxUrl: string | null; handle: string | null; followActivityId: string | null }) {
+    await this.deps.db
+      .insert(apFollowers)
+      .values({ siteId: this.deps.siteId, ...input, createdAt: this.now })
+      .onConflictDoUpdate({
+        target: [apFollowers.siteId, apFollowers.actorUri],
+        set: { inboxUrl: input.inboxUrl, sharedInboxUrl: input.sharedInboxUrl, handle: input.handle, followActivityId: input.followActivityId },
+      });
+  }
+
+  async removeFollower(actorUri: string): Promise<boolean> {
+    const rows = await this.deps.db
+      .delete(apFollowers)
+      .where(and(eq(apFollowers.siteId, this.deps.siteId), eq(apFollowers.actorUri, actorUri)))
+      .returning({ id: apFollowers.id });
+    return rows.length > 0;
+  }
+
+  async followers(limit = 200) {
+    return this.deps.db
+      .select()
+      .from(apFollowers)
+      .where(eq(apFollowers.siteId, this.deps.siteId))
+      .orderBy(desc(apFollowers.createdAt))
+      .limit(limit);
+  }
+
+  /** Inboxes to deliver to: one per shared inbox, else the personal inbox. */
+  async followerInboxes(): Promise<string[]> {
+    const rows = await this.deps.db
+      .select({ inbox: apFollowers.inboxUrl, shared: apFollowers.sharedInboxUrl })
+      .from(apFollowers)
+      .where(eq(apFollowers.siteId, this.deps.siteId));
+    return [...new Set(rows.map((r) => r.shared || r.inbox))];
+  }
+
+  // ── Outbox side ──────────────────────────────────────────────────────────
+
+  /** Record an activity and queue it for `inboxes`. Returns the activity row id. */
+  async emit(type: string, activity: Record<string, unknown>, inboxes: string[], isPublic = true): Promise<string> {
+    const [row] = await this.deps.db
+      .insert(apActivities)
+      .values({ siteId: this.deps.siteId, type, activity, public: isPublic, createdAt: this.now })
+      .returning({ id: apActivities.id });
+    if (inboxes.length) {
+      await this.deps.db
+        .insert(apDeliveries)
+        .values(inboxes.map((inboxUrl) => ({ siteId: this.deps.siteId, activityId: row!.id, inboxUrl, nextAttemptAt: this.now })))
+        .onConflictDoNothing();
+    }
+    return row!.id;
+  }
+
+  articleFor(s: ApSettingsView & { baseUrl: string }, conf: ApCollection, itemId: string, data: Record<string, unknown>, published: Date, updated: Date | null) {
+    const actor = ActivityPubService.actorId(s.baseUrl);
+    const url = itemUrl(conf.urlTemplate, itemId, data);
+    const title = fieldText(data[conf.titleField]).slice(0, 500);
+    const summary = conf.summaryField ? fieldText(data[conf.summaryField]).slice(0, 1000) : '';
+    const body = conf.mode === 'full' && conf.contentField ? fieldHtml(data[conf.contentField]) : '';
+    const content = body || `<p>${escapeHtml(summary || title)}</p><p><a href="${escapeHtml(url)}">${escapeHtml(url)}</a></p>`;
+    return {
+      id: `${s.baseUrl}/api/ap/objects/${encodeURIComponent(conf.collection)}/${encodeURIComponent(itemId)}`,
+      type: 'Article',
+      attributedTo: actor,
+      name: title,
+      ...(summary ? { summary: escapeHtml(summary) } : {}),
+      content,
+      url,
+      published: published.toISOString(),
+      ...(updated ? { updated: updated.toISOString() } : {}),
+      to: [PUBLIC],
+      cc: [`${s.baseUrl}/api/ap/followers`],
+    };
+  }
+
+  /**
+   * Bring the Fediverse in line with the site: `Create` for newly published
+   * items, `Update` when what is sent changed, `Delete` for items no longer
+   * published. Idempotent; run by the tick.
+   */
+  async sync(limit = 50): Promise<{ created: number; updated: number; deleted: number }> {
+    const out = { created: 0, updated: 0, deleted: 0 };
+    let s: ApSettingsView & { baseUrl: string };
+    try {
+      s = await this.active();
+    } catch {
+      return out;
+    }
+    const actor = ActivityPubService.actorId(s.baseUrl);
+    const inboxes = await this.followerInboxes();
+    const audience = { to: [PUBLIC], cc: [`${s.baseUrl}/api/ap/followers`] };
+
+    for (const conf of s.collections) {
+      const [coll] = await this.deps.db
+        .select({ id: collections.id })
+        .from(collections)
+        .where(and(eq(collections.siteId, this.deps.siteId), eq(collections.name, conf.collection)))
+        .limit(1);
+      if (!coll) continue;
+      const published = await this.deps.db
+        .select({ id: items.id, data: items.data, createdAt: items.createdAt, updatedAt: items.updatedAt })
+        .from(items)
+        .where(and(eq(items.siteId, this.deps.siteId), eq(items.collectionId, coll.id), eq(items.status, 'published'), isNull(items.deletedAt)))
+        .orderBy(asc(items.updatedAt))
+        .limit(500);
+      const known = new Map(
+        (
+          await this.deps.db
+            .select()
+            .from(apObjects)
+            .where(and(eq(apObjects.siteId, this.deps.siteId), eq(apObjects.collection, conf.collection)))
+        ).map((o) => [o.itemId, o]),
+      );
+      for (const item of published) {
+        if (out.created + out.updated >= limit) break;
+        const data = (item.data ?? {}) as Record<string, unknown>;
+        const prev = known.get(item.id);
+        const publishedAt = prev && !prev.deletedAt ? prev.publishedAt : this.now;
+        const draft = this.articleFor(s, conf, item.id, data, publishedAt, null);
+        const hash = await sha256Hex(stableStringify({ ...draft, published: undefined }));
+        if (prev && !prev.deletedAt && prev.hash === hash) continue;
+        const isUpdate = !!prev && !prev.deletedAt;
+        const object = isUpdate ? { ...draft, updated: this.now.toISOString() } : draft;
+        const type = isUpdate ? 'Update' : 'Create';
+        await this.emit(type, { '@context': AP_CONTEXT, id: `${object.id}#${type.toLowerCase()}-${this.now.getTime()}`, type, actor, published: this.now.toISOString(), ...audience, object }, inboxes);
+        await this.deps.db
+          .insert(apObjects)
+          .values({ siteId: this.deps.siteId, collection: conf.collection, itemId: item.id, objectUri: object.id, hash, publishedAt, updatedAt: this.now })
+          .onConflictDoUpdate({
+            target: [apObjects.siteId, apObjects.collection, apObjects.itemId],
+            set: { hash, objectUri: object.id, publishedAt, updatedAt: this.now, deletedAt: null },
+          });
+        if (isUpdate) out.updated += 1;
+        else out.created += 1;
+      }
+      const live = new Set(published.map((i) => i.id));
+      for (const obj of known.values()) {
+        if (obj.deletedAt || live.has(obj.itemId)) continue;
+        await this.emit(
+          'Delete',
+          { '@context': AP_CONTEXT, id: `${obj.objectUri}#delete-${this.now.getTime()}`, type: 'Delete', actor, ...audience, object: { id: obj.objectUri, type: 'Tombstone' } },
+          inboxes,
+        );
+        await this.deps.db.update(apObjects).set({ deletedAt: this.now, updatedAt: this.now }).where(eq(apObjects.id, obj.id));
+        out.deleted += 1;
+      }
+    }
+    return out;
+  }
+}

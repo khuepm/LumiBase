@@ -8148,6 +8148,71 @@ paths:
       summary: Switch to a free tier or get a checkout URL for a paid tier
       parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
       responses: { '200': { description: switched or checkout }, '402': { description: PAYMENT_PROVIDER_NOT_CONFIGURED } }
+  /portal/comments:
+    parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+    get:
+      tags: [Comments]
+      summary: Approved comments of an item, plus the reader's own held ones (#725)
+      description: The caller must be able to read the item (member session or the site's `public` role).
+      parameters:
+        - { name: collection, in: query, required: true, schema: { type: string } }
+        - { name: item, in: query, required: true, schema: { type: string } }
+      responses: { '200': { description: OK }, '401': { description: No session and no public access }, '404': { description: COMMENTS_DISABLED or item not readable } }
+    post:
+      tags: [Comments]
+      summary: Post a comment (member; anyone with a name when access is open)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [collection, itemId, body]
+              properties:
+                collection: { type: string }
+                itemId: { type: string }
+                body: { type: string, maxLength: 5000 }
+                parentId: { type: string }
+                name: { type: string, maxLength: 80 }
+                website: { type: string, description: Honeypot; leave empty }
+      responses: { '201': { description: Created (status approved or pending) }, '401': { description: MEMBERS_ONLY }, '403': { description: PAID_MEMBERS_ONLY }, '404': { description: 'COMMENTS_DISABLED, PARENT_NOT_FOUND or item not readable' }, '429': { description: RATE_LIMITED } }
+  /portal/comments/{id}:
+    parameters: [{ $ref: '#/components/parameters/SiteHeader' }, { name: id, in: path, required: true, schema: { type: string } }]
+    patch: { tags: [Comments], summary: Author edits within the edit window, responses: { '200': { description: OK }, '409': { description: EDIT_WINDOW_CLOSED or NOT_EDITABLE } } }
+    delete: { tags: [Comments], summary: Author deletes their comment, responses: { '200': { description: OK }, '404': { description: Not the author } } }
+  /comments:
+    get:
+      tags: [Comments]
+      summary: Moderation queue (site admin)
+      parameters:
+        - { $ref: '#/components/parameters/SiteHeader' }
+        - { name: status, in: query, schema: { type: string, enum: [pending, approved, rejected, spam] } }
+        - { name: collection, in: query, schema: { type: string } }
+        - { name: before, in: query, schema: { type: string, format: date-time } }
+      responses: { '200': { description: 'Comments with flags; meta.counts per status' } }
+  /comments/moderate:
+    post:
+      tags: [Comments]
+      summary: Set the status of comments (site admin)
+      parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [ids, status], properties: { ids: { type: array, items: { type: string } }, status: { type: string, enum: [pending, approved, rejected, spam] } } } } } }
+      responses: { '200': { description: '{ updated }' } }
+  /comments/{id}:
+    delete: { tags: [Comments], summary: Delete a comment and its replies (site admin), parameters: [{ $ref: '#/components/parameters/SiteHeader' }, { name: id, in: path, required: true, schema: { type: string } }], responses: { '200': { description: OK } } }
+  /comments/settings:
+    parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+    get: { tags: [Comments], summary: Comment settings (site admin), responses: { '200': { description: OK } } }
+    put: { tags: [Comments], summary: 'Update enabled, access, moderation, collections, blockedTerms, maxLinks, editWindowMinutes', responses: { '200': { description: OK } } }
+  /activitypub/settings:
+    parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+    get: { tags: [ActivityPub], summary: 'Fediverse publishing settings (site admin, #724)', responses: { '200': { description: OK } } }
+    put: { tags: [ActivityPub], summary: 'Update enabled, baseUrl, handle, profile, collections; enabling creates the actor key', responses: { '200': { description: OK }, '400': { description: BASE_URL_REQUIRED or validation }, '503': { description: KEYS_NOT_CONFIGURED } } }
+  /activitypub/followers:
+    get: { tags: [ActivityPub], summary: Followers (site admin), parameters: [{ $ref: '#/components/parameters/SiteHeader' }], responses: { '200': { description: OK } } }
+  /activitypub/followers/{id}:
+    delete: { tags: [ActivityPub], summary: Remove a follower (site admin), parameters: [{ $ref: '#/components/parameters/SiteHeader' }, { name: id, in: path, required: true, schema: { type: string } }], responses: { '200': { description: OK }, '404': { description: NOT_FOUND } } }
+  /activitypub/sync:
+    post: { tags: [ActivityPub], summary: Publish pending Create / Update / Delete now (site admin), parameters: [{ $ref: '#/components/parameters/SiteHeader' }], responses: { '200': { description: '{ created, updated, deleted }' } } }
   /portal/email/unsubscribe:
     get:
       tags: [Member Portal]

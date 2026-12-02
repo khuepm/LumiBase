@@ -5,10 +5,12 @@
 
 import { definePortalElement, optionsFromAttributes } from './element';
 import { mountPortal } from './mount';
+import { defineCommentsElement } from './comments';
 
 function boot(): void {
   try {
     definePortalElement();
+    defineCommentsElement();
     for (const node of Array.from(document.querySelectorAll('[data-lumi-portal]'))) {
       mountPortal(node, optionsFromAttributes(node));
     }

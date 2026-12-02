@@ -1,19 +1,19 @@
 ---
-version: 2
-lastUpdated: 2026-11-16T06:46:05.816Z
+version: 3
+lastUpdated: 2026-12-02T13:38:24.492Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b29eea0dc869cc91
+sourceHash: e661f3485b1f65d7
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-16T06:46:05.816Z
-codeVerifiedHash: b29eea0dc869cc91
-codeVerifiedClaims: 28
+codeVerified: 2026-12-02T13:38:24.492Z
+codeVerifiedHash: e661f3485b1f65d7
+codeVerifiedClaims: 48
 ---
 
 # Memberships & newsletters
 
-LumiBase có thể vận hành một audience: **member** với quyền truy cập miễn phí, trả phí hoặc tặng (comped) trên một **tier**, **newsletter** mà member tự bật tắt, **segment đã lưu** luôn tự cập nhật, **email sequence** tự động, **sending domain** tuỳ chỉnh có DKIM, và một **Portal** nhúng được để đăng ký, đăng nhập và quản lý tài khoản (epic #672). Studio: **Settings → Audience → Members & newsletters** (`/settings/audience`).
+LumiBase có thể vận hành một audience: **member** với quyền truy cập miễn phí, trả phí hoặc tặng (comped) trên một **tier**, **newsletter** mà member tự bật tắt, **segment đã lưu** luôn tự cập nhật, **email sequence** tự động, **sending domain** tuỳ chỉnh có DKIM, một **Portal** nhúng được để đăng ký, đăng nhập và quản lý tài khoản, **bình luận của người đọc**, và đăng lên **Fediverse** (epic #672). Studio: **Settings → Audience → Members & newsletters** (`/settings/audience`).
 
 Thanh toán không được xử lý ở đây: tier trả phí mang giá và id của nhà cung cấp thanh toán, còn một checkout hook được để sẵn cho phần tích hợp thanh toán.
 
@@ -148,9 +148,78 @@ Giá trị DKIM 2048-bit dài hơn một chuỗi TXT 255 byte, nên wizard cũng
 
 **Xoay khoá không gián đoạn.** Việc xoay đến hạn 180 ngày sau khi xác minh (hoặc khi bấm **Rotate DKIM**): một khoá mới được tạo dưới một selector mới và liệt kê cạnh khoá hiện tại; khi một lần kiểm tra đã thấy nó được publish hơn một giờ, việc ký chuyển sang nó, và selector cũ vẫn được liệt kê thêm 7 ngày để thư ký bằng nó vẫn xác minh được. Sau đó wizard đánh dấu record cũ là có thể xoá.
 
+## Bình luận của người đọc
+
+Bình luận trên item, dành cho member hoặc cho bất kỳ ai (#725). Tắt cho tới khi admin của site bật nó
+ở **Audience → Comments** (hoặc `PUT /api/v1/comments/settings`) và liệt kê các collection được mở
+bình luận.
+
+| Setting | Giá trị |
+|---|---|
+| `access` | `members` (mọi member, mặc định), `paid` (member trả phí hoặc comped), `open` (bất kỳ ai, kèm tên) |
+| `moderation` | `flagged` (mặc định: đăng luôn trừ khi bị sàng lọc gắn cờ), `all` (mọi bình luận chờ duyệt) |
+| `collections` | Tên các collection được mở bình luận |
+| `blockedTerms`, `maxLinks` | Luật sàng lọc |
+| `editWindowMinutes` | Tác giả được sửa trong bao lâu (mặc định 15) |
+
+**Ai thấy một luồng bình luận.** Mọi lời gọi của người đọc trước hết hỏi permission engine xem người
+gọi có được đọc item không, giống `GET /items/:collection/:id`: member chỉ đọc được bình luận của bài
+giới hạn theo tier nếu tier cho phép họ đọc bài đó, và người đọc ẩn danh là role `public` của site
+(`404` với mọi thứ khác, `401` khi site không mở truy cập công khai).
+
+**Sàng lọc chỉ giữ lại, không bao giờ quyết định.** Bình luận bị giữ chờ duyệt (`pending`) khi chứa
+từ bị chặn, nhiều link hơn `maxLinks`, hoặc lặp lại bình luận của chính tác giả trong 24 giờ qua; ô
+honeypot bị điền thì đánh dấu `spam`. Bình luận bị giữ chỉ tác giả thấy cho tới khi staff duyệt. Bình
+luận ẩn danh lưu hash có salt của IP, không bao giờ lưu IP; bình luận của member bị xoá cùng member.
+
+| Phương thức và đường dẫn | Ai | Mục đích |
+|---|---|---|
+| `GET /api/v1/portal/comments?collection=&item=` | Người đọc | Bình luận đã duyệt, kèm bình luận đang bị giữ của chính người đọc |
+| `POST /api/v1/portal/comments` | Member; bất kỳ ai khi `open` | `{ collection, itemId, body, parentId?, name?, website? }`. Giới hạn tần suất theo IP |
+| `PATCH` / `DELETE /api/v1/portal/comments/:id` | Tác giả | Sửa trong khung thời gian (sàng lọc lại), xoá |
+| `GET /api/v1/comments?status=` | Admin của site | Hàng chờ kiểm duyệt kèm cờ sàng lọc và số đếm |
+| `POST /api/v1/comments/moderate` | Admin của site | `{ ids, status }` |
+| `GET` / `PUT /api/v1/comments/settings` | Admin của site | Setting |
+
+`@lumibase/portal` hiển thị một luồng bình luận bằng `<lumi-comments api site collection item>` hoặc
+`mountComments()`; nó dùng phiên member mà `<lumi-portal>` đã lưu.
+
+## Fediverse (ActivityPub)
+
+Site có thể đăng lên Mastodon và phần còn lại của Fediverse như một tài khoản, `@handle@host`
+(#724). Bật ở **Audience → Fediverse** với:
+
+- **public base URL**, origin https phục vụ site này (custom domain của nó): host đó phải chuyển
+  `/.well-known/webfinger` và `/api/ap/*` về CMS;
+- một **handle** và tên hiển thị;
+- các **collection** cần đăng, mỗi cái có field tiêu đề, tóm tắt và nội dung, một URL template cho
+  trang công khai của item (`https://blog.example.com/posts/{slug}`) và một **mode**: `summary`
+  (mặc định) gửi tiêu đề, tóm tắt và link; `full` gửi thêm nội dung.
+
+Fediverse không có khái niệm tier: chỉ dùng `full` cho collection công khai. Cặp khoá RSA của actor
+được tạo khi bật; private key được niêm phong bằng key provider.
+
+**Điều gì xảy ra.** Một máy chủ Fediverse tra `acct:handle@host` bằng WebFinger, lấy actor
+(`/api/ap/actor`) và gửi một `Follow` có chữ ký tới `/api/ap/inbox`. Inbox chỉ xử lý request mà HTTP
+Signature xác minh được bằng khoá của actor đã ký, và actor đó phải là `actor` của activity; follower
+được lưu và một `Accept` có chữ ký được gửi lại. Mỗi phút (cron có leader lock trên Docker, minute
+trigger trên Workers) các item đã publish của site trong những collection được liệt kê được so với
+những gì đã gửi: item mới đi ra dưới dạng `Create` kèm một `Article`, item thay đổi là `Update`, item
+bị gỡ hoặc xoá là `Delete`. Delivery có chữ ký, gửi một lần cho mỗi shared inbox, thử lại có backoff
+tối đa 8 lần, và bỏ khi bị từ chối (4xx ngoài 408/429). Actor từ xa được lấy qua SSRF guard, chỉ https.
+
+| Phương thức và đường dẫn | Mục đích |
+|---|---|
+| `GET /.well-known/webfinger?resource=acct:handle@host` | Khám phá |
+| `GET /api/ap/actor`, `/api/ap/outbox`, `/api/ap/followers`, `/api/ap/objects/:collection/:id` | Actor, outbox, số follower, `Article` của một item |
+| `POST /api/ap/inbox` | `Follow`, `Undo` (Follow) và `Delete` (actor) có chữ ký |
+| `GET` / `PUT /api/v1/activitypub/settings`, `GET /api/v1/activitypub/followers`, `DELETE /api/v1/activitypub/followers/:id`, `POST /api/v1/activitypub/sync` | Admin của site |
+
+Mọi endpoint công khai trả `404` cho tới khi site bật ActivityPub.
+
 ## Multi-tenancy
 
-Mọi bảng mới có `site_id`, nằm trong danh sách RLS `site_isolation` và mọi query đều gắn với site; các sub-select của segment (tier, newsletter) lặp lại điều kiện site. Cô lập theo site: member, tier và policy của chúng, segment, newsletter, lần gửi, delivery, sequence, ghi danh, sending domain và khoá của chúng, token magic link và setting Portal. Dùng chung trong deployment: email transport, `JWT_SECRET` (ký link huỷ đăng ký và link theo dõi; mỗi token nêu site của nó và handler scope database handle về site đó) và key provider (private key DKIM được niêm phong với AAD nêu site, domain và selector). Members tick chạy trên system connection xuyên site và lấy `site_id` của mỗi đơn vị công việc từ dòng mà nó đã claim. Được kiểm bằng `members.db.integration.test.ts` và `members-routes.db.integration.test.ts` (hai site: cùng email và key tier trên cả hai, token magic link của site A bị từ chối ở site B, member site B không bao giờ nhận thư từ lần gửi của site A, link huỷ đăng ký được thực hiện trên đúng site của nó dù tới từ host nào).
+Mọi bảng mới có `site_id`, nằm trong danh sách RLS `site_isolation` và mọi query đều gắn với site; các sub-select của segment (tier, newsletter) lặp lại điều kiện site. Cô lập theo site: member, tier và policy của chúng, segment, newsletter, lần gửi, delivery, sequence, ghi danh, sending domain và khoá của chúng, token magic link, setting Portal, bình luận và setting của chúng, và actor, follower, object, outbox, delivery của ActivityPub. Dùng chung trong deployment: email transport, `JWT_SECRET` (ký link huỷ đăng ký và link theo dõi; mỗi token nêu site của nó và handler scope database handle về site đó) và key provider (private key DKIM được niêm phong với AAD nêu site, domain và selector). Members tick chạy trên system connection xuyên site và lấy `site_id` của mỗi đơn vị công việc từ dòng mà nó đã claim. Được kiểm bằng `members.db.integration.test.ts` và `members-routes.db.integration.test.ts` (hai site: cùng email và key tier trên cả hai, token magic link của site A bị từ chối ở site B, member site B không bao giờ nhận thư từ lần gửi của site A, link huỷ đăng ký được thực hiện trên đúng site của nó dù tới từ host nào).
 
 ## Cấu hình
 
@@ -160,4 +229,4 @@ Mọi bảng mới có `site_id`, nằm trong danh sách RLS `site_isolation` v�
 | `JWT_SECRET` | Ký token link của member (vốn đã bắt buộc). |
 | `LUMIBASE_SMTP_URL` / MailChannels | Transport, như mọi email khác. |
 
-Members tick chạy mỗi phút trên Docker (có leader lock) và trên minute trigger của Workers.
+Members tick chạy mỗi phút trên Docker (có leader lock) và trên minute trigger của Workers. ActivityPub tick (`runActivityPubTick`) cũng vậy; delivery của nó còn được claim bằng lease.

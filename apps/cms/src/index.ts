@@ -125,6 +125,8 @@ import { withMcpAuthChallenge } from './middleware/mcp-oauth';
 import { emailRouter } from './modules/email/routes';
 import { membersRouter } from './modules/members/routes';
 import { portalRouter } from './modules/members/portal-routes';
+import { commentsAdminRouter, portalCommentsRouter } from './modules/comments/routes';
+import { activityPubAdminRouter, activityPubPublicRouter, webfingerRouter } from './modules/activitypub/routes';
 import { memberEmailPublicRouter } from './modules/members/email-public-routes';
 import { sendingDomainsRouter } from './modules/members/sending-domain-routes';
 import { setupRouter } from './modules/setup/routes';
@@ -426,7 +428,12 @@ api.route('/members', membersRouter);
 // Member Portal (epic #672 N01/N02): public sign-up / magic link + the
 // member's own profile under a `frontend` session. Public leaf paths are
 // exact-matched in `isPortalPublicPath` (withAuth bypass).
+// Reader comments (#725): reads open to the `public` role, anonymous posting
+// only on sites with `access = 'open'` (see `isPortalCommentAnonymousPost`).
+api.route('/portal/comments', portalCommentsRouter);
 api.route('/portal', portalRouter);
+api.route('/comments', commentsAdminRouter);
+api.route('/activitypub', activityPubAdminRouter);
 api.route('/activity', activityRouter);
 api.route('/realtime', realtimeRouter);
 api.route('/push', pushRouter);
@@ -599,6 +606,15 @@ app.route('/api/v1/experiment-events', experimentEventsPublicRouter);
 
 // RFC 9728 Protected Resource Metadata for the MCP endpoint (#346). Public
 // (discovery precedes the token) but tenant-resolved: the issuer list is per site.
+// ActivityPub (#724): PUBLIC on purpose — Fediverse servers carry no session.
+// The tenant comes from the Host (the site's own domain); everything answers
+// 404 until the site enables ActivityPub, and the inbox only acts on requests
+// whose HTTP Signature verifies against the signing actor's key.
+app.use('/.well-known/webfinger', withTenant(), withDb(), withTenantExists());
+app.use('/.well-known/webfinger/*', withTenant(), withDb(), withTenantExists());
+app.route('/.well-known/webfinger', webfingerRouter);
+app.use('/api/ap/*', withTenant(), withDb(), withTenantExists());
+app.route('/api/ap', activityPubPublicRouter);
 app.use('/.well-known/oauth-protected-resource', withTenant(), withDb(), withTenantExists());
 app.use('/.well-known/oauth-protected-resource/*', withTenant(), withDb(), withTenantExists());
 app.route('/.well-known/oauth-protected-resource', protectedResourceRouter);
