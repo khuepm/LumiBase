@@ -104,7 +104,7 @@ describe('AIAssistant attachments', () => {
     fireEvent.change(screen.getByLabelText('Message input'), { target: { value: 'hello' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     await waitFor(() => expect(chatHeaders).toHaveLength(1));
-    expect(chatHeaders[0].get('prefer')).toBeNull();
+    expect(chatHeaders[0]?.get('prefer')).toBeNull();
     await screen.findByText('A sunrise over the harbour.');
   });
 });
