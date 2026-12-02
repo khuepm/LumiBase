@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useSyncExternalStore } from 'react';
 
 /**
  * The device's network state, as the webview reports it (`navigator.onLine`
@@ -24,9 +24,15 @@ export function useOnline(): boolean {
   return useSyncExternalStore(subscribe, isOnline, () => true);
 }
 
-/** Calls `callback` each time the device comes back online while `enabled`. */
+/**
+ * Calls `callback` each time the device comes back online while `enabled`.
+ *
+ * A layout effect, so the listener is in place in the same commit that shows
+ * the "offline" message: with a passive effect an `online` event arriving
+ * right after that paint was missed and the screen never recovered.
+ */
 export function useOnReconnect(callback: () => void, enabled = true): void {
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled || typeof window === 'undefined') return;
     window.addEventListener('online', callback);
     return () => window.removeEventListener('online', callback);
