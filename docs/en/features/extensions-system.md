@@ -1,13 +1,13 @@
 ---
-version: 4
-lastUpdated: 2026-11-15T19:28:29.361Z
+version: 6
+lastUpdated: 2026-11-21T11:15:33.714Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 70cc0629da389101
+sourceHash: 49923aaa838060ad
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T19:28:29.361Z
-codeVerifiedHash: 70cc0629da389101
+codeVerified: 2026-11-21T11:15:33.714Z
+codeVerifiedHash: 49923aaa838060ad
 codeVerifiedClaims: 6
 ---
 
@@ -66,6 +66,10 @@ An extension may only use the APIs corresponding to its declared capabilities; c
 - The global `fetch` is replaced by `ctx.fetch`, which only allows whitelisted hosts.
 - Timeout: 5s per hook; memory capped by the Workers limit.
 - Versioning: install multiple versions, switch the active one.
+- An `endpoint` extension's handler (`/api/v1/extensions/<name>/*`) gets only `ctx`: **not** the CMS env bindings, the execution context, or the caller's `Authorization` / `Cookie` / `X-Lumi-Api-Key` headers, and it sees its own sub-path (`/api/v1/extensions/search/a/b` → `/a/b`) (#990).
+- Changing an installed extension's `bundleUrl` or `version` re-verifies its signature before saving; under the `require` policy (the default) an unverifiable new bundle is refused and the old one keeps running (#990).
+- Studio imports a UI bundle only when its SHA-256 matches the recorded `bundleSha256` (#990).
+- This is a capability gate, not an isolation boundary: bundle code runs in the CMS process. See [ADR-015](../architecture/decisions/adr-015-extension-isolation.md).
 
 ## 4. Hook events
 
@@ -297,6 +301,8 @@ const appendNote = defineTool({ name: 'appendNote', capability: 'items:write', r
 export default (ctx) => ({ mcp: defineMcp({ tools: [appendNote] }) });
 // mcpManifest({ tools: [appendNote] }) generates the manifest's `mcp` block at build time.
 ```
+
+The `inputSchema` must be an object schema the harness can enforce: every property has a JSON `type` (or none), `required` names declared properties, `enum` is an array and numeric bounds are numbers (#716). Anything else is refused at install.
 
 **Grants.** Each block is offered only when the installed extension row was granted the matching capability: `mcp:tools`, `mcp:prompts`, `mcp:resources`. A malformed `mcp` block is refused at install time (`400`); an older malformed row is skipped at request time and does not take the site's MCP endpoint down.
 

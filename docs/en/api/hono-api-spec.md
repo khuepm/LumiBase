@@ -1,11 +1,11 @@
 ---
-version: 61
-lastUpdated: 2026-11-19T03:55:04.105Z
+version: 67
+lastUpdated: 2026-11-29T15:25:56.889Z
 sourceLang: en
-contentHash: 1d86bff615c2ba39
-codeVerified: 2026-11-19T03:55:04.105Z
-codeVerifiedHash: 1d86bff615c2ba39
-codeVerifiedClaims: 652
+contentHash: 4451fbaab774b162
+codeVerified: 2026-11-29T15:25:56.889Z
+codeVerifiedHash: 4451fbaab774b162
+codeVerifiedClaims: 696
 ---
 
 # Hono API Specification — LumiBase
@@ -195,20 +195,21 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `POST` | `/api/v1/auth/resend-verification` | public | Re-send the activation email (generic 202, rate-limited) |
 | `POST` | `/api/v1/auth/forgot-password` | public | Email a password-reset link (generic 202, rate-limited) |
 | `POST` | `/api/v1/auth/reset-password` | public | Consume a reset token, set new password, revoke refresh tokens |
+| `POST` | `/api/v1/auth/accept-invite` | public | Set an invited teammate's first password from the invite link and activate the account (single use) |
 | `POST` | `/api/v1/auth/refresh` | public | Rotate the refresh token (cookie or body) → fresh access JWT + new refresh token |
 | `POST` | `/api/v1/auth/logout` | public | Revoke the presented refresh token's family + clear the cookie |
 | `POST` | `/api/v1/auth/verify-totp` | public | Second leg of a two-step Studio login — exchange an MFA challenge token + TOTP (or recovery) code for a session |
 | `GET` | `/api/v1/auth/me` | bearer | Get current user profile |
 | `GET` | `/api/v1/me/tfa` | bearer | TOTP enrollment status (`{ enabled, enrolledAt, recoveryCodesRemaining }`) |
 | `POST` | `/api/v1/me/tfa/setup` | bearer | Begin enrollment (password step-up) → one-time `secret` + `otpauthUrl` |
-| `POST` | `/api/v1/me/tfa/confirm` | bearer | Confirm enrollment with a live code → single-use recovery codes |
+| `POST` | `/api/v1/me/tfa/confirm` | bearer | Confirm enrollment with a live code → single-use recovery codes + `session` (TFA-verified token pair, first factor only) |
 | `POST` | `/api/v1/me/tfa/recovery-codes` | bearer | Regenerate recovery codes (password + TOTP code) |
 | `DELETE` | `/api/v1/me/tfa` | bearer | Disable TOTP (password + either a TOTP code or a recovery code); revokes sessions and bumps `tokenVersion` |
 | `POST` | `/api/v1/auth/passkey/options` | public | Passkey authentication options: with `challengeToken` = second factor, without = passwordless staff sign-in → `{ ceremonyId, options }` |
 | `POST` | `/api/v1/auth/passkey/verify` | public | Finish a passkey ceremony → same session payload as login (`amr` contains `webauthn`, `tfaVerified`) |
 | `GET` | `/api/v1/me/passkeys` | bearer | The caller's passkeys + `recoveryCodesRemaining`, `totpEnabled`, `available` |
 | `POST` | `/api/v1/me/passkeys/registration-options` | bearer | Begin passkey registration (password step-up) → `{ ceremonyId, options }` |
-| `POST` | `/api/v1/me/passkeys` | bearer | Finish registration → `{ passkey, recoveryCodes }` (codes only for a first factor) |
+| `POST` | `/api/v1/me/passkeys` | bearer | Finish registration → `{ passkey, recoveryCodes, session }` (codes and `session` only for a first factor) |
 | `PATCH` | `/api/v1/me/passkeys/:id` | bearer | Rename a passkey |
 | `DELETE` | `/api/v1/me/passkeys/:id` | bearer | Remove a passkey (password); the last second factor revokes sessions and bumps `tokenVersion` |
 | `POST` | `/api/v1/me/passkeys/recovery-codes` | bearer | Regenerate recovery codes (password + a passkey-opened session) |
@@ -235,6 +236,9 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/api/v1/me/consents` | bearer | List the current user's consent decisions |
 | `PUT` | `/api/v1/me/consents/:type` | bearer | Grant or withdraw a consent (GDPR Art. 7, PDPD) |
 | `GET` | `/api/v1/me/data-export` | bearer | Download the current user's personal data (GDPR Art. 15/20) |
+| `GET` | `/api/v1/me/delete` | bearer | Account-deletion preflight: required re-auth (`password`, `secondFactors`, `recoveryCodes`, `reauthAvailable`) and `blockers` |
+| `POST` | `/api/v1/me/delete/passkey-options` | bearer | Begin a passkey step-up for deletion → `{ ceremonyId, options }` |
+| `POST` | `/api/v1/me/delete` | bearer | Self-service account deletion (#1049): `{ confirmEmail, password?, code? \| recoveryCode? \| passkey? }`; soft-deletes (`status: deleted`), revokes every session on every site, passkeys, TOTP, recovery codes and the user's API keys; `409` `LAST_ORGANIZATION_OWNER` / `LAST_SITE_ADMIN` / `LAST_INSTANCE_ADMIN` / `REAUTH_UNAVAILABLE` — see [User management §4e](../security/user-management.md) |
 | `GET` | `/api/v1/me/restriction` | bearer | Current restriction-of-processing state (GDPR Art. 18) |
 | `PUT` | `/api/v1/me/restriction` | bearer | Set restriction of processing (`{ restricted, reason? }`) |
 | `GET` | `/api/v1/me/automated-decisions` | bearer | Agent-authored revisions on the user's content (GDPR Art. 22) |
@@ -277,7 +281,13 @@ user has TOTP enrolled, and still returns `401 MFA_REQUIRED` when they do not.
 Enrollment is a two-step, password-stepped-up flow: `POST /me/tfa/setup`
 returns the base32 secret and `otpauthUrl` once (never re-readable), then
 `POST /me/tfa/confirm` proves possession with a live code and returns eight
-single-use recovery codes. The TOTP seed is persisted only as a KeyProvider
+single-use recovery codes. When this is the account's first second factor, the
+response also carries `session: { token, refreshToken, refreshTokenExpiresAt }`:
+the current session, upgraded to TFA-verified (same `sid`, `amr` gains `totp`),
+so an `enforceTfa` policy does not refuse it right after enrolment. The
+refresh cookie is rotated too. `session` is `null` for a token without `sid`.
+`POST /me/passkeys` does the same for a first passkey (`amr` gains
+`webauthn`). The TOTP seed is persisted only as a KeyProvider
 AEAD envelope, so enrollment requires `ENCRYPTION_KEY` in production;
 recovery codes are stored as PBKDF2 hashes. Set `LUMIBASE_TOTP_ISSUER` to
 control the label shown in authenticator apps (default `LumiBase`).
@@ -494,6 +504,10 @@ HS*/`none` algorithm), `ISSUER_ALREADY_EXISTS` (409), `NOT_FOUND` (404).
 
 > For long-lived server-to-server access, create an API key
 > (`POST /api/v1/api-keys`, token prefix `lbk_`) instead of using a login token.
+> A key created without `expiresAt` expires after `API_KEY_DEFAULT_TTL_DAYS`
+> (default 90); send `"expiresAt": null` for a key that never expires (#994).
+> `GET /api/v1/api-keys/unused?days=90` lists live keys not used for that many
+> days, or never — the ones to review and revoke.
 
 ---
 
@@ -603,24 +617,27 @@ expression, the DDL with a copy button, and the notes.
 
 ### Fields
 
+Fields live under their collection. There is no separate `/api/v1/fields` route.
+
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/v1/fields/:collection` | List fields in a collection |
-| `POST` | `/api/v1/fields/:collection` | Add a field |
-| `GET` | `/api/v1/fields/:collection/:field` | Get field detail |
-| `PATCH` | `/api/v1/fields/:collection/:field` | Update field config |
-| `DELETE` | `/api/v1/fields/:collection/:field` | Remove field |
+| `GET` | `/api/v1/collections/:name/fields` | List fields in a collection (`schema:read`) |
+| `PUT` | `/api/v1/collections/:name/fields/:field` | Create or update a field (`schema:update`) |
+| `DELETE` | `/api/v1/collections/:name/fields/:field` | Remove a field (`schema:delete`); query `force`, `backupToRevisions`, `confirmRiskyChange` |
 
-**Create field request:**
+The field name comes from the path. `PUT` creates the field when it does not
+exist and updates it otherwise; send `renameFrom` to rename an existing field
+(its item values move to the new key).
+
+**Create field request** (`PUT /api/v1/collections/articles/fields/title`):
 ```json
 {
-  "field": "title",
   "type": "string",
   "interface": "input",
   "display": "raw",
   "options": { "placeholder": "Article title" },
   "required": true,
-  "sort": 1
+  "sortOrder": 1
 }
 ```
 
@@ -630,7 +647,6 @@ expression, the DDL with a copy button, and the notes.
 |--------|------|-------------|
 | `GET` | `/api/v1/relations` | List all relations |
 | `POST` | `/api/v1/relations` | Create relation |
-| `PATCH` | `/api/v1/relations/:id` | Update relation |
 | `DELETE` | `/api/v1/relations/:id` | Remove relation |
 
 ### Code-First Configuration (Config Manifest)
@@ -690,12 +706,34 @@ matching negative-cache tombstones immediately.
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/v1/pages` | List pages for the active site |
-| `POST` | `/api/v1/pages` | Create `{ slug, title, layoutConfig? }` |
+| `POST` | `/api/v1/pages` | Create `{ slug, title, layoutConfig? }`. `400 VALIDATION` (`field: sections.N.source.status`) when a section `source` asks for a status other than `published` (#1006). `403 SOURCE_FORBIDDEN` when a section `source` names a collection the caller cannot read in full (every field, no row filter) |
+| `GET` | `/api/v1/pages/blocks` | Registered page blocks (collections with `meta.pageBlock: true`) and their fields — the composer palette |
 | `GET` | `/api/v1/pages/:id` | Get one page |
-| `PATCH` | `/api/v1/pages/:id` | Partial update (`slug` / `title` / `layoutConfig`) |
+| `PATCH` | `/api/v1/pages/:id` | Partial update (`slug` / `title` / `layoutConfig`). `400 VALIDATION` for a non-published `source.status`, as on create. `403 SOURCE_FORBIDDEN` when the new layout adds a `source` on a collection the caller cannot read in full; sources the page already had are not re-checked |
 | `DELETE` | `/api/v1/pages/:id` | Delete page |
 
 Slug shape matches the Delivery guard (`^[a-z0-9]+(?:[/_-][a-z0-9]+)*$`, ≤200).
+
+**Composer layouts** (`layoutConfig.version: 1`, epic #667 V06) are validated on
+create and patch: every `sections[].component` must be a registered page block,
+`data` is validated against that block's fields (nested `blocks` fields
+included; unknown, encrypted and pii/phi fields are refused), regions must be
+declared in `regions`, and `source` reads published items only. Errors are
+`400` with one entry per problem, each carrying a `field` path such as
+`sections.2.data.title`. Layouts without `version` are stored as before, apart
+from the published-only `source.status` rule above (#1006). The
+format is described in [Page composer](../features/page-composer.md); delivery
+is unchanged.
+**Access (#986).** Pages are public once delivered, so every route needs a
+`lumibase_pages::<action>` permission (`read` / `create` / `update` /
+`delete`); site admins bypass. Without it the route answers
+`403 FORBIDDEN`. The grant's row rule is evaluated against
+`{ id, slug, title }` — e.g. `{ "slug": { "_starts_with": "landing/" } }`
+confines an editor to the landing pages. A page outside the caller's scope
+answers `404`, and a create or rename that would land outside it answers
+`403`. Field whitelists and presets on a `lumibase_pages` permission are not
+applied. Each write records an `activity` row (collection `lumibase_pages`)
+with the actor and the slug, title and layout SHA-256 before and after.
 
 Admin cache purge (control-plane): `POST /api/v1/utils/cache/purge` with
 `{ tags?: string[], keys?: string[] }` — every tag/key must include the
@@ -721,6 +759,8 @@ active `siteId`.
 | `POST` | `/api/v1/items/:collection/:id/move` | Move an item and its subtree in a tree collection; list with `?tree=children\|subtree\|ancestors` ([Hierarchical collections](../features/hierarchical-collections.md)) |
 | `GET` | `/api/v1/items/:collection/:id/revisions` | List revisions |
 | `POST` | `/api/v1/items/:collection/:id/revert` | Revert to revision |
+| `GET` | `/api/v1/items/:collection/:id/revisions/compare?from=&to=` | Field-level comparison of two snapshots: `from` = revision id or `empty` (default), `to` = revision id or `current` (default); read-masked ([Editorial UX](../features/editorial-ux.md#comparing-revisions)) |
+| `POST` | `/api/v1/items/:collection/:id/revisions/:revisionId/restore` | Restore `{ fields?: string[] }` (all when omitted) from a revision via PATCH; writes a new revision |
 | `GET` | `/api/v1/items/:collection/:id/versions` | List named draft versions (each has a `mainChanged` flag) |
 | `POST` | `/api/v1/items/:collection/:id/versions` | Create a version `{ key, name }` (snapshots current main) |
 | `GET` | `/api/v1/items/:collection/:id/versions/:key` | Get a version |
@@ -741,6 +781,25 @@ any version; a weak tag (`W/"3"`) never matches. Successful `PATCH`/`PUT`
 responses carry the new `ETag`. Cross-origin clients can send `If-Match` and
 read `ETag` (both are in the CORS allow/expose lists). The SDK takes the tag as
 `items(name).patch(id, input, { ifMatch: row.version })`.
+
+**Write-time integrity (B240–B242).** Field values live in JSONB, so the
+item service enforces what the schema declares on every write path (REST, MCP,
+flows, imports and template seeds):
+- **Defaults.** On create, a field with a `defaultValue` that the payload does
+  not send gets that value before validation, so a field that is `required` and
+  has a default can be left out. An explicit value, `null` included, is kept.
+  Updates never fill defaults.
+- **Unique.** A `unique` field refuses a value another live item of the same
+  site and collection holds: **409 `RECORD_NOT_UNIQUE`**, on create, bulk create
+  (also within the batch) and update. Concurrent writers of one value are
+  serialised in the database, so exactly one succeeds. Soft-deleted items free
+  their value. Encrypted fields are not checked (their ciphertexts differ).
+- **References.** An m2o value (and the foreign key of an o2m's many side) must
+  be the id of a live item of the related collection in the same site:
+  **400 `INVALID_FOREIGN_KEY`** otherwise, and the target stays locked until the
+  write commits. Relations to system or external collections are not checked.
+  An update checks only the values it changes, so an existing dangling value
+  does not block an unrelated edit.
 
 **Dependent records.** Because item references live in JSONB (not physical FK
 columns), a relation's `onDelete` is enforced in the application layer. On
@@ -933,6 +992,7 @@ guide: [Live preview & visual editing](../features/visual-editing.md).
 | `GET` | `/api/v1/deliver/preview/:site_id` | Public: what the token targets (+ the item / release members) |
 | `GET` | `/api/v1/deliver/preview/:site_id/items/:collection` | Public: live items + the token's overlay (`?limit=&offset=`, max 100) |
 | `GET` | `/api/v1/deliver/preview/:site_id/items/:collection/:id` | Public: one item through the overlay |
+| `GET` | `/api/v1/deliver/preview/:site_id/page/:slug` | Public: a page, each section `source` read through the overlay (`{ data: { page, sections }, meta }`). The only read that shows unpublished items on a page |
 
 **Mint body** — an item (+ optional `versionKey`) or a release:
 ```json
@@ -1009,6 +1069,19 @@ identical body. Responses: `Cache-Control: private, no-store`,
 | `GET/PUT` | `/api/v1/files/settings` | DAM settings (`files.dam`); `PUT` site admin |
 | `GET` | `/api/v1/files/folders` · `/folders/tree` | Folders (flat / nested with `path`) |
 | `POST/PATCH/DELETE` | `/api/v1/files/folders[/:id]` | Create / rename+move (`409 FOLDER_CYCLE`) / delete empty (`409 FOLDER_NOT_EMPTY`); site admin |
+| `OPTIONS` | `/api/v1/files/tus` | TUS 1.0 discovery: `Tus-Version`, `Tus-Extension: creation,termination,expiration`, `Tus-Max-Size` |
+| `POST` | `/api/v1/files/tus` | Create a resumable upload: `Upload-Length` + `Upload-Metadata` (`filename`, `filetype`, optional `folder`, `alt`) → `201` with `Location`, `Upload-Expires` |
+| `HEAD` | `/api/v1/files/tus/:id` | Committed `Upload-Offset` / `Upload-Length`; `X-Lumi-File-Id` once complete; `410` when expired |
+| `PATCH` | `/api/v1/files/tus/:id` | Append a chunk at `Upload-Offset` (`application/offset+octet-stream`), all-or-nothing; `409 OFFSET_MISMATCH`; the final chunk creates the file (`X-Lumi-File-Id`) |
+| `DELETE` | `/api/v1/files/tus/:id` | Terminate: abort the multipart upload and drop stored parts |
+| `GET` | `/api/v1/files/:id/captions` | Caption/subtitle tracks of a video as `<track>` data (`kind`, `locale`, `label`, `isDefault`, version-pinned `src`) (#871) |
+| `POST` | `/api/v1/files/:id/captions` | Attach a WebVTT file: `{ captionFileId, locale, kind?, label?, isDefault? }`; `409 CAPTION_EXISTS`, `415 CAPTION_NOT_VTT`, `422 LOCALE_NOT_ENABLED` |
+| `PATCH/DELETE` | `/api/v1/files/:id/captions/:captionId` | Edit a track (one default per kind) / detach it (the WebVTT file stays) |
+| `GET` | `/api/v1/files/:id/video` | Video processing state (`uploaded`/`processing`/`ready`/`failed`); `meta.enabled`, `meta.providerConfigured` (#871) |
+| `POST` | `/api/v1/files/:id/video/retry` | Re-submit a failed or queued video (files `update`); `409 VIDEO_NOT_RETRYABLE`, `503 VIDEO_PROVIDER_NOT_CONFIGURED` |
+| `GET` | `/api/v1/files/:id/video/playback` | `{ hls, poster, expiresAt }`, provider-signed and expiring with `video.signedPlayback`; `409 VIDEO_NOT_READY` |
+| `POST` | `/api/v1/video/webhook/:provider` | **Public**, signature-verified provider callback (`cloudflare-stream`, `mux`); `401` on a bad signature |
+| `GET` | `/api/v1/video/source/:token` | **Public**, short-lived signed URL the provider pulls the original from; one `404` for every failure |
 | `GET` | `/api/v1/assets/:id` | Serve/transform image (query params below) |
 | `POST` | `/api/v1/media/:key` | Upload raw media bytes (RBAC `media:create`; upload guard applies) |
 | `GET` | `/api/v1/media/:key` | Download media (served as `attachment` + `nosniff`); with transform params → 302 to derivative |
@@ -1038,12 +1111,22 @@ image URL (CF Image Resizing / Imgproxy). No params → the original bytes.
 
 **Upload policy (`/api/v1/uploads/config`).** Enforced by the `file-upload-policy`
 guard on every upload surface (`POST /api/v1/files`, `PUT /api/v1/files/upload/:key`,
-`PUT /api/v1/files/:id/content`, `POST /api/v1/media/:key`): a public role cannot upload; the body is size-capped on
+`PUT /api/v1/files/:id/content`, `POST /api/v1/media/:key`, and the TUS creation
+declaration `POST /api/v1/files/tus`): a public role cannot upload; the body is size-capped on
 its true byte length; the declared MIME must be in the allowlist and match the
 filename extension; raw bytes are content-sniffed (magic bytes) and executables /
 active-content SVGs are rejected; raster images are scanned for an embedded
 script/executable payload (polyglot) and rejected. The allowlist + cap resolve
-`per-site DB (settings key upload_policy) → env (FILE_UPLOAD_*) → default`. See
+`per-site DB (settings key upload_policy) → env (FILE_UPLOAD_*, held to the
+upload type catalogue unless FILE_UPLOAD_ALLOW_UNCATALOGUED_MIME=true) → default`;
+the signed upload path uses the token's site. Presigned keys are site-scoped
+(`sites/<siteId>/files/…`) and `POST /api/v1/files` refuses a `filenameDisk`
+outside the caller's site (`400 FILENAME_DISK_OUT_OF_SCOPE`, #993). Each
+presigned key is claimed by the principal that asked for it: only that
+principal can register it, once and only after its bytes were uploaded
+(`400 UPLOAD_CLAIM_INVALID`, `409 UPLOAD_NOT_COMPLETE`), and a registered key
+refuses further signed PUTs (`409 UPLOAD_ALREADY_REGISTERED`; replace through
+`PUT /api/v1/files/:id/content`). See
 the feature spec `.kiro/specs/upload-file-controls/` and
 `docs/en/security/runtime-security-guards-plan.md` §3 for the full guarantees.
 
@@ -1254,6 +1337,21 @@ X-Lumi-Site: <siteId>
 { "message": "Create a collection called 'products' with title, price, and status fields" }
 ```
 
+**Attaching images and PDFs** (#709). `attachments` sends up to 4 media-library
+files with the turn. Accepted types are PNG, JPEG, GIF and WebP images (≤ 5 MB
+each) and PDFs (≤ 10 MB each), 20 MB per turn. Files are read with the caller's
+own `files::read` access. The stored message keeps `{ fileId, name, mimeType, size }`
+in `metadata.attachments`, never the bytes, and older turns are not re-sent with
+their files. A turn with files always runs synchronously, even with
+`Prefer: respond-async`. The response echoes `attachments`. Errors:
+`403 FORBIDDEN` (no file access), `404 NOT_FOUND`, `409 FILE_NOT_AVAILABLE`
+(quarantined, not yet scanned or missing bytes), `413 ATTACHMENT_TOO_LARGE`,
+`415 UNSUPPORTED_MEDIA_TYPE`, `422 LLM_ATTACHMENTS_UNSUPPORTED` (Workers AI).
+See [AI skills → Images and PDFs](../ai-skills.md#images-and-pdfs-as-input-709).
+```json
+{ "message": "Write alt text for this image", "attachments": [{ "fileId": "f_8Kq2" }] }
+```
+
 **Safe skill response:**
 ```json
 {
@@ -1400,7 +1498,7 @@ All routes mount under the authenticated chain; the token's roles are the capabi
 | `POST` | `/api/v1/locale-generation/suggestions/:id/decide` | `{ decision: 'approve', text? }` \| `{ decision: 'reject' }`. Approval writes through the reviewer's item service (RBAC, validation, revision); `{ status: 'stale' }` when the source changed or the locale was already written; `409 ALREADY_DECIDED`; `422` when the write is refused (the suggestion stays pending) |
 | `POST` | `/api/v1/locale-generation/suggestions/decide-bulk` | `{ decision, locale, ids?, jobId?, collection?, limit? ≤ 200 }` → `{ approved, rejected, stale, failed, processed, failures }` |
 | `GET/POST` | `/api/v1/agent/staged[...]` | Veto window: pending stagings enriched with `approvalId/collection/itemId/patch/agentRole` from the staging revision (null fields when the staging is gone); `POST :id/veto` discards a staging |
-| `GET` | `/api/v1/agent/approvals` | Approval inbox (`status` filter; defaults to `pending`) |
+| `GET` | `/api/v1/agent/approvals` | Approval inbox, newest first, at most 100 rows. `?status=pending` (default) \| `deciding` \| `approved` \| `rejected` \| `expired` \| `failed` \| `all`; any other value → `400 VALIDATION`. `askUser` questions are never listed (see `/questions`) |
 | `POST` | `/api/v1/agent/approvals/:id/decide` | Human decision on a parked action. Body `{ decision: 'approved' \| 'rejected', reason? }`; needs `approvals:decide` (403 otherwise), `404` for an unknown or other-tenant id, `409` when the approval already left `pending`. On `approved` the harness owns the state transition, so execution and the status write happen once. Execution re-resolves **the requester's** current rights and runs with `requester ∩ decider`: an approval whose requester was since revoked, demoted or removed is denied, and one with no recorded requester (parked before provenance existed) is denied with `APPROVAL_PROVENANCE_MISSING`. An approval stored with `approvalPolicy: human_required` (every [external-action tool](../features/external-action-tools.md)) is released only by a signed-in user: an API key, a connector token or an agent gets `409 EXECUTION_FAILED` carrying `HUMAN_APPROVAL_REQUIRED`, and the approval stays `pending` |
 | `POST` | `/api/v1/agent/approvals/:id/reopen` | Return a `failed` approval to `pending` so it can be decided again. Body `{ reason }` is **required** and audited; needs `approvals:decide`. A skill that reached a service and then failed is parked rather than re-offered, because retrying could repeat a non-idempotent write — this is the deliberate way back. A `veto` approval whose staged patch is already live (a commit that died after applying it) answers `409 VETO_ALREADY_APPLIED` instead, since reopening would apply it twice |
 | `POST` | `/api/v1/agent/approvals/:id/agent-decide` | Agent-as-reviewer decision (needs `review:<domain>`; self-review forbidden) |
@@ -1591,6 +1689,14 @@ official extensions with `autoInstall`/`enabledByDefault` are installed during
 setup / on site-create by the reconciler. Sign bundles with the
 `@lumibase/extension-cli` (`lumibase-ext keygen|sign|verify`).
 
+A direct `POST /extensions` (or `PATCH /extensions/:id` with a new bundle)
+carries the signature metadata in the body: `bundleSha256` (64 hex),
+`signature` (base64), `publisherKeyId` and `signatureAlg` (`ed25519`). It is
+verified on install and stored on the row, and every later load verifies
+against it. A change to any of these fields re-verifies like a new bundle.
+Without them, a site under the `require` policy answers
+`400 SIGNATURE_REQUIRED` and names the missing fields (B228).
+
 ---
 
 ## 11a. Pageviews (visitor counting)
@@ -1750,6 +1856,43 @@ identifiers.
 limit? }`. `field` is required for non-`count` aggregates. A field outside the
 collection whitelist returns `400 { errors: [{ code: 'INVALID_FIELD' }] }`.
 
+### Experiments (A/B tests, #763)
+
+Site admins only. An experiment splits a page's or an item's traffic between
+arms; a winner is promoted only through an approval. See
+[A/B experiments](../features/experiments.md).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET/POST` | `/api/v1/experiments` | List (`?status=`) / create `{ key, name, hypothesis?, subjectType, subjectId, goal, minSampleSize?, arms[] }`; `404 SUBJECT_NOT_FOUND`, `409 EXPERIMENT_KEY_TAKEN` |
+| `GET/PATCH/DELETE` | `/api/v1/experiments/:id` | Detail with `report` / update (`arms` only while `draft`) / delete (not while `running`) |
+| `POST` | `/api/v1/experiments/:id/start` | `draft`/`stopped` → `running`; `409 SUBJECT_BUSY`, `409 TOO_MANY_RUNNING` (5 per site) |
+| `POST` | `/api/v1/experiments/:id/stop` | `running` → `stopped` |
+| `GET` | `/api/v1/experiments/:id/report` | `{ experiment, report: { arms[], totals, sampleReached, recommendation }, daily[] }` |
+| `POST` | `/api/v1/experiments/:id/promote` | `{ arm, rationale? }` → `202` with a parked `promoteExperimentWinner` approval; never promotes directly |
+| `POST` | `/api/v1/experiment-events/:site_id` | Public beacon `{ events: [{ experiment, arm, kind, goal? }] }` (≤ 10), needs `X-Lumi-Consent: analytics` and `X-Lumi-Visitor`. Per visitor: one exposure, in the arm assignment gives them, and at most one conversion after it, which must carry the experiment's `goal`. Always `204`, except `400` for a conversion without `goal`, a missing or malformed `X-Lumi-Visitor`, or a malformed body |
+
+Arms: 2–4, one `control` (no overrides). Per arm the report gives exposures,
+conversions, `rate`, `uplift`, `z`, `pValue` (two-proportion z-test against
+control) and `significant` (alpha 0.05, Bonferroni-corrected).
+
+### Studio home dashboard layout
+
+The widget grid of the Studio home page (`/dashboard`). A layout is
+`{ version: 1, widgets: [{ id, type, x, y, w, h, title?, config? }] }` on a
+12-column grid (`x + w ≤ 12`, at most 40 widgets, `config` ≤ 4 KB, unique
+`id`s); `type` is a built-in widget name or `extension:<name>` for a `panel` UI
+extension. An invalid layout returns `400 { errors: [{ code: 'VALIDATION' }] }`.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/v1/dashboard/layout` | Effective layout for the caller → `{ data: { layout, source } }`, `source` one of `user`, `site`, `default` (`layout: null` means the built-in default). |
+| `PUT` | `/api/v1/dashboard/layout` | Save the caller's own layout `{ layout }`. Needs a signed-in user (`403 USER_REQUIRED` for an API key). |
+| `DELETE` | `/api/v1/dashboard/layout` | Drop the caller's layout; returns the effective layout it falls back to. |
+| `GET` | `/api/v1/dashboard/layout/site-default` | The site default layout. Site admins only. |
+| `PUT` | `/api/v1/dashboard/layout/site-default` | Set the site default `{ layout }`. Site admins only; audited as `dashboard_default_set`. |
+| `DELETE` | `/api/v1/dashboard/layout/site-default` | Clear the site default. Site admins only; audited as `dashboard_default_cleared`. |
+
 ### Activation milestones
 
 | Method | Path | Description |
@@ -1799,6 +1942,105 @@ torn down. CI failure records an `agent_incident` (role `git-sync`) + a
 
 ---
 
+## 12d. Figma import (#758)
+
+Site admin only. Turns a Figma frame into a block template (hidden collection
+with mapped fields + display template). See
+[Figma import](../features/figma-import.md).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/v1/integrations/figma` | `{ hasToken }` |
+| `PUT/DELETE` | `/api/v1/integrations/figma/token` | Store `{ token }` (encrypted site tool secret `FIGMA_TOKEN`, never returned) / remove it |
+| `POST` | `/api/v1/integrations/figma/preview` | `{ url, collection?, label? }` → `{ collection, label, fields, displayTemplate, tokens, theme, warnings, source }`; no writes |
+| `POST` | `/api/v1/integrations/figma/import` | `{ url, collection?, label?, addToBlocksField?: { collection, field } }` → `201`; `409 COLLECTION_EXISTS`, `404 BLOCKS_FIELD_NOT_FOUND`, `422 FIGMA_NO_FIELDS` |
+
+Figma errors: `400 FIGMA_URL_INVALID`, `422 FIGMA_TOKEN_REJECTED` (also when no
+token is stored), `404 FIGMA_NOT_FOUND`, `422 FIGMA_NOT_A_FRAME`,
+`429 FIGMA_RATE_LIMITED`, `502 FIGMA_UNAVAILABLE`. Agent skills
+`mapDesignTokens` (read-only) and `applyThemeOverrides` (governed, HITL) map the
+preview's `tokens` to Studio theme overrides.
+
+---
+
+## 12e. Commerce adapters (#764)
+
+Site admins connect Medusa or Shopify; products and promotions sync into the
+`commerce_products` / `commerce_promotions` collections. See
+[Commerce content](../features/commerce.md).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/v1/integrations/commerce` | Providers with `connected`, `apiUrl` / `shopDomain` and `webhookUrl` (never a secret) |
+| `PUT` | `/api/v1/integrations/commerce/:provider` | Connect `medusa` `{ apiUrl, apiKey, webhookSecret }` or `shopify` `{ shopDomain, accessToken, webhookSecret }`; credentials are checked first (`?verify=false` skips); `422 COMMERCE_CREDENTIALS_REJECTED`, `502 COMMERCE_UNREACHABLE` |
+| `DELETE` | `/api/v1/integrations/commerce/:provider` | Disconnect |
+| `POST` | `/api/v1/integrations/commerce/:provider/sync` | Full sync → `{ products, promotions, truncated }` (created / updated / deleted counts) |
+| `POST` | `/api/v1/commerce-webhooks/:site_id/:provider` | **Public**, signed provider webhook (`X-Lumi-Signature` for Medusa, `X-Shopify-Hmac-Sha256` for Shopify); `401` bad signature, `404` not connected |
+
+## 12f. Backend templates (catalog)
+
+Each site's private template catalog (#902, epic #900). Site admins only;
+scoped to the request's site. See [Backend templates](../features/backend-templates.md#catalog).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/v1/backend-templates` | Site templates (`?limit=&offset=`), with `meta.total` |
+| `GET` | `/api/v1/backend-templates/official` | Read-only official templates bundled with the CMS |
+| `POST` | `/api/v1/backend-templates` | Create a draft `{ document }` (object or raw JSON text) → `201`; `409 CONFLICT` on a duplicate slug |
+| `GET` | `/api/v1/backend-templates/:id` | One template by id or slug: draft, `draftRevision`, `validation`, revisions |
+| `PATCH` | `/api/v1/backend-templates/:id` | Replace the draft `{ document, draftRevision }`; `409 DRAFT_CONFLICT` if it moved on |
+| `POST` | `/api/v1/backend-templates/:id/validate` | `{ valid, digest }` or `{ valid: false, errors }` |
+| `POST` | `/api/v1/backend-templates/:id/publish` | Publish an immutable revision (`{ draftRevision? }`) → `201`, or `200` for an identical retry; `409 IMMUTABLE_REVISION`; `422 INVALID_TEMPLATE` |
+| `GET` | `/api/v1/backend-templates/:id/revisions/:version` | The published canonical document (export) |
+| `POST` | `/api/v1/backend-templates/capture` | Draft from the site's own schema `{ collections, slug, displayName, templateVersion?, description?, seed? }` → `201`; `422 MISSING_DEPENDENCY` (with `missing`); `403` if seed items cannot be read |
+| `POST` | `/api/v1/backend-templates/plans` | Preview an install (#903) `{ template: { source, sourceSiteId?, slug \| displayName, version, digest? }, targetSiteId, namespace?, seedMode? (none\|pack), seedPack? }` → `201` plan with `report`; `400 MISSING_INPUT` / `SITE_MISMATCH`; `409 AMBIGUOUS_TEMPLATE` / `NAME_CONFLICT`; `422 INCOMPATIBLE_RUNTIME` / `INVALID_TEMPLATE`. Writes no schema or content |
+| `GET` | `/api/v1/backend-templates/plans/:planId` | Read a plan (target site only) |
+| `POST` | `/api/v1/backend-templates/plans/:planId/verify` | Re-check expiry, target fingerprint and runtime; `409 STALE_PLAN` closes it |
+| `POST` | `/api/v1/backend-templates/installations` | Apply a plan atomically (#904) `{ planId, idempotencyKey }` → `201`, or `200` (`meta.replayed`) for a retry; `409 STALE_PLAN` / `NAME_CONFLICT` / `IDEMPOTENCY_CONFLICT`; `403` if no longer site admin; `422 INCOMPATIBLE_RUNTIME` |
+| `GET` | `/api/v1/backend-templates/installations/:installationId` | Read an installation (identity, digest, namespace, seed pack, baseline, resources) |
+
+---
+
+## 12g. Chat agent (Slack / generic webhook)
+
+The Content Agent from a chat tool (#711). A message from a **linked** chat user
+runs one Copilot turn (`POST /api/v1/ai/chat`) **as that LumiBase user**, with
+their capabilities, autonomy level, approvals and audit trail. An approval is
+decided as the linked user who clicks it. Admin routes need site admin and
+`ENCRYPTION_KEY`; secrets are stored encrypted and never returned, except the
+generated webhook secret, which appears once in the create (and rotate)
+response. See [Chat agent](../features/chat-agent.md).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/v1/chat-agent/integrations` | List integrations with their `endpoints` (no secrets) |
+| `POST` | `/api/v1/chat-agent/integrations` | Install `{ provider (slack\|webhook), name, externalId?, signingSecret?, botToken? }`. Slack needs `externalId` (workspace `team_id`) and `signingSecret`; a webhook generates its secret → `201` with `signingSecret` once |
+| `PATCH` | `/api/v1/chat-agent/integrations/:id` | Update `name`, `enabled`, `externalId`, `signingSecret`, `botToken` (`null` removes it) |
+| `POST` | `/api/v1/chat-agent/integrations/:id/rotate-secret` | Webhook only: new `signingSecret` (shown once); the old one stops verifying |
+| `DELETE` | `/api/v1/chat-agent/integrations/:id` | Uninstall (links and events are removed with it) |
+| `GET` | `/api/v1/chat-agent/integrations/:id/links` | Linked chat users |
+| `PUT` | `/api/v1/chat-agent/integrations/:id/links/:externalUserId` | Link `{ userId }` (must be a member of the site; `400` otherwise) |
+| `DELETE` | `/api/v1/chat-agent/integrations/:id/links/:externalUserId` | Unlink |
+
+Public (no session; signature-verified; the site and integration are in the path):
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/events` | Slack Events API: `url_verification`; `app_mention` → turn as the linked user, reply in the thread (`chat.postMessage`, bot token). Acks at once; idempotent by `event_id` |
+| `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/commands` | Slash command → ephemeral "Working on it…", answer via `response_url` |
+| `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/interactions` | Approve / Reject buttons → `POST /ai/approvals/:id/decide` as the clicking user's link |
+| `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/messages` | `{ userId, text, threadId? }` → synchronous Copilot result (`+ threadId`). Optional `X-Lumibase-Delivery` makes it idempotent (`409 DUPLICATE_DELIVERY`) |
+| `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/approvals/:approvalId/decide` | `{ userId, decision: approved\|rejected }` → decided as the linked user |
+
+Signatures: Slack `X-Slack-Signature: v0=hex(HMAC-SHA256(secret, "v0:" + ts + ":" + body))`
+with `X-Slack-Request-Timestamp`; webhook `X-Lumibase-Signature: v1=hex(HMAC-SHA256(secret, ts + "." + body))`
+with `X-Lumibase-Timestamp`. Both refuse a timestamp more than 300 s away.
+Errors: `401 INVALID_SIGNATURE`, `403 WRONG_WORKSPACE` (Slack `team_id` differs),
+`403 USER_NOT_LINKED` (webhook), `404 NOT_FOUND` (unknown, disabled, other-provider
+or other-site integration), `500 SECRET_UNAVAILABLE`.
+
+---
+
 ## 13. Delivery (Public)
 
 No `Authorization` header needed. Permission applied via `public` role.
@@ -1831,6 +2073,34 @@ disables public caching), `LUMIBASE_DELIVER_SWR` (seconds, default `300`),
 `LUMIBASE_NEGATIVE_CACHE_TTL` (seconds, default `30`, `0` disables
 tombstones), `LUMIBASE_DELIVER_RATE_LIMIT` (req/min/IP, default `1200`,
 `0` disables). See [Caching — penetration](../features/caching.md).
+
+**Personalisation** (#762): when the site has audiences, the page route
+resolves one from `CF-IPCountry` / `X-Vercel-IP-Country` /
+`CloudFront-Viewer-Country`, `?locale=`, `utm_*` and `X-Lumi-Attrs` (the last
+two only with `X-Lumi-Consent: personalization`; `DNT` / `Sec-GPC` withdraw
+it), applies that audience's published page and item variants, and returns
+`personalisation: { audience, variants }` plus `X-Lumi-Variant: <key|_>`.
+`Vary` then lists those headers, and the edge key, app-cache key and `ETag`
+include the audience. With `X-Lumi-Consent: analytics` one exposure is
+counted per day, slug and audience. See
+[Personalisation](../features/personalisation.md).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET/POST` | `/api/v1/personalisation/audiences` | List / create audiences (site admin); `409 AUDIENCE_EXISTS` |
+| `PATCH/DELETE` | `/api/v1/personalisation/audiences/:id` | Update / delete (its variants are deleted too) |
+| `GET/POST` | `/api/v1/personalisation/variants` | List (`?subjectType=&subjectId=&audienceId=`) / create `{ subjectType, subjectId, audienceId, overrides, status? }`; `404 SUBJECT_NOT_FOUND` / `AUDIENCE_NOT_FOUND`, `409 VARIANT_EXISTS`, `413 OVERRIDES_TOO_LARGE` |
+| `PATCH/DELETE` | `/api/v1/personalisation/variants/:id` | `{ overrides?, status? }` / delete |
+| `GET` | `/api/v1/personalisation/exposures` | Daily exposure counts per slug and audience (`?from=&to=`, ≤ 366 days) with `meta.totals` |
+
+**A/B experiments** (#763): with running experiments that touch the page, a
+visitor sending `X-Lumi-Visitor` and `X-Lumi-Consent: analytics` is assigned
+an arm deterministically and gets that arm's content, with
+`experiments: [{ key, arm }]` and `X-Lumi-Experiments: key=arm,…`. Without
+them the visitor gets `control` and is not listed. `Vary` adds
+`X-Lumi-Visitor`; the edge key (`__exp=`), app-cache key and `ETag` include
+the assigned arms, never the visitor id. See
+[A/B experiments](../features/experiments.md).
 
 ---
 
