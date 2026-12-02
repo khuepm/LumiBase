@@ -10,6 +10,7 @@ import { withAuth } from './middleware/auth';
 import { withDb, withSystemDb } from './middleware/db';
 import { withLogger } from './middleware/logger';
 import { withRateLimit } from './middleware/rate-limit';
+import { withDeployWebhookRateLimit } from './middleware/deploy-webhook-rate-limit';
 import { withDeliverRateLimit } from './middleware/deliver-rate-limit';
 import { withAiIpRateLimit } from './middleware/ai-ip-rate-limit';
 import { withRls } from './middleware/rls';
@@ -263,7 +264,9 @@ app.route('/scim/v2', scimRouter);
 // custom headers (`X-Lumi-Site`); `/:provider` remains supported via
 // `withTenant` for per-site host mappings or callers that send `X-Lumi-Site`.
 // Both routes scope their DB handle with `scopedDbFor(c, siteId)` (#569, B130).
-app.use('/api/v1/deployments/webhook/*', withDb());
+// Every request reads the site's secret before the signature can be checked,
+// so a per-IP limiter runs first (#867).
+app.use('/api/v1/deployments/webhook/*', withDb(), withDeployWebhookRateLimit());
 app.route('/api/v1/deployments/webhook', deploymentsWebhookRouter);
 
 // Git integration public surface — OAuth callback + signature-verified webhook
