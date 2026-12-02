@@ -46,7 +46,16 @@ const SITE = 'site_582_ctx';
 const OTHER_SITE = 'site_582_other';
 const ADMIN = 'usr_582_admin';
 const ADMIN_ROLE = 'role_582_admin';
-const ENV = { LLM_PROVIDER: 'openai', OPENAI_API_KEY: 'sk-test-582-canary-not-a-key' };
+// The window under test is the 20-message history cap (#582), on the stock
+// configuration (no LLM_CONTEXT_WINDOW_TOKENS). The default model's window must
+// leave room for the system prompt, the whole tool catalogue and 20 history
+// messages: under the old flat 32k default the catalogue alone took ~28 KB and
+// silently trimmed this history (byte-budget trimming itself is covered by
+// llm-context-budget.test.ts).
+const ENV = {
+  LLM_PROVIDER: 'openai',
+  OPENAI_API_KEY: 'sk-test-582-canary-not-a-key',
+};
 
 interface SentBody {
   messages: Array<{ role: string; content: string }>;

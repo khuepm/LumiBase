@@ -79,6 +79,14 @@ describe('security guard wiring — /api/v1 middleware chain (index.ts)', () => 
     );
   });
 
+  it('mounts a dedicated IP rate limiter on the public deployment webhook (#867)', () => {
+    // Every webhook request reads the site's secret before verifying the
+    // signature, so the per-IP limiter must sit on the mount. Additive.
+    expect(source).toMatch(
+      /app\.use\('\/api\/v1\/deployments\/webhook\/\*',\s*withDb\(\),\s*withDeployWebhookRateLimit\(\)\)/,
+    );
+  });
+
   it('keeps withSiteMembership after withAuth (needs a resolved principal)', () => {
     const chain = source.match(/api\.use\('\*',[^\n]*\);/)?.[0] ?? '';
     const authIdx = chain.indexOf('withAuth()');
@@ -102,6 +110,8 @@ describe('security guard wiring — withAuth bypass list (middleware/auth.ts)', 
       '/api/v1/auth/verify-email',
       '/api/v1/auth/forgot-password',
       '/api/v1/auth/reset-password',
+      // Invite link: sets the first password of a pending invitee (single use).
+      '/api/v1/auth/accept-invite',
       // #733: read-only public rule set (no secret; needed pre-session).
       '/api/v1/auth/password-policy',
       '/api/v1/auth/refresh',

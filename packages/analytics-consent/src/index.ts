@@ -28,3 +28,28 @@ export {
   type LoadGtagOptions,
 } from './gtag';
 export { notifyConsentChanged, revokeAnalyticsStorage, safeLocalStorage } from './browser';
+export {
+  VARIANT_EXPOSURE_EVENT,
+  trackVariantExposure,
+  variantFromHeaders,
+  type GtagFn,
+  type VariantExposure,
+} from './exposure';
+export {
+  conversionsFor,
+  experimentsFromHeaders,
+  exposuresFor,
+  sendExperimentEvents,
+  type ExperimentArm,
+  type ExperimentEvent,
+  type ExperimentEventKind,
+  type SendExperimentEventsOptions,
+} from './experiments';
+export {
+  CF_BEACON_SRC,
+  cfBeaconConfig,
+  cfBeaconTag,
+  injectCfBeacon,
+  isValidCfBeaconToken,
+  resolveCfBeaconToken,
+} from './cf-beacon';
