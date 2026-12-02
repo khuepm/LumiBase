@@ -58,6 +58,8 @@ export type ProbeResult =
   | {
       ok: false;
       /**
+       * - `offline`: the device itself has no network (`navigator.onLine`),
+       *   so nothing about the server is known yet.
        * - `unreachable`: network error. Offline, wrong host, TLS failure, or the
        *   server does not allow the shell origin via CORS — the webview cannot
        *   tell these apart.
@@ -68,7 +70,7 @@ export type ProbeResult =
        *   document (an HTML page, a redirect to a login form, 404…).
        * - `server-error`: the CMS answered 5xx.
        */
-      reason: 'unreachable' | 'timeout' | 'protected' | 'not-lumibase' | 'server-error';
+      reason: 'offline' | 'unreachable' | 'timeout' | 'protected' | 'not-lumibase' | 'server-error';
       httpStatus?: number;
     };
 
@@ -78,6 +80,8 @@ export async function probeLumiBaseServer(
   url: string,
   options: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
 ): Promise<ProbeResult> {
+  // No point waiting for a timeout when the device knows it has no network.
+  if (!isOnline()) return { ok: false, reason: 'offline' };
   const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
   const controller = new AbortController();
   let timedOut = false;
@@ -122,6 +126,7 @@ export async function probeLumiBaseServer(
     }
     return { ok: true, status: status === 'degraded' ? 'degraded' : 'healthy' };
   } catch {
+    if (!isOnline()) return { ok: false, reason: 'offline' };
     return { ok: false, reason: timedOut ? 'timeout' : 'unreachable' };
   } finally {
     clearTimeout(timer);
@@ -214,6 +219,7 @@ export {
   setShellAdminPath,
 } from './shell-admin-path';
 import { ADMIN_PATH_SHAPE } from './shell-admin-path';
+import { isOnline } from './online';
 
 /**
  * Accept what a user is likely to paste: `/lumi-7f3a`, `lumi-7f3a`, or the

@@ -144,7 +144,7 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
         await finishLogin(body.data.token, body.data.refreshToken);
       } catch {
         setStatus('error');
-        setMessage('Could not reach the login service.');
+        setMessage(navigator.onLine === false ? 'You’re offline. Connect to a network and try again.' : 'Could not reach the login service.');
       }
     },
     [email, finishLogin, password],
@@ -188,7 +188,7 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
         await finishLogin(body.data.token, body.data.refreshToken);
       } catch {
         setStatus('error');
-        setMessage('Could not reach the login service.');
+        setMessage(navigator.onLine === false ? 'You’re offline. Connect to a network and try again.' : 'Could not reach the login service.');
       }
     },
     [challengeToken, finishLogin, recoveryCode, totpCode, useRecovery],
@@ -257,7 +257,7 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
         await finishLogin(verifyBody.data.token, verifyBody.data.refreshToken);
       } catch {
         setStatus('error');
-        setMessage('Could not reach the login service.');
+        setMessage(navigator.onLine === false ? 'You’re offline. Connect to a network and try again.' : 'Could not reach the login service.');
       }
     },
     [finishLogin],

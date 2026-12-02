@@ -15,6 +15,7 @@ import {
   type ProbeResult,
 } from '@/lib/shell-server';
 import { useShellT, type ShellT } from '@/lib/shell-i18n';
+import { useOnReconnect } from '@/lib/online';
 
 /**
  * First-run onboarding shown only inside the desktop/mobile shell, where the
@@ -87,6 +88,18 @@ export function ServerConnection({ onConnected }: { onConnected?: () => void }) 
       setStep('admin');
     }
   }
+
+  // Opened without a network (or it dropped mid-check): re-check the same
+  // address by itself once the device is back online.
+  const networkFailure =
+    step === 'server' &&
+    !checking &&
+    (failure?.result.reason === 'offline' ||
+      failure?.result.reason === 'unreachable' ||
+      failure?.result.reason === 'timeout');
+  useOnReconnect(() => {
+    void check(value);
+  }, networkFailure);
 
   function submitAdminPath() {
     const normalized = normalizeAdminPath(adminInput);
@@ -387,6 +400,7 @@ const ERROR_KEYS: Record<Failure['reason'], string> = {
   empty: 'onboarding.errors.empty',
   invalid: 'onboarding.errors.invalid',
   'unsupported-scheme': 'onboarding.errors.unsupportedScheme',
+  offline: 'onboarding.errors.offline',
   unreachable: 'onboarding.errors.unreachable',
   timeout: 'onboarding.errors.timeout',
   protected: 'onboarding.errors.protected',

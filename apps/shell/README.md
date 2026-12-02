@@ -157,6 +157,16 @@ onboarding. Self-hosted CMS servers must allow the shell origin
 (`tauri://localhost`, `https://tauri.localhost` / `http://tauri.localhost` on
 Windows/Android) via `CORS_ALLOWED_ORIGINS`.
 
+**Offline.** The bundled app opens without a network. Onboarding says the
+device is offline (instead of blaming the server or CORS) and re-checks the
+same address when the `online` event fires. An app that was already
+connected shows "You're offline" on its start screen and retries once when
+the network is back; it does not poll a down server. **Change server** is
+disabled while offline, so a dropped connection never wipes the saved server
+or the session. Mid-session drops keep using the existing "Can't reach the
+server" dialog (#694). The desktop updater and the opt-in remote Studio both
+fall back silently when offline.
+
 Inside the shell only, `lib/shell-fetch.ts` routes root-relative
 `fetch('/api/…')` calls to the chosen server, because several Studio call sites
 (sign-in, MFA, recovery, some settings pages) still build same-origin URLs.

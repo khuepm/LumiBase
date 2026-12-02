@@ -106,6 +106,17 @@ describe('probeLumiBaseServer', () => {
   });
 });
 
+describe('probeLumiBaseServer offline', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('reports offline without waiting when the device has no network', async () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const fetchImpl = respond(200, { status: 'healthy' });
+    await expect(probeLumiBaseServer('https://x', { fetchImpl })).resolves.toEqual({ ok: false, reason: 'offline' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
 describe('fetchServerSetupState', () => {
   it('reads the wizard state and tolerates failures', async () => {
     await expect(fetchServerSetupState('https://x', { fetchImpl: respond(200, { state: 'initialized' }) })).resolves.toBe(

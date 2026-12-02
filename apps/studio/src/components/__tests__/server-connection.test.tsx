@@ -23,6 +23,7 @@ function mockServer(routes: Record<string, { status: number; body: unknown }>) {
 
 beforeEach(() => localStorage.clear());
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
   vi.unstubAllGlobals();
   localStorage.clear();
@@ -125,5 +126,25 @@ describe('ServerConnection (shell onboarding)', () => {
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('CORS_ALLOWED_ORIGINS');
     expect(alert).toHaveTextContent(window.location.origin);
+  });
+
+  it('says the device is offline and re-checks by itself when the network is back', async () => {
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const fetchMock = mockServer({
+      '/health': { status: 200, body: { status: 'healthy' } },
+      '/api/v1/setup/state': { status: 200, body: { state: 'initialized' } },
+    });
+    rememberServer('https://cms.example.com');
+    render(<ServerConnection onConnected={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Check connection' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('This device is offline');
+    expect(alert).not.toHaveTextContent('CORS_ALLOWED_ORIGINS');
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    onLine.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    expect(await screen.findByLabelText('Admin path')).toBeInTheDocument();
   });
 });
