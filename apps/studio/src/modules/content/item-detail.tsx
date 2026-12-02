@@ -874,8 +874,12 @@ function ItemEditor({
               collection={collection}
               itemId={id}
               onRevert={() => {
-                queryClient.invalidateQueries({ queryKey: ['item', collection, id] });
-                setDraft(null);
+                // Wait for the refetch: re-hydrating from the cached (pre-restore)
+                // item pins `baseVersion` one behind, and the editor then reports
+                // its own restore as someone else's newer save.
+                void queryClient
+                  .invalidateQueries({ queryKey: ['item', collection, id] })
+                  .then(() => setDraft(null));
               }}
             />
           )}

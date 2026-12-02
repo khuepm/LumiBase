@@ -154,20 +154,27 @@ app.use('*', withRuntime());
 // Wraps everything below, so delivery and the authenticated chain are both
 // reported from this one point, after the response.
 app.use('*', withUsage());
-app.use(
-  '*',
-  cors({
-    origin: (origin, c) => resolveCorsOrigin(origin, c.env),
-    credentials: true,
-    // `If-Match` / `ETag`: optimistic concurrency on item writes
-    // (content-environments Phase A). Studio and the Tauri shell are
-    // cross-origin, so both must be listed or the browser hides them.
-    allowHeaders: ['Authorization', 'Content-Type', 'X-Lumi-Site', 'X-Lumi-Client', 'X-Request-Id', 'X-Lumi-Share-Password', 'X-LumiBase-Refresh', 'X-Confirm-Delete', 'If-Match', ...TUS_REQUEST_HEADERS],
-    // TUS (#704): resumable-upload clients read Location / Upload-Offset, and
-    // Studio reads X-Lumi-File-Id from the completing PATCH.
-    exposeHeaders: ['X-Request-Id', 'Retry-After', 'ETag', ...TUS_EXPOSE_HEADERS, 'X-Lumi-File-Id'],
-  }),
-);
+const corsMiddleware = cors({
+  origin: (origin, c) => resolveCorsOrigin(origin, c.env),
+  credentials: true,
+  // `If-Match` / `ETag`: optimistic concurrency on item writes
+  // (content-environments Phase A). Studio and the Tauri shell are
+  // cross-origin, so both must be listed or the browser hides them.
+  // `Prefer`: the Copilot asks `POST /ai/chat` for `respond-async`.
+  allowHeaders: ['Authorization', 'Content-Type', 'X-Lumi-Site', 'X-Lumi-Client', 'X-Request-Id', 'X-Lumi-Share-Password', 'X-LumiBase-Refresh', 'X-Confirm-Delete', 'If-Match', 'Prefer', ...TUS_REQUEST_HEADERS],
+  // TUS (#704): resumable-upload clients read Location / Upload-Offset, and
+  // Studio reads X-Lumi-File-Id from the completing PATCH.
+  exposeHeaders: ['X-Request-Id', 'Retry-After', 'ETag', ...TUS_EXPOSE_HEADERS, 'X-Lumi-File-Id'],
+});
+app.use('*', (c, next) => {
+  // `cors()` answers every OPTIONS as a preflight. A TUS discovery request
+  // (OPTIONS without `Access-Control-Request-Method`) is not one: let it
+  // reach the files route, which advertises Tus-Version / Tus-Max-Size (#704).
+  if (c.req.method === 'OPTIONS' && !c.req.header('access-control-request-method') && c.req.path === '/api/v1/files/tus') {
+    return next();
+  }
+  return corsMiddleware(c, next);
+});
 
 // Audit-context middleware (admin-setup-wizard task 11.2; Req 15.1,
 // 15.2; design §6.2). Slots in between `withLogger` (which sets

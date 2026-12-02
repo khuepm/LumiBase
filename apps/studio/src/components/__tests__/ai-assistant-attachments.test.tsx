@@ -42,12 +42,15 @@ if (typeof Element.prototype.scrollIntoView !== 'function') {
 
 describe('AIAssistant attachments', () => {
   let bodies: Array<Record<string, unknown>>;
+  let chatHeaders: Headers[];
 
   beforeEach(() => {
     bodies = [];
+    chatHeaders = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       if (String(url).endsWith('/ai/chat')) {
         bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        chatHeaders.push(new Headers(init?.headers));
         return new Response(JSON.stringify({ data: { status: 'denied', message: 'A sunrise over the harbour.', conversationId: 'c1' } }), { status: 200 });
       }
       return new Response(JSON.stringify({ data: [] }), { status: 200 });
@@ -93,5 +96,15 @@ describe('AIAssistant attachments', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toEqual({ message: 'hello' });
+  });
+
+  it('asks for a synchronous reply, so the answer is shown (no Prefer: respond-async)', async () => {
+    render(<AIAssistant />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open AI assistant' }));
+    fireEvent.change(screen.getByLabelText('Message input'), { target: { value: 'hello' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await waitFor(() => expect(chatHeaders).toHaveLength(1));
+    expect(chatHeaders[0]?.get('prefer')).toBeNull();
+    await screen.findByText('A sunrise over the harbour.');
   });
 });
