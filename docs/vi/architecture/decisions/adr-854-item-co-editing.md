@@ -1,9 +1,9 @@
 ---
-version: 1
-lastUpdated: 2026-11-25T18:14:56.944Z
+version: 2
+lastUpdated: 2026-12-02T10:57:14.017Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 7e08c2ef9053979c
+sourceHash: 0483ed1cd774b6f0
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -29,3 +29,22 @@ Loại bỏ cursor-protocol.ts, use-cursor.ts và cursor-overlay.tsx khi tích h
 - CE6 (#918) tách riêng bản nháp phát hành và phiên bản nội dung. Agent ghi qua bước duyệt và kiểm tra phiên bản hiện có. Khi nguồn khác thay toàn bộ trường, tạo thế hệ tài liệu mới và đưa phần sửa ngoại tuyến cũ ra để người dùng đối chiếu.
 
 Phạm vi này không bao gồm cùng sửa schema, media hoặc thứ tự quan hệ.
+
+## Triển khai (2026-12)
+
+Đã triển khai như mô tả ở trên, với hai lựa chọn đưa ra trong lúc triển khai:
+
+- **CMS lưu trước rồi mới chuyển tiếp.** Update tới CMS qua HTTP và chỉ được xác nhận khi đã nằm trong `lumibase_coedit_updates`. Chỉ sau đó chúng mới được publish tới phòng. Phòng (SiteRoom hoặc node-hub) không giữ tài liệu nào. Nhờ vậy độ bền và phân quyền giống hệt nhau trên cả hai runtime, và một Durable Object bị thu hồi không làm mất gì.
+- **Doc grant chặn việc chuyển tiếp.** Mỗi lần đọc trạng thái trả về một grant có chữ ký, hiệu lực 60 giây, cho từng field và người dùng. Phòng chỉ chuyển tiếp một field tới những phiên giữ grant hợp lệ của field đó, và Studio gia hạn grant khi field còn mở.
+
+Các file prototype nêu ở trên đã bị xoá. Luật cho từng bên ghi:
+
+| Bên ghi | Luật |
+|---|---|
+| Người cùng sửa trong Studio | Update được lưu theo từng request, rồi checkpoint thành một revision liệt kê mọi người đóng góp. |
+| API, import, agent (tự động hoặc được duyệt qua `ai_approvals`) | Là thao tác ghi từ bên ngoài: `If-Match` thông thường, không bao giờ được gộp. Nếu nó thay field, tài liệu bắt đầu một generation mới, và update cũ nhận `409 GENERATION_CHANGED`. |
+| Release hoặc publish | Publish checkpoint gần nhất. |
+| Content version | Là một tài liệu riêng. Checkpoint ghi vào version. |
+
+Hướng dẫn đầy đủ: [Cùng chỉnh sửa field](../../features/co-editing.md).
+

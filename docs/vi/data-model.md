@@ -1,14 +1,14 @@
 ---
-version: 30
-lastUpdated: 2026-11-29T15:16:57.799Z
+version: 31
+lastUpdated: 2026-12-02T10:57:11.058Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 629f67fb2e1ed0cf
+sourceHash: 72e2b2d27d132a38
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T15:16:57.799Z
-codeVerifiedHash: 629f67fb2e1ed0cf
-codeVerifiedClaims: 24
+codeVerified: 2026-12-02T10:57:11.058Z
+codeVerifiedHash: 72e2b2d27d132a38
+codeVerifiedClaims: 22
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -35,6 +35,7 @@ Các file schema được chia theo domain:
 | `access.ts` | `lumibase_roles`, `lumibase_policies`, `lumibase_role_policies`, `lumibase_user_policies`, `lumibase_permissions`, `lumibase_refresh_tokens` |
 | `cms.ts` | `lumibase_pages`, `lumibase_collections`, `lumibase_fields`, `lumibase_relations`, `lumibase_items`, `lumibase_revisions`, `lumibase_releases`, `lumibase_release_items`, `lumibase_activity`, `lumibase_flows`, `lumibase_flow_runs`, `lumibase_operations`, `lumibase_materialized_collections` |
 | `platform.ts` | `lumibase_folders`, `lumibase_files`, `lumibase_file_versions`, `lumibase_upload_claims`, `lumibase_upload_sessions`, `lumibase_file_captions`, `lumibase_video_assets`, `lumibase_presets`, `lumibase_dashboard_layouts`, `lumibase_translations`, `lumibase_settings`, `lumibase_webhooks`, `lumibase_extensions`, `lumibase_translation_memory`, `lumibase_glossary`, `lumibase_push_subscriptions` |
+| `coedit.ts` | `lumibase_coedit_documents`, `lumibase_coedit_updates` |
 | `ai.ts` | `lumibase_ai_approvals`, `lumibase_agent_*` |
 | `firebase-sync.ts` | `lumibase_firebase_sync_pipelines`, `lumibase_firebase_sync_log` |
 | `external-auth.ts` | `lumibase_auth_external_issuers` |
@@ -193,6 +194,7 @@ Primary key `(siteId, id)`. Index: `(siteId, collectionId, status)`, GIN trên `
 ### `revisions`
 - `id`, `siteId`, `itemId`, `collectionId`, `delta jsonb`, `parentId`, `userId`, `createdAt`.
 - `(siteId, itemId) → items (siteId, id)` (cascade): một revision luôn thuộc về một item của chính site đó.
+- `contributors jsonb` (migration 0058, #854): các user id mà một checkpoint cùng chỉnh sửa đã gộp vào; `NULL` với lần lưu thông thường.
 - `PATCH ?saveRevision=false` không ghi revision (#693); `meta.revisionRetention: { maxRevisions?, maxAgeDays? }` của collection cho phép lượt quét `revision-retention` mỗi giờ xoá dòng cũ (không bao giờ xoá revision mới nhất của một item, revision đang staged, revision được release ghim hay revision của agent).
 
 ### `releases` (Content Releases)
@@ -390,7 +392,10 @@ Index: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`.
 ### `notifications`
 - `id`, `siteId`, `recipient` (userId), `sender?`, `subject`, `message`, `collection?`, `item?`, `status`, `createdAt`.
 
-> Realtime cursor data (CRDT-lite) **không** persist trong Postgres — chỉ broadcast qua Durable Object/host process. Xem `apps/cms/src/services/cursor-protocol.ts`.
+### `coedit_documents`, `coedit_updates` (cùng chỉnh sửa field, #854)
+- `lumibase_coedit_documents`: một dòng cho mỗi field rich-text được cùng chỉnh sửa. `id`, `siteId`, `collectionId`, `itemId`, `versionKey` (`''` = chính item), `field`, `locale` (`''` = không đa ngôn ngữ), `generation`, `state bytea` (trạng thái Yjs ở checkpoint gần nhất), `projectedHash` (hash của giá trị checkpoint đó đã lưu), `createdAt`, `updatedAt`. Unique `(siteId, itemId, versionKey, field, locale)`; `(siteId, itemId) → items (siteId, id)` (cascade).
+- `lumibase_coedit_updates`: các update đã được xác nhận kể từ checkpoint gần nhất. `id`, `siteId`, `documentId` (cascade), `generation`, `updateId` (unique theo tài liệu: request gửi lại chỉ được lưu một lần), `update bytea`, `userId → users (set null)`, `createdAt`.
+- Cả hai nằm dưới RLS `site_isolation` (migration 0058). Con trỏ và vùng chọn không được lưu: chúng chỉ được phòng realtime chuyển tiếp. Xem [Cùng chỉnh sửa field](./features/co-editing.md).
 
 ## 10. AI Copilot và Agent Harness (`ai.ts`)
 

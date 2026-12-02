@@ -59,6 +59,7 @@
           "features/backend-templates",
           "features/field-types-and-config",
           "features/rich-text",
+          "features/co-editing",
           "features/timezone-aware-datetime",
           "features/permissions-rbac",
           "features/organizations",

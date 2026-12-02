@@ -25,6 +25,7 @@ import type { RealtimeEventLike } from '@lumibase/runtime';
 import type { InProcessRealtimeHub } from '@lumibase/runtime/docker';
 import { canSubscribe, shouldDeliver, toWireMessage } from './fan-out';
 import { nextPresence, presenceEntries, visiblePresence, type PresenceState } from './presence';
+import { CoEditRelay, isDocMessage } from './coedit-relay';
 
 const REALTIME_PATH = '/api/v1/realtime';
 const HEARTBEAT_INTERVAL_MS = 30_000;
@@ -72,6 +73,13 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
   const secretKey = new TextEncoder().encode(jwtSecret);
   const wss = new WebSocketServer({ noServer: true });
   const sessions = new Set<NodeSession>();
+  // Field co-editing (#854): updates are stored over HTTP, then relayed here.
+  const coedit = new CoEditRelay<NodeSession>({
+    siteIdOf: (s) => s.siteId,
+    secret: () => secretKey,
+    send: (s, data) => send(s.ws, data),
+  });
+  const siteSessions = (siteId: string) => [...sessions].filter((s) => s.siteId === siteId);
 
   /** Count live public sessions for a subject (per-site). */
   function subjectConnectionCount(siteId: string, subjectId: string): number {
@@ -163,6 +171,10 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
   }
 
   function deliver(session: NodeSession, event: RealtimeEvent): void {
+    if (event.doc) {
+      coedit.deliver(event, [session]);
+      return;
+    }
     if (
       !shouldDeliver(event, {
         plane: session.plane,
@@ -199,6 +211,11 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
     const msg = parseClientMessage(parsed);
     if (!msg) {
       send(session.ws, { type: 'error', code: 'INVALID_MESSAGE', message: 'Unknown message' });
+      return;
+    }
+
+    if (isDocMessage(msg)) {
+      void coedit.onMessage(session, msg, siteSessions(session.siteId));
       return;
     }
 
@@ -261,6 +278,7 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
 
   function teardown(session: NodeSession): void {
     session.unsubscribeHub();
+    coedit.drop(session);
     const wasPresent = sessions.delete(session);
     try {
       session.ws.terminate();

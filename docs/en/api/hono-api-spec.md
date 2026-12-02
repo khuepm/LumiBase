@@ -1,11 +1,11 @@
 ---
-version: 67
-lastUpdated: 2026-11-29T15:25:56.889Z
+version: 68
+lastUpdated: 2026-12-02T10:57:11.407Z
 sourceLang: en
-contentHash: 4451fbaab774b162
-codeVerified: 2026-11-29T15:25:56.889Z
-codeVerifiedHash: 4451fbaab774b162
-codeVerifiedClaims: 696
+contentHash: 0b0fe0046da6bcae
+codeVerified: 2026-12-02T10:57:11.407Z
+codeVerifiedHash: 0b0fe0046da6bcae
+codeVerifiedClaims: 768
 ---
 
 # Hono API Specification — LumiBase
@@ -1568,6 +1568,27 @@ key is a shared deployment resource. See
 | `POST` | `/api/v1/push/test` | Dispatch a one-off `test` notification to the active site (both transports). |
 | `POST` | `/api/v1/push/subscriptions` | Upsert a browser subscription: `{ endpoint, keys: { p256dh, auth } }`. |
 | `DELETE` | `/api/v1/push/subscriptions` | Remove a subscription by `{ endpoint }`. |
+
+---
+
+## 9c. Field co-editing
+
+Rich-text fields edited by several people at once (#854). Off unless the site
+sets `settings` key `coEditing` to `{ "enabled": true }` (every route answers
+`404` while off). Studio users only: API keys, frontend sessions and anonymous
+callers get `403`. Full guide: [Field co-editing](../features/co-editing.md).
+
+`doc` is `collection/item/version|~/field/locale|~` (`formatCoEditDocKey`).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/v1/coedit/state?doc=&sv=` | Document state (base64 Yjs update), or only what state vector `sv` is missing; plus `generation`, `stateVector` and a 60-second doc `grant` for the realtime room. Needs unmasked read access to the field. |
+| `POST` | `/api/v1/coedit/updates` | `{ doc, generation, updateId, update }`. Stored before it is acknowledged and relayed; a repeated `updateId` is stored once (`duplicate: true`). Needs update access to the field. Header `X-Lumi-Realtime-Session` skips the echo. `409 GENERATION_CHANGED` (with `generation`), `413 TOO_LARGE`, `400 INVALID_UPDATE` |
+| `POST` | `/api/v1/coedit/checkpoint` | `{ doc }`. Folds pending updates into the item (or content version) with one revision listing `contributors`. `409 CHECKPOINT_CONFLICT`, `422 VALIDATION` |
+
+Realtime frames on the studio socket: client `doc.join` (`{ doc, grant }`),
+`doc.leave`, `doc.awareness`; server `doc.joined`, `doc.left`, `doc.update`,
+`doc.reset`, `doc.awareness`, `doc.error`.
 
 ---
 

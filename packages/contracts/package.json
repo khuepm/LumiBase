@@ -37,6 +37,7 @@
     "./version": "./src/version.ts",
     "./utils": "./src/utils/logger.ts",
     "./richtext": "./src/richtext/index.ts",
+    "./coedit": "./src/coedit/index.ts",
     "./migrate": "./src/migrate/index.ts",
     "./backend-templates": "./src/backend-templates/index.ts"
   },
@@ -101,6 +102,11 @@
         "import": "./dist/richtext/index.js",
         "require": "./dist/richtext/index.cjs"
       },
+      "./coedit": {
+        "types": "./dist/coedit/index.d.ts",
+        "import": "./dist/coedit/index.js",
+        "require": "./dist/coedit/index.cjs"
+      },
       "./migrate": {
         "types": "./dist/migrate/index.d.ts",
         "import": "./dist/migrate/index.js",
@@ -120,6 +126,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "yjs": "13.6.27",
     "zod": "^4.6.7"
   },
   "devDependencies": {

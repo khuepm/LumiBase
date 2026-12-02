@@ -1,11 +1,11 @@
 ---
-version: 30
-lastUpdated: 2026-11-29T15:16:57.799Z
+version: 31
+lastUpdated: 2026-12-02T10:57:11.058Z
 sourceLang: en
-contentHash: 629f67fb2e1ed0cf
-codeVerified: 2026-11-29T15:16:57.799Z
-codeVerifiedHash: 629f67fb2e1ed0cf
-codeVerifiedClaims: 24
+contentHash: 72e2b2d27d132a38
+codeVerified: 2026-12-02T10:57:11.058Z
+codeVerifiedHash: 72e2b2d27d132a38
+codeVerifiedClaims: 22
 ---
 
 # Data Model (Drizzle / Postgres)
@@ -31,6 +31,7 @@ Schema files are split by domain:
 | `access.ts` | `lumibase_roles`, `lumibase_policies`, `lumibase_role_policies`, `lumibase_user_policies`, `lumibase_permissions`, `lumibase_refresh_tokens` |
 | `cms.ts` | `lumibase_pages`, `lumibase_collections`, `lumibase_fields`, `lumibase_relations`, `lumibase_items`, `lumibase_revisions`, `lumibase_releases`, `lumibase_release_items`, `lumibase_activity`, `lumibase_flows`, `lumibase_flow_runs`, `lumibase_operations`, `lumibase_materialized_collections` |
 | `platform.ts` | `lumibase_folders`, `lumibase_files`, `lumibase_file_versions`, `lumibase_upload_claims`, `lumibase_upload_sessions`, `lumibase_file_captions`, `lumibase_video_assets`, `lumibase_presets`, `lumibase_dashboard_layouts`, `lumibase_translations`, `lumibase_settings`, `lumibase_webhooks`, `lumibase_extensions`, `lumibase_translation_memory`, `lumibase_glossary`, `lumibase_push_subscriptions` |
+| `coedit.ts` | `lumibase_coedit_documents`, `lumibase_coedit_updates` |
 | `ai.ts` | `lumibase_ai_approvals`, `lumibase_agent_*` |
 | `firebase-sync.ts` | `lumibase_firebase_sync_pipelines`, `lumibase_firebase_sync_log` |
 | `external-auth.ts` | `lumibase_auth_external_issuers` |
@@ -189,6 +190,7 @@ Primary key `(siteId, id)`. Indexes: `(siteId, collectionId, status)`, GIN on `d
 ### `revisions`
 - `id`, `siteId`, `itemId`, `collectionId`, `delta jsonb`, `parentId`, `userId`, `createdAt`.
 - `(siteId, itemId) → items (siteId, id)` (cascade): a revision always belongs to an item of its own site.
+- `contributors jsonb` (migration 0058, #854): the user ids a co-editing checkpoint folded in; `NULL` for an ordinary save.
 - A `PATCH ?saveRevision=false` writes no revision (#693); a collection's `meta.revisionRetention: { maxRevisions?, maxAgeDays? }` lets the hourly `revision-retention` sweep prune old rows (never an item's newest, staged, release-pinned or agent revisions).
 
 ### `releases` (Content Releases)
@@ -386,7 +388,10 @@ Indexes: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`.
 ### `notifications`
 - `id`, `siteId`, `recipient` (userId), `sender?`, `subject`, `message`, `collection?`, `item?`, `status`, `createdAt`.
 
-> Realtime cursor data (CRDT-lite) is **not** persisted in Postgres — it is only broadcast through the Durable Object/host process. See `apps/cms/src/services/cursor-protocol.ts`.
+### `coedit_documents`, `coedit_updates` (field co-editing, #854)
+- `lumibase_coedit_documents`: one row per co-edited rich-text field. `id`, `siteId`, `collectionId`, `itemId`, `versionKey` (`''` = the item), `field`, `locale` (`''` = not localized), `generation`, `state bytea` (Yjs state at the last checkpoint), `projectedHash` (hash of the value that checkpoint stored), `createdAt`, `updatedAt`. Unique `(siteId, itemId, versionKey, field, locale)`; `(siteId, itemId) → items (siteId, id)` (cascade).
+- `lumibase_coedit_updates`: updates acknowledged since the last checkpoint. `id`, `siteId`, `documentId` (cascade), `generation`, `updateId` (unique per document: a retried request is stored once), `update bytea`, `userId → users (set null)`, `createdAt`.
+- Both are under `site_isolation` RLS (migration 0058). Cursors and selections are not persisted: they are only relayed by the realtime room. See [Field co-editing](./features/co-editing.md).
 
 ## 10. AI Copilot and Agent Harness (`ai.ts`)
 

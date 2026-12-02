@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 66
-lastUpdated: 2026-11-29T15:25:56.889Z
+version: 67
+lastUpdated: 2026-12-02T10:57:11.407Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 4451fbaab774b162
+sourceHash: 0b0fe0046da6bcae
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T15:25:56.889Z
-codeVerifiedHash: 4451fbaab774b162
-codeVerifiedClaims: 696
+codeVerified: 2026-12-02T10:57:11.407Z
+codeVerifiedHash: 0b0fe0046da6bcae
+codeVerifiedClaims: 768
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1390,6 +1390,27 @@ Web Push (VAPID) + realtime trong ứng dụng cho các sự kiện agent. Giớ
 | `POST` | `/api/v1/push/test` | Gửi một thông báo `test` tới site đang hoạt động (cả hai phương thức truyền tải). |
 | `POST` | `/api/v1/push/subscriptions` | Upsert một đăng ký trình duyệt: `{ endpoint, keys: { p256dh, auth } }`. |
 | `DELETE` | `/api/v1/push/subscriptions` | Xóa đăng ký theo `{ endpoint }`. |
+
+---
+
+## 9c. Cùng chỉnh sửa field
+
+Field rich-text được nhiều người sửa cùng lúc (#854). Tắt trừ khi site đặt
+settings key `coEditing` thành `{ "enabled": true }` (mọi route trả `404` khi
+tắt). Chỉ dành cho người dùng Studio: API key, phiên frontend và người gọi ẩn
+danh nhận `403`. Hướng dẫn đầy đủ: [Cùng chỉnh sửa field](../features/co-editing.md).
+
+`doc` là `collection/item/version|~/field/locale|~` (`formatCoEditDocKey`).
+
+| Method | Path | Mô tả |
+|--------|------|-------|
+| `GET` | `/api/v1/coedit/state?doc=&sv=` | Trạng thái tài liệu (update Yjs dạng base64), hoặc chỉ phần mà state vector `sv` còn thiếu; kèm `generation`, `stateVector` và một doc `grant` 60 giây cho phòng realtime. Cần quyền đọc field, không bị che. |
+| `POST` | `/api/v1/coedit/updates` | `{ doc, generation, updateId, update }`. Được lưu trước khi xác nhận và chuyển tiếp; `updateId` lặp lại chỉ được lưu một lần (`duplicate: true`). Cần quyền cập nhật field. Header `X-Lumi-Realtime-Session` tránh gửi ngược lại. `409 GENERATION_CHANGED` (kèm `generation`), `413 TOO_LARGE`, `400 INVALID_UPDATE` |
+| `POST` | `/api/v1/coedit/checkpoint` | `{ doc }`. Gộp các update đang chờ vào item (hoặc content version) cùng một revision liệt kê `contributors`. `409 CHECKPOINT_CONFLICT`, `422 VALIDATION` |
+
+Frame realtime trên socket studio: client `doc.join` (`{ doc, grant }`),
+`doc.leave`, `doc.awareness`; server `doc.joined`, `doc.left`, `doc.update`,
+`doc.reset`, `doc.awareness`, `doc.error`.
 
 ---
 

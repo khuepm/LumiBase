@@ -1,0 +1,199 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
+import {
+  COEDIT_FRAGMENT,
+  decodeUpdateBase64,
+  encodeUpdateBase64,
+  richTextToYDoc,
+  yDocToRichText,
+} from '@lumibase/contracts/coedit';
+import type { RichTextDocument } from '@lumibase/contracts/richtext';
+import { CoEditProvider, type CoEditChannel, type CoEditServerFrame, type CoEditTransport } from '../provider';
+
+/**
+ * Studio co-editing provider (#854 CE5) against an in-memory CMS + room that
+ * follow the same contract as `/api/v1/coedit` and the realtime relay.
+ */
+
+const DOC = 'posts/item1/~/body/~';
+const para = (text: string): RichTextDocument => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
+const settle = async (ms = 30) => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, ms / 5)); };
+
+class FakeServer {
+  doc = richTextToYDoc(para('hello'));
+  generation = 1;
+  stored = new Map<string, string>(); // updateId → update (dedupe)
+  posts: string[] = [];
+  checkpoints = 0;
+  sessions = new Set<FakeSession>();
+
+  replace(value: RichTextDocument) {
+    this.doc = richTextToYDoc(value);
+    this.generation += 1;
+    for (const s of this.sessions) s.deliver({ type: 'doc.reset', doc: DOC, generation: this.generation });
+  }
+}
+
+class FakeSession implements CoEditChannel {
+  online = true;
+  id = `s-${Math.random().toString(36).slice(2, 8)}`;
+  handlers = new Set<(f: CoEditServerFrame) => void>();
+  openHandlers = new Set<() => void>();
+  joined = false;
+  constructor(private readonly server: FakeServer) { server.sessions.add(this); }
+  sessionId() { return this.online ? this.id : null; }
+  send(frame: Record<string, unknown>) {
+    if (!this.online) return false;
+    if (frame.type === 'doc.join') this.joined = true;
+    if (frame.type === 'doc.awareness') {
+      for (const peer of this.server.sessions) if (peer !== this && peer.joined && peer.online) peer.deliver(frame as CoEditServerFrame);
+    }
+    return true;
+  }
+  subscribe(_doc: string, handler: (f: CoEditServerFrame) => void) { this.handlers.add(handler); return () => this.handlers.delete(handler); }
+  onOpen(handler: () => void) { this.openHandlers.add(handler); return () => this.openHandlers.delete(handler); }
+  deliver(frame: CoEditServerFrame) { if (this.online && this.joined) for (const h of this.handlers) h(frame); }
+  goOffline() { this.online = false; this.joined = false; }
+  goOnline() { this.online = true; for (const h of this.openHandlers) h(); }
+
+  transport(): CoEditTransport {
+    const server = this.server;
+    const offline = () => Object.assign(new Error('network'), { status: undefined });
+    return {
+      getState: async (_doc, sv) => {
+        if (!this.online) throw offline();
+        const update = sv ? Y.encodeStateAsUpdate(server.doc, decodeUpdateBase64(sv)!) : Y.encodeStateAsUpdate(server.doc);
+        return { generation: server.generation, update: encodeUpdateBase64(update), stateVector: '', grant: 'g', grantExpiresAt: new Date(Date.now() + 60_000).toISOString() };
+      },
+      postUpdate: async (body, sessionId) => {
+        if (!this.online) throw offline();
+        if (body.generation !== server.generation) {
+          throw { status: 409, body: { errors: [{ code: 'GENERATION_CHANGED', generation: server.generation }] } };
+        }
+        const duplicate = server.stored.has(body.updateId);
+        server.posts.push(body.updateId);
+        if (!duplicate) {
+          server.stored.set(body.updateId, body.update);
+          Y.applyUpdate(server.doc, decodeUpdateBase64(body.update)!);
+          for (const s of server.sessions) {
+            if (s.id !== sessionId) s.deliver({ type: 'doc.update', doc: DOC, generation: server.generation, update: body.update });
+          }
+        }
+        return { generation: server.generation, duplicate, checkpointed: false };
+      },
+      checkpoint: async () => { server.checkpoints += 1; },
+    };
+  }
+}
+
+const providers: CoEditProvider[] = [];
+function client(server: FakeServer, name = 'A') {
+  const session = new FakeSession(server);
+  const provider = new CoEditProvider({ doc: DOC, transport: session.transport(), channel: session, user: { name, color: '#123456' }, flushDelayMs: 1, idleCheckpointMs: 0 });
+  providers.push(provider);
+  const text = () => (provider.ydoc.getXmlFragment(COEDIT_FRAGMENT).toArray()[0] as Y.XmlElement).toArray()[0] as Y.XmlText;
+  return { provider, session, insert: (at: number, s: string) => text().insert(at, s), value: () => yDocToRichText(provider.ydoc) };
+}
+
+afterEach(async () => {
+  for (const p of providers.splice(0)) await p.destroy();
+});
+
+describe('CoEditProvider (#854)', () => {
+  it('two editors typing at once converge, and a late joiner gets the current text', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    const b = client(server, 'B');
+    await settle();
+    a.insert(0, 'A');
+    b.insert(5, 'B');
+    await settle();
+    expect(a.value()).toEqual(b.value());
+    expect(yDocToRichText(server.doc)).toEqual(a.value());
+    expect(a.provider.status).toBe('synced');
+
+    const c = client(server, 'C');
+    await settle();
+    expect(c.value()).toEqual(a.value());
+  });
+
+  it('keeps typing offline and merges on reconnect without duplicating text', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    const b = client(server, 'B');
+    await settle();
+    a.session.goOffline();
+    a.insert(5, ' offline');
+    b.insert(0, '>');
+    await settle();
+    expect(a.provider.status).toBe('offline');
+    expect(a.provider.hasUnsavedEdits).toBe(true);
+
+    a.session.goOnline();
+    await settle(60);
+    expect(a.value()).toEqual(para('>hello offline'));
+    expect(b.value()).toEqual(para('>hello offline'));
+    expect(yDocToRichText(server.doc)).toEqual(para('>hello offline'));
+    expect(a.provider.hasUnsavedEdits).toBe(false);
+  });
+
+  it('retries a batch whose acknowledgement was lost with the same id, stored once', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    const transport = a.session.transport();
+    let dropReply = true;
+    (a.provider as unknown as { opts: { transport: CoEditTransport } }).opts.transport.postUpdate = async (body, sid) => {
+      const result = await transport.postUpdate(body, sid);
+      if (dropReply) { dropReply = false; throw Object.assign(new Error('reset'), { status: undefined }); }
+      return result;
+    };
+    a.insert(5, '!');
+    await settle(1_200);
+    expect(server.posts.length).toBe(2);
+    expect(new Set(server.posts).size).toBe(1);
+    expect(server.stored.size).toBe(1);
+    expect(yDocToRichText(server.doc)).toEqual(para('hello!'));
+  });
+
+  it('an outside replacement loads the new value and keeps unsaved text for an explicit decision', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    a.session.goOffline();
+    a.insert(5, ' mine');
+    server.replace(para('replaced'));
+    a.session.goOnline();
+    await settle(60);
+    expect(a.provider.generation).toBe(2);
+    expect(a.value()).toEqual(para('replaced'));
+    expect(a.provider.stale).toEqual(para('hello mine'));
+    expect(a.provider.status).toBe('stale');
+    const epoch = a.provider.epoch;
+    a.provider.applyStale();
+    await settle();
+    expect(a.provider.epoch).toBe(epoch);
+    expect(yDocToRichText(server.doc)).toEqual(para('hello mine'));
+    expect(a.provider.status).toBe('synced');
+  });
+
+  it('relays awareness (names, cursors) to the other editor', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'Alice');
+    const b = client(server, 'Bob');
+    await settle();
+    a.provider.awareness.setLocalStateField('cursor', { anchor: 1, head: 1 });
+    await settle(200);
+    const states = [...b.provider.awareness.getStates().values()];
+    expect(states).toContainEqual(expect.objectContaining({ user: { name: 'Alice', color: '#123456' }, cursor: { anchor: 1, head: 1 } }));
+  });
+
+  it('checkpoints what it sent on leave', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    a.insert(0, 'x');
+    await a.provider.destroy();
+    expect(server.checkpoints).toBe(1);
+  });
+});

@@ -1,0 +1,189 @@
+import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { formatCoEditDocKey } from '@lumibase/contracts/coedit';
+import { getActiveSite, getActiveToken } from '@/lib/api';
+import { coEditTransport } from '@/lib/coedit/api';
+import type { CoEditProvider, CoEditStatus } from '@/lib/coedit/provider';
+
+type CoEditRuntime = typeof import('@/lib/coedit/runtime');
+
+/**
+ * Field co-editing in the item editor (#854 CE5).
+ *
+ * `useCoEditController` belongs to the editor of one saved item. It asks the CMS whether
+ * the site co-edits (`GET /api/v1/coedit/state` answers 404 when it does not)
+ * and, if so, gives each rich-text field its own `CoEditProvider`: the field
+ * then edits a shared document, saved continuously, instead of the form
+ * draft. Every other field keeps the normal save with `If-Match` and the #685
+ * conflict handling.
+ */
+
+export interface CoEditController {
+  revive?(): void;
+  destroy?(): void;
+  /** `undefined` while probing; then whether the site co-edits rich text. */
+  readonly enabled: boolean | undefined;
+  /** Field names edited through a shared document. */
+  readonly fields: ReadonlySet<string>;
+  provider(field: string): CoEditProvider | null;
+  /** Store every co-edited field in the item now (the Save button). */
+  checkpointAll(): Promise<void>;
+}
+
+const CoEditContext = createContext<CoEditController | null>(null);
+
+const PALETTE = ['#2563eb', '#db2777', '#16a34a', '#ea580c', '#7c3aed', '#0891b2', '#b45309', '#dc2626'];
+
+/** Name and colour shown on this editor's cursor, from the session token. */
+export function coEditUser(token = getActiveToken()): { name: string; color: string } {
+  let claims: Record<string, unknown> = {};
+  try {
+    const part = token.split('.')[1] ?? '';
+    claims = JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/'))) as Record<string, unknown>;
+  } catch {
+    /* opaque or dev token */
+  }
+  const id = String(claims.userId ?? claims.sub ?? claims.email ?? 'editor');
+  const name = String(claims.name ?? claims.email ?? 'Editor');
+  let hash = 0;
+  for (const ch of id) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return { name, color: PALETTE[hash % PALETTE.length]! };
+}
+
+/**
+ * The co-editing controller of one item editor. Owned by the editor (its
+ * Save button checkpoints), handed to fields through {@link CoEditBoundary}.
+ */
+export function useCoEditController({
+  collection,
+  itemId,
+  richTextFields,
+  disabled,
+}: {
+  collection: string;
+  itemId: string;
+  /** Rich-text fields the user may edit on this item. */
+  richTextFields: readonly string[];
+  disabled?: boolean;
+}): CoEditController {
+  const [enabled, setEnabled] = useState<boolean | undefined>(undefined);
+  const [runtime, setRuntime] = useState<CoEditRuntime | null>(null);
+  const fieldsKey = richTextFields.join(',');
+  const probe = !disabled && itemId !== 'new' ? richTextFields[0] : undefined;
+
+  useEffect(() => {
+    if (!probe) {
+      setEnabled(false);
+      return;
+    }
+    let live = true;
+    setEnabled(undefined);
+    coEditTransport
+      .getState(formatCoEditDocKey({ collection, itemId, field: probe, version: null, locale: null }))
+      .then(() => import('@/lib/coedit/runtime'))
+      .then((mod) => {
+        if (!live) return;
+        setRuntime(mod);
+        setEnabled(true);
+      })
+      .catch(() => live && setEnabled(false));
+    return () => {
+      live = false;
+    };
+  }, [collection, itemId, probe]);
+
+  const controller = useMemo(() => {
+    const providers = new Map<string, CoEditProvider>();
+    const fields = new Set(enabled && runtime ? fieldsKey.split(',').filter(Boolean) : []);
+    // Resolved on first use: nothing touches the site or token unless a field co-edits.
+    let socket: ReturnType<CoEditRuntime['coEditSocket']> | null = null;
+    let teardown: ReturnType<typeof setTimeout> | null = null;
+    const value: CoEditController & { destroy(): void; revive(): void } = {
+      enabled,
+      fields,
+      provider(field) {
+        if (!fields.has(field) || !runtime) return null;
+        let provider = providers.get(field);
+        if (!provider) {
+          socket ??= runtime.coEditSocket(getActiveSite());
+          if (providers.size === 0) socket.retain();
+          provider = new runtime.CoEditProvider({
+            doc: formatCoEditDocKey({ collection, itemId, field, version: null, locale: null }),
+            transport: coEditTransport,
+            channel: socket,
+            user: coEditUser(),
+          });
+          providers.set(field, provider);
+        }
+        return provider;
+      },
+      async checkpointAll() {
+        await Promise.all([...providers.values()].map((p) => p.checkpoint()));
+      },
+      revive() {
+        if (teardown) clearTimeout(teardown);
+        teardown = null;
+      },
+      // Deferred, so a StrictMode remount (cleanup then mount) keeps the providers.
+      destroy() {
+        teardown = setTimeout(() => {
+          const all = [...providers.values()];
+          providers.clear();
+          if (all.length === 0) return;
+          void Promise.allSettled(all.map((p) => p.destroy())).then(() => socket?.release());
+        }, 0);
+      },
+    };
+    return value;
+  }, [collection, itemId, enabled, runtime, fieldsKey]);
+
+  useEffect(() => {
+    controller.revive();
+    return () => controller.destroy();
+  }, [controller]);
+
+  return controller;
+}
+
+/** Hands an item editor's controller to its fields. */
+export function CoEditBoundary({ controller, children }: { controller: CoEditController; children: ReactNode }) {
+  return <CoEditContext.Provider value={controller}>{children}</CoEditContext.Provider>;
+}
+
+/** The item editor's co-editing controller, or `null` outside a scope. */
+export function useCoEdit(): CoEditController | null {
+  return useContext(CoEditContext);
+}
+
+/** The shared document of `field`, when it is co-edited. */
+export function useCoEditField(field: string): CoEditProvider | null {
+  const controller = useCoEdit();
+  return controller?.provider(field) ?? null;
+}
+
+/** Re-render on the provider's status, generation or stale-text changes. */
+export function useCoEditSnapshot(provider: CoEditProvider) {
+  const snapshot = useSyncExternalStore(
+    (listener) => provider.on(listener),
+    () => `${provider.status}:${provider.epoch}:${provider.stale ? 1 : 0}`,
+  );
+  const [status, epoch] = snapshot.split(':') as [CoEditStatus, string];
+  return { status, epoch: Number(epoch), stale: provider.stale };
+}
+
+const STATUS_TEXT: Record<CoEditStatus, string> = {
+  connecting: 'Connecting…',
+  synced: 'Saved · editing together',
+  saving: 'Saving…',
+  offline: 'Offline — your changes are kept and will sync',
+  stale: 'Replaced elsewhere',
+  error: 'Not saved — co-editing stopped for this field',
+};
+
+/** One-line connection state under a co-edited field. */
+export function CoEditStatusLine({ status }: { status: CoEditStatus }) {
+  return (
+    <p role="status" aria-live="polite" data-testid="coedit-status" className={`text-xs ${status === 'error' || status === 'offline' ? 'text-amber-700' : 'text-muted-foreground'}`}>
+      {STATUS_TEXT[status]}
+    </p>
+  );
+}

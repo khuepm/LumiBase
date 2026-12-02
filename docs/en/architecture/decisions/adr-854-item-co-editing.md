@@ -1,8 +1,8 @@
 ---
-version: 1
-lastUpdated: 2026-11-25T18:14:56.944Z
+version: 2
+lastUpdated: 2026-12-02T10:57:14.017Z
 sourceLang: en
-contentHash: 7e08c2ef9053979c
+contentHash: 0483ed1cd774b6f0
 ---
 
 # Item co-editing (#854)
@@ -26,3 +26,22 @@ Retire cursor-protocol.ts, use-cursor.ts and cursor-overlay.tsx when their repla
 - CE6 (#918) isolates release drafts and versions. Governed writes pass through existing approval and revision checks. An external whole-field replacement starts a new document generation and surfaces stale offline work for explicit reconciliation.
 
 Schema editing, media editing and collaborative relation ordering are outside this decision.
+
+## Implementation (2026-12)
+
+Implemented as described above, with two choices made during implementation:
+
+- **The CMS stores before it relays.** Updates reach the CMS over HTTP and are acknowledged only once they are in `lumibase_coedit_updates`. Only then are they published to the room. The room (SiteRoom or node-hub) keeps no document. That makes durability and authorization identical on both runtimes, and an evicted Durable Object loses nothing.
+- **A doc grant gates the relay.** Every state read returns a 60-second signed grant per field and user. The room relays a field only to sessions that hold a valid grant for it, and Studio renews the grant while the field is open.
+
+The prototype files named above were removed. Rules per writer:
+
+| Writer | Rule |
+|---|---|
+| Studio collaborator | Updates stored per request, checkpointed into one revision listing every contributor. |
+| API, import, agent (automatic or approved through `ai_approvals`) | An outside write: normal `If-Match`, never merged. If it replaced the field, the document starts a new generation, and stale updates get `409 GENERATION_CHANGED`. |
+| Release or publish | Publishes the last checkpoint. |
+| Content version | A separate document. Checkpoints write to the version. |
+
+Full guide: [Field co-editing](../../features/co-editing.md).
+

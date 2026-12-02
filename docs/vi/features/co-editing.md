@@ -1,0 +1,163 @@
+---
+sourceLang: en
+version: 1
+lastUpdated: 2026-12-02T10:57:10.864Z
+translatedFrom: en
+sourceHash: 421fa30ba1bb67b8
+mtEngine: manual
+syncStatus: human-translated
+codeVerified: 2026-12-02T10:57:10.864Z
+codeVerifiedHash: 421fa30ba1bb67b8
+codeVerifiedClaims: 22
+---
+
+# Cùng chỉnh sửa field
+
+Hai người có thể sửa cùng một field rich-text của cùng một item cùng lúc, và
+thay đổi của cả hai đều được giữ lại. Văn bản được gộp ngay khi gõ, mỗi người
+thấy con trỏ của người kia, và người bị mất kết nối vẫn gõ tiếp được; thay đổi
+của họ được gộp lại khi kết nối lại. Đây là epic
+[#854](https://github.com/khuepm/LumiBase/issues/854); thiết kế được ghi trong
+[ADR: Item co-editing](../architecture/decisions/adr-854-item-co-editing.md).
+
+Chỉ field có kiểu `richtext` được cùng chỉnh sửa. Mọi field khác vẫn lưu như
+bình thường: `If-Match` theo version của item, và
+[gộp bản nháp cũ](./editorial-ux.md) khi hai lần lưu chạy đua nhau.
+
+## Bật tính năng
+
+Cùng chỉnh sửa tắt cho tới khi admin của site bật nó cho site, bằng settings
+key `coEditing`:
+
+```http
+POST /api/v1/settings
+{ "key": "coEditing", "value": { "enabled": true } }
+```
+
+Khi còn tắt, mọi route `/api/v1/coedit` trả `404`, và Studio sửa field
+rich-text bằng cách lưu bình thường.
+
+## Cách hoạt động
+
+Mỗi field được cùng chỉnh sửa là một tài liệu [Yjs](https://yjs.dev) riêng,
+định danh theo collection, item, content version, field và locale
+(`formatCoEditDocKey` trong `packages/contracts/src/coedit/doc-key.ts`). Một
+tài liệu cho mỗi field giữ đơn vị sao chép trùng với đơn vị phân quyền: người
+không được đọc một field sẽ không bao giờ nhận được bất kỳ phần lịch sử nào của
+nó.
+
+- **CMS là nơi quyết định.** Studio gửi thay đổi qua HTTP
+  (`POST /api/v1/coedit/updates`). Một thay đổi được tính là đã lưu khi CMS đã
+  ghi nó vào `lumibase_coedit_updates`, nên khởi động lại Durable Object hay
+  process Node không bao giờ làm mất thay đổi đã được xác nhận. Hai runtime
+  hoạt động giống nhau, vì phòng realtime không lưu gì.
+- **Phòng realtime chỉ chuyển tiếp.** Sau khi lưu một update, CMS publish nó tới
+  phòng của site, phòng chuyển nó tới những người khác đang sửa field đó. Con
+  trỏ và vùng chọn (awareness của Yjs) chỉ đi qua socket
+  (`apps/cms/src/realtime/coedit-relay.ts`, dùng chung cho `SiteRoom` và node hub
+  của Docker).
+- **Checkpoint ghi vào item.** Các update đang chờ được gộp vào
+  `items.data[field]` cùng một revision liệt kê mọi người đóng góp trong
+  `lumibase_revisions.contributors`. Checkpoint chạy khi có người bấm **Save**,
+  khi một người rời item, 20 giây sau lần gõ cuối của một người, và ở server
+  cùng với update kế tiếp khi update đang chờ cũ nhất đã quá 10 giây. Validation
+  chạy ở bước này, qua đường ghi item thông thường.
+- **Kết nối lại là đồng bộ lại.** Client gửi state vector Yjs của mình tới
+  `GET /api/v1/coedit/state` và chỉ nhận phần còn thiếu, rồi gửi lại những thay
+  đổi CMS chưa xác nhận. Yjs áp dụng cả hai một cách idempotent, và update được
+  gửi lại giữ nguyên id nên chỉ được lưu một lần.
+
+Ánh xạ giữa `RichTextDocument` được lưu và tài liệu Yjs dùng đúng cách mã hoá
+của extension Collaboration của TipTap (`y-prosemirror`), cài đặt trong
+`packages/contracts/src/coedit/yjs-prosemirror.ts` và dùng chung cho CMS và
+Studio.
+
+## Ai được cùng chỉnh sửa
+
+- Người đã đăng nhập trong Studio. API key, phiên frontend và người gọi ẩn danh
+  nhận `403`.
+- Tham gia một field cần **quyền đọc field đó**, không bị che, trên item đó; mỗi
+  update cần **quyền cập nhật**. Đây là cùng các kiểm tra mà REST API của item
+  thực hiện (`PermissionService` và danh sách field được phép).
+- Field có phân loại độ nhạy khác `none`, và field được mã hoá, không được cùng
+  chỉnh sửa: tài liệu Yjs mang theo lịch sử của nó, thứ không thể che riêng cho
+  từng người.
+- Phòng chỉ chuyển update của một field tới các phiên giữ **doc grant** của field
+  đó: một token có chữ ký mà CMS cấp cùng mỗi lần `GET /state`, có hiệu lực 60
+  giây và được Studio gia hạn khi field còn mở. Nếu một người mất quyền đọc,
+  việc gia hạn bị từ chối và phòng ngừng gửi field cho họ trong vòng một phút
+  đó. Thao tác ghi được kiểm tra ở mỗi request.
+
+## Những bên ghi khác
+
+| Bên ghi | Điều gì xảy ra |
+|---|---|
+| API client, import hoặc script | Thao tác ghi theo luật `If-Match` thông thường và không bao giờ được gộp vào tài liệu. Nếu nó thay field đang được cùng chỉnh sửa, tài liệu bắt đầu một **generation** mới, tạo từ giá trị đã lưu. |
+| Agent (harness), tự động hoặc sau quyết định trong `ai_approvals` | Giống như trên: agent ghi qua `ItemService` với provenance của chính nó trên revision, không bao giờ qua `/coedit`, nơi từ chối API key và principal của agent. Không có cách nào vượt qua HITL bằng kênh realtime. |
+| Release hoặc publish | Publish `items.data` như hiện tại, tức là checkpoint gần nhất. Thay đổi đang chờ không bị áp dụng dở dang, và phiên vẫn tiếp tục. |
+| Content version | Một version là tài liệu riêng (key của version nằm trong id của tài liệu). Checkpoint ghi vào version, không ghi vào item. |
+
+Khi tài liệu chuyển sang generation mới, CMS từ chối update của generation cũ
+bằng `409 GENERATION_CHANGED`, và phòng gửi `doc.reset` cho mọi người đang sửa
+field. Studio tải giá trị mới. Nếu người sửa có thay đổi mà giá trị mới không
+chứa, Studio hiện các thay đổi đó và hỏi nên áp dụng lại hay giữ giá trị mới.
+Không có gì được gộp vào một giá trị mà người sửa chưa từng thấy.
+
+## Studio
+
+- Field được cùng chỉnh sửa có một dòng trạng thái dưới editor: đã lưu, đang
+  lưu, offline (thay đổi được giữ và sẽ đồng bộ), đã bị thay ở nơi khác, hoặc
+  chưa lưu được.
+- Con trỏ và vùng chọn của mỗi người khác hiện kèm tên và một màu.
+- **Save** lưu các field khác như trước và checkpoint các field cùng chỉnh sửa.
+  Một checkpoint chỉ đổi field cùng chỉnh sửa không làm hiện banner "đã bị người
+  khác thay đổi" cho các field còn lại.
+- Undo và redo chỉ hoàn tác thay đổi của chính bạn.
+
+## API
+
+| Phương thức và đường dẫn | Mục đích |
+|---|---|
+| `GET /api/v1/coedit/state?doc=&sv=` | Tham gia hoặc đồng bộ lại: trạng thái tài liệu, hoặc chỉ phần mà client có state vector `sv` còn thiếu, kèm doc grant cho phòng. |
+| `POST /api/v1/coedit/updates` | Lưu một update: `{ doc, generation, updateId, update }` (update Yjs dạng base64). Gửi lại với cùng `updateId` chỉ được lưu một lần và không được chuyển tiếp lần nữa. Gửi realtime session id trong `X-Lumi-Realtime-Session` để update của bạn không bị gửi ngược lại. |
+| `POST /api/v1/coedit/checkpoint` | Gộp ngay các update đang chờ vào item (hoặc version). |
+
+Lỗi: `400 NOT_COEDITABLE` (không phải field rich-text, có locale, field nhạy
+cảm hoặc được mã hoá), `403 FORBIDDEN`, `404 NOT_FOUND`,
+`409 GENERATION_CHANGED` (kèm `generation` mới), `409 CHECKPOINT_CONFLICT`
+(item thay đổi trong lúc checkpoint; thử lại), `413 TOO_LARGE`,
+`400 INVALID_UPDATE` (update không giải mã được, hoặc thêm bất cứ thứ gì ngoài
+nội dung của field), `422 VALIDATION`.
+
+Frame realtime, trên socket studio sẵn có:
+
+| Chiều | Frame |
+|---|---|
+| Client → phòng | `{ type: 'doc.join', doc, grant }` (gửi lại với grant mới để gia hạn), `{ type: 'doc.leave', doc }`, `{ type: 'doc.awareness', doc, update }` |
+| Phòng → client | `doc.joined`, `doc.left`, `doc.update` (`{ doc, generation, update }`), `doc.reset` (`{ doc, generation }`), `doc.awareness`, `doc.error` (`DOC_FORBIDDEN`, `DOC_GRANT_EXPIRED`, `DOC_NOT_JOINED`, `DOC_LIMIT`, `DOC_INVALID`) |
+
+## Giới hạn
+
+`COEDIT_LIMITS` trong `packages/contracts/src/coedit/limits.ts`: 256 KiB mỗi
+update, 4 MiB mỗi tài liệu, checkpoint sau tối đa 500 update đang chờ, 32 field
+mở trên mỗi kết nối. Frame awareness tối đa 16 KiB.
+
+- **Giá trị rich-text đa ngôn ngữ** (field `json` chứa `{ locale: document }`)
+  chưa được cùng chỉnh sửa; id của tài liệu đã có sẵn locale cho lúc đó.
+- **Docker nhiều node**: hub trong process chỉ chuyển tiếp giữa các phiên trên
+  cùng process. Thay đổi vẫn được lưu và gộp ở lần đồng bộ lại kế tiếp, nhưng
+  update trực tiếp giữa hai replica cần hub dùng chung của #354.
+- **Phòng Studio chia theo region** nhận sự kiện item và frame cùng chỉnh sửa
+  theo cùng một cách: qua phòng của site.
+
+## Dữ liệu
+
+| Bảng | Chứa |
+|---|---|
+| `lumibase_coedit_documents` | Một dòng cho mỗi field được cùng chỉnh sửa: trạng thái Yjs ở checkpoint gần nhất, `generation` của nó, và hash của giá trị mà checkpoint đó đã lưu. |
+| `lumibase_coedit_updates` | Các update đã được xác nhận kể từ checkpoint đó, kèm `update_id` và tác giả. Bị xoá khi một checkpoint gộp chúng vào. |
+
+Cả hai bảng có `site_id` và nằm dưới policy RLS `site_isolation`. Migration
+`0058_coedit_documents` cũng thêm `lumibase_revisions.contributors`. Kiểm chứng
+bằng `apps/cms/src/services/__tests__/coedit-service.db.integration.test.ts` và
+`apps/cms/src/routes/__tests__/coedit.db.integration.test.ts` trên PostgreSQL.

@@ -234,6 +234,11 @@ export interface ItemWriteOptions {
    * fails. Omit for the legacy last-write-wins behaviour.
    */
   expectedVersions?: number[];
+  /**
+   * Everyone whose edits this write folds in (#854 co-editing checkpoint),
+   * recorded on the revision as `contributors`. Omit for an ordinary write.
+   */
+  revisionContributors?: string[];
 }
 
 /** Out-parameter for `detail`: values the caller needs that projection may drop. */
@@ -1614,6 +1619,7 @@ export class ItemService {
         constitutionHash: this.provenance.constitutionHash ?? null,
         sources: this.provenance.sources ?? null,
         confidence: this.provenance.confidence ?? null,
+        contributors: opts.revisionContributors?.length ? opts.revisionContributors : null,
       });
       await tx.insert(activity).values({
         siteId: this.deps.siteId,
