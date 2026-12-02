@@ -96,6 +96,7 @@
       "body-parser@2": "^2.4.0",
       "brace-expansion@1": "^1.1.16",
       "brace-expansion@5": "^5.0.8",
+      "cross-spawn@7": "^7.1.2",
       "dompurify": "^3.4.17",
       "esbuild": "^0.28.2",
       "fast-uri": "^4.2.3",
