@@ -9,12 +9,13 @@ import { createServer, type Server } from 'node:http';
 import { createServer as createNetServer, type AddressInfo } from 'node:net';
 import { SignJWT } from 'jose';
 import { WebSocket } from 'ws';
+import type { PresenceEntry, ServerMessage } from '@lumibase/contracts';
 import {
   InProcessRealtimeHub,
-  MemoryPubSubBroker,
   RedisRealtimeTransport,
   createRealtimeTransportFromEnv,
 } from '@lumibase/runtime/docker';
+import { MemoryPubSubBroker } from '@lumibase/runtime/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { attachNodeRealtime } from '../node-hub';
 
@@ -37,21 +38,22 @@ async function ticket(payload: Record<string, unknown>): Promise<string> {
 
 interface Client {
   ws: WebSocket;
-  messages: any[];
+  messages: ServerMessage[];
 }
 
 function connect(port: number, t: string): Promise<Client> {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/api/v1/realtime?ticket=${encodeURIComponent(t)}`);
-  const messages: any[] = [];
-  ws.on('message', (d) => messages.push(JSON.parse(d.toString())));
+  const messages: ServerMessage[] = [];
+  ws.on('message', (d) => messages.push(JSON.parse(d.toString()) as ServerMessage));
   return new Promise((resolve, reject) => {
     ws.on('open', () => resolve({ ws, messages }));
     ws.on('error', reject);
   });
 }
 
-const of = (c: Client, type: string) => c.messages.filter((m) => m.type === type);
-const lastPresence = (c: Client) => of(c, 'presence').at(-1)?.users as any[] | undefined;
+const of = <T extends ServerMessage['type']>(c: Client, type: T) =>
+  c.messages.filter((m): m is Extract<ServerMessage, { type: T }> => m.type === type);
+const lastPresence = (c: Client): PresenceEntry[] | undefined => of(c, 'presence').at(-1)?.users;
 
 // ─── Backends ────────────────────────────────────────────────────────────────
 
@@ -85,6 +87,8 @@ afterAll(() => {
 
 interface Backend {
   transport(): RedisRealtimeTransport;
+  /** Drop every subscriber connection and let it reconnect. */
+  dropSubscribers(): void;
   cleanup(): Promise<void>;
 }
 
@@ -97,6 +101,10 @@ const backends: Array<{ name: string; enabled: () => boolean; make: () => Backen
       return {
         transport: () =>
           new RedisRealtimeTransport({ publisher: broker.client(), subscriber: broker.client(), logger: quiet }),
+        dropSubscribers: () => {
+          broker.goDown();
+          broker.goUp();
+        },
         cleanup: async () => {},
       };
     },
@@ -107,6 +115,10 @@ const backends: Array<{ name: string; enabled: () => boolean; make: () => Backen
     // The production constructor path (real ioredis clients).
     make: () => ({
       transport: () => createRealtimeTransportFromEnv({ REDIS_URL: redisUrl }, { logger: quiet })!,
+      // ioredis reconnects with backoff and the transport resubscribes.
+      dropSubscribers: () => {
+        spawnSync('redis-cli', ['-u', redisUrl, 'CLIENT', 'KILL', 'TYPE', 'pubsub'], { encoding: 'utf8' });
+      },
       cleanup: async () => {},
     }),
   },
@@ -253,6 +265,29 @@ for (const b of backends) {
       bob.ws.send(JSON.stringify({ type: 'presence', collection: 'posts', itemId: 'p2' }));
       await until(() => (lastPresence(bob) ?? []).some((u) => u.userId === 'ann' && u.lock?.field === 'body'), 3000);
     });
+
+    it('after the subscriber reconnects, local sessions of the site get one resync hint', async () => {
+      backend = b.make();
+      const a = await replica('node-a');
+      const bRep = await replica('node-b');
+      const ann = await client(a.port, { plane: 'studio', userId: 'ann', siteId: 'site-1', collections: ['posts'] });
+      const other = await client(bRep.port, { plane: 'studio', userId: 'bob', siteId: 'site-2', collections: ['posts'] });
+      ann.ws.send(JSON.stringify({ type: 'subscribe', collection: 'posts' }));
+      await settle();
+      // The first subscribe is not a gap.
+      expect(of(ann, 'resync')).toHaveLength(0);
+
+      backend.dropSubscribers();
+      await until(() => of(ann, 'resync').length === 1 && of(other, 'resync').length === 1, 10_000);
+      expect(of(ann, 'resync')[0]).toEqual({ type: 'resync', reason: 'transport-reconnected' });
+
+      // Cross-replica delivery works again after the resubscribe.
+      await settle();
+      bRep.hub.publish('site-1', { type: 'event', plane: 'studio', collection: 'posts', action: 'update', itemId: 'p9', payload: {} });
+      await until(() => of(ann, 'event').length === 1);
+      await tick(150);
+      expect(of(ann, 'resync')).toHaveLength(1); // one hint per gap
+    }, 20_000);
 
     it('a replica that stops refreshing has its presence expire on the others', async () => {
       backend = b.make();

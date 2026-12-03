@@ -32,8 +32,21 @@ export interface RealtimeTransportSink {
    * The site's channel is subscribed and the transport can publish — after
    * the first subscribe and again after every reconnect. Messages sent before
    * this point (e.g. a presence sync request) may have been lost.
+   *
+   * `info.resumed` is `true` when the site's subscription was lost and is now
+   * back (the subscriber connection dropped and reconnected): remote events
+   * published in between were dropped, so local sessions have a gap.
    */
-  siteReady?(siteId: string): void;
+  siteReady?(siteId: string, info?: SiteReadyInfo): void;
+}
+
+/** Detail passed with a site-ready notification. */
+export interface SiteReadyInfo {
+  /**
+   * `true` after a reconnect that lost the site's subscription (a gap in
+   * remote events is possible); `false` on the first subscribe.
+   */
+  resumed: boolean;
 }
 
 /**
@@ -100,10 +113,12 @@ export class InProcessRealtimeHub {
 
   /**
    * Called each time the transport becomes able to exchange messages for a
-   * site (first subscribe, every reconnect). Does not hold a subscription on
-   * its own. Returns an unsubscribe fn.
+   * site (first subscribe, every reconnect). `info.resumed` tells a reconnect
+   * after a lost subscription — events from other nodes may have been missed —
+   * from the first subscribe. Does not hold a subscription on its own. Returns
+   * an unsubscribe fn.
    */
-  onSiteReady(siteId: string, handler: () => void): () => void {
+  onSiteReady(siteId: string, handler: (info: SiteReadyInfo) => void): () => void {
     const ch = this.readyChannel(siteId);
     this.emitter.on(ch, handler);
     return () => this.emitter.off(ch, handler);
@@ -118,7 +133,8 @@ export class InProcessRealtimeHub {
     this.transport = transport;
     transport.start(this.nodeId, {
       receive: (siteId, origin, envelope) => this.receiveRemote(siteId, origin, envelope),
-      siteReady: (siteId) => this.emitter.emit(this.readyChannel(siteId)),
+      siteReady: (siteId, info) =>
+        this.emitter.emit(this.readyChannel(siteId), { resumed: info?.resumed ?? false } satisfies SiteReadyInfo),
     });
     for (const siteId of this.siteRefs.keys()) transport.subscribeSite(siteId);
   }
