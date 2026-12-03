@@ -1,11 +1,11 @@
 ---
-version: 4
-lastUpdated: 2026-12-03T12:56:25.229Z
+version: 5
+lastUpdated: 2026-12-03T22:03:42.145Z
 sourceLang: en
-contentHash: 1925a6ac6ae0da3d
-codeVerified: 2026-12-03T12:56:25.229Z
-codeVerifiedHash: 1925a6ac6ae0da3d
-codeVerifiedClaims: 2
+contentHash: 3af979c27a218194
+codeVerified: 2026-12-03T22:03:42.145Z
+codeVerifiedHash: 3af979c27a218194
+codeVerifiedClaims: 4
 ---
 
 # Extension Development Guide
@@ -231,6 +231,16 @@ The `extensions/` submodule was removed (#654). To hot-iterate on extension **so
 git clone https://github.com/lumibase-ai/extensions ../lumibase-extensions   # the default location
 LUMIBASE_DEV_EXTENSIONS_ROOT=/path/to/extensions pnpm -F @lumibase/studio dev   # or any other path
 ```
+
+A relative `LUMIBASE_DEV_EXTENSIONS_ROOT` resolves from the repository root, not from the directory you run the command in.
+
+**Existing clones.** `git pull` leaves the old `extensions/` checkout and `.git/modules/extensions` behind, and `.gitignore` now hides `/extensions/`, so Studio no longer loads it. Either remove it:
+
+```bash
+git submodule deinit -f extensions && rm -rf .git/modules/extensions extensions
+```
+
+or keep the checkout by moving it to the default location: `mv extensions ../lumibase-extensions`.
 
 Each subfolder with a `lumibase-extension.json` is picked up; a catalog/DB entry with the same name wins. If the folder does not exist, Studio dev starts normally and logs one info line. Production builds ignore this entirely.
 
