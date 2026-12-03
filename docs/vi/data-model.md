@@ -1,13 +1,13 @@
 ---
-version: 31
-lastUpdated: 2026-11-30T20:28:13.610Z
+version: 32
+lastUpdated: 2026-12-03T08:38:55.999Z
 sourceLang: en
 translatedFrom: en
-sourceHash: c4f766d74ed25bd8
+sourceHash: 0c2c2741717d4118
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-30T20:28:13.610Z
-codeVerifiedHash: c4f766d74ed25bd8
+codeVerified: 2026-12-03T08:38:55.999Z
+codeVerifiedHash: 0c2c2741717d4118
 codeVerifiedClaims: 24
 ---
 
@@ -686,8 +686,8 @@ organization của origin). Ba bảng ghép nó với origin. Xem
 - Unique `(environmentId, kind, envRowId)` và, khi `originRowId` khác null, `(environmentId, kind, originRowId)`.
 
 ### `lumibase_environment_merge_runs`
-- `id`, `siteId` = origin, `environmentId`, `kind` (`schema` | `content`), `status` (`running` | `succeeded` | `failed`).
-- `plan` (jsonb, không kèm nội dung item), `outcomes` (jsonb `[{ collection, itemId, action, outcome, reason?, revisionId? }]`), `counts`, `error`, `startedBy`, `startedAt`, `finishedAt`.
+- `id`, `siteId` = origin, `environmentId`, `kind` (`schema` | `content` | `merge` | `revert`), `status` (`running` | `succeeded` | `failed` | `reverted`; migration `0060`).
+- `plan` (jsonb, không kèm nội dung item), `outcomes` (jsonb `[{ collection, itemId, action, outcome, reason?, revisionId?, revert? }]`; ở merge run, `revert` giữ những gì cần cho hoàn tác: `versionAfter`, các giá trị origin bị thay — field mã hoá được niêm phong bằng key provider — và base trước đó. API không bao giờ trả nó), `counts`, `error`, `startedBy`, `startedAt`, `finishedAt`.
 
 Cả ba bảng nằm trong danh sách RLS `site_isolation`. Site con còn mang setting
 dành riêng `environment.origin` (`{ originSiteId, key }`).

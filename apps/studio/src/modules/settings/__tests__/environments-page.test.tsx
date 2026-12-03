@@ -58,6 +58,7 @@ function route(path: string, init?: RequestInit) {
       },
     };
   }
+  if (path.endsWith('/merge-runs')) return { data: [] };
   if (path.endsWith('/promote/content')) {
     return {
       data: {

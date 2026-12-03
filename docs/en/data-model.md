@@ -1,10 +1,10 @@
 ---
-version: 31
-lastUpdated: 2026-11-30T20:28:13.610Z
+version: 32
+lastUpdated: 2026-12-03T08:38:55.999Z
 sourceLang: en
-contentHash: c4f766d74ed25bd8
-codeVerified: 2026-11-30T20:28:13.610Z
-codeVerifiedHash: c4f766d74ed25bd8
+contentHash: 0c2c2741717d4118
+codeVerified: 2026-12-03T08:38:55.999Z
+codeVerifiedHash: 0c2c2741717d4118
 codeVerifiedClaims: 24
 ---
 
@@ -683,8 +683,8 @@ organization). Three tables pair it with its origin. See
 - Unique `(environmentId, kind, envRowId)` and, where `originRowId` is not null, `(environmentId, kind, originRowId)`.
 
 ### `lumibase_environment_merge_runs`
-- `id`, `siteId` = the origin, `environmentId`, `kind` (`schema` | `content`), `status` (`running` | `succeeded` | `failed`).
-- `plan` (jsonb, without item content), `outcomes` (jsonb `[{ collection, itemId, action, outcome, reason?, revisionId? }]`), `counts`, `error`, `startedBy`, `startedAt`, `finishedAt`.
+- `id`, `siteId` = the origin, `environmentId`, `kind` (`schema` | `content` | `merge` | `revert`), `status` (`running` | `succeeded` | `failed` | `reverted`; migration `0060`).
+- `plan` (jsonb, without item content), `outcomes` (jsonb `[{ collection, itemId, action, outcome, reason?, revisionId?, revert? }]`; on a merge run, `revert` holds what an undo needs: `versionAfter`, the replaced origin values — encrypted fields sealed with the key provider — and the previous base. It is never returned by the API), `counts`, `error`, `startedBy`, `startedAt`, `finishedAt`.
 
 All three are in the RLS `site_isolation` list. The child site also carries the
 reserved setting `environment.origin` (`{ originSiteId, key }`).

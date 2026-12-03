@@ -8,7 +8,9 @@
  *   POST   /:key/retry                     resume a failed fork from its cursor
  *   POST   /:key/promote/schema            { dryRun, resolutions?, confirmRiskyChange?, migrationPlans? }
  *   POST   /:key/promote/content           { dryRun, items? }
- *   GET    /:key/merge-runs                applied promotes, newest first
+ *   POST   /:key/merge                     { dryRun, items?, resolutions? } three-way
+ *   GET    /:key/merge-runs                applied promotes / merges, newest first
+ *   POST   /:key/merge-runs/:id/revert     undo a merge run (content only)
  *
  * Guards, outermost first:
  *   1. `content-environments` release flag (dark): 404 while off, like an
@@ -37,6 +39,8 @@ import { driveFork, type ForkDeps } from '../services/environments/fork';
 import { promoteSchema } from '../services/environments/schema-promote';
 import { MAX_ITEMS_PER_RUN, promoteContent } from '../services/environments/content-promote';
 import { itemServiceForRequest } from '../services/item-service-factory';
+import { mergeContent, publicMergeRun, revertMergeRun } from '../services/environments/merge';
+import type { ContentPromoteDeps } from '../services/environments/content-promote';
 import { environmentMergeRuns } from '@lumibase/database';
 import { and, desc, eq } from 'drizzle-orm';
 
@@ -195,7 +199,7 @@ environmentsRouter.get('/:key/merge-runs', async (c) => {
       .where(and(eq(environmentMergeRuns.siteId, service.originSiteId), eq(environmentMergeRuns.environmentId, env.id)))
       .orderBy(desc(environmentMergeRuns.startedAt))
       .limit(100);
-    return c.json({ data: runs });
+    return c.json({ data: runs.map(publicMergeRun) });
   } catch (err) {
     return environmentError(c, err);
   }
@@ -217,26 +221,57 @@ environmentsRouter.post('/:key/promote/content', async (c) => {
   try {
     const service = environmentServiceFor(c);
     const { env } = await service.loadPair(c.req.param('key'));
-    const runtime = c.get('runtime');
     const result = await promoteContent(
-      {
-        db: c.get('db'),
-        systemDb: systemDbFor(c),
-        userId: c.get('auth')!.userId!,
-        keyProvider: runtime?.keys,
-        encryptionKey: forkDepsFor(c).encryptionKey,
-        // The caller's own origin ItemService: RBAC, validation, editorial gate,
-        // pinned fields and hooks apply exactly as for a normal edit (Req 8.7).
-        // Revisions name the environment and the run as their source (Req 12.3).
-        originItems: ({ environmentId, mergeRunId }) =>
-          itemServiceForRequest(c, {
-            provenance: { authorType: 'human', sources: [{ type: 'environment', environmentId, mergeRunId }] },
-          }),
-      },
+      contentDepsFor(c),
       env,
       parsed.data,
     );
     return c.json({ data: result });
+  } catch (err) {
+    return environmentError(c, err);
+  }
+});
+
+function contentDepsFor(c: Context<AppEnv>): ContentPromoteDeps {
+  const runtime = c.get('runtime');
+  return {
+    db: c.get('db'),
+    systemDb: systemDbFor(c),
+    userId: c.get('auth')!.userId!,
+    keyProvider: runtime?.keys,
+    encryptionKey: forkDepsFor(c).encryptionKey,
+    // The caller's own origin ItemService: RBAC, validation, editorial gate,
+    // pinned fields and hooks apply exactly as for a normal edit (Req 8.7).
+    // Revisions name the environment and the run as their source (Req 12.3).
+    originItems: ({ environmentId, mergeRunId }) =>
+      itemServiceForRequest(c, {
+        provenance: { authorType: 'human', sources: [{ type: 'environment', environmentId, mergeRunId }] },
+      }),
+  };
+}
+
+const resolutionSchema = z.union([z.literal('origin'), z.literal('environment'), z.object({ custom: z.unknown() }).strict()]);
+
+const mergeSchema = contentPromoteSchema.extend({
+  resolutions: z.record(z.string().max(301), z.record(z.string().max(200), resolutionSchema)).optional(),
+});
+
+environmentsRouter.post('/:key/merge', async (c) => {
+  const parsed = mergeSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return validation(c, parsed.error);
+  try {
+    const { env } = await environmentServiceFor(c).loadPair(c.req.param('key'));
+    const result = await mergeContent(contentDepsFor(c), env, parsed.data);
+    return c.json({ data: result.outcomes ? { ...result, outcomes: publicMergeRun({ outcomes: result.outcomes }).outcomes } : result });
+  } catch (err) {
+    return environmentError(c, err);
+  }
+});
+
+environmentsRouter.post('/:key/merge-runs/:id/revert', async (c) => {
+  try {
+    const { env } = await environmentServiceFor(c).loadPair(c.req.param('key'));
+    return c.json({ data: await revertMergeRun(contentDepsFor(c), env, c.req.param('id')) });
   } catch (err) {
     return environmentError(c, err);
   }

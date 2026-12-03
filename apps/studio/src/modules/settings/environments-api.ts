@@ -90,3 +90,50 @@ export function useEnvironmentMarker(): { originSiteId: string; key: string } | 
   });
   return query.data ?? null;
 }
+
+// ── Three-way merge (#853 Phase E) ─────────────────────────────────────────
+
+export type Resolution = 'origin' | 'environment' | { custom: unknown };
+
+export interface FieldChangeView {
+  /** `field` or `field:locale`, the key a resolution is given under. */
+  key: string;
+  field: string;
+  locale?: string;
+  reason?: 'BOTH_CHANGED' | 'PINNED' | 'BASE_MISSING';
+  base?: unknown;
+  origin?: unknown;
+  env?: unknown;
+  /** Values withheld: `encrypted` field, or a field the caller's role masks. */
+  redacted?: 'encrypted' | 'hidden';
+}
+
+export interface MergePlanItem extends Omit<ContentPlanItem, 'action'> {
+  action: ContentPlanItem['action'] | 'merge';
+  auto?: FieldChangeView[];
+  conflicts?: FieldChangeView[];
+  itemConflict?: 'ENV_DELETED_ORIGIN_CHANGED' | 'ORIGIN_DELETED_ENV_CHANGED';
+  unresolved?: string[];
+}
+
+export interface MergePlan {
+  items: MergePlanItem[];
+  counts: Record<string, number>;
+  truncated: boolean;
+  unresolved: number;
+}
+
+export interface MergeRunView {
+  id: string;
+  kind: 'schema' | 'content' | 'merge' | 'revert';
+  status: 'running' | 'succeeded' | 'failed' | 'reverted';
+  counts: Record<string, number>;
+  outcomes: Array<{ collection: string; itemId: string; outcome: string; reason?: string; revertible?: boolean }>;
+  plan: { revertOf?: string } & Record<string, unknown>;
+  error: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+/** `${collection}/${itemId}` → { change key | `$item` → resolution }. */
+export type MergeResolutions = Record<string, Record<string, Resolution>>;

@@ -68,20 +68,20 @@ Kế hoạch triển khai **Content Environments** theo 6 phase. Mỗi phase t�
 
 ### Phase E — Merge ba chiều, UI, hoàn tác (v1.1 — ngoài phạm vi v1, đã chốt §14.8)
 
-- [ ] 8. Thuật toán
-  - [ ] 8.1 Hàm thuần `threeWay(base, origin, env, fieldDefs)` theo field và theo locale; mảng nguyên khối (Req 9.2-9.4; design §9)
-  - [ ] 8.2 Property test: không bên nào đổi → base; một bên đổi → bên đó; đối xứng; áp resolution `origin`/`environment` cho kết quả đúng (Req 9.3, 9.4)
-  - [ ] 8.3 Đọc Base theo phương án §14.4 đã chốt (khuyến nghị: luôn `baseSnapshot`, không dựng từ revision); fallback conflict toàn phần (Req 9.7; design §3.3)
-  - [ ] 8.4 Conflict cấp item (xoá vs sửa) (Req 9.5)
-  - [ ] 8.5 `merge({ dryRun, resolutions })`; 422 `UNRESOLVED_CONFLICTS`; tôn trọng `pinnedFields` (Req 9.1, 9.6, 9.8; design §9)
+- [x] 8. Thuật toán
+  - [x] 8.1 Hàm thuần `threeWay(base, origin, env, fieldDefs)` theo field và theo locale; mảng nguyên khối (Req 9.2-9.4; design §9)
+  - [x] 8.2 Property test: không bên nào đổi → base; một bên đổi → bên đó; đối xứng; áp resolution `origin`/`environment` cho kết quả đúng (Req 9.3, 9.4)
+  - [x] 8.3 Đọc Base theo phương án §14.4 đã chốt (khuyến nghị: luôn `baseSnapshot`, không dựng từ revision); fallback conflict toàn phần (Req 9.7; design §3.3)
+  - [x] 8.4 Conflict cấp item (xoá vs sửa) (Req 9.5)
+  - [x] 8.5 `merge({ dryRun, resolutions })`; 422 `UNRESOLVED_CONFLICTS`; tôn trọng `pinnedFields` (Req 9.1, 9.6, 9.8; design §9)
 
-- [ ] 9. Hoàn tác
-  - [ ] 9.1 `revertMergeRun`: revert theo `revisionId` có precondition; item `created` → soft-delete; outcome `conflict` khi Origin đã đổi (Req 10.4, 10.5; design §10.3)
-  - [ ] 9.2 Provenance `revisions.sources` mang environment id + merge run id (Req 12.3; design §10.3)
+- [x] 9. Hoàn tác
+  - [x] 9.1 `revertMergeRun`: revert theo `revisionId` có precondition; item `created` → soft-delete; outcome `conflict` khi Origin đã đổi (Req 10.4, 10.5; design §10.3)
+  - [x] 9.2 Provenance `revisions.sources` mang environment id + merge run id (Req 12.3; design §10.3)
 
-- [ ] 10. Studio Merge UI
-  - [ ] 10.2 Khung giải quyết conflict ba cột Base / Origin / Environment, tái dùng `RevisionsDiff` (Req 9.4; design §9)
-  - [ ] 10.3 Lịch sử merge run + nút hoàn tác; cảnh báo rõ Schema_Promote không hoàn tác được (Req 10.5; design §10.3)
+- [x] 10. Studio Merge UI
+  - [x] 10.2 Khung giải quyết conflict ba cột Base / Origin / Environment, tái dùng `RevisionsDiff` (Req 9.4; design §9)
+  - [x] 10.3 Lịch sử merge run + nút hoàn tác; cảnh báo rõ Schema_Promote không hoàn tác được (Req 10.5; design §10.3)
 
 ### Phase F — Docs, Setup Impact, DoD
 
@@ -92,11 +92,11 @@ Kế hoạch triển khai **Content Environments** theo 6 phase. Mỗi phase t�
   - [x] 11.4 Chạy `docs:i18n:parity` → `verify` → `stamp-pair --verified` → `detect`; bỏ artifact detect (CLAUDE.md "Docs i18n")
   - [x] 11.5 CHANGELOG `[Unreleased]` + ghi chú migration
 
-- [ ] 12. Registry & DoD
+- [x] 12. Registry & DoD
   - [x] 12.1 **Setup Impact**: rà 6 câu hỏi, ghi dòng Registry (ID cấp lúc merge) (Req 14.2)
   - [x] 12.2 DoD §2b multi-tenant: rà mọi query của `EnvironmentService` và worker có lọc `site_id` (Req 11.2)
-  - [ ] 12.3 DoD §2d shell: xác nhận chuyển Environment không đổi contract của `apps/shell` (Req 14.3)
-  - [ ] 12.4 DoD §5 tutorial impact: `If-Match` có ảnh hưởng ví dụ SDK/tutorial không
+  - [x] 12.3 DoD §2d shell: xác nhận chuyển Environment không đổi contract của `apps/shell` (Req 14.3) — đối chiếu bảng C1–C9 của `apps/shell/README.md`: chuyển Environment chỉ đổi site đang hoạt động qua `setActiveSite` (khoá site, không phải token → C1 giữ), mọi lời gọi đi qua `getApiClient().rawRequest` (base URL từ `getApiBaseUrl` → C2 giữ), không thêm API trình duyệt mới (`window.confirm` đã có từ Phase D → C5 không đổi), route mới nằm dưới `/api/v1` sẵn có CORS (C6).
+  - [x] 12.4 DoD §5 tutorial impact: `If-Match` có ảnh hưởng ví dụ SDK/tutorial không — không: `If-Match` là tuỳ chọn, ghi không kèm header vẫn như cũ; không tutorial nào trong `docs/*/tutorials` dùng nó; SDK đã có (`packages/sdk/src/__tests__/items-if-match.test.ts`).
   - [x] 12.5 `turbo run typecheck` recursive + test đích trên Postgres local (Node 24)
 
 ---
@@ -167,11 +167,11 @@ Một phase chỉ được mở PR khi đạt đủ exit criteria của nó, và
 
 ### GE — Merge ba chiều, UI, hoàn tác
 
-- [ ] Property test của `threeWay` pass với seed ngẫu nhiên, gồm field đa ngôn ngữ.
-- [ ] Còn conflict chưa giải quyết → 422, 0 item bị ghi.
-- [ ] Base không dựng được → item thành conflict toàn phần, không tự merge.
-- [ ] Hoàn tác một merge run đưa các item chưa bị sửa thêm về đúng trạng thái trước merge (so hash); item đã bị sửa thêm ra `conflict`, không bị đụng.
-- [ ] Revision tạo bởi merge mang provenance environment id + merge run id.
+- [x] Property test của `threeWay` pass với seed ngẫu nhiên, gồm field đa ngôn ngữ.
+- [x] Còn conflict chưa giải quyết → 422, 0 item bị ghi.
+- [x] Base không dựng được → item thành conflict toàn phần, không tự merge.
+- [x] Hoàn tác một merge run đưa các item chưa bị sửa thêm về đúng trạng thái trước merge (so hash); item đã bị sửa thêm ra `conflict`, không bị đụng.
+- [x] Revision tạo bởi merge mang provenance environment id + merge run id.
 - [ ] UI conflict dùng được bằng bàn phím và đúng ở cả theme sáng/tối; đã kiểm trên bản shell.
 
 ### GF — Docs, Registry
@@ -194,7 +194,17 @@ Một phase chỉ được mở PR khi đạt đủ exit criteria của nó, và
 
 ## Implementation status
 
-**Phase A xong (2026-11-16). Phase B, C, D xong (2026-11-25), PR vào `epic/853-content-environments`, chờ review.** Phase E (task 8–10) là v1.1, chưa bắt đầu. Phase F: docs, CHANGELOG, Setup Impact xong; 12.3 và 12.4 còn mở (xem dưới).
+**Phase A xong (2026-11-16). Phase B, C, D xong (2026-11-25). Phase E xong (2026-12-03), PR vào `epic/853-content-environments`, chờ review.** Phase F xong, kể cả 12.3 và 12.4. Gate GE: mục UI bàn phím/theme/shell cần người kiểm tay.
+
+### Phase E — những gì đã giao (2026-12-03)
+
+- `services/environments/three-way.ts`: hàm thuần `threeWay` theo field, theo locale cho field `translatable-text` (quyết định theo định nghĩa field, không theo hình dạng giá trị), mảng nguyên khối; field mã hoá so qua marker `{$enc: sha256}` của Base. Field ghim (`pinnedFields`) mà Environment muốn đổi → conflict `PINNED`. Không có Base → mọi khác biệt là conflict `BASE_MISSING`. Property test (fast-check) ở `__tests__/three-way.test.ts`.
+- `services/environments/merge.ts`: `mergeContent` = mọi việc của Content_Promote (promote/create/delete, cùng các gate) + item `conflict` được merge theo field. Pre-flight: còn một conflict chưa có resolution → `422 UNRESOLVED_CONFLICTS`, 0 ghi, 0 merge run. Ghi qua ItemService của người gọi với precondition version đã lập kế hoạch. Conflict cấp item: Environment xoá vs Origin sửa → `origin` (giữ) hoặc `environment` (xoá ở Origin, có kiểm version); Origin xoá vs Environment sửa → chỉ `origin` (không có restore).
+- **Deviation so với design §10.3**: hoàn tác **không** dùng `revertRevision` (nó trộn `delta.after` và không giải được field mã hoá của revision cũ — design §3.3). Merge run lưu theo item: giá trị Origin bị thay (field mã hoá niêm phong bằng KeyProvider, AAD `environment-merge:<site>:<run>:<item>`), version sau ghi, Base cũ. `revertMergeRun` ghi lại các giá trị đó với `expectedVersions = [versionAfter]`; item đã bị sửa thêm → `conflict`, không đụng. Item `created` → soft-delete; item `deleted` → báo `DELETE_NOT_REVERTIBLE`. Run gốc chuyển `reverted`, run hoàn tác có `kind = 'revert'`. Danh sách merge run không bao giờ trả dữ liệu hoàn tác.
+- Sau merge, Base của item = snapshot Environment (tổ tiên chung của hai bên lúc đó), nên lần promote sau không coi thay đổi chỉ-ở-Origin là thứ Environment muốn đảo.
+- Migration `0060_environment_merge`: nới check `kind` (`merge`, `revert`) và `status` (`reverted`) của `lumibase_environment_merge_runs`.
+- Route: `POST /environments/:key/merge`, `POST /environments/:key/merge-runs/:id/revert`. Studio: `environment-merge.tsx` (khung ba cột Base / Origin / Environment + custom JSON, nút Merge khoá tới khi mọi conflict có lựa chọn; lịch sử run + Undo, schema promote ghi rõ không hoàn tác được). Không tái dùng `RevisionsDiff`: nó so hai revision, không phải ba giá trị theo field.
+- Test: `merge.db.integration.test.ts` (6, Postgres thật), `three-way.test.ts` (8), Studio `environment-merge.test.tsx` (3).
 
 ### Phase B–D — những gì đã giao (2026-11-25)
 

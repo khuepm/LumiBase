@@ -100,7 +100,7 @@ export interface ContentPromoteDeps {
   userId: string;
 }
 
-interface Candidate {
+export interface Candidate {
   collection: string;
   id: string;
   envDeleted: boolean;
@@ -109,15 +109,17 @@ interface Candidate {
   data: ItemData;
   envHash: string;
   envSnapshot: ItemData;
-  origin: { version: number; hash: string; data: ItemData } | null;
-  lineage: { id: string; baseHash: string | null; external: boolean } | null;
+  origin: { version: number; hash: string; data: ItemData; pinnedFields: string[] } | null;
+  lineage: { id: string; baseHash: string | null; baseSnapshot: ItemData | null; external: boolean } | null;
   /** Environment-only files the data references (need a row in the origin). */
   newFiles: string[];
   m2oRefs: string[];
   encrypted: Set<string>;
+  /** Per-locale fields of the collection. */
+  localized: string[];
 }
 
-interface Prepared {
+export interface Prepared {
   candidates: Candidate[];
   plan: ContentPlan;
   /** env file id → origin file id. */
@@ -125,7 +127,7 @@ interface Prepared {
   truncated: boolean;
 }
 
-function systemSvc(deps: ContentPromoteDeps, siteId: string): ItemService {
+export function systemSvc(deps: ContentPromoteDeps, siteId: string): ItemService {
   return itemServiceForSystem(
     { db: deps.systemDb, siteId, keyProvider: deps.keyProvider, encryptionKey: deps.encryptionKey, suppressExtensionHooks: true },
     'environment-fork',
@@ -137,7 +139,7 @@ function changedFields(a: ItemData, b: ItemData): string[] {
   return [...keys].filter((k) => JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null)).sort();
 }
 
-async function prepare(deps: ContentPromoteDeps, env: EnvironmentRow, opts: ContentPromoteOptions): Promise<Prepared> {
+export async function prepare(deps: ContentPromoteDeps, env: EnvironmentRow, opts: ContentPromoteOptions): Promise<Prepared> {
   const db = deps.systemDb;
   const child = env.environmentSiteId;
   const origin = env.siteId;
@@ -189,13 +191,19 @@ async function prepare(deps: ContentPromoteDeps, env: EnvironmentRow, opts: Cont
 
   const envSvc = systemSvc(deps, child);
   const originSvc = systemSvc(deps, origin);
-  const fieldCache = new Map<string, { fileFields: Map<string, FileFieldKind>; m2o: string[]; encrypted: Set<string> }>();
+  const fieldCache = new Map<string, { fileFields: Map<string, FileFieldKind>; m2o: string[]; encrypted: Set<string>; localized: string[] }>();
   const shapeOf = async (collectionId: string, name: string) => {
     const hit = fieldCache.get(collectionId);
     if (hit) return hit;
     const fieldRows = await db.select({ name: fields.name, interface: fields.interface }).from(fields).where(and(eq(fields.siteId, child), eq(fields.collectionId, collectionId)));
     const rels = await db.select({ manyField: relations.manyField }).from(relations).where(and(eq(relations.siteId, child), eq(relations.manyCollection, name), eq(relations.type, 'm2o')));
-    const shape = { fileFields: fileFieldsOf(fieldRows), m2o: rels.map((r) => r.manyField), encrypted: await envSvc.encryptedFieldNames(name) };
+    const shape = {
+      fileFields: fileFieldsOf(fieldRows),
+      m2o: rels.map((r) => r.manyField),
+      encrypted: await envSvc.encryptedFieldNames(name),
+      // Per-locale maps (Studio's `translatable-text`), merged per locale (#853 §9).
+      localized: fieldRows.filter((f) => f.interface === 'translatable-text').map((f) => f.name),
+    };
     fieldCache.set(collectionId, shape);
     return shape;
   };
@@ -214,13 +222,20 @@ async function prepare(deps: ContentPromoteDeps, env: EnvironmentRow, opts: Cont
     let originState: Candidate['origin'] = null;
     if (originAlive) {
       const oPlain = await originSvc.decryptStoredData(coll.name, o!.id, o!.data as ItemData, o!.dekWrapped ?? null);
-      originState = { version: originAlive.version, hash: (await baseOf(oPlain, shape.encrypted)).hash, data: oPlain };
+      originState = {
+        version: originAlive.version,
+        hash: (await baseOf(oPlain, shape.encrypted)).hash,
+        data: oPlain,
+        pinnedFields: Array.isArray(originAlive.pinnedFields) ? (originAlive.pinnedFields as string[]) : [],
+      };
     } else if (o && !o.deletedAt) {
       // Same id taken by another collection of the origin.
-      originState = { version: o.version, hash: 'other-collection', data: {} };
+      originState = { version: o.version, hash: 'other-collection', data: {}, pinnedFields: [] };
     }
     const lin = lineageById.get(row.id);
-    const lineage = lin ? { id: lin.id, baseHash: lin.baseHash, external: lin.external } : null;
+    const lineage = lin
+      ? { id: lin.id, baseHash: lin.baseHash, baseSnapshot: (lin.baseSnapshot as ItemData | null) ?? null, external: lin.external }
+      : null;
     const c: Candidate = {
       collection: coll.name,
       id: row.id,
@@ -234,6 +249,7 @@ async function prepare(deps: ContentPromoteDeps, env: EnvironmentRow, opts: Cont
       newFiles: collectFileIds(data, shape.fileFields).filter((f) => !fileMap.has(f) && ![...fileMap.values()].includes(f)),
       m2oRefs: shape.m2o.map((f) => data[f]).filter((v): v is string => typeof v === 'string' && v.length > 0),
       encrypted: shape.encrypted,
+      localized: shape.localized,
     };
     const cls = classify({ lineage, origin: originState ? { hash: originState.hash } : null, env: { hash: c.envHash, deleted: c.envDeleted } });
     let item: ContentPlanItem = { collection: c.collection, itemId: c.id, action: cls.action, reason: cls.reason };
@@ -361,13 +377,13 @@ export async function promoteContent(deps: ContentPromoteDeps, env: EnvironmentR
   }
 }
 
-function failureReason(err: unknown): string {
+export function failureReason(err: unknown): string {
   if (err instanceof ItemServiceError) return err.code;
   if (err instanceof EnvironmentError) return err.code;
   return 'WRITE_FAILED';
 }
 
-async function applyPlan(deps: ContentPromoteDeps, env: EnvironmentRow, prepared: Prepared, mergeRunId: string): Promise<ContentOutcomeRow[]> {
+export async function applyPlan(deps: ContentPromoteDeps, env: EnvironmentRow, prepared: Prepared, mergeRunId: string): Promise<ContentOutcomeRow[]> {
   const svc = deps.originItems({ environmentId: env.id, mergeRunId });
   const outcomes: ContentOutcomeRow[] = [];
   const byIndex = prepared.plan.items.map((p, i) => ({ p, c: prepared.candidates[i]! }));
@@ -455,7 +471,7 @@ async function applyPlan(deps: ContentPromoteDeps, env: EnvironmentRow, prepared
   return outcomes;
 }
 
-async function latestRevision(deps: ContentPromoteDeps, siteId: string, itemId: string): Promise<string | null> {
+export async function latestRevision(deps: ContentPromoteDeps, siteId: string, itemId: string): Promise<string | null> {
   const [row] = await deps.systemDb
     .select({ id: revisions.id })
     .from(revisions)
@@ -469,7 +485,7 @@ async function latestRevision(deps: ContentPromoteDeps, siteId: string, itemId: 
  * The origin's state after the write is the new base (Req 8.8): read back the
  * stored row (ItemService may normalise what it was given) and hash that.
  */
-async function recordBase(deps: ContentPromoteDeps, env: EnvironmentRow, c: Candidate, action: 'promote' | 'create'): Promise<void> {
+export async function recordBase(deps: ContentPromoteDeps, env: EnvironmentRow, c: Candidate, action: 'promote' | 'create'): Promise<void> {
   const [row] = await deps.systemDb
     .select({ data: items.data, dekWrapped: items.dekWrapped })
     .from(items)

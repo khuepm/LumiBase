@@ -1,11 +1,11 @@
 ---
-version: 69
-lastUpdated: 2026-12-03T08:18:39.716Z
+version: 70
+lastUpdated: 2026-12-03T08:38:52.643Z
 sourceLang: en
-contentHash: 37eded1bb300c215
-codeVerified: 2026-12-03T08:18:39.716Z
-codeVerifiedHash: 37eded1bb300c215
-codeVerifiedClaims: 778
+contentHash: f9cdec392fc40907
+codeVerified: 2026-12-03T08:38:52.643Z
+codeVerifiedHash: f9cdec392fc40907
+codeVerifiedClaims: 782
 ---
 
 # Hono API Specification — LumiBase
@@ -1029,7 +1029,9 @@ key is `404 NOT_FOUND`. Guide: [Content Environments](../features/content-enviro
 | `POST` | `/api/v1/environments/:key/retry` | Resume a `failed` fork from its cursor (`202`). `409 ENVIRONMENT_NOT_RETRYABLE` |
 | `POST` | `/api/v1/environments/:key/promote/schema` | `{ dryRun = true, resolutions?, confirmRiskyChange?, migrationPlans? }` → `{ data: { dryRun, plan, mergeRunId?, applied? } }`. `plan.entries[]`: `{ kind, key, collection, action, renameFrom?, changes?, risk, requires?, reason? }`, `action` one of `unchanged`, `origin-only`, `create`, `update`, `rename`, `delete`, `conflict`, `blocked`. Apply errors (`422`, `details.blockers`): `UNRESOLVED_CONFLICTS`, `RISKY_CHANGE_UNCONFIRMED`, `MIGRATION_PLAN_REQUIRED`, `COLLECTION_RENAME_UNSUPPORTED`, `ENCRYPTED_FIELD_RENAME_UNSUPPORTED`, `ENCRYPTION_CHANGE_UNSUPPORTED`, `RELATION_IDENTITY_CHANGED`. `409 ENVIRONMENT_BUSY`, `409 ENVIRONMENT_NOT_READY` |
 | `POST` | `/api/v1/environments/:key/promote/content` | `{ dryRun = true, items?: [{ collection, itemId }] }` → `{ data: { dryRun, plan, mergeRunId?, outcomes?, counts? } }`. `plan.items[]`: `{ collection, itemId, action, reason?, changedFields? }`, `action` one of `unchanged`, `origin-only`, `promote`, `create`, `delete`, `conflict`, `skip`, `blocked`; `plan.truncated` past 2 000 items. `outcomes[]`: `{ collection, itemId, action, outcome, reason?, revisionId? }`, `outcome` one of `promoted`, `created`, `deleted`, `conflict`, `skipped`, `failed`, `unchanged`. Reasons: `ORIGIN_CHANGED`, `ORIGIN_DELETED`, `ITEM_ID_EXISTS`, `SCHEMA_NOT_PROMOTED`, `DEPENDENCY_NOT_PROMOTED`, `EXTERNAL_REFERENCE`, or the ItemService error code. `409 ENVIRONMENT_BUSY`, `409 ENVIRONMENT_NOT_READY` |
-| `GET` | `/api/v1/environments/:key/merge-runs` | Applied promotes, newest first (100): `{ id, kind, status, plan, outcomes, counts, error, startedBy, startedAt, finishedAt }` |
+| `POST` | `/api/v1/environments/:key/merge` | Three-way merge. `{ dryRun = true, items?, resolutions?: { "<collection>/<itemId>": { "<field>" \| "<field>:<locale>" \| "$item": "origin" \| "environment" \| { custom } } } }` → same shape as content promote; plan items may also be `action: "merge"` and carry `auto[]`, `conflicts[]` (`{ key, field, locale?, reason?, base?, origin?, env?, redacted? }`, `reason` one of `BOTH_CHANGED`, `PINNED`, `BASE_MISSING`; `redacted` `encrypted` or `hidden` withholds the values), `itemConflict` (`ENV_DELETED_ORIGIN_CHANGED`, `ORIGIN_DELETED_ENV_CHANGED`) and `unresolved[]`; `plan.unresolved` counts items still open. Outcomes add `merged` (reasons `NOTHING_TO_WRITE`, `KEPT_ORIGIN`, `TOOK_ENVIRONMENT_DELETE`) and `revertible`. `422 UNRESOLVED_CONFLICTS` (with `details.items`) and zero writes while any conflict has no resolution. `409 ENVIRONMENT_BUSY`, `409 ENVIRONMENT_NOT_READY` |
+| `GET` | `/api/v1/environments/:key/merge-runs` | Applied promotes, merges and undos, newest first (100): `{ id, kind, status, plan, outcomes, counts, error, startedBy, startedAt, finishedAt }`; `kind` one of `schema`, `content`, `merge`, `revert`; `status` one of `running`, `succeeded`, `failed`, `reverted`. Undo data never leaves the server; outcomes carry `revertible` |
+| `POST` | `/api/v1/environments/:key/merge-runs/:id/revert` | Undo a succeeded merge run → `{ data: { revertRunId, outcomes, counts } }`; `outcome` one of `reverted`, `conflict` (`ORIGIN_CHANGED`, `ORIGIN_DELETED`: edited since, left alone), `skipped` (`DELETE_NOT_REVERTIBLE`, `NOTHING_WRITTEN`, `NO_UNDO_DATA`), `failed`. `404 NOT_FOUND`, `409 NOT_REVERTIBLE` (schema or content run, or already reverted), `409 ENVIRONMENT_BUSY` |
 
 Content writes go through the caller's origin item service with `If-Match` set
 to the planned origin `version`; a write that loses the race is reported as a

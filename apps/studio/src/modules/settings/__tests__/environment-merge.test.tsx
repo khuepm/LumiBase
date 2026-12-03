@@ -1,0 +1,120 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+/**
+ * Three-way merge UI (#853 task 10): conflicts are shown as Base / Origin /
+ * Environment, Merge stays disabled until every conflict has a choice, the
+ * chosen resolutions are what is sent, encrypted values are never shown, and
+ * a merge run can be undone from the history.
+ */
+
+const rawRequest = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/api', () => ({ getApiClient: () => ({ rawRequest }) }));
+
+import { MergePanel, MergeRunHistory } from '../environment-merge';
+
+const BASE = '/api/v1/environments/staging';
+
+const PLAN = {
+  items: [
+    { collection: 'posts', itemId: 'clean', action: 'merge', auto: [{ key: 'title', field: 'title', origin: 'a', env: 'b' }] },
+    {
+      collection: 'posts',
+      itemId: 'hello',
+      action: 'conflict',
+      reason: 'FIELD_CONFLICTS',
+      conflicts: [
+        { key: 'title', field: 'title', reason: 'BOTH_CHANGED', base: 'Hello', origin: 'Origin title', env: 'Env title' },
+        { key: 'note', field: 'note', reason: 'BOTH_CHANGED', redacted: 'encrypted' },
+      ],
+      unresolved: ['title', 'note'],
+    },
+    { collection: 'posts', itemId: 'gone', action: 'conflict', itemConflict: 'ENV_DELETED_ORIGIN_CHANGED', unresolved: ['$item'] },
+  ],
+  counts: {},
+  truncated: false,
+  unresolved: 2,
+};
+
+function route(path: string, init?: RequestInit) {
+  if (path === `${BASE}/merge`) {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { dryRun: boolean };
+    return body.dryRun ? { data: { dryRun: true, plan: PLAN } } : { data: { dryRun: false, plan: PLAN, mergeRunId: 'run_1', counts: { merged: 2, deleted: 1 } } };
+  }
+  if (path === `${BASE}/merge-runs`) {
+    return {
+      data: [
+        { id: 'run_1', kind: 'merge', status: 'succeeded', counts: { merged: 2 }, outcomes: [], plan: {}, error: null, startedAt: '2026-12-01T00:00:00Z', finishedAt: null },
+        { id: 'run_0', kind: 'schema', status: 'succeeded', counts: {}, outcomes: [], plan: {}, error: null, startedAt: '2026-11-30T00:00:00Z', finishedAt: null },
+      ],
+    };
+  }
+  if (path === `${BASE}/merge-runs/run_1/revert`) return { data: { revertRunId: 'run_2', outcomes: [], counts: { reverted: 2 } } };
+  throw new Error(`unexpected ${path}`);
+}
+
+function wrap(ui: React.ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
+describe('Environment merge UI', () => {
+  beforeEach(() => {
+    rawRequest.mockImplementation(async (path: string, init?: RequestInit) => route(path, init));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    rawRequest.mockReset();
+  });
+
+  it('shows conflicts in three columns and only merges once every conflict has a choice', async () => {
+    wrap(<MergePanel base={BASE} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Preview merge' }));
+    await screen.findByText('Origin title');
+    expect(screen.getByText('Env title')).toBeTruthy();
+    expect(screen.getAllByText('[encrypted]').length).toBe(3);
+    const merge = screen.getByRole('button', { name: /^Merge$/ }) as HTMLButtonElement;
+    expect(merge.disabled).toBe(true);
+    expect(screen.getByText('2 conflict(s) need a choice')).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText('Take environment for title'));
+    fireEvent.click(screen.getByLabelText('Keep origin for note'));
+    fireEvent.click(screen.getByText('Delete it in the origin'));
+    await waitFor(() => expect(merge.disabled).toBe(false));
+    fireEvent.click(merge);
+
+    await screen.findByText('2 merged · 1 deleted');
+    const sent = rawRequest.mock.calls.find(([p, i]) => p === `${BASE}/merge` && JSON.parse(String(i?.body)).dryRun === false)!;
+    expect(JSON.parse(String(sent[1].body)).resolutions).toEqual({
+      'posts/hello': { title: 'environment', note: 'origin' },
+      'posts/gone': { $item: 'environment' },
+    });
+  });
+
+  it('sends a custom JSON value as the resolution', async () => {
+    wrap(<MergePanel base={BASE} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Preview merge' }));
+    await screen.findByText('Origin title');
+    fireEvent.change(screen.getByLabelText('Custom JSON for title'), { target: { value: '"Both"' } });
+    fireEvent.click(screen.getByLabelText('Custom value for title'));
+    fireEvent.click(screen.getByLabelText('Keep origin for note'));
+    fireEvent.click(screen.getByText('Keep the origin as it is'));
+    fireEvent.click(screen.getByRole('button', { name: /^Merge$/ }));
+    await screen.findByText('2 merged · 1 deleted');
+    const sent = rawRequest.mock.calls.find(([p, i]) => p === `${BASE}/merge` && JSON.parse(String(i?.body)).dryRun === false)!;
+    expect(JSON.parse(String(sent[1].body)).resolutions['posts/hello'].title).toEqual({ custom: 'Both' });
+  });
+
+  it('undoes a merge run from the history; a schema promote offers no undo', async () => {
+    wrap(<MergeRunHistory base={BASE} />);
+    await screen.findByText('cannot be undone');
+    expect(screen.getAllByRole('button', { name: /Undo/ })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: /Undo/ }));
+    await screen.findByText(/2 reverted/);
+    expect(rawRequest).toHaveBeenCalledWith(`${BASE}/merge-runs/run_1/revert`, expect.objectContaining({ method: 'POST' }));
+  });
+});

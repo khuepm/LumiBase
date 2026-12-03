@@ -142,9 +142,9 @@ export const environmentMergeRuns = pgTable(
     environmentId: text('environment_id')
       .notNull()
       .references(() => environments.id, { onDelete: 'cascade' }),
-    /** `schema` | `content` (`merge` and `revert` arrive with Phase E). */
+    /** `schema` | `content` | `merge` | `revert` (Phase E). */
     kind: text('kind').notNull(),
-    /** `running` | `succeeded` | `failed` */
+    /** `running` | `succeeded` | `failed` | `reverted` (a merge run that was undone) */
     status: text('status').default('running').notNull(),
     /** The applied plan, without item content. */
     plan: jsonb('plan').default({}).notNull(),
@@ -159,7 +159,7 @@ export const environmentMergeRuns = pgTable(
   },
   (t) => ({
     envStartedIdx: index('environment_merge_runs_env_idx').on(t.siteId, t.environmentId, t.startedAt),
-    kindChk: check('environment_merge_runs_kind_chk', sql`${t.kind} in ('schema', 'content')`),
-    statusChk: check('environment_merge_runs_status_chk', sql`${t.status} in ('running', 'succeeded', 'failed')`),
+    kindChk: check('environment_merge_runs_kind_chk', sql`${t.kind} in ('schema', 'content', 'merge', 'revert')`),
+    statusChk: check('environment_merge_runs_status_chk', sql`${t.status} in ('running', 'succeeded', 'failed', 'reverted')`),
   }),
 );

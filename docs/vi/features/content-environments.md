@@ -3,12 +3,12 @@ sourceLang: en
 translatedFrom: en
 mtEngine: manual
 syncStatus: human-translated
-version: 2
-lastUpdated: 2026-11-30T20:28:14.061Z
-sourceHash: e3964ebc8a1828ac
-codeVerified: 2026-11-30T20:28:14.061Z
-codeVerifiedHash: e3964ebc8a1828ac
-codeVerifiedClaims: 14
+version: 3
+lastUpdated: 2026-12-03T08:38:52.410Z
+sourceHash: 10df26be370b7593
+codeVerified: 2026-12-03T08:38:52.410Z
+codeVerifiedHash: 10df26be370b7593
+codeVerifiedClaims: 18
 ---
 
 # Content Environments
@@ -171,19 +171,90 @@ chạy dừng giữa chừng có thể chạy lại: item đã áp dụng giờ 
 không bị ghi hai lần. Một lần chạy xét tối đa 2 000 item (`truncated: true` nếu
 nhiều hơn; chạy lại).
 
-Để đưa một item mà origin cũng đã đổi, hãy sửa trực tiếp ở origin, hoặc fork
-một environment mới. Merge ba chiều và hoàn tác content promote được lên kế
-hoạch cho phiên bản sau.
+Để đưa một item mà origin cũng đã đổi, dùng merge ba chiều bên dưới.
+
+## Merge (ba chiều)
+
+`POST /api/v1/environments/:key/merge` với `{ dryRun, items?, resolutions? }`
+làm mọi việc của content promote, và merge thêm các item mà promote liệt kê là
+`conflict`. Mỗi item như vậy được so theo từng field với **base** của nó — bản
+chụp lúc fork, hoặc lúc promote hay merge gần nhất của item đó:
+
+| Origin so với base | Environment so với base | Kết quả |
+|---|---|---|
+| giữ nguyên | giữ nguyên | không cần làm gì |
+| giữ nguyên | đã đổi | ghi giá trị của environment (`auto`) |
+| đã đổi | giữ nguyên | origin giữ giá trị của nó |
+| đã đổi | đã đổi, thành cùng giá trị | không cần làm gì |
+| đã đổi | đã đổi, khác nhau | **conflict** |
+
+Field có interface `translatable-text` được so theo từng locale, nên sửa `vi` ở
+một site và `en` ở site kia sẽ tự merge. Mảng (blocks, many-to-many) là một giá
+trị. Field được ghim ở origin (Law Zero) mà environment muốn đổi cũng là
+conflict (`PINNED`). Item không có base thì mọi field khác nhau đều là conflict
+(`BASE_MISSING`); không đoán gì cả.
+
+Dry-run liệt kê theo từng item các thay đổi `auto` và `conflicts` kèm giá trị
+base, origin và environment. Giá trị của field mã hoá không bao giờ được hiển
+thị (`redacted: "encrypted"`), giá trị của field mà vai trò của bạn không đọc
+được cũng vậy (`redacted: "hidden"`).
+
+Mỗi conflict cần một resolution trước khi có bất kỳ thứ gì được ghi.
+`resolutions` có khoá là `collection/itemId`, rồi đến khoá thay đổi (`field`,
+hoặc `field:locale`):
+
+```json
+{
+  "dryRun": false,
+  "resolutions": {
+    "posts/hello": { "title": "environment", "headline:vi": "origin", "summary": { "custom": "Both" } },
+    "posts/bye": { "$item": "origin" }
+  }
+}
+```
+
+`origin` giữ giá trị của origin, `environment` lấy giá trị của environment,
+`{ "custom": value }` ghi giá trị của riêng bạn. Chừng nào còn **một** conflict
+trong lần chạy chưa có resolution, merge trả `422 UNRESOLVED_CONFLICTS`
+(`details.items` liệt kê chúng) và không ghi gì.
+
+Khi một bên đã xoá item còn bên kia đã sửa nó, lựa chọn là theo item (`$item`).
+Xoá ở environment, sửa ở origin: `origin` giữ lại, `environment` xoá nó ở
+origin. Xoá ở origin, sửa ở environment: chỉ có `origin` — merge không đưa một
+item đã xoá trở lại.
+
+Item được merge được ghi như một lần promote: quyền của bạn, validation và
+editorial workflow của origin, và version origin đã lập kế hoạch làm
+precondition, nên một lần sửa chen vào giữa sẽ biến item thành `conflict`
+(nếu không thì outcome là `merged`). Sau merge, base của item là phiên bản của
+environment, nên lần promote sau không nhầm các sửa đổi chỉ-ở-origin là thứ cần
+đảo ngược.
+
+## Hoàn tác một lần merge
+
+`POST /api/v1/environments/:key/merge-runs/:id/revert` hoàn tác một merge run,
+theo từng item:
+
+- item mà merge đã cập nhật được trả lại các giá trị bị thay, kể cả field mã
+  hoá, **chỉ khi chưa ai sửa nó kể từ đó**; nếu không, item được báo là
+  `conflict` và không bị đụng tới;
+- item mà merge đã tạo bị soft-delete;
+- item mà merge đã xoá được báo lại (`DELETE_NOT_REVERTIBLE`); không có restore.
+
+Lần hoàn tác là một run riêng (`kind: "revert"`), revision của nó ghi run đó là
+nguồn, và merge run chuyển sang `reverted`; mỗi run chỉ hoàn tác được một lần.
+Schema promote không hoàn tác được.
 
 ## Đồng thời và audit
 
-Một lần promote chuyển environment sang `merging`; trong lúc một promote đang
-chạy, mọi promote khác trên cùng origin trả `409 ENVIRONMENT_BUSY`, và xoá
-environment đó cũng vậy. Khoá do một promote bị crash để lại sẽ được tiếp quản
+Một lần promote, merge hay hoàn tác chuyển environment sang `merging`; trong lúc
+một lần đang chạy, mọi promote, merge hay hoàn tác khác trên cùng origin trả
+`409 ENVIRONMENT_BUSY`, và xoá environment đó cũng vậy. Khoá do một promote bị crash để lại sẽ được tiếp quản
 sau 15 phút.
 
 Sự kiện audit: `environment_forked`, `environment_deleted`,
-`environment_schema_promoted`, `environment_content_promoted`. Metadata mang id
+`environment_schema_promoted`, `environment_content_promoted`,
+`environment_merged`, `environment_merge_reverted`. Metadata mang id
 và số đếm, không bao giờ mang nội dung item.
 
 ## Ai được làm gì
@@ -201,8 +272,10 @@ không bị chạm tới, và object storage dùng chung với origin không b�
 ## Giới hạn của phiên bản này
 
 - Một cấp: không thể fork một environment.
-- Content promote là một chiều; merge ba chiều, rebase từ origin và hoàn tác
-  đến sau.
+- Không có rebase từ origin: thay đổi ở origin chỉ đến được environment bằng
+  cách fork một environment mới.
+- Merge so các field cấp cao nhất (theo locale với `translatable-text`); mảng và
+  JSON lồng nhau là một giá trị.
 - Id file được ánh xạ ở các field có interface `file` hoặc `files`. Id file nằm
   trong rich text hoặc JSON tự do giữ giá trị của origin.
 - Object chỉ có trong thư viện media theo tiền tố site (`/media`) không được
@@ -212,6 +285,10 @@ không bị chạm tới, và object storage dùng chung với origin không b�
 
 **Settings → Environments** (hiện khi flag đã bật): fork, theo dõi tiến độ, mở,
 thử lại, xoá, và xem trước kế hoạch schema và nội dung trước khi áp dụng.
+**Merge (three-way)** hiển thị mỗi conflict dạng Base / Origin / Environment với
+một lựa chọn cho từng field (hoặc một giá trị JSON tuỳ chỉnh); nút **Merge** bị
+khoá cho tới khi mọi conflict đều có lựa chọn. **History** liệt kê các run, có
+**Undo** trên merge run; schema promote được đánh dấu là không hoàn tác được.
 
 ## Tóm tắt API
 
@@ -224,6 +301,8 @@ thử lại, xoá, và xem trước kế hoạch schema và nội dung trước 
 | `POST` | `/api/v1/environments/:key/retry` | Chạy tiếp một fork đã thất bại |
 | `POST` | `/api/v1/environments/:key/promote/schema` | Kế hoạch / áp dụng schema |
 | `POST` | `/api/v1/environments/:key/promote/content` | Kế hoạch / áp dụng nội dung |
-| `GET` | `/api/v1/environments/:key/merge-runs` | Các lần promote đã áp dụng |
+| `POST` | `/api/v1/environments/:key/merge` | Kế hoạch / áp dụng merge ba chiều |
+| `GET` | `/api/v1/environments/:key/merge-runs` | Các lần promote, merge và hoàn tác đã áp dụng |
+| `POST` | `/api/v1/environments/:key/merge-runs/:id/revert` | Hoàn tác một merge run |
 
 Tham chiếu đầy đủ request và lỗi: [API spec](../api/hono-api-spec.md#3d-content-environments-853).
