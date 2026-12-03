@@ -1,8 +1,8 @@
 ---
-version: 1
-lastUpdated: 2026-07-28T10:18:03.865Z
+version: 2
+lastUpdated: 2026-12-03T12:56:28.490Z
 sourceLang: en
-contentHash: 5acaa937f36c1fe7
+contentHash: 559dbafeaed5ee1e
 ---
 
 # Moving the marketplace app to a submodule
@@ -82,7 +82,7 @@ The script stops before touching the monorepo, so a rejected push leaves
 
 ## After the move
 
-- `.gitmodules` lists `extensions`, `apps/marketplace`, and `apps/enterprise`.
+- `.gitmodules` lists `apps/marketplace` (the former `extensions/` submodule was removed in #654; extensions live in `lumibase-ai/extensions`).
 - Contributors: `git submodule update --init --recursive` after pulling.
 - CI: enable submodule checkout (`actions/checkout` with `submodules: recursive`).
 - Bumping the app = committing a new submodule SHA in the monorepo (or a
