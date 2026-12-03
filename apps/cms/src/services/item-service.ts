@@ -2556,6 +2556,44 @@ export class ItemService {
     return (await this.patch(collectionName, itemId, { data })) as ItemRow;
   }
 
+  /**
+   * Assert the active principal may `action` this specific item: the
+   * collection-level grant AND the item-level permission rule must match a
+   * live row. Throws FORBIDDEN (403) / NOT_FOUND (404) like `detail`/`patch`.
+   * Used by side stores keyed by item (content versions) that never go
+   * through the CRUD path themselves.
+   */
+  async assertItemAccess(collectionName: string, id: string, action: 'read' | 'update'): Promise<void> {
+    const perm = await this.perm(collectionName, action);
+    const permClause = this.permissions?.whereFor(perm) ?? undefined;
+    const coll = await this.resolveCollection(collectionName);
+    const [row] = await this.deps.db
+      .select({ id: items.id })
+      .from(items)
+      .where(
+        and(
+          scopeSite(items.siteId, this.deps.siteId),
+          eq(items.collectionId, coll.id),
+          eq(items.id, id),
+          isNull(items.deletedAt),
+          permClause,
+        ),
+      )
+      .limit(1);
+    if (!row) throw new ItemServiceError('NOT_FOUND', `Item "${id}" not found.`, 404);
+  }
+
+  /** Throw FORBIDDEN when `data` names a field the caller may not update. */
+  async assertWritableData(collectionName: string, data: Record<string, unknown>): Promise<void> {
+    const perm = await this.perm(collectionName, 'update');
+    assertWritablePermissionFields(perm, await this.getKnownWritableFields(collectionName), data);
+  }
+
+  /** Field-mask a data object with the caller's `read` permission (public). */
+  async maskDataForRead(collectionName: string, data: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.maskForRead(collectionName, data);
+  }
+
   /** Field-mask a data object with the caller's `read` permission. */
   private async maskForRead(collectionName: string, data: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!this.permissions) return data;
