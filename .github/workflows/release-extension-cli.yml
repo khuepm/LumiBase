@@ -1,0 +1,121 @@
+name: Release extension CLI
+
+# Publishes @lumibase/extension-cli (the `lumibase-ext` binary) to npm when a
+# `extension-cli-v<semver>` tag is pushed, so the CLI can ship between product
+# releases. The product release (release.yml, `v*.*.*`) also publishes every
+# public workspace package, this one included; publishing is idempotent, so
+# whichever runs second reports "already published" and skips.
+#
+# Required secret: NPM_TOKEN (without it the job builds, tests and smoke-tests,
+# then skips the publish with a notice). workflow_dispatch always runs a
+# dry-run only.
+
+on:
+  push:
+    tags:
+      - "extension-cli-v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: 24
+
+jobs:
+  release:
+    name: Build, smoke-test and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # npm provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+
+      - name: Validate tag matches the package version
+        if: github.ref_type == 'tag'
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const tag = process.env.GITHUB_REF_NAME;
+          const { version } = JSON.parse(fs.readFileSync('packages/extension-cli/package.json', 'utf8'));
+          if (tag !== `extension-cli-v${version}`) {
+            throw new Error(`Tag ${tag} does not match packages/extension-cli/package.json version ${version}; expected extension-cli-v${version}.`);
+          }
+          console.log(`Tag ${tag} matches ${version}.`);
+          NODE
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Typecheck and test
+        run: |
+          pnpm --filter @lumibase/extension-cli typecheck
+          pnpm --filter @lumibase/extension-cli test
+
+      - name: Build and pack
+        run: |
+          pnpm --filter @lumibase/extension-cli build
+          mkdir -p "$RUNNER_TEMP/pack"
+          pnpm --filter @lumibase/extension-cli pack --pack-destination "$RUNNER_TEMP/pack"
+
+      # Install the tarball the way a user would (outside the monorepo) and run
+      # the real binary: proves the bundle is self-contained and that no
+      # workspace or native build dependency leaked into it.
+      - name: Smoke-test the packed CLI outside the monorepo
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          cd "$work"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund "$RUNNER_TEMP"/pack/lumibase-extension-cli-*.tgz
+          mkdir -p ext/dist && cd ext
+          echo 'export default 1;' > dist/index.js
+          echo '{"name":"smoke-ext","version":"0.0.1","type":"hook","entry":"./dist/index.js","marketplace":{"publisherName":"Smoke"}}' > lumibase-extension.json
+          node -e "const {generateKeyPairSync}=require('node:crypto');require('node:fs').writeFileSync('k.pem',generateKeyPairSync('ed25519').privateKey.export({type:'pkcs8',format:'pem'}))"
+          bin=../node_modules/.bin/lumibase-ext
+          $bin sign --bundle dist/index.js --key k.pem --key-id smoke-1 > /dev/null
+          $bin pack
+          $bin publish --api https://cms.example.invalid --token smoke --site smoke \
+            --bundle-url https://cdn.example.invalid/index.js --sig dist/index.js.sig.json --no-fetch --dry-run
+
+      - name: Check npm token
+        id: check_token
+        shell: bash
+        run: |
+          if [ -n "${{ secrets.NPM_TOKEN }}" ] && [ "${{ github.ref_type }}" = "tag" ]; then
+            echo "has_token=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_token=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Not publishing: needs NPM_TOKEN and a tag push (workflow_dispatch is a dry-run)."
+          fi
+
+      - name: Publish to npm
+        if: steps.check_token.outputs.has_token == 'true'
+        shell: bash
+        run: |
+          set -uo pipefail
+          cd packages/extension-cli
+          version="$(node -p "require('./package.json').version")"
+          dist_tag=latest
+          case "$version" in *-*) dist_tag=next ;; esac
+          out="$(pnpm publish --access public --tag "$dist_tag" --no-git-checks --provenance 2>&1)" && { echo "$out"; exit 0; }
+          echo "$out"
+          if echo "$out" | grep -Eqi 'cannot publish over|previously published version|EPUBLISHCONFLICT'; then
+            echo "Already published; skipping."
+            exit 0
+          fi
+          exit 1
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

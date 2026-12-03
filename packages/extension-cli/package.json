@@ -1,25 +1,44 @@
 {
   "name": "@lumibase/extension-cli",
   "version": "2.3.1",
-  "private": true,
-  "description": "CLI to sign LumiBase extension bundles and hot-reload extensions in local development.",
+  "description": "CLI to sign, pack and publish LumiBase extension bundles, and hot-reload extensions in local development.",
   "type": "module",
   "bin": {
-    "lumibase-ext": "./src/cli.ts"
+    "lumibase-ext": "./dist/cli.js"
   },
   "scripts": {
+    "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest --run",
-    "clean": "rm -rf .turbo dist"
+    "clean": "rm -rf .turbo dist",
+    "prepack": "pnpm run build"
   },
   "dependencies": {
-    "@lumibase/contracts": "workspace:*",
-    "@lumibase/extensions": "workspace:*",
     "esbuild": "^0.28.2"
   },
   "devDependencies": {
+    "@lumibase/contracts": "workspace:*",
+    "@lumibase/extensions": "workspace:*",
     "@types/node": "^26.6.6",
     "typescript": "^5.6.2",
     "vitest": "^5.1.1"
+  },
+  "license": "Apache-2.0",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "latest",
+    "provenance": true
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/khuepm/LumiBase.git",
+    "directory": "packages/extension-cli"
   }
 }

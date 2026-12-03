@@ -885,16 +885,16 @@ importers:
 
   packages/extension-cli:
     dependencies:
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
+    devDependencies:
       '@lumibase/contracts':
         specifier: workspace:*
         version: link:../contracts
       '@lumibase/extensions':
         specifier: workspace:*
         version: link:../extensions
-      esbuild:
-        specifier: ^0.28.2
-        version: 0.28.2
-    devDependencies:
       '@types/node':
         specifier: ^26.6.6
         version: 26.6.6

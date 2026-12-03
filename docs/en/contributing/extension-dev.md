@@ -1,11 +1,11 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T16:54:45.327Z
+version: 4
+lastUpdated: 2026-12-03T22:12:28.137Z
 sourceLang: en
-contentHash: b7103310614498d6
-codeVerified: 2026-11-15T16:54:45.327Z
-codeVerifiedHash: b7103310614498d6
-codeVerifiedClaims: 2
+contentHash: 328f3a5ea4d21318
+codeVerified: 2026-12-03T22:12:28.137Z
+codeVerifiedHash: 328f3a5ea4d21318
+codeVerifiedClaims: 6
 ---
 
 # Extension Development Guide
@@ -196,20 +196,39 @@ Available capabilities:
 
 ## Building and publishing
 
+Publishing uses the `lumibase-ext` CLI (`@lumibase/extension-cli`, Node 22+). It works from any directory — no checkout of the monorepo needed:
+
 ```bash
-# Build the extension bundle
-npm run build
-# Output: dist/index.js (ESM, signed with your private key)
+# 1. Build your bundle with any tool (the CLI is build-agnostic) -> dist/index.js
 
-# Sign the bundle (required for Marketplace)
-npm run sign -- --key ./signing-key.pem
+# 2. One-time: create an Ed25519 key pair, then register the PUBLIC key with the CMS operator
+npx @lumibase/extension-cli keygen --key-id acme-1
 
-# Test locally
-lumibase extension install ./dist/index.js --local
+# 3. Check the manifest `entry` points at a real file and print its SHA-256
+npx @lumibase/extension-cli pack
 
-# Publish to Marketplace
-lumibase extension publish --token $MARKETPLACE_TOKEN
+# 4. Sign the bundle (writes dist/index.js.sig.json)
+npx @lumibase/extension-cli sign --bundle ./dist/index.js --key ./keys/acme-1.key.pem --key-id acme-1
+
+# 5. Host dist/index.js at a stable https URL, then publish (preview first with --dry-run)
+npx @lumibase/extension-cli publish --api https://cms.example.com --token "$LUMIBASE_STAFF_TOKEN" \
+  --site <siteId> --bundle-url https://cdn.example.com/acme-seo/1.2.3/index.js \
+  --sig ./dist/index.js.sig.json --dry-run
 ```
+
+`publish` reads `lumibase-extension.json` (`name`, `version`, `type`, `entry`, `capabilities`, and the optional `marketplace` block: `slug`, `publisherName`, `description`, `category`, `tags`, `licenseType`, `repositoryUrl`, `documentationUrl`, `readme`, `pricing`), then calls `POST /api/v1/marketplace/publish` and prints the listing URL.
+
+- **Token:** a staff user token with `extensions:configure`. API keys (`lbk_…`) are refused up front.
+- **Checks before the request:** the file at `--bundle-url` is fetched and its SHA-256 compared with the signed one (`--no-fetch` skips it); the sidecar must belong to the local bundle. A mismatch fails before the API is called.
+- **Signing inline:** pass `--key <private.pem> --key-id <id>` instead of `--sig` to sign during publish. `--build` bundles `entry` with esbuild first (`--out` sets the output file).
+- **Versions:** a manifest version that differs from the `package.json` next to it, or from `--tag`, prints a warning; `--strict` makes it an error.
+- **`--dry-run`:** does every check and prints the request body, but sends nothing. `--pricing-json` takes inline JSON or a file path; `--publisher` overrides `marketplace.publisherName`.
+- **Re-running is safe:** a published version is immutable and publishing the same bytes again is a no-op (`already published`), so repeat the command after a network error. A different bundle under the same version is `VERSION_IMMUTABLE` — bump `version`.
+- **Errors:** the server code is printed with a hint, for example `RESERVED_NAMESPACE` (`lumibase-*` needs an official key), `SLUG_OWNED`, `VERSION_YANKED`, `SIGNATURE_INVALID`, `FORBIDDEN`. Exit code is `2` for a CLI-reported failure.
+
+The CLI is released to npm by `.github/workflows/release-extension-cli.yml` on an `extension-cli-v<version>` tag (and by the product release). After publishing, versions are managed with yank / unpublish / deprecate — see [Marketplace › Version lifecycle](../features/marketplace.md#version-lifecycle-yank-unpublish-deprecate).
+
+> The `npm create @lumibase/extension` scaffold shown under Setup, and a `lumibase extension publish` command, do not exist yet; use the commands above and copy an example from `examples/` as a starting point (tracked in #648).
 
 ## Local development in Studio
 

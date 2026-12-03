@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 import { dev } from './commands/dev';
 import { keygen } from './commands/keygen';
+import { CliError } from './commands/manifest';
+import { pack } from './commands/pack';
+import { publish } from './commands/publish';
 import { sign } from './commands/sign';
 import { verify } from './commands/verify';
 
@@ -10,6 +13,8 @@ import { verify } from './commands/verify';
  *   lumibase-ext keygen --key-id <id> [--out ./keys] [--official]
  *   lumibase-ext sign   --bundle <path> --key <path> --key-id <id>
  *   lumibase-ext verify --bundle <path> --pub <path>
+ *   lumibase-ext pack   [--manifest ./lumibase-extension.json]
+ *   lumibase-ext publish --api <url> --token <staff token> --site <id> --bundle-url <url> --sig <sidecar> [--dry-run]
  *   lumibase-ext dev    [--dir .] [--port 4790] [--site <id>]   (hot reload; local dev only)
  */
 
@@ -45,12 +50,18 @@ async function main(): Promise<void> {
     case 'verify':
       await verify(args);
       break;
+    case 'pack':
+      await pack(args);
+      break;
+    case 'publish':
+      await publish(args);
+      break;
     case 'dev':
       await dev(args);
       break;
     default:
       process.stderr.write(
-        'Usage: lumibase-ext <keygen|sign|verify|dev> [--flags]\n',
+        'Usage: lumibase-ext <keygen|sign|verify|pack|publish|dev> [--flags]\n',
       );
       process.exitCode = 1;
   }
@@ -58,5 +69,5 @@ async function main(): Promise<void> {
 
 main().catch((err) => {
   process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
-  process.exitCode = 1;
+  process.exitCode = err instanceof CliError ? 2 : 1;
 });

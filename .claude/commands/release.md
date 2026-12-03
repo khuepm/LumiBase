@@ -54,6 +54,8 @@ State the detected state (A–E) to the user before proceeding.
 2. Capture today's date in `YYYY-MM-DD` (used in changelog + releases.json).
 3. Read the current root version: `node -p "require('./package.json').version"`. For a **fresh release (State A)** the target must be strictly greater (SemVer). For a **resume (State B/C)** the version may already equal the target — that's expected; do not treat it as an error. Rely on the Step 0 classification, not a blind strictly-greater check.
 
+> `@lumibase/extension-cli` is a public workspace package: `pnpm version:sync` bumps it with the rest and the `v*` release publishes it. It can also ship alone with an `extension-cli-v<version>` tag (`.github/workflows/release-extension-cli.yml`), whose version must equal `packages/extension-cli/package.json`.
+
 ## Step 1 — Bump and sync version
 
 > Skip this whole step if Step 0 detected **State B/C** (version already at `<x.y.z>`) — just run `pnpm version:check` to confirm everything is synced, then continue.

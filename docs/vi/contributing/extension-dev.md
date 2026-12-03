@@ -1,14 +1,14 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T16:54:45.327Z
+version: 4
+lastUpdated: 2026-12-03T22:12:28.137Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b7103310614498d6
+sourceHash: 328f3a5ea4d21318
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T16:54:45.327Z
-codeVerifiedHash: b7103310614498d6
-codeVerifiedClaims: 2
+codeVerified: 2026-12-03T22:12:28.137Z
+codeVerifiedHash: 328f3a5ea4d21318
+codeVerifiedClaims: 6
 ---
 
 # Extension Development Guide
@@ -199,20 +199,39 @@ Các capability khả dụng:
 
 ## Building và publishing
 
+Publish dùng CLI `lumibase-ext` (`@lumibase/extension-cli`, Node 22+). CLI chạy được ở bất kỳ thư mục nào — không cần checkout monorepo:
+
 ```bash
-# Build the extension bundle
-npm run build
-# Output: dist/index.js (ESM, signed with your private key)
+# 1. Build bundle bằng công cụ bất kỳ (CLI không phụ thuộc build tool) -> dist/index.js
 
-# Sign the bundle (required for Marketplace)
-npm run sign -- --key ./signing-key.pem
+# 2. Một lần: tạo cặp khoá Ed25519, rồi đăng ký khoá PUBLIC với operator của CMS
+npx @lumibase/extension-cli keygen --key-id acme-1
 
-# Test locally
-lumibase extension install ./dist/index.js --local
+# 3. Kiểm tra `entry` trong manifest trỏ tới file có thật và in SHA-256 của nó
+npx @lumibase/extension-cli pack
 
-# Publish to Marketplace
-lumibase extension publish --token $MARKETPLACE_TOKEN
+# 4. Ký bundle (ghi dist/index.js.sig.json)
+npx @lumibase/extension-cli sign --bundle ./dist/index.js --key ./keys/acme-1.key.pem --key-id acme-1
+
+# 5. Host dist/index.js ở một URL https ổn định, rồi publish (xem trước bằng --dry-run)
+npx @lumibase/extension-cli publish --api https://cms.example.com --token "$LUMIBASE_STAFF_TOKEN" \
+  --site <siteId> --bundle-url https://cdn.example.com/acme-seo/1.2.3/index.js \
+  --sig ./dist/index.js.sig.json --dry-run
 ```
+
+`publish` đọc `lumibase-extension.json` (`name`, `version`, `type`, `entry`, `capabilities`, và block `marketplace` tuỳ chọn: `slug`, `publisherName`, `description`, `category`, `tags`, `licenseType`, `repositoryUrl`, `documentationUrl`, `readme`, `pricing`), gọi `POST /api/v1/marketplace/publish` rồi in URL của listing.
+
+- **Token:** staff user token có `extensions:configure`. API key (`lbk_…`) bị từ chối ngay từ đầu.
+- **Kiểm tra trước khi gửi request:** file tại `--bundle-url` được tải về và so SHA-256 với bản đã ký (`--no-fetch` bỏ qua bước này); sidecar phải thuộc về bundle local. Không khớp thì lỗi trước khi gọi API.
+- **Ký ngay khi publish:** truyền `--key <private.pem> --key-id <id>` thay cho `--sig`. `--build` bundle `entry` bằng esbuild trước (`--out` đặt file đầu ra).
+- **Version:** version trong manifest khác `package.json` cạnh nó, hoặc khác `--tag`, sẽ in cảnh báo; `--strict` biến nó thành lỗi.
+- **`--dry-run`:** chạy mọi bước kiểm tra và in body request nhưng không gửi gì. `--pricing-json` nhận JSON inline hoặc đường dẫn file; `--publisher` ghi đè `marketplace.publisherName`.
+- **Chạy lại an toàn:** version đã publish là bất biến và publish lại đúng bytes là no-op (`already published`), nên cứ chạy lại lệnh sau khi mạng lỗi. Bundle khác dưới cùng một version là `VERSION_IMMUTABLE` — hãy tăng `version`.
+- **Lỗi:** mã lỗi của server được in kèm gợi ý, ví dụ `RESERVED_NAMESPACE` (`lumibase-*` cần key official), `SLUG_OWNED`, `VERSION_YANKED`, `SIGNATURE_INVALID`, `FORBIDDEN`. Exit code là `2` khi CLI báo lỗi.
+
+CLI được release lên npm bởi `.github/workflows/release-extension-cli.yml` khi push tag `extension-cli-v<version>` (và bởi release sản phẩm). Sau khi publish, version được quản lý bằng yank / unpublish / deprecate — xem [Marketplace › Vòng đời version](../features/marketplace.md#vòng-đời-version-yank-unpublish-deprecate).
+
+> Scaffold `npm create @lumibase/extension` ở mục Setup và lệnh `lumibase extension publish` chưa tồn tại; hãy dùng các lệnh ở trên và copy một ví dụ trong `examples/` làm điểm xuất phát (theo dõi ở #648).
 
 ## Local development trong Studio
 
