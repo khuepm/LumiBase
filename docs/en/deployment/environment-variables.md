@@ -1,10 +1,10 @@
 ---
-version: 31
-lastUpdated: 2026-12-03T17:05:39.381Z
+version: 32
+lastUpdated: 2026-12-03T22:20:05.601Z
 sourceLang: en
-contentHash: 3d7b473259f84e53
-codeVerified: 2026-12-03T17:05:39.381Z
-codeVerifiedHash: 3d7b473259f84e53
+contentHash: e02172123eb1c268
+codeVerified: 2026-12-03T22:20:05.601Z
+codeVerifiedHash: e02172123eb1c268
 codeVerifiedClaims: 112
 ---
 
@@ -131,7 +131,7 @@ rather than a typed error.
 | `LUMIBASE_DB_RLS` | ✗ | Request-path RLS scope: `off` (default) or `enforce`. Any other value fails closed (startup error on Docker, `503 RLS_MISCONFIGURED` on Workers). See [Request-path RLS scope](../features/rls-request-scope.md) |
 | `LUMIBASE_OPS_TOKEN` | ✗ | Static bearer secret (≥ 32 chars) for the read-only ops diagnostics plane `/api/v1/ops/*` and error capture lookup. Unset or shorter: the plane answers 404 everywhere. See [Ops diagnostics](../features/ops-diagnostics.md) |
 | `LUMIBASE_INSTANCE_TOKEN` | ✗ | Static bearer secret (≥ 32 chars) of the instance operator. Authorizes one operation: `POST /api/v1/instance/organizations` (create an organization with its first site; creation only). Unset or shorter: the instance plane answers 404 everywhere. See [ADR-013 §6](../architecture/decisions/adr-013-organization-plane.md) |
-| `LUMIBASE_INSTANCE_RATE_LIMIT` | ✗ | Requests per minute per IP on the instance plane (default: `30`). `0` or an invalid value falls back to the default; this limiter cannot be turned off, and it answers `503` when the rate limiter is unavailable |
+| `LUMIBASE_INSTANCE_RATE_LIMIT` | ✗ | Requests per minute per IP on the instance plane (default: `30`). `0` or an invalid value falls back to the default; this limiter cannot be turned off, and it answers `503` when the rate limiter is unavailable. The client IP comes from `CF-Connecting-IP`. Without it (for example on Docker with no Cloudflare in front) the IP is unknown: callers holding the instance credential then share one bucket and everyone else shares another, so anonymous traffic cannot use up the operator's budget |
 | `DATABASE_SYSTEM_URL` | With `LUMIBASE_DB_RLS=enforce` (Docker) | Connection string of the system role (`BYPASSRLS`) used by workers, cron and system routes. Unset: those paths use `DATABASE_URL`. Also read from `DATABASE_SYSTEM_URL_FILE` |
 
 For Cloudflare Workers, use the `HYPERDRIVE` binding (see [Cloudflare Bindings](#cloudflare-bindings)).

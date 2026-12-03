@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 68
-lastUpdated: 2026-12-03T17:05:39.710Z
+version: 69
+lastUpdated: 2026-12-03T22:20:02.638Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 3606397afe397012
+sourceHash: aadc201162804cb4
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T17:05:39.710Z
-codeVerifiedHash: 3606397afe397012
+codeVerified: 2026-12-03T22:20:02.638Z
+codeVerifiedHash: aadc201162804cb4
 codeVerifiedClaims: 772
 ---
 
@@ -514,14 +514,16 @@ Mã lỗi organization bổ sung gồm `400 VALIDATION`, `400 SCOPE_NOT_ALLOWED`
 | Trường hợp | Response |
 |---|---|
 | Request đầu tiên với một key | `201`; user (tạo ở trạng thái lời mời đang chờ, hoặc gắn tài khoản có sẵn), organization, membership `owner`, site đầu tiên cùng các role của nó và subdomain tùy chọn commit cùng nhau |
-| Cùng key, cùng payload | `201` với kết quả đã lưu và `Idempotency-Replayed: true`; không tạo thêm gì |
+| Cùng key, cùng payload | `201` với kết quả đã lưu và `Idempotency-Replayed: true`; không tạo thêm gì. `inviteOrigin` không nằm trong phép so payload, nên có thể gửi lại key với origin khác hoặc không có origin |
 | Cùng key, payload khác | `422 IDEMPOTENCY_KEY_REUSED` |
 | Thiếu key hoặc key sai định dạng | `400 IDEMPOTENCY_KEY_REQUIRED` |
 | Slug, site id hoặc subdomain đã được dùng (kể cả request đồng thời commit trước) | `409 ORGANIZATION_SLUG_TAKEN` / `409 SITE_ID_TAKEN` / `409 DOMAIN_TAKEN`; không tạo gì |
 | Email owner khớp một tài khoản chưa chứng minh hộp thư, hoặc không ở trạng thái active | `409 OWNER_NOT_ELIGIBLE` |
-| Vượt giới hạn theo IP (`LUMIBASE_INSTANCE_RATE_LIMIT`, mặc định 30/phút) | `429 RATE_LIMITED`; `503 RATE_LIMIT_UNAVAILABLE` khi limiter không trả lời được |
+| Vượt giới hạn theo IP (`LUMIBASE_INSTANCE_RATE_LIMIT`, mặc định 30/phút) | `429 RATE_LIMITED`; `503 RATE_LIMIT_UNAVAILABLE` khi limiter không trả lời được. Khi không biết IP client, người giữ credential và mọi người khác được tính vào hai bucket riêng |
 
 Request bị từ chối không lưu gì, nên key của nó dùng lại được. Tài khoản owner mới chưa có mật khẩu: khi `inviteOrigin` là origin mà instance đã tin cậy và email đã được cấu hình, owner nhận cùng loại link accept-invite như lời mời đồng đội. Mỗi lần cấp phát ghi một dòng audit `instance_organization_provisioned` kèm `organizationId` và fingerprint không bí mật của credential.
+
+Sau khi commit, route hoàn tất cache của site, ghi host mapping của subdomain và gửi lời mời. Nếu một bước trong số này lỗi, response vẫn là `201` và có `meta: { effects: "pending" }`, đồng thời ghi một dòng cảnh báo `instance_provisioning_effect_failed`. Gửi lại với cùng key để sửa. Lần gửi lại kiểm tra các dòng hiện tại trước: nó không sửa một site đã bị xóa, hay một hostname nay thuộc về site khác.
 
 ---
 

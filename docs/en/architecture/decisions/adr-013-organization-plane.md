@@ -1,10 +1,10 @@
 ---
-version: 4
-lastUpdated: 2026-12-03T17:05:39.148Z
+version: 5
+lastUpdated: 2026-12-03T22:20:05.997Z
 sourceLang: en
-contentHash: 06aca011de1476e7
-codeVerified: 2026-12-03T17:05:39.148Z
-codeVerifiedHash: 06aca011de1476e7
+contentHash: f16a4977c0c3a923
+codeVerified: 2026-12-03T22:20:05.997Z
+codeVerifiedHash: f16a4977c0c3a923
 codeVerifiedClaims: 50
 ---
 
@@ -267,7 +267,12 @@ POST /api/v1/instance/organizations     Authorization: Bearer <LUMIBASE_INSTANCE
   failure leaves nothing behind. `Idempotency-Key` is required: a replay
   returns the stored result and creates nothing, the same key with another
   payload is refused (`422`), and of several concurrent requests for one slug
-  exactly one commits.
+  exactly one commits. A replay is bound to the key, not to the credential
+  that sent it: after the operator rotates `LUMIBASE_INSTANCE_TOKEN`, the new
+  credential can replay a key the old one used and gets the stored result.
+  This is intended — both credentials belong to the same operator, and a
+  retry must survive a rotation. The receipt still records which credential
+  created it (its fingerprint).
 
 Why this does not weaken the model: a brand-new organization has no data, no
 members and no keys to protect, so the human decision that guards mutations of

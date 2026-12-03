@@ -42,7 +42,7 @@ describe.skipIf(!hasDbIntegrationUrl)('instance-plane provisioning (real Postgre
     owner: { email: EMAIL(slug) },
     ...extra,
   });
-  const post = (key: string | null, payload: unknown, token = TOKEN) =>
+  const post = (key: string | null, payload: unknown, token = TOKEN, configured = TOKEN) =>
     app.request('/api/v1/instance/organizations', {
       method: 'POST',
       headers: {
@@ -50,7 +50,7 @@ describe.skipIf(!hasDbIntegrationUrl)('instance-plane provisioning (real Postgre
         ...(key === null ? {} : { 'idempotency-key': key }),
       },
       body: JSON.stringify(payload),
-    }, { LUMIBASE_INSTANCE_TOKEN: TOKEN, LUMIBASE_FREE_DOMAIN_SUFFIX: SUFFIX, LUMIBASE_INSTANCE_RATE_LIMIT: '100000' } as AppEnv['Bindings']);
+    }, { LUMIBASE_INSTANCE_TOKEN: configured, LUMIBASE_FREE_DOMAIN_SUFFIX: SUFFIX, LUMIBASE_INSTANCE_RATE_LIMIT: '100000' } as AppEnv['Bindings']);
   const data = async (res: Response) => ((await res.json()) as { data: Result }).data;
   const errorCode = async (res: Response) => ((await res.json()) as { errors: { code: string }[] }).errors[0]!.code;
 
@@ -242,6 +242,23 @@ describe.skipIf(!hasDbIntegrationUrl)('instance-plane provisioning (real Postgre
       expect(await data(again)).toEqual(original);
     }
     expect(await counts()).toEqual(before);
+  });
+
+  it('binds a replay to the key, not the credential: a rotated credential replays and creates nothing (ADR-013 §6)', async () => {
+    const rotated = 'rotated-instance-token-0123456789abcdef';
+    const payload = body('rotate');
+    const first = await post(`${P}-key-rotate`, payload);
+    expect(first.status).toBe(201);
+    const original = await data(first);
+    const before = await counts();
+    const again = await post(`${P}-key-rotate`, payload, rotated, rotated);
+    expect(again.status).toBe(201);
+    expect(again.headers.get('idempotency-replayed')).toBe('true');
+    expect(await data(again)).toEqual(original);
+    expect(await counts()).toEqual(before);
+    // The receipt still names the credential that created it.
+    const [receipt] = await db.select().from(instanceProvisionings).where(eq(instanceProvisionings.idempotencyKey, `${P}-key-rotate`));
+    expect(receipt?.credentialFingerprint).toBe(await instanceCredentialFingerprint(TOKEN));
   });
 
   it('requires an Idempotency-Key and a strict payload before doing anything', async () => {

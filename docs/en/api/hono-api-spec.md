@@ -1,10 +1,10 @@
 ---
-version: 69
-lastUpdated: 2026-12-03T17:05:39.710Z
+version: 70
+lastUpdated: 2026-12-03T22:20:02.638Z
 sourceLang: en
-contentHash: 3606397afe397012
-codeVerified: 2026-12-03T17:05:39.710Z
-codeVerifiedHash: 3606397afe397012
+contentHash: aadc201162804cb4
+codeVerified: 2026-12-03T22:20:02.638Z
+codeVerifiedHash: aadc201162804cb4
 codeVerifiedClaims: 772
 ---
 
@@ -569,14 +569,16 @@ Organization errors additionally include `400 VALIDATION`, `400 SCOPE_NOT_ALLOWE
 | Case | Response |
 |---|---|
 | First request with a key | `201`; user (created as a pending invitation, or an existing account linked), organization, `owner` membership, first site with its roles and the optional subdomain commit together |
-| Same key, same payload | `201` with the stored result and `Idempotency-Replayed: true`; nothing new is created |
+| Same key, same payload | `201` with the stored result and `Idempotency-Replayed: true`; nothing new is created. `inviteOrigin` is not part of the payload comparison, so the key can be replayed with another or no origin |
 | Same key, different payload | `422 IDEMPOTENCY_KEY_REUSED` |
 | Missing or malformed key | `400 IDEMPOTENCY_KEY_REQUIRED` |
 | Slug, site id or subdomain already used (including a concurrent request that committed first) | `409 ORGANIZATION_SLUG_TAKEN` / `409 SITE_ID_TAKEN` / `409 DOMAIN_TAKEN`; nothing is created |
 | Owner email matches an account whose mailbox is unproven, or that is not active | `409 OWNER_NOT_ELIGIBLE` |
-| Over the per-IP limit (`LUMIBASE_INSTANCE_RATE_LIMIT`, default 30/min) | `429 RATE_LIMITED`; `503 RATE_LIMIT_UNAVAILABLE` when the limiter cannot answer |
+| Over the per-IP limit (`LUMIBASE_INSTANCE_RATE_LIMIT`, default 30/min) | `429 RATE_LIMITED`; `503 RATE_LIMIT_UNAVAILABLE` when the limiter cannot answer. Without a known client IP, holders of the credential and everyone else count against two separate buckets |
 
 A refused request stores nothing, so its key can be reused. A new owner account has no password: when `inviteOrigin` is an origin the instance already trusts and email is configured, the owner receives the same accept-invite link as a teammate invite. Each provisioning writes one `instance_organization_provisioned` audit row with `organizationId` and a non-secret fingerprint of the credential.
+
+After the commit the route finalizes the site's caches, writes the subdomain's host mapping and sends the invite. If one of these fails, the response is still `201` and carries `meta: { effects: "pending" }`, and one `instance_provisioning_effect_failed` warning is logged. Retry with the same key to repair it. A replay re-checks the current rows first: it does not repair a site that has since been deleted, or a hostname that now belongs to another site.
 
 ---
 
