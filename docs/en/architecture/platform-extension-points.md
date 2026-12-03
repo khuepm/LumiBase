@@ -1,11 +1,11 @@
 ---
-version: 5
-lastUpdated: 2026-12-03T17:30:05.893Z
+version: 6
+lastUpdated: 2026-12-03T17:49:01.037Z
 sourceLang: en
-contentHash: cac17c1d28103add
-codeVerified: 2026-12-03T17:30:05.893Z
-codeVerifiedHash: cac17c1d28103add
-codeVerifiedClaims: 66
+contentHash: 047f8278fb59fd31
+codeVerified: 2026-12-03T17:49:01.037Z
+codeVerifiedHash: 047f8278fb59fd31
+codeVerifiedClaims: 68
 ---
 
 # Platform extension points
@@ -74,6 +74,40 @@ Rules:
 
 `platform()` returns the complete set — registered implementations over
 defaults. `isPlatformSeamRegistered(name)` reports whether a seam was supplied.
+
+## Contract version
+
+`@lumibase/contracts/platform` exports `PLATFORM_CONTRACT_VERSION`, a semver
+string naming the revision of the seam contracts this CMS implements. It is
+independent of the package version and moves only when the contract moves.
+
+| Change to the contract | Bump |
+| --- | --- |
+| Additive: a new seam, a new optional field, a new member of an open union | minor |
+| Removal or signature change: a seam, field or method removed, renamed or re-typed; a default behaviour an implementation could rely on changes | major |
+| Clarification only: docs, comments, tighter tests | patch |
+
+A deployment entry can declare the revision it was written against:
+
+```ts
+import { PLATFORM_CONTRACT_VERSION } from '@lumibase/contracts/platform';
+import { registerPlatformSeams } from '@lumibase/cms/platform';
+
+registerPlatformSeams({ entitlements: myResolver }, { contractVersion: '1.0.0' });
+```
+
+`contractVersion` is optional. When given, a different **major** makes
+`registerPlatformSeams()` throw at startup, before anything is registered, with a
+message naming both versions. A different minor or patch is compatible by the
+policy above. A value that is not semver is treated as a mismatch.
+
+Whenever the constant changes, the changelog entry for that release carries a
+`### Platform contracts` subsection saying what changed and why.
+
+The default state of every seam (unlimited, no-op, empty tool list, `active`,
+no features) is pinned by contract tests in
+`apps/cms/src/platform/__tests__/contract-defaults.test.ts`, which run with the
+rest of the CMS suite in CI.
 
 ## Composable entry points
 

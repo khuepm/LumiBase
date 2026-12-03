@@ -139,6 +139,10 @@ export function entitlementDenialBody(denial: EntitlementDenial): EntitlementDen
   };
 }
 
+// ─── Contract version ─────────────────────────────────────────────────────────
+
+export * from './version';
+
 // ─── Usage ────────────────────────────────────────────────────────────────────
 
 export * from './usage';

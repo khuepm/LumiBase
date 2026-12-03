@@ -1,4 +1,8 @@
-import type { ExternalActionToolSource } from '@lumibase/contracts/platform';
+import {
+  isContractVersionCompatible,
+  PLATFORM_CONTRACT_VERSION,
+  type ExternalActionToolSource,
+} from '@lumibase/contracts/platform';
 import { externalActionTools, type ExternalActionToolRegistry } from '../services/external-action-tools';
 import { DEFAULT_PLATFORM_SEAMS } from './defaults';
 import type { PlatformSeamName, PlatformSeams } from './types';
@@ -50,13 +54,34 @@ export function loadExternalActionTools(
   return loaded;
 }
 
+export interface RegisterPlatformSeamsOptions {
+  /**
+   * The `PLATFORM_CONTRACT_VERSION` the entry was written against. Optional:
+   * omitting it skips the check. A different major throws.
+   */
+  contractVersion?: string;
+}
+
 /**
  * Supply implementations for one or more seams. Callable once, and only before
  * the first `platform()` read: a registration that arrives after a request has
  * already been answered on the defaults would apply to some requests and not
  * others, so it is refused loudly instead.
  */
-export function registerPlatformSeams(seams: Partial<PlatformSeams>): void {
+export function registerPlatformSeams(
+  seams: Partial<PlatformSeams>,
+  options: RegisterPlatformSeamsOptions = {},
+): void {
+  // Checked first: an implementation written for another major must fail at
+  // boot, before anything is registered or any tool is loaded.
+  const declared = options.contractVersion;
+  if (declared !== undefined && !isContractVersionCompatible(declared)) {
+    throw new Error(
+      `Platform contract version mismatch: the entry declares "${String(declared)}" but this CMS ` +
+        `implements ${PLATFORM_CONTRACT_VERSION}. The major versions must match; update the ` +
+        `entry (or the CMS) so both target the same major.`,
+    );
+  }
   if (overrides) {
     throw new Error('registerPlatformSeams() was already called; register every seam in one call.');
   }

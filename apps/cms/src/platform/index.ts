@@ -7,6 +7,7 @@
  * `@lumibase/contracts/platform`.
  */
 export { isPlatformSeamRegistered, platform, registerPlatformSeams, resetPlatformSeamsForTests } from './registry';
+export type { RegisterPlatformSeamsOptions } from './registry';
 export {
   defaultEntitlementResolver,
   defaultFeatureGate,

@@ -1,14 +1,14 @@
 ---
-version: 5
-lastUpdated: 2026-12-03T17:30:05.893Z
+version: 6
+lastUpdated: 2026-12-03T17:49:01.037Z
 sourceLang: en
 translatedFrom: en
-sourceHash: cac17c1d28103add
+sourceHash: 047f8278fb59fd31
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T17:30:05.893Z
-codeVerifiedHash: cac17c1d28103add
-codeVerifiedClaims: 66
+codeVerified: 2026-12-03T17:49:01.037Z
+codeVerifiedHash: 047f8278fb59fd31
+codeVerifiedClaims: 68
 ---
 
 # Điểm mở rộng nền tảng
@@ -78,6 +78,40 @@ Quy tắc:
 
 `platform()` trả về tập đầy đủ — cài đặt đã đăng ký đè lên mặc định.
 `isPlatformSeamRegistered(name)` cho biết một seam đã được cung cấp hay chưa.
+
+## Phiên bản hợp đồng
+
+`@lumibase/contracts/platform` xuất `PLATFORM_CONTRACT_VERSION`, một chuỗi semver
+cho biết bản CMS này hiện thực hoá phiên bản nào của các hợp đồng seam. Nó độc lập
+với phiên bản package và chỉ đổi khi hợp đồng đổi.
+
+| Thay đổi với hợp đồng | Tăng |
+| --- | --- |
+| Bổ sung: thêm seam, thêm trường tuỳ chọn, thêm thành viên vào union mở | minor |
+| Gỡ bỏ hoặc đổi chữ ký: seam, trường hay method bị gỡ, đổi tên hoặc đổi kiểu; hành vi mặc định mà một cài đặt có thể dựa vào bị đổi | major |
+| Chỉ làm rõ: tài liệu, comment, test chặt hơn | patch |
+
+File entry của bản triển khai có thể khai báo phiên bản mà nó được viết theo:
+
+```ts
+import { PLATFORM_CONTRACT_VERSION } from '@lumibase/contracts/platform';
+import { registerPlatformSeams } from '@lumibase/cms/platform';
+
+registerPlatformSeams({ entitlements: myResolver }, { contractVersion: '1.0.0' });
+```
+
+`contractVersion` là tuỳ chọn. Khi có, **major** khác nhau khiến
+`registerPlatformSeams()` ném lỗi lúc khởi động, trước khi đăng ký bất cứ thứ gì,
+với thông báo nêu cả hai phiên bản. Minor hoặc patch khác nhau vẫn tương thích
+theo chính sách trên. Giá trị không phải semver bị coi là không khớp.
+
+Mỗi khi hằng số này đổi, mục changelog của bản phát hành đó có thêm mục con
+`### Platform contracts` nêu rõ đổi gì và vì sao.
+
+Trạng thái mặc định của mọi seam (unlimited, no-op, danh sách tool rỗng, `active`,
+không có tính năng nào) được cố định bằng contract test trong
+`apps/cms/src/platform/__tests__/contract-defaults.test.ts`, chạy cùng bộ test
+của CMS trong CI.
 
 ## Entry point ghép được
 
