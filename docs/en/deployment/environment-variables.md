@@ -1,11 +1,11 @@
 ---
-version: 31
-lastUpdated: 2026-12-03T22:30:23.475Z
+version: 32
+lastUpdated: 2026-12-03T23:10:49.465Z
 sourceLang: en
-contentHash: 12513479e962b1a7
-codeVerified: 2026-12-03T22:30:23.475Z
-codeVerifiedHash: 12513479e962b1a7
-codeVerifiedClaims: 108
+contentHash: cf4e0883b2f7e283
+codeVerified: 2026-12-03T23:10:49.465Z
+codeVerifiedHash: cf4e0883b2f7e283
+codeVerifiedClaims: 110
 ---
 
 # Environment Variables Reference
@@ -264,7 +264,7 @@ Large imports can trip the default budget. Raise `LUMIBASE_RATE_LIMIT_MAX` and p
 | `LUMIBASE_DELIVER_RATE_LIMIT` | ✗ | `1200` | Max requests per minute per client IP on the public Delivery API (`/api/v1/deliver/*`). `0` disables. See [Caching — penetration](../features/caching.md). |
 | `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT` | ✗ | `600` | Max requests per minute per client IP on the public deployment webhook (`/api/v1/deployments/webhook/*`), checked before the site's webhook secret is read (#867). Keyed by IP only, so cycling site ids shares one budget. Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. See [Deployment integrations](../features/deployment-integrations.md). |
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Max requests per minute per client IP per site on `/api/v1/ai/*`, checked before authentication (#564). Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables; skipped when the client IP is unknown. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
-| `LUMIBASE_TRUSTED_PROXIES` | ✗ | (unset) | Comma-separated IPs and CIDR blocks (`10.0.0.0/8, 2001:db8::/32`) of reverse proxies in front of the Docker/Node CMS. Only when the TCP peer is in this list does the CMS take the client IP from `X-Forwarded-For` (first entry) or `CF-Connecting-IP`; otherwise it uses the socket peer and ignores both headers, so a client cannot choose its own rate-limit bucket. Behind a proxy, leaving it unset puts every client in the proxy's bucket. Not used on Cloudflare Workers, which always take `CF-Connecting-IP`. |
+| `LUMIBASE_TRUSTED_PROXIES` | ✗ | (unset) | Comma-separated IPs and CIDR blocks (`10.0.0.0/8, 2001:db8::/32`) of reverse proxies in front of the Docker/Node CMS. Only when the TCP peer is in this list does the CMS read `X-Forwarded-For`, walking it right to left: listed proxies are skipped and the first other entry is the client (if that entry is not an IP, the socket peer is used). Otherwise it uses the socket peer, so a client cannot choose its own rate-limit bucket. `CF-Connecting-IP` is never trusted on Docker/Node. An IPv4 entry also matches an IPv4-mapped peer (`::ffff:a.b.c.d`). Malformed entries are ignored and a `/0` entry trusts every client; both log a warning. Behind a proxy, leaving it unset puts every client in the proxy's bucket. `docker/docker-compose.tls.yml` defaults it to Docker's private ranges. Not used on Cloudflare Workers, which always take `CF-Connecting-IP`. See [Docker deployment](./docker.md). |
 | `LUMIBASE_NEGATIVE_CACHE_TTL` | ✗ | `30` | Tombstone TTL (seconds) for confirmed absences on public read paths, before ±20% jitter. `0` disables. |
 
 ---

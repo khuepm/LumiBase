@@ -1,11 +1,11 @@
 ---
-version: 5
-lastUpdated: 2026-11-15T19:31:37.791Z
+version: 6
+lastUpdated: 2026-12-03T23:10:49.932Z
 sourceLang: en
-contentHash: 1b7f9cf6be140d2b
-codeVerified: 2026-11-15T19:31:37.791Z
-codeVerifiedHash: 1b7f9cf6be140d2b
-codeVerifiedClaims: 20
+contentHash: f2e4bf98806a1202
+codeVerified: 2026-12-03T23:10:49.932Z
+codeVerifiedHash: f2e4bf98806a1202
+codeVerifiedClaims: 24
 ---
 
 # Docker Deployment
@@ -212,6 +212,44 @@ JSON bodies itself:
 # Returns 413 { errors: [{ code: "PAYLOAD_TOO_LARGE" }] } when exceeded.
 LUMIBASE_MAX_JSON_BODY=1048576
 ```
+
+## Client IP behind a reverse proxy
+
+Per-IP rate limits (login, recovery, setup, Delivery API, deployment webhook,
+AI) and audit rows use the client IP. On Docker the CMS takes it from the TCP
+connection. It reads `X-Forwarded-For` only when the connection comes from a
+peer listed in `LUMIBASE_TRUSTED_PROXIES` (IPs and CIDR blocks), and walks the
+header right to left: entries that are listed proxies are skipped, and the
+first other entry is the client. Entries further left were written by the
+client and are ignored. If that entry is not an IP address, the TCP peer is
+used. `CF-Connecting-IP` is never trusted on Docker.
+
+- **`docker/docker-compose.tls.yml` (Caddy):** sets `LUMIBASE_TRUSTED_PROXIES`
+  to Docker's private address pools (`172.16.0.0/12,192.168.0.0/16,10.0.0.0/8`)
+  by default. Caddy is then the only published port, and Caddy v2 rewrites
+  `X-Forwarded-For` from the real client. Override the variable if you change
+  Docker's address pools or publish `cms` another way.
+- **Your own nginx, Traefik or load balancer:** set the variable to the proxy's
+  address or subnet. The proxy must append the client to `X-Forwarded-For`
+  (nginx: `$proxy_add_x_forwarded_for`).
+- **Cloudflare in front of that proxy:** also list Cloudflare's IP ranges, so
+  the Cloudflare hop your proxy appended is skipped (the same list nginx
+  `set_real_ip_from` needs).
+- **`cloudflared` tunnel:** list the `cloudflared` container's address or
+  subnet. Cloudflare's edge appends the visitor to `X-Forwarded-For`, and
+  `cloudflared` forwards it.
+- **No proxy** (clients reach port 1989 directly): leave it unset.
+
+```env
+LUMIBASE_TRUSTED_PROXIES=172.18.0.0/16
+```
+
+> **Upgrade note:** earlier Docker builds trusted `CF-Connecting-IP` from any
+> client, and the setup wizard trusted `X-Forwarded-For` from any client. A
+> deployment behind a proxy without `LUMIBASE_TRUSTED_PROXIES` now counts every
+> client as the proxy's IP, so one caller can use up a limit for everyone. Set
+> the variable when you upgrade. Do not use `0.0.0.0/0`: it lets every client
+> choose its own IP, and the CMS logs a warning.
 
 ## Caching & write-amplification knobs
 

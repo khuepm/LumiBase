@@ -1,10 +1,10 @@
 ---
-version: 25
-lastUpdated: 2026-12-03T22:30:27.360Z
+version: 26
+lastUpdated: 2026-12-03T23:10:54.550Z
 sourceLang: en
-contentHash: 0cc304358bc4b8d2
-codeVerified: 2026-12-03T22:30:27.360Z
-codeVerifiedHash: 0cc304358bc4b8d2
+contentHash: 571cb53132725b3a
+codeVerified: 2026-12-03T23:10:54.550Z
+codeVerifiedHash: 571cb53132725b3a
 codeVerifiedClaims: 156
 ---
 
@@ -790,11 +790,12 @@ Verified fixes shipped with this feature (see CHANGELOG):
 - **`/refresh` re-checks realm (M4).** Membership is re-verified and the
   audience recomputed from the role's *current* `appAccess` on every renewal.
 - **Client IP off Cloudflare (H2, B160).** On the Docker/Node runtime the
-  client IP is the TCP socket peer. `X-Forwarded-For` and `CF-Connecting-IP`
-  are used only when that peer is listed in `LUMIBASE_TRUSTED_PROXIES`, so a
-  client can neither rotate a header to escape an IP limit nor collapse all
-  callers into one `unknown` bucket. Cloudflare Workers keep using
-  `CF-Connecting-IP`.
+  client IP is the TCP socket peer. `X-Forwarded-For` is used only when that
+  peer is listed in `LUMIBASE_TRUSTED_PROXIES`, and is walked right to left
+  past listed proxies, so the client-written left part is ignored.
+  `CF-Connecting-IP` is not trusted on Node at all. A client can therefore
+  neither rotate a header to escape an IP limit nor collapse all callers into
+  one `unknown` bucket. Cloudflare Workers keep using `CF-Connecting-IP`.
 
 Known limitations — **tracked follow-ups, not yet fixed** (accept or address
 before relying on them in a hostile deployment):

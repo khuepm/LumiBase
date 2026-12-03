@@ -1,13 +1,13 @@
 ---
-version: 25
-lastUpdated: 2026-12-03T22:30:27.360Z
+version: 26
+lastUpdated: 2026-12-03T23:10:54.550Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 0cc304358bc4b8d2
+sourceHash: 571cb53132725b3a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T22:30:27.360Z
-codeVerifiedHash: 0cc304358bc4b8d2
+codeVerified: 2026-12-03T23:10:54.550Z
+codeVerifiedHash: 571cb53132725b3a
 codeVerifiedClaims: 156
 ---
 
@@ -799,10 +799,12 @@ Các bản vá đã xác minh ship kèm feature này (xem CHANGELOG):
 - **`/refresh` kiểm tra lại realm (M4).** Membership được xác minh lại và
   audience được tính lại từ `appAccess` *hiện tại* của role ở mỗi lần gia hạn.
 - **IP client ngoài Cloudflare (H2, B160).** Trên runtime Docker/Node, IP
-  client là TCP socket peer. `X-Forwarded-For` và `CF-Connecting-IP` chỉ được
-  dùng khi peer đó nằm trong `LUMIBASE_TRUSTED_PROXIES`, nên client không thể
-  xoay header để thoát giới hạn theo IP, cũng không thể gộp mọi caller vào một
-  bucket `unknown`. Cloudflare Workers vẫn dùng `CF-Connecting-IP`.
+  client là TCP socket peer. `X-Forwarded-For` chỉ được dùng khi peer đó nằm
+  trong `LUMIBASE_TRUSTED_PROXIES`, và được duyệt từ phải sang trái qua các
+  proxy có trong danh sách, nên phần bên trái do client tự viết bị bỏ qua.
+  Trên Node, `CF-Connecting-IP` hoàn toàn không được tin. Vì vậy client không
+  thể xoay header để thoát giới hạn theo IP, cũng không thể gộp mọi caller vào
+  một bucket `unknown`. Cloudflare Workers vẫn dùng `CF-Connecting-IP`.
 
 Giới hạn đã biết — **follow-up được theo dõi, chưa vá** (chấp nhận hoặc xử lý
 trước khi dựa vào chúng trong một triển khai thù địch):
