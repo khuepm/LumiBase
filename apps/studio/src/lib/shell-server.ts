@@ -23,12 +23,14 @@ export const PROBE_TIMEOUT_MS = 6000;
 
 export type NormalizeResult =
   | { ok: true; url: string }
-  | { ok: false; reason: 'empty' | 'invalid' | 'unsupported-scheme' };
+  | { ok: false; reason: 'empty' | 'invalid' | 'unsupported-scheme' | 'insecure' };
 
 /**
  * `cms.example.com` → `https://cms.example.com`. Keeps a path prefix (a CMS
  * mounted under `/lumibase`), drops a trailing slash, and refuses anything
- * that is not plain http(s) or carries a query/fragment.
+ * that is not plain http(s) or carries a query/fragment. `http://` is refused
+ * for anything but loopback (`insecure`): credentials and tokens would
+ * otherwise cross the network in clear text (see `shell-url-policy.ts`).
  */
 export function normalizeServerUrl(input: string): NormalizeResult {
   const trimmed = input.trim();
@@ -47,6 +49,10 @@ export function normalizeServerUrl(input: string): NormalizeResult {
   }
   if (!parsed.hostname || parsed.search || parsed.hash || parsed.username || parsed.password) {
     return { ok: false, reason: 'invalid' };
+  }
+
+  if (parsed.protocol === 'http:' && !isLoopbackHost(parsed.hostname)) {
+    return { ok: false, reason: 'insecure' };
   }
 
   const path = parsed.pathname.replace(/\/+$/, '');
@@ -220,6 +226,7 @@ export {
 } from './shell-admin-path';
 import { ADMIN_PATH_SHAPE } from './shell-admin-path';
 import { isOnline } from './online';
+import { isLoopbackHost } from './shell-url-policy';
 
 /**
  * Accept what a user is likely to paste: `/lumi-7f3a`, `lumi-7f3a`, or the

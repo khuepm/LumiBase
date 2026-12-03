@@ -135,10 +135,14 @@ mod remote {
     fn studio_url() -> Option<String> {
         let trimmed = option_env!("LUMIBASE_STUDIO_URL").unwrap_or("").trim();
         if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
+            return None;
         }
+        // The remote page holds the session, so it must arrive over TLS.
+        if !trimmed.starts_with("https://") {
+            log::error!("LUMIBASE_STUDIO_URL must be https://; serving bundled assets");
+            return None;
+        }
+        Some(trimmed.to_string())
     }
 
     pub async fn upgrade_if_reachable(app: AppHandle) {

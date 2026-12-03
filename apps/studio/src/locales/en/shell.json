@@ -33,6 +33,7 @@
       "empty": "Enter your LumiBase server URL.",
       "invalid": "That doesn't look like a valid address.",
       "unsupportedScheme": "Only http:// and https:// addresses are supported.",
+      "insecure": "{{url}} uses plain http://, which would send your password and session in clear text. Use https:// (http:// is only allowed for localhost).",
       "offline": "This device is offline. Connect to a network — the app will check {{url}} again as soon as it's back.",
       "unreachable": "Could not reach {{url}}. Check the address and your network. If this is a self-hosted server, it also has to allow this app's origin in CORS_ALLOWED_ORIGINS:",
       "timeout": "{{url}} did not answer in time. Check the address and your network.",

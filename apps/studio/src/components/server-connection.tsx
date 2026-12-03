@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ArrowLeft, Check, CheckCircle2, Copy, KeyRound, LogIn, Server, TriangleAlert, X } from 'lucide-react';
 import { setRuntimeApiBaseUrl } from '@/lib/api-base';
+import { clearTokens } from '@/lib/token-store';
 import {
   fetchServerSetupState,
   forgetServer,
@@ -43,7 +44,7 @@ import { useOnReconnect } from '@/lib/online';
 
 type Step = 'welcome' | 'server' | 'admin' | 'connected';
 type SetupState = 'initialized' | 'uninitialized' | null;
-type Failure = Extract<ProbeResult, { ok: false }> | { ok: false; reason: 'empty' | 'invalid' | 'unsupported-scheme' };
+type Failure = Extract<ProbeResult, { ok: false }> | { ok: false; reason: 'empty' | 'invalid' | 'unsupported-scheme' | 'insecure' };
 
 
 export function ServerConnection({ onConnected }: { onConnected?: () => void }) {
@@ -114,6 +115,9 @@ export function ServerConnection({ onConnected }: { onConnected?: () => void }) 
 
   function finish() {
     if (!found) return;
+    // Any session still stored belongs to whatever server was used before
+    // (an old build, a cleared setting). Never let it be sent to this one.
+    clearTokens();
     setRuntimeApiBaseUrl(found.url);
     rememberServer(found.url);
     if (found.setup !== 'uninitialized' && adminPath) setShellAdminPath(found.url, adminPath);
@@ -400,6 +404,7 @@ const ERROR_KEYS: Record<Failure['reason'], string> = {
   empty: 'onboarding.errors.empty',
   invalid: 'onboarding.errors.invalid',
   'unsupported-scheme': 'onboarding.errors.unsupportedScheme',
+  insecure: 'onboarding.errors.insecure',
   offline: 'onboarding.errors.offline',
   unreachable: 'onboarding.errors.unreachable',
   timeout: 'onboarding.errors.timeout',

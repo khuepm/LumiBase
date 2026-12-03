@@ -26,7 +26,7 @@ export LUMIBASE_STUDIO_URL="https://studio.example.com"
 # Default (unset or empty): always use the bundled SPA + onboarding.
 ```
 
-A 401/403, a redirect (to a login page) or a timeout keeps the bundled SPA.
+Only `https://` is accepted. A 401/403, a redirect (to a login page) or a timeout keeps the bundled SPA.
 Note that a remote page loses the shell's IPC (keychain, deep links) unless the
 capabilities allow that origin, so the bundled default is the supported mode.
 
@@ -135,6 +135,12 @@ so on first run Studio shows an onboarding flow
 
 1. **Welcome** — what the app needs (skipped once a server has been used).
 2. **Server** — the CMS address, with recently used servers one click away.
+   It must be `https://` — plain `http://` is refused except for loopback
+   (`localhost`, `127.0.0.0/8`, `::1`), since the password, TOTP code and
+   bearer token would otherwise cross the network in clear text; a plain-http
+   server saved by an older build is dropped and onboarding reopens.
+   Finishing onboarding clears any stored session, so a token issued by
+   another server is never sent to the new one.
    It is validated against `GET {server}/health`, which must answer with a
    LumiBase health document. Errors are specific: unreachable (with the
    shell origin to add to `CORS_ALLOWED_ORIGINS`), timeout, **behind an

@@ -27,9 +27,15 @@ describe('normalizeServerUrl', () => {
     ['cms.example.com', 'https://cms.example.com'],
     ['  https://cms.example.com/  ', 'https://cms.example.com'],
     ['http://localhost:1989', 'http://localhost:1989'],
+    ['http://127.0.0.1:1989/', 'http://127.0.0.1:1989'],
     ['https://example.com/lumibase/', 'https://example.com/lumibase'],
   ])('%s → %s', (input, url) => {
     expect(normalizeServerUrl(input)).toEqual({ ok: true, url });
+  });
+
+  it('refuses plain http off this device, so credentials never travel in clear text', () => {
+    expect(normalizeServerUrl('http://cms.example.com')).toEqual({ ok: false, reason: 'insecure' });
+    expect(normalizeServerUrl('http://192.168.1.10:1989')).toEqual({ ok: false, reason: 'insecure' });
   });
 
   it('rejects empty, odd schemes and query strings', () => {

@@ -147,4 +147,29 @@ describe('ServerConnection (shell onboarding)', () => {
     window.dispatchEvent(new Event('online'));
     expect(await screen.findByLabelText('Admin path')).toBeInTheDocument();
   });
+
+  it('refuses a plain-http remote server without probing it', async () => {
+    const fetchMock = mockServer({ '/health': { status: 200, body: { status: 'healthy' } } });
+    rememberServer('https://placeholder.example.com');
+    render(<ServerConnection onConnected={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Server URL'), { target: { value: 'http://cms.example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check connection' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('plain http://');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getRuntimeApiBaseUrl()).toBeNull();
+  });
+
+  it('drops any stored session before connecting, so it never reaches the new server', async () => {
+    mockServer({
+      '/health': { status: 200, body: { status: 'healthy' } },
+      '/api/v1/setup/state': { status: 200, body: { state: 'uninitialized' } },
+    });
+    localStorage.setItem('lumibase.dev.token', 'old-server-token');
+    rememberServer('https://cms.example.com');
+    render(<ServerConnection onConnected={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Check connection' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Start setup' }));
+    expect(localStorage.getItem('lumibase.dev.token')).toBeNull();
+  });
 });
+

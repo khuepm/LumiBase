@@ -3,7 +3,8 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { router } from './router';
 import { initI18n } from './lib/i18n';
 import { SiteThemeStyle } from './components/site-theme';
-import { getApiBaseUrl } from './lib/api-base';
+import { clearRuntimeApiBaseUrl, getApiBaseUrl } from './lib/api-base';
+import { isInsecureServerUrl } from './lib/shell-url-policy';
 import { isDesktopShell } from './lib/shell';
 import { ConnectionProblemDialog } from './components/connection-problem-dialog';
 import { hydrateTokens } from './lib/token-store';
@@ -24,7 +25,17 @@ const ServerConnection = lazy(() =>
  */
 export function App() {
   const [ready, setReady] = useState(false);
-  const [connected, setConnected] = useState(() => !isDesktopShell() || Boolean(getApiBaseUrl()));
+  const [connected, setConnected] = useState(() => {
+    if (!isDesktopShell()) return true;
+    const base = getApiBaseUrl();
+    // Older builds accepted any http:// server. Credentials must not cross the
+    // network in clear text, so such a saved server goes back to onboarding.
+    if (base && isInsecureServerUrl(base)) {
+      clearRuntimeApiBaseUrl();
+      return false;
+    }
+    return Boolean(base);
+  });
 
   useEffect(() => {
     // Hydrate persisted tokens (OS keychain in the shell) before the router
