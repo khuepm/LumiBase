@@ -9,7 +9,9 @@ import {
   AIProviderResolutionError,
   backgroundAiScope,
   resolveConfiguredLLM,
+  resolveEmbedding,
   resolveEmbeddingProvider,
+  resolveRerank,
   resolveModelRoute,
   resolveRerankProvider,
   type AiCallScope,
@@ -116,6 +118,41 @@ describe('single AI provider resolution path (#1035)', () => {
     expect(embedding?.model).toBe('voyage-4-lite');
     expect(await resolveModelRoute(scope(env, 'site_a'), 'reranking')).toMatchObject({ destinationId: 'voyage-eu' });
     expect(calls).toContainEqual(['site_b', 'generation']);
+  });
+
+  it('route and provider come from one resolution, so the egress check gates the sender', async () => {
+    // A resolver that answers differently each time: the first answer is the
+    // destination B179 approves, a second call would pick another vendor.
+    let calls = 0;
+    registerPlatformSeams({
+      aiProviders: {
+        resolve: async (_ctx, _tenant, operation) => {
+          calls += 1;
+          const first = calls % 2 === 1;
+          if (operation === 'reranking') {
+            return first
+              ? { provider: 'voyage', model: 'rerank-eu', destinationId: 'voyage-eu', credentialRef: 'VOYAGE_KEY' }
+              : { provider: 'voyage', model: 'rerank-us', destinationId: 'voyage-us', credentialRef: 'VOYAGE_KEY' };
+          }
+          return first
+            ? { provider: 'voyage', model: 'voyage-4-lite', destinationId: 'voyage-eu', credentialRef: 'VOYAGE_KEY' }
+            : { provider: 'openai', model: 'text-embedding-3-small', destinationId: 'openai-us', credentialRef: 'OPENAI_KEY' };
+        },
+      },
+    });
+    const env = { VOYAGE_KEY: 'v', OPENAI_KEY: 'o' };
+
+    calls = 0;
+    const embedding = await resolveEmbedding(scope(env, 'site_a'), 'query-embedding');
+    expect(calls).toBe(1);
+    expect(embedding?.route).toMatchObject({ destinationId: 'voyage-eu', model: 'voyage-4-lite' });
+    expect(embedding?.provider.model).toBe(embedding?.route.model);
+
+    calls = 0;
+    const rerank = await resolveRerank(scope(env, 'site_a'));
+    expect(calls).toBe(1);
+    expect(rerank?.route).toMatchObject({ destinationId: 'voyage-eu' });
+    expect(rerank?.provider.model).toBe('rerank-eu');
   });
 
   it('a failing resolver or a missing credential aborts instead of switching provider', async () => {

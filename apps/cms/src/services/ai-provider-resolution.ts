@@ -152,7 +152,7 @@ async function registeredRoute(scope: AiCallScope, operation: ModelOperation): P
 async function effectiveEnv(
   scope: AiCallScope,
   operation: ModelOperation,
-): Promise<{ env: Record<string, string | undefined>; route: ModelRoute | null } | null> {
+): Promise<EffectiveEnv | null> {
   const env = stringEnv(scope.env);
   if (!isPlatformSeamRegistered('aiProviders')) return { env, route: null };
   const route = await registeredRoute(scope, operation);
@@ -180,7 +180,13 @@ async function effectiveEnv(
  */
 export async function resolveModelRoute(scope: AiCallScope, operation: ModelOperation): Promise<ModelRoute | null> {
   const resolved = await effectiveEnv(scope, operation);
-  if (!resolved) return null;
+  return resolved ? routeFrom(resolved, operation) : null;
+}
+
+type EffectiveEnv = { env: Record<string, string | undefined>; route: ModelRoute | null };
+
+/** The route one resolution chose (no further resolver call). */
+function routeFrom(resolved: EffectiveEnv, operation: ModelOperation): ModelRoute | null {
   if (resolved.route) return resolved.route;
   const env = resolved.env;
   const keys = ROUTE_KEYS[operation];
@@ -242,7 +248,30 @@ export async function resolveEmbeddingProvider(
   operation: 'document-embedding' | 'query-embedding',
 ): Promise<EmbeddingProvider | null> {
   const resolved = await effectiveEnv(scope, operation);
+  return resolved ? embeddingFrom(resolved, operation) : null;
+}
+
+/**
+ * Route and embedding provider from ONE resolution. Use this whenever the
+ * route's destination gates the payload (B179): the destination checked and
+ * the provider that sends are then the same decision, even when a registered
+ * resolver would answer differently on a second call.
+ */
+export async function resolveEmbedding(
+  scope: AiCallScope,
+  operation: 'document-embedding' | 'query-embedding',
+): Promise<{ route: ModelRoute; provider: EmbeddingProvider } | null> {
+  const resolved = await effectiveEnv(scope, operation);
   if (!resolved) return null;
+  const route = routeFrom(resolved, operation);
+  const provider = route ? embeddingFrom(resolved, operation) : null;
+  return route && provider ? { route, provider } : null;
+}
+
+function embeddingFrom(
+  resolved: EffectiveEnv,
+  operation: 'document-embedding' | 'query-embedding',
+): EmbeddingProvider | null {
   const provider = createEmbeddingProvider(resolved.env);
   if (!provider) return null;
   const name = resolved.route?.provider ?? resolved.env.EMBEDDING_PROVIDER ?? resolved.env.LLM_PROVIDER ?? 'unknown';
@@ -262,7 +291,19 @@ export async function resolveEmbeddingProvider(
 /** Reranking, or `null` when it is disabled. */
 export async function resolveRerankProvider(scope: AiCallScope): Promise<RerankProvider | null> {
   const resolved = await effectiveEnv(scope, 'reranking');
+  return resolved ? rerankFrom(resolved) : null;
+}
+
+/** Route and rerank provider from ONE resolution — see {@link resolveEmbedding}. */
+export async function resolveRerank(scope: AiCallScope): Promise<{ route: ModelRoute; provider: RerankProvider } | null> {
+  const resolved = await effectiveEnv(scope, 'reranking');
   if (!resolved) return null;
+  const route = routeFrom(resolved, 'reranking');
+  const provider = route ? rerankFrom(resolved) : null;
+  return route && provider ? { route, provider } : null;
+}
+
+function rerankFrom(resolved: EffectiveEnv): RerankProvider | null {
   const provider = createRerankProvider(resolved.env);
   if (!provider) return null;
   const name = resolved.route?.provider ?? resolved.env.RERANK_PROVIDER ?? 'unknown';

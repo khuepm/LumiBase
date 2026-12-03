@@ -9,7 +9,7 @@
 import type { Database } from '@lumibase/database';
 import type { RuntimeContext, SearchProvider } from '@lumibase/runtime';
 import { backgroundUsageSource, runWithUsageScope, usageEnabled } from '../platform/usage';
-import { backgroundAiScope, resolveEmbeddingProvider, resolveModelRoute } from './ai-provider-resolution';
+import { backgroundAiScope, resolveEmbedding } from './ai-provider-resolution';
 import { reconcileRetrievalItem, type ChunkEmbedder, type ItemRef, type RetrievalIndexerDeps } from './retrieval-index';
 import { readRetrievalPolicy } from './retrieval-policy';
 import { PgVectorStore } from './retrieval-vector-store';
@@ -53,10 +53,11 @@ export function createRetrievalIndexer(input: {
     policyFor: (siteId) => readRetrievalPolicy(input.db, siteId, input.env),
     embedderFor: async (siteId): Promise<ChunkEmbedder | null> => {
       const scope = backgroundAiScope({ runtime, env: input.env, siteId, db: input.db });
-      const route = await resolveModelRoute(scope, 'document-embedding');
-      if (!route) return null;
-      const provider = await resolveEmbeddingProvider(scope, 'document-embedding');
-      if (!provider) return null;
+      // One resolution, so `destinationId` (checked by the indexer before it
+      // sends chunks) names the provider `embed` actually sends to.
+      const resolved = await resolveEmbedding(scope, 'document-embedding');
+      if (!resolved) return null;
+      const { route, provider } = resolved;
       return {
         model: provider.model,
         dimensions: provider.dimensions,

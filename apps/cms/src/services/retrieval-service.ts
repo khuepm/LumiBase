@@ -31,9 +31,8 @@ import type { RetrievalDataClass } from '@lumibase/contracts/platform';
 import type { Database } from '@lumibase/database';
 import type { SearchProvider } from '@lumibase/runtime';
 import {
-  resolveEmbeddingProvider,
-  resolveModelRoute,
-  resolveRerankProvider,
+  resolveEmbedding,
+  resolveRerank,
   type AiCallScope,
 } from './ai-provider-resolution';
 import type { EmbeddingProvider } from './embedding-service';
@@ -366,19 +365,18 @@ export class RetrievalService {
       degraded.push('query-embedding-unavailable');
       return null;
     }
-    const route = preset ? { destinationId: preset.destinationId } : await resolveModelRoute(this.deps.ai!, 'query-embedding');
-    if (!route) {
+    // One resolution: the destination checked below is the one that sends.
+    const resolved = preset
+      ? { route: { destinationId: preset.destinationId }, provider: preset.provider }
+      : await resolveEmbedding(this.deps.ai!, 'query-embedding');
+    if (!resolved) {
       degraded.push('query-embedding-unavailable');
       return null;
     }
+    const { route, provider } = resolved;
     // B179: the query text leaves only with a transfer grant to this destination.
     if (!mayTransfer(this.deps.policy, [QUERY_DATA_CLASS], route.destinationId)) {
       degraded.push('query-transfer-denied');
-      return null;
-    }
-    const provider = preset ? preset.provider : await resolveEmbeddingProvider(this.deps.ai!, 'query-embedding');
-    if (!provider) {
-      degraded.push('query-embedding-unavailable');
       return null;
     }
     const [vector] = await provider.embed([query], { inputType: 'query' });
@@ -432,20 +430,17 @@ export class RetrievalService {
       degraded.push('rerank-unavailable');
       return null;
     }
-    const route = await resolveModelRoute(this.deps.ai, 'reranking');
-    if (!route) {
+    // One resolution: the destination checked below is the one that sends.
+    const resolved = await resolveRerank(this.deps.ai);
+    if (!resolved) {
       degraded.push('rerank-unavailable');
       return null;
     }
+    const { route, provider } = resolved;
     // B179 on the actual payload: the query and every candidate's text.
     const classes = [QUERY_DATA_CLASS, ...authorized.flatMap((a) => a.dataClasses)];
     if (!mayTransfer(this.deps.policy, [...new Set(classes)], route.destinationId)) {
       degraded.push('rerank-transfer-denied');
-      return null;
-    }
-    const provider = await resolveRerankProvider(this.deps.ai);
-    if (!provider) {
-      degraded.push('rerank-unavailable');
       return null;
     }
     const results = await provider.rerank(query, authorized.map((a) => a.snippet));
