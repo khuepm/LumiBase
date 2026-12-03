@@ -119,15 +119,24 @@ export function listableWhere(...extra: Array<SQL | undefined>): SQL | undefined
     isNull(extensions.siteId),
     isNotNull(extensions.publishedAt),
     or(isNull(extensions.submissionStatus), eq(extensions.submissionStatus, 'approved')),
+    // Lifecycle (#646): a yanked version and an unpublished listing are gone
+    // from every catalog read, install and /updates offer.
+    isNull(extensions.yankedAt),
+    isNull(extensions.unpublishedAt),
     ...extra,
   );
 }
 
 /** In-memory mirror of {@link listableWhere} (defence in depth on read). */
-export function isListable(row: Pick<ExtensionRow, 'siteId' | 'publishedAt' | 'submissionStatus'>): boolean {
+export function isListable(
+  row: Pick<ExtensionRow, 'siteId' | 'publishedAt' | 'submissionStatus'> &
+    Partial<Pick<ExtensionRow, 'yankedAt' | 'unpublishedAt'>>,
+): boolean {
   return (
     row.siteId === null &&
     row.publishedAt !== null &&
+    !row.yankedAt &&
+    !row.unpublishedAt &&
     (row.submissionStatus === null || row.submissionStatus === 'approved')
   );
 }
@@ -249,6 +258,8 @@ export function toCatalogExtension(listing: CatalogListing, opts: CatalogProject
       publishedAt: v.publishedAt?.toISOString() ?? null,
       sha256: v.bundleSha256,
     })),
+    // Column (set by the deprecate endpoint) wins over the manifest declaration.
+    deprecated: asDeprecation(row.deprecated) ?? asDeprecation(manifest.marketplace?.deprecated),
     publishedAt: row.publishedAt?.toISOString() ?? null,
     updatedAt: (lastPublishedAt ?? row.publishedAt)?.toISOString() ?? null,
     repositoryUrl: asString(catalogValue(manifest, 'repositoryUrl')),
@@ -261,6 +272,24 @@ export function toCatalogExtension(listing: CatalogListing, opts: CatalogProject
     signatureAlg: row.signatureAlg,
     publisherKeyId: row.publisherKeyId,
   };
+}
+
+/** Listing-level deprecation notice (`manifest.marketplace.deprecated` shape). */
+export interface Deprecation {
+  since: string;
+  message: string;
+  replacedBy?: string;
+}
+
+/** Validate a stored/declared deprecation; anything malformed reads as "not deprecated". */
+export function asDeprecation(value: unknown): Deprecation | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const v = value as Record<string, unknown>;
+  const message = asString(v.message);
+  const since = asString(v.since);
+  if (!message || !since) return null;
+  const replacedBy = asString(v.replacedBy);
+  return replacedBy ? { since, message, replacedBy } : { since, message };
 }
 
 export type CatalogExtension = ReturnType<typeof toCatalogExtension>;

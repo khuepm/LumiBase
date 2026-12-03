@@ -83,6 +83,10 @@ function row(overrides: Partial<ExtensionRow>): ExtensionRow {
     autoInstall: false,
     enabledByDefault: false,
     verifiedAt: null,
+    yankedAt: null,
+    yankedReason: null,
+    unpublishedAt: null,
+    deprecated: null,
     ...overrides,
   };
 }
@@ -117,5 +121,29 @@ describe('catalog projection', () => {
     expect(isListable(row({ submissionStatus: 'rejected' }))).toBe(false);
     expect(isListable(row({ publishedAt: null }))).toBe(false);
     expect(isListable(row({ siteId: 'site_a' }))).toBe(false);
+  });
+});
+
+describe('lifecycle visibility (#646)', () => {
+  it('isListable hides yanked versions and unpublished listings', () => {
+    expect(isListable(row({}))).toBe(true);
+    expect(isListable(row({ yankedAt: at }))).toBe(false);
+    expect(isListable(row({ unpublishedAt: at }))).toBe(false);
+  });
+
+  it('latest is recomputed from the remaining versions after a yank', () => {
+    const rows = [row({ id: 'a', version: '1.0.0' }), row({ id: 'b', version: '2.0.0', yankedAt: at })];
+    expect(pickLatestVersion(rows.filter(isListable))!.version).toBe('1.0.0');
+    expect(pickLatestVersion([rows[1]!].filter(isListable))).toBeUndefined();
+  });
+
+  it('projects the deprecation notice (column over manifest, malformed ignored)', () => {
+    const dep = { since: '2026-01-01T00:00:00.000Z', message: 'Use other', replacedBy: 'other' };
+    const [l] = groupListings([row({ deprecated: dep })]);
+    expect(toCatalogExtension(l!).deprecated).toEqual(dep);
+    const [m] = groupListings([row({ manifest: { marketplace: { deprecated: { since: 's', message: 'm' } } } })]);
+    expect(toCatalogExtension(m!).deprecated).toEqual({ since: 's', message: 'm' });
+    const [bad] = groupListings([row({ deprecated: { message: '' } })]);
+    expect(toCatalogExtension(bad!).deprecated).toBeNull();
   });
 });

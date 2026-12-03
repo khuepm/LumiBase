@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 69
-lastUpdated: 2026-12-03T17:24:00.976Z
+version: 70
+lastUpdated: 2026-12-03T22:08:43.613Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 8dae2a863e07c1a1
+sourceHash: 8c08cff8f3dfe182
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T17:24:00.976Z
-codeVerifiedHash: 8dae2a863e07c1a1
-codeVerifiedClaims: 772
+codeVerified: 2026-12-03T22:08:43.613Z
+codeVerifiedHash: 8c08cff8f3dfe182
+codeVerifiedClaims: 774
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1504,6 +1504,18 @@ Lỗi: `400 INVALID_SLUG`, `400 VALIDATION` (`sort` ngoài
 `latest|name|popular`, `page`/`perPage` sai; `perPage` bị cắt ở 50),
 `404 NOT_FOUND`, `429 RATE_LIMITED`. Xem
 [Marketplace › Public catalog API](../features/marketplace.md#public-catalog-api).
+
+**Vòng đời version marketplace (#646).** `POST
+/api/v1/marketplace/extensions/:slug/versions/:version/yank`,
+`/extensions/:slug/unpublish` và `/extensions/:slug/deprecate` cần
+`extensions:configure` cùng chứng minh chủ sở hữu có chữ ký (`publisherKeyId`,
+`signature`, `issuedAt`). Yank ẩn một version (site đã cài vẫn chạy; `/updates`
+trả `yanked` và `latestVersion` cao nhất còn published, hoặc `null`);
+unpublish ẩn listing trong `MARKETPLACE_UNPUBLISH_WINDOW_HOURS`; deprecate đặt
+`{ since, message, replacedBy? }`. Lỗi: `400 PROOF_EXPIRED`, `403 PROOF_INVALID`,
+`403 NOT_SLUG_OWNER`, `404 NOT_FOUND`, `409 UNPUBLISH_WINDOW_EXPIRED`; publish
+thêm `409 VERSION_YANKED` và `409 LISTING_UNPUBLISHED`. Xem
+[Marketplace › Vòng đời version](../features/marketplace.md#vòng-đời-version-yank-unpublish-deprecate).
 
 ---
 

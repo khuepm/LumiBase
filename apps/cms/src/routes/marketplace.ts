@@ -54,7 +54,7 @@ export const marketplaceRouter = new Hono<AppEnv>();
 
 // ── helpers ────────────────────────────────────────────────────────────────
 
-function permissionCtx(c: Context<AppEnv>) {
+export function permissionCtx(c: Context<AppEnv>) {
   const auth = c.get("auth");
   const headers: Record<string, string> = {};
   c.req.raw.headers.forEach((value, key) => {
@@ -336,9 +336,11 @@ marketplaceRouter.get("/updates", async (c) => {
     installedId: string;
     name: string;
     currentVersion: string;
-    latestVersion: string;
-    bundleUrl: string;
+    latestVersion: string | null;
+    bundleUrl: string | null;
     bundleSha256: string | null;
+    /** Set when the installed version was yanked: it keeps running, upgrade advised. */
+    yanked?: { reason: string | null; yankedAt: string | null };
   }> = [];
 
   for (const installed of installedList) {
@@ -360,7 +362,35 @@ marketplaceRouter.get("/updates", async (c) => {
       }
     }
 
-    if (latestGlobal) {
+    // #646: an installed version the publisher yanked keeps running; surface
+    // the notice and suggest the highest version that is still published.
+    const [yankedRow] = installed.marketplaceSlug
+      ? await db
+          .select()
+          .from(extensions)
+          .where(
+            and(
+              eq(extensions.marketplaceSlug, installed.marketplaceSlug),
+              isNull(extensions.siteId),
+              eq(extensions.version, installed.version),
+              isNotNull(extensions.yankedAt),
+            ),
+          )
+          .limit(1)
+      : [];
+
+    if (yankedRow) {
+      const suggested = pickLatestVersion(globals);
+      updates.push({
+        installedId: installed.id,
+        name: installed.name,
+        currentVersion: installed.version,
+        latestVersion: suggested?.version ?? null,
+        bundleUrl: suggested?.bundleUrl ?? null,
+        bundleSha256: suggested?.bundleSha256 ?? null,
+        yanked: { reason: yankedRow.yankedReason, yankedAt: yankedRow.yankedAt?.toISOString() ?? null },
+      });
+    } else if (latestGlobal) {
       updates.push({
         installedId: installed.id,
         name: installed.name,
@@ -525,7 +555,7 @@ export const publishSchema = z.union([publishSubmissionSchema, publishPackageSch
 type PublishPackage = z.infer<typeof publishPackageSchema>;
 type PublishSubmission = z.infer<typeof publishSubmissionSchema>;
 
-function validationError(c: Context<AppEnv>, error: z.ZodError) {
+export function validationError(c: Context<AppEnv>, error: z.ZodError) {
   return c.json(
     {
       errors: error.issues.map((i) => ({
@@ -537,7 +567,7 @@ function validationError(c: Context<AppEnv>, error: z.ZodError) {
   );
 }
 
-function errorBody(code: string, message: string) {
+export function errorBody(code: string, message: string) {
   return { errors: [{ code, message }] };
 }
 
@@ -547,7 +577,16 @@ const VERSION_IMMUTABLE = (slug: string, version: string) =>
     `${slug}@${version} is already published with a different bundle. A published version is immutable — publish a new version.`,
   );
 
-function isReservedListing(name: string, slug: string): boolean {
+const VERSION_YANKED = (slug: string, version: string) =>
+  errorBody(
+    "VERSION_YANKED",
+    `${slug}@${version} was yanked and its version number cannot be reused — publish a new version.`,
+  );
+
+const LISTING_UNPUBLISHED = (slug: string) =>
+  errorBody("LISTING_UNPUBLISHED", `Listing "${slug}" was unpublished and accepts no new versions.`);
+
+export function isReservedListing(name: string, slug: string): boolean {
   return ExtensionVerifierService.isReservedName(name) || ExtensionVerifierService.isReservedName(slug);
 }
 
@@ -559,7 +598,7 @@ function isReservedListing(name: string, slug: string): boolean {
  * fall back to the stored `publisher` text. `lumibase-*` is owned by whoever
  * holds an official key and is decided by the namespace check instead.
  */
-async function slugOwnedByOther(
+export async function slugOwnedByOther(
   verifier: ExtensionVerifierService,
   existing: ExtensionRow[],
   incoming: { publisherKeyId: string; publisher: string },
@@ -579,7 +618,7 @@ async function slugOwnedByOther(
 }
 
 /** Global rows of a slug that are live (published) — regardless of moderation. */
-async function publishedRowsForSlug(db: AppEnv["Variables"]["db"], slug: string): Promise<ExtensionRow[]> {
+export async function publishedRowsForSlug(db: AppEnv["Variables"]["db"], slug: string): Promise<ExtensionRow[]> {
   return db
     .select()
     .from(extensions)
@@ -737,6 +776,8 @@ async function publishPackage(c: Context<AppEnv>, input: PublishPackage): Promis
 
   // Immutability first: a known version never reaches the signature fetch.
   const sameVersion = existing.find((r) => r.version === input.version);
+  if (sameVersion?.yankedAt) return c.json(VERSION_YANKED(slug, input.version), 409);
+  if (!sameVersion && existing.some((r) => r.unpublishedAt)) return c.json(LISTING_UNPUBLISHED(slug), 409);
   if (sameVersion) {
     if (sameVersion.bundleSha256 === input.bundleSha256) return c.json({ data: sameVersion }, 200);
     return c.json(VERSION_IMMUTABLE(slug, input.version), 409);
@@ -873,7 +914,7 @@ async function publishSubmission(c: Context<AppEnv>, input: PublishSubmission): 
 // so it never appears in the public catalog until a moderator approves and a
 // signed bundle is published via /publish.
 
-async function requireConfigurePermission(
+export async function requireConfigurePermission(
   c: Context<AppEnv>,
 ): Promise<Response | null> {
   const perm = await new PermissionService({

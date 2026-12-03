@@ -1,13 +1,13 @@
 ---
-version: 31
-lastUpdated: 2026-12-03T17:09:05.381Z
+version: 32
+lastUpdated: 2026-12-03T22:08:46.715Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 1ae8b985335a64d9
+sourceHash: 821f26d2f9bca297
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T17:09:05.381Z
-codeVerifiedHash: 1ae8b985335a64d9
+codeVerified: 2026-12-03T22:08:46.715Z
+codeVerifiedHash: 821f26d2f9bca297
 codeVerifiedClaims: 24
 ---
 
@@ -374,6 +374,7 @@ Khi seed local/staging/prod, phải seed permission cho system collection một 
 | `capabilities` | jsonb | tập con của manifest đã được cấp |
 | `installedBy`, `installedAt` |
 | **Marketplace fields (POST-GA5)**: `signature`, `signatureAlg` (`ed25519`/`rsa-pss-sha256`), `publisherKeyId`, `publisher`, `marketplaceSlug`, `publishedAt`, `bundleSha256` |
+| **Vòng đời version (#646, migration 0059)**: `yankedAt`, `yankedReason` (ẩn một version), `unpublishedAt` (ẩn cả listing), `deprecated jsonb` (`{ since, message, replacedBy? }`). Dòng vẫn giữ `publishedAt` nên số version không bao giờ được dùng lại. |
 
 Index: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`, và partial unique `extensions_published_slug_version_unique` trên `(marketplaceSlug, version)` với `siteId IS NULL AND publishedAt IS NOT NULL` (migration 0058): catalog global giữ một dòng bất biến cho mỗi version đã publish.
 

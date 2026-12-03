@@ -1,11 +1,11 @@
 ---
-version: 70
-lastUpdated: 2026-12-03T17:24:00.976Z
+version: 71
+lastUpdated: 2026-12-03T22:08:43.613Z
 sourceLang: en
-contentHash: 8dae2a863e07c1a1
-codeVerified: 2026-12-03T17:24:00.976Z
-codeVerifiedHash: 8dae2a863e07c1a1
-codeVerifiedClaims: 772
+contentHash: 8c08cff8f3dfe182
+codeVerified: 2026-12-03T22:08:43.613Z
+codeVerifiedHash: 8c08cff8f3dfe182
+codeVerifiedClaims: 774
 ---
 
 # Hono API Specification — LumiBase
@@ -1720,6 +1720,19 @@ Errors: `400 INVALID_SLUG`, `400 VALIDATION` (`sort` outside
 `latest|name|popular`, bad `page`/`perPage`; `perPage` is capped at 50),
 `404 NOT_FOUND`, `429 RATE_LIMITED`. See
 [Marketplace › Public catalog API](../features/marketplace.md#public-catalog-api).
+
+**Marketplace version lifecycle (#646).** `POST
+/api/v1/marketplace/extensions/:slug/versions/:version/yank`,
+`/extensions/:slug/unpublish` and `/extensions/:slug/deprecate` need
+`extensions:configure` plus a signed owner proof (`publisherKeyId`, `signature`,
+`issuedAt`). Yank hides one version (installed sites keep running; `/updates`
+returns `yanked` and the highest published `latestVersion`, or `null`);
+unpublish hides the listing inside `MARKETPLACE_UNPUBLISH_WINDOW_HOURS`;
+deprecate sets `{ since, message, replacedBy? }`. Errors: `400 PROOF_EXPIRED`,
+`403 PROOF_INVALID`, `403 NOT_SLUG_OWNER`, `404 NOT_FOUND`,
+`409 UNPUBLISH_WINDOW_EXPIRED`; publish adds `409 VERSION_YANKED` and
+`409 LISTING_UNPUBLISHED`. See
+[Marketplace › Version lifecycle](../features/marketplace.md#version-lifecycle-yank-unpublish-deprecate).
 
 ---
 

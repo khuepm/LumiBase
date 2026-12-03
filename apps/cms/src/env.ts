@@ -166,6 +166,11 @@ export interface Bindings {
   MARKETPLACE_PUBLIC_CORS_ORIGINS?: string;
   /** Public marketplace catalog IP rate limit (req/min). Default 300; `0` = off. */
   LUMIBASE_MARKETPLACE_RATE_LIMIT?: string;
+  /**
+   * Hours after a listing's first publish during which its owner may
+   * unpublish it whole (#646). Default 72. Later, versions are yanked instead.
+   */
+  MARKETPLACE_UNPUBLISH_WINDOW_HOURS?: string;
   /** Signature enforcement for third-party extensions: `'require'` (default) | `'warn'`. */
   LUMIBASE_EXT_SIGNATURE_POLICY?: string;
   /** Comma-separated frontend origins allowed by CORS. */

@@ -1,11 +1,11 @@
 ---
-version: 6
-lastUpdated: 2026-12-03T17:24:00.702Z
+version: 7
+lastUpdated: 2026-12-03T22:08:43.331Z
 sourceLang: vi
-contentHash: ff641133d06f6c89
-codeVerified: 2026-12-03T17:24:00.702Z
-codeVerifiedHash: ff641133d06f6c89
-codeVerifiedClaims: 44
+contentHash: a7e0d13483b83b8e
+codeVerified: 2026-12-03T22:08:43.331Z
+codeVerifiedHash: a7e0d13483b83b8e
+codeVerifiedClaims: 56
 ---
 
 # Marketplace cho Extensions
@@ -141,6 +141,26 @@ Quy tắc:
 - Prerelease không bao giờ gửi thông báo cập nhật và không xuất hiện trong `/updates`.
 
 Chỉ moderator có permission `extensions:configure` được phép (thiếu → `403 FORBIDDEN`) — cùng guard với `/submissions/:id/review`, vì publish ghi vào catalog global dùng chung cho mọi tenant.
+
+## Vòng đời version (yank, unpublish, deprecate)
+
+Ba thao tác của publisher (#646) thay đổi trạng thái listing mà **không** làm hỏng site đã cài:
+
+```
+POST /api/v1/marketplace/extensions/:slug/versions/:version/yank   { reason, disableInstalled? }
+POST /api/v1/marketplace/extensions/:slug/unpublish
+POST /api/v1/marketplace/extensions/:slug/deprecate                { message, replacedBy? } | { clear: true }
+```
+
+Implementation: `apps/cms/src/routes/marketplace-lifecycle.ts`, `apps/cms/src/services/marketplace-lifecycle.ts`. Migration `0059` thêm `yanked_at`, `yanked_reason`, `unpublished_at`, `deprecated`.
+
+- **Bất biến & không tái dùng số version:** yank/unpublish chỉ đặt cờ, dòng vẫn giữ `published_at`, nên `(slug, version)` đã dùng không bao giờ được publish lại (`409 VERSION_YANKED` kể cả cùng hash) và slug vẫn thuộc chủ cũ. Listing đã unpublish không nhận version mới (`409 LISTING_UNPUBLISHED`).
+- **Yank** ẩn *một* version khỏi catalog (authenticated + public), `/updates`, install mới và reconciler official. `latestVersion` được tính lại từ các version còn lại; hết version → listing biến mất khỏi catalog (`listingState: "unlisted"`). Yank lặp lại là idempotent và không ghi đè lý do đầu. Download count/vote giữ theo slug.
+- **Site đã cài vẫn chạy:** admin mỗi site nhận thông báo "version đã bị gỡ, nâng cấp lên X"; `GET /marketplace/updates` trả thêm `yanked: { reason, yankedAt }` và `latestVersion` = version cao nhất còn published (`null` nếu không còn). `disableInstalled: true` (yank vì lỗi bảo mật) ép `enabled=false` ở mọi site đang chạy version đó và ghi vào audit.
+- **Unpublish** ẩn cả listing, chỉ trong `MARKETPLACE_UNPUBLISH_WINDOW_HOURS` (mặc định 72h) kể từ lần publish đầu tiên; sau đó → `409 UNPUBLISH_WINDOW_EXPIRED` và phải yank từng version.
+- **Deprecate** gắn `deprecated: { since, message, replacedBy? }` lên mọi dòng của slug; catalog trả field `deprecated` để Studio/FE cảnh báo (manifest `marketplace.deprecated` cũng được đọc, cột ưu tiên hơn). `clear: true` gỡ cảnh báo.
+- **Chỉ chủ slug mới đổi được trạng thái:** cần `extensions:configure` **và** một *chứng minh chủ sở hữu* — chữ ký Ed25519 của key thuộc publisher đang sở hữu slug (cùng quy tắc định danh như `SLUG_OWNED`; `lumibase-*` cần key official) trên thông điệp UTF-8 `lumibase-marketplace-action/v1\n<yank|unpublish|deprecate>\n<slug>\n<version or *>\n<issuedAt ISO>`. Body mang `publisherKeyId`, `signature`, `issuedAt` (lệch tối đa 5 phút). Lỗi: `400 PROOF_EXPIRED`, `403 PROOF_INVALID`, `403 NOT_SLUG_OWNER`, `404 NOT_FOUND`.
+- **Audit:** `marketplace_version_yanked`, `marketplace_listing_unpublished`, `marketplace_listing_deprecated`, `marketplace_listing_undeprecated` (id uuidv7, kèm slug/version/lý do/key).
 
 ## Roadmap
 

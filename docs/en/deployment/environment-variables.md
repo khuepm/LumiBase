@@ -1,10 +1,10 @@
 ---
-version: 31
-lastUpdated: 2026-12-03T17:24:04.306Z
+version: 32
+lastUpdated: 2026-12-03T22:08:46.423Z
 sourceLang: en
-contentHash: 682095693d6f823b
-codeVerified: 2026-12-03T17:24:04.306Z
-codeVerifiedHash: 682095693d6f823b
+contentHash: 55f66d92210d19cc
+codeVerified: 2026-12-03T22:08:46.423Z
+codeVerifiedHash: 55f66d92210d19cc
 codeVerifiedClaims: 108
 ---
 
@@ -265,6 +265,7 @@ Large imports can trip the default budget. Raise `LUMIBASE_RATE_LIMIT_MAX` and p
 | `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT` | ✗ | `600` | Max requests per minute per client IP on the public deployment webhook (`/api/v1/deployments/webhook/*`), checked before the site's webhook secret is read (#867). Keyed by IP only, so cycling site ids shares one budget. Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. See [Deployment integrations](../features/deployment-integrations.md). |
 | `LUMIBASE_MARKETPLACE_RATE_LIMIT` | ✗ | `300` | Max requests per minute per client IP on the anonymous public marketplace catalog (`/api/v1/public/marketplace/*`, #645). Keyed by IP only. Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `MARKETPLACE_PUBLIC_CATALOG` | ✗ | (unset) | `true` turns on the anonymous public marketplace catalog (`/api/v1/public/marketplace/*`, #645). Unset → the route answers `404`, so an instance without marketplace configuration exposes no new anonymous surface. See [Marketplace › Public catalog API](../features/marketplace.md#public-catalog-api). |
+| `MARKETPLACE_UNPUBLISH_WINDOW_HOURS` | ✗ | `72` | Hours after a listing's first publish during which its owner may unpublish it whole (#646). After that, versions are yanked instead (`409 UNPUBLISH_WINDOW_EXPIRED`). Invalid → `72`. See [Marketplace › Version lifecycle](../features/marketplace.md#version-lifecycle-yank-unpublish-deprecate). |
 | `MARKETPLACE_PUBLIC_CORS_ORIGINS` | ✗ | (unset = any) | Comma-separated origins allowed to read the public marketplace catalog cross-origin. Responses never allow credentials. Unset or `*` → `Access-Control-Allow-Origin: *`. |
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Max requests per minute per client IP per site on `/api/v1/ai/*`, checked before authentication (#564). Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables; skipped when the client IP is unknown. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `LUMIBASE_NEGATIVE_CACHE_TTL` | ✗ | `30` | Tombstone TTL (seconds) for confirmed absences on public read paths, before ±20% jitter. `0` disables. |

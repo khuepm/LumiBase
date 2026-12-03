@@ -466,6 +466,16 @@ export const extensions = pgTable(
     enabledByDefault: boolean('enabled_by_default').default(false).notNull(),
     /** Timestamp of the last successful signature verification (drives badge). */
     verifiedAt: timestamp('verified_at'),
+    // Version lifecycle (#646). Published rows keep `published_at` for good so
+    // the (slug, version) unique index, slug ownership and the "never reuse a
+    // version number" rule keep holding after a yank or unpublish.
+    /** Yanked: hidden from new installs/catalog; existing installs keep running. */
+    yankedAt: timestamp('yanked_at'),
+    yankedReason: text('yanked_reason'),
+    /** Whole listing hidden (soft unpublish). Rows and history are kept. */
+    unpublishedAt: timestamp('unpublished_at'),
+    /** Listing-level `{ since, message, replacedBy? }`, mirrored on every row of the slug. */
+    deprecated: jsonb('deprecated'),
   },
   (t) => ({
     siteNameIdx: index('extensions_site_name_idx').on(t.siteId, t.name),

@@ -1,10 +1,10 @@
 ---
-version: 31
-lastUpdated: 2026-12-03T17:09:05.381Z
+version: 32
+lastUpdated: 2026-12-03T22:08:46.715Z
 sourceLang: en
-contentHash: 1ae8b985335a64d9
-codeVerified: 2026-12-03T17:09:05.381Z
-codeVerifiedHash: 1ae8b985335a64d9
+contentHash: 821f26d2f9bca297
+codeVerified: 2026-12-03T22:08:46.715Z
+codeVerifiedHash: 821f26d2f9bca297
 codeVerifiedClaims: 24
 ---
 
@@ -370,6 +370,7 @@ When seeding local/staging/prod, seed system collection permissions explicitly. 
 | `capabilities` | jsonb | granted subset of manifest |
 | `installedBy`, `installedAt` |
 | **Marketplace fields (POST-GA5)**: `signature`, `signatureAlg` (`ed25519`/`rsa-pss-sha256`), `publisherKeyId`, `publisher`, `marketplaceSlug`, `publishedAt`, `bundleSha256` |
+| **Version lifecycle (#646, migration 0059)**: `yankedAt`, `yankedReason` (one version hidden), `unpublishedAt` (whole listing hidden), `deprecated jsonb` (`{ since, message, replacedBy? }`). Rows keep `publishedAt`, so a version number is never reused. |
 
 Indexes: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`, and the partial unique `extensions_published_slug_version_unique` on `(marketplaceSlug, version)` where `siteId IS NULL AND publishedAt IS NOT NULL` (migration 0058): the global catalog holds one immutable row per published version.
 

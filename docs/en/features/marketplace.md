@@ -1,14 +1,14 @@
 ---
-version: 7
-lastUpdated: 2026-12-03T17:24:00.702Z
+version: 8
+lastUpdated: 2026-12-03T22:08:43.331Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: ff641133d06f6c89
+sourceHash: a7e0d13483b83b8e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T17:24:00.702Z
-codeVerifiedHash: ff641133d06f6c89
-codeVerifiedClaims: 44
+codeVerified: 2026-12-03T22:08:43.331Z
+codeVerifiedHash: a7e0d13483b83b8e
+codeVerifiedClaims: 56
 ---
 
 # Marketplace for Extensions
@@ -144,6 +144,26 @@ Rules:
 - A prerelease never sends update notifications and never appears in `/updates`.
 
 Only a moderator with the `extensions:configure` permission is allowed (missing → `403 FORBIDDEN`) — the same gate as `/submissions/:id/review`, since publishing writes the shared global catalog every tenant reads.
+
+## Version lifecycle (yank, unpublish, deprecate)
+
+Three publisher actions (#646) change a listing's state **without** breaking sites that already installed it:
+
+```
+POST /api/v1/marketplace/extensions/:slug/versions/:version/yank   { reason, disableInstalled? }
+POST /api/v1/marketplace/extensions/:slug/unpublish
+POST /api/v1/marketplace/extensions/:slug/deprecate                { message, replacedBy? } | { clear: true }
+```
+
+Implementation: `apps/cms/src/routes/marketplace-lifecycle.ts`, `apps/cms/src/services/marketplace-lifecycle.ts`. Migration `0059` adds `yanked_at`, `yanked_reason`, `unpublished_at`, `deprecated`.
+
+- **Immutable, version numbers never reused:** yank and unpublish only set a flag; the row keeps its `published_at`, so a used `(slug, version)` can never be published again (`409 VERSION_YANKED`, even with the same hash) and the slug stays with its owner. An unpublished listing accepts no new versions (`409 LISTING_UNPUBLISHED`).
+- **Yank** hides *one* version from the catalogs (authenticated and public), `/updates`, new installs and the official reconciler. `latestVersion` is recomputed from the remaining versions; with none left the listing disappears from the catalog (`listingState: "unlisted"`). Repeating a yank is idempotent and never overwrites the first reason. Download counts and votes stay with the slug.
+- **Installed sites keep running:** each site's admins are notified "version removed, upgrade to X"; `GET /marketplace/updates` additionally returns `yanked: { reason, yankedAt }` with `latestVersion` = the highest version still published (`null` when none). `disableInstalled: true` (a security yank) forces `enabled=false` on every site running that version and is audited.
+- **Unpublish** hides the whole listing, only within `MARKETPLACE_UNPUBLISH_WINDOW_HOURS` (default 72h) of its first publish; later → `409 UNPUBLISH_WINDOW_EXPIRED`, and versions are yanked one by one.
+- **Deprecate** attaches `deprecated: { since, message, replacedBy? }` to every row of the slug; the catalog returns a `deprecated` field so Studio/FE can warn (a manifest `marketplace.deprecated` is also read; the column wins). `clear: true` removes the notice.
+- **Only the slug owner may change state:** `extensions:configure` **and** an *owner proof* — an Ed25519 signature by a key of the publisher that owns the slug (the same identity rule as `SLUG_OWNED`; `lumibase-*` needs an official key) over the UTF-8 message `lumibase-marketplace-action/v1\n<yank|unpublish|deprecate>\n<slug>\n<version or *>\n<issuedAt ISO>`. The body carries `publisherKeyId`, `signature`, `issuedAt` (at most 5 minutes of skew). Errors: `400 PROOF_EXPIRED`, `403 PROOF_INVALID`, `403 NOT_SLUG_OWNER`, `404 NOT_FOUND`.
+- **Audit:** `marketplace_version_yanked`, `marketplace_listing_unpublished`, `marketplace_listing_deprecated`, `marketplace_listing_undeprecated` (uuidv7 id, with slug/version/reason/key).
 
 ## Roadmap
 
