@@ -1,10 +1,10 @@
 ---
-version: 30
-lastUpdated: 2026-11-29T15:16:57.799Z
+version: 31
+lastUpdated: 2026-12-03T17:05:43.026Z
 sourceLang: en
-contentHash: 629f67fb2e1ed0cf
-codeVerified: 2026-11-29T15:16:57.799Z
-codeVerifiedHash: 629f67fb2e1ed0cf
+contentHash: 8ef5e9a671758c24
+codeVerified: 2026-12-03T17:05:43.026Z
+codeVerifiedHash: 8ef5e9a671758c24
 codeVerifiedClaims: 24
 ---
 
@@ -40,6 +40,7 @@ Schema files are split by domain:
 | `activation.ts` | `lumibase_activation_milestones`, `lumibase_telemetry_state` |
 | `personalisation.ts` | `lumibase_audiences`, `lumibase_content_variants`, `lumibase_variant_exposures` |
 | `experiments.ts` | `lumibase_experiments`, `lumibase_experiment_arms`, `lumibase_experiment_participants` |
+| `instance.ts` | `lumibase_instance_provisionings` |
 
 Migrations live in `packages/database/migrations/` and `packages/database/drizzle/`.
 
@@ -52,6 +53,9 @@ Migrations live in `packages/database/migrations/` and `packages/database/drizzl
 
 ### `organization_members`
 - `userId`, `organizationId`, `role`, `createdAt`; composite PK `(userId, organizationId)`. Role CHECK: `owner`, `admin`, `billing`, `member`. Roles use the fixed `canOrg` matrix, not site policies. Organization tables have RLS using `lumibase.organization_id`.
+
+### `instance_provisionings` (`instance.ts`, migration `0058`)
+- Receipt of one instance-plane provisioning (ADR-013 §6): `id` text PK (nanoid), `idempotencyKey` (unique), `fingerprint` (sha256 of the validated payload), `organizationId` FK to `organizations` with delete CASCADE, `siteId`, `ownerUserId`, `credentialFingerprint` (8 hex chars, never the credential), `responseStatus`, `response` jsonb, `createdAt`. Written in the same transaction as the rows it describes. Platform table with no site scope: RLS is enabled and forced with no policy, so only the system role reads or writes it.
 
 ### `sites`
 - `organizationId` is a required FK to `organizations` with delete RESTRICT. Migration `0024_organizations` backfills existing sites into the `default` organization before enforcing NOT NULL. Setup creates the personal organization and its bootstrap owner before creating the default site.

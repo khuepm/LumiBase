@@ -220,6 +220,14 @@ ALTER TABLE lumibase_ops_errors ENABLE ROW LEVEL SECURITY;
 ALTER TABLE lumibase_ops_errors FORCE ROW LEVEL SECURITY;
 
 -- =============================================================================
+-- Instance-plane provisioning receipts (#1108) — platform table, no site scope.
+-- RLS on and forced with NO policy: the app role sees no rows; only the
+-- BYPASSRLS system role (the instance provisioning route) reads or writes it.
+-- =============================================================================
+ALTER TABLE lumibase_instance_provisionings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE lumibase_instance_provisionings FORCE ROW LEVEL SECURITY;
+
+-- =============================================================================
 -- Core user identities are global; site and key rows have two possible scopes.
 -- =============================================================================
 -- lumibase_users: intentionally excluded from site-scoped RLS.

@@ -1,11 +1,11 @@
 ---
-version: 68
-lastUpdated: 2026-12-01T01:39:10.059Z
+version: 69
+lastUpdated: 2026-12-03T17:05:39.710Z
 sourceLang: en
-contentHash: ec2ac0ecfeb9a915
-codeVerified: 2026-12-01T01:39:10.059Z
-codeVerifiedHash: ec2ac0ecfeb9a915
-codeVerifiedClaims: 766
+contentHash: 3606397afe397012
+codeVerified: 2026-12-03T17:05:39.710Z
+codeVerifiedHash: 3606397afe397012
+codeVerifiedClaims: 772
 ---
 
 # Hono API Specification — LumiBase
@@ -549,6 +549,34 @@ Organization MCP is off until `settings.contentOs.mcp.allowOrganizationTools=tru
 Approval rechecks live requester access and the human decider's authority. Execution and the receipt commit atomically. Repeating the same decision returns the existing receipt; a conflicting decision returns `409 APPROVAL_ALREADY_DECIDED`. A revoked requester cannot be approved (`409 REQUESTER_REVOKED`), but can be rejected. Deleting a transfer destination does not prevent rejecting its pending request or replaying an already committed receipt. Pending transfer execution still requires both organizations and their human owner. Disabling MCP blocks approval (`403 MCP_DISABLED`) without blocking rejection. Discovery with MCP disabled returns `404 MCP_DISABLED`. See [Organization settings](../features/organizations.md) and [MCP](../mcp/index.md).
 
 Organization errors additionally include `400 VALIDATION`, `400 SCOPE_NOT_ALLOWED`, `403 ORGANIZATION_FORBIDDEN`, `403 ORG_SIGNUP_DISABLED`, `403 SITE_NOT_IN_ORGANIZATION`, `404 NOT_FOUND`, `409 LAST_OWNER`, `409 ORGANIZATION_NOT_EMPTY`, and `409 CONFLICT`.
+
+### Instance-plane provisioning (ADR-013 §6)
+
+`POST /api/v1/instance/organizations` creates an organization with its first site in one transaction. It is not a tenant route: no `X-Lumi-Site`, no session, no API key. The caller sends `Authorization: Bearer <LUMIBASE_INSTANCE_TOKEN>` and a required `Idempotency-Key` header (8–128 visible ASCII characters). Without `LUMIBASE_INSTANCE_TOKEN` configured, or with a wrong credential, the route answers `404 NOT_FOUND`. This is the only route of the instance plane: it creates, and nothing under `/api/v1/instance` reads, updates or deletes.
+
+```json
+{
+  "organization": { "slug": "acme", "name": "Acme" },
+  "site": { "id": "acme-main", "name": "Acme" },
+  "owner": { "email": "owner@acme.example" },
+  "subdomain": "acme",
+  "inviteOrigin": "https://studio.example.com"
+}
+```
+
+`site.id`, `subdomain` and `inviteOrigin` are optional; unknown fields are rejected. The response is `201` with `{ data: { organization: { id, slug, name }, site: { id, name }, owner: { userId, email, role: "owner", created }, subdomain: { id, hostname } | null } }`.
+
+| Case | Response |
+|---|---|
+| First request with a key | `201`; user (created as a pending invitation, or an existing account linked), organization, `owner` membership, first site with its roles and the optional subdomain commit together |
+| Same key, same payload | `201` with the stored result and `Idempotency-Replayed: true`; nothing new is created |
+| Same key, different payload | `422 IDEMPOTENCY_KEY_REUSED` |
+| Missing or malformed key | `400 IDEMPOTENCY_KEY_REQUIRED` |
+| Slug, site id or subdomain already used (including a concurrent request that committed first) | `409 ORGANIZATION_SLUG_TAKEN` / `409 SITE_ID_TAKEN` / `409 DOMAIN_TAKEN`; nothing is created |
+| Owner email matches an account whose mailbox is unproven, or that is not active | `409 OWNER_NOT_ELIGIBLE` |
+| Over the per-IP limit (`LUMIBASE_INSTANCE_RATE_LIMIT`, default 30/min) | `429 RATE_LIMITED`; `503 RATE_LIMIT_UNAVAILABLE` when the limiter cannot answer |
+
+A refused request stores nothing, so its key can be reused. A new owner account has no password: when `inviteOrigin` is an origin the instance already trusts and email is configured, the owner receives the same accept-invite link as a teammate invite. Each provisioning writes one `instance_organization_provisioned` audit row with `organizationId` and a non-secret fingerprint of the credential.
 
 ---
 

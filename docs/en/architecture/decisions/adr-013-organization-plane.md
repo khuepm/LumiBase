@@ -1,17 +1,18 @@
 ---
-version: 3
-lastUpdated: 2026-11-10T05:40:28.449Z
+version: 4
+lastUpdated: 2026-12-03T17:05:39.148Z
 sourceLang: en
-contentHash: 245bc974d50d4f04
-codeVerified: 2026-11-10T05:40:28.449Z
-codeVerifiedHash: 245bc974d50d4f04
-codeVerifiedClaims: 42
+contentHash: 06aca011de1476e7
+codeVerified: 2026-12-03T17:05:39.148Z
+codeVerifiedHash: 06aca011de1476e7
+codeVerifiedClaims: 50
 ---
 
 # ADR-013: Organization plane (tenant hierarchy and scope-typed credentials)
 
 **Date:** 2026-11-09
 **Status:** Accepted
+**Amended:** 2026-12-03 — §6 instance-plane provisioning (#1108)
 
 ## Context
 
@@ -231,6 +232,49 @@ Rules:
   (`apps/cms/src/modules/setup/site-constants.ts`); this ADR does not move
   them. A later ADR may lift them to an `instance_settings` table.
 
+#### Amendment (#1108): instance-plane provisioning of a new organization
+
+"Organization mutations always require a human decision" keeps holding for
+every existing organization. One operation is exempt, and only this one:
+**creating a new organization together with its first site**.
+
+```
+POST /api/v1/instance/organizations     Authorization: Bearer <LUMIBASE_INSTANCE_TOKEN>
+                                        Idempotency-Key: <8-128 chars>
+```
+
+- **Creation only.** The route creates the owner account (or links an existing
+  one whose mailbox is proven), the organization, the `owner` membership, the
+  first site and an optional free subdomain. The instance plane has no read,
+  update or delete: every other method or path under `/api/v1/instance`
+  answers `404`. Nothing that already exists can be changed through it — a
+  taken slug, site id or hostname is a `409`, never an overwrite.
+- **Instance-plane credential only.** The caller presents
+  `LUMIBASE_INSTANCE_TOKEN`, a static secret of the deployment's operator
+  (`apps/cms/src/modules/instance/token.ts`). It is not a session, not an
+  `lbo_` key and not an `lbk_` key, and none of those are accepted. Unset or
+  shorter than 32 characters, the plane does not exist (`404`). The comparison
+  is constant-time, and a per-IP rate limit runs before it and before any
+  database statement. The credential grants nothing inside the organization
+  it created: follow-up changes go through the organization plane (§2–§5),
+  with a human decision.
+- **Audited.** The audit row (`instance_organization_provisioned`, with
+  `organizationId`, the site, the owner and an 8-hex-character SHA-256 prefix
+  that identifies the credential) is written in the same transaction as the
+  rows it describes, so a committed provisioning always has it. The credential
+  itself reaches no log line, audit row or table.
+- **Atomic and idempotent.** One transaction on the system connection; a
+  failure leaves nothing behind. `Idempotency-Key` is required: a replay
+  returns the stored result and creates nothing, the same key with another
+  payload is refused (`422`), and of several concurrent requests for one slug
+  exactly one commits.
+
+Why this does not weaken the model: a brand-new organization has no data, no
+members and no keys to protect, so the human decision that guards mutations of
+an existing tenant has nothing to guard yet. The decision is made once, by the
+operator, when the credential is configured. The scope-typing rule of §3 is
+kept — the instance credential is a third type and can call only its own tier.
+
 ## Consequences
 
 **Positive**
@@ -267,9 +311,10 @@ Rules:
 
 - Credential scope is tested in `apps/cms/src/__tests__/auth-middleware-matrix.test.ts` and real organization API integration tests. Site credentials cannot enter the organization plane; organization keys cannot access foreign sites.
 - Hotfix #628 landed on main first; Phase 2 removed the legacy test-only admin site routes in #666.
-- Organization mutations always require a human decision. Migration `0025_organization_approvals` stores an organization parent and requester; authorization is rechecked and the mutation/receipt commit atomically. A minted key's plaintext is returned once, in the approver's decide response; the stored receipt keeps only key metadata (`tokenRedacted: true`), also on read and replay. `organizationId` and run ids are present in audit metadata.
+- Organization mutations always require a human decision; the only exception is creating a new organization with its first site through the instance plane (§6 amendment). Migration `0025_organization_approvals` stores an organization parent and requester; authorization is rechecked and the mutation/receipt commit atomically. A minted key's plaintext is returned once, in the approver's decide response; the stored receipt keeps only key metadata (`tokenRedacted: true`), also on read and replay. `organizationId` and run ids are present in audit metadata.
 - An organization key cannot change who holds authority. Member writes, organization-key writes and `PATCH /orgs/:orgId` require a user session; a key requests them through MCP approval. Without this, the admin role would let a leaked key add its holder as a human admin, mint keys that outlive its revocation, or enable its own MCP tools.
 - Transfer requires the same human owner in both organizations. Organization keys may mint site keys for owned sites, but never gain owner authority. Only owners may rename the personal organization's `default` slug; it is reusable afterward.
+- Instance-plane provisioning is covered by `apps/cms/src/modules/instance/__tests__/provisioning.db.integration.test.ts` on a real database (replay, conflicting replay, two concurrent requests for one slug, full rollback) and `routes.test.ts` (unset credential → 404, rate limit before the database, creation only).
 - Password login/refresh still require a live site. An organization with no sites remains accessible with a valid organization key or Studio session; fully site-free human recovery is separate instance-level work (backlog B196). Keep a recovery credential or restore a backup.
 
 ## Alternatives considered

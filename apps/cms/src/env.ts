@@ -187,6 +187,15 @@ export interface Bindings {
    * → the plane answers 404 everywhere.
    */
   LUMIBASE_OPS_TOKEN?: string;
+  /**
+   * Instance-plane credential (#1108, ADR-013 §6): static bearer secret
+   * (≥ 32 chars) that may create an organization with its first site through
+   * `POST /api/v1/instance/organizations` — creation only. Unset or shorter
+   * → the plane answers 404 everywhere.
+   */
+  LUMIBASE_INSTANCE_TOKEN?: string;
+  /** Requests/min/IP on the instance plane (default 30; the limiter cannot be turned off). */
+  LUMIBASE_INSTANCE_RATE_LIMIT?: string;
   /** Delivery API shared-cache lifetime in seconds (`0` disables public caching). Default 60. */
   LUMIBASE_DELIVER_SMAXAGE?: string;
   /** Delivery API stale-while-revalidate window in seconds. Default 300. */

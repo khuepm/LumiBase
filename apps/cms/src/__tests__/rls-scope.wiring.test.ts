@@ -232,6 +232,7 @@ const ROUTER_DB_CLASS: Record<string, { class: RouterClass; file?: string; note?
     note: 'operator token gate; ops_errors on the system connection, diagnostics/probe on both (no row data)',
   },
   '/api/v1/setup': { class: 'system', file: 'modules/setup/routes.ts' },
+  '/api/v1/instance': { class: 'system', file: 'modules/instance/routes.ts', note: 'instance credential gate + rate limit run before withSystemDb (#1108)' },
   '/api/v1/admin/security': { class: 'system', file: 'modules/recovery/routes.ts' },
   '/scim/v2': { class: 'system' },
   '/api/v1/deployments/webhook': { class: 'self-scoped', file: 'routes/deployments.ts' },

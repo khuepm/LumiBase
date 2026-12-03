@@ -17,7 +17,7 @@
  * e.g. an SSO JIT account created from an IdP `email` claim nobody verified.
  */
 
-import { and, eq, ne, sql } from 'drizzle-orm';
+import { and, eq, ne, sql, type SQL } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { LEGACY_EXTERNAL_ID_ISSUER, userIdentities, userSites, users, type Database } from '@lumibase/database';
 
@@ -133,24 +133,42 @@ const publicColumns = {
   status: users.status,
 };
 
+/**
+ * Find the account an address resolves to, or create a pending invitation
+ * placeholder for it. Runs inside the caller's transaction, so the account
+ * commits together with whatever it is being bound to (a site membership
+ * here, an organization owner in instance-plane provisioning, #1108).
+ *
+ * An existing account is returned only when its mailbox is proven (#856).
+ * `where` comes from {@link emailLookup} so the match is identity-aware.
+ */
+export async function findOrCreateInvitedAccount(
+  tx: Pick<Database, 'select' | 'insert'>,
+  email: string,
+  where: SQL,
+): Promise<{ ok: true; user: InvitedUser; created: boolean } | { ok: false; code: 'INVITEE_EMAIL_UNVERIFIED' }> {
+  const [existing] = await tx.select(publicColumns).from(users).where(where).limit(1);
+  if (existing) {
+    if (!(await isInviteBindable(tx, existing.id))) return { ok: false, code: 'INVITEE_EMAIL_UNVERIFIED' };
+    return { ok: true, user: existing, created: false };
+  }
+  const [user] = await tx
+    .insert(users)
+    .values({ email, externalId: `${INVITE_PLACEHOLDER_PREFIX}${nanoid()}`, status: 'invited' })
+    .returning(publicColumns);
+  if (!user) throw new Error('invite: user insert returned no row');
+  return { ok: true, user, created: true };
+}
+
 async function attempt(
   db: Database,
   input: { siteId: string; email: string; roleId?: string },
 ): Promise<{ user: InvitedUser; created: boolean }> {
   const { where } = await emailLookup(db, input.email);
   return db.transaction(async (tx) => {
-    const [existing] = await tx.select(publicColumns).from(users).where(where).limit(1);
-    if (existing && !(await isInviteBindable(tx, existing.id))) throw new InviteeEmailUnverified();
-    let user = existing;
-    let created = false;
-    if (!user) {
-      [user] = await tx
-        .insert(users)
-        .values({ email: input.email, externalId: `${INVITE_PLACEHOLDER_PREFIX}${nanoid()}`, status: 'invited' })
-        .returning(publicColumns);
-      created = true;
-    }
-    if (!user) throw new Error('invite: user insert returned no row');
+    const account = await findOrCreateInvitedAccount(tx, input.email, where);
+    if (!account.ok) throw new InviteeEmailUnverified();
+    const { user, created } = account;
     // Already a member → no-op. A different alias of an existing member on a
     // strict site raises `user_sites_site_identity_unique` instead.
     await tx

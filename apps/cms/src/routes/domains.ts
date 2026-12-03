@@ -15,6 +15,7 @@ import {
   isHostnameLive,
 } from '../services/domains/cloudflare-saas';
 import { deleteHostMapping, putHostMapping } from '../services/domains/host-cache';
+import { insertSiteDomain } from '../services/domains/site-domain-rows';
 
 /**
  * Custom domains & free `*.lumibase.dev` subdomains (Enterprise feature).
@@ -120,20 +121,17 @@ domainsRouter.post('/', async (c) => {
 
   let row: DomainRow | undefined;
   try {
-    [row] = await db
-      .insert(siteDomains)
-      .values({
-        siteId,
-        hostname,
-        kind: input.kind,
-        status,
-        statusReason,
-        sslStatus,
-        cfHostnameId,
-        verification: { records },
-        verifiedAt: status === 'active' ? new Date() : null,
-      })
-      .returning();
+    row = await insertSiteDomain(db, {
+      siteId,
+      hostname,
+      kind: input.kind,
+      status,
+      statusReason,
+      sslStatus,
+      cfHostnameId,
+      verification: { records },
+      verifiedAt: status === 'active' ? new Date() : null,
+    });
   } catch (err) {
     if (isUniqueViolation(err)) {
       return c.json(

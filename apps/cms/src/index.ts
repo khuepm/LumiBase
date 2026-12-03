@@ -92,6 +92,7 @@ import { marketplaceRouter } from './routes/marketplace';
 import { materializeRouter } from './routes/materialize';
 import { metricsRouter, withMetrics } from './routes/metrics';
 import { searchRouter } from './routes/search';
+import { instanceRouter } from './modules/instance/routes';
 import { scimRouter } from './routes/scim';
 import { scimAdminRouter } from './routes/scim-admin';
 import { settingsRouter } from './routes/settings';
@@ -221,6 +222,12 @@ app.route('/metrics', metricsRouter);
 // static `LUMIBASE_OPS_TOKEN` inside the router (unset → 404); not a tenant
 // route, so it is mounted outside `api` (no withTenant/withAuth).
 app.route('/api/v1/ops', opsRouter);
+// Instance plane (#1108, ADR-013 §6): idempotent creation of an organization
+// with its first site. Gated by the static `LUMIBASE_INSTANCE_TOKEN` inside the
+// router (unset → 404), rate-limited before any database statement, and
+// creation-only — every other method or path under the prefix is 404. Not a
+// tenant route; the router opens the system connection itself, after the gate.
+app.route('/api/v1/instance', instanceRouter);
 // Comprehensive health check — tests DB, cache, search, storage, queue connectivity.
 app.route('/health', healthRouter);
 // Serves interactive auth testing page

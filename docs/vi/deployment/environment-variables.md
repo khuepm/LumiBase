@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 30
-lastUpdated: 2026-12-01T01:39:09.433Z
+version: 31
+lastUpdated: 2026-12-03T17:05:39.381Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 99b428ed1210ec65
+sourceHash: 3d7b473259f84e53
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-01T01:39:09.433Z
-codeVerifiedHash: 99b428ed1210ec65
-codeVerifiedClaims: 106
+codeVerified: 2026-12-03T17:05:39.381Z
+codeVerifiedHash: 3d7b473259f84e53
+codeVerifiedClaims: 112
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -135,6 +135,8 @@ closed với `500` chứ không phải một lỗi có mã.
 | `DATABASE_SSL` | ✗ | `true` để bắt buộc SSL cho kết nối DB |
 | `LUMIBASE_DB_RLS` | ✗ | Scope RLS trên request path: `off` (mặc định) hoặc `enforce`. Giá trị khác thì fail closed (lỗi khởi động trên Docker, `503 RLS_MISCONFIGURED` trên Workers). Xem [Scope RLS trên request path](../features/rls-request-scope.md) |
 | `LUMIBASE_OPS_TOKEN` | ✗ | Secret bearer tĩnh (≥ 32 ký tự) cho mặt phẳng chẩn đoán vận hành chỉ-đọc `/api/v1/ops/*` và tra cứu lỗi đã ghi lại. Không đặt hoặc ngắn hơn: mặt phẳng trả 404 ở mọi nơi. Xem [Chẩn đoán vận hành](../features/ops-diagnostics.md) |
+| `LUMIBASE_INSTANCE_TOKEN` | ✗ | Secret bearer tĩnh (≥ 32 ký tự) của operator vận hành instance. Cho phép đúng một thao tác: `POST /api/v1/instance/organizations` (tạo organization cùng site đầu tiên; chỉ tạo mới). Không đặt hoặc ngắn hơn: instance plane trả 404 ở mọi nơi. Xem [ADR-013 §6](../architecture/decisions/adr-013-organization-plane.md) |
+| `LUMIBASE_INSTANCE_RATE_LIMIT` | ✗ | Số request mỗi phút theo IP trên instance plane (mặc định: `30`). `0` hoặc giá trị không hợp lệ quay về mặc định; limiter này không tắt được, và trả `503` khi rate limiter không khả dụng |
 | `DATABASE_SYSTEM_URL` | Khi `LUMIBASE_DB_RLS=enforce` (Docker) | Chuỗi kết nối của system role (`BYPASSRLS`) cho worker, cron và route hệ thống. Không đặt: các đường đó dùng `DATABASE_URL`. Cũng đọc được từ `DATABASE_SYSTEM_URL_FILE` |
 
 Với Cloudflare Workers, dùng binding `HYPERDRIVE` (xem [Binding Cloudflare](#binding-cloudflare)).

@@ -1,7 +1,7 @@
 import { organizationApprovalsRouter } from './organization-approvals';
 import { OrganizationError as OrgError, organizationFail as fail, organizationKeyView as keyView,
   lockOrganization as lockOrg, ensureAnotherOrganizationOwner as ensureAnotherOwner,
-  executeOrganizationMutation, organizationActorFromAuth } from '../services/organization-operations';
+  executeOrganizationMutation, organizationActorFromAuth, createOrganizationWithOwner } from '../services/organization-operations';
 import { Hono, type MiddlewareHandler } from 'hono';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { organizations, organizationMembers, sites, users, apiKeys } from '@lumibase/database';
@@ -97,11 +97,7 @@ orgsRouter.post('/', async (c) => {
   if (!user || (!user.bootstrap && !(c.env.LUMIBASE_ALLOW_ORG_SIGNUP === 'true' && studio))) {
     return c.json({ errors: [{ code: 'ORG_SIGNUP_DISABLED' }] }, 403);
   }
-  const org = await db.transaction(async (tx) => {
-    const [created] = await tx.insert(organizations).values(input.data).returning();
-    await tx.insert(organizationMembers).values({ organizationId: created!.id, userId: auth.userId!, role: 'owner' });
-    return created!;
-  });
+  const org = await db.transaction((tx) => createOrganizationWithOwner(tx, input.data, auth.userId!));
   recordUsage({ kind: USAGE_KINDS.seatChange, quantity: 1, unit: 'count', siteId: null, organizationId: org.id });
   return c.json({ data: { ...org, role: 'owner' } }, 201);
 });

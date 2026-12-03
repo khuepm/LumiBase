@@ -1,20 +1,21 @@
 ---
-version: 3
-lastUpdated: 2026-11-10T05:40:28.449Z
+version: 4
+lastUpdated: 2026-12-03T17:05:39.148Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 245bc974d50d4f04
+sourceHash: 06aca011de1476e7
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-10T05:40:28.449Z
-codeVerifiedHash: 245bc974d50d4f04
-codeVerifiedClaims: 42
+codeVerified: 2026-12-03T17:05:39.148Z
+codeVerifiedHash: 06aca011de1476e7
+codeVerifiedClaims: 50
 ---
 
 # ADR-013: Organization plane (phân cấp tenant và credential phân loại theo phạm vi)
 
 **Date:** 2026-11-09
 **Status:** Accepted
+**Amended:** 2026-12-03 — §6 cấp phát ở instance plane (#1108)
 
 ## Context
 
@@ -226,6 +227,49 @@ Quy tắc:
   (`apps/cms/src/modules/setup/site-constants.ts`); ADR này không dời chúng.
   Một ADR sau có thể nâng lên bảng `instance_settings`.
 
+#### Bổ sung (#1108): cấp phát organization mới ở instance plane
+
+"Thao tác ghi organization luôn cần người quyết định" vẫn đúng với mọi
+organization đã tồn tại. Có một thao tác được miễn, và chỉ một thao tác này:
+**tạo một organization mới cùng với site đầu tiên của nó**.
+
+```
+POST /api/v1/instance/organizations     Authorization: Bearer <LUMIBASE_INSTANCE_TOKEN>
+                                        Idempotency-Key: <8-128 chars>
+```
+
+- **Chỉ tạo mới.** Route tạo tài khoản owner (hoặc gắn một tài khoản có sẵn
+  đã chứng minh được hộp thư), organization, membership `owner`, site đầu
+  tiên và một subdomain miễn phí tùy chọn. Instance plane không có đọc, sửa
+  hay xóa: mọi method hoặc path khác dưới `/api/v1/instance` trả `404`.
+  Không thể thay đổi thứ đã tồn tại qua đường này — slug, site id hoặc
+  hostname đã có người dùng là `409`, không bao giờ ghi đè.
+- **Chỉ credential của instance plane.** Bên gọi trình
+  `LUMIBASE_INSTANCE_TOKEN`, một secret tĩnh của operator vận hành deployment
+  (`apps/cms/src/modules/instance/token.ts`). Nó không phải session, không
+  phải key `lbo_` và không phải key `lbk_`, và không loại nào trong số đó được
+  chấp nhận. Không đặt hoặc ngắn hơn 32 ký tự thì plane không tồn tại (`404`).
+  Phép so sánh chạy trong thời gian hằng, và rate limit theo IP chạy trước nó
+  cũng như trước mọi câu lệnh database. Credential không cho quyền gì bên
+  trong organization vừa tạo: thay đổi tiếp theo đi qua organization plane
+  (§2–§5), có người quyết định.
+- **Có audit.** Dòng audit (`instance_organization_provisioned`, kèm
+  `organizationId`, site, owner và tiền tố SHA-256 dài 8 ký tự hex để nhận
+  diện credential) được ghi trong cùng transaction với các dòng mà nó mô tả,
+  nên lần cấp phát nào đã commit cũng có dòng này. Bản thân credential không
+  xuất hiện ở dòng log, dòng audit hay bảng nào.
+- **Nguyên tử và idempotent.** Một transaction trên system connection; lỗi
+  thì không để lại gì. `Idempotency-Key` là bắt buộc: gửi lại trả về kết quả
+  đã lưu và không tạo thêm gì, cùng key với payload khác bị từ chối (`422`),
+  và trong nhiều request đồng thời cho một slug chỉ đúng một request commit.
+
+Vì sao điều này không làm yếu mô hình: organization vừa tạo chưa có dữ liệu,
+thành viên hay key nào cần bảo vệ, nên quyết định của con người — thứ canh
+giữ thao tác ghi trên tenant đã tồn tại — chưa có gì để canh. Quyết định được
+đưa ra một lần, bởi operator, khi cấu hình credential. Quy tắc phân loại theo
+scope ở §3 được giữ nguyên — credential của instance là loại thứ ba và chỉ
+gọi được tầng của chính nó.
+
 ## Consequences
 
 **Tích cực**
@@ -262,9 +306,10 @@ Quy tắc:
 
 - Phạm vi credential có test tại `apps/cms/src/__tests__/auth-middleware-matrix.test.ts` và integration API organization với database thật. Credential site không vào được organization plane; organization key không truy cập site ngoài organization.
 - Hotfix #628 lên main trước; Phase 2 gỡ các route admin site chỉ phục vụ test trong #666.
-- Thao tác ghi organization luôn cần người quyết định. Migration `0025_organization_approvals` lưu cha organization và bên yêu cầu; quyền được kiểm tra lại và thao tác/biên nhận commit nguyên tử. Key mới ở dạng rõ chỉ được trả một lần, trong response decide của người duyệt; biên nhận được lưu chỉ giữ metadata của key (`tokenRedacted: true`), kể cả khi đọc lại và replay. Metadata audit có `organizationId` và run id.
+- Thao tác ghi organization luôn cần người quyết định; ngoại lệ duy nhất là tạo organization mới cùng site đầu tiên qua instance plane (bổ sung §6). Migration `0025_organization_approvals` lưu cha organization và bên yêu cầu; quyền được kiểm tra lại và thao tác/biên nhận commit nguyên tử. Key mới ở dạng rõ chỉ được trả một lần, trong response decide của người duyệt; biên nhận được lưu chỉ giữ metadata của key (`tokenRedacted: true`), kể cả khi đọc lại và replay. Metadata audit có `organizationId` và run id.
 - Organization key không thể thay đổi ai nắm quyền. Thao tác ghi thành viên, ghi organization key và `PATCH /orgs/:orgId` yêu cầu phiên người dùng; key yêu cầu chúng qua MCP approval. Nếu không, vai trò admin cho phép key bị lộ thêm người giữ nó làm admin, tạo key tồn tại lâu hơn việc thu hồi nó, hoặc tự bật tool MCP của mình.
 - Chuyển site cần cùng một người là owner cả hai organization. Organization key được tạo site key cho site thuộc quyền nhưng không nhận quyền owner. Chỉ owner được đổi slug `default` của personal organization; slug có thể dùng lại sau đó.
+- Cấp phát ở instance plane được phủ bởi `apps/cms/src/modules/instance/__tests__/provisioning.db.integration.test.ts` trên database thật (gửi lại, gửi lại xung đột, hai request đồng thời cho một slug, rollback toàn bộ) và `routes.test.ts` (không đặt credential → 404, rate limit trước database, chỉ tạo mới).
 - Đăng nhập/gia hạn bằng mật khẩu vẫn cần site tồn tại. Organization không có site vẫn truy cập được bằng organization key hoặc phiên Studio còn hiệu lực; phục hồi hoàn toàn không phụ thuộc site là công việc instance riêng (backlog B196). Giữ credential phục hồi hoặc khôi phục backup.
 
 ## Alternatives considered

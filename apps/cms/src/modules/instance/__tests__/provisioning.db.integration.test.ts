@@ -1,0 +1,280 @@
+/**
+ * Instance-plane provisioning against a real PostgreSQL (#1108): atomicity,
+ * idempotent replay, the conflicting-replay refusal and the two races the
+ * issue names. Concurrency here is real — two requests on two pooled
+ * connections — so the outcome is decided by the database, not by a mock.
+ */
+import { Hono } from 'hono';
+import { and, eq, inArray, like, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  auditLog, instanceProvisionings, organizationMembers, organizations, roles, siteDomains, sites, userSites, users,
+  type Database,
+} from '@lumibase/database';
+import { MemoryCacheProvider, MemoryRateLimiter } from '@lumibase/runtime';
+import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
+import type { AppEnv } from '../../../env';
+import { hostKey } from '../../../services/domains/host-cache';
+import { INSTANCE_PROVISION_AUDIT_EVENT } from '../provisioning';
+import { instanceRouter } from '../routes';
+import { instanceCredentialFingerprint } from '../token';
+
+const TOKEN = 'instance-token-for-tests-0123456789abcdef';
+const P = 'i1108';
+const SUFFIX = 'i1108.example.test';
+const EMAIL = (name: string) => `${P}-${name}@example.test`;
+
+type Result = {
+  organization: { id: string; slug: string; name: string };
+  site: { id: string; name: string };
+  owner: { userId: string; email: string; role: string; created: boolean };
+  subdomain: { id: string; hostname: string } | null;
+};
+
+describe.skipIf(!hasDbIntegrationUrl)('instance-plane provisioning (real PostgreSQL)', () => {
+  let db: Database;
+  let app: Hono<AppEnv>;
+  const cache = new MemoryCacheProvider();
+
+  const body = (slug: string, extra: Record<string, unknown> = {}) => ({
+    organization: { slug: `${P}-${slug}`, name: `Org ${slug}` },
+    site: { id: `${P}-${slug}-site`, name: `Site ${slug}` },
+    owner: { email: EMAIL(slug) },
+    ...extra,
+  });
+  const post = (key: string | null, payload: unknown, token = TOKEN) =>
+    app.request('/api/v1/instance/organizations', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`, 'content-type': 'application/json',
+        ...(key === null ? {} : { 'idempotency-key': key }),
+      },
+      body: JSON.stringify(payload),
+    }, { LUMIBASE_INSTANCE_TOKEN: TOKEN, LUMIBASE_FREE_DOMAIN_SUFFIX: SUFFIX, LUMIBASE_INSTANCE_RATE_LIMIT: '100000' } as AppEnv['Bindings']);
+  const data = async (res: Response) => ((await res.json()) as { data: Result }).data;
+  const errorCode = async (res: Response) => ((await res.json()) as { errors: { code: string }[] }).errors[0]!.code;
+
+  async function counts() {
+    const orgs = await db.select({ id: organizations.id }).from(organizations).where(like(organizations.slug, `${P}-%`));
+    const orgIds = orgs.map((o) => o.id);
+    const siteRows = await db.select({ id: sites.id }).from(sites).where(like(sites.id, `${P}-%`));
+    const userRows = await db.select({ id: users.id }).from(users).where(like(users.email, `${P}-%`));
+    const domains = await db.select({ id: siteDomains.id }).from(siteDomains).where(like(siteDomains.hostname, `%.${SUFFIX}`));
+    const members = orgIds.length
+      ? await db.select({ id: organizationMembers.userId }).from(organizationMembers).where(inArray(organizationMembers.organizationId, orgIds))
+      : [];
+    const receipts = await db.select({ id: instanceProvisionings.id }).from(instanceProvisionings)
+      .where(like(instanceProvisionings.idempotencyKey, `${P}-%`));
+    const audits = await db.select({ id: auditLog.id }).from(auditLog).where(and(
+      eq(auditLog.event, INSTANCE_PROVISION_AUDIT_EVENT), like(sql`${auditLog.metadata}->>'organizationSlug'`, `${P}-%`)));
+    return {
+      organizations: orgs.length, sites: siteRows.length, users: userRows.length, domains: domains.length,
+      members: members.length, receipts: receipts.length, audits: audits.length,
+    };
+  }
+  async function cleanup() {
+    await db.delete(auditLog).where(and(
+      eq(auditLog.event, INSTANCE_PROVISION_AUDIT_EVENT), like(sql`${auditLog.metadata}->>'organizationSlug'`, `${P}-%`)));
+    await db.delete(sites).where(like(sites.id, `${P}-%`));
+    await db.delete(organizations).where(like(organizations.slug, `${P}-%`));
+    await db.delete(instanceProvisionings).where(like(instanceProvisionings.idempotencyKey, `${P}-%`));
+    await db.delete(users).where(like(users.email, `${P}-%`));
+  }
+
+  beforeAll(async () => {
+    db = await connectDbIntegration('instance-provisioning');
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    app = new Hono<AppEnv>();
+    const rateLimiter = new MemoryRateLimiter();
+    app.use('*', async (c, next) => {
+      c.set('ip', '203.0.113.9'); c.set('userAgent', 'instance-test'); c.set('requestId', 'req_i1108');
+      c.set('db', db); c.set('runtime', { cache, rateLimiter } as never);
+      await next();
+    });
+    app.route('/api/v1/instance', instanceRouter);
+  });
+  beforeEach(cleanup);
+  afterAll(async () => { vi.restoreAllMocks(); if (db) await cleanup(); });
+
+  it('creates owner, organization, membership, first site and subdomain in one go, and audits it', async () => {
+    const cacheSet = vi.spyOn(cache, 'set');
+    const res = await post(`${P}-key-create`, body('create', { subdomain: 'I1108-Create' }));
+    expect(res.status).toBe(201);
+    expect(res.headers.get('idempotency-replayed')).toBeNull();
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    const out = await data(res);
+    expect(out).toMatchObject({
+      organization: { slug: `${P}-create`, name: 'Org create' },
+      site: { id: `${P}-create-site`, name: 'Site create' },
+      owner: { email: EMAIL('create'), role: 'owner', created: true },
+      subdomain: { hostname: `i1108-create.${SUFFIX}` },
+    });
+
+    const [owner] = await db.select().from(users).where(eq(users.id, out.owner.userId));
+    expect(owner).toMatchObject({ email: EMAIL('create'), status: 'invited', passwordHash: null });
+    const [member] = await db.select().from(organizationMembers).where(eq(organizationMembers.organizationId, out.organization.id));
+    expect(member).toMatchObject({ userId: out.owner.userId, role: 'owner' });
+    const [site] = await db.select().from(sites).where(eq(sites.id, out.site.id));
+    expect(site?.organizationId).toBe(out.organization.id);
+    // Same provisioning as any other site: both system roles, owner bound as administrator.
+    const siteRoles = await db.select().from(roles).where(eq(roles.siteId, out.site.id));
+    expect(siteRoles.map((r) => r.systemKey).sort()).toEqual(['administrator', 'member']);
+    const [membership] = await db.select().from(userSites).where(eq(userSites.siteId, out.site.id));
+    expect(membership).toMatchObject({ userId: out.owner.userId, roleId: siteRoles.find((r) => r.systemKey === 'administrator')!.id });
+    const [domain] = await db.select().from(siteDomains).where(eq(siteDomains.siteId, out.site.id));
+    expect(domain).toMatchObject({ kind: 'subdomain', status: 'active', hostname: `i1108-create.${SUFFIX}` });
+    // Host routing learns the subdomain after the commit, through the shared host cache.
+    expect(cacheSet).toHaveBeenCalledWith(hostKey(`i1108-create.${SUFFIX}`), out.site.id, expect.anything());
+
+    const audits = await db.select().from(auditLog).where(and(
+      eq(auditLog.event, INSTANCE_PROVISION_AUDIT_EVENT), eq(sql`${auditLog.metadata}->>'organizationId'`, out.organization.id)));
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ siteId: null, targetEmail: EMAIL('create'), ip: '203.0.113.9', requestId: 'req_i1108' });
+    expect(audits[0]!.metadata).toMatchObject({
+      organizationId: out.organization.id, siteId: out.site.id, ownerUserId: out.owner.userId,
+      via: 'instance', credential: 'instance_token', credentialFingerprint: await instanceCredentialFingerprint(TOKEN),
+    });
+    // Nothing secret is stored: not in the audit row, not in the receipt.
+    const [receipt] = await db.select().from(instanceProvisionings).where(eq(instanceProvisionings.idempotencyKey, `${P}-key-create`));
+    expect(JSON.stringify([audits[0], receipt])).not.toContain(TOKEN);
+    expect(receipt).toMatchObject({ organizationId: out.organization.id, siteId: out.site.id, responseStatus: 201 });
+  });
+
+  it('replays the original result for the same key and creates nothing new', async () => {
+    const payload = body('replay', { subdomain: 'i1108-replay' });
+    const first = await post(`${P}-key-replay`, payload);
+    expect(first.status).toBe(201);
+    const original = await data(first);
+    const before = await counts();
+    expect(before).toEqual({ organizations: 1, sites: 1, users: 1, domains: 1, members: 1, receipts: 1, audits: 1 });
+
+    for (let i = 0; i < 3; i += 1) {
+      // Key order and whitespace of the JSON do not matter; the payload does.
+      const again = await post(`${P}-key-replay`, { subdomain: 'i1108-replay', owner: payload.owner, site: payload.site, organization: payload.organization });
+      expect(again.status).toBe(201);
+      expect(again.headers.get('idempotency-replayed')).toBe('true');
+      expect(await data(again)).toEqual(original);
+    }
+    expect(await counts()).toEqual(before);
+  });
+
+  it('rejects the same key with a different payload and leaves the first result untouched', async () => {
+    expect((await post(`${P}-key-reuse`, body('reuse'))).status).toBe(201);
+    const before = await counts();
+    const changed = await post(`${P}-key-reuse`, body('reuse-other'));
+    expect(changed.status).toBe(422);
+    expect(await errorCode(changed)).toBe('IDEMPOTENCY_KEY_REUSED');
+    const renamed = await post(`${P}-key-reuse`, { ...body('reuse'), organization: { slug: `${P}-reuse`, name: 'Another name' } });
+    expect(renamed.status).toBe(422);
+    expect(await counts()).toEqual(before);
+  });
+
+  it('requires an Idempotency-Key and a strict payload before doing anything', async () => {
+    const missing = await post(null, body('nokey'));
+    expect(missing.status).toBe(400);
+    expect(await errorCode(missing)).toBe('IDEMPOTENCY_KEY_REQUIRED');
+    expect((await post('short', body('nokey'))).status).toBe(400);
+    expect((await post(`${P} has space`, body('nokey'))).status).toBe(400);
+    for (const bad of [
+      null, {}, { ...body('bad'), extra: true }, { ...body('bad'), organization: { slug: 'Bad Slug', name: 'x' } },
+      { ...body('bad'), owner: { email: 'not-an-email' } }, { ...body('bad'), subdomain: 'two.labels' },
+      { ...body('bad'), organization: { slug: `${P}-bad`, name: 'x', settings: { contentOs: {} } } },
+      { ...body('bad'), owner: { email: EMAIL('bad'), role: 'admin' } },
+    ]) {
+      const res = await post(`${P}-key-bad`, bad);
+      expect(res.status, JSON.stringify(bad)).toBe(400);
+    }
+    expect(await counts()).toEqual({ organizations: 0, sites: 0, users: 0, domains: 0, members: 0, receipts: 0, audits: 0 });
+  });
+
+  it('race: two concurrent requests for one slug with different keys → exactly one success, loser fully rolled back', async () => {
+    for (let round = 0; round < 5; round += 1) {
+      await cleanup();
+      const shared = { slug: `${P}-race`, name: 'Race' };
+      const [a, b] = await Promise.all([
+        post(`${P}-key-race-a-${round}`, { organization: shared, site: { id: `${P}-race-a`, name: 'A' }, owner: { email: EMAIL('race-a') }, subdomain: 'i1108-race-a' }),
+        post(`${P}-key-race-b-${round}`, { organization: shared, site: { id: `${P}-race-b`, name: 'B' }, owner: { email: EMAIL('race-b') }, subdomain: 'i1108-race-b' }),
+      ]);
+      expect([a.status, b.status].sort()).toEqual([201, 409]);
+      const loser = a.status === 409 ? a : b;
+      expect(await errorCode(loser)).toBe('ORGANIZATION_SLUG_TAKEN');
+      const winner = await data(a.status === 201 ? a : b);
+      // The loser's own user, site, subdomain, audit row and receipt do not exist.
+      expect(await counts()).toEqual({ organizations: 1, sites: 1, users: 1, domains: 1, members: 1, receipts: 1, audits: 1 });
+      const [org] = await db.select().from(organizations).where(eq(organizations.slug, shared.slug));
+      expect(org?.id).toBe(winner.organization.id);
+      const [site] = await db.select({ id: sites.id }).from(sites).where(like(sites.id, `${P}-%`));
+      expect(site?.id).toBe(winner.site.id);
+    }
+  });
+
+  it('race: concurrent requests with one key → one creation, every caller gets the same result', async () => {
+    for (let round = 0; round < 5; round += 1) {
+      await cleanup();
+      const payload = body('samekey', { subdomain: 'i1108-samekey' });
+      const responses = await Promise.all(Array.from({ length: 4 }, () => post(`${P}-key-same-${round}`, payload)));
+      expect(responses.map((r) => r.status)).toEqual([201, 201, 201, 201]);
+      const results = await Promise.all(responses.map(data));
+      for (const r of results) expect(r).toEqual(results[0]);
+      expect(responses.filter((r) => r.headers.get('idempotency-replayed') === 'true')).toHaveLength(3);
+      expect(await counts()).toEqual({ organizations: 1, sites: 1, users: 1, domains: 1, members: 1, receipts: 1, audits: 1 });
+    }
+  });
+
+  it('race: two organizations for one new owner address → both succeed on one account', async () => {
+    const owner = { email: EMAIL('shared-owner') };
+    const [a, b] = await Promise.all([
+      post(`${P}-key-owner-a`, { ...body('owner-a'), owner }),
+      post(`${P}-key-owner-b`, { ...body('owner-b'), owner }),
+    ]);
+    expect([a.status, b.status]).toEqual([201, 201]);
+    const [ra, rb] = [await data(a), await data(b)];
+    expect(ra.owner.userId).toBe(rb.owner.userId);
+    expect([ra.owner.created, rb.owner.created].sort()).toEqual([false, true]);
+    expect(await counts()).toMatchObject({ organizations: 2, sites: 2, users: 1, members: 2 });
+  });
+
+  it('is atomic: a failure in the last step leaves no user, organization, site or audit row', async () => {
+    expect((await post(`${P}-key-taken-1`, body('taken-1', { subdomain: 'i1108-taken' }))).status).toBe(201);
+    const before = await counts();
+    const res = await post(`${P}-key-taken-2`, body('taken-2', { subdomain: 'i1108-taken' }));
+    expect(res.status).toBe(409);
+    expect(await errorCode(res)).toBe('DOMAIN_TAKEN');
+    expect(await counts()).toEqual(before);
+
+    const siteTaken = await post(`${P}-key-taken-3`, { ...body('taken-3'), site: { id: `${P}-taken-1-site`, name: 'x' } });
+    expect(siteTaken.status).toBe(409);
+    expect(await errorCode(siteTaken)).toBe('SITE_ID_TAKEN');
+    expect(await counts()).toEqual(before);
+    // A refused request stores no receipt, so its key is not burned: the
+    // corrected request succeeds under the same key.
+    expect((await post(`${P}-key-taken-2`, body('taken-2', { subdomain: 'i1108-taken-2' }))).status).toBe(201);
+  });
+
+  it('links an existing verified account and refuses one whose mailbox is unproven or inactive', async () => {
+    await db.insert(users).values([
+      { id: `${P}-u-verified`, email: EMAIL('verified'), status: 'active', passwordHash: 'x' },
+      { id: `${P}-u-jit`, email: EMAIL('jit'), status: 'active', externalId: `${P}-idp-subject` },
+      { id: `${P}-u-suspended`, email: EMAIL('suspended'), status: 'suspended', passwordHash: 'x' },
+    ]);
+    const linked = await post(`${P}-key-link`, { ...body('link'), owner: { email: EMAIL('verified').toUpperCase() } });
+    expect(linked.status).toBe(201);
+    expect((await data(linked)).owner).toMatchObject({ userId: `${P}-u-verified`, created: false });
+
+    const before = await counts();
+    for (const name of ['jit', 'suspended']) {
+      const res = await post(`${P}-key-${name}`, { ...body(name), owner: { email: EMAIL(name) } });
+      expect(res.status, name).toBe(409);
+      expect(await errorCode(res)).toBe('OWNER_NOT_ELIGIBLE');
+    }
+    expect(await counts()).toEqual(before);
+  });
+
+  it('keeps the receipt table closed to the application role (RLS forced, no policy)', async () => {
+    const [flags] = await db.execute(sql`
+      SELECT relrowsecurity AS enabled, relforcerowsecurity AS forced,
+             (SELECT count(*)::int FROM pg_policies WHERE tablename = 'lumibase_instance_provisionings') AS policies
+        FROM pg_class WHERE relname = 'lumibase_instance_provisionings'`);
+    expect(flags).toEqual({ enabled: true, forced: true, policies: 0 });
+  });
+});

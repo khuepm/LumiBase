@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 67
-lastUpdated: 2026-12-01T01:39:10.059Z
+version: 68
+lastUpdated: 2026-12-03T17:05:39.710Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ec2ac0ecfeb9a915
+sourceHash: 3606397afe397012
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-01T01:39:10.059Z
-codeVerifiedHash: ec2ac0ecfeb9a915
-codeVerifiedClaims: 766
+codeVerified: 2026-12-03T17:05:39.710Z
+codeVerifiedHash: 3606397afe397012
+codeVerifiedClaims: 772
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -494,6 +494,34 @@ MCP organization tắt cho tới khi `settings.contentOs.mcp.allowOrganizationTo
 Phê duyệt kiểm tra lại quyền hiện tại của bên yêu cầu và người duyệt. Thao tác và biên nhận được commit nguyên tử. Lặp cùng quyết định trả lại biên nhận cũ; quyết định trái ngược trả `409 APPROVAL_ALREADY_DECIDED`. Không thể duyệt yêu cầu đã bị thu hồi quyền (`409 REQUESTER_REVOKED`), nhưng vẫn có thể từ chối. Xóa organization đích không chặn việc từ chối yêu cầu chuyển còn chờ hay đọc lại biên nhận đã commit. Thực thi yêu cầu chuyển còn chờ vẫn cần cả hai organization và người sở hữu chúng. Tắt MCP chặn phê duyệt (`403 MCP_DISABLED`) nhưng không chặn từ chối. Discovery khi MCP tắt trả `404 MCP_DISABLED`. Xem [Cài đặt Organization](../features/organizations.md) và [MCP](../mcp/index.md).
 
 Mã lỗi organization bổ sung gồm `400 VALIDATION`, `400 SCOPE_NOT_ALLOWED`, `403 ORGANIZATION_FORBIDDEN`, `403 ORG_SIGNUP_DISABLED`, `403 SITE_NOT_IN_ORGANIZATION`, `404 NOT_FOUND`, `409 LAST_OWNER`, `409 ORGANIZATION_NOT_EMPTY` và `409 CONFLICT`.
+
+### Cấp phát ở instance plane (ADR-013 §6)
+
+`POST /api/v1/instance/organizations` tạo một organization cùng site đầu tiên trong một transaction. Đây không phải route của tenant: không có `X-Lumi-Site`, không session, không API key. Bên gọi gửi `Authorization: Bearer <LUMIBASE_INSTANCE_TOKEN>` và header bắt buộc `Idempotency-Key` (8–128 ký tự ASCII nhìn thấy được). Khi chưa cấu hình `LUMIBASE_INSTANCE_TOKEN`, hoặc credential sai, route trả `404 NOT_FOUND`. Đây là route duy nhất của instance plane: nó tạo mới, và không có gì dưới `/api/v1/instance` đọc, sửa hay xóa.
+
+```json
+{
+  "organization": { "slug": "acme", "name": "Acme" },
+  "site": { "id": "acme-main", "name": "Acme" },
+  "owner": { "email": "owner@acme.example" },
+  "subdomain": "acme",
+  "inviteOrigin": "https://studio.example.com"
+}
+```
+
+`site.id`, `subdomain` và `inviteOrigin` là tùy chọn; field lạ bị từ chối. Response là `201` với `{ data: { organization: { id, slug, name }, site: { id, name }, owner: { userId, email, role: "owner", created }, subdomain: { id, hostname } | null } }`.
+
+| Trường hợp | Response |
+|---|---|
+| Request đầu tiên với một key | `201`; user (tạo ở trạng thái lời mời đang chờ, hoặc gắn tài khoản có sẵn), organization, membership `owner`, site đầu tiên cùng các role của nó và subdomain tùy chọn commit cùng nhau |
+| Cùng key, cùng payload | `201` với kết quả đã lưu và `Idempotency-Replayed: true`; không tạo thêm gì |
+| Cùng key, payload khác | `422 IDEMPOTENCY_KEY_REUSED` |
+| Thiếu key hoặc key sai định dạng | `400 IDEMPOTENCY_KEY_REQUIRED` |
+| Slug, site id hoặc subdomain đã được dùng (kể cả request đồng thời commit trước) | `409 ORGANIZATION_SLUG_TAKEN` / `409 SITE_ID_TAKEN` / `409 DOMAIN_TAKEN`; không tạo gì |
+| Email owner khớp một tài khoản chưa chứng minh hộp thư, hoặc không ở trạng thái active | `409 OWNER_NOT_ELIGIBLE` |
+| Vượt giới hạn theo IP (`LUMIBASE_INSTANCE_RATE_LIMIT`, mặc định 30/phút) | `429 RATE_LIMITED`; `503 RATE_LIMIT_UNAVAILABLE` khi limiter không trả lời được |
+
+Request bị từ chối không lưu gì, nên key của nó dùng lại được. Tài khoản owner mới chưa có mật khẩu: khi `inviteOrigin` là origin mà instance đã tin cậy và email đã được cấu hình, owner nhận cùng loại link accept-invite như lời mời đồng đội. Mỗi lần cấp phát ghi một dòng audit `instance_organization_provisioned` kèm `organizationId` và fingerprint không bí mật của credential.
 
 ---
 

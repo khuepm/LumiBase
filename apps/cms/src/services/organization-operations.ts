@@ -42,6 +42,19 @@ export async function ensureAnotherOrganizationOwner(db: OrganizationDb, orgId: 
     .where(and(eq(organizationMembers.organizationId, orgId), eq(organizationMembers.role, 'owner')));
   if (!owners.some((m) => m.id !== userId)) organizationFail('LAST_OWNER', 409);
 }
+/**
+ * Insert an organization and its first `owner` membership. The caller owns
+ * the transaction; a taken slug surfaces as the unique violation (23505).
+ * Shared by `POST /orgs` and instance-plane provisioning (#1108) so the two
+ * creation paths cannot drift.
+ */
+export async function createOrganizationWithOwner(
+  db: Pick<Database, 'insert'>, input: { name: string; slug: string }, ownerUserId: string,
+) {
+  const [created] = await db.insert(organizations).values(input).returning();
+  await db.insert(organizationMembers).values({ organizationId: created!.id, userId: ownerUserId, role: 'owner' });
+  return created!;
+}
 /** Authorization DB only: all lookups carry the server-verified identity and org. */
 export async function resolveOrganizationActorRole(db: OrganizationDb, orgId: string, actor: OrganizationActor): Promise<OrgRole | null> {
   if (actor.type === 'api_key') {
