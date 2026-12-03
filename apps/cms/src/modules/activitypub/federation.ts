@@ -52,21 +52,29 @@ export function parseRemoteActor(doc: unknown): RemoteActor | null {
   const inbox = str(d.inbox);
   const pem = str(key?.publicKeyPem) ?? (typeof key?.publicKeyPem === 'string' ? (key.publicKeyPem as string) : null);
   if (!id || !inbox || !pem || !id.startsWith('https://') || !inbox.startsWith('https://')) return null;
+  // A key that names an owner must name this actor — otherwise the document
+  // is claiming somebody else's key (or lending its key to somebody else).
+  const owner = key?.owner;
+  if (owner !== undefined && owner !== id) return null;
   const endpoints = d.endpoints as Record<string, unknown> | undefined;
   const shared = str(endpoints?.sharedInbox);
   return {
     id,
     inbox,
     sharedInbox: shared && shared.startsWith('https://') ? shared : null,
-    publicKeyId: str(key?.id) ?? `${id}#main-key`,
+    // No guessed default: the key id must be stated so it can be bound to the
+    // signature's keyId (see resolveSigner).
+    publicKeyId: str(key?.id) ?? '',
     publicKeyPem: pem,
     preferredUsername: str(d.preferredUsername),
   };
 }
 
+const stripFragment = (u: string) => u.split('#')[0]!;
+
 /** Fetch (and cache for an hour) a remote actor document. */
 export async function fetchActor(url: string, opts: { fetcher?: Fetcher; cache?: CacheProvider | null }): Promise<RemoteActor | null> {
-  const actorUrl = url.split('#')[0]!;
+  const actorUrl = stripFragment(url);
   const key = `ap-actor:${actorUrl}`;
   if (opts.cache) {
     try {
@@ -92,6 +100,11 @@ export async function fetchActor(url: string, opts: { fetcher?: Fetcher; cache?:
   } catch {
     return null;
   }
+  // A document may only speak for its own URL, or — for a standalone key
+  // document fetched at the key id — be the key's owner stub. Anything else
+  // (a doc at evil.example claiming id https://victim.example/users/bob) is
+  // refused here so it can neither be used nor cached.
+  if (actor && actor.id !== actorUrl && stripFragment(actor.publicKeyId) !== actorUrl) actor = null;
   if (actor && opts.cache) {
     try {
       await opts.cache.set(key, JSON.stringify(actor), { ttl: ACTOR_CACHE_TTL });
@@ -99,6 +112,35 @@ export async function fetchActor(url: string, opts: { fetcher?: Fetcher; cache?:
       /* best effort */
     }
   }
+  return actor;
+}
+
+/**
+ * Resolve the actor that owns `keyId`, proving the binding keyId ⇄ key ⇄ actor:
+ * - the document served at the actor's own id must say that id (a host cannot
+ *   serve a document claiming another host's actor),
+ * - that actor must declare exactly `keyId` as its key, and the key's owner
+ *   (when stated) must be that actor.
+ * A keyId on a separate key document (`…/main-key`) is followed to its owner,
+ * and the owner document is fetched from the owner's own URL and must declare
+ * the same key — so the verifying PEM always comes from the actor's origin.
+ */
+export async function resolveSigner(
+  keyId: string,
+  opts: { fetcher?: Fetcher; cache?: CacheProvider | null },
+): Promise<RemoteActor | null> {
+  if (!keyId.startsWith('https://')) return null;
+  let actor = await fetchActor(keyId, opts);
+  if (!actor) return null;
+  if (actor.id !== stripFragment(keyId)) {
+    // keyId is a standalone key document: it must point at its owner, and
+    // the owner — fetched from its own id — must vouch for the key.
+    if (actor.publicKeyId !== keyId) return null;
+    actor = await fetchActor(actor.id, opts);
+    if (!actor) return null;
+  }
+  // The document at the actor's own URL must describe that actor.
+  if (actor.publicKeyId !== keyId) return null;
   return actor;
 }
 
@@ -131,7 +173,7 @@ export async function handleInbox(input: {
   }
   const signature = parseSignatureHeader(input.getHeader('signature'));
   if (!signature) return { status: 401, reason: 'NO_SIGNATURE' };
-  const signer = await fetchActor(signature.keyId, { fetcher: input.fetcher, cache: input.cache });
+  const signer = await resolveSigner(signature.keyId, { fetcher: input.fetcher, cache: input.cache });
   if (!signer) return { status: 401, reason: 'UNKNOWN_ACTOR' };
   const verified = await verifyRequest({
     method: input.method,

@@ -2,7 +2,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { Hono } from 'hono';
 import { eq, sql } from 'drizzle-orm';
 import { MemoryCacheProvider, type KeyProvider } from '@lumibase/runtime';
-import { apDeliveries, apFollowers, apSettings, collections, fields, sites, type Database } from '@lumibase/database';
+import { apDeliveries, apFollowers, apSettings, collections, fields, permissions, sites, type Database } from '@lumibase/database';
+import { enablePublicAccess } from '../../../services/auth/public-role';
 import type { AppEnv } from '../../../env';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
 import { ItemService } from '../../../services/item-service';
@@ -88,7 +89,17 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — DB integration', () => {
     return verifyRequest({ method: 'POST', path: u.pathname, getHeader: (n) => d.headers[n.toLowerCase()] ?? null, body: d.body, publicKeyPem });
   }
 
+  /** Public visitors read `visibility = public` posts, every field but `body`. */
+  async function grantPublic(siteId = A) {
+    const { policyId } = await enablePublicAccess(db, siteId);
+    await db.insert(permissions).values({
+      siteId, policyId, collection: 'posts', action: 'read',
+      fields: ['title', 'slug', 'excerpt', 'visibility'], permissions: { visibility: { _eq: 'public' } },
+    });
+  }
+
   async function enable(siteId = A) {
+    await grantPublic(siteId);
     return new ActivityPubService({ db, siteId, keys }).updateSettings({
       enabled: true, baseUrl: BASE, handle: 'news', displayName: 'Example News',
       collections: [{ collection: 'posts', titleField: 'title', summaryField: 'excerpt', contentField: 'body', urlTemplate: `${BASE}/posts/{slug}`, mode: 'summary' }],
@@ -115,7 +126,7 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — DB integration', () => {
     for (const siteId of [A, B]) {
       await db.insert(sites).values({ organizationId: sql`(SELECT id FROM lumibase_organizations WHERE slug = 'default')`, id: siteId, name: siteId });
       const [coll] = await db.insert(collections).values({ siteId, name: 'posts', label: 'Posts' }).returning({ id: collections.id });
-      await db.insert(fields).values(['title', 'slug', 'excerpt', 'body'].map((name) => ({ siteId, collectionId: coll!.id, name, type: 'string', interface: 'input' })));
+      await db.insert(fields).values(['title', 'slug', 'excerpt', 'body', 'visibility'].map((name) => ({ siteId, collectionId: coll!.id, name, type: 'string', interface: 'input' })));
     }
   });
   afterEach(() => setActivityPubFetcherForTests(undefined));
@@ -170,7 +181,9 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — DB integration', () => {
     await postInbox(A, { id: `${remote.id}#follow-2`, type: 'Follow', actor: remote.id, object: `${BASE}/api/ap/actor` });
     const items = new ItemService({ db, siteId: A, userId: null });
     const draft = (await items.create('posts', { data: { title: 'Draft', slug: 'draft', excerpt: 'x', body: 'secret' } })) as { id: string };
-    const post = (await items.create('posts', { status: 'published', data: { title: 'Hello Fediverse', slug: 'hello', excerpt: 'Our first post', body: 'Paid body text' } } as never)) as { id: string };
+    const post = (await items.create('posts', { status: 'published', data: { title: 'Hello Fediverse', slug: 'hello', excerpt: 'Our first post', body: 'Paid body text', visibility: 'public' } } as never)) as { id: string };
+    // Published but behind the paywall: the public role cannot read it.
+    const paid = (await items.create('posts', { status: 'published', data: { title: 'Members only', slug: 'paid', excerpt: 'Paid excerpt', body: 'x', visibility: 'members' } } as never)) as { id: string };
     await tick();
 
     const creates = received.filter((r) => JSON.parse(r.body).type === 'Create');
@@ -182,6 +195,8 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — DB integration', () => {
     expect(article).toMatchObject({ type: 'Article', name: 'Hello Fediverse', summary: 'Our first post', url: `${BASE}/posts/hello`, attributedTo: `${BASE}/api/ap/actor` });
     expect(article.content).not.toContain('Paid body text');
     expect(JSON.stringify(received)).not.toContain(draft.id);
+    expect(JSON.stringify(received)).not.toContain(paid.id);
+    expect(JSON.stringify(received)).not.toContain('Members only');
     expect((await get(A, `/api/ap/objects/posts/${post.id}`)).body).toMatchObject({ name: 'Hello Fediverse' });
     const outbox = await get(A, '/api/ap/outbox?page=true');
     expect(outbox.body.orderedItems.map((a: { type: string }) => a.type)).toEqual(['Create']);

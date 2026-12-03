@@ -5,6 +5,7 @@ import {
   apObjects,
   apSettings,
   collections,
+  fields,
   items,
   type Database,
 } from '@lumibase/database';
@@ -15,6 +16,8 @@ import { z } from 'zod';
 import { stableStringify } from '../../services/agent-artifact-service';
 import { openSecret, sealSecret } from '../../services/crypto/sealed-secret';
 import { MemberError } from '../members/errors';
+import { resolvePublicRoleId } from '../../services/auth/public-role';
+import { PermissionService } from '../../services/permission-service';
 import { generateActorKeyPair } from './http-signature';
 
 /**
@@ -109,6 +112,21 @@ export function itemUrl(template: string, itemId: string, data: Record<string, u
   return template.replace(/\{([A-Za-z0-9_]+)\}/g, (_, name: string) =>
     encodeURIComponent(name === 'id' ? itemId : fieldText(data[name])),
   );
+}
+
+/** Field names an item URL template reads (`{id}` excluded). */
+function templateFields(template: string): string[] {
+  return [...template.matchAll(/\{([A-Za-z0-9_]+)\}/g)].map((m) => m[1]!).filter((n) => n !== 'id');
+}
+
+/**
+ * Whether an item, already masked to what the public role may read, carries
+ * everything a federated post exposes: the title and every field the URL is
+ * built from. A post whose title or slug the public cannot read is not
+ * federated at all rather than sent with holes (or with the hidden value).
+ */
+export function publiclyFederatable(conf: Pick<ApCollection, 'titleField' | 'urlTemplate'>, data: Record<string, unknown>): boolean {
+  return [conf.titleField, ...templateFields(conf.urlTemplate)].every((f) => Object.prototype.hasOwnProperty.call(data, f));
 }
 
 export class ActivityPubService {
@@ -376,6 +394,17 @@ export class ActivityPubService {
     const actor = ActivityPubService.actorId(s.baseUrl);
     const inboxes = await this.followerInboxes();
     const audience = { to: [PUBLIC], cc: [`${s.baseUrl}/api/ap/followers`] };
+    // Federating is publishing to anyone: only what the site's `public` role
+    // may read leaves — item rule (paywall / membership tiers) and field mask
+    // both apply, in every mode. No public role ⇒ nothing is public, and
+    // anything sent earlier is retracted with a Delete below.
+    const publicRoleId = await resolvePublicRoleId(this.deps.db, this.deps.siteId);
+    const publicPerms = publicRoleId
+      ? new PermissionService({
+          db: this.deps.db,
+          ctx: { userId: null, siteId: this.deps.siteId, roleId: publicRoleId, user: null, ip: null, headers: {}, apiKey: null, now: this.now },
+        })
+      : null;
 
     for (const conf of s.collections) {
       const [coll] = await this.deps.db
@@ -384,12 +413,29 @@ export class ActivityPubService {
         .where(and(eq(collections.siteId, this.deps.siteId), eq(collections.name, conf.collection)))
         .limit(1);
       if (!coll) continue;
-      const published = await this.deps.db
-        .select({ id: items.id, data: items.data, createdAt: items.createdAt, updatedAt: items.updatedAt })
-        .from(items)
-        .where(and(eq(items.siteId, this.deps.siteId), eq(items.collectionId, coll.id), eq(items.status, 'published'), isNull(items.deletedAt)))
-        .orderBy(asc(items.updatedAt))
-        .limit(500);
+      const perm = publicPerms ? await publicPerms.canAccess(conf.collection, 'read') : null;
+      const knownFields = perm
+        ? (await this.deps.db.select({ name: fields.name }).from(fields).where(and(eq(fields.siteId, this.deps.siteId), eq(fields.collectionId, coll.id)))).map((f) => f.name)
+        : [];
+      const rows = perm && publicPerms
+        ? await this.deps.db
+            .select({ id: items.id, data: items.data, createdAt: items.createdAt, updatedAt: items.updatedAt })
+            .from(items)
+            .where(
+              and(
+                eq(items.siteId, this.deps.siteId),
+                eq(items.collectionId, coll.id),
+                eq(items.status, 'published'),
+                isNull(items.deletedAt),
+                publicPerms.whereFor(perm),
+              ),
+            )
+            .orderBy(asc(items.updatedAt))
+            .limit(500)
+        : [];
+      const published = rows
+        .map((r) => ({ ...r, data: (publicPerms!.maskItem(perm, { data: (r.data ?? {}) as Record<string, unknown> }, knownFields).data ?? {}) as Record<string, unknown> }))
+        .filter((r) => publiclyFederatable(conf, r.data));
       const known = new Map(
         (
           await this.deps.db
