@@ -102,7 +102,7 @@ async function gate<T extends Proof>(
   const reserved = isReservedListing(rows[0]!.name, slug);
   const notOwner = reserved
     ? !key?.official
-    : await slugOwnedByOther(verifier, rows, {
+    : await slugOwnedByOther(db, verifier, rows, {
         publisherKeyId: body.publisherKeyId,
         publisher: key?.publisher ?? body.publisherKeyId,
       });

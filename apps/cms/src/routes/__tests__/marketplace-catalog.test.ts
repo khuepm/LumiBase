@@ -162,13 +162,14 @@ describe('marketplace public catalog routes', () => {
     });
   });
 
-  it('marks a signed listing verified and surfaces download + vote metrics', async () => {
+  it('marks a listing with a recorded verification verified and surfaces download + vote metrics', async () => {
     const app = buildApp(
       [
         row({
           signature: 'sig',
           publisherKeyId: 'key_1',
           bundleSha256: 'a'.repeat(64),
+          verifiedAt: new Date('2026-06-01T00:00:00.000Z'),
           downloadCount: 42,
         }),
       ],
@@ -186,6 +187,12 @@ describe('marketplace public catalog routes', () => {
       voteCount: 2,
       hasVoted: false,
     });
+  });
+
+  it('signature fields without verifiedAt are not "verified" (a failed check under the warn policy keeps them)', async () => {
+    const app = buildApp([row({ signature: 'sig', publisherKeyId: 'key_1', bundleSha256: 'a'.repeat(64), verifiedAt: null })]);
+    const body = (await (await app.request('/api/v1/marketplace/extensions')).json()) as { data: Array<Record<string, unknown>> };
+    expect(body.data[0]).toMatchObject({ verified: false });
   });
 
   it('leaves an unsigned listing unverified with zeroed metrics', async () => {

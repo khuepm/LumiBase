@@ -94,7 +94,7 @@ describe('marketplace publish performance', () => {
         name: 'Perf Ext',
         version: '2.0.0',
         type: 'module',
-        bundleUrl: 'http://cdn/perf-2.0.0.js',
+        bundleUrl: 'https://cdn.example.com/perf-2.0.0.js',
         marketplaceSlug: 'perf-ext',
         publishedAt: null,
       })
@@ -122,7 +122,7 @@ describe('marketplace publish performance', () => {
         name: 'Perf Ext',
         version: '1.0.0',
         type: 'module',
-        bundleUrl: 'http://cdn/perf-1.0.0.js',
+        bundleUrl: 'https://cdn.example.com/perf-1.0.0.js',
         marketplaceSlug: 'perf-ext',
         enabled: true,
       });

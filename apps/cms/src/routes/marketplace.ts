@@ -25,8 +25,8 @@
  *     install re-verifies.
  */
 
-import { extensions, extensionVotes, userSites, notifications, roles } from "@lumibase/database";
-import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { extensions, extensionVotes, publisherKeys, userSites, notifications, roles } from "@lumibase/database";
+import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
@@ -40,6 +40,7 @@ import {
   compareSemver,
   filterAndSortCatalog,
   groupListings,
+  isHttpsUrl,
   isPrerelease,
   listableWhere,
   pickLatestVersion,
@@ -257,6 +258,10 @@ marketplaceRouter.get("/extensions/:slug/download", async (c) => {
         downloadCount: (row.downloadCount ?? 0) + 1,
       },
     });
+  }
+  // Publish refuses non-HTTPS bundle URLs; never redirect to one a legacy row holds.
+  if (!isHttpsUrl(row.bundleUrl)) {
+    return c.json(errorBody("BUNDLE_URL_NOT_HTTPS", "This version has no HTTPS bundle URL to redirect to."), 409);
   }
   return c.redirect(row.bundleUrl, 302);
 });
@@ -519,11 +524,25 @@ const optionalUrl = z.string().url().max(2048).optional();
  * `(marketplaceSlug, version)` row — the path a CI job or `lumibase-ext
  * publish` uses, including official `lumibase-*` extensions.
  */
+/** Serialized size cap of a published manifest (readme ≤ 100k + headroom). */
+export const MANIFEST_MAX_BYTES = 128_000;
+
+/**
+ * Bundle URLs are HTTPS only: the public download `302`s to this value and
+ * every install fetches it, so `javascript:`, `file:`, `data:` and plain
+ * `http:` are refused at write time.
+ */
+const httpsBundleUrl = z
+  .string()
+  .url()
+  .max(2048)
+  .refine(isHttpsUrl, { message: "bundleUrl must be an https:// URL" });
+
 export const publishPackageSchema = z.object({
   name: z.string().min(1).max(120),
   version: z.string().max(64).regex(SEMVER_RE, "Expected SemVer version"),
   type: z.enum(["hook", "endpoint", "operation", "interface", "display", "layout", "panel", "module"]),
-  bundleUrl: z.string().url().max(2048),
+  bundleUrl: httpsBundleUrl,
   ...signatureFields,
   capabilities: z.array(z.string().max(120)).max(100).optional(),
   manifest: z
@@ -546,6 +565,11 @@ export const publishPackageSchema = z.object({
         .optional(),
     })
     .passthrough()
+    // Unknown keys are kept for the publisher's tooling, but bounded: the
+    // readme cap alone would let the rest of the object grow without limit.
+    .refine((m) => JSON.stringify(m).length <= MANIFEST_MAX_BYTES, {
+      message: `manifest must serialize to at most ${MANIFEST_MAX_BYTES} characters`,
+    })
     .optional(),
 });
 
@@ -591,38 +615,95 @@ export function isReservedListing(name: string, slug: string): boolean {
 }
 
 /**
- * Who owns a slug (#644, pending explicit ownership in #649): the publisher
- * identity of the signing key of its first published version. The identity is
- * the registry `publisher` of the key (env-only keys: the key id), so a key
- * rotation within one publisher keeps ownership. Legacy rows without a key
- * fall back to the stored `publisher` text. `lumibase-*` is owned by whoever
- * holds an official key and is decided by the namespace check instead.
+ * Who owns a slug (#644, pending an explicit owner column in #649): the
+ * publisher identity of the signing key of its first published version.
+ *
+ * - Registry key (`lumibase_publisher_keys`): its `publisher`, so a key
+ *   rotation within one registry publisher keeps ownership.
+ * - Env-only key (`MARKETPLACE_PUBLIC_KEYS`): such keys carry no publisher of
+ *   their own and are installed by the instance operator, so they all share
+ *   ONE identity, `operator`. Rotating an env key therefore keeps ownership;
+ *   the flip side is that two publishers given env keys cannot fence each
+ *   other off — give third-party publishers registry keys.
+ * - Legacy rows without a key fall back to the stored `publisher` text,
+ *   compared trimmed and case-insensitively (best effort until #649).
+ *
+ * `lumibase-*` is owned by whoever holds an official key and is decided by the
+ * namespace check instead. The check runs before signature verification; the
+ * 403 only reveals that a slug exists, which the catalog itself lists.
  */
 export async function slugOwnedByOther(
+  db: AppEnv["Variables"]["db"],
   verifier: ExtensionVerifierService,
   existing: ExtensionRow[],
   incoming: { publisherKeyId: string; publisher: string },
 ): Promise<boolean> {
-  const published = existing.filter((r) => r.publishedAt);
-  if (published.length === 0) return false;
-  const first = [...published].sort(
-    (a, b) => (a.publishedAt?.getTime() ?? 0) - (b.publishedAt?.getTime() ?? 0),
-  )[0]!;
-  const identity = async (keyId: string) => {
-    const key = await verifier.resolveKey(keyId);
-    return `key-publisher:${key?.publisher ?? keyId}`;
-  };
-  const incomingId = await identity(incoming.publisherKeyId);
-  if (first.publisherKeyId) return (await identity(first.publisherKeyId)) !== incomingId;
+  if (existing.length === 0) return false;
+  const claimedAt = (r: ExtensionRow) => (r.publishedAt ?? r.installedAt)?.getTime() ?? 0;
+  const first = [...existing].sort((a, b) => claimedAt(a) - claimedAt(b))[0]!;
+  const incomingId = await keyOwner(db, verifier, incoming.publisherKeyId);
+  if (first.publisherKeyId) return (await keyOwner(db, verifier, first.publisherKeyId)) !== incomingId;
   return (first.publisher ?? "").trim().toLowerCase() !== incoming.publisher.trim().toLowerCase();
 }
 
-/** Global rows of a slug that are live (published) — regardless of moderation. */
+/**
+ * Global rows of a slug that are live (`published_at` set) — regardless of
+ * moderation. Lifecycle state changes (#646) act on these; publish-time
+ * immutability and ownership use {@link claimedRowsForSlug}, which also counts
+ * tombstoned rows.
+ */
 export async function publishedRowsForSlug(db: AppEnv["Variables"]["db"], slug: string): Promise<ExtensionRow[]> {
   return db
     .select()
     .from(extensions)
     .where(and(eq(extensions.marketplaceSlug, slug), isNull(extensions.siteId), isNotNull(extensions.publishedAt)));
+}
+
+/** Ownership identity of a signing key — see {@link slugOwnedByOther}. */
+async function keyOwner(
+  db: AppEnv["Variables"]["db"],
+  verifier: ExtensionVerifierService,
+  keyId: string,
+): Promise<string> {
+  const [registered] = await db
+    .select({ publisher: publisherKeys.publisher })
+    .from(publisherKeys)
+    .where(eq(publisherKeys.keyId, keyId))
+    .limit(1);
+  if (registered) return `registry:${registered.publisher.trim().toLowerCase()}`;
+  if (await verifier.resolveKey(keyId)) return "operator";
+  return `unknown-key:${keyId}`;
+}
+
+/**
+ * Every global row that has ever claimed a `(slug, version)`: live rows
+ * (`published_at` set) AND rows that were signed for publication but are no
+ * longer live (`signature` set, `published_at` cleared). The second group is
+ * the tombstone: once a version was published its number is never reusable
+ * with other bytes, so a pin on `bundleSha256` can never be silently
+ * repointed — even if a row is later unpublished by clearing `published_at`.
+ * Pending/rejected submissions carry no signature and are not claims.
+ */
+export async function claimedRowsForSlug(db: AppEnv["Variables"]["db"], slug: string): Promise<ExtensionRow[]> {
+  return db
+    .select()
+    .from(extensions)
+    .where(
+      and(
+        eq(extensions.marketplaceSlug, slug),
+        isNull(extensions.siteId),
+        or(isNotNull(extensions.publishedAt), isNotNull(extensions.signature)),
+      ),
+    );
+}
+
+/** Postgres `unique_violation` (e.g. the published (slug, version) index under a race). */
+function isUniqueViolation(err: unknown): boolean {
+  for (let e: unknown = err, depth = 0; e && typeof e === "object" && depth < 4; depth++) {
+    if ((e as { code?: unknown }).code === "23505") return true;
+    e = (e as { cause?: unknown }).cause;
+  }
+  return false;
 }
 
 /**
@@ -768,9 +849,9 @@ async function publishPackage(c: Context<AppEnv>, input: PublishPackage): Promis
   const slug = input.marketplaceSlug;
   const verifier = new ExtensionVerifierService(db, c.env);
 
-  const existing = await publishedRowsForSlug(db, slug);
+  const existing = await claimedRowsForSlug(db, slug);
 
-  if (!isReservedListing(input.name, slug) && (await slugOwnedByOther(verifier, existing, input))) {
+  if (!isReservedListing(input.name, slug) && (await slugOwnedByOther(db, verifier, existing, input))) {
     return c.json(errorBody("SLUG_OWNED", `Slug "${slug}" belongs to another publisher.`), 403);
   }
 
@@ -819,7 +900,7 @@ async function publishPackage(c: Context<AppEnv>, input: PublishPackage): Promis
 
   const created = inserted[0];
   if (!created) {
-    const [winner] = (await publishedRowsForSlug(db, slug)).filter((r) => r.version === input.version);
+    const [winner] = (await claimedRowsForSlug(db, slug)).filter((r) => r.version === input.version);
     if (winner && winner.bundleSha256 === input.bundleSha256) return c.json({ data: winner }, 200);
     return c.json(VERSION_IMMUTABLE(slug, input.version), 409);
   }
@@ -849,20 +930,27 @@ async function publishSubmission(c: Context<AppEnv>, input: PublishSubmission): 
 
   const slug = input.marketplaceSlug;
   const verifier = new ExtensionVerifierService(db, c.env);
-  const existing = (await publishedRowsForSlug(db, slug)).filter((r) => r.id !== target.id);
+  const existing = (await claimedRowsForSlug(db, slug)).filter((r) => r.id !== target.id);
 
-  if (!isReservedListing(target.name, slug) && (await slugOwnedByOther(verifier, existing, input))) {
+  if (!isReservedListing(target.name, slug) && (await slugOwnedByOther(db, verifier, existing, input))) {
     return c.json(errorBody("SLUG_OWNED", `Slug "${slug}" belongs to another publisher.`), 403);
   }
 
   // Immutability: an already-live row (this one, or another row holding the
   // same slug + version) is never re-signed or re-pointed.
-  const live = target.publishedAt ? target : existing.find((r) => r.version === target.version);
+  // A row that carries a signature was published before (tombstone) and is
+  // just as immutable as a live one.
+  const live = target.publishedAt || target.signature ? target : existing.find((r) => r.version === target.version);
   if (live) {
     if (live.bundleSha256 === input.bundleSha256 && live.marketplaceSlug === slug) {
       return c.json({ data: live });
     }
     return c.json(VERSION_IMMUTABLE(slug, target.version), 409);
+  }
+
+  // Rows submitted before bundle URLs were restricted may hold a non-HTTPS URL.
+  if (!isHttpsUrl(target.bundleUrl)) {
+    return c.json(errorBody("VALIDATION", "bundleUrl: bundleUrl must be an https:// URL"), 400);
   }
 
   // Verify the supplied signature against the STORED bundle before persisting
@@ -880,26 +968,34 @@ async function publishSubmission(c: Context<AppEnv>, input: PublishSubmission): 
   if ("error" in gate) return gate.error;
   const { verdict } = gate;
 
-  const updated = await db
-    .update(extensions)
-    .set({
-      key: slug,
-      marketplaceSlug: slug,
-      publisher: input.publisher,
-      signature: input.signature,
-      signatureAlg: input.signatureAlg,
-      publisherKeyId: input.publisherKeyId,
-      bundleSha256: input.bundleSha256,
-      // Server-derived trust signals — drive the "verified" badge, never the
-      // client's word.
-      isOfficial: verdict.isOfficial,
-      verifiedAt: verdict.ok ? new Date() : null,
-      publishedAt: new Date(),
-    })
-    // `published_at IS NULL` keeps the write from re-signing a row another
-    // request published in the meantime.
-    .where(and(eq(extensions.id, input.extensionId), isNull(extensions.siteId), isNull(extensions.publishedAt)))
-    .returning();
+  let updated: ExtensionRow[];
+  try {
+    updated = await db
+      .update(extensions)
+      .set({
+        key: slug,
+        marketplaceSlug: slug,
+        publisher: input.publisher,
+        signature: input.signature,
+        signatureAlg: input.signatureAlg,
+        publisherKeyId: input.publisherKeyId,
+        bundleSha256: input.bundleSha256,
+        // Server-derived trust signals — drive the "verified" badge, never the
+        // client's word.
+        isOfficial: verdict.isOfficial,
+        verifiedAt: verdict.ok ? new Date() : null,
+        publishedAt: new Date(),
+      })
+      // `published_at IS NULL` keeps the write from re-signing a row another
+      // request published in the meantime.
+      .where(and(eq(extensions.id, input.extensionId), isNull(extensions.siteId), isNull(extensions.publishedAt)))
+      .returning();
+  } catch (err) {
+    // Another row published the same (slug, version) between the immutability
+    // check and this write: the partial unique index refuses it.
+    if (isUniqueViolation(err)) return c.json(VERSION_IMMUTABLE(slug, target.version), 409);
+    throw err;
+  }
 
   const source = updated[0];
   if (!source) return c.json(VERSION_IMMUTABLE(slug, target.version), 409);
@@ -953,7 +1049,7 @@ const submitSchema = z.object({
     "module",
   ]),
   marketplaceSlug: z.string().regex(/^[a-z0-9-]+$/),
-  bundleUrl: z.string().url(),
+  bundleUrl: httpsBundleUrl,
   bundleSha256: z
     .string()
     .regex(/^[0-9a-f]{64}$/)
@@ -1008,16 +1104,7 @@ marketplaceRouter.post("/submit", async (c) => {
 
   // Guard the namespace: a slug already live in the public catalog can only be
   // updated by its publisher through /publish, not re-claimed via /submit.
-  const existingPublished = await db
-    .select()
-    .from(extensions)
-    .where(
-      and(
-        eq(extensions.marketplaceSlug, input.marketplaceSlug),
-        isNull(extensions.siteId),
-        isNotNull(extensions.publishedAt),
-      ),
-    );
+  const existingPublished = await claimedRowsForSlug(db, input.marketplaceSlug);
   if (existingPublished.length > 0)
     return c.json(
       {

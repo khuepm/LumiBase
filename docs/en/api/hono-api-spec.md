@@ -1,10 +1,10 @@
 ---
-version: 71
-lastUpdated: 2026-12-03T22:08:43.613Z
+version: 72
+lastUpdated: 2026-12-03T23:08:49.421Z
 sourceLang: en
-contentHash: 8c08cff8f3dfe182
-codeVerified: 2026-12-03T22:08:43.613Z
-codeVerifiedHash: 8c08cff8f3dfe182
+contentHash: 40aecbc643ae10e2
+codeVerified: 2026-12-03T23:08:49.421Z
+codeVerifiedHash: 40aecbc643ae10e2
 codeVerifiedClaims: 774
 ---
 
@@ -1700,11 +1700,13 @@ Without them, a site under the `require` policy answers
 **Marketplace publish (#644).** `POST /api/v1/marketplace/publish`
 (`extensions:configure`) creates one global row per `(marketplaceSlug, version)`
 from a signed package body (`name`, `version`, `type`, `marketplaceSlug`,
-`publisher`, `bundleUrl`, `bundleSha256`, `signature`, `signatureAlg`,
-`publisherKeyId`, optional `manifest.marketplace`) → `201`, or publishes an
-approved submission by `extensionId` → `200`. The signature is verified before
-any write. A published version is immutable: the same bytes again → `200`, other
-bytes → `409 VERSION_IMMUTABLE`. Errors: `400 RESERVED_NAMESPACE` (`lumibase-*`
+`publisher`, `bundleUrl` (`https://` only), `bundleSha256`, `signature`,
+`signatureAlg`, `publisherKeyId`, optional `manifest.marketplace`) → `201`, or
+publishes an approved submission by `extensionId` → `200`. The signature is
+verified before any write. A published version is immutable, also after it is
+unpublished: the same bytes again → `200`, other bytes → `409 VERSION_IMMUTABLE`
+(a concurrent publish of the same version too). Errors: `400 VALIDATION`
+(including a non-HTTPS `bundleUrl`), `400 RESERVED_NAMESPACE` (`lumibase-*`
 without an official key), `400 SIGNATURE_INVALID` (bad signature, revoked key),
 `409 NOT_APPROVED`, `403 SLUG_OWNED`. See
 [Marketplace › Publish flow](../features/marketplace.md#publish-flow).
@@ -1716,9 +1718,11 @@ without an official key), `400 SIGNATURE_INVALID` (bad signature, revoked key),
 `pending`/`rejected` rows, with `Cache-Control: public, max-age=60,
 stale-while-revalidate=300`, an `ETag` (`304` on `If-None-Match`),
 credential-less CORS and a per-IP limit (`LUMIBASE_MARKETPLACE_RATE_LIMIT`).
-Errors: `400 INVALID_SLUG`, `400 VALIDATION` (`sort` outside
-`latest|name|popular`, bad `page`/`perPage`; `perPage` is capped at 50),
-`404 NOT_FOUND`, `429 RATE_LIMITED`. See
+`manifest` is an allowlisted subset, never the stored manifest. The download
+`302` carries `X-Bundle-Sha256`. Errors: `400 INVALID_SLUG`, `400 VALIDATION`
+(`sort` outside `latest|name|popular`, bad `page`/`perPage`; `perPage` is capped
+at 50), `404 NOT_FOUND`, `409 BUNDLE_URL_NOT_HTTPS` (download of a version
+without an HTTPS bundle URL), `429 RATE_LIMITED`. See
 [Marketplace › Public catalog API](../features/marketplace.md#public-catalog-api).
 
 **Marketplace version lifecycle (#646).** `POST
