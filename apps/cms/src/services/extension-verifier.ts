@@ -27,7 +27,13 @@ import {
   type VerifyResult,
 } from '@lumibase/contracts/extensions';
 import type { Bindings } from '../env';
-import { validateOutboundUrl } from './ssrf-guard';
+import {
+  BundleFetchError,
+  bundleFetchPolicyFromEnv,
+  fetchBundle,
+  type BundleFetchErrorCode,
+  type FetchBundleOptions,
+} from './bundle-fetch';
 
 /** Signature metadata as stored on an `extensions` row. */
 export interface ExtensionSignatureMeta {
@@ -38,15 +44,39 @@ export interface ExtensionSignatureMeta {
   signatureAlg: string | null;
 }
 
+/**
+ * Why a bundle was refused before (or regardless of) signature policy (#647):
+ * a download refusal, or bytes whose SHA-256 is not the one on the record.
+ */
+export type BundleVerifyCode = BundleFetchErrorCode | 'BUNDLE_DIGEST_MISMATCH';
+
 export interface VerifyByMetadataResult extends VerifyResult {
   /** Server-derived official flag for the given extension name. */
   isOfficial: boolean;
+  /**
+   * Set when the bundle itself is unusable: it could not be downloaded under
+   * the fetch policy, or its digest differs from the published record. Every
+   * caller refuses on a `code`, whatever the signature policy — `warn` relaxes
+   * a missing signature, never a bundle that is not the published one.
+   */
+  code?: BundleVerifyCode;
+  /** HTTP status the API answers with for `code`. */
+  status?: 400 | 409 | 413 | 415 | 502 | 504;
+  /** Human-readable detail for `code`. */
+  detail?: string;
+}
+
+/** Whether the published listing must be flagged (`integrity_failed_at`) for this verdict. */
+export function isIntegrityFailure(verdict: Pick<VerifyByMetadataResult, 'code'>): boolean {
+  return verdict.code === 'BUNDLE_DIGEST_MISMATCH';
 }
 
 export class ExtensionVerifierService {
   constructor(
     private readonly db: Database,
     private readonly env: Bindings,
+    /** Transport / resolver overrides (tests); the policy always comes from env. */
+    private readonly fetchOptions: Omit<FetchBundleOptions, 'policy'> = {},
   ) {}
 
   /** Parse the env public-key map (JSON `{ keyId: pem }`). */
@@ -83,41 +113,53 @@ export class ExtensionVerifierService {
   }
 
   /**
-   * Fetch the bundle (SSRF-guarded) and verify its signature, returning the
-   * verify result plus the server-derived official flag for `name`.
+   * Download the bundle through the hardened fetcher (#647) and verify it
+   * against the published record: the SHA-256 first, then the signature.
+   * Used at publish AND at every install-time path (marketplace install,
+   * generic install, enable, official auto-install), so a bundle swapped at
+   * its URL after publish is caught where it would be installed.
    */
   async verifyByMetadata(
     name: string,
     meta: ExtensionSignatureMeta,
   ): Promise<VerifyByMetadataResult> {
-    const sig: BundleSignature = {
-      sha256: meta.bundleSha256,
-      signature: meta.signature,
-      keyId: meta.publisherKeyId,
-      alg: (meta.signatureAlg as SignatureAlg | null) ?? null,
-    };
-
-    // Short-circuit before any fetch when required fields are absent.
-    if (!sig.sha256 || !sig.signature || !sig.keyId || !sig.alg) {
-      const result: VerifyResult = { ok: false, reason: 'missing-fields' };
-      return { ...result, isOfficial: false };
+    // Nothing on the record to check bytes against: no download.
+    if (!meta.bundleSha256) {
+      return { ok: false, reason: 'missing-fields', isOfficial: false };
     }
 
-    const guard = validateOutboundUrl(meta.bundleUrl);
-    if (!guard.allowed) {
-      const result: VerifyResult = { ok: false, reason: 'bad-signature' };
-      return { ...result, isOfficial: false };
-    }
-
-    let bundleBytes: ArrayBuffer;
+    let bundleBytes: Uint8Array;
     try {
-      const res = await fetch(meta.bundleUrl);
-      if (!res.ok) {
-        return { ok: false, reason: 'bad-signature', isOfficial: false };
+      const fetched = await fetchBundle(meta.bundleUrl, {
+        ...this.fetchOptions,
+        policy: bundleFetchPolicyFromEnv(this.env),
+      });
+      bundleBytes = fetched.bytes;
+    } catch (err) {
+      if (err instanceof BundleFetchError) {
+        return { ok: false, reason: 'fetch-failed', isOfficial: false, code: err.code, status: err.status, detail: err.message };
       }
-      bundleBytes = await res.arrayBuffer();
-    } catch {
-      return { ok: false, reason: 'bad-signature', isOfficial: false };
+      return {
+        ok: false,
+        reason: 'fetch-failed',
+        isOfficial: false,
+        code: 'BUNDLE_UNREACHABLE',
+        status: 502,
+        detail: 'Bundle download failed.',
+      };
+    }
+
+    const digest = await sha256Hex(bundleBytes);
+    if (digest !== meta.bundleSha256.toLowerCase()) {
+      return {
+        ok: false,
+        reason: 'hash-mismatch',
+        isOfficial: false,
+        keyId: meta.publisherKeyId ?? undefined,
+        code: 'BUNDLE_DIGEST_MISMATCH',
+        status: 409,
+        detail: 'The bundle served at bundleUrl is not the bundle that was published (SHA-256 differs).',
+      };
     }
 
     return this.verifyBytes(name, meta, bundleBytes);
@@ -213,4 +255,9 @@ export function buildSandboxVerifyOptions(
     },
     expectedSha256: row.bundleSha256,
   };
+}
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', bytes as unknown as ArrayBuffer);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }

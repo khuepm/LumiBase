@@ -1,14 +1,14 @@
 ---
-version: 7
-lastUpdated: 2026-12-03T17:24:00.702Z
+version: 9
+lastUpdated: 2026-12-03T22:38:34.603Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: ff641133d06f6c89
+sourceHash: a96b5201e5fda09e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T17:24:00.702Z
-codeVerifiedHash: ff641133d06f6c89
-codeVerifiedClaims: 44
+codeVerified: 2026-12-03T22:38:34.603Z
+codeVerifiedHash: a96b5201e5fda09e
+codeVerifiedClaims: 58
 ---
 
 # Marketplace for Extensions
@@ -116,14 +116,45 @@ it (`/submissions/:id/review`) **and** a signed bundle is published via
 
 ## Verification flow
 
-On `POST /install`:
+On `POST /install` (and every other install path — see below):
 
-1. Fetch the bundle from `bundleUrl` (R2/S3/external).
-2. Recompute SHA-256 → compare against `bundleSha256`.
+1. Download the bundle from `bundleUrl` through the hardened fetcher (see [Safe bundle download](#safe-bundle-download)).
+2. Recompute SHA-256 → compare against the `bundleSha256` of the **published row**. Different → `409 BUNDLE_DIGEST_MISMATCH`.
 3. Look up `publisherKeyId` in `lumibase_publisher_keys`, then in `MARKETPLACE_PUBLIC_KEYS` (see [Public keys registry](#public-keys-registry)).
 4. Verify `signature` via `crypto.subtle.verify(algorithm, key, signatureBytes, sha256Bytes)`.
-5. On failure → reject the install, do not mount.
+5. On failure → reject the install, do not mount, write no install row for the site.
 6. On success → write the extension to the DB for the current `siteId` with `enabled: false` by default; the admin enables it manually.
+
+The hash + signature re-check against the published row (#647) runs **at install time**, not only at publish, on every path:
+`POST /marketplace/extensions/:slug/install`, `POST /extensions` (generic CRUD), the official auto-install reconciler, and when an admin sets `enabled=true` on a disabled extension. The sandbox also downloads bundles through the same fetcher when it loads them.
+
+A bundle failure (download refused, or a hash that differs from the published one) **always** blocks the install, even with `LUMIBASE_EXT_SIGNATURE_POLICY=warn` — `warn` relaxes a missing signature, never a bundle that is not the published one.
+
+### Safe bundle download
+
+`bundleUrl` is an external URL the publisher controls, so every time the CMS downloads a bundle it goes through one function (`apps/cms/src/services/bundle-fetch.ts`):
+
+| Check | Rule | Error code |
+|-------|------|------------|
+| Scheme | `https:` only, port 443, no userinfo in the URL | `400 BUNDLE_URL_NOT_HTTPS` / `400 BUNDLE_URL_INVALID` |
+| Host allowlist | When `LUMIBASE_EXT_BUNDLE_HOSTS` is set, the first URL **and every redirect hop** must match (`host` or `*.suffix`) | `400 BUNDLE_HOST_NOT_ALLOWED` |
+| SSRF | IP literals and every address a name resolves to must be public unicast: loopback, RFC 1918, link-local, CGNAT, metadata (`169.254.169.254`, `100.100.100.200`), IPv6 ULA/link-local, IPv4-mapped/NAT64/6to4 addresses that embed a private range, `localhost`, `*.internal`, `*.local` and single-label names are refused | `400 BUNDLE_SSRF_BLOCKED` |
+| Redirects | Followed by hand (`redirect: 'manual'`), at most 3 hops, each hop re-checked in full; an HTTPS → HTTP downgrade is refused | `502 BUNDLE_TOO_MANY_REDIRECTS` |
+| Time | One deadline for the whole download (all hops + body), default 10 s (`LUMIBASE_EXT_BUNDLE_TIMEOUT_MS`) | `504 BUNDLE_TIMEOUT` |
+| Size | Default 5 MB (`LUMIBASE_EXT_BUNDLE_MAX_BYTES`, ceiling 25 MB). A larger `Content-Length` is refused before reading; the body is read as a stream and cancelled as soon as it passes the cap, never read whole into Worker memory | `413 BUNDLE_TOO_LARGE` |
+| Content-Type | `application/javascript`, `text/javascript` or `application/octet-stream` | `415 BUNDLE_CONTENT_TYPE` |
+| Archives | A bundle is a single ES module; LumiBase has no extraction path. Zip/gzip/tar/xz/zstd/7z/rar/bzip2 bytes are refused, so path traversal, symlinks and zip bombs cannot arise | `415 BUNDLE_ARCHIVE_REFUSED` |
+| Host down | Network/DNS error, or a non-2xx status from the host | `502 BUNDLE_UNREACHABLE` / `502 BUNDLE_UPSTREAM_STATUS` |
+
+On Node/Docker, `serve.ts` registers a connection-pinning transport: the socket's `lookup` resolves the name itself and hands the socket only public addresses, so a DNS-rebinding answer (TTL 0: public at check, private at connect) is refused too (`BUNDLE_SSRF_BLOCKED`). That transport asks for `Accept-Encoding: identity` and refuses an encoded body (`415 BUNDLE_CONTENT_ENCODING`). With `HTTPS_PROXY` set, the proxy is the connection point and the egress control, so the CMS keeps `fetch` (the pre-connect DNS check still runs). Workers use the runtime `fetch` (Workers have no DNS module and no route to your private network); the size cap counts decoded bytes, so a compression bomb is still cut off.
+
+### Integrity failure
+
+When the bytes at `bundleUrl` no longer match the published row's `bundleSha256` (the bundle was swapped after publish), the install is refused with `409 BUNDLE_DIGEST_MISMATCH` and the published row is stamped `integrity_failed_at` (migration `0059`). A stamped row is hidden from the catalog (the public catalog included) and can no longer be installed; if the listing has an older valid version, that version becomes latest. The CMS logs a `[marketplace] integrity failure: <name>@<version> …` line for log-based alerting.
+
+Clearing the stamp is a moderator decision after investigation (`UPDATE lumibase_extensions SET integrity_failed_at = NULL WHERE id = '<id>';`). A fixed bundle normally ships as a new version — a published version is immutable, and republishing the same version with other bytes is still `409 VERSION_IMMUTABLE`.
+
+Use an immutable URL for `bundleUrl`: a GitHub Release asset by tag, or an R2/S3 object with a version or hash in its path. A URL that points at a branch (`main`) or `latest` can change at any moment and will get the listing stamped. GitHub Releases redirect to `objects.githubusercontent.com` / `release-assets.githubusercontent.com`; with `LUMIBASE_EXT_BUNDLE_HOSTS` set, list those hosts too.
 
 ## Publish flow
 

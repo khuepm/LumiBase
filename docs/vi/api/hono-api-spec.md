@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 69
-lastUpdated: 2026-12-03T17:24:00.976Z
+version: 70
+lastUpdated: 2026-12-03T22:30:50.825Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 8dae2a863e07c1a1
+sourceHash: 9a0fbdbecbd03135
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T17:24:00.976Z
-codeVerifiedHash: 8dae2a863e07c1a1
-codeVerifiedClaims: 772
+codeVerified: 2026-12-03T22:30:50.825Z
+codeVerifiedHash: 9a0fbdbecbd03135
+codeVerifiedClaims: 776
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1492,6 +1492,21 @@ thao tác ghi. Version đã publish là bất biến: cùng bytes → `200`, byt
 key official), `400 SIGNATURE_INVALID` (chữ ký sai, key bị revoke),
 `409 NOT_APPROVED`, `403 SLUG_OWNED`. Xem
 [Marketplace › Publish flow](../features/marketplace.md#publish-flow).
+
+**Kiểm lại bundle tại thời điểm cài (#647).** `POST
+/api/v1/marketplace/extensions/:slug/install`, `POST /extensions`, bật một
+extension đang tắt (`PATCH /extensions/:id` với `enabled: true`) và reconciler
+tự cài extension official tải lại bundle qua bộ tải đã gia cố và đối chiếu với
+`bundleSha256` và chữ ký đã publish trước mọi thao tác ghi. Lỗi bundle bị từ
+chối dưới mọi chính sách chữ ký:
+`400 BUNDLE_URL_NOT_HTTPS` / `BUNDLE_URL_INVALID` / `BUNDLE_HOST_NOT_ALLOWED` /
+`BUNDLE_SSRF_BLOCKED`, `409 BUNDLE_DIGEST_MISMATCH` (listing đã publish bị đóng
+dấu `integrity_failed_at` và bị ẩn), `413 BUNDLE_TOO_LARGE`,
+`415 BUNDLE_CONTENT_TYPE` / `BUNDLE_CONTENT_ENCODING` / `BUNDLE_ARCHIVE_REFUSED`,
+`502 BUNDLE_UNREACHABLE` / `BUNDLE_UPSTREAM_STATUS` /
+`BUNDLE_TOO_MANY_REDIRECTS`, `504 BUNDLE_TIMEOUT`. `POST /marketplace/publish`
+trả cùng các mã này. Xem
+[Marketplace › Tải bundle an toàn](../features/marketplace.md#tải-bundle-an-toàn).
 
 **Catalog marketplace công khai (#645).** `GET /api/v1/public/marketplace/extensions`,
 `/extensions/:slug` và `/extensions/:slug/download` trả lời ẩn danh — không

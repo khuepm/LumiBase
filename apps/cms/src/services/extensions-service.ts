@@ -19,7 +19,7 @@ export interface ExtensionsServiceDeps {
   permissionCtx?: MagicContext;
 }
 export class ExtensionMutationError extends Error {
-  constructor(readonly code: string, message: string, readonly status: 400 | 403 | 404) {
+  constructor(readonly code: string, message: string, readonly status: 400 | 403 | 404 | 409 | 413 | 415 | 502 | 504) {
     super(message);
   }
 }
@@ -165,6 +165,11 @@ export class ExtensionsService {
       publisherKeyId: input.publisherKeyId ?? null,
       signatureAlg: input.signatureAlg ?? null,
     });
+    // A bundle that could not be fetched safely, or whose bytes are not the
+    // declared SHA-256, is refused whatever the signature policy (#647).
+    if (verdict.code) {
+      throw new ExtensionMutationError(verdict.code, verdict.detail ?? 'Bundle could not be verified.', verdict.status ?? 502);
+    }
     const reserved = ExtensionVerifierService.isReservedName(input.name);
     if (reserved && !verdict.isOfficial) {
       throw new ExtensionMutationError('RESERVED_NAMESPACE', 'lumibase-* requires an official signature.', 400);
@@ -212,6 +217,41 @@ export class ExtensionsService {
       (input.publisherKeyId !== undefined && input.publisherKeyId !== current.publisherKeyId) ||
       (input.signatureAlg !== undefined && input.signatureAlg !== current.signatureAlg);
     let verifiedAt: Date | null | undefined;
+    // Turning an extension ON is an install-time moment too (#647): the bundle
+    // at its URL may have changed since it was installed. Re-download it and
+    // check it against the row's recorded digest and signature before the
+    // sandbox is allowed to load it.
+    const enabling = input.enabled === true && !current.enabled && !bundleChanged;
+    if (enabling) {
+      const verifier = new ExtensionVerifierService(this.deps.db, this.deps.env ?? { LUMIBASE_ENV: 'production' });
+      const verdict = await verifier.verifyByMetadata(current.name, {
+        bundleUrl: current.bundleUrl,
+        bundleSha256: current.bundleSha256 ?? null,
+        signature: current.signature ?? null,
+        publisherKeyId: current.publisherKeyId ?? null,
+        signatureAlg: current.signatureAlg ?? null,
+      });
+      if (verdict.code) {
+        throw new ExtensionMutationError(
+          verdict.code,
+          `${verdict.detail ?? 'The bundle could not be verified.'} The extension stays disabled.`,
+          verdict.status ?? 502,
+        );
+      }
+      const signatureRequired =
+        current.isOfficial ||
+        ExtensionVerifierService.isReservedName(current.name) ||
+        (this.deps.env?.LUMIBASE_EXT_SIGNATURE_POLICY ?? 'require') !== 'warn';
+      const ok = current.isOfficial ? verdict.ok && verdict.isOfficial : verdict.ok;
+      if (signatureRequired && !ok) {
+        throw new ExtensionMutationError(
+          'SIGNATURE_REQUIRED',
+          `The bundle failed signature verification (${verdict.reason}); the extension stays disabled.`,
+          400,
+        );
+      }
+      verifiedAt = ok ? new Date() : null;
+    }
     if (bundleChanged) {
       const nextName = input.name ?? current.name;
       const verifier = new ExtensionVerifierService(this.deps.db, this.deps.env ?? { LUMIBASE_ENV: 'production' });
@@ -226,6 +266,13 @@ export class ExtensionsService {
         current.isOfficial ||
         ExtensionVerifierService.isReservedName(nextName) ||
         (this.deps.env?.LUMIBASE_EXT_SIGNATURE_POLICY ?? 'require') !== 'warn';
+      if (verdict.code) {
+        throw new ExtensionMutationError(
+          verdict.code,
+          `${verdict.detail ?? 'The new bundle could not be verified.'} The installed version stays active.`,
+          verdict.status ?? 502,
+        );
+      }
       const ok = current.isOfficial ? verdict.ok && verdict.isOfficial : verdict.ok;
       if (signatureRequired && !ok) {
         throw new ExtensionMutationError(

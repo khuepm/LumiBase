@@ -17,7 +17,8 @@ import { and, eq } from 'drizzle-orm';
 import type { Database } from '@lumibase/database';
 import { extensions } from '@lumibase/database';
 import type { Bindings } from '../env';
-import { ExtensionVerifierService } from './extension-verifier';
+import { ExtensionVerifierService, isIntegrityFailure } from './extension-verifier';
+import { flagIntegrityFailure } from './extension-integrity';
 import { listableWhere, pickLatestVersion } from './marketplace-catalog';
 import { OFFICIAL_EXTENSIONS } from '../modules/setup/official-extensions';
 
@@ -85,8 +86,11 @@ export async function reconcileOfficialExtensions(
         publisherKeyId: source.publisherKeyId,
         signatureAlg: source.signatureAlg,
       });
+      if (isIntegrityFailure(verdict)) {
+        await flagIntegrityFailure(db, source.id, source.name, source.version, log);
+      }
       if (!verdict.ok || !verdict.isOfficial) {
-        log.error(`${LOG_PREFIX}: ${entry.name} failed verification (${verdict.reason}) — skipped`);
+        log.error(`${LOG_PREFIX}: ${entry.name} failed verification (${verdict.code ?? verdict.reason}) — skipped`);
         skipped += 1;
         continue;
       }

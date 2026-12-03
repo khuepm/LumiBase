@@ -83,6 +83,7 @@ function row(overrides: Partial<ExtensionRow>): ExtensionRow {
     autoInstall: false,
     enabledByDefault: false,
     verifiedAt: null,
+    integrityFailedAt: null,
     ...overrides,
   };
 }

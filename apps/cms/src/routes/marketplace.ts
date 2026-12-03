@@ -32,7 +32,8 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { PermissionService } from "../services/permission-service";
-import { ExtensionVerifierService } from "../services/extension-verifier";
+import { ExtensionVerifierService, isIntegrityFailure } from "../services/extension-verifier";
+import { flagIntegrityFailure } from "../services/extension-integrity";
 import {
   CATALOG_SORTS,
   SEMVER_RE,
@@ -405,6 +406,17 @@ marketplaceRouter.post("/extensions/:slug/install", async (c) => {
     signatureAlg: source.signatureAlg,
   });
 
+  // The bundle itself is unusable (#647): a download refused by the fetch
+  // policy, or bytes that are not the published bundle. Refused under every
+  // signature policy, and nothing is written for the site.
+  if (verdict.code) {
+    if (isIntegrityFailure(verdict)) await flagIntegrityFailure(db, source.id, source.name, source.version);
+    return c.json(
+      { errors: [{ code: verdict.code, message: verdict.detail ?? "Bundle could not be verified." }] },
+      verdict.status ?? 502,
+    );
+  }
+
   const requireSignature =
     ExtensionVerifierService.isReservedName(source.name) ||
     (c.env.LUMIBASE_EXT_SIGNATURE_POLICY ?? "require") !== "warn";
@@ -670,6 +682,13 @@ async function verifyForPublish(
     publisherKeyId: input.publisherKeyId,
     signatureAlg: input.signatureAlg,
   });
+  // A bundle the hardened fetch refused, or one whose bytes do not match the
+  // submitted SHA-256, is never published, whatever the signature policy.
+  if (verdict.code) {
+    return {
+      error: c.json(errorBody(verdict.code, verdict.detail ?? "Bundle could not be verified."), verdict.status ?? 502),
+    };
+  }
   const reserved = isReservedListing(input.name, input.slug);
   const requireSignature = reserved || (c.env.LUMIBASE_EXT_SIGNATURE_POLICY ?? "require") !== "warn";
 

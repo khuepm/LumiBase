@@ -109,7 +109,8 @@ describe.skipIf(!hasDbIntegrationUrl)('POST /marketplace/publish — per-version
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       const bytes = bundles.get(url);
       if (!bytes) return new Response('not found', { status: 404 });
-      return new Response(bytes, { status: 200 });
+      // A real bundle host declares a JavaScript type; the hardened fetch (#647) requires one.
+      return new Response(bytes, { status: 200, headers: { 'content-type': 'application/javascript' } });
     });
 
     app = new Hono<AppEnv>();
@@ -434,5 +435,61 @@ describe.skipIf(!hasDbIntegrationUrl)('POST /marketplace/publish — per-version
       .from(extensions)
       .where(and(eq(extensions.siteId, SITE), eq(extensions.name, 'lumibase-pageview-counter')));
     expect(installed).toMatchObject({ version: '1.0.0', isOfficial: true, autoInstall: true, enabled: true });
+  });
+
+  // ── #647: install-time re-verification against the published record ────────
+
+  function install(slug: string) {
+    return app.request(`/api/v1/marketplace/extensions/${slug}/install`, { method: 'POST' }, ENV);
+  }
+
+  async function siteRows(slug: string) {
+    return db.select().from(extensions).where(and(eq(extensions.marketplaceSlug, slug), eq(extensions.siteId, SITE)));
+  }
+
+  it('#647 a bundle swapped at its URL after publish: install → 409, nothing installed, listing stamped and hidden', async () => {
+    await asModerator();
+    const published = await pkg(acme, { name: 'acme-swap', version: '1.0.0' });
+    expect((await publish(published)).status).toBe(201);
+
+    // The publisher (or whoever controls the host) swaps the bytes at the URL.
+    bundles.set(published.bundleUrl, new TextEncoder().encode('export default "swapped";'));
+
+    const res = await install('acme-swap');
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { errors: Array<{ code: string }> }).errors[0]!.code).toBe('BUNDLE_DIGEST_MISMATCH');
+    expect(await siteRows('acme-swap')).toEqual([]);
+
+    const [listing] = await globalRows('acme-swap');
+    expect(listing!.integrityFailedAt).toBeInstanceOf(Date);
+    expect((await app.request('/api/v1/marketplace/extensions/acme-swap')).status).toBe(404);
+    // Hidden means not installable either, even once the original bytes are back.
+    bundles.set(published.bundleUrl, new TextEncoder().encode('export default "acme-swap@1.0.0";'));
+    expect((await install('acme-swap')).status).toBe(404);
+  });
+
+  it('#647 bundle host down at install: 502 BUNDLE_UNREACHABLE, nothing installed, listing not stamped', async () => {
+    await asModerator();
+    const published = await pkg(acme, { name: 'acme-down', version: '1.0.0' });
+    expect((await publish(published)).status).toBe(201);
+    bundles.delete(published.bundleUrl); // stub answers 404 → upstream error
+
+    const res = await install('acme-down');
+    expect(res.status).toBe(502);
+    expect(((await res.json()) as { errors: Array<{ code: string }> }).errors[0]!.code).toBe('BUNDLE_UPSTREAM_STATUS');
+    expect(await siteRows('acme-down')).toEqual([]);
+    const [listing] = await globalRows('acme-down');
+    expect(listing!.integrityFailedAt).toBeNull();
+  });
+
+  it('#647 an unchanged bundle installs and the row is verified at install time', async () => {
+    await asModerator();
+    const published = await pkg(acme, { name: 'acme-ok', version: '1.0.0' });
+    expect((await publish(published)).status).toBe(201);
+    const res = await install('acme-ok');
+    expect(res.status).toBe(201);
+    const [row] = await siteRows('acme-ok');
+    expect(row!.verifiedAt).toBeInstanceOf(Date);
+    expect(row!.bundleSha256).toBe(published.bundleSha256);
   });
 });

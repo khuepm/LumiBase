@@ -168,6 +168,16 @@ export interface Bindings {
   LUMIBASE_MARKETPLACE_RATE_LIMIT?: string;
   /** Signature enforcement for third-party extensions: `'require'` (default) | `'warn'`. */
   LUMIBASE_EXT_SIGNATURE_POLICY?: string;
+  /**
+   * Extension bundle download policy (#647). Comma-separated host patterns
+   * (`cdn.example.com`, `*.example.com`) every bundle URL and every redirect
+   * hop must match. Unset = any public HTTPS host.
+   */
+  LUMIBASE_EXT_BUNDLE_HOSTS?: string;
+  /** Max bundle size in bytes. Default 5242880 (5 MB), ceiling 25 MB. */
+  LUMIBASE_EXT_BUNDLE_MAX_BYTES?: string;
+  /** Whole-download deadline in ms (all redirect hops + body). Default 10000, ceiling 60000. */
+  LUMIBASE_EXT_BUNDLE_TIMEOUT_MS?: string;
   /** Comma-separated frontend origins allowed by CORS. */
   CORS_ALLOWED_ORIGINS?: string;
   /**

@@ -414,6 +414,13 @@
       "when": 1797148800000,
       "tag": "0058_marketplace_version_rows",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1797235200000,
+      "tag": "0059_extension_integrity_failed_at",
+      "breakpoints": true
     }
   ]
 }

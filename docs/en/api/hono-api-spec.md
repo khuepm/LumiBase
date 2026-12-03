@@ -1,11 +1,11 @@
 ---
-version: 70
-lastUpdated: 2026-12-03T17:24:00.976Z
+version: 71
+lastUpdated: 2026-12-03T22:30:50.825Z
 sourceLang: en
-contentHash: 8dae2a863e07c1a1
-codeVerified: 2026-12-03T17:24:00.976Z
-codeVerifiedHash: 8dae2a863e07c1a1
-codeVerifiedClaims: 772
+contentHash: 9a0fbdbecbd03135
+codeVerified: 2026-12-03T22:30:50.825Z
+codeVerifiedHash: 9a0fbdbecbd03135
+codeVerifiedClaims: 776
 ---
 
 # Hono API Specification — LumiBase
@@ -1708,6 +1708,21 @@ bytes → `409 VERSION_IMMUTABLE`. Errors: `400 RESERVED_NAMESPACE` (`lumibase-*
 without an official key), `400 SIGNATURE_INVALID` (bad signature, revoked key),
 `409 NOT_APPROVED`, `403 SLUG_OWNED`. See
 [Marketplace › Publish flow](../features/marketplace.md#publish-flow).
+
+**Install-time bundle re-verification (#647).** `POST
+/api/v1/marketplace/extensions/:slug/install`, `POST /extensions`, enabling a
+disabled extension (`PATCH /extensions/:id` with `enabled: true`) and the
+official auto-install reconciler download the bundle again through a hardened
+fetcher and check it against the published `bundleSha256` and signature before
+anything is written. Bundle failures are refused under every signature policy:
+`400 BUNDLE_URL_NOT_HTTPS` / `BUNDLE_URL_INVALID` / `BUNDLE_HOST_NOT_ALLOWED` /
+`BUNDLE_SSRF_BLOCKED`, `409 BUNDLE_DIGEST_MISMATCH` (the published listing is
+stamped `integrity_failed_at` and hidden), `413 BUNDLE_TOO_LARGE`,
+`415 BUNDLE_CONTENT_TYPE` / `BUNDLE_CONTENT_ENCODING` / `BUNDLE_ARCHIVE_REFUSED`,
+`502 BUNDLE_UNREACHABLE` / `BUNDLE_UPSTREAM_STATUS` /
+`BUNDLE_TOO_MANY_REDIRECTS`, `504 BUNDLE_TIMEOUT`. `POST /marketplace/publish`
+answers with the same codes. See
+[Marketplace › Safe bundle download](../features/marketplace.md#safe-bundle-download).
 
 **Public marketplace catalog (#645).** `GET /api/v1/public/marketplace/extensions`,
 `/extensions/:slug` and `/extensions/:slug/download` answer anonymously — no

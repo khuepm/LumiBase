@@ -38,7 +38,9 @@ export type VerifyReason =
   | 'unknown-key'
   | 'revoked-key'
   | 'bad-signature'
-  | 'unsupported-alg';
+  | 'unsupported-alg'
+  /** The bundle could not be downloaded safely (#647); see the verifier's `code`. */
+  | 'fetch-failed';
 
 export interface VerifyResult {
   ok: boolean;

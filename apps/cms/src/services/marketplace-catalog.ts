@@ -112,23 +112,29 @@ export function pickLatestVersion<T extends { version: string }>(rows: readonly 
 /**
  * Rows the catalog may show: global, published, and either a direct publish
  * (`submission_status` null) or an approved submission. A `pending`/`rejected`
- * submission is never listed, even if it once carried a `published_at`.
+ * submission is never listed, even if it once carried a `published_at`. A row
+ * whose bundle failed install-time integrity re-verification
+ * (`integrity_failed_at`, #647) is hidden and not installable either.
  */
 export function listableWhere(...extra: Array<SQL | undefined>): SQL | undefined {
   return and(
     isNull(extensions.siteId),
     isNotNull(extensions.publishedAt),
     or(isNull(extensions.submissionStatus), eq(extensions.submissionStatus, 'approved')),
+    isNull(extensions.integrityFailedAt),
     ...extra,
   );
 }
 
 /** In-memory mirror of {@link listableWhere} (defence in depth on read). */
-export function isListable(row: Pick<ExtensionRow, 'siteId' | 'publishedAt' | 'submissionStatus'>): boolean {
+export function isListable(
+  row: Pick<ExtensionRow, 'siteId' | 'publishedAt' | 'submissionStatus'> & { integrityFailedAt?: Date | null },
+): boolean {
   return (
     row.siteId === null &&
     row.publishedAt !== null &&
-    (row.submissionStatus === null || row.submissionStatus === 'approved')
+    (row.submissionStatus === null || row.submissionStatus === 'approved') &&
+    (row.integrityFailedAt ?? null) === null
   );
 }
 
