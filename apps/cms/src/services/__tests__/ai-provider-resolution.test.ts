@@ -131,16 +131,16 @@ describe('single AI provider resolution path (#1035)', () => {
           const first = calls % 2 === 1;
           if (operation === 'reranking') {
             return first
-              ? { provider: 'voyage', model: 'rerank-eu', destinationId: 'voyage-eu', credentialRef: 'VOYAGE_KEY' }
-              : { provider: 'voyage', model: 'rerank-us', destinationId: 'voyage-us', credentialRef: 'VOYAGE_KEY' };
+              ? { provider: 'voyage', model: 'rerank-eu', destinationId: 'voyage-eu', credentialRef: 'TEST_VOYAGE_API_KEY' }
+              : { provider: 'voyage', model: 'rerank-us', destinationId: 'voyage-us', credentialRef: 'TEST_VOYAGE_API_KEY' };
           }
           return first
-            ? { provider: 'voyage', model: 'voyage-4-lite', destinationId: 'voyage-eu', credentialRef: 'VOYAGE_KEY' }
-            : { provider: 'openai', model: 'text-embedding-3-small', destinationId: 'openai-us', credentialRef: 'OPENAI_KEY' };
+            ? { provider: 'voyage', model: 'voyage-4-lite', destinationId: 'voyage-eu', credentialRef: 'TEST_VOYAGE_API_KEY' }
+            : { provider: 'openai', model: 'text-embedding-3-small', destinationId: 'openai-us', credentialRef: 'TEST_OPENAI_API_KEY' };
         },
       },
     });
-    const env = { VOYAGE_KEY: 'v', OPENAI_KEY: 'o' };
+    const env = { TEST_VOYAGE_API_KEY: 'v', TEST_OPENAI_API_KEY: 'o' };
 
     calls = 0;
     const embedding = await resolveEmbedding(scope(env, 'site_a'), 'query-embedding');
