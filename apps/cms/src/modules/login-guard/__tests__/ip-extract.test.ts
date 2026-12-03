@@ -93,14 +93,23 @@ describe('extractClientIp — header precedence (Req 8.4)', () => {
     expect(ip).toBe('203.0.113.5');
   });
 
-  it('prefers CF-Connecting-IP even when remote is not a trusted proxy', async () => {
-    // Mirrors the Cloudflare-fronted deploy: the Worker only ever sees
-    // CF's edge IP as the socket peer, but the header is always
-    // authoritative.
+  it('ignores CF-Connecting-IP from a socket peer that is not a trusted proxy (B160)', async () => {
+    // Docker/Node: a socket peer exists, so the header is client-supplied
+    // unless that peer is a configured proxy. Trusting it would let any
+    // client pick its own rate-limit bucket.
     const ip = await resolveIp({
       headers: { 'CF-Connecting-IP': '203.0.113.5' },
       env: {},
       remote: '198.51.100.42',
+    });
+    expect(ip).toBe('198.51.100.42');
+  });
+
+  it('honours CF-Connecting-IP from a trusted proxy peer (e.g. cloudflared)', async () => {
+    const ip = await resolveIp({
+      headers: { 'CF-Connecting-IP': '203.0.113.5' },
+      env: { LUMIBASE_TRUSTED_PROXIES: '172.16.0.0/12' },
+      remote: '172.18.0.2',
     });
     expect(ip).toBe('203.0.113.5');
   });
@@ -433,7 +442,7 @@ describe('extractClientIp via direct Context (no fetch round-trip)', () => {
     expect(extractClientIp(c, { getRemoteAddress: () => '10.0.0.1' })).toBe('10.0.0.1');
   });
 
-  it("does not invoke getRemoteAddress when it isn't needed", () => {
+  it('consults getRemoteAddress once, since the peer decides header trust (B160)', () => {
     let calls = 0;
     const c = buildContext({
       headers: { 'CF-Connecting-IP': '203.0.113.5' },
@@ -445,12 +454,10 @@ describe('extractClientIp via direct Context (no fetch round-trip)', () => {
         return '10.0.0.1';
       },
     });
-    expect(ip).toBe('203.0.113.5');
-    // CF header short-circuits — remote resolver should still be safe
-    // to omit. (We don't assert calls===0 because the contract only
-    // says "returns a non-empty string"; both 0 and 1 invocations are
-    // acceptable. We only assert the resolver doesn't crash.)
-    expect(calls).toBeLessThanOrEqual(1);
+    // 10.0.0.1 is not in LUMIBASE_TRUSTED_PROXIES, so the header is
+    // client-supplied and the socket peer wins.
+    expect(ip).toBe('10.0.0.1');
+    expect(calls).toBe(1);
   });
 
   it('treats missing options as "no remote info"', () => {
@@ -461,5 +468,50 @@ describe('extractClientIp via direct Context (no fetch round-trip)', () => {
     // No remote → can't trust the proxy → XFF ignored → fallback to
     // 'unknown' (Req 8.4).
     expect(extractClientIp(c)).toBe('unknown');
+  });
+});
+
+// ── Node runtime: socket address from @hono/node-server bindings (B160) ──
+
+describe('extractClientIp — Node socket remote address (B160)', () => {
+  /** `serve.ts` merges `{ incoming, outgoing }` from `@hono/node-server` into `c.env`. */
+  function nodeEnv(remoteAddress: string | undefined, extra: Record<string, unknown> = {}) {
+    return { ...extra, incoming: { socket: { remoteAddress } }, outgoing: {} };
+  }
+
+  it('uses the socket peer when no resolver is passed', () => {
+    const c = buildContext({ headers: {}, env: nodeEnv('198.51.100.9') });
+    expect(extractClientIp(c)).toBe('198.51.100.9');
+  });
+
+  it('canonicalises an IPv4-mapped socket peer', () => {
+    const c = buildContext({ headers: {}, env: nodeEnv('::ffff:127.0.0.1') });
+    expect(extractClientIp(c)).toBe('127.0.0.1');
+  });
+
+  it('ignores X-Forwarded-For and CF-Connecting-IP without LUMIBASE_TRUSTED_PROXIES', () => {
+    const c = buildContext({
+      headers: { 'X-Forwarded-For': '203.0.113.5', 'CF-Connecting-IP': '203.0.113.6' },
+      env: nodeEnv('198.51.100.9'),
+    });
+    expect(extractClientIp(c)).toBe('198.51.100.9');
+  });
+
+  it('honours X-Forwarded-For when the socket peer is a trusted proxy', () => {
+    const c = buildContext({
+      headers: { 'X-Forwarded-For': '203.0.113.5, 10.0.0.3' },
+      env: nodeEnv('10.0.0.3', { LUMIBASE_TRUSTED_PROXIES: '10.0.0.0/8' }),
+    });
+    expect(extractClientIp(c)).toBe('203.0.113.5');
+  });
+
+  it("stays 'unknown' when the bindings carry no socket address", () => {
+    const c = buildContext({ headers: {}, env: nodeEnv(undefined) });
+    expect(extractClientIp(c)).toBe('unknown');
+  });
+
+  it('lets an explicit resolver override the bindings', () => {
+    const c = buildContext({ headers: {}, env: nodeEnv('198.51.100.9') });
+    expect(extractClientIp(c, { getRemoteAddress: () => '198.51.100.10' })).toBe('198.51.100.10');
   });
 });

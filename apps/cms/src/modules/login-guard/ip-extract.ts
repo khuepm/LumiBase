@@ -6,9 +6,12 @@
  * (Req 15.2) from this IP, so resolution must follow the trust order
  * in Req 8.4 exactly:
  *
- *   1. **`CF-Connecting-IP`** — only Cloudflare's edge can set this
- *      header on the request that hits the Worker, so it's always
- *      trusted when present.
+ *   1. **`CF-Connecting-IP`** — trusted when the request carries no
+ *      socket peer (Cloudflare Workers, where only Cloudflare's edge can
+ *      set it), or when the socket peer is listed in
+ *      `LUMIBASE_TRUSTED_PROXIES` (e.g. `cloudflared` in front of a
+ *      Docker deploy). On Node with an untrusted peer the header is
+ *      client-supplied and ignored (B160).
  *   2. **`X-Forwarded-For`** — *only* honoured when the immediate TCP
  *      peer (the request's remote socket address) is listed in
  *      `LUMIBASE_TRUSTED_PROXIES`. Untrusted clients may otherwise
@@ -29,10 +32,11 @@
  * `getConnInfo` helper from `@hono/node-server` or
  * `hono/cloudflare-workers/conninfo` — pulling either would break
  * portability between deploys (the CMS runs in both Node and Workers
- * per `apps/cms/src/serve.ts` and Wrangler). Instead the caller can
- * inject a {@link ExtractClientIpOptions.getRemoteAddress} resolver;
- * tests do the same. The wiring task at 6.1 will pass the appropriate
- * adapter from the runtime layer.
+ * per `apps/cms/src/serve.ts` and Wrangler). Instead the socket peer is
+ * read structurally from the `{ incoming }` binding `@hono/node-server`
+ * passes (which `serve.ts` merges into `c.env`); Workers bindings carry
+ * no `incoming`, so the peer is absent there. A caller or test can
+ * override it with {@link ExtractClientIpOptions.getRemoteAddress}.
  *
  * Validates: Requirement 8.4 (design §6.1).
  */
@@ -59,7 +63,8 @@ export interface ExtractClientIpOptions {
   /**
    * Resolve the immediate TCP peer's address. Returning `null` /
    * `undefined` means "no remote info available" (typical on Workers,
-   * where CF-Connecting-IP is the canonical source).
+   * where CF-Connecting-IP is the canonical source). Defaults to
+   * {@link nodeSocketRemoteAddress}.
    */
   getRemoteAddress?: (c: Context<AppEnv>) => string | null | undefined;
 }
@@ -76,30 +81,56 @@ export function extractClientIp(
   c: Context<AppEnv>,
   options?: ExtractClientIpOptions,
 ): string {
-  // 1. CF-Connecting-IP — always trusted.
-  const cfRaw = c.req.header(CF_CONNECTING_IP);
-  const cf = sanitizeHeader(cfRaw);
-  if (cf) return canonicalLoopback(cf);
-
-  // Resolve remote socket once; both the trusted-proxy gate and the
-  // final fallback need it.
-  const remote = sanitizeHeader(options?.getRemoteAddress?.(c));
+  // Resolve the socket peer once: it decides whether any forwarding
+  // header is trusted, and is the final fallback.
+  const resolveRemote = options?.getRemoteAddress ?? nodeSocketRemoteAddress;
+  const remote = sanitizeHeader(resolveRemote(c));
   const remoteCanon = remote ? canonicalLoopback(remote) : null;
+  const peerIsTrustedProxy =
+    remoteCanon !== null &&
+    isTrustedProxy(remoteCanon, readEnvString(c, TRUSTED_PROXIES_ENV));
+
+  // 1. CF-Connecting-IP — Workers (no socket peer) or a trusted proxy.
+  const cf = sanitizeHeader(c.req.header(CF_CONNECTING_IP));
+  if (cf && (remoteCanon === null || peerIsTrustedProxy)) {
+    return canonicalLoopback(cf);
+  }
 
   // 2. X-Forwarded-For — gated on the remote being a trusted proxy.
   const xffRaw = c.req.header(X_FORWARDED_FOR);
-  if (xffRaw && remoteCanon) {
-    const trustedCsv = readEnvString(c, TRUSTED_PROXIES_ENV);
-    if (isTrustedProxy(remoteCanon, trustedCsv)) {
-      const first = parseFirstForwardedFor(xffRaw);
-      if (first) return canonicalLoopback(first);
-    }
+  if (xffRaw && peerIsTrustedProxy) {
+    const first = parseFirstForwardedFor(xffRaw);
+    if (first) return canonicalLoopback(first);
   }
 
   // 3. Remote socket fallback.
   if (remoteCanon) return remoteCanon;
 
   return FALLBACK_UNKNOWN;
+}
+
+/**
+ * The client IP resolved by the audit-context middleware (`c.get('ip')`),
+ * or `null` when it is missing or the `'unknown'` sentinel — for columns
+ * where "no IP" should be stored as null, not as a string.
+ */
+export function knownClientIp(c: Context<AppEnv>): string | null {
+  const ip = c.get('ip');
+  return ip && ip !== FALLBACK_UNKNOWN ? ip : null;
+}
+
+/**
+ * Socket peer of a request served by `@hono/node-server`, which passes
+ * `{ incoming, outgoing }` as bindings (`serve.ts` merges them into
+ * `c.env`). Read structurally so this module never imports the Node
+ * adapter; on Workers there is no `incoming` and this returns `null`.
+ */
+export function nodeSocketRemoteAddress(c: Context<AppEnv>): string | null {
+  const env = c.env as unknown as
+    | { incoming?: { socket?: { remoteAddress?: unknown } | null } | null }
+    | undefined;
+  const addr = env?.incoming?.socket?.remoteAddress;
+  return typeof addr === 'string' ? addr : null;
 }
 
 // ── Loopback canonicalisation ───────────────────────────────────────────

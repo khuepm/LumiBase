@@ -31,12 +31,12 @@
  * audit trail's `ip` column in the exact canonical form (trusted-proxy
  * resolution, loopback canonicalisation) that the rest of the security
  * surface already agrees on, so an audit entry's IP joins cleanly
- * against a `login_attempts` row (Req 8.4 / design §6.1). We do NOT
- * pass a `getRemoteAddress` resolver here: on the global chain we only
- * have the Hono context, and the production deploys surface the client
- * IP via `CF-Connecting-IP` (Workers) or `X-Forwarded-For` from a
- * trusted proxy (Node behind a reverse proxy) — both header-based, so
- * the extractor resolves them without a socket adapter. When no signal
+ * against a `login_attempts` row (Req 8.4 / design §6.1). No
+ * `getRemoteAddress` resolver is passed: the extractor reads the socket
+ * peer from the `{ incoming }` binding `@hono/node-server` puts on
+ * `c.env` (Node), and trusts `CF-Connecting-IP` only when there is no
+ * socket peer (Workers) or the peer is in `LUMIBASE_TRUSTED_PROXIES` —
+ * the same list that gates `X-Forwarded-For` (B160). When no signal
  * survives, `extractClientIp` returns the literal `'unknown'`, which we
  * stash as-is (it is intentionally not a valid IP, so it can never
  * collide with a real address in the audit trail).
