@@ -430,8 +430,11 @@ export async function maskSensitive(
 export interface AuditLoggerDeps {
   /** Active tenant/site id applied to entries that do not provide one explicitly. */
   readonly siteId?: string | null;
-  /** Drizzle client used for the `INSERT INTO audit_log`. */
-  readonly db: Database;
+  /**
+   * Drizzle client used for the `INSERT INTO audit_log` — the only method the
+   * logger needs, so a transaction handle fits without a cast.
+   */
+  readonly db: Pick<Database, 'insert'>;
   /** Optional queue — defaults to the process-wide audit-log queue when set. */
   readonly queue?: QueueProvider;
   /**
@@ -455,7 +458,7 @@ function defaultErrorSink(record: AuditFallbackRecord): void {
  * masking contracts.
  */
 export class AuditLogger {
-  private readonly db: Database;
+  private readonly db: Pick<Database, 'insert'>;
   private readonly errorSink: (record: AuditFallbackRecord) => void;
   private readonly siteId: string | null;
   private readonly queue?: QueueProvider;

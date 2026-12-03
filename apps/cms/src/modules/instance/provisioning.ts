@@ -187,7 +187,7 @@ async function attempt(db: Database, req: ProvisionRequest, fingerprint: string)
     // leaves the transaction aborted and the receipt insert below — the last
     // statement — fails, rolling everything back. `siteId: null` because the
     // actor is the instance, not a tenant (same as `organization_mutation`).
-    await new AuditLogger({ db: tx as never, siteId: null }).write({
+    await new AuditLogger({ db: tx, siteId: null }).write({
       event: INSTANCE_PROVISION_AUDIT_EVENT,
       targetEmail: owner.email,
       ip: req.ip ?? null,
