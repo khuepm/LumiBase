@@ -39,6 +39,9 @@ function app(auth: AuthPrincipal = admin) {
     c.set('siteId', 'site-a');
     c.set('db', {} as never);
     c.set('requestId', 'req-1');
+    // The IP comes from withAuditContext (extractClientIp), never from a
+    // raw forwarding header (B160).
+    c.set('ip', '203.0.113.9');
     await next();
   });
   a.use('*', withAdminChangeAudit());
@@ -58,7 +61,7 @@ function app(auth: AuthPrincipal = admin) {
 
 const json = (body: unknown, method = 'POST') => ({
   method,
-  headers: { 'content-type': 'application/json', 'user-agent': 'curl/8', 'x-forwarded-for': '203.0.113.9' },
+  headers: { 'content-type': 'application/json', 'user-agent': 'curl/8', 'x-forwarded-for': '6.6.6.6' },
   body: JSON.stringify(body),
 });
 

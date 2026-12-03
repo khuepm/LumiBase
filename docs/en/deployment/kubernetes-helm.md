@@ -1,11 +1,11 @@
 ---
 sourceLang: en
-version: 6
-lastUpdated: 2026-11-21T12:08:31.012Z
-contentHash: 49dd5613ca139ca4
-codeVerified: 2026-11-21T12:08:31.012Z
-codeVerifiedHash: 49dd5613ca139ca4
-codeVerifiedClaims: 36
+version: 7
+lastUpdated: 2026-12-03T23:10:50.225Z
+contentHash: 1545829ab107391d
+codeVerified: 2026-12-03T23:10:50.225Z
+codeVerifiedHash: 1545829ab107391d
+codeVerifiedClaims: 38
 ---
 
 # Kubernetes (Helm chart)
@@ -295,6 +295,24 @@ major release.
 `/health/ready` would report the missing service and never turn ready. Set it
 explicitly to override. Worker pods probe `/health` and `/health/ready` on
 `worker.healthPort`.
+
+## Client IP behind the ingress
+
+Per-IP rate limits and audit rows use the client IP. The pods see the ingress
+controller as the TCP peer, so set `LUMIBASE_TRUSTED_PROXIES` in `config` to
+the pod CIDR or the controller pods' addresses:
+
+```yaml
+config:
+  LUMIBASE_TRUSTED_PROXIES: "10.244.0.0/16"
+```
+
+Without it every client is counted as the controller's IP. With it the CMS
+reads `X-Forwarded-For` right to left, skipping listed proxies;
+`CF-Connecting-IP` is ignored. The controller must put the client address in
+`X-Forwarded-For`; check its forwarded-headers settings when a cloud load
+balancer sits in front of it. See [Docker deployment](./docker.md) for the
+full rules.
 
 ## Scaling
 

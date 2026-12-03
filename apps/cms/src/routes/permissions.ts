@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { PermissionService } from '../services/permission-service';
 import type { MagicContext } from '../services/permission-dsl';
+import { knownClientIp } from '../modules/login-guard/ip-extract';
 
 /**
  * /permissions — runtime introspection.
@@ -26,7 +27,7 @@ const buildContext = (c: Context<AppEnv>): MagicContext => {
     siteId: c.get('siteId'),
     roleId: auth?.roleId ?? null,
     user: auth ? { id: auth.userId ?? null, email: auth.email ?? null, roles: auth.roles ?? [], ...(auth.raw ?? {}) } : null,
-    ip: c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
+    ip: knownClientIp(c),
     headers,
     apiKey: auth?.apiKey ?? null,
   };
