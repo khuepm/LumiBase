@@ -7335,6 +7335,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: 'RATE_LIMITED: client IP over LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT (default 600/min); checked before the secret is read. Sends Retry-After.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /deployments/webhook/{provider}:
     post:
       summary: Inbound provider status webhook (public, signature-verified)
@@ -7359,6 +7364,11 @@ paths:
           description: Accepted (ref applied or ignored)
         '401':
           description: Invalid or missing signature
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: 'RATE_LIMITED: client IP over LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT (default 600/min); checked before the secret is read. Sends Retry-After.'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
