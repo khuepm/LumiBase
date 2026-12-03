@@ -43,9 +43,14 @@ export async function listFeaturesFor(c: AppContext, siteId?: string | null): Pr
   }
 }
 
-/** Whether one additional feature is available to this request's tenant. Never rejects. */
+/**
+ * Whether one additional feature is available to this request's tenant. Never
+ * rejects. A malformed feature name is answered `false` without asking the
+ * gate, so a gate never sees an arbitrary string.
+ */
 export async function featureEnabledFor(c: AppContext, feature: string, siteId?: string | null): Promise<boolean> {
   if (!isPlatformSeamRegistered('features')) return false;
+  if (!isFeatureName(feature)) return false;
   const ctx = seamContextFor(c);
   try {
     const answer = await platform().features.isEnabled(ctx, await tenantRefFor(c, siteId), feature);

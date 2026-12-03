@@ -127,6 +127,20 @@ describe('feature gate — discovery endpoint with a registered gate', () => {
     expect(await (await features(buildApp().app)).json()).toEqual({ data: { features: ['reports'] } });
   });
 
+  it('featureEnabledFor answers false for a malformed name without asking the gate', async () => {
+    const { gate, calls } = gateFor({ site_a: ['reports'] });
+    registerPlatformSeams({ features: gate });
+    const harness = buildApp();
+    for (const name of ['Reports', '%3Cscript%3E', 'a%20b', 'x'.repeat(65)]) {
+      const res = await harness.app.request(`/probe/${name}`, { headers: { 'x-lumi-site': 'site_a' } }, ENV);
+      expect(await res.json(), name).toEqual({ data: { enabled: false } });
+    }
+    expect(calls).toEqual([]);
+    const ok = await harness.app.request('/probe/reports', { headers: { 'x-lumi-site': 'site_a' } }, ENV);
+    expect(await ok.json()).toEqual({ data: { enabled: true } });
+    expect(calls).toHaveLength(1);
+  });
+
   it('bounds the list', async () => {
     const many = Array.from({ length: MAX_LISTED_FEATURES + 50 }, (_, n) => `feature-${String(n).padStart(4, '0')}`);
     registerPlatformSeams({ features: gateFor({ site_a: many }).gate });

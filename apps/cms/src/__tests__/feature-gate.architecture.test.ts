@@ -45,8 +45,13 @@ const CMS_GATE_REFERENCES = [
   /\blistFeaturesFor\b/,
   /\bfeatureEnabledFor\b/,
   /\bplatform\(\)\s*\.\s*features\b/,
-  /isPlatformSeamRegistered\(\s*['"]features['"]\s*\)/,
+  // `platform()['features']`, and destructuring `const { features } = platform()`.
+  /\bplatform\(\)\s*\[\s*['"`]features['"`]\s*\]/,
+  /\{[^}]*\bfeatures\b[^}]*\}\s*=\s*platform\(\)/,
+  /isPlatformSeamRegistered\(\s*['"`]features['"`]\s*\)/,
   /platform\/features['"]/,
+  // Calling the discovery endpoint from inside the CMS.
+  /system\/features/,
 ];
 
 /** The seam itself: contract binding, default, registry and helpers. */
@@ -88,6 +93,17 @@ describe('feature gate — no built-in CMS behaviour depends on it', () => {
     expect(CMS_GATE_REFERENCES.some((p) => p.test("if (await featureEnabledFor(c, 'x')) {}"))).toBe(true);
     expect(CMS_GATE_REFERENCES.some((p) => p.test("await platform().features.isEnabled(ctx, t, 'x')"))).toBe(true);
     expect(CMS_GATE_REFERENCES.some((p) => p.test("import { listFeaturesFor } from '../platform/features';"))).toBe(true);
+    for (const use of [
+      'const { features } = platform();',
+      'const { tenantState, features: gate } = platform();',
+      "await platform()['features'].list(ctx, t)",
+      "if (isPlatformSeamRegistered('features')) {}",
+      "await fetch(base + '/api/v1/system/features')",
+    ]) {
+      expect(CMS_GATE_REFERENCES.some((p) => p.test(use)), use).toBe(true);
+    }
+    // …and do not flag a plain use of another seam.
+    expect(CMS_GATE_REFERENCES.some((p) => p.test('const { tenantState } = platform();'))).toBe(false);
   });
 
   it('the discovery endpoint only reports: it lists, and decides nothing', () => {
@@ -117,6 +133,8 @@ const STUDIO_FEATURE_REFERENCES = [
   /\bFeatureSlot\b/,
   /\bregisterFeatureSlot\b/,
   /system\/features/,
+  /\bFEATURES_QUERY_KEY\b/,
+  /['"`]system-features['"`]/,
   /lib\/feature-slots['"]/,
 ];
 /** The slot mechanism, and the one place that mounts its outlets. */
@@ -131,6 +149,16 @@ describe('feature gate — no built-in Studio UI depends on it', () => {
   it('only the slot mechanism and the shell outlets reference the feature list', () => {
     expect(sourceFiles(studioRoot).length).toBeGreaterThan(100);
     expect(referencing).toEqual(STUDIO_ALLOWED);
+  });
+
+  it('the patterns catch a direct request and a reuse of the query key', () => {
+    for (const use of [
+      "await getApiClient().rawRequest('/api/v1/system/features')",
+      'queryClient.invalidateQueries({ queryKey: FEATURES_QUERY_KEY })',
+      "queryClient.getQueryData(['system-features'])",
+    ]) {
+      expect(STUDIO_FEATURE_REFERENCES.some((p) => p.test(use)), use).toBe(true);
+    }
   });
 
   it('the shell only mounts outlets: it never reads the list or registers a slot itself', () => {

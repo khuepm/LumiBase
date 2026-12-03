@@ -68,6 +68,7 @@ vi.mock('@/lib/api', () => {
     getActiveSite: () => 'site_boot',
     getSessionSite: () => 'site_boot',
     getSessionGeneration: () => 0,
+    subscribeActiveSite: () => () => undefined,
     setActiveSite: vi.fn(),
     clearActiveToken: vi.fn(),
     logout: vi.fn(async () => undefined),

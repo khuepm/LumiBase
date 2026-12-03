@@ -3,7 +3,7 @@ import { queryOptions, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import enFeatures from '@/locales/en/features.json';
 import viFeatures from '@/locales/vi/features.json';
-import { getApiClient, hasActiveToken } from './api';
+import { getActiveSite, getApiClient, getSessionGeneration, hasActiveToken, subscribeActiveSite } from './api';
 import { cn } from './cn';
 
 /**
@@ -80,14 +80,19 @@ const getContributions = () => contributions;
 
 // ─── Feature list ─────────────────────────────────────────────────────────────
 
+/**
+ * Prefix of the feature-list query key. The full key adds the site and the
+ * session generation, so switching site without a reload, or signing in as
+ * someone else in the same tab, never shows the previous list (#1107 review).
+ */
 export const FEATURES_QUERY_KEY = ['system-features'] as const;
 
 const NONE: ReadonlySet<string> = new Set();
 
-/** The additional features of the active site. Through the API client, so it carries the bearer. */
-export function featuresQueryOptions() {
+/** The additional features of `site`. Through the API client, so it carries the bearer. */
+export function featuresQueryOptions(site: string = getActiveSite(), session: number = getSessionGeneration()) {
   return queryOptions({
-    queryKey: FEATURES_QUERY_KEY,
+    queryKey: [...FEATURES_QUERY_KEY, site, session] as const,
     queryFn: async (): Promise<string[]> => {
       const res = await getApiClient().rawRequest<{ features?: unknown }>('/api/v1/system/features');
       const features = res.data?.features;
@@ -104,7 +109,11 @@ export function featuresQueryOptions() {
  */
 export function useEnabledFeatures(): ReadonlySet<string> {
   const registered = useSyncExternalStore(subscribe, getContributions, getContributions);
-  const query = useQuery({ ...featuresQueryOptions(), enabled: registered.length > 0 && hasActiveToken() });
+  const site = useSyncExternalStore(subscribeActiveSite, getActiveSite, getActiveSite);
+  const query = useQuery({
+    ...featuresQueryOptions(site, getSessionGeneration()),
+    enabled: registered.length > 0 && hasActiveToken(),
+  });
   return useMemo(() => (query.data && query.data.length > 0 ? new Set(query.data) : NONE), [query.data]);
 }
 
