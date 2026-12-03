@@ -1,11 +1,11 @@
 ---
-version: 68
-lastUpdated: 2026-12-01T01:39:10.059Z
+version: 69
+lastUpdated: 2026-12-03T17:09:01.798Z
 sourceLang: en
-contentHash: ec2ac0ecfeb9a915
-codeVerified: 2026-12-01T01:39:10.059Z
-codeVerifiedHash: ec2ac0ecfeb9a915
-codeVerifiedClaims: 766
+contentHash: bbc447be8846c79c
+codeVerified: 2026-12-03T17:09:01.798Z
+codeVerifiedHash: bbc447be8846c79c
+codeVerifiedClaims: 768
 ---
 
 # Hono API Specification — LumiBase
@@ -1696,6 +1696,18 @@ verified on install and stored on the row, and every later load verifies
 against it. A change to any of these fields re-verifies like a new bundle.
 Without them, a site under the `require` policy answers
 `400 SIGNATURE_REQUIRED` and names the missing fields (B228).
+
+**Marketplace publish (#644).** `POST /api/v1/marketplace/publish`
+(`extensions:configure`) creates one global row per `(marketplaceSlug, version)`
+from a signed package body (`name`, `version`, `type`, `marketplaceSlug`,
+`publisher`, `bundleUrl`, `bundleSha256`, `signature`, `signatureAlg`,
+`publisherKeyId`, optional `manifest.marketplace`) → `201`, or publishes an
+approved submission by `extensionId` → `200`. The signature is verified before
+any write. A published version is immutable: the same bytes again → `200`, other
+bytes → `409 VERSION_IMMUTABLE`. Errors: `400 RESERVED_NAMESPACE` (`lumibase-*`
+without an official key), `400 SIGNATURE_INVALID` (bad signature, revoked key),
+`409 NOT_APPROVED`, `403 SLUG_OWNED`. See
+[Marketplace › Publish flow](../features/marketplace.md#publish-flow).
 
 ---
 

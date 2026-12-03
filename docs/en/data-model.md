@@ -1,10 +1,10 @@
 ---
-version: 30
-lastUpdated: 2026-11-29T15:16:57.799Z
+version: 31
+lastUpdated: 2026-12-03T17:09:05.381Z
 sourceLang: en
-contentHash: 629f67fb2e1ed0cf
-codeVerified: 2026-11-29T15:16:57.799Z
-codeVerifiedHash: 629f67fb2e1ed0cf
+contentHash: 1ae8b985335a64d9
+codeVerified: 2026-12-03T17:09:05.381Z
+codeVerifiedHash: 1ae8b985335a64d9
 codeVerifiedClaims: 24
 ---
 
@@ -371,7 +371,7 @@ When seeding local/staging/prod, seed system collection permissions explicitly. 
 | `installedBy`, `installedAt` |
 | **Marketplace fields (POST-GA5)**: `signature`, `signatureAlg` (`ed25519`/`rsa-pss-sha256`), `publisherKeyId`, `publisher`, `marketplaceSlug`, `publishedAt`, `bundleSha256` |
 
-Indexes: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`.
+Indexes: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`, and the partial unique `extensions_published_slug_version_unique` on `(marketplaceSlug, version)` where `siteId IS NULL AND publishedAt IS NOT NULL` (migration 0058): the global catalog holds one immutable row per published version.
 
 ## 8. Translation Memory (`platform.ts`, POST-GA1)
 

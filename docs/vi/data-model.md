@@ -1,13 +1,13 @@
 ---
-version: 30
-lastUpdated: 2026-11-29T15:16:57.799Z
+version: 31
+lastUpdated: 2026-12-03T17:09:05.381Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 629f67fb2e1ed0cf
+sourceHash: 1ae8b985335a64d9
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T15:16:57.799Z
-codeVerifiedHash: 629f67fb2e1ed0cf
+codeVerified: 2026-12-03T17:09:05.381Z
+codeVerifiedHash: 1ae8b985335a64d9
 codeVerifiedClaims: 24
 ---
 
@@ -375,7 +375,7 @@ Khi seed local/staging/prod, phải seed permission cho system collection một 
 | `installedBy`, `installedAt` |
 | **Marketplace fields (POST-GA5)**: `signature`, `signatureAlg` (`ed25519`/`rsa-pss-sha256`), `publisherKeyId`, `publisher`, `marketplaceSlug`, `publishedAt`, `bundleSha256` |
 
-Index: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`.
+Index: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`, và partial unique `extensions_published_slug_version_unique` trên `(marketplaceSlug, version)` với `siteId IS NULL AND publishedAt IS NOT NULL` (migration 0058): catalog global giữ một dòng bất biến cho mỗi version đã publish.
 
 ## 8. Translation Memory (`platform.ts`, POST-GA1)
 

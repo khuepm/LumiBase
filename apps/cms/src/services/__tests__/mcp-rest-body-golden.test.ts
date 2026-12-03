@@ -15,7 +15,7 @@ import {
 import { decideSchema, submitSchema } from '../../routes/editorial';
 import { flowPatchSchema } from '../../routes/flows';
 import { intentPatchSchema } from '../../routes/intents';
-import { publishSchema } from '../../routes/marketplace';
+import { publishSubmissionSchema } from '../../routes/marketplace';
 import { registerSchema } from '../../routes/materialize';
 import { attachUser, permissionPatch, permissionUpsert, policyCreate, policyPatch } from '../../routes/policies';
 import { presetPatchSchema, presetSchema } from '../../routes/presets';
@@ -101,7 +101,9 @@ const BODIES: Record<string, Body> = {
   'PATCH /releases/:id': { schema: releasePatch },
 
   'POST /shares': { schema: createShareSchema },
-  'POST /marketplace/publish': { schema: publishSchema },
+  // The MCP tool posts the approved-submission shape; the package shape
+  // (#644) is the CLI/CI path and has no stdio tool.
+  'POST /marketplace/publish': { schema: publishSubmissionSchema },
   'POST /materialize': { schema: registerSchema },
 
   'POST /editorial/:collection/:id/submit-review': { schema: submitSchema },

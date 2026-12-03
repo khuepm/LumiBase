@@ -13,11 +13,12 @@
  * (fail-soft), never fatal — auto-install must never block setup or site create.
  */
 
-import { and, eq, isNotNull, isNull } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { Database } from '@lumibase/database';
 import { extensions } from '@lumibase/database';
 import type { Bindings } from '../env';
 import { ExtensionVerifierService } from './extension-verifier';
+import { listableWhere, pickLatestVersion } from './marketplace-catalog';
 import { OFFICIAL_EXTENSIONS } from '../modules/setup/official-extensions';
 
 const LOG_PREFIX = '[lumibase-cms] official-ext-reconcile';
@@ -63,17 +64,14 @@ export async function reconcileOfficialExtensions(
       }
 
       // Find the published marketplace source (global, published, by slug).
-      const [source] = await db
-        .select()
-        .from(extensions)
-        .where(
-          and(
-            eq(extensions.marketplaceSlug, entry.marketplaceSlug),
-            isNull(extensions.siteId),
-            isNotNull(extensions.publishedAt),
-          ),
-        )
-        .limit(1);
+      // The catalog keeps one row per version (#644): install the advertised
+      // latest stable version, never an arbitrary or prerelease row.
+      const source = pickLatestVersion(
+        await db
+          .select()
+          .from(extensions)
+          .where(listableWhere(eq(extensions.marketplaceSlug, entry.marketplaceSlug))),
+      );
       if (!source) {
         skipped += 1;
         continue;

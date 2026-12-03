@@ -1,13 +1,13 @@
 ---
-version: 5
-lastUpdated: 2026-11-16T15:30:00.700Z
+version: 6
+lastUpdated: 2026-12-03T17:09:01.540Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 291ea9be1c38e004
+sourceHash: 7f869a2006c69b7b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-16T15:30:00.700Z
-codeVerifiedHash: 291ea9be1c38e004
+codeVerified: 2026-12-03T17:09:01.540Z
+codeVerifiedHash: 7f869a2006c69b7b
 codeVerifiedClaims: 32
 ---
 
@@ -126,14 +126,23 @@ On `POST /install`:
 
 ## Publish flow
 
-`POST /publish` requires:
+`POST /publish` writes the global catalog as **one row per `(marketplaceSlug, version)`** (`siteId IS NULL`) — publishing a new version never overwrites an old one. The endpoint accepts two body shapes:
 
-- An uploaded bundle (URL in R2/S3).
-- The exact SHA-256 hex.
-- A signature + `publisherKeyId`.
-- A unique slug + `publisher` info.
+- **Package** (CLI/CI, including official `lumibase-*` extensions): `name`, `version` (SemVer), `type`, `marketplaceSlug`, `publisher`, `bundleUrl`, `bundleSha256`, `signature`, `signatureAlg`, `publisherKeyId`, and optional `capabilities`, `manifest.marketplace{description, category, tags, licenseType, repositoryUrl, documentationUrl, readme, pricing}`. Creates a new row → `201`.
+- **Approved submission**: `extensionId` + the signature fields; publishes the existing submission row → `200`.
 
-Only a moderator with the `extensions:configure` permission is allowed — the same gate as `/submissions/:id/review`, since publishing writes the shared global catalog every tenant reads.
+Rules:
+
+- The signature is verified with `ExtensionVerifierService.verifyByMetadata` **before** any write; `isOfficial` and `verifiedAt` are derived server-side, never taken from the client.
+- A published version is **immutable**: same `(slug, version)` + same `bundleSha256` → `200` idempotent (nothing written); a different hash → `409 VERSION_IMMUTABLE` (a fix is a version bump). The partial unique index `extensions_published_slug_version_unique` (migration `0058`) holds the rule when two publish requests race.
+- Publishing a version lower than latest (a patch for an old major) is allowed and does not change `latestVersion`.
+- `lumibase-*` (name or slug) must be signed by an `official` key → otherwise `400 RESERVED_NAMESPACE`. A `revoked` key or a bad signature → `400 SIGNATURE_INVALID`.
+- A `pending`/`rejected` submission → `409 NOT_APPROVED`.
+- A slug with versions published by another publisher → `403 SLUG_OWNED`. The publisher identity is the registry `publisher` of the signing key (env-only key: the key id itself), so a key rotation within one publisher keeps the slug. Explicit slug ownership replaces this rule in #649.
+- `latestVersion` = the highest stable SemVer; a prerelease (`1.1.0-rc.1`) is latest only when the listing has nothing but prereleases. `versions[]` lists `{ id, version, publishedAt, sha256 }` for every version, newest first.
+- A prerelease never sends update notifications and never appears in `/updates`.
+
+Only a moderator with the `extensions:configure` permission is allowed (missing → `403 FORBIDDEN`) — the same gate as `/submissions/:id/review`, since publishing writes the shared global catalog every tenant reads.
 
 ## Roadmap
 
@@ -181,7 +190,7 @@ Commercial extensions backlog:
 To support multiple versions of an extension in the system:
 * **Identity:** `marketplaceSlug` represents the unique identity of an extension on the Marketplace (e.g. `custom-analytics`).
 * **Version (SemVer):** The `version` column follows Semantic Versioning (e.g. `1.0.0`, `1.1.0`).
-* **Global Extensions (Marketplace Registry):** Rows with `siteId IS NULL` store the versions published to the Marketplace. One extension can have multiple global rows representing different versions. The latest version is the one with the highest SemVer that has `publishedAt IS NOT NULL`.
+* **Global Extensions (Marketplace Registry):** Rows with `siteId IS NULL` store the versions published to the Marketplace. One extension can have multiple global rows representing different versions. The latest version is the stable one with the highest SemVer that has `publishedAt IS NOT NULL` (a prerelease is chosen only when the listing has no stable version). Manual install and the auto-install reconciler always install this version.
 * **Installed Extensions (Tenant):** On install, the specific version is copied into the tenant's site (`siteId = activeSiteId`). At any given time a site has at most one active version of that extension.
 
 ### 2. Update Check Flow
@@ -194,10 +203,10 @@ GET /api/v1/marketplace/updates
 **Algorithm:**
 1. Get the list of extensions installed on the current site from the `extensions` table (rows with `siteId = activeSiteId`).
 2. For each installed extension, query the `extensions` table for global rows (`siteId IS NULL`) with the same `marketplaceSlug`.
-3. Filter the published global versions (`publishedAt IS NOT NULL`) whose version number is greater than the current version.
+3. Filter the published global versions (`publishedAt IS NOT NULL`), excluding prereleases, whose version number is greater than the current version.
 4. Return the list of extensions that have a newer update, including the new `version`, `bundleUrl`, and `manifest`.
 
 ### 3. Auto-update Notifications
-* **Trigger:** When `POST /api/v1/marketplace/publish` successfully publishes a new extension version.
+* **Trigger:** When `POST /api/v1/marketplace/publish` successfully publishes a new extension version (not for a prerelease, nor for an idempotent re-publish).
 * **Dispatcher:** The system scans all sites that have that extension installed at an older version.
 * **Notification channel:** Sends a security notification of type `marketplace.extension.update_available` to the inbox of the site's administrators (inbox notification) and triggers a notification webhook.

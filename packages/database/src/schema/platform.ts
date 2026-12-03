@@ -475,6 +475,16 @@ export const extensions = pgTable(
     submissionStatusIdx: index('extensions_submission_status_idx').on(
       t.submissionStatus,
     ),
+    /**
+     * One published global row per `(marketplace_slug, version)` (#644): a
+     * published version is immutable, a fix ships as a new version. Partial so
+     * site installs, drafts and pending submissions are unaffected.
+     */
+    publishedSlugVersionUnique: uniqueIndex('extensions_published_slug_version_unique')
+      .on(t.marketplaceSlug, t.version)
+      .where(
+        sql`${t.siteId} is null and ${t.marketplaceSlug} is not null and ${t.publishedAt} is not null`,
+      ),
   }),
 );
 

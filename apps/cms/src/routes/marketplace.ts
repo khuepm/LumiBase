@@ -1,20 +1,28 @@
 /**
  * Marketplace routes — POST-GA5.
  *
- * Public discovery + install path for signed extensions.
+ * Discovery + install path for signed extensions (authenticated, tenant
+ * scoped). The anonymous read-only catalog lives in `marketplace-public.ts`.
  *
  *   GET  /api/v1/marketplace/extensions             list published extensions
  *   GET  /api/v1/marketplace/extensions/:slug       detail (signature included)
  *   POST /api/v1/marketplace/extensions/:slug/install
  *                                                   install into the active site
- *   POST /api/v1/marketplace/publish                publish an extension
+ *   POST /api/v1/marketplace/publish                publish one (slug, version)
+ *
+ * Catalog model (#644): the global catalog holds ONE row per published
+ * `(marketplaceSlug, version)` with `site_id IS NULL`. A published version is
+ * immutable — re-publishing the same bytes is an idempotent 200, different
+ * bytes under the same version are `409 VERSION_IMMUTABLE`. The advertised
+ * version of a listing is the highest stable SemVer (prereleases only when the
+ * listing has nothing else) — see `services/marketplace-catalog.ts`.
  *
  * Signature verification:
  *   - Extensions ship with a detached signature (`signature`) over the
- *     SHA-256 of the bundle. Public keys live in the env var
- *     `MARKETPLACE_PUBLIC_KEYS` as a JSON map `{ keyId: pem }`.
- *   - On install, we recompute the bundle hash and verify the signature
- *     using WebCrypto (`subtle.verify`).
+ *     bundle bytes; `bundleSha256` is checked first. Keys resolve from the
+ *     `lumibase_publisher_keys` registry, then `MARKETPLACE_PUBLIC_KEYS`.
+ *   - Publish verifies BEFORE any write and derives `isOfficial` server-side;
+ *     install re-verifies.
  */
 
 import { extensions, extensionVotes, userSites, notifications, roles } from "@lumibase/database";
@@ -25,6 +33,22 @@ import { z } from "zod";
 import type { AppEnv } from "../env";
 import { PermissionService } from "../services/permission-service";
 import { ExtensionVerifierService } from "../services/extension-verifier";
+import {
+  CATALOG_SORTS,
+  SEMVER_RE,
+  SLUG_RE,
+  compareSemver,
+  filterAndSortCatalog,
+  groupListings,
+  isPrerelease,
+  listableWhere,
+  pickLatestVersion,
+  toCatalogExtension,
+  type CatalogSort,
+  type ExtensionRow,
+} from "../services/marketplace-catalog";
+
+export { compareSemver } from "../services/marketplace-catalog";
 
 export const marketplaceRouter = new Hono<AppEnv>();
 
@@ -69,18 +93,6 @@ function extensionKey(input: { key?: string | null; marketplaceSlug?: string | n
     .replace(/^_+|_+$/g, "");
 }
 
-export function compareSemver(a: string, b: string): number {
-  const pa = a.split(".").map((num) => parseInt(num, 10) || 0);
-  const pb = b.split(".").map((num) => parseInt(num, 10) || 0);
-  for (let i = 0; i < 3; i++) {
-    const na = pa[i] ?? 0;
-    const nb = pb[i] ?? 0;
-    if (na > nb) return 1;
-    if (na < nb) return -1;
-  }
-  return 0;
-}
-
 type MarketplaceManifest = Record<string, unknown> & {
   name?: string;
   description?: string;
@@ -95,123 +107,9 @@ type MarketplaceManifest = Record<string, unknown> & {
   licenseType?: string;
 };
 
-type ExtensionRow = typeof extensions.$inferSelect;
-
 const DEFAULT_PAGE = 1;
 const DEFAULT_PER_PAGE = 12;
 const MAX_PER_PAGE = 50;
-
-function asManifest(input: unknown): MarketplaceManifest {
-  if (input && typeof input === "object" && !Array.isArray(input)) {
-    return input as MarketplaceManifest;
-  }
-  return {};
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
-}
-
-function asTags(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .filter((tag): tag is string => typeof tag === "string")
-    .map((tag) => tag.trim())
-    .filter(Boolean);
-}
-
-function catalogValue(manifest: MarketplaceManifest, key: string): unknown {
-  return manifest.marketplace?.[key] ?? manifest[key];
-}
-
-function latestPublishedRows(rows: ExtensionRow[]): ExtensionRow[] {
-  const bySlug = new Map<string, ExtensionRow>();
-
-  for (const row of rows) {
-    const slug = row.marketplaceSlug ?? row.key ?? row.name;
-    const current = bySlug.get(slug);
-    if (!current || compareSemver(row.version, current.version) > 0) {
-      bySlug.set(slug, row);
-    }
-  }
-
-  return [...bySlug.values()];
-}
-
-interface CatalogProjectionOpts {
-  /** Total upvotes for the listing (across versions). */
-  voteCount?: number;
-  /** Whether the requesting user has already upvoted. */
-  hasVoted?: boolean;
-}
-
-function toCatalogExtension(row: ExtensionRow, opts: CatalogProjectionOpts = {}) {
-  const manifest = asManifest(row.manifest);
-  const slug = row.marketplaceSlug ?? row.key ?? extensionKey(row);
-  const category = asString(catalogValue(manifest, "category")) ?? row.type;
-  const tags = asTags(catalogValue(manifest, "tags"));
-  const publisherName =
-    asString(catalogValue(manifest, "publisherName")) ??
-    asString(manifest.publisher) ??
-    row.publisher ??
-    "Unknown publisher";
-  const description =
-    asString(catalogValue(manifest, "description")) ??
-    `${row.name} extension for LumiBase.`;
-
-  return {
-    id: row.id,
-    slug,
-    marketplaceSlug: slug,
-    name: asString(catalogValue(manifest, "name")) ?? row.name,
-    description,
-    readme: asString(catalogValue(manifest, "readme")) ?? description,
-    category,
-    tags,
-    publisherName,
-    publisher: publisherName,
-    latestVersion: row.version,
-    version: row.version,
-    type: row.type,
-    totalDownloads: row.downloadCount ?? 0,
-    voteCount: opts.voteCount ?? 0,
-    hasVoted: opts.hasVoted ?? false,
-    /**
-     * Trusted source signal driving the "verified" badge. Prefer the persisted
-     * `verifiedAt` (set only after a real crypto check at publish/install) or
-     * the server-derived `isOfficial`; fall back to the presence of signature
-     * fields for legacy rows published before verification was recorded.
-     */
-    verified: Boolean(
-      row.verifiedAt ||
-        row.isOfficial ||
-        (row.signature && row.publisherKeyId && row.bundleSha256),
-    ),
-    rating: null,
-    ratingCount: null,
-    versions: [
-      {
-        id: row.id,
-        version: row.version,
-        publishedAt: row.publishedAt?.toISOString() ?? null,
-        sha256: row.bundleSha256,
-      },
-    ],
-    publishedAt: row.publishedAt?.toISOString() ?? null,
-    updatedAt: row.publishedAt?.toISOString() ?? null,
-    repositoryUrl: asString(catalogValue(manifest, "repositoryUrl")),
-    documentationUrl: asString(catalogValue(manifest, "documentationUrl")),
-    licenseType:
-      asString(catalogValue(manifest, "licenseType")) ??
-      asString(catalogValue(manifest, "license")),
-    manifest: row.manifest,
-    bundleUrl: row.bundleUrl,
-    bundleSha256: row.bundleSha256,
-    signature: row.signature,
-    signatureAlg: row.signatureAlg,
-    publisherKeyId: row.publisherKeyId,
-  };
-}
 
 function parsePositiveInt(value: string | undefined, fallback: number, max?: number): number {
   const parsed = Number(value);
@@ -225,7 +123,7 @@ function parsePositiveInt(value: string | undefined, fallback: number, max?: num
  * catalog which already materialises rows in memory) so callers can derive both
  * per-slug counts and the caller's own vote state from a single query.
  */
-async function loadVotes(
+export async function loadVotes(
   db: AppEnv["Variables"]["db"],
   slugs: string[],
 ): Promise<Array<{ marketplaceSlug: string; userId: string }>> {
@@ -237,7 +135,7 @@ async function loadVotes(
   return rows.map((r) => ({ marketplaceSlug: r.marketplaceSlug, userId: r.userId }));
 }
 
-function tallyVotes(
+export function tallyVotes(
   votes: Array<{ marketplaceSlug: string; userId: string }>,
   userId: string | null,
 ): { counts: Map<string, number>; voted: Set<string> } {
@@ -254,64 +152,40 @@ function currentUserId(c: Context<AppEnv>): string | null {
   return c.get("auth")?.userId ?? null;
 }
 
+/** Every listable (published, non-rejected, global) row of one slug. */
+async function listableRowsForSlug(db: AppEnv["Variables"]["db"], slug: string): Promise<ExtensionRow[]> {
+  return db.select().from(extensions).where(listableWhere(eq(extensions.marketplaceSlug, slug)));
+}
+
+function notFound(c: Context<AppEnv>, message = "Extension not found") {
+  return c.json({ errors: [{ code: "NOT_FOUND", message }] }, 404);
+}
+
 // ── routes ─────────────────────────────────────────────────────────────────
 
 marketplaceRouter.get("/extensions", async (c) => {
   const db = c.get("db");
-  const q = c.req.query("q")?.trim().toLowerCase() ?? "";
-  const category = c.req.query("category")?.trim().toLowerCase() ?? "";
   const tagQuery = c.req.query("tags") ?? "";
-  const tags = tagQuery
-    .split(",")
-    .map((tag) => tag.trim().toLowerCase())
-    .filter(Boolean);
-  const sort = c.req.query("sort") ?? "latest";
+  const sortParam = c.req.query("sort") ?? "latest";
+  // The authenticated catalog keeps its historical leniency: an unknown sort
+  // falls back to `latest` (the public catalog rejects it with 400).
+  const sort: CatalogSort = (CATALOG_SORTS as readonly string[]).includes(sortParam)
+    ? (sortParam as CatalogSort)
+    : "latest";
   const page = parsePositiveInt(c.req.query("page"), DEFAULT_PAGE);
   const perPage = parsePositiveInt(c.req.query("perPage"), DEFAULT_PER_PAGE, MAX_PER_PAGE);
 
-  const rows = await db
-    .select()
-    .from(extensions)
-    .where(and(isNull(extensions.siteId), isNotNull(extensions.publishedAt)));
+  const rows = await db.select().from(extensions).where(listableWhere());
 
-  let catalog = latestPublishedRows(rows).map((row) => toCatalogExtension(row));
-
-  if (q) {
-    catalog = catalog.filter((ext) => {
-      const haystack = [
-        ext.name,
-        ext.description,
-        ext.publisherName,
-        ext.slug,
-        ext.category,
-        ...ext.tags,
-      ]
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(q);
-    });
-  }
-
-  if (category) {
-    catalog = catalog.filter((ext) => ext.category.toLowerCase() === category);
-  }
-
-  if (tags.length > 0) {
-    catalog = catalog.filter((ext) =>
-      tags.some((tag) => ext.tags.map((t) => t.toLowerCase()).includes(tag)),
-    );
-  }
-
-  if (sort === "name") {
-    catalog.sort((a, b) => a.name.localeCompare(b.name));
-  } else {
-    // `popular` falls back to latest until download metrics exist.
-    catalog.sort((a, b) => {
-      const bTime = b.publishedAt ? new Date(b.publishedAt).getTime() : 0;
-      const aTime = a.publishedAt ? new Date(a.publishedAt).getTime() : 0;
-      return bTime - aTime;
-    });
-  }
+  const catalog = filterAndSortCatalog(
+    groupListings(rows).map((listing) => toCatalogExtension(listing)),
+    {
+      q: c.req.query("q"),
+      category: c.req.query("category"),
+      tags: tagQuery.split(","),
+      sort,
+    },
+  );
 
   const total = catalog.length;
   const totalPages = Math.max(1, Math.ceil(total / perPage));
@@ -339,57 +213,29 @@ marketplaceRouter.get("/extensions", async (c) => {
 marketplaceRouter.get("/extensions/:slug", async (c) => {
   const db = c.get("db");
   const slug = c.req.param("slug");
-  const rows = await db
-    .select()
-    .from(extensions)
-    .where(
-      and(
-        eq(extensions.marketplaceSlug, slug),
-        isNull(extensions.siteId),
-        isNotNull(extensions.publishedAt),
-      ),
-    );
-  const [row] = latestPublishedRows(rows);
-  if (!row)
-    return c.json(
-      { errors: [{ code: "NOT_FOUND", message: "Extension not found" }] },
-      404,
-    );
+  const [listing] = groupListings(await listableRowsForSlug(db, slug));
+  if (!listing) return notFound(c);
 
   const votes = await loadVotes(db, [slug]);
   const { counts, voted } = tallyVotes(votes, currentUserId(c));
 
   return c.json({
-    data: toCatalogExtension(row, {
-      voteCount: counts.get(slug) ?? 0,
+    data: {
+      ...toCatalogExtension(listing, { voteCount: counts.get(slug) ?? 0 }),
       hasVoted: voted.has(slug),
-    }),
+    },
   });
 });
 
 // ── package download ─────────────────────────────────────────────────────────
-// Public "Download package" action. Bumps the download counter and hands back
-// the signed bundle location so the client can save it without installing.
+// "Download package" action. Bumps the download counter and hands back the
+// signed bundle location so the client can save it without installing.
 marketplaceRouter.get("/extensions/:slug/download", async (c) => {
   const db = c.get("db");
   const slug = c.req.param("slug");
 
-  const rows = await db
-    .select()
-    .from(extensions)
-    .where(
-      and(
-        eq(extensions.marketplaceSlug, slug),
-        isNull(extensions.siteId),
-        isNotNull(extensions.publishedAt),
-      ),
-    );
-  const [row] = latestPublishedRows(rows);
-  if (!row)
-    return c.json(
-      { errors: [{ code: "NOT_FOUND", message: "Extension not found" }] },
-      404,
-    );
+  const row = pickLatestVersion(await listableRowsForSlug(db, slug));
+  if (!row) return notFound(c);
 
   await db
     .update(extensions)
@@ -420,16 +266,7 @@ async function slugIsPublished(
   db: AppEnv["Variables"]["db"],
   slug: string,
 ): Promise<boolean> {
-  const rows = await db
-    .select()
-    .from(extensions)
-    .where(
-      and(
-        eq(extensions.marketplaceSlug, slug),
-        isNull(extensions.siteId),
-        isNotNull(extensions.publishedAt),
-      ),
-    );
+  const rows = await listableRowsForSlug(db, slug);
   return rows.length > 0;
 }
 
@@ -509,15 +346,13 @@ marketplaceRouter.get("/updates", async (c) => {
       ? eq(extensions.marketplaceSlug, installed.marketplaceSlug)
       : eq(extensions.name, installed.name);
 
-    const globals = await db
-      .select()
-      .from(extensions)
-      .where(
-        and(query, isNull(extensions.siteId), isNotNull(extensions.publishedAt)),
-      );
+    const globals = await db.select().from(extensions).where(listableWhere(query));
 
+    // A prerelease is never offered as an update (#644): it is installable on
+    // purpose only, never pushed at a site running a stable version.
     let latestGlobal = null;
     for (const g of globals) {
+      if (isPrerelease(g.version)) continue;
       if (compareSemver(g.version, installed.version) > 0) {
         if (!latestGlobal || compareSemver(g.version, latestGlobal.version) > 0) {
           latestGlobal = g;
@@ -548,16 +383,9 @@ marketplaceRouter.post("/extensions/:slug/install", async (c) => {
   const db = c.get("db");
   const slug = c.req.param("slug");
 
-  const [source] = await db
-    .select()
-    .from(extensions)
-    .where(
-      and(
-        eq(extensions.marketplaceSlug, slug),
-        isNull(extensions.siteId),
-        isNotNull(extensions.publishedAt),
-      ),
-    );
+  // One row per version: install the advertised (latest stable) version, not
+  // whichever row the database happens to return first.
+  const source = pickLatestVersion(await listableRowsForSlug(db, slug));
   if (!source)
     return c.json(
       { errors: [{ code: "NOT_FOUND", message: "Not found" }] },
@@ -625,9 +453,28 @@ marketplaceRouter.post("/extensions/:slug/install", async (c) => {
   return c.json({ data: installed[0] }, 201);
 });
 
-export const publishSchema = z.object({
+// ── publish ──────────────────────────────────────────────────────────────────
+
+const slugSchema = z.string().max(100).regex(SLUG_RE, "Slug must match ^[a-z0-9-]+$");
+const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/, "Expected a lowercase hex SHA-256");
+
+const signatureFields = {
+  marketplaceSlug: slugSchema,
+  publisher: z.string().min(1).max(120),
+  signature: z.string().min(1),
+  signatureAlg: z.enum(["ed25519", "rsa-pss-sha256"]).default("ed25519"),
+  publisherKeyId: z.string().min(1),
+  bundleSha256: sha256Schema,
+};
+
+/**
+ * Publish an approved community submission (the row already exists). Field
+ * rules are unchanged from before #644: this is the body the stdio MCP
+ * `publish_extension` tool posts (pinned by `mcp-rest-body-golden.test.ts`).
+ */
+export const publishSubmissionSchema = z.object({
   extensionId: z.string(),
-  marketplaceSlug: z.string().regex(/^[a-z0-9-]+$/),
+  marketplaceSlug: z.string().regex(SLUG_RE),
   publisher: z.string().min(1),
   signature: z.string().min(1),
   signatureAlg: z.enum(["ed25519", "rsa-pss-sha256"]).default("ed25519"),
@@ -635,131 +482,117 @@ export const publishSchema = z.object({
   bundleSha256: z.string().regex(/^[0-9a-f]{64}$/),
 });
 
-marketplaceRouter.post("/publish", async (c) => {
-  // Publishing writes the SHARED global catalog (siteId null) that every tenant
-  // reads, so it is a moderator action — gate it like /submissions/review.
-  // Without this, any authenticated user with a site membership could publish
-  // or overwrite arbitrary global listings and spoof the "verified" badge.
-  const denied = await requireConfigurePermission(c);
-  if (denied) return denied;
+const optionalUrl = z.string().url().max(2048).optional();
 
-  const db = c.get("db");
-  const parsed = publishSchema.safeParse(await c.req.json());
-  if (!parsed.success) {
-    return c.json(
-      {
-        errors: parsed.error.issues.map((i) => ({
-          code: "VALIDATION",
-          message: i.message,
-        })),
-      },
-      400,
-    );
-  }
+/**
+ * Publish a package straight from its signed bundle (#644). Creates the global
+ * `(marketplaceSlug, version)` row — the path a CI job or `lumibase-ext
+ * publish` uses, including official `lumibase-*` extensions.
+ */
+export const publishPackageSchema = z.object({
+  name: z.string().min(1).max(120),
+  version: z.string().max(64).regex(SEMVER_RE, "Expected SemVer version"),
+  type: z.enum(["hook", "endpoint", "operation", "interface", "display", "layout", "panel", "module"]),
+  bundleUrl: z.string().url().max(2048),
+  ...signatureFields,
+  capabilities: z.array(z.string().max(120)).max(100).optional(),
+  manifest: z
+    .object({
+      marketplace: z
+        .object({
+          description: z.string().max(2000).optional(),
+          category: z.string().max(60).optional(),
+          tags: z.array(z.string().max(40)).max(20).optional(),
+          licenseType: z.string().max(60).optional(),
+          repositoryUrl: optionalUrl,
+          documentationUrl: optionalUrl,
+          readme: z.string().max(100_000).optional(),
+          /**
+           * Listing pricing metadata. Stored verbatim for the pricing model
+           * (#659); not interpreted or projected by the catalog yet.
+           */
+          pricing: z.record(z.string(), z.unknown()).optional(),
+        })
+        .optional(),
+    })
+    .passthrough()
+    .optional(),
+});
 
-  // Load the target global row first: we need its stored bundle + submission
-  // state to verify against before trusting any client-supplied signature.
-  const [target] = await db
+/** Either body shape `POST /marketplace/publish` accepts. */
+export const publishSchema = z.union([publishSubmissionSchema, publishPackageSchema]);
+
+type PublishPackage = z.infer<typeof publishPackageSchema>;
+type PublishSubmission = z.infer<typeof publishSubmissionSchema>;
+
+function validationError(c: Context<AppEnv>, error: z.ZodError) {
+  return c.json(
+    {
+      errors: error.issues.map((i) => ({
+        code: "VALIDATION",
+        message: `${i.path.join(".") || "(root)"}: ${i.message}`,
+      })),
+    },
+    400,
+  );
+}
+
+function errorBody(code: string, message: string) {
+  return { errors: [{ code, message }] };
+}
+
+const VERSION_IMMUTABLE = (slug: string, version: string) =>
+  errorBody(
+    "VERSION_IMMUTABLE",
+    `${slug}@${version} is already published with a different bundle. A published version is immutable — publish a new version.`,
+  );
+
+function isReservedListing(name: string, slug: string): boolean {
+  return ExtensionVerifierService.isReservedName(name) || ExtensionVerifierService.isReservedName(slug);
+}
+
+/**
+ * Who owns a slug (#644, pending explicit ownership in #649): the publisher
+ * identity of the signing key of its first published version. The identity is
+ * the registry `publisher` of the key (env-only keys: the key id), so a key
+ * rotation within one publisher keeps ownership. Legacy rows without a key
+ * fall back to the stored `publisher` text. `lumibase-*` is owned by whoever
+ * holds an official key and is decided by the namespace check instead.
+ */
+async function slugOwnedByOther(
+  verifier: ExtensionVerifierService,
+  existing: ExtensionRow[],
+  incoming: { publisherKeyId: string; publisher: string },
+): Promise<boolean> {
+  const published = existing.filter((r) => r.publishedAt);
+  if (published.length === 0) return false;
+  const first = [...published].sort(
+    (a, b) => (a.publishedAt?.getTime() ?? 0) - (b.publishedAt?.getTime() ?? 0),
+  )[0]!;
+  const identity = async (keyId: string) => {
+    const key = await verifier.resolveKey(keyId);
+    return `key-publisher:${key?.publisher ?? keyId}`;
+  };
+  const incomingId = await identity(incoming.publisherKeyId);
+  if (first.publisherKeyId) return (await identity(first.publisherKeyId)) !== incomingId;
+  return (first.publisher ?? "").trim().toLowerCase() !== incoming.publisher.trim().toLowerCase();
+}
+
+/** Global rows of a slug that are live (published) — regardless of moderation. */
+async function publishedRowsForSlug(db: AppEnv["Variables"]["db"], slug: string): Promise<ExtensionRow[]> {
+  return db
     .select()
     .from(extensions)
-    .where(
-      and(eq(extensions.id, parsed.data.extensionId), isNull(extensions.siteId)),
-    );
+    .where(and(eq(extensions.marketplaceSlug, slug), isNull(extensions.siteId), isNotNull(extensions.publishedAt)));
+}
 
-  if (!target)
-    return c.json(
-      { errors: [{ code: "NOT_FOUND", message: "Extension not found" }] },
-      404,
-    );
-
-  // A community submission must clear moderation before it can go live — a
-  // moderator cannot publish a `pending`/`rejected` row and skip review.
-  // Direct-publish official rows have `submissionStatus` null and are exempt.
-  if (target.submissionStatus && target.submissionStatus !== "approved") {
-    return c.json(
-      {
-        errors: [
-          {
-            code: "NOT_APPROVED",
-            message: "Submission must be approved before it can be published.",
-          },
-        ],
-      },
-      409,
-    );
-  }
-
-  // Verify the supplied signature against the STORED bundle before persisting
-  // it (server-derives `isOfficial`; never trusts a client claim). Mirrors the
-  // install-time gate: reserved `lumibase-*` must be signed by an official key.
-  const verifier = new ExtensionVerifierService(db, c.env);
-  const verdict = await verifier.verifyByMetadata(target.name, {
-    bundleUrl: target.bundleUrl,
-    bundleSha256: parsed.data.bundleSha256,
-    signature: parsed.data.signature,
-    publisherKeyId: parsed.data.publisherKeyId,
-    signatureAlg: parsed.data.signatureAlg,
-  });
-
-  const requireSignature =
-    ExtensionVerifierService.isReservedName(target.name) ||
-    (c.env.LUMIBASE_EXT_SIGNATURE_POLICY ?? "require") !== "warn";
-
-  if (requireSignature && !verdict.ok) {
-    return c.json(
-      {
-        errors: [
-          {
-            code: "SIGNATURE_INVALID",
-            message: `Signature check failed: ${verdict.reason}`,
-          },
-        ],
-      },
-      400,
-    );
-  }
-  if (ExtensionVerifierService.isReservedName(target.name) && !verdict.isOfficial) {
-    return c.json(
-      {
-        errors: [
-          {
-            code: "RESERVED_NAMESPACE",
-            message: "lumibase-* requires an official signature",
-          },
-        ],
-      },
-      400,
-    );
-  }
-
-  const updated = await db
-    .update(extensions)
-    .set({
-      key: parsed.data.marketplaceSlug,
-      marketplaceSlug: parsed.data.marketplaceSlug,
-      publisher: parsed.data.publisher,
-      signature: parsed.data.signature,
-      signatureAlg: parsed.data.signatureAlg,
-      publisherKeyId: parsed.data.publisherKeyId,
-      bundleSha256: parsed.data.bundleSha256,
-      // Server-derived trust signals — drive the "verified" badge, never the
-      // client's word.
-      isOfficial: verdict.isOfficial,
-      verifiedAt: verdict.ok ? new Date() : null,
-      publishedAt: new Date(),
-    })
-    .where(
-      and(eq(extensions.id, parsed.data.extensionId), isNull(extensions.siteId)),
-    )
-    .returning();
-
-  if (updated.length === 0)
-    return c.json(
-      { errors: [{ code: "NOT_FOUND", message: "Extension not found" }] },
-      404,
-    );
-
-  const source = updated[0]!;
+/**
+ * Notify the admins of every site running an older install of the listing.
+ * Prereleases never notify (#644). One batched admin lookup + one batched
+ * insert, however many sites are affected.
+ */
+async function notifyOutdatedInstalls(db: AppEnv["Variables"]["db"], source: ExtensionRow): Promise<void> {
+  if (isPrerelease(source.version)) return;
 
   const query = source.marketplaceSlug
     ? eq(extensions.marketplaceSlug, source.marketplaceSlug)
@@ -771,57 +604,268 @@ marketplaceRouter.post("/publish", async (c) => {
     .where(and(query, isNotNull(extensions.siteId)));
 
   const outdatedExtensions = installedOutdated.filter(
-    (installed) => compareSemver(source.version, installed.version) > 0
+    (installed) => compareSemver(source.version, installed.version) > 0,
   );
+  if (outdatedExtensions.length === 0) return;
 
-  if (outdatedExtensions.length > 0) {
-    const siteIds = Array.from(new Set(outdatedExtensions.map(e => e.siteId!)));
+  const siteIds = Array.from(new Set(outdatedExtensions.map((e) => e.siteId!)));
 
-    // Fetch all admins for all affected sites in a single query
-    const admins = await db
-      .select({ userId: userSites.userId, siteId: userSites.siteId })
-      .from(userSites)
-      .innerJoin(
-        roles,
-        and(
-          eq(roles.id, userSites.roleId),
-          eq(roles.adminAccess, true),
-        ),
-      )
-      .where(inArray(userSites.siteId, siteIds));
+  // Fetch all admins for all affected sites in a single query
+  const admins = await db
+    .select({ userId: userSites.userId, siteId: userSites.siteId })
+    .from(userSites)
+    .innerJoin(roles, and(eq(roles.id, userSites.roleId), eq(roles.adminAccess, true)))
+    .where(inArray(userSites.siteId, siteIds));
 
-    // Group admins by siteId for fast lookup
-    const adminsBySite = new Map<string, string[]>();
-    for (const admin of admins) {
-      const list = adminsBySite.get(admin.siteId!) || [];
-      list.push(admin.userId);
-      adminsBySite.set(admin.siteId!, list);
-    }
+  // Group admins by siteId for fast lookup
+  const adminsBySite = new Map<string, string[]>();
+  for (const admin of admins) {
+    const list = adminsBySite.get(admin.siteId!) || [];
+    list.push(admin.userId);
+    adminsBySite.set(admin.siteId!, list);
+  }
 
-    // Prepare notifications for all admins
-    const pendingNotifications = [];
-    for (const installed of outdatedExtensions) {
-      const siteAdmins = adminsBySite.get(installed.siteId!) || [];
-      for (const adminUserId of siteAdmins) {
-        pendingNotifications.push({
-          siteId: installed.siteId!,
-          recipient: adminUserId,
-          subject: "Extension Update Available",
-          message: `A new version ${source.version} of extension '${installed.name}' is available. You are currently running ${installed.version}.`,
-          status: "unread",
-          pushed: false,
-        });
-      }
-    }
-
-    // Insert all notifications in a single batch query
-    if (pendingNotifications.length > 0) {
-      await db.insert(notifications).values(pendingNotifications);
+  // Prepare notifications for all admins
+  const pendingNotifications = [];
+  for (const installed of outdatedExtensions) {
+    const siteAdmins = adminsBySite.get(installed.siteId!) || [];
+    for (const adminUserId of siteAdmins) {
+      pendingNotifications.push({
+        siteId: installed.siteId!,
+        recipient: adminUserId,
+        subject: "Extension Update Available",
+        message: `A new version ${source.version} of extension '${installed.name}' is available. You are currently running ${installed.version}.`,
+        status: "unread",
+        pushed: false,
+      });
     }
   }
 
-  return c.json({ data: source });
+  // Insert all notifications in a single batch query
+  if (pendingNotifications.length > 0) {
+    await db.insert(notifications).values(pendingNotifications);
+  }
+}
+
+type Verdict = Awaited<ReturnType<ExtensionVerifierService["verifyByMetadata"]>>;
+
+/**
+ * The publish-time trust gate, shared by both publish shapes: verify the
+ * signature BEFORE anything is written and refuse a reserved `lumibase-*`
+ * listing that is not signed by an official key. Returns the error response,
+ * or `null` with the verdict to persist.
+ */
+async function verifyForPublish(
+  c: Context<AppEnv>,
+  verifier: ExtensionVerifierService,
+  input: { name: string; slug: string; bundleUrl: string } & Pick<
+    PublishPackage,
+    "bundleSha256" | "signature" | "publisherKeyId" | "signatureAlg"
+  >,
+): Promise<{ error: Response } | { verdict: Verdict }> {
+  const verdict = await verifier.verifyByMetadata(input.name, {
+    bundleUrl: input.bundleUrl,
+    bundleSha256: input.bundleSha256,
+    signature: input.signature,
+    publisherKeyId: input.publisherKeyId,
+    signatureAlg: input.signatureAlg,
+  });
+  const reserved = isReservedListing(input.name, input.slug);
+  const requireSignature = reserved || (c.env.LUMIBASE_EXT_SIGNATURE_POLICY ?? "require") !== "warn";
+
+  if (requireSignature && !verdict.ok) {
+    return { error: c.json(errorBody("SIGNATURE_INVALID", `Signature check failed: ${verdict.reason}`), 400) };
+  }
+  // `isOfficial` needs the NAME in the namespace and an official key, so a
+  // `lumibase-*` slug under a foreign name is refused here as well.
+  if (reserved && !verdict.isOfficial) {
+    return { error: c.json(errorBody("RESERVED_NAMESPACE", "lumibase-* requires an official signature"), 400) };
+  }
+  return { verdict };
+}
+
+function buildManifest(input: PublishPackage): MarketplaceManifest {
+  const { marketplace, ...rest } = input.manifest ?? {};
+  return {
+    ...rest,
+    name: input.name,
+    publisher: input.publisher,
+    marketplace: {
+      ...(marketplace ?? {}),
+      publisherName: input.publisher,
+    },
+  };
+}
+
+marketplaceRouter.post("/publish", async (c) => {
+  // Publishing writes the SHARED global catalog (siteId null) that every tenant
+  // reads, so it is a moderator action — gate it like /submissions/review.
+  // Without this, any authenticated user with a site membership could publish
+  // or overwrite arbitrary global listings and spoof the "verified" badge.
+  const denied = await requireConfigurePermission(c);
+  if (denied) return denied;
+
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json(errorBody("VALIDATION", "Request body must be JSON."), 400);
+  }
+
+  // The body shape selects the path: `extensionId` publishes an approved
+  // submission; anything else is a package publish.
+  if (body && typeof body === "object" && "extensionId" in body) {
+    const parsed = publishSubmissionSchema.safeParse(body);
+    if (!parsed.success) return validationError(c, parsed.error);
+    return publishSubmission(c, parsed.data);
+  }
+  const parsed = publishPackageSchema.safeParse(body);
+  if (!parsed.success) return validationError(c, parsed.error);
+  return publishPackage(c, parsed.data);
 });
+
+async function publishPackage(c: Context<AppEnv>, input: PublishPackage): Promise<Response> {
+  const db = c.get("db");
+  const slug = input.marketplaceSlug;
+  const verifier = new ExtensionVerifierService(db, c.env);
+
+  const existing = await publishedRowsForSlug(db, slug);
+
+  if (!isReservedListing(input.name, slug) && (await slugOwnedByOther(verifier, existing, input))) {
+    return c.json(errorBody("SLUG_OWNED", `Slug "${slug}" belongs to another publisher.`), 403);
+  }
+
+  // Immutability first: a known version never reaches the signature fetch.
+  const sameVersion = existing.find((r) => r.version === input.version);
+  if (sameVersion) {
+    if (sameVersion.bundleSha256 === input.bundleSha256) return c.json({ data: sameVersion }, 200);
+    return c.json(VERSION_IMMUTABLE(slug, input.version), 409);
+  }
+
+  const gate = await verifyForPublish(c, verifier, { ...input, slug });
+  if ("error" in gate) return gate.error;
+  const { verdict } = gate;
+
+  const inserted = await db
+    .insert(extensions)
+    .values({
+      id: nanoid(),
+      siteId: null,
+      key: slug,
+      name: input.name,
+      version: input.version,
+      type: input.type,
+      enabled: false,
+      bundleUrl: input.bundleUrl,
+      manifest: buildManifest(input),
+      capabilities: input.capabilities ?? [],
+      bundleSha256: input.bundleSha256,
+      signature: input.signature,
+      signatureAlg: input.signatureAlg,
+      publisherKeyId: input.publisherKeyId,
+      publisher: input.publisher,
+      marketplaceSlug: slug,
+      publishedAt: new Date(),
+      submissionStatus: null,
+      // Server-derived trust signals — never the client's word.
+      isOfficial: verdict.isOfficial,
+      verifiedAt: verdict.ok ? new Date() : null,
+    })
+    // The partial unique index on (marketplace_slug, version) for published
+    // global rows absorbs a concurrent publish of the same version.
+    .onConflictDoNothing()
+    .returning();
+
+  const created = inserted[0];
+  if (!created) {
+    const [winner] = (await publishedRowsForSlug(db, slug)).filter((r) => r.version === input.version);
+    if (winner && winner.bundleSha256 === input.bundleSha256) return c.json({ data: winner }, 200);
+    return c.json(VERSION_IMMUTABLE(slug, input.version), 409);
+  }
+
+  await notifyOutdatedInstalls(db, created);
+  return c.json({ data: created }, 201);
+}
+
+async function publishSubmission(c: Context<AppEnv>, input: PublishSubmission): Promise<Response> {
+  const db = c.get("db");
+
+  // Load the target global row first: we need its stored bundle + submission
+  // state to verify against before trusting any client-supplied signature.
+  const [target] = await db
+    .select()
+    .from(extensions)
+    .where(and(eq(extensions.id, input.extensionId), isNull(extensions.siteId)));
+
+  if (!target) return notFound(c);
+
+  // A community submission must clear moderation before it can go live — a
+  // moderator cannot publish a `pending`/`rejected` row and skip review.
+  // Direct-publish official rows have `submissionStatus` null and are exempt.
+  if (target.submissionStatus && target.submissionStatus !== "approved") {
+    return c.json(errorBody("NOT_APPROVED", "Submission must be approved before it can be published."), 409);
+  }
+
+  const slug = input.marketplaceSlug;
+  const verifier = new ExtensionVerifierService(db, c.env);
+  const existing = (await publishedRowsForSlug(db, slug)).filter((r) => r.id !== target.id);
+
+  if (!isReservedListing(target.name, slug) && (await slugOwnedByOther(verifier, existing, input))) {
+    return c.json(errorBody("SLUG_OWNED", `Slug "${slug}" belongs to another publisher.`), 403);
+  }
+
+  // Immutability: an already-live row (this one, or another row holding the
+  // same slug + version) is never re-signed or re-pointed.
+  const live = target.publishedAt ? target : existing.find((r) => r.version === target.version);
+  if (live) {
+    if (live.bundleSha256 === input.bundleSha256 && live.marketplaceSlug === slug) {
+      return c.json({ data: live });
+    }
+    return c.json(VERSION_IMMUTABLE(slug, target.version), 409);
+  }
+
+  // Verify the supplied signature against the STORED bundle before persisting
+  // it (server-derives `isOfficial`; never trusts a client claim). Mirrors the
+  // install-time gate: reserved `lumibase-*` must be signed by an official key.
+  const gate = await verifyForPublish(c, verifier, {
+    name: target.name,
+    slug,
+    bundleUrl: target.bundleUrl,
+    bundleSha256: input.bundleSha256,
+    signature: input.signature,
+    publisherKeyId: input.publisherKeyId,
+    signatureAlg: input.signatureAlg,
+  });
+  if ("error" in gate) return gate.error;
+  const { verdict } = gate;
+
+  const updated = await db
+    .update(extensions)
+    .set({
+      key: slug,
+      marketplaceSlug: slug,
+      publisher: input.publisher,
+      signature: input.signature,
+      signatureAlg: input.signatureAlg,
+      publisherKeyId: input.publisherKeyId,
+      bundleSha256: input.bundleSha256,
+      // Server-derived trust signals — drive the "verified" badge, never the
+      // client's word.
+      isOfficial: verdict.isOfficial,
+      verifiedAt: verdict.ok ? new Date() : null,
+      publishedAt: new Date(),
+    })
+    // `published_at IS NULL` keeps the write from re-signing a row another
+    // request published in the meantime.
+    .where(and(eq(extensions.id, input.extensionId), isNull(extensions.siteId), isNull(extensions.publishedAt)))
+    .returning();
+
+  const source = updated[0];
+  if (!source) return c.json(VERSION_IMMUTABLE(slug, target.version), 409);
+
+  await notifyOutdatedInstalls(db, source);
+  return c.json({ data: source });
+}
 
 // ── community submissions ─────────────────────────────────────────────────────
 // Any authenticated user can propose an extension for the catalog. The listing

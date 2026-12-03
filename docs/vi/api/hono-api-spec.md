@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 67
-lastUpdated: 2026-12-01T01:39:10.059Z
+version: 68
+lastUpdated: 2026-12-03T17:09:01.798Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ec2ac0ecfeb9a915
+sourceHash: bbc447be8846c79c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-01T01:39:10.059Z
-codeVerifiedHash: ec2ac0ecfeb9a915
-codeVerifiedClaims: 766
+codeVerified: 2026-12-03T17:09:01.798Z
+codeVerifiedHash: bbc447be8846c79c
+codeVerifiedClaims: 768
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1480,6 +1480,18 @@ Gắn tại `/api/v1/admin/erasure`. Hủy mã hóa (bỏ DEK từng bản ghi) 
 **Ký tên & các extension chính thức.** Mọi đường dẫn cài đặt/tải (marketplace install, CRUD chung `POST /extensions`, điểm cuối gắn động, và điều phối hook) đều định tuyến qua một trình xác minh dùng chung. Chữ ký Ed25519 đính kèm được kiểm tra đối chiếu với key nhà xuất bản từ `MARKETPLACE_PUBLIC_KEYS` (env) gộp với bảng `lumibase_publisher_keys` (**DB ghi đè env** cho `official`/`revoked`). `isOfficial` được suy ra ở phía server (tên trong namespace `lumibase-` **và** chữ ký bởi key chính thức) — không bao giờ lấy từ khai báo manifest. Các extension chính thức hoạt động theo chế độ **fail-closed**: gói không thể xác minh sẽ không bao giờ tải. Việc thực thi phía thứ ba tuân theo `LUMIBASE_EXT_SIGNATURE_POLICY` (mặc định `require`, hoặc `warn`). Namespace `lumibase-` được bảo lưu: cộng đồng `/marketplace/submit` sẽ từ chối nó, và các extension chính thức có `autoInstall`/`enabledByDefault` sẽ được cài đặt trong quá trình setup / khi tạo site bởi reconciler. Ký gói với `@lumibase/extension-cli` (`lumibase-ext keygen|sign|verify`).
 
 Một lần `POST /extensions` trực tiếp (hoặc `PATCH /extensions/:id` với bundle mới) mang metadata chữ ký trong body: `bundleSha256` (64 ký tự hex), `signature` (base64), `publisherKeyId` và `signatureAlg` (`ed25519`). Metadata này được xác minh lúc cài và lưu trên dòng dữ liệu, và mọi lần tải sau đều xác minh theo nó. Thay đổi bất kỳ trường nào trong số này sẽ được xác minh lại như một bundle mới. Nếu thiếu, site theo chính sách `require` trả `400 SIGNATURE_REQUIRED` và nêu tên các trường còn thiếu (B228).
+
+**Marketplace publish (#644).** `POST /api/v1/marketplace/publish`
+(`extensions:configure`) tạo một dòng global cho mỗi `(marketplaceSlug, version)`
+từ body package đã ký (`name`, `version`, `type`, `marketplaceSlug`,
+`publisher`, `bundleUrl`, `bundleSha256`, `signature`, `signatureAlg`,
+`publisherKeyId`, tuỳ chọn `manifest.marketplace`) → `201`, hoặc publish một
+submission đã duyệt theo `extensionId` → `200`. Chữ ký được xác minh trước mọi
+thao tác ghi. Version đã publish là bất biến: cùng bytes → `200`, bytes khác
+→ `409 VERSION_IMMUTABLE`. Lỗi: `400 RESERVED_NAMESPACE` (`lumibase-*` không có
+key official), `400 SIGNATURE_INVALID` (chữ ký sai, key bị revoke),
+`409 NOT_APPROVED`, `403 SLUG_OWNED`. Xem
+[Marketplace › Publish flow](../features/marketplace.md#publish-flow).
 
 ---
 

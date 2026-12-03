@@ -1,10 +1,10 @@
 ---
-version: 4
-lastUpdated: 2026-11-16T15:30:00.700Z
+version: 5
+lastUpdated: 2026-12-03T17:09:01.540Z
 sourceLang: vi
-contentHash: 291ea9be1c38e004
-codeVerified: 2026-11-16T15:30:00.700Z
-codeVerifiedHash: 291ea9be1c38e004
+contentHash: 7f869a2006c69b7b
+codeVerified: 2026-12-03T17:09:01.540Z
+codeVerifiedHash: 7f869a2006c69b7b
 codeVerifiedClaims: 32
 ---
 
@@ -123,14 +123,23 @@ Khi `POST /install`:
 
 ## Publish flow
 
-`POST /publish` yêu cầu:
+`POST /publish` ghi catalog global dưới dạng **một dòng cho mỗi `(marketplaceSlug, version)`** (`siteId IS NULL`) — publish version mới không ghi đè version cũ. Endpoint nhận hai dạng body:
 
-- Bundle đã upload (URL trong R2/S3).
-- SHA-256 hex chính xác.
-- Signature + `publisherKeyId`.
-- Slug duy nhất + `publisher` info.
+- **Package** (CLI/CI, kể cả extension official `lumibase-*`): `name`, `version` (SemVer), `type`, `marketplaceSlug`, `publisher`, `bundleUrl`, `bundleSha256`, `signature`, `signatureAlg`, `publisherKeyId`, và tuỳ chọn `capabilities`, `manifest.marketplace{description, category, tags, licenseType, repositoryUrl, documentationUrl, readme, pricing}`. Tạo dòng mới → `201`.
+- **Submission đã duyệt**: `extensionId` + các field chữ ký; publish dòng submission có sẵn → `200`.
 
-Chỉ moderator có permission `extensions:configure` được phép — cùng guard với `/submissions/:id/review`, vì publish ghi vào catalog global dùng chung cho mọi tenant.
+Quy tắc:
+
+- Chữ ký được verify bằng `ExtensionVerifierService.verifyByMetadata` **trước** mọi thao tác ghi; `isOfficial` và `verifiedAt` do server suy ra, không bao giờ lấy từ client.
+- Một version đã publish là **bất biến**: cùng `(slug, version)` + cùng `bundleSha256` → `200` idempotent (không ghi gì); khác hash → `409 VERSION_IMMUTABLE` (sửa = bump version). Partial unique index `extensions_published_slug_version_unique` (migration `0058`) giữ quy tắc này khi hai request publish chạy đồng thời.
+- Publish version thấp hơn latest (patch cho major cũ) được phép và không đổi `latestVersion`.
+- `lumibase-*` (tên hoặc slug) bắt buộc ký bằng key `official` → nếu không: `400 RESERVED_NAMESPACE`. Key `revoked` hoặc chữ ký sai → `400 SIGNATURE_INVALID`.
+- Submission `pending`/`rejected` → `409 NOT_APPROVED`.
+- Slug đã có version publish bởi publisher khác → `403 SLUG_OWNED`. Định danh publisher là `publisher` của signing key trong registry (key chỉ có ở env: chính key id), nên xoay key trong cùng publisher vẫn giữ slug. Quyền sở hữu slug tường minh sẽ thay quy tắc này ở #649.
+- `latestVersion` = SemVer stable cao nhất; prerelease (`1.1.0-rc.1`) chỉ là latest khi listing chỉ có prerelease. `versions[]` liệt kê `{ id, version, publishedAt, sha256 }` của mọi version, mới nhất trước.
+- Prerelease không bao giờ gửi thông báo cập nhật và không xuất hiện trong `/updates`.
+
+Chỉ moderator có permission `extensions:configure` được phép (thiếu → `403 FORBIDDEN`) — cùng guard với `/submissions/:id/review`, vì publish ghi vào catalog global dùng chung cho mọi tenant.
 
 ## Roadmap
 
@@ -178,7 +187,7 @@ Backlog cho extension thương mại:
 Để hỗ trợ nhiều phiên bản của một tiện ích mở rộng trong hệ thống:
 * **Định danh Tiện ích (Identity):** `marketplaceSlug` đại diện cho định danh duy nhất của tiện ích mở rộng trên Marketplace (ví dụ: `custom-analytics`).
 * **Phiên bản (SemVer):** Cột `version` tuân thủ chuẩn Semantic Versioning (ví dụ: `1.0.0`, `1.1.0`).
-* **Global Extensions (Marketplace Registry):** Các hàng có `siteId IS NULL` lưu trữ các phiên bản được xuất bản trên Marketplace. Một tiện ích có thể có nhiều hàng global đại diện cho các phiên bản khác nhau. Phiên bản mới nhất được xác định là phiên bản có số SemVer cao nhất có `publishedAt IS NOT NULL`.
+* **Global Extensions (Marketplace Registry):** Các hàng có `siteId IS NULL` lưu trữ các phiên bản được xuất bản trên Marketplace. Một tiện ích có thể có nhiều hàng global đại diện cho các phiên bản khác nhau. Phiên bản mới nhất được xác định là phiên bản stable có số SemVer cao nhất có `publishedAt IS NOT NULL` (prerelease chỉ được chọn khi listing không có version stable nào). Install thủ công và reconciler auto-install luôn cài đúng version này.
 * **Installed Extensions (Tenant):** Khi cài đặt, phiên bản cụ thể được sao chép vào site của tenant (`siteId = activeSiteId`). Tại một thời điểm, một site chỉ có tối đa một phiên bản hoạt động của tiện ích đó.
 
 ### 2. Luồng Kiểm tra Cập nhật (Update Check Flow)
@@ -191,10 +200,10 @@ GET /api/v1/marketplace/updates
 **Thuật toán xử lý:**
 1. Lấy danh sách các tiện ích đã cài đặt trên site hiện tại từ bảng `extensions` (các hàng có `siteId = activeSiteId`).
 2. Với mỗi tiện ích đã cài đặt, truy vấn bảng `extensions` các hàng global (`siteId IS NULL`) có cùng `marketplaceSlug`.
-3. Lọc ra các phiên bản global được xuất bản (`publishedAt IS NOT NULL`) có số phiên bản lớn hơn phiên bản hiện tại.
+3. Lọc ra các phiên bản global được xuất bản (`publishedAt IS NOT NULL`), không phải prerelease, có số phiên bản lớn hơn phiên bản hiện tại.
 4. Trả về danh sách các tiện ích có bản cập nhật mới nhất, bao gồm `version`, `bundleUrl`, và `manifest` mới.
 
 ### 3. Thông báo tự động (Auto-update Notifications)
-* **Kích hoạt (Trigger):** Khi gọi `POST /api/v1/marketplace/publish` để xuất bản một phiên bản tiện ích mới thành công.
+* **Kích hoạt (Trigger):** Khi gọi `POST /api/v1/marketplace/publish` để xuất bản một phiên bản tiện ích mới thành công (không áp dụng cho prerelease, cũng không cho lần publish lại idempotent).
 * **Bộ điều phối (Dispatcher):** Hệ thống quét toàn bộ các site đang cài đặt tiện ích đó ở phiên bản cũ hơn.
 * **Kênh thông báo:** Gửi thông báo bảo mật loại `marketplace.extension.update_available` vào hòm thư nội bộ của các quản trị viên site (inbox notification) và kích hoạt webhook thông báo.
