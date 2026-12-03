@@ -34,6 +34,7 @@ import { VersionInfoFooter } from '@/components/version-info-footer';
 import { SiteLanguageSync } from '@/components/site-language';
 import { UiLanguagePicker } from '@/components/ui-language-picker';
 import { getAdminBase } from '@/lib/admin-base';
+import { FeatureSlot } from '@/lib/feature-slots';
 import { getEnvironmentBadge } from '@/lib/environment-badge';
 import { useGlobalShortcuts } from '@/lib/keybindings/use-keybindings';
 import { useKeybindingsStore } from '@/lib/keybindings/store';
@@ -259,6 +260,8 @@ export function AppShell({ children }: AppShellProps) {
               <SortableModuleNav modules={sidebarModules} activeModule={activeModule} adminBase={adminBase} expanded={expandedNav} onReorder={onModuleReorder} />
             </Suspense>
           ) : staticSidebar}
+          {/* Optional surfaces of features a deployment adds; renders nothing in a stock build. */}
+          <FeatureSlot name="nav.sidebar" adminBase={adminBase} expanded={expandedNav} />
         </div>
         {navigationError && <p role="alert" className="px-2 text-xs text-destructive">{navigationError}</p>}
         <div className={cn('mt-2 flex flex-col gap-1 border-t px-3 pt-2', !expandedNav && 'items-center')}>
@@ -452,6 +455,7 @@ function BottomNav({ activeModule, adminBase }: BottomNavProps) {
                 );
               })}
             </div>
+            <FeatureSlot name="nav.more" adminBase={adminBase} close={() => setMoreOpen(false)} />
           </div>
         </div>
       )}

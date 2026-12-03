@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 68
-lastUpdated: 2026-12-03T17:08:34.046Z
+version: 69
+lastUpdated: 2026-12-03T17:30:06.161Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 63d7a6834d87f697
+sourceHash: 12405469db3d2568
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T17:08:34.046Z
-codeVerifiedHash: 63d7a6834d87f697
-codeVerifiedClaims: 766
+codeVerified: 2026-12-03T17:30:06.161Z
+codeVerifiedHash: 12405469db3d2568
+codeVerifiedClaims: 768
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -327,6 +327,18 @@ bằng một manifest có chữ ký, và được chọn bật theo từng site.
 
 Các endpoint manifest từ chối API key. Route có gắn cờ trả `404 NOT_FOUND` khi
 cờ đang tắt, giống một route không tồn tại.
+
+### Feature discovery
+
+Những tính năng bổ sung mà một deployment cung cấp cho site đang chọn, để client
+bỏ qua UI của các module chưa được cài. Hướng dẫn:
+[Điểm mở rộng nền tảng](../architecture/platform-extension-points.md#feature-gate).
+
+| Method | Path | Auth | Mô tả |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/system/features` | member | `{ data: { features: string[] } }` — tên các tính năng, đã sắp xếp, không trùng lặp. Luôn là `{ "features": [] }` trừ khi deployment đăng ký một feature gate. `Cache-Control: private, no-store` |
+
+Danh sách chỉ mô tả phần bổ sung. Không endpoint có sẵn nào được bật tắt theo nó.
 
 ### Chính sách định danh email
 

@@ -1,11 +1,11 @@
 ---
-version: 69
-lastUpdated: 2026-12-03T17:08:34.046Z
+version: 70
+lastUpdated: 2026-12-03T17:30:06.161Z
 sourceLang: en
-contentHash: 63d7a6834d87f697
-codeVerified: 2026-12-03T17:08:34.046Z
-codeVerifiedHash: 63d7a6834d87f697
-codeVerifiedClaims: 766
+contentHash: 12405469db3d2568
+codeVerified: 2026-12-03T17:30:06.161Z
+codeVerifiedHash: 12405469db3d2568
+codeVerifiedClaims: 768
 ---
 
 # Hono API Specification — LumiBase
@@ -363,6 +363,18 @@ manifest and chosen per site. Full guide: [Release flags](../features/release-fl
 
 The manifest endpoints refuse API keys. A gated route answers `404 NOT_FOUND`
 while its flag is off, like an unknown route.
+
+### Feature discovery
+
+Which additional features a deployment provides for the active site, so a
+client can leave out UI for modules that are not installed. Guide:
+[Platform extension points](../architecture/platform-extension-points.md#feature-gate).
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/system/features` | member | `{ data: { features: string[] } }` — feature names, sorted, without duplicates. Always `{ "features": [] }` unless the deployment registers a feature gate. `Cache-Control: private, no-store` |
+
+The list describes additions only. No built-in endpoint is switched by it.
 
 ### Email identity policy
 

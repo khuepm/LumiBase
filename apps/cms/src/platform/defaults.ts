@@ -3,6 +3,7 @@ import type {
   EntitlementResolver,
   EntitlementSnapshot,
   ExternalActionToolSource,
+  FeatureGate,
   LimitValue,
   TenantState,
   TenantStateGuard,
@@ -77,9 +78,29 @@ export const defaultTenantStateGuard: TenantStateGuard<RuntimeContext> = Object.
   getState: () => ACTIVE_ANSWER,
 });
 
+const NO_FEATURES: readonly string[] = Object.freeze([]);
+const NO_FEATURES_ANSWER: Promise<readonly string[]> = Promise.resolve(NO_FEATURES);
+const NOT_ENABLED: Promise<boolean> = Promise.resolve(false);
+
+/** List used by the default gate and when a gate fails. */
+export function noFeatures(): readonly string[] {
+  return NO_FEATURES;
+}
+
+/**
+ * Feature gate default: no additional features. The CMS ships none of its own
+ * behind the gate, so "nothing listed" is the complete, correct answer for a
+ * standard build.
+ */
+export const defaultFeatureGate: FeatureGate<RuntimeContext> = Object.freeze({
+  list: () => NO_FEATURES_ANSWER,
+  isEnabled: () => NOT_ENABLED,
+});
+
 export const DEFAULT_PLATFORM_SEAMS: PlatformSeams = Object.freeze({
   entitlements: defaultEntitlementResolver,
   usage: defaultUsageEmitter,
   externalActions: defaultExternalActionToolSource,
   tenantState: defaultTenantStateGuard,
+  features: defaultFeatureGate,
 });

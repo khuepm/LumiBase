@@ -99,6 +99,7 @@ import { settingsRouter } from './routes/settings';
 import { domainsRouter } from './routes/domains';
 import { siteRouter } from './routes/site';
 import { systemRouter } from './routes/system';
+import { systemFeaturesRouter } from './routes/system-features';
 import { shareAdminRouter, sharePublicRouter } from './routes/shares';
 import { previewAdminRouter } from './routes/preview';
 import { previewDeliveryRouter } from './routes/preview-delivery';
@@ -494,6 +495,13 @@ api.route('/mcp', mcpRouter);
 // endpoints by the bootstrap admin (never an API key) plus the Ed25519
 // signature on the manifest itself.
 api.route('/release-flags', releaseFlagsRouter);
+
+// Feature discovery (platform extension point): which additional features a
+// deployment provides for the current site, so a client can leave out UI for
+// modules that are not installed. Empty unless a deployment entry registered a
+// feature gate. `/api/v1/system/version` stays on the public `systemRouter`
+// mounted above; `/features` does not match it and reaches this chain.
+api.route('/system', systemFeaturesRouter);
 
 // ClickHouse CDC control-plane surface (`/api/v1/cdc/*`) — clickhouse-cdc
 // task 12.2; Req 1.1; design "CDC API Routes" §7. Mounted on the

@@ -1,6 +1,7 @@
 import type {
   EntitlementResolver,
   ExternalActionToolSource,
+  FeatureGate,
   SeamContext,
   TenantStateGuard,
   UsageEmitter,
@@ -27,6 +28,11 @@ export interface PlatformSeams {
    * per request and before background work for a site; see `./tenant-state`.
    */
   tenantState: TenantStateGuard<RuntimeContext>;
+  /**
+   * Additional features a deployment provides for a tenant. Read only by the
+   * discovery endpoint (`routes/system-features.ts`); see `./features`.
+   */
+  features: FeatureGate<RuntimeContext>;
 }
 
 export type PlatformSeamName = keyof PlatformSeams;

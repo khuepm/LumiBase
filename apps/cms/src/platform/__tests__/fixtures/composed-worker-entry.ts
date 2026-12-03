@@ -7,10 +7,10 @@
  */
 import handler, { PageviewCounter, SiteRoom } from '../../../cloudflare';
 import { registerPlatformSeams } from '../../index';
-import { stubEntitlements, stubTenantState } from './stub-seams';
+import { stubEntitlements, stubFeatures, stubTenantState } from './stub-seams';
 
 // Module scope: runs once per isolate, before the first request.
-registerPlatformSeams({ entitlements: stubEntitlements, tenantState: stubTenantState });
+registerPlatformSeams({ entitlements: stubEntitlements, tenantState: stubTenantState, features: stubFeatures });
 
 export default handler;
 export { PageviewCounter, SiteRoom };

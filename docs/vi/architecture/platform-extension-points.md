@@ -1,14 +1,14 @@
 ---
-version: 4
-lastUpdated: 2026-12-03T17:08:33.635Z
+version: 5
+lastUpdated: 2026-12-03T17:30:05.893Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f3c069f5ce05c1b5
+sourceHash: cac17c1d28103add
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T17:08:33.635Z
-codeVerifiedHash: f3c069f5ce05c1b5
-codeVerifiedClaims: 50
+codeVerified: 2026-12-03T17:30:05.893Z
+codeVerifiedHash: cac17c1d28103add
+codeVerifiedClaims: 66
 ---
 
 # Điểm mở rộng nền tảng
@@ -25,13 +25,14 @@ Ba tính chất đúng với mọi seam:
   chuẩn chạy y hệt như trước khi có seam.
 - **CMS không bao giờ bị khoá tính năng.** Không tính năng có sẵn nào phụ thuộc
   vào việc một seam trả về câu trả lời cụ thể. Với cài đặt mặc định, mọi giới hạn
-  đều là không giới hạn và mọi site đều `active`.
+  đều là không giới hạn, mọi site đều `active` và không tính năng bổ sung nào
+  được liệt kê.
 - **Cài đặt lỗi không bao giờ làm hỏng request.** Nếu một cài đặt ném lỗi, CMS ghi
   log và tiếp tục như thể cài đặt mặc định đã trả lời.
 
 Trang này trình bày registry, các entry point ghép được, phép tra cứu
 site → organization có cache, entitlement resolver, usage emitter, nguồn
-external-action tool, và tenant state guard.
+external-action tool, tenant state guard, và feature gate.
 
 ## Vị trí các thành phần
 
@@ -49,6 +50,10 @@ external-action tool, và tenant state guard.
 | Hợp đồng tenant state | `packages/contracts/src/platform/tenant-state.ts` |
 | Quy tắc tenant state, helper theo request và gate cho việc nền | `apps/cms/src/platform/tenant-state.ts` |
 | Middleware tenant state | `apps/cms/src/middleware/tenant-state.ts` |
+| Hợp đồng feature gate | `packages/contracts/src/platform/features.ts` |
+| Helper feature gate | `apps/cms/src/platform/features.ts` |
+| Endpoint feature discovery | `apps/cms/src/routes/system-features.ts` |
+| Feature slot của Studio | `apps/studio/src/lib/feature-slots.tsx` |
 
 Gói contracts không có phụ thuộc lúc chạy, nên runtime trong `SeamContext` là một
 tham số kiểu. CMS gắn nó với `RuntimeContext`.
@@ -553,6 +558,112 @@ export const myGuard: TenantStateGuard<RuntimeContext> = {
 `ctx.runtime`, không bao giờ qua binding của Cloudflare. `tenant.organizationId`
 là `null` khi không xác định được chủ sở hữu.
 
+## Feature gate
+
+Seam `features` cho phép một deployment có thêm module trên nền CMS nói rõ
+module nào tồn tại với một tenant, để Studio bỏ qua UI của module chưa được
+cài.
+
+```ts
+interface FeatureGate<TRuntime> {
+  list(ctx: SeamContext<TRuntime>, tenant: TenantRef): Promise<readonly string[]>;
+  isEnabled(ctx: SeamContext<TRuntime>, tenant: TenantRef, feature: string): Promise<boolean>;
+}
+```
+
+Tên một tính năng gồm các đoạn chữ thường gồm chữ cái, chữ số, `-` và `_`,
+ngăn cách bằng `.` hoặc `:`, dài tối đa 64 ký tự: `reports`, `reports.export`.
+`isFeatureName()` từ `@lumibase/contracts/platform` kiểm tra điều đó.
+
+### Bất biến
+
+Không hành vi có sẵn nào được phụ thuộc vào gate, bây giờ hay về sau. Mọi thứ
+nằm trong repository này đều không bị gate; gate chỉ mô tả phần bổ sung. Nơi
+duy nhất có sẵn đọc gate là endpoint discovery, nó báo danh sách và không
+quyết định gì.
+
+`apps/cms/src/__tests__/feature-gate.architecture.test.ts` bảo đảm điều này ở
+mức mã nguồn: trong CMS chỉ `apps/cms/src/platform/` và
+`apps/cms/src/routes/system-features.ts` được tham chiếu tới gate, và trong
+Studio chỉ `apps/studio/src/lib/feature-slots.tsx` cùng các outlet trong
+`apps/studio/src/components/app-shell.tsx` được tham chiếu tới danh sách tính
+năng. Một tính năng có sẵn cần bật tắt theo site thì thuộc về
+[release flags](../features/release-flags.md) hoặc quyền hạn.
+
+### Mặc định
+
+`defaultFeatureGate`: `list` trả `[]` và `isEnabled` trả `false`, từ các giá trị
+dùng chung đã có sẵn kết quả.
+
+### Endpoint discovery
+
+`GET /api/v1/system/features` trả danh sách cho site của request:
+
+```json
+{ "data": { "features": ["reports", "reports.export"] } }
+```
+
+Endpoint nằm trên chuỗi có xác thực, nên mọi thành viên đã đăng nhập hoặc API
+key của site đều đọc được; danh sách không cấp quyền gì. Response mang
+`Cache-Control: private, no-store`. Tên sai dạng bị bỏ, tên trùng bị loại, danh
+sách được sắp xếp và cắt ở 200 mục. Khi không có gate nào được đăng ký, câu trả
+lời là `{ "features": [] }` và không có tra cứu nào.
+
+### Helper cho module bổ sung
+
+`listFeaturesFor(c)` và `featureEnabledFor(c, feature)` được export từ
+`@lumibase/cms/platform` cho các route mà deployment thêm vào. Cả hai đều xác
+định tenant của request và không bao giờ reject.
+
+### Xử lý lỗi
+
+Gate ném lỗi, hoặc trả về thứ không phải danh sách hay boolean, sẽ được ghi log
+với `seam: 'features'` và được đọc là "không bật": danh sách rỗng và
+`isEnabled` là `false`. Endpoint vẫn trả `200`.
+
+### Slot trong Studio
+
+Studio render các slot tuỳ chọn qua `apps/studio/src/lib/feature-slots.tsx`.
+Bản build có kèm module bổ sung đăng ký UI của nó trước khi app render:
+
+```ts
+import { registerFeatureSlot } from '@/lib/feature-slots';
+
+registerFeatureSlot({ id: 'reports.nav', feature: 'reports', slot: 'nav.sidebar', component: ReportsNavItem });
+```
+
+| Slot | Nơi xuất hiện |
+|---|---|
+| `nav.sidebar` | Sidebar trên desktop, bên dưới danh sách module |
+| `nav.more` | Bảng "More" trên mobile, bên dưới lưới module |
+
+Slot chỉ hiện một phần đóng góp khi site liệt kê tính năng của nó, bên trong
+một nhóm có nhãn "Mô-đun bổ sung" (`locales/en/features.json`,
+`locales/vi/features.json`). Bản build chuẩn không đăng ký slot nào, nên Studio
+không gửi request nào tới endpoint discovery và mọi outlet không render gì.
+Điều đó vẫn đúng khi có slot được đăng ký nhưng tính năng của nó không được
+liệt kê, và khi không tải được danh sách. Danh sách được đọc qua API client,
+nên nó mang bearer token và API base URL mà shell desktop và mobile dựa vào.
+
+### Viết một gate
+
+```ts
+import type { FeatureGate } from '@lumibase/contracts/platform';
+import type { RuntimeContext } from '@lumibase/runtime';
+
+export const myGate: FeatureGate<RuntimeContext> = {
+  async list(ctx, tenant) {
+    return installedModules(ctx.runtime, tenant.organizationId);
+  },
+  async isEnabled(ctx, tenant, feature) {
+    return (await this.list(ctx, tenant)).includes(feature);
+  },
+};
+```
+
+Giữ `list` và `isEnabled` nhất quán: tính năng mà `isEnabled` chấp nhận thì nên
+có mặt trong `list`.
+
 ## Multi-tenancy
 
 - **Cô lập theo tenant:** mục cache site → organization (khoá theo id của site),
@@ -572,3 +683,5 @@ kiểm tra việc vô hiệu hoá trên PostgreSQL. `apps/cms/src/platform/__tes
 kiểm tra việc gán sự kiện request và sự kiện service cho đúng site của chúng.
 `apps/cms/src/platform/__tests__/tenant-state.test.ts` chạy ma trận chế độ, method
 và bề mặt, và khẳng định một site ở một chế độ không ảnh hưởng tới site khác.
+`apps/cms/src/platform/__tests__/features.test.ts` khẳng định endpoint discovery
+liệt kê tính năng của một site và không bao giờ của site khác.

@@ -1,11 +1,11 @@
 ---
-version: 4
-lastUpdated: 2026-12-03T17:08:33.635Z
+version: 5
+lastUpdated: 2026-12-03T17:30:05.893Z
 sourceLang: en
-contentHash: f3c069f5ce05c1b5
-codeVerified: 2026-12-03T17:08:33.635Z
-codeVerifiedHash: f3c069f5ce05c1b5
-codeVerifiedClaims: 50
+contentHash: cac17c1d28103add
+codeVerified: 2026-12-03T17:30:05.893Z
+codeVerifiedHash: cac17c1d28103add
+codeVerifiedClaims: 66
 ---
 
 # Platform extension points
@@ -21,14 +21,14 @@ Three properties hold for every seam:
   that does nothing. The stock entry points register nothing, so a standard
   build behaves exactly as it did before the seams existed.
 - **The CMS is never gated.** No built-in feature depends on a seam returning a
-  particular answer. With the defaults, every limit is unlimited and every site
-  is `active`.
+  particular answer. With the defaults, every limit is unlimited, every site
+  is `active` and no additional feature is listed.
 - **A failing implementation never fails a request.** If an implementation
   throws, the CMS logs the failure and continues as if the default had answered.
 
 This page covers the registry, the composable entry points, the cached
 site-to-organization lookup, the entitlement resolver, the usage emitter, the
-external-action tool source, and the tenant state guard.
+external-action tool source, the tenant state guard, and the feature gate.
 
 ## Where things live
 
@@ -46,6 +46,10 @@ external-action tool source, and the tenant state guard.
 | Tenant state contracts | `packages/contracts/src/platform/tenant-state.ts` |
 | Tenant state rules, request helper and background gate | `apps/cms/src/platform/tenant-state.ts` |
 | Tenant state middleware | `apps/cms/src/middleware/tenant-state.ts` |
+| Feature gate contracts | `packages/contracts/src/platform/features.ts` |
+| Feature gate helpers | `apps/cms/src/platform/features.ts` |
+| Feature discovery endpoint | `apps/cms/src/routes/system-features.ts` |
+| Studio feature slots | `apps/studio/src/lib/feature-slots.tsx` |
 
 The contracts package has no runtime dependencies, so the runtime handle in
 `SeamContext` is a type parameter. The CMS pins it to `RuntimeContext`.
@@ -552,6 +556,112 @@ export const myGuard: TenantStateGuard<RuntimeContext> = {
 `ctx.runtime`, never through a Cloudflare binding. `tenant.organizationId` is
 `null` when the owner could not be determined.
 
+## Feature gate
+
+The `features` seam lets a deployment that adds modules on top of the CMS say
+which of them exist for a tenant, so Studio can leave out the UI of a module
+that is not installed.
+
+```ts
+interface FeatureGate<TRuntime> {
+  list(ctx: SeamContext<TRuntime>, tenant: TenantRef): Promise<readonly string[]>;
+  isEnabled(ctx: SeamContext<TRuntime>, tenant: TenantRef, feature: string): Promise<boolean>;
+}
+```
+
+A feature name is lower-case segments of letters, digits, `-` and `_`,
+separated by `.` or `:`, at most 64 characters: `reports`, `reports.export`.
+`isFeatureName()` from `@lumibase/contracts/platform` checks it.
+
+### The invariant
+
+No built-in behaviour may depend on the gate, now or later. Everything that
+ships in this repository stays ungated; the gate describes additions only. The
+single built-in reader is the discovery endpoint, which reports the list and
+decides nothing.
+
+`apps/cms/src/__tests__/feature-gate.architecture.test.ts` enforces this at
+source level: in the CMS only `apps/cms/src/platform/` and
+`apps/cms/src/routes/system-features.ts` may reference the gate, and in Studio
+only `apps/studio/src/lib/feature-slots.tsx` and the outlets in
+`apps/studio/src/components/app-shell.tsx` may reference the feature list. A
+built-in feature that should be switchable per site belongs to
+[release flags](../features/release-flags.md) or to permissions.
+
+### Default
+
+`defaultFeatureGate`: `list` returns `[]` and `isEnabled` returns `false`, from
+shared, already-settled values.
+
+### Discovery endpoint
+
+`GET /api/v1/system/features` returns the list for the site of the request:
+
+```json
+{ "data": { "features": ["reports", "reports.export"] } }
+```
+
+It is mounted on the authenticated chain, so any signed-in member or API key of
+the site may read it; the list grants nothing. The response carries
+`Cache-Control: private, no-store`. Names that are not well formed are dropped,
+duplicates are removed, the list is sorted and cut at 200 entries. With no gate
+registered the answer is `{ "features": [] }` and nothing is looked up.
+
+### Helpers for added modules
+
+`listFeaturesFor(c)` and `featureEnabledFor(c, feature)` are exported from
+`@lumibase/cms/platform` for the routes a deployment adds. Both resolve the
+tenant of the request and never reject.
+
+### Failure handling
+
+A gate that throws, or answers with something that is not a list or a boolean,
+is logged with `seam: 'features'` and read as "not enabled": the list is empty
+and `isEnabled` is `false`. The endpoint still answers `200`.
+
+### Studio slots
+
+Studio renders optional slots through `apps/studio/src/lib/feature-slots.tsx`.
+A build that ships an added module registers its UI before the app renders:
+
+```ts
+import { registerFeatureSlot } from '@/lib/feature-slots';
+
+registerFeatureSlot({ id: 'reports.nav', feature: 'reports', slot: 'nav.sidebar', component: ReportsNavItem });
+```
+
+| Slot | Where it appears |
+|---|---|
+| `nav.sidebar` | Desktop sidebar, below the module list |
+| `nav.more` | Mobile "More" sheet, below the module grid |
+
+A slot shows a contribution only while the site lists its feature, inside a
+group labelled "Additional modules" (`locales/en/features.json`,
+`locales/vi/features.json`). The stock build registers no slot, so Studio makes
+no request to the discovery endpoint and every outlet renders nothing. The same
+holds when a slot is registered but its feature is not listed, and when the
+list cannot be loaded. The list is read through the API client, so it carries
+the bearer token and the API base URL the desktop and mobile shells rely on.
+
+### Writing a gate
+
+```ts
+import type { FeatureGate } from '@lumibase/contracts/platform';
+import type { RuntimeContext } from '@lumibase/runtime';
+
+export const myGate: FeatureGate<RuntimeContext> = {
+  async list(ctx, tenant) {
+    return installedModules(ctx.runtime, tenant.organizationId);
+  },
+  async isEnabled(ctx, tenant, feature) {
+    return (await this.list(ctx, tenant)).includes(feature);
+  },
+};
+```
+
+Keep `list` and `isEnabled` consistent: a feature `isEnabled` accepts should
+appear in `list`.
+
 ## Multi-tenancy
 
 - **Isolated per tenant:** the site-to-organization cache entry (keyed by site
@@ -571,3 +681,5 @@ checks invalidation against PostgreSQL. `apps/cms/src/platform/__tests__/usage.t
 covers attribution of request and service events to their site.
 `apps/cms/src/platform/__tests__/tenant-state.test.ts` runs the mode, method and
 surface matrix and asserts that a site in one mode leaves another site untouched.
+`apps/cms/src/platform/__tests__/features.test.ts` asserts that the discovery
+endpoint lists one site's features and never another's.

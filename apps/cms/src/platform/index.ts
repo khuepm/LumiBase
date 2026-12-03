@@ -7,7 +7,14 @@
  * `@lumibase/contracts/platform`.
  */
 export { isPlatformSeamRegistered, platform, registerPlatformSeams, resetPlatformSeamsForTests } from './registry';
-export { defaultEntitlementResolver, defaultTenantStateGuard, defaultUsageEmitter, unlimitedSnapshot } from './defaults';
+export {
+  defaultEntitlementResolver,
+  defaultFeatureGate,
+  defaultTenantStateGuard,
+  defaultUsageEmitter,
+  unlimitedSnapshot,
+} from './defaults';
+export { featureEnabledFor, listFeaturesFor } from './features';
 export { backgroundUsageSource, recordUsage, runInUsageScope, runWithUsageScope, usageEnabled } from './usage';
 export type { UsageInput, UsageScopeSource } from './usage';
 export {
