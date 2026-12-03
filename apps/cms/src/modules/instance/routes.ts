@@ -31,7 +31,7 @@ import { finalizeSiteProvisioning } from '../../services/site-provisioning';
 import { sendTeammateInvite } from '../email/invite';
 import { inviteAcceptUrl } from '../email-identity/invite-link';
 import { provisionOrganization } from './provisioning';
-import { authorizeInstanceRequest } from './token';
+import { authorizeInstanceRequest, type InstanceAuthorization } from './token';
 
 type InstanceEnv = AppEnv & { Variables: AppEnv['Variables'] & { instanceCredentialFingerprint: string } };
 
@@ -50,6 +50,24 @@ function rateLimitOf(value: string | undefined): number {
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_INSTANCE_RATE_LIMIT;
 }
 
+/**
+ * Rate-limit bucket. Per client IP when one is known. Without one (no
+ * `CF-Connecting-IP`, no trusted proxy header — `extractClientIp` then
+ * answers `unknown`) every caller would share one bucket, and anonymous
+ * traffic could spend the operator's budget. So the unknown-IP case splits:
+ * callers holding the credential share a bucket keyed on its fingerprint,
+ * everyone else shares one anonymous bucket. Guessing is still capped (all
+ * wrong credentials land in the anonymous bucket); it just cannot lock the
+ * operator out. The comparison has already run in constant time; only the
+ * response waits for the limiter.
+ */
+function rateLimitBucket(ip: string, authorization: InstanceAuthorization): string {
+  if (ip !== 'unknown' && ip !== '') return `rl:instance:${ip}`;
+  return authorization.configured && authorization.authorized
+    ? `rl:instance:noip:credential:${authorization.credentialFingerprint}`
+    : 'rl:instance:noip:anonymous';
+}
+
 const gate: MiddlewareHandler<InstanceEnv> = async (c, next) => {
   const authorization = await authorizeInstanceRequest(c.env, c.req.header('authorization'));
   if (!authorization.configured) return notFound(c);
@@ -57,7 +75,7 @@ const gate: MiddlewareHandler<InstanceEnv> = async (c, next) => {
 
   const max = rateLimitOf(c.env?.LUMIBASE_INSTANCE_RATE_LIMIT);
   const ip = c.get('ip') ?? 'unknown';
-  const verdict = await consumeRateLimit(c.get('runtime')?.rateLimiter, `rl:instance:${ip}`, max, WINDOW_S);
+  const verdict = await consumeRateLimit(c.get('runtime')?.rateLimiter, rateLimitBucket(ip, authorization), max, WINDOW_S);
   if (verdict.status === 'unavailable') {
     return c.json({ errors: [{ code: 'RATE_LIMIT_UNAVAILABLE', message: 'Rate limiter is temporarily unavailable.' }] }, 503);
   }

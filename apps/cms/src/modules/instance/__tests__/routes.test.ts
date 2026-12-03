@@ -11,13 +11,14 @@ import { DEFAULT_INSTANCE_RATE_LIMIT, instanceRouter } from '../routes';
 const TOKEN = 'instance-token-for-tests-0123456789abcdef';
 const BODY = { organization: { slug: 'acme', name: 'Acme' }, site: { name: 'Acme' }, owner: { email: 'owner@example.test' } };
 
-function harness(opts: { limiter?: unknown; dbTouched?: { count: number } } = {}) {
+function harness(opts: { limiter?: unknown; dbTouched?: { count: number }; ip?: string | null } = {}) {
   const touched = opts.dbTouched ?? { count: 0 };
   const limiter = 'limiter' in opts ? opts.limiter : new MemoryRateLimiter();
   const consume = limiter ? vi.spyOn(limiter as MemoryRateLimiter, 'consume') : undefined;
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
-    c.set('ip', '203.0.113.7');
+    const ip = 'ip' in opts ? opts.ip : '203.0.113.7';
+    if (ip !== null && ip !== undefined) c.set('ip', ip);
     c.set('requestId', 'req_test');
     // Any attempt to resolve a connection is recorded: the gate must refuse first.
     const database = new Proxy({}, { get() { touched.count += 1; throw new Error('database touched'); } });
@@ -81,6 +82,28 @@ describe('instance plane — trust boundary', () => {
     expect(blocked.headers.get('retry-after')).toBeTruthy();
     expect(h.consume).toHaveBeenCalledWith('rl:instance:203.0.113.7', 2, 60);
     expect(h.touched.count).toBe(0);
+  });
+
+  it('without a client IP, anonymous traffic cannot spend the credential holder\'s budget', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const env = { LUMIBASE_INSTANCE_TOKEN: TOKEN, LUMIBASE_INSTANCE_RATE_LIMIT: '2' };
+    const wrong = 'wrong-token-wrong-token-wrong-token-1234';
+    // `extractClientIp` answers the literal 'unknown'; a missing value is treated the same.
+    for (const ip of ['unknown', null]) {
+      const h = harness({ ip });
+      expect((await h.call({ env, token: wrong })).status).toBe(404);
+      expect((await h.call({ env, token: wrong })).status).toBe(404);
+      // Guessing stays capped …
+      expect((await h.call({ env, token: wrong })).status).toBe(429);
+      // … while the operator still gets through (an authorized GET is the plane's 404, not 429).
+      const own = await h.call({ env, method: 'GET' });
+      expect(own.status, String(ip)).toBe(404);
+      expect(h.consume).toHaveBeenCalledWith('rl:instance:noip:anonymous', 2, 60);
+      expect(h.consume).toHaveBeenLastCalledWith(expect.stringMatching(/^rl:instance:noip:credential:[0-9a-f]{8}$/), 2, 60);
+      expect(JSON.stringify(h.consume!.mock.calls)).not.toContain(TOKEN);
+      expect(h.touched.count).toBe(0);
+    }
   });
 
   it('has no off switch for the limiter and fails closed when it cannot answer', async () => {
