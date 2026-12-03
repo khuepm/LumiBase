@@ -94,19 +94,19 @@ describe('single AI provider resolution path (#1035)', () => {
         calls.push([tenant.siteId, operation]);
         if (operation === 'reranking') {
           return tenant.siteId === 'site_a'
-            ? { provider: 'voyage', model: 'rerank-x', destinationId: 'voyage-eu', credentialRef: 'SITE_A_VOYAGE' }
+            ? { provider: 'voyage', model: 'rerank-x', destinationId: 'voyage-eu', credentialRef: 'SITE_A_VOYAGE_API_KEY' }
             : null;
         }
         if (operation === 'generation') {
           return tenant.siteId === 'site_a'
-            ? { provider: 'anthropic', model: 'claude-x', destinationId: 'anthropic', credentialRef: 'SITE_A_ANTHROPIC' }
-            : { provider: 'openai', model: 'gpt-y', destinationId: 'openai', credentialRef: 'SITE_B_OPENAI' };
+            ? { provider: 'anthropic', model: 'claude-x', destinationId: 'anthropic', credentialRef: 'SITE_A_ANTHROPIC_API_KEY' }
+            : { provider: 'openai', model: 'gpt-y', destinationId: 'openai', credentialRef: 'SITE_B_OPENAI_API_KEY' };
         }
-        return { provider: 'voyage', model: 'voyage-4-lite', destinationId: 'voyage-eu', credentialRef: 'SITE_A_VOYAGE' };
+        return { provider: 'voyage', model: 'voyage-4-lite', destinationId: 'voyage-eu', credentialRef: 'SITE_A_VOYAGE_API_KEY' };
       },
     };
     registerPlatformSeams({ aiProviders: resolver });
-    const env = { SITE_A_ANTHROPIC: 'a-key', SITE_B_OPENAI: 'b-key', SITE_A_VOYAGE: 'v-key' };
+    const env = { SITE_A_ANTHROPIC_API_KEY: 'a-key', SITE_B_OPENAI_API_KEY: 'b-key', SITE_A_VOYAGE_API_KEY: 'v-key' };
 
     expect(await resolveConfiguredLLM(scope(env, 'site_a'))).toMatchObject({ name: 'anthropic', model: 'claude-x' });
     expect(await resolveConfiguredLLM(scope(env, 'site_b'))).toMatchObject({ name: 'openai', model: 'gpt-y' });
@@ -123,7 +123,7 @@ describe('single AI provider resolution path (#1035)', () => {
       aiProviders: {
         resolve: async (_ctx, tenant) => {
           if (tenant.siteId === 'site_a') throw new Error('backend down');
-          return { provider: 'openai', model: 'gpt', destinationId: 'openai', credentialRef: 'MISSING_KEY' };
+          return { provider: 'openai', model: 'gpt', destinationId: 'openai', credentialRef: 'MISSING_API_KEY' };
         },
       },
     });
@@ -131,11 +131,23 @@ describe('single AI provider resolution path (#1035)', () => {
     const env = { LLM_PROVIDER: 'openai', OPENAI_API_KEY: 'sk-instance' };
     await expect(resolveConfiguredLLM(scope(env, 'site_a'))).rejects.toBeInstanceOf(AIProviderResolutionError);
     const missing = resolveConfiguredLLM(scope(env, 'site_b'));
-    await expect(missing).rejects.toThrow('Credential "MISSING_KEY"');
+    await expect(missing).rejects.toThrow('Credential "MISSING_API_KEY"');
     await expect(missing).rejects.not.toThrow('sk-instance');
     expect(publicLLMFailure(new AIProviderResolutionError('x'))).toMatchObject({
       code: 'AI_PROVIDER_RESOLUTION_FAILED', status: 503,
     });
+  });
+
+  it('refuses a credential reference that names a platform secret or a non-credential variable', async () => {
+    for (const credentialRef of ['JWT_SECRET', 'ENCRYPTION_KEY', 'DATABASE_URL', 'MEILISEARCH_API_KEY', 'LLM_MODEL']) {
+      resetPlatformSeamsForTests();
+      registerPlatformSeams({
+        aiProviders: { resolve: async () => ({ provider: 'openai', model: 'gpt', destinationId: 'openai', credentialRef }) },
+      });
+      const env = { JWT_SECRET: 'jwt', ENCRYPTION_KEY: 'enc', DATABASE_URL: 'pg://x', MEILISEARCH_API_KEY: 'm', LLM_MODEL: 'x' };
+      const call = resolveConfiguredLLM(scope(env));
+      await expect(call, credentialRef).rejects.toThrow('not an allowed provider credential name');
+    }
   });
 
   it('a background embedding call resolves through the seam and attributes usage to the job site', async () => {
@@ -147,7 +159,7 @@ describe('single AI provider resolution path (#1035)', () => {
       aiProviders: {
         resolve: async (_ctx, tenant) => {
           resolved.push(tenant.siteId);
-          return { provider: 'voyage', model: 'voyage-4-lite', destinationId: 'voyage', credentialRef: 'VOYAGE_KEY' };
+          return { provider: 'voyage', model: 'voyage-4-lite', destinationId: 'voyage', credentialRef: 'JOB_VOYAGE_API_KEY' };
         },
       },
     });
@@ -162,7 +174,7 @@ describe('single AI provider resolution path (#1035)', () => {
     });
     await runWithUsageScope(source, async () => {
       const provider = await resolveEmbeddingProvider(
-        scope({ VOYAGE_KEY: 'v' }, 'site_job'),
+        scope({ JOB_VOYAGE_API_KEY: 'v' }, 'site_job'),
         'document-embedding',
       );
       await provider!.embed(['hello']);

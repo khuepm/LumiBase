@@ -114,6 +114,23 @@ const CREDENTIAL_VARIABLES: Readonly<Record<string, string>> = {
   voyage: 'VOYAGE_API_KEY',
 };
 
+/**
+ * Names a resolver's `credentialRef` may use: one of the built-in provider
+ * credentials, or a deployment-named key that ends in `_API_KEY`, `_API_TOKEN`
+ * or `_ACCESS_TOKEN` (e.g. `SITE_A_VOYAGE_API_KEY`). Platform secrets are refused
+ * even when their name would match.
+ */
+const PLATFORM_SECRETS = new Set([
+  'JWT_SECRET', 'ENCRYPTION_KEY', 'DATABASE_URL', 'CF_ACCESS_AUDIENCE', 'CF_ACCESS_CERTS_URL',
+  'MEILISEARCH_API_KEY', 'LOGTO_APP_SECRET', 'RESEND_API_KEY', 'CLOUDFLARE_API_TOKEN',
+]);
+
+export function isProviderCredentialName(name: string): boolean {
+  if (PLATFORM_SECRETS.has(name)) return false;
+  if (Object.values(CREDENTIAL_VARIABLES).includes(name)) return true;
+  return /^[A-Z][A-Z0-9_]*_(API_KEY|API_TOKEN|ACCESS_TOKEN)$/.test(name);
+}
+
 /** Configuration keys a route sets, per operation. */
 const ROUTE_KEYS: Readonly<Record<ModelOperation, { provider: string; model: string }>> = {
   generation: { provider: 'LLM_PROVIDER', model: 'LLM_MODEL' },
@@ -160,6 +177,12 @@ async function effectiveEnv(
   const credentialVariable = CREDENTIAL_VARIABLES[route.provider];
   if (!credentialVariable) {
     throw new AIProviderResolutionError(`AI provider "${route.provider}" is not supported for ${operation}.`);
+  }
+  if (!isProviderCredentialName(route.credentialRef)) {
+    // A resolver may only point at a provider credential, never at a platform
+    // secret (JWT_SECRET, ENCRYPTION_KEY, DATABASE_URL, …): its value is sent
+    // to the provider as the API key.
+    throw new AIProviderResolutionError(`Credential reference "${route.credentialRef}" is not an allowed provider credential name.`);
   }
   const credential = env[route.credentialRef];
   if (!credential) {
