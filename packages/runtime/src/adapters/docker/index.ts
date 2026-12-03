@@ -17,6 +17,22 @@ export {
   InProcessRealtimeHub,
   getSharedRealtimeHub,
 } from './realtime';
+export type {
+  RealtimeEnvelope,
+  RealtimeEnvelopeKind,
+  RealtimeTransport,
+  RealtimeTransportSink,
+  PeerMessageHandler,
+} from './realtime';
+export {
+  RedisRealtimeTransport,
+  createRealtimeTransportFromEnv,
+  realtimeRetryDelay,
+  DEFAULT_REALTIME_CHANNEL_PREFIX,
+  DEFAULT_REALTIME_MAX_MESSAGE_BYTES,
+} from './realtime-redis';
+export type { RealtimePubSubClient, RedisRealtimeTransportOptions } from './realtime-redis';
+export { MemoryPubSubBroker, MemoryPubSubClient } from './realtime-memory-broker';
 export { RedisCacheProvider } from './cache';
 export { NoOpEdgeCacheProvider } from './edge-cache';
 export { S3StorageProvider } from './storage';

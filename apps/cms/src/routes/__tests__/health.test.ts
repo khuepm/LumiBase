@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import type { AppEnv } from '../../env';
 import { healthRouter } from '../health';
 
-function buildApp(options?: { unhealthy?: boolean; system?: 'up' | 'down' }) {
+function buildApp(options?: { unhealthy?: boolean; system?: 'up' | 'down'; realtimeState?: 'connected' | 'disconnected' }) {
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
     c.set('runtime', {
@@ -40,6 +40,23 @@ function buildApp(options?: { unhealthy?: boolean; system?: 'up' | 'down' }) {
       queue: {
         enqueue: async () => (options?.unhealthy ? '' : 'job_1'),
       },
+      ...(options?.realtimeState
+        ? {
+            realtime: {
+              isAvailable: () => true,
+              publish: async () => {},
+              transportStatus: () => ({
+                transport: 'redis',
+                state: options.realtimeState,
+                nodeId: 'node-a',
+                publishedRemote: 0,
+                receivedRemote: 0,
+                droppedPublishes: 0,
+                rejectedMessages: 0,
+              }),
+            },
+          }
+        : {}),
     } as never);
     await next();
   });
@@ -118,6 +135,22 @@ describe('health routes', () => {
   it('reports the database unhealthy when the system connection fails (B130)', async () => {
     const res = await buildApp({ system: 'down' }).request('/health/ready');
     expect(res.status).toBe(503);
+  });
+
+  it('reports the realtime transport (#354); a Redis outage degrades /health but not readiness', async () => {
+    const up = await buildApp({ realtimeState: 'connected' }).request('/health/ready');
+    expect(up.status).toBe(200);
+    expect(await up.json()).toMatchObject({ status: 'healthy', realtime: { transport: 'redis', state: 'connected' } });
+
+    const down = await buildApp({ realtimeState: 'disconnected' }).request('/health/ready');
+    // Sessions on this replica still get events: stay in rotation, say degraded.
+    expect(down.status).toBe(200);
+    expect(await down.json()).toMatchObject({ status: 'degraded', realtime: { state: 'disconnected' } });
+  });
+
+  it('omits the realtime field when the runtime reports no transport', async () => {
+    const res = await buildApp().request('/health');
+    expect(await res.json()).not.toHaveProperty('realtime');
   });
 
   it('answers /health/live at once without touching any dependency', async () => {

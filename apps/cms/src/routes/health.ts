@@ -1,5 +1,5 @@
 import { Hono, type Context } from 'hono';
-import type { RuntimeContext } from '@lumibase/runtime';
+import type { RealtimeTransportStatus, RuntimeContext } from '@lumibase/runtime';
 import type { AppEnv } from '../env';
 import { canReadObservabilityDetail } from './metrics';
 import {
@@ -22,6 +22,13 @@ export interface HealthResponse {
     storage: ServiceStatus;
     queue: ServiceStatus;
   };
+  /**
+   * Realtime cross-replica transport (#354), when the runtime reports one
+   * (Docker). Informational: a disconnected Redis transport marks the overall
+   * status `degraded` but not unready — sessions on this replica still get
+   * their events; only cross-replica delivery is down.
+   */
+  realtime?: RealtimeTransportStatus;
 }
 
 /**
@@ -140,10 +147,19 @@ export async function collectHealth(c: Context<AppEnv>): Promise<HealthResponse>
     .filter(([name]) => name !== 'cache')
     .some(([, status]) => status === 'unhealthy');
 
+  let realtime: RealtimeTransportStatus | undefined;
+  try {
+    realtime = runtime.realtime?.transportStatus?.();
+  } catch {
+    realtime = undefined;
+  }
+  const realtimeDown = realtime?.transport === 'redis' && realtime.state === 'disconnected';
+
   const response: HealthResponse = {
-    status: cacheBlocksReady || otherUnhealthy ? 'degraded' : 'healthy',
+    status: cacheBlocksReady || otherUnhealthy || realtimeDown ? 'degraded' : 'healthy',
     services: results,
   };
+  if (realtime) response.realtime = realtime;
 
   return response;
 }

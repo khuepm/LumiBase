@@ -1,14 +1,14 @@
 ---
-version: 2
-lastUpdated: 2026-11-19T04:49:43.404Z
+version: 4
+lastUpdated: 2026-12-03T17:20:44.323Z
 sourceLang: en
 translatedFrom: en
-sourceHash: abb915a4d020234e
+sourceHash: 6cb53951a490a2c1
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-19T04:49:43.404Z
-codeVerifiedHash: abb915a4d020234e
-codeVerifiedClaims: 4
+codeVerified: 2026-12-03T17:20:44.323Z
+codeVerifiedHash: 6cb53951a490a2c1
+codeVerifiedClaims: 18
 ---
 
 # Realtime / WebSocket
@@ -217,6 +217,28 @@ unsubscribe();
 realtime.disconnect();
 ```
 
+## Nhiều replica Docker
+
+Trên Cloudflare, Durable Object `SiteRoom` là điểm fan-out duy nhất cho mỗi site, nên mục này chỉ áp dụng cho Docker. Ở đó mỗi process chạy Node hub riêng; khi có `REDIS_URL`, các hub còn fan-out cho nhau qua Redis pub/sub (`packages/runtime/src/adapters/docker/realtime-redis.ts`), nên client ở replica A nhận được thay đổi thực hiện trên replica B.
+
+| Biến | Mặc định | Tác dụng |
+| --- | --- | --- |
+| `LUMIBASE_REALTIME_TRANSPORT` | `auto` | `auto`: dùng Redis khi có `REDIS_URL`, nếu không thì trong process. `redis`: như trên, nhưng cảnh báo rõ khi thiếu `REDIS_URL`. `memory`: chỉ trong process (một replica). |
+| `LUMIBASE_REALTIME_CHANNEL_PREFIX` | `lumi:realtime:site:` | Tiền tố channel; đặt giá trị riêng khi hai deployment dùng chung một Redis. |
+
+Cách hoạt động:
+
+- **Đúng một lần cho mỗi subscriber.** Replica publish giao trực tiếp cho các session của chính nó và bỏ message của chính nó khi Redis gửi vọng lại (mỗi hub có một node id); các replica khác giao message đúng một lần. Mọi role đều gắn transport, nên event do process `worker` publish tới được các session mà replica `web` đang giữ.
+- **Channel theo site.** Mỗi site một channel, `<prefix><siteId>`, chỉ subscribe khi replica đang có session của site đó. Bên nhận lấy site từ channel và loại message có body ghi một site khác.
+- **Phân quyền ở replica nhận.** Event từ xa đi qua cùng logic `shouldDeliver` (plane, target, allowlist collection trong ticket, filter của subscribe) như event cục bộ.
+- **Presence, focus và khoá mềm dùng chung giữa các replica.** Mỗi replica chia sẻ snapshot presence của các session của nó theo site và plane mỗi khi thay đổi, phát lại mỗi 30 s, và hỏi snapshot của các replica khác khi bắt đầu phục vụ một site và mỗi khi lấy lại channel Redis của site đó (sau khi kết nối lại). Snapshot không được làm mới trong 90 s (replica sập hoặc mất kết nối) sẽ hết hạn. `since` của khoá do replica giữ session đóng dấu, nên thứ tự giữa các replica dựa vào việc đồng hồ của chúng được đồng bộ. `LUMIBASE_REALTIME_MAX_CONNECTIONS_PER_SUBJECT` vẫn tính theo từng replica.
+- **Redis gián đoạn.** Cả hai kết nối chạy không có offline queue: khi không tới được Redis, publish liên replica bị bỏ và được đếm (`droppedPublishes`), không bao giờ bị đệm; session trên cùng replica vẫn nhận event. Client kết nối lại với backoff luỹ thừa có trần (tối đa 10 s) và subscribe lại; không có gì gửi trong lúc gián đoạn được phát lại — client cần điều đó thì dùng Change Feed hoặc notification replay. Mỗi lần chuyển trạng thái được log một lần, và `GET /health` trả về `realtime` (transport, state, bộ đếm) và chuyển sang `degraded` khi transport mất kết nối; readiness không bị ảnh hưởng.
+- **Không có Redis.** Khi không đặt `REDIS_URL` (hoặc `LUMIBASE_REALTIME_TRANSPORT=memory`) hub chạy trong process y như trước: chạy một replica, hoặc ghim client của mỗi site vào một replica.
+
+Vì sao chọn Redis pub/sub thay vì Postgres `LISTEN/NOTIFY`: Docker runtime vốn đã cần Redis (cache, BullMQ, rate limiter, cron leader lock), nên không thêm thành phần mới. Payload của `NOTIFY` bị giới hạn 8000 byte, `LISTEN` cần một kết nối riêng không qua pool cho mỗi replica (không chạy được qua PgBouncer ở transaction mode), và lưu lượng realtime sẽ tranh ngân sách kết nối của database với các query. Cả hai đều at-most-once, không phát lại, nên không bên nào bền vững hơn bên kia.
+
+Multi-tenancy: kết nối Redis dùng chung cho cả deployment; channel tách theo site. Được kiểm bằng `packages/runtime/src/__tests__/realtime-multinode.test.ts` và `apps/cms/src/realtime/__tests__/node-hub-multinode.test.ts` (hai hub trên một Redis: subscriber của site B không bao giờ nhận event của site A).
+
 ## Permission
 
 Server phải kiểm tra quyền ở hai thời điểm:
@@ -228,7 +250,7 @@ Nếu row-level rule làm user không còn thấy item sau update, server nên g
 
 ## Giới hạn hiện tại
 
-- Durable Object `SiteRoom` chỉ khả dụng trên Cloudflare Workers. Docker chạy Node hub thay thế, cùng protocol; presence của nó bao phủ các phiên trên một process, nên khi có nhiều replica sau load balancer, hai người biên tập ở hai replica khác nhau không thấy nhau.
+- Durable Object `SiteRoom` chỉ khả dụng trên Cloudflare Workers. Docker chạy Node hub thay thế, cùng protocol; khi có nhiều replica thì cần Redis (xem [Nhiều replica Docker](#nhiều-replica-docker)). Không có Redis, event và presence chỉ bao phủ một process, nên hai người biên tập ở hai replica khác nhau không thấy nhau.
 - Focus trường và khoá mềm chỉ mang tính gợi ý (xem trên); không có đồng biên tập từng ký tự trong một trường.
 
 Xem tài liệu triển khai chi tiết tại [Realtime WebSocket Implementation](../architecture/realtime-websocket-implementation.md).

@@ -6,7 +6,7 @@ import type { Server as HttpServer } from 'node:http';
 // package root, because doing so put them in the Cloudflare Worker bundle and
 // broke Worker startup — see the note atop `packages/runtime/src/index.ts`.
 import { createRuntime, leaderLockedCallback } from '@lumibase/runtime/node';
-import { getSharedRealtimeHub } from '@lumibase/runtime/docker';
+import { createRealtimeTransportFromEnv, getSharedRealtimeHub } from '@lumibase/runtime/docker';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import type { Sql } from 'postgres';
 import { schema } from '@lumibase/database';
@@ -144,6 +144,17 @@ async function main() {
   } else {
     console.log(`[lumibase-cms] HTTP API disabled (role=${role})`);
     workerHealthServer = startWorkerHealthServer(workerHealthPort);
+  }
+
+  // ── Realtime cross-replica transport (#354) ────────────────────────────────
+  // Every role attaches it: a worker-role process publishes realtime events
+  // (flows, digests) that must reach the WS sessions held by web replicas.
+  // With REDIS_URL unset (or LUMIBASE_REALTIME_TRANSPORT=memory) the hub stays
+  // in-process — the single-replica behaviour.
+  const realtimeTransport = createRealtimeTransportFromEnv(process.env as Record<string, string | undefined>);
+  if (realtimeTransport) {
+    getSharedRealtimeHub().attachTransport(realtimeTransport);
+    console.log('[lumibase-cms] Realtime fan-out across replicas via Redis pub/sub');
   }
 
   // ── Realtime WebSocket server (realtime-audience-channels) ──────────────────
@@ -914,6 +925,11 @@ async function main() {
         await observability.shutdown();
       } catch (err) {
         console.error('[lumibase-cms] Error shutting down observability:', formatSafeError(err));
+      }
+      try {
+        await getSharedRealtimeHub().detachTransport();
+      } catch (err) {
+        console.error('[lumibase-cms] Error closing realtime transport:', formatSafeError(err));
       }
       try {
         await runtime.database.close();

@@ -1,11 +1,11 @@
 ---
-version: 2
-lastUpdated: 2026-11-19T04:49:43.404Z
+version: 4
+lastUpdated: 2026-12-03T17:20:44.323Z
 sourceLang: en
-contentHash: abb915a4d020234e
-codeVerified: 2026-11-19T04:49:43.404Z
-codeVerifiedHash: abb915a4d020234e
-codeVerifiedClaims: 4
+contentHash: 6cb53951a490a2c1
+codeVerified: 2026-12-03T17:20:44.323Z
+codeVerifiedHash: 6cb53951a490a2c1
+codeVerifiedClaims: 18
 ---
 
 # Realtime / WebSocket
@@ -214,6 +214,28 @@ unsubscribe();
 realtime.disconnect();
 ```
 
+## Multiple Docker replicas
+
+On Cloudflare the `SiteRoom` Durable Object is the single fan-out point per site, so this section only applies to Docker. There each process runs its own Node hub; with `REDIS_URL` set, the hubs also fan out to each other over Redis pub/sub (`packages/runtime/src/adapters/docker/realtime-redis.ts`), so a client on replica A receives a mutation made on replica B.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `LUMIBASE_REALTIME_TRANSPORT` | `auto` | `auto`: Redis when `REDIS_URL` is set, otherwise in-process. `redis`: same, but warns loudly when `REDIS_URL` is missing. `memory`: in-process only (single replica). |
+| `LUMIBASE_REALTIME_CHANNEL_PREFIX` | `lumi:realtime:site:` | Channel prefix; set a distinct one when two deployments share one Redis. |
+
+How it behaves:
+
+- **Exactly once per subscriber.** The publishing replica delivers to its own sessions directly and drops its own message when Redis echoes it back (each hub has a node id); other replicas deliver the message once. Every role attaches the transport, so events published by a `worker` process reach the sessions held by `web` replicas.
+- **Per-site channels.** One channel per site, `<prefix><siteId>`, subscribed only while the replica has sessions for that site. The receiver takes the site from the channel and rejects a message whose body names a different site.
+- **Permissions on the receiving replica.** A remote event goes through the same `shouldDeliver` matching (plane, target, ticket collection allowlist, subscribe filter) as a local one.
+- **Presence, focus and soft locks are cross-replica.** Each replica shares a snapshot of its sessions' presence per site and plane whenever it changes, re-announces it every 30 s, and asks for the others' snapshots when it starts serving a site and again whenever it regains the site's Redis channel (after a reconnect). A snapshot not refreshed for 90 s (a crashed or partitioned replica) expires. Lock `since` is stamped by the replica that holds the session, so ordering across replicas relies on their clocks being in sync. `LUMIBASE_REALTIME_MAX_CONNECTIONS_PER_SUBJECT` stays per replica.
+- **Redis outage.** Both connections run without an offline queue: while Redis is unreachable, cross-replica publishes are dropped and counted (`droppedPublishes`), never buffered; sessions on the same replica keep receiving events. The clients reconnect with capped exponential backoff (up to 10 s) and resubscribe; nothing sent during the outage is replayed — clients that need it use the Change Feed or notification replay. Each transition is logged once, and `GET /health` reports `realtime` (transport, state, counters) and turns `degraded` while the transport is down; readiness is not affected.
+- **No Redis.** With `REDIS_URL` unset (or `LUMIBASE_REALTIME_TRANSPORT=memory`) the hub is in-process exactly as before: run a single replica, or pin each site's clients to one replica.
+
+Why Redis pub/sub and not Postgres `LISTEN/NOTIFY`: Redis is already required by the Docker runtime (cache, BullMQ, rate limiter, cron leader lock), so it adds no moving part. `NOTIFY` payloads are capped at 8000 bytes, `LISTEN` needs a dedicated non-pooled connection per replica (it does not work through PgBouncer in transaction mode), and realtime traffic would compete with queries for the database's connection budget. Both are at-most-once without replay, so neither offers durability the other lacks.
+
+Multi-tenancy: the Redis connection is shared by the deployment; the channels are per site. Verified by `packages/runtime/src/__tests__/realtime-multinode.test.ts` and `apps/cms/src/realtime/__tests__/node-hub-multinode.test.ts` (two hubs on one Redis: a site-B subscriber never receives a site-A event).
+
 ## Permissions
 
 The server must check permissions at two points:
@@ -225,7 +247,7 @@ If a row-level rule means the user can no longer see an item after an update, th
 
 ## Current limits
 
-- Durable Object `SiteRoom` is only available on Cloudflare Workers. Docker runs the Node hub instead, with the same protocol; its presence covers the sessions on one process, so with several replicas behind a load balancer two editors on different replicas do not see each other.
+- Durable Object `SiteRoom` is only available on Cloudflare Workers. Docker runs the Node hub instead, with the same protocol; across several replicas it needs Redis (see [Multiple Docker replicas](#multiple-docker-replicas)). Without Redis, events and presence cover one process only, so two editors on different replicas do not see each other.
 - Field focus and soft locks are advisory (see above); there is no character-level co-editing of one field.
 
 See the detailed implementation plan in [Realtime WebSocket Implementation](../architecture/realtime-websocket-implementation.md).

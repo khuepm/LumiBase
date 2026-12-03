@@ -18,7 +18,7 @@ import type { Server as HttpServer, IncomingMessage } from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { jwtVerify } from 'jose';
 import { nanoid } from 'nanoid';
-import { parseClientMessage, type RealtimeEvent } from '@lumibase/contracts';
+import { parseClientMessage, type PresenceEntry, type RealtimeEvent } from '@lumibase/contracts';
 import type { RealtimeEventLike } from '@lumibase/runtime';
 // Type-only, so nothing is emitted — but this module is Node-only anyway
 // (dynamically imported by `serve.ts`).
@@ -30,6 +30,26 @@ const REALTIME_PATH = '/api/v1/realtime';
 const HEARTBEAT_INTERVAL_MS = 30_000;
 const IDLE_TIMEOUT_MS = 90_000;
 const RATE_LIMIT_PER_SEC = 20;
+/** How often a replica re-announces its presence snapshots to the others. */
+const PRESENCE_REFRESH_MS = 30_000;
+/** A remote snapshot not refreshed for 3 intervals is dropped (crashed replica). */
+const PRESENCE_REMOTE_TTL_FACTOR = 3;
+/** Upper bound on entries accepted from one remote snapshot. */
+const PRESENCE_REMOTE_MAX_ENTRIES = 5_000;
+
+type Plane = 'studio' | 'public';
+
+/** Hub-to-hub presence messages (#354), carried by `hub.publishPeer`. */
+type PresencePeerMessage =
+  | { t: 'presence'; plane: Plane; entries: PresenceEntry[] }
+  | { t: 'presence-sync' };
+
+interface RemoteSnapshot {
+  entries: PresenceEntry[];
+  /** Entries without `lastSeen`, to tell a refresh from a change. */
+  key: string;
+  expiresAt: number;
+}
 
 interface NodeSession {
   ws: WebSocket;
@@ -60,6 +80,11 @@ export interface NodeHubOptions {
    * undefined disables the cap. Studio sessions are not limited here.
    */
   maxConnectionsPerSubject?: number;
+  /**
+   * Presence re-announce interval across replicas (ms). Remote snapshots expire
+   * after 3 intervals without a refresh. Tests shorten it.
+   */
+  presenceRefreshIntervalMs?: number;
 }
 
 /**
@@ -72,6 +97,27 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
   const secretKey = new TextEncoder().encode(jwtSecret);
   const wss = new WebSocketServer({ noServer: true });
   const sessions = new Set<NodeSession>();
+  const presenceRefreshMs = opts.presenceRefreshIntervalMs ?? PRESENCE_REFRESH_MS;
+  /**
+   * Presence held by OTHER replicas (#354): site → plane → origin node →
+   * snapshot. Empty when the hub has no cross-node transport.
+   */
+  const remotePresence = new Map<string, Map<Plane, Map<string, RemoteSnapshot>>>();
+  /** One peer subscription per site with local sessions. */
+  const peerSubs = new Map<string, { count: number; unsubscribe: () => void }>();
+
+  /**
+   * Ask the other replicas for their snapshots and offer ours. Sent when this
+   * replica starts serving a site and again whenever the transport (re)gains
+   * the site's channel, since a request sent before that may have been lost.
+   */
+  function syncPresence(siteId: string): void {
+    const sync: PresencePeerMessage = { t: 'presence-sync' };
+    hub.publishPeer(siteId, sync);
+    for (const plane of ['studio', 'public'] as const) {
+      if (localPeers(siteId, plane).length > 0) announcePresence(siteId, plane);
+    }
+  }
 
   /** Count live public sessions for a subject (per-site). */
   function subjectConnectionCount(siteId: string, subjectId: string): number {
@@ -152,6 +198,7 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
     });
 
     sessions.add(session);
+    retainPeer(principal.siteId);
     send(ws, { type: 'welcome', sessionId: session.sessionId, plane: principal.plane });
 
     ws.on('message', (data) => onMessage(session, data.toString()));
@@ -242,7 +289,8 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
         session.lastPong = now;
         break;
       // Presence (#685): same rules as the Cloudflare SiteRoom, per site and
-      // plane, within this process (sessions on another replica are not seen).
+      // plane. With a cross-node transport the snapshot is shared with the
+      // other replicas (#354); without one it covers this process only.
       case 'presence':
         session.presence = nextPresence(session.presence, msg, session, new Date(now));
         broadcastPresence(session.siteId, session.plane);
@@ -250,13 +298,108 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
     }
   }
 
-  /** Send every same-site, same-plane session the presence it may see. */
-  function broadcastPresence(siteId: string, plane: 'studio' | 'public'): void {
-    const peers = [...sessions].filter((s) => s.siteId === siteId && s.plane === plane);
-    const users = presenceEntries(peers, plane);
+  function localPeers(siteId: string, plane: Plane): NodeSession[] {
+    return [...sessions].filter((s) => s.siteId === siteId && s.plane === plane);
+  }
+
+  /** Share this replica's presence snapshot for a site/plane with the others. */
+  function announcePresence(siteId: string, plane: Plane, entries?: PresenceEntry[]): void {
+    const msg: PresencePeerMessage = {
+      t: 'presence',
+      plane,
+      entries: entries ?? presenceEntries(localPeers(siteId, plane), plane),
+    };
+    hub.publishPeer(siteId, msg);
+  }
+
+  function remoteEntries(siteId: string, plane: Plane): PresenceEntry[] {
+    const byOrigin = remotePresence.get(siteId)?.get(plane);
+    if (!byOrigin) return [];
+    const now = Date.now();
+    const out: PresenceEntry[] = [];
+    for (const snap of byOrigin.values()) if (snap.expiresAt > now) out.push(...snap.entries);
+    return out;
+  }
+
+  /**
+   * Send every same-site, same-plane session on this replica the presence it
+   * may see — its own replica's sessions plus the other replicas' snapshots.
+   * `announce` also publishes this replica's snapshot (after a local change).
+   */
+  function broadcastPresence(siteId: string, plane: Plane, announce = true): void {
+    const peers = localPeers(siteId, plane);
+    const local = presenceEntries(peers, plane);
+    if (announce) announcePresence(siteId, plane, local);
+    if (peers.length === 0) return;
+    const users = [...local, ...remoteEntries(siteId, plane)];
     for (const peer of peers) {
+      // Permission-aware on the RECEIVING replica: filtered by this session's
+      // own ticket allowlist, whichever replica the entry came from.
       send(peer.ws, { type: 'presence', users: visiblePresence(users, peer.allowedCollections) });
     }
+  }
+
+  function onPeerMessage(siteId: string, message: unknown, origin: string): void {
+    const m = message as { t?: unknown; plane?: unknown; entries?: unknown } | null;
+    if (!m || typeof m !== 'object') return;
+    if (m.t === 'presence-sync') {
+      // A replica just started serving this site: tell it what we hold.
+      for (const plane of ['studio', 'public'] as const) {
+        if (localPeers(siteId, plane).length > 0) announcePresence(siteId, plane);
+      }
+      return;
+    }
+    if (m.t !== 'presence' || (m.plane !== 'studio' && m.plane !== 'public') || !Array.isArray(m.entries)) return;
+    const plane: Plane = m.plane;
+    const entries = (m.entries as unknown[])
+      .filter(
+        (e): e is PresenceEntry =>
+          !!e && typeof e === 'object' && typeof (e as { sessionId?: unknown }).sessionId === 'string',
+      )
+      .slice(0, PRESENCE_REMOTE_MAX_ENTRIES);
+    let byPlane = remotePresence.get(siteId);
+    if (!byPlane) {
+      byPlane = new Map();
+      remotePresence.set(siteId, byPlane);
+    }
+    let byOrigin = byPlane.get(plane);
+    if (!byOrigin) {
+      byOrigin = new Map();
+      byPlane.set(plane, byOrigin);
+    }
+    const prev = byOrigin.get(origin);
+    const key = JSON.stringify(entries.map(({ lastSeen: _lastSeen, ...rest }) => rest));
+    if (entries.length === 0) byOrigin.delete(origin);
+    else byOrigin.set(origin, { entries, key, expiresAt: Date.now() + presenceRefreshMs * PRESENCE_REMOTE_TTL_FACTOR });
+    const changed = (prev?.key ?? '[]') !== key;
+    if (changed) broadcastPresence(siteId, plane, false);
+  }
+
+  function retainPeer(siteId: string): void {
+    const sub = peerSubs.get(siteId);
+    if (sub) {
+      sub.count++;
+      return;
+    }
+    const offPeer = hub.subscribePeer(siteId, (message, origin) => onPeerMessage(siteId, message, origin));
+    const offReady = hub.onSiteReady(siteId, () => syncPresence(siteId));
+    peerSubs.set(siteId, {
+      count: 1,
+      unsubscribe: () => {
+        offReady();
+        offPeer();
+      },
+    });
+    syncPresence(siteId);
+  }
+
+  function releasePeer(siteId: string): void {
+    const sub = peerSubs.get(siteId);
+    if (!sub) return;
+    if (--sub.count > 0) return;
+    sub.unsubscribe();
+    peerSubs.delete(siteId);
+    remotePresence.delete(siteId);
   }
 
   function teardown(session: NodeSession): void {
@@ -269,7 +412,10 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
     }
     // A closed or idle-dropped session leaves presence at once, so its focus
     // badges and soft locks clear for everyone (#685).
-    if (wasPresent) broadcastPresence(session.siteId, session.plane);
+    if (wasPresent) {
+      broadcastPresence(session.siteId, session.plane);
+      releasePeer(session.siteId);
+    }
   }
 
   // Heartbeat: ping every 30 s, disconnect sessions silent for 90 s.
@@ -291,9 +437,36 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
   // Don't keep the process alive for the heartbeat alone.
   if (typeof heartbeat.unref === 'function') heartbeat.unref();
 
+  // Presence refresh across replicas (#354): re-announce local snapshots so a
+  // peer's copy never expires while we hold sessions, and drop the snapshots of
+  // replicas that stopped refreshing (crashed or partitioned from Redis).
+  const presenceRefresh = setInterval(() => {
+    const now = Date.now();
+    const live = new Set<string>();
+    for (const s of sessions) live.add(`${s.plane}\u0000${s.siteId}`);
+    for (const k of live) {
+      const [plane, siteId] = k.split('\u0000') as [Plane, string];
+      announcePresence(siteId, plane);
+    }
+    for (const [siteId, byPlane] of remotePresence) {
+      for (const [plane, byOrigin] of byPlane) {
+        let pruned = false;
+        for (const [origin, snap] of byOrigin) {
+          if (snap.expiresAt <= now) {
+            byOrigin.delete(origin);
+            pruned = true;
+          }
+        }
+        if (pruned) broadcastPresence(siteId, plane, false);
+      }
+    }
+  }, presenceRefreshMs);
+  if (typeof presenceRefresh.unref === 'function') presenceRefresh.unref();
+
   return {
     close: () => {
       clearInterval(heartbeat);
+      clearInterval(presenceRefresh);
       for (const session of sessions) teardown(session);
       wss.close();
     },

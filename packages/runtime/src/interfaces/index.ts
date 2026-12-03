@@ -33,6 +33,7 @@ export type {
   RealtimeTargetLike,
   RealtimeEventLike,
   RealtimeProvider,
+  RealtimeTransportStatus,
 } from './realtime';
 export type { RuntimeContext } from './runtime';
 export type { ClamdClient } from './clamd';

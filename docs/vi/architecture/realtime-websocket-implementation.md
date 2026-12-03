@@ -1,13 +1,13 @@
 ---
-version: 2
-lastUpdated: 2026-09-01T19:25:55.469Z
+version: 3
+lastUpdated: 2026-12-03T17:09:28.037Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 08e616cc9431daf2
+sourceHash: 835a874d09dd2f94
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-14T03:53:46.416Z
-codeVerifiedHash: 08e616cc9431daf2
+codeVerified: 2026-12-03T17:09:28.037Z
+codeVerifiedHash: 835a874d09dd2f94
 codeVerifiedClaims: 26
 ---
 
@@ -260,7 +260,7 @@ Các mục ở trên mô tả **studio plane** — admin user (bảng `users`) s
 Các thành phần chính:
 
 - **Protocol** (`@lumibase/contracts` `realtime/protocol.ts`): Zod schema dùng chung `lumibase-sync-v1`, được mở rộng thêm frame `join`/`leave`, frame `notification`, `welcome.plane`, và envelope `RealtimeEvent` có đích `{ plane, target: { userId | subjectId | channel } }`. Frame của studio vẫn tương thích từng byte.
-- **Runtime provider** (`RealtimeProvider`, ADR-002): `runtime.realtime.publish(siteId, event)`. Trên Cloudflare, lệnh này chuyển tiếp tới DO `SiteRoom`; trên Docker, nó publish vào một hub trong process làm nền cho server `ws` (`apps/cms/src/realtime/node-hub.ts`), được gắn trong `serve.ts`. Docker nhiều node (Postgres `LISTEN/NOTIFY` hoặc Redis) là việc của tương lai.
+- **Runtime provider** (`RealtimeProvider`, ADR-002): `runtime.realtime.publish(siteId, event)`. Trên Cloudflare, lệnh này chuyển tiếp tới DO `SiteRoom`; trên Docker, nó publish vào một hub trong process làm nền cho server `ws` (`apps/cms/src/realtime/node-hub.ts`), được gắn trong `serve.ts`. Khi có `REDIS_URL`, hub của mọi replica fan-out cho nhau qua Redis pub/sub (`RedisRealtimeTransport`, #354) với skip-echo theo node id, channel theo site và presence liên replica; không có thì hub chạy trong process. Xem [Nhiều replica Docker](../features/websockets-realtime.md#nhiều-replica-docker).
 - **Fan-out** (`apps/cms/src/realtime/fan-out.ts`, `shouldDeliver`): plane → target (userId/subjectId/channel) → subscription theo collection. Bỏ echo chỉ áp dụng cho studio. Hai plane cách ly nghiêm ngặt.
 - **Ticket** (`POST /api/v1/realtime/audience-ticket`): phân quyền nằm ở route, qua `resolveAudienceGrant` — hàm này ánh xạ principal frontend đã xác thực sang một `subjectId` và một allowlist channel lấy từ các claim đã được verify. Ticket đã ký mang `plane:'public'`, `subjectId`, `channels`; DO/hub tin các giá trị này và không bao giờ đọc danh tính từ client.
 - **Notification** (`NotificationService`): lưu một dòng `notifications` và fan-out tới các session của người nhận (`userId` cho studio, `subjectId` cho public), bật cờ `pushed`, và cung cấp `listUndelivered`/`markPushed` để phát lại khi reconnect.
