@@ -1,42 +1,66 @@
 ---
-version: 2
-lastUpdated: 2026-10-13T22:13:20.685Z
+version: 3
+lastUpdated: 2026-12-03T17:03:57.222Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f27564d1ea68bc13
+sourceHash: 6b2ad9d4f0c69bc4
 mtEngine: manual
 syncStatus: human-translated
+codeVerified: 2026-12-03T17:03:57.222Z
+codeVerifiedHash: 6b2ad9d4f0c69bc4
+codeVerifiedClaims: 8
 ---
 
 # App enterprise riêng tư qua git submodule
 
-Hướng dẫn này thiết lập `apps/enterprise/` thành một app **chỉ-riêng-tư**: source
-của nó nằm ở một repo private riêng và được mount vào monorepo công khai dưới dạng
-một git submodule. Repo công khai chỉ lưu một con trỏ commit — không bao giờ lưu
-source.
+Hướng dẫn này là một **công thức** để mount một app chỉ-riêng-tư vào monorepo
+công khai dưới dạng git submodule: source của nó nằm ở một repo private riêng, và
+repo công khai chỉ lưu một con trỏ commit — không bao giờ lưu source. Các ví dụ
+gọi app là `apps/enterprise/` và package là `@lumibase/enterprise`; hãy dùng tên
+của bạn.
 
 > Vì sao dùng submodule (mà không phải một private npm registry)? Các package
 > `@lumibase/*` đều `private: true` và được tiêu thụ qua `workspace:*`. Submodule
-> giữ nguyên điều đó: khi đã checkout, app enterprise chỉ là một workspace `apps/*`
+> giữ nguyên điều đó: khi đã checkout, app riêng tư chỉ là một workspace `apps/*`
 > như mọi cái khác.
 
 ## Cấu hình hiện tại trong repo này
 
-Việc này đã được nối sẵn (`.gitmodules` → submodule `apps/enterprise`):
+**Repo này không mount app riêng tư nào.** Không có con trỏ submodule
+`apps/enterprise`: nó đã bị gỡ ở commit `73ecf25f` (2026-07-29). Các submodule
+khai báo trong `.gitmodules` hiện nay là `extensions` và `apps/marketplace`; không
+cái nào là app enterprise, và các mục bên dưới không mô tả chúng.
 
-- **Repo private:** `https://github.com/lumibase-ai/enterprise-core.git`
-- **Branch được track:** `feat/custom-domains-docs` (branch mặc định của repo đó —
-  nó không có `main`)
-- **Path:** `apps/enterprise/` (khớp với glob workspace `apps/*`)
+Một bản triển khai downstream có thêm code của riêng mình không cần submodule
+trong repo này. Nó ghép CMS từ bên ngoài, trong repo của chính nó, và phụ thuộc
+vào repo này:
 
-Hành vi đã được kiểm chứng khi submodule **vắng mặt** (checkout công khai / CI):
-`pnpm install --frozen-lockfile` chạy thành công và đơn giản là bỏ qua thư mục
-`apps/enterprise/` rỗng (workspace giảm từ 18 → 17 project, không lỗi). Nên
-`actions/checkout@v5` với mặc định `submodules: false` không cần đổi gì — CI công
-khai install sạch sẽ mà không bao giờ chạm tới repo private.
+- `@lumibase/cms` export các entry point ghép được trong `apps/cms/package.json`:
+  `@lumibase/cms/app` (app Hono), `@lumibase/cms/cloudflare` (handler Workers và
+  các class Durable Object), `@lumibase/cms/node` (`startNodeServer()`, import vào
+  không khởi động gì) và `@lumibase/cms/platform`.
+- `@lumibase/cms/platform` (`apps/cms/src/platform/index.ts`) export
+  `registerPlatformSeams()`. File entry của bản triển khai gọi nó một lần, ở
+  module scope và trước request đầu tiên, với các implementation seam của mình
+  (`entitlements`, `usage`, `externalActions`), rồi export handler Workers hoặc
+  gọi `startNodeServer()`. Seam nào không đăng ký thì chạy bằng mặc định có sẵn;
+  các entry có sẵn (`apps/cms/src/cloudflare.ts`, `apps/cms/src/serve.ts`) không
+  bao giờ đăng ký gì.
+- Các contract mà những implementation đó phải thoả nằm ở
+  `@lumibase/contracts/platform`.
 
-Mục 1–2 bên dưới là công thức chung (đã được thực hiện cho repo này); hãy giữ
-chúng để tham khảo, hoặc khi cần chuyển submodule sang chỗ khác.
+Tài liệu đầy đủ, kèm ví dụ file entry cho Workers và Node:
+[Điểm mở rộng nền tảng](../architecture/platform-extension-points.md).
+
+Phụ thuộc chỉ đi một chiều. Code bên ngoài repo này được import nó; không gì dưới
+`apps/` hay `packages/` được import một package `@lumibase/*` không phải thành
+viên của workspace này. `pnpm imports:check`
+(`scripts/check-workspace-imports.mjs`) enforce điều đó trong CI và trong
+pre-commit hook, thông qua `pnpm check:all`.
+
+Chỉ dùng công thức bên dưới nếu bạn chọn mount source riêng tư vào một fork hoặc
+một bản sao private của monorepo. Mục 1–8 là công thức chung; không mục nào được
+thực hiện trong repo này.
 
 ## Mô hình mối đe doạ / quy tắc về ranh giới
 
@@ -173,10 +197,10 @@ code core:
 
 > ⚠️ **Cái bẫy sẽ làm vỡ các bản deploy Pages của bạn.** Tích hợp Git của
 > Cloudflare Pages **clone submodule theo mặc định** khi build. Nó không có
-> credential cho repo private `enterprise-core`, nên mọi Pages project đều fail ở
-> stage *Building* — đã kiểm chứng: `lumibase-docs`, `lumibase-landing`, và
-> `lumibase-marketplace` đều chuyển từ success → failure ở đúng commit đưa
-> submodule vào, và đều xanh ở commit cha của nó.
+> credential cho một submodule private, nên mọi Pages project build từ repo đều
+> fail ở stage *Building*. Lần cuối bố cục này được dùng ở đây, mọi Pages project
+> đều chuyển từ success sang failure ở commit thêm submodule, và đều xanh ở
+> commit cha của nó.
 
 **Cách sửa — một toggle trên dashboard, không phải một file trong repo** (không có
 setting `wrangler.toml` / `.cloudflare` nào cho việc này). Với **từng** Pages
@@ -187,8 +211,8 @@ project bị ảnh hưởng:
 3. Tắt **"Include submodules when cloning"**.
 4. Lưu lại, rồi **Retry deployment** trên build đã fail.
 
-Việc này an toàn vì không Pages app nào import `@lumibase/enterprise` (hãy guard
-nó y như §7 nếu bạn muốn CI enforce điều đó):
+Việc này an toàn chừng nào không Pages app nào import app riêng tư (hãy guard nó
+y như §7 nếu bạn muốn CI enforce điều đó):
 
 ```bash
 # fail nếu có Pages app nào tham chiếu tới submodule enterprise
