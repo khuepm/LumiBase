@@ -141,7 +141,7 @@ export function itemServiceForRequest(
       auth,
       siteId,
       headers: collectRequestHeaders(c),
-      ip: c.get('ip') ?? c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
+      ip: c.get('ip') ?? null,
     }),
   });
 }
@@ -164,7 +164,7 @@ export function permissionServiceForRequest(c: Context<AppEnv>): PermissionServi
       auth: c.get('auth'),
       siteId,
       headers: collectRequestHeaders(c),
-      ip: c.get('ip') ?? c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
+      ip: c.get('ip') ?? null,
     }),
   });
 }
