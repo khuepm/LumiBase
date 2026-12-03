@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   describe,
   it,
@@ -5,6 +6,7 @@ import {
   beforeAll,
   afterAll,
   beforeEach,
+  vi,
 } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
@@ -23,11 +25,19 @@ import type { AppEnv } from '../env';
 
 const TEST_DATABASE_URL = process.env.DATABASE_URL;
 
-// Third-party (non-reserved) publish: the bundle URL is unreachable in tests,
+// Third-party (non-reserved) publish with a dummy signature,
 // so `warn` keeps signature verification non-blocking while still exercising
 // the real gate + verify code path. Reserved `lumibase-*` would still be
 // fail-closed regardless of this.
 const PUBLISH_ENV = { LUMIBASE_EXT_SIGNATURE_POLICY: 'warn' } as unknown as Record<string, unknown>;
+
+// #647: publish downloads the bundle and refuses one it cannot fetch under
+// every signature policy, so the tests serve a real bundle whose digest
+// matches the payload. The signature stays a dummy: `warn` tolerates that.
+const BUNDLE = new TextEncoder().encode('export default {};');
+const BUNDLE_SHA256 = createHash('sha256').update(BUNDLE).digest('hex');
+const serveBundle = async () =>
+  new Response(BUNDLE, { status: 200, headers: { 'content-type': 'application/javascript' } });
 
 describe('Marketplace Versioning & Updates — integration', () => {
   let db: Database;
@@ -37,6 +47,7 @@ describe('Marketplace Versioning & Updates — integration', () => {
   let actingUserId: string | null = null;
 
   beforeAll(async () => {
+    vi.stubGlobal('fetch', serveBundle);
     if (!TEST_DATABASE_URL) return;
     try {
       db = createDb(TEST_DATABASE_URL);
@@ -59,6 +70,10 @@ describe('Marketplace Versioning & Updates — integration', () => {
       await next();
     });
     app.route('/api/v1/marketplace', marketplaceRouter);
+  });
+
+  afterAll(() => {
+    vi.unstubAllGlobals();
   });
 
   beforeEach(async () => {
@@ -100,7 +115,7 @@ describe('Marketplace Versioning & Updates — integration', () => {
         name: 'SEO Plugin',
         version: '1.0.0',
         type: 'module',
-        bundleUrl: 'http://cdn/seo-1.0.0.js',
+        bundleUrl: 'https://cdn.example.com/seo-1.0.0.js',
         marketplaceSlug: 'seo-plugin',
         publishedAt: new Date(),
       },
@@ -109,7 +124,7 @@ describe('Marketplace Versioning & Updates — integration', () => {
         name: 'SEO Plugin',
         version: '1.2.0',
         type: 'module',
-        bundleUrl: 'http://cdn/seo-1.2.0.js',
+        bundleUrl: 'https://cdn.example.com/seo-1.2.0.js',
         marketplaceSlug: 'seo-plugin',
         publishedAt: new Date(),
       },
@@ -118,7 +133,7 @@ describe('Marketplace Versioning & Updates — integration', () => {
         name: 'SEO Plugin',
         version: '1.1.0',
         type: 'module',
-        bundleUrl: 'http://cdn/seo-1.1.0.js',
+        bundleUrl: 'https://cdn.example.com/seo-1.1.0.js',
         marketplaceSlug: 'seo-plugin',
         publishedAt: new Date(),
       },
@@ -127,7 +142,7 @@ describe('Marketplace Versioning & Updates — integration', () => {
         name: 'Another Plugin',
         version: '2.0.0',
         type: 'module',
-        bundleUrl: 'http://cdn/another-2.0.0.js',
+        bundleUrl: 'https://cdn.example.com/another-2.0.0.js',
         marketplaceSlug: 'another-plugin',
         publishedAt: new Date(),
       },
@@ -142,7 +157,7 @@ describe('Marketplace Versioning & Updates — integration', () => {
         name: 'SEO Plugin',
         version: '1.0.0',
         type: 'module',
-        bundleUrl: 'http://cdn/seo-1.0.0.js',
+        bundleUrl: 'https://cdn.example.com/seo-1.0.0.js',
         marketplaceSlug: 'seo-plugin',
         enabled: true,
       },
@@ -151,7 +166,7 @@ describe('Marketplace Versioning & Updates — integration', () => {
         name: 'Another Plugin',
         version: '2.0.0',
         type: 'module',
-        bundleUrl: 'http://cdn/another-2.0.0.js',
+        bundleUrl: 'https://cdn.example.com/another-2.0.0.js',
         marketplaceSlug: 'another-plugin',
         enabled: true,
       },
@@ -167,7 +182,7 @@ describe('Marketplace Versioning & Updates — integration', () => {
       name: 'SEO Plugin',
       currentVersion: '1.0.0',
       latestVersion: '1.2.0',
-      bundleUrl: 'http://cdn/seo-1.2.0.js',
+      bundleUrl: 'https://cdn.example.com/seo-1.2.0.js',
     });
   });
 
@@ -188,7 +203,7 @@ describe('Marketplace Versioning & Updates — integration', () => {
       name: 'Analytics Tool',
       version: '2.0.0',
       type: 'module',
-      bundleUrl: 'http://cdn/analytics-2.0.0.js',
+      bundleUrl: 'https://cdn.example.com/analytics-2.0.0.js',
       marketplaceSlug: 'analytics-tool',
       publishedAt: null, // draft
     }).returning();
@@ -199,7 +214,7 @@ describe('Marketplace Versioning & Updates — integration', () => {
       name: 'Analytics Tool',
       version: '1.0.0',
       type: 'module',
-      bundleUrl: 'http://cdn/analytics-1.0.0.js',
+      bundleUrl: 'https://cdn.example.com/analytics-1.0.0.js',
       marketplaceSlug: 'analytics-tool',
       enabled: true,
     });
@@ -212,7 +227,7 @@ describe('Marketplace Versioning & Updates — integration', () => {
       signature: 'sig-abc-123',
       signatureAlg: 'ed25519',
       publisherKeyId: 'acme-key-2025',
-      bundleSha256: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
+      bundleSha256: BUNDLE_SHA256,
     };
 
 
@@ -249,7 +264,7 @@ describe('Marketplace Versioning & Updates — integration', () => {
         name: 'Analytics Tool',
         version: '2.0.0',
         type: 'module',
-        bundleUrl: 'http://cdn/analytics-2.0.0.js',
+        bundleUrl: 'https://cdn.example.com/analytics-2.0.0.js',
         marketplaceSlug: 'analytics-tool',
         publishedAt: null,
         ...overrides,
@@ -271,7 +286,7 @@ describe('Marketplace Versioning & Updates — integration', () => {
           signature: 'sig-abc-123',
           signatureAlg: 'ed25519',
           publisherKeyId: 'acme-key-2025',
-          bundleSha256: 'a'.repeat(64),
+          bundleSha256: BUNDLE_SHA256,
         }),
       },
       PUBLISH_ENV,

@@ -1,10 +1,10 @@
 ---
-version: 8
-lastUpdated: 2026-12-03T22:38:34.603Z
+version: 9
+lastUpdated: 2026-12-03T23:02:55.380Z
 sourceLang: vi
-contentHash: a96b5201e5fda09e
-codeVerified: 2026-12-03T22:38:34.603Z
-codeVerifiedHash: a96b5201e5fda09e
+contentHash: a1a2e0a594f1b870
+codeVerified: 2026-12-03T23:02:55.380Z
+codeVerifiedHash: a1a2e0a594f1b870
 codeVerifiedClaims: 58
 ---
 
@@ -78,10 +78,12 @@ GET    /api/v1/public/marketplace/extensions[/:slug[/download]]  Catalog công k
 Implementation: `apps/cms/src/routes/marketplace.ts`.
 
 Catalog projection thêm ba field suy ra bên cạnh các field public ổn định:
-`verified` (true khi listing có `verifiedAt` — chỉ được ghi sau khi verify chữ ký
-thật lúc publish/install — hoặc `isOfficial`; với các dòng cũ publish trước khi có
-bước ghi nhận này thì fallback về việc có đủ signature + publisher key id + hash
-integrity — field này điều khiển badge "Verified" và đường install tin cậy),
+`verified` (true chỉ khi listing có `verifiedAt` — chỉ được ghi sau khi verify chữ
+ký thật thành công lúc publish/install — hoặc `isOfficial`; việc dòng có đủ
+signature + publisher key id + hash **không** đủ, vì publish dưới
+`LUMIBASE_EXT_SIGNATURE_POLICY=warn` giữ các field đó dù verify thất bại, nên dòng
+cũ không có `verifiedAt` hiển thị chưa verify cho tới khi publish lại — field này
+điều khiển badge "Verified" và đường install tin cậy),
 `voteCount`, và `hasVoted` (cho caller đã xác thực). `totalDownloads` giờ phản ánh
 `downloadCount`.
 
@@ -90,7 +92,8 @@ integrity — field này điều khiển badge "Verified" và đường install 
 `GET /extensions/:slug/download` tăng `downloadCount` trên version publish mới nhất
 và mặc định trả `302` redirect tới `bundleUrl` đã ký, để bundle lớn không bao giờ đi
 qua Worker. Client lập trình truyền `?redirect=0` để nhận metadata của bundle (URL,
-hash, signature, key id, số lượt mới) dưới dạng JSON.
+hash, signature, key id, số lượt mới) dưới dạng JSON. Chỉ redirect tới URL
+`https:`; dòng cũ có `bundleUrl` khác → `409 BUNDLE_URL_NOT_HTTPS`.
 
 ## Voting
 
@@ -157,17 +160,19 @@ Nên dùng URL bất biến cho `bundleUrl`: asset của GitHub Release theo tag
 
 `POST /publish` ghi catalog global dưới dạng **một dòng cho mỗi `(marketplaceSlug, version)`** (`siteId IS NULL`) — publish version mới không ghi đè version cũ. Endpoint nhận hai dạng body:
 
-- **Package** (CLI/CI, kể cả extension official `lumibase-*`): `name`, `version` (SemVer), `type`, `marketplaceSlug`, `publisher`, `bundleUrl`, `bundleSha256`, `signature`, `signatureAlg`, `publisherKeyId`, và tuỳ chọn `capabilities`, `manifest.marketplace{description, category, tags, licenseType, repositoryUrl, documentationUrl, readme, pricing}`. Tạo dòng mới → `201`.
+- **Package** (CLI/CI, kể cả extension official `lumibase-*`): `name`, `version` (SemVer), `type`, `marketplaceSlug`, `publisher`, `bundleUrl` (chỉ `https://`), `bundleSha256`, `signature`, `signatureAlg`, `publisherKeyId`, và tuỳ chọn `capabilities`, `manifest.marketplace{description, category, tags, licenseType, repositoryUrl, documentationUrl, readme, pricing}`. Toàn bộ `manifest` khi serialize tối đa 128 000 ký tự. Tạo dòng mới → `201`.
 - **Submission đã duyệt**: `extensionId` + các field chữ ký; publish dòng submission có sẵn → `200`.
 
 Quy tắc:
 
 - Chữ ký được verify bằng `ExtensionVerifierService.verifyByMetadata` **trước** mọi thao tác ghi; `isOfficial` và `verifiedAt` do server suy ra, không bao giờ lấy từ client.
-- Một version đã publish là **bất biến**: cùng `(slug, version)` + cùng `bundleSha256` → `200` idempotent (không ghi gì); khác hash → `409 VERSION_IMMUTABLE` (sửa = bump version). Partial unique index `extensions_published_slug_version_unique` (migration `0058`) giữ quy tắc này khi hai request publish chạy đồng thời.
+- Một version đã publish là **bất biến**: cùng `(slug, version)` + cùng `bundleSha256` → `200` idempotent (không ghi gì); khác hash → `409 VERSION_IMMUTABLE` (sửa = bump version). Partial unique index `extensions_published_slug_version_unique` (migration `0058`) giữ quy tắc này khi hai request publish chạy đồng thời; nếu cuộc đua đó rơi vào đường publish submission, unique violation cũng trả `409 VERSION_IMMUTABLE` (không phải `500`).
+- Số version không bao giờ được dùng lại: dòng global đã từng được ký để publish (`signature` có giá trị) vẫn giữ `(slug, version)` và quyền sở hữu slug kể cả khi `published_at` bị xoá về `NULL` (tombstone), nên không thể publish lại cùng version với bytes khác để trỏ một pin `bundleSha256` sang bundle khác. `/submit` cũng từ chối slug như vậy (`409 SLUG_TAKEN`).
+- `bundleUrl` phải là `https://` (publish và `/submit`); `javascript:`, `file:`, `data:` và `http:` → `400 VALIDATION`. Submission cũ có URL không phải HTTPS không publish được.
 - Publish version thấp hơn latest (patch cho major cũ) được phép và không đổi `latestVersion`.
 - `lumibase-*` (tên hoặc slug) bắt buộc ký bằng key `official` → nếu không: `400 RESERVED_NAMESPACE`. Key `revoked` hoặc chữ ký sai → `400 SIGNATURE_INVALID`.
 - Submission `pending`/`rejected` → `409 NOT_APPROVED`.
-- Slug đã có version publish bởi publisher khác → `403 SLUG_OWNED`. Định danh publisher là `publisher` của signing key trong registry (key chỉ có ở env: chính key id), nên xoay key trong cùng publisher vẫn giữ slug. Quyền sở hữu slug tường minh sẽ thay quy tắc này ở #649.
+- Slug đã có version publish bởi publisher khác → `403 SLUG_OWNED`. Định danh publisher là `publisher` của signing key trong registry (`lumibase_publisher_keys`), nên xoay key trong cùng publisher vẫn giữ slug. Key chỉ có ở env (`MARKETPLACE_PUBLIC_KEYS`) không mang publisher riêng và do operator của instance cài, nên mọi key env dùng chung **một** định danh `operator`: xoay key env vẫn giữ slug, nhưng hai publisher cùng được cấp key env không thể chặn nhau — hãy cấp key registry cho publisher bên thứ ba. Dòng cũ không có key so sánh text `publisher` (trim, không phân biệt hoa thường). Kiểm tra này chạy trước bước verify chữ ký; `403` chỉ cho biết slug tồn tại, điều mà chính catalog đã liệt kê. Quyền sở hữu slug tường minh sẽ thay quy tắc này ở #649.
 - `latestVersion` = SemVer stable cao nhất; prerelease (`1.1.0-rc.1`) chỉ là latest khi listing chỉ có prerelease. `versions[]` liệt kê `{ id, version, publishedAt, sha256 }` của mọi version, mới nhất trước.
 - Prerelease không bao giờ gửi thông báo cập nhật và không xuất hiện trong `/updates`.
 
@@ -194,12 +199,13 @@ Implementation: `apps/cms/src/routes/marketplace-public.ts`, mount trong `apps/c
 
 - **Opt-in:** chỉ trả lời khi `MARKETPLACE_PUBLIC_CATALOG=true`; không đặt thì route là `404` bình thường, nên instance self-hosted không cấu hình marketplace không đổi hành vi.
 - **Chỉ dữ liệu global:** đọc các dòng `siteId IS NULL`, đã publish, và là publish trực tiếp hoặc submission `approved`. Submission `pending`/`rejected` và dòng chưa publish không bao giờ lộ ra. Handler không đọc `c.get('auth')`, nên response không phụ thuộc người gọi.
-- **Projection:** cùng shape với catalog đã xác thực (kể cả `versions[]`, `voteCount`), bỏ `hasVoted`; không có `submittedBy`, `installedBy`, `siteId`, trạng thái kiểm duyệt. List trả `{ data, meta: { total, page, perPage, totalPages } }` (kèm bản sao `total`/`page`/`perPage`/`totalPages` ở cấp trên cho client đang đọc shape cũ).
+- **Projection:** cùng shape với catalog đã xác thực (kể cả `versions[]`, `voteCount`), bỏ `hasVoted`; không có `submittedBy`, `installedBy`, `siteId`, trạng thái kiểm duyệt. `manifest` **không** phải manifest đã lưu (do publisher kiểm soát) mà là một tập con allowlist chỉ gồm string: `name`, `version`, `type`, `description`, `publisher` và `marketplace{description, category, tags, licenseType, license, repositoryUrl, documentationUrl, publisherName}` — key lạ, `capabilities`, `permissions`, `pricing`, `readme` (đã có ở cấp trên) không bao giờ lộ ra. List trả `{ data, meta: { total, page, perPage, totalPages } }` (kèm bản sao `total`/`page`/`perPage`/`totalPages` ở cấp trên cho client đang đọc shape cũ).
 - **Validation:** slug phải khớp `^[a-z0-9-]+$` (sai → `400 INVALID_SLUG`); slug không tồn tại → `404 NOT_FOUND`. `perPage` bị cắt ở 50; `sort` ngoài `latest|name|popular`, `page`/`perPage` không phải số nguyên dương → `400 VALIDATION`.
-- **Cache:** `Cache-Control: public, max-age=60, stale-while-revalidate=300` và `ETag` theo nội dung (`If-None-Match` khớp → `304`). Header do handler đặt, nên runtime Workers và Docker trả giống nhau. Lỗi và download dùng `no-store`.
+- **Cache:** `Cache-Control: public, max-age=60, stale-while-revalidate=300` và `ETag` theo nội dung (`If-None-Match` khớp → `304`). Header do handler đặt, nên runtime Workers và Docker trả giống nhau. Lỗi và download dùng `no-store`. Phía server, catalog đã projection được giữ trong `runtime.cache` (key `mkt:public:catalog:v1`, TTL 60 giây): list lọc/sắp xếp/phân trang trong bộ nhớ từ bản đó, nên dù có bao nhiêu query khác nhau thì mỗi phút tối đa một lần quét các dòng listable. Không có cache (hoặc cache lỗi) thì đọc database.
 - **CORS:** không credentials; `Access-Control-Allow-Origin: *` trừ khi `MARKETPLACE_PUBLIC_CORS_ORIGINS` thu hẹp thành allowlist.
-- **Rate limit:** `withMarketplaceCatalogRateLimit` theo IP (`LUMIBASE_MARKETPLACE_RATE_LIMIT`, mặc định 300 req/phút) → `429 RATE_LIMITED` kèm `Retry-After`.
-- **Download:** `302` tới `bundleUrl` của version stable mới nhất (hoặc `?version=`); `?redirect=0` trả metadata JSON. `downloadCount` tăng nguyên tử, tối đa một lần cho mỗi IP mỗi slug mỗi giờ (qua `runtime.cache`), và không bao giờ cho crawler/bot.
+- **Rate limit:** `withMarketplaceCatalogRateLimit` theo IP (`LUMIBASE_MARKETPLACE_RATE_LIMIT`, mặc định 300 req/phút) → `429 RATE_LIMITED` kèm `Retry-After`. Không xác định được IP client (Docker không có proxy đặt `CF-Connecting-IP`) → mọi client như vậy dùng chung một bucket thô `rl:marketplace:no-ip` với ngân sách gấp 10 lần, và một cảnh báo được log một lần.
+- **Download:** `302` tới `bundleUrl` của version stable mới nhất (hoặc `?version=`), kèm header `X-Bundle-Sha256`; `?redirect=0` trả metadata JSON. Chỉ redirect tới URL `https:` (khác → `409 BUNDLE_URL_NOT_HTTPS`). `downloadCount` tăng nguyên tử, tối đa một lần cho mỗi IP mỗi slug mỗi giờ (qua `runtime.cache`), không bao giờ cho crawler/bot, và không đếm khi không xác định được IP client.
+- **`totalDownloads` là chỉ số mềm:** bộ lọc bot chỉ là regex trên User-Agent mà client nào cũng né được, và bộ đếm là thao tác ghi trên GET. Dùng nó như gợi ý độ phổ biến (sort `popular`), không dùng cho quyết định về độ tin cậy hay xếp hạng nhạy cảm.
 
 ## Public marketplace launch
 

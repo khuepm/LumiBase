@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   createDb,
   extensions,
@@ -10,7 +11,7 @@ import {
 } from '@lumibase/database';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppEnv } from '../../env';
 import { marketplaceRouter } from '../marketplace';
 
@@ -28,6 +29,14 @@ import { marketplaceRouter } from '../marketplace';
 const TEST_DATABASE_URL = process.env.DATABASE_URL;
 const PUBLISH_ENV = { LUMIBASE_EXT_SIGNATURE_POLICY: 'warn' } as unknown as Record<string, unknown>;
 
+// #647: publish downloads the bundle and refuses one it cannot fetch under
+// every signature policy, so the tests serve a real bundle whose digest
+// matches the payload. The signature stays a dummy: `warn` tolerates that.
+const BUNDLE = new TextEncoder().encode('export default {};');
+const BUNDLE_SHA256 = createHash('sha256').update(BUNDLE).digest('hex');
+const serveBundle = async () =>
+  new Response(BUNDLE, { status: 200, headers: { 'content-type': 'application/javascript' } });
+
 const NUM_SITES = 40;
 const ADMINS_PER_SITE = 5;
 const PUBLISHER_SITE = 'site_pub';
@@ -39,6 +48,7 @@ describe('marketplace publish performance', () => {
   let publisherId = '';
 
   beforeAll(async () => {
+    vi.stubGlobal('fetch', serveBundle);
     if (!TEST_DATABASE_URL) return;
     try {
       db = createDb(TEST_DATABASE_URL);
@@ -58,6 +68,10 @@ describe('marketplace publish performance', () => {
       await next();
     });
     app.route('/api/v1/marketplace', marketplaceRouter);
+  });
+
+  afterAll(() => {
+    vi.unstubAllGlobals();
   });
 
   beforeEach(async () => {
@@ -94,7 +108,7 @@ describe('marketplace publish performance', () => {
         name: 'Perf Ext',
         version: '2.0.0',
         type: 'module',
-        bundleUrl: 'http://cdn/perf-2.0.0.js',
+        bundleUrl: 'https://cdn.example.com/perf-2.0.0.js',
         marketplaceSlug: 'perf-ext',
         publishedAt: null,
       })
@@ -122,7 +136,7 @@ describe('marketplace publish performance', () => {
         name: 'Perf Ext',
         version: '1.0.0',
         type: 'module',
-        bundleUrl: 'http://cdn/perf-1.0.0.js',
+        bundleUrl: 'https://cdn.example.com/perf-1.0.0.js',
         marketplaceSlug: 'perf-ext',
         enabled: true,
       });
@@ -135,7 +149,7 @@ describe('marketplace publish performance', () => {
       signature: 'dummy_sig',
       signatureAlg: 'ed25519',
       publisherKeyId: 'key_1',
-      bundleSha256: 'a'.repeat(64),
+      bundleSha256: BUNDLE_SHA256,
     };
 
     const start = performance.now();

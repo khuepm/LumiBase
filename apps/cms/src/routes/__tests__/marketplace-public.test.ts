@@ -3,7 +3,7 @@ import { MemoryCacheProvider, MemoryRateLimiter } from '@lumibase/runtime';
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import type { AppEnv } from '../../env';
-import { withMarketplaceCatalogRateLimit } from '../../middleware/marketplace-rate-limit';
+import { NO_IP_MULTIPLIER, withMarketplaceCatalogRateLimit } from '../../middleware/marketplace-rate-limit';
 import { marketplacePublicRouter, withPublicMarketplaceCatalog } from '../marketplace-public';
 
 /**
@@ -21,6 +21,8 @@ interface State {
   rows: Row[];
   votes: Array<{ marketplaceSlug: string; userId: string }>;
   updates: Array<{ patch: Row }>;
+  /** `select … from(extensions)` calls, i.e. catalog scans. */
+  scans?: number;
 }
 
 function makeDb(state: State): Database {
@@ -30,6 +32,7 @@ function makeDb(state: State): Database {
       const fluent = {
         from: (table: unknown) => {
           data = table === extensionVotes ? state.votes : table === extensions ? state.rows : [];
+          if (table === extensions) state.scans = (state.scans ?? 0) + 1;
           return fluent;
         },
         where: () => Promise.resolve(data),
@@ -51,6 +54,8 @@ const ENABLED = { MARKETPLACE_PUBLIC_CATALOG: 'true' } as unknown as AppEnv['Bin
 
 interface Opts {
   ip?: string;
+  /** No resolvable client IP (Docker without a proxy header). */
+  noIp?: boolean;
   limiter?: MemoryRateLimiter;
   cache?: MemoryCacheProvider;
   auth?: Record<string, unknown>;
@@ -59,7 +64,7 @@ interface Opts {
 function buildApp(state: State, opts: Opts = {}) {
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
-    c.set('ip', opts.ip ?? '203.0.113.7');
+    if (!opts.noIp) c.set('ip', opts.ip ?? '203.0.113.7');
     c.set('runtime', { cache: opts.cache, rateLimiter: opts.limiter ?? new MemoryRateLimiter() } as never);
     if (opts.auth) c.set('auth', opts.auth as never);
     // What the global credentialed CORS middleware leaves on every response.
@@ -311,5 +316,121 @@ describe('public marketplace catalog (#645)', () => {
 
     // Another IP has its own budget.
     expect((await buildApp(seed(), { limiter, ip: '198.51.100.9' }).request(list, {}, env)).status).toBe(200);
+  });
+  // ── review fixes (#645 review) ────────────────────────────────────────────
+
+  it('returns an allowlisted manifest, never the stored one (no capabilities / submittedBy / unknown keys)', async () => {
+    const state = seed();
+    state.rows = [
+      row({
+        manifest: {
+          name: 'SEO Toolkit',
+          description: 'Top-level description',
+          capabilities: ['db:write', 'secrets:read'],
+          submittedBy: 'user_manifest_leak',
+          internalNote: 'do-not-publish',
+          permissions: ['admin'],
+          marketplace: {
+            description: 'SEO',
+            category: 'seo',
+            tags: ['seo', 42],
+            readme: 'long readme',
+            pricing: { plan: 'secret-plan' },
+            moderatorNote: 'internal-moderation',
+          },
+        },
+      }),
+    ];
+    const app = buildApp(state);
+    for (const path of [list, `${list}/seo-toolkit`]) {
+      const res = await app.request(path, {}, ENABLED);
+      const text = await res.text();
+      for (const leak of ['capabilities', 'user_manifest_leak', 'internalNote', 'do-not-publish', 'permissions', 'secret-plan', 'internal-moderation', 'moderatorNote']) {
+        expect(text, `${path} ${leak}`).not.toContain(leak);
+      }
+      const body = JSON.parse(text) as { data: unknown };
+      const ext = (Array.isArray(body.data) ? body.data[0] : body.data) as { manifest: Record<string, unknown> };
+      expect(ext.manifest).toEqual({
+        name: 'SEO Toolkit',
+        description: 'Top-level description',
+        marketplace: { description: 'SEO', category: 'seo', tags: ['seo'] },
+      });
+    }
+  });
+
+  it('verified is false for a row that only carries signature fields (failed check under the warn policy)', async () => {
+    const state = seed();
+    state.rows = [row({ verifiedAt: null, isOfficial: false })];
+    const body = (await (await buildApp(state).request(`${list}/seo-toolkit`, {}, ENABLED)).json()) as {
+      data: { verified: boolean; signature: string };
+    };
+    expect(body.data.signature).toBe('sig');
+    expect(body.data.verified).toBe(false);
+  });
+
+  it('builds the projected catalog at most once per TTL however many distinct queries arrive', async () => {
+    const state = seed();
+    const app = buildApp(state, { cache: new MemoryCacheProvider() });
+    for (const q of ['', '?q=seo', '?q=forms', '?page=2', '?sort=name', '?category=seo&perPage=3']) {
+      expect((await app.request(`${list}${q}`, {}, ENABLED)).status, q).toBe(200);
+    }
+    expect(state.scans).toBe(1);
+    // Results still reflect the query: the cache holds the catalog, not a page.
+    const byQ = (await (await app.request(`${list}?q=forms`, {}, ENABLED)).json()) as { data: Array<{ slug: string }> };
+    expect(byQ.data.map((e) => e.slug)).toEqual(['forms']);
+    // Without a cache every request reads the database (unchanged behaviour).
+    const uncached = seed();
+    const plain = buildApp(uncached);
+    await plain.request(list, {}, ENABLED);
+    await plain.request(`${list}?q=seo`, {}, ENABLED);
+    expect(uncached.scans).toBe(2);
+  });
+
+  it('download: never redirects to a non-HTTPS bundle URL; the redirect carries X-Bundle-Sha256', async () => {
+    for (const bundleUrl of ['javascript:alert(1)', 'http://cdn.example.com/seo.js', 'file:///etc/passwd', 'data:text/javascript,1']) {
+      const state = seed();
+      state.rows = [row({ bundleUrl })];
+      const res = await buildApp(state).request(`${list}/seo-toolkit/download`, { redirect: 'manual' }, ENABLED);
+      expect(res.status, bundleUrl).toBe(409);
+      expect(res.headers.get('location'), bundleUrl).toBeNull();
+      expect(((await res.json()) as { errors: Array<{ code: string }> }).errors[0]!.code).toBe('BUNDLE_URL_NOT_HTTPS');
+    }
+    const state = seed();
+    state.rows = [row({})];
+    const ok = await buildApp(state).request(`${list}/seo-toolkit/download`, { redirect: 'manual' }, ENABLED);
+    expect(ok.status).toBe(302);
+    expect(ok.headers.get('x-bundle-sha256')).toBe('a'.repeat(64));
+  });
+
+  it('without a client IP: downloads are served but not counted, and requests share a coarse bucket', async () => {
+    const state = seed();
+    state.rows = state.rows.filter((r) => r.marketplaceSlug === 'seo-toolkit');
+    const app = buildApp(state, { cache: new MemoryCacheProvider(), noIp: true });
+    for (let i = 0; i < 3; i++) {
+      expect((await app.request(`${list}/seo-toolkit/download`, { redirect: 'manual' }, ENABLED)).status).toBe(302);
+    }
+    expect(state.updates).toHaveLength(0);
+
+    const limiter = new MemoryRateLimiter();
+    const env = { ...ENABLED, LUMIBASE_MARKETPLACE_RATE_LIMIT: '2' } as AppEnv['Bindings'];
+    const ipless = buildApp(seed(), { limiter, noIp: true });
+    for (let i = 0; i < 2 * NO_IP_MULTIPLIER; i++) {
+      expect((await ipless.request(list, {}, env)).status, `request ${i}`).toBe(200);
+    }
+    expect((await ipless.request(list, {}, env)).status).toBe(429);
+    // A client with a real IP keeps its own budget.
+    expect((await buildApp(seed(), { limiter }).request(list, {}, env)).status).toBe(200);
+  });
+
+  it('CORS allowlist: a 304 still carries Vary: Origin and the allowed origin', async () => {
+    const env = { ...ENABLED, MARKETPLACE_PUBLIC_CORS_ORIGINS: 'https://marketplace.example.dev' } as AppEnv['Bindings'];
+    const headers = { Origin: 'https://marketplace.example.dev' };
+    const app = buildApp(seed());
+    const first = await app.request(list, { headers }, env);
+    const etag = first.headers.get('etag')!;
+    const notModified = await app.request(list, { headers: { ...headers, 'If-None-Match': etag } }, env);
+    expect(notModified.status).toBe(304);
+    expect(notModified.headers.get('vary')).toContain('Origin');
+    expect(notModified.headers.get('access-control-allow-origin')).toBe('https://marketplace.example.dev');
   });
 });

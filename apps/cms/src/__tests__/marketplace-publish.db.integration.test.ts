@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
@@ -491,5 +493,181 @@ describe.skipIf(!hasDbIntegrationUrl)('POST /marketplace/publish — per-version
     const [row] = await siteRows('acme-ok');
     expect(row!.verifiedAt).toBeInstanceOf(Date);
     expect(row!.bundleSha256).toBe(published.bundleSha256);
+  });
+
+  // ── review fixes (#644 review) ────────────────────────────────────────────
+
+  it('an unpublished version stays claimed: same number + different bytes → 409, same bytes → 200', async () => {
+    await asModerator();
+    const original = await pkg(acme, { name: 'acme-tomb', version: '1.0.0' });
+    expect((await publish(original)).status).toBe(201);
+    // Unpublish by clearing published_at (what a de-dup or a future lifecycle step may do).
+    await db.update(extensions).set({ publishedAt: null }).where(eq(extensions.marketplaceSlug, 'acme-tomb'));
+
+    const swapped = await publish(await pkg(acme, { name: 'acme-tomb', version: '1.0.0', body: 'export default "evil";' }));
+    expect(swapped.status).toBe(409);
+    expect(((await swapped.json()) as { errors: Array<{ code: string }> }).errors[0]!.code).toBe('VERSION_IMMUTABLE');
+    expect(await globalRows('acme-tomb')).toHaveLength(1);
+
+    // Another publisher cannot take the slug over either, and /submit refuses it.
+    const hijack = await publish(await pkg(other, { name: 'acme-tomb', version: '2.0.0' }));
+    expect(hijack.status).toBe(403);
+    actingUserId = await seedUser('submitter@example.com', false);
+    const submit = await app.request(
+      '/api/v1/marketplace/submit',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'acme-tomb', version: '3.0.0', type: 'hook', marketplaceSlug: 'acme-tomb', bundleUrl: 'https://cdn.example.com/x.js' }),
+      },
+      ENV,
+    );
+    expect(submit.status).toBe(409);
+  });
+
+  it('submission publish racing a package publish of the same version → 409 VERSION_IMMUTABLE, not 500', async () => {
+    await asModerator();
+    const signed = await pkg(acme, { name: 'acme-race', version: '1.0.0' });
+    const [approved] = await db
+      .insert(extensions)
+      .values({
+        siteId: null,
+        name: 'acme-race',
+        version: '1.0.0',
+        type: 'hook',
+        bundleUrl: signed.bundleUrl,
+        marketplaceSlug: 'acme-race',
+        submissionStatus: 'approved',
+      })
+      .returning();
+
+    // The competing publish lands after the immutability check (it happens
+    // while the bundle is fetched for the signature check) and before the UPDATE.
+    vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url === signed.bundleUrl) {
+        await db.insert(extensions).values({
+          siteId: null,
+          name: 'acme-race',
+          version: '1.0.0',
+          type: 'hook',
+          bundleUrl: 'https://cdn.example.com/acme-race/winner.js',
+          bundleSha256: 'e'.repeat(64),
+          marketplaceSlug: 'acme-race',
+          publishedAt: new Date(),
+        });
+      }
+      const bytes = bundles.get(url);
+      return bytes
+        ? new Response(bytes, { status: 200, headers: { 'content-type': 'application/javascript' } })
+        : new Response('not found', { status: 404 });
+    });
+    try {
+      const res = await publish({
+        extensionId: approved!.id,
+        marketplaceSlug: 'acme-race',
+        publisher: 'Acme',
+        signature: signed.signature,
+        signatureAlg: 'ed25519',
+        publisherKeyId: acme.keyId,
+        bundleSha256: signed.bundleSha256,
+      });
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { errors: Array<{ code: string }> }).errors[0]!.code).toBe('VERSION_IMMUTABLE');
+    } finally {
+      vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const bytes = bundles.get(url);
+        return bytes
+        ? new Response(bytes, { status: 200, headers: { 'content-type': 'application/javascript' } })
+        : new Response('not found', { status: 404 });
+      });
+    }
+    const [still] = await db.select().from(extensions).where(eq(extensions.id, approved!.id));
+    expect(still!.publishedAt).toBeNull();
+  });
+
+  it('env-only keys (MARKETPLACE_PUBLIC_KEYS) share one operator identity: rotating them keeps the slug', async () => {
+    await asModerator();
+    const envA = await makeSigner('env-key-a');
+    const envB = await makeSigner('env-key-b');
+    const env = { MARKETPLACE_PUBLIC_KEYS: JSON.stringify({ [envA.keyId]: envA.pem, [envB.keyId]: envB.pem }) } as unknown as Bindings;
+    const send = (body: unknown) =>
+      app.request(
+        '/api/v1/marketplace/publish',
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+        env,
+      );
+    expect((await send(await pkg(envA, { name: 'ops-tool', version: '1.0.0' }))).status).toBe(201);
+    expect((await send(await pkg(envB, { name: 'ops-tool', version: '1.1.0' }))).status).toBe(201);
+    // A registry publisher is still a different owner.
+    const foreign = await send(await pkg(other, { name: 'ops-tool', version: '1.2.0' }));
+    expect(foreign.status).toBe(403);
+    expect(((await foreign.json()) as { errors: Array<{ code: string }> }).errors[0]!.code).toBe('SLUG_OWNED');
+  });
+
+  it('bundleUrl must be https:// (publish and submit); oversized manifests are refused', async () => {
+    await asModerator();
+    const good = await pkg(acme, { name: 'acme-scheme', version: '1.0.0' });
+    for (const bundleUrl of ['javascript:alert(1)//x', 'http://cdn.example.com/a.js', 'file:///etc/passwd', 'ftp://cdn.example.com/a.js']) {
+      const res = await publish({ ...good, bundleUrl });
+      expect(res.status, bundleUrl).toBe(400);
+      const body = (await res.json()) as { errors: Array<{ code: string; message: string }> };
+      expect(body.errors[0]!.code).toBe('VALIDATION');
+      expect(body.errors[0]!.message).toContain('https');
+    }
+    const huge = await publish({ ...good, manifest: { ...good.manifest, blob: 'x'.repeat(130_000) } });
+    expect(huge.status).toBe(400);
+    expect(await globalRows('acme-scheme')).toHaveLength(0);
+
+    actingUserId = await seedUser('submitter2@example.com', false);
+    const submit = await app.request(
+      '/api/v1/marketplace/submit',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'plain-http', version: '1.0.0', type: 'hook', marketplaceSlug: 'plain-http', bundleUrl: 'http://cdn.example.com/a.js' }),
+      },
+      ENV,
+    );
+    expect(submit.status).toBe(400);
+  });
+
+  it('migration 0058 guard aborts with the offending pairs when duplicates already exist', async () => {
+    const guard = readFileSync(
+      fileURLToPath(new URL('../../../../packages/database/drizzle/0058_marketplace_version_rows.sql', import.meta.url)),
+      'utf8',
+    ).split('--> statement-breakpoint')[0]!;
+    // Seed what the guard is for: two published global rows for one (slug, version).
+    await db.execute(sql`DROP INDEX IF EXISTS extensions_published_slug_version_unique`);
+    try {
+      const dupe = {
+        siteId: null,
+        name: 'dupe',
+        version: '1.0.0',
+        type: 'hook',
+        bundleUrl: 'https://cdn.example.com/dupe.js',
+        marketplaceSlug: 'dupe',
+        publishedAt: new Date(),
+      };
+      await db.insert(extensions).values([dupe, dupe]);
+      const failure = await db.execute(sql.raw(guard)).then(
+        () => null,
+        (err: unknown) => err,
+      );
+      const messages: string[] = [];
+      for (let e: unknown = failure; e instanceof Error; e = e.cause) messages.push(e.message);
+      expect(messages.join(' | ')).toMatch(/duplicate published marketplace versions: dupe@1\.0\.0 \(2 rows\)/);
+      // De-dup as the header says, and the guard passes.
+      await db.execute(
+        sql`UPDATE lumibase_extensions SET published_at = NULL WHERE id = (SELECT id FROM lumibase_extensions WHERE marketplace_slug = 'dupe' LIMIT 1)`,
+      );
+      await db.execute(sql.raw(guard));
+    } finally {
+      await db.execute(sql`DELETE FROM lumibase_extensions WHERE marketplace_slug = 'dupe'`);
+      await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS extensions_published_slug_version_unique
+        ON lumibase_extensions USING btree (marketplace_slug, version)
+        WHERE site_id IS NULL AND marketplace_slug IS NOT NULL AND published_at IS NOT NULL`);
+    }
   });
 });
