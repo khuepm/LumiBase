@@ -88,9 +88,17 @@ describe.skipIf(!hasDbIntegrationUrl)('public marketplace catalog — full app (
     const download = await get(
       '/api/v1/public/marketplace/extensions/hits/download',
       { MARKETPLACE_PUBLIC_CATALOG: 'true' },
-      { redirect: 'manual' },
+      { redirect: 'manual', headers: { 'CF-Connecting-IP': '198.51.100.20' } },
     );
     expect(download.status).toBe(302);
+    expect(download.headers.get('x-bundle-sha256')).toBe('b'.repeat(64));
+    // No resolvable client IP: served, but never counted (no shared dedupe slot).
+    const ipless = await get(
+      '/api/v1/public/marketplace/extensions/hits/download',
+      { MARKETPLACE_PUBLIC_CATALOG: 'true' },
+      { redirect: 'manual' },
+    );
+    expect(ipless.status).toBe(302);
     const counted = await db.execute<{ total: number }>(
       sql`SELECT sum(download_count)::int AS total FROM lumibase_extensions WHERE marketplace_slug = 'hits'`,
     );

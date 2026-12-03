@@ -107,6 +107,21 @@ export function pickLatestVersion<T extends { version: string }>(rows: readonly 
   return stable ?? pre;
 }
 
+// ── bundle URL ──────────────────────────────────────────────────────────────
+
+/**
+ * A bundle URL the catalog may store or redirect to: an absolute `https:` URL.
+ * `z.string().url()` alone accepts `javascript:`, `file:`, `data:` and plain
+ * `http:`, and the public download `302`s to whatever is stored.
+ */
+export function isHttpsUrl(value: string): boolean {
+  try {
+    return new URL(value).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 // ── visibility ──────────────────────────────────────────────────────────────
 
 /**
@@ -192,6 +207,53 @@ export function groupListings(rows: readonly ExtensionRow[]): CatalogListing[] {
 export interface CatalogProjectionOpts {
   /** Total upvotes for the listing (across versions). */
   voteCount?: number;
+  /**
+   * `full` (default, authenticated catalog) returns the stored manifest, which
+   * the Studio install dialog reads for `capabilities`/`permissions` consent.
+   * `public` (anonymous catalog, #645) returns {@link publicManifest} only.
+   */
+  manifest?: 'full' | 'public';
+}
+
+/** Top-level manifest keys the anonymous catalog may echo (string values). */
+const PUBLIC_MANIFEST_KEYS = ['name', 'version', 'type', 'description', 'publisher'] as const;
+/** `manifest.marketplace` keys the anonymous catalog may echo. */
+const PUBLIC_MARKETPLACE_KEYS = [
+  'description',
+  'category',
+  'licenseType',
+  'license',
+  'repositoryUrl',
+  'documentationUrl',
+  'publisherName',
+] as const;
+
+/**
+ * The manifest subset the anonymous catalog returns. The stored manifest is
+ * publisher-controlled (`.passthrough()` at publish, anything at all on legacy
+ * and community rows), so it is rebuilt from an allowlist of string fields —
+ * never echoed — and arbitrary keys (`capabilities`, `submittedBy`, …) cannot
+ * reach an anonymous caller. `readme` is already top-level and not repeated.
+ */
+export function publicManifest(input: unknown): Record<string, unknown> {
+  const manifest = asManifest(input);
+  const out: Record<string, unknown> = {};
+  for (const key of PUBLIC_MANIFEST_KEYS) {
+    const value = asString(manifest[key]);
+    if (value !== undefined) out[key] = value;
+  }
+  const source = manifest.marketplace;
+  if (source && typeof source === 'object' && !Array.isArray(source)) {
+    const marketplace: Record<string, unknown> = {};
+    for (const key of PUBLIC_MARKETPLACE_KEYS) {
+      const value = asString(source[key]);
+      if (value !== undefined) marketplace[key] = value;
+    }
+    const tags = asTags(source.tags);
+    if (tags.length > 0) marketplace.tags = tags;
+    out.marketplace = marketplace;
+  }
+  return out;
 }
 
 /**
@@ -234,12 +296,14 @@ export function toCatalogExtension(listing: CatalogListing, opts: CatalogProject
     totalDownloads,
     voteCount: opts.voteCount ?? 0,
     /**
-     * Trusted source signal driving the "verified" badge. Prefer the persisted
-     * `verifiedAt` (set only after a real crypto check at publish/install) or
-     * the server-derived `isOfficial`; fall back to the presence of signature
-     * fields for legacy rows published before verification was recorded.
+     * Trusted source signal driving the "verified" badge: only the persisted
+     * `verifiedAt` (set after a real crypto check passed) or the
+     * server-derived `isOfficial` (itself only true on a passing check). The
+     * mere presence of signature fields proves nothing — a row published under
+     * `LUMIBASE_EXT_SIGNATURE_POLICY=warn` keeps them after a FAILED check —
+     * so a legacy row without `verifiedAt` reads unverified until republished.
      */
-    verified: Boolean(row.verifiedAt || row.isOfficial || (row.signature && row.publisherKeyId && row.bundleSha256)),
+    verified: Boolean(row.verifiedAt || row.isOfficial),
     isOfficial: row.isOfficial ?? false,
     rating: null,
     ratingCount: null,
@@ -254,7 +318,7 @@ export function toCatalogExtension(listing: CatalogListing, opts: CatalogProject
     repositoryUrl: asString(catalogValue(manifest, 'repositoryUrl')),
     documentationUrl: asString(catalogValue(manifest, 'documentationUrl')),
     licenseType: asString(catalogValue(manifest, 'licenseType')) ?? asString(catalogValue(manifest, 'license')),
-    manifest: row.manifest,
+    manifest: opts.manifest === 'public' ? publicManifest(row.manifest) : row.manifest,
     bundleUrl: row.bundleUrl,
     bundleSha256: row.bundleSha256,
     signature: row.signature,

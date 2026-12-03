@@ -3,9 +3,11 @@ import {
   SEMVER_RE,
   compareSemver,
   groupListings,
+  isHttpsUrl,
   isListable,
   isPrerelease,
   pickLatestVersion,
+  publicManifest,
   toCatalogExtension,
   type ExtensionRow,
 } from '../marketplace-catalog';
@@ -117,5 +119,43 @@ describe('catalog projection', () => {
     expect(isListable(row({ submissionStatus: 'rejected' }))).toBe(false);
     expect(isListable(row({ publishedAt: null }))).toBe(false);
     expect(isListable(row({ siteId: 'site_a' }))).toBe(false);
+  });
+});
+
+describe('catalog trust + exposure (#644/#645 review)', () => {
+  it('verified only from verifiedAt or isOfficial — signature fields alone are not proof', () => {
+    const signedOnly = { signature: 'sig', publisherKeyId: 'k', bundleSha256: 'a'.repeat(64) };
+    const project = (o: Partial<ExtensionRow>) => toCatalogExtension(groupListings([row(o)])[0]!);
+    expect(project({ ...signedOnly, verifiedAt: null, isOfficial: false }).verified).toBe(false);
+    expect(project({ ...signedOnly, verifiedAt: new Date() }).verified).toBe(true);
+    expect(project({ isOfficial: true }).verified).toBe(true);
+  });
+
+  it('publicManifest keeps allowlisted string fields only', () => {
+    expect(
+      publicManifest({
+        name: 'X',
+        version: 1,
+        capabilities: ['db:write'],
+        extra: { nested: true },
+        marketplace: { description: 'd', tags: ['a', 3, ' b '], readme: 'r', pricing: { p: 1 }, other: 'o' },
+      }),
+    ).toEqual({ name: 'X', marketplace: { description: 'd', tags: ['a', 'b'] } });
+    expect(publicManifest(null)).toEqual({});
+    expect(publicManifest(['x'])).toEqual({});
+  });
+
+  it('the authenticated projection keeps the full manifest; the public one does not', () => {
+    const manifest = { capabilities: ['db:write'], marketplace: { description: 'd' } };
+    const [listing] = groupListings([row({ manifest })]);
+    expect(toCatalogExtension(listing!).manifest).toEqual(manifest);
+    expect(toCatalogExtension(listing!, { manifest: 'public' }).manifest).toEqual({ marketplace: { description: 'd' } });
+  });
+
+  it('isHttpsUrl accepts https only', () => {
+    expect(isHttpsUrl('https://cdn.example.com/a.js')).toBe(true);
+    for (const bad of ['http://cdn.example.com/a.js', 'javascript:alert(1)', 'file:///etc/passwd', 'data:,x', 'not a url', '']) {
+      expect(isHttpsUrl(bad), bad).toBe(false);
+    }
   });
 });

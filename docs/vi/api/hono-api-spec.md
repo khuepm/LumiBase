@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 69
-lastUpdated: 2026-12-03T17:24:00.976Z
+version: 70
+lastUpdated: 2026-12-03T22:49:43.429Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 8dae2a863e07c1a1
+sourceHash: 5a51167edcb1aecd
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T17:24:00.976Z
-codeVerifiedHash: 8dae2a863e07c1a1
+codeVerified: 2026-12-03T22:49:43.429Z
+codeVerifiedHash: 5a51167edcb1aecd
 codeVerifiedClaims: 772
 ---
 
@@ -1484,13 +1484,15 @@ Một lần `POST /extensions` trực tiếp (hoặc `PATCH /extensions/:id` v�
 **Marketplace publish (#644).** `POST /api/v1/marketplace/publish`
 (`extensions:configure`) tạo một dòng global cho mỗi `(marketplaceSlug, version)`
 từ body package đã ký (`name`, `version`, `type`, `marketplaceSlug`,
-`publisher`, `bundleUrl`, `bundleSha256`, `signature`, `signatureAlg`,
-`publisherKeyId`, tuỳ chọn `manifest.marketplace`) → `201`, hoặc publish một
-submission đã duyệt theo `extensionId` → `200`. Chữ ký được xác minh trước mọi
-thao tác ghi. Version đã publish là bất biến: cùng bytes → `200`, bytes khác
-→ `409 VERSION_IMMUTABLE`. Lỗi: `400 RESERVED_NAMESPACE` (`lumibase-*` không có
-key official), `400 SIGNATURE_INVALID` (chữ ký sai, key bị revoke),
-`409 NOT_APPROVED`, `403 SLUG_OWNED`. Xem
+`publisher`, `bundleUrl` (chỉ `https://`), `bundleSha256`, `signature`,
+`signatureAlg`, `publisherKeyId`, tuỳ chọn `manifest.marketplace`) → `201`, hoặc
+publish một submission đã duyệt theo `extensionId` → `200`. Chữ ký được xác minh
+trước mọi thao tác ghi. Version đã publish là bất biến, kể cả sau khi bị gỡ
+publish: cùng bytes → `200`, bytes khác → `409 VERSION_IMMUTABLE` (publish đồng
+thời cùng version cũng vậy). Lỗi: `400 VALIDATION` (kể cả `bundleUrl` không phải
+HTTPS), `400 RESERVED_NAMESPACE` (`lumibase-*` không có key official),
+`400 SIGNATURE_INVALID` (chữ ký sai, key bị revoke), `409 NOT_APPROVED`,
+`403 SLUG_OWNED`. Xem
 [Marketplace › Publish flow](../features/marketplace.md#publish-flow).
 
 **Catalog marketplace công khai (#645).** `GET /api/v1/public/marketplace/extensions`,
@@ -1500,9 +1502,11 @@ key official), `400 SIGNATURE_INVALID` (chữ ký sai, key bị revoke),
 dòng `pending`/`rejected`, kèm `Cache-Control: public, max-age=60,
 stale-while-revalidate=300`, `ETag` (`304` khi khớp `If-None-Match`),
 CORS không credentials và giới hạn theo IP (`LUMIBASE_MARKETPLACE_RATE_LIMIT`).
-Lỗi: `400 INVALID_SLUG`, `400 VALIDATION` (`sort` ngoài
-`latest|name|popular`, `page`/`perPage` sai; `perPage` bị cắt ở 50),
-`404 NOT_FOUND`, `429 RATE_LIMITED`. Xem
+`manifest` là một tập con allowlist, không bao giờ là manifest đã lưu. `302` của
+download kèm `X-Bundle-Sha256`. Lỗi: `400 INVALID_SLUG`, `400 VALIDATION` (`sort`
+ngoài `latest|name|popular`, `page`/`perPage` sai; `perPage` bị cắt ở 50),
+`404 NOT_FOUND`, `409 BUNDLE_URL_NOT_HTTPS` (download một version không có bundle
+URL HTTPS), `429 RATE_LIMITED`. Xem
 [Marketplace › Public catalog API](../features/marketplace.md#public-catalog-api).
 
 ---
