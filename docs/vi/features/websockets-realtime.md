@@ -1,13 +1,13 @@
 ---
-version: 4
-lastUpdated: 2026-12-03T17:20:44.323Z
+version: 5
+lastUpdated: 2026-12-03T22:07:34.820Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 6cb53951a490a2c1
+sourceHash: 5b8478aa4a9ab73b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T17:20:44.323Z
-codeVerifiedHash: 6cb53951a490a2c1
+codeVerified: 2026-12-03T22:07:34.820Z
+codeVerifiedHash: 5b8478aa4a9ab73b
 codeVerifiedClaims: 18
 ---
 
@@ -161,6 +161,12 @@ Server gửi:
 { "type": "error", "code": "FORBIDDEN", "message": "Read access required." }
 ```
 
+```json
+{ "type": "resync", "reason": "transport-reconnected" }
+```
+
+Chỉ có ở Docker chạy nhiều replica (xem [Nhiều replica Docker](#nhiều-replica-docker)): kết nối Redis của replica cho site đó đã mất rồi có lại, nên các event publish trên replica khác trong khoảng đó không được giao. Khi nhận message này, hãy tải lại những gì màn hình đang hiển thị (danh sách, item đang mở).
+
 ## Presence, focus trường và khoá mềm
 
 Presence là điều một phiên nói về chính nó lần gần nhất: collection và item
@@ -233,6 +239,8 @@ Cách hoạt động:
 - **Phân quyền ở replica nhận.** Event từ xa đi qua cùng logic `shouldDeliver` (plane, target, allowlist collection trong ticket, filter của subscribe) như event cục bộ.
 - **Presence, focus và khoá mềm dùng chung giữa các replica.** Mỗi replica chia sẻ snapshot presence của các session của nó theo site và plane mỗi khi thay đổi, phát lại mỗi 30 s, và hỏi snapshot của các replica khác khi bắt đầu phục vụ một site và mỗi khi lấy lại channel Redis của site đó (sau khi kết nối lại). Snapshot không được làm mới trong 90 s (replica sập hoặc mất kết nối) sẽ hết hạn. `since` của khoá do replica giữ session đóng dấu, nên thứ tự giữa các replica dựa vào việc đồng hồ của chúng được đồng bộ. `LUMIBASE_REALTIME_MAX_CONNECTIONS_PER_SUBJECT` vẫn tính theo từng replica.
 - **Redis gián đoạn.** Cả hai kết nối chạy không có offline queue: khi không tới được Redis, publish liên replica bị bỏ và được đếm (`droppedPublishes`), không bao giờ bị đệm; session trên cùng replica vẫn nhận event. Client kết nối lại với backoff luỹ thừa có trần (tối đa 10 s) và subscribe lại; không có gì gửi trong lúc gián đoạn được phát lại — client cần điều đó thì dùng Change Feed hoặc notification replay. Mỗi lần chuyển trạng thái được log một lần, và `GET /health` trả về `realtime` (transport, state, bộ đếm) và chuyển sang `degraded` khi transport mất kết nối; readiness không bị ảnh hưởng.
+- **Gợi ý resync sau khi kết nối lại.** Khi kết nối subscriber trở lại và channel của site được subscribe lại, replica gửi cho mỗi session của site đó trên replica một message `{ "type": "resync", "reason": "transport-reconnected" }`. Lần subscribe đầu tiên không gửi, và khi chỉ kết nối publish kết nối lại thì cũng không gửi (không event đến nào bị mất). Client cần tải lại những gì đang hiển thị — gợi ý này chỉ báo *có thể đã thiếu gì đó*, không nói *thiếu gì*. Presence tự phục hồi (replica hỏi snapshot của các replica khác).
+- **Role worker.** Kết nối subscriber chỉ được mở khi process phục vụ site đầu tiên, nên process `worker` không giữ WebSocket nào chỉ giữ kết nối publish.
 - **Không có Redis.** Khi không đặt `REDIS_URL` (hoặc `LUMIBASE_REALTIME_TRANSPORT=memory`) hub chạy trong process y như trước: chạy một replica, hoặc ghim client của mỗi site vào một replica.
 
 Vì sao chọn Redis pub/sub thay vì Postgres `LISTEN/NOTIFY`: Docker runtime vốn đã cần Redis (cache, BullMQ, rate limiter, cron leader lock), nên không thêm thành phần mới. Payload của `NOTIFY` bị giới hạn 8000 byte, `LISTEN` cần một kết nối riêng không qua pool cho mỗi replica (không chạy được qua PgBouncer ở transaction mode), và lưu lượng realtime sẽ tranh ngân sách kết nối của database với các query. Cả hai đều at-most-once, không phát lại, nên không bên nào bền vững hơn bên kia.

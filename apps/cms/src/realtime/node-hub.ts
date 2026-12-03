@@ -18,11 +18,16 @@ import type { Server as HttpServer, IncomingMessage } from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { jwtVerify } from 'jose';
 import { nanoid } from 'nanoid';
-import { parseClientMessage, type PresenceEntry, type RealtimeEvent } from '@lumibase/contracts';
+import {
+  parseClientMessage,
+  type PresenceEntry,
+  type RealtimeEvent,
+  type ServerMessage,
+} from '@lumibase/contracts';
 import type { RealtimeEventLike } from '@lumibase/runtime';
 // Type-only, so nothing is emitted — but this module is Node-only anyway
 // (dynamically imported by `serve.ts`).
-import type { InProcessRealtimeHub } from '@lumibase/runtime/docker';
+import type { InProcessRealtimeHub, SiteReadyInfo } from '@lumibase/runtime/docker';
 import { canSubscribe, shouldDeliver, toWireMessage } from './fan-out';
 import { nextPresence, presenceEntries, visiblePresence, type PresenceState } from './presence';
 
@@ -351,12 +356,7 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
     }
     if (m.t !== 'presence' || (m.plane !== 'studio' && m.plane !== 'public') || !Array.isArray(m.entries)) return;
     const plane: Plane = m.plane;
-    const entries = (m.entries as unknown[])
-      .filter(
-        (e): e is PresenceEntry =>
-          !!e && typeof e === 'object' && typeof (e as { sessionId?: unknown }).sessionId === 'string',
-      )
-      .slice(0, PRESENCE_REMOTE_MAX_ENTRIES);
+    const entries = (m.entries as unknown[]).filter(isPresenceEntryShape).slice(0, PRESENCE_REMOTE_MAX_ENTRIES);
     let byPlane = remotePresence.get(siteId);
     if (!byPlane) {
       byPlane = new Map();
@@ -382,7 +382,10 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
       return;
     }
     const offPeer = hub.subscribePeer(siteId, (message, origin) => onPeerMessage(siteId, message, origin));
-    const offReady = hub.onSiteReady(siteId, () => syncPresence(siteId));
+    const offReady = hub.onSiteReady(siteId, (info: SiteReadyInfo) => {
+      if (info.resumed) sendResync(siteId);
+      syncPresence(siteId);
+    });
     peerSubs.set(siteId, {
       count: 1,
       unsubscribe: () => {
@@ -391,6 +394,17 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
       },
     });
     syncPresence(siteId);
+  }
+
+  /**
+   * The cross-node link for this site was lost and is back (#354): events
+   * published on other replicas in between were dropped (at-most-once, no
+   * replay). Tell this replica's sessions of the site so clients refetch what
+   * they display instead of silently showing stale data.
+   */
+  function sendResync(siteId: string): void {
+    const msg: ServerMessage = { type: 'resync', reason: 'transport-reconnected' };
+    for (const s of sessions) if (s.siteId === siteId) send(s.ws, msg);
   }
 
   function releasePeer(siteId: string): void {
@@ -501,6 +515,27 @@ async function verifyTicket(ticket: string, secretKey: Uint8Array): Promise<Tick
   } catch {
     return null;
   }
+}
+
+const optionalString = (v: unknown): boolean => v === undefined || typeof v === 'string';
+
+/**
+ * Light shape check on a presence entry from another replica: the fields
+ * `visiblePresence` and the clients read must have the right types, so a
+ * malformed peer cannot break filtering or a client. Not a full schema parse
+ * (it runs for every entry of every snapshot).
+ */
+function isPresenceEntryShape(e: unknown): e is PresenceEntry {
+  if (!e || typeof e !== 'object') return false;
+  const p = e as Record<string, unknown>;
+  if (typeof p.sessionId !== 'string' || typeof p.lastSeen !== 'string') return false;
+  if (!optionalString(p.userId) || !optionalString(p.subjectId)) return false;
+  if (!optionalString(p.collection) || !optionalString(p.itemId) || !optionalString(p.focus)) return false;
+  if (p.lock !== undefined) {
+    const lock = p.lock as { field?: unknown; since?: unknown } | null;
+    if (!lock || typeof lock !== 'object' || typeof lock.field !== 'string' || typeof lock.since !== 'string') return false;
+  }
+  return true;
 }
 
 function send(ws: WebSocket, data: unknown): void {

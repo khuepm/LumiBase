@@ -106,6 +106,12 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('notification'), payload: z.record(z.string(), z.unknown()) }),
   z.object({ type: z.literal('presence'), users: z.array(presenceEntrySchema) }),
   z.object({ type: z.literal('error'), code: z.string(), message: z.string() }),
+  /**
+   * Gap hint (#354, Docker multi-replica): the server's cross-replica link was
+   * down, so events published elsewhere in the meantime were not delivered.
+   * Clients should refetch what they display (and re-request presence).
+   */
+  z.object({ type: z.literal('resync'), reason: z.literal('transport-reconnected') }),
   z.object({ type: z.literal('ping') }),
   z.object({ type: z.literal('pong') }),
 ]);

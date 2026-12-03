@@ -1,6 +1,7 @@
 /**
  * In-memory stand-in for a Redis server's pub/sub, for tests of the realtime
- * transport (#354) where no Redis is available. Not used at runtime.
+ * transport (#354) where no Redis is available. Test-only: exported from
+ * `@lumibase/runtime/testing`, never from the production `docker` entry.
  *
  * It keeps the Redis semantics the transport depends on:
  * - a client receives a message once per channel it is SUBSCRIBEd to, however
@@ -10,18 +11,35 @@
  * - delivery is asynchronous;
  * - a dropped connection loses its subscriptions, and while it is down
  *   commands fail immediately (`enableOfflineQueue: false`);
- * - on reconnect the client emits `ready` with no subscriptions.
+ * - on reconnect the client emits `ready` with no subscriptions;
+ * - a `lazy` client starts in status `wait` and opens on `connect()`
+ *   (ioredis `lazyConnect`).
  */
 import { EventEmitter } from 'node:events';
-import type { RealtimePubSubClient } from './realtime-redis';
+import type { RealtimePubSubClient } from '../adapters/docker/realtime-redis';
 
 export class MemoryPubSubClient extends EventEmitter implements RealtimePubSubClient {
   status = 'ready';
   readonly channels = new Set<string>();
 
-  constructor(private readonly broker: MemoryPubSubBroker) {
+  /** `connect()` calls, for assertions on lazy connection. */
+  connectCalls = 0;
+
+  constructor(
+    private readonly broker: MemoryPubSubBroker,
+    options: { lazy?: boolean } = {},
+  ) {
     super();
     this.setMaxListeners(0);
+    if (options.lazy) this.status = 'wait';
+  }
+
+  async connect(): Promise<void> {
+    this.connectCalls++;
+    if (this.status !== 'wait') return;
+    this.status = 'connecting';
+    await Promise.resolve();
+    this.restore();
   }
 
   private assertReady(): void {
@@ -79,8 +97,8 @@ export class MemoryPubSubBroker {
   /** Every PUBLISH accepted, for assertions. */
   readonly published: Array<{ channel: string; message: string }> = [];
 
-  client(): MemoryPubSubClient {
-    const c = new MemoryPubSubClient(this);
+  client(options: { lazy?: boolean } = {}): MemoryPubSubClient {
+    const c = new MemoryPubSubClient(this, options);
     this.clients.add(c);
     return c;
   }
@@ -109,11 +127,11 @@ export class MemoryPubSubBroker {
 
   /** Simulate the Redis server going away. */
   goDown(): void {
-    for (const c of this.clients) c.drop();
+    for (const c of this.clients) if (c.status !== 'wait') c.drop();
   }
 
   /** Simulate the Redis server coming back; clients reconnect. */
   goUp(): void {
-    for (const c of this.clients) c.restore();
+    for (const c of this.clients) if (c.status !== 'wait') c.restore();
   }
 }

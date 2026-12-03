@@ -19,7 +19,13 @@
  * Backpressure: both connections run with `enableOfflineQueue: false`, so while
  * Redis is down a publish fails at once and is counted as dropped — nothing is
  * buffered. Reconnects use capped exponential backoff with jitter; on every
- * `ready` the subscriber re-subscribes the sites it currently needs.
+ * `ready` the subscriber re-subscribes the sites it currently needs, and the
+ * hub is told those sites `resumed` (a gap in remote events is possible) so it
+ * can send its sessions a resync hint.
+ *
+ * The subscriber connection is opened lazily, on the first `subscribeSite`: a
+ * process that never serves a WebSocket (the worker role) only holds the
+ * publisher connection.
  */
 import Redis from 'ioredis';
 import type { RealtimeTransportStatus } from '../../interfaces/realtime';
@@ -38,6 +44,11 @@ export interface RealtimePubSubClient {
   on(event: string, listener: (...args: unknown[]) => void): unknown;
   quit(): Promise<unknown>;
   disconnect(): void;
+  /**
+   * Open a client created with `lazyConnect` (status `wait`). Optional: a
+   * client without it is expected to connect on its own.
+   */
+  connect?(): Promise<unknown>;
 }
 
 export interface RedisRealtimeTransportOptions {
@@ -59,6 +70,11 @@ export class RedisRealtimeTransport implements RealtimeTransport {
   private readonly maxBytes: number;
   private readonly logger: Pick<Console, 'warn' | 'info'>;
   private readonly sites = new Set<string>();
+  /** Sites whose channel is subscribed on the current subscriber connection. */
+  private readonly readySites = new Set<string>();
+  /** Sites that lost their subscription and are owed a `resumed` ready. */
+  private readonly gapSites = new Set<string>();
+  private subscriberEverReady = false;
   private nodeId = '';
   private sink: RealtimeTransportSink | undefined;
   private closed = false;
@@ -78,9 +94,13 @@ export class RedisRealtimeTransport implements RealtimeTransport {
     this.sink = sink;
     this.subscriber.on('message', (channel, message) => this.onMessage(String(channel), String(message)));
     this.subscriber.on('ready', () => {
+      this.subscriberEverReady = true;
       this.resubscribeAll();
       this.observeState();
     });
+    // A dropped subscriber connection loses every subscription: whatever other
+    // nodes publish until the resubscribe completes is never received.
+    this.subscriber.on('close', () => this.markGap());
     // A publisher that comes up after the subscriber can now send what the
     // sites' owners wanted to send (presence sync requests).
     this.publisher.on('ready', () => this.notifyReady([...this.sites]));
@@ -91,7 +111,10 @@ export class RedisRealtimeTransport implements RealtimeTransport {
       client.on('close', () => this.observeState());
       client.on('ready', () => this.observeState());
     }
-    if (this.subscriber.status === 'ready') this.resubscribeAll();
+    if (this.subscriber.status === 'ready') {
+      this.subscriberEverReady = true;
+      this.resubscribeAll();
+    }
   }
 
   publish(siteId: string, envelope: RealtimeEnvelope): void {
@@ -119,6 +142,14 @@ export class RedisRealtimeTransport implements RealtimeTransport {
 
   subscribeSite(siteId: string): void {
     this.sites.add(siteId);
+    if (this.subscriber.status === 'wait') {
+      // Lazy subscriber: first site served by this process. `ready` follows.
+      this.subscriber.connect?.().catch(() => {});
+      return;
+    }
+    // Sessions that arrive while a once-connected subscriber is down have
+    // already missed remote events by the time it comes back.
+    if (this.subscriber.status !== 'ready' && this.subscriberEverReady) this.gapSites.add(siteId);
     if (this.subscriber.status === 'ready') {
       // A failure here is repaired by the resubscribe on the next `ready`.
       this.subscriber
@@ -130,6 +161,8 @@ export class RedisRealtimeTransport implements RealtimeTransport {
 
   unsubscribeSite(siteId: string): void {
     this.sites.delete(siteId);
+    this.readySites.delete(siteId);
+    this.gapSites.delete(siteId);
     if (this.subscriber.status === 'ready') {
       this.subscriber.unsubscribe(this.channelOf(siteId)).catch(() => {});
     }
@@ -142,7 +175,15 @@ export class RedisRealtimeTransport implements RealtimeTransport {
   async close(): Promise<void> {
     this.closed = true;
     this.sites.clear();
-    await Promise.allSettled([this.publisher.quit(), this.subscriber.quit()]);
+    this.readySites.clear();
+    this.gapSites.clear();
+    // A lazy subscriber that never connected has nothing to QUIT (and a QUIT
+    // would open the connection first).
+    if (this.subscriber.status === 'wait') this.subscriber.disconnect();
+    await Promise.allSettled([
+      this.publisher.quit(),
+      this.subscriber.status === 'wait' || this.subscriber.status === 'end' ? Promise.resolve() : this.subscriber.quit(),
+    ]);
   }
 
   private channelOf(siteId: string): string {
@@ -158,15 +199,31 @@ export class RedisRealtimeTransport implements RealtimeTransport {
       .catch(() => {});
   }
 
-  /** Tell the hub these sites can exchange messages now (both links up). */
+  /** Move every subscribed site to the gap set (subscriber connection lost). */
+  private markGap(): void {
+    if (this.closed) return;
+    for (const siteId of this.readySites) this.gapSites.add(siteId);
+    this.readySites.clear();
+  }
+
+  /**
+   * Tell the hub these sites can exchange messages now (both links up).
+   * `resumed` is set once for a site after it lost its subscription.
+   */
   private notifyReady(sites: string[]): void {
     if (this.closed || this.publisher.status !== 'ready' || this.subscriber.status !== 'ready') return;
-    for (const siteId of sites) if (this.sites.has(siteId)) this.sink?.siteReady?.(siteId);
+    for (const siteId of sites) {
+      if (!this.sites.has(siteId)) continue;
+      const resumed = this.gapSites.delete(siteId);
+      this.readySites.add(siteId);
+      this.sink?.siteReady?.(siteId, { resumed });
+    }
   }
 
   private currentState(): State {
     const p = this.publisher.status;
-    const s = this.subscriber.status;
+    // An idle lazy subscriber (no site served yet) is not a fault.
+    const s = this.subscriber.status === 'wait' ? 'ready' : this.subscriber.status;
     if (p === 'ready' && s === 'ready') return 'connected';
     if (this.lastState === 'connecting' && (p === 'connecting' || p === 'connect' || p === 'wait')) {
       return 'connecting';
@@ -241,8 +298,11 @@ export function realtimeRetryDelay(times: number, baseMs = 200, maxMs = 10_000):
 
 export interface RealtimeTransportEnvOptions {
   logger?: Pick<Console, 'warn' | 'info'>;
-  /** Override client construction (tests). */
-  createClient?: (url: string) => RealtimePubSubClient;
+  /**
+   * Override client construction (tests). `lazy` is `true` for the subscriber,
+   * which the transport opens with `connect()` on the first site subscription.
+   */
+  createClient?: (url: string, lazy: boolean) => RealtimePubSubClient;
 }
 
 /**
@@ -279,16 +339,18 @@ export function createRealtimeTransportFromEnv(
   }
   const make =
     options.createClient ??
-    ((u: string) =>
+    ((u: string, lazy: boolean) =>
       new Redis(u, {
         enableOfflineQueue: false,
         maxRetriesPerRequest: 0,
         autoResubscribe: false,
+        lazyConnect: lazy,
         retryStrategy: (times: number) => realtimeRetryDelay(times),
       }) as unknown as RealtimePubSubClient);
   return new RedisRealtimeTransport({
-    publisher: make(url),
-    subscriber: make(url),
+    publisher: make(url, false),
+    // Opened on the first site subscription (see `subscribeSite`).
+    subscriber: make(url, true),
     channelPrefix: env.LUMIBASE_REALTIME_CHANNEL_PREFIX || DEFAULT_REALTIME_CHANNEL_PREFIX,
     logger,
   });

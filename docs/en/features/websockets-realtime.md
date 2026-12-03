@@ -1,10 +1,10 @@
 ---
-version: 4
-lastUpdated: 2026-12-03T17:20:44.323Z
+version: 5
+lastUpdated: 2026-12-03T22:07:34.820Z
 sourceLang: en
-contentHash: 6cb53951a490a2c1
-codeVerified: 2026-12-03T17:20:44.323Z
-codeVerifiedHash: 6cb53951a490a2c1
+contentHash: 5b8478aa4a9ab73b
+codeVerified: 2026-12-03T22:07:34.820Z
+codeVerifiedHash: 5b8478aa4a9ab73b
 codeVerifiedClaims: 18
 ---
 
@@ -158,6 +158,12 @@ Server messages:
 { "type": "error", "code": "FORBIDDEN", "message": "Read access required." }
 ```
 
+```json
+{ "type": "resync", "reason": "transport-reconnected" }
+```
+
+Docker with several replicas only (see [Multiple Docker replicas](#multiple-docker-replicas)): the replica's Redis link for the site was lost and is back, so events published on other replicas in between were not delivered. Refetch what the screen shows (lists, the open item) when you receive it.
+
 ## Presence, field focus and soft locks
 
 Presence is what a session last said about itself: the collection and item it
@@ -230,6 +236,8 @@ How it behaves:
 - **Permissions on the receiving replica.** A remote event goes through the same `shouldDeliver` matching (plane, target, ticket collection allowlist, subscribe filter) as a local one.
 - **Presence, focus and soft locks are cross-replica.** Each replica shares a snapshot of its sessions' presence per site and plane whenever it changes, re-announces it every 30 s, and asks for the others' snapshots when it starts serving a site and again whenever it regains the site's Redis channel (after a reconnect). A snapshot not refreshed for 90 s (a crashed or partitioned replica) expires. Lock `since` is stamped by the replica that holds the session, so ordering across replicas relies on their clocks being in sync. `LUMIBASE_REALTIME_MAX_CONNECTIONS_PER_SUBJECT` stays per replica.
 - **Redis outage.** Both connections run without an offline queue: while Redis is unreachable, cross-replica publishes are dropped and counted (`droppedPublishes`), never buffered; sessions on the same replica keep receiving events. The clients reconnect with capped exponential backoff (up to 10 s) and resubscribe; nothing sent during the outage is replayed — clients that need it use the Change Feed or notification replay. Each transition is logged once, and `GET /health` reports `realtime` (transport, state, counters) and turns `degraded` while the transport is down; readiness is not affected.
+- **Resync hint after a reconnect.** When the subscriber connection comes back and the site's channel is subscribed again, the replica sends each of its sessions of that site one `{ "type": "resync", "reason": "transport-reconnected" }` message. The first subscribe sends none, and a reconnect of the publishing connection alone sends none (no incoming event was lost). Clients are expected to refetch what they display — the hint says *something may be missing*, not *what*. Presence recovers on its own (the replica asks for the others' snapshots).
+- **Worker role.** The subscriber connection is opened on the first site a process serves, so a `worker` process that never holds a WebSocket only keeps the publishing connection.
 - **No Redis.** With `REDIS_URL` unset (or `LUMIBASE_REALTIME_TRANSPORT=memory`) the hub is in-process exactly as before: run a single replica, or pin each site's clients to one replica.
 
 Why Redis pub/sub and not Postgres `LISTEN/NOTIFY`: Redis is already required by the Docker runtime (cache, BullMQ, rate limiter, cron leader lock), so it adds no moving part. `NOTIFY` payloads are capped at 8000 bytes, `LISTEN` needs a dedicated non-pooled connection per replica (it does not work through PgBouncer in transaction mode), and realtime traffic would compete with queries for the database's connection budget. Both are at-most-once without replay, so neither offers durability the other lacks.

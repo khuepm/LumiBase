@@ -18,7 +18,7 @@ import {
   DEFAULT_REALTIME_CHANNEL_PREFIX,
   type RealtimePubSubClient,
 } from '../adapters/docker/realtime-redis';
-import { MemoryPubSubBroker } from '../adapters/docker/realtime-memory-broker';
+import { MemoryPubSubBroker } from '../testing/realtime-memory-broker';
 import type { RealtimeEventLike } from '../interfaces/realtime';
 
 const quietLogger = { warn: () => {}, info: () => {} };
@@ -316,15 +316,87 @@ describe('multi-node realtime hub — failure handling (in-memory broker)', () =
   it('signals site-ready after the subscribe is acknowledged and again after a reconnect', async () => {
     const backend = memoryBackend();
     const hub = makeHub(backend, 'node-a');
-    let ready = 0;
-    hub.onSiteReady('site-1', () => ready++);
+    const ready: boolean[] = [];
+    hub.onSiteReady('site-1', (info) => ready.push(info.resumed));
     const off = hub.subscribe('site-1', () => {});
-    await until(() => ready === 1);
+    await until(() => ready.length === 1);
+    expect(ready).toEqual([false]); // first subscribe: no gap
     backend.broker.goDown();
     backend.broker.goUp();
-    await until(() => ready >= 2);
+    await until(() => ready.length >= 2);
+    // The subscription was lost and is back: a gap in remote events.
+    expect(ready.slice(1)).toContain(true);
+    expect(ready.filter(Boolean)).toHaveLength(1); // reported once per gap
     off();
     await hub.detachTransport();
+  });
+
+  it('a publisher-only reconnect is not reported as a gap', async () => {
+    const backend = memoryBackend();
+    const publisher = backend.broker.client();
+    const hub = new InProcessRealtimeHub({ nodeId: 'node-a' });
+    hub.attachTransport(
+      new RedisRealtimeTransport({ publisher, subscriber: backend.broker.client(), logger: quietLogger }),
+    );
+    const ready: boolean[] = [];
+    hub.onSiteReady('site-1', (info) => ready.push(info.resumed));
+    hub.subscribe('site-1', () => {});
+    await until(() => ready.length === 1);
+    publisher.drop();
+    publisher.restore();
+    await until(() => ready.length === 2);
+    // Local sessions missed nothing: the subscriber stayed subscribed.
+    expect(ready).toEqual([false, false]);
+    await hub.detachTransport();
+  });
+
+  it('a site subscribed while a once-connected subscriber is down resumes with a gap', async () => {
+    const backend = memoryBackend();
+    const hub = makeHub(backend, 'node-a');
+    hub.subscribe('site-0', () => {});
+    await backend.settle();
+    const ready: boolean[] = [];
+    hub.onSiteReady('site-1', (info) => ready.push(info.resumed));
+    backend.broker.goDown();
+    hub.subscribe('site-1', () => {});
+    backend.broker.goUp();
+    await until(() => ready.length === 1);
+    expect(ready).toEqual([true]);
+    await hub.detachTransport();
+  });
+
+  it('opens a lazy subscriber connection only on the first site subscription', async () => {
+    const backend = memoryBackend();
+    const subscriber = backend.broker.client({ lazy: true });
+    const hub = new InProcessRealtimeHub({ nodeId: 'worker' });
+    hub.attachTransport(
+      new RedisRealtimeTransport({ publisher: backend.broker.client(), subscriber, logger: quietLogger }),
+    );
+    // A worker-role process only publishes: no subscriber connection.
+    hub.publish('site-1', event('posts'));
+    expect(subscriber.status).toBe('wait');
+    expect(subscriber.connectCalls).toBe(0);
+    expect(hub.transportStatus()).toMatchObject({ state: 'connected', publishedRemote: 1 });
+
+    const ready: boolean[] = [];
+    hub.onSiteReady('site-1', (info) => ready.push(info.resumed));
+    hub.subscribe('site-1', () => {});
+    await until(() => ready.length === 1);
+    expect(subscriber.connectCalls).toBe(1);
+    expect(subscriber.channels.has(`${DEFAULT_REALTIME_CHANNEL_PREFIX}site-1`)).toBe(true);
+    expect(ready).toEqual([false]);
+    await hub.detachTransport();
+  });
+
+  it('closing a transport whose lazy subscriber never connected does not open it', async () => {
+    const backend = memoryBackend();
+    const subscriber = backend.broker.client({ lazy: true });
+    const hub = new InProcessRealtimeHub({ nodeId: 'worker' });
+    hub.attachTransport(
+      new RedisRealtimeTransport({ publisher: backend.broker.client(), subscriber, logger: quietLogger }),
+    );
+    await hub.detachTransport();
+    expect(subscriber.connectCalls).toBe(0);
   });
 
   it('drops an oversized cross-node publish but still delivers it locally', async () => {
