@@ -1,11 +1,11 @@
 ---
-version: 8
-lastUpdated: 2026-12-03T23:08:49.110Z
+version: 10
+lastUpdated: 2026-12-03T23:25:24.442Z
 sourceLang: vi
-contentHash: ceba4209ff61847c
-codeVerified: 2026-12-03T23:08:49.110Z
-codeVerifiedHash: ceba4209ff61847c
-codeVerifiedClaims: 56
+contentHash: 7ab9f5e70d32ac7f
+codeVerified: 2026-12-03T23:25:24.442Z
+codeVerifiedHash: 7ab9f5e70d32ac7f
+codeVerifiedClaims: 70
 ---
 
 # Marketplace cho Extensions
@@ -116,14 +116,45 @@ công khai cho tới khi moderator duyệt (`/submissions/:id/review`) **và** m
 
 ## Verification flow
 
-Khi `POST /install`:
+Khi `POST /install` (và mọi đường cài đặt khác — xem bên dưới):
 
-1. Fetch bundle từ `bundleUrl` (R2/S3/external).
-2. Recompute SHA-256 → so sánh với `bundleSha256`.
+1. Tải bundle từ `bundleUrl` qua bộ tải đã gia cố (xem [Tải bundle an toàn](#tải-bundle-an-toàn)).
+2. Tính lại SHA-256 → so sánh với `bundleSha256` của **dòng đã publish**. Khác → `409 BUNDLE_DIGEST_MISMATCH`.
 3. Lookup `publisherKeyId` trong `lumibase_publisher_keys`, rồi tới `MARKETPLACE_PUBLIC_KEYS` (xem [Public keys registry](#public-keys-registry)).
 4. Verify `signature` qua `crypto.subtle.verify(algorithm, key, signatureBytes, sha256Bytes)`.
-5. Nếu thất bại → reject install, không mount.
+5. Nếu thất bại → reject install, không mount, không ghi dòng cài cho site.
 6. Nếu thành công → ghi extension vào DB cho `siteId` hiện tại với `enabled: false` mặc định, admin enable thủ công.
+
+Việc kiểm lại hash + chữ ký đối chiếu với dòng đã publish (#647) chạy **tại thời điểm cài**, không chỉ lúc publish, ở mọi đường:
+`POST /marketplace/extensions/:slug/install`, `POST /extensions` (CRUD chung), reconciler tự cài extension official, và khi admin bật `enabled=true` cho một extension đang tắt. Sandbox cũng tải bundle qua cùng bộ tải khi load.
+
+Lỗi bundle (tải bị từ chối, hoặc hash khác bản publish) **luôn** chặn cài, kể cả khi `LUMIBASE_EXT_SIGNATURE_POLICY=warn` — `warn` chỉ nới lỏng chữ ký bị thiếu, không bao giờ nới lỏng một bundle không phải bản đã publish.
+
+### Tải bundle an toàn
+
+`bundleUrl` là URL ngoài do publisher kiểm soát, nên mỗi lần CMS tải bundle đều đi qua cùng một hàm (`apps/cms/src/services/bundle-fetch.ts`):
+
+| Kiểm tra | Quy tắc | Mã lỗi |
+|----------|---------|--------|
+| Scheme | Chỉ `https:`, cổng 443, không có userinfo trong URL | `400 BUNDLE_URL_NOT_HTTPS` / `400 BUNDLE_URL_INVALID` |
+| Host allowlist | Nếu đặt `LUMIBASE_EXT_BUNDLE_HOSTS`, URL đầu **và mọi bước redirect** phải khớp (`host` hoặc `*.suffix`) | `400 BUNDLE_HOST_NOT_ALLOWED` |
+| SSRF | IP literal và mọi địa chỉ mà tên miền phân giải ra phải là public unicast: chặn loopback, RFC 1918, link-local, CGNAT, metadata (`169.254.169.254`, `100.100.100.200`), ULA/link-local IPv6, IPv4-mapped/NAT64/6to4 trỏ vào dải private, `localhost`, `*.internal`, `*.local`, tên một nhãn | `400 BUNDLE_SSRF_BLOCKED` |
+| Redirect | Tự theo (`redirect: 'manual'`), tối đa 3 bước, mỗi bước kiểm lại toàn bộ; hạ cấp HTTPS → HTTP bị chặn | `502 BUNDLE_TOO_MANY_REDIRECTS` |
+| Thời gian | Một deadline cho cả lượt tải (mọi bước + body), mặc định 10 s (`LUMIBASE_EXT_BUNDLE_TIMEOUT_MS`) | `504 BUNDLE_TIMEOUT` |
+| Kích thước | Mặc định 5 MB (`LUMIBASE_EXT_BUNDLE_MAX_BYTES`, trần 25 MB). `Content-Length` lớn hơn → từ chối trước khi đọc; body được đọc theo stream và huỷ ngay khi vượt, không bao giờ đọc hết vào bộ nhớ Worker | `413 BUNDLE_TOO_LARGE` |
+| Content-Type | `application/javascript`, `text/javascript` hoặc `application/octet-stream` | `415 BUNDLE_CONTENT_TYPE` |
+| Archive | Bundle là một ES module duy nhất; không có đường giải nén nào trong LumiBase. Bytes là zip/gzip/tar/xz/zstd/7z/rar/bzip2 bị từ chối, nên path traversal, symlink và zip bomb không thể xảy ra | `415 BUNDLE_ARCHIVE_REFUSED` |
+| Host sập | Lỗi mạng/DNS, hoặc host trả status khác 2xx | `502 BUNDLE_UNREACHABLE` / `502 BUNDLE_UPSTREAM_STATUS` |
+
+Trên Node/Docker, `serve.ts` đăng ký một transport ghim kết nối: `lookup` của socket tự phân giải tên và chỉ trao cho socket địa chỉ public, nên một câu trả lời DNS-rebinding (TTL 0: public lúc kiểm, private lúc kết nối) cũng bị chặn (`BUNDLE_SSRF_BLOCKED`). Transport này yêu cầu `Accept-Encoding: identity` và từ chối body đã nén (`415 BUNDLE_CONTENT_ENCODING`). Khi đặt `HTTPS_PROXY`, proxy là điểm kết nối và là lớp kiểm soát egress, nên CMS giữ `fetch` (kiểm tra DNS trước khi kết nối vẫn chạy). Trên Workers dùng `fetch` của runtime (Workers không có module DNS và không có đường tới mạng private của bạn); giới hạn kích thước tính trên bytes đã giải nén nên compression bomb vẫn bị cắt.
+
+### Integrity failure
+
+Khi bytes tại `bundleUrl` không còn khớp `bundleSha256` của dòng đã publish (bundle bị thay sau khi publish), lượt cài bị từ chối với `409 BUNDLE_DIGEST_MISMATCH` và dòng publish được đóng dấu `integrity_failed_at` (migration `0059`). Dòng có dấu bị ẩn khỏi catalog (kể cả catalog công khai) và không cài được nữa; nếu listing còn version cũ hợp lệ thì version đó trở thành latest. CMS ghi một dòng log `[marketplace] integrity failure: <name>@<version> …` để cảnh báo dựa trên log.
+
+Gỡ dấu là quyết định của moderator sau khi điều tra (`UPDATE lumibase_extensions SET integrity_failed_at = NULL WHERE id = '<id>';`). Thông thường bundle sửa được phát hành dưới version mới — version đã publish là bất biến, publish lại cùng version với bytes khác vẫn là `409 VERSION_IMMUTABLE`.
+
+Nên dùng URL bất biến cho `bundleUrl`: asset của GitHub Release theo tag, hoặc object R2/S3 có version hay hash trong đường dẫn. URL trỏ tới branch (`main`) hay `latest` có thể đổi nội dung bất cứ lúc nào và sẽ làm listing bị đóng dấu. GitHub Release redirect sang `objects.githubusercontent.com` / `release-assets.githubusercontent.com`; khi dùng `LUMIBASE_EXT_BUNDLE_HOSTS` hãy liệt kê cả các host đó.
 
 ## Publish flow
 

@@ -71,6 +71,19 @@ async function main() {
   // its own Docker runtime, so every process ended up with two — two Redis
   // connections, two pg pools — and discarded one on the first request.
   setRuntimeFactory(() => runtime);
+  // Extension bundle downloads (#647): on Node, pin each connection to the
+  // address that passed the SSRF check (closes the DNS-rebinding window that
+  // `fetch` leaves open). Workers keep `fetch` — they have no DNS module and
+  // no route to this host's private network. Behind an egress proxy
+  // (HTTPS_PROXY) the proxy is the connection point and the egress control,
+  // so `fetch` is kept there too; the pre-connect DNS check still runs.
+  if (!(process.env.HTTPS_PROXY || process.env.https_proxy)) {
+    const [{ setBundleTransport }, { createNodeBundleTransport }] = await Promise.all([
+      import('./services/bundle-fetch'),
+      import('./services/bundle-fetch-node'),
+    ]);
+    setBundleTransport(await createNodeBundleTransport());
+  }
   // ── Request-path RLS scope (B130) ───────────────────────────────────────
   //
   // Validates LUMIBASE_DB_RLS for every process role. With `enforce` it

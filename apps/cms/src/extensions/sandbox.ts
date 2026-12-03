@@ -28,6 +28,7 @@
 
 import type { Database } from '@lumibase/database';
 import { guardedFetch, validateOutboundUrl } from '../services/ssrf-guard';
+import { BundleFetchError, bundleFetchPolicyFromEnv, fetchBundle, type BundleFetchEnv } from '../services/bundle-fetch';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import {
   acquireExtensionProcess, ctxDispatcher, evictExtensionProcesses, evictOtherExtensionDigests, processKey, remoteModule, resolveExtensionRuntime,
@@ -398,11 +399,27 @@ export class ExtensionSandbox {
     // Only reachable for a `data:` URL that passed the trust policy (which
     // refuses them in production): decoded locally, no network.
     if (bundleUrl.startsWith('data:')) return decodeDataUrl(bundleUrl);
-    const res = await guardedFetch(bundleUrl, { redirect: 'error' }, { allowLocalhost: isLoopbackUrl(bundleUrl), allowPrivateNetwork: isLoopbackUrl(bundleUrl) });
-    if (!res.ok) throw new SandboxLoadError(bundleUrl, `bundle download failed with HTTP ${res.status}`);
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    if (bytes.byteLength > MAX_REMOTE_BUNDLE_BYTES) throw new SandboxLoadError(bundleUrl, 'bundle is larger than 5 MB');
-    return bytes;
+    // A loopback origin is the local dev server, already gated by the trust
+    // policy (EXTENSION_BUNDLE_ORIGINS, refused in production).
+    if (isLoopbackUrl(bundleUrl)) {
+      const res = await guardedFetch(bundleUrl, { redirect: 'error' }, { allowLocalhost: true, allowPrivateNetwork: true });
+      if (!res.ok) throw new SandboxLoadError(bundleUrl, `bundle download failed with HTTP ${res.status}`);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (bytes.byteLength > MAX_REMOTE_BUNDLE_BYTES) throw new SandboxLoadError(bundleUrl, 'bundle is larger than 5 MB');
+      return bytes;
+    }
+    // Everything else: the same hardened download as install time (#647) —
+    // https only, per-hop redirect checks, SSRF on resolved addresses,
+    // streamed size cap, deadline, content-type and archive refusal.
+    try {
+      const fetched = await fetchBundle(bundleUrl, {
+        policy: bundleFetchPolicyFromEnv(this.env as BundleFetchEnv),
+      });
+      return fetched.bytes;
+    } catch (err) {
+      if (err instanceof BundleFetchError) throw new SandboxLoadError(bundleUrl, `${err.code}: ${err.message}`);
+      throw err;
+    }
   }
 
   /** Evict an extension from the cache (e.g. after update), and end its host processes. */

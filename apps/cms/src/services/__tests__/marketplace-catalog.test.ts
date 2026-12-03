@@ -89,6 +89,7 @@ function row(overrides: Partial<ExtensionRow>): ExtensionRow {
     yankedReason: null,
     unpublishedAt: null,
     deprecated: null,
+    integrityFailedAt: null,
     ...overrides,
   };
 }

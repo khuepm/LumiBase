@@ -1,0 +1,16 @@
+-- 0059_extension_integrity_failed_at — flag a published bundle that failed install-time re-verification (#647, epic #643 M04).
+--
+-- Install, official auto-install and enable now download the bundle again and
+-- compare its SHA-256 with the published row. When the bytes at `bundle_url`
+-- differ from `bundle_sha256` (the bundle was swapped after publish), the
+-- install is refused and the published row is stamped here. The catalog and
+-- every install path skip a stamped row (`listableWhere`).
+--
+-- Additive, nullable, no backfill, re-runnable (IF NOT EXISTS). RLS unchanged.
+--
+-- Clearing a stamp is a moderator decision after investigation:
+--   UPDATE lumibase_extensions SET integrity_failed_at = NULL WHERE id = '<row id>';
+-- A fixed bundle normally ships as a new version instead (a published version is immutable).
+--
+-- Rollback: ALTER TABLE "lumibase_extensions" DROP COLUMN IF EXISTS "integrity_failed_at";
+ALTER TABLE "lumibase_extensions" ADD COLUMN IF NOT EXISTS "integrity_failed_at" timestamp;

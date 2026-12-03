@@ -1,4 +1,4 @@
--- 0059_marketplace_version_lifecycle — yank / unpublish / deprecate (#646, epic #643 M03).
+-- 0060_marketplace_version_lifecycle — yank / unpublish / deprecate (#646, epic #643 M03).
 --
 -- Additive, nullable, no backfill, re-runnable (IF NOT EXISTS). Rows keep their
 -- `published_at` when yanked or unpublished, so the partial unique index from

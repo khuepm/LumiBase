@@ -476,6 +476,14 @@ export const extensions = pgTable(
     unpublishedAt: timestamp('unpublished_at'),
     /** Listing-level `{ since, message, replacedBy? }`, mirrored on every row of the slug. */
     deprecated: jsonb('deprecated'),
+    /**
+     * Set when an install-time re-verification (#647) downloaded bytes whose
+     * SHA-256 differs from this published row's `bundle_sha256`: the bundle at
+     * `bundle_url` was swapped after publish. A flagged row is hidden from the
+     * catalog and refused at install until a moderator clears it; a fixed
+     * bundle ships as a new version.
+     */
+    integrityFailedAt: timestamp('integrity_failed_at'),
   },
   (t) => ({
     siteNameIdx: index('extensions_site_name_idx').on(t.siteId, t.name),

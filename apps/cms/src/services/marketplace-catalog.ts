@@ -127,7 +127,9 @@ export function isHttpsUrl(value: string): boolean {
 /**
  * Rows the catalog may show: global, published, and either a direct publish
  * (`submission_status` null) or an approved submission. A `pending`/`rejected`
- * submission is never listed, even if it once carried a `published_at`.
+ * submission is never listed, even if it once carried a `published_at`. A row
+ * whose bundle failed install-time integrity re-verification
+ * (`integrity_failed_at`, #647) is hidden and not installable either.
  */
 export function listableWhere(...extra: Array<SQL | undefined>): SQL | undefined {
   return and(
@@ -138,6 +140,7 @@ export function listableWhere(...extra: Array<SQL | undefined>): SQL | undefined
     // from every catalog read, install and /updates offer.
     isNull(extensions.yankedAt),
     isNull(extensions.unpublishedAt),
+    isNull(extensions.integrityFailedAt),
     ...extra,
   );
 }
@@ -145,13 +148,14 @@ export function listableWhere(...extra: Array<SQL | undefined>): SQL | undefined
 /** In-memory mirror of {@link listableWhere} (defence in depth on read). */
 export function isListable(
   row: Pick<ExtensionRow, 'siteId' | 'publishedAt' | 'submissionStatus'> &
-    Partial<Pick<ExtensionRow, 'yankedAt' | 'unpublishedAt'>>,
+    Partial<Pick<ExtensionRow, 'yankedAt' | 'unpublishedAt' | 'integrityFailedAt'>>,
 ): boolean {
   return (
     row.siteId === null &&
     row.publishedAt !== null &&
     !row.yankedAt &&
     !row.unpublishedAt &&
+    (row.integrityFailedAt ?? null) === null &&
     (row.submissionStatus === null || row.submissionStatus === 'approved')
   );
 }

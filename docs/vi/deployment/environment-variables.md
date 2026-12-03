@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 32
-lastUpdated: 2026-12-03T22:08:46.423Z
+version: 33
+lastUpdated: 2026-12-03T23:25:28.283Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 55f66d92210d19cc
+sourceHash: 7068a693ce9a523f
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T22:08:46.423Z
-codeVerifiedHash: 55f66d92210d19cc
-codeVerifiedClaims: 108
+codeVerified: 2026-12-03T23:25:28.283Z
+codeVerifiedHash: 7068a693ce9a523f
+codeVerifiedClaims: 114
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -56,6 +56,9 @@ trong build artifact.
 | `LUMIBASE_ADMIN_REQUIRE_MFA` | ✗ | **bật ở production** khi có khoá mã hoá, tắt ở nơi khác | Wizard setup có gắn policy `enforceTfa` "Administrator MFA" vào role Administrator hay không (#987), để admin đầu tiên đăng ký yếu tố thứ hai trước khi dùng Studio. `true` / `1` / `yes` bật (passkey dùng được khi không có khoá mã hoá), `false` / `0` / `no` tắt. Chỉ đọc một lần, lúc setup. |
 | `EXTENSION_RUNTIME` | ✗ (Node/Docker) | **`process` ở production**, `in-process` ở nơi khác | Nơi extension phía server chạy (#990, ADR-015). `process`: mỗi extension trong child process riêng với môi trường rỗng và permission model của Node; các lời gọi `ctx` của nó do CMS kiểm. `in-process`: trong process của CMS. Bị bỏ qua trên Cloudflare Workers (luôn chạy trong process). |
 | `LUMIBASE_EGRESS_RESTRICTED` | ✗ | tắt | Đặt `true` khi lưu lượng ra ngoài của CMS không còn chạm được tới metadata của cloud hay mạng private (#1009, ADR-015). Helm chart tự đặt nó cùng `networkPolicy.egress.restrict`; ở nơi khác, đặt nó sau khi đã thêm rule firewall, mạng Docker hoặc egress proxy. Nếu thiếu, production có `EXTENSION_BUNDLE_ORIGINS` sẽ ghi cảnh báo lúc khởi động và `lumibase doctor --security` báo `extension-egress-unrestricted`. Nó chỉ ghi nhận sự việc, tự nó không giới hạn gì. |
+| `LUMIBASE_EXT_BUNDLE_HOSTS` | ✗ | (không đặt = mọi host public) | Danh sách pattern host phân tách bằng dấu phẩy (`cdn.example.com`, `*.example.com`) mà `bundleUrl` của extension **và mọi bước redirect** phải khớp (#647). Không có trong danh sách → `400 BUNDLE_HOST_NOT_ALLOWED`. Liệt kê cả đích redirect (GitHub Releases → `objects.githubusercontent.com`, `release-assets.githubusercontent.com`). Xem [Marketplace › Tải bundle an toàn](../features/marketplace.md#tải-bundle-an-toàn). |
+| `LUMIBASE_EXT_BUNDLE_MAX_BYTES` | ✗ | `5242880` (5 MB) | Kích thước bundle extension lớn nhất mà CMS tải (#647); trần 25 MB. Đọc theo stream và huỷ khi vượt → `413 BUNDLE_TOO_LARGE`. |
+| `LUMIBASE_EXT_BUNDLE_TIMEOUT_MS` | ✗ | `10000` | Một deadline cho một lượt tải bundle extension, gồm mọi bước redirect và body (#647); trần 60000. Quá hạn → `504 BUNDLE_TIMEOUT`. |
 | `PASSWORD_HASH_SCHEME` | ✗ | **`scrypt` trên Node/Docker**, `pbkdf2` trên Workers | Scheme cho hash mật khẩu mới (B230): `scrypt` (memory-hard, N=2^15 r=8 p=3) hoặc `pbkdf2`. Khi đăng nhập, mật khẩu lưu bằng scheme khác hoặc chi phí thấp hơn sẽ được băm lại. Mọi hash đã lưu đều xác minh được trên mọi runtime; trên Workers scrypt chạy bằng JavaScript (~300 ms CPU mỗi lần đăng nhập), nên chỉ đặt `scrypt` ở đó khi gói của bạn có giới hạn CPU đủ cho nó. |
 | `PASSWORD_PBKDF2_ITERATIONS` | ✗ | `100000` | Mức chi phí PBKDF2 cho hash mới khi scheme là `pbkdf2`, 100.000–2.000.000; khi đăng nhập, mật khẩu cũ được băm lại lên mức này (#994). Hash PBKDF2 mới trên Cloudflare Workers giữ ở 100.000 (giới hạn của Web Crypto), nhưng Workers xác minh hash nhiều vòng hơn bằng JavaScript, nên chuyển database sang đó không khoá ai (B230). |
 | `API_KEY_DEFAULT_TTL_DAYS` | ✗ | `90` | Thời hạn của API key tạo mà không có `expiresAt` (#994). `0` khôi phục mặc định cũ là không bao giờ hết hạn; `"expiresAt": null` tường minh luôn tạo key không hết hạn. |
