@@ -21,6 +21,7 @@
  * set from the table and a second concurrent DELETE simply finds fewer rows.
  */
 import { sql } from 'drizzle-orm';
+import { sitePass, type SiteWorkGate } from '../platform/tenant-state';
 import { collections, type Database } from '@lumibase/database';
 import { AuditLogger } from '../modules/audit/logger';
 
@@ -47,6 +48,8 @@ export function parseRevisionRetention(meta: unknown): RevisionRetentionPolicy |
 
 export interface RevisionRetentionDeps {
   db: Database;
+  /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+  tenantGate?: SiteWorkGate;
 }
 
 /** Prune one collection; returns the number of revisions deleted. */
@@ -111,9 +114,11 @@ export async function sweepRevisionRetention(
     // jsonb_exists, not `?`: the operator collides with the driver's placeholder.
     .where(sql`jsonb_exists(${collections.meta}, 'revisionRetention')`);
   let pruned = 0;
+  const open = sitePass(deps.tenantGate, 'write');
   for (const coll of rows) {
     const policy = parseRevisionRetention(coll.meta);
     if (!policy) continue;
+    if (!(await open(coll.siteId))) continue;
     const count = await pruneCollectionRevisions(deps.db, coll.siteId, coll.id, policy, now);
     if (count > 0) {
       await new AuditLogger({ db: deps.db, siteId: coll.siteId }).write({

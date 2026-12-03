@@ -20,6 +20,7 @@ import { createCloudflareRuntime } from '@lumibase/runtime';
 import app from './index';
 import { FIVE_MINUTE_SWEEPS, HOURLY_SWEEPS, MINUTE_SWEEPS, runWorkerSweeps } from './cloudflare-cron-parity';
 import { processCloudflareQueue } from './cloudflare-queue';
+import { siteWorkGate } from './platform/tenant-state';
 import { createCloudflareSystemDb } from './cloudflare-system-db';
 import type { Bindings } from './env';
 import { runScheduledRotation } from './modules/audit/scheduled';
@@ -107,7 +108,10 @@ export default Sentry.withSentry(
     // per hour.
     const runtime = createCloudflareRuntime(env as unknown as Record<string, unknown>);
 
-    const sweepDeps = { db, runtime, env: env as unknown as Record<string, unknown> };
+    // Tenant state gate (platform extension point): allows everything, without
+    // a lookup, unless a deployment entry registered a guard.
+    const tenantGate = siteWorkGate({ runtime, db });
+    const sweepDeps = { db, runtime, env: env as unknown as Record<string, unknown>, tenantGate };
     if (controller.cron === '* * * * *') {
       // The scheduler tick includes the schedule-flow sweep Docker's
       // `flow-schedule` cron runs; overlapping ticks enqueue each due flow once
@@ -124,6 +128,7 @@ export default Sentry.withSentry(
                 config: resolveImportConfig(env as unknown as Record<string, string | undefined>),
                 realtime: runtime.realtime,
                 env: env as unknown as Record<string, unknown>,
+                tenantGate,
               },
               { budgetMs: 25_000 },
             ),
@@ -134,7 +139,7 @@ export default Sentry.withSentry(
       ctx.waitUntil(
         Promise.all([import('./services/locale-generation-service'), import('./routes/locale-generation')])
           .then(([{ runLocaleJobTick }, { localeJobDeps }]) =>
-            runLocaleJobTick(localeJobDeps(db, env as unknown as Bindings), { budgetMs: 25_000 }),
+            runLocaleJobTick({ ...localeJobDeps(db, env as unknown as Bindings), tenantGate }, { budgetMs: 25_000 }),
           )
           .catch(() => console.error('[locale-generation] tick failed')),
       );
@@ -200,7 +205,7 @@ export default Sentry.withSentry(
       // Weekly "what went live" digest to site admins (#989).
       ctx.waitUntil(
         import('./modules/content-integrity/digest').then(({ runWeeklyContentDigest }) =>
-          runWeeklyContentDigest({ db, realtime: runtime.realtime }),
+          runWeeklyContentDigest({ db, realtime: runtime.realtime, tenantGate }),
         ),
       );
       ctx.waitUntil(runScheduledReviewRunPurge(db, env.DECISION_REVIEW_RETENTION_DAYS));

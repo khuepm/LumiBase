@@ -1,14 +1,14 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T14:59:15.675Z
+version: 4
+lastUpdated: 2026-12-03T17:08:33.635Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b65445cc77793e33
+sourceHash: f3c069f5ce05c1b5
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T14:59:15.675Z
-codeVerifiedHash: b65445cc77793e33
-codeVerifiedClaims: 42
+codeVerified: 2026-12-03T17:08:33.635Z
+codeVerifiedHash: f3c069f5ce05c1b5
+codeVerifiedClaims: 50
 ---
 
 # Điểm mở rộng nền tảng
@@ -25,13 +25,13 @@ Ba tính chất đúng với mọi seam:
   chuẩn chạy y hệt như trước khi có seam.
 - **CMS không bao giờ bị khoá tính năng.** Không tính năng có sẵn nào phụ thuộc
   vào việc một seam trả về câu trả lời cụ thể. Với cài đặt mặc định, mọi giới hạn
-  đều là không giới hạn.
+  đều là không giới hạn và mọi site đều `active`.
 - **Cài đặt lỗi không bao giờ làm hỏng request.** Nếu một cài đặt ném lỗi, CMS ghi
   log và tiếp tục như thể cài đặt mặc định đã trả lời.
 
 Trang này trình bày registry, các entry point ghép được, phép tra cứu
-site → organization có cache, entitlement resolver, usage emitter, và nguồn
-external-action tool.
+site → organization có cache, entitlement resolver, usage emitter, nguồn
+external-action tool, và tenant state guard.
 
 ## Vị trí các thành phần
 
@@ -46,6 +46,9 @@ external-action tool.
 | Usage scope và `recordUsage()` | `apps/cms/src/platform/usage.ts` |
 | Middleware usage | `apps/cms/src/middleware/usage.ts` |
 | Tra cứu site → organization | `apps/cms/src/services/domains/site-organization-cache.ts` |
+| Hợp đồng tenant state | `packages/contracts/src/platform/tenant-state.ts` |
+| Quy tắc tenant state, helper theo request và gate cho việc nền | `apps/cms/src/platform/tenant-state.ts` |
+| Middleware tenant state | `apps/cms/src/middleware/tenant-state.ts` |
 
 Gói contracts không có phụ thuộc lúc chạy, nên runtime trong `SeamContext` là một
 tham số kiểu. CMS gắn nó với `RuntimeContext`.
@@ -406,11 +409,157 @@ Mặc định: không có tool nào. Định dạng bản khai, quy tắc quyế
 trước khi thực thi (tuỳ chọn) được mô tả ở
 [External-action tools](../features/external-action-tools.md).
 
+## Tenant state guard
+
+Seam `tenantState` đưa một site vào một chế độ vận hành mà không xoá site và
+không phải chặn nó ở phía trước CMS — để bảo trì, di trú dữ liệu hoặc xử lý lạm
+dụng.
+
+```ts
+interface TenantStateGuard<TRuntime> {
+  getState(ctx: SeamContext<TRuntime>, tenant: TenantRef):
+    Promise<{ mode: 'active' | 'read_only' | 'suspended'; reasonCode?: string }>;
+}
+```
+
+Guard chỉ gọi tên chế độ. Mỗi chế độ có nghĩa gì là do CMS quyết định, trong
+`apps/cms/src/platform/tenant-state.ts`, nên mọi bề mặt áp cùng một quy tắc.
+Guard muốn hạn chế cả một organization thì trả cùng một chế độ cho mọi site có
+`tenant.organizationId` trùng.
+
+### Mặc định
+
+`defaultTenantStateGuard` luôn trả `{ mode: 'active' }` từ một giá trị dùng
+chung đã có sẵn kết quả. Các điểm gọi kiểm tra `isPlatformSeamRegistered('tenantState')`
+trước, nên một bản build chuẩn không hỏi gì và không tra cứu gì.
+
+### Mỗi chế độ làm gì
+
+| Bề mặt | `active` | `read_only` | `suspended` |
+|---|---|---|---|
+| API có xác thực (REST, GraphQL, MCP), `GET` / `HEAD` / `OPTIONS` | phục vụ | phục vụ | `403 TENANT_SUSPENDED` |
+| API có xác thực, mọi method khác | phục vụ | `403 TENANT_READ_ONLY` | `403 TENANT_SUSPENDED` |
+| `/api/v1/auth/*` | phục vụ | phục vụ | phục vụ |
+| `/api/v1/me/data-export` | phục vụ | phục vụ | phục vụ |
+| `/api/v1/me/*`, mọi method | phục vụ | phục vụ | `403 TENANT_SUSPENDED` |
+| Delivery công khai, `/api/v1/deliver/*` | phục vụ | phục vụ | `404 TENANT_NOT_FOUND` |
+| Việc nền có ghi | chạy | bỏ qua | bỏ qua |
+| Việc nền duy trì trạng thái dẫn xuất | chạy | chạy | bỏ qua |
+
+Quy tắc trên API có xác thực là HTTP method, ở mọi bề mặt. GraphQL và MCP không
+có ngoại lệ: một query GraphQL gửi bằng `GET` vẫn được phục vụ khi `read_only`,
+còn mọi `POST` tới `/api/v1/graphql` hoặc `/api/v1/mcp` đều bị từ chối, vì chỉ
+body mới phân biệt được đọc với ghi và phép kiểm tra chạy trước khi body được
+đọc.
+
+### Nơi CMS gọi guard
+
+| Điểm gọi | Middleware hoặc helper | Thời điểm |
+|---|---|---|
+| Chuỗi có xác thực | `withTenantState()` | Ngay sau `withTenantExists()`, trước `withAuth()` |
+| Delivery công khai | `withDeliveryTenantState(deliverPathSiteId)` | Sau `withDb()` và rate limiter của delivery |
+| Queue consumer và sweep theo lịch | `siteWorkGate({ runtime, db })` | Trước khi làm việc cho một site |
+
+Cả hai middleware nằm ở `apps/cms/src/middleware/tenant-state.ts`. Trên chuỗi có
+xác thực, guard được hỏi một lần mỗi request và câu trả lời được giữ trên
+context; handler đọc nó bằng `tenantStateFor(c)`. Chỉ site có tồn tại mới được
+đưa tới guard. Request không mang site nào thì đi qua.
+
+Vì phép kiểm tra chạy trước `withAuth()`, một request bị từ chối không tốn công
+xử lý credential, không tốn bộ đếm rate limit và không ghi dòng audit nào. Điều
+đó cũng có nghĩa là `403` không phụ thuộc vào việc người gọi đã đăng nhập hay
+chưa.
+
+### Định dạng từ chối
+
+```json
+{
+  "errors": [
+    {
+      "code": "TENANT_READ_ONLY",
+      "message": "This site is read-only; changes are not accepted.",
+      "reasonCode": "maintenance"
+    }
+  ]
+}
+```
+
+`code` là `TENANT_READ_ONLY` hoặc `TENANT_SUSPENDED`. `reasonCode` chỉ xuất hiện
+khi guard cung cấp một giá trị gồm chữ cái, chữ số, `_`, `.`, `:` và `-`, dài
+tối đa 64 ký tự; mọi giá trị khác bị bỏ. Dựng body bằng
+`tenantStateDenialBody()` từ `@lumibase/contracts/platform`.
+
+### Delivery công khai
+
+Một site bị đình chỉ không được phép phân biệt được với một site không tồn tại.
+Vì vậy khi có guard được đăng ký, `withDeliveryTenantState` tự trả lời cả hai
+trường hợp, bằng cùng một câu lệnh:
+
+```json
+{ "errors": [{ "code": "TENANT_NOT_FOUND", "message": "Unknown site." }] }
+```
+
+Status `404`, cùng header, không có `reasonCode`. Route handler không chạy cho
+trường hợp nào, và guard không bao giờ bị hỏi về một site không tồn tại. Id site
+sai dạng được để lại cho route. Khi không có guard nào được đăng ký, middleware
+chỉ cho đi qua và mỗi route delivery trả lời site không tồn tại như trước giờ.
+
+### Việc nền
+
+`serve.ts` dựng một gate cho mỗi process; Worker dựng một gate cho mỗi lô queue
+(`openWorkerQueueResources`) và một cho mỗi lần gọi `scheduled`. Khi không có
+guard nào được đăng ký, `siteWorkGate()` trả một hằng dùng chung cho phép mọi
+thứ mà không tra cứu. Việc nền thuộc một trong hai loại:
+
+| Loại | Ý nghĩa | Consumer và sweep |
+|---|---|---|
+| `write` | Tạo hoặc đổi nội dung của site, hoặc hành động thay mặt site | `agent-runs`, `flow-runs`, `flow-events`, `agent-veto-commits`; content scheduler (publish, unpublish, release, flow theo lịch), goal dispatch, retention, revision retention, tiếp tục import, tiếp tục locale generation, bản tin nội dung hằng tuần |
+| `maintain` | Đưa trạng thái dẫn xuất về khớp với nội dung đã có | `content-indexing`, `revalidation-dispatch`, `cdc-dispatch`, `encryption-envelope-migration`; deployment poll, backend template effects |
+
+Một job trong queue không được chạy thì bị bỏ: consumer trả về bình thường, nên
+queue xác nhận job và không thử lại, và một dòng log được ghi mà không kèm body
+của job. Sau khi gỡ đình chỉ, hãy dựng lại search index cho site đó. Sweep thì
+chỉ để nguyên các dòng của site đang đóng, nên chúng được xử lý ở lượt đầu tiên
+sau khi site mở lại. Sweep đọc một lô có giới hạn dùng `batchForOpenSites()`,
+hàm này đọc lại mà không lấy các site đang đóng để dòng của chúng không chiếm
+hết lô.
+
+Những việc sau chạy ở mọi chế độ: trình ghi audit log, audit rotation, dọn
+refresh token, dọn review run, pageview flush, các sweep approval, run và
+question bị treo, upload expiry, orphan sweep, malware scan sweep và video
+sweep. Chúng chỉ ghi nhận, làm hết hạn hoặc cách ly những gì đã tồn tại.
+
+### Xử lý lỗi
+
+Guard ném lỗi, hoặc trả về thứ không phải một state, sẽ được ghi log với
+`seam: 'tenantState'` và được coi là `active`. Hạn chế một tenant là quyết định
+của guard, không bao giờ là hệ quả phụ của việc nó lỗi.
+
+### Viết một guard
+
+```ts
+import type { TenantStateGuard } from '@lumibase/contracts/platform';
+import type { RuntimeContext } from '@lumibase/runtime';
+
+export const myGuard: TenantStateGuard<RuntimeContext> = {
+  async getState(ctx, tenant) {
+    const mode = await ctx.runtime.cache.get(`state:${tenant.siteId}`);
+    return mode === 'read_only' || mode === 'suspended' ? { mode } : { mode: 'active' };
+  },
+};
+```
+
+`getState` chạy ở mọi request, nên hãy trả lời từ cache. Truy cập lưu trữ qua
+`ctx.runtime`, không bao giờ qua binding của Cloudflare. `tenant.organizationId`
+là `null` khi không xác định được chủ sở hữu.
+
 ## Multi-tenancy
 
 - **Cô lập theo tenant:** mục cache site → organization (khoá theo id của site),
-  tenant và snapshot đã ghi nhớ (giữ trên context của từng request), usage scope
-  (một cho mỗi request hoặc job, gán theo từng site).
+  tenant, snapshot và tenant state đã ghi nhớ (giữ trên context của từng
+  request), usage scope (một cho mỗi request hoặc job, gán theo từng site).
+  Guard được hỏi về từng site một; việc nền hỏi về site được nêu trong job
+  hoặc trong dòng dữ liệu.
 - **Dùng chung toàn deployment:** registry. Một lần đăng ký áp dụng cho mọi site
   trong process hoặc isolate. Cùng một đối tượng emitter nhận sự kiện của
   mọi site; mỗi sự kiện mang tenant của riêng nó.
@@ -421,3 +570,5 @@ và khẳng định không site nào thấy chủ sở hữu hay quyết định
 `apps/cms/src/routes/__tests__/site-organization-cache.db.integration.test.ts`
 kiểm tra việc vô hiệu hoá trên PostgreSQL. `apps/cms/src/platform/__tests__/usage.test.ts`
 kiểm tra việc gán sự kiện request và sự kiện service cho đúng site của chúng.
+`apps/cms/src/platform/__tests__/tenant-state.test.ts` chạy ma trận chế độ, method
+và bề mặt, và khẳng định một site ở một chế độ không ảnh hưởng tới site khác.

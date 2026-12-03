@@ -1,4 +1,4 @@
-import type { EntitlementResolver } from '@lumibase/contracts/platform';
+import type { EntitlementResolver, TenantStateGuard } from '@lumibase/contracts/platform';
 import type { RuntimeContext } from '@lumibase/runtime';
 
 /** Marker the composed-entry test looks for in the bundled output. */
@@ -12,4 +12,9 @@ export const stubEntitlements: EntitlementResolver<RuntimeContext> = {
     resolvedAt: Date.now(),
   }),
   authorize: async () => ({ allowed: true }),
+};
+
+/** Proves a tenant state guard registers and type-checks on both entries. */
+export const stubTenantState: TenantStateGuard<RuntimeContext> = {
+  getState: async () => ({ mode: 'active' }),
 };

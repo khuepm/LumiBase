@@ -1,11 +1,11 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T14:59:15.675Z
+version: 4
+lastUpdated: 2026-12-03T17:08:33.635Z
 sourceLang: en
-contentHash: b65445cc77793e33
-codeVerified: 2026-11-15T14:59:15.675Z
-codeVerifiedHash: b65445cc77793e33
-codeVerifiedClaims: 42
+contentHash: f3c069f5ce05c1b5
+codeVerified: 2026-12-03T17:08:33.635Z
+codeVerifiedHash: f3c069f5ce05c1b5
+codeVerifiedClaims: 50
 ---
 
 # Platform extension points
@@ -21,13 +21,14 @@ Three properties hold for every seam:
   that does nothing. The stock entry points register nothing, so a standard
   build behaves exactly as it did before the seams existed.
 - **The CMS is never gated.** No built-in feature depends on a seam returning a
-  particular answer. With the defaults, every limit is unlimited.
+  particular answer. With the defaults, every limit is unlimited and every site
+  is `active`.
 - **A failing implementation never fails a request.** If an implementation
   throws, the CMS logs the failure and continues as if the default had answered.
 
 This page covers the registry, the composable entry points, the cached
-site-to-organization lookup, the entitlement resolver, the usage emitter, and the
-external-action tool source.
+site-to-organization lookup, the entitlement resolver, the usage emitter, the
+external-action tool source, and the tenant state guard.
 
 ## Where things live
 
@@ -42,6 +43,9 @@ external-action tool source.
 | Usage scope and `recordUsage()` | `apps/cms/src/platform/usage.ts` |
 | Usage middleware | `apps/cms/src/middleware/usage.ts` |
 | Site-to-organization lookup | `apps/cms/src/services/domains/site-organization-cache.ts` |
+| Tenant state contracts | `packages/contracts/src/platform/tenant-state.ts` |
+| Tenant state rules, request helper and background gate | `apps/cms/src/platform/tenant-state.ts` |
+| Tenant state middleware | `apps/cms/src/middleware/tenant-state.ts` |
 
 The contracts package has no runtime dependencies, so the runtime handle in
 `SeamContext` is a type parameter. The CMS pins it to `RuntimeContext`.
@@ -405,11 +409,156 @@ Default: no tools. The declaration format, the decision rule and the optional
 pre-execution policy are described in
 [External-action tools](../features/external-action-tools.md).
 
+## Tenant state guard
+
+The `tenantState` seam puts a site into an operating mode without deleting it
+and without blocking it in front of the CMS — for maintenance, a migration or
+abuse handling.
+
+```ts
+interface TenantStateGuard<TRuntime> {
+  getState(ctx: SeamContext<TRuntime>, tenant: TenantRef):
+    Promise<{ mode: 'active' | 'read_only' | 'suspended'; reasonCode?: string }>;
+}
+```
+
+The guard only names the mode. What a mode means is decided by the CMS, in
+`apps/cms/src/platform/tenant-state.ts`, so every surface applies the same rule.
+A guard that wants to restrict a whole organization answers the same mode for
+every site whose `tenant.organizationId` matches.
+
+### Default
+
+`defaultTenantStateGuard` always answers `{ mode: 'active' }` from one shared,
+already-settled value. The call sites check `isPlatformSeamRegistered('tenantState')`
+first, so a standard build asks nothing and looks nothing up.
+
+### What each mode does
+
+| Surface | `active` | `read_only` | `suspended` |
+|---|---|---|---|
+| Authenticated API (REST, GraphQL, MCP), `GET` / `HEAD` / `OPTIONS` | served | served | `403 TENANT_SUSPENDED` |
+| Authenticated API, any other method | served | `403 TENANT_READ_ONLY` | `403 TENANT_SUSPENDED` |
+| `/api/v1/auth/*` | served | served | served |
+| `/api/v1/me/data-export` | served | served | served |
+| `/api/v1/me/*`, any method | served | served | `403 TENANT_SUSPENDED` |
+| Public delivery, `/api/v1/deliver/*` | served | served | `404 TENANT_NOT_FOUND` |
+| Background work that writes | runs | skipped | skipped |
+| Background work that maintains derived state | runs | runs | skipped |
+
+The rule on the authenticated API is the HTTP method, on every surface. GraphQL
+and MCP are not special-cased: a GraphQL query sent with `GET` is served while
+`read_only`, and any `POST` to `/api/v1/graphql` or `/api/v1/mcp` is refused,
+because only the body would tell a read from a write and the check runs before
+the body is read.
+
+### Where the CMS calls it
+
+| Call site | Middleware or helper | When |
+|---|---|---|
+| Authenticated chain | `withTenantState()` | Directly after `withTenantExists()`, before `withAuth()` |
+| Public delivery | `withDeliveryTenantState(deliverPathSiteId)` | After `withDb()` and the delivery rate limiter |
+| Queue consumers and scheduled sweeps | `siteWorkGate({ runtime, db })` | Before work is done for a site |
+
+Both middlewares live in `apps/cms/src/middleware/tenant-state.ts`. On the
+authenticated chain the guard is asked once per request and the answer is kept
+on the context; a handler reads it with `tenantStateFor(c)`. Only a site that
+exists is put to the guard. A request that carries no site passes through.
+
+Because the check runs before `withAuth()`, a refused request costs no
+credential work, no rate-limit counter and no audit row. It also means the
+`403` does not depend on the caller being signed in.
+
+### Refusal format
+
+```json
+{
+  "errors": [
+    {
+      "code": "TENANT_READ_ONLY",
+      "message": "This site is read-only; changes are not accepted.",
+      "reasonCode": "maintenance"
+    }
+  ]
+}
+```
+
+`code` is `TENANT_READ_ONLY` or `TENANT_SUSPENDED`. `reasonCode` appears only
+when the guard supplied one made of letters, digits, `_`, `.`, `:` and `-`, at
+most 64 characters; anything else is dropped. Build the body with
+`tenantStateDenialBody()` from `@lumibase/contracts/platform`.
+
+### Public delivery
+
+A suspended site must not be told apart from a site that does not exist. With a
+guard registered, `withDeliveryTenantState` therefore answers both itself, with
+the same statement:
+
+```json
+{ "errors": [{ "code": "TENANT_NOT_FOUND", "message": "Unknown site." }] }
+```
+
+Status `404`, same headers, no `reasonCode`. The route handler runs for neither,
+and the guard is never asked about a site that does not exist. A malformed site
+id is left to the route. With no guard registered the middleware is a
+pass-through and each delivery route answers an unknown site as it always has.
+
+### Background work
+
+`serve.ts` builds one gate per process; the Worker builds one per queue batch
+(`openWorkerQueueResources`) and one per `scheduled` invocation. With no guard
+registered `siteWorkGate()` returns a shared constant that allows everything
+without a lookup. Work is one of two kinds:
+
+| Kind | Meaning | Consumers and sweeps |
+|---|---|---|
+| `write` | Creates or changes the site's content, or acts on its behalf | `agent-runs`, `flow-runs`, `flow-events`, `agent-veto-commits`; content scheduler (publish, unpublish, releases, schedule flows), goal dispatch, retention, revision retention, import resume, locale generation resume, weekly content digest |
+| `maintain` | Brings derived state in line with content that already exists | `content-indexing`, `revalidation-dispatch`, `cdc-dispatch`, `encryption-envelope-migration`; deployment poll, backend template effects |
+
+A queued job that does not run is dropped: the consumer returns normally, so the
+queue acknowledges it and does not retry, and one line is logged without the job
+body. After a suspension is lifted, rebuild the search index for that site. A
+sweep simply leaves the rows of a closed site in place, so they are picked up on
+the first pass after the site is open again. Sweeps that read a bounded batch
+use `batchForOpenSites()`, which re-reads without the closed sites so their rows
+cannot hold the batch.
+
+These run in every mode: the audit log writer, audit rotation, refresh-token
+prune, review-run purge, pageview flush, the stale approval, run and question
+sweeps, upload expiry, the orphan sweep, the malware scan sweep and the video
+sweep. They only record, expire or quarantine what already exists.
+
+### Failure handling
+
+A guard that throws, or answers with something that is not a state, is logged
+with `seam: 'tenantState'` and treated as `active`. Restricting a tenant is the
+guard's decision, never a side effect of its failure.
+
+### Writing a guard
+
+```ts
+import type { TenantStateGuard } from '@lumibase/contracts/platform';
+import type { RuntimeContext } from '@lumibase/runtime';
+
+export const myGuard: TenantStateGuard<RuntimeContext> = {
+  async getState(ctx, tenant) {
+    const mode = await ctx.runtime.cache.get(`state:${tenant.siteId}`);
+    return mode === 'read_only' || mode === 'suspended' ? { mode } : { mode: 'active' };
+  },
+};
+```
+
+`getState` runs on every request, so answer from a cache. Reach storage through
+`ctx.runtime`, never through a Cloudflare binding. `tenant.organizationId` is
+`null` when the owner could not be determined.
+
 ## Multi-tenancy
 
 - **Isolated per tenant:** the site-to-organization cache entry (keyed by site
-  id), the memoised tenant and snapshot (kept on the per-request context), the
-  usage scope (one per request or job, attributed per site).
+  id), the memoised tenant, snapshot and tenant state (kept on the per-request
+  context), the usage scope (one per request or job, attributed per site). The
+  guard is asked about one site at a time; background work asks about the site
+  named in the job or the row.
 - **Shared across the deployment:** the registry. One registration applies to
   every site in the process or isolate. The same emitter object receives every
   site's events; each event carries its own tenant.
@@ -420,3 +569,5 @@ side and assert that neither sees the other's owner or decision.
 `apps/cms/src/routes/__tests__/site-organization-cache.db.integration.test.ts`
 checks invalidation against PostgreSQL. `apps/cms/src/platform/__tests__/usage.test.ts`
 covers attribution of request and service events to their site.
+`apps/cms/src/platform/__tests__/tenant-state.test.ts` runs the mode, method and
+surface matrix and asserts that a site in one mode leaves another site untouched.

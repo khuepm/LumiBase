@@ -1,14 +1,14 @@
 ---
-version: 7
-lastUpdated: 2026-11-19T19:39:17.847Z
+version: 8
+lastUpdated: 2026-12-03T17:08:33.844Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 6e9459c969d4e881
+sourceHash: 219dff7f9e822c9a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-19T19:39:17.847Z
-codeVerifiedHash: 6e9459c969d4e881
-codeVerifiedClaims: 30
+codeVerified: 2026-12-03T17:08:33.844Z
+codeVerifiedHash: 219dff7f9e822c9a
+codeVerifiedClaims: 32
 ---
 
 # Route guards — the `/api/v1` security chain
@@ -26,6 +26,7 @@ Mỗi lớp trả lời một câu hỏi, theo thứ tự:
 | Lớp | Câu hỏi | Thất bại |
 | --- | --- | --- |
 | `withTenant` | Request này dành cho site nào? (`X-Lumi-Site`) | 400 |
+| `withTenantState` | Site có đang nhận request này không? Gắn ngay sau `withTenantExists`, trước `withAuth`. Chỉ cho đi qua, trừ khi deployment đã đăng ký một tenant state guard; xem [Điểm mở rộng nền tảng](../architecture/platform-extension-points.md#tenant-state-guard). | 403 `TENANT_READ_ONLY` / `TENANT_SUSPENDED` |
 | `withAuth` | Ai đang gọi? (CF Access / JWT tùy chỉnh / API key / dev token) | 401 `UNAUTHENTICATED` |
 | `withSiteMembership` | Principal này có được phép trên **site đó** không? (thành viên `user_sites`; API key đã được khớp site bởi `withAuth`) | 403 `TENANT_FORBIDDEN` |
 | `withStudioAccess` | Principal này có được dùng bề mặt Studio không? (`appAccess`, TFA) | 403 `APP_ACCESS_DENIED` / `TFA_REQUIRED` |
@@ -95,6 +96,9 @@ Các test hành vi đi kèm:
   hiệu lực trên các route content, file, flow, AI và MCP với mọi client (#987).
 - `routes/__tests__/pages-access.test.ts` — grant `lumibase_pages` và giới hạn
   phạm vi theo rule dòng trên page builder (#986).
+- `platform/__tests__/tenant-state.test.ts` — ma trận chế độ, method và bề mặt
+  của `withTenantState`; một site bị đình chỉ trả lời delivery công khai y hệt
+  một site không tồn tại.
 
 ## Lịch sử sự cố (tại sao các quy tắc này tồn tại)
 

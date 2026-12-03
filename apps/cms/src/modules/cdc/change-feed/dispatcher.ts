@@ -42,6 +42,7 @@ import {
   type StoredChangeEvent,
 } from './feed-reader';
 import { WebhookSender, type WebhookSendOutcome } from './webhook-sender';
+import type { SiteWorkGate } from '../../../platform/tenant-state';
 
 export const CDC_DISPATCH_QUEUE = 'cdc-dispatch';
 export const DISPATCH_BATCH_SIZE = 100;
@@ -503,6 +504,8 @@ export interface CdcDispatchWorkerDeps {
   /** Retention prune, run per site on each sweep tick (Req 6.1). */
   prune?: (siteId: string) => Promise<void>;
   sweepIntervalMs?: number;
+  /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+  tenantGate?: SiteWorkGate;
 }
 
 /**
@@ -513,12 +516,13 @@ export interface CdcDispatchWorkerDeps {
  * at-least-once, so overlapping passes are safe.
  */
 export async function runCdcDispatchSweep(
-  deps: Pick<CdcDispatchWorkerDeps, 'buildDispatcher' | 'subscriptions' | 'prune'>,
+  deps: Pick<CdcDispatchWorkerDeps, 'buildDispatcher' | 'subscriptions' | 'prune' | 'tenantGate'>,
 ): Promise<void> {
   try {
     const sites = await deps.subscriptions.listActiveSiteIds();
     const dispatcher = deps.buildDispatcher();
     for (const siteId of sites) {
+      if (deps.tenantGate && !(await deps.tenantGate.allows(siteId, 'maintain'))) continue;
       await dispatcher.dispatchSite(siteId);
       await deps.prune?.(siteId);
     }
@@ -537,6 +541,8 @@ export function registerCdcDispatchWorker(deps: CdcDispatchWorkerDeps): () => vo
   deps.queue.process<{ siteId: string }>(CDC_DISPATCH_QUEUE, async (job) => {
     const siteId = (job.data as { siteId?: string })?.siteId;
     if (!siteId) return;
+    // Not logged as a dropped job: the sweep below delivers the same events.
+    if (deps.tenantGate && !(await deps.tenantGate.allows(siteId, 'maintain'))) return;
     await deps.buildDispatcher().dispatchSite(siteId);
   });
 

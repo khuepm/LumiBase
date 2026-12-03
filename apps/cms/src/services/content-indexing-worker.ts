@@ -8,6 +8,7 @@ import { collections, items, scopeSite, type Database } from '@lumibase/database
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq } from 'drizzle-orm';
 import { buildSearchDocument } from './search-document';
+import { queuedJobAllowed, type SiteWorkGate } from '../platform/tenant-state';
 
 /**
  * Content indexing worker (search).
@@ -56,6 +57,8 @@ export interface ContentIndexingWorkerDeps {
   db?: Database;
   search?: SearchProvider;
   queue?: QueueProvider;
+  /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+  tenantGate?: SiteWorkGate;
 }
 
 /** The item's current stored state, or `null` when the row no longer exists. */
@@ -206,6 +209,7 @@ export function registerContentIndexingWorker(
   const readCurrent = db ? dbCurrentItemReader(db) : undefined;
 
   queue.process<SearchIndexJob | SearchRemoveJob>(CONTENT_INDEXING_QUEUE, async (job) => {
+    if (!(await queuedJobAllowed(deps.tenantGate, CONTENT_INDEXING_QUEUE, job.data.siteId, 'maintain'))) return;
     try {
       if (job.name === 'search:index') {
         await processSearchIndexJob(search, job.data as SearchIndexJob, configured, readCurrent);

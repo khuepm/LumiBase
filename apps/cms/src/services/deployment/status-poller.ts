@@ -2,6 +2,7 @@ import { inArray } from 'drizzle-orm';
 import { deployments, type Database } from '@lumibase/database';
 import type { KeyProvider, QueueProvider } from '@lumibase/runtime';
 import { DeploymentService } from './deployment-service';
+import type { SiteWorkGate } from '../../platform/tenant-state';
 
 /**
  * Deployment status poller (spec: deployment-integrations, design §6.3).
@@ -20,6 +21,8 @@ export interface PollerDeps {
   db: Database;
   keys: KeyProvider;
   queue?: QueueProvider;
+  /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+  tenantGate?: SiteWorkGate;
 }
 
 export interface SweepResult {
@@ -29,6 +32,9 @@ export interface SweepResult {
 
 /** Sync all non-terminal deployments for one site. Never throws on a single failure. */
 export async function sweepPending(deps: PollerDeps, siteId: string): Promise<SweepResult> {
+  // Shared by the queue consumer and the cross-site sweep. A deployment left
+  // unsynced stays non-terminal and is picked up by a later pass.
+  if (deps.tenantGate && !(await deps.tenantGate.allows(siteId, 'maintain'))) return { checked: 0, errors: 0 };
   const service = new DeploymentService({ db: deps.db, siteId, keys: deps.keys });
   const ids = await service.pendingDeploymentIds();
   let errors = 0;

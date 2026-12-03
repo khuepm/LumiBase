@@ -26,6 +26,7 @@ import { withUsage } from './middleware/usage';
 import { withSecurityHeaders } from './middleware/security-headers';
 import { withTenant } from './middleware/tenant';
 import { withTenantExists } from './middleware/tenant-exists';
+import { withDeliveryTenantState, withTenantState } from './middleware/tenant-state';
 import { withTracing } from './middleware/tracing';
 import { activityRouter } from './routes/activity';
 import { accessRouter } from './routes/access';
@@ -301,11 +302,15 @@ const api = new Hono<AppEnv>();
 // counters) and before `withAuth` (a blocked /api/v1/ai/* request costs no JWT
 // or API-key work, no quota reservation, no provider call and no audit write).
 // It is a no-op outside /api/v1/ai.
+// `withTenantState` (platform extension point) sits directly after
+// `withTenantExists`: only a real site is put to the guard, and a request its
+// mode refuses costs no credential work and no audit row. A pass-through unless
+// a deployment entry registered a guard (see platform/registry.ts).
 // RFC 9728 discovery challenge on MCP 401s (#346). Registered BEFORE the
 // authenticated chain so it wraps the 401s `withAuth` itself returns.
 api.use('/mcp', withMcpAuthChallenge());
 api.use('/mcp/*', withMcpAuthChallenge());
-api.use('*', withTenant(), withDb(), withTenantExists(), withAiIpRateLimit(), withAuth(), withSiteMembership(), withRateLimit(), requireSetupComplete(), withStudioAccess(), withControlPlaneAccessGuard(), withFileUploadPolicy(), withRls());
+api.use('*', withTenant(), withDb(), withTenantExists(), withTenantState(), withAiIpRateLimit(), withAuth(), withSiteMembership(), withRateLimit(), requireSetupComplete(), withStudioAccess(), withControlPlaneAccessGuard(), withFileUploadPolicy(), withRls());
 // Platform extension point: per-request entitlement check. A pass-through
 // unless a deployment entry registered a resolver (see platform/registry.ts).
 // Its own mount, after the guard chain: the principal is known, a request the
@@ -544,6 +549,11 @@ app.route('/api/v1/email', emailPublicRouter);
 // handlers first makes them win for their disjoint paths (same mechanism as
 // the shares/email mounts above).
 app.use('/api/v1/deliver/*', withDb(), withDeliverRateLimit());
+// Platform extension point: tenant state. After `withDb` (it reads the site)
+// and the limiter, before anything is counted or served for the site. A
+// pass-through unless a guard is registered; with one, a suspended site
+// answers exactly like an unknown one.
+app.use('/api/v1/deliver/*', withDeliveryTenantState(deliverPathSiteId));
 // Platform extension point, after the limiter: pass-through unless a resolver
 // is registered. Separate mount for the same reason as the one below.
 app.use('/api/v1/deliver/*', withEntitlement({

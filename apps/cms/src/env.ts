@@ -432,6 +432,14 @@ export interface Variables {
    */
   entitlements?: Promise<import('@lumibase/contracts/platform').EntitlementSnapshot>;
   /**
+   * Memoised tenant state of this request. Set lazily by `tenantStateFor(c)`
+   * in `platform/tenant-state.ts`; unset until something asks.
+   */
+  tenantState?: {
+    siteId: string | null;
+    state: Promise<import('@lumibase/contracts/platform').TenantState>;
+  };
+  /**
    * Internal response-type marker for observability/log enrichment.
    * Currently used by `adminPathGuard` (admin-setup-wizard Req 5.2) to
    * tag a request as serving the Studio HTML/asset bundle vs. a regular

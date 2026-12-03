@@ -12,6 +12,7 @@ import {
   writeEnvelopeSetting,
   type MigrationDirection,
 } from './crypto/envelope-settings';
+import { queuedJobAllowed, type SiteWorkGate } from '../platform/tenant-state';
 import { SchemaService } from './schema-service';
 
 /**
@@ -199,11 +200,14 @@ export async function runEnvelopeMigration(
 
 /** Long-lived runtime consumer (Docker/Node) that drains pending migrations. */
 export function registerEnvelopeMigrationWorker(
-  deps: Omit<EnvelopeMigrationDeps, 'siteId'> & { queue?: QueueProvider },
+  deps: Omit<EnvelopeMigrationDeps, 'siteId'> & { queue?: QueueProvider; tenantGate?: SiteWorkGate },
 ): void {
   deps.queue?.process<{ siteId?: string }>(ENVELOPE_MIGRATION_QUEUE, async (job) => {
     const siteId = job.data?.siteId;
     if (!siteId) return;
+    // The cursor is persisted per batch, so a migration dropped here resumes
+    // from where it stopped when it is requested again.
+    if (!(await queuedJobAllowed(deps.tenantGate, ENVELOPE_MIGRATION_QUEUE, siteId, 'maintain'))) return;
     await runEnvelopeMigration({ db: deps.db, siteId, keyProvider: deps.keyProvider });
   });
 }

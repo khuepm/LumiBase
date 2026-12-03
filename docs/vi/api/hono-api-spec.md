@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 67
-lastUpdated: 2026-12-01T01:39:10.059Z
+version: 68
+lastUpdated: 2026-12-03T17:08:34.046Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ec2ac0ecfeb9a915
+sourceHash: 63d7a6834d87f697
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-01T01:39:10.059Z
-codeVerifiedHash: ec2ac0ecfeb9a915
+codeVerified: 2026-12-03T17:08:34.046Z
+codeVerifiedHash: 63d7a6834d87f697
 codeVerifiedClaims: 766
 ---
 
@@ -68,6 +68,8 @@ Phản hồi lỗi:
 | `RATE_LIMITED` | 429 | Vượt quá giới hạn tốc độ — tuân thủ `Retry-After` |
 | `RATE_LIMIT_UNAVAILABLE` | 503 | Cache phía sau của rate limiter không khả dụng và bản triển khai chạy throttle ở chế độ **fail-closed** (`LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true`). Tạm thời — thử lại với lùi thời gian (backoff). Không xuất hiện trong cấu hình mặc định fail-open |
 | `SITE_NOT_FOUND` | 404 | Header `X-Lumi-Site` trỏ tới tenant không tồn tại |
+| `TENANT_READ_ONLY` | 403 | Site đang ở chế độ chỉ đọc: `GET` / `HEAD` / `OPTIONS` được phục vụ, mọi method khác bị từ chối, trừ dưới `/api/v1/auth` và `/api/v1/me`. Chỉ phát ra khi deployment đăng ký một tenant state guard — xem [Điểm mở rộng nền tảng](../architecture/platform-extension-points.md#tenant-state-guard) |
+| `TENANT_SUSPENDED` | 403 | Site đang bị đình chỉ: mọi request có xác thực bị từ chối, trừ `/api/v1/auth` và `/api/v1/me/data-export`. Delivery công khai trả `404 TENANT_NOT_FOUND` thay vào đó. Chỉ phát ra khi deployment đăng ký một tenant state guard |
 | `TOKEN_EXPIRED` | 401 | JWT đã hết hạn — làm mới và thử lại |
 | `SKILL_DENIED` | 403 | AI skill yêu cầu một capability mà phiên làm việc thiếu |
 | `HITL_REQUIRED` | 202 | Thao tác nguy hiểm cần sự phê duyệt của con người (Human-In-The-Loop) |

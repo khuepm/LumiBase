@@ -1,11 +1,11 @@
 ---
-version: 7
-lastUpdated: 2026-11-19T19:39:17.847Z
+version: 8
+lastUpdated: 2026-12-03T17:08:33.844Z
 sourceLang: en
-contentHash: 6e9459c969d4e881
-codeVerified: 2026-11-19T19:39:17.847Z
-codeVerifiedHash: 6e9459c969d4e881
-codeVerifiedClaims: 30
+contentHash: 219dff7f9e822c9a
+codeVerified: 2026-12-03T17:08:33.844Z
+codeVerifiedHash: 219dff7f9e822c9a
+codeVerifiedClaims: 32
 ---
 
 # Route guards — the `/api/v1` security chain
@@ -23,6 +23,7 @@ Each layer answers one question, in order:
 | Layer | Question | Failure |
 | --- | --- | --- |
 | `withTenant` | Which site is this request for? (`X-Lumi-Site`) | 400 |
+| `withTenantState` | Is the site accepting this request? Mounted directly after `withTenantExists`, before `withAuth`. A pass-through unless a deployment registered a tenant state guard; see [Platform extension points](../architecture/platform-extension-points.md#tenant-state-guard). | 403 `TENANT_READ_ONLY` / `TENANT_SUSPENDED` |
 | `withAuth` | Who is calling? (CF Access / custom JWT / API key / dev token) | 401 `UNAUTHENTICATED` |
 | `withSiteMembership` | Is this principal allowed on **that** site? (`user_sites` membership; API keys already site-matched by `withAuth`) | 403 `TENANT_FORBIDDEN` |
 | `withStudioAccess` | May this principal use the Studio surface? (`appAccess`, TFA) | 403 `APP_ACCESS_DENIED` / `TFA_REQUIRED` |
@@ -91,6 +92,9 @@ Behavioural companions:
   holds on content, file, flow, AI and MCP routes for any client (#987).
 - `routes/__tests__/pages-access.test.ts` — `lumibase_pages` grants and
   row-rule scoping on the page builder (#986).
+- `platform/__tests__/tenant-state.test.ts` — mode, method and surface matrix
+  of `withTenantState`; a suspended site answers public delivery exactly like
+  an unknown one.
 
 ## Incident history (why these rules exist)
 

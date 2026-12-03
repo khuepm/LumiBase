@@ -1,5 +1,6 @@
 import type { Database } from '@lumibase/database';
 import type { CacheProvider, KeyProvider, QueueProvider, RuntimeContext, SearchProvider } from '@lumibase/runtime';
+import { queuedJobAllowed, type SiteWorkGate } from '../platform/tenant-state';
 import { backgroundUsageSource, runWithUsageScope } from '../platform/usage';
 import { siteExternalToolRegistry } from '../extensions/mcp-extension-tools';
 import { AISecureHarness } from './ai-harness';
@@ -85,6 +86,8 @@ export interface AgentRunJobPayload {
 
 export interface AgentRunWorkerDeps {
   db: Database;
+  /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+  tenantGate?: SiteWorkGate;
   cache?: CacheProvider;
   search?: SearchProvider;
   queue?: QueueProvider;
@@ -224,6 +227,9 @@ export async function processAgentRunJob(
   deps: AgentRunWorkerDeps,
   payload: AgentRunJobPayload,
 ): Promise<void> {
+  // Before the claim: a run skipped here stays `queued` and is quarantined by
+  // the stale-run sweep, like any run whose job was lost.
+  if (!(await queuedJobAllowed(deps.tenantGate, AGENT_RUNS_QUEUE, payload.siteId, 'write'))) return;
   if (!deps.runtime) return executeAgentRunJob(deps, payload);
   const source = backgroundUsageSource({ runtime: deps.runtime, db: deps.db, siteId: payload.siteId });
   return runWithUsageScope(source, () => executeAgentRunJob(deps, payload));

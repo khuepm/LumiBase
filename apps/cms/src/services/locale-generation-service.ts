@@ -34,6 +34,7 @@ import {
 } from '@lumibase/database';
 import { TM_DEFAULT_THRESHOLD } from '@lumibase/contracts';
 import { and, asc, count, eq, gt, inArray, isNull, lt, notInArray, or, sql } from 'drizzle-orm';
+import { batchForOpenSites, type SiteWorkGate } from '../platform/tenant-state';
 import { nanoid } from 'nanoid';
 import { TranslationMemoryService, type GlossaryHit, type MtProvider, type TmEntry } from './translation-memory';
 
@@ -277,6 +278,8 @@ async function translatableFieldsByCollection(
 
 export interface LocaleJobDeps {
   db: Database;
+  /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+  tenantGate?: SiteWorkGate;
   providers: Map<string, MtProvider>;
   defaultProvider: string;
   config?: LocaleJobConfig;
@@ -529,17 +532,18 @@ export async function runLocaleJobTick(
 ): Promise<{ resumed: number }> {
   const deadline = Date.now() + options.budgetMs;
   const now = new Date();
-  const due = await deps.db
-    .select({ id: localeGenerationJobs.id })
+  const due = await batchForOpenSites(deps.tenantGate, 'write', (excluded) => deps.db
+    .select({ id: localeGenerationJobs.id, siteId: localeGenerationJobs.siteId })
     .from(localeGenerationJobs)
     .where(
       and(
         inArray(localeGenerationJobs.status, ACTIVE),
         or(isNull(localeGenerationJobs.leaseUntil), lt(localeGenerationJobs.leaseUntil, now)),
+        excluded.length > 0 ? notInArray(localeGenerationJobs.siteId, [...excluded]) : undefined,
       ),
     )
     .orderBy(asc(localeGenerationJobs.createdAt))
-    .limit(20);
+    .limit(20));
   let resumed = 0;
   for (const job of due) {
     const left = deadline - Date.now();

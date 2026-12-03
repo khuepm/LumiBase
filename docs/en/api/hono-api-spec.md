@@ -1,10 +1,10 @@
 ---
-version: 68
-lastUpdated: 2026-12-01T01:39:10.059Z
+version: 69
+lastUpdated: 2026-12-03T17:08:34.046Z
 sourceLang: en
-contentHash: ec2ac0ecfeb9a915
-codeVerified: 2026-12-01T01:39:10.059Z
-codeVerifiedHash: ec2ac0ecfeb9a915
+contentHash: 63d7a6834d87f697
+codeVerified: 2026-12-03T17:08:34.046Z
+codeVerifiedHash: 63d7a6834d87f697
 codeVerifiedClaims: 766
 ---
 
@@ -62,6 +62,8 @@ Error response:
 | `RATE_LIMITED` | 429 | Rate limit exceeded — honour `Retry-After` |
 | `RATE_LIMIT_UNAVAILABLE` | 503 | Rate limiter's backing cache is unavailable and the deployment runs the throttle in **fail-closed** mode (`LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true`). Transient — retry with backoff. Not emitted in the default fail-open configuration |
 | `SITE_NOT_FOUND` | 404 | `X-Lumi-Site` header resolves to unknown tenant |
+| `TENANT_READ_ONLY` | 403 | The site is in read-only mode: `GET` / `HEAD` / `OPTIONS` are served, every other method is refused, except under `/api/v1/auth` and `/api/v1/me`. Only emitted when the deployment registers a tenant state guard — see [Platform extension points](../architecture/platform-extension-points.md#tenant-state-guard) |
+| `TENANT_SUSPENDED` | 403 | The site is suspended: every authenticated request is refused except `/api/v1/auth` and `/api/v1/me/data-export`. Public delivery answers `404 TENANT_NOT_FOUND` instead. Only emitted when the deployment registers a tenant state guard |
 | `TOKEN_EXPIRED` | 401 | JWT has expired — refresh and retry |
 | `SKILL_DENIED` | 403 | AI skill requires a capability the session lacks |
 | `HITL_REQUIRED` | 202 | Dangerous operation gated for human approval |

@@ -5,8 +5,8 @@
  */
 import { startNodeServer } from '../../../node';
 import { registerPlatformSeams } from '../../index';
-import { stubEntitlements } from './stub-seams';
+import { stubEntitlements, stubTenantState } from './stub-seams';
 
-registerPlatformSeams({ entitlements: stubEntitlements });
+registerPlatformSeams({ entitlements: stubEntitlements, tenantState: stubTenantState });
 
 void startNodeServer();

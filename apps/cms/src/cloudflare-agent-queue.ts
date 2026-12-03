@@ -34,13 +34,13 @@ export async function processCloudflareAgentQueue(
   const messages = ackHealthProbes(batch.messages);
   if (messages.length === 0) return;
   // Throws before claiming a run. Cloudflare retries the batch on infra failure.
-  const { db, runtime, workerEnv } = openWorkerQueueResources(env, 'Agent queue');
+  const { db, runtime, workerEnv, tenantGate } = openWorkerQueueResources(env, 'Agent queue');
   for (const message of messages) {
     try {
       const job = messageSchema.parse(message.body);
       await processAgentRunJob({
         db, cache: runtime.cache, search: runtime.search, queue: runtime.queue,
-        keys: runtime.keys, env: workerEnv, runtime,
+        keys: runtime.keys, tenantGate, env: workerEnv, runtime,
         ...(ctx ? { waitUntil: (promise: Promise<unknown>) => ctx.waitUntil(promise) } : {}),
       }, job.data);
       // CAS in processAgentRunJob also makes duplicate/cancelled deliveries no-ops.

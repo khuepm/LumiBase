@@ -1,6 +1,7 @@
 import type { Database } from '@lumibase/database';
 import type { RuntimeContext } from '@lumibase/runtime';
 import { formatSafeError } from '@lumibase/contracts/utils';
+import type { SiteWorkGate } from './platform/tenant-state';
 
 /**
  * Workers counterparts of the periodic sweeps `serve.ts` runs on `node-cron`
@@ -35,6 +36,11 @@ export interface WorkerSweepDeps {
   runtime: RuntimeContext;
   /** Worker bindings; sweeps that read deployment config (scanner URL, video provider) need them. */
   env?: Record<string, unknown>;
+  /**
+   * Tenant state gate (`platform/tenant-state.ts`) for the sweeps that work
+   * for one site at a time; the same sweeps receive it on Docker (`serve.ts`).
+   */
+  tenantGate?: SiteWorkGate;
 }
 
 type Sweep = (deps: WorkerSweepDeps) => Promise<unknown>;
@@ -48,15 +54,15 @@ async function guarded(tag: string, sweep: () => Promise<unknown>): Promise<void
 }
 
 /** Content scheduler tick: scheduled publish/unpublish, releases and schedule flows. */
-const contentScheduler: Sweep = async ({ db, runtime }) => {
+const contentScheduler: Sweep = async ({ db, runtime, tenantGate }) => {
   const { runSchedulerTick } = await import('./services/scheduler-worker');
-  return runSchedulerTick({ db, queue: runtime.queue });
+  return runSchedulerTick({ db, queue: runtime.queue, tenantGate });
 };
 
 /** Reconciler goal dispatch: turns reconciler goals into agent runs. */
-const goalDispatch: Sweep = async ({ db, runtime }) => {
+const goalDispatch: Sweep = async ({ db, runtime, tenantGate }) => {
   const { runGoalDispatchTick } = await import('./services/goal-dispatch-service');
-  const summary = await runGoalDispatchTick({ db, queue: runtime.queue });
+  const summary = await runGoalDispatchTick({ db, queue: runtime.queue, tenantGate });
   if (summary.dispatched > 0 || summary.blocked > 0 || summary.completed > 0) {
     console.log('[goal-dispatch] pass', JSON.stringify(summary));
   }
@@ -64,9 +70,9 @@ const goalDispatch: Sweep = async ({ db, runtime }) => {
 };
 
 /** Deployment status poller: syncs queued/building deployments from their provider. */
-const deploymentPoll: Sweep = async ({ db, runtime }) => {
+const deploymentPoll: Sweep = async ({ db, runtime, tenantGate }) => {
   const { sweepAllSites } = await import('./services/deployment/status-poller');
-  return sweepAllSites({ db, keys: runtime.keys, queue: runtime.queue });
+  return sweepAllSites({ db, keys: runtime.keys, queue: runtime.queue, tenantGate });
 };
 
 /**
@@ -76,13 +82,14 @@ const deploymentPoll: Sweep = async ({ db, runtime }) => {
  * dead. With no `extension` sender the dispatcher skips those lanes untouched;
  * they stay Docker-only (B131).
  */
-const cdcDispatch: Sweep = async ({ db, runtime }) => {
+const cdcDispatch: Sweep = async ({ db, runtime, tenantGate }) => {
   const { runCdcDispatchSweep, CdcDispatcher, createWebhookEnvelopeSender, DrizzleDeliveryLog, DrizzleSubscriptionDispatchStore } =
     await import('./modules/cdc/change-feed/dispatcher');
   const { DrizzleCdcEventStore } = await import('./modules/cdc/change-feed/feed-reader');
   const { DrizzleRetentionStore, pruneChangeFeed, readRetentionDays } = await import('./modules/cdc/change-feed/retention');
   const subscriptions = new DrizzleSubscriptionDispatchStore(db);
   return runCdcDispatchSweep({
+    tenantGate,
     subscriptions,
     prune: async (siteId) => {
       await pruneChangeFeed(
@@ -102,15 +109,15 @@ const cdcDispatch: Sweep = async ({ db, runtime }) => {
 };
 
 /** Veto-window commits: commits every due staging the queue path did not. */
-const vetoCommits: Sweep = async ({ db, runtime }) => {
+const vetoCommits: Sweep = async ({ db, runtime, tenantGate }) => {
   const { sweepDueVetoCommits } = await import('./services/veto-commit-worker');
-  return sweepDueVetoCommits({ db, cache: runtime.cache, search: runtime.search, queue: runtime.queue });
+  return sweepDueVetoCommits({ db, cache: runtime.cache, search: runtime.search, queue: runtime.queue, tenantGate });
 };
 
 /** Backend template installs whose post-commit effects a dead worker left owed (epic #900). */
-const templateInstallEffects: Sweep = async ({ db, runtime }) => {
+const templateInstallEffects: Sweep = async ({ db, runtime, tenantGate }) => {
   const { reconcileBackendTemplateInstallations } = await import('./services/backend-templates/installer');
-  return reconcileBackendTemplateInstallations({ db, cache: runtime.cache, edgeCache: runtime.edgeCache, queue: runtime.queue });
+  return reconcileBackendTemplateInstallations({ db, cache: runtime.cache, edgeCache: runtime.edgeCache, queue: runtime.queue, tenantGate });
 };
 
 /**
@@ -133,15 +140,15 @@ const videoSweep: Sweep = async ({ db, env }) => {
 };
 
 /** Retention policies (Req 12.2). Docker runs it hourly at :17. */
-const retention: Sweep = async ({ db, runtime }) => {
+const retention: Sweep = async ({ db, runtime, tenantGate }) => {
   const { sweepRetention } = await import('./services/scheduler-worker');
-  return sweepRetention({ db, queue: runtime.queue });
+  return sweepRetention({ db, queue: runtime.queue, tenantGate });
 };
 
 /** Revision retention (#693). Docker runs it hourly at :23. */
-const revisionRetention: Sweep = async ({ db }) => {
+const revisionRetention: Sweep = async ({ db, tenantGate }) => {
   const { sweepRevisionRetention } = await import('./services/revision-retention');
-  return sweepRevisionRetention({ db });
+  return sweepRevisionRetention({ db, tenantGate });
 };
 
 /** Sweeps Docker runs every minute or faster. */

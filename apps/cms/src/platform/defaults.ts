@@ -4,6 +4,8 @@ import type {
   EntitlementSnapshot,
   ExternalActionToolSource,
   LimitValue,
+  TenantState,
+  TenantStateGuard,
   UsageEmitter,
 } from '@lumibase/contracts/platform';
 import type { RuntimeContext } from '@lumibase/runtime';
@@ -58,8 +60,26 @@ export const defaultExternalActionToolSource: ExternalActionToolSource = Object.
   tools: () => [],
 });
 
+const ACTIVE: TenantState = Object.freeze({ mode: 'active' });
+const ACTIVE_ANSWER: Promise<TenantState> = Promise.resolve(ACTIVE);
+
+/** State used by the default guard and when a guard fails. */
+export function activeTenantState(): TenantState {
+  return ACTIVE;
+}
+
+/**
+ * Tenant state default: every site is `active`. One shared, already-settled
+ * answer — no lookup, no allocation. The call sites check registration first
+ * (`./tenant-state`, `middleware/tenant-state.ts`), so this is rarely reached.
+ */
+export const defaultTenantStateGuard: TenantStateGuard<RuntimeContext> = Object.freeze({
+  getState: () => ACTIVE_ANSWER,
+});
+
 export const DEFAULT_PLATFORM_SEAMS: PlatformSeams = Object.freeze({
   entitlements: defaultEntitlementResolver,
   usage: defaultUsageEmitter,
   externalActions: defaultExternalActionToolSource,
+  tenantState: defaultTenantStateGuard,
 });

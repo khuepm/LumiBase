@@ -16,6 +16,7 @@
  *     the monitor or `weeklyDigest` off. Never throws.
  */
 import { and, count, desc, eq, gte, inArray, isNotNull, isNull, lte } from 'drizzle-orm';
+import type { SiteWorkGate } from '../../platform/tenant-state';
 import {
   auditLog, collections, items, notifications, roles, settings, sites, userSites, users, type Database,
 } from '@lumibase/database';
@@ -140,6 +141,8 @@ export interface WeeklyDigestDeps {
   db: Database;
   now?: number;
   realtime?: RealtimeProvider;
+  /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+  tenantGate?: SiteWorkGate;
 }
 
 export async function runWeeklyContentDigest(deps: WeeklyDigestDeps): Promise<{ sent: number } | null> {
@@ -147,6 +150,7 @@ export async function runWeeklyContentDigest(deps: WeeklyDigestDeps): Promise<{ 
     const now = deps.now ?? Date.now();
     let sent = 0;
     for (const { id: siteId } of await deps.db.select({ id: sites.id }).from(sites)) {
+      if (deps.tenantGate && !(await deps.tenantGate.allows(siteId, 'write'))) continue;
       const [setting] = await deps.db
         .select({ value: settings.value })
         .from(settings)

@@ -180,3 +180,156 @@ describe('platform seams — usage emitter mount (index.ts)', () => {
     expect(read('serve.ts')).toMatch(/registerAgentRunWorker\(\{[\s\S]*?\n\s+runtime,\n\s+\}\);/);
   });
 });
+
+describe('platform seams — tenant state mounts (index.ts)', () => {
+  const source = read('index.ts');
+
+  it('mounts withTenantState directly after withTenantExists on the authenticated chain', () => {
+    const chain = source.match(/api\.use\('\*',\s*withTenant\(\),[^\n]*\);/)?.[0] ?? '';
+    // Directly after: only a real site is put to the guard, and a refused
+    // request reaches neither the rate limiters nor `withAuth`.
+    expect(chain).toContain('withTenantExists(), withTenantState(), withAiIpRateLimit(), withAuth(),');
+  });
+
+  it('mounts withDeliveryTenantState on delivery after withDb, before anything counts or serves the site', () => {
+    const db = source.indexOf("app.use('/api/v1/deliver/*', withDb(), withDeliverRateLimit());");
+    const mount = source.indexOf("app.use('/api/v1/deliver/*', withDeliveryTenantState(deliverPathSiteId));");
+    const entitlement = source.indexOf("app.use('/api/v1/deliver/*', withEntitlement({");
+    const milestone = source.indexOf("app.use('/api/v1/deliver/*', withDeliveryMilestone(deliverPathSiteId));");
+    const preview = source.indexOf("app.route('/api/v1/deliver/preview', previewDeliveryRouter);");
+    expect(db).toBeGreaterThan(-1);
+    expect(mount).toBeGreaterThan(db);
+    for (const later of [entitlement, milestone, preview]) expect(later).toBeGreaterThan(mount);
+  });
+
+  it('both middlewares are pass-throughs before anything else when no guard is registered', () => {
+    const middleware = read('middleware/tenant-state.ts').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+    const bodies = middleware.split('return async (c, next) => {').slice(1);
+    expect(bodies).toHaveLength(2);
+    for (const body of bodies) {
+      expect(body.trimStart().startsWith("if (!isPlatformSeamRegistered('tenantState')) return next();")).toBe(true);
+    }
+  });
+});
+
+describe('platform seams — tenant state gate on background work', () => {
+  const serve = read('serve.ts');
+  const cron = read('cloudflare-cron-parity.ts');
+  const worker = read('cloudflare.ts');
+
+  /** Queue consumers that work for the site named in the job. */
+  const GATED_CONSUMERS = [
+    'registerAgentRunWorker',
+    'registerContentIndexingWorker',
+    'registerRevalidationWorker',
+    'registerCdcDispatchWorker',
+    'registerFlowEventWorker',
+    'registerFlowRunsWorker',
+    'registerEnvelopeMigrationWorker',
+  ];
+  /** Consumers registered with a shared deps object; the object carries the gate. */
+  const GATED_CONSUMER_DEPS: Record<string, string> = {
+    registerVetoCommitWorker: 'vetoWorkerDeps',
+    registerSchedulerWorker: 'schedulerDeps',
+    registerStatusPoller: 'deployPollerDeps',
+  };
+  /** Consumers that run in every mode, with the reason. */
+  const UNGATED_CONSUMERS: Record<string, string> = {
+    // Audit rows are evidence of what happened, including on a suspended site
+    // (sign-in stays available there). Dropping them would lose the record.
+    registerAuditLogWorker: 'audit rows are written in every mode',
+  };
+
+  it('every Docker queue consumer is gated or listed as running in every mode', () => {
+    const registered = [...new Set([...serve.matchAll(/\b(register\w+(?:Worker|Poller))\(/g)].map((m) => m[1]!))];
+    expect(registered.length).toBeGreaterThan(5);
+    const classified = [...GATED_CONSUMERS, ...Object.keys(GATED_CONSUMER_DEPS), ...Object.keys(UNGATED_CONSUMERS)];
+    expect(registered.filter((name) => !classified.includes(name)), 'classify the new consumer').toEqual([]);
+  });
+
+  it('serve.ts passes the gate to every gated consumer', () => {
+    for (const name of GATED_CONSUMERS) {
+      const call = new RegExp(`\\b${name}\\(\\{[\\s\\S]*?\\n?\\s*\\}\\);`).exec(serve)?.[0] ?? '';
+      expect(call, name).toMatch(/\btenantGate\b/);
+    }
+    for (const [name, deps] of Object.entries(GATED_CONSUMER_DEPS)) {
+      expect(serve, name).toContain(`${name}(${deps});`);
+      expect(new RegExp(`const ${deps} = \\{[^;]*\\btenantGate\\b[^;]*\\};`).test(serve), deps).toBe(true);
+    }
+  });
+
+  it('every Workers queue consumer takes the gate from the shared batch resources', () => {
+    expect(read('cloudflare-queue-common.ts')).toContain('tenantGate: siteWorkGate({ runtime, db })');
+    const uses: Record<string, number> = {
+      'cloudflare-agent-queue.ts': 1,
+      'cloudflare-flow-queue.ts': 2,
+      'cloudflare-content-queue.ts': 2,
+      'cloudflare-envelope-queue.ts': 1,
+    };
+    for (const [file, consumers] of Object.entries(uses)) {
+      const opened = [...read(file).matchAll(/const \{[^}]*\btenantGate\b[^}]*\} = openWorkerQueueResources\(/g)];
+      expect(opened, file).toHaveLength(consumers);
+    }
+  });
+
+  /** Sweeps that work for one site at a time: each must receive the gate. */
+  const GATED_SWEEPS: Record<string, string> = {
+    'content-scheduler': 'runSchedulerTick',
+    'goal-dispatch': 'runGoalDispatchTick',
+    'deployment-poll': 'sweepAllSites',
+    'cdc-dispatch': 'runCdcDispatchSweep',
+    'veto-sweep': 'sweepDueVetoCommits',
+    'backend-template-effects-sweep': 'reconcileBackendTemplateInstallations',
+    'retention-sweep': 'sweepRetention',
+    'revision-retention': 'sweepRevisionRetention',
+  };
+  /**
+   * Sweeps that run in every mode: they only scan, expire or quarantine what
+   * already exists and produce nothing a tenant sees. Adding one here needs a
+   * reason a reviewer can check.
+   */
+  const UNGATED_SWEEPS: Record<string, string> = {
+    'video-sweep': 'settles pipeline state of assets that already exist',
+    'malware-scan-sweep': 'a security control; pending files are scanned in every mode',
+    'upload-expiry': 'releases storage held by abandoned uploads',
+  };
+
+  it('every Workers cron sweep is gated or listed as running in every mode', async () => {
+    const { MINUTE_SWEEPS, FIVE_MINUTE_SWEEPS, HOURLY_SWEEPS } = await import('../cloudflare-cron-parity');
+    const sweeps = Object.keys({ ...MINUTE_SWEEPS, ...FIVE_MINUTE_SWEEPS, ...HOURLY_SWEEPS });
+    const classified = [...Object.keys(GATED_SWEEPS), ...Object.keys(UNGATED_SWEEPS)];
+    expect(sweeps.filter((tag) => !classified.includes(tag)), 'classify the new sweep').toEqual([]);
+    expect(classified.filter((tag) => !sweeps.includes(tag)), 'stale classification').toEqual([]);
+  });
+
+  it('both entry points hand the gate to every gated sweep', () => {
+    const code = (source: string) => source.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+    for (const [tag, fn] of Object.entries(GATED_SWEEPS)) {
+      // The gate is the first key where the object also holds a callback.
+      const workerCall = new RegExp(`\\b${fn}\\(\\{(\\s*tenantGate,|[^;]*\\btenantGate\\b[^;]*\\}\\))`).test(code(cron));
+      expect(workerCall, `${tag}: cloudflare-cron-parity.ts`).toBe(true);
+      // Docker passes either an inline object or a deps constant that carries it.
+      const inline = new RegExp(`\\b${fn}\\(\\{[^;]*\\btenantGate\\b[^;]*\\}\\)`).test(code(serve));
+      const viaDeps = [...code(serve).matchAll(new RegExp(`\\b${fn}\\((\\w+)\\)`, 'g'))].some((m) =>
+        new RegExp(`const ${m[1]} = \\{[^;]*\\btenantGate\\b[^;]*\\};`).test(serve));
+      const viaRegistration = fn === 'runCdcDispatchSweep'
+        && /registerCdcDispatchWorker\(\{\s*queue: runtime\.queue,\s*tenantGate,/.test(serve);
+      expect(inline || viaDeps || viaRegistration, `${tag}: serve.ts`).toBe(true);
+    }
+  });
+
+  it('the job ticks outside the sweep tables receive the gate on both entry points', () => {
+    for (const source of [serve, worker]) {
+      expect(source).toMatch(/runLocaleJobTick\(\{ \.\.\.localeJobDeps\([^)]*\), tenantGate \}/);
+      expect(source).toMatch(/runWeeklyContentDigest\(\{[^}]*\btenantGate\b[^}]*\}\)/);
+    }
+    expect(serve).toMatch(/const importDeps = \{[^;]*\btenantGate\b[^;]*\};/);
+    expect(worker).toMatch(/runImportTick\(\s*\{[^;]*?\btenantGate\b/);
+    expect(serve).toMatch(/runDueScheduledFlows\(\{[^}]*\btenantGate\b[^}]*\}\)/);
+  });
+
+  it('builds the gate once per process on Docker and once per invocation on Workers', () => {
+    expect(serve.match(/siteWorkGate\(/g)).toHaveLength(1);
+    expect(worker.match(/siteWorkGate\(/g)).toHaveLength(1);
+  });
+});

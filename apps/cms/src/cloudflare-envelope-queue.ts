@@ -2,6 +2,7 @@ import type { QueueProvider } from '@lumibase/runtime';
 import { z } from 'zod';
 import { ackHealthProbes, openWorkerQueueResources } from './cloudflare-queue-common';
 import type { Bindings } from './env';
+import { queuedJobAllowed } from './platform/tenant-state';
 import { ENVELOPE_MIGRATION_QUEUE, runEnvelopeMigration } from './services/envelope-migration-worker';
 
 /**
@@ -33,11 +34,16 @@ export async function processCloudflareEnvelopeMigrationQueue(
 ): Promise<void> {
   const messages = ackHealthProbes(batch.messages);
   if (messages.length === 0) return;
-  const { db, runtime } = openWorkerQueueResources(env, 'Envelope migration queue');
+  const { db, runtime, tenantGate } = openWorkerQueueResources(env, 'Envelope migration queue');
   const queue: QueueProvider = runtime.queue;
   for (const m of messages) {
     try {
       const { data } = message.parse(m.body);
+      // Same check as `registerEnvelopeMigrationWorker` on Docker.
+      if (!(await queuedJobAllowed(tenantGate, ENVELOPE_MIGRATION_QUEUE, data.siteId, 'maintain'))) {
+        m.ack();
+        continue;
+      }
       const result = await runEnvelopeMigration(
         { db, siteId: data.siteId, keyProvider: runtime.keys },
         { maxBatches: WORKER_MAX_BATCHES },

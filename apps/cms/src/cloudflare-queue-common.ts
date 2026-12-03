@@ -3,6 +3,7 @@ import { createCloudflareRuntime, type RuntimeContext } from '@lumibase/runtime'
 import { z } from 'zod';
 import { createCloudflareSystemDb } from './cloudflare-system-db';
 import type { Bindings } from './env';
+import { siteWorkGate, type SiteWorkGate } from './platform/tenant-state';
 
 /**
  * Shared pieces of the Cloudflare Worker queue consumers (B10, B118).
@@ -41,6 +42,8 @@ export interface WorkerQueueResources {
   runtime: RuntimeContext;
   /** String-typed env vars only (provider config); never Worker bindings. */
   workerEnv: Record<string, string | undefined>;
+  /** Tenant state gate for this batch; allows everything unless a guard is registered. */
+  tenantGate: SiteWorkGate;
 }
 
 /**
@@ -62,5 +65,5 @@ export function openWorkerQueueResources(env: Bindings, label: string): WorkerQu
   for (const [key, value] of Object.entries(env)) {
     if (typeof value === 'string') workerEnv[key] = value;
   }
-  return { db, runtime, workerEnv };
+  return { db, runtime, workerEnv, tenantGate: siteWorkGate({ runtime, db }) };
 }

@@ -25,7 +25,8 @@
  * chunk, never the whole file, and job reads project `importJobColumns`, which
  * leaves out the legacy `source` column.
  */
-import { and, asc, eq, getTableColumns, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns, inArray, isNull, lt, notInArray, or, sql } from 'drizzle-orm';
+import { batchForOpenSites, type SiteWorkGate } from '../platform/tenant-state';
 import { importChunks, importJobs, type Database } from '@lumibase/database';
 import type { RealtimeProvider } from '@lumibase/runtime';
 import { nanoid } from 'nanoid';
@@ -304,6 +305,8 @@ export type ItemServiceBinder = (db: Database) => ItemService;
 
 export interface ImportStepDeps {
   db: Database;
+  /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+  tenantGate?: SiteWorkGate;
   config: ImportConfig;
   realtime?: RealtimeProvider;
   /**
@@ -666,27 +669,31 @@ export async function driveImportJob(deps: ImportStepDeps, jobId: string, budget
  */
 export async function runImportTick(deps: ImportStepDeps, opts: { budgetMs?: number; limit?: number } = {}): Promise<number> {
   const now = deps.now?.() ?? new Date();
-  const ranked = deps.db
-    .select({
-      id: importJobs.id,
-      createdAt: importJobs.createdAt,
-      siteRank: sql<number>`row_number() over (partition by ${importJobs.siteId} order by ${importJobs.createdAt}, ${importJobs.id})`.as(
-        'site_rank',
-      ),
-    })
-    .from(importJobs)
-    .where(
-      and(
-        inArray(importJobs.status, ['queued', 'running']),
-        or(isNull(importJobs.leaseUntil), lt(importJobs.leaseUntil, now)),
-      ),
-    )
-    .as('ranked');
-  const due = await deps.db
-    .select({ id: ranked.id })
-    .from(ranked)
-    .orderBy(asc(ranked.siteRank), asc(ranked.createdAt), asc(ranked.id))
-    .limit(opts.limit ?? 10);
+  const due = await batchForOpenSites(deps.tenantGate, 'write', (excluded) => {
+    const ranked = deps.db
+      .select({
+        id: importJobs.id,
+        siteId: importJobs.siteId,
+        createdAt: importJobs.createdAt,
+        siteRank: sql<number>`row_number() over (partition by ${importJobs.siteId} order by ${importJobs.createdAt}, ${importJobs.id})`.as(
+          'site_rank',
+        ),
+      })
+      .from(importJobs)
+      .where(
+        and(
+          inArray(importJobs.status, ['queued', 'running']),
+          or(isNull(importJobs.leaseUntil), lt(importJobs.leaseUntil, now)),
+          excluded.length > 0 ? notInArray(importJobs.siteId, [...excluded]) : undefined,
+        ),
+      )
+      .as('ranked');
+    return deps.db
+      .select({ id: ranked.id, siteId: ranked.siteId })
+      .from(ranked)
+      .orderBy(asc(ranked.siteRank), asc(ranked.createdAt), asc(ranked.id))
+      .limit(opts.limit ?? 10);
+  });
 
   const budget = opts.budgetMs ?? 45_000;
   const started = Date.now();

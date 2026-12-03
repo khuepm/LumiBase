@@ -1,4 +1,5 @@
-import { and, asc, eq, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, lt, notInArray, sql } from 'drizzle-orm';
+import { batchForOpenSites, type SiteWorkGate } from '../../platform/tenant-state';
 import {
   auditLog,
   backendTemplateInstallations,
@@ -445,18 +446,19 @@ export async function completeInstallationEffects(deps: EffectDeps, installation
  * installs to their own request. Bounded per pass; never throws.
  */
 export async function reconcileBackendTemplateInstallations(
-  deps: EffectDeps & { graceMs?: number; limit?: number; now?: () => Date },
+  deps: EffectDeps & { graceMs?: number; limit?: number; now?: () => Date; tenantGate?: SiteWorkGate },
 ): Promise<{ scanned: number; completed: number }> {
   const now = deps.now?.() ?? new Date();
-  const owed = await deps.db
+  const owed = await batchForOpenSites(deps.tenantGate, 'maintain', (excluded) => deps.db
     .select()
     .from(backendTemplateInstallations)
     .where(and(
       isNull(backendTemplateInstallations.effectsCompletedAt),
       lt(backendTemplateInstallations.createdAt, new Date(now.getTime() - (deps.graceMs ?? 120_000))),
+      excluded.length > 0 ? notInArray(backendTemplateInstallations.siteId, [...excluded]) : undefined,
     ))
     .orderBy(asc(backendTemplateInstallations.createdAt))
-    .limit(deps.limit ?? 100);
+    .limit(deps.limit ?? 100));
   let completed = 0;
   for (const installation of owed) {
     if (await completeInstallationEffects(deps, installation)) completed += 1;

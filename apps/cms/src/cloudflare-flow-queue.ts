@@ -87,7 +87,7 @@ async function drain(
 export async function processCloudflareFlowRunsQueue(batch: MessageBatch<unknown>, env: Bindings): Promise<void> {
   const messages = ackHealthProbes(batch.messages);
   if (messages.length === 0) return;
-  const { db, runtime, workerEnv } = openWorkerQueueResources(env, 'Flow runs queue');
+  const { db, runtime, workerEnv, tenantGate } = openWorkerQueueResources(env, 'Flow runs queue');
   const queue = runtime.queue;
   // Infra misconfiguration: throw before claiming anything so Cloudflare retries the batch.
   if (!canHandleMessages(queue)) throw new Error('Flow runs queue requires the Cloudflare queue provider.');
@@ -97,6 +97,7 @@ export async function processCloudflareFlowRunsQueue(batch: MessageBatch<unknown
     queue,
     keys: runtime.keys,
     env: workerEnv,
+    tenantGate,
   });
   await drain(batch, messages, queue, FLOW_RUNS_QUEUE, flowRunsMessage, 'flow-runs-queue');
 }
@@ -105,7 +106,7 @@ export async function processCloudflareFlowRunsQueue(batch: MessageBatch<unknown
 export async function processCloudflareFlowEventsQueue(batch: MessageBatch<unknown>, env: Bindings): Promise<void> {
   const messages = ackHealthProbes(batch.messages);
   if (messages.length === 0) return;
-  const { db, runtime, workerEnv } = openWorkerQueueResources(env, 'Flow events queue');
+  const { db, runtime, workerEnv, tenantGate } = openWorkerQueueResources(env, 'Flow events queue');
   const queue = runtime.queue;
   if (!canHandleMessages(queue)) throw new Error('Flow events queue requires the Cloudflare queue provider.');
   registerFlowEventWorker({
@@ -114,6 +115,7 @@ export async function processCloudflareFlowEventsQueue(batch: MessageBatch<unkno
     queue,
     keys: runtime.keys,
     env: workerEnv,
+    tenantGate,
   });
   await drain(batch, messages, queue, FLOW_EVENTS_QUEUE, flowEventsMessage, 'flow-events-queue');
 }

@@ -246,6 +246,11 @@ async function main() {
   // Tripwire T3 (`__tests__/rls-scope.wiring.test.ts`) keeps it that way.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rotatorDb = drizzle(runtime.database.getSystemConnection() as any, { schema });
+  // Tenant state gate (platform extension point) for every consumer and sweep
+  // below that works for one site at a time. Allows everything, without a
+  // lookup, unless a deployment entry registered a guard.
+  const { siteWorkGate } = await import('./platform/tenant-state');
+  const tenantGate = siteWorkGate({ runtime, db: rotatorDb });
 
   // Hourly cron. `runScheduledRotation` is best-effort and never throws, so the
   // callback is safe to fire-and-forget; the returned promise only logs the
@@ -267,7 +272,7 @@ async function main() {
         );
         // Weekly "what went live" digest to site admins (#989).
         void import('./modules/content-integrity/digest').then(({ runWeeklyContentDigest }) =>
-          runWeeklyContentDigest({ db: rotatorDb, realtime: runtime.realtime }),
+          runWeeklyContentDigest({ db: rotatorDb, realtime: runtime.realtime, tenantGate }),
         );
         void runScheduledReviewRunPurge(rotatorDb, process.env.DECISION_REVIEW_RETENTION_DAYS);
         // Opt-in anonymous usage telemetry. Off unless the operator enabled it
@@ -333,6 +338,7 @@ async function main() {
     // Same KeyProvider the request path uses, so deployment skills work
     // identically whether a run is executed sync or off the queue.
     keys: runtime.keys,
+    tenantGate,
     env: process.env as Record<string, string | undefined>,
     runtime,
   });
@@ -351,11 +357,12 @@ async function main() {
     db: rotatorDb,
     search: runtime.search,
     queue: runtime.queue,
+    tenantGate,
   });
 
   // ── ISR revalidation dispatch (high-load-cache-readiness task 9.4) ────────
   const { registerRevalidationWorker } = await import('./services/content-invalidation');
-  registerRevalidationWorker({ db: rotatorDb, queue: runtime.queue });
+  registerRevalidationWorker({ db: rotatorDb, queue: runtime.queue, tenantGate });
 
   // ── Async audit-log batch writer (high-load-cache-readiness task 12.1) ───
   const { registerAuditLogWorker } = await import('./modules/audit/worker');
@@ -384,6 +391,7 @@ async function main() {
   );
   registerCdcDispatchWorker({
     queue: runtime.queue,
+    tenantGate,
     subscriptions: cdcSubscriptionStore,
     prune: async (siteId) => {
       await pruneChangeFeed(
@@ -424,6 +432,7 @@ async function main() {
     queue: runtime.queue,
     keys: runtime.keys,
     env: process.env as Record<string, string | undefined>,
+    tenantGate,
   });
 
   // ── Manual flow runs + AI chat async (high-load task 17) ────────────────
@@ -434,6 +443,7 @@ async function main() {
     queue: runtime.queue,
     keys: runtime.keys,
     env: process.env as Record<string, string | undefined>,
+    tenantGate,
   });
 
   // ── Veto-window commits (content-os task 14; Req 13.3/13.5) ─────────────
@@ -450,6 +460,7 @@ async function main() {
     cache: runtime.cache,
     search: runtime.search,
     queue: runtime.queue,
+    tenantGate,
   };
   registerVetoCommitWorker(vetoWorkerDeps);
   vetoSweepTask = cron.schedule(
@@ -484,6 +495,7 @@ async function main() {
           cache: runtime.cache,
           edgeCache: runtime.edgeCache,
           queue: runtime.queue,
+          tenantGate,
         })
           .then((summary) => {
             if (summary.scanned > 0) console.log('[backend-template-effects-sweep] pass', JSON.stringify(summary));
@@ -605,7 +617,7 @@ async function main() {
   const { registerSchedulerWorker, runSchedulerTick, sweepRetention } = await import(
     './services/scheduler-worker'
   );
-  const schedulerDeps = { db: rotatorDb, queue: runtime.queue };
+  const schedulerDeps = { db: rotatorDb, queue: runtime.queue, tenantGate };
   registerSchedulerWorker(schedulerDeps);
   schedulerTask = cron.schedule(
     '* * * * *',
@@ -642,7 +654,7 @@ async function main() {
       'revision-retention',
       3_300_000,
       async () => {
-        await sweepRevisionRetention({ db: rotatorDb }).catch((err) => {
+        await sweepRevisionRetention({ db: rotatorDb, tenantGate }).catch((err) => {
           console.error('[revision-retention] failed', formatSafeError(err));
         });
       },
@@ -741,6 +753,7 @@ async function main() {
     config: resolveImportConfig(process.env as Record<string, string | undefined>),
     realtime: runtime.realtime,
     env: process.env as Record<string, unknown>,
+    tenantGate,
   };
   importTask = cron.schedule(
     '* * * * *',
@@ -767,7 +780,7 @@ async function main() {
       'locale-generation-resume',
       55_000,
       async () => {
-        await runLocaleJobTick(localeJobDeps(rotatorDb, process.env as unknown as Bindings), { budgetMs: 50_000 }).catch((err) => {
+        await runLocaleJobTick({ ...localeJobDeps(rotatorDb, process.env as unknown as Bindings), tenantGate }, { budgetMs: 50_000 }).catch((err) => {
           console.error('[locale-generation] tick failed', formatSafeError(err));
         });
       },
@@ -776,7 +789,7 @@ async function main() {
   );
 
   const { runGoalDispatchTick } = await import('./services/goal-dispatch-service');
-  const goalDispatchDeps = { db: rotatorDb, queue: runtime.queue };
+  const goalDispatchDeps = { db: rotatorDb, queue: runtime.queue, tenantGate };
   goalDispatchTask = cron.schedule(
     '* * * * *',
     leaderLockedCallback(
@@ -804,7 +817,7 @@ async function main() {
   // and a single provider error never aborts the sweep, so re-running is a
   // no-op (idempotent).
   const { registerStatusPoller, sweepAllSites } = await import('./services/deployment/status-poller');
-  const deployPollerDeps = { db: rotatorDb, keys: runtime.keys, queue: runtime.queue };
+  const deployPollerDeps = { db: rotatorDb, keys: runtime.keys, queue: runtime.queue, tenantGate };
   registerStatusPoller(deployPollerDeps);
   deploymentPollTask = cron.schedule(
     '*/30 * * * * *',
@@ -833,7 +846,7 @@ async function main() {
       'flow-schedule',
       50_000,
       async () => {
-        await runDueScheduledFlows({ db: rotatorDb, queue: runtime.queue }).catch((err) => {
+        await runDueScheduledFlows({ db: rotatorDb, queue: runtime.queue, tenantGate }).catch((err) => {
           console.error('[flow-schedule] tick failed', formatSafeError(err));
         });
       },
@@ -846,7 +859,7 @@ async function main() {
   // Drains background migrations enqueued when an operator toggles
   // `encryption.envelope`. Batched, resumable, idempotent — safe to re-run.
   const { registerEnvelopeMigrationWorker } = await import('./services/envelope-migration-worker');
-  registerEnvelopeMigrationWorker({ db: rotatorDb, keyProvider: runtime.keys, queue: runtime.queue });
+  registerEnvelopeMigrationWorker({ db: rotatorDb, keyProvider: runtime.keys, queue: runtime.queue, tenantGate });
   } // runWorkers
 
   const closeServers = (onClosed: () => void) => {

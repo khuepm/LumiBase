@@ -4,6 +4,7 @@ import type { CacheProvider, QueueProvider, SearchProvider } from '@lumibase/run
 import { itemServiceForSystem } from './item-service-factory';
 import { queueAccepts } from './queue-routing';
 import { VETO_COMMIT_MAX_ATTEMPTS, VetoService } from './veto-service';
+import type { SiteWorkGate } from '../platform/tenant-state';
 
 /**
  * Veto-window commit runner (Content OS task 14.2 / Req 13.3, 13.5).
@@ -30,6 +31,8 @@ export interface VetoCommitWorkerDeps {
   cache?: CacheProvider;
   search?: SearchProvider;
   queue?: QueueProvider;
+  /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+  tenantGate?: SiteWorkGate;
 }
 
 function backoffMs(attempt: number): number {
@@ -40,6 +43,9 @@ export async function processVetoCommitJob(
   deps: VetoCommitWorkerDeps,
   payload: VetoCommitJobPayload,
 ): Promise<void> {
+  // Shared by the queue consumer and the sweep. An approval skipped here stays
+  // `pending` and due, so the sweep commits it once the site accepts writes.
+  if (deps.tenantGate && !(await deps.tenantGate.allows(payload.siteId, 'write'))) return;
   const attempt = payload.attempt ?? 1;
   const veto = new VetoService({ db: deps.db, siteId: payload.siteId });
   // System context: the veto window already captured the human authorization

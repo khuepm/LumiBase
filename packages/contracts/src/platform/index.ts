@@ -10,7 +10,8 @@
  * Two rules every implementation can rely on:
  *
  *  - Nothing registered means nothing changes. Each seam has a built-in default
- *    that is a no-op; for entitlements that default is "unlimited".
+ *    that is a no-op; for entitlements that default is "unlimited", for the
+ *    tenant state it is "active".
  *  - The CMS never turns an implementation failure into a refusal. A seam that
  *    throws is logged and the request proceeds as if the default had answered.
  *    An implementation that wants to refuse while its own backing store is
@@ -144,3 +145,7 @@ export * from './usage';
 // ─── External-action tools ────────────────────────────────────────────────────
 
 export * from './external-actions';
+
+// ─── Tenant state ─────────────────────────────────────────────────────────────
+
+export * from './tenant-state';

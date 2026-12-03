@@ -8,7 +8,8 @@ import {
   type Database,
 } from '@lumibase/database';
 import type { QueueProvider } from '@lumibase/runtime';
-import { and, asc, desc, eq, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lt, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { batchForOpenSites, type SiteWorkGate } from '../platform/tenant-state';
 import { nanoid } from 'nanoid';
 import { AgentRunService, type AgentRunContext } from './agent-run-service';
 import { AGENT_RUNS_QUEUE, type AgentRunJobPayload } from './agent-run-worker';
@@ -1203,6 +1204,8 @@ export async function runGoalDispatchTick(deps: {
   sitesLimit?: number;
   /** Clock seam, so rotation can be exercised without waiting. */
   now?: () => Date;
+  /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+  tenantGate?: SiteWorkGate;
 }): Promise<GoalDispatchTickResult> {
   const summary: GoalDispatchTickResult = {
     sites: 0,
@@ -1224,7 +1227,7 @@ export async function runGoalDispatchTick(deps: {
   // makes the cap a practical non-issue rather than a silent cutoff; ordering
   // makes the remainder deterministic instead of planner-dependent. `sitesLimit`
   // is exposed so an operator who does exceed it can raise it knowingly.
-  const rows = await deps.db
+  const rows = await batchForOpenSites(deps.tenantGate, 'write', (excluded) => deps.db
     .select({
       siteId: agentGoals.siteId,
       // The tenant's rotation key: how long its least recently considered goal has
@@ -1242,6 +1245,9 @@ export async function runGoalDispatchTick(deps: {
         // cap were starved (F5 / R3.3).
         noRunInFlight(now),
         intentDispatchable(),
+        // A site not accepting writes is never dispatched, so its rotation key
+        // never moves; left in, it would hold a `sitesLimit` slot on every tick.
+        excluded.length > 0 ? notInArray(agentGoals.siteId, [...excluded]) : undefined,
       ),
     )
     .groupBy(agentGoals.siteId)
@@ -1251,7 +1257,7 @@ export async function runGoalDispatchTick(deps: {
     // other never ran. Least-recently-considered first, nulls (never considered)
     // ahead of everything, `siteId` only as a deterministic tie-break.
     .orderBy(sql`min(${agentGoals.dispatchAttemptedAt}) asc nulls first`, asc(agentGoals.siteId))
-    .limit(Math.max(1, Math.trunc(deps.sitesLimit ?? 500)));
+    .limit(Math.max(1, Math.trunc(deps.sitesLimit ?? 500))));
 
   for (const row of rows) {
     const service = new GoalDispatchService({

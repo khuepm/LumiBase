@@ -7,7 +7,7 @@
  * `@lumibase/contracts/platform`.
  */
 export { isPlatformSeamRegistered, platform, registerPlatformSeams, resetPlatformSeamsForTests } from './registry';
-export { defaultEntitlementResolver, defaultUsageEmitter, unlimitedSnapshot } from './defaults';
+export { defaultEntitlementResolver, defaultTenantStateGuard, defaultUsageEmitter, unlimitedSnapshot } from './defaults';
 export { backgroundUsageSource, recordUsage, runInUsageScope, runWithUsageScope, usageEnabled } from './usage';
 export type { UsageInput, UsageScopeSource } from './usage';
 export {
@@ -17,4 +17,13 @@ export {
   seamContextFor,
   tenantRefFor,
 } from './request';
+export {
+  backgroundTenantState,
+  modeAllowsApiRequest,
+  modeAllowsDelivery,
+  modeAllowsWork,
+  siteWorkGate,
+  tenantStateFor,
+} from './tenant-state';
+export type { SiteWorkGate, SiteWorkKind } from './tenant-state';
 export type { CmsSeamContext, PlatformSeamName, PlatformSeams } from './types';

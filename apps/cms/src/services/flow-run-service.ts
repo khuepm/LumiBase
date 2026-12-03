@@ -4,6 +4,7 @@ import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq } from 'drizzle-orm';
 import type { AuthenticatedPrincipalRef } from './effective-capability-service';
 import { runFlow, type FlowGraph, type FlowRunResult } from './flow-service';
+import { queuedJobAllowed, type SiteWorkGate } from '../platform/tenant-state';
 
 /**
  * Manual flow runs + AI chat async (high-load-cache-readiness §10.3).
@@ -238,6 +239,8 @@ export async function processFlowRunJob(
 
 export interface FlowRunsWorkerDeps {
   db: Database;
+  /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+  tenantGate?: SiteWorkGate;
   queue?: QueueProvider;
   cache?: CacheProvider;
   keys?: KeyProvider;
@@ -249,6 +252,7 @@ export function registerFlowRunsWorker(deps: FlowRunsWorkerDeps): void {
   if (!queue) return;
 
   queue.process<FlowRunJob>(FLOW_RUNS_QUEUE, async (job) => {
+    if (!(await queuedJobAllowed(deps.tenantGate, FLOW_RUNS_QUEUE, job.data.siteId, 'write'))) return;
     try {
       if (job.name === 'flow:run' || job.name === 'ai:chat') {
         await processFlowRunJob(db, job.data, keys, env, cache);
