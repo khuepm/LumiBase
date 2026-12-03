@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { scopedDbFor } from '../middleware/db';
+import { publicSiteServed } from '../middleware/tenant-state';
 import { ShareService, ShareServiceError } from '../services/share-service';
 import { formatSafeError } from '@lumibase/contracts/utils';
 
@@ -41,6 +42,8 @@ sharePublicRouter.get('/:token', async (c) => {
       db: c.get('db'),
       cache: c.get('runtime').cache,
       scopedDb: (siteId) => scopedDbFor(c, siteId),
+      // Tenant state: a suspended site's shares read as unknown tokens.
+      siteServed: (siteId) => publicSiteServed(c, siteId, 'read'),
     });
     const result = await service.read({
       token: c.req.param('token'),

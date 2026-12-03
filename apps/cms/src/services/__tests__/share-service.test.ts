@@ -293,6 +293,37 @@ describe('ShareService public read links', () => {
   });
 });
 
+describe('ShareService.read — tenant state (platform extension point)', () => {
+  it('a share of a site the guard does not serve reads exactly like an unknown token', async () => {
+    const asked: string[] = [];
+    const { db: hidden } = makeDb(successfulReadResults());
+    const refused = new ShareService({
+      db: hidden,
+      now,
+      siteServed: async (siteId) => { asked.push(siteId); return false; },
+    }).read({ token: TOKEN });
+    const { db: missing } = makeDb([[]]);
+    const unknown = new ShareService({ db: missing, now }).read({ token: TOKEN });
+
+    const [a, b] = await Promise.allSettled([refused, unknown]);
+    expect(a.status).toBe('rejected');
+    expect(b.status).toBe('rejected');
+    const pick = (r: PromiseSettledResult<unknown>) => {
+      const err = (r as PromiseRejectedResult).reason as ShareServiceError;
+      return { code: err.code, message: err.message, status: err.status };
+    };
+    expect(pick(a)).toEqual({ code: 'NOT_FOUND', message: 'Share link not found.', status: 404 });
+    expect(pick(a)).toEqual(pick(b));
+    expect(asked).toEqual([SITE_ID]);
+  });
+
+  it('a share of a served site is read as before', async () => {
+    const { db } = makeDb(successfulReadResults());
+    const result = await new ShareService({ db, now, siteServed: async () => true }).read({ token: TOKEN });
+    expect(result.item).toBeDefined();
+  });
+});
+
 describe('hashShareToken', () => {
   it('hashes tokens deterministically without returning the plaintext', async () => {
     const first = await hashShareToken(TOKEN);

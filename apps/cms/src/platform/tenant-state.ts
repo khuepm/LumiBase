@@ -34,6 +34,14 @@ const AUTH_PREFIX = '/api/v1/auth';
 const ME_PREFIX = '/api/v1/me';
 /** The caller's own data export. Served in every mode. */
 const DATA_EXPORT_PREFIX = '/api/v1/me/data-export';
+/**
+ * Realtime tickets. A `POST` that only mints a short-lived ticket for live
+ * preview and collaboration — read-shaped — so served while `read_only`.
+ */
+const READ_SHAPED_POSTS: ReadonlySet<string> = new Set([
+  '/api/v1/realtime/ticket',
+  '/api/v1/realtime/audience-ticket',
+]);
 
 function under(path: string, prefix: string): boolean {
   return path === prefix || path.startsWith(`${prefix}/`);
@@ -52,12 +60,35 @@ export function modeAllowsApiRequest(mode: TenantMode, method: string, path: str
   if (mode === 'active') return true;
   if (under(path, AUTH_PREFIX) || under(path, DATA_EXPORT_PREFIX)) return true;
   if (mode === 'suspended') return false;
-  return SAFE_METHODS.has(method.toUpperCase()) || under(path, ME_PREFIX);
+  return SAFE_METHODS.has(method.toUpperCase()) || under(path, ME_PREFIX) || READ_SHAPED_POSTS.has(path);
 }
 
 /** Whether public delivery is served in `mode`. Only `suspended` hides the site. */
 export function modeAllowsDelivery(mode: TenantMode): boolean {
   return mode !== 'suspended';
+}
+
+/**
+ * What a public (pre-auth) surface does for the site in its path.
+ *
+ *  - `read`: serves the site's content or records a visit to it (delivery,
+ *    share links, the video source, pageview and experiment beacons).
+ *  - `maintain`: an inbound callback about work the site already started
+ *    (deployment status, video processing).
+ *  - `write`: changes the site's content or acts on its behalf (chat agent,
+ *    git and commerce webhooks).
+ */
+export type PublicSurfaceKind = 'read' | 'maintain' | 'write';
+
+/**
+ * Whether a public surface of `kind` is served in `mode`. `read_only` serves
+ * reads and maintenance and refuses writes; `suspended` serves nothing and is
+ * answered as if the site did not exist.
+ */
+export function modeAllowsPublic(mode: TenantMode, kind: PublicSurfaceKind): boolean {
+  if (mode === 'active') return true;
+  if (mode === 'suspended') return false;
+  return kind !== 'write';
 }
 
 // ─── Background work ──────────────────────────────────────────────────────────
@@ -123,11 +154,13 @@ export function tenantStateFor(c: AppContext, siteId?: string | null): Promise<T
   if (!isPlatformSeamRegistered('tenantState')) return ACTIVE_ANSWER;
   const resolvedSiteId = siteId ?? c.get('siteId') ?? null;
   const memo = c.get('tenantState');
-  if (memo && memo.siteId === resolvedSiteId) return memo.state;
+  if (resolvedSiteId && memo && memo.siteId === resolvedSiteId) return memo.state;
   const state = tenantRefFor(c, resolvedSiteId).then((tenant) =>
     tenant.siteId || tenant.organizationId ? ask(seamContextFor(c), tenant) : activeTenantState(),
   );
-  c.set('tenantState', { siteId: resolvedSiteId, state });
+  // Organization-plane answers are not kept: the organization is verified per
+  // route, so an answer asked before that would be about no organization.
+  if (resolvedSiteId) c.set('tenantState', { siteId: resolvedSiteId, state });
   return state;
 }
 
@@ -169,6 +202,27 @@ export function siteWorkGate(input: { runtime: RuntimeContext; db: Database }): 
   return {
     allows: async (siteId, kind) =>
       modeAllowsWork((await backgroundTenantState({ ...input, siteId })).mode, kind),
+  };
+}
+
+/**
+ * A view of `gate` that asks about each site and kind once, for one bounded
+ * unit of work — a Worker queue batch or one scheduled invocation. Not for a
+ * gate that lives as long as a process: a mode change would never be seen.
+ */
+export function memoisedSiteWorkGate(gate: SiteWorkGate): SiteWorkGate {
+  if (gate === UNGATED) return gate;
+  const asked = new Map<string, Promise<boolean>>();
+  return {
+    allows: (siteId, kind) => {
+      const key = `${kind}:${siteId}`;
+      let answer = asked.get(key);
+      if (!answer) {
+        answer = gate.allows(siteId, kind);
+        asked.set(key, answer);
+      }
+      return answer;
+    },
   };
 }
 

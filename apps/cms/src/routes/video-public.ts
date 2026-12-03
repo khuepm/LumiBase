@@ -12,6 +12,8 @@ import { Hono, type Context } from 'hono';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import type { AppEnv } from '../env';
 import { scopedDbFor } from '../middleware/db';
+import { tenantNotFound } from '../middleware/tenant-exists';
+import { publicSiteServed } from '../middleware/tenant-state';
 import { AuditLogger } from '../modules/audit/logger';
 import { isServable } from '../modules/malware-scan';
 import {
@@ -57,6 +59,9 @@ videoPublicRouter.post('/webhook/:provider', async (c) => {
   // 2xx for anything we do not act on, so the provider stops retrying it.
   const target = event ? parsePassthrough(event.passthrough) : null;
   if (!event || !target) return c.json({ data: { outcome: 'ignored' } });
+  // Tenant state (platform extension point): processing news for a file the
+  // site already has is `maintain`; a suspended site reads as unknown.
+  if (!(await publicSiteServed(c, target.siteId, 'maintain'))) return tenantNotFound(c);
   try {
     const db = scopedDbFor(c, target.siteId);
     const settings = await loadDamSettings(db, target.siteId);
@@ -88,6 +93,8 @@ videoPublicRouter.get('/source/:token', async (c) => {
   // One answer for every failure, so the endpoint does not reveal which ids exist.
   const gone = () => c.json({ errors: [{ code: 'NOT_FOUND', message: 'Source not available.' }] }, 404);
   if (!claims) return gone();
+  // Tenant state: a suspended site's sources are gone, like any other failure.
+  if (!(await publicSiteServed(c, claims.siteId, 'read'))) return gone();
   const db = scopedDbFor(c, claims.siteId);
   const file = await new DrizzleFileRepository(db, claims.siteId).get(claims.fileId);
   if (!file || file.version !== claims.version || !isVideoMime(file.mime) || !isServable(file.scanStatus)) return gone();

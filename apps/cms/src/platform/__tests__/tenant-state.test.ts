@@ -113,6 +113,14 @@ function buildApp(options: { mounted?: boolean } = {}): Harness {
     await next();
   });
   api.use('*', withTenantExists());
+  // Stands in for `withAuth` + `withSiteMembership`, which run before the
+  // tenant state check: a member unless the test says otherwise.
+  api.use('*', async (c, next) => {
+    const principal = c.req.header('x-test-principal') ?? 'member';
+    if (principal === 'member') c.set('auth', { type: 'user', userId: 'u1', roles: [] } as unknown as AppEnv['Variables']['auth']);
+    if (principal === 'anonymous') c.set('auth', { type: 'anonymous', roles: ['public'] } as unknown as AppEnv['Variables']['auth']);
+    await next();
+  });
   if (options.mounted !== false) api.use('*', withTenantState());
   api.all('*', (c) => {
     runs += 1;
@@ -122,8 +130,16 @@ function buildApp(options: { mounted?: boolean } = {}): Harness {
   return { app, lookups, cacheReads: () => getEntry.mock.calls.length, handlerRuns: () => runs };
 }
 
-function request(app: Hono<AppEnv>, method: string, path: string, siteId?: string) {
-  return app.request(path, { method, headers: siteId ? { 'x-lumi-site': siteId } : {} }, ENV);
+function request(
+  app: Hono<AppEnv>,
+  method: string,
+  path: string,
+  siteId?: string,
+  principal: 'member' | 'anonymous' | 'none' = 'member',
+) {
+  const headers: Record<string, string> = { 'x-test-principal': principal };
+  if (siteId) headers['x-lumi-site'] = siteId;
+  return app.request(path, { method, headers }, ENV);
 }
 
 async function snapshot(res: Response) {
@@ -662,5 +678,216 @@ describe('tenant state — sweep helpers', () => {
     });
     expect(reads).toBe(4);
     expect(rows).toEqual([{ siteId: 'site_a' }]);
+  });
+});
+
+// ─── 5. Review follow-ups (#1106) ─────────────────────────────────────────────
+
+describe('tenant state — who is told the mode (finding 3)', () => {
+  const unknownSite = async (method: string, principal: 'anonymous' | 'none') =>
+    snapshot(await request(buildApp().app, method, '/api/v1/items/posts', 'site_zz', principal));
+
+  for (const principal of ['anonymous', 'none'] as const) {
+    it(`a suspended site reads as unknown to a caller who is not established (${principal})`, async () => {
+      registerPlatformSeams({ tenantState: guardFor({ site_a: { mode: 'suspended', reasonCode: 'abuse' } }).guard });
+      for (const method of ['GET', 'POST']) {
+        const suspended = await snapshot(await request(buildApp().app, method, '/api/v1/items/posts', 'site_a', principal));
+        expect(suspended.status).toBe(404);
+        expect(suspended).toEqual(await unknownSite(method, principal));
+        expect(suspended.body).not.toMatch(/suspend|abuse/i);
+      }
+    });
+
+    it(`a read_only refusal carries no reasonCode for a caller who is not established (${principal})`, async () => {
+      registerPlatformSeams({ tenantState: guardFor({ site_a: { mode: 'read_only', reasonCode: 'maintenance' } }).guard });
+      const res = await request(buildApp().app, 'POST', '/api/v1/items/posts', 'site_a', principal);
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({
+        errors: [{ code: 'TENANT_READ_ONLY', message: 'This site is read-only; changes are not accepted.' }],
+      });
+    });
+  }
+
+  it('a member is told the mode and the reasonCode', async () => {
+    registerPlatformSeams({ tenantState: guardFor({ site_a: { mode: 'suspended', reasonCode: 'abuse' } }).guard });
+    const res = await request(buildApp().app, 'GET', '/api/v1/items/posts', 'site_a', 'member');
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({
+      errors: [{ code: 'TENANT_SUSPENDED', message: 'This site is suspended.', reasonCode: 'abuse' }],
+    });
+  });
+});
+
+describe('tenant state — realtime tickets (finding 6)', () => {
+  for (const path of ['/api/v1/realtime/ticket', '/api/v1/realtime/audience-ticket']) {
+    it(`POST ${path}: served while read_only, refused while suspended`, async () => {
+      registerPlatformSeams({ tenantState: guardFor({ site_a: { mode: 'read_only' } }).guard });
+      expect((await request(buildApp().app, 'POST', path, 'site_a')).status).toBe(200);
+      resetPlatformSeamsForTests();
+      registerPlatformSeams({ tenantState: guardFor({ site_a: { mode: 'suspended' } }).guard });
+      expect((await request(buildApp().app, 'POST', path, 'site_a')).status).toBe(403);
+    });
+  }
+  it('other realtime writes are still refused while read_only', async () => {
+    registerPlatformSeams({ tenantState: guardFor({ site_a: { mode: 'read_only' } }).guard });
+    expect((await request(buildApp().app, 'POST', '/api/v1/realtime/ticket/extra', 'site_a')).status).toBe(403);
+  });
+});
+
+/** A guard keyed by organization for organization-only refs. */
+function orgGuard(states: Record<string, TenantState>) {
+  const calls: TenantRef[] = [];
+  const guard: TenantStateGuard<RuntimeContext> = {
+    getState: async (_ctx, tenant) => {
+      calls.push(tenant);
+      if (tenant.siteId) return { mode: 'active' };
+      return states[tenant.organizationId ?? ''] ?? { mode: 'active' };
+    },
+  };
+  return { guard, calls };
+}
+
+describe('tenant state — organization plane (finding 4)', () => {
+  const ORG_KEY = { type: 'api_key', apiKeyId: 'k1', apiKey: { scope: 'organization', organizationId: 'org_1' }, roles: [] };
+
+  async function orgApp() {
+    const { withOrganizationAccessGuard } = await import('../../middleware/organization-access-guard');
+    const { db } = siteOwnerDb(OWNERS);
+    const app = new Hono<AppEnv>();
+    app.use('*', async (c, next) => {
+      c.set('requestId', 'req_test');
+      c.set('runtime', { cache: new MemoryCacheProvider() } as unknown as RuntimeContext);
+      c.set('db', db);
+      c.set('auth', ORG_KEY as unknown as AppEnv['Variables']['auth']);
+      await next();
+    });
+    app.use('/api/v1/mcp', withTenantState());
+    app.all('/api/v1/mcp', (c) => c.json({ data: { served: true } }));
+    app.all('/api/v1/orgs/:orgId/sites', withOrganizationAccessGuard('org:read' as never), (c) => c.json({ data: { served: true } }));
+    return app;
+  }
+
+  for (const [mode, method, status] of [
+    ['active', 'POST', 200],
+    ['read_only', 'GET', 200],
+    ['read_only', 'POST', 403],
+    ['suspended', 'GET', 403],
+  ] as const) {
+    it(`${mode} organization · ${method} /orgs/:orgId/sites → ${status}`, async () => {
+      const { guard, calls } = orgGuard({ org_1: { mode, reasonCode: 'billing' } });
+      registerPlatformSeams({ tenantState: guard });
+      const res = await (await orgApp()).request('/api/v1/orgs/org_1/sites', { method }, ENV);
+      expect(res.status).toBe(status);
+      expect(calls).toEqual([{ siteId: null, organizationId: 'org_1' }]);
+      if (status === 403) expect(((await res.json()) as { errors: { reasonCode?: string }[] }).errors[0]!.reasonCode).toBe('billing');
+    });
+  }
+
+  it('organization MCP with an organization key and no site asks about the key\'s organization', async () => {
+    const { guard, calls } = orgGuard({ org_1: { mode: 'suspended' } });
+    registerPlatformSeams({ tenantState: guard });
+    const res = await (await orgApp()).request('/api/v1/mcp', { method: 'POST' }, ENV);
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { errors: { code: string }[] }).errors[0]!.code).toBe('TENANT_SUSPENDED');
+    expect(calls).toEqual([{ siteId: null, organizationId: 'org_1' }]);
+  });
+
+  it('nothing is asked with no guard registered', async () => {
+    const res = await (await orgApp()).request('/api/v1/orgs/org_1/sites', { method: 'POST' }, ENV);
+    expect(res.status).toBe(200);
+  });
+});
+
+describe('tenant state — public surfaces (finding 1)', () => {
+  const KINDS = ['read', 'maintain', 'write'] as const;
+  /** The expected outcome, stated independently of the implementation. */
+  const SERVED: Record<(typeof KINDS)[number], Record<TenantMode, number>> = {
+    read: { active: 200, read_only: 200, suspended: 404 },
+    maintain: { active: 200, read_only: 200, suspended: 404 },
+    write: { active: 200, read_only: 403, suspended: 404 },
+  };
+
+  async function publicApp(kind: (typeof KINDS)[number]) {
+    const { withPublicTenantState, pathParamSiteId } = await import('../../middleware/tenant-state');
+    const { db } = siteOwnerDb(OWNERS);
+    const app = new Hono<AppEnv>();
+    let runs = 0;
+    app.use('*', async (c, next) => {
+      c.set('requestId', 'req_test');
+      c.set('runtime', { cache: new MemoryCacheProvider() } as unknown as RuntimeContext);
+      c.set('db', db);
+      await next();
+    });
+    // Mounted the way index.ts mounts them: a path parameter on `app.use`.
+    app.use('/hook/:siteId/*', withPublicTenantState(pathParamSiteId('siteId'), kind));
+    app.post('/hook/:siteId/:integrationId/events', (c) => { runs += 1; return c.json({ data: 'ok' }); });
+    return { app, runs: () => runs };
+  }
+
+  for (const kind of KINDS) {
+    for (const mode of MODES) {
+      const expected = SERVED[kind][mode];
+      it(`${mode} · ${kind} surface → ${expected}`, async () => {
+        registerPlatformSeams({ tenantState: guardFor({ site_a: { mode, reasonCode: 'abuse' } }).guard });
+        const { app, runs } = await publicApp(kind);
+        const res = await app.request('/hook/site_a/int_1/events', { method: 'POST' }, ENV);
+        expect(res.status).toBe(expected);
+        expect(runs()).toBe(expected === 200 ? 1 : 0);
+        const body = await res.text();
+        // Unauthenticated: never the reasonCode, and suspended ≡ unknown.
+        expect(body).not.toMatch(/abuse/);
+        if (expected === 404) {
+          const unknown = await (await publicApp(kind)).app.request('/hook/site_zz/int_1/events', { method: 'POST' }, ENV);
+          expect(body).toBe(await unknown.text());
+        }
+      });
+    }
+  }
+
+  it('publicSiteServed answers true without a lookup when nothing is registered', async () => {
+    const { publicSiteServed } = await import('../../middleware/tenant-state');
+    const app = new Hono<AppEnv>();
+    app.get('*', async (c) => c.json({ served: await publicSiteServed(c, 'site_a', 'read') }));
+    expect(await (await app.request('/x', {}, ENV)).json()).toEqual({ served: true });
+  });
+});
+
+describe('tenant state — signed byte upload (finding 5)', () => {
+  async function uploadApp() {
+    const { signedUploadTenantRefusal } = await import('../../middleware/tenant-state');
+    const { db } = siteOwnerDb(OWNERS);
+    const app = new Hono<AppEnv>();
+    app.use('*', async (c, next) => {
+      c.set('requestId', 'req_test');
+      c.set('runtime', { cache: new MemoryCacheProvider() } as unknown as RuntimeContext);
+      c.set('db', db);
+      await next();
+    });
+    app.put('/api/v1/files/upload/:key', async (c) => (await signedUploadTenantRefusal(c, 'site_a')) ?? c.json({ data: 'stored' }));
+    return app;
+  }
+  for (const [mode, status] of [['active', 200], ['read_only', 403], ['suspended', 403]] as const) {
+    it(`${mode} → ${status}`, async () => {
+      registerPlatformSeams({ tenantState: guardFor({ site_a: { mode } }).guard });
+      expect((await (await uploadApp()).request('/api/v1/files/upload/k', { method: 'PUT' }, ENV)).status).toBe(status);
+    });
+  }
+});
+
+describe('tenant state — memoised batch gate (finding 8)', () => {
+  it('asks about each site and kind once', async () => {
+    const { memoisedSiteWorkGate } = await import('../tenant-state');
+    const allows = vi.fn(async () => true);
+    const gate = memoisedSiteWorkGate({ allows });
+    for (const siteId of ['site_a', 'site_a', 'site_b', 'site_a']) await gate.allows(siteId, 'write');
+    await gate.allows('site_a', 'maintain');
+    expect(allows).toHaveBeenCalledTimes(3);
+  });
+
+  it('returns the shared ungated constant unchanged', async () => {
+    const { memoisedSiteWorkGate } = await import('../tenant-state');
+    const runtime = { cache: new MemoryCacheProvider() } as unknown as RuntimeContext;
+    const ungated = siteWorkGate({ runtime, db: {} as Database });
+    expect(memoisedSiteWorkGate(ungated)).toBe(ungated);
   });
 });

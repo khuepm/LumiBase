@@ -13,6 +13,7 @@ import type { AppEnv } from '../env';
 import { scopedDbFor } from '../middleware/db';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import { withTenant } from '../middleware/tenant';
+import { pathParamSiteId, withPublicTenantState } from '../middleware/tenant-state';
 import { DeploymentError, DeploymentService } from '../services/deployment/deployment-service';
 import { getProvider } from '../services/deployment/providers';
 import { DeployApprovalStore } from '../services/deployment/deploy-approvals';
@@ -463,10 +464,13 @@ async function handleDeploymentWebhook(
   return c.json({ data: null });
 }
 
-deploymentsWebhookRouter.post('/:provider/:siteId', (c) =>
+// Tenant state (platform extension point): a status callback about a deploy the
+// site already started is `maintain` — served while read_only; a suspended site
+// reads as unknown. A pass-through with no guard registered.
+deploymentsWebhookRouter.post('/:provider/:siteId', withPublicTenantState(pathParamSiteId('siteId'), 'maintain'), (c) =>
   handleDeploymentWebhook(c, c.req.param('siteId'), true),
 );
 
-deploymentsWebhookRouter.post('/:provider', withTenant(), (c) =>
+deploymentsWebhookRouter.post('/:provider', withTenant(), withPublicTenantState((c) => c.get('siteId'), 'maintain'), (c) =>
   handleDeploymentWebhook(c, c.get('siteId'), false),
 );

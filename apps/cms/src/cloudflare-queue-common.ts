@@ -3,7 +3,7 @@ import { createCloudflareRuntime, type RuntimeContext } from '@lumibase/runtime'
 import { z } from 'zod';
 import { createCloudflareSystemDb } from './cloudflare-system-db';
 import type { Bindings } from './env';
-import { siteWorkGate, type SiteWorkGate } from './platform/tenant-state';
+import { memoisedSiteWorkGate, siteWorkGate, type SiteWorkGate } from './platform/tenant-state';
 
 /**
  * Shared pieces of the Cloudflare Worker queue consumers (B10, B118).
@@ -65,5 +65,5 @@ export function openWorkerQueueResources(env: Bindings, label: string): WorkerQu
   for (const [key, value] of Object.entries(env)) {
     if (typeof value === 'string') workerEnv[key] = value;
   }
-  return { db, runtime, workerEnv, tenantGate: siteWorkGate({ runtime, db }) };
+  return { db, runtime, workerEnv, tenantGate: memoisedSiteWorkGate(siteWorkGate({ runtime, db })) };
 }

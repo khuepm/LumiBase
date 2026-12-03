@@ -27,10 +27,12 @@ export {
 export {
   backgroundTenantState,
   modeAllowsApiRequest,
+  memoisedSiteWorkGate,
   modeAllowsDelivery,
+  modeAllowsPublic,
   modeAllowsWork,
   siteWorkGate,
   tenantStateFor,
 } from './tenant-state';
-export type { SiteWorkGate, SiteWorkKind } from './tenant-state';
+export type { PublicSurfaceKind, SiteWorkGate, SiteWorkKind } from './tenant-state';
 export type { CmsSeamContext, PlatformSeamName, PlatformSeams } from './types';

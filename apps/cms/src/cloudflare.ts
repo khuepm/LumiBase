@@ -20,7 +20,7 @@ import { createCloudflareRuntime } from '@lumibase/runtime';
 import app from './index';
 import { FIVE_MINUTE_SWEEPS, HOURLY_SWEEPS, MINUTE_SWEEPS, runWorkerSweeps } from './cloudflare-cron-parity';
 import { processCloudflareQueue } from './cloudflare-queue';
-import { siteWorkGate } from './platform/tenant-state';
+import { memoisedSiteWorkGate, siteWorkGate } from './platform/tenant-state';
 import { createCloudflareSystemDb } from './cloudflare-system-db';
 import type { Bindings } from './env';
 import { runScheduledRotation } from './modules/audit/scheduled';
@@ -110,7 +110,8 @@ export default Sentry.withSentry(
 
     // Tenant state gate (platform extension point): allows everything, without
     // a lookup, unless a deployment entry registered a guard.
-    const tenantGate = siteWorkGate({ runtime, db });
+    // One scheduled invocation: each site is asked about once per kind.
+    const tenantGate = memoisedSiteWorkGate(siteWorkGate({ runtime, db }));
     const sweepDeps = { db, runtime, env: env as unknown as Record<string, unknown>, tenantGate };
     if (controller.cron === '* * * * *') {
       // The scheduler tick includes the schedule-flow sweep Docker's

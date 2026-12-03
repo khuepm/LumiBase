@@ -184,11 +184,77 @@ describe('platform seams — usage emitter mount (index.ts)', () => {
 describe('platform seams — tenant state mounts (index.ts)', () => {
   const source = read('index.ts');
 
-  it('mounts withTenantState directly after withTenantExists on the authenticated chain', () => {
+  it('mounts withTenantState directly after withSiteMembership on the authenticated chain', () => {
     const chain = source.match(/api\.use\('\*',\s*withTenant\(\),[^\n]*\);/)?.[0] ?? '';
-    // Directly after: only a real site is put to the guard, and a refused
-    // request reaches neither the rate limiters nor `withAuth`.
-    expect(chain).toContain('withTenantExists(), withTenantState(), withAiIpRateLimit(), withAuth(),');
+    // After membership: the caller is known, so the mode and its reasonCode
+    // are told to members only (#1106 review, finding 3). Before the rate
+    // limiter: a refused request costs no counter.
+    expect(chain).toContain('withTenantExists(), withAiIpRateLimit(), withAuth(), withSiteMembership(), withTenantState(), withRateLimit(),');
+  });
+
+  /**
+   * Every public (pre-auth) mount that serves or changes one site, and how
+   * tenant state gates it. A new public surface must be added here, or to
+   * UNGATED_PUBLIC with the reason the docs give.
+   */
+  const GATED_PUBLIC: Record<string, string> = {
+    "app.use('/api/v1/deliver/*', withDeliveryTenantState(deliverPathSiteId));": 'read',
+    "app.use('/api/v1/chat-agent/slack/:siteId/*', withPublicTenantState(pathParamSiteId('siteId'), 'write'));": 'write',
+    "app.use('/api/v1/chat-agent/webhook/:siteId/*', withPublicTenantState(pathParamSiteId('siteId'), 'write'));": 'write',
+    "app.use('/api/v1/integrations/git/webhook/:provider/:siteId/*', withPublicTenantState(pathParamSiteId('siteId'), 'write'));": 'write',
+    "app.use('/api/v1/pageviews/:site_id/hit', withPublicTenantState(pathParamSiteId('site_id'), 'read'));": 'read',
+    "app.use('/api/v1/commerce-webhooks/:site_id/:provider', withPublicTenantState(pathParamSiteId('site_id'), 'write'));": 'write',
+    "app.use('/api/v1/experiment-events/:site_id', withPublicTenantState(pathParamSiteId('site_id'), 'read'));": 'read',
+  };
+  /** Public surfaces gated inside their router or handler, where the site is learned. */
+  const GATED_IN_HANDLER: Record<string, string[]> = {
+    'routes/deployments.ts': [
+      "deploymentsWebhookRouter.post('/:provider/:siteId', withPublicTenantState(pathParamSiteId('siteId'), 'maintain'),",
+      "deploymentsWebhookRouter.post('/:provider', withTenant(), withPublicTenantState((c) => c.get('siteId'), 'maintain'),",
+    ],
+    'routes/video-public.ts': [
+      "if (!(await publicSiteServed(c, target.siteId, 'maintain'))) return tenantNotFound(c);",
+      "if (!(await publicSiteServed(c, claims.siteId, 'read'))) return gone();",
+    ],
+    'routes/shares.ts': ["siteServed: (siteId) => publicSiteServed(c, siteId, 'read'),"],
+    'routes/files.ts': ['const tenantRefusal = await signedUploadTenantRefusal(c, payload.siteId);'],
+    'middleware/organization-access-guard.ts': ['const refusal = await organizationTenantStateRefusal(c);'],
+  };
+  /** Public mounts left ungated on purpose; each is listed in the docs' mode table. */
+  const UNGATED_PUBLIC = [
+    "app.route('/api/v1/utils', utilsRouter);",
+    "app.route('/api/v1/system', systemRouter);",
+    "app.route('/metrics', metricsRouter);",
+    "app.route('/api/v1/ops', opsRouter);",
+    "app.route('/health', healthRouter);",
+    "app.route('/test-auth', testAuthRouter);",
+    "app.route('/api/v1/setup', setupRouter);",
+    "app.route('/api/v1/admin/security', recoveryRouter);",
+    "app.route('/scim/v2', scimRouter);",
+    "app.route('/api/v1/email', emailPublicRouter);",
+    "app.route('/.well-known/oauth-protected-resource', protectedResourceRouter);",
+  ];
+
+  it('every public mount is gated with its kind, or listed as ungated', () => {
+    for (const mount of Object.keys(GATED_PUBLIC)) expect(source, mount).toContain(mount);
+    for (const mount of UNGATED_PUBLIC) expect(source, mount).toContain(mount);
+    for (const [file, lines] of Object.entries(GATED_IN_HANDLER)) {
+      const text = read(file);
+      for (const line of lines) expect(text, `${file}: ${line}`).toContain(line);
+    }
+    // Every `app.route` before the authenticated `api` mount is classified.
+    const apiMount = source.indexOf("app.route('/api/v1', api);");
+    const publicRoutes = [...source.slice(0, apiMount).matchAll(/^app\.route\('([^']+)'/gm)].map((m) => m[1]!);
+    const gatedPrefixes = [
+      '/api/v1/deliver', '/api/v1/chat-agent', '/api/v1/integrations/git', '/api/v1/pageviews',
+      '/api/v1/commerce-webhooks', '/api/v1/experiment-events', '/api/v1/deployments/webhook',
+      '/api/v1/video', '/api/v1/shares',
+    ];
+    const ungatedPrefixes = UNGATED_PUBLIC.map((mount) => /'([^']+)'/.exec(mount)![1]!);
+    const unclassified = publicRoutes.filter(
+      (path) => !gatedPrefixes.some((p) => path.startsWith(p)) && !ungatedPrefixes.includes(path),
+    );
+    expect(unclassified, 'classify the new public mount').toEqual([]);
   });
 
   it('mounts withDeliveryTenantState on delivery after withDb, before anything counts or serves the site', () => {
@@ -202,12 +268,16 @@ describe('platform seams — tenant state mounts (index.ts)', () => {
     for (const later of [entitlement, milestone, preview]) expect(later).toBeGreaterThan(mount);
   });
 
-  it('both middlewares are pass-throughs before anything else when no guard is registered', () => {
+  it('every middleware and helper is a pass-through before anything else when no guard is registered', () => {
     const middleware = read('middleware/tenant-state.ts').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
     const bodies = middleware.split('return async (c, next) => {').slice(1);
     expect(bodies).toHaveLength(2);
     for (const body of bodies) {
       expect(body.trimStart().startsWith("if (!isPlatformSeamRegistered('tenantState')) return next();")).toBe(true);
+    }
+    for (const helper of ['organizationTenantStateRefusal', 'signedUploadTenantRefusal', 'publicSiteServed']) {
+      const body = middleware.split(`export async function ${helper}(`)[1]?.split('{').slice(1).join('{') ?? '';
+      expect(body.trimStart().startsWith("if (!isPlatformSeamRegistered('tenantState')) return"), helper).toBe(true);
     }
   });
 });
@@ -259,7 +329,8 @@ describe('platform seams — tenant state gate on background work', () => {
   });
 
   it('every Workers queue consumer takes the gate from the shared batch resources', () => {
-    expect(read('cloudflare-queue-common.ts')).toContain('tenantGate: siteWorkGate({ runtime, db })');
+    // Memoised per batch: each site is asked about once per kind (#1106 review, finding 8).
+    expect(read('cloudflare-queue-common.ts')).toContain('tenantGate: memoisedSiteWorkGate(siteWorkGate({ runtime, db }))');
     const uses: Record<string, number> = {
       'cloudflare-agent-queue.ts': 1,
       'cloudflare-flow-queue.ts': 2,

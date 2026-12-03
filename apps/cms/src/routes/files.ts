@@ -41,6 +41,7 @@ import {
 } from '../services/files/upload-token';
 import { claimPrincipal, uploadClaimsFor } from '../services/files/upload-claims';
 import { systemDbFor } from '../middleware/db';
+import { signedUploadTenantRefusal } from '../middleware/tenant-state';
 import { nanoid } from 'nanoid';
 
 export { filesKeyPrefix, isSiteStorageKey };
@@ -310,6 +311,11 @@ filesRouter.put('/upload/:key', async (c) => {
   if (payload.key !== key || !key.startsWith(filesKeyPrefix(payload.siteId))) {
     return c.json({ errors: [{ code: 'FORBIDDEN', message: 'Invalid upload token parameters.' }] }, 403);
   }
+  // Tenant state (platform extension point): this path is exempt from
+  // `withTenant`, so the chain's check never saw a site. A token minted before
+  // the site became read-only or suspended must not store bytes now.
+  const tenantRefusal = await signedUploadTenantRefusal(c, payload.siteId);
+  if (tenantRefusal) return tenantRefusal;
 
   const runtime = c.get('runtime');
   const contentType = c.req.header('content-type') || 'application/octet-stream';
