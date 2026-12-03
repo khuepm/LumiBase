@@ -229,6 +229,21 @@ describe.skipIf(!hasDbIntegrationUrl)('instance-plane provisioning (real Postgre
     expect(await counts()).toEqual(before);
   });
 
+  it('does not fingerprint inviteOrigin: replaying with another or no origin is a replay, not a 422', async () => {
+    const payload = body('origin');
+    const first = await post(`${P}-key-origin`, { ...payload, inviteOrigin: 'https://studio.example.test' });
+    expect(first.status).toBe(201);
+    const original = await data(first);
+    const before = await counts();
+    for (const variant of [payload, { ...payload, inviteOrigin: 'https://other.example.test' }]) {
+      const again = await post(`${P}-key-origin`, variant);
+      expect(again.status).toBe(201);
+      expect(again.headers.get('idempotency-replayed')).toBe('true');
+      expect(await data(again)).toEqual(original);
+    }
+    expect(await counts()).toEqual(before);
+  });
+
   it('requires an Idempotency-Key and a strict payload before doing anything', async () => {
     const missing = await post(null, body('nokey'));
     expect(missing.status).toBe(400);

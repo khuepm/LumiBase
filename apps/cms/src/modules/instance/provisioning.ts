@@ -98,6 +98,10 @@ export interface ProvisionRequest {
  * sha256 over the validated payload in a fixed field order: the same logical
  * request always yields the same fingerprint, whatever the key order or
  * whitespace of the JSON the client sent.
+ *
+ * `inviteOrigin` is deliberately left out: it changes nothing that is stored,
+ * only where the post-commit invite link points. A client may replay the key
+ * with another (or no) origin, e.g. to resend the invite, without a 422.
  */
 export async function provisioningFingerprint(input: InstanceOrganizationProvisionInput): Promise<string> {
   const canonical = JSON.stringify([
@@ -105,7 +109,6 @@ export async function provisioningFingerprint(input: InstanceOrganizationProvisi
     input.site.id ?? null, input.site.name,
     input.owner.email,
     input.subdomain ?? null,
-    input.inviteOrigin ?? null,
   ]);
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
