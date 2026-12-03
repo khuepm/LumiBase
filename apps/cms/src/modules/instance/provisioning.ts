@@ -14,12 +14,12 @@
  * database (cache purge, host mapping, invite email) are the caller's job,
  * after the commit.
  */
-import { instanceProvisionings, type Database } from '@lumibase/database';
+import { instanceProvisionings, siteDomains, sites, type Database } from '@lumibase/database';
 import type {
   InstanceOrganizationProvisionInput,
   InstanceOrganizationProvisionResult,
 } from '@lumibase/contracts';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { AuditLogger } from '../audit/logger';
 import { findOrCreateInvitedAccount } from '../email-identity/invite';
@@ -56,6 +56,21 @@ class ProvisionRefusal extends Error {
   }
 }
 
+/**
+ * Which post-commit effects may run for this outcome. On a fresh creation both
+ * hold (`hostMapping` only with a subdomain). On a replay they are re-derived
+ * from the current rows, not from the receipt: the receipt is a snapshot, and
+ * the site may since have been deleted or the hostname released and given to
+ * another site. Repairing from a stale snapshot would point the host cache at
+ * a site that no longer owns the hostname.
+ */
+export interface ProvisionEffects {
+  /** The site still exists in the organization the receipt names. */
+  readonly site: boolean;
+  /** The receipt's subdomain row still exists, is active and maps its hostname to that site. */
+  readonly hostMapping: boolean;
+}
+
 export type ProvisionOutcome =
   | {
       readonly ok: true;
@@ -63,6 +78,7 @@ export type ProvisionOutcome =
       readonly created: boolean;
       readonly status: number;
       readonly result: InstanceOrganizationProvisionResult;
+      readonly effects: ProvisionEffects;
     }
   | { readonly ok: false; readonly status: 409 | 422; readonly code: ProvisionRefusalCode; readonly message: string };
 
@@ -104,7 +120,24 @@ function pgField(err: unknown, field: 'code' | 'constraint_name' | 'table_name')
   return undefined;
 }
 
-type Attempt = { created: boolean; status: number; result: InstanceOrganizationProvisionResult };
+type Attempt = { created: boolean; status: number; result: InstanceOrganizationProvisionResult; effects: ProvisionEffects };
+
+type ReadDb = Pick<Database, 'select'>;
+
+/** Re-derive, from the current rows, which repairs a replay of `result` may still perform. */
+async function replayEffects(db: ReadDb, result: InstanceOrganizationProvisionResult): Promise<ProvisionEffects> {
+  const [site] = await db.select({ id: sites.id }).from(sites)
+    .where(and(eq(sites.id, result.site.id), eq(sites.organizationId, result.organization.id))).limit(1);
+  if (!site) return { site: false, hostMapping: false };
+  if (!result.subdomain) return { site: true, hostMapping: false };
+  const [domain] = await db.select({ id: siteDomains.id }).from(siteDomains).where(and(
+    eq(siteDomains.id, result.subdomain.id),
+    eq(siteDomains.siteId, result.site.id),
+    eq(siteDomains.hostname, result.subdomain.hostname),
+    eq(siteDomains.status, 'active'),
+  )).limit(1);
+  return { site: true, hostMapping: domain !== undefined };
+}
 
 async function attempt(db: Database, req: ProvisionRequest, fingerprint: string): Promise<Attempt> {
   const { input } = req;
@@ -118,11 +151,8 @@ async function attempt(db: Database, req: ProvisionRequest, fingerprint: string)
       .where(eq(instanceProvisionings.idempotencyKey, req.idempotencyKey)).limit(1);
     if (receipt) {
       if (receipt.fingerprint !== fingerprint) throw new ProvisionRefusal('IDEMPOTENCY_KEY_REUSED');
-      return {
-        created: false,
-        status: receipt.responseStatus,
-        result: receipt.response as InstanceOrganizationProvisionResult,
-      };
+      const result = receipt.response as InstanceOrganizationProvisionResult;
+      return { created: false, status: receipt.responseStatus, result, effects: await replayEffects(tx, result) };
     }
 
     const { where } = await emailLookup(tx, input.owner.email);
@@ -188,7 +218,7 @@ async function attempt(db: Database, req: ProvisionRequest, fingerprint: string)
       responseStatus: 201,
       response: result,
     });
-    return { created: true, status: 201, result };
+    return { created: true, status: 201, result, effects: { site: true, hostMapping: domain !== undefined } };
   });
 }
 

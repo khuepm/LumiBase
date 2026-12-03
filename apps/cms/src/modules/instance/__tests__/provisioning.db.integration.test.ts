@@ -158,6 +158,39 @@ describe.skipIf(!hasDbIntegrationUrl)('instance-plane provisioning (real Postgre
     expect(await counts()).toEqual(before);
   });
 
+  it('replay repairs only what still holds: a deleted site or a reassigned hostname is never written back', async () => {
+    const payload = body('stale', { subdomain: 'i1108-stale' });
+    const hostname = `i1108-stale.${SUFFIX}`;
+    const first = await data(await post(`${P}-key-stale`, payload));
+
+    // Intact rows: a replay re-runs the idempotent cache repair.
+    const intact = vi.spyOn(cache, 'set');
+    expect((await post(`${P}-key-stale`, payload)).status).toBe(201);
+    expect(intact).toHaveBeenCalledWith(hostKey(hostname), first.site.id, expect.anything());
+    intact.mockRestore();
+
+    // The site is deleted (its domain row cascades) and the hostname is
+    // released to another site of another organization.
+    await db.delete(sites).where(eq(sites.id, first.site.id));
+    const [otherOrg] = await db.insert(organizations).values({ id: `${P}-other-org`, slug: `${P}-other`, name: 'Other' }).returning();
+    await db.insert(sites).values({ id: `${P}-other-site`, organizationId: otherOrg!.id, name: 'Other' });
+    await db.insert(siteDomains).values({
+      siteId: `${P}-other-site`, hostname, kind: 'subdomain', status: 'active', verification: { records: [] },
+    });
+
+    const set = vi.spyOn(cache, 'set');
+    const del = vi.spyOn(cache, 'delete');
+    const late = await post(`${P}-key-stale`, payload);
+    expect(late.status).toBe(201);
+    expect(late.headers.get('idempotency-replayed')).toBe('true');
+    expect(await data(late)).toEqual(first);
+    // No host-cache write for the hostname, no cache effect naming the deleted site.
+    expect(set.mock.calls.filter(([key]) => key === hostKey(hostname))).toEqual([]);
+    expect(JSON.stringify([set.mock.calls, del.mock.calls])).not.toContain(first.site.id);
+    set.mockRestore();
+    del.mockRestore();
+  });
+
   it('rejects the same key with a different payload and leaves the first result untouched', async () => {
     expect((await post(`${P}-key-reuse`, body('reuse'))).status).toBe(201);
     const before = await counts();

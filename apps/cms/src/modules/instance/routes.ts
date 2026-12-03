@@ -118,17 +118,21 @@ instanceRouter.post('/organizations', withSystemDb() as unknown as MiddlewareHan
 
   // Effects that leave the database, after the commit and best-effort. They
   // are idempotent, so a replay runs them again: a request that committed and
-  // then lost its worker is repaired by retrying with the same key.
-  const { result } = outcome;
+  // then lost its worker is repaired by retrying with the same key. On a
+  // replay `outcome.effects` is re-derived from the current rows, so a site
+  // deleted since, or a hostname now owned by another site, is not repaired.
+  const { result, effects } = outcome;
   const runtime = c.get('runtime');
-  await finalizeSiteProvisioning(db, c.env, runtime, result.site.id).catch(() => undefined);
-  if (result.subdomain && runtime?.cache) {
+  if (effects.site) {
+    await finalizeSiteProvisioning(db, c.env, runtime, result.site.id).catch(() => undefined);
+  }
+  if (effects.hostMapping && result.subdomain && runtime?.cache) {
     await putHostMapping(runtime.cache, result.subdomain.hostname, result.site.id).catch(() => undefined);
   }
   if (outcome.created) {
     recordUsage({ kind: USAGE_KINDS.seatChange, quantity: 1, unit: 'count', siteId: null, organizationId: result.organization.id });
   }
-  if (input.inviteOrigin) {
+  if (input.inviteOrigin && effects.site) {
     // `inviteAcceptUrl` answers null unless the origin is one the instance
     // already trusts AND the owner is still a pending invitation placeholder,
     // so this never mails a link for an account that already has a login.
