@@ -1,11 +1,11 @@
 ---
-version: 3
-lastUpdated: 2026-12-03T17:03:57.222Z
+version: 4
+lastUpdated: 2026-12-03T22:03:17.991Z
 sourceLang: en
-contentHash: 6b2ad9d4f0c69bc4
-codeVerified: 2026-12-03T17:03:57.222Z
-codeVerifiedHash: 6b2ad9d4f0c69bc4
-codeVerifiedClaims: 8
+contentHash: 2923ff88d57dd286
+codeVerified: 2026-12-03T22:03:17.991Z
+codeVerifiedHash: 2923ff88d57dd286
+codeVerifiedClaims: 10
 ---
 
 # Private enterprise app via git submodule
@@ -23,10 +23,9 @@ use your own names.
 ## As configured in this repo
 
 **No private app is mounted in this repository.** There is no `apps/enterprise`
-submodule pointer: it was removed in commit `73ecf25f` (2026-07-29). The
-submodules declared in `.gitmodules` today are `extensions` and
-`apps/marketplace`; neither is an enterprise app, and the sections below do not
-describe them.
+submodule pointer: it was removed in commit `73ecf25f` (2026-07-29). None of
+the submodules declared in `.gitmodules` is an enterprise app, and the sections
+below do not describe them.
 
 A downstream deployment that adds its own code does not need a submodule in
 this repository. It composes the CMS from outside, in its own repository, and
@@ -40,7 +39,8 @@ depends on this one:
 - `@lumibase/cms/platform` (`apps/cms/src/platform/index.ts`) exports
   `registerPlatformSeams()`. The deployment's own entry file calls it once, at
   module scope and before the first request, with its seam implementations
-  (`entitlements`, `usage`, `externalActions`), then exports the Workers handler
+  (the seams are the fields of `PlatformSeams` in
+  `apps/cms/src/platform/types.ts`), then exports the Workers handler
   or calls `startNodeServer()`. Seams it does not register run on the built-in
   defaults; the built-in entries (`apps/cms/src/cloudflare.ts`,
   `apps/cms/src/serve.ts`) never register anything.

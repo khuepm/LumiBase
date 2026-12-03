@@ -1,14 +1,14 @@
 ---
-version: 3
-lastUpdated: 2026-12-03T17:03:57.222Z
+version: 4
+lastUpdated: 2026-12-03T22:03:17.991Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 6b2ad9d4f0c69bc4
+sourceHash: 2923ff88d57dd286
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T17:03:57.222Z
-codeVerifiedHash: 6b2ad9d4f0c69bc4
-codeVerifiedClaims: 8
+codeVerified: 2026-12-03T22:03:17.991Z
+codeVerifiedHash: 2923ff88d57dd286
+codeVerifiedClaims: 10
 ---
 
 # App enterprise riêng tư qua git submodule
@@ -27,9 +27,9 @@ của bạn.
 ## Cấu hình hiện tại trong repo này
 
 **Repo này không mount app riêng tư nào.** Không có con trỏ submodule
-`apps/enterprise`: nó đã bị gỡ ở commit `73ecf25f` (2026-07-29). Các submodule
-khai báo trong `.gitmodules` hiện nay là `extensions` và `apps/marketplace`; không
-cái nào là app enterprise, và các mục bên dưới không mô tả chúng.
+`apps/enterprise`: nó đã bị gỡ ở commit `73ecf25f` (2026-07-29). Không submodule
+nào khai báo trong `.gitmodules` là app enterprise, và các mục bên dưới không
+mô tả chúng.
 
 Một bản triển khai downstream có thêm code của riêng mình không cần submodule
 trong repo này. Nó ghép CMS từ bên ngoài, trong repo của chính nó, và phụ thuộc
@@ -42,7 +42,8 @@ vào repo này:
 - `@lumibase/cms/platform` (`apps/cms/src/platform/index.ts`) export
   `registerPlatformSeams()`. File entry của bản triển khai gọi nó một lần, ở
   module scope và trước request đầu tiên, với các implementation seam của mình
-  (`entitlements`, `usage`, `externalActions`), rồi export handler Workers hoặc
+  (các seam là những field của `PlatformSeams` trong
+  `apps/cms/src/platform/types.ts`), rồi export handler Workers hoặc
   gọi `startNodeServer()`. Seam nào không đăng ký thì chạy bằng mặc định có sẵn;
   các entry có sẵn (`apps/cms/src/cloudflare.ts`, `apps/cms/src/serve.ts`) không
   bao giờ đăng ký gì.
