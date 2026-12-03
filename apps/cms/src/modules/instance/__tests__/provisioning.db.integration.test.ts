@@ -191,6 +191,33 @@ describe.skipIf(!hasDbIntegrationUrl)('instance-plane provisioning (real Postgre
     del.mockRestore();
   });
 
+  it('reports a failed post-commit effect (log line + meta.effects) and a same-key retry repairs it', async () => {
+    const payload = body('effect', { subdomain: 'i1108-effect' });
+    const hostname = `i1108-effect.${SUFFIX}`;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const set = vi.spyOn(cache, 'set').mockRejectedValueOnce(new TypeError('cache unavailable'));
+    const res = await post(`${P}-key-effect`, payload);
+    expect(res.status).toBe(201);
+    const json = (await res.json()) as { data: Result; meta?: { effects?: string } };
+    expect(json.meta).toEqual({ effects: 'pending' });
+    const lines = warn.mock.calls.map((call) => JSON.parse(String(call[0])) as Record<string, unknown>)
+      .filter((line) => line.event === 'instance_provisioning_effect_failed');
+    expect(lines).toEqual([expect.objectContaining({
+      level: 'warn', effect: 'host_mapping', requestId: 'req_i1108',
+      organizationId: json.data.organization.id, siteId: json.data.site.id, error: 'TypeError',
+    })]);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(TOKEN);
+
+    warn.mockClear();
+    const retry = await post(`${P}-key-effect`, payload);
+    expect(retry.status).toBe(201);
+    expect(((await retry.json()) as { meta?: unknown }).meta).toBeUndefined();
+    expect(set).toHaveBeenLastCalledWith(hostKey(hostname), json.data.site.id, expect.anything());
+    expect(warn.mock.calls.filter((call) => String(call[0]).includes('instance_provisioning_effect_failed'))).toEqual([]);
+    set.mockRestore();
+    warn.mockRestore();
+  });
+
   it('rejects the same key with a different payload and leaves the first result untouched', async () => {
     expect((await post(`${P}-key-reuse`, body('reuse'))).status).toBe(201);
     const before = await counts();

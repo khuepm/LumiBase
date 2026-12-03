@@ -123,11 +123,32 @@ instanceRouter.post('/organizations', withSystemDb() as unknown as MiddlewareHan
   // deleted since, or a hostname now owned by another site, is not repaired.
   const { result, effects } = outcome;
   const runtime = c.get('runtime');
+  // A failed effect is never silent: one structured line per failure (no
+  // secret, no error message — only its class), and `meta.effects: "pending"`
+  // tells the caller to retry with the same key, which repairs it.
+  const effectFailed = (effect: string, err: unknown) => {
+    console.warn(JSON.stringify({
+      ts: new Date().toISOString(), level: 'warn', event: 'instance_provisioning_effect_failed', effect,
+      requestId: c.get('requestId'), organizationId: result.organization.id, siteId: result.site.id,
+      error: err instanceof Error ? err.name : typeof err,
+    }));
+  };
+  let pending = false;
+  const run = async (effect: string, fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+    } catch (err) {
+      pending = true;
+      effectFailed(effect, err);
+    }
+  };
   if (effects.site) {
-    await finalizeSiteProvisioning(db, c.env, runtime, result.site.id).catch(() => undefined);
+    await run('site_finalize', () => finalizeSiteProvisioning(db, c.env, runtime, result.site.id));
   }
-  if (effects.hostMapping && result.subdomain && runtime?.cache) {
-    await putHostMapping(runtime.cache, result.subdomain.hostname, result.site.id).catch(() => undefined);
+  const subdomain = result.subdomain;
+  if (effects.hostMapping && subdomain && runtime?.cache) {
+    const cache = runtime.cache;
+    await run('host_mapping', () => putHostMapping(cache, subdomain.hostname, result.site.id));
   }
   if (outcome.created) {
     recordUsage({ kind: USAGE_KINDS.seatChange, quantity: 1, unit: 'count', siteId: null, organizationId: result.organization.id });
@@ -136,17 +157,18 @@ instanceRouter.post('/organizations', withSystemDb() as unknown as MiddlewareHan
     // `inviteAcceptUrl` answers null unless the origin is one the instance
     // already trusts AND the owner is still a pending invitation placeholder,
     // so this never mails a link for an account that already has a login.
+    // Detached: it outlives the response, so a failure is logged, not flagged.
     runDetached(ctx, (async () => {
       const acceptUrl = await inviteAcceptUrl({
         db, env: c.env, requestUrl: c.req.url, origin: input.inviteOrigin,
         siteId: result.site.id, userId: result.owner.userId,
       });
       if (acceptUrl) await sendTeammateInvite({ db, siteId: result.site.id, env: c.env, email: result.owner.email, acceptUrl });
-    })().catch(() => undefined));
+    })().catch((err: unknown) => effectFailed('owner_invite', err)));
   }
 
   if (!outcome.created) c.header('Idempotency-Replayed', 'true');
-  return c.json({ data: result }, outcome.status as 201);
+  return c.json({ data: result, ...(pending ? { meta: { effects: 'pending' as const } } : {}) }, outcome.status as 201);
 });
 
 // Creation only: nothing else exists on this plane, for any method.
