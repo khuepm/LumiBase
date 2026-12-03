@@ -1,42 +1,42 @@
 /**
  * Resolve the client IP for a Hono request following design §6.1
- * (admin-setup-wizard, task 5.4).
+ * (admin-setup-wizard, task 5.4), hardened by B160.
  *
  * The Login_Guard derives counter keys (Req 8.1) and audit-log entries
- * (Req 15.2) from this IP, so resolution must follow the trust order
- * in Req 8.4 exactly:
+ * (Req 15.2) from this IP. The runtime is decided by whether the request
+ * arrived over a Node socket (`@hono/node-server` passes an `incoming`
+ * binding), **not** by whether a peer address was found:
  *
- *   1. **`CF-Connecting-IP`** — trusted when the request carries no
- *      socket peer (Cloudflare Workers, where only Cloudflare's edge can
- *      set it), or when the socket peer is listed in
- *      `LUMIBASE_TRUSTED_PROXIES` (e.g. `cloudflared` in front of a
- *      Docker deploy). On Node with an untrusted peer the header is
- *      client-supplied and ignored (B160).
- *   2. **`X-Forwarded-For`** — *only* honoured when the immediate TCP
- *      peer (the request's remote socket address) is listed in
- *      `LUMIBASE_TRUSTED_PROXIES`. Untrusted clients may otherwise
- *      forge the header to spoof their IP and bypass the IP rate
- *      limiter (Req 8.2). When honoured, the *first* entry of the
- *      comma-separated list is taken — that's the original client per
- *      RFC 7239 §5.2.
- *   3. **Remote socket address** — the final fallback when no header
- *      survives, i.e. the bare TCP peer.
+ * **Cloudflare Workers** (no `incoming`): `CF-Connecting-IP` is used, as
+ * only Cloudflare's edge can set it there; otherwise `'unknown'`.
  *
- * Loopback addresses are canonicalised to `'127.0.0.1'` or `'::1'` so
- * the dev-bypass in Req 8.5 (`LUMIBASE_DEV_AUTH=true` skips IP rate
- * limiting from loopback) doesn't have to chase IPv4-mapped IPv6
- * (`::ffff:127.0.0.1`) or expanded IPv6 (`0:0:0:0:0:0:0:1`) variants
- * downstream.
+ * **Node / Docker** (`incoming` present):
+ *   1. `CF-Connecting-IP` is **never** trusted. A trusted proxy list says
+ *      "this hop writes X-Forwarded-For correctly", not "this hop strips
+ *      CF-Connecting-IP"; nginx, Caddy and Traefik pass it through.
+ *      Cloudflare's edge also appends the visitor to X-Forwarded-For, so
+ *      Cloudflare / `cloudflared` deployments are covered by step 2.
+ *   2. `X-Forwarded-For` is honoured only when the TCP peer is listed in
+ *      `LUMIBASE_TRUSTED_PROXIES`. The list is walked **right to left**,
+ *      skipping hops that are themselves trusted proxies; the first
+ *      untrusted entry is the client (nginx `real_ip_recursive`). Entries
+ *      further left were written by the client and are ignored. If that
+ *      entry is not an IP address, the socket peer is used instead.
+ *   3. Otherwise the socket peer. If the socket has no address (already
+ *      destroyed, or a unix-socket listener) the result is `'unknown'`,
+ *      never a header.
+ *
+ * Every returned address is canonical: IPv4 and IPv4-mapped IPv6 as
+ * dotted IPv4, IPv6 in RFC 5952 form, loopback as `'127.0.0.1'` / `'::1'`
+ * (Req 8.5's dev bypass relies on that). The same client therefore gets
+ * the same rate-limit key whether Node listens on `0.0.0.0` or `::`.
  *
  * The function deliberately doesn't import the runtime-specific
  * `getConnInfo` helper from `@hono/node-server` or
  * `hono/cloudflare-workers/conninfo` — pulling either would break
- * portability between deploys (the CMS runs in both Node and Workers
- * per `apps/cms/src/serve.ts` and Wrangler). Instead the socket peer is
- * read structurally from the `{ incoming }` binding `@hono/node-server`
- * passes (which `serve.ts` merges into `c.env`); Workers bindings carry
- * no `incoming`, so the peer is absent there. A caller or test can
- * override it with {@link ExtractClientIpOptions.getRemoteAddress}.
+ * portability between deploys. The socket is read structurally from the
+ * `{ incoming }` binding that `serve.ts` merges into `c.env`. A caller or
+ * test can override it with {@link ExtractClientIpOptions}.
  *
  * Validates: Requirement 8.4 (design §6.1).
  */
@@ -54,17 +54,30 @@ const LOOPBACK_V6 = '::1' as const;
 const FALLBACK_UNKNOWN = 'unknown';
 
 /**
- * Per-call hooks for {@link extractClientIp}. Production wires
- * `getRemoteAddress` from the runtime adapter (Node socket / Workers
- * `cf` blob); tests inject a stub so the resolver itself can be
- * exercised without a server.
+ * The request's TCP socket, as far as the resolver cares. `null` from a
+ * resolver means "no socket" (Cloudflare Workers); a socket whose
+ * `remoteAddress` is `null` is a Node request with no known peer.
+ */
+export interface SocketPeer {
+  remoteAddress: string | null;
+}
+
+/**
+ * Per-call hooks for {@link extractClientIp}. Production uses the Node
+ * socket binding; tests inject stubs so the resolver can be exercised
+ * without a server.
  */
 export interface ExtractClientIpOptions {
   /**
-   * Resolve the immediate TCP peer's address. Returning `null` /
-   * `undefined` means "no remote info available" (typical on Workers,
-   * where CF-Connecting-IP is the canonical source). Defaults to
-   * {@link nodeSocketRemoteAddress}.
+   * Resolve the request's socket. Return `null` when the request has no
+   * socket (Workers). Defaults to {@link nodeSocketPeer}. Takes
+   * precedence over {@link getRemoteAddress}.
+   */
+  getSocketPeer?: (c: Context<AppEnv>) => SocketPeer | null;
+  /**
+   * Shorthand for a Node socket with a fixed peer: the request is always
+   * treated as Node, and `null` / `undefined` means a Node socket with no
+   * known peer (it does **not** switch to Workers behaviour).
    */
   getRemoteAddress?: (c: Context<AppEnv>) => string | null | undefined;
 }
@@ -81,32 +94,60 @@ export function extractClientIp(
   c: Context<AppEnv>,
   options?: ExtractClientIpOptions,
 ): string {
-  // Resolve the socket peer once: it decides whether any forwarding
-  // header is trusted, and is the final fallback.
-  const resolveRemote = options?.getRemoteAddress ?? nodeSocketRemoteAddress;
-  const remote = sanitizeHeader(resolveRemote(c));
-  const remoteCanon = remote ? canonicalLoopback(remote) : null;
-  const peerIsTrustedProxy =
-    remoteCanon !== null &&
-    isTrustedProxy(remoteCanon, readEnvString(c, TRUSTED_PROXIES_ENV));
+  const socket = resolveSocket(c, options);
 
-  // 1. CF-Connecting-IP — Workers (no socket peer) or a trusted proxy.
-  const cf = sanitizeHeader(c.req.header(CF_CONNECTING_IP));
-  if (cf && (remoteCanon === null || peerIsTrustedProxy)) {
-    return canonicalLoopback(cf);
+  // Workers: no socket, CF-Connecting-IP comes from Cloudflare's edge.
+  if (socket === null) {
+    const cf = sanitizeHeader(c.req.header(CF_CONNECTING_IP));
+    return cf ? canonicalIp(cf) : FALLBACK_UNKNOWN;
   }
 
-  // 2. X-Forwarded-For — gated on the remote being a trusted proxy.
-  const xffRaw = c.req.header(X_FORWARDED_FOR);
-  if (xffRaw && peerIsTrustedProxy) {
-    const first = parseFirstForwardedFor(xffRaw);
-    if (first) return canonicalLoopback(first);
+  // Node: the socket peer decides whether any header is trusted.
+  const remote = sanitizeHeader(socket.remoteAddress);
+  if (!remote) return FALLBACK_UNKNOWN;
+  const peer = canonicalIp(remote);
+
+  const trusted = parseTrustedProxies(readEnvString(c, TRUSTED_PROXIES_ENV));
+  if (trusted.length > 0 && matchesTrusted(peer, trusted)) {
+    const client = resolveForwardedFor(c.req.header(X_FORWARDED_FOR), trusted);
+    if (client) return client;
   }
+  return peer;
+}
 
-  // 3. Remote socket fallback.
-  if (remoteCanon) return remoteCanon;
+function resolveSocket(
+  c: Context<AppEnv>,
+  options: ExtractClientIpOptions | undefined,
+): SocketPeer | null {
+  if (options?.getSocketPeer) return options.getSocketPeer(c);
+  if (options?.getRemoteAddress) {
+    return { remoteAddress: options.getRemoteAddress(c) ?? null };
+  }
+  return nodeSocketPeer(c);
+}
 
-  return FALLBACK_UNKNOWN;
+/**
+ * Walk `X-Forwarded-For` right to left behind a trusted peer. Each hop
+ * appends the address it received the request from, so the right-most
+ * entry was written by the trusted peer itself; entries that are trusted
+ * proxies are skipped and the first untrusted one is the client. Returns
+ * `null` (caller falls back to the socket peer) when the header is
+ * missing, the chosen entry is not an IP, or every entry is a trusted
+ * proxy (no client was recorded).
+ */
+export function resolveForwardedFor(
+  xff: string | null | undefined,
+  trusted: readonly TrustedProxyEntry[],
+): string | null {
+  if (typeof xff !== 'string') return null;
+  const hops = xff.split(',').map((h) => h.trim()).filter((h) => h.length > 0);
+  for (let i = hops.length - 1; i >= 0; i--) {
+    const bytes = parseIpToBytes(hops[i]!);
+    if (!bytes) return null;
+    if (matchesTrustedBytes(bytes, trusted)) continue;
+    return formatIpBytes(bytes);
+  }
+  return null;
 }
 
 /**
@@ -120,17 +161,71 @@ export function knownClientIp(c: Context<AppEnv>): string | null {
 }
 
 /**
- * Socket peer of a request served by `@hono/node-server`, which passes
+ * Socket of a request served by `@hono/node-server`, which passes
  * `{ incoming, outgoing }` as bindings (`serve.ts` merges them into
  * `c.env`). Read structurally so this module never imports the Node
- * adapter; on Workers there is no `incoming` and this returns `null`.
+ * adapter. Returns `null` only when there is no `incoming` (Workers); a
+ * Node request whose socket has no address yields `remoteAddress: null`.
  */
-export function nodeSocketRemoteAddress(c: Context<AppEnv>): string | null {
+export function nodeSocketPeer(c: Context<AppEnv>): SocketPeer | null {
   const env = c.env as unknown as
     | { incoming?: { socket?: { remoteAddress?: unknown } | null } | null }
     | undefined;
-  const addr = env?.incoming?.socket?.remoteAddress;
-  return typeof addr === 'string' ? addr : null;
+  const incoming = env?.incoming;
+  if (incoming === undefined || incoming === null || typeof incoming !== 'object') {
+    return null;
+  }
+  const addr = incoming.socket?.remoteAddress;
+  return { remoteAddress: typeof addr === 'string' ? addr : null };
+}
+
+/** The socket peer address on Node, `null` otherwise (or when unknown). */
+export function nodeSocketRemoteAddress(c: Context<AppEnv>): string | null {
+  return nodeSocketPeer(c)?.remoteAddress ?? null;
+}
+
+// ── Canonical form ──────────────────────────────────────────────────────
+
+/**
+ * Canonical text form of an IP: dotted IPv4 for IPv4 and IPv4-mapped
+ * IPv6, RFC 5952 for IPv6 (lower case, longest zero run compressed),
+ * `'127.0.0.1'` / `'::1'` for loopback. Input that is not an IP is
+ * returned trimmed.
+ */
+export function canonicalIp(ip: string): string {
+  const trimmed = ip.trim();
+  const bytes = parseIpToBytes(trimmed);
+  return bytes ? formatIpBytes(bytes) : trimmed;
+}
+
+function formatIpBytes(bytes: Uint8Array): string {
+  if (isLoopbackBytes(bytes)) {
+    return bytes.length === 4 ? LOOPBACK_V4 : LOOPBACK_V6;
+  }
+  if (bytes.length === 4) return Array.from(bytes).join('.');
+  const groups: number[] = [];
+  for (let i = 0; i < 16; i += 2) groups.push((bytes[i]! << 8) | bytes[i + 1]!);
+  // Longest run of ≥2 zero groups, first one on a tie (RFC 5952 §4.2).
+  let bestStart = -1;
+  let bestLen = 0;
+  for (let i = 0; i < 8; ) {
+    if (groups[i] !== 0) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < 8 && groups[j] === 0) j++;
+    if (j - i > bestLen) {
+      bestStart = i;
+      bestLen = j - i;
+    }
+    i = j;
+  }
+  const hex = groups.map((g) => g.toString(16));
+  if (bestLen < 2) return hex.join(':');
+  const left = hex.slice(0, bestStart).join(':');
+  const right = hex.slice(bestStart + bestLen).join(':');
+  return `${left}::${right}`;
 }
 
 // ── Loopback canonicalisation ───────────────────────────────────────────
@@ -191,56 +286,104 @@ function isLoopbackBytes(bytes: Uint8Array): boolean {
 
 // ── Trusted proxy matching (CIDR + literal) ─────────────────────────────
 
+/** One parsed `LUMIBASE_TRUSTED_PROXIES` entry; a literal is a full-length prefix. */
+export interface TrustedProxyEntry {
+  readonly network: Uint8Array;
+  readonly prefix: number;
+}
+
+const warnedEntries = new Set<string>();
+
+function warnOnce(key: string, message: string): void {
+  if (warnedEntries.has(key)) return;
+  warnedEntries.add(key);
+  console.warn(`[trusted-proxies] ${message}`);
+}
+
+/** Test hook: forget which entries were already warned about. */
+export function resetTrustedProxyWarnings(): void {
+  warnedEntries.clear();
+}
+
 /**
- * `true` when `remote` (already canonicalised) matches any entry of
- * `trustedCsv`. Entries may be:
- *
- *   - A bare IP literal (`'10.0.0.5'` / `'::1'`) — exact match after
- *     canonicalisation.
- *   - A CIDR block (`'10.0.0.0/8'`, `'2001:db8::/32'`) — prefix-bit
- *     match on the parsed byte representation.
- *
- * Malformed entries are ignored rather than throwing — operators
- * shouldn't see a 500 because of a typo in env config; a malformed
- * entry simply doesn't trust anything.
+ * Parse `LUMIBASE_TRUSTED_PROXIES` (comma-separated IPs and CIDRs).
+ * Literals and networks are compared as bytes, so `172.18.0.5` matches a
+ * peer reported as `::ffff:172.18.0.5` and `2001:DB8::1` matches
+ * `2001:db8::1`. Malformed entries are skipped (a typo must not 500 every
+ * request) with a one-time warning, as is a `/0` entry, which is kept but
+ * trusts every client of that family.
  */
-export function isTrustedProxy(
-  remote: string,
+export function parseTrustedProxies(
   trustedCsv: string | undefined,
-): boolean {
-  if (!trustedCsv) return false;
-
-  const remoteBytes = parseIpToBytes(remote);
-
+): TrustedProxyEntry[] {
+  if (!trustedCsv) return [];
+  const entries: TrustedProxyEntry[] = [];
   for (const rawEntry of trustedCsv.split(',')) {
     const entry = rawEntry.trim();
     if (entry.length === 0) continue;
 
     const slash = entry.indexOf('/');
-    if (slash === -1) {
-      // Bare literal — compare canonicalised strings so loopback
-      // variants in env (`::ffff:127.0.0.1`) still match the
-      // canonicalised remote.
-      if (canonicalLoopback(entry) === remote) return true;
+    const networkStr = slash === -1 ? entry : entry.slice(0, slash);
+    const network = parseIpToBytes(networkStr);
+    if (!network) {
+      warnOnce(entry, `ignoring malformed LUMIBASE_TRUSTED_PROXIES entry "${entry}"`);
       continue;
     }
-
-    if (!remoteBytes) continue;
-
-    const networkStr = entry.slice(0, slash);
-    const prefixStr = entry.slice(slash + 1);
-    const prefix = Number.parseInt(prefixStr, 10);
-    if (!Number.isFinite(prefix) || prefix < 0) continue;
-
-    const networkBytes = parseIpToBytes(networkStr);
-    if (!networkBytes) continue;
-    if (networkBytes.length !== remoteBytes.length) continue;
-    if (prefix > networkBytes.length * 8) continue;
-
-    if (cidrPrefixMatches(remoteBytes, networkBytes, prefix)) return true;
+    // A mapped network (`::ffff:10.0.0.0/104`) folds to IPv4 bytes; its
+    // prefix counts the 96 mapping bits, so shift it back to IPv4 bits.
+    const mappedV6 = network.length === 4 && networkStr.includes(':');
+    const bits = network.length * 8;
+    let prefix = bits;
+    if (slash !== -1) {
+      const prefixStr = entry.slice(slash + 1);
+      if (!/^\d{1,3}$/.test(prefixStr)) {
+        warnOnce(entry, `ignoring malformed LUMIBASE_TRUSTED_PROXIES entry "${entry}"`);
+        continue;
+      }
+      prefix = Number(prefixStr) - (mappedV6 ? 96 : 0);
+      if (prefix < 0 || prefix > bits) {
+        warnOnce(entry, `ignoring malformed LUMIBASE_TRUSTED_PROXIES entry "${entry}"`);
+        continue;
+      }
+      if (prefix === 0) {
+        warnOnce(
+          entry,
+          `LUMIBASE_TRUSTED_PROXIES entry "${entry}" trusts every client; ` +
+            'any of them can set X-Forwarded-For and choose its IP',
+        );
+      }
+    }
+    entries.push({ network, prefix });
   }
+  return entries;
+}
 
+function matchesTrustedBytes(
+  ip: Uint8Array,
+  trusted: readonly TrustedProxyEntry[],
+): boolean {
+  for (const t of trusted) {
+    if (t.network.length !== ip.length) continue;
+    if (cidrPrefixMatches(ip, t.network, t.prefix)) return true;
+  }
   return false;
+}
+
+function matchesTrusted(ip: string, trusted: readonly TrustedProxyEntry[]): boolean {
+  const bytes = parseIpToBytes(ip);
+  return bytes !== null && matchesTrustedBytes(bytes, trusted);
+}
+
+/**
+ * `true` when `remote` matches any entry of `trustedCsv` (IP literals or
+ * CIDR blocks, compared as bytes). See {@link parseTrustedProxies}.
+ */
+export function isTrustedProxy(
+  remote: string,
+  trustedCsv: string | undefined,
+): boolean {
+  const trusted = parseTrustedProxies(trustedCsv);
+  return trusted.length > 0 && matchesTrusted(remote, trusted);
 }
 
 function cidrPrefixMatches(
@@ -398,25 +541,8 @@ function sanitizeHeader(value: string | null | undefined): string | null {
 }
 
 /**
- * Pluck the original-client IP from an X-Forwarded-For header.
- *
- * RFC 7239 §5.2 and de-facto behaviour: clients are appended on the
- * right, so the *first* entry is the original client. We split on
- * commas (XFF allows multiple proxy hops) and trim each candidate.
- * Empty entries (`'  ,1.2.3.4'`) are skipped so an attacker can't
- * blank out the header to confuse the parser.
- */
-export function parseFirstForwardedFor(xff: string): string | null {
-  for (const raw of xff.split(',')) {
-    const candidate = raw.trim();
-    if (candidate.length > 0) return candidate;
-  }
-  return null;
-}
-
-/**
  * Read a string env var off Hono's bindings. Returns `undefined` for
- * missing or non-string values so {@link isTrustedProxy} can no-op
+ * missing or non-string values so {@link parseTrustedProxies} can no-op
  * without an extra type guard at the call site.
  */
 function readEnvString(

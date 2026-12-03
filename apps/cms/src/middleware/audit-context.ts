@@ -34,9 +34,10 @@
  * against a `login_attempts` row (Req 8.4 / design §6.1). No
  * `getRemoteAddress` resolver is passed: the extractor reads the socket
  * peer from the `{ incoming }` binding `@hono/node-server` puts on
- * `c.env` (Node), and trusts `CF-Connecting-IP` only when there is no
- * socket peer (Workers) or the peer is in `LUMIBASE_TRUSTED_PROXIES` —
- * the same list that gates `X-Forwarded-For` (B160). When no signal
+ * `c.env` (Node). On Node `CF-Connecting-IP` is never trusted and
+ * `X-Forwarded-For` is walked right to left only when the peer is in
+ * `LUMIBASE_TRUSTED_PROXIES`; on Workers (no `incoming`) `CF-Connecting-IP`
+ * is used (B160). When no signal
  * survives, `extractClientIp` returns the literal `'unknown'`, which we
  * stash as-is (it is intentionally not a valid IP, so it can never
  * collide with a real address in the audit trail).
