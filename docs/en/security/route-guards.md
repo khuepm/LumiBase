@@ -1,10 +1,10 @@
 ---
-version: 8
-lastUpdated: 2026-12-03T17:08:33.844Z
+version: 9
+lastUpdated: 2026-12-03T22:14:53.461Z
 sourceLang: en
-contentHash: 219dff7f9e822c9a
-codeVerified: 2026-12-03T17:08:33.844Z
-codeVerifiedHash: 219dff7f9e822c9a
+contentHash: 016155f8d8fe25ba
+codeVerified: 2026-12-03T22:14:53.461Z
+codeVerifiedHash: 016155f8d8fe25ba
 codeVerifiedClaims: 32
 ---
 
@@ -23,9 +23,9 @@ Each layer answers one question, in order:
 | Layer | Question | Failure |
 | --- | --- | --- |
 | `withTenant` | Which site is this request for? (`X-Lumi-Site`) | 400 |
-| `withTenantState` | Is the site accepting this request? Mounted directly after `withTenantExists`, before `withAuth`. A pass-through unless a deployment registered a tenant state guard; see [Platform extension points](../architecture/platform-extension-points.md#tenant-state-guard). | 403 `TENANT_READ_ONLY` / `TENANT_SUSPENDED` |
 | `withAuth` | Who is calling? (CF Access / custom JWT / API key / dev token) | 401 `UNAUTHENTICATED` |
 | `withSiteMembership` | Is this principal allowed on **that** site? (`user_sites` membership; API keys already site-matched by `withAuth`) | 403 `TENANT_FORBIDDEN` |
+| `withTenantState` | Is the site accepting this request? Mounted directly after `withSiteMembership`, before `withRateLimit`, so only a member is told the mode and its `reasonCode`; anyone else gets a suspended site as `404 TENANT_NOT_FOUND`. A pass-through unless a deployment registered a tenant state guard; see [Platform extension points](../architecture/platform-extension-points.md#tenant-state-guard). | 403 `TENANT_READ_ONLY` / `TENANT_SUSPENDED`, or 404 `TENANT_NOT_FOUND` |
 | `withStudioAccess` | May this principal use the Studio surface? (`appAccess`, TFA) | 403 `APP_ACCESS_DENIED` / `TFA_REQUIRED` |
 | `withControlPlaneAccessGuard` | Is this a system-administration path? Then require an admin principal even if the route forgets its own check. An admin principal is a role literally named `admin`/`administrator`, or a signed-in **user** whose role grants admin access in the active site (`access.admin`); API keys, anonymous and `frontend`-audience sessions never qualify through the bundle. One exception: `GET /api/v1/permissions/me` passes for any authenticated principal, because it only returns the caller's own permission bundle. | 403 `CONTROL_PLANE_FORBIDDEN` |
 | `withRls` | Assertion behind the Postgres RLS backstop: with `LUMIBASE_DB_RLS=enforce` it answers `503 RLS_UNAVAILABLE` when the request db is not scoped to the request site. The scope itself is applied by `withDb` (B130). | — |
@@ -93,8 +93,8 @@ Behavioural companions:
 - `routes/__tests__/pages-access.test.ts` — `lumibase_pages` grants and
   row-rule scoping on the page builder (#986).
 - `platform/__tests__/tenant-state.test.ts` — mode, method and surface matrix
-  of `withTenantState`; a suspended site answers public delivery exactly like
-  an unknown one.
+  of `withTenantState`; a suspended site answers public delivery, the other
+  public surfaces and callers who are not members exactly like an unknown one.
 
 ## Incident history (why these rules exist)
 

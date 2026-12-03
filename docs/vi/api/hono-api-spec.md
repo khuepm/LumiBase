@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 69
-lastUpdated: 2026-12-03T17:30:06.161Z
+version: 70
+lastUpdated: 2026-12-03T22:14:53.674Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 12405469db3d2568
+sourceHash: c253b5e093017c7a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T17:30:06.161Z
-codeVerifiedHash: 12405469db3d2568
+codeVerified: 2026-12-03T22:14:53.674Z
+codeVerifiedHash: c253b5e093017c7a
 codeVerifiedClaims: 768
 ---
 
@@ -68,8 +68,8 @@ Phản hồi lỗi:
 | `RATE_LIMITED` | 429 | Vượt quá giới hạn tốc độ — tuân thủ `Retry-After` |
 | `RATE_LIMIT_UNAVAILABLE` | 503 | Cache phía sau của rate limiter không khả dụng và bản triển khai chạy throttle ở chế độ **fail-closed** (`LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true`). Tạm thời — thử lại với lùi thời gian (backoff). Không xuất hiện trong cấu hình mặc định fail-open |
 | `SITE_NOT_FOUND` | 404 | Header `X-Lumi-Site` trỏ tới tenant không tồn tại |
-| `TENANT_READ_ONLY` | 403 | Site đang ở chế độ chỉ đọc: `GET` / `HEAD` / `OPTIONS` được phục vụ, mọi method khác bị từ chối, trừ dưới `/api/v1/auth` và `/api/v1/me`. Chỉ phát ra khi deployment đăng ký một tenant state guard — xem [Điểm mở rộng nền tảng](../architecture/platform-extension-points.md#tenant-state-guard) |
-| `TENANT_SUSPENDED` | 403 | Site đang bị đình chỉ: mọi request có xác thực bị từ chối, trừ `/api/v1/auth` và `/api/v1/me/data-export`. Delivery công khai trả `404 TENANT_NOT_FOUND` thay vào đó. Chỉ phát ra khi deployment đăng ký một tenant state guard |
+| `TENANT_READ_ONLY` | 403 | Site đang ở chế độ chỉ đọc: `GET` / `HEAD` / `OPTIONS` được phục vụ, mọi method khác bị từ chối, trừ dưới `/api/v1/auth` và `/api/v1/me` và các route ticket realtime. `reasonCode` của guard chỉ có khi người gọi là thành viên hoặc API key của site. Chỉ phát ra khi deployment đăng ký một tenant state guard — xem [Điểm mở rộng nền tảng](../architecture/platform-extension-points.md#tenant-state-guard) |
+| `TENANT_SUSPENDED` | 403 | Site đang bị đình chỉ: mọi request có xác thực bị từ chối, trừ `/api/v1/auth` và `/api/v1/me/data-export`. Chỉ thành viên hoặc API key của site nhận mã này; người khác, và mọi bề mặt công khai, nhận `404 TENANT_NOT_FOUND` thay vào đó. Chỉ phát ra khi deployment đăng ký một tenant state guard |
 | `TOKEN_EXPIRED` | 401 | JWT đã hết hạn — làm mới và thử lại |
 | `SKILL_DENIED` | 403 | AI skill yêu cầu một capability mà phiên làm việc thiếu |
 | `HITL_REQUIRED` | 202 | Thao tác nguy hiểm cần sự phê duyệt của con người (Human-In-The-Loop) |

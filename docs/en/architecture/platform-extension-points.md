@@ -1,11 +1,11 @@
 ---
-version: 5
-lastUpdated: 2026-12-03T17:30:05.893Z
+version: 6
+lastUpdated: 2026-12-03T22:14:53.223Z
 sourceLang: en
-contentHash: cac17c1d28103add
-codeVerified: 2026-12-03T17:30:05.893Z
-codeVerifiedHash: cac17c1d28103add
-codeVerifiedClaims: 66
+contentHash: 39351db5f77a0020
+codeVerified: 2026-12-03T22:14:53.223Z
+codeVerifiedHash: 39351db5f77a0020
+codeVerifiedClaims: 74
 ---
 
 # Platform extension points
@@ -429,7 +429,9 @@ interface TenantStateGuard<TRuntime> {
 The guard only names the mode. What a mode means is decided by the CMS, in
 `apps/cms/src/platform/tenant-state.ts`, so every surface applies the same rule.
 A guard that wants to restrict a whole organization answers the same mode for
-every site whose `tenant.organizationId` matches.
+every site whose `tenant.organizationId` matches, and for the organization-only
+reference `{ siteId: null, organizationId }`, which the CMS asks on the
+organization plane (`/api/v1/orgs/:orgId/*` and organization MCP).
 
 ### Default
 
@@ -446,9 +448,31 @@ first, so a standard build asks nothing and looks nothing up.
 | `/api/v1/auth/*` | served | served | served |
 | `/api/v1/me/data-export` | served | served | served |
 | `/api/v1/me/*`, any method | served | served | `403 TENANT_SUSPENDED` |
-| Public delivery, `/api/v1/deliver/*` | served | served | `404 TENANT_NOT_FOUND` |
+| `POST /api/v1/realtime/ticket`, `POST /api/v1/realtime/audience-ticket` | served | served | `403 TENANT_SUSPENDED` |
+| Signed byte upload, `PUT /api/v1/files/upload/:key` | served | `403 TENANT_READ_ONLY` | `403 TENANT_SUSPENDED` |
+| Organization plane, `/api/v1/orgs/:orgId/*` and organization MCP, `GET` / `HEAD` / `OPTIONS` | served | served | `403 TENANT_SUSPENDED` |
+| Organization plane, any other method | served | `403 TENANT_READ_ONLY` | `403 TENANT_SUSPENDED` |
+| Public `read` surfaces: delivery `/api/v1/deliver/*`, share links `/api/v1/shares/:token`, video source `/api/v1/video/source/:token`, pageview and experiment beacons | served | served | `404 TENANT_NOT_FOUND` |
+| Public `maintain` surfaces: deployment status webhooks `/api/v1/deployments/webhook/*`, video webhook `/api/v1/video/webhook/:provider` | served | served | `404 TENANT_NOT_FOUND` |
+| Public `write` surfaces: chat agent `/api/v1/chat-agent/slack/*` and `/api/v1/chat-agent/webhook/*`, git webhook `/api/v1/integrations/git/webhook/*`, commerce webhooks `/api/v1/commerce-webhooks/*` | served | `403 TENANT_READ_ONLY` | `404 TENANT_NOT_FOUND` |
 | Background work that writes | runs | skipped | skipped |
 | Background work that maintains derived state | runs | runs | skipped |
+| Realtime sockets already open | open | open | open |
+
+Not gated, in every mode: email unsubscribe (`/api/v1/email/unsubscribe`, which
+must keep working for recipients), the git OAuth callback (it carries no site in
+its path and only completes a connection the authenticated API started), SCIM
+(`/scim/v2`), setup, recovery (`/api/v1/admin/security` before sign-in),
+health, metrics, `/api/v1/system`, `/api/v1/ops`, `/api/v1/utils` and
+`/.well-known/oauth-protected-resource`. These serve the instance or an identity
+provider rather than one site's content.
+`apps/cms/src/__tests__/platform-seams.wiring.test.ts` pins this list: a new
+public mount fails the test until it is gated or listed here.
+
+Realtime sockets are checked when the ticket is issued, not while they are open:
+on both runtimes, a socket opened before a site was suspended stays open until
+it disconnects. The Docker WebSocket server does not go through the request
+chain at all. A guard that must cut live sessions has to close them itself.
 
 The rule on the authenticated API is the HTTP method, on every surface. GraphQL
 and MCP are not special-cased: a GraphQL query sent with `GET` is served while
@@ -460,18 +484,28 @@ the body is read.
 
 | Call site | Middleware or helper | When |
 |---|---|---|
-| Authenticated chain | `withTenantState()` | Directly after `withTenantExists()`, before `withAuth()` |
+| Authenticated chain | `withTenantState()` | Directly after `withSiteMembership()`, before `withRateLimit()` |
+| Organization plane | `organizationTenantStateRefusal(c)` | In `withOrganizationAccessGuard`, once the organization is verified; for organization MCP, in `withTenantState()` |
 | Public delivery | `withDeliveryTenantState(deliverPathSiteId)` | After `withDb()` and the delivery rate limiter |
+| Other public surfaces with the site in the path | `withPublicTenantState(resolveSiteId, kind)` | After `withDb()` and the surface's rate limiter, before its router |
+| Public routes that learn the site in the handler | `publicSiteServed(c, siteId, kind)`, `signedUploadTenantRefusal(c, siteId)` | Share links, the video routes and the signed byte upload, once the token or signed payload names the site |
 | Queue consumers and scheduled sweeps | `siteWorkGate({ runtime, db })` | Before work is done for a site |
 
-Both middlewares live in `apps/cms/src/middleware/tenant-state.ts`. On the
-authenticated chain the guard is asked once per request and the answer is kept
-on the context; a handler reads it with `tenantStateFor(c)`. Only a site that
-exists is put to the guard. A request that carries no site passes through.
+The middlewares and helpers live in `apps/cms/src/middleware/tenant-state.ts`.
+On the authenticated chain the guard is asked once per request and the answer is
+kept on the context; a handler reads it with `tenantStateFor(c)`. Only a site
+that exists is put to the guard. A request that carries no site passes through,
+unless it is on the organization plane.
 
-Because the check runs before `withAuth()`, a refused request costs no
-credential work, no rate-limit counter and no audit row. It also means the
-`403` does not depend on the caller being signed in.
+The check runs after `withAuth()` and `withSiteMembership()`, so the mode is told
+only to a caller the site may explain itself to: a member, or an API key bound
+to the site. A refused member gets `403` with the guard's `reasonCode`. A
+caller that is not established — anonymous, or on a path that authenticates
+inside its own router — gets a suspended site as `404 TENANT_NOT_FOUND`,
+exactly like a site that does not exist, and a `read_only` refusal without the
+`reasonCode`. A caller with a bad or foreign credential is answered by
+`withAuth()` or `withSiteMembership()` the same way in every mode. A refused
+request still costs no rate-limit counter and no audit row.
 
 ### Refusal format
 
@@ -492,11 +526,11 @@ when the guard supplied one made of letters, digits, `_`, `.`, `:` and `-`, at
 most 64 characters; anything else is dropped. Build the body with
 `tenantStateDenialBody()` from `@lumibase/contracts/platform`.
 
-### Public delivery
+### Public surfaces
 
 A suspended site must not be told apart from a site that does not exist. With a
-guard registered, `withDeliveryTenantState` therefore answers both itself, with
-the same statement:
+guard registered, `withDeliveryTenantState` and `withPublicTenantState`
+therefore answer both themselves, with the same statement:
 
 ```json
 { "errors": [{ "code": "TENANT_NOT_FOUND", "message": "Unknown site." }] }
@@ -507,12 +541,27 @@ and the guard is never asked about a site that does not exist. A malformed site
 id is left to the route. With no guard registered the middleware is a
 pass-through and each delivery route answers an unknown site as it always has.
 
+Each public surface is classified by what it does for the site in its path:
+
+| Kind | Meaning | `read_only` |
+|---|---|---|
+| `read` | Serves the site's content or records a visit to it | served |
+| `maintain` | An inbound callback about work the site already started | served |
+| `write` | Changes the site's content or acts on its behalf | `403 TENANT_READ_ONLY`, without `reasonCode` |
+
+The caller of a public surface is not authenticated, so it never gets the
+guard's `reasonCode`. A share link of a suspended site is answered like an
+unknown token (`404 NOT_FOUND`, "Share link not found."), and a video source
+like any other unavailable source.
+
 ### Background work
 
 `serve.ts` builds one gate per process; the Worker builds one per queue batch
-(`openWorkerQueueResources`) and one per `scheduled` invocation. With no guard
-registered `siteWorkGate()` returns a shared constant that allows everything
-without a lookup. Work is one of two kinds:
+(`openWorkerQueueResources`) and one per `scheduled` invocation, wrapped in
+`memoisedSiteWorkGate()` so each site is asked about once per kind in that batch
+or invocation. The per-process gate is not memoised, so it sees a mode change.
+With no guard registered `siteWorkGate()` returns a shared constant that allows
+everything without a lookup. Work is one of two kinds:
 
 | Kind | Meaning | Consumers and sweeps |
 |---|---|---|
@@ -521,11 +570,25 @@ without a lookup. Work is one of two kinds:
 
 A queued job that does not run is dropped: the consumer returns normally, so the
 queue acknowledges it and does not retry, and one line is logged without the job
-body. After a suspension is lifted, rebuild the search index for that site. A
-sweep simply leaves the rows of a closed site in place, so they are picked up on
-the first pass after the site is open again. Sweeps that read a bounded batch
-use `batchForOpenSites()`, which re-reads without the closed sites so their rows
-cannot hold the batch.
+body. A sweep simply leaves the rows of a closed site in place, so they are
+picked up on the first pass after the site is open again. Sweeps that read a
+bounded batch — the content scheduler, goal dispatch, locale generation and the
+veto commit sweep — use `batchForOpenSites()`, which re-reads without the closed
+sites so their rows cannot hold the batch, and asks about each site once per
+pass.
+
+Dropped jobs are not replayed when the mode is lifted. After reopening a site:
+
+- rebuild its search index (`content-indexing` jobs were dropped while it was
+  suspended);
+- purge its edge cache, or republish what changed: `revalidation-dispatch` jobs
+  dropped while it was suspended are not replayed, so cached pages can be stale;
+- expect agent runs and flow runs that were skipped to fail: their rows stay
+  `queued` until the stale run sweep quarantines them, and they have to be
+  started again.
+
+Veto commits, scheduled publishing and other sweep-driven work resume on their
+own.
 
 These run in every mode: the audit log writer, audit rotation, refresh-token
 prune, review-run purge, pageview flush, the stale approval, run and question
@@ -555,6 +618,12 @@ export const myGuard: TenantStateGuard<RuntimeContext> = {
 `getState` runs on every request, so answer from a cache. Reach storage through
 `ctx.runtime`, never through a Cloudflare binding. `tenant.organizationId` is
 `null` when the owner could not be determined.
+
+The CMS keeps no tenant state cache of its own: the answer is memoised per
+request, per Worker queue batch and per `scheduled` invocation, never longer. A
+mode change therefore takes effect within the guard's own cache TTL. The only
+CMS-side input that is cached is the site-to-organization lookup, which is
+invalidated when a site changes organization.
 
 ## Feature gate
 
@@ -611,7 +680,12 @@ registered the answer is `{ "features": [] }` and nothing is looked up.
 
 `listFeaturesFor(c)` and `featureEnabledFor(c, feature)` are exported from
 `@lumibase/cms/platform` for the routes a deployment adds. Both resolve the
-tenant of the request and never reject.
+tenant of the request and never reject. `featureEnabledFor` answers `false` for
+a malformed feature name without asking the gate.
+
+A route that an added module ships must check `featureEnabledFor(c, …)`, or its
+own authorization, itself. Hiding a Studio slot protects nothing: the slots are
+UI only, and the server still decides.
 
 ### Failure handling
 
@@ -640,8 +714,15 @@ group labelled "Additional modules" (`locales/en/features.json`,
 `locales/vi/features.json`). The stock build registers no slot, so Studio makes
 no request to the discovery endpoint and every outlet renders nothing. The same
 holds when a slot is registered but its feature is not listed, and when the
-list cannot be loaded. The list is read through the API client, so it carries
-the bearer token and the API base URL the desktop and mobile shells rely on.
+list cannot be loaded (a `403` while the site is suspended reads as an empty
+list). The list is read through the API client, so it carries the bearer token
+and the API base URL the desktop and mobile shells rely on.
+
+The list is cached per site and per session (query key
+`['system-features', site, sessionGeneration]`), so switching site without a
+reload, or signing in as someone else in the same tab, never shows the previous
+list. Once a slot is registered, each Studio load counts one request against
+the `apiRequests` entitlement.
 
 ### Writing a gate
 
