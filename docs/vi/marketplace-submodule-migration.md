@@ -1,11 +1,11 @@
 ---
-version: 1
-lastUpdated: 2026-07-28T10:18:03.865Z
+version: 2
+lastUpdated: 2026-12-03T12:56:28.490Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 5acaa937f36c1fe7
-mtEngine: claude
-syncStatus: machine-translated
+sourceHash: 559dbafeaed5ee1e
+mtEngine: manual
+syncStatus: human-translated
 ---
 
 # Chuyển app marketplace sang submodule
@@ -84,7 +84,7 @@ Script dừng lại trước khi chạm vào monorepo, nên một lần push b�
 
 ## Sau khi chuyển
 
-- `.gitmodules` liệt kê `extensions`, `apps/marketplace`, và `apps/enterprise`.
+- `.gitmodules` liệt kê `apps/marketplace` (submodule `extensions/` cũ đã bị gỡ ở #654; extension nằm ở `lumibase-ai/extensions`).
 - Người đóng góp: chạy `git submodule update --init --recursive` sau khi pull.
 - CI: bật checkout submodule (`actions/checkout` với `submodules: recursive`).
 - Nâng phiên bản app = commit một SHA submodule mới trong monorepo (hoặc chạy

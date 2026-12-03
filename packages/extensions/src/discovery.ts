@@ -16,7 +16,7 @@ import {
 /**
  * Extension discovery, Directus-style.
  *
- * Given a root directory (the `extensions/` submodule by default), each
+ * Given a root directory (a local `lumibase-ai/extensions` checkout), each
  * immediate subdirectory containing a `lumibase-extension.json` is treated as
  * an extension. The manifest is validated against the shared Zod schema and the
  * `entry` path is resolved against the folder.

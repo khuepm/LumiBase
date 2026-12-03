@@ -1,10 +1,10 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T16:54:45.327Z
+version: 4
+lastUpdated: 2026-12-03T12:56:25.229Z
 sourceLang: en
-contentHash: b7103310614498d6
-codeVerified: 2026-11-15T16:54:45.327Z
-codeVerifiedHash: b7103310614498d6
+contentHash: 1925a6ac6ae0da3d
+codeVerified: 2026-12-03T12:56:25.229Z
+codeVerifiedHash: 1925a6ac6ae0da3d
 codeVerifiedClaims: 2
 ---
 
@@ -222,6 +222,17 @@ npx tsx packages/extension-cli/src/cli.ts dev --dir ./my-extension
 ```
 
 `lumibase-ext dev` rebuilds the extension on save and hot-swaps it into Studio (UI slots) and into a CMS running on Node (hooks, endpoints, operations) without a restart. It is for local development on Node/Docker only, not Workers. See [Extension Hot Reload](./extension-hot-reload.md) for setup and the security model.
+
+### Loading a local extension without the submodule
+
+The `extensions/` submodule was removed (#654). To hot-iterate on extension **source** inside Studio, clone `lumibase-ai/extensions` anywhere and point Studio at it:
+
+```bash
+git clone https://github.com/lumibase-ai/extensions ../lumibase-extensions   # the default location
+LUMIBASE_DEV_EXTENSIONS_ROOT=/path/to/extensions pnpm -F @lumibase/studio dev   # or any other path
+```
+
+Each subfolder with a `lumibase-extension.json` is picked up; a catalog/DB entry with the same name wins. If the folder does not exist, Studio dev starts normally and logs one info line. Production builds ignore this entirely.
 
 ## Sending email from an extension
 

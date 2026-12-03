@@ -1,13 +1,13 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T16:54:45.327Z
+version: 4
+lastUpdated: 2026-12-03T12:56:25.229Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b7103310614498d6
+sourceHash: 1925a6ac6ae0da3d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T16:54:45.327Z
-codeVerifiedHash: b7103310614498d6
+codeVerified: 2026-12-03T12:56:25.229Z
+codeVerifiedHash: 1925a6ac6ae0da3d
 codeVerifiedClaims: 2
 ---
 
@@ -225,6 +225,17 @@ npx tsx packages/extension-cli/src/cli.ts dev --dir ./my-extension
 ```
 
 `lumibase-ext dev` build lại extension khi lưu file và hot-swap nó vào Studio (UI slot) và vào CMS chạy trên Node (hook, endpoint, operation) mà không cần khởi động lại. Tính năng này chỉ dành cho phát triển cục bộ trên Node/Docker, không áp dụng cho Workers. Xem [Hot reload cho extension](./extension-hot-reload.md) để biết cách thiết lập và mô hình bảo mật.
+
+### Nạp extension cục bộ khi không còn submodule
+
+Submodule `extensions/` đã bị gỡ (#654). Để lặp nhanh trên **mã nguồn** extension trong Studio, clone `lumibase-ai/extensions` ở đâu cũng được rồi trỏ Studio tới đó:
+
+```bash
+git clone https://github.com/lumibase-ai/extensions ../lumibase-extensions   # vị trí mặc định
+LUMIBASE_DEV_EXTENSIONS_ROOT=/path/to/extensions pnpm -F @lumibase/studio dev   # hoặc đường dẫn khác
+```
+
+Mỗi thư mục con có `lumibase-extension.json` đều được nhận; entry trong catalog/DB trùng tên sẽ được ưu tiên. Nếu thư mục không tồn tại, Studio dev vẫn chạy bình thường và log một dòng info. Build production bỏ qua hoàn toàn cơ chế này.
 
 ## Gửi email từ một extension
 

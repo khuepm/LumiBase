@@ -361,7 +361,7 @@ jobs:
       # to an empty directory and pnpm silently skips it. The runner's GITHUB_TOKEN
       # can't read another org's repo, so authenticate with the
       # MARKETPLACE_SUBMODULE_TOKEN PAT via a scoped insteadOf rewrite. Init ONLY
-      # this path — enterprise/extensions are private too and a blanket
+      # this path — enterprise is private too and a blanket
       # `submodules: true` checkout would abort with "repository not found".
       #
       # Dependabot runs and forked-PR runs do NOT receive repository secrets, so

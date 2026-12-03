@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { Plugin } from 'vite';
 
@@ -13,7 +14,8 @@ import type { Plugin } from 'vite';
 
 /**
  * Dev-only Vite plugin: auto-detect UI extensions from the source `extensions/`
- * folder (the `lumibase-ai/extensions` submodule) and expose them to Studio
+ * folder (a local checkout of `lumibase-ai/extensions`, see
+ * `LUMIBASE_DEV_EXTENSIONS_ROOT` in `vite.config.ts`) and expose them to Studio
  * through a virtual module.
  *
  * This is LumiBase's answer to Directus's filesystem extension auto-loading.
@@ -29,7 +31,7 @@ import type { Plugin } from 'vite';
  *     name: string; type: UiExtensionType; load: () => Promise<unknown>;
  *   }>;
  *
- * When the folder is missing or empty (e.g. CI without the submodule), the
+ * When the folder is missing or empty (e.g. no extensions checkout next to this repo), the
  * module resolves to an empty array — a harmless no-op.
  */
 
@@ -83,6 +85,13 @@ export function devExtensionsPlugin(options: DevExtensionsPluginOptions): Plugin
       const { discoverExtensions, UI_EXTENSION_TYPES } = await import(
         '@lumibase/extensions'
       );
+
+      if (!existsSync(extensionsRoot)) {
+        this.info(
+          `[dev-extensions] no extensions root at ${extensionsRoot} — set LUMIBASE_DEV_EXTENSIONS_ROOT to load local extensions`,
+        );
+        return `export const devExtensions = [];`;
+      }
 
       const { extensions, errors } = await discoverExtensions(extensionsRoot, {
         types: [...UI_EXTENSION_TYPES],

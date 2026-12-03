@@ -52,3 +52,7 @@ docs/.i18n/parity-report.json
 # Agent scratch (see .kiro/steering/agent-temp-dir.md) and local worktrees
 .agents/
 .worktrees/
+
+# `extensions/` was a git submodule (removed, #654). Extensions live in
+# lumibase-ai/extensions; keep a stray old checkout from being re-added.
+/extensions/
