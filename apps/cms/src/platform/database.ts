@@ -2,8 +2,8 @@ import { schema, type Database } from '@lumibase/database';
 import type { DatabaseHandle } from '@lumibase/contracts/platform';
 import type { RuntimeContext } from '@lumibase/runtime';
 import { drizzle } from 'drizzle-orm/postgres-js';
-import type postgres from 'postgres';
 import { parseDbRlsMode } from '../config/db-rls';
+import type { AnySql } from '../middleware/db';
 import { DatabaseUnavailableError, databaseRoutingEnabled, resolveDatabase } from '../middleware/db-routing';
 
 /**
@@ -34,9 +34,6 @@ import { DatabaseUnavailableError, databaseRoutingEnabled, resolveDatabase } fro
  * extra dependency and its registration call does not change. A db nobody
  * attached (tests, embedders that never route) is returned as is.
  */
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type AnySql = postgres.Sql<any>;
 
 /** `siteId` → the db that site's job must run on. Rejects instead of guessing. */
 export type SiteDbResolver = (siteId: string) => Promise<Database>;

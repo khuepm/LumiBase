@@ -329,6 +329,10 @@ async function main() {
   // `rotatorDb` for every site.
   const { attachSiteDatabases } = await import('./platform/database');
   attachSiteDatabases({ db: rotatorDb, runtime });
+  // The consumers and cron sweeps that are NOT routed yet, said out loud.
+  const { warnUnroutedDatabasePaths } = await import('./platform/routing-coverage');
+  const { isPlatformSeamRegistered } = await import('./platform/registry');
+  warnUnroutedDatabasePaths({ registered: isPlatformSeamRegistered('database'), runtime: 'docker' });
 
   const { registerAgentRunWorker } = await import('./services/agent-run-worker');
   registerAgentRunWorker({

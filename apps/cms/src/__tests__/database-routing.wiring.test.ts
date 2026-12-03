@@ -2,6 +2,12 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { WORKER_QUEUE_CONSUMERS } from '../cloudflare-queue';
+import {
+  UNROUTED_DOCKER_CRON_TASKS,
+  UNROUTED_QUEUE_CONSUMERS,
+  unroutedDatabasePathsMessage,
+  warnUnroutedDatabasePaths,
+} from '../platform/routing-coverage';
 
 /**
  * Database resolver seam (#1110) — path inventory, as source scans.
@@ -179,22 +185,6 @@ const ROUTED_QUEUE_CONSUMERS: Record<string, string> = {
   registerEnvelopeMigrationWorker: 'services/envelope-migration-worker.ts',
 };
 
-/**
- * Queue consumers left on the default database (pinned). Each is Docker-only
- * and either batches rows of many sites into one write or belongs to a sweep
- * that scans every site.
- */
-const UNROUTED_QUEUE_CONSUMERS: Record<string, { file: string; why: string }> = {
-  registerAuditLogWorker: { file: 'modules/audit/worker.ts', why: 'one batcher flushes rows of many sites in a single insert' },
-  registerCdcDispatchWorker: {
-    file: 'modules/cdc/change-feed/dispatcher.ts',
-    why: 'the dispatcher is built once over the default db; its backstop sweep scans every site',
-  },
-  registerVetoCommitWorker: { file: 'services/veto-commit-worker.ts', why: 'shares deps with sweepDueVetoCommits, which scans every site' },
-  registerSchedulerWorker: { file: 'services/scheduler-worker.ts', why: 'the tick scans every site' },
-  registerStatusPoller: { file: 'services/deployment/status-poller.ts', why: 'shares deps with sweepAllSites, which scans every site' },
-};
-
 describe('queue path — which consumers resolve per site', () => {
   const serve = read('serve.ts');
 
@@ -271,11 +261,55 @@ describe('cron path — NOT ROUTED (pinned)', () => {
     expect(read('cloudflare.ts')).toContain('createCloudflareSystemDb(env)');
   });
 
+  it('UNROUTED_DOCKER_CRON_TASKS is exactly the leader-locked cron tasks in serve.ts', () => {
+    const serve = read('serve.ts');
+    const names = [...serve.matchAll(/leaderLockedCallback\(\s*'([\w-]+)'/g)].map((m) => m[1]!);
+    expect(names.length).toBe(serve.match(/cron\.schedule\(/g)!.length);
+    expect([...UNROUTED_DOCKER_CRON_TASKS].sort()).toEqual([...new Set(names)].sort());
+  });
+
   it('Docker: no cron task in serve.ts resolves a per-site db', () => {
     const serve = read('serve.ts');
     expect(serve).not.toMatch(/jobDbFor|backgroundSiteDb/);
     expect(serve.match(/attachSiteDatabases/g)).toHaveLength(2); // the import and the one call
     expect(serve.match(/cron\.schedule\(/g)!.length).toBeGreaterThan(10);
+  });
+});
+
+describe('partial routing is loud (startup warning)', () => {
+  it('serve.ts warns after attaching the lookup, gated on the database seam', () => {
+    const serve = read('serve.ts');
+    const attach = serve.indexOf('attachSiteDatabases({ db: rotatorDb, runtime });');
+    const warn = serve.indexOf(
+      "warnUnroutedDatabasePaths({ registered: isPlatformSeamRegistered('database'), runtime: 'docker' });",
+    );
+    expect(warn).toBeGreaterThan(attach);
+  });
+
+  it('the Workers scheduled handler warns once per isolate, gated on the database seam', () => {
+    const src = read('cloudflare.ts');
+    expect(src).toContain("registered: isPlatformSeamRegistered('database'),");
+    expect(src).toContain("runtime: 'cloudflare',");
+    expect(src).toMatch(/if \(!unroutedCronWarned\)/);
+  });
+
+  it('the Docker message names every unrouted consumer and cron task', () => {
+    const msg = unroutedDatabasePathsMessage('docker');
+    for (const name of [...Object.keys(UNROUTED_QUEUE_CONSUMERS), ...UNROUTED_DOCKER_CRON_TASKS]) {
+      expect(msg).toContain(name);
+    }
+    expect(msg).toMatch(/B243/);
+    expect(msg).toMatch(/B244/);
+  });
+
+  it('logs only when a database resolver is registered', () => {
+    const warned: string[] = [];
+    const logger = { warn: (m: string) => warned.push(m) };
+    expect(warnUnroutedDatabasePaths({ registered: false, runtime: 'docker', logger })).toBe(false);
+    expect(warned).toEqual([]);
+    expect(warnUnroutedDatabasePaths({ registered: true, runtime: 'cloudflare', logger })).toBe(true);
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain('Workers `scheduled` handler');
   });
 });
 

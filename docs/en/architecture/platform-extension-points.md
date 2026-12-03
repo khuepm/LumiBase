@@ -1,11 +1,11 @@
 ---
-version: 4
-lastUpdated: 2026-12-03T17:14:45.859Z
+version: 5
+lastUpdated: 2026-12-03T22:14:54.274Z
 sourceLang: en
-contentHash: ccbc58477089de07
-codeVerified: 2026-12-03T17:14:45.859Z
-codeVerifiedHash: ccbc58477089de07
-codeVerifiedClaims: 56
+contentHash: da853ec83fc018ec
+codeVerified: 2026-12-03T22:14:54.274Z
+codeVerifiedHash: da853ec83fc018ec
+codeVerifiedClaims: 58
 ---
 
 # Platform extension points
@@ -24,8 +24,8 @@ Three properties hold for every seam:
   particular answer. With the defaults, every limit is unlimited.
 - **A failing implementation never fails a request.** If an implementation
   throws, the CMS logs the failure and continues as if the default had answered.
-  The database resolver is the deliberate exception: it fails closed. See
-  [Database resolver](#database-resolver).
+  The database resolver is the deliberate exception: on the paths it routes, it
+  fails closed. See [Database resolver](#database-resolver).
 
 This page covers the registry, the composable entry points, the cached
 site-to-organization lookup, the entitlement resolver, the usage emitter, the
@@ -453,7 +453,10 @@ ran before the seam existed.
 
 This is the one seam where a failing implementation fails the request. Running
 a site's statements on a database that is not the site's is a cross-tenant
-fault, which is worse than an outage.
+fault, which is worse than an outage. This holds on the routed request and
+queue paths; the paths that are not routed yet (backlog B243–B246, listed in
+[Where the CMS calls it](#where-the-cms-calls-it-1)) keep running on the default
+database whatever the resolver answers.
 
 | What the implementation does | Request path | Queue job |
 |---|---|---|
@@ -461,8 +464,8 @@ fault, which is worse than an outage.
 | `resolve` returns something that is neither `'default'` nor a handle | HTTP 503 `DATABASE_UNAVAILABLE` | The job rejects |
 | The handle throws when asked for a connection, or returns none | HTTP 503 `DATABASE_UNAVAILABLE` | The job rejects |
 
-None of these falls back to the default database, and none of them sends a
-statement to it. The response body is:
+On the routed paths none of these falls back to the default database, and none
+of them sends a statement to it. The response body is:
 
 ```json
 {
@@ -509,6 +512,14 @@ consequences for a deployment that places a site on another database today:
 `apps/cms/src/__tests__/database-routing.wiring.test.ts` pins this inventory. A
 new `scopedDbFor` caller or a new queue consumer fails that test until it is
 placed on one of the lists.
+
+The partial state is logged. When a resolver is registered, Docker logs one
+warning at startup that starts with `[lumibase-cms] database resolver registered
+(#1110) — routing is PARTIAL` and names every unrouted queue consumer and cron
+task; Workers log the same warning once per isolate, on the first cron run. The
+lists live in `apps/cms/src/platform/routing-coverage.ts`
+(`UNROUTED_QUEUE_CONSUMERS`, `UNROUTED_DOCKER_CRON_TASKS`), and the wiring test
+checks them against `serve.ts`.
 
 ### Row-level security
 

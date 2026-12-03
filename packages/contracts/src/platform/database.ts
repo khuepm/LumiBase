@@ -3,16 +3,24 @@
  *
  * Every request, queue job and scheduled job runs on the one database the
  * runtime is configured with. A deployment that keeps some sites on another
- * Postgres instance registers a resolver; the CMS then asks it, per site,
- * which database to use before it issues the first statement for that site.
+ * Postgres instance registers a resolver; on the routed paths — the request
+ * path and the queue consumers both runtimes run — the CMS then asks it, per
+ * site, which database to use before it issues the first statement for that
+ * site.
+ *
+ * NOT routed yet, and still run on the default database for every site: the
+ * cron sweeps on both runtimes, the Docker-only queue consumers (audit log,
+ * CDC dispatch, veto commit, scheduler, deployment poll) and the site-less
+ * system/organization helpers. See backlog B243–B246; the CMS logs this list
+ * at startup when a resolver is registered.
  *
  * This seam differs from the others on one point, on purpose: it FAILS CLOSED.
  * A resolver that throws, rejects or answers with something that is neither
  * `'default'` nor a handle makes the site unavailable (`503
  * DATABASE_UNAVAILABLE` on the request path, a failed and retried job on a
- * queue). The CMS never falls back to the default database: running a site's
- * statements on a database that is not the site's is a cross-tenant fault,
- * which is worse than an outage.
+ * queue). On the routed request and queue paths the CMS never falls back to
+ * the default database: running a site's statements on a database that is not
+ * the site's is a cross-tenant fault, which is worse than an outage.
  *
  * Pure types plus one guard: no driver is imported here. A connection is
  * `unknown` for the same reason it is in the runtime's `DatabaseProvider` —

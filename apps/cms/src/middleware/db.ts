@@ -57,8 +57,9 @@ import {
 
 type Kind = 'app' | 'system';
 type AppContext = Context<AppEnv>;
+/** A postgres.js client of any row type; shared with `platform/database.ts`. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-type AnySql = postgres.Sql<any>;
+export type AnySql = postgres.Sql<any>;
 
 type Resolved =
   | { ok: true; sql: AnySql; hasSystemConnection: boolean }

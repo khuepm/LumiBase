@@ -1,14 +1,14 @@
 ---
-version: 4
-lastUpdated: 2026-12-03T17:14:45.859Z
+version: 5
+lastUpdated: 2026-12-03T22:14:54.274Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ccbc58477089de07
+sourceHash: da853ec83fc018ec
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T17:14:45.859Z
-codeVerifiedHash: ccbc58477089de07
-codeVerifiedClaims: 56
+codeVerified: 2026-12-03T22:14:54.274Z
+codeVerifiedHash: da853ec83fc018ec
+codeVerifiedClaims: 58
 ---
 
 # Điểm mở rộng nền tảng
@@ -28,7 +28,8 @@ Ba tính chất đúng với mọi seam:
   đều là không giới hạn.
 - **Cài đặt lỗi không bao giờ làm hỏng request.** Nếu một cài đặt ném lỗi, CMS ghi
   log và tiếp tục như thể cài đặt mặc định đã trả lời. Database resolver là ngoại
-  lệ có chủ đích: nó fail closed. Xem [Database resolver](#database-resolver).
+  lệ có chủ đích: trên các đường nó định tuyến, nó fail closed. Xem
+  [Database resolver](#database-resolver).
 
 Trang này trình bày registry, các entry point ghép được, phép tra cứu
 site → organization có cache, entitlement resolver, usage emitter, nguồn
@@ -452,7 +453,10 @@ seam.
 
 Đây là seam duy nhất mà một cài đặt lỗi làm hỏng request. Chạy câu lệnh của một
 site trên database không phải của site đó là lỗi rò chéo tenant, tệ hơn một lần
-gián đoạn.
+gián đoạn. Điều này đúng trên đường request và queue đã được định tuyến; các
+đường chưa được định tuyến (backlog B243–B246, liệt kê ở
+[Nơi CMS gọi resolver](#nơi-cms-gọi-resolver-1)) vẫn chạy trên database mặc định dù
+resolver trả lời gì.
 
 | Cài đặt làm gì | Đường request | Job trong queue |
 |---|---|---|
@@ -460,8 +464,8 @@ gián đoạn.
 | `resolve` trả về thứ không phải `'default'` cũng không phải handle | HTTP 503 `DATABASE_UNAVAILABLE` | Job reject |
 | Handle ném lỗi khi được hỏi kết nối, hoặc không trả về kết nối nào | HTTP 503 `DATABASE_UNAVAILABLE` | Job reject |
 
-Không trường hợp nào quay về database mặc định, và không trường hợp nào gửi câu
-lệnh tới đó. Body phản hồi là:
+Trên các đường đã định tuyến, không trường hợp nào quay về database mặc định, và
+không trường hợp nào gửi câu lệnh tới đó. Body phản hồi là:
 
 ```json
 {
@@ -508,6 +512,14 @@ khai đặt một site trên database khác vào lúc này:
 `apps/cms/src/__tests__/database-routing.wiring.test.ts` ghim bảng kiểm kê này.
 Một nơi gọi `scopedDbFor` mới hoặc một consumer queue mới làm test đó đỏ cho tới
 khi được xếp vào một trong các danh sách.
+
+Trạng thái định tuyến một phần được ghi log. Khi có resolver đăng ký, Docker ghi
+một cảnh báo lúc khởi động, bắt đầu bằng `[lumibase-cms] database resolver registered
+(#1110) — routing is PARTIAL`, nêu tên mọi consumer queue và tác vụ cron chưa
+được định tuyến; Workers ghi cùng cảnh báo đó một lần cho mỗi isolate, ở lần chạy
+cron đầu tiên. Các danh sách nằm trong `apps/cms/src/platform/routing-coverage.ts`
+(`UNROUTED_QUEUE_CONSUMERS`, `UNROUTED_DOCKER_CRON_TASKS`), và test wiring đối
+chiếu chúng với `serve.ts`.
 
 ### Row-level security
 

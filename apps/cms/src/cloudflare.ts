@@ -30,6 +30,11 @@ import { resolveBuildMetadata } from './routes/system';
 import { runScheduledPageviewFlush } from './modules/pageviews/scheduled';
 import { resolveSentryOptions } from './observability/sentry';
 import { withWorkerRuntimeDefault } from './worker-runtime-default';
+import { isPlatformSeamRegistered } from './platform/registry';
+import { warnUnroutedDatabasePaths } from './platform/routing-coverage';
+
+/** The partial-routing warning is logged once per isolate (#1110). */
+let unroutedCronWarned = false;
 
 // ── Default export: ExportedHandler (fetch + scheduled) ─────────────────────
 //
@@ -88,6 +93,14 @@ export default Sentry.withSentry(
     if (!system.db) {
       console.error(`[lumibase-cms] scheduled work skipped: ${system.error}`);
       return;
+    }
+    // No startup hook on Workers: say once per isolate that the cron sweeps
+    // ignore a registered database resolver (#1110, B243).
+    if (!unroutedCronWarned) {
+      unroutedCronWarned = warnUnroutedDatabasePaths({
+        registered: isPlatformSeamRegistered('database'),
+        runtime: 'cloudflare',
+      });
     }
     const db = system.db;
 
