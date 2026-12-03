@@ -1,14 +1,14 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T14:59:15.675Z
+version: 4
+lastUpdated: 2026-12-03T17:14:45.859Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b65445cc77793e33
+sourceHash: ccbc58477089de07
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T14:59:15.675Z
-codeVerifiedHash: b65445cc77793e33
-codeVerifiedClaims: 42
+codeVerified: 2026-12-03T17:14:45.859Z
+codeVerifiedHash: ccbc58477089de07
+codeVerifiedClaims: 56
 ---
 
 # Điểm mở rộng nền tảng
@@ -27,11 +27,12 @@ Ba tính chất đúng với mọi seam:
   vào việc một seam trả về câu trả lời cụ thể. Với cài đặt mặc định, mọi giới hạn
   đều là không giới hạn.
 - **Cài đặt lỗi không bao giờ làm hỏng request.** Nếu một cài đặt ném lỗi, CMS ghi
-  log và tiếp tục như thể cài đặt mặc định đã trả lời.
+  log và tiếp tục như thể cài đặt mặc định đã trả lời. Database resolver là ngoại
+  lệ có chủ đích: nó fail closed. Xem [Database resolver](#database-resolver).
 
 Trang này trình bày registry, các entry point ghép được, phép tra cứu
-site → organization có cache, entitlement resolver, usage emitter, và nguồn
-external-action tool.
+site → organization có cache, entitlement resolver, usage emitter, nguồn
+external-action tool, và database resolver.
 
 ## Vị trí các thành phần
 
@@ -46,6 +47,9 @@ external-action tool.
 | Usage scope và `recordUsage()` | `apps/cms/src/platform/usage.ts` |
 | Middleware usage | `apps/cms/src/middleware/usage.ts` |
 | Tra cứu site → organization | `apps/cms/src/services/domains/site-organization-cache.ts` |
+| Hợp đồng database resolver | `packages/contracts/src/platform/database.ts` |
+| Định tuyến database theo request | `apps/cms/src/middleware/db-routing.ts` |
+| Database theo site cho job trong queue | `apps/cms/src/platform/database.ts` |
 
 Gói contracts không có phụ thuộc lúc chạy, nên runtime trong `SeamContext` là một
 tham số kiểu. CMS gắn nó với `RuntimeContext`.
@@ -406,11 +410,168 @@ Mặc định: không có tool nào. Định dạng bản khai, quy tắc quyế
 trước khi thực thi (tuỳ chọn) được mô tả ở
 [External-action tools](../features/external-action-tools.md).
 
+## Database resolver
+
+Seam `database` cho phép một bản triển khai đặt một số site trên một database
+PostgreSQL khác. Trước khi CMS gửi câu lệnh đầu tiên cho một site, nó hỏi
+resolver xem database nào phục vụ site đó.
+
+```ts
+interface DatabaseHandle<TConnection = unknown> {
+  getConnection(): TConnection;       // application role: the request path
+  getSystemConnection(): TConnection; // system role: queue consumers
+  hasSystemConnection(): boolean;
+}
+
+type DatabaseResolution<TConnection = unknown> = 'default' | DatabaseHandle<TConnection>;
+
+interface DatabaseResolver<TRuntime = unknown, TConnection = unknown> {
+  resolve(
+    ctx: SeamContext<TRuntime>,
+    tenant: TenantRef,
+  ): DatabaseResolution<TConnection> | Promise<DatabaseResolution<TConnection>>;
+}
+```
+
+`'default'` là database của chính runtime, lấy theo đúng cách vẫn dùng khi không
+có resolver. Một handle có đúng ba phương thức như `DatabaseProvider` của runtime,
+nên provider Hyperdrive (Workers) và provider pool (Docker) đều là handle hợp lệ.
+
+Trong lời gọi này `tenant.siteId` luôn có giá trị và `tenant.organizationId` luôn
+là `null`. Tìm organization là một truy vấn, và không truy vấn nào được chạy
+trước khi chọn xong database.
+
+### Mặc định
+
+Resolver có sẵn trả về `'default'` cho mọi site và không thực hiện I/O. CMS không
+gọi nó: mọi điểm gọi đều kiểm tra việc đăng ký trước, nên khi không đăng ký gì
+thì không có tra cứu nào và đoạn mã chạy chính là đoạn mã đã chạy trước khi có
+seam.
+
+### Seam này fail closed
+
+Đây là seam duy nhất mà một cài đặt lỗi làm hỏng request. Chạy câu lệnh của một
+site trên database không phải của site đó là lỗi rò chéo tenant, tệ hơn một lần
+gián đoạn.
+
+| Cài đặt làm gì | Đường request | Job trong queue |
+|---|---|---|
+| `resolve` ném lỗi hoặc reject | HTTP 503 `DATABASE_UNAVAILABLE` | Job reject; queue thử lại rồi chuyển vào dead-letter |
+| `resolve` trả về thứ không phải `'default'` cũng không phải handle | HTTP 503 `DATABASE_UNAVAILABLE` | Job reject |
+| Handle ném lỗi khi được hỏi kết nối, hoặc không trả về kết nối nào | HTTP 503 `DATABASE_UNAVAILABLE` | Job reject |
+
+Không trường hợp nào quay về database mặc định, và không trường hợp nào gửi câu
+lệnh tới đó. Body phản hồi là:
+
+```json
+{
+  "errors": [
+    {
+      "code": "DATABASE_UNAVAILABLE",
+      "message": "The database for this site is unavailable. Please retry."
+    }
+  ]
+}
+```
+
+Dòng log bắt đầu bằng `[lumibase-cms] database resolver failed` và mang request
+id, tên lỗi, và thông điệp lỗi đã bỏ thông tin đăng nhập trong URL. Stack không
+được ghi log. Phản hồi 503 này cũng không được ghi vào bảng thu lỗi cho operator:
+dòng đó sẽ là một câu lệnh trên database mặc định.
+
+Một lần lỗi chỉ được nhớ cho phần còn lại của chính request đó. Request kế tiếp
+hỏi lại resolver.
+
+### Nơi CMS gọi resolver
+
+| Đường đi | Có định tuyến | Ghi chú |
+|---|---|---|
+| `withDb()` khi `withTenant` đã đặt site | Có | Resolver chạy trước khi lấy bất kỳ kết nối nào |
+| `scopedDbFor(c, siteId)` sau `prepareSiteDatabase(c, siteId)`: delivery, preview delivery, pageview hit, webhook commerce, webhook chat-agent, beacon experiment, huỷ đăng ký email, webhook video và kéo nguồn video, webhook git, webhook deployment | Có | Site lấy từ URL hoặc từ token đã xác minh |
+| `scopedDbFor` truyền cho service dưới dạng callback: share công khai, cài backend template xuyên site | Từ chối | HTTP 503 với site chưa được resolve trước đó trong cùng request; không bao giờ dùng database mặc định |
+| Consumer queue chạy trên cả hai runtime: `agent-runs`, `flow-runs`, `flow-events`, `content-indexing`, `revalidation-dispatch`, `encryption-envelope-migration` | Có | Một lần mỗi job, trên kết nối system của handle |
+| `withSystemDb()`, `systemDbFor(c)`, `organizationScopedDbFor()` | Không | Không mang site; database mặc định |
+| Consumer queue chỉ có trên Docker: audit log, CDC dispatch, veto commit, scheduler, deployment poll | Không | Database mặc định |
+| Mọi cron sweep, trên cả hai runtime | Không | Một sweep quét mọi site; database mặc định |
+| Health probe, ops diagnostics và thu lỗi, kiểm tra role lúc khởi động | Không | Database mặc định |
+| Durable Object (`SiteRoom`, `PageviewCounter`) | Không áp dụng | Chúng không giữ database handle nào |
+
+Seam này chọn kết nối. Nó không phân vùng schema. Hai hệ quả với một bản triển
+khai đặt một site trên database khác vào lúc này:
+
+- Câu lệnh đi qua các helper system chạy trên database mặc định cho mọi site.
+  Đăng nhập, kiểm tra membership và kiểm tra organization nằm trong số đó.
+- Cron sweep chỉ đọc database mặc định. Việc do sweep kích hoạt, như xuất bản
+  theo lịch, retention và thu hồi claim bị treo, không chạm tới các dòng nằm ở
+  database khác.
+
+`apps/cms/src/__tests__/database-routing.wiring.test.ts` ghim bảng kiểm kê này.
+Một nơi gọi `scopedDbFor` mới hoặc một consumer queue mới làm test đó đỏ cho tới
+khi được xếp vào một trong các danh sách.
+
+### Row-level security
+
+Với `LUMIBASE_DB_RLS=enforce`, db của request dựng trên một handle được bọc bởi
+cùng client theo site như db mặc định. Mỗi câu lệnh chạy trong transaction riêng
+với `app.site_id` đã đặt, trên kết nối được chọn. Handle phải báo
+`hasSystemConnection()` là `true`; nếu không request bị từ chối với HTTP 503
+`RLS_MISCONFIGURED`, giống như với database mặc định.
+
+Job trong queue chạy trên kết nối system của handle, không scope, như db nền mặc
+định. Dưới `enforce`, một handle không có kết nối system làm job thất bại.
+
+### Vòng đời kết nối
+
+CMS giữ một kết quả resolve cho một request hoặc một job. Nó không bao giờ mở,
+pool hay đóng kết nối của handle.
+
+- **Workers.** Một client không được dùng bởi lần gọi khác với lần gọi đã tạo ra
+  nó. Hãy dựng handle theo từng lần gọi. `ctx.runtime` là một object mới cho mỗi
+  request, mỗi batch queue và mỗi lần cron chạy, nên một `WeakMap` lấy nó làm khoá
+  cho đúng một handle mỗi lần gọi.
+- **Node.js và Docker.** Trả về một pool sống lâu tạo lúc khởi động, và đóng nó
+  trong đường tắt máy của chính bạn.
+
+Với job trong queue, CMS giữ một wrapper drizzle cho mỗi object handle, trong một
+`WeakMap`. Wrapper sống đúng bằng thời gian handle của bạn còn sống.
+
+### Viết một database resolver
+
+```ts
+import type { DatabaseHandle, DatabaseResolver } from '@lumibase/contracts/platform';
+import type { RuntimeContext } from '@lumibase/runtime';
+
+export function createResolver(
+  handles: ReadonlyMap<string, DatabaseHandle>,
+  placementOf: (siteId: string) => Promise<string | null>,
+): DatabaseResolver<RuntimeContext> {
+  return {
+    async resolve(_ctx, tenant) {
+      const name = await placementOf(tenant.siteId!);
+      if (name === null) return 'default';
+      const handle = handles.get(name);
+      if (!handle) throw new Error(`no database named "${name}"`);
+      return handle;
+    },
+  };
+}
+```
+
+Hướng dẫn:
+
+- `resolve` chạy một lần cho mỗi site trong mỗi request, và một lần cho mỗi job
+  trong queue. Chỉ nên là một lần đọc cache.
+- Hãy ném lỗi khi không xác định được. Không bao giờ trả về `'default'` vì một lần
+  tra cứu thất bại: làm vậy sẽ gửi câu lệnh của một site tới sai database.
+- Đừng đưa connection string vào thông điệp lỗi. CMS bỏ thông tin đăng nhập trong
+  URL trước khi ghi log, nhưng chỉ với những URL nó nhận ra.
+
 ## Multi-tenancy
 
 - **Cô lập theo tenant:** mục cache site → organization (khoá theo id của site),
   tenant và snapshot đã ghi nhớ (giữ trên context của từng request), usage scope
-  (một cho mỗi request hoặc job, gán theo từng site).
+  (một cho mỗi request hoặc job, gán theo từng site), kết quả resolve database
+  (giữ cho một request hoặc một job, khoá theo id của site).
 - **Dùng chung toàn deployment:** registry. Một lần đăng ký áp dụng cho mọi site
   trong process hoặc isolate. Cùng một đối tượng emitter nhận sự kiện của
   mọi site; mỗi sự kiện mang tenant của riêng nó.
@@ -421,3 +582,12 @@ và khẳng định không site nào thấy chủ sở hữu hay quyết định
 `apps/cms/src/routes/__tests__/site-organization-cache.db.integration.test.ts`
 kiểm tra việc vô hiệu hoá trên PostgreSQL. `apps/cms/src/platform/__tests__/usage.test.ts`
 kiểm tra việc gán sự kiện request và sự kiện service cho đúng site của chúng.
+
+Với database resolver, `apps/cms/src/middleware/__tests__/db-routing.test.ts`
+định tuyến hai site tới hai database và khẳng định không câu lệnh nào của site
+này tới database của site kia, và một resolver lỗi không gửi gì tới database mặc
+định. `apps/cms/src/platform/__tests__/database-background.test.ts` khẳng định
+điều tương tự cho từng consumer queue được định tuyến, và
+`apps/cms/src/__tests__/database-routing.app.test.ts` lặp lại trường hợp lỗi qua
+toàn bộ chuỗi middleware. Các test này dùng bản thay thế có gắn ghi nhận, lưu lại
+mỗi câu lệnh được gửi đi đâu. Chúng không chạy trên PostgreSQL.

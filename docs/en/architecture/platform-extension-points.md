@@ -1,11 +1,11 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T14:59:15.675Z
+version: 4
+lastUpdated: 2026-12-03T17:14:45.859Z
 sourceLang: en
-contentHash: b65445cc77793e33
-codeVerified: 2026-11-15T14:59:15.675Z
-codeVerifiedHash: b65445cc77793e33
-codeVerifiedClaims: 42
+contentHash: ccbc58477089de07
+codeVerified: 2026-12-03T17:14:45.859Z
+codeVerifiedHash: ccbc58477089de07
+codeVerifiedClaims: 56
 ---
 
 # Platform extension points
@@ -24,10 +24,12 @@ Three properties hold for every seam:
   particular answer. With the defaults, every limit is unlimited.
 - **A failing implementation never fails a request.** If an implementation
   throws, the CMS logs the failure and continues as if the default had answered.
+  The database resolver is the deliberate exception: it fails closed. See
+  [Database resolver](#database-resolver).
 
 This page covers the registry, the composable entry points, the cached
-site-to-organization lookup, the entitlement resolver, the usage emitter, and the
-external-action tool source.
+site-to-organization lookup, the entitlement resolver, the usage emitter, the
+external-action tool source, and the database resolver.
 
 ## Where things live
 
@@ -42,6 +44,9 @@ external-action tool source.
 | Usage scope and `recordUsage()` | `apps/cms/src/platform/usage.ts` |
 | Usage middleware | `apps/cms/src/middleware/usage.ts` |
 | Site-to-organization lookup | `apps/cms/src/services/domains/site-organization-cache.ts` |
+| Database resolver contract | `packages/contracts/src/platform/database.ts` |
+| Per-request database routing | `apps/cms/src/middleware/db-routing.ts` |
+| Per-site database for queue jobs | `apps/cms/src/platform/database.ts` |
 
 The contracts package has no runtime dependencies, so the runtime handle in
 `SeamContext` is a type parameter. The CMS pins it to `RuntimeContext`.
@@ -405,11 +410,170 @@ Default: no tools. The declaration format, the decision rule and the optional
 pre-execution policy are described in
 [External-action tools](../features/external-action-tools.md).
 
+## Database resolver
+
+The `database` seam lets a deployment keep some sites on a different PostgreSQL
+database. Before the CMS issues the first statement for a site, it asks the
+resolver which database serves that site.
+
+```ts
+interface DatabaseHandle<TConnection = unknown> {
+  getConnection(): TConnection;       // application role: the request path
+  getSystemConnection(): TConnection; // system role: queue consumers
+  hasSystemConnection(): boolean;
+}
+
+type DatabaseResolution<TConnection = unknown> = 'default' | DatabaseHandle<TConnection>;
+
+interface DatabaseResolver<TRuntime = unknown, TConnection = unknown> {
+  resolve(
+    ctx: SeamContext<TRuntime>,
+    tenant: TenantRef,
+  ): DatabaseResolution<TConnection> | Promise<DatabaseResolution<TConnection>>;
+}
+```
+
+`'default'` is the runtime's own database, obtained exactly as it is without a
+resolver. A handle has the same three methods as the runtime's
+`DatabaseProvider`, so the Hyperdrive provider (Workers) and the pool provider
+(Docker) are both valid handles.
+
+In this call `tenant.siteId` is always set and `tenant.organizationId` is always
+`null`. Finding the organization is a query, and no query may run before the
+database is chosen.
+
+### Default
+
+The built-in resolver returns `'default'` for every site and performs no I/O.
+The CMS does not call it: every call site checks registration first, so with
+nothing registered there is no lookup and the code that runs is the code that
+ran before the seam existed.
+
+### It fails closed
+
+This is the one seam where a failing implementation fails the request. Running
+a site's statements on a database that is not the site's is a cross-tenant
+fault, which is worse than an outage.
+
+| What the implementation does | Request path | Queue job |
+|---|---|---|
+| `resolve` throws or rejects | HTTP 503 `DATABASE_UNAVAILABLE` | The job rejects; the queue retries it, then dead-letters it |
+| `resolve` returns something that is neither `'default'` nor a handle | HTTP 503 `DATABASE_UNAVAILABLE` | The job rejects |
+| The handle throws when asked for a connection, or returns none | HTTP 503 `DATABASE_UNAVAILABLE` | The job rejects |
+
+None of these falls back to the default database, and none of them sends a
+statement to it. The response body is:
+
+```json
+{
+  "errors": [
+    {
+      "code": "DATABASE_UNAVAILABLE",
+      "message": "The database for this site is unavailable. Please retry."
+    }
+  ]
+}
+```
+
+The log line starts with `[lumibase-cms] database resolver failed` and carries
+the request id, the error name, and the error message with URL credentials
+removed. The stack is not logged. This 503 is also left out of the operator
+error capture table: that row would be a statement on the default database.
+
+A failure is remembered for the rest of that request only. The next request
+asks the resolver again.
+
+### Where the CMS calls it
+
+| Path | Routed | Notes |
+|---|---|---|
+| `withDb()` when `withTenant` set the site | Yes | The resolver runs before any connection is obtained |
+| `scopedDbFor(c, siteId)` after `prepareSiteDatabase(c, siteId)`: delivery, preview delivery, pageview hit, commerce webhook, chat-agent webhooks, experiment beacon, email unsubscribe, video webhook and source pull, git webhook, deployment webhook | Yes | The site comes from the URL or a verified token |
+| `scopedDbFor` passed to a service as a callback: public shares, cross-site backend-template install | Refused | HTTP 503 for a site that was not resolved earlier in the same request; never the default database |
+| Queue consumers that both runtimes run: `agent-runs`, `flow-runs`, `flow-events`, `content-indexing`, `revalidation-dispatch`, `encryption-envelope-migration` | Yes | Once per job, on the handle's system connection |
+| `withSystemDb()`, `systemDbFor(c)`, `organizationScopedDbFor()` | No | They carry no site; default database |
+| Docker-only queue consumers: audit log, CDC dispatch, veto commits, scheduler, deployment poll | No | Default database |
+| Every cron sweep, on both runtimes | No | A sweep scans all sites; default database |
+| Health probe, ops diagnostics and error capture, startup role check | No | Default database |
+| Durable Objects (`SiteRoom`, `PageviewCounter`) | Not applicable | They hold no database handle |
+
+The seam chooses a connection. It does not partition the schema. Two
+consequences for a deployment that places a site on another database today:
+
+- Statements issued through the system helpers run on the default database for
+  every site. Sign-in, membership checks and organization checks are among them.
+- Cron sweeps read the default database only. Sweep-driven work, such as
+  scheduled publishing, retention and stale-claim recovery, does not reach rows
+  that live in another database.
+
+`apps/cms/src/__tests__/database-routing.wiring.test.ts` pins this inventory. A
+new `scopedDbFor` caller or a new queue consumer fails that test until it is
+placed on one of the lists.
+
+### Row-level security
+
+With `LUMIBASE_DB_RLS=enforce`, a request db built on a handle is wrapped by the
+same site-scoped client as the default one. Each statement runs in its own
+transaction with `app.site_id` set, on the chosen connection. The handle must
+report `hasSystemConnection()` as `true`; otherwise the request is refused with
+HTTP 503 `RLS_MISCONFIGURED`, as it is for the default database.
+
+Queue jobs run on the handle's system connection, unscoped, like the default
+background db. Under `enforce`, a handle without a system connection fails the
+job.
+
+### Connection lifetime
+
+The CMS keeps a resolution for one request or one job. It never opens, pools or
+closes a handle's connections.
+
+- **Workers.** A client must not be used by an invocation other than the one
+  that created it. Build the handle per invocation. `ctx.runtime` is a new object
+  for every request, queue batch and cron run, so a `WeakMap` keyed on it gives
+  one handle per invocation.
+- **Node.js and Docker.** Return a long-lived pool created at startup, and close
+  it in your own shutdown path.
+
+For queue jobs the CMS keeps one drizzle wrapper per handle object, in a
+`WeakMap`. The wrapper lives exactly as long as your handle does.
+
+### Writing a database resolver
+
+```ts
+import type { DatabaseHandle, DatabaseResolver } from '@lumibase/contracts/platform';
+import type { RuntimeContext } from '@lumibase/runtime';
+
+export function createResolver(
+  handles: ReadonlyMap<string, DatabaseHandle>,
+  placementOf: (siteId: string) => Promise<string | null>,
+): DatabaseResolver<RuntimeContext> {
+  return {
+    async resolve(_ctx, tenant) {
+      const name = await placementOf(tenant.siteId!);
+      if (name === null) return 'default';
+      const handle = handles.get(name);
+      if (!handle) throw new Error(`no database named "${name}"`);
+      return handle;
+    },
+  };
+}
+```
+
+Guidelines:
+
+- `resolve` runs once per site per request, and once per queue job. Keep it to a
+  cache read.
+- Throw when you cannot tell. Never return `'default'` because a lookup failed:
+  that sends a site's statements to the wrong database.
+- Do not put a connection string in an error message. The CMS removes URL
+  credentials before logging, but only from URLs it recognises.
+
 ## Multi-tenancy
 
 - **Isolated per tenant:** the site-to-organization cache entry (keyed by site
   id), the memoised tenant and snapshot (kept on the per-request context), the
-  usage scope (one per request or job, attributed per site).
+  usage scope (one per request or job, attributed per site), the database
+  resolution (kept for one request or one job, keyed by site id).
 - **Shared across the deployment:** the registry. One registration applies to
   every site in the process or isolate. The same emitter object receives every
   site's events; each event carries its own tenant.
@@ -420,3 +584,12 @@ side and assert that neither sees the other's owner or decision.
 `apps/cms/src/routes/__tests__/site-organization-cache.db.integration.test.ts`
 checks invalidation against PostgreSQL. `apps/cms/src/platform/__tests__/usage.test.ts`
 covers attribution of request and service events to their site.
+
+For the database resolver, `apps/cms/src/middleware/__tests__/db-routing.test.ts`
+routes two sites to two databases and asserts that no statement for one site
+reaches the other site's database, and that a failing resolver sends nothing to
+the default database. `apps/cms/src/platform/__tests__/database-background.test.ts`
+asserts the same for each routed queue consumer, and
+`apps/cms/src/__tests__/database-routing.app.test.ts` repeats the failure case
+through the full middleware stack. These tests use instrumented stand-ins that
+record where each statement was sent. They do not run against PostgreSQL.

@@ -13,6 +13,7 @@ import { and, eq } from 'drizzle-orm';
 import { gitIntegrations, gitWebhookEvents } from '@lumibase/database';
 import type { AppEnv } from '../../../env';
 import { scopedDbFor } from '../../../middleware/db';
+import { prepareSiteDatabase } from '../../../middleware/db-routing';
 import type { Database } from '@lumibase/database';
 import { AuditLogger } from '../../audit/logger';
 import { AutonomyService } from '../../../services/autonomy-service';
@@ -45,6 +46,7 @@ export async function handleWebhook(c: Context<AppEnv>): Promise<Response> {
     process.env.LUMIBASE_ENV === 'development';
   // The site comes from the path, not `withTenant`; scope every query to it
   // (defence-in-depth; the signature is the real gate) (B130).
+  await prepareSiteDatabase(c, siteId);
   const db = scopedDbFor(c, siteId);
   const [integration] = await db
     .select()

@@ -9,6 +9,7 @@ import { formatSafeError } from '@lumibase/contracts/utils';
 import type { RuntimeContext } from '@lumibase/runtime';
 import type { AppEnv } from '../env';
 import { scopedDbFor } from '../middleware/db';
+import { prepareSiteDatabase } from '../middleware/db-routing';
 import { siteOrganizationId } from '../services/domains/site-organization-cache';
 import { allowedDecision, unlimitedSnapshot } from './defaults';
 import { isPlatformSeamRegistered, platform } from './registry';
@@ -60,6 +61,9 @@ async function resolveTenant(c: AppContext, siteId: string): Promise<TenantRef> 
     // the handle is scoped to a different site (the delivery path, where the
     // site comes from the URL).
     if (c.get('db')) {
+      // No-op unless a database resolver is registered; then the lookup runs
+      // on the site's own database, or not at all if that cannot be chosen.
+      await prepareSiteDatabase(c, siteId);
       organizationId = await siteOrganizationId(scopedDbFor(c, siteId), c.get('runtime')?.cache, siteId);
     }
   } catch {

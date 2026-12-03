@@ -4,6 +4,7 @@ import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq } from 'drizzle-orm';
 import type { AuthenticatedPrincipalRef } from './effective-capability-service';
 import { runFlow, type FlowGraph, type FlowRunResult } from './flow-service';
+import { jobDbFor } from '../platform/database';
 
 /**
  * Manual flow runs + AI chat async (high-load-cache-readiness §10.3).
@@ -245,13 +246,13 @@ export interface FlowRunsWorkerDeps {
 }
 
 export function registerFlowRunsWorker(deps: FlowRunsWorkerDeps): void {
-  const { db, queue, keys, env, cache } = deps;
+  const { queue, keys, env, cache } = deps;
   if (!queue) return;
 
   queue.process<FlowRunJob>(FLOW_RUNS_QUEUE, async (job) => {
     try {
       if (job.name === 'flow:run' || job.name === 'ai:chat') {
-        await processFlowRunJob(db, job.data, keys, env, cache);
+        await processFlowRunJob(await jobDbFor(deps.db, job.data.siteId), job.data, keys, env, cache);
       }
     } catch (err) {
       console.error('[flow-runs] job failed', { job: job.name, err: formatSafeError(err) });

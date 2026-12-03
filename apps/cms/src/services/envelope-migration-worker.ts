@@ -13,6 +13,7 @@ import {
   type MigrationDirection,
 } from './crypto/envelope-settings';
 import { SchemaService } from './schema-service';
+import { jobDbFor } from '../platform/database';
 
 /**
  * Envelope mode migration worker (regulated-content-readiness task 3.6; Req 4.5).
@@ -204,6 +205,6 @@ export function registerEnvelopeMigrationWorker(
   deps.queue?.process<{ siteId?: string }>(ENVELOPE_MIGRATION_QUEUE, async (job) => {
     const siteId = job.data?.siteId;
     if (!siteId) return;
-    await runEnvelopeMigration({ db: deps.db, siteId, keyProvider: deps.keyProvider });
+    await runEnvelopeMigration({ db: await jobDbFor(deps.db, siteId), siteId, keyProvider: deps.keyProvider });
   });
 }

@@ -4,7 +4,16 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import type { Context, MiddlewareHandler } from 'hono';
 import postgres from 'postgres';
 import { DbRlsConfigError, resolveDbRlsMode, rlsErrorBody, type DbRlsMode } from '../config/db-rls';
+import type { DatabaseHandle, DatabaseResolution } from '@lumibase/contracts/platform';
 import type { AppEnv } from '../env';
+import {
+  DatabaseUnavailableError,
+  databaseRoutingEnabled,
+  databaseUnavailableResponse,
+  isDatabaseUnavailableError,
+  resolveSiteDatabase,
+  resolvedSiteDatabase,
+} from './db-routing';
 
 /**
  * Per-request database clients (B130, `.kiro/specs/rls-request-scope/`).
@@ -35,6 +44,15 @@ import type { AppEnv } from '../env';
  * 2. If a RuntimeContext is available (`c.get('runtime')`), use its
  *    DatabaseProvider — this works for both Cloudflare and Docker modes.
  * 3. Fallback: use the Hyperdrive binding directly.
+ *
+ * Per-site routing (#1110). When the deployment entry registers a `database`
+ * platform seam, `withDb()` and `scopedDbFor()` first ask it which database
+ * serves the site (`./db-routing`). `'default'` goes through the resolution
+ * order above, unchanged; a handle supplies the app connection instead, and
+ * the same `app.site_id` scope is applied on it. A resolver failure is a 503
+ * for that site, never a fallback. `withSystemDb()` / `systemDbFor()` and
+ * `organizationScopedDbFor()` are not routed: they carry no site and stay on
+ * the default database. With no resolver registered none of this code runs.
  */
 
 type Kind = 'app' | 'system';
@@ -45,6 +63,29 @@ type AnySql = postgres.Sql<any>;
 type Resolved =
   | { ok: true; sql: AnySql; hasSystemConnection: boolean }
   | { ok: false; status: 500; body: unknown };
+
+/**
+ * The app connection of a resolved handle. A handle that throws here, or that
+ * hands back nothing usable, is as unavailable as a resolver that threw.
+ */
+function handleSql(handle: DatabaseHandle): Resolved {
+  try {
+    const hasSystemConnection = handle.hasSystemConnection() === true;
+    const sql = handle.getConnection() as AnySql | null | undefined;
+    if (typeof sql !== 'function' && (typeof sql !== 'object' || sql === null)) {
+      throw new TypeError('DatabaseHandle.getConnection() returned no client');
+    }
+    return { ok: true, sql, hasSystemConnection };
+  } catch {
+    console.error('[db] resolved database handle could not provide a connection; refusing the site (no fallback)');
+    throw new DatabaseUnavailableError();
+  }
+}
+
+/** What `c.get('db')` was built on, for requests that went through the resolver. */
+const requestRoute = new WeakMap<object, DatabaseResolution>();
+/** Per-request default app client, so a dev-mode request opens one, not one per site. */
+const defaultSqlCache = new WeakMap<object, AnySql>();
 
 function isDevEnv(c: AppContext): boolean {
   return c.env?.LUMIBASE_ENV === 'development' || process.env.LUMIBASE_ENV === 'development';
@@ -144,8 +185,20 @@ export const withDb = (): MiddlewareHandler<AppEnv> => async (c, next) => {
   const mode = modeOf(c);
   if (mode instanceof DbRlsConfigError) return misconfigured(c, mode.message);
 
-  const resolved = resolveSql(c, 'app');
+  // Per-site routing (#1110). Only when a resolver is registered and the site
+  // is already known; a failure answers 503 before any client is obtained.
+  let route: DatabaseResolution = 'default';
+  const routedSiteId = databaseRoutingEnabled() ? c.get('siteId') : undefined;
+  let resolved: Resolved;
+  try {
+    if (routedSiteId) route = await resolveSiteDatabase(c, routedSiteId);
+    resolved = route === 'default' ? resolveSql(c, 'app') : handleSql(route);
+  } catch (err) {
+    if (isDatabaseUnavailableError(err)) return databaseUnavailableResponse(c);
+    throw err;
+  }
   if (!resolved.ok) return c.json(resolved.body as Record<string, unknown>, resolved.status);
+  if (databaseRoutingEnabled()) requestRoute.set(c, route);
 
   if (mode === 'enforce') {
     if (!resolved.hasSystemConnection) return misconfigured(c, MISSING_SYSTEM);
@@ -221,6 +274,7 @@ export function scopedDbFor(c: AppContext, siteId: string): Database {
   if (!current) throw new Error('scopedDbFor: withDb() must run before the handler');
   const mode = modeOf(c);
   if (mode instanceof DbRlsConfigError) throw mode;
+  if (databaseRoutingEnabled()) return routedDbFor(c, siteId, mode, current);
   if (mode === 'off') return current;
   if (scopedSiteIdOf(dbClientOf(current)) === siteId) return current;
 
@@ -234,6 +288,62 @@ export function scopedDbFor(c: AppContext, siteId: string): Database {
     db = scoped(unscopedSqlOf(dbClientOf(current) as AnySql), siteId);
     perSite.set(siteId, db);
   }
+  return db;
+}
+
+/**
+ * `scopedDbFor` with a database resolver registered (#1110).
+ *
+ * The site's database must already be resolved in this request — by `withDb`
+ * for the request's own site, by `prepareSiteDatabase(c, siteId)` for a site
+ * learned in the handler. A site that was not resolved, or whose resolution
+ * failed, throws `DatabaseUnavailableError` (503): this function is
+ * synchronous and cannot ask, and it must not guess the default database.
+ */
+function routedDbFor(c: AppContext, siteId: string, mode: DbRlsMode, current: Database): Database {
+  const route = resolvedSiteDatabase(c, siteId);
+  if (route === undefined) {
+    console.error('[db] site database was not resolved before scopedDbFor; refusing the site (no fallback)', {
+      requestId: c.get('requestId'),
+    });
+    throw new DatabaseUnavailableError();
+  }
+
+  const sameDatabase = (requestRoute.get(c) ?? 'default') === route;
+  if (sameDatabase) {
+    if (mode === 'off') return current;
+    if (scopedSiteIdOf(dbClientOf(current)) === siteId) return current;
+  }
+
+  let perSite = scopedCache.get(c);
+  if (!perSite) {
+    perSite = new Map();
+    scopedCache.set(c, perSite);
+  }
+  let db = perSite.get(siteId);
+  if (db) return db;
+
+  let sql: AnySql;
+  if (sameDatabase) {
+    sql = unscopedSqlOf(dbClientOf(current) as AnySql);
+  } else if (route === 'default') {
+    let base = defaultSqlCache.get(c);
+    if (!base) {
+      const resolved = resolveSql(c, 'app');
+      if (!resolved.ok) throw new Error('Database connection is not configured.');
+      if (mode === 'enforce' && !resolved.hasSystemConnection) throw new DbRlsConfigError(MISSING_SYSTEM);
+      base = resolved.sql;
+      defaultSqlCache.set(c, base);
+    }
+    sql = base;
+  } else {
+    const resolved = handleSql(route);
+    if (!resolved.ok) throw new DatabaseUnavailableError();
+    if (mode === 'enforce' && !resolved.hasSystemConnection) throw new DbRlsConfigError(MISSING_SYSTEM);
+    sql = resolved.sql;
+  }
+  db = mode === 'enforce' ? scoped(sql, siteId) : (drizzle(sql, { schema }) as unknown as Database);
+  perSite.set(siteId, db);
   return db;
 }
 

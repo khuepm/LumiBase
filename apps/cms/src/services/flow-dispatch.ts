@@ -4,6 +4,7 @@ import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq } from 'drizzle-orm';
 import { runFlow, type FlowGraph } from './flow-service';
 import { queueAccepts } from './queue-routing';
+import { jobDbFor } from '../platform/database';
 
 /**
  * Flow event trigger (visual-flow-builder Req 1).
@@ -165,13 +166,13 @@ export interface FlowEventWorkerDeps {
 
 /** Registers the flow-events consumer on a long-lived runtime (Docker/Node). */
 export function registerFlowEventWorker(deps: FlowEventWorkerDeps): void {
-  const { db, queue, keys, cache, env } = deps;
+  const { queue, keys, cache, env } = deps;
   if (!queue) return;
 
   queue.process<FlowEventJob>(FLOW_EVENTS_QUEUE, async (job) => {
     try {
       if (job.name === 'flow:event' || job.name === 'flow:scheduled') {
-        await processFlowEventJob(db, job.data, keys, { cache, processEnv: env });
+        await processFlowEventJob(await jobDbFor(deps.db, job.data.siteId), job.data, keys, { cache, processEnv: env });
       }
     } catch (err) {
       // A failed flow run must not crash the worker; the queue applies its

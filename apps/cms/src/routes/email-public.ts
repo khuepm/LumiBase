@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { scopedDbFor } from '../middleware/db';
+import { prepareSiteDatabase } from '../middleware/db-routing';
 import { AuditLogger } from '../modules/audit/logger';
 import {
   SuppressionService,
@@ -45,6 +46,7 @@ async function processUnsubscribe(
   if (!claims) return { ok: false };
 
   // The verified token names the site; scope to it (B130).
+  await prepareSiteDatabase(c, claims.siteId);
   const db = scopedDbFor(c, claims.siteId);
   const service = new SuppressionService({ db });
   const { alreadySuppressed } = await service.suppress({

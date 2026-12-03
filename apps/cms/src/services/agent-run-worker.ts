@@ -20,6 +20,7 @@ import {
   emitAgentNotification,
   type AgentNotificationKind,
 } from '../modules/notifications/agent-notifications';
+import { jobDbFor } from '../platform/database';
 
 /**
  * Async agent run execution (Content OS task 3 / Req 3.2).
@@ -224,6 +225,10 @@ export async function processAgentRunJob(
   deps: AgentRunWorkerDeps,
   payload: AgentRunJobPayload,
 ): Promise<void> {
+  // Before anything reads or claims the run: the site's own database, or a
+  // rejection the queue retries. Never the default database by fallback.
+  const db = await jobDbFor(deps.db, payload.siteId);
+  if (db !== deps.db) deps = { ...deps, db };
   if (!deps.runtime) return executeAgentRunJob(deps, payload);
   const source = backgroundUsageSource({ runtime: deps.runtime, db: deps.db, siteId: payload.siteId });
   return runWithUsageScope(source, () => executeAgentRunJob(deps, payload));

@@ -144,3 +144,8 @@ export * from './usage';
 // ─── External-action tools ────────────────────────────────────────────────────
 
 export * from './external-actions';
+
+// ─── Database resolver ────────────────────────────────────────────────────────
+// The one seam that fails closed instead of falling back: see `./database`.
+
+export * from './database';

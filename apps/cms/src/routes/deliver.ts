@@ -4,6 +4,7 @@ import { Hono, type Context } from 'hono';
 import { recordEdgeUrl } from '@lumibase/runtime';
 import type { AppEnv, Variables } from '../env';
 import { scopedDbFor } from '../middleware/db';
+import { prepareSiteDatabase } from '../middleware/db-routing';
 import {
   canonicalDeliverEdgeUrl,
   DELIVER_APP_CACHE_TTL_SECONDS,
@@ -362,6 +363,7 @@ deliverRouter.get('/llms.txt/:site_id', async (c) => {
   }
 
   // The site comes from the path, not `withTenant`; scope to it (B130).
+  await prepareSiteDatabase(c, siteId);
   const db = scopedDbFor(c, siteId);
   const cache = c.get('runtime')?.cache;
   const ttl = resolveNegativeTtl(c.env);
@@ -578,6 +580,7 @@ deliverRouter.get('/page/:site_id/:slug', async (c) => {
   }
 
   // The site comes from the path, not `withTenant`; scope to it (B130).
+  await prepareSiteDatabase(c, siteId);
   const db = scopedDbFor(c, siteId);
   const withProvenance = c.req.query('provenance') === 'true';
   const hasCredentials = Boolean(c.req.header('authorization'));

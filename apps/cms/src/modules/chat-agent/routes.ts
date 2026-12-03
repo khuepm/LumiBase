@@ -4,6 +4,7 @@ import { nanoid } from 'nanoid';
 import type { Database } from '@lumibase/database';
 import type { AppEnv } from '../../env';
 import { scopedDbFor } from '../../middleware/db';
+import { prepareSiteDatabase } from '../../middleware/db-routing';
 import { AuditLogger } from '../audit/logger';
 import { dispatchAsUser, type DispatchResult } from './dispatch';
 import {
@@ -93,6 +94,7 @@ async function verified(c: Context<AppEnv>, provider: ChatProvider): Promise<Ver
   const siteId = c.req.param('siteId');
   const integrationId = c.req.param('integrationId');
   if (!siteId || !integrationId) return c.json(errorBody('NOT_FOUND'), 404);
+  await prepareSiteDatabase(c, siteId);
   const db = scopedDbFor(c, siteId);
   const service = new ChatIntegrationService({ db, siteId, encryptionKey: encryptionKeyOf(c) });
   const row = await service.getRow(integrationId);

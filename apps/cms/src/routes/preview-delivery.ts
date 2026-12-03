@@ -6,6 +6,7 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { scopedDbFor } from '../middleware/db';
+import { prepareSiteDatabase } from '../middleware/db-routing';
 import { assertPublicIdentifier } from '../services/identifier-guard';
 import { PREVIEW_LIST_MAX_LIMIT, PreviewService, type PreviewAuthFailure } from '../services/preview-service';
 import { buildSort, clampLimit } from './deliver';
@@ -61,6 +62,7 @@ async function authenticateDelivery(c: Context<AppEnv>): Promise<DeliveryAuth> {
   if (!shape.ok || !token) return { ok: false, response: c.json(PREVIEW_UNAUTHORIZED_BODY, 401) };
 
   // Site from the path, never from the token (B130): RLS scopes every query.
+  await prepareSiteDatabase(c, siteId);
   const db = scopedDbFor(c, siteId);
   const service = new PreviewService({ db, siteId, secret: secretFor(c), cache: c.get('runtime')?.cache });
   const result = await service.authenticate(token);

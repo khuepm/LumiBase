@@ -1,5 +1,6 @@
 import type {
   AuthorizeDecision,
+  DatabaseResolver,
   EntitlementResolver,
   EntitlementSnapshot,
   ExternalActionToolSource,
@@ -58,8 +59,14 @@ export const defaultExternalActionToolSource: ExternalActionToolSource = Object.
   tools: () => [],
 });
 
+/** Always the runtime's own database. No lookup, no I/O. */
+export const defaultDatabaseResolver: DatabaseResolver<RuntimeContext> = Object.freeze({
+  resolve: () => 'default' as const,
+});
+
 export const DEFAULT_PLATFORM_SEAMS: PlatformSeams = Object.freeze({
   entitlements: defaultEntitlementResolver,
   usage: defaultUsageEmitter,
   externalActions: defaultExternalActionToolSource,
+  database: defaultDatabaseResolver,
 });

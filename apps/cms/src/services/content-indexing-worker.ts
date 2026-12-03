@@ -8,6 +8,7 @@ import { collections, items, scopeSite, type Database } from '@lumibase/database
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq } from 'drizzle-orm';
 import { buildSearchDocument } from './search-document';
+import { jobDbFor } from '../platform/database';
 
 /**
  * Content indexing worker (search).
@@ -199,16 +200,24 @@ export function registerContentIndexingWorker(
   deps: ContentIndexingWorkerDeps,
   options: ContentIndexingWorkerOptions = {},
 ): void {
-  const { queue, search, db } = deps;
+  const { queue, search } = deps;
   if (!queue || !search) return;
 
   const configured = options.configured ?? makeConfiguredSet();
-  const readCurrent = db ? dbCurrentItemReader(db) : undefined;
+  const defaultReader = deps.db ? dbCurrentItemReader(deps.db) : undefined;
+  // The re-read runs on the job's own site database (#1110). Unless a
+  // resolver routes the site elsewhere this is the one reader built above.
+  const readerFor = async (siteId: string): Promise<CurrentItemReader | undefined> => {
+    if (!deps.db) return undefined;
+    const db = await jobDbFor(deps.db, siteId);
+    return db === deps.db ? defaultReader : dbCurrentItemReader(db);
+  };
 
   queue.process<SearchIndexJob | SearchRemoveJob>(CONTENT_INDEXING_QUEUE, async (job) => {
     try {
       if (job.name === 'search:index') {
-        await processSearchIndexJob(search, job.data as SearchIndexJob, configured, readCurrent);
+        const data = job.data as SearchIndexJob;
+        await processSearchIndexJob(search, data, configured, await readerFor(data.siteId));
       } else if (job.name === 'search:remove') {
         await processSearchRemoveJob(search, job.data as SearchRemoveJob);
       }

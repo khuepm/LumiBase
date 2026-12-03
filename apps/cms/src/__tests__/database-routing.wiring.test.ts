@@ -1,0 +1,304 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { WORKER_QUEUE_CONSUMERS } from '../cloudflare-queue';
+
+/**
+ * Database resolver seam (#1110) — path inventory, as source scans.
+ *
+ * The behaviour is proven in `middleware/__tests__/db-routing.test.ts`,
+ * `platform/__tests__/database-background.test.ts` and
+ * `database-routing.app.test.ts`. These scans keep the INVENTORY honest: which
+ * paths consult the resolver, and which deliberately do not. A path that is
+ * not routed stays on the default database on purpose (it has no single site,
+ * or it scans every site); routing one of them means moving it from the
+ * "not routed" lists below to the routed ones, with a behavioural test.
+ */
+
+const CMS_SRC = resolve(__dirname, '..');
+
+function walk(dir: string, out: string[] = []): string[] {
+  for (const name of readdirSync(dir)) {
+    if (name === 'node_modules' || name === 'dist' || name === '__tests__' || name === 'test-utils') continue;
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) walk(full, out);
+    else if (/\.ts$/.test(name) && !/\.test\.ts$/.test(name) && !name.endsWith('.d.ts')) out.push(full);
+  }
+  return out;
+}
+
+/** Source without comments. */
+function code(file: string): string {
+  return readFileSync(file, 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
+}
+
+const rel = (file: string) => relative(CMS_SRC, file).split('\\').join('/');
+const read = (name: string) => code(join(CMS_SRC, name));
+
+/** The argument text of the first `name(` call in `src` (balanced parentheses). */
+function callArgs(src: string, name: string): string {
+  const start = src.indexOf(`${name}(`);
+  expect(start, `${name}( not found`).toBeGreaterThanOrEqual(0);
+  let depth = 0;
+  for (let i = start + name.length; i < src.length; i += 1) {
+    if (src[i] === '(') depth += 1;
+    else if (src[i] === ')') {
+      depth -= 1;
+      if (depth === 0) return src.slice(start + name.length + 1, i);
+    }
+  }
+  throw new Error(`unbalanced call to ${name}`);
+}
+
+describe('request path — who may ask the resolver', () => {
+  it('only middleware/db-routing.ts calls the resolver', () => {
+    const callers = walk(CMS_SRC)
+      .filter((file) => /platform\(\)\.database\b/.test(code(file)))
+      .map(rel);
+    expect(callers).toEqual(['middleware/db-routing.ts']);
+  });
+
+  it('db-routing.ts decides but never builds a client, and has no path back to the default database', () => {
+    const src = read('middleware/db-routing.ts');
+    for (const token of ['drizzle(', 'createDb(', 'getConnection(', 'getSystemConnection(', "c.get('db')", 'runtime.database']) {
+      expect(src, token).not.toContain(token);
+    }
+  });
+
+  it('the system and organization helpers are NOT routed (pinned): no routing call in their bodies', () => {
+    const src = read('middleware/db.ts');
+    const body = (name: string, next: string) => src.slice(src.indexOf(name), src.indexOf(next));
+    const notRouted = [
+      body('export const withSystemDb', 'export function systemDbFor'),
+      body('export function systemDbFor', 'export function scopedDbFor'),
+      src.slice(src.indexOf('export function organizationScopedDbFor')),
+    ];
+    for (const fn of notRouted) {
+      expect(fn.length).toBeGreaterThan(100);
+      expect(fn).not.toMatch(/databaseRoutingEnabled|resolveSiteDatabase|resolvedSiteDatabase|routedDbFor|handleSql/);
+    }
+    // …while the two site-carrying entry points are.
+    expect(body('export const withDb', 'export const withSystemDb')).toContain('resolveSiteDatabase(c, routedSiteId)');
+    expect(body('export function scopedDbFor', 'function routedDbFor')).toContain('routedDbFor(c, siteId, mode, current)');
+  });
+});
+
+/**
+ * Every non-test file that calls `scopedDbFor(` (other than its definition).
+ *
+ * - `prepared`: the handler learns the site, awaits
+ *   `prepareSiteDatabase(c, siteId)`, then calls `scopedDbFor`. Routed.
+ * - `request-site`: only ever asks for the request's own site, which `withDb`
+ *   already resolved. Routed.
+ * - `unprepared`: hands `scopedDbFor` to a service as a synchronous callback
+ *   for sites discovered inside the service. With a resolver registered such a
+ *   call for a site that was not resolved in the request is refused with 503
+ *   (never the default database); without one it behaves as before.
+ */
+const SCOPED_DB_CALLERS: Record<string, { class: 'prepared' | 'request-site' | 'unprepared'; note?: string }> = {
+  'routes/deliver.ts': { class: 'prepared' },
+  'routes/preview-delivery.ts': { class: 'prepared' },
+  'routes/email-public.ts': { class: 'prepared' },
+  'routes/video-public.ts': { class: 'prepared' },
+  'modules/pageviews/routes.ts': { class: 'prepared' },
+  'modules/commerce/webhook.ts': { class: 'prepared' },
+  'modules/chat-agent/routes.ts': { class: 'prepared' },
+  'modules/experiments/beacon.ts': { class: 'prepared' },
+  'modules/activation/delivery-mark.ts': { class: 'prepared' },
+  'modules/git-integration/webhook/handler.ts': {
+    class: 'prepared',
+    note: 'the webhook site is prepared; the PreviewEnvManager `scopedDb` callback is for that same site',
+  },
+  'platform/request.ts': { class: 'prepared', note: 'site → organization lookup for the other seams' },
+  'routes/deployments.ts': {
+    class: 'request-site',
+    note: 'helpers default to the request site (resolved by withDb); the provider webhook prepares the site from its path first',
+  },
+  'routes/shares.ts': { class: 'unprepared', note: 'ShareService learns the site from the share token' },
+  'routes/backend-templates.ts': { class: 'unprepared', note: 'cross-site template install: target sites are chosen inside the service' },
+};
+
+describe('request path — every scopedDbFor caller is classified', () => {
+  const callers = new Map<string, string>();
+  for (const file of walk(CMS_SRC)) {
+    const name = rel(file);
+    if (name === 'middleware/db.ts') continue;
+    const src = code(file);
+    if (src.includes('scopedDbFor(')) callers.set(name, src);
+  }
+
+  it('no unclassified caller, no stale entry', () => {
+    expect([...callers.keys()].sort()).toEqual(Object.keys(SCOPED_DB_CALLERS).sort());
+  });
+
+  it('prepared callers await prepareSiteDatabase before each direct scopedDbFor(c, …)', () => {
+    for (const [name, entry] of Object.entries(SCOPED_DB_CALLERS)) {
+      if (entry.class !== 'prepared') continue;
+      const src = callers.get(name)!;
+      const prepares = src.match(/await prepareSiteDatabase\(c, /g)?.length ?? 0;
+      expect(prepares, name).toBeGreaterThan(0);
+      // The statement right before each non-callback call is the preparation.
+      const direct = [...src.matchAll(/^([ \t]*)(?!.*=>).*\bscopedDbFor\(c, ([^)]+)\)/gm)];
+      for (const call of direct) {
+        const before = src.slice(0, call.index).trimEnd().split('\n').pop() ?? '';
+        expect(before.trim(), `${name}: scopedDbFor(c, ${call[2]}) is not prepared`).toBe(
+          `await prepareSiteDatabase(c, ${call[2]});`,
+        );
+      }
+    }
+  });
+
+  it('the deployment webhook prepares its path site before the first read', () => {
+    const src = callers.get('routes/deployments.ts')!;
+    const prepare = src.indexOf('await prepareSiteDatabase(c, siteId);');
+    expect(prepare).toBeGreaterThan(0);
+    expect(src.indexOf('await webhookSecret(c, providerKey, siteId)')).toBeGreaterThan(prepare);
+  });
+
+  it('unprepared callers do not prepare (moving one to "prepared" needs its own test)', () => {
+    for (const [name, entry] of Object.entries(SCOPED_DB_CALLERS)) {
+      if (entry.class !== 'unprepared') continue;
+      expect(callers.get(name)!, name).not.toContain('prepareSiteDatabase(');
+    }
+  });
+});
+
+/**
+ * Queue consumers that route per site: `jobDbFor(deps.db, siteId)` in the
+ * consumer, before the job's first statement. Exactly the consumers both
+ * runtimes run. `file` is where the registration and its job handler live.
+ */
+const ROUTED_QUEUE_CONSUMERS: Record<string, string> = {
+  registerAgentRunWorker: 'services/agent-run-worker.ts',
+  registerFlowRunsWorker: 'services/flow-run-service.ts',
+  registerFlowEventWorker: 'services/flow-dispatch.ts',
+  registerContentIndexingWorker: 'services/content-indexing-worker.ts',
+  registerRevalidationWorker: 'services/content-invalidation.ts',
+  registerEnvelopeMigrationWorker: 'services/envelope-migration-worker.ts',
+};
+
+/**
+ * Queue consumers left on the default database (pinned). Each is Docker-only
+ * and either batches rows of many sites into one write or belongs to a sweep
+ * that scans every site.
+ */
+const UNROUTED_QUEUE_CONSUMERS: Record<string, { file: string; why: string }> = {
+  registerAuditLogWorker: { file: 'modules/audit/worker.ts', why: 'one batcher flushes rows of many sites in a single insert' },
+  registerCdcDispatchWorker: {
+    file: 'modules/cdc/change-feed/dispatcher.ts',
+    why: 'the dispatcher is built once over the default db; its backstop sweep scans every site',
+  },
+  registerVetoCommitWorker: { file: 'services/veto-commit-worker.ts', why: 'shares deps with sweepDueVetoCommits, which scans every site' },
+  registerSchedulerWorker: { file: 'services/scheduler-worker.ts', why: 'the tick scans every site' },
+  registerStatusPoller: { file: 'services/deployment/status-poller.ts', why: 'shares deps with sweepAllSites, which scans every site' },
+};
+
+describe('queue path — which consumers resolve per site', () => {
+  const serve = read('serve.ts');
+
+  it('the routed list is exactly the consumers both runtimes run', () => {
+    expect(Object.keys(ROUTED_QUEUE_CONSUMERS).sort()).toEqual(
+      Object.values(WORKER_QUEUE_CONSUMERS).map((c) => c.dockerRegistration).sort(),
+    );
+  });
+
+  it('every routed consumer resolves the job db from the job site', () => {
+    for (const [name, file] of Object.entries(ROUTED_QUEUE_CONSUMERS)) {
+      const src = read(file);
+      expect(src, name).toContain(`export function ${name}(`);
+      expect(src, `${file} must call jobDbFor(deps.db, <job site>)`).toMatch(/await jobDbFor\(deps\.db, [\w.]*siteId\)/);
+    }
+  });
+
+  it('NOT ROUTED (pinned): the Docker-only consumers never call jobDbFor', () => {
+    for (const [name, { file }] of Object.entries(UNROUTED_QUEUE_CONSUMERS)) {
+      const src = read(file);
+      expect(src, name).toContain(`export function ${name}(`);
+      expect(src, file).not.toMatch(/jobDbFor|platform\/database/);
+    }
+  });
+
+  it('every register*Worker / register*Poller call in serve.ts is on one of the two lists', () => {
+    const registered = [...new Set([...serve.matchAll(/\b(register\w+(?:Worker|Poller))\(/g)].map((m) => m[1]!))];
+    const known = new Set<string>([...Object.keys(ROUTED_QUEUE_CONSUMERS), ...Object.keys(UNROUTED_QUEUE_CONSUMERS)]);
+    expect(registered.filter((name) => !known.has(name))).toEqual([]);
+    expect(registered.length).toBe(known.size);
+  });
+
+  it('jobDbFor is called only by the routed consumers and the Workers envelope handler', () => {
+    const callers = walk(CMS_SRC)
+      .filter((file) => rel(file) !== 'platform/database.ts' && code(file).includes('jobDbFor('))
+      .map(rel)
+      .sort();
+    expect(callers).toEqual([...Object.values(ROUTED_QUEUE_CONSUMERS), 'cloudflare-envelope-queue.ts'].sort());
+  });
+});
+
+describe('queue path — both entrypoints make their system db routable', () => {
+  it('Docker: serve.ts attaches the lookup to the system db before registering consumers', () => {
+    const serve = read('serve.ts');
+    const attach = serve.indexOf('attachSiteDatabases({ db: rotatorDb, runtime });');
+    expect(attach).toBeGreaterThan(0);
+    for (const name of Object.keys(ROUTED_QUEUE_CONSUMERS)) {
+      expect(serve.indexOf(`${name}({`), name).toBeGreaterThan(attach);
+    }
+  });
+
+  it('Workers: openWorkerQueueResources attaches it to the per-batch db', () => {
+    expect(read('cloudflare-queue-common.ts')).toContain('attachSiteDatabases({ db, runtime, env: workerEnv });');
+  });
+
+  it('Workers: the envelope handler, which calls the job function directly, routes it', () => {
+    expect(read('cloudflare-envelope-queue.ts')).toContain('db: await jobDbFor(db, data.siteId)');
+  });
+
+  it('attachSiteDatabases has exactly those two callers', () => {
+    const callers = walk(CMS_SRC)
+      .filter((file) => !rel(file).startsWith('platform/') && code(file).includes('attachSiteDatabases('))
+      .map(rel)
+      .sort();
+    expect(callers).toEqual(['cloudflare-queue-common.ts', 'serve.ts']);
+  });
+});
+
+describe('cron path — NOT ROUTED (pinned)', () => {
+  it('Workers: the scheduled handler and its sweeps stay on the default system db', () => {
+    for (const name of ['cloudflare.ts', 'cloudflare-cron-parity.ts']) {
+      expect(read(name), name).not.toMatch(/jobDbFor|attachSiteDatabases|backgroundSiteDb|platform\/database/);
+    }
+    expect(read('cloudflare.ts')).toContain('createCloudflareSystemDb(env)');
+  });
+
+  it('Docker: no cron task in serve.ts resolves a per-site db', () => {
+    const serve = read('serve.ts');
+    expect(serve).not.toMatch(/jobDbFor|backgroundSiteDb/);
+    expect(serve.match(/attachSiteDatabases/g)).toHaveLength(2); // the import and the one call
+    expect(serve.match(/cron\.schedule\(/g)!.length).toBeGreaterThan(10);
+  });
+});
+
+describe('everything else that obtains a database handle is NOT routed (pinned)', () => {
+  it('probes, ops capture, startup checks and Durable Objects never reference the routing modules', () => {
+    const files = [
+      'routes/health.ts',
+      'config/db-rls-startup.ts',
+      'modules/ops/capture.ts',
+      'modules/ops/diagnostics.ts',
+      'modules/ops/routes.ts',
+      'cloudflare-system-db.ts',
+      'realtime/site-room.ts',
+      'pageviews/counter-do.ts',
+    ];
+    for (const name of files) {
+      expect(read(name), name).not.toMatch(/db-routing|platform\/database|jobDbFor/);
+    }
+  });
+
+  it('the Durable Objects hold no database handle at all', () => {
+    for (const name of ['realtime/site-room.ts', 'pageviews/counter-do.ts']) {
+      expect(read(name), name).not.toMatch(/drizzle\(|createDb\(|getConnection\(|getSystemConnection\(|HYPERDRIVE/);
+    }
+  });
+});

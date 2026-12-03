@@ -324,6 +324,12 @@ async function main() {
   // worker reuses the same Drizzle client as the audit rotator and executes
   // through the harness codepath (capabilities, risk, budget, audit).
   // Cloudflare Workers wire the same handler via their queue consumer export.
+  // Per-site database for queue jobs (#1110): consumers call
+  // `jobDbFor(deps.db, siteId)`. With no database resolver registered that is
+  // `rotatorDb` for every site.
+  const { attachSiteDatabases } = await import('./platform/database');
+  attachSiteDatabases({ db: rotatorDb, runtime });
+
   const { registerAgentRunWorker } = await import('./services/agent-run-worker');
   registerAgentRunWorker({
     db: rotatorDb,
