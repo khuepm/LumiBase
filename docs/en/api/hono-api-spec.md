@@ -1,11 +1,11 @@
 ---
-version: 67
-lastUpdated: 2026-11-29T15:25:56.889Z
+version: 68
+lastUpdated: 2026-12-01T01:39:10.059Z
 sourceLang: en
-contentHash: 4451fbaab774b162
-codeVerified: 2026-11-29T15:25:56.889Z
-codeVerifiedHash: 4451fbaab774b162
-codeVerifiedClaims: 696
+contentHash: ec2ac0ecfeb9a915
+codeVerified: 2026-12-01T01:39:10.059Z
+codeVerifiedHash: ec2ac0ecfeb9a915
+codeVerifiedClaims: 766
 ---
 
 # Hono API Specification — LumiBase
@@ -1251,8 +1251,8 @@ Public (no session; signature-verified):
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/api/v1/deployments/webhook/:provider/:siteId` | Inbound status webhook (`vercel` \| `netlify`) with path tenant (works on the shared API host without `X-Lumi-Site`). `404 UNKNOWN_PROVIDER`, `400 TENANT_INVALID` / `TENANT_MISMATCH`, `401 INVALID_SIGNATURE`; otherwise `200 { data: null }`, including when the body matches no deployment |
-| `POST` | `/api/v1/deployments/webhook/:provider` | Inbound status webhook (`vercel` \| `netlify`). Tenant comes from `withTenant` (`X-Lumi-Site` or host mapping). `404 UNKNOWN_PROVIDER`, `401 INVALID_SIGNATURE`; otherwise `200 { data: null }`, including when the body matches no deployment |
+| `POST` | `/api/v1/deployments/webhook/:provider/:siteId` | Inbound status webhook (`vercel` \| `netlify`) with path tenant (works on the shared API host without `X-Lumi-Site`). `404 UNKNOWN_PROVIDER`, `400 TENANT_INVALID` / `TENANT_MISMATCH`, `401 INVALID_SIGNATURE`, `429 RATE_LIMITED` (per-IP, `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT`); otherwise `200 { data: null }`, including when the body matches no deployment |
+| `POST` | `/api/v1/deployments/webhook/:provider` | Inbound status webhook (`vercel` \| `netlify`). Tenant comes from `withTenant` (`X-Lumi-Site` or host mapping). `404 UNKNOWN_PROVIDER`, `401 INVALID_SIGNATURE`, `429 RATE_LIMITED` (per-IP, `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT`); otherwise `200 { data: null }`, including when the body matches no deployment |
 
 **Target shape** (`data` of the target routes): `{ id, provider, name, projectId, defaultBranch, productionUrl, status, createdAt, updatedAt }`.
 

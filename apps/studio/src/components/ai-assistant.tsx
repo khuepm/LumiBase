@@ -250,10 +250,10 @@ export function AIAssistant() {
     try {
       const response = await fetch(`${getBaseUrl()}/api/v1/ai/chat`, {
         method: 'POST',
-        headers: {
-          ...getApiHeaders(),
-          Prefer: 'respond-async',
-        },
+        // Synchronous on purpose: with `Prefer: respond-async` the CMS answers
+        // 202 + runId whenever a queue is bound, and the run can only be read
+        // back from the admin-only /flows/runs route, so the reply never showed.
+        headers: getApiHeaders(),
         body: JSON.stringify({
           message: trimmed,
           ...(conversationId ? { conversationId } : {}),
@@ -261,17 +261,7 @@ export function AIAssistant() {
         }),
       });
 
-      if (response.status === 202) {
-        const body = (await response.json()) as ChatApiResponse;
-        const runId = (body.data as { runId?: string })?.runId;
-        addMessage({
-          role: 'assistant',
-          text: runId
-            ? `Request queued (run ${runId}). Poll GET /api/v1/flows/runs/${runId} for the result.`
-            : 'Request queued for async processing.',
-          status: 'pending',
-        });
-      } else if (!response.ok) {
+      if (!response.ok) {
         const errorBody = (await response.json().catch(() => null)) as ChatApiResponse | null;
         const errorText =
           errorBody?.errors?.[0]?.message ?? `Request failed with status ${response.status}`;
