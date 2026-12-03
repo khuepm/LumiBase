@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 30
-lastUpdated: 2026-12-01T01:39:09.433Z
+version: 31
+lastUpdated: 2026-12-03T17:24:04.306Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 99b428ed1210ec65
+sourceHash: 682095693d6f823b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-01T01:39:09.433Z
-codeVerifiedHash: 99b428ed1210ec65
-codeVerifiedClaims: 106
+codeVerified: 2026-12-03T17:24:04.306Z
+codeVerifiedHash: 682095693d6f823b
+codeVerifiedClaims: 108
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -273,6 +273,9 @@ Import lớn có thể chạm ngân sách mặc định. Tăng `LUMIBASE_RATE_LI
 | `LUMIBASE_RATE_LIMIT_DISABLED` | ✗ | (không đặt) | Đặt `true` để tắt hẳn throttle. |
 | `LUMIBASE_DELIVER_RATE_LIMIT` | ✗ | `1200` | Số request tối đa mỗi phút, theo IP client, trên Delivery API công khai (`/api/v1/deliver/*`). `0` là tắt. Xem [Caching — penetration](../features/caching.md). |
 | `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT` | ✗ | `600` | Số request tối đa mỗi phút, theo IP client, trên webhook deploy công khai (`/api/v1/deployments/webhook/*`), kiểm tra trước khi đọc secret webhook của site (#867). Khoá chỉ theo IP, nên đổi site id liên tục vẫn dùng chung một budget. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Xem [Deployment integrations](../features/deployment-integrations.md). |
+| `LUMIBASE_MARKETPLACE_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client, trên catalog marketplace công khai ẩn danh (`/api/v1/public/marketplace/*`, #645). Khoá chỉ theo IP. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
+| `MARKETPLACE_PUBLIC_CATALOG` | ✗ | (không đặt) | `true` bật catalog marketplace công khai ẩn danh (`/api/v1/public/marketplace/*`, #645). Không đặt → route trả `404`, nên instance không cấu hình marketplace không lộ thêm bề mặt ẩn danh nào. Xem [Marketplace › Public catalog API](../features/marketplace.md#public-catalog-api). |
+| `MARKETPLACE_PUBLIC_CORS_ORIGINS` | ✗ | (không đặt = mọi origin) | Danh sách origin (phân cách bằng dấu phẩy) được đọc catalog marketplace công khai cross-origin. Response không bao giờ cho phép credentials. Không đặt hoặc `*` → `Access-Control-Allow-Origin: *`. |
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client và theo site, trên `/api/v1/ai/*`, kiểm tra trước xác thực (#564). Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt; bỏ qua khi không biết IP client. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `LUMIBASE_NEGATIVE_CACHE_TTL` | ✗ | `30` | TTL tombstone (giây) cho các trường hợp xác nhận không tồn tại trên đường đọc công khai, trước khi cộng jitter ±20%. `0` là tắt. |
 

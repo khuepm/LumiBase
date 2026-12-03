@@ -153,6 +153,19 @@ export interface Bindings {
   EXTENSION_BUNDLE_ORIGINS?: string;
   /** JSON map `{ keyId: pem }` of publisher public keys (merged with the DB registry). */
   MARKETPLACE_PUBLIC_KEYS?: string;
+  /**
+   * `true` enables the anonymous public marketplace catalog
+   * (`/api/v1/public/marketplace/*`, #645). Unset = off (route answers 404),
+   * so a self-hosted instance exposes no new anonymous surface.
+   */
+  MARKETPLACE_PUBLIC_CATALOG?: string;
+  /**
+   * Comma-separated origins allowed to read the public marketplace catalog
+   * cross-origin (no credentials). Unset or `*` = any origin.
+   */
+  MARKETPLACE_PUBLIC_CORS_ORIGINS?: string;
+  /** Public marketplace catalog IP rate limit (req/min). Default 300; `0` = off. */
+  LUMIBASE_MARKETPLACE_RATE_LIMIT?: string;
   /** Signature enforcement for third-party extensions: `'require'` (default) | `'warn'`. */
   LUMIBASE_EXT_SIGNATURE_POLICY?: string;
   /** Comma-separated frontend origins allowed by CORS. */

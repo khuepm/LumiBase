@@ -89,6 +89,8 @@ import { mediaRouter } from './routes/media';
 import { transformPresetsRouter } from './routes/transform-presets';
 import { uploadsRouter } from './routes/uploads';
 import { marketplaceRouter } from './routes/marketplace';
+import { marketplacePublicRouter, withPublicMarketplaceCatalog } from './routes/marketplace-public';
+import { withMarketplaceCatalogRateLimit } from './middleware/marketplace-rate-limit';
 import { materializeRouter } from './routes/materialize';
 import { metricsRouter, withMetrics } from './routes/metrics';
 import { searchRouter } from './routes/search';
@@ -573,6 +575,15 @@ app.route('/api/v1/commerce-webhooks', commerceWebhookRouter);
 // guards as the pageview beacon (site in the URL, unauthenticated).
 app.use('/api/v1/experiment-events/:site_id', withDb(), withRateLimit());
 app.route('/api/v1/experiment-events', experimentEventsPublicRouter);
+
+// Anonymous public marketplace catalog (#645, epic #643 M02) — read-only,
+// global rows only (`site_id IS NULL`), no tenant and no auth. The gate runs
+// first (off unless MARKETPLACE_PUBLIC_CATALOG=true: 404 without opening a
+// db, so self-hosted is unchanged) and rewrites CORS to credential-less; then
+// the db and a per-IP limiter keyed without siteId. Mounted before `api` so
+// its leaf paths win; `/api/v1/public/*` is disjoint from every `api` route.
+app.use('/api/v1/public/marketplace/*', withPublicMarketplaceCatalog(), withDb(), withMarketplaceCatalogRateLimit());
+app.route('/api/v1/public/marketplace', marketplacePublicRouter);
 
 // RFC 9728 Protected Resource Metadata for the MCP endpoint (#346). Public
 // (discovery precedes the token) but tenant-resolved: the issuer list is per site.

@@ -1,11 +1,11 @@
 ---
-version: 5
-lastUpdated: 2026-12-03T17:09:01.540Z
+version: 6
+lastUpdated: 2026-12-03T17:24:00.702Z
 sourceLang: vi
-contentHash: 7f869a2006c69b7b
-codeVerified: 2026-12-03T17:09:01.540Z
-codeVerifiedHash: 7f869a2006c69b7b
-codeVerifiedClaims: 32
+contentHash: ff641133d06f6c89
+codeVerified: 2026-12-03T17:24:00.702Z
+codeVerifiedHash: ff641133d06f6c89
+codeVerifiedClaims: 44
 ---
 
 # Marketplace cho Extensions
@@ -72,6 +72,7 @@ POST   /api/v1/marketplace/publish                 Publish một extension đã 
 POST   /api/v1/marketplace/submit                  Gửi extension từ cộng đồng để duyệt (cần auth)
 GET    /api/v1/marketplace/submissions?status=     Danh sách submission để kiểm duyệt (extensions:configure)
 POST   /api/v1/marketplace/submissions/:id/review  Duyệt / từ chối một submission (extensions:configure)
+GET    /api/v1/public/marketplace/extensions[/:slug[/download]]  Catalog công khai ẩn danh (opt-in; xem Public catalog API)
 ```
 
 Implementation: `apps/cms/src/routes/marketplace.ts`.
@@ -148,19 +149,41 @@ Chỉ moderator có permission `extensions:configure` được phép (thiếu �
 - [x] Trang marketplace công khai (apps/marketplace) dùng catalog API thật.
 - [x] Chia sẻ doanh thu cho extension thương mại: ra mắt theo hướng **Free-first**; phần checkout/payout được theo dõi trong một backlog thương mại riêng.
 
+## Public catalog API
+
+Catalog đọc ẩn danh (#645) cho FE tĩnh và CLI — không cần `X-Lumi-Site`, không cần xác thực:
+
+```
+GET /api/v1/public/marketplace/extensions?q=&category=&tags=&page=&perPage=&sort=
+GET /api/v1/public/marketplace/extensions/:slug
+GET /api/v1/public/marketplace/extensions/:slug/download?version=&redirect=0
+```
+
+Implementation: `apps/cms/src/routes/marketplace-public.ts`, mount trong `apps/cms/src/index.ts` trước chuỗi tenant/auth của `api`.
+
+- **Opt-in:** chỉ trả lời khi `MARKETPLACE_PUBLIC_CATALOG=true`; không đặt thì route là `404` bình thường, nên instance self-hosted không cấu hình marketplace không đổi hành vi.
+- **Chỉ dữ liệu global:** đọc các dòng `siteId IS NULL`, đã publish, và là publish trực tiếp hoặc submission `approved`. Submission `pending`/`rejected` và dòng chưa publish không bao giờ lộ ra. Handler không đọc `c.get('auth')`, nên response không phụ thuộc người gọi.
+- **Projection:** cùng shape với catalog đã xác thực (kể cả `versions[]`, `voteCount`), bỏ `hasVoted`; không có `submittedBy`, `installedBy`, `siteId`, trạng thái kiểm duyệt. List trả `{ data, meta: { total, page, perPage, totalPages } }` (kèm bản sao `total`/`page`/`perPage`/`totalPages` ở cấp trên cho client đang đọc shape cũ).
+- **Validation:** slug phải khớp `^[a-z0-9-]+$` (sai → `400 INVALID_SLUG`); slug không tồn tại → `404 NOT_FOUND`. `perPage` bị cắt ở 50; `sort` ngoài `latest|name|popular`, `page`/`perPage` không phải số nguyên dương → `400 VALIDATION`.
+- **Cache:** `Cache-Control: public, max-age=60, stale-while-revalidate=300` và `ETag` theo nội dung (`If-None-Match` khớp → `304`). Header do handler đặt, nên runtime Workers và Docker trả giống nhau. Lỗi và download dùng `no-store`.
+- **CORS:** không credentials; `Access-Control-Allow-Origin: *` trừ khi `MARKETPLACE_PUBLIC_CORS_ORIGINS` thu hẹp thành allowlist.
+- **Rate limit:** `withMarketplaceCatalogRateLimit` theo IP (`LUMIBASE_MARKETPLACE_RATE_LIMIT`, mặc định 300 req/phút) → `429 RATE_LIMITED` kèm `Retry-After`.
+- **Download:** `302` tới `bundleUrl` của version stable mới nhất (hoặc `?version=`); `?redirect=0` trả metadata JSON. `downloadCount` tăng nguyên tử, tối đa một lần cho mỗi IP mỗi slug mỗi giờ (qua `runtime.cache`), và không bao giờ cho crawler/bot.
+
 ## Public marketplace launch
 
 `apps/marketplace` là một Next.js static export deploy lên Cloudflare Pages. Nó đọc dữ liệu catalog từ CMS qua:
 
 ```
-GET /api/v1/marketplace/extensions?q=&category=&tags=&page=&perPage=&sort=
-GET /api/v1/marketplace/extensions/:slug
+GET /api/v1/public/marketplace/extensions?q=&category=&tags=&page=&perPage=&sort=
+GET /api/v1/public/marketplace/extensions/:slug
 ```
 
 Response của catalog công khai được projection từ `extensions.manifest.marketplace` trước, rồi fallback về dòng `extensions` hiện có. Các field public ổn định gồm `slug`, `name`, `description`, `readme`, `category`, `tags`, `publisherName`, `latestVersion`, `publishedAt`, `updatedAt`, `licenseType`, `repositoryUrl` và `documentationUrl`. Các field cũ (`marketplaceSlug`, `publisher`, `version`, `type`) được giữ lại để tương thích với Studio.
 
 Checklist ra mắt:
 
+- Đặt `MARKETPLACE_PUBLIC_CATALOG=true` trên CMS (và `MARKETPLACE_PUBLIC_CORS_ORIGINS` nếu muốn giới hạn origin).
 - Đặt `NEXT_PUBLIC_USE_REAL_API=true`.
 - Đặt `NEXT_PUBLIC_CMS_API_URL` là URL CMS production.
 - Build bằng `pnpm marketplace:build`.

@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 68
-lastUpdated: 2026-12-03T17:09:01.798Z
+version: 69
+lastUpdated: 2026-12-03T17:24:00.976Z
 sourceLang: en
 translatedFrom: en
-sourceHash: bbc447be8846c79c
+sourceHash: 8dae2a863e07c1a1
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T17:09:01.798Z
-codeVerifiedHash: bbc447be8846c79c
-codeVerifiedClaims: 768
+codeVerified: 2026-12-03T17:24:00.976Z
+codeVerifiedHash: 8dae2a863e07c1a1
+codeVerifiedClaims: 772
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1492,6 +1492,18 @@ thao tác ghi. Version đã publish là bất biến: cùng bytes → `200`, byt
 key official), `400 SIGNATURE_INVALID` (chữ ký sai, key bị revoke),
 `409 NOT_APPROVED`, `403 SLUG_OWNED`. Xem
 [Marketplace › Publish flow](../features/marketplace.md#publish-flow).
+
+**Catalog marketplace công khai (#645).** `GET /api/v1/public/marketplace/extensions`,
+`/extensions/:slug` và `/extensions/:slug/download` trả lời ẩn danh — không
+`X-Lumi-Site`, không xác thực — khi `MARKETPLACE_PUBLIC_CATALOG=true`
+(ngược lại `404`). Chúng chỉ trả listing global đã publish, không bao giờ trả
+dòng `pending`/`rejected`, kèm `Cache-Control: public, max-age=60,
+stale-while-revalidate=300`, `ETag` (`304` khi khớp `If-None-Match`),
+CORS không credentials và giới hạn theo IP (`LUMIBASE_MARKETPLACE_RATE_LIMIT`).
+Lỗi: `400 INVALID_SLUG`, `400 VALIDATION` (`sort` ngoài
+`latest|name|popular`, `page`/`perPage` sai; `perPage` bị cắt ở 50),
+`404 NOT_FOUND`, `429 RATE_LIMITED`. Xem
+[Marketplace › Public catalog API](../features/marketplace.md#public-catalog-api).
 
 ---
 

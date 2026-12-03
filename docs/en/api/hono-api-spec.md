@@ -1,11 +1,11 @@
 ---
-version: 69
-lastUpdated: 2026-12-03T17:09:01.798Z
+version: 70
+lastUpdated: 2026-12-03T17:24:00.976Z
 sourceLang: en
-contentHash: bbc447be8846c79c
-codeVerified: 2026-12-03T17:09:01.798Z
-codeVerifiedHash: bbc447be8846c79c
-codeVerifiedClaims: 768
+contentHash: 8dae2a863e07c1a1
+codeVerified: 2026-12-03T17:24:00.976Z
+codeVerifiedHash: 8dae2a863e07c1a1
+codeVerifiedClaims: 772
 ---
 
 # Hono API Specification — LumiBase
@@ -1708,6 +1708,18 @@ bytes → `409 VERSION_IMMUTABLE`. Errors: `400 RESERVED_NAMESPACE` (`lumibase-*
 without an official key), `400 SIGNATURE_INVALID` (bad signature, revoked key),
 `409 NOT_APPROVED`, `403 SLUG_OWNED`. See
 [Marketplace › Publish flow](../features/marketplace.md#publish-flow).
+
+**Public marketplace catalog (#645).** `GET /api/v1/public/marketplace/extensions`,
+`/extensions/:slug` and `/extensions/:slug/download` answer anonymously — no
+`X-Lumi-Site`, no authentication — when `MARKETPLACE_PUBLIC_CATALOG=true`
+(otherwise `404`). They return only published global listings, never
+`pending`/`rejected` rows, with `Cache-Control: public, max-age=60,
+stale-while-revalidate=300`, an `ETag` (`304` on `If-None-Match`),
+credential-less CORS and a per-IP limit (`LUMIBASE_MARKETPLACE_RATE_LIMIT`).
+Errors: `400 INVALID_SLUG`, `400 VALIDATION` (`sort` outside
+`latest|name|popular`, bad `page`/`perPage`; `perPage` is capped at 50),
+`404 NOT_FOUND`, `429 RATE_LIMITED`. See
+[Marketplace › Public catalog API](../features/marketplace.md#public-catalog-api).
 
 ---
 

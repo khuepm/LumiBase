@@ -1,14 +1,14 @@
 ---
-version: 6
-lastUpdated: 2026-12-03T17:09:01.540Z
+version: 7
+lastUpdated: 2026-12-03T17:24:00.702Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 7f869a2006c69b7b
+sourceHash: ff641133d06f6c89
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T17:09:01.540Z
-codeVerifiedHash: 7f869a2006c69b7b
-codeVerifiedClaims: 32
+codeVerified: 2026-12-03T17:24:00.702Z
+codeVerifiedHash: ff641133d06f6c89
+codeVerifiedClaims: 44
 ---
 
 # Marketplace for Extensions
@@ -75,6 +75,7 @@ POST   /api/v1/marketplace/publish                 Publish an uploaded (signed) 
 POST   /api/v1/marketplace/submit                  Community-submit an extension for review (auth)
 GET    /api/v1/marketplace/submissions?status=     List submissions for moderation (extensions:configure)
 POST   /api/v1/marketplace/submissions/:id/review  Approve / reject a submission (extensions:configure)
+GET    /api/v1/public/marketplace/extensions[/:slug[/download]]  Anonymous public catalog (opt-in; see Public catalog API)
 ```
 
 Implementation: `apps/cms/src/routes/marketplace.ts`.
@@ -151,19 +152,41 @@ Only a moderator with the `extensions:configure` permission is allowed (missing 
 - [x] Public marketplace site (apps/marketplace) backed by the real catalog API.
 - [x] Revenue sharing for commercial extensions: launch is **Free-first**; checkout/payout work is tracked as a separate commercial backlog.
 
+## Public catalog API
+
+An anonymous read-only catalog (#645) for the static FE and the CLI — no `X-Lumi-Site`, no authentication:
+
+```
+GET /api/v1/public/marketplace/extensions?q=&category=&tags=&page=&perPage=&sort=
+GET /api/v1/public/marketplace/extensions/:slug
+GET /api/v1/public/marketplace/extensions/:slug/download?version=&redirect=0
+```
+
+Implementation: `apps/cms/src/routes/marketplace-public.ts`, mounted in `apps/cms/src/index.ts` before the tenant/auth chain of `api`.
+
+- **Opt-in:** answers only when `MARKETPLACE_PUBLIC_CATALOG=true`; unset, the route is an ordinary `404`, so a self-hosted instance without marketplace configuration behaves as before.
+- **Global data only:** reads rows with `siteId IS NULL` that are published and either a direct publish or an `approved` submission. `pending`/`rejected` submissions and unpublished rows are never exposed. The handler never reads `c.get('auth')`, so a response does not depend on the caller.
+- **Projection:** the same shape as the authenticated catalog (including `versions[]`, `voteCount`) without `hasVoted`; no `submittedBy`, `installedBy`, `siteId` or moderation state. The list returns `{ data, meta: { total, page, perPage, totalPages } }` (with top-level copies of `total`/`page`/`perPage`/`totalPages` for clients reading the older shape).
+- **Validation:** a slug must match `^[a-z0-9-]+$` (otherwise `400 INVALID_SLUG`); an unknown slug → `404 NOT_FOUND`. `perPage` is capped at 50; a `sort` outside `latest|name|popular`, or a `page`/`perPage` that is not a positive integer → `400 VALIDATION`.
+- **Caching:** `Cache-Control: public, max-age=60, stale-while-revalidate=300` and a content `ETag` (a matching `If-None-Match` → `304`). The handler sets the headers, so the Workers and Docker runtimes answer identically. Errors and downloads use `no-store`.
+- **CORS:** no credentials; `Access-Control-Allow-Origin: *` unless `MARKETPLACE_PUBLIC_CORS_ORIGINS` narrows it to an allowlist.
+- **Rate limit:** `withMarketplaceCatalogRateLimit` per IP (`LUMIBASE_MARKETPLACE_RATE_LIMIT`, default 300 req/min) → `429 RATE_LIMITED` with `Retry-After`.
+- **Download:** `302` to the `bundleUrl` of the latest stable version (or `?version=`); `?redirect=0` returns the metadata as JSON. `downloadCount` is incremented atomically, at most once per IP per slug per hour (through `runtime.cache`), and never for crawlers/bots.
+
 ## Public marketplace launch
 
 `apps/marketplace` is a Next.js static export deployed to Cloudflare Pages. It reads catalog data from CMS through:
 
 ```
-GET /api/v1/marketplace/extensions?q=&category=&tags=&page=&perPage=&sort=
-GET /api/v1/marketplace/extensions/:slug
+GET /api/v1/public/marketplace/extensions?q=&category=&tags=&page=&perPage=&sort=
+GET /api/v1/public/marketplace/extensions/:slug
 ```
 
 The public catalog response is projected from `extensions.manifest.marketplace` first, then falls back to the existing `extensions` row. Stable public fields include `slug`, `name`, `description`, `readme`, `category`, `tags`, `publisherName`, `latestVersion`, `publishedAt`, `updatedAt`, `licenseType`, `repositoryUrl`, and `documentationUrl`. Existing fields (`marketplaceSlug`, `publisher`, `version`, `type`) remain for Studio compatibility.
 
 Launch checklist:
 
+- Set `MARKETPLACE_PUBLIC_CATALOG=true` on the CMS (and `MARKETPLACE_PUBLIC_CORS_ORIGINS` to restrict origins).
 - Set `NEXT_PUBLIC_USE_REAL_API=true`.
 - Set `NEXT_PUBLIC_CMS_API_URL` to the production CMS URL.
 - Build with `pnpm marketplace:build`.

@@ -87,6 +87,20 @@ describe('security guard wiring — /api/v1 middleware chain (index.ts)', () => 
     );
   });
 
+  it('gates, then rate-limits per IP, the anonymous public marketplace catalog (#645)', () => {
+    // Gate first (off by default → 404 before any db work), then the db, then
+    // a per-IP limiter keyed without siteId. Additive — do not weaken.
+    expect(source).toMatch(
+      /app\.use\('\/api\/v1\/public\/marketplace\/\*',\s*withPublicMarketplaceCatalog\(\),\s*withDb\(\),\s*withMarketplaceCatalogRateLimit\(\)\)/,
+    );
+    // Mounted before the authenticated `api` sub-app, or the tenant/auth chain
+    // would answer first.
+    const publicIdx = source.indexOf("app.route('/api/v1/public/marketplace', marketplacePublicRouter);");
+    const apiMountIdx = source.indexOf("app.route('/api/v1', api);");
+    expect(publicIdx).toBeGreaterThan(-1);
+    expect(publicIdx).toBeLessThan(apiMountIdx);
+  });
+
   it('keeps withSiteMembership after withAuth (needs a resolved principal)', () => {
     const chain = source.match(/api\.use\('\*',[^\n]*\);/)?.[0] ?? '';
     const authIdx = chain.indexOf('withAuth()');

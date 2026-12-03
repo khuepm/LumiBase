@@ -214,7 +214,7 @@ describe('T3 — workers, cron and queue consumers use the system connection', (
   });
 });
 
-type RouterClass = 'no-db' | 'probe' | 'system' | 'request-scoped' | 'self-scoped' | 'mixed';
+type RouterClass = 'no-db' | 'probe' | 'system' | 'request-scoped' | 'self-scoped' | 'mixed' | 'global-catalog';
 
 /**
  * How each top-level mount in `index.ts` gets its db. Unknown mounts fail.
@@ -247,6 +247,11 @@ const ROUTER_DB_CLASS: Record<string, { class: RouterClass; file?: string; note?
   '/api/v1/experiment-events': { class: 'self-scoped', file: 'modules/experiments/beacon.ts' },
   '/api/v1/integrations/git': { class: 'mixed', file: 'modules/git-integration/routes.ts' },
   '/api/v1/chat-agent': { class: 'self-scoped', file: 'modules/chat-agent/routes.ts' },
+  '/api/v1/public/marketplace': {
+    class: 'global-catalog',
+    file: 'routes/marketplace-public.ts',
+    note: 'anonymous catalog (#645): unscoped app db reading only global rows (site_id IS NULL, allowed by the extensions RLS policy with no scope set)',
+  },
 };
 
 describe('Router DB classes — every top-level mount declares how its db is scoped', () => {
@@ -308,6 +313,16 @@ describe('Router DB classes — every top-level mount declares how its db is sco
           break;
         case 'no-db':
           expect(chain, mount).toBe('');
+          break;
+        case 'global-catalog':
+          // No tenant: the app-role db stays unscoped, and every read goes
+          // through `listableWhere`, which pins `site_id IS NULL`.
+          expect(chain, mount).toContain('withDb(');
+          expect(chain, mount).not.toContain('withTenant(');
+          expect(chain, mount).not.toContain('withSystemDb(');
+          expect(src, mount).toContain('listableWhere(');
+          expect(src, mount).not.toMatch(/scopedDbFor\(|systemDbFor\(|c\.get\('auth'\)/);
+          expect(code(join(CMS_SRC, 'services/marketplace-catalog.ts')), mount).toContain('isNull(extensions.siteId)');
           break;
       }
     }
