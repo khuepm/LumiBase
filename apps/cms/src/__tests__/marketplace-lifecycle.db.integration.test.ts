@@ -87,7 +87,9 @@ describe.skipIf(!hasDbIntegrationUrl)('marketplace version lifecycle (#646)', ()
     vi.stubGlobal('fetch', async (input: string | URL | Request) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       const bytes = bundles.get(url);
-      return bytes ? new Response(bytes, { status: 200 }) : new Response('not found', { status: 404 });
+      if (!bytes) return new Response('not found', { status: 404 });
+      // A real bundle host declares a JavaScript type; the hardened fetch (#647) requires one.
+      return new Response(bytes, { status: 200, headers: { 'content-type': 'application/javascript' } });
     });
     app = new Hono<AppEnv>();
     app.use('*', async (c, next) => {
