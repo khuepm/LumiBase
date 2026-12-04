@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 3
-lastUpdated: 2026-12-04T20:25:44.742Z
-contentHash: 494965ed30481eb3
-codeVerified: 2026-12-04T20:25:44.742Z
-codeVerifiedHash: 494965ed30481eb3
+version: 4
+lastUpdated: 2026-12-04T20:50:24.545Z
+contentHash: 6527c7879c3d1d35
+codeVerified: 2026-12-04T20:50:24.545Z
+codeVerifiedHash: 6527c7879c3d1d35
 codeVerifiedClaims: 28
 ---
 
@@ -117,15 +117,19 @@ saw.
 ## When the item refuses the edits
 
 The field's own validation (its type and options, such as `maxLength`) runs on
-every update before it is stored: an edit the field would refuse goes back to
-its author with `422 VALIDATION` and never reaches the others. Studio then
-reloads the stored text and keeps the refused version on screen, with the
-reason, for an explicit decision.
+every update before it is stored, and an update that breaks a rule the document
+did not already break goes back to its author with `422 VALIDATION`; it never
+reaches the others. Studio then reloads the stored text and keeps the refused
+version on screen, with the reason, for an explicit decision. States an edit
+passes through are not refused: a required field may be emptied and retyped,
+and a value that already breaks a rule (tightened later) can be repaired step
+by step. Those wait for the checkpoint.
 
-A checkpoint can still keep failing for other reasons: the field is pinned by a
-human, a permission rule or a hook refuses the write. Pending updates would then pile up,
-so the CMS bounds them per document: at most 300 pending updates and 1 MiB, and
-none older than a minute. Past any of these, an update is accepted only if the
+A checkpoint can keep failing: the field is empty but required, a pin, a
+permission rule or a hook refuses the write. It does not stop the other
+editors: the failure is reported, and the save is retried with the next
+updates. Pending updates would still pile up, so the CMS bounds them per
+document: at most 300 pending updates and 1 MiB. Past either, an update is accepted only if the
 checkpoint that folds it in succeeds — so an edit that fixes what the item
 refuses still goes through. Otherwise it is refused with
 `409 CHECKPOINT_FAILING`, and `reason` carries the checkpoint's error and
@@ -145,12 +149,22 @@ refuses still goes through. Otherwise it is refused with
   updates, whose). Every editor's own unsaved text is kept on their screen, as
   after an outside replacement.
 
-A document cannot be filled up and locked either: one update may carry the
-items of at most 8 clients (an editor writes as one), an update that would grow
-the document past its size limit is refused but one that shrinks it (deleting
-content) is always accepted, and a checkpoint whose state has grown far larger
-than its content (over 64 KiB and 8 times a fresh copy) compacts it into a new
-generation; editors reload, and nothing that was stored is lost.
+A document cannot be filled up and locked either:
+
+- One update may carry the items of at most 8 clients (an editor writes as one).
+- Deleted text stays in the state as history (about 9 bytes a character when
+  typed out of order). An update may add at most 32 KiB of history beyond the
+  growth of its content (`400 INVALID_UPDATE`), and one user at most 256 KiB
+  per document every 10 minutes (`429 RATE_LIMITED`).
+- An update that would grow the document past its size limit is refused, but
+  one that shrinks it (deleting content) is always accepted.
+- A checkpoint whose state has grown far larger than its content (over 64 KiB
+  and 8 times a fresh copy) compacts it into a new generation, at most once per
+  document every 10 minutes; past 75 % of the size limit it compacts whenever
+  that frees room. Editors reload, nothing that was stored is lost, and text an
+  editor had not saved yet is kept on their screen until they decide.
+- An outside write that drops unsaved updates (a new generation) is recorded
+  in the activity log too (`coedit.reseed`).
 
 ## Studio
 
@@ -206,7 +220,8 @@ same secret is refused.
 
 | Limit | Value |
 |---|---|
-| One update | 256 KiB, the items of at most 8 clients |
+| One update | 256 KiB, the items of at most 8 clients, 32 KiB of history |
+| History per user and document | 256 KiB per 10 minutes |
 | One document (encoded state) | 2 MiB |
 | Element nesting / elements and text nodes | 64 levels / 20,000 |
 | Pending updates per document | 300 and 1 MiB (a checkpoint is due at 100 or 256 KiB) |
@@ -214,7 +229,7 @@ same secret is refused.
 | Open fields per connection | 32 |
 | Connections per document / per user and document | 64 / 8 |
 | Awareness frame / its state | 4,096 base64 characters / 2 KiB |
-| Compaction at checkpoint | state over 64 KiB and 8 times a fresh copy |
+| Compaction at checkpoint | state over 64 KiB and 8 times a fresh copy (once per 10 minutes), or over 75 % of the size limit |
 
 Every request decodes the document's last checkpoint plus its pending updates.
 With these caps that is at most about 3 MiB of encoded Yjs, roughly 60 MB of

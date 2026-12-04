@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 3
-lastUpdated: 2026-12-04T20:25:44.742Z
+version: 4
+lastUpdated: 2026-12-04T20:50:24.545Z
 translatedFrom: en
-sourceHash: 494965ed30481eb3
+sourceHash: 6527c7879c3d1d35
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T20:25:44.742Z
-codeVerifiedHash: 494965ed30481eb3
+codeVerified: 2026-12-04T20:50:24.545Z
+codeVerifiedHash: 6527c7879c3d1d35
 codeVerifiedClaims: 28
 ---
 
@@ -119,15 +119,19 @@ Không có gì được gộp vào một giá trị mà người sửa chưa t�
 ## Khi item từ chối các thay đổi
 
 Validation của chính field (kiểu và các option của nó, như `maxLength`) chạy
-trên mọi update trước khi lưu: một thay đổi mà field sẽ từ chối được trả về cho
-chính tác giả bằng `422 VALIDATION` và không bao giờ tới những người khác. Khi
-đó Studio tải lại văn bản đã lưu và giữ phiên bản bị từ chối trên màn hình, kèm
-lý do, để người sửa quyết định.
+trên mọi update trước khi lưu, và một update vi phạm một luật mà tài liệu chưa
+vi phạm sẽ được trả về cho chính tác giả bằng `422 VALIDATION`; nó không bao giờ
+tới những người khác. Khi đó Studio tải lại văn bản đã lưu và giữ phiên bản bị
+từ chối trên màn hình, kèm lý do, để người sửa quyết định. Những trạng thái mà
+một thao tác sửa đi qua thì không bị từ chối: một field bắt buộc có thể bị xoá
+trống rồi gõ lại, và một giá trị vốn đã vi phạm một luật (bị siết sau đó) có thể
+được sửa dần từng bước. Những trường hợp đó chờ tới checkpoint.
 
-Checkpoint vẫn có thể thất bại liên tục vì lý do khác: field bị con người ghim,
-một luật quyền hoặc một hook từ chối thao tác ghi. Khi đó các update đang chờ sẽ
-dồn lại, nên CMS giới hạn chúng theo từng tài liệu: tối đa 300 update đang chờ
-và 1 MiB, và không update nào cũ hơn một phút. Vượt quá bất kỳ ngưỡng nào, một
+Checkpoint có thể thất bại liên tục: field trống nhưng bắt buộc, bị ghim, một
+luật quyền hoặc một hook từ chối thao tác ghi. Điều đó không chặn những người
+sửa khác: lỗi được báo lại, và việc lưu được thử lại cùng các update kế tiếp.
+Các update đang chờ vẫn có thể dồn lại, nên CMS giới hạn chúng theo từng tài
+liệu: tối đa 300 update đang chờ và 1 MiB. Vượt quá một trong hai, một
 update chỉ được nhận nếu checkpoint gộp nó vào thành công — nên một thay đổi sửa
 đúng điều item từ chối vẫn đi qua được. Nếu không, nó bị từ chối bằng
 `409 CHECKPOINT_FAILING`, và `reason` mang lỗi của checkpoint cùng
@@ -147,12 +151,24 @@ update chỉ được nhận nếu checkpoint gộp nó vào thành công — n�
   của mỗi người sửa vẫn được giữ trên màn hình của họ, như sau khi field bị
   thay từ bên ngoài.
 
-Tài liệu cũng không thể bị làm đầy rồi khoá lại: một update chỉ được mang item
-của tối đa 8 client (mỗi người sửa ghi dưới một client), một update làm tài
-liệu lớn quá giới hạn bị từ chối nhưng một update làm nó nhỏ đi (xoá nội dung)
-luôn được nhận, và một checkpoint có trạng thái phình lớn hơn nhiều so với nội
-dung (trên 64 KiB và gấp 8 lần một bản mới) sẽ nén nó thành một generation mới;
-người sửa tải lại, và không mất gì đã được lưu.
+Tài liệu cũng không thể bị làm đầy rồi khoá lại:
+
+- Một update chỉ được mang item của tối đa 8 client (mỗi người sửa ghi dưới một
+  client).
+- Văn bản đã xoá vẫn nằm trong trạng thái dưới dạng lịch sử (khoảng 9 byte mỗi
+  ký tự khi gõ không theo thứ tự). Một update chỉ được thêm tối đa 32 KiB lịch sử
+  ngoài phần tăng của nội dung (`400 INVALID_UPDATE`), và mỗi người tối đa
+  256 KiB trên mỗi tài liệu mỗi 10 phút (`429 RATE_LIMITED`).
+- Một update làm tài liệu lớn quá giới hạn bị từ chối, nhưng một update làm nó
+  nhỏ đi (xoá nội dung) luôn được nhận.
+- Một checkpoint có trạng thái phình lớn hơn nhiều so với nội dung (trên 64 KiB
+  và gấp 8 lần một bản mới) sẽ nén nó thành một generation mới, tối đa một lần
+  mỗi 10 phút cho mỗi tài liệu; khi vượt 75 % giới hạn kích thước, nó nén mỗi
+  khi việc đó giải phóng được chỗ. Người sửa tải lại, không mất gì đã được lưu,
+  và văn bản một người chưa lưu vẫn được giữ trên màn hình của họ cho tới khi
+  họ quyết định.
+- Một lần ghi từ bên ngoài làm bỏ các update chưa lưu (generation mới) cũng
+  được ghi vào activity log (`coedit.reseed`).
 
 ## Studio
 
@@ -207,7 +223,8 @@ bằng cùng secret đều bị từ chối.
 
 | Giới hạn | Giá trị |
 |---|---|
-| Một update | 256 KiB, item của tối đa 8 client |
+| Một update | 256 KiB, item của tối đa 8 client, 32 KiB lịch sử |
+| Lịch sử mỗi người trên mỗi tài liệu | 256 KiB mỗi 10 phút |
 | Một tài liệu (trạng thái đã mã hoá) | 2 MiB |
 | Độ lồng element / số element và text node | 64 mức / 20.000 |
 | Update đang chờ mỗi tài liệu | 300 và 1 MiB (checkpoint đến hạn ở 100 hoặc 256 KiB) |
@@ -215,7 +232,7 @@ bằng cùng secret đều bị từ chối.
 | Field mở trên mỗi kết nối | 32 |
 | Kết nối mỗi tài liệu / mỗi người trên mỗi tài liệu | 64 / 8 |
 | Frame awareness / trạng thái của nó | 4.096 ký tự base64 / 2 KiB |
-| Nén ở checkpoint | trạng thái trên 64 KiB và gấp 8 lần một bản mới |
+| Nén ở checkpoint | trạng thái trên 64 KiB và gấp 8 lần một bản mới (một lần mỗi 10 phút), hoặc trên 75 % giới hạn kích thước |
 
 Mỗi request giải mã checkpoint gần nhất của tài liệu cùng các update đang chờ.
 Với các ngưỡng này, đó là tối đa khoảng 3 MiB Yjs đã mã hoá, khoảng 60 MB bộ nhớ

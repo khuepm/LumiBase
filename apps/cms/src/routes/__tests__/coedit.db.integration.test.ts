@@ -8,7 +8,7 @@ import {
   encodeUpdateBase64,
   yDocToRichText,
 } from '@lumibase/contracts/coedit';
-import { collections, fields, items, revisions, roles, settings, sites, userSites, users, type Database } from '@lumibase/database';
+import { coeditDocuments, coeditUpdates, collections, fields, items, revisions, roles, settings, sites, userSites, users, type Database } from '@lumibase/database';
 import type { AppEnv } from '../../env';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
 import { verifyDocGrant } from '../../realtime/coedit-relay';
@@ -237,6 +237,36 @@ describe.skipIf(!hasDbIntegrationUrl)('/coedit routes — DB integration', () =>
     const [row] = await db.select({ data: items.data }).from(items).where(eq(items.id, itemId));
     expect((row!.data as Record<string, unknown>).body).toEqual(para('hello'));
     expect((await call('POST', '/reset', { doc: 'nope' })).status).toBe(400);
+  });
+
+  it('an update folded in by a compacting checkpoint is not relayed under the new generation (F2)', async () => {
+    const joined = await call('GET', `/state?doc=${encodeURIComponent(doc())}`);
+    const client = new Y.Doc();
+    Y.applyUpdate(client, decodeUpdateBase64(joined.body.data.update)!);
+    // A stored state far larger than its content (tombstones of many clients) …
+    const bloated = new Y.Doc();
+    Y.applyUpdate(bloated, Y.encodeStateAsUpdate(client));
+    const text = (bloated.getXmlFragment(COEDIT_FRAGMENT).toArray()[0] as Y.XmlElement).toArray()[0] as Y.XmlText;
+    for (let i = 0; i < 5_000; i++) {
+      bloated.clientID = 8_000_000 + i;
+      text.insert(0, 'z');
+    }
+    text.delete(0, 5_000);
+    const [row] = await db.update(coeditDocuments).set({ state: Y.encodeStateAsUpdate(bloated) }).where(eq(coeditDocuments.siteId, SITE)).returning();
+    // … and a pending log at its cap, so the next update goes through a checkpoint.
+    const empty = Y.encodeStateAsUpdate(new Y.Doc());
+    await db.insert(coeditUpdates).values(
+      Array.from({ length: 300 }, (_, i) => ({ siteId: SITE, documentId: row!.id, generation: 1, updateId: `cap-${i}`, update: empty, userId: ADMIN })),
+    );
+
+    const sv = Y.encodeStateVector(client);
+    ((client.getXmlFragment(COEDIT_FRAGMENT).toArray()[0] as Y.XmlElement).toArray()[0] as Y.XmlText).insert(5, '!');
+    const res = await call('POST', '/updates', { doc: doc(), generation: 1, updateId: 'folded', update: encodeUpdateBase64(Y.encodeStateAsUpdate(client, sv)) });
+    expect(res).toMatchObject({ status: 200, body: { data: { status: 'accepted', checkpointed: true, generation: 2 } } });
+    expect(published.some((e) => e.doc?.update)).toBe(false);
+    expect(published).toContainEqual({ type: 'event', plane: 'studio', payload: null, doc: { id: doc(), generation: 2, reset: true } });
+    const [stored] = await db.select({ data: items.data }).from(items).where(eq(items.id, itemId));
+    expect((stored!.data as Record<string, unknown>).body).toEqual(para('hello!'));
   });
 });
 

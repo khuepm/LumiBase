@@ -67,8 +67,20 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB in
   let db: Database;
   let itemId = '';
 
-  const service = (userId: string, opts: { perms?: PermissionService; rejecting?: boolean; now?: () => number } = {}) =>
+  /** History budget per user (bytes), as the route keeps it in the runtime cache. */
+  let historySpent = new Map<string, number>();
+  let compactionAllowed = true;
+  const service = (
+    userId: string,
+    opts: { perms?: PermissionService; rejecting?: boolean; now?: () => number } = {},
+  ) =>
     new CoEditService({
+      historyBudget: async (bytes: number) => {
+        const spent = (historySpent.get(userId) ?? 0) + bytes;
+        historySpent.set(userId, spent);
+        return spent <= 256 * 1024;
+      },
+      mayCompact: async () => compactionAllowed,
       db,
       siteId: SITE,
       userId,
@@ -118,6 +130,8 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB in
   });
 
   beforeEach(async () => {
+    historySpent = new Map();
+    compactionAllowed = true;
     await db.delete(sites).where(eq(sites.id, SITE));
     await db.delete(users).where(sql`${users.id} in (${ALICE}, ${BOB})`);
     await db.insert(users).values([
@@ -177,7 +191,11 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB in
     const batch = (id: string) => {
       const sv = Y.encodeStateVector(a.doc);
       a.doc.transact(() => {
-        for (let i = 0; i < 11_000; i++) fragment.insert(fragment.length, [new Y.XmlElement('hardBreak')]);
+        for (let i = 0; i < 5_500; i++) {
+          const p = new Y.XmlElement('paragraph');
+          p.insert(0, [new Y.XmlText('x')]);
+          fragment.insert(fragment.length, [p]);
+        }
       });
       const update = Y.encodeStateAsUpdate(a.doc, sv);
       expect(update.byteLength).toBeLessThan(256 * 1024);
@@ -214,19 +232,15 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB in
     expect(await storedBody()).toEqual(para('hello'));
   });
 
-  it('stops the pending log at the byte cap even when the document itself stays tiny', async () => {
+  it('stops the pending log at the byte cap while the checkpoint keeps failing', async () => {
     const svc = service(ALICE, { rejecting: true });
-    // No gc on the client: the update carries the inserted text even though it is deleted again.
-    const a = await replica(svc, false);
+    const a = await replica(svc);
     await a.edit((t) => t.insert(0, 'BAD '));
     const chunk = 'y'.repeat(200 * 1024);
     let rejected: unknown = null;
-    for (let i = 0; i < 40 && !rejected; i++) {
+    for (let i = 0; i < 8 && !rejected; i++) {
       try {
-        await a.edit((t) => {
-          t.insert(t.length, chunk);
-          t.delete(t.length - chunk.length, chunk.length);
-        });
+        await a.edit((t) => t.insert(t.length, chunk));
       } catch (err) {
         rejected = err;
       }
@@ -235,30 +249,20 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB in
     expect(await pendingBytes()).toBeLessThanOrEqual(1024 * 1024);
   });
 
-  it('refuses updates once the checkpoint is overdue and failing, but accepts the edit that heals it', async () => {
+  it('an overdue, failing checkpoint does not block the other editors: it is reported, and the caps still hold', async () => {
     let clock = Date.now();
     const now = () => clock;
-    const alice = service(ALICE, { rejecting: true, now });
-    const a = await replica(alice);
-    const first = await a.edit((t) => t.insert(0, 'BAD '));
-    expect(first).toMatchObject({ status: 'accepted', checkpointed: false });
-
-    clock += 70_000; // past the overdue window: every checkpoint since failed
-    await expect(a.edit((t) => t.insert(t.length, '?'))).rejects.toMatchObject({
-      code: 'CHECKPOINT_FAILING',
-      reason: { code: 'VALIDATION' },
-    });
-    const before = await pendingRows();
-    // A refused update is not stored; the client keeps it and resends later.
-    expect(before).toBe(1);
-
-    // The healing edit (remove BAD) is accepted: it is folded in by a checkpoint that succeeds.
-    const bob = service(BOB, { rejecting: true, now });
-    const b = await replica(bob);
-    const healed = await b.edit((t) => t.delete(0, 4));
-    expect(healed).toMatchObject({ status: 'accepted', checkpointed: true });
+    const a = await replica(service(ALICE, { rejecting: true, now }));
+    expect(await a.edit((t) => t.insert(0, 'BAD '))).toMatchObject({ status: 'accepted', checkpointed: false });
+    clock += 70_000; // every checkpoint since failed
+    const b = await replica(service(BOB, { rejecting: true, now }));
+    const outcome = await b.edit((t) => t.insert(t.length, '?'));
+    expect(outcome).toMatchObject({ status: 'accepted', checkpointed: false, checkpointError: { code: 'VALIDATION' } });
+    expect(await pendingRows()).toBe(2);
+    // The edit that fixes it is folded in by the checkpoint it triggers.
+    expect(await b.edit((t) => t.delete(0, 4))).toMatchObject({ status: 'accepted', checkpointed: true });
     expect(await pendingRows()).toBe(0);
-    expect(await storedBody()).toEqual(para('hello'));
+    expect(await storedBody()).toEqual(para('hello?'));
   });
 
   it('a stuck document can be reset to its last checkpoint by an editor; not while it is healthy', async () => {
@@ -318,16 +322,54 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB in
   });
 
   it('CHECKPOINT_FAILING names who contributed the pending work', async () => {
-    let clock = Date.now();
-    const now = () => clock;
-    const a = await replica(service(ALICE, { rejecting: true, now }));
+    const a = await replica(service(ALICE, { rejecting: true }));
     await a.edit((t) => t.insert(0, 'BAD '));
-    clock += 70_000;
-    const b = await replica(service(BOB, { rejecting: true, now }));
-    await expect(b.edit((t) => t.insert(t.length, '?'))).rejects.toMatchObject({
+    const chunk = 'y'.repeat(200 * 1024);
+    for (let i = 0; i < 5; i++) await a.edit((t) => t.insert(t.length, chunk));
+    const b = await replica(service(BOB, { rejecting: true }));
+    await expect(b.edit((t) => t.insert(t.length, chunk))).rejects.toMatchObject({
       code: 'CHECKPOINT_FAILING',
       reason: { code: 'VALIDATION', contributors: [ALICE, BOB] },
     });
+  });
+
+  // ── Review 3, B1: transient states are not refused per update ──────────
+
+  it('a required field can be cleared and retyped (the empty state is never refused per update)', async () => {
+    await db.update(fields).set({ required: true }).where(eq(fields.siteId, SITE));
+    const a = await replica(service(ALICE));
+    // Select all, delete: the projection is empty for a moment.
+    const fragment = a.doc.getXmlFragment(COEDIT_FRAGMENT);
+    const sv = Y.encodeStateVector(a.doc);
+    fragment.delete(0, fragment.length);
+    await expect(
+      service(ALICE).apply(key(), { generation: a.generation, updateId: 'clear', update: Y.encodeStateAsUpdate(a.doc, sv) }),
+    ).resolves.toMatchObject({ status: 'accepted' });
+    const sv2 = Y.encodeStateVector(a.doc);
+    const p = new Y.XmlElement('paragraph');
+    p.insert(0, [new Y.XmlText('retyped')]);
+    fragment.insert(0, [p]);
+    await expect(
+      service(ALICE).apply(key(), { generation: a.generation, updateId: 'retype', update: Y.encodeStateAsUpdate(a.doc, sv2) }),
+    ).resolves.toMatchObject({ status: 'accepted' });
+    expect(await service(ALICE).checkpoint(key())).toMatchObject({ status: 'checkpointed' });
+    expect(await storedBody()).toEqual(para('retyped'));
+  });
+
+  it('a stored value that already breaks a rule can be repaired step by step', async () => {
+    const a = await replica(service(ALICE));
+    await a.edit((t) => t.insert(5, ' world, long'));
+    await service(ALICE).checkpoint(key());
+    // The rule is tightened afterwards.
+    await db.update(fields).set({ options: { maxLength: 8 } }).where(eq(fields.siteId, SITE));
+    // Each step is still too long, but none is refused …
+    for (let i = 0; i < 3; i++) {
+      await expect(a.edit((t) => t.delete(t.length - 2, 2))).resolves.toMatchObject({ status: 'accepted' });
+    }
+    // … and once it fits, the checkpoint stores it.
+    await a.edit((t) => t.delete(5, t.length - 5));
+    expect(await service(ALICE).checkpoint(key())).toMatchObject({ status: 'checkpointed' });
+    expect(await storedBody()).toEqual(para('hello'));
   });
 
   // ── Review 2, item 3: a document cannot be filled up and locked ────────
@@ -390,24 +432,111 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB in
     await expect(c.edit((t) => t.insert(0, '#'))).resolves.toMatchObject({ status: 'accepted' });
   });
 
-  it('a document at its size limit still accepts deletions', async () => {
+  it('a document at its size limit refuses growth but still accepts an update that shrinks it', async () => {
     const a = await replica(service(ALICE));
-    const chunk = 'w'.repeat(250 * 1024);
+    // Three UTF-8 bytes per character: the size limit is reached well below the field's character limit.
+    const chunk = '€'.repeat(80_000);
     let full: unknown = null;
     for (let i = 0; i < 12 && !full; i++) {
       try {
         await a.edit((t) => t.insert(t.length, chunk));
       } catch (err) {
         full = err;
-        // Keep the replica in step with what the server holds.
         const t = a.textNode();
         t.delete(t.length - chunk.length, chunk.length);
       }
     }
-    // The field's own limit (2,000,000 characters) or the document's size limit.
-    expect(['TOO_LARGE', 'VALIDATION']).toContain((full as { code?: string }).code);
-    await expect(a.edit((t) => t.delete(0, 3 * chunk.length))).resolves.toMatchObject({ status: 'accepted' });
-    await expect(a.edit((t) => t.insert(0, 'room again'))).resolves.toMatchObject({ status: 'accepted' });
+    expect(full).toMatchObject({ code: 'TOO_LARGE', status: 413 });
+    // Delete one chunk and add a little in the same update: smaller than before, still over nothing.
+    await expect(
+      a.edit((t) => {
+        t.delete(0, chunk.length);
+        t.insert(0, 'room again');
+      }),
+    ).resolves.toMatchObject({ status: 'accepted' });
+  }, 120_000);
+
+  /** One client prepending `count` characters and deleting them: history the content never shows. */
+  function historyOnly(t: Y.XmlText, count: number): void {
+    const doc = t.doc!;
+    doc.transact(() => {
+      for (let i = 0; i < count; i++) t.insert(0, 'z');
+    });
+    doc.transact(() => t.delete(0, count));
+  }
+
+  it('refuses an update that adds far more history than content, even from a single client', async () => {
+    const a = await replica(service(ALICE));
+    await expect(a.edit((t) => historyOnly(t, 15_000))).rejects.toMatchObject({ code: 'INVALID_UPDATE', status: 400 });
+    expect(await pendingRows()).toBe(0);
+    const b = await replica(service(BOB));
+    await expect(b.edit((t) => t.insert(0, 'ok '))).resolves.toMatchObject({ status: 'accepted' });
+  });
+
+  it('limits the history one user may add to a document over time', async () => {
+    const a = await replica(service(ALICE));
+    let refused: unknown = null;
+    for (let i = 0; i < 60 && !refused; i++) {
+      try {
+        await a.edit((t) => historyOnly(t, 1_000));
+      } catch (err) {
+        refused = err;
+      }
+    }
+    expect(refused).toMatchObject({ code: 'RATE_LIMITED', status: 429 });
+    // Others are not affected.
+    const b = await replica(service(BOB));
+    await expect(b.edit((t) => t.insert(0, 'ok '))).resolves.toMatchObject({ status: 'accepted' });
+  });
+
+  it('compaction by ratio happens only when the compaction gate allows it', async () => {
+    const a = await replica(service(ALICE));
+    await a.edit((t) => t.insert(5, '!'));
+    await service(ALICE).checkpoint(key());
+    const bloated = new Y.Doc();
+    Y.applyUpdate(bloated, Y.encodeStateAsUpdate(a.doc));
+    bloat(bloated, 5_000, 5_000_000);
+    await db.update(coeditDocuments).set({ state: Y.encodeStateAsUpdate(bloated) }).where(eq(coeditDocuments.siteId, SITE));
+
+    compactionAllowed = false;
+    const b = await replica(service(BOB));
+    await b.edit((t) => t.insert(0, '>'));
+    expect(await service(BOB).checkpoint(key())).toMatchObject({ status: 'checkpointed', generation: 1 });
+    compactionAllowed = true;
+    await b.edit((t) => t.insert(0, '>'));
+    expect(await service(BOB).checkpoint(key())).toMatchObject({ status: 'checkpointed', generation: 2 });
+  });
+
+  it('a state close to the size limit is compacted whatever the ratio, so a large document cannot be locked', async () => {
+    const a = await replica(service(ALICE));
+    // Real content: about 400 KB.
+    for (let i = 0; i < 2; i++) await a.edit((t) => t.insert(t.length, 'c'.repeat(200 * 1024)));
+    await service(ALICE).checkpoint(key());
+    // Plus 1.2 MB of history (an older server, or many small additions): over 75 % of the limit, under 8x the content.
+    const heavy = new Y.Doc();
+    Y.applyUpdate(heavy, Y.encodeStateAsUpdate(a.doc));
+    const t = (heavy.getXmlFragment(COEDIT_FRAGMENT).toArray()[0] as Y.XmlElement).toArray()[0] as Y.XmlText;
+    historyOnly(t, 140_000);
+    const state = Y.encodeStateAsUpdate(heavy);
+    expect(state.byteLength).toBeGreaterThan(1.5 * 1024 * 1024);
+    await db.update(coeditDocuments).set({ state }).where(eq(coeditDocuments.siteId, SITE));
+
+    compactionAllowed = false; // the rate gate does not apply near the limit
+    const b = await replica(service(BOB));
+    await b.edit((x) => x.insert(0, '>'));
+    expect(await service(BOB).checkpoint(key())).toMatchObject({ status: 'checkpointed', generation: 2 });
+    const [row] = await db.select().from(coeditDocuments).where(eq(coeditDocuments.siteId, SITE));
+    expect(row!.state.byteLength).toBeLessThan(600 * 1024);
+  }, 120_000);
+
+  it('a checkpoint that folds in an incoming update checks that update like apply does (F6)', async () => {
+    const a = await replica(service(ALICE));
+    const sv = Y.encodeStateVector(a.doc);
+    bloat(a.doc, 50, 7_000_000);
+    await expect(
+      service(ALICE).checkpoint(key(), { generation: a.generation, updateId: 'via-include', update: Y.encodeStateAsUpdate(a.doc, sv) }),
+    ).rejects.toMatchObject({ code: 'INVALID_UPDATE' });
+    expect(await pendingRows()).toBe(0);
   });
 
   // ── Review 2, item 2: no spurious generation bumps under concurrency ────
@@ -504,6 +633,16 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB in
     const b = new Y.Doc();
     Y.applyUpdate(b, second.state);
     expect([...Y.decodeStateVector(Y.encodeStateVector(a)).keys()]).not.toEqual([...Y.decodeStateVector(Y.encodeStateVector(b)).keys()]);
+  });
+
+  it('an outside write that drops unsaved updates is recorded in the activity log (F3)', async () => {
+    const a = await replica(service(ALICE));
+    await a.edit((t) => t.insert(0, 'unsaved '));
+    await new ItemService({ db, siteId: SITE, userId: BOB }).patch(POSTS, itemId, { data: { body: para('outside') } });
+    expect((await service(BOB).open(key())).generation).toBe(2);
+    const rows = (await db.select().from(activity).where(eq(activity.siteId, SITE))).filter((r) => r.action === 'coedit.reseed');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.payload).toMatchObject({ field: 'body', discarded: 1, generation: 2 });
   });
 
   // ── Positive control: normal collaborative editing is unaffected ───────

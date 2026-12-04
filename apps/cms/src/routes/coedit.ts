@@ -86,10 +86,29 @@ function publishDoc(c: AppContext, doc: NonNullable<Parameters<NonNullable<AppEn
   runDetached(c, pending);
 }
 
-function service(c: AppContext): CoEditService {
+function service(c: AppContext, doc?: string): CoEditService {
   const auth = c.get('auth');
   const siteId = c.get('siteId');
+  const runtime = c.get('runtime');
   return new CoEditService({
+    // Both fail open when the runtime has no cache / limiter: the document's
+    // own caps (size, pending log, history per update) still hold.
+    historyBudget: async (bytes) => {
+      if (!doc || !runtime?.cache?.increment) return true;
+      try {
+        const spent = await runtime.cache.increment(`coedit:history:${siteId}:${auth!.userId}:${doc}`, bytes, {
+          ttl: COEDIT_LIMITS.historyBudgetWindowSeconds,
+        });
+        return spent <= COEDIT_LIMITS.historyBudgetBytes;
+      } catch {
+        return true;
+      }
+    },
+    mayCompact: async () => {
+      if (!doc) return true;
+      const gate = await consumeRateLimit(runtime?.rateLimiter, `coedit:compact:${siteId}:${doc}`, 1, COEDIT_LIMITS.compactEverySeconds);
+      return gate.status !== 'block';
+    },
     db: c.get('db'),
     siteId,
     userId: auth!.userId!,
@@ -188,8 +207,15 @@ coeditRouter.post('/updates', async (c) => {
     return fail(c, 429, 'RATE_LIMITED', 'Too many updates to this document; slow down.');
   }
   try {
-    const outcome = await service(c).apply(key, { generation: parsed.data.generation, updateId: parsed.data.updateId, update });
-    if (!outcome.duplicate) {
+    const outcome = await service(c, formatCoEditDocKey(key)).apply(key, {
+      generation: parsed.data.generation,
+      updateId: parsed.data.updateId,
+      update,
+    });
+    // Not when the generation moved (a compacting checkpoint folded it in):
+    // collaborators reload that generation (`doc.reset`), and an update of
+    // the old one, relayed under the new number, would corrupt their copy.
+    if (!outcome.duplicate && outcome.generation === parsed.data.generation) {
       publishDoc(c, {
         id: formatCoEditDocKey(key),
         generation: outcome.generation,
@@ -208,7 +234,7 @@ coeditRouter.post('/checkpoint', async (c) => {
   const key = docParam(c, body?.doc);
   if (key instanceof Response) return key;
   try {
-    return c.json({ data: await service(c).checkpoint(key) });
+    return c.json({ data: await service(c, formatCoEditDocKey(key)).checkpoint(key) });
   } catch (err) {
     return toError(c, err);
   }

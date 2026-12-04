@@ -348,5 +348,41 @@ describe('CoEditProvider (#854)', () => {
     await settle();
     expect(yDocToRichText(server.doc)).toEqual(para('hello!'));
   });
+
+  it('the kept (stale) text survives a later reset until the editor decides', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    server.refuse = { status: 422, code: 'VALIDATION', message: 'too long' };
+    a.insert(5, ' refused');
+    await settle(60);
+    expect(a.provider.stale).toEqual(para('hello refused'));
+    server.refuse = null;
+    // Before A decides, the field moves to a new generation (outside write, compaction).
+    server.replace(para('hello'));
+    await settle(60);
+    expect(a.provider.generation).toBe(2);
+    expect(a.provider.stale).toEqual(para('hello refused'));
+    expect(a.provider.status).toBe('stale');
+  });
+
+  it('keystrokes typed while a reset is loading are kept, not lost', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    const transport = a.session.transport();
+    let release: () => void = () => undefined;
+    (a.provider as unknown as { opts: { transport: CoEditTransport } }).opts.transport.getState = async (doc, sv) => {
+      await new Promise<void>((r) => { release = r; });
+      return transport.getState(doc, sv);
+    };
+    server.replace(para('outside')); // `doc.reset` frame → the provider reloads, waiting on getState
+    await settle();
+    a.insert(5, ' typed meanwhile');
+    release();
+    await settle(60);
+    expect(a.provider.generation).toBe(2);
+    expect(a.provider.stale).toEqual(para('hello typed meanwhile'));
+  });
 });
 

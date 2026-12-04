@@ -331,8 +331,6 @@ export class CoEditProvider {
   }
 
   private async doReset(state?: CoEditState): Promise<void> {
-    const previous = yDocToRichText(this.ydoc);
-    const hadWork = this.hasUnsavedEdits || this.dirtySinceCheckpoint;
     let next = state;
     if (!next) {
       try {
@@ -343,6 +341,9 @@ export class CoEditProvider {
         return;
       }
     }
+    // Taken after the round trip, so keystrokes typed meanwhile are kept.
+    const previous = yDocToRichText(this.ydoc);
+    const hadWork = this.hasUnsavedEdits || this.dirtySinceCheckpoint;
     this.detach();
     this.awareness.destroy();
     this.queue = [];
@@ -358,7 +359,10 @@ export class CoEditProvider {
     Y.applyUpdate(this.ydoc, decodeUpdateBase64(next.update)!, REMOTE);
     this.attach();
     this.dirtySinceCheckpoint = false;
-    this.stale = hadWork && JSON.stringify(previous) !== JSON.stringify(yDocToRichText(this.ydoc)) ? previous : null;
+    // Kept until the editor applies or discards it: a later reset (another
+    // outside write, a compaction) never replaces or drops text the editor
+    // has not decided on yet.
+    if (!this.stale && hadWork && JSON.stringify(previous) !== JSON.stringify(yDocToRichText(this.ydoc))) this.stale = previous;
     this.epoch += 1;
     this.opts.channel.send({ type: 'doc.join', doc: this.opts.doc, grant: next.grant });
     this.sendAwareness();

@@ -1,10 +1,10 @@
 ---
-version: 70
-lastUpdated: 2026-12-04T20:25:48.963Z
+version: 71
+lastUpdated: 2026-12-04T20:50:28.653Z
 sourceLang: en
-contentHash: 1b970dc69720ea59
-codeVerified: 2026-12-04T20:25:48.963Z
-codeVerifiedHash: 1b970dc69720ea59
+contentHash: d9626bb7056e1943
+codeVerified: 2026-12-04T20:50:28.653Z
+codeVerifiedHash: d9626bb7056e1943
 codeVerifiedClaims: 770
 ---
 
@@ -1583,7 +1583,7 @@ callers get `403`. Full guide: [Field co-editing](../features/co-editing.md).
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/v1/coedit/state?doc=&sv=` | Document state (base64 Yjs update), or only what state vector `sv` is missing; plus `generation`, `stateVector`, `canEdit`, `pending` (`{ updates, bytes, overdue }`), `checkpointError` and a 60-second, single-use doc `grant` for the realtime room. Needs unmasked read access to the field. A reader gets generation `0` until someone who may change the field joined. |
-| `POST` | `/api/v1/coedit/updates` | `{ doc, generation, updateId, update }`. Stored before it is acknowledged and relayed; a repeated `updateId` is stored once (`duplicate: true`). Needs update access to the field. Header `X-Lumi-Realtime-Session` skips the echo. `409 GENERATION_CHANGED` (with `generation`), `409 CHECKPOINT_FAILING` (with `reason`), `413 TOO_LARGE`, `400 INVALID_UPDATE`, `422 VALIDATION` (the field's validation, checked before storing), `429 RATE_LIMITED` (300 per user and document per minute) |
+| `POST` | `/api/v1/coedit/updates` | `{ doc, generation, updateId, update }`. Stored before it is acknowledged and relayed; a repeated `updateId` is stored once (`duplicate: true`). Needs update access to the field. Header `X-Lumi-Realtime-Session` skips the echo. `409 GENERATION_CHANGED` (with `generation`), `409 CHECKPOINT_FAILING` (with `reason`), `413 TOO_LARGE`, `400 INVALID_UPDATE`, `422 VALIDATION` (a rule of the field the update newly breaks, checked before storing), `429 RATE_LIMITED` (300 updates, or 256 KiB of editing history, per user and document) |
 | `POST` | `/api/v1/coedit/checkpoint` | `{ doc }`. Folds pending updates into the item (or content version) with one revision listing `contributors`. `409 CHECKPOINT_CONFLICT`, `409 CHECKPOINT_REFUSED`, `422 VALIDATION` |
 | `POST` | `/api/v1/coedit/reset` | `{ doc }`. Drops the pending updates and starts a new generation from the stored value. Needs update access, and a document that can no longer be saved whose pending updates are all yours (or an admin). Recorded in the activity log (`coedit.reset`). `409 RESET_NOT_ALLOWED` |
 

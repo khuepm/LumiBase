@@ -43,10 +43,22 @@ export const COEDIT_LIMITS = {
    * thousands of them could fill a document in a few requests.
    */
   maxClientsPerUpdate: 8,
+  /**
+   * History one update may add: state growth beyond the growth of its content
+   * (deleted items stay in the state, about 9 bytes each for one client).
+   */
+  maxHistoryBytesPerUpdate: 32 * 1024,
+  /** History one user may add to one document per `historyBudgetWindowSeconds`. */
+  historyBudgetBytes: 256 * 1024,
+  historyBudgetWindowSeconds: 600,
   /** A checkpoint compacts the state (new generation, fresh seed) once it exceeds this … */
   compactAboveBytes: 64 * 1024,
-  /** … and this many times the size of a fresh seed of the same content. */
+  /** … and this many times the size of a fresh seed of the same content … */
   compactRatio: 8,
+  /** … at most this often per document (every editor reloads) … */
+  compactEverySeconds: 600,
+  /** … but always once the state passes this fraction of `maxDocBytes` (and compaction frees room). */
+  compactNearLimitFraction: 0.75,
   /** Deepest element nesting a document may reach (ProseMirror content is shallow). */
   maxDepth: 64,
   /** Most elements and text nodes a document may hold. */
