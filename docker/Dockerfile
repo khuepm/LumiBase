@@ -5,7 +5,7 @@
 # stays for readers and for Dependabot, which bumps tag and digest together
 # (.github/dependabot.yml). Digests are of the multi-arch index, so amd64 and
 # arm64 builds both resolve from them.
-FROM node:22-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS builder
+FROM node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS builder
 RUN corepack enable && corepack prepare pnpm@9.12.0 --activate
 WORKDIR /app
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
