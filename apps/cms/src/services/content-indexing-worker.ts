@@ -51,7 +51,22 @@ export interface RetrievalReconcileJob {
   ids: string[];
   /** Deferral number in a budget-refusal chain; absent on a bulk-write job. */
   attempt?: number;
+  /**
+   * Epoch ms before which the refusing window has not reset. A delivery
+   * capped at 12 h can arrive earlier: it is re-enqueued for the rest of the
+   * wait without reconciling and without spending an attempt.
+   */
+  notBefore?: number;
+  /** Early deliveries already sent back to wait; bounded by {@link MAX_RETRIEVAL_EARLY_WAITS}. */
+  waits?: number;
 }
+
+/**
+ * Early deliveries a deferred job is sent back for before it runs anyway. Two
+ * suffice for a 24 h wait under the 12 h delivery cap; the bound only matters
+ * for a queue that does not honour delays, where it stops a hot loop.
+ */
+export const MAX_RETRIEVAL_EARLY_WAITS = 3;
 
 /** Cloudflare Queues accept a delivery delay of at most 12 hours. */
 export const MAX_RETRIEVAL_DEFER_SECONDS = 43_200;
@@ -246,8 +261,11 @@ async function deferralKey(siteId: string, collection: string, id: string): Prom
 
 /**
  * Claims the pending-deferral marker of each item; returns the ids not already
- * pending. A counter that fails claims nothing and keeps every id: the attempt
- * cap still bounds the chain, so deduplication may fail open.
+ * pending. The marker is a counter held at 1 while a deferral is pending:
+ * claim and release both use `increment` only (on Cloudflare `delete` goes to
+ * KV and never reaches the Durable Object counter). A losing claim undoes its
+ * own increment. A counter that fails claims nothing and keeps every id: the
+ * attempt cap still bounds the chain, so deduplication may fail open.
  */
 async function claimDeferrals(
   cache: CacheProvider | undefined,
@@ -260,8 +278,14 @@ async function claimDeferrals(
   const fresh: string[] = [];
   for (const id of ids) {
     try {
-      const value = await cache.increment(await deferralKey(siteId, collection, id), 1, { ttl: ttlSeconds });
-      if (typeof value === 'number' && value > 1) continue;
+      const key = await deferralKey(siteId, collection, id);
+      const value = await cache.increment(key, 1, { ttl: ttlSeconds });
+      if (typeof value === 'number' && value > 1) {
+        await cache.increment(key, -1, { ttl: ttlSeconds }).catch(() => undefined);
+        continue;
+      }
+      // A marker that drifted below zero (a release without its claim) is reset to 1.
+      if (typeof value === 'number' && value < 1) await cache.increment(key, 1 - value, { ttl: ttlSeconds }).catch(() => undefined);
     } catch {
       // Fall through: enqueue it; the attempt cap bounds the chain.
     }
@@ -270,12 +294,12 @@ async function claimDeferrals(
   return fresh;
 }
 
-/** Clears the markers of a deferred job that is running now, so a new refusal can defer it again. */
+/** Releases the markers of a deferred job that is running now, so a new refusal can defer it again. */
 async function releaseDeferrals(cache: CacheProvider | undefined, job: RetrievalReconcileJob): Promise<void> {
   if (!cache || !job.attempt) return;
   for (const id of job.ids) {
     try {
-      await cache.delete(await deferralKey(job.siteId, job.collection, id));
+      await cache.increment(await deferralKey(job.siteId, job.collection, id), -1);
     } catch {
       // The marker expires with its TTL.
     }
@@ -316,13 +340,17 @@ async function deferRetrieval(
   };
   if (retryAfter === undefined) return log('dropped', ids.length);
   if (attempt > MAX_RETRIEVAL_DEFERRALS) return log('exhausted', ids.length);
+  // Jitter after the window reset, never cut by the 12 h delivery cap: the job
+  // carries `notBefore` and waits again if it is delivered earlier.
   const jitter = Math.floor(Math.random() * Math.min(300, Math.max(1, Math.ceil(retryAfter / 10))));
-  const delaySeconds = Math.min(Math.max(retryAfter, 1) + jitter, MAX_RETRIEVAL_DEFER_SECONDS);
-  const fresh = await claimDeferrals(cache, siteId, collection, ids, delaySeconds + 600);
+  const waitSeconds = Math.max(retryAfter, 1) + jitter;
+  const notBefore = Date.now() + waitSeconds * 1000;
+  const delaySeconds = Math.min(waitSeconds, MAX_RETRIEVAL_DEFER_SECONDS);
+  const fresh = await claimDeferrals(cache, siteId, collection, ids, waitSeconds + 600);
   log('deduplicated', ids.length - fresh.length);
   for (const job of retrievalReconcileJobs(siteId, collection, fresh)) {
     try {
-      await queue.enqueue(CONTENT_INDEXING_QUEUE, RETRIEVAL_RECONCILE_JOB, { ...job, attempt }, { delay: delaySeconds * 1000 });
+      await queue.enqueue(CONTENT_INDEXING_QUEUE, RETRIEVAL_RECONCILE_JOB, { ...job, attempt, notBefore, waits: 0 }, { delay: delaySeconds * 1000 });
     } catch (err) {
       await releaseDeferrals(cache, { ...job, attempt });
       throw err;
@@ -362,6 +390,14 @@ export function registerContentIndexingWorker(
         target = { siteId, collection, ids: [id] };
       }
       if (!target) return;
+      if (target.notBefore !== undefined && target.notBefore > Date.now() && (target.waits ?? 0) < MAX_RETRIEVAL_EARLY_WAITS) {
+        // Delivered before its window reset (12 h delivery cap): wait again, same attempt.
+        const remaining = Math.ceil((target.notBefore - Date.now()) / 1000);
+        await queue.enqueue(CONTENT_INDEXING_QUEUE, RETRIEVAL_RECONCILE_JOB, { ...target, waits: (target.waits ?? 0) + 1 }, {
+          delay: Math.min(remaining, MAX_RETRIEVAL_DEFER_SECONDS) * 1000,
+        });
+        return;
+      }
       await releaseDeferrals(retrieval.cache, target);
       const result = await reconcileItemsInUsageScope(retrieval, target.siteId, target.collection, target.ids);
       if (result.deferred) await deferRetrieval(queue, retrieval.cache, target, result.deferred);

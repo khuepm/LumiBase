@@ -335,15 +335,26 @@ export async function embedChunksWithinBudget(
     if (slot) slot.chunks.push(chunk);
     else pending.set(hash, { text: chunk.text, chunks: [chunk] });
   });
+  // Work list of provider requests. A request refused only because it alone is
+  // larger than the whole daily budget is split in two and retried, so a
+  // tightened budget never drops texts that each fit; a single text that does
+  // not fit, or any other refusal, stops embedding.
+  const work: Array<Array<[string, { text: string; chunks: RetrievalChunk[] }]>> = [];
   const todo = [...pending.entries()];
+  for (let at = 0; at < todo.length; at += MAX_TEXTS_PER_EMBED_REQUEST) work.push(todo.slice(at, at + MAX_TEXTS_PER_EMBED_REQUEST));
   let refused: EmbeddingQuotaError | null = null;
-  for (let at = 0; at < todo.length; at += MAX_TEXTS_PER_EMBED_REQUEST) {
-    const batch = todo.slice(at, at + MAX_TEXTS_PER_EMBED_REQUEST);
+  while (work.length > 0) {
+    const batch = work.shift()!;
     let vectors: number[][];
     try {
       vectors = await embedder.embed(batch.map(([, slot]) => slot.text));
     } catch (err) {
       if (!isEmbeddingQuotaError(err)) throw err;
+      if (tooLargeForTheDay(err) && batch.length > 1) {
+        const half = Math.ceil(batch.length / 2);
+        work.unshift(batch.slice(0, half), batch.slice(half));
+        continue;
+      }
       refused = err;
       break;
     }
@@ -643,6 +654,11 @@ export async function reconcileRetrievalItems(
   }
   if (failure) throw failure;
   return { results, deferred: refused && deferredIds.length > 0 ? { ids: deferredIds, error: refused } : null };
+}
+
+/** A refusal of one request that alone exceeds the daily budget (not a spent window or a 0 limit). */
+function tooLargeForTheDay(err: EmbeddingQuotaError): boolean {
+  return err.code === 'AI_EMBEDDING_BUDGET_EXCEEDED' && err.retryAfterSeconds === undefined && err.tooLarge === true;
 }
 
 /** An embedder that refuses every call: the cache still answers, the provider is never reached. */

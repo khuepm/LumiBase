@@ -131,6 +131,8 @@ export const OPENAI_EMBEDDING_DIMENSIONS: Readonly<Record<string, number>> = {
 export class OpenAIEmbeddingProvider implements EmbeddingProvider {
   readonly dimensions: number;
   readonly model: string;
+  /** Tokens reported by the last call (`usage.prompt_tokens`), for usage reporting and the budget. */
+  lastUsageTokens = 0;
   private readonly apiKey: string;
 
   constructor(apiKey: string, model = 'text-embedding-3-small') {
@@ -166,7 +168,9 @@ export class OpenAIEmbeddingProvider implements EmbeddingProvider {
 
     const data = (await res.json()) as {
       data: Array<{ embedding: number[]; index: number }>;
+      usage?: { prompt_tokens?: number; total_tokens?: number };
     };
+    this.lastUsageTokens = Number(data?.usage?.prompt_tokens ?? data?.usage?.total_tokens) || 0;
 
     // Sort by index to maintain order
     const vectors = Array.isArray(data?.data)

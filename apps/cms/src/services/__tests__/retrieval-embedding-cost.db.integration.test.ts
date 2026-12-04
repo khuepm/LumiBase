@@ -307,7 +307,9 @@ describe.skipIf(!hasDbIntegrationUrl)('retrieval document embedding cost control
     await expect(worker.run('search:remove', { siteId: SITE, collection: 'articles', id })).resolves.toBeUndefined();
     expect(calls).toHaveLength(0);
     expect(worker.enqueued).toEqual([{
-      name: RETRIEVAL_RECONCILE_JOB, data: { siteId: SITE, collection: 'articles', ids: [id], attempt: 1 }, delay: expect.any(Number),
+      name: RETRIEVAL_RECONCILE_JOB,
+      data: { siteId: SITE, collection: 'articles', ids: [id], attempt: 1, notBefore: expect.any(Number), waits: 0 },
+      delay: expect.any(Number),
     }]);
     expect(worker.enqueued[0]!.delay!).toBeGreaterThan(0);
     expect(worker.enqueued[0]!.delay!).toBeLessThanOrEqual(3_600_000);
@@ -321,7 +323,14 @@ describe.skipIf(!hasDbIntegrationUrl)('retrieval document embedding cost control
 
     // Later, with budget again, the deferred job indexes the item.
     const later = workerWith(indexer());
-    await later.run(RETRIEVAL_RECONCILE_JOB, worker.enqueued[0]!.data);
+    // Delivered once its delay has passed, as the queue would.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.now() + worker.enqueued[0]!.delay! + 1000);
+      await later.run(RETRIEVAL_RECONCILE_JOB, worker.enqueued[0]!.data);
+    } finally {
+      vi.useRealTimers();
+    }
     expect(calls).toHaveLength(1);
     const filled = [...search.indexes.get(retrievalIndexName(SITE, 'articles'))!.values()].filter((d) => d.item === id);
     expect(filled).toHaveLength(1);

@@ -14,6 +14,15 @@
  *   lumibase reindex                 # every collection of every site
  *   lumibase reindex --site <id>     # one site
  *   lumibase reindex --site <id> --collection posts
+ *   lumibase reindex --retrieval [--site <id>] [--collection posts]
+ *
+ * `--retrieval` rebuilds the governed-retrieval chunk index instead (needs
+ * LUMIBASE_RETRIEVAL_INDEX; Meilisearch or LUMIBASE_RETRIEVAL_ENGINE=pgvector).
+ * It is the recovery path for items whose vectors an embedding budget refusal
+ * left out (`dropped` / `exhausted` deferrals): unchanged chunks reuse their
+ * cached vectors, and every new provider call is charged to the site's
+ * embedding budget like any other. Items still refused are listed as deferred;
+ * run it again once the budget has room.
  *
  * Requires the same env as the server (DATABASE_URL, MEILISEARCH_HOST/_API_KEY,
  * LUMIBASE_RUNTIME).
@@ -33,10 +42,14 @@ import {
 } from '@lumibase/runtime';
 import { schema, collections, items, fields as fieldsTable } from '@lumibase/database';
 import { buildSearchDocument } from '../src/services/search-document';
+import type { Database } from '@lumibase/database';
+import { rebuildRetrievalIndex } from '../src/services/retrieval-index';
+import { retrievalIndexerFor } from '../src/services/retrieval-indexer';
 
 interface ReindexArgs {
   site?: string;
   collection?: string;
+  retrieval?: boolean;
 }
 
 function parseArgs(argv: string[]): ReindexArgs {
@@ -50,7 +63,7 @@ function parseArgs(argv: string[]): ReindexArgs {
       args[key] = value;
     }
   }
-  return { site: args.site, collection: args.collection };
+  return { site: args.site, collection: args.collection, retrieval: args.retrieval === 'true' };
 }
 
 const BATCH_SIZE = 500;
@@ -107,6 +120,10 @@ async function main(): Promise<void> {
 
   const runtime = createRuntime(process.env as unknown as Record<string, unknown>);
   const search = runtime.search;
+  if (args.retrieval) {
+    await rebuildRetrieval(args, runtime);
+    return;
+  }
   if (!search) {
     console.error('Search provider is not configured (set MEILISEARCH_HOST/_API_KEY).');
     process.exit(1);
@@ -135,6 +152,32 @@ async function main(): Promise<void> {
     grand += await reindexCollection(search, db, c.siteId, c.id, c.name);
   }
   console.log(`Done. ${grand} document(s) across ${collRows.length} collection(s).`);
+  process.exit(0);
+}
+
+async function rebuildRetrieval(args: ReindexArgs, runtime: ReturnType<typeof createRuntime>): Promise<void> {
+  const env = process.env as unknown as Record<string, unknown>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const db = drizzle(runtime.database.getConnection() as any, { schema }) as unknown as Database;
+  const indexer = retrievalIndexerFor({ db, search: runtime.search, env, runtime });
+  if (!indexer) {
+    console.error('Retrieval indexing is off or its engine is unavailable (LUMIBASE_RETRIEVAL_INDEX, LUMIBASE_RETRIEVAL_ENGINE).');
+    process.exit(1);
+  }
+  const collRows = await db
+    .select({ name: collections.name, siteId: collections.siteId })
+    .from(collections)
+    .where(and(
+      args.site ? eq(collections.siteId, args.site) : undefined,
+      args.collection ? eq(collections.name, args.collection) : undefined,
+    ));
+  let deferred = 0;
+  for (const c of collRows) {
+    const result = await rebuildRetrievalIndex(indexer, c.siteId, c.name);
+    deferred += result.deferred.length;
+    console.log(`  [${c.siteId}/${c.name}] ${result.items} item(s), ${result.deferred.length} still without vectors (budget)`);
+  }
+  console.log(`Done. ${collRows.length} collection(s); ${deferred} item(s) deferred by the embedding budget.`);
   process.exit(0);
 }
 

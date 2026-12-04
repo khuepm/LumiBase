@@ -54,6 +54,8 @@ const retrievalReconcileData = z.object({
   siteId: id, collection: id, ids: z.array(id).min(1).max(MAX_RECONCILE_BATCH),
   // Deferral number: without it a refused chain on Workers would never stop.
   attempt: z.number().int().min(1).max(100).optional(),
+  notBefore: z.number().int().min(0).optional(),
+  waits: z.number().int().min(0).max(100).optional(),
 }) satisfies z.ZodType<RetrievalReconcileJob>;
 const contentIndexingMessage = z.discriminatedUnion('jobName', [
   z.object({ id, jobName: z.literal('search:index'), data: searchIndexData }),

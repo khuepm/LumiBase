@@ -1,10 +1,10 @@
 ---
-version: 5
+version: 6
 sourceLang: en
-lastUpdated: 2026-12-04T20:13:06.100Z
-contentHash: 1554f408ae83b411
-codeVerified: 2026-12-04T20:13:06.100Z
-codeVerifiedHash: 1554f408ae83b411
+lastUpdated: 2026-12-04T20:47:28.195Z
+contentHash: 4fb373a7fea795a3
+codeVerified: 2026-12-04T20:47:28.195Z
+codeVerifiedHash: 4fb373a7fea795a3
 codeVerifiedClaims: 20
 ---
 
@@ -83,12 +83,14 @@ Embedding, reranking and generation are configured separately, and all of them r
 Every vector is a paid call to the embedding provider, and every item write on a collection with retrievable text reconciles that item's chunks. The indexer (`apps/cms/src/services/retrieval-index.ts`) bounds what that costs:
 
 - **Change detection.** Each embedded chunk is kept in `lumibase_retrieval_embeddings` (migration `0059_retrieval_embedding_cache`) with the SHA-256 of its text and the `model@dimensions` it was embedded with. A chunk whose hash and version still match reuses its vector; only new or changed text goes to the provider, and identical texts are sent once. The vector is stored as soon as the provider answers, before the engine write, so a job the queue retries after an engine failure does not pay again.
-- **Budget.** Every embedding call, document and query alike, is charged to the site's embedding quota before it is sent (`apps/cms/src/services/embedding-quota.ts`): `AI_SITE_EMBEDDING_REQUESTS_PER_HOUR` (default `2000`) and `AI_SITE_EMBEDDING_TOKENS_PER_DAY` (default `5000000`). A site may tighten both in its `aiEmbedding` setting (`requestsPerHour`, `budgetPerDay`), never raise them; `0` turns embedding off. The counters use the runtime cache's atomic increment; if it is unavailable, the call is refused. Tokens are reserved from an estimate (ASCII at four characters per token, every other character as one token) and settled with the count the provider reports, where it reports one. Refusals are counted in `lumibase_ai_embedding_refusals_total`.
+- **Budget.** Every embedding call, document and query alike, is charged to the site's embedding quota before it is sent (`apps/cms/src/services/embedding-quota.ts`): `AI_SITE_EMBEDDING_REQUESTS_PER_HOUR` (default `2000`) and `AI_SITE_EMBEDDING_TOKENS_PER_DAY` (default `5000000`). A site may tighten both in its `aiEmbedding` setting (`requestsPerHour`, `budgetPerDay`), never raise them; `0` turns embedding off. Query embedding counts against its own counters with the same limits, so search traffic cannot spend the budget that keeps the index current. A request that alone exceeds the daily budget is split and retried in smaller requests before anything is refused. The counters use the runtime cache's atomic increment; if it is unavailable, the call is refused. Tokens are reserved from an estimate (ASCII at four characters per token, every other character as one token) and settled with the count the provider reports, where it reports one. Refusals are counted in `lumibase_ai_embedding_refusals_total`.
 - **A refusal degrades, it does not delete.** When the quota refuses a call, the item's current revision is still indexed: chunks keep the vectors already cached and the rest are written without one, so the item stays retrievable lexically. The job is not failed. The worker logs `retrieval embedding refused by the site budget` with the code (`AI_EMBEDDING_QUOTA_EXCEEDED`, `AI_EMBEDDING_BUDGET_EXCEEDED` or `AI_EMBEDDING_QUOTA_UNAVAILABLE`) and the outcome, counted in `lumibase_retrieval_embedding_deferrals_total`:
-  - `requeued`: one delayed `retrieval:reconcile` job fills in the vectors after the window resets (plus jitter, at most 12 hours per delay), at most 4 times in a chain;
+  - `requeued`: one delayed `retrieval:reconcile` job fills in the vectors after the window resets (plus jitter), at most 4 times in a chain. A delivery is delayed at most 12 hours; a job that arrives before its window reset waits again without spending an attempt;
   - `deduplicated`: the item already has a pending job (one per item, however often it is written);
-  - `dropped`: waiting cannot help (a limit of `0`, or one call larger than the whole daily budget); the next edit of the item tries again;
+  - `dropped`: waiting cannot help (a limit of `0`, or one text larger than the whole daily budget);
   - `exhausted`: the chain reached its 4 attempts.
+
+  After `dropped` or `exhausted`, the next edit of an item tries again, and `lumibase reindex --retrieval [--site <id>] [--collection <name>]` rebuilds the chunk index: unchanged chunks reuse their cached vectors, and only the missing ones are embedded, charged to the same budget.
 - **Bounds.** At most 16 text fields, 32 chunks per field and 128 chunks in all are indexed per item, and one provider request carries at most 96 texts. A bulk create or update queues one `retrieval:reconcile` job per collection and 100 items, so their text is embedded together in as few requests as that allows (falling back to one job per item if that job cannot be queued). One reconcile embeds and writes at most 1024 chunks at a time.
 
 Retries: the `content-indexing` queue delivers a failed job 3 times in all on both runtimes (Cloudflare `max_retries = 2`, then the dead-letter queue; Docker BullMQ `attempts: 3` with exponential backoff).

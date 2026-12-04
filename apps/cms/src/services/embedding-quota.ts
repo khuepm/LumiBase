@@ -27,7 +27,9 @@
  *
  * Keys are `eq:{siteId}:…`, a prefix of their own (`dq:` decisions, `gq:`
  * generation), with the site id in colon-segment 2 so the Cloudflare counter
- * routes each site to its own Durable Object.
+ * routes each site to its own Durable Object. Query embedding counts under
+ * `eq:{siteId}:qreq:` / `qtok:` with the same limits, apart from indexing, so
+ * search traffic cannot starve the index (and vice versa).
  */
 import { settings, type Database } from '@lumibase/database';
 import type { CacheProvider } from '@lumibase/runtime';
@@ -123,12 +125,15 @@ export class EmbeddingQuotaError extends Error {
    * (the call alone is larger than the whole daily budget).
    */
   readonly retryAfterSeconds?: number;
+  /** This one call alone is larger than the daily budget: a smaller call may still fit. */
+  readonly tooLarge?: boolean;
 
-  constructor(code: EmbeddingQuotaCode, message: string, retryAfterSeconds?: number) {
+  constructor(code: EmbeddingQuotaCode, message: string, retryAfterSeconds?: number, tooLarge?: boolean) {
     super(message);
     this.name = 'EmbeddingQuotaError';
     this.code = code;
     if (retryAfterSeconds !== undefined) this.retryAfterSeconds = retryAfterSeconds;
+    if (tooLarge) this.tooLarge = true;
   }
 }
 
@@ -160,6 +165,11 @@ export class EmbeddingQuotaLedger {
     private readonly siteId: string,
     private readonly quota: EmbeddingQuota,
     private readonly now: () => number = Date.now,
+    /**
+     * Query embedding has counters of its own (same limits): a flood of
+     * hybrid searches can never spend the budget that keeps the index current.
+     */
+    private readonly operation: EmbeddingOperation = 'document-embedding',
   ) {}
 
   async reserve(tokens: number): Promise<EmbeddingReservation> {
@@ -171,14 +181,17 @@ export class EmbeddingQuotaLedger {
       throw new EmbeddingQuotaError(
         'AI_EMBEDDING_BUDGET_EXCEEDED',
         `This embedding call's estimated cost of ${tokens} tokens exceeds the site's daily embedding budget of ${this.quota.budgetPerDay}.`,
+        undefined,
+        this.quota.budgetPerDay > 0,
       );
     }
     const at = this.now();
     const hour = Math.floor(at / HOUR_MS);
     const day = Math.floor(at / DAY_MS);
+    const q = this.operation === 'query-embedding' ? 'q' : '';
     const keys = {
-      requests: `eq:${this.siteId}:req:${hour}`,
-      tokens: `eq:${this.siteId}:tok:${day}`,
+      requests: `eq:${this.siteId}:${q}req:${hour}`,
+      tokens: `eq:${this.siteId}:${q}tok:${day}`,
     };
     const hold = await takeQuotaCounters(
       this.cache,
@@ -307,7 +320,7 @@ export function withEmbeddingQuota<T extends BudgetableEmbedder>(embedder: T, bu
       try {
         if (!budget.cache) throw unavailable();
         const quota = await budget.quota();
-        const ledger = new EmbeddingQuotaLedger(budget.cache, budget.siteId, quota, budget.now);
+        const ledger = new EmbeddingQuotaLedger(budget.cache, budget.siteId, quota, budget.now, budget.operation);
         reservation = await ledger.reserve(estimateEmbeddingTokens(texts));
       } catch (err) {
         countRefusal(err, budget);

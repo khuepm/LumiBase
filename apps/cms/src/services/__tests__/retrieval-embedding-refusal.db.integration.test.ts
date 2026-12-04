@@ -5,7 +5,18 @@ import { MemoryCacheProvider, type CacheProvider, type QueueProvider } from '@lu
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
 import { RETRIEVAL_RECONCILE_JOB, registerContentIndexingWorker } from '../content-indexing-worker';
 import { itemServiceForSystem } from '../item-service-factory';
-import { reconcileRetrievalItems, retrievalIndexName, type RetrievalIndexerDeps } from '../retrieval-index';
+import {
+  embedChunksWithinBudget,
+  rebuildRetrievalIndex,
+  reconcileRetrievalItems,
+  retrievalIndexName,
+  type ChunkEmbedder,
+  type RetrievalChunk,
+  type RetrievalIndexerDeps,
+} from '../retrieval-index';
+import { EmbeddingQuotaError, withEmbeddingQuota } from '../embedding-quota';
+import { PgEmbeddingCache } from '../retrieval-embedding-cache';
+import { defaultRetrievalGrants } from '../retrieval-policy';
 import { createRetrievalIndexer } from '../retrieval-indexer';
 import { RETRIEVAL_SETTINGS_KEY, readRetrievalPolicy } from '../retrieval-policy';
 import { RetrievalService } from '../retrieval-service';
@@ -138,10 +149,17 @@ describe.skipIf(!hasDbIntegrationUrl)('retrieval embedding refusals — DB integ
     const w = worker(indexer({}, broken));
     await w.run('search:remove', { siteId: SITE, collection: 'articles', id });
     let delivered = 0;
-    while (w.enqueued.length > delivered && delivered < 50) {
-      const job = w.enqueued[delivered]!;
-      delivered += 1;
-      await w.run(job.name, job.data);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      // Each job is delivered when its delay has passed, as the queue would.
+      while (w.enqueued.length > delivered && delivered < 50) {
+        const job = w.enqueued[delivered]!;
+        delivered += 1;
+        vi.setSystemTime(Date.now() + (job.delay ?? 0) + 1000);
+        await w.run(job.name, job.data);
+      }
+    } finally {
+      vi.useRealTimers();
     }
     expect(delivered).toBeGreaterThan(0);
     expect(delivered).toBeLessThanOrEqual(5);
@@ -161,6 +179,140 @@ describe.skipIf(!hasDbIntegrationUrl)('retrieval embedding refusals — DB integ
     expect(deferred).toHaveLength(1);
     // Spread, not all at the window boundary: the delay carries jitter on top of the reset.
     expect(deferred[0]!.delay).toBeGreaterThan(0);
+  });
+
+  /**
+   * A cache double with Cloudflare semantics: `increment` goes to the per-site
+   * Durable Object counter, `get`/`set`/`delete` go to KV — two stores, and
+   * the counter's TTL is not extended by a later increment.
+   */
+  function cloudflareLikeCache(): CacheProvider {
+    const counters = new Map<string, number>();
+    const kv = new MemoryCacheProvider();
+    return Object.assign(kv, {
+      increment: async (key: string, by = 1) => {
+        const value = (counters.get(key) ?? 0) + by;
+        counters.set(key, value);
+        return value;
+      },
+    });
+  }
+
+  /** Deps whose embedder the budget always refuses, with a reset `retryAfter` seconds away. */
+  function alwaysRefused(counter: CacheProvider, retryAfter: number | undefined) {
+    const embed = vi.fn(async (): Promise<number[][]> => {
+      throw new EmbeddingQuotaError('AI_EMBEDDING_QUOTA_EXCEEDED', 'refused', retryAfter);
+    });
+    const deps: RetrievalIndexerDeps = {
+      db, search, cache: counter, configured: new Set(),
+      embeddingCache: new PgEmbeddingCache(db),
+      policyFor: (siteId) => readRetrievalPolicy(db, siteId),
+      embedderFor: async () => ({ model: 'm', dimensions: DIMS, destinationId: 'voyage', embed }),
+    };
+    return { deps, embed };
+  }
+
+  it('runs a full deferral chain on Cloudflare-like counters: refuse, deliver, refuse … until the attempt cap', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.UTC(2026, 11, 4, 10, 0));
+      const id = await addItem({ title: 'Chain' });
+      const { deps, embed } = alwaysRefused(cloudflareLikeCache(), 60);
+      const w = worker(deps);
+      await w.run('search:remove', { siteId: SITE, collection: 'articles', id });
+      const attempts: number[] = [];
+      for (let delivered = 0; delivered < w.enqueued.length && delivered < 20; delivered += 1) {
+        const job = w.enqueued[delivered]!;
+        attempts.push((job.data as { attempt: number }).attempt);
+        vi.setSystemTime(Date.now() + (job.delay ?? 0) + 1000);
+        await w.run(job.name, job.data);
+      }
+      expect(attempts).toEqual([1, 2, 3, 4]);
+      expect(embed).toHaveBeenCalledTimes(5);
+      const outcomes = warn.mock.calls.map((args: unknown[]) => (args[1] as { outcome?: string } | undefined)?.outcome);
+      expect(outcomes).not.toContain('deduplicated');
+      expect(outcomes.at(-1)).toBe('exhausted');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a job that arrives before its window reset waits again without spending an attempt', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.UTC(2026, 11, 4, 1, 0));
+      const id = await addItem({ title: 'Daily budget' });
+      // Daily reset 23 h away: further than one delivery delay (12 h).
+      const { deps, embed } = alwaysRefused(cloudflareLikeCache(), 23 * 3600);
+      const w = worker(deps);
+      await w.run('search:remove', { siteId: SITE, collection: 'articles', id });
+      expect(w.enqueued).toHaveLength(1);
+      const first = w.enqueued[0]!;
+      expect(first.delay).toBeLessThanOrEqual(43_200_000);
+      vi.setSystemTime(Date.now() + first.delay! + 1000);
+      await w.run(first.name, first.data);
+      // Still before the reset: no reconcile, no provider call, same attempt.
+      expect(embed).toHaveBeenCalledTimes(1);
+      expect(w.enqueued).toHaveLength(2);
+      expect((w.enqueued[1]!.data as { attempt: number }).attempt).toBe((first.data as { attempt: number }).attempt);
+      vi.setSystemTime(Date.now() + w.enqueued[1]!.delay! + 1000);
+      expect(Date.now()).toBeGreaterThan(Date.UTC(2026, 11, 5));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cannot hot-loop on a queue that ignores delays', async () => {
+    const id = await addItem({ title: 'Impatient queue' });
+    const { deps, embed } = alwaysRefused(cloudflareLikeCache(), 23 * 3600);
+    const w = worker(deps);
+    await w.run('search:remove', { siteId: SITE, collection: 'articles', id });
+    let delivered = 0;
+    while (delivered < w.enqueued.length && delivered < 100) {
+      const job = w.enqueued[delivered]!;
+      delivered += 1;
+      await w.run(job.name, job.data);
+    }
+    expect(delivered).toBeLessThan(100);
+    expect(embed.mock.calls.length).toBeLessThanOrEqual(5);
+  });
+
+  it('splits a provider request larger than the daily budget instead of dropping it', async () => {
+    const inner = vi.fn(async (texts: string[]) => texts.map(() => Array.from({ length: DIMS }, () => 0.1)));
+    const embedder: ChunkEmbedder = withEmbeddingQuota(
+      { model: 'm', dimensions: DIMS, destinationId: 'voyage', embed: inner },
+      { cache: new MemoryCacheProvider(), siteId: SITE, quota: async () => ({ requestsPerHour: 1000, budgetPerDay: 200 }) },
+    );
+    // 40 texts of ~8 tokens: ~360 tokens in one request, over the 200-token day; each text alone fits.
+    const chunks = Array.from({ length: 40 }, (_, i) => ({
+      id: `c${i}`, item: `i${i}`, collection: 'articles', field: 'title', position: 0, revision: 0, status: 'published',
+      dataClasses: ['none'], text: `Text number ${i} padded.`.padEnd(28, '.'), vectorVersion: null,
+    })) as RetrievalChunk[];
+    const policy = { siteId: SITE, indexDestination: null, semanticRatio: 0.5,
+      grants: [...defaultRetrievalGrants(SITE), { siteId: SITE, dataClass: 'none' as const, action: 'transfer' as const, destinationId: 'voyage' }] };
+    const outcome = await embedChunksWithinBudget(chunks, policy, embedder);
+    expect(outcome.embedded).toBeGreaterThan(0);
+    // What does not fit today waits for tomorrow; it is not dropped as "too large".
+    expect(outcome.refused?.retryAfterSeconds).toBeDefined();
+  });
+
+  it('keeps query embedding from spending the indexing budget', async () => {
+    const id = await addItem({ title: 'Solar panel cleaning' });
+    const env = { AI_SITE_EMBEDDING_REQUESTS_PER_HOUR: '1' };
+    const service = new RetrievalService({
+      db, siteId: SITE, search,
+      items: { list: (c, p) => itemServiceForSystem({ db, siteId: SITE }, 'test-fixture' as never).list(c, p as never) },
+      permissions: { canAccess: async () => ({ allowed: true, fields: ['*'], filter: null }) as never },
+      policy: await readRetrievalPolicy(db, SITE),
+      ai: { env: { ...ENV, ...env }, ctx: { runtime: { cache } as never, requestId: null }, tenant: async () => ({ siteId: SITE, organizationId: null }) },
+    });
+    // A search flood: the first query spends the query share, the rest go lexical.
+    for (let i = 0; i < 3; i += 1) await service.retrieve({ collection: 'articles', query: `solar ${i}`, k: 2, mode: 'hybrid' });
+    expect(calls.filter((c) => c.inputType === 'query')).toHaveLength(1);
+    // Indexing still has its own budget.
+    const result = await reconcileRetrievalItems(indexer(env), SITE, 'articles', [id]);
+    expect(result.deferred).toBeNull();
+    expect(calls.filter((c) => c.inputType === 'document')).toHaveLength(1);
   });
 
   // ── 2. A refusal degrades, it does not delete ─────────────────────────────
@@ -222,6 +374,24 @@ describe.skipIf(!hasDbIntegrationUrl)('retrieval embedding refusals — DB integ
     const w = worker(indexer());
     for (const job of jobs) await w.run(job.name, job.data);
     expect(new Set(docs().map((d) => d.item)).size).toBe(2);
+  });
+
+  it('recovers dropped items with the budgeted rebuild (lumibase reindex --retrieval)', async () => {
+    const a = await addItem({ title: 'Dropped one' });
+    const b = await addItem({ title: 'Dropped two' });
+    const w = worker(indexer({ AI_SITE_EMBEDDING_REQUESTS_PER_HOUR: '0' }));
+    for (const id of [a, b]) await w.run('search:remove', { siteId: SITE, collection: 'articles', id });
+    expect(w.enqueued).toEqual([]);
+    expect(docs().every((d) => d.vectorVersion === null)).toBe(true);
+    // Budget back: the rebuild fills in exactly the missing vectors, one batched call.
+    const result = await rebuildRetrievalIndex(indexer(), SITE, 'articles');
+    expect(result).toMatchObject({ items: 2, deferred: [] });
+    expect(calls).toHaveLength(1);
+    expect(docs().every((d) => typeof d.vectorVersion === 'string')).toBe(true);
+    // Still refused: listed as deferred, written lexically, nothing paid.
+    const again = await rebuildRetrievalIndex(indexer({ AI_SITE_EMBEDDING_REQUESTS_PER_HOUR: '0' }), SITE, 'articles');
+    expect(again.deferred).toEqual([]);
+    expect(calls).toHaveLength(1);
   });
 
   // ── 3. Query embedding is charged too ─────────────────────────────────────

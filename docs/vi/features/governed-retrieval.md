@@ -1,13 +1,13 @@
 ---
-version: 5
+version: 6
 sourceLang: en
-lastUpdated: 2026-12-04T20:13:06.100Z
+lastUpdated: 2026-12-04T20:47:28.195Z
 translatedFrom: en
-sourceHash: 1554f408ae83b411
+sourceHash: 4fb373a7fea795a3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T20:13:06.100Z
-codeVerifiedHash: 1554f408ae83b411
+codeVerified: 2026-12-04T20:47:28.195Z
+codeVerifiedHash: 4fb373a7fea795a3
 codeVerifiedClaims: 20
 ---
 
@@ -86,12 +86,14 @@ Embedding, rerank và generation được cấu hình riêng, và tất cả đ�
 Mỗi vector là một lần gọi có tính phí tới provider embedding, và mỗi lần ghi item trên một collection có text truy xuất được đều reconcile lại các chunk của item đó. Indexer (`apps/cms/src/services/retrieval-index.ts`) giới hạn chi phí đó như sau:
 
 - **Phát hiện thay đổi.** Mỗi chunk đã embedding được lưu trong `lumibase_retrieval_embeddings` (migration `0059_retrieval_embedding_cache`) cùng SHA-256 của text và `model@dimensions` đã dùng. Chunk có hash và version còn khớp thì dùng lại vector; chỉ text mới hoặc đã đổi mới được gửi tới provider, và các text giống hệt nhau chỉ gửi một lần. Vector được lưu ngay khi provider trả lời, trước khi ghi vào engine, nên job bị queue retry sau khi engine lỗi không phải trả tiền lại.
-- **Budget.** Mỗi lần gọi embedding, cả tài liệu lẫn query, đều bị trừ vào quota embedding của site trước khi gửi (`apps/cms/src/services/embedding-quota.ts`): `AI_SITE_EMBEDDING_REQUESTS_PER_HOUR` (mặc định `2000`) và `AI_SITE_EMBEDDING_TOKENS_PER_DAY` (mặc định `5000000`). Site có thể siết chặt cả hai trong setting `aiEmbedding` (`requestsPerHour`, `budgetPerDay`), không bao giờ nới rộng; `0` là tắt embedding. Bộ đếm dùng phép tăng nguyên tử của cache runtime; nếu cache không dùng được thì lời gọi bị từ chối. Token được giữ chỗ theo ước tính (ký tự ASCII tính 4 ký tự một token, mọi ký tự khác tính một token) và chốt theo số token provider báo về, nếu provider có báo. Các lần từ chối được đếm trong `lumibase_ai_embedding_refusals_total`.
+- **Budget.** Mỗi lần gọi embedding, cả tài liệu lẫn query, đều bị trừ vào quota embedding của site trước khi gửi (`apps/cms/src/services/embedding-quota.ts`): `AI_SITE_EMBEDDING_REQUESTS_PER_HOUR` (mặc định `2000`) và `AI_SITE_EMBEDDING_TOKENS_PER_DAY` (mặc định `5000000`). Site có thể siết chặt cả hai trong setting `aiEmbedding` (`requestsPerHour`, `budgetPerDay`), không bao giờ nới rộng; `0` là tắt embedding. Embedding query dùng bộ đếm riêng với cùng giới hạn, nên lưu lượng tìm kiếm không thể tiêu hết budget giữ cho index cập nhật. Một request đơn lẻ vượt budget trong ngày sẽ được chia nhỏ và thử lại trước khi bị từ chối. Bộ đếm dùng phép tăng nguyên tử của cache runtime; nếu cache không dùng được thì lời gọi bị từ chối. Token được giữ chỗ theo ước tính (ký tự ASCII tính 4 ký tự một token, mọi ký tự khác tính một token) và chốt theo số token provider báo về, nếu provider có báo. Các lần từ chối được đếm trong `lumibase_ai_embedding_refusals_total`.
 - **Bị từ chối thì giảm chất lượng, không xóa.** Khi quota từ chối một lời gọi, revision hiện tại của item vẫn được index: chunk giữ vector đã có trong cache, phần còn lại được ghi không có vector, nên item vẫn tìm được theo lexical. Job không bị đánh dấu lỗi. Worker ghi log `retrieval embedding refused by the site budget` kèm mã (`AI_EMBEDDING_QUOTA_EXCEEDED`, `AI_EMBEDDING_BUDGET_EXCEEDED` hoặc `AI_EMBEDDING_QUOTA_UNAVAILABLE`) và kết quả, được đếm trong `lumibase_retrieval_embedding_deferrals_total`:
-  - `requeued`: một job `retrieval:reconcile` có delay bổ sung vector sau khi cửa sổ reset (cộng thêm jitter, mỗi lần hoãn tối đa 12 giờ), tối đa 4 lần trong một chuỗi;
+  - `requeued`: một job `retrieval:reconcile` có delay bổ sung vector sau khi cửa sổ reset (cộng thêm jitter), tối đa 4 lần trong một chuỗi. Mỗi lần giao hàng bị hoãn tối đa 12 giờ; job đến trước khi cửa sổ reset sẽ chờ tiếp mà không tốn một lần thử;
   - `deduplicated`: item đã có job đang chờ (mỗi item một job, dù được ghi bao nhiêu lần);
-  - `dropped`: chờ cũng không giúp được (giới hạn `0`, hoặc một lời gọi lớn hơn cả budget trong ngày); lần sửa item kế tiếp sẽ thử lại;
+  - `dropped`: chờ cũng không giúp được (giới hạn `0`, hoặc một đoạn text lớn hơn cả budget trong ngày);
   - `exhausted`: chuỗi đã hết 4 lần thử.
+
+  Sau `dropped` hoặc `exhausted`, lần sửa item kế tiếp sẽ thử lại, và `lumibase reindex --retrieval [--site <id>] [--collection <name>]` dựng lại chỉ mục chunk: chunk không đổi dùng lại vector đã cache, chỉ phần còn thiếu mới được embedding, và vẫn trừ vào cùng budget.
 - **Giới hạn.** Mỗi item được index tối đa 16 field text, 32 chunk mỗi field và tổng cộng 128 chunk; mỗi request tới provider mang tối đa 96 text. Một lần bulk create hoặc update xếp một job `retrieval:reconcile` cho mỗi collection và mỗi 100 item, để text của chúng được embedding chung trong ít request nhất có thể (nếu không xếp được job đó thì chuyển sang một job cho mỗi item). Một lần reconcile embedding và ghi tối đa 1024 chunk mỗi đợt.
 
 Retry: queue `content-indexing` giao một job lỗi tổng cộng 3 lần trên cả hai runtime (Cloudflare `max_retries = 2`, sau đó vào dead-letter queue; Docker BullMQ `attempts: 3` với backoff lũy thừa).

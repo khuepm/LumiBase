@@ -88,6 +88,17 @@ describe('document embedding budget wiring', () => {
     });
   });
 
+  it('every .rerank( call in production code is pinned (reranking is not budgeted yet)', () => {
+    const counts = Object.fromEntries(sources
+      .map((f) => [f.rel, (code(f.source).match(/\.rerank\(/g) ?? []).length] as const)
+      .filter(([, n]) => n > 0));
+    expect(counts).toEqual({
+      'services/ai-provider-resolution.ts': 1,
+      // `this.rerank(` (the method) and the provider call inside it. Follow-up: charge it.
+      'services/retrieval-service.ts': 2,
+    });
+  });
+
   it('embedding providers are only built by the provider seam', () => {
     expect(codeFilesMatching(/\bcreateEmbeddingProvider\s*\(/)).toEqual([
       'services/ai-provider-resolution.ts',
