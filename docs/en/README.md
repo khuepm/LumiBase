@@ -41,7 +41,7 @@ Technical documentation for LumiBase — an Edge-native **Content Operating Syst
 - [agent-setup/](./agent-setup/) — The hub page for setting up AI agents for LumiBase.
 - [agent-setup/prompt.md](./agent-setup/prompt.md) — Machine-readable instructions for agents to fetch and execute directly.
 - [agent-setup/claude-code.md](./agent-setup/claude-code.md) · [cursor.md](./agent-setup/cursor.md) · [github-copilot.md](./agent-setup/github-copilot.md) · [codex.md](./agent-setup/codex.md) · [windsurf.md](./agent-setup/windsurf.md) — Per-agent guides.
-- [llms.txt](../llms.txt) — Index of all docs for LLMs. [en/llms.txt](./llms.txt) — Index of the English docs.
+- [llms.txt](https://docs.lumibase.dev/llms.txt) — Index of all docs for LLMs. [en/llms.txt](https://docs.lumibase.dev/en/llms.txt) — Index of the English docs.
 
 ## Documentation structure
 
@@ -73,9 +73,9 @@ Technical documentation for LumiBase — an Edge-native **Content Operating Syst
   - [cloudflare-auth.md](./features/cloudflare-auth.md) — Logto/Cloudflare auth integration.
 - **Content OS (v0.5 — AI-native)** (`ai-native-vision.md` + `.kiro/specs/content-os/`)
   - [ai-native-vision.md](./ai-native-vision.md) — The vision & 7 principles: intent-driven, reconciliation loop, trust gradient (L0–L4), tenant constitution, provenance-first, multi-agent newsroom, Studio as Mission Control.
-  - [.kiro/specs/content-os/requirements.md](../../.kiro/specs/content-os/requirements.md) — 17 EARS requirements (provenance, real skills, queued runs, MCP server, content intents/SLO, trust ledger, veto window, kill switch, constitution, agent org).
-  - [.kiro/specs/content-os/design.md](../../.kiro/specs/content-os/design.md) — Architecture, new tables/columns (migrations `0019`–`0027`), the control loop, evaluator pinning.
-  - [.kiro/specs/content-os/tasks.md](../../.kiro/specs/content-os/tasks.md) — 20 task groups across modules A–E.
+  - [.kiro/specs/content-os/requirements.md](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/content-os/requirements.md) — 17 EARS requirements (provenance, real skills, queued runs, MCP server, content intents/SLO, trust ledger, veto window, kill switch, constitution, agent org).
+  - [.kiro/specs/content-os/design.md](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/content-os/design.md) — Architecture, new tables/columns (migrations `0019`–`0027`), the control loop, evaluator pinning.
+  - [.kiro/specs/content-os/tasks.md](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/content-os/tasks.md) — 20 task groups across modules A–E.
 - **Advanced features (POST-GA / Dual-runtime)** (`features/`)
   - [ai-copilot.md](./features/ai-copilot.md) — AI Chat + Human-in-the-Loop approvals (Studio Copilot).
   - [agent-harness-layer.md](./features/agent-harness-layer.md) — Agent goals, runs, tools, memory, approvals, artifacts, evaluations, and app generation governance.
@@ -110,7 +110,7 @@ Technical documentation for LumiBase — an Edge-native **Content Operating Syst
 - **API**
   - [api/hono-api-spec.md](./api/hono-api-spec.md) — Standardized REST/WS endpoints with full request/response examples.
 - **UI Studio**
-  - [ui/README.md](../ui/README.md) — Spec for the redesigned LumiBase Studio and detailed screen specifications.
+  - [ui/README.md](https://github.com/khuepm/lumibase/blob/main/docs/ui/README.md) — Spec for the redesigned LumiBase Studio and detailed screen specifications.
   - [en/ui/studio-ui-spec.md](./ui/studio-ui-spec.md) — Original page structure, modules, layouts, components, and state.
 - **Deployment** (`deployment/`)
   - [deployment/overview.md](./deployment/overview.md) — Overview of the Cloudflare Workers, Cloudflare Pages, and Docker targets.

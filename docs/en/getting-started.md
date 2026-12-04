@@ -1,10 +1,10 @@
 ---
-version: 11
-lastUpdated: 2026-11-15T18:05:23.927Z
+version: 12
+lastUpdated: 2026-12-04T05:51:18.747Z
 sourceLang: en
-contentHash: 7f3f8abe9f146aab
-codeVerified: 2026-11-15T18:05:23.927Z
-codeVerifiedHash: 7f3f8abe9f146aab
+contentHash: 14bbb0e0c1a2accf
+codeVerified: 2026-12-04T05:51:18.747Z
+codeVerifiedHash: 14bbb0e0c1a2accf
 codeVerifiedClaims: 8
 ---
 
@@ -40,7 +40,7 @@ The same package carries the CLI, so there is nothing extra to add for
 repository that installs it *purely* to run `lumibase types --check` in CI and
 never imports the client — there the CLI is build tooling, not runtime code.
 
-> **Package:** [`create-lumibase`](../../packages/create-lumibase) ·
+> **Package:** [`create-lumibase`](https://github.com/khuepm/lumibase/tree/main/packages/create-lumibase) ·
 > **Published as:** `create-lumibase` on npm ·
 > **Node:** `>= 22`
 
@@ -168,7 +168,7 @@ my-blog/
 ```
 
 The demo `posts` resource follows the project's
-[non-negotiable rules](../../CLAUDE.md): `nanoid()` IDs, a `site_id` column on
+[non-negotiable rules](https://github.com/khuepm/lumibase/blob/main/CLAUDE.md): `nanoid()` IDs, a `site_id` column on
 every domain table, the `{ data }` / `{ errors }` response envelope, and Zod
 request validation.
 

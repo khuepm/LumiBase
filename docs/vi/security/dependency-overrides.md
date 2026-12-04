@@ -1,13 +1,13 @@
 ---
-version: 16
-lastUpdated: 2026-12-02T12:33:28.995Z
+version: 17
+lastUpdated: 2026-12-04T05:51:19.969Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b1081f57ca2be30f
+sourceHash: 3b544485d2f2298e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-02T12:33:28.995Z
-codeVerifiedHash: b1081f57ca2be30f
+codeVerified: 2026-12-04T05:51:19.969Z
+codeVerifiedHash: 3b544485d2f2298e
 codeVerifiedClaims: 8
 ---
 
@@ -17,8 +17,8 @@ Tài liệu này theo dõi mọi pin `overrides`, patch `patchedDependencies` v�
 `auditConfig.ignoreGhsas`: lý do mỗi mục tồn tại, và điều kiện để có thể gỡ bỏ an toàn.
 
 **Cả ba đều được khai hai lần, có chủ đích.** pnpm 9 — bản đang pin — đọc chúng từ key
-`pnpm` trong [`package.json`](../../../package.json) gốc. pnpm 10+ lại đọc từ
-[`pnpm-workspace.yaml`](../../../pnpm-workspace.yaml), và chỉ cảnh báo một dòng về key
+`pnpm` trong [`package.json`](https://github.com/khuepm/lumibase/blob/main/package.json) gốc. pnpm 10+ lại đọc từ
+[`pnpm-workspace.yaml`](https://github.com/khuepm/lumibase/blob/main/pnpm-workspace.yaml), và chỉ cảnh báo một dòng về key
 trong `package.json` trước khi bỏ qua nó. Giữ cả hai nghĩa là một lần nâng pnpm trong
 tương lai sẽ không âm thầm làm mất các override bảo mật, patch `gray-matter`, hay audit
 ignore (#295). `pnpm settings:check` sẽ fail CI khi hai bản lệch nhau; khi nào bỏ hỗ trợ
@@ -36,11 +36,11 @@ pnpm 9 thì xoá key `pnpm` khỏi `package.json` cùng với script đó.
   workspace, bao gồm cả các transitive dependency vốn yêu cầu một range khác (thường là
   range dính lỗ hổng).
 - **`patchedDependencies`** áp một source patch cục bộ vào package đã cài. Patch nằm
-  trong [`patches/`](../../../patches/) và được tham chiếu theo phiên bản chính xác.
+  trong [`patches/`](https://github.com/khuepm/lumibase/tree/main/patches) và được tham chiếu theo phiên bản chính xác.
   Tạo lại bằng `pnpm patch <pkg>@<version>` → sửa → `pnpm patch-commit <dir>`.
 - **`auditConfig.ignoreGhsas`** loại một advisory cụ thể khỏi cổng
   `pnpm audit --prod --audit-level high` trong
-  [`ci.yml`](../../../.github/workflows/ci.yml). **Chỉ** dùng khi advisory đó về mặt cấu
+  [`ci.yml`](https://github.com/khuepm/lumibase/blob/main/.github/workflows/ci.yml). **Chỉ** dùng khi advisory đó về mặt cấu
   trúc không áp dụng được vào cách ta tiêu thụ package và không có bản đã vá nào cài
   được — tuyệt đối không dùng để dập một rủi ro thật. Mỗi mục cần một dòng ở bảng dưới.
 
@@ -94,7 +94,7 @@ resolution / patch hash mới, rồi `pnpm settings:check` để xác nhận hai
 - **Không có action nào để chạy.** Tác động của advisory là *thực thi action*; trình xem
   docs chỉ đọc, không định nghĩa route `action`, `Form`, `useFetcher`, hay `useSubmit`.
 - **Không có server lúc chạy.** `pnpm build` render ra HTML tĩnh rồi xoá bundle SSR
-  (`&& rm -rf dist-ssr` trong [`apps/docs/package.json`](../../../apps/docs/package.json)),
+  (`&& rm -rf dist-ssr` trong [`apps/docs/package.json`](https://github.com/khuepm/lumibase/blob/main/apps/docs/package.json)),
   nên artifact đã deploy không còn bề mặt xử lý request nào cho CSRF nhắm vào.
 
 **Vì sao không nâng thẳng được.** Range đã vá của advisory là `>=8.3.0`, còn
@@ -160,7 +160,7 @@ Kiểm bằng `cargo tree -i glib` sau khi bump `tauri`.
 
 ## Registry patches
 
-### `gray-matter@4.0.3` → [`patches/gray-matter@4.0.3.patch`](../../../patches/gray-matter@4.0.3.patch)
+### `gray-matter@4.0.3` → [`patches/gray-matter@4.0.3.patch`](https://github.com/khuepm/lumibase/blob/main/patches/gray-matter@4.0.3.patch)
 
 **Nó làm gì:** viết lại YAML engine của gray-matter
 (`lib/engines.js`) từ `yaml.safeLoad` / `yaml.safeDump` (đã bị gỡ) sang
@@ -172,7 +172,7 @@ js-yaml 4.x (nơi `load`/`dump` an toàn mặc định — và `safeLoad` là st
 override `js-yaml@<4.3.2: ^4.3.2` (ở trên) nâng js-yaml toàn cây để vá
 [CVE-2026-53550](https://github.com/advisories/GHSA-h67p-54hq-rp68), gray-matter sẽ crash
 lúc parse nếu không có patch này. gray-matter chỉ được dùng ở thời điểm build/dev trong
-[`apps/docs`](../../../apps/docs/src/plugins/vite-plugin-docs-loader.ts) để parse front
+[`apps/docs`](https://github.com/khuepm/lumibase/blob/main/apps/docs/src/plugins/vite-plugin-docs-loader.ts) để parse front
 matter Markdown thuộc repo (tin cậy).
 
 **Gỡ khi:** `gray-matter` phát hành bản tương thích js-yaml `>=4.2.0` (khi đó bỏ cả nhu cầu
@@ -196,7 +196,7 @@ trong khoảng đó đều sai, và không gate nào nói ra.
 
 `pnpm settings:check` không bắt được class này: hai bản khai override khớp nhau
 hoàn hảo — chúng chỉ cùng sai so với manifest. Nên
-[`scripts/check-override-drift.mjs`](../../../scripts/check-override-drift.mjs)
+[`scripts/check-override-drift.mjs`](https://github.com/khuepm/lumibase/blob/main/scripts/check-override-drift.mjs)
 fail CI khi range của một override không giao với range mà một workspace package
 khai trực tiếp. Override không có khai báo trực tiếp ở đâu cả thì được bỏ qua,
 vì đó chính là cách dùng đúng của một override bảo mật.
@@ -204,7 +204,7 @@ vì đó chính là cách dùng đúng của một override bảo mật.
 Guard này dependency-free cùng lý do với script parity: kiểm tra install
 settings thì không được phụ thuộc vào một lần install thành công. Phần range
 logic được phủ bởi
-[`scripts/__tests__/check-override-drift.test.mjs`](../../../scripts/__tests__/check-override-drift.test.mjs)
+[`scripts/__tests__/check-override-drift.test.mjs`](https://github.com/khuepm/lumibase/blob/main/scripts/__tests__/check-override-drift.test.mjs)
 (`pnpm scripts:test`), gồm chính ca vite, để guard không âm thầm thoái hoá thành
 một guard luôn-xanh.
 
