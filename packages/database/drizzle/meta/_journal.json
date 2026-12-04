@@ -414,6 +414,13 @@
       "when": 1797321600000,
       "tag": "0058_retrieval_vectors",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1797408000000,
+      "tag": "0059_retrieval_embedding_cache",
+      "breakpoints": true
     }
   ]
 }

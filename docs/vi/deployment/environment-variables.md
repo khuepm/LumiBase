@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 31
-lastUpdated: 2026-11-30T21:11:49.968Z
+version: 32
+lastUpdated: 2026-12-04T14:02:39.422Z
 sourceLang: en
 translatedFrom: en
-sourceHash: cd108aac2ccf3ba0
+sourceHash: 9091c8f6e3c4af5f
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-30T21:11:49.968Z
-codeVerifiedHash: cd108aac2ccf3ba0
+codeVerified: 2026-12-04T14:02:39.422Z
+codeVerifiedHash: 9091c8f6e3c4af5f
 codeVerifiedClaims: 110
 ---
 
@@ -237,6 +237,8 @@ Cấu hình tách khỏi `LLM_PROVIDER`. Mọi lời gọi model — generation,
 | `LUMIBASE_RETRIEVAL_INDEX` | ✗ | `true` bật chỉ mục chunk cho retrieval, do consumer `content-indexing` duy trì, và cho `aiContentAssist` lấy mẫu theo độ liên quan. Cần MeiliSearch. Mặc định tắt. |
 | `LUMIBASE_RETRIEVAL_ENGINE` | ✗ | `meili` (mặc định) hoặc `pgvector`. `pgvector` lưu chunk trong PostgreSQL (cần extension `vector` và migration 0058) và không cần MeiliSearch. |
 | `RETRIEVAL_INDEX_DESTINATION` | ✗ | Mã đích của search engine khi nó được host bên ngoài deployment. Khi đó việc index còn cần thêm grant `transfer` tới đích này. |
+| `AI_SITE_EMBEDDING_REQUESTS_PER_HOUR` | ✗ | Mức trần của nền tảng cho số lần gọi provider để embedding tài liệu mỗi site mỗi giờ (mặc định `2000`, khoảng 0–1000000). Indexer retrieval trừ quota cho mỗi lần gọi trước khi gửi; vượt mức thì các item bị hoãn (ghi log `AI_EMBEDDING_QUOTA_EXCEEDED`, xếp hàng lại cho giờ kế tiếp). Site chỉ có thể siết chặt hơn bằng `aiEmbedding.requestsPerHour`. |
+| `AI_SITE_EMBEDDING_TOKENS_PER_DAY` | ✗ | Mức trần của nền tảng cho số token đầu vào ước tính khi embedding tài liệu mỗi site mỗi ngày UTC (mặc định `5000000`, khoảng 0–1000000000). Vượt mức → `AI_EMBEDDING_BUDGET_EXCEEDED`, các item bị hoãn sang ngày UTC kế tiếp. Site chỉ có thể siết chặt hơn bằng `aiEmbedding.budgetPerDay`. Bộ đếm nằm trong cache của runtime; nếu cache không dùng được thì embedding bị từ chối (`AI_EMBEDDING_QUOTA_UNAVAILABLE`). |
 
 Nội dung nào được index hay được gửi tới provider là policy theo từng site (setting `aiRetrieval`), không phải biến môi trường. Không có setting này thì field `none` và `internal` được index và không có gì được gửi ra provider bên ngoài.
 

@@ -10,7 +10,16 @@ import type { Database } from '@lumibase/database';
 import type { RuntimeContext, SearchProvider } from '@lumibase/runtime';
 import { backgroundUsageSource, runWithUsageScope, usageEnabled } from '../platform/usage';
 import { backgroundAiScope, resolveEmbedding } from './ai-provider-resolution';
-import { reconcileRetrievalItem, type ChunkEmbedder, type ItemRef, type RetrievalIndexerDeps } from './retrieval-index';
+import { embeddingBudgetForJob, withEmbeddingQuota } from './embedding-quota';
+import { PgEmbeddingCache } from './retrieval-embedding-cache';
+import {
+  reconcileRetrievalItem,
+  reconcileRetrievalItems,
+  type ChunkEmbedder,
+  type ItemRef,
+  type ReconcileBatchResult,
+  type RetrievalIndexerDeps,
+} from './retrieval-index';
 import { readRetrievalPolicy } from './retrieval-policy';
 import { PgVectorStore } from './retrieval-vector-store';
 
@@ -49,6 +58,7 @@ export function createRetrievalIndexer(input: {
   return {
     db: input.db,
     ...(input.search ? { search: input.search } : { vectorStore: new PgVectorStore(input.db) }),
+    embeddingCache: new PgEmbeddingCache(input.db),
     configured: input.configured ?? new Set<string>(),
     policyFor: (siteId) => readRetrievalPolicy(input.db, siteId, input.env),
     embedderFor: async (siteId): Promise<ChunkEmbedder | null> => {
@@ -58,12 +68,16 @@ export function createRetrievalIndexer(input: {
       const resolved = await resolveEmbedding(scope, 'document-embedding');
       if (!resolved) return null;
       const { route, provider } = resolved;
-      return {
+      // Every document-embedding call is charged to the site's embedding
+      // budget BEFORE the provider is called; no cache or an unreadable limit
+      // refuses it (fail closed). `embedding-quota.wiring.test.ts` pins this.
+      const budget = embeddingBudgetForJob({ db: input.db, siteId, cache: runtime.cache, env: input.env });
+      return withEmbeddingQuota({
         model: provider.model,
         dimensions: provider.dimensions,
         destinationId: route.destinationId,
-        embed: (texts) => provider.embed(texts),
-      };
+        embed: (texts: string[]) => provider.embed(texts),
+      }, budget);
     },
   };
 }
@@ -82,4 +96,21 @@ export async function reconcileInUsageScope(
     backgroundUsageSource({ runtime: runtime as RuntimeContext, db: deps.db, siteId: ref.siteId }),
     async () => { await reconcileRetrievalItem(deps, ref); },
   );
+}
+
+/** Reconcile several items of one collection inside a usage scope for their site. */
+export async function reconcileItemsInUsageScope(
+  deps: RetrievalIndexerDeps,
+  siteId: string,
+  collection: string,
+  ids: readonly string[],
+  runtime: Partial<RuntimeContext> = {},
+): Promise<ReconcileBatchResult> {
+  if (!usageEnabled()) return reconcileRetrievalItems(deps, siteId, collection, ids);
+  let result: ReconcileBatchResult | undefined;
+  await runWithUsageScope(
+    backgroundUsageSource({ runtime: runtime as RuntimeContext, db: deps.db, siteId }),
+    async () => { result = await reconcileRetrievalItems(deps, siteId, collection, ids); },
+  );
+  return result!;
 }

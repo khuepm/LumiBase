@@ -25,6 +25,26 @@
  *  - **Retry.** Failures propagate to the queue, which retries the job.
  *  - **Rebuild.** {@link rebuildRetrievalIndex} reconciles every live item and
  *    removes chunks of items that no longer exist.
+ *
+ * Cost (security hardening; every vector is a paid provider call):
+ *
+ *  - **Change detection.** Each embedded chunk is cached in
+ *    `lumibase_retrieval_embeddings` with the SHA-256 of its text and the
+ *    `model@dimensions` version ({@link EmbeddingCache}). A chunk whose hash and
+ *    version still match reuses its vector; only new or changed text goes to
+ *    the provider. The cache is written right after the provider answers and
+ *    BEFORE the engine write, so a job retried after an engine failure does
+ *    not pay again.
+ *  - **Budget.** The embedder the indexer gets is charged to the site's
+ *    embedding quota before every call (`embedding-quota.ts`); a refusal
+ *    defers the items ({@link ReconcileBatchResult.deferred}) instead of
+ *    failing the job, so the queue does not retry it in a loop.
+ *  - **Bounds.** At most {@link MAX_INDEXED_FIELDS_PER_ITEM} fields,
+ *    {@link MAX_CHUNKS_PER_FIELD} chunks per field and
+ *    {@link MAX_CHUNKS_PER_ITEM} chunks in all are indexed per item, and a
+ *    provider request carries at most {@link MAX_TEXTS_PER_EMBED_REQUEST}
+ *    texts. {@link reconcileRetrievalItems} embeds the chunks of many items (a
+ *    bulk write) in as few requests as that allows.
  */
 
 import type { SearchIndexSettings, SearchProvider } from '@lumibase/runtime';
@@ -32,13 +52,24 @@ import { searchIndexName } from '@lumibase/runtime';
 import { isRichTextDocument, richTextToPlainText } from '@lumibase/contracts/richtext';
 import type { RetrievalDataClass } from '@lumibase/contracts/platform';
 import { collections, fields as fieldsTable, items, scopeSite, type Database } from '@lumibase/database';
-import { and, asc, eq, gt, isNull } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull } from 'drizzle-orm';
+import { isEmbeddingQuotaError, type EmbeddingQuotaError } from './embedding-quota';
 import { fieldDataClasses, mayIndex, mayTransfer, type RetrievalPolicy } from './retrieval-policy';
 
 /** Characters per chunk. Paragraphs are kept whole when they fit. */
 export const CHUNK_MAX_CHARS = 1200;
 /** Chunks per item and field; text beyond it is not indexed. */
 export const MAX_CHUNKS_PER_FIELD = 32;
+/** Text fields indexed per item, in field order; further fields are not indexed. */
+export const MAX_INDEXED_FIELDS_PER_ITEM = 16;
+/** Chunks per item over all its fields (~150k characters); text beyond it is not indexed. */
+export const MAX_CHUNKS_PER_ITEM = 128;
+/**
+ * Texts per embedding provider request. Below every supported provider's
+ * input limit (Workers AI: 100; Voyage: 1000; OpenAI: 2048), and at
+ * {@link CHUNK_MAX_CHARS} per text well inside their per-request token limits.
+ */
+export const MAX_TEXTS_PER_EMBED_REQUEST = 96;
 
 export function retrievalIndexName(siteId: string, collection: string): string {
   return `${searchIndexName(siteId, collection)}__rag`;
@@ -129,14 +160,19 @@ export function chunkText(text: string, max = CHUNK_MAX_CHARS): string[] {
   return chunks;
 }
 
-async function sha256Hex(input: string): Promise<string> {
+export async function sha256Hex(input: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** Deterministic, engine-safe id: item ids are caller-chosen and may hold any character. */
-export async function chunkId(itemId: string, field: string, position: number): Promise<string> {
-  return `c_${(await sha256Hex(`${itemId}\u0000${field}\u0000${position}`)).slice(0, 40)}`;
+/**
+ * Deterministic, engine-safe id: item ids are caller-chosen and may hold any
+ * character. The collection is part of it: the pgvector store keys chunks by
+ * `(site_id, id)` across collections, and an item id freed in one collection
+ * can be reused in another while the first one's chunks still exist.
+ */
+export async function chunkId(collection: string, itemId: string, field: string, position: number): Promise<string> {
+  return `c_${(await sha256Hex(`${collection}\u0000${itemId}\u0000${field}\u0000${position}`)).slice(0, 40)}`;
 }
 
 /** Quote a value for a Meilisearch filter. */
@@ -173,16 +209,26 @@ export async function buildItemChunks(
   policy: RetrievalPolicy,
 ): Promise<RetrievalChunk[]> {
   const chunks: RetrievalChunk[] = [];
+  let indexedFields = 0;
   for (const field of itemFields) {
     if (field.encrypted || !field.searchable || !TEXT_TYPES.has(field.type)) continue;
     const dataClasses = fieldDataClasses(field);
     if (!mayIndex(policy, dataClasses)) continue;
     const text = fieldText(item.data[field.name]);
     if (!text) continue;
-    const parts = chunkText(text).slice(0, MAX_CHUNKS_PER_FIELD);
+    if (indexedFields >= MAX_INDEXED_FIELDS_PER_ITEM) {
+      console.warn('[retrieval-index] item has more text fields than are indexed; the rest are skipped', {
+        siteId: item.siteId, collection: item.collection, max: MAX_INDEXED_FIELDS_PER_ITEM,
+      });
+      break;
+    }
+    indexedFields += 1;
+    if (chunks.length >= MAX_CHUNKS_PER_ITEM) break;
+    const room = MAX_CHUNKS_PER_ITEM - chunks.length;
+    const parts = chunkText(text).slice(0, Math.min(MAX_CHUNKS_PER_FIELD, room));
     for (const [position, part] of parts.entries()) {
       chunks.push({
-        id: await chunkId(item.itemId, field.name, position),
+        id: await chunkId(item.collection, item.itemId, field.name, position),
         item: item.itemId,
         collection: item.collection,
         field: field.name,
@@ -198,25 +244,94 @@ export async function buildItemChunks(
   return chunks;
 }
 
+/** A cached vector of one chunk (`lumibase_retrieval_embeddings`). */
+export interface EmbeddingCacheEntry {
+  /** Chunk id. */
+  id: string;
+  collection: string;
+  itemId: string;
+  /** SHA-256 hex of the chunk text. */
+  contentHash: string;
+  /** `model@dimensions`. */
+  vectorVersion: string;
+  embedding: number[];
+}
+
+/**
+ * Where computed vectors are kept between jobs, so unchanged text is never
+ * embedded twice. Every method is scoped to one site.
+ */
+export interface EmbeddingCache {
+  load(siteId: string, chunkIds: readonly string[]): Promise<Map<string, EmbeddingCacheEntry>>;
+  store(siteId: string, entries: readonly EmbeddingCacheEntry[]): Promise<void>;
+  /** Drop an item's entries except `keep` (all of them when `keep` is empty). */
+  prune(siteId: string, collection: string, itemId: string, keep: readonly string[]): Promise<void>;
+}
+
+export function vectorVersionOf(embedder: Pick<ChunkEmbedder, 'model' | 'dimensions'>): string {
+  return `${embedder.model}@${embedder.dimensions}`;
+}
+
 /**
  * Attach vectors to the chunks whose data classes may go to the embedder's
- * destination (B179); the others get an explicit `null`. Returns how many were
- * embedded. Vectors are versioned `model@dimensions`.
+ * destination (B179); the others get no vector. Returns how many have one.
+ * Vectors are versioned `model@dimensions`.
+ *
+ * With a `cache`, a chunk whose text hash and vector version match a cached
+ * entry reuses it; only the rest go to the provider, identical texts once, at
+ * most {@link MAX_TEXTS_PER_EMBED_REQUEST} per request, and each answer is
+ * cached before the next request (so a refusal or failure mid-way keeps what
+ * was already paid for). The chunks may belong to several items of one site.
  */
 export async function embedChunks(
   chunks: RetrievalChunk[],
   policy: RetrievalPolicy,
   embedder: ChunkEmbedder,
+  cache?: EmbeddingCache | null,
 ): Promise<number> {
   const name = embedderName(embedder.model, embedder.dimensions);
+  const version = vectorVersionOf(embedder);
   const eligible = chunks.filter((c) => mayTransfer(policy, c.dataClasses, embedder.destinationId));
-  const vectors = eligible.length > 0 ? await embedder.embed(eligible.map((c) => c.text)) : [];
-  const byId = new Map(eligible.map((c, i) => [c.id, vectors[i]!]));
+  const hashes = await Promise.all(eligible.map((c) => sha256Hex(c.text)));
+  const cached = cache && eligible.length > 0 ? await cache.load(policy.siteId, eligible.map((c) => c.id)) : new Map<string, EmbeddingCacheEntry>();
+  const byId = new Map<string, number[]>();
+  // Texts to embed, once per distinct text: hash → chunks that need it.
+  const pending = new Map<string, { text: string; chunks: RetrievalChunk[] }>();
+  eligible.forEach((chunk, i) => {
+    const hash = hashes[i]!;
+    const entry = cached.get(chunk.id);
+    if (entry && entry.contentHash === hash && entry.vectorVersion === version && entry.embedding.length === embedder.dimensions) {
+      byId.set(chunk.id, entry.embedding);
+      return;
+    }
+    const slot = pending.get(hash);
+    if (slot) slot.chunks.push(chunk);
+    else pending.set(hash, { text: chunk.text, chunks: [chunk] });
+  });
+  const todo = [...pending.entries()];
+  for (let at = 0; at < todo.length; at += MAX_TEXTS_PER_EMBED_REQUEST) {
+    const batch = todo.slice(at, at + MAX_TEXTS_PER_EMBED_REQUEST);
+    const vectors = await embedder.embed(batch.map(([, slot]) => slot.text));
+    if (vectors.length !== batch.length) {
+      throw new Error(`Embedding provider returned ${vectors.length} vectors for ${batch.length} texts`);
+    }
+    const entries: EmbeddingCacheEntry[] = [];
+    batch.forEach(([hash, slot], i) => {
+      const vector = vectors[i]!;
+      for (const chunk of slot.chunks) {
+        byId.set(chunk.id, vector);
+        entries.push({
+          id: chunk.id, collection: chunk.collection, itemId: chunk.item, contentHash: hash, vectorVersion: version, embedding: vector,
+        });
+      }
+    });
+    if (cache) await cache.store(policy.siteId, entries);
+  }
   let embedded = 0;
   for (const chunk of chunks) {
     const vector = byId.get(chunk.id);
     chunk._vectors = { [name]: { embeddings: vector ? [vector] : [], regenerate: false } };
-    chunk.vectorVersion = vector ? `${embedder.model}@${embedder.dimensions}` : null;
+    chunk.vectorVersion = vector ? version : null;
     if (vector) embedded += 1;
   }
   return embedded;
@@ -263,9 +378,21 @@ export async function syncItemChunks(
   embedder?: ChunkEmbedder | null,
   configured?: Set<string>,
 ): Promise<ChunkSyncResult> {
-  const indexName = retrievalIndexName(item.siteId, item.collection);
   const chunks = await buildItemChunks(item, itemFields, policy);
-  const embedded = embedder ? await embedChunks(chunks, policy, embedder) : 0;
+  if (embedder) await embedChunks(chunks, policy, embedder);
+  return writeItemChunks(search, item, chunks, embedder, configured);
+}
+
+/** Write already built (and embedded) chunks of an item to the Meilisearch chunk index. */
+export async function writeItemChunks(
+  search: SearchProvider,
+  item: ItemSnapshot,
+  chunks: RetrievalChunk[],
+  embedder?: Pick<ChunkEmbedder, 'model' | 'dimensions'> | null,
+  configured?: Set<string>,
+): Promise<ChunkSyncResult> {
+  const indexName = retrievalIndexName(item.siteId, item.collection);
+  const embedded = chunks.filter((c) => c.vectorVersion !== null).length;
   const settingsKey = `${indexName}#${embedder ? embedderName(embedder.model, embedder.dimensions) : 'lexical'}`;
   if (!configured?.has(settingsKey)) {
     await search.configureIndex(indexName, chunkIndexSettings(embedder));
@@ -312,7 +439,9 @@ export async function readIndexableFields(
       searchable: fieldsTable.searchable,
     })
     .from(fieldsTable)
-    .where(and(scopeSite(fieldsTable.siteId, siteId), eq(fieldsTable.collectionId, coll.id)));
+    .where(and(scopeSite(fieldsTable.siteId, siteId), eq(fieldsTable.collectionId, coll.id)))
+    // Field order decides which fields fall under MAX_INDEXED_FIELDS_PER_ITEM: keep it stable.
+    .orderBy(asc(fieldsTable.sortOrder), asc(fieldsTable.name));
   return { collectionId: coll.id, fields: rows };
 }
 
@@ -326,12 +455,16 @@ export interface RetrievalIndexerDeps {
   policyFor(siteId: string): Promise<RetrievalPolicy>;
   /** Document embedder for a site, or null for a lexical-only index. */
   embedderFor?(siteId: string): Promise<ChunkEmbedder | null>;
+  /** Vectors already paid for (`lumibase_retrieval_embeddings`); without it every chunk is embedded. */
+  embeddingCache?: EmbeddingCache;
   configured?: Set<string>;
 }
 
 /** The pgvector store's lifecycle surface (`retrieval-vector-store.ts`). */
 export interface ChunkStore {
   syncItem(item: ItemSnapshot, fields: readonly IndexableField[], policy: RetrievalPolicy, embedder?: ChunkEmbedder | null): Promise<ChunkSyncResult>;
+  /** Write already built (and embedded) chunks of an item and delete the rest. */
+  writeItem(item: ItemSnapshot, chunks: readonly RetrievalChunk[]): Promise<ChunkSyncResult>;
   removeItem(siteId: string, collection: string, itemId: string): Promise<number>;
 }
 
@@ -339,6 +472,7 @@ async function removeEverywhere(deps: RetrievalIndexerDeps, ref: ItemRef): Promi
   let removed = 0;
   if (deps.search) removed += await removeItemChunks(deps.search, ref.siteId, ref.collection, ref.id);
   if (deps.vectorStore) removed += await deps.vectorStore.removeItem(ref.siteId, ref.collection, ref.id);
+  if (deps.embeddingCache) await deps.embeddingCache.prune(ref.siteId, ref.collection, ref.id, []);
   return { indexed: 0, removed, embedded: 0 };
 }
 
@@ -348,33 +482,105 @@ export interface ItemRef {
   id: string;
 }
 
+/** Most item ids one {@link reconcileRetrievalItems} call (and one `retrieval:reconcile` job) carries. */
+export const MAX_RECONCILE_BATCH = 100;
+
+export interface ReconcileBatchResult {
+  /** Per reconciled item id. */
+  results: Map<string, ChunkSyncResult>;
+  /**
+   * Items left as they were because the embedding budget refused the call
+   * (`AI_EMBEDDING_*`). Their old chunks stay, and retrieval drops them as
+   * stale (version check); reconcile them again later. `null`: none.
+   */
+  deferred: { ids: string[]; error: EmbeddingQuotaError } | null;
+}
+
+/**
+ * Bring the chunks of several items of one collection in line with their
+ * current rows, embedding every item's new or changed text together (in as
+ * few provider requests as {@link MAX_TEXTS_PER_EMBED_REQUEST} allows). Safe
+ * to call any number of times, in any order.
+ *
+ * A budget refusal does not throw: the live items are returned as `deferred`
+ * and nothing of theirs is written (vectors paid for before the refusal stay
+ * cached). Any other failure throws, after the items that could be written
+ * were written, so the queue retries the job.
+ */
+export async function reconcileRetrievalItems(
+  deps: RetrievalIndexerDeps,
+  siteId: string,
+  collection: string,
+  itemIds: readonly string[],
+): Promise<ReconcileBatchResult> {
+  const ids = [...new Set(itemIds)];
+  if (ids.length > MAX_RECONCILE_BATCH) {
+    throw new Error(`reconcileRetrievalItems takes at most ${MAX_RECONCILE_BATCH} items, got ${ids.length}`);
+  }
+  const results = new Map<string, ChunkSyncResult>();
+  if (ids.length === 0) return { results, deferred: null };
+  const meta = await readIndexableFields(deps.db, siteId, collection);
+  if (!meta) {
+    for (const id of ids) results.set(id, await removeEverywhere(deps, { siteId, collection, id }));
+    return { results, deferred: null };
+  }
+  const rows = await deps.db
+    .select({ id: items.id, data: items.data, version: items.version, status: items.status, deletedAt: items.deletedAt })
+    .from(items)
+    .where(and(scopeSite(items.siteId, siteId), eq(items.collectionId, meta.collectionId), inArray(items.id, ids)));
+  const live = new Map(rows.filter((r) => !r.deletedAt).map((r) => [r.id, r]));
+  for (const id of ids) {
+    if (!live.has(id)) results.set(id, await removeEverywhere(deps, { siteId, collection, id }));
+  }
+  if (live.size === 0) return { results, deferred: null };
+
+  const policy = await deps.policyFor(siteId);
+  const embedder = deps.embedderFor ? await deps.embedderFor(siteId) : null;
+  const built: Array<{ snapshot: ItemSnapshot; chunks: RetrievalChunk[] }> = [];
+  for (const id of ids) {
+    const row = live.get(id);
+    if (!row) continue;
+    const snapshot: ItemSnapshot = {
+      siteId, collection, itemId: id, version: row.version, status: row.status,
+      data: (row.data ?? {}) as Record<string, unknown>,
+    };
+    built.push({ snapshot, chunks: await buildItemChunks(snapshot, meta.fields, policy) });
+  }
+  if (embedder) {
+    try {
+      await embedChunks(built.flatMap((b) => b.chunks), policy, embedder, deps.embeddingCache);
+    } catch (err) {
+      if (!isEmbeddingQuotaError(err)) throw err;
+      return { results, deferred: { ids: built.map((b) => b.snapshot.itemId), error: err } };
+    }
+  }
+  let failure: unknown = null;
+  for (const { snapshot, chunks } of built) {
+    try {
+      let result: ChunkSyncResult = { indexed: 0, removed: 0, embedded: 0 };
+      if (deps.search) result = await writeItemChunks(deps.search, snapshot, chunks, embedder, deps.configured);
+      if (deps.vectorStore) result = await deps.vectorStore.writeItem(snapshot, chunks);
+      if (deps.embeddingCache) {
+        await deps.embeddingCache.prune(siteId, collection, snapshot.itemId, chunks.filter((c) => c.vectorVersion !== null).map((c) => c.id));
+      }
+      results.set(snapshot.itemId, result);
+    } catch (err) {
+      failure ??= err;
+    }
+  }
+  if (failure) throw failure;
+  return { results, deferred: null };
+}
+
 /**
  * Bring an item's chunks in line with its current row. Safe to call any number
- * of times, in any order, for any job about the item.
+ * of times, in any order, for any job about the item. A budget refusal throws
+ * the {@link EmbeddingQuotaError}.
  */
 export async function reconcileRetrievalItem(deps: RetrievalIndexerDeps, ref: ItemRef): Promise<ChunkSyncResult> {
-  const meta = await readIndexableFields(deps.db, ref.siteId, ref.collection);
-  if (!meta) return removeEverywhere(deps, ref);
-  const [row] = await deps.db
-    .select({ data: items.data, version: items.version, status: items.status, deletedAt: items.deletedAt })
-    .from(items)
-    .where(and(scopeSite(items.siteId, ref.siteId), eq(items.collectionId, meta.collectionId), eq(items.id, ref.id)))
-    .limit(1);
-  if (!row || row.deletedAt) return removeEverywhere(deps, ref);
-  const policy = await deps.policyFor(ref.siteId);
-  const embedder = deps.embedderFor ? await deps.embedderFor(ref.siteId) : null;
-  const snapshot: ItemSnapshot = {
-    siteId: ref.siteId,
-    collection: ref.collection,
-    itemId: ref.id,
-    version: row.version,
-    status: row.status,
-    data: (row.data ?? {}) as Record<string, unknown>,
-  };
-  let result: ChunkSyncResult = { indexed: 0, removed: 0, embedded: 0 };
-  if (deps.search) result = await syncItemChunks(deps.search, snapshot, meta.fields, policy, embedder, deps.configured);
-  if (deps.vectorStore) result = await deps.vectorStore.syncItem(snapshot, meta.fields, policy, embedder);
-  return result;
+  const { results, deferred } = await reconcileRetrievalItems(deps, ref.siteId, ref.collection, [ref.id]);
+  if (deferred) throw deferred.error;
+  return results.get(ref.id) ?? { indexed: 0, removed: 0, embedded: 0 };
 }
 
 /** Reconcile every live item of a collection, then drop chunks of items that are gone. */
@@ -383,10 +589,11 @@ export async function rebuildRetrievalIndex(
   siteId: string,
   collection: string,
   batchSize = 100,
-): Promise<{ items: number; orphansRemoved: number }> {
+): Promise<{ items: number; orphansRemoved: number; deferred: string[] }> {
   const meta = await readIndexableFields(deps.db, siteId, collection);
-  if (!meta) return { items: 0, orphansRemoved: 0 };
+  if (!meta) return { items: 0, orphansRemoved: 0, deferred: [] };
   const live = new Set<string>();
+  const deferred: string[] = [];
   let after: string | null = null;
   for (;;) {
     const rows: Array<{ id: string }> = await deps.db
@@ -401,13 +608,16 @@ export async function rebuildRetrievalIndex(
       .orderBy(asc(items.id))
       .limit(batchSize);
     if (rows.length === 0) break;
-    for (const { id } of rows) {
-      live.add(id);
-      await reconcileRetrievalItem(deps, { siteId, collection, id });
+    for (const { id } of rows) live.add(id);
+    // One batch per page: the page's new text is embedded in as few requests as possible.
+    for (let at = 0; at < rows.length; at += MAX_RECONCILE_BATCH) {
+      const page = rows.slice(at, at + MAX_RECONCILE_BATCH).map((r) => r.id);
+      const result = await reconcileRetrievalItems(deps, siteId, collection, page);
+      if (result.deferred) deferred.push(...result.deferred.ids);
     }
     after = rows[rows.length - 1]!.id;
   }
-  if (!deps.search) return { items: live.size, orphansRemoved: 0 };
+  if (!deps.search) return { items: live.size, orphansRemoved: 0, deferred };
   const indexName = retrievalIndexName(siteId, collection);
   const orphans = new Set<string>();
   for (let offset = 0; ; offset += 1000) {
@@ -423,5 +633,5 @@ export async function rebuildRetrievalIndex(
     if (hits.length < 1000) break;
   }
   if (orphans.size > 0) await deps.search.delete(indexName, [...orphans]);
-  return { items: live.size, orphansRemoved: orphans.size };
+  return { items: live.size, orphansRemoved: orphans.size, deferred };
 }

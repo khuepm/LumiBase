@@ -39,7 +39,12 @@ import {
   type RealtimeProvider,
 } from '@lumibase/runtime';
 import { buildSearchDocument } from './search-document';
-import { searchSnapshotHash, type SearchIndexJob } from './content-indexing-worker';
+import {
+  RETRIEVAL_RECONCILE_JOB,
+  retrievalReconcileJobs,
+  searchSnapshotHash,
+  type SearchIndexJob,
+} from './content-indexing-worker';
 import {
   GEO_OPERATORS,
   GeoFilterError,
@@ -794,6 +799,12 @@ export function buildSort(sort?: string[], types?: FieldTypeMap): SQL[] {
 
 export class ItemService {
   private readonly schemaService: SchemaService;
+  /**
+   * Set while a bulk operation runs: item ids whose retrieval reconcile is
+   * left to one `retrieval:reconcile` job per collection (embedded together),
+   * instead of one per `search:index` job.
+   */
+  private retrievalBatch: Map<string, string[]> | null = null;
   private readonly permissions: PermissionService | null;
   private readonly cryptoService: CryptoService | null;
   /** KEK provider for envelope mode (wrap/unwrap per-record DEKs). */
@@ -2277,7 +2288,24 @@ export class ItemService {
         413,
       );
     }
+    if (op === 'delete' || payload.length === 0 || this.retrievalBatch) {
+      return this.bulkOps(collectionName, op, payload);
+    }
+    this.retrievalBatch = new Map();
+    try {
+      return await this.bulkOps(collectionName, op, payload);
+    } finally {
+      const batch = this.retrievalBatch;
+      this.retrievalBatch = null;
+      await this.enqueueRetrievalBatch(batch);
+    }
+  }
 
+  private async bulkOps(
+    collectionName: string,
+    op: 'create' | 'update' | 'delete',
+    payload: Array<Record<string, unknown>>,
+  ) {
     if (op === 'create' && payload.length > 0) {
       return this.bulkCreate(collectionName, payload);
     }
@@ -2862,6 +2890,12 @@ export class ItemService {
           data,
           dataHash: await searchSnapshotHash(storedData),
         };
+        if (this.retrievalBatch) {
+          job.retrievalBatched = true;
+          const ids = this.retrievalBatch.get(collectionName) ?? [];
+          ids.push(id);
+          this.retrievalBatch.set(collectionName, ids);
+        }
         await this.deps.queue.enqueue('content-indexing', 'search:index', job);
       } else if (this.deps.search) {
         await this.deps.search.index(searchIndexName(this.deps.siteId, collectionName), [
@@ -2881,6 +2915,21 @@ export class ItemService {
    * has no producer binding (B131).
    * Errors are logged but never block the main operation.
    */
+  /** One `retrieval:reconcile` job per collection and 100 ids (`MAX_RECONCILE_BATCH`) of a bulk write. */
+  private async enqueueRetrievalBatch(batch: Map<string, string[]> | null): Promise<void> {
+    if (!batch || !queueAccepts(this.deps.queue, 'content-indexing')) return;
+    for (const [collectionName, ids] of batch) {
+      for (const job of retrievalReconcileJobs(this.deps.siteId, collectionName, ids)) {
+        try {
+          await this.deps.queue.enqueue('content-indexing', RETRIEVAL_RECONCILE_JOB, job);
+        } catch (err) {
+          // Non-critical, like the search jobs: the next edit of an item reconciles it.
+          console.error('[item-service] retrieval batch enqueue failed', { collectionName, err: formatSafeError(err) });
+        }
+      }
+    }
+  }
+
   private async deindexItem(collectionName: string, id: string): Promise<void> {
     try {
       if (queueAccepts(this.deps.queue, 'content-indexing')) {

@@ -6,9 +6,12 @@ import {
   CONTENT_INDEXING_QUEUE,
   makeConfiguredSet,
   registerContentIndexingWorker,
+  RETRIEVAL_RECONCILE_JOB,
+  type RetrievalReconcileJob,
   type SearchIndexJob,
   type SearchRemoveJob,
 } from './services/content-indexing-worker';
+import { MAX_RECONCILE_BATCH } from './services/retrieval-index';
 import { retrievalEngine, retrievalIndexEnabled, retrievalIndexerFor } from './services/retrieval-indexer';
 
 /** Retrieval chunk-index settings already applied in this isolate. */
@@ -44,11 +47,16 @@ const searchIndexData = z.object({
   siteId: id, collection: id, id,
   data: z.record(z.string(), z.unknown()),
   dataHash: z.string().min(1).optional(),
+  retrievalBatched: z.boolean().optional(),
 }) satisfies z.ZodType<SearchIndexJob>;
 const searchRemoveData = z.object({ siteId: id, collection: id, id }) satisfies z.ZodType<SearchRemoveJob>;
+const retrievalReconcileData = z.object({
+  siteId: id, collection: id, ids: z.array(id).min(1).max(MAX_RECONCILE_BATCH),
+}) satisfies z.ZodType<RetrievalReconcileJob>;
 const contentIndexingMessage = z.discriminatedUnion('jobName', [
   z.object({ id, jobName: z.literal('search:index'), data: searchIndexData }),
   z.object({ id, jobName: z.literal('search:remove'), data: searchRemoveData }),
+  z.object({ id, jobName: z.literal(RETRIEVAL_RECONCILE_JOB), data: retrievalReconcileData }),
 ]);
 
 const revalidationData = z.object({ siteId: id, collection: id }) satisfies z.ZodType<RevalidationDispatchJob>;

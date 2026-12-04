@@ -1,10 +1,10 @@
 ---
-version: 31
-lastUpdated: 2026-11-30T21:11:49.968Z
+version: 32
+lastUpdated: 2026-12-04T14:02:39.422Z
 sourceLang: en
-contentHash: cd108aac2ccf3ba0
-codeVerified: 2026-11-30T21:11:49.968Z
-codeVerifiedHash: cd108aac2ccf3ba0
+contentHash: 9091c8f6e3c4af5f
+codeVerified: 2026-12-04T14:02:39.422Z
+codeVerifiedHash: 9091c8f6e3c4af5f
 codeVerifiedClaims: 110
 ---
 
@@ -231,6 +231,8 @@ Configured separately from `LLM_PROVIDER`. Every model call — generation, deci
 | `LUMIBASE_RETRIEVAL_INDEX` | ✗ | `true` turns on the retrieval chunk index, kept by the `content-indexing` consumer, and relevance-based samples in `aiContentAssist`. Needs MeiliSearch. Default off. |
 | `LUMIBASE_RETRIEVAL_ENGINE` | ✗ | `meili` (default) or `pgvector`. `pgvector` stores chunks in PostgreSQL (needs the `vector` extension and migration 0058) and does not need MeiliSearch. |
 | `RETRIEVAL_INDEX_DESTINATION` | ✗ | Destination id of the search engine when it is hosted outside the deployment. Indexing then also needs a `transfer` grant to that destination. |
+| `AI_SITE_EMBEDDING_REQUESTS_PER_HOUR` | ✗ | Platform ceiling on document-embedding provider calls per site per clock hour (default `2000`, range 0–1000000). The retrieval indexer charges every call before it is sent; over it the items are deferred (logged `AI_EMBEDDING_QUOTA_EXCEEDED`, re-queued for the next hour). A site may only tighten it with `aiEmbedding.requestsPerHour`. |
+| `AI_SITE_EMBEDDING_TOKENS_PER_DAY` | ✗ | Platform ceiling on estimated document-embedding input tokens per site per UTC day (default `5000000`, range 0–1000000000). Over it → `AI_EMBEDDING_BUDGET_EXCEEDED`, items deferred to the next UTC day. A site may only tighten it with `aiEmbedding.budgetPerDay`. Counters live in the runtime cache; if it is unavailable, embedding is refused (`AI_EMBEDDING_QUOTA_UNAVAILABLE`). |
 
 What content may be indexed or sent to a provider is a per-site policy (setting `aiRetrieval`), not an environment variable. Without it, `none` and `internal` fields are indexed and nothing is sent to an external provider.
 

@@ -27,6 +27,7 @@ import {
   type ChunkSyncResult,
   type IndexableField,
   type ItemSnapshot,
+  type RetrievalChunk,
 } from './retrieval-index';
 import type { RetrievalPolicy } from './retrieval-policy';
 
@@ -86,7 +87,13 @@ export class PgVectorStore {
     embedder?: ChunkEmbedder | null,
   ): Promise<ChunkSyncResult> {
     const chunks = await buildItemChunks(item, itemFields, policy);
-    const embedded = embedder ? await embedChunks(chunks, policy, embedder) : 0;
+    if (embedder) await embedChunks(chunks, policy, embedder);
+    return this.writeItem(item, chunks);
+  }
+
+  /** Write already built (and embedded) chunks of an item and delete the rest. */
+  async writeItem(item: ItemSnapshot, chunks: readonly RetrievalChunk[]): Promise<ChunkSyncResult> {
+    let embedded = 0;
     const keep = chunks.map((c) => c.id);
     const scope = and(
       eq(retrievalChunks.siteId, item.siteId),
@@ -100,6 +107,7 @@ export class PgVectorStore {
     for (const chunk of chunks) {
       const slot = chunk._vectors ? Object.values(chunk._vectors)[0] : undefined;
       const vector = slot?.embeddings[0] ?? null;
+      if (vector) embedded += 1;
       const row = {
         id: chunk.id,
         siteId: item.siteId,
@@ -121,8 +129,11 @@ export class PgVectorStore {
         .values(row)
         .onConflictDoUpdate({
           target: [retrievalChunks.siteId, retrievalChunks.id],
+          // Every column the id stands for: a row that somehow carries this id
+          // under another collection or item is taken over whole, never left
+          // half-labelled for a later removal of that other item to delete.
           set: {
-            field: row.field, position: row.position, revision: row.revision, status: row.status, dataClasses: row.dataClasses,
+            collection: row.collection, itemId: row.itemId, field: row.field, position: row.position, revision: row.revision, status: row.status, dataClasses: row.dataClasses,
             text: row.text, vectorVersion: row.vectorVersion, dimensions: row.dimensions, embedding: row.embedding,
             updatedAt: row.updatedAt,
           },

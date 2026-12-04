@@ -8,8 +8,8 @@ import { collections, items, scopeSite, type Database } from '@lumibase/database
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq } from 'drizzle-orm';
 import { buildSearchDocument } from './search-document';
-import type { RetrievalIndexerDeps } from './retrieval-index';
-import { reconcileInUsageScope } from './retrieval-indexer';
+import { MAX_RECONCILE_BATCH, type ReconcileBatchResult, type RetrievalIndexerDeps } from './retrieval-index';
+import { reconcileItemsInUsageScope } from './retrieval-indexer';
 
 /**
  * Content indexing worker (search).
@@ -34,6 +34,24 @@ import { reconcileInUsageScope } from './retrieval-indexer';
 
 export const CONTENT_INDEXING_QUEUE = 'content-indexing';
 
+/**
+ * Retrieval-only job: reconcile the chunks of several items of one collection
+ * together, so their new text is embedded in as few provider requests as
+ * possible. Enqueued once per bulk write (its `search:index` jobs then carry
+ * `retrievalBatched`), and with a delay for items an embedding budget refusal
+ * deferred. At most {@link MAX_RECONCILE_BATCH} ids per job.
+ */
+export const RETRIEVAL_RECONCILE_JOB = 'retrieval:reconcile';
+
+export interface RetrievalReconcileJob {
+  siteId: string;
+  collection: string;
+  ids: string[];
+}
+
+/** Cloudflare Queues accept a delivery delay of at most 12 hours. */
+export const MAX_RETRIEVAL_DEFER_SECONDS = 43_200;
+
 export interface SearchIndexJob {
   siteId: string;
   collection: string;
@@ -45,6 +63,11 @@ export interface SearchIndexJob {
    * Optional so jobs enqueued before #857 still drain.
    */
   dataHash?: string;
+  /**
+   * The write was part of a bulk operation that also enqueued a
+   * `retrieval:reconcile` job for it: the retrieval index is left to that job.
+   */
+  retrievalBatched?: boolean;
 }
 
 export interface SearchRemoveJob {
@@ -199,6 +222,45 @@ export async function processSearchRemoveJob(
   await search.delete(indexName, [payload.id]);
 }
 
+/** Split ids into `retrieval:reconcile` payloads of at most {@link MAX_RECONCILE_BATCH}. */
+export function retrievalReconcileJobs(siteId: string, collection: string, ids: readonly string[]): RetrievalReconcileJob[] {
+  const unique = [...new Set(ids)];
+  const jobs: RetrievalReconcileJob[] = [];
+  for (let at = 0; at < unique.length; at += MAX_RECONCILE_BATCH) {
+    jobs.push({ siteId, collection, ids: unique.slice(at, at + MAX_RECONCILE_BATCH) });
+  }
+  return jobs;
+}
+
+/**
+ * Items an embedding budget refusal deferred: the job is NOT failed (a queue
+ * retry seconds later would be refused again, in a loop), it is logged and the
+ * items are re-enqueued once, delayed until the exhausted window resets. A
+ * call larger than the whole daily budget is never re-enqueued: waiting cannot
+ * help, the log says so, and the next edit (or a rebuild) tries again.
+ */
+async function deferRetrieval(
+  queue: QueueProvider,
+  siteId: string,
+  collection: string,
+  deferred: NonNullable<ReconcileBatchResult['deferred']>,
+): Promise<void> {
+  const { error, ids } = deferred;
+  const retryAfter = error.retryAfterSeconds;
+  console.warn('[content-indexing] retrieval embedding refused by the site budget; items deferred', {
+    code: error.code,
+    siteId,
+    collection,
+    items: ids.length,
+    retryAfterSeconds: retryAfter ?? null,
+  });
+  if (retryAfter === undefined) return;
+  const delay = Math.min(Math.max(retryAfter, 1), MAX_RETRIEVAL_DEFER_SECONDS) * 1000;
+  for (const job of retrievalReconcileJobs(siteId, collection, ids)) {
+    await queue.enqueue(CONTENT_INDEXING_QUEUE, RETRIEVAL_RECONCILE_JOB, job, { delay });
+  }
+}
+
 /**
  * Registers the content-indexing consumer on a long-lived runtime (Docker/Node).
  * No-op when there is no queue or no search provider configured.
@@ -214,17 +276,24 @@ export function registerContentIndexingWorker(
   const configured = options.configured ?? makeConfiguredSet();
   const readCurrent = db ? dbCurrentItemReader(db) : undefined;
 
-  queue.process<SearchIndexJob | SearchRemoveJob>(CONTENT_INDEXING_QUEUE, async (job) => {
+  queue.process<SearchIndexJob | SearchRemoveJob | RetrievalReconcileJob>(CONTENT_INDEXING_QUEUE, async (job) => {
     try {
       if (search && job.name === 'search:index') {
         await processSearchIndexJob(search, job.data as SearchIndexJob, configured, readCurrent);
       } else if (search && job.name === 'search:remove') {
         await processSearchRemoveJob(search, job.data as SearchRemoveJob);
       }
-      if (retrieval && (job.name === 'search:index' || job.name === 'search:remove')) {
+      if (!retrieval) return;
+      let target: RetrievalReconcileJob | null = null;
+      if (job.name === RETRIEVAL_RECONCILE_JOB) {
+        target = job.data as RetrievalReconcileJob;
+      } else if (job.name === 'search:remove' || (job.name === 'search:index' && !(job.data as SearchIndexJob).retrievalBatched)) {
         const { siteId, collection, id } = job.data as SearchRemoveJob;
-        await reconcileInUsageScope(retrieval, { siteId, collection, id });
+        target = { siteId, collection, ids: [id] };
       }
+      if (!target) return;
+      const result = await reconcileItemsInUsageScope(retrieval, target.siteId, target.collection, target.ids);
+      if (result.deferred) await deferRetrieval(queue, target.siteId, target.collection, result.deferred);
     } catch (err) {
       // Indexing is non-critical to content correctness; log and let the queue
       // apply its own retry policy rather than crashing the worker.

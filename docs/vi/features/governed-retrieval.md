@@ -1,14 +1,14 @@
 ---
-version: 3
+version: 4
 sourceLang: en
-lastUpdated: 2026-11-30T21:11:49.074Z
+lastUpdated: 2026-12-04T14:02:39.145Z
 translatedFrom: en
-sourceHash: fe523c69deb8e22d
+sourceHash: fc6f3f8a3dfe3486
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-30T21:11:49.074Z
-codeVerifiedHash: fe523c69deb8e22d
-codeVerifiedClaims: 18
+codeVerified: 2026-12-04T14:02:39.145Z
+codeVerifiedHash: fc6f3f8a3dfe3486
+codeVerifiedClaims: 20
 ---
 
 # Governed retrieval
@@ -80,6 +80,17 @@ Còn một tín hiệu tồn dư, đã được ghi lại: row rule mà index kh
 ## Provider model
 
 Embedding, rerank và generation được cấu hình riêng, và tất cả đều đi qua một đường phân giải, `apps/cms/src/services/ai-provider-resolution.ts`. Không đăng ký gì thì lời gọi phân giải từ cấu hình instance. Một deployment có thể đăng ký resolver `aiProviders` (`registerPlatformSeams`) trả về, theo từng site và thao tác, một provider, một model, một mã đích và tên secret của instance cần dùng. Resolver lỗi hoặc thiếu credential thì lời gọi dừng với `503 AI_PROVIDER_RESOLUTION_FAILED`; không có chuyện ngầm đổi sang provider khác.
+
+## Kiểm soát chi phí embedding
+
+Mỗi vector là một lần gọi có tính phí tới provider embedding, và mỗi lần ghi item trên một collection có text truy xuất được đều reconcile lại các chunk của item đó. Indexer (`apps/cms/src/services/retrieval-index.ts`) giới hạn chi phí đó như sau:
+
+- **Phát hiện thay đổi.** Mỗi chunk đã embedding được lưu trong `lumibase_retrieval_embeddings` (migration `0059_retrieval_embedding_cache`) cùng SHA-256 của text và `model@dimensions` đã dùng. Chunk có hash và version còn khớp thì dùng lại vector; chỉ text mới hoặc đã đổi mới được gửi tới provider, và các text giống hệt nhau chỉ gửi một lần. Vector được lưu ngay khi provider trả lời, trước khi ghi vào engine, nên job bị queue retry sau khi engine lỗi không phải trả tiền lại.
+- **Budget.** Mỗi lần gọi embedding tài liệu đều bị trừ vào quota embedding của site trước khi gửi (`apps/cms/src/services/embedding-quota.ts`): `AI_SITE_EMBEDDING_REQUESTS_PER_HOUR` (mặc định `2000`) và `AI_SITE_EMBEDDING_TOKENS_PER_DAY` (mặc định `5000000`). Site có thể siết chặt cả hai trong setting `aiEmbedding` (`requestsPerHour`, `budgetPerDay`), không bao giờ nới rộng. Bộ đếm dùng phép tăng nguyên tử của cache runtime; nếu cache không dùng được thì lời gọi bị từ chối.
+- **Từ chối không tạo vòng lặp.** Khi quota từ chối một lời gọi, job không bị đánh dấu lỗi: worker ghi log `retrieval embedding refused by the site budget` kèm mã (`AI_EMBEDDING_QUOTA_EXCEEDED`, `AI_EMBEDDING_BUDGET_EXCEEDED` hoặc `AI_EMBEDDING_QUOTA_UNAVAILABLE`) và xếp một job `retrieval:reconcile` cho các item đó, hoãn đến khi cửa sổ reset (mỗi lần hoãn tối đa 12 giờ). Trong lúc chờ, các chunk cũ vẫn còn và retrieval loại chúng vì đã cũ. Một lời gọi đơn lẻ lớn hơn cả budget trong ngày thì không được xếp lại.
+- **Giới hạn.** Mỗi item được index tối đa 16 field text, 32 chunk mỗi field và tổng cộng 128 chunk; mỗi request tới provider mang tối đa 96 text. Một lần bulk create hoặc update xếp một job `retrieval:reconcile` cho mỗi collection và mỗi 100 item, để text của chúng được embedding chung trong ít request nhất có thể.
+
+Retry: queue `content-indexing` giao một job lỗi tổng cộng 3 lần trên cả hai runtime (Cloudflare `max_retries = 2`, sau đó vào dead-letter queue; Docker BullMQ `attempts: 3` với backoff lũy thừa).
 
 ## Đánh giá
 

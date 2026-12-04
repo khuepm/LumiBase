@@ -835,3 +835,33 @@ export const retrievalChunks = pgTable(
   }),
 );
 
+/**
+ * Per-chunk embedding cache (migration 0059): the vector a chunk's text was
+ * embedded to, keyed by the chunk id and checked against the SHA-256 of the
+ * text and the `model@dimensions` version. The retrieval indexer reuses a
+ * matching row instead of calling the embedding provider again (unchanged
+ * re-index, retried job, PATCH loop). Plain `real[]`: no pgvector needed.
+ */
+export const retrievalEmbeddings = pgTable(
+  'lumibase_retrieval_embeddings',
+  {
+    /** Chunk id (`retrieval-index.ts` `chunkId`): collection, item, field and position. */
+    id: text('id').notNull(),
+    siteId: text('site_id')
+      .notNull()
+      .references(() => sites.id, { onDelete: 'cascade' }),
+    collection: text('collection').notNull(),
+    itemId: text('item_id').notNull(),
+    /** SHA-256 hex of the chunk text the vector was computed from. */
+    contentHash: text('content_hash').notNull(),
+    /** `model@dimensions` of the vector. */
+    vectorVersion: text('vector_version').notNull(),
+    embedding: real('embedding').array().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.siteId, t.id] }),
+    itemIdx: index('retrieval_embeddings_item_idx').on(t.siteId, t.collection, t.itemId),
+  }),
+);
+

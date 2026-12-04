@@ -153,7 +153,9 @@ DECLARE
     -- A/B experiments (#763): experiments, arms and per-visitor participation.
     'lumibase_experiments', 'lumibase_experiment_arms', 'lumibase_experiment_participants',
     -- Governed retrieval (ADR-016, R05): pgvector chunk store. OPTIONAL — see below.
-    'lumibase_retrieval_chunks'
+    'lumibase_retrieval_chunks',
+    -- Governed retrieval: per-chunk embedding cache (0059, no pgvector needed).
+    'lumibase_retrieval_embeddings'
   ];
   -- Tables that exist only where the extension they need is available
   -- (lumibase_retrieval_chunks: pgvector, migration 0058). Skipped when absent,
