@@ -1,8 +1,8 @@
-import { GenerationQuotaError } from './generation-quota';
 import { patchSchema } from '../utils/patch-schema';
 import { contentIntents, type Database } from '@lumibase/database';
 import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
+import { GenerationQuotaError } from './generation-quota';
 import { completeWithInstructions, type ConfiguredLLM } from './llm-provider';
 import { semanticRuleIdentity } from './semantic-drift';
 

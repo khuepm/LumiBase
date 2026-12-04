@@ -1,7 +1,7 @@
-import { GenerationQuotaError } from './generation-quota';
 import { activity, agentRuns, constitutions } from '@lumibase/database';
 import type { Database } from '@lumibase/database';
 import { and, desc, eq } from 'drizzle-orm';
+import { GenerationQuotaError } from './generation-quota';
 import {
   completeWithInstructions,
   UNTRUSTED_CONTENT_RULE,

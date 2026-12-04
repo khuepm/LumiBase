@@ -202,7 +202,14 @@ const unavailable = () =>
 // Ledger
 // ---------------------------------------------------------------------------
 
-/** How long a concurrency slot key lives before it rotates (see `DecisionQuotaLedger`). */
+/**
+ * How long a concurrency slot key lives before it rotates (see `DecisionQuotaLedger`).
+ * A slot leaked by a crashed isolate frees itself at the next rotation. The
+ * trade-off: a call that started in the previous slot is not counted in the
+ * next one, so right after a rotation the calls in flight can briefly reach
+ * about twice `maxConcurrent`. That still bounds spend; the hourly and daily
+ * dimensions are not affected.
+ */
 export const GENERATION_SLOT_WINDOW_MS = 300_000;
 
 export interface GenerationReservation {
