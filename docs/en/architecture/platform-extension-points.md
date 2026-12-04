@@ -1,11 +1,11 @@
 ---
-version: 6
-lastUpdated: 2026-12-04T00:46:49.122Z
+version: 7
+lastUpdated: 2026-12-04T01:15:58.116Z
 sourceLang: en
-contentHash: 5a7a4d4339f580df
-codeVerified: 2026-12-04T00:46:49.122Z
-codeVerifiedHash: 5a7a4d4339f580df
-codeVerifiedClaims: 62
+contentHash: 0bf7300c7e999824
+codeVerified: 2026-12-04T01:15:58.116Z
+codeVerifiedHash: 0bf7300c7e999824
+codeVerifiedClaims: 66
 ---
 
 # Platform extension points
@@ -494,7 +494,8 @@ asks the resolver again.
 | `scopedDbFor(c, siteId)` after `prepareSiteDatabase(c, siteId)`: delivery, preview delivery, pageview hit, commerce webhook, chat-agent webhooks, experiment beacon, email unsubscribe, video webhook and source pull, git webhook, deployment webhook | Yes | The site comes from the URL or a verified token |
 | `systemDbForSite(c, siteId)` / `systemDbsForSites(c, siteIds)`: the audit row for a denied API key (under the key's own site), the session check of a signed-in token, upload claims, the account-wide security history | Yes | System role on the site's database. The history reads each database and merges the pages newest first |
 | New-site provisioning (`finalizeSiteProvisioning`) | Yes | The site's extensions are written on the database chosen for the new site; if it cannot be resolved the step is skipped and logged |
-| `scopedDbFor` passed to a service as a callback: public shares, cross-site backend-template install | Refused | HTTP 503 for a site that was not resolved earlier in the same request; never the default database |
+| Public share links (`GET /api/v1/shares/:token`) | Yes | The site comes from the share token; see [Public share links](#public-share-links) |
+| Cross-site backend templates: the source site's catalog read and the admin check on it (plan, install, agent tools) | Yes | `prepareSiteDatabase` runs for the source site before its first statement; a failure is HTTP 503, never the default database |
 | Every queue consumer on both runtimes: `agent-runs`, `flow-runs`, `flow-events`, `content-indexing`, `revalidation-dispatch`, `encryption-envelope-migration`, and the Docker-only audit log, CDC dispatch, veto commit and deployment poll | Yes | Once per job, on the handle's system connection. The audit log keeps one batch per database |
 | The scheduler queue job (a whole tick, no site) and the CDC backstop sweep | Yes | One pass per database, like the cron sweeps below |
 | Every cron sweep, on both runtimes | Yes | One pass per database; see [Cron sweeps](#cron-sweeps) |
@@ -506,6 +507,26 @@ asks the resolver again.
 `apps/cms/src/__tests__/database-routing.wiring.test.ts` pins this inventory. A
 new `scopedDbFor` caller, a new queue consumer or a new cron task fails that
 test until it is placed on one of the lists.
+
+### Public share links
+
+A public share read starts with no site: the token is the only input. With a
+resolver registered:
+
+- **New tokens name their site.** `POST /api/v1/shares` issues
+  `<base64url(siteId)>.<64 hex>`. The read decodes the site, resolves its
+  database, and runs the token lookup and every later statement there. A
+  resolver failure is HTTP 503 with no statement on any database. The whole
+  token is hashed, so editing the prefix finds nothing. A row whose site is not
+  the one the token names is "not found".
+- **Plain tokens** (issued before the resolver was registered) are looked up on
+  the default database, as before. If the resolver keeps the row's site on the
+  default database, the read goes on there. If it routes the site elsewhere, the
+  row is a stale copy left by the move, so the answer is 404 and nothing more
+  runs. Issue a new link for such a share.
+
+Without a resolver, tokens stay 64 hex characters and every read runs on the
+default database, exactly as before.
 
 ### Cron sweeps
 

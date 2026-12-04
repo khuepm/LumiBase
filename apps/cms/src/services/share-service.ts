@@ -28,9 +28,18 @@ export interface ShareServiceDeps {
   /**
    * The db scoped to a given site (B130). The public read only learns the
    * site from the share row, so every query after that lookup runs on
-   * `scopedDb(share.siteId)`. Defaults to `db`.
+   * `scopedDb(share.siteId)`. Defaults to `db`. May be async: with a
+   * database resolver registered (#1110, B246) the route resolves the site's
+   * database here, and refuses the share by throwing.
    */
-  scopedDb?: (siteId: string) => Database;
+  scopedDb?: (siteId: string) => Database | Promise<Database>;
+  /**
+   * Issue site-bound tokens (`<base64url(siteId)>.<hex>`, see `shareTokenSite`). Set by
+   * the route when a database resolver is registered, so the public read can
+   * choose the site's database before its first statement. Off by default:
+   * without a resolver tokens are unchanged.
+   */
+  siteBoundTokens?: boolean;
 }
 
 export interface CreateShareInput {
@@ -72,6 +81,41 @@ function bytesToHex(bytes: Uint8Array): string {
 function randomToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   return bytesToHex(bytes);
+}
+
+const SITE_BOUND_TOKEN = /^([A-Za-z0-9_-]{1,172})\.([0-9a-f]{64})$/;
+
+function base64UrlEncode(value: string): string {
+  let binary = '';
+  for (const byte of textEncoder.encode(value)) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlDecode(value: string): string | null {
+  try {
+    const binary = atob(value.replace(/-/g, '+').replace(/_/g, '/'));
+    const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/** A site-bound share token: `<base64url(siteId)>.<64 hex>` (#1110, B246). */
+export function siteBoundShareToken(siteId: string): string {
+  return `${base64UrlEncode(siteId)}.${randomToken()}`;
+}
+
+/**
+ * The site a site-bound share token names, or `null` for a plain token. The
+ * whole token is hashed, so a forged prefix only changes the hash and finds
+ * nothing; the read also checks the row's site against it.
+ */
+export function shareTokenSite(token: string): string | null {
+  const match = SITE_BOUND_TOKEN.exec(token);
+  if (!match) return null;
+  const siteId = base64UrlDecode(match[1]!);
+  return siteId && siteId.length > 0 ? siteId : null;
 }
 
 export async function hashShareToken(token: string): Promise<string> {
@@ -178,7 +222,7 @@ export class ShareService {
 
     await this.assertShareRoleCanRead(input.roleId, input.collection, this.deps.siteId, now);
 
-    const token = randomToken();
+    const token = this.deps.siteBoundTokens ? siteBoundShareToken(this.deps.siteId) : randomToken();
     const [row] = await this.deps.db
       .insert(shares)
       .values({
@@ -219,7 +263,7 @@ export class ShareService {
     if (!share) throw new ShareServiceError('NOT_FOUND', 'Share link not found.', 404);
     // `lumibase_shares` is not site-isolated; everything after the token
     // lookup is, so it runs scoped to the share's site (B130).
-    const db = this.deps.scopedDb?.(share.siteId) ?? this.deps.db;
+    const db = (await this.deps.scopedDb?.(share.siteId)) ?? this.deps.db;
 
     const now = this.deps.now ?? new Date();
     assertActiveShare(share, now);

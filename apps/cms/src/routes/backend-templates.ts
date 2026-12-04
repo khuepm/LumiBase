@@ -12,6 +12,7 @@ import {
 import { resolveBuildMetadata } from './system';
 import { TemplatePlanInputSchema } from '@lumibase/contracts/backend-templates';
 import { scopedDbFor } from '../middleware/db';
+import { prepareSiteDatabase } from '../middleware/db-routing';
 import { isSiteAdmin } from '../middleware/site-admin';
 import { BackendTemplatePlanner, PlanError } from '../services/backend-templates/planner';
 import { BackendTemplateInstaller, InstallError } from '../services/backend-templates/installer';
@@ -205,7 +206,7 @@ backendTemplatesRouter.get('/:id/revisions/:version', async (c) => {
  * resolved again from their own membership in `siteId`. Writes (`set`) stay
  * on this view and never leak into the real request.
  */
-export function asSite(c: Context<AppEnv>, siteId: string): Context<AppEnv> {
+export function asSite(c: Context<AppEnv>, siteId: string, db: Database): Context<AppEnv> {
   const local = new Map<string, unknown>();
   const hidden = new Set(['access', 'siteAdminVia']);
   return new Proxy(c, {
@@ -213,7 +214,7 @@ export function asSite(c: Context<AppEnv>, siteId: string): Context<AppEnv> {
       if (prop === 'get') {
         return (key: string) => {
           if (key === 'siteId') return siteId;
-          if (key === 'db') return scopedDbFor(c, siteId);
+          if (key === 'db') return db;
           if (local.has(key)) return local.get(key);
           if (hidden.has(key)) return undefined;
           if (key === 'auth') {
@@ -235,15 +236,32 @@ export function asSite(c: Context<AppEnv>, siteId: string): Context<AppEnv> {
   });
 }
 
+/**
+ * Whether the caller administers `siteId`, another site than the request's
+ * (a private source catalog). With a database resolver registered (#1110,
+ * B246) that site's database is resolved first: a failure rejects with
+ * `DatabaseUnavailableError` (503), never the default database.
+ */
+export async function isSourceSiteAdmin(c: Context<AppEnv>, siteId: string): Promise<boolean> {
+  await prepareSiteDatabase(c, siteId);
+  return isSiteAdmin(asSite(c, siteId, scopedDbFor(c, siteId)));
+}
+
+/** The db of another site than the request's, resolved first (#1110, B246). */
+export async function sourceSiteDb(c: Context<AppEnv>, siteId: string): Promise<Database> {
+  await prepareSiteDatabase(c, siteId);
+  return scopedDbFor(c, siteId);
+}
+
 export function plannerFor(c: Context<AppEnv>): BackendTemplatePlanner {
   return new BackendTemplatePlanner({
     db: c.get('db'),
     siteId: c.get('siteId'),
     userId: c.get('auth').userId ?? null,
-    dbForSite: (siteId) => scopedDbFor(c, siteId),
+    dbForSite: (siteId) => sourceSiteDb(c, siteId),
     // The source catalog is authorized on its own: being admin of the target
     // grants nothing on another site's private templates.
-    canReadSourceCatalog: (siteId) => isSiteAdmin(asSite(c, siteId)),
+    canReadSourceCatalog: (siteId) => isSourceSiteAdmin(c, siteId),
     cmsVersion: resolveBuildMetadata(c.env).version,
   });
 }
@@ -324,7 +342,7 @@ export function installerFor(c: Context<AppEnv>): BackendTemplateInstaller {
     authorize: () => isSiteAdmin(c),
     // A template from another site's private catalog: the source read access
     // the planner checked is checked again under the lock (review P1).
-    authorizeSource: (sourceSiteId) => isSiteAdmin(asSite(c, sourceSiteId)),
+    authorizeSource: (sourceSiteId) => isSourceSiteAdmin(c, sourceSiteId),
     // Seed packs (#905): written through the CALLER's ItemService bound to the
     // install transaction — their item permissions and validation apply —
     // with every outward effect off until commit (no queue → no flows or
@@ -413,7 +431,7 @@ export function backendTemplateToolsFor(c: Context<AppEnv>): BackendTemplateTool
       // so nothing of the target-site context is carried over.
       const ctx: MagicContext = { userId: principal.userId, siteId, roleId: null, ip: principal.ip, headers: principal.headers };
       if (!ctx.userId) return false;
-      return (await new PermissionService({ db: scopedDbFor(c, siteId), ctx }).bundle()).admin === true;
+      return (await new PermissionService({ db: await sourceSiteDb(c, siteId), ctx }).bundle()).admin === true;
     },
     seedItems: (tx: Database, principal) => itemServiceForRequest(c, {
       db: tx,

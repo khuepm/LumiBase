@@ -168,8 +168,14 @@ const SCOPED_DB_CALLERS: Record<string, { class: 'prepared' | 'request-site' | '
     class: 'request-site',
     note: 'helpers default to the request site (resolved by withDb); the provider webhook prepares the site from its path first',
   },
-  'routes/shares.ts': { class: 'unprepared', note: 'ShareService learns the site from the share token' },
-  'routes/backend-templates.ts': { class: 'unprepared', note: 'cross-site template install: target sites are chosen inside the service' },
+  'routes/shares.ts': {
+    class: 'prepared',
+    note: 'B246: a site-bound token names its site; the share row site is prepared before the scoped read (database-routing-b246.app.test.ts)',
+  },
+  'routes/backend-templates.ts': {
+    class: 'prepared',
+    note: 'B246: the source site of a cross-site template is prepared before its catalog and admin check (database-routing-b246.app.test.ts)',
+  },
 };
 
 describe('request path — every scopedDbFor caller is classified', () => {

@@ -1,14 +1,14 @@
 ---
-version: 6
-lastUpdated: 2026-12-04T00:46:49.122Z
+version: 7
+lastUpdated: 2026-12-04T01:15:58.116Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 5a7a4d4339f580df
+sourceHash: 0bf7300c7e999824
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T00:46:49.122Z
-codeVerifiedHash: 5a7a4d4339f580df
-codeVerifiedClaims: 62
+codeVerified: 2026-12-04T01:15:58.116Z
+codeVerifiedHash: 0bf7300c7e999824
+codeVerifiedClaims: 66
 ---
 
 # Điểm mở rộng nền tảng
@@ -493,7 +493,8 @@ hỏi lại resolver.
 | `scopedDbFor(c, siteId)` sau `prepareSiteDatabase(c, siteId)`: delivery, preview delivery, pageview hit, webhook commerce, webhook chat-agent, beacon experiment, huỷ đăng ký email, webhook video và kéo nguồn video, webhook git, webhook deployment | Có | Site lấy từ URL hoặc từ token đã xác minh |
 | `systemDbForSite(c, siteId)` / `systemDbsForSites(c, siteIds)`: dòng audit cho một API key bị từ chối (dưới site của chính key), kiểm tra phiên của token đã đăng nhập, upload claim, lịch sử bảo mật toàn tài khoản | Có | Role system trên database của site. Lịch sử đọc từng database rồi gộp các trang, mới nhất trước |
 | Cấp phát site mới (`finalizeSiteProvisioning`) | Có | Extension của site được ghi trên database được chọn cho site mới; nếu không resolve được thì bước này bị bỏ qua và ghi log |
-| `scopedDbFor` truyền cho service dưới dạng callback: share công khai, cài backend template xuyên site | Từ chối | HTTP 503 với site chưa được resolve trước đó trong cùng request; không bao giờ dùng database mặc định |
+| Link share công khai (`GET /api/v1/shares/:token`) | Có | Site lấy từ token share; xem [Link share công khai](#link-share-công-khai) |
+| Backend template xuyên site: đọc catalog của site nguồn và kiểm tra quyền admin trên site đó (plan, cài đặt, agent tool) | Có | `prepareSiteDatabase` chạy cho site nguồn trước câu lệnh đầu tiên; lỗi là HTTP 503, không bao giờ dùng database mặc định |
 | Mọi consumer queue trên cả hai runtime: `agent-runs`, `flow-runs`, `flow-events`, `content-indexing`, `revalidation-dispatch`, `encryption-envelope-migration`, cùng audit log, CDC dispatch, veto commit và deployment poll chỉ có trên Docker | Có | Một lần mỗi job, trên kết nối system của handle. Audit log giữ một batch cho mỗi database |
 | Job queue của scheduler (cả một tick, không có site) và sweep dự phòng của CDC | Có | Một lượt cho mỗi database, giống các cron sweep bên dưới |
 | Mọi cron sweep, trên cả hai runtime | Có | Một lượt cho mỗi database; xem [Cron sweep](#cron-sweep) |
@@ -505,6 +506,26 @@ hỏi lại resolver.
 `apps/cms/src/__tests__/database-routing.wiring.test.ts` ghim bảng kiểm kê này.
 Một nơi gọi `scopedDbFor` mới, một consumer queue mới hoặc một tác vụ cron mới
 làm test đó đỏ cho tới khi được xếp vào một trong các danh sách.
+
+### Link share công khai
+
+Một lần đọc share công khai bắt đầu khi chưa biết site: token là đầu vào duy
+nhất. Khi có resolver đăng ký:
+
+- **Token mới mang site của nó.** `POST /api/v1/shares` cấp token dạng
+  `<base64url(siteId)>.<64 hex>`. Lần đọc giải mã site, resolve database của
+  site đó, rồi chạy truy vấn tìm token và mọi câu lệnh sau đó trên database
+  này. Resolver lỗi thì trả HTTP 503 và không có câu lệnh nào trên bất kỳ
+  database nào. Toàn bộ token được băm, nên sửa phần tiền tố sẽ không tìm thấy
+  gì. Một dòng có site khác với site mà token nêu được coi là "không tìm thấy".
+- **Token thường** (cấp trước khi đăng ký resolver) được tìm trên database mặc
+  định như trước. Nếu resolver giữ site của dòng đó trên database mặc định, lần
+  đọc tiếp tục ở đó. Nếu resolver định tuyến site sang nơi khác, dòng đó là bản
+  sao cũ còn sót lại sau khi chuyển, nên trả 404 và không chạy gì thêm. Hãy cấp
+  link mới cho share đó.
+
+Khi không có resolver, token vẫn là 64 ký tự hex và mọi lần đọc chạy trên
+database mặc định, đúng như trước.
 
 ### Cron sweep
 
