@@ -11,10 +11,15 @@
  *                          from the stored value as a new generation
  *
  * Bounds: one user may send `COEDIT_LIMITS.maxUpdatesPerUserPerMinute`
- * updates to one document per minute (`429 RATE_LIMITED`, through the
- * runtime rate limiter; fail-open when it is unavailable, as the document's
- * pending caps still hold). A document whose checkpoint keeps failing refuses
- * updates with `409 CHECKPOINT_FAILING` and the checkpoint's error as `reason`.
+ * updates to one document per minute (`429 RATE_LIMITED` with
+ * `Retry-After`, through the runtime rate limiter; fail-open when it is
+ * unavailable, as the document's size and pending caps still hold). A
+ * document whose pending log is full, or that an update would grow past its
+ * size limit, is compacted to its content instead of refusing the update
+ * (`CoEditService.apply`).
+ *
+ * Rate-limiter keys start `coedit:<siteId>:`: the Cloudflare cache routes a
+ * key to its Durable Object by the second segment, so the site must be there.
  *
  * `doc` is `formatCoEditDocKey(...)`: `collection/item/version|~/field/locale|~`.
  *
@@ -91,22 +96,11 @@ function service(c: AppContext, doc?: string): CoEditService {
   const siteId = c.get('siteId');
   const runtime = c.get('runtime');
   return new CoEditService({
-    // Both fail open when the runtime has no cache / limiter: the document's
-    // own caps (size, pending log, history per update) still hold.
-    historyBudget: async (bytes) => {
-      if (!doc || !runtime?.cache?.increment) return true;
-      try {
-        const spent = await runtime.cache.increment(`coedit:history:${siteId}:${auth!.userId}:${doc}`, bytes, {
-          ttl: COEDIT_LIMITS.historyBudgetWindowSeconds,
-        });
-        return spent <= COEDIT_LIMITS.historyBudgetBytes;
-      } catch {
-        return true;
-      }
-    },
+    // Fails open when the runtime has no limiter: compaction by ratio is a
+    // nicety; recovery compaction and the size caps do not depend on it.
     mayCompact: async () => {
       if (!doc) return true;
-      const gate = await consumeRateLimit(runtime?.rateLimiter, `coedit:compact:${siteId}:${doc}`, 1, COEDIT_LIMITS.compactEverySeconds);
+      const gate = await consumeRateLimit(runtime?.rateLimiter, `coedit:${siteId}:compact:${doc}`, 1, COEDIT_LIMITS.compactEverySeconds);
       return gate.status !== 'block';
     },
     db: c.get('db'),

@@ -264,6 +264,9 @@ describe.skipIf(!hasDbIntegrationUrl)('/coedit routes — DB integration', () =>
     const res = await call('POST', '/updates', { doc: doc(), generation: 1, updateId: 'folded', update: encodeUpdateBase64(Y.encodeStateAsUpdate(client, sv)) });
     expect(res).toMatchObject({ status: 200, body: { data: { status: 'accepted', checkpointed: true, generation: 2 } } });
     expect(published.some((e) => e.doc?.update)).toBe(false);
+    // Limiter keys carry the site in the second segment (the Cloudflare cache shards by it).
+    expect(consumed.has(`coedit:${SITE}:compact:${doc()}`)).toBe(true);
+    expect([...consumed.keys()].every((k) => k.startsWith(`coedit:${SITE}:`))).toBe(true);
     expect(published).toContainEqual({ type: 'event', plane: 'studio', payload: null, doc: { id: doc(), generation: 2, reset: true } });
     const [stored] = await db.select({ data: items.data }).from(items).where(eq(items.id, itemId));
     expect((stored!.data as Record<string, unknown>).body).toEqual(para('hello!'));

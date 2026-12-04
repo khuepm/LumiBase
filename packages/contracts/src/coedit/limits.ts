@@ -16,8 +16,8 @@ export const COEDIT_LIMITS = {
   maxDocBytes: 2 * 1024 * 1024,
   /**
    * Pending (not yet checkpointed) updates of one document. Past this an
-   * update is accepted only if a checkpoint that folds it in succeeds; when
-   * the checkpoint fails the update is refused (`CHECKPOINT_FAILING`).
+   * update is folded in by a checkpoint; when the item refuses that
+   * checkpoint, the state is compacted to its content instead.
    */
   maxPendingUpdates: 300,
   /** Same as {@link maxPendingUpdates}, for the encoded bytes of the pending updates. */
@@ -43,14 +43,6 @@ export const COEDIT_LIMITS = {
    * thousands of them could fill a document in a few requests.
    */
   maxClientsPerUpdate: 8,
-  /**
-   * History one update may add: state growth beyond the growth of its content
-   * (deleted items stay in the state, about 9 bytes each for one client).
-   */
-  maxHistoryBytesPerUpdate: 32 * 1024,
-  /** History one user may add to one document per `historyBudgetWindowSeconds`. */
-  historyBudgetBytes: 256 * 1024,
-  historyBudgetWindowSeconds: 600,
   /** A checkpoint compacts the state (new generation, fresh seed) once it exceeds this … */
   compactAboveBytes: 64 * 1024,
   /** … and this many times the size of a fresh seed of the same content … */

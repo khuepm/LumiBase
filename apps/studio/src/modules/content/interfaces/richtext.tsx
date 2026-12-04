@@ -80,6 +80,7 @@ function CoEditedEditor({
             {provider.refusedReason
               ? `Your latest change was not saved: ${provider.refusedReason} Your version:`
               : 'This field was replaced outside the editing session, so your latest changes were not applied. Your version:'}
+            {provider.staleTexts.length > 1 ? ` (1 of ${provider.staleTexts.length} unsaved versions; the others follow.)` : ''}
           </p>
           <Preview doc={stale} />
           <div className="flex gap-2">

@@ -164,7 +164,7 @@ export function useCoEditField(field: string): CoEditProvider | null {
 export function useCoEditSnapshot(provider: CoEditProvider) {
   const snapshot = useSyncExternalStore(
     (listener) => provider.on(listener),
-    () => `${provider.status}:${provider.epoch}:${provider.stale ? 1 : 0}:${provider.blockedReason ?? ''}`,
+    () => `${provider.status}:${provider.epoch}:${provider.staleTexts.length}:${provider.blockedReason ?? ''}`,
   );
   const [status, epoch] = snapshot.split(':') as [CoEditStatus, string];
   return { status, epoch: Number(epoch), stale: provider.stale };
@@ -175,6 +175,7 @@ const STATUS_TEXT: Record<CoEditStatus, string> = {
   synced: 'Saved · editing together',
   saving: 'Saving…',
   offline: 'Offline — your changes are kept and will sync',
+  throttled: 'Saving paused — too many edits at once; your changes are kept and sent shortly',
   stale: 'Replaced elsewhere',
   blocked: 'Not saved — the item refuses these edits',
   error: 'Not saved — co-editing stopped for this field',
@@ -183,7 +184,7 @@ const STATUS_TEXT: Record<CoEditStatus, string> = {
 /** One-line connection state under a co-edited field. */
 export function CoEditStatusLine({ status }: { status: CoEditStatus }) {
   return (
-    <p role="status" aria-live="polite" data-testid="coedit-status" className={`text-xs ${status === 'error' || status === 'offline' || status === 'blocked' ? 'text-amber-700' : 'text-muted-foreground'}`}>
+    <p role="status" aria-live="polite" data-testid="coedit-status" className={`text-xs ${status === 'error' || status === 'offline' || status === 'blocked' || status === 'throttled' ? 'text-amber-700' : 'text-muted-foreground'}`}>
       {STATUS_TEXT[status]}
     </p>
   );

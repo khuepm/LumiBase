@@ -28,16 +28,26 @@ import { richTextToEditorJson, type RichTextDocument } from '@lumibase/contracts
  *  - Awareness (cursors, selections, names) is relayed over the socket only,
  *    and only by someone who may change the field; the room stamps the name.
  *  - When the CMS cannot store the field in the item (a validation rule, a
- *    pin, a hook keeps refusing the checkpoint) it refuses further edits
- *    (`CHECKPOINT_FAILING`). The provider then keeps them, shows `blocked`
- *    with the reason, and retries: an edit that fixes the problem — its own
- *    or a collaborator's — goes through. `resetDocument()` discards what was
- *    never stored in the item (unsaved local text is kept as `stale`).
+ *    pin, a hook keeps refusing the checkpoint) it keeps accepting edits and
+ *    says so (`checkpointError`): the provider shows `blocked` with the
+ *    reason. (`CHECKPOINT_FAILING` from an older CMS is retried the same way.)
+ *    `resetDocument()` discards what was never stored in the item (unsaved
+ *    local text is kept as stale).
  *  - A reader joining a field nobody edited yet is served generation 0 (not
  *    stored); once the document exists it reloads it whole.
  */
 
-export type CoEditStatus = 'connecting' | 'synced' | 'saving' | 'offline' | 'stale' | 'blocked' | 'error';
+export type CoEditStatus = 'connecting' | 'synced' | 'saving' | 'offline' | 'throttled' | 'stale' | 'blocked' | 'error';
+
+/** Text this editor had not saved when its document was replaced, kept until the editor decides. */
+export interface StaleText {
+  readonly doc: RichTextDocument;
+  /** Why the CMS refused it, when it did (validation, size); `null` for a replacement. */
+  readonly reason: string | null;
+}
+
+/** Undecided captures kept at once; past it the newest replaces the last one. */
+const MAX_STALE = 10;
 
 export interface CoEditState {
   readonly generation: number;
@@ -111,13 +121,20 @@ function randomId(): string {
   return Array.from(bytes, (b) => b.toString(36).padStart(2, '0')).join('').slice(0, 20);
 }
 
-function errorCode(err: unknown): { status?: number; code?: string; generation?: number; reason?: string } {
+function errorCode(err: unknown): { status?: number; code?: string; generation?: number; reason?: string; retryAfter?: number } {
   const e = err as {
     status?: number;
+    retryAfter?: number | null;
     body?: { errors?: Array<{ code?: string; generation?: number; message?: string; reason?: { message?: string } }> };
   } | null;
   const first = e?.body?.errors?.[0];
-  return { status: e?.status, code: first?.code, generation: first?.generation, reason: first?.reason?.message ?? first?.message };
+  return {
+    status: e?.status,
+    code: first?.code,
+    generation: first?.generation,
+    reason: first?.reason?.message ?? first?.message,
+    retryAfter: typeof e?.retryAfter === 'number' && Number.isFinite(e.retryAfter) ? e.retryAfter : undefined,
+  };
 }
 
 export class CoEditProvider {
@@ -125,12 +142,19 @@ export class CoEditProvider {
   awareness: Awareness;
   generation = 0;
   status: CoEditStatus = 'connecting';
-  /** The editor's text from before an outside replacement, until resolved. */
-  stale: RichTextDocument | null = null;
+  /**
+   * Every capture of unsaved text not decided on yet, oldest first: each
+   * reset (outside write, compaction, a refused edit) that would drop
+   * unacknowledged text adds one, so text typed after an earlier banner is
+   * never lost to a later reset.
+   */
+  staleTexts: StaleText[] = [];
   /** Bumped whenever `ydoc` is replaced (new generation): re-key the editor on it. */
   epoch = 0;
-  /** Why the CMS refused this editor's last edit for good (validation, size), shown with `stale`. */
-  refusedReason: string | null = null;
+  /** Reason to attach to the next capture (the edit the CMS just refused). */
+  private nextStaleReason: string | null = null;
+  /** Seconds the server asked to wait (`throttled`), else `null`. */
+  retryAfter: number | null = null;
   /** Why the CMS refuses edits to this field (`blocked`), else `null`. */
   blockedReason: string | null = null;
   /** Whether this user may change the field; a reader sends no awareness. Known once loaded. */
@@ -166,6 +190,16 @@ export class CoEditProvider {
 
   get doc(): string {
     return this.opts.doc;
+  }
+
+  /** The oldest undecided capture (what the banner shows), or `null`. */
+  get stale(): RichTextDocument | null {
+    return this.staleTexts[0]?.doc ?? null;
+  }
+
+  /** Why the CMS refused the text the banner shows, when it did. */
+  get refusedReason(): string | null {
+    return this.staleTexts[0]?.reason ?? null;
   }
 
   /** Subscribe to status/document changes (React `useSyncExternalStore`). */
@@ -308,11 +342,11 @@ export class CoEditProvider {
     this.renewTimer = this.timers.setTimeout(() => void this.sync(), delay);
   }
 
-  private scheduleRetry(fn: () => void): void {
+  private scheduleRetry(fn: () => void, atLeastMs = 0): void {
     this.backoff = Math.min(MAX_BACKOFF_MS, this.backoff ? this.backoff * 2 : 1_000);
     this.timers.setTimeout(() => {
       if (!this.destroyed) fn();
-    }, this.backoff);
+    }, Math.max(this.backoff, atLeastMs));
   }
 
   /**
@@ -362,7 +396,19 @@ export class CoEditProvider {
     // Kept until the editor applies or discards it: a later reset (another
     // outside write, a compaction) never replaces or drops text the editor
     // has not decided on yet.
-    if (!this.stale && hadWork && JSON.stringify(previous) !== JSON.stringify(yDocToRichText(this.ydoc))) this.stale = previous;
+    const reason = this.nextStaleReason;
+    this.nextStaleReason = null;
+    const last = this.staleTexts.at(-1);
+    if (
+      hadWork &&
+      JSON.stringify(previous) !== JSON.stringify(yDocToRichText(this.ydoc)) &&
+      JSON.stringify(previous) !== JSON.stringify(last?.doc)
+    ) {
+      const capture = { doc: previous, reason };
+      // Bounded: past the cap the newest (which holds the latest typing) replaces the last.
+      if (this.staleTexts.length >= MAX_STALE) this.staleTexts[this.staleTexts.length - 1] = capture;
+      else this.staleTexts.push(capture);
+    }
     this.epoch += 1;
     this.opts.channel.send({ type: 'doc.join', doc: this.opts.doc, grant: next.grant });
     this.sendAwareness();
@@ -396,10 +442,8 @@ export class CoEditProvider {
 
   /** Apply the stale text again, as a new edit on top of the current document. */
   applyStale(): void {
-    if (!this.stale) return;
-    const stale = this.stale;
-    this.stale = null;
-    this.refusedReason = null;
+    const stale = this.staleTexts.shift()?.doc;
+    if (!stale) return;
     writePmJsonToFragment(this.ydoc.getXmlFragment(COEDIT_FRAGMENT), richTextToEditorJson(stale));
     this.setStatus(this.hasUnsavedEdits ? 'saving' : this.idleStatus());
     this.emit();
@@ -407,8 +451,7 @@ export class CoEditProvider {
 
   /** Drop the stale text. */
   discardStale(): void {
-    this.stale = null;
-    this.refusedReason = null;
+    this.staleTexts.shift();
     this.setStatus(this.hasUnsavedEdits ? 'saving' : this.idleStatus());
     this.emit();
   }
@@ -451,9 +494,16 @@ export class CoEditProvider {
         );
         if (this.inflight === batch) this.inflight = null;
         this.backoff = 0;
+        this.retryAfter = null;
         this.blockedReason = outcome.checkpointError?.message ?? null;
+        if (outcome.generation > this.generation) {
+          // Folded in by a compaction: load the new generation (text typed
+          // meanwhile is kept as stale, never dropped).
+          await this.reset();
+          return;
+        }
       } catch (err) {
-        const { status, code, generation, reason } = errorCode(err);
+        const { status, code, generation, reason, retryAfter } = errorCode(err);
         if (code === 'GENERATION_CHANGED' && (generation ?? 0) > this.generation) {
           await this.reset();
           return;
@@ -468,8 +518,12 @@ export class CoEditProvider {
           return;
         }
         if (status === 429) {
-          // Slowed down by the server: keep the batch and send it later.
-          this.scheduleRetry(() => void this.flush());
+          // Slowed down by the server: keep the batch, say so, and send it
+          // again only after the wait the server asked for.
+          this.retryAfter = retryAfter ?? 5;
+          this.setStatus('throttled');
+          this.emit();
+          this.scheduleRetry(() => void this.flush(), this.retryAfter * 1000);
           return;
         }
         if (!status || status >= 500) {
@@ -484,7 +538,7 @@ export class CoEditProvider {
           // editor's text as stale, with the reason, for an explicit decision.
           this.inflight = null;
           this.queue = [];
-          this.refusedReason = reason ?? 'The change was refused.';
+          this.nextStaleReason = reason ?? 'The change was refused.';
           await this.reset();
           return;
         }

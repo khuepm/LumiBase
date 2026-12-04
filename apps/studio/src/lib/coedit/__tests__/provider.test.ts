@@ -31,7 +31,7 @@ class FakeServer {
   canEdit = true;
   awarenessSent = 0;
   /** While set, every update is refused for good with this error. */
-  refuse: { status: number; code: string; message: string } | null = null;
+  refuse: { status: number; code: string; message: string; retryAfter?: number } | null = null;
 
   replace(value: RichTextDocument) {
     this.doc = richTextToYDoc(value);
@@ -83,7 +83,11 @@ class FakeSession implements CoEditChannel {
       postUpdate: async (body, sessionId) => {
         if (!this.online) throw offline();
         if (server.refuse) {
-          throw { status: server.refuse.status, body: { errors: [{ code: server.refuse.code, message: server.refuse.message }] } };
+          throw {
+            status: server.refuse.status,
+            retryAfter: server.refuse.retryAfter ?? null,
+            body: { errors: [{ code: server.refuse.code, message: server.refuse.message }] },
+          };
         }
         if (server.failing) {
           throw { status: 409, body: { errors: [{ code: 'CHECKPOINT_FAILING', message: 'Cannot save.', reason: server.failing }] } };
@@ -383,6 +387,48 @@ describe('CoEditProvider (#854)', () => {
     await settle(60);
     expect(a.provider.generation).toBe(2);
     expect(a.provider.stale).toEqual(para('hello typed meanwhile'));
+  });
+
+  it('text typed after an undecided banner survives a second reset: both versions are kept, oldest first, with their reasons', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    server.refuse = { status: 422, code: 'VALIDATION', message: 'first reason' };
+    a.insert(5, ' one');
+    await settle(60);
+    expect(a.provider.staleTexts).toHaveLength(1);
+    // The editor keeps typing without deciding; this one is refused too.
+    server.refuse = { status: 413, code: 'TOO_LARGE', message: 'second reason' };
+    a.insert(0, 'two ');
+    await settle(60);
+    expect(a.provider.staleTexts).toEqual([
+      { doc: para('hello one'), reason: 'first reason' },
+      { doc: para('two hello'), reason: 'second reason' },
+    ]);
+    expect(a.provider.refusedReason).toBe('first reason');
+    server.refuse = null;
+    a.provider.discardStale();
+    expect(a.provider.stale).toEqual(para('two hello'));
+    expect(a.provider.refusedReason).toBe('second reason');
+  });
+
+  it('a 429 says so and waits the time the server asked before sending again', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    server.refuse = { status: 429, code: 'RATE_LIMITED', message: 'slow down', retryAfter: 2 };
+    a.insert(5, '!');
+    await settle(60);
+    expect(a.provider.status).toBe('throttled');
+    expect(a.provider.retryAfter).toBe(2);
+    expect(a.provider.hasUnsavedEdits).toBe(true);
+    const posts = server.posts.length;
+    server.refuse = null;
+    await settle(1_200);
+    expect(server.posts.length).toBe(posts); // not before the 2 s the server asked for
+    await settle(1_200);
+    expect(yDocToRichText(server.doc)).toEqual(para('hello!'));
+    expect(a.provider.status).toBe('synced');
   });
 });
 

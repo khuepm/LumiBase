@@ -5,6 +5,7 @@ import { COEDIT_FRAGMENT, yDocToRichText, type CoEditDocKey } from '@lumibase/co
 import type { RichTextDocument } from '@lumibase/contracts/richtext';
 import {
   activity,
+  revisions,
   coeditDocuments,
   coeditUpdates,
   collections,
@@ -67,19 +68,12 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB in
   let db: Database;
   let itemId = '';
 
-  /** History budget per user (bytes), as the route keeps it in the runtime cache. */
-  let historySpent = new Map<string, number>();
   let compactionAllowed = true;
   const service = (
     userId: string,
     opts: { perms?: PermissionService; rejecting?: boolean; now?: () => number } = {},
   ) =>
     new CoEditService({
-      historyBudget: async (bytes: number) => {
-        const spent = (historySpent.get(userId) ?? 0) + bytes;
-        historySpent.set(userId, spent);
-        return spent <= 256 * 1024;
-      },
       mayCompact: async () => compactionAllowed,
       db,
       siteId: SITE,
@@ -130,7 +124,6 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB in
   });
 
   beforeEach(async () => {
-    historySpent = new Map();
     compactionAllowed = true;
     await db.delete(sites).where(eq(sites.id, SITE));
     await db.delete(users).where(sql`${users.id} in (${ALICE}, ${BOB})`);
@@ -209,45 +202,88 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB in
 
   // ── Finding 1: hard caps while checkpoints fail ─────────────────────────
 
-  it('stops the pending log at the count cap while the checkpoint keeps failing, and reports the failure', async () => {
+  /** Fold a replica back in step after its document moved to a new generation (compaction). */
+  async function rejoin(r: Awaited<ReturnType<typeof replica>>, svc: CoEditService) {
+    return replica(svc).then((fresh) => Object.assign(r, fresh));
+  }
+
+  it('at the count cap with a failing checkpoint the document is compacted, not frozen, and the failure is reported', async () => {
     const svc = service(ALICE, { rejecting: true });
     const a = await replica(svc);
     await a.edit((t) => t.insert(0, 'BAD '));
-    let rejected: unknown = null;
     let reported: unknown = null;
-    for (let i = 0; i < FLOOD && !rejected; i++) {
-      try {
-        const outcome = await a.edit((t) => t.insert(t.length, 'x'));
-        reported ??= (outcome as { checkpointError?: unknown }).checkpointError ?? null;
-      } catch (err) {
-        rejected = err;
-      }
+    let maxPending = 0;
+    for (let i = 0; i < FLOOD; i++) {
+      const outcome = await a.edit((t) => t.insert(t.length, 'x')).catch(async (err: { code?: string }) => {
+        if (err.code !== 'GENERATION_CHANGED') throw err;
+        await rejoin(a, svc);
+        return a.edit((t) => t.insert(t.length, 'x'));
+      });
+      reported ??= (outcome as { checkpointError?: unknown }).checkpointError ?? null;
+      maxPending = Math.max(maxPending, await pendingRows());
     }
-    expect(rejected).toMatchObject({ code: 'CHECKPOINT_FAILING', status: 409 });
-    expect((rejected as { reason?: unknown }).reason).toMatchObject({ code: 'VALIDATION' });
-    // The checkpoint failure was surfaced to the client before the cap.
     expect(reported).toMatchObject({ code: 'VALIDATION' });
-    expect(await pendingRows()).toBeLessThanOrEqual(300);
-    // Nothing reached the item.
+    expect(maxPending).toBeLessThanOrEqual(300);
+    // Nothing reached the item, and nothing typed is lost.
     expect(await storedBody()).toEqual(para('hello'));
-  });
+    const view = new Y.Doc();
+    Y.applyUpdate(view, (await svc.open(key())).state);
+    expect(yDocToRichText(view)).toEqual(para('BAD hello' + 'x'.repeat(FLOOD)));
+  }, 120_000);
 
-  it('stops the pending log at the byte cap while the checkpoint keeps failing', async () => {
+  it('at the byte cap with a failing checkpoint the document is compacted; the item gets everything once it accepts', async () => {
     const svc = service(ALICE, { rejecting: true });
     const a = await replica(svc);
     await a.edit((t) => t.insert(0, 'BAD '));
     const chunk = 'y'.repeat(200 * 1024);
-    let rejected: unknown = null;
-    for (let i = 0; i < 8 && !rejected; i++) {
-      try {
-        await a.edit((t) => t.insert(t.length, chunk));
-      } catch (err) {
-        rejected = err;
-      }
-    }
-    expect(rejected).toMatchObject({ code: 'CHECKPOINT_FAILING', status: 409 });
+    for (let i = 0; i < 5; i++) await a.edit((t) => t.insert(t.length, chunk));
+    // Bob's update is the one that reaches the cap.
+    const b = await replica(service(BOB, { rejecting: true }));
+    const outcome = await b.edit((t) => t.insert(t.length, chunk));
+    expect(outcome).toMatchObject({
+      status: 'accepted',
+      checkpointError: { code: 'VALIDATION', contributors: [ALICE, BOB] },
+    });
     expect(await pendingBytes()).toBeLessThanOrEqual(1024 * 1024);
-  });
+    // Once the item accepts again, one checkpoint stores it and names both.
+    const c = await replica(service(BOB));
+    await c.edit((t) => t.delete(0, 4));
+    expect(await service(BOB).checkpoint(key())).toMatchObject({ status: 'checkpointed' });
+    expect(await storedBody()).toEqual(para('hello' + chunk.repeat(6)));
+    const revs = await db.select().from(revisions).where(eq(revisions.itemId, itemId));
+    const latest = revs.sort((x, y) => +x.createdAt - +y.createdAt).at(-1)!;
+    expect(latest.contributors).toEqual(expect.arrayContaining([ALICE, BOB]));
+  }, 120_000);
+
+  it('a document filled with history while the checkpoint fails stays usable for another non-admin editor, and no text is lost', async () => {
+    const svc = service(ALICE, { rejecting: true });
+    const a = await replica(svc);
+    await a.edit((t) => t.insert(0, 'BAD keep '));
+    // The cheapest fills: one client inserting and deleting thousands of
+    // characters, including JSON-escaped ones whose JSON is larger than their Yjs encoding.
+    for (let i = 0; i < 30; i++) {
+      const fill = (t: Y.XmlText) => {
+        const n = 8_000;
+        t.doc!.clientID = 4_000_000 + i; // one client per update, a new one each time (a reload)
+        t.doc!.transact(() => {
+          for (let k = 0; k < n; k++) t.insert(0, i % 2 ? '"' : 'z');
+        });
+        t.doc!.transact(() => t.delete(0, n));
+      };
+      await a.edit(fill).catch(async (err: { code?: string }) => {
+        if (err.code !== 'GENERATION_CHANGED') throw err;
+        await rejoin(a, svc);
+        return a.edit(fill);
+      });
+    }
+    const [row] = await db.select().from(coeditDocuments).where(eq(coeditDocuments.siteId, SITE));
+    expect(row!.state.byteLength).toBeLessThanOrEqual(2 * 1024 * 1024);
+    const b = await replica(service(BOB, { rejecting: true }));
+    await expect(b.edit((t) => t.insert(t.length, ' bob'))).resolves.toMatchObject({ status: 'accepted' });
+    const view = new Y.Doc();
+    Y.applyUpdate(view, (await service(BOB).open(key())).state);
+    expect(yDocToRichText(view)).toEqual(para('BAD keep hello bob'));
+  }, 180_000);
 
   it('an overdue, failing checkpoint does not block the other editors: it is reported, and the caps still hold', async () => {
     let clock = Date.now();
@@ -321,18 +357,6 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB in
     expect(await storedBody()).toEqual(para('hello!'));
   });
 
-  it('CHECKPOINT_FAILING names who contributed the pending work', async () => {
-    const a = await replica(service(ALICE, { rejecting: true }));
-    await a.edit((t) => t.insert(0, 'BAD '));
-    const chunk = 'y'.repeat(200 * 1024);
-    for (let i = 0; i < 5; i++) await a.edit((t) => t.insert(t.length, chunk));
-    const b = await replica(service(BOB, { rejecting: true }));
-    await expect(b.edit((t) => t.insert(t.length, chunk))).rejects.toMatchObject({
-      code: 'CHECKPOINT_FAILING',
-      reason: { code: 'VALIDATION', contributors: [ALICE, BOB] },
-    });
-  });
-
   // ── Review 3, B1: transient states are not refused per update ──────────
 
   it('a required field can be cleared and retyped (the empty state is never refused per update)', async () => {
@@ -370,6 +394,56 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB in
     await a.edit((t) => t.delete(5, t.length - 5));
     expect(await service(ALICE).checkpoint(key())).toMatchObject({ status: 'checkpointed' });
     expect(await storedBody()).toEqual(para('hello'));
+  });
+
+  /** Store `body` directly (as an older rule allowed it) and set the field's options. */
+  async function storeWithOptions(body: RichTextDocument, options: Record<string, unknown>) {
+    await db.update(items).set({ data: { body } }).where(eq(items.id, itemId));
+    await db.update(fields).set({ options }).where(eq(fields.siteId, SITE));
+  }
+  const twoViolations: RichTextDocument = {
+    type: 'doc',
+    version: 1,
+    content: [
+      { type: 'heading', level: 1, content: [{ type: 'text', text: 'Title' }] },
+      { type: 'paragraph', content: [{ type: 'text', text: 'code', marks: ['code'] }] },
+    ],
+  } as RichTextDocument;
+  const options = { blocks: ['heading'], headingLevels: [2], marks: ['bold'] };
+  const heading = (d: Y.Doc) => d.getXmlFragment(COEDIT_FRAGMENT).get(0) as Y.XmlElement;
+  const codeText = (d: Y.Doc) => (d.getXmlFragment(COEDIT_FRAGMENT).get(1) as Y.XmlElement).get(0) as Y.XmlText;
+
+  for (const order of ['heading first', 'mark first'] as const) {
+    it(`a value breaking two tightened rules can be repaired in any order (${order})`, async () => {
+      await storeWithOptions(twoViolations, options);
+      const a = await replica(service(ALICE));
+      const fixHeading = () => a.edit(() => heading(a.doc).setAttribute('level', 2 as unknown as string));
+      const fixMark = () => a.edit(() => codeText(a.doc).format(0, 4, { code: null }));
+      for (const step of order === 'heading first' ? [fixHeading, fixMark] : [fixMark, fixHeading]) {
+        await expect(step()).resolves.toMatchObject({ status: 'accepted' });
+      }
+      expect(await service(ALICE).checkpoint(key())).toMatchObject({ status: 'checkpointed' });
+    });
+  }
+
+  it('a new violation is refused even behind an old one, of the same kind or of another', async () => {
+    await storeWithOptions(twoViolations, options);
+    // A fresh replica per attempt, as Studio reloads after a refusal.
+    const addParagraph = async (text: string, mark: string) => {
+      const a = await replica(service(ALICE));
+      return a.edit(() => {
+        const fragment = a.doc.getXmlFragment(COEDIT_FRAGMENT);
+        const p = new Y.XmlElement('paragraph');
+        p.insert(0, [new Y.XmlText(text)]);
+        fragment.insert(fragment.length, [p]);
+        (p.get(0) as Y.XmlText).format(0, text.length, { [mark]: {} });
+      });
+    };
+    // One more of an existing kind (a second `code` mark) …
+    await expect(addParagraph('again', 'code')).rejects.toMatchObject({ code: 'VALIDATION', status: 422 });
+    // … or a kind the document did not break yet (`italic`), behind the old violations.
+    await expect(addParagraph('new', 'italic')).rejects.toMatchObject({ code: 'VALIDATION', status: 422 });
+    expect(await pendingRows()).toBe(0);
   });
 
   // ── Review 2, item 3: a document cannot be filled up and locked ────────
@@ -465,29 +539,22 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB in
     doc.transact(() => t.delete(0, count));
   }
 
-  it('refuses an update that adds far more history than content, even from a single client', async () => {
+  it('an update growing a document full of history past its limit is accepted through a compaction', async () => {
     const a = await replica(service(ALICE));
-    await expect(a.edit((t) => historyOnly(t, 15_000))).rejects.toMatchObject({ code: 'INVALID_UPDATE', status: 400 });
-    expect(await pendingRows()).toBe(0);
-    const b = await replica(service(BOB));
-    await expect(b.edit((t) => t.insert(0, 'ok '))).resolves.toMatchObject({ status: 'accepted' });
-  });
-
-  it('limits the history one user may add to a document over time', async () => {
-    const a = await replica(service(ALICE));
-    let refused: unknown = null;
-    for (let i = 0; i < 60 && !refused; i++) {
-      try {
-        await a.edit((t) => historyOnly(t, 1_000));
-      } catch (err) {
-        refused = err;
-      }
-    }
-    expect(refused).toMatchObject({ code: 'RATE_LIMITED', status: 429 });
-    // Others are not affected.
-    const b = await replica(service(BOB));
-    await expect(b.edit((t) => t.insert(0, 'ok '))).resolves.toMatchObject({ status: 'accepted' });
-  });
+    await a.edit((t) => t.insert(5, ' kept'));
+    // 1.9 MB of history on top of a few bytes of content.
+    const heavy = new Y.Doc();
+    Y.applyUpdate(heavy, Y.encodeStateAsUpdate(a.doc));
+    const ht = (heavy.getXmlFragment(COEDIT_FRAGMENT).toArray()[0] as Y.XmlElement).toArray()[0] as Y.XmlText;
+    historyOnly(ht, 210_000);
+    await db.update(coeditDocuments).set({ state: Y.encodeStateAsUpdate(heavy) }).where(eq(coeditDocuments.siteId, SITE));
+    const b = await replica(service(BOB, { rejecting: true }));
+    const big = 'b'.repeat(200 * 1024);
+    await expect(b.edit((t) => t.insert(t.length, big))).resolves.toMatchObject({ status: 'accepted', generation: 2 });
+    const view = new Y.Doc();
+    Y.applyUpdate(view, (await service(BOB).open(key())).state);
+    expect(yDocToRichText(view)).toEqual(para('hello kept' + big));
+  }, 120_000);
 
   it('compaction by ratio happens only when the compaction gate allows it', async () => {
     const a = await replica(service(ALICE));

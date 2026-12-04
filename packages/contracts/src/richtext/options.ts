@@ -68,10 +68,13 @@ type Path = Array<string | number>;
 
 class OptionChecker {
   issue: RichTextIssue | null = null;
+  /** Every violation, by rule kind (`mark:bold`, `block:table`, `heading:1`, …). */
+  readonly kinds = new Map<string, number>();
   constructor(private readonly o: RichTextFieldOptions) {}
 
-  fail(path: Path, message: string): void {
+  fail(path: Path, message: string, kind: string): void {
     this.issue ??= { path, message };
+    this.kinds.set(kind, (this.kinds.get(kind) ?? 0) + 1);
   }
 
   blockAllowed(f: RichTextBlockFeature): boolean {
@@ -79,9 +82,9 @@ class OptionChecker {
   }
 
   refAllowed(collection: string | undefined, kind: 'item' | 'file', path: Path): void {
-    if (this.o.references === false) return this.fail(path, 'References and embeds are not enabled for this field.');
+    if (this.o.references === false) return this.fail(path, 'References and embeds are not enabled for this field.', 'references');
     if (kind === 'item' && this.o.referenceCollections && !this.o.referenceCollections.includes(collection ?? '')) {
-      this.fail(path, `References to "${collection}" are not allowed in this field.`);
+      this.fail(path, `References to "${collection}" are not allowed in this field.`, `reference:${collection ?? ''}`);
     }
   }
 
@@ -90,10 +93,10 @@ class OptionChecker {
       const p = [...path, i];
       switch (n.type) {
         case 'text':
-          for (const m of n.marks ?? []) if (this.o.marks && !this.o.marks.includes(m)) this.fail(p, `The "${m}" mark is not enabled for this field.`);
+          for (const m of n.marks ?? []) if (this.o.marks && !this.o.marks.includes(m)) this.fail(p, `The "${m}" mark is not enabled for this field.`, `mark:${m}`);
           break;
         case 'link':
-          if (this.o.links === false) this.fail(p, 'Links are not enabled for this field.');
+          if (this.o.links === false) this.fail(p, 'Links are not enabled for this field.', 'links');
           this.inlines(n.content, [...p, 'content']);
           break;
         case 'ref':
@@ -104,7 +107,7 @@ class OptionChecker {
           this.refAllowed(n.ref.collection, n.ref.kind, p);
           break;
         case 'footnote':
-          if (!this.blockAllowed('footnote')) this.fail(p, 'Footnotes are not enabled for this field.');
+          if (!this.blockAllowed('footnote')) this.fail(p, 'Footnotes are not enabled for this field.', 'block:footnote');
           break;
         default:
           break;
@@ -116,7 +119,7 @@ class OptionChecker {
     blocks.forEach((b, i) => {
       const p = [...path, i];
       if (b.type !== 'paragraph' && !this.blockAllowed(b.type)) {
-        this.fail(p, `"${b.type}" blocks are not enabled for this field.`);
+        this.fail(p, `"${b.type}" blocks are not enabled for this field.`, `block:${b.type}`);
         return;
       }
       switch (b.type) {
@@ -125,7 +128,11 @@ class OptionChecker {
           break;
         case 'heading':
           if (this.o.headingLevels && !this.o.headingLevels.includes(b.level)) {
-            this.fail(p, `Heading level ${b.level} is not enabled for this field (allowed: ${this.o.headingLevels.join(', ') || 'none'}).`);
+            this.fail(
+              p,
+              `Heading level ${b.level} is not enabled for this field (allowed: ${this.o.headingLevels.join(', ') || 'none'}).`,
+              `heading:${b.level}`,
+            );
           }
           this.inlines(b.content, [...p, 'content']);
           break;
@@ -143,7 +150,9 @@ class OptionChecker {
           this.refAllowed(b.ref.collection, b.ref.kind, p);
           break;
         case 'custom':
-          if (this.o.customBlocks && !this.o.customBlocks.includes(b.name)) this.fail(p, `Custom block "${b.name}" is not enabled for this field.`);
+          if (this.o.customBlocks && !this.o.customBlocks.includes(b.name)) {
+            this.fail(p, `Custom block "${b.name}" is not enabled for this field.`, `custom:${b.name}`);
+          }
           break;
         default:
           break;
@@ -161,4 +170,24 @@ export function checkRichTextOptions(doc: RichTextDocument, options: RichTextFie
     if (len > options.maxLength) return { path: [], message: `Text is ${len} characters; the maximum is ${options.maxLength}.` };
   }
   return c.issue;
+}
+
+/** Every way `doc` breaks the field's options: violations counted by rule kind, and text over `maxLength`. */
+export interface RichTextOptionReport {
+  /** Rule kind → number of places breaking it (`block:table`, `mark:code`, `heading:1`, `links`, …). */
+  readonly kinds: ReadonlyMap<string, number>;
+  /** Characters over `maxLength` (0 when within it, or no limit). */
+  readonly excessLength: number;
+}
+
+/**
+ * All option violations of `doc`, not only the first (cf. {@link checkRichTextOptions}).
+ * Co-editing compares two reports to accept an edit that does not make a
+ * document worse, even one that already broke rules tightened since.
+ */
+export function collectRichTextOptionIssues(doc: RichTextDocument, options: RichTextFieldOptions): RichTextOptionReport {
+  const c = new OptionChecker(options);
+  c.blocks(doc.content, ['content']);
+  const len = options.maxLength !== undefined ? [...richTextToPlainText(doc)].length : 0;
+  return { kinds: c.kinds, excessLength: options.maxLength !== undefined ? Math.max(0, len - options.maxLength) : 0 };
 }

@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 4
-lastUpdated: 2026-12-04T20:50:24.545Z
-contentHash: 6527c7879c3d1d35
-codeVerified: 2026-12-04T20:50:24.545Z
-codeVerifiedHash: 6527c7879c3d1d35
+version: 5
+lastUpdated: 2026-12-04T21:18:19.451Z
+contentHash: f7bdb94ec668178d
+codeVerified: 2026-12-04T21:18:19.451Z
+codeVerifiedHash: f7bdb94ec668178d
 codeVerifiedClaims: 28
 ---
 
@@ -116,30 +116,31 @@ saw.
 
 ## When the item refuses the edits
 
-The field's own validation (its type and options, such as `maxLength`) runs on
-every update before it is stored, and an update that breaks a rule the document
-did not already break goes back to its author with `422 VALIDATION`; it never
-reaches the others. Studio then reloads the stored text and keeps the refused
-version on screen, with the reason, for an explicit decision. States an edit
-passes through are not refused: a required field may be emptied and retyped,
-and a value that already breaks a rule (tightened later) can be repaired step
-by step. Those wait for the checkpoint.
+The field's own rules (allowed blocks, marks, heading levels, references,
+`maxLength`, the structural limits) run on every update before it is stored.
+An update is refused with `422 VALIDATION`, back to its author only, when it
+makes the document worse: some kind of violation occurs more often after it
+than before, or the text over `maxLength` grows. Every violation is counted, so
+a new one never hides behind an old one, and a value that already breaks rules
+tightened since can be repaired in any order, step by step. States an edit
+passes through are not refused: a required field may be emptied and retyped.
+Studio reloads the stored text after a refusal and keeps the refused version on
+screen, with the reason, for an explicit decision.
 
 A checkpoint can keep failing: the field is empty but required, a pin, a
-permission rule or a hook refuses the write. It does not stop the other
-editors: the failure is reported, and the save is retried with the next
-updates. Pending updates would still pile up, so the CMS bounds them per
-document: at most 300 pending updates and 1 MiB. Past either, an update is accepted only if the
-checkpoint that folds it in succeeds — so an edit that fixes what the item
-refuses still goes through. Otherwise it is refused with
-`409 CHECKPOINT_FAILING`, and `reason` carries the checkpoint's error and
-`contributors`, the people whose unsaved work it would have folded in.
+permission rule or a hook refuses the write. That does not stop anyone:
 
 - Every update whose checkpoint failed says so (`checkpointError` in the
-  response), and so does `GET /state` when the checkpoint it attempted failed.
-- Studio keeps the refused edits in the editor, shows why the field cannot be
-  saved, and sends them again; when a collaborator fixes the content, they go
-  through.
+  response, with the `contributors` of the unsaved work when known), and so
+  does `GET /state` when the checkpoint it attempted failed.
+- The pending updates of a document are capped at 300 and 1 MiB. At the cap,
+  the next update is folded in by a checkpoint; if the item still refuses it,
+  the co-editing state is **compacted** to its current content instead —
+  checkpoint state, pending updates and the new update become a fresh copy of
+  the document, as a new generation. The item is not written; one empty
+  pending entry per contributor remains, so the next checkpoint that succeeds
+  stores everything and names everyone. Editors reload, and nothing anyone
+  typed is lost.
 - **Discard unsaved changes for everyone** (`POST /api/v1/coedit/reset`) drops
   what was never stored in the item and starts a new generation from the
   stored value. While the document is stuck, someone who may change the field
@@ -152,25 +153,34 @@ refuses still goes through. Otherwise it is refused with
 A document cannot be filled up and locked either:
 
 - One update may carry the items of at most 8 clients (an editor writes as one).
-- Deleted text stays in the state as history (about 9 bytes a character when
-  typed out of order). An update may add at most 32 KiB of history beyond the
-  growth of its content (`400 INVALID_UPDATE`), and one user at most 256 KiB
-  per document every 10 minutes (`429 RATE_LIMITED`).
-- An update that would grow the document past its size limit is refused, but
-  one that shrinks it (deleting content) is always accepted.
+- The document's state is capped at 2 MiB. An update that would grow it past
+  that is folded into a compaction to its content (deleted text, kept in the
+  state as history, is dropped there); only when the content itself is over
+  the limit is the update refused (`413 TOO_LARGE`), and an update that shrinks
+  the document is always accepted.
 - A checkpoint whose state has grown far larger than its content (over 64 KiB
-  and 8 times a fresh copy) compacts it into a new generation, at most once per
-  document every 10 minutes; past 75 % of the size limit it compacts whenever
-  that frees room. Editors reload, nothing that was stored is lost, and text an
-  editor had not saved yet is kept on their screen until they decide.
+  and 8 times a fresh copy) compacts it, at most once per document every
+  10 minutes; past 75 % of the size limit it compacts whenever that frees room.
 - An outside write that drops unsaved updates (a new generation) is recorded
   in the activity log too (`coedit.reseed`).
+
+How much editing history an update leaves is not judged. The person editing
+already has update access to the field and could replace it through the API;
+what the CMS guarantees is that a document's storage and memory stay bounded,
+that nobody's acknowledged or typed text is dropped without being kept on
+their screen, that a document never needs an admin to be usable again, and
+that ordinary editing is not refused. One editor slowing their co-editors down
+on a document they may edit anyway is an accepted risk.
 
 ## Studio
 
 - A co-edited field shows a status line under the editor: saved, saving,
-  offline (changes are kept and will sync), replaced elsewhere, not saved
-  because the item refuses the edits, or not saved.
+  offline (changes are kept and will sync), paused because the server asked to
+  slow down (sent again after the wait it gave in `Retry-After`), replaced
+  elsewhere, not saved because the item refuses the edits, or not saved.
+- Unsaved text kept after a replacement or a refusal is shown with its reason;
+  if the field is replaced again before the editor decides, every version is
+  kept (oldest first, up to 10).
 - Each other editor's cursor and selection is shown with their name and a
   colour.
 - **Save** stores the other fields as before and checkpoints the co-edited
@@ -196,12 +206,12 @@ Errors: `400 NOT_COEDITABLE` (not a rich-text field, a locale, a sensitive or
 encrypted field), `403 FORBIDDEN`, `404 NOT_FOUND`, `409 GENERATION_CHANGED`
 (with the new `generation`), `409 CHECKPOINT_CONFLICT` (the item changed during
 the checkpoint; retry), `409 CHECKPOINT_REFUSED` (the item refused the write: a
-pin, a permission rule, a hook), `409 CHECKPOINT_FAILING` (with `reason`),
-`409 RESET_NOT_ALLOWED`, `413 TOO_LARGE`, `400 INVALID_UPDATE` (an update that
+pin, a permission rule, a hook), `409 RESET_NOT_ALLOWED`, `413 TOO_LARGE` (the
+content alone is over the size limit), `400 INVALID_UPDATE` (an update that
 does not decode, adds anything other than the field's content, carries too many
 clients' items, or nests the document past its limits), `422 VALIDATION` (also
-for an update the field's validation refuses), `429 RATE_LIMITED` (with
-`Retry-After`).
+for an update that makes the document break the field's rules more),
+`429 RATE_LIMITED` (with `Retry-After`).
 
 Realtime frames, on the existing studio socket:
 
@@ -220,8 +230,7 @@ same secret is refused.
 
 | Limit | Value |
 |---|---|
-| One update | 256 KiB, the items of at most 8 clients, 32 KiB of history |
-| History per user and document | 256 KiB per 10 minutes |
+| One update | 256 KiB, the items of at most 8 clients |
 | One document (encoded state) | 2 MiB |
 | Element nesting / elements and text nodes | 64 levels / 20,000 |
 | Pending updates per document | 300 and 1 MiB (a checkpoint is due at 100 or 256 KiB) |
@@ -229,7 +238,7 @@ same secret is refused.
 | Open fields per connection | 32 |
 | Connections per document / per user and document | 64 / 8 |
 | Awareness frame / its state | 4,096 base64 characters / 2 KiB |
-| Compaction at checkpoint | state over 64 KiB and 8 times a fresh copy (once per 10 minutes), or over 75 % of the size limit |
+| Compaction | state over 64 KiB and 8 times a fresh copy (once per 10 minutes), over 75 % of the size limit, or to fit an update at the size or pending cap |
 
 Every request decodes the document's last checkpoint plus its pending updates.
 With these caps that is at most about 3 MiB of encoded Yjs, roughly 60 MB of
