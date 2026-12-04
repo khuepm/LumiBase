@@ -5,7 +5,7 @@ import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/he
 import { ItemService } from '../../item-service';
 import { SchemaService } from '../../schema-service';
 import { promoteContent, type ContentPromoteDeps } from '../content-promote';
-import { acquireMergeLock } from '../lock';
+import { acquireMergeLock, releaseMergeLock, startMergeHeartbeat } from '../lock';
 import { mergeContent, revertMergeRun } from '../merge';
 import { envHarness, keyProvider } from './helpers';
 
@@ -190,5 +190,69 @@ describe.skipIf(!hasDbIntegrationUrl)('Content Environments — merge lock and d
       const results = await Promise.allSettled(rows.map((r) => acquireMergeLock(db, r)));
       expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     }
+  });
+
+  it('undo of a fenced merge never erases a write made after it (version captured at write time)', async () => {
+    const e = await h.fork('stage');
+    for (const id of ['a', 'b', 'c']) await svc(e.siteId).patch('posts', id, { data: { title: `${id}-env` } });
+    let writes = 0;
+    let touched = '';
+    const deps: ContentPromoteDeps = {
+      db,
+      systemDb: db,
+      userId: ADMIN,
+      keyProvider,
+      originItems: () => {
+        const s = svc(ORIGIN);
+        const patch = s.patch.bind(s);
+        s.patch = (async (...args: Parameters<ItemService['patch']>) => {
+          const out = await patch(...args);
+          writes++;
+          if (writes === 1) {
+            touched = args[1];
+            // Run A stalls; B takes the lock over and writes the same item.
+            await db.execute(sql`update lumibase_environments set updated_at = now() - interval '16 minutes' where id = ${e.id}`);
+            const [row] = await db.select().from(environments).where(eq(environments.id, e.id));
+            await acquireMergeLock(db, row!);
+            await svc(ORIGIN).patch('posts', touched, { data: { title: 'written-by-B' } });
+          }
+          return out;
+        }) as ItemService['patch'];
+        return s;
+      },
+    };
+    const [row] = await db.select().from(environments).where(eq(environments.id, e.id));
+    await expect(mergeContent(deps, row!, { dryRun: false })).rejects.toMatchObject({ code: 'MERGE_LOCK_LOST' });
+    const [run] = await db.select().from(environmentMergeRuns).where(and(eq(environmentMergeRuns.siteId, ORIGIN), eq(environmentMergeRuns.environmentId, e.id)));
+    await db.update(environments).set({ status: 'ready', leaseOwner: null }).where(eq(environments.id, e.id));
+    const [ready] = await db.select().from(environments).where(eq(environments.id, e.id));
+    const undone = await revertMergeRun(deps, ready!, run!.id);
+    expect(undone.counts.reverted ?? 0).toBe(0);
+    expect(undone.outcomes.find((o) => o.itemId === touched)).toMatchObject({ outcome: 'conflict', reason: 'ORIGIN_CHANGED' });
+    const [x] = await db.select({ data: items.data }).from(items).where(and(eq(items.siteId, ORIGIN), eq(items.id, touched)));
+    expect((x!.data as { title: string }).title).toBe('written-by-B');
+  });
+
+  it('the heartbeat keeps a planning run fresh, and stops after its maximum age', async () => {
+    const e = await h.fork('stage');
+    const [row] = await db.select().from(environments).where(eq(environments.id, e.id));
+    const lock = await acquireMergeLock(db, row!);
+    lock.stopHeartbeat?.();
+    const age = async () => {
+      const [r] = (await db.execute(sql`select extract(epoch from (now() - updated_at)) as s from lumibase_environments where id = ${e.id}`)) as unknown as Array<{ s: number }>;
+      return Number(r!.s);
+    };
+    await db.execute(sql`update lumibase_environments set updated_at = now() - interval '10 minutes' where id = ${e.id}`);
+    const stop = startMergeHeartbeat(db, row!, lock, 30, 10_000);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(await age()).toBeLessThan(5);
+    stop();
+
+    await db.execute(sql`update lumibase_environments set updated_at = now() - interval '10 minutes' where id = ${e.id}`);
+    const expired = startMergeHeartbeat(db, row!, lock, 30, 0);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(await age()).toBeGreaterThan(500);
+    expired();
+    await releaseMergeLock(db, row!, {}, lock);
   });
 });

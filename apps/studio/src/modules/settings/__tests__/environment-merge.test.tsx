@@ -48,6 +48,7 @@ function route(path: string, init?: RequestInit) {
       data: [
         { id: 'run_1', kind: 'merge', status: 'succeeded', counts: { merged: 2 }, outcomes: [], plan: {}, error: null, startedAt: '2026-12-01T00:00:00Z', finishedAt: null },
         { id: 'run_0', kind: 'schema', status: 'succeeded', counts: {}, outcomes: [], plan: {}, error: null, startedAt: '2026-11-30T00:00:00Z', finishedAt: null },
+        { id: 'run_f', kind: 'merge', status: 'failed', revertible: false, counts: {}, plan: {}, error: 'boom', startedAt: '2026-11-29T00:00:00Z', finishedAt: null },
       ],
     };
   }
@@ -134,5 +135,16 @@ describe('Environment merge UI', () => {
     await screen.findByText('undo expired');
     expect(screen.getAllByRole('button', { name: /Undo/ })).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+  });
+
+  it('offers Undo on a failed merge run that wrote something, using `revertible`', async () => {
+    rawRequest.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === `${BASE}/merge-runs`) {
+        return { data: [{ id: 'run_p', kind: 'merge', status: 'failed', revertible: true, counts: { promoted: 1 }, plan: {}, error: 'MERGE_LOCK_LOST', startedAt: '2026-12-01T00:00:00Z', finishedAt: null }], meta: { nextCursor: null } };
+      }
+      return route(path, init);
+    });
+    wrap(<MergeRunHistory base={BASE} />);
+    expect(await screen.findAllByRole('button', { name: /Undo/ })).toHaveLength(1);
   });
 });

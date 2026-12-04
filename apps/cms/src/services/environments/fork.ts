@@ -585,11 +585,6 @@ export async function runEnvironmentForkTick(
   deps: ForkDeps,
   opts: { budgetMs?: number; limit?: number; limits?: EnvironmentLimits } = {},
 ): Promise<number> {
-  // Merge-run retention rides the same tick (#853 hardening): bounded, cheap
-  // when nothing is due, and never blocks the fork resume below.
-  await runMergeRetentionTick(deps.db, opts.limits ?? DEFAULT_ENVIRONMENT_LIMITS).catch((err: unknown) =>
-    console.error('[environments] merge retention failed', { err: err instanceof Error ? err.message : String(err) }),
-  );
   const now = deps.now?.() ?? new Date();
   const due = await deps.db
     .select({ id: environments.id })
@@ -609,6 +604,13 @@ export async function runEnvironmentForkTick(
     } catch (err) {
       console.error('[environments] fork tick failed', { environmentId: id, err: err instanceof Error ? err.message : String(err) });
     }
+  }
+  // Merge-run retention rides the same tick (#853 hardening), after the fork
+  // resume and only with budget left: bounded batches, cheap when nothing is due.
+  if (budget - (Date.now() - started) > 5_000) {
+    await runMergeRetentionTick(deps.db, opts.limits ?? DEFAULT_ENVIRONMENT_LIMITS).catch((err: unknown) =>
+      console.error('[environments] merge retention failed', { err: err instanceof Error ? err.message : String(err) }),
+    );
   }
   return stepped;
 }

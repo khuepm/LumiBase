@@ -75,7 +75,7 @@ function bound(raw: string | undefined, fallback: number, min: number, max: numb
 export function environmentLimitsFromEnv(env: EnvironmentLimitsEnv | undefined): EnvironmentLimits {
   const e = env ?? {};
   const d = DEFAULT_ENVIRONMENT_LIMITS;
-  return {
+  const out: EnvironmentLimits = {
     maxPerSite: bound(e.ENVIRONMENTS_MAX_PER_SITE, d.maxPerSite, 1, 100, 'ENVIRONMENTS_MAX_PER_SITE'),
     maxPerOrganization: bound(e.ENVIRONMENTS_MAX_PER_ORGANIZATION, d.maxPerOrganization, 1, 10_000, 'ENVIRONMENTS_MAX_PER_ORGANIZATION'),
     maxItemsPerFork: bound(e.ENVIRONMENTS_MAX_ITEMS_PER_FORK, d.maxItemsPerFork, 1, 1_000_000, 'ENVIRONMENTS_MAX_ITEMS_PER_FORK'),
@@ -87,6 +87,9 @@ export function environmentLimitsFromEnv(env: EnvironmentLimitsEnv | undefined):
     mergeUndoRetentionDays: bound(e.ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS, d.mergeUndoRetentionDays, 1, 3_650, 'ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS'),
     mergeRunRetentionDays: bound(e.ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS, d.mergeRunRetentionDays, 1, 36_500, 'ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS'),
   };
+  // A run row never goes before its undo window closes: undoing reads the row.
+  out.mergeRunRetentionDays = Math.max(out.mergeRunRetentionDays, out.mergeUndoRetentionDays);
+  return out;
 }
 
 /** Site settings that may tighten a platform ceiling (and nothing else). */

@@ -22,6 +22,11 @@ describe('environmentLimitsFromEnv', () => {
     expect(environmentLimitsFromEnv({ ENVIRONMENTS_MAX_PER_SITE: '2.5' }).maxPerSite).toBe(3);
   });
 
+  it('never keeps a run row for less time than its undo data', () => {
+    const l = environmentLimitsFromEnv({ ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS: '7', ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS: '30' });
+    expect(l.mergeRunRetentionDays).toBe(30);
+  });
+
   it('reads valid values', () => {
     const l = environmentLimitsFromEnv({ ENVIRONMENTS_MAX_PER_SITE: '7', ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS: '5', ENVIRONMENTS_MAX_FILES_PER_FORK: '200000' });
     expect(l).toMatchObject({ maxPerSite: 7, mergeUndoKeepRuns: 5, maxFilesPerFork: 200_000 });

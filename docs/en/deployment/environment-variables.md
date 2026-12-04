@@ -1,10 +1,10 @@
 ---
-version: 32
-lastUpdated: 2026-12-04T20:14:29.952Z
+version: 33
+lastUpdated: 2026-12-04T20:49:11.969Z
 sourceLang: en
-contentHash: deb7c46276ac5cda
-codeVerified: 2026-12-04T20:14:29.952Z
-codeVerifiedHash: deb7c46276ac5cda
+contentHash: d809df2be9fd4b0c
+codeVerified: 2026-12-04T20:49:11.969Z
+codeVerifiedHash: d809df2be9fd4b0c
 codeVerifiedClaims: 106
 ---
 
@@ -298,7 +298,7 @@ Platform ceilings for [Content Environments](../features/content-environments.md
 | `ENVIRONMENTS_MAX_CONCURRENT_DRY_RUNS` | ✗ | `2` | Promote and merge dry runs in flight per origin site, range 1–100. Over it → `429 ENVIRONMENT_DRY_RUN_BUSY`. |
 | `ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS` | ✗ | `20` | Merge runs per environment that keep their undo data, range 1–10000. Older runs can no longer be undone (`409 NOT_REVERTIBLE`). |
 | `ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS` | ✗ | `30` | Days a merge run keeps its undo data, range 1–3650. The minute tick prunes it, merged again or not. |
-| `ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS` | ✗ | `365` | Days a promote, merge or undo run stays in the history at all, range 1–36500; older rows are deleted by the minute tick. Revisions keep naming the run in `sources`; the audit log keeps its metadata. |
+| `ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS` | ✗ | `365` | Days a promote, merge or undo run stays in the history at all, range 1–36500; never shorter than `ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS` (raised to it). Older rows are deleted by the minute tick in batches; a run left `running` for 24 hours is first marked `failed`. Revisions keep naming the run in `sources`; the audit log keeps its metadata. |
 
 ---
 

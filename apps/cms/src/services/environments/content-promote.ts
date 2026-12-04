@@ -81,6 +81,12 @@ export interface ContentOutcomeRow {
   outcome: ContentOutcome;
   reason?: string;
   revisionId?: string | null;
+  /**
+   * The item version this run's own write left (returned by the write). Undo
+   * data must be pinned to it, never to a version read later: by then someone
+   * else may have written the item (#853 hardening).
+   */
+  versionAfter?: number;
 }
 
 export interface ContentPromoteOptions {
@@ -450,9 +456,9 @@ export async function applyPlan(
     const deferredFields = Object.keys(data).filter((k) => typeof data[k] === 'string' && (deferred.get(id) ?? []).includes(data[k] as string));
     const first = Object.fromEntries(Object.entries(data).filter(([k]) => !deferredFields.includes(k)));
     try {
-      await svc.create(p.collection, { data: first, status: c.envStatus }, { fixedId: c.id });
+      const row = (await svc.create(p.collection, { data: first, status: c.envStatus }, { fixedId: c.id })) as { version?: number };
       created.add(id);
-      outcomes.push({ collection: p.collection, itemId: id, action: 'create', outcome: 'created', revisionId: await latestRevision(deps, env.siteId, id) });
+      outcomes.push({ collection: p.collection, itemId: id, action: 'create', outcome: 'created', revisionId: await latestRevision(deps, env.siteId, id), versionAfter: row.version });
       if (deferredFields.length === 0) await recordBase(deps, env, c, 'create');
     } catch (err) {
       outcomes.push({ collection: p.collection, itemId: id, action: 'create', outcome: 'failed', reason: failureReason(err) });
@@ -465,7 +471,9 @@ export async function applyPlan(
     const data = remap(c);
     const patch = Object.fromEntries(Object.entries(data).filter(([, v]) => typeof v === 'string' && refs.includes(v)));
     try {
-      await svc.patch(p.collection, id, { data: patch });
+      const row = (await svc.patch(p.collection, id, { data: patch })) as { version?: number };
+      const createdRow = outcomes.find((o) => o.itemId === id && o.action === 'create');
+      if (createdRow) createdRow.versionAfter = row.version;
       await recordBase(deps, env, c, 'create');
     } catch (err) {
       const row = outcomes.find((o) => o.itemId === id && o.action === 'create');
@@ -479,8 +487,8 @@ export async function applyPlan(
     const data = remap(c);
     const cleared = Object.fromEntries(Object.keys(c.origin?.data ?? {}).filter((k) => !(k in data)).map((k) => [k, null]));
     try {
-      await svc.patch(p.collection, c.id, { data: { ...cleared, ...data } }, { expectedVersions: [c.origin!.version] });
-      outcomes.push({ collection: p.collection, itemId: c.id, action: 'promote', outcome: 'promoted', revisionId: await latestRevision(deps, env.siteId, c.id) });
+      const row = (await svc.patch(p.collection, c.id, { data: { ...cleared, ...data } }, { expectedVersions: [c.origin!.version] })) as { version?: number };
+      outcomes.push({ collection: p.collection, itemId: c.id, action: 'promote', outcome: 'promoted', revisionId: await latestRevision(deps, env.siteId, c.id), versionAfter: row.version });
       await recordBase(deps, env, c, 'promote');
     } catch (err) {
       const reason = failureReason(err);

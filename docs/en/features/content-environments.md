@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 5
-lastUpdated: 2026-12-04T20:14:30.244Z
-contentHash: b642ec8a964eb4d1
-codeVerified: 2026-12-04T20:14:30.244Z
-codeVerifiedHash: b642ec8a964eb4d1
+version: 6
+lastUpdated: 2026-12-04T20:49:13.409Z
+contentHash: 43977de8ba9b3988
+codeVerified: 2026-12-04T20:49:13.409Z
+codeVerifiedHash: 43977de8ba9b3988
 codeVerifiedClaims: 18
 ---
 
@@ -259,7 +259,9 @@ Undo data is kept for the 20 newest merge runs of an environment, for at most
 run stays in the history with `plan.undoExpired` and can no longer be undone
 (`409 NOT_REVERTIBLE`); run rows themselves are deleted after 365 days. A run
 that stopped half way (`failed`) records the items it wrote, and those can be
-undone too.
+undone too (Studio offers Undo on it); each undo is pinned to the version that
+run's own write left, so an item someone wrote since is reported as a
+`conflict` and left alone.
 
 ## Concurrency and audit
 
@@ -267,7 +269,8 @@ A promote, merge or undo moves the environment to `merging`; while one runs,
 any other promote, merge or undo on the same origin answers
 `409 ENVIRONMENT_BUSY`, and so does deleting that environment. A lock left by a crashed promote is taken over after
 15 minutes without a write; a running promote renews it before every item and
-every minute while it plans. The lock belongs to the origin: taking over a stale
+every minute while it plans (for at most an hour, so a hung process cannot hold
+it forever). The lock belongs to the origin: taking over a stale
 lock, from the same environment or another one, fences the old run, which stops
 before its next write
 (`409 MERGE_LOCK_LOST`). Dry runs take no lock but at most 2 run at once per

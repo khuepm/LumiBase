@@ -315,8 +315,9 @@ export function MergeRunHistory({ base }: { base: string }) {
                 .join(' · ')}
             </span>
             {r.kind === 'schema' && <span className="text-muted-foreground">cannot be undone</span>}
-            {r.kind === 'merge' && r.status === 'succeeded' && r.plan?.undoExpired && <span className="text-muted-foreground">undo expired</span>}
-            {r.kind === 'merge' && r.status === 'succeeded' && !r.plan?.undoExpired && (
+            {r.kind === 'merge' && (r.status === 'succeeded' || r.status === 'failed') && r.plan?.undoExpired && <span className="text-muted-foreground">undo expired</span>}
+            {/* A failed run is undoable too: it records what it wrote before it stopped. */}
+            {r.kind === 'merge' && (r.status === 'succeeded' || r.status === 'failed') && !r.plan?.undoExpired && r.revertible !== false && (
               <button
                 type="button"
                 disabled={revert.isPending}

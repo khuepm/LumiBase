@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 32
-lastUpdated: 2026-12-04T20:14:29.952Z
+version: 33
+lastUpdated: 2026-12-04T20:49:11.969Z
 sourceLang: en
 translatedFrom: en
-sourceHash: deb7c46276ac5cda
+sourceHash: d809df2be9fd4b0c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T20:14:29.952Z
-codeVerifiedHash: deb7c46276ac5cda
+codeVerified: 2026-12-04T20:49:11.969Z
+codeVerifiedHash: d809df2be9fd4b0c
 codeVerifiedClaims: 106
 ---
 
@@ -313,7 +313,7 @@ Mức trần của nền tảng cho [Content Environments](../features/content-e
 | `ENVIRONMENTS_MAX_CONCURRENT_DRY_RUNS` | ✗ | `2` | Số dry run promote và merge chạy cùng lúc trên mỗi site gốc, khoảng 1–100. Vượt mức → `429 ENVIRONMENT_DRY_RUN_BUSY`. |
 | `ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS` | ✗ | `20` | Số merge run mỗi environment được giữ dữ liệu undo, khoảng 1–10000. Run cũ hơn không thể undo nữa (`409 NOT_REVERTIBLE`). |
 | `ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS` | ✗ | `30` | Số ngày một merge run giữ dữ liệu undo, khoảng 1–3650. Tick mỗi phút sẽ dọn, dù environment có được merge lại hay không. |
-| `ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS` | ✗ | `365` | Số ngày một run promote, merge hay hoàn tác còn nằm trong lịch sử, khoảng 1–36500; dòng cũ hơn bị tick mỗi phút xoá. Revision vẫn ghi run đó trong `sources`; audit log giữ metadata của nó. |
+| `ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS` | ✗ | `365` | Số ngày một run promote, merge hay hoàn tác còn nằm trong lịch sử, khoảng 1–36500; không bao giờ ngắn hơn `ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS` (được nâng lên bằng nó). Dòng cũ hơn bị tick mỗi phút xoá theo lô; run còn `running` sau 24 giờ được đánh dấu `failed` trước. Revision vẫn ghi run đó trong `sources`; audit log giữ metadata của nó. |
 
 ---
 

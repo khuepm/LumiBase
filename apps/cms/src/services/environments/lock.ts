@@ -46,7 +46,7 @@ export async function acquireMergeLock(db: Database, env: EnvironmentRow): Promi
   // clearing its token, so a stalled run on another environment is fenced
   // out too, and (3) acquires.
   const row = await db.transaction(async (tx) => {
-    await tx.execute(sql`select id from lumibase_environments where site_id = ${env.siteId} order by id for update`);
+    await tx.execute(sql`select id from lumibase_environments where site_id = ${env.siteId} order by id for no key update`);
     await tx
       .update(environments)
       .set({ status: 'ready', leaseOwner: null, updatedAt: new Date() })
@@ -85,6 +85,13 @@ export async function acquireMergeLock(db: Database, env: EnvironmentRow): Promi
 
 /** Interval of the background heartbeat; well under {@link STALE_MERGE_MS}. */
 export const MERGE_HEARTBEAT_MS = 60_000;
+/**
+ * The background heartbeat stops after this long. A run that still makes
+ * progress keeps the lock through its per-write fence; one that hangs while
+ * its process stays alive loses it {@link STALE_MERGE_MS} later instead of
+ * holding the origin forever.
+ */
+export const MERGE_HEARTBEAT_MAX_MS = 60 * 60_000;
 
 /**
  * Keep the lock fresh while a run does work that writes nothing (planning,
@@ -92,9 +99,20 @@ export const MERGE_HEARTBEAT_MS = 60_000;
  * Returns a stop function. A heartbeat that finds the lock lost does nothing
  * else: the run's next {@link assertMergeLockHeld} stops it.
  */
-export function startMergeHeartbeat(db: Database, env: Pick<EnvironmentRow, 'id' | 'siteId'>, lock: MergeLock, everyMs = MERGE_HEARTBEAT_MS): () => void {
+export function startMergeHeartbeat(
+  db: Database,
+  env: Pick<EnvironmentRow, 'id' | 'siteId'>,
+  lock: MergeLock,
+  everyMs = MERGE_HEARTBEAT_MS,
+  maxMs = MERGE_HEARTBEAT_MAX_MS,
+): () => void {
+  const startedAt = Date.now();
   const timer = setInterval(() => {
-    void assertMergeLockHeld(db, env, lock).catch(() => undefined);
+    if (Date.now() - startedAt >= maxMs) {
+      clearInterval(timer);
+      return;
+    }
+    void assertMergeLockHeld(db, env, lock).catch(() => clearInterval(timer));
   }, everyMs);
   (timer as { unref?: () => void }).unref?.();
   return () => clearInterval(timer);

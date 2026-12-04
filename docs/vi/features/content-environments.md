@@ -3,11 +3,11 @@ sourceLang: en
 translatedFrom: en
 mtEngine: manual
 syncStatus: human-translated
-version: 5
-lastUpdated: 2026-12-04T20:14:30.244Z
-sourceHash: b642ec8a964eb4d1
-codeVerified: 2026-12-04T20:14:30.244Z
-codeVerifiedHash: b642ec8a964eb4d1
+version: 6
+lastUpdated: 2026-12-04T20:49:13.409Z
+sourceHash: 43977de8ba9b3988
+codeVerified: 2026-12-04T20:49:13.409Z
+codeVerifiedHash: 43977de8ba9b3988
 codeVerifiedClaims: 18
 ---
 
@@ -256,7 +256,10 @@ Dữ liệu hoàn tác được giữ cho 20 merge run mới nhất của một 
 30 ngày (cả hai do operator cấu hình), được tick mỗi phút dọn dẹp. Run cũ hơn
 vẫn nằm trong lịch sử với `plan.undoExpired` và không hoàn tác được nữa
 (`409 NOT_REVERTIBLE`); bản thân dòng run bị xoá sau 365 ngày. Run dừng giữa
-chừng (`failed`) ghi lại các item nó đã ghi, và phần đó cũng hoàn tác được.
+chừng (`failed`) ghi lại các item nó đã ghi, và phần đó cũng hoàn tác được
+(Studio có nút Undo cho nó); mỗi lần hoàn tác gắn với version mà chính lần ghi
+của run để lại, nên item đã bị người khác ghi từ đó được báo là `conflict` và
+không bị đụng tới.
 
 ## Đồng thời và audit
 
@@ -264,7 +267,8 @@ Một lần promote, merge hay hoàn tác chuyển environment sang `merging`; t
 một lần đang chạy, mọi promote, merge hay hoàn tác khác trên cùng origin trả
 `409 ENVIRONMENT_BUSY`, và xoá environment đó cũng vậy. Khoá do một promote bị crash để lại sẽ được tiếp quản
 sau 15 phút không có lần ghi nào; promote đang chạy gia hạn khoá trước mỗi item
-và mỗi phút trong lúc lập kế hoạch. Khoá thuộc về origin: tiếp quản một khoá đã
+và mỗi phút trong lúc lập kế hoạch (tối đa một giờ, để một tiến trình bị treo
+không giữ khoá mãi). Khoá thuộc về origin: tiếp quản một khoá đã
 cũ, từ cùng environment hay environment khác, sẽ chặn run cũ, run đó dừng trước
 lần ghi kế tiếp (`409 MERGE_LOCK_LOST`). Dry
 run không lấy khoá nhưng mỗi origin chỉ chạy tối đa 2 cái cùng lúc

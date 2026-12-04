@@ -299,12 +299,13 @@ export async function mergeContent(deps: ContentPromoteDeps, env: EnvironmentRow
         if (o.outcome === 'promoted' && c.origin) {
           const fieldsWritten = [...new Set([...Object.keys(c.origin.data), ...Object.keys(c.data)])];
           const cap = await captureBefore(deps, env, runId, c, c.origin.data, fieldsWritten);
-          const versionAfter = await currentVersion(deps.systemDb, env.siteId, c.id);
+          // The version this run's write left, never one read now (finding 1, round 3).
+          const versionAfter = o.versionAfter ?? null;
           if (versionAfter !== null && !cap.sealedMissing) {
             o.revert = { versionAfter, before: cap.before, ...(cap.beforeSealed ? { beforeSealed: cap.beforeSealed } : {}), prevBase: c.lineage ? { hash: c.lineage.baseHash, snapshot: c.lineage.baseSnapshot } : null };
           }
         } else if (o.outcome === 'created') {
-          const versionAfter = await currentVersion(deps.systemDb, env.siteId, c.id);
+          const versionAfter = o.versionAfter ?? null;
           if (versionAfter !== null) o.revert = { versionAfter, prevBase: null };
         }
       }
@@ -333,8 +334,8 @@ export async function mergeContent(deps: ContentPromoteDeps, env: EnvironmentRow
           }
         } else if (w.patch && Object.keys(w.patch).length > 0) {
           const cap = await captureBefore(deps, env, mergeRunId, c, c.origin!.data, Object.keys(w.patch));
-          await svc.patch(c.collection, c.id, { data: w.patch }, { expectedVersions: [c.origin!.version] });
-          const versionAfter = await currentVersion(deps.systemDb, env.siteId, c.id);
+          const written = (await svc.patch(c.collection, c.id, { data: w.patch }, { expectedVersions: [c.origin!.version] })) as { version?: number };
+          const versionAfter = written.version ?? null;
           Object.assign(row, { outcome: 'merged', revisionId: await latestRevision(deps, env.siteId, c.id) });
           if (versionAfter !== null && !cap.sealedMissing) {
             row.revert = { versionAfter, before: cap.before, ...(cap.beforeSealed ? { beforeSealed: cap.beforeSealed } : {}), prevBase: c.lineage ? { hash: c.lineage.baseHash, snapshot: c.lineage.baseSnapshot } : null };
@@ -547,12 +548,18 @@ export async function pruneMergeUndoData(db: Database, env: Pick<EnvironmentRow,
  * environment / one site at a time). Revisions keep `sources[].mergeRunId`
  * after their run row is gone; the audit log keeps the run's metadata.
  */
+/** A `running` run older than this belongs to a process that died; it is marked failed. */
+export const ABANDONED_RUN_HOURS = 24;
+/** Rows deleted per site per statement (bounded batches). */
+export const RETENTION_DELETE_BATCH = 500;
+
 export async function runMergeRetentionTick(
   db: Database,
   limits: Pick<EnvironmentLimits, 'mergeUndoKeepRuns' | 'mergeUndoRetentionDays' | 'mergeRunRetentionDays'>,
   opts: { limit?: number } = {},
-): Promise<{ pruned: number; deleted: number }> {
+): Promise<{ pruned: number; abandoned: number; deleted: number }> {
   const limit = opts.limit ?? 50;
+  // Oldest first, so the sites a bounded call reaches rotate as they are cleaned.
   const candidates = (await db.execute(sql`
     select environment_id as id, site_id as "siteId"
     from lumibase_environment_merge_runs
@@ -560,33 +567,57 @@ export async function runMergeRetentionTick(
     group by environment_id, site_id
     having count(*) > ${limits.mergeUndoKeepRuns}::int
         or min(started_at) < now() - make_interval(days => ${limits.mergeUndoRetentionDays}::int)
+    order by min(started_at)
     limit ${limit}::int
   `)) as unknown as Array<{ id: string; siteId: string }>;
   let pruned = 0;
   for (const env of candidates) pruned += await pruneMergeUndoData(db, env, limits);
 
+  // Runs whose process died stay `running` forever otherwise: mark them failed
+  // so the row retention below can take them.
+  const sitesWithAbandoned = (await db.execute(sql`
+    select site_id as "siteId" from lumibase_environment_merge_runs
+    where status = 'running' and started_at < now() - make_interval(hours => ${ABANDONED_RUN_HOURS}::int)
+    group by site_id order by min(started_at) limit ${limit}::int
+  `)) as unknown as Array<{ siteId: string }>;
+  let abandoned = 0;
+  for (const { siteId } of sitesWithAbandoned) {
+    const rows = (await db.execute(sql`
+      update lumibase_environment_merge_runs
+      set status = 'failed', error = 'abandoned', finished_at = now()
+      where site_id = ${siteId} and status = 'running'
+        and started_at < now() - make_interval(hours => ${ABANDONED_RUN_HOURS}::int)
+      returning id
+    `)) as unknown as Array<{ id: string }>;
+    abandoned += rows.length;
+  }
+
   const sitesWithOld = (await db.execute(sql`
-    select distinct site_id as "siteId" from lumibase_environment_merge_runs
+    select site_id as "siteId" from lumibase_environment_merge_runs
     where status <> 'running' and started_at < now() - make_interval(days => ${limits.mergeRunRetentionDays}::int)
-    limit ${limit}::int
+    group by site_id order by min(started_at) limit ${limit}::int
   `)) as unknown as Array<{ siteId: string }>;
   let deleted = 0;
   for (const { siteId } of sitesWithOld) {
     const rows = (await db.execute(sql`
       delete from lumibase_environment_merge_runs
-      where site_id = ${siteId} and status <> 'running'
-        and started_at < now() - make_interval(days => ${limits.mergeRunRetentionDays}::int)
+      where site_id = ${siteId} and id in (
+        select id from lumibase_environment_merge_runs
+        where site_id = ${siteId} and status <> 'running'
+          and started_at < now() - make_interval(days => ${limits.mergeRunRetentionDays}::int)
+        order by started_at limit ${RETENTION_DELETE_BATCH}::int
+      )
       returning id
     `)) as unknown as Array<{ id: string }>;
     deleted += rows.length;
   }
-  return { pruned, deleted };
+  return { pruned, abandoned, deleted };
 }
 
 /** A run as listed to callers: undo data (previous values, sealed secrets, bases) stays server-side. */
 export function publicMergeRun<T extends { outcomes: unknown }>(run: T): T {
   const outcomes = Array.isArray(run.outcomes)
-    ? (run.outcomes as MergeOutcomeRow[]).map(({ revert, ...rest }) => ({ ...rest, revertible: !!revert }))
+    ? (run.outcomes as MergeOutcomeRow[]).map(({ revert, versionAfter: _v, ...rest }) => ({ ...rest, revertible: !!revert }))
     : run.outcomes;
   return { ...run, outcomes };
 }

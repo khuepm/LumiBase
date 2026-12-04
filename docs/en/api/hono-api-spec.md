@@ -1,10 +1,10 @@
 ---
-version: 72
-lastUpdated: 2026-12-04T20:14:30.444Z
+version: 73
+lastUpdated: 2026-12-04T20:49:17.515Z
 sourceLang: en
-contentHash: 136c9464b43f60f1
-codeVerified: 2026-12-04T20:14:30.444Z
-codeVerifiedHash: 136c9464b43f60f1
+contentHash: 371f8439605be3dc
+codeVerified: 2026-12-04T20:49:17.515Z
+codeVerifiedHash: 371f8439605be3dc
 codeVerifiedClaims: 784
 ---
 
@@ -661,7 +661,7 @@ items, secrets, or access control (use `/api/v1/access/*` for the latter).
 |--------|------|-------------|
 | `GET` | `/api/v1/config/export?scope=all\|schema\|settings\|webhooks` | Export the config manifest |
 | `POST` | `/api/v1/config/import?dryRun=true&mode=<mode>` | Validate + diff a manifest (no write) |
-| `POST` | `/api/v1/config/import?mode=<mode>&allowDestructive=true` | Apply a manifest in one transaction |
+| `POST` | `/api/v1/config/import?mode=<mode>&allowDestructive=true` | Apply a manifest in one transaction. Settings the platform owns (`environment.*`) or that would raise a platform limit are never written or deleted, in any mode; they are listed in `warnings[]` (`{ code, key, message }`, code `SETTING_RESERVED` or `SETTING_LIMIT_EXCEEDS_PLATFORM`), also on a dry run |
 
 `mode` ∈ `merge` (create/update only — never deletes), `replace-managed` (also
 deletes resources within the manifest's `managedScopes`), `replace-all` (full
@@ -1031,7 +1031,7 @@ key is `404 NOT_FOUND`. Guide: [Content Environments](../features/content-enviro
 | `POST` | `/api/v1/environments/:key/promote/content` | `{ dryRun = true, items?: [{ collection, itemId }] }` → `{ data: { dryRun, plan, mergeRunId?, outcomes?, counts? } }`. `plan.items[]`: `{ collection, itemId, action, reason?, changedFields? }`, `action` one of `unchanged`, `origin-only`, `promote`, `create`, `delete`, `conflict`, `skip`, `blocked`; `plan.truncated` past 2 000 items. `outcomes[]`: `{ collection, itemId, action, outcome, reason?, revisionId? }`, `outcome` one of `promoted`, `created`, `deleted`, `conflict`, `skipped`, `failed`, `unchanged`. Reasons: `ORIGIN_CHANGED`, `ORIGIN_DELETED`, `ITEM_ID_EXISTS`, `SCHEMA_NOT_PROMOTED`, `DEPENDENCY_NOT_PROMOTED`, `EXTERNAL_REFERENCE`, or the ItemService error code. `409 ENVIRONMENT_BUSY`, `409 ENVIRONMENT_NOT_READY`, `409 MERGE_LOCK_LOST` (the lock was taken over; the run stopped before its next write), `429 ENVIRONMENT_DRY_RUN_BUSY` (`ENVIRONMENTS_MAX_CONCURRENT_DRY_RUNS` dry runs already in flight) |
 | `POST` | `/api/v1/environments/:key/merge` | Three-way merge. `{ dryRun = true, items?, resolutions?: { "<collection>/<itemId>": { "<field>" \| "<field>:<locale>" \| "$item": "origin" \| "environment" \| { custom } } } }` → same shape as content promote; plan items may also be `action: "merge"` and carry `auto[]`, `conflicts[]` (`{ key, field, locale?, reason?, base?, origin?, env?, redacted? }`, `reason` one of `BOTH_CHANGED`, `PINNED`, `BASE_MISSING`; `redacted` `encrypted` or `hidden` withholds the values), `itemConflict` (`ENV_DELETED_ORIGIN_CHANGED`, `ORIGIN_DELETED_ENV_CHANGED`) and `unresolved[]`; `plan.unresolved` counts items still open. Outcomes add `merged` (reasons `NOTHING_TO_WRITE`, `KEPT_ORIGIN`, `TOOK_ENVIRONMENT_DELETE`) and `revertible`. `422 UNRESOLVED_CONFLICTS` (with `details.items`) and zero writes while any conflict has no resolution. `409 ENVIRONMENT_BUSY`, `409 ENVIRONMENT_NOT_READY`, `409 MERGE_LOCK_LOST`, `429 ENVIRONMENT_DRY_RUN_BUSY` |
 | `GET` | `/api/v1/environments/:key/merge-runs` | Applied promotes, merges and undos, newest first, paged: `?limit=` 1–100 (default 20), `?before=<runId>` for the next page → `{ data, meta: { limit, nextCursor } }`. Summary rows: `{ id, siteId, environmentId, kind, status, plan, revertible, counts, error, startedBy, startedAt, finishedAt }` (`plan` without its per-item list); `kind` one of `schema`, `content`, `merge`, `revert`; `status` one of `running`, `succeeded`, `failed`, `reverted`; `plan.undoExpired` once its undo data was dropped. `400 VALIDATION` |
-| `GET` | `/api/v1/environments/:key/merge-runs/:id` | One run in full: the same fields plus the whole `plan` and `outcomes` (each with `revertible`). Undo data never leaves the server. `404 NOT_FOUND` |
+| `GET` | `/api/v1/environments/:key/merge-runs/:id` | One run in full: the same fields plus the whole `plan` and `outcomes` (each with `revertible`). Undo data never leaves the server. `404 NOT_FOUND`, also for a run of another environment or site |
 | `POST` | `/api/v1/environments/:key/merge-runs/:id/revert` | Undo a succeeded merge run, or the part a failed one wrote before it stopped → `{ data: { revertRunId, outcomes, counts } }`; `outcome` one of `reverted`, `conflict` (`ORIGIN_CHANGED`, `ORIGIN_DELETED`: edited since, left alone), `skipped` (`DELETE_NOT_REVERTIBLE`, `NOTHING_WRITTEN`, `NO_UNDO_DATA`), `failed`. `404 NOT_FOUND`, `409 NOT_REVERTIBLE` (schema or content run, already reverted, or undo data expired: `details.reason: "UNDO_EXPIRED"`, see `ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS` / `ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS`), `409 ENVIRONMENT_BUSY`, `409 MERGE_LOCK_LOST` |
 
 Content writes go through the caller's origin item service with `If-Match` set

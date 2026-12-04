@@ -286,7 +286,7 @@ environmentsRouter.get('/:key/merge-runs/:id', async (c) => {
         status: environmentMergeRuns.status,
         plan: environmentMergeRuns.plan,
         outcomes: sql<unknown[]>`coalesce((
-          select jsonb_agg((e.v - 'revert') || jsonb_build_object('revertible', jsonb_exists(e.v, 'revert')) order by e.ord)
+          select jsonb_agg((e.v - 'revert' - 'versionAfter') || jsonb_build_object('revertible', jsonb_exists(e.v, 'revert')) order by e.ord)
           from jsonb_array_elements(${environmentMergeRuns.outcomes}) with ordinality as e(v, ord)
         ), '[]'::jsonb)`,
         counts: environmentMergeRuns.counts,

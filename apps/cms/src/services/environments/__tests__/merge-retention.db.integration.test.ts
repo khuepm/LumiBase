@@ -126,4 +126,27 @@ describe.skipIf(!hasDbIntegrationUrl)('Content Environments — merge undo reten
     expect(left).toContain(newer);
     expect(left).not.toContain(older);
   });
+
+  it('a run is read only through its own environment and origin', async () => {
+    const e = await h.fork('stage');
+    await h.fork('other');
+    const id = await mergeOnce(e.siteId, 'x');
+    expect((await h.call('GET', `/environments/stage/merge-runs/${id}`)).status).toBe(200);
+    expect((await h.call('GET', `/environments/other/merge-runs/${id}`)).status).toBe(404);
+    // From another site (here the environment's own child site), the key does not resolve.
+    expect((await h.call('GET', `/environments/stage/merge-runs/${id}`, undefined, e.siteId)).status).toBe(404);
+  });
+
+  it('marks abandoned running runs failed, then deletes them past row retention (in batches)', async () => {
+    const e = await h.fork('stage');
+    const id = await mergeOnce(e.siteId, 'x');
+    await db.execute(sql`update lumibase_environment_merge_runs set status = 'running', started_at = now() - interval '2 days' where id = ${id}`);
+    const first = await runMergeRetentionTick(db, DEFAULT_ENVIRONMENT_LIMITS);
+    expect(first.abandoned).toBeGreaterThanOrEqual(1);
+    const [row] = await db.select().from(environmentMergeRuns).where(eq(environmentMergeRuns.id, id));
+    expect(row).toMatchObject({ status: 'failed', error: 'abandoned' });
+    await db.execute(sql`update lumibase_environment_merge_runs set started_at = now() - interval '400 days' where id = ${id}`);
+    await runMergeRetentionTick(db, DEFAULT_ENVIRONMENT_LIMITS);
+    expect(await db.select().from(environmentMergeRuns).where(eq(environmentMergeRuns.id, id))).toHaveLength(0);
+  });
 });

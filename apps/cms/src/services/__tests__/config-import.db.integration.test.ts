@@ -121,6 +121,10 @@ describe.skipIf(!hasDbIntegrationUrl)('ConfigImportService — DB integration', 
       'merge',
     );
     expect(first.valid).toBe(true);
+    expect(first.warnings?.map((w) => [w.code, w.key])).toEqual([
+      ['SETTING_RESERVED', ENVIRONMENT_MARKER_KEY],
+      ['SETTING_LIMIT_EXCEEDS_PLATFORM', 'environments.maxPerSite'],
+    ]);
     expect(await marker()).toBeUndefined();
     const keys = (await db.select({ key: settings.key }).from(settings).where(eq(settings.siteId, SITE))).map((r) => r.key);
     expect(keys).toContain('site.theme');
