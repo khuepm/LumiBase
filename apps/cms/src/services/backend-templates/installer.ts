@@ -19,6 +19,7 @@ import { AuditLogger } from '../../modules/audit/logger';
 import { invalidateDeliverTag } from '../content-invalidation';
 import { CDC_DISPATCH_QUEUE } from '../../modules/cdc/change-feed/dispatcher';
 import { PlanError, bindingMismatches, schemaFingerprint, type PlanRow } from './planner';
+import { siteScopeWhere, type SiteScope } from '../../platform/site-scope';
 
 /**
  * Template installer (#904, BT04).
@@ -445,7 +446,7 @@ export async function completeInstallationEffects(deps: EffectDeps, installation
  * installs to their own request. Bounded per pass; never throws.
  */
 export async function reconcileBackendTemplateInstallations(
-  deps: EffectDeps & { graceMs?: number; limit?: number; now?: () => Date },
+  deps: EffectDeps & { graceMs?: number; limit?: number; now?: () => Date; scope?: SiteScope },
 ): Promise<{ scanned: number; completed: number }> {
   const now = deps.now?.() ?? new Date();
   const owed = await deps.db
@@ -454,6 +455,7 @@ export async function reconcileBackendTemplateInstallations(
     .where(and(
       isNull(backendTemplateInstallations.effectsCompletedAt),
       lt(backendTemplateInstallations.createdAt, new Date(now.getTime() - (deps.graceMs ?? 120_000))),
+      siteScopeWhere(backendTemplateInstallations.siteId, deps.scope),
     ))
     .orderBy(asc(backendTemplateInstallations.createdAt))
     .limit(deps.limit ?? 100);

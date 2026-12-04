@@ -22,6 +22,7 @@ import { fileVersions, files, sites, type Database } from '@lumibase/database';
 import type { StorageProvider } from '@lumibase/runtime';
 import { filesKeyPrefix } from './upload-token';
 import { dbUploadClaims } from './upload-claims';
+import { inSiteScope, type SiteScope } from '../../platform/site-scope';
 
 export const ORPHAN_GRACE_MS = 24 * 60 * 60 * 1000;
 export const ORPHAN_MAX_DELETES_PER_RUN = 1000;
@@ -32,6 +33,8 @@ export interface OrphanSweepDeps {
   now?: number;
   graceMs?: number;
   maxDeletes?: number;
+  /** The sites this pass may touch (#1110); omitted, every site as before. */
+  scope?: SiteScope;
 }
 
 export interface OrphanSweepResult {
@@ -55,6 +58,9 @@ export async function sweepOrphanedUploads(deps: OrphanSweepDeps): Promise<Orpha
 
   const siteRows = await deps.db.select({ id: sites.id }).from(sites);
   for (const { id: siteId } of siteRows) {
+    // Out-of-scope sites are another database's pass: their claims, keys and
+    // file rows are not read here, and they do not count toward `sites`.
+    if (!inSiteScope(siteId, deps.scope)) continue;
     if (result.deleted >= budget) break;
     result.sites += 1;
     // Claims older than the grace period are spent: their signed URL expired

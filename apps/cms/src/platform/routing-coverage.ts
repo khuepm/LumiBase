@@ -1,49 +1,61 @@
 /**
- * What the database resolver seam (#1110) does NOT route yet, in one place.
+ * What the database resolver seam (#1110) routes, and what it deliberately
+ * leaves on the default database, in one place.
  *
- * With a `database` seam registered, the request path and the queue consumers
- * that run on both runtimes resolve each site's database. The paths below do
- * not: they still run every site's statements on the default database. That
- * partial state must be loud, so each entrypoint logs it once at startup
- * (`warnUnroutedDatabasePaths`) and `database-routing.wiring.test.ts` pins
- * these lists against `serve.ts`.
+ * With a `database` seam registered:
+ *  - the request path resolves each site's database (`withDb`, `scopedDbFor`
+ *    after `prepareSiteDatabase`, `systemDbForSite`);
+ *  - every queue consumer resolves the job's site (`jobDbFor`), on both
+ *    runtimes — the audit-log consumer batches per database;
+ *  - every cron task on both runtimes runs once per database with the sites
+ *    that database serves (`forEachSiteDatabase` / `perDatabase`).
  *
- * Backlog: B243 (cron sweeps), B244 (Docker-only consumers), B245 (system
- * and organization helpers). Kept free of imports so the Workers entry can
- * use it without pulling the routing modules in.
+ * What stays on the default database is the CONTROL PLANE below: identity,
+ * organizations, memberships, roles, API keys and the site registry. The CMS
+ * reads them before it knows (or to decide) which site a caller may act on,
+ * so they cannot live per site. `database-routing.wiring.test.ts` pins these
+ * lists against `serve.ts` and the Workers `scheduled` handler.
+ *
+ * Kept free of imports so the Workers entry can use it without pulling the
+ * routing modules in.
  */
 
 /**
- * Docker-only queue consumers left on the default database (B244). Each
- * batches rows of many sites into one write or shares its deps with a sweep
- * that scans every site.
+ * Tables that are only ever read or written on the default database, through
+ * `systemDbFor(c)` / `withSystemDb()` / `organizationScopedDbFor()` or a
+ * control-plane cron task. A routed database needs copies of the rows its own
+ * foreign keys reference (`lumibase_sites`, `lumibase_users` …); keeping those
+ * copies in step is the deployment's job, not the CMS's.
  */
-export const UNROUTED_QUEUE_CONSUMERS: Readonly<Record<string, { file: string; why: string }>> = Object.freeze({
-  registerAuditLogWorker: {
-    file: 'modules/audit/worker.ts',
-    why: 'one batcher flushes rows of many sites in a single insert',
-  },
-  registerCdcDispatchWorker: {
-    file: 'modules/cdc/change-feed/dispatcher.ts',
-    why: 'the dispatcher is built once over the default db; its backstop sweep scans every site',
-  },
-  registerVetoCommitWorker: {
-    file: 'services/veto-commit-worker.ts',
-    why: 'shares deps with sweepDueVetoCommits, which scans every site',
-  },
-  registerSchedulerWorker: { file: 'services/scheduler-worker.ts', why: 'the tick scans every site' },
-  registerStatusPoller: {
-    file: 'services/deployment/status-poller.ts',
-    why: 'shares deps with sweepAllSites, which scans every site',
-  },
-});
+export const CONTROL_PLANE_TABLES: readonly string[] = Object.freeze([
+  'lumibase_users',
+  'lumibase_login_attempts',
+  'lumibase_login_baselines',
+  'lumibase_user_totp_credentials',
+  'lumibase_organizations',
+  'lumibase_organization_members',
+  'lumibase_sites',
+  'lumibase_user_sites',
+  'lumibase_roles',
+  'lumibase_policies',
+  'lumibase_role_policies',
+  'lumibase_api_keys',
+]);
 
 /**
- * Docker cron tasks (`leaderLockedCallback` names in `serve.ts`), all on the
- * default database (B243). The Workers `scheduled` handler runs the same
- * sweeps and is not routed either.
+ * Queue consumers that run every site on the default database. Empty since
+ * the Docker-only consumers were routed (B244); kept so a new consumer has to
+ * be classified (the wiring test requires every `register*Worker` call in
+ * `serve.ts` to be on the routed list or here).
  */
-export const UNROUTED_DOCKER_CRON_TASKS: readonly string[] = Object.freeze([
+export const UNROUTED_QUEUE_CONSUMERS: Readonly<Record<string, { file: string; why: string }>> = Object.freeze({});
+
+/**
+ * Docker cron tasks (`leaderLockedCallback` names in `serve.ts`). Each runs
+ * its site work through `perDatabase` (B243). The Workers `scheduled` handler
+ * runs the same sweeps through `cloudflare-cron-parity.ts` `perDatabase`.
+ */
+export const ROUTED_DOCKER_CRON_TASKS: readonly string[] = Object.freeze([
   'audit-rotation',
   'pageview-flush',
   'veto-sweep',
@@ -64,32 +76,38 @@ export const UNROUTED_DOCKER_CRON_TASKS: readonly string[] = Object.freeze([
   'flow-schedule',
 ]);
 
+/**
+ * Cron work that runs on the default database only, on purpose: it touches
+ * control-plane tables, or reports on the deployment rather than acting on a
+ * site. Both runtimes run it inside the `audit-rotation` (hourly) slot.
+ */
+export const CONTROL_PLANE_CRON_WORK: Readonly<Record<string, string>> = Object.freeze({
+  runScheduledTelemetry: 'anonymous usage report; counts the default database only',
+});
+
 export type RoutingCoverageRuntime = 'docker' | 'cloudflare';
 
-/** The startup warning text for one runtime. */
+/** The startup notice for one runtime. */
 export function unroutedDatabasePathsMessage(runtime: RoutingCoverageRuntime): string {
   const lines = [
-    '[lumibase-cms] database resolver registered (#1110) — routing is PARTIAL. ' +
-      'These paths still run every site on the DEFAULT database:',
+    `[lumibase-cms] database resolver registered (#1110) on ${runtime}: requests, queue jobs and cron sweeps ` +
+      'run per site on the resolved database. These stay on the DEFAULT database for every site:',
+    `  control-plane tables: ${CONTROL_PLANE_TABLES.join(', ')}`,
+    `  control-plane cron work: ${Object.keys(CONTROL_PLANE_CRON_WORK).join(', ')}`,
   ];
-  if (runtime === 'docker') {
-    lines.push(`  queue consumers (B244): ${Object.keys(UNROUTED_QUEUE_CONSUMERS).join(', ')}`);
-    lines.push(`  cron sweeps (B243): ${UNROUTED_DOCKER_CRON_TASKS.join(', ')}`);
-  } else {
-    lines.push('  cron sweeps (B243): every task of the Workers `scheduled` handler');
-  }
-  lines.push('  system/organization helpers (B245): withSystemDb, systemDbFor, organizationScopedDbFor');
+  const consumers = Object.keys(UNROUTED_QUEUE_CONSUMERS);
+  if (consumers.length > 0) lines.push(`  queue consumers: ${consumers.join(', ')}`);
   lines.push(
-    '  Sites on another database get no audit rows, webhooks/CDC delivery, scheduled publishing or sweeps there. ' +
+    '  A routed database must hold copies of the control-plane rows its foreign keys reference. ' +
       'See docs/en/architecture/platform-extension-points.md.',
   );
   return lines.join('\n');
 }
 
 /**
- * Log the partial-routing warning when a database resolver is registered.
- * Returns whether it logged. `registered` is passed in (not read from the
- * registry) so this module stays import-free.
+ * Log the startup notice when a database resolver is registered. Returns
+ * whether it logged. `registered` is passed in (not read from the registry)
+ * so this module stays import-free.
  */
 export function warnUnroutedDatabasePaths(options: {
   registered: boolean;

@@ -2,9 +2,10 @@ import { classifyTokenPrefix } from '@lumibase/contracts';
 import { isOrganizationPath, isMcpPath, organizationRoleForSite, organizationRoleExpression } from '../services/organization-access';
 import { auditSecurityGuardDenied } from './security-audit';
 import type { MiddlewareHandler } from 'hono';
-import { apiKeys, users, userSites } from '@lumibase/database';
+import { apiKeys, users, userSites, type Database } from '@lumibase/database';
 import { and, eq, sql } from 'drizzle-orm';
-import { systemDbFor } from './db';
+import { systemDbFor, systemDbForSite } from './db';
+import { isDatabaseUnavailableError } from './db-routing';
 import { isSessionLive } from '../services/auth/refresh-token';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import type { AppEnv, AuthPrincipal } from '../env';
@@ -114,7 +115,22 @@ async function auditApiKeyUseDenied(
   // The write goes through the system connection (B130): the key's site
   // differs from the request's site scope, so under LUMIBASE_DB_RLS=enforce
   // the scoped request db would fail the policy's WITH CHECK.
-  await new AuditLogger({ db: systemDbFor(c), siteId: row.siteId }).write({
+  //
+  // The row belongs to the key's site, so it goes to that site's database
+  // (#1110). If that database cannot be resolved the row is dropped with a
+  // logged error — never written to the default database — and the request
+  // is still denied below.
+  let auditDb: Database;
+  try {
+    auditDb = row.siteId ? await systemDbForSite(c, row.siteId) : systemDbFor(c);
+  } catch (err) {
+    if (!isDatabaseUnavailableError(err)) throw err;
+    console.error('[auth] api_key_use_denied audit row dropped: the key site database is unavailable', {
+      requestId: c.get('requestId'),
+    });
+    return;
+  }
+  await new AuditLogger({ db: auditDb, siteId: row.siteId }).write({
     event: 'api_key_use_denied',
     actorEmail: null,
     ip: c.get('ip') ?? c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
@@ -566,7 +582,10 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
       // scope would hide the family row; the random `sid` is the only key.
       // Tokens minted before `sid` existed skip the check until they expire.
       const sessionId = typeof payload.sid === 'string' ? payload.sid : null;
-      if (sessionId && !(await isSessionLive(systemDbFor(c), sessionId))) {
+      // The family row is the token site's data, on that site's database
+      // when a resolver routes it (#1110); an unresolvable site is a 503.
+      const sessionDb = () => (tokenSiteId ? systemDbForSite(c, tokenSiteId) : systemDbFor(c));
+      if (sessionId && !(await isSessionLive(await sessionDb(), sessionId))) {
         return c.json(
           { errors: [{ code: 'UNAUTHENTICATED', message: 'Session revoked. Please sign in again.' }] },
           401,

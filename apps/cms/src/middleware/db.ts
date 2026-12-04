@@ -51,8 +51,11 @@ import {
  * order above, unchanged; a handle supplies the app connection instead, and
  * the same `app.site_id` scope is applied on it. A resolver failure is a 503
  * for that site, never a fallback. `withSystemDb()` / `systemDbFor()` and
- * `organizationScopedDbFor()` are not routed: they carry no site and stay on
- * the default database. With no resolver registered none of this code runs.
+ * `organizationScopedDbFor()` carry no site: they serve the control plane
+ * (users, organizations, memberships, roles, API keys, the site registry —
+ * `CONTROL_PLANE_TABLES`) and stay on the default database. A system-role
+ * statement on one site's data uses `systemDbForSite(c, siteId)` instead.
+ * With no resolver registered none of this code runs.
  */
 
 type Kind = 'app' | 'system';
@@ -251,7 +254,16 @@ export function systemDbFor(c: AppContext): Database {
   // Flag off with no dedicated system connection: the request db IS the
   // system db, exactly as before (no new connection, no runtime lookup).
   const current = c.get('db');
-  if (mode === 'off' && !hasDedicatedSystemConnection(c) && current && !isSiteScopedSql(dbClientOf(current))) {
+  // With a resolver registered the request db may sit on a routed database;
+  // the system db is the default database's, so reuse it only when it is.
+  const currentOnDefault = !databaseRoutingEnabled() || (requestRoute.get(c) ?? 'default') === 'default';
+  if (
+    mode === 'off' &&
+    !hasDedicatedSystemConnection(c) &&
+    current &&
+    currentOnDefault &&
+    !isSiteScopedSql(dbClientOf(current))
+  ) {
     c.set('systemDb', current);
     return current;
   }
@@ -346,6 +358,88 @@ function routedDbFor(c: AppContext, siteId: string, mode: DbRlsMode, current: Da
   db = mode === 'enforce' ? scoped(sql, siteId) : (drizzle(sql, { schema }) as unknown as Database);
   perSite.set(siteId, db);
   return db;
+}
+
+/** Request → handle → system-role db on that handle. Dies with the request. */
+const handleSystemDbs = new WeakMap<object, Map<DatabaseHandle, Database>>();
+
+/**
+ * The system-role db (BYPASSRLS, unscoped) on the database that serves
+ * `siteId` (#1110, B245) — for a system-connection statement that writes or
+ * reads one site's DATA rather than the control plane (an audit row under an
+ * API key's own site, an upload claim, a site's extensions).
+ *
+ * No resolver registered, or the site resolves to `'default'`: exactly
+ * `systemDbFor(c)`. A handle: a db on the handle's system connection.
+ * A resolver failure rejects with `DatabaseUnavailableError` (503); it never
+ * falls back to the default database.
+ *
+ * Control-plane statements (users, sessions, organizations, memberships,
+ * roles, API keys, the site registry: `CONTROL_PLANE_TABLES` in
+ * `platform/routing-coverage.ts`) keep using `systemDbFor(c)`.
+ */
+export async function systemDbForSite(c: AppContext, siteId: string): Promise<Database> {
+  if (!databaseRoutingEnabled()) return systemDbFor(c);
+  const route = await resolveSiteDatabase(c, siteId);
+  if (route === 'default') return systemDbFor(c);
+  return handleSystemDb(c, route);
+}
+
+function handleSystemDb(c: AppContext, handle: DatabaseHandle): Database {
+  let perHandle = handleSystemDbs.get(c);
+  if (!perHandle) {
+    perHandle = new Map();
+    handleSystemDbs.set(c, perHandle);
+  }
+  const known = perHandle.get(handle);
+  if (known) return known;
+  const mode = modeOf(c);
+  if (mode instanceof DbRlsConfigError) throw mode;
+  let sql: AnySql | null | undefined;
+  try {
+    if (mode === 'enforce' && handle.hasSystemConnection() !== true) throw new DbRlsConfigError(MISSING_SYSTEM);
+    sql = handle.getSystemConnection() as AnySql | null | undefined;
+    if (typeof sql !== 'function' && (typeof sql !== 'object' || sql === null)) {
+      throw new TypeError('DatabaseHandle.getSystemConnection() returned no client');
+    }
+  } catch {
+    console.error('[db] resolved database handle could not provide a system connection; refusing the site (no fallback)', {
+      requestId: c.get('requestId'),
+    });
+    throw new DatabaseUnavailableError();
+  }
+  const db = drizzle(sql, { schema }) as unknown as Database;
+  perHandle.set(handle, db);
+  return db;
+}
+
+/** Sites that share one database, with the system-role db to read them on. */
+export interface SiteSystemDbGroup {
+  db: Database;
+  siteIds: string[];
+}
+
+/**
+ * `systemDbForSite` for a set of sites, grouped by database (handle identity),
+ * for one request that reads several sites' data (a user's history across
+ * their sites). No resolver: one group on `systemDbFor(c)` with every site.
+ * Any site whose resolution fails rejects the whole call with
+ * `DatabaseUnavailableError` — a partial answer would silently omit a site.
+ */
+export async function systemDbsForSites(c: AppContext, siteIds: readonly string[]): Promise<SiteSystemDbGroup[]> {
+  const unique = [...new Set(siteIds)];
+  if (!databaseRoutingEnabled()) return [{ db: systemDbFor(c), siteIds: unique }];
+  const groups = new Map<Database, SiteSystemDbGroup>();
+  for (const siteId of unique) {
+    const db = await systemDbForSite(c, siteId);
+    let group = groups.get(db);
+    if (!group) {
+      group = { db, siteIds: [] };
+      groups.set(db, group);
+    }
+    group.siteIds.push(siteId);
+  }
+  return [...groups.values()];
 }
 
 /** Re-scope only AFTER the organization guard has verified the principal. */

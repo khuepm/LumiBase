@@ -191,7 +191,9 @@ describe('T3 — workers, cron and queue consumers use the system connection', (
     const values = [...src.matchAll(/\bdb:\s*([^,}\n]+)/g)].map((m) => m[1]!.trim());
     expect(values.length).toBeGreaterThan(5);
     for (const v of values) {
-      expect(v, `serve.ts db: ${v}`).toMatch(/^(rotatorDb|drizzle\(runtime\.database\.getSystemConnection\(\))/);
+      // `pass.db` (#1110): a `forEachSiteDatabase` pass — rotatorDb itself, or
+      // a routed database's SYSTEM connection (`platform/database.ts`).
+      expect(v, `serve.ts db: ${v}`).toMatch(/^(rotatorDb|pass\.db|drizzle\(runtime\.database\.getSystemConnection\(\))/);
     }
   });
 

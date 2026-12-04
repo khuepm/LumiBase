@@ -26,7 +26,8 @@ import type { RateLimiterProvider } from '@lumibase/runtime';
 import { MemoryRateLimiter } from '@lumibase/runtime';
 
 import type { AppEnv } from '../../env';
-import { systemDbFor } from '../../middleware/db';
+import { systemDbFor, systemDbsForSites } from '../../middleware/db';
+import { databaseRoutingEnabled } from '../../middleware/db-routing';
 import { consumeRateLimit } from '../../middleware/rate-limit-helper';
 import { decodeCursor } from '../audit/routes';
 import {
@@ -35,6 +36,7 @@ import {
   HISTORY_DEFAULT_LIMIT,
   HISTORY_MAX_LIMIT,
   querySecurityHistory,
+  type SecurityHistorySource,
   type SecurityHistorySubject,
 } from './service';
 
@@ -75,7 +77,7 @@ async function resolveScope(
   c: Context<AppEnv>,
   scope: Scope,
   userId: string,
-): Promise<{ db: Database; siteIds: string[] }> {
+): Promise<{ db: SecurityHistorySource; siteIds: string[] }> {
   const siteId = c.get('siteId');
   if (scope === 'site') return { db: c.get('db'), siteIds: siteId ? [siteId] : [] };
   // Cross-site read of the caller's OWN rows: the system handle, filtered to
@@ -87,6 +89,10 @@ async function resolveScope(
     .where(eq(userSites.userId, userId));
   const ids = new Set<string>(memberships.map((m) => m.siteId));
   if (siteId) ids.add(siteId);
+  // Memberships are control plane (default database); the audit rows are
+  // each site's data. With a resolver registered, read each site's rows on
+  // its own database (#1110); an unresolvable site is a 503, not a gap.
+  if (databaseRoutingEnabled()) return { db: await systemDbsForSites(c, [...ids]), siteIds: [...ids] };
   return { db, siteIds: [...ids] };
 }
 

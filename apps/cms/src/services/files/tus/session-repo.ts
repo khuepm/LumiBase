@@ -5,6 +5,7 @@
 import { and, asc, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import { uploadSessions, type Database } from '@lumibase/database';
 import type { MultipartPart } from '@lumibase/runtime';
+import { siteScopeWhere, type SiteScope } from '../../../platform/site-scope';
 
 export type UploadSession = typeof uploadSessions.$inferSelect;
 export type UploadSessionInsert = Omit<
@@ -100,11 +101,22 @@ export class DrizzleUploadSessionRepository implements UploadSessionRepository {
 }
 
 /** System sweeper: active sessions past expiry, across every site (oldest first). */
-export async function expiredSessionsAcrossSites(db: Database, now: Date, limit: number): Promise<UploadSession[]> {
+export async function expiredSessionsAcrossSites(
+  db: Database,
+  now: Date,
+  limit: number,
+  options: { scope?: SiteScope } = {},
+): Promise<UploadSession[]> {
   return db
     .select()
     .from(uploadSessions)
-    .where(and(eq(uploadSessions.status, 'active'), lt(uploadSessions.expiresAt, now)))
+    .where(
+      and(
+        eq(uploadSessions.status, 'active'),
+        lt(uploadSessions.expiresAt, now),
+        siteScopeWhere(uploadSessions.siteId, options.scope),
+      ),
+    )
     .orderBy(asc(uploadSessions.expiresAt))
     .limit(limit);
 }

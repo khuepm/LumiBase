@@ -6,6 +6,7 @@
  */
 import { and, asc, eq, inArray, lt } from 'drizzle-orm';
 import { videoAssets, type Database } from '@lumibase/database';
+import { siteScopeWhere, type SiteScope } from '../../platform/site-scope';
 import type { VideoStatus } from './provider';
 
 export type VideoAssetRecord = typeof videoAssets.$inferSelect;
@@ -113,12 +114,17 @@ export async function staleVideoAssetsAcrossSites(
   db: Database,
   before: Date,
   limit: number,
+  options: { scope?: SiteScope } = {},
 ): Promise<VideoAssetRecord[]> {
   return db
     .select()
     .from(videoAssets)
     .where(
-and(inArray(videoAssets.status, ['uploaded', 'processing']), lt(videoAssets.updatedAt, before)),
+and(
+        inArray(videoAssets.status, ['uploaded', 'processing']),
+        lt(videoAssets.updatedAt, before),
+        siteScopeWhere(videoAssets.siteId, options.scope),
+      ),
     )
     .orderBy(asc(videoAssets.updatedAt))
     .limit(limit);

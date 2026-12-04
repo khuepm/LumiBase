@@ -12,7 +12,7 @@ vi.mock('../services/files/upload-claims', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../services/files/upload-claims')>();
   return { ...actual, uploadClaimsFor: () => claimsState.store };
 });
-vi.mock('../middleware/db', () => ({ systemDbFor: () => ({}) }));
+vi.mock('../middleware/db', () => ({ systemDbFor: () => ({}), systemDbForSite: async () => ({}) }));
 
 const { filesRouter } = await import('../routes/files');
 

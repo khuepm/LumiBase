@@ -36,6 +36,7 @@ import { TM_DEFAULT_THRESHOLD } from '@lumibase/contracts';
 import { and, asc, count, eq, gt, inArray, isNull, lt, notInArray, or, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { TranslationMemoryService, type GlossaryHit, type MtProvider, type TmEntry } from './translation-memory';
+import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 
 export const TRANSLATABLE_INTERFACE = 'translatable-text';
 export const UI_NAMESPACE = 'ui';
@@ -525,7 +526,8 @@ export async function driveLocaleJob(deps: LocaleJobDeps, jobId: string, budgetM
 /** Cron entry: resume unfinished jobs with a free lease, oldest first, across sites. */
 export async function runLocaleJobTick(
   deps: LocaleJobDeps,
-  options: { budgetMs: number },
+  // `scope`: sites this pass may touch (#1110); `undefined` = every site.
+  options: { budgetMs: number; scope?: SiteScope },
 ): Promise<{ resumed: number }> {
   const deadline = Date.now() + options.budgetMs;
   const now = new Date();
@@ -536,6 +538,7 @@ export async function runLocaleJobTick(
       and(
         inArray(localeGenerationJobs.status, ACTIVE),
         or(isNull(localeGenerationJobs.leaseUntil), lt(localeGenerationJobs.leaseUntil, now)),
+        siteScopeWhere(localeGenerationJobs.siteId, options.scope),
       ),
     )
     .orderBy(asc(localeGenerationJobs.createdAt))

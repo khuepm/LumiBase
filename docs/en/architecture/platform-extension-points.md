@@ -1,11 +1,11 @@
 ---
-version: 5
-lastUpdated: 2026-12-03T22:14:54.274Z
+version: 6
+lastUpdated: 2026-12-04T00:46:49.122Z
 sourceLang: en
-contentHash: da853ec83fc018ec
-codeVerified: 2026-12-03T22:14:54.274Z
-codeVerifiedHash: da853ec83fc018ec
-codeVerifiedClaims: 58
+contentHash: 5a7a4d4339f580df
+codeVerified: 2026-12-04T00:46:49.122Z
+codeVerifiedHash: 5a7a4d4339f580df
+codeVerifiedClaims: 62
 ---
 
 # Platform extension points
@@ -419,7 +419,7 @@ resolver which database serves that site.
 ```ts
 interface DatabaseHandle<TConnection = unknown> {
   getConnection(): TConnection;       // application role: the request path
-  getSystemConnection(): TConnection; // system role: queue consumers
+  getSystemConnection(): TConnection; // system role: queue consumers and cron sweeps
   hasSystemConnection(): boolean;
 }
 
@@ -453,19 +453,19 @@ ran before the seam existed.
 
 This is the one seam where a failing implementation fails the request. Running
 a site's statements on a database that is not the site's is a cross-tenant
-fault, which is worse than an outage. This holds on the routed request and
-queue paths; the paths that are not routed yet (backlog B243–B246, listed in
-[Where the CMS calls it](#where-the-cms-calls-it-1)) keep running on the default
-database whatever the resolver answers.
+fault, which is worse than an outage. This holds on every path that acts on a
+site's data: requests, queue jobs and cron sweeps. Only the control plane stays
+on the default database whatever the resolver answers; see
+[Control plane](#control-plane).
 
-| What the implementation does | Request path | Queue job |
-|---|---|---|
-| `resolve` throws or rejects | HTTP 503 `DATABASE_UNAVAILABLE` | The job rejects; the queue retries it, then dead-letters it |
-| `resolve` returns something that is neither `'default'` nor a handle | HTTP 503 `DATABASE_UNAVAILABLE` | The job rejects |
-| The handle throws when asked for a connection, or returns none | HTTP 503 `DATABASE_UNAVAILABLE` | The job rejects |
+| What the implementation does | Request path | Queue job | Cron sweep |
+|---|---|---|---|
+| `resolve` throws or rejects | HTTP 503 `DATABASE_UNAVAILABLE` | The job rejects; the queue retries it, then dead-letters it | The site is skipped for this pass, with a logged error |
+| `resolve` returns something that is neither `'default'` nor a handle | HTTP 503 `DATABASE_UNAVAILABLE` | The job rejects | The site is skipped |
+| The handle throws when asked for a connection, or returns none | HTTP 503 `DATABASE_UNAVAILABLE` | The job rejects | The site is skipped |
 
-On the routed paths none of these falls back to the default database, and none
-of them sends a statement to it. The response body is:
+None of these falls back to the default database, and none of them sends a
+statement for that site to it. The response body is:
 
 ```json
 {
@@ -492,34 +492,69 @@ asks the resolver again.
 |---|---|---|
 | `withDb()` when `withTenant` set the site | Yes | The resolver runs before any connection is obtained |
 | `scopedDbFor(c, siteId)` after `prepareSiteDatabase(c, siteId)`: delivery, preview delivery, pageview hit, commerce webhook, chat-agent webhooks, experiment beacon, email unsubscribe, video webhook and source pull, git webhook, deployment webhook | Yes | The site comes from the URL or a verified token |
+| `systemDbForSite(c, siteId)` / `systemDbsForSites(c, siteIds)`: the audit row for a denied API key (under the key's own site), the session check of a signed-in token, upload claims, the account-wide security history | Yes | System role on the site's database. The history reads each database and merges the pages newest first |
+| New-site provisioning (`finalizeSiteProvisioning`) | Yes | The site's extensions are written on the database chosen for the new site; if it cannot be resolved the step is skipped and logged |
 | `scopedDbFor` passed to a service as a callback: public shares, cross-site backend-template install | Refused | HTTP 503 for a site that was not resolved earlier in the same request; never the default database |
-| Queue consumers that both runtimes run: `agent-runs`, `flow-runs`, `flow-events`, `content-indexing`, `revalidation-dispatch`, `encryption-envelope-migration` | Yes | Once per job, on the handle's system connection |
-| `withSystemDb()`, `systemDbFor(c)`, `organizationScopedDbFor()` | No | They carry no site; default database |
-| Docker-only queue consumers: audit log, CDC dispatch, veto commits, scheduler, deployment poll | No | Default database |
-| Every cron sweep, on both runtimes | No | A sweep scans all sites; default database |
+| Every queue consumer on both runtimes: `agent-runs`, `flow-runs`, `flow-events`, `content-indexing`, `revalidation-dispatch`, `encryption-envelope-migration`, and the Docker-only audit log, CDC dispatch, veto commit and deployment poll | Yes | Once per job, on the handle's system connection. The audit log keeps one batch per database |
+| The scheduler queue job (a whole tick, no site) and the CDC backstop sweep | Yes | One pass per database, like the cron sweeps below |
+| Every cron sweep, on both runtimes | Yes | One pass per database; see [Cron sweeps](#cron-sweeps) |
+| `withSystemDb()`, `systemDbFor(c)`, `organizationScopedDbFor()` | No | Control plane; default database |
+| Anonymous usage telemetry | No | A report on the deployment; counts the default database only |
 | Health probe, ops diagnostics and error capture, startup role check | No | Default database |
 | Durable Objects (`SiteRoom`, `PageviewCounter`) | Not applicable | They hold no database handle |
 
-The seam chooses a connection. It does not partition the schema. Two
-consequences for a deployment that places a site on another database today:
-
-- Statements issued through the system helpers run on the default database for
-  every site. Sign-in, membership checks and organization checks are among them.
-- Cron sweeps read the default database only. Sweep-driven work, such as
-  scheduled publishing, retention and stale-claim recovery, does not reach rows
-  that live in another database.
-
 `apps/cms/src/__tests__/database-routing.wiring.test.ts` pins this inventory. A
-new `scopedDbFor` caller or a new queue consumer fails that test until it is
-placed on one of the lists.
+new `scopedDbFor` caller, a new queue consumer or a new cron task fails that
+test until it is placed on one of the lists.
 
-The partial state is logged. When a resolver is registered, Docker logs one
-warning at startup that starts with `[lumibase-cms] database resolver registered
-(#1110) — routing is PARTIAL` and names every unrouted queue consumer and cron
-task; Workers log the same warning once per isolate, on the first cron run. The
-lists live in `apps/cms/src/platform/routing-coverage.ts`
-(`UNROUTED_QUEUE_CONSUMERS`, `UNROUTED_DOCKER_CRON_TASKS`), and the wiring test
-checks them against `serve.ts`.
+### Cron sweeps
+
+A sweep scans every site, so it cannot ask about one site. With a resolver
+registered, each sweep runs once per database, through `forEachSiteDatabase`
+(`apps/cms/src/platform/database.ts`) on Docker and through `perDatabase`
+(`apps/cms/src/cloudflare-cron-parity.ts`) on Workers:
+
+1. The sites are listed from the site registry (`lumibase_sites`) on the default
+   database, and the resolver is asked about each one.
+2. The sites are grouped by the handle the resolver answered with.
+3. Each routed database gets one pass on its handle's system connection, limited
+   to the sites routed there (`{ include }`).
+4. The default database gets one pass limited to every site that is not routed
+   elsewhere and did not fail (`{ exclude }`). Rows a routed site left behind on
+   the default database are therefore never acted on there. Rows with no site
+   stay in this pass.
+5. A site whose resolution failed is in no pass. It is logged and picked up by
+   a later pass once its database resolves.
+
+Each sweep applies the limit to the queries that find work across sites
+(`siteScopeWhere` in `apps/cms/src/platform/site-scope.ts`). Passes run one
+after another; a failing pass does not stop the others. With no resolver
+registered, `forEachSiteDatabase` makes exactly one call on the default
+database with no limit, so the statements are the ones that ran before the seam
+existed.
+
+The pageview flush drains a site's hot counters only in the pass that owns the
+site, so the counters of a site on another database stay in place for that pass.
+
+### Control plane
+
+These tables stay on the default database for every site:
+`lumibase_users`, `lumibase_login_attempts`, `lumibase_login_baselines`,
+`lumibase_user_totp_credentials`, `lumibase_organizations`,
+`lumibase_organization_members`, `lumibase_sites`, `lumibase_user_sites`,
+`lumibase_roles`, `lumibase_policies`, `lumibase_role_policies` and
+`lumibase_api_keys`. The CMS reads them to decide which site a caller may act
+on, before or without choosing a site's database. The list is
+`CONTROL_PLANE_TABLES` in `apps/cms/src/platform/routing-coverage.ts`.
+
+A routed database needs copies of the control-plane rows its own foreign keys
+reference, such as the site's `lumibase_sites` row. Keeping those copies in
+step is the deployment's job.
+
+When a resolver is registered, Docker logs one notice at startup and Workers
+log it once per isolate, on the first cron run. It starts with
+`[lumibase-cms] database resolver registered (#1110)` and names the
+control-plane tables and the cron work that stays on the default database.
 
 ### Row-level security
 
@@ -529,9 +564,9 @@ transaction with `app.site_id` set, on the chosen connection. The handle must
 report `hasSystemConnection()` as `true`; otherwise the request is refused with
 HTTP 503 `RLS_MISCONFIGURED`, as it is for the default database.
 
-Queue jobs run on the handle's system connection, unscoped, like the default
-background db. Under `enforce`, a handle without a system connection fails the
-job.
+Queue jobs and cron passes run on the handle's system connection, unscoped,
+like the default background db. Under `enforce`, a handle without a system
+connection fails the job, and the cron pass skips that database's sites.
 
 ### Connection lifetime
 
@@ -572,8 +607,9 @@ export function createResolver(
 
 Guidelines:
 
-- `resolve` runs once per site per request, and once per queue job. Keep it to a
-  cache read.
+- `resolve` runs once per site per request, once per queue job, and once per
+  site for every cron pass (every minute on both runtimes). Keep it to a cache
+  read.
 - Throw when you cannot tell. Never return `'default'` because a lookup failed:
   that sends a site's statements to the wrong database.
 - Do not put a connection string in an error message. The CMS removes URL
@@ -584,7 +620,7 @@ Guidelines:
 - **Isolated per tenant:** the site-to-organization cache entry (keyed by site
   id), the memoised tenant and snapshot (kept on the per-request context), the
   usage scope (one per request or job, attributed per site), the database
-  resolution (kept for one request or one job, keyed by site id).
+  resolution (kept for one request, one job or one cron pass, keyed by site id).
 - **Shared across the deployment:** the registry. One registration applies to
   every site in the process or isolate. The same emitter object receives every
   site's events; each event carries its own tenant.

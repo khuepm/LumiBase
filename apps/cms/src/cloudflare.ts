@@ -18,7 +18,8 @@
 import * as Sentry from '@sentry/cloudflare';
 import { createCloudflareRuntime } from '@lumibase/runtime';
 import app from './index';
-import { FIVE_MINUTE_SWEEPS, HOURLY_SWEEPS, MINUTE_SWEEPS, runWorkerSweeps } from './cloudflare-cron-parity';
+import { FIVE_MINUTE_SWEEPS, HOURLY_SWEEPS, MINUTE_SWEEPS, perDatabase, runWorkerSweeps } from './cloudflare-cron-parity';
+import { attachSiteDatabases } from './platform/database';
 import { processCloudflareQueue } from './cloudflare-queue';
 import { createCloudflareSystemDb } from './cloudflare-system-db';
 import type { Bindings } from './env';
@@ -33,7 +34,7 @@ import { withWorkerRuntimeDefault } from './worker-runtime-default';
 import { isPlatformSeamRegistered } from './platform/registry';
 import { warnUnroutedDatabasePaths } from './platform/routing-coverage';
 
-/** The partial-routing warning is logged once per isolate (#1110). */
+/** The control-plane-only warning is logged once per isolate (#1110). */
 let unroutedCronWarned = false;
 
 // ── Default export: ExportedHandler (fetch + scheduled) ─────────────────────
@@ -94,8 +95,8 @@ export default Sentry.withSentry(
       console.error(`[lumibase-cms] scheduled work skipped: ${system.error}`);
       return;
     }
-    // No startup hook on Workers: say once per isolate that the cron sweeps
-    // ignore a registered database resolver (#1110, B243).
+    // No startup hook on Workers: say once per isolate what stays on the
+    // default database with a resolver registered (#1110).
     if (!unroutedCronWarned) {
       unroutedCronWarned = warnUnroutedDatabasePaths({
         registered: isPlatformSeamRegistered('database'),
@@ -119,6 +120,10 @@ export default Sentry.withSentry(
     // tick doesn't run the 5-minute work and the hourly work doesn't run 12×
     // per hour.
     const runtime = createCloudflareRuntime(env as unknown as Record<string, unknown>);
+    // Per-site database (#1110): every sweep below runs once per database
+    // (`perDatabase`), the handles built for this invocation's runtime. No
+    // resolver registered: one pass on `db`, unscoped, as before.
+    attachSiteDatabases({ db, runtime, env: env as unknown as Record<string, unknown> });
 
     const sweepDeps = { db, runtime, env: env as unknown as Record<string, unknown> };
     if (controller.cron === '* * * * *') {
@@ -131,15 +136,16 @@ export default Sentry.withSentry(
       ctx.waitUntil(
         import('./services/import-service')
           .then(({ runImportTick, resolveImportConfig }) =>
-            runImportTick(
-              {
-                db,
-                config: resolveImportConfig(env as unknown as Record<string, string | undefined>),
-                realtime: runtime.realtime,
-                env: env as unknown as Record<string, unknown>,
-              },
-              { budgetMs: 25_000 },
-            ),
+            perDatabase('import', (pass) =>
+              runImportTick(
+                {
+                  db: pass.db,
+                  config: resolveImportConfig(env as unknown as Record<string, string | undefined>),
+                  realtime: runtime.realtime,
+                  env: env as unknown as Record<string, unknown>,
+                },
+                { budgetMs: 25_000, scope: pass.scope },
+              ), sweepDeps),
           )
           .catch(() => console.error('[import] tick failed')),
       );
@@ -147,7 +153,11 @@ export default Sentry.withSentry(
       ctx.waitUntil(
         Promise.all([import('./services/locale-generation-service'), import('./routes/locale-generation')])
           .then(([{ runLocaleJobTick }, { localeJobDeps }]) =>
-            runLocaleJobTick(localeJobDeps(db, env as unknown as Bindings), { budgetMs: 25_000 }),
+            perDatabase('locale-generation', (pass) =>
+              runLocaleJobTick(localeJobDeps(pass.db, env as unknown as Bindings), {
+                budgetMs: 25_000,
+                scope: pass.scope,
+              }), sweepDeps),
           )
           .catch(() => console.error('[locale-generation] tick failed')),
       );
@@ -155,7 +165,10 @@ export default Sentry.withSentry(
     }
 
     ctx.waitUntil(runWorkerSweeps({ ...MINUTE_SWEEPS, ...FIVE_MINUTE_SWEEPS }, sweepDeps));
-    ctx.waitUntil(runScheduledPageviewFlush(db, runtime));
+    ctx.waitUntil(
+      perDatabase('pageview-flush', (pass) => runScheduledPageviewFlush(pass.db, runtime, console, { scope: pass.scope }), sweepDeps)
+        .catch(() => console.error('[pageview-flush] failed')),
+    );
 
     // Abandoned approval claims (#453). A Worker eviction mid-execution leaves
     // the approval `deciding` — stuck, and filtered out of Mission Control's
@@ -164,9 +177,11 @@ export default Sentry.withSentry(
     // overlapping invocations and a live execution are both safe.
     ctx.waitUntil(
       import('./services/approval-claim-sweeper')
-        .then(({ sweepStaleApprovalClaims }) => sweepStaleApprovalClaims({ db }))
-        .then((released) => {
-          for (const claim of released) {
+        .then(({ sweepStaleApprovalClaims }) =>
+          perDatabase('approval-claim-sweep', (pass) => sweepStaleApprovalClaims({ db: pass.db, scope: pass.scope }), sweepDeps),
+        )
+        .then((passes) => {
+          for (const claim of passes.flat()) {
             console.warn(
               '[approval-claim-sweep] quarantined abandoned claim',
               JSON.stringify(claim),
@@ -184,7 +199,9 @@ export default Sentry.withSentry(
     // Quarantine executions interrupted by a Worker eviction; never replay writes.
     ctx.waitUntil(
       import('./services/agent-run-service')
-        .then(({ sweepStaleRuns }) => sweepStaleRuns({ db }))
+        .then(({ sweepStaleRuns }) =>
+          perDatabase('agent-run-sweep', (pass) => sweepStaleRuns({ db: pass.db, scope: pass.scope }), sweepDeps),
+        )
         .catch(() => console.error('[agent-run-sweep] failed')),
     );
 
@@ -192,9 +209,11 @@ export default Sentry.withSentry(
     // waiting runs (`question_timeout`). Same sweep as the Docker cron.
     ctx.waitUntil(
       import('./services/agent-question-service')
-        .then(({ sweepExpiredQuestions }) => sweepExpiredQuestions({ db }))
-        .then((expired) => {
-          for (const question of expired) {
+        .then(({ sweepExpiredQuestions }) =>
+          perDatabase('agent-question-sweep', (pass) => sweepExpiredQuestions({ db: pass.db, scope: pass.scope }), sweepDeps),
+        )
+        .then((passes) => {
+          for (const question of passes.flat()) {
             console.warn('[agent-question-sweep] question expired', JSON.stringify(question));
           }
         })
@@ -202,22 +221,39 @@ export default Sentry.withSentry(
     );
 
     if (controller.cron === '0 * * * *') {
-      ctx.waitUntil(runScheduledRotation(db));
-      ctx.waitUntil(runScheduledRefreshTokenPrune(db));
+      ctx.waitUntil(
+        perDatabase('audit-rotation', (pass) => runScheduledRotation(pass.db, console, { scope: pass.scope }), sweepDeps)
+          .catch(() => console.error('[audit-rotation] failed')),
+      );
+      ctx.waitUntil(
+        perDatabase('refresh-token-prune', (pass) => runScheduledRefreshTokenPrune(pass.db, { scope: pass.scope }), sweepDeps)
+          .catch(() => console.error('[refresh-token-prune] failed')),
+      );
       // Unregistered presigned uploads older than a day (#993).
       ctx.waitUntil(
-        import('./services/files/orphan-sweep').then(({ runScheduledOrphanSweep }) =>
-          runScheduledOrphanSweep({ db, storage: runtime.storage }),
-        ),
+        import('./services/files/orphan-sweep')
+          .then(({ runScheduledOrphanSweep }) =>
+            perDatabase('orphan-sweep', (pass) =>
+              runScheduledOrphanSweep({ db: pass.db, storage: runtime.storage, scope: pass.scope }), sweepDeps),
+          )
+          .catch(() => console.error('[orphan-sweep] failed')),
       );
       // Weekly "what went live" digest to site admins (#989).
       ctx.waitUntil(
-        import('./modules/content-integrity/digest').then(({ runWeeklyContentDigest }) =>
-          runWeeklyContentDigest({ db, realtime: runtime.realtime }),
-        ),
+        import('./modules/content-integrity/digest')
+          .then(({ runWeeklyContentDigest }) =>
+            perDatabase('content-digest', (pass) =>
+              runWeeklyContentDigest({ db: pass.db, realtime: runtime.realtime, scope: pass.scope }), sweepDeps),
+          )
+          .catch(() => console.error('[content-digest] failed')),
       );
-      ctx.waitUntil(runScheduledReviewRunPurge(db, env.DECISION_REVIEW_RETENTION_DAYS));
+      ctx.waitUntil(
+        perDatabase('review-run-purge', (pass) =>
+          runScheduledReviewRunPurge(pass.db, env.DECISION_REVIEW_RETENTION_DAYS, console, { scope: pass.scope }), sweepDeps)
+          .catch(() => console.error('[review-run-purge] failed')),
+      );
       // Opt-in anonymous usage telemetry — same pass as the Docker hourly cron.
+      // Counts the default database only (#1110: a report, not site work).
       // Off unless enabled AND an endpoint is set; then it is a no-op.
       ctx.waitUntil(
         runScheduledTelemetry({

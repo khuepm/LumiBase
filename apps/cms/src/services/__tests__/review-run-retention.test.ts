@@ -67,4 +67,28 @@ describe('review run retention (#512)', () => {
     await expect(runScheduledReviewRunPurge(broken, undefined, log)).resolves.toEqual({ deleted: 0 });
     expect(log.error).toHaveBeenCalled();
   });
+
+  describe('scope (#1110)', () => {
+    const sites = ['site_a', 'site_b', 'site_c'];
+    const perSite = { site_a: 1, site_b: 2, site_c: 4 };
+    const log = () => ({ log: vi.fn(), error: vi.fn() });
+
+    it('unscoped: every site in the registry, as before', async () => {
+      const { db, scopes } = siteDb(sites, perSite);
+      await expect(runScheduledReviewRunPurge(db, '30', log())).resolves.toEqual({ deleted: 7 });
+      expect(scopes.map((s) => s.siteId)).toEqual(sites);
+    });
+
+    it('include: only the routed sites get a transaction', async () => {
+      const { db, scopes } = siteDb(sites, perSite);
+      await expect(runScheduledReviewRunPurge(db, '30', log(), { scope: { include: ['site_b'] } })).resolves.toEqual({ deleted: 2 });
+      expect(scopes.map((s) => s.siteId)).toEqual(['site_b']);
+    });
+
+    it('exclude: every site except the routed ones', async () => {
+      const { db, scopes } = siteDb(sites, perSite);
+      await expect(runScheduledReviewRunPurge(db, '30', log(), { scope: { exclude: ['site_b'] } })).resolves.toEqual({ deleted: 5 });
+      expect(scopes.map((s) => s.siteId)).toEqual(['site_a', 'site_c']);
+    });
+  });
 });

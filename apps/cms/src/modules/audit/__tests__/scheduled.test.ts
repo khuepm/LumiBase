@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getTableName } from 'drizzle-orm';
+import { getTableName, lt, sql, type SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { auditLog, loginAttempts } from '@lumibase/database';
 
 import { AuditRotator } from '../rotator';
@@ -114,5 +115,60 @@ describe('runScheduledRotation (Req 15.5, design §10.2)', () => {
     expect(logger.log).toHaveBeenCalledWith(
       '[lumibase-cms] audit rotation pruned 4 rows',
     );
+  });
+});
+
+// ── #1110: per-database passes ────────────────────────────────────────────
+
+describe('runScheduledRotation scope (#1110)', () => {
+  const dialect = new PgDialect();
+
+  /** Records the rendered WHERE of each DELETE, by table. */
+  function recordingDb() {
+    const wheres: Record<string, { sql: string; params: unknown[] }> = {};
+    const db = {
+      delete(table: unknown) {
+        const name = getTableName(table as never);
+        return {
+          where(cond: SQL) {
+            wheres[name] = dialect.sqlToQuery(cond);
+            return { returning: () => Promise.resolve([]) };
+          },
+        };
+      },
+    };
+    return { db: db as never, wheres };
+  }
+
+  const cutoff = (days: number) => sql`now() - (${String(days)} || ' days')::interval`;
+  const silent = () => ({ log: vi.fn(), error: vi.fn() });
+
+  it('unscoped: both DELETEs render exactly as before', async () => {
+    vi.stubEnv('LUMIBASE_AUDIT_RETENTION_DAYS', '');
+    const { db, wheres } = recordingDb();
+    await runScheduledRotation(db, silent());
+    expect(wheres[AUDIT_LOG_TABLE]).toEqual(dialect.sqlToQuery(lt(auditLog.timestamp, cutoff(90))));
+    expect(wheres[LOGIN_ATTEMPTS_TABLE]).toEqual(dialect.sqlToQuery(lt(loginAttempts.createdAt, cutoff(90))));
+    vi.unstubAllEnvs();
+  });
+
+  it('include: audit_log prune limited to the routed sites; login_attempts (control plane) not pruned on a routed database', async () => {
+    const { db, wheres } = recordingDb();
+    await runScheduledRotation(db, silent(), { scope: { include: ['s1', 's2'] } });
+    expect(wheres[AUDIT_LOG_TABLE]!.sql).toMatch(/"site_id" in \(\$\d+, \$\d+\)/);
+    expect(wheres[AUDIT_LOG_TABLE]!.params).toEqual(expect.arrayContaining(['s1', 's2']));
+    expect(wheres[LOGIN_ATTEMPTS_TABLE]).toBeUndefined();
+  });
+
+  it('exclude: audit_log keeps NULL-site rows in the default pass and skips routed sites', async () => {
+    const { db, wheres } = recordingDb();
+    await runScheduledRotation(db, silent(), { scope: { exclude: ['s9'] } });
+    expect(wheres[AUDIT_LOG_TABLE]!.sql).toMatch(/"site_id" is null or .*"site_id" not in \(\$\d+\)/);
+    expect(wheres[AUDIT_LOG_TABLE]!.params).toContain('s9');
+    expect(wheres[LOGIN_ATTEMPTS_TABLE]!.sql).not.toContain('site_id'); // default pass: still pruned
+  });
+
+  it('buildAuditRotator without options is unchanged', () => {
+    expect(buildAuditRotator(recordingDb().db)).toBeInstanceOf(AuditRotator);
   });
 });

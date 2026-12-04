@@ -13,6 +13,7 @@ import { nanoid } from 'nanoid';
 import { AgentRunService, type AgentRunContext } from './agent-run-service';
 import { AGENT_RUNS_QUEUE, type AgentRunJobPayload } from './agent-run-worker';
 import { KillSwitchService } from './kill-switch-service';
+import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 
 /**
  * GoalDispatchService — the missing link between a reconciler goal and an
@@ -1203,6 +1204,8 @@ export async function runGoalDispatchTick(deps: {
   sitesLimit?: number;
   /** Clock seam, so rotation can be exercised without waiting. */
   now?: () => Date;
+  /** Sites this pass may touch (#1110); `undefined` = every site, as before. */
+  scope?: SiteScope;
 }): Promise<GoalDispatchTickResult> {
   const summary: GoalDispatchTickResult = {
     sites: 0,
@@ -1242,6 +1245,7 @@ export async function runGoalDispatchTick(deps: {
         // cap were starved (F5 / R3.3).
         noRunInFlight(now),
         intentDispatchable(),
+        siteScopeWhere(agentGoals.siteId, deps.scope),
       ),
     )
     .groupBy(agentGoals.siteId)

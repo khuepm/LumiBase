@@ -20,9 +20,10 @@
  * The sweep is idempotent and safe under overlap: each pass recomputes the
  * set from the table and a second concurrent DELETE simply finds fewer rows.
  */
-import { sql } from 'drizzle-orm';
+import { and, sql } from 'drizzle-orm';
 import { collections, type Database } from '@lumibase/database';
 import { AuditLogger } from '../modules/audit/logger';
+import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 
 export interface RevisionRetentionPolicy {
   maxRevisions?: number;
@@ -47,6 +48,8 @@ export function parseRevisionRetention(meta: unknown): RevisionRetentionPolicy |
 
 export interface RevisionRetentionDeps {
   db: Database;
+  /** Sites this pass may touch (#1110); `undefined` = every site. */
+  scope?: SiteScope;
 }
 
 /** Prune one collection; returns the number of revisions deleted. */
@@ -109,7 +112,12 @@ export async function sweepRevisionRetention(
     .select({ id: collections.id, siteId: collections.siteId, name: collections.name, meta: collections.meta })
     .from(collections)
     // jsonb_exists, not `?`: the operator collides with the driver's placeholder.
-    .where(sql`jsonb_exists(${collections.meta}, 'revisionRetention')`);
+    .where(
+      and(
+        sql`jsonb_exists(${collections.meta}, 'revisionRetention')`,
+        siteScopeWhere(collections.siteId, deps.scope),
+      ),
+    );
   let pruned = 0;
   for (const coll of rows) {
     const policy = parseRevisionRetention(coll.meta);

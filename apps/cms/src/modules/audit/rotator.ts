@@ -125,8 +125,9 @@
  * References: requirements §15.5; design.md §10.2.
  */
 
-import { lt, sql } from 'drizzle-orm';
+import { and, lt, sql } from 'drizzle-orm';
 import { auditLog, loginAttempts, type Database } from '@lumibase/database';
+import { siteScopeWhere, type SiteScope } from '../../platform/site-scope';
 
 // ── retention resolution ──────────────────────────────────────────────────
 
@@ -244,6 +245,14 @@ export interface AuditRotatorDeps {
    * without real waiting or fake timers.
    */
   readonly now?: () => number;
+  /**
+   * The sites one pass of the scheduled rotation may touch (#1110). Applies
+   * to the `audit_log` DELETE only; `login_attempts` has no `site_id`
+   * (control plane) and is pruned only on the default database's pass — an
+   * `include` scope marks a routed database and skips it. `undefined` (no
+   * database resolver) prunes everything, exactly as before.
+   */
+  readonly scope?: SiteScope;
 }
 
 /**
@@ -255,6 +264,7 @@ export class AuditRotator {
   private readonly db: Database;
   private readonly retentionDays: number;
   private readonly now: () => number;
+  private readonly scope: SiteScope | undefined;
 
   /**
    * Epoch-ms timestamp of the last rotation triggered through {@link
@@ -269,6 +279,7 @@ export class AuditRotator {
     this.retentionDays =
       deps.retentionDays ?? resolveRetentionDays(readRetentionEnv());
     this.now = deps.now ?? (() => Date.now());
+    this.scope = deps.scope;
   }
 
   /** The resolved retention horizon in days (for diagnostics / wiring). */
@@ -293,9 +304,17 @@ export class AuditRotator {
       () =>
         this.db
           .delete(auditLog)
-          .where(lt(auditLog.timestamp, this.retentionCutoffSql()))
+          .where(
+            and(
+              lt(auditLog.timestamp, this.retentionCutoffSql()),
+              siteScopeWhere(auditLog.siteId, this.scope),
+            ),
+          )
           .returning({ id: auditLog.id }),
     );
+
+    // Control plane: the default database only (#1110).
+    if (this.scope && 'include' in this.scope) return { deleted: auditDeleted };
 
     const attemptsDeleted = await this.deleteOlderThan(
       'login_attempts',

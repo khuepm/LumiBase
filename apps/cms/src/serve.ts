@@ -9,7 +9,8 @@ import { createRuntime, leaderLockedCallback } from '@lumibase/runtime/node';
 import { getSharedRealtimeHub } from '@lumibase/runtime/docker';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import type { Sql } from 'postgres';
-import { schema } from '@lumibase/database';
+import { schema, type Database } from '@lumibase/database';
+import type { SiteDatabasePass } from './platform/database';
 import cron, { type ScheduledTask } from 'node-cron';
 import { loadSecretFiles, validateProductionConfig } from './config/production';
 import { runScheduledRotation } from './modules/audit/scheduled';
@@ -247,6 +248,20 @@ async function main() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rotatorDb = drizzle(runtime.database.getSystemConnection() as any, { schema });
 
+  // Per-site database (#1110). Queue consumers call `jobDbFor(deps.db, siteId)`
+  // per job; every cron task below runs through `perDatabase`, once per
+  // database with the sites that database serves (`forEachSiteDatabase`).
+  // With no database resolver registered both are `rotatorDb` for every site:
+  // one pass, no scope, no extra statement — exactly the code before #1110.
+  const { attachSiteDatabases, forEachSiteDatabase } = await import('./platform/database');
+  attachSiteDatabases({ db: rotatorDb, runtime });
+  const perDatabase = <T>(tag: string, run: (pass: SiteDatabasePass) => Promise<T>): Promise<T[]> =>
+    forEachSiteDatabase(rotatorDb, run, { tag });
+  // What still runs on the default database for every site, said out loud.
+  const { warnUnroutedDatabasePaths } = await import('./platform/routing-coverage');
+  const { isPlatformSeamRegistered } = await import('./platform/registry');
+  warnUnroutedDatabasePaths({ registered: isPlatformSeamRegistered('database'), runtime: 'docker' });
+
   // Hourly cron. `runScheduledRotation` is best-effort and never throws, so the
   // callback is safe to fire-and-forget; the returned promise only logs the
   // pruned-row count. We deliberately rely on the hourly cron alone (no boot-time
@@ -259,19 +274,34 @@ async function main() {
       'audit-rotation',
       3_300_000,
       async () => {
-        await runScheduledRotation(rotatorDb);
-        void runScheduledRefreshTokenPrune(rotatorDb);
+        await perDatabase('audit-rotation', (pass) =>
+          runScheduledRotation(pass.db, console, { scope: pass.scope }),
+        ).catch((err) => console.error('[audit-rotation] failed', formatSafeError(err)));
+        void perDatabase('refresh-token-prune', (pass) =>
+          runScheduledRefreshTokenPrune(pass.db, { scope: pass.scope }),
+        ).catch((err) => console.error('[refresh-token-prune] failed', formatSafeError(err)));
         // Unregistered presigned uploads older than a day (#993).
-        void import('./services/files/orphan-sweep').then(({ runScheduledOrphanSweep }) =>
-          runScheduledOrphanSweep({ db: rotatorDb, storage: runtime.storage }),
-        );
+        void import('./services/files/orphan-sweep')
+          .then(({ runScheduledOrphanSweep }) =>
+            perDatabase('orphan-sweep', (pass) =>
+              runScheduledOrphanSweep({ db: pass.db, storage: runtime.storage, scope: pass.scope }),
+            ),
+          )
+          .catch((err) => console.error('[orphan-sweep] failed', formatSafeError(err)));
         // Weekly "what went live" digest to site admins (#989).
-        void import('./modules/content-integrity/digest').then(({ runWeeklyContentDigest }) =>
-          runWeeklyContentDigest({ db: rotatorDb, realtime: runtime.realtime }),
-        );
-        void runScheduledReviewRunPurge(rotatorDb, process.env.DECISION_REVIEW_RETENTION_DAYS);
+        void import('./modules/content-integrity/digest')
+          .then(({ runWeeklyContentDigest }) =>
+            perDatabase('content-digest', (pass) =>
+              runWeeklyContentDigest({ db: pass.db, realtime: runtime.realtime, scope: pass.scope }),
+            ),
+          )
+          .catch((err) => console.error('[content-digest] failed', formatSafeError(err)));
+        void perDatabase('review-run-purge', (pass) =>
+          runScheduledReviewRunPurge(pass.db, process.env.DECISION_REVIEW_RETENTION_DAYS, console, { scope: pass.scope }),
+        ).catch((err) => console.error('[review-run-purge] failed', formatSafeError(err)));
         // Opt-in anonymous usage telemetry. Off unless the operator enabled it
         // AND named an endpoint; when off it touches neither DB nor network.
+        // Counts the default database only (#1110: a report, not site work).
         void Promise.all([import('./modules/activation/telemetry'), import('./routes/system')])
           .then(([{ runScheduledTelemetry }, { resolveBuildMetadata }]) =>
             runScheduledTelemetry({
@@ -296,7 +326,9 @@ async function main() {
       'pageview-flush',
       240_000,
       async () => {
-        await runScheduledPageviewFlush(rotatorDb, runtime);
+        await perDatabase('pageview-flush', (pass) =>
+          runScheduledPageviewFlush(pass.db, runtime, console, { scope: pass.scope }),
+        ).catch((err) => console.error('[pageview-flush] failed', formatSafeError(err)));
       },
       lockOpts,
     ),
@@ -324,16 +356,6 @@ async function main() {
   // worker reuses the same Drizzle client as the audit rotator and executes
   // through the harness codepath (capabilities, risk, budget, audit).
   // Cloudflare Workers wire the same handler via their queue consumer export.
-  // Per-site database for queue jobs (#1110): consumers call
-  // `jobDbFor(deps.db, siteId)`. With no database resolver registered that is
-  // `rotatorDb` for every site.
-  const { attachSiteDatabases } = await import('./platform/database');
-  attachSiteDatabases({ db: rotatorDb, runtime });
-  // The consumers and cron sweeps that are NOT routed yet, said out loud.
-  const { warnUnroutedDatabasePaths } = await import('./platform/routing-coverage');
-  const { isPlatformSeamRegistered } = await import('./platform/registry');
-  warnUnroutedDatabasePaths({ registered: isPlatformSeamRegistered('database'), runtime: 'docker' });
-
   const { registerAgentRunWorker } = await import('./services/agent-run-worker');
   registerAgentRunWorker({
     db: rotatorDb,
@@ -388,38 +410,45 @@ async function main() {
   const { ExtensionEnvelopeSender, SandboxCdcSubscriberLoader } = await import(
     './modules/cdc/change-feed/extension-sender'
   );
-  const cdcSubscriptionStore = new DrizzleSubscriptionDispatchStore(rotatorDb);
   const { DrizzleRetentionStore, pruneChangeFeed, readRetentionDays } = await import(
     './modules/cdc/change-feed/retention'
   );
+  // The dispatcher deps over one database. Built once for the default db; for
+  // a database a resolver routes sites to, the worker builds them per job or
+  // sweep pass (#1110), so the outbox is read where the site wrote it.
+  const cdcDepsFor = (cdcDb: Database) => {
+    const subscriptions = new DrizzleSubscriptionDispatchStore(cdcDb);
+    return {
+      subscriptions,
+      prune: async (siteId: string) => {
+        await pruneChangeFeed(
+          {
+            store: new DrizzleRetentionStore(cdcDb),
+            retentionDays: await readRetentionDays(cdcDb, siteId),
+          },
+          siteId,
+        );
+      },
+      buildDispatcher: () =>
+        new CdcDispatcher({
+          eventStore: new DrizzleCdcEventStore(cdcDb),
+          subscriptions,
+          deliveryLog: new DrizzleDeliveryLog(cdcDb),
+          senders: {
+            webhook: createWebhookEnvelopeSender(cdcDb),
+            extension: new ExtensionEnvelopeSender({
+              loader: new SandboxCdcSubscriberLoader(cdcDb, process.env as Record<string, unknown>),
+            }),
+          },
+          cache: runtime.cache,
+        }),
+    };
+  };
   registerCdcDispatchWorker({
     queue: runtime.queue,
-    subscriptions: cdcSubscriptionStore,
-    prune: async (siteId) => {
-      await pruneChangeFeed(
-        {
-          store: new DrizzleRetentionStore(rotatorDb),
-          retentionDays: await readRetentionDays(rotatorDb, siteId),
-        },
-        siteId,
-      );
-    },
-    buildDispatcher: () =>
-      new CdcDispatcher({
-        eventStore: new DrizzleCdcEventStore(rotatorDb),
-        subscriptions: cdcSubscriptionStore,
-        deliveryLog: new DrizzleDeliveryLog(rotatorDb),
-        senders: {
-          webhook: createWebhookEnvelopeSender(rotatorDb),
-          extension: new ExtensionEnvelopeSender({
-            loader: new SandboxCdcSubscriberLoader(
-              rotatorDb,
-              process.env as Record<string, unknown>,
-            ),
-          }),
-        },
-        cache: runtime.cache,
-      }),
+    ...cdcDepsFor(rotatorDb),
+    db: rotatorDb,
+    forDatabase: cdcDepsFor,
   });
 
   // ── Flow event trigger (visual-flow-builder Req 1) ───────────────────────
@@ -468,7 +497,9 @@ async function main() {
       'veto-sweep',
       240_000,
       async () => {
-        await sweepDueVetoCommits(vetoWorkerDeps).catch((err) => {
+        await perDatabase('veto-sweep', (pass) =>
+          sweepDueVetoCommits({ ...vetoWorkerDeps, db: pass.db, scope: pass.scope }),
+        ).catch((err) => {
           console.error('[veto-sweep] failed', formatSafeError(err));
         });
       },
@@ -489,14 +520,19 @@ async function main() {
       'backend-template-effects-sweep',
       240_000,
       async () => {
-        await reconcileBackendTemplateInstallations({
-          db: rotatorDb,
-          cache: runtime.cache,
-          edgeCache: runtime.edgeCache,
-          queue: runtime.queue,
-        })
-          .then((summary) => {
-            if (summary.scanned > 0) console.log('[backend-template-effects-sweep] pass', JSON.stringify(summary));
+        await perDatabase('backend-template-effects-sweep', (pass) =>
+          reconcileBackendTemplateInstallations({
+            db: pass.db,
+            cache: runtime.cache,
+            edgeCache: runtime.edgeCache,
+            queue: runtime.queue,
+            scope: pass.scope,
+          }),
+        )
+          .then((summaries) => {
+            for (const summary of summaries) {
+              if (summary.scanned > 0) console.log('[backend-template-effects-sweep] pass', JSON.stringify(summary));
+            }
           })
           .catch((err) => {
             console.error('[backend-template-effects-sweep] failed', formatSafeError(err));
@@ -523,9 +559,11 @@ async function main() {
       'approval-claim-sweep',
       240_000,
       async () => {
-        await sweepStaleApprovalClaims({ db: rotatorDb })
-          .then((released) => {
-            for (const claim of released) {
+        await perDatabase('approval-claim-sweep', (pass) =>
+          sweepStaleApprovalClaims({ db: pass.db, scope: pass.scope }),
+        )
+          .then((passes) => {
+            for (const claim of passes.flat()) {
               console.warn(
                 '[approval-claim-sweep] quarantined abandoned claim',
                 JSON.stringify({
@@ -562,9 +600,9 @@ async function main() {
       'agent-run-stale-sweep',
       240_000,
       async () => {
-        await sweepStaleRuns({ db: rotatorDb })
-          .then((swept) => {
-            for (const run of swept) {
+        await perDatabase('agent-run-stale-sweep', (pass) => sweepStaleRuns({ db: pass.db, scope: pass.scope }))
+          .then((passes) => {
+            for (const run of passes.flat()) {
               console.warn(
                 '[agent-run-stale-sweep] quarantined abandoned run',
                 JSON.stringify({ runId: run.runId, siteId: run.siteId, goalId: run.goalId }),
@@ -593,9 +631,9 @@ async function main() {
       'agent-question-sweep',
       240_000,
       async () => {
-        await sweepExpiredQuestions({ db: rotatorDb })
-          .then((expired) => {
-            for (const question of expired) {
+        await perDatabase('agent-question-sweep', (pass) => sweepExpiredQuestions({ db: pass.db, scope: pass.scope }))
+          .then((passes) => {
+            for (const question of passes.flat()) {
               console.warn('[agent-question-sweep] question expired', JSON.stringify(question));
             }
           })
@@ -623,7 +661,9 @@ async function main() {
       'content-scheduler',
       50_000,
       async () => {
-        await runSchedulerTick(schedulerDeps).catch((err) => {
+        await perDatabase('content-scheduler', (pass) =>
+          runSchedulerTick({ ...schedulerDeps, db: pass.db, scope: pass.scope }),
+        ).catch((err) => {
           console.error('[content-scheduler] tick failed', formatSafeError(err));
         });
       },
@@ -637,7 +677,9 @@ async function main() {
       'retention-sweep',
       3_300_000,
       async () => {
-        await sweepRetention(schedulerDeps).catch((err) => {
+        await perDatabase('retention-sweep', (pass) =>
+          sweepRetention({ ...schedulerDeps, db: pass.db, scope: pass.scope }),
+        ).catch((err) => {
           console.error('[retention-sweep] failed', formatSafeError(err));
         });
       },
@@ -652,7 +694,9 @@ async function main() {
       'revision-retention',
       3_300_000,
       async () => {
-        await sweepRevisionRetention({ db: rotatorDb }).catch((err) => {
+        await perDatabase('revision-retention', (pass) =>
+          sweepRevisionRetention({ db: pass.db, scope: pass.scope }),
+        ).catch((err) => {
           console.error('[revision-retention] failed', formatSafeError(err));
         });
       },
@@ -671,7 +715,9 @@ async function main() {
       'video-sweep',
       270_000,
       async () => {
-        await sweepVideos({ db: rotatorDb, env: process.env as Record<string, unknown> }).catch((err) => {
+        await perDatabase('video-sweep', (pass) =>
+          sweepVideos({ db: pass.db, env: process.env as Record<string, unknown>, scope: pass.scope }),
+        ).catch((err) => {
           console.error('[video-sweep] failed', formatSafeError(err));
         });
       },
@@ -688,12 +734,15 @@ async function main() {
       'malware-scan-sweep',
       270_000,
       async () => {
-        await sweepPendingScans({
-          db: rotatorDb,
-          storage: runtime.storage,
-          clamd: runtime.clamd,
-          env: process.env as Record<string, unknown>,
-        }).catch((err) => {
+        await perDatabase('malware-scan-sweep', (pass) =>
+          sweepPendingScans({
+            db: pass.db,
+            storage: runtime.storage,
+            clamd: runtime.clamd,
+            env: process.env as Record<string, unknown>,
+            scope: pass.scope,
+          }),
+        ).catch((err) => {
           console.error('[malware-scan-sweep] failed', formatSafeError(err));
         });
       },
@@ -710,7 +759,9 @@ async function main() {
       'upload-expiry',
       3_300_000,
       async () => {
-        await sweepExpiredUploads({ db: rotatorDb, storage: runtime.storage }).catch((err) => {
+        await perDatabase('upload-expiry', (pass) =>
+          sweepExpiredUploads({ db: pass.db, storage: runtime.storage, scope: pass.scope }),
+        ).catch((err) => {
           console.error('[upload-expiry] failed', formatSafeError(err));
         });
       },
@@ -758,7 +809,9 @@ async function main() {
       'import-resume',
       55_000,
       async () => {
-        await runImportTick(importDeps, { budgetMs: 50_000 }).catch((err) => {
+        await perDatabase('import-resume', (pass) =>
+          runImportTick({ ...importDeps, db: pass.db }, { budgetMs: 50_000, scope: pass.scope }),
+        ).catch((err) => {
           console.error('[import] tick failed', formatSafeError(err));
         });
       },
@@ -777,7 +830,12 @@ async function main() {
       'locale-generation-resume',
       55_000,
       async () => {
-        await runLocaleJobTick(localeJobDeps(rotatorDb, process.env as unknown as Bindings), { budgetMs: 50_000 }).catch((err) => {
+        await perDatabase('locale-generation-resume', (pass) =>
+          runLocaleJobTick(localeJobDeps(pass.db, process.env as unknown as Bindings), {
+            budgetMs: 50_000,
+            scope: pass.scope,
+          }),
+        ).catch((err) => {
           console.error('[locale-generation] tick failed', formatSafeError(err));
         });
       },
@@ -793,10 +851,14 @@ async function main() {
       'goal-dispatch',
       50_000,
       async () => {
-        await runGoalDispatchTick(goalDispatchDeps)
-          .then((summary) => {
-            if (summary.dispatched > 0 || summary.blocked > 0 || summary.completed > 0) {
-              console.log('[goal-dispatch] pass', JSON.stringify(summary));
+        await perDatabase('goal-dispatch', (pass) =>
+          runGoalDispatchTick({ ...goalDispatchDeps, db: pass.db, scope: pass.scope }),
+        )
+          .then((summaries) => {
+            for (const summary of summaries) {
+              if (summary.dispatched > 0 || summary.blocked > 0 || summary.completed > 0) {
+                console.log('[goal-dispatch] pass', JSON.stringify(summary));
+              }
             }
           })
           .catch((err) => {
@@ -822,7 +884,9 @@ async function main() {
       'deployment-poll',
       25_000,
       async () => {
-        await sweepAllSites(deployPollerDeps).catch((err) => {
+        await perDatabase('deployment-poll', (pass) =>
+          sweepAllSites({ ...deployPollerDeps, db: pass.db, scope: pass.scope }),
+        ).catch((err) => {
           console.error('[deployment-poll] sweep failed', formatSafeError(err));
         });
       },
@@ -843,7 +907,9 @@ async function main() {
       'flow-schedule',
       50_000,
       async () => {
-        await runDueScheduledFlows({ db: rotatorDb, queue: runtime.queue }).catch((err) => {
+        await perDatabase('flow-schedule', (pass) =>
+          runDueScheduledFlows({ db: pass.db, queue: runtime.queue, scope: pass.scope }),
+        ).catch((err) => {
           console.error('[flow-schedule] tick failed', formatSafeError(err));
         });
       },

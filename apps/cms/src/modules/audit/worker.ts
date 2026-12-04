@@ -3,6 +3,7 @@ import type { QueueProvider } from '@lumibase/runtime';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { v7 as uuidv7 } from 'uuid';
 import type { AuditLogWriteInput } from './logger';
+import { jobDbFor } from '../../platform/database';
 
 /**
  * Async audit-log worker (high-load-cache-readiness design §7; Req 11.1).
@@ -242,9 +243,21 @@ export function registerAuditLogWorker(deps: AuditLogWorkerDeps): AuditLogBatche
 
   setAuditLogQueue(queue);
   const batcher = new AuditLogBatcher(db);
+  // Per-site database (#1110): one batcher per database, so a flush never
+  // mixes rows of sites that live on different databases. Without a resolver
+  // `jobDbFor` returns `db` for every site and only `batcher` exists. A site
+  // whose database cannot be resolved rejects the job — the queue retries it;
+  // its row is never written to the default database instead.
+  const batchers = new WeakMap<Database, AuditLogBatcher>([[db, batcher]]);
 
   queue.process<AuditQueueJob>(AUDIT_LOG_QUEUE, async (job) => {
-    batcher.push(job.data);
+    const target = await jobDbFor(db, job.data.siteId);
+    let forDb = batchers.get(target);
+    if (!forDb) {
+      forDb = new AuditLogBatcher(target);
+      batchers.set(target, forDb);
+    }
+    forDb.push(job.data);
   });
 
   return batcher;

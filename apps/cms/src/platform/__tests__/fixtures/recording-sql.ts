@@ -22,10 +22,17 @@ export interface RecordingDatabase extends DatabaseHandle {
   connectionRequests: number;
 }
 
-function client(log: Statement[], database: string, role: 'app' | 'system'): unknown {
+/**
+ * Optional canned answers: rows as value arrays (what drizzle reads through
+ * `.values()`), by statement text. Unanswered statements get no rows.
+ */
+export type Answer = (text: string) => unknown[][] | undefined;
+
+function client(log: Statement[], database: string, role: 'app' | 'system', answer?: Answer): unknown {
   const run = (text: string, params: unknown[] = []) => {
     log.push({ database, role, text, params });
-    return Object.assign(Promise.resolve([] as unknown[]), { values: () => Promise.resolve([] as unknown[]) });
+    const rows = answer?.(text) ?? [];
+    return Object.assign(Promise.resolve(rows as unknown[]), { values: () => Promise.resolve(rows as unknown[]) });
   };
   const make = (): unknown => {
     const tagged = (strings: unknown, ...values: unknown[]) =>
@@ -50,10 +57,10 @@ function client(log: Statement[], database: string, role: 'app' | 'system'): unk
 export function recordingDatabase(
   log: Statement[],
   name: string,
-  opts: { system?: boolean } = {},
+  opts: { system?: boolean; answer?: Answer } = {},
 ): RecordingDatabase {
-  const app = client(log, name, 'app');
-  const system = opts.system ? client(log, name, 'system') : app;
+  const app = client(log, name, 'app', opts.answer);
+  const system = opts.system ? client(log, name, 'system', opts.answer) : app;
   const db: RecordingDatabase = {
     name,
     app,

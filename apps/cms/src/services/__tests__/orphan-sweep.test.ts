@@ -85,6 +85,37 @@ describe('sweepOrphanedUploads', () => {
   });
 });
 
+describe('sweepOrphanedUploads scope (#1110)', () => {
+  const objects = [`sites/a/files/${old}_orphan-a.pdf`, `sites/b/files/${old}_orphan-b.pdf`];
+  async function run(scope?: { include: string[] } | { exclude: string[] }) {
+    const f = fakeDb({ sites: ['a', 'b'], files: {}, versions: {} });
+    const listed: string[] = [];
+    const s = storage(objects, (prefix) => { listed.push(prefix); f.setSite(prefix.split('/')[1] ?? ''); });
+    const result = await sweepOrphanedUploads({ db: f.db, storage: s, now: NOW, scope });
+    return { result, deleted: s.deleted.sort(), listed };
+  }
+
+  it('unscoped: every site', async () => {
+    const r = await run();
+    expect(r.deleted).toEqual(objects);
+    expect(r.result.sites).toBe(2);
+  });
+
+  it('include: only the routed sites are listed and swept', async () => {
+    const r = await run({ include: ['b'] });
+    expect(r.deleted).toEqual([`sites/b/files/${old}_orphan-b.pdf`]);
+    expect(r.listed.every((p) => p.startsWith('sites/b/'))).toBe(true);
+    expect(r.result.sites).toBe(1);
+  });
+
+  it('exclude: a routed site\'s objects are never compared against this database', async () => {
+    const r = await run({ exclude: ['b'] });
+    expect(r.deleted).toEqual([`sites/a/files/${old}_orphan-a.pdf`]);
+    expect(r.listed.some((p) => p.startsWith('sites/b/'))).toBe(false);
+    expect(r.result.sites).toBe(1);
+  });
+});
+
 describe('uploadedAtFromKey', () => {
   it('reads the presign timestamp, or nothing', () => {
     expect(uploadedAtFromKey('sites/a/files/1795153525640_my photo.png')).toBe(1795153525640);

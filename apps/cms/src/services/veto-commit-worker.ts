@@ -3,6 +3,8 @@ import { and, asc, eq, lte } from 'drizzle-orm';
 import type { CacheProvider, QueueProvider, SearchProvider } from '@lumibase/runtime';
 import { itemServiceForSystem } from './item-service-factory';
 import { queueAccepts } from './queue-routing';
+import { jobDbFor } from '../platform/database';
+import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 import { VETO_COMMIT_MAX_ATTEMPTS, VetoService } from './veto-service';
 
 /**
@@ -30,6 +32,8 @@ export interface VetoCommitWorkerDeps {
   cache?: CacheProvider;
   search?: SearchProvider;
   queue?: QueueProvider;
+  /** Sites a sweep pass may touch (#1110); `undefined` = every site, as before. */
+  scope?: SiteScope;
 }
 
 function backoffMs(attempt: number): number {
@@ -40,6 +44,14 @@ export async function processVetoCommitJob(
   deps: VetoCommitWorkerDeps,
   payload: VetoCommitJobPayload,
 ): Promise<void> {
+  // Before any statement: the site's own database, or a rejection the queue
+  // retries (#1110). Never the default database by fallback.
+  const db = await jobDbFor(deps.db, payload.siteId);
+  return commitOnDb(db === deps.db ? deps : { ...deps, db }, payload);
+}
+
+/** One veto commit on `deps.db`, already the site's database. */
+async function commitOnDb(deps: VetoCommitWorkerDeps, payload: VetoCommitJobPayload): Promise<void> {
   const attempt = payload.attempt ?? 1;
   const veto = new VetoService({ db: deps.db, siteId: payload.siteId });
   // System context: the veto window already captured the human authorization
@@ -106,13 +118,16 @@ export async function sweepDueVetoCommits(deps: VetoCommitWorkerDeps, now = new 
         eq(agentApprovals.kind, 'veto'),
         eq(agentApprovals.status, 'pending'),
         lte(agentApprovals.autoCommitAt, now),
+        siteScopeWhere(agentApprovals.siteId, deps.scope),
       ),
     )
     .orderBy(asc(agentApprovals.autoCommitAt))
     .limit(100);
 
+  // `deps.db` is already the database of this pass and `scope` keeps the rows
+  // to its sites, so each commit runs here without a second resolver lookup.
   for (const approval of due) {
-    await processVetoCommitJob(deps, { siteId: approval.siteId, approvalId: approval.id });
+    await commitOnDb(deps, { siteId: approval.siteId, approvalId: approval.id });
   }
   return due.length;
 }

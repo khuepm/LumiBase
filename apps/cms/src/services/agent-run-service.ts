@@ -21,6 +21,7 @@ import {
 } from './agent-metrics';
 import { USAGE_KINDS } from '@lumibase/contracts/platform';
 import { recordUsage } from '../platform/usage';
+import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 
 /**
  * How long a `running` run may go without finishing before it is treated as
@@ -1324,6 +1325,8 @@ export async function sweepStaleRuns(deps: {
   limitPerSite?: number;
   sitesLimit?: number;
   now?: () => Date;
+  /** Sites this pass may touch (#1110); `undefined` = every site. */
+  scope?: SiteScope;
 }): Promise<StaleRunSweepResult[]> {
   const now = deps.now?.() ?? new Date();
   const staleBefore = new Date(now.getTime() - RUN_STALE_MS);
@@ -1336,6 +1339,7 @@ export async function sweepStaleRuns(deps: {
           and(eq(agentRuns.status, 'queued'), lt(agentRuns.createdAt, staleBefore)),
           and(eq(agentRuns.status, 'running'), isNotNull(agentRuns.startedAt), lt(agentRuns.startedAt, staleBefore)),
         ),
+        siteScopeWhere(agentRuns.siteId, deps.scope),
       ),
     )
     .orderBy(asc(agentRuns.siteId))

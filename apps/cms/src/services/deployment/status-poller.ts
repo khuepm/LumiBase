@@ -1,7 +1,9 @@
-import { inArray } from 'drizzle-orm';
+import { and, inArray } from 'drizzle-orm';
 import { deployments, type Database } from '@lumibase/database';
 import type { KeyProvider, QueueProvider } from '@lumibase/runtime';
 import { DeploymentService } from './deployment-service';
+import { jobDbFor } from '../../platform/database';
+import { siteScopeWhere, type SiteScope } from '../../platform/site-scope';
 
 /**
  * Deployment status poller (spec: deployment-integrations, design §6.3).
@@ -20,6 +22,8 @@ export interface PollerDeps {
   db: Database;
   keys: KeyProvider;
   queue?: QueueProvider;
+  /** Sites this pass may touch (#1110); `undefined` = every site, as before. */
+  scope?: SiteScope;
 }
 
 export interface SweepResult {
@@ -52,7 +56,7 @@ export async function sweepAllSites(deps: PollerDeps): Promise<SweepResult> {
   const rows = await deps.db
     .selectDistinct({ siteId: deployments.siteId })
     .from(deployments)
-    .where(inArray(deployments.status, ['queued', 'building']));
+    .where(and(inArray(deployments.status, ['queued', 'building']), siteScopeWhere(deployments.siteId, deps.scope)));
   let checked = 0;
   let errors = 0;
   for (const { siteId } of rows) {
@@ -74,6 +78,8 @@ export async function sweepAllSites(deps: PollerDeps): Promise<SweepResult> {
 export function registerStatusPoller(deps: PollerDeps): void {
   if (!deps.queue) return;
   deps.queue.process<{ siteId: string }>(DEPLOYMENT_POLL_QUEUE, async (job) => {
-    await sweepPending(deps, job.data.siteId);
+    // The site's own database, or a rejection the queue retries (#1110).
+    const db = await jobDbFor(deps.db, job.data.siteId);
+    await sweepPending(db === deps.db ? deps : { ...deps, db }, job.data.siteId);
   });
 }
