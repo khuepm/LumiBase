@@ -24,3 +24,15 @@ export function parseUrl(path: string): { locale: string; slug: string } | null 
   if (!slug) return null;
   return { locale: match[1], slug };
 }
+
+/**
+ * The slug relative links in a doc resolve against. An `index.md` landing page
+ * is routed at its directory's slug (`tutorials/index.md` → `tutorials`), but
+ * its relative links (`./astro-starter.md`) are relative to that directory, so
+ * resolve them from `tutorials/index` — otherwise every link on the page points
+ * one level up and is rendered as broken.
+ */
+export function linkBaseSlug(slug: string, filePath: string): string {
+  const isIndexFile = /(^|\/)index\.md$/.test(filePath);
+  return isIndexFile && !/(^|\/)index$/.test(slug) ? `${slug}/index` : slug;
+}
