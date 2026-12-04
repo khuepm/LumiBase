@@ -1,0 +1,352 @@
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
+import { COEDIT_FRAGMENT, yDocToRichText, type CoEditDocKey } from '@lumibase/contracts/coedit';
+import type { RichTextDocument } from '@lumibase/contracts/richtext';
+import {
+  coeditDocuments,
+  coeditUpdates,
+  collections,
+  fields,
+  items,
+  sites,
+  users,
+  type Database,
+} from '@lumibase/database';
+import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
+import { CoEditService } from '../coedit-service';
+import { ContentVersionService } from '../content-version-service';
+import { ItemService, ItemServiceError } from '../item-service';
+import type { PermissionService } from '../permission-service';
+import { SchemaService } from '../schema-service';
+
+/**
+ * Resource bounds of field co-editing (#854 security hardening), on REAL
+ * PostgreSQL: the pending op-log cannot grow without bound when checkpoints
+ * fail, a document that cannot be projected is refused before it is stored,
+ * a failing checkpoint is reported instead of swallowed, a stuck document can
+ * be reset, and a read does not create rows. Positive controls check that
+ * normal editing (several editors, checkpoints, a healing edit) still works.
+ */
+
+const SITE = 'site_854_limits';
+const POSTS = 'posts';
+const ALICE = 'usr_854_lim_alice';
+const BOB = 'usr_854_lim_bob';
+/** Larger than every cap the old and new code could have. */
+const FLOOD = 520;
+
+const para = (text: string): RichTextDocument => ({
+  type: 'doc',
+  version: 1,
+  content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
+});
+
+function permissions(opts: { noUpdate?: boolean; admin?: boolean } = {}): PermissionService {
+  return {
+    canAccess: async (_collection: string, action: string) =>
+      action === 'update' && opts.noUpdate ? null : { fields: ['*'], rule: null, presets: {}, validation: {}, sources: [] },
+    whereFor: () => undefined,
+    bundle: async () => ({ admin: opts.admin ?? false }),
+  } as unknown as PermissionService;
+}
+
+/** An item write path whose validation refuses any body containing `BAD` (a site validation rule). */
+function rejectingItems(tx: Database, userId: string): ItemService {
+  const real = new ItemService({ db: tx, siteId: SITE, userId });
+  const patch = real.patch.bind(real);
+  real.patch = (async (...args: Parameters<ItemService['patch']>) => {
+    if (JSON.stringify(args[2]).includes('BAD')) throw new ItemServiceError('VALIDATION_FAILED', 'Body must not contain BAD.', 400);
+    return patch(...args);
+  }) as ItemService['patch'];
+  return real;
+}
+
+describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB integration', () => {
+  let db: Database;
+  let itemId = '';
+
+  const service = (userId: string, opts: { perms?: PermissionService; rejecting?: boolean; now?: () => number } = {}) =>
+    new CoEditService({
+      db,
+      siteId: SITE,
+      userId,
+      permissions: opts.perms ?? permissions(),
+      schema: new SchemaService({ db, siteId: SITE }),
+      itemsFor: (tx) => (opts.rejecting ? rejectingItems(tx, userId) : new ItemService({ db: tx, siteId: SITE, userId })),
+      versionsFor: (tx) =>
+        new ContentVersionService({ db: tx, siteId: SITE, userId, items: new ItemService({ db: tx, siteId: SITE, userId }) }),
+      ...(opts.now ? { now: opts.now } : {}),
+    });
+
+  const key = (): CoEditDocKey => ({ collection: POSTS, itemId, field: 'body', version: null, locale: null });
+
+  /** A client replica that edits the first paragraph's text. */
+  async function replica(svc: CoEditService, gc = true) {
+    const snapshot = await svc.open(key());
+    const doc = new Y.Doc({ gc });
+    Y.applyUpdate(doc, snapshot.state);
+    let seq = 0;
+    const textNode = () => (doc.getXmlFragment(COEDIT_FRAGMENT).toArray()[0] as Y.XmlElement).toArray()[0] as Y.XmlText;
+    /** Run `edit` and send what it produced. */
+    const edit = async (fn: (text: Y.XmlText) => void, as = svc) => {
+      const sv = Y.encodeStateVector(doc);
+      fn(textNode());
+      const update = Y.encodeStateAsUpdate(doc, sv);
+      return as.apply(key(), { generation: snapshot.generation, updateId: `${doc.clientID}-${seq++}`, update });
+    };
+    return { doc, generation: snapshot.generation, edit, textNode };
+  }
+
+  const pendingRows = async () => (await db.select().from(coeditUpdates).where(eq(coeditUpdates.siteId, SITE))).length;
+  const pendingBytes = async () =>
+    (await db.select().from(coeditUpdates).where(eq(coeditUpdates.siteId, SITE))).reduce((n, r) => n + r.update.byteLength, 0);
+  const storedBody = async () => {
+    const [row] = await db.select({ data: items.data }).from(items).where(eq(items.id, itemId));
+    return (row!.data as Record<string, unknown>).body as RichTextDocument;
+  };
+
+  beforeAll(async () => {
+    db = await connectDbIntegration('coedit-limits');
+  });
+
+  afterAll(async () => {
+    if (!db) return;
+    await db.delete(sites).where(eq(sites.id, SITE)).catch(() => undefined);
+    await db.delete(users).where(sql`${users.id} in (${ALICE}, ${BOB})`).catch(() => undefined);
+  });
+
+  beforeEach(async () => {
+    await db.delete(sites).where(eq(sites.id, SITE));
+    await db.delete(users).where(sql`${users.id} in (${ALICE}, ${BOB})`);
+    await db.insert(users).values([
+      { id: ALICE, email: 'alice@854lim.test', status: 'active' },
+      { id: BOB, email: 'bob@854lim.test', status: 'active' },
+    ]);
+    await db.insert(sites).values({
+      organizationId: sql`(SELECT id FROM lumibase_organizations WHERE slug = 'default')`,
+      id: SITE,
+      name: SITE,
+    });
+    const [coll] = await db.insert(collections).values({ siteId: SITE, name: POSTS, label: 'Posts' }).returning({ id: collections.id });
+    await db.insert(fields).values([
+      { siteId: SITE, collectionId: coll!.id, name: 'body', type: 'richtext', interface: 'richtext' },
+    ]);
+    const created = (await new ItemService({ db, siteId: SITE, userId: ALICE }).create(POSTS, {
+      data: { body: para('hello') },
+    })) as { id: string };
+    itemId = created.id;
+  });
+
+  // ── Finding 1 (depth sub-item): un-projectable documents ───────────────
+
+  it('refuses an update nested past the depth limit before storing it, and the document still checkpoints', async () => {
+    const svc = service(ALICE);
+    const a = await replica(svc);
+    const sv = Y.encodeStateVector(a.doc);
+    const fragment = a.doc.getXmlFragment(COEDIT_FRAGMENT);
+    fragment.insert(1, [new Y.XmlElement('blockquote')]);
+    let el = fragment.get(1) as Y.XmlElement;
+    for (let i = 0; i < 2000; i++) {
+      el.insert(0, [new Y.XmlElement('blockquote')]);
+      el = el.get(0) as Y.XmlElement;
+    }
+    const deep = Y.encodeStateAsUpdate(a.doc, sv);
+    expect(deep.byteLength).toBeLessThan(256 * 1024); // within the per-update size limit
+    // The projection itself overflows the stack on this document.
+    expect(() => yDocToRichText(a.doc)).toThrow(RangeError);
+
+    await expect(svc.apply(key(), { generation: 1, updateId: 'deep', update: deep })).rejects.toMatchObject({
+      code: 'INVALID_UPDATE',
+      status: 400,
+    });
+    expect(await pendingRows()).toBe(0);
+
+    // Positive control: a normal edit is stored and checkpoints.
+    const b = await replica(service(BOB));
+    await b.edit((t) => t.insert(5, '!'));
+    expect(await service(BOB).checkpoint(key())).toMatchObject({ status: 'checkpointed' });
+    expect(await storedBody()).toEqual(para('hello!'));
+  });
+
+  it('refuses an update that adds more nodes than the node limit', async () => {
+    const svc = service(ALICE);
+    const a = await replica(svc);
+    const fragment = a.doc.getXmlFragment(COEDIT_FRAGMENT);
+    const batch = (id: string) => {
+      const sv = Y.encodeStateVector(a.doc);
+      a.doc.transact(() => {
+        for (let i = 0; i < 11_000; i++) fragment.insert(fragment.length, [new Y.XmlElement('hardBreak')]);
+      });
+      const update = Y.encodeStateAsUpdate(a.doc, sv);
+      expect(update.byteLength).toBeLessThan(256 * 1024);
+      return svc.apply(key(), { generation: 1, updateId: id, update });
+    };
+    // The limit is on the whole document: the first half fits, the second does not.
+    await expect(batch('wide-1')).resolves.toMatchObject({ status: 'accepted' });
+    await expect(batch('wide-2')).rejects.toMatchObject({ code: 'INVALID_UPDATE' });
+    expect(await pendingRows()).toBe(1);
+  });
+
+  // ── Finding 1: hard caps while checkpoints fail ─────────────────────────
+
+  it('stops the pending log at the count cap while the checkpoint keeps failing, and reports the failure', async () => {
+    const svc = service(ALICE, { rejecting: true });
+    const a = await replica(svc);
+    await a.edit((t) => t.insert(0, 'BAD '));
+    let rejected: unknown = null;
+    let reported: unknown = null;
+    for (let i = 0; i < FLOOD && !rejected; i++) {
+      try {
+        const outcome = await a.edit((t) => t.insert(t.length, 'x'));
+        reported ??= (outcome as { checkpointError?: unknown }).checkpointError ?? null;
+      } catch (err) {
+        rejected = err;
+      }
+    }
+    expect(rejected).toMatchObject({ code: 'CHECKPOINT_FAILING', status: 409 });
+    expect((rejected as { reason?: unknown }).reason).toMatchObject({ code: 'VALIDATION' });
+    // The checkpoint failure was surfaced to the client before the cap.
+    expect(reported).toMatchObject({ code: 'VALIDATION' });
+    expect(await pendingRows()).toBeLessThanOrEqual(300);
+    // Nothing reached the item.
+    expect(await storedBody()).toEqual(para('hello'));
+  });
+
+  it('stops the pending log at the byte cap even when the document itself stays tiny', async () => {
+    const svc = service(ALICE, { rejecting: true });
+    // No gc on the client: the update carries the inserted text even though it is deleted again.
+    const a = await replica(svc, false);
+    await a.edit((t) => t.insert(0, 'BAD '));
+    const chunk = 'y'.repeat(200 * 1024);
+    let rejected: unknown = null;
+    for (let i = 0; i < 40 && !rejected; i++) {
+      try {
+        await a.edit((t) => {
+          t.insert(t.length, chunk);
+          t.delete(t.length - chunk.length, chunk.length);
+        });
+      } catch (err) {
+        rejected = err;
+      }
+    }
+    expect(rejected).toMatchObject({ code: 'CHECKPOINT_FAILING', status: 409 });
+    expect(await pendingBytes()).toBeLessThanOrEqual(1024 * 1024);
+  });
+
+  it('refuses updates once the checkpoint is overdue and failing, but accepts the edit that heals it', async () => {
+    let clock = Date.now();
+    const now = () => clock;
+    const alice = service(ALICE, { rejecting: true, now });
+    const a = await replica(alice);
+    const first = await a.edit((t) => t.insert(0, 'BAD '));
+    expect(first).toMatchObject({ status: 'accepted', checkpointed: false });
+
+    clock += 70_000; // past the overdue window: every checkpoint since failed
+    await expect(a.edit((t) => t.insert(t.length, '?'))).rejects.toMatchObject({
+      code: 'CHECKPOINT_FAILING',
+      reason: { code: 'VALIDATION' },
+    });
+    const before = await pendingRows();
+    // A refused update is not stored; the client keeps it and resends later.
+    expect(before).toBe(1);
+
+    // The healing edit (remove BAD) is accepted: it is folded in by a checkpoint that succeeds.
+    const bob = service(BOB, { rejecting: true, now });
+    const b = await replica(bob);
+    const healed = await b.edit((t) => t.delete(0, 4));
+    expect(healed).toMatchObject({ status: 'accepted', checkpointed: true });
+    expect(await pendingRows()).toBe(0);
+    expect(await storedBody()).toEqual(para('hello'));
+  });
+
+  it('a stuck document can be reset to its last checkpoint by an editor; not while it is healthy', async () => {
+    let clock = Date.now();
+    const now = () => clock;
+    const alice = service(ALICE, { rejecting: true, now });
+    const a = await replica(alice);
+    await a.edit((t) => t.insert(0, 'BAD '));
+
+    // Healthy (not overdue, under the caps): only an admin may discard pending edits.
+    await expect(service(BOB, { now }).reset(key())).rejects.toMatchObject({ code: 'RESET_NOT_ALLOWED', status: 409 });
+    await expect(service(BOB, { now, perms: permissions({ noUpdate: true }) }).reset(key())).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+
+    clock += 70_000;
+    const result = await service(BOB, { now }).reset(key());
+    expect(result).toMatchObject({ status: 'reset', generation: 2, discarded: 1 });
+    expect(await pendingRows()).toBe(0);
+    expect(await storedBody()).toEqual(para('hello'));
+    // Editing continues on the new generation.
+    const b = await replica(service(BOB, { now }));
+    expect(b.generation).toBe(2);
+    await b.edit((t) => t.insert(5, '.'));
+    expect(await service(BOB, { now }).checkpoint(key())).toMatchObject({ status: 'checkpointed' });
+    expect(await storedBody()).toEqual(para('hello.'));
+  });
+
+  it('an admin may reset a healthy document', async () => {
+    const a = await replica(service(ALICE));
+    await a.edit((t) => t.insert(0, 'x'));
+    expect(await service(BOB, { perms: permissions({ admin: true }) }).reset(key())).toMatchObject({ status: 'reset', discarded: 1 });
+  });
+
+  // ── Finding 2: an idle document with old pending updates ───────────────
+
+  it('an editor opening an idle document with overdue pending updates checkpoints them first', async () => {
+    let clock = Date.now();
+    const now = () => clock;
+    const a = await replica(service(ALICE, { now }));
+    await a.edit((t) => t.insert(5, ' idle'));
+    expect(await storedBody()).toEqual(para('hello'));
+    clock += 70_000;
+    // A reader does not write …
+    await service(BOB, { now, perms: permissions({ noUpdate: true }) }).open(key());
+    expect(await storedBody()).toEqual(para('hello'));
+    // … an editor joining folds the pending work into the item.
+    await service(BOB, { now }).open(key());
+    expect(await storedBody()).toEqual(para('hello idle'));
+    expect(await pendingRows()).toBe(0);
+  });
+
+  // ── Finding 6: a read creates no rows ───────────────────────────────────
+
+  it('a reader opening a document creates no row and reloads once an editor created it', async () => {
+    const reader = service(BOB, { perms: permissions({ noUpdate: true }) });
+    const seen = await reader.open(key());
+    expect(seen).toMatchObject({ generation: 0, canEdit: false });
+    for (let i = 0; i < 3; i++) await reader.open(key());
+    expect(await db.select().from(coeditDocuments).where(eq(coeditDocuments.siteId, SITE))).toHaveLength(0);
+    const viewer = new Y.Doc();
+    Y.applyUpdate(viewer, seen.state);
+    expect(yDocToRichText(viewer)).toEqual(para('hello'));
+
+    // An editor's join creates the document (generation 1) …
+    const a = await replica(service(ALICE));
+    expect(a.generation).toBe(1);
+    await a.edit((t) => t.insert(5, ' there'));
+    expect(await db.select().from(coeditDocuments).where(eq(coeditDocuments.siteId, SITE))).toHaveLength(1);
+    // … so the reader sees a new generation and loads it whole.
+    const after = await reader.open(key());
+    expect(after.generation).toBe(1);
+    const fresh = new Y.Doc();
+    Y.applyUpdate(fresh, after.state);
+    expect(yDocToRichText(fresh)).toEqual(para('hello there'));
+  });
+
+  // ── Positive control: normal collaborative editing is unaffected ───────
+
+  it('two editors typing many small edits stay well inside the caps and checkpoint as usual', async () => {
+    const a = await replica(service(ALICE));
+    const b = await replica(service(BOB));
+    for (let i = 0; i < 150; i++) {
+      const outcome = await (i % 2 ? b : a).edit((t) => t.insert(t.length, String(i % 10)));
+      expect(outcome.status).toBe('accepted');
+    }
+    // The count-based checkpoint ran on the way: pending stays below the soft threshold.
+    expect(await pendingRows()).toBeLessThan(100);
+    expect(await service(ALICE).checkpoint(key())).toMatchObject({ status: expect.stringMatching(/checkpointed|idle/) });
+    expect(await pendingRows()).toBe(0);
+  });
+});

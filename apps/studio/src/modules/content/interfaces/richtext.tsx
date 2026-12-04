@@ -7,7 +7,7 @@ import {
 } from '@lumibase/contracts/richtext';
 import { contentDirProps } from '@/lib/text-direction';
 import { JsonRawInterface } from './json-raw';
-import { CoEditStatusLine, useCoEditField, useCoEditSnapshot } from '../coedit';
+import { CoEditBlockedNotice, CoEditStatusLine, useCoEditField, useCoEditSnapshot } from '../coedit';
 import type { CoEditProvider } from '@/lib/coedit/provider';
 import { readOptions, type InterfaceComponent } from './types';
 
@@ -88,6 +88,7 @@ function CoEditedEditor({
           </div>
         </div>
       )}
+      {status === 'blocked' && <CoEditBlockedNotice provider={provider} />}
       <RichTextEditor
         key={epoch}
         value={null}

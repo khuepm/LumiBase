@@ -26,6 +26,10 @@ class FakeServer {
   posts: string[] = [];
   checkpoints = 0;
   sessions = new Set<FakeSession>();
+  /** While set, updates are refused as the CMS refuses them when its checkpoint keeps failing. */
+  failing: { code: string; message: string } | null = null;
+  canEdit = true;
+  awarenessSent = 0;
 
   replace(value: RichTextDocument) {
     this.doc = richTextToYDoc(value);
@@ -46,6 +50,7 @@ class FakeSession implements CoEditChannel {
     if (!this.online) return false;
     if (frame.type === 'doc.join') this.joined = true;
     if (frame.type === 'doc.awareness') {
+      this.server.awarenessSent += 1;
       for (const peer of this.server.sessions) if (peer !== this && peer.joined && peer.online) peer.deliver(frame as CoEditServerFrame);
     }
     return true;
@@ -63,10 +68,21 @@ class FakeSession implements CoEditChannel {
       getState: async (_doc, sv) => {
         if (!this.online) throw offline();
         const update = sv ? Y.encodeStateAsUpdate(server.doc, decodeUpdateBase64(sv)!) : Y.encodeStateAsUpdate(server.doc);
-        return { generation: server.generation, update: encodeUpdateBase64(update), stateVector: '', grant: 'g', grantExpiresAt: new Date(Date.now() + 60_000).toISOString() };
+        return {
+          generation: server.generation,
+          update: encodeUpdateBase64(update),
+          stateVector: '',
+          grant: 'g',
+          grantExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+          canEdit: server.canEdit,
+          checkpointError: server.failing,
+        };
       },
       postUpdate: async (body, sessionId) => {
         if (!this.online) throw offline();
+        if (server.failing) {
+          throw { status: 409, body: { errors: [{ code: 'CHECKPOINT_FAILING', message: 'Cannot save.', reason: server.failing }] } };
+        }
         if (body.generation !== server.generation) {
           throw { status: 409, body: { errors: [{ code: 'GENERATION_CHANGED', generation: server.generation }] } };
         }
@@ -82,6 +98,11 @@ class FakeSession implements CoEditChannel {
         return { generation: server.generation, duplicate, checkpointed: false };
       },
       checkpoint: async () => { server.checkpoints += 1; },
+      reset: async () => {
+        server.failing = null;
+        server.replace(yDocToRichText(server.doc));
+        return { status: 'reset', generation: server.generation };
+      },
     };
   }
 }
@@ -196,4 +217,90 @@ describe('CoEditProvider (#854)', () => {
     await a.provider.destroy();
     expect(server.checkpoints).toBe(1);
   });
+
+  it('a document that cannot be saved keeps the edits, says why, and sends them once it can be saved again', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    server.failing = { code: 'VALIDATION', message: 'Body is too long.' };
+    a.insert(5, ' kept');
+    await settle(60);
+    expect(a.provider.status).toBe('blocked');
+    expect(a.provider.blockedReason).toBe('Body is too long.');
+    expect(a.provider.hasUnsavedEdits).toBe(true);
+
+    server.failing = null; // e.g. a collaborator removed what the validation rule refused
+    await settle(1_300);
+    expect(yDocToRichText(server.doc)).toEqual(para('hello kept'));
+    expect(a.provider.status).toBe('synced');
+    expect(a.provider.blockedReason).toBeNull();
+  });
+
+  it('a stuck document can be reset to the last saved value; unsaved text is kept as stale', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    server.failing = { code: 'CHECKPOINT_REFUSED', message: 'Pinned.' };
+    a.insert(0, 'x');
+    await settle(60);
+    expect(a.provider.status).toBe('blocked');
+    await a.provider.resetDocument();
+    await settle(60);
+    expect(a.provider.generation).toBe(2);
+    expect(a.provider.blockedReason).toBeNull();
+    expect(a.value()).toEqual(para('hello'));
+    expect(a.provider.stale).toEqual(para('xhello'));
+  });
+
+  it('joining a document whose checkpoint fails shows it at once', async () => {
+    const server = new FakeServer();
+    server.failing = { code: 'VALIDATION', message: 'Body is too long.' };
+    const a = client(server, 'A');
+    await settle();
+    expect(a.provider.status).toBe('blocked');
+    expect(a.provider.blockedReason).toBe('Body is too long.');
+  });
+
+  it('a read-only collaborator sends no awareness', async () => {
+    const server = new FakeServer();
+    server.canEdit = false;
+    const r = client(server, 'Reader');
+    await settle();
+    r.provider.awareness.setLocalStateField('cursor', { anchor: 1, head: 1 });
+    await settle(200);
+    expect(server.awarenessSent).toBe(0);
+  });
+
+  it('a reader served the unstored seed (generation 0) reloads once the document exists', async () => {
+    const server = new FakeServer();
+    server.generation = 0;
+    const r = client(server, 'Reader');
+    await settle();
+    expect(r.provider.generation).toBe(0);
+    // An editor's first update creates the document from a fresh seed.
+    server.doc = richTextToYDoc(para('hello'));
+    server.generation = 1;
+    const sv = Y.encodeStateVector(server.doc);
+    ((server.doc.getXmlFragment(COEDIT_FRAGMENT).toArray()[0] as Y.XmlElement).toArray()[0] as Y.XmlText).insert(5, '!');
+    const update = encodeUpdateBase64(Y.encodeStateAsUpdate(server.doc, sv));
+    for (const s of server.sessions) s.deliver({ type: 'doc.update', doc: DOC, generation: 1, update });
+    await settle(60);
+    expect(r.provider.generation).toBe(1);
+    expect(r.value()).toEqual(para('hello!'));
+  });
+
+  it('a reader on the unstored seed that reconnects after the document was created loads it whole, not merged into its seed', async () => {
+    const server = new FakeServer();
+    server.generation = 0;
+    const r = client(server, 'Reader');
+    await settle();
+    r.session.goOffline();
+    server.doc = richTextToYDoc(para('hello')); // another seed of the same value: other client id
+    server.generation = 1;
+    r.session.goOnline();
+    await settle(60);
+    expect(r.provider.generation).toBe(1);
+    expect(r.value()).toEqual(para('hello'));
+  });
 });
+

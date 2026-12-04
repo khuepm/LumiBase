@@ -24,13 +24,20 @@ function harness(initial: RichTextDocument) {
   let server = richTextToYDoc(initial);
   let generation = 1;
   const posts: string[] = [];
+  const state = { failing: null as string | null, resets: 0 };
   const transport: CoEditTransport = {
     getState: async () => ({ generation, update: encodeUpdateBase64(Y.encodeStateAsUpdate(server)), stateVector: '', grant: 'g', grantExpiresAt: new Date(Date.now() + 60_000).toISOString() }),
     postUpdate: async (body) => {
+      if (state.failing) throw { status: 409, body: { errors: [{ code: 'CHECKPOINT_FAILING', message: 'x', reason: { code: 'VALIDATION', message: state.failing } }] } };
       posts.push(body.update);
       return { generation, duplicate: false, checkpointed: false };
     },
     checkpoint: async () => undefined,
+    reset: async () => {
+      state.resets += 1;
+      state.failing = null;
+      await replace(yDocToRichText(server));
+    },
   };
   const handlers = new Set<(f: never) => void>();
   const channel: CoEditChannel = {
@@ -46,7 +53,7 @@ function harness(initial: RichTextDocument) {
     generation += 1;
     for (const h of handlers) (h as (f: unknown) => void)({ type: 'doc.reset', doc: 'posts/i1/~/body/~', generation });
   };
-  return { provider, controller, posts, replace };
+  return { provider, controller, posts, replace, state };
 }
 
 afterEach(() => cleanup());
@@ -92,4 +99,28 @@ describe('co-edited rich-text field', () => {
     expect(yDocToRichText(h.provider.ydoc)).toEqual(para('one two'));
     await act(async () => h.provider.destroy());
   });
+
+  it('says why the field cannot be saved and offers to discard what was not saved', async () => {
+    const h = harness(para('one'));
+    render(
+      <CoEditBoundary controller={h.controller}>
+        <RichTextInterface field={field} value={null} onChange={() => undefined} />
+      </CoEditBoundary>,
+    );
+    await waitFor(() => expect(screen.getByTestId('coedit-status').textContent).toContain('Saved'));
+    h.state.failing = 'Body must be shorter.';
+    await act(async () => {
+      const text = (h.provider.ydoc.getXmlFragment('default').toArray()[0] as Y.XmlElement).toArray()[0] as Y.XmlText;
+      text.insert(3, ' two');
+    });
+    await waitFor(() => expect(screen.getByTestId('coedit-blocked').textContent).toContain('Body must be shorter.'));
+    expect(screen.getByTestId('coedit-status').textContent).toBe('Not saved — the item refuses these edits');
+    expect(h.provider.hasUnsavedEdits).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard unsaved changes for everyone' }));
+    await waitFor(() => expect(screen.queryByTestId('coedit-blocked')).toBeNull());
+    expect(h.state.resets).toBe(1);
+    expect(yDocToRichText(h.provider.ydoc)).toEqual(para('one'));
+    await act(async () => h.provider.destroy());
+  });
 });
+

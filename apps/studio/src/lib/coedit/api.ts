@@ -11,7 +11,12 @@ export const coEditTransport: CoEditTransport = {
   },
   async postUpdate(body, sessionId) {
     return (
-      await getApiClient().rawRequest<{ generation: number; duplicate: boolean; checkpointed: boolean }>('/api/v1/coedit/updates', {
+      await getApiClient().rawRequest<{
+        generation: number;
+        duplicate: boolean;
+        checkpointed: boolean;
+        checkpointError?: { code: string; message: string };
+      }>('/api/v1/coedit/updates', {
         method: 'POST',
         headers: sessionId ? { [COEDIT_SESSION_HEADER]: sessionId } : undefined,
         body: JSON.stringify(body),
@@ -20,5 +25,8 @@ export const coEditTransport: CoEditTransport = {
   },
   async checkpoint(doc) {
     return (await getApiClient().rawRequest('/api/v1/coedit/checkpoint', { method: 'POST', body: JSON.stringify({ doc }) })).data;
+  },
+  async reset(doc) {
+    return (await getApiClient().rawRequest('/api/v1/coedit/reset', { method: 'POST', body: JSON.stringify({ doc }) })).data;
   },
 };

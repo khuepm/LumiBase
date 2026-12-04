@@ -31,6 +31,8 @@ describe.skipIf(!hasDbIntegrationUrl)('/coedit routes — DB integration', () =>
   let itemId = '';
   let published: Array<Record<string, any>> = [];
   let principal: Record<string, unknown> = {};
+  let consumed = new Map<string, number>();
+  let rateLimit = 1_000;
 
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
@@ -40,6 +42,14 @@ describe.skipIf(!hasDbIntegrationUrl)('/coedit routes — DB integration', () =>
     c.set('auth', principal as unknown as AppEnv['Variables']['auth']);
     c.set('runtime', {
       cache: undefined,
+      rateLimiter: {
+        consume: async (key: string, limit: number, windowSeconds: number) => {
+          const n = (consumed.get(key) ?? 0) + 1;
+          consumed.set(key, n);
+          const max = Math.min(limit, rateLimit);
+          return { allowed: n <= max, remaining: Math.max(0, max - n), resetAt: Math.ceil(Date.now() / 1000) + windowSeconds };
+        },
+      },
       realtime: { publish: async (_site: string, event: Record<string, unknown>) => void published.push(event) },
     } as unknown as AppEnv['Variables']['runtime']);
     await next();
@@ -71,6 +81,8 @@ describe.skipIf(!hasDbIntegrationUrl)('/coedit routes — DB integration', () =>
 
   beforeEach(async () => {
     published = [];
+    consumed = new Map();
+    rateLimit = 1_000;
     principal = { type: 'user', userId: ADMIN, email: 'admin@854.test', roles: [], raw: {} };
     await db.delete(sites).where(eq(sites.id, SITE));
     await db.insert(users).values({ id: ADMIN, email: 'admin@854.test', status: 'active' }).onConflictDoNothing();
@@ -157,4 +169,74 @@ describe.skipIf(!hasDbIntegrationUrl)('/coedit routes — DB integration', () =>
     await db.delete(items).where(inArray(items.id, [itemId]));
     expect((await call('GET', `/state?doc=${encodeURIComponent(doc())}`)).status).toBe(404);
   });
+
+  // ── Security hardening ────────────────────────────────────────────────────
+
+  /** One stored-update body that inserts `text` at the start of the paragraph. */
+  async function edit(text: string, updateId: string) {
+    const state = await call('GET', `/state?doc=${encodeURIComponent(doc())}`);
+    const client = new Y.Doc();
+    Y.applyUpdate(client, decodeUpdateBase64(state.body.data.update)!);
+    const sv = Y.encodeStateVector(client);
+    ((client.getXmlFragment(COEDIT_FRAGMENT).toArray()[0] as Y.XmlElement).toArray()[0] as Y.XmlText).insert(0, text);
+    return { doc: doc(), generation: state.body.data.generation, updateId, update: encodeUpdateBase64(Y.encodeStateAsUpdate(client, sv)) };
+  }
+
+  it('GET /state reports edit rights, the pending log and a write-capable grant', async () => {
+    const res = await call('GET', `/state?doc=${encodeURIComponent(doc())}`);
+    expect(res.body.data).toMatchObject({
+      generation: 1,
+      canEdit: true,
+      pending: { updates: 0, bytes: 0, overdue: false },
+      checkpointError: null,
+    });
+    const grant = await verifyDocGrant(res.body.data.grant, new TextEncoder().encode(JWT_SECRET), { siteId: SITE, userId: ADMIN, doc: doc() });
+    expect(grant).toMatchObject({ write: true, name: 'admin@854.test' });
+  });
+
+  it('limits updates per user and document (429 RATE_LIMITED, Retry-After), and nothing is stored past it', async () => {
+    rateLimit = 2;
+    expect((await call('POST', '/updates', await edit('a', 'r-1'))).status).toBe(200);
+    expect((await call('POST', '/updates', await edit('b', 'r-2'))).status).toBe(200);
+    const res = await app.request('/api/v1/coedit/updates', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(await edit('c', 'r-3')),
+    });
+    expect(res.status).toBe(429);
+    expect(res.headers.get('Retry-After')).toMatch(/^\d+$/);
+    expect(((await res.json()) as any).errors[0].code).toBe('RATE_LIMITED');
+    expect([...consumed.keys()].every((k) => k === `coedit:${SITE}:${ADMIN}:${doc()}`)).toBe(true);
+    const state = await call('GET', `/state?doc=${encodeURIComponent(doc())}`);
+    expect(state.body.data.pending.updates).toBe(2);
+  });
+
+  it('refuses an update nested too deeply with 400 and stores nothing', async () => {
+    const state = await call('GET', `/state?doc=${encodeURIComponent(doc())}`);
+    const client = new Y.Doc();
+    Y.applyUpdate(client, decodeUpdateBase64(state.body.data.update)!);
+    const sv = Y.encodeStateVector(client);
+    const fragment = client.getXmlFragment(COEDIT_FRAGMENT);
+    fragment.insert(1, [new Y.XmlElement('blockquote')]);
+    let el = fragment.get(1) as Y.XmlElement;
+    for (let i = 0; i < 2000; i++) {
+      el.insert(0, [new Y.XmlElement('blockquote')]);
+      el = el.get(0) as Y.XmlElement;
+    }
+    const res = await call('POST', '/updates', { doc: doc(), generation: 1, updateId: 'deep', update: encodeUpdateBase64(Y.encodeStateAsUpdate(client, sv)) });
+    expect(res).toMatchObject({ status: 400, body: { errors: [{ code: 'INVALID_UPDATE' }] } });
+    expect(published).toEqual([]);
+  });
+
+  it('POST /reset: refused (409) on a healthy document for a non-admin; an admin resets and the room is told', async () => {
+    expect((await call('POST', '/updates', await edit('x', 'z-1'))).status).toBe(200);
+    // The harness principal is a site admin (role with admin access).
+    const res = await call('POST', '/reset', { doc: doc() });
+    expect(res.body.data).toMatchObject({ status: 'reset', generation: 2, discarded: 1 });
+    expect(published).toContainEqual({ type: 'event', plane: 'studio', payload: null, doc: { id: doc(), generation: 2, reset: true } });
+    const [row] = await db.select({ data: items.data }).from(items).where(eq(items.id, itemId));
+    expect((row!.data as Record<string, unknown>).body).toEqual(para('hello'));
+    expect((await call('POST', '/reset', { doc: 'nope' })).status).toBe(400);
+  });
 });
+

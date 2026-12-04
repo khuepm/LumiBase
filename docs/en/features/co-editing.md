@@ -1,11 +1,11 @@
 ---
 sourceLang: en
-version: 1
-lastUpdated: 2026-12-02T10:57:10.864Z
-contentHash: 421fa30ba1bb67b8
-codeVerified: 2026-12-02T10:57:10.864Z
-codeVerifiedHash: 421fa30ba1bb67b8
-codeVerifiedClaims: 22
+version: 2
+lastUpdated: 2026-12-04T14:14:56.625Z
+contentHash: 1af7bc86d08872a7
+codeVerified: 2026-12-04T14:14:56.625Z
+codeVerifiedHash: 1af7bc86d08872a7
+codeVerifiedClaims: 28
 ---
 
 # Field co-editing
@@ -58,7 +58,11 @@ history.
   `lumibase_revisions.contributors`. A checkpoint runs when someone clicks
   **Save**, when an editor leaves the item, 20 seconds after an editor's last
   keystroke, and on the server with the next update once the oldest pending
-  one is 10 seconds old.
+  one is 10 seconds old, 100 updates are pending, or the pending updates hold
+  256 KiB. There is no timer on the server: a checkpoint is an item write that
+  runs as a person, through their permissions and validation rules, so an idle
+  document whose pending updates are more than a minute old is checkpointed
+  when the next person who may change the field opens it.
   Validation runs there, through the normal item write path.
 - **Reconnecting is a resync.** A client sends its Yjs state vector to
   `GET /api/v1/coedit/state` and receives only what it is missing, then resends
@@ -85,6 +89,14 @@ Studio.
   seconds and renewed by Studio while the field is open. If a person loses read
   access, the renewal is refused and the room stops sending them the field
   within that minute. Writes are checked on every request.
+- A grant joins once, and says whether its holder may change the field. Only
+  then does the room forward their cursor (awareness). The room parses each
+  awareness frame and forwards only the sender's own entry, with the name and
+  user id taken from the grant, so nobody can show someone else's name or move
+  their cursor.
+- Opening a field creates no data for a person who may only read it: until
+  someone who may change it joins, they get the stored value as generation `0`
+  and reload once the document exists.
 
 ## Other writers
 
@@ -102,10 +114,32 @@ new value does not contain, Studio shows them and asks whether to apply them
 again or keep the new value. Nothing is merged into a value the editor never
 saw.
 
+## When the item refuses the edits
+
+A checkpoint can keep failing: a validation rule refuses the text, the field is
+pinned by a human, a hook refuses the write. Pending updates would then pile up,
+so the CMS bounds them per document: at most 300 pending updates and 1 MiB, and
+none older than a minute. Past any of these, an update is accepted only if the
+checkpoint that folds it in succeeds — so an edit that fixes what the item
+refuses still goes through. Otherwise it is refused with
+`409 CHECKPOINT_FAILING`, and `reason` carries the checkpoint's error.
+
+- Every update whose checkpoint failed says so (`checkpointError` in the
+  response), and so does `GET /state` when the checkpoint it attempted failed.
+- Studio keeps the refused edits in the editor, shows why the field cannot be
+  saved, and sends them again; when a collaborator fixes the content, they go
+  through.
+- **Discard unsaved changes for everyone** (`POST /api/v1/coedit/reset`) drops
+  what was never stored in the item and starts a new generation from the
+  stored value. Anyone who may change the field can do it while the document
+  is stuck; an admin can do it at any time. Every editor's own unsaved text is
+  kept on their screen, as after an outside replacement.
+
 ## Studio
 
 - A co-edited field shows a status line under the editor: saved, saving,
-  offline (changes are kept and will sync), replaced elsewhere, or not saved.
+  offline (changes are kept and will sync), replaced elsewhere, not saved
+  because the item refuses the edits, or not saved.
 - Each other editor's cursor and selection is shown with their name and a
   colour.
 - **Save** stores the other fields as before and checkpoints the co-edited
@@ -120,26 +154,53 @@ saw.
 | `GET /api/v1/coedit/state?doc=&sv=` | Join or resync: the document state, or only what a client with state vector `sv` is missing, plus a doc grant for the room. |
 | `POST /api/v1/coedit/updates` | Store one update: `{ doc, generation, updateId, update }` (base64 Yjs update). A retry with the same `updateId` is stored once and not relayed again. Send the realtime session id in `X-Lumi-Realtime-Session` so your own update is not echoed back. |
 | `POST /api/v1/coedit/checkpoint` | Fold pending updates into the item (or version) now. |
+| `POST /api/v1/coedit/reset` | `{ doc }`. Drop the pending updates of a stuck document (any document, for an admin) and start a new generation from the stored value. |
+
+`GET /state` also returns `canEdit`, `pending` (`{ updates, bytes, overdue }`)
+and `checkpointError` (`null`, or `{ code, message }`). `POST /updates` returns
+`checkpointError` when the checkpoint it triggered failed; the update itself is
+stored.
 
 Errors: `400 NOT_COEDITABLE` (not a rich-text field, a locale, a sensitive or
 encrypted field), `403 FORBIDDEN`, `404 NOT_FOUND`, `409 GENERATION_CHANGED`
 (with the new `generation`), `409 CHECKPOINT_CONFLICT` (the item changed during
-the checkpoint; retry), `413 TOO_LARGE`, `400 INVALID_UPDATE` (an update that
-does not decode, or that adds anything other than the field's content),
-`422 VALIDATION`.
+the checkpoint; retry), `409 CHECKPOINT_REFUSED` (the item refused the write: a
+pin, a permission rule, a hook), `409 CHECKPOINT_FAILING` (with `reason`),
+`409 RESET_NOT_ALLOWED`, `413 TOO_LARGE`, `400 INVALID_UPDATE` (an update that
+does not decode, adds anything other than the field's content, or nests or
+grows the document past its limits), `422 VALIDATION`, `429 RATE_LIMITED`
+(with `Retry-After`).
 
 Realtime frames, on the existing studio socket:
 
 | Direction | Frame |
 |---|---|
 | Client → room | `{ type: 'doc.join', doc, grant }` (again with a fresh grant to renew), `{ type: 'doc.leave', doc }`, `{ type: 'doc.awareness', doc, update }` |
-| Room → client | `doc.joined`, `doc.left`, `doc.update` (`{ doc, generation, update }`), `doc.reset` (`{ doc, generation }`), `doc.awareness`, `doc.error` (`DOC_FORBIDDEN`, `DOC_GRANT_EXPIRED`, `DOC_NOT_JOINED`, `DOC_LIMIT`, `DOC_INVALID`) |
+| Room → client | `doc.joined`, `doc.left`, `doc.update` (`{ doc, generation, update }`), `doc.reset` (`{ doc, generation }`), `doc.awareness`, `doc.error` (`DOC_FORBIDDEN`, `DOC_GRANT_EXPIRED`, `DOC_NOT_JOINED`, `DOC_LIMIT`, `DOC_INVALID`, `DOC_READ_ONLY`, `DOC_INVALID_AWARENESS`) |
+
+The socket itself opens only with a realtime ticket (`typ: "realtime"`, from
+`POST /api/v1/realtime/ticket`); a doc grant or any other token signed with the
+same secret is refused.
 
 ## Limits
 
-`COEDIT_LIMITS` in `packages/contracts/src/coedit/limits.ts`: 256 KiB per
-update, 4 MiB per document, a checkpoint after at most 500 pending updates,
-32 open fields per connection. Awareness frames are at most 16 KiB.
+`COEDIT_LIMITS` in `packages/contracts/src/coedit/limits.ts`:
+
+| Limit | Value |
+|---|---|
+| One update | 256 KiB |
+| One document (encoded state) | 2 MiB |
+| Element nesting / elements and text nodes | 64 levels / 20,000 |
+| Pending updates per document | 300 and 1 MiB (a checkpoint is due at 100 or 256 KiB) |
+| Updates per user and document | 300 per minute |
+| Open fields per connection | 32 |
+| Connections per document / per user and document | 64 / 8 |
+| Awareness frame / its state | 4,096 base64 characters / 2 KiB |
+
+Every request decodes the document's last checkpoint plus its pending updates.
+With these caps that is at most about 3 MiB of encoded Yjs, roughly 60 MB of
+memory in the worst case measured (many one-character items that cannot be
+merged), which leaves room in a 128 MB Workers isolate.
 
 - **Localized rich-text values** (a `json` field holding `{ locale: document }`)
   are not co-edited yet; the document id already carries a locale for when

@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 67
-lastUpdated: 2026-12-02T10:57:11.407Z
+version: 68
+lastUpdated: 2026-12-04T14:14:56.894Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 0b0fe0046da6bcae
+sourceHash: 3b5731d568a25f48
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-02T10:57:11.407Z
-codeVerifiedHash: 0b0fe0046da6bcae
-codeVerifiedClaims: 768
+codeVerified: 2026-12-04T14:14:56.894Z
+codeVerifiedHash: 3b5731d568a25f48
+codeVerifiedClaims: 770
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1404,9 +1404,10 @@ danh nhận `403`. Hướng dẫn đầy đủ: [Cùng chỉnh sửa field](../f
 
 | Method | Path | Mô tả |
 |--------|------|-------|
-| `GET` | `/api/v1/coedit/state?doc=&sv=` | Trạng thái tài liệu (update Yjs dạng base64), hoặc chỉ phần mà state vector `sv` còn thiếu; kèm `generation`, `stateVector` và một doc `grant` 60 giây cho phòng realtime. Cần quyền đọc field, không bị che. |
-| `POST` | `/api/v1/coedit/updates` | `{ doc, generation, updateId, update }`. Được lưu trước khi xác nhận và chuyển tiếp; `updateId` lặp lại chỉ được lưu một lần (`duplicate: true`). Cần quyền cập nhật field. Header `X-Lumi-Realtime-Session` tránh gửi ngược lại. `409 GENERATION_CHANGED` (kèm `generation`), `413 TOO_LARGE`, `400 INVALID_UPDATE` |
-| `POST` | `/api/v1/coedit/checkpoint` | `{ doc }`. Gộp các update đang chờ vào item (hoặc content version) cùng một revision liệt kê `contributors`. `409 CHECKPOINT_CONFLICT`, `422 VALIDATION` |
+| `GET` | `/api/v1/coedit/state?doc=&sv=` | Trạng thái tài liệu (update Yjs dạng base64), hoặc chỉ phần mà state vector `sv` còn thiếu; kèm `generation`, `stateVector`, `canEdit`, `pending` (`{ updates, bytes, overdue }`), `checkpointError` và một doc `grant` 60 giây, dùng một lần, cho phòng realtime. Cần quyền đọc field, không bị che. Người chỉ đọc nhận generation `0` cho tới khi có người được sửa field tham gia. |
+| `POST` | `/api/v1/coedit/updates` | `{ doc, generation, updateId, update }`. Được lưu trước khi xác nhận và chuyển tiếp; `updateId` lặp lại chỉ được lưu một lần (`duplicate: true`). Cần quyền cập nhật field. Header `X-Lumi-Realtime-Session` tránh gửi ngược lại. `409 GENERATION_CHANGED` (kèm `generation`), `409 CHECKPOINT_FAILING` (kèm `reason`), `413 TOO_LARGE`, `400 INVALID_UPDATE`, `429 RATE_LIMITED` (300 mỗi người trên mỗi tài liệu mỗi phút) |
+| `POST` | `/api/v1/coedit/checkpoint` | `{ doc }`. Gộp các update đang chờ vào item (hoặc content version) cùng một revision liệt kê `contributors`. `409 CHECKPOINT_CONFLICT`, `409 CHECKPOINT_REFUSED`, `422 VALIDATION` |
+| `POST` | `/api/v1/coedit/reset` | `{ doc }`. Bỏ các update đang chờ và bắt đầu một generation mới từ giá trị đã lưu. Cần quyền cập nhật, và một tài liệu không còn lưu được (hoặc admin). `409 RESET_NOT_ALLOWED` |
 
 Frame realtime trên socket studio: client `doc.join` (`{ doc, grant }`),
 `doc.leave`, `doc.awareness`; server `doc.joined`, `doc.left`, `doc.update`,

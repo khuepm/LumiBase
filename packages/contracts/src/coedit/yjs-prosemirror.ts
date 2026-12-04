@@ -106,6 +106,33 @@ function fromYNodes(children: ReadonlyArray<Y.XmlElement | Y.XmlText | Y.XmlHook
   return out;
 }
 
+/**
+ * Whether the fragment stays within `maxDepth` element nesting and `maxNodes`
+ * elements + text nodes. Iterative, so a hostile document cannot overflow the
+ * stack here; the projection ({@link yDocToRichText}) recurses and is only
+ * safe on documents that pass this check.
+ */
+export function checkFragmentShape(
+  fragment: Y.XmlFragment,
+  limits: { readonly maxDepth: number; readonly maxNodes: number },
+): { ok: true } | { ok: false; reason: 'depth' | 'nodes' } {
+  const stack: Array<{ node: Y.XmlFragment | Y.XmlElement; depth: number }> = [{ node: fragment, depth: 0 }];
+  let nodes = 0;
+  while (stack.length) {
+    const { node, depth } = stack.pop()!;
+    // `toArray()`, not `firstChild`/`nextSibling`: a `Y.XmlHook` child has no
+    // `nextSibling` and would end the walk early.
+    for (const child of node.toArray()) {
+      if (++nodes > limits.maxNodes) return { ok: false, reason: 'nodes' };
+      if (child instanceof Y.XmlElement) {
+        if (depth + 1 > limits.maxDepth) return { ok: false, reason: 'depth' };
+        stack.push({ node: child, depth: depth + 1 });
+      }
+    }
+  }
+  return { ok: true };
+}
+
 /** Replace the fragment's content with `doc` (ProseMirror JSON). */
 export function writePmJsonToFragment(fragment: Y.XmlFragment, doc: PmNode): void {
   const run = () => {

@@ -324,8 +324,9 @@ export class SiteRoom extends DurableObject<any> {
     }
 
     if (isDocMessage(msg)) {
-      const peers = [...this.sessions.values()].map((s) => this.relaySession(s));
-      void this.coedit.onMessage(this.relaySession(session), msg, peers);
+      // Checked before any other session is looked at; fan-out uses the
+      // relay's per-document index, not a scan of the room.
+      void this.coedit.onMessage(this.relaySession(session), msg);
       return;
     }
 

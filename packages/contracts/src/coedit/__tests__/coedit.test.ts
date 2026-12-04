@@ -11,6 +11,7 @@ import {
 } from '../../richtext/index';
 import {
   COEDIT_FRAGMENT,
+  checkFragmentShape,
   decodeUpdateBase64,
   encodeUpdateBase64,
   formatCoEditDocKey,
@@ -151,5 +152,37 @@ describe('rich text ⇄ Yjs (#854 CE2)', () => {
       expect(yDocToRichText(peers[0]!)).toEqual(yDocToRichText(peers[1]!));
       expect(Y.encodeStateVector(peers[0]!)).toEqual(Y.encodeStateVector(peers[1]!));
     }), { numRuns: 150 });
+  });
+});
+
+describe('checkFragmentShape (#854 hardening)', () => {
+  const limits = { maxDepth: 64, maxNodes: 20_000 };
+
+  it('accepts ordinary documents', () => {
+    const ydoc = richTextToYDoc(doc(p(t('one')), p(t('two', ['bold']))));
+    expect(checkFragmentShape(ydoc.getXmlFragment(COEDIT_FRAGMENT), limits)).toEqual({ ok: true });
+  });
+
+  it('refuses nesting past the limit without recursing (no stack overflow at any depth)', () => {
+    const ydoc = new Y.Doc();
+    const fragment = ydoc.getXmlFragment(COEDIT_FRAGMENT);
+    fragment.insert(0, [new Y.XmlElement('blockquote')]);
+    let el = fragment.get(0) as Y.XmlElement;
+    for (let i = 0; i < 5_000; i++) {
+      el.insert(0, [new Y.XmlElement('blockquote')]);
+      el = el.get(0) as Y.XmlElement;
+    }
+    expect(checkFragmentShape(fragment, limits)).toEqual({ ok: false, reason: 'depth' });
+    expect(checkFragmentShape(fragment, { maxDepth: 10_000, maxNodes: 1_000_000 })).toEqual({ ok: true });
+  });
+
+  it('refuses more nodes than the limit, hooks included in the walk', () => {
+    const ydoc = new Y.Doc();
+    const fragment = ydoc.getXmlFragment(COEDIT_FRAGMENT);
+    ydoc.transact(() => {
+      fragment.insert(0, [new Y.XmlHook('h') as unknown as Y.XmlElement]);
+      for (let i = 0; i < 30; i++) fragment.insert(fragment.length, [new Y.XmlElement('hardBreak')]);
+    });
+    expect(checkFragmentShape(fragment, { maxDepth: 64, maxNodes: 20 })).toEqual({ ok: false, reason: 'nodes' });
   });
 });

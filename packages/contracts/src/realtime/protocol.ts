@@ -38,8 +38,12 @@ export const presenceFieldSchema = z
 /** A co-edited document id (`formatCoEditDocKey`, #854) as the wire carries it. */
 export const coEditDocIdSchema = z.string().min(9).max(700);
 
-/** Largest awareness frame (base64 `y-protocols/awareness` update), #854. */
-export const COEDIT_AWARENESS_MAX_CHARS = 16_384;
+/**
+ * Largest awareness frame (base64 `y-protocols/awareness` update), #854. One
+ * entry with a name, colour and cursor is a few hundred bytes; the relay also
+ * caps the decoded state (`COEDIT_LIMITS.maxAwarenessStateBytes`).
+ */
+export const COEDIT_AWARENESS_MAX_CHARS = 4096;
 
 /** Largest `meta` a presence message may carry, serialized (#685). */
 export const PRESENCE_META_MAX_BYTES = 2048;

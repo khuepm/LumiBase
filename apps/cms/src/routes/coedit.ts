@@ -6,6 +6,15 @@
  *                          caller's state vector) + a doc grant for the room
  *   POST /updates          store one Yjs update, then relay it to the room
  *   POST /checkpoint       fold pending updates into the item (+ one revision)
+ *   POST /reset            drop the pending updates of a document that can no
+ *                          longer be saved (or any, for an admin): re-seed it
+ *                          from the stored value as a new generation
+ *
+ * Bounds: one user may send `COEDIT_LIMITS.maxUpdatesPerUserPerMinute`
+ * updates to one document per minute (`429 RATE_LIMITED`, through the
+ * runtime rate limiter; fail-open when it is unavailable, as the document's
+ * pending caps still hold). A document whose checkpoint keeps failing refuses
+ * updates with `409 CHECKPOINT_FAILING` and the checkpoint's error as `reason`.
  *
  * `doc` is `formatCoEditDocKey(...)`: `collection/item/version|~/field/locale|~`.
  *
@@ -33,6 +42,7 @@ import { settings } from '@lumibase/database';
 import type { AppEnv } from '../env';
 import { runDetached } from '../lib/detached';
 import { signDocGrant } from '../realtime/coedit-relay';
+import { consumeRateLimit } from '../middleware/rate-limit-helper';
 import { CoEditError, CoEditService } from '../services/coedit-service';
 import { ContentVersionService } from '../services/content-version-service';
 import { itemServiceForRequest, permissionServiceForRequest } from '../services/item-service-factory';
@@ -94,7 +104,10 @@ function service(c: AppContext): CoEditService {
 
 function toError(c: AppContext, err: unknown) {
   if (err instanceof CoEditError) {
-    return fail(c, err.status, err.code, err.message, err.generation !== undefined ? { generation: err.generation } : {});
+    return fail(c, err.status, err.code, err.message, {
+      ...(err.generation !== undefined ? { generation: err.generation } : {}),
+      ...(err.reason ? { reason: err.reason } : {}),
+    });
   }
   throw err;
 }
@@ -125,11 +138,18 @@ coeditRouter.get('/state', async (c) => {
   try {
     const snapshot = await service(c).open(key, sv);
     const doc = formatCoEditDocKey(key);
-    const { grant, expiresAt } = await signDocGrant({ siteId: c.get('siteId'), userId: c.get('auth')!.userId!, doc }, secret);
+    const auth = c.get('auth')!;
+    const { grant, expiresAt } = await signDocGrant(
+      { siteId: c.get('siteId'), userId: auth.userId!, doc, write: snapshot.canEdit, name: auth.email ?? auth.userId! },
+      secret,
+    );
     return c.json({
       data: {
         doc,
         generation: snapshot.generation,
+        canEdit: snapshot.canEdit,
+        pending: snapshot.pending,
+        checkpointError: snapshot.checkpointError,
         // A reconnecting client gets only what it is missing.
         update: encodeUpdateBase64(snapshot.diff ?? snapshot.state),
         stateVector: encodeUpdateBase64(snapshot.stateVector),
@@ -156,6 +176,17 @@ coeditRouter.post('/updates', async (c) => {
   if (key instanceof Response) return key;
   const update = decodeUpdateBase64(parsed.data.update);
   if (!update) return fail(c, 400, 'VALIDATION', 'Invalid `update`.');
+  // Per user and document, on top of the per-user API limit.
+  const limit = await consumeRateLimit(
+    c.get('runtime')?.rateLimiter,
+    `coedit:${c.get('siteId')}:${c.get('auth')!.userId}:${formatCoEditDocKey(key)}`,
+    COEDIT_LIMITS.maxUpdatesPerUserPerMinute,
+    60,
+  );
+  if (limit.status === 'block') {
+    c.header('Retry-After', String(limit.retryAfterSeconds));
+    return fail(c, 429, 'RATE_LIMITED', 'Too many updates to this document; slow down.');
+  }
   try {
     const outcome = await service(c).apply(key, { generation: parsed.data.generation, updateId: parsed.data.updateId, update });
     if (!outcome.duplicate) {
@@ -178,6 +209,17 @@ coeditRouter.post('/checkpoint', async (c) => {
   if (key instanceof Response) return key;
   try {
     return c.json({ data: await service(c).checkpoint(key) });
+  } catch (err) {
+    return toError(c, err);
+  }
+});
+
+coeditRouter.post('/reset', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { doc?: unknown } | null;
+  const key = docParam(c, body?.doc);
+  if (key instanceof Response) return key;
+  try {
+    return c.json({ data: await service(c).reset(key) });
   } catch (err) {
     return toError(c, err);
   }

@@ -25,10 +25,19 @@ import { richTextToEditorJson, type RichTextDocument } from '@lumibase/contracts
  *  - When the field was replaced outside the session (a new generation), the
  *    provider loads the new document and keeps the editor's previous text as
  *    `stale` so the editor can choose to apply it again or drop it.
- *  - Awareness (cursors, selections, names) is relayed over the socket only.
+ *  - Awareness (cursors, selections, names) is relayed over the socket only,
+ *    and only by someone who may change the field; the room stamps the name.
+ *  - When the CMS cannot store the field in the item (a validation rule, a
+ *    pin, a hook keeps refusing the checkpoint) it refuses further edits
+ *    (`CHECKPOINT_FAILING`). The provider then keeps them, shows `blocked`
+ *    with the reason, and retries: an edit that fixes the problem — its own
+ *    or a collaborator's — goes through. `resetDocument()` discards what was
+ *    never stored in the item (unsaved local text is kept as `stale`).
+ *  - A reader joining a field nobody edited yet is served generation 0 (not
+ *    stored); once the document exists it reloads it whole.
  */
 
-export type CoEditStatus = 'connecting' | 'synced' | 'saving' | 'offline' | 'stale' | 'error';
+export type CoEditStatus = 'connecting' | 'synced' | 'saving' | 'offline' | 'stale' | 'blocked' | 'error';
 
 export interface CoEditState {
   readonly generation: number;
@@ -36,6 +45,10 @@ export interface CoEditState {
   readonly stateVector: string;
   readonly grant: string;
   readonly grantExpiresAt: string;
+  /** Whether this user may change the field (older servers omit it: assume yes). */
+  readonly canEdit?: boolean;
+  /** Set when the CMS could not store the field in the item. */
+  readonly checkpointError?: { code: string; message: string } | null;
 }
 
 export interface CoEditTransport {
@@ -43,8 +56,10 @@ export interface CoEditTransport {
   postUpdate(
     body: { doc: string; generation: number; updateId: string; update: string },
     sessionId: string | null,
-  ): Promise<{ generation: number; duplicate: boolean; checkpointed: boolean }>;
+  ): Promise<{ generation: number; duplicate: boolean; checkpointed: boolean; checkpointError?: { code: string; message: string } }>;
   checkpoint(doc: string): Promise<unknown>;
+  /** Drop what was never stored in the item (`POST /api/v1/coedit/reset`). */
+  reset(doc: string): Promise<unknown>;
 }
 
 /** Messages a provider exchanges over the realtime socket. */
@@ -94,10 +109,13 @@ function randomId(): string {
   return Array.from(bytes, (b) => b.toString(36).padStart(2, '0')).join('').slice(0, 20);
 }
 
-function errorCode(err: unknown): { status?: number; code?: string; generation?: number } {
-  const e = err as { status?: number; body?: { errors?: Array<{ code?: string; generation?: number }> } } | null;
+function errorCode(err: unknown): { status?: number; code?: string; generation?: number; reason?: string } {
+  const e = err as {
+    status?: number;
+    body?: { errors?: Array<{ code?: string; generation?: number; message?: string; reason?: { message?: string } }> };
+  } | null;
   const first = e?.body?.errors?.[0];
-  return { status: e?.status, code: first?.code, generation: first?.generation };
+  return { status: e?.status, code: first?.code, generation: first?.generation, reason: first?.reason?.message ?? first?.message };
 }
 
 export class CoEditProvider {
@@ -109,6 +127,10 @@ export class CoEditProvider {
   stale: RichTextDocument | null = null;
   /** Bumped whenever `ydoc` is replaced (new generation): re-key the editor on it. */
   epoch = 0;
+  /** Why the CMS refuses edits to this field (`blocked`), else `null`. */
+  blockedReason: string | null = null;
+  /** Whether this user may change the field; a reader sends no awareness. Known once loaded. */
+  canEdit = false;
 
   private readonly listeners = new Set<() => void>();
   private queue: Uint8Array[] = [];
@@ -119,6 +141,8 @@ export class CoEditProvider {
   private awarenessTimer: ReturnType<typeof setTimeout> | null = null;
   private backoff = 0;
   private destroyed = false;
+  /** A state was loaded (generation 0 is a real, unstored generation). */
+  private loaded = false;
   private dirtySinceCheckpoint = false;
   private readonly unsubscribe: Array<() => void> = [];
   private readonly timers: NonNullable<CoEditProviderOptions['timers']>;
@@ -173,7 +197,7 @@ export class CoEditProvider {
     { added, updated, removed }: { added: number[]; updated: number[]; removed: number[] },
     origin: unknown,
   ) => {
-    if (origin === REMOTE) return;
+    if (origin === REMOTE || !this.canEdit) return;
     const changed = [...added, ...updated, ...removed];
     if (!changed.includes(this.ydoc.clientID) || this.awarenessTimer) return;
     // Throttled: the room allows a bounded number of frames per second.
@@ -233,7 +257,7 @@ export class CoEditProvider {
     if (this.destroyed) return;
     let state: CoEditState;
     try {
-      const sv = this.generation ? encodeUpdateBase64(Y.encodeStateVector(this.ydoc)) : undefined;
+      const sv = this.loaded ? encodeUpdateBase64(Y.encodeStateVector(this.ydoc)) : undefined;
       state = await this.opts.transport.getState(this.opts.doc, sv);
     } catch (err) {
       const { status } = errorCode(err);
@@ -242,17 +266,25 @@ export class CoEditProvider {
       return;
     }
     if (this.destroyed) return;
-    if (this.generation && state.generation !== this.generation) {
+    if (this.loaded && state.generation !== this.generation) {
       await this.reset(state);
       return;
     }
+    this.loaded = true;
     this.generation = state.generation;
+    this.canEdit = state.canEdit !== false;
+    this.blockedReason = state.checkpointError?.message ?? null;
     this.applyRemote(state.update);
     this.opts.channel.send({ type: 'doc.join', doc: this.opts.doc, grant: state.grant });
+    this.sendAwareness();
     this.scheduleRenew(state.grantExpiresAt);
     this.backoff = 0;
     if (this.hasUnsavedEdits) void this.flush();
-    else this.setStatus(this.stale ? 'stale' : 'synced');
+    else this.setStatus(this.idleStatus());
+  }
+
+  private idleStatus(): CoEditStatus {
+    return this.blockedReason ? 'blocked' : this.stale ? 'stale' : 'synced';
   }
 
   private scheduleRenew(expiresAt: string): void {
@@ -274,7 +306,17 @@ export class CoEditProvider {
    * a fresh document and keep what this editor had, if it had unsaved or
    * diverging work, as `stale` for an explicit decision.
    */
-  private async reset(state?: CoEditState): Promise<void> {
+  private resetting: Promise<void> | null = null;
+
+  private reset(state?: CoEditState): Promise<void> {
+    // One at a time: a reset frame and our own request may both ask for it.
+    this.resetting ??= this.doReset(state).finally(() => {
+      this.resetting = null;
+    });
+    return this.resetting;
+  }
+
+  private async doReset(state?: CoEditState): Promise<void> {
     const previous = yDocToRichText(this.ydoc);
     const hadWork = this.hasUnsavedEdits || this.dirtySinceCheckpoint;
     let next = state;
@@ -295,15 +337,42 @@ export class CoEditProvider {
     this.awareness = new Awareness(this.ydoc);
     if (this.opts.user) this.awareness.setLocalStateField('user', this.opts.user);
     this.generation = next.generation;
+    this.loaded = true;
+    this.canEdit = next.canEdit !== false;
+    this.blockedReason = next.checkpointError?.message ?? null;
     Y.applyUpdate(this.ydoc, decodeUpdateBase64(next.update)!, REMOTE);
     this.attach();
     this.dirtySinceCheckpoint = false;
     this.stale = hadWork && JSON.stringify(previous) !== JSON.stringify(yDocToRichText(this.ydoc)) ? previous : null;
     this.epoch += 1;
     this.opts.channel.send({ type: 'doc.join', doc: this.opts.doc, grant: next.grant });
+    this.sendAwareness();
     this.scheduleRenew(next.grantExpiresAt);
-    this.setStatus(this.stale ? 'stale' : 'synced');
+    this.setStatus(this.idleStatus());
     this.emit();
+  }
+
+  /**
+   * Discard what was never stored in the item, for everyone: the way out of
+   * `blocked`. The CMS allows it only for a stuck document (or an admin);
+   * the new generation arrives as a reset, which keeps this editor's unsaved
+   * text as `stale`.
+   */
+  async resetDocument(): Promise<void> {
+    const before = this.generation;
+    await this.opts.transport.reset(this.opts.doc);
+    if (this.resetting) await this.resetting;
+    else if (this.generation === before) await this.reset();
+  }
+
+  /** Send this editor's awareness state now (after joining). */
+  private sendAwareness(): void {
+    if (!this.canEdit || this.destroyed) return;
+    this.opts.channel.send({
+      type: 'doc.awareness',
+      doc: this.opts.doc,
+      update: encodeUpdateBase64(encodeAwarenessUpdate(this.awareness, [this.ydoc.clientID])),
+    });
   }
 
   /** Apply the stale text again, as a new edit on top of the current document. */
@@ -312,14 +381,14 @@ export class CoEditProvider {
     const stale = this.stale;
     this.stale = null;
     writePmJsonToFragment(this.ydoc.getXmlFragment(COEDIT_FRAGMENT), richTextToEditorJson(stale));
-    this.setStatus(this.hasUnsavedEdits ? 'saving' : 'synced');
+    this.setStatus(this.hasUnsavedEdits ? 'saving' : this.idleStatus());
     this.emit();
   }
 
   /** Drop the stale text. */
   discardStale(): void {
     this.stale = null;
-    this.setStatus(this.hasUnsavedEdits ? 'saving' : 'synced');
+    this.setStatus(this.hasUnsavedEdits ? 'saving' : this.idleStatus());
     this.emit();
   }
 
@@ -355,19 +424,34 @@ export class CoEditProvider {
       const batch = this.inflight;
       this.setStatus('saving');
       try {
-        await this.opts.transport.postUpdate(
+        const outcome = await this.opts.transport.postUpdate(
           { doc: this.opts.doc, generation: this.generation, updateId: batch.id, update: encodeUpdateBase64(batch.update) },
           this.opts.channel.sessionId(),
         );
         if (this.inflight === batch) this.inflight = null;
         this.backoff = 0;
+        this.blockedReason = outcome.checkpointError?.message ?? null;
       } catch (err) {
-        const { status, code, generation } = errorCode(err);
+        const { status, code, generation, reason } = errorCode(err);
         if (code === 'GENERATION_CHANGED' && (generation ?? 0) > this.generation) {
           await this.reset();
           return;
         }
-        if (!status || status >= 500 || status === 429) {
+        if (code === 'CHECKPOINT_FAILING') {
+          // Kept (same id) and retried: an edit that fixes the cause, or a
+          // reset, unblocks the field.
+          this.blockedReason = reason ?? 'The item refuses these edits.';
+          this.setStatus('blocked');
+          this.emit();
+          this.scheduleRetry(() => void this.flush());
+          return;
+        }
+        if (status === 429) {
+          // Slowed down by the server: keep the batch and send it later.
+          this.scheduleRetry(() => void this.flush());
+          return;
+        }
+        if (!status || status >= 500) {
           // Offline or a server hiccup: keep the batch (same id) and retry.
           this.setStatus('offline');
           this.scheduleRetry(() => void this.flush());
@@ -381,7 +465,10 @@ export class CoEditProvider {
       }
       if (this.destroyed && !this.hasUnsavedEdits) break;
     }
-    if (!this.hasUnsavedEdits) this.setStatus(this.stale ? 'stale' : 'synced');
+    if (!this.hasUnsavedEdits) {
+      this.setStatus(this.idleStatus());
+      this.emit();
+    }
   }
 
   /** Store everything sent so far in the item (one revision). */
@@ -405,13 +492,9 @@ export class CoEditProvider {
     } catch {
       // Stored updates stay pending; the next editor's checkpoint folds them in.
     }
-    this.destroyed = true;
     removeAwarenessStates(this.awareness, [this.ydoc.clientID], 'local');
-    this.opts.channel.send({
-      type: 'doc.awareness',
-      doc: this.opts.doc,
-      update: encodeUpdateBase64(encodeAwarenessUpdate(this.awareness, [this.ydoc.clientID])),
-    });
+    this.sendAwareness();
+    this.destroyed = true;
     this.opts.channel.send({ type: 'doc.leave', doc: this.opts.doc });
     for (const off of this.unsubscribe) off();
     this.detach();

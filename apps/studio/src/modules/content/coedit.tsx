@@ -164,7 +164,7 @@ export function useCoEditField(field: string): CoEditProvider | null {
 export function useCoEditSnapshot(provider: CoEditProvider) {
   const snapshot = useSyncExternalStore(
     (listener) => provider.on(listener),
-    () => `${provider.status}:${provider.epoch}:${provider.stale ? 1 : 0}`,
+    () => `${provider.status}:${provider.epoch}:${provider.stale ? 1 : 0}:${provider.blockedReason ?? ''}`,
   );
   const [status, epoch] = snapshot.split(':') as [CoEditStatus, string];
   return { status, epoch: Number(epoch), stale: provider.stale };
@@ -176,14 +176,49 @@ const STATUS_TEXT: Record<CoEditStatus, string> = {
   saving: 'Saving…',
   offline: 'Offline — your changes are kept and will sync',
   stale: 'Replaced elsewhere',
+  blocked: 'Not saved — the item refuses these edits',
   error: 'Not saved — co-editing stopped for this field',
 };
 
 /** One-line connection state under a co-edited field. */
 export function CoEditStatusLine({ status }: { status: CoEditStatus }) {
   return (
-    <p role="status" aria-live="polite" data-testid="coedit-status" className={`text-xs ${status === 'error' || status === 'offline' ? 'text-amber-700' : 'text-muted-foreground'}`}>
+    <p role="status" aria-live="polite" data-testid="coedit-status" className={`text-xs ${status === 'error' || status === 'offline' || status === 'blocked' ? 'text-amber-700' : 'text-muted-foreground'}`}>
       {STATUS_TEXT[status]}
     </p>
+  );
+}
+
+/**
+ * The CMS cannot store this field in the item, so it refuses further edits
+ * (#854 hardening). Edits stay in the editor and are retried; fixing what the
+ * item refuses unblocks it, or the document is reset to the last saved value.
+ */
+export function CoEditBlockedNotice({ provider }: { provider: CoEditProvider }) {
+  const [resetting, setResetting] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  return (
+    <div role="alert" data-testid="coedit-blocked" className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+      <p>
+        This field cannot be saved to the item: {provider.blockedReason ?? 'the item refuses these edits.'} Your changes are kept
+        here and sent again; fix the content, or discard what was not saved yet.
+      </p>
+      {failed && <p>{failed}</p>}
+      <button
+        type="button"
+        className="rounded border px-2 py-1"
+        disabled={resetting}
+        onClick={() => {
+          setResetting(true);
+          setFailed(null);
+          provider
+            .resetDocument()
+            .catch(() => setFailed('Only a document that can no longer be saved can be reset (or ask an admin).'))
+            .finally(() => setResetting(false));
+        }}
+      >
+        Discard unsaved changes for everyone
+      </button>
+    </div>
   );
 }

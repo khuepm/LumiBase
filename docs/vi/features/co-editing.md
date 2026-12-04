@@ -1,14 +1,14 @@
 ---
 sourceLang: en
-version: 1
-lastUpdated: 2026-12-02T10:57:10.864Z
+version: 2
+lastUpdated: 2026-12-04T14:14:56.625Z
 translatedFrom: en
-sourceHash: 421fa30ba1bb67b8
+sourceHash: 1af7bc86d08872a7
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-02T10:57:10.864Z
-codeVerifiedHash: 421fa30ba1bb67b8
-codeVerifiedClaims: 22
+codeVerified: 2026-12-04T14:14:56.625Z
+codeVerifiedHash: 1af7bc86d08872a7
+codeVerifiedClaims: 28
 ---
 
 # Cùng chỉnh sửa field
@@ -60,8 +60,13 @@ nó.
   `items.data[field]` cùng một revision liệt kê mọi người đóng góp trong
   `lumibase_revisions.contributors`. Checkpoint chạy khi có người bấm **Save**,
   khi một người rời item, 20 giây sau lần gõ cuối của một người, và ở server
-  cùng với update kế tiếp khi update đang chờ cũ nhất đã quá 10 giây. Validation
-  chạy ở bước này, qua đường ghi item thông thường.
+  cùng với update kế tiếp khi update đang chờ cũ nhất đã quá 10 giây, khi có
+  100 update đang chờ, hoặc khi các update đang chờ chiếm 256 KiB. Server không
+  có bộ hẹn giờ: checkpoint là một thao tác ghi item chạy dưới danh nghĩa một
+  người, qua quyền và các luật validation của họ, nên một tài liệu không ai sửa
+  mà có update đang chờ cũ hơn một phút sẽ được checkpoint khi người kế tiếp có
+  quyền sửa field mở nó. Validation chạy ở bước này, qua đường ghi item thông
+  thường.
 - **Kết nối lại là đồng bộ lại.** Client gửi state vector Yjs của mình tới
   `GET /api/v1/coedit/state` và chỉ nhận phần còn thiếu, rồi gửi lại những thay
   đổi CMS chưa xác nhận. Yjs áp dụng cả hai một cách idempotent, và update được
@@ -87,6 +92,14 @@ Studio.
   giây và được Studio gia hạn khi field còn mở. Nếu một người mất quyền đọc,
   việc gia hạn bị từ chối và phòng ngừng gửi field cho họ trong vòng một phút
   đó. Thao tác ghi được kiểm tra ở mỗi request.
+- Mỗi grant chỉ dùng để tham gia một lần, và cho biết người giữ nó có được sửa
+  field hay không. Chỉ khi đó phòng mới chuyển tiếp con trỏ (awareness) của họ.
+  Phòng phân tích từng frame awareness và chỉ chuyển tiếp mục của chính người
+  gửi, với tên và user id lấy từ grant, nên không ai có thể hiện tên của người
+  khác hay di chuyển con trỏ của họ.
+- Mở một field không tạo dữ liệu nào cho người chỉ được đọc nó: cho tới khi có
+  người được sửa field tham gia, họ nhận giá trị đã lưu dưới dạng generation `0`
+  và tải lại khi tài liệu đã tồn tại.
 
 ## Những bên ghi khác
 
@@ -103,11 +116,32 @@ field. Studio tải giá trị mới. Nếu người sửa có thay đổi mà g
 chứa, Studio hiện các thay đổi đó và hỏi nên áp dụng lại hay giữ giá trị mới.
 Không có gì được gộp vào một giá trị mà người sửa chưa từng thấy.
 
+## Khi item từ chối các thay đổi
+
+Checkpoint có thể thất bại liên tục: một luật validation từ chối văn bản, field
+bị con người ghim, một hook từ chối thao tác ghi. Khi đó các update đang chờ sẽ
+dồn lại, nên CMS giới hạn chúng theo từng tài liệu: tối đa 300 update đang chờ
+và 1 MiB, và không update nào cũ hơn một phút. Vượt quá bất kỳ ngưỡng nào, một
+update chỉ được nhận nếu checkpoint gộp nó vào thành công — nên một thay đổi sửa
+đúng điều item từ chối vẫn đi qua được. Nếu không, nó bị từ chối bằng
+`409 CHECKPOINT_FAILING`, và `reason` mang lỗi của checkpoint.
+
+- Mỗi update có checkpoint thất bại đều báo điều đó (`checkpointError` trong
+  response), và `GET /state` cũng vậy khi checkpoint mà nó thử chạy thất bại.
+- Studio giữ các thay đổi bị từ chối trong editor, cho biết vì sao field không
+  lưu được, và gửi lại chúng; khi một người cùng sửa chữa lại nội dung, chúng
+  sẽ đi qua.
+- **Discard unsaved changes for everyone** (`POST /api/v1/coedit/reset`) bỏ đi
+  những gì chưa từng được lưu vào item và bắt đầu một generation mới từ giá trị
+  đã lưu. Bất kỳ ai được sửa field đều làm được khi tài liệu bị kẹt; admin làm
+  được bất cứ lúc nào. Văn bản chưa lưu của mỗi người sửa vẫn được giữ trên màn
+  hình của họ, như sau khi field bị thay từ bên ngoài.
+
 ## Studio
 
 - Field được cùng chỉnh sửa có một dòng trạng thái dưới editor: đã lưu, đang
-  lưu, offline (thay đổi được giữ và sẽ đồng bộ), đã bị thay ở nơi khác, hoặc
-  chưa lưu được.
+  lưu, offline (thay đổi được giữ và sẽ đồng bộ), đã bị thay ở nơi khác, chưa
+  lưu được vì item từ chối các thay đổi, hoặc chưa lưu được.
 - Con trỏ và vùng chọn của mỗi người khác hiện kèm tên và một màu.
 - **Save** lưu các field khác như trước và checkpoint các field cùng chỉnh sửa.
   Một checkpoint chỉ đổi field cùng chỉnh sửa không làm hiện banner "đã bị người
@@ -121,26 +155,53 @@ Không có gì được gộp vào một giá trị mà người sửa chưa t�
 | `GET /api/v1/coedit/state?doc=&sv=` | Tham gia hoặc đồng bộ lại: trạng thái tài liệu, hoặc chỉ phần mà client có state vector `sv` còn thiếu, kèm doc grant cho phòng. |
 | `POST /api/v1/coedit/updates` | Lưu một update: `{ doc, generation, updateId, update }` (update Yjs dạng base64). Gửi lại với cùng `updateId` chỉ được lưu một lần và không được chuyển tiếp lần nữa. Gửi realtime session id trong `X-Lumi-Realtime-Session` để update của bạn không bị gửi ngược lại. |
 | `POST /api/v1/coedit/checkpoint` | Gộp ngay các update đang chờ vào item (hoặc version). |
+| `POST /api/v1/coedit/reset` | `{ doc }`. Bỏ các update đang chờ của một tài liệu bị kẹt (mọi tài liệu, với admin) và bắt đầu một generation mới từ giá trị đã lưu. |
+
+`GET /state` còn trả về `canEdit`, `pending` (`{ updates, bytes, overdue }`) và
+`checkpointError` (`null`, hoặc `{ code, message }`). `POST /updates` trả về
+`checkpointError` khi checkpoint mà nó kích hoạt thất bại; bản thân update vẫn
+được lưu.
 
 Lỗi: `400 NOT_COEDITABLE` (không phải field rich-text, có locale, field nhạy
 cảm hoặc được mã hoá), `403 FORBIDDEN`, `404 NOT_FOUND`,
 `409 GENERATION_CHANGED` (kèm `generation` mới), `409 CHECKPOINT_CONFLICT`
-(item thay đổi trong lúc checkpoint; thử lại), `413 TOO_LARGE`,
-`400 INVALID_UPDATE` (update không giải mã được, hoặc thêm bất cứ thứ gì ngoài
-nội dung của field), `422 VALIDATION`.
+(item thay đổi trong lúc checkpoint; thử lại), `409 CHECKPOINT_REFUSED` (item
+từ chối thao tác ghi: bị ghim, một luật quyền, một hook),
+`409 CHECKPOINT_FAILING` (kèm `reason`), `409 RESET_NOT_ALLOWED`,
+`413 TOO_LARGE`, `400 INVALID_UPDATE` (update không giải mã được, thêm bất cứ
+thứ gì ngoài nội dung của field, hoặc làm tài liệu lồng sâu hay lớn quá giới
+hạn), `422 VALIDATION`, `429 RATE_LIMITED` (kèm `Retry-After`).
 
 Frame realtime, trên socket studio sẵn có:
 
 | Chiều | Frame |
 |---|---|
 | Client → phòng | `{ type: 'doc.join', doc, grant }` (gửi lại với grant mới để gia hạn), `{ type: 'doc.leave', doc }`, `{ type: 'doc.awareness', doc, update }` |
-| Phòng → client | `doc.joined`, `doc.left`, `doc.update` (`{ doc, generation, update }`), `doc.reset` (`{ doc, generation }`), `doc.awareness`, `doc.error` (`DOC_FORBIDDEN`, `DOC_GRANT_EXPIRED`, `DOC_NOT_JOINED`, `DOC_LIMIT`, `DOC_INVALID`) |
+| Phòng → client | `doc.joined`, `doc.left`, `doc.update` (`{ doc, generation, update }`), `doc.reset` (`{ doc, generation }`), `doc.awareness`, `doc.error` (`DOC_FORBIDDEN`, `DOC_GRANT_EXPIRED`, `DOC_NOT_JOINED`, `DOC_LIMIT`, `DOC_INVALID`, `DOC_READ_ONLY`, `DOC_INVALID_AWARENESS`) |
+
+Bản thân socket chỉ mở được bằng realtime ticket (`typ: "realtime"`, từ
+`POST /api/v1/realtime/ticket`); doc grant hay bất kỳ token nào khác được ký
+bằng cùng secret đều bị từ chối.
 
 ## Giới hạn
 
-`COEDIT_LIMITS` trong `packages/contracts/src/coedit/limits.ts`: 256 KiB mỗi
-update, 4 MiB mỗi tài liệu, checkpoint sau tối đa 500 update đang chờ, 32 field
-mở trên mỗi kết nối. Frame awareness tối đa 16 KiB.
+`COEDIT_LIMITS` trong `packages/contracts/src/coedit/limits.ts`:
+
+| Giới hạn | Giá trị |
+|---|---|
+| Một update | 256 KiB |
+| Một tài liệu (trạng thái đã mã hoá) | 2 MiB |
+| Độ lồng element / số element và text node | 64 mức / 20.000 |
+| Update đang chờ mỗi tài liệu | 300 và 1 MiB (checkpoint đến hạn ở 100 hoặc 256 KiB) |
+| Update mỗi người trên mỗi tài liệu | 300 mỗi phút |
+| Field mở trên mỗi kết nối | 32 |
+| Kết nối mỗi tài liệu / mỗi người trên mỗi tài liệu | 64 / 8 |
+| Frame awareness / trạng thái của nó | 4.096 ký tự base64 / 2 KiB |
+
+Mỗi request giải mã checkpoint gần nhất của tài liệu cùng các update đang chờ.
+Với các ngưỡng này, đó là tối đa khoảng 3 MiB Yjs đã mã hoá, khoảng 60 MB bộ nhớ
+trong trường hợp xấu nhất đã đo (nhiều item một ký tự không gộp được), vẫn còn
+chỗ trong một isolate Workers 128 MB.
 
 - **Giá trị rich-text đa ngôn ngữ** (field `json` chứa `{ locale: document }`)
   chưa được cùng chỉnh sửa; id của tài liệu đã có sẵn locale cho lúc đó.

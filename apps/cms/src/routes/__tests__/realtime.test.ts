@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { jwtVerify } from 'jose';
 import { describe, expect, it } from 'vitest';
 import type { AppEnv, AuthPrincipal } from '../../env';
+import { signDocGrant } from '../../realtime/coedit-relay';
 import { realtimeRouter } from '../realtime';
 
 const JWT_SECRET = 'test-secret-please-ignore';
@@ -39,7 +40,7 @@ describe('POST /realtime/ticket (studio)', () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { data: { ticket: string } };
     const payload = await decode(body.data.ticket);
-    expect(payload).toMatchObject({ plane: 'studio', userId: 'u1', siteId: 'site-1' });
+    expect(payload).toMatchObject({ typ: 'realtime', plane: 'studio', userId: 'u1', siteId: 'site-1' });
     // No db/runtime in this harness → the collection allowlist resolves
     // fail-closed to [] (never a wide-open ticket on error).
     expect(payload.collections).toEqual([]);
@@ -112,5 +113,18 @@ describe('GET /realtime (upgrade)', () => {
       ENV,
     );
     expect(res.status).toBe(501);
+  });
+
+  it('401 for a co-editing doc grant (signed with the same secret, but not a ticket)', async () => {
+    const { grant } = await signDocGrant(
+      { siteId: 'site-1', userId: 'u1', doc: 'posts/item1/~/body/~', write: true },
+      new TextEncoder().encode(JWT_SECRET),
+    );
+    const res = await mount(null).request(
+      `/realtime?ticket=${encodeURIComponent(grant)}`,
+      { headers: { Upgrade: 'websocket' } },
+      ENV,
+    );
+    expect(res.status).toBe(401);
   });
 });

@@ -4,7 +4,7 @@ import { SignJWT } from 'jose';
 import { WebSocket } from 'ws';
 import { InProcessRealtimeHub } from '@lumibase/runtime/docker';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { signDocGrant } from '../coedit-relay';
+import { decodeAwarenessEntry, encodeAwarenessEntry, signDocGrant } from '../coedit-relay';
 import { attachNodeRealtime } from '../node-hub';
 
 /** Co-editing relay on the Docker hub (#854 CE3): real sockets, in-process publish. */
@@ -19,7 +19,7 @@ let close: () => void;
 let port: number;
 
 const ticket = (userId: string, siteId = 'site-1') =>
-  new SignJWT({ plane: 'studio', userId, collections: ['*'], siteId })
+  new SignJWT({ typ: 'realtime', plane: 'studio', userId, collections: ['*'], siteId })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
     .setExpirationTime('1m')
@@ -49,7 +49,7 @@ async function connect(userId: string, siteId = 'site-1') {
 }
 
 const join = async (client: Awaited<ReturnType<typeof connect>>, userId: string, siteId = 'site-1') => {
-  client.send({ type: 'doc.join', doc: DOC, grant: (await signDocGrant({ siteId, userId, doc: DOC }, secret)).grant });
+  client.send({ type: 'doc.join', doc: DOC, grant: (await signDocGrant({ siteId, userId, doc: DOC, write: true }, secret)).grant });
   return client.next((m) => m.type === 'doc.joined' || m.type === 'doc.error');
 };
 
@@ -78,8 +78,14 @@ describe('node hub — co-editing relay (#854)', () => {
     hub.publish('site-1', { type: 'event', plane: 'studio', payload: null, doc: { id: DOC, generation: 1, update: 'AQID', originSessionId: alice.sessionId } });
     expect(await bob.next((m) => m.type === 'doc.update')).toEqual({ type: 'doc.update', doc: DOC, generation: 1, update: 'AQID' });
 
-    alice.send({ type: 'doc.awareness', doc: DOC, update: 'BAUG' });
-    expect(await bob.next((m) => m.type === 'doc.awareness')).toEqual({ type: 'doc.awareness', doc: DOC, update: 'BAUG' });
+    const cursor = btoa(String.fromCharCode(...encodeAwarenessEntry({ clientId: 77, clock: 3, state: { user: { color: '#16a34a' } } })));
+    alice.send({ type: 'doc.awareness', doc: DOC, update: cursor });
+    const relayed = await bob.next((m) => m.type === 'doc.awareness');
+    expect(decodeAwarenessEntry(Uint8Array.from(atob(relayed.update), (ch) => ch.charCodeAt(0)), 4096)).toEqual({
+      clientId: 77,
+      clock: 3,
+      state: { user: { id: 'alice', name: 'alice', color: '#16a34a' } },
+    });
 
     hub.publish('site-1', { type: 'event', plane: 'studio', payload: null, doc: { id: DOC, generation: 2, reset: true } });
     expect(await alice.next((m) => m.type === 'doc.reset')).toEqual({ type: 'doc.reset', doc: DOC, generation: 2 });
@@ -107,7 +113,7 @@ describe('node hub — co-editing relay (#854)', () => {
 
   it('answers malformed doc frames with a protocol error and keeps the session alive', async () => {
     const alice = await connect('alice');
-    alice.send({ type: 'doc.awareness', doc: DOC, update: 'x'.repeat(20_000) });
+    alice.send({ type: 'doc.awareness', doc: DOC, update: 'x'.repeat(5_000) });
     expect(await alice.next((m) => m.type === 'error')).toMatchObject({ code: 'INVALID_MESSAGE' });
     expect(await join(alice, 'alice')).toMatchObject({ type: 'doc.joined' });
     alice.ws.close();

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { signDocGrant } from '../coedit-relay';
+import { decodeAwarenessEntry, encodeAwarenessEntry, signDocGrant } from '../coedit-relay';
 
 vi.mock('cloudflare:workers', () => ({
   DurableObject: class {
@@ -39,7 +39,7 @@ describe('SiteRoom — co-editing relay (#854)', () => {
     const carol = add('s-carol', 'carol');
     const secret = new TextEncoder().encode(JWT_SECRET);
     for (const [c, user] of [[alice, 'alice'], [bob, 'bob']] as const) {
-      c.say({ type: 'doc.join', doc: DOC, grant: (await signDocGrant({ siteId: 'site-1', userId: user, doc: DOC }, secret)).grant });
+      c.say({ type: 'doc.join', doc: DOC, grant: (await signDocGrant({ siteId: 'site-1', userId: user, doc: DOC, write: true }, secret)).grant });
     }
     carol.say({ type: 'doc.join', doc: DOC, grant: (await signDocGrant({ siteId: 'site-1', userId: 'alice', doc: DOC }, secret)).grant });
     await flush();
@@ -53,9 +53,12 @@ describe('SiteRoom — co-editing relay (#854)', () => {
     expect(bob.inbox.at(-1)).toEqual({ type: 'doc.update', doc: DOC, generation: 1, update: 'AQID' });
     expect(alice.inbox.some((m) => m.type === 'doc.update')).toBe(false);
 
-    alice.say({ type: 'doc.awareness', doc: DOC, update: 'BAUG' });
+    alice.say({ type: 'doc.awareness', doc: DOC, update: btoa(String.fromCharCode(...encodeAwarenessEntry({ clientId: 5, clock: 1, state: { user: { color: '#7c3aed' } } }))) });
     await flush();
-    expect(bob.inbox.at(-1)).toEqual({ type: 'doc.awareness', doc: DOC, update: 'BAUG' });
+    expect(bob.inbox.at(-1)).toMatchObject({ type: 'doc.awareness', doc: DOC });
+    expect(decodeAwarenessEntry(Uint8Array.from(atob(bob.inbox.at(-1).update), (ch) => ch.charCodeAt(0)), 4096)?.state).toEqual({
+      user: { id: 'alice', name: 'alice', color: '#7c3aed' },
+    });
     expect(carol.inbox.some((m) => m.type === 'doc.awareness')).toBe(false);
 
     // A closed session is forgotten.
