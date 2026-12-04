@@ -33,6 +33,11 @@ import {
   type ExtensionMcpToolDeclaration,
 } from '@lumibase/contracts/extensions';
 import { formatSafeError } from '@lumibase/contracts/utils';
+import { bindExtensionEntitlement, isDisablingStatus } from '@lumibase/contracts/platform';
+import {
+  contextlessExtensionEntitlementLookup,
+  type ExtensionEntitlementLookup,
+} from '../platform/extension-entitlement';
 import type { Bindings } from '../env';
 import { buildSandboxVerifyOptions } from '../services/extension-verifier';
 import {
@@ -91,6 +96,11 @@ export interface SiteExtensionMcpDeps {
   dataAccess?: ExtensionActorDataAccess;
   loadModule?: ExtensionModuleLoader;
   timeoutMs?: number;
+  /**
+   * Entitlement per extension for this site (#664), memoised per request.
+   * Defaults to the context-free lookup (background workers).
+   */
+  entitlementFor?: ExtensionEntitlementLookup;
 }
 
 export function extensionKeyOf(row: Pick<ExtensionRow, 'key' | 'name'>): string {
@@ -161,6 +171,7 @@ function toolDefinition(
   declaration: ExtensionMcpToolDeclaration,
   loadModule: ExtensionModuleLoader,
   timeoutMs: number,
+  entitlementFor: ExtensionEntitlementLookup,
 ): ExternalActionToolDefinition {
   return {
     name: advertised,
@@ -174,6 +185,14 @@ function toolDefinition(
     // passed the kill switch, input validation, capability and autonomy, and
     // any approval it needed was decided by a human.
     handler: async (args, context) => {
+      // A revoked or expired extension is disabled by the host (#664): its
+      // handler is not called and the caller gets a clear, non-retryable error.
+      const state = await entitlementFor(row.name);
+      if (isDisablingStatus(state.status)) {
+        throw new Error(
+          `EXTENSION_NOT_ENTITLED: extension "${key}" is disabled on this site (entitlement ${state.status})`,
+        );
+      }
       const mod = await loadModule(row);
       const impl = mod?.mcp?.tools?.find((tool) => tool.name === declaration.name);
       if (!impl || typeof impl.handler !== 'function') {
@@ -182,7 +201,13 @@ function toolDefinition(
         );
       }
       return withTimeout(
-        Promise.resolve(impl.handler(args, { siteId: context.siteId, runId: context.runId })),
+        Promise.resolve(
+          impl.handler(args, {
+            siteId: context.siteId,
+            runId: context.runId,
+            entitlement: bindExtensionEntitlement(state),
+          }),
+        ),
         timeoutMs,
         advertised,
       );
@@ -209,6 +234,7 @@ export async function loadSiteExtensionMcp(deps: SiteExtensionMcpDeps): Promise<
     );
   const loadModule = deps.loadModule ?? sandboxLoader(deps);
   const timeoutMs = deps.timeoutMs ?? EXTENSION_TOOL_TIMEOUT_MS;
+  const entitlementFor = deps.entitlementFor ?? contextlessExtensionEntitlementLookup(deps.siteId);
 
   for (const row of rows) {
     let manifest: ExtensionMcpManifest | null;
@@ -232,7 +258,7 @@ export async function loadSiteExtensionMcp(deps: SiteExtensionMcpDeps): Promise<
             out.skipped.push({ extension: row.name, reason: `tool name too long: ${declaration.name}` });
             continue;
           }
-          out.tools.push(toolDefinition(row, key, advertised, declaration, loadModule, timeoutMs));
+          out.tools.push(toolDefinition(row, key, advertised, declaration, loadModule, timeoutMs, entitlementFor));
         }
       }
     }

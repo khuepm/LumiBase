@@ -9,6 +9,7 @@ import {
   materializedCollections,
   type Database,
 } from '@lumibase/database';
+import type { ExtensionEntitlementLookup } from '../platform/extension-entitlement';
 import { refreshPhysicalTable, type MaterializeConfig } from './materialize-service';
 import { dispatchItemEvent } from './flow-dispatch';
 import { nextItemVersion } from './item-etag';
@@ -382,6 +383,11 @@ export interface ItemServiceDeps {
    * When omitted, extension hooks are skipped.
    */
   extensionEnv?: Record<string, unknown>;
+  /**
+   * Per-request entitlement lookup for hook extensions (#664). Without it the
+   * dispatcher answers without a request context (see HookDispatcher).
+   */
+  extensionEntitlements?: ExtensionEntitlementLookup;
   /** Internal guard for actor-scoped extension item access to avoid recursive hooks. */
   suppressExtensionHooks?: boolean;
   /** Revision provenance; defaults to `{ authorType: 'human' }` when omitted. */
@@ -991,6 +997,7 @@ export class ItemService {
       );
       this.hookDispatcher = new HookDispatcher(sandbox, rows, undefined, (ext) =>
         buildSandboxVerifyOptions(ext, this.deps.db, this.deps.extensionEnv as unknown as Bindings),
+        this.deps.extensionEntitlements,
       );
     } catch {
       /* non-critical — return null if extensions can't be loaded */

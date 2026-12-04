@@ -1,14 +1,14 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T16:54:45.327Z
+version: 4
+lastUpdated: 2026-12-04T01:01:31.279Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b7103310614498d6
+sourceHash: 72ee6161b03af5e7
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T16:54:45.327Z
-codeVerifiedHash: b7103310614498d6
-codeVerifiedClaims: 2
+codeVerified: 2026-12-04T01:01:31.279Z
+codeVerifiedHash: 72ee6161b03af5e7
+codeVerifiedClaims: 4
 ---
 
 # Extension Development Guide
@@ -247,9 +247,123 @@ hoặc cấu hình transport hoàn toàn bằng env. Tham khảo đầy đủ:
 [`features/email-service.md`](../features/email-service.md). Ví dụ thực tế:
 [`examples/extension-email-setup`](../../../examples/extension-email-setup/README.md).
 
+## Licensing
+
+Một extension trả phí cần biết lúc chạy rằng nó có được mở khoá tính năng trả
+phí trên site đang chạy hay không. Host cho extension biết điều đó ở mỗi lần
+gọi, nên bundle không phải chứa bí mật nào. Có hai nguồn, và cả hai đều trả về
+cùng một dạng:
+
+| Nguồn | Ai trả lời | Khi nào |
+|---|---|---|
+| Entitlement của host (`ctx.entitlement`) | CMS, lấy từ entitlements resolver của operator | Luôn được inject trên các phiên bản CMS có tính năng này |
+| License key (`verifyLicenseKey`) | Chính extension, offline, từ một key do bạn ký | Site không có marketplace (bring your own license) |
+
+### Đọc entitlement của host
+
+| Bề mặt | Entitlement nằm ở đâu |
+|---|---|
+| Hook | `entitlement` trên payload của hook |
+| MCP tool | `ctx.entitlement`, đối số thứ hai của handler |
+| Endpoint | Header request `x-lumi-extension-entitlement`. Đọc bằng `entitlementFromRequest(c.req.raw)` |
+| Studio UI extension | `await getUiEntitlement('<extension-name>')`. Hàm này chỉ đọc site đang active trong Studio |
+
+Luôn đọc qua adapter của SDK. Adapter fail closed: trên CMS cũ chưa có
+`ctx.entitlement`, hoặc khi dữ liệu sai dạng, không quyền nào được cấp, và các
+method của nó không bao giờ throw:
+
+```ts
+import { entitlementOf, requireEntitlement } from '@lumibase/extension-sdk';
+
+export default () => ({
+  hooks: {
+    'items.create.before': async (payload) => {
+      // The host puts the entitlement on the hook payload, next to siteId and item.
+      const ent = entitlementOf(payload, { extension: 'seo-pro' });
+      if (ent.tier === 'pro' && (await ent.has('ai-rewrite'))) {
+        // paid path
+      }
+      const maxPages = await ent.limit('pages'); // number | 'unlimited'; 0 when not granted
+      await requireEntitlement(ent, 'reports'); // throws EntitlementError (ENTITLEMENT_REQUIRED)
+    },
+  },
+});
+```
+
+Entitlement có dạng `{ status, source, scope: { siteId, extension }, tier, expiresAt, limits, unrestricted, reason }`,
+cộng thêm `entitled`, `has(feature)` và `limit(dimension)`.
+
+| `status` | Ý nghĩa | Host có gọi extension không? |
+|---|---|---|
+| `active` | Có quyền | Có |
+| `grace` | Có quyền theo câu trả lời đã cache trong lúc không liên lạc được nguồn cấp quyền | Có |
+| `none` | Không có quyền. Dùng cho tier miễn phí của một bundle phục vụ cả tier miễn phí lẫn trả phí | Có, không cấp quyền nào |
+| `unavailable` | Resolver lỗi, hoặc host quá cũ. Fail closed | Có, không cấp quyền nào |
+| `expired`, `revoked` | Entitlement đã kết thúc | **Không.** Host bỏ qua extension |
+
+Host làm gì với một extension `revoked` hoặc `expired`:
+
+- **Hook:** extension không được load và handler của nó không được gọi. Các extension khác vẫn chạy.
+- **MCP tool:** lời gọi thất bại với `EXTENSION_NOT_ENTITLED`.
+- **Endpoint:** host trả `403` với `{ errors: [{ code: 'EXTENSION_NOT_ENTITLED', extension, status, retryable: false }] }`.
+
+Extension của bạn không bao giờ phải tự xử lý trường hợp này, và không bao giờ crash vì nó.
+
+Trên CMS tự host không có entitlements resolver, mọi extension đều `active` với
+source `self-hosted`, và mọi khoá đều được cấp. Đó là mặc định của contract, nên
+ở đó cả tính năng miễn phí lẫn trả phí đều hoạt động. Khi operator đã đăng ký
+một resolver, một khoá chỉ được cấp nếu resolver liệt kê nó. Khoá không biết là
+`false`. Phía resolver được mô tả trong
+[Điểm mở rộng nền tảng](../architecture/platform-extension-points.md#extension-entitlements).
+
+Entitlement được giới hạn theo site của request hiện tại và theo extension của
+bạn. Host resolve nó một lần cho mỗi request và chỉ cache trong request đó, nên
+một lần thu hồi có hiệu lực từ request kế tiếp. Nó hoạt động như nhau trên
+Cloudflare Workers và Node, chạy in-process hay trong host out-of-process.
+
+### Bring your own license (key offline)
+
+Phát hành key bằng chính cặp khoá Ed25519 bạn dùng để ký bundle:
+
+```bash
+lumibase-ext keygen --key-id acme-licensing --out ./keys
+lumibase-ext license --key ./keys/acme-licensing.key.pem --ext seo-pro \
+  --tier pro --sites site_abc --exp 2027-12-31T00:00:00Z --limits '{"reports":"unlimited"}'
+# prints lbl1.<payload>.<signature>
+```
+
+Admin của site nhập key vào phần cài đặt của extension. Extension chỉ mang theo
+key **công khai** và xác minh license offline:
+
+```ts
+import { verifyLicenseKey } from '@lumibase/extension-sdk';
+
+const ent = await verifyLicenseKey(licenseKey /* from your extension's settings */, {
+  publicKey: ACME_LICENSING_PUBLIC_KEY_PEM, // public, safe to bundle
+  extension: 'seo-pro',
+  siteId: payload.siteId,
+});
+```
+
+- Key bị thiếu, bị sửa, được ký bằng key khác, hoặc phát hành cho extension khác
+  hay site khác thì không cấp quyền nào. Status của nó là `none` kèm lý do:
+  `LICENSE_MISSING`, `LICENSE_MALFORMED`, `LICENSE_BAD_SIGNATURE`,
+  `LICENSE_WRONG_EXTENSION` hoặc `LICENSE_WRONG_SITE`.
+- Key đã quá `--exp` là `expired`.
+- Không có `--limits`, key mở khoá toàn bộ extension. Có `--limits`, key chỉ mở
+  khoá các khoá được liệt kê.
+- Host không đọc license key. Việc tắt extension khi license hết hạn là quyết
+  định của extension.
+
+Hãy ưu tiên `ctx.entitlement` của host khi có. Nếu extension tự gọi về server
+của bạn để kiểm license, nó phải khai báo `http:fetch:<host>`, và admin sẽ thấy
+điều đó. Cơ chế của host không cần truy cập mạng và không cần capability nào.
+
 ## Resources
 
 - `packages/extension-sdk/src/index.ts` — toàn bộ bề mặt SDK: TypeScript type cho mọi
   extension API (`ExtensionManifest`, `HookDefinition`, `InterfaceDefinition`, …) cùng
   các helper `define*` (`defineHook`, `defineInterface`, …)
+- `packages/extension-sdk/src/entitlement.ts` — `entitlementOf`, `requireEntitlement`,
+  `entitlementFromRequest`, `verifyLicenseKey`
 - Extension mẫu: `apps/studio/src/interfaces/` (các built-in interface làm tham chiếu)

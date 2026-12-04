@@ -1,14 +1,14 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T14:59:15.675Z
+version: 4
+lastUpdated: 2026-12-04T01:01:31.352Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b65445cc77793e33
+sourceHash: bf3eb46422841383
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T14:59:15.675Z
-codeVerifiedHash: b65445cc77793e33
-codeVerifiedClaims: 42
+codeVerified: 2026-12-04T01:01:31.352Z
+codeVerifiedHash: bf3eb46422841383
+codeVerifiedClaims: 48
 ---
 
 # Điểm mở rộng nền tảng
@@ -165,6 +165,7 @@ Một `EntitlementResolver` trả lời hai câu hỏi:
 interface EntitlementResolver<TRuntime = unknown> {
   resolve(ctx: SeamContext<TRuntime>, organizationId: string | null): Promise<EntitlementSnapshot>;
   authorize(ctx: SeamContext<TRuntime>, req: AuthorizeRequest): Promise<AuthorizeDecision>;
+  extension?(ctx: SeamContext<TRuntime>, req: ExtensionEntitlementRequest): Promise<ExtensionEntitlementGrant | null>;
 }
 ```
 
@@ -172,6 +173,8 @@ interface EntitlementResolver<TRuntime = unknown> {
   các khoá mở có namespace (`sites`, `seats`, `storage.bytes`, v.v.). Mỗi giá trị
   là một số hoặc `'unlimited'`.
 - `authorize` quyết định một hành động cụ thể có được tiếp tục hay không.
+- `extension` là tuỳ chọn. Nó trả lời cho một extension trên một site. Xem
+  [Extension entitlements](#extension-entitlements).
 
 CMS không định nghĩa ý nghĩa của các khoá hay nguồn gốc của các con số. Nó chỉ
 hỏi, rồi làm theo câu trả lời.
@@ -268,6 +271,65 @@ Hướng dẫn:
 - `req.tenant.organizationId` có thể là `null`: site có thể không xác định, hoặc
   phép tra cứu đã lỗi. Hãy quyết định cài đặt của bạn làm gì trong trường hợp đó.
 - `ctx.requestId` là `null` khi ở ngoài request (cron, queue consumer).
+
+### Extension entitlements
+
+Extension đọc entitlement của chính nó lúc chạy (`ctx.entitlement`, #664). CMS
+hỏi resolver một lần cho mỗi request, theo từng site và từng extension. Nó chỉ
+giữ câu trả lời trong request đó và đưa cho extension dữ liệu thuần: status,
+tier, thời điểm hết hạn và các khoá được cấp. Phía tác giả extension được mô tả
+trong [Phát triển extension → Licensing](../contributing/extension-dev.md#licensing).
+
+```ts
+interface ExtensionEntitlementRequest { tenant: TenantRef; extension: string }
+
+interface ExtensionEntitlementGrant {
+  status: 'active' | 'grace' | 'none' | 'expired' | 'revoked';
+  tier?: string | null;
+  expiresAt?: string | null;                       // ISO-8601
+  limits?: Readonly<Record<string, LimitValue>>;  // granted keys, no prefix
+}
+```
+
+Câu trả lời đến từ đâu:
+
+| Resolver | Câu trả lời |
+|---|---|
+| Không đăng ký (tự host) | `active`, source `self-hosted`, mọi khoá được cấp và không giới hạn. Không tra cứu gì |
+| Có cài `extension()` | Grant, đã chuẩn hoá. `null` nghĩa là `none`. Một grant `active` đã quá `expiresAt` được đọc là `expired` |
+| Chỉ cài `resolve()` | Suy ra từ snapshot. `extensions.<name>` phải được liệt kê và khác 0 thì mới là `active`. Các khoá được cấp là những mục `extensions.<name>.<key>` được liệt kê |
+
+Khi đã đăng ký resolver, khoá của extension là **quyền được cấp**, không phải
+giới hạn. Khoá mà resolver không liệt kê thì không được cấp. Điều này ngược với
+`limitFor()`, và là có chủ ý, vì tính năng trả phí phải được cấp tường minh.
+
+Xử lý lỗi cũng ngược với các gate của request. **Nó fail closed:**
+
+| Implementation làm gì | CMS làm gì |
+|---|---|
+| `extension()` hoặc `resolve()` throw | Ghi log. Status `unavailable`, reason `RESOLVER_FAILED`. Không cấp quyền nào |
+| Trả về grant hoặc snapshot sai dạng | Như khi throw |
+
+`unavailable` không tắt extension. Tier miễn phí của nó vẫn hoạt động trong lúc
+resolver gặp sự cố, chỉ các khoá trả phí bị khoá. Grace khi offline là việc của
+resolver: trả `grace` từ cache của chính bạn, ví dụ trong 14 ngày.
+
+CMS chỉ tắt một extension (không gọi handler của nó) với `revoked` và `expired`:
+
+| Bề mặt | Điều gì xảy ra |
+|---|---|
+| Hook | Extension bị bỏ qua, các extension khác vẫn chạy. Một cảnh báo được ghi log |
+| MCP tool | Lời gọi thất bại với `EXTENSION_NOT_ENTITLED` |
+| Endpoint | `403 { errors: [{ code: 'EXTENSION_NOT_ENTITLED', extension, status, retryable: false }] }` |
+
+Công việc không có ngữ cảnh request thì không truyền lookup nào. Trường hợp này
+gồm job import tự dựng item service của nó, và worker agent-run. Khi đã đăng ký
+resolver, công việc đó trả `unavailable` (`NO_REQUEST_CONTEXT`). Khi chưa đăng
+ký, nó trả `active`.
+
+Code: `packages/contracts/src/platform/extension-entitlement.ts` chứa ngữ nghĩa,
+`apps/cms/src/platform/extension-entitlement.ts` resolve và memo hoá, còn
+`packages/extension-sdk/src/entitlement.ts` là adapter phía tác giả.
 
 ## Usage emitter
 

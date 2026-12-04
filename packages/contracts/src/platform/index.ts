@@ -20,6 +20,8 @@
  * handle is a type parameter that the CMS pins to its own `RuntimeContext`.
  */
 
+import type { ExtensionEntitlementGrant, ExtensionEntitlementRequest } from './extension-entitlement';
+
 /** The tenant a seam call is about. */
 export interface TenantRef {
   /** `null` on organization-plane routes, which carry no site. */
@@ -95,6 +97,13 @@ export interface EntitlementResolver<TRuntime = unknown> {
   resolve(ctx: SeamContext<TRuntime>, organizationId: string | null): Promise<EntitlementSnapshot>;
   /** Whether one concrete action may proceed. */
   authorize(ctx: SeamContext<TRuntime>, req: AuthorizeRequest): Promise<AuthorizeDecision>;
+  /**
+   * Optional (#664): one extension's entitlement on one site, with status,
+   * tier and expiry. Without it the CMS derives the answer from `resolve()`'s
+   * `extensions.<name>` keys. `null` means not entitled. See
+   * `./extension-entitlement` for the semantics, which fail closed.
+   */
+  extension?(ctx: SeamContext<TRuntime>, req: ExtensionEntitlementRequest): Promise<ExtensionEntitlementGrant | null>;
 }
 
 /** Dimension names the CMS itself passes to `authorize`. */
@@ -136,6 +145,10 @@ export function entitlementDenialBody(denial: EntitlementDenial): EntitlementDen
     ],
   };
 }
+
+// ─── Extension entitlements ───────────────────────────────────────────────────
+
+export * from './extension-entitlement';
 
 // ─── Usage ────────────────────────────────────────────────────────────────────
 

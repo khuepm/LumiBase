@@ -13,6 +13,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Check, File as FileIcon, Folder, Image as ImageIcon, Search, X } from 'lucide-react';
 import type { FileResource, FolderTreeNodeResource } from '@lumibase/sdk';
+import { fetchExtensionEntitlement } from '@/lib/extension-entitlement';
 import { registerStudioHost, type MediaKind, type MediaPickerOptions, type PickedAsset } from '@lumibase/extension-sdk';
 import { getApiClient } from '@/lib/api';
 import { getApiBaseUrl } from '@/lib/api-base';
@@ -401,7 +402,7 @@ export function MediaPickerProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
-    registerStudioHost({ openMediaPicker: open });
+    registerStudioHost({ openMediaPicker: open, getEntitlement: fetchExtensionEntitlement });
     return () => registerStudioHost(null);
   }, [open]);
 

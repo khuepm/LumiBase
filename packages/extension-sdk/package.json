@@ -17,11 +17,14 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "clean": "rm -rf .turbo dist",
-    "build": "tsup src/index.ts --format cjs,esm --dts --clean"
+    "build": "tsup src/index.ts --format cjs,esm --dts --clean",
+    "test": "vitest run"
   },
   "devDependencies": {
+    "@types/node": "^26.6.6",
+    "tsup": "^9.0.0",
     "typescript": "^5.6.2",
-    "tsup": "^9.0.0"
+    "vitest": "^5.1.1"
   },
   "files": [
     "dist"

@@ -432,6 +432,12 @@ export interface Variables {
    */
   entitlements?: Promise<import('@lumibase/contracts/platform').EntitlementSnapshot>;
   /**
+   * Memoised extension entitlements of this request, keyed by site and
+   * extension. Set lazily by `extensionEntitlementFor(c)` in
+   * `platform/extension-entitlement.ts`; never read it directly.
+   */
+  extensionEntitlements?: Map<string, Promise<import('@lumibase/contracts/platform').ExtensionEntitlementState>>;
+  /**
    * Internal response-type marker for observability/log enrichment.
    * Currently used by `adminPathGuard` (admin-setup-wizard Req 5.2) to
    * tag a request as serving the Studio HTML/asset bundle vs. a regular

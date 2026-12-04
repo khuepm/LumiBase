@@ -27,6 +27,7 @@
  */
 
 import type { Database } from '@lumibase/database';
+import type { ExtensionEntitlement } from '@lumibase/contracts/platform';
 import { guardedFetch, validateOutboundUrl } from '../services/ssrf-guard';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import {
@@ -62,6 +63,11 @@ export interface ExtensionHookContext {
   itemId?: string;
   userId?: string | null;
   siteId?: string;
+  /**
+   * This extension's entitlement on `siteId` (#664), injected by the host per
+   * call. Never present on the payload a hook returns or passes on.
+   */
+  entitlement?: ExtensionEntitlement;
 }
 
 export type HookFn = (ctx: ExtensionHookContext) => Promise<void | Record<string, unknown>>;
@@ -99,7 +105,10 @@ export interface ExtensionModule {
   mcp?: {
     tools?: Array<{
       name: string;
-      handler: (args: Record<string, unknown>, ctx: { siteId: string; runId: string | null }) => Promise<unknown>;
+      handler: (
+        args: Record<string, unknown>,
+        ctx: { siteId: string; runId: string | null; entitlement?: ExtensionEntitlement },
+      ) => Promise<unknown>;
     }>;
   };
   /** Endpoint handler — called when a request hits /extensions/:name/* */

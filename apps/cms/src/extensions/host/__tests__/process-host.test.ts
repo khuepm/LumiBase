@@ -74,6 +74,15 @@ function serve(name: string, source: string): string {
 
 const PROBE = serve('probe', PROBE_SOURCE);
 
+/** Reads the entitlement the host injected (#664) through has()/limit(). */
+const ENTITLEMENT_PROBE = serve('ent', bundle(`
+const read = async (e) => e ? { status: e.status, tier: e.tier, reports: await e.has('reports'), other: await e.has('other'), pages: await e.limit('pages') } : null;
+export default () => ({
+  hooks: { 'items.create.before': async (input) => ({ seen: await read(input.entitlement) }) },
+  mcp: { tools: [{ name: 'read', handler: async (_args, ctx) => read(ctx.entitlement) }] },
+});
+`));
+
 describe('extensionEgressWarning (#1009)', () => {
   const base = { LUMIBASE_ENV: 'production', EXTENSION_BUNDLE_ORIGINS: 'https://ext.example.com' };
   it('warns in production with extensions and no egress restriction', () => {
@@ -153,6 +162,19 @@ describe('out-of-process extension host (#990)', () => {
     expect(await hello.json()).toEqual({ hello: 'lumi', auth: null });
     const echo = await app.request('http://ext.local/echo', { method: 'POST', body: JSON.stringify({ ok: true }), headers: { 'content-type': 'application/json' } });
     expect(await echo.json()).toEqual({ ok: true });
+  }, 30_000);
+
+  it('carries ctx.entitlement across the boundary as data and rebinds has()/limit() (#664)', async () => {
+    const { bindExtensionEntitlement, stateFromGrant } = await import('@lumibase/contracts/platform');
+    const entitlement = bindExtensionEntitlement(
+      stateFromGrant({ status: 'active', tier: 'pro', limits: { reports: 1, pages: 50 } }, { siteId: 'site_a', extension: 'ent' })!,
+    );
+    const mod = await sandbox().load({ name: 'ent', bundleUrl: ENTITLEMENT_PROBE, capabilities: [], siteId: 'site_a', timeoutMs: 20_000 });
+    const expected = { status: 'active', tier: 'pro', reports: true, other: false, pages: 50 };
+    expect(await mod!.hooks!['items.create.before']!({ collection: 'posts', entitlement })).toEqual({ seen: expected });
+    expect(await mod!.mcp!.tools![0]!.handler({}, { siteId: 'site_a', runId: null, entitlement })).toEqual(expected);
+    // Absent on the way in → absent in the child (the SDK reads that as not entitled).
+    expect(await mod!.hooks!['items.create.before']!({ collection: 'posts' })).toEqual({ seen: null });
   }, 30_000);
 
   it('the trust policy still runs first: an untrusted origin never reaches a child', async () => {

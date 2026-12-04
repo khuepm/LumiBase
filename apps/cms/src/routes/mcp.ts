@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import { extensionEntitlementLookup } from '../platform/extension-entitlement';
 import { organizations } from '@lumibase/database';
 import { systemDbFor } from '../middleware/db';
 import { organizationActorFromAuth, resolveOrganizationActorRole } from '../services/organization-operations';
@@ -120,6 +121,7 @@ async function handleMcp(c: Context<AppEnv>) {
   // and resources are static manifest text, offered by capability.
   const extensionMcp = await loadSiteExtensionMcp({
     db, siteId, env: c.env, dataAccess: itemService.extensionDataAccess(),
+    entitlementFor: extensionEntitlementLookup(c, siteId),
   }).catch((err: unknown) => {
     console.error('[mcp] extension MCP surface unavailable', err instanceof Error ? err.message : String(err));
     return null;

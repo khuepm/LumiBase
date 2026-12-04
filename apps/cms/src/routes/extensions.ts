@@ -10,6 +10,13 @@ import {
   buildSandboxVerifyOptions,
 } from '../services/extension-verifier';
 import { formatSafeError } from '@lumibase/contracts/utils';
+import {
+  extensionEntitlementDeniedBody,
+  isDisablingStatus,
+  toExtensionEntitlementState,
+  type ExtensionEntitlementState,
+} from '@lumibase/contracts/platform';
+import { extensionEntitlementFor } from '../platform/extension-entitlement';
 
 export const extensionsRouter = new Hono<AppEnv>();
 
@@ -112,6 +119,33 @@ extensionsRouter.delete('/:id', adminOnly, async (c) => {
 });
 
 /**
+ * Entitlement of one installed extension on the ACTIVE site (#664), for Studio
+ * UI extensions (`getStudioHost().getEntitlement()`). The site is the one the
+ * tenant middleware resolved for this principal, so a UI extension can never
+ * read another site's entitlement; an extension not installed on this site is
+ * 404. Same gate as the extension list the Studio loads UI bundles from.
+ *
+ * Registered before the endpoint mount: `GET /entitlements/:name` therefore
+ * is never forwarded to an endpoint extension named `entitlements`.
+ */
+extensionsRouter.get('/entitlements/:name', adminOnly, async (c) => {
+  const denied = await requireExtensionPermission(c, 'read');
+  if (denied) return denied;
+  const name = c.req.param('name');
+  const siteId = c.get('siteId');
+  const [ext] = await c.get('db')
+    .select({ name: extensions.name })
+    .from(extensions)
+    .where(and(eq(extensions.siteId, siteId), eq(extensions.name, name)))
+    .limit(1);
+  if (!ext) {
+    return c.json({ errors: [{ code: 'NOT_FOUND', message: `Extension "${name}" is not installed on this site.` }] }, 404);
+  }
+  c.header('Cache-Control', 'no-store');
+  return c.json({ data: toExtensionEntitlementState(await extensionEntitlementFor(c, ext.name, siteId)) });
+});
+
+/**
  * Dynamic endpoint mount — forwards requests to extension-provided Hono sub-apps.
  *
  * Extensions of type `endpoint` may export a `handler(app)` function that mounts
@@ -137,6 +171,13 @@ extensionsRouter.all('/:name/*', adminOnly, async (c) => {
 
   if (!ext || ext.type !== 'endpoint') {
     return c.json({ errors: [{ code: 'NOT_FOUND', message: `Extension "${name}" not found or not enabled.` }] }, 404);
+  }
+
+  // Entitlement (#664): a revoked or expired extension is disabled by the
+  // host — not loaded, handler not called — with a clear, non-retryable error.
+  const entitlement = await extensionEntitlementFor(c, ext.name, siteId);
+  if (isDisablingStatus(entitlement.status)) {
+    return c.json(extensionEntitlementDeniedBody(entitlement), 403);
   }
 
   // Load via sandbox.
@@ -171,16 +212,33 @@ extensionsRouter.all('/:name/*', adminOnly, async (c) => {
   // capability-checked ctx is the only supported way to reach host resources.
   // Before this, `c.env` (every secret binding) and the raw Authorization /
   // Cookie headers reached the handler despite the comment saying otherwise.
-  return subApp.fetch(extensionRequest(subUrl, c.req.raw), {}, undefined);
+  return subApp.fetch(extensionRequest(subUrl, c.req.raw, entitlement), {}, undefined);
 });
 
 /** Headers that carry the caller's credentials; never handed to an extension. */
 const CREDENTIAL_HEADERS = ['authorization', 'cookie', 'proxy-authorization', 'x-lumi-api-key'];
 
+/**
+ * Header carrying the extension's entitlement to an endpoint handler (#664),
+ * as base64url JSON of `ExtensionEntitlementState`. Read it with
+ * `entitlementFromRequest()` from `@lumibase/extension-sdk`. Whatever the
+ * caller sent under this name is dropped: only the host sets it.
+ */
+export const EXTENSION_ENTITLEMENT_HEADER = 'x-lumi-extension-entitlement';
+
+function encodeEntitlementHeader(state: ExtensionEntitlementState): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(toExtensionEntitlementState(state)));
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
 /** A copy of `raw` addressed to `url`, without credential headers. */
-export function extensionRequest(url: URL, raw: Request): Request {
+export function extensionRequest(url: URL, raw: Request, entitlement?: ExtensionEntitlementState): Request {
   const headers = new Headers(raw.headers);
   for (const header of CREDENTIAL_HEADERS) headers.delete(header);
+  headers.delete(EXTENSION_ENTITLEMENT_HEADER);
+  if (entitlement) headers.set(EXTENSION_ENTITLEMENT_HEADER, encodeEntitlementHeader(entitlement));
   const hasBody = raw.method !== 'GET' && raw.method !== 'HEAD';
   return new Request(url.toString(), {
     method: raw.method,

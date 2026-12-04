@@ -24,6 +24,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Hono } from 'hono';
+import { bindExtensionEntitlement, parseExtensionEntitlementState } from '@lumibase/contracts/platform';
 import type { ChildMessage, ParentMessage, ModuleShape, SerializedResponse } from './protocol';
 
 const scope = new AsyncLocalStorage<string>();
@@ -76,6 +77,18 @@ function shapeOf(mod: Record<string, unknown>): ModuleShape {
   return { hooks, tools, handler: typeof mod.handler === 'function', cdc };
 }
 
+/**
+ * The entitlement (#664) arrives as data; give it `has()`/`limit()` back.
+ * Anything that does not parse is dropped, so the extension reads "absent"
+ * (and the SDK adapter treats that as not entitled).
+ */
+function withBoundEntitlement<T>(arg: T): T {
+  if (!arg || typeof arg !== 'object' || !('entitlement' in arg)) return arg;
+  const { entitlement, ...rest } = arg as Record<string, unknown>;
+  const state = parseExtensionEntitlementState(entitlement);
+  return (state ? { ...rest, entitlement: bindExtensionEntitlement(state) } : rest) as T;
+}
+
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -85,13 +98,13 @@ async function invoke(message: Extract<ParentMessage, { t: 'invoke' }>): Promise
   if (message.kind === 'hook') {
     const fn = (loaded.hooks as Record<string, (arg: unknown) => unknown> | undefined)?.[message.event];
     if (typeof fn !== 'function') return undefined;
-    return fn(message.arg);
+    return fn(withBoundEntitlement(message.arg));
   }
   if (message.kind === 'mcp') {
     const tool = (loaded.mcp as { tools?: Array<{ name: string; handler: (a: unknown, c: unknown) => unknown }> } | undefined)
       ?.tools?.find((t) => t.name === message.tool);
     if (!tool) throw new Error(`Tool "${message.tool}" is not exported.`);
-    return tool.handler(message.args, message.ctx);
+    return tool.handler(message.args, withBoundEntitlement(message.ctx));
   }
   if (message.kind === 'cdc') {
     const handler = (loaded.cdcSubscriber as { handler?: (i: unknown) => unknown } | undefined)?.handler;

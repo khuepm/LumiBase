@@ -3,6 +3,7 @@ import type { AppEnv, AuthPrincipal } from '../env';
 import type { MagicContext } from './permission-dsl';
 import { ItemService, type ItemServiceDeps } from './item-service';
 import { resolveNegativeTtl } from './negative-cache';
+import { extensionEntitlementLookup } from '../platform/extension-entitlement';
 import { PermissionService } from './permission-service';
 import { effectivePublicationState } from './publication-state';
 
@@ -128,6 +129,7 @@ export function itemServiceForRequest(
     realtime: runtime.realtime,
     realtimeNamespace,
     extensionEnv: c.env as unknown as Record<string, unknown>,
+    extensionEntitlements: extensionEntitlementLookup(c, siteId),
     keyProvider: runtime.keys,
     encryptionKey:
       c.env.ENCRYPTION_KEY || (typeof process !== 'undefined' ? process.env.ENCRYPTION_KEY : undefined),

@@ -1,11 +1,11 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T16:54:45.327Z
+version: 4
+lastUpdated: 2026-12-04T01:01:31.279Z
 sourceLang: en
-contentHash: b7103310614498d6
-codeVerified: 2026-11-15T16:54:45.327Z
-codeVerifiedHash: b7103310614498d6
-codeVerifiedClaims: 2
+contentHash: 72ee6161b03af5e7
+codeVerified: 2026-12-04T01:01:31.279Z
+codeVerifiedHash: 72ee6161b03af5e7
+codeVerifiedClaims: 4
 ---
 
 # Extension Development Guide
@@ -244,9 +244,123 @@ or configure the transport purely by env. Full reference:
 [`features/email-service.md`](../features/email-service.md). Working example:
 [`examples/extension-email-setup`](../../../examples/extension-email-setup/README.md).
 
+## Licensing
+
+A paid extension needs to know at run time whether it may unlock its paid
+features on the site it is running for. The host tells it on every call, so no
+secret ships in the bundle. Two sources exist. Both arrive in the same shape:
+
+| Source | Who answers | When |
+|---|---|---|
+| Host entitlement (`ctx.entitlement`) | The CMS, from the operator's entitlements resolver | Always injected on CMS versions that have it |
+| License key (`verifyLicenseKey`) | The extension, offline, from a key you signed | Sites without a marketplace (bring your own license) |
+
+### Reading the host entitlement
+
+| Surface | Where the entitlement is |
+|---|---|
+| Hook | `entitlement` on the hook payload |
+| MCP tool | `ctx.entitlement`, the handler's second argument |
+| Endpoint | The `x-lumi-extension-entitlement` request header. Read it with `entitlementFromRequest(c.req.raw)` |
+| Studio UI extension | `await getUiEntitlement('<extension-name>')`. It reads only the site active in the Studio |
+
+Always read it through the SDK adapter. The adapter fails closed: on an older
+CMS without `ctx.entitlement`, or on malformed data, nothing is granted, and its
+methods never throw:
+
+```ts
+import { entitlementOf, requireEntitlement } from '@lumibase/extension-sdk';
+
+export default () => ({
+  hooks: {
+    'items.create.before': async (payload) => {
+      // The host puts the entitlement on the hook payload, next to siteId and item.
+      const ent = entitlementOf(payload, { extension: 'seo-pro' });
+      if (ent.tier === 'pro' && (await ent.has('ai-rewrite'))) {
+        // paid path
+      }
+      const maxPages = await ent.limit('pages'); // number | 'unlimited'; 0 when not granted
+      await requireEntitlement(ent, 'reports'); // throws EntitlementError (ENTITLEMENT_REQUIRED)
+    },
+  },
+});
+```
+
+The entitlement has this shape: `{ status, source, scope: { siteId, extension }, tier, expiresAt, limits, unrestricted, reason }`,
+plus `entitled`, `has(feature)` and `limit(dimension)`.
+
+| `status` | Meaning | Does the host call the extension? |
+|---|---|---|
+| `active` | Entitled | Yes |
+| `grace` | Entitled on a cached answer while the authority is unreachable | Yes |
+| `none` | Not entitled. Use this for the free tier of a bundle that serves free and paid tiers | Yes, nothing granted |
+| `unavailable` | The resolver failed, or the host is too old. Fails closed | Yes, nothing granted |
+| `expired`, `revoked` | The entitlement ended | **No.** The host skips the extension |
+
+What the host does for a `revoked` or `expired` extension:
+
+- **Hooks:** the extension is not loaded and its handler is not called. Other extensions still run.
+- **MCP tools:** the call fails with `EXTENSION_NOT_ENTITLED`.
+- **Endpoints:** the host answers `403` with `{ errors: [{ code: 'EXTENSION_NOT_ENTITLED', extension, status, retryable: false }] }`.
+
+Your extension never has to handle this case itself, and it never crashes because of it.
+
+On a self-hosted CMS with no entitlements resolver, every extension is
+`active` with source `self-hosted`, and every key is granted. That is the
+contract's default, so free and paid features both work there. Once an
+operator registers a resolver, a key is granted only if the resolver lists it.
+An unknown key is `false`. The resolver side is described in
+[Platform extension points](../architecture/platform-extension-points.md#extension-entitlements).
+
+The entitlement is scoped to the site of the current request and to your
+extension. The host resolves it once per request and caches it only for that
+request, so a revocation takes effect on the next request. It works the same on
+Cloudflare Workers and Node, in process or in the out-of-process host.
+
+### Bring your own license (offline keys)
+
+Issue keys with the same Ed25519 key pair you use to sign bundles:
+
+```bash
+lumibase-ext keygen --key-id acme-licensing --out ./keys
+lumibase-ext license --key ./keys/acme-licensing.key.pem --ext seo-pro \
+  --tier pro --sites site_abc --exp 2027-12-31T00:00:00Z --limits '{"reports":"unlimited"}'
+# prints lbl1.<payload>.<signature>
+```
+
+The site admin enters the key in your extension's settings. The extension
+ships only the **public** key and verifies the license offline:
+
+```ts
+import { verifyLicenseKey } from '@lumibase/extension-sdk';
+
+const ent = await verifyLicenseKey(licenseKey /* from your extension's settings */, {
+  publicKey: ACME_LICENSING_PUBLIC_KEY_PEM, // public, safe to bundle
+  extension: 'seo-pro',
+  siteId: payload.siteId,
+});
+```
+
+- A key that is missing, tampered with, signed by another key, or issued for
+  another extension or another site grants nothing. Its status is `none` with a
+  reason: `LICENSE_MISSING`, `LICENSE_MALFORMED`, `LICENSE_BAD_SIGNATURE`,
+  `LICENSE_WRONG_EXTENSION` or `LICENSE_WRONG_SITE`.
+- A key past `--exp` is `expired`.
+- Without `--limits`, a key unlocks the whole extension. With `--limits`, it
+  unlocks only the listed keys.
+- The host does not read license keys. Disabling the extension on an expired
+  license is your extension's decision.
+
+Prefer the host's `ctx.entitlement` when it is available. If your extension
+calls its own server to check a license, it has to declare
+`http:fetch:<host>`, and the admin sees that. The host's mechanism needs no
+network access and no capability.
+
 ## Resources
 
 - `packages/extension-sdk/src/index.ts` — the whole SDK surface: TypeScript types for
   every extension API (`ExtensionManifest`, `HookDefinition`, `InterfaceDefinition`, …)
   plus the `define*` helpers (`defineHook`, `defineInterface`, …)
+- `packages/extension-sdk/src/entitlement.ts` — `entitlementOf`, `requireEntitlement`,
+  `entitlementFromRequest`, `verifyLicenseKey`
 - Example extensions: `apps/studio/src/interfaces/` (built-in interfaces as reference)

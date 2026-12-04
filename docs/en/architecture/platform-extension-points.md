@@ -1,11 +1,11 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T14:59:15.675Z
+version: 4
+lastUpdated: 2026-12-04T01:01:31.352Z
 sourceLang: en
-contentHash: b65445cc77793e33
-codeVerified: 2026-11-15T14:59:15.675Z
-codeVerifiedHash: b65445cc77793e33
-codeVerifiedClaims: 42
+contentHash: bf3eb46422841383
+codeVerified: 2026-12-04T01:01:31.352Z
+codeVerifiedHash: bf3eb46422841383
+codeVerifiedClaims: 48
 ---
 
 # Platform extension points
@@ -161,6 +161,7 @@ An `EntitlementResolver` answers two questions:
 interface EntitlementResolver<TRuntime = unknown> {
   resolve(ctx: SeamContext<TRuntime>, organizationId: string | null): Promise<EntitlementSnapshot>;
   authorize(ctx: SeamContext<TRuntime>, req: AuthorizeRequest): Promise<AuthorizeDecision>;
+  extension?(ctx: SeamContext<TRuntime>, req: ExtensionEntitlementRequest): Promise<ExtensionEntitlementGrant | null>;
 }
 ```
 
@@ -168,6 +169,8 @@ interface EntitlementResolver<TRuntime = unknown> {
   open, namespaced keys (`sites`, `seats`, `storage.bytes`, and so on). Each
   value is a number or `'unlimited'`.
 - `authorize` decides whether one concrete action may proceed.
+- `extension` is optional. It answers for one extension on one site. See
+  [Extension entitlements](#extension-entitlements).
 
 The CMS does not define what the keys mean or where the numbers come from. It
 only asks, and acts on the answer.
@@ -265,6 +268,68 @@ Guidelines:
 - `req.tenant.organizationId` can be `null`: the site may be unknown, or the
   lookup may have failed. Decide what your implementation does in that case.
 - `ctx.requestId` is `null` outside a request (cron, queue consumers).
+
+### Extension entitlements
+
+Extensions read their own entitlement at run time (`ctx.entitlement`, #664).
+The CMS asks the resolver once per request for each site and extension. It
+keeps the answer only for that request and hands the extension plain data:
+status, tier, expiry and granted keys. The author side is described in
+[Extension development → Licensing](../contributing/extension-dev.md#licensing).
+
+```ts
+interface ExtensionEntitlementRequest { tenant: TenantRef; extension: string }
+
+interface ExtensionEntitlementGrant {
+  status: 'active' | 'grace' | 'none' | 'expired' | 'revoked';
+  tier?: string | null;
+  expiresAt?: string | null;                       // ISO-8601
+  limits?: Readonly<Record<string, LimitValue>>;  // granted keys, no prefix
+}
+```
+
+Where the answer comes from:
+
+| Resolver | Answer |
+|---|---|
+| None registered (self-hosted) | `active`, source `self-hosted`, every key granted and unlimited. No lookup |
+| Implements `extension()` | The grant, normalised. `null` means `none`. An `active` grant past `expiresAt` reads as `expired` |
+| Implements only `resolve()` | Derived from the snapshot. `extensions.<name>` must be listed and non-zero for `active`. Granted keys are the listed `extensions.<name>.<key>` entries |
+
+Once a resolver is registered, extension keys are **grants**, not limits. A key
+the resolver does not list is not granted. This is the opposite of
+`limitFor()`, on purpose, because a paid feature must be granted explicitly.
+
+Failure handling is also the opposite of the request gates. **It fails closed:**
+
+| What the implementation does | What the CMS does |
+|---|---|
+| `extension()` or `resolve()` throws | Logs it. Status `unavailable`, reason `RESOLVER_FAILED`. Nothing is granted |
+| It returns a malformed grant or snapshot | Same as a throw |
+
+`unavailable` does not disable the extension. Its free tier keeps working
+during a resolver outage, and only its paid keys are locked. Offline grace is
+the resolver's job: answer `grace` from your own cache, for example for 14
+days.
+
+The CMS disables an extension (does not call its handler) only for `revoked`
+and `expired`:
+
+| Surface | What happens |
+|---|---|
+| Hooks | The extension is skipped, and other extensions still run. A warning is logged |
+| MCP tools | The call fails with `EXTENSION_NOT_ENTITLED` |
+| Endpoints | `403 { errors: [{ code: 'EXTENSION_NOT_ENTITLED', extension, status, retryable: false }] }` |
+
+Work without a request context passes no lookup. This covers an import job
+that builds its own item service, and the agent-run worker. With a resolver
+registered, that work answers `unavailable` (`NO_REQUEST_CONTEXT`). Without
+one, it answers `active`.
+
+Code: `packages/contracts/src/platform/extension-entitlement.ts` holds the
+semantics, `apps/cms/src/platform/extension-entitlement.ts` resolves and
+memoises, and `packages/extension-sdk/src/entitlement.ts` is the author-side
+adapter.
 
 ## Usage emitter
 

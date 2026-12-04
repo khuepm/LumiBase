@@ -1,4 +1,5 @@
 import { publicLLMFailure } from '../services/llm-provider';
+import { extensionEntitlementLookup } from '../platform/extension-entitlement';
 import { aiApprovals, aiConversations, aiMessages } from '@lumibase/database';
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
@@ -174,6 +175,7 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
   // know the site's extension tools exactly as the one that parked it did.
   const externalTools = await siteExternalToolRegistry({
     db, siteId, env: c.env, dataAccess: itemService.extensionDataAccess(),
+    entitlementFor: extensionEntitlementLookup(c, siteId),
   });
 
   return new AISecureHarness({

@@ -1051,6 +1051,12 @@ export function legacyRest() {
           body: JSON.stringify(patch),
         }),
       delete: (id: string) => client.rawRequest<null>(`/api/v1/extensions/${id}`, { method: "DELETE" }),
+      /**
+       * Entitlement of an installed extension on the active site (#664).
+       * The shape is `ExtensionEntitlementState` from `@lumibase/contracts/platform`.
+       */
+      entitlement: (name: string) =>
+        client.rawRequest<Record<string, unknown>>(`/api/v1/extensions/entitlements/${encodeURIComponent(name)}`),
     };
 
     const access = {

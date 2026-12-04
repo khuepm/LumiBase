@@ -32,6 +32,7 @@
  * Node built-ins are imported by a variable specifier, so the Workers bundle
  * never pulls in `node:child_process`.
  */
+import { toExtensionEntitlementState, type ExtensionEntitlementState } from '@lumibase/contracts/platform';
 import type { ChildMessage, Invocation, ModuleShape, ParentMessage, SerializedResponse } from './protocol';
 
 export type ExtensionRuntimeKind = 'in-process' | 'process';
@@ -335,12 +336,22 @@ export function extensionProcessCount(): number {
 export function remoteModule(proc: ExtensionProcess, dispatch: CtxDispatch) {
   const hooks: Record<string, (arg: unknown) => Promise<void | Record<string, unknown>>> = {};
   for (const event of proc.shape.hooks) {
-    hooks[event] = async (arg) => (await proc.invoke({ kind: 'hook', event, arg }, dispatch)) as void | Record<string, unknown>;
+    hooks[event] = async (arg) =>
+      (await proc.invoke({ kind: 'hook', event, arg: withEntitlementAsData(arg) }, dispatch)) as void | Record<string, unknown>;
   }
   const tools = proc.shape.tools.map((tool) => ({
     name: tool,
-    handler: (args: Record<string, unknown>, ctx: { siteId: string; runId: string | null }) =>
-      proc.invoke({ kind: 'mcp', tool, args, ctx }, dispatch),
+    handler: (args: Record<string, unknown>, ctx: { siteId: string; runId: string | null; entitlement?: ExtensionEntitlementState }) =>
+      proc.invoke({
+        kind: 'mcp',
+        tool,
+        args,
+        ctx: {
+          siteId: ctx.siteId,
+          runId: ctx.runId,
+          ...(ctx.entitlement ? { entitlement: toExtensionEntitlementState(ctx.entitlement) } : {}),
+        },
+      }, dispatch),
   }));
   const handler = proc.shape.handler
     ? (app: unknown) => {
@@ -364,4 +375,14 @@ export function remoteModule(proc: ExtensionProcess, dispatch: CtxDispatch) {
       }
     : undefined;
   return { hooks, mcp: { tools }, handler, cdcSubscriber };
+}
+
+/**
+ * A hook payload whose `entitlement` (#664) is reduced to data: its methods
+ * cannot be structured-cloned, and the child binds them again.
+ */
+function withEntitlementAsData(arg: unknown): unknown {
+  if (!arg || typeof arg !== 'object' || !('entitlement' in arg)) return arg;
+  const { entitlement, ...rest } = arg as { entitlement?: ExtensionEntitlementState } & Record<string, unknown>;
+  return entitlement ? { ...rest, entitlement: toExtensionEntitlementState(entitlement) } : rest;
 }

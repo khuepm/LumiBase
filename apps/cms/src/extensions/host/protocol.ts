@@ -1,5 +1,7 @@
 /** IPC messages between the extension process host and its child (#990). */
 
+import type { ExtensionEntitlementState } from '@lumibase/contracts/platform';
+
 export interface ModuleShape {
   hooks: string[];
   tools: string[];
@@ -22,7 +24,13 @@ export interface SerializedResponse {
 
 export type Invocation =
   | { kind: 'hook'; event: string; arg: unknown }
-  | { kind: 'mcp'; tool: string; args: Record<string, unknown>; ctx: { siteId: string; runId: string | null } }
+  | {
+      kind: 'mcp';
+      tool: string;
+      args: Record<string, unknown>;
+      /** `entitlement` crosses as data; the child adds `has()`/`limit()` back (#664). */
+      ctx: { siteId: string; runId: string | null; entitlement?: ExtensionEntitlementState };
+    }
   | { kind: 'http'; request: SerializedRequest }
   | { kind: 'cdc'; events: unknown[]; ctx: { siteId: string; config: Record<string, unknown> } };
 

@@ -28,6 +28,11 @@ import type { extensions as extensionsTable } from '@lumibase/database';
 import type { InferSelectModel } from 'drizzle-orm';
 import { ExtensionSandbox, type ExtensionHookContext } from './sandbox';
 import { formatSafeError } from '@lumibase/contracts/utils';
+import { bindExtensionEntitlement, isDisablingStatus } from '@lumibase/contracts/platform';
+import {
+  contextlessExtensionEntitlementLookup,
+  type ExtensionEntitlementLookup,
+} from '../platform/extension-entitlement';
 
 type ExtensionRow = InferSelectModel<typeof extensionsTable>;
 
@@ -97,6 +102,12 @@ export class HookDispatcher {
     private readonly extensions: ExtensionRow[],
     private readonly hookTimeoutMs: number = DEFAULT_HOOK_TIMEOUT_MS,
     private readonly verifyOptionsFor?: HookVerifyOptionsFor,
+    /**
+     * Entitlement of each extension for the request's site (#664). Without
+     * one, the context-free lookup answers (self-hosted: active; with a
+     * resolver registered: unavailable, i.e. nothing granted).
+     */
+    private readonly entitlementFor?: ExtensionEntitlementLookup,
   ) {}
 
   /**
@@ -139,21 +150,39 @@ export class HookDispatcher {
       });
     }
 
+    const entitlementFor =
+      this.entitlementFor ?? (ctx.siteId ? contextlessExtensionEntitlementLookup(ctx.siteId) : null);
+
     for (const ext of targets) {
+      // Entitlement first (#664): a revoked or expired extension is not even
+      // loaded, and its handler is never called — the host disables it rather
+      // than leaving the extension to notice and crash.
+      const state = entitlementFor ? await entitlementFor(ext.name) : null;
+      if (state && isDisablingStatus(state.status)) {
+        console.warn(
+          `[hook-dispatcher] skipped extension "${ext.name}" for ${event}: entitlement is ${state.status} on site ${state.scope.siteId}`,
+        );
+        continue;
+      }
+
       const mod = await ext.load();
 
       if (!mod?.hooks?.[event]) continue;
 
       try {
         const result = await withTimeout(
-          Promise.resolve(mod.hooks[event]!(current)),
+          Promise.resolve(
+            mod.hooks[event]!(state ? { ...current, entitlement: bindExtensionEntitlement(state) } : current),
+          ),
           event,
           ext.name,
           this.hookTimeoutMs,
         );
-        // Before hooks: merge returned object into context.
+        // Before hooks: merge returned object into context. The entitlement is
+        // per extension and never carried into the next one's payload.
         if (event.endsWith('.before') && result && typeof result === 'object') {
-          current = { ...current, ...result };
+          const { entitlement: _entitlement, ...rest } = result as Record<string, unknown>;
+          current = { ...current, ...rest };
         }
       } catch (err) {
         if (event.endsWith('.before')) {

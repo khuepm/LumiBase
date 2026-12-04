@@ -17,4 +17,11 @@ export {
   seamContextFor,
   tenantRefFor,
 } from './request';
+export {
+  contextlessExtensionEntitlementLookup,
+  extensionEntitlementFor,
+  extensionEntitlementLookup,
+  resolveExtensionEntitlement,
+} from './extension-entitlement';
+export type { ExtensionEntitlementLookup } from './extension-entitlement';
 export type { CmsSeamContext, PlatformSeamName, PlatformSeams } from './types';

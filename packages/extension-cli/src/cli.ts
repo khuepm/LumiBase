@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { dev } from './commands/dev';
 import { keygen } from './commands/keygen';
+import { license } from './commands/license';
 import { sign } from './commands/sign';
 import { verify } from './commands/verify';
 
@@ -10,6 +11,7 @@ import { verify } from './commands/verify';
  *   lumibase-ext keygen --key-id <id> [--out ./keys] [--official]
  *   lumibase-ext sign   --bundle <path> --key <path> --key-id <id>
  *   lumibase-ext verify --bundle <path> --pub <path>
+ *   lumibase-ext license --key <path> --ext <name> [--tier] [--sites] [--exp] [--limits]   (BYOL license key)
  *   lumibase-ext dev    [--dir .] [--port 4790] [--site <id>]   (hot reload; local dev only)
  */
 
@@ -45,12 +47,15 @@ async function main(): Promise<void> {
     case 'verify':
       await verify(args);
       break;
+    case 'license':
+      license(args);
+      break;
     case 'dev':
       await dev(args);
       break;
     default:
       process.stderr.write(
-        'Usage: lumibase-ext <keygen|sign|verify|dev> [--flags]\n',
+        'Usage: lumibase-ext <keygen|sign|verify|license|dev> [--flags]\n',
       );
       process.exitCode = 1;
   }

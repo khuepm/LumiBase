@@ -2,6 +2,7 @@
  * Extension authoring SDK. See `docs/features/extensions-system.md` for the
  * capability model. The runtime loader lives in `apps/cms/src/extensions/`.
  */
+import { entitlementOf, unavailableState, type ExtensionEntitlement, type ExtensionEntitlementState } from './entitlement';
 export type ExtensionType =
   | 'hook'
   | 'endpoint'
@@ -35,6 +36,12 @@ export interface HookContext {
   /** Sandboxed fetch; only hosts declared in `capabilities` resolve. */
   readonly fetch: typeof fetch;
   readonly errors: { ValidationError: new (msg: string) => Error };
+  /**
+   * This extension's entitlement on `siteId` (#664), injected by the host on
+   * every call. Absent on a CMS without #664 — read it through
+   * {@link entitlementOf}, which treats "absent" as not entitled.
+   */
+  readonly entitlement?: ExtensionEntitlement;
 }
 
 export interface HookDefinition<TPayload = unknown> {
@@ -177,6 +184,8 @@ export interface ExtensionToolContext {
   readonly siteId: string;
   /** The governed run this call belongs to. */
   readonly runId: string | null;
+  /** This extension's entitlement on `siteId` (#664); see {@link HookContext.entitlement}. */
+  readonly entitlement?: ExtensionEntitlement;
 }
 
 export interface ExtensionToolDefinition<TArgs extends Record<string, unknown> = Record<string, unknown>> {
@@ -324,6 +333,11 @@ export interface MediaPickerOptions {
 export interface StudioHost {
   /** Resolves to the chosen assets, or `null` when the editor cancels. */
   openMediaPicker(options?: MediaPickerOptions): Promise<PickedAsset[] | null>;
+  /**
+   * The entitlement of an installed extension on the ACTIVE site (#664).
+   * Optional: older Studios do not provide it. Use {@link getUiEntitlement}.
+   */
+  getEntitlement?(extension: string): Promise<ExtensionEntitlementState>;
 }
 
 const STUDIO_HOST_KEY = '__lumibaseStudioHost__';
@@ -336,6 +350,24 @@ const STUDIO_HOST_KEY = '__lumibaseStudioHost__';
 export function getStudioHost(): StudioHost | null {
   const host = (globalThis as Record<string, unknown>)[STUDIO_HOST_KEY];
   return host && typeof (host as StudioHost).openMediaPicker === 'function' ? (host as StudioHost) : null;
+}
+
+/**
+ * The entitlement of `extension` on the Studio's active site (#664), for UI
+ * extensions. Fails closed: outside the Studio, on a Studio without the
+ * service, or when the call fails, the answer is `unavailable` and nothing is
+ * granted. Never another site's answer: the host only reads the active site.
+ */
+export async function getUiEntitlement(extension: string): Promise<ExtensionEntitlement> {
+  const host = getStudioHost();
+  if (!host || typeof host.getEntitlement !== 'function') {
+    return entitlementOf(undefined, { extension, reason: 'HOST_UNSUPPORTED' });
+  }
+  try {
+    return entitlementOf({ entitlement: await host.getEntitlement(extension) }, { extension });
+  } catch {
+    return entitlementOf({ entitlement: unavailableState({ siteId: '', extension }, 'HOST_ERROR') }, { extension });
+  }
 }
 
 /** Studio-internal: install (or clear with `null`) the host services. */
@@ -514,3 +546,5 @@ export function defineDashboardWidget<TConfig extends Record<string, unknown> = 
   }
   return def;
 }
+
+export * from './entitlement';

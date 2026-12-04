@@ -1,11 +1,11 @@
 ---
-version: 68
-lastUpdated: 2026-12-01T01:39:10.059Z
+version: 69
+lastUpdated: 2026-12-04T01:01:31.552Z
 sourceLang: en
-contentHash: ec2ac0ecfeb9a915
-codeVerified: 2026-12-01T01:39:10.059Z
-codeVerifiedHash: ec2ac0ecfeb9a915
-codeVerifiedClaims: 766
+contentHash: 18efaaaa555a6ab5
+codeVerified: 2026-12-04T01:01:31.552Z
+codeVerifiedHash: 18efaaaa555a6ab5
+codeVerifiedClaims: 768
 ---
 
 # Hono API Specification — LumiBase
@@ -1674,6 +1674,8 @@ hard-deletes `items` + `revisions` while **preserving** the tamper-evident
 | `POST` | `/api/v1/extensions/:id/disable` | Disable extension |
 | `POST` | `/api/v1/extensions/:id/capabilities` | Grant capabilities |
 | `GET` | `/api/v1/extensions/ui/manifest` | UI manifest for dynamic Studio import |
+| `GET` | `/api/v1/extensions/entitlements/:name` | Entitlement of an installed extension on the active site (#664). Admin with `extensions:read`. `404` if not installed on this site |
+| `ALL` | `/api/v1/extensions/:name/*` | Endpoint extension mount. `403 EXTENSION_NOT_ENTITLED` when its entitlement is `revoked` or `expired` |
 
 **Signing & official extensions.** Every install/load path (marketplace install,
 generic CRUD `POST /extensions`, the dynamic endpoint mount, and hook dispatch)
@@ -1696,6 +1698,18 @@ verified on install and stored on the row, and every later load verifies
 against it. A change to any of these fields re-verifies like a new bundle.
 Without them, a site under the `require` policy answers
 `400 SIGNATURE_REQUIRED` and names the missing fields (B228).
+
+**Entitlements (#664).** Hooks, MCP tools and endpoint extensions receive their
+entitlement for the request's site: `ctx.entitlement` on hooks and tools, and
+the host-set `x-lumi-extension-entitlement` header on endpoints. The header is
+base64url JSON, and any value the caller sends under that name is dropped. A
+`revoked` or `expired` extension is not called. The endpoint mount then answers:
+
+```json
+{ "errors": [{ "code": "EXTENSION_NOT_ENTITLED", "message": "…", "extension": "seo-pro", "status": "revoked", "retryable": false }] }
+```
+
+Semantics: [Platform extension points → Extension entitlements](../architecture/platform-extension-points.md#extension-entitlements).
 
 ---
 
