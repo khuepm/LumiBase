@@ -195,10 +195,26 @@ export interface Bindings {
   LUMIBASE_NEGATIVE_CACHE_TTL?: string;
   /** Delivery API IP rate limit (req/min). Default 1200; `0` = off. */
   LUMIBASE_DELIVER_RATE_LIMIT?: string;
+  /** Inbound deployment webhook IP rate limit (req/min). Default 600; `0` = off. */
+  LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT?: string;
   /** Authenticated API rate limit (req/min per principal). Default 600; `0` = off. */
   LUMIBASE_API_RATE_LIMIT?: string;
   /** /api/v1/ai/* rate limit per client IP per site, req/min (default 300; `0` = off). Runs before auth (#564). */
   LUMIBASE_AI_IP_RATE_LIMIT?: string;
+  /** ActivityPub inbox (`POST /api/ap/inbox`) rate limit per client IP, req/min (default 300; `0` = off). */
+  LUMIBASE_AP_INBOX_RATE_LIMIT?: string;
+  /** Outbound ActivityPub actor/key fetches per remote host per minute, a politeness ceiling (default 300; `0` = no cap). */
+  LUMIBASE_AP_FETCH_PER_HOST?: string;
+  /** Outbound ActivityPub fetches for unverified inbox requests, whole deployment, per minute (default 1000; `0` = no cap). */
+  LUMIBASE_AP_FETCH_GLOBAL?: string;
+  /** ActivityPub followers per site (default 20000; `0` = no cap). */
+  LUMIBASE_AP_MAX_FOLLOWERS?: string;
+  /** ActivityPub followers per site from one domain, subdomains included (default 1000; `0` = no cap). */
+  LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST?: string;
+  /** Member magic links per email address per UTC day (default 10; `0` = no cap). */
+  LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY?: string;
+  /** Member magic links per site per hour (default 500; `0` = no cap). */
+  LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY?: string;
   /** Debounce window (seconds) for API-key `lastUsedAt` writes. Default 60; `0` = touch every request. */
   LUMIBASE_APIKEY_TOUCH_INTERVAL?: string;
   /** Max JSON request body in bytes for the app-level guard. Default 1 MiB. */

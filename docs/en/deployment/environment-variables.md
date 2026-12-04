@@ -1,11 +1,11 @@
 ---
-version: 23
-lastUpdated: 2026-11-16T20:34:21.726Z
+version: 34
+lastUpdated: 2026-12-04T23:36:42.120Z
 sourceLang: en
-contentHash: 58d9b567a0d582fc
-codeVerified: 2026-11-16T20:34:21.726Z
-codeVerifiedHash: 58d9b567a0d582fc
-codeVerifiedClaims: 98
+contentHash: b2cb039274d074c3
+codeVerified: 2026-12-04T23:36:42.120Z
+codeVerifiedHash: b2cb039274d074c3
+codeVerifiedClaims: 120
 ---
 
 # Environment Variables Reference
@@ -48,7 +48,15 @@ public/setup routes to it in production. See
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `LUMIBASE_REQUIRE_SETUP_TOKEN` | ✗ (Node/Docker only) | off | `true`, `1` or `yes` makes `POST /api/v1/setup/complete` demand a one-time setup token. Turn it on for any instance that someone other than you can reach before setup is finished — otherwise whoever reaches the port first creates the admin account. |
+| `LUMIBASE_REQUIRE_SETUP_TOKEN` | ✗ | **on in production**, off elsewhere | Makes `POST /api/v1/setup/complete` demand a one-time setup token. `true` / `1` / `yes` turns it on, `false` / `0` / `no` turns it off on purpose (automated provisioning). Unset, it is on when `LUMIBASE_ENV` or `NODE_ENV` is `production` (#992) or when `LUMIBASE_SETUP_TOKEN` is set — otherwise whoever reaches the port first creates the admin account. Node/Docker mints the token at startup and prints it once as `[lumibase-cms] SETUP_TOKEN=…`. |
+| `LUMIBASE_ADMIN_REQUIRE_MFA` | ✗ | **on in production** with an encryption key, off elsewhere | Whether the setup wizard binds an `enforceTfa` "Administrator MFA" policy to the Administrator role (#987), so the first admin enrols a second factor before using the Studio. `true` / `1` / `yes` on (passkeys work without an encryption key), `false` / `0` / `no` off. Read once, at setup. |
+| `EXTENSION_RUNTIME` | ✗ (Node/Docker) | **`process` in production**, `in-process` elsewhere | Where server extensions run (#990, ADR-015). `process`: each extension in its own child process with an empty environment and Node's permission model; its `ctx` calls are checked by the CMS. `in-process`: inside the CMS process. Ignored on Cloudflare Workers (always in process). |
+| `LUMIBASE_EGRESS_RESTRICTED` | ✗ | off | Set it to `true` once the CMS's outbound traffic cannot reach cloud metadata or private networks (#1009, ADR-015). The Helm chart sets it with `networkPolicy.egress.restrict`; elsewhere set it after adding firewall, Docker network or egress-proxy rules. Without it, production with `EXTENSION_BUNDLE_ORIGINS` logs a startup warning and `lumibase doctor --security` reports `extension-egress-unrestricted`. It only records the fact; it restricts nothing itself. |
+| `PASSWORD_HASH_SCHEME` | ✗ | **`scrypt` on Node/Docker**, `pbkdf2` on Workers | Scheme for new password hashes (B230): `scrypt` (memory-hard, N=2^15 r=8 p=3) or `pbkdf2`. A login re-hashes a password stored with another scheme or a lower cost. Every stored hash verifies on every runtime; on Workers scrypt runs in JavaScript (~300 ms of CPU per login), so set `scrypt` there only on a plan whose CPU limit allows it. |
+| `PASSWORD_PBKDF2_ITERATIONS` | ✗ | `100000` | PBKDF2 work factor for new hashes when the scheme is `pbkdf2`, 100,000–2,000,000; logins re-hash older passwords up to it (#994). New PBKDF2 hashes on Cloudflare Workers stay at 100,000 (Web Crypto's limit), but Workers verify higher-iteration hashes in JavaScript, so moving a database there locks nobody out (B230). |
+| `API_KEY_DEFAULT_TTL_DAYS` | ✗ | `90` | Lifetime of an API key created without `expiresAt` (#994). `0` restores the old never-expires default; an explicit `"expiresAt": null` always creates a non-expiring key. |
+| `FILE_UPLOAD_ALLOW_UNCATALOGUED_MIME` | ✗ | off | `true` lets `FILE_UPLOAD_ALLOWED_MIME_TYPES` admit types outside the upload catalogue, which are accepted without content sniffing (#993). Reported by `lumibase doctor --security`. |
+| `LUMIBASE_SETUP_TOKEN` | ✗ (secret) | — | Your own setup token, at least 24 characters (`openssl rand -base64 32`); a shorter value is ignored. Required to complete setup on **Cloudflare Workers** in production (`wrangler secret put LUMIBASE_SETUP_TOKEN`), which have no startup step to mint one. On Node/Docker it replaces the minted token. Remove it once setup is done. |
 
 With the flag on, every process that serves HTTP (`LUMIBASE_PROCESS_ROLE` `web` or
 `all`) mints the token as it starts, before it accepts requests, and prints it once:
@@ -254,7 +262,15 @@ Large imports can trip the default budget. Raise `LUMIBASE_RATE_LIMIT_MAX` and p
 | `LUMIBASE_RATE_LIMIT_WINDOW_S` | ✗ | `60` | Window length in seconds. |
 | `LUMIBASE_RATE_LIMIT_DISABLED` | ✗ | (unset) | Set to `true` to disable the throttle entirely. |
 | `LUMIBASE_DELIVER_RATE_LIMIT` | ✗ | `1200` | Max requests per minute per client IP on the public Delivery API (`/api/v1/deliver/*`). `0` disables. See [Caching — penetration](../features/caching.md). |
+| `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT` | ✗ | `600` | Max requests per minute per client IP on the public deployment webhook (`/api/v1/deployments/webhook/*`), checked before the site's webhook secret is read (#867). Keyed by IP only, so cycling site ids shares one budget. Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. See [Deployment integrations](../features/deployment-integrations.md). |
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Max requests per minute per client IP per site on `/api/v1/ai/*`, checked before authentication (#564). Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables; skipped when the client IP is unknown. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
+| `LUMIBASE_AP_INBOX_RATE_LIMIT` | ✗ | `300` | Max requests per minute per client IP on the ActivityPub inbox (`POST /api/ap/inbox`). Keyed by IP only, so cycling sites shares one budget. Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables; skipped when the client IP is unknown. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. See [Memberships — Fediverse](../features/memberships.md). |
+| `LUMIBASE_AP_FETCH_PER_HOST` | ✗ | `300` | Outbound ActivityPub actor/key fetches per minute for inbox requests not yet verified, per pair of site and remote host. It is charged after the client-IP budget (30 per IP, IPv6 per /64; skipped when the client IP is unknown, which PR #1119 addresses on Node) and the per-site budget (120). Over any budget, or on a transient key-fetch failure, a `Follow`, `Undo` or `Delete` gets `503` with `Retry-After`. `0` = no cap. Requests signed with a follower's stored key id use separate budgets. |
+| `LUMIBASE_AP_FETCH_GLOBAL` | ✗ | `1000` | Outbound ActivityPub fetches for unverified inbox requests per minute across the whole deployment, the bound that holds when the client IP is unknown. A site's first 20 fetches a minute are admitted even when it is spent. `0` = no cap. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
+| `LUMIBASE_AP_MAX_FOLLOWERS` | ✗ | `20000` | ActivityPub followers per site; a new `Follow` over it gets `429 FOLLOWER_LIMIT` with `Retry-After` (retryable). `0` = no cap. |
+| `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | ✗ | `1000` | ActivityPub followers per site from one domain, subdomains included (the last two labels of the host, three under e.g. `co.uk`). `0` = no cap. |
+| `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY` | ✗ | `10` | Member magic links per email address per UTC day (on top of 5 per 15 minutes); past it, one more per clock hour. Over it the request still answers `202` but no mail is sent. `0` = no cap. |
+| `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` | ✗ | `500` | Member magic links per site per hour, counted separately for existing members' sign-ins and for sign-ups. Over it the request still answers `202` but no mail is sent. `0` = no cap. |
 | `LUMIBASE_NEGATIVE_CACHE_TTL` | ✗ | `30` | Tombstone TTL (seconds) for confirmed absences on public read paths, before ±20% jitter. `0` disables. |
 
 ---

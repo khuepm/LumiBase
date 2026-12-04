@@ -348,6 +348,8 @@ export const sequenceEnrollments = pgTable(
     stoppedReason: text('stopped_reason'),
     nextRunAt: timestamp('next_run_at'),
     leaseUntil: timestamp('lease_until'),
+    /** Consecutive failed sends of the current step; reset when a step is sent. */
+    attempts: integer('attempts').default(0).notNull(),
     lastError: text('last_error'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

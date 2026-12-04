@@ -7,7 +7,8 @@
  *      request, a restart or a crash);
  *   2. segment-triggered sequence enrolment (members who entered a segment);
  *   3. due sequence steps;
- *   4. sending-domain rotation (pending switches, due rotations).
+ *   4. sending-domain rotation (pending switches, due rotations);
+ *   5. purge of magic-link tokens expired for over a day.
  *
  * Runs on the SYSTEM connection: it claims work across sites, and every
  * write it makes is keyed by the `site_id` of the row it claimed (each
@@ -22,6 +23,7 @@ import { EmailService } from '../../services/email/email-service';
 import { MemberMailer } from './mailer';
 import { runNewsletterTick } from './newsletters';
 import { DohResolver, runSendingDomainTick, transportProvider, type DnsResolver } from './sending-domains';
+import { purgeExpiredLoginTokens } from './portal';
 import { enrollSegmentSequences, runSequenceTick } from './sequences';
 
 export interface MembersTickDeps {
@@ -79,5 +81,6 @@ export async function runMembersTick(deps: MembersTickDeps, opts: { budgetMs: nu
   await step('sendingDomains', () =>
     runSendingDomainTick(deps.db, deps.keys, deps.resolver ?? new DohResolver(), transportProvider(deps.emailService?.transportKind), deps.now?.() ?? new Date()),
   );
+  await step('loginTokens', () => purgeExpiredLoginTokens(deps.db, deps.now?.() ?? new Date()));
   return summary;
 }

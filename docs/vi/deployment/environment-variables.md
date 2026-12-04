@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 23
-lastUpdated: 2026-11-16T20:34:21.726Z
+version: 34
+lastUpdated: 2026-12-04T23:36:42.120Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 58d9b567a0d582fc
+sourceHash: b2cb039274d074c3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-16T20:34:21.726Z
-codeVerifiedHash: 58d9b567a0d582fc
-codeVerifiedClaims: 98
+codeVerified: 2026-12-04T23:36:42.120Z
+codeVerifiedHash: b2cb039274d074c3
+codeVerifiedClaims: 120
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -52,7 +52,15 @@ trong build artifact.
 
 | Biến | Bắt buộc | Mặc định | Mô tả |
 |------|----------|----------|-------|
-| `LUMIBASE_REQUIRE_SETUP_TOKEN` | ✗ (chỉ Node/Docker) | tắt | `true`, `1` hoặc `yes` khiến `POST /api/v1/setup/complete` đòi một setup token dùng một lần. Hãy bật cho mọi instance mà người khác ngoài bạn có thể truy cập trước khi setup xong — nếu không, ai chạm tới cổng trước sẽ tạo được tài khoản admin. |
+| `LUMIBASE_REQUIRE_SETUP_TOKEN` | ✗ | **bật ở production**, tắt ở nơi khác | Khiến `POST /api/v1/setup/complete` đòi một setup token dùng một lần. `true` / `1` / `yes` bật, `false` / `0` / `no` tắt có chủ đích (provisioning tự động). Khi không đặt, cổng bật nếu `LUMIBASE_ENV` hoặc `NODE_ENV` là `production` (#992) hoặc khi `LUMIBASE_SETUP_TOKEN` được đặt — nếu không, ai chạm tới cổng trước sẽ tạo được tài khoản admin. Node/Docker sinh token lúc khởi động và in một lần dạng `[lumibase-cms] SETUP_TOKEN=…`. |
+| `LUMIBASE_ADMIN_REQUIRE_MFA` | ✗ | **bật ở production** khi có khoá mã hoá, tắt ở nơi khác | Wizard setup có gắn policy `enforceTfa` "Administrator MFA" vào role Administrator hay không (#987), để admin đầu tiên đăng ký yếu tố thứ hai trước khi dùng Studio. `true` / `1` / `yes` bật (passkey dùng được khi không có khoá mã hoá), `false` / `0` / `no` tắt. Chỉ đọc một lần, lúc setup. |
+| `EXTENSION_RUNTIME` | ✗ (Node/Docker) | **`process` ở production**, `in-process` ở nơi khác | Nơi extension phía server chạy (#990, ADR-015). `process`: mỗi extension trong child process riêng với môi trường rỗng và permission model của Node; các lời gọi `ctx` của nó do CMS kiểm. `in-process`: trong process của CMS. Bị bỏ qua trên Cloudflare Workers (luôn chạy trong process). |
+| `LUMIBASE_EGRESS_RESTRICTED` | ✗ | tắt | Đặt `true` khi lưu lượng ra ngoài của CMS không còn chạm được tới metadata của cloud hay mạng private (#1009, ADR-015). Helm chart tự đặt nó cùng `networkPolicy.egress.restrict`; ở nơi khác, đặt nó sau khi đã thêm rule firewall, mạng Docker hoặc egress proxy. Nếu thiếu, production có `EXTENSION_BUNDLE_ORIGINS` sẽ ghi cảnh báo lúc khởi động và `lumibase doctor --security` báo `extension-egress-unrestricted`. Nó chỉ ghi nhận sự việc, tự nó không giới hạn gì. |
+| `PASSWORD_HASH_SCHEME` | ✗ | **`scrypt` trên Node/Docker**, `pbkdf2` trên Workers | Scheme cho hash mật khẩu mới (B230): `scrypt` (memory-hard, N=2^15 r=8 p=3) hoặc `pbkdf2`. Khi đăng nhập, mật khẩu lưu bằng scheme khác hoặc chi phí thấp hơn sẽ được băm lại. Mọi hash đã lưu đều xác minh được trên mọi runtime; trên Workers scrypt chạy bằng JavaScript (~300 ms CPU mỗi lần đăng nhập), nên chỉ đặt `scrypt` ở đó khi gói của bạn có giới hạn CPU đủ cho nó. |
+| `PASSWORD_PBKDF2_ITERATIONS` | ✗ | `100000` | Mức chi phí PBKDF2 cho hash mới khi scheme là `pbkdf2`, 100.000–2.000.000; khi đăng nhập, mật khẩu cũ được băm lại lên mức này (#994). Hash PBKDF2 mới trên Cloudflare Workers giữ ở 100.000 (giới hạn của Web Crypto), nhưng Workers xác minh hash nhiều vòng hơn bằng JavaScript, nên chuyển database sang đó không khoá ai (B230). |
+| `API_KEY_DEFAULT_TTL_DAYS` | ✗ | `90` | Thời hạn của API key tạo mà không có `expiresAt` (#994). `0` khôi phục mặc định cũ là không bao giờ hết hạn; `"expiresAt": null` tường minh luôn tạo key không hết hạn. |
+| `FILE_UPLOAD_ALLOW_UNCATALOGUED_MIME` | ✗ | tắt | `true` cho phép `FILE_UPLOAD_ALLOWED_MIME_TYPES` nhận các loại ngoài catalogue upload, vốn được nhận mà không dò nội dung (#993). `lumibase doctor --security` sẽ báo cáo. |
+| `LUMIBASE_SETUP_TOKEN` | ✗ (secret) | — | Setup token do bạn tự đặt, tối thiểu 24 ký tự (`openssl rand -base64 32`); giá trị ngắn hơn bị bỏ qua. Bắt buộc để hoàn tất setup trên **Cloudflare Workers** ở production (`wrangler secret put LUMIBASE_SETUP_TOKEN`), vì Workers không có bước khởi động để sinh token. Trên Node/Docker nó thay cho token được sinh. Xoá nó sau khi setup xong. |
 
 Khi cờ bật, mọi tiến trình phục vụ HTTP (`LUMIBASE_PROCESS_ROLE` là `web` hoặc
 `all`) sinh token ngay lúc khởi động, trước khi nhận request, và in ra đúng một lần:
@@ -264,7 +272,15 @@ Import lớn có thể chạm ngân sách mặc định. Tăng `LUMIBASE_RATE_LI
 | `LUMIBASE_RATE_LIMIT_WINDOW_S` | ✗ | `60` | Độ dài cửa sổ, đơn vị giây. |
 | `LUMIBASE_RATE_LIMIT_DISABLED` | ✗ | (không đặt) | Đặt `true` để tắt hẳn throttle. |
 | `LUMIBASE_DELIVER_RATE_LIMIT` | ✗ | `1200` | Số request tối đa mỗi phút, theo IP client, trên Delivery API công khai (`/api/v1/deliver/*`). `0` là tắt. Xem [Caching — penetration](../features/caching.md). |
+| `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT` | ✗ | `600` | Số request tối đa mỗi phút, theo IP client, trên webhook deploy công khai (`/api/v1/deployments/webhook/*`), kiểm tra trước khi đọc secret webhook của site (#867). Khoá chỉ theo IP, nên đổi site id liên tục vẫn dùng chung một budget. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Xem [Deployment integrations](../features/deployment-integrations.md). |
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client và theo site, trên `/api/v1/ai/*`, kiểm tra trước xác thực (#564). Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt; bỏ qua khi không biết IP client. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
+| `LUMIBASE_AP_INBOX_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client, trên inbox ActivityPub (`POST /api/ap/inbox`). Khoá chỉ theo IP, nên đổi site liên tục vẫn dùng chung một budget. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt; bỏ qua khi không biết IP client. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Xem [Memberships — Fediverse](../features/memberships.md). |
+| `LUMIBASE_AP_FETCH_PER_HOST` | ✗ | `300` | Số lần lấy actor/khoá ActivityPub ra ngoài mỗi phút cho request vào inbox chưa được xác minh, theo từng cặp site và host từ xa. Được tính sau budget theo IP client (30 mỗi IP, IPv6 theo /64; bị bỏ qua khi không biết IP client, điều mà PR #1119 xử lý trên Node) và budget theo site (120). Vượt bất kỳ budget nào, hoặc lấy khoá lỗi tạm thời, thì `Follow`, `Undo` hay `Delete` nhận `503` kèm `Retry-After`. `0` = không giới hạn. Request ký bằng key id đã lưu của follower dùng budget riêng. |
+| `LUMIBASE_AP_FETCH_GLOBAL` | ✗ | `1000` | Số lần fetch ActivityPub ra ngoài cho request vào inbox chưa xác minh mỗi phút trên toàn bộ deployment, giới hạn vẫn giữ khi không biết IP client. 20 lần fetch đầu tiên mỗi phút của một site vẫn được nhận khi budget này đã hết. `0` = không giới hạn. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
+| `LUMIBASE_AP_MAX_FOLLOWERS` | ✗ | `20000` | Số follower ActivityPub mỗi site; `Follow` mới vượt mức nhận `429 FOLLOWER_LIMIT` kèm `Retry-After` (thử lại được). `0` = không giới hạn. |
+| `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | ✗ | `1000` | Số follower ActivityPub mỗi site đến từ một domain, tính cả subdomain (hai nhãn cuối của host, ba nhãn dưới ví dụ `co.uk`). `0` = không giới hạn. |
+| `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY` | ✗ | `10` | Số magic link của member mỗi địa chỉ email mỗi ngày UTC (ngoài mức 5 mỗi 15 phút); vượt mức thì thêm một link mỗi giờ đồng hồ. Vượt thì request vẫn trả `202` nhưng không gửi thư. `0` = không giới hạn. |
+| `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` | ✗ | `500` | Số magic link của member mỗi site mỗi giờ, đếm riêng cho lần đăng nhập của member đã có và cho lần đăng ký. Vượt thì request vẫn trả `202` nhưng không gửi thư. `0` = không giới hạn. |
 | `LUMIBASE_NEGATIVE_CACHE_TTL` | ✗ | `30` | TTL tombstone (giây) cho các trường hợp xác nhận không tồn tại trên đường đọc công khai, trước khi cộng jitter ±20%. `0` là tắt. |
 
 ---

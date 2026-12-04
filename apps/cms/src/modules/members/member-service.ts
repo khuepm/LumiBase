@@ -386,18 +386,20 @@ export class MemberService {
     }
   }
 
-  async setNewsletter(memberId: string, newsletterId: string, subscribed: boolean): Promise<void> {
+  /** Subscribe/unsubscribe one newsletter; true when that changed anything. */
+  async setNewsletter(memberId: string, newsletterId: string, subscribed: boolean): Promise<boolean> {
     const member = await this.getRow(memberId);
     if (subscribed) {
       const allowed = await this.allowedNewsletterIds([newsletterId], member.status as MemberStatus);
       if (allowed.length === 0) throw new MemberError('NEWSLETTER_NOT_AVAILABLE', 400, 'This newsletter is not available to this member.');
-      await this.db
+      const added = await this.db
         .insert(memberNewsletters)
         .values({ siteId: this.siteId, memberId, newsletterId })
-        .onConflictDoNothing();
-      return;
+        .onConflictDoNothing()
+        .returning({ memberId: memberNewsletters.memberId });
+      return added.length > 0;
     }
-    await this.db
+    const removed = await this.db
       .delete(memberNewsletters)
       .where(
         and(
@@ -405,7 +407,9 @@ export class MemberService {
           eq(memberNewsletters.memberId, memberId),
           eq(memberNewsletters.newsletterId, newsletterId),
         ),
-      );
+      )
+      .returning({ memberId: memberNewsletters.memberId });
+    return removed.length > 0;
   }
 
   /**
@@ -413,13 +417,17 @@ export class MemberService {
    * every running sequence. Used by the one-click unsubscribe and the
    * "unsubscribe from everything" toggle in the Portal.
    */
-  async unsubscribeAll(memberId: string, reason: string): Promise<void> {
+  async unsubscribeAll(memberId: string, reason: string): Promise<boolean> {
     const member = await this.getRow(memberId);
-    await this.db
+    const dropped = await this.db
       .delete(memberNewsletters)
-      .where(and(eq(memberNewsletters.siteId, this.siteId), eq(memberNewsletters.memberId, memberId)));
-    await stopEnrollments(this.db, this.siteId, memberId, reason);
+      .where(and(eq(memberNewsletters.siteId, this.siteId), eq(memberNewsletters.memberId, memberId)))
+      .returning({ memberId: memberNewsletters.memberId });
+    const stopped = await stopEnrollments(this.db, this.siteId, memberId, reason);
+    // Already out of everything (a replayed link): no event, nothing to fan out.
+    if (dropped.length === 0 && stopped === 0) return false;
     await this.emit('member.unsubscribed', member, 'update', { reason });
+    return true;
   }
 
   private async dropPaidNewsletters(memberId: string): Promise<void> {

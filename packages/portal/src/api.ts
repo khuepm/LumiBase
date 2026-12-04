@@ -47,6 +47,18 @@ export interface PortalSession {
   refreshToken?: string;
 }
 
+/** A comment as a reader sees it (#725). `status` is set on the reader's own comments only. */
+export interface PortalComment {
+  id: string;
+  parentId: string | null;
+  authorName: string;
+  body: string;
+  createdAt: string;
+  editedAt: string | null;
+  status?: 'pending' | 'approved' | 'rejected' | 'spam';
+  mine: boolean;
+}
+
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; status: number; code: string; message: string };
 
 export interface PortalApiOptions {
@@ -126,6 +138,19 @@ export class PortalApi {
 
   switchTier(input: { tier: string; interval?: 'month' | 'year'; returnUrl?: string }) {
     return this.call<{ status: 'switched' } | { status: 'checkout'; checkoutUrl: string }>(`/api/v1/portal/me/tier`, { method: 'POST', body: JSON.stringify(input) }, true);
+  }
+
+  comments(collection: string, itemId: string) {
+    const q = `?collection=${encodeURIComponent(collection)}&item=${encodeURIComponent(itemId)}`;
+    return this.call<PortalComment[]>(`/api/v1/portal/comments${q}`, {}, true);
+  }
+
+  postComment(input: { collection: string; itemId: string; body: string; parentId?: string; name?: string; website?: string }) {
+    return this.call<PortalComment>(`/api/v1/portal/comments`, { method: 'POST', body: JSON.stringify(input) }, true);
+  }
+
+  deleteComment(id: string) {
+    return this.call<null>(`/api/v1/portal/comments/${encodeURIComponent(id)}`, { method: 'DELETE' }, true);
   }
 
   leave() {

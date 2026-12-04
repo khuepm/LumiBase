@@ -5,7 +5,8 @@
  * lets them through — each is safe with `auth === undefined`):
  *   GET  /config?locale=        catalog (newsletters, tiers) + localized copy
  *   GET  /signup-card?locale=   resolved signup-card copy (N05)
- *   POST /magic-link            request a sign-up / sign-in link (202, anti-enumeration, per-IP + per-email brakes)
+ *   POST /magic-link            request a sign-up / sign-in link (202, anti-enumeration; per-IP brake, atomic
+ *                               per-address 15-min and daily caps, per-site hourly cap)
  *   POST /magic-link/verify     redeem a link → `frontend` session (subscriber realm)
  *
  * Member session (`frontend` audience; staff sessions are refused because a
@@ -26,8 +27,9 @@ import { completePasswordLoginSession } from '../../services/auth/login-session'
 import { TOKEN_AUDIENCE } from '../../services/auth/token-audience';
 import { EmailService } from '../../services/email/email-service';
 import { bumpPermissionVersion } from '../../services/permission-invalidation';
-import { MemberError, memberErrorResponse } from './errors';
+import { MemberError, cappedJson, memberErrorResponse } from './errors';
 import {
+  DEFAULT_MAGIC_LINK_LIMITS,
   getMemberSettings,
   magicLinkRequestSchema,
   memberForUser,
@@ -45,6 +47,8 @@ export { PORTAL_PREFIX, isPortalPublicPath } from './portal-paths';
 /** Per-IP brake on link requests (scripted signup floods, mail bombing). */
 const MAGIC_LINK_RATE = { maxPerWindow: 10, windowSeconds: 600 } as const;
 const VERIFY_RATE = { maxPerWindow: 30, windowSeconds: 600 } as const;
+/** Portal request bodies are small JSON; capped while streaming. */
+const BODY_MAX = 16 * 1024;
 
 export const portalRouter = new Hono<AppEnv>();
 
@@ -56,6 +60,13 @@ function h(fn: (c: Context<AppEnv>) => Promise<Response>) {
       return memberErrorResponse(c, err);
     }
   };
+}
+
+function envInt(c: Context<AppEnv>, name: 'LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY' | 'LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY', fallback: number): number {
+  const raw = c.env?.[name] ?? (typeof process !== 'undefined' ? process.env?.[name] : undefined);
+  if (raw === undefined || raw === '') return fallback;
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
 function deps(c: Context<AppEnv>) {
@@ -116,8 +127,19 @@ portalRouter.post(
   h(async (c) => {
     const blocked = await limited(c, 'member-link', MAGIC_LINK_RATE);
     if (blocked) return blocked;
-    const input = magicLinkRequestSchema.parse(await c.req.json().catch(() => ({})));
-    const outcome = await requestMagicLink({ ...deps(c), emailService: EmailService.fromEnv(c.env) }, input);
+    const input = magicLinkRequestSchema.parse(await cappedJson(c.req.raw, BODY_MAX));
+    const outcome = await requestMagicLink(
+      {
+        ...deps(c),
+        emailService: EmailService.fromEnv(c.env),
+        cache: c.get('runtime')?.cache,
+        limits: {
+          perEmailDaily: envInt(c, 'LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY', DEFAULT_MAGIC_LINK_LIMITS.perEmailDaily),
+          perSiteHourly: envInt(c, 'LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY', DEFAULT_MAGIC_LINK_LIMITS.perSiteHourly),
+        },
+      },
+      input,
+    );
     if (outcome === 'sent') await audit(c, 'member_magic_link_sent', { intent: input.intent }, input.email);
     // Same answer for every outcome but a misconfigured runtime.
     if (outcome === 'not_configured') {
@@ -132,7 +154,7 @@ portalRouter.post(
   h(async (c) => {
     const blocked = await limited(c, 'member-verify', VERIFY_RATE);
     if (blocked) return blocked;
-    const { token } = (await c.req.json().catch(() => ({}))) as { token?: unknown };
+    const { token } = (await cappedJson(c.req.raw, BODY_MAX)) as { token?: unknown };
     const result = await verifyMagicLink({ ...deps(c), emailService: null }, typeof token === 'string' ? token : '');
     if (result.accessChanged) await bumpPermissionVersion(c);
     if (!result.user) {
@@ -168,7 +190,7 @@ portalRouter.patch(
   '/me',
   h(async (c) => {
     const userId = requireMemberSession(c);
-    const input = portalUpdateSchema.parse(await c.req.json().catch(() => ({})));
+    const input = portalUpdateSchema.parse(await cappedJson(c.req.raw, BODY_MAX));
     const { service, row } = await memberForUser(deps(c), userId);
     if (input.name !== undefined) await service.update(row.id, { name: input.name });
     if (input.unsubscribeAll) {
@@ -199,7 +221,7 @@ portalRouter.post(
   '/me/tier',
   h(async (c) => {
     const userId = requireMemberSession(c);
-    const input = tierSwitchSchema.parse(await c.req.json().catch(() => ({})));
+    const input = tierSwitchSchema.parse(await cappedJson(c.req.raw, BODY_MAX));
     const result = await switchTier(deps(c), userId, input);
     if (result.status === 'switched' && result.accessChanged) await bumpPermissionVersion(c);
     return c.json({ data: result });

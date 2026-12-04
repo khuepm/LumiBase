@@ -30,4 +30,9 @@ export const PORTAL_CSS = `
 .lumi-portal li { display: flex; align-items: center; gap: 0.5rem; padding-block: 0.25rem; }
 .lumi-portal [role="status"] { margin-block-start: 0.5rem; }
 .lumi-portal [data-tone="error"] { color: #b42318; }
+.lumi-comments li { display: block; padding-block: 0.5rem; border-block-end: 1px solid var(--lumi-portal-border); }
+.lumi-comments li[data-reply] { padding-inline-start: 1.5rem; }
+.lumi-comments .lumi-comment-meta { margin-block: 0 0.25rem; }
+.lumi-comments .lumi-comment-body { white-space: pre-wrap; color: inherit; }
+.lumi-comments textarea { flex: 1 1 100%; padding-block: 0.5rem; padding-inline: 0.75rem; border: 1px solid var(--lumi-portal-border); border-radius: var(--lumi-portal-radius); font: inherit; }
 `;

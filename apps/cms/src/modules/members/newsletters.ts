@@ -37,6 +37,7 @@ import {
   type Database,
 } from '@lumibase/database';
 import { isRichTextDocument, richTextToHtml, richTextToPlainText } from '@lumibase/contracts/richtext';
+import { formatSafeError } from '@lumibase/contracts/utils';
 import { MemberError, isUniqueViolation } from './errors';
 import type { MemberMailer } from './mailer';
 import { getSegmentRow, parseSegmentFilter, segmentWhere, type SegmentFilter } from './segments';
@@ -439,8 +440,8 @@ function bump(by: Partial<Record<keyof SendCounters, number>>): SQL {
   return expr;
 }
 
-/** One chunk of one send under a lease. */
-export async function runSendStep(deps: SendStepDeps, sendId: string): Promise<SendStepOutcome> {
+/** One chunk of one send under a lease; `expectedSiteId` (the tick passes it) scopes the claim to that site. */
+export async function runSendStep(deps: SendStepDeps, sendId: string, expectedSiteId?: string): Promise<SendStepOutcome> {
   const { db } = deps;
   const now = deps.now?.() ?? new Date();
   const owner = crypto.randomUUID();
@@ -449,6 +450,7 @@ export async function runSendStep(deps: SendStepDeps, sendId: string): Promise<S
     .set({ leaseOwner: owner, leaseUntil: new Date(now.getTime() + LEASE_MS), status: 'sending', startedAt: sql`coalesce(${newsletterSends.startedAt}, now())`, updatedAt: now })
     .where(
       and(
+        expectedSiteId ? eq(newsletterSends.siteId, expectedSiteId) : undefined,
         eq(newsletterSends.id, sendId),
         inArray(newsletterSends.status, [...ACTIVE]),
         or(isNull(newsletterSends.leaseUntil), lt(newsletterSends.leaseUntil, now)),
@@ -588,24 +590,63 @@ export async function driveSend(deps: SendStepDeps, sendId: string, budgetMs: nu
   return outcome;
 }
 
-/** Cron entry: resume sends with a free lease, oldest first, across sites. */
-export async function runNewsletterTick(deps: SendStepDeps, opts: { budgetMs: number }): Promise<{ resumed: number }> {
+/** Active sends one tick looks at per site, and sites per tick. */
+const SENDS_PER_SITE_PER_TICK = 5;
+const SITES_PER_TICK = 50;
+
+/**
+ * Cron entry: resume sends with a free lease across sites, fairly. Up to
+ * {@link SENDS_PER_SITE_PER_TICK} of each site's oldest active sends are
+ * picked (window rank per site, so one site with hundreds of active sends
+ * cannot hide another's), queued per site, and driven round-robin over sites
+ * one chunk at a time, so one site's large issue (or slow mail transport)
+ * cannot spend the whole budget. A send whose step throws is logged and that
+ * site sits out the rest of the tick; the others go on.
+ */
+export async function runNewsletterTick(deps: SendStepDeps, opts: { budgetMs: number }): Promise<{ resumed: number; failed: number }> {
   const deadline = Date.now() + opts.budgetMs;
   const now = deps.now?.() ?? new Date();
-  const due = await deps.db
-    .select({ id: newsletterSends.id })
-    .from(newsletterSends)
-    .where(and(inArray(newsletterSends.status, [...ACTIVE]), or(isNull(newsletterSends.leaseUntil), lt(newsletterSends.leaseUntil, now))))
-    .orderBy(asc(newsletterSends.createdAt))
-    .limit(20);
-  let resumed = 0;
+  const result = await deps.db.execute(sql`
+    SELECT id, site_id FROM (
+      SELECT s.id, s.site_id, s.created_at,
+        row_number() OVER (PARTITION BY s.site_id ORDER BY s.created_at, s.id) AS site_rank
+      FROM ${newsletterSends} s
+      WHERE s.status IN (${sql.join([...ACTIVE].map((a) => sql`${a}`), sql`, `)})
+        AND (s.lease_until IS NULL OR s.lease_until < ${now.toISOString()}::timestamp)
+    ) ranked
+    WHERE site_rank <= ${SENDS_PER_SITE_PER_TICK}
+    ORDER BY site_rank, created_at, id
+    LIMIT ${SENDS_PER_SITE_PER_TICK * SITES_PER_TICK}`);
+  const due = (result as unknown as { rows?: Array<{ id: string; site_id: string }> }).rows ?? (result as unknown as Array<{ id: string; site_id: string }>);
+  const bySite = new Map<string, string[]>();
   for (const s of due) {
-    const left = deadline - Date.now();
-    if (left <= 0) break;
-    await driveSend(deps, s.id, left);
-    resumed += 1;
+    const q = bySite.get(s.site_id);
+    if (q) q.push(s.id);
+    else bySite.set(s.site_id, [s.id]);
   }
-  return { resumed };
+  const resumed = new Set<string>();
+  let failed = 0;
+  while (bySite.size > 0 && Date.now() < deadline) {
+    for (const [siteId, queue] of bySite) {
+      if (Date.now() >= deadline) break;
+      const id = queue[0]!;
+      let outcome: SendStepOutcome;
+      try {
+        outcome = await runSendStep(deps, id, siteId);
+      } catch (err) {
+        console.error('[members] newsletter send step failed', { siteId, sendId: id }, formatSafeError(err));
+        failed += 1;
+        bySite.delete(siteId);
+        continue;
+      }
+      resumed.add(id);
+      if (outcome !== 'progressed') {
+        queue.shift();
+        if (queue.length === 0) bySite.delete(siteId);
+      }
+    }
+  }
+  return { resumed: resumed.size, failed };
 }
 
 // ── Tracking ──────────────────────────────────────────────────────────────

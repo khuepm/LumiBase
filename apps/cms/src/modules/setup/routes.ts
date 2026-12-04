@@ -18,9 +18,10 @@
  * `{ errors: [{ code, message? }] }`.
  */
 
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
+import { users } from '@lumibase/database';
 import { z } from 'zod';
-import { DEFAULT_PASSWORD_POLICY } from '@lumibase/contracts/schemas';
+import { DEFAULT_PASSWORD_POLICY, SetupInviteRoleSchema } from '@lumibase/contracts/schemas';
 import {
   NewPasswordInputSchema,
   checkNewPassword,
@@ -29,6 +30,11 @@ import {
 import type { RateLimiterProvider } from '@lumibase/runtime';
 import { MemoryRateLimiter, collectKeys } from '@lumibase/runtime';
 import type { AppEnv } from '../../env';
+import { runDetached } from '../../lib/detached';
+import { emailLookup } from '../email-identity/service';
+import { inviteAcceptUrl } from '../email-identity/invite-link';
+import { sendTeammateInvite } from '../email/invite';
+import { DEFAULT_SITE_ID } from './site-constants';
 import { withSystemDb } from '../../middleware/db';
 import { consumeRateLimit } from '../../middleware/rate-limit-helper';
 import {
@@ -38,7 +44,7 @@ import {
 } from './service';
 import { STANDARD_LOCKOUT_POLICY, lockoutPolicySchema } from './policy-codec';
 import { OFFICIAL_KEY_ID } from './official-extensions';
-import { REQUIRE_SETUP_TOKEN_ENV, isSetupTokenRequired } from './setup-token';
+import { REQUIRE_SETUP_TOKEN_ENV, SETUP_TOKEN_ENV, isSetupTokenRequired, operatorSetupToken } from './setup-token';
 
 // ── input schema ────────────────────────────────────────────────────────
 
@@ -77,12 +83,13 @@ export const completeBodySchema = z.object({
   // Optional teammates to invite alongside the bootstrap admin. Each
   // becomes a `status: 'invited'` user bound to the default site with the
   // chosen role preset. Created in the same transaction as the admin, so a
-  // failure rolls them back too (Req 1.5).
+  // failure rolls them back too (Req 1.5). `owner` (#1042) also makes the
+  // invitee an owner of the organization setup creates.
   invites: z
     .array(
       z.object({
         email: z.string().email().max(254),
-        role: z.enum(['admin', 'member']).default('member'),
+        role: SetupInviteRoleSchema.default('member'),
       }),
     )
     .max(20)
@@ -169,14 +176,14 @@ function buildService(c: {
   const db = c.get('db');
   // Same parser the startup mint uses (`startup.ts`), so the side that checks
   // a token and the side that prints one can never disagree about the flag.
-  const requireSetupToken = isSetupTokenRequired(
-    c.env as unknown as Readonly<Record<string, unknown>>,
-  );
+  const envRecord = c.env as unknown as Readonly<Record<string, unknown>>;
+  const requireSetupToken = isSetupTokenRequired(envRecord);
   const smtpAvailable = !!readStringEnv(c.env, 'LUMIBASE_SMTP_URL');
   return new SetupService({
     env: c.env, runtime: c.get('runtime'),
     db,
     requireSetupToken,
+    operatorSetupToken: operatorSetupToken(envRecord),
     smtpAvailable,
     encryptionAvailable: resolveEncryptionAvailable(c.env),
     officialPublisherKey: resolveOfficialPublisherKey(c.env),
@@ -285,11 +292,13 @@ function errorToHttp(error: SetupServiceError): { status: number; body: { errors
             {
               code: 'SETUP_TOKEN_NOT_ISSUED',
               message:
-                `${REQUIRE_SETUP_TOKEN_ENV} is on, but no setup token has been issued. ` +
+                'Setup requires a one-time token (on by default in production, or ' +
+                `${REQUIRE_SETUP_TOKEN_ENV}=true), but none has been issued. ` +
                 'The Node/Docker CMS mints one when it starts and prints it as a ' +
                 '"[lumibase-cms] SETUP_TOKEN=" line: restart the CMS and read its startup ' +
-                'logs. Cloudflare Workers have no startup step, so the flag is not supported ' +
-                'there: unset it and complete setup right after deploying.',
+                `logs. On Cloudflare Workers, set your own with \`wrangler secret put ${SETUP_TOKEN_ENV}\` ` +
+                '(at least 24 characters) and enter it in the wizard. To turn the gate off on ' +
+                `purpose, set ${REQUIRE_SETUP_TOKEN_ENV}=false.`,
             },
           ],
         },
@@ -447,5 +456,34 @@ setupRouter.post('/complete', async (c) => {
     return c.json(mapped.body, mapped.status as 400 | 401 | 404 | 409 | 422 | 500 | 503);
   }
 
+  // #1038 follow-up: invitees used to be created with no way in (no email,
+  // no password, `invited`). Email each one an accept link now that the
+  // accounts are committed; best-effort and detached, like every invite mail.
+  if (parsed.data.invites?.length) {
+    runDetached(c, sendSetupInvites(c, parsed.data.invites.map((i) => i.email), account.email));
+  }
+
   return c.json(outcome.value, 201);
 });
+
+async function sendSetupInvites(c: Context<AppEnv>, emails: readonly string[], invitedBy: string): Promise<void> {
+  const db = c.get('db');
+  for (const email of emails) {
+    try {
+      const { where } = await emailLookup(db, email);
+      const [user] = await db.select({ id: users.id, email: users.email }).from(users).where(where).limit(1);
+      if (!user) continue;
+      const acceptUrl = await inviteAcceptUrl({
+        db,
+        env: c.env,
+        requestUrl: c.req.url,
+        origin: c.req.header('origin'),
+        siteId: DEFAULT_SITE_ID,
+        userId: user.id,
+      });
+      await sendTeammateInvite({ db, siteId: DEFAULT_SITE_ID, env: c.env, email: user.email, invitedBy, acceptUrl });
+    } catch {
+      // Best-effort: one failed mail must not stop the others.
+    }
+  }
+}

@@ -66,7 +66,13 @@ export function originMatchesRpId(origin: string, rpId: string): boolean {
   return host === rpId || host.endsWith(`.${rpId}`);
 }
 
-function trustedRequestOrigin(env: WebAuthnEnv, requestUrl: string, origin: string | undefined): string | null {
+/**
+ * The request's `Origin` when it is already trusted (same origin as the API,
+ * `LUMIBASE_PUBLIC_URL`, or the credentialed-CORS rule), otherwise `null`.
+ * Also used to build Studio links in emails (invite accept) from the Studio
+ * page that made the request, without trusting an arbitrary header.
+ */
+export function trustedRequestOrigin(env: WebAuthnEnv, requestUrl: string, origin: string | undefined): string | null {
   if (!origin) return null;
   const normalized = normalizeOrigin(origin);
   if (!normalized || normalized !== origin.replace(/\/+$/, '')) return null;

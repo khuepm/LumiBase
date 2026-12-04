@@ -35,6 +35,7 @@ import {
   ListItemsParams,
   ExportItemsParams,
   DuplicateItemOptions,
+  RevisionComparison,
   ImportJob,
   ImportJobStatus,
   ImportRowError,
@@ -95,7 +96,11 @@ import {
   FileReferenceResource,
   FolderTreeNodeResource,
   FileListQuery,
+  CaptionKind,
+  CaptionTrackResource,
   DamSettingsResource,
+  VideoAssetResource,
+  VideoPlaybackResource,
   UploadConfigResource,
   WebhookResource,
   ActivityResource,
@@ -468,6 +473,25 @@ export function legacyRest() {
         },
         listRevisions: (id: string) =>
           client.rawRequest<RevisionRow[]>(`${base}/${id}/revisions`),
+        /**
+         * Field-level comparison of two snapshots (#686): `from` a revision id
+         * (default: the empty state), `to` a revision id or the live item
+         * (default). Values are field-masked like a normal read.
+         */
+        compareRevisions: (id: string, options: { from?: string | null; to?: string | "current" } = {}) => {
+          const qs = new URLSearchParams();
+          qs.set("from", options.from ?? "empty");
+          qs.set("to", options.to ?? "current");
+          return client.rawRequest<RevisionComparison>(
+            `${base}/${encodeURIComponent(id)}/revisions/compare?${qs.toString()}`,
+          );
+        },
+        /** Restore some fields (or all, when omitted) from a revision; writes a new revision (#686). */
+        restoreRevisionFields: (id: string, revisionId: string, fields?: string[]) =>
+          client.rawRequest<Row>(
+            `${base}/${encodeURIComponent(id)}/revisions/${encodeURIComponent(revisionId)}/restore`,
+            { method: "POST", body: JSON.stringify(fields ? { fields } : {}) },
+          ),
         revertRevision: (id: string, revisionId: string) =>
           client.rawRequest<Row>(`${base}/${id}/revert/${revisionId}`, {
             method: "POST",
@@ -937,6 +961,41 @@ export function legacyRest() {
        */
       delete: (id: string, opts?: { confirm?: boolean }) =>
         client.rawRequest<null>(`/api/v1/files/${id}${opts?.confirm ? "?confirm=true" : ""}`, { method: "DELETE" }),
+      /** Video pipeline (#871): processing state, retry and playback URLs. */
+      video: {
+        get: (id: string) =>
+          client.rawRequest<VideoAssetResource | null>(`/api/v1/files/${encodeURIComponent(id)}/video`),
+        retry: (id: string) =>
+          client.rawRequest<VideoAssetResource | null>(`/api/v1/files/${encodeURIComponent(id)}/video/retry`, { method: "POST" }),
+        playback: (id: string) =>
+          client.rawRequest<VideoPlaybackResource>(`/api/v1/files/${encodeURIComponent(id)}/video/playback`),
+      },
+      /** Caption / subtitle tracks of a video (#871). */
+      captions: {
+        list: (id: string) =>
+          client.rawRequest<CaptionTrackResource[]>(`/api/v1/files/${encodeURIComponent(id)}/captions`),
+        add: (
+          id: string,
+          input: { captionFileId: string; locale: string; kind?: CaptionKind; label?: string | null; isDefault?: boolean },
+        ) =>
+          client.rawRequest<CaptionTrackResource>(`/api/v1/files/${encodeURIComponent(id)}/captions`, {
+            method: "POST",
+            body: JSON.stringify(input),
+          }),
+        update: (
+          id: string,
+          captionId: string,
+          patch: { captionFileId?: string; locale?: string; kind?: CaptionKind; label?: string | null; isDefault?: boolean },
+        ) =>
+          client.rawRequest<CaptionTrackResource>(
+            `/api/v1/files/${encodeURIComponent(id)}/captions/${encodeURIComponent(captionId)}`,
+            { method: "PATCH", body: JSON.stringify(patch) },
+          ),
+        remove: (id: string, captionId: string) =>
+          client.rawRequest<null>(`/api/v1/files/${encodeURIComponent(id)}/captions/${encodeURIComponent(captionId)}`, {
+            method: "DELETE",
+          }),
+      },
       getPresignedUrl: (filename: string) =>
         client.rawRequest<{ url: string; method: string; key: string }>("/api/v1/files/presigned-url", {
           method: "POST",

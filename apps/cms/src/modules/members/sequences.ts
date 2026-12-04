@@ -38,6 +38,12 @@ export type SequenceTrigger = (typeof SEQUENCE_TRIGGERS)[number];
 
 const MAX_STEPS = 20;
 const LEASE_MS = 120_000;
+/** Failed sends of one step before the enrolment stops (`stopped_reason = 'send_failed'`). */
+export const MAX_STEP_ATTEMPTS = 6;
+/** Wait before retrying while email or `LUMIBASE_PUBLIC_URL` is not configured. */
+const UNCONFIGURED_RETRY_MS = 60 * 60_000;
+/** Due steps one tick takes per site. */
+const SEQUENCE_PER_SITE_PER_TICK = 50;
 
 export const sequenceStepSchema = z.object({
   /** Minutes after enrolment (first step) or after the previous step. */
@@ -397,34 +403,38 @@ export interface SequenceTickDeps {
  */
 export async function runSequenceTick(
   deps: SequenceTickDeps,
-  opts: { now?: Date; limit?: number; budgetMs?: number } = {},
+  opts: { now?: Date; limit?: number; budgetMs?: number; perSite?: number } = {},
 ): Promise<{ sent: number; completed: number; stopped: number; failed: number }> {
   const now = opts.now ?? new Date();
   const deadline = Date.now() + (opts.budgetMs ?? 25_000);
   const out = { sent: 0, completed: 0, stopped: 0, failed: 0 };
   const { db } = deps;
-  const due = await db
-    .select({ id: sequenceEnrollments.id })
-    .from(sequenceEnrollments)
-    .innerJoin(emailSequences, eq(emailSequences.id, sequenceEnrollments.sequenceId))
-    .where(
-      and(
-        eq(sequenceEnrollments.status, 'active'),
-        eq(emailSequences.status, 'active'),
-        lte(sequenceEnrollments.nextRunAt, now),
-        or(isNull(sequenceEnrollments.leaseUntil), lt(sequenceEnrollments.leaseUntil, now)),
-      ),
-    )
-    .orderBy(asc(sequenceEnrollments.nextRunAt))
-    .limit(opts.limit ?? 200);
+  // Rank due enrolments within their site and take low ranks first, so one
+  // site with many due steps cannot fill the whole tick (per-site quota).
+  const ranked = sql`
+    SELECT id, site_id FROM (
+      SELECT e.id, e.site_id, e.next_run_at, e.created_at,
+        row_number() OVER (PARTITION BY e.site_id ORDER BY e.next_run_at, e.created_at, e.id) AS site_rank
+      FROM ${sequenceEnrollments} e
+      JOIN ${emailSequences} s ON s.id = e.sequence_id
+      WHERE e.status = 'active' AND s.status = 'active'
+        AND e.next_run_at <= ${now.toISOString()}::timestamp
+        AND (e.lease_until IS NULL OR e.lease_until < ${now.toISOString()}::timestamp)
+    ) ranked
+    WHERE site_rank <= ${opts.perSite ?? SEQUENCE_PER_SITE_PER_TICK}
+    ORDER BY site_rank, next_run_at, created_at, id
+    LIMIT ${opts.limit ?? 200}`;
+  const result = await db.execute(ranked);
+  const due = (result as unknown as { rows?: Array<{ id: string; site_id: string }> }).rows ?? (result as unknown as Array<{ id: string; site_id: string }>);
 
-  for (const { id } of due) {
+  for (const { id, site_id: dueSiteId } of due) {
     if (Date.now() > deadline) break;
     const [claimed] = await db
       .update(sequenceEnrollments)
       .set({ leaseUntil: new Date(now.getTime() + LEASE_MS) })
       .where(
         and(
+          eq(sequenceEnrollments.siteId, dueSiteId),
           eq(sequenceEnrollments.id, id),
           eq(sequenceEnrollments.status, 'active'),
           or(isNull(sequenceEnrollments.leaseUntil), lt(sequenceEnrollments.leaseUntil, now)),
@@ -460,7 +470,12 @@ export async function runSequenceTick(
     }
     const mailer = deps.mailerFor(siteId);
     if (!mailer || !deps.linkBase) {
-      await release({ lastError: !mailer ? 'email not configured' : 'LUMIBASE_PUBLIC_URL is not set' });
+      // A runtime problem, not this member's: no attempt is spent, but the
+      // step waits instead of being re-claimed every tick.
+      await release({
+        lastError: !mailer ? 'email not configured' : 'LUMIBASE_PUBLIC_URL is not set',
+        nextRunAt: new Date(now.getTime() + UNCONFIGURED_RETRY_MS),
+      });
       out.failed += 1;
       continue;
     }
@@ -481,8 +496,14 @@ export async function runSequenceTick(
     }
     if (result.status !== 'sent') {
       const error = result.status === 'failed' ? result.error : 'email not configured';
-      // Retry on the next tick; the lease release makes it claimable again.
-      await release({ lastError: error.slice(0, 500), nextRunAt: new Date(now.getTime() + 15 * 60_000) });
+      const attempts = claimed.attempts + 1;
+      if (attempts >= MAX_STEP_ATTEMPTS) {
+        await release({ status: 'stopped', stoppedReason: 'send_failed', attempts, lastError: error.slice(0, 500), nextRunAt: null });
+        out.stopped += 1;
+      } else {
+        // Retry later with backoff (15 min, 30 min, 1 h, 2 h …).
+        await release({ attempts, lastError: error.slice(0, 500), nextRunAt: new Date(now.getTime() + 15 * 60_000 * 2 ** (attempts - 1)) });
+      }
       out.failed += 1;
       continue;
     }
@@ -494,10 +515,10 @@ export async function runSequenceTick(
     const nextIndex = claimed.stepIndex + 1;
     const next = steps[nextIndex];
     if (!next) {
-      await release({ status: 'completed', stepIndex: nextIndex, nextRunAt: null, lastError: null });
+      await release({ status: 'completed', stepIndex: nextIndex, nextRunAt: null, lastError: null, attempts: 0 });
       out.completed += 1;
     } else {
-      await release({ stepIndex: nextIndex, nextRunAt: new Date(now.getTime() + next.delayMinutes * 60_000), lastError: null });
+      await release({ stepIndex: nextIndex, nextRunAt: new Date(now.getTime() + next.delayMinutes * 60_000), lastError: null, attempts: 0 });
     }
   }
   return out;

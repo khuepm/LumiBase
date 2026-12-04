@@ -3,6 +3,8 @@ import { LumiError } from '@lumibase/sdk';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { CommentsTab } from './comments-tab';
+import { FediverseTab } from './fediverse-tab';
 
 /**
  * Audience (epic #672): members, tiers, saved segments, newsletters,
@@ -17,7 +19,7 @@ import { cn } from '@/lib/cn';
 const M = '/api/v1/members';
 const DOMAINS = '/api/v1/email/sending-domains';
 
-type Tab = 'members' | 'segments' | 'tiers' | 'newsletters' | 'sequences' | 'domains' | 'portal';
+type Tab = 'members' | 'segments' | 'tiers' | 'newsletters' | 'sequences' | 'domains' | 'portal' | 'comments' | 'fediverse';
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'members', label: 'Members' },
   { id: 'segments', label: 'Segments' },
@@ -26,6 +28,8 @@ const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'sequences', label: 'Sequences' },
   { id: 'domains', label: 'Sending domains' },
   { id: 'portal', label: 'Portal' },
+  { id: 'comments', label: 'Comments' },
+  { id: 'fediverse', label: 'Fediverse' },
 ];
 
 export interface MemberRow {
@@ -671,6 +675,8 @@ export function AudiencePage({ initialTab = 'members' }: { initialTab?: Tab }) {
       {tab === 'sequences' && <SequencesTab />}
       {tab === 'domains' && <DomainsTab />}
       {tab === 'portal' && <PortalTab />}
+      {tab === 'comments' && <CommentsTab />}
+      {tab === 'fediverse' && <FediverseTab />}
     </div>
   );
 }

@@ -1,14 +1,14 @@
 ---
-version: 5
-lastUpdated: 2026-11-15T08:38:33.808Z
+version: 6
+lastUpdated: 2026-12-01T01:39:09.827Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 5e2ec23fbbecaadb
+sourceHash: 60fc717c0845e228
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T08:38:33.808Z
-codeVerifiedHash: 5e2ec23fbbecaadb
-codeVerifiedClaims: 38
+codeVerified: 2026-12-01T01:39:09.827Z
+codeVerifiedHash: 60fc717c0845e228
+codeVerifiedClaims: 40
 ---
 
 # Deployment Integrations (Vercel / Netlify)
@@ -49,7 +49,7 @@ API token của provider **không bao giờ được lưu ở dạng plaintext**
 Hai đường bổ trợ nhau giữ cho trạng thái deployment luôn mới:
 
 - **Status poller** — một cron 30s (`apps/cms/src/services/deployment/status-poller.ts`, đăng ký trong `serve.ts`) quét mọi deployment chưa ở trạng thái cuối và sync nó từ provider. Mỗi lần sync là một conditional update có bảo vệ (chỉ đổi `queued`/`building`) và một lỗi provider đơn lẻ không bao giờ làm gián đoạn cả vòng quét — chạy lại là no-op.
-- **Webhook vào** — `POST /api/v1/deployments/webhook/:provider/:siteId` (và `POST /api/v1/deployments/webhook/:provider`, cả hai đều public, trước auth) nhận các event trạng thái do provider đẩy tới. Nó cố ý nằm ngoài bề mặt đã xác thực vì provider xác thực bằng cách **ký body request**, không phải bằng bearer token. Vì outgoing webhook của Vercel và Netlify chỉ cấu hình được URL đích và secret ký (không gửi được HTTP header tuỳ chỉnh), route `/:provider/:siteId` mang site id ngay trong path để webhook hoạt động trên shared API host (`api.lumibase.dev`) mà không cần host mapping riêng theo site; `/:provider` vẫn được hỗ trợ qua `withTenant` (header `X-Lumi-Site` hoặc host mapping theo site). Cả hai route đều chạy `withDb` và scope mọi query qua `scopedDbFor(c, siteId)`. Chữ ký được verify thật trên raw body qua Web Crypto: **Vercel** dùng HMAC-SHA1 (`x-vercel-signature`), **Netlify** dùng JWS/HS256 (`x-webhook-signature`), so sánh theo constant time. Với Netlify, verify chữ ký một mình là chưa đủ — body không nằm trong signing input của JWS — nên payload còn phải buộc vào đúng bytes đó: claim `sha256` của nó được so với digest của raw body (payload **chính là** raw body cũng được nhận). Thiếu bước này, một JWS hợp lệ bắt được từ notification khác vẫn xác thực được một body khác. Chữ ký sai độ dài, payload không decode được, hay body bị sửa sau khi ký đều trả `401`, không bao giờ `500`. Secret chung được đọc từ setting theo site `deployment.webhook.<provider>` (giá trị `{ "secret": "…" }`) — **không bao giờ** từ một request header. Nếu chưa cấu hình secret, mọi request webhook đều bị từ chối (`401 INVALID_SIGNATURE`); trạng thái vẫn sync được qua poller.
+- **Webhook vào** — `POST /api/v1/deployments/webhook/:provider/:siteId` (và `POST /api/v1/deployments/webhook/:provider`, cả hai đều public, trước auth) nhận các event trạng thái do provider đẩy tới. Nó cố ý nằm ngoài bề mặt đã xác thực vì provider xác thực bằng cách **ký body request**, không phải bằng bearer token. Vì outgoing webhook của Vercel và Netlify chỉ cấu hình được URL đích và secret ký (không gửi được HTTP header tuỳ chỉnh), route `/:provider/:siteId` mang site id ngay trong path để webhook hoạt động trên shared API host (`api.lumibase.dev`) mà không cần host mapping riêng theo site; `/:provider` vẫn được hỗ trợ qua `withTenant` (header `X-Lumi-Site` hoặc host mapping theo site). Cả hai route đều chạy `withDb` và scope mọi query qua `scopedDbFor(c, siteId)`. Chữ ký được verify thật trên raw body qua Web Crypto: **Vercel** dùng HMAC-SHA1 (`x-vercel-signature`), **Netlify** dùng JWS/HS256 (`x-webhook-signature`), so sánh theo constant time. Với Netlify, verify chữ ký một mình là chưa đủ — body không nằm trong signing input của JWS — nên payload còn phải buộc vào đúng bytes đó: claim `sha256` của nó được so với digest của raw body (payload **chính là** raw body cũng được nhận). Thiếu bước này, một JWS hợp lệ bắt được từ notification khác vẫn xác thực được một body khác. Chữ ký sai độ dài, payload không decode được, hay body bị sửa sau khi ký đều trả `401`, không bao giờ `500`. Secret chung được đọc từ setting theo site `deployment.webhook.<provider>` (giá trị `{ "secret": "…" }`) — **không bao giờ** từ một request header. Nếu chưa cấu hình secret, mọi request webhook đều bị từ chối (`401 INVALID_SIGNATURE`); trạng thái vẫn sync được qua poller. Site chưa có secret và site không tồn tại nhận cùng một `401`, nên response không để lộ site id nào tồn tại. Vì mọi request đều đọc setting đó trước khi kiểm được chữ ký, mount chạy một rate limiter theo IP trước tiên (`LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT`, mặc định 600 req/phút/IP, khoá chỉ theo IP nên đổi site id liên tục vẫn dùng chung một budget); vượt ngưỡng thì route trả `429 RATE_LIMITED` kèm `Retry-After` và không đọc gì (#867).
 
 ## 5. REST API
 

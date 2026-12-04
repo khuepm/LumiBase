@@ -1,12 +1,12 @@
 ---
-version: 6
-lastUpdated: 2026-11-15T08:38:33.808Z
+version: 7
+lastUpdated: 2026-12-01T01:39:09.827Z
 sourceLang: en
 syncStatus: source
-contentHash: 5e2ec23fbbecaadb
-codeVerified: 2026-11-15T08:38:33.808Z
-codeVerifiedHash: 5e2ec23fbbecaadb
-codeVerifiedClaims: 38
+contentHash: 60fc717c0845e228
+codeVerified: 2026-12-01T01:39:09.827Z
+codeVerifiedHash: 60fc717c0845e228
+codeVerifiedClaims: 40
 ---
 
 # Deployment Integrations (Vercel / Netlify)
@@ -47,7 +47,7 @@ Provider API tokens are **never stored in plaintext**. On create, the token is e
 Two complementary paths keep a deployment's status current:
 
 - **Status poller** — a 30s cron (`apps/cms/src/services/deployment/status-poller.ts`, registered in `serve.ts`) sweeps every non-terminal deployment and syncs it from the provider. Each sync is a guarded conditional update (only flips `queued`/`building`) and a single provider error never aborts the sweep — re-running is a no-op.
-- **Inbound webhook** — `POST /api/v1/deployments/webhook/:provider/:siteId` (and `POST /api/v1/deployments/webhook/:provider`, both public and pre-auth) receives provider-pushed status events. It is intentionally outside the authenticated surface because the provider authenticates by **signing the request body**, not a bearer token. Because Vercel and Netlify outgoing webhooks only configure a destination URL and signing secret (not custom HTTP headers), the `/:provider/:siteId` route carries the site id in the path so webhooks work on the shared API host (`api.lumibase.dev`) without a per-site host mapping; `/:provider` remains supported via `withTenant` (`X-Lumi-Site` header or per-site host mapping). Both routes run `withDb` and scope every query via `scopedDbFor(c, siteId)`. The signature is verified for real over the raw body via Web Crypto: **Vercel** uses HMAC-SHA1 (`x-vercel-signature`), **Netlify** a JWS/HS256 (`x-webhook-signature`), compared in constant time. For Netlify the signature check alone is not enough — the body is not part of a JWS signing input — so the payload must also bind to these bytes: its `sha256` claim is compared against the digest of the raw body (a payload that *is* the raw body is also accepted). Without that, an authentic JWS captured from one notification would authenticate a different body. A signature of the wrong length, an undecodable payload or a body tampered after signing all return `401`, never a `500`. The shared secret is read from the per-site setting `deployment.webhook.<provider>` (value `{ "secret": "…" }`) — **never** from a request header. If no secret is configured, every webhook request is rejected (`401 INVALID_SIGNATURE`); status still syncs via the poller.
+- **Inbound webhook** — `POST /api/v1/deployments/webhook/:provider/:siteId` (and `POST /api/v1/deployments/webhook/:provider`, both public and pre-auth) receives provider-pushed status events. It is intentionally outside the authenticated surface because the provider authenticates by **signing the request body**, not a bearer token. Because Vercel and Netlify outgoing webhooks only configure a destination URL and signing secret (not custom HTTP headers), the `/:provider/:siteId` route carries the site id in the path so webhooks work on the shared API host (`api.lumibase.dev`) without a per-site host mapping; `/:provider` remains supported via `withTenant` (`X-Lumi-Site` header or per-site host mapping). Both routes run `withDb` and scope every query via `scopedDbFor(c, siteId)`. The signature is verified for real over the raw body via Web Crypto: **Vercel** uses HMAC-SHA1 (`x-vercel-signature`), **Netlify** a JWS/HS256 (`x-webhook-signature`), compared in constant time. For Netlify the signature check alone is not enough — the body is not part of a JWS signing input — so the payload must also bind to these bytes: its `sha256` claim is compared against the digest of the raw body (a payload that *is* the raw body is also accepted). Without that, an authentic JWS captured from one notification would authenticate a different body. A signature of the wrong length, an undecodable payload or a body tampered after signing all return `401`, never a `500`. The shared secret is read from the per-site setting `deployment.webhook.<provider>` (value `{ "secret": "…" }`) — **never** from a request header. If no secret is configured, every webhook request is rejected (`401 INVALID_SIGNATURE`); status still syncs via the poller. A site with no secret and a site that does not exist get the same `401`, so the response does not reveal which site ids exist. Because every request reads that setting before the signature can be checked, the mount runs a per-IP rate limiter first (`LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT`, default 600 req/min/IP, keyed by IP only so cycling site ids shares one budget); over it the route returns `429 RATE_LIMITED` with `Retry-After` and reads nothing (#867).
 
 ## 5. REST API
 

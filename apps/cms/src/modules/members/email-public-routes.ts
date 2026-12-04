@@ -13,6 +13,15 @@
  *                             confirmation form (→ confirmation page)
  *   GET  /o?t=                open pixel (1×1 GIF, no-store) — opt-in per newsletter
  *   GET  /c?t=                click redirect to the SIGNED destination only
+ *
+ * `POST /unsubscribe` is idempotent — a replay of an already-honoured link
+ * writes no audit row and fires no event — and is bounded per TOKEN
+ * ({@link UNSUB_PER_TOKEN_PER_MINUTE}/min), never per client IP: mailbox
+ * providers send RFC 8058 one-click POSTs for many recipients from a few IPs
+ * after a large send, and refusing them would lose unsubscribes. Its body is
+ * capped while streaming. The pixel and the click redirect are not limited
+ * either (image proxies, link scanners); each records at most once per
+ * (send, member).
  */
 
 import { Hono, type Context } from 'hono';
@@ -22,6 +31,17 @@ import { AuditLogger } from '../audit/logger';
 import { MemberService } from './member-service';
 import { verifyTrackToken, verifyUnsubscribeToken } from './mailer';
 import { recordClick, recordOpen } from './newsletters';
+import { readCappedText } from '../../services/read-capped-body';
+
+/** Requests with one unsubscribe token per minute; more answer 429 (the link is idempotent anyway). */
+const UNSUB_PER_TOKEN_PER_MINUTE = 10;
+/** The one-click body is `List-Unsubscribe=One-Click`; the confirmation form posts `confirm=1`. */
+const UNSUB_BODY_MAX = 4 * 1024;
+
+async function sha256Hex(value: string): Promise<string> {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 export const memberEmailPublicRouter = new Hono<AppEnv>();
 
@@ -41,11 +61,20 @@ function page(title: string, message: string, status: 200 | 400): Response {
   return new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
 }
 
-async function unsubscribe(c: Context<AppEnv>, token: string | undefined): Promise<boolean> {
+async function unsubscribe(c: Context<AppEnv>, token: string | undefined): Promise<boolean | 'limited'> {
   const secret = secretOf(c);
   if (!token || !secret) return false;
   const claims = await verifyUnsubscribeToken(token, secret);
   if (!claims) return false;
+  const cache = c.get('runtime')?.cache;
+  if (cache) {
+    try {
+      const n = await cache.increment(`rl:${claims.siteId}:unsub:${(await sha256Hex(token)).slice(0, 32)}:${Math.floor(Date.now() / 60_000)}`, 1, { ttl: 120 });
+      if (n > UNSUB_PER_TOKEN_PER_MINUTE) return 'limited';
+    } catch {
+      /* no counter: the link is idempotent, go on */
+    }
+  }
   const db = scopedDbFor(c, claims.siteId);
   const service = new MemberService({ db, siteId: claims.siteId, queue: c.get('runtime')?.queue });
   let member;
@@ -54,8 +83,11 @@ async function unsubscribe(c: Context<AppEnv>, token: string | undefined): Promi
   } catch {
     return true; // member already gone: nothing left to unsubscribe from
   }
-  if (claims.newsletterId) await service.setNewsletter(member.id, claims.newsletterId, false);
-  else await service.unsubscribeAll(member.id, 'one_click');
+  const changed = claims.newsletterId
+    ? await service.setNewsletter(member.id, claims.newsletterId, false)
+    : await service.unsubscribeAll(member.id, 'one_click');
+  // Idempotent: a replayed link (mail scanners, retries) succeeds but writes nothing.
+  if (!changed) return true;
   await new AuditLogger({ db, siteId: claims.siteId }).write({
     event: 'member_unsubscribed',
     targetEmail: member.email,
@@ -89,9 +121,13 @@ memberEmailPublicRouter.get('/unsubscribe', async (c) => {
 });
 
 memberEmailPublicRouter.post('/unsubscribe', async (c) => {
-  const body = await c.req.text().catch(() => '');
+  const body = await readCappedText(c.req.raw.body, UNSUB_BODY_MAX).catch(() => '');
+  if (body === null) return c.json({ errors: [{ code: 'TOO_LARGE', message: 'Payload too large.' }] }, 413);
   const oneClick = /(^|&)List-Unsubscribe=One-Click(&|$)/.test(body.trim());
   const ok = await unsubscribe(c, c.req.query('token'));
+  if (ok === 'limited') {
+    return c.json({ errors: [{ code: 'RATE_LIMITED', message: 'Too many requests. Please slow down.' }] }, 429, { 'retry-after': '60', 'cache-control': 'no-store' });
+  }
   if (oneClick) {
     return ok ? c.body(null, 200) : c.json({ errors: [{ code: 'INVALID_TOKEN', message: 'Invalid unsubscribe token.' }] }, 400);
   }

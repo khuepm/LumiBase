@@ -1,6 +1,6 @@
 {
   "name": "@lumibase/portal",
-  "version": "2.1.0",
+  "version": "2.3.1",
   "description": "Embeddable member Portal for LumiBase: signup / sign-in by magic link, account, newsletter toggles and tier switch. Script tag, custom element or React.",
   "license": "Apache-2.0",
   "type": "module",
