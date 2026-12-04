@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 3
-lastUpdated: 2026-12-03T08:38:52.410Z
-contentHash: 10df26be370b7593
-codeVerified: 2026-12-03T08:38:52.410Z
-codeVerifiedHash: 10df26be370b7593
+version: 4
+lastUpdated: 2026-12-04T14:00:52.121Z
+contentHash: 6d2395c70ede65a2
+codeVerified: 2026-12-04T14:00:52.121Z
+codeVerifiedHash: 6d2395c70ede65a2
 codeVerifiedClaims: 18
 ---
 
@@ -73,11 +73,18 @@ memory and trust ledger, releases, content versions, materialized collections,
 Firebase Sync pipelines, Change Feed subscriptions, deployments, intents and
 extensions. No extension is enabled in a new environment.
 
-Limits: `environments.maxPerSite` (default 3) environments per origin, and
-`environments.maxItemsPerFork` (default 50 000) items in the content scope.
-Over a limit, the fork is refused with `409 ENVIRONMENT_LIMIT_REACHED` or
-`409 ENVIRONMENT_TOO_LARGE`. An environment cannot itself be forked
-(`409 ENVIRONMENT_NESTING_UNSUPPORTED`).
+Limits are platform ceilings set by the operator
+([environment variables](../deployment/environment-variables.md#content-environments)):
+3 environments per origin and 20 per organization, 50 000 items in the content
+scope, 100 000 file rows and 20 000 schema, access and configuration rows per
+fork, and 10 new environments per origin per hour (deleted ones count). A site
+admin may lower the first and the item limit for their site with the settings
+`environments.maxPerSite` and `environments.maxItemsPerFork`, never raise them
+(`400 SETTING_LIMIT_EXCEEDS_PLATFORM`). Over a limit, the fork is refused with
+`409 ENVIRONMENT_LIMIT_REACHED`, `409 ENVIRONMENT_ORGANIZATION_LIMIT_REACHED`,
+`409 ENVIRONMENT_TOO_LARGE` or `429 ENVIRONMENT_RATE_LIMITED`; the limits are
+checked under a lock, so concurrent requests cannot exceed them. An environment
+cannot itself be forked (`409 ENVIRONMENT_NESTING_UNSUPPORTED`).
 
 ## Working in an environment
 
@@ -247,12 +254,19 @@ The undo is a run of its own (`kind: "revert"`), its revisions name it as their
 source, and the merge run becomes `reverted`; a run is undone once. A schema
 promote cannot be undone.
 
+Undo data is kept for the 20 newest merge runs of an environment, for at most
+30 days (both configurable by the operator). An older run stays in the history
+with `plan.undoExpired` and can no longer be undone (`409 NOT_REVERTIBLE`).
+
 ## Concurrency and audit
 
 A promote, merge or undo moves the environment to `merging`; while one runs,
 any other promote, merge or undo on the same origin answers
 `409 ENVIRONMENT_BUSY`, and so does deleting that environment. A lock left by a crashed promote is taken over after
-15 minutes.
+15 minutes without a write; a running promote renews it before every item, and
+a run whose lock was taken over stops before its next write
+(`409 MERGE_LOCK_LOST`). Dry runs take no lock but at most 2 run at once per
+origin (`429 ENVIRONMENT_DRY_RUN_BUSY`).
 
 Audit events: `environment_forked`, `environment_deleted`,
 `environment_schema_promoted`, `environment_content_promoted`,

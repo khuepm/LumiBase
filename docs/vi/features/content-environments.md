@@ -3,11 +3,11 @@ sourceLang: en
 translatedFrom: en
 mtEngine: manual
 syncStatus: human-translated
-version: 3
-lastUpdated: 2026-12-03T08:38:52.410Z
-sourceHash: 10df26be370b7593
-codeVerified: 2026-12-03T08:38:52.410Z
-codeVerifiedHash: 10df26be370b7593
+version: 4
+lastUpdated: 2026-12-04T14:00:52.121Z
+sourceHash: 6d2395c70ede65a2
+codeVerified: 2026-12-04T14:00:52.121Z
+codeVerifiedHash: 6d2395c70ede65a2
 codeVerifiedClaims: 18
 ---
 
@@ -74,10 +74,17 @@ memory và trust ledger, release, content version, materialized collection,
 pipeline Firebase Sync, subscription Change Feed, deployment, intent và
 extension. Không extension nào được bật trong một environment mới.
 
-Giới hạn: `environments.maxPerSite` (mặc định 3) environment mỗi origin, và
-`environments.maxItemsPerFork` (mặc định 50 000) item trong phạm vi nội dung.
-Vượt giới hạn, fork bị từ chối với `409 ENVIRONMENT_LIMIT_REACHED` hoặc
-`409 ENVIRONMENT_TOO_LARGE`. Không thể fork một environment
+Giới hạn là các mức trần của nền tảng do operator đặt
+([biến môi trường](../deployment/environment-variables.md#content-environments)):
+3 environment mỗi origin và 20 mỗi organization, 50 000 item trong phạm vi nội
+dung, 100 000 dòng file và 20 000 dòng schema, quyền truy cập và cấu hình mỗi
+lần fork, và 10 environment mới mỗi origin mỗi giờ (tính cả cái đã xoá). Admin
+của site có thể hạ giới hạn đầu tiên và giới hạn item cho site của mình bằng các
+setting `environments.maxPerSite` và `environments.maxItemsPerFork`, không bao
+giờ nâng lên (`400 SETTING_LIMIT_EXCEEDS_PLATFORM`). Vượt giới hạn, fork bị từ
+chối với `409 ENVIRONMENT_LIMIT_REACHED`, `409 ENVIRONMENT_ORGANIZATION_LIMIT_REACHED`,
+`409 ENVIRONMENT_TOO_LARGE` hoặc `429 ENVIRONMENT_RATE_LIMITED`; các giới hạn
+được kiểm tra dưới một khoá, nên request đồng thời không thể vượt. Không thể fork một environment
 (`409 ENVIRONMENT_NESTING_UNSUPPORTED`).
 
 ## Làm việc trong environment
@@ -245,12 +252,19 @@ Lần hoàn tác là một run riêng (`kind: "revert"`), revision của nó ghi
 nguồn, và merge run chuyển sang `reverted`; mỗi run chỉ hoàn tác được một lần.
 Schema promote không hoàn tác được.
 
+Dữ liệu hoàn tác được giữ cho 20 merge run mới nhất của một environment, tối đa
+30 ngày (cả hai do operator cấu hình). Run cũ hơn vẫn nằm trong lịch sử với
+`plan.undoExpired` và không hoàn tác được nữa (`409 NOT_REVERTIBLE`).
+
 ## Đồng thời và audit
 
 Một lần promote, merge hay hoàn tác chuyển environment sang `merging`; trong lúc
 một lần đang chạy, mọi promote, merge hay hoàn tác khác trên cùng origin trả
 `409 ENVIRONMENT_BUSY`, và xoá environment đó cũng vậy. Khoá do một promote bị crash để lại sẽ được tiếp quản
-sau 15 phút.
+sau 15 phút không có lần ghi nào; promote đang chạy gia hạn khoá trước mỗi item,
+và run bị tiếp quản khoá dừng trước lần ghi kế tiếp (`409 MERGE_LOCK_LOST`). Dry
+run không lấy khoá nhưng mỗi origin chỉ chạy tối đa 2 cái cùng lúc
+(`429 ENVIRONMENT_DRY_RUN_BUSY`).
 
 Sự kiện audit: `environment_forked`, `environment_deleted`,
 `environment_schema_promoted`, `environment_content_promoted`,

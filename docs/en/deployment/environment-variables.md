@@ -1,10 +1,10 @@
 ---
-version: 30
-lastUpdated: 2026-12-01T01:39:09.433Z
+version: 31
+lastUpdated: 2026-12-04T14:00:51.687Z
 sourceLang: en
-contentHash: 99b428ed1210ec65
-codeVerified: 2026-12-01T01:39:09.433Z
-codeVerifiedHash: 99b428ed1210ec65
+contentHash: b056173ef794fef2
+codeVerified: 2026-12-04T14:00:51.687Z
+codeVerifiedHash: b056173ef794fef2
 codeVerifiedClaims: 106
 ---
 
@@ -280,6 +280,24 @@ Background collection imports (`POST /api/v1/imports`, see [Data import](../feat
 | `IMPORT_CHUNK_SIZE` | ✗ | `500` | Rows written per step (max `5000`). Smaller steps react faster to cancel; larger ones finish sooner. |
 | `IMPORT_MAX_PENDING_JOBS` | ✗ | `100` | Jobs a site may have `queued` or `running` at once. Further uploads get `429 LIMIT_EXCEEDED`. |
 | `IMPORT_MAX_PENDING_BYTES` | ✗ | `209715200` | Bytes of uploaded files a site may have `queued` or `running` at once (200 MiB). Never below `IMPORT_MAX_BYTES`. Further uploads get `429 LIMIT_EXCEEDED`. |
+
+---
+
+## Content Environments
+
+Platform ceilings for [Content Environments](../features/content-environments.md) (`/api/v1/environments`). A site admin may lower `maxPerSite` and `maxItemsPerFork` for their own site with the settings `environments.maxPerSite` and `environments.maxItemsPerFork` (`{ "value": n }`), never raise them: a value above the ceiling is refused with `400 SETTING_LIMIT_EXCEEDS_PLATFORM`. Invalid values are ignored with a warning and the default applies. The same values apply on Workers (bindings) and Docker (environment).
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `ENVIRONMENTS_MAX_PER_SITE` | ✗ | `3` | Environments (not archived) per origin site, range 1–100. Over it → `409 ENVIRONMENT_LIMIT_REACHED`. |
+| `ENVIRONMENTS_MAX_PER_ORGANIZATION` | ✗ | `20` | Environments across every site of one organization (each fork provisions a site there), range 1–10000. Over it → `409 ENVIRONMENT_ORGANIZATION_LIMIT_REACHED`. |
+| `ENVIRONMENTS_MAX_ITEMS_PER_FORK` | ✗ | `50000` | Items one fork may copy, range 1–1000000. Over it → `409 ENVIRONMENT_TOO_LARGE`. |
+| `ENVIRONMENTS_MAX_FILES_PER_FORK` | ✗ | `100000` | File metadata rows one fork copies (all of them, whatever the content scope), range 1–10000000. Over it → `409 ENVIRONMENT_TOO_LARGE`. |
+| `ENVIRONMENTS_MAX_SCHEMA_ROWS_PER_FORK` | ✗ | `20000` | Collections, fields, relations, roles, policies, permissions, settings, webhooks, flows, operations and folders one fork copies, range 1–1000000. Over it → `409 ENVIRONMENT_TOO_LARGE`. |
+| `ENVIRONMENTS_FORKS_PER_SITE_PER_HOUR` | ✗ | `10` | Environments a site may create per hour, deleted ones included, range 1–1000. Over it → `429 ENVIRONMENT_RATE_LIMITED` with `Retry-After`. |
+| `ENVIRONMENTS_MAX_CONCURRENT_DRY_RUNS` | ✗ | `2` | Promote and merge dry runs in flight per origin site, range 1–100. Over it → `429 ENVIRONMENT_DRY_RUN_BUSY`. |
+| `ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS` | ✗ | `20` | Merge runs per environment that keep their undo data, range 1–10000. Older runs can no longer be undone (`409 NOT_REVERTIBLE`). |
+| `ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS` | ✗ | `30` | Days a merge run keeps its undo data, range 1–3650. |
 
 ---
 
