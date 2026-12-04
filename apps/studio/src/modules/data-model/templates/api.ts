@@ -130,7 +130,7 @@ async function call<T>(
 
 export const templatesApi = {
   official: (site = getActiveSite()) => call<TemplateSummary[]>(site, '/official').then((r) => r.data),
-  list: (site = getActiveSite()) => call<TemplateSummary[]>(site, '/?limit=100').then((r) => r.data),
+  list: (site = getActiveSite()) => call<TemplateSummary[]>(site, '?limit=100').then((r) => r.data),
   get: (id: string, site = getActiveSite()) => call<TemplateDetail>(site, `/${encodeURIComponent(id)}`).then((r) => r.data),
   revision: (id: string, version: string, site = getActiveSite()) =>
     call<{ document: unknown; digest: string; templateVersion: string }>(
@@ -138,7 +138,7 @@ export const templatesApi = {
       `/${encodeURIComponent(id)}/revisions/${encodeURIComponent(version)}`,
     ).then((r) => r.data),
   /** `document` is raw JSON text, so the server checks it for duplicate keys. */
-  create: (document: string, site = getActiveSite()) => call<TemplateDetail>(site, '/', { method: 'POST', body: { document } }).then((r) => r.data),
+  create: (document: string, site = getActiveSite()) => call<TemplateDetail>(site, '', { method: 'POST', body: { document } }).then((r) => r.data),
   publish: (id: string, draftRevision: number, site = getActiveSite()) =>
     call<{ templateVersion: string; digest: string }>(site, `/${encodeURIComponent(id)}/publish`, { method: 'POST', body: { draftRevision } }),
   capture: (input: { collections: string[]; slug: string; displayName: string; templateVersion?: string }, site = getActiveSite()) =>

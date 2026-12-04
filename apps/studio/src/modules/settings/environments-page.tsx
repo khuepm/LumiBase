@@ -12,14 +12,17 @@ import {
   type EnvironmentView,
   type SchemaPlan,
 } from './environments-api';
+import { MergePanel, MergeRunHistory } from './environment-merge';
 
 /**
- * Settings → Environments (#853, tasks 5.5 and 7.8).
+ * Settings → Environments (#853, tasks 5.5, 7.8 and 10).
  *
  * Fork this site into an isolated environment, switch Studio into it, read
  * the dry-run plans of a schema and a content promote, and apply them. A
  * schema promote cannot be undone; a content promote never overwrites an item
- * the origin changed after the fork (those are listed as conflicts).
+ * the origin changed after the fork (those are listed as conflicts). The
+ * three-way merge (environment-merge.tsx) resolves those field by field and
+ * can be undone.
  */
 
 const ACTIVE = new Set(['forking', 'merging']);
@@ -280,8 +283,12 @@ function EnvironmentCard({ env }: { env: EnvironmentView }) {
             )}
             {applyContent.error && <p role="alert" className="text-xs text-destructive">{errorMessage(applyContent.error)}</p>}
           </section>
+          <div className="md:col-span-2">
+            <MergePanel base={base} />
+          </div>
         </div>
       )}
+      <MergeRunHistory base={base} />
     </li>
   );
 }

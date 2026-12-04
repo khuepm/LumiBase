@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 29
-lastUpdated: 2026-11-23T15:00:08.272Z
+version: 33
+lastUpdated: 2026-12-04T20:49:11.969Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 4d08d55068c60af9
+sourceHash: d809df2be9fd4b0c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-23T15:00:08.272Z
-codeVerifiedHash: 4d08d55068c60af9
-codeVerifiedClaims: 104
+codeVerified: 2026-12-04T20:49:11.969Z
+codeVerifiedHash: d809df2be9fd4b0c
+codeVerifiedClaims: 106
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -272,6 +272,7 @@ Import lớn có thể chạm ngân sách mặc định. Tăng `LUMIBASE_RATE_LI
 | `LUMIBASE_RATE_LIMIT_WINDOW_S` | ✗ | `60` | Độ dài cửa sổ, đơn vị giây. |
 | `LUMIBASE_RATE_LIMIT_DISABLED` | ✗ | (không đặt) | Đặt `true` để tắt hẳn throttle. |
 | `LUMIBASE_DELIVER_RATE_LIMIT` | ✗ | `1200` | Số request tối đa mỗi phút, theo IP client, trên Delivery API công khai (`/api/v1/deliver/*`). `0` là tắt. Xem [Caching — penetration](../features/caching.md). |
+| `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT` | ✗ | `600` | Số request tối đa mỗi phút, theo IP client, trên webhook deploy công khai (`/api/v1/deployments/webhook/*`), kiểm tra trước khi đọc secret webhook của site (#867). Khoá chỉ theo IP, nên đổi site id liên tục vẫn dùng chung một budget. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Xem [Deployment integrations](../features/deployment-integrations.md). |
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client và theo site, trên `/api/v1/ai/*`, kiểm tra trước xác thực (#564). Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt; bỏ qua khi không biết IP client. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `LUMIBASE_NEGATIVE_CACHE_TTL` | ✗ | `30` | TTL tombstone (giây) cho các trường hợp xác nhận không tồn tại trên đường đọc công khai, trước khi cộng jitter ±20%. `0` là tắt. |
 
@@ -294,6 +295,25 @@ Import collection chạy nền (`POST /api/v1/imports`, xem [Data import](../fea
 | `IMPORT_CHUNK_SIZE` | ✗ | `500` | Số dòng ghi trong mỗi bước (tối đa `5000`). Bước nhỏ phản hồi lệnh huỷ nhanh hơn; bước lớn xong sớm hơn. |
 | `IMPORT_MAX_PENDING_JOBS` | ✗ | `100` | Số job một site được có ở trạng thái `queued` hoặc `running` cùng lúc. Upload tiếp theo nhận `429 LIMIT_EXCEEDED`. |
 | `IMPORT_MAX_PENDING_BYTES` | ✗ | `209715200` | Tổng dung lượng file đã upload, tính bằng byte, một site được có ở trạng thái `queued` hoặc `running` cùng lúc (200 MiB). Không bao giờ nhỏ hơn `IMPORT_MAX_BYTES`. Upload tiếp theo nhận `429 LIMIT_EXCEEDED`. |
+
+---
+
+## Content Environments
+
+Mức trần của nền tảng cho [Content Environments](../features/content-environments.md) (`/api/v1/environments`). Admin của site có thể hạ `maxPerSite` và `maxItemsPerFork` cho site của mình bằng các setting `environments.maxPerSite` và `environments.maxItemsPerFork` (`{ "value": n }`), không bao giờ nâng lên: giá trị vượt mức trần bị từ chối với `400 SETTING_LIMIT_EXCEEDS_PLATFORM` (và bị bỏ qua khi import config hay restore backup; hai đường này cũng không bao giờ ghi hay xoá các key `environment.*` do nền tảng sở hữu). Giá trị không hợp lệ bị bỏ qua kèm cảnh báo và mặc định được áp dụng. Các giá trị áp dụng như nhau trên Workers (binding) và Docker (biến môi trường).
+
+| Biến | Bắt buộc | Mặc định | Mô tả |
+|------|----------|----------|-------|
+| `ENVIRONMENTS_MAX_PER_SITE` | ✗ | `3` | Số environment (chưa archived) trên mỗi site gốc, khoảng 1–100. Vượt mức → `409 ENVIRONMENT_LIMIT_REACHED`. |
+| `ENVIRONMENTS_MAX_PER_ORGANIZATION` | ✗ | `20` | Số environment trên toàn bộ site của một organization (mỗi lần fork tạo một site trong đó), khoảng 1–10000. Vượt mức → `409 ENVIRONMENT_ORGANIZATION_LIMIT_REACHED`. |
+| `ENVIRONMENTS_MAX_ITEMS_PER_FORK` | ✗ | `50000` | Số item một lần fork được sao chép, khoảng 1–1000000. Vượt mức → `409 ENVIRONMENT_TOO_LARGE`. |
+| `ENVIRONMENTS_MAX_FILES_PER_FORK` | ✗ | `100000` | Số dòng metadata file một lần fork sao chép (toàn bộ, bất kể content scope), khoảng 1–10000000. Vượt mức → `409 ENVIRONMENT_TOO_LARGE`. Site có nhiều file hơn không tạo được environment cho tới khi operator nâng giá trị này. |
+| `ENVIRONMENTS_MAX_SCHEMA_ROWS_PER_FORK` | ✗ | `20000` | Số collection, field, relation, role, policy, permission, setting, webhook, flow, operation và folder một lần fork sao chép, khoảng 1–1000000. Vượt mức → `409 ENVIRONMENT_TOO_LARGE`. |
+| `ENVIRONMENTS_FORKS_PER_SITE_PER_HOUR` | ✗ | `10` | Số environment một site được tạo mỗi giờ, kể cả những cái đã xoá, khoảng 1–1000. Vượt mức → `429 ENVIRONMENT_RATE_LIMITED` kèm `Retry-After`; cũng bị từ chối khi runtime không có rate limiter (fail closed). |
+| `ENVIRONMENTS_MAX_CONCURRENT_DRY_RUNS` | ✗ | `2` | Số dry run promote và merge chạy cùng lúc trên mỗi site gốc, khoảng 1–100. Vượt mức → `429 ENVIRONMENT_DRY_RUN_BUSY`. |
+| `ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS` | ✗ | `20` | Số merge run mỗi environment được giữ dữ liệu undo, khoảng 1–10000. Run cũ hơn không thể undo nữa (`409 NOT_REVERTIBLE`). |
+| `ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS` | ✗ | `30` | Số ngày một merge run giữ dữ liệu undo, khoảng 1–3650. Tick mỗi phút sẽ dọn, dù environment có được merge lại hay không. |
+| `ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS` | ✗ | `365` | Số ngày một run promote, merge hay hoàn tác còn nằm trong lịch sử, khoảng 1–36500; không bao giờ ngắn hơn `ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS` (được nâng lên bằng nó). Dòng cũ hơn bị tick mỗi phút xoá theo lô; run còn `running` sau 24 giờ được đánh dấu `failed` trước. Revision vẫn ghi run đó trong `sources`; audit log giữ metadata của nó. |
 
 ---
 

@@ -1,11 +1,11 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-11-30T20:28:14.061Z
-contentHash: e3964ebc8a1828ac
-codeVerified: 2026-11-30T20:28:14.061Z
-codeVerifiedHash: e3964ebc8a1828ac
-codeVerifiedClaims: 14
+version: 6
+lastUpdated: 2026-12-04T20:49:13.409Z
+contentHash: 43977de8ba9b3988
+codeVerified: 2026-12-04T20:49:13.409Z
+codeVerifiedHash: 43977de8ba9b3988
+codeVerifiedClaims: 18
 ---
 
 # Content Environments
@@ -73,11 +73,18 @@ memory and trust ledger, releases, content versions, materialized collections,
 Firebase Sync pipelines, Change Feed subscriptions, deployments, intents and
 extensions. No extension is enabled in a new environment.
 
-Limits: `environments.maxPerSite` (default 3) environments per origin, and
-`environments.maxItemsPerFork` (default 50 000) items in the content scope.
-Over a limit, the fork is refused with `409 ENVIRONMENT_LIMIT_REACHED` or
-`409 ENVIRONMENT_TOO_LARGE`. An environment cannot itself be forked
-(`409 ENVIRONMENT_NESTING_UNSUPPORTED`).
+Limits are platform ceilings set by the operator
+([environment variables](../deployment/environment-variables.md#content-environments)):
+3 environments per origin and 20 per organization, 50 000 items in the content
+scope, 100 000 file rows and 20 000 schema, access and configuration rows per
+fork, and 10 new environments per origin per hour (deleted ones count). A site
+admin may lower the first and the item limit for their site with the settings
+`environments.maxPerSite` and `environments.maxItemsPerFork`, never raise them
+(`400 SETTING_LIMIT_EXCEEDS_PLATFORM`). Over a limit, the fork is refused with
+`409 ENVIRONMENT_LIMIT_REACHED`, `409 ENVIRONMENT_ORGANIZATION_LIMIT_REACHED`,
+`409 ENVIRONMENT_TOO_LARGE` or `429 ENVIRONMENT_RATE_LIMITED`; the limits are
+checked under a lock, so concurrent requests cannot exceed them. An environment
+cannot itself be forked (`409 ENVIRONMENT_NESTING_UNSUPPORTED`).
 
 ## Working in an environment
 
@@ -170,19 +177,108 @@ A run that stops half-way can be repeated: applied items now match their new
 base and are not written twice. One run looks at up to 2 000 items
 (`truncated: true` beyond that; run again).
 
-To bring an item the origin also changed, edit it in the origin directly, or
-fork a fresh environment. Three-way merge and undo of a content promote are
-planned for a later version.
+To bring an item the origin also changed, use the three-way merge below.
+
+## Merge (three-way)
+
+`POST /api/v1/environments/:key/merge` with `{ dryRun, items?, resolutions? }`
+does everything a content promote does, and also merges the items a promote
+lists as `conflict`. Each such item is compared field by field against its
+**base** — the snapshot taken at the fork, or at the last promote or merge of
+that item:
+
+| Origin vs base | Environment vs base | Result |
+|---|---|---|
+| same | same | nothing to do |
+| same | changed | the environment's value is written (`auto`) |
+| changed | same | the origin keeps its value |
+| changed | changed, to the same value | nothing to do |
+| changed | changed, differently | **conflict** |
+
+A field whose interface is `translatable-text` is compared per locale, so an
+edit to `vi` in one site and to `en` in the other merges on its own. Arrays
+(blocks, many-to-many) are one value. A field pinned in the origin (Law Zero)
+that the environment wants to change is a conflict too (`PINNED`). An item with
+no base compares every field that differs as a conflict (`BASE_MISSING`);
+nothing is guessed.
+
+The dry-run lists, per item, `auto` changes and `conflicts` with the base,
+origin and environment values. Values of encrypted fields are never shown
+(`redacted: "encrypted"`), nor values of fields your role cannot read
+(`redacted: "hidden"`).
+
+Each conflict needs a resolution before anything is written. `resolutions` is
+keyed by `collection/itemId`, then by the change key (`field`, or
+`field:locale`):
+
+```json
+{
+  "dryRun": false,
+  "resolutions": {
+    "posts/hello": { "title": "environment", "headline:vi": "origin", "summary": { "custom": "Both" } },
+    "posts/bye": { "$item": "origin" }
+  }
+}
+```
+
+`origin` keeps the origin's value, `environment` takes the environment's,
+`{ "custom": value }` writes your own. While **one** conflict in the run is
+left without a resolution, the merge answers
+`422 UNRESOLVED_CONFLICTS` (`details.items` lists them) and writes nothing.
+
+When one side deleted the item and the other changed it, the choice is per item
+(`$item`). Deleted in the environment, changed in the origin: `origin` keeps
+it, `environment` deletes it in the origin. Deleted in the origin, changed in
+the environment: only `origin` — a merge does not bring back a deleted item.
+
+Merged items are written like a promote: your permissions, the origin's
+validation and editorial workflow, and the planned origin version as a
+precondition, so an edit that lands in between makes the item a `conflict`
+(outcome `merged` otherwise). After a merge the item's base is the environment's
+version, so a later promote does not mistake origin-only edits for something to
+undo.
+
+## Undo a merge
+
+`POST /api/v1/environments/:key/merge-runs/:id/revert` undoes a merge run, item
+by item:
+
+- an item the merge updated gets back the values it replaced, including
+  encrypted fields, **only while nobody edited it since**; otherwise the item
+  is reported as `conflict` and left alone;
+- an item the merge created is soft-deleted;
+- an item the merge deleted is reported (`DELETE_NOT_REVERTIBLE`); there is no
+  restore.
+
+The undo is a run of its own (`kind: "revert"`), its revisions name it as their
+source, and the merge run becomes `reverted`; a run is undone once. A schema
+promote cannot be undone.
+
+Undo data is kept for the 20 newest merge runs of an environment, for at most
+30 days (both configurable by the operator), pruned by the minute tick. An older
+run stays in the history with `plan.undoExpired` and can no longer be undone
+(`409 NOT_REVERTIBLE`); run rows themselves are deleted after 365 days. A run
+that stopped half way (`failed`) records the items it wrote, and those can be
+undone too (Studio offers Undo on it); each undo is pinned to the version that
+run's own write left, so an item someone wrote since is reported as a
+`conflict` and left alone.
 
 ## Concurrency and audit
 
-A promote moves the environment to `merging`; while one promote runs, any
-other promote on the same origin answers `409 ENVIRONMENT_BUSY`, and so does
-deleting that environment. A lock left by a crashed promote is taken over after
-15 minutes.
+A promote, merge or undo moves the environment to `merging`; while one runs,
+any other promote, merge or undo on the same origin answers
+`409 ENVIRONMENT_BUSY`, and so does deleting that environment. A lock left by a crashed promote is taken over after
+15 minutes without a write; a running promote renews it before every item and
+every minute while it plans (for at most an hour, so a hung process cannot hold
+it forever). The lock belongs to the origin: taking over a stale
+lock, from the same environment or another one, fences the old run, which stops
+before its next write
+(`409 MERGE_LOCK_LOST`). Dry runs take no lock but at most 2 run at once per
+origin (`429 ENVIRONMENT_DRY_RUN_BUSY`).
 
 Audit events: `environment_forked`, `environment_deleted`,
-`environment_schema_promoted`, `environment_content_promoted`. Metadata carries
+`environment_schema_promoted`, `environment_content_promoted`,
+`environment_merged`, `environment_merge_reverted`. Metadata carries
 ids and counts, never item content.
 
 ## Who can do what
@@ -201,8 +297,10 @@ deleted.
 ## Limits of this version
 
 - One level: an environment cannot be forked.
-- Content promote is one-way; three-way merge, rebase from the origin and
-  undo come later.
+- There is no rebase from the origin: origin changes reach an environment only
+  by forking a new one.
+- A merge compares top-level fields (per locale for `translatable-text`);
+  arrays and nested JSON are one value.
 - File ids are mapped in fields whose interface is `file` or `files`. File ids
   inside rich text or free-form JSON keep their origin value.
 - Objects that exist only in the site-prefixed media library (`/media`) are not
@@ -212,7 +310,10 @@ deleted.
 
 **Settings → Environments** (shown once the flag is on): fork, watch progress,
 open, retry, delete, and preview the schema and content plans before applying
-them.
+them. **Merge (three-way)** shows each conflict as Base / Origin / Environment
+with a choice per field (or a custom JSON value); **Merge** stays disabled
+until every conflict has one. **History** lists the runs, with **Undo** on a
+merge run; a schema promote is marked as not undoable.
 
 ## API summary
 
@@ -225,6 +326,8 @@ them.
 | `POST` | `/api/v1/environments/:key/retry` | Resume a failed fork |
 | `POST` | `/api/v1/environments/:key/promote/schema` | Schema plan / apply |
 | `POST` | `/api/v1/environments/:key/promote/content` | Content plan / apply |
-| `GET` | `/api/v1/environments/:key/merge-runs` | Applied promotes |
+| `POST` | `/api/v1/environments/:key/merge` | Three-way merge plan / apply |
+| `GET` | `/api/v1/environments/:key/merge-runs` | Applied promotes, merges and undos |
+| `POST` | `/api/v1/environments/:key/merge-runs/:id/revert` | Undo a merge run |
 
 Full request and error reference: [API spec](../api/hono-api-spec.md#3d-content-environments-853).

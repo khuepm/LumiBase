@@ -6113,13 +6113,31 @@ paths:
 
   /environments/{key}/merge-runs:
     get:
-      summary: Applied promotes of an environment, newest first (#853)
+      summary: Applied promotes, merges and undos of an environment, newest first, paged (#853)
+      description: >-
+        Summary rows (plan without its per-item list, `revertible`); the full run
+        is at /environments/{key}/merge-runs/{id}. Next page with `before` set to
+        `meta.nextCursor`.
       parameters:
         - $ref: '#/components/parameters/SiteHeader'
         - { name: key, in: path, required: true, schema: { type: string } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: before, in: query, required: false, schema: { type: string } }
       responses:
         '200': { description: OK }
+        '400': { description: VALIDATION }
         '404': { description: Not found }
+
+  /environments/{key}/merge-runs/{id}:
+    get:
+      summary: One run with its plan and outcomes; undo data never leaves the server (#853)
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+        - { name: key, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: OK }
+        '404': { description: Not found (also for a run of another environment or site) }
 
   /locale-generation/jobs:
     get:
@@ -7335,6 +7353,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: 'RATE_LIMITED: client IP over LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT (default 600/min); checked before the secret is read. Sends Retry-After.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /deployments/webhook/{provider}:
     post:
       summary: Inbound provider status webhook (public, signature-verified)
@@ -7359,6 +7382,11 @@ paths:
           description: Accepted (ref applied or ignored)
         '401':
           description: Invalid or missing signature
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: 'RATE_LIMITED: client IP over LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT (default 600/min); checked before the secret is read. Sends Retry-After.'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

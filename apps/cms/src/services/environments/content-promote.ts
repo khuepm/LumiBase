@@ -39,7 +39,7 @@ import {
   revisions,
   type Database,
 } from '@lumibase/database';
-import type { KeyProvider } from '@lumibase/runtime';
+import type { CacheProvider, KeyProvider } from '@lumibase/runtime';
 import { nanoid } from 'nanoid';
 import { AuditLogger } from '../../modules/audit/logger';
 import { itemServiceForSystem } from '../item-service-factory';
@@ -50,7 +50,8 @@ import { EnvironmentError } from './errors';
 import type { EnvironmentRow } from './environment-service';
 import { collectFileIds, fileFieldsOf, rewriteFileIds, type FileFieldKind } from './file-refs';
 import { lineageMap } from './fork';
-import { acquireMergeLock, releaseMergeLock } from './lock';
+import { acquireMergeLock, assertMergeLockHeld, releaseMergeLock, withDryRunSlot, type MergeLock } from './lock';
+import { DEFAULT_ENVIRONMENT_LIMITS, type EnvironmentLimits } from './limits';
 import { buildSchemaPlan } from './schema-promote';
 
 /** Items looked at per run; more → `truncated`, run again. */
@@ -80,6 +81,12 @@ export interface ContentOutcomeRow {
   outcome: ContentOutcome;
   reason?: string;
   revisionId?: string | null;
+  /**
+   * The item version this run's own write left (returned by the write). Undo
+   * data must be pinned to it, never to a version read later: by then someone
+   * else may have written the item (#853 hardening).
+   */
+  versionAfter?: number;
 }
 
 export interface ContentPromoteOptions {
@@ -98,9 +105,13 @@ export interface ContentPromoteDeps {
   keyProvider?: KeyProvider;
   encryptionKey?: string;
   userId: string;
+  /** Platform limits (dry-run concurrency, undo retention). Defaults when omitted. */
+  limits?: EnvironmentLimits;
+  /** Shared counter store for the per-site dry-run bound (`c.get('runtime').cache`). */
+  cache?: CacheProvider;
 }
 
-interface Candidate {
+export interface Candidate {
   collection: string;
   id: string;
   envDeleted: boolean;
@@ -109,15 +120,17 @@ interface Candidate {
   data: ItemData;
   envHash: string;
   envSnapshot: ItemData;
-  origin: { version: number; hash: string; data: ItemData } | null;
-  lineage: { id: string; baseHash: string | null; external: boolean } | null;
+  origin: { version: number; hash: string; data: ItemData; pinnedFields: string[] } | null;
+  lineage: { id: string; baseHash: string | null; baseSnapshot: ItemData | null; external: boolean } | null;
   /** Environment-only files the data references (need a row in the origin). */
   newFiles: string[];
   m2oRefs: string[];
   encrypted: Set<string>;
+  /** Per-locale fields of the collection. */
+  localized: string[];
 }
 
-interface Prepared {
+export interface Prepared {
   candidates: Candidate[];
   plan: ContentPlan;
   /** env file id → origin file id. */
@@ -125,7 +138,7 @@ interface Prepared {
   truncated: boolean;
 }
 
-function systemSvc(deps: ContentPromoteDeps, siteId: string): ItemService {
+export function systemSvc(deps: ContentPromoteDeps, siteId: string): ItemService {
   return itemServiceForSystem(
     { db: deps.systemDb, siteId, keyProvider: deps.keyProvider, encryptionKey: deps.encryptionKey, suppressExtensionHooks: true },
     'environment-fork',
@@ -137,7 +150,7 @@ function changedFields(a: ItemData, b: ItemData): string[] {
   return [...keys].filter((k) => JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null)).sort();
 }
 
-async function prepare(deps: ContentPromoteDeps, env: EnvironmentRow, opts: ContentPromoteOptions): Promise<Prepared> {
+export async function prepare(deps: ContentPromoteDeps, env: EnvironmentRow, opts: ContentPromoteOptions): Promise<Prepared> {
   const db = deps.systemDb;
   const child = env.environmentSiteId;
   const origin = env.siteId;
@@ -189,13 +202,19 @@ async function prepare(deps: ContentPromoteDeps, env: EnvironmentRow, opts: Cont
 
   const envSvc = systemSvc(deps, child);
   const originSvc = systemSvc(deps, origin);
-  const fieldCache = new Map<string, { fileFields: Map<string, FileFieldKind>; m2o: string[]; encrypted: Set<string> }>();
+  const fieldCache = new Map<string, { fileFields: Map<string, FileFieldKind>; m2o: string[]; encrypted: Set<string>; localized: string[] }>();
   const shapeOf = async (collectionId: string, name: string) => {
     const hit = fieldCache.get(collectionId);
     if (hit) return hit;
     const fieldRows = await db.select({ name: fields.name, interface: fields.interface }).from(fields).where(and(eq(fields.siteId, child), eq(fields.collectionId, collectionId)));
     const rels = await db.select({ manyField: relations.manyField }).from(relations).where(and(eq(relations.siteId, child), eq(relations.manyCollection, name), eq(relations.type, 'm2o')));
-    const shape = { fileFields: fileFieldsOf(fieldRows), m2o: rels.map((r) => r.manyField), encrypted: await envSvc.encryptedFieldNames(name) };
+    const shape = {
+      fileFields: fileFieldsOf(fieldRows),
+      m2o: rels.map((r) => r.manyField),
+      encrypted: await envSvc.encryptedFieldNames(name),
+      // Per-locale maps (Studio's `translatable-text`), merged per locale (#853 §9).
+      localized: fieldRows.filter((f) => f.interface === 'translatable-text').map((f) => f.name),
+    };
     fieldCache.set(collectionId, shape);
     return shape;
   };
@@ -214,13 +233,20 @@ async function prepare(deps: ContentPromoteDeps, env: EnvironmentRow, opts: Cont
     let originState: Candidate['origin'] = null;
     if (originAlive) {
       const oPlain = await originSvc.decryptStoredData(coll.name, o!.id, o!.data as ItemData, o!.dekWrapped ?? null);
-      originState = { version: originAlive.version, hash: (await baseOf(oPlain, shape.encrypted)).hash, data: oPlain };
+      originState = {
+        version: originAlive.version,
+        hash: (await baseOf(oPlain, shape.encrypted)).hash,
+        data: oPlain,
+        pinnedFields: Array.isArray(originAlive.pinnedFields) ? (originAlive.pinnedFields as string[]) : [],
+      };
     } else if (o && !o.deletedAt) {
       // Same id taken by another collection of the origin.
-      originState = { version: o.version, hash: 'other-collection', data: {} };
+      originState = { version: o.version, hash: 'other-collection', data: {}, pinnedFields: [] };
     }
     const lin = lineageById.get(row.id);
-    const lineage = lin ? { id: lin.id, baseHash: lin.baseHash, external: lin.external } : null;
+    const lineage = lin
+      ? { id: lin.id, baseHash: lin.baseHash, baseSnapshot: (lin.baseSnapshot as ItemData | null) ?? null, external: lin.external }
+      : null;
     const c: Candidate = {
       collection: coll.name,
       id: row.id,
@@ -234,6 +260,7 @@ async function prepare(deps: ContentPromoteDeps, env: EnvironmentRow, opts: Cont
       newFiles: collectFileIds(data, shape.fileFields).filter((f) => !fileMap.has(f) && ![...fileMap.values()].includes(f)),
       m2oRefs: shape.m2o.map((f) => data[f]).filter((v): v is string => typeof v === 'string' && v.length > 0),
       encrypted: shape.encrypted,
+      localized: shape.localized,
     };
     const cls = classify({ lineage, origin: originState ? { hash: originState.hash } : null, env: { hash: c.envHash, deleted: c.envDeleted } });
     let item: ContentPlanItem = { collection: c.collection, itemId: c.id, action: cls.action, reason: cls.reason };
@@ -314,12 +341,15 @@ export interface ContentPromoteResult {
 export async function promoteContent(deps: ContentPromoteDeps, env: EnvironmentRow, opts: ContentPromoteOptions): Promise<ContentPromoteResult> {
   if (env.status !== 'ready') throw new EnvironmentError(env.status === 'merging' ? 'ENVIRONMENT_BUSY' : 'ENVIRONMENT_NOT_READY', `Environment is ${env.status}.`, 409);
   if (opts.dryRun) {
-    const { plan } = await prepare(deps, env, opts);
+    const { plan } = await dryRunSlot(deps, env, () => prepare(deps, env, opts));
     return { dryRun: true, plan };
   }
 
-  await acquireMergeLock(deps.db, env);
+  const lock = await acquireMergeLock(deps.db, env);
   let mergeRunId: string | null = null;
+  // Filled as items are written, so a run that stops half way (lost lock,
+  // failure) still records what it wrote.
+  const outcomes: ContentOutcomeRow[] = [];
   try {
     const prepared = await prepare(deps, env, opts);
     const [run] = await deps.db
@@ -334,9 +364,8 @@ export async function promoteContent(deps: ContentPromoteDeps, env: EnvironmentR
       })
       .returning();
     mergeRunId = run!.id;
-    const outcomes = await applyPlan(deps, env, prepared, mergeRunId);
-    const counts: Record<string, number> = {};
-    for (const o of outcomes) counts[o.outcome] = (counts[o.outcome] ?? 0) + 1;
+    await applyPlan(deps, env, prepared, mergeRunId, lock, outcomes);
+    const counts = countOutcomes(outcomes);
     await deps.db
       .update(environmentMergeRuns)
       .set({ status: 'succeeded', outcomes, counts, finishedAt: new Date() })
@@ -346,36 +375,60 @@ export async function promoteContent(deps: ContentPromoteDeps, env: EnvironmentR
       siteId: env.siteId,
       metadata: { environmentId: env.id, originSiteId: env.siteId, mergeRunId, counts, truncated: prepared.truncated, actorUserId: deps.userId },
     });
-    await releaseMergeLock(deps.db, env, (counts.promoted ?? 0) + (counts.created ?? 0) + (counts.deleted ?? 0) > 0 ? { mergedAt: new Date() } : {});
+    await releaseMergeLock(deps.db, env, (counts.promoted ?? 0) + (counts.created ?? 0) + (counts.deleted ?? 0) > 0 ? { mergedAt: new Date() } : {}, lock);
     return { dryRun: false, plan: prepared.plan, mergeRunId, outcomes, counts };
   } catch (err) {
     if (mergeRunId) {
       await deps.db
         .update(environmentMergeRuns)
-        .set({ status: 'failed', error: err instanceof Error ? err.message.slice(0, 500) : 'failed', finishedAt: new Date() })
+        .set({ status: 'failed', outcomes, counts: countOutcomes(outcomes), error: err instanceof Error ? err.message.slice(0, 500) : 'failed', finishedAt: new Date() })
         .where(and(eq(environmentMergeRuns.siteId, env.siteId), eq(environmentMergeRuns.id, mergeRunId)))
         .catch(() => undefined);
     }
-    await releaseMergeLock(deps.db, env).catch(() => undefined);
+    await releaseMergeLock(deps.db, env, {}, lock).catch(() => undefined);
     throw err;
   }
 }
 
-function failureReason(err: unknown): string {
+export function countOutcomes(outcomes: ReadonlyArray<{ outcome: string }>): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const o of outcomes) counts[o.outcome] = (counts[o.outcome] ?? 0) + 1;
+  return counts;
+}
+
+/** A dry run inside the per-site concurrency bound (`limits.maxConcurrentDryRuns`). */
+export function dryRunSlot<T>(deps: ContentPromoteDeps, env: EnvironmentRow, fn: () => Promise<T>): Promise<T> {
+  return withDryRunSlot(deps.cache, env.siteId, (deps.limits ?? DEFAULT_ENVIRONMENT_LIMITS).maxConcurrentDryRuns, fn);
+}
+
+export function failureReason(err: unknown): string {
   if (err instanceof ItemServiceError) return err.code;
   if (err instanceof EnvironmentError) return err.code;
   return 'WRITE_FAILED';
 }
 
-async function applyPlan(deps: ContentPromoteDeps, env: EnvironmentRow, prepared: Prepared, mergeRunId: string): Promise<ContentOutcomeRow[]> {
+export async function applyPlan(
+  deps: ContentPromoteDeps,
+  env: EnvironmentRow,
+  prepared: Prepared,
+  mergeRunId: string,
+  lock: MergeLock,
+  /** Rows are appended here as they happen (the caller keeps them if the run stops). */
+  outcomes: ContentOutcomeRow[] = [],
+): Promise<ContentOutcomeRow[]> {
   const svc = deps.originItems({ environmentId: env.id, mergeRunId });
-  const outcomes: ContentOutcomeRow[] = [];
+  // Before every write: still our lock? (heartbeat + fence, finding 5). Outside
+  // the per-item try, so a lost lock stops the run instead of failing one item.
+  const fence = () => assertMergeLockHeld(deps.db, env, lock);
   const byIndex = prepared.plan.items.map((p, i) => ({ p, c: prepared.candidates[i]! }));
   const fileMap = prepared.fileMap;
 
   // Files that exist only in the environment: register them in the origin first.
   const neededFiles = [...new Set(byIndex.filter(({ p }) => p.action === 'promote' || p.action === 'create').flatMap(({ c }) => c.newFiles))];
-  if (neededFiles.length > 0) await promoteFiles(deps, env, neededFiles, fileMap);
+  if (neededFiles.length > 0) {
+    await fence();
+    await promoteFiles(deps, env, neededFiles, fileMap);
+  }
   const remap = (c: Candidate) => {
     // Re-map the env ids of files registered just now.
     if (c.newFiles.length === 0) return c.data;
@@ -397,14 +450,15 @@ async function applyPlan(deps: ContentPromoteDeps, env: EnvironmentRow, prepared
   const { order, deferred } = orderCreates(creates.map(({ c }) => ({ id: c.id, refs: c.m2oRefs })));
   const created = new Set<string>();
   for (const id of order) {
+    await fence();
     const { p, c } = createById.get(id)!;
     const data = remap(c);
     const deferredFields = Object.keys(data).filter((k) => typeof data[k] === 'string' && (deferred.get(id) ?? []).includes(data[k] as string));
     const first = Object.fromEntries(Object.entries(data).filter(([k]) => !deferredFields.includes(k)));
     try {
-      await svc.create(p.collection, { data: first, status: c.envStatus }, { fixedId: c.id });
+      const row = (await svc.create(p.collection, { data: first, status: c.envStatus }, { fixedId: c.id })) as { version?: number };
       created.add(id);
-      outcomes.push({ collection: p.collection, itemId: id, action: 'create', outcome: 'created', revisionId: await latestRevision(deps, env.siteId, id) });
+      outcomes.push({ collection: p.collection, itemId: id, action: 'create', outcome: 'created', revisionId: await latestRevision(deps, env.siteId, id), versionAfter: row.version });
       if (deferredFields.length === 0) await recordBase(deps, env, c, 'create');
     } catch (err) {
       outcomes.push({ collection: p.collection, itemId: id, action: 'create', outcome: 'failed', reason: failureReason(err) });
@@ -412,11 +466,14 @@ async function applyPlan(deps: ContentPromoteDeps, env: EnvironmentRow, prepared
   }
   for (const [id, refs] of deferred) {
     if (!created.has(id)) continue;
+    await fence();
     const { p, c } = createById.get(id)!;
     const data = remap(c);
     const patch = Object.fromEntries(Object.entries(data).filter(([, v]) => typeof v === 'string' && refs.includes(v)));
     try {
-      await svc.patch(p.collection, id, { data: patch });
+      const row = (await svc.patch(p.collection, id, { data: patch })) as { version?: number };
+      const createdRow = outcomes.find((o) => o.itemId === id && o.action === 'create');
+      if (createdRow) createdRow.versionAfter = row.version;
       await recordBase(deps, env, c, 'create');
     } catch (err) {
       const row = outcomes.find((o) => o.itemId === id && o.action === 'create');
@@ -426,11 +483,12 @@ async function applyPlan(deps: ContentPromoteDeps, env: EnvironmentRow, prepared
 
   // 2. Updates with the plan's origin version as precondition.
   for (const { p, c } of byIndex.filter(({ p }) => p.action === 'promote')) {
+    await fence();
     const data = remap(c);
     const cleared = Object.fromEntries(Object.keys(c.origin?.data ?? {}).filter((k) => !(k in data)).map((k) => [k, null]));
     try {
-      await svc.patch(p.collection, c.id, { data: { ...cleared, ...data } }, { expectedVersions: [c.origin!.version] });
-      outcomes.push({ collection: p.collection, itemId: c.id, action: 'promote', outcome: 'promoted', revisionId: await latestRevision(deps, env.siteId, c.id) });
+      const row = (await svc.patch(p.collection, c.id, { data: { ...cleared, ...data } }, { expectedVersions: [c.origin!.version] })) as { version?: number };
+      outcomes.push({ collection: p.collection, itemId: c.id, action: 'promote', outcome: 'promoted', revisionId: await latestRevision(deps, env.siteId, c.id), versionAfter: row.version });
       await recordBase(deps, env, c, 'promote');
     } catch (err) {
       const reason = failureReason(err);
@@ -440,6 +498,7 @@ async function applyPlan(deps: ContentPromoteDeps, env: EnvironmentRow, prepared
 
   // 3. Deletes: soft delete, only while the origin is still at the planned version.
   for (const { p, c } of byIndex.filter(({ p }) => p.action === 'delete')) {
+    await fence();
     try {
       const [now] = await deps.systemDb.select({ version: items.version }).from(items).where(and(eq(items.siteId, env.siteId), eq(items.id, c.id))).limit(1);
       if (!now || now.version !== c.origin?.version) {
@@ -455,7 +514,7 @@ async function applyPlan(deps: ContentPromoteDeps, env: EnvironmentRow, prepared
   return outcomes;
 }
 
-async function latestRevision(deps: ContentPromoteDeps, siteId: string, itemId: string): Promise<string | null> {
+export async function latestRevision(deps: ContentPromoteDeps, siteId: string, itemId: string): Promise<string | null> {
   const [row] = await deps.systemDb
     .select({ id: revisions.id })
     .from(revisions)
@@ -469,7 +528,7 @@ async function latestRevision(deps: ContentPromoteDeps, siteId: string, itemId: 
  * The origin's state after the write is the new base (Req 8.8): read back the
  * stored row (ItemService may normalise what it was given) and hash that.
  */
-async function recordBase(deps: ContentPromoteDeps, env: EnvironmentRow, c: Candidate, action: 'promote' | 'create'): Promise<void> {
+export async function recordBase(deps: ContentPromoteDeps, env: EnvironmentRow, c: Candidate, action: 'promote' | 'create'): Promise<void> {
   const [row] = await deps.systemDb
     .select({ data: items.data, dekWrapped: items.dekWrapped })
     .from(items)

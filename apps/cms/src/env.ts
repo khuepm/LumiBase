@@ -195,6 +195,8 @@ export interface Bindings {
   LUMIBASE_NEGATIVE_CACHE_TTL?: string;
   /** Delivery API IP rate limit (req/min). Default 1200; `0` = off. */
   LUMIBASE_DELIVER_RATE_LIMIT?: string;
+  /** Inbound deployment webhook IP rate limit (req/min). Default 600; `0` = off. */
+  LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT?: string;
   /** Authenticated API rate limit (req/min per principal). Default 600; `0` = off. */
   LUMIBASE_API_RATE_LIMIT?: string;
   /** /api/v1/ai/* rate limit per client IP per site, req/min (default 300; `0` = off). Runs before auth (#564). */
@@ -299,6 +301,29 @@ export interface Bindings {
   DECISION_REFUSAL_AUDIT_WINDOW_SECONDS?: string;
   /** Days a draft review run (and its feedback) is kept before the hourly purge (default 180). */
   DECISION_REVIEW_RETENTION_DAYS?: string;
+  // ── Content Environments (services/environments/limits.ts, #853) ────────
+  // Platform ceilings. A site may lower `maxPerSite` / `maxItemsPerFork` in its
+  // own settings (`environments.*`), never raise them. Invalid → default.
+  /** Non-archived environments per origin site (default 3, 1–100). */
+  ENVIRONMENTS_MAX_PER_SITE?: string;
+  /** Non-archived environments across all sites of one organization (default 20, 1–10000). */
+  ENVIRONMENTS_MAX_PER_ORGANIZATION?: string;
+  /** Items one fork may copy (default 50000, 1–1000000). */
+  ENVIRONMENTS_MAX_ITEMS_PER_FORK?: string;
+  /** File metadata rows one fork copies, whatever its content scope (default 100000, 1–10000000). */
+  ENVIRONMENTS_MAX_FILES_PER_FORK?: string;
+  /** Schema, access, config and folder rows one fork copies (default 20000, 1–1000000). */
+  ENVIRONMENTS_MAX_SCHEMA_ROWS_PER_FORK?: string;
+  /** Environments a site may create per hour, deleted ones included (default 10, 1–1000). */
+  ENVIRONMENTS_FORKS_PER_SITE_PER_HOUR?: string;
+  /** Promote / merge dry runs in flight per origin site (default 2, 1–100). */
+  ENVIRONMENTS_MAX_CONCURRENT_DRY_RUNS?: string;
+  /** Merge runs per environment that keep their undo data (default 20, 1–10000). */
+  ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS?: string;
+  /** Days a merge run keeps its undo data (default 30, 1–3650). */
+  ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS?: string;
+  /** Days a promote / merge / undo run row is kept at all (default 365, 1–36500). */
+  ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS?: string;
   // ── Custom domains / Cloudflare for SaaS (services/domains/*) ───────────
   /** API token with `SSL and Certificates: Edit` on the SaaS zone. */
   CLOUDFLARE_API_TOKEN?: string;

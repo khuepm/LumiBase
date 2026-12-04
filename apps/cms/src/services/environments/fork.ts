@@ -54,6 +54,8 @@ import type { ItemService } from '../item-service';
 import { baseOf, canonicalJson, sha256Hex } from './base';
 import { fileFieldsOf, rewriteFileIds } from './file-refs';
 import { NOTIFICATIONS_KEY } from './isolation';
+import { DEFAULT_ENVIRONMENT_LIMITS, type EnvironmentLimits } from './limits';
+import { runMergeRetentionTick } from './merge';
 
 export const ITEM_BATCH = 100;
 export const FILE_BATCH = 500;
@@ -579,7 +581,10 @@ export async function driveFork(deps: ForkDeps, environmentId: string, budgetMs:
  * that ran out of budget). One job per origin site first, so one site's fork
  * cannot starve another's.
  */
-export async function runEnvironmentForkTick(deps: ForkDeps, opts: { budgetMs?: number; limit?: number } = {}): Promise<number> {
+export async function runEnvironmentForkTick(
+  deps: ForkDeps,
+  opts: { budgetMs?: number; limit?: number; limits?: EnvironmentLimits } = {},
+): Promise<number> {
   const now = deps.now?.() ?? new Date();
   const due = await deps.db
     .select({ id: environments.id })
@@ -599,6 +604,13 @@ export async function runEnvironmentForkTick(deps: ForkDeps, opts: { budgetMs?: 
     } catch (err) {
       console.error('[environments] fork tick failed', { environmentId: id, err: err instanceof Error ? err.message : String(err) });
     }
+  }
+  // Merge-run retention rides the same tick (#853 hardening), after the fork
+  // resume and only with budget left: bounded batches, cheap when nothing is due.
+  if (budget - (Date.now() - started) > 5_000) {
+    await runMergeRetentionTick(deps.db, opts.limits ?? DEFAULT_ENVIRONMENT_LIMITS).catch((err: unknown) =>
+      console.error('[environments] merge retention failed', { err: err instanceof Error ? err.message : String(err) }),
+    );
   }
   return stepped;
 }

@@ -421,6 +421,13 @@
       "when": 1797235200000,
       "tag": "0059_content_environments",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1797321600000,
+      "tag": "0060_environment_merge",
+      "breakpoints": true
     }
   ]
 }

@@ -8,7 +8,10 @@
  *   POST   /:key/retry                     resume a failed fork from its cursor
  *   POST   /:key/promote/schema            { dryRun, resolutions?, confirmRiskyChange?, migrationPlans? }
  *   POST   /:key/promote/content           { dryRun, items? }
- *   GET    /:key/merge-runs                applied promotes, newest first
+ *   POST   /:key/merge                     { dryRun, items?, resolutions? } three-way
+ *   GET    /:key/merge-runs                applied promotes / merges, newest first (summary, paged)
+ *   GET    /:key/merge-runs/:id            one run with its plan and outcomes
+ *   POST   /:key/merge-runs/:id/revert     undo a merge run (content only)
  *
  * Guards, outermost first:
  *   1. `content-environments` release flag (dark): 404 while off, like an
@@ -33,12 +36,16 @@ import { requireReleaseFlag } from '../modules/release-flags';
 import { isFrontendAudience } from '../services/auth/token-audience';
 import { EnvironmentError } from '../services/environments/errors';
 import { EnvironmentService, toEnvironmentView } from '../services/environments/environment-service';
+import { environmentLimitsFromEnv, type EnvironmentLimits, type EnvironmentLimitsEnv } from '../services/environments/limits';
+import { CacheBackedRateLimiter, type RateLimiterProvider } from '@lumibase/runtime';
 import { driveFork, type ForkDeps } from '../services/environments/fork';
 import { promoteSchema } from '../services/environments/schema-promote';
 import { MAX_ITEMS_PER_RUN, promoteContent } from '../services/environments/content-promote';
 import { itemServiceForRequest } from '../services/item-service-factory';
+import { mergeContent, publicMergeRun, revertMergeRun } from '../services/environments/merge';
+import type { ContentPromoteDeps } from '../services/environments/content-promote';
 import { environmentMergeRuns } from '@lumibase/database';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 
 export const environmentsRouter = new Hono<AppEnv>();
 
@@ -67,6 +74,18 @@ export function forkDepsFor(c: Context<AppEnv>): ForkDeps {
   };
 }
 
+/** Platform ceilings for this deployment (`ENVIRONMENTS_*`, see services/environments/limits.ts). */
+export function environmentLimitsFor(c: Context<AppEnv>): EnvironmentLimits {
+  return environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined);
+}
+
+/** The runtime rate limiter; a cache-backed one when the runtime has none (tests, minimal runtimes). */
+function rateLimiterFor(c: Context<AppEnv>): RateLimiterProvider | undefined {
+  const runtime = c.get('runtime');
+  if (runtime?.rateLimiter) return runtime.rateLimiter;
+  return runtime?.cache ? new CacheBackedRateLimiter(runtime.cache) : undefined;
+}
+
 export function environmentServiceFor(c: Context<AppEnv>): EnvironmentService {
   return new EnvironmentService({
     db: c.get('db'),
@@ -74,11 +93,15 @@ export function environmentServiceFor(c: Context<AppEnv>): EnvironmentService {
     siteId: c.get('siteId'),
     userId: c.get('auth')!.userId!,
     cache: c.get('runtime')?.cache,
+    limits: environmentLimitsFor(c),
+    rateLimiter: rateLimiterFor(c),
   });
 }
 
 export function environmentError(c: Context<AppEnv>, err: unknown) {
   if (err instanceof EnvironmentError) {
+    const retryAfter = (err.details as { retryAfterSeconds?: unknown } | undefined)?.retryAfterSeconds;
+    if (err.status === 429 && typeof retryAfter === 'number') c.header('Retry-After', String(retryAfter));
     return c.json({ errors: [{ code: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) }] }, err.status);
   }
   throw err;
@@ -184,18 +207,99 @@ environmentsRouter.post('/:key/promote/schema', async (c) => {
   }
 });
 
+const mergeRunsQuery = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+    before: z.string().min(1).max(64).optional(),
+  });
+
+/**
+ * Applied runs, newest first, a page at a time (`?limit=1..100`, default 20;
+ * `?before=<runId>` for the next page, `meta.nextCursor`). Only the listed
+ * columns are read, and undo data is stripped by the database (finding 4):
+ * a page never reads per-item replaced values or base snapshots.
+ */
 environmentsRouter.get('/:key/merge-runs', async (c) => {
+  const query = mergeRunsQuery.safeParse(c.req.query());
+  if (!query.success) return validation(c, query.error);
   try {
     const service = environmentServiceFor(c);
     const env = await service.load(c.req.param('key'));
-    const runs = await c
-      .get('db')
-      .select()
+    const db = c.get('db');
+    const where = [eq(environmentMergeRuns.siteId, service.originSiteId), eq(environmentMergeRuns.environmentId, env.id)];
+    if (query.data.before) {
+      const [anchor] = await db
+        .select({ id: environmentMergeRuns.id })
+        .from(environmentMergeRuns)
+        .where(and(...where, eq(environmentMergeRuns.id, query.data.before)))
+        .limit(1);
+      if (!anchor) return c.json({ errors: [{ code: 'VALIDATION', message: 'before: unknown run.' }] }, 400);
+      // Compared in SQL: a JS Date would drop the microseconds of `started_at`.
+      where.push(sql`(${environmentMergeRuns.startedAt}, ${environmentMergeRuns.id}) < (
+        select a.started_at, a.id from lumibase_environment_merge_runs a
+        where a.site_id = ${service.originSiteId} and a.id = ${anchor.id}
+      )`);
+    }
+    const rows = await db
+      .select({
+        id: environmentMergeRuns.id,
+        siteId: environmentMergeRuns.siteId,
+        environmentId: environmentMergeRuns.environmentId,
+        kind: environmentMergeRuns.kind,
+        status: environmentMergeRuns.status,
+        // Summary only: the per-item plan and outcomes (up to 2 000 each) are
+        // on GET /:key/merge-runs/:id.
+        plan: sql<Record<string, unknown>>`${environmentMergeRuns.plan} - 'items' - 'entries'`,
+        revertible: sql<boolean>`exists (
+          select 1 from jsonb_array_elements(${environmentMergeRuns.outcomes}) e(v) where jsonb_exists(e.v, 'revert')
+        )`,
+        counts: environmentMergeRuns.counts,
+        error: environmentMergeRuns.error,
+        startedBy: environmentMergeRuns.startedBy,
+        startedAt: environmentMergeRuns.startedAt,
+        finishedAt: environmentMergeRuns.finishedAt,
+      })
       .from(environmentMergeRuns)
-      .where(and(eq(environmentMergeRuns.siteId, service.originSiteId), eq(environmentMergeRuns.environmentId, env.id)))
-      .orderBy(desc(environmentMergeRuns.startedAt))
-      .limit(100);
-    return c.json({ data: runs });
+      .where(and(...where))
+      .orderBy(desc(environmentMergeRuns.startedAt), desc(environmentMergeRuns.id))
+      .limit(query.data.limit + 1);
+    const page = rows.slice(0, query.data.limit);
+    const nextCursor = rows.length > query.data.limit ? page[page.length - 1]!.id : null;
+    return c.json({ data: page, meta: { limit: query.data.limit, nextCursor } });
+  } catch (err) {
+    return environmentError(c, err);
+  }
+});
+
+/** One run in full: plan and outcomes, undo data stripped by the database. */
+environmentsRouter.get('/:key/merge-runs/:id', async (c) => {
+  try {
+    const service = environmentServiceFor(c);
+    const env = await service.load(c.req.param('key'));
+    const [run] = await c
+      .get('db')
+      .select({
+        id: environmentMergeRuns.id,
+        siteId: environmentMergeRuns.siteId,
+        environmentId: environmentMergeRuns.environmentId,
+        kind: environmentMergeRuns.kind,
+        status: environmentMergeRuns.status,
+        plan: environmentMergeRuns.plan,
+        outcomes: sql<unknown[]>`coalesce((
+          select jsonb_agg((e.v - 'revert' - 'versionAfter') || jsonb_build_object('revertible', jsonb_exists(e.v, 'revert')) order by e.ord)
+          from jsonb_array_elements(${environmentMergeRuns.outcomes}) with ordinality as e(v, ord)
+        ), '[]'::jsonb)`,
+        counts: environmentMergeRuns.counts,
+        error: environmentMergeRuns.error,
+        startedBy: environmentMergeRuns.startedBy,
+        startedAt: environmentMergeRuns.startedAt,
+        finishedAt: environmentMergeRuns.finishedAt,
+      })
+      .from(environmentMergeRuns)
+      .where(and(eq(environmentMergeRuns.siteId, service.originSiteId), eq(environmentMergeRuns.environmentId, env.id), eq(environmentMergeRuns.id, c.req.param('id'))))
+      .limit(1);
+    if (!run) return c.json({ errors: [{ code: 'NOT_FOUND', message: 'Merge run not found.' }] }, 404);
+    return c.json({ data: run });
   } catch (err) {
     return environmentError(c, err);
   }
@@ -217,26 +321,59 @@ environmentsRouter.post('/:key/promote/content', async (c) => {
   try {
     const service = environmentServiceFor(c);
     const { env } = await service.loadPair(c.req.param('key'));
-    const runtime = c.get('runtime');
     const result = await promoteContent(
-      {
-        db: c.get('db'),
-        systemDb: systemDbFor(c),
-        userId: c.get('auth')!.userId!,
-        keyProvider: runtime?.keys,
-        encryptionKey: forkDepsFor(c).encryptionKey,
-        // The caller's own origin ItemService: RBAC, validation, editorial gate,
-        // pinned fields and hooks apply exactly as for a normal edit (Req 8.7).
-        // Revisions name the environment and the run as their source (Req 12.3).
-        originItems: ({ environmentId, mergeRunId }) =>
-          itemServiceForRequest(c, {
-            provenance: { authorType: 'human', sources: [{ type: 'environment', environmentId, mergeRunId }] },
-          }),
-      },
+      contentDepsFor(c),
       env,
       parsed.data,
     );
     return c.json({ data: result });
+  } catch (err) {
+    return environmentError(c, err);
+  }
+});
+
+function contentDepsFor(c: Context<AppEnv>): ContentPromoteDeps {
+  const runtime = c.get('runtime');
+  return {
+    db: c.get('db'),
+    systemDb: systemDbFor(c),
+    userId: c.get('auth')!.userId!,
+    keyProvider: runtime?.keys,
+    encryptionKey: forkDepsFor(c).encryptionKey,
+    limits: environmentLimitsFor(c),
+    cache: runtime?.cache,
+    // The caller's own origin ItemService: RBAC, validation, editorial gate,
+    // pinned fields and hooks apply exactly as for a normal edit (Req 8.7).
+    // Revisions name the environment and the run as their source (Req 12.3).
+    originItems: ({ environmentId, mergeRunId }) =>
+      itemServiceForRequest(c, {
+        provenance: { authorType: 'human', sources: [{ type: 'environment', environmentId, mergeRunId }] },
+      }),
+  };
+}
+
+const resolutionSchema = z.union([z.literal('origin'), z.literal('environment'), z.object({ custom: z.unknown() }).strict()]);
+
+const mergeSchema = contentPromoteSchema.extend({
+  resolutions: z.record(z.string().max(301), z.record(z.string().max(200), resolutionSchema)).optional(),
+});
+
+environmentsRouter.post('/:key/merge', async (c) => {
+  const parsed = mergeSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return validation(c, parsed.error);
+  try {
+    const { env } = await environmentServiceFor(c).loadPair(c.req.param('key'));
+    const result = await mergeContent(contentDepsFor(c), env, parsed.data);
+    return c.json({ data: result.outcomes ? { ...result, outcomes: publicMergeRun({ outcomes: result.outcomes }).outcomes } : result });
+  } catch (err) {
+    return environmentError(c, err);
+  }
+});
+
+environmentsRouter.post('/:key/merge-runs/:id/revert', async (c) => {
+  try {
+    const { env } = await environmentServiceFor(c).loadPair(c.req.param('key'));
+    return c.json({ data: await revertMergeRun(contentDepsFor(c), env, c.req.param('id')) });
   } catch (err) {
     return environmentError(c, err);
   }
