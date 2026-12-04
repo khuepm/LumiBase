@@ -31,7 +31,7 @@ import { itemServiceForRequest } from '../../services/item-service-factory';
 import { AuditLogger } from '../audit/logger';
 import { checkAuthFlowRate } from '../auth/registration-guard';
 import { extractClientIp } from '../login-guard/ip-extract';
-import { MemberError, memberErrorResponse } from '../members/errors';
+import { MemberError, cappedJson, memberErrorResponse } from '../members/errors';
 import { memberForUser } from '../members/portal';
 import {
   COMMENT_STATUSES,
@@ -45,6 +45,8 @@ import {
 type C = Context<AppEnv>;
 
 const POST_RATE = { maxPerWindow: 10, windowSeconds: 600 } as const;
+/** A comment body is at most 5,000 characters; the JSON is capped while streaming. */
+const COMMENT_BODY_BYTES = 64 * 1024;
 
 function h(fn: (c: C) => Promise<Response>) {
   return async (c: C) => {
@@ -137,7 +139,7 @@ portalCommentsRouter.post(
         { 'retry-after': String(verdict.retryAfterSeconds) },
       );
     }
-    const input = commentCreateSchema.parse(await c.req.json().catch(() => ({})));
+    const input = commentCreateSchema.parse(await cappedJson(c.req.raw, COMMENT_BODY_BYTES));
     const svc = service(c);
     const settings = await svc.openOn(input.collection);
     const auth = c.get('auth');
@@ -169,7 +171,7 @@ portalCommentsRouter.patch(
   '/:id',
   h(async (c) => {
     const member = await requireMember(c);
-    const { body } = commentEditSchema.parse(await c.req.json().catch(() => ({})));
+    const { body } = commentEditSchema.parse(await cappedJson(c.req.raw, COMMENT_BODY_BYTES));
     const svc = service(c);
     return c.json({ data: await svc.edit(c.req.param('id')!, member.id, body, await svc.settings()) });
   }),

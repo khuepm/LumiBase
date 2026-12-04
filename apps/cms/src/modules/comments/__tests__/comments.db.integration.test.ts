@@ -184,7 +184,11 @@ describe.skipIf(!hasDbIntegrationUrl)('comments — DB integration', () => {
     expect(anon).toMatchObject({ status: 201, body: { data: { authorName: 'Visitor', mine: false } } });
     expect((await list(null)).body.data.map((c: any) => c.authorName)).toContain('Visitor');
     // Honeypot: answered like a success, never shown, never stored.
-    expect((await post(null, { body: 'buy now', name: 'Bot', website: 'http://spam.example' })).status).toBe(201);
+    const bot = await post(null, { body: 'buy now', name: 'Bot', website: 'http://spam.example' });
+    expect(bot.status).toBe(201);
+    // The fake answer looks like a real one (same id shape), so a bot cannot tell.
+    expect(bot.body.data.id).toMatch(/^[A-Za-z0-9_-]{21}$/);
+    expect(anon.body.data.id).toMatch(/^[A-Za-z0-9_-]{21}$/);
     expect((await list(null)).body.data.some((c: any) => c.authorName === 'Bot')).toBe(false);
     expect(await db.select().from(comments).where(eq(comments.authorName, 'Bot'))).toEqual([]);
     const [stored] = await db.select({ ipHash: comments.ipHash }).from(comments).where(eq(comments.authorName, 'Visitor'));
@@ -216,6 +220,29 @@ describe.skipIf(!hasDbIntegrationUrl)('comments — DB integration', () => {
     await expect(queue.create(coll!.id, input(20), anon(20), { ...conf, moderation: 'all' })).rejects.toMatchObject({ status: 429 });
     const member = { member: { id: aliceMember, name: 'Alice', email: 'alice@c.test', status: 'paid' }, ipHash: 'ip-m' };
     expect((await queue.create(coll!.id, { ...input(21), name: undefined }, member, { ...conf, moderation: 'all' })).status).toBe('pending');
+  });
+
+  it('caps a chunked comment body while reading it', async () => {
+    let pulled = 0;
+    const chunk = new Uint8Array(64 * 1024).fill(32);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulled >= 10 * 1024 * 1024) return controller.close();
+        pulled += chunk.length;
+        controller.enqueue(chunk);
+      },
+    });
+    const root = new Hono<AppEnv>();
+    root.use('*', async (c, next) => {
+      c.set('db', db);
+      c.set('siteId', A);
+      c.set('runtime', { cache } as never);
+      await next();
+    });
+    root.route('/api/v1/portal/comments', portalCommentsRouter);
+    const res = await root.request(new Request('http://x/api/v1/portal/comments', { method: 'POST', body: stream, headers: { 'content-type': 'application/json' }, duplex: 'half' } as RequestInit), undefined, { JWT_SECRET: 'comments-test-secret' });
+    expect(res.status).toBe(413);
+    expect(pulled).toBeLessThanOrEqual(256 * 1024);
   });
 
   it('holds a repeated comment and every comment when moderation is "all"', async () => {

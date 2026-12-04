@@ -24,14 +24,18 @@ import type { AppEnv } from '../../env';
 import { requireSiteAdmin } from '../../middleware/site-admin';
 import { MemberError, memberErrorResponse } from '../members/errors';
 import { withActivityPubInboxRateLimit } from '../../middleware/activitypub-rate-limit';
-import { DEFAULT_FETCH_PER_HOST, handleInbox, readCappedText, type Fetcher } from './federation';
+import { DEFAULT_FETCH_BUDGETS, handleInbox, readCappedText, type Fetcher } from './federation';
 import { AP_CONTENT_TYPE, ActivityPubService, DEFAULT_FOLLOWER_LIMITS, apSettingsSchema } from './service';
 
 type C = Context<AppEnv>;
 
 const MAX_INBOX_BYTES = 256 * 1024;
 
-function envInt(c: C, name: 'LUMIBASE_AP_FETCH_PER_HOST' | 'LUMIBASE_AP_MAX_FOLLOWERS' | 'LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST', fallback: number): number {
+function envInt(
+  c: C,
+  name: 'LUMIBASE_AP_FETCH_PER_HOST' | 'LUMIBASE_AP_FETCH_GLOBAL' | 'LUMIBASE_AP_MAX_FOLLOWERS' | 'LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST',
+  fallback: number,
+): number {
   const raw = c.env?.[name] ?? (typeof process !== 'undefined' ? process.env?.[name] : undefined);
   if (raw === undefined || raw === '') return fallback;
   const n = Number.parseInt(raw, 10);
@@ -134,15 +138,20 @@ activityPubPublicRouter.post(
       fetcher: inboxFetcher,
       cache: runtime?.cache,
       rateLimiter: runtime?.rateLimiter,
-      fetchPerHost: envInt(c, 'LUMIBASE_AP_FETCH_PER_HOST', DEFAULT_FETCH_PER_HOST),
+      budgets: {
+        perHost: envInt(c, 'LUMIBASE_AP_FETCH_PER_HOST', DEFAULT_FETCH_BUDGETS.perHost),
+        global: envInt(c, 'LUMIBASE_AP_FETCH_GLOBAL', DEFAULT_FETCH_BUDGETS.global),
+      },
+      clientIp: c.get('ip') ?? null,
+      failClosed: (c.env?.LUMIBASE_RATE_LIMIT_FAIL_CLOSED ?? (typeof process !== 'undefined' ? process.env?.LUMIBASE_RATE_LIMIT_FAIL_CLOSED : undefined)) === 'true',
       limits: {
         perSite: envInt(c, 'LUMIBASE_AP_MAX_FOLLOWERS', DEFAULT_FOLLOWER_LIMITS.perSite),
         perHost: envInt(c, 'LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST', DEFAULT_FOLLOWER_LIMITS.perHost),
       },
     });
     if (outcome.status === 202) return c.body(null, 202);
-    if (outcome.status === 503) {
-      return c.json({ errors: [{ code: outcome.reason, message: 'Try again later.' }] }, 503, { 'retry-after': String(outcome.retryAfterSeconds) });
+    if (outcome.status === 503 || outcome.status === 429) {
+      return c.json({ errors: [{ code: outcome.reason, message: 'Try again later.' }] }, outcome.status, { 'retry-after': String(outcome.retryAfterSeconds) });
     }
     return c.json({ errors: [{ code: outcome.reason, message: 'Request refused.' }] }, outcome.status);
   }),

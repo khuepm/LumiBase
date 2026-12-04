@@ -412,8 +412,8 @@ export async function runSequenceTick(
   // Rank due enrolments within their site and take low ranks first, so one
   // site with many due steps cannot fill the whole tick (per-site quota).
   const ranked = sql`
-    SELECT id FROM (
-      SELECT e.id, e.next_run_at, e.created_at,
+    SELECT id, site_id FROM (
+      SELECT e.id, e.site_id, e.next_run_at, e.created_at,
         row_number() OVER (PARTITION BY e.site_id ORDER BY e.next_run_at, e.created_at, e.id) AS site_rank
       FROM ${sequenceEnrollments} e
       JOIN ${emailSequences} s ON s.id = e.sequence_id
@@ -425,15 +425,16 @@ export async function runSequenceTick(
     ORDER BY site_rank, next_run_at, created_at, id
     LIMIT ${opts.limit ?? 200}`;
   const result = await db.execute(ranked);
-  const due = (result as unknown as { rows?: Array<{ id: string }> }).rows ?? (result as unknown as Array<{ id: string }>);
+  const due = (result as unknown as { rows?: Array<{ id: string; site_id: string }> }).rows ?? (result as unknown as Array<{ id: string; site_id: string }>);
 
-  for (const { id } of due) {
+  for (const { id, site_id: dueSiteId } of due) {
     if (Date.now() > deadline) break;
     const [claimed] = await db
       .update(sequenceEnrollments)
       .set({ leaseUntil: new Date(now.getTime() + LEASE_MS) })
       .where(
         and(
+          eq(sequenceEnrollments.siteId, dueSiteId),
           eq(sequenceEnrollments.id, id),
           eq(sequenceEnrollments.status, 'active'),
           or(isNull(sequenceEnrollments.leaseUntil), lt(sequenceEnrollments.leaseUntil, now)),

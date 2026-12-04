@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { ZodError } from 'zod';
 import type { AppEnv } from '../../env';
+import { readCappedJson } from '../../services/read-capped-body';
 
 /** Typed error for the members module; routes map it onto `{ errors: [...] }`. */
 export class MemberError extends Error {
@@ -38,4 +39,11 @@ export function isUniqueViolation(err: unknown): boolean {
     cur = (cur as { cause?: unknown }).cause;
   }
   return false;
+}
+
+/** The request's JSON body, capped at `maxBytes` while streaming; `413 TOO_LARGE` past it. */
+export async function cappedJson(req: Request, maxBytes: number): Promise<unknown> {
+  const body = await readCappedJson(req, maxBytes);
+  if (body.tooLarge) throw new MemberError('TOO_LARGE', 413, 'Payload too large.');
+  return body.value;
 }

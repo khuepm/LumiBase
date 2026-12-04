@@ -129,12 +129,45 @@ export function publiclyFederatable(conf: Pick<ApCollection, 'titleField' | 'url
   return [conf.titleField, ...templateFields(conf.urlTemplate)].every((f) => Object.prototype.hasOwnProperty.call(data, f));
 }
 
-/** Follower caps (`LUMIBASE_AP_MAX_FOLLOWERS`, `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST`); `0` = no cap. */
+/**
+ * Follower caps (`LUMIBASE_AP_MAX_FOLLOWERS`, `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST`); `0` = no cap.
+ * `perHost` counts by {@link followerDomain}: a host and all its subdomains together.
+ */
 export interface FollowerLimits {
   perSite: number;
   perHost: number;
 }
-export const DEFAULT_FOLLOWER_LIMITS: FollowerLimits = { perSite: 20_000, perHost: 2_000 };
+export const DEFAULT_FOLLOWER_LIMITS: FollowerLimits = { perSite: 20_000, perHost: 1_000 };
+
+/** Second-level labels under which registrations are one level deeper (`example.co.uk`). */
+const SECOND_LEVEL = new Set(['co', 'com', 'net', 'org', 'gov', 'edu', 'ac', 'or', 'ne', 'go', 'gob', 'mil', 'nic']);
+
+/**
+ * The domain a follower is counted under for the per-domain cap: the last two
+ * labels of the host (`a.b.farm.example` → `farm.example`), or three under a
+ * common second-level label of a two-letter TLD (`x.example.co.uk` →
+ * `example.co.uk`); an IP literal counts as itself. An approximation of the
+ * registrable domain without the Public Suffix List: on shared-hosting suffixes
+ * (`*.github.io`) it groups more widely than the PSL would — stricter, never
+ * looser, than per registrable domain.
+ */
+export function followerDomain(host: string): string {
+  const h = host.toLowerCase().replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  if (/^[\d.]+$/.test(h) || h.includes(':')) return h;
+  const labels = h.split('.').filter(Boolean);
+  if (labels.length <= 2) return labels.join('.');
+  const tld = labels[labels.length - 1]!;
+  const sld = labels[labels.length - 2]!;
+  const take = tld.length === 2 && SECOND_LEVEL.has(sld) ? 3 : 2;
+  return labels.slice(-take).join('.');
+}
+
+/** Followers this old whose inboxes have only ever failed are dropped by {@link ActivityPubService.prune}. */
+const DEAD_FOLLOWER_AGE_MS = 24 * 60 * 60 * 1000;
+const DEAD_FOLLOWER_FAILURES = 3;
+/** Finished deliveries and Accept activities are kept this long. */
+const AP_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const PRUNE_BATCH = 5_000;
 
 export type AddFollowerOutcome = 'added' | 'updated' | 'unchanged' | 'limit';
 
@@ -331,46 +364,100 @@ export class ActivityPubService {
   /**
    * Record a follower. Idempotent: the same Follow again is `unchanged` (no
    * second Accept is due); a new Follow from a known actor is `updated`. A new
-   * actor is refused with `limit` once the site, or the actor's host, has
-   * reached its cap.
+   * actor is refused with `limit` once the site, or the actor's domain
+   * ({@link followerDomain}, subdomains included), has reached its cap. The
+   * count and the insert run under a per-site advisory lock, so concurrent
+   * Follows cannot overshoot the cap.
    */
   async addFollower(
     input: { actorUri: string; inboxUrl: string; sharedInboxUrl: string | null; handle: string | null; followActivityId: string | null },
     limits: Partial<FollowerLimits> = {},
   ): Promise<AddFollowerOutcome> {
     const { perSite, perHost } = { ...DEFAULT_FOLLOWER_LIMITS, ...limits };
-    const [existing] = await this.deps.db
-      .select({ id: apFollowers.id, followActivityId: apFollowers.followActivityId })
-      .from(apFollowers)
-      .where(and(eq(apFollowers.siteId, this.deps.siteId), eq(apFollowers.actorUri, input.actorUri)))
-      .limit(1);
-    const set = { inboxUrl: input.inboxUrl, sharedInboxUrl: input.sharedInboxUrl, handle: input.handle, followActivityId: input.followActivityId };
-    if (existing) {
-      await this.deps.db
-        .update(apFollowers)
-        .set(set)
-        .where(and(eq(apFollowers.siteId, this.deps.siteId), eq(apFollowers.id, existing.id)));
-      return existing.followActivityId === input.followActivityId ? 'unchanged' : 'updated';
-    }
-    if (perSite > 0 || perHost > 0) {
-      const origin = new URL(input.actorUri).origin;
-      const [counts] = await this.deps.db
-        .select({
-          total: sql<number>`count(*)::int`,
-          host: sql<number>`count(*) filter (where ${apFollowers.actorUri} like ${`${origin.replace(/[\\%_]/g, (ch) => `\\${ch}`)}/%`})::int`,
-        })
+    const work = async (db: Database): Promise<AddFollowerOutcome> => {
+      await db.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`ap-followers:${this.deps.siteId}`}))`);
+      const [existing] = await db
+        .select({ id: apFollowers.id, followActivityId: apFollowers.followActivityId })
         .from(apFollowers)
-        .where(eq(apFollowers.siteId, this.deps.siteId));
-      if (perSite > 0 && Number(counts?.total ?? 0) >= perSite) return 'limit';
-      if (perHost > 0 && Number(counts?.host ?? 0) >= perHost) return 'limit';
-    }
-    const inserted = await this.deps.db
-      .insert(apFollowers)
-      .values({ siteId: this.deps.siteId, ...input, createdAt: this.now })
-      .onConflictDoNothing({ target: [apFollowers.siteId, apFollowers.actorUri] })
-      .returning({ id: apFollowers.id });
-    // Lost a race with the same actor's concurrent Follow: that one answers.
-    return inserted.length ? 'added' : 'unchanged';
+        .where(and(eq(apFollowers.siteId, this.deps.siteId), eq(apFollowers.actorUri, input.actorUri)))
+        .limit(1);
+      const set = { inboxUrl: input.inboxUrl, sharedInboxUrl: input.sharedInboxUrl, handle: input.handle, followActivityId: input.followActivityId };
+      if (existing) {
+        await db
+          .update(apFollowers)
+          .set(set)
+          .where(and(eq(apFollowers.siteId, this.deps.siteId), eq(apFollowers.id, existing.id)));
+        return existing.followActivityId === input.followActivityId ? 'unchanged' : 'updated';
+      }
+      if (perSite > 0 || perHost > 0) {
+        const domain = followerDomain(new URL(input.actorUri).host);
+        const hostOf = sql`lower(substring(${apFollowers.actorUri} from '^https://([^/:?#]+)'))`;
+        const [counts] = await db
+          .select({
+            total: sql<number>`count(*)::int`,
+            domain: sql<number>`count(*) filter (where ${hostOf} = ${domain} or right(${hostOf}, ${domain.length + 1}) = ${`.${domain}`})::int`,
+          })
+          .from(apFollowers)
+          .where(eq(apFollowers.siteId, this.deps.siteId));
+        if (perSite > 0 && Number(counts?.total ?? 0) >= perSite) return 'limit';
+        if (perHost > 0 && Number(counts?.domain ?? 0) >= perHost) return 'limit';
+      }
+      const inserted = await db
+        .insert(apFollowers)
+        .values({ siteId: this.deps.siteId, ...input, createdAt: this.now })
+        .onConflictDoNothing({ target: [apFollowers.siteId, apFollowers.actorUri] })
+        .returning({ id: apFollowers.id });
+      return inserted.length ? 'added' : 'unchanged';
+    };
+    return this.inTransaction(work);
+  }
+
+  private inTransaction<T>(work: (db: Database) => Promise<T>): Promise<T> {
+    const db = this.deps.db as Database & { transaction?: <R>(fn: (tx: Database) => Promise<R>) => Promise<R> };
+    return typeof db.transaction === 'function' ? db.transaction((tx) => work(tx)) : work(this.deps.db);
+  }
+
+  /**
+   * Housekeeping, run by the tick per site: drop followers older than a day
+   * whose inboxes have failed {@link DEAD_FOLLOWER_FAILURES}+ deliveries and
+   * never accepted one (so a dead or refusing server cannot hold a place under
+   * the follower cap), and delete finished deliveries and Accept activities
+   * older than {@link AP_RETENTION_MS}, a batch at a time.
+   */
+  async prune(): Promise<{ followers: number; deliveries: number; accepts: number }> {
+    const siteId = this.deps.siteId;
+    const now = this.now.getTime();
+    const deadBefore = new Date(now - DEAD_FOLLOWER_AGE_MS).toISOString();
+    const keepAfter = new Date(now - AP_RETENTION_MS).toISOString();
+    const count = (r: unknown) => {
+      const rows = (r as { rows?: unknown[] }).rows ?? (r as unknown[]);
+      return Array.isArray(rows) ? rows.length : 0;
+    };
+    const followers = await this.deps.db.execute(sql`
+      DELETE FROM ${apFollowers} f
+      WHERE f.site_id = ${siteId} AND f.created_at < ${deadBefore}::timestamp
+        AND NOT EXISTS (
+          SELECT 1 FROM ${apDeliveries} d
+          WHERE d.site_id = ${siteId} AND d.inbox_url IN (f.inbox_url, coalesce(f.shared_inbox_url, f.inbox_url)) AND d.status = 'delivered')
+        AND (SELECT count(*) FROM ${apDeliveries} d
+          WHERE d.site_id = ${siteId} AND d.inbox_url IN (f.inbox_url, coalesce(f.shared_inbox_url, f.inbox_url)) AND d.status = 'failed') >= ${DEAD_FOLLOWER_FAILURES}
+      RETURNING f.id`);
+    const deliveries = await this.deps.db.execute(sql`
+      DELETE FROM ${apDeliveries} WHERE id IN (
+        SELECT id FROM ${apDeliveries}
+        WHERE site_id = ${siteId} AND status IN ('delivered', 'failed') AND created_at < ${keepAfter}::timestamp
+        LIMIT ${PRUNE_BATCH})
+      AND site_id = ${siteId}
+      RETURNING id`);
+    const accepts = await this.deps.db.execute(sql`
+      DELETE FROM ${apActivities} WHERE id IN (
+        SELECT a.id FROM ${apActivities} a
+        WHERE a.site_id = ${siteId} AND a.type = 'Accept' AND a.created_at < ${keepAfter}::timestamp
+          AND NOT EXISTS (SELECT 1 FROM ${apDeliveries} d WHERE d.site_id = ${siteId} AND d.activity_id = a.id AND d.status = 'pending')
+        LIMIT ${PRUNE_BATCH})
+      AND site_id = ${siteId}
+      RETURNING id`);
+    return { followers: count(followers), deliveries: count(deliveries), accepts: count(accepts) };
   }
 
   async removeFollower(actorUri: string): Promise<boolean> {
@@ -423,8 +510,7 @@ export class ActivityPubService {
       }
       return row!.id;
     };
-    const db = this.deps.db as Database & { transaction?: <T>(fn: (tx: Database) => Promise<T>) => Promise<T> };
-    return typeof db.transaction === 'function' ? db.transaction((tx) => work(tx)) : work(this.deps.db);
+    return this.inTransaction(work);
   }
 
   articleFor(s: ApSettingsView & { baseUrl: string }, conf: ApCollection, itemId: string, data: Record<string, unknown>, published: Date, updated: Date | null) {

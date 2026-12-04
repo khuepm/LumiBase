@@ -4,6 +4,9 @@ import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq, inArray, lte, sql } from 'drizzle-orm';
 import { consumeRateLimit } from '../../middleware/rate-limit-helper';
 import { guardedFetch } from '../../services/ssrf-guard';
+import { readCappedText } from '../../services/read-capped-body';
+
+export { readCappedText };
 import { AP_CONTENT_TYPE, AP_CONTEXT, ActivityPubService, type FollowerLimits } from './service';
 import { MAX_CLOCK_SKEW_MS, isFetchableKeyId, precheckRequest, signRequest, verifyRequest } from './http-signature';
 
@@ -20,10 +23,35 @@ import { MAX_CLOCK_SKEW_MS, isFetchableKeyId, precheckRequest, signRequest, veri
 const FETCH_TIMEOUT_MS = 10_000;
 const MAX_ACTOR_BYTES = 1_000_000;
 const ACTOR_CACHE_TTL = 60 * 60;
-/** A failed actor/key fetch is remembered this long, so a dead or hostile URL is not re-fetched per request. */
+/** A definite failure (404/410, bad document) is remembered this long, so a dead or hostile URL is not re-fetched per request. */
 const ACTOR_MISS_TTL = 5 * 60;
-/** Default outbound actor/key fetches per remote host per minute (`LUMIBASE_AP_FETCH_PER_HOST`). */
-export const DEFAULT_FETCH_PER_HOST = 60;
+/** A transient failure (timeout, 5xx, 429) is remembered only briefly, so a legitimate actor recovers quickly. */
+const ACTOR_TRANSIENT_MISS_TTL = 30;
+
+/**
+ * Per-minute budgets for the inbox's outbound key fetches (`0` = no cap).
+ *
+ * A fetch made for an activity that is not yet verified is charged, in this
+ * order, to the requester's IP (`perIp`, when the IP is known), to the site
+ * (`perSite`), to the whole deployment (`global`) and to the remote host
+ * (`perHost`, a politeness ceiling). Charging the requester and the site
+ * first means one client cannot spend a remote host's whole allowance on
+ * every site; `perSite` and `global` bound the fetches even when the client
+ * IP is unknown.
+ *
+ * A fetch for an actor that already follows the site (Undo, Delete) comes from
+ * separate buckets — `perKnownActor` per actor and `perHostKnown` per host — so
+ * a flood of Follows for made-up actors cannot starve real followers.
+ */
+export interface FetchBudgets {
+  perIp: number;
+  perSite: number;
+  global: number;
+  perHost: number;
+  perKnownActor: number;
+  perHostKnown: number;
+}
+export const DEFAULT_FETCH_BUDGETS: FetchBudgets = { perIp: 30, perSite: 120, global: 1_000, perHost: 300, perKnownActor: 10, perHostKnown: 300 };
 const MAX_ATTEMPTS = 8;
 const CLAIM_LEASE_MS = 5 * 60_000;
 /** Deliveries one tick takes per site / per remote host, and hosts delivered to at once. */
@@ -101,35 +129,7 @@ export function sameOrigin(a: string, b: string): boolean {
   return oa !== null && oa === originOf(b);
 }
 
-/**
- * Read a body, refusing once it passes `maxBytes` — while streaming, so a
- * chunked or lying `Content-Length` upload is never buffered whole. Returns
- * null when the body is too large (the stream is cancelled).
- */
-export async function readCappedText(body: ReadableStream<Uint8Array> | null, maxBytes: number): Promise<string | null> {
-  if (!body) return '';
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let total = 0;
-  let text = '';
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-        return null;
-      }
-      text += decoder.decode(value, { stream: true });
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return text + decoder.decode();
-}
-
-/** Thrown when a remote host's fetch budget is spent; the sender should retry later. */
+/** Thrown when a fetch budget is spent; the sender should retry later. */
 export class FetchBudgetError extends Error {
   constructor(readonly host: string) {
     super(`Fetch budget for ${host} exhausted.`);
@@ -139,17 +139,35 @@ export class FetchBudgetError extends Error {
 export interface ActorFetchOptions {
   fetcher?: Fetcher;
   cache?: CacheProvider | null;
-  /** With a limiter, outbound fetches are capped per remote host per minute. */
-  rateLimiter?: RateLimiterProvider | null;
-  /** Fetches per remote host per minute (default {@link DEFAULT_FETCH_PER_HOST}; `0` = no cap). */
-  fetchPerHost?: number;
+  /**
+   * Called right before a network fetch (after the cache): false refuses it
+   * with {@link FetchBudgetError}. The inbox passes its budgets here.
+   */
+  admit?: (url: string) => Promise<boolean>;
 }
 
 /**
- * Fetch (and cache for an hour) a remote actor document. A failure is cached
- * for {@link ACTOR_MISS_TTL}; the body is capped while streaming; with a rate
- * limiter, each remote host gets a per-minute fetch budget
- * ({@link FetchBudgetError} when spent — not cached, the sender retries).
+ * The canonical form of an https URL without fragment (lower-case host, no
+ * default port), or null. Actor and key ids must already be in this form, so
+ * `https://EVIL.example:443/…` cannot pass as a different actor than
+ * `https://evil.example/…`.
+ */
+export function canonicalUrl(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:' || u.username || u.password) return null;
+    u.hash = '';
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fetch (and cache for an hour) a remote actor document. A definite failure
+ * is cached for {@link ACTOR_MISS_TTL}, a transient one for
+ * {@link ACTOR_TRANSIENT_MISS_TTL}; the body is capped while streaming;
+ * `opts.admit` may refuse the fetch ({@link FetchBudgetError}, not cached).
  */
 export async function fetchActor(url: string, opts: ActorFetchOptions): Promise<RemoteActor | null> {
   const actorUrl = stripFragment(url);
@@ -165,17 +183,11 @@ export async function fetchActor(url: string, opts: ActorFetchOptions): Promise<
       /* cache outage → fetch */
     }
   }
-  const host = new URL(actorUrl).host;
-  const perHost = opts.fetchPerHost ?? DEFAULT_FETCH_PER_HOST;
-  if (opts.rateLimiter && perHost > 0) {
-    // Keyed `rl:{host}:ap-fetch` so a counter-sharded backend spreads hosts.
-    const verdict = await consumeRateLimit(opts.rateLimiter, `rl:${host}:ap-fetch`, perHost, 60);
-    if (verdict.status === 'block') throw new FetchBudgetError(host);
-  }
-  const miss = async (): Promise<null> => {
+  if (opts.admit && !(await opts.admit(actorUrl))) throw new FetchBudgetError(new URL(actorUrl).host);
+  const miss = async (transient = false): Promise<null> => {
     if (opts.cache) {
       try {
-        await opts.cache.set(missKey, '1', { ttl: ACTOR_MISS_TTL });
+        await opts.cache.set(missKey, '1', { ttl: transient ? ACTOR_TRANSIENT_MISS_TTL : ACTOR_MISS_TTL });
       } catch {
         /* best effort */
       }
@@ -187,11 +199,11 @@ export async function fetchActor(url: string, opts: ActorFetchOptions): Promise<
     res = await (opts.fetcher ?? defaultFetcher)(actorUrl, { headers: { accept: ACCEPT } });
   } catch (err) {
     console.warn('[activitypub] actor fetch failed', formatSafeError(err));
-    return miss();
+    return miss(true);
   }
   if (!res.ok) {
     await res.body?.cancel().catch(() => undefined);
-    return miss();
+    return miss(res.status >= 500 || res.status === 429 || res.status === 408);
   }
   const declared = Number(res.headers.get('content-length') ?? 0);
   if (declared > MAX_ACTOR_BYTES) {
@@ -252,17 +264,59 @@ export type InboxOutcome =
   | { status: 202; handled: 'follow' | 'unfollow' | 'actor-deleted' | 'ignored' | 'duplicate' }
   | { status: 401; reason: string }
   | { status: 400; reason: string }
-  | { status: 403; reason: 'FOLLOWER_LIMIT' }
-  | { status: 503; reason: 'FETCH_BUDGET'; retryAfterSeconds: number };
+  | { status: 429; reason: 'FOLLOWER_LIMIT'; retryAfterSeconds: number }
+  | { status: 503; reason: 'FETCH_BUDGET' | 'RATE_LIMIT_UNAVAILABLE'; retryAfterSeconds: number };
 
 type InboxAction = 'follow' | 'unfollow' | 'actor-deleted';
 
 /** How long a seen signature is remembered: the whole window a `Date` is accepted in, both ways. */
 const REPLAY_TTL_S = Math.ceil((2 * MAX_CLOCK_SKEW_MS) / 1000);
+/** A current follower's re-Follow (new id) is answered with at most one Accept per this many seconds. */
+const REFOLLOW_ACCEPT_TTL_S = 60 * 60;
+/** Retry-After for a Follow refused by a full follower cap: retryable, so a Fediverse server tries again later. */
+const FOLLOWER_LIMIT_RETRY_S = 6 * 60 * 60;
 
 async function sha256Hex(value: string): Promise<string> {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
   return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * The fetch admission for one inbox request (see {@link FetchBudgets}). Each
+ * bucket is a per-minute fixed window; the first that refuses stops the
+ * check, so a requester over its own budget spends nothing shared. A limiter
+ * that is unavailable admits, unless `failClosed`.
+ */
+function fetchAdmission(input: {
+  rateLimiter: RateLimiterProvider | null | undefined;
+  budgets: FetchBudgets;
+  failClosed: boolean;
+  siteId: string;
+  clientIp: string | null;
+  knownActor: string | null;
+}): (url: string) => Promise<boolean> {
+  return async (url) => {
+    const host = new URL(url).host;
+    const b = input.budgets;
+    const buckets: Array<[number, string]> = input.knownActor
+      ? [
+          [b.perKnownActor, `rl:${host}:ap-fetch-actor:${(await sha256Hex(input.knownActor)).slice(0, 32)}`],
+          [b.perHostKnown, `rl:${host}:ap-fetch-known`],
+        ]
+      : [
+          ...(input.clientIp ? ([[b.perIp, `rl:ap-fetch-ip:${input.clientIp}`]] as Array<[number, string]>) : []),
+          [b.perSite, `rl:${input.siteId}:ap-fetch`],
+          [b.global, 'rl:ap-fetch:global'],
+          [b.perHost, `rl:${host}:ap-fetch`],
+        ];
+    for (const [max, key] of buckets) {
+      if (max <= 0) continue;
+      const verdict = await consumeRateLimit(input.rateLimiter ?? undefined, key, max, 60);
+      if (verdict.status === 'block') return false;
+      if (verdict.status === 'unavailable' && input.failClosed) return false;
+    }
+    return true;
+  };
 }
 
 /**
@@ -272,10 +326,13 @@ async function sha256Hex(value: string): Promise<string> {
  *
  * Fetching the signer's key is the one outward-facing step, so it comes
  * last: first every check that costs no network (Date window, Digest, signed
- * headers, keyId shape, keyId on the actor's origin), then whether the
- * activity would do anything here at all (a Follow of this actor, an Undo or
- * Delete from an actual follower). Everything else is answered `202 ignored`
- * without a fetch. A verified request is remembered for the Date window so a
+ * headers, keyId shape, canonical ids, keyId on the actor's origin), then
+ * whether the activity would do anything here at all (a Follow of this actor,
+ * an Undo or Delete from an actual follower). Everything else is answered
+ * `202 ignored` without a fetch, and the fetch itself is admitted against
+ * {@link FetchBudgets}. An Undo or Delete that fails verification is also
+ * answered `202`, so the answer does not reveal whether the named actor
+ * follows the site. A verified request is remembered for the Date window so a
  * replay is not acted on twice.
  */
 export async function handleInbox(input: {
@@ -288,7 +345,11 @@ export async function handleInbox(input: {
   fetcher?: Fetcher;
   cache?: CacheProvider | null;
   rateLimiter?: RateLimiterProvider | null;
-  fetchPerHost?: number;
+  budgets?: Partial<FetchBudgets>;
+  /** The client IP, when known (`null`/`'unknown'` = not charged per IP). */
+  clientIp?: string | null;
+  /** Refuse fetches while the limiter is unavailable (`LUMIBASE_RATE_LIMIT_FAIL_CLOSED`). */
+  failClosed?: boolean;
   limits?: Partial<FollowerLimits>;
   now?: number;
 }): Promise<InboxOutcome> {
@@ -304,6 +365,11 @@ export async function handleInbox(input: {
   const signature = pre.signature;
   const actorId = typeof activity.actor === 'string' ? activity.actor : (activity.actor as { id?: unknown } | null | undefined)?.id;
   if (typeof actorId !== 'string' || !isFetchableKeyId(actorId)) return { status: 401, reason: 'ACTOR_MISMATCH' };
+  // Ids must be canonical: one actor has one spelling, so caps and caches
+  // keyed by it cannot be dodged with case or a default port.
+  if (canonicalUrl(actorId) !== actorId || canonicalUrl(signature.keyId) !== stripFragment(signature.keyId)) {
+    return { status: 401, reason: 'NON_CANONICAL_ID' };
+  }
   // The key lives with its actor: a keyId on another origin is never fetched.
   if (!sameOrigin(signature.keyId, actorId)) return { status: 401, reason: 'ACTOR_MISMATCH' };
 
@@ -320,20 +386,30 @@ export async function handleInbox(input: {
     action = 'actor-deleted';
   }
   if (!action) return { status: 202, handled: 'ignored' };
+  // From here on an Undo/Delete answers like an ignored one when it does not
+  // verify: a 401 only for followers would tell anyone who follows the site.
+  const refuse = (reason: string): InboxOutcome => (action === 'follow' ? { status: 401, reason } : { status: 202, handled: 'ignored' });
 
+  const ip = input.clientIp && input.clientIp !== 'unknown' ? input.clientIp : null;
   let signer: RemoteActor | null;
   try {
     signer = await resolveSigner(signature.keyId, {
       fetcher: input.fetcher,
       cache: input.cache,
-      rateLimiter: input.rateLimiter,
-      fetchPerHost: input.fetchPerHost,
+      admit: fetchAdmission({
+        rateLimiter: input.rateLimiter,
+        budgets: { ...DEFAULT_FETCH_BUDGETS, ...input.budgets },
+        failClosed: input.failClosed ?? false,
+        siteId: input.service.siteId,
+        clientIp: ip,
+        knownActor: action === 'follow' ? null : actorId,
+      }),
     });
   } catch (err) {
     if (err instanceof FetchBudgetError) return { status: 503, reason: 'FETCH_BUDGET', retryAfterSeconds: 60 };
     throw err;
   }
-  if (!signer) return { status: 401, reason: 'UNKNOWN_ACTOR' };
+  if (!signer) return refuse('UNKNOWN_ACTOR');
   const verified = await verifyRequest({
     method: input.method,
     path: input.path,
@@ -342,8 +418,8 @@ export async function handleInbox(input: {
     publicKeyPem: signer.publicKeyPem,
     now: input.now,
   });
-  if (!verified.ok) return { status: 401, reason: verified.reason };
-  if (actorId !== signer.id) return { status: 401, reason: 'ACTOR_MISMATCH' };
+  if (!verified.ok) return refuse(verified.reason);
+  if (actorId !== signer.id) return refuse('ACTOR_MISMATCH');
 
   // Replay: the same signed request inside the Date window is acted on once.
   if (input.cache) {
@@ -369,9 +445,18 @@ export async function handleInbox(input: {
         },
         input.limits,
       );
-      if (outcome === 'limit') return { status: 403, reason: 'FOLLOWER_LIMIT' };
+      if (outcome === 'limit') return { status: 429, reason: 'FOLLOWER_LIMIT', retryAfterSeconds: FOLLOWER_LIMIT_RETRY_S };
       // The same Follow again (a retry, or a re-sign of it) is not accepted twice.
       if (outcome === 'unchanged') return { status: 202, handled: 'follow' };
+      // A current follower's re-Follow under a new id: one Accept per interval.
+      if (input.cache) {
+        try {
+          const n = await input.cache.increment(`ap-accept:${input.service.siteId}:${(await sha256Hex(signer.id)).slice(0, 32)}`, 1, { ttl: REFOLLOW_ACCEPT_TTL_S });
+          if (outcome === 'updated' && n > 1) return { status: 202, handled: 'follow' };
+        } catch {
+          /* no counter: accept */
+        }
+      }
       // The Accept names the Follow; it does not carry the sender's body.
       const follow = { ...(followId ? { id: followId } : {}), type: 'Follow', actor: signer.id, object: self };
       await input.service.emit(
@@ -434,39 +519,55 @@ export async function runDeliveryTick(deps: {
   const now = deps.now ?? (() => new Date());
   const out = { delivered: 0, failed: 0, retried: 0, deferred: 0 };
   const at = now();
-  // Window functions rank each due row within its site and within its
-  // (site, inbox host); taking low ranks first interleaves sites.
+  // Rank each due row within its (site, inbox host) and keep the host's
+  // quota first; then rank the survivors within their site — round-robin over
+  // hosts (host rank first) — and keep the site's quota. One host's backlog
+  // can therefore never fill a site's slots, and low site ranks first
+  // interleave sites.
+  const hostExpr = sql.raw(`lower(substring(d.inbox_url from '^https?://(?:[^@/?#]*@)?([^/?#]+)'))`);
   const ranked = sql`
-    SELECT id FROM (
-      SELECT d.id, d.next_attempt_at,
-        row_number() OVER (PARTITION BY d.site_id ORDER BY d.next_attempt_at, d.id) AS site_rank,
-        row_number() OVER (PARTITION BY d.site_id, substring(d.inbox_url from '^https?://([^/?#]+)') ORDER BY d.next_attempt_at, d.id) AS host_rank
-      FROM ${apDeliveries} d
-      WHERE d.status = 'pending' AND d.next_attempt_at <= ${at.toISOString()}::timestamp
-    ) ranked
-    WHERE site_rank <= ${deps.perSite ?? PER_SITE_PER_TICK} AND host_rank <= ${deps.perHost ?? PER_HOST_PER_TICK}
+    SELECT id, site_id FROM (
+      SELECT id, site_id, next_attempt_at,
+        row_number() OVER (PARTITION BY site_id ORDER BY host_rank, next_attempt_at, id) AS site_rank
+      FROM (
+        SELECT d.id, d.site_id, d.next_attempt_at,
+          row_number() OVER (PARTITION BY d.site_id, ${hostExpr} ORDER BY d.next_attempt_at, d.id) AS host_rank
+        FROM ${apDeliveries} d
+        WHERE d.status = 'pending' AND d.next_attempt_at <= ${at.toISOString()}::timestamp
+      ) by_host
+      WHERE host_rank <= ${deps.perHost ?? PER_HOST_PER_TICK}
+    ) by_site
+    WHERE site_rank <= ${deps.perSite ?? PER_SITE_PER_TICK}
     ORDER BY site_rank, next_attempt_at, id
     LIMIT ${deps.batch ?? 100}`;
   const result = await deps.db.execute(ranked);
-  const rows = (result as unknown as { rows?: Array<{ id: string }> }).rows ?? (result as unknown as Array<{ id: string }>);
+  const rows = (result as unknown as { rows?: Array<{ id: string; site_id: string }> }).rows ?? (result as unknown as Array<{ id: string; site_id: string }>);
   const pickedIds = rows.map((r) => r.id);
   if (pickedIds.length === 0) return out;
-  // Claim with a lease: an overlapping tick (two Worker invocations) skips
-  // rows another one took, so a delivery is not sent twice at once.
-  const claimedIds = (
-    await deps.db
+  const bySite = new Map<string, string[]>();
+  for (const r of rows) {
+    const list = bySite.get(r.site_id);
+    if (list) list.push(r.id);
+    else bySite.set(r.site_id, [r.id]);
+  }
+  // Claim with a lease, per site: an overlapping tick (two Worker
+  // invocations) skips rows another one took, so a delivery is not sent twice.
+  const claimedIds: string[] = [];
+  for (const [siteId, ids] of bySite) {
+    const claimed = await deps.db
       .update(apDeliveries)
       .set({ nextAttemptAt: new Date(at.getTime() + CLAIM_LEASE_MS) })
-      .where(and(inArray(apDeliveries.id, pickedIds), eq(apDeliveries.status, 'pending'), lte(apDeliveries.nextAttemptAt, at)))
-      .returning({ id: apDeliveries.id })
-  ).map((r) => r.id);
+      .where(and(eq(apDeliveries.siteId, siteId), inArray(apDeliveries.id, ids), eq(apDeliveries.status, 'pending'), lte(apDeliveries.nextAttemptAt, at)))
+      .returning({ id: apDeliveries.id });
+    claimedIds.push(...claimed.map((r) => r.id));
+  }
   if (claimedIds.length === 0) return out;
   const due = await deps.db
     .select({ delivery: apDeliveries, activity: apActivities.activity, baseUrl: apSettings.baseUrl, enabled: apSettings.enabled })
     .from(apDeliveries)
     .innerJoin(apActivities, eq(apActivities.id, apDeliveries.activityId))
     .innerJoin(apSettings, eq(apSettings.siteId, apDeliveries.siteId))
-    .where(inArray(apDeliveries.id, claimedIds));
+    .where(and(inArray(apDeliveries.siteId, [...bySite.keys()]), inArray(apDeliveries.id, claimedIds)));
   const order = new Map(pickedIds.map((id, i) => [id, i]));
   due.sort((a, b) => order.get(a.delivery.id)! - order.get(b.delivery.id)!);
 
@@ -547,16 +648,16 @@ export async function runDeliveryTick(deps: {
   };
 
   const pending = [...queues.values()];
-  const leftover: string[] = [];
+  const leftover: Array<{ siteId: string; id: string }> = [];
   const worker = async () => {
     for (let q = pending.shift(); q; q = pending.shift()) {
       for (let i = 0; i < q.length; i += 1) {
         if (Date.now() - started > deps.budgetMs) {
-          leftover.push(...q.slice(i).map((r) => r.delivery.id));
+          leftover.push(...q.slice(i).map((r) => ({ siteId: r.delivery.siteId, id: r.delivery.id })));
           break;
         }
         if (await deliver(q[i]!)) {
-          leftover.push(...q.slice(i + 1).map((r) => r.delivery.id));
+          leftover.push(...q.slice(i + 1).map((r) => ({ siteId: r.delivery.siteId, id: r.delivery.id })));
           break;
         }
       }
@@ -565,10 +666,14 @@ export async function runDeliveryTick(deps: {
   await Promise.all(Array.from({ length: Math.max(1, deps.concurrency ?? DELIVERY_CONCURRENCY) }, () => worker()));
   // Rows not tried this tick go back to the queue, attempt count untouched.
   if (leftover.length) {
-    await deps.db
-      .update(apDeliveries)
-      .set({ nextAttemptAt: new Date(now().getTime() + backoffMs(1)) })
-      .where(and(inArray(apDeliveries.id, leftover), eq(apDeliveries.status, 'pending')));
+    const back = new Map<string, string[]>();
+    for (const l of leftover) back.set(l.siteId, [...(back.get(l.siteId) ?? []), l.id]);
+    for (const [siteId, ids] of back) {
+      await deps.db
+        .update(apDeliveries)
+        .set({ nextAttemptAt: new Date(now().getTime() + backoffMs(1)) })
+        .where(and(eq(apDeliveries.siteId, siteId), inArray(apDeliveries.id, ids), eq(apDeliveries.status, 'pending')));
+    }
     out.deferred = leftover.length;
   }
   return out;
@@ -588,7 +693,9 @@ export async function runActivityPubTick(deps: {
   for (const { siteId } of sites) {
     if (Date.now() - started > deps.budgetMs / 2) break;
     try {
-      synced[siteId] = await new ActivityPubService({ db: deps.db, siteId, keys: deps.keys, now: deps.now }).sync();
+      const svc = new ActivityPubService({ db: deps.db, siteId, keys: deps.keys, now: deps.now });
+      synced[siteId] = await svc.sync();
+      await svc.prune();
     } catch (err) {
       console.error('[activitypub] sync failed', { siteId }, formatSafeError(err));
     }

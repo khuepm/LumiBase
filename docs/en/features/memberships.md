@@ -1,11 +1,11 @@
 ---
-version: 4
-lastUpdated: 2026-12-04T14:13:12.992Z
+version: 5
+lastUpdated: 2026-12-04T20:18:36.743Z
 sourceLang: en
-contentHash: 85464d677034d08e
-codeVerified: 2026-12-04T14:13:12.992Z
-codeVerifiedHash: 85464d677034d08e
-codeVerifiedClaims: 62
+contentHash: 2945c802a50d10b4
+codeVerified: 2026-12-04T20:18:36.743Z
+codeVerifiedHash: 2945c802a50d10b4
+codeVerifiedClaims: 64
 ---
 
 # Memberships & newsletters
@@ -55,11 +55,15 @@ The Portal is off until **Portal → Enable the member Portal** is on. Its publi
    nothing). The link goes to a landing URL the site registered (**exact match**, the same rule as
    social login), with `?lumi_member_token=…`. Only the SHA-256 of the token is stored; it works
    once and expires after 24 hours. Requests are braked per IP; links are capped at 5 per address
-   per 15 minutes, `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY` (default 10) per address per UTC day and
-   `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` (default 500) per site per hour. The caps are atomic
-   counters (`runtime.cache.increment`, falling back to counting tokens), and a request over any
-   of them gets the same `202` with no mail. The members tick deletes tokens that expired more
-   than a day ago.
+   per 15 minutes and `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY` (default 10) per address per UTC day,
+   then one more per clock hour, so somebody who fills an address's daily cap locks it out for at
+   most an hour. `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` (default 500) caps links per site per hour,
+   counted separately for sign-ins of existing members and for sign-ups, so a sign-up flood
+   cannot stop members from signing in. The caps are atomic counters (`runtime.cache.increment`;
+   without one, the tokens are counted and the new one inserted in one transaction under a
+   per-site lock), and a request over any of them gets the same `202` with no mail. The members
+   tick deletes tokens that expired more than a day ago. Request bodies are capped at 16 KB while
+   streaming (`413`).
 2. The landing page posts the token to `POST /api/v1/portal/magic-link/verify`. One conditional
    update consumes it, so a link mints at most one session. Sign-up creates the free member,
    subscribes the chosen (or default) newsletters, provisions a passwordless subscriber account
@@ -176,10 +180,11 @@ POST /api/v1/members/newsletters/:id/sends
   `List-Unsubscribe` + `List-Unsubscribe-Post: List-Unsubscribe=One-Click` headers (RFC 8058).
   Opening the link (`GET`) only shows a confirmation button, so mail scanners and link
   prefetchers cannot unsubscribe anyone; the change happens on `POST` (the button, or the
-  mailbox provider's one-click). The site suppression list is honoured. The `POST` is limited per
-  client IP (`LUMIBASE_MEMBER_MAIL_RATE_LIMIT`, default 60 per minute, skipped when the IP is
-  unknown) and idempotent: replaying a link that was already honoured writes no audit row and
-  fires no `member.unsubscribed` event.
+  mailbox provider's one-click). The site suppression list is honoured. The `POST` is idempotent:
+  replaying a link that was already honoured writes no audit row and fires no
+  `member.unsubscribed` event. It is never limited per client IP, because mailbox providers send
+  one-click unsubscribes for many recipients from a few IPs after a large send; instead one token
+  is accepted at most 10 times a minute (`429` past that), and the body is capped at 4 KB.
 - With tracking on, an open pixel and signed click redirects record the first open and click per
   member (`GET /api/v1/portal/email/o`, `/c`). The click redirect only follows URLs the CMS
   signed — it is not an open redirect.
@@ -267,7 +272,11 @@ of the IP, never the IP; a member's comments are deleted with the member.
 **Anonymous comments are bounded** (`access = 'open'`; members are not counted). Within an hour,
 past 20 anonymous comments on one item the next ones wait for review (flag `burst`); past 200 on
 the site they are refused with `429 RATE_LIMITED`; and while 1,000 comments wait for review, an
-anonymous comment that would wait is refused the same way.
+anonymous comment that would wait is refused the same way. The counts are checked, then the
+comment is written, so a burst of simultaneous requests can pass a cap by a few; and the caps
+are shared by all anonymous readers of the site, so a flood holds or refuses everybody's
+anonymous comments for up to an hour (members are unaffected). The body is capped at 64 KB while
+streaming.
 
 | Method and path | Who | Purpose |
 |---|---|---|
@@ -308,24 +317,51 @@ other than 408/429). Remote actors are fetched through the SSRF guard, https onl
 
 **Abuse bounds.** Fetching the signer's key is the inbox's only outbound request, so it comes
 last. First come the checks that need no network: the `Date` window (±5 minutes), the `Digest`
-against the body, the signed headers (`(request-target) host date digest`), and a well-formed https
-`keyId` on the same origin as the activity's `actor`. Then the inbox checks whether the activity
-would do anything: a `Follow` of this actor, an `Undo` or `Delete` from an existing follower.
-Anything else is answered `202` without a fetch. Failed actor fetches are cached for 5 minutes;
-each remote host gets `LUMIBASE_AP_FETCH_PER_HOST` fetches per minute (default 60; over it the
-inbox answers `503` with `Retry-After`); the body (256 KB) and actor documents (1 MB) are capped
-while streaming; and `POST /api/ap/inbox` is limited per client IP (`LUMIBASE_AP_INBOX_RATE_LIMIT`,
-default 300 per minute, skipped when the IP is unknown). A follower's `inbox` and `sharedInbox`
-must share the origin of the actor's `id`, as Mastodon, GoToSocial, Pleroma and Misskey serve them.
-An actor whose inbox is elsewhere is refused, and a shared inbox elsewhere is ignored, so nobody
-can point the site's deliveries at a third party. A verified request is remembered for the
-`Date` window, so a replay is not acted on twice. Repeating the same `Follow` id sends no second
-`Accept`, and the `Accept` names the `Follow` without copying the sender's body. Followers are
-capped per site (`LUMIBASE_AP_MAX_FOLLOWERS`, default 20,000) and per remote host
-(`LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST`, default 2,000); over a cap a `Follow` gets
-`403 FOLLOWER_LIMIT`. The delivery tick takes at most 50 deliveries per site and 10 per (site,
-host), works 4 hosts at a time, and stops working a host for the tick at its first timeout, 5xx or
-429. That host's other deliveries wait for the next tick without spending an attempt.
+against the body, the signed headers (`(request-target) host date digest`), a well-formed https
+`keyId` on the same origin as the activity's `actor`, and canonical ids (lower-case host, no
+default port, so one actor has one spelling). Then the inbox checks whether the activity would
+do anything: a `Follow` of this actor, an `Undo` or `Delete` from an existing follower. Anything
+else is answered `202` without a fetch, and so is an `Undo` or `Delete` that fails verification,
+so the answer does not reveal who follows the site.
+
+The fetch itself is budgeted per minute. For a `Follow` (an actor not yet known) it is charged
+first to the client IP (30, when the IP is known), then to the site (120), the whole deployment
+(`LUMIBASE_AP_FETCH_GLOBAL`, default 1,000) and the remote host (`LUMIBASE_AP_FETCH_PER_HOST`,
+default 300, a politeness ceiling); the first budget that is spent refuses with `503` and
+`Retry-After`, without spending the others. So one client cannot use up a remote host's
+allowance for every site, and the site and global budgets bound fetches even when the client IP
+is unknown. A fetch for an existing follower (`Undo`, `Delete`) comes from separate budgets (10
+per actor, 300 per host), which made-up actors cannot spend. While the rate limiter is
+unavailable, fetches go ahead unless `LUMIBASE_RATE_LIMIT_FAIL_CLOSED` is `true`. A definite
+fetch failure (404/410, a bad document) is cached for 5 minutes, and a transient one (timeout,
+5xx, 429) for 30 seconds. The body (256 KB) and actor documents (1 MB) are capped while
+streaming. `POST /api/ap/inbox` is also limited per client IP (`LUMIBASE_AP_INBOX_RATE_LIMIT`,
+default 300 per minute, skipped when the IP is unknown). On Docker the client IP comes from
+`CF-Connecting-IP`; without a proxy that sets it the IP is unknown, and the per-IP limits do
+not apply.
+
+A follower's `inbox` and `sharedInbox` must share the origin of the actor's `id`, as Mastodon,
+GoToSocial, Pleroma and Misskey serve them. An actor whose inbox is elsewhere is refused, and a
+shared inbox elsewhere is ignored, so nobody can point the site's deliveries at a third party. A
+verified request is remembered for the `Date` window, so a replay is not acted on twice.
+Repeating the same `Follow` id sends no second `Accept`; a current follower's `Follow` under a new
+id is answered with at most one `Accept` an hour. The `Accept` names the `Follow` without copying
+the sender's body. Followers are capped per site (`LUMIBASE_AP_MAX_FOLLOWERS`, default 20,000)
+and per domain (`LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST`, default 1,000). A domain is the last two
+labels of the host, or the last three under a common second-level label of a two-letter TLD
+(`example.co.uk`), so subdomains count together. Without the Public Suffix List this groups
+shared-hosting suffixes (`*.github.io`) together, which is stricter than per registrable domain.
+The cap is checked and the follower inserted under a per-site lock. Over a cap a `Follow` gets
+`429 FOLLOWER_LIMIT` with `Retry-After` (six hours), which a Fediverse server retries, not a
+permanent refusal. Every tick, a follower older than a day whose inboxes have had 3 or more
+failed deliveries and never a successful one is removed, so a dead or refusing server cannot
+hold a place under the cap. Finished deliveries and `Accept` activities older than 30 days are
+deleted.
+
+The delivery tick first takes at most 10 deliveries per (site, host), then at most 50 per site
+from those, round-robin across hosts, so one host's backlog cannot fill a site's slots. It works
+4 hosts at a time and stops working a host for the tick at its first timeout, 5xx or 429. That
+host's other deliveries wait for the next tick without spending an attempt.
 
 | Method and path | Purpose |
 |---|---|
@@ -360,11 +396,13 @@ it arrives on).
 | `JWT_SECRET` | Signs member link tokens (already required). |
 | `LUMIBASE_SMTP_URL` / MailChannels | Transport, as for all mail. |
 | `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY`, `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` | Magic-link caps (default 10 per address per day, 500 per site per hour; `0` = no cap). |
-| `LUMIBASE_MEMBER_MAIL_RATE_LIMIT` | Unsubscribe `POST`s per client IP per minute (default 60; `0` = off). |
-| `LUMIBASE_AP_INBOX_RATE_LIMIT`, `LUMIBASE_AP_FETCH_PER_HOST` | ActivityPub inbox requests per client IP per minute (default 300) and outbound actor fetches per remote host per minute (default 60). |
-| `LUMIBASE_AP_MAX_FOLLOWERS`, `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | Follower caps per site (default 20,000) and per remote host (default 2,000); `0` = no cap. |
+| `LUMIBASE_AP_INBOX_RATE_LIMIT` | ActivityPub inbox requests per client IP per minute (default 300). |
+| `LUMIBASE_AP_FETCH_PER_HOST`, `LUMIBASE_AP_FETCH_GLOBAL` | Outbound actor fetches for unverified requests per remote host (default 300) and for the whole deployment (default 1,000) per minute; `0` = no cap. |
+| `LUMIBASE_AP_MAX_FOLLOWERS`, `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | Follower caps per site (default 20,000) and per domain, subdomains included (default 1,000); `0` = no cap. |
 
 The members tick runs every minute on Docker (leader-locked) and on the Workers minute trigger. So does the
 ActivityPub tick (`runActivityPubTick`); its deliveries are also claimed with a lease. Both ticks
-share their budget across sites: newsletter sends advance round-robin per site, one batch at a
-time, and sequence steps and ActivityPub deliveries are taken with a per-site quota.
+share their budget across sites: up to 5 active sends per site are picked and advanced
+round-robin per site, one batch at a time (a send whose step fails takes its site out of that
+tick, not the others), and sequence steps and ActivityPub deliveries are taken with a per-site
+quota.

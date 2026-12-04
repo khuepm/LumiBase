@@ -68,12 +68,12 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
     return id;
   }
 
-  function app(siteId: string, ip: string | undefined = '203.0.113.7') {
+  function app(siteId: string, ip: string | undefined = '203.0.113.7', withLimiter = true) {
     const root = new Hono<AppEnv>();
     root.use('*', async (c, next) => {
       c.set('db', db);
       c.set('siteId', siteId);
-      c.set('runtime', { cache, keys, rateLimiter: limiter } as never);
+      c.set('runtime', { cache, keys, ...(withLimiter ? { rateLimiter: limiter } : {}) } as never);
       if (ip) c.set('ip', ip);
       await next();
     });
@@ -87,10 +87,11 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
     if (opts.digest) headers.digest = opts.digest;
     return { body, headers: { ...headers, 'content-type': 'application/activity+json' } };
   }
-  async function post(siteId: string, req: { body: string; headers: Record<string, string> }) {
-    const res = await app(siteId).request(`${BASE}/api/ap/inbox`, { method: 'POST', headers: req.headers, body: req.body }, env);
+  async function post(siteId: string, req: { body: string; headers: Record<string, string> }, ip?: string, withLimiter = true) {
+    const res = await app(siteId, ip, withLimiter).request(`${BASE}/api/ap/inbox`, { method: 'POST', headers: req.headers, body: req.body }, env);
     return res.status;
   }
+  const follows = async (siteId: string, actor: string, ip?: string, n = 1) => post(siteId, await signed(follow(actor, n), { keyId: `${actor}#main-key` }), ip);
   const follow = (actor: string, n = 1) => ({ '@context': 'https://www.w3.org/ns/activitystreams', id: `${actor}#follow-${n}`, type: 'Follow', actor, object: SELF });
 
   async function enable(siteId = A) {
@@ -241,9 +242,6 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
     expect(await post(A, await signed(follow(alice), { keyId: `${alice}#main-key` }))).toBe(202); // same Follow id, re-signed
     expect(await accepts()).toHaveLength(1);
     expect(await db.select().from(apDeliveries).where(eq(apDeliveries.siteId, A))).toHaveLength(1);
-    // A new Follow (a real re-follow gets a new id) is accepted again.
-    expect(await post(A, await signed(follow(alice, 2), { keyId: `${alice}#main-key` }))).toBe(202);
-    expect(await accepts()).toHaveLength(2);
     expect(await followerRows()).toHaveLength(1);
   });
 
@@ -253,10 +251,10 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
     const sameHost = [0, 1, 2].map((i) => serve(`https://farm.example/users/u${i}`));
     const statuses = [];
     for (const a of sameHost) statuses.push(await post(A, await signed(follow(a), { keyId: `${a}#main-key` })));
-    expect(statuses).toEqual([202, 202, 403]);
+    expect(statuses).toEqual([202, 202, 429]);
     const other = [serve('https://one.example/users/o'), serve('https://two.example/users/t')];
     expect(await post(A, await signed(follow(other[0]!), { keyId: `${other[0]}#main-key` }))).toBe(202);
-    expect(await post(A, await signed(follow(other[1]!), { keyId: `${other[1]}#main-key` }))).toBe(403);
+    expect(await post(A, await signed(follow(other[1]!), { keyId: `${other[1]}#main-key` }))).toBe(429);
     expect(await followerRows()).toHaveLength(3);
     // An existing follower re-following is not counted against the cap.
     expect(await post(A, await signed(follow(sameHost[0]!, 9), { keyId: `${sameHost[0]}#main-key` }))).toBe(202);
@@ -318,5 +316,146 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
     expect(seen).toContain('https://small.example/inbox');
     const [b] = await db.select().from(apDeliveries).where(eq(apDeliveries.siteId, B));
     expect(b!.status).toBe('delivered');
+  });
+
+  // ── Review round 2 ──────────────────────────────────────────────────────
+
+  describe('fetch budgets (D1, D3)', () => {
+    it('a third party cannot exhaust a host\'s fetch capacity for its known followers or for other sites', async () => {
+      const alice = serve('https://social.example/users/alice');
+      expect(await follows(A, alice, '198.51.100.1')).toBe(202);
+      cache = new MemoryCacheProvider(); // alice's key has to be fetched again
+      gets = [];
+      // 80 Follows for random, nonexistent actors on the same host, from one IP.
+      for (let i = 0; i < 80; i += 1) await follows(A, `https://social.example/users/rnd${i}`, '203.0.113.66');
+      const spent = gets.length;
+      expect(spent).toBeLessThanOrEqual(30); // charged to the requester first
+      // The real follower's Undo still verifies.
+      const undo = await signed({ id: `${alice}#undo-1`, type: 'Undo', actor: alice, object: follow(alice) }, { keyId: `${alice}#main-key` });
+      expect(await post(A, undo, '198.51.100.2')).toBe(202);
+      expect(await followerRows()).toEqual([]);
+      // A new follower from that host on another site is not locked out.
+      await enable(B);
+      const bob = serve('https://social.example/users/bob');
+      expect(await follows(B, bob, '198.51.100.3')).toBe(202);
+    });
+
+    it('without a client IP, unverified fetches are bounded per site', async () => {
+      for (let i = 0; i < 140; i += 1) await follows(A, `https://h${i}.example/users/x`, 'unknown');
+      expect(gets.length).toBeLessThanOrEqual(120);
+    });
+
+    it('honours LUMIBASE_RATE_LIMIT_FAIL_CLOSED when the limiter is unavailable', async () => {
+      env.LUMIBASE_RATE_LIMIT_FAIL_CLOSED = 'true';
+      env.LUMIBASE_AP_INBOX_RATE_LIMIT = '0';
+      const carol = serve('https://social.example/users/carol');
+      expect(await post(A, await signed(follow(carol), { keyId: `${carol}#main-key` }), '198.51.100.4', false)).toBe(503);
+      expect(gets).toEqual([]);
+    });
+  });
+
+  describe('follower caps (D2)', () => {
+    it('refuses actor ids that are not in canonical form', async () => {
+      for (const id of ['https://EVIL.example/users/n', 'https://evil.example:443/users/m']) {
+        actors.set(id, actorDoc(id));
+        expect({ id, status: await follows(A, id) }).toEqual({ id, status: 401 });
+      }
+      expect(await followerRows()).toEqual([]);
+    });
+
+    it('counts subdomains of one domain together, and a full cap answers a retryable 429', async () => {
+      env.LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST = '2';
+      const statuses = [];
+      for (const sub of ['a', 'b', 'c']) statuses.push(await follows(A, serve(`https://${sub}.farm.example/users/u`)));
+      expect(statuses).toEqual([202, 202, 429]);
+    });
+
+    it('admits exactly the cap under concurrent Follows', async () => {
+      env.LUMIBASE_AP_MAX_FOLLOWERS = '3';
+      const reqs = await Promise.all(Array.from({ length: 8 }, (_, i) => {
+        const a = serve(`https://c${i}.example/users/u`);
+        return signed(follow(a), { keyId: `${a}#main-key` });
+      }));
+      await Promise.all(reqs.map((r) => post(A, r)));
+      expect(await followerRows()).toHaveLength(3);
+    });
+
+    it('accepts and delivers to a Mastodon-style follower with a same-origin shared inbox', async () => {
+      const m = serve('https://mastodon.example/users/maria');
+      expect(await follows(A, m)).toBe(202);
+      expect(await followerRows()).toMatchObject([{ actorUri: m, inboxUrl: `${m}/inbox`, sharedInboxUrl: 'https://mastodon.example/inbox' }]);
+      const svc = new ActivityPubService({ db, siteId: A, keys });
+      await svc.emit('Create', { id: `${BASE}/x#c`, type: 'Create' }, await svc.followerInboxes());
+      const posted: string[] = [];
+      const ok: Fetcher = async (url) => { posted.push(url); return new Response(null, { status: 202 }); };
+      await runDeliveryTick({ db, keys, fetcher: ok, budgetMs: 10_000 });
+      expect(posted.sort()).toEqual(['https://mastodon.example/inbox', `${m}/inbox`]);
+    });
+  });
+
+  it('a re-Follow with a fresh id from a current follower is accepted at most once per interval (D7)', async () => {
+    const alice = serve('https://social.example/users/alice');
+    for (let n = 1; n <= 4; n += 1) expect(await follows(A, alice, undefined, n)).toBe(202);
+    expect(await accepts()).toHaveLength(1);
+    // Unfollow then follow again is a new follow and is accepted.
+    const undo = await signed({ id: `${alice}#undo`, type: 'Undo', actor: alice, object: follow(alice) }, { keyId: `${alice}#main-key` });
+    expect(await post(A, undo)).toBe(202);
+    expect(await follows(A, alice, undefined, 9)).toBe(202);
+    expect(await accepts()).toHaveLength(2);
+  });
+
+  it('answers an unverifiable Undo the same whether or not the named actor follows (D10)', async () => {
+    const alice = serve('https://social.example/users/alice');
+    await follows(A, alice);
+    const mallory = await generateActorKeyPair();
+    const forge = async (actor: string) => {
+      const body = JSON.stringify({ id: `${actor}#undo-x`, type: 'Undo', actor, object: follow(actor) });
+      const headers = await signRequest({ method: 'POST', url: `${BASE}/api/ap/inbox`, body, keyId: `${actor}#main-key`, privateKeyPem: mallory.privateKeyPem });
+      return post(A, { body, headers: { ...headers, 'content-type': 'application/activity+json' } });
+    };
+    expect(await forge(alice)).toBe(await forge(serve('https://social.example/users/stranger')));
+    expect(await followerRows()).toHaveLength(1);
+  });
+
+  it('remembers a transient fetch failure briefly and a definite one longer (D11)', async () => {
+    const ttls: Record<string, number | undefined> = {};
+    const spy = new MemoryCacheProvider();
+    const set = spy.set.bind(spy);
+    spy.set = async (k, v, o) => { ttls[k] = o?.ttl; return set(k, v, o); };
+    const status = (code: number): Fetcher => async () => new Response('x', { status: code });
+    await fetchActor('https://flaky.example/users/a', { fetcher: status(503), cache: spy });
+    await fetchActor('https://gone.example/users/a', { fetcher: status(410), cache: spy });
+    expect(ttls['ap-actor-miss:https://flaky.example/users/a']).toBeLessThanOrEqual(60);
+    expect(ttls['ap-actor-miss:https://gone.example/users/a']).toBeGreaterThanOrEqual(300);
+  });
+
+  it('applies the host quota before the site quota, so other hosts of the site are served (D4)', async () => {
+    await queue(A, Array.from({ length: 60 }, (_, i) => `https://big.example/u${i}/inbox`), new Date(Date.now() - 3_600_000));
+    await queue(A, Array.from({ length: 5 }, (_, i) => `https://small${i}.example/inbox`), new Date(Date.now() - 1000));
+    const seen: string[] = [];
+    const ok: Fetcher = async (url) => { seen.push(url); return new Response(null, { status: 202 }); };
+    await runDeliveryTick({ db, keys, fetcher: ok, budgetMs: 30_000, perSite: 50, perHost: 10 });
+    for (let i = 0; i < 5; i += 1) expect(seen).toContain(`https://small${i}.example/inbox`);
+    expect(seen.filter((u) => u.startsWith('https://big.example/')).length).toBe(10);
+  });
+
+  it('prunes followers whose inboxes only ever failed, and old finished deliveries (D2, D7)', async () => {
+    const old = new Date(Date.now() - 2 * 86_400_000);
+    const dead = 'https://dead.example/users/d/inbox';
+    const live = 'https://live.example/users/l/inbox';
+    await db.insert(apFollowers).values([
+      { siteId: A, actorUri: 'https://dead.example/users/d', inboxUrl: dead, createdAt: old },
+      { siteId: A, actorUri: 'https://live.example/users/l', inboxUrl: live, createdAt: old },
+      { siteId: A, actorUri: 'https://fresh.example/users/f', inboxUrl: 'https://fresh.example/users/f/inbox' },
+    ]);
+    for (let i = 0; i < 3; i += 1) await queue(A, [dead, live], new Date(old.getTime() + i * 1000));
+    await db.update(apDeliveries).set({ status: 'failed' }).where(eq(apDeliveries.siteId, A));
+    await db.update(apDeliveries).set({ status: 'delivered' }).where(and(eq(apDeliveries.siteId, A), eq(apDeliveries.inboxUrl, live), sql`${apDeliveries.createdAt} = (select min(created_at) from lumibase_ap_deliveries where site_id = ${A} and inbox_url = ${live})`));
+    // One finished delivery older than the retention window.
+    await db.update(apDeliveries).set({ createdAt: new Date(Date.now() - 40 * 86_400_000) }).where(and(eq(apDeliveries.siteId, A), eq(apDeliveries.inboxUrl, live), eq(apDeliveries.status, 'failed')));
+    const out = await new ActivityPubService({ db, siteId: A, keys }).prune();
+    expect((await followerRows()).map((f) => f.actorUri).sort()).toEqual(['https://fresh.example/users/f', 'https://live.example/users/l']);
+    expect(out.followers).toBe(1);
+    expect(out.deliveries).toBe(2);
   });
 });

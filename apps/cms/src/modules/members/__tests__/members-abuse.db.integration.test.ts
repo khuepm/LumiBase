@@ -17,6 +17,7 @@ import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/he
 import { EmailService } from '../../../services/email/email-service';
 import type { EmailMessage, EmailTransport } from '../../../services/email/transport';
 import { memberEmailPublicRouter } from '../email-public-routes';
+import { portalRouter } from '../portal-routes';
 import { signUnsubscribeToken } from '../mailer';
 import { MemberService } from '../member-service';
 import { createNewsletter, createSend, runNewsletterTick } from '../newsletters';
@@ -59,6 +60,20 @@ class SlowTransport implements EmailTransport {
     this.sent.push(message);
     return { ok: true } as const;
   }
+}
+
+/** A 10 MB chunked body and how much of it was read. */
+function endless(): { stream: ReadableStream<Uint8Array>; pulled: () => number } {
+  let pulled = 0;
+  const chunk = new Uint8Array(64 * 1024).fill(32);
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (pulled >= 10 * 1024 * 1024) return controller.close();
+      pulled += chunk.length;
+      controller.enqueue(chunk);
+    },
+  });
+  return { stream, pulled: () => pulled };
 }
 
 describe.skipIf(!hasDbIntegrationUrl)('members — abuse bounds', () => {
@@ -117,6 +132,27 @@ describe.skipIf(!hasDbIntegrationUrl)('members — abuse bounds', () => {
     expect(transport.sent.filter((m) => m.to[0]!.startsWith('a')).length).toBeLessThan(600);
   }, 60_000);
 
+  it('newsletter tick: a site with 100+ active sends does not hide another site\'s send; one failing site does not stop the tick (D8)', async () => {
+    const transport = new SlowTransport();
+    const emailService = new EmailService(transport, { from: 'news@example.test' });
+    const good = mailerFactory({ db, emailService, secret: SECRET, keys });
+    const nlA = await createNewsletter(db, A, { key: 'a', name: 'A', status: 'active', audience: 'members', subscribeOnSignup: true, trackOpens: false, trackClicks: false, sortOrder: 0 });
+    const nlB = await createNewsletter(db, B, { key: 'b', name: 'B', status: 'active', audience: 'members', subscribeOnSignup: true, trackOpens: false, trackClicks: false, sortOrder: 0 });
+    await bulkMembers(A, 1, 'a', nlA.id);
+    await bulkMembers(B, 1, 'b', nlB.id);
+    for (let i = 0; i < 101; i += 1) {
+      await createSend(db, A, { newsletterId: nlA.id, collection: 'posts', itemId: `p${i}`, composed: { subject: `A${i}`, html: '<p>a</p>', text: null }, linkBase: LINK_BASE }, null);
+    }
+    await createSend(db, B, { newsletterId: nlB.id, collection: 'posts', itemId: 'p1', composed: { subject: 'B', html: '<p>b</p>', text: null }, linkBase: LINK_BASE }, null);
+    // Site A's mailer blows up on every send.
+    const mailerFor = (siteId: string) => {
+      if (siteId === A) throw new Error('site A mailer is broken');
+      return good(siteId);
+    };
+    await runNewsletterTick({ db, mailerFor, chunkSize: 100 }, { budgetMs: 20_000 });
+    expect(transport.sent.map((m) => m.to[0])).toContain(addr('b0'));
+  }, 120_000);
+
   it('sequence tick: one site with many due steps does not starve another site', async () => {
     const transport = new SlowTransport();
     const emailService = new EmailService(transport, { from: 'news@example.test' });
@@ -149,11 +185,39 @@ describe.skipIf(!hasDbIntegrationUrl)('members — abuse bounds', () => {
 
     it('counts per address atomically: concurrent requests cannot exceed the window cap', async () => {
       const outcomes = await Promise.all(Array.from({ length: 12 }, () => requestMagicLink(deps(), { email: addr('race'), intent: 'signup' })));
-      expect(outcomes.filter((o) => o === 'sent').length).toBeLessThanOrEqual(5);
-      expect(transport.sent.length).toBeLessThanOrEqual(5);
+      expect(outcomes.filter((o) => o === 'sent')).toHaveLength(5);
+      expect(transport.sent).toHaveLength(5);
     });
 
-    it('caps links per address per day', async () => {
+    it('stays atomic when the cache counter fails and the database counts instead', async () => {
+      const broken = new MemoryCacheProvider();
+      broken.increment = async () => { throw new Error('counter down'); };
+      const outcomes = await Promise.all(Array.from({ length: 12 }, () => requestMagicLink(deps({ cache: broken }), { email: addr('race-db'), intent: 'signup' })));
+      expect(outcomes.filter((o) => o === 'sent')).toHaveLength(5);
+      expect(transport.sent).toHaveLength(5);
+    });
+
+    it('keeps sign-in mail for existing members when sign-ups flood the site cap', async () => {
+      await new MemberService({ db, siteId: A }).create({ email: addr('known'), status: 'free', labels: [] });
+      const lim = { limits: { perSiteHourly: 3 } };
+      for (let i = 0; i < 3; i += 1) expect(await requestMagicLink(deps(lim), { email: addr(`flood${i}`), intent: 'signup' })).toBe('sent');
+      expect(await requestMagicLink(deps(lim), { email: addr('flood9'), intent: 'signup' })).toBe('throttled');
+      expect(await requestMagicLink(deps(lim), { email: addr('known'), intent: 'signin' })).toBe('sent');
+    });
+
+    it('a third party filling an address\'s daily cap locks it out for at most an hour', async () => {
+      const t0 = Date.parse('2026-12-04T00:05:00Z');
+      const at = (min: number) => new Date(t0 + min * 60_000);
+      // Ten links in the first 32 minutes reach the daily cap.
+      for (const slot of [0, 16]) for (let k = 0; k < 5; k += 1) await requestMagicLink(deps(), { email: addr('target'), intent: 'signup' }, at(slot));
+      expect(transport.sent).toHaveLength(10);
+      const later = [];
+      for (const min of [40, 50, 70, 75, 130]) later.push(await requestMagicLink(deps(), { email: addr('target'), intent: 'signup' }, at(min)));
+      // At most one more per clock hour once the daily cap is reached.
+      expect(later).toEqual(['sent', 'throttled', 'sent', 'throttled', 'sent']);
+    });
+
+    it('caps links per address per day (then one per hour)', async () => {
       const t0 = Date.parse('2026-12-04T00:05:00Z');
       let sent = 0;
       // Three requests in each 16-minute slot through one day.
@@ -162,8 +226,9 @@ describe.skipIf(!hasDbIntegrationUrl)('members — abuse bounds', () => {
           if ((await requestMagicLink(deps(), { email: addr('victim'), intent: 'signup' }, new Date(t0 + slot * 16 * 60_000 + k))) === 'sent') sent += 1;
         }
       }
-      expect(sent).toBeLessThanOrEqual(10);
-      expect(sent).toBeGreaterThanOrEqual(3); // a legitimate user still gets links
+      // 80 slots × 16 min ≈ 21.3 h: 10 under the daily cap, then one per clock hour (22 hours touched).
+      expect(sent).toBeLessThanOrEqual(10 + 22);
+      expect(sent).toBeGreaterThanOrEqual(10);
     }, 120_000);
 
     it('caps links per site per hour', async () => {
@@ -173,6 +238,21 @@ describe.skipIf(!hasDbIntegrationUrl)('members — abuse bounds', () => {
       // Site B has its own budget.
       await updateMemberSettings(db, B, { portalEnabled: true, allowSelfSignup: true, redirectUris: ['https://b.example.test/welcome'] });
       expect(await requestMagicLink({ ...deps({ limits: { perSiteHourly: 4 } }), siteId: B }, { email: addr('b'), intent: 'signup' })).toBe('sent');
+    });
+
+    it('caps a chunked magic-link request body while reading it (item 8)', async () => {
+      const root = new Hono<AppEnv>();
+      root.use('*', async (c, next) => {
+        c.set('db', db);
+        c.set('siteId', A);
+        c.set('runtime', { cache } as never);
+        await next();
+      });
+      root.route('/api/v1/portal', portalRouter);
+      const { stream, pulled } = endless();
+      const res = await root.request(new Request('http://x/api/v1/portal/magic-link', { method: 'POST', body: stream, headers: { 'content-type': 'application/json' }, duplex: 'half' } as RequestInit), undefined, { JWT_SECRET: SECRET });
+      expect(res.status).toBe(413);
+      expect(pulled()).toBeLessThanOrEqual(256 * 1024);
     });
 
     it('purges expired login tokens in the members tick', async () => {
@@ -228,22 +308,24 @@ describe.skipIf(!hasDbIntegrationUrl)('members — abuse bounds', () => {
 
   describe('unsubscribe link', () => {
     let limiter: MemoryRateLimiter;
+    let mailCache: MemoryCacheProvider;
     function app(ip = '198.51.100.9', env: Record<string, string> = {}) {
       const root = new Hono<AppEnv>();
       root.use('*', async (c, next) => {
         c.set('db', db);
         c.set('siteId', A);
-        c.set('runtime', { cache: new MemoryCacheProvider(), rateLimiter: limiter } as never);
+        c.set('runtime', { cache: mailCache, rateLimiter: limiter } as never);
         c.set('ip', ip);
         await next();
       });
       root.route('/api/v1/portal/email', memberEmailPublicRouter);
-      return { request: (path: string, init?: RequestInit) => root.request(path, init, { JWT_SECRET: SECRET, ...env }) };
+      return { request: (path: string | Request, init?: RequestInit) => root.request(path, init, { JWT_SECRET: SECRET, ...env }) };
     }
     const unsubscribeAudits = () =>
       db.select().from(auditLog).where(and(eq(auditLog.siteId, A), eq(auditLog.event, 'member_unsubscribed')));
     beforeEach(() => {
       limiter = new MemoryRateLimiter();
+      mailCache = new MemoryCacheProvider();
     });
 
     it('a replayed one-click unsubscribe writes nothing new', async () => {
@@ -258,22 +340,35 @@ describe.skipIf(!hasDbIntegrationUrl)('members — abuse bounds', () => {
           expect(res.status).toBe(200);
         }
       }
-      // One for the newsletter, one for "everything" (the member had nothing left, but
-      // the first all-unsubscribe still records the opt-out); replays add none.
-      expect((await unsubscribeAudits()).length).toBeLessThanOrEqual(2);
+      // One for the newsletter. The all-unsubscribe then changes nothing (no
+      // newsletter or sequence left), and no replay writes anything.
+      expect(await unsubscribeAudits()).toHaveLength(1);
       expect(await db.select().from(memberNewsletters).where(eq(memberNewsletters.memberId, m.id))).toEqual([]);
     });
 
-    it('rate limits the unsubscribe POST per IP, skipping an unknown IP', async () => {
-      const m = await new MemberService({ db, siteId: A }).create({ email: addr('rl'), status: 'free', labels: [] });
-      const token = await signUnsubscribeToken({ siteId: A, memberId: m.id }, SECRET);
-      const env = { LUMIBASE_MEMBER_MAIL_RATE_LIMIT: '2' };
-      const statuses = [];
-      for (let i = 0; i < 4; i += 1) {
-        statuses.push((await app('198.51.100.10', env).request(`/api/v1/portal/email/unsubscribe?token=${encodeURIComponent(token)}`, { method: 'POST', body: 'List-Unsubscribe=One-Click' })).status);
+    it('never rate limits one-click unsubscribes per IP; a single token is bounded instead (D6)', async () => {
+      // A mailbox provider posts many one-click unsubscribes from one IP after a big send.
+      const many = await bulkMembers(A, 70, 'oc');
+      for (const m of many.slice(1)) {
+        const token = await signUnsubscribeToken({ siteId: A, memberId: m.id }, SECRET);
+        const res = await app('198.51.100.10').request(`/api/v1/portal/email/unsubscribe?token=${encodeURIComponent(token)}`, { method: 'POST', body: 'List-Unsubscribe=One-Click' });
+        expect(res.status).toBe(200);
       }
-      expect(statuses).toEqual([200, 200, 429, 429]);
-      expect((await app('unknown', env).request(`/api/v1/portal/email/unsubscribe?token=${encodeURIComponent(token)}`, { method: 'POST', body: 'List-Unsubscribe=One-Click' })).status).toBe(200);
+      const token = await signUnsubscribeToken({ siteId: A, memberId: many[0]!.id }, SECRET);
+      const statuses = [];
+      for (let i = 0; i < 12; i += 1) {
+        statuses.push((await app(`198.51.100.${20 + i}`).request(`/api/v1/portal/email/unsubscribe?token=${encodeURIComponent(token)}`, { method: 'POST', body: 'List-Unsubscribe=One-Click' })).status);
+      }
+      expect(statuses).toEqual([...Array(10).fill(200), 429, 429]);
+    }, 60_000);
+
+    it('caps a chunked unsubscribe body while reading it (item 8)', async () => {
+      const m = await new MemberService({ db, siteId: A }).create({ email: addr('big'), status: 'free', labels: [] });
+      const token = await signUnsubscribeToken({ siteId: A, memberId: m.id }, SECRET);
+      const { stream, pulled } = endless();
+      const res = await app().request(new Request(`http://x/api/v1/portal/email/unsubscribe?token=${encodeURIComponent(token)}`, { method: 'POST', body: stream, duplex: 'half' } as RequestInit));
+      expect(res.status).toBe(413);
+      expect(pulled()).toBeLessThanOrEqual(256 * 1024);
     });
   });
 });

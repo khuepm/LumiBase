@@ -1,14 +1,14 @@
 ---
-version: 4
-lastUpdated: 2026-12-04T14:13:12.992Z
+version: 5
+lastUpdated: 2026-12-04T20:18:36.743Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 85464d677034d08e
+sourceHash: 2945c802a50d10b4
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T14:13:12.992Z
-codeVerifiedHash: 85464d677034d08e
-codeVerifiedClaims: 62
+codeVerified: 2026-12-04T20:18:36.743Z
+codeVerifiedHash: 2945c802a50d10b4
+codeVerifiedClaims: 64
 ---
 
 # Memberships & newsletters
@@ -35,7 +35,7 @@ Khi một member hạ xuống `free`, các newsletter chỉ dành cho người t
 
 Portal tắt cho tới khi bật **Portal → Enable the member Portal**. API công khai của nó là `/api/v1/portal/*`:
 
-1. `POST /api/v1/portal/magic-link` `{ email, name?, newsletters?, redirectUri?, intent }` trả cùng một `202` dù địa chỉ có phải member hay không (đăng nhập cho một địa chỉ lạ thì không gửi gì). Link trỏ tới một landing URL mà site đã đăng ký (**khớp chính xác**, cùng quy tắc với social login), kèm `?lumi_member_token=…`. Chỉ lưu SHA-256 của token; token dùng được một lần và hết hạn sau 24 giờ. Request bị hãm theo IP; số link bị giới hạn 5 mỗi địa chỉ trong 15 phút, `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY` (mặc định 10) mỗi địa chỉ trong một ngày UTC và `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` (mặc định 500) mỗi site mỗi giờ. Các giới hạn là bộ đếm nguyên tử (`runtime.cache.increment`, dự phòng bằng cách đếm token), và request vượt bất kỳ giới hạn nào vẫn nhận cùng `202` nhưng không có thư. Members tick xoá các token đã hết hạn quá một ngày.
+1. `POST /api/v1/portal/magic-link` `{ email, name?, newsletters?, redirectUri?, intent }` trả cùng một `202` dù địa chỉ có phải member hay không (đăng nhập cho một địa chỉ lạ thì không gửi gì). Link trỏ tới một landing URL mà site đã đăng ký (**khớp chính xác**, cùng quy tắc với social login), kèm `?lumi_member_token=…`. Chỉ lưu SHA-256 của token; token dùng được một lần và hết hạn sau 24 giờ. Request bị hãm theo IP; số link bị giới hạn 5 mỗi địa chỉ trong 15 phút và `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY` (mặc định 10) mỗi địa chỉ trong một ngày UTC, sau đó thêm một link mỗi giờ đồng hồ, nên ai lấp đầy giới hạn ngày của một địa chỉ chỉ khoá địa chỉ đó tối đa một giờ. `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` (mặc định 500) giới hạn số link mỗi site mỗi giờ, đếm riêng cho lần đăng nhập của member đã có và cho lần đăng ký, nên làn sóng đăng ký không thể chặn member đăng nhập. Các giới hạn là bộ đếm nguyên tử (`runtime.cache.increment`; khi không có, token được đếm và token mới được chèn trong cùng một transaction dưới khoá theo site), và request vượt bất kỳ giới hạn nào vẫn nhận cùng `202` nhưng không có thư. Members tick xoá các token đã hết hạn quá một ngày. Body request bị giới hạn 16 KB ngay khi đang stream (`413`).
 2. Trang landing gửi token tới `POST /api/v1/portal/magic-link/verify`. Một câu update có điều kiện tiêu thụ nó, nên một link tạo tối đa một session. Đăng ký tạo free member, đăng ký các newsletter đã chọn (hoặc mặc định), cấp một tài khoản subscriber không mật khẩu và trả về session `frontend` — cùng hình dạng với `/auth/login`.
 3. Với session đó, `GET/PATCH/DELETE /api/v1/portal/me` đọc hồ sơ, bật tắt newsletter, huỷ đăng ký mọi thứ hoặc rời đi; `POST /api/v1/portal/me/tier` chuyển sang một free tier hoặc xin payment hook một checkout URL (`402 PAYMENT_PROVIDER_NOT_CONFIGURED` khi chưa có).
 
@@ -114,7 +114,7 @@ POST /api/v1/members/newsletters/:id/sends
 - Cùng một item không gửi được hai lần với cùng newsletter (`409 ALREADY_SENT`).
 - Audience là người đăng ký newsletter, thu hẹp theo segment được đóng băng lúc tạo. Member huỷ đăng ký giữa chừng sẽ bị bỏ qua.
 - Gửi theo lô: request trả `202` và chạy những lô đầu; members tick tiếp tục phần còn lại dưới một lease, 100 member mỗi lô. Mỗi người nhận có một dòng `newsletter_deliveries` trước khi email được gửi đi, nên một lần thử lại không bao giờ gửi hai lần cho member đã nhận.
-- Mỗi thư mang link huỷ đăng ký riêng của member trong body và các header `List-Unsubscribe` + `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058). Mở link (`GET`) chỉ hiện một nút xác nhận, nên trình quét email và tính năng tải trước link không thể huỷ đăng ký ai; thay đổi chỉ xảy ra ở `POST` (nút bấm, hoặc one-click của nhà cung cấp hộp thư). Danh sách suppression của site được tôn trọng. `POST` bị giới hạn theo IP client (`LUMIBASE_MEMBER_MAIL_RATE_LIMIT`, mặc định 60 mỗi phút, bỏ qua khi không biết IP) và idempotent: gửi lại một link đã được thực hiện không ghi thêm audit row và không phát event `member.unsubscribed`.
+- Mỗi thư mang link huỷ đăng ký riêng của member trong body và các header `List-Unsubscribe` + `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058). Mở link (`GET`) chỉ hiện một nút xác nhận, nên trình quét email và tính năng tải trước link không thể huỷ đăng ký ai; thay đổi chỉ xảy ra ở `POST` (nút bấm, hoặc one-click của nhà cung cấp hộp thư). Danh sách suppression của site được tôn trọng. `POST` idempotent: gửi lại một link đã được thực hiện không ghi thêm audit row và không phát event `member.unsubscribed`. Nó không bao giờ bị giới hạn theo IP client, vì nhà cung cấp hộp thư gửi one-click unsubscribe cho nhiều người nhận từ vài IP sau một lần gửi lớn; thay vào đó mỗi token được nhận tối đa 10 lần mỗi phút (vượt thì `429`), và body bị giới hạn 4 KB.
 - Khi bật theo dõi, một pixel mở và redirect click có chữ ký ghi lại lần mở và lần click đầu tiên của mỗi member (`GET /api/v1/portal/email/o`, `/c`). Redirect click chỉ đi tới URL mà CMS đã ký — nó không phải open redirect.
 - Địa chỉ người gửi phải nằm trên một sending domain đã xác minh (`409 SENDER_DOMAIN_UNVERIFIED`).
 
@@ -176,7 +176,10 @@ luận của member bị xoá cùng member.
 **Bình luận ẩn danh bị giới hạn** (`access = 'open'`; member không bị tính). Trong một giờ, quá 20
 bình luận ẩn danh trên một item thì các bình luận tiếp theo chờ duyệt (flag `burst`); quá 200 trên
 site thì bị từ chối với `429 RATE_LIMITED`; và khi 1.000 bình luận đang chờ duyệt, bình luận ẩn danh
-lẽ ra phải chờ cũng bị từ chối như vậy.
+lẽ ra phải chờ cũng bị từ chối như vậy. Số lượng được kiểm tra rồi bình luận mới được ghi, nên một
+loạt request đồng thời có thể vượt giới hạn vài bình luận; và các giới hạn dùng chung cho mọi người
+đọc ẩn danh của site, nên một đợt flood có thể giữ lại hoặc từ chối bình luận ẩn danh của mọi người
+tới một giờ (member không bị ảnh hưởng). Body bị giới hạn 64 KB ngay khi đang stream.
 
 | Phương thức và đường dẫn | Ai | Mục đích |
 |---|---|---|
@@ -216,23 +219,49 @@ tối đa 8 lần, và bỏ khi bị từ chối (4xx ngoài 408/429). Actor t�
 
 **Giới hạn chống lạm dụng.** Lấy khoá của người ký là request đi ra ngoài duy nhất của inbox, nên
 nó đến sau cùng. Trước hết là các kiểm tra không cần mạng: cửa sổ `Date` (±5 phút), `Digest` so với
-body, các header được ký (`(request-target) host date digest`), và một `keyId` https hợp lệ cùng
-origin với `actor` của activity. Sau đó inbox kiểm tra activity có làm gì không: một `Follow` tới
+body, các header được ký (`(request-target) host date digest`), một `keyId` https hợp lệ cùng
+origin với `actor` của activity, và id ở dạng chuẩn (host chữ thường, không có port mặc định, nên
+mỗi actor chỉ có một cách viết). Sau đó inbox kiểm tra activity có làm gì không: một `Follow` tới
 actor này, một `Undo` hoặc `Delete` từ một follower đang có. Mọi thứ khác nhận `202` mà không phải
-fetch. Lần lấy actor thất bại được cache 5 phút; mỗi host từ xa được `LUMIBASE_AP_FETCH_PER_HOST`
-lần lấy mỗi phút (mặc định 60; vượt thì inbox trả `503` kèm `Retry-After`); body (256 KB) và tài
-liệu actor (1 MB) bị giới hạn ngay khi đang stream; và `POST /api/ap/inbox` bị giới hạn theo IP
-client (`LUMIBASE_AP_INBOX_RATE_LIMIT`, mặc định 300 mỗi phút, bỏ qua khi không biết IP). `inbox`
-và `sharedInbox` của follower phải cùng origin với `id` của actor, như Mastodon, GoToSocial, Pleroma
-và Misskey vẫn phục vụ. Actor có inbox ở nơi khác bị từ chối, shared inbox ở nơi khác bị bỏ qua,
-nên không ai có thể trỏ delivery của site sang bên thứ ba. Một request đã xác minh được ghi nhớ
-trong cửa sổ `Date`, nên request phát lại không được xử lý hai lần. Lặp lại cùng id `Follow`
-không gửi `Accept` thứ hai, và `Accept` chỉ nêu `Follow` mà không chép lại body của người gửi.
-Follower bị giới hạn theo site (`LUMIBASE_AP_MAX_FOLLOWERS`, mặc định 20.000) và theo host từ xa
-(`LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST`, mặc định 2.000); vượt giới hạn thì `Follow` nhận
-`403 FOLLOWER_LIMIT`. Tick delivery lấy tối đa 50 delivery mỗi site và 10 mỗi (site, host), xử lý 4
-host cùng lúc, và dừng xử lý một host trong tick đó ngay ở lần timeout, 5xx hoặc 429 đầu tiên.
-Các delivery còn lại của host đó chờ tick sau mà không bị tính một lần thử.
+fetch, và một `Undo` hoặc `Delete` không xác minh được cũng vậy, nên câu trả lời không tiết lộ ai
+đang follow site.
+
+Bản thân lần fetch có budget theo phút. Với một `Follow` (actor chưa biết), nó được tính trước hết
+cho IP client (30, khi biết IP), rồi cho site (120), cho toàn bộ deployment
+(`LUMIBASE_AP_FETCH_GLOBAL`, mặc định 1.000) và cho host từ xa (`LUMIBASE_AP_FETCH_PER_HOST`, mặc
+định 300, một trần lịch sự); budget đầu tiên bị dùng hết sẽ từ chối với `503` kèm `Retry-After`,
+mà không tiêu các budget còn lại. Vì vậy một client không thể dùng hết hạn mức của một host từ xa
+cho mọi site, và budget theo site và toàn cục vẫn giới hạn fetch khi không biết IP client. Fetch
+cho một follower đang có (`Undo`, `Delete`) dùng budget riêng (10 mỗi actor, 300 mỗi host) mà
+actor bịa ra không tiêu được. Khi rate limiter không khả dụng, fetch vẫn diễn ra trừ khi
+`LUMIBASE_RATE_LIMIT_FAIL_CLOSED` là `true`. Lỗi fetch dứt khoát (404/410, tài liệu hỏng) được cache
+5 phút, lỗi tạm thời (timeout, 5xx, 429) được cache 30 giây. Body (256 KB) và tài liệu actor (1 MB)
+bị giới hạn ngay khi đang stream. `POST /api/ap/inbox` cũng bị giới hạn theo IP client
+(`LUMIBASE_AP_INBOX_RATE_LIMIT`, mặc định 300 mỗi phút, bỏ qua khi không biết IP). Trên Docker, IP
+client lấy từ `CF-Connecting-IP`; không có proxy đặt header này thì IP là không biết, và các giới
+hạn theo IP không áp dụng.
+
+`inbox` và `sharedInbox` của follower phải cùng origin với `id` của actor, như Mastodon,
+GoToSocial, Pleroma và Misskey vẫn phục vụ. Actor có inbox ở nơi khác bị từ chối, shared inbox ở
+nơi khác bị bỏ qua, nên không ai có thể trỏ delivery của site sang bên thứ ba. Một request đã xác
+minh được ghi nhớ trong cửa sổ `Date`, nên request phát lại không được xử lý hai lần. Lặp lại cùng
+id `Follow` không gửi `Accept` thứ hai; `Follow` với id mới của một follower hiện tại được trả lời
+tối đa một `Accept` mỗi giờ. `Accept` chỉ nêu `Follow` mà không chép lại body của người gửi.
+Follower bị giới hạn theo site (`LUMIBASE_AP_MAX_FOLLOWERS`, mặc định 20.000) và theo domain
+(`LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST`, mặc định 1.000). Domain là hai nhãn cuối của host, hoặc ba
+nhãn cuối dưới một nhãn cấp hai phổ biến của TLD hai chữ cái (`example.co.uk`), nên các subdomain
+được đếm chung. Không có Public Suffix List, cách này gộp chung các hậu tố shared hosting
+(`*.github.io`), tức là chặt hơn so với đếm theo registrable domain. Giới hạn được kiểm tra và
+follower được chèn dưới khoá theo site. Vượt giới hạn thì `Follow` nhận `429 FOLLOWER_LIMIT` kèm
+`Retry-After` (sáu giờ), mà máy chủ Fediverse sẽ thử lại, chứ không phải một lời từ chối vĩnh
+viễn. Mỗi tick, follower đã hơn một ngày tuổi mà inbox đã có từ 3 delivery thất bại trở lên và
+chưa từng thành công bị xoá, nên một máy chủ chết hoặc luôn từ chối không thể giữ chỗ trong giới
+hạn. Delivery đã xong và activity `Accept` cũ hơn 30 ngày bị xoá.
+
+Tick delivery trước hết lấy tối đa 10 delivery mỗi (site, host), rồi từ đó lấy tối đa 50 mỗi site,
+luân phiên giữa các host, nên tồn đọng của một host không thể chiếm hết suất của site. Tick xử lý 4
+host cùng lúc và dừng xử lý một host trong tick đó ngay ở lần timeout, 5xx hoặc 429 đầu tiên. Các
+delivery còn lại của host đó chờ tick sau mà không bị tính một lần thử.
 
 | Phương thức và đường dẫn | Mục đích |
 |---|---|
@@ -255,8 +284,8 @@ Mọi bảng mới có `site_id`, nằm trong danh sách RLS `site_isolation` v�
 | `JWT_SECRET` | Ký token link của member (vốn đã bắt buộc). |
 | `LUMIBASE_SMTP_URL` / MailChannels | Transport, như mọi email khác. |
 | `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY`, `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` | Giới hạn magic link (mặc định 10 mỗi địa chỉ mỗi ngày, 500 mỗi site mỗi giờ; `0` = không giới hạn). |
-| `LUMIBASE_MEMBER_MAIL_RATE_LIMIT` | Số `POST` huỷ đăng ký mỗi IP client mỗi phút (mặc định 60; `0` = tắt). |
-| `LUMIBASE_AP_INBOX_RATE_LIMIT`, `LUMIBASE_AP_FETCH_PER_HOST` | Số request vào inbox ActivityPub mỗi IP client mỗi phút (mặc định 300) và số lần lấy actor ra ngoài mỗi host từ xa mỗi phút (mặc định 60). |
-| `LUMIBASE_AP_MAX_FOLLOWERS`, `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | Giới hạn follower mỗi site (mặc định 20.000) và mỗi host từ xa (mặc định 2.000); `0` = không giới hạn. |
+| `LUMIBASE_AP_INBOX_RATE_LIMIT` | Số request vào inbox ActivityPub mỗi IP client mỗi phút (mặc định 300). |
+| `LUMIBASE_AP_FETCH_PER_HOST`, `LUMIBASE_AP_FETCH_GLOBAL` | Số lần lấy actor ra ngoài cho request chưa xác minh mỗi host từ xa (mặc định 300) và cho toàn bộ deployment (mặc định 1.000) mỗi phút; `0` = không giới hạn. |
+| `LUMIBASE_AP_MAX_FOLLOWERS`, `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | Giới hạn follower mỗi site (mặc định 20.000) và mỗi domain, tính cả subdomain (mặc định 1.000); `0` = không giới hạn. |
 
-Members tick chạy mỗi phút trên Docker (có leader lock) và trên minute trigger của Workers. ActivityPub tick (`runActivityPubTick`) cũng vậy; delivery của nó còn được claim bằng lease. Cả hai tick chia budget giữa các site: lần gửi newsletter tiến luân phiên theo site, mỗi lần một batch, còn bước sequence và delivery ActivityPub được lấy theo hạn mức mỗi site.
+Members tick chạy mỗi phút trên Docker (có leader lock) và trên minute trigger của Workers. ActivityPub tick (`runActivityPubTick`) cũng vậy; delivery của nó còn được claim bằng lease. Cả hai tick chia budget giữa các site: tối đa 5 lần gửi đang chạy mỗi site được chọn và tiến luân phiên theo site, mỗi lần một batch (lần gửi có bước bị lỗi chỉ đưa site của nó ra khỏi tick đó, không ảnh hưởng site khác), còn bước sequence và delivery ActivityPub được lấy theo hạn mức mỗi site.

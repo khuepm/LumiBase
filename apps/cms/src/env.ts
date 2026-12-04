@@ -203,18 +203,18 @@ export interface Bindings {
   LUMIBASE_AI_IP_RATE_LIMIT?: string;
   /** ActivityPub inbox (`POST /api/ap/inbox`) rate limit per client IP, req/min (default 300; `0` = off). */
   LUMIBASE_AP_INBOX_RATE_LIMIT?: string;
-  /** Outbound ActivityPub actor/key fetches per remote host per minute (default 60; `0` = no cap). */
+  /** Outbound ActivityPub actor/key fetches per remote host per minute, a politeness ceiling (default 300; `0` = no cap). */
   LUMIBASE_AP_FETCH_PER_HOST?: string;
+  /** Outbound ActivityPub fetches for unverified inbox requests, whole deployment, per minute (default 1000; `0` = no cap). */
+  LUMIBASE_AP_FETCH_GLOBAL?: string;
   /** ActivityPub followers per site (default 20000; `0` = no cap). */
   LUMIBASE_AP_MAX_FOLLOWERS?: string;
-  /** ActivityPub followers per site from one remote host (default 2000; `0` = no cap). */
+  /** ActivityPub followers per site from one domain, subdomains included (default 1000; `0` = no cap). */
   LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST?: string;
   /** Member magic links per email address per UTC day (default 10; `0` = no cap). */
   LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY?: string;
   /** Member magic links per site per hour (default 500; `0` = no cap). */
   LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY?: string;
-  /** Public member-mail POSTs (unsubscribe) per client IP per minute (default 60; `0` = off). */
-  LUMIBASE_MEMBER_MAIL_RATE_LIMIT?: string;
   /** Debounce window (seconds) for API-key `lastUsedAt` writes. Default 60; `0` = touch every request. */
   LUMIBASE_APIKEY_TOUCH_INTERVAL?: string;
   /** Max JSON request body in bytes for the app-level guard. Default 1 MiB. */

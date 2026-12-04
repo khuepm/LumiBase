@@ -54,8 +54,12 @@ const HOUR_MS = 60 * 60 * 1000;
  * Caps on magic-link mail. Over any of them the request is answered like
  * every other (202) and no mail is sent. `0` = no cap.
  *   - perEmailWindow: links per address per 15 minutes
- *   - perEmailDaily:  links per address per UTC day (`LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY`)
- *   - perSiteHourly:  links per site per hour (`LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY`)
+ *   - perEmailDaily:  links per address per UTC day (`LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY`);
+ *     past it one more per clock hour, so a third party who fills the cap
+ *     locks the address out for at most an hour, not until midnight
+ *   - perSiteHourly:  links per site per hour (`LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY`),
+ *     counted separately for sign-ins of existing members and for sign-ups,
+ *     so a sign-up flood cannot stop members from signing in
  */
 export interface MagicLinkLimits {
   perEmailWindow: number;
@@ -181,52 +185,71 @@ async function sha256Hex(value: string): Promise<string> {
 }
 
 /**
- * Spend one magic link against the caps; false when any is reached. With a
- * cache the counters are fixed-window `increment`s (atomic, so concurrent
- * requests cannot all pass a count-then-insert check); keys start with
- * `rl:{siteId}:` so a counter-sharded backend keeps them with the site and
- * hold a hash of the address, never the address. Without a cache, or when it
- * fails, the tokens table is counted instead.
+ * Spend one magic link against the caps and, when allowed, record its token
+ * (`insert`); false when a cap is reached. With a cache the counters are
+ * fixed-window `increment`s — atomic, so concurrent requests cannot all pass
+ * a count-then-insert check; keys start with `rl:{siteId}:` (a counter-sharded
+ * backend keeps them with the site) and hold a hash of the address, never the
+ * address. Without a cache, or when its counter fails, the tokens table is
+ * counted and the token inserted in one transaction under a per-site advisory
+ * lock, so the fallback is atomic too.
  */
-async function spendMagicLink(deps: PortalDeps, emailLower: string, now: Date): Promise<boolean> {
+async function spendMagicLink(
+  deps: PortalDeps,
+  emailLower: string,
+  purpose: 'signup' | 'signin',
+  now: Date,
+  insert: (db: Database) => Promise<void>,
+): Promise<boolean> {
   const { db, siteId } = deps;
   const limits = { ...DEFAULT_MAGIC_LINK_LIMITS, ...deps.limits };
   const t = now.getTime();
+  const hour = Math.floor(t / HOUR_MS);
   if (deps.cache) {
+    const cache = deps.cache;
+    let verdict: boolean | null = null;
     try {
       const who = (await sha256Hex(`${siteId}:${emailLower}`)).slice(0, 32);
-      const checks: Array<[number, string, number]> = [
-        [limits.perEmailWindow, `rl:${siteId}:ml-email:${who}:${Math.floor(t / MAGIC_LINK_WINDOW_MS)}`, MAGIC_LINK_WINDOW_MS],
-        [limits.perEmailDaily, `rl:${siteId}:ml-day:${who}:${Math.floor(t / DAY_MS)}`, DAY_MS],
-        [limits.perSiteHourly, `rl:${siteId}:ml-site:${Math.floor(t / HOUR_MS)}`, HOUR_MS],
-      ];
-      for (const [max, key, windowMs] of checks) {
-        if (max <= 0) continue;
-        const n = await deps.cache.increment(key, 1, { ttl: Math.ceil(windowMs / 1000) + 60 });
-        if (n > max) return false;
-      }
-      return true;
+      const over = async (max: number, key: string, windowMs: number) =>
+        max > 0 && (await cache.increment(key, 1, { ttl: Math.ceil(windowMs / 1000) + 60 })) > max;
+      if (await over(limits.perEmailWindow, `rl:${siteId}:ml-email:${who}:${Math.floor(t / MAGIC_LINK_WINDOW_MS)}`, MAGIC_LINK_WINDOW_MS)) verdict = false;
+      else if (
+        (await over(limits.perEmailDaily, `rl:${siteId}:ml-day:${who}:${Math.floor(t / DAY_MS)}`, DAY_MS)) &&
+        (await over(1, `rl:${siteId}:ml-late:${who}:${hour}`, HOUR_MS))
+      ) {
+        verdict = false;
+      } else verdict = !(await over(limits.perSiteHourly, `rl:${siteId}:ml-site-${purpose}:${hour}`, HOUR_MS));
     } catch {
-      /* counter unavailable → count in the database */
+      verdict = null; // counter unavailable → count in the database
+    }
+    if (verdict !== null) {
+      if (verdict) await insert(db);
+      return verdict;
     }
   }
-  const count = async (since: number, byEmail: boolean) => {
-    const [row] = await db
-      .select({ n: sql<number>`count(*)::int` })
-      .from(memberLoginTokens)
-      .where(
-        and(
-          eq(memberLoginTokens.siteId, siteId),
-          byEmail ? eq(memberLoginTokens.emailLower, emailLower) : undefined,
-          gt(memberLoginTokens.createdAt, new Date(since)),
-        ),
-      );
-    return Number(row?.n ?? 0);
+  const work = async (tx: Database): Promise<boolean> => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`member-magic-link:${siteId}`}))`);
+    const count = async (since: number, scope: 'email' | 'purpose') => {
+      const [row] = await tx
+        .select({ n: sql<number>`count(*)::int` })
+        .from(memberLoginTokens)
+        .where(
+          and(
+            eq(memberLoginTokens.siteId, siteId),
+            scope === 'email' ? eq(memberLoginTokens.emailLower, emailLower) : eq(memberLoginTokens.purpose, purpose),
+            gt(memberLoginTokens.createdAt, new Date(since)),
+          ),
+        );
+      return Number(row?.n ?? 0);
+    };
+    if (limits.perEmailWindow > 0 && (await count(t - MAGIC_LINK_WINDOW_MS, 'email')) >= limits.perEmailWindow) return false;
+    if (limits.perEmailDaily > 0 && (await count(t - DAY_MS, 'email')) >= limits.perEmailDaily && (await count(hour * HOUR_MS, 'email')) > 0) return false;
+    if (limits.perSiteHourly > 0 && (await count(t - HOUR_MS, 'purpose')) >= limits.perSiteHourly) return false;
+    await insert(tx);
+    return true;
   };
-  if (limits.perEmailWindow > 0 && (await count(t - MAGIC_LINK_WINDOW_MS, true)) >= limits.perEmailWindow) return false;
-  if (limits.perEmailDaily > 0 && (await count(t - DAY_MS, true)) >= limits.perEmailDaily) return false;
-  if (limits.perSiteHourly > 0 && (await count(t - HOUR_MS, false)) >= limits.perSiteHourly) return false;
-  return true;
+  const withTx = db as Database & { transaction?: <R>(fn: (tx: Database) => Promise<R>) => Promise<R> };
+  return typeof withTx.transaction === 'function' ? withTx.transaction((tx) => work(tx)) : work(db);
 }
 
 /**
@@ -294,19 +317,23 @@ export async function requestMagicLink(deps: PortalDeps, input: MagicLinkRequest
   if (!member && (input.intent === 'signin' || !settings.allowSelfSignup)) return 'skipped';
 
   if (!deps.emailService) return 'not_configured';
-  if (!(await spendMagicLink(deps, emailLower, now))) return 'throttled';
 
   const newsletterIds = input.newsletters ? await resolveNewsletterRefs(db, siteId, input.newsletters) : undefined;
   const token = newMagicToken();
-  await db.insert(memberLoginTokens).values({
-    siteId,
-    tokenHash: await hashToken(token),
-    emailLower,
-    purpose,
-    payload: { email: input.email, name: input.name ?? null, ...(newsletterIds ? { newsletterIds } : {}) },
-    redirectUri,
-    expiresAt: new Date(now.getTime() + MAGIC_LINK_TTL_MS),
+  const tokenHash = await hashToken(token);
+  const allowed = await spendMagicLink(deps, emailLower, purpose, now, async (tx) => {
+    await tx.insert(memberLoginTokens).values({
+      siteId,
+      tokenHash,
+      emailLower,
+      purpose,
+      payload: { email: input.email, name: input.name ?? null, ...(newsletterIds ? { newsletterIds } : {}) },
+      redirectUri,
+      expiresAt: new Date(now.getTime() + MAGIC_LINK_TTL_MS),
+      createdAt: now,
+    });
   });
+  if (!allowed) return 'throttled';
 
   const [site] = await db.select({ title: sites.displayTitle, name: sites.name }).from(sites).where(eq(sites.id, siteId)).limit(1);
   const siteName = site?.title ?? site?.name ?? 'our site';

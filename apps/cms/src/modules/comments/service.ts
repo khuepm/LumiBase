@@ -1,5 +1,6 @@
 import { commentSettings, comments, members, type Database } from '@lumibase/database';
 import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { MemberError } from '../members/errors';
 
@@ -230,7 +231,7 @@ export class CommentService {
       // Honeypot: answered like any accepted comment so the bot learns
       // nothing, but nothing is stored.
       return {
-        id: crypto.randomUUID(),
+        id: nanoid(), // same shape as a stored comment's id
         parentId: input.parentId ?? null,
         authorName,
         body: input.body,

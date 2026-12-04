@@ -27,7 +27,7 @@ import { completePasswordLoginSession } from '../../services/auth/login-session'
 import { TOKEN_AUDIENCE } from '../../services/auth/token-audience';
 import { EmailService } from '../../services/email/email-service';
 import { bumpPermissionVersion } from '../../services/permission-invalidation';
-import { MemberError, memberErrorResponse } from './errors';
+import { MemberError, cappedJson, memberErrorResponse } from './errors';
 import {
   DEFAULT_MAGIC_LINK_LIMITS,
   getMemberSettings,
@@ -47,6 +47,8 @@ export { PORTAL_PREFIX, isPortalPublicPath } from './portal-paths';
 /** Per-IP brake on link requests (scripted signup floods, mail bombing). */
 const MAGIC_LINK_RATE = { maxPerWindow: 10, windowSeconds: 600 } as const;
 const VERIFY_RATE = { maxPerWindow: 30, windowSeconds: 600 } as const;
+/** Portal request bodies are small JSON; capped while streaming. */
+const BODY_MAX = 16 * 1024;
 
 export const portalRouter = new Hono<AppEnv>();
 
@@ -125,7 +127,7 @@ portalRouter.post(
   h(async (c) => {
     const blocked = await limited(c, 'member-link', MAGIC_LINK_RATE);
     if (blocked) return blocked;
-    const input = magicLinkRequestSchema.parse(await c.req.json().catch(() => ({})));
+    const input = magicLinkRequestSchema.parse(await cappedJson(c.req.raw, BODY_MAX));
     const outcome = await requestMagicLink(
       {
         ...deps(c),
@@ -152,7 +154,7 @@ portalRouter.post(
   h(async (c) => {
     const blocked = await limited(c, 'member-verify', VERIFY_RATE);
     if (blocked) return blocked;
-    const { token } = (await c.req.json().catch(() => ({}))) as { token?: unknown };
+    const { token } = (await cappedJson(c.req.raw, BODY_MAX)) as { token?: unknown };
     const result = await verifyMagicLink({ ...deps(c), emailService: null }, typeof token === 'string' ? token : '');
     if (result.accessChanged) await bumpPermissionVersion(c);
     if (!result.user) {
@@ -188,7 +190,7 @@ portalRouter.patch(
   '/me',
   h(async (c) => {
     const userId = requireMemberSession(c);
-    const input = portalUpdateSchema.parse(await c.req.json().catch(() => ({})));
+    const input = portalUpdateSchema.parse(await cappedJson(c.req.raw, BODY_MAX));
     const { service, row } = await memberForUser(deps(c), userId);
     if (input.name !== undefined) await service.update(row.id, { name: input.name });
     if (input.unsubscribeAll) {
@@ -219,7 +221,7 @@ portalRouter.post(
   '/me/tier',
   h(async (c) => {
     const userId = requireMemberSession(c);
-    const input = tierSwitchSchema.parse(await c.req.json().catch(() => ({})));
+    const input = tierSwitchSchema.parse(await cappedJson(c.req.raw, BODY_MAX));
     const result = await switchTier(deps(c), userId, input);
     if (result.status === 'switched' && result.accessChanged) await bumpPermissionVersion(c);
     return c.json({ data: result });
