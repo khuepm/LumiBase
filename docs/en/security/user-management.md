@@ -1,11 +1,11 @@
 ---
-version: 20
-lastUpdated: 2026-11-27T13:26:02.687Z
+version: 24
+lastUpdated: 2026-11-30T04:24:22.991Z
 sourceLang: en
-contentHash: ae9521af1f24cd8c
-codeVerified: 2026-11-27T13:26:02.687Z
-codeVerifiedHash: ae9521af1f24cd8c
-codeVerifiedClaims: 132
+contentHash: 661f96e966e23f38
+codeVerified: 2026-11-30T04:24:22.991Z
+codeVerifiedHash: 661f96e966e23f38
+codeVerifiedClaims: 156
 ---
 
 # User Management Best Practices
@@ -245,6 +245,7 @@ Visitor (Next.js)            CMS                              Email
 | `POST /api/v1/auth/resend-verification` | public | Body `{email}`. Per-IP rate-limited. Generic `202`; re-emails the activation link only for a not-yet-active, password-based account (lost-email recovery). |
 | `POST /api/v1/auth/forgot-password` | public | Body `{email}`. Per-IP rate-limited. Generic `202` (no enumeration); emails a reset link only for an active, password-based account. |
 | `POST /api/v1/auth/reset-password` | public | Body `{token,password}`. Consumes a stateless `password-reset` token (1h TTL), sets the new password hash, and revokes all refresh tokens. |
+| `POST /api/v1/auth/accept-invite` | public | Body `{token,password,firstName?,lastName?}`. Consumes the `invite-accept` token from an invite email (7-day TTL), sets the first password and flips a pending invitee `invited`→`active` in one conditional update (single use). Never matches a self-registration or an active account. Returns the admin path so the Studio can link to sign-in. |
 | `POST /api/v1/auth/refresh` | public | Rotates the presented refresh token (cookie or body `{refreshToken}`) → fresh access JWT + rotated refresh token. Reuse of a revoked token revokes the whole family. |
 | `POST /api/v1/auth/logout` | public | Revokes the presented refresh token's family and clears the cookie. Idempotent. |
 
@@ -276,6 +277,9 @@ it.
 | `GET /api/v1/me/sessions` | bearer | The caller's active sessions (live refresh tokens), redacted. |
 | `DELETE /api/v1/me/sessions/:id` | bearer | Revoke one of the caller's own sessions (`:id` = `sessionId`); effective immediately. |
 | `DELETE /api/v1/me/sessions` | bearer | Revoke ALL of the caller's sessions (logout everywhere); `?scope=others` keeps the current one. |
+| `GET /api/v1/me/delete` | bearer | Account-deletion preflight: `{email,password,secondFactors,recoveryCodes,blockers,reauthAvailable}`. |
+| `POST /api/v1/me/delete/passkey-options` | bearer | Start a passkey step-up ceremony bound to the caller (for deletion). |
+| `POST /api/v1/me/delete` | bearer | Body `{confirmEmail,password?,code?,recoveryCode?,passkey?}`. Soft-deletes the caller's account (§4e). |
 | `GET /api/v1/auth/me` | bearer | Current principal incl. `isFrontendUser`. |
 
 ### Guardrails baked in
@@ -455,6 +459,59 @@ For a logged-in user (`bearer`, under `/api/v1/me`):
   Studio shows the list under **Settings → Security → Active sessions**,
   with "Sign out" per device and "Sign out other sessions".
 
+- **Delete account (#1049).** `POST /me/delete` (POST, not `DELETE /me`:
+  the request carries secrets, and some proxies drop a body on DELETE).
+  `GET /me/delete` is the preflight the Studio reads first.
+  - **Typed confirmation**: `confirmEmail` must equal the account email
+    (case-insensitive, trimmed), else `400 EMAIL_CONFIRMATION_MISMATCH`.
+  - **Re-authentication**, decided by the account, not by the body:
+    a password account sends `password` (`400 PASSWORD_REQUIRED`,
+    `401 INVALID_CREDENTIALS`) plus one enrolled second factor — `code`
+    (TOTP), `recoveryCode`, or `passkey` — else
+    `401 SECOND_FACTOR_REQUIRED` (with `methods`), `401 INVALID_CODE`,
+    `401 INVALID_PASSKEY`. An account without a password must present a
+    passkey with user verification (`401 PASSKEY_REQUIRED`); a recovery
+    code alone is not enough there. An account with neither a password nor
+    a passkey (SSO, Cloudflare Access) gets `409 REAUTH_UNAVAILABLE`: a live
+    session alone is not re-authentication, so an administrator (or SCIM)
+    removes it. The passkey comes from
+    `POST /me/delete/passkey-options` → `{ceremonyId, options}`, a
+    `stepup` ceremony bound to the caller that cannot be used to sign in.
+    Every attempt draws from the caller's TOTP verify budget (`429`).
+  - **Guards** (`409`, one error per blocker, each with `ids`):
+    `LAST_ORGANIZATION_OWNER` (the only *active* owner of an organization),
+    `LAST_SITE_ADMIN` (holds an `admin_access` role on a site no other
+    active account can administer — another admin role holder, an
+    organization owner/admin, or the bootstrap admin), and
+    `LAST_INSTANCE_ADMIN` (the bootstrap admin while no other active
+    account holds an administrator role). They run before the password and
+    second factor are checked, so a recovery code is never spent on a
+    refused request.
+  - **On success** (`{ data: { status: 'deleted' } }`), in one transaction:
+    `users.status = 'deleted'`, `tokenVersion + 1` (every access JWT dies),
+    `passwordChangedAt = now` (every reset link dies), every refresh token
+    on **every** site revoked, passkeys, TOTP credential and recovery codes
+    deleted, API keys the user created revoked. The refresh cookie is
+    cleared and `account_deleted` is audited (re-auth method and counts in
+    `metadata`).
+  - `deleted` is **terminal**: login, refresh, passkey and social sign-in,
+    Cloudflare Access, password reset, email verification and its resend,
+    invites, SCIM `PUT`/`PATCH`/`DELETE` and the admin `PATCH /users/:id`
+    never turn it back into `active` (the admin edit answers
+    `409 ACCOUNT_DELETED`; setting `status: 'deleted'` there is refused
+    because it would skip the credential sweep).
+  - **Out of scope** for now: what happens to the profile and to content,
+    items and revisions the user authored (hard delete, anonymisation,
+    grace period), admin deletion of another account, and GDPR Art. 17
+    request handling. The `users` row, its memberships and its email stay; the
+    address cannot be re-registered.
+
+  Studio: **Settings → Security → Delete account**, a danger-zone section
+  with "Download my data" (`GET /me/data-export`) and a dialog that asks
+  for the email, the password, and the TOTP code only when TOTP is
+  enrolled (or a recovery code or passkey). On success it signs out locally
+  and returns to the login page.
+
 ## 4f. Two-factor authentication (TOTP)
 
 Native, per-user, **opt-in**. Enrollment lives in Studio under
@@ -584,9 +641,67 @@ POST /api/v1/users/invite     (requireSiteAdmin)
 ```
 
 This creates/links the user with a Studio role (`appAccess: true`) and
-sends a best-effort invite email. Enforce TFA on admin roles via a policy
+sends a best-effort invite email. A new invitee is a pending placeholder
+(`status: 'invited'`, no password), so the email carries an accept link to the
+Studio page `/accept-invite?token=…`, where they set their first password
+(`POST /api/v1/auth/accept-invite`) and the account becomes `active`. The link
+is built from the inviting request's `Origin` only when that origin is already
+trusted (same origin as the API, `LUMIBASE_PUBLIC_URL`, or
+`CORS_ALLOWED_ORIGINS`); otherwise the email has no link. It expires after 7
+days; inviting the same address again sends a fresh one. Teammates invited in
+the Setup Wizard get the same email once setup completes. Enforce TFA on admin roles via a policy
 with `enforceTfa: true` (`withStudioAccess` then requires a TFA-verified
 session on every route, not only in Studio — see §4f).
+
+### Inviting teammates during setup
+
+The quick setup wizard's **Invite teammates (optional)** list sends
+`invites: [{ email, role }]` with `POST /api/v1/setup/complete`. Each invitee is
+created as a `status: 'invited'` user in the same transaction as the bootstrap
+admin. The roles, highest first (a new row defaults to `member`):
+
+| Role | What setup writes | Access once the account is active |
+|------|-------------------|-----------------------------------|
+| `owner` | `organization_members` role `owner` on the organization setup creates, plus `user_sites` and `user_roles` with the default site's `administrator` role | The bootstrap admin's access — every site and project of the organization, its members, keys and billing — without `isBootstrap` |
+| `admin` | `user_sites` with the `administrator` role | Administrator of the default site; no organization membership |
+| `member` | `user_sites` with the `member` role | Standard Studio access without admin privileges |
+
+- Only the bootstrap admin runs setup, so only the bootstrap admin can grant
+  `owner` there. Later changes go through `POST /api/v1/orgs/:orgId/members`,
+  where only an owner can add or change an owner.
+- Several owners are allowed. Removing or demoting the last owner is still
+  refused with `409 LAST_OWNER`.
+- The membership rows exist from the start but act for nothing while the
+  account is `invited`: organization authority requires `status: 'active'`.
+- Setup creates one site, so `admin` there is already scoped to it. Admin of
+  another site is granted later from that site's **Users** page (see below).
+
+### Admin scope and delegation
+
+Admin authority follows the existing data model; there is no separate project
+tier below a site:
+
+| Tier | How it is held | Administers |
+|------|----------------|-------------|
+| Organization | `organization_members` role `owner` or `admin`, or the bootstrap admin | Every site of the organization (inherited administrator role, audited as `organization_site_access`) |
+| Site | `user_sites` / `user_roles` with that site's `administrator` role | That one site |
+| Member | Any other role of the site | What the role's policies allow |
+
+Authority is delegated downward only:
+
+- Organization owners and admins are managed at `/api/v1/orgs/:orgId/members`.
+  Only an owner can add, change or remove an owner, and `LAST_OWNER` applies.
+- On `/api/v1/users` (`requireSiteAdmin`), the `roleId` on invite and update
+  must be one of the active site's roles, or `400 ROLE_NOT_IN_SITE`.
+- A site-scoped admin (not an organization owner/admin) cannot update, remove
+  or impersonate the bootstrap admin or an owner/admin of the site's
+  organization: `403 OUTRANKS_SCOPE`.
+- Account `status` is account-wide, so a site-scoped admin can change it only
+  for someone who belongs to no other site: `403 STATUS_OUTSIDE_SCOPE`.
+  Sending the unchanged status with a role change is not a change.
+- `GET /api/v1/users` returns `organizationRole` (`owner`, `admin` or null) and
+  `manageable` for each member. Studio's Users page shows the organization role
+  and offers no edit or remove action on members the caller cannot manage.
 
 ---
 

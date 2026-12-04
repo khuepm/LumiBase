@@ -2,14 +2,14 @@
 title: Caching
 description: HTTP cache ở edge, CacheProvider tầng ứng dụng, và các lớp phòng thủ cache penetration
 translatedFrom: en
-sourceHash: 957c988596ff7568
-version: 11
-lastUpdated: 2026-11-23T11:10:20.987Z
+sourceHash: cd9f5d1442479d09
+version: 13
+lastUpdated: 2026-11-29T15:16:57.597Z
 sourceLang: en
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-23T11:10:20.987Z
-codeVerifiedHash: 957c988596ff7568
+codeVerified: 2026-11-29T15:16:57.597Z
+codeVerifiedHash: cd9f5d1442479d09
 codeVerifiedClaims: 18
 ---
 
@@ -43,7 +43,7 @@ Purge theo tag là một lời gọi bất kể bao nhiêu URL bị ảnh hưở
 
 Chính cơ chế lùi này là lý do index URL tồn tại. Ở nơi purge theo tag chạy được, index là thừa; ở nơi không chạy được, nó là toàn bộ cơ chế.
 
-URL được ghi vào đó là key edge **chuẩn hoá**, không phải URL thô của request: chỉ giữ `locale`, `lang`, `provenance=true` và `preview=true` (hoặc `draft=true`, lưu thành `preview=true`), theo đúng thứ tự đó. Mọi query parameter khác bị bỏ trước `edgeCache.match/put`, nên `?utm_source=…` hay `?r=<random>` không tạo thêm bản edge mới và không đẩy URL trang thật ra khỏi index 200 entry.
+URL được ghi vào đó là key edge **chuẩn hoá**, không phải URL thô của request: chỉ giữ `locale`, `lang`, `provenance=true` và `preview=true` (hoặc `draft=true`, lưu thành `preview=true`), theo đúng thứ tự đó. Mọi query parameter khác bị bỏ trước `edgeCache.match/put`, nên `?utm_source=…` hay `?r=<random>` không tạo thêm bản edge mới và không đẩy URL trang thật ra khỏi index 200 entry. Một lượt đọc preview (`preview=true` hoặc `draft=true`) không bao giờ chạm tới edge: nó bỏ qua `edgeCache.match/put` và application cache, trả `Cache-Control: no-store`, nên trang vừa lưu hiện ra ngay và response preview không bao giờ thành bản dùng chung.
 
 `304 Not Modified` không bao giờ được ghi vào edge. Nó chỉ trả lời request có điều kiện của một client, mà key edge không mang header nào của request, nên một 304 đã lưu sẽ bị trả với body rỗng cho client kế tiếp chưa có bản cache nào. Khi hit edge, route tự trả lời `If-None-Match` bằng cách so với `ETag` của bản đã lưu.
 
@@ -72,6 +72,16 @@ Store nằm ở cấp module và có chặn trên (256 entry, TTL 5s). Cả hai 
 **`{principal}` gồm những gì.** Segment principal nêu đủ mọi đầu vào định danh mà bundle được compile từ đó: `api_key:{id}`, `user:{id}` và `role:{id}`, nối bằng `|` khi có nhiều hơn một (ví dụ `user:{id}|role:{id}` khi resolve capability trên các đường AI), và là `anon` khi không có cái nào. Trước #583, một context mang cả user lẫn role chỉ được key theo role, nên hai thành viên của cùng một role dùng chung một bundle, kể cả policy cấp trực tiếp cho một user.
 
 **Policy phụ thuộc request không được phục vụ từ cache.** Một policy có danh sách IP allow/deny hoặc khoảng hiệu lực (`ip_allow`, `ip_deny`, `valid_from`, `valid_until`, hoặc cùng các key đó trong `rules`) có hiệu lực hay không tuỳ vào ip và đồng hồ của request. Khi bất kỳ policy ứng viên nào của một principal có guard như vậy, entry trong cache chỉ ghi lại điều đó, và bundle được compile cho từng request. Principal không có guard vẫn đi đường cache. Trên một lần chạy pg17 cục bộ của `apps/cms/eval/permission-cache/bench.ts` (500 lần resolve, 3 lượt, cache in-process), một lần resolve có cache mất p95 2.0–2.8 ms, không cache 22.8–31.9 ms, và principal có IP guard 8.1–10.0 ms.
+
+
+### Trang được cá nhân hoá
+
+Khi site có audience ([Cá nhân hoá](./personalisation.md)), route page của
+delivery xác định audience trước mọi tầng và dùng nó làm key cho mọi tầng: URL
+edge có thêm `__aud=<key>`, app-cache key và `ETag` chứa audience, và `Vary`
+liệt kê các header mà nó phụ thuộc. Số bản cache bị chặn bởi số audience cộng
+một, không bao giờ bởi các thuộc tính thô của request. Ghi audience hoặc biến
+thể sẽ bỏ danh sách audience đang cache và purge tag `deliver:<site>` của site.
 
 ## URL media và lời hứa `immutable`
 

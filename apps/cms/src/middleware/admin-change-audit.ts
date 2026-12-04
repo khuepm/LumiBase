@@ -93,6 +93,8 @@ export const ADMIN_CHANGE_AUDIT_PREFIXES = [
  * each with the reason. The coverage test reads this map.
  */
 export const ADMIN_CHANGE_AUDIT_EXCLUSIONS: Readonly<Record<string, string>> = {
+  '/api/v1/dashboard':
+    'Per-user Studio home layouts are personal preferences; the site-default layout routes audit themselves (`dashboard_default_set` / `dashboard_default_cleared`).',
   '/api/v1/realtime': 'Mints short-lived subscription tickets; stores no configuration.',
   '/api/v1/typegen': 'Read-only type generation; has no mutating route.',
 };

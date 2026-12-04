@@ -186,11 +186,16 @@ const CALLER_CLASS_RESOLVERS = [
  * `authorizeDecision`; the last rule below fails if one starts to.
  */
 const CALLER_CLASS_NON_DECISION = ['services/agent-run-worker.ts', 'services/ai-chat-run-worker.ts'];
+/**
+ * Read-only consumers: refuse a Copilot chat turn from the grant's class
+ * (like `authorizeDecision`), and never write a class themselves.
+ */
+const CALLER_CLASS_READERS = ['services/copilot-chat-authorization.ts'];
 const RESOLVER_CALL = /\bresolveRequestCapabilities\s*\(|\bresolvePrincipalCapabilities\s*\(|\.\s*resolveGrant\s*\(/;
 
 function callerClassOffenders(
   files: Array<{ rel: string; source: string }>,
-  allowed: string[] = [...CALLER_CLASS_RESOLVERS, ...CALLER_CLASS_NON_DECISION],
+  allowed: string[] = [...CALLER_CLASS_RESOLVERS, ...CALLER_CLASS_NON_DECISION, ...CALLER_CLASS_READERS],
 ): string[] {
   return files
     .filter(({ rel, source }) => !allowed.includes(rel) && CALLER_CLASS.test(source))
@@ -208,6 +213,15 @@ function grantsNotFromResolver(files: Array<{ rel: string; source: string }>): s
 describe('decision caller class wiring (#562)', () => {
   it('only the capability resolvers (and the documented non-decision producers) mention callerClass', () => {
     expect(callerClassOffenders(sources)).toEqual([]);
+  });
+
+  it('the read-only consumers never assign a caller class', () => {
+    for (const rel of CALLER_CLASS_READERS) {
+      const file = sources.find((s) => s.rel === rel);
+      expect(file, rel).toBeDefined();
+      expect(/callerClass\s*:\s*['"]/.test(file!.source), rel).toBe(false);
+      expect(/\.\.\.\s*\w+\s*,\s*callerClass/.test(file!.source), rel).toBe(false);
+    }
   });
 
   it('the non-decision producers never call authorizeDecision', () => {

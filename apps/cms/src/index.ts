@@ -10,6 +10,8 @@ import { withAuth } from './middleware/auth';
 import { withDb, withSystemDb } from './middleware/db';
 import { withLogger } from './middleware/logger';
 import { withRateLimit } from './middleware/rate-limit';
+import { withDeployWebhookRateLimit } from './middleware/deploy-webhook-rate-limit';
+import { withChatAgentRateLimit } from './middleware/chat-agent-rate-limit';
 import { withDeliverRateLimit } from './middleware/deliver-rate-limit';
 import { withAiIpRateLimit } from './middleware/ai-ip-rate-limit';
 import { withRls } from './middleware/rls';
@@ -31,10 +33,12 @@ import { accessRouter } from './routes/access';
 import { accessGrantsRouter } from './routes/access-grants';
 import { adminRouter } from './routes/admin';
 import { configRouter } from './routes/config';
+import { backendTemplatesRouter } from './routes/backend-templates';
 import { authRouter, meRouter } from './routes/auth';
 import { tfaAuthRouter, tfaMeRouter } from './routes/tfa';
 import { securityHistoryRouter } from './modules/security-history/routes';
 import { passkeyAuthRouter, passkeyMeRouter } from './routes/passkeys';
+import { accountDeletionRouter } from './routes/account-deletion';
 import { adminSecurityRouter } from './routes/admin-security';
 import { adminEmailIdentityRouter } from './routes/admin-email-identity';
 import { adminPasswordPolicyRouter } from './routes/admin-password-policy';
@@ -52,11 +56,19 @@ import { consentRouter } from './routes/consent';
 import { dataExportRouter } from './routes/data-export';
 import { restrictionRouter } from './routes/restriction';
 import { retentionRouter } from './routes/retention';
+import { personalisationRouter } from './modules/personalisation/routes';
+import { commerceRouter } from './modules/commerce/routes';
+import { commerceWebhookRouter } from './modules/commerce/webhook';
+import { experimentsRouter } from './modules/experiments/routes';
+import { experimentEventsPublicRouter } from './modules/experiments/beacon';
+import { figmaRouter } from './modules/figma/routes';
 import { emailPublicRouter } from './routes/email-public';
 import { deliverRouter } from './routes/deliver';
 import { deploymentsRouter, deploymentsWebhookRouter } from './routes/deployments';
+import { videoPublicRouter } from './routes/video-public';
 import { extensionsRouter } from './routes/extensions';
 import { filesRouter } from './routes/files';
+import { TUS_EXPOSE_HEADERS, TUS_REQUEST_HEADERS } from './services/files/tus/protocol';
 import { flowsRouter } from './routes/flows';
 import { itemsRouter } from './routes/items';
 import { importsRouter } from './routes/imports';
@@ -64,6 +76,7 @@ import { handleGraphQL } from './graphql';
 import { permissionsRouter } from './routes/permissions';
 import { policiesRouter } from './routes/policies';
 import { presetsRouter } from './routes/presets';
+import { dashboardLayoutRouter } from './routes/dashboard-layout';
 import { pushRouter } from './routes/push';
 import { realtimeRouter } from './routes/realtime';
 import { relationsRouter } from './routes/relations';
@@ -99,6 +112,7 @@ import { usersRouter } from './routes/users';
 import { utilsRouter, cacheUtilsRouter } from './routes/utils';
 import { pagesRouter } from './routes/pages';
 import { webhooksRouter } from './routes/webhooks';
+import { chatAgentPublicRouter, chatAgentRouter } from './modules/chat-agent';
 import { testAuthRouter } from './routes/test-auth';
 import { aiRouter } from './routes/ai';
 import { aiReviewRouter } from './routes/ai-review';
@@ -141,18 +155,27 @@ app.use('*', withRuntime());
 // Wraps everything below, so delivery and the authenticated chain are both
 // reported from this one point, after the response.
 app.use('*', withUsage());
-app.use(
-  '*',
-  cors({
-    origin: (origin, c) => resolveCorsOrigin(origin, c.env),
-    credentials: true,
-    // `If-Match` / `ETag`: optimistic concurrency on item writes
-    // (content-environments Phase A). Studio and the Tauri shell are
-    // cross-origin, so both must be listed or the browser hides them.
-    allowHeaders: ['Authorization', 'Content-Type', 'X-Lumi-Site', 'X-Lumi-Client', 'X-Request-Id', 'X-Lumi-Share-Password', 'X-LumiBase-Refresh', 'X-Confirm-Delete', 'If-Match'],
-    exposeHeaders: ['X-Request-Id', 'Retry-After', 'ETag'],
-  }),
-);
+const corsMiddleware = cors({
+  origin: (origin, c) => resolveCorsOrigin(origin, c.env),
+  credentials: true,
+  // `If-Match` / `ETag`: optimistic concurrency on item writes
+  // (content-environments Phase A). Studio and the Tauri shell are
+  // cross-origin, so both must be listed or the browser hides them.
+  // `Prefer`: the Copilot asks `POST /ai/chat` for `respond-async`.
+  allowHeaders: ['Authorization', 'Content-Type', 'X-Lumi-Site', 'X-Lumi-Client', 'X-Request-Id', 'X-Lumi-Share-Password', 'X-LumiBase-Refresh', 'X-Confirm-Delete', 'If-Match', 'Prefer', ...TUS_REQUEST_HEADERS],
+  // TUS (#704): resumable-upload clients read Location / Upload-Offset, and
+  // Studio reads X-Lumi-File-Id from the completing PATCH.
+  exposeHeaders: ['X-Request-Id', 'Retry-After', 'ETag', ...TUS_EXPOSE_HEADERS, 'X-Lumi-File-Id'],
+});
+app.use('*', (c, next) => {
+  // `cors()` answers every OPTIONS as a preflight. A TUS discovery request
+  // (OPTIONS without `Access-Control-Request-Method`) is not one: let it
+  // reach the files route, which advertises Tus-Version / Tus-Max-Size (#704).
+  if (c.req.method === 'OPTIONS' && !c.req.header('access-control-request-method') && c.req.path === '/api/v1/files/tus') {
+    return next();
+  }
+  return corsMiddleware(c, next);
+});
 
 // Audit-context middleware (admin-setup-wizard task 11.2; Req 15.1,
 // 15.2; design §6.2). Slots in between `withLogger` (which sets
@@ -242,7 +265,9 @@ app.route('/scim/v2', scimRouter);
 // custom headers (`X-Lumi-Site`); `/:provider` remains supported via
 // `withTenant` for per-site host mappings or callers that send `X-Lumi-Site`.
 // Both routes scope their DB handle with `scopedDbFor(c, siteId)` (#569, B130).
-app.use('/api/v1/deployments/webhook/*', withDb());
+// Every request reads the site's secret before the signature can be checked,
+// so a per-IP limiter runs first (#867).
+app.use('/api/v1/deployments/webhook/*', withDb(), withDeployWebhookRateLimit());
 app.route('/api/v1/deployments/webhook', deploymentsWebhookRouter);
 
 // Git integration public surface — OAuth callback + signature-verified webhook
@@ -254,6 +279,23 @@ app.route('/api/v1/deployments/webhook', deploymentsWebhookRouter);
 // win; all other `/integrations/git/*` paths fall through to the authenticated
 // `gitRouter` below.
 app.route('/api/v1/integrations/git', gitPublicRouter);
+
+// Video pipeline public surface (#871). PUBLIC on purpose: the provider signs
+// its webhooks and pulls sources with a short-lived signed token; neither can
+// carry a session. The tenant comes from the verified payload and both routes
+// scope their db with `scopedDbFor(c, siteId)` (B130).
+app.use('/api/v1/video/*', withDb());
+app.route('/api/v1/video', videoPublicRouter);
+// Chat agent (#711) public surface — Slack events / commands / interactions and
+// the generic signed webhook. PUBLIC on purpose: Slack and chat bots cannot
+// carry a session; the per-integration request signature is the gate, and the
+// router scopes every query to the site in the path (`scopedDbFor`). Each chat
+// message then runs as the LINKED LumiBase user. Leaf paths are disjoint from
+// the authenticated `/chat-agent/integrations*` admin surface below. A per-IP
+// limiter runs before the integration is loaded or its secret decrypted.
+app.use('/api/v1/chat-agent/slack/*', withDb(), withChatAgentRateLimit());
+app.use('/api/v1/chat-agent/webhook/*', withDb(), withChatAgentRateLimit());
+app.route('/api/v1/chat-agent', chatAgentPublicRouter);
 
 // Authenticated + tenant-scoped surface.
 const api = new Hono<AppEnv>();
@@ -295,6 +337,8 @@ meRouter.route('/', tfaMeRouter);
 meRouter.route('/', passkeyMeRouter);
 // Linked social identities (#736): list / link / unlink.
 meRouter.route('/identities', socialIdentitiesRouter);
+// Self-service account deletion (#1049): preflight, passkey step-up, delete.
+meRouter.route('/delete', accountDeletionRouter);
 api.route('/me', meRouter);
 // `/me/consents` — self-service consent management (GDPR Art. 7, PDPD).
 // Separate router from `meRouter`; mounted under the same authenticated `api`
@@ -310,6 +354,12 @@ api.route('/me/restriction', restrictionRouter);
 api.route('/me/automated-decisions', automatedDecisionsRouter);
 // `/retention` — admin general data-retention pruning (site-admin only).
 api.route('/retention', retentionRouter);
+// Audience rules + content variants (#762), site admin.
+api.route('/personalisation', personalisationRouter);
+// Commerce adapters (#764): Medusa / Shopify connection + sync, site admin.
+api.route('/integrations/commerce', commerceRouter);
+// A/B experiments + Insights report (#763), site admin.
+api.route('/experiments', experimentsRouter);
 api.route('/collections', collectionsRouter);
 api.route('/relations', relationsRouter);
 api.route('/pages', pagesRouter);
@@ -339,6 +389,8 @@ api.route('/permissions', permissionsRouter);
 api.route('/access', accessGrantsRouter);
 api.route('/access', accessRouter);
 api.route('/config', configRouter);
+// Backend template catalog (#902, epic #900): site-admin only, site-scoped.
+api.route('/backend-templates', backendTemplatesRouter);
 api.route('/api-keys', apiKeysRouter);
 api.route('/search', searchRouter);
 api.route('/media', mediaRouter);
@@ -347,6 +399,8 @@ api.route('/transform-presets', transformPresetsRouter);
 api.route('/uploads', uploadsRouter);
 // Future routers: presets, translations, ...
 api.route('/presets', presetsRouter);
+// Studio home dashboard layouts (#691): per user + site default.
+api.route('/dashboard', dashboardLayoutRouter);
 api.route('/translations', translationsRouter);
 api.route('/settings', settingsRouter);
 api.route('/site', siteRouter);
@@ -466,6 +520,12 @@ api.route('/firebase-sync', lumibaseFirebaseSyncRouter);
 // `requireSiteAdmin()` gate. The public OAuth-callback + webhook routes are
 // mounted above on the top-level `app` and win for their disjoint leaf paths.
 api.route('/integrations/git', gitRouter);
+// Figma → block template import (#758), site admin.
+api.route('/integrations/figma', figmaRouter);
+
+// Chat agent admin surface (#711): install Slack / webhook integrations and
+// link chat users — `/api/v1/chat-agent/integrations*`, site admins only.
+api.route('/chat-agent', chatAgentRouter);
 
 // Share links are public. The opaque token resolves the site and share role.
 app.use('/api/v1/shares/*', withDb());
@@ -507,6 +567,14 @@ app.route('/api/v1/deliver', deliverRouter);
 // `/api/v1/pageviews/stats` (mounted on `api` below) doesn't run it twice.
 app.use('/api/v1/pageviews/:site_id/hit', withDb(), withRateLimit());
 app.route('/api/v1/pageviews', pageviewsPublicRouter);
+
+// Commerce provider webhooks (#764) — signed, unauthenticated, site in the URL.
+app.use('/api/v1/commerce-webhooks/:site_id/:provider', withDb(), withRateLimit());
+app.route('/api/v1/commerce-webhooks', commerceWebhookRouter);
+// Public experiment beacon (#763) — exposures / conversions, same shape and
+// guards as the pageview beacon (site in the URL, unauthenticated).
+app.use('/api/v1/experiment-events/:site_id', withDb(), withRateLimit());
+app.route('/api/v1/experiment-events', experimentEventsPublicRouter);
 
 // RFC 9728 Protected Resource Metadata for the MCP endpoint (#346). Public
 // (discovery precedes the token) but tenant-resolved: the issuer list is per site.

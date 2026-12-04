@@ -1,10 +1,10 @@
 ---
-version: 29
-lastUpdated: 2026-11-25T04:49:36.738Z
+version: 30
+lastUpdated: 2026-11-29T15:16:57.799Z
 sourceLang: en
-contentHash: 416a55b78bf90ec5
-codeVerified: 2026-11-25T04:49:36.738Z
-codeVerifiedHash: 416a55b78bf90ec5
+contentHash: 629f67fb2e1ed0cf
+codeVerified: 2026-11-29T15:16:57.799Z
+codeVerifiedHash: 629f67fb2e1ed0cf
 codeVerifiedClaims: 24
 ---
 
@@ -30,7 +30,7 @@ Schema files are split by domain:
 | `core.ts` | `lumibase_organizations`, `lumibase_organization_members`, `lumibase_sites`, `lumibase_users`, `lumibase_user_sites`, `lumibase_teams`, `lumibase_team_members`, `lumibase_notifications` |
 | `access.ts` | `lumibase_roles`, `lumibase_policies`, `lumibase_role_policies`, `lumibase_user_policies`, `lumibase_permissions`, `lumibase_refresh_tokens` |
 | `cms.ts` | `lumibase_pages`, `lumibase_collections`, `lumibase_fields`, `lumibase_relations`, `lumibase_items`, `lumibase_revisions`, `lumibase_releases`, `lumibase_release_items`, `lumibase_activity`, `lumibase_flows`, `lumibase_flow_runs`, `lumibase_operations`, `lumibase_materialized_collections` |
-| `platform.ts` | `lumibase_folders`, `lumibase_files`, `lumibase_file_versions`, `lumibase_upload_claims`, `lumibase_presets`, `lumibase_translations`, `lumibase_settings`, `lumibase_webhooks`, `lumibase_extensions`, `lumibase_translation_memory`, `lumibase_glossary`, `lumibase_push_subscriptions` |
+| `platform.ts` | `lumibase_folders`, `lumibase_files`, `lumibase_file_versions`, `lumibase_upload_claims`, `lumibase_upload_sessions`, `lumibase_file_captions`, `lumibase_video_assets`, `lumibase_presets`, `lumibase_dashboard_layouts`, `lumibase_translations`, `lumibase_settings`, `lumibase_webhooks`, `lumibase_extensions`, `lumibase_translation_memory`, `lumibase_glossary`, `lumibase_push_subscriptions` |
 | `ai.ts` | `lumibase_ai_approvals`, `lumibase_agent_*` |
 | `firebase-sync.ts` | `lumibase_firebase_sync_pipelines`, `lumibase_firebase_sync_log` |
 | `external-auth.ts` | `lumibase_auth_external_issuers` |
@@ -38,6 +38,8 @@ Schema files are split by domain:
 | `imports.ts` | `lumibase_import_jobs` |
 | `locale-generation.ts` | `lumibase_locale_generation_jobs`, `lumibase_translation_suggestions` |
 | `activation.ts` | `lumibase_activation_milestones`, `lumibase_telemetry_state` |
+| `personalisation.ts` | `lumibase_audiences`, `lumibase_content_variants`, `lumibase_variant_exposures` |
+| `experiments.ts` | `lumibase_experiments`, `lumibase_experiment_arms`, `lumibase_experiment_participants` |
 
 Migrations live in `packages/database/migrations/` and `packages/database/drizzle/`.
 
@@ -289,7 +291,7 @@ When seeding local/staging/prod, seed system collection permissions explicitly. 
 
 ### `files`
 - `id`, `siteId`, `storage` (`r2`/`s3`/external), `filenameDisk`, `filenameDownload`, `mime`, `filesize`, `width`, `height`, `duration`, `folder`, `metadata jsonb`, `uploadedBy`, `contentHash`, `version`, `scanStatus`, `createdAt`, `updatedAt`.
-- `contentHash` — full SHA-256 (hex) of the current binary, used for duplicate detection; index `(siteId, contentHash)`. `version` — bumped by every in-place replace (same id and `filenameDisk`). `scanStatus` — `skipped` (default) / `pending` / `clean` / `infected` / `error`; only `skipped` and `clean` are delivered. `metadata.embedded` holds extracted EXIF/IPTC/XMP and `metadata.searchText` the searchable summary. Migration `0038_dam_assets`.
+- `contentHash` — full SHA-256 (hex) of the current binary, used for duplicate detection; index `(siteId, contentHash)`. `version` — bumped by every in-place replace (same id and `filenameDisk`). `scanStatus` — `skipped` (default) / `pending` / `clean` / `infected` / `error`; only `skipped` and `clean` are delivered. `metadata.embedded` holds extracted EXIF/IPTC/XMP and `metadata.searchText` the searchable summary. Migration `0038_dam_assets`. Partial index `files_pending_scan_idx` on `updatedAt` where `scanStatus = 'pending'` serves the malware-scan sweeper (migration `0050_malware_scan_pending_idx`).
 
 ### `file_versions`
 - `id`, `siteId`, `fileId` (FK cascade), `version`, `filenameDisk` (archive key `sites/<site>/file-versions/<id>/v<n>`), `filenameDownload`, `mime`, `filesize`, `width`, `height`, `contentHash`, `metadata jsonb`, `replacedBy`, `createdAt`, `expiresAt`.
@@ -302,10 +304,45 @@ When seeding local/staging/prod, seed system collection permissions explicitly. 
 - `siteId`, `storageKey` (primary key together), `principal` (`user:<id>` or `api_key:<id>`), `state` (`issued` → `uploading` → `uploaded` → `registered`), `createdAt`, `expiresAt`. Migration `0045`.
 - One row per key `POST /files/presigned-url` issues (#993): only that principal can register the key, once, after its upload finished, and a registered key refuses further signed PUTs. Swept after 24 hours. See [upload security](./security/upload-security.md).
 
+### `upload_sessions`
+- `id`, `siteId`, `createdBy`, `filename`, `mime`, `length`, `offset`, `storageKey`, `multipartId`, `parts jsonb`, `tailSize`, `folder`, `metadata jsonb`, `status` (`active`/`completed`/`aborted`), `lockToken`, `lockedUntil`, `fileId`, `expiresAt`, `createdAt`, `updatedAt`.
+- One TUS resumable upload in progress: committed `offset`, the multipart parts written so far and the size of the tail object. `lockToken`/`lockedUntil` is the single-writer lease taken by each `PATCH`; `fileId` is set on completion. Index `(siteId, status)` and a partial index on `expiresAt` for active uploads (expiry sweep). Migration `0051_upload_sessions`. See [Digital Asset Management](./features/digital-asset-management.md).
+### `file_captions`
+- `id`, `siteId`, `fileId` (the video, FK cascade), `captionFileId` (the WebVTT file, FK cascade), `locale`, `kind` (`subtitles`/`captions`/`descriptions`/`chapters`), `label`, `isDefault`, `createdBy`, `createdAt`, `updatedAt`.
+- Caption/subtitle tracks of a video (#871); unique `(siteId, fileId, locale, kind)`. Migration `0049_file_captions`. See [Digital Asset Management](./features/digital-asset-management.md).
+### `video_assets`
+- `id`, `siteId`, `fileId` (FK cascade, unique per site), `fileVersion`, `provider`, `providerAssetId`, `playbackId`, `status` (`uploaded`/`processing`/`ready`/`failed`), `error`, `attempts`, `durationMs`, `width`, `height`, `renditions jsonb`, `signedPlayback`, `submittedAt`, `readyAt`, `createdAt`, `updatedAt`.
+- Video processing state for one file (#871), tied to the `fileVersion` it was submitted for; a replace re-queues the row. Every write is a compare-and-set on status + version. Partial index on `(status, updatedAt)` for queued/processing rows (sweep). Migration `0048_video_assets`. See [Digital Asset Management](./features/digital-asset-management.md).
+
+## Personalisation (`personalisation.ts`, #762)
+
+### `audiences`
+- `id`, `siteId`, `key` (unique per site), `name`, `description`, `rules jsonb` (`{ match, conditions[] }`), `priority`, `enabled`, `createdAt`, `updatedAt`.
+
+### `content_variants`
+- `id`, `siteId`, `subjectType` (`page`/`item`), `subjectId` (page id or item id), `audienceId` (FK cascade), `overrides jsonb`, `status` (`draft`/`published`), `createdBy`, `createdAt`, `updatedAt`. Unique `(siteId, subjectType, subjectId, audienceId)`.
+
+### `variant_exposures`
+- `id`, `siteId`, `day`, `subjectType`, `subjectId`, `audienceKey` (`_` = default content), `count`, `updatedAt`. Unique `(siteId, day, subjectType, subjectId, audienceKey)`; incremented only with analytics consent, no visitor data. Migration `0046_personalisation`. See [Personalisation](./features/personalisation.md).
+
+## A/B experiments (`experiments.ts`, #763)
+
+### `experiments`
+- `id`, `siteId`, `key` (unique per site), `name`, `hypothesis`, `subjectType` (`page`/`item`), `subjectId`, `goal`, `status` (`draft`/`running`/`stopped`/`completed`), `minSampleSize`, `startedAt`, `endedAt`, `winnerArm`, `createdBy`, `createdAt`, `updatedAt`.
+
+### `experiment_arms`
+- `id`, `siteId`, `experimentId` (FK cascade), `key` (`control` or another key), `name`, `weight`, `overrides jsonb`, `createdAt`, `updatedAt`. Unique `(siteId, experimentId, key)`.
+
+### `experiment_participants`
+- `id`, `siteId`, `experimentId` (FK cascade), `visitorHash` (SHA-256 of `<experiment id>:<visitor id>`; the visitor id itself is never stored), `armKey`, `exposedAt`, `convertedAt`. Unique `(siteId, experimentId, visitorHash)`: one exposure per visitor, and at most one conversion, set only on an existing exposure of the same arm. Written only with analytics consent. Migration `0047_experiments`. See [A/B experiments](./features/experiments.md).
+
 ## 5. UX state (`platform.ts`)
 
 ### `presets` (bookmark + view state)
 - `id`, `siteId`, `bookmark` text nullable, `collection`, `userId?`, `roleId?`, `layout` (`tabular`/`cards`/`kanban`/`calendar`/`map`), `layoutQuery jsonb`, `layoutOptions jsonb`, `search`, `filter jsonb`, `icon`, `color`, `refreshInterval`.
+
+### `dashboard_layouts` (migration `0044`, physical `lumibase_dashboard_layouts`)
+- `id`, `siteId`, `userId?` (null = the site default), `layout jsonb` (`DashboardLayout` from `@lumibase/contracts`), `updatedBy?`, `createdAt`, `updatedAt`. One row per `(siteId, userId)` and one site default per site (two partial unique indexes). RLS-scoped by `site_id`.
 
 ### `translations` (UI strings + content)
 - `id`, `siteId`, `language`, `namespace` (`ui`/`field`/`content`), `key`, `value`. Unique `(siteId, language, namespace, key)`.
@@ -595,6 +632,36 @@ ephemeral preview environments, and commit↔content provenance. All tables carr
 
 Tokens + webhook secrets are encrypted at rest via `CryptoService` (AES-GCM,
 AAD-bound to `{ siteId, integrationId, field }`); plaintext is never stored.
+
+## 11e. Backend templates (`backend-templates.ts`)
+
+Each site's private template catalog (#902, epic #900) and install plans
+(#903). Every table carries `site_id` (cascade) and is registered for RLS.
+Migrations `0052_backend_templates`, `0053_backend_template_plans`,
+`0054_backend_template_installations`, `0055_backend_template_review_hardening`.
+
+| Table (physical) | Purpose | Key columns |
+|-------|---------|-------------|
+| `lumibase_backend_templates` | One editable draft per `(site, slug)` | `slug`, `display_name`, `draft` (jsonb), `draft_revision` (optimistic counter), `created_by` |
+| `lumibase_backend_template_revisions` | Immutable published revisions | unique `(site_id, template_id, template_version)`; `digest` (`sha256:`), `document` (canonical jsonb), `published_by` |
+| `lumibase_backend_template_plans` | Expiring install plans (#903); `site_id` = the target | `source_kind`, `source_site_id`, `slug`, `template_version`, `digest`, `snapshot` (jsonb), `snapshot_digest`, `namespace_map`, `seed_pack`, `target_fingerprint`, `inventory`, `status`, `expires_at` |
+| `lumibase_backend_template_installations` | Committed installations (#904), written in the install transaction | unique `(site_id, idempotency_key)` and `(site_id, plan_id)`; `payload_digest`, `digest`, `namespace_map`, `seed_pack`, `baseline`, `resources`, `effects_completed_at` |
+
+## 11f. Chat agent (`chat-agent.ts`)
+
+The Content Agent reached from Slack or a signed generic webhook (#711). All
+three tables carry `site_id` (cascade) and are registered for RLS. Migration
+`0057_chat_agent`.
+
+| Table (physical) | Purpose | Key columns |
+|-------|---------|-------------|
+| `lumibase_chat_integrations` | One installed Slack app or webhook per row | `provider` (slack\|webhook), `name`, `external_id` (Slack workspace `team_id`), `signing_secret_enc`, `bot_token_enc`, `enabled` |
+| `lumibase_chat_user_links` | Chat user → LumiBase user of the same site | unique `(integration_id, external_user_id)`; `user_id` |
+| `lumibase_chat_events` | Delivered events: idempotency and thread → conversation | unique `(integration_id, event_key)`; `thread_key`, `external_user_id`, `conversation_id`, `status` |
+
+The signing secret and bot token are encrypted at rest via `CryptoService`
+(AES-GCM, AAD-bound to `{ siteId, collection: 'chat_integrations', field, recordId }`).
+A link counts only while its user is still a member of the site.
 
 ## 12. Indexing & RLS
 

@@ -7,10 +7,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { evaluate, loadFreeze, parseTitle } from '../check-release-freeze.mjs';
+import { epicOf, evaluate, loadFreeze, parseTitle } from '../check-release-freeze.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const freeze = loadFreeze(join(root, '.github', 'release-freeze.json'));
+// The rules are tested against an active freeze with no epic in scope, whatever the
+// file says today: between releases it is lifted (`active: false`), and each release
+// puts different epics in `allowedEpics`. Epic scoping has its own test below.
+const freeze = { ...loadFreeze(join(root, '.github', 'release-freeze.json')), active: true, allowedEpics: [] };
 const pr = (title, headRef = 'fix/x', labels = []) => evaluate({ title, headRef, labels }, freeze);
 
 test('parseTitle reads type, scopes and the breaking marker', () => {
@@ -52,4 +55,31 @@ test('security fixes are the exception', () => {
 
 test('an inactive freeze allows everything', () => {
   assert.equal(evaluate({ title: 'feat: x', headRef: 'epic/1' }, { ...freeze, active: false }).allowed, true);
+});
+
+test('only the epics the release selected may merge', () => {
+  const scoped = { ...freeze, active: true, version: '2.3.0', allowedEpics: [667, 677] };
+  const ev = (title, headRef) => evaluate({ title, headRef, labels: [] }, scoped);
+  assert.equal(ev('release(epic #667): Visual editing & live preview', 'epic/667-visual-editing').allowed, true);
+  assert.equal(ev('release(epic #677): SDKs, DevEx & Studio platform', 'epic/677-devex').allowed, true);
+  assert.equal(ev('release(epic #677): DevEx', 'claude/x').allowed, true, 'title alone identifies the epic');
+  assert.equal(ev('release(epic #900): Backend Templates', 'epic/900-backend-templates').allowed, false);
+  assert.equal(ev('fix(flags): small thing', 'epic/869-release-flags').allowed, false);
+  assert.equal(ev('release(epic #667)!: drop legacy layouts', 'epic/667-visual-editing').allowed, false, 'breaking still needs the label');
+  assert.equal(ev('feat(pages): unrelated feature', 'feat/x').allowed, false, 'allowedEpics does not open main to features');
+});
+
+test('epicOf reads the epic from the branch or the release title', () => {
+  assert.equal(epicOf({ headRef: 'epic/853-content-environments' }), 853);
+  assert.equal(epicOf({ title: 'release(epic #671): AI' }), 671);
+  assert.equal(epicOf({ title: 'fix(x): y', headRef: 'fix/epic-2' }), null);
+});
+
+test('loadFreeze rejects a malformed allowedEpics', async () => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'freeze-'));
+  const file = join(dir, 'f.json');
+  writeFileSync(file, JSON.stringify({ active: true, allowedTypes: [], allowedEpics: ['667'] }));
+  assert.throws(() => loadFreeze(file), /allowedEpics/);
 });

@@ -1,6 +1,6 @@
 {
   "name": "@lumibase/studio",
-  "version": "2.2.2",
+  "version": "2.3.1",
   "private": true,
   "description": "LumiBase Studio — no-code admin SPA (React + Vite).",
   "type": "module",
@@ -12,6 +12,7 @@
     "lint": "echo \"(lint not configured)\" && exit 0",
     "test": "vitest --run",
     "test:e2e:rtl": "node e2e/rtl-layout.e2e.mjs",
+    "test:e2e:backend-templates": "node e2e/backend-templates.e2e.mjs",
     "clean": "rm -rf .turbo dist"
   },
   "dependencies": {
@@ -42,6 +43,7 @@
     "clsx": "^2.1.1",
     "cmdk": "^1.0.0",
     "dompurify": "^3.5.0",
+    "hls.js": "1.7.4",
     "i18next": "^27.2.7",
     "lucide-react": "^1.79.0",
     "maplibre-gl": "6.19.0",

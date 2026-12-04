@@ -195,6 +195,12 @@ export interface Bindings {
   LUMIBASE_NEGATIVE_CACHE_TTL?: string;
   /** Delivery API IP rate limit (req/min). Default 1200; `0` = off. */
   LUMIBASE_DELIVER_RATE_LIMIT?: string;
+  /** Inbound deployment webhook IP rate limit (req/min). Default 600; `0` = off. */
+  LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT?: string;
+  /** Public chat-agent routes (Slack / signed webhook) IP rate limit (req/min). Default 600; `0` = off. */
+  LUMIBASE_CHAT_AGENT_RATE_LIMIT?: string;
+  /** Aggregation window (s) for chat-agent signature-rejection audit rows. Default 300; `0` = a row per rejection. */
+  LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS?: string;
   /** Authenticated API rate limit (req/min per principal). Default 600; `0` = off. */
   LUMIBASE_API_RATE_LIMIT?: string;
   /** /api/v1/ai/* rate limit per client IP per site, req/min (default 300; `0` = off). Runs before auth (#564). */

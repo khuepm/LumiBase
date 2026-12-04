@@ -1,14 +1,14 @@
 ---
-version: 8
-lastUpdated: 2026-11-07T22:02:15.899Z
+version: 10
+lastUpdated: 2026-12-04T03:07:45.083Z
 sourceLang: vi
 contentHash: ecc8983d3122446b
-codeVerified: 2026-11-07T22:02:15.899Z
-codeVerifiedHash: 80e544c4c41dcb0c
-codeVerifiedClaims: 30
+codeVerified: 2026-12-04T03:07:45.083Z
+codeVerifiedHash: 5360c22fbc0053a7
+codeVerifiedClaims: 32
 
 translatedFrom: vi
-sourceHash: 80e544c4c41dcb0c
+sourceHash: 5360c22fbc0053a7
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -114,6 +114,8 @@ Response 200: `{ "data": { "status": "executed" | "pending_approval" | "denied",
 
 Response 400: validation error.
 
+Response 403 `FORBIDDEN`: returned before the body is read, before anything is written and before the model is called, when the caller is a publishable API key (`lbk_pub_…`) or a `frontend`-audience session, when the principal does not resolve for the site (not a member, inactive user, revoked key), or when its role grants no permission at all (`apps/cms/src/services/copilot-chat-authorization.ts`). Any permission, reading one collection for example, is enough; each tool is still checked by the harness. The `Prefer: respond-async` worker checks the same conditions again when it picks the job up.
+
 ### `GET /api/v1/ai/approvals`
 
 Returns up to 100 approvals with `status='pending'` in the current site, sorted `createdAt DESC`.
@@ -197,13 +199,17 @@ The system has 15 property tests (fast-check, ≥100 iterations) fully listed in
 ## Context budgets and grounded extraction
 
 Set `LLM_CONTEXT_WINDOW_TOKENS` to the supported window of the deployed model.
-Known model configurations use a conservative application ceiling of 32,768 when
-no override is set. Custom model names require a configured window. A missing or
+Known model configurations use an application ceiling of 128,000 when no override
+is set (`gpt-4o-mini`, `gpt-4.1-nano`, the default Claude and Gemini models, and
+Llama 3.1 8B on NVIDIA), or 32,768 (Llama 3.1 8B on Workers AI). Custom model
+names require a configured window. A missing or
 invalid window makes each model call return `LLM_CONTEXT_LIMIT` before any network
 call; routes that never call a model (for example MCP `tools/list`) keep working. Before a
 network call, the provider counts serialized UTF-8 bytes as a conservative text
 token bound, reserves output (normally 1,024 tokens) and accounts for tool and
-message framing. Older history is removed first. System policy, tool definitions
+message framing. The code-defined tool catalogue alone counts at 3 bytes per
+token (measured at about 4.7), so the default window keeps more than half for
+the conversation. Older history is removed first. System policy, tool definitions
 and the newest user request are preserved. An oversized request returns HTTP 413
 with `LLM_CONTEXT_LIMIT`. Rate limits, invalid responses and unavailable upstreams
 have actionable error codes and do not trigger a tool write or automatic repair.

@@ -1,7 +1,8 @@
 # Release freeze — khoá epic và tính năng mới trên `main`
 
-> Quyết định của owner (khuepm) ngày 2026-11-20. Đang áp dụng cho **v2.2.0**
-> (theo dõi ở #890). Cấu hình máy đọc: `.github/release-freeze.json`.
+> Quyết định của owner (khuepm) ngày 2026-11-20, áp dụng lần đầu cho v2.2.0 (#890).
+> Từ 2026-11-29 đang áp dụng cho **v2.3.0** (theo dõi ở #1058), phạm vi chỉ gồm
+> epic #667, #677, #678 và #1038. Cấu hình máy đọc: `.github/release-freeze.json`.
 > Guard CI: `.github/workflows/release-freeze.yml` → `scripts/check-release-freeze.mjs`.
 
 ## Vì sao
@@ -23,7 +24,8 @@ Khi `.github/release-freeze.json` có `"active": true`:
 | `security(...)` hoặc `fix(security...)` | Có — **ngoại lệ bảo mật** |
 | Có label `security` (owner gắn) | Có — ngoại lệ, kể cả khi tiêu đề là loại khác |
 | `feat`, `refactor` và mọi loại không có trong danh sách trên | **Không** |
-| Nhánh `epic/*`, hoặc `release(epic …)` (PR giữ chỗ của epic) | **Không** |
+| Nhánh `epic/*` hoặc `release(epic #N)` của epic có trong `allowedEpics` | Có — đây là phạm vi của bản release |
+| Nhánh `epic/*`, hoặc `release(epic …)` (PR giữ chỗ của epic) của epic khác | **Không** |
 | Thay đổi phá vỡ (`type!:`) | **Không** — trừ khi có label `security` |
 | Tiêu đề không theo conventional commit | **Không** (không phân loại được thì chặn) |
 
@@ -56,11 +58,28 @@ Không thêm phạm vi. Những issue con chưa xong của các epic đã nằm 
 - #869: phần còn lại sau F01 (#888, #895–#898). #888 là điều kiện của #890: nếu cần
   cho cổng GO thì owner gắn label ngoại lệ rõ ràng, ghi lý do trên #890.
 
+## Phạm vi epic của một bản release (`allowedEpics`)
+
+Bản minor chỉ nhận vài epic **đã làm xong trên nhánh epic**, để kiểm thử được trọn
+vẹn. Danh sách nằm trong `allowedEpics` (số issue epic) của
+`.github/release-freeze.json`. Guard nhận ra epic qua tên nhánh `epic/<N>-…` hoặc
+tiêu đề `release(epic #N)`. Epic trong danh sách được merge (trừ khi là thay đổi
+phá vỡ mà không có label `security`); mọi epic khác vẫn bị chặn. `allowedEpics`
+không mở `main` cho `feat` lẻ.
+
+v2.3.0: `allowedEpics: [667, 677, 678, 1038]`. Lý do chọn và GO gate ở #1058; #1038 (lỗi và hai feature nhỏ tìm thấy khi test sản phẩm: role Owner khi mời, tự xoá tài khoản) được thêm theo quyết định của owner ngày 2026-11-29. #678 (Personalisation, A/B testing & commerce adapters: A/B tests #763, adapter Medusa/Shopify #764) được thêm theo quyết định của owner ngày 2026-11-29.
+
+v2.4.0: `allowedEpics: [670, 900, 668, 671]`. Owner chọn bốn epic ngày 2026-12-01 (nhiều hơn mức 2–3 thường lệ, theo quyết định của owner); cả bốn đã code xong trên nhánh epic. Scope, thứ tự merge, số migration đặt trước và GO gate ở #1089.
+
 ## Gỡ freeze
 
-Owner (hoặc release owner) gỡ freeze **sau khi** tag v2.2.0, bằng một PR
-`chore(release): lift v2.2.0 freeze` đặt `"active": false`. Lần freeze sau chỉ cần
-đổi `version`, `since`, `tracking` và bật lại `active`.
+Owner (hoặc release owner) gỡ freeze **sau khi** tag phiên bản đang khoá, bằng một PR
+`chore(release): lift vX.Y.Z freeze` đặt `"active": false`. Chuyển thẳng sang bản kế
+tiếp thì đổi `version`, `since`, `tracking` và `allowedEpics` trong cùng PR.
+
+v2.2.0 không được tag: version 2.2.0 nằm trên `main` nhưng chưa từng publish, bộ tính năng của nó ship lần đầu ở v2.2.1 (sau đó v2.2.2). Freeze chuyển sang v2.3.0 ngày 2026-11-29.
+
+Freeze chuyển từ v2.3.0 sang v2.4.0 ngày 2026-12-01, sau khi tag v2.3.0 và v2.3.1 (v2.3.1 ship #678 và phần đầu của #1038; #1067 merge vào `main` ngày 2026-11-30, ship ở v2.4.0).
 
 Muốn guard thật sự chặn merge: owner thêm check `release-freeze` vào required
 status checks trong branch protection của `main`.

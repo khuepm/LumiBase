@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const navigate = vi.fn();
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
@@ -12,7 +12,8 @@ import { setAccountDraft } from '../steps/step-account';
 
 /**
  * Quick setup review step: docs links (#1039), preset-driven email identity
- * (#1041) and the advanced-setup shortcut in the warning callout (#1043).
+ * (#1041), the advanced-setup shortcut in the warning callout (#1043) and the
+ * Owner invite role (#1042).
  */
 
 async function openReviewStep(): Promise<void> {
@@ -77,5 +78,41 @@ describe('SimpleSetupWizard review step', () => {
     fireEvent.change(screen.getByLabelText('Security preset'), { target: { value: 'strict' } });
     fireEvent.click(screen.getByRole('button', { name: /Switch to advanced setup/ }));
     expect(navigate).toHaveBeenCalledWith({ to: '/setup/security' });
+  });
+});
+
+describe('SimpleSetupWizard invite roles (#1042)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('lists Owner, Admin, Member highest first, each with a description, and defaults to Member', async () => {
+    await openReviewStep();
+    fireEvent.click(screen.getByRole('button', { name: /Add teammate/ }));
+    const select = screen.getByLabelText('Invite role 1') as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => [o.value, o.textContent])).toEqual([
+      ['owner', 'Owner'],
+      ['admin', 'Admin'],
+      ['member', 'Member'],
+    ]);
+    expect(select.value).toBe('member');
+    const legend = screen.getByLabelText('Invite roles');
+    expect(legend.querySelectorAll('dt')).toHaveLength(3);
+    expect(legend.textContent).toMatch(/Owner.*organization/);
+  });
+
+  it('submits an Owner invite', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ errors: [{ message: 'stop' }] }), { status: 500 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await openReviewStep();
+    fireEvent.click(screen.getByRole('button', { name: /Add teammate/ }));
+    fireEvent.change(screen.getByLabelText('Invite email 1'), { target: { value: 'Co-Owner@Example.com' } });
+    fireEvent.change(screen.getByLabelText('Invite role 1'), { target: { value: 'owner' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create setup/ }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit]>;
+    const [url, init] = calls[0]!;
+    expect(url).toMatch(/\/api\/v1\/setup\/complete$/);
+    const body = JSON.parse(String(init.body)) as { invites?: Array<{ email: string; role: string }> };
+    expect(body.invites).toEqual([{ email: 'co-owner@example.com', role: 'owner' }]);
   });
 });

@@ -53,3 +53,29 @@ describe('completeBodySchema — optional lockout policy', () => {
     expect(parsed.policy.loginStallMs).toBe(STANDARD_LOCKOUT_POLICY.loginStallMs);
   });
 });
+
+describe('completeBodySchema — invite roles (#1042)', () => {
+  it('accepts owner, admin and member invites', () => {
+    const parsed = completeBodySchema.parse({
+      ...validBody,
+      invites: [
+        { email: 'owner@example.com', role: 'owner' },
+        { email: 'admin@example.com', role: 'admin' },
+        { email: 'member@example.com', role: 'member' },
+      ],
+    });
+    expect(parsed.invites?.map((i) => i.role)).toEqual(['owner', 'admin', 'member']);
+  });
+
+  it('still defaults an invite without a role to member', () => {
+    const parsed = completeBodySchema.parse({ ...validBody, invites: [{ email: 'x@example.com' }] });
+    expect(parsed.invites?.[0]?.role).toBe('member');
+  });
+
+  it('rejects a role setup cannot grant', () => {
+    for (const role of ['billing', 'superadmin']) {
+      const result = completeBodySchema.safeParse({ ...validBody, invites: [{ email: 'x@example.com', role }] });
+      expect(result.success).toBe(false);
+    }
+  });
+});

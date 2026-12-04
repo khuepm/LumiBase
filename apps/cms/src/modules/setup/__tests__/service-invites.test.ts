@@ -141,7 +141,7 @@ function makeSpyAudit(): {
   return { audit, calls };
 }
 
-function makeInput(invites?: Array<{ email: string; role: 'admin' | 'member' }>) {
+function makeInput(invites?: Array<{ email: string; role: 'owner' | 'admin' | 'member' }>) {
   return {
     account: {
       email: 'admin@example.com',
@@ -286,5 +286,96 @@ describe('SetupService.complete() → invites', () => {
     expect(outcome.ok).toBe(true);
     if (outcome.ok) expect(outcome.value.invitedCount).toBe(1);
     expect(inserts.filter((i) => i.table === 'lumibase_user_sites')).toHaveLength(2);
+  });
+});
+
+describe('SetupService.complete() → owner invites (#1042)', () => {
+  function svcWith(inserts: RecordedInsert[], audit?: AuditLoggerLike) {
+    return new SetupService({
+      db: makeFakeDb(inserts) as never,
+      requireSetupToken: false,
+      smtpAvailable: false, encryptionAvailable: true,
+      ...(audit ? { audit } : {}),
+    });
+  }
+
+  it('makes an invited Owner an organization owner with the bootstrap admin site role', async () => {
+    const inserts: RecordedInsert[] = [];
+    const { audit, calls } = makeSpyAudit();
+    const outcome = await svcWith(inserts, audit).complete(
+      makeInput([{ email: 'co-owner@example.com', role: 'owner' }]),
+      { requestId: 'req-owner' },
+    );
+    expect(outcome.ok).toBe(true);
+    if (outcome.ok) expect(outcome.value.invitedCount).toBe(1);
+
+    const invited = inserts.find(
+      (i) => i.table === 'lumibase_users' && (i.values as { status?: string }).status === 'invited',
+    );
+    // Never a second bootstrap account.
+    expect((invited?.values as { isBootstrap?: boolean }).isBootstrap).toBeUndefined();
+
+    // usr_1 is the bootstrap admin, usr_2 the invitee.
+    const owners = inserts.filter(
+      (i) => i.table === 'lumibase_organization_members' && (i.values as { role?: string }).role === 'owner',
+    );
+    expect(owners.map((o) => o.values)).toEqual([
+      { userId: 'usr_1', organizationId: 'org_default', role: 'owner' },
+      { userId: 'usr_2', organizationId: 'org_default', role: 'owner' },
+    ]);
+    const siteBinding = inserts.find(
+      (i) => i.table === 'lumibase_user_sites' && (i.values as { userId: string }).userId === 'usr_2',
+    );
+    expect(siteBinding?.values).toMatchObject({ siteId: '__default__', roleId: 'role_administrator' });
+    const roleBinding = inserts.find(
+      (i) => i.table === 'lumibase_user_roles' && (i.values as { userId: string }).userId === 'usr_2',
+    );
+    expect(roleBinding?.values).toMatchObject({ siteId: '__default__', roleId: 'role_administrator' });
+
+    expect(calls.find((c) => c.event === 'user_invited')?.metadata).toEqual({ role: 'owner' });
+  });
+
+  it('allows several Owners in one run', async () => {
+    const inserts: RecordedInsert[] = [];
+    const outcome = await svcWith(inserts).complete(
+      makeInput([
+        { email: 'a@example.com', role: 'owner' },
+        { email: 'b@example.com', role: 'owner' },
+      ]),
+      { requestId: 'req-owners' },
+    );
+    expect(outcome.ok).toBe(true);
+    const owners = inserts.filter(
+      (i) => i.table === 'lumibase_organization_members' && (i.values as { role?: string }).role === 'owner',
+    );
+    expect(owners).toHaveLength(3);
+  });
+
+  it('gives Admin and Member invites no organization membership', async () => {
+    const inserts: RecordedInsert[] = [];
+    const outcome = await svcWith(inserts).complete(
+      makeInput([
+        { email: 'admin2@example.com', role: 'admin' },
+        { email: 'member@example.com', role: 'member' },
+      ]),
+      { requestId: 'req-no-org' },
+    );
+    expect(outcome.ok).toBe(true);
+    const members = inserts.filter((i) => i.table === 'lumibase_organization_members');
+    expect(members.map((m) => (m.values as { userId: string }).userId)).toEqual(['usr_1']);
+    expect(
+      inserts.filter((i) => i.table === 'lumibase_user_roles' && (i.values as { userId: string }).userId !== 'usr_1'),
+    ).toHaveLength(0);
+  });
+
+  it('rejects a role setup cannot grant when the service is called directly', async () => {
+    const inserts: RecordedInsert[] = [];
+    const outcome = await svcWith(inserts).complete(
+      makeInput([{ email: 'x@example.com', role: 'billing' as never }]),
+      { requestId: 'req-bad-role' },
+    );
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.error.code).toBe('VALIDATION_ERROR');
+    expect(inserts.filter((i) => i.table === 'lumibase_organization_members')).toHaveLength(0);
   });
 });

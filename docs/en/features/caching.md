@@ -1,12 +1,12 @@
 ---
 title: Caching
 description: Edge HTTP cache, application CacheProvider, and cache-penetration defences
-version: 11
-lastUpdated: 2026-11-23T11:10:20.987Z
+version: 13
+lastUpdated: 2026-11-29T15:16:57.597Z
 sourceLang: en
-contentHash: 957c988596ff7568
-codeVerified: 2026-11-23T11:10:20.987Z
-codeVerifiedHash: 957c988596ff7568
+contentHash: cd9f5d1442479d09
+codeVerified: 2026-11-29T15:16:57.597Z
+codeVerifiedHash: cd9f5d1442479d09
 codeVerifiedClaims: 18
 ---
 
@@ -40,7 +40,7 @@ Purging by tag is one call however many URLs are affected, and it reaches copies
 
 The fallback is why the URL index exists at all. Where tag purge works, the index is redundant; where it does not, it is the whole mechanism.
 
-The URL recorded there is the **canonical** edge key, not the raw request URL: only `locale`, `lang`, `provenance=true` and `preview=true` (or `draft=true`, stored as `preview=true`) survive, in that order. Any other query parameter is dropped before `edgeCache.match/put`, so `?utm_source=…` or `?r=<random>` neither creates a new edge copy nor pushes real page URLs out of the 200-entry index.
+The URL recorded there is the **canonical** edge key, not the raw request URL: only `locale`, `lang`, `provenance=true` and `preview=true` (or `draft=true`, stored as `preview=true`) survive, in that order. Any other query parameter is dropped before `edgeCache.match/put`, so `?utm_source=…` or `?r=<random>` neither creates a new edge copy nor pushes real page URLs out of the 200-entry index. A preview read (`preview=true` or `draft=true`) never touches the edge: it skips `edgeCache.match/put` and the application cache and answers `Cache-Control: no-store`, so a just-saved page shows at once and the preview response never becomes a shared copy.
 
 A `304 Not Modified` is never written to the edge. It answers one client's conditional request, and the edge key carries no request headers, so a stored 304 would be served with an empty body to the next client that has nothing cached. An edge hit answers `If-None-Match` itself by comparing it with the stored copy's `ETag`.
 
@@ -69,6 +69,17 @@ The store is module-level and bounded (256 entries, 5s TTL). Both matter: a per-
 **What `{principal}` contains.** The principal segment names every identity input the bundle is compiled from: `api_key:{id}`, `user:{id}` and `role:{id}`, joined with `|` when more than one is present (for example `user:{id}|role:{id}` for a capability resolution on the AI paths), and `anon` when none is. Before #583 a context that carried both a user and a role was keyed on the role alone, so two members of one role shared a bundle, including policies granted to one user directly.
 
 **Request-bound policies are not served from the cache.** A policy with an IP allow/deny list or a validity window (`ip_allow`, `ip_deny`, `valid_from`, `valid_until`, or the same keys in `rules`) is active or not depending on the request's ip and clock. When any candidate policy of a principal has such a guard, the cached entry only records that fact, and the bundle is compiled for each request. Unguarded principals keep the cached path. On a local pg17 run of `apps/cms/eval/permission-cache/bench.ts` (500 resolutions, 3 runs, in-process cache), a cached resolution took p95 2.0–2.8 ms, an uncached one 22.8–31.9 ms, and an IP-guarded one 8.1–10.0 ms.
+
+
+### Personalised pages
+
+When a site has audiences ([Personalisation](./personalisation.md)), the
+delivery page route resolves the audience before any layer and keys every
+layer by it: the edge URL gets `__aud=<key>`, the app-cache key and the `ETag`
+include it, and `Vary` lists the headers it depends on. The number of copies
+is bounded by the number of audiences plus one, never by the raw request
+attributes. Audience and variant writes drop the cached audience list and
+purge the site's `deliver:<site>` tag.
 
 ## Media URLs and the `immutable` promise
 
