@@ -407,6 +407,13 @@
       "when": 1797062400000,
       "tag": "0057_chat_agent",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1797148800000,
+      "tag": "0058_user_site_removals",
+      "breakpoints": true
     }
   ]
 }
