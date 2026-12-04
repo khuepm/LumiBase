@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 5
-lastUpdated: 2026-12-04T21:18:19.451Z
+version: 6
+lastUpdated: 2026-12-04T23:47:09.294Z
 translatedFrom: en
-sourceHash: f7bdb94ec668178d
+sourceHash: d18ef97227c0b271
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T21:18:19.451Z
-codeVerifiedHash: f7bdb94ec668178d
+codeVerified: 2026-12-04T23:47:09.294Z
+codeVerifiedHash: d18ef97227c0b271
 codeVerifiedClaims: 28
 ---
 
@@ -118,24 +118,25 @@ Không có gì được gộp vào một giá trị mà người sửa chưa t�
 
 ## Khi item từ chối các thay đổi
 
-Các luật của chính field (block, mark, cấp heading, tham chiếu được phép,
-`maxLength`, các giới hạn cấu trúc) chạy trên mọi update trước khi lưu. Một
-update bị từ chối bằng `422 VALIDATION`, chỉ trả về cho tác giả của nó, khi nó
-làm tài liệu tệ hơn: một loại vi phạm nào đó xuất hiện nhiều hơn sau update so
-với trước, hoặc phần văn bản vượt `maxLength` tăng lên. Mọi vi phạm đều được
-đếm, nên một vi phạm mới không bao giờ nấp sau một vi phạm cũ, và một giá trị
-vốn đã vi phạm các luật bị siết sau đó có thể được sửa dần từng bước, theo bất
-kỳ thứ tự nào. Những trạng thái mà một thao tác sửa đi qua thì không bị từ
-chối: một field bắt buộc có thể bị xoá trống rồi gõ lại. Sau khi bị từ chối,
-Studio tải lại văn bản đã lưu và giữ phiên bản bị từ chối trên màn hình, kèm lý
-do, để người sửa quyết định.
+Mỗi update chỉ được kiểm tra những gì bảo vệ server: hình dạng, độ lồng, số
+node và kích thước. Các luật của chính field (block, mark, cấp heading, tham
+chiếu được phép, `maxLength`, `required`) do checkpoint kiểm tra, qua đường ghi
+item thông thường. Một chỉnh sửa bên trong đoạn văn bản vốn đã vi phạm một luật
+bị siết sau đó, một field bắt buộc bị xoá trống trong chốc lát, một block mà
+field không cho phép: tất cả đều được nhận và giữ trong tài liệu dùng chung, và
+checkpoint từ chối chúng sẽ nói lý do. Sửa lại nội dung thì checkpoint kế tiếp
+lưu được tất cả.
 
 Checkpoint có thể thất bại liên tục: field trống nhưng bắt buộc, bị ghim, một
 luật quyền hoặc một hook từ chối thao tác ghi. Điều đó không chặn ai cả:
 
 - Mỗi update có checkpoint thất bại đều báo điều đó (`checkpointError` trong
   response, kèm `contributors` của các thay đổi chưa lưu khi biết), và
-  `GET /state` cũng vậy khi checkpoint mà nó thử chạy thất bại.
+  `GET /state` cũng vậy khi checkpoint mà nó thử chạy thất bại. Mỗi update còn
+  cho biết item có đang chậm hơn tài liệu dùng chung hay không (`itemBehind`),
+  như `GET /state` cho biết qua `pending.updates`; khi đó Studio hiện "Not saved
+  to the item" kèm lý do thay cho "Saved", giữ nội dung đó trên màn hình nếu
+  field bị thay, và yêu cầu checkpoint khi người sửa ngừng gõ hoặc rời đi.
 - Các update đang chờ của một tài liệu bị giới hạn ở 300 và 1 MiB. Khi chạm
   ngưỡng, update kế tiếp được gộp vào bằng một checkpoint; nếu item vẫn từ chối,
   trạng thái cùng chỉnh sửa được **nén** về đúng nội dung hiện tại — trạng thái
@@ -166,7 +167,8 @@ Tài liệu cũng không thể bị làm đầy rồi khoá lại:
   liệu; khi vượt 75 % giới hạn kích thước, nó nén mỗi khi việc đó giải phóng
   được chỗ.
 - Một lần ghi từ bên ngoài làm bỏ các update chưa lưu (generation mới) cũng
-  được ghi vào activity log (`coedit.reseed`).
+  được ghi vào activity log (`coedit.reseed`: bao nhiêu update và byte, kích
+  thước trạng thái cùng chỉnh sửa bị bỏ, và của ai).
 
 Lượng lịch sử chỉnh sửa mà một update để lại không bị phán xét. Người đang sửa
 vốn đã có quyền cập nhật field và có thể thay nó qua API; điều CMS đảm bảo là
@@ -184,7 +186,9 @@ một tài liệu mà họ vốn được sửa là rủi ro được chấp nh�
   khác, chưa lưu được vì item từ chối các thay đổi, hoặc chưa lưu được.
 - Văn bản chưa lưu được giữ lại sau một lần bị thay hoặc bị từ chối được hiện
   kèm lý do; nếu field lại bị thay trước khi người sửa quyết định, mọi phiên bản
-  đều được giữ (cũ nhất trước, tối đa 10).
+  đều được giữ, cũ nhất trước. Không có gì bị bỏ: khi có 10 phiên bản chưa quyết
+  định, field ngừng nhận nhập liệu cho tới khi người sửa áp dụng hoặc bỏ một
+  phiên bản.
 - Con trỏ và vùng chọn của mỗi người khác hiện kèm tên và một màu.
 - **Save** lưu các field khác như trước và checkpoint các field cùng chỉnh sửa.
   Một checkpoint chỉ đổi field cùng chỉnh sửa không làm hiện banner "đã bị người
@@ -213,8 +217,8 @@ từ chối thao tác ghi: bị ghim, một luật quyền, một hook),
 `409 RESET_NOT_ALLOWED`, `413 TOO_LARGE` (riêng nội dung đã vượt giới hạn kích
 thước), `400 INVALID_UPDATE` (update không giải mã được, thêm bất cứ thứ gì ngoài
 nội dung của field, mang item của quá nhiều client, hoặc làm tài liệu lồng sâu
-quá giới hạn), `422 VALIDATION` (kể cả cho update làm tài liệu vi phạm các luật
-của field nhiều hơn), `429 RATE_LIMITED` (kèm `Retry-After`).
+quá giới hạn), `422 VALIDATION` (validation của item ở checkpoint, hoặc tài liệu
+không chuyển được thành rich text), `429 RATE_LIMITED` (kèm `Retry-After`).
 
 Frame realtime, trên socket studio sẵn có:
 

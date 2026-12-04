@@ -33,9 +33,25 @@ class FakeServer {
   /** While set, every update is refused for good with this error. */
   refuse: { status: number; code: string; message: string; retryAfter?: number } | null = null;
 
+  /** The item does not hold everything in `doc` yet (pending updates, or a compaction). */
+  itemBehind = false;
+  /** While set, checkpoints are refused (the item's validation, a pin…). */
+  checkpointRefusal: { code: string; message: string } | null = null;
+  /** While set, the next update is folded in by a compaction that reports this failure. */
+  compactOnPost: { code: string; message: string } | null = null;
+
   replace(value: RichTextDocument) {
     this.doc = richTextToYDoc(value);
     this.generation += 1;
+    this.itemBehind = false;
+    for (const s of this.sessions) s.deliver({ type: 'doc.reset', doc: DOC, generation: this.generation });
+  }
+
+  /** Compact to the current content: new generation, the item still behind. */
+  compact() {
+    this.doc = richTextToYDoc(yDocToRichText(this.doc));
+    this.generation += 1;
+    this.itemBehind = true;
     for (const s of this.sessions) s.deliver({ type: 'doc.reset', doc: DOC, generation: this.generation });
   }
 }
@@ -78,6 +94,7 @@ class FakeSession implements CoEditChannel {
           grantExpiresAt: new Date(Date.now() + 60_000).toISOString(),
           canEdit: server.canEdit,
           checkpointError: server.failing,
+          pending: { updates: server.itemBehind ? 1 : 0, bytes: 0, overdue: false },
         };
       },
       postUpdate: async (body, sessionId) => {
@@ -104,9 +121,20 @@ class FakeSession implements CoEditChannel {
             if (s.id !== sessionId) s.deliver({ type: 'doc.update', doc: DOC, generation: server.generation, update: body.update });
           }
         }
-        return { generation: server.generation, duplicate, checkpointed: false };
+        server.itemBehind = true;
+        if (server.compactOnPost) {
+          const checkpointError = server.compactOnPost;
+          server.compactOnPost = null;
+          server.compact();
+          return { generation: server.generation, duplicate, checkpointed: false, itemBehind: true, checkpointError };
+        }
+        return { generation: server.generation, duplicate, checkpointed: false, itemBehind: true };
       },
-      checkpoint: async () => { server.checkpoints += 1; },
+      checkpoint: async () => {
+        server.checkpoints += 1;
+        if (server.checkpointRefusal) throw { status: 422, body: { errors: [server.checkpointRefusal] } };
+        server.itemBehind = false;
+      },
       reset: async () => {
         server.failing = null;
         server.replace(yDocToRichText(server.doc));
@@ -241,6 +269,8 @@ describe('CoEditProvider (#854)', () => {
     server.failing = null; // e.g. a collaborator removed what the validation rule refused
     await settle(1_300);
     expect(yDocToRichText(server.doc)).toEqual(para('hello kept'));
+    // Stored in the co-editing document; "saved" once the item has it too.
+    await a.provider.checkpoint();
     expect(a.provider.status).toBe('synced');
     expect(a.provider.blockedReason).toBeNull();
   });
@@ -429,6 +459,101 @@ describe('CoEditProvider (#854)', () => {
     await settle(1_200);
     expect(yDocToRichText(server.doc)).toEqual(para('hello!'));
     expect(a.provider.status).toBe('synced');
+  });
+
+  // ── Review 5 ────────────────────────────────────────────────────────────
+
+  it('eleven resets with typing in between drop nothing; at the cap the editor is locked until the editor decides', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    server.refuse = { status: 422, code: 'VALIDATION', message: 'refused' };
+    for (let i = 0; i < 11; i++) {
+      a.insert(0, `t${i} `);
+      await settle(60);
+    }
+    expect(a.provider.staleTexts).toHaveLength(11);
+    for (let i = 0; i < 11; i++) expect(a.provider.staleTexts[i]!.doc).toEqual(para(`t${i} hello`));
+    expect(a.provider.locked).toBe(true);
+    expect(a.provider.status).toBe('locked');
+    server.refuse = null;
+    for (let i = 0; i < 2; i++) a.provider.discardStale();
+    expect(a.provider.locked).toBe(false);
+  });
+
+  it('after a compaction, an outside replacement still keeps the acknowledged text the item never got', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    a.insert(5, ' typed');
+    await settle(); // acknowledged
+    server.compact(); // the item refuses; the content is compacted, not stored
+    await settle(60);
+    expect(a.provider.stale).toBeNull();
+    server.replace(para('outside'));
+    await settle(60);
+    expect(a.provider.stale).toEqual(para('hello typed'));
+  });
+
+  it('after a compaction, leaving still asks for a checkpoint', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    a.insert(5, '!');
+    await settle();
+    server.compact();
+    await settle(60);
+    const before = server.checkpoints;
+    await a.provider.destroy();
+    expect(server.checkpoints).toBe(before + 1);
+  });
+
+  it('after a compaction the item refused, the status says why instead of "Saved"', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    server.compactOnPost = { code: 'VALIDATION', message: 'quote blocks are not enabled' };
+    a.insert(5, '!');
+    await settle(60);
+    expect(a.provider.generation).toBe(2);
+    expect(a.provider.status).toBe('blocked');
+    expect(a.provider.blockedReason).toBe('quote blocks are not enabled');
+  });
+
+  it('a refused idle checkpoint is reported, not thrown', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    a.insert(5, '!');
+    await settle();
+    server.checkpointRefusal = { code: 'VALIDATION', message: 'too long' };
+    await expect(a.provider.checkpoint()).resolves.toBeUndefined();
+    expect(a.provider.status).toBe('blocked');
+    expect(a.provider.blockedReason).toBe('too long');
+  });
+
+  it('a late GENERATION_CHANGED for a reset already done keeps what was typed since', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    const transport = a.session.transport();
+    let release: () => void = () => undefined;
+    let first = true;
+    (a.provider as unknown as { opts: { transport: CoEditTransport } }).opts.transport.postUpdate = async (body, sid) => {
+      if (first) {
+        first = false;
+        await new Promise<void>((r) => { release = r; });
+      }
+      return transport.postUpdate(body, sid);
+    };
+    a.insert(5, ' old');
+    await settle(); // in flight, held
+    server.replace(para('outside')); // reset to generation 2 completes meanwhile
+    await settle(60);
+    a.insert(0, 'new ');
+    release(); // the held request now gets GENERATION_CHANGED (generation 2)
+    await settle(1_300);
+    expect(yDocToRichText(server.doc)).toEqual(para('new outside'));
   });
 });
 

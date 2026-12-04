@@ -37,7 +37,16 @@ import { richTextToEditorJson, type RichTextDocument } from '@lumibase/contracts
  *    stored); once the document exists it reloads it whole.
  */
 
-export type CoEditStatus = 'connecting' | 'synced' | 'saving' | 'offline' | 'throttled' | 'stale' | 'blocked' | 'error';
+export type CoEditStatus =
+  | 'connecting'
+  | 'synced'
+  | 'saving'
+  | 'offline'
+  | 'throttled'
+  | 'stale'
+  | 'locked'
+  | 'blocked'
+  | 'error';
 
 /** Text this editor had not saved when its document was replaced, kept until the editor decides. */
 export interface StaleText {
@@ -46,8 +55,12 @@ export interface StaleText {
   readonly reason: string | null;
 }
 
-/** Undecided captures kept at once; past it the newest replaces the last one. */
-const MAX_STALE = 10;
+/**
+ * Undecided captures before the editor is locked. Nothing is ever dropped:
+ * at the cap the field stops taking local edits (`locked`) until the editor
+ * applies or discards a version.
+ */
+export const MAX_STALE = 10;
 
 export interface CoEditState {
   readonly generation: number;
@@ -57,6 +70,8 @@ export interface CoEditState {
   readonly grantExpiresAt: string;
   /** Whether this user may change the field (older servers omit it: assume yes). */
   readonly canEdit?: boolean;
+  /** The pending log: `updates > 0` means the item is behind the co-edited content. */
+  readonly pending?: { readonly updates: number; readonly bytes: number; readonly overdue: boolean };
   /** Set when the CMS could not store the field in the item. */
   readonly checkpointError?: { code: string; message: string } | null;
 }
@@ -66,7 +81,14 @@ export interface CoEditTransport {
   postUpdate(
     body: { doc: string; generation: number; updateId: string; update: string },
     sessionId: string | null,
-  ): Promise<{ generation: number; duplicate: boolean; checkpointed: boolean; checkpointError?: { code: string; message: string } }>;
+  ): Promise<{
+    generation: number;
+    duplicate: boolean;
+    checkpointed: boolean;
+    checkpointError?: { code: string; message: string };
+    /** The item does not hold everything yet (server's view; older servers omit it). */
+    itemBehind?: boolean;
+  }>;
   checkpoint(doc: string): Promise<unknown>;
   /** Drop what was never stored in the item (`POST /api/v1/coedit/reset`). */
   reset(doc: string): Promise<unknown>;
@@ -155,6 +177,14 @@ export class CoEditProvider {
   private nextStaleReason: string | null = null;
   /** Seconds the server asked to wait (`throttled`), else `null`. */
   retryAfter: number | null = null;
+  /**
+   * The item does not hold all of the co-edited content yet, as the server
+   * reports it (`pending.updates` of `/state`, `itemBehind` of an update) —
+   * not a local flag, since a compaction moves to a new generation while the
+   * item still holds none of it. Counts as unsaved work: kept on a
+   * replacement, checkpointed on idle and on leaving.
+   */
+  itemBehind = false;
   /** Why the CMS refuses edits to this field (`blocked`), else `null`. */
   blockedReason: string | null = null;
   /** Whether this user may change the field; a reader sends no awareness. Known once loaded. */
@@ -200,6 +230,11 @@ export class CoEditProvider {
   /** Why the CMS refused the text the banner shows, when it did. */
   get refusedReason(): string | null {
     return this.staleTexts[0]?.reason ?? null;
+  }
+
+  /** Too many undecided versions: the field takes no local edits until one is applied or discarded. */
+  get locked(): boolean {
+    return this.staleTexts.length >= MAX_STALE;
   }
 
   /** Subscribe to status/document changes (React `useSyncExternalStore`). */
@@ -321,7 +356,8 @@ export class CoEditProvider {
     this.loaded = true;
     this.generation = state.generation;
     this.canEdit = state.canEdit !== false;
-    this.blockedReason = state.checkpointError?.message ?? null;
+    if (state.pending) this.itemBehind = state.pending.updates > 0;
+    this.blockedReason = state.checkpointError?.message ?? (this.itemBehind ? this.blockedReason : null);
     this.applyRemote(state.update);
     this.opts.channel.send({ type: 'doc.join', doc: this.opts.doc, grant: state.grant });
     this.sendAwareness();
@@ -332,6 +368,7 @@ export class CoEditProvider {
   }
 
   private idleStatus(): CoEditStatus {
+    if (this.locked) return 'locked';
     return this.blockedReason ? 'blocked' : this.stale ? 'stale' : 'synced';
   }
 
@@ -377,7 +414,9 @@ export class CoEditProvider {
     }
     // Taken after the round trip, so keystrokes typed meanwhile are kept.
     const previous = yDocToRichText(this.ydoc);
-    const hadWork = this.hasUnsavedEdits || this.dirtySinceCheckpoint;
+    // The server's word counts too: after a compaction the item holds none
+    // of the acknowledged text, though this client has nothing unsent.
+    const hadWork = this.hasUnsavedEdits || this.dirtySinceCheckpoint || this.itemBehind;
     this.detach();
     this.awareness.destroy();
     this.queue = [];
@@ -389,7 +428,9 @@ export class CoEditProvider {
     this.unstoredUpdate = next.generation === UNSTORED ? next.update : null;
     this.loaded = true;
     this.canEdit = next.canEdit !== false;
-    this.blockedReason = next.checkpointError?.message ?? null;
+    if (next.pending) this.itemBehind = next.pending.updates > 0;
+    // A reason reported with the update that caused this reset stays while the item is behind.
+    this.blockedReason = next.checkpointError?.message ?? (this.itemBehind ? this.blockedReason : null);
     Y.applyUpdate(this.ydoc, decodeUpdateBase64(next.update)!, REMOTE);
     this.attach();
     this.dirtySinceCheckpoint = false;
@@ -404,10 +445,9 @@ export class CoEditProvider {
       JSON.stringify(previous) !== JSON.stringify(yDocToRichText(this.ydoc)) &&
       JSON.stringify(previous) !== JSON.stringify(last?.doc)
     ) {
-      const capture = { doc: previous, reason };
-      // Bounded: past the cap the newest (which holds the latest typing) replaces the last.
-      if (this.staleTexts.length >= MAX_STALE) this.staleTexts[this.staleTexts.length - 1] = capture;
-      else this.staleTexts.push(capture);
+      // Never dropped: at MAX_STALE the field is locked (no new local edits),
+      // so only server-driven captures can still arrive, and those are kept too.
+      this.staleTexts.push({ doc: previous, reason });
     }
     this.epoch += 1;
     this.opts.channel.send({ type: 'doc.join', doc: this.opts.doc, grant: next.grant });
@@ -495,7 +535,8 @@ export class CoEditProvider {
         if (this.inflight === batch) this.inflight = null;
         this.backoff = 0;
         this.retryAfter = null;
-        this.blockedReason = outcome.checkpointError?.message ?? null;
+        if (outcome.itemBehind !== undefined) this.itemBehind = outcome.itemBehind;
+        this.blockedReason = outcome.checkpointError?.message ?? (this.itemBehind ? this.blockedReason : null);
         if (outcome.generation > this.generation) {
           // Folded in by a compaction: load the new generation (text typed
           // meanwhile is kept as stale, never dropped).
@@ -504,9 +545,15 @@ export class CoEditProvider {
         }
       } catch (err) {
         const { status, code, generation, reason, retryAfter } = errorCode(err);
-        if (code === 'GENERATION_CHANGED' && (generation ?? 0) > this.generation) {
-          await this.reset();
-          return;
+        if (code === 'GENERATION_CHANGED') {
+          if ((generation ?? 0) > this.generation) {
+            await this.reset();
+            return;
+          }
+          // Late answer for a generation this editor already reloaded: that
+          // batch was kept as stale by the reset; what was typed since stays queued.
+          if (this.inflight === batch) this.inflight = null;
+          continue;
         }
         if (code === 'CHECKPOINT_FAILING') {
           // Kept (same id) and retried: an edit that fixes the cause, or a
@@ -559,9 +606,24 @@ export class CoEditProvider {
   /** Store everything sent so far in the item (one revision). */
   async checkpoint(): Promise<void> {
     await this.flush();
-    if (this.hasUnsavedEdits || !this.dirtySinceCheckpoint) return;
-    await this.opts.transport.checkpoint(this.opts.doc);
+    if (this.hasUnsavedEdits || (!this.dirtySinceCheckpoint && !this.itemBehind)) return;
+    try {
+      await this.opts.transport.checkpoint(this.opts.doc);
+    } catch (err) {
+      const { status, reason } = errorCode(err);
+      if (!status || status >= 500) throw err;
+      // The item refuses (validation, a pin, a hook): nothing is lost — the
+      // content stays in the co-editing document — and the reason is shown.
+      this.blockedReason = reason ?? 'The item refuses these edits.';
+      this.setStatus(this.idleStatus());
+      this.emit();
+      return;
+    }
     this.dirtySinceCheckpoint = false;
+    this.itemBehind = false;
+    this.blockedReason = null;
+    if (!this.hasUnsavedEdits) this.setStatus(this.idleStatus());
+    this.emit();
   }
 
   /** Leave: send what is left, checkpoint, stop relaying. */

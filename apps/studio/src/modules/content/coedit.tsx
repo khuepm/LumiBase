@@ -177,6 +177,7 @@ const STATUS_TEXT: Record<CoEditStatus, string> = {
   offline: 'Offline — your changes are kept and will sync',
   throttled: 'Saving paused — too many edits at once; your changes are kept and sent shortly',
   stale: 'Replaced elsewhere',
+  locked: 'Paused — decide on your unsaved versions above before typing again',
   blocked: 'Not saved — the item refuses these edits',
   error: 'Not saved — co-editing stopped for this field',
 };
@@ -184,7 +185,7 @@ const STATUS_TEXT: Record<CoEditStatus, string> = {
 /** One-line connection state under a co-edited field. */
 export function CoEditStatusLine({ status }: { status: CoEditStatus }) {
   return (
-    <p role="status" aria-live="polite" data-testid="coedit-status" className={`text-xs ${status === 'error' || status === 'offline' || status === 'blocked' || status === 'throttled' ? 'text-amber-700' : 'text-muted-foreground'}`}>
+    <p role="status" aria-live="polite" data-testid="coedit-status" className={`text-xs ${status === 'error' || status === 'offline' || status === 'blocked' || status === 'throttled' || status === 'locked' ? 'text-amber-700' : 'text-muted-foreground'}`}>
       {STATUS_TEXT[status]}
     </p>
   );
@@ -201,8 +202,8 @@ export function CoEditBlockedNotice({ provider }: { provider: CoEditProvider }) 
   return (
     <div role="alert" data-testid="coedit-blocked" className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
       <p>
-        This field cannot be saved to the item: {provider.blockedReason ?? 'the item refuses these edits.'} Your changes are kept
-        here and sent again; fix the content, or discard what was not saved yet.
+        Not saved to the item: {provider.blockedReason ?? 'the item refuses these edits.'} Your changes are kept in the shared
+        document; fix the content and they are saved, or discard what was not saved yet.
       </p>
       {failed && <p>{failed}</p>}
       <button

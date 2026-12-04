@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 71
-lastUpdated: 2026-12-04T21:18:23.759Z
+version: 72
+lastUpdated: 2026-12-04T23:47:12.908Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 6bbe84d8ed1f66e4
+sourceHash: e88b276abb6337b3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T21:18:23.759Z
-codeVerifiedHash: 6bbe84d8ed1f66e4
+codeVerified: 2026-12-04T23:47:12.908Z
+codeVerifiedHash: e88b276abb6337b3
 codeVerifiedClaims: 770
 ---
 
@@ -1405,7 +1405,7 @@ danh nhận `403`. Hướng dẫn đầy đủ: [Cùng chỉnh sửa field](../f
 | Method | Path | Mô tả |
 |--------|------|-------|
 | `GET` | `/api/v1/coedit/state?doc=&sv=` | Trạng thái tài liệu (update Yjs dạng base64), hoặc chỉ phần mà state vector `sv` còn thiếu; kèm `generation`, `stateVector`, `canEdit`, `pending` (`{ updates, bytes, overdue }`), `checkpointError` và một doc `grant` 60 giây, dùng một lần, cho phòng realtime. Cần quyền đọc field, không bị che. Người chỉ đọc nhận generation `0` cho tới khi có người được sửa field tham gia. |
-| `POST` | `/api/v1/coedit/updates` | `{ doc, generation, updateId, update }`. Được lưu trước khi xác nhận và chuyển tiếp; `updateId` lặp lại chỉ được lưu một lần (`duplicate: true`). Cần quyền cập nhật field. Header `X-Lumi-Realtime-Session` tránh gửi ngược lại. `409 GENERATION_CHANGED` (kèm `generation`), `413 TOO_LARGE` (riêng nội dung đã vượt giới hạn kích thước; nếu không, tài liệu đầy sẽ được nén), `400 INVALID_UPDATE`, `422 VALIDATION` (update làm tài liệu vi phạm các luật của field nhiều hơn, kiểm tra trước khi lưu), `429 RATE_LIMITED` (300 update mỗi người trên mỗi tài liệu mỗi phút, kèm `Retry-After`) |
+| `POST` | `/api/v1/coedit/updates` | `{ doc, generation, updateId, update }` → `{ status, duplicate, generation, checkpointed, itemBehind, checkpointError? }`. Được lưu trước khi xác nhận và chuyển tiếp; `updateId` lặp lại chỉ được lưu một lần (`duplicate: true`). Cần quyền cập nhật field. Header `X-Lumi-Realtime-Session` tránh gửi ngược lại. `409 GENERATION_CHANGED` (kèm `generation`), `413 TOO_LARGE` (riêng nội dung đã vượt giới hạn kích thước; nếu không, tài liệu đầy sẽ được nén), `400 INVALID_UPDATE`, `422 VALIDATION` (tài liệu không chuyển được thành rich text; các luật của chính field do checkpoint kiểm tra), `429 RATE_LIMITED` (300 update mỗi người trên mỗi tài liệu mỗi phút, kèm `Retry-After`) |
 | `POST` | `/api/v1/coedit/checkpoint` | `{ doc }`. Gộp các update đang chờ vào item (hoặc content version) cùng một revision liệt kê `contributors`. `409 CHECKPOINT_CONFLICT`, `409 CHECKPOINT_REFUSED`, `422 VALIDATION` |
 | `POST` | `/api/v1/coedit/reset` | `{ doc }`. Bỏ các update đang chờ và bắt đầu một generation mới từ giá trị đã lưu. Cần quyền cập nhật, và một tài liệu không còn lưu được mà toàn bộ update đang chờ là của bạn (hoặc admin). Được ghi vào activity log (`coedit.reset`). `409 RESET_NOT_ALLOWED` |
 

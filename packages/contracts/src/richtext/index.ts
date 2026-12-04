@@ -37,8 +37,6 @@ export { markdownToRichText, type MarkdownImportOptions } from './from-markdown'
 export { collectRichTextRefs } from './refs';
 export {
   checkRichTextOptions,
-  collectRichTextOptionIssues,
-  type RichTextOptionReport,
   readRichTextFieldOptions,
   RICHTEXT_BLOCK_FEATURES,
   type RichTextBlockFeature,

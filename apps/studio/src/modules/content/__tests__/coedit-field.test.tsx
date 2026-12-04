@@ -122,5 +122,22 @@ describe('co-edited rich-text field', () => {
     expect(yDocToRichText(h.provider.ydoc)).toEqual(para('one'));
     await act(async () => h.provider.destroy());
   });
+
+  it('at the cap of undecided versions the editor stops taking input and says why', async () => {
+    const h = harness(para('one'));
+    render(
+      <CoEditBoundary controller={h.controller}>
+        <RichTextInterface field={field} value={null} onChange={() => undefined} />
+      </CoEditBoundary>,
+    );
+    await waitFor(() => expect(screen.getByTestId('coedit-status').textContent).toContain('Saved'));
+    await act(async () => {
+      for (let i = 0; i < 10; i++) h.provider.staleTexts.push({ doc: para(`v${i}`), reason: null });
+      (h.provider as unknown as { setStatus(status: string): void }).setStatus('locked');
+    });
+    await waitFor(() => expect(screen.getByTestId('coedit-status').textContent).toMatch(/decide on your unsaved versions/));
+    expect(screen.getByRole('textbox', { name: 'Body' }).getAttribute('contenteditable')).toBe('false');
+    await act(async () => h.provider.destroy());
+  });
 });
 

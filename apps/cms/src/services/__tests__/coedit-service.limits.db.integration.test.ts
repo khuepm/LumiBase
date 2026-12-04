@@ -349,18 +349,6 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB in
 
   // ── Review 2, item 4: validation before storing; attribution ───────────
 
-  it('an update the field’s validation refuses is rejected to its author and never blocks the others', async () => {
-    await db.update(fields).set({ options: { maxLength: 12 } }).where(eq(fields.siteId, SITE));
-    const a = await replica(service(ALICE));
-    await expect(a.edit((t) => t.insert(5, ' and far too long'))).rejects.toMatchObject({ code: 'VALIDATION', status: 422 });
-    expect(await pendingRows()).toBe(0);
-    // Bob keeps editing within the rule and checkpoints.
-    const b = await replica(service(BOB));
-    await expect(b.edit((t) => t.insert(5, '!'))).resolves.toMatchObject({ status: 'accepted' });
-    expect(await service(BOB).checkpoint(key())).toMatchObject({ status: 'checkpointed' });
-    expect(await storedBody()).toEqual(para('hello!'));
-  });
-
   // ── Review 3, B1: transient states are not refused per update ──────────
 
   it('a required field can be cleared and retyped (the empty state is never refused per update)', async () => {
@@ -405,49 +393,74 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB in
     await db.update(items).set({ data: { body } }).where(eq(items.id, itemId));
     await db.update(fields).set({ options }).where(eq(fields.siteId, SITE));
   }
-  const twoViolations: RichTextDocument = {
-    type: 'doc',
-    version: 1,
-    content: [
-      { type: 'heading', level: 1, content: [{ type: 'text', text: 'Title' }] },
-      { type: 'paragraph', content: [{ type: 'text', text: 'code', marks: ['code'] }] },
-    ],
-  } as RichTextDocument;
-  const options = { blocks: ['heading'], headingLevels: [2], marks: ['bold'] };
-  const heading = (d: Y.Doc) => d.getXmlFragment(COEDIT_FRAGMENT).get(0) as Y.XmlElement;
-  const codeText = (d: Y.Doc) => (d.getXmlFragment(COEDIT_FRAGMENT).get(1) as Y.XmlElement).get(0) as Y.XmlText;
 
-  for (const order of ['heading first', 'mark first'] as const) {
-    it(`a value breaking two tightened rules can be repaired in any order (${order})`, async () => {
-      await storeWithOptions(twoViolations, options);
-      const a = await replica(service(ALICE));
-      const fixHeading = () => a.edit(() => heading(a.doc).setAttribute('level', 2 as unknown as string));
-      const fixMark = () => a.edit(() => codeText(a.doc).format(0, 4, { code: null }));
-      for (const step of order === 'heading first' ? [fixHeading, fixMark] : [fixMark, fixHeading]) {
-        await expect(step()).resolves.toMatchObject({ status: 'accepted' });
-      }
-      expect(await service(ALICE).checkpoint(key())).toMatchObject({ status: 'checkpointed' });
-    });
-  }
+  // ── Review 5, item 3: option rules belong to the checkpoint only ────────
 
-  it('a new violation is refused even behind an old one, of the same kind or of another', async () => {
-    await storeWithOptions(twoViolations, options);
-    // A fresh replica per attempt, as Studio reloads after a refusal.
-    const addParagraph = async (text: string, mark: string) => {
-      const a = await replica(service(ALICE));
-      return a.edit(() => {
+  it('edits inside a legacy violation are accepted: Enter, typing, un-bolding part of a disallowed bold run', async () => {
+    await storeWithOptions(
+      { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'legacy bold', marks: ['bold'] }] }] } as RichTextDocument,
+      { marks: ['italic'] },
+    );
+    const a = await replica(service(ALICE));
+    // Typing an unmarked character inside the run (splits it).
+    await expect(a.edit((t) => t.insert(3, 'x', {}))).resolves.toMatchObject({ status: 'accepted' });
+    // Un-bolding part of it.
+    await expect(a.edit((t) => t.format(0, 2, { bold: null }))).resolves.toMatchObject({ status: 'accepted' });
+    // Enter: a new paragraph carrying the rest of the bold run.
+    await expect(
+      a.edit(() => {
         const fragment = a.doc.getXmlFragment(COEDIT_FRAGMENT);
         const p = new Y.XmlElement('paragraph');
-        p.insert(0, [new Y.XmlText(text)]);
+        p.insert(0, [new Y.XmlText('tail')]);
         fragment.insert(fragment.length, [p]);
-        (p.get(0) as Y.XmlText).format(0, text.length, { [mark]: {} });
-      });
-    };
-    // One more of an existing kind (a second `code` mark) …
-    await expect(addParagraph('again', 'code')).rejects.toMatchObject({ code: 'VALIDATION', status: 422 });
-    // … or a kind the document did not break yet (`italic`), behind the old violations.
-    await expect(addParagraph('new', 'italic')).rejects.toMatchObject({ code: 'VALIDATION', status: 422 });
-    expect(await pendingRows()).toBe(0);
+        (p.get(0) as Y.XmlText).format(0, 4, { bold: {} });
+      }),
+    ).resolves.toMatchObject({ status: 'accepted' });
+  });
+
+  it('a new disallowed block is accepted by the update; the checkpoint refuses and says why; nothing is lost; the fix is stored', async () => {
+    await db.update(fields).set({ options: { blocks: ['heading'] } }).where(eq(fields.siteId, SITE));
+    const a = await replica(service(ALICE));
+    await expect(
+      a.edit(() => {
+        const fragment = a.doc.getXmlFragment(COEDIT_FRAGMENT);
+        const quote = new Y.XmlElement('blockquote');
+        const p = new Y.XmlElement('paragraph');
+        p.insert(0, [new Y.XmlText('quoted')]);
+        quote.insert(0, [p]);
+        fragment.insert(fragment.length, [quote]);
+      }),
+    ).resolves.toMatchObject({ status: 'accepted', itemBehind: true });
+    await expect(service(ALICE).checkpoint(key())).rejects.toMatchObject({ code: 'VALIDATION', status: 422 });
+    expect(await storedBody()).toEqual(para('hello'));
+    // The author's state says why, and the text is still there.
+    const view = new Y.Doc();
+    Y.applyUpdate(view, (await service(ALICE).open(key())).state);
+    expect(JSON.stringify(yDocToRichText(view))).toContain('quoted');
+    // Remove the block: the next checkpoint stores the rest.
+    await a.edit(() => a.doc.getXmlFragment(COEDIT_FRAGMENT).delete(1, 1));
+    expect(await service(ALICE).checkpoint(key())).toMatchObject({ status: 'checkpointed' });
+    expect(await storedBody()).toEqual(para('hello'));
+  });
+
+  // ── Review 5, item 2: whether the item is behind comes from the server ──
+
+  it('every update outcome says whether the item is behind the co-edited content', async () => {
+    const a = await replica(service(ALICE));
+    expect(await a.edit((t) => t.insert(5, '!'))).toMatchObject({ itemBehind: true, checkpointed: false });
+    expect(await service(ALICE).checkpoint(key())).toMatchObject({ status: 'checkpointed' });
+    const state = await service(ALICE).open(key());
+    expect(state.pending.updates).toBe(0);
+  });
+
+  it('a compaction while the item refuses reports the failure and that the item is behind; /state keeps saying so', async () => {
+    const a = await replica(service(ALICE, { rejecting: true }));
+    await a.edit((t) => t.insert(0, 'BAD '));
+    const chunk = 'y'.repeat(200 * 1024);
+    for (let i = 0; i < 5; i++) await a.edit((t) => t.insert(t.length, chunk));
+    const outcome = await a.edit((t) => t.insert(t.length, chunk));
+    expect(outcome).toMatchObject({ status: 'accepted', itemBehind: true, checkpointError: { code: 'VALIDATION' } });
+    expect((await service(BOB).open(key())).pending.updates).toBeGreaterThan(0);
   });
 
   // ── Review 2, item 3: a document cannot be filled up and locked ────────
@@ -713,7 +726,9 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB in
     expect((await service(BOB).open(key())).generation).toBe(2);
     const rows = (await db.select().from(activity).where(eq(activity.siteId, SITE))).filter((r) => r.action === 'coedit.reseed');
     expect(rows).toHaveLength(1);
-    expect(rows[0]!.payload).toMatchObject({ field: 'body', discarded: 1, generation: 2 });
+    // What was discarded: the updates, their size and whose they were.
+    expect(rows[0]!.payload).toMatchObject({ field: 'body', discarded: 1, contributors: [ALICE], generation: 2 });
+    expect((rows[0]!.payload as { discardedBytes: number }).discardedBytes).toBeGreaterThan(0);
   });
 
   // ── Positive control: normal collaborative editing is unaffected ───────

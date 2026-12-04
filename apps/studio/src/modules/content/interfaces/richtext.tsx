@@ -96,6 +96,7 @@ function CoEditedEditor({
       {status === 'blocked' && <CoEditBlockedNotice provider={provider} />}
       <RichTextEditor
         key={epoch}
+        disabled={status === 'locked'}
         value={null}
         onChange={onChange}
         options={options}

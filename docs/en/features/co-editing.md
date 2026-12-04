@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 5
-lastUpdated: 2026-12-04T21:18:19.451Z
-contentHash: f7bdb94ec668178d
-codeVerified: 2026-12-04T21:18:19.451Z
-codeVerifiedHash: f7bdb94ec668178d
+version: 6
+lastUpdated: 2026-12-04T23:47:09.294Z
+contentHash: d18ef97227c0b271
+codeVerified: 2026-12-04T23:47:09.294Z
+codeVerifiedHash: d18ef97227c0b271
 codeVerifiedClaims: 28
 ---
 
@@ -116,23 +116,26 @@ saw.
 
 ## When the item refuses the edits
 
-The field's own rules (allowed blocks, marks, heading levels, references,
-`maxLength`, the structural limits) run on every update before it is stored.
-An update is refused with `422 VALIDATION`, back to its author only, when it
-makes the document worse: some kind of violation occurs more often after it
-than before, or the text over `maxLength` grows. Every violation is counted, so
-a new one never hides behind an old one, and a value that already breaks rules
-tightened since can be repaired in any order, step by step. States an edit
-passes through are not refused: a required field may be emptied and retyped.
-Studio reloads the stored text after a refusal and keeps the refused version on
-screen, with the reason, for an explicit decision.
+Each update is checked only for what protects the server: its shape, nesting
+depth, node count and size. The field's own rules (allowed blocks, marks,
+heading levels, references, `maxLength`, `required`) are checked by the
+checkpoint, through the normal item write. An edit inside text that already
+breaks a rule tightened since, a required field emptied for a moment, a block
+the field does not allow: all are accepted and kept in the shared document,
+and the checkpoint that refuses them says why. Fixing the content lets the next
+checkpoint store everything.
 
 A checkpoint can keep failing: the field is empty but required, a pin, a
 permission rule or a hook refuses the write. That does not stop anyone:
 
 - Every update whose checkpoint failed says so (`checkpointError` in the
   response, with the `contributors` of the unsaved work when known), and so
-  does `GET /state` when the checkpoint it attempted failed.
+  does `GET /state` when the checkpoint it attempted failed. Every update also
+  says whether the item is behind the shared document (`itemBehind`), as
+  `GET /state` does with `pending.updates`; Studio shows "Not saved to the item"
+  with the reason instead of "Saved" while it is, keeps that content on screen
+  if the field is replaced, and asks for a checkpoint when the editor is idle
+  or leaves.
 - The pending updates of a document are capped at 300 and 1 MiB. At the cap,
   the next update is folded in by a checkpoint; if the item still refuses it,
   the co-editing state is **compacted** to its current content instead —
@@ -162,7 +165,8 @@ A document cannot be filled up and locked either:
   and 8 times a fresh copy) compacts it, at most once per document every
   10 minutes; past 75 % of the size limit it compacts whenever that frees room.
 - An outside write that drops unsaved updates (a new generation) is recorded
-  in the activity log too (`coedit.reseed`).
+  in the activity log too (`coedit.reseed`: how many updates and bytes, the
+  size of the co-edited state discarded, and whose they were).
 
 How much editing history an update leaves is not judged. The person editing
 already has update access to the field and could replace it through the API;
@@ -180,7 +184,8 @@ on a document they may edit anyway is an accepted risk.
   elsewhere, not saved because the item refuses the edits, or not saved.
 - Unsaved text kept after a replacement or a refusal is shown with its reason;
   if the field is replaced again before the editor decides, every version is
-  kept (oldest first, up to 10).
+  kept, oldest first. Nothing is dropped: with 10 undecided versions the field
+  stops taking input until the editor applies or discards one.
 - Each other editor's cursor and selection is shown with their name and a
   colour.
 - **Save** stores the other fields as before and checkpoints the co-edited
@@ -209,8 +214,9 @@ the checkpoint; retry), `409 CHECKPOINT_REFUSED` (the item refused the write: a
 pin, a permission rule, a hook), `409 RESET_NOT_ALLOWED`, `413 TOO_LARGE` (the
 content alone is over the size limit), `400 INVALID_UPDATE` (an update that
 does not decode, adds anything other than the field's content, carries too many
-clients' items, or nests the document past its limits), `422 VALIDATION` (also
-for an update that makes the document break the field's rules more),
+clients' items, or nests the document past its limits), `422 VALIDATION` (the
+item's validation at a checkpoint, or a document that cannot be converted to
+rich text),
 `429 RATE_LIMITED` (with `Retry-After`).
 
 Realtime frames, on the existing studio socket:

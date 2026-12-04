@@ -29,9 +29,10 @@ export const COEDIT_LIMITS = {
   /** A checkpoint runs at most this long after the first pending update. */
   checkpointAfterMs: 10_000,
   /**
-   * A pending update older than this means checkpoints keep failing: the
-   * document then refuses updates unless the checkpoint folding them in
-   * succeeds (the same rule as the caps above).
+   * A pending update older than this means checkpoints keep failing (or no
+   * editor came back): reported as `overdue`, checkpointed when an editor
+   * opens the document, and it lets the sole author of the pending work reset
+   * it. It never blocks anyone's updates.
    */
   checkpointOverdueMs: 60_000,
   /** Updates one user may send to one document per minute. */

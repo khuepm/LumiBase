@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { richTextValueSchema } from '../../schemas/richtext';
-import { checkRichTextOptions, collectRichTextOptionIssues, readRichTextFieldOptions, type RichTextDocument } from '../index';
+import { checkRichTextOptions, readRichTextFieldOptions, type RichTextDocument } from '../index';
 
 const doc = (content: unknown): RichTextDocument => ({ type: 'doc', version: 1, content }) as RichTextDocument;
 const p = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
@@ -50,24 +50,5 @@ describe('richTextValueSchema', () => {
     expect(bad.error?.issues[0]?.path).toEqual(['content', 0]);
     const notAllowed = richTextValueSchema({ blocks: [] }).safeParse(doc([{ type: 'rule' }]));
     expect(notAllowed.error?.issues[0]?.message).toMatch(/"rule" blocks are not enabled/);
-  });
-});
-
-describe('collectRichTextOptionIssues', () => {
-  it('counts every violation by rule kind, not only the first, and the length excess', () => {
-    const d = {
-      type: 'doc',
-      version: 1,
-      content: [
-        { type: 'heading', level: 1, content: [{ type: 'text', text: 'Title' }] },
-        { type: 'paragraph', content: [{ type: 'text', text: 'a', marks: ['code'] }] },
-        { type: 'paragraph', content: [{ type: 'text', text: 'b', marks: ['code', 'italic'] }] },
-      ],
-    } as RichTextDocument;
-    const report = collectRichTextOptionIssues(d, { blocks: ['heading'], headingLevels: [2], marks: ['bold'], maxLength: 3 });
-    expect(Object.fromEntries(report.kinds)).toEqual({ 'heading:1': 1, 'mark:code': 2, 'mark:italic': 1 });
-    expect(report.excessLength).toBeGreaterThan(0);
-    expect(collectRichTextOptionIssues(d, { maxLength: 100 }).excessLength).toBe(0);
-    expect(collectRichTextOptionIssues(d, {}).kinds.size).toBe(0);
   });
 });
