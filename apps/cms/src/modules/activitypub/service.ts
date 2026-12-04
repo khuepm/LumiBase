@@ -129,8 +129,24 @@ export function publiclyFederatable(conf: Pick<ApCollection, 'titleField' | 'url
   return [conf.titleField, ...templateFields(conf.urlTemplate)].every((f) => Object.prototype.hasOwnProperty.call(data, f));
 }
 
+/** Follower caps (`LUMIBASE_AP_MAX_FOLLOWERS`, `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST`); `0` = no cap. */
+export interface FollowerLimits {
+  perSite: number;
+  perHost: number;
+}
+export const DEFAULT_FOLLOWER_LIMITS: FollowerLimits = { perSite: 20_000, perHost: 2_000 };
+
+export type AddFollowerOutcome = 'added' | 'updated' | 'unchanged' | 'limit';
+
+/** Delivery rows written per INSERT (Postgres caps a statement at 65535 parameters). */
+const DELIVERY_INSERT_CHUNK = 1_000;
+
 export class ActivityPubService {
   constructor(private readonly deps: { db: Database; siteId: string; keys?: KeyProvider; now?: () => Date }) {}
+
+  get siteId(): string {
+    return this.deps.siteId;
+  }
 
   private get now(): Date {
     return this.deps.now?.() ?? new Date();
@@ -303,14 +319,58 @@ export class ActivityPubService {
 
   // ── Followers (inbox side) ───────────────────────────────────────────────
 
-  async addFollower(input: { actorUri: string; inboxUrl: string; sharedInboxUrl: string | null; handle: string | null; followActivityId: string | null }) {
-    await this.deps.db
+  async isFollower(actorUri: string): Promise<boolean> {
+    const [row] = await this.deps.db
+      .select({ id: apFollowers.id })
+      .from(apFollowers)
+      .where(and(eq(apFollowers.siteId, this.deps.siteId), eq(apFollowers.actorUri, actorUri)))
+      .limit(1);
+    return !!row;
+  }
+
+  /**
+   * Record a follower. Idempotent: the same Follow again is `unchanged` (no
+   * second Accept is due); a new Follow from a known actor is `updated`. A new
+   * actor is refused with `limit` once the site, or the actor's host, has
+   * reached its cap.
+   */
+  async addFollower(
+    input: { actorUri: string; inboxUrl: string; sharedInboxUrl: string | null; handle: string | null; followActivityId: string | null },
+    limits: Partial<FollowerLimits> = {},
+  ): Promise<AddFollowerOutcome> {
+    const { perSite, perHost } = { ...DEFAULT_FOLLOWER_LIMITS, ...limits };
+    const [existing] = await this.deps.db
+      .select({ id: apFollowers.id, followActivityId: apFollowers.followActivityId })
+      .from(apFollowers)
+      .where(and(eq(apFollowers.siteId, this.deps.siteId), eq(apFollowers.actorUri, input.actorUri)))
+      .limit(1);
+    const set = { inboxUrl: input.inboxUrl, sharedInboxUrl: input.sharedInboxUrl, handle: input.handle, followActivityId: input.followActivityId };
+    if (existing) {
+      await this.deps.db
+        .update(apFollowers)
+        .set(set)
+        .where(and(eq(apFollowers.siteId, this.deps.siteId), eq(apFollowers.id, existing.id)));
+      return existing.followActivityId === input.followActivityId ? 'unchanged' : 'updated';
+    }
+    if (perSite > 0 || perHost > 0) {
+      const origin = new URL(input.actorUri).origin;
+      const [counts] = await this.deps.db
+        .select({
+          total: sql<number>`count(*)::int`,
+          host: sql<number>`count(*) filter (where ${apFollowers.actorUri} like ${`${origin.replace(/[\\%_]/g, (ch) => `\\${ch}`)}/%`})::int`,
+        })
+        .from(apFollowers)
+        .where(eq(apFollowers.siteId, this.deps.siteId));
+      if (perSite > 0 && Number(counts?.total ?? 0) >= perSite) return 'limit';
+      if (perHost > 0 && Number(counts?.host ?? 0) >= perHost) return 'limit';
+    }
+    const inserted = await this.deps.db
       .insert(apFollowers)
       .values({ siteId: this.deps.siteId, ...input, createdAt: this.now })
-      .onConflictDoUpdate({
-        target: [apFollowers.siteId, apFollowers.actorUri],
-        set: { inboxUrl: input.inboxUrl, sharedInboxUrl: input.sharedInboxUrl, handle: input.handle, followActivityId: input.followActivityId },
-      });
+      .onConflictDoNothing({ target: [apFollowers.siteId, apFollowers.actorUri] })
+      .returning({ id: apFollowers.id });
+    // Lost a race with the same actor's concurrent Follow: that one answers.
+    return inserted.length ? 'added' : 'unchanged';
   }
 
   async removeFollower(actorUri: string): Promise<boolean> {
@@ -341,19 +401,30 @@ export class ActivityPubService {
 
   // ── Outbox side ──────────────────────────────────────────────────────────
 
-  /** Record an activity and queue it for `inboxes`. Returns the activity row id. */
+  /**
+   * Record an activity and queue it for `inboxes`. Returns the activity row id.
+   * The activity and its deliveries are written together (one transaction
+   * where the driver has them) and the deliveries in chunks, so a large
+   * follower list can neither exceed a statement's parameter limit nor leave
+   * an activity without its deliveries — which `sync` would re-emit every tick.
+   */
   async emit(type: string, activity: Record<string, unknown>, inboxes: string[], isPublic = true): Promise<string> {
-    const [row] = await this.deps.db
-      .insert(apActivities)
-      .values({ siteId: this.deps.siteId, type, activity, public: isPublic, createdAt: this.now })
-      .returning({ id: apActivities.id });
-    if (inboxes.length) {
-      await this.deps.db
-        .insert(apDeliveries)
-        .values(inboxes.map((inboxUrl) => ({ siteId: this.deps.siteId, activityId: row!.id, inboxUrl, nextAttemptAt: this.now })))
-        .onConflictDoNothing();
-    }
-    return row!.id;
+    const work = async (db: Database) => {
+      const [row] = await db
+        .insert(apActivities)
+        .values({ siteId: this.deps.siteId, type, activity, public: isPublic, createdAt: this.now })
+        .returning({ id: apActivities.id });
+      const unique = [...new Set(inboxes)];
+      for (let i = 0; i < unique.length; i += DELIVERY_INSERT_CHUNK) {
+        await db
+          .insert(apDeliveries)
+          .values(unique.slice(i, i + DELIVERY_INSERT_CHUNK).map((inboxUrl) => ({ siteId: this.deps.siteId, activityId: row!.id, inboxUrl, nextAttemptAt: this.now })))
+          .onConflictDoNothing();
+      }
+      return row!.id;
+    };
+    const db = this.deps.db as Database & { transaction?: <T>(fn: (tx: Database) => Promise<T>) => Promise<T> };
+    return typeof db.transaction === 'function' ? db.transaction((tx) => work(tx)) : work(this.deps.db);
   }
 
   articleFor(s: ApSettingsView & { baseUrl: string }, conf: ApCollection, itemId: string, data: Record<string, unknown>, published: Date, updated: Date | null) {

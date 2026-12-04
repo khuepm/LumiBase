@@ -23,12 +23,22 @@ import { apFollowers } from '@lumibase/database';
 import type { AppEnv } from '../../env';
 import { requireSiteAdmin } from '../../middleware/site-admin';
 import { MemberError, memberErrorResponse } from '../members/errors';
-import { handleInbox, type Fetcher } from './federation';
-import { AP_CONTENT_TYPE, ActivityPubService, apSettingsSchema } from './service';
+import { withActivityPubInboxRateLimit } from '../../middleware/activitypub-rate-limit';
+import { DEFAULT_FETCH_PER_HOST, handleInbox, readCappedText, type Fetcher } from './federation';
+import { AP_CONTENT_TYPE, ActivityPubService, DEFAULT_FOLLOWER_LIMITS, apSettingsSchema } from './service';
 
 type C = Context<AppEnv>;
 
 const MAX_INBOX_BYTES = 256 * 1024;
+
+function envInt(c: C, name: 'LUMIBASE_AP_FETCH_PER_HOST' | 'LUMIBASE_AP_MAX_FOLLOWERS' | 'LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST', fallback: number): number {
+  const raw = c.env?.[name] ?? (typeof process !== 'undefined' ? process.env?.[name] : undefined);
+  if (raw === undefined || raw === '') return fallback;
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+const tooLarge = (c: C) => c.json({ errors: [{ code: 'TOO_LARGE', message: 'Payload too large.' }] }, 413);
 
 /** Test seam: outbound fetcher for actor lookups (defaults to the SSRF-guarded fetch). */
 let inboxFetcher: Fetcher | undefined;
@@ -103,14 +113,17 @@ activityPubPublicRouter.get(
 
 activityPubPublicRouter.post(
   '/inbox',
+  withActivityPubInboxRateLimit(),
   h(async (c) => {
     const svc = service(c);
     const settings = await svc.active();
     const length = Number(c.req.header('content-length') ?? 0);
-    if (length > MAX_INBOX_BYTES) return c.json({ errors: [{ code: 'TOO_LARGE', message: 'Payload too large.' }] }, 413);
-    const body = await c.req.text();
-    if (body.length > MAX_INBOX_BYTES) return c.json({ errors: [{ code: 'TOO_LARGE', message: 'Payload too large.' }] }, 413);
+    if (length > MAX_INBOX_BYTES) return tooLarge(c);
+    // Capped while streaming: a chunked body is never buffered past the limit.
+    const body = await readCappedText(c.req.raw.body, MAX_INBOX_BYTES);
+    if (body === null) return tooLarge(c);
     const url = new URL(c.req.url);
+    const runtime = c.get('runtime');
     const outcome = await handleInbox({
       service: svc,
       baseUrl: settings.baseUrl,
@@ -119,9 +132,18 @@ activityPubPublicRouter.post(
       getHeader: (name) => c.req.header(name) ?? null,
       body,
       fetcher: inboxFetcher,
-      cache: c.get('runtime')?.cache,
+      cache: runtime?.cache,
+      rateLimiter: runtime?.rateLimiter,
+      fetchPerHost: envInt(c, 'LUMIBASE_AP_FETCH_PER_HOST', DEFAULT_FETCH_PER_HOST),
+      limits: {
+        perSite: envInt(c, 'LUMIBASE_AP_MAX_FOLLOWERS', DEFAULT_FOLLOWER_LIMITS.perSite),
+        perHost: envInt(c, 'LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST', DEFAULT_FOLLOWER_LIMITS.perHost),
+      },
     });
     if (outcome.status === 202) return c.body(null, 202);
+    if (outcome.status === 503) {
+      return c.json({ errors: [{ code: outcome.reason, message: 'Try again later.' }] }, 503, { 'retry-after': String(outcome.retryAfterSeconds) });
+    }
     return c.json({ errors: [{ code: outcome.reason, message: 'Request refused.' }] }, outcome.status);
   }),
 );

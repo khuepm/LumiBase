@@ -1,0 +1,322 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Hono } from 'hono';
+import { and, eq, sql } from 'drizzle-orm';
+import { MemoryCacheProvider, MemoryRateLimiter, type KeyProvider } from '@lumibase/runtime';
+import { apActivities, apDeliveries, apFollowers, sites, type Database } from '@lumibase/database';
+import type { AppEnv } from '../../../env';
+import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
+import { generateActorKeyPair, signRequest } from '../http-signature';
+import { fetchActor, runDeliveryTick, type Fetcher } from '../federation';
+import { activityPubPublicRouter, setActivityPubFetcherForTests } from '../routes';
+import { ActivityPubService } from '../service';
+
+/**
+ * Resource-abuse regressions for the public ActivityPub surface (PR #1103
+ * security hardening), on real PostgreSQL with every outbound request
+ * answered by an in-process stub — nothing here reaches a real host.
+ *
+ *  - the inbox does every cheap check (Date, Digest, signed headers, keyId
+ *    shape, actor/keyId origin, activity relevance) before it fetches the
+ *    signer's key, caches failed fetches, and spends a per-remote-host budget;
+ *  - request and actor bodies are capped while streaming, not after buffering;
+ *  - a follower's inboxes must be on the actor's own origin, Follow is
+ *    idempotent and replay-proof, followers are capped per site and per host,
+ *    and the stored Accept does not embed the sender's body;
+ *  - the delivery tick is fair across sites and bounded per remote host.
+ */
+
+const A = 'site_ap_abuse_a';
+const B = 'site_ap_abuse_b';
+const BASE = 'https://blog.example.com';
+const SELF = `${BASE}/api/ap/actor`;
+const keys: KeyProvider = {
+  getActiveKey: async () => ({ keyId: 'v1', key: Buffer.alloc(32, 5).toString('base64') }),
+  getKey: async () => Buffer.alloc(32, 5).toString('base64'),
+  listKeys: async () => [],
+};
+
+describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse bounds', () => {
+  let db: Database;
+  let cache: MemoryCacheProvider;
+  let limiter: MemoryRateLimiter;
+  let pair: { publicKeyPem: string; privateKeyPem: string };
+  /** Outbound GETs (actor/key fetches) the stub saw, by URL. */
+  let gets: string[] = [];
+  /** Actor documents the stub serves, by URL. */
+  let actors: Map<string, Record<string, unknown>>;
+  let env: Record<string, string>;
+
+  const stub: Fetcher = async (url, init) => {
+    if ((init.method ?? 'GET') === 'GET') {
+      gets.push(url);
+      const doc = actors.get(url);
+      return doc ? Response.json(doc) : new Response('gone', { status: 410 });
+    }
+    return new Response(null, { status: 202 });
+  };
+
+  function actorDoc(id: string, extra: Record<string, unknown> = {}) {
+    return {
+      id, type: 'Person', preferredUsername: id.split('/').pop(), inbox: `${id}/inbox`,
+      endpoints: { sharedInbox: `${new URL(id).origin}/inbox` },
+      publicKey: { id: `${id}#main-key`, owner: id, publicKeyPem: pair.publicKeyPem },
+      ...extra,
+    };
+  }
+  function serve(id: string, extra: Record<string, unknown> = {}) {
+    actors.set(id, actorDoc(id, extra));
+    return id;
+  }
+
+  function app(siteId: string, ip: string | undefined = '203.0.113.7') {
+    const root = new Hono<AppEnv>();
+    root.use('*', async (c, next) => {
+      c.set('db', db);
+      c.set('siteId', siteId);
+      c.set('runtime', { cache, keys, rateLimiter: limiter } as never);
+      if (ip) c.set('ip', ip);
+      await next();
+    });
+    root.route('/api/ap', activityPubPublicRouter);
+    return root;
+  }
+
+  async function signed(activity: Record<string, unknown>, opts: { keyId: string; date?: Date; digest?: string }): Promise<{ body: string; headers: Record<string, string> }> {
+    const body = JSON.stringify(activity);
+    const headers = await signRequest({ method: 'POST', url: `${BASE}/api/ap/inbox`, body, keyId: opts.keyId, privateKeyPem: pair.privateKeyPem, date: opts.date });
+    if (opts.digest) headers.digest = opts.digest;
+    return { body, headers: { ...headers, 'content-type': 'application/activity+json' } };
+  }
+  async function post(siteId: string, req: { body: string; headers: Record<string, string> }) {
+    const res = await app(siteId).request(`${BASE}/api/ap/inbox`, { method: 'POST', headers: req.headers, body: req.body }, env);
+    return res.status;
+  }
+  const follow = (actor: string, n = 1) => ({ '@context': 'https://www.w3.org/ns/activitystreams', id: `${actor}#follow-${n}`, type: 'Follow', actor, object: SELF });
+
+  async function enable(siteId = A) {
+    await new ActivityPubService({ db, siteId, keys }).updateSettings({ enabled: true, baseUrl: BASE, handle: 'news', collections: [] });
+  }
+  const followerRows = (siteId = A) => db.select().from(apFollowers).where(eq(apFollowers.siteId, siteId));
+  const accepts = (siteId = A) =>
+    db.select().from(apActivities).where(and(eq(apActivities.siteId, siteId), eq(apActivities.type, 'Accept')));
+
+  beforeAll(async () => {
+    db = await connectDbIntegration('activitypub-abuse');
+    pair = await generateActorKeyPair();
+  });
+  afterAll(async () => {
+    if (db) await db.delete(sites).where(sql`${sites.id} in (${A}, ${B})`).catch(() => undefined);
+    setActivityPubFetcherForTests(undefined);
+  });
+  beforeEach(async () => {
+    cache = new MemoryCacheProvider();
+    limiter = new MemoryRateLimiter();
+    gets = [];
+    actors = new Map();
+    env = {};
+    setActivityPubFetcherForTests(stub);
+    await db.delete(sites).where(sql`${sites.id} in (${A}, ${B})`);
+    for (const siteId of [A, B]) {
+      await db.insert(sites).values({ organizationId: sql`(SELECT id FROM lumibase_organizations WHERE slug = 'default')`, id: siteId, name: siteId });
+    }
+    await enable(A);
+  });
+  afterEach(() => setActivityPubFetcherForTests(undefined));
+
+  // ── Finding 1: nothing is fetched before the cheap checks ──────────────────
+
+  it('fetches nothing for a request that fails a check needing no network', async () => {
+    const alice = serve('https://social.example/users/alice');
+    const keyId = `${alice}#main-key`;
+    const cases: Array<[string, Promise<{ body: string; headers: Record<string, string> }>, number]> = [
+      ['stale Date', signed(follow(alice), { keyId, date: new Date(Date.now() - 60 * 60_000) }), 401],
+      ['wrong Digest', signed(follow(alice), { keyId, digest: 'SHA-256=AAAA' }), 401],
+      ['http keyId', signed(follow('http://social.example/users/alice'), { keyId: 'http://social.example/users/alice#main-key' }), 401],
+      ['keyId on another host than the actor', signed(follow(alice), { keyId: 'https://attacker.example/users/x#main-key' }), 401],
+      ['malformed keyId', signed(follow(alice), { keyId: 'https://' }), 401],
+      ['an activity this inbox ignores', signed({ id: `${alice}#like`, type: 'Like', actor: alice, object: `${BASE}/x` }, { keyId }), 202],
+      ['a Follow of somebody else', signed({ ...follow(alice), object: 'https://elsewhere.example/users/z' }, { keyId }), 202],
+      ['Delete of an actor that does not follow', signed({ id: `${alice}#delete`, type: 'Delete', actor: alice, object: alice }, { keyId }), 202],
+      ['Undo of a follow that does not exist', signed({ id: `${alice}#undo`, type: 'Undo', actor: alice, object: follow(alice) }, { keyId }), 202],
+    ];
+    for (const [label, req, status] of cases) {
+      expect({ label, status: await post(A, await req) }).toEqual({ label, status });
+    }
+    // Headers that do not cover digest are refused before the fetch too.
+    const partial = await signed(follow(alice), { keyId });
+    partial.headers.signature = partial.headers.signature!.replace('headers="(request-target) host date digest"', 'headers="(request-target) host date"');
+    expect(await post(A, partial)).toBe(401);
+    expect(gets).toEqual([]);
+    expect(await followerRows()).toEqual([]);
+  });
+
+  it('caches a failed actor fetch instead of re-fetching on every request', async () => {
+    const ghost = 'https://gone.example/users/ghost';
+    for (let i = 0; i < 4; i += 1) {
+      expect(await post(A, await signed(follow(ghost, i), { keyId: `${ghost}#main-key` }))).toBe(401);
+    }
+    expect(gets).toEqual([ghost]);
+  });
+
+  it('spends a bounded fetch budget per remote host', async () => {
+    env.LUMIBASE_AP_FETCH_PER_HOST = '3';
+    for (let i = 0; i < 8; i += 1) {
+      const actor = `https://many.example/users/u${i}`;
+      await post(A, await signed(follow(actor), { keyId: `${actor}#main-key` }));
+    }
+    expect(gets.length).toBe(3);
+    // Another host has its own budget.
+    const alice = serve('https://social.example/users/alice');
+    expect(await post(A, await signed(follow(alice), { keyId: `${alice}#main-key` }))).toBe(202);
+  });
+
+  it('caps the inbox body while reading it, not after buffering a chunked upload', async () => {
+    let pulled = 0;
+    const chunk = new Uint8Array(64 * 1024).fill(32);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulled >= 10 * 1024 * 1024) return controller.close();
+        pulled += chunk.length;
+        controller.enqueue(chunk);
+      },
+    });
+    const req = new Request(`${BASE}/api/ap/inbox`, { method: 'POST', body: stream, headers: { 'content-type': 'application/activity+json' }, duplex: 'half' } as RequestInit);
+    const res = await app(A).request(req, undefined, env);
+    expect(res.status).toBe(413);
+    expect(pulled).toBeLessThanOrEqual(512 * 1024);
+  });
+
+  it('caps a remote actor document while streaming it', async () => {
+    let pulled = 0;
+    const chunk = new Uint8Array(64 * 1024).fill(32);
+    const huge: Fetcher = async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (pulled >= 20 * 1024 * 1024) return controller.close();
+            pulled += chunk.length;
+            controller.enqueue(chunk);
+          },
+        }),
+        { status: 200 },
+      );
+    expect(await fetchActor('https://huge.example/users/a', { fetcher: huge, cache })).toBeNull();
+    expect(pulled).toBeLessThanOrEqual(2 * 1024 * 1024);
+  });
+
+  it('applies a per-IP limit to the inbox, and skips it when the IP is unknown', async () => {
+    env.LUMIBASE_AP_INBOX_RATE_LIMIT = '3';
+    const alice = serve('https://social.example/users/alice');
+    const statuses: number[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      const req = await signed({ id: `${alice}#like-${i}`, type: 'Like', actor: alice, object: `${BASE}/x` }, { keyId: `${alice}#main-key` });
+      statuses.push((await app(A).request(`${BASE}/api/ap/inbox`, { method: 'POST', headers: req.headers, body: req.body }, env)).status);
+    }
+    expect(statuses).toEqual([202, 202, 202, 429, 429]);
+    // Unknown client IP: one shared bucket would let anyone lock the inbox for every site.
+    for (let i = 0; i < 5; i += 1) {
+      const req = await signed({ id: `${alice}#like-u${i}`, type: 'Like', actor: alice, object: `${BASE}/x` }, { keyId: `${alice}#main-key` });
+      expect((await app(A, 'unknown').request(`${BASE}/api/ap/inbox`, { method: 'POST', headers: req.headers, body: req.body }, env)).status).toBe(202);
+    }
+  });
+
+  // ── Finding 2: follower-driven amplification ─────────────────────────────
+
+  it('refuses a follower whose inbox is on another origin than the actor', async () => {
+    const attacker = serve('https://attacker.example/users/a', { inbox: 'https://victim.example/inbox', endpoints: { sharedInbox: 'https://victim.example/shared' } });
+    expect(await post(A, await signed(follow(attacker), { keyId: `${attacker}#main-key` }))).toBe(401);
+    expect(await followerRows()).toEqual([]);
+    expect(await db.select().from(apDeliveries).where(eq(apDeliveries.siteId, A))).toEqual([]);
+    // A cross-origin sharedInbox alone is dropped; the actor's own inbox is used.
+    const mixed = serve('https://mixed.example/users/m', { endpoints: { sharedInbox: 'https://victim.example/shared' } });
+    expect(await post(A, await signed(follow(mixed), { keyId: `${mixed}#main-key` }))).toBe(202);
+    expect(await followerRows()).toMatchObject([{ actorUri: mixed, inboxUrl: `${mixed}/inbox`, sharedInboxUrl: null }]);
+  });
+
+  it('accepts a replayed or repeated Follow once', async () => {
+    const alice = serve('https://social.example/users/alice');
+    const req = await signed(follow(alice), { keyId: `${alice}#main-key` });
+    expect(await post(A, req)).toBe(202);
+    expect(await post(A, req)).toBe(202); // byte-identical replay inside the Date window
+    expect(await post(A, await signed(follow(alice), { keyId: `${alice}#main-key` }))).toBe(202); // same Follow id, re-signed
+    expect(await accepts()).toHaveLength(1);
+    expect(await db.select().from(apDeliveries).where(eq(apDeliveries.siteId, A))).toHaveLength(1);
+    // A new Follow (a real re-follow gets a new id) is accepted again.
+    expect(await post(A, await signed(follow(alice, 2), { keyId: `${alice}#main-key` }))).toBe(202);
+    expect(await accepts()).toHaveLength(2);
+    expect(await followerRows()).toHaveLength(1);
+  });
+
+  it('caps followers per remote host and per site', async () => {
+    env.LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST = '2';
+    env.LUMIBASE_AP_MAX_FOLLOWERS = '3';
+    const sameHost = [0, 1, 2].map((i) => serve(`https://farm.example/users/u${i}`));
+    const statuses = [];
+    for (const a of sameHost) statuses.push(await post(A, await signed(follow(a), { keyId: `${a}#main-key` })));
+    expect(statuses).toEqual([202, 202, 403]);
+    const other = [serve('https://one.example/users/o'), serve('https://two.example/users/t')];
+    expect(await post(A, await signed(follow(other[0]!), { keyId: `${other[0]}#main-key` }))).toBe(202);
+    expect(await post(A, await signed(follow(other[1]!), { keyId: `${other[1]}#main-key` }))).toBe(403);
+    expect(await followerRows()).toHaveLength(3);
+    // An existing follower re-following is not counted against the cap.
+    expect(await post(A, await signed(follow(sameHost[0]!, 9), { keyId: `${sameHost[0]}#main-key` }))).toBe(202);
+    // The cap is per site.
+    await enable(B);
+    expect(await post(B, await signed(follow(sameHost[2]!), { keyId: `${sameHost[2]}#main-key` }))).toBe(202);
+  });
+
+  it('does not store the sender\'s Follow body inside the Accept', async () => {
+    const alice = serve('https://social.example/users/alice');
+    const padded = { ...follow(alice), padding: 'x'.repeat(200 * 1024) };
+    expect(await post(A, await signed(padded, { keyId: `${alice}#main-key` }))).toBe(202);
+    const [accept] = await accepts();
+    expect(JSON.stringify(accept!.activity).length).toBeLessThan(2048);
+    expect(accept!.activity).toMatchObject({ type: 'Accept', object: { id: padded.id, type: 'Follow', actor: alice, object: SELF } });
+  });
+
+  // ── Findings 2 + 3: delivery bounded per host, fair across sites ──────────
+
+  async function queue(siteId: string, inboxes: string[], at = new Date(Date.now() - 60_000)) {
+    const svc = new ActivityPubService({ db, siteId, keys, now: () => at });
+    return svc.emit('Create', { id: `${BASE}/x#${siteId}-${at.getTime()}`, type: 'Create' }, inboxes);
+  }
+
+  it('queues an activity for more inboxes than one INSERT can carry, all or nothing', async () => {
+    // 14k rows × 5 parameters is past Postgres' 65535-parameter statement limit.
+    const inboxes = Array.from({ length: 14_000 }, (_, i) => `https://h${i % 500}.example/u${i}/inbox`);
+    const id = await queue(A, inboxes);
+    const [n] = await db.select({ n: sql<number>`count(*)::int` }).from(apDeliveries).where(and(eq(apDeliveries.siteId, A), eq(apDeliveries.activityId, id)));
+    expect(n!.n).toBe(14_000);
+    expect(await db.select().from(apActivities).where(eq(apActivities.siteId, A))).toHaveLength(1);
+  }, 60_000);
+
+  it('stops delivering to a host that times out instead of burning the tick on it', async () => {
+    await queue(A, Array.from({ length: 40 }, (_, i) => `https://slow.example/u${i}/inbox`));
+    let posts = 0;
+    const timeouts: Fetcher = async () => {
+      posts += 1;
+      throw new Error('The operation was aborted due to timeout');
+    };
+    const out = await runDeliveryTick({ db, keys, fetcher: timeouts, budgetMs: 30_000 });
+    expect(posts).toBeLessThanOrEqual(5);
+    expect(out.retried).toBe(posts);
+    // Rows not attempted keep their attempt count.
+    const rows = await db.select().from(apDeliveries).where(eq(apDeliveries.siteId, A));
+    expect(rows.filter((r) => r.attempts === 0).length).toBe(40 - posts);
+  });
+
+  it('serves every site in a tick even when one site has a large backlog', async () => {
+    await enable(B);
+    await queue(A, Array.from({ length: 150 }, (_, i) => `https://big${i % 30}.example/u${i}/inbox`), new Date(Date.now() - 3_600_000));
+    await queue(B, ['https://small.example/inbox'], new Date(Date.now() - 1000));
+    const seen: string[] = [];
+    const ok: Fetcher = async (url) => {
+      seen.push(url);
+      return new Response(null, { status: 202 });
+    };
+    await runDeliveryTick({ db, keys, fetcher: ok, budgetMs: 30_000, batch: 100 });
+    expect(seen).toContain('https://small.example/inbox');
+    const [b] = await db.select().from(apDeliveries).where(eq(apDeliveries.siteId, B));
+    expect(b!.status).toBe('delivered');
+  });
+});

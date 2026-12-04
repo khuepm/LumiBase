@@ -119,7 +119,56 @@ export function parseSignatureHeader(raw: string | null | undefined): ParsedSign
   };
 }
 
-export type VerifyFailure = 'NO_SIGNATURE' | 'HEADERS_NOT_COVERED' | 'STALE_DATE' | 'BAD_DIGEST' | 'BAD_SIGNATURE' | 'UNSUPPORTED_ALGORITHM';
+export type VerifyFailure =
+  | 'NO_SIGNATURE'
+  | 'HEADERS_NOT_COVERED'
+  | 'STALE_DATE'
+  | 'BAD_DIGEST'
+  | 'BAD_SIGNATURE'
+  | 'UNSUPPORTED_ALGORITHM'
+  | 'BAD_KEY_ID';
+
+const MAX_KEY_ID_LENGTH = 2048;
+
+/** A keyId we are willing to dereference: an absolute https URL with a host and no credentials. */
+export function isFetchableKeyId(keyId: string): boolean {
+  if (keyId.length > MAX_KEY_ID_LENGTH || !keyId.startsWith('https://')) return false;
+  try {
+    const u = new URL(keyId);
+    return u.protocol === 'https:' && u.hostname.length > 0 && !u.username && !u.password;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Every check of an inbound signed request that needs no key: signature
+ * header present and well-formed, supported algorithm, required headers
+ * covered, `Date` inside the window, `Digest` matching the body, a fetchable
+ * keyId. Run BEFORE the signer's key is fetched — fetching is the expensive,
+ * outward-facing step, so a request that fails here costs no network.
+ */
+export async function precheckRequest(input: {
+  method: string;
+  getHeader: (name: string) => string | null;
+  body: string | null;
+  now?: number;
+}): Promise<{ ok: true; signature: ParsedSignature } | { ok: false; reason: VerifyFailure }> {
+  const parsed = parseSignatureHeader(input.getHeader('signature'));
+  if (!parsed) return { ok: false, reason: 'NO_SIGNATURE' };
+  if (parsed.algorithm && !['rsa-sha256', 'hs2019'].includes(parsed.algorithm.toLowerCase())) {
+    return { ok: false, reason: 'UNSUPPORTED_ALGORITHM' };
+  }
+  const required = input.method.toUpperCase() === 'POST' ? REQUIRED_POST : REQUIRED_GET;
+  if (required.some((h) => !parsed.headers.includes(h))) return { ok: false, reason: 'HEADERS_NOT_COVERED' };
+  const date = Date.parse(input.getHeader('date') ?? '');
+  if (!Number.isFinite(date) || Math.abs((input.now ?? Date.now()) - date) > MAX_CLOCK_SKEW_MS) return { ok: false, reason: 'STALE_DATE' };
+  if (input.body !== null) {
+    if ((input.getHeader('digest') ?? '') !== (await digestHeader(input.body))) return { ok: false, reason: 'BAD_DIGEST' };
+  }
+  if (!isFetchableKeyId(parsed.keyId)) return { ok: false, reason: 'BAD_KEY_ID' };
+  return { ok: true, signature: parsed };
+}
 
 /**
  * Verify an inbound request against the sender's public key. `getHeader` reads
@@ -133,18 +182,9 @@ export async function verifyRequest(input: {
   publicKeyPem: string;
   now?: number;
 }): Promise<{ ok: true } | { ok: false; reason: VerifyFailure }> {
-  const parsed = parseSignatureHeader(input.getHeader('signature'));
-  if (!parsed) return { ok: false, reason: 'NO_SIGNATURE' };
-  if (parsed.algorithm && !['rsa-sha256', 'hs2019'].includes(parsed.algorithm.toLowerCase())) {
-    return { ok: false, reason: 'UNSUPPORTED_ALGORITHM' };
-  }
-  const required = input.method.toUpperCase() === 'POST' ? REQUIRED_POST : REQUIRED_GET;
-  if (required.some((h) => !parsed.headers.includes(h))) return { ok: false, reason: 'HEADERS_NOT_COVERED' };
-  const date = Date.parse(input.getHeader('date') ?? '');
-  if (!Number.isFinite(date) || Math.abs((input.now ?? Date.now()) - date) > MAX_CLOCK_SKEW_MS) return { ok: false, reason: 'STALE_DATE' };
-  if (input.body !== null) {
-    if ((input.getHeader('digest') ?? '') !== (await digestHeader(input.body))) return { ok: false, reason: 'BAD_DIGEST' };
-  }
+  const pre = await precheckRequest(input);
+  if (!pre.ok) return pre;
+  const parsed = pre.signature;
   const text = signingString(parsed.headers, { method: input.method, path: input.path, get: input.getHeader });
   const der = pemBody(input.publicKeyPem);
   const signature = fromBase64(parsed.signature);
