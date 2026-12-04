@@ -33,6 +33,8 @@ export interface EmbeddingProvider {
   dimensions: number;
   /** Model id the vectors came from; store it next to every vector. */
   model: string;
+  /** Input tokens the provider reported for its last call; absent when it reports none. */
+  readonly lastUsageTokens?: number;
 }
 
 /**

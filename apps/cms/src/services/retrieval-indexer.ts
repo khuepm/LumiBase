@@ -59,6 +59,7 @@ export function createRetrievalIndexer(input: {
     db: input.db,
     ...(input.search ? { search: input.search } : { vectorStore: new PgVectorStore(input.db) }),
     embeddingCache: new PgEmbeddingCache(input.db),
+    ...(runtime.cache ? { cache: runtime.cache } : {}),
     configured: input.configured ?? new Set<string>(),
     policyFor: (siteId) => readRetrievalPolicy(input.db, siteId, input.env),
     embedderFor: async (siteId): Promise<ChunkEmbedder | null> => {
@@ -77,6 +78,7 @@ export function createRetrievalIndexer(input: {
         dimensions: provider.dimensions,
         destinationId: route.destinationId,
         embed: (texts: string[]) => provider.embed(texts),
+        reportedUsageTokens: () => provider.lastUsageTokens,
       }, budget);
     },
   };

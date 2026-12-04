@@ -2939,8 +2939,18 @@ export class ItemService {
         try {
           await this.deps.queue.enqueue('content-indexing', RETRIEVAL_RECONCILE_JOB, job);
         } catch (err) {
-          // Non-critical, like the search jobs: the next edit of an item reconciles it.
-          console.error('[item-service] retrieval batch enqueue failed', { collectionName, err: formatSafeError(err) });
+          // The items' `search:index` jobs already left retrieval to this job:
+          // fall back to one job per item so none is left unindexed.
+          console.error('[item-service] retrieval batch enqueue failed; enqueueing per item', {
+            collectionName, items: job.ids.length, err: formatSafeError(err),
+          });
+          for (const id of job.ids) {
+            try {
+              await this.deps.queue.enqueue('content-indexing', RETRIEVAL_RECONCILE_JOB, { ...job, ids: [id] });
+            } catch (itemErr) {
+              console.error('[item-service] retrieval enqueue failed', { collectionName, id, err: formatSafeError(itemErr) });
+            }
+          }
         }
       }
     }

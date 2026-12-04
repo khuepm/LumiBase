@@ -3,11 +3,12 @@
  * governed retrieval indexer, #1027).
  *
  * Every item write on a collection with retrievable text enqueues a reconcile
- * that may embed the item's chunks. The indexer (`retrieval-indexer.ts`) wraps
- * the resolved document embedder with {@link withEmbeddingQuota}, which charges
- * this quota BEFORE the provider is called and refuses the call when a counter
- * is over its limit. `embedding-quota.wiring.test.ts` pins that the indexer is
- * the only document-embedding call site and that it is budgeted.
+ * that may embed the item's chunks, and every hybrid retrieval request embeds
+ * its query. Both wrap the resolved embedder with {@link withEmbeddingQuota}:
+ * the indexer (`retrieval-indexer.ts`, document embedding) and
+ * `RetrievalService` (query embedding). The quota is charged BEFORE the
+ * provider is called and the call is refused when a counter is over its limit.
+ * `embedding-quota.wiring.test.ts` pins every embedding call site.
  *
  * Dimensions (platform ceilings from the environment; a site may tighten them
  * in its `aiEmbedding` setting, never raise them):
@@ -20,6 +21,9 @@
  * after with the provider-reported usage (the estimate where a count is
  * missing). Accounting that is unavailable FAILS CLOSED: the call is refused
  * with `AI_EMBEDDING_QUOTA_UNAVAILABLE` and the provider is not called.
+ * A limit of `0` (either dimension) is a kill switch: refused with no
+ * `retryAfterSeconds`, so deferred work is dropped rather than re-queued.
+ * Every refusal counts in `lumibase_ai_embedding_refusals_total`.
  *
  * Keys are `eq:{siteId}:…`, a prefix of their own (`dq:` decisions, `gq:`
  * generation), with the site id in colon-segment 2 so the Cloudflare counter
@@ -29,7 +33,9 @@ import { settings, type Database } from '@lumibase/database';
 import type { CacheProvider } from '@lumibase/runtime';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
+import { aiEmbeddingRefusalsTotal } from '../routes/metrics';
 import { readBound } from './decision-provider';
+import type { EmbedOptions } from './embedding-service';
 import { DAY_MS, HOUR_MS, secondsUntil, takeQuotaCounters } from './quota-ledger';
 
 /** `lumibase_settings` key holding a site's tighter embedding limits. */
@@ -157,6 +163,10 @@ export class EmbeddingQuotaLedger {
   ) {}
 
   async reserve(tokens: number): Promise<EmbeddingReservation> {
+    // A zero limit turns embedding off: waiting for the window cannot help.
+    if (this.quota.requestsPerHour === 0) {
+      throw new EmbeddingQuotaError('AI_EMBEDDING_QUOTA_EXCEEDED', 'AI embedding is disabled for this site (0 calls per hour).');
+    }
     if (tokens > this.quota.budgetPerDay) {
       throw new EmbeddingQuotaError(
         'AI_EMBEDDING_BUDGET_EXCEEDED',
@@ -207,26 +217,32 @@ export class EmbeddingQuotaLedger {
   }
 }
 
+export type EmbeddingOperation = 'document-embedding' | 'query-embedding';
+
 export interface EmbeddingBudget {
   /** The runtime's atomic counter. Missing → every call is refused (fail closed). */
   cache: CacheProvider | undefined;
   siteId: string;
+  /** Metric label only: both operations share the site's counters. */
+  operation?: EmbeddingOperation;
   /** Effective limits; read lazily so building an embedder never touches the database. */
   quota: () => Promise<EmbeddingQuota>;
   now?: () => number;
 }
 
-/** The budget of background indexing for one site: env ceilings tightened by the site setting. */
+/** The budget of one site: env ceilings tightened by the site setting. */
 export function embeddingBudgetForJob(input: {
   db: Database;
   siteId: string;
   cache: CacheProvider | undefined;
   env: Record<string, unknown> | undefined;
+  operation?: EmbeddingOperation;
 }): EmbeddingBudget {
   let pending: Promise<EmbeddingQuota> | undefined;
   return {
     cache: input.cache,
     siteId: input.siteId,
+    operation: input.operation ?? 'document-embedding',
     quota: () => {
       pending ??= readEmbeddingSettings(input.db, input.siteId)
         .then((site) => effectiveEmbeddingQuota(embeddingQuotaFromEnv(input.env), site))
@@ -240,20 +256,40 @@ export function embeddingBudgetForJob(input: {
   };
 }
 
-const utf8Bytes = (value: string) => new TextEncoder().encode(value).length;
+/** ASCII characters per token assumed when reserving (settlement uses the provider's count when it reports one). */
+const RESERVE_ASCII_PER_TOKEN = 4;
 
-/** Bytes per token assumed when reserving (settlement uses the provider's count when it reports one). */
-const RESERVE_BYTES_PER_TOKEN = 4;
-
-/** Tokens reserved before an embedding call: every input text plus a small per-input overhead. */
+/**
+ * Tokens reserved before an embedding call: ASCII at 4 characters per token,
+ * every other character (Vietnamese, CJK, emoji…) as a whole token, plus a
+ * small per-input overhead. Conservative for non-Latin text, where a byte
+ * count divided by 4 undercounts.
+ */
 export function estimateEmbeddingTokens(texts: readonly string[]): number {
-  return texts.reduce((sum, text) => sum + Math.ceil(utf8Bytes(text) / RESERVE_BYTES_PER_TOKEN) + 1, 0);
+  let total = 0;
+  for (const text of texts) {
+    let ascii = 0;
+    let other = 0;
+    for (const ch of text) {
+      if (ch.codePointAt(0)! < 0x80) ascii += 1;
+      else other += 1;
+    }
+    total += Math.ceil(ascii / RESERVE_ASCII_PER_TOKEN) + other + 1;
+  }
+  return total;
 }
 
 export interface BudgetableEmbedder {
-  embed(texts: string[]): Promise<number[][]>;
+  embed(texts: string[], options?: EmbedOptions): Promise<number[][]>;
   /** Tokens the provider reported for its last call, when it reports any. */
-  lastUsageTokens?(): number | undefined;
+  reportedUsageTokens?(): number | undefined;
+}
+
+function countRefusal(err: unknown, budget: EmbeddingBudget): never {
+  if (err instanceof EmbeddingQuotaError) {
+    aiEmbeddingRefusalsTotal.inc({ code: err.code, operation: budget.operation ?? 'document-embedding' });
+  }
+  throw err;
 }
 
 /**
@@ -265,21 +301,26 @@ export interface BudgetableEmbedder {
 export function withEmbeddingQuota<T extends BudgetableEmbedder>(embedder: T, budget: EmbeddingBudget): T {
   return {
     ...embedder,
-    embed: async (texts: string[]) => {
+    embed: async (texts: string[], options?: EmbedOptions) => {
       if (texts.length === 0) return [];
-      if (!budget.cache) throw unavailable();
-      const quota = await budget.quota();
-      const ledger = new EmbeddingQuotaLedger(budget.cache, budget.siteId, quota, budget.now);
-      const reservation = await ledger.reserve(estimateEmbeddingTokens(texts));
+      let reservation: EmbeddingReservation;
+      try {
+        if (!budget.cache) throw unavailable();
+        const quota = await budget.quota();
+        const ledger = new EmbeddingQuotaLedger(budget.cache, budget.siteId, quota, budget.now);
+        reservation = await ledger.reserve(estimateEmbeddingTokens(texts));
+      } catch (err) {
+        countRefusal(err, budget);
+      }
       let vectors: number[][];
       try {
-        vectors = await embedder.embed(texts);
+        vectors = await embedder.embed(texts, options);
       } catch (err) {
         // The request may have been billed: keep the charge.
         await reservation.settle(reservation.reservedTokens);
         throw err;
       }
-      await reservation.settle(embedder.lastUsageTokens?.() || reservation.reservedTokens);
+      await reservation.settle(embedder.reportedUsageTokens?.() || reservation.reservedTokens);
       return vectors;
     },
   };

@@ -6,7 +6,9 @@ import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpe
 import { RETRIEVAL_RECONCILE_JOB, registerContentIndexingWorker } from '../content-indexing-worker';
 import { itemServiceForSystem } from '../item-service-factory';
 import {
+  MAX_CHUNKS_PER_FIELD,
   MAX_CHUNKS_PER_ITEM,
+  MAX_CHUNKS_PER_RECONCILE,
   MAX_INDEXED_FIELDS_PER_ITEM,
   MAX_TEXTS_PER_EMBED_REQUEST,
   reconcileRetrievalItem,
@@ -247,6 +249,30 @@ describe.skipIf(!hasDbIntegrationUrl)('retrieval document embedding cost control
     expect(search.indexes.get(retrievalIndexName(SITE, 'articles'))!.size).toBe(2);
   });
 
+  it('embeds and writes a batch larger than MAX_CHUNKS_PER_RECONCILE in bounded groups', async () => {
+    const ids: string[] = [];
+    for (let n = 0; n < 17; n += 1) {
+      const body = Array.from({ length: 64 }, (_, p) => `Item ${n} paragraph ${p}.`.padEnd(1100, '.')).join('\n\n');
+      ids.push(await addItem({ title: Array.from({ length: 64 }, (_, p) => `Title ${n} part ${p}.`.padEnd(1100, '.')).join('\n\n'), body }));
+    }
+    const deps = indexer();
+    const write = deps.search!.index.bind(deps.search!);
+    let largestWrite = 0;
+    deps.search!.index = async (index, documents) => {
+      largestWrite = Math.max(largestWrite, documents.length);
+      return write(index, documents);
+    };
+    const result = await reconcileRetrievalItems(deps, SITE, 'articles', ids);
+    expect(result.deferred).toBeNull();
+    const docs = [...search.indexes.get(retrievalIndexName(SITE, 'articles'))!.values()];
+    // Two fields of MAX_CHUNKS_PER_FIELD chunks each, 17 items: more than one group.
+    expect(docs).toHaveLength(17 * 2 * MAX_CHUNKS_PER_FIELD);
+    expect(17 * 2 * MAX_CHUNKS_PER_FIELD).toBeGreaterThan(MAX_CHUNKS_PER_RECONCILE);
+    expect(docs.every((d) => typeof d.vectorVersion === 'string')).toBe(true);
+    for (const call of calls) expect(call.texts.length).toBeLessThanOrEqual(MAX_TEXTS_PER_EMBED_REQUEST);
+    expect(largestWrite).toBeLessThanOrEqual(MAX_CHUNKS_PER_ITEM);
+  });
+
   it('sends an identical text once, even across items', async () => {
     const a = await addItem({ title: 'Same boilerplate', body: 'First' });
     const b = await addItem({ title: 'Same boilerplate', body: 'Second' });
@@ -273,24 +299,33 @@ describe.skipIf(!hasDbIntegrationUrl)('retrieval document embedding cost control
   it('acks a refused job and re-enqueues it once, delayed to the window reset, instead of failing it', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const id = await addItem({ title: 'Deferred article' });
-    const worker = workerWith(indexer({ AI_SITE_EMBEDDING_REQUESTS_PER_HOUR: '0' }));
+    const worker = workerWith(indexer({ AI_SITE_EMBEDDING_REQUESTS_PER_HOUR: '1' }));
+    // Another item spends the hour's only call.
+    const spender = await addItem({ title: 'Spends the hour' });
+    await worker.run('search:remove', { siteId: SITE, collection: 'articles', id: spender });
+    calls.length = 0;
     await expect(worker.run('search:remove', { siteId: SITE, collection: 'articles', id })).resolves.toBeUndefined();
     expect(calls).toHaveLength(0);
     expect(worker.enqueued).toEqual([{
-      name: RETRIEVAL_RECONCILE_JOB, data: { siteId: SITE, collection: 'articles', ids: [id] }, delay: expect.any(Number),
+      name: RETRIEVAL_RECONCILE_JOB, data: { siteId: SITE, collection: 'articles', ids: [id], attempt: 1 }, delay: expect.any(Number),
     }]);
     expect(worker.enqueued[0]!.delay!).toBeGreaterThan(0);
     expect(worker.enqueued[0]!.delay!).toBeLessThanOrEqual(3_600_000);
-    expect(warn.mock.calls.some(([msg, meta]) => String(msg).includes('deferred')
-      && (meta as { code?: string }).code === 'AI_EMBEDDING_QUOTA_EXCEEDED')).toBe(true);
-    // Nothing written for the item while refused.
-    expect(search.indexes.get(retrievalIndexName(SITE, 'articles'))?.size ?? 0).toBe(0);
+    expect(warn.mock.calls.some(([msg, meta]) => String(msg).includes('refused by the site budget')
+      && (meta as { code?: string; outcome?: string }).code === 'AI_EMBEDDING_QUOTA_EXCEEDED'
+      && (meta as { outcome?: string }).outcome === 'requeued')).toBe(true);
+    // The current revision is written lexically while its vectors are refused.
+    const refusedDocs = [...search.indexes.get(retrievalIndexName(SITE, 'articles'))!.values()].filter((d) => d.item === id);
+    expect(refusedDocs).toHaveLength(1);
+    expect(refusedDocs[0]!.vectorVersion).toBeNull();
 
     // Later, with budget again, the deferred job indexes the item.
     const later = workerWith(indexer());
     await later.run(RETRIEVAL_RECONCILE_JOB, worker.enqueued[0]!.data);
     expect(calls).toHaveLength(1);
-    expect(search.indexes.get(retrievalIndexName(SITE, 'articles'))!.size).toBe(1);
+    const filled = [...search.indexes.get(retrievalIndexName(SITE, 'articles'))!.values()].filter((d) => d.item === id);
+    expect(filled).toHaveLength(1);
+    expect(typeof filled[0]!.vectorVersion).toBe('string');
     expect(later.enqueued).toEqual([]);
     warn.mockRestore();
   });

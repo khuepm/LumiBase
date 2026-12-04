@@ -6,11 +6,13 @@
  */
 
 import { retrievalEmbeddings, type Database } from '@lumibase/database';
-import { and, eq, inArray, notInArray } from 'drizzle-orm';
+import { and, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import type { EmbeddingCache, EmbeddingCacheEntry } from './retrieval-index';
 
 /** Ids per `IN (…)` list: one bound parameter each. */
 const LOAD_CHUNK = 500;
+/** Rows per multi-row upsert. */
+const STORE_CHUNK = 64;
 
 export class PgEmbeddingCache implements EmbeddingCache {
   constructor(private readonly db: Database) {}
@@ -36,25 +38,27 @@ export class PgEmbeddingCache implements EmbeddingCache {
   }
 
   async store(siteId: string, entries: readonly EmbeddingCacheEntry[]): Promise<void> {
-    for (const entry of entries) {
-      const row = {
-        id: entry.id,
-        siteId,
-        collection: entry.collection,
-        itemId: entry.itemId,
-        contentHash: entry.contentHash,
-        vectorVersion: entry.vectorVersion,
-        embedding: entry.embedding,
-        updatedAt: new Date(),
-      };
+    const now = new Date();
+    const rows = entries.map((entry) => ({
+      id: entry.id,
+      siteId,
+      collection: entry.collection,
+      itemId: entry.itemId,
+      contentHash: entry.contentHash,
+      vectorVersion: entry.vectorVersion,
+      embedding: entry.embedding,
+      updatedAt: now,
+    }));
+    for (let at = 0; at < rows.length; at += STORE_CHUNK) {
       await this.db
         .insert(retrievalEmbeddings)
-        .values(row)
+        .values(rows.slice(at, at + STORE_CHUNK))
         .onConflictDoUpdate({
           target: [retrievalEmbeddings.siteId, retrievalEmbeddings.id],
           set: {
-            collection: row.collection, itemId: row.itemId, contentHash: row.contentHash,
-            vectorVersion: row.vectorVersion, embedding: row.embedding, updatedAt: row.updatedAt,
+            collection: sql`excluded."collection"`, itemId: sql`excluded."item_id"`,
+            contentHash: sql`excluded."content_hash"`, vectorVersion: sql`excluded."vector_version"`,
+            embedding: sql`excluded."embedding"`, updatedAt: sql`excluded."updated_at"`,
           },
         });
     }

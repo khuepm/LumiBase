@@ -35,7 +35,8 @@ import {
   resolveRerank,
   type AiCallScope,
 } from './ai-provider-resolution';
-import type { EmbeddingProvider } from './embedding-service';
+import { embeddingBudgetForJob, isEmbeddingQuotaError, withEmbeddingQuota } from './embedding-quota';
+import type { EmbedOptions, EmbeddingProvider } from './embedding-service';
 import type { CompiledPermission } from './permission-service';
 import type { VectorCandidateQuery } from './retrieval-vector-store';
 import {
@@ -94,7 +95,7 @@ export interface RetrievalResult {
     mode: RetrievalMode;
     reranked: boolean;
     /** Why a requested hybrid search or rerank did not happen. */
-    degraded?: Array<'query-embedding-unavailable' | 'query-transfer-denied' | 'rerank-unavailable' | 'rerank-transfer-denied'>;
+    degraded?: Array<'query-embedding-unavailable' | 'query-embedding-quota' | 'query-transfer-denied' | 'rerank-unavailable' | 'rerank-transfer-denied'>;
     /** Only for an unrestricted caller. */
     diagnostics?: RetrievalDiagnostics;
   };
@@ -379,7 +380,30 @@ export class RetrievalService {
       degraded.push('query-transfer-denied');
       return null;
     }
-    const [vector] = await provider.embed([query], { inputType: 'query' });
+    // Charged to the site's embedding budget before the provider is called.
+    // A refusal (or unavailable accounting) answers lexically: no call is made.
+    const budgeted = this.deps.ai && !preset
+      ? withEmbeddingQuota({
+          model: provider.model,
+          dimensions: provider.dimensions,
+          embed: (texts: string[], options?: EmbedOptions) => provider.embed(texts, options),
+          reportedUsageTokens: () => ('lastUsageTokens' in provider ? provider.lastUsageTokens : undefined),
+        }, embeddingBudgetForJob({
+          db: this.deps.db,
+          siteId: this.deps.siteId,
+          cache: this.deps.ai.ctx.runtime?.cache,
+          env: this.deps.ai.env,
+          operation: 'query-embedding',
+        }))
+      : provider;
+    let vector: number[] | undefined;
+    try {
+      [vector] = await budgeted.embed([query], { inputType: 'query' });
+    } catch (err) {
+      if (!isEmbeddingQuotaError(err)) throw err;
+      degraded.push('query-embedding-quota');
+      return null;
+    }
     return {
       vector: vector!,
       embedder: embedderName(provider.model, provider.dimensions),

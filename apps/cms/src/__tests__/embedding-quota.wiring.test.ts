@@ -11,11 +11,12 @@ import { describe, expect, it } from 'vitest';
  * Pins:
  *  1. the only place that resolves a `document-embedding` provider is the
  *     retrieval indexer, and it wraps that provider with `withEmbeddingQuota`;
- *  2. the only places that resolve ANY embedding provider are listed, so a new
- *     embedding call site fails here until it is budgeted and listed. Query
- *     embedding (`retrieval-service.ts`) is listed as not yet budgeted: it is
- *     part of the #1125 reconciliation (every paid call behind a budget);
- *  3. embedding providers are only constructed by the provider seam.
+ *  2. the only places that resolve ANY embedding provider are listed, and each
+ *     wraps what it resolved with `withEmbeddingQuota`: the indexer (document
+ *     embedding) and `RetrievalService` (query embedding);
+ *  3. every `.embed(` call in production code is pinned: a new one fails here
+ *     until it is budgeted and listed;
+ *  4. embedding providers are only constructed by the provider seam.
  */
 function listSourceFiles(dir: string): string[] {
   const out: string[] = [];
@@ -59,9 +60,32 @@ describe('document embedding budget wiring', () => {
     expect(codeFilesMatching(/\bresolveEmbedding(Provider)?\s*\(/)).toEqual([
       'services/ai-provider-resolution.ts',
       'services/retrieval-indexer.ts',
-      // Query embedding, one text per retrieval request: not budgeted yet (#1125 reconciliation).
       'services/retrieval-service.ts',
     ]);
+  });
+
+  it('query embedding is budgeted before the provider is called', () => {
+    const service = code(sources.find((f) => f.rel === 'services/retrieval-service.ts')!.source);
+    expect(service).toMatch(/withEmbeddingQuota\(\{[\s\S]*?embed: \(texts: string\[\], options\?: EmbedOptions\) => provider\.embed\(texts, options\)[\s\S]*?\}, embeddingBudgetForJob\(\{[\s\S]*?operation: 'query-embedding'/);
+    expect(service.match(/\.embed\(/g)).toHaveLength(2); // the wrapped provider and the budgeted call
+    expect(service).toMatch(/await budgeted\.embed\(\[query\]/);
+  });
+
+  it('every .embed( call in production code is pinned', () => {
+    const counts = Object.fromEntries(sources
+      .map((f) => [f.rel, (code(f.source).match(/\.embed\(/g) ?? []).length] as const)
+      .filter(([, n]) => n > 0));
+    expect(counts).toEqual({
+      // The provider seam: calls the vendor client inside the wrapper it hands out.
+      'services/ai-provider-resolution.ts': 1,
+      // The budget wrapper itself: the inner call after the reservation.
+      'services/embedding-quota.ts': 1,
+      // The indexer's batches go through the budgeted embedder (`embedChunksWithinBudget`).
+      'services/retrieval-index.ts': 1,
+      // Wrapped in `withEmbeddingQuota` (test 1).
+      'services/retrieval-indexer.ts': 1,
+      'services/retrieval-service.ts': 2,
+    });
   });
 
   it('embedding providers are only built by the provider seam', () => {

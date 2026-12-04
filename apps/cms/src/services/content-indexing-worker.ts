@@ -1,4 +1,5 @@
 import {
+  type CacheProvider,
   searchIndexName,
   defaultIndexSettings,
   type QueueProvider,
@@ -8,7 +9,8 @@ import { collections, items, scopeSite, type Database } from '@lumibase/database
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq } from 'drizzle-orm';
 import { buildSearchDocument } from './search-document';
-import { MAX_RECONCILE_BATCH, type ReconcileBatchResult, type RetrievalIndexerDeps } from './retrieval-index';
+import { retrievalEmbeddingDeferralsTotal } from '../routes/metrics';
+import { MAX_RECONCILE_BATCH, sha256Hex, type ReconcileBatchResult, type RetrievalIndexerDeps } from './retrieval-index';
 import { reconcileItemsInUsageScope } from './retrieval-indexer';
 
 /**
@@ -47,6 +49,8 @@ export interface RetrievalReconcileJob {
   siteId: string;
   collection: string;
   ids: string[];
+  /** Deferral number in a budget-refusal chain; absent on a bulk-write job. */
+  attempt?: number;
 }
 
 /** Cloudflare Queues accept a delivery delay of at most 12 hours. */
@@ -232,33 +236,99 @@ export function retrievalReconcileJobs(siteId: string, collection: string, ids: 
   return jobs;
 }
 
+/** Deliveries of one deferred `retrieval:reconcile` chain before it is dropped. */
+export const MAX_RETRIEVAL_DEFERRALS = 4;
+
+/** Key of an item's pending-deferral marker; the site id is colon-segment 2 (CF counter routing). */
+async function deferralKey(siteId: string, collection: string, id: string): Promise<string> {
+  return `eqd:${siteId}:${(await sha256Hex(`${collection}\u0000${id}`)).slice(0, 32)}`;
+}
+
 /**
- * Items an embedding budget refusal deferred: the job is NOT failed (a queue
- * retry seconds later would be refused again, in a loop), it is logged and the
- * items are re-enqueued once, delayed until the exhausted window resets. A
- * call larger than the whole daily budget is never re-enqueued: waiting cannot
- * help, the log says so, and the next edit (or a rebuild) tries again.
+ * Claims the pending-deferral marker of each item; returns the ids not already
+ * pending. A counter that fails claims nothing and keeps every id: the attempt
+ * cap still bounds the chain, so deduplication may fail open.
+ */
+async function claimDeferrals(
+  cache: CacheProvider | undefined,
+  siteId: string,
+  collection: string,
+  ids: readonly string[],
+  ttlSeconds: number,
+): Promise<string[]> {
+  if (!cache) return [...ids];
+  const fresh: string[] = [];
+  for (const id of ids) {
+    try {
+      const value = await cache.increment(await deferralKey(siteId, collection, id), 1, { ttl: ttlSeconds });
+      if (typeof value === 'number' && value > 1) continue;
+    } catch {
+      // Fall through: enqueue it; the attempt cap bounds the chain.
+    }
+    fresh.push(id);
+  }
+  return fresh;
+}
+
+/** Clears the markers of a deferred job that is running now, so a new refusal can defer it again. */
+async function releaseDeferrals(cache: CacheProvider | undefined, job: RetrievalReconcileJob): Promise<void> {
+  if (!cache || !job.attempt) return;
+  for (const id of job.ids) {
+    try {
+      await cache.delete(await deferralKey(job.siteId, job.collection, id));
+    } catch {
+      // The marker expires with its TTL.
+    }
+  }
+}
+
+/**
+ * Items an embedding budget refusal left without vectors. Their current
+ * revision is already indexed lexically (`reconcileRetrievalItems`), so this
+ * only fills in vectors later. The job is NOT failed (a queue retry seconds
+ * later would be refused again, in a loop):
+ *
+ *  - a refusal waiting cannot help (a limit of 0, or one call larger than the
+ *    whole daily budget) is dropped;
+ *  - otherwise the items are re-enqueued once, delayed to the window reset
+ *    plus jitter (at most 12 h), at most {@link MAX_RETRIEVAL_DEFERRALS} times
+ *    in a chain, and only items that are not already pending (one marker per
+ *    item in the runtime cache), so a PATCH loop adds no messages.
+ *
+ * Every outcome is logged and counted in `lumibase_retrieval_embedding_deferrals_total`.
  */
 async function deferRetrieval(
   queue: QueueProvider,
-  siteId: string,
-  collection: string,
+  cache: CacheProvider | undefined,
+  source: RetrievalReconcileJob,
   deferred: NonNullable<ReconcileBatchResult['deferred']>,
 ): Promise<void> {
+  const { siteId, collection } = source;
   const { error, ids } = deferred;
   const retryAfter = error.retryAfterSeconds;
-  console.warn('[content-indexing] retrieval embedding refused by the site budget; items deferred', {
-    code: error.code,
-    siteId,
-    collection,
-    items: ids.length,
-    retryAfterSeconds: retryAfter ?? null,
-  });
-  if (retryAfter === undefined) return;
-  const delay = Math.min(Math.max(retryAfter, 1), MAX_RETRIEVAL_DEFER_SECONDS) * 1000;
-  for (const job of retrievalReconcileJobs(siteId, collection, ids)) {
-    await queue.enqueue(CONTENT_INDEXING_QUEUE, RETRIEVAL_RECONCILE_JOB, job, { delay });
+  const attempt = (source.attempt ?? 0) + 1;
+  const log = (outcome: 'requeued' | 'deduplicated' | 'dropped' | 'exhausted', count: number) => {
+    if (count === 0) return;
+    retrievalEmbeddingDeferralsTotal.inc({ outcome }, count);
+    console.warn('[content-indexing] retrieval embedding refused by the site budget; items indexed without vectors', {
+      code: error.code, siteId, collection, items: count, outcome, attempt, retryAfterSeconds: retryAfter ?? null,
+    });
+  };
+  if (retryAfter === undefined) return log('dropped', ids.length);
+  if (attempt > MAX_RETRIEVAL_DEFERRALS) return log('exhausted', ids.length);
+  const jitter = Math.floor(Math.random() * Math.min(300, Math.max(1, Math.ceil(retryAfter / 10))));
+  const delaySeconds = Math.min(Math.max(retryAfter, 1) + jitter, MAX_RETRIEVAL_DEFER_SECONDS);
+  const fresh = await claimDeferrals(cache, siteId, collection, ids, delaySeconds + 600);
+  log('deduplicated', ids.length - fresh.length);
+  for (const job of retrievalReconcileJobs(siteId, collection, fresh)) {
+    try {
+      await queue.enqueue(CONTENT_INDEXING_QUEUE, RETRIEVAL_RECONCILE_JOB, { ...job, attempt }, { delay: delaySeconds * 1000 });
+    } catch (err) {
+      await releaseDeferrals(cache, { ...job, attempt });
+      throw err;
+    }
   }
+  log('requeued', fresh.length);
 }
 
 /**
@@ -292,8 +362,9 @@ export function registerContentIndexingWorker(
         target = { siteId, collection, ids: [id] };
       }
       if (!target) return;
+      await releaseDeferrals(retrieval.cache, target);
       const result = await reconcileItemsInUsageScope(retrieval, target.siteId, target.collection, target.ids);
-      if (result.deferred) await deferRetrieval(queue, target.siteId, target.collection, result.deferred);
+      if (result.deferred) await deferRetrieval(queue, retrieval.cache, target, result.deferred);
     } catch (err) {
       // Indexing is non-critical to content correctness; log and let the queue
       // apply its own retry policy rather than crashing the worker.

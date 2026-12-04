@@ -36,9 +36,10 @@
  *    BEFORE the engine write, so a job retried after an engine failure does
  *    not pay again.
  *  - **Budget.** The embedder the indexer gets is charged to the site's
- *    embedding quota before every call (`embedding-quota.ts`); a refusal
- *    defers the items ({@link ReconcileBatchResult.deferred}) instead of
- *    failing the job, so the queue does not retry it in a loop.
+ *    embedding quota before every call (`embedding-quota.ts`). A refusal
+ *    degrades, it does not delete: the current revision is still written
+ *    (lexically, with any cached vectors) and the items are deferred
+ *    ({@link ReconcileBatchResult.deferred}) instead of failing the job.
  *  - **Bounds.** At most {@link MAX_INDEXED_FIELDS_PER_ITEM} fields,
  *    {@link MAX_CHUNKS_PER_FIELD} chunks per field and
  *    {@link MAX_CHUNKS_PER_ITEM} chunks in all are indexed per item, and a
@@ -47,7 +48,7 @@
  *    bulk write) in as few requests as that allows.
  */
 
-import type { SearchIndexSettings, SearchProvider } from '@lumibase/runtime';
+import type { CacheProvider, SearchIndexSettings, SearchProvider } from '@lumibase/runtime';
 import { searchIndexName } from '@lumibase/runtime';
 import { isRichTextDocument, richTextToPlainText } from '@lumibase/contracts/richtext';
 import type { RetrievalDataClass } from '@lumibase/contracts/platform';
@@ -289,6 +290,32 @@ export async function embedChunks(
   embedder: ChunkEmbedder,
   cache?: EmbeddingCache | null,
 ): Promise<number> {
+  const outcome = await embedChunksWithinBudget(chunks, policy, embedder, cache);
+  if (outcome.refused) throw outcome.refused;
+  return outcome.embedded;
+}
+
+export interface EmbedOutcome {
+  /** Chunks that carry a vector. */
+  embedded: number;
+  /** The budget refusal that stopped embedding, or null. */
+  refused: EmbeddingQuotaError | null;
+  /** Ids of eligible chunks left without a vector by the refusal. */
+  pending: Set<string>;
+}
+
+/**
+ * {@link embedChunks}, except that a budget refusal does not throw: every
+ * chunk still gets its `_vectors` slot (cached or already embedded vectors
+ * kept, the rest none), so the caller can write the current revision
+ * lexically and embed the `pending` chunks later.
+ */
+export async function embedChunksWithinBudget(
+  chunks: RetrievalChunk[],
+  policy: RetrievalPolicy,
+  embedder: ChunkEmbedder,
+  cache?: EmbeddingCache | null,
+): Promise<EmbedOutcome> {
   const name = embedderName(embedder.model, embedder.dimensions);
   const version = vectorVersionOf(embedder);
   const eligible = chunks.filter((c) => mayTransfer(policy, c.dataClasses, embedder.destinationId));
@@ -309,9 +336,17 @@ export async function embedChunks(
     else pending.set(hash, { text: chunk.text, chunks: [chunk] });
   });
   const todo = [...pending.entries()];
+  let refused: EmbeddingQuotaError | null = null;
   for (let at = 0; at < todo.length; at += MAX_TEXTS_PER_EMBED_REQUEST) {
     const batch = todo.slice(at, at + MAX_TEXTS_PER_EMBED_REQUEST);
-    const vectors = await embedder.embed(batch.map(([, slot]) => slot.text));
+    let vectors: number[][];
+    try {
+      vectors = await embedder.embed(batch.map(([, slot]) => slot.text));
+    } catch (err) {
+      if (!isEmbeddingQuotaError(err)) throw err;
+      refused = err;
+      break;
+    }
     if (vectors.length !== batch.length) {
       throw new Error(`Embedding provider returned ${vectors.length} vectors for ${batch.length} texts`);
     }
@@ -334,7 +369,8 @@ export async function embedChunks(
     chunk.vectorVersion = vector ? version : null;
     if (vector) embedded += 1;
   }
-  return embedded;
+  const missing = new Set(eligible.filter((c) => !byId.has(c.id)).map((c) => c.id));
+  return { embedded, refused, pending: refused ? missing : new Set() };
 }
 
 /** Index settings for a chunk index; `embedder` adds the user-provided vector store. */
@@ -457,6 +493,8 @@ export interface RetrievalIndexerDeps {
   embedderFor?(siteId: string): Promise<ChunkEmbedder | null>;
   /** Vectors already paid for (`lumibase_retrieval_embeddings`); without it every chunk is embedded. */
   embeddingCache?: EmbeddingCache;
+  /** The runtime's counter: one pending deferral per item (`content-indexing-worker.ts`). */
+  cache?: CacheProvider;
   configured?: Set<string>;
 }
 
@@ -484,14 +522,21 @@ export interface ItemRef {
 
 /** Most item ids one {@link reconcileRetrievalItems} call (and one `retrieval:reconcile` job) carries. */
 export const MAX_RECONCILE_BATCH = 100;
+/**
+ * Most chunks embedded and written together inside one reconcile call; a
+ * larger batch is processed in groups (100 items × 128 chunks would otherwise
+ * hold 12,800 vectors in memory, ~100 MB at 1024 dimensions).
+ */
+export const MAX_CHUNKS_PER_RECONCILE = 1024;
 
 export interface ReconcileBatchResult {
   /** Per reconciled item id. */
   results: Map<string, ChunkSyncResult>;
   /**
-   * Items left as they were because the embedding budget refused the call
-   * (`AI_EMBEDDING_*`). Their old chunks stay, and retrieval drops them as
-   * stale (version check); reconcile them again later. `null`: none.
+   * Items whose vectors the embedding budget refused (`AI_EMBEDDING_*`).
+   * Their current revision IS written — chunks with cached vectors keep them,
+   * the rest are lexical only — so they stay retrievable; reconcile them again
+   * later to fill in the vectors. `null`: none.
    */
   deferred: { ids: string[]; error: EmbeddingQuotaError } | null;
 }
@@ -502,10 +547,11 @@ export interface ReconcileBatchResult {
  * few provider requests as {@link MAX_TEXTS_PER_EMBED_REQUEST} allows). Safe
  * to call any number of times, in any order.
  *
- * A budget refusal does not throw: the live items are returned as `deferred`
- * and nothing of theirs is written (vectors paid for before the refusal stay
- * cached). Any other failure throws, after the items that could be written
- * were written, so the queue retries the job.
+ * A budget refusal does not throw and does not delete: every live item's
+ * current revision is written (vectors the budget refused are left out) and
+ * the items missing vectors are returned as `deferred`. Any other failure
+ * throws, after the items that could be written were written, so the queue
+ * retries the job.
  */
 export async function reconcileRetrievalItems(
   deps: RetrievalIndexerDeps,
@@ -546,36 +592,69 @@ export async function reconcileRetrievalItems(
     };
     built.push({ snapshot, chunks: await buildItemChunks(snapshot, meta.fields, policy) });
   }
-  if (embedder) {
-    try {
-      await embedChunks(built.flatMap((b) => b.chunks), policy, embedder, deps.embeddingCache);
-    } catch (err) {
-      if (!isEmbeddingQuotaError(err)) throw err;
-      return { results, deferred: { ids: built.map((b) => b.snapshot.itemId), error: err } };
+  // Groups of at most MAX_CHUNKS_PER_RECONCILE chunks: one group's vectors are
+  // in memory at a time, and each group is written before the next is embedded.
+  const groups: Array<typeof built> = [];
+  let size = Infinity;
+  for (const entry of built) {
+    if (size + entry.chunks.length > MAX_CHUNKS_PER_RECONCILE) {
+      groups.push([]);
+      size = 0;
     }
+    groups[groups.length - 1]!.push(entry);
+    size += entry.chunks.length;
   }
+  let refused: EmbeddingQuotaError | null = null;
+  const deferredIds: string[] = [];
   let failure: unknown = null;
-  for (const { snapshot, chunks } of built) {
-    try {
-      let result: ChunkSyncResult = { indexed: 0, removed: 0, embedded: 0 };
-      if (deps.search) result = await writeItemChunks(deps.search, snapshot, chunks, embedder, deps.configured);
-      if (deps.vectorStore) result = await deps.vectorStore.writeItem(snapshot, chunks);
-      if (deps.embeddingCache) {
-        await deps.embeddingCache.prune(siteId, collection, snapshot.itemId, chunks.filter((c) => c.vectorVersion !== null).map((c) => c.id));
+  for (const group of groups) {
+    const chunks = group.flatMap((b) => b.chunks);
+    let pending = new Set<string>();
+    if (embedder && !refused) {
+      const outcome = await embedChunksWithinBudget(chunks, policy, embedder, deps.embeddingCache);
+      if (outcome.refused) {
+        refused = outcome.refused;
+        pending = outcome.pending;
       }
-      results.set(snapshot.itemId, result);
-    } catch (err) {
-      failure ??= err;
+    } else if (embedder && refused) {
+      // The budget already refused this job: reuse cached vectors, call nothing.
+      const outcome = await embedChunksWithinBudget(chunks, policy, refusingEmbedder(embedder, refused), deps.embeddingCache);
+      pending = outcome.pending;
+    }
+    for (const { snapshot, chunks: itemChunks } of group) {
+      // A refusal degrades, it does not delete: the current revision is
+      // written (without the vectors the budget refused) and stays retrievable
+      // lexically; the item is deferred so its vectors are filled in later.
+      if (itemChunks.some((c) => pending.has(c.id))) deferredIds.push(snapshot.itemId);
+      try {
+        let result: ChunkSyncResult = { indexed: 0, removed: 0, embedded: 0 };
+        if (deps.search) result = await writeItemChunks(deps.search, snapshot, itemChunks, embedder, deps.configured);
+        if (deps.vectorStore) result = await deps.vectorStore.writeItem(snapshot, itemChunks);
+        if (deps.embeddingCache) {
+          await deps.embeddingCache.prune(siteId, collection, snapshot.itemId, itemChunks.filter((c) => c.vectorVersion !== null).map((c) => c.id));
+        }
+        results.set(snapshot.itemId, result);
+      } catch (err) {
+        failure ??= err;
+      }
+      // Vectors are written; let them go before the next group is embedded.
+      for (const chunk of itemChunks) delete chunk._vectors;
     }
   }
   if (failure) throw failure;
-  return { results, deferred: null };
+  return { results, deferred: refused && deferredIds.length > 0 ? { ids: deferredIds, error: refused } : null };
+}
+
+/** An embedder that refuses every call: the cache still answers, the provider is never reached. */
+function refusingEmbedder(embedder: ChunkEmbedder, refusal: EmbeddingQuotaError): ChunkEmbedder {
+  return { ...embedder, embed: async () => { throw refusal; } };
 }
 
 /**
  * Bring an item's chunks in line with its current row. Safe to call any number
- * of times, in any order, for any job about the item. A budget refusal throws
- * the {@link EmbeddingQuotaError}.
+ * of times, in any order, for any job about the item. On a budget refusal the
+ * current revision is written without the refused vectors, then the
+ * {@link EmbeddingQuotaError} is thrown.
  */
 export async function reconcileRetrievalItem(deps: RetrievalIndexerDeps, ref: ItemRef): Promise<ChunkSyncResult> {
   const { results, deferred } = await reconcileRetrievalItems(deps, ref.siteId, ref.collection, [ref.id]);

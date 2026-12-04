@@ -299,12 +299,17 @@ function embeddingFrom(
   if (!provider) return null;
   const name = resolved.route?.provider ?? resolved.env.EMBEDDING_PROVIDER ?? resolved.env.LLM_PROVIDER ?? 'unknown';
   const inputType = operation === 'query-embedding' ? 'query' : 'document';
+  let lastUsageTokens: number | undefined;
   return {
     model: provider.model,
     dimensions: provider.dimensions,
+    // What the provider reported for the last call (the budget settles with it).
+    get lastUsageTokens() { return lastUsageTokens; },
     async embed(texts: string[], options?: EmbedOptions) {
+      lastUsageTokens = undefined;
       const vectors = await provider.embed(texts, { inputType, ...options });
-      const tokens = (provider as { lastUsageTokens?: number }).lastUsageTokens ?? 0;
+      const tokens = provider.lastUsageTokens ?? 0;
+      lastUsageTokens = tokens > 0 ? tokens : undefined;
       reportTokens(name, provider.model, operation, tokens);
       return vectors;
     },

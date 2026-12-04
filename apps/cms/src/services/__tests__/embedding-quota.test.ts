@@ -16,7 +16,7 @@ function budget(quota: EmbeddingQuota, cache: CacheProvider | undefined = new Me
 }
 
 const embedder = () => {
-  const embed = vi.fn(async (texts: string[]) => texts.map(() => [1, 0]));
+  const embed = vi.fn(async (texts: string[], _options?: { inputType?: string }) => texts.map(() => [1, 0]));
   return { embed, model: 'm', dimensions: 2 };
 };
 
@@ -80,8 +80,36 @@ describe('embedding quota', () => {
     expect(failing.embed).toHaveBeenCalledTimes(1);
   });
 
-  it('estimates tokens from UTF-8 bytes', () => {
+  it('estimates ASCII at 4 characters per token and every other character as a whole token', () => {
     expect(estimateEmbeddingTokens(['abcd', 'é'])).toBe(2 + 2);
+    // Vietnamese and CJK: a byte count / 4 would undercount these.
+    expect(estimateEmbeddingTokens(['Tiếng Việt'])).toBe(Math.ceil(8 / 4) + 2 + 1);
+    expect(estimateEmbeddingTokens(['日本語のテキスト'])).toBe(8 + 1);
+  });
+
+  it('treats a zero hourly limit as a kill switch with no retry, like a zero daily budget', async () => {
+    const inner = embedder();
+    await expect(withEmbeddingQuota(inner, budget({ requestsPerHour: 0, budgetPerDay: 1_000 })).embed(['a']))
+      .rejects.toMatchObject({ code: 'AI_EMBEDDING_QUOTA_EXCEEDED', retryAfterSeconds: undefined });
+    await expect(withEmbeddingQuota(inner, budget({ requestsPerHour: 10, budgetPerDay: 0 })).embed(['a']))
+      .rejects.toMatchObject({ code: 'AI_EMBEDDING_BUDGET_EXCEEDED', retryAfterSeconds: undefined });
+    expect(inner.embed).not.toHaveBeenCalled();
+  });
+
+  it('settles with the tokens the provider reported, the estimate otherwise', async () => {
+    const cache = new MemoryCacheProvider();
+    const reporting = { ...embedder(), reportedUsageTokens: () => 7 };
+    await withEmbeddingQuota(reporting, budget({ requestsPerHour: 10, budgetPerDay: 1_000 }, cache)).embed(['x'.repeat(400)]);
+    const day = Math.floor(Date.UTC(2026, 11, 4, 10, 30) / 86_400_000);
+    expect(await cache.increment(`eq:site_eq:tok:${day}`, 0)).toBe(7);
+    await withEmbeddingQuota(embedder(), budget({ requestsPerHour: 10, budgetPerDay: 1_000 }, cache)).embed(['x'.repeat(400)]);
+    expect(await cache.increment(`eq:site_eq:tok:${day}`, 0)).toBe(7 + 101);
+  });
+
+  it('passes the embed options through to the provider', async () => {
+    const inner = embedder();
+    await withEmbeddingQuota(inner, budget({ requestsPerHour: 10, budgetPerDay: 1_000 })).embed(['q'], { inputType: 'query' });
+    expect(inner.embed).toHaveBeenCalledWith(['q'], { inputType: 'query' });
   });
 
   it('uses its own key prefix, the site id in segment 2', async () => {

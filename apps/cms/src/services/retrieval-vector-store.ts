@@ -56,6 +56,8 @@ export interface VectorCandidate {
 /** Reciprocal-rank fusion constant (Cormack et al.). */
 const RRF_K = 60;
 const HNSW_DIMENSIONS = 1024;
+/** Rows per multi-row upsert (14 parameters each, far below PostgreSQL's 65,535). */
+const UPSERT_BATCH = 64;
 
 function vectorLiteral(values: number[]): string {
   return `[${values.map((v) => (Number.isFinite(v) ? v : 0)).join(',')}]`;
@@ -104,11 +106,11 @@ export class PgVectorStore {
       .delete(retrievalChunks)
       .where(keep.length ? and(scope, notInArray(retrievalChunks.id, keep)) : scope)
       .returning({ id: retrievalChunks.id });
-    for (const chunk of chunks) {
+    const rows = chunks.map((chunk) => {
       const slot = chunk._vectors ? Object.values(chunk._vectors)[0] : undefined;
       const vector = slot?.embeddings[0] ?? null;
       if (vector) embedded += 1;
-      const row = {
+      return {
         id: chunk.id,
         siteId: item.siteId,
         collection: item.collection,
@@ -124,18 +126,23 @@ export class PgVectorStore {
         embedding: vector,
         updatedAt: new Date(),
       };
+    });
+    // Multi-row upserts (one statement per UPSERT_BATCH rows), not one per chunk.
+    for (let at = 0; at < rows.length; at += UPSERT_BATCH) {
       await this.db
         .insert(retrievalChunks)
-        .values(row)
+        .values(rows.slice(at, at + UPSERT_BATCH))
         .onConflictDoUpdate({
           target: [retrievalChunks.siteId, retrievalChunks.id],
           // Every column the id stands for: a row that somehow carries this id
           // under another collection or item is taken over whole, never left
           // half-labelled for a later removal of that other item to delete.
           set: {
-            collection: row.collection, itemId: row.itemId, field: row.field, position: row.position, revision: row.revision, status: row.status, dataClasses: row.dataClasses,
-            text: row.text, vectorVersion: row.vectorVersion, dimensions: row.dimensions, embedding: row.embedding,
-            updatedAt: row.updatedAt,
+            collection: sql`excluded."collection"`, itemId: sql`excluded."item_id"`, field: sql`excluded."field"`,
+            position: sql`excluded."position"`, revision: sql`excluded."revision"`, status: sql`excluded."status"`,
+            dataClasses: sql`excluded."data_classes"`, text: sql`excluded."text"`,
+            vectorVersion: sql`excluded."vector_version"`, dimensions: sql`excluded."dimensions"`,
+            embedding: sql`excluded."embedding"`, updatedAt: sql`excluded."updated_at"`,
           },
         });
     }
