@@ -28,9 +28,11 @@ import type { AppEnv, AuthPrincipal } from '../../env';
 import { withAiIpRateLimit } from '../../middleware/ai-ip-rate-limit';
 import { withRateLimit } from '../../middleware/rate-limit';
 import { aiRouter } from '../ai';
+import { agentRouter } from '../agent';
 import { intentsRouter } from '../intents';
 import { mcpRouter } from '../mcp';
 import { AgentRunService } from '../../services/agent-run-service';
+import { ConstitutionService } from '../../services/constitution-service';
 import { processAgentRunJob } from '../../services/agent-run-worker';
 import { executeAiChatRun } from '../../services/ai-chat-run-worker';
 import { DecisionQuotaLedger, DEFAULT_DECISION_QUOTA } from '../../services/decision-governance';
@@ -128,6 +130,7 @@ describe.skipIf(!hasDbIntegrationUrl)('F3 AI generation quota — DB integration
     hono.route('/ai', aiRouter);
     hono.route('/mcp', mcpRouter);
     hono.route('/intents', intentsRouter);
+    hono.route('/agent', agentRouter);
     return hono;
   }
 
@@ -387,6 +390,35 @@ describe.skipIf(!hasDbIntegrationUrl)('F3 AI generation quota — DB integration
     expect(res.status).toBe(429);
     expect(await errorOf(res)).toMatchObject({ code: 'AI_GENERATION_QUOTA_EXCEEDED' });
     expect(modelCalls).toHaveLength(0);
+  });
+
+  it('constitution dry-run with an LLM judge: a quota refusal is the response (429 + Retry-After), not an evaluator error', async () => {
+    const draft = await new ConstitutionService({ db, siteId: SITE }).createDraft(
+      [{ id: 'tone', type: 'llm_judge', blocking: true, description: 'tone', prompt: 'Be polite.' }],
+      ADMIN,
+    );
+    const dryRun = (env: Env) =>
+      app(studioUser(ADMIN)).request(`/agent/constitution/${draft.id}/dry-run`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ samples: [{ title: 'hello' }] }),
+      }, { ...BASE_ENV, ...env });
+    const ok = await dryRun({ AI_SITE_REQUESTS_PER_HOUR: '1' });
+    expect(ok.status).toBe(200);
+    expect(modelCalls).toHaveLength(1);
+    const refused = await dryRun({ AI_SITE_REQUESTS_PER_HOUR: '1' });
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect(await errorOf(refused)).toMatchObject({ code: 'AI_GENERATION_QUOTA_EXCEEDED' });
+    expect(modelCalls).toHaveLength(1);
+  });
+
+  it('the constitution evaluate path (publish gate, external-action policy) keeps a refusal as a fail-closed error result', async () => {
+    const llm = { name: 'openai', model: 'gpt-4o-mini', provider: { chat: async () => { throw new (await import('../../services/generation-quota')).GenerationQuotaError('AI_GENERATION_QUOTA_EXCEEDED', 'over', 60); } } };
+    const results = await new ConstitutionService({ db, siteId: SITE, llm: llm as never }).evaluate(
+      [{ id: 'tone', type: 'llm_judge', blocking: true, description: 'tone', prompt: 'Be polite.' }],
+      { title: 'x' },
+    );
+    expect(results).toEqual([expect.objectContaining({ status: 'error', blocking: true, message: 'Judge error: over' })]);
   });
 
   it('the async Copilot worker is charged; a refusal ends the run as an error with the code and does not throw', async () => {

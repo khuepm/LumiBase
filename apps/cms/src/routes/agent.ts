@@ -485,6 +485,8 @@ agentRouter.post('/constitution/:id/dry-run', async (c) => {
   try {
     return c.json({ data: await service.dryRun(c.req.param('id'), parsed.data.samples) });
   } catch (err) {
+    const { GenerationQuotaError, generationQuotaResponse } = await import('../services/generation-quota');
+    if (err instanceof GenerationQuotaError) return generationQuotaResponse(c, err);
     if (err instanceof ConstitutionError) {
       return c.json({ errors: [{ code: err.code, message: err.message }] }, err.status as 400);
     }

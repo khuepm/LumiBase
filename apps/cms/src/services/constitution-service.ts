@@ -1,3 +1,4 @@
+import { GenerationQuotaError } from './generation-quota';
 import { activity, agentRuns, constitutions } from '@lumibase/database';
 import type { Database } from '@lumibase/database';
 import { and, desc, eq } from 'drizzle-orm';
@@ -289,7 +290,9 @@ export class ConstitutionService {
         results.push(
           evaluator.type === 'rule'
             ? evaluateRuleEvaluator(evaluator, samples[i]!)
-            : await this.runLlmJudge(evaluator, samples[i]!),
+            // A dry run is a request: a generation quota refusal (F3) is the
+            // answer to the request (429/503 + Retry-After), not an evaluator result.
+            : await this.runLlmJudge(evaluator, samples[i]!, { propagateQuota: true }),
         );
       }
       out.push({ sample: i, results });
@@ -478,6 +481,7 @@ export class ConstitutionService {
   private async runLlmJudge(
     evaluator: LlmJudgeEvaluator,
     content: Record<string, unknown>,
+    options: { propagateQuota?: boolean } = {},
   ): Promise<EvaluatorResult> {
     const base = {
       evaluatorId: evaluator.id,
@@ -512,6 +516,9 @@ export class ConstitutionService {
       }
       return { ...base, status: 'error', message: `Unparseable judge verdict: ${verdict.slice(0, 120)}` };
     } catch (err) {
+      // Elsewhere (publish gate, external-action policy) a refusal stays an
+      // `error` result, which those callers treat as a failure (fail closed).
+      if (options.propagateQuota && err instanceof GenerationQuotaError) throw err;
       return { ...base, status: 'error', message: `Judge error: ${err instanceof Error ? err.message : String(err)}` };
     }
   }

@@ -469,7 +469,7 @@ aiRouter.post('/chat', async (c) => {
       siteId,
       schemaService,
       itemService,
-      llm: createConfiguredBudgetedLLM(c.env as unknown as Record<string, string | undefined>, generationBudgetForRequest(c)),
+      llm: createConfiguredBudgetedLLM(c.env as unknown as Record<string, string | undefined>, generationBudget),
       attachments: lazyAttachmentReader(c),
       queue: runtime.queue,
       notify: buildAgentNotifier(c),
