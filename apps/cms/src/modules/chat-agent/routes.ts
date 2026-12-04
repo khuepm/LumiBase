@@ -12,7 +12,15 @@ import {
   type ChatIntegrationRow,
   type ChatProvider,
 } from './service';
-import { signedWebhookRequestKey, verifySlackSignature, verifyWebhookSignature } from './signatures';
+import { chatAgentSignatureRejectionsTotal } from '../../routes/metrics';
+import { countBoundedRefusal } from '../../services/bounded-refusal-counter';
+import { readBound } from '../../services/decision-provider';
+import {
+  signedWebhookRequestKey,
+  verifySlackSignature,
+  verifyWebhookSignature,
+  type SignatureRejectionReason,
+} from './signatures';
 import {
   APPROVE_ACTION,
   REJECT_ACTION,
@@ -79,6 +87,58 @@ function background(c: Context<AppEnv>, label: string, work: () => Promise<unkno
   }
 }
 
+export const DEFAULT_CHAT_AGENT_AUDIT_WINDOW_SECONDS = 300;
+
+/** `LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS`: 0..86400, default 300; `0` writes a row per rejection. */
+export function chatAgentAuditWindowSeconds(env: { LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS?: string } | undefined): number {
+  return readBound(
+    env?.LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS,
+    DEFAULT_CHAT_AGENT_AUDIT_WINDOW_SECONDS,
+    0,
+    86_400,
+    'LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS',
+  );
+}
+
+/**
+ * One `chat_agent_signature_rejected` audit row per integration, reason and
+ * window, then one at every checkpoint (10, 100, …) with the count — not one
+ * per request. The key is per integration, not per client, so rotating IPs
+ * does not multiply the rows. Unavailable counters write the row (never drop
+ * security evidence). Never throws.
+ */
+async function auditSignatureRejection(
+  c: Context<AppEnv>,
+  input: { db: Database; siteId: string; integrationId: string; provider: ChatProvider; reason: SignatureRejectionReason },
+): Promise<void> {
+  const windowSeconds = chatAgentAuditWindowSeconds(c.env as AppEnv['Bindings'] | undefined);
+  const counted = await countBoundedRefusal({
+    cache: c.get('runtime')?.cache,
+    windowSeconds,
+    key: (window) => `cas:${input.siteId}:${window}:${input.integrationId}:${input.reason}`,
+  });
+  const audit = counted.dedup === 'suppressed' ? 'suppressed' : counted.dedup === 'unbounded' ? 'unbounded' : 'written';
+  chatAgentSignatureRejectionsTotal.inc({ provider: input.provider, reason: input.reason, audit });
+  if (counted.dedup === 'suppressed') return;
+  await new AuditLogger({ db: input.db, siteId: input.siteId }).write({
+    siteId: input.siteId,
+    event: 'chat_agent_signature_rejected',
+    metadata: {
+      integrationId: input.integrationId,
+      provider: input.provider,
+      reason: input.reason,
+      rejection: {
+        count: counted.count,
+        dedup: counted.dedup,
+        windowStart: counted.windowStart,
+        windowSeconds,
+        ...(counted.previousWindowCount !== undefined ? { previousWindowCount: counted.previousWindowCount } : {}),
+      },
+    },
+    requestId: c.get('requestId') ?? null,
+  }).catch(() => undefined);
+}
+
 interface Verified {
   db: Database;
   siteId: string;
@@ -118,12 +178,7 @@ async function verified(c: Context<AppEnv>, provider: ChatProvider): Promise<Ver
         signature: c.req.header('x-lumibase-signature'),
       });
   if (!verdict.ok) {
-    await new AuditLogger({ db, siteId }).write({
-      siteId,
-      event: 'chat_agent_signature_rejected',
-      metadata: { integrationId, provider, reason: verdict.reason },
-      requestId: c.get('requestId') ?? null,
-    }).catch(() => undefined);
+    await auditSignatureRejection(c, { db, siteId, integrationId: row.id, provider, reason: verdict.reason });
     return c.json(errorBody('INVALID_SIGNATURE'), 401);
   }
   return { db, siteId, service, row, rawBody };

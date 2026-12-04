@@ -1,14 +1,14 @@
 ---
-version: 3
-lastUpdated: 2026-12-04T03:07:45.280Z
+version: 4
+lastUpdated: 2026-12-04T05:55:23.160Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f9e0bebc4331ce07
+sourceHash: c32a8e3696b8779c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T03:07:45.280Z
-codeVerifiedHash: f9e0bebc4331ce07
-codeVerifiedClaims: 14
+codeVerified: 2026-12-04T05:55:23.160Z
+codeVerifiedHash: c32a8e3696b8779c
+codeVerifiedClaims: 18
 ---
 
 # Chat agent (Slack và webhook chung)
@@ -122,8 +122,18 @@ cũ ngừng xác minh được ngay.
   bằng `ENCRYPTION_KEY` (AES-GCM, ràng buộc vào site, dòng và field). Chúng
   không bao giờ được trả về khi đọc, và integration không dùng được nếu thiếu
   `ENCRYPTION_KEY`.
+- Các route public chạy bộ giới hạn theo IP client trước khi nạp integration
+  hay giải mã secret của nó (`LUMIBASE_CHAT_AGENT_RATE_LIMIT`, mặc định 600
+  request mỗi phút mỗi IP; `0` là tắt). Vượt ngưỡng thì trả
+  `429 RATE_LIMITED` kèm `Retry-After`. Slack gửi từ một nhóm địa chỉ dùng
+  chung và gửi lại khi chưa được xác nhận, nên hãy để giới hạn rộng rãi.
 - Chữ ký sai được trả `401` và ghi vào audit log
-  (`chat_agent_signature_rejected`). Việc cài, sửa, rotate và xoá integration,
+  (`chat_agent_signature_rejected`). Các dòng được gộp theo integration, lý do
+  và cửa sổ (`LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS`, mặc định 300 giây):
+  lần từ chối đầu tiên rồi lần thứ 10, 100, … ghi một dòng có
+  `metadata.rejection.count`, nên một đợt request giả mạo, kể cả từ địa chỉ
+  luân phiên, chỉ ghi một số dòng có giới hạn. Metric
+  `lumibase_chat_agent_signature_rejections_total` đếm mọi lần từ chối. Việc cài, sửa, rotate và xoá integration,
   cũng như liên kết hay huỷ liên kết user, đều được audit.
 - Xoá một user khỏi site, hoặc đổi role của họ, có hiệu lực ngay từ tin nhắn
   chat tiếp theo: capability được resolve ở mọi request.

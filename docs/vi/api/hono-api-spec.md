@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 68
-lastUpdated: 2026-12-04T03:07:45.479Z
+version: 69
+lastUpdated: 2026-12-04T05:55:23.358Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a4769ee00f8a06e0
+sourceHash: bedfe7aebfd21174
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T03:07:45.479Z
-codeVerifiedHash: a4769ee00f8a06e0
-codeVerifiedClaims: 766
+codeVerified: 2026-12-04T05:55:23.358Z
+codeVerifiedHash: bedfe7aebfd21174
+codeVerifiedClaims: 772
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1798,6 +1798,15 @@ kèm `X-Lumibase-Timestamp`. Cả hai từ chối timestamp lệch quá 300 giâ
 Lỗi: `401 INVALID_SIGNATURE`, `403 WRONG_WORKSPACE` (`team_id` của Slack khác),
 `403 USER_NOT_LINKED` (webhook), `404 NOT_FOUND` (integration không tồn tại, đã
 tắt, khác provider hoặc thuộc site khác), `500 SECRET_UNAVAILABLE`.
+Mọi request chat-agent public đi qua bộ giới hạn theo IP client trước
+(`LUMIBASE_CHAT_AGENT_RATE_LIMIT`, mặc định 600 req/phút, khoá chỉ theo IP): vượt
+ngưỡng thì route trả `429 RATE_LIMITED` kèm `Retry-After` trước khi nạp integration
+hay giải mã secret; khi bộ giới hạn lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`
+(`503 RATE_LIMIT_UNAVAILABLE` khi là `true`). Chữ ký bị từ chối được ghi audit theo
+integration, lý do và cửa sổ (`LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS`, mặc định
+300): lần từ chối đầu tiên rồi lần thứ 10, 100, … ghi một dòng
+`chat_agent_signature_rejected` có `metadata.rejection.count`; metric
+`lumibase_chat_agent_signature_rejections_total` giữ tổng chính xác.
 
 ---
 

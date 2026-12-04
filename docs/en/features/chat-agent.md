@@ -1,11 +1,11 @@
 ---
-version: 3
-lastUpdated: 2026-12-04T03:07:45.280Z
+version: 4
+lastUpdated: 2026-12-04T05:55:23.160Z
 sourceLang: en
-contentHash: f9e0bebc4331ce07
-codeVerified: 2026-12-04T03:07:45.280Z
-codeVerifiedHash: f9e0bebc4331ce07
-codeVerifiedClaims: 14
+contentHash: c32a8e3696b8779c
+codeVerified: 2026-12-04T05:55:23.160Z
+codeVerifiedHash: c32a8e3696b8779c
+codeVerifiedClaims: 18
 ---
 
 # Chat agent (Slack and generic webhook)
@@ -119,8 +119,18 @@ and the old one stops verifying at once.
   rest with `ENCRYPTION_KEY` (AES-GCM, bound to the site, the row and the
   field). They are never returned by a read, and the integration cannot be used
   without `ENCRYPTION_KEY`.
+- The public routes run a per-client-IP limiter before the integration is
+  loaded or its secret decrypted (`LUMIBASE_CHAT_AGENT_RATE_LIMIT`, default 600
+  requests per minute per IP; `0` disables it). Over it the answer is
+  `429 RATE_LIMITED` with `Retry-After`. Slack sends from a shared pool of
+  addresses and retries an unacknowledged delivery, so keep the limit generous.
 - A failed signature is answered with `401` and written to the audit log
-  (`chat_agent_signature_rejected`). Installing, changing, rotating and
+  (`chat_agent_signature_rejected`). Rows are aggregated per integration,
+  reason and window (`LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS`, default 300 s):
+  the first rejection and then the 10th, 100th, … write a row with
+  `metadata.rejection.count`, so a flood of forged requests, even from rotating
+  addresses, writes a bounded number of rows. The metric
+  `lumibase_chat_agent_signature_rejections_total` counts every rejection. Installing, changing, rotating and
   deleting an integration, and linking or unlinking a user, are audited too.
 - Removing a user from the site, or changing their role, applies to their very
   next chat message: capabilities are resolved on every request.
