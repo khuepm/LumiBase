@@ -7370,6 +7370,8 @@ paths:
         '401': { description: Invalid or stale signature }
         '403': { description: Event from another Slack workspace }
         '404': { description: Unknown, disabled, other-provider or other-site integration }
+        '429': { description: 'RATE_LIMITED: per-client-IP limit (LUMIBASE_CHAT_AGENT_RATE_LIMIT) reached; checked before the integration is loaded. Retry-After is set.' }
+        '503': { description: 'RATE_LIMIT_UNAVAILABLE: the limiter is down and LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true' }
   /chat-agent/webhook/{siteId}/{integrationId}/messages:
     post:
       tags: [Chat Agent]
@@ -7398,6 +7400,8 @@ paths:
         '401': { description: Invalid signature }
         '403': { description: USER_NOT_LINKED }
         '409': { description: 'DUPLICATE_DELIVERY: the same signed request (timestamp + body) or the same X-Lumibase-Delivery was already processed' }
+        '429': { description: 'RATE_LIMITED: per-client-IP limit (LUMIBASE_CHAT_AGENT_RATE_LIMIT) reached; checked before the integration is loaded. Retry-After is set.' }
+        '503': { description: 'RATE_LIMIT_UNAVAILABLE: the limiter is down and LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true' }
   /chat-agent/webhook/{siteId}/{integrationId}/approvals/{approvalId}/decide:
     post:
       tags: [Chat Agent]
@@ -7421,6 +7425,9 @@ paths:
       responses:
         '200': { description: Decided }
         '403': { description: USER_NOT_LINKED, or the linked user may not decide it }
+        '401': { description: Invalid signature }
+        '429': { description: 'RATE_LIMITED: per-client-IP limit (LUMIBASE_CHAT_AGENT_RATE_LIMIT) reached; checked before the integration is loaded. Retry-After is set.' }
+        '503': { description: 'RATE_LIMIT_UNAVAILABLE: the limiter is down and LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true' }
   /backend-templates:
     get:
       tags: [Backend Templates]

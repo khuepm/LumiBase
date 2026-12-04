@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 31
-lastUpdated: 2026-12-04T06:12:44.742Z
+version: 33
+lastUpdated: 2026-12-04T13:46:07.858Z
 sourceLang: en
 translatedFrom: en
-sourceHash: df609190c76dd727
+sourceHash: c68041bc27b1ba67
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T06:12:44.742Z
-codeVerifiedHash: df609190c76dd727
-codeVerifiedClaims: 108
+codeVerified: 2026-12-04T13:46:07.858Z
+codeVerifiedHash: c68041bc27b1ba67
+codeVerifiedClaims: 112
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -293,6 +293,8 @@ Import lớn có thể chạm ngân sách mặc định. Tăng `LUMIBASE_RATE_LI
 | `LUMIBASE_RATE_LIMIT_DISABLED` | ✗ | (không đặt) | Đặt `true` để tắt hẳn throttle. |
 | `LUMIBASE_RATE_LIMIT_FAIL_CLOSED` | ✗ | (không đặt) | `true` → rate limiter request nào có kho không khả dụng sẽ trả `503 RATE_LIMIT_UNAVAILABLE` thay vì cho request đi qua. Mặc định là fail-open, để limiter lỗi không làm sập API. Không ảnh hưởng quota generation và quota decision của AI, vốn luôn fail closed. |
 | `LUMIBASE_DELIVER_RATE_LIMIT` | ✗ | `1200` | Số request tối đa mỗi phút, theo IP client, trên Delivery API công khai (`/api/v1/deliver/*`). `0` là tắt. Xem [Caching — penetration](../features/caching.md). |
+| `LUMIBASE_CHAT_AGENT_RATE_LIMIT` | ✗ | `600` | Số request tối đa mỗi phút, theo IP client, trên các route chat-agent public (`/api/v1/chat-agent/slack/*`, `/api/v1/chat-agent/webhook/*`), kiểm tra trước khi nạp integration hay giải mã signing secret. Khoá chỉ theo IP, nên đổi site id hay integration id liên tục vẫn dùng chung một budget. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Slack gửi từ các địa chỉ dùng chung và gửi lại khi chưa được xác nhận; hãy để rộng rãi. Bỏ qua khi không biết IP client (không dùng chung một bucket cho các client không xác định được); đứng sau reverse proxy thì giới hạn tính theo địa chỉ của proxy, trừ khi proxy được tin cậy. Xem [Chat agent](../features/chat-agent.md). |
+| `LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS` | ✗ | `300` | Cửa sổ gộp các dòng audit `chat_agent_signature_rejected` theo integration và lý do: lần từ chối đầu tiên, rồi lần thứ 10, 100, … ghi một dòng kèm số đếm. `0` ghi một dòng cho mỗi lần từ chối. Khoảng `0`–`86400`; giá trị không hợp lệ quay về mặc định. |
 | `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT` | ✗ | `600` | Số request tối đa mỗi phút, theo IP client, trên webhook deploy công khai (`/api/v1/deployments/webhook/*`), kiểm tra trước khi đọc secret webhook của site (#867). Khoá chỉ theo IP, nên đổi site id liên tục vẫn dùng chung một budget. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Xem [Deployment integrations](../features/deployment-integrations.md). |
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client và theo site, trên `/api/v1/ai/*`, kiểm tra trước xác thực (#564). Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt; bỏ qua khi không biết IP client. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `LUMIBASE_NEGATIVE_CACHE_TTL` | ✗ | `30` | TTL tombstone (giây) cho các trường hợp xác nhận không tồn tại trên đường đọc công khai, trước khi cộng jitter ±20%. `0` là tắt. |

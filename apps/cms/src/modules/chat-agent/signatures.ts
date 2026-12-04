@@ -16,9 +16,11 @@
 /** Accepted clock skew, seconds. */
 export const SIGNATURE_TOLERANCE_SECONDS = 300;
 
+export type SignatureRejectionReason = 'missing' | 'stale_timestamp' | 'mismatch';
+
 export type SignatureVerdict =
   | { ok: true }
-  | { ok: false; reason: 'missing' | 'stale_timestamp' | 'mismatch' };
+  | { ok: false; reason: SignatureRejectionReason };
 
 async function hmacHex(secret: string, message: string): Promise<string> {
   const key = await crypto.subtle.importKey(
