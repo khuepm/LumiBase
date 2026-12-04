@@ -1,11 +1,11 @@
 ---
-version: 30
-lastUpdated: 2026-12-01T01:39:09.433Z
+version: 31
+lastUpdated: 2026-12-04T14:13:13.332Z
 sourceLang: en
-contentHash: 99b428ed1210ec65
-codeVerified: 2026-12-01T01:39:09.433Z
-codeVerifiedHash: 99b428ed1210ec65
-codeVerifiedClaims: 106
+contentHash: 5b28bb3999c58043
+codeVerified: 2026-12-04T14:13:13.332Z
+codeVerifiedHash: 5b28bb3999c58043
+codeVerifiedClaims: 122
 ---
 
 # Environment Variables Reference
@@ -264,6 +264,13 @@ Large imports can trip the default budget. Raise `LUMIBASE_RATE_LIMIT_MAX` and p
 | `LUMIBASE_DELIVER_RATE_LIMIT` | ✗ | `1200` | Max requests per minute per client IP on the public Delivery API (`/api/v1/deliver/*`). `0` disables. See [Caching — penetration](../features/caching.md). |
 | `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT` | ✗ | `600` | Max requests per minute per client IP on the public deployment webhook (`/api/v1/deployments/webhook/*`), checked before the site's webhook secret is read (#867). Keyed by IP only, so cycling site ids shares one budget. Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. See [Deployment integrations](../features/deployment-integrations.md). |
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Max requests per minute per client IP per site on `/api/v1/ai/*`, checked before authentication (#564). Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables; skipped when the client IP is unknown. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
+| `LUMIBASE_AP_INBOX_RATE_LIMIT` | ✗ | `300` | Max requests per minute per client IP on the ActivityPub inbox (`POST /api/ap/inbox`). Keyed by IP only, so cycling sites shares one budget. Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables; skipped when the client IP is unknown. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. See [Memberships — Fediverse](../features/memberships.md). |
+| `LUMIBASE_AP_FETCH_PER_HOST` | ✗ | `60` | Outbound ActivityPub actor/key fetches per remote host per minute, made by the inbox to verify a signature. Over it the inbox answers `503 FETCH_BUDGET` with `Retry-After`. `0` = no cap. |
+| `LUMIBASE_AP_MAX_FOLLOWERS` | ✗ | `20000` | ActivityPub followers per site; a new `Follow` over it gets `403 FOLLOWER_LIMIT`. `0` = no cap. |
+| `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | ✗ | `2000` | ActivityPub followers per site from one remote host (actor origin). `0` = no cap. |
+| `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY` | ✗ | `10` | Member magic links per email address per UTC day (on top of 5 per 15 minutes). Over it the request still answers `202` but no mail is sent. `0` = no cap. |
+| `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` | ✗ | `500` | Member magic links per site per hour. Over it the request still answers `202` but no mail is sent. `0` = no cap. |
+| `LUMIBASE_MEMBER_MAIL_RATE_LIMIT` | ✗ | `60` | Max `POST /api/v1/portal/email/unsubscribe` requests per minute per client IP. Over it → `429 RATE_LIMITED`. `0` disables; skipped when the client IP is unknown. |
 | `LUMIBASE_NEGATIVE_CACHE_TTL` | ✗ | `30` | Tombstone TTL (seconds) for confirmed absences on public read paths, before ±20% jitter. `0` disables. |
 
 ---

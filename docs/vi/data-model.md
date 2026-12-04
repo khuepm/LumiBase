@@ -1,13 +1,13 @@
 ---
-version: 31
-lastUpdated: 2026-12-02T13:38:28.538Z
+version: 32
+lastUpdated: 2026-12-04T14:13:13.813Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 8ce828a2dd6c7c9a
+sourceHash: e264db1a39bb74b9
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-02T13:38:28.538Z
-codeVerifiedHash: 8ce828a2dd6c7c9a
+codeVerified: 2026-12-04T14:13:13.813Z
+codeVerifiedHash: e264db1a39bb74b9
 codeVerifiedClaims: 24
 version: 27
 lastUpdated: 2026-11-19T04:12:34.474Z
@@ -694,7 +694,7 @@ Migration `0058_members`, chỉ thêm mới. Mọi bảng có `site_id` và nằ
 | `lumibase_newsletter_sends` | Một issue mỗi (newsletter, collection, item): `segment_filter` đóng băng, body đã render, `link_base`, keyset `cursor`, lease, `counters` |
 | `lumibase_newsletter_deliveries` | Một dòng mỗi người nhận, PK `(send_id, member_id)`: claim đúng một lần, `opened_at` / `clicked_at` |
 | `lumibase_email_sequences` | Định nghĩa sequence: `trigger`, `trigger_options`, `steps` |
-| `lumibase_sequence_enrollments` | Vị trí theo từng member: `step_index`, `next_run_at`, lease, `status` / `stopped_reason`; duy nhất `(sequence_id, member_id)` |
+| `lumibase_sequence_enrollments` | Vị trí theo từng member: `step_index`, `next_run_at`, lease, `attempts` (số lần gửi thất bại của bước hiện tại; migration `0061_sequence_attempts`), `status` / `stopped_reason`; duy nhất `(sequence_id, member_id)` |
 | `lumibase_sending_domains` | Domain, DKIM selector + public key + private key đã niêm phong, khoá next/previous cho việc xoay, `checks`, `status` |
 
 Bình luận của người đọc (#725, migration `0059_comments`) và ActivityPub (#724, migration `0060_activitypub`), đều chỉ thêm mới, mọi bảng có `site_id` và nằm trong danh sách RLS:

@@ -1,10 +1,10 @@
 ---
-version: 31
-lastUpdated: 2026-12-02T13:38:28.538Z
+version: 32
+lastUpdated: 2026-12-04T14:13:13.813Z
 sourceLang: en
-contentHash: 8ce828a2dd6c7c9a
-codeVerified: 2026-12-02T13:38:28.538Z
-codeVerifiedHash: 8ce828a2dd6c7c9a
+contentHash: e264db1a39bb74b9
+codeVerified: 2026-12-04T14:13:13.813Z
+codeVerifiedHash: e264db1a39bb74b9
 codeVerifiedClaims: 24
 version: 27
 lastUpdated: 2026-11-19T04:12:34.474Z
@@ -688,7 +688,7 @@ Migration `0058_members`, additive. Every table has `site_id` and is in the RLS 
 | `lumibase_newsletter_sends` | One issue per (newsletter, collection, item): frozen `segment_filter`, rendered body, `link_base`, keyset `cursor`, lease, `counters` |
 | `lumibase_newsletter_deliveries` | One row per recipient, PK `(send_id, member_id)`: exactly-once claim, `opened_at` / `clicked_at` |
 | `lumibase_email_sequences` | Sequence definition: `trigger`, `trigger_options`, `steps` |
-| `lumibase_sequence_enrollments` | Per-member position: `step_index`, `next_run_at`, lease, `status` / `stopped_reason`; unique `(sequence_id, member_id)` |
+| `lumibase_sequence_enrollments` | Per-member position: `step_index`, `next_run_at`, lease, `attempts` (failed sends of the current step; migration `0061_sequence_attempts`), `status` / `stopped_reason`; unique `(sequence_id, member_id)` |
 | `lumibase_sending_domains` | Domain, DKIM selector + public key + sealed private key, next/previous keys for rotation, `checks`, `status` |
 
 Reader comments (#725, migration `0059_comments`) and ActivityPub (#724, migration `0060_activitypub`), both additive, every table with `site_id` in the RLS list:
