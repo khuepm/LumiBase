@@ -32,6 +32,10 @@ concurrency:
 env:
   NODE_VERSION: 24
 
+# Least privilege: read-only by default; a job that writes asks for it itself.
+permissions:
+  contents: read
+
 jobs:
   # ---------------------------------------------------------------------------
   # PR: detect-only. Never writes; uploads the report so reviewers can see what

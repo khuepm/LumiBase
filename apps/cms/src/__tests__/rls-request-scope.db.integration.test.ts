@@ -9,6 +9,8 @@ import type { AppEnv } from '../env';
 import { withDb } from '../middleware/db';
 import { withRls } from '../middleware/rls';
 import { deliverRouter } from '../routes/deliver';
+import { deploymentsWebhookRouter } from '../routes/deployments';
+import { hmacHex } from '../services/deployment/providers/http';
 import { runSiteTransaction } from '../services/rls-transaction';
 import { runDueScheduledFlows } from '../services/flow-scheduler';
 import { assertDbRlsStartup } from '../config/db-rls-startup';
@@ -84,6 +86,8 @@ describe.skipIf(!hasDbIntegrationUrl)('request-path RLS scope (B130) — real Po
     });
     app.use('/api/v1/deliver/*', withDb());
     app.route('/api/v1/deliver', deliverRouter);
+    app.use('/api/v1/deployments/webhook/*', withDb());
+    app.route('/api/v1/deployments/webhook', deploymentsWebhookRouter);
 
     const probe = new Hono<AppEnv>();
     probe.use('*', withDb(), withRls());
@@ -177,6 +181,8 @@ describe.skipIf(!hasDbIntegrationUrl)('request-path RLS scope (B130) — real Po
       for (let i = 1; i <= n; i += 1) {
         await sysSql`INSERT INTO lumibase_items (id, site_id, collection_id, status) VALUES (${`it_${site.slice(-1)}_${i}`}, ${site}, ${`col_${site}`}, 'published')`;
       }
+      await sysSql`INSERT INTO lumibase_settings (id, site_id, key, value)
+        VALUES (${`set_wh_${site}`}, ${site}, 'deployment.webhook.vercel', ${JSON.stringify({ secret: `whsec_${site}` })}::jsonb)`;
       await sysSql`INSERT INTO lumibase_flows (id, site_id, name, status, trigger_type, trigger_options, next_run_at)
         VALUES (${`fl_${site}`}, ${site}, 'sched', 'active', 'schedule', ${JSON.stringify({ cron: '0 0 * * *' })}::jsonb, now() - interval '1 minute')`;
     }
@@ -294,6 +300,34 @@ describe.skipIf(!hasDbIntegrationUrl)('request-path RLS scope (B130) — real Po
     // Same request with the flag off on the NOBYPASSRLS role: nothing visible.
     const off = await (await get(app, `/api/v1/deliver/llms.txt/${SITE_A}`, null, OFF)).text();
     expect(off).toContain('Site not found.');
+  });
+
+  it('enforce: the deployment webhook reads the secret of the site in its path, never another site (#867)', async () => {
+    const app = buildApp();
+    const body = JSON.stringify({ type: 'deployment.ready', payload: { deployment: { id: 'dpl_rls_1' } } });
+    const post = async (site: string, secret: string) =>
+      (
+        await app.request(
+          `/api/v1/deployments/webhook/vercel/${site}`,
+          { method: 'POST', headers: { 'x-vercel-signature': await hmacHex(secret, body, 'SHA-1') }, body },
+          ENFORCE,
+        )
+      ).status;
+
+    // The secret row is only visible through the path site's scope: a 200 here
+    // means the NOBYPASSRLS read was scoped to SITE_A, not left unscoped.
+    expect(await post(SITE_A, `whsec_${SITE_A}`)).toBe(200);
+    expect(await post(SITE_B, `whsec_${SITE_B}`)).toBe(200);
+    // Another site's secret never verifies, and an unknown site reads nothing.
+    expect(await post(SITE_A, `whsec_${SITE_B}`)).toBe(401);
+    expect(await post('rls_site_unknown', `whsec_${SITE_A}`)).toBe(401);
+    // With the flag off the app role sees no setting at all: every request is 401.
+    const off = await app.request(
+      `/api/v1/deployments/webhook/vercel/${SITE_A}`,
+      { method: 'POST', headers: { 'x-vercel-signature': await hmacHex(`whsec_${SITE_A}`, body, 'SHA-1') }, body },
+      OFF,
+    );
+    expect(off.status).toBe(401);
   });
 
   it('system connection: cross-site worker sweeps and multi-site inserts work; the app role sees nothing', async () => {

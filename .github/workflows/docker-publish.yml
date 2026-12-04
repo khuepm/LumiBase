@@ -16,6 +16,10 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: khuepm/lumibase-cms
 
+# Least privilege: read-only by default; a job that writes asks for it itself.
+permissions:
+  contents: read
+
 jobs:
   publish:
     runs-on: ubuntu-latest

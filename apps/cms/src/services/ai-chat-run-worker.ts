@@ -6,6 +6,7 @@ import { AISecureHarness } from './ai-harness';
 import { loadCopilotHistory } from './copilot-history';
 import { ExtensionsService } from './extensions-service';
 import { EffectiveCapabilityService } from './effective-capability-service';
+import { copilotChatRefusal } from './copilot-chat-authorization';
 import { resolvePrincipalCapabilities } from './governed-capabilities';
 import { itemServiceForPrincipal, itemServiceForSystem } from './item-service-factory';
 import { createConfiguredLLMProvider, createLLMProvider } from './llm-provider';
@@ -29,9 +30,6 @@ export async function executeAiChatRun(
   const envRecord = env ?? {};
 
   try {
-    // Same newest-first window as the synchronous route (#582).
-    const llmMessages = await loadCopilotHistory(db, job.conversationId);
-
     // Capabilities are re-resolved at pickup, not taken from the enqueued
     // snapshot (#472), so a grant revoked while the job queued is honoured.
     // Jobs enqueued before `principal` existed fall back to their snapshot.
@@ -46,6 +44,24 @@ export async function executeAiChatRun(
           controlPlaneAdmin: false,
           callerClass: 'standard' as const,
         };
+
+    // Same gate as the route (copilot-chat-authorization.ts), re-checked at
+    // pickup: a key or role revoked while the job queued, or a legacy snapshot
+    // without capabilities, must not reach the provider.
+    const refusal = copilotChatRefusal(capabilities);
+    if (refusal) {
+      await persistAiChatOutcome(
+        db,
+        job.runId,
+        job.siteId,
+        { status: 'denied', code: refusal.code, message: refusal.message, conversationId: job.conversationId },
+        'success',
+      );
+      return;
+    }
+
+    // Same newest-first window as the synchronous route (#582).
+    const llmMessages = await loadCopilotHistory(db, job.conversationId);
 
     // Site playbooks (#712), resolved with the same inputs as the synchronous
     // route — which is why the capability resolution above runs before the

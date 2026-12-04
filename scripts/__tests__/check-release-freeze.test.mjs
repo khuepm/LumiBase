@@ -10,7 +10,10 @@ import { fileURLToPath } from 'node:url';
 import { epicOf, evaluate, loadFreeze, parseTitle } from '../check-release-freeze.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const freeze = loadFreeze(join(root, '.github', 'release-freeze.json'));
+// The rules are tested against an active freeze with no epic in scope, whatever the
+// file says today: between releases it is lifted (`active: false`), and each release
+// puts different epics in `allowedEpics`. Epic scoping has its own test below.
+const freeze = { ...loadFreeze(join(root, '.github', 'release-freeze.json')), active: true, allowedEpics: [] };
 const pr = (title, headRef = 'fix/x', labels = []) => evaluate({ title, headRef, labels }, freeze);
 
 test('parseTitle reads type, scopes and the breaking marker', () => {
