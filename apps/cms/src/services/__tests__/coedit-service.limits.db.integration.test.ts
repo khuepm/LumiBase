@@ -16,7 +16,7 @@ import {
   type Database,
 } from '@lumibase/database';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
-import { CoEditService } from '../coedit-service';
+import { CoEditService, EMPTY_UPDATE } from '../coedit-service';
 import { ContentVersionService } from '../content-version-service';
 import { ItemService, ItemServiceError } from '../item-service';
 import type { PermissionService } from '../permission-service';
@@ -63,6 +63,10 @@ function rejectingItems(tx: Database, userId: string): ItemService {
   }) as ItemService['patch'];
   return real;
 }
+
+it('EMPTY_UPDATE is the encoding of an empty Yjs update', () => {
+  expect(Array.from(EMPTY_UPDATE)).toEqual(Array.from(Y.encodeStateAsUpdate(new Y.Doc())));
+});
 
 describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB integration', () => {
   let db: Database;

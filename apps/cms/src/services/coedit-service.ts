@@ -305,8 +305,13 @@ function prepareIncoming(state: Uint8Array, updates: readonly Uint8Array[], upda
   return { doc: ydoc, before, after, tooLarge: afterSize > COEDIT_LIMITS.maxDocBytes && afterSize > beforeSize };
 }
 
-/** An empty update: a pending row that carries no change, only who contributed (see `compactNow`). */
-const EMPTY_UPDATE = Y.encodeStateAsUpdate(new Y.Doc());
+/**
+ * An empty update (no structs, no deletions): a pending row that carries no
+ * change, only who contributed (see `compactNow`). A literal, not
+ * `encodeStateAsUpdate(new Y.Doc())`: a `Y.Doc` draws a random client id,
+ * which Workers forbid in global scope.
+ */
+export const EMPTY_UPDATE: Uint8Array = new Uint8Array([0, 0]);
 
 /**
  * The seed state for a stored value, written under a client id derived from
