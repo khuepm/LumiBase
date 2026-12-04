@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 67
-lastUpdated: 2026-12-01T01:39:10.059Z
+version: 68
+lastUpdated: 2026-12-04T03:07:45.479Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ec2ac0ecfeb9a915
+sourceHash: a4769ee00f8a06e0
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-01T01:39:10.059Z
-codeVerifiedHash: ec2ac0ecfeb9a915
+codeVerified: 2026-12-04T03:07:45.479Z
+codeVerifiedHash: a4769ee00f8a06e0
 codeVerifiedClaims: 766
 ---
 
@@ -1137,7 +1137,7 @@ X-Lumi-Site: <siteId>
 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
-| `POST` | `/api/v1/ai/chat` | Gửi câu lệnh ngôn ngữ tự nhiên tới AI Copilot |
+| `POST` | `/api/v1/ai/chat` | Gửi câu lệnh ngôn ngữ tự nhiên tới AI Copilot. `403 FORBIDDEN` trước khi đọc body với publishable API key, session audience `frontend`, principal không resolve được và role không có permission nào |
 | `GET` | `/api/v1/ai/approvals` | Liệt kê các phê duyệt HITL đang chờ |
 | `POST` | `/api/v1/ai/approvals/:id/decide` | Phê duyệt hoặc từ chối một hành động đang chờ |
 | `GET` | `/api/v1/ai/conversations` | Liệt kê lịch sử hội thoại |
@@ -1789,7 +1789,7 @@ Public (không session; xác minh chữ ký; site và integration nằm trong pa
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/events` | Slack Events API: `url_verification`; `app_mention` → một lượt với tư cách user đã liên kết, trả lời trong thread (`chat.postMessage`, bot token). Phản hồi ngay; idempotent theo `event_id` |
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/commands` | Slash command → "Working on it…" (ephemeral), câu trả lời gửi qua `response_url` |
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/interactions` | Nút Approve / Reject → `POST /ai/approvals/:id/decide` với tư cách liên kết của người bấm |
-| `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/messages` | `{ userId, text, threadId? }` → kết quả Copilot đồng bộ (`+ threadId`). `X-Lumibase-Delivery` (tuỳ chọn) làm request idempotent (`409 DUPLICATE_DELIVERY`) |
+| `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/messages` | `{ userId, text, threadId? }` → kết quả Copilot đồng bộ (`+ threadId`). Cùng một request đã ký gửi lại nhận `409 DUPLICATE_DELIVERY`; `X-Lumibase-Delivery` (tuỳ chọn) cũng chống trùng một lần retry được ký lại |
 | `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/approvals/:approvalId/decide` | `{ userId, decision: approved\|rejected }` → quyết định với tư cách user đã liên kết |
 
 Chữ ký: Slack `X-Slack-Signature: v0=hex(HMAC-SHA256(secret, "v0:" + ts + ":" + body))`

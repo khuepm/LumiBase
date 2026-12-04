@@ -1,10 +1,10 @@
 ---
-version: 68
-lastUpdated: 2026-12-01T01:39:10.059Z
+version: 69
+lastUpdated: 2026-12-04T03:07:45.479Z
 sourceLang: en
-contentHash: ec2ac0ecfeb9a915
-codeVerified: 2026-12-01T01:39:10.059Z
-codeVerifiedHash: ec2ac0ecfeb9a915
+contentHash: a4769ee00f8a06e0
+codeVerified: 2026-12-04T03:07:45.479Z
+codeVerifiedHash: a4769ee00f8a06e0
 codeVerifiedClaims: 766
 ---
 
@@ -1306,7 +1306,7 @@ X-Lumi-Site: <siteId>
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/api/v1/ai/chat` | Send natural-language instruction to AI Copilot |
+| `POST` | `/api/v1/ai/chat` | Send natural-language instruction to AI Copilot. `403 FORBIDDEN` before the body is read for publishable API keys, `frontend`-audience sessions, unresolved principals and roles with no permission |
 | `GET` | `/api/v1/ai/approvals` | List pending HITL approvals |
 | `POST` | `/api/v1/ai/approvals/:id/decide` | Approve or reject a pending action |
 | `GET` | `/api/v1/ai/conversations` | List conversation history |
@@ -2029,7 +2029,7 @@ Public (no session; signature-verified; the site and integration are in the path
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/events` | Slack Events API: `url_verification`; `app_mention` → turn as the linked user, reply in the thread (`chat.postMessage`, bot token). Acks at once; idempotent by `event_id` |
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/commands` | Slash command → ephemeral "Working on it…", answer via `response_url` |
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/interactions` | Approve / Reject buttons → `POST /ai/approvals/:id/decide` as the clicking user's link |
-| `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/messages` | `{ userId, text, threadId? }` → synchronous Copilot result (`+ threadId`). Optional `X-Lumibase-Delivery` makes it idempotent (`409 DUPLICATE_DELIVERY`) |
+| `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/messages` | `{ userId, text, threadId? }` → synchronous Copilot result (`+ threadId`). The same signed request sent again is `409 DUPLICATE_DELIVERY`; optional `X-Lumibase-Delivery` also dedupes a retry signed again |
 | `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/approvals/:approvalId/decide` | `{ userId, decision: approved\|rejected }` → decided as the linked user |
 
 Signatures: Slack `X-Slack-Signature: v0=hex(HMAC-SHA256(secret, "v0:" + ts + ":" + body))`

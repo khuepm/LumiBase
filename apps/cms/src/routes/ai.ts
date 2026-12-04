@@ -12,6 +12,7 @@ import { AccessService } from '../services/access-service';
 import { ConfigService } from '../services/config-service';
 import { ExtensionsService } from '../services/extensions-service';
 import { approvalDeciderFromAuth, approvalRequesterFromAuth, principalRefFromAuth, resolveRequestCapabilities } from '../services/governed-capabilities';
+import { copilotChatRefusal } from '../services/copilot-chat-authorization';
 import { IntentService } from '../services/intent-service';
 import { SchemaService } from '../services/schema-service';
 import { itemServiceForRequest, buildRequestPermissionContext } from '../services/item-service-factory';
@@ -249,6 +250,13 @@ function prefersAsyncResponse(c: Context<AppEnv>): boolean {
  * queue worker is available (high-load §10.3; reuses `flow_runs`).
  */
 aiRouter.post('/chat', async (c) => {
+  // Step 0: who may spend a model call. Before the body is read, before any
+  // write and before the provider is called (copilot-chat-authorization.ts).
+  // A refusal writes nothing, so a flood of refused requests costs no rows.
+  const grant = await resolveRequestCapabilities(c);
+  const refusal = copilotChatRefusal(grant);
+  if (refusal) return c.json({ errors: [{ code: refusal.code, message: refusal.message }] }, 403);
+
   // Step 1: Parse and validate input
   const body = await c.req.json().catch(() => null);
   const parsed = chatSchema.safeParse(body);
@@ -334,7 +342,7 @@ aiRouter.post('/chat', async (c) => {
       ...(attachments.length > 0 ? { metadata: attachmentsMeta } : {}),
     });
 
-    const userCapabilities = await getUserCapabilities(c);
+    const userCapabilities = grant.capabilities;
 
     // Async path: enqueue LLM + harness on worker; HITL still surfaces via poll.
     // Without a `flow-runs` binding (Workers, B118) fall through to the sync path.

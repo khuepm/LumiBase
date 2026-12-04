@@ -1,10 +1,10 @@
 ---
-version: 2
-lastUpdated: 2026-11-21T11:15:33.556Z
+version: 3
+lastUpdated: 2026-12-04T03:07:45.280Z
 sourceLang: en
-contentHash: b948a82ec27aa617
-codeVerified: 2026-11-21T11:15:33.556Z
-codeVerifiedHash: b948a82ec27aa617
+contentHash: f9e0bebc4331ce07
+codeVerified: 2026-12-04T03:07:45.280Z
+codeVerifiedHash: f9e0bebc4331ce07
 codeVerifiedClaims: 14
 ---
 
@@ -33,7 +33,10 @@ Code: `apps/cms/src/modules/chat-agent/`. API: [API spec §12d](../api/hono-api-
    another site or provider, or a Slack event from another workspace is
    refused before any work is done.
 2. The event is recorded once per integration (`lumibase_chat_events`, unique
-   event key). When Slack retries a delivery, nothing runs a second time.
+   event key). When Slack retries a delivery, nothing runs a second time. A
+   generic-webhook message is keyed by a hash of what its signature covers
+   (timestamp and raw body), so the same signed request sent again is
+   `409 DUPLICATE_DELIVERY`, with or without `X-Lumibase-Delivery`.
 3. The chat user is looked up in the links. An unlinked user gets a reply
    asking them to have an admin link their account, and no model is called. A
    link counts only while its LumiBase user is still a member of the site.
@@ -97,7 +100,7 @@ await fetch(`${base}/api/v1/chat-agent/webhook/${siteId}/${integrationId}/messag
     'content-type': 'application/json',
     'x-lumibase-timestamp': String(ts),
     'x-lumibase-signature': `v1=${mac}`,
-    'x-lumibase-delivery': deliveryId, // optional: makes the request idempotent
+    'x-lumibase-delivery': deliveryId, // optional: also dedupes a retry signed again with a new timestamp
   },
   body,
 });
