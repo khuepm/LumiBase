@@ -39,7 +39,12 @@ import {
   type RealtimeProvider,
 } from '@lumibase/runtime';
 import { buildSearchDocument } from './search-document';
-import { searchSnapshotHash, type SearchIndexJob } from './content-indexing-worker';
+import {
+  RETRIEVAL_RECONCILE_JOB,
+  retrievalReconcileJobs,
+  searchSnapshotHash,
+  type SearchIndexJob,
+} from './content-indexing-worker';
 import {
   GEO_OPERATORS,
   GeoFilterError,
@@ -59,6 +64,7 @@ import {
 } from './filter-guard';
 import { PermissionService, type CompiledPermission, type PermissionAction } from './permission-service';
 import { applyFieldMask, evaluate, type MagicContext } from './permission-dsl';
+import { sqlInList } from './sql-in-list';
 import type { PolicyRule } from '@lumibase/contracts';
 import { diffFields, type Change } from '@lumibase/contracts';
 import { isZonedDateTimeField, normalizeZonedDateTime, ZonedDateTimeError } from '@lumibase/contracts/field';
@@ -582,6 +588,28 @@ function castOrThrow(raw: unknown, kind: CastKind, key: string, op: string): SQL
   }
 }
 
+/** `_in` / `_nin` take an array; anything else is a client error, not a SQL error. */
+/**
+ * Most values one `_in` / `_nin` filter list may hold. Each value is a bound
+ * parameter (PostgreSQL takes at most 65,535 per statement) and a caller-chosen
+ * list must not make the query arbitrarily large: longer lists are refused as
+ * INVALID_FILTER (400) before any SQL is built.
+ */
+export const MAX_FILTER_IN_VALUES = 1000;
+
+function assertInListSize(raw: readonly unknown[], op: string): void {
+  if (raw.length > MAX_FILTER_IN_VALUES) {
+    throw new ItemServiceError('INVALID_FILTER', `Operator "${op}" accepts at most ${MAX_FILTER_IN_VALUES} values.`);
+  }
+}
+
+function asFilterArray(raw: unknown, op: string): unknown[] {
+  if (!Array.isArray(raw)) throw new ItemServiceError('INVALID_FILTER', `Operator "${op}" expects an array.`);
+  assertInListSize(raw, op);
+  return raw;
+}
+
+
 /**
  * Typed comparison clause. Returns `undefined` for a text comparison so the
  * caller keeps the original (byte-identical) SQL for backward compatibility.
@@ -596,6 +624,7 @@ function typedComparison(key: string, op: string, input: unknown, types?: FieldT
     if (!Array.isArray(raw) || raw.length === 0) {
       throw new ItemServiceError('INVALID_FILTER', `Operator "${op}" expects a non-empty array.`);
     }
+    assertInListSize(raw, op);
     const values = sql.join(
       raw.map((v) => castOrThrow(v, kind, key, op)),
       sql`, `,
@@ -724,10 +753,10 @@ export function buildFilter(
           clauses.push(sql`${expr} <> ${raw}`);
           break;
         case '_in':
-          clauses.push(sql`${expr} = any(${raw as unknown[]})`);
+          clauses.push(sqlInList(expr, asFilterArray(raw, op), false));
           break;
         case '_nin':
-          clauses.push(sql`${expr} <> all(${raw as unknown[]})`);
+          clauses.push(sqlInList(expr, asFilterArray(raw, op), true));
           break;
         case '_gt':
           clauses.push(sql`${expr} > ${raw}`);
@@ -786,6 +815,12 @@ export function buildSort(sort?: string[], types?: FieldTypeMap): SQL[] {
 
 export class ItemService {
   private readonly schemaService: SchemaService;
+  /**
+   * Set while a bulk operation runs: item ids whose retrieval reconcile is
+   * left to one `retrieval:reconcile` job per collection (embedded together),
+   * instead of one per `search:index` job.
+   */
+  private retrievalBatch: Map<string, string[]> | null = null;
   private readonly permissions: PermissionService | null;
   private readonly cryptoService: CryptoService | null;
   /** KEK provider for envelope mode (wrap/unwrap per-record DEKs). */
@@ -2269,7 +2304,24 @@ export class ItemService {
         413,
       );
     }
+    if (op === 'delete' || payload.length === 0 || this.retrievalBatch) {
+      return this.bulkOps(collectionName, op, payload);
+    }
+    this.retrievalBatch = new Map();
+    try {
+      return await this.bulkOps(collectionName, op, payload);
+    } finally {
+      const batch = this.retrievalBatch;
+      this.retrievalBatch = null;
+      await this.enqueueRetrievalBatch(batch);
+    }
+  }
 
+  private async bulkOps(
+    collectionName: string,
+    op: 'create' | 'update' | 'delete',
+    payload: Array<Record<string, unknown>>,
+  ) {
     if (op === 'create' && payload.length > 0) {
       return this.bulkCreate(collectionName, payload);
     }
@@ -2854,6 +2906,12 @@ export class ItemService {
           data,
           dataHash: await searchSnapshotHash(storedData),
         };
+        if (this.retrievalBatch) {
+          job.retrievalBatched = true;
+          const ids = this.retrievalBatch.get(collectionName) ?? [];
+          ids.push(id);
+          this.retrievalBatch.set(collectionName, ids);
+        }
         await this.deps.queue.enqueue('content-indexing', 'search:index', job);
       } else if (this.deps.search) {
         await this.deps.search.index(searchIndexName(this.deps.siteId, collectionName), [
@@ -2873,6 +2931,31 @@ export class ItemService {
    * has no producer binding (B131).
    * Errors are logged but never block the main operation.
    */
+  /** One `retrieval:reconcile` job per collection and 100 ids (`MAX_RECONCILE_BATCH`) of a bulk write. */
+  private async enqueueRetrievalBatch(batch: Map<string, string[]> | null): Promise<void> {
+    if (!batch || !queueAccepts(this.deps.queue, 'content-indexing')) return;
+    for (const [collectionName, ids] of batch) {
+      for (const job of retrievalReconcileJobs(this.deps.siteId, collectionName, ids)) {
+        try {
+          await this.deps.queue.enqueue('content-indexing', RETRIEVAL_RECONCILE_JOB, job);
+        } catch (err) {
+          // The items' `search:index` jobs already left retrieval to this job:
+          // fall back to one job per item so none is left unindexed.
+          console.error('[item-service] retrieval batch enqueue failed; enqueueing per item', {
+            collectionName, items: job.ids.length, err: formatSafeError(err),
+          });
+          for (const id of job.ids) {
+            try {
+              await this.deps.queue.enqueue('content-indexing', RETRIEVAL_RECONCILE_JOB, { ...job, ids: [id] });
+            } catch (itemErr) {
+              console.error('[item-service] retrieval enqueue failed', { collectionName, id, err: formatSafeError(itemErr) });
+            }
+          }
+        }
+      }
+    }
+  }
+
   private async deindexItem(collectionName: string, id: string): Promise<void> {
     try {
       if (queueAccepts(this.deps.queue, 'content-indexing')) {

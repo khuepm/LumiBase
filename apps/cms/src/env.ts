@@ -295,6 +295,18 @@ export interface Bindings {
   DECISION_SITE_MAX_CONCURRENT?: string;
   /** Platform ceiling: estimated tokens per site per UTC day, retries included (default 2,000,000). */
   DECISION_SITE_TOKENS_PER_DAY?: string;
+  /**
+   * Platform ceiling: retrieval document-embedding provider calls per site per
+   * clock hour (default 2000, `0` admits none). A site may only tighten it
+   * (`aiEmbedding.requestsPerHour`). See `services/embedding-quota.ts`.
+   */
+  AI_SITE_EMBEDDING_REQUESTS_PER_HOUR?: string;
+  /**
+   * Platform ceiling: estimated document-embedding input tokens per site per
+   * UTC day (default 5,000,000, `0` admits none). A site may only tighten it
+   * (`aiEmbedding.budgetPerDay`).
+   */
+  AI_SITE_EMBEDDING_TOKENS_PER_DAY?: string;
   /** Dedup window (s) for refused-decision audit rows (default 300; `0` = one row per refusal) (#564). */
   DECISION_REFUSAL_AUDIT_WINDOW_SECONDS?: string;
   /** Days a draft review run (and its feedback) is kept before the hourly purge (default 180). */

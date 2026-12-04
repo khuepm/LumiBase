@@ -174,6 +174,22 @@ export const aiDecisionRefusalsTotal = new Counter({
   registers: [register],
 });
 
+/** AI embedding calls refused by the per-site embedding budget, by code and operation. */
+export const aiEmbeddingRefusalsTotal = new Counter({
+  name: 'lumibase_ai_embedding_refusals_total',
+  help: 'AI embedding calls refused by the per-site embedding budget, by code and operation',
+  labelNames: ['code', 'operation'] as const,
+  registers: [register],
+});
+
+/** Retrieval items whose vectors a budget refusal deferred, by what happened to the deferral. */
+export const retrievalEmbeddingDeferralsTotal = new Counter({
+  name: 'lumibase_retrieval_embedding_deferrals_total',
+  help: 'Retrieval items whose embedding was deferred by the budget: requeued, deduplicated, dropped or exhausted',
+  labelNames: ['outcome'] as const,
+  registers: [register],
+});
+
 /** Requests answered 429 by the per-IP limiter on /api/v1/ai/* (#564). */
 export const aiIpRateLimitedTotal = new Counter({
   name: 'lumibase_ai_ip_rate_limited_total',

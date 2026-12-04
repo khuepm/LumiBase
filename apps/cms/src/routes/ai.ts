@@ -1,4 +1,5 @@
 import { publicLLMFailure } from '../services/llm-provider';
+import { retrievalServiceForRequest } from '../services/retrieval-request';
 import { aiApprovals, aiConversations, aiMessages } from '@lumibase/database';
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
@@ -15,7 +16,8 @@ import { approvalDeciderFromAuth, approvalRequesterFromAuth, principalRefFromAut
 import { IntentService } from '../services/intent-service';
 import { SchemaService } from '../services/schema-service';
 import { itemServiceForRequest, buildRequestPermissionContext } from '../services/item-service-factory';
-import { createConfiguredLLMProvider, createLLMProvider, withAttachmentNotice, type LLMAttachment } from '../services/llm-provider';
+import { withAttachmentNotice, type LLMAttachment } from '../services/llm-provider';
+import { aiScopeFor, resolveConfiguredLLM, resolveDecisionProvider, resolveLLMProvider } from '../services/ai-provider-resolution';
 import {
   AI_ATTACHMENT_LIMITS,
   AttachmentError,
@@ -25,7 +27,7 @@ import {
 } from '../services/ai-attachments';
 import { loadCopilotHistory } from '../services/copilot-history';
 import { resolveCopilotPlaybooks } from '../services/site-skill-service';
-import { createDecisionProvider, type DecisionProviderEnv } from '../services/decision-provider';
+import type { DecisionProviderEnv } from '../services/decision-provider';
 import { decisionAuditContextForRequest } from '../services/decision-refusal-audit';
 import {
   authorizeDecision,
@@ -168,7 +170,7 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
   const siteId = c.get('siteId');
   const auth = c.get('auth');
   const runtime = c.get('runtime');
-  const llm = createConfiguredLLMProvider(c.env as unknown as Record<string, string | undefined>);
+  const llm = await resolveConfiguredLLM(aiScopeFor(c));
   const itemService = itemServiceForRequest(c);
   // An approved extension tool (#715) is released here, so this harness must
   // know the site's extension tools exactly as the one that parked it did.
@@ -177,6 +179,7 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
   });
 
   return new AISecureHarness({
+    retrieval: retrievalServiceForRequest(c),
     db,
     siteId,
     schemaService: new SchemaService({ db, siteId, cache: runtime.cache }),
@@ -385,9 +388,7 @@ aiRouter.post('/chat', async (c) => {
     }
 
     // Step 5: Call LLM
-    const llmProvider = createLLMProvider(
-      c.env as unknown as Record<string, string | undefined>,
-    );
+    const llmProvider = await resolveLLMProvider(aiScopeFor(c));
     // Site playbooks (#712) matching the latest user turns join the Copilot prompt.
     const playbooks = await resolveCopilotPlaybooks(
       { db, siteId },
@@ -443,11 +444,12 @@ aiRouter.post('/chat', async (c) => {
     const itemService = itemServiceForRequest(c);
 
     const harness = new AISecureHarness({
+      retrieval: retrievalServiceForRequest(c),
       db,
       siteId,
       schemaService,
       itemService,
-      llm: createConfiguredLLMProvider(c.env as unknown as Record<string, string | undefined>),
+      llm: await resolveConfiguredLLM(aiScopeFor(c)),
       attachments: lazyAttachmentReader(c),
       queue: runtime.queue,
       notify: buildAgentNotifier(c),
@@ -669,10 +671,9 @@ aiRouter.post('/decisions', async (c) => {
 
   const request = parsed.data;
   const env = c.env as unknown as DecisionProviderEnv & DecisionQuotaEnv;
-  const configured = createDecisionProvider(env);
   const outcome = await runGovernedDecision(
     async () => ({
-      configured,
+      configured: await resolveDecisionProvider(aiScopeFor(c)),
       settings: await readDecisionSettings(c.get('db'), c.get('siteId')),
       quota: decisionQuotaFromEnv(env),
       cache: c.get('runtime').cache,

@@ -1,3 +1,4 @@
+import type { RetrievalService } from './retrieval-service';
 import { validateGroundedContent, type GroundingSource } from './grounded-content';
 import { applyContentMigrationSchema, planContentMigration, type ContentMigrationArgs } from './content-migration-service';
 import { backendTemplateSkills, type BackendTemplateToolContext } from './backend-templates/agent-tools';
@@ -156,6 +157,8 @@ export interface HarnessExecutionResult {
  */
 export interface AISecureHarnessConfig {
   organizationId?: string;
+  /** Governed retrieval for content assist (ADR-016); see `retrievalServiceForRequest`. */
+  retrieval?: () => Promise<RetrievalService | null>;
   db: Database;
   siteId: string;
   /** SchemaService instance for schema:read/write skills (listCollections, createCollection, deleteCollection). */
@@ -222,6 +225,12 @@ export interface AISecureHarnessConfig {
  * Both are optional — when absent, handlers return stub data.
  */
 interface SkillServices {
+  /**
+   * Governed retrieval (ADR-016). When it resolves to a service, content
+   * assist samples the items most relevant to the instruction instead of the
+   * most recently edited ones. Lazy, so a harness that never assists pays nothing.
+   */
+  retrieval?: () => Promise<RetrievalService | null>;
   /** Media-library reader for the multimodal skills (#709). */
   attachments?: AttachmentReader;
   schemaService?: SchemaService;
@@ -1455,12 +1464,29 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
 
         // Retrieval context: sample existing items so generated content
         // matches the collection's real tone and structure.
-        // The samples are the 3 most recently updated items the caller may read
-        // (ItemService applies tenant, row and field rules); they do not depend on
-        // the instruction (#581).
+        // With governed retrieval (ADR-016) the samples are the items most
+        // relevant to the instruction, authorized live through ItemService.
+        // Without it they are the 3 most recently updated items the caller may
+        // read (ItemService applies tenant, row and field rules); those do not
+        // depend on the instruction (#581).
         let samples: unknown[] = [];
         let sources: GroundingSource[] = [];
-        if (itemService) {
+        let retrieved = false;
+        const retrieval = services.retrieval ? await services.retrieval().catch(() => null) : null;
+        if (retrieval && instruction.trim()) {
+          try {
+            const result = await retrieval.retrieve({ collection, query: instruction, k: 3 });
+            samples = result.items.map(({ item }) => ({ status: item.status, data: item.data }));
+            sources = result.items.flatMap(({ id, item }, index) =>
+              Object.entries((item.data ?? {}) as Record<string, unknown>).flatMap(([field, text]) => typeof text === 'string'
+                ? [{ sourceId: `sample-${index + 1}-${field}`, text, itemId: id }]
+                : []));
+            retrieved = true;
+          } catch {
+            // Fall back to the recency sample below.
+          }
+        }
+        if (itemService && !retrieved) {
           try {
             // No `count(*)`: the total is unused, and it scans the whole collection.
             const listed = await itemService.list(collection, { limit: 3, withTotal: false });
@@ -3006,6 +3032,7 @@ export class AISecureHarness {
         trackTouch: (service) => this.serviceTouch.wrap(service),
         markTouched: () => this.serviceTouch.markTouched(),
         ...(config.attachments ? { attachments: config.attachments } : {}),
+        ...(config.retrieval ? { retrieval: config.retrieval } : {}),
         backendTemplates: config.backendTemplates,
         requester: () => this.activeRequester,
         // Preserve the "offline registry" mode when callers never resolved

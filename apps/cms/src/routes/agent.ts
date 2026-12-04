@@ -449,11 +449,11 @@ agentRouter.post('/constitution/compile', async (c) => {
     return validationError(c, parsed.error);
   }
   const { ConstitutionService, ConstitutionError } = await import('../services/constitution-service');
-  const { createConfiguredLLMProvider } = await import('../services/llm-provider');
+  const { aiScopeFor, resolveConfiguredLLM } = await import('../services/ai-provider-resolution');
   const service = new ConstitutionService({
     db: c.get('db'),
     siteId: c.get('siteId'),
-    llm: createConfiguredLLMProvider(c.env as unknown as Record<string, string | undefined>),
+    llm: await resolveConfiguredLLM(aiScopeFor(c)),
   });
   try {
     return c.json({ data: { evaluators: await service.compileFromText(parsed.data.text) } });
@@ -474,11 +474,11 @@ agentRouter.post('/constitution/:id/dry-run', async (c) => {
     return validationError(c, parsed.error);
   }
   const { ConstitutionService, ConstitutionError } = await import('../services/constitution-service');
-  const { createConfiguredLLMProvider } = await import('../services/llm-provider');
+  const { aiScopeFor, resolveConfiguredLLM } = await import('../services/ai-provider-resolution');
   const service = new ConstitutionService({
     db: c.get('db'),
     siteId: c.get('siteId'),
-    llm: createConfiguredLLMProvider(c.env as unknown as Record<string, string | undefined>),
+    llm: await resolveConfiguredLLM(aiScopeFor(c)),
   });
   try {
     return c.json({ data: await service.dryRun(c.req.param('id'), parsed.data.samples) });

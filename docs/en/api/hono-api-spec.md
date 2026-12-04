@@ -1,11 +1,11 @@
 ---
-version: 67
-lastUpdated: 2026-11-29T15:25:56.889Z
+version: 68
+lastUpdated: 2026-12-04T14:03:15.898Z
 sourceLang: en
-contentHash: 4451fbaab774b162
-codeVerified: 2026-11-29T15:25:56.889Z
-codeVerifiedHash: 4451fbaab774b162
-codeVerifiedClaims: 696
+contentHash: 9ec09e3489d51152
+codeVerified: 2026-12-04T14:03:15.898Z
+codeVerifiedHash: 9ec09e3489d51152
+codeVerifiedClaims: 764
 ---
 
 # Hono API Specification — LumiBase
@@ -170,7 +170,8 @@ GET /api/v1/items/articles?filter[status][_eq]=published&filter[views][_gte]=100
 - Values are coerced: `true`/`false` → boolean, `null` → null, clean integers/decimals →
   number (leading-zero strings like `007` stay strings), everything else → string.
 - Array operators (`_in`, `_nin`, `_between`) accept comma-separated values:
-  `filter[status][_in]=published,scheduled`.
+  `filter[status][_in]=published,scheduled`. An `_in` / `_nin` list holds at most
+  1000 values; a longer one is refused with `400 INVALID_FILTER`.
 - Logical groups use an index segment: `filter[_and][0][status][_eq]=published`.
 
 **2. JSON form** — better for complex/programmatic filters and the SDK:

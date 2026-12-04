@@ -2,6 +2,8 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
+  customType,
+  primaryKey,
   index,
   integer,
   jsonb,
@@ -775,3 +777,91 @@ export const aiAutomationActions = pgTable(
     siteItemIdx: index('ai_automation_actions_site_item_idx').on(t.siteId, t.collection, t.itemId),
   }),
 );
+
+// ---------------------------------------------------------------------------
+// Governed retrieval — pgvector chunk store (ADR-016, R05 #1032)
+// ---------------------------------------------------------------------------
+
+/**
+ * Tables that exist only where the extension they need is installed
+ * (migration 0058 skips them otherwise). Schema-drift checks treat their
+ * absence as expected; `rls-policies.sql` keeps the same list.
+ */
+export const OPTIONAL_EXTENSION_TABLES: readonly string[] = ['lumibase_retrieval_chunks'];
+
+/** pgvector `vector` without a fixed size: each row records its own model and size. */
+const pgVector = customType<{ data: number[]; driverData: string }>({
+  dataType: () => 'vector',
+  toDriver: (value) => `[${value.join(',')}]`,
+  fromDriver: (value) => JSON.parse(value) as number[],
+});
+
+const tsVector = customType<{ data: string }>({ dataType: () => 'tsvector' });
+
+/**
+ * One chunk — text from one field of one item — for the pgvector retrieval
+ * engine. Optional table: migration 0058 creates it only where the `vector`
+ * extension is available. Derived data; PostgreSQL items stay the source of
+ * truth and every hit is re-authorized through ItemService.
+ */
+export const retrievalChunks = pgTable(
+  'lumibase_retrieval_chunks',
+  {
+    /** Deterministic per item, field and position (`retrieval-index.ts`). */
+    id: text('id').notNull(),
+    siteId: text('site_id')
+      .notNull()
+      .references(() => sites.id, { onDelete: 'cascade' }),
+    collection: text('collection').notNull(),
+    itemId: text('item_id').notNull(),
+    field: text('field').notNull(),
+    position: integer('position').notNull(),
+    /** `items.version` the chunk was built from. */
+    revision: integer('revision').notNull(),
+    /** Item status, so a status row rule is a pre-filter (ADR-016 decision 8). */
+    status: text('status').notNull(),
+    dataClasses: jsonb('data_classes').default([]).notNull(),
+    text: text('text').notNull(),
+    /** `model@dimensions`; null when the chunk has no vector. */
+    vectorVersion: text('vector_version'),
+    dimensions: integer('dimensions'),
+    embedding: pgVector('embedding'),
+    tsv: tsVector('tsv').generatedAlwaysAs(sql`to_tsvector('simple', "text")`),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.siteId, t.id] }),
+    itemIdx: index('retrieval_chunks_item_idx').on(t.siteId, t.collection, t.itemId),
+  }),
+);
+
+/**
+ * Per-chunk embedding cache (migration 0059): the vector a chunk's text was
+ * embedded to, keyed by the chunk id and checked against the SHA-256 of the
+ * text and the `model@dimensions` version. The retrieval indexer reuses a
+ * matching row instead of calling the embedding provider again (unchanged
+ * re-index, retried job, PATCH loop). Plain `real[]`: no pgvector needed.
+ */
+export const retrievalEmbeddings = pgTable(
+  'lumibase_retrieval_embeddings',
+  {
+    /** Chunk id (`retrieval-index.ts` `chunkId`): collection, item, field and position. */
+    id: text('id').notNull(),
+    siteId: text('site_id')
+      .notNull()
+      .references(() => sites.id, { onDelete: 'cascade' }),
+    collection: text('collection').notNull(),
+    itemId: text('item_id').notNull(),
+    /** SHA-256 hex of the chunk text the vector was computed from. */
+    contentHash: text('content_hash').notNull(),
+    /** `model@dimensions` of the vector. */
+    vectorVersion: text('vector_version').notNull(),
+    embedding: real('embedding').array().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.siteId, t.id] }),
+    itemIdx: index('retrieval_embeddings_item_idx').on(t.siteId, t.collection, t.itemId),
+  }),
+);
+
