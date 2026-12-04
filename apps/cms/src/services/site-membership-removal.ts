@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { userSiteRemovals, userSites, type Database } from '@lumibase/database';
 
 /**
@@ -35,4 +35,31 @@ export async function removeSiteMembership(
       });
     return row;
   });
+}
+
+/**
+ * Self-service membership creation (external-JWT JIT, social login): insert the
+ * `(userId, siteId)` membership if — and only if — there is none and no admin
+ * removal is recorded for it. An existing membership is left as is (its role
+ * is the admins' call). One statement, so a removal committed before it runs is
+ * always honoured. Returns whether a row was inserted; `false` means either a
+ * concurrent login created it or a removal record blocks it — callers re-check
+ * the membership to tell the two apart.
+ */
+export async function insertMembershipUnlessRemoved(
+  db: Pick<Database, 'execute'>,
+  userId: string,
+  siteId: string,
+  roleId: string | null,
+): Promise<boolean> {
+  const inserted = await db.execute(sql`
+    INSERT INTO ${userSites} (user_id, site_id, role_id)
+    SELECT ${userId}, ${siteId}, ${roleId}::text
+    WHERE NOT EXISTS (
+      SELECT 1 FROM ${userSiteRemovals}
+      WHERE ${userSiteRemovals.siteId} = ${siteId} AND ${userSiteRemovals.userId} = ${userId}
+    )
+    ON CONFLICT (user_id, site_id) DO NOTHING
+    RETURNING user_id`);
+  return (inserted as unknown as unknown[]).length > 0;
 }
