@@ -13,14 +13,16 @@ import { forgetEnvironmentSite } from '../isolation';
 export const KEY = Buffer.alloc(32, 43).toString('base64');
 export const keyProvider = new EnvKeyProvider(new Map([['v0', KEY]]), 'v0');
 
-export function envHarness(db: () => Database, origin: string, adminId: string) {
+export function envHarness(db: () => Database, origin: string, adminId: string, extraEnv: () => Record<string, string> = () => ({})) {
   const principal = (): AuthPrincipal => ({ type: 'user', userId: adminId, email: `${adminId}@x.dev`, roles: [], raw: {} });
 
+  // One cache per harness, like one process: counters (rate / dry-run bounds) are shared by its requests.
+  let cache = new MemoryCacheProvider();
+
   function app(siteId = origin, who: AuthPrincipal = principal()) {
-    const cache = new MemoryCacheProvider();
     const a = new Hono<AppEnv>();
     a.use('*', async (c, next) => {
-      (c as unknown as { env: Record<string, unknown> }).env = { LUMIBASE_RELEASE_FLAGS: 'content-environments=on' };
+      (c as unknown as { env: Record<string, unknown> }).env = { LUMIBASE_RELEASE_FLAGS: 'content-environments=on', ...extraEnv() };
       c.set('db', db());
       c.set('siteId', siteId);
       c.set('auth', who);
@@ -45,6 +47,7 @@ export function envHarness(db: () => Database, origin: string, adminId: string) 
   }
 
   async function reset() {
+    cache = new MemoryCacheProvider();
     resetReleaseFlagStateForTests();
     const children = await db().select({ id: environments.environmentSiteId }).from(environments).where(eq(environments.siteId, origin));
     await db().delete(sites).where(inArray(sites.id, [origin, ...children.map((c) => c.id)])).catch(() => undefined);

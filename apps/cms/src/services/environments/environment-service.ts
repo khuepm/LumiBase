@@ -16,7 +16,7 @@
 
 import { and, asc, count, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { collections, environments, items, settings, sites, type Database } from '@lumibase/database';
-import type { CacheProvider } from '@lumibase/runtime';
+import type { CacheProvider, RateLimiterProvider } from '@lumibase/runtime';
 import { AuditLogger } from '../../modules/audit/logger';
 import { provisionSite } from '../site-provisioning';
 import { forgetNegative, negativeSiteKey } from '../negative-cache';
@@ -25,10 +25,13 @@ import { invalidateSiteOrganization } from '../domains/site-organization-cache';
 import { EnvironmentError } from './errors';
 import { parseScope, type ContentScope, type ForkCursor } from './fork';
 import { ENVIRONMENT_MARKER_KEY, environmentOriginOf, forgetEnvironmentSite } from './isolation';
+import { DEFAULT_ENVIRONMENT_LIMITS, effectiveEnvironmentLimits, type EnvironmentLimits } from './limits';
 
 export const ENVIRONMENT_KEY_PATTERN = /^[a-z][a-z0-9-]{0,38}[a-z0-9]$/;
-export const DEFAULT_MAX_PER_SITE = 3;
-export const DEFAULT_MAX_ITEMS_PER_FORK = 50_000;
+export const DEFAULT_MAX_PER_SITE = DEFAULT_ENVIRONMENT_LIMITS.maxPerSite;
+export const DEFAULT_MAX_ITEMS_PER_FORK = DEFAULT_ENVIRONMENT_LIMITS.maxItemsPerFork;
+/** Window of the per-site fork rate bound (`forksPerHour`). */
+export const FORK_RATE_WINDOW_SECONDS = 3_600;
 /** Above this many changed items the detail view reports `truncated` instead of counting on. */
 export const CHANGED_ITEMS_CAP = 1_000;
 
@@ -90,19 +93,19 @@ export interface EnvironmentServiceDeps {
   /** Signed-in staff user (API keys are refused at the route). */
   userId: string;
   cache?: CacheProvider;
+  /**
+   * Platform ceilings (`environmentLimitsFromEnv`). A site's own settings may
+   * only tighten them. Defaults to {@link DEFAULT_ENVIRONMENT_LIMITS}.
+   */
+  limits?: EnvironmentLimits;
+  /** Runtime rate limiter for the per-site fork rate bound (`c.get('runtime').rateLimiter`). */
+  rateLimiter?: RateLimiterProvider;
 }
 
 export interface CreateEnvironmentInput {
   key: string;
   name: string;
   contentScope: ContentScope;
-}
-
-async function numberSetting(db: Database, siteId: string, key: string, fallback: number): Promise<number> {
-  const [row] = await db.select({ value: settings.value }).from(settings).where(and(eq(settings.siteId, siteId), eq(settings.key, key))).limit(1);
-  const raw = row?.value as unknown;
-  const n = typeof raw === 'number' ? raw : typeof raw === 'object' && raw && typeof (raw as { value?: unknown }).value === 'number' ? (raw as { value: number }).value : NaN;
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
 }
 
 export class EnvironmentService {
@@ -199,13 +202,14 @@ export class EnvironmentService {
       .limit(1);
     if (taken) throw new EnvironmentError('ENVIRONMENT_KEY_TAKEN', `An environment with key "${input.key}" already exists.`, 409);
 
-    const maxPerSite = await numberSetting(db, siteId, 'environments.maxPerSite', DEFAULT_MAX_PER_SITE);
+    const limits = await effectiveEnvironmentLimits(db, siteId, this.deps.limits ?? DEFAULT_ENVIRONMENT_LIMITS);
+    // Fast refusal only: the authoritative check runs again under the lock below.
     const [active] = await db
       .select({ n: count() })
       .from(environments)
       .where(and(eq(environments.siteId, siteId), ne(environments.status, 'archived')));
-    if ((active?.n ?? 0) >= maxPerSite) {
-      throw new EnvironmentError('ENVIRONMENT_LIMIT_REACHED', `This site already has ${maxPerSite} environment(s).`, 409, { maxPerSite });
+    if ((active?.n ?? 0) >= limits.maxPerSite) {
+      throw limitReached(limits.maxPerSite);
     }
 
     const scope = input.contentScope;
@@ -219,7 +223,7 @@ export class EnvironmentService {
     }
     if (scope.mode !== 'none') {
       const ids = originCollections.filter((c) => scope.mode === 'all' || scope.collections.includes(c.name)).map((c) => c.id);
-      const maxItems = await numberSetting(db, siteId, 'environments.maxItemsPerFork', DEFAULT_MAX_ITEMS_PER_FORK);
+      const maxItems = limits.maxItemsPerFork;
       if (ids.length > 0) {
         const [n] = await db
           .select({ n: count() })
@@ -230,11 +234,53 @@ export class EnvironmentService {
         }
       }
     }
+    // Phases outside the item scope (finding 6): every file row is copied
+    // whatever the scope, and schema / access / config / folders are each
+    // copied in one transaction. Both are bounded before anything starts.
+    const size = await forkFootprint(db, siteId);
+    if (size.files > limits.maxFilesPerFork) {
+      throw new EnvironmentError('ENVIRONMENT_TOO_LARGE', `The site holds ${size.files} files; an environment can copy at most ${limits.maxFilesPerFork}.`, 409, { files: size.files, maxFiles: limits.maxFilesPerFork });
+    }
+    if (size.schemaRows > limits.maxSchemaRowsPerFork) {
+      throw new EnvironmentError('ENVIRONMENT_TOO_LARGE', `The site's schema, access and configuration hold ${size.schemaRows} rows; an environment can copy at most ${limits.maxSchemaRowsPerFork}.`, 409, { schemaRows: size.schemaRows, maxSchemaRows: limits.maxSchemaRowsPerFork });
+    }
+
+    // Per-site rate bound (finding 2): each create may start a fork of up to
+    // `maxItemsPerFork` items, and delete frees the slot, so create → delete →
+    // create must not be free. Runtime limiter, never a binding.
+    if (this.deps.rateLimiter) {
+      const rate = await this.deps.rateLimiter.consume(`environments:fork:${siteId}`, limits.forksPerHour, FORK_RATE_WINDOW_SECONDS);
+      if (!rate.allowed) {
+        throw new EnvironmentError('ENVIRONMENT_RATE_LIMITED', `This site may create at most ${limits.forksPerHour} environment(s) per hour.`, 429, {
+          forksPerHour: limits.forksPerHour,
+          retryAfterSeconds: Math.max(1, rate.resetAt - Math.floor(Date.now() / 1000)),
+        });
+      }
+    }
 
     const [origin] = await systemDb.select().from(sites).where(eq(sites.id, siteId)).limit(1);
     if (!origin) throw new EnvironmentError('NOT_FOUND', 'Site not found.', 404);
 
     const env = await systemDb.transaction(async (tx) => {
+      // Authoritative caps (finding 2): serialize creates of one organization
+      // on its row, then count again. Two concurrent POSTs with distinct keys
+      // can no longer both pass a count taken before either inserted.
+      await tx.execute(sql`select id from lumibase_organizations where id = ${origin.organizationId} for update`);
+      const [siteCount] = await tx
+        .select({ n: count() })
+        .from(environments)
+        .where(and(eq(environments.siteId, siteId), ne(environments.status, 'archived')));
+      if ((siteCount?.n ?? 0) >= limits.maxPerSite) throw limitReached(limits.maxPerSite);
+      const [orgCount] = await tx
+        .select({ n: count() })
+        .from(environments)
+        .innerJoin(sites, eq(sites.id, environments.siteId))
+        .where(and(eq(sites.organizationId, origin.organizationId), ne(environments.status, 'archived')));
+      if ((orgCount?.n ?? 0) >= limits.maxPerOrganization) {
+        throw new EnvironmentError('ENVIRONMENT_ORGANIZATION_LIMIT_REACHED', `This organization already has ${limits.maxPerOrganization} environment(s).`, 409, {
+          maxPerOrganization: limits.maxPerOrganization,
+        });
+      }
       const { site } = await provisionSite(tx as unknown as Database, {
         name: `${origin.name} · ${input.name}`.slice(0, 200),
         organizationId: origin.organizationId,
@@ -326,6 +372,34 @@ export class EnvironmentService {
       metadata: { environmentId: env.id, environmentSiteId: env.environmentSiteId, originSiteId: this.deps.siteId, key: env.key, actorUserId: this.deps.userId },
     });
   }
+}
+
+function limitReached(maxPerSite: number): EnvironmentError {
+  return new EnvironmentError('ENVIRONMENT_LIMIT_REACHED', `This site already has ${maxPerSite} environment(s).`, 409, { maxPerSite });
+}
+
+/**
+ * Rows a fork copies outside the item scope: file metadata (every row), and
+ * schema / access / config / folder rows (one transaction per phase).
+ */
+async function forkFootprint(db: Database, siteId: string): Promise<{ files: number; schemaRows: number }> {
+  const rows = (await db.execute(sql`
+    select
+      (select count(*) from lumibase_files where site_id = ${siteId})::int as files,
+      ((select count(*) from lumibase_collections where site_id = ${siteId})
+       + (select count(*) from lumibase_fields where site_id = ${siteId})
+       + (select count(*) from lumibase_relations where site_id = ${siteId})
+       + (select count(*) from lumibase_roles where site_id = ${siteId})
+       + (select count(*) from lumibase_policies where site_id = ${siteId})
+       + (select count(*) from lumibase_permissions where site_id = ${siteId})
+       + (select count(*) from lumibase_settings where site_id = ${siteId})
+       + (select count(*) from lumibase_webhooks where site_id = ${siteId})
+       + (select count(*) from lumibase_flows where site_id = ${siteId})
+       + (select count(*) from lumibase_operations where site_id = ${siteId})
+       + (select count(*) from lumibase_folders where site_id = ${siteId}))::int as schema_rows
+  `)) as unknown as Array<{ files: number; schema_rows: number }>;
+  const row = rows[0];
+  return { files: Number(row?.files ?? 0), schemaRows: Number(row?.schema_rows ?? 0) };
 }
 
 function isUniqueViolation(err: unknown): boolean {

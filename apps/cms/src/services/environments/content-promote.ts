@@ -39,7 +39,7 @@ import {
   revisions,
   type Database,
 } from '@lumibase/database';
-import type { KeyProvider } from '@lumibase/runtime';
+import type { CacheProvider, KeyProvider } from '@lumibase/runtime';
 import { nanoid } from 'nanoid';
 import { AuditLogger } from '../../modules/audit/logger';
 import { itemServiceForSystem } from '../item-service-factory';
@@ -50,7 +50,8 @@ import { EnvironmentError } from './errors';
 import type { EnvironmentRow } from './environment-service';
 import { collectFileIds, fileFieldsOf, rewriteFileIds, type FileFieldKind } from './file-refs';
 import { lineageMap } from './fork';
-import { acquireMergeLock, releaseMergeLock } from './lock';
+import { acquireMergeLock, assertMergeLockHeld, releaseMergeLock, withDryRunSlot, type MergeLock } from './lock';
+import { DEFAULT_ENVIRONMENT_LIMITS, type EnvironmentLimits } from './limits';
 import { buildSchemaPlan } from './schema-promote';
 
 /** Items looked at per run; more → `truncated`, run again. */
@@ -98,6 +99,10 @@ export interface ContentPromoteDeps {
   keyProvider?: KeyProvider;
   encryptionKey?: string;
   userId: string;
+  /** Platform limits (dry-run concurrency, undo retention). Defaults when omitted. */
+  limits?: EnvironmentLimits;
+  /** Shared counter store for the per-site dry-run bound (`c.get('runtime').cache`). */
+  cache?: CacheProvider;
 }
 
 export interface Candidate {
@@ -330,11 +335,11 @@ export interface ContentPromoteResult {
 export async function promoteContent(deps: ContentPromoteDeps, env: EnvironmentRow, opts: ContentPromoteOptions): Promise<ContentPromoteResult> {
   if (env.status !== 'ready') throw new EnvironmentError(env.status === 'merging' ? 'ENVIRONMENT_BUSY' : 'ENVIRONMENT_NOT_READY', `Environment is ${env.status}.`, 409);
   if (opts.dryRun) {
-    const { plan } = await prepare(deps, env, opts);
+    const { plan } = await dryRunSlot(deps, env, () => prepare(deps, env, opts));
     return { dryRun: true, plan };
   }
 
-  await acquireMergeLock(deps.db, env);
+  const lock = await acquireMergeLock(deps.db, env);
   let mergeRunId: string | null = null;
   try {
     const prepared = await prepare(deps, env, opts);
@@ -350,7 +355,7 @@ export async function promoteContent(deps: ContentPromoteDeps, env: EnvironmentR
       })
       .returning();
     mergeRunId = run!.id;
-    const outcomes = await applyPlan(deps, env, prepared, mergeRunId);
+    const outcomes = await applyPlan(deps, env, prepared, mergeRunId, lock);
     const counts: Record<string, number> = {};
     for (const o of outcomes) counts[o.outcome] = (counts[o.outcome] ?? 0) + 1;
     await deps.db
@@ -362,7 +367,7 @@ export async function promoteContent(deps: ContentPromoteDeps, env: EnvironmentR
       siteId: env.siteId,
       metadata: { environmentId: env.id, originSiteId: env.siteId, mergeRunId, counts, truncated: prepared.truncated, actorUserId: deps.userId },
     });
-    await releaseMergeLock(deps.db, env, (counts.promoted ?? 0) + (counts.created ?? 0) + (counts.deleted ?? 0) > 0 ? { mergedAt: new Date() } : {});
+    await releaseMergeLock(deps.db, env, (counts.promoted ?? 0) + (counts.created ?? 0) + (counts.deleted ?? 0) > 0 ? { mergedAt: new Date() } : {}, lock);
     return { dryRun: false, plan: prepared.plan, mergeRunId, outcomes, counts };
   } catch (err) {
     if (mergeRunId) {
@@ -372,9 +377,14 @@ export async function promoteContent(deps: ContentPromoteDeps, env: EnvironmentR
         .where(and(eq(environmentMergeRuns.siteId, env.siteId), eq(environmentMergeRuns.id, mergeRunId)))
         .catch(() => undefined);
     }
-    await releaseMergeLock(deps.db, env).catch(() => undefined);
+    await releaseMergeLock(deps.db, env, {}, lock).catch(() => undefined);
     throw err;
   }
+}
+
+/** A dry run inside the per-site concurrency bound (`limits.maxConcurrentDryRuns`). */
+export function dryRunSlot<T>(deps: ContentPromoteDeps, env: EnvironmentRow, fn: () => Promise<T>): Promise<T> {
+  return withDryRunSlot(deps.cache, env.siteId, (deps.limits ?? DEFAULT_ENVIRONMENT_LIMITS).maxConcurrentDryRuns, fn);
 }
 
 export function failureReason(err: unknown): string {
@@ -383,15 +393,21 @@ export function failureReason(err: unknown): string {
   return 'WRITE_FAILED';
 }
 
-export async function applyPlan(deps: ContentPromoteDeps, env: EnvironmentRow, prepared: Prepared, mergeRunId: string): Promise<ContentOutcomeRow[]> {
+export async function applyPlan(deps: ContentPromoteDeps, env: EnvironmentRow, prepared: Prepared, mergeRunId: string, lock: MergeLock): Promise<ContentOutcomeRow[]> {
   const svc = deps.originItems({ environmentId: env.id, mergeRunId });
+  // Before every write: still our lock? (heartbeat + fence, finding 5). Outside
+  // the per-item try, so a lost lock stops the run instead of failing one item.
+  const fence = () => assertMergeLockHeld(deps.db, env, lock);
   const outcomes: ContentOutcomeRow[] = [];
   const byIndex = prepared.plan.items.map((p, i) => ({ p, c: prepared.candidates[i]! }));
   const fileMap = prepared.fileMap;
 
   // Files that exist only in the environment: register them in the origin first.
   const neededFiles = [...new Set(byIndex.filter(({ p }) => p.action === 'promote' || p.action === 'create').flatMap(({ c }) => c.newFiles))];
-  if (neededFiles.length > 0) await promoteFiles(deps, env, neededFiles, fileMap);
+  if (neededFiles.length > 0) {
+    await fence();
+    await promoteFiles(deps, env, neededFiles, fileMap);
+  }
   const remap = (c: Candidate) => {
     // Re-map the env ids of files registered just now.
     if (c.newFiles.length === 0) return c.data;
@@ -413,6 +429,7 @@ export async function applyPlan(deps: ContentPromoteDeps, env: EnvironmentRow, p
   const { order, deferred } = orderCreates(creates.map(({ c }) => ({ id: c.id, refs: c.m2oRefs })));
   const created = new Set<string>();
   for (const id of order) {
+    await fence();
     const { p, c } = createById.get(id)!;
     const data = remap(c);
     const deferredFields = Object.keys(data).filter((k) => typeof data[k] === 'string' && (deferred.get(id) ?? []).includes(data[k] as string));
@@ -428,6 +445,7 @@ export async function applyPlan(deps: ContentPromoteDeps, env: EnvironmentRow, p
   }
   for (const [id, refs] of deferred) {
     if (!created.has(id)) continue;
+    await fence();
     const { p, c } = createById.get(id)!;
     const data = remap(c);
     const patch = Object.fromEntries(Object.entries(data).filter(([, v]) => typeof v === 'string' && refs.includes(v)));
@@ -442,6 +460,7 @@ export async function applyPlan(deps: ContentPromoteDeps, env: EnvironmentRow, p
 
   // 2. Updates with the plan's origin version as precondition.
   for (const { p, c } of byIndex.filter(({ p }) => p.action === 'promote')) {
+    await fence();
     const data = remap(c);
     const cleared = Object.fromEntries(Object.keys(c.origin?.data ?? {}).filter((k) => !(k in data)).map((k) => [k, null]));
     try {
@@ -456,6 +475,7 @@ export async function applyPlan(deps: ContentPromoteDeps, env: EnvironmentRow, p
 
   // 3. Deletes: soft delete, only while the origin is still at the planned version.
   for (const { p, c } of byIndex.filter(({ p }) => p.action === 'delete')) {
+    await fence();
     try {
       const [now] = await deps.systemDb.select({ version: items.version }).from(items).where(and(eq(items.siteId, env.siteId), eq(items.id, c.id))).limit(1);
       if (!now || now.version !== c.origin?.version) {

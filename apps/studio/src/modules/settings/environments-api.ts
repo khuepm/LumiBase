@@ -129,7 +129,7 @@ export interface MergeRunView {
   status: 'running' | 'succeeded' | 'failed' | 'reverted';
   counts: Record<string, number>;
   outcomes: Array<{ collection: string; itemId: string; outcome: string; reason?: string; revertible?: boolean }>;
-  plan: { revertOf?: string } & Record<string, unknown>;
+  plan: { revertOf?: string; undoExpired?: boolean } & Record<string, unknown>;
   error: string | null;
   startedAt: string;
   finishedAt: string | null;

@@ -29,13 +29,14 @@
  * (there is no restore) and are reported. Schema_Promote is never undone.
  */
 
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { environmentLineage, environmentMergeRuns, items, type Database } from '@lumibase/database';
 import { AuditLogger } from '../../modules/audit/logger';
 import { openSecret, sealSecret } from '../crypto/sealed-secret';
 import { baseOf, isEncryptedMarker, type ItemData } from './base';
 import {
   applyPlan,
+  dryRunSlot,
   failureReason,
   latestRevision,
   prepare,
@@ -47,7 +48,8 @@ import {
 } from './content-promote';
 import { EnvironmentError } from './errors';
 import type { EnvironmentRow } from './environment-service';
-import { acquireMergeLock, releaseMergeLock } from './lock';
+import { acquireMergeLock, assertMergeLockHeld, releaseMergeLock } from './lock';
+import { DEFAULT_ENVIRONMENT_LIMITS, type EnvironmentLimits } from './limits';
 import { changeKey, threeWay, type FieldChange, type Resolution } from './three-way';
 
 export type { Resolution } from './three-way';
@@ -249,11 +251,13 @@ export async function mergeContent(deps: ContentPromoteDeps, env: EnvironmentRow
   if (env.status !== 'ready') throw new EnvironmentError(env.status === 'merging' ? 'ENVIRONMENT_BUSY' : 'ENVIRONMENT_NOT_READY', `Environment is ${env.status}.`, 409);
   const resolutions = opts.resolutions ?? {};
   if (opts.dryRun) {
-    const prepared = await prepare(deps, env, opts);
-    return { dryRun: true, plan: (await buildMergePlan(deps, prepared, resolutions)).plan };
+    return dryRunSlot(deps, env, async () => {
+      const prepared = await prepare(deps, env, opts);
+      return { dryRun: true, plan: (await buildMergePlan(deps, prepared, resolutions)).plan };
+    });
   }
 
-  await acquireMergeLock(deps.db, env);
+  const lock = await acquireMergeLock(deps.db, env);
   let mergeRunId: string | null = null;
   try {
     const prepared = await prepare(deps, env, opts);
@@ -278,7 +282,7 @@ export async function mergeContent(deps: ContentPromoteDeps, env: EnvironmentRow
     mergeRunId = run!.id;
 
     // 1. Everything a promote does (promote / create / delete), with undo data.
-    const outcomes: MergeOutcomeRow[] = await applyPlan(deps, env, prepared, mergeRunId);
+    const outcomes: MergeOutcomeRow[] = await applyPlan(deps, env, prepared, mergeRunId, lock);
     const byKey = new Map(prepared.candidates.map((c) => [itemKey(c.collection, c.id), c]));
     for (const o of outcomes) {
       const c = byKey.get(itemKey(o.collection, o.itemId));
@@ -299,6 +303,7 @@ export async function mergeContent(deps: ContentPromoteDeps, env: EnvironmentRow
     // 2. Merged items: write the field patch with the planned origin version.
     const svc = deps.originItems({ environmentId: env.id, mergeRunId });
     for (const w of work) {
+      await assertMergeLockHeld(deps.db, env, lock);
       const c = w.candidate;
       const at = outcomes.findIndex((o) => o.collection === c.collection && o.itemId === c.id);
       const row: MergeOutcomeRow = { collection: c.collection, itemId: c.id, action: 'merge', outcome: 'unchanged' };
@@ -347,8 +352,13 @@ export async function mergeContent(deps: ContentPromoteDeps, env: EnvironmentRow
       siteId: env.siteId,
       metadata: { environmentId: env.id, originSiteId: env.siteId, mergeRunId, counts, truncated: plan.truncated, actorUserId: deps.userId },
     });
+    // Retention (finding 4): undo data of older runs is dropped, so the table
+    // does not grow by a full item snapshot per merged item forever.
+    await pruneMergeUndoData(deps.db, env, deps.limits ?? DEFAULT_ENVIRONMENT_LIMITS).catch((err: unknown) =>
+      console.warn('[environments] merge undo retention failed', { environmentId: env.id, err: err instanceof Error ? err.message : String(err) }),
+    );
     const wrote = (counts.promoted ?? 0) + (counts.created ?? 0) + (counts.deleted ?? 0) + (counts.merged ?? 0);
-    await releaseMergeLock(deps.db, env, wrote > 0 ? { mergedAt: new Date() } : {});
+    await releaseMergeLock(deps.db, env, wrote > 0 ? { mergedAt: new Date() } : {}, lock);
     return { dryRun: false, plan, mergeRunId, outcomes, counts };
   } catch (err) {
     if (mergeRunId) {
@@ -358,7 +368,7 @@ export async function mergeContent(deps: ContentPromoteDeps, env: EnvironmentRow
         .where(and(eq(environmentMergeRuns.siteId, env.siteId), eq(environmentMergeRuns.id, mergeRunId)))
         .catch(() => undefined);
     }
-    await releaseMergeLock(deps.db, env).catch(() => undefined);
+    await releaseMergeLock(deps.db, env, {}, lock).catch(() => undefined);
     throw err;
   }
 }
@@ -390,9 +400,12 @@ export async function revertMergeRun(
   if (!run) throw new EnvironmentError('NOT_FOUND', 'Merge run not found.', 404);
   if (run.kind !== 'merge') throw new EnvironmentError('NOT_REVERTIBLE', 'Only merge runs can be undone; a schema promote cannot.', 409);
   if (run.status !== 'succeeded') throw new EnvironmentError('NOT_REVERTIBLE', `This run is ${run.status}.`, 409);
+  if (undoExpired(run, deps.limits ?? DEFAULT_ENVIRONMENT_LIMITS)) {
+    throw new EnvironmentError('NOT_REVERTIBLE', 'The undo data of this run has expired (retention).', 409, { reason: 'UNDO_EXPIRED' });
+  }
   if (env.status !== 'ready') throw new EnvironmentError(env.status === 'merging' ? 'ENVIRONMENT_BUSY' : 'ENVIRONMENT_NOT_READY', `Environment is ${env.status}.`, 409);
 
-  await acquireMergeLock(deps.db, env);
+  const lock = await acquireMergeLock(deps.db, env);
   try {
     const [revertRun] = await deps.db
       .insert(environmentMergeRuns)
@@ -401,6 +414,7 @@ export async function revertMergeRun(
     const svc = deps.originItems({ environmentId: env.id, mergeRunId: revertRun!.id });
     const outcomes: RevertOutcomeRow[] = [];
     for (const o of (run.outcomes as MergeOutcomeRow[]) ?? []) {
+      await assertMergeLockHeld(deps.db, env, lock);
       const row: RevertOutcomeRow = { collection: o.collection, itemId: o.itemId, outcome: 'skipped' };
       if (!['merged', 'promoted', 'created', 'deleted'].includes(o.outcome)) continue;
       if (o.outcome === 'deleted') {
@@ -460,12 +474,55 @@ export async function revertMergeRun(
       siteId: env.siteId,
       metadata: { environmentId: env.id, mergeRunId: run.id, revertRunId: revertRun!.id, counts, actorUserId: deps.userId },
     });
-    await releaseMergeLock(deps.db, env);
+    await releaseMergeLock(deps.db, env, {}, lock);
     return { revertRunId: revertRun!.id, outcomes, counts };
   } catch (err) {
-    await releaseMergeLock(deps.db, env).catch(() => undefined);
+    await releaseMergeLock(deps.db, env, {}, lock).catch(() => undefined);
     throw err;
   }
+}
+
+// ── Retention ───────────────────────────────────────────────────────────────
+
+const DAY_MS = 86_400_000;
+type RetentionLimits = Pick<EnvironmentLimits, 'mergeUndoKeepRuns' | 'mergeUndoRetentionDays'>;
+
+/** Whether a merge run may no longer be undone: pruned already, or older than the retention window. */
+export function undoExpired(run: { plan: unknown; startedAt: Date }, limits: RetentionLimits, now = Date.now()): boolean {
+  if ((run.plan as { undoExpired?: unknown } | null)?.undoExpired === true) return true;
+  return run.startedAt.getTime() < now - limits.mergeUndoRetentionDays * DAY_MS;
+}
+
+/**
+ * Drop the undo data (`revert`: replaced values, sealed secrets, previous
+ * base snapshots) of every merge run of this environment except the newest
+ * `mergeUndoKeepRuns`, and of any run older than `mergeUndoRetentionDays`.
+ * The run row itself stays (outcomes, counts, provenance of its revisions);
+ * it is marked `plan.undoExpired` and can no longer be undone.
+ */
+export async function pruneMergeUndoData(db: Database, env: Pick<EnvironmentRow, 'id' | 'siteId'>, limits: RetentionLimits): Promise<number> {
+  const rows = (await db.execute(sql`
+    update lumibase_environment_merge_runs r
+    set outcomes = coalesce(
+          (select jsonb_agg(e.v - 'revert' order by e.ord) from jsonb_array_elements(r.outcomes) with ordinality as e(v, ord)),
+          '[]'::jsonb),
+        plan = r.plan || jsonb_build_object('undoExpired', true)
+    where r.site_id = ${env.siteId}
+      and r.environment_id = ${env.id}
+      and r.kind = 'merge'
+      and not jsonb_exists(r.plan, 'undoExpired')
+      and (
+        r.started_at < now() - make_interval(days => ${limits.mergeUndoRetentionDays}::int)
+        or r.id not in (
+          select k.id from lumibase_environment_merge_runs k
+          where k.site_id = ${env.siteId} and k.environment_id = ${env.id} and k.kind = 'merge'
+          order by k.started_at desc, k.id desc
+          limit ${limits.mergeUndoKeepRuns}::int
+        )
+      )
+    returning r.id
+  `)) as unknown as Array<{ id: string }>;
+  return rows.length;
 }
 
 /** A run as listed to callers: undo data (previous values, sealed secrets, bases) stays server-side. */

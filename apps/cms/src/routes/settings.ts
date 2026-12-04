@@ -5,6 +5,8 @@ import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import { redactSettingRow } from '../services/settings-redaction';
+import { assertSettingWritable, isReservedSettingKey, SettingWriteError } from '../services/settings-write-guard';
+import { environmentLimitsFromEnv, type EnvironmentLimitsEnv } from '../services/environments/limits';
 
 export const settingsRouter = new Hono<AppEnv>();
 
@@ -19,17 +21,16 @@ export const settingsRouter = new Hono<AppEnv>();
 settingsRouter.post('*', requireSiteAdmin());
 settingsRouter.delete('*', requireSiteAdmin());
 
-/**
- * Keys owned by the platform, not by the site admin. `environment.origin`
- * marks a Content Environment's child site (#853); the side-effect guards read
- * it, so removing or forging it through this store must not be possible.
- */
-export function isReservedSettingKey(key: string): boolean {
-  return key === 'environment' || key.startsWith('environment.');
-}
+// Platform-owned keys and limit tightenings: the rule lives in
+// `services/settings-write-guard.ts`, shared with every other settings writer.
+export { isReservedSettingKey };
 
 const reserved = (c: Context<AppEnv>) =>
   c.json({ errors: [{ code: 'SETTING_RESERVED', message: 'This settings key is managed by the platform.' }] }, 403);
+
+function refused(c: Context<AppEnv>, err: SettingWriteError) {
+  return c.json({ errors: [{ code: err.code, message: err.message }] }, err.status);
+}
 
 // Secret-bearing fields are redacted for every caller. The rule is shared with
 // the `listSettings` agent skill (`services/settings-redaction.ts`, #579).
@@ -80,7 +81,12 @@ settingsRouter.post('/', async (c) => {
   const db = c.get('db');
   const body = await c.req.json();
   const input = settingSchema.parse(body);
-  if (isReservedSettingKey(input.key)) return reserved(c);
+  try {
+    assertSettingWritable(input.key, input.value, { limits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined) });
+  } catch (err) {
+    if (err instanceof SettingWriteError) return refused(c, err);
+    throw err;
+  }
 
   const [row] = await db
     .insert(settings)

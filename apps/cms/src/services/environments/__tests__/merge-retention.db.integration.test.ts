@@ -1,0 +1,101 @@
+import { and, eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { environmentMergeRuns, type Database } from '@lumibase/database';
+import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
+import { ItemService } from '../../item-service';
+import { SchemaService } from '../../schema-service';
+import { envHarness, keyProvider } from './helpers';
+
+/**
+ * Finding 4 (#853 security hardening): merge runs keep per-item undo data
+ * (`revert.before`, `prevBase.snapshot`) in `outcomes`. Only the newest
+ * `ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS` runs, younger than
+ * `ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS`, keep it; the run list is paged and
+ * never ships undo data.
+ */
+
+const ORIGIN = 'site_env_retention_origin';
+const ADMIN = 'usr_env_retention_admin';
+
+type Run = { id: string; kind: string; status: string; plan: Record<string, unknown>; outcomes: Array<{ revertible?: boolean }> };
+
+describe.skipIf(!hasDbIntegrationUrl)('Content Environments — merge undo retention (DB integration)', () => {
+  let db: Database;
+  let env: Record<string, string> = {};
+  const h = envHarness(() => db, ORIGIN, ADMIN, () => env);
+  const svc = (siteId: string) => new ItemService({ db, siteId, keyProvider });
+  const storedOutcomes = async (id: string) =>
+    ((await db.select({ outcomes: environmentMergeRuns.outcomes }).from(environmentMergeRuns).where(and(eq(environmentMergeRuns.siteId, ORIGIN), eq(environmentMergeRuns.id, id))))[0]!.outcomes as Array<{ revert?: unknown }>);
+
+  async function mergeOnce(envSite: string, title: string): Promise<string> {
+    await svc(envSite).patch('posts', 'hello', { data: { title } });
+    const res = await h.call('POST', '/environments/stage/merge', { dryRun: false });
+    expect(res.status).toBe(200);
+    return (res.json.data as { mergeRunId: string }).mergeRunId;
+  }
+
+  beforeAll(async () => {
+    db = await connectDbIntegration('environments-retention');
+  });
+  afterAll(async () => {
+    if (db) await h.cleanup();
+  });
+  beforeEach(async () => {
+    env = {};
+    await h.reset();
+    const s = new SchemaService({ db, siteId: ORIGIN });
+    await s.createCollection({ name: 'posts', label: 'Posts', primaryKeyType: 'string' });
+    await s.createField('posts', { name: 'title', type: 'string', interface: 'input' });
+    await svc(ORIGIN).create('posts', { data: { id: 'hello', title: 'Hello' } });
+  });
+
+  it('keeps undo data for the newest N runs only; an expired run refuses undo', async () => {
+    env.ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS = '1';
+    const e = await h.fork('stage');
+    const first = await mergeOnce(e.siteId, 'one');
+    expect((await storedOutcomes(first)).some((o) => o.revert)).toBe(true);
+    const second = await mergeOnce(e.siteId, 'two');
+
+    expect((await storedOutcomes(first)).some((o) => o.revert)).toBe(false);
+    expect((await storedOutcomes(second)).some((o) => o.revert)).toBe(true);
+
+    const expired = await h.call('POST', `/environments/stage/merge-runs/${first}/revert`, {});
+    expect(expired.status).toBe(409);
+    expect(expired.json.errors?.[0]?.code).toBe('NOT_REVERTIBLE');
+
+    // Positive control: the newest run still undoes.
+    const undo = await h.call('POST', `/environments/stage/merge-runs/${second}/revert`, {});
+    expect(undo.status).toBe(200);
+    expect((undo.json.data as { counts: Record<string, number> }).counts.reverted).toBe(1);
+  });
+
+  it('drops undo data older than the retention window', async () => {
+    env.ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS = '30';
+    const e = await h.fork('stage');
+    const old = await mergeOnce(e.siteId, 'old');
+    await db.execute(sql`update lumibase_environment_merge_runs set started_at = now() - interval '40 days' where id = ${old}`);
+    // Undo of a run past the window is refused even before the next prune.
+    const tooOld = await h.call('POST', `/environments/stage/merge-runs/${old}/revert`, {});
+    expect(tooOld.status).toBe(409);
+    await mergeOnce(e.siteId, 'new');
+    expect((await storedOutcomes(old)).some((o) => o.revert)).toBe(false);
+  });
+
+  it('lists runs a page at a time, newest first, without undo data', async () => {
+    const e = await h.fork('stage');
+    const ids = [await mergeOnce(e.siteId, 'a'), await mergeOnce(e.siteId, 'b'), await mergeOnce(e.siteId, 'c')];
+    const page1 = await h.call('GET', '/environments/stage/merge-runs?limit=2');
+    expect(page1.status).toBe(200);
+    const runs1 = page1.json.data as Run[];
+    expect(runs1.map((r) => r.id)).toEqual([ids[2], ids[1]]);
+    expect(runs1[0]!.outcomes[0]).toMatchObject({ revertible: true });
+    expect(JSON.stringify(runs1)).not.toContain('"before"');
+    expect(JSON.stringify(runs1)).not.toContain('prevBase');
+    const cursor = (page1.json as { meta?: { nextCursor?: string | null } }).meta?.nextCursor;
+    expect(cursor).toBe(ids[1]);
+    const page2 = await h.call('GET', `/environments/stage/merge-runs?limit=2&before=${cursor}`);
+    expect((page2.json.data as Run[]).map((r) => r.id)).toEqual([ids[0]]);
+    expect((page2.json as { meta?: { nextCursor?: string | null } }).meta?.nextCursor).toBeNull();
+    expect((await h.call('GET', '/environments/stage/merge-runs?limit=0')).status).toBe(400);
+  });
+});

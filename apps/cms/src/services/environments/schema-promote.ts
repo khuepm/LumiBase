@@ -45,7 +45,7 @@ import { SchemaService, SchemaServiceError, type CollectionInput, type FieldInpu
 import { EnvironmentError } from './errors';
 import type { EnvironmentRow } from './environment-service';
 import { schemaHash, schemaSnapshot } from './fork';
-import { acquireMergeLock, releaseMergeLock } from './lock';
+import { acquireMergeLock, assertMergeLockHeld, releaseMergeLock } from './lock';
 
 export type SchemaKind = 'collection' | 'field' | 'relation';
 export type SchemaAction = 'unchanged' | 'origin-only' | 'create' | 'update' | 'rename' | 'delete' | 'conflict' | 'blocked';
@@ -379,7 +379,7 @@ export async function promoteSchema(deps: SchemaPromoteDeps, env: EnvironmentRow
     return { dryRun: true, plan };
   }
 
-  await acquireMergeLock(deps.db, env);
+  const lock = await acquireMergeLock(deps.db, env);
   try {
     const plan = resolvePlan(await buildSchemaPlan(deps, env), opts.resolutions);
     const blockers = applyBlockers(plan, opts);
@@ -392,6 +392,9 @@ export async function promoteSchema(deps: SchemaPromoteDeps, env: EnvironmentRow
       .values({ siteId: env.siteId, environmentId: env.id, kind: 'schema', status: 'running', plan: { entries: work.map(({ kind, key, action, renameFrom, changes, resolution }) => ({ kind, key, action, renameFrom, changes, resolution })) }, startedBy: deps.userId })
       .returning();
     try {
+      // Fence (finding 5): planning can be slow; a run whose lock was taken
+      // over meanwhile must not apply. The apply itself is one transaction.
+      await assertMergeLockHeld(deps.db, env, lock);
       if (work.length > 0) await applyWithin(deps, env, work, opts);
     } catch (err) {
       await deps.db
@@ -416,7 +419,7 @@ export async function promoteSchema(deps: SchemaPromoteDeps, env: EnvironmentRow
     });
     return { dryRun: false, plan, mergeRunId: run!.id, applied };
   } finally {
-    await releaseMergeLock(deps.db, env);
+    await releaseMergeLock(deps.db, env, {}, lock);
   }
 }
 

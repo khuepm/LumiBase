@@ -307,7 +307,8 @@ export function MergeRunHistory({ base }: { base: string }) {
                 .join(' · ')}
             </span>
             {r.kind === 'schema' && <span className="text-muted-foreground">cannot be undone</span>}
-            {r.kind === 'merge' && r.status === 'succeeded' && (
+            {r.kind === 'merge' && r.status === 'succeeded' && r.plan?.undoExpired && <span className="text-muted-foreground">undo expired</span>}
+            {r.kind === 'merge' && r.status === 'succeeded' && !r.plan?.undoExpired && (
               <button
                 type="button"
                 disabled={revert.isPending}
