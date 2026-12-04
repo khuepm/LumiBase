@@ -1,11 +1,11 @@
 ---
-version: 69
-lastUpdated: 2026-12-04T03:07:45.479Z
+version: 70
+lastUpdated: 2026-12-04T06:12:45.098Z
 sourceLang: en
-contentHash: a4769ee00f8a06e0
-codeVerified: 2026-12-04T03:07:45.479Z
-codeVerifiedHash: a4769ee00f8a06e0
-codeVerifiedClaims: 766
+contentHash: 139a4a31aa09e274
+codeVerified: 2026-12-04T06:12:45.098Z
+codeVerifiedHash: 139a4a31aa09e274
+codeVerifiedClaims: 770
 ---
 
 # Hono API Specification — LumiBase
@@ -1306,7 +1306,7 @@ X-Lumi-Site: <siteId>
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/api/v1/ai/chat` | Send natural-language instruction to AI Copilot. `403 FORBIDDEN` before the body is read for publishable API keys, `frontend`-audience sessions, unresolved principals and roles with no permission |
+| `POST` | `/api/v1/ai/chat` | Send natural-language instruction to AI Copilot. `403 FORBIDDEN` before the body is read for publishable API keys, `frontend`-audience sessions, unresolved principals and roles with no permission. `429` / `503` from the per-site generation quota (below), refused before the turn is stored |
 | `GET` | `/api/v1/ai/approvals` | List pending HITL approvals |
 | `POST` | `/api/v1/ai/approvals/:id/decide` | Approve or reject a pending action |
 | `GET` | `/api/v1/ai/conversations` | List conversation history |
@@ -1331,6 +1331,8 @@ X-Lumi-Site: <siteId>
 | `POST` | `/api/v1/ai/automation/actions/:id/feedback` | Accept / override / reject the decision behind an action (admin) |
 | `POST` | `/api/v1/ai/automation/actions/:id/revert` | Restore the value before an applied action (admin) |
 | `GET` | `/api/v1/ai/automation/metrics?from=&to=` | Shadow precision and coverage in the auto-action zone (admin) |
+
+**Generation quota.** Every paid generation call other than a decision — the Copilot turn (`POST /api/v1/ai/chat`, synchronous and async), the generation skills from the Copilot, MCP `tools/call` and agent runs, `POST /api/v1/intents/compile` and `POST /api/v1/agent/constitution/compile` / the LLM judge — is charged to a per-site quota before the provider is called: calls per site per hour (`AI_SITE_REQUESTS_PER_HOUR`, default 300), calls per user or API key per site per hour (`AI_PRINCIPAL_REQUESTS_PER_HOUR`, default 120), calls in flight (`AI_SITE_MAX_CONCURRENT`, default 4) and estimated tokens per UTC day (`AI_SITE_TOKENS_PER_DAY`, default 5,000,000, settled with the provider-reported usage). A site may tighten them in its `aiGeneration` setting, never raise them. Over a limit → `429 AI_GENERATION_QUOTA_EXCEEDED` / `AI_GENERATION_PRINCIPAL_QUOTA_EXCEEDED` / `AI_GENERATION_CONCURRENCY_LIMITED` / `AI_GENERATION_BUDGET_EXCEEDED` with `Retry-After` (and `retryAfterSeconds` in the error); counters unavailable → `503 AI_GENERATION_QUOTA_UNAVAILABLE` (fail closed). On MCP and in agent runs the refusal is the tool result's `code`. Counters are separate from the decision quota, which is not charged here. No provider configured (`echo`): nothing is charged.
 
 **Chat request:**
 ```json

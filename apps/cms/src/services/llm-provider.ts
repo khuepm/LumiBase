@@ -94,7 +94,7 @@ export interface LLMChatOptions {
 }
 
 /** Output cap of Copilot calls; decision mode passes its own per-request cap. */
-const DEFAULT_CHAT_MAX_OUTPUT_TOKENS = 1024;
+export const DEFAULT_CHAT_MAX_OUTPUT_TOKENS = 1024;
 
 // ---------------------------------------------------------------------------
 // Errors — classified where they happen, so callers never guess from JS types
@@ -1225,18 +1225,27 @@ export interface ConfiguredLLM {
  * provider — generation skills use it to fail loudly (LLM_NOT_CONFIGURED)
  * instead of silently returning stub output.
  */
-export function createConfiguredLLMProvider(env: LLMProviderEnv): ConfiguredLLM | null {
+/**
+ * Whether the environment names a real (paid) provider with its credentials.
+ * `false` exactly when `createLLMProvider` answers with the `EchoProvider`
+ * fallback, which calls no model.
+ */
+export function hasConfiguredLLMProvider(env: LLMProviderEnv): boolean {
   const name = env.LLM_PROVIDER;
-  if (!name || name === 'echo') return null;
-
-  const hasCredentials =
+  if (!name || name === 'echo') return false;
+  return (
     (name === 'openai' && Boolean(env.OPENAI_API_KEY)) ||
     ((name === 'anthropic' || name === 'claude') && Boolean(env.ANTHROPIC_API_KEY)) ||
     (name === 'gemini' && Boolean(env.GEMINI_API_KEY)) ||
     (name === 'nvidia' && Boolean(env.NVIDIA_API_KEY)) ||
     (name === 'vertex' && Boolean(env.VERTEX_ACCESS_TOKEN) && Boolean(env.VERTEX_PROJECT_ID)) ||
-    (name === 'workers-ai' && Boolean(env.WORKERS_AI_ACCOUNT_ID) && Boolean(env.WORKERS_AI_API_TOKEN));
-  if (!hasCredentials) return null;
+    (name === 'workers-ai' && Boolean(env.WORKERS_AI_ACCOUNT_ID) && Boolean(env.WORKERS_AI_API_TOKEN))
+  );
+}
+
+export function createConfiguredLLMProvider(env: LLMProviderEnv): ConfiguredLLM | null {
+  const name = env.LLM_PROVIDER;
+  if (!name || !hasConfiguredLLMProvider(env)) return null;
 
   const inputPrice = Number(env.LLM_PRICE_INPUT_PER_MTOK);
   const outputPrice = Number(env.LLM_PRICE_OUTPUT_PER_MTOK);

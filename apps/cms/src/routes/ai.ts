@@ -16,7 +16,15 @@ import { copilotChatRefusal } from '../services/copilot-chat-authorization';
 import { IntentService } from '../services/intent-service';
 import { SchemaService } from '../services/schema-service';
 import { itemServiceForRequest, buildRequestPermissionContext } from '../services/item-service-factory';
-import { createConfiguredLLMProvider, createLLMProvider, withAttachmentNotice, type LLMAttachment } from '../services/llm-provider';
+import { withAttachmentNotice, type LLMAttachment } from '../services/llm-provider';
+import {
+  createBudgetedLLMProvider,
+  createConfiguredBudgetedLLM,
+  generationBudgetForRequest,
+  generationQuotaResponse,
+  GenerationQuotaError,
+  precheckGenerationQuota,
+} from '../services/generation-quota';
 import {
   AI_ATTACHMENT_LIMITS,
   AttachmentError,
@@ -169,7 +177,7 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
   const siteId = c.get('siteId');
   const auth = c.get('auth');
   const runtime = c.get('runtime');
-  const llm = createConfiguredLLMProvider(c.env as unknown as Record<string, string | undefined>);
+  const llm = createConfiguredBudgetedLLM(c.env as unknown as Record<string, string | undefined>, generationBudgetForRequest(c));
   const itemService = itemServiceForRequest(c);
   // An approved extension tool (#715) is released here, so this harness must
   // know the site's extension tools exactly as the one that parked it did.
@@ -303,6 +311,11 @@ aiRouter.post('/chat', async (c) => {
     const runtime = c.get('runtime');
     const userId = auth.userId ?? null;
 
+    // Generation quota (F3): refuse an exhausted hour/day before the user turn
+    // is stored. The provider wrapper still reserves atomically at call time.
+    const generationBudget = generationBudgetForRequest(c);
+    await precheckGenerationQuota(c.env as unknown as Record<string, string | undefined>, generationBudget);
+
     // Step 2: Resolve or create conversation
     let conversationId = inputConversationId;
 
@@ -393,8 +406,9 @@ aiRouter.post('/chat', async (c) => {
     }
 
     // Step 5: Call LLM
-    const llmProvider = createLLMProvider(
+    const llmProvider = createBudgetedLLMProvider(
       c.env as unknown as Record<string, string | undefined>,
+      generationBudget,
     );
     // Site playbooks (#712) matching the latest user turns join the Copilot prompt.
     const playbooks = await resolveCopilotPlaybooks(
@@ -455,7 +469,7 @@ aiRouter.post('/chat', async (c) => {
       siteId,
       schemaService,
       itemService,
-      llm: createConfiguredLLMProvider(c.env as unknown as Record<string, string | undefined>),
+      llm: createConfiguredBudgetedLLM(c.env as unknown as Record<string, string | undefined>, generationBudgetForRequest(c)),
       attachments: lazyAttachmentReader(c),
       queue: runtime.queue,
       notify: buildAgentNotifier(c),
@@ -521,6 +535,7 @@ aiRouter.post('/chat', async (c) => {
       200,
     );
   } catch (err: unknown) {
+    if (err instanceof GenerationQuotaError) return generationQuotaResponse(c, err);
     const failure = publicLLMFailure(err);
     if (failure) return c.json({ errors: [{ code: failure.code, message: failure.message }] }, failure.status);
     const errorMessage = err instanceof Error ? err.message : 'Internal server error';

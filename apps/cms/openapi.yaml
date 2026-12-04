@@ -4779,6 +4779,27 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: >-
+            Per-site AI generation quota, checked before the provider is called (and, for an
+            exhausted hour or day, before the turn is stored): AI_GENERATION_QUOTA_EXCEEDED (site
+            calls per hour, AI_SITE_REQUESTS_PER_HOUR), AI_GENERATION_PRINCIPAL_QUOTA_EXCEEDED (calls
+            per hour of this user or API key, AI_PRINCIPAL_REQUESTS_PER_HOUR),
+            AI_GENERATION_CONCURRENCY_LIMITED (AI_SITE_MAX_CONCURRENT) or AI_GENERATION_BUDGET_EXCEEDED
+            (estimated tokens per UTC day, AI_SITE_TOKENS_PER_DAY). The error carries retryAfterSeconds.
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds until the exhausted window resets }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: >-
+            AI_GENERATION_QUOTA_UNAVAILABLE: the quota counters cannot be read or updated, so the call
+            is refused (fail closed) and the provider is not called. Also LLM_RATE_LIMIT when the model
+            provider itself rate-limits.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /ai/conversations:
     get:

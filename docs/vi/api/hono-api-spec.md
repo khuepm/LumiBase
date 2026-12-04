@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 68
-lastUpdated: 2026-12-04T03:07:45.479Z
+version: 69
+lastUpdated: 2026-12-04T06:12:45.098Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a4769ee00f8a06e0
+sourceHash: 139a4a31aa09e274
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T03:07:45.479Z
-codeVerifiedHash: a4769ee00f8a06e0
-codeVerifiedClaims: 766
+codeVerified: 2026-12-04T06:12:45.098Z
+codeVerifiedHash: 139a4a31aa09e274
+codeVerifiedClaims: 770
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1137,7 +1137,7 @@ X-Lumi-Site: <siteId>
 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
-| `POST` | `/api/v1/ai/chat` | Gửi câu lệnh ngôn ngữ tự nhiên tới AI Copilot. `403 FORBIDDEN` trước khi đọc body với publishable API key, session audience `frontend`, principal không resolve được và role không có permission nào |
+| `POST` | `/api/v1/ai/chat` | Gửi câu lệnh ngôn ngữ tự nhiên tới AI Copilot. `403 FORBIDDEN` trước khi đọc body với publishable API key, session audience `frontend`, principal không resolve được và role không có permission nào. `429` / `503` từ quota generation theo site (bên dưới), từ chối trước khi lưu lượt |
 | `GET` | `/api/v1/ai/approvals` | Liệt kê các phê duyệt HITL đang chờ |
 | `POST` | `/api/v1/ai/approvals/:id/decide` | Phê duyệt hoặc từ chối một hành động đang chờ |
 | `GET` | `/api/v1/ai/conversations` | Liệt kê lịch sử hội thoại |
@@ -1162,6 +1162,8 @@ X-Lumi-Site: <siteId>
 | `POST` | `/api/v1/ai/automation/actions/:id/feedback` | Accept / override / reject quyết định đằng sau một hành động (admin) |
 | `POST` | `/api/v1/ai/automation/actions/:id/revert` | Khôi phục giá trị trước một hành động đã áp dụng (admin) |
 | `GET` | `/api/v1/ai/automation/metrics?from=&to=` | Precision và coverage ở chế độ shadow trong vùng tự động (admin) |
+
+**Quota generation.** Mọi lệnh gọi generation trả phí ngoài decision — lượt Copilot (`POST /api/v1/ai/chat`, đồng bộ và async), các skill generation từ Copilot, MCP `tools/call` và agent run, `POST /api/v1/intents/compile` và `POST /api/v1/agent/constitution/compile` / LLM judge — đều bị tính vào quota theo site trước khi gọi provider: số lệnh gọi mỗi site mỗi giờ (`AI_SITE_REQUESTS_PER_HOUR`, mặc định 300), số lệnh gọi mỗi user hoặc API key trên mỗi site mỗi giờ (`AI_PRINCIPAL_REQUESTS_PER_HOUR`, mặc định 120), số lệnh gọi đang chạy (`AI_SITE_MAX_CONCURRENT`, mặc định 4) và số token ước lượng mỗi ngày UTC (`AI_SITE_TOKENS_PER_DAY`, mặc định 5.000.000, quyết toán theo usage provider trả về). Site có thể siết các giới hạn này qua setting `aiGeneration`, không thể nâng lên. Vượt giới hạn → `429 AI_GENERATION_QUOTA_EXCEEDED` / `AI_GENERATION_PRINCIPAL_QUOTA_EXCEEDED` / `AI_GENERATION_CONCURRENCY_LIMITED` / `AI_GENERATION_BUDGET_EXCEEDED` kèm `Retry-After` (và `retryAfterSeconds` trong lỗi); không dùng được bộ đếm → `503 AI_GENERATION_QUOTA_UNAVAILABLE` (fail closed). Trên MCP và trong agent run, lý do từ chối là `code` của kết quả tool. Bộ đếm tách riêng với quota decision, và decision không bị tính ở đây. Không cấu hình provider (`echo`): không tính gì.
 
 **Request chat:**
 ```json

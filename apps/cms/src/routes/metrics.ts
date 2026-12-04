@@ -2,10 +2,12 @@ import { Hono } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import {
   Counter,
+  Gauge,
   Histogram,
   Registry,
   collectDefaultMetrics,
 } from 'prom-client';
+import { rateLimiterFallbackStatus } from '@lumibase/runtime';
 import type { AppEnv } from '../env';
 
 // ---------------------------------------------------------------------------
@@ -172,6 +174,22 @@ export const aiDecisionRefusalsTotal = new Counter({
   help: 'Refused AI decision requests (authorization refusals), by reason, principal type and audit disposition',
   labelNames: ['reason', 'principal', 'audit'] as const,
   registers: [register],
+});
+
+/**
+ * Rate-limit checks answered by the per-isolate memory fallback of the
+ * cache-backed limiter (Cloudflare without a counter binding, or a failing
+ * counter). Non-zero means limits on this isolate are NOT shared across
+ * isolates. The paid AI surface does not depend on it: the generation and
+ * decision quotas use the counter directly and fail closed.
+ */
+export const rateLimiterMemoryFallbackTotal = new Gauge({
+  name: 'lumibase_rate_limiter_memory_fallback_total',
+  help: 'Rate-limit checks answered by the per-isolate in-memory fallback (budgets not shared across isolates)',
+  registers: [register],
+  collect() {
+    this.set(rateLimiterFallbackStatus().memoryFallbackCount);
+  },
 });
 
 /** Requests answered 429 by the per-IP limiter on /api/v1/ai/* (#564). */

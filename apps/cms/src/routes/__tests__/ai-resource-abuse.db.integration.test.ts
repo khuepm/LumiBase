@@ -11,6 +11,7 @@
  *   deduplicated, so the same bytes replayed inside the signature window ran
  *   one Copilot turn each. The signed material is now the replay key.
  */
+import { MemoryCacheProvider } from '@lumibase/runtime';
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
@@ -128,7 +129,7 @@ describe.skipIf(!hasDbIntegrationUrl)('AI resource abuse — regression', () => 
       c.set('db', db);
       c.set('siteId', SITE);
       c.set('auth', auth);
-      c.set('runtime', { queue: fakeQueue } as never);
+      c.set('runtime', { queue: fakeQueue, cache: new MemoryCacheProvider() } as never);
       await next();
     });
     hono.route('/ai', aiRouter);
@@ -211,7 +212,7 @@ describe.skipIf(!hasDbIntegrationUrl)('AI resource abuse — regression', () => 
       await executeAiChatRun(db, {
         kind: 'ai_chat', siteId: SITE, runId: pending.id, conversationId: conversation!.id, message: 'queued turn',
         principal: { ...principal, siteId: SITE }, userId: principal.type === 'user' ? principal.userId : null,
-      }, undefined, ENV);
+      }, undefined, ENV, new MemoryCacheProvider());
       const [row] = await db.select().from(flowRuns).where(and(eq(flowRuns.siteId, SITE), eq(flowRuns.id, pending.id)));
       return row!.output as { status?: string; code?: string };
     };
@@ -235,7 +236,7 @@ describe.skipIf(!hasDbIntegrationUrl)('AI resource abuse — regression', () => 
     const adminAuth = studioUser(ADMIN);
     hono.use('*', async (c, next) => {
       c.set('db', db);
-      c.set('runtime', {} as never);
+      c.set('runtime', { cache: new MemoryCacheProvider() } as never);
       if (c.req.path.startsWith('/api/v1/chat-agent/integrations')) {
         c.set('siteId', SITE);
         c.set('auth', adminAuth);
