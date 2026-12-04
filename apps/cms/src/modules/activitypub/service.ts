@@ -162,9 +162,11 @@ export function followerDomain(host: string): string {
   return labels.slice(-take).join('.');
 }
 
-/** Followers this old whose inboxes have only ever failed are dropped by {@link ActivityPubService.prune}. */
+/** Pruning thresholds, see {@link ActivityPubService.prune}. */
 const DEAD_FOLLOWER_AGE_MS = 24 * 60 * 60 * 1000;
 const DEAD_FOLLOWER_FAILURES = 3;
+const STALE_FOLLOWER_FAILURES = 10;
+const STALE_FOLLOWER_SPAN_MS = 7 * 24 * 60 * 60 * 1000;
 /** Finished deliveries and Accept activities are kept this long. */
 const AP_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const PRUNE_BATCH = 5_000;
@@ -353,10 +355,25 @@ export class ActivityPubService {
   // ── Followers (inbox side) ───────────────────────────────────────────────
 
   async isFollower(actorUri: string): Promise<boolean> {
+    return (await this.getFollower(actorUri)) !== null;
+  }
+
+  /** The follower row's key id (the key its Follow was signed with), or null when not a follower. */
+  async getFollower(actorUri: string): Promise<{ keyId: string | null } | null> {
     const [row] = await this.deps.db
-      .select({ id: apFollowers.id })
+      .select({ keyId: apFollowers.keyId })
       .from(apFollowers)
       .where(and(eq(apFollowers.siteId, this.deps.siteId), eq(apFollowers.actorUri, actorUri)))
+      .limit(1);
+    return row ?? null;
+  }
+
+  /** Whether an Accept naming this Follow id has been recorded. */
+  async hasAcceptFor(followId: string): Promise<boolean> {
+    const [row] = await this.deps.db
+      .select({ id: apActivities.id })
+      .from(apActivities)
+      .where(and(eq(apActivities.siteId, this.deps.siteId), eq(apActivities.type, 'Accept'), sql`${apActivities.activity}->'object'->>'id' = ${followId}`))
       .limit(1);
     return !!row;
   }
@@ -370,18 +387,20 @@ export class ActivityPubService {
    * Follows cannot overshoot the cap.
    */
   async addFollower(
-    input: { actorUri: string; inboxUrl: string; sharedInboxUrl: string | null; handle: string | null; followActivityId: string | null },
+    input: { actorUri: string; inboxUrl: string; sharedInboxUrl: string | null; handle: string | null; followActivityId: string | null; keyId?: string | null },
     limits: Partial<FollowerLimits> = {},
   ): Promise<AddFollowerOutcome> {
     const { perSite, perHost } = { ...DEFAULT_FOLLOWER_LIMITS, ...limits };
+    const domain = followerDomain(new URL(input.actorUri).host);
+    const row = { ...input, keyId: input.keyId ?? null };
     const work = async (db: Database): Promise<AddFollowerOutcome> => {
-      await db.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`ap-followers:${this.deps.siteId}`}))`);
+      await db.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`ap-followers:${this.deps.siteId}`}, 0))`);
       const [existing] = await db
         .select({ id: apFollowers.id, followActivityId: apFollowers.followActivityId })
         .from(apFollowers)
         .where(and(eq(apFollowers.siteId, this.deps.siteId), eq(apFollowers.actorUri, input.actorUri)))
         .limit(1);
-      const set = { inboxUrl: input.inboxUrl, sharedInboxUrl: input.sharedInboxUrl, handle: input.handle, followActivityId: input.followActivityId };
+      const set = { inboxUrl: input.inboxUrl, sharedInboxUrl: input.sharedInboxUrl, handle: input.handle, followActivityId: input.followActivityId, keyId: row.keyId };
       if (existing) {
         await db
           .update(apFollowers)
@@ -390,12 +409,11 @@ export class ActivityPubService {
         return existing.followActivityId === input.followActivityId ? 'unchanged' : 'updated';
       }
       if (perSite > 0 || perHost > 0) {
-        const domain = followerDomain(new URL(input.actorUri).host);
-        const hostOf = sql`lower(substring(${apFollowers.actorUri} from '^https://([^/:?#]+)'))`;
+        // `actor_domain` is written once per follower (indexed with site_id).
         const [counts] = await db
           .select({
             total: sql<number>`count(*)::int`,
-            domain: sql<number>`count(*) filter (where ${hostOf} = ${domain} or right(${hostOf}, ${domain.length + 1}) = ${`.${domain}`})::int`,
+            domain: sql<number>`count(*) filter (where ${apFollowers.actorDomain} = ${domain})::int`,
           })
           .from(apFollowers)
           .where(eq(apFollowers.siteId, this.deps.siteId));
@@ -404,7 +422,7 @@ export class ActivityPubService {
       }
       const inserted = await db
         .insert(apFollowers)
-        .values({ siteId: this.deps.siteId, ...input, createdAt: this.now })
+        .values({ siteId: this.deps.siteId, ...row, actorDomain: domain, createdAt: this.now })
         .onConflictDoNothing({ target: [apFollowers.siteId, apFollowers.actorUri] })
         .returning({ id: apFollowers.id });
       return inserted.length ? 'added' : 'unchanged';
@@ -418,30 +436,35 @@ export class ActivityPubService {
   }
 
   /**
-   * Housekeeping, run by the tick per site: drop followers older than a day
-   * whose inboxes have failed {@link DEAD_FOLLOWER_FAILURES}+ deliveries and
-   * never accepted one (so a dead or refusing server cannot hold a place under
-   * the follower cap), and delete finished deliveries and Accept activities
-   * older than {@link AP_RETENTION_MS}, a batch at a time.
+   * Housekeeping, run by the tick per site. A follower is dropped, so a dead
+   * or refusing server cannot hold a place under the follower cap, only when
+   * its delivery history (kept on the row, see `noteFollowerDelivery`) says so:
+   * - never delivered to, older than a day, and {@link DEAD_FOLLOWER_FAILURES}+
+   *   final remote failures in a row; or
+   * - delivered to before, but {@link STALE_FOLLOWER_FAILURES}+ final failures
+   *   in a row spread over at least {@link STALE_FOLLOWER_SPAN_MS}.
+   * Local causes (ActivityPub disabled, signing key missing) never count. Then
+   * finished deliveries and Accept activities older than
+   * {@link AP_RETENTION_MS} are deleted, a batch at a time.
    */
   async prune(): Promise<{ followers: number; deliveries: number; accepts: number }> {
     const siteId = this.deps.siteId;
     const now = this.now.getTime();
     const deadBefore = new Date(now - DEAD_FOLLOWER_AGE_MS).toISOString();
+    const staleBefore = new Date(now - STALE_FOLLOWER_SPAN_MS).toISOString();
     const keepAfter = new Date(now - AP_RETENTION_MS).toISOString();
     const count = (r: unknown) => {
       const rows = (r as { rows?: unknown[] }).rows ?? (r as unknown[]);
       return Array.isArray(rows) ? rows.length : 0;
     };
     const followers = await this.deps.db.execute(sql`
-      DELETE FROM ${apFollowers} f
-      WHERE f.site_id = ${siteId} AND f.created_at < ${deadBefore}::timestamp
-        AND NOT EXISTS (
-          SELECT 1 FROM ${apDeliveries} d
-          WHERE d.site_id = ${siteId} AND d.inbox_url IN (f.inbox_url, coalesce(f.shared_inbox_url, f.inbox_url)) AND d.status = 'delivered')
-        AND (SELECT count(*) FROM ${apDeliveries} d
-          WHERE d.site_id = ${siteId} AND d.inbox_url IN (f.inbox_url, coalesce(f.shared_inbox_url, f.inbox_url)) AND d.status = 'failed') >= ${DEAD_FOLLOWER_FAILURES}
-      RETURNING f.id`);
+      DELETE FROM ${apFollowers}
+      WHERE site_id = ${siteId} AND created_at < ${deadBefore}::timestamp
+        AND (
+          (last_delivered_at IS NULL AND failure_streak >= ${DEAD_FOLLOWER_FAILURES})
+          OR (failure_streak >= ${STALE_FOLLOWER_FAILURES} AND first_failure_at < ${staleBefore}::timestamp)
+        )
+      RETURNING id`);
     const deliveries = await this.deps.db.execute(sql`
       DELETE FROM ${apDeliveries} WHERE id IN (
         SELECT id FROM ${apDeliveries}

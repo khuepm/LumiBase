@@ -1,10 +1,10 @@
 ---
-version: 32
-lastUpdated: 2026-12-04T20:18:37.051Z
+version: 33
+lastUpdated: 2026-12-04T20:45:14.149Z
 sourceLang: en
-contentHash: 517598f5e21e0136
-codeVerified: 2026-12-04T20:18:37.051Z
-codeVerifiedHash: 517598f5e21e0136
+contentHash: 1fb8944dfcfe7537
+codeVerified: 2026-12-04T20:45:14.149Z
+codeVerifiedHash: 1fb8944dfcfe7537
 codeVerifiedClaims: 120
 ---
 
@@ -265,8 +265,8 @@ Large imports can trip the default budget. Raise `LUMIBASE_RATE_LIMIT_MAX` and p
 | `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT` | ✗ | `600` | Max requests per minute per client IP on the public deployment webhook (`/api/v1/deployments/webhook/*`), checked before the site's webhook secret is read (#867). Keyed by IP only, so cycling site ids shares one budget. Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. See [Deployment integrations](../features/deployment-integrations.md). |
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Max requests per minute per client IP per site on `/api/v1/ai/*`, checked before authentication (#564). Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables; skipped when the client IP is unknown. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `LUMIBASE_AP_INBOX_RATE_LIMIT` | ✗ | `300` | Max requests per minute per client IP on the ActivityPub inbox (`POST /api/ap/inbox`). Keyed by IP only, so cycling sites shares one budget. Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables; skipped when the client IP is unknown. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. See [Memberships — Fediverse](../features/memberships.md). |
-| `LUMIBASE_AP_FETCH_PER_HOST` | ✗ | `300` | Outbound ActivityPub actor/key fetches per remote host per minute for inbox requests not yet verified: a politeness ceiling, charged after the client-IP (30) and per-site (120) budgets, so one client cannot spend it for every site. Over a budget the inbox answers `503 FETCH_BUDGET` with `Retry-After`. `0` = no cap. Fetches for existing followers use separate budgets. |
-| `LUMIBASE_AP_FETCH_GLOBAL` | ✗ | `1000` | Outbound ActivityPub fetches for unverified inbox requests per minute across the whole deployment: the bound that holds even when the client IP is unknown. `0` = no cap. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
+| `LUMIBASE_AP_FETCH_PER_HOST` | ✗ | `300` | Outbound ActivityPub actor/key fetches per minute for inbox requests not yet verified, per pair of site and remote host, charged after the client-IP (30, IPv6 per /64) and per-site (120) budgets. Over a budget a `Follow` gets `503 FETCH_BUDGET` with `Retry-After`. `0` = no cap. Requests signed with a follower's stored key id use separate budgets. |
+| `LUMIBASE_AP_FETCH_GLOBAL` | ✗ | `1000` | Outbound ActivityPub fetches for unverified inbox requests per minute across the whole deployment, the bound that holds when the client IP is unknown. A site's first 20 fetches a minute are admitted even when it is spent. `0` = no cap. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `LUMIBASE_AP_MAX_FOLLOWERS` | ✗ | `20000` | ActivityPub followers per site; a new `Follow` over it gets `429 FOLLOWER_LIMIT` with `Retry-After` (retryable). `0` = no cap. |
 | `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | ✗ | `1000` | ActivityPub followers per site from one domain, subdomains included (the last two labels of the host, three under e.g. `co.uk`). `0` = no cap. |
 | `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY` | ✗ | `10` | Member magic links per email address per UTC day (on top of 5 per 15 minutes); past it, one more per clock hour. Over it the request still answers `202` but no mail is sent. `0` = no cap. |

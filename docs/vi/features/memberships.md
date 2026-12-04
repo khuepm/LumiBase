@@ -1,13 +1,13 @@
 ---
-version: 5
-lastUpdated: 2026-12-04T20:18:36.743Z
+version: 6
+lastUpdated: 2026-12-04T20:45:13.849Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 2945c802a50d10b4
+sourceHash: b560fa13654f9e6d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T20:18:36.743Z
-codeVerifiedHash: 2945c802a50d10b4
+codeVerified: 2026-12-04T20:45:13.849Z
+codeVerifiedHash: b560fa13654f9e6d
 codeVerifiedClaims: 64
 ---
 
@@ -219,21 +219,26 @@ tối đa 8 lần, và bỏ khi bị từ chối (4xx ngoài 408/429). Actor t�
 
 **Giới hạn chống lạm dụng.** Lấy khoá của người ký là request đi ra ngoài duy nhất của inbox, nên
 nó đến sau cùng. Trước hết là các kiểm tra không cần mạng: cửa sổ `Date` (±5 phút), `Digest` so với
-body, các header được ký (`(request-target) host date digest`), một `keyId` https hợp lệ cùng
-origin với `actor` của activity, và id ở dạng chuẩn (host chữ thường, không có port mặc định, nên
-mỗi actor chỉ có một cách viết). Sau đó inbox kiểm tra activity có làm gì không: một `Follow` tới
-actor này, một `Undo` hoặc `Delete` từ một follower đang có. Mọi thứ khác nhận `202` mà không phải
-fetch, và một `Undo` hoặc `Delete` không xác minh được cũng vậy, nên câu trả lời không tiết lộ ai
-đang follow site.
+body, các header được ký (`(request-target) host date digest`), và một `keyId` https hợp lệ. Sau
+đó inbox kiểm tra activity có làm gì không: một `Follow` tới actor này, một `Undo` hoặc `Delete`
+từ một follower đang có. Mọi thứ khác nhận `202` mà không phải fetch, bất kể id trông thế nào.
+Với phần còn lại, `keyId` phải cùng origin với `actor` của activity, và cả hai phải ở dạng chuẩn:
+host DNS chữ thường, không có port mặc định, không có dấu chấm cuối và không phải IP literal, nên
+mỗi actor chỉ có một cách viết. Một `Undo` hoặc `Delete` không qua bất kỳ bước kiểm tra nào sau đó,
+kể cả xác minh chữ ký, hoặc chưa kiểm tra được lúc này (hết budget fetch) cũng nhận `202`, nên câu
+trả lời không tiết lộ ai đang follow site.
 
-Bản thân lần fetch có budget theo phút. Với một `Follow` (actor chưa biết), nó được tính trước hết
-cho IP client (30, khi biết IP), rồi cho site (120), cho toàn bộ deployment
-(`LUMIBASE_AP_FETCH_GLOBAL`, mặc định 1.000) và cho host từ xa (`LUMIBASE_AP_FETCH_PER_HOST`, mặc
-định 300, một trần lịch sự); budget đầu tiên bị dùng hết sẽ từ chối với `503` kèm `Retry-After`,
-mà không tiêu các budget còn lại. Vì vậy một client không thể dùng hết hạn mức của một host từ xa
-cho mọi site, và budget theo site và toàn cục vẫn giới hạn fetch khi không biết IP client. Fetch
-cho một follower đang có (`Undo`, `Delete`) dùng budget riêng (10 mỗi actor, 300 mỗi host) mà
-actor bịa ra không tiêu được. Khi rate limiter không khả dụng, fetch vẫn diễn ra trừ khi
+Bản thân lần fetch có budget theo phút. Một request chưa xác minh được tính trước hết cho IP
+client (30, IPv6 tính theo /64, khi biết IP), rồi cho site (120), cho toàn bộ deployment
+(`LUMIBASE_AP_FETCH_GLOBAL`, mặc định 1.000) và cho cặp site với host từ xa
+(`LUMIBASE_AP_FETCH_PER_HOST`, mặc định 300). Budget đầu tiên bị dùng hết sẽ từ chối (`503` kèm
+`Retry-After` với một `Follow`), mà không tiêu các budget còn lại. 20 lần fetch đầu tiên mỗi phút
+của một site luôn được nhận kể cả khi các site khác đã dùng hết budget toàn cục, nên lưu lượng của
+một site không thể chặn các site khác. Chỉ request được ký bằng đúng key id đã lưu khi `Follow`
+của follower đó được xác minh mới dùng budget "follower đã biết" riêng (10 mỗi actor, 300 mỗi site
+và host). Một request chỉ nêu tên một follower thì bị tính như mọi request chưa xác minh.
+Trên Docker, budget theo IP phụ thuộc IP client mà deployment xác định (#1119); không có proxy đặt
+`CF-Connecting-IP` thì chúng không áp dụng, và budget theo site và toàn cục là giới hạn. Khi rate limiter không khả dụng, fetch vẫn diễn ra trừ khi
 `LUMIBASE_RATE_LIMIT_FAIL_CLOSED` là `true`. Lỗi fetch dứt khoát (404/410, tài liệu hỏng) được cache
 5 phút, lỗi tạm thời (timeout, 5xx, 429) được cache 30 giây. Body (256 KB) và tài liệu actor (1 MB)
 bị giới hạn ngay khi đang stream. `POST /api/ap/inbox` cũng bị giới hạn theo IP client
@@ -252,11 +257,16 @@ Follower bị giới hạn theo site (`LUMIBASE_AP_MAX_FOLLOWERS`, mặc định
 nhãn cuối dưới một nhãn cấp hai phổ biến của TLD hai chữ cái (`example.co.uk`), nên các subdomain
 được đếm chung. Không có Public Suffix List, cách này gộp chung các hậu tố shared hosting
 (`*.github.io`), tức là chặt hơn so với đếm theo registrable domain. Giới hạn được kiểm tra và
-follower được chèn dưới khoá theo site. Vượt giới hạn thì `Follow` nhận `429 FOLLOWER_LIMIT` kèm
-`Retry-After` (sáu giờ), mà máy chủ Fediverse sẽ thử lại, chứ không phải một lời từ chối vĩnh
-viễn. Mỗi tick, follower đã hơn một ngày tuổi mà inbox đã có từ 3 delivery thất bại trở lên và
-chưa từng thành công bị xoá, nên một máy chủ chết hoặc luôn từ chối không thể giữ chỗ trong giới
-hạn. Delivery đã xong và activity `Accept` cũ hơn 30 ngày bị xoá.
+follower được chèn dưới khoá theo site; domain được lưu trên dòng follower khi thêm. Vượt giới
+hạn thì `Follow` nhận `429 FOLLOWER_LIMIT` kèm `Retry-After` (sáu giờ), mà máy chủ Fediverse sẽ
+thử lại, chứ không phải một lời từ chối vĩnh viễn. Mỗi dòng follower giữ lịch sử delivery: lần
+gửi thành công gần nhất, và số lần thất bại phía remote liên tiếp cùng thời điểm bắt đầu. Mỗi tick,
+một follower chỉ bị xoá, để máy chủ chết hoặc luôn từ chối không thể giữ chỗ trong giới hạn, khi
+(a) chưa từng nhận được delivery nào, đã hơn một ngày tuổi và có từ 3 lần thất bại liên tiếp,
+hoặc (b) có từ 10 lần thất bại liên tiếp trải dài ít nhất 7 ngày. Nguyên nhân phía local, như
+ActivityPub bị tắt hay thiếu khoá ký, không bao giờ được tính. Delivery đã xong và activity
+`Accept` cũ hơn 30 ngày bị xoá. Một `Follow` được gửi lại sau khi lần đầu lỗi trước khi `Accept`
+được ghi sẽ được chấp nhận ở lần đó.
 
 Tick delivery trước hết lấy tối đa 10 delivery mỗi (site, host), rồi từ đó lấy tối đa 50 mỗi site,
 luân phiên giữa các host, nên tồn đọng của một host không thể chiếm hết suất của site. Tick xử lý 4

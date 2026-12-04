@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 32
-lastUpdated: 2026-12-04T20:18:37.051Z
+version: 33
+lastUpdated: 2026-12-04T20:45:14.149Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 517598f5e21e0136
+sourceHash: 1fb8944dfcfe7537
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T20:18:37.051Z
-codeVerifiedHash: 517598f5e21e0136
+codeVerified: 2026-12-04T20:45:14.149Z
+codeVerifiedHash: 1fb8944dfcfe7537
 codeVerifiedClaims: 120
 ---
 
@@ -275,8 +275,8 @@ Import lớn có thể chạm ngân sách mặc định. Tăng `LUMIBASE_RATE_LI
 | `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT` | ✗ | `600` | Số request tối đa mỗi phút, theo IP client, trên webhook deploy công khai (`/api/v1/deployments/webhook/*`), kiểm tra trước khi đọc secret webhook của site (#867). Khoá chỉ theo IP, nên đổi site id liên tục vẫn dùng chung một budget. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Xem [Deployment integrations](../features/deployment-integrations.md). |
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client và theo site, trên `/api/v1/ai/*`, kiểm tra trước xác thực (#564). Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt; bỏ qua khi không biết IP client. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `LUMIBASE_AP_INBOX_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client, trên inbox ActivityPub (`POST /api/ap/inbox`). Khoá chỉ theo IP, nên đổi site liên tục vẫn dùng chung một budget. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt; bỏ qua khi không biết IP client. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Xem [Memberships — Fediverse](../features/memberships.md). |
-| `LUMIBASE_AP_FETCH_PER_HOST` | ✗ | `300` | Số lần lấy actor/khoá ActivityPub ra ngoài mỗi host từ xa mỗi phút cho request vào inbox chưa được xác minh: một trần lịch sự, tính sau budget theo IP client (30) và theo site (120), nên một client không thể tiêu hết nó cho mọi site. Vượt budget thì inbox trả `503 FETCH_BUDGET` kèm `Retry-After`. `0` = không giới hạn. Fetch cho follower đang có dùng budget riêng. |
-| `LUMIBASE_AP_FETCH_GLOBAL` | ✗ | `1000` | Số lần fetch ActivityPub ra ngoài cho request vào inbox chưa xác minh mỗi phút trên toàn bộ deployment: giới hạn vẫn giữ khi không biết IP client. `0` = không giới hạn. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
+| `LUMIBASE_AP_FETCH_PER_HOST` | ✗ | `300` | Số lần lấy actor/khoá ActivityPub ra ngoài mỗi phút cho request vào inbox chưa được xác minh, theo từng cặp site và host từ xa, tính sau budget theo IP client (30, IPv6 theo /64) và theo site (120). Vượt budget thì `Follow` nhận `503 FETCH_BUDGET` kèm `Retry-After`. `0` = không giới hạn. Request ký bằng key id đã lưu của follower dùng budget riêng. |
+| `LUMIBASE_AP_FETCH_GLOBAL` | ✗ | `1000` | Số lần fetch ActivityPub ra ngoài cho request vào inbox chưa xác minh mỗi phút trên toàn bộ deployment, giới hạn vẫn giữ khi không biết IP client. 20 lần fetch đầu tiên mỗi phút của một site vẫn được nhận khi budget này đã hết. `0` = không giới hạn. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `LUMIBASE_AP_MAX_FOLLOWERS` | ✗ | `20000` | Số follower ActivityPub mỗi site; `Follow` mới vượt mức nhận `429 FOLLOWER_LIMIT` kèm `Retry-After` (thử lại được). `0` = không giới hạn. |
 | `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | ✗ | `1000` | Số follower ActivityPub mỗi site đến từ một domain, tính cả subdomain (hai nhãn cuối của host, ba nhãn dưới ví dụ `co.uk`). `0` = không giới hạn. |
 | `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY` | ✗ | `10` | Số magic link của member mỗi địa chỉ email mỗi ngày UTC (ngoài mức 5 mỗi 15 phút); vượt mức thì thêm một link mỗi giờ đồng hồ. Vượt thì request vẫn trả `202` nhưng không gửi thư. `0` = không giới hạn. |

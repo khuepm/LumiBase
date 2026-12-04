@@ -210,15 +210,24 @@ async function spendMagicLink(
     let verdict: boolean | null = null;
     try {
       const who = (await sha256Hex(`${siteId}:${emailLower}`)).slice(0, 32);
-      const over = async (max: number, key: string, windowMs: number) =>
-        max > 0 && (await cache.increment(key, 1, { ttl: Math.ceil(windowMs / 1000) + 60 })) > max;
+      const spent: string[] = [];
+      const over = async (max: number, key: string, windowMs: number) => {
+        if (max <= 0) return false;
+        spent.push(key);
+        return (await cache.increment(key, 1, { ttl: Math.ceil(windowMs / 1000) + 60 })) > max;
+      };
       if (await over(limits.perEmailWindow, `rl:${siteId}:ml-email:${who}:${Math.floor(t / MAGIC_LINK_WINDOW_MS)}`, MAGIC_LINK_WINDOW_MS)) verdict = false;
       else if (
         (await over(limits.perEmailDaily, `rl:${siteId}:ml-day:${who}:${Math.floor(t / DAY_MS)}`, DAY_MS)) &&
         (await over(1, `rl:${siteId}:ml-late:${who}:${hour}`, HOUR_MS))
       ) {
         verdict = false;
-      } else verdict = !(await over(limits.perSiteHourly, `rl:${siteId}:ml-site-${purpose}:${hour}`, HOUR_MS));
+      } else if (await over(limits.perSiteHourly, `rl:${siteId}:ml-site-${purpose}:${hour}`, HOUR_MS)) {
+        // Refused for the site's sake, not the address's: give the address
+        // its counts back, so a flood elsewhere does not spend its budget.
+        for (const key of spent.slice(0, -1)) await cache.increment(key, -1);
+        verdict = false;
+      } else verdict = true;
     } catch {
       verdict = null; // counter unavailable → count in the database
     }
@@ -228,7 +237,7 @@ async function spendMagicLink(
     }
   }
   const work = async (tx: Database): Promise<boolean> => {
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`member-magic-link:${siteId}`}))`);
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`member-magic-link:${siteId}`}, 0))`);
     const count = async (since: number, scope: 'email' | 'purpose') => {
       const [row] = await tx
         .select({ n: sql<number>`count(*)::int` })

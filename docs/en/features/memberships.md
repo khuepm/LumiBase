@@ -1,10 +1,10 @@
 ---
-version: 5
-lastUpdated: 2026-12-04T20:18:36.743Z
+version: 6
+lastUpdated: 2026-12-04T20:45:13.849Z
 sourceLang: en
-contentHash: 2945c802a50d10b4
-codeVerified: 2026-12-04T20:18:36.743Z
-codeVerifiedHash: 2945c802a50d10b4
+contentHash: b560fa13654f9e6d
+codeVerified: 2026-12-04T20:45:13.849Z
+codeVerifiedHash: b560fa13654f9e6d
 codeVerifiedClaims: 64
 ---
 
@@ -318,20 +318,26 @@ other than 408/429). Remote actors are fetched through the SSRF guard, https onl
 **Abuse bounds.** Fetching the signer's key is the inbox's only outbound request, so it comes
 last. First come the checks that need no network: the `Date` window (±5 minutes), the `Digest`
 against the body, the signed headers (`(request-target) host date digest`), a well-formed https
-`keyId` on the same origin as the activity's `actor`, and canonical ids (lower-case host, no
-default port, so one actor has one spelling). Then the inbox checks whether the activity would
-do anything: a `Follow` of this actor, an `Undo` or `Delete` from an existing follower. Anything
-else is answered `202` without a fetch, and so is an `Undo` or `Delete` that fails verification,
-so the answer does not reveal who follows the site.
+`keyId`. Then the inbox checks whether the activity would do anything: a `Follow` of this
+actor, an `Undo` or `Delete` from an existing follower. Anything else is answered `202` without a
+fetch, whatever its ids look like. For the rest, the `keyId` must be on the same origin as the
+activity's `actor`, and both must be canonical: a lower-case DNS host with no default port, no
+trailing dot and no IP literal, so one actor has one spelling. An `Undo` or `Delete` that fails
+any later check, verification included, or that cannot be checked right now (fetch budget spent)
+is also answered `202`, so the answer does not reveal who follows the site.
 
-The fetch itself is budgeted per minute. For a `Follow` (an actor not yet known) it is charged
-first to the client IP (30, when the IP is known), then to the site (120), the whole deployment
-(`LUMIBASE_AP_FETCH_GLOBAL`, default 1,000) and the remote host (`LUMIBASE_AP_FETCH_PER_HOST`,
-default 300, a politeness ceiling); the first budget that is spent refuses with `503` and
-`Retry-After`, without spending the others. So one client cannot use up a remote host's
-allowance for every site, and the site and global budgets bound fetches even when the client IP
-is unknown. A fetch for an existing follower (`Undo`, `Delete`) comes from separate budgets (10
-per actor, 300 per host), which made-up actors cannot spend. While the rate limiter is
+The fetch itself is budgeted per minute. An unverified request is charged first to the client
+IP (30, IPv6 counted per /64, when the IP is known), then to the site (120), the whole deployment
+(`LUMIBASE_AP_FETCH_GLOBAL`, default 1,000) and the pair of site and remote host
+(`LUMIBASE_AP_FETCH_PER_HOST`, default 300). The first budget that is spent refuses (`503` with
+`Retry-After` for a `Follow`), without spending the others. A site's first 20 fetches a minute
+are admitted even when other sites have spent the global budget, so no single site's traffic can
+shut the others out. Only a request signed with the very key id stored when that follower's
+`Follow` was verified draws on the separate "known follower" budgets (10 per actor, 300 per site
+and host). A request that merely names a follower is charged like any unverified one.
+On Docker the per-IP budgets depend on the client IP the deployment resolves (#1119); without a
+proxy that sets `CF-Connecting-IP` they do not apply, and the site and global budgets are the
+bound. While the rate limiter is
 unavailable, fetches go ahead unless `LUMIBASE_RATE_LIMIT_FAIL_CLOSED` is `true`. A definite
 fetch failure (404/410, a bad document) is cached for 5 minutes, and a transient one (timeout,
 5xx, 429) for 30 seconds. The body (256 KB) and actor documents (1 MB) are capped while
@@ -351,12 +357,17 @@ and per domain (`LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST`, default 1,000). A domain i
 labels of the host, or the last three under a common second-level label of a two-letter TLD
 (`example.co.uk`), so subdomains count together. Without the Public Suffix List this groups
 shared-hosting suffixes (`*.github.io`) together, which is stricter than per registrable domain.
-The cap is checked and the follower inserted under a per-site lock. Over a cap a `Follow` gets
-`429 FOLLOWER_LIMIT` with `Retry-After` (six hours), which a Fediverse server retries, not a
-permanent refusal. Every tick, a follower older than a day whose inboxes have had 3 or more
-failed deliveries and never a successful one is removed, so a dead or refusing server cannot
-hold a place under the cap. Finished deliveries and `Accept` activities older than 30 days are
-deleted.
+The domain is stored on the follower row when it is added. The cap is checked and the follower
+inserted under a per-site lock. Over a cap a `Follow` gets `429 FOLLOWER_LIMIT` with
+`Retry-After` (six hours), which a Fediverse server retries, not a permanent refusal. Each
+follower row keeps its delivery history: last successful delivery, and the number of final remote
+failures in a row and when they began. Every tick a follower is removed, so a dead or refusing
+server cannot hold a place under the cap, only when (a) it was never delivered to, is older than
+a day and has 3 or more failures in a row, or (b) it has 10 or more failures in a row spread
+over at least 7 days. Local causes, such as ActivityPub disabled or the signing key missing,
+never count. Finished deliveries and `Accept` activities older than 30 days are deleted. A
+`Follow` repeated after its first attempt failed before the `Accept` was recorded is accepted
+then.
 
 The delivery tick first takes at most 10 deliveries per (site, host), then at most 50 per site
 from those, round-robin across hosts, so one host's backlog cannot fill a site's slots. It works

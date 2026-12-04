@@ -205,6 +205,13 @@ describe.skipIf(!hasDbIntegrationUrl)('members — abuse bounds', () => {
       expect(await requestMagicLink(deps(lim), { email: addr('known'), intent: 'signin' })).toBe('sent');
     });
 
+    it('a request refused by the site cap does not spend the address\'s own budget', async () => {
+      expect(await requestMagicLink(deps({ limits: { perSiteHourly: 1 } }), { email: addr('first'), intent: 'signup' })).toBe('sent');
+      for (let i = 0; i < 5; i += 1) expect(await requestMagicLink(deps({ limits: { perSiteHourly: 1 } }), { email: addr('waiting'), intent: 'signup' })).toBe('throttled');
+      // With site room again, the address still has its full 15-minute allowance.
+      expect(await requestMagicLink(deps({ limits: { perSiteHourly: 0 } }), { email: addr('waiting'), intent: 'signup' })).toBe('sent');
+    });
+
     it('a third party filling an address\'s daily cap locks it out for at most an hour', async () => {
       const t0 = Date.parse('2026-12-04T00:05:00Z');
       const at = (min: number) => new Date(t0 + min * 60_000);

@@ -49,16 +49,21 @@ describe('resolveSigner / inbox actor binding', async () => {
     expect(await resolveSigner('https://evil.example/actor3#main-key', { fetcher })).toBeNull();
   });
 
-  it('inbox: a forged Undo for Alice signed by a foreign document is 401 and touches nothing', async () => {
+  it('inbox: a forged Undo for Alice signed by a foreign document touches nothing and answers like an ignored one', async () => {
     const removed: string[] = [];
-    const service = { removeFollower: async (a: string) => void removed.push(a) } as unknown as ActivityPubService;
+    const service = {
+      siteId: 'site_x',
+      getFollower: async () => ({ keyId: `${ALICE}#main-key` }),
+      removeFollower: async (a: string) => void removed.push(a),
+    } as unknown as ActivityPubService;
     const body = JSON.stringify({ id: 'x', type: 'Undo', actor: ALICE, object: { type: 'Follow', object: `${BASE}/api/ap/actor` } });
     const headers = await signRequest({ method: 'POST', url: `${BASE}/api/ap/inbox`, body, keyId: `${EVIL}#main-key`, privateKeyPem: mallory.privateKeyPem });
     const out = await handleInbox({
       service, baseUrl: BASE, method: 'POST', path: '/api/ap/inbox',
       getHeader: (n) => (headers as Record<string, string>)[n.toLowerCase()] ?? null, body, fetcher,
     });
-    expect(out.status).toBe(401);
+    // 202 as for an actor that does not follow: the answer must not reveal followers.
+    expect(out).toEqual({ status: 202, handled: 'ignored' });
     expect(removed).toEqual([]);
   });
 });

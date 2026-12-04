@@ -435,6 +435,13 @@
       "when": 1797494400000,
       "tag": "0061_sequence_attempts",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1797580800000,
+      "tag": "0062_ap_follower_state",
+      "breakpoints": true
     }
   ]
 }

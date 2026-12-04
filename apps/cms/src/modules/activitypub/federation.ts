@@ -1,7 +1,7 @@
-import { apActivities, apDeliveries, apSettings, type Database } from '@lumibase/database';
+import { apActivities, apDeliveries, apFollowers, apSettings, type Database } from '@lumibase/database';
 import type { CacheProvider, KeyProvider, RateLimiterProvider } from '@lumibase/runtime';
 import { formatSafeError } from '@lumibase/contracts/utils';
-import { and, eq, inArray, lte, sql } from 'drizzle-orm';
+import { and, eq, inArray, lte, or, sql } from 'drizzle-orm';
 import { consumeRateLimit } from '../../middleware/rate-limit-helper';
 import { guardedFetch } from '../../services/ssrf-guard';
 import { readCappedText } from '../../services/read-capped-body';
@@ -52,6 +52,8 @@ export interface FetchBudgets {
   perHostKnown: number;
 }
 export const DEFAULT_FETCH_BUDGETS: FetchBudgets = { perIp: 30, perSite: 120, global: 1_000, perHost: 300, perKnownActor: 10, perHostKnown: 300 };
+/** Fetches a site may always make per minute, even with the global budget spent by other sites. */
+const SITE_GLOBAL_RESERVE = 20;
 const MAX_ATTEMPTS = 8;
 const CLAIM_LEASE_MS = 5 * 60_000;
 /** Deliveries one tick takes per site / per remote host, and hosts delivered to at once. */
@@ -156,11 +158,32 @@ export function canonicalUrl(url: string): string | null {
   try {
     const u = new URL(url);
     if (u.protocol !== 'https:' || u.username || u.password) return null;
+    // A DNS name only: no trailing-dot spelling of a host, no IP literal
+    // (neither has a domain to count a follower cap against).
+    const h = u.hostname;
+    if (h.endsWith('.') || h.startsWith('[') || /^[\d.]+$/.test(h)) return null;
     u.hash = '';
     return u.href;
   } catch {
     return null;
   }
+}
+
+/**
+ * The per-IP budget key for a client: an IPv4 address as is, an IPv6 address
+ * by its /64 (one end site normally holds a whole /64).
+ */
+export function ipBucket(ip: string): string {
+  if (!ip.includes(':')) return ip;
+  const compressed = ip.includes('::');
+  const [head = '', tail = ''] = ip.split('::');
+  const h = head ? head.split(':') : [];
+  const t = compressed && tail ? tail.split(':') : [];
+  const groups = compressed ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t] : ip.split(':');
+  return `${groups
+    .slice(0, 4)
+    .map((g) => (g || '0').toLowerCase().replace(/^0+(?=.)/, ''))
+    .join(':')}::/64`;
 }
 
 /**
@@ -286,6 +309,13 @@ async function sha256Hex(value: string): Promise<string> {
  * bucket is a per-minute fixed window; the first that refuses stops the
  * check, so a requester over its own budget spends nothing shared. A limiter
  * that is unavailable admits, unless `failClosed`.
+ *
+ * Unverified traffic is charged to the client (IPv6 by /64), the site, the
+ * deployment and the (site, host) pair. The global bucket cannot shut a site
+ * out entirely: a site's first {@link SITE_GLOBAL_RESERVE} fetches a minute
+ * are admitted even when other sites have spent it. The "known follower"
+ * buckets (per actor, per site and host) are used only for a request signed
+ * with the key id stored when that follower's Follow was verified.
  */
 function fetchAdmission(input: {
   rateLimiter: RateLimiterProvider | null | undefined;
@@ -298,25 +328,42 @@ function fetchAdmission(input: {
   return async (url) => {
     const host = new URL(url).host;
     const b = input.budgets;
-    const buckets: Array<[number, string]> = input.knownActor
-      ? [
-          [b.perKnownActor, `rl:${host}:ap-fetch-actor:${(await sha256Hex(input.knownActor)).slice(0, 32)}`],
-          [b.perHostKnown, `rl:${host}:ap-fetch-known`],
-        ]
-      : [
-          ...(input.clientIp ? ([[b.perIp, `rl:ap-fetch-ip:${input.clientIp}`]] as Array<[number, string]>) : []),
-          [b.perSite, `rl:${input.siteId}:ap-fetch`],
-          [b.global, 'rl:ap-fetch:global'],
-          [b.perHost, `rl:${host}:ap-fetch`],
-        ];
-    for (const [max, key] of buckets) {
-      if (max <= 0) continue;
+    const take = async (max: number, key: string): Promise<'ok' | 'over' | number> => {
+      if (max <= 0) return 'ok';
       const verdict = await consumeRateLimit(input.rateLimiter ?? undefined, key, max, 60);
-      if (verdict.status === 'block') return false;
-      if (verdict.status === 'unavailable' && input.failClosed) return false;
+      if (verdict.status === 'block') return 'over';
+      if (verdict.status === 'unavailable') return input.failClosed ? 'over' : 'ok';
+      return verdict.limit - verdict.remaining;
+    };
+    if (input.knownActor) {
+      if ((await take(b.perKnownActor, `rl:${input.siteId}:ap-fetch-actor:${(await sha256Hex(input.knownActor)).slice(0, 32)}`)) === 'over') return false;
+      return (await take(b.perHostKnown, `rl:${input.siteId}:ap-fetch-known:${host}`)) !== 'over';
     }
-    return true;
+    if (input.clientIp && (await take(b.perIp, `rl:ap-fetch-ip:${ipBucket(input.clientIp)}`)) === 'over') return false;
+    const siteUsed = await take(b.perSite, `rl:${input.siteId}:ap-fetch`);
+    if (siteUsed === 'over') return false;
+    const global = await take(b.global, 'rl:ap-fetch:global');
+    if (global === 'over' && !(typeof siteUsed === 'number' && siteUsed <= SITE_GLOBAL_RESERVE)) return false;
+    return (await take(b.perHost, `rl:${input.siteId}:ap-fetch-host:${host}`)) !== 'over';
   };
+}
+
+/**
+ * Record a delivery outcome on the followers it was for (their inbox or
+ * shared inbox): success resets the failure streak, a final remote failure
+ * extends it. The history lives on the follower row, so pruning does not
+ * depend on delivery rows that retention deletes.
+ */
+async function noteFollowerDelivery(db: Database, siteId: string, inboxUrl: string, ok: boolean, at: Date): Promise<void> {
+  const target = and(eq(apFollowers.siteId, siteId), or(eq(apFollowers.inboxUrl, inboxUrl), eq(apFollowers.sharedInboxUrl, inboxUrl)));
+  await db
+    .update(apFollowers)
+    .set(
+      ok
+        ? { lastDeliveredAt: at, failureStreak: 0, firstFailureAt: null }
+        : { failureStreak: sql`${apFollowers.failureStreak} + 1`, firstFailureAt: sql`coalesce(${apFollowers.firstFailureAt}, ${at.toISOString()}::timestamp)` },
+    )
+    .where(target);
 }
 
 /**
@@ -364,31 +411,35 @@ export async function handleInbox(input: {
   if (!pre.ok) return { status: 401, reason: pre.reason };
   const signature = pre.signature;
   const actorId = typeof activity.actor === 'string' ? activity.actor : (activity.actor as { id?: unknown } | null | undefined)?.id;
-  if (typeof actorId !== 'string' || !isFetchableKeyId(actorId)) return { status: 401, reason: 'ACTOR_MISMATCH' };
-  // Ids must be canonical: one actor has one spelling, so caps and caches
-  // keyed by it cannot be dodged with case or a default port.
-  if (canonicalUrl(actorId) !== actorId || canonicalUrl(signature.keyId) !== stripFragment(signature.keyId)) {
-    return { status: 401, reason: 'NON_CANONICAL_ID' };
-  }
-  // The key lives with its actor: a keyId on another origin is never fetched.
-  if (!sameOrigin(signature.keyId, actorId)) return { status: 401, reason: 'ACTOR_MISMATCH' };
+  if (typeof actorId !== 'string') return { status: 401, reason: 'ACTOR_MISMATCH' };
 
+  // First decide whether the activity would do anything here; an irrelevant
+  // one (a Like, a broadcast from a stranger) is ignored whatever its ids.
   const self = ActivityPubService.actorId(input.baseUrl);
   const objectId = (o: unknown) => (typeof o === 'string' ? o : (o as { id?: string } | null)?.id);
   let action: InboxAction | null = null;
+  let follower: { keyId: string | null } | null = null;
   if (activity.type === 'Follow' && objectId(activity.object) === self) action = 'follow';
   else if (activity.type === 'Undo') {
     const inner = activity.object as Record<string, unknown> | undefined;
-    if (inner?.type === 'Follow' && objectId(inner.object) === self && (await input.service.isFollower(actorId))) action = 'unfollow';
-  } else if (activity.type === 'Delete' && objectId(activity.object) === actorId && (await input.service.isFollower(actorId))) {
+    if (inner?.type === 'Follow' && objectId(inner.object) === self && (follower = await input.service.getFollower(actorId))) action = 'unfollow';
+  } else if (activity.type === 'Delete' && objectId(activity.object) === actorId && (follower = await input.service.getFollower(actorId))) {
     // The Fediverse broadcasts account deletions to every known inbox; only a
     // follower's is worth a key fetch.
     action = 'actor-deleted';
   }
   if (!action) return { status: 202, handled: 'ignored' };
   // From here on an Undo/Delete answers like an ignored one when it does not
-  // verify: a 401 only for followers would tell anyone who follows the site.
+  // verify or cannot be checked now: a different answer only for followers
+  // would tell anyone who follows the site.
   const refuse = (reason: string): InboxOutcome => (action === 'follow' ? { status: 401, reason } : { status: 202, handled: 'ignored' });
+
+  if (!isFetchableKeyId(actorId)) return refuse('ACTOR_MISMATCH');
+  // Ids must be canonical: one actor has one spelling, so caps and caches
+  // keyed by it cannot be dodged with case, a default port or a trailing dot.
+  if (canonicalUrl(actorId) !== actorId || canonicalUrl(signature.keyId) !== stripFragment(signature.keyId)) return refuse('NON_CANONICAL_ID');
+  // The key lives with its actor: a keyId on another origin is never fetched.
+  if (!sameOrigin(signature.keyId, actorId)) return refuse('ACTOR_MISMATCH');
 
   const ip = input.clientIp && input.clientIp !== 'unknown' ? input.clientIp : null;
   let signer: RemoteActor | null;
@@ -402,11 +453,15 @@ export async function handleInbox(input: {
         failClosed: input.failClosed ?? false,
         siteId: input.service.siteId,
         clientIp: ip,
-        knownActor: action === 'follow' ? null : actorId,
+        // "Known" only when signed with the key stored at Follow time;
+        // anything else naming a follower is unverified traffic.
+        knownActor: follower && follower.keyId && follower.keyId === signature.keyId ? actorId : null,
       }),
     });
   } catch (err) {
-    if (err instanceof FetchBudgetError) return { status: 503, reason: 'FETCH_BUDGET', retryAfterSeconds: 60 };
+    if (err instanceof FetchBudgetError) {
+      return action === 'follow' ? { status: 503, reason: 'FETCH_BUDGET', retryAfterSeconds: 60 } : { status: 202, handled: 'ignored' };
+    }
     throw err;
   }
   if (!signer) return refuse('UNKNOWN_ACTOR');
@@ -442,12 +497,15 @@ export async function handleInbox(input: {
           sharedInboxUrl: signer.sharedInbox,
           handle: signer.preferredUsername ? `@${signer.preferredUsername}@${host}` : null,
           followActivityId: followId,
+          keyId: signature.keyId,
         },
         input.limits,
       );
       if (outcome === 'limit') return { status: 429, reason: 'FOLLOWER_LIMIT', retryAfterSeconds: FOLLOWER_LIMIT_RETRY_S };
-      // The same Follow again (a retry, or a re-sign of it) is not accepted twice.
-      if (outcome === 'unchanged') return { status: 202, handled: 'follow' };
+      // The same Follow again (a retry, or a re-sign of it) is not accepted
+      // twice — unless the first attempt never got as far as its Accept.
+      const retryWithoutAccept = outcome === 'unchanged';
+      if (retryWithoutAccept && (!followId || (await input.service.hasAcceptFor(followId)))) return { status: 202, handled: 'follow' };
       // A current follower's re-Follow under a new id: one Accept per interval.
       if (input.cache) {
         try {
@@ -628,6 +686,7 @@ export async function runDeliveryTick(deps: {
       await res.body?.cancel().catch(() => undefined);
       if (res.ok) {
         await finish({ status: 'delivered', attempts, deliveredAt: now(), lastError: null });
+        await noteFollowerDelivery(deps.db, d.siteId, d.inboxUrl, true, now());
         out.delivered += 1;
         return false;
       }
@@ -638,6 +697,9 @@ export async function runDeliveryTick(deps: {
     }
     if (final || attempts >= MAX_ATTEMPTS) {
       await finish({ status: 'failed', attempts, lastError: error });
+      // A remote failure (not 'ActivityPub disabled' or a missing key, which
+      // are local and never reach here) counts against the follower.
+      await noteFollowerDelivery(deps.db, d.siteId, d.inboxUrl, false, now());
       out.failed += 1;
       // A refusal is about this activity, not the host.
       return !final;

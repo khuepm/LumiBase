@@ -57,9 +57,21 @@ export const apFollowers = pgTable(
     /** `@user@host` as shown to staff, best effort. */
     handle: text('handle'),
     followActivityId: text('follow_activity_id'),
+    /** Domain the follower is counted under for the per-domain cap (`followerDomain`), written once. */
+    actorDomain: text('actor_domain'),
+    /** The key id the actor signed its Follow with: only a request signed with it is "known". */
+    keyId: text('key_id'),
+    /** Last successful delivery to this follower's inbox or shared inbox. */
+    lastDeliveredAt: timestamp('last_delivered_at'),
+    /** Consecutive final delivery failures (remote causes only), and when the streak began. */
+    failureStreak: integer('failure_streak').default(0).notNull(),
+    firstFailureAt: timestamp('first_failure_at'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
-  (t) => ({ actorUnique: uniqueIndex('ap_followers_actor_unique').on(t.siteId, t.actorUri) }),
+  (t) => ({
+    actorUnique: uniqueIndex('ap_followers_actor_unique').on(t.siteId, t.actorUri),
+    domainIdx: index('ap_followers_domain_idx').on(t.siteId, t.actorDomain),
+  }),
 );
 
 export const apObjects = pgTable(
