@@ -183,12 +183,39 @@ describe.skipIf(!hasDbIntegrationUrl)('comments — DB integration', () => {
     const anon = await post(null, { body: 'Hi from a visitor', name: 'Visitor' });
     expect(anon).toMatchObject({ status: 201, body: { data: { authorName: 'Visitor', mine: false } } });
     expect((await list(null)).body.data.map((c: any) => c.authorName)).toContain('Visitor');
-    // Honeypot: stored as spam, never shown.
-    await post(null, { body: 'buy now', name: 'Bot', website: 'http://spam.example' });
+    // Honeypot: answered like a success, never shown, never stored.
+    expect((await post(null, { body: 'buy now', name: 'Bot', website: 'http://spam.example' })).status).toBe(201);
     expect((await list(null)).body.data.some((c: any) => c.authorName === 'Bot')).toBe(false);
+    expect(await db.select().from(comments).where(eq(comments.authorName, 'Bot'))).toEqual([]);
     const [stored] = await db.select({ ipHash: comments.ipHash }).from(comments).where(eq(comments.authorName, 'Visitor'));
     expect(stored!.ipHash).toMatch(/^[0-9a-f]{64}$/);
     expect(stored!.ipHash).not.toContain('203.0.113.7');
+  });
+
+  it('bounds anonymous comments: a burst on one item is held, the site has an hourly cap and a pending-queue cap', async () => {
+    await settings(A, { access: 'open' });
+    const [coll] = await db.select({ id: collections.id }).from(collections).where(eq(collections.siteId, A));
+    const conf = await new CommentService({ db, siteId: A }).settings();
+    const anon = (i: number) => ({ member: null, ipHash: `ip-${i}` });
+    const input = (i: number) => ({ collection: 'posts', itemId: postId, body: `Visitor note ${i}`, name: `V${i}` });
+    const statusOf = async (id: string) => (await db.select({ s: comments.status }).from(comments).where(eq(comments.id, id)))[0]!.s;
+
+    // Per item: past the burst limit, anonymous comments wait for review.
+    const item = new CommentService({ db, siteId: A, limits: { perItemHourly: 3, perSiteHourly: 100, pendingCap: 100 } });
+    const statuses = [];
+    for (let i = 0; i < 5; i += 1) statuses.push(await statusOf((await item.create(coll!.id, input(i), anon(i), conf)).id));
+    expect(statuses).toEqual(['approved', 'approved', 'approved', 'pending', 'pending']);
+
+    // Per site per hour: refused.
+    const site = new CommentService({ db, siteId: A, limits: { perItemHourly: 100, perSiteHourly: 6, pendingCap: 100 } });
+    await site.create(coll!.id, input(10), anon(10), conf);
+    await expect(site.create(coll!.id, input(11), anon(11), conf)).rejects.toMatchObject({ status: 429 });
+
+    // Pending queue full: refused, and members are not affected.
+    const queue = new CommentService({ db, siteId: A, limits: { perItemHourly: 100, perSiteHourly: 100, pendingCap: 2 } });
+    await expect(queue.create(coll!.id, input(20), anon(20), { ...conf, moderation: 'all' })).rejects.toMatchObject({ status: 429 });
+    const member = { member: { id: aliceMember, name: 'Alice', email: 'alice@c.test', status: 'paid' }, ipHash: 'ip-m' };
+    expect((await queue.create(coll!.id, { ...input(21), name: undefined }, member, { ...conf, moderation: 'all' })).status).toBe('pending');
   });
 
   it('holds a repeated comment and every comment when moderation is "all"', async () => {

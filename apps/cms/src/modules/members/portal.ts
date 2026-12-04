@@ -22,7 +22,8 @@
  */
 
 import { z } from 'zod';
-import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm';
+import type { CacheProvider } from '@lumibase/runtime';
 import {
   memberLoginTokens,
   memberSettings,
@@ -46,6 +47,22 @@ export const MAGIC_LINK_TTL_MS = 24 * 60 * 60 * 1000;
 /** Links per email per window before requests are silently dropped. */
 export const MAGIC_LINK_PER_EMAIL = 5;
 const MAGIC_LINK_WINDOW_MS = 15 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+
+/**
+ * Caps on magic-link mail. Over any of them the request is answered like
+ * every other (202) and no mail is sent. `0` = no cap.
+ *   - perEmailWindow: links per address per 15 minutes
+ *   - perEmailDaily:  links per address per UTC day (`LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY`)
+ *   - perSiteHourly:  links per site per hour (`LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY`)
+ */
+export interface MagicLinkLimits {
+  perEmailWindow: number;
+  perEmailDaily: number;
+  perSiteHourly: number;
+}
+export const DEFAULT_MAGIC_LINK_LIMITS: MagicLinkLimits = { perEmailWindow: MAGIC_LINK_PER_EMAIL, perEmailDaily: 10, perSiteHourly: 500 };
 export const MAGIC_TOKEN_PARAM = 'lumi_member_token';
 
 // ── Settings ──────────────────────────────────────────────────────────────
@@ -153,6 +170,92 @@ export type MagicLinkRequest = z.output<typeof magicLinkRequestSchema>;
 
 export interface PortalDeps extends MemberServiceDeps {
   emailService: EmailService | null;
+  /** Atomic counters for the magic-link caps; without one the caps are counted in the database. */
+  cache?: CacheProvider | null;
+  limits?: Partial<MagicLinkLimits>;
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Spend one magic link against the caps; false when any is reached. With a
+ * cache the counters are fixed-window `increment`s (atomic, so concurrent
+ * requests cannot all pass a count-then-insert check); keys start with
+ * `rl:{siteId}:` so a counter-sharded backend keeps them with the site and
+ * hold a hash of the address, never the address. Without a cache, or when it
+ * fails, the tokens table is counted instead.
+ */
+async function spendMagicLink(deps: PortalDeps, emailLower: string, now: Date): Promise<boolean> {
+  const { db, siteId } = deps;
+  const limits = { ...DEFAULT_MAGIC_LINK_LIMITS, ...deps.limits };
+  const t = now.getTime();
+  if (deps.cache) {
+    try {
+      const who = (await sha256Hex(`${siteId}:${emailLower}`)).slice(0, 32);
+      const checks: Array<[number, string, number]> = [
+        [limits.perEmailWindow, `rl:${siteId}:ml-email:${who}:${Math.floor(t / MAGIC_LINK_WINDOW_MS)}`, MAGIC_LINK_WINDOW_MS],
+        [limits.perEmailDaily, `rl:${siteId}:ml-day:${who}:${Math.floor(t / DAY_MS)}`, DAY_MS],
+        [limits.perSiteHourly, `rl:${siteId}:ml-site:${Math.floor(t / HOUR_MS)}`, HOUR_MS],
+      ];
+      for (const [max, key, windowMs] of checks) {
+        if (max <= 0) continue;
+        const n = await deps.cache.increment(key, 1, { ttl: Math.ceil(windowMs / 1000) + 60 });
+        if (n > max) return false;
+      }
+      return true;
+    } catch {
+      /* counter unavailable → count in the database */
+    }
+  }
+  const count = async (since: number, byEmail: boolean) => {
+    const [row] = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(memberLoginTokens)
+      .where(
+        and(
+          eq(memberLoginTokens.siteId, siteId),
+          byEmail ? eq(memberLoginTokens.emailLower, emailLower) : undefined,
+          gt(memberLoginTokens.createdAt, new Date(since)),
+        ),
+      );
+    return Number(row?.n ?? 0);
+  };
+  if (limits.perEmailWindow > 0 && (await count(t - MAGIC_LINK_WINDOW_MS, true)) >= limits.perEmailWindow) return false;
+  if (limits.perEmailDaily > 0 && (await count(t - DAY_MS, true)) >= limits.perEmailDaily) return false;
+  if (limits.perSiteHourly > 0 && (await count(t - HOUR_MS, false)) >= limits.perSiteHourly) return false;
+  return true;
+}
+
+/**
+ * Delete login tokens that expired more than a day ago (used or not), a
+ * bounded batch per site. Run by the members tick across sites; each delete
+ * is scoped to one site.
+ */
+export async function purgeExpiredLoginTokens(db: Database, now = new Date(), opts: { sites?: number; perSite?: number } = {}): Promise<number> {
+  const cutoff = new Date(now.getTime() - DAY_MS);
+  const siteRows = await db
+    .selectDistinct({ siteId: memberLoginTokens.siteId })
+    .from(memberLoginTokens)
+    .where(lt(memberLoginTokens.expiresAt, cutoff))
+    .limit(opts.sites ?? 100);
+  let purged = 0;
+  for (const { siteId } of siteRows) {
+    const ids = await db
+      .select({ id: memberLoginTokens.id })
+      .from(memberLoginTokens)
+      .where(and(eq(memberLoginTokens.siteId, siteId), lt(memberLoginTokens.expiresAt, cutoff)))
+      .limit(opts.perSite ?? 5_000);
+    if (ids.length === 0) continue;
+    const gone = await db
+      .delete(memberLoginTokens)
+      .where(and(eq(memberLoginTokens.siteId, siteId), inArray(memberLoginTokens.id, ids.map((r) => r.id))))
+      .returning({ id: memberLoginTokens.id });
+    purged += gone.length;
+  }
+  return purged;
 }
 
 async function requirePortal(db: Database, siteId: string): Promise<MemberSettingsView> {
@@ -190,18 +293,8 @@ export async function requestMagicLink(deps: PortalDeps, input: MagicLinkRequest
   let purpose: 'signup' | 'signin' = member ? 'signin' : 'signup';
   if (!member && (input.intent === 'signin' || !settings.allowSelfSignup)) return 'skipped';
 
-  const [recent] = await db
-    .select({ n: sql<number>`count(*)::int` })
-    .from(memberLoginTokens)
-    .where(
-      and(
-        eq(memberLoginTokens.siteId, siteId),
-        eq(memberLoginTokens.emailLower, emailLower),
-        gt(memberLoginTokens.createdAt, new Date(now.getTime() - MAGIC_LINK_WINDOW_MS)),
-      ),
-    );
-  if ((recent?.n ?? 0) >= MAGIC_LINK_PER_EMAIL) return 'throttled';
   if (!deps.emailService) return 'not_configured';
+  if (!(await spendMagicLink(deps, emailLower, now))) return 'throttled';
 
   const newsletterIds = input.newsletters ? await resolveNewsletterRefs(db, siteId, input.newsletters) : undefined;
   const token = newMagicToken();

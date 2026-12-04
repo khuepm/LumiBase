@@ -13,6 +13,13 @@
  *                             confirmation form (→ confirmation page)
  *   GET  /o?t=                open pixel (1×1 GIF, no-store) — opt-in per newsletter
  *   GET  /c?t=                click redirect to the SIGNED destination only
+ *
+ * `POST /unsubscribe` is rate limited per client IP (`LUMIBASE_MEMBER_MAIL_RATE_LIMIT`,
+ * default 60/min, skipped when the IP is unknown) and idempotent: a replay of
+ * an already-honoured link writes no audit row and fires no event. The pixel
+ * and the click redirect are not limited — mail-provider image proxies and
+ * link scanners fetch them for many recipients from a few IPs — and each
+ * records at most once per (send, member).
  */
 
 import { Hono, type Context } from 'hono';
@@ -22,6 +29,7 @@ import { AuditLogger } from '../audit/logger';
 import { MemberService } from './member-service';
 import { verifyTrackToken, verifyUnsubscribeToken } from './mailer';
 import { recordClick, recordOpen } from './newsletters';
+import { consumeRateLimit } from '../../middleware/rate-limit-helper';
 
 export const memberEmailPublicRouter = new Hono<AppEnv>();
 
@@ -54,8 +62,11 @@ async function unsubscribe(c: Context<AppEnv>, token: string | undefined): Promi
   } catch {
     return true; // member already gone: nothing left to unsubscribe from
   }
-  if (claims.newsletterId) await service.setNewsletter(member.id, claims.newsletterId, false);
-  else await service.unsubscribeAll(member.id, 'one_click');
+  const changed = claims.newsletterId
+    ? await service.setNewsletter(member.id, claims.newsletterId, false)
+    : await service.unsubscribeAll(member.id, 'one_click');
+  // Idempotent: a replayed link (mail scanners, retries) succeeds but writes nothing.
+  if (!changed) return true;
   await new AuditLogger({ db, siteId: claims.siteId }).write({
     event: 'member_unsubscribed',
     targetEmail: member.email,
@@ -88,7 +99,27 @@ memberEmailPublicRouter.get('/unsubscribe', async (c) => {
   );
 });
 
+const MAIL_POST_RATE_DEFAULT = 60;
+
+/** Per-IP brake on the mail-link POST; `null` = go on. */
+async function mailPostLimited(c: Context<AppEnv>): Promise<Response | null> {
+  const raw = c.env?.LUMIBASE_MEMBER_MAIL_RATE_LIMIT ?? (typeof process !== 'undefined' ? process.env?.LUMIBASE_MEMBER_MAIL_RATE_LIMIT : undefined);
+  const parsed = raw === undefined || raw === '' ? MAIL_POST_RATE_DEFAULT : Number.parseInt(raw, 10);
+  const max = Number.isFinite(parsed) && parsed >= 0 ? parsed : MAIL_POST_RATE_DEFAULT;
+  const ip = c.get('ip');
+  // An unknown IP would put every reader in one bucket.
+  if (max === 0 || !ip || ip === 'unknown') return null;
+  const verdict = await consumeRateLimit(c.get('runtime')?.rateLimiter, `rl:member-mail:${ip}`, max, 60);
+  if (verdict.status !== 'block') return null;
+  return c.json({ errors: [{ code: 'RATE_LIMITED', message: 'Too many requests. Please slow down.' }] }, 429, {
+    'retry-after': String(verdict.retryAfterSeconds),
+    'cache-control': 'no-store',
+  });
+}
+
 memberEmailPublicRouter.post('/unsubscribe', async (c) => {
+  const blocked = await mailPostLimited(c);
+  if (blocked) return blocked;
   const body = await c.req.text().catch(() => '');
   const oneClick = /(^|&)List-Unsubscribe=One-Click(&|$)/.test(body.trim());
   const ok = await unsubscribe(c, c.req.query('token'));

@@ -588,24 +588,41 @@ export async function driveSend(deps: SendStepDeps, sendId: string, budgetMs: nu
   return outcome;
 }
 
-/** Cron entry: resume sends with a free lease, oldest first, across sites. */
+/**
+ * Cron entry: resume sends with a free lease across sites, fairly. Sends are
+ * queued per site (oldest first) and the tick goes round-robin over sites one
+ * chunk at a time, so one site's large issue (or slow mail transport) cannot
+ * spend the whole budget while another site's send waits.
+ */
 export async function runNewsletterTick(deps: SendStepDeps, opts: { budgetMs: number }): Promise<{ resumed: number }> {
   const deadline = Date.now() + opts.budgetMs;
   const now = deps.now?.() ?? new Date();
   const due = await deps.db
-    .select({ id: newsletterSends.id })
+    .select({ id: newsletterSends.id, siteId: newsletterSends.siteId })
     .from(newsletterSends)
     .where(and(inArray(newsletterSends.status, [...ACTIVE]), or(isNull(newsletterSends.leaseUntil), lt(newsletterSends.leaseUntil, now))))
     .orderBy(asc(newsletterSends.createdAt))
-    .limit(20);
-  let resumed = 0;
+    .limit(100);
+  const bySite = new Map<string, string[]>();
   for (const s of due) {
-    const left = deadline - Date.now();
-    if (left <= 0) break;
-    await driveSend(deps, s.id, left);
-    resumed += 1;
+    const q = bySite.get(s.siteId);
+    if (q) q.push(s.id);
+    else bySite.set(s.siteId, [s.id]);
   }
-  return { resumed };
+  const resumed = new Set<string>();
+  while (bySite.size > 0 && Date.now() < deadline) {
+    for (const [siteId, queue] of bySite) {
+      if (Date.now() >= deadline) break;
+      const id = queue[0]!;
+      const outcome = await runSendStep(deps, id);
+      resumed.add(id);
+      if (outcome !== 'progressed') {
+        queue.shift();
+        if (queue.length === 0) bySite.delete(siteId);
+      }
+    }
+  }
+  return { resumed: resumed.size };
 }
 
 // ── Tracking ──────────────────────────────────────────────────────────────

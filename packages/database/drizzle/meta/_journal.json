@@ -428,6 +428,13 @@
       "when": 1797408000000,
       "tag": "0060_activitypub",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1797494400000,
+      "tag": "0061_sequence_attempts",
+      "breakpoints": true
     }
   ]
 }

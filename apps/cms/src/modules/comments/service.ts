@@ -1,5 +1,5 @@
 import { commentSettings, comments, members, type Database } from '@lumibase/database';
-import { and, asc, desc, eq, gt, inArray, lt, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { MemberError } from '../members/errors';
 
@@ -107,8 +107,23 @@ export function initialStatus(moderation: CommentSettings['moderation'], verdict
   return 'approved';
 }
 
+/**
+ * Bounds on anonymous comments (`access = 'open'`); members are accountable
+ * and are not counted. Within an hour: past `perItemHourly` on one item an
+ * anonymous comment waits for review (`flags: ['burst']`); past
+ * `perSiteHourly` on the site it is refused (429). Once `pendingCap`
+ * comments wait for review, an anonymous one that would wait is refused.
+ */
+export interface AnonymousCommentLimits {
+  perItemHourly: number;
+  perSiteHourly: number;
+  pendingCap: number;
+}
+export const DEFAULT_ANONYMOUS_COMMENT_LIMITS: AnonymousCommentLimits = { perItemHourly: 20, perSiteHourly: 200, pendingCap: 1_000 };
+const HOUR_MS = 60 * 60 * 1000;
+
 export class CommentService {
-  constructor(private readonly deps: { db: Database; siteId: string; now?: () => Date }) {}
+  constructor(private readonly deps: { db: Database; siteId: string; now?: () => Date; limits?: Partial<AnonymousCommentLimits> }) {}
 
   private get now(): Date {
     return this.deps.now?.() ?? new Date();
@@ -211,8 +226,23 @@ export class CommentService {
     }
 
     const verdict = screenComment(input, settings);
-    if (!verdict.spam && (await this.isDuplicate(collectionId, input, author))) verdict.flags.push('duplicate');
+    if (verdict.spam) {
+      // Honeypot: answered like any accepted comment so the bot learns
+      // nothing, but nothing is stored.
+      return {
+        id: crypto.randomUUID(),
+        parentId: input.parentId ?? null,
+        authorName,
+        body: input.body,
+        createdAt: this.now.toISOString(),
+        editedAt: null,
+        mine: false,
+      };
+    }
+    if (await this.isDuplicate(collectionId, input, author)) verdict.flags.push('duplicate');
+    if (!member) await this.boundAnonymous(collectionId, input.itemId, verdict);
     const status = initialStatus(settings.moderation, verdict);
+    if (!member && status === 'pending') await this.assertQueueRoom();
     const [row] = await this.deps.db
       .insert(comments)
       .values({
@@ -231,6 +261,40 @@ export class CommentService {
       })
       .returning();
     return this.view(row!, member?.id ?? null);
+  }
+
+  private get limits(): AnonymousCommentLimits {
+    return { ...DEFAULT_ANONYMOUS_COMMENT_LIMITS, ...this.deps.limits };
+  }
+
+  /** Site-wide hourly cap (refuse) and per-item burst (hold) for anonymous comments. */
+  private async boundAnonymous(collectionId: string, itemId: string, verdict: { flags: string[] }): Promise<void> {
+    const { perItemHourly, perSiteHourly } = this.limits;
+    const since = new Date(this.now.getTime() - HOUR_MS);
+    const [row] = await this.deps.db
+      .select({
+        site: sql<number>`count(*)::int`,
+        item: sql<number>`count(*) filter (where ${comments.collectionId} = ${collectionId} and ${comments.itemId} = ${itemId})::int`,
+      })
+      .from(comments)
+      .where(and(eq(comments.siteId, this.deps.siteId), isNull(comments.memberId), gt(comments.createdAt, since)));
+    if (perSiteHourly > 0 && Number(row?.site ?? 0) >= perSiteHourly) {
+      throw new MemberError('RATE_LIMITED', 429, 'Too many comments on this site right now. Please try again later.');
+    }
+    if (perItemHourly > 0 && Number(row?.item ?? 0) >= perItemHourly) verdict.flags.push('burst');
+  }
+
+  /** Refuse an anonymous comment that would wait when the review queue is full. */
+  private async assertQueueRoom(): Promise<void> {
+    const { pendingCap } = this.limits;
+    if (pendingCap <= 0) return;
+    const [row] = await this.deps.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(comments)
+      .where(and(eq(comments.siteId, this.deps.siteId), eq(comments.status, 'pending')));
+    if (Number(row?.n ?? 0) >= pendingCap) {
+      throw new MemberError('RATE_LIMITED', 429, 'Comments are waiting for review. Please try again later.');
+    }
   }
 
   private async isDuplicate(collectionId: string, input: CommentCreate, author: CommentAuthor): Promise<boolean> {

@@ -5,7 +5,8 @@
  * lets them through — each is safe with `auth === undefined`):
  *   GET  /config?locale=        catalog (newsletters, tiers) + localized copy
  *   GET  /signup-card?locale=   resolved signup-card copy (N05)
- *   POST /magic-link            request a sign-up / sign-in link (202, anti-enumeration, per-IP + per-email brakes)
+ *   POST /magic-link            request a sign-up / sign-in link (202, anti-enumeration; per-IP brake, atomic
+ *                               per-address 15-min and daily caps, per-site hourly cap)
  *   POST /magic-link/verify     redeem a link → `frontend` session (subscriber realm)
  *
  * Member session (`frontend` audience; staff sessions are refused because a
@@ -28,6 +29,7 @@ import { EmailService } from '../../services/email/email-service';
 import { bumpPermissionVersion } from '../../services/permission-invalidation';
 import { MemberError, memberErrorResponse } from './errors';
 import {
+  DEFAULT_MAGIC_LINK_LIMITS,
   getMemberSettings,
   magicLinkRequestSchema,
   memberForUser,
@@ -56,6 +58,13 @@ function h(fn: (c: Context<AppEnv>) => Promise<Response>) {
       return memberErrorResponse(c, err);
     }
   };
+}
+
+function envInt(c: Context<AppEnv>, name: 'LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY' | 'LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY', fallback: number): number {
+  const raw = c.env?.[name] ?? (typeof process !== 'undefined' ? process.env?.[name] : undefined);
+  if (raw === undefined || raw === '') return fallback;
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
 function deps(c: Context<AppEnv>) {
@@ -117,7 +126,18 @@ portalRouter.post(
     const blocked = await limited(c, 'member-link', MAGIC_LINK_RATE);
     if (blocked) return blocked;
     const input = magicLinkRequestSchema.parse(await c.req.json().catch(() => ({})));
-    const outcome = await requestMagicLink({ ...deps(c), emailService: EmailService.fromEnv(c.env) }, input);
+    const outcome = await requestMagicLink(
+      {
+        ...deps(c),
+        emailService: EmailService.fromEnv(c.env),
+        cache: c.get('runtime')?.cache,
+        limits: {
+          perEmailDaily: envInt(c, 'LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY', DEFAULT_MAGIC_LINK_LIMITS.perEmailDaily),
+          perSiteHourly: envInt(c, 'LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY', DEFAULT_MAGIC_LINK_LIMITS.perSiteHourly),
+        },
+      },
+      input,
+    );
     if (outcome === 'sent') await audit(c, 'member_magic_link_sent', { intent: input.intent }, input.email);
     // Same answer for every outcome but a misconfigured runtime.
     if (outcome === 'not_configured') {
