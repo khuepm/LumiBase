@@ -132,22 +132,3 @@ export const apDeliveries = pgTable(
   }),
 );
 
-/**
- * An Undo / Delete from a follower that could not be verified when it arrived
- * because a fetch budget was spent. The tick verifies and applies it later
- * (one per actor per site, bounded per site, dropped after a day).
- */
-export const apInboxPending = pgTable(
-  'lumibase_ap_inbox_pending',
-  {
-    id: id(),
-    siteId: site(),
-    actorUri: text('actor_uri').notNull(),
-    body: text('body').notNull(),
-    /** The signed headers as received: `signature`, `date`, `digest`, `host`. */
-    headers: jsonb('headers').notNull(),
-    path: text('path').notNull(),
-    receivedAt: timestamp('received_at').notNull(),
-  },
-  (t) => ({ actorUnique: uniqueIndex('ap_inbox_pending_actor_unique').on(t.siteId, t.actorUri) }),
-);

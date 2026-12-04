@@ -121,15 +121,16 @@ describe.skipIf(!hasDbIntegrationUrl)('members — abuse bounds', () => {
     const mailerFor = mailerFactory({ db, emailService, secret: SECRET, keys });
     const nlA = await createNewsletter(db, A, { key: 'a', name: 'A', status: 'active', audience: 'members', subscribeOnSignup: true, trackOpens: false, trackClicks: false, sortOrder: 0 });
     const nlB = await createNewsletter(db, B, { key: 'b', name: 'B', status: 'active', audience: 'members', subscribeOnSignup: true, trackOpens: false, trackClicks: false, sortOrder: 0 });
-    await bulkMembers(A, 600, 'a', nlA.id);
+    await bulkMembers(A, 1500, 'a', nlA.id);
     await bulkMembers(B, 1, 'b', nlB.id);
     await createSend(db, A, { newsletterId: nlA.id, collection: 'posts', itemId: 'p1', composed: { subject: 'A', html: '<p>a</p>', text: null }, linkBase: LINK_BASE }, null);
     await new Promise((r) => setTimeout(r, 20));
     await createSend(db, B, { newsletterId: nlB.id, collection: 'posts', itemId: 'p1', composed: { subject: 'B', html: '<p>b</p>', text: null }, linkBase: LINK_BASE }, null);
-    await runNewsletterTick({ db, mailerFor, chunkSize: 100 }, { budgetMs: 1_000 });
+    // A's issue needs ~6 s of mail; the budget is 3 s, so B is served inside A's send or not at all.
+    await runNewsletterTick({ db, mailerFor, chunkSize: 100 }, { budgetMs: 3_000 });
     expect(transport.sent.some((m) => m.to[0] === addr('b0'))).toBe(true);
     // Site A's issue is still under way: B was served inside A's send, not after it.
-    expect(transport.sent.filter((m) => m.to[0]!.startsWith('a')).length).toBeLessThan(600);
+    expect(transport.sent.filter((m) => m.to[0]!.startsWith('a')).length).toBeLessThan(1500);
   }, 60_000);
 
   it('newsletter tick: a site with 100+ active sends does not hide another site\'s send; one failing site does not stop the tick (D8)', async () => {

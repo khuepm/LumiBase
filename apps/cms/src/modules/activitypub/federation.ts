@@ -52,6 +52,13 @@ export interface FetchBudgets {
   perHostKnown: number;
 }
 export const DEFAULT_FETCH_BUDGETS: FetchBudgets = { perIp: 30, perSite: 120, global: 1_000, perHost: 300, perKnownActor: 10, perHostKnown: 300 };
+/**
+ * Undo / Delete (of the shape this inbox acts on) per client IP per minute,
+ * charged before the follower lookup. Kept below the per-site fetch budget,
+ * so one client alone cannot spend that budget and reach the follower-only
+ * refusal.
+ */
+const UNDO_DELETE_PER_IP = 60;
 /** Fetches a site may always make per minute, even with the global budget spent by other sites. */
 const SITE_GLOBAL_RESERVE = 20;
 const MAX_ATTEMPTS = 8;
@@ -335,6 +342,8 @@ function fetchAdmission(input: {
   siteId: string;
   clientIp: string | null;
   knownActor: string | null;
+  /** False when the caller's per-IP budget was already charged for this request. */
+  chargeIp?: boolean;
 }): (url: string) => Promise<boolean> {
   return async (url) => {
     const host = new URL(url).host;
@@ -350,7 +359,7 @@ function fetchAdmission(input: {
       if ((await take(b.perKnownActor, `rl:${input.siteId}:ap-fetch-actor:${(await sha256Hex(input.knownActor)).slice(0, 32)}`)) === 'over') return false;
       return (await take(b.perHostKnown, `rl:${input.siteId}:ap-fetch-known:${host}`)) !== 'over';
     }
-    if (input.clientIp && (await take(b.perIp, `rl:ap-fetch-ip:${ipBucket(input.clientIp)}`)) === 'over') return false;
+    if (input.clientIp && input.chargeIp !== false && (await take(b.perIp, `rl:ap-fetch-ip:${ipBucket(input.clientIp)}`)) === 'over') return false;
     const siteUsed = await take(b.perSite, `rl:${input.siteId}:ap-fetch`);
     if (siteUsed === 'over') return false;
     const global = await take(b.global, 'rl:ap-fetch:global');
@@ -443,21 +452,32 @@ export async function handleInbox(input: {
   // one (a Like, a broadcast from a stranger) is ignored whatever its ids.
   const self = ActivityPubService.actorId(input.baseUrl);
   const objectId = (o: unknown) => (typeof o === 'string' ? o : (o as { id?: string } | null)?.id);
+  const inner = activity.object as Record<string, unknown> | undefined;
+  const isUnfollow = activity.type === 'Undo' && inner?.type === 'Follow' && objectId(inner.object) === self;
+  const isActorDelete = activity.type === 'Delete' && objectId(activity.object) === actorId;
+  const ip = input.clientIp && input.clientIp !== 'unknown' ? input.clientIp : null;
+  // An Undo / Delete of this shape is charged to the caller's per-IP budget
+  // BEFORE the follower lookup, and refused alike (503) when it is spent: the
+  // answer cannot depend on whether the named actor follows the site.
+  if ((isUnfollow || isActorDelete) && ip) {
+    const verdict = await consumeRateLimit(input.rateLimiter ?? undefined, `rl:ap-undo-ip:${ipBucket(ip)}`, UNDO_DELETE_PER_IP, 60);
+    if (verdict.status === 'block' || (verdict.status === 'unavailable' && input.failClosed)) {
+      return { status: 503, reason: 'FETCH_BUDGET', retryAfterSeconds: 60 };
+    }
+  }
   let action: InboxAction | null = null;
   let follower: { keyId: string | null } | null = null;
   if (activity.type === 'Follow' && objectId(activity.object) === self) action = 'follow';
-  else if (activity.type === 'Undo') {
-    const inner = activity.object as Record<string, unknown> | undefined;
-    if (inner?.type === 'Follow' && objectId(inner.object) === self && (follower = await input.service.getFollower(actorId))) action = 'unfollow';
-  } else if (activity.type === 'Delete' && objectId(activity.object) === actorId && (follower = await input.service.getFollower(actorId))) {
+  else if (isUnfollow && (follower = await input.service.getFollower(actorId))) action = 'unfollow';
+  else if (isActorDelete && (follower = await input.service.getFollower(actorId))) {
     // The Fediverse broadcasts account deletions to every known inbox; only a
     // follower's is worth a key fetch.
     action = 'actor-deleted';
   }
   if (!action) return { status: 202, handled: 'ignored' };
   // From here on an Undo/Delete answers like an ignored one when it does not
-  // verify or cannot be checked now: a different answer only for followers
-  // would tell anyone who follows the site.
+  // verify: a different answer only for followers would tell anyone who
+  // follows the site.
   const refuse = (reason: string): InboxOutcome => (action === 'follow' ? { status: 401, reason } : { status: 202, handled: 'ignored' });
 
   if (!isFetchableKeyId(actorId)) return refuse('ACTOR_MISMATCH');
@@ -467,7 +487,6 @@ export async function handleInbox(input: {
   // The key lives with its actor: a keyId on another origin is never fetched.
   if (!sameOrigin(signature.keyId, actorId)) return refuse('ACTOR_MISMATCH');
 
-  const ip = input.clientIp && input.clientIp !== 'unknown' ? input.clientIp : null;
   let signer: RemoteActor | null;
   try {
     signer = await resolveSigner(signature.keyId, {
@@ -482,21 +501,16 @@ export async function handleInbox(input: {
         // "Known" only when signed with the key stored at Follow time;
         // anything else naming a follower is unverified traffic.
         knownActor: follower && follower.keyId && follower.keyId === signature.keyId ? actorId : null,
+        // An Undo/Delete already paid its per-IP share above.
+        chargeIp: action === 'follow',
       }),
     });
   } catch (err) {
-    if (err instanceof FetchBudgetError) {
-      if (action === 'follow') return { status: 503, reason: 'FETCH_BUDGET', retryAfterSeconds: 60 };
-      // Same answer as for anyone else (202), but the work is not lost: the
-      // tick verifies and applies it when there is budget.
-      const kept: Record<string, string> = {};
-      for (const name of ['signature', 'date', 'digest', 'host']) {
-        const v = input.getHeader(name);
-        if (v !== null) kept[name] = v;
-      }
-      await input.service.deferInbox({ actorUri: actorId, body: input.body, headers: kept, path: input.path });
-      return { status: 202, handled: 'ignored' };
-    }
+    // Retryable: the sender tries again later. For an Undo/Delete this is the
+    // same answer the per-IP refusal above gives any caller; a site or global
+    // refusal can only happen here, on the follower path (a weak oracle while
+    // those budgets are spent — documented).
+    if (err instanceof FetchBudgetError) return { status: 503, reason: 'FETCH_BUDGET', retryAfterSeconds: 60 };
     throw err;
   }
   if (!signer) return refuse('UNKNOWN_ACTOR');
@@ -685,13 +699,19 @@ export async function runDeliveryTick(deps: {
 
   /** Follower bookkeeping, applied once the tick knows whether any host answered. */
   const notes: Array<{ siteId: string; inboxUrl: string; ok: boolean }> = [];
-  const triedHosts = new Set<string>();
-  const okHosts = new Set<string>();
+  /** Hosts tried, and hosts that accepted something, per site. */
+  const triedHosts = new Map<string, Set<string>>();
+  const okHosts = new Map<string, Set<string>>();
+  const mark = (m: Map<string, Set<string>>, siteId: string, url: string) => {
+    const set = m.get(siteId) ?? new Set<string>();
+    set.add(hostOf(url));
+    m.set(siteId, set);
+  };
 
   /** Deliver one row; true when the host should be left alone for this tick. */
   const deliver = async (row: (typeof due)[number]): Promise<boolean> => {
     const d = row.delivery;
-    triedHosts.add(hostOf(d.inboxUrl));
+    mark(triedHosts, d.siteId, d.inboxUrl);
     const finish = async (set: Partial<typeof apDeliveries.$inferInsert>) => {
       await deps.db.update(apDeliveries).set(set).where(and(eq(apDeliveries.siteId, d.siteId), eq(apDeliveries.id, d.id)));
     };
@@ -729,12 +749,15 @@ export async function runDeliveryTick(deps: {
       if (res.ok) {
         await finish({ status: 'delivered', attempts, deliveredAt: now(), lastError: null });
         notes.push({ siteId: d.siteId, inboxUrl: d.inboxUrl, ok: true });
-        okHosts.add(hostOf(d.inboxUrl));
+        mark(okHosts, d.siteId, d.inboxUrl);
         out.delivered += 1;
         return false;
       }
       error = `HTTP ${res.status}`;
-      answered = true;
+      // What counts against a follower: the remote saying it is gone (404,
+      // 410) or failing (5xx) until attempts run out — not 429/408, 3xx or a
+      // 403/401/400 that may be a WAF or a passing policy.
+      answered = res.status === 404 || res.status === 410 || res.status >= 500;
       final = res.status >= 400 && res.status < 500 && res.status !== 429 && res.status !== 408;
     } catch (err) {
       // Signing, DNS, egress, the SSRF guard, a timeout: nothing the remote
@@ -770,12 +793,12 @@ export async function runDeliveryTick(deps: {
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, deps.concurrency ?? DELIVERY_CONCURRENCY) }, () => worker()));
-  // When several hosts were tried and none accepted anything, the trouble is
+  // When several of a site's hosts were tried and none accepted anything, the trouble is
   // more likely ours (egress, a proxy, our key) than every remote at once:
   // such a tick's failures are not held against followers.
-  const everyHostFailed = triedHosts.size >= 2 && okHosts.size === 0;
+  const everyHostFailed = (siteId: string) => (triedHosts.get(siteId)?.size ?? 0) >= 2 && !okHosts.get(siteId)?.size;
   for (const n of notes) {
-    if (!n.ok && everyHostFailed) continue;
+    if (!n.ok && everyHostFailed(n.siteId)) continue;
     await noteFollowerDelivery(deps.db, n.siteId, n.inboxUrl, n.ok, now());
   }
   // Rows not tried this tick go back to the queue, attempt count untouched.
@@ -791,43 +814,6 @@ export async function runDeliveryTick(deps: {
     out.deferred = leftover.length;
   }
   return out;
-}
-
-const NO_BUDGETS: FetchBudgets = { perIp: 0, perSite: 0, global: 0, perHost: 0, perKnownActor: 0, perHostKnown: 0 };
-
-/**
- * Verify and apply the Undo / Delete requests the inbox deferred for lack of
- * fetch budget (at most 20 per site per tick, the tick's own pace being the
- * bound): each is checked exactly as on arrival — signature, Date window
- * against when it was received, actor binding — and acted on only if it
- * verifies.
- */
-export async function processDeferredInbox(deps: { db: Database; fetcher?: Fetcher; now?: () => Date }, svc: ActivityPubService): Promise<number> {
-  const settings = await svc.settings();
-  if (!settings.enabled || !settings.baseUrl) return 0;
-  let applied = 0;
-  for (const row of await svc.takeDeferredInbox(20)) {
-    const headers = (row.headers ?? {}) as Record<string, string>;
-    try {
-      const out = await handleInbox({
-        service: svc,
-        baseUrl: settings.baseUrl,
-        method: 'POST',
-        path: row.path,
-        getHeader: (name) => headers[name.toLowerCase()] ?? null,
-        body: row.body,
-        fetcher: deps.fetcher,
-        cache: null,
-        rateLimiter: null,
-        budgets: NO_BUDGETS,
-        now: row.receivedAt.getTime(),
-      });
-      if (out.status === 202 && (out.handled === 'unfollow' || out.handled === 'actor-deleted')) applied += 1;
-    } catch (err) {
-      console.warn('[activitypub] deferred inbox request failed', { siteId: svc.siteId }, formatSafeError(err));
-    }
-  }
-  return applied;
 }
 
 /** One tick: sync every enabled site, then deliver what is due. */
@@ -847,7 +833,6 @@ export async function runActivityPubTick(deps: {
       const svc = new ActivityPubService({ db: deps.db, siteId, keys: deps.keys, now: deps.now });
       synced[siteId] = await svc.sync();
       await svc.prune();
-      await processDeferredInbox({ db: deps.db, fetcher: deps.fetcher, now: deps.now }, svc);
     } catch (err) {
       console.error('[activitypub] sync failed', { siteId }, formatSafeError(err));
     }

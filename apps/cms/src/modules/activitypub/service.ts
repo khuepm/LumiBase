@@ -2,7 +2,6 @@ import {
   apActivities,
   apDeliveries,
   apFollowers,
-  apInboxPending,
   apObjects,
   apSettings,
   collections,
@@ -172,10 +171,6 @@ const STALE_FOLLOWER_FAILURES = 10;
 const STALE_FOLLOWER_SPAN_MS = 7 * DAY_MS;
 /** The latest failure of a stale streak must be this recent: the remote is still refusing now. */
 const STALE_FOLLOWER_RECENT_MS = 2 * DAY_MS;
-/** Deferred Undo/Delete: at most this many per site, this large, kept this long. */
-const PENDING_PER_SITE = 1_000;
-const PENDING_BODY_MAX = 64 * 1024;
-const PENDING_TTL_MS = DAY_MS;
 /** Finished deliveries and Accept activities are kept this long. */
 const AP_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const PRUNE_BATCH = 5_000;
@@ -459,8 +454,7 @@ export class ActivityPubService {
    *   are at least {@link STALE_FOLLOWER_SPAN_MS} apart, the last within
    *   {@link STALE_FOLLOWER_RECENT_MS}.
    * Then finished deliveries and Accept activities older than
-   * {@link AP_RETENTION_MS}, and deferred inbox requests older than a day,
-   * are deleted, a batch at a time.
+   * {@link AP_RETENTION_MS} are deleted, a batch at a time.
    */
   async prune(): Promise<{ followers: number; deliveries: number; accepts: number }> {
     const siteId = this.deps.siteId;
@@ -484,9 +478,6 @@ export class ActivityPubService {
             AND last_failure_at >= ${ts(now - STALE_FOLLOWER_RECENT_MS)}::timestamp)
         )
       RETURNING id`);
-    await this.deps.db
-      .delete(apInboxPending)
-      .where(and(eq(apInboxPending.siteId, siteId), lt(apInboxPending.receivedAt, new Date(now - PENDING_TTL_MS))));
     const deliveries = await this.deps.db.execute(sql`
       DELETE FROM ${apDeliveries} WHERE id IN (
         SELECT id FROM ${apDeliveries}
@@ -503,43 +494,6 @@ export class ActivityPubService {
       AND site_id = ${siteId}
       RETURNING id`);
     return { followers: count(followers), deliveries: count(deliveries), accepts: count(accepts) };
-  }
-
-  /**
-   * Keep an Undo / Delete from a follower that could not be verified now (a
-   * fetch budget was spent), to verify and apply from the tick. One per actor
-   * (the latest wins), at most {@link PENDING_PER_SITE} per site; anything
-   * past that, or larger than {@link PENDING_BODY_MAX}, is dropped.
-   */
-  async deferInbox(input: { actorUri: string; body: string; headers: Record<string, string>; path: string }): Promise<boolean> {
-    if (input.body.length > PENDING_BODY_MAX) return false;
-    const [row] = await this.deps.db
-      .select({ n: sql<number>`count(*)::int` })
-      .from(apInboxPending)
-      .where(eq(apInboxPending.siteId, this.deps.siteId));
-    if (Number(row?.n ?? 0) >= PENDING_PER_SITE) return false;
-    const values = { body: input.body, headers: input.headers, path: input.path, receivedAt: this.now };
-    await this.deps.db
-      .insert(apInboxPending)
-      .values({ siteId: this.deps.siteId, actorUri: input.actorUri, ...values })
-      .onConflictDoUpdate({ target: [apInboxPending.siteId, apInboxPending.actorUri], set: values });
-    return true;
-  }
-
-  /** Take up to `limit` deferred inbox requests, oldest first (they are removed). */
-  async takeDeferredInbox(limit = 20) {
-    const rows = await this.deps.db
-      .select()
-      .from(apInboxPending)
-      .where(eq(apInboxPending.siteId, this.deps.siteId))
-      .orderBy(asc(apInboxPending.receivedAt))
-      .limit(limit);
-    if (rows.length) {
-      await this.deps.db
-        .delete(apInboxPending)
-        .where(and(eq(apInboxPending.siteId, this.deps.siteId), inArray(apInboxPending.id, rows.map((r) => r.id))));
-    }
-    return rows;
   }
 
   async removeFollower(actorUri: string): Promise<boolean> {

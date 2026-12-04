@@ -1,13 +1,13 @@
 ---
-version: 7
-lastUpdated: 2026-12-04T21:08:20.706Z
+version: 8
+lastUpdated: 2026-12-04T23:17:17.367Z
 sourceLang: en
 translatedFrom: en
-sourceHash: edf5db92ed1157b3
+sourceHash: 8a3db5bfc967bae3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T21:08:20.706Z
-codeVerifiedHash: edf5db92ed1157b3
+codeVerified: 2026-12-04T23:17:17.367Z
+codeVerifiedHash: 8a3db5bfc967bae3
 codeVerifiedClaims: 64
 ---
 
@@ -225,10 +225,14 @@ từ một follower đang có. Mọi thứ khác nhận `202` mà không phải 
 Với phần còn lại, `keyId` phải cùng origin với `actor` của activity, và cả hai phải ở dạng chuẩn:
 host DNS chữ thường, không có port mặc định, không có dấu chấm cuối và không phải IP literal, nên
 mỗi actor chỉ có một cách viết. Một `Undo` hoặc `Delete` không qua bất kỳ bước kiểm tra nào sau đó,
-kể cả xác minh chữ ký, cũng nhận `202`, nên câu trả lời không tiết lộ ai đang follow site. Request
-chưa kiểm tra được lúc này vì hết budget fetch cũng nhận cùng `202` và được giữ lại (một cho mỗi
-actor, tối đa 1.000 mỗi site, trong một ngày): mỗi phút tick xác minh nó đúng như lúc nhận, theo
-thời điểm đã nhận, và áp dụng nếu xác minh được.
+kể cả xác minh chữ ký, cũng nhận `202`, nên câu trả lời không tiết lộ ai đang follow site. Mọi
+`Undo` hoặc `Delete` có dạng đó trước hết được tính vào budget của chính client (60 mỗi phút theo IP,
+IPv6 theo /64), trước khi inbox tra xem actor có đang follow không. Khi budget đó, hoặc một budget
+fetch, đã hết, câu trả lời là `503` kèm `Retry-After`, để máy chủ gửi thử lại sau; follower và người
+lạ nhận cùng một câu trả lời. Không có gì được giữ lại để xử lý sau. Còn một điểm hở: budget fetch
+theo site hoặc toàn cục chỉ có thể từ chối ở nhánh follower, nên khi các budget đó đã hết, câu trả
+lời có thể khác nhau. Một client không thể tự mình dùng hết budget theo site, vì 60 mỗi phút của nó
+vẫn dưới mức 120 của site.
 
 Bản thân lần fetch có budget theo phút. Một request chưa xác minh được tính trước hết cho IP
 client (30, IPv6 tính theo /64, khi biết IP), rồi cho site (120), cho toàn bộ deployment
@@ -268,10 +272,11 @@ thử lại, chứ không phải một lời từ chối vĩnh viễn.
 Một follower đã bị xoá thì không khôi phục được, vì máy chủ của nó vẫn tin là đang follow, nên tick
 chỉ xoá khi có bằng chứng từ chính máy chủ đó. Mỗi dòng follower giữ lịch sử delivery: lần gửi
 thành công gần nhất, và số lần thất bại liên tiếp cùng thời điểm của lần đầu và lần gần nhất. Chỉ
-tính các thất bại mà remote trả lời qua HTTP (4xx cuối cùng, hoặc 5xx cho tới khi hết số lần thử).
+tính các câu trả lời mà remote cho biết inbox không còn (404, 410), hoặc 5xx cho tới khi hết số lần
+thử. 429, 408, 3xx, hay 403/401/400 (có thể là WAF hoặc một chính sách tạm thời) không được tính.
 Lỗi truyền tải không bao giờ được tính: DNS, đường ra mạng, SSRF guard, timeout, lỗi ký của chính
 mình. Nguyên nhân phía local như ActivityPub bị tắt cũng không được tính, và một tick mà nhiều host
-được thử nhưng không host nào nhận gì cũng vậy. Một follower chỉ bị xoá khi:
+được thử (các host của cùng site) nhưng không host nào nhận gì cũng vậy. Một follower chỉ bị xoá khi:
 
 - chưa từng nhận được delivery nào, `Follow` đã được ghi kèm key id, đã hơn một ngày tuổi, và có
   từ 5 lần thất bại liên tiếp trải dài ít nhất 3 ngày. Đây là kẻ giữ chỗ chưa từng nhận delivery.

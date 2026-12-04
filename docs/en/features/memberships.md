@@ -1,10 +1,10 @@
 ---
-version: 7
-lastUpdated: 2026-12-04T21:08:20.706Z
+version: 8
+lastUpdated: 2026-12-04T23:17:17.367Z
 sourceLang: en
-contentHash: edf5db92ed1157b3
-codeVerified: 2026-12-04T21:08:20.706Z
-codeVerifiedHash: edf5db92ed1157b3
+contentHash: 8a3db5bfc967bae3
+codeVerified: 2026-12-04T23:17:17.367Z
+codeVerifiedHash: 8a3db5bfc967bae3
 codeVerifiedClaims: 64
 ---
 
@@ -324,10 +324,13 @@ fetch, whatever its ids look like. For the rest, the `keyId` must be on the same
 activity's `actor`, and both must be canonical: a lower-case DNS host with no default port, no
 trailing dot and no IP literal, so one actor has one spelling. An `Undo` or `Delete` that fails
 any later check, verification included, is also answered `202`, so the answer does not reveal
-who follows the site. One that cannot be checked right now, because a fetch budget is spent,
-gets the same `202` and is kept (one per actor, at most 1,000 per site, for a day): every minute
-the tick verifies it exactly as on arrival, against the time it was received, and applies it if
-it verifies.
+who follows the site. Every `Undo` or `Delete` of that shape is first charged to the client's
+own budget (60 a minute per IP, IPv6 per /64), before the inbox looks up whether the actor
+follows. When that budget, or a fetch budget, is spent, the answer is `503` with `Retry-After`,
+so the sending server retries later; the follower and the stranger get the same answer. Nothing
+is kept for later. One residual remains: a site or global fetch budget can only refuse on the
+follower path, so while those budgets are spent the answer can differ. One client cannot spend
+the site budget alone, because its 60 a minute stay under the site's 120.
 
 The fetch itself is budgeted per minute. An unverified request is charged first to the client
 IP (30, IPv6 counted per /64, when the IP is known), then to the site (120), the whole deployment
@@ -368,10 +371,12 @@ inserted under a per-site lock. Over a cap a `Follow` gets `429 FOLLOWER_LIMIT` 
 A removed follower cannot be restored, because its server still believes it follows, so the
 tick removes one only on evidence from that server. Each follower row keeps its delivery history:
 the last successful delivery, and the final failures in a row with when the first and the latest
-happened. Only failures the remote answered over HTTP count (a final 4xx, or 5xx until attempts
-run out). Transport errors never count: DNS, egress, the SSRF guard, timeouts, our own signing.
+happened. Only answers in which the remote says the inbox is gone (404, 410), or 5xx until the
+attempts run out, count. A 429, 408, 3xx, or a 403/401/400 (possibly a WAF or a passing policy)
+does not. Transport errors never count: DNS, egress, the SSRF guard, timeouts, our own signing.
 Local causes such as ActivityPub disabled never count either, and neither does a tick in which
-several hosts were tried and none accepted anything. A follower is removed only when:
+several of the site's hosts were tried and none accepted anything. A follower is removed only
+when:
 
 - it was never delivered to, its `Follow` was recorded with its key id, it is older than a day,
   and it has 5 or more failures in a row spread over at least 3 days. This is the squatter that

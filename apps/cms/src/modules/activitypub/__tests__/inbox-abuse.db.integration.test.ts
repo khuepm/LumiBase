@@ -9,7 +9,7 @@ import { apActivities, apDeliveries, apFollowers, sites, type Database } from '@
 import type { AppEnv } from '../../../env';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
 import { generateActorKeyPair, signRequest } from '../http-signature';
-import { fetchActor, handleInbox, runActivityPubTick, runDeliveryTick, type Fetcher } from '../federation';
+import { fetchActor, handleInbox, runDeliveryTick, type Fetcher } from '../federation';
 import { activityPubPublicRouter, setActivityPubFetcherForTests } from '../routes';
 import { ActivityPubService } from '../service';
 
@@ -537,6 +537,45 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
       expect((await followerRows()).map((f) => f.actorUri)).toEqual(['https://legacy.example/users/l']);
     });
 
+    it('judges "every host failed" per site: another site\'s success does not make a site-local fault count', async () => {
+      const a = await squatter('https://one.example/users/a');
+      const b = await squatter('https://two.example/users/b');
+      await enable(B);
+      await queue(B, ['https://fine.example/inbox']);
+      const t0 = new Date();
+      const fetcher: Fetcher = async (url) => new Response(null, { status: url.startsWith('https://fine.example/') ? 202 : 500 });
+      await failAt(t0, [a, b], 3, fetcher);
+      expect((await followerRows()).map((f) => f.failureStreak)).toEqual([0, 0]);
+    });
+
+    it('does not count 429, 408, 3xx or a 403 at the last attempt as the remote refusing for good', async () => {
+      const inbox = await squatter('https://busy.example/users/b');
+      const live = 'https://live.example/inbox';
+      for (const code of [429, 408, 301, 403]) {
+        const fetcher: Fetcher = async (url) => new Response(null, { status: url === live ? 202 : code });
+        await failAt(new Date(), [inbox, live], 2, fetcher);
+      }
+      const [row] = await db.select().from(apFollowers).where(and(eq(apFollowers.siteId, A), eq(apFollowers.inboxUrl, inbox)));
+      expect(row!.failureStreak).toBe(0);
+      // A 404 or 410, and an exhausted 5xx, do count.
+      for (const code of [404, 410, 503]) {
+        const fetcher: Fetcher = async (url) => new Response(null, { status: url === live ? 202 : code });
+        await failAt(new Date(), [inbox, live], 1, fetcher);
+      }
+      const [after] = await db.select().from(apFollowers).where(and(eq(apFollowers.siteId, A), eq(apFollowers.inboxUrl, inbox)));
+      expect(after!.failureStreak).toBe(3);
+    });
+
+    it('deletes finished deliveries and Accepts older than 30 days, and keeps newer ones (restored)', async () => {
+      const old = await queue(A, ['https://r.example/a', 'https://r.example/b']);
+      const fresh = await queue(A, ['https://r.example/c'], new Date(Date.now() - 1000));
+      await db.update(apDeliveries).set({ status: 'delivered' }).where(eq(apDeliveries.siteId, A));
+      await db.update(apDeliveries).set({ createdAt: new Date(Date.now() - 40 * DAY) }).where(eq(apDeliveries.activityId, old));
+      const out = await new ActivityPubService({ db, siteId: A, keys }).prune();
+      expect(out.deliveries).toBe(2);
+      expect(await db.select().from(apDeliveries).where(eq(apDeliveries.siteId, A))).toMatchObject([{ activityId: fresh }]);
+    });
+
     it('does not count deliveries that failed because ActivityPub was disabled', async () => {
       const inbox = await squatter('https://quiet.example/users/q');
       for (let i = 0; i < 6; i += 1) await queue(A, [inbox], new Date(Date.now() - 60_000 + i));
@@ -547,54 +586,76 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
       expect(await followerRows()).toHaveLength(1);
     });
 
-    it('migration 0063 backfills delivery history and domains of pre-existing followers', async () => {
+    it('migrations 0063 and 0064 backfill delivery history and domains of pre-existing followers, and drop the deferred-inbox table', async () => {
       await db.insert(apFollowers).values({ siteId: A, actorUri: 'https://a.b.old.example/users/o', inboxUrl: 'https://a.b.old.example/users/o/inbox', actorDomain: 'a.b.old.example' });
       const act = await queue(A, ['https://a.b.old.example/users/o/inbox']);
       const deliveredAt = new Date(Date.now() - 10 * DAY);
       await db.update(apDeliveries).set({ status: 'delivered', deliveredAt }).where(eq(apDeliveries.activityId, act));
-      const file = readdirSync(MIGRATIONS).find((f) => f.startsWith('0063_'));
-      expect(file).toBeTruthy();
-      for (const stmt of readFileSync(join(MIGRATIONS, file!), 'utf8').split('--> statement-breakpoint')) {
-        if (stmt.replace(/--[^\n]*/g, '').trim()) await db.execute(sql.raw(stmt));
+      // A row that re-followed between 0062 and 0063 has a key id but the full host as its domain.
+      await db.insert(apFollowers).values({ siteId: A, actorUri: 'https://x.y.new.example/users/n', inboxUrl: 'https://x.y.new.example/users/n/inbox', actorDomain: 'x.y.new.example', keyId: 'https://x.y.new.example/users/n#main-key' });
+      for (const prefix of ['0063_', '0064_']) {
+        const file = readdirSync(MIGRATIONS).find((f) => f.startsWith(prefix));
+        expect({ prefix, file: !!file }).toEqual({ prefix, file: true });
+        for (const stmt of readFileSync(join(MIGRATIONS, file!), 'utf8').split('--> statement-breakpoint')) {
+          if (stmt.replace(/--[^\n]*/g, '').trim()) await db.execute(sql.raw(stmt));
+        }
       }
-      const [row] = await followerRows();
-      expect(row!.actorDomain).toBe('old.example');
-      expect(row!.lastDeliveredAt?.getTime()).toBe(deliveredAt.getTime());
+      const rows = await followerRows();
+      const old = rows.find((r) => r.actorUri.includes('old.example'))!;
+      expect(old.actorDomain).toBe('old.example');
+      expect(old.lastDeliveredAt?.getTime()).toBe(deliveredAt.getTime());
+      expect(rows.find((r) => r.actorUri.includes('new.example'))!.actorDomain).toBe('new.example');
+      // The deferred-inbox table of 0063 is gone again.
+      const [t] = await db.execute(sql`SELECT to_regclass('lumibase_ap_inbox_pending') AS t`) as unknown as Array<{ t: string | null }>;
+      expect(t!.t).toBeNull();
     });
   });
 
-  it('a forged Undo naming a follower pays the unverified budgets and cannot block the real one; answers stay uniform (B2)', async () => {
+  /** POST and keep what an observer can compare: status, body and Retry-After. */
+  async function postFull(siteId: string, req: { body: string; headers: Record<string, string> }, ip?: string) {
+    const res = await app(siteId, ip).request(`${BASE}/api/ap/inbox`, { method: 'POST', headers: req.headers, body: req.body }, env);
+    return `${res.status} ${res.headers.get('retry-after') ?? '-'} ${await res.text()}`;
+  }
+
+  it('forged Undos naming a follower or a stranger get identical answers, and the real Undo still lands at once (round 5, A/B)', async () => {
     const alice = serve('https://social.example/users/alice');
     expect(await follows(A, alice, '198.51.100.1')).toBe(202);
     const stranger = 'https://social.example/users/stranger';
     cache = new MemoryCacheProvider();
-    gets = [];
-    const forge = async (actor: string, i: number) =>
-      post(A, await signed({ id: `${actor}#undo-${i}`, type: 'Undo', actor, object: follow(actor) }, { keyId: `https://social.example/forged${i}#k` }), '203.0.113.99');
+    const forge = async (actor: string, i: number, ip: string) =>
+      postFull(A, await signed({ id: `${actor}#undo-${i}`, type: 'Undo', actor, object: follow(actor) }, { keyId: `https://social.example/forged${i}#k` }), ip);
     const forFollower = [];
-    for (let i = 0; i < 40; i += 1) forFollower.push(await forge(alice, i));
-    // A mismatched keyId is charged to the unverified buckets: the per-IP 30, not the per-actor 10.
-    expect(gets).toHaveLength(30);
+    for (let i = 0; i < 70; i += 1) forFollower.push(await forge(alice, i, '203.0.113.99'));
     const forStranger = [];
-    for (let i = 0; i < 40; i += 1) forStranger.push(await forge(stranger, 100 + i));
+    for (let i = 0; i < 70; i += 1) forStranger.push(await forge(stranger, 1000 + i, '203.0.113.98'));
     expect(forFollower).toEqual(forStranger);
-    expect(new Set(forFollower)).toEqual(new Set([202]));
-    // The real Undo, signed with alice's own key, still goes through.
+    expect(forFollower.filter((r) => r.startsWith('503 60 '))).toHaveLength(10);
+    // The real Undo, signed with alice's stored key id, is verified and applied immediately.
     const undo = await signed({ id: `${alice}#undo-real`, type: 'Undo', actor: alice, object: follow(alice) }, { keyId: `${alice}#main-key` });
     expect(await post(A, undo, '198.51.100.2')).toBe(202);
     expect(await followerRows()).toEqual([]);
-  });
+  }, 120_000);
 
-  it('a real Undo refused for budget is kept and applied by the tick (follow-up 5)', async () => {
+  it('a real Undo refused for fetch budget answers a retryable 503, and lands on the retry (round 5, A)', async () => {
     const alice = serve('https://social.example/users/alice');
     expect(await follows(A, alice, '198.51.100.1')).toBe(202);
     cache = new MemoryCacheProvider();
     const hash = createHash('sha256').update(alice).digest('hex').slice(0, 32);
     for (let i = 0; i < 10; i += 1) await limiter.consume(`rl:${A}:ap-fetch-actor:${hash}`, 10, 60);
     const undo = await signed({ id: `${alice}#undo-real`, type: 'Undo', actor: alice, object: follow(alice) }, { keyId: `${alice}#main-key` });
-    expect(await post(A, undo, '198.51.100.2')).toBe(202);
+    expect(await postFull(A, undo, '198.51.100.2')).toMatch(/^503 60 /);
     expect(await followerRows()).toHaveLength(1);
-    await runActivityPubTick({ db, keys, fetcher: stub, budgetMs: 10_000 });
+    limiter = new MemoryRateLimiter(); // the next minute
+    const retry = await signed({ id: `${alice}#undo-real`, type: 'Undo', actor: alice, object: follow(alice) }, { keyId: `${alice}#main-key` });
+    expect(await post(A, retry, '198.51.100.2')).toBe(202);
+    expect(await followerRows()).toEqual([]);
+  });
+
+  it('refuses trailing-dot hosts and IP literals as actor ids (B1, restored)', async () => {
+    for (const id of ['https://a.evil.example./users/x', 'https://[2001:db8::1]/users/x', 'https://192.0.2.1/users/x', 'https://EVIL.example/users/y']) {
+      actors.set(id, actorDoc(id));
+      expect({ id, status: await follows(A, id) }).toEqual({ id, status: 401 });
+    }
     expect(await followerRows()).toEqual([]);
   });
 
