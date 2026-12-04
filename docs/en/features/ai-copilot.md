@@ -1,14 +1,14 @@
 ---
-version: 9
-lastUpdated: 2026-11-29T16:54:28.024Z
+version: 10
+lastUpdated: 2026-12-04T03:07:45.083Z
 sourceLang: vi
 contentHash: ecc8983d3122446b
-codeVerified: 2026-11-29T16:54:28.024Z
-codeVerifiedHash: ee507e2dd037cec2
-codeVerifiedClaims: 30
+codeVerified: 2026-12-04T03:07:45.083Z
+codeVerifiedHash: 5360c22fbc0053a7
+codeVerifiedClaims: 32
 
 translatedFrom: vi
-sourceHash: ee507e2dd037cec2
+sourceHash: 5360c22fbc0053a7
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -113,6 +113,8 @@ Request: `{ "message": string }` (1-2000 chars after trim).
 Response 200: `{ "data": { "status": "executed" | "pending_approval" | "denied", "data"?, "approvalId"?, "message"? } }`.
 
 Response 400: validation error.
+
+Response 403 `FORBIDDEN`: returned before the body is read, before anything is written and before the model is called, when the caller is a publishable API key (`lbk_pub_…`) or a `frontend`-audience session, when the principal does not resolve for the site (not a member, inactive user, revoked key), or when its role grants no permission at all (`apps/cms/src/services/copilot-chat-authorization.ts`). Any permission, reading one collection for example, is enough; each tool is still checked by the harness. The `Prefer: respond-async` worker checks the same conditions again when it picks the job up.
 
 ### `GET /api/v1/ai/approvals`
 

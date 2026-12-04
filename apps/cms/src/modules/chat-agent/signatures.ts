@@ -71,6 +71,23 @@ export async function verifyWebhookSignature(input: VerifyInput): Promise<Signat
   return timingSafeEqual(expected, input.signature) ? { ok: true } : { ok: false, reason: 'mismatch' };
 }
 
+/**
+ * Replay key of a signed generic-webhook request: SHA-256 of exactly what the
+ * signature covers (`timestamp + "." + rawBody`).
+ *
+ * The signature proves who sent a request, not that it is new: inside the
+ * tolerance window the same bytes verify again. Recording this key in the
+ * per-integration idempotency table makes a byte-for-byte replay a duplicate.
+ * `X-Lumibase-Delivery` is not signed, so it cannot be the only key: a replay
+ * with a fresh delivery id would pass.
+ */
+export async function signedWebhookRequestKey(timestamp: string, rawBody: string): Promise<string> {
+  const digest = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${timestamp}.${rawBody}`)),
+  );
+  return `signed:${Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
 /** Signs a generic-webhook request (for callers, tests and docs). */
 export async function signWebhookRequest(secret: string, rawBody: string, timestamp: number): Promise<string> {
   return `v1=${await hmacHex(secret, `${timestamp}.${rawBody}`)}`;

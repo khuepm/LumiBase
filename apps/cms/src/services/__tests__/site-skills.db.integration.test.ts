@@ -538,7 +538,7 @@ describe.skipIf(!hasDbIntegrationUrl)('Site Skills — DB integration', () => {
       try {
         await executeAiChatRun(
           db,
-          { kind: 'ai_chat', siteId: SITE, runId: run.id, conversationId: conversation!.id, message: 'Make it shorter', userId: null, userCapabilities: [] },
+          { kind: 'ai_chat', siteId: SITE, runId: run.id, conversationId: conversation!.id, message: 'Make it shorter', userId: null, userCapabilities: ['items:read'] },
           undefined,
           { LLM_PROVIDER: 'openai', OPENAI_API_KEY: 'test-key' },
         );
@@ -565,7 +565,7 @@ describe.skipIf(!hasDbIntegrationUrl)('Site Skills — DB integration', () => {
       try {
         await executeAiChatRun(
           db,
-          { kind: 'ai_chat', siteId: SITE, runId: run.id, conversationId: conversation!.id, message: 'Write a headline', userId: null, userCapabilities: [] },
+          { kind: 'ai_chat', siteId: SITE, runId: run.id, conversationId: conversation!.id, message: 'Write a headline', userId: null, userCapabilities: ['items:read'] },
           undefined,
           { LLM_PROVIDER: 'openai', OPENAI_API_KEY: 'test-key' },
         );

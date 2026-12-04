@@ -1,13 +1,13 @@
 ---
-version: 2
-lastUpdated: 2026-11-21T11:15:33.556Z
+version: 3
+lastUpdated: 2026-12-04T03:07:45.280Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b948a82ec27aa617
+sourceHash: f9e0bebc4331ce07
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-21T11:15:33.556Z
-codeVerifiedHash: b948a82ec27aa617
+codeVerified: 2026-12-04T03:07:45.280Z
+codeVerifiedHash: f9e0bebc4331ce07
 codeVerifiedClaims: 14
 ---
 
@@ -37,7 +37,10 @@ Code: `apps/cms/src/modules/chat-agent/`. API: [API spec §12d](../api/hono-api-
    khác, hoặc một event Slack từ workspace khác bị từ chối trước khi làm bất cứ
    việc gì.
 2. Event được ghi một lần cho mỗi integration (`lumibase_chat_events`, event key
-   duy nhất). Khi Slack gửi lại một delivery, không gì chạy lần thứ hai.
+   duy nhất). Khi Slack gửi lại một delivery, không gì chạy lần thứ hai. Một tin
+   nhắn generic webhook được định danh bằng hash của phần mà chữ ký bao phủ
+   (timestamp và body thô), nên cùng một request đã ký gửi lại sẽ nhận
+   `409 DUPLICATE_DELIVERY`, dù có hay không có `X-Lumibase-Delivery`.
 3. User chat được tra trong bảng liên kết. User chưa liên kết nhận câu trả lời
    nhờ admin liên kết tài khoản, và không model nào được gọi. Một liên kết chỉ
    có hiệu lực khi user LumiBase của nó vẫn là thành viên của site.
@@ -100,7 +103,7 @@ await fetch(`${base}/api/v1/chat-agent/webhook/${siteId}/${integrationId}/messag
     'content-type': 'application/json',
     'x-lumibase-timestamp': String(ts),
     'x-lumibase-signature': `v1=${mac}`,
-    'x-lumibase-delivery': deliveryId, // optional: makes the request idempotent
+    'x-lumibase-delivery': deliveryId, // optional: also dedupes a retry signed again with a new timestamp
   },
   body,
 });

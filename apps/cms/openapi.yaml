@@ -4746,7 +4746,11 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '403':
-          description: An attachment was sent but the caller has no files read access (FORBIDDEN)
+          description: >-
+            FORBIDDEN, returned before the body is read and before the model is called when the
+            caller is a publishable API key or a frontend-audience session, the principal does not
+            resolve for the site, or its role grants no permission; or an attachment was sent but
+            the caller has no files read access.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -7355,7 +7359,7 @@ paths:
         - { name: integrationId, in: path, required: true, schema: { type: string } }
         - { name: X-Lumibase-Signature, in: header, required: true, schema: { type: string }, description: 'v1=hex(HMAC-SHA256(secret, ts + "." + body))' }
         - { name: X-Lumibase-Timestamp, in: header, required: true, schema: { type: string } }
-        - { name: X-Lumibase-Delivery, in: header, required: false, schema: { type: string, maxLength: 128 } }
+        - { name: X-Lumibase-Delivery, in: header, required: false, schema: { type: string, maxLength: 128 }, description: 'Optional. Dedupes a retry signed again; a replay of the same signed request is a duplicate without it.' }
       requestBody:
         required: true
         content:
@@ -7372,7 +7376,7 @@ paths:
         '200': { description: Copilot result plus threadId }
         '401': { description: Invalid signature }
         '403': { description: USER_NOT_LINKED }
-        '409': { description: DUPLICATE_DELIVERY }
+        '409': { description: 'DUPLICATE_DELIVERY: the same signed request (timestamp + body) or the same X-Lumibase-Delivery was already processed' }
   /chat-agent/webhook/{siteId}/{integrationId}/approvals/{approvalId}/decide:
     post:
       tags: [Chat Agent]

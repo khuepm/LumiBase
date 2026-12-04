@@ -1,6 +1,5 @@
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import { nanoid } from 'nanoid';
 import type { Database } from '@lumibase/database';
 import type { AppEnv } from '../../env';
 import { scopedDbFor } from '../../middleware/db';
@@ -13,7 +12,7 @@ import {
   type ChatIntegrationRow,
   type ChatProvider,
 } from './service';
-import { verifySlackSignature, verifyWebhookSignature } from './signatures';
+import { signedWebhookRequestKey, verifySlackSignature, verifyWebhookSignature } from './signatures';
 import {
   APPROVE_ACTION,
   REJECT_ACTION,
@@ -354,13 +353,34 @@ chatAgentPublicRouter.post('/webhook/:siteId/:integrationId/messages', async (c)
     return c.json(errorBody('VALIDATION', 'X-Lumibase-Delivery must be 1-128 characters.'), 400);
   }
   const threadKey = parsed.data.threadId ?? null;
-  const eventId = await ctx.service.recordEvent({
+  const duplicate = () => c.json(errorBody('DUPLICATE_DELIVERY', 'This delivery was already processed.'), 409);
+  // Replay guard: the signed bytes themselves (`verified` checked the
+  // timestamp header, so it is present). Recorded first and always, because
+  // the delivery id is not signed and a replay could carry a fresh one.
+  const signedKey = await signedWebhookRequestKey(c.req.header('x-lumibase-timestamp') ?? '', ctx.rawBody);
+  const signedEventId = await ctx.service.recordEvent({
     integrationId: ctx.row.id,
-    eventKey: delivery ? `delivery:${delivery}` : `message:${nanoid()}`,
+    eventKey: signedKey,
     threadKey,
     externalUserId: parsed.data.userId,
   });
-  if (!eventId) return c.json(errorBody('DUPLICATE_DELIVERY', 'This delivery was already processed.'), 409);
+  if (!signedEventId) return duplicate();
+  // A client delivery id still dedupes a retry that was signed again (new
+  // timestamp, so a new signed key); that event is the one the turn runs on.
+  let eventId: string | null = signedEventId;
+  if (delivery) {
+    eventId = await ctx.service.recordEvent({
+      integrationId: ctx.row.id,
+      eventKey: `delivery:${delivery}`,
+      threadKey,
+      externalUserId: parsed.data.userId,
+    });
+    if (!eventId) {
+      await ctx.service.finishEvent(signedEventId, 'failed');
+      return duplicate();
+    }
+    await ctx.service.finishEvent(signedEventId, 'done');
+  }
   const outcome = await runTurn(c, ctx, { eventId, threadKey, externalUserId: parsed.data.userId, text: parsed.data.text });
   if (outcome.kind === 'unlinked') return c.json(errorBody('USER_NOT_LINKED', 'This chat user is not linked to a LumiBase user of the site.'), 403);
   if (outcome.kind === 'empty') return c.json(errorBody('VALIDATION', 'text is empty.'), 400);
