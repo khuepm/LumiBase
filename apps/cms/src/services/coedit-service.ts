@@ -206,8 +206,16 @@ function materializeChecked(state: Uint8Array, updates: readonly Uint8Array[]): 
   return ydoc;
 }
 
-/** The seed state for a stored value. */
-const seedState = (value: unknown) => Y.encodeStateAsUpdate(richTextToYDoc(asDocument(value)));
+/**
+ * The seed state for a stored value, written under a client id derived from
+ * the value's hash: the same value always gives the same bytes, so a reader
+ * renewing against an unstored seed is told nothing is missing, and a seed of
+ * another value never shares a client id (and clocks) with it.
+ */
+function seedState(value: unknown, valueHash: string): Uint8Array {
+  const clientID = parseInt(valueHash.slice(0, 8), 16) || 1;
+  return Y.encodeStateAsUpdate(richTextToYDoc(asDocument(value), { clientID }));
+}
 
 /**
  * Generation of a document served without a row (to a reader, before anyone
@@ -387,7 +395,7 @@ export class CoEditService {
     const storedHash = await hashFieldValue(stored.value);
     const [existing] = await db.select().from(coeditDocuments).where(this.docWhere(key)).for('update');
     if (!existing) {
-      const state = seedState(stored.value);
+      const state = seedState(stored.value, storedHash);
       if (!create) return { id: null, generation: UNSTORED_GENERATION, state };
       await db
         .insert(coeditDocuments)
@@ -416,7 +424,7 @@ export class CoEditService {
   private async reseed(db: Database, doc: DocRow, value: unknown, valueHash: string): Promise<DocRow> {
     const [next] = await db
       .update(coeditDocuments)
-      .set({ generation: doc.generation + 1, state: seedState(value), projectedHash: valueHash, updatedAt: new Date(this.now) })
+      .set({ generation: doc.generation + 1, state: seedState(value, valueHash), projectedHash: valueHash, updatedAt: new Date(this.now) })
       .where(and(eq(coeditDocuments.siteId, this.deps.siteId), eq(coeditDocuments.id, doc.id)))
       .returning();
     await db.delete(coeditUpdates).where(and(eq(coeditUpdates.siteId, this.deps.siteId), eq(coeditUpdates.documentId, doc.id)));

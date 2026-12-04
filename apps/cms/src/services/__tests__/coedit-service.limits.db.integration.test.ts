@@ -335,6 +335,37 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB in
     expect(yDocToRichText(fresh)).toEqual(para('hello there'));
   });
 
+  it('a reader on the unstored seed that renews (state vector) gets nothing new while the value is unchanged', async () => {
+    const reader = service(BOB, { perms: permissions({ noUpdate: true }) });
+    const first = await reader.open(key());
+    const viewer = new Y.Doc();
+    Y.applyUpdate(viewer, first.state);
+    for (let i = 0; i < 3; i++) {
+      // Grant renewal / reconnect: the provider asks for what it is missing.
+      const renewed = await reader.open(key(), Y.encodeStateVector(viewer));
+      expect(renewed.generation).toBe(0);
+      Y.applyUpdate(viewer, renewed.diff!);
+    }
+    expect(yDocToRichText(viewer)).toEqual(para('hello'));
+    // The seed is the same bytes every time for the same value.
+    expect(Buffer.from((await reader.open(key())).state).equals(Buffer.from(first.state))).toBe(true);
+  });
+
+  it('an unstored seed of another value never extends a reader’s old seed', async () => {
+    const reader = service(BOB, { perms: permissions({ noUpdate: true }) });
+    const first = await reader.open(key());
+    // An outside write while nobody edits the field (still no row).
+    await new ItemService({ db, siteId: SITE, userId: ALICE }).patch(POSTS, itemId, { data: { body: para('replaced') } });
+    const second = await reader.open(key());
+    expect(second.generation).toBe(0);
+    // Different value → different seed client: the state vectors do not overlap.
+    const a = new Y.Doc();
+    Y.applyUpdate(a, first.state);
+    const b = new Y.Doc();
+    Y.applyUpdate(b, second.state);
+    expect([...Y.decodeStateVector(Y.encodeStateVector(a)).keys()]).not.toEqual([...Y.decodeStateVector(Y.encodeStateVector(b)).keys()]);
+  });
+
   // ── Positive control: normal collaborative editing is unaffected ───────
 
   it('two editors typing many small edits stay well inside the caps and checkpoint as usual', async () => {

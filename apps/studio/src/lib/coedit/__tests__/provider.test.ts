@@ -302,5 +302,24 @@ describe('CoEditProvider (#854)', () => {
     expect(r.provider.generation).toBe(1);
     expect(r.value()).toEqual(para('hello'));
   });
+
+  it('a reader on the unstored seed never merges a second seed into it on renewal', async () => {
+    const server = new FakeServer();
+    server.generation = 0;
+    const r = client(server, 'Reader');
+    await settle();
+    // The field is replaced while nobody edits it: still no stored document.
+    server.doc = richTextToYDoc(para('replaced'));
+    await r.provider.sync(); // grant renewal
+    await settle();
+    expect(r.provider.generation).toBe(0);
+    expect(r.value()).toEqual(para('replaced'));
+    // Renewing again against the same seed changes nothing (no re-key).
+    const epoch = r.provider.epoch;
+    await r.provider.sync();
+    await settle();
+    expect(r.provider.epoch).toBe(epoch);
+    expect(r.value()).toEqual(para('replaced'));
+  });
 });
 

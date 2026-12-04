@@ -150,9 +150,14 @@ export function readPmJsonFromFragment(fragment: Y.XmlFragment): PmNode {
   return content.length ? { type: 'doc', content } : { type: 'doc', content: [] };
 }
 
-/** A fresh Yjs document holding `value` (an empty paragraph-free doc for `null`). */
-export function richTextToYDoc(value: RichTextDocument | null | undefined): Y.Doc {
+/**
+ * A fresh Yjs document holding `value` (an empty paragraph-free doc for `null`).
+ * With `clientID`, the content is written under that id, so equal values give
+ * byte-identical states (a server seed served without storing it).
+ */
+export function richTextToYDoc(value: RichTextDocument | null | undefined, opts: { clientID?: number } = {}): Y.Doc {
   const ydoc = new Y.Doc();
+  if (opts.clientID !== undefined) ydoc.clientID = opts.clientID;
   writePmJsonToFragment(ydoc.getXmlFragment(COEDIT_FRAGMENT), richTextToEditorJson(value));
   return ydoc;
 }

@@ -97,6 +97,8 @@ export interface CoEditProviderOptions {
 /** Origin of every change the provider applies, so it is never sent back. */
 const REMOTE = Symbol('coedit-remote');
 const GRANT_RENEW_MARGIN_MS = 15_000;
+/** Generation of a seed the CMS serves to a reader without storing it. */
+const UNSTORED = 0;
 const MAX_BACKOFF_MS = 15_000;
 
 interface Batch {
@@ -143,6 +145,8 @@ export class CoEditProvider {
   private destroyed = false;
   /** A state was loaded (generation 0 is a real, unstored generation). */
   private loaded = false;
+  /** The full state last served for generation 0 (unstored seed). */
+  private unstoredUpdate: string | null = null;
   private dirtySinceCheckpoint = false;
   private readonly unsubscribe: Array<() => void> = [];
   private readonly timers: NonNullable<CoEditProviderOptions['timers']>;
@@ -257,7 +261,8 @@ export class CoEditProvider {
     if (this.destroyed) return;
     let state: CoEditState;
     try {
-      const sv = this.loaded ? encodeUpdateBase64(Y.encodeStateVector(this.ydoc)) : undefined;
+      // Generation 0 is an unstored seed: always load it whole (below), never merge.
+      const sv = this.loaded && this.generation !== UNSTORED ? encodeUpdateBase64(Y.encodeStateVector(this.ydoc)) : undefined;
       state = await this.opts.transport.getState(this.opts.doc, sv);
     } catch (err) {
       const { status } = errorCode(err);
@@ -270,6 +275,13 @@ export class CoEditProvider {
       await this.reset(state);
       return;
     }
+    if (this.loaded && state.generation === UNSTORED && state.update !== this.unstoredUpdate) {
+      // A seed of another value (the field was replaced while nobody edited
+      // it): replace, never merge two seeds.
+      await this.reset(state);
+      return;
+    }
+    if (state.generation === UNSTORED) this.unstoredUpdate = state.update;
     this.loaded = true;
     this.generation = state.generation;
     this.canEdit = state.canEdit !== false;
@@ -337,6 +349,7 @@ export class CoEditProvider {
     this.awareness = new Awareness(this.ydoc);
     if (this.opts.user) this.awareness.setLocalStateField('user', this.opts.user);
     this.generation = next.generation;
+    this.unstoredUpdate = next.generation === UNSTORED ? next.update : null;
     this.loaded = true;
     this.canEdit = next.canEdit !== false;
     this.blockedReason = next.checkpointError?.message ?? null;
