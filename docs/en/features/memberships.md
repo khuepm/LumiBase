@@ -1,10 +1,10 @@
 ---
-version: 6
-lastUpdated: 2026-12-04T20:45:13.849Z
+version: 7
+lastUpdated: 2026-12-04T21:08:20.706Z
 sourceLang: en
-contentHash: b560fa13654f9e6d
-codeVerified: 2026-12-04T20:45:13.849Z
-codeVerifiedHash: b560fa13654f9e6d
+contentHash: edf5db92ed1157b3
+codeVerified: 2026-12-04T21:08:20.706Z
+codeVerifiedHash: edf5db92ed1157b3
 codeVerifiedClaims: 64
 ---
 
@@ -323,8 +323,11 @@ actor, an `Undo` or `Delete` from an existing follower. Anything else is answere
 fetch, whatever its ids look like. For the rest, the `keyId` must be on the same origin as the
 activity's `actor`, and both must be canonical: a lower-case DNS host with no default port, no
 trailing dot and no IP literal, so one actor has one spelling. An `Undo` or `Delete` that fails
-any later check, verification included, or that cannot be checked right now (fetch budget spent)
-is also answered `202`, so the answer does not reveal who follows the site.
+any later check, verification included, is also answered `202`, so the answer does not reveal
+who follows the site. One that cannot be checked right now, because a fetch budget is spent,
+gets the same `202` and is kept (one per actor, at most 1,000 per site, for a day): every minute
+the tick verifies it exactly as on arrival, against the time it was received, and applies it if
+it verifies.
 
 The fetch itself is budgeted per minute. An unverified request is charged first to the client
 IP (30, IPv6 counted per /64, when the IP is known), then to the site (120), the whole deployment
@@ -336,8 +339,9 @@ shut the others out. Only a request signed with the very key id stored when that
 `Follow` was verified draws on the separate "known follower" budgets (10 per actor, 300 per site
 and host). A request that merely names a follower is charged like any unverified one.
 On Docker the per-IP budgets depend on the client IP the deployment resolves (#1119); without a
-proxy that sets `CF-Connecting-IP` they do not apply, and the site and global budgets are the
-bound. While the rate limiter is
+proxy that sets `CF-Connecting-IP` they do not apply, and the site budget, with the global one,
+bounds the fetches. Because each site keeps its 20 reserved fetches, the deployment-wide worst
+case is the global budget plus 20 per active site, per minute. While the rate limiter is
 unavailable, fetches go ahead unless `LUMIBASE_RATE_LIMIT_FAIL_CLOSED` is `true`. A definite
 fetch failure (404/410, a bad document) is cached for 5 minutes, and a transient one (timeout,
 5xx, 429) for 30 seconds. The body (256 KB) and actor documents (1 MB) are capped while
@@ -359,15 +363,25 @@ labels of the host, or the last three under a common second-level label of a two
 shared-hosting suffixes (`*.github.io`) together, which is stricter than per registrable domain.
 The domain is stored on the follower row when it is added. The cap is checked and the follower
 inserted under a per-site lock. Over a cap a `Follow` gets `429 FOLLOWER_LIMIT` with
-`Retry-After` (six hours), which a Fediverse server retries, not a permanent refusal. Each
-follower row keeps its delivery history: last successful delivery, and the number of final remote
-failures in a row and when they began. Every tick a follower is removed, so a dead or refusing
-server cannot hold a place under the cap, only when (a) it was never delivered to, is older than
-a day and has 3 or more failures in a row, or (b) it has 10 or more failures in a row spread
-over at least 7 days. Local causes, such as ActivityPub disabled or the signing key missing,
-never count. Finished deliveries and `Accept` activities older than 30 days are deleted. A
-`Follow` repeated after its first attempt failed before the `Accept` was recorded is accepted
-then.
+`Retry-After` (six hours), which a Fediverse server retries, not a permanent refusal.
+
+A removed follower cannot be restored, because its server still believes it follows, so the
+tick removes one only on evidence from that server. Each follower row keeps its delivery history:
+the last successful delivery, and the final failures in a row with when the first and the latest
+happened. Only failures the remote answered over HTTP count (a final 4xx, or 5xx until attempts
+run out). Transport errors never count: DNS, egress, the SSRF guard, timeouts, our own signing.
+Local causes such as ActivityPub disabled never count either, and neither does a tick in which
+several hosts were tried and none accepted anything. A follower is removed only when:
+
+- it was never delivered to, its `Follow` was recorded with its key id, it is older than a day,
+  and it has 5 or more failures in a row spread over at least 3 days. This is the squatter that
+  never accepted a delivery. Rows from before this bookkeeping never take this path; migration
+  `0063` filled in their last delivery from the delivery log.
+- or it has 10 or more failures in a row whose first and latest are at least 7 days apart, the
+  latest within the last 2 days.
+
+Finished deliveries and `Accept` activities older than 30 days are deleted. A `Follow` repeated
+after its first attempt failed before the `Accept` was recorded is accepted then.
 
 The delivery tick first takes at most 10 deliveries per (site, host), then at most 50 per site
 from those, round-robin across hosts, so one host's backlog cannot fill a site's slots. It works

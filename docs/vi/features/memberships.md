@@ -1,13 +1,13 @@
 ---
-version: 6
-lastUpdated: 2026-12-04T20:45:13.849Z
+version: 7
+lastUpdated: 2026-12-04T21:08:20.706Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b560fa13654f9e6d
+sourceHash: edf5db92ed1157b3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T20:45:13.849Z
-codeVerifiedHash: b560fa13654f9e6d
+codeVerified: 2026-12-04T21:08:20.706Z
+codeVerifiedHash: edf5db92ed1157b3
 codeVerifiedClaims: 64
 ---
 
@@ -225,8 +225,10 @@ từ một follower đang có. Mọi thứ khác nhận `202` mà không phải 
 Với phần còn lại, `keyId` phải cùng origin với `actor` của activity, và cả hai phải ở dạng chuẩn:
 host DNS chữ thường, không có port mặc định, không có dấu chấm cuối và không phải IP literal, nên
 mỗi actor chỉ có một cách viết. Một `Undo` hoặc `Delete` không qua bất kỳ bước kiểm tra nào sau đó,
-kể cả xác minh chữ ký, hoặc chưa kiểm tra được lúc này (hết budget fetch) cũng nhận `202`, nên câu
-trả lời không tiết lộ ai đang follow site.
+kể cả xác minh chữ ký, cũng nhận `202`, nên câu trả lời không tiết lộ ai đang follow site. Request
+chưa kiểm tra được lúc này vì hết budget fetch cũng nhận cùng `202` và được giữ lại (một cho mỗi
+actor, tối đa 1.000 mỗi site, trong một ngày): mỗi phút tick xác minh nó đúng như lúc nhận, theo
+thời điểm đã nhận, và áp dụng nếu xác minh được.
 
 Bản thân lần fetch có budget theo phút. Một request chưa xác minh được tính trước hết cho IP
 client (30, IPv6 tính theo /64, khi biết IP), rồi cho site (120), cho toàn bộ deployment
@@ -238,7 +240,9 @@ một site không thể chặn các site khác. Chỉ request được ký bằn
 của follower đó được xác minh mới dùng budget "follower đã biết" riêng (10 mỗi actor, 300 mỗi site
 và host). Một request chỉ nêu tên một follower thì bị tính như mọi request chưa xác minh.
 Trên Docker, budget theo IP phụ thuộc IP client mà deployment xác định (#1119); không có proxy đặt
-`CF-Connecting-IP` thì chúng không áp dụng, và budget theo site và toàn cục là giới hạn. Khi rate limiter không khả dụng, fetch vẫn diễn ra trừ khi
+`CF-Connecting-IP` thì chúng không áp dụng, và budget theo site, cùng với budget toàn cục, giới hạn
+số lần fetch. Vì mỗi site giữ 20 lần fetch dành riêng, trường hợp xấu nhất trên toàn deployment là
+budget toàn cục cộng 20 cho mỗi site đang hoạt động, mỗi phút. Khi rate limiter không khả dụng, fetch vẫn diễn ra trừ khi
 `LUMIBASE_RATE_LIMIT_FAIL_CLOSED` là `true`. Lỗi fetch dứt khoát (404/410, tài liệu hỏng) được cache
 5 phút, lỗi tạm thời (timeout, 5xx, 429) được cache 30 giây. Body (256 KB) và tài liệu actor (1 MB)
 bị giới hạn ngay khi đang stream. `POST /api/ap/inbox` cũng bị giới hạn theo IP client
@@ -259,14 +263,25 @@ nhãn cuối dưới một nhãn cấp hai phổ biến của TLD hai chữ cái
 (`*.github.io`), tức là chặt hơn so với đếm theo registrable domain. Giới hạn được kiểm tra và
 follower được chèn dưới khoá theo site; domain được lưu trên dòng follower khi thêm. Vượt giới
 hạn thì `Follow` nhận `429 FOLLOWER_LIMIT` kèm `Retry-After` (sáu giờ), mà máy chủ Fediverse sẽ
-thử lại, chứ không phải một lời từ chối vĩnh viễn. Mỗi dòng follower giữ lịch sử delivery: lần
-gửi thành công gần nhất, và số lần thất bại phía remote liên tiếp cùng thời điểm bắt đầu. Mỗi tick,
-một follower chỉ bị xoá, để máy chủ chết hoặc luôn từ chối không thể giữ chỗ trong giới hạn, khi
-(a) chưa từng nhận được delivery nào, đã hơn một ngày tuổi và có từ 3 lần thất bại liên tiếp,
-hoặc (b) có từ 10 lần thất bại liên tiếp trải dài ít nhất 7 ngày. Nguyên nhân phía local, như
-ActivityPub bị tắt hay thiếu khoá ký, không bao giờ được tính. Delivery đã xong và activity
-`Accept` cũ hơn 30 ngày bị xoá. Một `Follow` được gửi lại sau khi lần đầu lỗi trước khi `Accept`
-được ghi sẽ được chấp nhận ở lần đó.
+thử lại, chứ không phải một lời từ chối vĩnh viễn.
+
+Một follower đã bị xoá thì không khôi phục được, vì máy chủ của nó vẫn tin là đang follow, nên tick
+chỉ xoá khi có bằng chứng từ chính máy chủ đó. Mỗi dòng follower giữ lịch sử delivery: lần gửi
+thành công gần nhất, và số lần thất bại liên tiếp cùng thời điểm của lần đầu và lần gần nhất. Chỉ
+tính các thất bại mà remote trả lời qua HTTP (4xx cuối cùng, hoặc 5xx cho tới khi hết số lần thử).
+Lỗi truyền tải không bao giờ được tính: DNS, đường ra mạng, SSRF guard, timeout, lỗi ký của chính
+mình. Nguyên nhân phía local như ActivityPub bị tắt cũng không được tính, và một tick mà nhiều host
+được thử nhưng không host nào nhận gì cũng vậy. Một follower chỉ bị xoá khi:
+
+- chưa từng nhận được delivery nào, `Follow` đã được ghi kèm key id, đã hơn một ngày tuổi, và có
+  từ 5 lần thất bại liên tiếp trải dài ít nhất 3 ngày. Đây là kẻ giữ chỗ chưa từng nhận delivery.
+  Các dòng có từ trước khi có lịch sử này không bao giờ đi theo đường này; migration `0063` đã điền
+  lần delivery gần nhất của chúng từ nhật ký delivery.
+- hoặc có từ 10 lần thất bại liên tiếp, lần đầu và lần gần nhất cách nhau ít nhất 7 ngày, và lần
+  gần nhất nằm trong 2 ngày qua.
+
+Delivery đã xong và activity `Accept` cũ hơn 30 ngày bị xoá. Một `Follow` được gửi lại sau khi lần
+đầu lỗi trước khi `Accept` được ghi sẽ được chấp nhận ở lần đó.
 
 Tick delivery trước hết lấy tối đa 10 delivery mỗi (site, host), rồi từ đó lấy tối đa 50 mỗi site,
 luân phiên giữa các host, nên tồn đọng của một host không thể chiếm hết suất của site. Tick xử lý 4

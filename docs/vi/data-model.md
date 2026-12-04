@@ -1,13 +1,13 @@
 ---
-version: 33
-lastUpdated: 2026-12-04T20:45:14.485Z
+version: 34
+lastUpdated: 2026-12-04T21:08:20.983Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 754bc7007d02032c
+sourceHash: 908280c3c2a04486
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T20:45:14.485Z
-codeVerifiedHash: 754bc7007d02032c
+codeVerified: 2026-12-04T21:08:20.983Z
+codeVerifiedHash: 908280c3c2a04486
 codeVerifiedClaims: 24
 version: 27
 lastUpdated: 2026-11-19T04:12:34.474Z
@@ -704,7 +704,8 @@ Bình luận của người đọc (#725, migration `0059_comments`) và Activit
 | `lumibase_comment_settings` | Một dòng cho mỗi site: `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes` |
 | `lumibase_comments` | `collectionId`, `itemId` (FK ghép tới item), `parentId`, `memberId` (cascade: bình luận của member bị xoá cùng member), `authorName`, `body`, `status`, `flags`, `ipHash` (có salt, cho bình luận ẩn danh), dấu kiểm duyệt |
 | `lumibase_ap_settings` | Một dòng cho mỗi site: `enabled`, `baseUrl`, `handle`, hồ sơ, `collections`, public key của actor + private key đã niêm phong |
-| `lumibase_ap_followers` | Actor từ xa, inbox, shared inbox, handle; `actor_domain` (được đếm cho giới hạn theo domain), `key_id` (khoá đã ký Follow), `last_delivered_at`, `failure_streak`, `first_failure_at` (lịch sử delivery để prune; migration `0062_ap_follower_state`). Unique `(siteId, actorUri)`, index `(site_id, actor_domain)` |
+| `lumibase_ap_followers` | Actor từ xa, inbox, shared inbox, handle; `actor_domain` (được đếm cho giới hạn theo domain), `key_id` (khoá đã ký Follow), `last_delivered_at`, `failure_streak`, `first_failure_at`, `last_failure_at` (lịch sử delivery để prune; migration `0062_ap_follower_state`, `0063_ap_follower_history`). Unique `(siteId, actorUri)`, index `(site_id, actor_domain)`, `(site_id, inbox_url)`, `(site_id, shared_inbox_url)` |
+| `lumibase_ap_inbox_pending` | Undo / Delete từ follower bị hoãn khi hết budget fetch, được tick xác minh và áp dụng: `actor_uri`, `body`, `headers` đã ký, `path`, `received_at`. Unique `(site_id, actor_uri)` (migration `0063`) |
 | `lumibase_ap_objects` | Item → object id, hash của nội dung đã gửi, `deletedAt` (dẫn tới `Update` / `Delete`) |
 | `lumibase_ap_activities` | Outbox, chỉ ghi thêm; `public = false` với `Accept` |
 | `lumibase_ap_deliveries` | Một POST có chữ ký cho mỗi inbox: `status`, `attempts`, `nextAttemptAt`, `lastError`. Unique `(activityId, inboxUrl)` |

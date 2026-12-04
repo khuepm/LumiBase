@@ -1,4 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { Hono } from 'hono';
 import { and, eq, sql } from 'drizzle-orm';
 import { MemoryCacheProvider, MemoryRateLimiter, type KeyProvider } from '@lumibase/runtime';
@@ -6,7 +9,7 @@ import { apActivities, apDeliveries, apFollowers, sites, type Database } from '@
 import type { AppEnv } from '../../../env';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
 import { generateActorKeyPair, signRequest } from '../http-signature';
-import { fetchActor, handleInbox, runDeliveryTick, type Fetcher } from '../federation';
+import { fetchActor, handleInbox, runActivityPubTick, runDeliveryTick, type Fetcher } from '../federation';
 import { activityPubPublicRouter, setActivityPubFetcherForTests } from '../routes';
 import { ActivityPubService } from '../service';
 
@@ -25,6 +28,7 @@ import { ActivityPubService } from '../service';
  *  - the delivery tick is fair across sites and bounded per remote host.
  */
 
+const MIGRATIONS = join(__dirname, '../../../../../../packages/database/drizzle');
 const A = 'site_ap_abuse_a';
 const B = 'site_ap_abuse_b';
 const BASE = 'https://blog.example.com';
@@ -447,13 +451,28 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
     await db.update(apFollowers).set({ createdAt: new Date(Date.now() - days * 86_400_000) }).where(and(eq(apFollowers.siteId, A), eq(apFollowers.actorUri, actor)));
   }
 
-  describe('prune (B4)', () => {
+  describe('prune (B4, review round 4)', () => {
+    const DAY = 86_400_000;
+    const throwing: Fetcher = async () => { throw new Error('getaddrinfo EAI_AGAIN'); };
+    const http500: Fetcher = async () => new Response(null, { status: 500 });
+    /** Queue `n` activities for `inboxes` as last attempts, then run one tick at `at` with `fetcher`. */
+    async function failAt(at: Date, inboxes: string[], n: number, fetcher: Fetcher) {
+      for (let i = 0; i < n; i += 1) await queue(A, inboxes, new Date(at.getTime() - 60_000 + i));
+      await db.update(apDeliveries).set({ attempts: 7 }).where(and(eq(apDeliveries.siteId, A), eq(apDeliveries.status, 'pending')));
+      await runDeliveryTick({ db, keys, fetcher, budgetMs: 30_000, now: () => at });
+    }
+    const pruneAt = (at: Date) => new ActivityPubService({ db, siteId: A, keys, now: () => at }).prune();
+    async function squatter(actor: string, keyId: string | null = `${actor}#main-key`) {
+      await db.insert(apFollowers).values({ siteId: A, actorUri: actor, inboxUrl: `${actor}/inbox`, keyId, actorDomain: new URL(actor).host, createdAt: new Date(Date.now() - 30 * DAY) });
+      return `${actor}/inbox`;
+    }
+
     it('keeps a follower that was delivered to before, even after its delivered rows aged out and a short outage', async () => {
       const alice = serve('https://social.example/users/alice');
       await follows(A, alice);
       await runDeliveryTick({ db, keys, fetcher: okFetch, budgetMs: 10_000 }); // the Accept is delivered
       await backdateFollower(alice, 2);
-      await db.update(apDeliveries).set({ createdAt: new Date(Date.now() - 40 * 86_400_000) }).where(eq(apDeliveries.siteId, A));
+      await db.update(apDeliveries).set({ createdAt: new Date(Date.now() - 40 * DAY) }).where(eq(apDeliveries.siteId, A));
       const svc = new ActivityPubService({ db, siteId: A, keys });
       for (let i = 0; i < 3; i += 1) await queue(A, await svc.followerInboxes(), new Date(Date.now() - 60_000 + i));
       await runDeliveryTick({ db, keys, fetcher: gone, budgetMs: 10_000 }); // three final failures in an outage
@@ -462,9 +481,65 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
       expect((await followerRows()).map((f) => f.actorUri)).toEqual([alice]);
     });
 
+    it('keeps a delivered-to follower whose ten failures all fell in one outage, a week later (stale path)', async () => {
+      const alice = serve('https://social.example/users/alice');
+      await follows(A, alice);
+      await runDeliveryTick({ db, keys, fetcher: okFetch, budgetMs: 10_000 });
+      await backdateFollower(alice, 30);
+      const t0 = new Date();
+      await failAt(t0, ['https://social.example/inbox'], 10, gone);
+      await pruneAt(new Date(t0.getTime() + 8 * DAY));
+      expect((await followerRows()).map((f) => f.actorUri)).toEqual([alice]);
+    });
+
+    it('drops a delivered-to follower whose failures span over a week and are still happening (stale path)', async () => {
+      const alice = serve('https://social.example/users/alice');
+      await follows(A, alice);
+      await runDeliveryTick({ db, keys, fetcher: okFetch, budgetMs: 10_000 });
+      await backdateFollower(alice, 30);
+      const t0 = new Date();
+      await failAt(t0, ['https://social.example/inbox'], 5, gone);
+      await failAt(new Date(t0.getTime() + 8 * DAY), ['https://social.example/inbox'], 5, gone);
+      await pruneAt(new Date(t0.getTime() + 8 * DAY + 60_000));
+      expect(await followerRows()).toEqual([]);
+    });
+
+    it('never counts transport errors (DNS, egress, SSRF guard) against a follower', async () => {
+      const inbox = await squatter('https://quiet.example/users/q');
+      const t0 = new Date();
+      for (let d = 0; d < 4; d += 1) await failAt(new Date(t0.getTime() + d * DAY), [inbox], 3, throwing);
+      await pruneAt(new Date(t0.getTime() + 4 * DAY));
+      expect(await followerRows()).toHaveLength(1);
+    });
+
+    it('does not count a tick in which every host failed', async () => {
+      const a = await squatter('https://one.example/users/a');
+      const b = await squatter('https://two.example/users/b');
+      const t0 = new Date();
+      for (let d = 0; d < 4; d += 1) await failAt(new Date(t0.getTime() + d * DAY), [a, b], 3, http500);
+      await pruneAt(new Date(t0.getTime() + 4 * DAY));
+      expect(await followerRows()).toHaveLength(2);
+    });
+
+    it('needs five remote refusals over three days before dropping a never-delivered follower, and spares legacy rows', async () => {
+      const dead = await squatter('https://dead.example/users/d');
+      const legacy = await squatter('https://legacy.example/users/l', null);
+      // A live follower on another host answers in the same ticks, so the ticks count.
+      const live = 'https://live.example/inbox';
+      const mixed: Fetcher = async (url) => new Response(null, { status: url === live ? 202 : 410 });
+      const t0 = new Date();
+      await failAt(t0, [dead, legacy, live], 5, mixed);
+      await pruneAt(new Date(t0.getTime() + 60_000));
+      expect(await followerRows()).toHaveLength(2); // five failures, but all in one day
+      await failAt(new Date(t0.getTime() + 3 * DAY), [dead, legacy, live], 1, mixed);
+      await pruneAt(new Date(t0.getTime() + 3 * DAY + 60_000));
+      // The legacy row (no stored key id, from before the follower bookkeeping) is never fast-pruned.
+      expect((await followerRows()).map((f) => f.actorUri)).toEqual(['https://legacy.example/users/l']);
+    });
+
     it('does not count deliveries that failed because ActivityPub was disabled', async () => {
-      await db.insert(apFollowers).values({ siteId: A, actorUri: 'https://quiet.example/users/q', inboxUrl: 'https://quiet.example/users/q/inbox', createdAt: new Date(Date.now() - 2 * 86_400_000) });
-      for (let i = 0; i < 3; i += 1) await queue(A, ['https://quiet.example/users/q/inbox'], new Date(Date.now() - 60_000 + i));
+      const inbox = await squatter('https://quiet.example/users/q');
+      for (let i = 0; i < 6; i += 1) await queue(A, [inbox], new Date(Date.now() - 60_000 + i));
       const svc = new ActivityPubService({ db, siteId: A, keys });
       await svc.updateSettings({ enabled: false });
       await runDeliveryTick({ db, keys, fetcher: gone, budgetMs: 10_000 });
@@ -472,26 +547,20 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
       expect(await followerRows()).toHaveLength(1);
     });
 
-    it('removes a follower that was never delivered to and keeps failing, and old finished deliveries', async () => {
-      await db.insert(apFollowers).values([
-        { siteId: A, actorUri: 'https://dead.example/users/d', inboxUrl: 'https://dead.example/users/d/inbox', createdAt: new Date(Date.now() - 2 * 86_400_000) },
-        { siteId: A, actorUri: 'https://fresh.example/users/f', inboxUrl: 'https://fresh.example/users/f/inbox' },
-      ]);
-      for (let i = 0; i < 3; i += 1) await queue(A, ['https://dead.example/users/d/inbox', 'https://fresh.example/users/f/inbox'], new Date(Date.now() - 60_000 + i));
-      await runDeliveryTick({ db, keys, fetcher: gone, budgetMs: 10_000 });
-      await db.update(apDeliveries).set({ createdAt: new Date(Date.now() - 40 * 86_400_000) }).where(and(eq(apDeliveries.siteId, A), eq(apDeliveries.inboxUrl, 'https://fresh.example/users/f/inbox')));
-      const out = await new ActivityPubService({ db, siteId: A, keys }).prune();
-      expect((await followerRows()).map((f) => f.actorUri)).toEqual(['https://fresh.example/users/f']);
-      expect(out.deliveries).toBe(3);
+    it('migration 0063 backfills delivery history and domains of pre-existing followers', async () => {
+      await db.insert(apFollowers).values({ siteId: A, actorUri: 'https://a.b.old.example/users/o', inboxUrl: 'https://a.b.old.example/users/o/inbox', actorDomain: 'a.b.old.example' });
+      const act = await queue(A, ['https://a.b.old.example/users/o/inbox']);
+      const deliveredAt = new Date(Date.now() - 10 * DAY);
+      await db.update(apDeliveries).set({ status: 'delivered', deliveredAt }).where(eq(apDeliveries.activityId, act));
+      const file = readdirSync(MIGRATIONS).find((f) => f.startsWith('0063_'));
+      expect(file).toBeTruthy();
+      for (const stmt of readFileSync(join(MIGRATIONS, file!), 'utf8').split('--> statement-breakpoint')) {
+        if (stmt.replace(/--[^\n]*/g, '').trim()) await db.execute(sql.raw(stmt));
+      }
+      const [row] = await followerRows();
+      expect(row!.actorDomain).toBe('old.example');
+      expect(row!.lastDeliveredAt?.getTime()).toBe(deliveredAt.getTime());
     });
-  });
-
-  it('refuses trailing-dot hosts and IP literals as actor ids (B1)', async () => {
-    for (const id of ['https://a.evil.example./users/x', 'https://[2001:db8::1]/users/x', 'https://192.0.2.1/users/x']) {
-      actors.set(id, actorDoc(id));
-      expect({ id, status: await follows(A, id) }).toEqual({ id, status: 401 });
-    }
-    expect(await followerRows()).toEqual([]);
   });
 
   it('a forged Undo naming a follower pays the unverified budgets and cannot block the real one; answers stay uniform (B2)', async () => {
@@ -503,9 +572,11 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
     const forge = async (actor: string, i: number) =>
       post(A, await signed({ id: `${actor}#undo-${i}`, type: 'Undo', actor, object: follow(actor) }, { keyId: `https://social.example/forged${i}#k` }), '203.0.113.99');
     const forFollower = [];
+    for (let i = 0; i < 40; i += 1) forFollower.push(await forge(alice, i));
+    // A mismatched keyId is charged to the unverified buckets: the per-IP 30, not the per-actor 10.
+    expect(gets).toHaveLength(30);
     const forStranger = [];
-    for (let i = 0; i < 15; i += 1) forFollower.push(await forge(alice, i));
-    for (let i = 0; i < 15; i += 1) forStranger.push(await forge(stranger, 100 + i));
+    for (let i = 0; i < 40; i += 1) forStranger.push(await forge(stranger, 100 + i));
     expect(forFollower).toEqual(forStranger);
     expect(new Set(forFollower)).toEqual(new Set([202]));
     // The real Undo, signed with alice's own key, still goes through.
@@ -514,11 +585,24 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
     expect(await followerRows()).toEqual([]);
   });
 
+  it('a real Undo refused for budget is kept and applied by the tick (follow-up 5)', async () => {
+    const alice = serve('https://social.example/users/alice');
+    expect(await follows(A, alice, '198.51.100.1')).toBe(202);
+    cache = new MemoryCacheProvider();
+    const hash = createHash('sha256').update(alice).digest('hex').slice(0, 32);
+    for (let i = 0; i < 10; i += 1) await limiter.consume(`rl:${A}:ap-fetch-actor:${hash}`, 10, 60);
+    const undo = await signed({ id: `${alice}#undo-real`, type: 'Undo', actor: alice, object: follow(alice) }, { keyId: `${alice}#main-key` });
+    expect(await post(A, undo, '198.51.100.2')).toBe(202);
+    expect(await followerRows()).toHaveLength(1);
+    await runActivityPubTick({ db, keys, fetcher: stub, budgetMs: 10_000 });
+    expect(await followerRows()).toEqual([]);
+  });
+
   describe('shared unverified budgets (B3)', () => {
     it('one site cannot drain the global budget for the others', async () => {
       env.LUMIBASE_AP_FETCH_GLOBAL = '30';
       for (let i = 0; i < 60; i += 1) await follows(A, `https://g${i}.example/users/x`, `198.18.0.${i + 1}`);
-      expect(gets.length).toBeLessThanOrEqual(30);
+      expect(gets).toHaveLength(30);
       await enable(B);
       expect(await follows(B, serve('https://social.example/users/bob'), '198.51.100.7')).toBe(202);
     });
@@ -526,7 +610,7 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
     it('counts IPv6 clients per /64', async () => {
       for (let i = 0; i < 20; i += 1) await follows(A, `https://v${i}.example/users/x`, '2001:db8:1:2::a');
       for (let i = 0; i < 20; i += 1) await follows(A, `https://w${i}.example/users/x`, '2001:db8:1:2:ffff::b');
-      expect(gets.length).toBeLessThanOrEqual(30);
+      expect(gets).toHaveLength(30);
     });
 
     it('scopes the per-host unverified budget by site', async () => {

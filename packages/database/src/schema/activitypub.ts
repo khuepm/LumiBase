@@ -63,14 +63,17 @@ export const apFollowers = pgTable(
     keyId: text('key_id'),
     /** Last successful delivery to this follower's inbox or shared inbox. */
     lastDeliveredAt: timestamp('last_delivered_at'),
-    /** Consecutive final delivery failures (remote causes only), and when the streak began. */
+    /** Consecutive final delivery failures answered by the remote over HTTP, and when the streak began and last grew. */
     failureStreak: integer('failure_streak').default(0).notNull(),
     firstFailureAt: timestamp('first_failure_at'),
+    lastFailureAt: timestamp('last_failure_at'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => ({
     actorUnique: uniqueIndex('ap_followers_actor_unique').on(t.siteId, t.actorUri),
     domainIdx: index('ap_followers_domain_idx').on(t.siteId, t.actorDomain),
+    inboxIdx: index('ap_followers_inbox_idx').on(t.siteId, t.inboxUrl),
+    sharedInboxIdx: index('ap_followers_shared_inbox_idx').on(t.siteId, t.sharedInboxUrl),
   }),
 );
 
@@ -127,4 +130,24 @@ export const apDeliveries = pgTable(
     dueIdx: index('ap_deliveries_due_idx').on(t.status, t.nextAttemptAt),
     inboxUnique: uniqueIndex('ap_deliveries_inbox_unique').on(t.activityId, t.inboxUrl),
   }),
+);
+
+/**
+ * An Undo / Delete from a follower that could not be verified when it arrived
+ * because a fetch budget was spent. The tick verifies and applies it later
+ * (one per actor per site, bounded per site, dropped after a day).
+ */
+export const apInboxPending = pgTable(
+  'lumibase_ap_inbox_pending',
+  {
+    id: id(),
+    siteId: site(),
+    actorUri: text('actor_uri').notNull(),
+    body: text('body').notNull(),
+    /** The signed headers as received: `signature`, `date`, `digest`, `host`. */
+    headers: jsonb('headers').notNull(),
+    path: text('path').notNull(),
+    receivedAt: timestamp('received_at').notNull(),
+  },
+  (t) => ({ actorUnique: uniqueIndex('ap_inbox_pending_actor_unique').on(t.siteId, t.actorUri) }),
 );

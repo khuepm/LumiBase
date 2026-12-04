@@ -175,11 +175,22 @@ export function canonicalUrl(url: string): string | null {
  */
 export function ipBucket(ip: string): string {
   if (!ip.includes(':')) return ip;
-  const compressed = ip.includes('::');
-  const [head = '', tail = ''] = ip.split('::');
+  const lower = ip.toLowerCase();
+  // A dotted IPv4 tail (`::ffff:192.0.2.1`) counts as two groups.
+  const dotted = /(\d+\.\d+\.\d+\.\d+)$/.exec(lower)?.[1];
+  const v6 = dotted ? `${lower.slice(0, -dotted.length)}0:0` : lower;
+  const compressed = v6.includes('::');
+  const [head = '', tail = ''] = v6.split('::');
   const h = head ? head.split(':') : [];
   const t = compressed && tail ? tail.split(':') : [];
-  const groups = compressed ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t] : ip.split(':');
+  const groups = compressed ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t] : v6.split(':');
+  // An IPv4-mapped address (::ffff:a.b.c.d) is that IPv4 client.
+  if (groups.length === 8 && groups.slice(0, 5).every((g) => /^0*$/.test(g)) && /^0*ffff$/.test(groups[5]!)) {
+    if (dotted) return dotted;
+    const hi = Number.parseInt(groups[6] || '0', 16);
+    const lo = Number.parseInt(groups[7] || '0', 16);
+    return [hi >> 8, hi & 255, lo >> 8, lo & 255].join('.');
+  }
   return `${groups
     .slice(0, 4)
     .map((g) => (g || '0').toLowerCase().replace(/^0+(?=.)/, ''))
@@ -350,19 +361,34 @@ function fetchAdmission(input: {
 
 /**
  * Record a delivery outcome on the followers it was for (their inbox or
- * shared inbox): success resets the failure streak, a final remote failure
- * extends it. The history lives on the follower row, so pruning does not
- * depend on delivery rows that retention deletes.
+ * shared inbox): success resets the failure streak, a final failure answered
+ * by the remote over HTTP extends it. The history lives on the follower row,
+ * so pruning does not depend on delivery rows that retention deletes. A
+ * success for a follower already in good standing, noted in the last hour, is
+ * not rewritten.
  */
 async function noteFollowerDelivery(db: Database, siteId: string, inboxUrl: string, ok: boolean, at: Date): Promise<void> {
   const target = and(eq(apFollowers.siteId, siteId), or(eq(apFollowers.inboxUrl, inboxUrl), eq(apFollowers.sharedInboxUrl, inboxUrl)));
+  const iso = at.toISOString();
+  if (ok) {
+    await db
+      .update(apFollowers)
+      .set({ lastDeliveredAt: at, failureStreak: 0, firstFailureAt: null, lastFailureAt: null })
+      .where(
+        and(
+          target,
+          sql`(${apFollowers.failureStreak} > 0 OR ${apFollowers.lastDeliveredAt} IS NULL OR ${apFollowers.lastDeliveredAt} < ${iso}::timestamp - interval '1 hour')`,
+        ),
+      );
+    return;
+  }
   await db
     .update(apFollowers)
-    .set(
-      ok
-        ? { lastDeliveredAt: at, failureStreak: 0, firstFailureAt: null }
-        : { failureStreak: sql`${apFollowers.failureStreak} + 1`, firstFailureAt: sql`coalesce(${apFollowers.firstFailureAt}, ${at.toISOString()}::timestamp)` },
-    )
+    .set({
+      failureStreak: sql`${apFollowers.failureStreak} + 1`,
+      firstFailureAt: sql`coalesce(${apFollowers.firstFailureAt}, ${iso}::timestamp)`,
+      lastFailureAt: at,
+    })
     .where(target);
 }
 
@@ -460,7 +486,16 @@ export async function handleInbox(input: {
     });
   } catch (err) {
     if (err instanceof FetchBudgetError) {
-      return action === 'follow' ? { status: 503, reason: 'FETCH_BUDGET', retryAfterSeconds: 60 } : { status: 202, handled: 'ignored' };
+      if (action === 'follow') return { status: 503, reason: 'FETCH_BUDGET', retryAfterSeconds: 60 };
+      // Same answer as for anyone else (202), but the work is not lost: the
+      // tick verifies and applies it when there is budget.
+      const kept: Record<string, string> = {};
+      for (const name of ['signature', 'date', 'digest', 'host']) {
+        const v = input.getHeader(name);
+        if (v !== null) kept[name] = v;
+      }
+      await input.service.deferInbox({ actorUri: actorId, body: input.body, headers: kept, path: input.path });
+      return { status: 202, handled: 'ignored' };
     }
     throw err;
   }
@@ -648,9 +683,15 @@ export async function runDeliveryTick(deps: {
     return p;
   };
 
+  /** Follower bookkeeping, applied once the tick knows whether any host answered. */
+  const notes: Array<{ siteId: string; inboxUrl: string; ok: boolean }> = [];
+  const triedHosts = new Set<string>();
+  const okHosts = new Set<string>();
+
   /** Deliver one row; true when the host should be left alone for this tick. */
   const deliver = async (row: (typeof due)[number]): Promise<boolean> => {
     const d = row.delivery;
+    triedHosts.add(hostOf(d.inboxUrl));
     const finish = async (set: Partial<typeof apDeliveries.$inferInsert>) => {
       await deps.db.update(apDeliveries).set(set).where(and(eq(apDeliveries.siteId, d.siteId), eq(apDeliveries.id, d.id)));
     };
@@ -669,6 +710,7 @@ export async function runDeliveryTick(deps: {
     const body = JSON.stringify(row.activity);
     let error: string | null = null;
     let final = false;
+    let answered = false;
     try {
       const headers = await signRequest({
         method: 'POST',
@@ -686,20 +728,22 @@ export async function runDeliveryTick(deps: {
       await res.body?.cancel().catch(() => undefined);
       if (res.ok) {
         await finish({ status: 'delivered', attempts, deliveredAt: now(), lastError: null });
-        await noteFollowerDelivery(deps.db, d.siteId, d.inboxUrl, true, now());
+        notes.push({ siteId: d.siteId, inboxUrl: d.inboxUrl, ok: true });
+        okHosts.add(hostOf(d.inboxUrl));
         out.delivered += 1;
         return false;
       }
       error = `HTTP ${res.status}`;
+      answered = true;
       final = res.status >= 400 && res.status < 500 && res.status !== 429 && res.status !== 408;
     } catch (err) {
+      // Signing, DNS, egress, the SSRF guard, a timeout: nothing the remote
+      // said — never held against the follower.
       error = (err instanceof Error ? err.message : String(err)).slice(0, 300);
     }
     if (final || attempts >= MAX_ATTEMPTS) {
       await finish({ status: 'failed', attempts, lastError: error });
-      // A remote failure (not 'ActivityPub disabled' or a missing key, which
-      // are local and never reach here) counts against the follower.
-      await noteFollowerDelivery(deps.db, d.siteId, d.inboxUrl, false, now());
+      if (answered) notes.push({ siteId: d.siteId, inboxUrl: d.inboxUrl, ok: false });
       out.failed += 1;
       // A refusal is about this activity, not the host.
       return !final;
@@ -726,6 +770,14 @@ export async function runDeliveryTick(deps: {
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, deps.concurrency ?? DELIVERY_CONCURRENCY) }, () => worker()));
+  // When several hosts were tried and none accepted anything, the trouble is
+  // more likely ours (egress, a proxy, our key) than every remote at once:
+  // such a tick's failures are not held against followers.
+  const everyHostFailed = triedHosts.size >= 2 && okHosts.size === 0;
+  for (const n of notes) {
+    if (!n.ok && everyHostFailed) continue;
+    await noteFollowerDelivery(deps.db, n.siteId, n.inboxUrl, n.ok, now());
+  }
   // Rows not tried this tick go back to the queue, attempt count untouched.
   if (leftover.length) {
     const back = new Map<string, string[]>();
@@ -739,6 +791,43 @@ export async function runDeliveryTick(deps: {
     out.deferred = leftover.length;
   }
   return out;
+}
+
+const NO_BUDGETS: FetchBudgets = { perIp: 0, perSite: 0, global: 0, perHost: 0, perKnownActor: 0, perHostKnown: 0 };
+
+/**
+ * Verify and apply the Undo / Delete requests the inbox deferred for lack of
+ * fetch budget (at most 20 per site per tick, the tick's own pace being the
+ * bound): each is checked exactly as on arrival — signature, Date window
+ * against when it was received, actor binding — and acted on only if it
+ * verifies.
+ */
+export async function processDeferredInbox(deps: { db: Database; fetcher?: Fetcher; now?: () => Date }, svc: ActivityPubService): Promise<number> {
+  const settings = await svc.settings();
+  if (!settings.enabled || !settings.baseUrl) return 0;
+  let applied = 0;
+  for (const row of await svc.takeDeferredInbox(20)) {
+    const headers = (row.headers ?? {}) as Record<string, string>;
+    try {
+      const out = await handleInbox({
+        service: svc,
+        baseUrl: settings.baseUrl,
+        method: 'POST',
+        path: row.path,
+        getHeader: (name) => headers[name.toLowerCase()] ?? null,
+        body: row.body,
+        fetcher: deps.fetcher,
+        cache: null,
+        rateLimiter: null,
+        budgets: NO_BUDGETS,
+        now: row.receivedAt.getTime(),
+      });
+      if (out.status === 202 && (out.handled === 'unfollow' || out.handled === 'actor-deleted')) applied += 1;
+    } catch (err) {
+      console.warn('[activitypub] deferred inbox request failed', { siteId: svc.siteId }, formatSafeError(err));
+    }
+  }
+  return applied;
 }
 
 /** One tick: sync every enabled site, then deliver what is due. */
@@ -758,6 +847,7 @@ export async function runActivityPubTick(deps: {
       const svc = new ActivityPubService({ db: deps.db, siteId, keys: deps.keys, now: deps.now });
       synced[siteId] = await svc.sync();
       await svc.prune();
+      await processDeferredInbox({ db: deps.db, fetcher: deps.fetcher, now: deps.now }, svc);
     } catch (err) {
       console.error('[activitypub] sync failed', { siteId }, formatSafeError(err));
     }
