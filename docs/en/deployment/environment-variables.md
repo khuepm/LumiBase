@@ -1,11 +1,11 @@
 ---
-version: 32
-lastUpdated: 2026-12-04T09:31:33.124Z
+version: 33
+lastUpdated: 2026-12-04T13:46:07.858Z
 sourceLang: en
-contentHash: efce746395d35a5d
-codeVerified: 2026-12-04T09:31:33.124Z
-codeVerifiedHash: efce746395d35a5d
-codeVerifiedClaims: 110
+contentHash: c68041bc27b1ba67
+codeVerified: 2026-12-04T13:46:07.858Z
+codeVerifiedHash: c68041bc27b1ba67
+codeVerifiedClaims: 112
 ---
 
 # Environment Variables Reference
@@ -190,6 +190,24 @@ For Cloudflare Workers, use the `HYPERDRIVE` binding (see [Cloudflare Bindings](
 > credit. `nvidia` (or a self-hosted NIM via `NVIDIA_BASE_URL`) and MeiliSearch
 > are the pieces that pair naturally with AWS-hosted infrastructure.
 
+### Generation quota
+
+Every paid generation call outside the decision model is charged to a per-site quota **before** the provider is called: the Copilot turn (`POST /api/v1/ai/chat`, synchronous and `respond-async`), the generation skills (`aiContentAssist`, `aiSuggestField`, `describeImage`, `generateSeedData`, `repairTranslation`, … from the Copilot, MCP and agent runs), intent compile, and the constitution compiler and LLM judge. Decisions keep their own quota (`DECISION_SITE_*`) and are not charged here. With no provider configured (`echo`) nothing is charged or refused.
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `AI_SITE_REQUESTS_PER_HOUR` | ✗ | Platform ceiling on admitted generation calls per site per clock hour (default `300`, range 0–1000000; `0` admits none). Over it → `429 AI_GENERATION_QUOTA_EXCEEDED` with `Retry-After`. |
+| `AI_SITE_MAX_CONCURRENT` | ✗ | Platform ceiling on generation calls in flight per site (default `4`, range 1–1000). Over it → `429 AI_GENERATION_CONCURRENCY_LIMITED` with `Retry-After: 1`. |
+| `AI_SITE_TOKENS_PER_DAY` | ✗ | Platform ceiling on estimated input + output tokens per site per UTC day (default `5000000`, range 0–1000000000; `0` admits none). A Copilot turn is about 8,000 tokens because of the tool catalogue, so the default is roughly 600 turns a day. Each call reserves an estimate and is settled with the provider-reported usage. Over it → `429 AI_GENERATION_BUDGET_EXCEEDED`. |
+| `AI_PRINCIPAL_REQUESTS_PER_HOUR` | ✗ | Platform ceiling on generation calls per user or API key per site per clock hour (default `120`, range 0–1000000; `0` admits none), so one member cannot use the whole site budget. Background work with no principal (reconciler agent runs) counts against the site limits only. Over it → `429 AI_GENERATION_PRINCIPAL_QUOTA_EXCEEDED`. |
+
+Invalid values fall back to the default with a warning; the ranges and the meaning of `0` match the `DECISION_SITE_*` variables. A site can tighten these ceilings, never raise them, through its `aiGeneration` setting (`requestsPerHour`, `maxConcurrent`, `budgetPerDay`, `principalRequestsPerHour`). Counters live in the runtime cache (Redis on Docker, the per-site Durable Object counter on Workers). The quota **fails closed**: if the counters cannot be read or updated, the call is refused with `503 AI_GENERATION_QUOTA_UNAVAILABLE` and the provider is not called. It does not depend on the request rate limiter below.
+
+> **Upgrading:** these limits apply to existing deployments as soon as the new
+> version runs. A site that made more than 300 generation calls an hour, or a
+> member that made more than 120, now gets `429`. Raise the platform ceilings in
+> the environment if that is expected traffic.
+
 ### Decision model (TypeSafe Jev)
 
 Backs `POST /api/v1/ai/decisions`: typed `noul` / `choice` / `score` answers with probabilities instead of generated text. Independent of `LLM_PROVIDER`; unset means the endpoint answers `503 DECISION_NOT_CONFIGURED`.
@@ -254,6 +272,8 @@ The Docker CMS process includes an overload guard for the Node.js event loop. Wh
 
 A fixed-window throttle guards the authenticated API. It keys per principal (user → API key → IP) and is scoped per site. When exceeded it returns HTTP `429` with a `RATE_LIMITED` envelope plus `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`, and `Retry-After`. It fails open if the cache is unavailable, so it is defence-in-depth rather than a hard quota.
 
+**Fail-open default.** Every request limiter (`LUMIBASE_RATE_LIMIT_*`, `LUMIBASE_AI_IP_RATE_LIMIT`, the public webhook limiters) lets requests through when its store is unavailable, unless `LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true`. On Cloudflare without a counter binding, or while the counter fails, the limiter also falls back to a per-isolate memory window, which is close to no limit across many isolates; it warns once and counts each such check in the metric `lumibase_rate_limiter_memory_fallback_total` (non-zero means limits are not shared). Paid model spend does not depend on these limiters: the generation quota and the decision quota use the counter directly and fail closed. For production, bind a shared counter (Redis on Docker, the counter Durable Object on Workers), alert on `lumibase_rate_limiter_memory_fallback_total`, and set `LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true` if a limiter outage should refuse traffic rather than admit it.
+
 Large imports can trip the default budget. Raise `LUMIBASE_RATE_LIMIT_MAX` and prefer the bulk endpoint — see [Data import](../features/data-import.md).
 
 | Variable | Required | Default | Description |
@@ -261,6 +281,7 @@ Large imports can trip the default budget. Raise `LUMIBASE_RATE_LIMIT_MAX` and p
 | `LUMIBASE_RATE_LIMIT_MAX` | ✗ | `300` | Max requests per window per principal, per site. |
 | `LUMIBASE_RATE_LIMIT_WINDOW_S` | ✗ | `60` | Window length in seconds. |
 | `LUMIBASE_RATE_LIMIT_DISABLED` | ✗ | (unset) | Set to `true` to disable the throttle entirely. |
+| `LUMIBASE_RATE_LIMIT_FAIL_CLOSED` | ✗ | (unset) | `true` → a request limiter whose store is unavailable answers `503 RATE_LIMIT_UNAVAILABLE` instead of letting the request through. Default is fail-open, so a limiter outage is not an API outage. Does not affect the AI generation and decision quotas, which always fail closed. |
 | `LUMIBASE_DELIVER_RATE_LIMIT` | ✗ | `1200` | Max requests per minute per client IP on the public Delivery API (`/api/v1/deliver/*`). `0` disables. See [Caching — penetration](../features/caching.md). |
 | `LUMIBASE_CHAT_AGENT_RATE_LIMIT` | ✗ | `600` | Max requests per minute per client IP on the public chat-agent routes (`/api/v1/chat-agent/slack/*`, `/api/v1/chat-agent/webhook/*`), checked before the integration is loaded or its signing secret decrypted. Keyed by IP only, so cycling site or integration ids shares one budget. Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Slack sends from shared addresses and retries unacknowledged deliveries; keep it generous. Skipped when the client IP is unknown (no shared bucket for unresolved clients); behind a reverse proxy the limit is per proxy address unless the proxy is trusted. See [Chat agent](../features/chat-agent.md). |
 | `LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS` | ✗ | `300` | Window for aggregating `chat_agent_signature_rejected` audit rows per integration and reason: the first rejection, then the 10th, 100th, … write a row with a count. `0` writes a row for every rejection. Range `0`–`86400`; invalid values fall back to the default. |
@@ -362,3 +383,4 @@ Before deploying to production, verify:
 - [ ] `S3_SECRET_ACCESS_KEY` is stored as a secret
 - [ ] `RESEND_API_KEY` is stored as a secret
 - [ ] CORS is configured to allow only your Studio and consumer domains
+- [ ] With a paid `LLM_PROVIDER`, the `AI_SITE_*` / `AI_PRINCIPAL_REQUESTS_PER_HOUR` ceilings match the spend you accept, and the rate limiters use a shared counter (`lumibase_rate_limiter_memory_fallback_total` stays at `0`)
