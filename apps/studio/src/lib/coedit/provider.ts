@@ -129,6 +129,8 @@ export class CoEditProvider {
   stale: RichTextDocument | null = null;
   /** Bumped whenever `ydoc` is replaced (new generation): re-key the editor on it. */
   epoch = 0;
+  /** Why the CMS refused this editor's last edit for good (validation, size), shown with `stale`. */
+  refusedReason: string | null = null;
   /** Why the CMS refuses edits to this field (`blocked`), else `null`. */
   blockedReason: string | null = null;
   /** Whether this user may change the field; a reader sends no awareness. Known once loaded. */
@@ -393,6 +395,7 @@ export class CoEditProvider {
     if (!this.stale) return;
     const stale = this.stale;
     this.stale = null;
+    this.refusedReason = null;
     writePmJsonToFragment(this.ydoc.getXmlFragment(COEDIT_FRAGMENT), richTextToEditorJson(stale));
     this.setStatus(this.hasUnsavedEdits ? 'saving' : this.idleStatus());
     this.emit();
@@ -401,6 +404,7 @@ export class CoEditProvider {
   /** Drop the stale text. */
   discardStale(): void {
     this.stale = null;
+    this.refusedReason = null;
     this.setStatus(this.hasUnsavedEdits ? 'saving' : this.idleStatus());
     this.emit();
   }
@@ -470,7 +474,17 @@ export class CoEditProvider {
           this.scheduleRetry(() => void this.flush());
           return;
         }
-        // Refused for good (no access any more, invalid): stop, keep the text local.
+        if (code === 'VALIDATION' || code === 'TOO_LARGE' || code === 'INVALID_UPDATE') {
+          // The edit itself is refused (the field's validation, the size or
+          // shape limits). Resync to what the CMS holds and keep this
+          // editor's text as stale, with the reason, for an explicit decision.
+          this.inflight = null;
+          this.queue = [];
+          this.refusedReason = reason ?? 'The change was refused.';
+          await this.reset();
+          return;
+        }
+        // Refused for good (no access any more): stop, keep the text local.
         this.inflight = null;
         this.queue = [];
         this.setStatus('error');

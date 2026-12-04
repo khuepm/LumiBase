@@ -19,7 +19,8 @@ export interface CoEditDocKey {
   readonly locale: string | null;
 }
 
-const PART = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+/** One key part: ids (nanoid may start with `-` or `_`), names, keys. Never `.`-leading, never `/`. */
+const PART = /^[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,127}$/;
 const NONE = '~';
 
 export const coEditDocKeySchema = z.object({

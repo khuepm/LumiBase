@@ -76,7 +76,11 @@ function CoEditedEditor({
     <div className="space-y-1">
       {stale && (
         <div role="alert" className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-          <p>This field was replaced outside the editing session, so your latest changes were not applied. Your version:</p>
+          <p>
+            {provider.refusedReason
+              ? `Your latest change was not saved: ${provider.refusedReason} Your version:`
+              : 'This field was replaced outside the editing session, so your latest changes were not applied. Your version:'}
+          </p>
           <Preview doc={stale} />
           <div className="flex gap-2">
             <button type="button" className="rounded border px-2 py-1" onClick={() => provider.applyStale()}>

@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-12-04T14:14:56.625Z
+version: 3
+lastUpdated: 2026-12-04T20:25:44.742Z
 translatedFrom: en
-sourceHash: 1af7bc86d08872a7
+sourceHash: 494965ed30481eb3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T14:14:56.625Z
-codeVerifiedHash: 1af7bc86d08872a7
+codeVerified: 2026-12-04T20:25:44.742Z
+codeVerifiedHash: 494965ed30481eb3
 codeVerifiedClaims: 28
 ---
 
@@ -118,13 +118,20 @@ Không có gì được gộp vào một giá trị mà người sửa chưa t�
 
 ## Khi item từ chối các thay đổi
 
-Checkpoint có thể thất bại liên tục: một luật validation từ chối văn bản, field
-bị con người ghim, một hook từ chối thao tác ghi. Khi đó các update đang chờ sẽ
+Validation của chính field (kiểu và các option của nó, như `maxLength`) chạy
+trên mọi update trước khi lưu: một thay đổi mà field sẽ từ chối được trả về cho
+chính tác giả bằng `422 VALIDATION` và không bao giờ tới những người khác. Khi
+đó Studio tải lại văn bản đã lưu và giữ phiên bản bị từ chối trên màn hình, kèm
+lý do, để người sửa quyết định.
+
+Checkpoint vẫn có thể thất bại liên tục vì lý do khác: field bị con người ghim,
+một luật quyền hoặc một hook từ chối thao tác ghi. Khi đó các update đang chờ sẽ
 dồn lại, nên CMS giới hạn chúng theo từng tài liệu: tối đa 300 update đang chờ
 và 1 MiB, và không update nào cũ hơn một phút. Vượt quá bất kỳ ngưỡng nào, một
 update chỉ được nhận nếu checkpoint gộp nó vào thành công — nên một thay đổi sửa
 đúng điều item từ chối vẫn đi qua được. Nếu không, nó bị từ chối bằng
-`409 CHECKPOINT_FAILING`, và `reason` mang lỗi của checkpoint.
+`409 CHECKPOINT_FAILING`, và `reason` mang lỗi của checkpoint cùng
+`contributors`, những người có thay đổi chưa lưu mà nó lẽ ra đã gộp vào.
 
 - Mỗi update có checkpoint thất bại đều báo điều đó (`checkpointError` trong
   response), và `GET /state` cũng vậy khi checkpoint mà nó thử chạy thất bại.
@@ -133,9 +140,19 @@ update chỉ được nhận nếu checkpoint gộp nó vào thành công — n�
   sẽ đi qua.
 - **Discard unsaved changes for everyone** (`POST /api/v1/coedit/reset`) bỏ đi
   những gì chưa từng được lưu vào item và bắt đầu một generation mới từ giá trị
-  đã lưu. Bất kỳ ai được sửa field đều làm được khi tài liệu bị kẹt; admin làm
-  được bất cứ lúc nào. Văn bản chưa lưu của mỗi người sửa vẫn được giữ trên màn
-  hình của họ, như sau khi field bị thay từ bên ngoài.
+  đã lưu. Khi tài liệu bị kẹt, người được sửa field làm được nếu toàn bộ thay
+  đổi chưa lưu là của chính họ; bỏ thay đổi của người khác cần admin, và admin
+  làm được bất cứ lúc nào. Mỗi lần reset được ghi vào activity log
+  (`coedit.reset`: ai, field nào, bao nhiêu update, của ai). Văn bản chưa lưu
+  của mỗi người sửa vẫn được giữ trên màn hình của họ, như sau khi field bị
+  thay từ bên ngoài.
+
+Tài liệu cũng không thể bị làm đầy rồi khoá lại: một update chỉ được mang item
+của tối đa 8 client (mỗi người sửa ghi dưới một client), một update làm tài
+liệu lớn quá giới hạn bị từ chối nhưng một update làm nó nhỏ đi (xoá nội dung)
+luôn được nhận, và một checkpoint có trạng thái phình lớn hơn nhiều so với nội
+dung (trên 64 KiB và gấp 8 lần một bản mới) sẽ nén nó thành một generation mới;
+người sửa tải lại, và không mất gì đã được lưu.
 
 ## Studio
 
@@ -155,7 +172,7 @@ update chỉ được nhận nếu checkpoint gộp nó vào thành công — n�
 | `GET /api/v1/coedit/state?doc=&sv=` | Tham gia hoặc đồng bộ lại: trạng thái tài liệu, hoặc chỉ phần mà client có state vector `sv` còn thiếu, kèm doc grant cho phòng. |
 | `POST /api/v1/coedit/updates` | Lưu một update: `{ doc, generation, updateId, update }` (update Yjs dạng base64). Gửi lại với cùng `updateId` chỉ được lưu một lần và không được chuyển tiếp lần nữa. Gửi realtime session id trong `X-Lumi-Realtime-Session` để update của bạn không bị gửi ngược lại. |
 | `POST /api/v1/coedit/checkpoint` | Gộp ngay các update đang chờ vào item (hoặc version). |
-| `POST /api/v1/coedit/reset` | `{ doc }`. Bỏ các update đang chờ của một tài liệu bị kẹt (mọi tài liệu, với admin) và bắt đầu một generation mới từ giá trị đã lưu. |
+| `POST /api/v1/coedit/reset` | `{ doc }`. Bỏ các update đang chờ của một tài liệu bị kẹt mà toàn bộ thay đổi chưa lưu là của bạn (mọi tài liệu, với admin) và bắt đầu một generation mới từ giá trị đã lưu. Được ghi vào activity log. |
 
 `GET /state` còn trả về `canEdit`, `pending` (`{ updates, bytes, overdue }`) và
 `checkpointError` (`null`, hoặc `{ code, message }`). `POST /updates` trả về
@@ -169,8 +186,9 @@ cảm hoặc được mã hoá), `403 FORBIDDEN`, `404 NOT_FOUND`,
 từ chối thao tác ghi: bị ghim, một luật quyền, một hook),
 `409 CHECKPOINT_FAILING` (kèm `reason`), `409 RESET_NOT_ALLOWED`,
 `413 TOO_LARGE`, `400 INVALID_UPDATE` (update không giải mã được, thêm bất cứ
-thứ gì ngoài nội dung của field, hoặc làm tài liệu lồng sâu hay lớn quá giới
-hạn), `422 VALIDATION`, `429 RATE_LIMITED` (kèm `Retry-After`).
+thứ gì ngoài nội dung của field, mang item của quá nhiều client, hoặc làm tài
+liệu lồng sâu quá giới hạn), `422 VALIDATION` (kể cả cho update mà validation
+của field từ chối), `429 RATE_LIMITED` (kèm `Retry-After`).
 
 Frame realtime, trên socket studio sẵn có:
 
@@ -189,7 +207,7 @@ bằng cùng secret đều bị từ chối.
 
 | Giới hạn | Giá trị |
 |---|---|
-| Một update | 256 KiB |
+| Một update | 256 KiB, item của tối đa 8 client |
 | Một tài liệu (trạng thái đã mã hoá) | 2 MiB |
 | Độ lồng element / số element và text node | 64 mức / 20.000 |
 | Update đang chờ mỗi tài liệu | 300 và 1 MiB (checkpoint đến hạn ở 100 hoặc 256 KiB) |
@@ -197,6 +215,7 @@ bằng cùng secret đều bị từ chối.
 | Field mở trên mỗi kết nối | 32 |
 | Kết nối mỗi tài liệu / mỗi người trên mỗi tài liệu | 64 / 8 |
 | Frame awareness / trạng thái của nó | 4.096 ký tự base64 / 2 KiB |
+| Nén ở checkpoint | trạng thái trên 64 KiB và gấp 8 lần một bản mới |
 
 Mỗi request giải mã checkpoint gần nhất của tài liệu cùng các update đang chờ.
 Với các ngưỡng này, đó là tối đa khoảng 3 MiB Yjs đã mã hoá, khoảng 60 MB bộ nhớ

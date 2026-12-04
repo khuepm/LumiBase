@@ -36,6 +36,17 @@ export const COEDIT_LIMITS = {
   checkpointOverdueMs: 60_000,
   /** Updates one user may send to one document per minute. */
   maxUpdatesPerUserPerMinute: 300,
+  /**
+   * Clients whose items one update may carry. A Studio editor writes as one
+   * client (a new one only after reloading); items of many clients never
+   * merge — about 17 bytes each even once deleted — so one update carrying
+   * thousands of them could fill a document in a few requests.
+   */
+  maxClientsPerUpdate: 8,
+  /** A checkpoint compacts the state (new generation, fresh seed) once it exceeds this … */
+  compactAboveBytes: 64 * 1024,
+  /** … and this many times the size of a fresh seed of the same content. */
+  compactRatio: 8,
   /** Deepest element nesting a document may reach (ProseMirror content is shallow). */
   maxDepth: 64,
   /** Most elements and text nodes a document may hold. */

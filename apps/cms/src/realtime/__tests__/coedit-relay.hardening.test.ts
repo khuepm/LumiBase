@@ -24,6 +24,10 @@ const JWT_SECRET = 'coedit-hardening-secret';
 const secret = new TextEncoder().encode(JWT_SECRET);
 const DOC = 'posts/item1/~/body/~';
 const flush = () => new Promise((r) => setTimeout(r, 20));
+/** Wait until `inbox` has a frame (async grant verification can take longer than a fixed delay under load). */
+const answered = async (inbox: unknown[], count = 1) => {
+  for (let i = 0; i < 200 && inbox.length < count; i++) await new Promise((r) => setTimeout(r, 10));
+};
 
 /** A `y-protocols/awareness` update with one entry (varUint n, clientID, clock, varString state). */
 function awareness(clientId: number, clock: number, state: unknown): string {
@@ -85,9 +89,11 @@ function room() {
     });
     return { ws, inbox, sessionId, say: (m: unknown) => r.webSocketMessage(ws, JSON.stringify(m)) };
   };
+  /** Join and wait for the room's answer (grant verification is async; do not race a fixed delay). */
   const join = async (c: ReturnType<typeof add>, userId: string, write = true) => {
+    const before = c.inbox.length;
     c.say({ type: 'doc.join', doc: DOC, grant: (await signDocGrant({ siteId: 'site-1', userId, doc: DOC, write, name: `${userId}@example.test` }, secret)).grant });
-    await flush();
+    for (let i = 0; i < 200 && c.inbox.length === before; i++) await new Promise((r) => setTimeout(r, 10));
     return c.inbox.at(-1);
   };
   return { r, add, join };
@@ -178,10 +184,10 @@ describe('co-editing relay hardening — awareness (finding 3)', () => {
     const b = add('alice');
     const { grant } = await signDocGrant({ siteId: 'site-1', userId: 'alice', doc: DOC, write: true }, secret);
     a.say({ type: 'doc.join', doc: DOC, grant });
-    await flush();
+    await answered(a.inbox);
     expect(a.inbox.at(-1)).toMatchObject({ type: 'doc.joined' });
     b.say({ type: 'doc.join', doc: DOC, grant });
-    await flush();
+    await answered(b.inbox);
     expect(b.inbox.at(-1)).toMatchObject({ type: 'doc.error', code: 'DOC_FORBIDDEN' });
   });
 });

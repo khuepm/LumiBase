@@ -79,7 +79,11 @@ describe('doc keys', () => {
     expect(parseCoEditDocKey(formatCoEditDocKey({ ...key, version: 'draft-2', locale: null }))).toEqual({
       ...key, version: 'draft-2', locale: null,
     });
-    for (const bad of ['posts/a/~/body', 'posts/a/~/body/vi/x', '../a/~/b/~', 'posts//~/b/~', 42, null]) {
+    // nanoid ids may start with `-` or `_`.
+    for (const itemId of ['-Xy3', '_k9']) {
+      expect(parseCoEditDocKey(`posts/${itemId}/~/body/~`)).toMatchObject({ itemId });
+    }
+    for (const bad of ['posts/a/~/body', 'posts/a/~/body/vi/x', '../a/~/b/~', 'posts/.a/~/b/~', 'posts//~/b/~', 42, null]) {
       expect(parseCoEditDocKey(bad)).toBeNull();
     }
   });

@@ -7,13 +7,14 @@ import {
   type CoEditDocKey,
 } from '@lumibase/contracts/coedit';
 import { RICHTEXT_FIELD_TYPE, isRichTextDocument, type RichTextDocument } from '@lumibase/contracts/richtext';
-import { coeditDocuments, coeditUpdates, contentVersions, items, type Database } from '@lumibase/database';
+import { activity, coeditDocuments, coeditUpdates, contentVersions, items, type Database } from '@lumibase/database';
 import { and, asc, count, eq, inArray, isNull, min, sql } from 'drizzle-orm';
 import * as Y from 'yjs';
 import { stableStringify } from './agent-artifact-service';
 import type { ContentVersionService } from './content-version-service';
 import { ItemServiceError, type ItemService } from './item-service';
 import { applyFieldMask } from './permission-dsl';
+import { validateItem } from './validation';
 import { runSiteTransaction } from './rls-transaction';
 import type { PermissionService } from './permission-service';
 import type { CompiledField, SchemaService } from './schema-service';
@@ -106,6 +107,8 @@ export interface CoEditServiceDeps {
 export interface CheckpointFailure {
   readonly code: string;
   readonly message: string;
+  /** Users whose pending (unsaved) work the failing checkpoint would fold, when known. */
+  readonly contributors?: readonly string[];
 }
 
 /** Size of a document's pending op-log. */
@@ -175,15 +178,38 @@ function materialize(state: Uint8Array, updates: readonly Uint8Array[]): Y.Doc {
   return ydoc;
 }
 
+/** Distinct client ids whose structs `update` carries; `null` when it does not decode. */
+function updateClients(update: Uint8Array): number | null {
+  try {
+    const { structs } = Y.decodeUpdate(update);
+    return new Set(structs.map((s) => s.id.client)).size;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Materialize and check that the result is a document the checkpoint can
  * fold: decodes, only the rich-text fragment, within the depth, node and size
  * limits. Throws `INVALID_UPDATE` / `TOO_LARGE`.
+ *
+ * With `incoming` (an update about to be stored): it may carry the items of
+ * at most `maxClientsPerUpdate` clients — one editor writes as one client;
+ * items of thousands of clients never merge, not even once deleted, and
+ * would fill the document — and it may not grow a document past
+ * `maxDocBytes`, though it may always shrink one (deleting content).
  */
-function materializeChecked(state: Uint8Array, updates: readonly Uint8Array[]): Y.Doc {
+function materializeChecked(state: Uint8Array, updates: readonly Uint8Array[], incoming?: Uint8Array): Y.Doc {
+  if (incoming) {
+    const clients = updateClients(incoming);
+    if (clients === null) throw new CoEditError('INVALID_UPDATE', 'The update could not be applied.', 400);
+    if (clients > COEDIT_LIMITS.maxClientsPerUpdate) {
+      throw new CoEditError('INVALID_UPDATE', 'The update carries the changes of too many clients.', 400);
+    }
+  }
   let ydoc: Y.Doc;
   try {
-    ydoc = materialize(state, updates);
+    ydoc = materialize(state, incoming ? [...updates, incoming] : updates);
   } catch {
     throw new CoEditError('INVALID_UPDATE', 'The update could not be applied.', 400);
   }
@@ -200,8 +226,11 @@ function materializeChecked(state: Uint8Array, updates: readonly Uint8Array[]): 
       400,
     );
   }
-  if (Y.encodeStateAsUpdate(ydoc).byteLength > COEDIT_LIMITS.maxDocBytes) {
-    throw new CoEditError('TOO_LARGE', 'The document would exceed its size limit.', 413);
+  if (incoming) {
+    const size = Y.encodeStateAsUpdate(ydoc).byteLength;
+    if (size > COEDIT_LIMITS.maxDocBytes && size > Y.encodeStateAsUpdate(materialize(state, updates)).byteLength) {
+      throw new CoEditError('TOO_LARGE', 'The document would exceed its size limit.', 413);
+    }
   }
   return ydoc;
 }
@@ -391,9 +420,14 @@ export class CoEditService {
     create: boolean,
   ): Promise<DocView> {
     const db = tx as unknown as Database;
+    // Lock first, then read the stored value: a checkpoint holds this lock
+    // until it commits, so the value read here is never older than the
+    // `projectedHash` read with the row (READ COMMITTED takes a new snapshot
+    // per statement). Reading it first made a request that overlapped a
+    // checkpoint take the checkpoint's own write for an outside one.
+    const [existing] = await db.select().from(coeditDocuments).where(this.docWhere(key)).for('update');
     const stored = await this.storedValue(db, key, false);
     const storedHash = await hashFieldValue(stored.value);
-    const [existing] = await db.select().from(coeditDocuments).where(this.docWhere(key)).for('update');
     if (!existing) {
       const state = seedState(stored.value, storedHash);
       if (!create) return { id: null, generation: UNSTORED_GENERATION, state };
@@ -453,6 +487,21 @@ export class CoEditService {
     });
     if (bumped !== null) await this.deps.onReset?.(key, bumped);
     return result;
+  }
+
+  /** The field's validation (type, options such as `maxLength`, `required`) on the document's projection. */
+  private async validateValue(key: CoEditDocKey, ydoc: Y.Doc): Promise<void> {
+    let value: RichTextDocument;
+    try {
+      value = yDocToRichText(ydoc);
+    } catch {
+      throw new CoEditError('VALIDATION', 'The document cannot be converted to rich text.', 422);
+    }
+    const { field } = await this.field(key);
+    const result = validateItem([field], { [key.field]: value }, { partial: true });
+    if (!result.ok) {
+      throw new CoEditError('VALIDATION', result.issues.map((i) => `${i.field}: ${i.message}`).join('; '), 422);
+    }
   }
 
   /** Whether the principal may change the field (the `update` check of {@link authorize}). */
@@ -565,8 +614,15 @@ export class CoEditService {
         pending.reduce((n, u) => n + u.update.byteLength, 0),
         pending[0]?.createdAt ?? null,
       );
-      materializeChecked(doc.state, [...pending.map((u) => u.update), input.update]);
-      if (this.blocked(stats, input.update.byteLength)) return { kind: 'blocked' as const, generation: doc.generation };
+      const candidate = materializeChecked(doc.state, pending.map((u) => u.update), input.update);
+      // The field's own validation, before anything is stored: an edit the
+      // item would refuse goes back to its author instead of blocking the
+      // checkpoint for every editor.
+      await this.validateValue(key, candidate);
+      if (this.blocked(stats, input.update.byteLength)) {
+        const contributors = [...new Set([...pending.map((u) => u.userId), this.deps.userId].filter((id): id is string => !!id))];
+        return { kind: 'blocked' as const, generation: doc.generation, contributors };
+      }
 
       const inserted = await db
         .insert(coeditUpdates)
@@ -601,14 +657,14 @@ export class CoEditService {
         if (err instanceof CoEditError && ['GENERATION_CHANGED', 'INVALID_UPDATE', 'TOO_LARGE', 'FORBIDDEN', 'NOT_FOUND'].includes(err.code)) {
           throw err;
         }
-        const reason = checkpointFailure(err);
-        if (!reason) throw err;
+        const failure = checkpointFailure(err);
+        if (!failure) throw err;
         throw new CoEditError(
           'CHECKPOINT_FAILING',
           'The field cannot be saved to the item, so no further edits are accepted until it can.',
           409,
           undefined,
-          reason,
+          { ...failure, contributors: outcome.contributors },
         );
       }
     }
@@ -644,7 +700,8 @@ export class CoEditService {
     include?: { generation: number; updateId: string; update: Uint8Array },
   ): Promise<CheckpointOutcome> {
     const before = await this.peekGeneration(key);
-    return this.withDocument(key, async (tx, doc) => {
+    let compacted: number | null = null;
+    const outcome = await this.withDocument(key, async (tx, doc): Promise<CheckpointOutcome> => {
       const db = tx as unknown as Database;
       if (include) {
         if (include.generation !== doc.generation) {
@@ -714,15 +771,37 @@ export class CoEditService {
       // Hash what was actually stored (the write path sanitises), so the next
       // load does not mistake our own write for an outside one.
       const restored = await this.storedValue(db, key, false);
+      const restoredHash = await hashFieldValue(restored.value);
+      const state = Y.encodeStateAsUpdate(ydoc);
+      // Compaction: history that never merges (tombstones of many clients)
+      // can make the state far larger than its content. Everything is in the
+      // item now, so start a new generation from a fresh seed of it; editors
+      // reload, and nobody's unsaved text is lost (it is kept as stale).
+      const fresh = seedState(restored.value, restoredHash);
+      const compact =
+        state.byteLength > COEDIT_LIMITS.compactAboveBytes && state.byteLength > fresh.byteLength * COEDIT_LIMITS.compactRatio;
+      let generation = doc.generation;
+      if (compact) {
+        generation = doc.generation + 1;
+        compacted = generation;
+      }
       await db
         .update(coeditDocuments)
-        .set({ state: Y.encodeStateAsUpdate(ydoc), projectedHash: await hashFieldValue(restored.value), updatedAt: new Date(this.now) })
+        .set({
+          ...(compact ? { generation, state: fresh } : { state }),
+          projectedHash: restoredHash,
+          updatedAt: new Date(this.now),
+        })
         .where(and(eq(coeditDocuments.siteId, this.deps.siteId), eq(coeditDocuments.id, doc.id!)));
       await db.delete(coeditUpdates).where(
-        and(eq(coeditUpdates.siteId, this.deps.siteId), inArray(coeditUpdates.id, pending.map((u) => u.id))),
+        compact
+          ? and(eq(coeditUpdates.siteId, this.deps.siteId), eq(coeditUpdates.documentId, doc.id!))
+          : and(eq(coeditUpdates.siteId, this.deps.siteId), inArray(coeditUpdates.id, pending.map((u) => u.id))),
       );
-      return { status: 'checkpointed', generation: doc.generation, contributors, itemVersion };
+      return { status: 'checkpointed', generation, contributors, itemVersion };
     }, 'update');
+    if (compacted !== null) await this.deps.onReset?.(key, compacted);
+    return outcome;
   }
 
   /**
@@ -730,8 +809,11 @@ export class CoEditService {
    * pending updates and re-seed it from the stored value (the last
    * checkpoint, or an outside write since) as a new generation. Connected
    * editors are told (`onReset`) and keep their unsaved text as stale, for an
-   * explicit decision. Needs update access to the field, and either a stuck
-   * document (over a cap or overdue) or an admin.
+   * explicit decision. Needs update access to the field, and either admin
+   * rights, or a stuck document (over a cap or overdue) whose pending work is
+   * all the caller's own: nobody discards someone else's acknowledged edits
+   * without an admin. Every reset is recorded in the activity log (who, what
+   * field, how many updates, whose).
    */
   async reset(key: CoEditDocKey): Promise<ResetOutcome> {
     const admin = await this.isAdmin();
@@ -741,13 +823,46 @@ export class CoEditService {
       if (doc.id === null) return { status: 'idle', generation: doc.generation };
       const stats = await this.pendingStats(db, doc);
       const stuck = stats.overdue || stats.updates >= COEDIT_LIMITS.maxPendingUpdates || stats.bytes >= COEDIT_LIMITS.maxPendingBytes;
-      if (!admin && !stuck) {
-        throw new CoEditError('RESET_NOT_ALLOWED', 'Only a document that can no longer be saved may be reset.', 409);
+      const authors = [
+        ...new Set(
+          (
+            await db
+              .selectDistinct({ userId: coeditUpdates.userId })
+              .from(coeditUpdates)
+              .where(and(eq(coeditUpdates.siteId, this.deps.siteId), eq(coeditUpdates.documentId, doc.id)))
+          ).map((r) => r.userId ?? 'deleted-user'),
+        ),
+      ].sort();
+      const ownOnly = authors.every((id) => id === this.deps.userId);
+      if (!admin && !(stuck && ownOnly)) {
+        throw new CoEditError(
+          'RESET_NOT_ALLOWED',
+          stuck
+            ? 'Unsaved edits of other people can only be discarded by an admin.'
+            : 'Only a document that can no longer be saved may be reset.',
+          409,
+        );
       }
       const [row] = await db.select().from(coeditDocuments).where(this.docWhere(key)).for('update');
       const stored = await this.storedValue(db, key, false);
       const next = await this.reseed(db, row!, stored.value, await hashFieldValue(stored.value));
       bumped = next.generation;
+      await db.insert(activity).values({
+        siteId: this.deps.siteId,
+        action: 'coedit.reset',
+        userId: this.deps.userId,
+        collection: key.collection,
+        itemId: key.itemId,
+        payload: {
+          field: key.field,
+          version: key.version,
+          locale: key.locale,
+          discarded: stats.updates,
+          authors,
+          generation: next.generation,
+          admin,
+        },
+      });
       return { status: 'reset', generation: next.generation, discarded: stats.updates };
     }, 'update', { create: false });
     if (bumped !== null) await this.deps.onReset?.(key, bumped);

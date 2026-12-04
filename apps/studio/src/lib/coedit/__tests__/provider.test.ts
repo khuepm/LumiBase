@@ -30,6 +30,8 @@ class FakeServer {
   failing: { code: string; message: string } | null = null;
   canEdit = true;
   awarenessSent = 0;
+  /** While set, every update is refused for good with this error. */
+  refuse: { status: number; code: string; message: string } | null = null;
 
   replace(value: RichTextDocument) {
     this.doc = richTextToYDoc(value);
@@ -80,6 +82,9 @@ class FakeSession implements CoEditChannel {
       },
       postUpdate: async (body, sessionId) => {
         if (!this.online) throw offline();
+        if (server.refuse) {
+          throw { status: server.refuse.status, body: { errors: [{ code: server.refuse.code, message: server.refuse.message }] } };
+        }
         if (server.failing) {
           throw { status: 409, body: { errors: [{ code: 'CHECKPOINT_FAILING', message: 'Cannot save.', reason: server.failing }] } };
         }
@@ -320,6 +325,28 @@ describe('CoEditProvider (#854)', () => {
     await settle();
     expect(r.provider.epoch).toBe(epoch);
     expect(r.value()).toEqual(para('replaced'));
+  });
+
+  it('an edit the field refuses (validation, size) is not lost: the editor resyncs and keeps it as stale, with the reason', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    server.refuse = { status: 422, code: 'VALIDATION', message: 'body: Text is 40 characters; the maximum is 12.' };
+    a.insert(5, ' and far too long for the rule');
+    await settle(60);
+    expect(a.provider.status).toBe('stale');
+    expect(a.provider.refusedReason).toBe('body: Text is 40 characters; the maximum is 12.');
+    expect(a.provider.stale).toEqual(para('hello and far too long for the rule'));
+    expect(a.value()).toEqual(para('hello'));
+    expect(a.provider.hasUnsavedEdits).toBe(false);
+
+    // Editing continues from the stored document.
+    server.refuse = null;
+    a.provider.discardStale();
+    expect(a.provider.refusedReason).toBeNull();
+    a.insert(5, '!');
+    await settle();
+    expect(yDocToRichText(server.doc)).toEqual(para('hello!'));
   });
 });
 

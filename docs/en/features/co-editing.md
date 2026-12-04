@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-12-04T14:14:56.625Z
-contentHash: 1af7bc86d08872a7
-codeVerified: 2026-12-04T14:14:56.625Z
-codeVerifiedHash: 1af7bc86d08872a7
+version: 3
+lastUpdated: 2026-12-04T20:25:44.742Z
+contentHash: 494965ed30481eb3
+codeVerified: 2026-12-04T20:25:44.742Z
+codeVerifiedHash: 494965ed30481eb3
 codeVerifiedClaims: 28
 ---
 
@@ -116,13 +116,20 @@ saw.
 
 ## When the item refuses the edits
 
-A checkpoint can keep failing: a validation rule refuses the text, the field is
-pinned by a human, a hook refuses the write. Pending updates would then pile up,
+The field's own validation (its type and options, such as `maxLength`) runs on
+every update before it is stored: an edit the field would refuse goes back to
+its author with `422 VALIDATION` and never reaches the others. Studio then
+reloads the stored text and keeps the refused version on screen, with the
+reason, for an explicit decision.
+
+A checkpoint can still keep failing for other reasons: the field is pinned by a
+human, a permission rule or a hook refuses the write. Pending updates would then pile up,
 so the CMS bounds them per document: at most 300 pending updates and 1 MiB, and
 none older than a minute. Past any of these, an update is accepted only if the
 checkpoint that folds it in succeeds — so an edit that fixes what the item
 refuses still goes through. Otherwise it is refused with
-`409 CHECKPOINT_FAILING`, and `reason` carries the checkpoint's error.
+`409 CHECKPOINT_FAILING`, and `reason` carries the checkpoint's error and
+`contributors`, the people whose unsaved work it would have folded in.
 
 - Every update whose checkpoint failed says so (`checkpointError` in the
   response), and so does `GET /state` when the checkpoint it attempted failed.
@@ -131,9 +138,19 @@ refuses still goes through. Otherwise it is refused with
   through.
 - **Discard unsaved changes for everyone** (`POST /api/v1/coedit/reset`) drops
   what was never stored in the item and starts a new generation from the
-  stored value. Anyone who may change the field can do it while the document
-  is stuck; an admin can do it at any time. Every editor's own unsaved text is
-  kept on their screen, as after an outside replacement.
+  stored value. While the document is stuck, someone who may change the field
+  can do it when all of the unsaved work is their own; discarding anyone
+  else's needs an admin, who can also do it at any time. Each reset is
+  recorded in the activity log (`coedit.reset`: who, which field, how many
+  updates, whose). Every editor's own unsaved text is kept on their screen, as
+  after an outside replacement.
+
+A document cannot be filled up and locked either: one update may carry the
+items of at most 8 clients (an editor writes as one), an update that would grow
+the document past its size limit is refused but one that shrinks it (deleting
+content) is always accepted, and a checkpoint whose state has grown far larger
+than its content (over 64 KiB and 8 times a fresh copy) compacts it into a new
+generation; editors reload, and nothing that was stored is lost.
 
 ## Studio
 
@@ -154,7 +171,7 @@ refuses still goes through. Otherwise it is refused with
 | `GET /api/v1/coedit/state?doc=&sv=` | Join or resync: the document state, or only what a client with state vector `sv` is missing, plus a doc grant for the room. |
 | `POST /api/v1/coedit/updates` | Store one update: `{ doc, generation, updateId, update }` (base64 Yjs update). A retry with the same `updateId` is stored once and not relayed again. Send the realtime session id in `X-Lumi-Realtime-Session` so your own update is not echoed back. |
 | `POST /api/v1/coedit/checkpoint` | Fold pending updates into the item (or version) now. |
-| `POST /api/v1/coedit/reset` | `{ doc }`. Drop the pending updates of a stuck document (any document, for an admin) and start a new generation from the stored value. |
+| `POST /api/v1/coedit/reset` | `{ doc }`. Drop the pending updates of a stuck document whose unsaved work is all yours (any document, for an admin) and start a new generation from the stored value. Recorded in the activity log. |
 
 `GET /state` also returns `canEdit`, `pending` (`{ updates, bytes, overdue }`)
 and `checkpointError` (`null`, or `{ code, message }`). `POST /updates` returns
@@ -167,9 +184,10 @@ encrypted field), `403 FORBIDDEN`, `404 NOT_FOUND`, `409 GENERATION_CHANGED`
 the checkpoint; retry), `409 CHECKPOINT_REFUSED` (the item refused the write: a
 pin, a permission rule, a hook), `409 CHECKPOINT_FAILING` (with `reason`),
 `409 RESET_NOT_ALLOWED`, `413 TOO_LARGE`, `400 INVALID_UPDATE` (an update that
-does not decode, adds anything other than the field's content, or nests or
-grows the document past its limits), `422 VALIDATION`, `429 RATE_LIMITED`
-(with `Retry-After`).
+does not decode, adds anything other than the field's content, carries too many
+clients' items, or nests the document past its limits), `422 VALIDATION` (also
+for an update the field's validation refuses), `429 RATE_LIMITED` (with
+`Retry-After`).
 
 Realtime frames, on the existing studio socket:
 
@@ -188,7 +206,7 @@ same secret is refused.
 
 | Limit | Value |
 |---|---|
-| One update | 256 KiB |
+| One update | 256 KiB, the items of at most 8 clients |
 | One document (encoded state) | 2 MiB |
 | Element nesting / elements and text nodes | 64 levels / 20,000 |
 | Pending updates per document | 300 and 1 MiB (a checkpoint is due at 100 or 256 KiB) |
@@ -196,6 +214,7 @@ same secret is refused.
 | Open fields per connection | 32 |
 | Connections per document / per user and document | 64 / 8 |
 | Awareness frame / its state | 4,096 base64 characters / 2 KiB |
+| Compaction at checkpoint | state over 64 KiB and 8 times a fresh copy |
 
 Every request decodes the document's last checkpoint plus its pending updates.
 With these caps that is at most about 3 MiB of encoded Yjs, roughly 60 MB of
