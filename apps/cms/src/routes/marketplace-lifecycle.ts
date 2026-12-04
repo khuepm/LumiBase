@@ -40,6 +40,7 @@ import {
   errorBody,
   isReservedListing,
   publishedRowsForSlug,
+  publisherActorFor,
   requireConfigurePermission,
   slugOwnedByOther,
   validationError,
@@ -66,24 +67,27 @@ async function gate<T extends Proof>(
   version: string | null,
   schema: ZodType<T>,
 ): Promise<{ error: Response } | { body: T; rows: ExtensionRow[]; slug: string }> {
+  // Moderators (`extensions:configure`) or, since #649, an owner/admin of the
+  // publisher that claimed the slug, acting with one of its keys. Either way
+  // the signed owner proof below is still required.
   const denied = await requireConfigurePermission(c);
-  if (denied) return { error: denied };
 
   const slug = c.req.param('slug') ?? '';
-  if (!SLUG_RE.test(slug)) return { error: c.json(errorBody('INVALID_SLUG', 'Invalid slug.'), 400) };
+  if (!SLUG_RE.test(slug)) return { error: denied ?? c.json(errorBody('INVALID_SLUG', 'Invalid slug.'), 400) };
   if (version !== null && !SEMVER_RE.test(version)) {
-    return { error: c.json(errorBody('VALIDATION', 'Expected SemVer version.'), 400) };
+    return { error: denied ?? c.json(errorBody('VALIDATION', 'Expected SemVer version.'), 400) };
   }
 
   let raw: unknown;
   try {
     raw = await c.req.json();
   } catch {
-    return { error: c.json(errorBody('VALIDATION', 'Request body must be JSON.'), 400) };
+    return { error: denied ?? c.json(errorBody('VALIDATION', 'Request body must be JSON.'), 400) };
   }
   const parsed = schema.safeParse(raw);
-  if (!parsed.success) return { error: validationError(c, parsed.error) };
+  if (!parsed.success) return { error: denied ?? validationError(c, parsed.error) };
   const body = parsed.data;
+  if (denied && !(await publisherActorFor(c, body.publisherKeyId, slug))) return { error: denied };
 
   const db = c.get('db');
   const rows = await publishedRowsForSlug(db, slug);
@@ -105,7 +109,7 @@ async function gate<T extends Proof>(
     : await slugOwnedByOther(db, verifier, rows, {
         publisherKeyId: body.publisherKeyId,
         publisher: key?.publisher ?? body.publisherKeyId,
-      });
+      }, slug);
   if (notOwner) {
     return { error: c.json(errorBody('NOT_SLUG_OWNER', `Only the owner of "${slug}" may change its state.`), 403) };
   }

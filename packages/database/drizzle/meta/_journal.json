@@ -428,6 +428,13 @@
       "when": 1797321600000,
       "tag": "0060_marketplace_version_lifecycle",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1797408000000,
+      "tag": "0061_marketplace_publishers",
+      "breakpoints": true
     }
   ]
 }

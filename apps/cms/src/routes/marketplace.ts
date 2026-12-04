@@ -34,6 +34,9 @@ import type { AppEnv } from "../env";
 import { PermissionService } from "../services/permission-service";
 import { ExtensionVerifierService, isIntegrityFailure } from "../services/extension-verifier";
 import { flagIntegrityFailure } from "../services/extension-integrity";
+import { keyPublisherId, publisherRoleOf, slugClaim, slugControllingPublisher } from "../services/publisher-ownership";
+import { canManage } from "../services/marketplace-publishers";
+import { AuditLogger } from "../modules/audit/logger";
 import {
   CATALOG_SORTS,
   SEMVER_RE,
@@ -643,13 +646,20 @@ export function isReservedListing(name: string, slug: string): boolean {
  * `lumibase-*` is owned by whoever holds an official key and is decided by the
  * namespace check instead. The check runs before signature verification; the
  * 403 only reveals that a slug exists, which the catalog itself lists.
+ *
+ * Publisher accounts (#649) take precedence: a slug explicitly claimed by a
+ * publisher — or an unpublished slug inside a publisher's verified namespace —
+ * only accepts keys registered to that publisher, whoever the caller is.
  */
 export async function slugOwnedByOther(
   db: AppEnv["Variables"]["db"],
   verifier: ExtensionVerifierService,
   existing: ExtensionRow[],
   incoming: { publisherKeyId: string; publisher: string },
+  slug: string,
 ): Promise<boolean> {
+  const controller = await slugControllingPublisher(db, slug, existing.length > 0);
+  if (controller) return (await keyPublisherId(db, incoming.publisherKeyId)) !== controller;
   if (existing.length === 0) return false;
   const claimedAt = (r: ExtensionRow) => (r.publishedAt ?? r.installedAt)?.getTime() ?? 0;
   const first = [...existing].sort((a, b) => claimedAt(a) - claimedAt(b))[0]!;
@@ -678,10 +688,11 @@ async function keyOwner(
   keyId: string,
 ): Promise<string> {
   const [registered] = await db
-    .select({ publisher: publisherKeys.publisher })
+    .select({ publisher: publisherKeys.publisher, publisherId: publisherKeys.publisherId })
     .from(publisherKeys)
     .where(eq(publisherKeys.keyId, keyId))
     .limit(1);
+  if (registered?.publisherId) return `publisher:${registered.publisherId}`;
   if (registered) return `registry:${registered.publisher.trim().toLowerCase()}`;
   if (await verifier.resolveKey(keyId)) return "operator";
   return `unknown-key:${keyId}`;
@@ -836,41 +847,75 @@ function buildManifest(input: PublishPackage): MarketplaceManifest {
   };
 }
 
+/**
+ * Publisher self-service authority (#649): the publisher on whose behalf the
+ * caller may act for `slug` with signing key `keyId`, or null. Holds only when
+ * the key is registered to a publisher, the caller is an owner/admin of it,
+ * and that publisher explicitly claimed the slug. Reserved `lumibase-*`
+ * listings are never self-service. The signature/proof checks still run.
+ */
+export async function publisherActorFor(
+  c: Context<AppEnv>,
+  keyId: string,
+  slug: string,
+  name: string = slug,
+): Promise<string | null> {
+  if (isReservedListing(name, slug)) return null;
+  const db = c.get("db");
+  const publisherId = await keyPublisherId(db, keyId);
+  if (!publisherId) return null;
+  if (!canManage(await publisherRoleOf(db, publisherId, c.get("auth")?.userId))) return null;
+  const claim = await slugClaim(db, slug);
+  return claim?.publisherId === publisherId ? publisherId : null;
+}
+
 marketplaceRouter.post("/publish", async (c) => {
   // Publishing writes the SHARED global catalog (siteId null) that every tenant
   // reads, so it is a moderator action — gate it like /submissions/review.
   // Without this, any authenticated user with a site membership could publish
   // or overwrite arbitrary global listings and spoof the "verified" badge.
+  // The one exception (#649): an owner/admin of a publisher account publishing
+  // a package to a slug that publisher claimed, with a key registered to it.
   const denied = await requireConfigurePermission(c);
-  if (denied) return denied;
 
   let body: unknown;
   try {
     body = await c.req.json();
   } catch {
+    if (denied) return denied;
     return c.json(errorBody("VALIDATION", "Request body must be JSON."), 400);
   }
 
   // The body shape selects the path: `extensionId` publishes an approved
   // submission; anything else is a package publish.
   if (body && typeof body === "object" && "extensionId" in body) {
+    if (denied) return denied;
     const parsed = publishSubmissionSchema.safeParse(body);
     if (!parsed.success) return validationError(c, parsed.error);
     return publishSubmission(c, parsed.data);
   }
   const parsed = publishPackageSchema.safeParse(body);
-  if (!parsed.success) return validationError(c, parsed.error);
-  return publishPackage(c, parsed.data);
+  if (!parsed.success) return denied ?? validationError(c, parsed.error);
+  if (!denied) return publishPackage(c, parsed.data);
+
+  const publisherId = await publisherActorFor(c, parsed.data.publisherKeyId, parsed.data.marketplaceSlug, parsed.data.name);
+  if (!publisherId) return denied;
+  return publishPackage(c, parsed.data, publisherId);
 });
 
-async function publishPackage(c: Context<AppEnv>, input: PublishPackage): Promise<Response> {
+async function publishPackage(
+  c: Context<AppEnv>,
+  input: PublishPackage,
+  /** Set when a publisher member (not a moderator) publishes (#649); audited. */
+  viaPublisherId?: string,
+): Promise<Response> {
   const db = c.get("db");
   const slug = input.marketplaceSlug;
   const verifier = new ExtensionVerifierService(db, c.env);
 
   const existing = await claimedRowsForSlug(db, slug);
 
-  if (!isReservedListing(input.name, slug) && (await slugOwnedByOther(db, verifier, existing, input))) {
+  if (!isReservedListing(input.name, slug) && (await slugOwnedByOther(db, verifier, existing, input, slug))) {
     return c.json(errorBody("SLUG_OWNED", `Slug "${slug}" belongs to another publisher.`), 403);
   }
 
@@ -925,6 +970,16 @@ async function publishPackage(c: Context<AppEnv>, input: PublishPackage): Promis
   }
 
   await notifyOutdatedInstalls(db, created);
+  if (viaPublisherId) {
+    await new AuditLogger({ db, siteId: c.get("siteId") }).write({
+      event: "marketplace_publisher_version_published",
+      actorEmail: c.get("auth")?.email ?? null,
+      ip: c.get("ip") ?? null,
+      userAgent: c.get("userAgent") ?? null,
+      requestId: c.get("requestId") ?? null,
+      metadata: { publisherId: viaPublisherId, slug, version: input.version, keyId: input.publisherKeyId, extensionId: created.id },
+    });
+  }
   return c.json({ data: created }, 201);
 }
 
@@ -951,7 +1006,7 @@ async function publishSubmission(c: Context<AppEnv>, input: PublishSubmission): 
   const verifier = new ExtensionVerifierService(db, c.env);
   const existing = (await claimedRowsForSlug(db, slug)).filter((r) => r.id !== target.id);
 
-  if (!isReservedListing(target.name, slug) && (await slugOwnedByOther(db, verifier, existing, input))) {
+  if (!isReservedListing(target.name, slug) && (await slugOwnedByOther(db, verifier, existing, input, slug))) {
     return c.json(errorBody("SLUG_OWNED", `Slug "${slug}" belongs to another publisher.`), 403);
   }
 

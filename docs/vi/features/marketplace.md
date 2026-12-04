@@ -1,11 +1,11 @@
 ---
-version: 10
-lastUpdated: 2026-12-03T23:25:24.442Z
+version: 11
+lastUpdated: 2026-12-04T02:03:40.570Z
 sourceLang: vi
-contentHash: 7ab9f5e70d32ac7f
-codeVerified: 2026-12-03T23:25:24.442Z
-codeVerifiedHash: 7ab9f5e70d32ac7f
-codeVerifiedClaims: 70
+contentHash: 4e5a2db27f955e12
+codeVerified: 2026-12-04T02:03:40.570Z
+codeVerifiedHash: 4e5a2db27f955e12
+codeVerifiedClaims: 96
 ---
 
 # Marketplace cho Extensions
@@ -172,11 +172,11 @@ Quy tắc:
 - Publish version thấp hơn latest (patch cho major cũ) được phép và không đổi `latestVersion`.
 - `lumibase-*` (tên hoặc slug) bắt buộc ký bằng key `official` → nếu không: `400 RESERVED_NAMESPACE`. Key `revoked` hoặc chữ ký sai → `400 SIGNATURE_INVALID`.
 - Submission `pending`/`rejected` → `409 NOT_APPROVED`.
-- Slug đã có version publish bởi publisher khác → `403 SLUG_OWNED`. Định danh publisher là `publisher` của signing key trong registry (`lumibase_publisher_keys`), nên xoay key trong cùng publisher vẫn giữ slug. Key chỉ có ở env (`MARKETPLACE_PUBLIC_KEYS`) không mang publisher riêng và do operator của instance cài, nên mọi key env dùng chung **một** định danh `operator`: xoay key env vẫn giữ slug, nhưng hai publisher cùng được cấp key env không thể chặn nhau — hãy cấp key registry cho publisher bên thứ ba. Dòng cũ không có key so sánh text `publisher` (trim, không phân biệt hoa thường). Kiểm tra này chạy trước bước verify chữ ký; `403` chỉ cho biết slug tồn tại, điều mà chính catalog đã liệt kê. Quyền sở hữu slug tường minh sẽ thay quy tắc này ở #649.
+- Slug đã có version publish bởi publisher khác → `403 SLUG_OWNED`. Định danh publisher là `publisher` của signing key trong registry (`lumibase_publisher_keys`), nên xoay key trong cùng publisher vẫn giữ slug. Key chỉ có ở env (`MARKETPLACE_PUBLIC_KEYS`) không mang publisher riêng và do operator của instance cài, nên mọi key env dùng chung **một** định danh `operator`: xoay key env vẫn giữ slug, nhưng hai publisher cùng được cấp key env không thể chặn nhau — hãy cấp key registry cho publisher bên thứ ba. Dòng cũ không có key so sánh text `publisher` (trim, không phân biệt hoa thường). Kiểm tra này chạy trước bước verify chữ ký; `403` chỉ cho biết slug tồn tại, điều mà chính catalog đã liệt kê. Từ #649, quyền sở hữu tường minh được ưu tiên: slug đã được publisher claim (`lumibase_marketplace_slugs`), hoặc slug chưa publish nằm trong namespace đã verify của một publisher, chỉ nhận key đã đăng ký cho đúng publisher đó — kể cả khi người gọi là moderator (xem [Publisher self-service](#publisher-self-service)).
 - `latestVersion` = SemVer stable cao nhất; prerelease (`1.1.0-rc.1`) chỉ là latest khi listing chỉ có prerelease. `versions[]` liệt kê `{ id, version, publishedAt, sha256 }` của mọi version, mới nhất trước.
 - Prerelease không bao giờ gửi thông báo cập nhật và không xuất hiện trong `/updates`.
 
-Chỉ moderator có permission `extensions:configure` được phép (thiếu → `403 FORBIDDEN`) — cùng guard với `/submissions/:id/review`, vì publish ghi vào catalog global dùng chung cho mọi tenant.
+Chỉ moderator có permission `extensions:configure` được phép (thiếu → `403 FORBIDDEN`) — cùng guard với `/submissions/:id/review`, vì publish ghi vào catalog global dùng chung cho mọi tenant. Ngoại lệ duy nhất (#649): owner/admin của một publisher publish **package** lên slug mà publisher đó đã claim, ký bằng key đã đăng ký cho publisher đó; lần publish này được audit (`marketplace_publisher_version_published`). Publish submission (`extensionId`) vẫn chỉ dành cho moderator.
 
 ## Vòng đời version (yank, unpublish, deprecate)
 
@@ -195,8 +195,42 @@ Implementation: `apps/cms/src/routes/marketplace-lifecycle.ts`, `apps/cms/src/se
 - **Site đã cài vẫn chạy:** admin mỗi site nhận thông báo "version đã bị gỡ, nâng cấp lên X"; `GET /marketplace/updates` trả thêm `yanked: { reason, yankedAt }` và `latestVersion` = version cao nhất còn published (`null` nếu không còn). `disableInstalled: true` (yank vì lỗi bảo mật) ép `enabled=false` ở mọi site đang chạy version đó và ghi vào audit.
 - **Unpublish** ẩn cả listing, chỉ trong `MARKETPLACE_UNPUBLISH_WINDOW_HOURS` (mặc định 72h) kể từ lần publish đầu tiên; sau đó → `409 UNPUBLISH_WINDOW_EXPIRED` và phải yank từng version.
 - **Deprecate** gắn `deprecated: { since, message, replacedBy? }` lên mọi dòng của slug; catalog trả field `deprecated` để Studio/FE cảnh báo (manifest `marketplace.deprecated` cũng được đọc, cột ưu tiên hơn). `clear: true` gỡ cảnh báo.
-- **Chỉ chủ slug mới đổi được trạng thái:** cần `extensions:configure` **và** một *chứng minh chủ sở hữu* — chữ ký Ed25519 của key thuộc publisher đang sở hữu slug (cùng quy tắc định danh như `SLUG_OWNED`; `lumibase-*` cần key official) trên thông điệp UTF-8 `lumibase-marketplace-action/v1\n<yank|unpublish|deprecate>\n<slug>\n<version or *>\n<issuedAt ISO>`. Body mang `publisherKeyId`, `signature`, `issuedAt` (lệch tối đa 5 phút). Lỗi: `400 PROOF_EXPIRED`, `403 PROOF_INVALID`, `403 NOT_SLUG_OWNER`, `404 NOT_FOUND`.
+- **Chỉ chủ slug mới đổi được trạng thái:** cần `extensions:configure` (hoặc, từ #649, là owner/admin của publisher đã claim slug và ký bằng key của publisher đó) **và** một *chứng minh chủ sở hữu* — chữ ký Ed25519 của key thuộc publisher đang sở hữu slug (cùng quy tắc định danh như `SLUG_OWNED`; `lumibase-*` cần key official) trên thông điệp UTF-8 `lumibase-marketplace-action/v1\n<yank|unpublish|deprecate>\n<slug>\n<version or *>\n<issuedAt ISO>`. Body mang `publisherKeyId`, `signature`, `issuedAt` (lệch tối đa 5 phút). Lỗi: `400 PROOF_EXPIRED`, `403 PROOF_INVALID`, `403 NOT_SLUG_OWNER`, `404 NOT_FOUND`.
 - **Audit:** `marketplace_version_yanked`, `marketplace_listing_unpublished`, `marketplace_listing_deprecated`, `marketplace_listing_undeprecated` (id uuidv7, kèm slug/version/lý do/key).
+
+## Publisher self-service
+
+Publisher bên thứ ba tự quản lý khoá ký, namespace và slug của mình qua API (#649), không cần sửa env hay SQL. Triển khai: `apps/cms/src/routes/marketplace-publishers.ts`, `apps/cms/src/services/marketplace-publishers.ts`, `apps/cms/src/services/publisher-ownership.ts`. Migration `0061` thêm các bảng `lumibase_publishers`, `lumibase_publisher_members`, `lumibase_publisher_namespaces`, `lumibase_marketplace_slugs` và các cột `publisher_id`, `created_by`, `revoked_at`, `revoked_reason` cho `lumibase_publisher_keys`.
+
+Catalog là global (`site_id IS NULL`), nên các bảng publisher cũng global, không có `site_id`: quyền truy cập do `lumibase_publisher_members` quyết định, không phải site đang gọi.
+
+```
+POST   /api/v1/marketplace/publishers                          Tạo publisher (người gọi thành owner)
+GET    /api/v1/marketplace/publishers                          Các publisher mà người gọi là thành viên
+GET    /api/v1/marketplace/publishers/:id                      Chi tiết + thành viên
+POST   /api/v1/marketplace/publishers/:id/members              Thêm / đổi vai trò thành viên (owner)
+DELETE /api/v1/marketplace/publishers/:id/members/:userId      Xoá thành viên (owner)
+GET    /api/v1/marketplace/publishers/:id/keys                 Public key đã đăng ký
+POST   /api/v1/marketplace/publishers/:id/keys                 Đăng ký public key { keyId, publicKeyPem, proof }
+POST   /api/v1/marketplace/publishers/:id/keys/:keyId/revoke   Thu hồi key { reason } (không đảo ngược)
+GET    /api/v1/marketplace/publishers/:id/namespaces
+POST   /api/v1/marketplace/publishers/:id/namespaces           Claim namespace { namespace } → pending
+POST   /api/v1/marketplace/publishers/:id/namespaces/:namespace/verify   Moderator: { decision: verify | reject }
+GET    /api/v1/marketplace/publishers/:id/slugs
+POST   /api/v1/marketplace/publishers/:id/slugs                Claim slug { slug, acknowledgeSimilar? }
+GET    /api/v1/marketplace/publishers/:id/listings             Listing của publisher, gồm cả version yanked / unpublished
+```
+
+- **Phân quyền:** mọi route cần user đã đăng nhập (`401 UNAUTHENTICATED`). Đọc cần là thành viên; ghi cần vai trò `owner` hoặc `admin`; quản lý thành viên chỉ `owner`, và không xoá/hạ vai trò owner cuối cùng (`409 LAST_OWNER`). Người không phải thành viên nhận `404`, nên không dò được id publisher.
+- **Chỉ public key:** `publicKeyPem` phải là khối SPKI `-----BEGIN PUBLIC KEY-----` Ed25519. Bất cứ thứ gì giống private key (PKCS#8, OpenSSH, PGP) bị từ chối trước khi parse → `400 PRIVATE_KEY`, và nội dung không bao giờ được lưu, log hay trả lại. Key không phải Ed25519 / sai định dạng → `400 INVALID_KEY`.
+- **Chứng minh sở hữu key:** `proof` là chữ ký Ed25519 (base64), bằng chính key đó, trên thông điệp UTF-8 `lumibase-publisher-key/v1\n<publisherId>\n<keyId>` (`400 PROOF_INVALID` nếu sai). Nhờ vậy không ai đăng ký được public key của người khác để publish lại bundle họ đã ký dưới tên mình. Tạo key cục bộ: `npx lumibase-ext keygen`.
+- **Key trùng:** `keyId` đã có (registry hoặc `MARKETPLACE_PUBLIC_KEYS`) → `409 KEY_ID_TAKEN`; cùng key material dưới id khác → `409 KEY_ALREADY_REGISTERED`; `keyId` thuộc namespace `lumibase-` hoặc giả tên dành riêng → `400 RESERVED_KEY_ID`. `official` không bao giờ tự cấp — chỉ operator đặt.
+- **Thu hồi:** đặt `revoked=true`, `revokedAt`, `revokedReason`. Key bị thu hồi trượt mọi bước verify (publish, install, chứng minh lifecycle). Site đã cài vẫn chạy; cài mới cần version ký lại bằng key khác.
+- **Namespace:** 2–32 ký tự `[a-z0-9]`, gạch nối đơn ở giữa, lưu chữ thường. Bị từ chối: tên dành riêng hoặc giả tên dành riêng (`lumibase*`, `1umibase`, `official`, `admin`, `api`… → `400 RESERVED_NAME`), đã có người claim (`409 NAMESPACE_TAKEN`), chồng lấn namespace khác (`acme` ↔ `acme-labs` → `409 NAMESPACE_OVERLAP`), giả dạng ký tự (`acrne` ↔ `acme` → `409 NAMESPACE_CONFUSABLE`), đã bị từ chối (`409 NAMESPACE_REJECTED`). Tên cách một lần sửa được ghi vào `similarTo` để moderator xem. Claim ở trạng thái `pending`; **verify là quyết định của moderator** (`extensions:configure`), vì một namespace rào toàn bộ slug `ns-*`.
+- **Slug:** lưu chữ thường, unique không phân biệt hoa thường. Phải nằm trong namespace đã verify của publisher (`ns` hoặc `ns-*`, nếu không → `403 NAMESPACE_NOT_VERIFIED`); không được là tên dành riêng (`400 RESERVED_NAME`); đã có publisher khác claim → `409 SLUG_TAKEN`. Slug đã publish trước khi có claim chỉ claim được nếu version đầu tiên ký bằng key của chính publisher đó (`409 SLUG_TAKEN`). Chống typosquat so với slug của publisher khác và mọi slug trong catalog: cùng "bộ khung" ký tự (`acmes-eo` ↔ `acme-seo`) → `409 SLUG_CONFUSABLE`, luôn từ chối; cách một lần sửa → `409 SLUG_TOO_SIMILAR` kèm `meta.similarTo`, gửi lại với `acknowledgeSimilar: true` để claim (việc xác nhận được audit).
+- **Quyền sở hữu khi publish:** slug đã claim chỉ nhận version ký bằng key của publisher claim; slug chưa publish trong namespace đã verify cũng vậy. Slug cũ chưa claim giữ quy tắc "publish đầu tiên thắng" ở [Publish flow](#publish-flow).
+- **Listing của tôi:** slug đã claim cùng slug cũ có version ký bằng key của publisher, với mọi version và trạng thái `live`, `yanked`, `unpublished`, `integrity_failed`, `pending`, `rejected`.
+- **Audit:** `marketplace_publisher_created`, `marketplace_publisher_member_added`, `marketplace_publisher_member_role_changed`, `marketplace_publisher_member_removed`, `marketplace_publisher_key_registered` (chỉ lưu fingerprint, không lưu PEM), `marketplace_publisher_key_revoked`, `marketplace_publisher_namespace_claimed`, `marketplace_publisher_namespace_verified`, `marketplace_publisher_namespace_rejected`, `marketplace_publisher_slug_claimed`, `marketplace_publisher_version_published` (id uuidv7).
 
 ## Roadmap
 

@@ -1,14 +1,14 @@
 ---
-version: 11
-lastUpdated: 2026-12-03T23:25:24.442Z
+version: 12
+lastUpdated: 2026-12-04T02:03:40.570Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 7ab9f5e70d32ac7f
+sourceHash: 4e5a2db27f955e12
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T23:25:24.442Z
-codeVerifiedHash: 7ab9f5e70d32ac7f
-codeVerifiedClaims: 70
+codeVerified: 2026-12-04T02:03:40.570Z
+codeVerifiedHash: 4e5a2db27f955e12
+codeVerifiedClaims: 96
 ---
 
 # Marketplace for Extensions
@@ -176,11 +176,11 @@ Rules:
 - Publishing a version lower than latest (a patch for an old major) is allowed and does not change `latestVersion`.
 - `lumibase-*` (name or slug) must be signed by an `official` key → otherwise `400 RESERVED_NAMESPACE`. A `revoked` key or a bad signature → `400 SIGNATURE_INVALID`.
 - A `pending`/`rejected` submission → `409 NOT_APPROVED`.
-- A slug with versions published by another publisher → `403 SLUG_OWNED`. The publisher identity is the registry `publisher` of the signing key (`lumibase_publisher_keys`), so a key rotation within one publisher keeps the slug. Env-only keys (`MARKETPLACE_PUBLIC_KEYS`) carry no publisher of their own and are installed by the instance operator, so all env keys share **one** identity, `operator`: rotating an env key keeps the slug, but two publishers both given env keys cannot fence each other off — give third-party publishers registry keys. Legacy rows without a key compare the `publisher` text (trimmed, case-insensitive). The check runs before signature verification; the `403` only reveals that a slug exists, which the catalog itself lists. Explicit slug ownership replaces this rule in #649.
+- A slug with versions published by another publisher → `403 SLUG_OWNED`. The publisher identity is the registry `publisher` of the signing key (`lumibase_publisher_keys`), so a key rotation within one publisher keeps the slug. Env-only keys (`MARKETPLACE_PUBLIC_KEYS`) carry no publisher of their own and are installed by the instance operator, so all env keys share **one** identity, `operator`: rotating an env key keeps the slug, but two publishers both given env keys cannot fence each other off — give third-party publishers registry keys. Legacy rows without a key compare the `publisher` text (trimmed, case-insensitive). The check runs before signature verification; the `403` only reveals that a slug exists, which the catalog itself lists. Since #649 explicit ownership takes precedence: a slug claimed by a publisher (`lumibase_marketplace_slugs`), or an unpublished slug inside a publisher's verified namespace, only accepts keys registered to that publisher — even when the caller is a moderator (see [Publisher self-service](#publisher-self-service)).
 - `latestVersion` = the highest stable SemVer; a prerelease (`1.1.0-rc.1`) is latest only when the listing has nothing but prereleases. `versions[]` lists `{ id, version, publishedAt, sha256 }` for every version, newest first.
 - A prerelease never sends update notifications and never appears in `/updates`.
 
-Only a moderator with the `extensions:configure` permission is allowed (missing → `403 FORBIDDEN`) — the same gate as `/submissions/:id/review`, since publishing writes the shared global catalog every tenant reads.
+Only a moderator with the `extensions:configure` permission is allowed (missing → `403 FORBIDDEN`) — the same gate as `/submissions/:id/review`, since publishing writes the shared global catalog every tenant reads. The single exception (#649): an owner/admin of a publisher publishing a **package** to a slug that publisher claimed, signed with a key registered to that publisher; such a publish is audited (`marketplace_publisher_version_published`). Publishing a submission (`extensionId`) stays moderator-only.
 
 ## Version lifecycle (yank, unpublish, deprecate)
 
@@ -199,8 +199,42 @@ Implementation: `apps/cms/src/routes/marketplace-lifecycle.ts`, `apps/cms/src/se
 - **Installed sites keep running:** each site's admins are notified "version removed, upgrade to X"; `GET /marketplace/updates` additionally returns `yanked: { reason, yankedAt }` with `latestVersion` = the highest version still published (`null` when none). `disableInstalled: true` (a security yank) forces `enabled=false` on every site running that version and is audited.
 - **Unpublish** hides the whole listing, only within `MARKETPLACE_UNPUBLISH_WINDOW_HOURS` (default 72h) of its first publish; later → `409 UNPUBLISH_WINDOW_EXPIRED`, and versions are yanked one by one.
 - **Deprecate** attaches `deprecated: { since, message, replacedBy? }` to every row of the slug; the catalog returns a `deprecated` field so Studio/FE can warn (a manifest `marketplace.deprecated` is also read; the column wins). `clear: true` removes the notice.
-- **Only the slug owner may change state:** `extensions:configure` **and** an *owner proof* — an Ed25519 signature by a key of the publisher that owns the slug (the same identity rule as `SLUG_OWNED`; `lumibase-*` needs an official key) over the UTF-8 message `lumibase-marketplace-action/v1\n<yank|unpublish|deprecate>\n<slug>\n<version or *>\n<issuedAt ISO>`. The body carries `publisherKeyId`, `signature`, `issuedAt` (at most 5 minutes of skew). Errors: `400 PROOF_EXPIRED`, `403 PROOF_INVALID`, `403 NOT_SLUG_OWNER`, `404 NOT_FOUND`.
+- **Only the slug owner may change state:** `extensions:configure` (or, since #649, being an owner/admin of the publisher that claimed the slug and signing with that publisher's key) **and** an *owner proof* — an Ed25519 signature by a key of the publisher that owns the slug (the same identity rule as `SLUG_OWNED`; `lumibase-*` needs an official key) over the UTF-8 message `lumibase-marketplace-action/v1\n<yank|unpublish|deprecate>\n<slug>\n<version or *>\n<issuedAt ISO>`. The body carries `publisherKeyId`, `signature`, `issuedAt` (at most 5 minutes of skew). Errors: `400 PROOF_EXPIRED`, `403 PROOF_INVALID`, `403 NOT_SLUG_OWNER`, `404 NOT_FOUND`.
 - **Audit:** `marketplace_version_yanked`, `marketplace_listing_unpublished`, `marketplace_listing_deprecated`, `marketplace_listing_undeprecated` (uuidv7 id, with slug/version/reason/key).
+
+## Publisher self-service
+
+Third-party publishers manage their own signing keys, namespaces and slugs through the API (#649), without editing env or SQL. Implementation: `apps/cms/src/routes/marketplace-publishers.ts`, `apps/cms/src/services/marketplace-publishers.ts`, `apps/cms/src/services/publisher-ownership.ts`. Migration `0061` adds the `lumibase_publishers`, `lumibase_publisher_members`, `lumibase_publisher_namespaces` and `lumibase_marketplace_slugs` tables and the `publisher_id`, `created_by`, `revoked_at`, `revoked_reason` columns on `lumibase_publisher_keys`.
+
+The catalog is global (`site_id IS NULL`), so the publisher tables are global too and carry no `site_id`: access is decided by `lumibase_publisher_members`, not by the calling site.
+
+```
+POST   /api/v1/marketplace/publishers                          Create a publisher (caller becomes owner)
+GET    /api/v1/marketplace/publishers                          Publishers the caller is a member of
+GET    /api/v1/marketplace/publishers/:id                      Detail + members
+POST   /api/v1/marketplace/publishers/:id/members              Add / change a member's role (owner)
+DELETE /api/v1/marketplace/publishers/:id/members/:userId      Remove a member (owner)
+GET    /api/v1/marketplace/publishers/:id/keys                 Registered public keys
+POST   /api/v1/marketplace/publishers/:id/keys                 Register a public key { keyId, publicKeyPem, proof }
+POST   /api/v1/marketplace/publishers/:id/keys/:keyId/revoke   Revoke a key { reason } (irreversible)
+GET    /api/v1/marketplace/publishers/:id/namespaces
+POST   /api/v1/marketplace/publishers/:id/namespaces           Claim a namespace { namespace } → pending
+POST   /api/v1/marketplace/publishers/:id/namespaces/:namespace/verify   Moderator: { decision: verify | reject }
+GET    /api/v1/marketplace/publishers/:id/slugs
+POST   /api/v1/marketplace/publishers/:id/slugs                Claim a slug { slug, acknowledgeSimilar? }
+GET    /api/v1/marketplace/publishers/:id/listings             The publisher's listings, yanked / unpublished versions included
+```
+
+- **Authorization:** every route needs a signed-in user (`401 UNAUTHENTICATED`). Reads need membership; writes need the `owner` or `admin` role; member management is `owner`-only, and the last owner cannot be removed or demoted (`409 LAST_OWNER`). Non-members get `404`, so publisher ids cannot be probed.
+- **Public keys only:** `publicKeyPem` must be an Ed25519 SPKI `-----BEGIN PUBLIC KEY-----` block. Anything that looks like a private key (PKCS#8, OpenSSH, PGP) is refused before it is parsed → `400 PRIVATE_KEY`, and the text is never stored, logged or echoed back. A non-Ed25519 / malformed key → `400 INVALID_KEY`.
+- **Proof of possession:** `proof` is an Ed25519 signature (base64), made with that very key, over the UTF-8 message `lumibase-publisher-key/v1\n<publisherId>\n<keyId>` (`400 PROOF_INVALID` otherwise). So nobody can register someone else's public key and re-publish bundles that party signed under their own name. Create a key locally: `npx lumibase-ext keygen`.
+- **Duplicate keys:** an existing `keyId` (registry or `MARKETPLACE_PUBLIC_KEYS`) → `409 KEY_ID_TAKEN`; the same key material under another id → `409 KEY_ALREADY_REGISTERED`; a `keyId` in the `lumibase-` namespace or imitating a reserved name → `400 RESERVED_KEY_ID`. `official` is never self-service — only the operator sets it.
+- **Revocation:** sets `revoked=true`, `revokedAt`, `revokedReason`. A revoked key fails every verification (publish, install, lifecycle proofs). Installed sites keep running; new installs need a version re-signed with another key.
+- **Namespaces:** 2–32 chars of `[a-z0-9]`, single inner hyphens, stored lower-case. Refused: reserved names or look-alikes of them (`lumibase*`, `1umibase`, `official`, `admin`, `api`… → `400 RESERVED_NAME`), already claimed (`409 NAMESPACE_TAKEN`), overlapping another namespace (`acme` ↔ `acme-labs` → `409 NAMESPACE_OVERLAP`), a character look-alike (`acrne` ↔ `acme` → `409 NAMESPACE_CONFUSABLE`), previously rejected (`409 NAMESPACE_REJECTED`). Names one edit away are recorded in `similarTo` for the moderator. A claim starts `pending`; **verification is a moderator decision** (`extensions:configure`), because a namespace fences off every `ns-*` slug.
+- **Slugs:** stored lower-case, unique case-insensitively. Must be inside a verified namespace of the publisher (`ns` or `ns-*`, otherwise `403 NAMESPACE_NOT_VERIFIED`); must not be reserved (`400 RESERVED_NAME`); claimed by another publisher → `409 SLUG_TAKEN`. A slug published before claims existed can only be claimed if its first version was signed with one of the publisher's own keys (`409 SLUG_TAKEN`). Typosquat checks against other publishers' slugs and every catalog slug: the same character skeleton (`acmes-eo` ↔ `acme-seo`) → `409 SLUG_CONFUSABLE`, always refused; one edit away → `409 SLUG_TOO_SIMILAR` with `meta.similarTo`, resend with `acknowledgeSimilar: true` to claim it (the acknowledgement is audited).
+- **Ownership at publish:** a claimed slug only accepts versions signed with a key of the claiming publisher; so does an unpublished slug inside a verified namespace. Unclaimed legacy slugs keep the "first publish wins" rule in [Publish flow](#publish-flow).
+- **My listings:** claimed slugs plus legacy slugs with versions signed by the publisher's keys, with every version and its state `live`, `yanked`, `unpublished`, `integrity_failed`, `pending`, `rejected`.
+- **Audit:** `marketplace_publisher_created`, `marketplace_publisher_member_added`, `marketplace_publisher_member_role_changed`, `marketplace_publisher_member_removed`, `marketplace_publisher_key_registered` (fingerprint only, never the PEM), `marketplace_publisher_key_revoked`, `marketplace_publisher_namespace_claimed`, `marketplace_publisher_namespace_verified`, `marketplace_publisher_namespace_rejected`, `marketplace_publisher_slug_claimed`, `marketplace_publisher_version_published` (uuidv7 id).
 
 ## Roadmap
 

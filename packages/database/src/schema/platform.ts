@@ -527,9 +527,109 @@ export const publisherKeys = pgTable(
     /** Revoked keys always fail verification. */
     revoked: boolean('revoked').default(false).notNull(),
     createdAt: createdAt(),
+    // Publisher self-service (#649). Null for operator-seeded keys (setup,
+    // SQL), which keep the pre-#649 text-identity ownership rules.
+    /** Owning publisher account; set when a member registered the key. */
+    publisherId: text('publisher_id').references(() => publishers.id, { onDelete: 'restrict' }),
+    /** User who registered the key through the self-service API. */
+    createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    revokedAt: timestamp('revoked_at'),
+    revokedReason: text('revoked_reason'),
   },
   (t) => ({
     keyIdUnique: uniqueIndex('publisher_keys_key_id_unique').on(t.keyId),
+    publisherIdx: index('publisher_keys_publisher_idx').on(t.publisherId),
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Marketplace publisher accounts (#649, epic #643 M06).
+//
+// The marketplace catalog is instance-global (catalog rows have
+// `site_id IS NULL`), so the publisher tables are global too: a publisher is
+// not a tenant of any one site and has no `site_id`. Access is decided by
+// `lumibase_publisher_members`, never by the calling site.
+// ---------------------------------------------------------------------------
+
+/** A marketplace publisher (person or organization) that owns keys and slugs. */
+export const publishers = pgTable('lumibase_publishers', {
+  id: id(),
+  /** Display name only; ownership never keys on it (renames keep slugs). */
+  displayName: text('display_name').notNull(),
+  website: text('website'),
+  createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/** Users allowed to act for a publisher. `owner` | `admin` manage; `member` reads. */
+export const publisherMembers = pgTable(
+  'lumibase_publisher_members',
+  {
+    id: id(),
+    publisherId: text('publisher_id')
+      .notNull()
+      .references(() => publishers.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role').default('member').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => ({
+    publisherUserUnique: uniqueIndex('publisher_members_publisher_user_unique').on(t.publisherId, t.userId),
+    userIdx: index('publisher_members_user_idx').on(t.userId),
+  }),
+);
+
+/**
+ * A namespace a publisher claims. Slugs `ns` and `ns-*` belong to the
+ * publisher once the namespace is `verified` (a moderator decision, audited).
+ * Stored lower-case; unique across publishers.
+ */
+export const publisherNamespaces = pgTable(
+  'lumibase_publisher_namespaces',
+  {
+    id: id(),
+    publisherId: text('publisher_id')
+      .notNull()
+      .references(() => publishers.id, { onDelete: 'cascade' }),
+    namespace: text('namespace').notNull(),
+    /** `pending` | `verified` | `rejected` */
+    status: text('status').default('pending').notNull(),
+    /** Existing namespaces this one is confusable with, recorded at claim time for review. */
+    similarTo: jsonb('similar_to').default([]).notNull(),
+    claimedBy: text('claimed_by').references(() => users.id, { onDelete: 'set null' }),
+    verifiedAt: timestamp('verified_at'),
+    verifiedBy: text('verified_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => ({
+    namespaceUnique: uniqueIndex('publisher_namespaces_namespace_unique').on(t.namespace),
+    publisherIdx: index('publisher_namespaces_publisher_idx').on(t.publisherId),
+  }),
+);
+
+/**
+ * Explicit slug ownership. Replaces "first publish wins" for claimed slugs:
+ * a claimed slug only accepts versions signed by a key of its publisher.
+ * `slug` is stored lower-case and unique, so claims are case-insensitive.
+ */
+export const marketplaceSlugs = pgTable(
+  'lumibase_marketplace_slugs',
+  {
+    id: id(),
+    slug: text('slug').notNull(),
+    publisherId: text('publisher_id')
+      .notNull()
+      .references(() => publishers.id, { onDelete: 'restrict' }),
+    namespaceId: text('namespace_id').references(() => publisherNamespaces.id, { onDelete: 'set null' }),
+    claimedBy: text('claimed_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => ({
+    slugUnique: uniqueIndex('marketplace_slugs_slug_unique').on(t.slug),
+    publisherIdx: index('marketplace_slugs_publisher_idx').on(t.publisherId),
   }),
 );
 
