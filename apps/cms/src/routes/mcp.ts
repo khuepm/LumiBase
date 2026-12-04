@@ -19,7 +19,7 @@ import { getContentOsFlags } from '../services/feature-flags';
 import { approvalRequesterFromAuth, resolveRequestCapabilities } from '../services/governed-capabilities';
 import { IntentService } from '../services/intent-service';
 import { itemServiceForRequest, buildRequestPermissionContext } from '../services/item-service-factory';
-import { createConfiguredLLMProvider } from '../services/llm-provider';
+import { createConfiguredBudgetedLLM, generationBudgetForRequest } from '../services/generation-quota';
 import { McpService, toolAnnotations, toolTitle, type McpHarnessPort } from '../services/mcp-service';
 import { SchemaService } from '../services/schema-service';
 import { SiteSkillService } from '../services/site-skill-service';
@@ -114,7 +114,7 @@ async function handleMcp(c: Context<AppEnv>) {
   }
 
   const runtime = c.get('runtime');
-  const llm = createConfiguredLLMProvider(c.env as unknown as Record<string, string | undefined>);
+  const llm = createConfiguredBudgetedLLM(c.env as unknown as Record<string, string | undefined>, generationBudgetForRequest(c));
   const itemService = itemServiceForRequest(c);
   // Extension-contributed MCP surface (#715): tools join the harness as
   // external-action tools (same governance as every non-core tool); prompts
