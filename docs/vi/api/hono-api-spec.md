@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 66
-lastUpdated: 2026-11-29T15:25:56.889Z
+version: 67
+lastUpdated: 2026-12-04T14:03:15.898Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 4451fbaab774b162
+sourceHash: 9ec09e3489d51152
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T15:25:56.889Z
-codeVerifiedHash: 4451fbaab774b162
-codeVerifiedClaims: 696
+codeVerified: 2026-12-04T14:03:15.898Z
+codeVerifiedHash: 9ec09e3489d51152
+codeVerifiedClaims: 764
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -151,7 +151,7 @@ GET /api/v1/items/articles?filter[status][_eq]=published&filter[views][_gte]=100
 
 - Lồng nhau ánh xạ trực tiếp: `filter[field][_op]=value`.
 - Giá trị được ép kiểu: `true`/`false` → boolean, `null` → null, số nguyên/thập phân sạch → number (chuỗi có số 0 ở đầu như `007` giữ nguyên chuỗi), mọi thứ khác → string.
-- Toán tử mảng (`_in`, `_nin`, `_between`) chấp nhận các giá trị phân cách bằng dấu phẩy: `filter[status][_in]=published,scheduled`.
+- Toán tử mảng (`_in`, `_nin`, `_between`) chấp nhận các giá trị phân cách bằng dấu phẩy: `filter[status][_in]=published,scheduled`. Một danh sách `_in` / `_nin` chứa tối đa 1000 giá trị; dài hơn thì bị từ chối với `400 INVALID_FILTER`.
 - Các nhóm logic dùng chỉ số phân đoạn: `filter[_and][0][status][_eq]=published`.
 
 **2. Dạng JSON (JSON form)** — tốt hơn cho các bộ lọc phức tạp/lập trình và SDK:

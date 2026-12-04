@@ -589,8 +589,23 @@ function castOrThrow(raw: unknown, kind: CastKind, key: string, op: string): SQL
 }
 
 /** `_in` / `_nin` take an array; anything else is a client error, not a SQL error. */
+/**
+ * Most values one `_in` / `_nin` filter list may hold. Each value is a bound
+ * parameter (PostgreSQL takes at most 65,535 per statement) and a caller-chosen
+ * list must not make the query arbitrarily large: longer lists are refused as
+ * INVALID_FILTER (400) before any SQL is built.
+ */
+export const MAX_FILTER_IN_VALUES = 1000;
+
+function assertInListSize(raw: readonly unknown[], op: string): void {
+  if (raw.length > MAX_FILTER_IN_VALUES) {
+    throw new ItemServiceError('INVALID_FILTER', `Operator "${op}" accepts at most ${MAX_FILTER_IN_VALUES} values.`);
+  }
+}
+
 function asFilterArray(raw: unknown, op: string): unknown[] {
   if (!Array.isArray(raw)) throw new ItemServiceError('INVALID_FILTER', `Operator "${op}" expects an array.`);
+  assertInListSize(raw, op);
   return raw;
 }
 
@@ -609,6 +624,7 @@ function typedComparison(key: string, op: string, input: unknown, types?: FieldT
     if (!Array.isArray(raw) || raw.length === 0) {
       throw new ItemServiceError('INVALID_FILTER', `Operator "${op}" expects a non-empty array.`);
     }
+    assertInListSize(raw, op);
     const values = sql.join(
       raw.map((v) => castOrThrow(v, kind, key, op)),
       sql`, `,
