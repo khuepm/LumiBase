@@ -148,6 +148,11 @@ DECLARE
     -- Preview tokens (#679, site-isolated). Minted and read per site; the
     -- delivery read learns the site from the URL, never from the token.
     'lumibase_preview_secrets',
+    -- Content Environments (#853). lumibase_environments and its merge runs
+    -- belong to the ORIGIN site (it lists, deletes and promotes them); lineage
+    -- rows belong to the environment's child site. The fork/resume tick works
+    -- across sites on the system connection.
+    'lumibase_environments', 'lumibase_environment_merge_runs', 'lumibase_environment_lineage',
     -- Personalisation (#762): audiences, variants and the exposure rollup.
     'lumibase_audiences', 'lumibase_content_variants', 'lumibase_variant_exposures',
     -- A/B experiments (#763): experiments, arms and per-visitor participation.

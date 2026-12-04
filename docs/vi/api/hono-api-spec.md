@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 71
-lastUpdated: 2026-12-04T13:46:12.915Z
+version: 73
+lastUpdated: 2026-12-04T21:13:50.635Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 835ceaaa5f207da9
+sourceHash: adab1a674fba6162
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T13:46:12.915Z
-codeVerifiedHash: 835ceaaa5f207da9
-codeVerifiedClaims: 778
+codeVerified: 2026-12-04T21:13:50.635Z
+codeVerifiedHash: adab1a674fba6162
+codeVerifiedClaims: 796
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -591,7 +591,7 @@ Xuất / diff / áp dụng **cấu hình schema** của một site — collectio
 |--------|------|-------------|
 | `GET` | `/api/v1/config/export?scope=all\|schema\|settings\|webhooks` | Xuất config manifest |
 | `POST` | `/api/v1/config/import?dryRun=true&mode=<mode>` | Xác thực + diff manifest (không ghi) |
-| `POST` | `/api/v1/config/import?mode=<mode>&allowDestructive=true` | Áp dụng manifest trong một transaction |
+| `POST` | `/api/v1/config/import?mode=<mode>&allowDestructive=true` | Áp dụng manifest trong một transaction. Setting do nền tảng sở hữu (`environment.*`) hoặc sẽ nâng giới hạn của nền tảng không bao giờ được ghi hay xoá, ở mọi mode; chúng được liệt kê trong `warnings[]` (`{ code, key, message }`, code `SETTING_RESERVED` hoặc `SETTING_LIMIT_EXCEEDS_PLATFORM`), cả khi dry run |
 
 `mode` ∈ `merge` (chỉ tạo/cập nhật — không bao giờ xóa), `replace-managed` (xóa cả tài nguyên nằm trong `managedScopes` của manifest), `replace-all` (đồng bộ hoàn toàn — xóa bất kỳ thứ gì không có trong manifest). Các thay đổi phá hủy rủi ro cao (xóa collection/field đang có dữ liệu, đổi kiểu dữ liệu trường, mở rộng `onDelete` của quan hệ sang `cascade`) bị từ chối trừ khi `allowDestructive=true`.
 
@@ -869,6 +869,41 @@ Response: `Cache-Control: private, no-store`, `X-Robots-Tag: noindex, nofollow`,
 `Referrer-Policy: no-referrer`. Sự kiện audit: `preview.token_minted`,
 `preview.read`, `preview.token_rejected`, `preview.token_revoked`,
 `preview.tokens_rotated`, `preview.settings_updated`.
+
+---
+
+## 3d. Content Environments (#853)
+
+Fork một site thành một site con cô lập, rồi promote schema và nội dung về lại.
+Nằm sau release flag `content-environments` (mọi route trả `404` khi tắt),
+control-plane guard và `requireSiteAdmin()` trên site của request (origin). Chỉ
+staff user: API key bị từ chối với `403 STAFF_USER_REQUIRED`. Environment luôn
+được nạp dưới site của request, nên key của site khác là `404 NOT_FOUND`. Hướng
+dẫn: [Content Environments](../features/content-environments.md).
+
+| Method | Path | Mô tả |
+|---|---|---|
+| `GET` | `/api/v1/environments` | Các environment của site này: `{ data: [{ id, key, name, status, statusReason, siteId, originSiteId, contentScope, progress, forkedAt, mergedAt, createdAt, updatedAt }] }`. `siteId` là site con. |
+| `POST` | `/api/v1/environments` | Fork `{ key, name, contentScope }` → `202` với `status: "forking"`. `contentScope`: `{ mode: "none" }`, `{ mode: "all" }` hoặc `{ mode: "collections", collections }`. `400 VALIDATION`, `400 UNKNOWN_COLLECTION`, `409 ENVIRONMENT_KEY_TAKEN`, `409 ENVIRONMENT_LIMIT_REACHED` (`ENVIRONMENTS_MAX_PER_SITE`, mặc định 3; setting `environments.maxPerSite` chỉ được hạ xuống), `409 ENVIRONMENT_ORGANIZATION_LIMIT_REACHED` (`ENVIRONMENTS_MAX_PER_ORGANIZATION`, mặc định 20), `409 ENVIRONMENT_TOO_LARGE` (`ENVIRONMENTS_MAX_ITEMS_PER_FORK`, mặc định 50 000, hạ được bằng setting `environments.maxItemsPerFork`; `ENVIRONMENTS_MAX_FILES_PER_FORK`; `ENVIRONMENTS_MAX_SCHEMA_ROWS_PER_FORK`), `429 ENVIRONMENT_RATE_LIMITED` (`ENVIRONMENTS_FORKS_PER_SITE_PER_HOUR`, kèm `Retry-After`), `409 ENVIRONMENT_NESTING_UNSUPPORTED` |
+| `GET` | `/api/v1/environments/:key` | Chi tiết kèm `originChanged`, `changedItems` (tối đa 1 000) và `truncated` |
+| `DELETE` | `/api/v1/environments/:key` | Xoá site con. `409 ENVIRONMENT_BUSY` khi đang merging hoặc khi một bước fork đang giữ lease |
+| `POST` | `/api/v1/environments/:key/retry` | Chạy tiếp một fork `failed` từ cursor của nó (`202`). `409 ENVIRONMENT_NOT_RETRYABLE` |
+| `POST` | `/api/v1/environments/:key/promote/schema` | `{ dryRun = true, resolutions?, confirmRiskyChange?, migrationPlans? }` → `{ data: { dryRun, plan, mergeRunId?, applied? } }`. `plan.entries[]`: `{ kind, key, collection, action, renameFrom?, changes?, risk, requires?, reason? }`, `action` là một trong `unchanged`, `origin-only`, `create`, `update`, `rename`, `delete`, `conflict`, `blocked`. Lỗi khi áp dụng (`422`, `details.blockers`): `UNRESOLVED_CONFLICTS`, `RISKY_CHANGE_UNCONFIRMED`, `MIGRATION_PLAN_REQUIRED`, `COLLECTION_RENAME_UNSUPPORTED`, `ENCRYPTED_FIELD_RENAME_UNSUPPORTED`, `ENCRYPTION_CHANGE_UNSUPPORTED`, `RELATION_IDENTITY_CHANGED`. `409 ENVIRONMENT_BUSY`, `409 ENVIRONMENT_NOT_READY`, `409 MERGE_LOCK_LOST` |
+| `POST` | `/api/v1/environments/:key/promote/content` | `{ dryRun = true, items?: [{ collection, itemId }] }` → `{ data: { dryRun, plan, mergeRunId?, outcomes?, counts? } }`. `plan.items[]`: `{ collection, itemId, action, reason?, changedFields? }`, `action` là một trong `unchanged`, `origin-only`, `promote`, `create`, `delete`, `conflict`, `skip`, `blocked`; `plan.truncated` khi vượt 2 000 item. `outcomes[]`: `{ collection, itemId, action, outcome, reason?, revisionId? }`, `outcome` là một trong `promoted`, `created`, `deleted`, `conflict`, `skipped`, `failed`, `unchanged`. Lý do: `ORIGIN_CHANGED`, `ORIGIN_DELETED`, `ITEM_ID_EXISTS`, `SCHEMA_NOT_PROMOTED`, `DEPENDENCY_NOT_PROMOTED`, `EXTERNAL_REFERENCE`, hoặc mã lỗi của ItemService. `409 ENVIRONMENT_BUSY`, `409 ENVIRONMENT_NOT_READY`, `409 MERGE_LOCK_LOST` (khoá đã bị tiếp quản; run dừng trước lần ghi kế tiếp), `429 ENVIRONMENT_DRY_RUN_BUSY` (đã có `ENVIRONMENTS_MAX_CONCURRENT_DRY_RUNS` dry run đang chạy) |
+| `POST` | `/api/v1/environments/:key/merge` | Merge ba chiều. `{ dryRun = true, items?, resolutions?: { "<collection>/<itemId>": { "<field>" \| "<field>:<locale>" \| "$item": "origin" \| "environment" \| { custom } } } }` → cùng dạng với content promote; item trong plan có thể có thêm `action: "merge"` và mang `auto[]`, `conflicts[]` (`{ key, field, locale?, reason?, base?, origin?, env?, redacted? }`, `reason` là một trong `BOTH_CHANGED`, `PINNED`, `BASE_MISSING`; `redacted` `encrypted` hoặc `hidden` giữ lại các giá trị), `itemConflict` (`ENV_DELETED_ORIGIN_CHANGED`, `ORIGIN_DELETED_ENV_CHANGED`) và `unresolved[]`; `plan.unresolved` đếm số item còn mở. Outcome có thêm `merged` (lý do `NOTHING_TO_WRITE`, `KEPT_ORIGIN`, `TOOK_ENVIRONMENT_DELETE`) và `revertible`. `422 UNRESOLVED_CONFLICTS` (kèm `details.items`) và không ghi gì khi còn conflict chưa có resolution. `409 ENVIRONMENT_BUSY`, `409 ENVIRONMENT_NOT_READY`, `409 MERGE_LOCK_LOST`, `429 ENVIRONMENT_DRY_RUN_BUSY` |
+| `GET` | `/api/v1/environments/:key/merge-runs` | Các lần promote, merge và hoàn tác đã áp dụng, mới nhất trước, theo trang: `?limit=` 1–100 (mặc định 20), `?before=<runId>` cho trang kế → `{ data, meta: { limit, nextCursor } }`. Dòng tóm tắt: `{ id, siteId, environmentId, kind, status, plan, revertible, counts, error, startedBy, startedAt, finishedAt }` (`plan` không có danh sách theo item); `kind` là một trong `schema`, `content`, `merge`, `revert`; `status` là một trong `running`, `succeeded`, `failed`, `reverted`; `plan.undoExpired` khi dữ liệu hoàn tác đã bị bỏ. `400 VALIDATION` |
+| `GET` | `/api/v1/environments/:key/merge-runs/:id` | Một run đầy đủ: cùng các field cộng `plan` trọn vẹn và `outcomes` (mỗi cái mang `revertible`). Dữ liệu hoàn tác không bao giờ rời server. `404 NOT_FOUND`, kể cả với run của environment hay site khác |
+| `POST` | `/api/v1/environments/:key/merge-runs/:id/revert` | Hoàn tác một merge run đã thành công, hoặc phần mà một run thất bại đã ghi trước khi dừng → `{ data: { revertRunId, outcomes, counts } }`; `outcome` là một trong `reverted`, `conflict` (`ORIGIN_CHANGED`, `ORIGIN_DELETED`: đã bị sửa từ đó, không bị đụng), `skipped` (`DELETE_NOT_REVERTIBLE`, `NOTHING_WRITTEN`, `NO_UNDO_DATA`), `failed`. `404 NOT_FOUND`, `409 NOT_REVERTIBLE` (run schema hoặc content, đã hoàn tác, hoặc dữ liệu hoàn tác đã hết hạn: `details.reason: "UNDO_EXPIRED"`, xem `ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS` / `ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS`), `409 ENVIRONMENT_BUSY`, `409 MERGE_LOCK_LOST` |
+
+Ghi nội dung đi qua item service của người gọi ở origin với `If-Match` là
+`version` của origin lúc lập kế hoạch; lần ghi thua cuộc đua được báo là
+`conflict`. Revision do promote ghi mang
+`sources: [{ type: "environment", environmentId, mergeRunId }]`.
+
+Site con mang setting của nền tảng `environment.origin`;
+`POST /api/v1/settings` và `DELETE /api/v1/settings/:key` trả
+`403 SETTING_RESERVED` cho mọi key `environment.*`. Delivery công khai của một
+environment trả `X-Robots-Tag: noindex, nofollow`.
 
 ---
 

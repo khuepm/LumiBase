@@ -1,10 +1,10 @@
 ---
-version: 30
-lastUpdated: 2026-11-29T15:16:57.799Z
+version: 32
+lastUpdated: 2026-12-03T08:38:55.999Z
 sourceLang: en
-contentHash: 629f67fb2e1ed0cf
-codeVerified: 2026-11-29T15:16:57.799Z
-codeVerifiedHash: 629f67fb2e1ed0cf
+contentHash: 0c2c2741717d4118
+codeVerified: 2026-12-03T08:38:55.999Z
+codeVerifiedHash: 0c2c2741717d4118
 codeVerifiedClaims: 24
 ---
 
@@ -662,6 +662,32 @@ three tables carry `site_id` (cascade) and are registered for RLS. Migration
 The signing secret and bot token are encrypted at rest via `CryptoService`
 (AES-GCM, AAD-bound to `{ siteId, collection: 'chat_integrations', field, recordId }`).
 A link counts only while its user is still a member of the site.
+
+## 11g. Content Environments (`environments.ts`, migration `0059`)
+
+An environment is a child site (an ordinary `sites` row in the origin's
+organization). Three tables pair it with its origin. See
+[Content Environments](./features/content-environments.md).
+
+### `lumibase_environments`
+- `id` (nanoid), `siteId` = the **origin** (FK cascade), `environmentSiteId` = the child site (unique, FK cascade), `key` (unique per origin), `name`.
+- `status` (`forking` | `ready` | `merging` | `failed` | `archived`, CHECK), `statusReason`, `contentScope` (jsonb `{ mode: 'none' | 'all' | 'collections', collections? }`).
+- `forkCursor` (jsonb: phase, collection index, last id, counts), `leaseOwner`, `leaseUntil` — the fork's resumable steps.
+- `forkedBy` (FK users, set null), `forkedAt`, `mergedAt` (last content promote), `createdAt`, `updatedAt`.
+- `site_id` is the origin, not the child, so an origin-scoped connection under `LUMIBASE_DB_RLS=enforce` can list and lock its environments.
+
+### `lumibase_environment_lineage`
+- `id`, `siteId` = the child site, `environmentId` (FK cascade), `kind` (`collection` | `field` | `relation` | `item` | `file` | `folder`, CHECK), `collection`.
+- `envRowId`, `originRowId` (null for a row created in the environment and not yet promoted). Items keep their id across the fork, so `envRowId = originRowId` for `item`.
+- `baseHash` (SHA-256 of `baseSnapshot`), `baseSnapshot` (the origin's state at fork time or at the last promote; encrypted values stored as `{ "$enc": "<sha256>" }`, never in clear), `baseRevisionId` (provenance only), `external` (a reference kept read-only: the origin item lies outside the content scope).
+- Unique `(environmentId, kind, envRowId)` and, where `originRowId` is not null, `(environmentId, kind, originRowId)`.
+
+### `lumibase_environment_merge_runs`
+- `id`, `siteId` = the origin, `environmentId`, `kind` (`schema` | `content` | `merge` | `revert`), `status` (`running` | `succeeded` | `failed` | `reverted`; migration `0060`).
+- `plan` (jsonb, without item content), `outcomes` (jsonb `[{ collection, itemId, action, outcome, reason?, revisionId?, revert? }]`; on a merge run, `revert` holds what an undo needs: `versionAfter`, the replaced origin values — encrypted fields sealed with the key provider — and the previous base. It is never returned by the API), `counts`, `error`, `startedBy`, `startedAt`, `finishedAt`.
+
+All three are in the RLS `site_isolation` list. The child site also carries the
+reserved setting `environment.origin` (`{ originSiteId, key }`).
 
 ## 12. Indexing & RLS
 

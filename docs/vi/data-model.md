@@ -1,13 +1,13 @@
 ---
-version: 30
-lastUpdated: 2026-11-29T15:16:57.799Z
+version: 32
+lastUpdated: 2026-12-03T08:38:55.999Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 629f67fb2e1ed0cf
+sourceHash: 0c2c2741717d4118
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T15:16:57.799Z
-codeVerifiedHash: 629f67fb2e1ed0cf
+codeVerified: 2026-12-03T08:38:55.999Z
+codeVerifiedHash: 0c2c2741717d4118
 codeVerifiedClaims: 24
 ---
 
@@ -665,6 +665,32 @@ bảng đều có `site_id` (cascade) và được đăng ký cho RLS. Migration
 Signing secret và bot token được mã hoá at rest qua `CryptoService`
 (AES-GCM, AAD ràng buộc vào `{ siteId, collection: 'chat_integrations', field, recordId }`).
 Một liên kết chỉ có hiệu lực khi user của nó vẫn là thành viên của site.
+
+## 11g. Content Environments (`environments.ts`, migration `0059`)
+
+Một environment là một site con (một dòng `sites` bình thường trong
+organization của origin). Ba bảng ghép nó với origin. Xem
+[Content Environments](./features/content-environments.md).
+
+### `lumibase_environments`
+- `id` (nanoid), `siteId` = **origin** (FK cascade), `environmentSiteId` = site con (unique, FK cascade), `key` (unique trong mỗi origin), `name`.
+- `status` (`forking` | `ready` | `merging` | `failed` | `archived`, CHECK), `statusReason`, `contentScope` (jsonb `{ mode: 'none' | 'all' | 'collections', collections? }`).
+- `forkCursor` (jsonb: phase, chỉ số collection, id cuối, số đếm), `leaseOwner`, `leaseUntil` — các bước resumable của fork.
+- `forkedBy` (FK users, set null), `forkedAt`, `mergedAt` (lần content promote gần nhất), `createdAt`, `updatedAt`.
+- `site_id` là origin, không phải site con, để một kết nối scoped theo origin dưới `LUMIBASE_DB_RLS=enforce` liệt kê và khoá được các environment của nó.
+
+### `lumibase_environment_lineage`
+- `id`, `siteId` = site con, `environmentId` (FK cascade), `kind` (`collection` | `field` | `relation` | `item` | `file` | `folder`, CHECK), `collection`.
+- `envRowId`, `originRowId` (null cho dòng tạo trong environment và chưa được promote). Item giữ nguyên id khi fork, nên với `item` thì `envRowId = originRowId`.
+- `baseHash` (SHA-256 của `baseSnapshot`), `baseSnapshot` (trạng thái của origin lúc fork hoặc lúc promote gần nhất; giá trị mã hoá lưu dạng `{ "$enc": "<sha256>" }`, không bao giờ lưu rõ), `baseRevisionId` (chỉ để truy vết), `external` (tham chiếu chỉ đọc: item ở origin nằm ngoài phạm vi nội dung).
+- Unique `(environmentId, kind, envRowId)` và, khi `originRowId` khác null, `(environmentId, kind, originRowId)`.
+
+### `lumibase_environment_merge_runs`
+- `id`, `siteId` = origin, `environmentId`, `kind` (`schema` | `content` | `merge` | `revert`), `status` (`running` | `succeeded` | `failed` | `reverted`; migration `0060`).
+- `plan` (jsonb, không kèm nội dung item), `outcomes` (jsonb `[{ collection, itemId, action, outcome, reason?, revisionId?, revert? }]`; ở merge run, `revert` giữ những gì cần cho hoàn tác: `versionAfter`, các giá trị origin bị thay — field mã hoá được niêm phong bằng key provider — và base trước đó. API không bao giờ trả nó), `counts`, `error`, `startedBy`, `startedAt`, `finishedAt`.
+
+Cả ba bảng nằm trong danh sách RLS `site_isolation`. Site con còn mang setting
+dành riêng `environment.origin` (`{ originSiteId, key }`).
 
 ## 12. Indexing & RLS
 
