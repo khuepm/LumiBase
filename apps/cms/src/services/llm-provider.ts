@@ -1220,12 +1220,6 @@ export interface ConfiguredLLM {
 }
 
 /**
- * Resolves a real LLM provider from the environment, or `null` when none is
- * configured. Unlike `createLLMProvider`, this never falls back to the echo
- * provider — generation skills use it to fail loudly (LLM_NOT_CONFIGURED)
- * instead of silently returning stub output.
- */
-/**
  * Whether the environment names a real (paid) provider with its credentials.
  * `false` exactly when `createLLMProvider` answers with the `EchoProvider`
  * fallback, which calls no model.
@@ -1243,6 +1237,12 @@ export function hasConfiguredLLMProvider(env: LLMProviderEnv): boolean {
   );
 }
 
+/**
+ * Resolves a real LLM provider from the environment, or `null` when none is
+ * configured. Unlike `createLLMProvider`, this never falls back to the echo
+ * provider — generation skills use it to fail loudly (LLM_NOT_CONFIGURED)
+ * instead of silently returning stub output.
+ */
 export function createConfiguredLLMProvider(env: LLMProviderEnv): ConfiguredLLM | null {
   const name = env.LLM_PROVIDER;
   if (!name || !hasConfiguredLLMProvider(env)) return null;
