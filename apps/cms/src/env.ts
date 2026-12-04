@@ -322,6 +322,8 @@ export interface Bindings {
   ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS?: string;
   /** Days a merge run keeps its undo data (default 30, 1–3650). */
   ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS?: string;
+  /** Days a promote / merge / undo run row is kept at all (default 365, 1–36500). */
+  ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS?: string;
   // ── Custom domains / Cloudflare for SaaS (services/domains/*) ───────────
   /** API token with `SSL and Certificates: Edit` on the SaaS zone. */
   CLOUDFLARE_API_TOKEN?: string;

@@ -1,10 +1,10 @@
 ---
-version: 31
-lastUpdated: 2026-12-04T14:00:51.687Z
+version: 32
+lastUpdated: 2026-12-04T20:14:29.952Z
 sourceLang: en
-contentHash: b056173ef794fef2
-codeVerified: 2026-12-04T14:00:51.687Z
-codeVerifiedHash: b056173ef794fef2
+contentHash: deb7c46276ac5cda
+codeVerified: 2026-12-04T20:14:29.952Z
+codeVerifiedHash: deb7c46276ac5cda
 codeVerifiedClaims: 106
 ---
 
@@ -285,19 +285,20 @@ Background collection imports (`POST /api/v1/imports`, see [Data import](../feat
 
 ## Content Environments
 
-Platform ceilings for [Content Environments](../features/content-environments.md) (`/api/v1/environments`). A site admin may lower `maxPerSite` and `maxItemsPerFork` for their own site with the settings `environments.maxPerSite` and `environments.maxItemsPerFork` (`{ "value": n }`), never raise them: a value above the ceiling is refused with `400 SETTING_LIMIT_EXCEEDS_PLATFORM`. Invalid values are ignored with a warning and the default applies. The same values apply on Workers (bindings) and Docker (environment).
+Platform ceilings for [Content Environments](../features/content-environments.md) (`/api/v1/environments`). A site admin may lower `maxPerSite` and `maxItemsPerFork` for their own site with the settings `environments.maxPerSite` and `environments.maxItemsPerFork` (`{ "value": n }`), never raise them: a value above the ceiling is refused with `400 SETTING_LIMIT_EXCEEDS_PLATFORM` (and skipped by config import and backup restore, which also never write or delete the platform-owned `environment.*` keys). Invalid values are ignored with a warning and the default applies. The same values apply on Workers (bindings) and Docker (environment).
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `ENVIRONMENTS_MAX_PER_SITE` | ✗ | `3` | Environments (not archived) per origin site, range 1–100. Over it → `409 ENVIRONMENT_LIMIT_REACHED`. |
 | `ENVIRONMENTS_MAX_PER_ORGANIZATION` | ✗ | `20` | Environments across every site of one organization (each fork provisions a site there), range 1–10000. Over it → `409 ENVIRONMENT_ORGANIZATION_LIMIT_REACHED`. |
 | `ENVIRONMENTS_MAX_ITEMS_PER_FORK` | ✗ | `50000` | Items one fork may copy, range 1–1000000. Over it → `409 ENVIRONMENT_TOO_LARGE`. |
-| `ENVIRONMENTS_MAX_FILES_PER_FORK` | ✗ | `100000` | File metadata rows one fork copies (all of them, whatever the content scope), range 1–10000000. Over it → `409 ENVIRONMENT_TOO_LARGE`. |
+| `ENVIRONMENTS_MAX_FILES_PER_FORK` | ✗ | `100000` | File metadata rows one fork copies (all of them, whatever the content scope), range 1–10000000. Over it → `409 ENVIRONMENT_TOO_LARGE`. A site with more files cannot create an environment until the operator raises this value. |
 | `ENVIRONMENTS_MAX_SCHEMA_ROWS_PER_FORK` | ✗ | `20000` | Collections, fields, relations, roles, policies, permissions, settings, webhooks, flows, operations and folders one fork copies, range 1–1000000. Over it → `409 ENVIRONMENT_TOO_LARGE`. |
-| `ENVIRONMENTS_FORKS_PER_SITE_PER_HOUR` | ✗ | `10` | Environments a site may create per hour, deleted ones included, range 1–1000. Over it → `429 ENVIRONMENT_RATE_LIMITED` with `Retry-After`. |
+| `ENVIRONMENTS_FORKS_PER_SITE_PER_HOUR` | ✗ | `10` | Environments a site may create per hour, deleted ones included, range 1–1000. Over it → `429 ENVIRONMENT_RATE_LIMITED` with `Retry-After`; also refused when the runtime has no rate limiter (fails closed). |
 | `ENVIRONMENTS_MAX_CONCURRENT_DRY_RUNS` | ✗ | `2` | Promote and merge dry runs in flight per origin site, range 1–100. Over it → `429 ENVIRONMENT_DRY_RUN_BUSY`. |
 | `ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS` | ✗ | `20` | Merge runs per environment that keep their undo data, range 1–10000. Older runs can no longer be undone (`409 NOT_REVERTIBLE`). |
-| `ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS` | ✗ | `30` | Days a merge run keeps its undo data, range 1–3650. |
+| `ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS` | ✗ | `30` | Days a merge run keeps its undo data, range 1–3650. The minute tick prunes it, merged again or not. |
+| `ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS` | ✗ | `365` | Days a promote, merge or undo run stays in the history at all, range 1–36500; older rows are deleted by the minute tick. Revisions keep naming the run in `sources`; the audit log keeps its metadata. |
 
 ---
 

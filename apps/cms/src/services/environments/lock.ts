@@ -11,7 +11,9 @@
  * than {@link STALE_MERGE_MS} (the lock row's `updated_at`).
  *
  * Fencing (security hardening, finding 5): each acquisition writes a fresh
- * token to `lease_owner` (unused while an environment is not forking). Before
+ * token to `lease_owner` (unused while an environment is not forking); taking
+ * over a stale lock, on the same environment or a sibling of the same origin,
+ * clears the stale holder's token. Before
  * every write a run calls {@link assertMergeLockHeld}, which both heartbeats
  * (`updated_at`, so a live run is never taken over) and fences: once another
  * run took the lock over, the old one stops at its next item with
@@ -30,32 +32,72 @@ export const STALE_MERGE_MS = 15 * 60_000;
 
 export interface MergeLock {
   token: string;
+  /** Stops the background heartbeat; {@link releaseMergeLock} calls it. */
+  stopHeartbeat?: () => void;
 }
 
 export async function acquireMergeLock(db: Database, env: EnvironmentRow): Promise<MergeLock> {
   // ISO string: a Date bound inside a raw `sql` template is not serialized by the driver.
   const staleBefore = new Date(Date.now() - STALE_MERGE_MS).toISOString();
   const token = `merge:${nanoid()}`;
-  const [row] = await db
-    .update(environments)
-    .set({ status: 'merging', leaseOwner: token, leaseUntil: null, updatedAt: new Date() })
-    .where(
-      and(
-        eq(environments.siteId, env.siteId),
-        eq(environments.id, env.id),
-        sql`(${environments.status} = 'ready' or (${environments.status} = 'merging' and ${environments.updatedAt} < ${staleBefore}::timestamp))`,
-        sql`not exists (
-          select 1 from ${environments} sib
-          where sib.site_id = ${env.siteId} and sib.id <> ${env.id}
-            and sib.status = 'merging' and sib.updated_at >= ${staleBefore}::timestamp
-        )`,
-      ),
-    )
-    .returning({ id: environments.id });
+  // The lock belongs to the ORIGIN, not to one environment: one transaction
+  // that (1) locks every environment row of the origin, so two acquisitions
+  // never decide on the same snapshot, (2) takes over any stale sibling by
+  // clearing its token, so a stalled run on another environment is fenced
+  // out too, and (3) acquires.
+  const row = await db.transaction(async (tx) => {
+    await tx.execute(sql`select id from lumibase_environments where site_id = ${env.siteId} order by id for update`);
+    await tx
+      .update(environments)
+      .set({ status: 'ready', leaseOwner: null, updatedAt: new Date() })
+      .where(
+        and(
+          eq(environments.siteId, env.siteId),
+          sql`${environments.id} <> ${env.id}`,
+          eq(environments.status, 'merging'),
+          sql`${environments.updatedAt} < ${staleBefore}::timestamp`,
+        ),
+      );
+    const [acquired] = await tx
+      .update(environments)
+      .set({ status: 'merging', leaseOwner: token, leaseUntil: null, updatedAt: new Date() })
+      .where(
+        and(
+          eq(environments.siteId, env.siteId),
+          eq(environments.id, env.id),
+          sql`(${environments.status} = 'ready' or (${environments.status} = 'merging' and ${environments.updatedAt} < ${staleBefore}::timestamp))`,
+          sql`not exists (
+            select 1 from ${environments} sib
+            where sib.site_id = ${env.siteId} and sib.id <> ${env.id} and sib.status = 'merging'
+          )`,
+        ),
+      )
+      .returning({ id: environments.id });
+    return acquired;
+  });
   if (!row) {
     throw new EnvironmentError('ENVIRONMENT_BUSY', 'Another promote is running on this site; try again when it finishes.', 409);
   }
-  return { token };
+  const lock: MergeLock = { token };
+  lock.stopHeartbeat = startMergeHeartbeat(db, env, lock);
+  return lock;
+}
+
+/** Interval of the background heartbeat; well under {@link STALE_MERGE_MS}. */
+export const MERGE_HEARTBEAT_MS = 60_000;
+
+/**
+ * Keep the lock fresh while a run does work that writes nothing (planning,
+ * decrypting both sides), so a long but live run is never taken as stale.
+ * Returns a stop function. A heartbeat that finds the lock lost does nothing
+ * else: the run's next {@link assertMergeLockHeld} stops it.
+ */
+export function startMergeHeartbeat(db: Database, env: Pick<EnvironmentRow, 'id' | 'siteId'>, lock: MergeLock, everyMs = MERGE_HEARTBEAT_MS): () => void {
+  const timer = setInterval(() => {
+    void assertMergeLockHeld(db, env, lock).catch(() => undefined);
+  }, everyMs);
+  (timer as { unref?: () => void }).unref?.();
+  return () => clearInterval(timer);
 }
 
 /** Heartbeat + fence: throws `MERGE_LOCK_LOST` once this run no longer holds the lock. */
@@ -78,6 +120,7 @@ export async function assertMergeLockHeld(db: Database, env: Pick<EnvironmentRow
 }
 
 export async function releaseMergeLock(db: Database, env: EnvironmentRow, extra: Partial<EnvironmentRow> = {}, lock?: MergeLock): Promise<void> {
+  lock?.stopHeartbeat?.();
   await db
     .update(environments)
     .set({ status: 'ready', leaseOwner: null, leaseUntil: null, updatedAt: new Date(), ...extra })
@@ -92,6 +135,11 @@ export async function releaseMergeLock(db: Database, env: EnvironmentRow, extra:
 }
 
 // ── Dry-run bound ───────────────────────────────────────────────────────────
+
+/** Counter key; the site id is the 2nd segment (Cloudflare counters shard by it). */
+export function dryRunSlotKey(siteId: string): string {
+  return `envdry:${siteId}`;
+}
 
 /** Safety expiry of the in-flight counter, should a process die mid dry run. */
 export const DRY_RUN_SLOT_TTL_SECONDS = 300;
@@ -111,14 +159,23 @@ export async function withDryRunSlot<T>(
   fn: () => Promise<T>,
 ): Promise<T> {
   if (!cache) return fn();
-  const key = `environments:dry-run:${siteId}`;
+  const key = dryRunSlotKey(siteId);
   let inFlight: number;
   try {
     inFlight = await cache.increment(key, 1, { ttl: DRY_RUN_SLOT_TTL_SECONDS });
   } catch {
     return fn();
   }
-  const leave = () => cache.increment(key, -1, { ttl: DRY_RUN_SLOT_TTL_SECONDS }).catch(() => undefined);
+  // If the counter expired while this run was in flight, leaving would drive
+  // it negative and admit extra runs: put it back to zero instead.
+  const leave = async () => {
+    try {
+      const after = await cache.increment(key, -1, { ttl: DRY_RUN_SLOT_TTL_SECONDS });
+      if (after < 0) await cache.increment(key, -after, { ttl: DRY_RUN_SLOT_TTL_SECONDS });
+    } catch {
+      // Best effort: the TTL resets a counter that could not be decremented.
+    }
+  };
   if (inFlight > max) {
     await leave();
     throw new EnvironmentError('ENVIRONMENT_DRY_RUN_BUSY', `At most ${max} dry run(s) may run at once on this site; try again shortly.`, 429, { maxConcurrentDryRuns: max, retryAfterSeconds: 5 });

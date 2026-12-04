@@ -5,6 +5,8 @@ import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/he
 import { ItemService } from '../../item-service';
 import { SchemaService } from '../../schema-service';
 import { envHarness, keyProvider } from './helpers';
+import { DEFAULT_ENVIRONMENT_LIMITS } from '../limits';
+import { runMergeRetentionTick } from '../merge';
 
 /**
  * Finding 4 (#853 security hardening): merge runs keep per-item undo data
@@ -17,7 +19,7 @@ import { envHarness, keyProvider } from './helpers';
 const ORIGIN = 'site_env_retention_origin';
 const ADMIN = 'usr_env_retention_admin';
 
-type Run = { id: string; kind: string; status: string; plan: Record<string, unknown>; outcomes: Array<{ revertible?: boolean }> };
+type Run = { id: string; kind: string; status: string; revertible?: boolean; plan: Record<string, unknown>; outcomes: Array<{ revertible?: boolean }> };
 
 describe.skipIf(!hasDbIntegrationUrl)('Content Environments — merge undo retention (DB integration)', () => {
   let db: Database;
@@ -88,7 +90,16 @@ describe.skipIf(!hasDbIntegrationUrl)('Content Environments — merge undo reten
     expect(page1.status).toBe(200);
     const runs1 = page1.json.data as Run[];
     expect(runs1.map((r) => r.id)).toEqual([ids[2], ids[1]]);
-    expect(runs1[0]!.outcomes[0]).toMatchObject({ revertible: true });
+    // Summary rows: no per-item plan or outcomes in the list (finding 4 follow-up).
+    expect(runs1[0]).toMatchObject({ kind: 'merge', revertible: true });
+    expect(runs1[0]).not.toHaveProperty('outcomes');
+    expect(runs1[0]!.plan).not.toHaveProperty('items');
+    const one = await h.call('GET', `/environments/stage/merge-runs/${ids[2]}`);
+    expect(one.status).toBe(200);
+    expect((one.json.data as Run).outcomes[0]).toMatchObject({ revertible: true });
+    expect((one.json.data as Run).plan).toHaveProperty('items');
+    expect(JSON.stringify(one.json.data)).not.toContain('prevBase');
+    expect((await h.call('GET', '/environments/stage/merge-runs/nope')).status).toBe(404);
     expect(JSON.stringify(runs1)).not.toContain('"before"');
     expect(JSON.stringify(runs1)).not.toContain('prevBase');
     const cursor = (page1.json as { meta?: { nextCursor?: string | null } }).meta?.nextCursor;
@@ -97,5 +108,22 @@ describe.skipIf(!hasDbIntegrationUrl)('Content Environments — merge undo reten
     expect((page2.json.data as Run[]).map((r) => r.id)).toEqual([ids[0]]);
     expect((page2.json as { meta?: { nextCursor?: string | null } }).meta?.nextCursor).toBeNull();
     expect((await h.call('GET', '/environments/stage/merge-runs?limit=0')).status).toBe(400);
+  });
+
+  it('the scheduled tick prunes undo data of an idle environment and deletes runs past row retention', async () => {
+    const e = await h.fork('stage');
+    const older = await mergeOnce(e.siteId, 'one');
+    const newer = await mergeOnce(e.siteId, 'two');
+    expect((await storedOutcomes(older)).some((o) => o.revert)).toBe(true);
+    // No further merge on this environment: only the tick can prune.
+    await runMergeRetentionTick(db, { ...DEFAULT_ENVIRONMENT_LIMITS, mergeUndoKeepRuns: 1 });
+    expect((await storedOutcomes(older)).some((o) => o.revert)).toBe(false);
+    expect((await storedOutcomes(newer)).some((o) => o.revert)).toBe(true);
+
+    await db.execute(sql`update lumibase_environment_merge_runs set started_at = now() - interval '400 days' where id = ${older}`);
+    await runMergeRetentionTick(db, { ...DEFAULT_ENVIRONMENT_LIMITS, mergeRunRetentionDays: 365 });
+    const left = (await db.select({ id: environmentMergeRuns.id }).from(environmentMergeRuns).where(eq(environmentMergeRuns.siteId, ORIGIN))).map((r) => r.id);
+    expect(left).toContain(newer);
+    expect(left).not.toContain(older);
   });
 });

@@ -1,11 +1,12 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { environments, items, type Database } from '@lumibase/database';
+import { environmentMergeRuns, environments, items, type Database } from '@lumibase/database';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
 import { ItemService } from '../../item-service';
 import { SchemaService } from '../../schema-service';
 import { promoteContent, type ContentPromoteDeps } from '../content-promote';
 import { acquireMergeLock } from '../lock';
+import { mergeContent, revertMergeRun } from '../merge';
 import { envHarness, keyProvider } from './helpers';
 
 /**
@@ -85,6 +86,52 @@ describe.skipIf(!hasDbIntegrationUrl)('Content Environments — merge lock and d
     // The taken-over run did not release the new holder's lock.
     const [after] = await db.select().from(environments).where(and(eq(environments.id, e.id)));
     expect(after!.status).toBe('merging');
+    // It records what it wrote before it stopped (finding 6 of the review).
+    const [run] = await db.select().from(environmentMergeRuns).where(and(eq(environmentMergeRuns.siteId, ORIGIN), eq(environmentMergeRuns.environmentId, e.id)));
+    expect(run!.status).toBe('failed');
+    expect(run!.counts).toMatchObject({ promoted: 1 });
+  });
+
+  it('a merge stopped half way lists what it wrote, and that part can be undone', async () => {
+    const e = await h.fork('stage');
+    for (const id of ['a', 'b', 'c']) await svc(e.siteId).patch('posts', id, { data: { title: `${id}-env` } });
+    let writes = 0;
+    const deps: ContentPromoteDeps = {
+      db,
+      systemDb: db,
+      userId: ADMIN,
+      keyProvider,
+      originItems: () => {
+        const s = svc(ORIGIN);
+        const patch = s.patch.bind(s);
+        s.patch = (async (...args: Parameters<ItemService['patch']>) => {
+          const out = await patch(...args);
+          writes++;
+          if (writes === 1) {
+            await db.execute(sql`update lumibase_environments set updated_at = now() - interval '16 minutes' where id = ${e.id}`);
+            const [row] = await db.select().from(environments).where(eq(environments.id, e.id));
+            await acquireMergeLock(db, row!);
+          }
+          return out;
+        }) as ItemService['patch'];
+        return s;
+      },
+    };
+    const [row] = await db.select().from(environments).where(eq(environments.id, e.id));
+    await expect(mergeContent(deps, row!, { dryRun: false })).rejects.toMatchObject({ code: 'MERGE_LOCK_LOST' });
+    const [run] = await db.select().from(environmentMergeRuns).where(and(eq(environmentMergeRuns.siteId, ORIGIN), eq(environmentMergeRuns.environmentId, e.id)));
+    expect(run!.status).toBe('failed');
+    const written = (run!.outcomes as Array<{ itemId: string; outcome: string; revert?: unknown }>).filter((o) => o.outcome === 'promoted' || o.outcome === 'merged');
+    expect(written).toHaveLength(1);
+    expect(written[0]!.revert).toBeTruthy();
+
+    // The holder that took over finished; undo the failed run's partial write.
+    await db.update(environments).set({ status: 'ready', leaseOwner: null }).where(eq(environments.id, e.id));
+    const [ready] = await db.select().from(environments).where(eq(environments.id, e.id));
+    const undone = await revertMergeRun(deps, ready!, run!.id);
+    expect(undone.counts.reverted).toBe(1);
+    const titles = (await db.select({ data: items.data }).from(items).where(eq(items.siteId, ORIGIN))).map((r) => (r.data as { title: string }).title);
+    expect(titles.filter((t) => t.endsWith('-env'))).toHaveLength(0);
   });
 
   it('positive control: an uncontended apply writes every item and releases the lock', async () => {
@@ -96,5 +143,52 @@ describe.skipIf(!hasDbIntegrationUrl)('Content Environments — merge lock and d
     const [after] = await db.select().from(environments).where(eq(environments.id, e.id));
     expect(after!.status).toBe('ready');
     expect(after!.leaseOwner).toBeNull();
+  });
+
+  it('a sibling environment taking over a stale lock stops the old run too (lock is per origin)', async () => {
+    const a = await h.fork('stage');
+    const b = await h.fork('other');
+    for (const id of ['a', 'b', 'c']) await svc(a.siteId).patch('posts', id, { data: { title: `${id}-env` } });
+    let writes = 0;
+    let takeover: unknown = null;
+    const deps: ContentPromoteDeps = {
+      db,
+      systemDb: db,
+      userId: ADMIN,
+      keyProvider,
+      originItems: () => {
+        const s = svc(ORIGIN);
+        const patch = s.patch.bind(s);
+        s.patch = (async (...args: Parameters<ItemService['patch']>) => {
+          const out = await patch(...args);
+          writes++;
+          if (writes === 1) {
+            // Run on A stalls past STALE_MERGE_MS; a promote of sibling B starts.
+            await db.execute(sql`update lumibase_environments set updated_at = now() - interval '16 minutes' where id = ${a.id}`);
+            const [rowB] = await db.select().from(environments).where(eq(environments.id, b.id));
+            takeover = await acquireMergeLock(db, rowB!).catch((err: unknown) => err);
+          }
+          return out;
+        }) as ItemService['patch'];
+        return s;
+      },
+    };
+    const [rowA] = await db.select().from(environments).where(eq(environments.id, a.id));
+    await expect(promoteContent(deps, rowA!, { dryRun: false })).rejects.toMatchObject({ code: 'MERGE_LOCK_LOST' });
+    expect(takeover).toMatchObject({ token: expect.any(String) });
+    expect(writes).toBe(1);
+    const [afterB] = await db.select().from(environments).where(eq(environments.id, b.id));
+    expect(afterB!.status).toBe('merging');
+  });
+
+  it('two environments of one origin acquiring at once: exactly one gets the lock', async () => {
+    const a = await h.fork('stage');
+    const b = await h.fork('other');
+    for (let round = 0; round < 5; round++) {
+      await db.update(environments).set({ status: 'ready', leaseOwner: null }).where(inArray(environments.id, [a.id, b.id]));
+      const rows = await db.select().from(environments).where(inArray(environments.id, [a.id, b.id]));
+      const results = await Promise.allSettled(rows.map((r) => acquireMergeLock(db, r)));
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    }
   });
 });

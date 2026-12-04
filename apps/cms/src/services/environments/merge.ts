@@ -36,6 +36,7 @@ import { openSecret, sealSecret } from '../crypto/sealed-secret';
 import { baseOf, isEncryptedMarker, type ItemData } from './base';
 import {
   applyPlan,
+  countOutcomes,
   dryRunSlot,
   failureReason,
   latestRevision,
@@ -259,6 +260,10 @@ export async function mergeContent(deps: ContentPromoteDeps, env: EnvironmentRow
 
   const lock = await acquireMergeLock(deps.db, env);
   let mergeRunId: string | null = null;
+  // Filled as items are written; kept (with what undo data exists) when the
+  // run stops half way, so a failed run still lists and can undo its writes.
+  const outcomes: MergeOutcomeRow[] = [];
+  let attachUndo: (() => Promise<void>) | null = null;
   try {
     const prepared = await prepare(deps, env, opts);
     const { plan, work } = await buildMergePlan(deps, prepared, resolutions);
@@ -282,23 +287,30 @@ export async function mergeContent(deps: ContentPromoteDeps, env: EnvironmentRow
     mergeRunId = run!.id;
 
     // 1. Everything a promote does (promote / create / delete), with undo data.
-    const outcomes: MergeOutcomeRow[] = await applyPlan(deps, env, prepared, mergeRunId, lock);
     const byKey = new Map(prepared.candidates.map((c) => [itemKey(c.collection, c.id), c]));
-    for (const o of outcomes) {
-      const c = byKey.get(itemKey(o.collection, o.itemId));
-      if (!c) continue;
-      if (o.outcome === 'promoted' && c.origin) {
-        const fieldsWritten = [...new Set([...Object.keys(c.origin.data), ...Object.keys(c.data)])];
-        const cap = await captureBefore(deps, env, mergeRunId, c, c.origin.data, fieldsWritten);
-        const versionAfter = await currentVersion(deps.systemDb, env.siteId, c.id);
-        if (versionAfter !== null && !cap.sealedMissing) {
-          o.revert = { versionAfter, before: cap.before, ...(cap.beforeSealed ? { beforeSealed: cap.beforeSealed } : {}), prevBase: c.lineage ? { hash: c.lineage.baseHash, snapshot: c.lineage.baseSnapshot } : null };
+    const runId = mergeRunId;
+    let attached = 0;
+    attachUndo = async () => {
+      for (; attached < outcomes.length; attached++) {
+        const o = outcomes[attached]!;
+        if (o.action === 'merge') continue;
+        const c = byKey.get(itemKey(o.collection, o.itemId));
+        if (!c) continue;
+        if (o.outcome === 'promoted' && c.origin) {
+          const fieldsWritten = [...new Set([...Object.keys(c.origin.data), ...Object.keys(c.data)])];
+          const cap = await captureBefore(deps, env, runId, c, c.origin.data, fieldsWritten);
+          const versionAfter = await currentVersion(deps.systemDb, env.siteId, c.id);
+          if (versionAfter !== null && !cap.sealedMissing) {
+            o.revert = { versionAfter, before: cap.before, ...(cap.beforeSealed ? { beforeSealed: cap.beforeSealed } : {}), prevBase: c.lineage ? { hash: c.lineage.baseHash, snapshot: c.lineage.baseSnapshot } : null };
+          }
+        } else if (o.outcome === 'created') {
+          const versionAfter = await currentVersion(deps.systemDb, env.siteId, c.id);
+          if (versionAfter !== null) o.revert = { versionAfter, prevBase: null };
         }
-      } else if (o.outcome === 'created') {
-        const versionAfter = await currentVersion(deps.systemDb, env.siteId, c.id);
-        if (versionAfter !== null) o.revert = { versionAfter, prevBase: null };
       }
-    }
+    };
+    await applyPlan(deps, env, prepared, mergeRunId, lock, outcomes);
+    await attachUndo();
 
     // 2. Merged items: write the field patch with the planned origin version.
     const svc = deps.originItems({ environmentId: env.id, mergeRunId });
@@ -341,8 +353,7 @@ export async function mergeContent(deps: ContentPromoteDeps, env: EnvironmentRow
       else outcomes.push(row);
     }
 
-    const counts: Record<string, number> = {};
-    for (const o of outcomes) counts[o.outcome] = (counts[o.outcome] ?? 0) + 1;
+    const counts = countOutcomes(outcomes);
     await deps.db
       .update(environmentMergeRuns)
       .set({ status: 'succeeded', outcomes, counts, finishedAt: new Date() })
@@ -362,9 +373,11 @@ export async function mergeContent(deps: ContentPromoteDeps, env: EnvironmentRow
     return { dryRun: false, plan, mergeRunId, outcomes, counts };
   } catch (err) {
     if (mergeRunId) {
+      // Undo data for what phase 1 wrote before the stop (reads only).
+      if (attachUndo) await (attachUndo as () => Promise<void>)().catch(() => undefined);
       await deps.db
         .update(environmentMergeRuns)
-        .set({ status: 'failed', error: err instanceof Error ? err.message.slice(0, 500) : 'failed', finishedAt: new Date() })
+        .set({ status: 'failed', outcomes, counts: countOutcomes(outcomes), error: err instanceof Error ? err.message.slice(0, 500) : 'failed', finishedAt: new Date() })
         .where(and(eq(environmentMergeRuns.siteId, env.siteId), eq(environmentMergeRuns.id, mergeRunId)))
         .catch(() => undefined);
     }
@@ -399,7 +412,8 @@ export async function revertMergeRun(
     .limit(1);
   if (!run) throw new EnvironmentError('NOT_FOUND', 'Merge run not found.', 404);
   if (run.kind !== 'merge') throw new EnvironmentError('NOT_REVERTIBLE', 'Only merge runs can be undone; a schema promote cannot.', 409);
-  if (run.status !== 'succeeded') throw new EnvironmentError('NOT_REVERTIBLE', `This run is ${run.status}.`, 409);
+  // A failed run is undoable too: it records the items it wrote before it stopped.
+  if (run.status !== 'succeeded' && run.status !== 'failed') throw new EnvironmentError('NOT_REVERTIBLE', `This run is ${run.status}.`, 409);
   if (undoExpired(run, deps.limits ?? DEFAULT_ENVIRONMENT_LIMITS)) {
     throw new EnvironmentError('NOT_REVERTIBLE', 'The undo data of this run has expired (retention).', 409, { reason: 'UNDO_EXPIRED' });
   }
@@ -523,6 +537,50 @@ export async function pruneMergeUndoData(db: Database, env: Pick<EnvironmentRow,
     returning r.id
   `)) as unknown as Array<{ id: string }>;
   return rows.length;
+}
+
+/**
+ * Retention sweep from the scheduled tick (both runtimes), so an environment
+ * that is never merged again still loses its old undo data, and run rows past
+ * `mergeRunRetentionDays` are deleted. Bounded per call; each statement names
+ * the site it touches (the candidates are found first, then handled one
+ * environment / one site at a time). Revisions keep `sources[].mergeRunId`
+ * after their run row is gone; the audit log keeps the run's metadata.
+ */
+export async function runMergeRetentionTick(
+  db: Database,
+  limits: Pick<EnvironmentLimits, 'mergeUndoKeepRuns' | 'mergeUndoRetentionDays' | 'mergeRunRetentionDays'>,
+  opts: { limit?: number } = {},
+): Promise<{ pruned: number; deleted: number }> {
+  const limit = opts.limit ?? 50;
+  const candidates = (await db.execute(sql`
+    select environment_id as id, site_id as "siteId"
+    from lumibase_environment_merge_runs
+    where kind = 'merge' and not jsonb_exists(plan, 'undoExpired')
+    group by environment_id, site_id
+    having count(*) > ${limits.mergeUndoKeepRuns}::int
+        or min(started_at) < now() - make_interval(days => ${limits.mergeUndoRetentionDays}::int)
+    limit ${limit}::int
+  `)) as unknown as Array<{ id: string; siteId: string }>;
+  let pruned = 0;
+  for (const env of candidates) pruned += await pruneMergeUndoData(db, env, limits);
+
+  const sitesWithOld = (await db.execute(sql`
+    select distinct site_id as "siteId" from lumibase_environment_merge_runs
+    where status <> 'running' and started_at < now() - make_interval(days => ${limits.mergeRunRetentionDays}::int)
+    limit ${limit}::int
+  `)) as unknown as Array<{ siteId: string }>;
+  let deleted = 0;
+  for (const { siteId } of sitesWithOld) {
+    const rows = (await db.execute(sql`
+      delete from lumibase_environment_merge_runs
+      where site_id = ${siteId} and status <> 'running'
+        and started_at < now() - make_interval(days => ${limits.mergeRunRetentionDays}::int)
+      returning id
+    `)) as unknown as Array<{ id: string }>;
+    deleted += rows.length;
+  }
+  return { pruned, deleted };
 }
 
 /** A run as listed to callers: undo data (previous values, sealed secrets, bases) stays server-side. */

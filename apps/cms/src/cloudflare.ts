@@ -15,6 +15,7 @@
  *   - Docker / Node.js:   esbuild src/serve.ts → dist/serve.js (index.ts, no SiteRoom)
  */
 
+import type { EnvironmentLimitsEnv } from './services/environments/limits';
 import * as Sentry from '@sentry/cloudflare';
 import { createCloudflareRuntime } from '@lumibase/runtime';
 import app from './index';
@@ -140,11 +141,11 @@ export default Sentry.withSentry(
       );
       // Resume Content Environments forks (#853), same lease guard as imports.
       ctx.waitUntil(
-        import('./services/environments/fork')
-          .then(({ runEnvironmentForkTick }) =>
+        Promise.all([import('./services/environments/fork'), import('./services/environments/limits')])
+          .then(([{ runEnvironmentForkTick }, { environmentLimitsFromEnv }]) =>
             runEnvironmentForkTick(
               { db, keyProvider: runtime.keys, encryptionKey: (env as unknown as Bindings).ENCRYPTION_KEY },
-              { budgetMs: 25_000 },
+              { budgetMs: 25_000, limits: environmentLimitsFromEnv(env as unknown as EnvironmentLimitsEnv) },
             ),
           )
           .catch(() => console.error('[environments] fork tick failed')),

@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 4
-lastUpdated: 2026-12-04T14:00:52.121Z
-contentHash: 6d2395c70ede65a2
-codeVerified: 2026-12-04T14:00:52.121Z
-codeVerifiedHash: 6d2395c70ede65a2
+version: 5
+lastUpdated: 2026-12-04T20:14:30.244Z
+contentHash: b642ec8a964eb4d1
+codeVerified: 2026-12-04T20:14:30.244Z
+codeVerifiedHash: b642ec8a964eb4d1
 codeVerifiedClaims: 18
 ---
 
@@ -255,16 +255,21 @@ source, and the merge run becomes `reverted`; a run is undone once. A schema
 promote cannot be undone.
 
 Undo data is kept for the 20 newest merge runs of an environment, for at most
-30 days (both configurable by the operator). An older run stays in the history
-with `plan.undoExpired` and can no longer be undone (`409 NOT_REVERTIBLE`).
+30 days (both configurable by the operator), pruned by the minute tick. An older
+run stays in the history with `plan.undoExpired` and can no longer be undone
+(`409 NOT_REVERTIBLE`); run rows themselves are deleted after 365 days. A run
+that stopped half way (`failed`) records the items it wrote, and those can be
+undone too.
 
 ## Concurrency and audit
 
 A promote, merge or undo moves the environment to `merging`; while one runs,
 any other promote, merge or undo on the same origin answers
 `409 ENVIRONMENT_BUSY`, and so does deleting that environment. A lock left by a crashed promote is taken over after
-15 minutes without a write; a running promote renews it before every item, and
-a run whose lock was taken over stops before its next write
+15 minutes without a write; a running promote renews it before every item and
+every minute while it plans. The lock belongs to the origin: taking over a stale
+lock, from the same environment or another one, fences the old run, which stops
+before its next write
 (`409 MERGE_LOCK_LOST`). Dry runs take no lock but at most 2 run at once per
 origin (`429 ENVIRONMENT_DRY_RUN_BUSY`).
 

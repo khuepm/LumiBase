@@ -51,6 +51,12 @@ function route(path: string, init?: RequestInit) {
       ],
     };
   }
+  if (path === `${BASE}/merge-runs?before=run_0`) {
+    return {
+      data: [{ id: 'run_old', kind: 'merge', status: 'succeeded', counts: { merged: 1 }, plan: { undoExpired: true }, error: null, startedAt: '2026-10-01T00:00:00Z', finishedAt: null }],
+      meta: { limit: 20, nextCursor: null },
+    };
+  }
   if (path === `${BASE}/merge-runs/run_1/revert`) return { data: { revertRunId: 'run_2', outcomes: [], counts: { reverted: 2 } } };
   throw new Error(`unexpected ${path}`);
 }
@@ -116,5 +122,17 @@ describe('Environment merge UI', () => {
     fireEvent.click(screen.getByRole('button', { name: /Undo/ }));
     await screen.findByText(/2 reverted/);
     expect(rawRequest).toHaveBeenCalledWith(`${BASE}/merge-runs/run_1/revert`, expect.objectContaining({ method: 'POST' }));
+  });
+
+  it('loads older runs page by page; a run past retention shows "undo expired" instead of Undo', async () => {
+    rawRequest.mockImplementation(async (path: string, init?: RequestInit) => {
+      const res = route(path, init) as { data: unknown; meta?: unknown };
+      return path === `${BASE}/merge-runs` ? { ...res, meta: { limit: 20, nextCursor: 'run_0' } } : res;
+    });
+    wrap(<MergeRunHistory base={BASE} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    await screen.findByText('undo expired');
+    expect(screen.getAllByRole('button', { name: /Undo/ })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
   });
 });

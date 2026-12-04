@@ -22,6 +22,7 @@ export interface EnvironmentLimitsEnv {
   ENVIRONMENTS_MAX_CONCURRENT_DRY_RUNS?: string;
   ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS?: string;
   ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS?: string;
+  ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS?: string;
 }
 
 export interface EnvironmentLimits {
@@ -43,6 +44,8 @@ export interface EnvironmentLimits {
   mergeUndoKeepRuns: number;
   /** Days a merge run keeps its undo data. */
   mergeUndoRetentionDays: number;
+  /** Days a promote / merge / undo run row is kept at all (history). */
+  mergeRunRetentionDays: number;
 }
 
 export const DEFAULT_ENVIRONMENT_LIMITS: EnvironmentLimits = {
@@ -55,6 +58,7 @@ export const DEFAULT_ENVIRONMENT_LIMITS: EnvironmentLimits = {
   maxConcurrentDryRuns: 2,
   mergeUndoKeepRuns: 20,
   mergeUndoRetentionDays: 30,
+  mergeRunRetentionDays: 365,
 };
 
 function bound(raw: string | undefined, fallback: number, min: number, max: number, name: string): number {
@@ -81,6 +85,7 @@ export function environmentLimitsFromEnv(env: EnvironmentLimitsEnv | undefined):
     maxConcurrentDryRuns: bound(e.ENVIRONMENTS_MAX_CONCURRENT_DRY_RUNS, d.maxConcurrentDryRuns, 1, 100, 'ENVIRONMENTS_MAX_CONCURRENT_DRY_RUNS'),
     mergeUndoKeepRuns: bound(e.ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS, d.mergeUndoKeepRuns, 1, 10_000, 'ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS'),
     mergeUndoRetentionDays: bound(e.ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS, d.mergeUndoRetentionDays, 1, 3_650, 'ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS'),
+    mergeRunRetentionDays: bound(e.ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS, d.mergeRunRetentionDays, 1, 36_500, 'ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS'),
   };
 }
 

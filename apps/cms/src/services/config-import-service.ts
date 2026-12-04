@@ -36,6 +36,8 @@ import {
 import type { CacheProvider } from '@lumibase/runtime';
 import { SchemaService, type FieldInput, type RelationInput, type CollectionInput } from './schema-service';
 import { ConfigExportService } from './config-export-service';
+import { assertSettingWritable, isReservedSettingKey, SettingWriteError } from './settings-write-guard';
+import type { EnvironmentLimits } from './environments/limits';
 import { serializeConfig } from './config-serialize';
 import {
   buildConfigDiff,
@@ -49,6 +51,8 @@ export interface ConfigImportServiceDeps {
   db: Database;
   siteId: string;
   cache?: CacheProvider;
+  /** Platform ceilings a limit setting may only tighten (defaults when omitted). */
+  environmentLimits?: EnvironmentLimits;
 }
 
 export interface ConfigImportError {
@@ -81,7 +85,7 @@ export class ConfigImportService {
     if (!parsed.ok) {
       return { dryRun: true, valid: false, errors: parsed.errors, diff: null };
     }
-    const manifest = parsed.manifest;
+    const manifest = this.importable(parsed.manifest);
     if (manifest.version !== CONFIG_MANIFEST_VERSION) {
       return {
         dryRun: true,
@@ -92,7 +96,7 @@ export class ConfigImportService {
     }
 
     const exporter = new ConfigExportService({ db: this.deps.db, siteId: this.deps.siteId });
-    const currentState = await exporter.loadState();
+    const currentState = withoutReservedSettings(await exporter.loadState());
     const existingCollections = new Set(currentState.collections.map((c) => c.name));
 
     const integrity = validateManifestIntegrity(manifest, existingCollections);
@@ -132,7 +136,7 @@ export class ConfigImportService {
       };
     }
 
-    const manifest = (parseConfigManifest(input) as { ok: true; manifest: ConfigManifest }).manifest;
+    const manifest = this.importable((parseConfigManifest(input) as { ok: true; manifest: ConfigManifest }).manifest);
     const db = this.deps.db as Database & {
       transaction?: <T>(cb: (tx: Database) => Promise<T>) => Promise<T>;
     };
@@ -163,7 +167,8 @@ export class ConfigImportService {
 
     // Current state inside the tx, for merge-union + replace deletion decisions.
     const exporter = new ConfigExportService({ db: tx, siteId: this.deps.siteId });
-    const currentState = await exporter.loadState();
+    // Platform-owned keys are invisible to import: never written, never deleted.
+    const currentState = withoutReservedSettings(await exporter.loadState());
     const existingCollectionNames = new Set(currentState.collections.map((c) => c.name));
 
     const managedScopes = manifest.managedScopes ? new Set(manifest.managedScopes) : null;
@@ -303,6 +308,25 @@ export class ConfigImportService {
     }
   }
 
+  /**
+   * The settings an import may write: the same rule as every other settings
+   * writer (`settings-write-guard.ts`). A platform-owned key (the environment
+   * marker) or a limit above the platform ceiling is dropped from the
+   * manifest, so it is neither written nor shown as a change (#853 hardening).
+   */
+  private importable(manifest: ConfigManifest): ConfigManifest {
+    const settings = manifest.settings.filter((s) => {
+      try {
+        assertSettingWritable(s.key, s.value, { limits: this.deps.environmentLimits });
+        return true;
+      } catch (err) {
+        if (err instanceof SettingWriteError) return false;
+        throw err;
+      }
+    });
+    return settings.length === manifest.settings.length ? manifest : { ...manifest, settings };
+  }
+
   private async applySettings(
     tx: Database,
     manifest: ConfigManifest,
@@ -342,6 +366,10 @@ export class ConfigImportService {
 }
 
 // ── pure helpers ─────────────────────────────────────────────────────────────
+
+function withoutReservedSettings<T extends { settings: Array<{ key: string }> }>(state: T): T {
+  return { ...state, settings: state.settings.filter((s) => !isReservedSettingKey(s.key)) };
+}
 
 function sumStatus(diff: ConfigDiff, status: 'create' | 'update' | 'delete'): number {
   return [diff.collections, diff.fields, diff.relations, diff.webhooks, diff.settings].reduce(

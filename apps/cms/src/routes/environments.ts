@@ -9,7 +9,8 @@
  *   POST   /:key/promote/schema            { dryRun, resolutions?, confirmRiskyChange?, migrationPlans? }
  *   POST   /:key/promote/content           { dryRun, items? }
  *   POST   /:key/merge                     { dryRun, items?, resolutions? } three-way
- *   GET    /:key/merge-runs                applied promotes / merges, newest first
+ *   GET    /:key/merge-runs                applied promotes / merges, newest first (summary, paged)
+ *   GET    /:key/merge-runs/:id            one run with its plan and outcomes
  *   POST   /:key/merge-runs/:id/revert     undo a merge run (content only)
  *
  * Guards, outermost first:
@@ -246,11 +247,12 @@ environmentsRouter.get('/:key/merge-runs', async (c) => {
         environmentId: environmentMergeRuns.environmentId,
         kind: environmentMergeRuns.kind,
         status: environmentMergeRuns.status,
-        plan: environmentMergeRuns.plan,
-        outcomes: sql<unknown[]>`coalesce((
-          select jsonb_agg((e.v - 'revert') || jsonb_build_object('revertible', jsonb_exists(e.v, 'revert')) order by e.ord)
-          from jsonb_array_elements(${environmentMergeRuns.outcomes}) with ordinality as e(v, ord)
-        ), '[]'::jsonb)`,
+        // Summary only: the per-item plan and outcomes (up to 2 000 each) are
+        // on GET /:key/merge-runs/:id.
+        plan: sql<Record<string, unknown>>`${environmentMergeRuns.plan} - 'items' - 'entries'`,
+        revertible: sql<boolean>`exists (
+          select 1 from jsonb_array_elements(${environmentMergeRuns.outcomes}) e(v) where jsonb_exists(e.v, 'revert')
+        )`,
         counts: environmentMergeRuns.counts,
         error: environmentMergeRuns.error,
         startedBy: environmentMergeRuns.startedBy,
@@ -264,6 +266,40 @@ environmentsRouter.get('/:key/merge-runs', async (c) => {
     const page = rows.slice(0, query.data.limit);
     const nextCursor = rows.length > query.data.limit ? page[page.length - 1]!.id : null;
     return c.json({ data: page, meta: { limit: query.data.limit, nextCursor } });
+  } catch (err) {
+    return environmentError(c, err);
+  }
+});
+
+/** One run in full: plan and outcomes, undo data stripped by the database. */
+environmentsRouter.get('/:key/merge-runs/:id', async (c) => {
+  try {
+    const service = environmentServiceFor(c);
+    const env = await service.load(c.req.param('key'));
+    const [run] = await c
+      .get('db')
+      .select({
+        id: environmentMergeRuns.id,
+        siteId: environmentMergeRuns.siteId,
+        environmentId: environmentMergeRuns.environmentId,
+        kind: environmentMergeRuns.kind,
+        status: environmentMergeRuns.status,
+        plan: environmentMergeRuns.plan,
+        outcomes: sql<unknown[]>`coalesce((
+          select jsonb_agg((e.v - 'revert') || jsonb_build_object('revertible', jsonb_exists(e.v, 'revert')) order by e.ord)
+          from jsonb_array_elements(${environmentMergeRuns.outcomes}) with ordinality as e(v, ord)
+        ), '[]'::jsonb)`,
+        counts: environmentMergeRuns.counts,
+        error: environmentMergeRuns.error,
+        startedBy: environmentMergeRuns.startedBy,
+        startedAt: environmentMergeRuns.startedAt,
+        finishedAt: environmentMergeRuns.finishedAt,
+      })
+      .from(environmentMergeRuns)
+      .where(and(eq(environmentMergeRuns.siteId, service.originSiteId), eq(environmentMergeRuns.environmentId, env.id), eq(environmentMergeRuns.id, c.req.param('id'))))
+      .limit(1);
+    if (!run) return c.json({ errors: [{ code: 'NOT_FOUND', message: 'Merge run not found.' }] }, 404);
+    return c.json({ data: run });
   } catch (err) {
     return environmentError(c, err);
   }

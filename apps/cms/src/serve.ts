@@ -1,3 +1,4 @@
+import type { EnvironmentLimitsEnv } from './services/environments/limits';
 import { serve } from '@hono/node-server';
 import type { Server as HttpServer } from 'node:http';
 // Node-only entry: `@lumibase/runtime/node` carries `createRuntime` (which
@@ -781,6 +782,7 @@ async function main() {
   // tick resumes forks whose lease expired. Gated data-side: a fork row only
   // exists once the `content-environments` release flag let a site create it.
   const { runEnvironmentForkTick } = await import('./services/environments/fork');
+  const { environmentLimitsFromEnv } = await import('./services/environments/limits');
   environmentForkTask = cron.schedule(
     '* * * * *',
     leaderLockedCallback(
@@ -789,7 +791,7 @@ async function main() {
       async () => {
         await runEnvironmentForkTick(
           { db: rotatorDb, keyProvider: runtime.keys, encryptionKey: process.env.ENCRYPTION_KEY },
-          { budgetMs: 50_000 },
+          { budgetMs: 50_000, limits: environmentLimitsFromEnv(process.env as unknown as EnvironmentLimitsEnv) },
         ).catch((err) => {
           console.error('[environments] fork tick failed', formatSafeError(err));
         });

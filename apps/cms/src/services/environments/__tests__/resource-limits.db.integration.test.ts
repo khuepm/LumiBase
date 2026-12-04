@@ -214,6 +214,23 @@ describe.skipIf(!hasDbIntegrationUrl)('Content Environments — resource limits 
     expect((await call('POST', '/environments', { key: 'c1', name: 'c1' }, SIBLING)).status).toBe(202);
   });
 
+  it('F2: without a rate limiter a fork is refused (fails closed), and nothing is provisioned', async () => {
+    const { EnvironmentService } = await import('../environment-service');
+    const svc = new EnvironmentService({ db, systemDb: db, siteId: ORIGIN, userId: ADMIN });
+    await expect(svc.create({ key: 'nolimiter', name: 'n', contentScope: { mode: 'none' } })).rejects.toMatchObject({ code: 'ENVIRONMENT_RATE_LIMITED' });
+    expect(await active()).toBe(0);
+  });
+
+  it('F2: a create refused by the organization cap does not spend the rate budget', async () => {
+    env.ENVIRONMENTS_MAX_PER_ORGANIZATION = '1';
+    env.ENVIRONMENTS_FORKS_PER_SITE_PER_HOUR = '2';
+    expect((await call('POST', '/environments', { key: 's1', name: 's1' }, SIBLING)).status).toBe(202);
+    for (let i = 0; i < 3; i++) expect((await call('POST', '/environments', { key: `o${i}`, name: 'o' })).json.errors?.[0]?.code).toBe('ENVIRONMENT_ORGANIZATION_LIMIT_REACHED');
+    await settle();
+    expect((await call('DELETE', '/environments/s1', undefined, SIBLING)).status).toBe(200);
+    expect((await call('POST', '/environments', { key: 'o9', name: 'o' })).status).toBe(202);
+  });
+
   // ── Finding 6 ──────────────────────────────────────────────────────────────
 
   it('F6: file metadata and schema rows are counted before a fork starts', async () => {

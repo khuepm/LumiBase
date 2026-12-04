@@ -341,6 +341,9 @@ export async function promoteContent(deps: ContentPromoteDeps, env: EnvironmentR
 
   const lock = await acquireMergeLock(deps.db, env);
   let mergeRunId: string | null = null;
+  // Filled as items are written, so a run that stops half way (lost lock,
+  // failure) still records what it wrote.
+  const outcomes: ContentOutcomeRow[] = [];
   try {
     const prepared = await prepare(deps, env, opts);
     const [run] = await deps.db
@@ -355,9 +358,8 @@ export async function promoteContent(deps: ContentPromoteDeps, env: EnvironmentR
       })
       .returning();
     mergeRunId = run!.id;
-    const outcomes = await applyPlan(deps, env, prepared, mergeRunId, lock);
-    const counts: Record<string, number> = {};
-    for (const o of outcomes) counts[o.outcome] = (counts[o.outcome] ?? 0) + 1;
+    await applyPlan(deps, env, prepared, mergeRunId, lock, outcomes);
+    const counts = countOutcomes(outcomes);
     await deps.db
       .update(environmentMergeRuns)
       .set({ status: 'succeeded', outcomes, counts, finishedAt: new Date() })
@@ -373,13 +375,19 @@ export async function promoteContent(deps: ContentPromoteDeps, env: EnvironmentR
     if (mergeRunId) {
       await deps.db
         .update(environmentMergeRuns)
-        .set({ status: 'failed', error: err instanceof Error ? err.message.slice(0, 500) : 'failed', finishedAt: new Date() })
+        .set({ status: 'failed', outcomes, counts: countOutcomes(outcomes), error: err instanceof Error ? err.message.slice(0, 500) : 'failed', finishedAt: new Date() })
         .where(and(eq(environmentMergeRuns.siteId, env.siteId), eq(environmentMergeRuns.id, mergeRunId)))
         .catch(() => undefined);
     }
     await releaseMergeLock(deps.db, env, {}, lock).catch(() => undefined);
     throw err;
   }
+}
+
+export function countOutcomes(outcomes: ReadonlyArray<{ outcome: string }>): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const o of outcomes) counts[o.outcome] = (counts[o.outcome] ?? 0) + 1;
+  return counts;
 }
 
 /** A dry run inside the per-site concurrency bound (`limits.maxConcurrentDryRuns`). */
@@ -393,12 +401,19 @@ export function failureReason(err: unknown): string {
   return 'WRITE_FAILED';
 }
 
-export async function applyPlan(deps: ContentPromoteDeps, env: EnvironmentRow, prepared: Prepared, mergeRunId: string, lock: MergeLock): Promise<ContentOutcomeRow[]> {
+export async function applyPlan(
+  deps: ContentPromoteDeps,
+  env: EnvironmentRow,
+  prepared: Prepared,
+  mergeRunId: string,
+  lock: MergeLock,
+  /** Rows are appended here as they happen (the caller keeps them if the run stops). */
+  outcomes: ContentOutcomeRow[] = [],
+): Promise<ContentOutcomeRow[]> {
   const svc = deps.originItems({ environmentId: env.id, mergeRunId });
   // Before every write: still our lock? (heartbeat + fence, finding 5). Outside
   // the per-item try, so a lost lock stops the run instead of failing one item.
   const fence = () => assertMergeLockHeld(deps.db, env, lock);
-  const outcomes: ContentOutcomeRow[] = [];
   const byIndex = prepared.plan.items.map((p, i) => ({ p, c: prepared.candidates[i]! }));
   const fileMap = prepared.fileMap;
 

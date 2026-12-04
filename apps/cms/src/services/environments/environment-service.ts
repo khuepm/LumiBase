@@ -239,17 +239,29 @@ export class EnvironmentService {
     // copied in one transaction. Both are bounded before anything starts.
     const size = await forkFootprint(db, siteId);
     if (size.files > limits.maxFilesPerFork) {
-      throw new EnvironmentError('ENVIRONMENT_TOO_LARGE', `The site holds ${size.files} files; an environment can copy at most ${limits.maxFilesPerFork}.`, 409, { files: size.files, maxFiles: limits.maxFilesPerFork });
+      throw new EnvironmentError('ENVIRONMENT_TOO_LARGE', `The site holds ${size.files} files; an environment can copy at most ${limits.maxFilesPerFork} (every file row is copied, whatever the content scope; the operator raises ENVIRONMENTS_MAX_FILES_PER_FORK).`, 409, { files: size.files, maxFiles: limits.maxFilesPerFork });
     }
     if (size.schemaRows > limits.maxSchemaRowsPerFork) {
-      throw new EnvironmentError('ENVIRONMENT_TOO_LARGE', `The site's schema, access and configuration hold ${size.schemaRows} rows; an environment can copy at most ${limits.maxSchemaRowsPerFork}.`, 409, { schemaRows: size.schemaRows, maxSchemaRows: limits.maxSchemaRowsPerFork });
+      throw new EnvironmentError('ENVIRONMENT_TOO_LARGE', `The site's schema, access and configuration hold ${size.schemaRows} rows; an environment can copy at most ${limits.maxSchemaRowsPerFork} (the operator raises ENVIRONMENTS_MAX_SCHEMA_ROWS_PER_FORK).`, 409, { schemaRows: size.schemaRows, maxSchemaRows: limits.maxSchemaRowsPerFork });
+    }
+
+    // Organization ceiling, fast refusal (authoritative re-check under the lock
+    // below) — before the rate budget is spent on a create that cannot happen.
+    const [originSite] = await systemDb.select({ organizationId: sites.organizationId }).from(sites).where(eq(sites.id, siteId)).limit(1);
+    if (originSite && (await organizationEnvironmentCount(systemDb, originSite.organizationId)) >= limits.maxPerOrganization) {
+      throw organizationLimitReached(limits.maxPerOrganization);
     }
 
     // Per-site rate bound (finding 2): each create may start a fork of up to
     // `maxItemsPerFork` items, and delete frees the slot, so create → delete →
     // create must not be free. Runtime limiter, never a binding.
-    if (this.deps.rateLimiter) {
-      const rate = await this.deps.rateLimiter.consume(`environments:fork:${siteId}`, limits.forksPerHour, FORK_RATE_WINDOW_SECONDS);
+    // Fails closed: a fork is too expensive to run unbounded. The site id is
+    // the second key segment (Cloudflare counters shard by it).
+    if (!this.deps.rateLimiter) {
+      throw new EnvironmentError('ENVIRONMENT_RATE_LIMITED', 'The fork rate limiter is unavailable; try again later.', 429, { forksPerHour: limits.forksPerHour, retryAfterSeconds: 60 });
+    }
+    {
+      const rate = await this.deps.rateLimiter.consume(forkRateKey(siteId), limits.forksPerHour, FORK_RATE_WINDOW_SECONDS);
       if (!rate.allowed) {
         throw new EnvironmentError('ENVIRONMENT_RATE_LIMITED', `This site may create at most ${limits.forksPerHour} environment(s) per hour.`, 429, {
           forksPerHour: limits.forksPerHour,
@@ -265,21 +277,14 @@ export class EnvironmentService {
       // Authoritative caps (finding 2): serialize creates of one organization
       // on its row, then count again. Two concurrent POSTs with distinct keys
       // can no longer both pass a count taken before either inserted.
-      await tx.execute(sql`select id from lumibase_organizations where id = ${origin.organizationId} for update`);
+      await tx.execute(sql`select id from lumibase_organizations where id = ${origin.organizationId} for no key update`);
       const [siteCount] = await tx
         .select({ n: count() })
         .from(environments)
         .where(and(eq(environments.siteId, siteId), ne(environments.status, 'archived')));
       if ((siteCount?.n ?? 0) >= limits.maxPerSite) throw limitReached(limits.maxPerSite);
-      const [orgCount] = await tx
-        .select({ n: count() })
-        .from(environments)
-        .innerJoin(sites, eq(sites.id, environments.siteId))
-        .where(and(eq(sites.organizationId, origin.organizationId), ne(environments.status, 'archived')));
-      if ((orgCount?.n ?? 0) >= limits.maxPerOrganization) {
-        throw new EnvironmentError('ENVIRONMENT_ORGANIZATION_LIMIT_REACHED', `This organization already has ${limits.maxPerOrganization} environment(s).`, 409, {
-          maxPerOrganization: limits.maxPerOrganization,
-        });
+      if ((await organizationEnvironmentCount(tx as unknown as Database, origin.organizationId)) >= limits.maxPerOrganization) {
+        throw organizationLimitReached(limits.maxPerOrganization);
       }
       const { site } = await provisionSite(tx as unknown as Database, {
         name: `${origin.name} · ${input.name}`.slice(0, 200),
@@ -372,6 +377,24 @@ export class EnvironmentService {
       metadata: { environmentId: env.id, environmentSiteId: env.environmentSiteId, originSiteId: this.deps.siteId, key: env.key, actorUserId: this.deps.userId },
     });
   }
+}
+
+/** Rate-limit key of fork creation; the site id is the 2nd segment (Cloudflare counter sharding). */
+export function forkRateKey(siteId: string): string {
+  return `envfork:${siteId}`;
+}
+
+async function organizationEnvironmentCount(db: Database, organizationId: string): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(environments)
+    .innerJoin(sites, eq(sites.id, environments.siteId))
+    .where(and(eq(sites.organizationId, organizationId), ne(environments.status, 'archived')));
+  return row?.n ?? 0;
+}
+
+function organizationLimitReached(maxPerOrganization: number): EnvironmentError {
+  return new EnvironmentError('ENVIRONMENT_ORGANIZATION_LIMIT_REACHED', `This organization already has ${maxPerOrganization} environment(s).`, 409, { maxPerOrganization });
 }
 
 function limitReached(maxPerSite: number): EnvironmentError {

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { GitMerge, Undo2 } from 'lucide-react';
 import { useState } from 'react';
 import { getApiClient } from '@/lib/api';
@@ -278,10 +278,18 @@ export function MergePanel({ base }: { base: string }) {
 export function MergeRunHistory({ base }: { base: string }) {
   const client = getApiClient();
   const qc = useQueryClient();
-  const runs = useQuery({
+  // Paged on the server (summary rows, `meta.nextCursor`).
+  const pages = useInfiniteQuery({
     queryKey: ['environment-merge-runs', base],
-    queryFn: async () => (await client.rawRequest<MergeRunView[]>(`${base}/merge-runs`)).data,
+    queryFn: async ({ pageParam }) => {
+      const res = await client.rawRequest<MergeRunView[]>(`${base}/merge-runs${pageParam ? `?before=${encodeURIComponent(pageParam)}` : ''}`);
+      const next = (res.meta as { nextCursor?: string | null } | undefined)?.nextCursor ?? null;
+      return { runs: res.data, next };
+    },
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next,
   });
+  const runs = { data: pages.data?.pages.flatMap((p) => p.runs) };
   const revert = useMutation({
     mutationFn: async (id: string) =>
       (await client.rawRequest<{ counts: Record<string, number> }>(`${base}/merge-runs/${encodeURIComponent(id)}/revert`, { method: 'POST', body: '{}' })).data,
@@ -323,6 +331,16 @@ export function MergeRunHistory({ base }: { base: string }) {
           </li>
         ))}
       </ul>
+      {pages.hasNextPage && (
+        <button
+          type="button"
+          disabled={pages.isFetchingNextPage}
+          onClick={() => void pages.fetchNextPage()}
+          className="rounded-md border px-2 py-0.5 text-xs hover:bg-muted disabled:opacity-50"
+        >
+          Load more
+        </button>
+      )}
       {revert.data && (
         <p className="text-xs text-muted-foreground">
           Undo:{' '}

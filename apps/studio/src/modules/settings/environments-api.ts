@@ -128,7 +128,10 @@ export interface MergeRunView {
   kind: 'schema' | 'content' | 'merge' | 'revert';
   status: 'running' | 'succeeded' | 'failed' | 'reverted';
   counts: Record<string, number>;
-  outcomes: Array<{ collection: string; itemId: string; outcome: string; reason?: string; revertible?: boolean }>;
+  /** Only on `GET /merge-runs/:id`; the list returns summaries. */
+  outcomes?: Array<{ collection: string; itemId: string; outcome: string; reason?: string; revertible?: boolean }>;
+  /** List rows: whether any item of the run still carries undo data. */
+  revertible?: boolean;
   plan: { revertOf?: string; undoExpired?: boolean } & Record<string, unknown>;
   error: string | null;
   startedAt: string;
