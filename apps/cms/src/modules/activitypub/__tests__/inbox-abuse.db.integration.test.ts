@@ -50,9 +50,12 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
   let actors: Map<string, Record<string, unknown>>;
   let env: Record<string, string>;
 
+  /** Actor URLs whose fetch times out. */
+  const unreachable = new Set<string>();
   const stub: Fetcher = async (url, init) => {
     if ((init.method ?? 'GET') === 'GET') {
       gets.push(url);
+      if (unreachable.has(url)) throw new Error('The operation was aborted due to timeout');
       const doc = actors.get(url);
       return doc ? Response.json(doc) : new Response('gone', { status: 410 });
     }
@@ -118,6 +121,7 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
     limiter = new MemoryRateLimiter();
     gets = [];
     actors = new Map();
+    unreachable.clear();
     env = {};
     setActivityPubFetcherForTests(stub);
     await db.delete(sites).where(sql`${sites.id} in (${A}, ${B})`);
@@ -617,24 +621,49 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
     return `${res.status} ${res.headers.get('retry-after') ?? '-'} ${await res.text()}`;
   }
 
-  it('forged Undos naming a follower or a stranger get identical answers, and the real Undo still lands at once (round 5, A/B)', async () => {
+  it('a burst of Deletes for actors who do not follow costs nothing and is never refused (round 6, a)', async () => {
+    const statuses = new Set<number>();
+    for (let i = 0; i < 200; i += 1) {
+      const actor = `https://big.example/users/gone${i}`;
+      statuses.add(await post(A, await signed({ id: `${actor}#delete`, type: 'Delete', actor, object: actor }, { keyId: `${actor}#main-key` }), '203.0.113.50'));
+    }
+    expect([...statuses]).toEqual([202]);
+    expect(gets).toEqual([]);
+  }, 120_000);
+
+  it('forged Undos naming a follower are bounded per source; the real Undo lands during the flood (round 6, b)', async () => {
     const alice = serve('https://social.example/users/alice');
     expect(await follows(A, alice, '198.51.100.1')).toBe(202);
-    const stranger = 'https://social.example/users/stranger';
     cache = new MemoryCacheProvider();
-    const forge = async (actor: string, i: number, ip: string) =>
-      postFull(A, await signed({ id: `${actor}#undo-${i}`, type: 'Undo', actor, object: follow(actor) }, { keyId: `https://social.example/forged${i}#k` }), ip);
-    const forFollower = [];
-    for (let i = 0; i < 70; i += 1) forFollower.push(await forge(alice, i, '203.0.113.99'));
-    const forStranger = [];
-    for (let i = 0; i < 70; i += 1) forStranger.push(await forge(stranger, 1000 + i, '203.0.113.98'));
-    expect(forFollower).toEqual(forStranger);
-    expect(forFollower.filter((r) => r.startsWith('503 60 '))).toHaveLength(10);
-    // The real Undo, signed with alice's stored key id, is verified and applied immediately.
-    const undo = await signed({ id: `${alice}#undo-real`, type: 'Undo', actor: alice, object: follow(alice) }, { keyId: `${alice}#main-key` });
-    expect(await post(A, undo, '198.51.100.2')).toBe(202);
+    gets = [];
+    const statuses: number[] = [];
+    for (let i = 0; i < 40; i += 1) {
+      statuses.push(await post(A, await signed({ id: `${alice}#undo-${i}`, type: 'Undo', actor: alice, object: follow(alice) }, { keyId: `https://social.example/forged${i}#k` }), '203.0.113.99'));
+      if (i === 35) {
+        const undo = await signed({ id: `${alice}#undo-real`, type: 'Undo', actor: alice, object: follow(alice) }, { keyId: `${alice}#main-key` });
+        expect(await post(A, undo, '198.51.100.2')).toBe(202);
+        expect(await followerRows()).toEqual([]);
+      }
+    }
+    // Charged to the per-IP unverified budget (30) first; past it, a retryable 503.
+    expect(gets.filter((u) => u.includes('/forged'))).toHaveLength(30);
+    expect(statuses.slice(0, 30).every((st) => st === 202)).toBe(true);
+    expect(statuses.slice(30, 36).every((st) => st === 503)).toBe(true);
+  });
+
+  it('a real Undo whose key fetch times out gets 503 and lands on the retry (round 6, c)', async () => {
+    const alice = serve('https://social.example/users/alice');
+    expect(await follows(A, alice, '198.51.100.1')).toBe(202);
+    cache = new MemoryCacheProvider(); // the key has to be fetched again
+    unreachable.add(alice);
+    const undo = async () => post(A, await signed({ id: `${alice}#undo-real`, type: 'Undo', actor: alice, object: follow(alice) }, { keyId: `${alice}#main-key` }), '198.51.100.2');
+    expect(await undo()).toBe(503);
+    expect(await followerRows()).toHaveLength(1);
+    unreachable.delete(alice);
+    cache = new MemoryCacheProvider(); // past the short transient-failure cache
+    expect(await undo()).toBe(202);
     expect(await followerRows()).toEqual([]);
-  }, 120_000);
+  });
 
   it('a real Undo refused for fetch budget answers a retryable 503, and lands on the retry (round 5, A)', async () => {
     const alice = serve('https://social.example/users/alice');

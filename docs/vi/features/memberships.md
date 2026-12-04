@@ -1,13 +1,13 @@
 ---
-version: 8
-lastUpdated: 2026-12-04T23:17:17.367Z
+version: 9
+lastUpdated: 2026-12-04T23:36:40.094Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 8a3db5bfc967bae3
+sourceHash: 894b1c9d321b43d9
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T23:17:17.367Z
-codeVerifiedHash: 8a3db5bfc967bae3
+codeVerified: 2026-12-04T23:36:40.094Z
+codeVerifiedHash: 894b1c9d321b43d9
 codeVerifiedClaims: 64
 ---
 
@@ -224,15 +224,15 @@ body, các header được ký (`(request-target) host date digest`), và một 
 từ một follower đang có. Mọi thứ khác nhận `202` mà không phải fetch, bất kể id trông thế nào.
 Với phần còn lại, `keyId` phải cùng origin với `actor` của activity, và cả hai phải ở dạng chuẩn:
 host DNS chữ thường, không có port mặc định, không có dấu chấm cuối và không phải IP literal, nên
-mỗi actor chỉ có một cách viết. Một `Undo` hoặc `Delete` không qua bất kỳ bước kiểm tra nào sau đó,
-kể cả xác minh chữ ký, cũng nhận `202`, nên câu trả lời không tiết lộ ai đang follow site. Mọi
-`Undo` hoặc `Delete` có dạng đó trước hết được tính vào budget của chính client (60 mỗi phút theo IP,
-IPv6 theo /64), trước khi inbox tra xem actor có đang follow không. Khi budget đó, hoặc một budget
-fetch, đã hết, câu trả lời là `503` kèm `Retry-After`, để máy chủ gửi thử lại sau; follower và người
-lạ nhận cùng một câu trả lời. Không có gì được giữ lại để xử lý sau. Còn một điểm hở: budget fetch
-theo site hoặc toàn cục chỉ có thể từ chối ở nhánh follower, nên khi các budget đó đã hết, câu trả
-lời có thể khác nhau. Một client không thể tự mình dùng hết budget theo site, vì 60 mỗi phút của nó
-vẫn dưới mức 120 của site.
+mỗi actor chỉ có một cách viết. Một `Undo` hoặc `Delete` nêu tên một actor không follow site được
+trả `202` ngay: không fetch, không tốn budget. Máy chủ Fediverse broadcast việc xoá tài khoản tới mọi
+inbox mà chúng biết, nên đường này phải rẻ; chỉ giới hạn theo IP của inbox chặn nó. Một `Undo` hoặc
+`Delete` nêu tên một follower thì được xác minh. Không xác minh được thì bị bỏ qua (`202`). Nếu budget
+fetch đã hết, hoặc việc lấy khoá lỗi tạm thời (timeout, 5xx, 429), câu trả lời là `503` kèm
+`Retry-After`, để máy chủ gửi thử lại và một lần unfollow thật không bị mất. Đánh đổi được chấp nhận:
+vì chỉ nhánh follower mới fetch và có thể bị từ chối, một `Undo` hoặc `Delete` chưa xác minh có thể
+tiết lộ một actor công khai nào đó có follow site hay không. Thông tin này ít nhạy cảm so với việc
+unfollow chạy đúng.
 
 Bản thân lần fetch có budget theo phút. Một request chưa xác minh được tính trước hết cho IP
 client (30, IPv6 tính theo /64, khi biết IP), rồi cho site (120), cho toàn bộ deployment
@@ -243,9 +243,9 @@ của một site luôn được nhận kể cả khi các site khác đã dùng 
 một site không thể chặn các site khác. Chỉ request được ký bằng đúng key id đã lưu khi `Follow`
 của follower đó được xác minh mới dùng budget "follower đã biết" riêng (10 mỗi actor, 300 mỗi site
 và host). Một request chỉ nêu tên một follower thì bị tính như mọi request chưa xác minh.
-Trên Docker, budget theo IP phụ thuộc IP client mà deployment xác định (#1119); không có proxy đặt
-`CF-Connecting-IP` thì chúng không áp dụng, và budget theo site, cùng với budget toàn cục, giới hạn
-số lần fetch. Vì mỗi site giữ 20 lần fetch dành riêng, trường hợp xấu nhất trên toàn deployment là
+Budget theo IP bị bỏ qua khi không biết IP client. Trên Node/Docker, IP lấy từ `CF-Connecting-IP`, và
+PR #1119 là thay đổi giúp biết được IP này sau các proxy khác. Khi không biết IP, budget theo site,
+cùng với budget toàn cục, giới hạn số lần fetch. Vì mỗi site giữ 20 lần fetch dành riêng, trường hợp xấu nhất trên toàn deployment là
 budget toàn cục cộng 20 cho mỗi site đang hoạt động, mỗi phút. Khi rate limiter không khả dụng, fetch vẫn diễn ra trừ khi
 `LUMIBASE_RATE_LIMIT_FAIL_CLOSED` là `true`. Lỗi fetch dứt khoát (404/410, tài liệu hỏng) được cache
 5 phút, lỗi tạm thời (timeout, 5xx, 429) được cache 30 giây. Body (256 KB) và tài liệu actor (1 MB)

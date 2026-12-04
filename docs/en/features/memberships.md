@@ -1,10 +1,10 @@
 ---
-version: 8
-lastUpdated: 2026-12-04T23:17:17.367Z
+version: 9
+lastUpdated: 2026-12-04T23:36:40.094Z
 sourceLang: en
-contentHash: 8a3db5bfc967bae3
-codeVerified: 2026-12-04T23:17:17.367Z
-codeVerifiedHash: 8a3db5bfc967bae3
+contentHash: 894b1c9d321b43d9
+codeVerified: 2026-12-04T23:36:40.094Z
+codeVerifiedHash: 894b1c9d321b43d9
 codeVerifiedClaims: 64
 ---
 
@@ -322,15 +322,15 @@ against the body, the signed headers (`(request-target) host date digest`), a we
 actor, an `Undo` or `Delete` from an existing follower. Anything else is answered `202` without a
 fetch, whatever its ids look like. For the rest, the `keyId` must be on the same origin as the
 activity's `actor`, and both must be canonical: a lower-case DNS host with no default port, no
-trailing dot and no IP literal, so one actor has one spelling. An `Undo` or `Delete` that fails
-any later check, verification included, is also answered `202`, so the answer does not reveal
-who follows the site. Every `Undo` or `Delete` of that shape is first charged to the client's
-own budget (60 a minute per IP, IPv6 per /64), before the inbox looks up whether the actor
-follows. When that budget, or a fetch budget, is spent, the answer is `503` with `Retry-After`,
-so the sending server retries later; the follower and the stranger get the same answer. Nothing
-is kept for later. One residual remains: a site or global fetch budget can only refuse on the
-follower path, so while those budgets are spent the answer can differ. One client cannot spend
-the site budget alone, because its 60 a minute stay under the site's 120.
+trailing dot and no IP literal, so one actor has one spelling. An `Undo` or `Delete` naming an
+actor who does not follow the site is answered `202` at once: no fetch, no budget spent.
+Fediverse servers broadcast account deletions to every inbox they know, so this path must stay
+cheap; only the inbox's per-IP limit bounds it. An `Undo` or `Delete` naming a follower is
+verified. If it does not verify it is ignored (`202`). If a fetch budget is spent, or the key
+fetch fails for a passing reason (timeout, 5xx, 429), the answer is `503` with `Retry-After`, so
+the sending server retries and a real unfollow is not lost. Accepted trade-off: because only the
+follower path fetches and can be refused, an unverified `Undo` or `Delete` can reveal whether a
+given public actor follows the site. That is low-sensitivity next to unfollows that work.
 
 The fetch itself is budgeted per minute. An unverified request is charged first to the client
 IP (30, IPv6 counted per /64, when the IP is known), then to the site (120), the whole deployment
@@ -341,9 +341,9 @@ are admitted even when other sites have spent the global budget, so no single si
 shut the others out. Only a request signed with the very key id stored when that follower's
 `Follow` was verified draws on the separate "known follower" budgets (10 per actor, 300 per site
 and host). A request that merely names a follower is charged like any unverified one.
-On Docker the per-IP budgets depend on the client IP the deployment resolves (#1119); without a
-proxy that sets `CF-Connecting-IP` they do not apply, and the site budget, with the global one,
-bounds the fetches. Because each site keeps its 20 reserved fetches, the deployment-wide worst
+The per-IP budgets are skipped when the client IP is unknown. On Node/Docker the IP comes from
+`CF-Connecting-IP`, and PR #1119 is what makes it known behind other proxies. Without it, the
+site budget, with the global one, bounds the fetches. Because each site keeps its 20 reserved fetches, the deployment-wide worst
 case is the global budget plus 20 per active site, per minute. While the rate limiter is
 unavailable, fetches go ahead unless `LUMIBASE_RATE_LIMIT_FAIL_CLOSED` is `true`. A definite
 fetch failure (404/410, a bad document) is cached for 5 minutes, and a transient one (timeout,

@@ -52,13 +52,6 @@ export interface FetchBudgets {
   perHostKnown: number;
 }
 export const DEFAULT_FETCH_BUDGETS: FetchBudgets = { perIp: 30, perSite: 120, global: 1_000, perHost: 300, perKnownActor: 10, perHostKnown: 300 };
-/**
- * Undo / Delete (of the shape this inbox acts on) per client IP per minute,
- * charged before the follower lookup. Kept below the per-site fetch budget,
- * so one client alone cannot spend that budget and reach the follower-only
- * refusal.
- */
-const UNDO_DELETE_PER_IP = 60;
 /** Fetches a site may always make per minute, even with the global budget spent by other sites. */
 const SITE_GLOBAL_RESERVE = 20;
 const MAX_ATTEMPTS = 8;
@@ -145,9 +138,18 @@ export class FetchBudgetError extends Error {
   }
 }
 
+/** Thrown (with `transientAsError`) when a fetch failed for a passing reason: timeout, 5xx, 429. */
+export class TransientFetchError extends Error {
+  constructor(readonly url: string) {
+    super(`Fetching ${url} failed for now.`);
+  }
+}
+
 export interface ActorFetchOptions {
   fetcher?: Fetcher;
   cache?: CacheProvider | null;
+  /** Throw {@link TransientFetchError} for a transient failure (fresh or cached) instead of returning null. */
+  transientAsError?: boolean;
   /**
    * Called right before a network fetch (after the cache): false refuses it
    * with {@link FetchBudgetError}. The inbox passes its budgets here.
@@ -219,7 +221,11 @@ export async function fetchActor(url: string, opts: ActorFetchOptions): Promise<
     try {
       const cached = await opts.cache.get<RemoteActor>(key);
       if (cached && typeof cached === 'object') return cached;
-      if (await opts.cache.get(missKey)) return null;
+      const missed = await opts.cache.get<string>(missKey);
+      if (missed) {
+        if (opts.transientAsError && String(missed) === 't') throw new TransientFetchError(actorUrl);
+        return null;
+      }
     } catch {
       /* cache outage → fetch */
     }
@@ -228,11 +234,12 @@ export async function fetchActor(url: string, opts: ActorFetchOptions): Promise<
   const miss = async (transient = false): Promise<null> => {
     if (opts.cache) {
       try {
-        await opts.cache.set(missKey, '1', { ttl: transient ? ACTOR_TRANSIENT_MISS_TTL : ACTOR_MISS_TTL });
+        await opts.cache.set(missKey, transient ? 't' : '1', { ttl: transient ? ACTOR_TRANSIENT_MISS_TTL : ACTOR_MISS_TTL });
       } catch {
         /* best effort */
       }
     }
+    if (transient && opts.transientAsError) throw new TransientFetchError(actorUrl);
     return null;
   };
   let res: Response;
@@ -306,7 +313,7 @@ export type InboxOutcome =
   | { status: 401; reason: string }
   | { status: 400; reason: string }
   | { status: 429; reason: 'FOLLOWER_LIMIT'; retryAfterSeconds: number }
-  | { status: 503; reason: 'FETCH_BUDGET' | 'RATE_LIMIT_UNAVAILABLE'; retryAfterSeconds: number };
+  | { status: 503; reason: 'FETCH_BUDGET' | 'KEY_FETCH_FAILED' | 'RATE_LIMIT_UNAVAILABLE'; retryAfterSeconds: number };
 
 type InboxAction = 'follow' | 'unfollow' | 'actor-deleted';
 
@@ -342,8 +349,6 @@ function fetchAdmission(input: {
   siteId: string;
   clientIp: string | null;
   knownActor: string | null;
-  /** False when the caller's per-IP budget was already charged for this request. */
-  chargeIp?: boolean;
 }): (url: string) => Promise<boolean> {
   return async (url) => {
     const host = new URL(url).host;
@@ -359,7 +364,7 @@ function fetchAdmission(input: {
       if ((await take(b.perKnownActor, `rl:${input.siteId}:ap-fetch-actor:${(await sha256Hex(input.knownActor)).slice(0, 32)}`)) === 'over') return false;
       return (await take(b.perHostKnown, `rl:${input.siteId}:ap-fetch-known:${host}`)) !== 'over';
     }
-    if (input.clientIp && input.chargeIp !== false && (await take(b.perIp, `rl:ap-fetch-ip:${ipBucket(input.clientIp)}`)) === 'over') return false;
+    if (input.clientIp && (await take(b.perIp, `rl:ap-fetch-ip:${ipBucket(input.clientIp)}`)) === 'over') return false;
     const siteUsed = await take(b.perSite, `rl:${input.siteId}:ap-fetch`);
     if (siteUsed === 'over') return false;
     const global = await take(b.global, 'rl:ap-fetch:global');
@@ -456,15 +461,6 @@ export async function handleInbox(input: {
   const isUnfollow = activity.type === 'Undo' && inner?.type === 'Follow' && objectId(inner.object) === self;
   const isActorDelete = activity.type === 'Delete' && objectId(activity.object) === actorId;
   const ip = input.clientIp && input.clientIp !== 'unknown' ? input.clientIp : null;
-  // An Undo / Delete of this shape is charged to the caller's per-IP budget
-  // BEFORE the follower lookup, and refused alike (503) when it is spent: the
-  // answer cannot depend on whether the named actor follows the site.
-  if ((isUnfollow || isActorDelete) && ip) {
-    const verdict = await consumeRateLimit(input.rateLimiter ?? undefined, `rl:ap-undo-ip:${ipBucket(ip)}`, UNDO_DELETE_PER_IP, 60);
-    if (verdict.status === 'block' || (verdict.status === 'unavailable' && input.failClosed)) {
-      return { status: 503, reason: 'FETCH_BUDGET', retryAfterSeconds: 60 };
-    }
-  }
   let action: InboxAction | null = null;
   let follower: { keyId: string | null } | null = null;
   if (activity.type === 'Follow' && objectId(activity.object) === self) action = 'follow';
@@ -474,10 +470,15 @@ export async function handleInbox(input: {
     // follower's is worth a key fetch.
     action = 'actor-deleted';
   }
+  // An Undo / Delete naming an actor who does not follow: nothing to do, no
+  // fetch, no budget (the inbox's per-IP limiter is the only bound). Account
+  // purges are broadcast to every known inbox, so this path must stay cheap.
+  // Accepted trade-off: the answers for followers (verification, budgets)
+  // can differ from this one, so an unverified Undo/Delete can reveal whether
+  // a public actor follows the site — low-sensitivity next to a working
+  // unfollow.
   if (!action) return { status: 202, handled: 'ignored' };
-  // From here on an Undo/Delete answers like an ignored one when it does not
-  // verify: a different answer only for followers would tell anyone who
-  // follows the site.
+  // An Undo/Delete that does not verify is ignored (202).
   const refuse = (reason: string): InboxOutcome => (action === 'follow' ? { status: 401, reason } : { status: 202, handled: 'ignored' });
 
   if (!isFetchableKeyId(actorId)) return refuse('ACTOR_MISMATCH');
@@ -501,16 +502,14 @@ export async function handleInbox(input: {
         // "Known" only when signed with the key stored at Follow time;
         // anything else naming a follower is unverified traffic.
         knownActor: follower && follower.keyId && follower.keyId === signature.keyId ? actorId : null,
-        // An Undo/Delete already paid its per-IP share above.
-        chargeIp: action === 'follow',
       }),
+      transientAsError: true,
     });
   } catch (err) {
-    // Retryable: the sender tries again later. For an Undo/Delete this is the
-    // same answer the per-IP refusal above gives any caller; a site or global
-    // refusal can only happen here, on the follower path (a weak oracle while
-    // those budgets are spent — documented).
+    // Retryable: the sender tries again later, so a real Undo is not lost to
+    // a spent budget or a remote that is briefly down.
     if (err instanceof FetchBudgetError) return { status: 503, reason: 'FETCH_BUDGET', retryAfterSeconds: 60 };
+    if (err instanceof TransientFetchError) return { status: 503, reason: 'KEY_FETCH_FAILED', retryAfterSeconds: 60 };
     throw err;
   }
   if (!signer) return refuse('UNKNOWN_ACTOR');
