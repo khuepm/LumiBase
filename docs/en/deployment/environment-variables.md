@@ -1,10 +1,10 @@
 ---
-version: 31
-lastUpdated: 2026-12-04T05:55:26.588Z
+version: 32
+lastUpdated: 2026-12-04T09:31:33.124Z
 sourceLang: en
-contentHash: 601017a5bc50b08f
-codeVerified: 2026-12-04T05:55:26.588Z
-codeVerifiedHash: 601017a5bc50b08f
+contentHash: efce746395d35a5d
+codeVerified: 2026-12-04T09:31:33.124Z
+codeVerifiedHash: efce746395d35a5d
 codeVerifiedClaims: 110
 ---
 
@@ -262,7 +262,7 @@ Large imports can trip the default budget. Raise `LUMIBASE_RATE_LIMIT_MAX` and p
 | `LUMIBASE_RATE_LIMIT_WINDOW_S` | ✗ | `60` | Window length in seconds. |
 | `LUMIBASE_RATE_LIMIT_DISABLED` | ✗ | (unset) | Set to `true` to disable the throttle entirely. |
 | `LUMIBASE_DELIVER_RATE_LIMIT` | ✗ | `1200` | Max requests per minute per client IP on the public Delivery API (`/api/v1/deliver/*`). `0` disables. See [Caching — penetration](../features/caching.md). |
-| `LUMIBASE_CHAT_AGENT_RATE_LIMIT` | ✗ | `600` | Max requests per minute per client IP on the public chat-agent routes (`/api/v1/chat-agent/slack/*`, `/api/v1/chat-agent/webhook/*`), checked before the integration is loaded or its signing secret decrypted. Keyed by IP only, so cycling site or integration ids shares one budget. Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Slack sends from shared addresses and retries unacknowledged deliveries; keep it generous. See [Chat agent](../features/chat-agent.md). |
+| `LUMIBASE_CHAT_AGENT_RATE_LIMIT` | ✗ | `600` | Max requests per minute per client IP on the public chat-agent routes (`/api/v1/chat-agent/slack/*`, `/api/v1/chat-agent/webhook/*`), checked before the integration is loaded or its signing secret decrypted. Keyed by IP only, so cycling site or integration ids shares one budget. Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Slack sends from shared addresses and retries unacknowledged deliveries; keep it generous. Skipped when the client IP is unknown (no shared bucket for unresolved clients); behind a reverse proxy the limit is per proxy address unless the proxy is trusted. See [Chat agent](../features/chat-agent.md). |
 | `LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS` | ✗ | `300` | Window for aggregating `chat_agent_signature_rejected` audit rows per integration and reason: the first rejection, then the 10th, 100th, … write a row with a count. `0` writes a row for every rejection. Range `0`–`86400`; invalid values fall back to the default. |
 | `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT` | ✗ | `600` | Max requests per minute per client IP on the public deployment webhook (`/api/v1/deployments/webhook/*`), checked before the site's webhook secret is read (#867). Keyed by IP only, so cycling site ids shares one budget. Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. See [Deployment integrations](../features/deployment-integrations.md). |
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Max requests per minute per client IP per site on `/api/v1/ai/*`, checked before authentication (#564). Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables; skipped when the client IP is unknown. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |

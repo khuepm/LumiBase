@@ -1,13 +1,13 @@
 ---
-version: 4
-lastUpdated: 2026-12-04T05:55:23.160Z
+version: 5
+lastUpdated: 2026-12-04T09:31:23.764Z
 sourceLang: en
 translatedFrom: en
-sourceHash: c32a8e3696b8779c
+sourceHash: 339188f089a72351
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T05:55:23.160Z
-codeVerifiedHash: c32a8e3696b8779c
+codeVerified: 2026-12-04T09:31:23.764Z
+codeVerifiedHash: 339188f089a72351
 codeVerifiedClaims: 18
 ---
 
@@ -127,6 +127,10 @@ cũ ngừng xác minh được ngay.
   request mỗi phút mỗi IP; `0` là tắt). Vượt ngưỡng thì trả
   `429 RATE_LIMITED` kèm `Retry-After`. Slack gửi từ một nhóm địa chỉ dùng
   chung và gửi lại khi chưa được xác nhận, nên hãy để giới hạn rộng rãi.
+  Khi không biết IP client, bộ giới hạn được bỏ qua, để các client không xác
+  định được không dùng chung một bucket mà traffic rác có thể làm đầy; phần gộp
+  audit bên dưới vẫn chặn trên số dòng. Đứng sau reverse proxy thì giới hạn
+  tính theo địa chỉ của proxy, trừ khi proxy được tin cậy để chuyển tiếp IP client.
 - Chữ ký sai được trả `401` và ghi vào audit log
   (`chat_agent_signature_rejected`). Các dòng được gộp theo integration, lý do
   và cửa sổ (`LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS`, mặc định 300 giây):

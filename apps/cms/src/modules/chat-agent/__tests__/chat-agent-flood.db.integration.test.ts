@@ -60,7 +60,7 @@ describe.skipIf(!hasDbIntegrationUrl)('F5 chat-agent signature flood — DB inte
     const hono = new Hono<AppEnv>();
     hono.use('*', async (c, next) => {
       c.set('db', db);
-      c.set('ip', ip);
+      if (ip) c.set('ip', ip);
       c.set('runtime', { cache, rateLimiter } as never);
       if (c.req.path.startsWith('/api/v1/chat-agent/integrations')) {
         c.set('siteId', SITE);
@@ -200,6 +200,23 @@ describe.skipIf(!hasDbIntegrationUrl)('F5 chat-agent signature flood — DB inte
     expect(getRow).toHaveBeenCalledTimes(3);
     // Another client IP has its own budget.
     expect((await slackChallenge({ ip: '203.0.113.77', env })).status).toBe(200);
+  });
+
+  it.each([
+    ['unknown', 'unknown'],
+    ['missing', ''],
+  ])('client IP %s: the IP limit is skipped (no shared bucket), the audit rows stay bounded', async (_label, ip) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const env = { LUMIBASE_CHAT_AGENT_RATE_LIMIT: '3' };
+    for (let i = 0; i < 25; i++) {
+      // Every forged request is still answered 401, never 429: unresolved
+      // clients do not share one bucket that junk traffic could fill.
+      expect((await slackChallenge({ ip, secret: 'forged-secret-00000000000000000', env })).status).toBe(401);
+    }
+    // A correctly signed delivery from an unresolved client still goes through.
+    expect((await slackChallenge({ ip, env })).status).toBe(200);
+    // 25 rejections → rows at 1 and 10 only (aggregated per integration).
+    expect(await rejectionRows()).toHaveLength(2);
   });
 
   it('limiter unavailable: fails open by default, 503 with LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true', async () => {

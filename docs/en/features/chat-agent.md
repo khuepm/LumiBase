@@ -1,10 +1,10 @@
 ---
-version: 4
-lastUpdated: 2026-12-04T05:55:23.160Z
+version: 5
+lastUpdated: 2026-12-04T09:31:23.764Z
 sourceLang: en
-contentHash: c32a8e3696b8779c
-codeVerified: 2026-12-04T05:55:23.160Z
-codeVerifiedHash: c32a8e3696b8779c
+contentHash: 339188f089a72351
+codeVerified: 2026-12-04T09:31:23.764Z
+codeVerifiedHash: 339188f089a72351
 codeVerifiedClaims: 18
 ---
 
@@ -124,6 +124,10 @@ and the old one stops verifying at once.
   requests per minute per IP; `0` disables it). Over it the answer is
   `429 RATE_LIMITED` with `Retry-After`. Slack sends from a shared pool of
   addresses and retries an unacknowledged delivery, so keep the limit generous.
+  When the client IP is unknown the limiter is skipped, so unresolved clients
+  never share one bucket that junk traffic could fill; the audit aggregation
+  below still bounds the rows. Behind a reverse proxy the limit applies per
+  proxy address unless the proxy is trusted to forward the client IP.
 - A failed signature is answered with `401` and written to the audit log
   (`chat_agent_signature_rejected`). Rows are aggregated per integration,
   reason and window (`LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS`, default 300 s):

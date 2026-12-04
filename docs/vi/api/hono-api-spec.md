@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 69
-lastUpdated: 2026-12-04T05:55:23.358Z
+version: 70
+lastUpdated: 2026-12-04T09:31:28.372Z
 sourceLang: en
 translatedFrom: en
-sourceHash: bedfe7aebfd21174
+sourceHash: 52aad6198a61702a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T05:55:23.358Z
-codeVerifiedHash: bedfe7aebfd21174
+codeVerified: 2026-12-04T09:31:28.372Z
+codeVerifiedHash: 52aad6198a61702a
 codeVerifiedClaims: 772
 ---
 
@@ -1801,7 +1801,8 @@ tắt, khác provider hoặc thuộc site khác), `500 SECRET_UNAVAILABLE`.
 Mọi request chat-agent public đi qua bộ giới hạn theo IP client trước
 (`LUMIBASE_CHAT_AGENT_RATE_LIMIT`, mặc định 600 req/phút, khoá chỉ theo IP): vượt
 ngưỡng thì route trả `429 RATE_LIMITED` kèm `Retry-After` trước khi nạp integration
-hay giải mã secret; khi bộ giới hạn lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`
+hay giải mã secret (bỏ qua khi không biết IP client; tính theo địa chỉ proxy khi đứng sau
+reverse proxy không được tin cậy); khi bộ giới hạn lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`
 (`503 RATE_LIMIT_UNAVAILABLE` khi là `true`). Chữ ký bị từ chối được ghi audit theo
 integration, lý do và cửa sổ (`LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS`, mặc định
 300): lần từ chối đầu tiên rồi lần thứ 10, 100, … ghi một dòng

@@ -1,10 +1,10 @@
 ---
-version: 70
-lastUpdated: 2026-12-04T05:55:23.358Z
+version: 71
+lastUpdated: 2026-12-04T09:31:28.372Z
 sourceLang: en
-contentHash: bedfe7aebfd21174
-codeVerified: 2026-12-04T05:55:23.358Z
-codeVerifiedHash: bedfe7aebfd21174
+contentHash: 52aad6198a61702a
+codeVerified: 2026-12-04T09:31:28.372Z
+codeVerifiedHash: 52aad6198a61702a
 codeVerifiedClaims: 772
 ---
 
@@ -2041,7 +2041,8 @@ or other-site integration), `500 SECRET_UNAVAILABLE`.
 Every public chat-agent request first passes a per-client-IP limiter
 (`LUMIBASE_CHAT_AGENT_RATE_LIMIT`, default 600 req/min, keyed by IP only): over it
 the route answers `429 RATE_LIMITED` with `Retry-After` before the integration is
-loaded or its secret decrypted; a limiter outage follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`
+loaded or its secret decrypted (skipped when the client IP is unknown; per proxy address
+behind an untrusted reverse proxy); a limiter outage follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`
 (`503 RATE_LIMIT_UNAVAILABLE` when `true`). Rejected signatures are audited per
 integration, reason and window (`LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS`, default
 300): the first and then the 10th, 100th, … rejection write a
