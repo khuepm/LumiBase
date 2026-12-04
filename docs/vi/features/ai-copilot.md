@@ -1,16 +1,16 @@
 ---
-version: 9
-lastUpdated: 2026-11-29T16:54:28.024Z
+version: 10
+lastUpdated: 2026-12-04T03:07:45.083Z
 sourceLang: vi
 translatedFrom: en
 sourceHash: ecc8983d3122446b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T16:54:28.024Z
-codeVerifiedHash: ee507e2dd037cec2
-codeVerifiedClaims: 30
+codeVerified: 2026-12-04T03:07:45.083Z
+codeVerifiedHash: 5360c22fbc0053a7
+codeVerifiedClaims: 32
 
-contentHash: ee507e2dd037cec2
+contentHash: 5360c22fbc0053a7
 ---
 
 # AI Copilot (HITL)
@@ -113,6 +113,8 @@ Request: `{ "message": string }` (1-2000 chars sau trim).
 Response 200: `{ "data": { "status": "executed" | "pending_approval" | "denied", "data"?, "approvalId"?, "message"? } }`.
 
 Response 400: validation error.
+
+Response 403 `FORBIDDEN`: trả về trước khi đọc body, trước khi ghi gì và trước khi gọi model, khi caller là publishable API key (`lbk_pub_…`) hay một session audience `frontend`, khi principal không resolve được cho site (không phải thành viên, user không active, key đã thu hồi), hoặc khi role không cấp permission nào (`apps/cms/src/services/copilot-chat-authorization.ts`). Một quyền bất kỳ, ví dụ đọc một collection, là đủ; mỗi tool vẫn do harness kiểm tra riêng. Worker của `Prefer: respond-async` kiểm tra lại cùng điều kiện khi nhận job.
 
 ### `GET /api/v1/ai/approvals`
 
