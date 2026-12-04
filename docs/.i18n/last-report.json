@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-29T17:05:16.654Z",
+  "generatedAt": "2026-12-04T13:45:45.379Z",
   "mode": "preserve-only",
   "effectiveMode": "preserve-only",
   "engine": "claude",
@@ -8,8 +8,8 @@
     "translated": 0,
     "preserved": 0,
     "conflicts": 0,
-    "upToDate": 220,
-    "planned": 0
+    "upToDate": 219,
+    "planned": 5
   },
   "actions": [
     {
@@ -26,13 +26,13 @@
     },
     {
       "rel": "README.md",
-      "type": "up-to-date",
-      "reason": "in sync",
+      "type": "translate",
+      "reason": "source changed since last sync",
       "enLang": "en",
       "viLang": "vi",
       "sourceLocale": "vi",
       "targetLocale": "en",
-      "willTranslate": false,
+      "willTranslate": true,
       "preservedTo": null,
       "missingPlaceholders": 0
     },
@@ -146,13 +146,13 @@
     },
     {
       "rel": "ai-skills.md",
-      "type": "up-to-date",
-      "reason": "in sync",
+      "type": "translate",
+      "reason": "source changed since last sync",
       "enLang": "en",
       "viLang": "vi",
       "sourceLocale": "en",
       "targetLocale": "vi",
-      "willTranslate": false,
+      "willTranslate": true,
       "preservedTo": null,
       "missingPlaceholders": 0
     },
@@ -878,13 +878,13 @@
     },
     {
       "rel": "data-model.md",
-      "type": "up-to-date",
-      "reason": "in sync",
+      "type": "translate",
+      "reason": "source changed since last sync",
       "enLang": "en",
       "viLang": "vi",
       "sourceLocale": "en",
       "targetLocale": "vi",
-      "willTranslate": false,
+      "willTranslate": true,
       "preservedTo": null,
       "missingPlaceholders": 0
     },
@@ -1177,6 +1177,18 @@
       "missingPlaceholders": 0
     },
     {
+      "rel": "features/backend-templates.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
       "rel": "features/bookmarks-presets.md",
       "type": "up-to-date",
       "reason": "in sync",
@@ -1202,6 +1214,18 @@
     },
     {
       "rel": "features/cdc-change-feed.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
+      "rel": "features/chat-agent.md",
       "type": "up-to-date",
       "reason": "in sync",
       "enLang": "en",
@@ -1897,6 +1921,18 @@
       "missingPlaceholders": 0
     },
     {
+      "rel": "features/studio-dashboard.md",
+      "type": "translate",
+      "reason": "source changed since last sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": true,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
       "rel": "features/studio-intent-links.md",
       "type": "up-to-date",
       "reason": "in sync",
@@ -2066,13 +2102,13 @@
     },
     {
       "rel": "mcp/index.md",
-      "type": "up-to-date",
-      "reason": "in sync",
+      "type": "translate",
+      "reason": "source changed since last sync",
       "enLang": "en",
       "viLang": "vi",
       "sourceLocale": "vi",
       "targetLocale": "en",
-      "willTranslate": false,
+      "willTranslate": true,
       "preservedTo": null,
       "missingPlaceholders": 0
     },
@@ -2582,6 +2618,18 @@
     },
     {
       "rel": "tutorials/astro-starter.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
+      "rel": "tutorials/backend-template-blog.md",
       "type": "up-to-date",
       "reason": "in sync",
       "enLang": "en",

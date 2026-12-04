@@ -1,6 +1,6 @@
 import { users, userSites, scopeSite } from '@lumibase/database';
 import { and, eq, ne } from 'drizzle-orm';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { nanoid } from 'nanoid';
 import { inviteRefusalMessage, inviteUserToSite } from '../modules/email-identity/invite';
@@ -20,9 +20,23 @@ import {
   type GrantAction,
 } from '../services/auth/realm-access';
 import { bumpPermissionVersion } from '../services/permission-invalidation';
+import {
+  checkMemberChange,
+  delegationTier,
+  memberRanks,
+  roleBelongsToSite,
+  DELEGATION_MESSAGES,
+  DELEGATION_STATUS,
+  type DelegationRefusal,
+} from '../services/site-member-delegation';
+import { systemDbFor } from '../middleware/db';
 
 export const usersRouter = new Hono<AppEnv>();
 usersRouter.use('*', requireSiteAdmin());
+
+function refuse(c: Context<AppEnv>, code: DelegationRefusal) {
+  return c.json({ errors: [{ code, message: DELEGATION_MESSAGES[code] }] }, DELEGATION_STATUS[code]);
+}
 
 // List users belonging to the active site
 usersRouter.get('/', async (c) => {
@@ -45,7 +59,20 @@ usersRouter.get('/', async (c) => {
     .innerJoin(userSites, eq(users.id, userSites.userId))
     .where(eq(userSites.siteId, siteId));
 
-  return c.json({ data });
+  // #1067: tell the Studio who outranks a site-scoped admin, so it can show
+  // the organization role and not offer changes the API would refuse.
+  const ranks = await memberRanks(systemDbFor(c), siteId, data.map((u) => u.id));
+  const siteScoped = (await delegationTier(c)) === 'site';
+  return c.json({
+    data: data.map((u) => {
+      const rank = ranks.get(u.id);
+      return {
+        ...u,
+        organizationRole: rank?.organizationRole ?? null,
+        manageable: !(siteScoped && rank?.outranksSite),
+      };
+    }),
+  });
 });
 
 // ── Subscriber content access ───────────────────────────────────────────
@@ -170,6 +197,11 @@ usersRouter.post('/invite', async (c) => {
   }
   const input = parsed.data;
 
+  // #1067: only one of this site's roles — never another site's.
+  if (input.roleId !== undefined && !(await roleBelongsToSite(systemDbFor(c), siteId, input.roleId))) {
+    return refuse(c, 'ROLE_NOT_IN_SITE');
+  }
+
   // #794: identity-aware, case-insensitive lookup + atomic membership bind.
   const invited = await inviteUserToSite(db, { siteId, email: input.email, roleId: input.roleId });
   if (!invited.ok) {
@@ -227,6 +259,20 @@ usersRouter.patch('/:id', async (c) => {
     return c.json({ errors: [{ code: 'NOT_FOUND' }] }, 404);
   }
 
+  // #1067: stay within the actor's scope. The Studio sends the unchanged
+  // status with every save, so only an actual change counts.
+  let statusChange = false;
+  if (input.status !== undefined) {
+    const [current] = await db.select({ status: users.status }).from(users).where(eq(users.id, id)).limit(1);
+    statusChange = current?.status !== input.status;
+  }
+  const refusal = await checkMemberChange(c, {
+    targetUserId: id,
+    roleId: input.roleId,
+    statusChange,
+  });
+  if (refusal) return refuse(c, refusal);
+
   if (input.roleId !== undefined) {
     await db.update(userSites)
       .set({ roleId: input.roleId })
@@ -259,6 +305,9 @@ usersRouter.delete('/:id', async (c) => {
   const siteId = c.get('siteId');
   const db = c.get('db');
 
+  const refusal = await checkMemberChange(c, { targetUserId: id });
+  if (refusal) return refuse(c, refusal);
+
   const [row] = await db.delete(userSites)
     .where(and(eq(userSites.siteId, siteId), eq(userSites.userId, id)))
     .returning();
@@ -282,6 +331,9 @@ usersRouter.post('/:id/impersonate', async (c) => {
   if (!row) {
     return c.json({ errors: [{ code: 'NOT_FOUND' }] }, 404);
   }
+
+  const refusal = await checkMemberChange(c, { targetUserId: id });
+  if (refusal) return refuse(c, refusal);
 
   // Generate an impersonation token (mock implementation)
   const token = `impersonate_${nanoid()}`;

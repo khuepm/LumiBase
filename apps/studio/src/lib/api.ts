@@ -31,8 +31,18 @@ export function getActiveSite(): string {
   return localStorage.getItem(STORAGE_KEY.site) || DEFAULT_DEV_SITE;
 }
 
+/** Fired on `window` when this tab changes the active site (other tabs get a `storage` event). */
+export const ACTIVE_SITE_EVENT = 'lumibase:active-site';
+export const ACTIVE_SITE_STORAGE_KEY = STORAGE_KEY.site;
+
 export function setActiveSite(siteId: string): void {
+  const previous = localStorage.getItem(STORAGE_KEY.site);
   localStorage.setItem(STORAGE_KEY.site, siteId);
+  if (previous !== siteId && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    try {
+      window.dispatchEvent(new CustomEvent(ACTIVE_SITE_EVENT, { detail: { siteId } }));
+    } catch { /* environments without CustomEvent */ }
+  }
 }
 
 /** Routing hint only. The server still verifies the refresh token and its site.

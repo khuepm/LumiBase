@@ -1,3 +1,4 @@
+import { RouteErrorScreen } from './components/route-error-screen';
 import {
   createRootRoute,
   createRoute,
@@ -42,11 +43,13 @@ const ItemDetailPage = lazy(() => import('./modules/content/item-detail').then((
 const IntentPage = lazy(() => import('./modules/intents/intent-page').then((m) => ({ default: m.IntentPage })));
 const ItemsListPage = lazy(() => import('./modules/content/items-list').then((m) => ({ default: m.ItemsListPage })));
 const ReviewQueuePage = lazy(() => import('./modules/editorial/review-queue').then((m) => ({ default: m.ReviewQueuePage })));
+const HomeDashboardPage = lazy(() => import('./modules/home/dashboard-page').then((m) => ({ default: m.HomeDashboardPage })));
 const ReleasesPage = lazy(() => import('./modules/editorial/releases-page').then((m) => ({ default: m.ReleasesPage })));
 const PagesListPage = lazy(() => import('./modules/pages/pages-list').then((m) => ({ default: m.PagesListPage })));
 const PageComposerPage = lazy(() => import('./modules/pages/page-composer').then((m) => ({ default: m.PageComposerPage })));
 const CollectionsListPage = lazy(() => import('./modules/data-model/list').then((m) => ({ default: m.CollectionsListPage })));
 const McpSetupPage = lazy(() => import('./modules/data-model/mcp-setup').then((m) => ({ default: m.McpSetupPage })));
+const TemplatesPage = lazy(() => import('./modules/data-model/templates/page').then((m) => ({ default: m.TemplatesPage })));
 const CollectionDetailPage = lazy(() => import('./modules/data-model/detail').then((m) => ({ default: m.CollectionDetailPage })));
 const CollectionWizardPage = lazy(() => import('./modules/data-model/wizard').then((m) => ({ default: m.CollectionWizardPage })));
 const FilesPage = lazy(() => import('./modules/files').then((m) => ({ default: m.FilesPage })));
@@ -525,6 +528,19 @@ const contentReviewsRoute = createRoute({
   component: withSuspense(ReviewQueuePage),
 });
 
+// Studio home dashboard (#691).
+const homeDashboardRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/dashboard',
+  component: withSuspense(HomeDashboardPage),
+});
+
+const adminPathHomeDashboardRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/$adminPath/dashboard',
+  component: withSuspense(HomeDashboardPage),
+});
+
 // Content releases with the pre-publish validation summary (#692).
 const releasesRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
@@ -619,6 +635,12 @@ const dataModelMcpSetupRoute = createRoute({
   component: withSuspense(McpSetupPage),
 });
 
+const dataModelTemplatesRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/data-model/templates',
+  component: withSuspense(TemplatesPage),
+});
+
 const dataModelDetailRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/data-model/$name',
@@ -641,6 +663,12 @@ const adminPathDataModelMcpSetupRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/$adminPath/data-model/mcp-setup',
   component: withSuspense(McpSetupPage),
+});
+
+const adminPathDataModelTemplatesRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/$adminPath/data-model/templates',
+  component: withSuspense(TemplatesPage),
 });
 
 const adminPathDataModelDetailRoute = createRoute({
@@ -1478,6 +1506,7 @@ const routeTree = rootRoute.addChildren([
     contentCollectionRoute,
     contentReviewsRoute,
     releasesRoute,
+    homeDashboardRoute,
     pagesRoute,
     pageComposerRoute,
     contentItemRoute,
@@ -1485,6 +1514,7 @@ const routeTree = rootRoute.addChildren([
     dataModelRoute,
     dataModelNewRoute,
     dataModelMcpSetupRoute,
+    dataModelTemplatesRoute,
     dataModelDetailRoute,
     filesRoute,
     settingsRoute.addChildren([
@@ -1567,6 +1597,7 @@ const routeTree = rootRoute.addChildren([
     adminPathContentCollectionRoute,
     adminPathContentReviewsRoute,
     adminPathReleasesRoute,
+    adminPathHomeDashboardRoute,
     adminPathPagesRoute,
     adminPathPageComposerRoute,
     adminPathContentItemRoute,
@@ -1574,6 +1605,7 @@ const routeTree = rootRoute.addChildren([
     adminPathDataModelRoute,
     adminPathDataModelNewRoute,
     adminPathDataModelMcpSetupRoute,
+    adminPathDataModelTemplatesRoute,
     adminPathDataModelDetailRoute,
     adminPathFilesRoute,
     adminPathSettingsRoute.addChildren([
@@ -1649,7 +1681,8 @@ const routeTree = rootRoute.addChildren([
   ]),
 ]);
 
-export const router = createRouter({ routeTree, rewrite: adminBaseRewrite });
+// A route that throws shows a "Try again" screen, never a blank page (#694).
+export const router = createRouter({ routeTree, rewrite: adminBaseRewrite, defaultErrorComponent: RouteErrorScreen });
 
 declare module '@tanstack/react-router' {
   interface Register {
