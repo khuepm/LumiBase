@@ -1,11 +1,11 @@
 ---
-version: 69
-lastUpdated: 2026-12-04T03:07:45.479Z
+version: 71
+lastUpdated: 2026-12-04T09:31:28.372Z
 sourceLang: en
-contentHash: a4769ee00f8a06e0
-codeVerified: 2026-12-04T03:07:45.479Z
-codeVerifiedHash: a4769ee00f8a06e0
-codeVerifiedClaims: 766
+contentHash: 52aad6198a61702a
+codeVerified: 2026-12-04T09:31:28.372Z
+codeVerifiedHash: 52aad6198a61702a
+codeVerifiedClaims: 772
 ---
 
 # Hono API Specification — LumiBase
@@ -2038,6 +2038,16 @@ with `X-Lumibase-Timestamp`. Both refuse a timestamp more than 300 s away.
 Errors: `401 INVALID_SIGNATURE`, `403 WRONG_WORKSPACE` (Slack `team_id` differs),
 `403 USER_NOT_LINKED` (webhook), `404 NOT_FOUND` (unknown, disabled, other-provider
 or other-site integration), `500 SECRET_UNAVAILABLE`.
+Every public chat-agent request first passes a per-client-IP limiter
+(`LUMIBASE_CHAT_AGENT_RATE_LIMIT`, default 600 req/min, keyed by IP only): over it
+the route answers `429 RATE_LIMITED` with `Retry-After` before the integration is
+loaded or its secret decrypted (skipped when the client IP is unknown; per proxy address
+behind an untrusted reverse proxy); a limiter outage follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`
+(`503 RATE_LIMIT_UNAVAILABLE` when `true`). Rejected signatures are audited per
+integration, reason and window (`LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS`, default
+300): the first and then the 10th, 100th, … rejection write a
+`chat_agent_signature_rejected` row with `metadata.rejection.count`; the metric
+`lumibase_chat_agent_signature_rejections_total` has the exact total.
 
 ---
 

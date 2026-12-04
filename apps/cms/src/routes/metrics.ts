@@ -174,6 +174,19 @@ export const aiDecisionRefusalsTotal = new Counter({
   registers: [register],
 });
 
+/**
+ * Rejected signatures on the public chat-agent routes (#711), by provider,
+ * reason and audit disposition (`written` / `suppressed` / `unbounded`, as for
+ * decision refusals). Audit rows are aggregated per integration and window, so
+ * this counter carries the exact total.
+ */
+export const chatAgentSignatureRejectionsTotal = new Counter({
+  name: 'lumibase_chat_agent_signature_rejections_total',
+  help: 'Rejected request signatures on the public chat-agent routes, by provider, reason and audit disposition',
+  labelNames: ['provider', 'reason', 'audit'] as const,
+  registers: [register],
+});
+
 /** Requests answered 429 by the per-IP limiter on /api/v1/ai/* (#564). */
 export const aiIpRateLimitedTotal = new Counter({
   name: 'lumibase_ai_ip_rate_limited_total',
