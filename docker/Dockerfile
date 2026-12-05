@@ -5,7 +5,7 @@
 # stays for readers and for Dependabot, which bumps tag and digest together
 # (.github/dependabot.yml). Digests are of the multi-arch index, so amd64 and
 # arm64 builds both resolve from them.
-FROM node:22-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS builder
+FROM node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS builder
 RUN corepack enable && corepack prepare pnpm@9.12.0 --activate
 WORKDIR /app
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
@@ -57,7 +57,7 @@ RUN pnpm --filter @lumibase/studio build
 #   PostgreSQL/Redis), so `docker run --read-only` works. /tmp is the only
 #   path worth mounting as tmpfs, for third-party code that asks os.tmpdir().
 #   See docs/en/deployment/docker.md "Hardened image".
-FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:f991e86a080567b6ab7c3392e36f7a0a4f9300639e526b48ee81b92d523af62e AS runtime
+FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:c73ddeb03e1dc2d579aa111c83d6699c6b8b487e35c0c631d4a3a20229fc25ee AS runtime
 ARG LUMIBASE_GIT_SHA
 LABEL org.opencontainers.image.title="lumibase-cms" \
       org.opencontainers.image.description="LumiBase CMS API + Studio (Node/Docker runtime)" \

@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 67
-lastUpdated: 2026-12-01T01:39:10.059Z
+version: 71
+lastUpdated: 2026-12-04T13:46:12.915Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ec2ac0ecfeb9a915
+sourceHash: 835ceaaa5f207da9
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-01T01:39:10.059Z
-codeVerifiedHash: ec2ac0ecfeb9a915
-codeVerifiedClaims: 766
+codeVerified: 2026-12-04T13:46:12.915Z
+codeVerifiedHash: 835ceaaa5f207da9
+codeVerifiedClaims: 778
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1137,7 +1137,7 @@ X-Lumi-Site: <siteId>
 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
-| `POST` | `/api/v1/ai/chat` | Gửi câu lệnh ngôn ngữ tự nhiên tới AI Copilot |
+| `POST` | `/api/v1/ai/chat` | Gửi câu lệnh ngôn ngữ tự nhiên tới AI Copilot. `403 FORBIDDEN` trước khi đọc body với publishable API key, session audience `frontend`, principal không resolve được và role không có permission nào. `429` / `503` từ quota generation theo site (bên dưới), từ chối trước khi lưu lượt |
 | `GET` | `/api/v1/ai/approvals` | Liệt kê các phê duyệt HITL đang chờ |
 | `POST` | `/api/v1/ai/approvals/:id/decide` | Phê duyệt hoặc từ chối một hành động đang chờ |
 | `GET` | `/api/v1/ai/conversations` | Liệt kê lịch sử hội thoại |
@@ -1162,6 +1162,8 @@ X-Lumi-Site: <siteId>
 | `POST` | `/api/v1/ai/automation/actions/:id/feedback` | Accept / override / reject quyết định đằng sau một hành động (admin) |
 | `POST` | `/api/v1/ai/automation/actions/:id/revert` | Khôi phục giá trị trước một hành động đã áp dụng (admin) |
 | `GET` | `/api/v1/ai/automation/metrics?from=&to=` | Precision và coverage ở chế độ shadow trong vùng tự động (admin) |
+
+**Quota generation.** Mọi lệnh gọi generation trả phí ngoài decision — lượt Copilot (`POST /api/v1/ai/chat`, đồng bộ và async), các skill generation từ Copilot, MCP `tools/call` và agent run, `POST /api/v1/intents/compile`, `POST /api/v1/agent/constitution/compile` và LLM judge (`POST /api/v1/agent/constitution/:id/dry-run` trả lời từ chối bằng cùng `429`/`503`; trong publish gate nó vẫn là lỗi evaluator chặn, fail closed) — đều bị tính vào quota theo site trước khi gọi provider: số lệnh gọi mỗi site mỗi giờ (`AI_SITE_REQUESTS_PER_HOUR`, mặc định 300), số lệnh gọi mỗi user hoặc API key trên mỗi site mỗi giờ (`AI_PRINCIPAL_REQUESTS_PER_HOUR`, mặc định 120), số lệnh gọi đang chạy (`AI_SITE_MAX_CONCURRENT`, mặc định 4) và số token ước lượng mỗi ngày UTC (`AI_SITE_TOKENS_PER_DAY`, mặc định 5.000.000, quyết toán theo usage provider trả về). Site có thể siết các giới hạn này qua setting `aiGeneration`, không thể nâng lên. Vượt giới hạn → `429 AI_GENERATION_QUOTA_EXCEEDED` / `AI_GENERATION_PRINCIPAL_QUOTA_EXCEEDED` / `AI_GENERATION_CONCURRENCY_LIMITED` / `AI_GENERATION_BUDGET_EXCEEDED` kèm `Retry-After` (và `retryAfterSeconds` trong lỗi); không dùng được bộ đếm → `503 AI_GENERATION_QUOTA_UNAVAILABLE` (fail closed). Trên MCP và trong agent run, lý do từ chối là `code` của kết quả tool. Bộ đếm tách riêng với quota decision, và decision không bị tính ở đây. Không cấu hình provider (`echo`): không tính gì.
 
 **Request chat:**
 ```json
@@ -1789,7 +1791,7 @@ Public (không session; xác minh chữ ký; site và integration nằm trong pa
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/events` | Slack Events API: `url_verification`; `app_mention` → một lượt với tư cách user đã liên kết, trả lời trong thread (`chat.postMessage`, bot token). Phản hồi ngay; idempotent theo `event_id` |
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/commands` | Slash command → "Working on it…" (ephemeral), câu trả lời gửi qua `response_url` |
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/interactions` | Nút Approve / Reject → `POST /ai/approvals/:id/decide` với tư cách liên kết của người bấm |
-| `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/messages` | `{ userId, text, threadId? }` → kết quả Copilot đồng bộ (`+ threadId`). `X-Lumibase-Delivery` (tuỳ chọn) làm request idempotent (`409 DUPLICATE_DELIVERY`) |
+| `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/messages` | `{ userId, text, threadId? }` → kết quả Copilot đồng bộ (`+ threadId`). Cùng một request đã ký gửi lại nhận `409 DUPLICATE_DELIVERY`; `X-Lumibase-Delivery` (tuỳ chọn) cũng chống trùng một lần retry được ký lại |
 | `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/approvals/:approvalId/decide` | `{ userId, decision: approved\|rejected }` → quyết định với tư cách user đã liên kết |
 
 Chữ ký: Slack `X-Slack-Signature: v0=hex(HMAC-SHA256(secret, "v0:" + ts + ":" + body))`
@@ -1798,6 +1800,16 @@ kèm `X-Lumibase-Timestamp`. Cả hai từ chối timestamp lệch quá 300 giâ
 Lỗi: `401 INVALID_SIGNATURE`, `403 WRONG_WORKSPACE` (`team_id` của Slack khác),
 `403 USER_NOT_LINKED` (webhook), `404 NOT_FOUND` (integration không tồn tại, đã
 tắt, khác provider hoặc thuộc site khác), `500 SECRET_UNAVAILABLE`.
+Mọi request chat-agent public đi qua bộ giới hạn theo IP client trước
+(`LUMIBASE_CHAT_AGENT_RATE_LIMIT`, mặc định 600 req/phút, khoá chỉ theo IP): vượt
+ngưỡng thì route trả `429 RATE_LIMITED` kèm `Retry-After` trước khi nạp integration
+hay giải mã secret (bỏ qua khi không biết IP client; tính theo địa chỉ proxy khi đứng sau
+reverse proxy không được tin cậy); khi bộ giới hạn lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`
+(`503 RATE_LIMIT_UNAVAILABLE` khi là `true`). Chữ ký bị từ chối được ghi audit theo
+integration, lý do và cửa sổ (`LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS`, mặc định
+300): lần từ chối đầu tiên rồi lần thứ 10, 100, … ghi một dòng
+`chat_agent_signature_rejected` có `metadata.rejection.count`; metric
+`lumibase_chat_agent_signature_rejections_total` giữ tổng chính xác.
 
 ---
 

@@ -1,5 +1,5 @@
 import { scrypt as nodeScrypt } from 'node:crypto';
-import { scrypt as scryptJs } from '@noble/hashes/scrypt';
+import { scrypt as scryptJs } from '@noble/hashes/scrypt.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   hashPassword,
