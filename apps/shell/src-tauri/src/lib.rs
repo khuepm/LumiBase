@@ -2,12 +2,15 @@
 //!
 //! The shell is a thin native wrapper around the LumiBase Studio SPA.
 //!
-//! Frontend delivery is **hybrid**:
-//! * The compiled Studio SPA is bundled into the app (`frontendDist`) and is what
-//!   loads first — instantly, and fully offline-capable.
-//! * On desktop release builds, once the window is up we probe the configured
-//!   remote Studio deployment; if it is reachable we navigate the webview there,
-//!   so the always-current hosted UI is used when online without any app update.
+//! Frontend delivery:
+//! * The compiled Studio SPA is bundled into the app (`frontendDist`) and is
+//!   what the app runs. On first launch it shows the onboarding (pick a
+//!   LumiBase server, then its admin path) before the sign-in screen.
+//! * A build may opt into a hosted Studio by setting `LUMIBASE_STUDIO_URL` at
+//!   build time: release builds then navigate there when it is reachable. This
+//!   is off by default — a hosted Studio is tied to one CMS, may sit behind an
+//!   access gateway, and keeps its private admin path off `/`, so jumping to it
+//!   skipped onboarding and left users on a page they could not use.
 //! * In `dev` the webview points at the Studio Vite dev server (port 2026) and
 //!   the remote upgrade is skipped.
 //!
@@ -76,8 +79,8 @@ pub fn run() {
                     });
                 }
 
-                // Hybrid: upgrade the bundled SPA to the hosted deployment when
-                // it is reachable. Release only — dev uses the Vite dev server.
+                // Opt-in hybrid: only when the build set LUMIBASE_STUDIO_URL.
+                // Release only — dev uses the Vite dev server.
                 #[cfg(not(debug_assertions))]
                 tauri::async_runtime::spawn(async move {
                     remote::upgrade_if_reachable(handle).await;
@@ -109,38 +112,42 @@ mod deep_link {
     }
 }
 
-/// Hybrid frontend delivery: prefer the hosted Studio deployment when online,
-/// fall back to the bundled assets when it is not. Compiled in debug builds
-/// (for type-checking) but only invoked from release builds, where dev's Vite
-/// server is not in play.
+/// Opt-in hybrid frontend delivery: when a build names a hosted Studio
+/// deployment, prefer it when online and fall back to the bundled assets when
+/// it is not. Compiled in debug builds (for type-checking) but only invoked
+/// from release builds, where dev's Vite server is not in play.
 #[cfg(desktop)]
 #[cfg_attr(debug_assertions, allow(dead_code))]
 mod remote {
     use std::time::Duration;
     use tauri::{AppHandle, Manager};
 
-    /// Production Studio deployment. Override at build time with
-    /// `LUMIBASE_STUDIO_URL` to target dev/staging/self-hosted, or set it empty
-    /// to force pure-bundled (never navigate away from the embedded assets).
-    const DEFAULT_STUDIO_URL: &str = "https://studio.lumibase.dev";
+    // No default. The production Studio used to be the default target, but a
+    // hosted Studio is bound to its own CMS and keeps its private admin path
+    // off `/` — navigating there bypassed onboarding and left the user on a
+    // "Not found" page (or an access gateway's login) they could not get past.
+    // The bundled SPA with onboarding is the default experience.
 
     /// How long to wait for the remote deployment before staying on bundled
     /// assets. Kept short so a slow network never leaves the user waiting.
     const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
     fn studio_url() -> Option<String> {
-        let configured = option_env!("LUMIBASE_STUDIO_URL").unwrap_or(DEFAULT_STUDIO_URL);
-        let trimmed = configured.trim();
+        let trimmed = option_env!("LUMIBASE_STUDIO_URL").unwrap_or("").trim();
         if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
+            return None;
         }
+        // The remote page holds the session, so it must arrive over TLS.
+        if !trimmed.starts_with("https://") {
+            log::error!("LUMIBASE_STUDIO_URL must be https://; serving bundled assets");
+            return None;
+        }
+        Some(trimmed.to_string())
     }
 
     pub async fn upgrade_if_reachable(app: AppHandle) {
         let Some(url) = studio_url() else {
-            log::info!("remote Studio disabled; serving bundled assets");
+            log::info!("no remote Studio configured; serving bundled assets");
             return;
         };
 
@@ -168,11 +175,16 @@ mod remote {
         }
     }
 
-    /// A remote deployment counts as reachable if it answers with any non-server
-    /// -error status within the timeout. A captive portal or offline network
-    /// fails the request and we quietly stay on the bundled SPA.
+    /// A remote deployment counts as reachable only if it answers 2xx within the
+    /// timeout. A 401/403 from an access gateway, a redirect to a login page, a
+    /// captive portal or an offline network all keep the bundled SPA (and its
+    /// onboarding), instead of stranding the user on a page they cannot use.
     async fn is_reachable(url: &str) -> bool {
-        let client = match reqwest::Client::builder().timeout(PROBE_TIMEOUT).build() {
+        let client = match reqwest::Client::builder()
+            .timeout(PROBE_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+        {
             Ok(client) => client,
             Err(error) => {
                 log::error!("failed to build probe client: {error}");
@@ -181,7 +193,7 @@ mod remote {
         };
 
         match client.get(url).send().await {
-            Ok(response) => !response.status().is_server_error(),
+            Ok(response) => response.status().is_success(),
             Err(error) => {
                 log::info!("remote Studio probe failed: {error}");
                 false

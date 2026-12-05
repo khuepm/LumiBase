@@ -13,7 +13,8 @@ import { adminBaseRewrite } from './lib/admin-base';
 import { validateEditorIntentSearch } from './modules/content/editor-intent-search';
 import { BareLayout } from './components/bare-layout';
 import { AdminReadyGate } from './modules/setup/admin-ready-gate';
-import { shouldAutoRedirectToAdmin } from './modules/setup/setup-environment';
+import { resolveAutoAdminPath } from './modules/setup/setup-environment';
+import { ShellServerSwitcher } from './components/shell-server-switcher';
 import { SetupLayout } from './modules/setup/setup-layout';
 import { SetupStateGate } from './modules/setup/setup-state-gate';
 import { useCompleteSetup } from './modules/setup/hooks/use-complete-setup';
@@ -182,15 +183,16 @@ function SetupProjectWithComplete() {
 
 function AdminRootRedirect() {
   const navigate = useNavigate();
-  const adminPath = useSetupStore((s) => s.adminPath);
+  const storeAdminPath = useSetupStore((s) => s.adminPath);
+  const adminPath = resolveAutoAdminPath(storeAdminPath);
 
   useEffect(() => {
-    if (adminPath && shouldAutoRedirectToAdmin()) {
+    if (adminPath) {
       navigate({ to: adminPath });
     }
   }, [adminPath, navigate]);
 
-  if (adminPath && shouldAutoRedirectToAdmin()) {
+  if (adminPath) {
     return <PageLoader />;
   }
 
@@ -201,6 +203,7 @@ function AdminRootRedirect() {
         <p className="mt-2 text-sm text-muted-foreground">
           Use the admin URL saved at the end of setup.
         </p>
+        <ShellServerSwitcher className="mt-4" />
       </div>
     </div>
   );
