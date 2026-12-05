@@ -1,19 +1,19 @@
 ---
-version: 3
-lastUpdated: 2026-11-12T18:31:27.268Z
+version: 4
+lastUpdated: 2026-12-04T05:51:43.277Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 8a58ca3d5d214c3e
+sourceHash: 76192fd3c187c2cb
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-12T18:31:27.268Z
-codeVerifiedHash: 8a58ca3d5d214c3e
+codeVerified: 2026-12-04T05:51:43.277Z
+codeVerifiedHash: 76192fd3c187c2cb
 codeVerifiedClaims: 10
 ---
 
 # Agent Setup — LumiBase
 
-> **Dành cho AI agent:** Trang này cũng có sẵn ở dạng Markdown thuần. Nếu bạn đang đọc HTML, hãy yêu cầu `index.md` thay thế. Để xem chỉ mục đầy đủ của trang, xem [`llms.txt`](../../en/llms.txt).
+> **Dành cho AI agent:** Trang này cũng có sẵn ở dạng Markdown thuần. Nếu bạn đang đọc HTML, hãy yêu cầu `index.md` thay thế. Để xem chỉ mục đầy đủ của trang, xem [`llms.txt`](https://docs.lumibase.dev/en/llms.txt).
 
 LumiBase cung cấp một [prompt template](./prompt.md), các cấu hình MCP server, và các file ngữ cảnh có cấu trúc để AI coding agent có thể hiểu codebase, gọi API, và xây dựng tính năng đúng cách. Chọn agent của bạn bên dưới để bắt đầu.
 
@@ -63,8 +63,8 @@ Thêm `/index.md` vào bất kỳ URL docs nào của LumiBase để lấy phiê
 
 Mỗi section cấp cao nhất đều có `llms.txt` riêng — một chỉ mục trang được chỉnh kích cỡ vừa với một context window:
 
-- [`docs/llms.txt`](../../llms.txt) — thư mục của toàn bộ docs LumiBase.
-- [`docs/en/llms.txt`](../../en/llms.txt) — chỉ mục docs tiếng Anh đầy đủ.
+- [`docs/llms.txt`](https://docs.lumibase.dev/llms.txt) — thư mục của toàn bộ docs LumiBase.
+- [`docs/en/llms.txt`](https://docs.lumibase.dev/en/llms.txt) — chỉ mục docs tiếng Anh đầy đủ.
 
 ### Prompt cho agent
 

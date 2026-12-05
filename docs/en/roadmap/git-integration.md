@@ -1,13 +1,13 @@
 ---
-version: 1
-lastUpdated: 2026-07-25T08:19:21.699Z
+version: 2
+lastUpdated: 2026-12-04T05:51:19.343Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: d8c6f58dbfe3b8c0
-mtEngine: claude
-syncStatus: machine-translated
-codeVerified: 2026-07-25T08:19:21.699Z
-codeVerifiedHash: d8c6f58dbfe3b8c0
+sourceHash: 9998175031be7afe
+mtEngine: manual
+syncStatus: human-translated
+codeVerified: 2026-12-04T05:51:19.343Z
+codeVerifiedHash: 9998175031be7afe
 codeVerifiedClaims: 6
 ---
 
@@ -15,7 +15,7 @@ codeVerifiedClaims: 6
 
 > **Scope:** let a production LumiBase instance connect to a GitHub/GitLab repository **per site/tenant** — connect a repo through the UI, follow PRs + CI, display and store logs, create preview environments automatically, and lay the groundwork for Config-as-Code + earned autonomy.
 >
-> **Full spec:** [`.kiro/specs/git-integration/`](../../../.kiro/specs/git-integration/) — `requirements.md` · `design.md` · `tasks.md` · `setup-impact.md`.
+> **Full spec:** [`.kiro/specs/git-integration/`](https://github.com/khuepm/lumibase/tree/main/.kiro/specs/git-integration) — `requirements.md` · `design.md` · `tasks.md` · `setup-impact.md`.
 
 ## Goals
 
@@ -38,7 +38,7 @@ codeVerifiedClaims: 6
 ## Architectural principles
 
 - **Provider abstraction:** one shared `GitProvider` interface, with `GitHubProvider` / `GitLabProvider` adapters. Business logic never depends on a specific provider.
-- **Reuse existing infrastructure:** webhook HMAC ([`modules/notifications/webhook-channel.ts`](../../../apps/cms/src/modules/notifications/webhook-channel.ts)), token encryption (`CryptoService` + `encryption_keys`), audit + masking, the intent/reconciler (`content_intents`), autonomy (`AutonomyService`), and CDC's deployment lifecycle for previews.
+- **Reuse existing infrastructure:** webhook HMAC ([`modules/notifications/webhook-channel.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/modules/notifications/webhook-channel.ts)), token encryption (`CryptoService` + `encryption_keys`), audit + masking, the intent/reconciler (`content_intents`), autonomy (`AutonomyService`), and CDC's deployment lifecycle for previews.
 - **Non-negotiable:** every table has `site_id` + RLS; IDs are `nanoid()`/`uuidv7()`; runtime abstraction; HITL for `schema:write`/delete; responses are `{ data, meta? }` / `{ errors }`.
 
 ## Phase breakdown
@@ -90,5 +90,5 @@ Beyond the core dashboard + log viewer, these scenarios revolve around Git logs/
 
 ## Related
 
-- Setup impact: [`.kiro/specs/git-integration/setup-impact.md`](../../../.kiro/specs/git-integration/setup-impact.md) plus the shared registry in `admin-setup-wizard/setup-impact.md` (#30).
-- Definition of Done: [`.kiro/steering/definition-of-done.md`](../../../.kiro/steering/definition-of-done.md).
+- Setup impact: [`.kiro/specs/git-integration/setup-impact.md`](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/git-integration/setup-impact.md) plus the shared registry in `admin-setup-wizard/setup-impact.md` (#30).
+- Definition of Done: [`.kiro/steering/definition-of-done.md`](https://github.com/khuepm/lumibase/blob/main/.kiro/steering/definition-of-done.md).

@@ -38,7 +38,7 @@ Tài liệu kỹ thuật cho LumiBase — **Content Operating System (Content OS
 - [agent-setup/](./agent-setup/) — Trang tổng hợp thiết lập AI agent cho LumiBase.
 - [agent-setup/prompt.md](./agent-setup/prompt.md) — Hướng dẫn máy đọc được (machine-readable), agent fetch và execute trực tiếp.
 - [agent-setup/claude-code.md](./agent-setup/claude-code.md) · [cursor.md](./agent-setup/cursor.md) · [github-copilot.md](./agent-setup/github-copilot.md) · [codex.md](./agent-setup/codex.md) · [windsurf.md](./agent-setup/windsurf.md) — Hướng dẫn từng agent.
-- [llms.txt](../llms.txt) — Index toàn bộ docs cho LLM. [en/llms.txt](../en/llms.txt) — Index English docs.
+- [llms.txt](https://docs.lumibase.dev/llms.txt) — Index toàn bộ docs cho LLM. [en/llms.txt](https://docs.lumibase.dev/en/llms.txt) — Index English docs.
 
 ## Cấu trúc tài liệu
 
@@ -70,9 +70,9 @@ Tài liệu kỹ thuật cho LumiBase — **Content Operating System (Content OS
   - [cloudflare-auth.md](./features/cloudflare-auth.md) — Logto/Cloudflare auth integration.
 - **Content OS (v0.5 — AI-native)** (`ai-native-vision.md` + `.kiro/specs/content-os/`)
   - [ai-native-vision.md](./ai-native-vision.md) — Tầm nhìn & 7 nguyên lý: intent-driven, reconciliation loop, trust gradient (L0–L4), tenant constitution, provenance-first, multi-agent newsroom, Studio as Mission Control.
-  - [.kiro/specs/content-os/requirements.md](../../.kiro/specs/content-os/requirements.md) — 17 EARS requirements (provenance, real skills, queued runs, MCP server, content intents/SLO, trust ledger, veto window, kill switch, constitution, agent org).
-  - [.kiro/specs/content-os/design.md](../../.kiro/specs/content-os/design.md) — Kiến trúc, bảng/cột mới (migrations `0019`–`0027`), control loop, evaluator pinning.
-  - [.kiro/specs/content-os/tasks.md](../../.kiro/specs/content-os/tasks.md) — 20 nhóm task theo module A–E.
+  - [.kiro/specs/content-os/requirements.md](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/content-os/requirements.md) — 17 EARS requirements (provenance, real skills, queued runs, MCP server, content intents/SLO, trust ledger, veto window, kill switch, constitution, agent org).
+  - [.kiro/specs/content-os/design.md](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/content-os/design.md) — Kiến trúc, bảng/cột mới (migrations `0019`–`0027`), control loop, evaluator pinning.
+  - [.kiro/specs/content-os/tasks.md](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/content-os/tasks.md) — 20 nhóm task theo module A–E.
 - **Tính năng nâng cao (POST-GA / Dual-runtime)** (`features/`)
   - [ai-copilot.md](./features/ai-copilot.md) — AI Chat + Human-in-the-Loop approvals (Studio Copilot).
   - [agent-harness-layer.md](./features/agent-harness-layer.md) — Agent goals, runs, tools, memory, approvals, artifacts, evaluations, và quản trị sinh ứng dụng.
@@ -107,7 +107,7 @@ Tài liệu kỹ thuật cho LumiBase — **Content Operating System (Content OS
 - **API**
   - [api/hono-api-spec.md](./api/hono-api-spec.md) — REST/WS endpoints chuẩn hoá với đầy đủ request/response examples.
 - **UI Studio**
-  - [ui/README.md](../ui/README.md) — Spec cho LumiBase Studio tái thiết kế và đặc tả màn hình chi tiết.
+  - [ui/README.md](https://github.com/khuepm/lumibase/blob/main/docs/ui/README.md) — Spec cho LumiBase Studio tái thiết kế và đặc tả màn hình chi tiết.
   - [en/ui/studio-ui-spec.md](./ui/studio-ui-spec.md) — Cấu trúc trang ban đầu, module, layout, component và state.
 - **Triển khai** (`deployment/`)
   - [deployment/overview.md](./deployment/overview.md) — Tổng quan các target Cloudflare Workers, Cloudflare Pages và Docker.

@@ -1,13 +1,13 @@
 ---
-version: 4
-lastUpdated: 2026-11-21T12:08:32.348Z
+version: 5
+lastUpdated: 2026-12-04T05:51:19.629Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 493dacdb586f3c5b
+sourceHash: 7ffd39665efb0107
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-21T12:08:32.348Z
-codeVerifiedHash: 493dacdb586f3c5b
+codeVerified: 2026-12-04T05:51:19.629Z
+codeVerifiedHash: 7ffd39665efb0107
 codeVerifiedClaims: 16
 ---
 
@@ -138,5 +138,5 @@ Khi bạn nghi có nội dung bị chèn:
 7. **Bật lại với mặc định mạnh hơn.** Bật `enforceTfa` cho mọi policy có quyền
    ghi, và hành động `unpublish` của bộ giám sát toàn vẹn nội dung.
 8. **Báo cáo.** Nếu chính LumiBase là điểm xâm nhập, hãy báo cáo riêng tư như mô
-   tả trong [SECURITY.md](../../../SECURITY.md); bạn cũng có thể báo sự cố cho
+   tả trong [SECURITY.md](https://github.com/khuepm/lumibase/blob/main/SECURITY.md); bạn cũng có thể báo sự cố cho
    văn phòng FBI địa phương hoặc IC3, như FLASH đề nghị.

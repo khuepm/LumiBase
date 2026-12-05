@@ -1,13 +1,13 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T16:45:24.375Z
+version: 4
+lastUpdated: 2026-12-04T05:51:17.570Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 9076eff6b8ece122
+sourceHash: 72892ae8033dd99c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T16:45:24.375Z
-codeVerifiedHash: 9076eff6b8ece122
+codeVerified: 2026-12-04T05:51:17.570Z
+codeVerifiedHash: 72892ae8033dd99c
 codeVerifiedClaims: 12
 ---
 
@@ -15,7 +15,7 @@ codeVerifiedClaims: 12
 
 > Có hiệu lực từ **v1.0.0**. Trước 1.0.0, LumiBase đang trong quá trình phát triển
 > tích cực và các release `0.x` có thể chứa breaking change ở bất kỳ release nào — chỉ có
-> release mới nhất được hỗ trợ (xem [`SECURITY.md`](../../../SECURITY.md)).
+> release mới nhất được hỗ trợ (xem [`SECURITY.md`](https://github.com/khuepm/lumibase/blob/main/SECURITY.md)).
 
 LumiBase tuân theo [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`)
 một cách nghiêm ngặt từ `1.0.0` trở đi. Tài liệu này định nghĩa "breaking" nghĩa là gì với
@@ -105,7 +105,7 @@ việc loại bỏ một runtime là breaking change theo chính sách này. Xem
 - Không có nhịp release cố định theo lịch; release được phát hành khi một tập hợp thay đổi
   mạch lạc đã sẵn sàng và xanh.
 - Mọi release đều vượt qua CI gate trong
-  [`v1-release-criteria` §3](../../../.kiro/steering/v1-release-criteria.md) và,
+  [`v1-release-criteria` §3](https://github.com/khuepm/lumibase/blob/main/.kiro/steering/v1-release-criteria.md) và,
   nếu nó mang một migration, cả upgrade-path test ở §4.
 - Một release **major** chạy lại toàn bộ checklist v1 release-criteria.
 

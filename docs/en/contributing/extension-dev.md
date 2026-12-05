@@ -1,10 +1,10 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T16:54:45.327Z
+version: 4
+lastUpdated: 2026-12-04T05:51:17.426Z
 sourceLang: en
-contentHash: b7103310614498d6
-codeVerified: 2026-11-15T16:54:45.327Z
-codeVerifiedHash: b7103310614498d6
+contentHash: ed16d0c39024dc3c
+codeVerified: 2026-12-04T05:51:17.426Z
+codeVerifiedHash: ed16d0c39024dc3c
 codeVerifiedClaims: 2
 ---
 
@@ -242,7 +242,7 @@ Declare only `http:fetch` (to reach the endpoint) and `env:read` (for the base
 URL + token) in your manifest. Author templates in Studio → Settings → Email,
 or configure the transport purely by env. Full reference:
 [`features/email-service.md`](../features/email-service.md). Working example:
-[`examples/extension-email-setup`](../../../examples/extension-email-setup/README.md).
+[`examples/extension-email-setup`](https://github.com/khuepm/lumibase/blob/main/examples/extension-email-setup/README.md).
 
 ## Resources
 

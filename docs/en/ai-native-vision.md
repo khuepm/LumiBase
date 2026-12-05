@@ -1,11 +1,14 @@
 ---
-version: 1
-lastUpdated: 2026-06-23T09:48:37.000Z
+version: 2
+lastUpdated: 2026-12-04T05:51:16.770Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 576e46902420aee8
-mtEngine: claude
-syncStatus: machine-translated
+sourceHash: 146b5766392a329f
+mtEngine: manual
+syncStatus: human-translated
+codeVerified: 2026-12-04T05:51:16.770Z
+codeVerifiedHash: 146b5766392a329f
+codeVerifiedClaims: 4
 ---
 
 # LumiBase AI-Native Vision — Redefining the CMS for the AI era
@@ -238,7 +241,7 @@ Already present (per the docs + code in `apps/cms/src/services/`):
 - ✅ The Flows engine (webhook/event/schedule/manual triggers) — the foundation for the reconciler.
 - ✅ Artifact-first app generation MVP + evaluation gates.
 
-Gaps already closed (the Content OS spec — see [`.kiro/specs/content-os/tasks.md`](../../.kiro/specs/content-os/tasks.md)):
+Gaps already closed (the Content OS spec — see [`.kiro/specs/content-os/tasks.md`](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/content-os/tasks.md)):
 
 - ✅ The 5 core skills wired to a real LLM, with provider errors surfaced explicitly (no fallback stub).
 - ✅ SLO/desired-state: `content_intents` + drift detection + a reconciliation loop on Flows.
@@ -256,7 +259,7 @@ Rollout: four per-site flags `contentOs.reconciler / vetoWindow / agentReview / 
 
 ## 8. The 5-phase roadmap
 
-> **Detailed implementation spec** (EARS requirements, design, task checklist): [`.kiro/specs/content-os/`](../../.kiro/specs/content-os/requirements.md)
+> **Detailed implementation spec** (EARS requirements, design, task checklist): [`.kiro/specs/content-os/`](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/content-os/requirements.md)
 
 Each phase ships independently, with later phases building on earlier ones. Label conventions follow [roadmap/tasks.md](./roadmap/tasks.md).
 
