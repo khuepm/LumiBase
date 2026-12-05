@@ -1,14 +1,14 @@
 ---
-version: 2
-lastUpdated: 2026-10-13T19:47:38.305Z
+version: 5
+lastUpdated: 2026-11-29T02:35:47.321Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ea64d1bb9cfe0d79
+sourceHash: bbfdba8cfa5eb305
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-10-17T15:52:19.373Z
-codeVerifiedHash: ea64d1bb9cfe0d79
-codeVerifiedClaims: 4
+codeVerified: 2026-11-29T02:35:47.321Z
+codeVerifiedHash: bbfdba8cfa5eb305
+codeVerifiedClaims: 12
 ---
 
 # Thiết lập deploy Cloudflare Pages qua CI
@@ -30,7 +30,7 @@ nhân bản release v0.4.7 trông như đã deploy trong khi production vẫn gi
 
 | Secret | Giá trị |
 |---|---|
-| `CLOUDFLARE_ACCOUNT_ID` | `792c8e28da56d9568474df5fcf00cfc7` |
+| `CLOUDFLARE_ACCOUNT_ID` | `<your-cloudflare-account-id>` |
 | `CLOUDFLARE_API_TOKEN` | Một API token có scope (tạo ở dưới) |
 
 ## 1. Tạo Cloudflare API token
@@ -46,15 +46,15 @@ Các permission cần thiết (bao gồm cả Pages + deploy CMS Worker):
 | Account | Workers KV Storage | Edit |
 | User | Memberships | Read |
 
-Account Resources: chọn account sở hữu `lumibase.dev` / `docs.lumibase.dev`
-(account id `792c8e28…`).
+Account Resources: chọn account sở hữu `lumibase.dev` / `docs.lumibase.dev`.
+
 
 Copy token vừa sinh ra (chỉ hiện một lần).
 
 ## 2. Thêm secret vào GitHub
 
 ```bash
-gh secret set CLOUDFLARE_ACCOUNT_ID --body "792c8e28da56d9568474df5fcf00cfc7"
+gh secret set CLOUDFLARE_ACCOUNT_ID --body "<your-cloudflare-account-id>"
 gh secret set CLOUDFLARE_API_TOKEN  # dán token khi được hỏi
 ```
 
@@ -78,6 +78,25 @@ curl -s -o /dev/null -w "%{http_code} %{size_download}\n" \
   "https://docs.lumibase.dev/en/docs/data-model/?cb=$(date +%s)"   # mong đợi 200 ~200000
 curl -s -o /dev/null -w "%{http_code}\n" "https://lumibase.dev/llms.txt?cb=$(date +%s)"  # mong đợi 200
 ```
+
+## Tuỳ chọn: Cloudflare Web Analytics cho docs và landing
+
+`docs.lumibase.dev` và `lumibase.dev` tải beacon Cloudflare Web Analytics khi
+bản build có token: `VITE_CF_BEACON_TOKEN` cho build docs
+(`apps/docs/vite.config.ts`) và `NEXT_PUBLIC_CF_BEACON_TOKEN` cho build landing
+(`apps/landing/src/app/layout.tsx`). `.github/workflows/pages-deploy.yml` đặt
+cả hai. Thẻ script do `injectCfBeacon` và `resolveCfBeaconToken` trong
+`packages/analytics-consent/src/cf-beacon.ts` tạo ra.
+
+- Giá trị là token công khai của site trong mục "manual JS snippet" của Web
+  Analytics (32 ký tự hex thường). Không đặt hoặc sai định dạng thì không có
+  beacon.
+- Beacon không dùng cookie nên không nằm sau banner đồng ý của GA.
+- Studio không có beacon. Hãy tắt chế độ tự chèn của Cloudflare cho
+  `studio.lumibase.dev`: `script-src 'self' blob:` của nó chặn script được chèn
+  và console sẽ báo lỗi CSP.
+- Trên docs và landing chỉ dùng manual snippet, không bật thêm chế độ tự chèn,
+  nếu không trang sẽ tải beacon hai lần.
 
 ## Phương án thủ công (không dùng CI)
 

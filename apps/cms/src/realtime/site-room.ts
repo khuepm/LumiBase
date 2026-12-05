@@ -25,7 +25,9 @@
 import { DurableObject } from 'cloudflare:workers';
 import { nanoid } from 'nanoid';
 import { parseClientMessage, type RealtimeEvent } from '@lumibase/contracts';
+import { nextPresence, presenceEntries, visiblePresence } from './presence';
 import { canSubscribe, shouldDeliver, toWireMessage } from './fan-out';
+import { CoEditRelay, isDocMessage } from './coedit-relay';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -50,6 +52,8 @@ interface SessionPrincipal {
 interface SessionMeta {
   ws: WebSocket;
   sessionId: string;
+  /** Room's site (the DO name carries it; the upgrade forwards it). */
+  siteId: string;
   principal: SessionPrincipal;
   subscriptions: Set<string>; // collection names (studio)
   filters: Map<string, Record<string, unknown>>; // per-collection subscribe filters
@@ -72,6 +76,20 @@ const RATE_LIMIT_PER_SEC = 20;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export class SiteRoom extends DurableObject<any> {
   private sessions = new Map<string, SessionMeta>();
+  /** Field co-editing (#854): updates are stored over HTTP, then relayed here. */
+  private readonly coedit = new CoEditRelay<SessionMeta & { plane: 'studio' | 'public'; userId?: string }>({
+    siteIdOf: (s) => s.siteId,
+    secret: () => {
+      const raw = (this.env as Record<string, unknown> | undefined)?.JWT_SECRET;
+      return typeof raw === 'string' && raw ? new TextEncoder().encode(raw) : null;
+    },
+    send: (s, data) => this.send(s.ws, data),
+  });
+
+  /** The session as the relay sees it (plane and user from the ticket). */
+  private relaySession(session: SessionMeta) {
+    return Object.assign(session, { plane: session.principal.plane, userId: session.principal.userId });
+  }
 
   constructor(ctx: DurableObjectState, env: unknown) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -124,6 +142,7 @@ export class SiteRoom extends DurableObject<any> {
     const allowedChannels = parseChannelList(url.searchParams.get('channels'));
     const allowedCollections = parseChannelList(url.searchParams.get('collections'));
 
+    const siteId = url.searchParams.get('siteId') ?? '';
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
 
@@ -134,6 +153,7 @@ export class SiteRoom extends DurableObject<any> {
     const session: SessionMeta = {
       ws: server,
       sessionId,
+      siteId,
       principal: { plane, userId, subjectId },
       subscriptions: new Set(),
       filters: new Map(),
@@ -221,6 +241,10 @@ export class SiteRoom extends DurableObject<any> {
    * Skip-echo applies to the studio plane only.
    */
   async publish(event: RealtimeEvent): Promise<void> {
+    if (event.doc) {
+      this.coedit.deliver(event, [...this.sessions.values()].map((s) => this.relaySession(s)));
+      return;
+    }
     const payload = JSON.stringify(toWireMessage(event));
 
     for (const session of this.sessions.values()) {
@@ -299,6 +323,13 @@ export class SiteRoom extends DurableObject<any> {
       return;
     }
 
+    if (isDocMessage(msg)) {
+      // Checked before any other session is looked at; fan-out uses the
+      // relay's per-document index, not a scan of the room.
+      void this.coedit.onMessage(this.relaySession(session), msg);
+      return;
+    }
+
     switch (msg.type) {
       case 'subscribe': {
         // Read-gate from the ticket allowlist, never trusted from the client
@@ -342,13 +373,8 @@ export class SiteRoom extends DurableObject<any> {
         break;
       }
       case 'presence': {
-        session.presence = {
-          userId: session.principal.userId,
-          subjectId: session.principal.subjectId,
-          collection: msg.collection,
-          itemId: msg.itemId,
-          meta: msg.meta,
-        };
+        // Identity from the ticket; meta bounded; focus/lock studio-only (#685).
+        session.presence = nextPresence(session.presence, msg, session.principal, new Date(now));
         this.broadcastPresence(session.principal.plane);
         break;
       }
@@ -362,7 +388,10 @@ export class SiteRoom extends DurableObject<any> {
   private onClose(sessionId: string): void {
     const session = this.sessions.get(sessionId);
     this.sessions.delete(sessionId);
-    if (session) this.broadcastPresence(session.principal.plane);
+    if (session) {
+      this.coedit.drop(this.relaySession(session));
+      this.broadcastPresence(session.principal.plane);
+    }
   }
 
   // ─── Helpers ─────────────────────────────────────────────────────────────
@@ -376,17 +405,17 @@ export class SiteRoom extends DurableObject<any> {
 
   /** Presence is scoped per plane — studio peers never see audience presence. */
   private broadcastPresence(plane: 'studio' | 'public'): void {
-    const now = new Date().toISOString();
-    const users: PresenceEntry[] = [];
-    for (const s of this.sessions.values()) {
-      if (s.principal.plane !== plane) continue;
-      users.push({ sessionId: s.sessionId, ...s.presence, lastSeen: now });
-    }
-    const payload = JSON.stringify({ type: 'presence', users });
+    const users: PresenceEntry[] = presenceEntries(
+      [...this.sessions.values()].map((s) => ({ sessionId: s.sessionId, plane: s.principal.plane, presence: s.presence })),
+      plane,
+    );
     for (const session of this.sessions.values()) {
       if (session.principal.plane !== plane) continue;
       try {
-        session.ws.send(payload);
+        // Each peer sees presence only on collections its ticket allows.
+        session.ws.send(
+          JSON.stringify({ type: 'presence', users: visiblePresence(users, session.allowedCollections) }),
+        );
       } catch {
         /* disconnected */
       }

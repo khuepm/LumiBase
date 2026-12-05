@@ -24,6 +24,9 @@ import type { RealtimeEventLike } from '@lumibase/runtime';
 // (dynamically imported by `serve.ts`).
 import type { InProcessRealtimeHub } from '@lumibase/runtime/docker';
 import { canSubscribe, shouldDeliver, toWireMessage } from './fan-out';
+import { nextPresence, presenceEntries, visiblePresence, type PresenceState } from './presence';
+import { CoEditRelay, isDocMessage } from './coedit-relay';
+import { isRealtimeTicket } from './ticket';
 
 const REALTIME_PATH = '/api/v1/realtime';
 const HEARTBEAT_INTERVAL_MS = 30_000;
@@ -32,6 +35,8 @@ const RATE_LIMIT_PER_SEC = 20;
 
 interface NodeSession {
   ws: WebSocket;
+  sessionId: string;
+  presence: PresenceState;
   siteId: string;
   plane: 'studio' | 'public';
   userId?: string;
@@ -69,6 +74,12 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
   const secretKey = new TextEncoder().encode(jwtSecret);
   const wss = new WebSocketServer({ noServer: true });
   const sessions = new Set<NodeSession>();
+  // Field co-editing (#854): updates are stored over HTTP, then relayed here.
+  const coedit = new CoEditRelay<NodeSession>({
+    siteIdOf: (s) => s.siteId,
+    secret: () => secretKey,
+    send: (s, data) => send(s.ws, data),
+  });
 
   /** Count live public sessions for a subject (per-site). */
   function subjectConnectionCount(siteId: string, subjectId: string): number {
@@ -126,6 +137,8 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
 
     const session: NodeSession = {
       ws,
+      sessionId: nanoid(12),
+      presence: { userId: principal.userId, subjectId: principal.subjectId },
       siteId: principal.siteId,
       plane: principal.plane,
       userId: principal.userId,
@@ -147,7 +160,7 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
     });
 
     sessions.add(session);
-    send(ws, { type: 'welcome', sessionId: nanoid(12), plane: principal.plane });
+    send(ws, { type: 'welcome', sessionId: session.sessionId, plane: principal.plane });
 
     ws.on('message', (data) => onMessage(session, data.toString()));
     ws.on('close', () => teardown(session));
@@ -158,6 +171,10 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
   }
 
   function deliver(session: NodeSession, event: RealtimeEvent): void {
+    if (event.doc) {
+      coedit.deliver(event, [session]);
+      return;
+    }
     if (
       !shouldDeliver(event, {
         plane: session.plane,
@@ -194,6 +211,13 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
     const msg = parseClientMessage(parsed);
     if (!msg) {
       send(session.ws, { type: 'error', code: 'INVALID_MESSAGE', message: 'Unknown message' });
+      return;
+    }
+
+    if (isDocMessage(msg)) {
+      // The relay checks plane, grant and membership before it looks at any
+      // other session, and then only at the document's members.
+      void coedit.onMessage(session, msg);
       return;
     }
 
@@ -236,21 +260,36 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
       case 'pong':
         session.lastPong = now;
         break;
-      // presence over the Node hub is out of scope for v1 (studio presence runs
-      // on Cloudflare); ignore to keep the protocol forward-compatible.
+      // Presence (#685): same rules as the Cloudflare SiteRoom, per site and
+      // plane, within this process (sessions on another replica are not seen).
       case 'presence':
+        session.presence = nextPresence(session.presence, msg, session, new Date(now));
+        broadcastPresence(session.siteId, session.plane);
         break;
+    }
+  }
+
+  /** Send every same-site, same-plane session the presence it may see. */
+  function broadcastPresence(siteId: string, plane: 'studio' | 'public'): void {
+    const peers = [...sessions].filter((s) => s.siteId === siteId && s.plane === plane);
+    const users = presenceEntries(peers, plane);
+    for (const peer of peers) {
+      send(peer.ws, { type: 'presence', users: visiblePresence(users, peer.allowedCollections) });
     }
   }
 
   function teardown(session: NodeSession): void {
     session.unsubscribeHub();
-    sessions.delete(session);
+    coedit.drop(session);
+    const wasPresent = sessions.delete(session);
     try {
       session.ws.terminate();
     } catch {
       /* already closed */
     }
+    // A closed or idle-dropped session leaves presence at once, so its focus
+    // badges and soft locks clear for everyone (#685).
+    if (wasPresent) broadcastPresence(session.siteId, session.plane);
   }
 
   // Heartbeat: ping every 30 s, disconnect sessions silent for 90 s.
@@ -297,6 +336,9 @@ async function verifyTicket(ticket: string, secretKey: Uint8Array): Promise<Tick
   try {
     const { payload } = await jwtVerify(ticket, secretKey, { algorithms: ['HS256'] });
     const p = payload as Record<string, unknown>;
+    // Only a realtime ticket opens a socket — not a doc grant, an access token
+    // or any other JWT signed with the same secret.
+    if (!isRealtimeTicket(p)) return null;
     const plane = p.plane === 'public' ? 'public' : 'studio';
     return {
       siteId: String(p.siteId ?? ''),

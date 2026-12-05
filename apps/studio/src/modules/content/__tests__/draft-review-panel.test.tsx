@@ -55,6 +55,8 @@ const client = {
 vi.mock('@/lib/api', () => ({ getApiClient: () => client, hasActiveToken: () => true }));
 vi.mock('@/lib/extension-loader', () => ({ getExtension: () => undefined, useExtensionUpdates: () => 0 }));
 vi.mock('@/hooks/use-presence', () => ({ useCoEditors: () => ({ coEditors: [], connected: false }) }));
+// The editor watches realtime updates of its item (#685).
+vi.mock('@/hooks/use-realtime', () => ({ useRealtimeSubscription: () => {} }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
   useNavigate: () => vi.fn(),
@@ -304,7 +306,9 @@ describe('draft review in the item editor', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save & stay' }));
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
     expect(patch).toHaveBeenCalledWith('item_1', {
-      data: { category: 'sport' },
+      data: { title: 'Hello', body: 'World', category: 'sport' },
+      publishAt: null,
+      unpublishAt: null,
     }, { ifMatch: 7 });
 
     // Publish stays its own action: no status change, no editorial transition.
@@ -696,7 +700,9 @@ describe('draft-review pilot rollout (J09)', () => {
       await editAndSave();
 
       expect(patch).toHaveBeenCalledWith('item_1', {
-        data: { title: 'Hello again' },
+        data: { title: 'Hello again', body: 'World', category: '' },
+        publishAt: null,
+        unpublishAt: null,
       }, { ifMatch: 7 });
       expect(screen.queryByTestId('draft-review-panel')).toBeNull();
       expect(screen.queryByRole('button', { name: 'Review draft' })).toBeNull();

@@ -79,6 +79,10 @@ function assertActive(user: AccountRow): void {
   if (user.status === 'suspended') {
     throw new SocialAuthError('ACCOUNT_SUSPENDED', 403, 'This account is suspended.');
   }
+  // Self-deleted (#1049): terminal. Never re-link, never recreate under the address.
+  if (user.status === 'deleted') {
+    throw new SocialAuthError('ACCOUNT_DISABLED', 403, 'This account has been deleted.');
+  }
   if (user.status !== 'active') {
     throw new SocialAuthError(
       'ACCOUNT_NOT_VERIFIED',
@@ -123,7 +127,7 @@ export async function resolveSocialLogin(
   // 2. Existing account with this address.
   const existing = await repo.findUserByEmail(profile.email);
   if (existing) {
-    if (existing.status === 'suspended') assertActive(existing);
+    if (existing.status === 'suspended' || existing.status === 'deleted') assertActive(existing);
     if (existing.status !== 'active') {
       throw new SocialAuthError(
         'LINK_REQUIRES_VERIFIED_ACCOUNT',

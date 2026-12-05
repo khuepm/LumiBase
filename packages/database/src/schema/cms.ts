@@ -206,7 +206,8 @@ export const items = pgTable(
      * Optimistic-concurrency counter (content-environments Phase A, migration
      * 0036). Incremented by every write that changes the item's logical
      * content: `data`, `status`, pins, soft delete (incl. tree cascade),
-     * crypto-shred, moving the item in a tree. Descendant path rebases, sibling
+     * crypto-shred, moving the item in a tree, a field rename moving the
+     * value to the new key. Descendant path rebases, sibling
      * sort renumbering and key-rotation re-encryption leave it alone. Exposed as the strong ETag
      * of `GET /items/:collection/:id`; `If-Match` compares against it.
      */
@@ -329,6 +330,12 @@ export const revisions = pgTable(
     constitutionHash: text('constitution_hash'),
     /** Source references (URLs, item ids, memory ids) used by the agent. */
     sources: jsonb('sources'),
+    /**
+     * Everyone whose edits a co-editing checkpoint folded in (#854): user ids,
+     * in first-contribution order. NULL for an ordinary save, whose author is
+     * `user_id` alone.
+     */
+    contributors: jsonb('contributors'),
     /** Agent self-reported confidence in [0, 1]. */
     confidence: real('confidence'),
     /** Veto-window staging: staged revisions are not live until committed. */
