@@ -1,3 +1,4 @@
+import { MemoryCacheProvider } from '@lumibase/runtime';
 import { and, eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -63,7 +64,7 @@ describe.skipIf(!hasDbIntegrationUrl)('Site Skills — DB integration', () => {
       c.set('db', db);
       c.set('siteId', siteId);
       c.set('auth', { roles, raw: { dev: true } });
-      c.set('runtime', {} as RuntimeContext);
+      c.set('runtime', { cache: new MemoryCacheProvider() } as unknown as RuntimeContext);
       await next();
     });
     hono.route('/skills', siteSkillsRouter);
@@ -538,9 +539,10 @@ describe.skipIf(!hasDbIntegrationUrl)('Site Skills — DB integration', () => {
       try {
         await executeAiChatRun(
           db,
-          { kind: 'ai_chat', siteId: SITE, runId: run.id, conversationId: conversation!.id, message: 'Make it shorter', userId: null, userCapabilities: [] },
+          { kind: 'ai_chat', siteId: SITE, runId: run.id, conversationId: conversation!.id, message: 'Make it shorter', userId: null, userCapabilities: ['items:read'] },
           undefined,
           { LLM_PROVIDER: 'openai', OPENAI_API_KEY: 'test-key' },
+          new MemoryCacheProvider(),
         );
       } finally {
         globalThis.fetch = realFetch;
@@ -565,9 +567,10 @@ describe.skipIf(!hasDbIntegrationUrl)('Site Skills — DB integration', () => {
       try {
         await executeAiChatRun(
           db,
-          { kind: 'ai_chat', siteId: SITE, runId: run.id, conversationId: conversation!.id, message: 'Write a headline', userId: null, userCapabilities: [] },
+          { kind: 'ai_chat', siteId: SITE, runId: run.id, conversationId: conversation!.id, message: 'Write a headline', userId: null, userCapabilities: ['items:read'] },
           undefined,
           { LLM_PROVIDER: 'openai', OPENAI_API_KEY: 'test-key' },
+          new MemoryCacheProvider(),
         );
       } finally {
         globalThis.fetch = realFetch;
