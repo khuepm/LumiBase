@@ -197,8 +197,20 @@ export interface Bindings {
   LUMIBASE_DELIVER_RATE_LIMIT?: string;
   /** Inbound deployment webhook IP rate limit (req/min). Default 600; `0` = off. */
   LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT?: string;
+  /** Public chat-agent routes (Slack / signed webhook) IP rate limit (req/min). Default 600; `0` = off. */
+  LUMIBASE_CHAT_AGENT_RATE_LIMIT?: string;
+  /** Aggregation window (s) for chat-agent signature-rejection audit rows. Default 300; `0` = a row per rejection. */
+  LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS?: string;
   /** Authenticated API rate limit (req/min per principal). Default 600; `0` = off. */
   LUMIBASE_API_RATE_LIMIT?: string;
+  /** AI generation quota (F3): admitted generation calls per site per clock hour. Default 300; `0` admits none. */
+  AI_SITE_REQUESTS_PER_HOUR?: string;
+  /** AI generation quota (F3): generation calls in flight per site. Default 4; minimum 1. */
+  AI_SITE_MAX_CONCURRENT?: string;
+  /** AI generation quota (F3): estimated input+output tokens per site per UTC day. Default 5000000; `0` admits none. */
+  AI_SITE_TOKENS_PER_DAY?: string;
+  /** AI generation quota (F3): generation calls per user / API key per site per clock hour. Default 120; `0` admits none. */
+  AI_PRINCIPAL_REQUESTS_PER_HOUR?: string;
   /** /api/v1/ai/* rate limit per client IP per site, req/min (default 300; `0` = off). Runs before auth (#564). */
   LUMIBASE_AI_IP_RATE_LIMIT?: string;
   /** ActivityPub inbox (`POST /api/ap/inbox`) rate limit per client IP, req/min (default 300; `0` = off). */

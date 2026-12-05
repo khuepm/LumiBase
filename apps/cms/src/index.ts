@@ -11,6 +11,7 @@ import { withDb, withSystemDb } from './middleware/db';
 import { withLogger } from './middleware/logger';
 import { withRateLimit } from './middleware/rate-limit';
 import { withDeployWebhookRateLimit } from './middleware/deploy-webhook-rate-limit';
+import { withChatAgentRateLimit } from './middleware/chat-agent-rate-limit';
 import { withDeliverRateLimit } from './middleware/deliver-rate-limit';
 import { withAiIpRateLimit } from './middleware/ai-ip-rate-limit';
 import { withRls } from './middleware/rls';
@@ -296,9 +297,10 @@ app.route('/api/v1/video', videoPublicRouter);
 // carry a session; the per-integration request signature is the gate, and the
 // router scopes every query to the site in the path (`scopedDbFor`). Each chat
 // message then runs as the LINKED LumiBase user. Leaf paths are disjoint from
-// the authenticated `/chat-agent/integrations*` admin surface below.
-app.use('/api/v1/chat-agent/slack/*', withDb());
-app.use('/api/v1/chat-agent/webhook/*', withDb());
+// the authenticated `/chat-agent/integrations*` admin surface below. A per-IP
+// limiter runs before the integration is loaded or its secret decrypted.
+app.use('/api/v1/chat-agent/slack/*', withDb(), withChatAgentRateLimit());
+app.use('/api/v1/chat-agent/webhook/*', withDb(), withChatAgentRateLimit());
 app.route('/api/v1/chat-agent', chatAgentPublicRouter);
 
 // Authenticated + tenant-scoped surface.

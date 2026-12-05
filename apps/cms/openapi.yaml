@@ -4746,7 +4746,11 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '403':
-          description: An attachment was sent but the caller has no files read access (FORBIDDEN)
+          description: >-
+            FORBIDDEN, returned before the body is read and before the model is called when the
+            caller is a publishable API key or a frontend-audience session, the principal does not
+            resolve for the site, or its role grants no permission; or an attachment was sent but
+            the caller has no files read access.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -4772,6 +4776,27 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '422':
           description: The configured provider does not accept image or PDF input (LLM_ATTACHMENTS_UNSUPPORTED)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: >-
+            Per-site AI generation quota, checked before the provider is called (and, for an
+            exhausted hour or day, before the turn is stored): AI_GENERATION_QUOTA_EXCEEDED (site
+            calls per hour, AI_SITE_REQUESTS_PER_HOUR), AI_GENERATION_PRINCIPAL_QUOTA_EXCEEDED (calls
+            per hour of this user or API key, AI_PRINCIPAL_REQUESTS_PER_HOUR),
+            AI_GENERATION_CONCURRENCY_LIMITED (AI_SITE_MAX_CONCURRENT) or AI_GENERATION_BUDGET_EXCEEDED
+            (estimated tokens per UTC day, AI_SITE_TOKENS_PER_DAY). The error carries retryAfterSeconds.
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds until the exhausted window resets }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: >-
+            AI_GENERATION_QUOTA_UNAVAILABLE: the quota counters cannot be read or updated, so the call
+            is refused (fail closed) and the provider is not called. Also LLM_RATE_LIMIT when the model
+            provider itself rate-limits.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -7345,6 +7370,8 @@ paths:
         '401': { description: Invalid or stale signature }
         '403': { description: Event from another Slack workspace }
         '404': { description: Unknown, disabled, other-provider or other-site integration }
+        '429': { description: 'RATE_LIMITED: per-client-IP limit (LUMIBASE_CHAT_AGENT_RATE_LIMIT) reached; checked before the integration is loaded. Retry-After is set.' }
+        '503': { description: 'RATE_LIMIT_UNAVAILABLE: the limiter is down and LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true' }
   /chat-agent/webhook/{siteId}/{integrationId}/messages:
     post:
       tags: [Chat Agent]
@@ -7355,7 +7382,7 @@ paths:
         - { name: integrationId, in: path, required: true, schema: { type: string } }
         - { name: X-Lumibase-Signature, in: header, required: true, schema: { type: string }, description: 'v1=hex(HMAC-SHA256(secret, ts + "." + body))' }
         - { name: X-Lumibase-Timestamp, in: header, required: true, schema: { type: string } }
-        - { name: X-Lumibase-Delivery, in: header, required: false, schema: { type: string, maxLength: 128 } }
+        - { name: X-Lumibase-Delivery, in: header, required: false, schema: { type: string, maxLength: 128 }, description: 'Optional. Dedupes a retry signed again; a replay of the same signed request is a duplicate without it.' }
       requestBody:
         required: true
         content:
@@ -7372,7 +7399,9 @@ paths:
         '200': { description: Copilot result plus threadId }
         '401': { description: Invalid signature }
         '403': { description: USER_NOT_LINKED }
-        '409': { description: DUPLICATE_DELIVERY }
+        '409': { description: 'DUPLICATE_DELIVERY: the same signed request (timestamp + body) or the same X-Lumibase-Delivery was already processed' }
+        '429': { description: 'RATE_LIMITED: per-client-IP limit (LUMIBASE_CHAT_AGENT_RATE_LIMIT) reached; checked before the integration is loaded. Retry-After is set.' }
+        '503': { description: 'RATE_LIMIT_UNAVAILABLE: the limiter is down and LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true' }
   /chat-agent/webhook/{siteId}/{integrationId}/approvals/{approvalId}/decide:
     post:
       tags: [Chat Agent]
@@ -7396,6 +7425,9 @@ paths:
       responses:
         '200': { description: Decided }
         '403': { description: USER_NOT_LINKED, or the linked user may not decide it }
+        '401': { description: Invalid signature }
+        '429': { description: 'RATE_LIMITED: per-client-IP limit (LUMIBASE_CHAT_AGENT_RATE_LIMIT) reached; checked before the integration is loaded. Retry-After is set.' }
+        '503': { description: 'RATE_LIMIT_UNAVAILABLE: the limiter is down and LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true' }
   /backend-templates:
     get:
       tags: [Backend Templates]
