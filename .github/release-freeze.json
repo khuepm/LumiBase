@@ -1,5 +1,5 @@
 {
-  "active": true,
+  "active": false,
   "version": "2.4.0",
   "since": "2026-12-01",
   "tracking": "https://github.com/khuepm/LumiBase/issues/1089",
