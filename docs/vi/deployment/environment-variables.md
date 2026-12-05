@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 33
-lastUpdated: 2026-12-04T13:46:07.858Z
+version: 35
+lastUpdated: 2026-12-04T23:58:03.957Z
 sourceLang: en
 translatedFrom: en
-sourceHash: c68041bc27b1ba67
+sourceHash: 789455e47eb695e3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T13:46:07.858Z
-codeVerifiedHash: c68041bc27b1ba67
-codeVerifiedClaims: 112
+codeVerified: 2026-12-04T23:58:03.957Z
+codeVerifiedHash: 789455e47eb695e3
+codeVerifiedClaims: 126
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -297,6 +297,13 @@ Import lớn có thể chạm ngân sách mặc định. Tăng `LUMIBASE_RATE_LI
 | `LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS` | ✗ | `300` | Cửa sổ gộp các dòng audit `chat_agent_signature_rejected` theo integration và lý do: lần từ chối đầu tiên, rồi lần thứ 10, 100, … ghi một dòng kèm số đếm. `0` ghi một dòng cho mỗi lần từ chối. Khoảng `0`–`86400`; giá trị không hợp lệ quay về mặc định. |
 | `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT` | ✗ | `600` | Số request tối đa mỗi phút, theo IP client, trên webhook deploy công khai (`/api/v1/deployments/webhook/*`), kiểm tra trước khi đọc secret webhook của site (#867). Khoá chỉ theo IP, nên đổi site id liên tục vẫn dùng chung một budget. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Xem [Deployment integrations](../features/deployment-integrations.md). |
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client và theo site, trên `/api/v1/ai/*`, kiểm tra trước xác thực (#564). Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt; bỏ qua khi không biết IP client. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
+| `LUMIBASE_AP_INBOX_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client, trên inbox ActivityPub (`POST /api/ap/inbox`). Khoá chỉ theo IP, nên đổi site liên tục vẫn dùng chung một budget. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt; bỏ qua khi không biết IP client. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Xem [Memberships — Fediverse](../features/memberships.md). |
+| `LUMIBASE_AP_FETCH_PER_HOST` | ✗ | `300` | Số lần lấy actor/khoá ActivityPub ra ngoài mỗi phút cho request vào inbox chưa được xác minh, theo từng cặp site và host từ xa. Được tính sau budget theo IP client (30 mỗi IP, IPv6 theo /64; bị bỏ qua khi không biết IP client, điều mà PR #1119 xử lý trên Node) và budget theo site (120). Vượt bất kỳ budget nào, hoặc lấy khoá lỗi tạm thời, thì `Follow`, `Undo` hay `Delete` nhận `503` kèm `Retry-After`. `0` = không giới hạn. Request ký bằng key id đã lưu của follower dùng budget riêng. |
+| `LUMIBASE_AP_FETCH_GLOBAL` | ✗ | `1000` | Số lần fetch ActivityPub ra ngoài cho request vào inbox chưa xác minh mỗi phút trên toàn bộ deployment, giới hạn vẫn giữ khi không biết IP client. 20 lần fetch đầu tiên mỗi phút của một site vẫn được nhận khi budget này đã hết. `0` = không giới hạn. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
+| `LUMIBASE_AP_MAX_FOLLOWERS` | ✗ | `20000` | Số follower ActivityPub mỗi site; `Follow` mới vượt mức nhận `429 FOLLOWER_LIMIT` kèm `Retry-After` (thử lại được). `0` = không giới hạn. |
+| `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | ✗ | `1000` | Số follower ActivityPub mỗi site đến từ một domain, tính cả subdomain (hai nhãn cuối của host, ba nhãn dưới ví dụ `co.uk`). `0` = không giới hạn. |
+| `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY` | ✗ | `10` | Số magic link của member mỗi địa chỉ email mỗi ngày UTC (ngoài mức 5 mỗi 15 phút); vượt mức thì thêm một link mỗi giờ đồng hồ. Vượt thì request vẫn trả `202` nhưng không gửi thư. `0` = không giới hạn. |
+| `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` | ✗ | `500` | Số magic link của member mỗi site mỗi giờ, đếm riêng cho lần đăng nhập của member đã có và cho lần đăng ký. Vượt thì request vẫn trả `202` nhưng không gửi thư. `0` = không giới hạn. |
 | `LUMIBASE_NEGATIVE_CACHE_TTL` | ✗ | `30` | TTL tombstone (giây) cho các trường hợp xác nhận không tồn tại trên đường đọc công khai, trước khi cộng jitter ±20%. `0` là tắt. |
 
 ---

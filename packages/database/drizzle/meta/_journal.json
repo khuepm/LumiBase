@@ -407,6 +407,55 @@
       "when": 1797062400000,
       "tag": "0057_chat_agent",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1797235200000,
+      "tag": "0058_members",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1797321600000,
+      "tag": "0059_comments",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1797408000000,
+      "tag": "0060_activitypub",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1797494400000,
+      "tag": "0061_sequence_attempts",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1797580800000,
+      "tag": "0062_ap_follower_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1797667200000,
+      "tag": "0063_ap_follower_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1797753600000,
+      "tag": "0064_ap_drop_inbox_pending",
+      "breakpoints": true
     }
   ]
 }

@@ -47,12 +47,14 @@ export const ADMIN_CHANGE_EVENT = 'admin_change';
  */
 export const ADMIN_CHANGE_AUDIT_PREFIXES = [
   '/api/v1/access',
+  '/api/v1/activitypub',
   '/api/v1/admin',
   '/api/v1/agent',
   '/api/v1/ai/automation',
   '/api/v1/api-keys',
   '/api/v1/cdc',
   '/api/v1/collections',
+  '/api/v1/comments',
   '/api/v1/config',
   '/api/v1/deployments',
   '/api/v1/domains',
@@ -67,6 +69,7 @@ export const ADMIN_CHANGE_AUDIT_PREFIXES = [
   '/api/v1/locale-generation',
   '/api/v1/marketplace',
   '/api/v1/materialize',
+  '/api/v1/members',
   '/api/v1/openapi',
   '/api/v1/pages',
   '/api/v1/permissions',

@@ -209,6 +209,8 @@ async function main() {
   let goalDispatchTask: ScheduledTask | undefined;
   let importTask: ScheduledTask | undefined;
   let localeJobTask: ScheduledTask | undefined;
+  let membersTask: ScheduledTask | undefined;
+  let activityPubTask: ScheduledTask | undefined;
   let loadGuardTimer: ReturnType<typeof setInterval> | undefined;
 
   if (runWorkers) {
@@ -775,6 +777,43 @@ async function main() {
     ),
   );
 
+  // ── Members (epic #672) ─────────────────────────────────────────────────
+  // Newsletter batches (resume after the creating request), segment-triggered
+  // sequence enrolment, due sequence steps and DKIM rotation. Leader-locked:
+  // every unit of work is also claimed with a row lease, so a second process
+  // could not double-send, but one runner keeps the per-minute budget honest.
+  const { runMembersTick, membersTickDeps } = await import('./modules/members/tick');
+  membersTask = cron.schedule(
+    '* * * * *',
+    leaderLockedCallback(
+      'members-tick',
+      55_000,
+      async () => {
+        await runMembersTick(membersTickDeps(rotatorDb, process.env as unknown as Bindings, runtime.keys), { budgetMs: 50_000 }).catch((err) => {
+          console.error('[members] tick failed', formatSafeError(err));
+        });
+      },
+      lockOpts,
+    ),
+  );
+
+  // ActivityPub (#724): publish item changes to the Fediverse and deliver
+  // signed activities. Leader-locked; deliveries are also claimed with a lease.
+  const { runActivityPubTick } = await import('./modules/activitypub/federation');
+  activityPubTask = cron.schedule(
+    '* * * * *',
+    leaderLockedCallback(
+      'activitypub-tick',
+      55_000,
+      async () => {
+        await runActivityPubTick({ db: rotatorDb, keys: runtime.keys, budgetMs: 45_000 }).catch((err) => {
+          console.error('[activitypub] tick failed', formatSafeError(err));
+        });
+      },
+      lockOpts,
+    ),
+  );
+
   const { runGoalDispatchTick } = await import('./services/goal-dispatch-service');
   const goalDispatchDeps = { db: rotatorDb, queue: runtime.queue };
   goalDispatchTask = cron.schedule(
@@ -894,6 +933,8 @@ async function main() {
     goalDispatchTask?.stop();
     importTask?.stop();
     localeJobTask?.stop();
+    membersTask?.stop();
+    activityPubTask?.stop();
     extensionDevClient?.stop();
     if (runHttp) {
       pressureLimiter.stop();

@@ -1,11 +1,18 @@
 ---
-version: 30
-lastUpdated: 2026-11-29T15:16:57.799Z
+version: 35
+lastUpdated: 2026-12-04T23:17:19.384Z
 sourceLang: en
-contentHash: 629f67fb2e1ed0cf
-codeVerified: 2026-11-29T15:16:57.799Z
-codeVerifiedHash: 629f67fb2e1ed0cf
+contentHash: ae03489dc272b191
+codeVerified: 2026-12-04T23:17:19.384Z
+codeVerifiedHash: ae03489dc272b191
 codeVerifiedClaims: 24
+version: 27
+lastUpdated: 2026-11-19T04:12:34.474Z
+sourceLang: en
+contentHash: cf32d06eb369aef7
+codeVerified: 2026-11-19T04:12:34.474Z
+codeVerifiedHash: cf32d06eb369aef7
+codeVerifiedClaims: 22
 ---
 
 # Data Model (Drizzle / Postgres)
@@ -37,6 +44,9 @@ Schema files are split by domain:
 | `social-auth.ts` | `lumibase_user_identities`, `lumibase_social_auth_providers` |
 | `imports.ts` | `lumibase_import_jobs` |
 | `locale-generation.ts` | `lumibase_locale_generation_jobs`, `lumibase_translation_suggestions` |
+| `members.ts` | `lumibase_member_settings`, `lumibase_member_tiers`, `lumibase_members`, `lumibase_member_newsletters`, `lumibase_member_login_tokens`, `lumibase_member_segments`, `lumibase_newsletters`, `lumibase_newsletter_sends`, `lumibase_newsletter_deliveries`, `lumibase_email_sequences`, `lumibase_sequence_enrollments`, `lumibase_sending_domains` |
+| `comments.ts` | `lumibase_comment_settings`, `lumibase_comments` |
+| `activitypub.ts` | `lumibase_ap_settings`, `lumibase_ap_followers`, `lumibase_ap_objects`, `lumibase_ap_activities`, `lumibase_ap_deliveries` |
 | `activation.ts` | `lumibase_activation_milestones`, `lumibase_telemetry_state` |
 | `personalisation.ts` | `lumibase_audiences`, `lumibase_content_variants`, `lumibase_variant_exposures` |
 | `experiments.ts` | `lumibase_experiments`, `lumibase_experiment_arms`, `lumibase_experiment_participants` |
@@ -662,6 +672,36 @@ three tables carry `site_id` (cascade) and are registered for RLS. Migration
 The signing secret and bot token are encrypted at rest via `CryptoService`
 (AES-GCM, AAD-bound to `{ siteId, collection: 'chat_integrations', field, recordId }`).
 A link counts only while its user is still a member of the site.
+## 11e. Memberships & newsletters (`members.ts`, epic #672)
+
+Migration `0058_members`, additive. Every table has `site_id` and is in the RLS list. Guide: [features/memberships.md](./features/memberships.md).
+
+| Table | Purpose |
+|---|---|
+| `lumibase_member_settings` | One row per site: Portal switch, self-signup, magic-link `redirect_uris`, default newsletters, `signup_copy` per locale |
+| `lumibase_member_tiers` | Tiers (`kind` `free`/`paid`, prices, `external_ids` for a payment provider); `policy_id` → the tier's `member-tier:<key>` policy |
+| `lumibase_members` | Member profile: `email_lower` unique per site, `status` `free`/`paid`/`comped`, `tier_id`, `tier_expires_at`, `labels`, `user_id` (subscriber account, set on first Portal sign-in), mail counters |
+| `lumibase_member_newsletters` | Per-member newsletter toggles, PK `(member_id, newsletter_id)` |
+| `lumibase_member_login_tokens` | Magic links: SHA-256 `token_hash` only, `expires_at`, single-use `consumed_at` |
+| `lumibase_member_segments` | Saved segment filters (evaluated live, never materialised) |
+| `lumibase_newsletters` | Newsletters: sender, `audience`, tracking opt-in, layout |
+| `lumibase_newsletter_sends` | One issue per (newsletter, collection, item): frozen `segment_filter`, rendered body, `link_base`, keyset `cursor`, lease, `counters` |
+| `lumibase_newsletter_deliveries` | One row per recipient, PK `(send_id, member_id)`: exactly-once claim, `opened_at` / `clicked_at` |
+| `lumibase_email_sequences` | Sequence definition: `trigger`, `trigger_options`, `steps` |
+| `lumibase_sequence_enrollments` | Per-member position: `step_index`, `next_run_at`, lease, `attempts` (failed sends of the current step; migration `0061_sequence_attempts`), `status` / `stopped_reason`; unique `(sequence_id, member_id)` |
+| `lumibase_sending_domains` | Domain, DKIM selector + public key + sealed private key, next/previous keys for rotation, `checks`, `status` |
+
+Reader comments (#725, migration `0059_comments`) and ActivityPub (#724, migration `0060_activitypub`), both additive, every table with `site_id` in the RLS list:
+
+| Table | Holds |
+|---|---|
+| `lumibase_comment_settings` | One row per site: `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes` |
+| `lumibase_comments` | `collectionId`, `itemId` (composite FK to the item), `parentId`, `memberId` (cascade: a member's comments leave with them), `authorName`, `body`, `status`, `flags`, `ipHash` (salted, anonymous comments), moderation stamps |
+| `lumibase_ap_settings` | One row per site: `enabled`, `baseUrl`, `handle`, profile, `collections`, actor public key + sealed private key |
+| `lumibase_ap_followers` | Remote actor, inbox, shared inbox, handle; `actor_domain` (counted for the per-domain cap), `key_id` (key the Follow was signed with), `last_delivered_at`, `failure_streak`, `first_failure_at`, `last_failure_at` (delivery history for pruning; migrations `0062_ap_follower_state`, `0063_ap_follower_history`, `0064_ap_drop_inbox_pending`). Unique `(siteId, actorUri)`, indexes `(site_id, actor_domain)`, `(site_id, inbox_url)`, `(site_id, shared_inbox_url)` |
+| `lumibase_ap_objects` | Item → object id, hash of what was sent, `deletedAt` (drives `Update` / `Delete`) |
+| `lumibase_ap_activities` | The outbox, append-only; `public = false` for `Accept` |
+| `lumibase_ap_deliveries` | One signed POST per inbox: `status`, `attempts`, `nextAttemptAt`, `lastError`. Unique `(activityId, inboxUrl)` |
 
 ## 12. Indexing & RLS
 

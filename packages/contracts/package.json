@@ -38,7 +38,8 @@
     "./utils": "./src/utils/logger.ts",
     "./richtext": "./src/richtext/index.ts",
     "./migrate": "./src/migrate/index.ts",
-    "./backend-templates": "./src/backend-templates/index.ts"
+    "./backend-templates": "./src/backend-templates/index.ts",
+    "./members": "./src/members/index.ts"
   },
   "publishConfig": {
     "access": "public",
@@ -110,6 +111,11 @@
         "types": "./dist/backend-templates/index.d.ts",
         "import": "./dist/backend-templates/index.js",
         "require": "./dist/backend-templates/index.cjs"
+      },
+      "./members": {
+        "types": "./dist/members/index.d.ts",
+        "import": "./dist/members/index.js",
+        "require": "./dist/members/index.cjs"
       }
     }
   },
