@@ -25,7 +25,7 @@
   "devDependencies": {
     "@storybook/addon-a11y": "10.6.9",
     "@storybook/addon-docs": "10.6.9",
-    "@storybook/addon-vitest": "10.6.9",
+    "@storybook/addon-vitest": "11.0.2",
     "@storybook/react-vite": "10.6.9",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^26.6.11",
