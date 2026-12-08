@@ -16,7 +16,7 @@
     "@lumibase/analytics-consent": "workspace:*",
     "framer-motion": "^15.0.1",
     "lenis": "^1.3.29",
-    "lucide-react": "^1.84.0",
+    "lucide-react": "^1.88.0",
     "next": "^16.5.0",
     "ogl": "^1.0.11",
     "react": "^19.3.1",
