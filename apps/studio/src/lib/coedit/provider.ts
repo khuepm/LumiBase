@@ -2,6 +2,7 @@ import * as Y from 'yjs';
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness';
 import {
   COEDIT_FRAGMENT,
+  createCoEditDoc,
   decodeUpdateBase64,
   encodeUpdateBase64,
   writePmJsonToFragment,
@@ -209,7 +210,7 @@ export class CoEditProvider {
 
   constructor(private readonly opts: CoEditProviderOptions) {
     this.timers = opts.timers ?? { setTimeout, clearTimeout };
-    this.ydoc = new Y.Doc();
+    this.ydoc = createCoEditDoc();
     this.awareness = new Awareness(this.ydoc);
     this.attach();
     this.unsubscribe.push(opts.channel.subscribe(opts.doc, (frame) => this.onFrame(frame)));
@@ -421,7 +422,7 @@ export class CoEditProvider {
     this.awareness.destroy();
     this.queue = [];
     this.inflight = null;
-    this.ydoc = new Y.Doc();
+    this.ydoc = createCoEditDoc();
     this.awareness = new Awareness(this.ydoc);
     if (this.opts.user) this.awareness.setLocalStateField('user', this.opts.user);
     this.generation = next.generation;

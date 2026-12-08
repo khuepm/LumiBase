@@ -151,13 +151,54 @@ export function readPmJsonFromFragment(fragment: Y.XmlFragment): PmNode {
 }
 
 /**
+ * Yjs runs a "formatting cleanup" after every transaction that applied a
+ * *remote* update to a `Y.Text` with formatting: it deletes format markers that
+ * look redundant in this replica's current view. That view depends on the
+ * order updates arrived in, and the deletions are local operations no update
+ * delivered to the other replicas carries. Two replicas holding exactly the
+ * same updates (same state vector) can therefore project different marks:
+ * replica A receives a delete that empties a `code` run, the cleanup drops the
+ * now-empty run's opening marker, and a concurrent insert into that run
+ * arrives afterwards — plain text on A, `code` everywhere else (the CE2
+ * convergence counterexample, seed -1877928536). On the server the cleanup
+ * also differs per materialisation, so the checkpointed item value could
+ * disagree with what every editor shows.
+ *
+ * A co-edited document is only the union of the updates the server stored, so
+ * this cleanup is switched off for every replica that takes part (server
+ * materialisation, Studio provider, seeds): marks are then a pure function of
+ * the item set and converge for any delivery order. Local edits still clean
+ * up their own gap inside the update they produce, which every replica
+ * receives, so nothing accumulates beyond concurrent formatting (bounded by
+ * `maxDocBytes` and compaction).
+ *
+ * `_needFormattingCleanup` is internal to yjs (pinned at 13.6.27 in every
+ * package that bundles it); `afterTransaction` fires before yjs reads it. The
+ * pinned convergence regression test fails if a yjs upgrade moves it.
+ */
+function suppressRemoteFormattingCleanup(transaction: Y.Transaction): void {
+  (transaction as unknown as { _needFormattingCleanup: boolean })._needFormattingCleanup = false;
+}
+
+/**
+ * A Yjs document for a co-edited field. Every replica (server, Studio) must be
+ * created here so they all converge on the same rich text — see
+ * {@link suppressRemoteFormattingCleanup}.
+ */
+export function createCoEditDoc(opts: { gc?: boolean; clientID?: number } = {}): Y.Doc {
+  const ydoc = new Y.Doc({ gc: opts.gc ?? true });
+  if (opts.clientID !== undefined) ydoc.clientID = opts.clientID;
+  ydoc.on('afterTransaction', suppressRemoteFormattingCleanup);
+  return ydoc;
+}
+
+/**
  * A fresh Yjs document holding `value` (an empty paragraph-free doc for `null`).
  * With `clientID`, the content is written under that id, so equal values give
  * byte-identical states (a server seed served without storing it).
  */
 export function richTextToYDoc(value: RichTextDocument | null | undefined, opts: { clientID?: number } = {}): Y.Doc {
-  const ydoc = new Y.Doc();
-  if (opts.clientID !== undefined) ydoc.clientID = opts.clientID;
+  const ydoc = createCoEditDoc({ clientID: opts.clientID });
   writePmJsonToFragment(ydoc.getXmlFragment(COEDIT_FRAGMENT), richTextToEditorJson(value));
   return ydoc;
 }

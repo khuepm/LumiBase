@@ -1,6 +1,7 @@
 import {
   COEDIT_LIMITS,
   checkFragmentShape,
+  createCoEditDoc,
   richTextToYDoc,
   yDocToRichText,
   COEDIT_FRAGMENT,
@@ -216,7 +217,7 @@ function asDocument(value: unknown): RichTextDocument | null {
 
 /** Build a document from checkpoint state plus pending updates. */
 function materialize(state: Uint8Array, updates: readonly Uint8Array[]): Y.Doc {
-  const ydoc = new Y.Doc({ gc: true });
+  const ydoc = createCoEditDoc({ gc: true });
   Y.applyUpdate(ydoc, state);
   for (const update of updates) Y.applyUpdate(ydoc, update);
   return ydoc;
