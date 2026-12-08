@@ -36,6 +36,10 @@ import { richTextToEditorJson, type RichTextDocument } from '@lumibase/contracts
  *    local text is kept as stale).
  *  - A reader joining a field nobody edited yet is served generation 0 (not
  *    stored); once the document exists it reloads it whole.
+ *  - A field whose stored value is over the co-editing structure limits
+ *    (`NOT_COEDITABLE`, REST allows more) is not co-edited: the provider
+ *    stops (`unsupported`) and tells its owner, which edits the field with
+ *    the normal save instead. The editor's text is in the form value already.
  */
 
 export type CoEditStatus =
@@ -47,6 +51,7 @@ export type CoEditStatus =
   | 'stale'
   | 'locked'
   | 'blocked'
+  | 'unsupported'
   | 'error';
 
 /** Text this editor had not saved when its document was replaced, kept until the editor decides. */
@@ -125,6 +130,11 @@ export interface CoEditProviderOptions {
   readonly idleCheckpointMs?: number;
   readonly timers?: { setTimeout: typeof setTimeout; clearTimeout: typeof clearTimeout };
   readonly now?: () => number;
+  /**
+   * The CMS will not co-edit this field (`NOT_COEDITABLE`: its stored value is
+   * over the structure limits). The owner switches the field to the normal save.
+   */
+  readonly onNotCoEditable?: (reason: string) => void;
 }
 
 /** Origin of every change the provider applies, so it is never sent back. */
@@ -190,6 +200,8 @@ export class CoEditProvider {
   blockedReason: string | null = null;
   /** Whether this user may change the field; a reader sends no awareness. Known once loaded. */
   canEdit = false;
+  /** Why the CMS will not co-edit this field (`unsupported`), else `null`. */
+  notCoEditableReason: string | null = null;
 
   private readonly listeners = new Set<() => void>();
   private queue: Uint8Array[] = [];
@@ -262,7 +274,7 @@ export class CoEditProvider {
   // ── Wiring of the current document ─────────────────────────────────────
 
   private readonly onLocalUpdate = (update: Uint8Array, origin: unknown) => {
-    if (origin === REMOTE || this.destroyed) return;
+    if (origin === REMOTE || this.destroyed || this.notCoEditableReason !== null) return;
     this.queue.push(update);
     this.dirtySinceCheckpoint = true;
     this.scheduleFlush(this.opts.flushDelayMs ?? 150);
@@ -337,7 +349,11 @@ export class CoEditProvider {
       const sv = this.loaded && this.generation !== UNSTORED ? encodeUpdateBase64(Y.encodeStateVector(this.ydoc)) : undefined;
       state = await this.opts.transport.getState(this.opts.doc, sv);
     } catch (err) {
-      const { status } = errorCode(err);
+      const { status, code, reason } = errorCode(err);
+      if (code === 'NOT_COEDITABLE') {
+        this.fallBack(reason);
+        return;
+      }
       this.setStatus(status && status < 500 ? 'error' : 'offline');
       if (!status || status >= 500) this.scheduleRetry(() => void this.sync());
       return;
@@ -407,7 +423,12 @@ export class CoEditProvider {
     if (!next) {
       try {
         next = await this.opts.transport.getState(this.opts.doc);
-      } catch {
+      } catch (err) {
+        const { code, reason } = errorCode(err);
+        if (code === 'NOT_COEDITABLE') {
+          this.fallBack(reason);
+          return;
+        }
         this.setStatus('offline');
         this.scheduleRetry(() => void this.reset());
         return;
@@ -590,6 +611,10 @@ export class CoEditProvider {
           await this.reset();
           return;
         }
+        if (code === 'NOT_COEDITABLE') {
+          this.fallBack(reason);
+          return;
+        }
         // Refused for good (no access any more): stop, keep the text local.
         this.inflight = null;
         this.queue = [];
@@ -606,6 +631,7 @@ export class CoEditProvider {
 
   /** Store everything sent so far in the item (one revision). */
   async checkpoint(): Promise<void> {
+    if (this.notCoEditableReason !== null) return;
     await this.flush();
     if (this.hasUnsavedEdits || (!this.dirtySinceCheckpoint && !this.itemBehind)) return;
     try {
@@ -625,6 +651,24 @@ export class CoEditProvider {
     this.blockedReason = null;
     if (!this.hasUnsavedEdits) this.setStatus(this.idleStatus());
     this.emit();
+  }
+
+  /**
+   * Stop co-editing this field for good: nothing more is sent (the text is in
+   * the form value, which the normal save stores) and the owner is told.
+   */
+  private fallBack(reason: string | undefined): void {
+    if (this.notCoEditableReason !== null) return;
+    this.notCoEditableReason = reason ?? 'This field cannot be co-edited.';
+    this.queue = [];
+    this.inflight = null;
+    this.dirtySinceCheckpoint = false;
+    this.itemBehind = false;
+    for (const timer of [this.flushTimer, this.renewTimer, this.idleTimer]) if (timer) this.timers.clearTimeout(timer);
+    this.flushTimer = this.renewTimer = this.idleTimer = null;
+    this.setStatus('unsupported');
+    this.emit();
+    this.opts.onNotCoEditable?.(this.notCoEditableReason);
   }
 
   /** Leave: send what is left, checkpoint, stop relaying. */

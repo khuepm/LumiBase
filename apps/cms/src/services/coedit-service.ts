@@ -262,6 +262,24 @@ function materializeChecked(state: Uint8Array, updates: readonly Uint8Array[]): 
   return ydoc;
 }
 
+/**
+ * The stored value holds more than co-editing supports (`maxNodes` /
+ * `maxDepth`; REST allows more): the field is edited with the normal save
+ * instead. Studio falls back for that field on this code.
+ */
+function notCoEditable(): CoEditError {
+  return new CoEditError(
+    'NOT_COEDITABLE',
+    'This field holds more than co-editing supports (too many nodes or too deeply nested); edit it with the normal save.',
+    409,
+  );
+}
+
+/** Throws {@link notCoEditable} when the document as stored is outside the co-editing structure limits. */
+function assertCoEditable(ydoc: Y.Doc): void {
+  if (!checkFragmentShape(ydoc.getXmlFragment(COEDIT_FRAGMENT), COEDIT_LIMITS).ok) throw notCoEditable();
+}
+
 function projectOrNull(ydoc: Y.Doc): RichTextDocument | null {
   try {
     return yDocToRichText(ydoc);
@@ -305,6 +323,10 @@ function prepareIncoming(state: Uint8Array, updates: readonly Uint8Array[], upda
   } catch {
     throw new CoEditError('INVALID_UPDATE', 'The update could not be applied.', 400);
   }
+  // Already over the structure limits before this update (a value stored
+  // through REST, which allows more): no update could ever pass, so the
+  // field is not co-edited at all rather than refusing every keystroke.
+  assertCoEditable(ydoc);
   const beforeSize = Y.encodeStateAsUpdate(ydoc).byteLength;
   try {
     Y.applyUpdate(ydoc, update);
@@ -657,6 +679,8 @@ export class CoEditService {
       const db = tx as unknown as Database;
       const pending = await this.pending(db, doc);
       const ydoc = materialize(doc.state, pending.map((u) => u.update));
+      // Rolls back a row this request would have created.
+      assertCoEditable(ydoc);
       const oldest = pending[0]?.createdAt ?? null;
       let diff: Uint8Array | null = null;
       if (clientStateVector) {
@@ -784,11 +808,17 @@ export class CoEditService {
             itemBehind: await this.itemBehind(key),
           };
         } catch (err) {
-          if (err instanceof IncomingUpdateError) throw err;
-          if (err instanceof CoEditError && ['GENERATION_CHANGED', 'FORBIDDEN', 'NOT_FOUND'].includes(err.code)) throw err;
-          const failure = checkpointFailure(err);
-          if (!failure) throw err;
-          checkpointError = failure;
+          // `TOO_LARGE` here is a race, not a verdict: another transaction
+          // grew the document between deciding to fold and folding. The
+          // compaction below decides on content, as for any full document.
+          const raced = err instanceof IncomingUpdateError && err.code === 'TOO_LARGE';
+          if (!raced) {
+            if (err instanceof IncomingUpdateError) throw err;
+            if (err instanceof CoEditError && ['GENERATION_CHANGED', 'FORBIDDEN', 'NOT_FOUND'].includes(err.code)) throw err;
+            const failure = checkpointFailure(err);
+            if (!failure) throw err;
+            checkpointError = failure;
+          }
         }
       }
       const compacted = await this.compactNow(key, input);
@@ -858,7 +888,18 @@ export class CoEditService {
       }
       const fresh = seedState(value, await hashFieldValue(value));
       if (fresh.byteLength > COEDIT_LIMITS.maxDocBytes) {
-        throw new IncomingUpdateError('TOO_LARGE', 'The document would exceed its size limit.', 413);
+        // Over the limit by content alone. Refuse only an update that grows
+        // the content: when the stored value is already that large (written
+        // through REST), deleting from it must stay possible. Compared as
+        // fresh seeds, i.e. content without history.
+        let before: Uint8Array | null = null;
+        if (include) {
+          const previous = projectOrNull(materializeChecked(doc.state, pending.map((u) => u.update)));
+          if (previous) before = seedState(previous, await hashFieldValue(previous));
+        }
+        if (!before || fresh.byteLength > before.byteLength) {
+          throw new IncomingUpdateError('TOO_LARGE', 'The document would exceed its size limit.', 413);
+        }
       }
       const contributors = [
         ...new Set([...pending.map((u) => u.userId), ...(include ? [this.deps.userId] : [])].filter((id): id is string => !!id)),

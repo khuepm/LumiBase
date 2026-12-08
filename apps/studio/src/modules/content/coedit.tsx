@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { formatCoEditDocKey } from '@lumibase/contracts/coedit';
 import { getActiveSite, getActiveToken } from '@/lib/api';
 import { coEditTransport } from '@/lib/coedit/api';
@@ -14,7 +14,9 @@ type CoEditRuntime = typeof import('@/lib/coedit/runtime');
  * and, if so, gives each rich-text field its own `CoEditProvider`: the field
  * then edits a shared document, saved continuously, instead of the form
  * draft. Every other field keeps the normal save with `If-Match` and the #685
- * conflict handling.
+ * conflict handling — and so does a rich-text field the CMS will not co-edit
+ * (`NOT_COEDITABLE`: its stored value is over the co-editing structure
+ * limits): that field leaves `fields` and the form saves it as before.
  */
 
 export interface CoEditController {
@@ -24,6 +26,8 @@ export interface CoEditController {
   readonly enabled: boolean | undefined;
   /** Field names edited through a shared document. */
   readonly fields: ReadonlySet<string>;
+  /** Rich-text fields the CMS declined to co-edit (edited with the normal save). */
+  readonly notCoEditable?: ReadonlySet<string>;
   provider(field: string): CoEditProvider | null;
   /** Store every co-edited field in the item now (the Save button). */
   checkpointAll(): Promise<void>;
@@ -32,6 +36,11 @@ export interface CoEditController {
 const CoEditContext = createContext<CoEditController | null>(null);
 
 const PALETTE = ['#2563eb', '#db2777', '#16a34a', '#ea580c', '#7c3aed', '#0891b2', '#b45309', '#dc2626'];
+
+/** `errors[0].code` of a rejected API call, if any. */
+function errorCodeOf(err: unknown): string | undefined {
+  return (err as { body?: { errors?: Array<{ code?: string }> } } | null)?.body?.errors?.[0]?.code;
+}
 
 /** Name and colour shown on this editor's cursor, from the session token. */
 export function coEditUser(token = getActiveToken()): { name: string; color: string } {
@@ -67,6 +76,10 @@ export function useCoEditController({
 }): CoEditController {
   const [enabled, setEnabled] = useState<boolean | undefined>(undefined);
   const [runtime, setRuntime] = useState<CoEditRuntime | null>(null);
+  // Fields the CMS declined (`NOT_COEDITABLE`). A ref plus a render tick: the
+  // controller (and the providers of the other fields) must survive it.
+  const declined = useRef(new Set<string>());
+  const [, setDeclinedTick] = useState(0);
   const fieldsKey = richTextFields.join(',');
   const probe = !disabled && itemId !== 'new' ? richTextFields[0] : undefined;
 
@@ -77,8 +90,14 @@ export function useCoEditController({
     }
     let live = true;
     setEnabled(undefined);
+    declined.current = new Set();
     coEditTransport
       .getState(formatCoEditDocKey({ collection, itemId, field: probe, version: null, locale: null }))
+      .catch((err: unknown) => {
+        // The site co-edits, only not this field: the others still do.
+        if (errorCodeOf(err) !== 'NOT_COEDITABLE') throw err;
+        declined.current.add(probe);
+      })
       .then(() => import('@/lib/coedit/runtime'))
       .then((mod) => {
         if (!live) return;
@@ -93,24 +112,38 @@ export function useCoEditController({
 
   const controller = useMemo(() => {
     const providers = new Map<string, CoEditProvider>();
-    const fields = new Set(enabled && runtime ? fieldsKey.split(',').filter(Boolean) : []);
+    const fields = new Set(enabled && runtime ? fieldsKey.split(',').filter((f) => f && !declined.current.has(f)) : []);
     // Resolved on first use: nothing touches the site or token unless a field co-edits.
     let socket: ReturnType<CoEditRuntime['coEditSocket']> | null = null;
     let teardown: ReturnType<typeof setTimeout> | null = null;
+    let retained = false;
     const value: CoEditController & { destroy(): void; revive(): void } = {
       enabled,
       fields,
+      notCoEditable: declined.current,
       provider(field) {
         if (!fields.has(field) || !runtime) return null;
         let provider = providers.get(field);
         if (!provider) {
           socket ??= runtime.coEditSocket(getActiveSite());
-          if (providers.size === 0) socket.retain();
+          if (!retained) {
+            socket.retain();
+            retained = true;
+          }
           provider = new runtime.CoEditProvider({
             doc: formatCoEditDocKey({ collection, itemId, field, version: null, locale: null }),
             transport: coEditTransport,
             channel: socket,
             user: coEditUser(),
+            onNotCoEditable: () => {
+              // Back to the normal save for this field; its text is in the form already.
+              declined.current.add(field);
+              fields.delete(field);
+              const gone = providers.get(field);
+              providers.delete(field);
+              void gone?.destroy();
+              setDeclinedTick((n) => n + 1);
+            },
           });
           providers.set(field, provider);
         }
@@ -128,7 +161,8 @@ export function useCoEditController({
         teardown = setTimeout(() => {
           const all = [...providers.values()];
           providers.clear();
-          if (all.length === 0) return;
+          if (!retained) return;
+          retained = false;
           void Promise.allSettled(all.map((p) => p.destroy())).then(() => socket?.release());
         }, 0);
       },
@@ -179,6 +213,7 @@ const STATUS_TEXT: Record<CoEditStatus, string> = {
   stale: 'Replaced elsewhere',
   locked: 'Paused — decide on your unsaved versions above before typing again',
   blocked: 'Not saved — the item refuses these edits',
+  unsupported: 'This field is too large to edit together; it is saved with the item instead',
   error: 'Not saved — co-editing stopped for this field',
 };
 

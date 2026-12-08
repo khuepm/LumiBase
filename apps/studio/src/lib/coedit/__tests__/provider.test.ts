@@ -39,6 +39,8 @@ class FakeServer {
   checkpointRefusal: { code: string; message: string } | null = null;
   /** While set, the next update is folded in by a compaction that reports this failure. */
   compactOnPost: { code: string; message: string } | null = null;
+  /** While set, the CMS declines to co-edit the field (stored value over the structure limits). */
+  notCoEditable = false;
 
   replace(value: RichTextDocument) {
     this.doc = richTextToYDoc(value);
@@ -85,6 +87,7 @@ class FakeSession implements CoEditChannel {
     return {
       getState: async (_doc, sv) => {
         if (!this.online) throw offline();
+        if (server.notCoEditable) throw { status: 409, body: { errors: [{ code: 'NOT_COEDITABLE', message: 'too many nodes' }] } };
         const update = sv ? Y.encodeStateAsUpdate(server.doc, decodeUpdateBase64(sv)!) : Y.encodeStateAsUpdate(server.doc);
         return {
           generation: server.generation,
@@ -99,6 +102,7 @@ class FakeSession implements CoEditChannel {
       },
       postUpdate: async (body, sessionId) => {
         if (!this.online) throw offline();
+        if (server.notCoEditable) throw { status: 409, body: { errors: [{ code: 'NOT_COEDITABLE', message: 'too many nodes' }] } };
         if (server.refuse) {
           throw {
             status: server.refuse.status,
@@ -145,9 +149,9 @@ class FakeSession implements CoEditChannel {
 }
 
 const providers: CoEditProvider[] = [];
-function client(server: FakeServer, name = 'A') {
+function client(server: FakeServer, name = 'A', extra: { onNotCoEditable?: (reason: string) => void } = {}) {
   const session = new FakeSession(server);
-  const provider = new CoEditProvider({ doc: DOC, transport: session.transport(), channel: session, user: { name, color: '#123456' }, flushDelayMs: 1, idleCheckpointMs: 0 });
+  const provider = new CoEditProvider({ doc: DOC, transport: session.transport(), channel: session, user: { name, color: '#123456' }, flushDelayMs: 1, idleCheckpointMs: 0, ...extra });
   providers.push(provider);
   const text = () => (provider.ydoc.getXmlFragment(COEDIT_FRAGMENT).toArray()[0] as Y.XmlElement).toArray()[0] as Y.XmlText;
   return { provider, session, insert: (at: number, s: string) => text().insert(at, s), value: () => yDocToRichText(provider.ydoc) };
@@ -555,5 +559,35 @@ describe('CoEditProvider (#854)', () => {
     await settle(1_300);
     expect(yDocToRichText(server.doc)).toEqual(para('new outside'));
   });
-});
 
+  // ── Backlog: fields over the co-editing structure limits ─────────────────
+
+  it('a field the CMS will not co-edit stops the provider and tells its owner, without retrying', async () => {
+    const server = new FakeServer();
+    server.notCoEditable = true;
+    const declined: string[] = [];
+    const a = client(server, 'A', { onNotCoEditable: (reason) => declined.push(reason) });
+    await settle(60);
+    expect(a.provider.status).toBe('unsupported');
+    expect(declined).toEqual(['too many nodes']);
+    expect(a.provider.notCoEditableReason).toBe('too many nodes');
+  });
+
+  it('an open field that an outside write took over the limits falls back on the next update, and sends nothing more', async () => {
+    const server = new FakeServer();
+    const declined: string[] = [];
+    const a = client(server, 'A', { onNotCoEditable: (reason) => declined.push(reason) });
+    await settle();
+    server.notCoEditable = true;
+    a.insert(5, '!');
+    await settle(60);
+    expect(a.provider.status).toBe('unsupported');
+    expect(declined).toHaveLength(1);
+    expect(a.provider.hasUnsavedEdits).toBe(false);
+    const posts = server.posts.length;
+    a.insert(0, 'more ');
+    await settle(60);
+    expect(server.posts.length).toBe(posts);
+    expect(server.checkpoints).toBe(0);
+  });
+});
