@@ -1,10 +1,10 @@
 ---
-version: 15
-lastUpdated: 2026-12-08T05:07:48.509Z
+version: 16
+lastUpdated: 2026-12-08T05:29:31.300Z
 sourceLang: en
-contentHash: 93a962edc4e4ed07
-codeVerified: 2026-12-08T05:07:48.509Z
-codeVerifiedHash: 93a962edc4e4ed07
+contentHash: 42e6da15490a84ab
+codeVerified: 2026-12-08T05:29:31.300Z
+codeVerifiedHash: 42e6da15490a84ab
 codeVerifiedClaims: 64
 ---
 
@@ -381,8 +381,8 @@ registrable domain of the actor's host by the Public Suffix List, its private se
 own (`alice.github.io`, `bob.github.io`). Hosting suffixes the list does not carry, such as
 `*.masto.host` or `*.wordpress.com`, still count as one domain.
 The domain is stored on the follower row when it is added, with the version of the rule that
-derived it. Rows from an earlier rule (migration `0062` backfilled the full host, `0063` and
-`0064` the two-label approximation) are re-derived with the current rule by the ActivityPub tick,
+derived it. Rows from an earlier rule (migration `0063` backfilled the full host, `0064` and
+`0065` the two-label approximation) are re-derived with the current rule by the ActivityPub tick,
 up to 1,000 per enabled site per minute, so they count against the right domain again. The cap is checked and the follower
 inserted under a per-site lock. Over a cap a `Follow` gets `429 FOLLOWER_LIMIT` with
 `Retry-After` (six hours), which a Fediverse server retries, not a permanent refusal.
@@ -410,7 +410,7 @@ when:
 - it was never delivered to, its `Follow` was recorded with its key id, it is older than a day,
   and it has 5 or more failures in a row spread over at least 3 days. This is the squatter that
   never accepted a delivery. Rows from before this bookkeeping never take this path; migration
-  `0063` filled in their last delivery from the delivery log.
+  `0064` filled in their last delivery from the delivery log.
 - or it has 10 or more failures in a row whose first and latest are at least 7 days apart, the
   latest within the last 2 days.
 

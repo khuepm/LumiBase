@@ -1,4 +1,4 @@
--- 0062_ap_follower_state — follower bookkeeping for the ActivityPub abuse
+-- 0063_ap_follower_state — follower bookkeeping for the ActivityPub abuse
 -- bounds (PR #1103 security hardening, review round 3; epic #672 N08).
 --
 -- Additive only. Re-runnable.

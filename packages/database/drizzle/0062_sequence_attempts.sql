@@ -1,4 +1,4 @@
--- 0061_sequence_attempts — bound retries of a failing sequence step (PR #1103
+-- 0062_sequence_attempts — bound retries of a failing sequence step (PR #1103
 -- security hardening, epic #672 N04).
 --
 -- Additive only: one column with a default, no backfill. Re-runnable.

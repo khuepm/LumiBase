@@ -1,8 +1,8 @@
--- 0067_ap_follower_domain_rule — version the rule follower domains are
+-- 0068_ap_follower_domain_rule — version the rule follower domains are
 -- derived with (epic #672 N08 follow-up).
 --
--- actor_domain is what the per-domain follower cap counts. 0062 backfilled
--- it with the full host and 0063/0064 recomputed it in SQL with the
+-- actor_domain is what the per-domain follower cap counts. 0063 backfilled
+-- it with the full host and 0064/0065 recomputed it in SQL with the
 -- two-label approximation; the CMS now derives it from the Public Suffix List
 -- (tldts), which SQL cannot reproduce. So each row records the rule version it
 -- was derived with, and the ActivityPub tick re-derives rows of an older (or

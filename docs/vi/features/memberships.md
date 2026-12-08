@@ -1,13 +1,13 @@
 ---
-version: 15
-lastUpdated: 2026-12-08T05:07:48.509Z
+version: 16
+lastUpdated: 2026-12-08T05:29:31.300Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 93a962edc4e4ed07
+sourceHash: 42e6da15490a84ab
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T05:07:48.509Z
-codeVerifiedHash: 93a962edc4e4ed07
+codeVerified: 2026-12-08T05:29:31.300Z
+codeVerifiedHash: 42e6da15490a84ab
 codeVerifiedClaims: 64
 ---
 
@@ -276,8 +276,8 @@ khách hàng của một hậu tố shared hosting có trong danh sách được
 `bob.github.io`). Các hậu tố hosting không có trong danh sách, như `*.masto.host` hay
 `*.wordpress.com`, vẫn được đếm là một domain. Giới hạn được kiểm tra và
 follower được chèn dưới khoá theo site; domain được lưu trên dòng follower khi thêm, kèm phiên bản
-của quy tắc đã tính ra nó. Các dòng theo quy tắc cũ (migration `0062` backfill bằng cả host, `0063`
-và `0064` bằng cách lấy gần đúng hai nhãn) được ActivityPub tick tính lại theo quy tắc hiện tại, tối
+của quy tắc đã tính ra nó. Các dòng theo quy tắc cũ (migration `0063` backfill bằng cả host, `0064`
+và `0065` bằng cách lấy gần đúng hai nhãn) được ActivityPub tick tính lại theo quy tắc hiện tại, tối
 đa 1.000 dòng mỗi site đang bật mỗi phút, nên chúng lại được đếm vào đúng domain. Vượt giới
 hạn thì `Follow` nhận `429 FOLLOWER_LIMIT` kèm `Retry-After` (sáu giờ), mà máy chủ Fediverse sẽ
 thử lại, chứ không phải một lời từ chối vĩnh viễn.
@@ -303,7 +303,7 @@ mình. Nguyên nhân phía local như ActivityPub bị tắt cũng không đư�
 
 - chưa từng nhận được delivery nào, `Follow` đã được ghi kèm key id, đã hơn một ngày tuổi, và có
   từ 5 lần thất bại liên tiếp trải dài ít nhất 3 ngày. Đây là kẻ giữ chỗ chưa từng nhận delivery.
-  Các dòng có từ trước khi có lịch sử này không bao giờ đi theo đường này; migration `0063` đã điền
+  Các dòng có từ trước khi có lịch sử này không bao giờ đi theo đường này; migration `0064` đã điền
   lần delivery gần nhất của chúng từ nhật ký delivery.
 - hoặc có từ 10 lần thất bại liên tiếp, lần đầu và lần gần nhất cách nhau ít nhất 7 ngày, và lần
   gần nhất nằm trong 2 ngày qua.

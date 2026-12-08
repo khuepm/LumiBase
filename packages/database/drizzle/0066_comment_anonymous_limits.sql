@@ -1,4 +1,4 @@
--- 0065_comment_anonymous_limits — per-site bounds on anonymous comments
+-- 0066_comment_anonymous_limits — per-site bounds on anonymous comments
 -- (epic #672 N09 follow-up). The limits were constants in the CMS; a site
 -- admin now sets them in the comment settings. Defaults equal the old
 -- constants, so existing sites behave as before.

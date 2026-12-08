@@ -1,4 +1,4 @@
--- 0068_ap_follower_key_pin — pin a follower's public key (epic #672 N08
+-- 0069_ap_follower_key_pin — pin a follower's public key (epic #672 N08
 -- follow-up).
 --
 -- An Undo or Delete from a follower used to fetch the signer's key, drawing

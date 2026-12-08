@@ -1,4 +1,4 @@
--- 0066_ap_follower_cap_settings — per-site follower caps for ActivityPub and
+-- 0067_ap_follower_cap_settings — per-site follower caps for ActivityPub and
 -- a record of refusals for admins (epic #672 N08 follow-up).
 --
 -- The per-domain follower cap was a deployment-wide environment value, which

@@ -1,6 +1,6 @@
--- 0063_ap_follower_history — follower pruning made conservative, and the
+-- 0064_ap_follower_history — follower pruning made conservative, and the
 -- deferred inbox queue (PR #1103 security hardening, review round 4; epic
--- #672 N08). A new migration rather than an edit of 0062, because 0062 is
+-- #672 N08). A new migration rather than an edit of 0063, because 0063 is
 -- already pushed and may be applied on preview or developer databases.
 --
 -- Additive. Re-runnable. Site-isolated: re-apply
@@ -12,11 +12,11 @@
 --                        the per-delivery follower bookkeeping
 --   last_delivered_at    backfilled from lumibase_ap_deliveries (latest
 --                        delivered_at to the follower's inbox or shared inbox),
---                        so followers from before 0062 are not "never delivered"
+--                        so followers from before 0063 are not "never delivered"
 --   actor_domain         rows written before the app stored it get the same
 --                        rule as new rows (last two host labels, three under a
 --                        common second-level label of a two-letter TLD), not
---                        the full host 0062 backfilled — which let legacy rows
+--                        the full host 0063 backfilled — which let legacy rows
 --                        on 3+-label hosts escape the per-domain count
 --   lumibase_ap_inbox_pending
 --                        Undo / Delete from followers deferred while a fetch

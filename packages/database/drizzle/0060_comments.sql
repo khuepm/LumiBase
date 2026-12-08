@@ -1,4 +1,4 @@
--- 0059_comments — reader comments (epic #672 N09, #725).
+-- 0060_comments — reader comments (epic #672 N09, #725).
 --
 -- Additive only: two new tables, no backfill, nothing existing altered.
 -- Re-runnable (IF NOT EXISTS / duplicate_object guards). Site-isolated:

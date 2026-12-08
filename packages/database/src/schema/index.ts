@@ -33,3 +33,4 @@ export * from './experiments';
 export * from './members';
 export * from './comments';
 export * from './activitypub';
+export * from './upgrades';

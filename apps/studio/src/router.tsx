@@ -13,7 +13,8 @@ import { adminBaseRewrite } from './lib/admin-base';
 import { validateEditorIntentSearch } from './modules/content/editor-intent-search';
 import { BareLayout } from './components/bare-layout';
 import { AdminReadyGate } from './modules/setup/admin-ready-gate';
-import { shouldAutoRedirectToAdmin } from './modules/setup/setup-environment';
+import { resolveAutoAdminPath } from './modules/setup/setup-environment';
+import { ShellServerSwitcher } from './components/shell-server-switcher';
 import { SetupLayout } from './modules/setup/setup-layout';
 import { SetupStateGate } from './modules/setup/setup-state-gate';
 import { useCompleteSetup } from './modules/setup/hooks/use-complete-setup';
@@ -80,6 +81,9 @@ const ContentIntegritySettingsPage = lazy(() => import('./modules/settings/conte
 const AiDecisionsSettingsPage = lazy(() => import('./modules/settings/ai-decisions-settings').then((m) => ({ default: m.AiDecisionsSettingsPage })));
 const MarketplacePage = lazy(() => import('./modules/settings/marketplace-page').then((m) => ({ default: m.MarketplacePage })));
 const UpdatesPage = lazy(() => import('./modules/settings/updates-page').then((m) => ({ default: m.UpdatesPage })));
+const ReleaseFlagsPage = lazy(() =>
+  import('./modules/settings/release-flags-page').then((m) => ({ default: m.ReleaseFlagsPage })),
+);
 const AgentHarnessPage = lazy(() => import('./modules/settings/agent-harness-page').then((m) => ({ default: m.AgentHarnessPage })));
 const MissionControlPage = lazy(() => import('./modules/mission-control/index-page').then((m) => ({ default: m.MissionControlPage })));
 const MissionControlInboxPage = lazy(() => import('./modules/mission-control/inbox-page').then((m) => ({ default: m.InboxPage })));
@@ -183,15 +187,16 @@ function SetupProjectWithComplete() {
 
 function AdminRootRedirect() {
   const navigate = useNavigate();
-  const adminPath = useSetupStore((s) => s.adminPath);
+  const storeAdminPath = useSetupStore((s) => s.adminPath);
+  const adminPath = resolveAutoAdminPath(storeAdminPath);
 
   useEffect(() => {
-    if (adminPath && shouldAutoRedirectToAdmin()) {
+    if (adminPath) {
       navigate({ to: adminPath });
     }
   }, [adminPath, navigate]);
 
-  if (adminPath && shouldAutoRedirectToAdmin()) {
+  if (adminPath) {
     return <PageLoader />;
   }
 
@@ -202,6 +207,7 @@ function AdminRootRedirect() {
         <p className="mt-2 text-sm text-muted-foreground">
           Use the admin URL saved at the end of setup.
         </p>
+        <ShellServerSwitcher className="mt-4" />
       </div>
     </div>
   );
@@ -882,6 +888,12 @@ const updatesRoute = createRoute({
   component: withSuspense(UpdatesPage),
 });
 
+const releaseFlagsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'release-flags',
+  component: withSuspense(ReleaseFlagsPage),
+});
+
 const agentHarnessRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: 'agent-harness',
@@ -1074,6 +1086,12 @@ const adminPathUpdatesRoute = createRoute({
   getParentRoute: () => adminPathSettingsRoute,
   path: 'updates',
   component: withSuspense(UpdatesPage),
+});
+
+const adminPathReleaseFlagsRoute = createRoute({
+  getParentRoute: () => adminPathSettingsRoute,
+  path: 'release-flags',
+  component: withSuspense(ReleaseFlagsPage),
 });
 
 const adminPathAgentHarnessRoute = createRoute({
@@ -1561,6 +1579,7 @@ const routeTree = rootRoute.addChildren([
       contentIntegritySettingsRoute,
       marketplaceRoute,
       updatesRoute,
+      releaseFlagsRoute,
       agentHarnessRoute,
     ]),
     automationFlowsRoute,
@@ -1653,6 +1672,7 @@ const routeTree = rootRoute.addChildren([
       adminPathContentIntegritySettingsRoute,
       adminPathMarketplaceRoute,
       adminPathUpdatesRoute,
+      adminPathReleaseFlagsRoute,
       adminPathAgentHarnessRoute,
     ]),
     adminPathAutomationFlowsRoute,

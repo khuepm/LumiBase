@@ -1,4 +1,4 @@
--- 0060_activitypub — ActivityPub publishing (epic #672 N08, #724).
+-- 0061_activitypub — ActivityPub publishing (epic #672 N08, #724).
 --
 -- Additive only: five new tables, no backfill. Re-runnable. Site-isolated:
 -- re-apply packages/database/migrations/rls-policies.sql afterwards (all five

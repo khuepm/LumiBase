@@ -631,7 +631,7 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
     });
 
     it('re-derives the domain of followers stored under an older rule, so they count against the cap again (item 5)', async () => {
-      // Legacy rows: 0062 backfilled the full host; the two-label rule put
+      // Legacy rows: 0063 backfilled the full host; the two-label rule put
       // every github.io customer under one domain. Neither carries a rule version.
       await db.insert(apFollowers).values([
         { siteId: A, actorUri: 'https://a.b.old.example/users/o', inboxUrl: 'https://a.b.old.example/users/o/inbox', actorDomain: 'a.b.old.example' },
@@ -656,14 +656,14 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
       expect(await new ActivityPubService({ db, siteId: A, keys }).refreshFollowerDomains()).toBe(0);
     });
 
-    it('migrations 0063 and 0064 backfill delivery history and domains of pre-existing followers, and drop the deferred-inbox table', async () => {
+    it('migrations 0064 and 0065 backfill delivery history and domains of pre-existing followers, and drop the deferred-inbox table', async () => {
       await db.insert(apFollowers).values({ siteId: A, actorUri: 'https://a.b.old.example/users/o', inboxUrl: 'https://a.b.old.example/users/o/inbox', actorDomain: 'a.b.old.example' });
       const act = await queue(A, ['https://a.b.old.example/users/o/inbox']);
       const deliveredAt = new Date(Date.now() - 10 * DAY);
       await db.update(apDeliveries).set({ status: 'delivered', deliveredAt }).where(eq(apDeliveries.activityId, act));
-      // A row that re-followed between 0062 and 0063 has a key id but the full host as its domain.
+      // A row that re-followed between 0063 and 0064 has a key id but the full host as its domain.
       await db.insert(apFollowers).values({ siteId: A, actorUri: 'https://x.y.new.example/users/n', inboxUrl: 'https://x.y.new.example/users/n/inbox', actorDomain: 'x.y.new.example', keyId: 'https://x.y.new.example/users/n#main-key' });
-      for (const prefix of ['0063_', '0064_']) {
+      for (const prefix of ['0064_', '0065_']) {
         const file = readdirSync(MIGRATIONS).find((f) => f.startsWith(prefix));
         expect({ prefix, file: !!file }).toEqual({ prefix, file: true });
         for (const stmt of readFileSync(join(MIGRATIONS, file!), 'utf8').split('--> statement-breakpoint')) {
@@ -675,7 +675,7 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
       expect(old.actorDomain).toBe('old.example');
       expect(old.lastDeliveredAt?.getTime()).toBe(deliveredAt.getTime());
       expect(rows.find((r) => r.actorUri.includes('new.example'))!.actorDomain).toBe('new.example');
-      // The deferred-inbox table of 0063 is gone again.
+      // The deferred-inbox table of 0064 is gone again.
       const [t] = await db.execute(sql`SELECT to_regclass('lumibase_ap_inbox_pending') AS t`) as unknown as Array<{ t: string | null }>;
       expect(t!.t).toBeNull();
     });

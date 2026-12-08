@@ -1,13 +1,13 @@
 ---
-version: 39
-lastUpdated: 2026-12-08T05:07:50.821Z
+version: 40
+lastUpdated: 2026-12-08T05:29:30.886Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 61d5b166d12f507a
+sourceHash: 6ee7ae070a6adf4b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T05:07:50.821Z
-codeVerifiedHash: 61d5b166d12f507a
+codeVerified: 2026-12-08T05:29:30.886Z
+codeVerifiedHash: 6ee7ae070a6adf4b
 codeVerifiedClaims: 24
 version: 27
 lastUpdated: 2026-11-19T04:12:34.474Z
@@ -680,7 +680,7 @@ Signing secret và bot token được mã hoá at rest qua `CryptoService`
 Một liên kết chỉ có hiệu lực khi user của nó vẫn là thành viên của site.
 ## 11e. Memberships & newsletters (`members.ts`, epic #672)
 
-Migration `0058_members`, chỉ thêm mới. Mọi bảng có `site_id` và nằm trong danh sách RLS. Hướng dẫn: [features/memberships.md](./features/memberships.md).
+Migration `0059_members`, chỉ thêm mới. Mọi bảng có `site_id` và nằm trong danh sách RLS. Hướng dẫn: [features/memberships.md](./features/memberships.md).
 
 | Bảng | Mục đích |
 |---|---|
@@ -694,17 +694,17 @@ Migration `0058_members`, chỉ thêm mới. Mọi bảng có `site_id` và nằ
 | `lumibase_newsletter_sends` | Một issue mỗi (newsletter, collection, item): `segment_filter` đóng băng, body đã render, `link_base`, keyset `cursor`, lease, `counters` |
 | `lumibase_newsletter_deliveries` | Một dòng mỗi người nhận, PK `(send_id, member_id)`: claim đúng một lần, `opened_at` / `clicked_at` |
 | `lumibase_email_sequences` | Định nghĩa sequence: `trigger`, `trigger_options`, `steps` |
-| `lumibase_sequence_enrollments` | Vị trí theo từng member: `step_index`, `next_run_at`, lease, `attempts` (số lần gửi thất bại của bước hiện tại; migration `0061_sequence_attempts`), `status` / `stopped_reason`; duy nhất `(sequence_id, member_id)` |
+| `lumibase_sequence_enrollments` | Vị trí theo từng member: `step_index`, `next_run_at`, lease, `attempts` (số lần gửi thất bại của bước hiện tại; migration `0062_sequence_attempts`), `status` / `stopped_reason`; duy nhất `(sequence_id, member_id)` |
 | `lumibase_sending_domains` | Domain, DKIM selector + public key + private key đã niêm phong, khoá next/previous cho việc xoay, `checks`, `status` |
 
-Bình luận của người đọc (#725, migration `0059_comments`) và ActivityPub (#724, migration `0060_activitypub`), đều chỉ thêm mới, mọi bảng có `site_id` và nằm trong danh sách RLS:
+Bình luận của người đọc (#725, migration `0060_comments`) và ActivityPub (#724, migration `0061_activitypub`), đều chỉ thêm mới, mọi bảng có `site_id` và nằm trong danh sách RLS:
 
 | Bảng | Chứa |
 |---|---|
 | `lumibase_comment_settings` | Một dòng cho mỗi site: `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes`, `anonymousPerItemHourly`, `anonymousPerSiteHourly`, `anonymousPendingCap` |
 | `lumibase_comments` | `collectionId`, `itemId` (FK ghép tới item), `parentId`, `memberId` (cascade: bình luận của member bị xoá cùng member), `authorName`, `body`, `status`, `flags`, `ipHash` (có salt, cho bình luận ẩn danh), dấu kiểm duyệt |
 | `lumibase_ap_settings` | Một dòng cho mỗi site: `enabled`, `baseUrl`, `handle`, hồ sơ, `collections`, public key của actor + private key đã niêm phong; `max_followers_per_domain`, `uncapped_follower_domains`, `follower_limit_*` (số lần giới hạn follower từ chối, cho admin) |
-| `lumibase_ap_followers` | Actor từ xa, inbox, shared inbox, handle; `actor_domain` (được đếm cho giới hạn theo domain) kèm `actor_domain_rule` (phiên bản quy tắc; dòng cũ được tick tính lại), `key_id` (khoá đã ký Follow) và `public_key_pem` (khoá đó, được ghim cho Undo / Delete của follower), `last_delivered_at`, `failure_streak`, `first_failure_at`, `last_failure_at` (lịch sử delivery để prune; migration `0062_ap_follower_state`, `0063_ap_follower_history`, `0064_ap_drop_inbox_pending`). Unique `(siteId, actorUri)`, index `(site_id, actor_domain)`, `(site_id, inbox_url)`, `(site_id, shared_inbox_url)` |
+| `lumibase_ap_followers` | Actor từ xa, inbox, shared inbox, handle; `actor_domain` (được đếm cho giới hạn theo domain) kèm `actor_domain_rule` (phiên bản quy tắc; dòng cũ được tick tính lại), `key_id` (khoá đã ký Follow) và `public_key_pem` (khoá đó, được ghim cho Undo / Delete của follower), `last_delivered_at`, `failure_streak`, `first_failure_at`, `last_failure_at` (lịch sử delivery để prune; migration `0063_ap_follower_state`, `0064_ap_follower_history`, `0065_ap_drop_inbox_pending`). Unique `(siteId, actorUri)`, index `(site_id, actor_domain)`, `(site_id, inbox_url)`, `(site_id, shared_inbox_url)` |
 | `lumibase_ap_objects` | Item → object id, hash của nội dung đã gửi, `deletedAt` (dẫn tới `Update` / `Delete`) |
 | `lumibase_ap_activities` | Outbox, chỉ ghi thêm; `public = false` với `Accept` |
 | `lumibase_ap_deliveries` | Một POST có chữ ký cho mỗi inbox: `status`, `attempts`, `nextAttemptAt`, `lastError`. Unique `(activityId, inboxUrl)` |
