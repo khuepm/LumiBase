@@ -1,10 +1,10 @@
 ---
-version: 13
-lastUpdated: 2026-12-08T04:57:57.497Z
+version: 14
+lastUpdated: 2026-12-08T05:01:42.386Z
 sourceLang: en
-contentHash: 730331b77176616f
-codeVerified: 2026-12-08T04:57:57.497Z
-codeVerifiedHash: 730331b77176616f
+contentHash: b1f67730f74774fd
+codeVerified: 2026-12-08T05:01:42.386Z
+codeVerifiedHash: b1f67730f74774fd
 codeVerifiedClaims: 64
 ---
 
@@ -375,7 +375,10 @@ registrable domain of the actor's host by the Public Suffix List, its private se
 `x.example.co.uk` as `example.co.uk`, and each customer of a listed shared-hosting suffix on its
 own (`alice.github.io`, `bob.github.io`). Hosting suffixes the list does not carry, such as
 `*.masto.host` or `*.wordpress.com`, still count as one domain.
-The domain is stored on the follower row when it is added. The cap is checked and the follower
+The domain is stored on the follower row when it is added, with the version of the rule that
+derived it. Rows from an earlier rule (migration `0062` backfilled the full host, `0063` and
+`0064` the two-label approximation) are re-derived with the current rule by the ActivityPub tick,
+up to 1,000 per enabled site per minute, so they count against the right domain again. The cap is checked and the follower
 inserted under a per-site lock. Over a cap a `Follow` gets `429 FOLLOWER_LIMIT` with
 `Retry-After` (six hours), which a Fediverse server retries, not a permanent refusal.
 

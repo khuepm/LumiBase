@@ -69,6 +69,8 @@ export const apFollowers = pgTable(
     followActivityId: text('follow_activity_id'),
     /** Domain the follower is counted under for the per-domain cap (`followerDomain`), written once. */
     actorDomain: text('actor_domain'),
+    /** Version of the `followerDomain` rule `actor_domain` was derived with; null = before versioning. Older rows are re-derived by the tick. */
+    actorDomainRule: integer('actor_domain_rule'),
     /** The key id the actor signed its Follow with: only a request signed with it is "known". */
     keyId: text('key_id'),
     /** Last successful delivery to this follower's inbox or shared inbox. */
@@ -82,6 +84,7 @@ export const apFollowers = pgTable(
   (t) => ({
     actorUnique: uniqueIndex('ap_followers_actor_unique').on(t.siteId, t.actorUri),
     domainIdx: index('ap_followers_domain_idx').on(t.siteId, t.actorDomain),
+    domainRuleIdx: index('ap_followers_domain_rule_idx').on(t.siteId, t.actorDomainRule),
     inboxIdx: index('ap_followers_inbox_idx').on(t.siteId, t.inboxUrl),
     sharedInboxIdx: index('ap_followers_shared_inbox_idx').on(t.siteId, t.sharedInboxUrl),
   }),

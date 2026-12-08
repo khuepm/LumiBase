@@ -11,7 +11,7 @@ import {
 } from '@lumibase/database';
 import type { KeyProvider } from '@lumibase/runtime';
 import { isRichTextDocument, richTextToHtml } from '@lumibase/contracts/richtext';
-import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { getDomain } from 'tldts';
 import { z } from 'zod';
 import { stableStringify } from '../../services/agent-artifact-service';
@@ -158,14 +158,26 @@ export const DEFAULT_FOLLOWER_LIMITS: FollowerLimits = { perSite: 20_000, perHos
  * private section included — `a.b.farm.example` → `farm.example`,
  * `x.example.co.uk` → `example.co.uk`, and each customer of a shared-hosting
  * suffix on its own (`alice.github.io`). A host the list has no registrable
- * domain for (an IP literal, a single label, a public suffix itself) counts as
- * itself.
+ * domain (an IP literal, a single label, a public suffix itself) counts as
+ * itself. Bump {@link FOLLOWER_DOMAIN_RULE} whenever this changes what it
+ * returns (a new rule, a `tldts` upgrade whose list changes matter), so stored
+ * rows are re-derived.
  */
 export function followerDomain(host: string): string {
   const h = host.toLowerCase().replace(/^\[|\](?::\d+)?$/g, '').replace(/^([^:]*):\d+$/, '$1').replace(/\.+$/, '');
   if (/^[\d.]+$/.test(h) || h.includes(':')) return h;
   return getDomain(h, { allowPrivateDomains: true }) ?? h;
 }
+
+/**
+ * Version of the {@link followerDomain} rule, stored with each follower's
+ * `actor_domain`: 1 was the two-label approximation, 2 the Public Suffix List.
+ * Rows of an older or unknown version are re-derived by
+ * {@link ActivityPubService.refreshFollowerDomains}.
+ */
+export const FOLLOWER_DOMAIN_RULE = 2;
+/** Followers re-derived per site per tick. */
+const DOMAIN_REFRESH_BATCH = 1_000;
 
 /** Pruning thresholds, see {@link ActivityPubService.prune}. Deliberately conservative: a pruned follower cannot be restored. */
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -434,7 +446,15 @@ export class ActivityPubService {
         .from(apFollowers)
         .where(and(eq(apFollowers.siteId, this.deps.siteId), eq(apFollowers.actorUri, input.actorUri)))
         .limit(1);
-      const set = { inboxUrl: input.inboxUrl, sharedInboxUrl: input.sharedInboxUrl, handle: input.handle, followActivityId: input.followActivityId, keyId: row.keyId };
+      const set = {
+        inboxUrl: input.inboxUrl,
+        sharedInboxUrl: input.sharedInboxUrl,
+        handle: input.handle,
+        followActivityId: input.followActivityId,
+        keyId: row.keyId,
+        actorDomain: domain,
+        actorDomainRule: FOLLOWER_DOMAIN_RULE,
+      };
       if (existing) {
         await db
           .update(apFollowers)
@@ -457,7 +477,7 @@ export class ActivityPubService {
       }
       const inserted = await db
         .insert(apFollowers)
-        .values({ siteId: this.deps.siteId, ...row, actorDomain: domain, createdAt: this.now })
+        .values({ siteId: this.deps.siteId, ...row, actorDomain: domain, actorDomainRule: FOLLOWER_DOMAIN_RULE, createdAt: this.now })
         .onConflictDoNothing({ target: [apFollowers.siteId, apFollowers.actorUri] })
         .returning({ id: apFollowers.id });
       return inserted.length ? 'added' : 'unchanged';
@@ -540,6 +560,41 @@ export class ActivityPubService {
       AND site_id = ${siteId}
       RETURNING id`);
     return { followers: count(followers), deliveries: count(deliveries), accepts: count(accepts) };
+  }
+
+  /**
+   * Re-derive `actor_domain` for up to `batch` followers stored under an older
+   * or unknown {@link FOLLOWER_DOMAIN_RULE} (rows backfilled by migrations,
+   * or written before the rule changed), with the same {@link followerDomain}
+   * new followers get. Run by the tick per site; returns the rows updated.
+   */
+  async refreshFollowerDomains(batch = DOMAIN_REFRESH_BATCH): Promise<number> {
+    const siteId = this.deps.siteId;
+    const stale = await this.deps.db
+      .select({ id: apFollowers.id, actorUri: apFollowers.actorUri })
+      .from(apFollowers)
+      .where(and(eq(apFollowers.siteId, siteId), or(isNull(apFollowers.actorDomainRule), lt(apFollowers.actorDomainRule, FOLLOWER_DOMAIN_RULE))))
+      .limit(batch);
+    const byDomain = new Map<string, string[]>();
+    for (const r of stale) {
+      let domain: string;
+      try {
+        domain = followerDomain(new URL(r.actorUri).host);
+      } catch {
+        continue;
+      }
+      byDomain.set(domain, [...(byDomain.get(domain) ?? []), r.id]);
+    }
+    let updated = 0;
+    for (const [domain, ids] of byDomain) {
+      const rows = await this.deps.db
+        .update(apFollowers)
+        .set({ actorDomain: domain, actorDomainRule: FOLLOWER_DOMAIN_RULE })
+        .where(and(eq(apFollowers.siteId, siteId), inArray(apFollowers.id, ids)))
+        .returning({ id: apFollowers.id });
+      updated += rows.length;
+    }
+    return updated;
   }
 
   async removeFollower(actorUri: string): Promise<boolean> {

@@ -815,7 +815,7 @@ export async function runDeliveryTick(deps: {
   return out;
 }
 
-/** One tick: sync every enabled site, then deliver what is due. */
+/** One tick: sync every enabled site (and keep its follower rows current), then deliver what is due. */
 export async function runActivityPubTick(deps: {
   db: Database;
   keys?: KeyProvider;
@@ -832,6 +832,7 @@ export async function runActivityPubTick(deps: {
       const svc = new ActivityPubService({ db: deps.db, siteId, keys: deps.keys, now: deps.now });
       synced[siteId] = await svc.sync();
       await svc.prune();
+      await svc.refreshFollowerDomains();
     } catch (err) {
       console.error('[activitypub] sync failed', { siteId }, formatSafeError(err));
     }

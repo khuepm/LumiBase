@@ -470,6 +470,13 @@
       "when": 1797926400000,
       "tag": "0066_ap_follower_cap_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1798012800000,
+      "tag": "0067_ap_follower_domain_rule",
+      "breakpoints": true
     }
   ]
 }

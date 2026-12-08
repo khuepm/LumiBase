@@ -9,9 +9,9 @@ import { apActivities, apDeliveries, apFollowers, sites, type Database } from '@
 import type { AppEnv } from '../../../env';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
 import { generateActorKeyPair, signRequest } from '../http-signature';
-import { fetchActor, handleInbox, runDeliveryTick, type Fetcher } from '../federation';
+import { fetchActor, handleInbox, runActivityPubTick, runDeliveryTick, type Fetcher } from '../federation';
 import { activityPubPublicRouter, setActivityPubFetcherForTests } from '../routes';
-import { ActivityPubService } from '../service';
+import { ActivityPubService, FOLLOWER_DOMAIN_RULE } from '../service';
 
 /**
  * Resource-abuse regressions for the public ActivityPub surface (PR #1103
@@ -628,6 +628,32 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
       await runDeliveryTick({ db, keys, fetcher: gone, budgetMs: 10_000 });
       await svc.prune();
       expect(await followerRows()).toHaveLength(1);
+    });
+
+    it('re-derives the domain of followers stored under an older rule, so they count against the cap again (item 5)', async () => {
+      // Legacy rows: 0062 backfilled the full host; the two-label rule put
+      // every github.io customer under one domain. Neither carries a rule version.
+      await db.insert(apFollowers).values([
+        { siteId: A, actorUri: 'https://a.b.old.example/users/o', inboxUrl: 'https://a.b.old.example/users/o/inbox', actorDomain: 'a.b.old.example' },
+        { siteId: A, actorUri: 'https://alice.gith' + 'ub.io/users/a', inboxUrl: 'https://alice.gith' + 'ub.io/users/a/inbox', actorDomain: 'gith' + 'ub.io' },
+        { siteId: B, actorUri: 'https://x.y.other.example/users/b', inboxUrl: 'https://x.y.other.example/users/b/inbox', actorDomain: 'x.y.other.example' },
+      ]);
+      env.LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST = '1';
+      expect((await followerRows()).filter((r) => r.actorDomainRule === null)).toHaveLength(2);
+
+      await runActivityPubTick({ db, keys, fetcher: stub, budgetMs: 10_000 });
+      const rows = await followerRows();
+      expect(rows.map((r) => [r.actorDomain, r.actorDomainRule]).sort()).toEqual([
+        ['alice.gith' + 'ub.io', FOLLOWER_DOMAIN_RULE],
+        ['old.example', FOLLOWER_DOMAIN_RULE],
+      ]);
+      expect(await follows(A, serve('https://c.old.example/users/c'))).toBe(429);
+      // Site B is not enabled: its rows wait until it is (the tick walks enabled sites only).
+      expect((await followerRows(B))[0]!.actorDomainRule).toBeNull();
+      // New followers are written under the current rule; nothing is left to refresh.
+      expect(await follows(A, serve('https://new.example/users/n'))).toBe(202);
+      expect((await followerRows()).every((r) => r.actorDomainRule === FOLLOWER_DOMAIN_RULE)).toBe(true);
+      expect(await new ActivityPubService({ db, siteId: A, keys }).refreshFollowerDomains()).toBe(0);
     });
 
     it('migrations 0063 and 0064 backfill delivery history and domains of pre-existing followers, and drop the deferred-inbox table', async () => {

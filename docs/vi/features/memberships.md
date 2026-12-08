@@ -1,13 +1,13 @@
 ---
-version: 13
-lastUpdated: 2026-12-08T04:57:57.497Z
+version: 14
+lastUpdated: 2026-12-08T05:01:42.386Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 730331b77176616f
+sourceHash: b1f67730f74774fd
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T04:57:57.497Z
-codeVerifiedHash: 730331b77176616f
+codeVerified: 2026-12-08T05:01:42.386Z
+codeVerifiedHash: b1f67730f74774fd
 codeVerifiedClaims: 64
 ---
 
@@ -270,7 +270,10 @@ actor theo Public Suffix List, tính cả phần private (`tldts`): `a.b.farm.ex
 khách hàng của một hậu tố shared hosting có trong danh sách được đếm riêng (`alice.github.io`,
 `bob.github.io`). Các hậu tố hosting không có trong danh sách, như `*.masto.host` hay
 `*.wordpress.com`, vẫn được đếm là một domain. Giới hạn được kiểm tra và
-follower được chèn dưới khoá theo site; domain được lưu trên dòng follower khi thêm. Vượt giới
+follower được chèn dưới khoá theo site; domain được lưu trên dòng follower khi thêm, kèm phiên bản
+của quy tắc đã tính ra nó. Các dòng theo quy tắc cũ (migration `0062` backfill bằng cả host, `0063`
+và `0064` bằng cách lấy gần đúng hai nhãn) được ActivityPub tick tính lại theo quy tắc hiện tại, tối
+đa 1.000 dòng mỗi site đang bật mỗi phút, nên chúng lại được đếm vào đúng domain. Vượt giới
 hạn thì `Follow` nhận `429 FOLLOWER_LIMIT` kèm `Retry-After` (sáu giờ), mà máy chủ Fediverse sẽ
 thử lại, chứ không phải một lời từ chối vĩnh viễn.
 
