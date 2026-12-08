@@ -33,10 +33,12 @@ describe.skipIf(!hasDbIntegrationUrl)('/coedit routes — DB integration', () =>
   let principal: Record<string, unknown> = {};
   let consumed = new Map<string, number>();
   let rateLimit = 1_000;
+  /** `LUMIBASE_RELEASE_FLAGS` of the deployment (the release gate of the `co-editing` flag). */
+  let releaseFlags = 'co-editing=on';
 
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
-    (c as unknown as { env: Record<string, unknown> }).env = { JWT_SECRET };
+    (c as unknown as { env: Record<string, unknown> }).env = { JWT_SECRET, LUMIBASE_RELEASE_FLAGS: releaseFlags };
     c.set('db', db);
     c.set('siteId', SITE);
     c.set('auth', principal as unknown as AppEnv['Variables']['auth']);
@@ -65,9 +67,10 @@ describe.skipIf(!hasDbIntegrationUrl)('/coedit routes — DB integration', () =>
     });
     return { status: res.status, body: (await res.json()) as any };
   };
+  /** The site's own choice for the `co-editing` release flag (`release.flags`). */
   const enable = (enabled: boolean) =>
-    db.insert(settings).values({ siteId: SITE, key: 'coEditing', value: { enabled }, scope: 'site' })
-      .onConflictDoUpdate({ target: [settings.siteId, settings.key], set: { value: { enabled } } });
+    db.insert(settings).values({ siteId: SITE, key: 'release.flags', value: { 'co-editing': enabled }, scope: 'site' })
+      .onConflictDoUpdate({ target: [settings.siteId, settings.key], set: { value: { 'co-editing': enabled } } });
 
   beforeAll(async () => {
     db = await connectDbIntegration('coedit-routes');
@@ -83,6 +86,7 @@ describe.skipIf(!hasDbIntegrationUrl)('/coedit routes — DB integration', () =>
     published = [];
     consumed = new Map();
     rateLimit = 1_000;
+    releaseFlags = 'co-editing=on';
     principal = { type: 'user', userId: ADMIN, email: 'admin@854.test', roles: [], raw: {} };
     await db.delete(sites).where(eq(sites.id, SITE));
     await db.insert(users).values({ id: ADMIN, email: 'admin@854.test', status: 'active' }).onConflictDoNothing();
@@ -100,6 +104,30 @@ describe.skipIf(!hasDbIntegrationUrl)('/coedit routes — DB integration', () =>
 
   it('answers 404 while the site has not enabled co-editing', async () => {
     await enable(false);
+    expect((await call('GET', `/state?doc=${encodeURIComponent(doc())}`)).status).toBe(404);
+  });
+
+  // Release flag `co-editing` (#869 registry): dark by default, so a site's
+  // own opt-in does nothing until the deployment releases the feature.
+  it('answers 404 while the deployment has not released the co-editing flag, whatever the site chose', async () => {
+    releaseFlags = '';
+    const res = await call('GET', `/state?doc=${encodeURIComponent(doc())}`);
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ errors: [{ code: 'NOT_FOUND', message: 'Route not found.' }] });
+    releaseFlags = 'co-editing=off';
+    expect((await call('POST', '/updates', { doc: doc(), generation: 1, updateId: 'u-dark', update: 'AAA=' })).status).toBe(404);
+    // Released, and the site never chose: `siteDefault` is off.
+    releaseFlags = 'co-editing=on';
+    await db.delete(settings).where(eq(settings.siteId, SITE));
+    expect((await call('GET', `/state?doc=${encodeURIComponent(doc())}`)).status).toBe(404);
+    // Released and opted in.
+    await enable(true);
+    expect((await call('GET', `/state?doc=${encodeURIComponent(doc())}`)).status).toBe(200);
+  });
+
+  it('ignores the pre-release settings key `coEditing`', async () => {
+    releaseFlags = '';
+    await db.insert(settings).values({ siteId: SITE, key: 'coEditing', value: { enabled: true }, scope: 'site' });
     expect((await call('GET', `/state?doc=${encodeURIComponent(doc())}`)).status).toBe(404);
   });
 

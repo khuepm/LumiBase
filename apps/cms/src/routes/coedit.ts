@@ -28,13 +28,15 @@
  * `ai_approvals`; their writes reach a co-edited field as outside writes
  * (new generation), so the realtime channel is no way around HITL.
  *
- * Off unless the site enables it: `settings` key `coEditing` = `{ enabled: true }`.
- * While off every route answers `404`, like an unknown route.
+ * Behind the release flag `co-editing` (#869 registry, stage `dark`): off
+ * until the deployment releases it (signed manifest or
+ * `LUMIBASE_RELEASE_FLAGS=co-editing=on`) AND the site opts in
+ * (`PUT /api/v1/release-flags/site`, `siteDefault: false`). While off every
+ * route answers `404`, like an unknown route.
  */
 
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import { and, eq } from 'drizzle-orm';
 import {
   COEDIT_LIMITS,
   decodeUpdateBase64,
@@ -43,9 +45,9 @@ import {
   parseCoEditDocKey,
   type CoEditDocKey,
 } from '@lumibase/contracts/coedit';
-import { settings } from '@lumibase/database';
 import type { AppEnv } from '../env';
 import { runDetached } from '../lib/detached';
+import { isReleaseFlagEnabled } from '../modules/release-flags/middleware';
 import { signDocGrant } from '../realtime/coedit-relay';
 import { consumeRateLimit } from '../middleware/rate-limit-helper';
 import { CoEditError, CoEditService } from '../services/coedit-service';
@@ -58,7 +60,8 @@ type AppContext = Context<AppEnv>;
 
 export const coeditRouter = new Hono<AppEnv>();
 
-export const COEDIT_SETTINGS_KEY = 'coEditing';
+/** Release flag gating every co-editing route (#854, registry of #869). */
+export const COEDIT_RELEASE_FLAG = 'co-editing' as const;
 
 /** Header carrying the caller's realtime session id, so its own update is not echoed back. */
 export const REALTIME_SESSION_HEADER = 'x-lumi-realtime-session';
@@ -66,15 +69,12 @@ export const REALTIME_SESSION_HEADER = 'x-lumi-realtime-session';
 const fail = (c: AppContext, status: number, code: string, message: string, extra: Record<string, unknown> = {}) =>
   c.json({ errors: [{ code, message, ...extra }] }, status as 400);
 
-async function coEditingEnabled(c: AppContext): Promise<boolean> {
-  const [row] = await c
-    .get('db')
-    .select({ value: settings.value })
-    .from(settings)
-    .where(and(eq(settings.siteId, c.get('siteId')), eq(settings.key, COEDIT_SETTINGS_KEY)))
-    .limit(1);
-  const value = row?.value as { enabled?: unknown } | null | undefined;
-  return value?.enabled === true;
+/**
+ * Whether this request's site co-edits. The one place the gate is read: the
+ * relay needs a doc grant from `GET /state`, so it is gated through here too.
+ */
+export function coEditingEnabled(c: AppContext): Promise<boolean> {
+  return isReleaseFlagEnabled(c, COEDIT_RELEASE_FLAG);
 }
 
 function secretOf(c: AppContext): Uint8Array | null {
@@ -125,7 +125,7 @@ function toError(c: AppContext, err: unknown) {
   throw err;
 }
 
-// Gate: a person, in Studio, on a site that enabled co-editing.
+// Gate: a person, in Studio, on a site where the `co-editing` release flag is on.
 coeditRouter.use('*', async (c, next) => {
   const auth = c.get('auth');
   if (!auth?.userId || auth.apiKeyId || auth.type === 'api_key' || auth.type === 'anonymous' || isFrontendAudience(auth.raw?.aud)) {
