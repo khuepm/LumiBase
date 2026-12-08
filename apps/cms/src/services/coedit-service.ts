@@ -1,6 +1,7 @@
 import {
   COEDIT_LIMITS,
   checkFragmentShape,
+  createCoEditDoc,
   richTextToYDoc,
   yDocToRichText,
   COEDIT_FRAGMENT,
@@ -78,12 +79,15 @@ export class CoEditError extends Error {
       | 'CHECKPOINT_CONFLICT'
       | 'CHECKPOINT_REFUSED'
       | 'RESET_NOT_ALLOWED'
+      | 'RATE_LIMITED'
       | 'VALIDATION',
     message: string,
-    public readonly status: 400 | 403 | 404 | 409 | 413 | 422,
+    public readonly status: 400 | 403 | 404 | 409 | 413 | 422 | 429,
     public readonly generation?: number,
     /** Why a checkpoint failed, when the error reports one. */
     public readonly reason?: CheckpointFailure,
+    /** Seconds to wait before retrying (`RATE_LIMITED`). */
+    public readonly retryAfter?: number,
   ) {
     super(message);
     this.name = 'CoEditError';
@@ -95,7 +99,7 @@ class IncomingUpdateError extends CoEditError {}
 
 const asIncoming = (err: unknown): unknown =>
   err instanceof CoEditError && !(err instanceof IncomingUpdateError)
-    ? new IncomingUpdateError(err.code, err.message, err.status, err.generation, err.reason)
+    ? new IncomingUpdateError(err.code, err.message, err.status, err.generation, err.reason, err.retryAfter)
     : err;
 
 /** Run `fn`, turning a `CoEditError` it throws or rejects with into an {@link IncomingUpdateError}. */
@@ -138,6 +142,15 @@ export interface CoEditServiceDeps {
    * log is at its cap, it compacts regardless. Absent: always.
    */
   readonly mayCompact?: () => Promise<boolean>;
+  /**
+   * Whether a recovery compaction (a full document, or a pending log at its
+   * cap whose checkpoint failed) may run now. Every compaction makes every
+   * editor of the field reload, so it is rate-limited too
+   * (`recoveryCompactEverySeconds`); when refused, the update is answered
+   * `429 RATE_LIMITED` with `retryAfter` and the client sends it again
+   * later. Absent: always.
+   */
+  readonly mayRecover?: () => Promise<{ allowed: true } | { allowed: false; retryAfter: number }>;
 }
 
 /** Why a checkpoint failed, as clients see it. */
@@ -216,7 +229,7 @@ function asDocument(value: unknown): RichTextDocument | null {
 
 /** Build a document from checkpoint state plus pending updates. */
 function materialize(state: Uint8Array, updates: readonly Uint8Array[]): Y.Doc {
-  const ydoc = new Y.Doc({ gc: true });
+  const ydoc = createCoEditDoc({ gc: true });
   Y.applyUpdate(ydoc, state);
   for (const update of updates) Y.applyUpdate(ydoc, update);
   return ydoc;
@@ -259,6 +272,24 @@ function materializeChecked(state: Uint8Array, updates: readonly Uint8Array[]): 
   }
   checkStructure(ydoc);
   return ydoc;
+}
+
+/**
+ * The stored value holds more than co-editing supports (`maxNodes` /
+ * `maxDepth`; REST allows more): the field is edited with the normal save
+ * instead. Studio falls back for that field on this code.
+ */
+function notCoEditable(): CoEditError {
+  return new CoEditError(
+    'NOT_COEDITABLE',
+    'This field holds more than co-editing supports (too many nodes or too deeply nested); edit it with the normal save.',
+    409,
+  );
+}
+
+/** Throws {@link notCoEditable} when the document as stored is outside the co-editing structure limits. */
+function assertCoEditable(ydoc: Y.Doc): void {
+  if (!checkFragmentShape(ydoc.getXmlFragment(COEDIT_FRAGMENT), COEDIT_LIMITS).ok) throw notCoEditable();
 }
 
 function projectOrNull(ydoc: Y.Doc): RichTextDocument | null {
@@ -304,6 +335,10 @@ function prepareIncoming(state: Uint8Array, updates: readonly Uint8Array[], upda
   } catch {
     throw new CoEditError('INVALID_UPDATE', 'The update could not be applied.', 400);
   }
+  // Already over the structure limits before this update (a value stored
+  // through REST, which allows more): no update could ever pass, so the
+  // field is not co-edited at all rather than refusing every keystroke.
+  assertCoEditable(ydoc);
   const beforeSize = Y.encodeStateAsUpdate(ydoc).byteLength;
   try {
     Y.applyUpdate(ydoc, update);
@@ -331,7 +366,7 @@ export const EMPTY_UPDATE: Uint8Array = new Uint8Array([0, 0]);
  * renewing against an unstored seed is told nothing is missing, and a seed of
  * another value never shares a client id (and clocks) with it.
  */
-function seedState(value: unknown, valueHash: string): Uint8Array {
+export function seedState(value: unknown, valueHash: string): Uint8Array {
   const clientID = parseInt(valueHash.slice(0, 8), 16) || 1;
   return Y.encodeStateAsUpdate(richTextToYDoc(asDocument(value), { clientID }));
 }
@@ -656,6 +691,8 @@ export class CoEditService {
       const db = tx as unknown as Database;
       const pending = await this.pending(db, doc);
       const ydoc = materialize(doc.state, pending.map((u) => u.update));
+      // Rolls back a row this request would have created.
+      assertCoEditable(ydoc);
       const oldest = pending[0]?.createdAt ?? null;
       let diff: Uint8Array | null = null;
       if (clientStateVector) {
@@ -783,12 +820,30 @@ export class CoEditService {
             itemBehind: await this.itemBehind(key),
           };
         } catch (err) {
-          if (err instanceof IncomingUpdateError) throw err;
-          if (err instanceof CoEditError && ['GENERATION_CHANGED', 'FORBIDDEN', 'NOT_FOUND'].includes(err.code)) throw err;
-          const failure = checkpointFailure(err);
-          if (!failure) throw err;
-          checkpointError = failure;
+          // `TOO_LARGE` here is a race, not a verdict: another transaction
+          // grew the document between deciding to fold and folding. The
+          // compaction below decides on content, as for any full document.
+          const raced = err instanceof IncomingUpdateError && err.code === 'TOO_LARGE';
+          if (!raced) {
+            if (err instanceof IncomingUpdateError) throw err;
+            if (err instanceof CoEditError && ['GENERATION_CHANGED', 'FORBIDDEN', 'NOT_FOUND'].includes(err.code)) throw err;
+            const failure = checkpointFailure(err);
+            if (!failure) throw err;
+            checkpointError = failure;
+          }
         }
+      }
+      // Every compaction makes every editor reload: bounded per document.
+      const gate = (await this.deps.mayRecover?.()) ?? { allowed: true as const };
+      if (!gate.allowed) {
+        throw new CoEditError(
+          'RATE_LIMITED',
+          'This document was compacted moments ago; the change is kept and can be sent again shortly.',
+          429,
+          undefined,
+          checkpointError,
+          gate.retryAfter,
+        );
       }
       const compacted = await this.compactNow(key, input);
       return {
@@ -802,9 +857,14 @@ export class CoEditService {
     }
     let checkpointed = false;
     let checkpointError: CheckpointFailure | undefined;
+    let generation = outcome.generation;
     if (outcome.due) {
       try {
-        checkpointed = (await this.checkpoint(key)).status === 'checkpointed';
+        const result = await this.checkpoint(key);
+        checkpointed = result.status === 'checkpointed';
+        // A compacting checkpoint moved the document (with this update in it)
+        // to a new generation: say so, or the client keeps sending to the old one.
+        if (checkpointed) generation = result.generation;
       } catch (err) {
         // The update is stored. The failure is reported; the pending cap
         // bounds the log, and recovery compaction keeps the document usable.
@@ -816,7 +876,7 @@ export class CoEditService {
     return {
       status: 'accepted',
       duplicate: outcome.duplicate,
-      generation: outcome.generation,
+      generation,
       checkpointed,
       itemBehind: await this.itemBehind(key),
       ...(checkpointError ? { checkpointError } : {}),
@@ -832,8 +892,8 @@ export class CoEditService {
    * writes the content and names everyone who wrote it. Editors are told
    * (`onReset`) and reload; their unsaved text is kept on screen.
    *
-   * `TOO_LARGE` when even the content alone is over `maxDocBytes`: then only
-   * updates that shrink it are accepted.
+   * `TOO_LARGE` when even the content alone is over `maxDocBytes` and the
+   * update grows it: an update that does not (a delete) is still accepted.
    */
   async compactNow(
     key: CoEditDocKey,
@@ -857,7 +917,18 @@ export class CoEditService {
       }
       const fresh = seedState(value, await hashFieldValue(value));
       if (fresh.byteLength > COEDIT_LIMITS.maxDocBytes) {
-        throw new IncomingUpdateError('TOO_LARGE', 'The document would exceed its size limit.', 413);
+        // Over the limit by content alone. Refuse only an update that grows
+        // the content: when the stored value is already that large (written
+        // through REST), deleting from it must stay possible. Compared as
+        // fresh seeds, i.e. content without history.
+        let before: Uint8Array | null = null;
+        if (include) {
+          const previous = projectOrNull(materializeChecked(doc.state, pending.map((u) => u.update)));
+          if (previous) before = seedState(previous, await hashFieldValue(previous));
+        }
+        if (!before || fresh.byteLength > before.byteLength) {
+          throw new IncomingUpdateError('TOO_LARGE', 'The document would exceed its size limit.', 413);
+        }
       }
       const contributors = [
         ...new Set([...pending.map((u) => u.userId), ...(include ? [this.deps.userId] : [])].filter((id): id is string => !!id)),

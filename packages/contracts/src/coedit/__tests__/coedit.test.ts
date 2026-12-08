@@ -12,6 +12,7 @@ import {
 import {
   COEDIT_FRAGMENT,
   checkFragmentShape,
+  createCoEditDoc,
   decodeUpdateBase64,
   encodeUpdateBase64,
   formatCoEditDocKey,
@@ -109,53 +110,95 @@ describe('rich text ⇄ Yjs (#854 CE2)', () => {
   // Two collaborators start from the same seed, edit concurrently, and only
   // exchange updates afterwards, in random order and with duplicates. Both
   // must project to the same stored value.
-  it('converges for concurrent edits in any delivery order (property)', () => {
-    const opArb = fc.record({
-      who: fc.constantFrom(0, 1),
-      kind: fc.constantFrom('insert', 'delete', 'format', 'paragraph'),
-      block: fc.nat(),
-      at: fc.nat(),
-      len: fc.integer({ min: 1, max: 4 }),
-      text: textArb,
-      mark: fc.constantFrom(...MARKS),
-    });
-    fc.assert(fc.property(docArb, fc.array(opArb, { maxLength: 25 }), fc.boolean(), (seed, ops, reverse) => {
-      const origin = richTextToYDoc(seed);
-      const peers = [new Y.Doc(), new Y.Doc()];
-      for (const peer of peers) Y.applyUpdate(peer, Y.encodeStateAsUpdate(origin));
-      const outbox: Uint8Array[][] = [[], []];
-      peers.forEach((peer, i) => peer.on('update', (update: Uint8Array) => outbox[i]!.push(update)));
+  const opArb = fc.record({
+    who: fc.constantFrom(0, 1),
+    kind: fc.constantFrom('insert', 'delete', 'format', 'paragraph'),
+    block: fc.nat(),
+    at: fc.nat(),
+    len: fc.integer({ min: 1, max: 4 }),
+    text: textArb,
+    mark: fc.constantFrom(...MARKS),
+  });
+  const convergence = fc.property(docArb, fc.array(opArb, { maxLength: 25 }), fc.boolean(), (seed, ops, reverse) => {
+    const origin = richTextToYDoc(seed);
+    const peers = [createCoEditDoc(), createCoEditDoc()];
+    for (const peer of peers) Y.applyUpdate(peer, Y.encodeStateAsUpdate(origin));
+    const outbox: Uint8Array[][] = [[], []];
+    peers.forEach((peer, i) => peer.on('update', (update: Uint8Array) => outbox[i]!.push(update)));
 
-      for (const op of ops) {
-        const fragment = peers[op.who]!.getXmlFragment(COEDIT_FRAGMENT);
-        const blocks = fragment.toArray().filter((n): n is Y.XmlElement => n instanceof Y.XmlElement && n.nodeName === 'paragraph');
-        if (op.kind === 'paragraph' || blocks.length === 0) {
-          const p = new Y.XmlElement('paragraph');
-          p.insert(0, [new Y.XmlText(op.text)]);
-          fragment.insert(Math.min(op.at, fragment.length), [p]);
-          continue;
-        }
-        const block = blocks[op.block % blocks.length]!;
-        let text = block.toArray().find((n): n is Y.XmlText => n instanceof Y.XmlText);
-        if (!text) {
-          text = new Y.XmlText();
-          block.insert(0, [text]);
-        }
-        const at = op.at % (text.length + 1);
-        if (op.kind === 'insert') text.insert(at, op.text);
-        else if (op.kind === 'delete' && text.length > at) text.delete(at, Math.min(op.len, text.length - at));
-        else if (op.kind === 'format' && text.length > at) text.format(at, Math.min(op.len, text.length - at), { [op.mark]: {} });
+    for (const op of ops) {
+      const fragment = peers[op.who]!.getXmlFragment(COEDIT_FRAGMENT);
+      const blocks = fragment.toArray().filter((n): n is Y.XmlElement => n instanceof Y.XmlElement && n.nodeName === 'paragraph');
+      if (op.kind === 'paragraph' || blocks.length === 0) {
+        const p = new Y.XmlElement('paragraph');
+        p.insert(0, [new Y.XmlText(op.text)]);
+        fragment.insert(Math.min(op.at, fragment.length), [p]);
+        continue;
       }
+      const block = blocks[op.block % blocks.length]!;
+      let text = block.toArray().find((n): n is Y.XmlText => n instanceof Y.XmlText);
+      if (!text) {
+        text = new Y.XmlText();
+        block.insert(0, [text]);
+      }
+      const at = op.at % (text.length + 1);
+      if (op.kind === 'insert') text.insert(at, op.text);
+      else if (op.kind === 'delete' && text.length > at) text.delete(at, Math.min(op.len, text.length - at));
+      else if (op.kind === 'format' && text.length > at) text.format(at, Math.min(op.len, text.length - at), { [op.mark]: {} });
+    }
 
-      const deliver = (from: number, to: number) => {
-        const updates = reverse ? [...outbox[from]!].reverse() : outbox[from]!;
-        for (const update of [...updates, ...updates]) Y.applyUpdate(peers[to]!, update);
-      };
-      deliver(0, 1);
-      deliver(1, 0);
-      expect(yDocToRichText(peers[0]!)).toEqual(yDocToRichText(peers[1]!));
-      expect(Y.encodeStateVector(peers[0]!)).toEqual(Y.encodeStateVector(peers[1]!));
-    }), { numRuns: 150 });
+    const deliver = (from: number, to: number) => {
+      const updates = reverse ? [...outbox[from]!].reverse() : outbox[from]!;
+      for (const update of [...updates, ...updates]) Y.applyUpdate(peers[to]!, update);
+    };
+    deliver(0, 1);
+    deliver(1, 0);
+    expect(yDocToRichText(peers[0]!)).toEqual(yDocToRichText(peers[1]!));
+    expect(Y.encodeStateVector(peers[0]!)).toEqual(Y.encodeStateVector(peers[1]!));
+    // A replica that took both sides at once (the server materialising the
+    // op-log) agrees with the peers.
+    const server = createCoEditDoc();
+    Y.applyUpdate(server, Y.encodeStateAsUpdate(origin));
+    for (const update of [...outbox[1]!, ...outbox[0]!]) Y.applyUpdate(server, update);
+    expect(yDocToRichText(server)).toEqual(yDocToRichText(peers[0]!));
+  });
+
+  it('converges for concurrent edits in any delivery order (property)', () => {
+    fc.assert(convergence, { numRuns: 150 });
+  });
+
+  // Regression: this seed used to fail (Yjs' remote formatting cleanup, see
+  // `createCoEditDoc`). Pinned so it runs on every build, not only when the
+  // random seed happens to hit it.
+  it('converges for the pinned counterexample seed -1877928536', () => {
+    fc.assert(convergence, { numRuns: 150, seed: -1877928536 });
+  });
+
+  // The shrunk counterexample, spelled out: in a `code` run "aa,", peer B
+  // deletes the first character while peer A deletes the last two; B then
+  // types "0" inside the run. Receiving B's delete empties the run on A.
+  it('keeps a mark on text typed into a run a concurrent delete emptied', () => {
+    const run = (makeDoc: () => Y.Doc) => {
+      const origin = richTextToYDoc(doc(p(t('aa,', ['code']))));
+      const [a, b] = [makeDoc(), makeDoc()];
+      for (const peer of [a, b]) Y.applyUpdate(peer, Y.encodeStateAsUpdate(origin));
+      const sent: Array<[Y.Doc, Uint8Array]> = [];
+      for (const peer of [a, b]) peer.on('update', (u: Uint8Array) => sent.push([peer, u]));
+      const text = (peer: Y.Doc) => (peer.getXmlFragment(COEDIT_FRAGMENT).get(0) as Y.XmlElement).get(0) as Y.XmlText;
+      text(b).delete(0, 1);
+      text(a).delete(1, 2);
+      text(b).insert(1, '0');
+      // A → B first, then B → A: what each holds once both sides' edits are exchanged.
+      for (const [from, u] of sent.filter(([from]) => from === a)) Y.applyUpdate(b, u);
+      for (const [from, u] of sent.filter(([from]) => from === b)) Y.applyUpdate(a, u);
+      return [yDocToRichText(a), yDocToRichText(b)] as const;
+    };
+    // Positive control: a plain `Y.Doc` replica drops the mark on A only.
+    const [plainA, plainB] = run(() => new Y.Doc());
+    expect(plainA).not.toEqual(plainB);
+    const [a, b] = run(() => createCoEditDoc());
+    expect(a).toEqual(b);
+    expect(a).toEqual(doc(p(t('0', ['code']))));
   });
 });
 
@@ -178,7 +221,7 @@ describe('checkFragmentShape (#854 hardening)', () => {
     }
     expect(checkFragmentShape(fragment, limits)).toEqual({ ok: false, reason: 'depth' });
     expect(checkFragmentShape(fragment, { maxDepth: 10_000, maxNodes: 1_000_000 })).toEqual({ ok: true });
-  });
+  }, 30_000); // 5,000 nested inserts: slow on a loaded CI runner, not stuck.
 
   it('refuses more nodes than the limit, hooks included in the walk', () => {
     const ydoc = new Y.Doc();

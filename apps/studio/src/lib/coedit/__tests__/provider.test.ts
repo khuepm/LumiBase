@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import {
   COEDIT_FRAGMENT,
@@ -39,6 +39,14 @@ class FakeServer {
   checkpointRefusal: { code: string; message: string } | null = null;
   /** While set, the next update is folded in by a compaction that reports this failure. */
   compactOnPost: { code: string; message: string } | null = null;
+  /** While set, the CMS declines to co-edit the field (stored value over the structure limits). */
+  notCoEditable = false;
+  /** Every POST /updates attempt, refused ones included. */
+  attempts = 0;
+  /** Simulated latency of POST /updates (ms), and the most requests ever in flight at once. */
+  latencyMs = 0;
+  inFlight = 0;
+  maxInFlight = 0;
 
   replace(value: RichTextDocument) {
     this.doc = richTextToYDoc(value);
@@ -85,6 +93,7 @@ class FakeSession implements CoEditChannel {
     return {
       getState: async (_doc, sv) => {
         if (!this.online) throw offline();
+        if (server.notCoEditable) throw { status: 409, body: { errors: [{ code: 'NOT_COEDITABLE', message: 'too many nodes' }] } };
         const update = sv ? Y.encodeStateAsUpdate(server.doc, decodeUpdateBase64(sv)!) : Y.encodeStateAsUpdate(server.doc);
         return {
           generation: server.generation,
@@ -98,7 +107,16 @@ class FakeSession implements CoEditChannel {
         };
       },
       postUpdate: async (body, sessionId) => {
+        server.attempts += 1;
+        server.inFlight += 1;
+        server.maxInFlight = Math.max(server.maxInFlight, server.inFlight);
+        try {
+          if (server.latencyMs) await new Promise((r) => setTimeout(r, server.latencyMs));
+        } finally {
+          server.inFlight -= 1;
+        }
         if (!this.online) throw offline();
+        if (server.notCoEditable) throw { status: 409, body: { errors: [{ code: 'NOT_COEDITABLE', message: 'too many nodes' }] } };
         if (server.refuse) {
           throw {
             status: server.refuse.status,
@@ -145,9 +163,9 @@ class FakeSession implements CoEditChannel {
 }
 
 const providers: CoEditProvider[] = [];
-function client(server: FakeServer, name = 'A') {
+function client(server: FakeServer, name = 'A', extra: { onNotCoEditable?: (reason: string) => void } = {}) {
   const session = new FakeSession(server);
-  const provider = new CoEditProvider({ doc: DOC, transport: session.transport(), channel: session, user: { name, color: '#123456' }, flushDelayMs: 1, idleCheckpointMs: 0 });
+  const provider = new CoEditProvider({ doc: DOC, transport: session.transport(), channel: session, user: { name, color: '#123456' }, flushDelayMs: 1, idleCheckpointMs: 0, ...extra });
   providers.push(provider);
   const text = () => (provider.ydoc.getXmlFragment(COEDIT_FRAGMENT).toArray()[0] as Y.XmlElement).toArray()[0] as Y.XmlText;
   return { provider, session, insert: (at: number, s: string) => text().insert(at, s), value: () => yDocToRichText(provider.ydoc) };
@@ -158,6 +176,31 @@ afterEach(async () => {
 });
 
 describe('CoEditProvider (#854)', () => {
+  // Browsers' `setTimeout`/`clearTimeout` throw "Illegal invocation" when called
+  // as a method of another object (`{ setTimeout }.setTimeout(...)`); Node does
+  // not. Found by the two-browser e2e: the first awareness update threw.
+  it('calls the default timers unbound, as a browser requires', async () => {
+    const realSet = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    const guard = (fn: (...args: never[]) => unknown) =>
+      function (this: unknown, ...args: never[]) {
+        if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation');
+        return fn(...args);
+      };
+    vi.stubGlobal('setTimeout', guard(realSet as never));
+    vi.stubGlobal('clearTimeout', guard(realClear as never));
+    try {
+      const a = client(new FakeServer(), 'A');
+      await settle();
+      expect(() => a.provider.awareness.setLocalStateField('cursor', { anchor: 1 })).not.toThrow();
+      a.insert(0, 'x');
+      await settle();
+      expect(a.provider.status).toBe('synced');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('two editors typing at once converge, and a late joiner gets the current text', async () => {
     const server = new FakeServer();
     const a = client(server, 'A');
@@ -555,5 +598,75 @@ describe('CoEditProvider (#854)', () => {
     await settle(1_300);
     expect(yDocToRichText(server.doc)).toEqual(para('new outside'));
   });
-});
 
+  // ── Backlog: fields over the co-editing structure limits ─────────────────
+
+  it('a field the CMS will not co-edit stops the provider and tells its owner, without retrying', async () => {
+    const server = new FakeServer();
+    server.notCoEditable = true;
+    const declined: string[] = [];
+    const a = client(server, 'A', { onNotCoEditable: (reason) => declined.push(reason) });
+    await settle(60);
+    expect(a.provider.status).toBe('unsupported');
+    expect(declined).toEqual(['too many nodes']);
+    expect(a.provider.notCoEditableReason).toBe('too many nodes');
+  });
+
+  it('an open field that an outside write took over the limits falls back on the next update, and sends nothing more', async () => {
+    const server = new FakeServer();
+    const declined: string[] = [];
+    const a = client(server, 'A', { onNotCoEditable: (reason) => declined.push(reason) });
+    await settle();
+    server.notCoEditable = true;
+    a.insert(5, '!');
+    await settle(60);
+    expect(a.provider.status).toBe('unsupported');
+    expect(declined).toHaveLength(1);
+    expect(a.provider.hasUnsavedEdits).toBe(false);
+    const posts = server.posts.length;
+    a.insert(0, 'more ');
+    await settle(60);
+    expect(server.posts.length).toBe(posts);
+    expect(server.checkpoints).toBe(0);
+  });
+
+  // ── Backlog: flushing ────────────────────────────────────────────────────
+
+  it('typing during a 429 wait sends nothing until the time the server asked for', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    server.refuse = { status: 429, code: 'RATE_LIMITED', message: 'slow down', retryAfter: 1 };
+    a.insert(5, '!');
+    await settle(60);
+    expect(a.provider.status).toBe('throttled');
+    const attempts = server.attempts;
+    server.refuse = null;
+    for (let i = 0; i < 5; i++) {
+      a.insert(0, 'x');
+      await settle(60);
+    }
+    expect(server.attempts).toBe(attempts); // keystrokes only queue while throttled
+    await settle(1_000);
+    expect(yDocToRichText(server.doc)).toEqual(para('xxxxxhello!'));
+    // The held batch (same id), then everything typed meanwhile as one batch.
+    expect(server.attempts - attempts).toBe(2);
+    expect(a.provider.status).toBe('synced');
+  });
+
+  it('never has two requests in flight: typing, retries and a checkpoint share one send loop', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    server.latencyMs = 40;
+    for (let i = 0; i < 6; i++) {
+      a.insert(0, `${i}`);
+      await settle(10);
+    }
+    await Promise.all([a.provider.flush(), a.provider.checkpoint(), a.provider.flush()]);
+    await settle(200);
+    expect(server.maxInFlight).toBe(1);
+    expect(yDocToRichText(server.doc)).toEqual(para('543210hello'));
+    expect(new Set(server.posts).size).toBe(server.posts.length); // no batch sent twice
+  });
+});

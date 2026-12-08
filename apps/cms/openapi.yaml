@@ -7944,7 +7944,7 @@ paths:
       tags: [Co-editing]
       summary: Join or resync a co-edited rich-text field (#854)
       description: >-
-        Studio users only; `404` unless the site enables `coEditing`. Returns
+        Studio users only; `404` unless the release flag `co-editing` is on for the site. Returns
         the Yjs document (base64 update), or only what state vector `sv` is
         missing, with a 60-second doc grant for the realtime room. Needs
         unmasked read access to the field.

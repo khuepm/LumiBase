@@ -2,6 +2,7 @@ import * as Y from 'yjs';
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness';
 import {
   COEDIT_FRAGMENT,
+  createCoEditDoc,
   decodeUpdateBase64,
   encodeUpdateBase64,
   writePmJsonToFragment,
@@ -35,6 +36,10 @@ import { richTextToEditorJson, type RichTextDocument } from '@lumibase/contracts
  *    local text is kept as stale).
  *  - A reader joining a field nobody edited yet is served generation 0 (not
  *    stored); once the document exists it reloads it whole.
+ *  - A field whose stored value is over the co-editing structure limits
+ *    (`NOT_COEDITABLE`, REST allows more) is not co-edited: the provider
+ *    stops (`unsupported`) and tells its owner, which edits the field with
+ *    the normal save instead. The editor's text is in the form value already.
  */
 
 export type CoEditStatus =
@@ -46,6 +51,7 @@ export type CoEditStatus =
   | 'stale'
   | 'locked'
   | 'blocked'
+  | 'unsupported'
   | 'error';
 
 /** Text this editor had not saved when its document was replaced, kept until the editor decides. */
@@ -124,6 +130,11 @@ export interface CoEditProviderOptions {
   readonly idleCheckpointMs?: number;
   readonly timers?: { setTimeout: typeof setTimeout; clearTimeout: typeof clearTimeout };
   readonly now?: () => number;
+  /**
+   * The CMS will not co-edit this field (`NOT_COEDITABLE`: its stored value is
+   * over the structure limits). The owner switches the field to the normal save.
+   */
+  readonly onNotCoEditable?: (reason: string) => void;
 }
 
 /** Origin of every change the provider applies, so it is never sent back. */
@@ -189,6 +200,8 @@ export class CoEditProvider {
   blockedReason: string | null = null;
   /** Whether this user may change the field; a reader sends no awareness. Known once loaded. */
   canEdit = false;
+  /** Why the CMS will not co-edit this field (`unsupported`), else `null`. */
+  notCoEditableReason: string | null = null;
 
   private readonly listeners = new Set<() => void>();
   private queue: Uint8Array[] = [];
@@ -208,8 +221,13 @@ export class CoEditProvider {
   private readonly timers: NonNullable<CoEditProviderOptions['timers']>;
 
   constructor(private readonly opts: CoEditProviderOptions) {
-    this.timers = opts.timers ?? { setTimeout, clearTimeout };
-    this.ydoc = new Y.Doc();
+    // Unbound wrappers: a browser's `setTimeout` throws "Illegal invocation"
+    // when called as a method of another object (`this.timers.setTimeout`).
+    this.timers = opts.timers ?? {
+      setTimeout: ((handler: () => void, ms?: number) => setTimeout(handler, ms)) as typeof setTimeout,
+      clearTimeout: (id) => clearTimeout(id),
+    };
+    this.ydoc = createCoEditDoc();
     this.awareness = new Awareness(this.ydoc);
     this.attach();
     this.unsubscribe.push(opts.channel.subscribe(opts.doc, (frame) => this.onFrame(frame)));
@@ -261,7 +279,7 @@ export class CoEditProvider {
   // ── Wiring of the current document ─────────────────────────────────────
 
   private readonly onLocalUpdate = (update: Uint8Array, origin: unknown) => {
-    if (origin === REMOTE || this.destroyed) return;
+    if (origin === REMOTE || this.destroyed || this.notCoEditableReason !== null) return;
     this.queue.push(update);
     this.dirtySinceCheckpoint = true;
     this.scheduleFlush(this.opts.flushDelayMs ?? 150);
@@ -336,7 +354,11 @@ export class CoEditProvider {
       const sv = this.loaded && this.generation !== UNSTORED ? encodeUpdateBase64(Y.encodeStateVector(this.ydoc)) : undefined;
       state = await this.opts.transport.getState(this.opts.doc, sv);
     } catch (err) {
-      const { status } = errorCode(err);
+      const { status, code, reason } = errorCode(err);
+      if (code === 'NOT_COEDITABLE') {
+        this.fallBack(reason);
+        return;
+      }
       this.setStatus(status && status < 500 ? 'error' : 'offline');
       if (!status || status >= 500) this.scheduleRetry(() => void this.sync());
       return;
@@ -363,6 +385,8 @@ export class CoEditProvider {
     this.sendAwareness();
     this.scheduleRenew(state.grantExpiresAt);
     this.backoff = 0;
+    // Reconnected: send now, unless the server itself asked to wait (429).
+    if (this.retryAfter === null) this.notBefore = 0;
     if (this.hasUnsavedEdits) void this.flush();
     else this.setStatus(this.idleStatus());
   }
@@ -379,11 +403,14 @@ export class CoEditProvider {
     this.renewTimer = this.timers.setTimeout(() => void this.sync(), delay);
   }
 
-  private scheduleRetry(fn: () => void, atLeastMs = 0): void {
+  /** Run `fn` after the (growing) backoff, at least `atLeastMs`; returns the delay. */
+  private scheduleRetry(fn: () => void, atLeastMs = 0): number {
     this.backoff = Math.min(MAX_BACKOFF_MS, this.backoff ? this.backoff * 2 : 1_000);
+    const delay = Math.max(this.backoff, atLeastMs);
     this.timers.setTimeout(() => {
       if (!this.destroyed) fn();
-    }, Math.max(this.backoff, atLeastMs));
+    }, delay);
+    return delay;
   }
 
   /**
@@ -406,7 +433,12 @@ export class CoEditProvider {
     if (!next) {
       try {
         next = await this.opts.transport.getState(this.opts.doc);
-      } catch {
+      } catch (err) {
+        const { code, reason } = errorCode(err);
+        if (code === 'NOT_COEDITABLE') {
+          this.fallBack(reason);
+          return;
+        }
         this.setStatus('offline');
         this.scheduleRetry(() => void this.reset());
         return;
@@ -421,7 +453,7 @@ export class CoEditProvider {
     this.awareness.destroy();
     this.queue = [];
     this.inflight = null;
-    this.ydoc = new Y.Doc();
+    this.ydoc = createCoEditDoc();
     this.awareness = new Awareness(this.ydoc);
     if (this.opts.user) this.awareness.setLocalStateField('user', this.opts.user);
     this.generation = next.generation;
@@ -516,8 +548,46 @@ export class CoEditProvider {
     }, ms);
   }
 
-  /** Send queued edits; resolves once the queue is empty or sending failed. */
-  async flush(): Promise<void> {
+  /** The running send loop: there is never more than one (see {@link flush}). */
+  private flushing: Promise<void> | null = null;
+  /**
+   * No update is sent before this time (ms): the server's `Retry-After`, or
+   * the backoff after a failure. Typing meanwhile only queues; the scheduled
+   * retry sends everything at once.
+   */
+  private notBefore = 0;
+  /** Leaving: one last attempt, whatever `notBefore` says. */
+  private leaving = false;
+
+  private now(): number {
+    return this.opts.now?.() ?? Date.now();
+  }
+
+  /**
+   * Send queued edits; resolves once the queue is empty or sending failed.
+   * Single-flight: a call while a loop runs joins it, so a batch is never
+   * POSTed twice at once (a flush timer, a retry, a reconnect and a checkpoint
+   * may all ask at the same time).
+   */
+  flush(): Promise<void> {
+    this.flushing ??= this.sendLoop().finally(() => {
+      this.flushing = null;
+    });
+    return this.flushing;
+  }
+
+  /** Hold sending until `ms` from now, and come back then. */
+  private holdFor(ms: number): void {
+    this.notBefore = Math.max(this.notBefore, this.now() + ms);
+  }
+
+  private async sendLoop(): Promise<void> {
+    const wait = this.notBefore - this.now();
+    if (wait > 0 && !this.leaving) {
+      // Throttled or backing off: what was typed waits for the retry already scheduled.
+      if (this.hasUnsavedEdits) this.scheduleFlush(wait);
+      return;
+    }
     while (!this.destroyed || this.hasUnsavedEdits) {
       if (!this.inflight) {
         if (this.queue.length === 0) break;
@@ -534,6 +604,7 @@ export class CoEditProvider {
         );
         if (this.inflight === batch) this.inflight = null;
         this.backoff = 0;
+        this.notBefore = 0;
         this.retryAfter = null;
         if (outcome.itemBehind !== undefined) this.itemBehind = outcome.itemBehind;
         this.blockedReason = outcome.checkpointError?.message ?? (this.itemBehind ? this.blockedReason : null);
@@ -561,7 +632,7 @@ export class CoEditProvider {
           this.blockedReason = reason ?? 'The item refuses these edits.';
           this.setStatus('blocked');
           this.emit();
-          this.scheduleRetry(() => void this.flush());
+          this.holdFor(this.scheduleRetry(() => void this.flush()));
           return;
         }
         if (status === 429) {
@@ -570,13 +641,13 @@ export class CoEditProvider {
           this.retryAfter = retryAfter ?? 5;
           this.setStatus('throttled');
           this.emit();
-          this.scheduleRetry(() => void this.flush(), this.retryAfter * 1000);
+          this.holdFor(this.scheduleRetry(() => void this.flush(), this.retryAfter * 1000));
           return;
         }
         if (!status || status >= 500) {
           // Offline or a server hiccup: keep the batch (same id) and retry.
           this.setStatus('offline');
-          this.scheduleRetry(() => void this.flush());
+          this.holdFor(this.scheduleRetry(() => void this.flush()));
           return;
         }
         if (code === 'VALIDATION' || code === 'TOO_LARGE' || code === 'INVALID_UPDATE') {
@@ -587,6 +658,10 @@ export class CoEditProvider {
           this.queue = [];
           this.nextStaleReason = reason ?? 'The change was refused.';
           await this.reset();
+          return;
+        }
+        if (code === 'NOT_COEDITABLE') {
+          this.fallBack(reason);
           return;
         }
         // Refused for good (no access any more): stop, keep the text local.
@@ -605,6 +680,7 @@ export class CoEditProvider {
 
   /** Store everything sent so far in the item (one revision). */
   async checkpoint(): Promise<void> {
+    if (this.notCoEditableReason !== null) return;
     await this.flush();
     if (this.hasUnsavedEdits || (!this.dirtySinceCheckpoint && !this.itemBehind)) return;
     try {
@@ -626,6 +702,24 @@ export class CoEditProvider {
     this.emit();
   }
 
+  /**
+   * Stop co-editing this field for good: nothing more is sent (the text is in
+   * the form value, which the normal save stores) and the owner is told.
+   */
+  private fallBack(reason: string | undefined): void {
+    if (this.notCoEditableReason !== null) return;
+    this.notCoEditableReason = reason ?? 'This field cannot be co-edited.';
+    this.queue = [];
+    this.inflight = null;
+    this.dirtySinceCheckpoint = false;
+    this.itemBehind = false;
+    for (const timer of [this.flushTimer, this.renewTimer, this.idleTimer]) if (timer) this.timers.clearTimeout(timer);
+    this.flushTimer = this.renewTimer = this.idleTimer = null;
+    this.setStatus('unsupported');
+    this.emit();
+    this.opts.onNotCoEditable?.(this.notCoEditableReason);
+  }
+
   /** Leave: send what is left, checkpoint, stop relaying. */
   async destroy(): Promise<void> {
     if (this.destroyed) return;
@@ -634,6 +728,7 @@ export class CoEditProvider {
     if (this.idleTimer) this.timers.clearTimeout(this.idleTimer);
     if (this.awarenessTimer) this.timers.clearTimeout(this.awarenessTimer);
     this.flushTimer = this.renewTimer = this.idleTimer = this.awarenessTimer = null;
+    this.leaving = true;
     try {
       await this.checkpoint();
     } catch {

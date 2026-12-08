@@ -1,14 +1,14 @@
 ---
 sourceLang: en
-version: 6
-lastUpdated: 2026-12-04T23:47:09.294Z
+version: 7
+lastUpdated: 2026-12-08T05:38:45.026Z
 translatedFrom: en
-sourceHash: d18ef97227c0b271
+sourceHash: aa808af5ff4cb062
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T23:47:09.294Z
-codeVerifiedHash: d18ef97227c0b271
-codeVerifiedClaims: 28
+codeVerified: 2026-12-08T05:38:45.026Z
+codeVerifiedHash: aa808af5ff4cb062
+codeVerifiedClaims: 40
 ---
 
 # Cùng chỉnh sửa field
@@ -26,16 +26,23 @@ bình thường: `If-Match` theo version của item, và
 
 ## Bật tính năng
 
-Cùng chỉnh sửa tắt cho tới khi admin của site bật nó cho site, bằng settings
-key `coEditing`:
+Cùng chỉnh sửa nằm sau [release flag](./release-flags.md) `co-editing`
+(`apps/cms/src/modules/release-flags/registry.ts`). Flag ở stage `dark`, nên
+mặc định tắt ở mọi nơi, và cần hai bước để bật:
+
+1. Instance phát hành nó, qua release manifest có chữ ký hoặc, với instance tự
+   host, biến môi trường `LUMIBASE_RELEASE_FLAGS=co-editing=on`.
+2. Admin của site bật nó cho site (`siteToggle`; mặc định tắt):
 
 ```http
-POST /api/v1/settings
-{ "key": "coEditing", "value": { "enabled": true } }
+PUT /api/v1/release-flags/site
+{ "flags": { "co-editing": true } }
 ```
 
-Khi còn tắt, mọi route `/api/v1/coedit` trả `404`, và Studio sửa field
-rich-text bằng cách lưu bình thường.
+Khi còn tắt cho một site, mọi route `/api/v1/coedit` trả `404`, như một route
+không tồn tại, và Studio sửa field rich-text bằng cách lưu bình thường.
+Settings key `coEditing` của các bản build trước của epic này không còn được
+đọc.
 
 ## Cách hoạt động
 
@@ -77,6 +84,15 @@ của extension Collaboration của TipTap (`y-prosemirror`), cài đặt trong
 `packages/contracts/src/coedit/yjs-prosemirror.ts` và dùng chung cho CMS và
 Studio.
 
+Mọi bản sao, trong Studio và trong CMS, đều được tạo bằng `createCoEditDoc` từ
+file đó. Hàm này tắt bước dọn định dạng mà Yjs chạy sau khi áp dụng một update
+từ xa: bước đó xoá các dấu định dạng trông có vẻ thừa theo góc nhìn hiện tại
+của bản sao, vốn phụ thuộc vào thứ tự các update tới, và các lần xoá đó là thao
+tác cục bộ không bản sao nào khác nhận được. Nếu để bật, hai người cùng lúc
+định dạng và xoá quanh cùng một đoạn văn bản có thể có các mark khác nhau.
+Property test trong `packages/contracts/src/coedit/__tests__/coedit.test.ts`
+kiểm tra rằng mọi bản sao hội tụ dù update tới theo thứ tự nào.
+
 ## Ai được cùng chỉnh sửa
 
 - Người đã đăng nhập trong Studio. API key, phiên frontend và người gọi ẩn danh
@@ -87,6 +103,11 @@ Studio.
 - Field có phân loại độ nhạy khác `none`, và field được mã hoá, không được cùng
   chỉnh sửa: tài liệu Yjs mang theo lịch sử của nó, thứ không thể che riêng cho
   từng người.
+- Một giá trị đã lưu vượt giới hạn cấu trúc (hơn 20.000 phần tử và text node,
+  hoặc lồng sâu quá 64 cấp; REST nhận nhiều hơn) cũng không được cùng chỉnh
+  sửa: `GET /state` trả `409 NOT_COEDITABLE` và không tạo gì, và Studio sửa
+  field đó bằng cách lưu bình thường trong khi các field rich-text khác của item
+  vẫn được cùng chỉnh sửa.
 - Phòng chỉ chuyển update của một field tới các phiên giữ **doc grant** của field
   đó: một token có chữ ký mà CMS cấp cùng mỗi lần `GET /state`, có hiệu lực 60
   giây và được Studio gia hạn khi field còn mở. Nếu một người mất quyền đọc,
@@ -159,9 +180,17 @@ Tài liệu cũng không thể bị làm đầy rồi khoá lại:
   client).
 - Trạng thái của tài liệu bị giới hạn ở 2 MiB. Một update làm nó vượt quá được
   gộp vào một lần nén về đúng nội dung (văn bản đã xoá, vẫn nằm trong trạng thái
-  dưới dạng lịch sử, bị bỏ ở đó); chỉ khi bản thân nội dung đã vượt giới hạn thì
-  update mới bị từ chối (`413 TOO_LARGE`), và một update làm tài liệu nhỏ đi
-  luôn được nhận.
+  dưới dạng lịch sử, bị bỏ ở đó). Chỉ khi bản thân nội dung đã vượt giới hạn và
+  update làm nó lớn hơn thì update mới bị từ chối (`413 TOO_LARGE`). Phép so
+  sánh là nội dung với nội dung, nên một thao tác xoá vẫn được nhận kể cả trong
+  một giá trị đã vượt giới hạn (lưu qua REST). Hai update tranh nhau phần chỗ
+  cuối cùng không làm update thứ hai bị từ chối: nó cũng được nén vào, hoặc bị
+  từ chối theo cùng quy tắc đó.
+- Việc nén để nhận một update mà checkpoint không lưu được (item từ chối nó, khi
+  chạm giới hạn kích thước hay số update đang chờ) chạy tối đa một lần mỗi
+  60 giây cho mỗi tài liệu (`recoveryCompactEverySeconds`); một update tới sớm
+  hơn nhận `429 RATE_LIMITED` kèm `Retry-After`, và Studio gửi lại nó sau khoảng
+  chờ đó.
 - Một checkpoint có trạng thái phình lớn hơn nhiều so với nội dung (trên 64 KiB
   và gấp 8 lần một bản mới) sẽ nén nó, tối đa một lần mỗi 10 phút cho mỗi tài
   liệu; khi vượt 75 % giới hạn kích thước, nó nén mỗi khi việc đó giải phóng
@@ -183,7 +212,10 @@ một tài liệu mà họ vốn được sửa là rủi ro được chấp nh�
 - Field được cùng chỉnh sửa có một dòng trạng thái dưới editor: đã lưu, đang
   lưu, offline (thay đổi được giữ và sẽ đồng bộ), tạm dừng vì server yêu cầu
   chậm lại (gửi lại sau khoảng chờ nó đưa trong `Retry-After`), đã bị thay ở nơi
-  khác, chưa lưu được vì item từ chối các thay đổi, hoặc chưa lưu được.
+  khác, chưa lưu được vì item từ chối các thay đổi, quá lớn để cùng chỉnh sửa
+  (được lưu cùng item), hoặc chưa lưu được.
+- Gõ trong lúc chờ không làm khoảng chờ ngắn lại: thay đổi mới xếp hàng phía
+  sau. Mỗi field có tối đa một request tới CMS đang chạy.
 - Văn bản chưa lưu được giữ lại sau một lần bị thay hoặc bị từ chối được hiện
   kèm lý do; nếu field lại bị thay trước khi người sửa quyết định, mọi phiên bản
   đều được giữ, cũ nhất trước. Không có gì bị bỏ: khi có 10 phiên bản chưa quyết
@@ -207,10 +239,18 @@ một tài liệu mà họ vốn được sửa là rủi ro được chấp nh�
 `GET /state` còn trả về `canEdit`, `pending` (`{ updates, bytes, overdue }`) và
 `checkpointError` (`null`, hoặc `{ code, message }`). `POST /updates` trả về
 `checkpointError` khi checkpoint mà nó kích hoạt thất bại; bản thân update vẫn
-được lưu.
+được lưu. Khi một update làm checkpoint tới hạn, `generation` nó trả về là
+generation sau checkpoint đó, cao hơn khi checkpoint có nén.
+
+`@lumibase/sdk` có một command có kiểu cho mỗi route (`getCoEditState`,
+`postCoEditUpdate`, `checkpointCoEdit`, `resetCoEdit` trong
+`packages/sdk/src/rest/coedit.ts`), và `coEditErrorCode(err)` đọc mã lỗi có
+kiểu của một lời gọi bị từ chối; `LumiError.retryAfter` mang `Retry-After`.
+Studio dùng chúng.
 
 Lỗi: `400 NOT_COEDITABLE` (không phải field rich-text, có locale, field nhạy
-cảm hoặc được mã hoá), `403 FORBIDDEN`, `404 NOT_FOUND`,
+cảm hoặc được mã hoá), `409 NOT_COEDITABLE` (giá trị đã lưu vượt giới hạn cấu
+trúc), `403 FORBIDDEN`, `404 NOT_FOUND`,
 `409 GENERATION_CHANGED` (kèm `generation` mới), `409 CHECKPOINT_CONFLICT`
 (item thay đổi trong lúc checkpoint; thử lại), `409 CHECKPOINT_REFUSED` (item
 từ chối thao tác ghi: bị ghim, một luật quyền, một hook),
@@ -218,7 +258,8 @@ từ chối thao tác ghi: bị ghim, một luật quyền, một hook),
 thước), `400 INVALID_UPDATE` (update không giải mã được, thêm bất cứ thứ gì ngoài
 nội dung của field, mang item của quá nhiều client, hoặc làm tài liệu lồng sâu
 quá giới hạn), `422 VALIDATION` (validation của item ở checkpoint, hoặc tài liệu
-không chuyển được thành rich text), `429 RATE_LIMITED` (kèm `Retry-After`).
+không chuyển được thành rich text), `429 RATE_LIMITED` (kèm `Retry-After`: quá
+nhiều update, hoặc một lần nén khôi phục chưa tới một phút sau lần trước).
 
 Frame realtime, trên socket studio sẵn có:
 
@@ -245,7 +286,8 @@ bằng cùng secret đều bị từ chối.
 | Field mở trên mỗi kết nối | 32 |
 | Kết nối mỗi tài liệu / mỗi người trên mỗi tài liệu | 64 / 8 |
 | Frame awareness / trạng thái của nó | 4.096 ký tự base64 / 2 KiB |
-| Nén | trạng thái trên 64 KiB và gấp 8 lần một bản mới (một lần mỗi 10 phút), trên 75 % giới hạn kích thước, hoặc để nhận một update khi chạm giới hạn kích thước hay số update đang chờ |
+| Nén | trạng thái trên 64 KiB và gấp 8 lần một bản mới (một lần mỗi 10 phút), trên 75 % giới hạn kích thước, hoặc để nhận một update khi chạm giới hạn kích thước hay số update đang chờ (một lần mỗi 60 giây khi item từ chối checkpoint) |
+| Giữ tài liệu không hoạt động | 30 ngày (`COEDIT_IDLE_RETENTION_DAYS`) |
 
 Mỗi request giải mã checkpoint gần nhất của tài liệu cùng các update đang chờ.
 Với các ngưỡng này, đó là tối đa khoảng 3 MiB Yjs đã mã hoá, khoảng 60 MB bộ nhớ
@@ -268,6 +310,26 @@ chỗ trong một isolate Workers 128 MB.
 | `lumibase_coedit_updates` | Các update đã được xác nhận kể từ checkpoint đó, kèm `update_id` và tác giả. Bị xoá khi một checkpoint gộp chúng vào. |
 
 Cả hai bảng có `site_id` và nằm dưới policy RLS `site_isolation`. Migration
-`0058_coedit_documents` cũng thêm `lumibase_revisions.contributors`. Kiểm chứng
-bằng `apps/cms/src/services/__tests__/coedit-service.db.integration.test.ts` và
-`apps/cms/src/routes/__tests__/coedit.db.integration.test.ts` trên PostgreSQL.
+`0058_coedit_documents` cũng thêm `lumibase_revisions.contributors`.
+
+Một lượt quét mỗi giờ (`apps/cms/src/services/coedit-retention.ts`; Docker ở
+phút :29 dưới leader lock, Workers từ Cron Trigger mỗi giờ) xử lý các tài liệu
+không hoạt động trong 30 ngày (không checkpoint, không nén, không update):
+
+- Tài liệu có content version hoặc field không còn, hoặc có item đang ở thùng
+  rác mà không có gì đang chờ, bị xoá. Các update đang chờ bị bỏ theo cách đó
+  được ghi vào activity log (`coedit.expired`).
+- Tài liệu không có gì đang chờ mà trạng thái trên 64 KiB được seed lại từ giá
+  trị đã lưu thành một generation mới, bỏ đi lịch sử Yjs của nó. Dòng vẫn được
+  giữ, nên generation của nó không bao giờ lùi lại.
+
+Update đang chờ của một tài liệu còn sống không bao giờ bị bỏ: chúng chờ người
+sửa kế tiếp, và checkpoint của người đó lưu chúng.
+
+Kiểm chứng bằng `apps/cms/src/services/__tests__/coedit-service.db.integration.test.ts`,
+`apps/cms/src/services/__tests__/coedit-retention.db.integration.test.ts` và
+`apps/cms/src/routes/__tests__/coedit.db.integration.test.ts` trên PostgreSQL,
+và đầu-cuối, với hai trình duyệt cùng gõ vào một field của một CMS thật, bằng
+`apps/studio/e2e/coedit.e2e.mjs` (`pnpm -F @lumibase/studio test:e2e:coedit`
+với một CMS chạy với `LUMIBASE_RELEASE_FLAGS=co-editing=on`; đặt
+`COEDIT_E2E_CMS` là URL của nó).

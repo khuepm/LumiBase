@@ -405,7 +405,7 @@ api.route('/deployments', deploymentsRouter);
 api.route('/email', emailRouter);
 api.route('/activity', activityRouter);
 api.route('/realtime', realtimeRouter);
-// Field co-editing (#854): off unless the site sets `coEditing.enabled`.
+// Field co-editing (#854): behind the `co-editing` release flag (dark, site opt-in).
 api.route('/coedit', coeditRouter);
 api.route('/push', pushRouter);
 api.route('/extensions', extensionsRouter);
