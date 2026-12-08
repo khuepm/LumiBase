@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 7
-lastUpdated: 2026-12-08T05:38:45.026Z
+version: 8
+lastUpdated: 2026-12-08T06:26:05.760Z
 translatedFrom: en
-sourceHash: aa808af5ff4cb062
+sourceHash: a3d08c9dd4562670
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T05:38:45.026Z
-codeVerifiedHash: aa808af5ff4cb062
+codeVerified: 2026-12-08T06:26:05.760Z
+codeVerifiedHash: a3d08c9dd4562670
 codeVerifiedClaims: 40
 ---
 
@@ -310,7 +310,7 @@ chỗ trong một isolate Workers 128 MB.
 | `lumibase_coedit_updates` | Các update đã được xác nhận kể từ checkpoint đó, kèm `update_id` và tác giả. Bị xoá khi một checkpoint gộp chúng vào. |
 
 Cả hai bảng có `site_id` và nằm dưới policy RLS `site_isolation`. Migration
-`0058_coedit_documents` cũng thêm `lumibase_revisions.contributors`.
+`0074_coedit_documents` cũng thêm `lumibase_revisions.contributors`.
 
 Một lượt quét mỗi giờ (`apps/cms/src/services/coedit-retention.ts`; Docker ở
 phút :29 dưới leader lock, Workers từ Cron Trigger mỗi giờ) xử lý các tài liệu

@@ -1,14 +1,14 @@
 ---
-version: 2
-lastUpdated: 2026-11-21T11:15:33.556Z
+version: 5
+lastUpdated: 2026-12-04T09:31:23.764Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b948a82ec27aa617
+sourceHash: 339188f089a72351
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-21T11:15:33.556Z
-codeVerifiedHash: b948a82ec27aa617
-codeVerifiedClaims: 14
+codeVerified: 2026-12-04T09:31:23.764Z
+codeVerifiedHash: 339188f089a72351
+codeVerifiedClaims: 18
 ---
 
 # Chat agent (Slack và webhook chung)
@@ -37,7 +37,10 @@ Code: `apps/cms/src/modules/chat-agent/`. API: [API spec §12d](../api/hono-api-
    khác, hoặc một event Slack từ workspace khác bị từ chối trước khi làm bất cứ
    việc gì.
 2. Event được ghi một lần cho mỗi integration (`lumibase_chat_events`, event key
-   duy nhất). Khi Slack gửi lại một delivery, không gì chạy lần thứ hai.
+   duy nhất). Khi Slack gửi lại một delivery, không gì chạy lần thứ hai. Một tin
+   nhắn generic webhook được định danh bằng hash của phần mà chữ ký bao phủ
+   (timestamp và body thô), nên cùng một request đã ký gửi lại sẽ nhận
+   `409 DUPLICATE_DELIVERY`, dù có hay không có `X-Lumibase-Delivery`.
 3. User chat được tra trong bảng liên kết. User chưa liên kết nhận câu trả lời
    nhờ admin liên kết tài khoản, và không model nào được gọi. Một liên kết chỉ
    có hiệu lực khi user LumiBase của nó vẫn là thành viên của site.
@@ -100,7 +103,7 @@ await fetch(`${base}/api/v1/chat-agent/webhook/${siteId}/${integrationId}/messag
     'content-type': 'application/json',
     'x-lumibase-timestamp': String(ts),
     'x-lumibase-signature': `v1=${mac}`,
-    'x-lumibase-delivery': deliveryId, // optional: makes the request idempotent
+    'x-lumibase-delivery': deliveryId, // optional: also dedupes a retry signed again with a new timestamp
   },
   body,
 });
@@ -119,8 +122,22 @@ cũ ngừng xác minh được ngay.
   bằng `ENCRYPTION_KEY` (AES-GCM, ràng buộc vào site, dòng và field). Chúng
   không bao giờ được trả về khi đọc, và integration không dùng được nếu thiếu
   `ENCRYPTION_KEY`.
+- Các route public chạy bộ giới hạn theo IP client trước khi nạp integration
+  hay giải mã secret của nó (`LUMIBASE_CHAT_AGENT_RATE_LIMIT`, mặc định 600
+  request mỗi phút mỗi IP; `0` là tắt). Vượt ngưỡng thì trả
+  `429 RATE_LIMITED` kèm `Retry-After`. Slack gửi từ một nhóm địa chỉ dùng
+  chung và gửi lại khi chưa được xác nhận, nên hãy để giới hạn rộng rãi.
+  Khi không biết IP client, bộ giới hạn được bỏ qua, để các client không xác
+  định được không dùng chung một bucket mà traffic rác có thể làm đầy; phần gộp
+  audit bên dưới vẫn chặn trên số dòng. Đứng sau reverse proxy thì giới hạn
+  tính theo địa chỉ của proxy, trừ khi proxy được tin cậy để chuyển tiếp IP client.
 - Chữ ký sai được trả `401` và ghi vào audit log
-  (`chat_agent_signature_rejected`). Việc cài, sửa, rotate và xoá integration,
+  (`chat_agent_signature_rejected`). Các dòng được gộp theo integration, lý do
+  và cửa sổ (`LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS`, mặc định 300 giây):
+  lần từ chối đầu tiên rồi lần thứ 10, 100, … ghi một dòng có
+  `metadata.rejection.count`, nên một đợt request giả mạo, kể cả từ địa chỉ
+  luân phiên, chỉ ghi một số dòng có giới hạn. Metric
+  `lumibase_chat_agent_signature_rejections_total` đếm mọi lần từ chối. Việc cài, sửa, rotate và xoá integration,
   cũng như liên kết hay huỷ liên kết user, đều được audit.
 - Xoá một user khỏi site, hoặc đổi role của họ, có hiệu lực ngay từ tin nhắn
   chat tiếp theo: capability được resolve ở mọi request.

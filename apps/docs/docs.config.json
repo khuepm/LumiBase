@@ -74,6 +74,7 @@
           "features/agent-receipts",
           "features/chat-agent",
           "features/locale-generator",
+          "features/memberships",
           "features/visual-editing",
           "features/personalisation",
           "features/commerce",
@@ -88,7 +89,8 @@
           "features/jev-automation",
           "features/jev-semantic-drift",
           "features/rls-request-scope",
-          "features/release-flags"
+          "features/release-flags",
+          "features/content-environments"
         ]
       },
       {

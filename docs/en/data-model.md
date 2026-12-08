@@ -1,10 +1,17 @@
 ---
-version: 31
-lastUpdated: 2026-12-02T10:57:11.058Z
+version: 42
+lastUpdated: 2026-12-08T06:26:03.638Z
 sourceLang: en
-contentHash: 72e2b2d27d132a38
-codeVerified: 2026-12-02T10:57:11.058Z
-codeVerifiedHash: 72e2b2d27d132a38
+contentHash: 457f3e52cd040c4e
+codeVerified: 2026-12-08T06:26:03.638Z
+codeVerifiedHash: 457f3e52cd040c4e
+codeVerifiedClaims: 22
+version: 27
+lastUpdated: 2026-11-19T04:12:34.474Z
+sourceLang: en
+contentHash: cf32d06eb369aef7
+codeVerified: 2026-11-19T04:12:34.474Z
+codeVerifiedHash: cf32d06eb369aef7
 codeVerifiedClaims: 22
 ---
 
@@ -38,6 +45,9 @@ Schema files are split by domain:
 | `social-auth.ts` | `lumibase_user_identities`, `lumibase_social_auth_providers` |
 | `imports.ts` | `lumibase_import_jobs` |
 | `locale-generation.ts` | `lumibase_locale_generation_jobs`, `lumibase_translation_suggestions` |
+| `members.ts` | `lumibase_member_settings`, `lumibase_member_tiers`, `lumibase_members`, `lumibase_member_newsletters`, `lumibase_member_login_tokens`, `lumibase_member_segments`, `lumibase_newsletters`, `lumibase_newsletter_sends`, `lumibase_newsletter_deliveries`, `lumibase_email_sequences`, `lumibase_sequence_enrollments`, `lumibase_sending_domains` |
+| `comments.ts` | `lumibase_comment_settings`, `lumibase_comments` |
+| `activitypub.ts` | `lumibase_ap_settings`, `lumibase_ap_followers`, `lumibase_ap_objects`, `lumibase_ap_activities`, `lumibase_ap_deliveries` |
 | `activation.ts` | `lumibase_activation_milestones`, `lumibase_telemetry_state` |
 | `personalisation.ts` | `lumibase_audiences`, `lumibase_content_variants`, `lumibase_variant_exposures` |
 | `experiments.ts` | `lumibase_experiments`, `lumibase_experiment_arms`, `lumibase_experiment_participants` |
@@ -190,7 +200,7 @@ Primary key `(siteId, id)`. Indexes: `(siteId, collectionId, status)`, GIN on `d
 ### `revisions`
 - `id`, `siteId`, `itemId`, `collectionId`, `delta jsonb`, `parentId`, `userId`, `createdAt`.
 - `(siteId, itemId) → items (siteId, id)` (cascade): a revision always belongs to an item of its own site.
-- `contributors jsonb` (migration 0058, #854): the user ids a co-editing checkpoint folded in; `NULL` for an ordinary save.
+- `contributors jsonb` (migration 0074, #854): the user ids a co-editing checkpoint folded in; `NULL` for an ordinary save.
 - A `PATCH ?saveRevision=false` writes no revision (#693); a collection's `meta.revisionRetention: { maxRevisions?, maxAgeDays? }` lets the hourly `revision-retention` sweep prune old rows (never an item's newest, staged, release-pinned or agent revisions).
 
 ### `releases` (Content Releases)
@@ -391,7 +401,7 @@ Indexes: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`.
 ### `coedit_documents`, `coedit_updates` (field co-editing, #854)
 - `lumibase_coedit_documents`: one row per co-edited rich-text field. `id`, `siteId`, `collectionId`, `itemId`, `versionKey` (`''` = the item), `field`, `locale` (`''` = not localized), `generation`, `state bytea` (Yjs state at the last checkpoint), `projectedHash` (hash of the value that checkpoint stored), `createdAt`, `updatedAt`. Unique `(siteId, itemId, versionKey, field, locale)`; `(siteId, itemId) → items (siteId, id)` (cascade).
 - `lumibase_coedit_updates`: updates acknowledged since the last checkpoint. `id`, `siteId`, `documentId` (cascade), `generation`, `updateId` (unique per document: a retried request is stored once), `update bytea`, `userId → users (set null)`, `createdAt`.
-- Both are under `site_isolation` RLS (migration 0058). Cursors and selections are not persisted: they are only relayed by the realtime room. See [Field co-editing](./features/co-editing.md).
+- Both are under `site_isolation` RLS (migration 0074). Cursors and selections are not persisted: they are only relayed by the realtime room. See [Field co-editing](./features/co-editing.md).
 
 ## 10. AI Copilot and Agent Harness (`ai.ts`)
 
@@ -667,6 +677,63 @@ three tables carry `site_id` (cascade) and are registered for RLS. Migration
 The signing secret and bot token are encrypted at rest via `CryptoService`
 (AES-GCM, AAD-bound to `{ siteId, collection: 'chat_integrations', field, recordId }`).
 A link counts only while its user is still a member of the site.
+## 11e. Memberships & newsletters (`members.ts`, epic #672)
+
+Migration `0059_members`, additive. Every table has `site_id` and is in the RLS list. Guide: [features/memberships.md](./features/memberships.md).
+
+| Table | Purpose |
+|---|---|
+| `lumibase_member_settings` | One row per site: Portal switch, self-signup, magic-link `redirect_uris`, default newsletters, `signup_copy` per locale |
+| `lumibase_member_tiers` | Tiers (`kind` `free`/`paid`, prices, `external_ids` for a payment provider); `policy_id` → the tier's `member-tier:<key>` policy |
+| `lumibase_members` | Member profile: `email_lower` unique per site, `status` `free`/`paid`/`comped`, `tier_id`, `tier_expires_at`, `labels`, `user_id` (subscriber account, set on first Portal sign-in), mail counters |
+| `lumibase_member_newsletters` | Per-member newsletter toggles, PK `(member_id, newsletter_id)` |
+| `lumibase_member_login_tokens` | Magic links: SHA-256 `token_hash` only, `expires_at`, single-use `consumed_at` |
+| `lumibase_member_segments` | Saved segment filters (evaluated live, never materialised) |
+| `lumibase_newsletters` | Newsletters: sender, `audience`, tracking opt-in, layout |
+| `lumibase_newsletter_sends` | One issue per (newsletter, collection, item): frozen `segment_filter`, rendered body, `link_base`, keyset `cursor`, lease, `counters` |
+| `lumibase_newsletter_deliveries` | One row per recipient, PK `(send_id, member_id)`: exactly-once claim, `opened_at` / `clicked_at` |
+| `lumibase_email_sequences` | Sequence definition: `trigger`, `trigger_options`, `steps` |
+| `lumibase_sequence_enrollments` | Per-member position: `step_index`, `next_run_at`, lease, `attempts` (failed sends of the current step; migration `0062_sequence_attempts`), `status` / `stopped_reason`; unique `(sequence_id, member_id)` |
+| `lumibase_sending_domains` | Domain, DKIM selector + public key + sealed private key, next/previous keys for rotation, `checks`, `status` |
+
+Reader comments (#725, migration `0060_comments`) and ActivityPub (#724, migration `0061_activitypub`), both additive, every table with `site_id` in the RLS list:
+
+| Table | Holds |
+|---|---|
+| `lumibase_comment_settings` | One row per site: `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes`, `anonymousPerItemHourly`, `anonymousPerSiteHourly`, `anonymousPendingCap` |
+| `lumibase_comments` | `collectionId`, `itemId` (composite FK to the item), `parentId`, `memberId` (cascade: a member's comments leave with them), `authorName`, `body`, `status`, `flags`, `ipHash` (salted, anonymous comments), moderation stamps |
+| `lumibase_ap_settings` | One row per site: `enabled`, `baseUrl`, `handle`, profile, `collections`, actor public key + sealed private key; `max_followers_per_domain`, `uncapped_follower_domains`, `follower_limit_*` (refusals by a follower cap, for admins) |
+| `lumibase_ap_followers` | Remote actor, inbox, shared inbox, handle; `actor_domain` (counted for the per-domain cap) with `actor_domain_rule` (rule version; older rows are re-derived by the tick), `key_id` (key the Follow was signed with) and `public_key_pem` (that key, pinned for the follower's Undo / Delete), `last_delivered_at`, `failure_streak`, `first_failure_at`, `last_failure_at` (delivery history for pruning; migrations `0063_ap_follower_state`, `0064_ap_follower_history`, `0065_ap_drop_inbox_pending`). Unique `(siteId, actorUri)`, indexes `(site_id, actor_domain)`, `(site_id, inbox_url)`, `(site_id, shared_inbox_url)` |
+| `lumibase_ap_objects` | Item → object id, hash of what was sent, `deletedAt` (drives `Update` / `Delete`) |
+| `lumibase_ap_activities` | The outbox, append-only; `public = false` for `Accept` |
+| `lumibase_ap_deliveries` | One signed POST per inbox: `status`, `attempts`, `nextAttemptAt`, `lastError`. Unique `(activityId, inboxUrl)` |
+
+## 11g. Content Environments (`environments.ts`, migration `0071`)
+
+An environment is a child site (an ordinary `sites` row in the origin's
+organization). Three tables pair it with its origin. See
+[Content Environments](./features/content-environments.md).
+
+### `lumibase_environments`
+- `id` (nanoid), `siteId` = the **origin** (FK cascade), `environmentSiteId` = the child site (unique, FK cascade), `key` (unique per origin), `name`.
+- `status` (`forking` | `ready` | `merging` | `failed` | `archived`, CHECK), `statusReason`, `contentScope` (jsonb `{ mode: 'none' | 'all' | 'collections', collections? }`).
+- `forkCursor` (jsonb: phase, collection index, last id, counts), `leaseOwner`, `leaseUntil` — the fork's resumable steps.
+- `forkedBy` (FK users, set null), `forkedAt`, `mergedAt` (last content promote), `createdAt`, `updatedAt`.
+- `site_id` is the origin, not the child, so an origin-scoped connection under `LUMIBASE_DB_RLS=enforce` can list and lock its environments.
+
+### `lumibase_environment_lineage`
+- `id`, `siteId` = the child site, `environmentId` (FK cascade), `kind` (`collection` | `field` | `relation` | `item` | `file` | `folder`, CHECK), `collection`.
+- `envRowId`, `originRowId` (null for a row created in the environment and not yet promoted). Items keep their id across the fork, so `envRowId = originRowId` for `item`.
+- `baseHash` (SHA-256 of `baseSnapshot`), `baseSnapshot` (the origin's state at fork time or at the last promote; encrypted values stored as `{ "$enc": "<sha256>" }`, never in clear), `baseRevisionId` (provenance only), `external` (a reference kept read-only: the origin item lies outside the content scope).
+- Unique `(environmentId, kind, envRowId)` and, where `originRowId` is not null, `(environmentId, kind, originRowId)`.
+
+### `lumibase_environment_merge_runs`
+- `id`, `siteId` = the origin, `environmentId`, `kind` (`schema` | `content` | `merge` | `revert`), `status` (`running` | `succeeded` | `failed` | `reverted`; migration `0072`).
+- `plan` (jsonb, without item content), `outcomes` (jsonb `[{ collection, itemId, action, outcome, reason?, revisionId?, revert? }]`; on a merge run, `revert` holds what an undo needs: `versionAfter`, the replaced origin values — encrypted fields sealed with the key provider — and the previous base. It is never returned by the API), `counts`, `error`, `startedBy`, `startedAt`, `finishedAt`.
+- Background apply (migration `0073`): `job` (jsonb: the ordered steps, the starting principal and the custom merge values sealed with the key provider; cleared when the run ends), `cursor` (steps done), `lockToken` (the environment lock the run holds), `leaseOwner` / `leaseUntil` (the worker driving it), `inFlight` (a chunk was started and not saved: the next worker re-checks each step against the run's own revisions before writing). Partial index `environment_merge_runs_job_idx` on `(status, leaseUntil)` where `job` is set.
+
+All three are in the RLS `site_isolation` list. The child site also carries the
+reserved setting `environment.origin` (`{ originSiteId, key }`).
 
 ## 12. Indexing & RLS
 

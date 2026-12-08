@@ -1,4 +1,4 @@
--- 0058_coedit_documents — field-scoped item co-editing (#854 CE2).
+-- 0074_coedit_documents — field-scoped item co-editing (#854 CE2).
 --
 -- Additive only: two new tables and one nullable column; no backfill, nothing
 -- existing altered. Re-runnable (IF NOT EXISTS / duplicate_object guards).

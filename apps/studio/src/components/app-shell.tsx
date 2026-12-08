@@ -80,6 +80,9 @@ function orderedModules(order: string[]): ModuleDef[] {
 // sortable list loads, so the sidebar never blanks.
 const SortableModuleNav = lazy(() => import('@/components/sortable-module-nav').then((m) => ({ default: m.SortableModuleNav })));
 const CommandPalette = lazy(() => import('@/components/command-palette').then((m) => ({ default: m.CommandPalette })));
+// Content Environments banner (#853): renders nothing on an ordinary site, so
+// its query helpers stay out of the boot chunk.
+const EnvironmentBanner = lazy(() => import('@/components/environment-banner').then((m) => ({ default: m.EnvironmentBanner })));
 
 /**
  * The modules surfaced directly in the mobile Bottom Nav (app-shell spec
@@ -320,6 +323,9 @@ export function AppShell({ children }: AppShellProps) {
           </div>
         </header>
 
+        <Suspense fallback={null}>
+          <EnvironmentBanner />
+        </Suspense>
         <main
           id="main-content"
           tabIndex={-1}

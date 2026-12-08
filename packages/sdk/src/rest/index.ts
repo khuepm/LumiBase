@@ -47,6 +47,7 @@ export * from "./legacy";
 export * from "./gaps";
 export * from "./decisions";
 export * from "./reviews";
+export * from "./members";
 export * from "./coedit";
 
 /**

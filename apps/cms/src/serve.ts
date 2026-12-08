@@ -1,3 +1,4 @@
+import type { EnvironmentLimitsEnv } from './services/environments/limits';
 import { serve } from '@hono/node-server';
 import type { Server as HttpServer } from 'node:http';
 // Node-only entry: `@lumibase/runtime/node` carries `createRuntime` (which
@@ -210,6 +211,10 @@ async function main() {
   let goalDispatchTask: ScheduledTask | undefined;
   let importTask: ScheduledTask | undefined;
   let localeJobTask: ScheduledTask | undefined;
+  let environmentForkTask: ScheduledTask | undefined;
+  let membersTask: ScheduledTask | undefined;
+  let activityPubTask: ScheduledTask | undefined;
+  let releasePullTask: ScheduledTask | undefined;
   let loadGuardTimer: ReturnType<typeof setInterval> | undefined;
 
   if (runWorkers) {
@@ -797,6 +802,104 @@ async function main() {
     ),
   );
 
+  // ── Content Environments fork (#853) ────────────────────────────────────
+  // Same shape as imports: POST /environments drives the first steps; this
+  // tick resumes forks whose lease expired. Gated data-side: a fork row only
+  // exists once the `content-environments` release flag let a site create it.
+  const { runEnvironmentForkTick } = await import('./services/environments/fork');
+  const { environmentLimitsFromEnv } = await import('./services/environments/limits');
+  environmentForkTask = cron.schedule(
+    '* * * * *',
+    leaderLockedCallback(
+      'environment-fork-resume',
+      55_000,
+      async () => {
+        await runEnvironmentForkTick(
+          { db: rotatorDb, keyProvider: runtime.keys, encryptionKey: process.env.ENCRYPTION_KEY },
+          {
+            budgetMs: 50_000,
+            limits: environmentLimitsFromEnv(process.env as unknown as EnvironmentLimitsEnv),
+            cache: runtime.cache,
+            env: process.env as Record<string, unknown>,
+          },
+        ).catch((err) => {
+          console.error('[environments] fork tick failed', formatSafeError(err));
+        });
+      },
+      lockOpts,
+    ),
+  );
+
+  // ── Members (epic #672) ─────────────────────────────────────────────────
+  // Newsletter batches (resume after the creating request), segment-triggered
+  // sequence enrolment, due sequence steps and DKIM rotation. Leader-locked:
+  // every unit of work is also claimed with a row lease, so a second process
+  // could not double-send, but one runner keeps the per-minute budget honest.
+  const { runMembersTick, membersTickDeps } = await import('./modules/members/tick');
+  membersTask = cron.schedule(
+    '* * * * *',
+    leaderLockedCallback(
+      'members-tick',
+      55_000,
+      async () => {
+        await runMembersTick(membersTickDeps(rotatorDb, process.env as unknown as Bindings, runtime.keys), { budgetMs: 50_000 }).catch((err) => {
+          console.error('[members] tick failed', formatSafeError(err));
+        });
+      },
+      lockOpts,
+    ),
+  );
+
+  // ActivityPub (#724): publish item changes to the Fediverse and deliver
+  // signed activities. Leader-locked; deliveries are also claimed with a lease.
+  const { runActivityPubTick } = await import('./modules/activitypub/federation');
+  activityPubTask = cron.schedule(
+    '* * * * *',
+    leaderLockedCallback(
+      'activitypub-tick',
+      55_000,
+      async () => {
+        await runActivityPubTick({ db: rotatorDb, keys: runtime.keys, budgetMs: 45_000 }).catch((err) => {
+          console.error('[activitypub] tick failed', formatSafeError(err));
+        });
+      },
+      lockOpts,
+    ),
+  );
+
+  // ── Release manifest pull (#897) ────────────────────────────────────────
+  // Opt-in (LUMIBASE_RELEASE_MANIFEST_URL). Once at start, then a minute tick
+  // that pulls only when LUMIBASE_RELEASE_MANIFEST_REFRESH_S has passed since
+  // the last attempt by any replica — so an idle instance still picks up a
+  // new manifest without waiting for a request to evaluate flags. A failed
+  // pull keeps the accepted manifest; nothing here can turn a feature off.
+  const { releaseEnvFromRecord, runScheduledReleasePull } = await import('./modules/release-flags/service');
+  const releasePullDeps = () => ({
+    systemDb: rotatorDb,
+    env: releaseEnvFromRecord(process.env),
+    cache: runtime.cache,
+  });
+  if (releasePullDeps().env.LUMIBASE_RELEASE_MANIFEST_URL) {
+    // Not awaited: an unreachable release server must not delay the start
+    // (the fetch has its own 5 s timeout).
+    void runScheduledReleasePull(releasePullDeps()).then((result) => {
+      if (result.status === 'pulled') {
+        console.log('[release-flags] startup pull', JSON.stringify(result.outcome));
+      }
+    });
+    releasePullTask = cron.schedule(
+      '* * * * *',
+      leaderLockedCallback(
+        'release-manifest-pull',
+        50_000,
+        async () => {
+          await runScheduledReleasePull(releasePullDeps());
+        },
+        lockOpts,
+      ),
+    );
+  }
+
   const { runGoalDispatchTick } = await import('./services/goal-dispatch-service');
   const goalDispatchDeps = { db: rotatorDb, queue: runtime.queue };
   goalDispatchTask = cron.schedule(
@@ -917,6 +1020,10 @@ async function main() {
     goalDispatchTask?.stop();
     importTask?.stop();
     localeJobTask?.stop();
+    environmentForkTask?.stop();
+    membersTask?.stop();
+    activityPubTask?.stop();
+    releasePullTask?.stop();
     extensionDevClient?.stop();
     if (runHttp) {
       pressureLimiter.stop();

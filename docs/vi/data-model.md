@@ -1,13 +1,23 @@
 ---
-version: 31
-lastUpdated: 2026-12-02T10:57:11.058Z
+version: 42
+lastUpdated: 2026-12-08T06:26:03.638Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 72e2b2d27d132a38
+sourceHash: 457f3e52cd040c4e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-02T10:57:11.058Z
-codeVerifiedHash: 72e2b2d27d132a38
+codeVerified: 2026-12-08T06:26:03.638Z
+codeVerifiedHash: 457f3e52cd040c4e
+codeVerifiedClaims: 22
+version: 27
+lastUpdated: 2026-11-19T04:12:34.474Z
+sourceLang: en
+translatedFrom: en
+sourceHash: cf32d06eb369aef7
+mtEngine: manual
+syncStatus: human-translated
+codeVerified: 2026-11-19T04:12:34.474Z
+codeVerifiedHash: cf32d06eb369aef7
 codeVerifiedClaims: 22
 ---
 
@@ -42,6 +52,9 @@ Các file schema được chia theo domain:
 | `social-auth.ts` | `lumibase_user_identities`, `lumibase_social_auth_providers` |
 | `imports.ts` | `lumibase_import_jobs` |
 | `locale-generation.ts` | `lumibase_locale_generation_jobs`, `lumibase_translation_suggestions` |
+| `members.ts` | `lumibase_member_settings`, `lumibase_member_tiers`, `lumibase_members`, `lumibase_member_newsletters`, `lumibase_member_login_tokens`, `lumibase_member_segments`, `lumibase_newsletters`, `lumibase_newsletter_sends`, `lumibase_newsletter_deliveries`, `lumibase_email_sequences`, `lumibase_sequence_enrollments`, `lumibase_sending_domains` |
+| `comments.ts` | `lumibase_comment_settings`, `lumibase_comments` |
+| `activitypub.ts` | `lumibase_ap_settings`, `lumibase_ap_followers`, `lumibase_ap_objects`, `lumibase_ap_activities`, `lumibase_ap_deliveries` |
 | `activation.ts` | `lumibase_activation_milestones`, `lumibase_telemetry_state` |
 | `personalisation.ts` | `lumibase_audiences`, `lumibase_content_variants`, `lumibase_variant_exposures` |
 | `experiments.ts` | `lumibase_experiments`, `lumibase_experiment_arms`, `lumibase_experiment_participants` |
@@ -194,7 +207,7 @@ Primary key `(siteId, id)`. Index: `(siteId, collectionId, status)`, GIN trên `
 ### `revisions`
 - `id`, `siteId`, `itemId`, `collectionId`, `delta jsonb`, `parentId`, `userId`, `createdAt`.
 - `(siteId, itemId) → items (siteId, id)` (cascade): một revision luôn thuộc về một item của chính site đó.
-- `contributors jsonb` (migration 0058, #854): các user id mà một checkpoint cùng chỉnh sửa đã gộp vào; `NULL` với lần lưu thông thường.
+- `contributors jsonb` (migration 0074, #854): các user id mà một checkpoint cùng chỉnh sửa đã gộp vào; `NULL` với lần lưu thông thường.
 - `PATCH ?saveRevision=false` không ghi revision (#693); `meta.revisionRetention: { maxRevisions?, maxAgeDays? }` của collection cho phép lượt quét `revision-retention` mỗi giờ xoá dòng cũ (không bao giờ xoá revision mới nhất của một item, revision đang staged, revision được release ghim hay revision của agent).
 
 ### `releases` (Content Releases)
@@ -395,7 +408,7 @@ Index: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`.
 ### `coedit_documents`, `coedit_updates` (cùng chỉnh sửa field, #854)
 - `lumibase_coedit_documents`: một dòng cho mỗi field rich-text được cùng chỉnh sửa. `id`, `siteId`, `collectionId`, `itemId`, `versionKey` (`''` = chính item), `field`, `locale` (`''` = không đa ngôn ngữ), `generation`, `state bytea` (trạng thái Yjs ở checkpoint gần nhất), `projectedHash` (hash của giá trị checkpoint đó đã lưu), `createdAt`, `updatedAt`. Unique `(siteId, itemId, versionKey, field, locale)`; `(siteId, itemId) → items (siteId, id)` (cascade).
 - `lumibase_coedit_updates`: các update đã được xác nhận kể từ checkpoint gần nhất. `id`, `siteId`, `documentId` (cascade), `generation`, `updateId` (unique theo tài liệu: request gửi lại chỉ được lưu một lần), `update bytea`, `userId → users (set null)`, `createdAt`.
-- Cả hai nằm dưới RLS `site_isolation` (migration 0058). Con trỏ và vùng chọn không được lưu: chúng chỉ được phòng realtime chuyển tiếp. Xem [Cùng chỉnh sửa field](./features/co-editing.md).
+- Cả hai nằm dưới RLS `site_isolation` (migration 0074). Con trỏ và vùng chọn không được lưu: chúng chỉ được phòng realtime chuyển tiếp. Xem [Cùng chỉnh sửa field](./features/co-editing.md).
 
 ## 10. AI Copilot và Agent Harness (`ai.ts`)
 
@@ -670,6 +683,63 @@ bảng đều có `site_id` (cascade) và được đăng ký cho RLS. Migration
 Signing secret và bot token được mã hoá at rest qua `CryptoService`
 (AES-GCM, AAD ràng buộc vào `{ siteId, collection: 'chat_integrations', field, recordId }`).
 Một liên kết chỉ có hiệu lực khi user của nó vẫn là thành viên của site.
+## 11e. Memberships & newsletters (`members.ts`, epic #672)
+
+Migration `0059_members`, chỉ thêm mới. Mọi bảng có `site_id` và nằm trong danh sách RLS. Hướng dẫn: [features/memberships.md](./features/memberships.md).
+
+| Bảng | Mục đích |
+|---|---|
+| `lumibase_member_settings` | Một dòng mỗi site: công tắc Portal, tự đăng ký, `redirect_uris` của magic link, newsletter mặc định, `signup_copy` theo locale |
+| `lumibase_member_tiers` | Tier (`kind` `free`/`paid`, giá, `external_ids` cho nhà cung cấp thanh toán); `policy_id` → policy `member-tier:<key>` của tier |
+| `lumibase_members` | Hồ sơ member: `email_lower` duy nhất theo site, `status` `free`/`paid`/`comped`, `tier_id`, `tier_expires_at`, `labels`, `user_id` (tài khoản subscriber, đặt ở lần đăng nhập Portal đầu tiên), bộ đếm email |
+| `lumibase_member_newsletters` | Bật tắt newsletter theo từng member, PK `(member_id, newsletter_id)` |
+| `lumibase_member_login_tokens` | Magic link: chỉ lưu `token_hash` SHA-256, `expires_at`, `consumed_at` dùng một lần |
+| `lumibase_member_segments` | Bộ lọc segment đã lưu (tính trực tiếp, không bao giờ materialize) |
+| `lumibase_newsletters` | Newsletter: người gửi, `audience`, theo dõi phải bật, layout |
+| `lumibase_newsletter_sends` | Một issue mỗi (newsletter, collection, item): `segment_filter` đóng băng, body đã render, `link_base`, keyset `cursor`, lease, `counters` |
+| `lumibase_newsletter_deliveries` | Một dòng mỗi người nhận, PK `(send_id, member_id)`: claim đúng một lần, `opened_at` / `clicked_at` |
+| `lumibase_email_sequences` | Định nghĩa sequence: `trigger`, `trigger_options`, `steps` |
+| `lumibase_sequence_enrollments` | Vị trí theo từng member: `step_index`, `next_run_at`, lease, `attempts` (số lần gửi thất bại của bước hiện tại; migration `0062_sequence_attempts`), `status` / `stopped_reason`; duy nhất `(sequence_id, member_id)` |
+| `lumibase_sending_domains` | Domain, DKIM selector + public key + private key đã niêm phong, khoá next/previous cho việc xoay, `checks`, `status` |
+
+Bình luận của người đọc (#725, migration `0060_comments`) và ActivityPub (#724, migration `0061_activitypub`), đều chỉ thêm mới, mọi bảng có `site_id` và nằm trong danh sách RLS:
+
+| Bảng | Chứa |
+|---|---|
+| `lumibase_comment_settings` | Một dòng cho mỗi site: `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes`, `anonymousPerItemHourly`, `anonymousPerSiteHourly`, `anonymousPendingCap` |
+| `lumibase_comments` | `collectionId`, `itemId` (FK ghép tới item), `parentId`, `memberId` (cascade: bình luận của member bị xoá cùng member), `authorName`, `body`, `status`, `flags`, `ipHash` (có salt, cho bình luận ẩn danh), dấu kiểm duyệt |
+| `lumibase_ap_settings` | Một dòng cho mỗi site: `enabled`, `baseUrl`, `handle`, hồ sơ, `collections`, public key của actor + private key đã niêm phong; `max_followers_per_domain`, `uncapped_follower_domains`, `follower_limit_*` (số lần giới hạn follower từ chối, cho admin) |
+| `lumibase_ap_followers` | Actor từ xa, inbox, shared inbox, handle; `actor_domain` (được đếm cho giới hạn theo domain) kèm `actor_domain_rule` (phiên bản quy tắc; dòng cũ được tick tính lại), `key_id` (khoá đã ký Follow) và `public_key_pem` (khoá đó, được ghim cho Undo / Delete của follower), `last_delivered_at`, `failure_streak`, `first_failure_at`, `last_failure_at` (lịch sử delivery để prune; migration `0063_ap_follower_state`, `0064_ap_follower_history`, `0065_ap_drop_inbox_pending`). Unique `(siteId, actorUri)`, index `(site_id, actor_domain)`, `(site_id, inbox_url)`, `(site_id, shared_inbox_url)` |
+| `lumibase_ap_objects` | Item → object id, hash của nội dung đã gửi, `deletedAt` (dẫn tới `Update` / `Delete`) |
+| `lumibase_ap_activities` | Outbox, chỉ ghi thêm; `public = false` với `Accept` |
+| `lumibase_ap_deliveries` | Một POST có chữ ký cho mỗi inbox: `status`, `attempts`, `nextAttemptAt`, `lastError`. Unique `(activityId, inboxUrl)` |
+
+## 11g. Content Environments (`environments.ts`, migration `0071`)
+
+Một environment là một site con (một dòng `sites` bình thường trong
+organization của origin). Ba bảng ghép nó với origin. Xem
+[Content Environments](./features/content-environments.md).
+
+### `lumibase_environments`
+- `id` (nanoid), `siteId` = **origin** (FK cascade), `environmentSiteId` = site con (unique, FK cascade), `key` (unique trong mỗi origin), `name`.
+- `status` (`forking` | `ready` | `merging` | `failed` | `archived`, CHECK), `statusReason`, `contentScope` (jsonb `{ mode: 'none' | 'all' | 'collections', collections? }`).
+- `forkCursor` (jsonb: phase, chỉ số collection, id cuối, số đếm), `leaseOwner`, `leaseUntil` — các bước resumable của fork.
+- `forkedBy` (FK users, set null), `forkedAt`, `mergedAt` (lần content promote gần nhất), `createdAt`, `updatedAt`.
+- `site_id` là origin, không phải site con, để một kết nối scoped theo origin dưới `LUMIBASE_DB_RLS=enforce` liệt kê và khoá được các environment của nó.
+
+### `lumibase_environment_lineage`
+- `id`, `siteId` = site con, `environmentId` (FK cascade), `kind` (`collection` | `field` | `relation` | `item` | `file` | `folder`, CHECK), `collection`.
+- `envRowId`, `originRowId` (null cho dòng tạo trong environment và chưa được promote). Item giữ nguyên id khi fork, nên với `item` thì `envRowId = originRowId`.
+- `baseHash` (SHA-256 của `baseSnapshot`), `baseSnapshot` (trạng thái của origin lúc fork hoặc lúc promote gần nhất; giá trị mã hoá lưu dạng `{ "$enc": "<sha256>" }`, không bao giờ lưu rõ), `baseRevisionId` (chỉ để truy vết), `external` (tham chiếu chỉ đọc: item ở origin nằm ngoài phạm vi nội dung).
+- Unique `(environmentId, kind, envRowId)` và, khi `originRowId` khác null, `(environmentId, kind, originRowId)`.
+
+### `lumibase_environment_merge_runs`
+- `id`, `siteId` = origin, `environmentId`, `kind` (`schema` | `content` | `merge` | `revert`), `status` (`running` | `succeeded` | `failed` | `reverted`; migration `0072`).
+- `plan` (jsonb, không kèm nội dung item), `outcomes` (jsonb `[{ collection, itemId, action, outcome, reason?, revisionId?, revert? }]`; ở merge run, `revert` giữ những gì cần cho hoàn tác: `versionAfter`, các giá trị origin bị thay — field mã hoá được niêm phong bằng key provider — và base trước đó. API không bao giờ trả nó), `counts`, `error`, `startedBy`, `startedAt`, `finishedAt`.
+- Áp dụng ở nền (migration `0073`): `job` (jsonb: các bước theo thứ tự, principal đã bắt đầu run và các giá trị merge tuỳ chỉnh được niêm phong bằng key provider; bị xoá khi run kết thúc), `cursor` (số bước đã xong), `lockToken` (khoá environment mà run đang giữ), `leaseOwner` / `leaseUntil` (worker đang chạy nó), `inFlight` (một chunk đã bắt đầu mà chưa lưu: worker kế tiếp đối chiếu từng bước với revision của chính run trước khi ghi). Partial index `environment_merge_runs_job_idx` trên `(status, leaseUntil)` khi `job` có giá trị.
+
+Cả ba bảng nằm trong danh sách RLS `site_isolation`. Site con còn mang setting
+dành riêng `environment.origin` (`{ originSiteId, key }`).
 
 ## 12. Indexing & RLS
 

@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 7
-lastUpdated: 2026-12-08T05:38:45.026Z
-contentHash: aa808af5ff4cb062
-codeVerified: 2026-12-08T05:38:45.026Z
-codeVerifiedHash: aa808af5ff4cb062
+version: 8
+lastUpdated: 2026-12-08T06:26:05.760Z
+contentHash: a3d08c9dd4562670
+codeVerified: 2026-12-08T06:26:05.760Z
+codeVerifiedHash: a3d08c9dd4562670
 codeVerifiedClaims: 40
 ---
 
@@ -311,7 +311,7 @@ merged), which leaves room in a 128 MB Workers isolate.
 | `lumibase_coedit_updates` | Updates acknowledged since that checkpoint, with their `update_id` and author. Deleted when a checkpoint folds them in. |
 
 Both tables carry `site_id` and are under the `site_isolation` RLS policy.
-Migration `0058_coedit_documents` also adds `lumibase_revisions.contributors`.
+Migration `0074_coedit_documents` also adds `lumibase_revisions.contributors`.
 
 An hourly sweep (`apps/cms/src/services/coedit-retention.ts`; Docker at :29
 under a leader lock, Workers from the hourly Cron Trigger) handles documents
