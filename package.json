@@ -76,7 +76,7 @@
     "enabled": false
   },
   "devDependencies": {
-    "glob": "^14.0.6",
+    "glob": "^15.0.0",
     "husky": "^9.1.7",
     "js-yaml": "^5.5.0",
     "turbo": "^2.11.13",
