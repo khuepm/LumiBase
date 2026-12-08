@@ -97,3 +97,22 @@ describe('fork scope and settings', () => {
     for (const key of ['locales', 'site.theme', 'editorial.workflow']) expect(isCopyableSetting(key)).toBe(true);
   });
 });
+
+describe('value migration of a promoted type change (gate GC)', () => {
+  it('casts by target type and refuses what does not convert', async () => {
+    const { castFor, convertValue, isMigrationStrategy } = await import('../value-migration');
+    expect(castFor('cast', 'integer')).toBe('integer');
+    expect(castFor('cast', 'decimal')).toBe('float');
+    expect(castFor('cast', 'text')).toBe('string');
+    expect(castFor('cast', 'json')).toBeNull();
+    expect(isMigrationStrategy('guess')).toBe(false);
+    expect(convertValue(' 42 ', 'integer')).toBe(42);
+    expect(typeof convertValue('4.5', 'integer')).toBe('symbol');
+    expect(convertValue('4.5', 'float')).toBe(4.5);
+    expect(convertValue(7, 'string')).toBe('7');
+    expect(convertValue('no', 'boolean')).toBe(false);
+    expect(typeof convertValue('maybe', 'boolean')).toBe('symbol');
+    expect(convertValue(null, 'integer')).toBeNull();
+    expect(convertValue('x', 'clear')).toBeNull();
+  });
+});
