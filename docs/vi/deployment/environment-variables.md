@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 37
-lastUpdated: 2026-12-08T04:52:56.899Z
+version: 38
+lastUpdated: 2026-12-08T04:58:00.054Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 472438539e6fda9b
+sourceHash: e3278738494741fa
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T04:52:56.899Z
-codeVerifiedHash: 472438539e6fda9b
+codeVerified: 2026-12-08T04:58:00.054Z
+codeVerifiedHash: e3278738494741fa
 codeVerifiedClaims: 126
 ---
 
@@ -303,7 +303,7 @@ Import lớn có thể chạm ngân sách mặc định. Tăng `LUMIBASE_RATE_LI
 | `LUMIBASE_AP_MAX_FOLLOWERS` | ✗ | `20000` | Số follower ActivityPub mỗi site; `Follow` mới vượt mức nhận `429 FOLLOWER_LIMIT` kèm `Retry-After` (thử lại được). `0` = không giới hạn. |
 | `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | ✗ | `1000` | Số follower ActivityPub mỗi site đến từ một domain, tính cả subdomain (registrable domain theo Public Suffix List, ví dụ `example.co.uk`, `alice.github.io`). Là mặc định cho mọi site; admin của site có thể đặt giới hạn riêng hoặc miễn giới hạn cho một số domain trong cài đặt ActivityPub. `0` = không giới hạn. |
 | `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY` | ✗ | `10` | Số magic link của member mỗi địa chỉ email mỗi ngày UTC (ngoài mức 5 mỗi 15 phút); vượt mức thì thêm một link mỗi giờ đồng hồ. Vượt thì request vẫn trả `202` nhưng không gửi thư. `0` = không giới hạn. |
-| `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` | ✗ | `500` | Số magic link của member mỗi site mỗi giờ, đếm riêng cho lần đăng nhập của member đã có và cho lần đăng ký. Vượt thì request vẫn trả `202` nhưng không gửi thư. `0` = không giới hạn. |
+| `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` | ✗ | `500` | Số magic link của member mỗi site mỗi giờ, đếm riêng cho lần đăng nhập của member đã có và cho lần đăng ký; link đăng nhập đầu tiên trong ngày UTC của một member lấy từ ngân sách riêng gấp 20 lần giá trị này, nên request lặp lại không thể làm cạn lượt đăng nhập của member khác. Vượt thì request vẫn trả `202` nhưng không gửi thư. `0` = không giới hạn. |
 | `LUMIBASE_NEGATIVE_CACHE_TTL` | ✗ | `30` | TTL tombstone (giây) cho các trường hợp xác nhận không tồn tại trên đường đọc công khai, trước khi cộng jitter ±20%. `0` là tắt. |
 
 ---

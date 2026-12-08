@@ -59,7 +59,11 @@ const HOUR_MS = 60 * 60 * 1000;
  *     locks the address out for at most an hour, not until midnight
  *   - perSiteHourly:  links per site per hour (`LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY`),
  *     counted separately for sign-ins of existing members and for sign-ups,
- *     so a sign-up flood cannot stop members from signing in
+ *     so a sign-up flood cannot stop members from signing in. A member's
+ *     first sign-in link of the UTC day is not drawn from this shared
+ *     budget but from its own, {@link SIGNIN_DAILY_LINK_FACTOR} times larger:
+ *     someone holding many member addresses can spend the shared budget with
+ *     repeat requests, but cannot stop other members' daily sign-in
  */
 export interface MagicLinkLimits {
   perEmailWindow: number;
@@ -68,6 +72,13 @@ export interface MagicLinkLimits {
 }
 export const DEFAULT_MAGIC_LINK_LIMITS: MagicLinkLimits = { perEmailWindow: MAGIC_LINK_PER_EMAIL, perEmailDaily: 10, perSiteHourly: 500 };
 export const MAGIC_TOKEN_PARAM = 'lumi_member_token';
+/**
+ * Members' first sign-in link of the day come from a per-site hourly budget
+ * this many times `perSiteHourly`: a cost ceiling only an attacker who knows
+ * that many distinct member addresses every hour could reach (each address
+ * counts once a day).
+ */
+export const SIGNIN_DAILY_LINK_FACTOR = 20;
 
 // ── Settings ──────────────────────────────────────────────────────────────
 
@@ -222,12 +233,25 @@ async function spendMagicLink(
         (await over(1, `rl:${siteId}:ml-late:${who}:${hour}`, HOUR_MS))
       ) {
         verdict = false;
-      } else if (await over(limits.perSiteHourly, `rl:${siteId}:ml-site-${purpose}:${hour}`, HOUR_MS)) {
-        // Refused for the site's sake, not the address's: give the address
-        // its counts back, so a flood elsewhere does not spend its budget.
-        for (const key of spent.slice(0, -1)) await cache.increment(key, -1);
-        verdict = false;
-      } else verdict = true;
+      } else {
+        let siteMax = limits.perSiteHourly;
+        let siteKey = `rl:${siteId}:ml-site-${purpose}:${hour}`;
+        if (purpose === 'signin' && limits.perSiteHourly > 0) {
+          // A member's first sign-in of the day has its own site budget.
+          const firstKey = `rl:${siteId}:ml-first:${who}:${Math.floor(t / DAY_MS)}`;
+          spent.push(firstKey);
+          if ((await cache.increment(firstKey, 1, { ttl: Math.ceil(DAY_MS / 1000) + 60 })) === 1) {
+            siteMax = limits.perSiteHourly * SIGNIN_DAILY_LINK_FACTOR;
+            siteKey = `rl:${siteId}:ml-site-signin-daily:${hour}`;
+          }
+        }
+        if (await over(siteMax, siteKey, HOUR_MS)) {
+          // Refused for the site's sake, not the address's: give the address
+          // its counts back, so a flood elsewhere does not spend its budget.
+          for (const key of spent.slice(0, -1)) await cache.increment(key, -1);
+          verdict = false;
+        } else verdict = true;
+      }
     } catch {
       verdict = null; // counter unavailable → count in the database
     }
@@ -253,7 +277,27 @@ async function spendMagicLink(
     };
     if (limits.perEmailWindow > 0 && (await count(t - MAGIC_LINK_WINDOW_MS, 'email')) >= limits.perEmailWindow) return false;
     if (limits.perEmailDaily > 0 && (await count(t - DAY_MS, 'email')) >= limits.perEmailDaily && (await count(hour * HOUR_MS, 'email')) > 0) return false;
-    if (limits.perSiteHourly > 0 && (await count(t - HOUR_MS, 'purpose')) >= limits.perSiteHourly) return false;
+    if (limits.perSiteHourly > 0 && purpose === 'signin') {
+      // Sign-ins in the last hour, split into members' first of their day and the rest.
+      const dayStart = new Date(Math.floor(t / DAY_MS) * DAY_MS);
+      const firstToday = !(await tx
+        .select({ id: memberLoginTokens.id })
+        .from(memberLoginTokens)
+        .where(and(eq(memberLoginTokens.siteId, siteId), eq(memberLoginTokens.emailLower, emailLower), eq(memberLoginTokens.purpose, 'signin'), gt(memberLoginTokens.createdAt, new Date(dayStart.getTime() - 1))))
+        .limit(1)).length;
+      const rows = (await tx.execute(sql`
+        SELECT count(*)::int AS total,
+          count(*) FILTER (WHERE NOT EXISTS (
+            SELECT 1 FROM ${memberLoginTokens} p
+            WHERE p.site_id = t.site_id AND p.email_lower = t.email_lower AND p.purpose = 'signin'
+              AND p.created_at < t.created_at AND p.created_at >= date_trunc('day', t.created_at)))::int AS daily
+        FROM ${memberLoginTokens} t
+        WHERE t.site_id = ${siteId} AND t.purpose = 'signin' AND t.created_at > ${new Date(t - HOUR_MS).toISOString()}::timestamp`)) as unknown;
+      const [row] = ((rows as { rows?: unknown[] }).rows ?? rows) as Array<{ total: number; daily: number }>;
+      const daily = Number(row?.daily ?? 0);
+      const shared = Number(row?.total ?? 0) - daily;
+      if (firstToday ? daily >= limits.perSiteHourly * SIGNIN_DAILY_LINK_FACTOR : shared >= limits.perSiteHourly) return false;
+    } else if (limits.perSiteHourly > 0 && (await count(t - HOUR_MS, 'purpose')) >= limits.perSiteHourly) return false;
     await insert(tx);
     return true;
   };

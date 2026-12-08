@@ -206,6 +206,31 @@ describe.skipIf(!hasDbIntegrationUrl)('members — abuse bounds', () => {
       expect(await requestMagicLink(deps(lim), { email: addr('known'), intent: 'signin' })).toBe('sent');
     });
 
+    for (const counter of ['cache', 'database'] as const) {
+      it(`an attacker holding many member addresses cannot stop real members signing in (${counter} counter)`, async () => {
+        const broken = new MemoryCacheProvider();
+        broken.increment = async () => { throw new Error('counter down'); };
+        const extra = { limits: { perSiteHourly: 3 }, ...(counter === 'database' ? { cache: broken } : {}) };
+        const svc = new MemberService({ db, siteId: A });
+        for (const who of ['real0', 'real1', ...Array.from({ length: 6 }, (_, i) => `bot${i}`)]) {
+          await svc.create({ email: addr(who), status: 'free', labels: [] });
+        }
+        // The attacker signs in with each of its member addresses again and
+        // again: the shared sign-in budget (3 an hour) runs out.
+        const bots: string[] = [];
+        for (let round = 0; round < 3; round += 1) {
+          for (let i = 0; i < 6; i += 1) bots.push(await requestMagicLink(deps(extra), { email: addr(`bot${i}`), intent: 'signin' }));
+        }
+        expect(bots.filter((o) => o === 'sent')).toHaveLength(6 + 3); // each address's daily link + the shared 3
+        expect(await requestMagicLink(deps(extra), { email: addr('bot0'), intent: 'signin' })).toBe('throttled');
+        // A real member's sign-in of the day still goes out.
+        expect(await requestMagicLink(deps(extra), { email: addr('real0'), intent: 'signin' })).toBe('sent');
+        expect(await requestMagicLink(deps(extra), { email: addr('real1'), intent: 'signin' })).toBe('sent');
+        // A second link the same hour draws on the shared budget, spent by the flood.
+        expect(await requestMagicLink(deps(extra), { email: addr('real0'), intent: 'signin' })).toBe('throttled');
+      });
+    }
+
     it('a request refused by the site cap does not spend the address\'s own budget', async () => {
       expect(await requestMagicLink(deps({ limits: { perSiteHourly: 1 } }), { email: addr('first'), intent: 'signup' })).toBe('sent');
       for (let i = 0; i < 5; i += 1) expect(await requestMagicLink(deps({ limits: { perSiteHourly: 1 } }), { email: addr('waiting'), intent: 'signup' })).toBe('throttled');

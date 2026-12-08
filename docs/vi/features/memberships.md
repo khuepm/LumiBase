@@ -1,13 +1,13 @@
 ---
-version: 12
-lastUpdated: 2026-12-08T04:52:54.505Z
+version: 13
+lastUpdated: 2026-12-08T04:57:57.497Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a9439d05bb44d1a2
+sourceHash: 730331b77176616f
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T04:52:54.505Z
-codeVerifiedHash: a9439d05bb44d1a2
+codeVerified: 2026-12-08T04:57:57.497Z
+codeVerifiedHash: 730331b77176616f
 codeVerifiedClaims: 64
 ---
 
@@ -35,7 +35,7 @@ Khi một member hạ xuống `free`, các newsletter chỉ dành cho người t
 
 Portal tắt cho tới khi bật **Portal → Enable the member Portal**. API công khai của nó là `/api/v1/portal/*`:
 
-1. `POST /api/v1/portal/magic-link` `{ email, name?, newsletters?, redirectUri?, intent }` trả cùng một `202` dù địa chỉ có phải member hay không (đăng nhập cho một địa chỉ lạ thì không gửi gì). Link trỏ tới một landing URL mà site đã đăng ký (**khớp chính xác**, cùng quy tắc với social login), kèm `?lumi_member_token=…`. Chỉ lưu SHA-256 của token; token dùng được một lần và hết hạn sau 24 giờ. Request bị hãm theo IP; số link bị giới hạn 5 mỗi địa chỉ trong 15 phút và `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY` (mặc định 10) mỗi địa chỉ trong một ngày UTC, sau đó thêm một link mỗi giờ đồng hồ, nên ai lấp đầy giới hạn ngày của một địa chỉ chỉ khoá địa chỉ đó tối đa một giờ. `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` (mặc định 500) giới hạn số link mỗi site mỗi giờ, đếm riêng cho lần đăng nhập của member đã có và cho lần đăng ký, nên làn sóng đăng ký không thể chặn member đăng nhập. Các giới hạn là bộ đếm nguyên tử (`runtime.cache.increment`; khi không có, token được đếm và token mới được chèn trong cùng một transaction dưới khoá theo site), và request vượt bất kỳ giới hạn nào vẫn nhận cùng `202` nhưng không có thư. Members tick xoá các token đã hết hạn quá một ngày. Body request bị giới hạn 16 KB ngay khi đang stream (`413`).
+1. `POST /api/v1/portal/magic-link` `{ email, name?, newsletters?, redirectUri?, intent }` trả cùng một `202` dù địa chỉ có phải member hay không (đăng nhập cho một địa chỉ lạ thì không gửi gì). Link trỏ tới một landing URL mà site đã đăng ký (**khớp chính xác**, cùng quy tắc với social login), kèm `?lumi_member_token=…`. Chỉ lưu SHA-256 của token; token dùng được một lần và hết hạn sau 24 giờ. Request bị hãm theo IP; số link bị giới hạn 5 mỗi địa chỉ trong 15 phút và `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY` (mặc định 10) mỗi địa chỉ trong một ngày UTC, sau đó thêm một link mỗi giờ đồng hồ, nên ai lấp đầy giới hạn ngày của một địa chỉ chỉ khoá địa chỉ đó tối đa một giờ. `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` (mặc định 500) giới hạn số link mỗi site mỗi giờ, đếm riêng cho lần đăng nhập của member đã có và cho lần đăng ký, nên làn sóng đăng ký không thể chặn member đăng nhập. Link đăng nhập đầu tiên trong ngày UTC của một member không lấy từ ngân sách dùng chung đó mà từ ngân sách riêng, lớn gấp 20 lần (10.000 mỗi giờ với mặc định), nên kẻ nắm nhiều địa chỉ member và đăng nhập lặp đi lặp lại bằng chúng chỉ tiêu hết ngân sách dùng chung: lần đăng nhập trong ngày của các member khác vẫn được gửi. Link thứ hai trong cùng giờ có thể phải chờ khi ngân sách dùng chung đã hết. Ai xin link của một member trước thì link đó vẫn gửi tới chính member ấy, và member dùng được nó. Các giới hạn là bộ đếm nguyên tử (`runtime.cache.increment`; khi không có, token được đếm và token mới được chèn trong cùng một transaction dưới khoá theo site), và request vượt bất kỳ giới hạn nào vẫn nhận cùng `202` nhưng không có thư. Members tick xoá các token đã hết hạn quá một ngày. Body request bị giới hạn 16 KB ngay khi đang stream (`413`).
 2. Trang landing gửi token tới `POST /api/v1/portal/magic-link/verify`. Một câu update có điều kiện tiêu thụ nó, nên một link tạo tối đa một session. Đăng ký tạo free member, đăng ký các newsletter đã chọn (hoặc mặc định), cấp một tài khoản subscriber không mật khẩu và trả về session `frontend` — cùng hình dạng với `/auth/login`.
 3. Với session đó, `GET/PATCH/DELETE /api/v1/portal/me` đọc hồ sơ, bật tắt newsletter, huỷ đăng ký mọi thứ hoặc rời đi; `POST /api/v1/portal/me/tier` chuyển sang một free tier hoặc xin payment hook một checkout URL (`402 PAYMENT_PROVIDER_NOT_CONFIGURED` khi chưa có).
 
@@ -328,7 +328,7 @@ Mọi bảng mới có `site_id`, nằm trong danh sách RLS `site_isolation` v�
 | `LUMIBASE_PUBLIC_URL` | Origin công khai của CMS cho link huỷ đăng ký và theo dõi. Lần gửi khởi từ Studio dùng origin của request nếu thiếu; sequence thì cần biến này. |
 | `JWT_SECRET` | Ký token link của member (vốn đã bắt buộc). |
 | `LUMIBASE_SMTP_URL` / MailChannels | Transport, như mọi email khác. |
-| `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY`, `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` | Giới hạn magic link (mặc định 10 mỗi địa chỉ mỗi ngày, 500 mỗi site mỗi giờ; `0` = không giới hạn). |
+| `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY`, `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` | Giới hạn magic link (link đăng nhập đầu tiên trong ngày của member có ngân sách riêng gấp 20 lần giới hạn theo giờ; mặc định 10 mỗi địa chỉ mỗi ngày, 500 mỗi site mỗi giờ; `0` = không giới hạn). |
 | `LUMIBASE_AP_INBOX_RATE_LIMIT` | Số request vào inbox ActivityPub mỗi IP client mỗi phút (mặc định 300). |
 | `LUMIBASE_AP_FETCH_PER_HOST`, `LUMIBASE_AP_FETCH_GLOBAL` | Số lần lấy actor ra ngoài cho request chưa xác minh mỗi host từ xa (mặc định 300) và cho toàn bộ deployment (mặc định 1.000) mỗi phút; `0` = không giới hạn. |
 | `LUMIBASE_AP_MAX_FOLLOWERS`, `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | Giới hạn follower mỗi site (mặc định 20.000) và mỗi domain, tính cả subdomain (mặc định 1.000; site có thể đặt mức riêng hoặc miễn cho một số domain); `0` = không giới hạn. |

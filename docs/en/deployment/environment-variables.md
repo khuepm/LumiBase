@@ -1,10 +1,10 @@
 ---
-version: 37
-lastUpdated: 2026-12-08T04:52:56.899Z
+version: 38
+lastUpdated: 2026-12-08T04:58:00.054Z
 sourceLang: en
-contentHash: 472438539e6fda9b
-codeVerified: 2026-12-08T04:52:56.899Z
-codeVerifiedHash: 472438539e6fda9b
+contentHash: e3278738494741fa
+codeVerified: 2026-12-08T04:58:00.054Z
+codeVerifiedHash: e3278738494741fa
 codeVerifiedClaims: 126
 ---
 
@@ -293,7 +293,7 @@ Large imports can trip the default budget. Raise `LUMIBASE_RATE_LIMIT_MAX` and p
 | `LUMIBASE_AP_MAX_FOLLOWERS` | ✗ | `20000` | ActivityPub followers per site; a new `Follow` over it gets `429 FOLLOWER_LIMIT` with `Retry-After` (retryable). `0` = no cap. |
 | `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | ✗ | `1000` | ActivityPub followers per site from one domain, subdomains included (the registrable domain by the Public Suffix List, e.g. `example.co.uk`, `alice.github.io`). The default for every site; a site admin may set its own cap or exempt domains in the ActivityPub settings. `0` = no cap. |
 | `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY` | ✗ | `10` | Member magic links per email address per UTC day (on top of 5 per 15 minutes); past it, one more per clock hour. Over it the request still answers `202` but no mail is sent. `0` = no cap. |
-| `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` | ✗ | `500` | Member magic links per site per hour, counted separately for existing members' sign-ins and for sign-ups. Over it the request still answers `202` but no mail is sent. `0` = no cap. |
+| `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` | ✗ | `500` | Member magic links per site per hour, counted separately for existing members' sign-ins and for sign-ups; a member's first sign-in link of the UTC day comes from a separate budget of 20 times this value, so repeat requests cannot use up other members' sign-in. Over it the request still answers `202` but no mail is sent. `0` = no cap. |
 | `LUMIBASE_NEGATIVE_CACHE_TTL` | ✗ | `30` | Tombstone TTL (seconds) for confirmed absences on public read paths, before ±20% jitter. `0` disables. |
 
 ---

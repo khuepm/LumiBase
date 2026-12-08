@@ -1,10 +1,10 @@
 ---
-version: 12
-lastUpdated: 2026-12-08T04:52:54.505Z
+version: 13
+lastUpdated: 2026-12-08T04:57:57.497Z
 sourceLang: en
-contentHash: a9439d05bb44d1a2
-codeVerified: 2026-12-08T04:52:54.505Z
-codeVerifiedHash: a9439d05bb44d1a2
+contentHash: 730331b77176616f
+codeVerified: 2026-12-08T04:57:57.497Z
+codeVerifiedHash: 730331b77176616f
 codeVerifiedClaims: 64
 ---
 
@@ -59,7 +59,12 @@ The Portal is off until **Portal → Enable the member Portal** is on. Its publi
    then one more per clock hour, so somebody who fills an address's daily cap locks it out for at
    most an hour. `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` (default 500) caps links per site per hour,
    counted separately for sign-ins of existing members and for sign-ups, so a sign-up flood
-   cannot stop members from signing in. The caps are atomic counters (`runtime.cache.increment`;
+   cannot stop members from signing in. A member's first sign-in link of the UTC day does not
+   come from that shared budget but from its own, 20 times larger (10,000 an hour at the
+   default), so someone holding many member addresses who signs in with them over and over spends
+   only the shared budget: other members' daily sign-in still goes out. A second link the same
+   hour can wait while the shared budget is spent. Someone who requests a member's link first
+   sends it to that member, who can use it. The caps are atomic counters (`runtime.cache.increment`;
    without one, the tokens are counted and the new one inserted in one transaction under a
    per-site lock), and a request over any of them gets the same `202` with no mail. The members
    tick deletes tokens that expired more than a day ago. Request bodies are capped at 16 KB while
@@ -441,7 +446,7 @@ it arrives on).
 | `LUMIBASE_PUBLIC_URL` | Public CMS origin for unsubscribe and tracking links. Sends started from Studio fall back to the request origin; sequences need it. |
 | `JWT_SECRET` | Signs member link tokens (already required). |
 | `LUMIBASE_SMTP_URL` / MailChannels | Transport, as for all mail. |
-| `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY`, `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` | Magic-link caps (default 10 per address per day, 500 per site per hour; `0` = no cap). |
+| `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY`, `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` | Magic-link caps (default 10 per address per day, 500 per site per hour; members' first sign-in of the day has its own budget of 20 times the hourly cap; `0` = no cap). |
 | `LUMIBASE_AP_INBOX_RATE_LIMIT` | ActivityPub inbox requests per client IP per minute (default 300). |
 | `LUMIBASE_AP_FETCH_PER_HOST`, `LUMIBASE_AP_FETCH_GLOBAL` | Outbound actor fetches for unverified requests per remote host (default 300) and for the whole deployment (default 1,000) per minute; `0` = no cap. |
 | `LUMIBASE_AP_MAX_FOLLOWERS`, `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | Follower caps per site (default 20,000) and per domain, subdomains included (default 1,000; a site may set its own or exempt domains); `0` = no cap. |
