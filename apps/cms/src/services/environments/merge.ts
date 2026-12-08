@@ -35,11 +35,9 @@ import { AuditLogger } from '../../modules/audit/logger';
 import { openSecret, sealSecret } from '../crypto/sealed-secret';
 import { baseOf, isEncryptedMarker, type ItemData } from './base';
 import {
-  applyPlan,
-  countOutcomes,
   dryRunSlot,
   failureReason,
-  latestRevision,
+  finishOrHandOff,
   prepare,
   type Candidate,
   type ContentOutcomeRow,
@@ -47,6 +45,7 @@ import {
   type ContentPromoteDeps,
   type Prepared,
 } from './content-promote';
+import { currentVersion, plaintextPatch, sealAad, startApply, type StartedApply } from './apply-job';
 import { EnvironmentError } from './errors';
 import type { EnvironmentRow } from './environment-service';
 import { acquireMergeLock, assertMergeLockHeld, releaseMergeLock } from './lock';
@@ -113,10 +112,13 @@ export interface MergeResult {
   mergeRunId?: string;
   outcomes?: MergeOutcomeRow[];
   counts?: Record<string, number>;
+  /** The apply continues in the background (202): follow `GET /merge-runs/:id`. */
+  async?: boolean;
+  status?: 'running';
+  progress?: { done: number; total: number };
 }
 
 const itemKey = (collection: string, itemId: string) => `${collection}/${itemId}`;
-const sealAad = (siteId: string, runId: string, itemId: string) => `environment-merge:${siteId}:${runId}:${itemId}`;
 
 interface MergeWork {
   index: number;
@@ -130,14 +132,28 @@ interface MergeWork {
   keepOrigin?: boolean;
 }
 
-/** Fields of the origin item the caller may read (field masking of their role). */
-async function readableFields(deps: ContentPromoteDeps, collection: string, itemId: string): Promise<Set<string> | null> {
-  try {
-    const row = (await deps.originItems({ environmentId: '', mergeRunId: null }).detail(collection, itemId)) as { data?: ItemData } | null;
-    return row?.data ? new Set(Object.keys(row.data)) : new Set();
-  } catch {
-    return new Set();
+/** Ids per batched read of readable fields. */
+export const READABLE_BATCH = 500;
+
+/**
+ * Fields of each origin item the caller may read (field masking of their
+ * role), one query per collection and {@link READABLE_BATCH} items instead of
+ * one `detail` per conflicting item (#853 follow-up). An item the caller
+ * cannot read maps to no field at all.
+ */
+async function readableFieldsOf(deps: ContentPromoteDeps, wanted: Array<{ collection: string; itemId: string }>): Promise<Map<string, Set<string>>> {
+  const out = new Map<string, Set<string>>();
+  const byCollection = new Map<string, string[]>();
+  for (const w of wanted) byCollection.set(w.collection, [...(byCollection.get(w.collection) ?? []), w.itemId]);
+  const svc = deps.originItems({ environmentId: '', mergeRunId: null });
+  for (const [collection, ids] of byCollection) {
+    for (let i = 0; i < ids.length; i += READABLE_BATCH) {
+      const batch = ids.slice(i, i + READABLE_BATCH);
+      const found = await svc.readableFieldNames(collection, batch).catch(() => new Map<string, Set<string>>());
+      for (const id of batch) out.set(itemKey(collection, id), found.get(id) ?? new Set());
+    }
   }
+  return out;
 }
 
 function view(c: FieldChange, encrypted: Set<string>, readable: Set<string> | null): FieldChangeView {
@@ -148,15 +164,6 @@ function view(c: FieldChange, encrypted: Set<string>, readable: Set<string> | nu
   return { ...base, base: c.base ?? null, origin: c.origin ?? null, env: c.env ?? null };
 }
 
-/** Turn a threeWay patch (snapshot space) into plaintext: encrypted markers become the environment's value. */
-function plaintextPatch(patch: ItemData, c: Candidate): ItemData {
-  const out: ItemData = {};
-  for (const [field, value] of Object.entries(patch)) {
-    out[field] = isEncryptedMarker(value) ? (c.data[field] ?? null) : value;
-  }
-  return out;
-}
-
 /**
  * The merge plan: the promote plan, with every `conflict` item merged field
  * by field. Pure apart from reading which fields the caller may see.
@@ -165,6 +172,10 @@ async function buildMergePlan(deps: ContentPromoteDeps, prepared: Prepared, reso
   const work: MergeWork[] = [];
   const planItems: MergePlanItem[] = [];
   let unresolvedTotal = 0;
+  const fieldConflicts = prepared.plan.items
+    .map((p, i) => ({ p, c: prepared.candidates[i]! }))
+    .filter(({ p, c }) => p.action === 'conflict' && p.reason !== 'ITEM_ID_EXISTS' && p.reason !== 'EXTERNAL_REFERENCE' && !c.envDeleted && c.origin);
+  const readableByItem = await readableFieldsOf(deps, fieldConflicts.map(({ c }) => ({ collection: c.collection, itemId: c.id })));
 
   for (let i = 0; i < prepared.plan.items.length; i += 1) {
     const p = prepared.plan.items[i]!;
@@ -202,7 +213,7 @@ async function buildMergePlan(deps: ContentPromoteDeps, prepared: Prepared, reso
       pinned: c.origin.pinnedFields,
       resolutions: res,
     });
-    const readable = await readableFields(deps, c.collection, c.id);
+    const readable = readableByItem.get(itemKey(c.collection, c.id)) ?? new Set<string>();
     const item: MergePlanItem = {
       ...p,
       action: merged.conflicts.length > 0 ? 'conflict' : 'merge',
@@ -221,33 +232,6 @@ async function buildMergePlan(deps: ContentPromoteDeps, prepared: Prepared, reso
   return { plan: { items: planItems, counts, truncated: prepared.truncated, unresolved: unresolvedTotal }, work };
 }
 
-async function currentVersion(db: Database, siteId: string, itemId: string): Promise<number | null> {
-  const [row] = await db.select({ version: items.version, deletedAt: items.deletedAt }).from(items).where(and(eq(items.siteId, siteId), eq(items.id, itemId))).limit(1);
-  return row && !row.deletedAt ? row.version : null;
-}
-
-/** Values of `fields` in `data` split into plain and encrypted (sealed). */
-async function captureBefore(deps: ContentPromoteDeps, env: EnvironmentRow, runId: string, c: Candidate, data: ItemData, fieldNames: string[]) {
-  const before: ItemData = {};
-  const secret: ItemData = {};
-  for (const f of fieldNames) (c.encrypted.has(f) ? secret : before)[f] = data[f] ?? null;
-  let beforeSealed: string | undefined;
-  if (Object.keys(secret).length) {
-    if (!deps.keyProvider) return { before, beforeSealed: undefined, sealedMissing: true };
-    beforeSealed = (await sealSecret(deps.keyProvider, sealAad(env.siteId, runId, c.id), JSON.stringify(secret))).ciphertext;
-  }
-  return { before, beforeSealed, sealedMissing: false };
-}
-
-/** After a merge the environment snapshot is the new base (see the module comment). */
-async function recordEnvBase(deps: ContentPromoteDeps, env: EnvironmentRow, c: Candidate): Promise<void> {
-  if (!c.lineage) return;
-  await deps.systemDb
-    .update(environmentLineage)
-    .set({ baseHash: c.envHash, baseSnapshot: c.envSnapshot, baseRevisionId: await latestRevision(deps, env.siteId, c.id), updatedAt: new Date() })
-    .where(and(eq(environmentLineage.siteId, env.environmentSiteId), eq(environmentLineage.id, c.lineage.id)));
-}
-
 export async function mergeContent(deps: ContentPromoteDeps, env: EnvironmentRow, opts: MergeOptions): Promise<MergeResult> {
   if (env.status !== 'ready') throw new EnvironmentError(env.status === 'merging' ? 'ENVIRONMENT_BUSY' : 'ENVIRONMENT_NOT_READY', `Environment is ${env.status}.`, 409);
   const resolutions = opts.resolutions ?? {};
@@ -259,133 +243,34 @@ export async function mergeContent(deps: ContentPromoteDeps, env: EnvironmentRow
   }
 
   const lock = await acquireMergeLock(deps.db, env);
-  let mergeRunId: string | null = null;
-  // Filled as items are written; kept (with what undo data exists) when the
-  // run stops half way, so a failed run still lists and can undo its writes.
-  const outcomes: MergeOutcomeRow[] = [];
-  let attachUndo: (() => Promise<void>) | null = null;
+  let started: StartedApply;
+  let plan: MergePlan;
   try {
     const prepared = await prepare(deps, env, opts);
-    const { plan, work } = await buildMergePlan(deps, prepared, resolutions);
+    const built = await buildMergePlan(deps, prepared, resolutions);
+    plan = built.plan;
     // Pre-flight (Req 9.6): every conflict needs a resolution before ANY write.
     if (plan.unresolved > 0) {
       throw new EnvironmentError('UNRESOLVED_CONFLICTS', `${plan.unresolved} item(s) still have conflicts without a resolution.`, 422, {
         items: plan.items.filter((p) => p.unresolved?.length).map((p) => ({ collection: p.collection, itemId: p.itemId, unresolved: p.unresolved })),
       });
     }
-    const [run] = await deps.db
-      .insert(environmentMergeRuns)
-      .values({
-        siteId: env.siteId,
-        environmentId: env.id,
-        kind: 'merge',
-        status: 'running',
-        plan: { counts: plan.counts, truncated: plan.truncated, items: plan.items.map(({ collection, itemId, action, reason }) => ({ collection, itemId, action, reason })) },
-        startedBy: deps.userId,
-      })
-      .returning();
-    mergeRunId = run!.id;
-
-    // 1. Everything a promote does (promote / create / delete), with undo data.
-    const byKey = new Map(prepared.candidates.map((c) => [itemKey(c.collection, c.id), c]));
-    const runId = mergeRunId;
-    let attached = 0;
-    attachUndo = async () => {
-      for (; attached < outcomes.length; attached++) {
-        const o = outcomes[attached]!;
-        if (o.action === 'merge') continue;
-        const c = byKey.get(itemKey(o.collection, o.itemId));
-        if (!c) continue;
-        if (o.outcome === 'promoted' && c.origin) {
-          const fieldsWritten = [...new Set([...Object.keys(c.origin.data), ...Object.keys(c.data)])];
-          const cap = await captureBefore(deps, env, runId, c, c.origin.data, fieldsWritten);
-          // The version this run's write left, never one read now (finding 1, round 3).
-          const versionAfter = o.versionAfter ?? null;
-          if (versionAfter !== null && !cap.sealedMissing) {
-            o.revert = { versionAfter, before: cap.before, ...(cap.beforeSealed ? { beforeSealed: cap.beforeSealed } : {}), prevBase: c.lineage ? { hash: c.lineage.baseHash, snapshot: c.lineage.baseSnapshot } : null };
-          }
-        } else if (o.outcome === 'created') {
-          const versionAfter = o.versionAfter ?? null;
-          if (versionAfter !== null) o.revert = { versionAfter, prevBase: null };
-        }
-      }
-    };
-    await applyPlan(deps, env, prepared, mergeRunId, lock, outcomes);
-    await attachUndo();
-
-    // 2. Merged items: write the field patch with the planned origin version.
-    const svc = deps.originItems({ environmentId: env.id, mergeRunId });
-    for (const w of work) {
-      await assertMergeLockHeld(deps.db, env, lock);
-      const c = w.candidate;
-      const at = outcomes.findIndex((o) => o.collection === c.collection && o.itemId === c.id);
-      const row: MergeOutcomeRow = { collection: c.collection, itemId: c.id, action: 'merge', outcome: 'unchanged' };
-      try {
-        if (w.keepOrigin) {
-          row.outcome = 'skipped';
-          row.reason = 'KEPT_ORIGIN';
-        } else if (w.deleteOrigin) {
-          const now = await currentVersion(deps.systemDb, env.siteId, c.id);
-          if (now === null || now !== c.origin?.version) {
-            Object.assign(row, { outcome: 'conflict', reason: 'ORIGIN_CHANGED' });
-          } else {
-            await svc.softDelete(c.collection, c.id);
-            Object.assign(row, { outcome: 'deleted', reason: 'TOOK_ENVIRONMENT_DELETE' });
-          }
-        } else if (w.patch && Object.keys(w.patch).length > 0) {
-          const cap = await captureBefore(deps, env, mergeRunId, c, c.origin!.data, Object.keys(w.patch));
-          const written = (await svc.patch(c.collection, c.id, { data: w.patch }, { expectedVersions: [c.origin!.version] })) as { version?: number };
-          const versionAfter = written.version ?? null;
-          Object.assign(row, { outcome: 'merged', revisionId: await latestRevision(deps, env.siteId, c.id) });
-          if (versionAfter !== null && !cap.sealedMissing) {
-            row.revert = { versionAfter, before: cap.before, ...(cap.beforeSealed ? { beforeSealed: cap.beforeSealed } : {}), prevBase: c.lineage ? { hash: c.lineage.baseHash, snapshot: c.lineage.baseSnapshot } : null };
-          }
-          await recordEnvBase(deps, env, c);
-        } else {
-          // Every conflict resolved to the origin: nothing to write, the conflict is settled.
-          Object.assign(row, { outcome: 'merged', reason: 'NOTHING_TO_WRITE' });
-          await recordEnvBase(deps, env, c);
-        }
-      } catch (err) {
-        const reason = failureReason(err);
-        Object.assign(row, { outcome: reason === 'PRECONDITION_FAILED' ? 'conflict' : 'failed', reason: reason === 'PRECONDITION_FAILED' ? 'ORIGIN_CHANGED' : reason });
-      }
-      if (at >= 0) outcomes[at] = row;
-      else outcomes.push(row);
-    }
-
-    const counts = countOutcomes(outcomes);
-    await deps.db
-      .update(environmentMergeRuns)
-      .set({ status: 'succeeded', outcomes, counts, finishedAt: new Date() })
-      .where(and(eq(environmentMergeRuns.siteId, env.siteId), eq(environmentMergeRuns.id, mergeRunId)));
-    await new AuditLogger({ db: deps.db, siteId: env.siteId }).write({
-      event: 'environment_merged',
-      siteId: env.siteId,
-      metadata: { environmentId: env.id, originSiteId: env.siteId, mergeRunId, counts, truncated: plan.truncated, actorUserId: deps.userId },
+    // Everything a promote does (promote / create / delete) plus the merged
+    // items, as one apply (apply-job.ts): undo data is captured per write.
+    started = await startApply(deps, env, lock, {
+      kind: 'merge',
+      prepared,
+      planSummary: { counts: plan.counts, truncated: plan.truncated, items: plan.items.map(({ collection, itemId, action, reason }) => ({ collection, itemId, action, reason })) },
+      work: built.work.map((w) => ({ index: w.index, deleteOrigin: w.deleteOrigin, keepOrigin: w.keepOrigin })),
+      resolutions,
     });
-    // Retention (finding 4): undo data of older runs is dropped, so the table
-    // does not grow by a full item snapshot per merged item forever.
-    await pruneMergeUndoData(deps.db, env, deps.limits ?? DEFAULT_ENVIRONMENT_LIMITS).catch((err: unknown) =>
-      console.warn('[environments] merge undo retention failed', { environmentId: env.id, err: err instanceof Error ? err.message : String(err) }),
-    );
-    const wrote = (counts.promoted ?? 0) + (counts.created ?? 0) + (counts.deleted ?? 0) + (counts.merged ?? 0);
-    await releaseMergeLock(deps.db, env, wrote > 0 ? { mergedAt: new Date() } : {}, lock);
-    return { dryRun: false, plan, mergeRunId, outcomes, counts };
   } catch (err) {
-    if (mergeRunId) {
-      // Undo data for what phase 1 wrote before the stop (reads only).
-      if (attachUndo) await (attachUndo as () => Promise<void>)().catch(() => undefined);
-      await deps.db
-        .update(environmentMergeRuns)
-        .set({ status: 'failed', outcomes, counts: countOutcomes(outcomes), error: err instanceof Error ? err.message.slice(0, 500) : 'failed', finishedAt: new Date() })
-        .where(and(eq(environmentMergeRuns.siteId, env.siteId), eq(environmentMergeRuns.id, mergeRunId)))
-        .catch(() => undefined);
-    }
     await releaseMergeLock(deps.db, env, {}, lock).catch(() => undefined);
     throw err;
   }
+  return (await finishOrHandOff(deps, env, lock, started, plan)) as MergeResult;
 }
+
 
 // ── Undo ──────────────────────────────────────────────────────────────────
 

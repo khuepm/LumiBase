@@ -214,6 +214,22 @@ describe.skipIf(!hasDbIntegrationUrl)('Content Environments — resource limits 
     expect((await call('POST', '/environments', { key: 'c1', name: 'c1' }, SIBLING)).status).toBe(202);
   });
 
+  it('F2: the fork rate is bounded per organization too, across its sites', async () => {
+    env.ENVIRONMENTS_FORKS_PER_SITE_PER_HOUR = '10';
+    env.ENVIRONMENTS_FORKS_PER_ORGANIZATION_PER_HOUR = '3';
+    for (const [key, site] of [['a1', ORIGIN], ['b1', SIBLING], ['a2', ORIGIN]] as const) {
+      expect((await call('POST', '/environments', { key, name: key }, site)).status).toBe(202);
+      await settle();
+      expect((await call('DELETE', `/environments/${key}`, undefined, site)).status).toBe(200);
+    }
+    // Each site is far below its own hourly budget, the organization is not.
+    const fourth = await call('POST', '/environments', { key: 'b2', name: 'b2' }, SIBLING);
+    expect(fourth.status).toBe(429);
+    expect(fourth.json.errors?.[0]).toMatchObject({ code: 'ENVIRONMENT_RATE_LIMITED' });
+    expect(fourth.json.errors?.[0]?.message).toContain('organization');
+    expect(await active(SIBLING)).toBe(0);
+  });
+
   it('F2: without a rate limiter a fork is refused (fails closed), and nothing is provisioned', async () => {
     const { EnvironmentService } = await import('../environment-service');
     const svc = new EnvironmentService({ db, systemDb: db, siteId: ORIGIN, userId: ADMIN });

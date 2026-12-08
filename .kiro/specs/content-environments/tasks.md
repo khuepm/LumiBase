@@ -115,15 +115,15 @@ Một phase chỉ được mở PR khi đạt đủ exit criteria của nó, và
 - [x] §14.9 đã chốt: Fork giữ id item, remap schema/file/folder; lời Req 2.4, 2.5, 8.3, 8.6 đã sửa theo. Có hiệu lực khi #811 merge (dòng cuối của G0). *Decided (owner, 2026-11-16).*
 - [x] §14.2, §14.3, §14.5, §14.6 hoãn sau v1. *Decided (owner, 2026-11-16).*
 - [x] Phạm vi v1 = Phase A–D; Phase E (task 8–10) là v1.1; task 10.1 đã chuyển sang Phase D thành 7.8. *Decided (owner, 2026-11-16).*
-- [ ] PR #811 (`0035_items_site_scoped_pk`) đã merge trước khi mở Phase B; số migration của feature này cấp cao hơn `0035`.
+- [x] PR #811 (`0035_items_site_scoped_pk`) đã merge trước khi mở Phase B; số migration của feature này cấp cao hơn `0035`. *(#811 merge 2026-11-15T21:50:58Z, trước Phase B; migration của feature: `0059`–`0061`.)*
 
 ### Điều kiện chung cho mọi PR của feature này
 
-- [ ] `turbo run typecheck` recursive sạch (không chỉ `-F` một package).
-- [ ] Test đích của phase pass trên Postgres thật, Node 24; kết quả dán trong mô tả PR.
-- [ ] Flag `environments.enabled` OFF → toàn bộ test suite hiện có không đổi kết quả (trừ Phase A).
-- [ ] Mỗi task một commit; số migration và ID Setup Impact đã đối chiếu với mọi nhánh đang mở.
-- [ ] Mục "Implementation status" được cập nhật: phase nào xong, deviation nào so với design và vì sao.
+- [x] `turbo run typecheck` recursive sạch (không chỉ `-F` một package). *(2026-12-08, `pnpm typecheck` recursive trên `claude/853-backlog`.)*
+- [ ] Test đích của phase pass trên Postgres thật, Node 24; kết quả dán trong mô tả PR. — *Chưa đạt trong container: Postgres 16 thật có, nhưng Node là v22; kết quả Node 22 ở mô tả PR.*
+- [x] Flag `environments.enabled` OFF → toàn bộ test suite hiện có không đổi kết quả (trừ Phase A). *(Flag thực tế là release flag `content-environments`, mặc định tắt: toàn bộ suite cms/Studio chạy với flag tắt và pass; route trả 404 khi tắt — `fork.db.integration.test.ts` "guards: flag off → 404".)*
+- [x] Mỗi task một commit; số migration và ID Setup Impact đã đối chiếu với mọi nhánh đang mở. *(Migration `0061_environment_apply_job` ngay sau `0060`; ID Setup Impact `395`: 389–392 đã dùng trên `origin/main` sau khi #869 và #672 merge (release owner, 2026-12-08), 395+ trống; các nhánh `origin/epic/*`, `origin/claude/*` không dùng 395. Migration trên main đã tới `0069` — số `0061` là tạm, release owner cấp lại lúc merge.)*
+- [x] Mục "Implementation status" được cập nhật: phase nào xong, deviation nào so với design và vì sao. *(Mục "Backlog sau PR #1105" bên dưới.)*
 
 ### GA — Write_Precondition
 
@@ -131,39 +131,39 @@ Một phase chỉ được mở PR khi đạt đủ exit criteria của nó, và
 - [x] Test đồng thời: hai PATCH cùng ETag → đúng một cái 200, một cái 412, dữ liệu là của cái thắng.
 - [x] Kiểm tra nằm trong cùng câu UPDATE (reviewer đọc SQL sinh ra), không phải SELECT rồi UPDATE.
 - [x] Coalesced writes không làm precondition báo sai (có test). G0 đã thấy coalescing chỉ hoãn invalidation (`item-service.ts:2246-2280`), nên đây là test hồi quy, không phải rủi ro đã biết.
-- [ ] DoD §2d: bản shell desktop/mobile lưu item bình thường, xử lý được 412.
+- [ ] DoD §2d: bản shell desktop/mobile lưu item bình thường, xử lý được 412. — *Không chạy được trong container (cần bản Tauri desktop/mobile).*
 
 ### GB — Environment, Fork, cô lập
 
-- [ ] Fork `all` trên site mẫu: số dòng mỗi bảng ở Environment khớp Origin trong phạm vi; mọi relation m2o/o2m/m2m/m2a resolve đúng trong Environment.
-- [ ] Origin không đổi sau fork: so hash toàn bộ `items.data` và `updated_at` trước/sau.
-- [ ] Canary chéo site theo design §2.2 mục 3 (sửa/xoá/publish theo lịch/retention trên item Environment cùng id → item Origin không đổi) pass trên schema có migration `0032`.
-- [ ] Field mã hoá (shared và envelope) đọc được trong Environment sau fork.
-- [ ] Giết worker giữa chừng rồi chạy lại → không dòng trùng, kết thúc `ready`.
-- [ ] Ghi item trong Environment → 0 webhook gửi, 0 flow run, 0 agent run, 0 email/push (đếm ở dispatcher); 0 extension bật trong Environment ngay sau fork, 0 hook chạy.
-- [ ] Xoá file trong Environment không xoá object storage mà Origin còn dùng; xoá cả Environment xong Origin vẫn tải được mọi file.
-- [ ] Bảng loại trừ (API keys, secrets, sessions, audit, revisions, agent memory, trust ledger) có test khẳng định 0 dòng trong site con.
-- [ ] Fork ở giới hạn item đã chốt hoàn tất trong ngân sách thời gian đã chốt ở G0, trên cả runtime Docker và Workers.
-- [ ] Checklist bảo mật xuyên site (bên dưới) pass.
+- [x] Fork `all` trên site mẫu: số dòng mỗi bảng ở Environment khớp Origin trong phạm vi; mọi relation m2o/o2m/m2m/m2a resolve đúng trong Environment. *(`apps/cms/src/services/environments/__tests__/gates.db.integration.test.ts` "GB: fork `all` copies every row…": đếm collection/field/relation/item theo collection, và m2o + alias o2m, m2m qua junction, m2a theo collection nó nêu đều trỏ vào item có trong Environment.)*
+- [x] Origin không đổi sau fork: so hash toàn bộ `items.data` và `updated_at` trước/sau. *(`apps/cms/src/services/environments/__tests__/fork.db.integration.test.ts` "forks schema, access, …": so `data`, `updated_at`, `version` mọi item Origin trước/sau.)*
+- [x] Canary chéo site theo design §2.2 mục 3 (sửa/xoá/publish theo lịch/retention trên item Environment cùng id → item Origin không đổi) pass trên schema có migration `0032`. *(`apps/cms/src/services/environments/__tests__/fork.db.integration.test.ts` "(canary)" cho sửa/xoá; `apps/cms/src/services/environments/__tests__/gates.db.integration.test.ts` "GB canary" cho `sweepDuePublish`/`sweepDueUnpublish`/`sweepRetention` trên item cùng id — schema hiện tại đã gồm `0032`.)*
+- [x] Field mã hoá (shared và envelope) đọc được trong Environment sau fork. *(shared: `apps/cms/src/services/environments/__tests__/fork.db.integration.test.ts`; envelope (`encryption.envelope` bật, `dekWrapped` có): `apps/cms/src/services/environments/__tests__/gates.db.integration.test.ts` "GB: a field encrypted in envelope mode…".)*
+- [x] Giết worker giữa chừng rồi chạy lại → không dòng trùng, kết thúc `ready`. *(`apps/cms/src/services/environments/__tests__/fork.db.integration.test.ts` "a re-run from an earlier cursor duplicates nothing and ends ready".)*
+- [x] Ghi item trong Environment → 0 webhook gửi, 0 flow run, 0 agent run, 0 email/push (đếm ở dispatcher); 0 extension bật trong Environment ngay sau fork, 0 hook chạy. *(`apps/cms/src/services/environments/__tests__/gates.db.integration.test.ts` "GB: writing in the environment sends 0 webhooks…": đếm ở transport (`guardedFetch` của webhook sender, `sendWebPush`), Origin là đối chứng dương = 1; 0 `agent_runs`, 0 `extensions` (nên 0 hook); flow: `fork.db.integration.test.ts` "isolation: flows…" đếm `enqueue`. Email nội dung không có đường gửi riêng; `smtp` không được copy (`pure.test.ts` "never copies secrets").)*
+- [x] Xoá file trong Environment không xoá object storage mà Origin còn dùng; xoá cả Environment xong Origin vẫn tải được mọi file. *(`apps/cms/src/services/environments/__tests__/gates.db.integration.test.ts` "GB: deleting or replacing a file…" qua route `/files` thật. **Bug tìm thấy và đã sửa**: từ #706, `DELETE /files/:id` xoá object, và `PUT /files/:id/content` ghi đè object — trong Environment đó là object của Origin. Nay `FilesContext.borrowedObject` (key ngoài tiền tố site, ở site là Environment) → không xoá, và replace ghi byte mới dưới key `sites/<env>/files/…`. Test đỏ khi bỏ sửa.)*
+- [x] Bảng loại trừ (API keys, secrets, sessions, audit, revisions, agent memory, trust ledger) có test khẳng định 0 dòng trong site con. *(`apps/cms/src/services/environments/__tests__/gates.db.integration.test.ts` "GB: excluded tables…": quét mọi bảng có `site_id` trong DB; site con chỉ có dòng ở danh sách bảng được copy; API keys, tool/preview secrets, refresh tokens, review/upload sessions, audit, revisions, agent memory, autonomy grants (trust ledger) = 0 dù Origin có dòng.)*
+- [ ] Fork ở giới hạn item đã chốt hoàn tất trong ngân sách thời gian đã chốt ở G0, trên cả runtime Docker và Workers. — *Chưa đo: cần runtime Workers thật và dữ liệu 50 000 item; không làm được trong container.*
+- [x] Checklist bảo mật xuyên site (bên dưới) pass. *(Xem mục "Checklist bảo mật xuyên site".)*
 
 ### GC — Schema_Promote
 
-- [ ] Dry-run không ghi gì (so hash schema Origin trước/sau).
-- [ ] Rename field trong Environment được nhận là rename, không phải delete + create (dữ liệu field ở Origin còn nguyên sau apply).
-- [ ] Đổi kiểu có `migrationPlan` chuyển đổi đúng cả item tạo ở Origin **sau** thời điểm fork.
-- [ ] Hai bên cùng sửa một field → apply bị từ chối cho tới khi có resolution.
-- [ ] Thiếu `confirmRiskyChange`/`migrationPlan` cho thay đổi rủi ro → 422, không ghi.
-- [ ] UI nói rõ thao tác này không hoàn tác được trước khi cho bấm apply.
+- [x] Dry-run không ghi gì (so hash schema Origin trước/sau). *(`apps/cms/src/services/environments/__tests__/schema-promote.db.integration.test.ts` "a field added in the environment…; dry-run writes nothing" so toàn bộ schema Origin trước/sau.)*
+- [x] Rename field trong Environment được nhận là rename, không phải delete + create (dữ liệu field ở Origin còn nguyên sau apply). *(`apps/cms/src/services/environments/__tests__/schema-promote.db.integration.test.ts` "a rename is promoted as a rename…".)*
+- [x] Đổi kiểu có `migrationPlan` chuyển đổi đúng cả item tạo ở Origin **sau** thời điểm fork. *(`apps/cms/src/services/environments/__tests__/schema-promote.db.integration.test.ts` "a type change needs a migration plan; it applies to items created after the fork" — giá trị `["4","5"]` → `[4,5]`, kể cả item tạo sau fork; "a value that does not convert fails the whole promote" (422, không ghi). Trước đây là giới hạn v1 (deviation 8), nay đã thực thi: `value-migration.ts`.)*
+- [x] Hai bên cùng sửa một field → apply bị từ chối cho tới khi có resolution. *(`apps/cms/src/services/environments/__tests__/schema-promote.db.integration.test.ts` "a field changed in both sites is a conflict; apply refuses until resolved".)*
+- [x] Thiếu `confirmRiskyChange`/`migrationPlan` cho thay đổi rủi ro → 422, không ghi. *(`apps/cms/src/services/environments/__tests__/schema-promote.db.integration.test.ts` "a type change needs a migration plan…" (422 `RISKY_CHANGE_UNCONFIRMED` / `MIGRATION_PLAN_REQUIRED`, schema Origin không đổi).)*
+- [x] UI nói rõ thao tác này không hoàn tác được trước khi cho bấm apply. *(`apps/studio/src/modules/settings/__tests__/environments-page.test.tsx` khẳng định "cannot be undone" hiện trước nút apply schema.)*
 
 ### GD — Content_Promote một chiều
 
-- [ ] Item mà Origin đã lệch khỏi Base **không bao giờ** bị ghi đè (test có chủ đích sửa Origin giữa dry-run và apply).
-- [ ] Sau promote, tham chiếu trong `data` ở Origin trỏ về id Origin; không còn id của Environment nào lọt sang (quét toàn bộ data sau test).
-- [ ] Item mới tham chiếu item mới, kể cả vòng, được tạo đúng.
-- [ ] Editorial gate, permission theo collection và `pinnedFields` của Origin chặn đúng như một lần ghi thường.
-- [ ] Giết tiến trình giữa chừng rồi chạy lại → item đã áp dụng không bị ghi lần hai, không revision trùng.
-- [ ] Hai promote đồng thời trên cùng Origin → một cái `ENVIRONMENT_BUSY`.
-- [ ] Checklist bảo mật xuyên site pass.
+- [x] Item mà Origin đã lệch khỏi Base **không bao giờ** bị ghi đè (test có chủ đích sửa Origin giữa dry-run và apply). *(`apps/cms/src/services/environments/__tests__/content-promote.db.integration.test.ts` "never overwrites an origin that changed — before the plan or between plan and write"; `apply-job.db.integration.test.ts` "an item edited in the environment after the plan is skipped".)*
+- [x] Sau promote, tham chiếu trong `data` ở Origin trỏ về id Origin; không còn id của Environment nào lọt sang (quét toàn bộ data sau test). *(`apps/cms/src/services/environments/__tests__/gates.db.integration.test.ts` "GD: after a promote no environment id is left…" quét toàn bộ `data` Origin; `content-promote.db.integration.test.ts` "file references end in the origin id space".)*
+- [x] Item mới tham chiếu item mới, kể cả vòng, được tạo đúng. *(`apps/cms/src/services/environments/__tests__/content-promote.db.integration.test.ts` "creates new items with the same id in dependency order, cycles included".)*
+- [x] Editorial gate, permission theo collection và `pinnedFields` của Origin chặn đúng như một lần ghi thường. *(`apps/cms/src/services/environments/__tests__/gates.db.integration.test.ts` "GD / security: a user who may edit the environment but not write the origin promotes nothing" (route 403; service: từng item `FORBIDDEN`, 0 ghi) và "GD: the origin editorial gate and pinned fields hold…" (`EDITORIAL_GATE_REQUIRED`; `PINNED_BY_HUMAN` cho principal agent, human vẫn ghi được — đúng như lần ghi thường).)*
+- [x] Giết tiến trình giữa chừng rồi chạy lại → item đã áp dụng không bị ghi lần hai, không revision trùng. *(`apps/cms/src/services/environments/__tests__/apply-job.db.integration.test.ts` "a worker that dies after a write resumes without writing twice or duplicating revisions"; `content-promote.db.integration.test.ts` "a re-run writes nothing".)*
+- [x] Hai promote đồng thời trên cùng Origin → một cái `ENVIRONMENT_BUSY`. *(`apps/cms/src/services/environments/__tests__/merge-lock.db.integration.test.ts` "two environments of one origin acquiring at once: exactly one gets the lock"; `schema-promote.db.integration.test.ts` "a second promote while one is running is ENVIRONMENT_BUSY"; `apply-job.db.integration.test.ts` (409 khi job nền đang chạy).)*
+- [x] Checklist bảo mật xuyên site pass. *(Xem mục "Checklist bảo mật xuyên site".)*
 
 ### GE — Merge ba chiều, UI, hoàn tác
 
@@ -172,29 +172,40 @@ Một phase chỉ được mở PR khi đạt đủ exit criteria của nó, và
 - [x] Base không dựng được → item thành conflict toàn phần, không tự merge.
 - [x] Hoàn tác một merge run đưa các item chưa bị sửa thêm về đúng trạng thái trước merge (so hash); item đã bị sửa thêm ra `conflict`, không bị đụng.
 - [x] Revision tạo bởi merge mang provenance environment id + merge run id.
-- [ ] UI conflict dùng được bằng bàn phím và đúng ở cả theme sáng/tối; đã kiểm trên bản shell.
+- [ ] UI conflict dùng được bằng bàn phím và đúng ở cả theme sáng/tối; đã kiểm trên bản shell. — *Cần người kiểm tay (bàn phím, theme sáng/tối, shell); không làm được trong container.*
 
 ### GF — Docs, Registry
 
-- [ ] Cặp docs EN/VI qua `parity` → `verify` → `stamp-pair --verified` → `detect` báo up-to-date; artifact detect đã bỏ.
-- [ ] Dòng Setup Impact đã ghi, ID không trùng nhánh đang mở.
-- [ ] CHANGELOG có ghi chú migration và hành vi mới của `ETag`/`If-Match`.
+- [x] Cặp docs EN/VI qua `parity` → `verify` → `stamp-pair --verified` → `detect` báo up-to-date; artifact detect đã bỏ. *(2026-12-08: `features/content-environments.md`, `api/hono-api-spec.md`, `data-model.md`, `deployment/environment-variables.md` — parity 0 vấn đề, verify 0 stale, `stamp-pair --verified`, detect up-to-date; artifact detect đã bỏ.)*
+- [x] Dòng Setup Impact đã ghi, ID không trùng nhánh đang mở. *(Dòng `395`; xem điều kiện chung.)*
+- [x] CHANGELOG có ghi chú migration và hành vi mới của `ETag`/`If-Match`. *(`[Unreleased]`: migration `0059`–`0061`, `If-Match`/version khi promote, merge, chuyển đổi giá trị.)*
 
 ### Checklist bảo mật xuyên site (áp cho GB, GD, GE)
 
-- [ ] Không endpoint nào nhận `siteId` thứ hai từ request; cặp (Origin, Environment) luôn nạp từ bảng `environments` theo `site_id` của context.
-- [ ] Gọi promote/merge với `key` của Environment thuộc Origin khác → 404, không lộ sự tồn tại.
-- [ ] Environment và Origin khác `organizationId` (dựng tay trong test) → bị từ chối ở service.
-- [ ] User có quyền ở Environment nhưng không có quyền ghi ở Origin → bị từ chối từng item, không promote được gì.
-- [ ] API key (kể cả key có `schema:write`) → bị từ chối ở mọi route `/environments*`.
-- [ ] Mọi query trong `EnvironmentService` và fork worker có lọc `site_id`; RLS bật trong test, không chạy bằng role bypass.
-- [ ] Mỗi phát hiện từ agent/sweep bảo mật được xác minh tại call site trước khi sửa.
+- [x] Không endpoint nào nhận `siteId` thứ hai từ request; cặp (Origin, Environment) luôn nạp từ bảng `environments` theo `site_id` của context. *(`apps/cms/src/services/environments/__tests__/gates.db.integration.test.ts` "security: no route accepts a second siteId…" (zod `.strict()` → 400); `EnvironmentService.load/loadPair` lọc theo `site_id` của context.)*
+- [x] Gọi promote/merge với `key` của Environment thuộc Origin khác → 404, không lộ sự tồn tại. *(`apps/cms/src/services/environments/__tests__/gates.db.integration.test.ts` "security: promote / merge / revert / detail with another origin's key is 404".)*
+- [x] Environment và Origin khác `organizationId` (dựng tay trong test) → bị từ chối ở service. *(`apps/cms/src/services/environments/__tests__/gates.db.integration.test.ts` "security: an environment whose site moved to another organization…" → 403 `ENVIRONMENT_ORGANIZATION_MISMATCH` ở `loadPair`.)*
+- [x] User có quyền ở Environment nhưng không có quyền ghi ở Origin → bị từ chối từng item, không promote được gì. *(`apps/cms/src/services/environments/__tests__/gates.db.integration.test.ts` "GD / security: a user who may edit the environment but not write the origin promotes nothing".)*
+- [x] API key (kể cả key có `schema:write`) → bị từ chối ở mọi route `/environments*`. *(`apps/cms/src/services/environments/__tests__/gates.db.integration.test.ts` "security: an API key … is refused on every /environments route" — 11 route, 403.)*
+- [x] Mọi query trong `EnvironmentService` và fork worker có lọc `site_id`; RLS bật trong test, không chạy bằng role bypass. *(`apps/cms/src/services/environments/__tests__/rls.db.integration.test.ts`: DB riêng, role NOSUPERUSER NOBYPASSRLS scoped theo Origin cho request, BYPASSRLS chỉ cho worker/`systemDb` — fork, sửa trong Environment, dry-run, schema promote, content promote, merge, danh sách run, undo, xoá đều chạy; kết nối scoped theo site con không thấy/ghi được dòng `environments`/`merge_runs`. `saveCursor`/`release` của fork nay lọc cả `site_id`; `claim` theo id là của tick hệ thống.)*
+- [x] Mỗi phát hiện từ agent/sweep bảo mật được xác minh tại call site trước khi sửa. *(Phát hiện object storage dùng chung (GB) được xác minh tại `file-asset-service.ts` `delete`/`replaceContent` bằng test đỏ trước khi sửa.)*
 
 ---
 
 ## Implementation status
 
 **Phase A xong (2026-11-16). Phase B, C, D xong (2026-11-25). Phase E xong (2026-12-03), PR vào `epic/853-content-environments`, chờ review.** Phase F xong, kể cả 12.3 và 12.4. Gate GE: mục UI bàn phím/theme/shell cần người kiểm tay.
+
+### Backlog sau PR #1105 (2026-12-08, nhánh `claude/853-backlog`)
+
+- **Áp dụng lớn chạy nền** (follow-up 1): `services/environments/apply-job.ts`. Content promote và merge lập kế hoạch như trước, rồi ghi các bước (theo thứ tự, kèm `envVersion` của từng item) vào `lumibase_environment_merge_runs.job` (migration `0061_environment_apply_job`: `job`, `cursor`, `lock_token`, `lease_owner`, `lease_until`, `in_flight`). Tối đa `ENVIRONMENTS_SYNC_APPLY_MAX_WRITES` (100) lần ghi → chạy hết trong request, `200` như cũ; lớn hơn → `202 { mergeRunId, async, status, progress }`, request chạy ~20 s đầu, tick mỗi phút (`runEnvironmentForkTick` → `runEnvironmentApplyTick`) tiếp tục dưới lease, mỗi bước kiểm lại principal (`resolvePrincipalCapabilities`, như import #726) và fence khoá merge. Khoá environment giữ tới khi run xong (`ENVIRONMENT_BUSY` cho người khác). Worker chết giữa chunk: `in_flight` → bước kế tiếp đối chiếu revision của chính run (`sources @> [{mergeRunId}]`) trước khi ghi, nên không ghi hai lần. Giá trị merge tuỳ chỉnh được niêm phong (KeyProvider) trong `job`. Idempotency giữ nguyên (`ENVIRONMENT_BUSY`, run lặp không ghi lại). Studio: `ApplyOutcome` theo dõi `GET /merge-runs/:id` tới khi xong. Test: `apply-job.db.integration.test.ts` (6), Studio `environment-merge.test.tsx` (+2).
+- **Deviation**: bước được ghim theo `envVersion` của item Environment (không theo hash): item bị sửa trong Environment sau khi lập kế hoạch → `skipped ENVIRONMENT_CHANGED`, không ghi bản cũ.
+- **Dry-run merge đọc quyền theo lô** (follow-up 2): `ItemService.readableFieldNames(collection, ids)` — cùng permission, row clause và field mask với `detail`, một query mỗi 500 item, không giải mã; thay cho một `detail` mỗi conflict. Test: `merge.db.integration.test.ts` (+2).
+- **Trần tốc độ fork theo organization** (follow-up 3): `ENVIRONMENTS_FORKS_PER_ORGANIZATION_PER_HOUR` (30), kiểm sau trần theo site; vượt → `429 ENVIRONMENT_RATE_LIMITED` `details.scope: "organization"`. Test: `limits.test.ts`, `resource-limits.db.integration.test.ts` "F2: the fork rate is bounded per organization too".
+- **Chuyển đổi giá trị khi đổi kiểu** (gate GC, bỏ deviation 8): `value-migration.ts` thực thi `migrationPlan.strategy` (`cast`, `cast-integer`, `cast-float`, `cast-string`, `cast-boolean`, `keep`, `clear`) trên mọi item Origin trong cùng transaction schema promote; một giá trị không chuyển được → `422 MIGRATION_FAILED`, không ghi gì; strategy lạ → `MIGRATION_PLAN_UNSUPPORTED`; field mã hoá chỉ `keep`/`clear`.
+- **Gate test**: `gates.db.integration.test.ts` (13) và `rls.db.integration.test.ts` (1, RLS thật). Bug tìm thấy: file của Environment xoá/ghi đè object storage của Origin (đã sửa, xem GB).
+- Setup Impact `395`; CHANGELOG `[Unreleased]`.
+- Môi trường: Postgres 16 thật, Node 22 (không phải 24).
 
 ### Phase E — những gì đã giao (2026-12-03)
 
@@ -221,7 +232,7 @@ Một phase chỉ được mở PR khi đạt đủ exit criteria của nó, và
 5. **Side system (Req 4.1/4.2)**: webhooks/flows copy ở trạng thái inactive, không secret/header. CDC subscriptions, deployments và intents **không copy** (thay vì copy disabled) — v1 không có giá trị dùng chúng trong environment, và không copy là an toàn hơn. Email bảo mật (khoá tài khoản, …) không bị chặn: đó là bảo mật tài khoản, không phải side effect nội dung; push agent bị chặn tới khi bật `environments.sideEffects.notifications`.
 6. **Content_Promote chỉ promote `data`**; status/publish window/sort giữ của Origin (item tạo mới lấy status của environment qua editorial gate).
 7. **Pre-flight (Req 10.2)**: pre-flight trước lần ghi đầu gồm schema gate, dependency gate và lập lại kế hoạch khi đã giữ khoá. Permission/validation/editorial gate chạy ở từng lần ghi qua `ItemService` của người gọi; lỗi thành outcome `failed` của item đó (nguyên tử theo item, resumable theo lần chạy — đúng §10.2, chặt hơn §10.2 không được vì `ItemService` không nhận `tx`).
-8. **Đổi kiểu field (Req 7.5)**: `migrationPlan` được chuyển cho guard của `SchemaService`, nhưng `SchemaService` không thực thi plan (B213) — giá trị cũ không được chuyển đổi. Rename thì CÓ chuyển dữ liệu: `data[from]` → `data[to]` trong mọi item Origin của collection (cùng transaction, `version` tăng).
+8. ~~**Đổi kiểu field (Req 7.5)**: `migrationPlan` được chuyển cho guard của `SchemaService`, nhưng `SchemaService` không thực thi plan (B213) — giá trị cũ không được chuyển đổi.~~ Đã bỏ 2026-12-08: Schema_Promote thực thi plan (`value-migration.ts`). Rename thì CÓ chuyển dữ liệu: `data[from]` → `data[to]` trong mọi item Origin của collection (cùng transaction, `version` tăng).
 9. **Bị chặn có lý do**: đổi tên collection, đổi tên field mã hoá (AAD chứa tên field), bật/tắt mã hoá, đổi field của relation.
 10. **Xoá environment đang `forking`** được phép khi không bước fork nào giữ lease (worker chết); Req 5.3 chỉ còn chặn khi lease đang giữ hoặc `merging`.
 11. `status = 'merged'` không dùng (environment quay về `ready` sau promote, `mergedAt` ghi lần promote nội dung gần nhất).
@@ -229,8 +240,7 @@ Một phase chỉ được mở PR khi đạt đủ exit criteria của nó, và
 
 ### Còn mở (gate chưa đạt đủ)
 
-- GB: fork 50 000 item trong ≤ 15 phút **chưa đo** (Docker và Workers); fork chỉ test với mã hoá shared-key, chưa test envelope; m2m/m2a chưa có fixture riêng (identity mapping không viết lại item→item nên rủi ro thấp); test chạy bằng role superuser — chưa chạy với RLS enforce.
-- GD/GC: kiểm quyền "user có quyền ở Environment nhưng không có quyền ghi ở Origin" chưa có test riêng (đi qua `ItemService` của người gọi).
+- GB: fork 50 000 item trong ≤ 15 phút **chưa đo** (Docker và Workers). (Envelope, m2m/m2a, RLS enforce và quyền Origin đã có test từ 2026-12-08.)
 - 12.3 (shell DoD §2d): không đổi base URL/token; chưa thử trên bản desktop/mobile.
 - 12.4 (tutorial impact): chưa rà.
 - Gate GA còn mở từ Phase A (shell).

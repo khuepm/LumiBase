@@ -1,9 +1,9 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { GitMerge, Undo2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import type { FieldChangeView, MergePlan, MergePlanItem, MergeResolutions, MergeRunView, Resolution } from './environments-api';
+import type { ApplyResult, FieldChangeView, MergePlan, MergePlanItem, MergeResolutions, MergeRunView, Resolution } from './environments-api';
 
 /**
  * Three-way merge of an environment into its origin, and undo (#853 Phase E,
@@ -22,6 +22,46 @@ export function errorMessage(err: unknown): string {
   const first = body?.errors?.[0];
   if (first) return `${first.code ?? 'ERROR'}: ${first.message ?? ''}`;
   return err instanceof Error ? err.message : 'Request failed.';
+}
+
+const countsText = (counts: Record<string, number>) =>
+  Object.entries(counts)
+    .map(([k, v]) => `${v} ${k}`)
+    .join(' · ');
+
+/**
+ * What an applying promote or merge answered. A small run finished in the
+ * request (counts); a large one answered 202 and continues in the background,
+ * so its run is polled until it ends (#853 B1).
+ */
+export function ApplyOutcome({ base, result, onDone }: { base: string; result: ApplyResult; onDone?: () => void }) {
+  const client = getApiClient();
+  const runId = result.async ? result.mergeRunId : undefined;
+  const run = useQuery({
+    queryKey: ['environment-merge-run', base, runId],
+    enabled: !!runId,
+    queryFn: async () => (await client.rawRequest<MergeRunView>(`${base}/merge-runs/${encodeURIComponent(runId!)}`)).data,
+    refetchInterval: (q) => (q.state.data && q.state.data.status !== 'running' ? false : 2000),
+  });
+  const finished = !!run.data && run.data.status !== 'running';
+  useEffect(() => {
+    if (finished) onDone?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [finished]);
+
+  if (!result.async) return result.counts ? <p className="text-xs text-muted-foreground">{countsText(result.counts)}</p> : null;
+  const progress = run.data?.progress ?? result.progress;
+  if (!finished) {
+    return (
+      <p role="status" className="text-xs text-muted-foreground">
+        Applying in the background{progress ? `: ${progress.done} / ${progress.total} items` : '…'} You can leave this page; the run continues.
+      </p>
+    );
+  }
+  if (run.data!.status === 'failed') {
+    return <p role="alert" className="text-xs text-destructive">The run stopped: {run.data!.error ?? 'failed'}. Items written before it stopped are listed in the run history.</p>;
+  }
+  return <p className="text-xs text-muted-foreground">{countsText(run.data!.counts)}</p>;
 }
 
 function show(value: unknown): string {
@@ -184,7 +224,7 @@ export function MergePanel({ base }: { base: string }) {
   const apply = useMutation({
     mutationFn: async () =>
       (
-        await client.rawRequest<{ counts: Record<string, number>; mergeRunId: string }>(`${base}/merge`, {
+        await client.rawRequest<ApplyResult>(`${base}/merge`, {
           method: 'POST',
           body: JSON.stringify({ dryRun: false, resolutions }),
         })
@@ -264,11 +304,14 @@ export function MergePanel({ base }: { base: string }) {
         </div>
       )}
       {apply.data && (
-        <p className="text-xs text-muted-foreground">
-          {Object.entries(apply.data.counts)
-            .map(([k, v]) => `${v} ${k}`)
-            .join(' · ')}
-        </p>
+        <ApplyOutcome
+          base={base}
+          result={apply.data}
+          onDone={() => {
+            void qc.invalidateQueries({ queryKey: ['environments'] });
+            void qc.invalidateQueries({ queryKey: ['environment-merge-runs', base] });
+          }}
+        />
       )}
       {apply.error && <p role="alert" className="text-xs text-destructive">{errorMessage(apply.error)}</p>}
     </section>

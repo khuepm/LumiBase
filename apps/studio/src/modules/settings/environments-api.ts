@@ -136,6 +136,21 @@ export interface MergeRunView {
   error: string | null;
   startedAt: string;
   finishedAt: string | null;
+  /** Items written so far of a run that applies in the background (null for other runs). */
+  progress?: { done: number; total: number } | null;
+}
+
+/**
+ * Answer of an applying `POST …/promote/content` or `…/merge`: `200` with the
+ * counts when the run finished in the request, `202` with `async: true` and
+ * progress when it continues in the background (poll `GET …/merge-runs/:id`).
+ */
+export interface ApplyResult {
+  mergeRunId?: string;
+  counts?: Record<string, number>;
+  async?: boolean;
+  status?: 'running' | 'succeeded' | 'failed';
+  progress?: { done: number; total: number } | null;
 }
 
 /** `${collection}/${itemId}` → { change key | `$item` → resolution }. */

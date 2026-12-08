@@ -6134,6 +6134,7 @@ paths:
                       itemId: { type: string }
       responses:
         '200': { description: Plan, or per-item outcomes with mergeRunId }
+        '202': { description: 'Apply above ENVIRONMENTS_SYNC_APPLY_MAX_WRITES writes continues in the background: mergeRunId, async true, status running, progress (done, total); poll /environments/{key}/merge-runs/{id}' }
         '409': { description: ENVIRONMENT_BUSY or ENVIRONMENT_NOT_READY }
 
   /environments/{key}/merge-runs:

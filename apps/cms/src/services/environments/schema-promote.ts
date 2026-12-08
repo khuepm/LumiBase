@@ -17,9 +17,11 @@
  * A conflict blocks the apply until the caller resolves it (`take: 'origin'`
  * keeps the origin, `take: 'environment'` applies the environment's row).
  * Risky changes (type change, rename, delete) need `confirmRiskyChange`, and a
- * type change also a `migrationPlan` naming a `strategy` (Req 7.3) — the plan
- * is passed to SchemaService's guard, which does not execute plans (B213), so a
- * type change does not convert existing values (documented v1 limit).
+ * type change also a `migrationPlan` naming a `strategy` (Req 7.3). SchemaService
+ * does not execute plans (B213), so the promote does: every origin value of the
+ * field, including items created after the fork, is converted in the same
+ * transaction (value-migration.ts); one value that does not convert fails the
+ * whole promote with 422 `MIGRATION_FAILED`.
  *
  * The apply runs in ONE transaction on the origin through SchemaService, so it
  * is all-or-nothing. Lineage is updated afterwards on the system connection: if
@@ -46,6 +48,7 @@ import { EnvironmentError } from './errors';
 import type { EnvironmentRow } from './environment-service';
 import { schemaHash, schemaSnapshot } from './fork';
 import { acquireMergeLock, assertMergeLockHeld, releaseMergeLock } from './lock';
+import { castFor, isMigrationStrategy, migrateFieldValues, MIGRATION_STRATEGIES, ValueMigrationError } from './value-migration';
 
 export type SchemaKind = 'collection' | 'field' | 'relation';
 export type SchemaAction = 'unchanged' | 'origin-only' | 'create' | 'update' | 'rename' | 'delete' | 'conflict' | 'blocked';
@@ -337,6 +340,8 @@ export function applyBlockers(plan: SchemaPlan, opts: SchemaPromoteOptions): Arr
         const plan = opts.migrationPlans?.[e.key];
         if (!plan || typeof plan.strategy !== 'string' || plan.strategy.trim() === '') {
           out.push({ code: 'MIGRATION_PLAN_REQUIRED', key: e.key, kind: e.kind, message: `Type change of "${e.key}" needs migrationPlans["${e.key}"].strategy.` });
+        } else if (!isMigrationStrategy(plan.strategy)) {
+          out.push({ code: 'MIGRATION_PLAN_UNSUPPORTED', key: e.key, kind: e.kind, message: `Unknown strategy "${plan.strategy}" for "${e.key}"; use one of ${MIGRATION_STRATEGIES.join(', ')}.` });
         }
       }
     }
@@ -461,7 +466,11 @@ async function applyWithin(deps: SchemaPromoteDeps, env: EnvironmentRow, work: S
       if (w.action === 'create') {
         await schema.createField(collection, input);
       } else if (w.action === 'update') {
-        await schema.updateField(collection, String(originById.get(w.originRowId!)!.name), input);
+        const originName = String(originById.get(w.originRowId!)!.name);
+        await schema.updateField(collection, originName, input);
+        if (w.requires?.includes('migrationPlan')) {
+          await convertValues(tx as unknown as Database, env.siteId, collection, originName, raw, opts.migrationPlans?.[w.key]);
+        }
       } else {
         const from = w.renameFrom!;
         await schema.renameField(collection, from, input);
@@ -484,6 +493,29 @@ async function applyWithin(deps: SchemaPromoteDeps, env: EnvironmentRow, work: S
       await schema.deleteCollection(String(originById.get(w.originRowId!)!.name));
     }
   });
+}
+
+/** Execute the type change's migration plan on the origin's values (value-migration.ts). */
+async function convertValues(tx: Database, siteId: string, collection: string, field: string, raw: Record<string, unknown>, plan: Record<string, unknown> | undefined): Promise<void> {
+  const strategy = plan?.strategy;
+  if (!isMigrationStrategy(strategy)) {
+    throw new EnvironmentError('MIGRATION_PLAN_UNSUPPORTED', `Unknown migration strategy for "${collection}.${field}".`, 422);
+  }
+  const cast = castFor(strategy, String(raw.type));
+  if (!cast) {
+    throw new EnvironmentError('MIGRATION_PLAN_UNSUPPORTED', `Strategy "${strategy}" has no conversion to type "${String(raw.type)}" ("${collection}.${field}").`, 422);
+  }
+  if (raw.encrypted === true && cast !== 'keep' && cast !== 'clear') {
+    throw new EnvironmentError('MIGRATION_PLAN_UNSUPPORTED', `"${collection}.${field}" is encrypted: only "keep" or "clear" apply.`, 422);
+  }
+  try {
+    await migrateFieldValues(tx, siteId, collection, field, cast);
+  } catch (err) {
+    if (err instanceof ValueMigrationError) {
+      throw new EnvironmentError('MIGRATION_FAILED', err.message, 422, { field: `${collection}.${field}`, items: err.itemIds.slice(0, 50), count: err.itemIds.length });
+    }
+    throw err;
+  }
 }
 
 /**

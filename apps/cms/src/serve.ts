@@ -791,7 +791,12 @@ async function main() {
       async () => {
         await runEnvironmentForkTick(
           { db: rotatorDb, keyProvider: runtime.keys, encryptionKey: process.env.ENCRYPTION_KEY },
-          { budgetMs: 50_000, limits: environmentLimitsFromEnv(process.env as unknown as EnvironmentLimitsEnv) },
+          {
+            budgetMs: 50_000,
+            limits: environmentLimitsFromEnv(process.env as unknown as EnvironmentLimitsEnv),
+            cache: runtime.cache,
+            env: process.env as Record<string, unknown>,
+          },
         ).catch((err) => {
           console.error('[environments] fork tick failed', formatSafeError(err));
         });

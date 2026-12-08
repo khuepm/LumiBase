@@ -109,6 +109,26 @@ describe.skipIf(!hasDbIntegrationUrl)('Content Environments — schema promote (
     // The origin collection applies the new type to every item, old or new.
     const compiled = await originSchema().getCompiled('posts');
     expect(compiled!.fields.find((f) => f.name === 'rating')!.type).toBe('integer');
+    // …and the stored values were converted, the item created after the fork included.
+    const ratings = (await db.select({ data: items.data }).from(items).where(eq(items.siteId, ORIGIN))).map((r) => (r.data as { rating?: unknown }).rating).sort();
+    expect(ratings).toEqual([4, 5]);
+  });
+
+  it('a value that does not convert fails the whole promote: 422, schema and values untouched', async () => {
+    const env = await h.fork('badcast');
+    await new ItemService({ db, siteId: ORIGIN, keyProvider }).create('posts', { data: { title: 'not a number', rating: 'five' } });
+    await new SchemaService({ db, siteId: env.siteId }).updateField('posts', 'rating', { type: 'integer', interface: 'input', confirmRiskyChange: true });
+    const before = await db.select({ id: items.id, data: items.data, version: items.version }).from(items).where(eq(items.siteId, ORIGIN));
+
+    const unknown = await promote('badcast', { dryRun: false, confirmRiskyChange: true, migrationPlans: { 'posts.rating': { strategy: 'guess' } } });
+    expect(unknown.status).toBe(422);
+    expect(unknown.json.errors![0]!.code).toBe('MIGRATION_PLAN_UNSUPPORTED');
+
+    const res = await promote('badcast', { dryRun: false, confirmRiskyChange: true, migrationPlans: { 'posts.rating': { strategy: 'cast' } } });
+    expect(res.status).toBe(422);
+    expect(res.json.errors![0]!.code).toBe('MIGRATION_FAILED');
+    expect((await schemaOf(ORIGIN)).find((f) => f.name === 'rating')!.type).toBe('string');
+    expect(await db.select({ id: items.id, data: items.data, version: items.version }).from(items).where(eq(items.siteId, ORIGIN))).toEqual(before);
   });
 
   it('a field changed in both sites is a conflict; apply refuses until resolved', async () => {

@@ -1,10 +1,10 @@
 ---
-version: 32
-lastUpdated: 2026-12-03T08:38:55.999Z
+version: 33
+lastUpdated: 2026-12-08T05:21:17.227Z
 sourceLang: en
-contentHash: 0c2c2741717d4118
-codeVerified: 2026-12-03T08:38:55.999Z
-codeVerifiedHash: 0c2c2741717d4118
+contentHash: b18ba210fd21549f
+codeVerified: 2026-12-08T05:21:17.227Z
+codeVerifiedHash: b18ba210fd21549f
 codeVerifiedClaims: 24
 ---
 
@@ -685,6 +685,7 @@ organization). Three tables pair it with its origin. See
 ### `lumibase_environment_merge_runs`
 - `id`, `siteId` = the origin, `environmentId`, `kind` (`schema` | `content` | `merge` | `revert`), `status` (`running` | `succeeded` | `failed` | `reverted`; migration `0060`).
 - `plan` (jsonb, without item content), `outcomes` (jsonb `[{ collection, itemId, action, outcome, reason?, revisionId?, revert? }]`; on a merge run, `revert` holds what an undo needs: `versionAfter`, the replaced origin values — encrypted fields sealed with the key provider — and the previous base. It is never returned by the API), `counts`, `error`, `startedBy`, `startedAt`, `finishedAt`.
+- Background apply (migration `0061`): `job` (jsonb: the ordered steps, the starting principal and the custom merge values sealed with the key provider; cleared when the run ends), `cursor` (steps done), `lockToken` (the environment lock the run holds), `leaseOwner` / `leaseUntil` (the worker driving it), `inFlight` (a chunk was started and not saved: the next worker re-checks each step against the run's own revisions before writing). Partial index `environment_merge_runs_job_idx` on `(status, leaseUntil)` where `job` is set.
 
 All three are in the RLS `site_isolation` list. The child site also carries the
 reserved setting `environment.origin` (`{ originSiteId, key }`).
