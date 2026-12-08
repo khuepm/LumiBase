@@ -519,6 +519,13 @@
       "when": 1798444800000,
       "tag": "0073_environment_apply_job",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1798531200000,
+      "tag": "0074_coedit_documents",
+      "breakpoints": true
     }
   ]
 }

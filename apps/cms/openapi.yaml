@@ -8544,3 +8544,80 @@ paths:
         '409': { description: '`TARGET_MISMATCH`, `PREFLIGHT_FAILED` (with `meta.checks`) or `PREVIOUS_ATTEMPT_FAILED`' }
         '422': { description: '`BACKUP_NOT_ACKNOWLEDGED`' }
         '502': { description: '`UPGRADE_HOOK_FAILED`; the request is recorded as failed and nothing changed' }
+  /coedit/state:
+    get:
+      tags: [Co-editing]
+      summary: Join or resync a co-edited rich-text field (#854)
+      description: >-
+        Studio users only; `404` unless the release flag `co-editing` is on for the site. Returns
+        the Yjs document (base64 update), or only what state vector `sv` is
+        missing, with a 60-second doc grant for the realtime room. Needs
+        unmasked read access to the field.
+      parameters:
+        - { $ref: '#/components/parameters/SiteHeader' }
+        - { name: doc, in: query, required: true, schema: { type: string }, description: '`collection/item/version|~/field/locale|~`' }
+        - { name: sv, in: query, required: false, schema: { type: string }, description: Base64 Yjs state vector of the caller }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      doc: { type: string }
+                      generation: { type: integer }
+                      update: { type: string }
+                      stateVector: { type: string }
+                      grant: { type: string }
+                      grantExpiresAt: { type: string, format: date-time }
+        '400': { description: '`VALIDATION` or `NOT_COEDITABLE`' }
+        '403': { description: Not a Studio user, or no read access to the field }
+        '404': { description: Co-editing off for the site, or item/field not found }
+  /coedit/updates:
+    post:
+      tags: [Co-editing]
+      summary: Store one update of a co-edited field, then relay it (#854)
+      parameters:
+        - { $ref: '#/components/parameters/SiteHeader' }
+        - { name: X-Lumi-Realtime-Session, in: header, required: false, schema: { type: string }, description: Realtime session id, so the sender is not echoed }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [doc, generation, updateId, update]
+              properties:
+                doc: { type: string }
+                generation: { type: integer, minimum: 1 }
+                updateId: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' }
+                update: { type: string, description: Base64 Yjs update }
+      responses:
+        '200': { description: 'Stored (`duplicate: true` for a repeated `updateId`)' }
+        '400': { description: '`VALIDATION`, `NOT_COEDITABLE` or `INVALID_UPDATE`' }
+        '403': { description: No update access to the field }
+        '409': { description: '`GENERATION_CHANGED` with the current `generation`' }
+        '413': { description: '`TOO_LARGE`' }
+  /coedit/checkpoint:
+    post:
+      tags: [Co-editing]
+      summary: Fold pending updates into the item with one revision (#854)
+      parameters:
+        - { $ref: '#/components/parameters/SiteHeader' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [doc]
+              properties:
+                doc: { type: string }
+      responses:
+        '200': { description: '`{ status: idle | checkpointed | generation-changed, generation, contributors? }`' }
+        '409': { description: '`CHECKPOINT_CONFLICT`: the item changed during the checkpoint; retry' }
+        '422': { description: '`VALIDATION`: the merged value fails the field rules' }

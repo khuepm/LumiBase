@@ -80,6 +80,16 @@ const DEFINITIONS = [
     owner: '#853',
     removeBy: '2027-06-30',
   },
+  {
+    key: 'co-editing',
+    description:
+      'Several people edit the same rich-text field of an item at once: live merge, remote cursors, offline edits that merge on reconnect.',
+    stage: 'dark',
+    siteToggle: true,
+    siteDefault: false,
+    owner: '#854',
+    removeBy: '2027-12-31',
+  },
   // ── Switches that predate the registry (#896) ──────────────────────────────
   // Each keeps its existing storage and its OFF site default; declaring it
   // `ga` keeps every existing site's behaviour while letting a manifest or

@@ -35,3 +35,4 @@ export * from './members';
 export * from './comments';
 export * from './activitypub';
 export * from './upgrades';
+export * from './coedit';

@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 74
-lastUpdated: 2026-12-08T06:07:47.725Z
+version: 75
+lastUpdated: 2026-12-08T06:25:57.693Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a74630bea1cf3098
+sourceHash: a3a6aa41ff56f21d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T06:07:47.725Z
-codeVerifiedHash: a74630bea1cf3098
-codeVerifiedClaims: 846
+codeVerified: 2026-12-08T06:25:57.693Z
+codeVerifiedHash: a3a6aa41ff56f21d
+codeVerifiedClaims: 852
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1441,6 +1441,29 @@ Web Push (VAPID) + realtime trong ứng dụng cho các sự kiện agent. Giớ
 | `POST` | `/api/v1/push/test` | Gửi một thông báo `test` tới site đang hoạt động (cả hai phương thức truyền tải). |
 | `POST` | `/api/v1/push/subscriptions` | Upsert một đăng ký trình duyệt: `{ endpoint, keys: { p256dh, auth } }`. |
 | `DELETE` | `/api/v1/push/subscriptions` | Xóa đăng ký theo `{ endpoint }`. |
+
+---
+
+## 9c. Cùng chỉnh sửa field
+
+Field rich-text được nhiều người sửa cùng lúc (#854). Nằm sau release flag
+`co-editing` (stage `dark`): tắt trừ khi instance đã phát hành nó (manifest,
+hoặc `LUMIBASE_RELEASE_FLAGS=co-editing=on`) và site đã bật nó bằng
+`PUT /api/v1/release-flags/site` (mọi route trả `404` khi tắt). Chỉ dành cho người dùng Studio: API key, phiên frontend và người gọi ẩn
+danh nhận `403`. Hướng dẫn đầy đủ: [Cùng chỉnh sửa field](../features/co-editing.md).
+
+`doc` là `collection/item/version|~/field/locale|~` (`formatCoEditDocKey`).
+
+| Method | Path | Mô tả |
+|--------|------|-------|
+| `GET` | `/api/v1/coedit/state?doc=&sv=` | Trạng thái tài liệu (update Yjs dạng base64), hoặc chỉ phần mà state vector `sv` còn thiếu; kèm `generation`, `stateVector`, `canEdit`, `pending` (`{ updates, bytes, overdue }`), `checkpointError` và một doc `grant` 60 giây, dùng một lần, cho phòng realtime. Cần quyền đọc field, không bị che. Người chỉ đọc nhận generation `0` cho tới khi có người được sửa field tham gia. `409 NOT_COEDITABLE` khi giá trị đã lưu vượt giới hạn cấu trúc (sửa bằng cách lưu bình thường). |
+| `POST` | `/api/v1/coedit/updates` | `{ doc, generation, updateId, update }` → `{ status, duplicate, generation, checkpointed, itemBehind, checkpointError? }`. Được lưu trước khi xác nhận và chuyển tiếp; `updateId` lặp lại chỉ được lưu một lần (`duplicate: true`). Cần quyền cập nhật field. Header `X-Lumi-Realtime-Session` tránh gửi ngược lại. `409 GENERATION_CHANGED` (kèm `generation`), `413 TOO_LARGE` (riêng nội dung đã vượt giới hạn kích thước và update làm nó lớn hơn; nếu không, tài liệu đầy sẽ được nén), `409 NOT_COEDITABLE` (giá trị đã lưu vượt giới hạn cấu trúc), `400 INVALID_UPDATE`, `422 VALIDATION` (tài liệu không chuyển được thành rich text; các luật của chính field do checkpoint kiểm tra), `429 RATE_LIMITED` (300 update mỗi người trên mỗi tài liệu mỗi phút, hoặc một lần nén khôi phục chưa tới 60 giây sau lần trước; kèm `Retry-After`). Khi update làm checkpoint tới hạn, `generation` là generation sau checkpoint đó. |
+| `POST` | `/api/v1/coedit/checkpoint` | `{ doc }`. Gộp các update đang chờ vào item (hoặc content version) cùng một revision liệt kê `contributors`. `409 CHECKPOINT_CONFLICT`, `409 CHECKPOINT_REFUSED`, `422 VALIDATION` |
+| `POST` | `/api/v1/coedit/reset` | `{ doc }`. Bỏ các update đang chờ và bắt đầu một generation mới từ giá trị đã lưu. Cần quyền cập nhật, và một tài liệu không còn lưu được mà toàn bộ update đang chờ là của bạn (hoặc admin). Được ghi vào activity log (`coedit.reset`). `409 RESET_NOT_ALLOWED` |
+
+Frame realtime trên socket studio: client `doc.join` (`{ doc, grant }`),
+`doc.leave`, `doc.awareness`; server `doc.joined`, `doc.left`, `doc.update`,
+`doc.reset`, `doc.awareness`, `doc.error`.
 
 ---
 

@@ -1,11 +1,11 @@
 ---
-version: 75
-lastUpdated: 2026-12-08T06:07:47.725Z
+version: 76
+lastUpdated: 2026-12-08T06:25:57.693Z
 sourceLang: en
-contentHash: a74630bea1cf3098
-codeVerified: 2026-12-08T06:07:47.725Z
-codeVerifiedHash: a74630bea1cf3098
-codeVerifiedClaims: 846
+contentHash: a3a6aa41ff56f21d
+codeVerified: 2026-12-08T06:25:57.693Z
+codeVerifiedHash: a3a6aa41ff56f21d
+codeVerifiedClaims: 852
 ---
 
 # Hono API Specification — LumiBase
@@ -1619,6 +1619,29 @@ key is a shared deployment resource. See
 | `POST` | `/api/v1/push/test` | Dispatch a one-off `test` notification to the active site (both transports). |
 | `POST` | `/api/v1/push/subscriptions` | Upsert a browser subscription: `{ endpoint, keys: { p256dh, auth } }`. |
 | `DELETE` | `/api/v1/push/subscriptions` | Remove a subscription by `{ endpoint }`. |
+
+---
+
+## 9c. Field co-editing
+
+Rich-text fields edited by several people at once (#854). Behind the release
+flag `co-editing` (stage `dark`): off unless the instance released it
+(manifest, or `LUMIBASE_RELEASE_FLAGS=co-editing=on`) and the site opted in
+with `PUT /api/v1/release-flags/site` (every route answers `404` while off). Studio users only: API keys, frontend sessions and anonymous
+callers get `403`. Full guide: [Field co-editing](../features/co-editing.md).
+
+`doc` is `collection/item/version|~/field/locale|~` (`formatCoEditDocKey`).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/v1/coedit/state?doc=&sv=` | Document state (base64 Yjs update), or only what state vector `sv` is missing; plus `generation`, `stateVector`, `canEdit`, `pending` (`{ updates, bytes, overdue }`), `checkpointError` and a 60-second, single-use doc `grant` for the realtime room. Needs unmasked read access to the field. A reader gets generation `0` until someone who may change the field joined. `409 NOT_COEDITABLE` when the stored value is over the structure limits (edit it with the normal save). |
+| `POST` | `/api/v1/coedit/updates` | `{ doc, generation, updateId, update }` → `{ status, duplicate, generation, checkpointed, itemBehind, checkpointError? }`. Stored before it is acknowledged and relayed; a repeated `updateId` is stored once (`duplicate: true`). Needs update access to the field. Header `X-Lumi-Realtime-Session` skips the echo. `409 GENERATION_CHANGED` (with `generation`), `413 TOO_LARGE` (the content alone is over the size limit and the update grows it; a full document is otherwise compacted), `409 NOT_COEDITABLE` (the stored value is over the structure limits), `400 INVALID_UPDATE`, `422 VALIDATION` (the document cannot be converted to rich text; the field's own rules are checked by the checkpoint), `429 RATE_LIMITED` (300 updates per user and document per minute, or a recovery compaction less than 60 seconds after the last one; with `Retry-After`). When the update made a checkpoint due, `generation` is the one after it. |
+| `POST` | `/api/v1/coedit/checkpoint` | `{ doc }`. Folds pending updates into the item (or content version) with one revision listing `contributors`. `409 CHECKPOINT_CONFLICT`, `409 CHECKPOINT_REFUSED`, `422 VALIDATION` |
+| `POST` | `/api/v1/coedit/reset` | `{ doc }`. Drops the pending updates and starts a new generation from the stored value. Needs update access, and a document that can no longer be saved whose pending updates are all yours (or an admin). Recorded in the activity log (`coedit.reset`). `409 RESET_NOT_ALLOWED` |
+
+Realtime frames on the studio socket: client `doc.join` (`{ doc, grant }`),
+`doc.leave`, `doc.awareness`; server `doc.joined`, `doc.left`, `doc.update`,
+`doc.reset`, `doc.awareness`, `doc.error`.
 
 ---
 

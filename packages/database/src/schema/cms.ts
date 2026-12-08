@@ -330,6 +330,12 @@ export const revisions = pgTable(
     constitutionHash: text('constitution_hash'),
     /** Source references (URLs, item ids, memory ids) used by the agent. */
     sources: jsonb('sources'),
+    /**
+     * Everyone whose edits a co-editing checkpoint folded in (#854): user ids,
+     * in first-contribution order. NULL for an ordinary save, whose author is
+     * `user_id` alone.
+     */
+    contributors: jsonb('contributors'),
     /** Agent self-reported confidence in [0, 1]. */
     confidence: real('confidence'),
     /** Veto-window staging: staged revisions are not live until committed. */

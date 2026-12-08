@@ -129,6 +129,9 @@ DECLARE
     'lumibase_import_jobs', 'lumibase_import_chunks',
     -- Studio home dashboard layouts (#691).
     'lumibase_dashboard_layouts',
+    -- Item co-editing (#854): document state and pending updates. Requests
+    -- read/write their own site only; nothing reads them across sites.
+    'lumibase_coedit_documents', 'lumibase_coedit_updates',
     -- Presigned upload claims (#993). Presign and register run on the request
     -- connection; the signed PUT (no tenant middleware) and the orphan sweep use
     -- the system connection, scoped by site_id.

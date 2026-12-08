@@ -80,6 +80,7 @@ import { presetsRouter } from './routes/presets';
 import { dashboardLayoutRouter } from './routes/dashboard-layout';
 import { pushRouter } from './routes/push';
 import { realtimeRouter } from './routes/realtime';
+import { coeditRouter } from './routes/coedit';
 import { relationsRouter } from './routes/relations';
 import { releasesRouter } from './routes/releases';
 import { rolesRouter } from './routes/roles';
@@ -171,7 +172,7 @@ const corsMiddleware = cors({
   // (content-environments Phase A). Studio and the Tauri shell are
   // cross-origin, so both must be listed or the browser hides them.
   // `Prefer`: the Copilot asks `POST /ai/chat` for `respond-async`.
-  allowHeaders: ['Authorization', 'Content-Type', 'X-Lumi-Site', 'X-Lumi-Client', 'X-Request-Id', 'X-Lumi-Share-Password', 'X-LumiBase-Refresh', 'X-Confirm-Delete', 'If-Match', 'Prefer', ...TUS_REQUEST_HEADERS],
+  allowHeaders: ['Authorization', 'Content-Type', 'X-Lumi-Site', 'X-Lumi-Client', 'X-Request-Id', 'X-Lumi-Share-Password', 'X-LumiBase-Refresh', 'X-Confirm-Delete', 'If-Match', 'Prefer', 'X-Lumi-Realtime-Session', ...TUS_REQUEST_HEADERS],
   // TUS (#704): resumable-upload clients read Location / Upload-Offset, and
   // Studio reads X-Lumi-File-Id from the completing PATCH.
   exposeHeaders: ['X-Request-Id', 'Retry-After', 'ETag', ...TUS_EXPOSE_HEADERS, 'X-Lumi-File-Id'],
@@ -441,6 +442,8 @@ api.route('/comments', commentsAdminRouter);
 api.route('/activitypub', activityPubAdminRouter);
 api.route('/activity', activityRouter);
 api.route('/realtime', realtimeRouter);
+// Field co-editing (#854): behind the `co-editing` release flag (dark, site opt-in).
+api.route('/coedit', coeditRouter);
 api.route('/push', pushRouter);
 api.route('/extensions', extensionsRouter);
 api.route('/pageviews', pageviewsRouter);
