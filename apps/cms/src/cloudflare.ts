@@ -145,7 +145,12 @@ export default Sentry.withSentry(
           .then(([{ runEnvironmentForkTick }, { environmentLimitsFromEnv }]) =>
             runEnvironmentForkTick(
               { db, keyProvider: runtime.keys, encryptionKey: (env as unknown as Bindings).ENCRYPTION_KEY },
-              { budgetMs: 25_000, limits: environmentLimitsFromEnv(env as unknown as EnvironmentLimitsEnv) },
+              {
+                budgetMs: 25_000,
+                limits: environmentLimitsFromEnv(env as unknown as EnvironmentLimitsEnv),
+                cache: runtime.cache,
+                env: env as unknown as Record<string, unknown>,
+              },
             ),
           )
           .catch(() => console.error('[environments] fork tick failed')),

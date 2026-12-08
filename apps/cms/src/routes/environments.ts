@@ -7,8 +7,8 @@
  *   DELETE /:key                           delete the environment's child site
  *   POST   /:key/retry                     resume a failed fork from its cursor
  *   POST   /:key/promote/schema            { dryRun, resolutions?, confirmRiskyChange?, migrationPlans? }
- *   POST   /:key/promote/content           { dryRun, items? }
- *   POST   /:key/merge                     { dryRun, items?, resolutions? } three-way
+ *   POST   /:key/promote/content           { dryRun, items? }  (large apply → 202, background job)
+ *   POST   /:key/merge                     { dryRun, items?, resolutions? } three-way (large apply → 202)
  *   GET    /:key/merge-runs                applied promotes / merges, newest first (summary, paged)
  *   GET    /:key/merge-runs/:id            one run with its plan and outcomes
  *   POST   /:key/merge-runs/:id/revert     undo a merge run (content only)
@@ -43,6 +43,9 @@ import { promoteSchema } from '../services/environments/schema-promote';
 import { MAX_ITEMS_PER_RUN, promoteContent } from '../services/environments/content-promote';
 import { itemServiceForRequest } from '../services/item-service-factory';
 import { mergeContent, publicMergeRun, revertMergeRun } from '../services/environments/merge';
+import { APPLY_FIRST_RUN_BUDGET_MS, applyProgress, driveApply } from '../services/environments/apply-job';
+import type { EnvironmentRow } from '../services/environments/environment-service';
+import { principalRefFromAuth } from '../services/effective-capability-service';
 import type { ContentPromoteDeps } from '../services/environments/content-promote';
 import { environmentMergeRuns } from '@lumibase/database';
 import { and, desc, eq, sql } from 'drizzle-orm';
@@ -258,12 +261,13 @@ environmentsRouter.get('/:key/merge-runs', async (c) => {
         startedBy: environmentMergeRuns.startedBy,
         startedAt: environmentMergeRuns.startedAt,
         finishedAt: environmentMergeRuns.finishedAt,
+        cursor: environmentMergeRuns.cursor,
       })
       .from(environmentMergeRuns)
       .where(and(...where))
       .orderBy(desc(environmentMergeRuns.startedAt), desc(environmentMergeRuns.id))
       .limit(query.data.limit + 1);
-    const page = rows.slice(0, query.data.limit);
+    const page = rows.slice(0, query.data.limit).map(({ cursor, ...r }) => ({ ...r, progress: applyProgress({ ...r, cursor }) }));
     const nextCursor = rows.length > query.data.limit ? page[page.length - 1]!.id : null;
     return c.json({ data: page, meta: { limit: query.data.limit, nextCursor } });
   } catch (err) {
@@ -294,12 +298,14 @@ environmentsRouter.get('/:key/merge-runs/:id', async (c) => {
         startedBy: environmentMergeRuns.startedBy,
         startedAt: environmentMergeRuns.startedAt,
         finishedAt: environmentMergeRuns.finishedAt,
+        cursor: environmentMergeRuns.cursor,
       })
       .from(environmentMergeRuns)
       .where(and(eq(environmentMergeRuns.siteId, service.originSiteId), eq(environmentMergeRuns.environmentId, env.id), eq(environmentMergeRuns.id, c.req.param('id'))))
       .limit(1);
     if (!run) return c.json({ errors: [{ code: 'NOT_FOUND', message: 'Merge run not found.' }] }, 404);
-    return c.json({ data: run });
+    const { cursor, ...rest } = run;
+    return c.json({ data: { ...rest, progress: applyProgress({ ...rest, cursor }) } });
   } catch (err) {
     return environmentError(c, err);
   }
@@ -321,20 +327,35 @@ environmentsRouter.post('/:key/promote/content', async (c) => {
   try {
     const service = environmentServiceFor(c);
     const { env } = await service.loadPair(c.req.param('key'));
-    const result = await promoteContent(
-      contentDepsFor(c),
-      env,
-      parsed.data,
-    );
+    const deps = contentDepsFor(c);
+    const result = await promoteContent(deps, env, parsed.data);
+    if (result.async) return handOff(c, deps, env, result);
     return c.json({ data: result });
   } catch (err) {
     return environmentError(c, err);
   }
 });
 
+/**
+ * A large apply answers 202 with its run id and progress; this request drives
+ * the first chunks in the background, the minute tick the rest (apply-job.ts).
+ * Follow it on `GET /:key/merge-runs/:id`.
+ */
+function handOff(c: Context<AppEnv>, deps: ContentPromoteDeps, env: EnvironmentRow, result: { mergeRunId?: string }) {
+  const runId = result.mergeRunId!;
+  runDetached(
+    c,
+    driveApply(deps, env, runId, { budgetMs: APPLY_FIRST_RUN_BUDGET_MS }).catch((err) =>
+      console.error('[environments] apply first run failed', { environmentId: env.id, mergeRunId: runId, err: formatSafeError(err) }),
+    ),
+  );
+  return c.json({ data: result }, 202);
+}
+
 function contentDepsFor(c: Context<AppEnv>): ContentPromoteDeps {
   const runtime = c.get('runtime');
   return {
+    principal: principalRefFromAuth(c.get('auth'), c.get('siteId')) ?? undefined,
     db: c.get('db'),
     systemDb: systemDbFor(c),
     userId: c.get('auth')!.userId!,
@@ -363,7 +384,9 @@ environmentsRouter.post('/:key/merge', async (c) => {
   if (!parsed.success) return validation(c, parsed.error);
   try {
     const { env } = await environmentServiceFor(c).loadPair(c.req.param('key'));
-    const result = await mergeContent(contentDepsFor(c), env, parsed.data);
+    const deps = contentDepsFor(c);
+    const result = await mergeContent(deps, env, parsed.data);
+    if (result.async) return handOff(c, deps, env, result);
     return c.json({ data: result.outcomes ? { ...result, outcomes: publicMergeRun({ outcomes: result.outcomes }).outcomes } : result });
   } catch (err) {
     return environmentError(c, err);

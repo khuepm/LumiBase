@@ -46,7 +46,7 @@ import {
   webhooks,
   type Database,
 } from '@lumibase/database';
-import type { KeyProvider } from '@lumibase/runtime';
+import type { CacheProvider, KeyProvider } from '@lumibase/runtime';
 import { nanoid } from 'nanoid';
 import { AuditLogger } from '../../modules/audit/logger';
 import { itemServiceForSystem } from '../item-service-factory';
@@ -146,16 +146,16 @@ async function saveCursor(deps: ForkDeps, env: EnvironmentRow, owner: string, cu
   const [row] = await deps.db
     .update(environments)
     .set({ forkCursor: cursor, updatedAt: deps.now?.() ?? new Date(), ...extra })
-    .where(and(eq(environments.id, env.id), eq(environments.leaseOwner, owner)))
+    .where(and(eq(environments.siteId, env.siteId), eq(environments.id, env.id), eq(environments.leaseOwner, owner)))
     .returning({ id: environments.id });
   return !!row;
 }
 
-async function release(deps: ForkDeps, envId: string, owner: string): Promise<void> {
+async function release(deps: ForkDeps, env: EnvironmentRow, owner: string): Promise<void> {
   await deps.db
     .update(environments)
     .set({ leaseOwner: null, leaseUntil: null })
-    .where(and(eq(environments.id, envId), eq(environments.leaseOwner, owner)));
+    .where(and(eq(environments.siteId, env.siteId), eq(environments.id, env.id), eq(environments.leaseOwner, owner)));
 }
 
 // ── item services ───────────────────────────────────────────────────────────
@@ -553,7 +553,7 @@ export async function runForkStep(deps: ForkDeps, environmentId: string, owner =
       return 'done';
     }
     const ok = await saveCursor(deps, env, owner, next);
-    await release(deps, env.id, owner);
+    await release(deps, env, owner);
     return ok ? 'progressed' : 'busy';
   } catch (err) {
     // A failed step leaves the cursor where it was: the job is resumable once
@@ -583,7 +583,7 @@ export async function driveFork(deps: ForkDeps, environmentId: string, budgetMs:
  */
 export async function runEnvironmentForkTick(
   deps: ForkDeps,
-  opts: { budgetMs?: number; limit?: number; limits?: EnvironmentLimits } = {},
+  opts: { budgetMs?: number; limit?: number; limits?: EnvironmentLimits; cache?: CacheProvider; env?: Record<string, unknown> } = {},
 ): Promise<number> {
   const now = deps.now?.() ?? new Date();
   const due = await deps.db
@@ -604,6 +604,16 @@ export async function runEnvironmentForkTick(
     } catch (err) {
       console.error('[environments] fork tick failed', { environmentId: id, err: err instanceof Error ? err.message : String(err) });
     }
+  }
+  // Content apply jobs (#853 follow-up) ride the same tick: resume promotes /
+  // merges whose driver ran out of budget or died (apply-job.ts).
+  const applyLeft = budget - (Date.now() - started);
+  if (applyLeft > 5_000) {
+    const { runEnvironmentApplyTick } = await import('./apply-job');
+    await runEnvironmentApplyTick(
+      { db: deps.db, keyProvider: deps.keyProvider, encryptionKey: deps.encryptionKey, cache: opts.cache, limits: opts.limits, env: opts.env },
+      { budgetMs: applyLeft - 5_000 },
+    ).catch((err: unknown) => console.error('[environments] apply tick failed', { err: err instanceof Error ? err.message : String(err) }));
   }
   // Merge-run retention rides the same tick (#853 hardening), after the fork
   // resume and only with budget left: bounded batches, cheap when nothing is due.

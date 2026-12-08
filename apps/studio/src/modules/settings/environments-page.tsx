@@ -7,12 +7,13 @@ import {
   ENVIRONMENTS_BASE,
   useEnvironmentMarker,
   useEnvironmentsEnabled,
+  type ApplyResult,
   type ContentPlan,
   type ContentScope,
   type EnvironmentView,
   type SchemaPlan,
 } from './environments-api';
-import { MergePanel, MergeRunHistory } from './environment-merge';
+import { ApplyOutcome, MergePanel, MergeRunHistory } from './environment-merge';
 
 /**
  * Settings → Environments (#853, tasks 5.5, 7.8 and 10).
@@ -144,7 +145,7 @@ function EnvironmentCard({ env }: { env: EnvironmentView }) {
   });
   const applyContent = useMutation({
     mutationFn: async () =>
-      (await client.rawRequest<{ counts: Record<string, number> }>(`${base}/promote/content`, { method: 'POST', body: JSON.stringify({ dryRun: false }) })).data,
+      (await client.rawRequest<ApplyResult>(`${base}/promote/content`, { method: 'POST', body: JSON.stringify({ dryRun: false }) })).data,
     onSuccess: () => {
       contentPlan.mutate();
       void qc.invalidateQueries({ queryKey: ['environments'] });
@@ -275,11 +276,7 @@ function EnvironmentCard({ env }: { env: EnvironmentView }) {
               </button>
             )}
             {applyContent.data && (
-              <p className="text-xs text-muted-foreground">
-                {Object.entries(applyContent.data.counts)
-                  .map(([k, v]) => `${v} ${k}`)
-                  .join(' · ')}
-              </p>
+              <ApplyOutcome base={base} result={applyContent.data} onDone={() => void qc.invalidateQueries({ queryKey: ['environments'] })} />
             )}
             {applyContent.error && <p role="alert" className="text-xs text-destructive">{errorMessage(applyContent.error)}</p>}
           </section>

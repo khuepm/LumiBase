@@ -13,7 +13,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 const rawRequest = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/api', () => ({ getApiClient: () => ({ rawRequest }) }));
 
-import { MergePanel, MergeRunHistory } from '../environment-merge';
+import { ApplyOutcome, MergePanel, MergeRunHistory } from '../environment-merge';
 
 const BASE = '/api/v1/environments/staging';
 
@@ -146,5 +146,32 @@ describe('Environment merge UI', () => {
     });
     wrap(<MergeRunHistory base={BASE} />);
     expect(await screen.findAllByRole('button', { name: /Undo/ })).toHaveLength(1);
+  });
+
+  it('a large apply answered 202 is followed until the run ends, then shows its counts', async () => {
+    let polls = 0;
+    rawRequest.mockImplementation(async (path: string) => {
+      if (path !== `${BASE}/merge-runs/run_big`) throw new Error(`unexpected ${path}`);
+      polls += 1;
+      return polls === 1
+        ? { data: { id: 'run_big', kind: 'content', status: 'running', counts: {}, plan: {}, error: null, startedAt: '', finishedAt: null, progress: { done: 25, total: 300 } } }
+        : { data: { id: 'run_big', kind: 'content', status: 'succeeded', counts: { promoted: 300 }, plan: {}, error: null, startedAt: '', finishedAt: '', progress: { done: 300, total: 300 } } };
+    });
+    const onDone = vi.fn();
+    wrap(<ApplyOutcome base={BASE} result={{ async: true, status: 'running', mergeRunId: 'run_big', progress: { done: 0, total: 300 } }} onDone={onDone} />);
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('25 / 300'));
+    expect(await screen.findByText('300 promoted', {}, { timeout: 5000 })).toBeTruthy();
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('a background run that failed says so; a synchronous answer shows its counts without polling', async () => {
+    rawRequest.mockResolvedValue({ data: { id: 'run_bad', kind: 'merge', status: 'failed', counts: {}, plan: {}, error: 'PRINCIPAL_DENIED: revoked', startedAt: '', finishedAt: '' } });
+    wrap(<ApplyOutcome base={BASE} result={{ async: true, mergeRunId: 'run_bad' }} />);
+    expect((await screen.findByRole('alert')).textContent).toContain('PRINCIPAL_DENIED');
+    cleanup();
+    rawRequest.mockClear();
+    wrap(<ApplyOutcome base={BASE} result={{ counts: { merged: 2 } }} />);
+    expect(screen.getByText('2 merged')).toBeTruthy();
+    expect(rawRequest).not.toHaveBeenCalled();
   });
 });

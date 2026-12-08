@@ -1239,6 +1239,40 @@ export class ItemService {
     return fields ? projectFields(expanded ?? masked as ItemRow, fields) : expanded ?? masked;
   }
 
+  /**
+   * The top-level fields the caller may read, per item, for many items of one
+   * collection in ONE query (Content Environments merge dry runs, #853). Same
+   * row rule and field mask as {@link detail}; an item the caller cannot read
+   * (or that does not exist) is absent from the map. Values are never
+   * decrypted or returned — only which keys survive the mask.
+   */
+  async readableFieldNames(collectionName: string, ids: readonly string[]): Promise<Map<string, Set<string>>> {
+    const out = new Map<string, Set<string>>();
+    if (ids.length === 0) return out;
+    const perm = await this.perm(collectionName, 'read');
+    const permClause = this.permissions?.whereFor(perm) ?? undefined;
+    const coll = await this.resolveCollection(collectionName);
+    const rows = await this.deps.db
+      .select({ id: items.id, data: items.data })
+      .from(items)
+      .where(
+        and(
+          scopeSite(items.siteId, this.deps.siteId),
+          eq(items.collectionId, coll.id),
+          inArray(items.id, [...new Set(ids)]),
+          isNull(items.deletedAt),
+          permClause,
+          publicationStateClause(this.deps.publicationState),
+        ),
+      );
+    const knownFields = (await this.schemaService.getCompiled(collectionName))?.fields.map((f) => f.name) ?? [];
+    for (const row of rows) {
+      const masked = perm && this.permissions ? this.permissions.maskItem(perm, row as unknown as ItemRow, knownFields) : row;
+      out.set(row.id, new Set(Object.keys((masked.data as Record<string, unknown> | null) ?? {})));
+    }
+    return out;
+  }
+
   async create(
     collectionName: string,
     payload: {

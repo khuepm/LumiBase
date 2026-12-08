@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, check, index, jsonb, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { boolean, check, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 import { nanoid } from 'nanoid';
 import { sites, users } from './core';
 
@@ -156,9 +156,26 @@ export const environmentMergeRuns = pgTable(
     startedBy: text('started_by').references(() => users.id, { onDelete: 'set null' }),
     startedAt: timestamp('started_at').defaultNow().notNull(),
     finishedAt: timestamp('finished_at'),
+    /**
+     * Content apply job (#853, migration 0061): ordered steps (ids, planned
+     * origin version and environment hash — never item values), the principal
+     * to re-resolve off the request, sealed merge resolutions. Null once the
+     * run ended, and for schema / revert runs.
+     */
+    job: jsonb('job'),
+    /** Index of the next step of `job`. */
+    cursor: integer('cursor').default(0).notNull(),
+    /** Merge lock token (`lumibase_environments.lease_owner`) the job writes under. */
+    lockToken: text('lock_token'),
+    /** Driver lease on the job (one driver at a time; the tick resumes expired ones). */
+    leaseOwner: text('lease_owner'),
+    leaseUntil: timestamp('lease_until'),
+    /** A chunk started writing and its outcomes are not saved yet: resume it in recovery mode. */
+    inFlight: boolean('in_flight').default(false).notNull(),
   },
   (t) => ({
     envStartedIdx: index('environment_merge_runs_env_idx').on(t.siteId, t.environmentId, t.startedAt),
+    jobIdx: index('environment_merge_runs_job_idx').on(t.status, t.leaseUntil).where(sql`${t.job} is not null`),
     kindChk: check('environment_merge_runs_kind_chk', sql`${t.kind} in ('schema', 'content', 'merge', 'revert')`),
     statusChk: check('environment_merge_runs_status_chk', sql`${t.status} in ('running', 'succeeded', 'failed', 'reverted')`),
   }),

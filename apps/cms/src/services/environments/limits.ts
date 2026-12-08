@@ -24,6 +24,7 @@ export interface EnvironmentLimitsEnv {
   ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS?: string;
   ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS?: string;
   ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS?: string;
+  ENVIRONMENTS_SYNC_APPLY_MAX_WRITES?: string;
 }
 
 export interface EnvironmentLimits {
@@ -53,6 +54,8 @@ export interface EnvironmentLimits {
   mergeUndoRetentionDays: number;
   /** Days a promote / merge / undo run row is kept at all (history). */
   mergeRunRetentionDays: number;
+  /** Writes above which a content promote / merge runs as a background job (202). */
+  syncApplyMaxWrites: number;
 }
 
 export const DEFAULT_ENVIRONMENT_LIMITS: EnvironmentLimits = {
@@ -67,6 +70,7 @@ export const DEFAULT_ENVIRONMENT_LIMITS: EnvironmentLimits = {
   mergeUndoKeepRuns: 20,
   mergeUndoRetentionDays: 30,
   mergeRunRetentionDays: 365,
+  syncApplyMaxWrites: 100,
 };
 
 function bound(raw: string | undefined, fallback: number, min: number, max: number, name: string): number {
@@ -101,6 +105,7 @@ export function environmentLimitsFromEnv(env: EnvironmentLimitsEnv | undefined):
     mergeUndoKeepRuns: bound(e.ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS, d.mergeUndoKeepRuns, 1, 10_000, 'ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS'),
     mergeUndoRetentionDays: bound(e.ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS, d.mergeUndoRetentionDays, 1, 3_650, 'ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS'),
     mergeRunRetentionDays: bound(e.ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS, d.mergeRunRetentionDays, 1, 36_500, 'ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS'),
+    syncApplyMaxWrites: bound(e.ENVIRONMENTS_SYNC_APPLY_MAX_WRITES, d.syncApplyMaxWrites, 0, 2_000, 'ENVIRONMENTS_SYNC_APPLY_MAX_WRITES'),
   };
   // A run row never goes before its undo window closes: undoing reads the row.
   out.mergeRunRetentionDays = Math.max(out.mergeRunRetentionDays, out.mergeUndoRetentionDays);

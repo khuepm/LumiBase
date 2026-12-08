@@ -50,7 +50,9 @@ import { EnvironmentError } from './errors';
 import type { EnvironmentRow } from './environment-service';
 import { collectFileIds, fileFieldsOf, rewriteFileIds, type FileFieldKind } from './file-refs';
 import { lineageMap } from './fork';
-import { acquireMergeLock, assertMergeLockHeld, releaseMergeLock, withDryRunSlot, type MergeLock } from './lock';
+import { acquireMergeLock, releaseMergeLock, withDryRunSlot, type MergeLock } from './lock';
+import { driveApply, startApply, type StartedApply } from './apply-job';
+import type { AuthenticatedPrincipalRef } from '../effective-capability-service';
 import { DEFAULT_ENVIRONMENT_LIMITS, type EnvironmentLimits } from './limits';
 import { buildSchemaPlan } from './schema-promote';
 
@@ -109,6 +111,13 @@ export interface ContentPromoteDeps {
   limits?: EnvironmentLimits;
   /** Shared counter store for the per-site dry-run bound (`c.get('runtime').cache`). */
   cache?: CacheProvider;
+  /**
+   * Who applies (persisted on the run so the tick can re-resolve it). Without
+   * it the apply always finishes inside the request (apply-job.ts).
+   */
+  principal?: AuthenticatedPrincipalRef;
+  /** Writes above which the apply becomes a background job (default {@link SYNC_APPLY_MAX_WRITES}). */
+  syncApplyMaxWrites?: number;
 }
 
 export interface Candidate {
@@ -116,6 +125,8 @@ export interface Candidate {
   id: string;
   envDeleted: boolean;
   envStatus: string;
+  /** The environment row's version: what an apply step pins (apply-job.ts). */
+  envVersion: number;
   /** Environment plaintext mapped to origin file ids. */
   data: ItemData;
   envHash: string;
@@ -185,89 +196,18 @@ export async function prepare(deps: ContentPromoteDeps, env: EnvironmentRow, opt
     .slice(0, MAX_ITEMS_PER_RUN)
     .filter((r) => !selected || selected.some((s) => s.itemId === r.id && s.collection === envCollById.get(r.collectionId)?.name));
 
-  const ids = scoped.map((r) => r.id);
-  const lineageRows = ids.length
-    ? await db
-        .select()
-        .from(environmentLineage)
-        .where(and(eq(environmentLineage.siteId, child), eq(environmentLineage.environmentId, env.id), eq(environmentLineage.kind, 'item'), inArray(environmentLineage.envRowId, ids)))
-    : [];
-  const lineageById = new Map(lineageRows.map((l) => [l.envRowId, l]));
-  const originRows = ids.length ? await db.select().from(items).where(and(eq(items.siteId, origin), inArray(items.id, ids))) : [];
-  const originById = new Map(originRows.map((r) => [r.id, r]));
-
-  // env file id → origin file id, from file lineage.
-  const originToEnvFile = await lineageMap(db, env.id, child, 'file');
-  const fileMap = new Map([...originToEnvFile].map(([o, e]) => [e, o]));
-
-  const envSvc = systemSvc(deps, child);
-  const originSvc = systemSvc(deps, origin);
-  const fieldCache = new Map<string, { fileFields: Map<string, FileFieldKind>; m2o: string[]; encrypted: Set<string>; localized: string[] }>();
-  const shapeOf = async (collectionId: string, name: string) => {
-    const hit = fieldCache.get(collectionId);
-    if (hit) return hit;
-    const fieldRows = await db.select({ name: fields.name, interface: fields.interface }).from(fields).where(and(eq(fields.siteId, child), eq(fields.collectionId, collectionId)));
-    const rels = await db.select({ manyField: relations.manyField }).from(relations).where(and(eq(relations.siteId, child), eq(relations.manyCollection, name), eq(relations.type, 'm2o')));
-    const shape = {
-      fileFields: fileFieldsOf(fieldRows),
-      m2o: rels.map((r) => r.manyField),
-      encrypted: await envSvc.encryptedFieldNames(name),
-      // Per-locale maps (Studio's `translatable-text`), merged per locale (#853 §9).
-      localized: fieldRows.filter((f) => f.interface === 'translatable-text').map((f) => f.name),
-    };
-    fieldCache.set(collectionId, shape);
-    return shape;
-  };
-
+  const { candidates: built, fileMap } = await buildCandidates(deps, env, scoped, envCollById, originCollByName);
   const candidates: Candidate[] = [];
   const planItems: ContentPlanItem[] = [];
-  for (const row of scoped) {
-    const coll = envCollById.get(row.collectionId);
-    if (!coll) continue;
-    const shape = await shapeOf(row.collectionId, coll.name);
-    const plain = await envSvc.decryptStoredData(coll.name, row.id, row.data as ItemData, row.dekWrapped ?? null);
-    const data = rewriteFileIds(plain, shape.fileFields, fileMap);
-    const env_ = await baseOf(data, shape.encrypted);
-    const o = originById.get(row.id);
-    const originAlive = o && !o.deletedAt && originCollByName.get(coll.name)?.id === o.collectionId ? o : null;
-    let originState: Candidate['origin'] = null;
-    if (originAlive) {
-      const oPlain = await originSvc.decryptStoredData(coll.name, o!.id, o!.data as ItemData, o!.dekWrapped ?? null);
-      originState = {
-        version: originAlive.version,
-        hash: (await baseOf(oPlain, shape.encrypted)).hash,
-        data: oPlain,
-        pinnedFields: Array.isArray(originAlive.pinnedFields) ? (originAlive.pinnedFields as string[]) : [],
-      };
-    } else if (o && !o.deletedAt) {
-      // Same id taken by another collection of the origin.
-      originState = { version: o.version, hash: 'other-collection', data: {}, pinnedFields: [] };
-    }
-    const lin = lineageById.get(row.id);
-    const lineage = lin
-      ? { id: lin.id, baseHash: lin.baseHash, baseSnapshot: (lin.baseSnapshot as ItemData | null) ?? null, external: lin.external }
-      : null;
-    const c: Candidate = {
-      collection: coll.name,
-      id: row.id,
-      envDeleted: !!row.deletedAt,
-      envStatus: row.status,
-      data,
-      envHash: env_.hash,
-      envSnapshot: env_.snapshot,
-      origin: originState,
-      lineage,
-      newFiles: collectFileIds(data, shape.fileFields).filter((f) => !fileMap.has(f) && ![...fileMap.values()].includes(f)),
-      m2oRefs: shape.m2o.map((f) => data[f]).filter((v): v is string => typeof v === 'string' && v.length > 0),
-      encrypted: shape.encrypted,
-      localized: shape.localized,
-    };
+  for (const c of built) {
+    const originState = c.origin;
+    const lineage = c.lineage;
     const cls = classify({ lineage, origin: originState ? { hash: originState.hash } : null, env: { hash: c.envHash, deleted: c.envDeleted } });
     let item: ContentPlanItem = { collection: c.collection, itemId: c.id, action: cls.action, reason: cls.reason };
     if ((cls.action === 'promote' || cls.action === 'create' || cls.action === 'delete') && (pending.has(c.collection) || !originCollByName.has(c.collection))) {
       item = { ...item, action: 'blocked', reason: 'SCHEMA_NOT_PROMOTED' };
     }
-    if (item.action === 'promote' || item.action === 'conflict') item.changedFields = changedFields(originState?.data ?? {}, data);
+    if (item.action === 'promote' || item.action === 'conflict') item.changedFields = changedFields(originState?.data ?? {}, c.data);
     candidates.push(c);
     planItems.push(item);
   }
@@ -303,6 +243,130 @@ export async function prepare(deps: ContentPromoteDeps, env: EnvironmentRow, opt
   return { candidates, plan: { items: planItems, counts, truncated }, fileMap, truncated };
 }
 
+type CollectionRow = typeof collections.$inferSelect;
+type ItemRowDb = typeof items.$inferSelect;
+
+/**
+ * Candidates (environment now, origin now, base) for environment rows, all in
+ * the origin's id space. Shared by the planner and the apply job, which loads
+ * each chunk fresh (apply-job.ts).
+ */
+export async function buildCandidates(
+  deps: ContentPromoteDeps,
+  env: EnvironmentRow,
+  scoped: ItemRowDb[],
+  envCollById: Map<string, CollectionRow>,
+  originCollByName: Map<string, CollectionRow>,
+): Promise<{ candidates: Candidate[]; fileMap: Map<string, string> }> {
+  const db = deps.systemDb;
+  const child = env.environmentSiteId;
+  const origin = env.siteId;
+  const ids = scoped.map((r) => r.id);
+  const lineageRows = ids.length
+    ? await db
+        .select()
+        .from(environmentLineage)
+        .where(and(eq(environmentLineage.siteId, child), eq(environmentLineage.environmentId, env.id), eq(environmentLineage.kind, 'item'), inArray(environmentLineage.envRowId, ids)))
+    : [];
+  const lineageById = new Map(lineageRows.map((l) => [l.envRowId, l]));
+  const originRows = ids.length ? await db.select().from(items).where(and(eq(items.siteId, origin), inArray(items.id, ids))) : [];
+  const originById = new Map(originRows.map((r) => [r.id, r]));
+
+  // env file id → origin file id, from file lineage.
+  const originToEnvFile = await lineageMap(db, env.id, child, 'file');
+  const fileMap = new Map([...originToEnvFile].map(([o, e]) => [e, o]));
+
+  const envSvc = systemSvc(deps, child);
+  const originSvc = systemSvc(deps, origin);
+  const fieldCache = new Map<string, { fileFields: Map<string, FileFieldKind>; m2o: string[]; encrypted: Set<string>; localized: string[] }>();
+  const shapeOf = async (collectionId: string, name: string) => {
+    const hit = fieldCache.get(collectionId);
+    if (hit) return hit;
+    const fieldRows = await db.select({ name: fields.name, interface: fields.interface }).from(fields).where(and(eq(fields.siteId, child), eq(fields.collectionId, collectionId)));
+    const rels = await db.select({ manyField: relations.manyField }).from(relations).where(and(eq(relations.siteId, child), eq(relations.manyCollection, name), eq(relations.type, 'm2o')));
+    const shape = {
+      fileFields: fileFieldsOf(fieldRows),
+      m2o: rels.map((r) => r.manyField),
+      encrypted: await envSvc.encryptedFieldNames(name),
+      // Per-locale maps (Studio's `translatable-text`), merged per locale (#853 §9).
+      localized: fieldRows.filter((f) => f.interface === 'translatable-text').map((f) => f.name),
+    };
+    fieldCache.set(collectionId, shape);
+    return shape;
+  };
+
+  const candidates: Candidate[] = [];
+  for (const row of scoped) {
+    const coll = envCollById.get(row.collectionId);
+    if (!coll) continue;
+    const shape = await shapeOf(row.collectionId, coll.name);
+    const plain = await envSvc.decryptStoredData(coll.name, row.id, row.data as ItemData, row.dekWrapped ?? null);
+    const data = rewriteFileIds(plain, shape.fileFields, fileMap);
+    const env_ = await baseOf(data, shape.encrypted);
+    const o = originById.get(row.id);
+    const originAlive = o && !o.deletedAt && originCollByName.get(coll.name)?.id === o.collectionId ? o : null;
+    let originState: Candidate['origin'] = null;
+    if (originAlive) {
+      const oPlain = await originSvc.decryptStoredData(coll.name, o!.id, o!.data as ItemData, o!.dekWrapped ?? null);
+      originState = {
+        version: originAlive.version,
+        hash: (await baseOf(oPlain, shape.encrypted)).hash,
+        data: oPlain,
+        pinnedFields: Array.isArray(originAlive.pinnedFields) ? (originAlive.pinnedFields as string[]) : [],
+      };
+    } else if (o && !o.deletedAt) {
+      // Same id taken by another collection of the origin.
+      originState = { version: o.version, hash: 'other-collection', data: {}, pinnedFields: [] };
+    }
+    const lin = lineageById.get(row.id);
+    const lineage = lin
+      ? { id: lin.id, baseHash: lin.baseHash, baseSnapshot: (lin.baseSnapshot as ItemData | null) ?? null, external: lin.external }
+      : null;
+    const c: Candidate = {
+      collection: coll.name,
+      id: row.id,
+      envDeleted: !!row.deletedAt,
+      envStatus: row.status,
+      envVersion: row.version,
+      data,
+      envHash: env_.hash,
+      envSnapshot: env_.snapshot,
+      origin: originState,
+      lineage,
+      newFiles: collectFileIds(data, shape.fileFields).filter((f) => !fileMap.has(f) && ![...fileMap.values()].includes(f)),
+      m2oRefs: shape.m2o.map((f) => data[f]).filter((v): v is string => typeof v === 'string' && v.length > 0),
+      encrypted: shape.encrypted,
+      localized: shape.localized,
+    };
+    candidates.push(c);
+  }
+  return { candidates, fileMap };
+}
+
+/** Fresh candidates for named items (one apply chunk), keyed `collection/itemId`. */
+export async function candidatesFor(
+  deps: ContentPromoteDeps,
+  env: EnvironmentRow,
+  wanted: Array<{ collection: string; itemId: string }>,
+): Promise<Map<string, Candidate>> {
+  const db = deps.systemDb;
+  const [envColls, originColls] = await Promise.all([
+    db.select().from(collections).where(eq(collections.siteId, env.environmentSiteId)),
+    db.select().from(collections).where(eq(collections.siteId, env.siteId)),
+  ]);
+  const envCollById = new Map(envColls.map((c) => [c.id, c]));
+  const originCollByName = new Map(originColls.map((c) => [c.name, c]));
+  const wantedKeys = new Set(wanted.map((w) => `${w.collection}/${w.itemId}`));
+  const rows = (
+    await db
+      .select()
+      .from(items)
+      .where(and(eq(items.siteId, env.environmentSiteId), inArray(items.id, [...new Set(wanted.map((w) => w.itemId))])))
+  ).filter((r) => wantedKeys.has(`${envCollById.get(r.collectionId)?.name}/${r.id}`));
+  const { candidates } = await buildCandidates(deps, env, rows, envCollById, originCollByName);
+  return new Map(candidates.map((c) => [`${c.collection}/${c.id}`, c]));
+}
+
 /** Creates in dependency order; references inside a cycle are written in a second pass. */
 export function orderCreates(creates: Array<{ id: string; refs: string[] }>): { order: string[]; deferred: Map<string, string[]> } {
   const ids = new Set(creates.map((c) => c.id));
@@ -336,6 +400,10 @@ export interface ContentPromoteResult {
   mergeRunId?: string;
   outcomes?: ContentOutcomeRow[];
   counts?: Record<string, number>;
+  /** The apply continues in the background (202): follow `GET /merge-runs/:id`. */
+  async?: boolean;
+  status?: 'running';
+  progress?: { done: number; total: number };
 }
 
 export async function promoteContent(deps: ContentPromoteDeps, env: EnvironmentRow, opts: ContentPromoteOptions): Promise<ContentPromoteResult> {
@@ -346,48 +414,48 @@ export async function promoteContent(deps: ContentPromoteDeps, env: EnvironmentR
   }
 
   const lock = await acquireMergeLock(deps.db, env);
-  let mergeRunId: string | null = null;
-  // Filled as items are written, so a run that stops half way (lost lock,
-  // failure) still records what it wrote.
-  const outcomes: ContentOutcomeRow[] = [];
+  let started: StartedApply;
+  let prepared: Prepared;
   try {
-    const prepared = await prepare(deps, env, opts);
-    const [run] = await deps.db
-      .insert(environmentMergeRuns)
-      .values({
-        siteId: env.siteId,
-        environmentId: env.id,
-        kind: 'content',
-        status: 'running',
-        plan: { counts: prepared.plan.counts, truncated: prepared.truncated, items: prepared.plan.items.map(({ collection, itemId, action, reason }) => ({ collection, itemId, action, reason })) },
-        startedBy: deps.userId,
-      })
-      .returning();
-    mergeRunId = run!.id;
-    await applyPlan(deps, env, prepared, mergeRunId, lock, outcomes);
-    const counts = countOutcomes(outcomes);
-    await deps.db
-      .update(environmentMergeRuns)
-      .set({ status: 'succeeded', outcomes, counts, finishedAt: new Date() })
-      .where(and(eq(environmentMergeRuns.siteId, env.siteId), eq(environmentMergeRuns.id, mergeRunId)));
-    await new AuditLogger({ db: deps.db, siteId: env.siteId }).write({
-      event: 'environment_content_promoted',
-      siteId: env.siteId,
-      metadata: { environmentId: env.id, originSiteId: env.siteId, mergeRunId, counts, truncated: prepared.truncated, actorUserId: deps.userId },
+    prepared = await prepare(deps, env, opts);
+    started = await startApply(deps, env, lock, {
+      kind: 'content',
+      prepared,
+      planSummary: { counts: prepared.plan.counts, truncated: prepared.truncated, items: prepared.plan.items.map(({ collection, itemId, action, reason }) => ({ collection, itemId, action, reason })) },
     });
-    await releaseMergeLock(deps.db, env, (counts.promoted ?? 0) + (counts.created ?? 0) + (counts.deleted ?? 0) > 0 ? { mergedAt: new Date() } : {}, lock);
-    return { dryRun: false, plan: prepared.plan, mergeRunId, outcomes, counts };
   } catch (err) {
-    if (mergeRunId) {
-      await deps.db
-        .update(environmentMergeRuns)
-        .set({ status: 'failed', outcomes, counts: countOutcomes(outcomes), error: err instanceof Error ? err.message.slice(0, 500) : 'failed', finishedAt: new Date() })
-        .where(and(eq(environmentMergeRuns.siteId, env.siteId), eq(environmentMergeRuns.id, mergeRunId)))
-        .catch(() => undefined);
-    }
     await releaseMergeLock(deps.db, env, {}, lock).catch(() => undefined);
     throw err;
   }
+  return finishOrHandOff(deps, env, lock, started, prepared.plan);
+}
+
+/**
+ * A small apply runs to the end here and answers with every outcome; a large
+ * one answers `async` and is driven by the caller in the background, then by
+ * the tick (apply-job.ts).
+ */
+export async function finishOrHandOff<P>(
+  deps: ContentPromoteDeps,
+  env: EnvironmentRow,
+  lock: MergeLock,
+  started: StartedApply,
+  plan: P,
+): Promise<{ dryRun: false; plan: P; mergeRunId: string; outcomes?: ContentOutcomeRow[]; counts?: Record<string, number>; async?: boolean; status?: 'running'; progress?: { done: number; total: number } }> {
+  if (started.async) {
+    // The lock stays with the run (its token is on the run row); this
+    // request's heartbeat stops, every chunk heartbeats it instead.
+    lock.stopHeartbeat?.();
+    return { dryRun: false, plan, mergeRunId: started.runId, async: true, status: 'running', progress: { done: 0, total: started.total } };
+  }
+  const outcome = await driveApply(deps, env, started.runId, { budgetMs: Number.POSITIVE_INFINITY, lock });
+  if (outcome !== 'done') throw new EnvironmentError('ENVIRONMENT_BUSY', 'The apply was taken over by another worker.', 409);
+  const [run] = await deps.db
+    .select({ outcomes: environmentMergeRuns.outcomes, counts: environmentMergeRuns.counts })
+    .from(environmentMergeRuns)
+    .where(and(eq(environmentMergeRuns.siteId, env.siteId), eq(environmentMergeRuns.id, started.runId)))
+    .limit(1);
+  return { dryRun: false, plan, mergeRunId: started.runId, outcomes: (run?.outcomes as ContentOutcomeRow[]) ?? [], counts: (run?.counts as Record<string, number>) ?? {} };
 }
 
 export function countOutcomes(outcomes: ReadonlyArray<{ outcome: string }>): Record<string, number> {
@@ -405,113 +473,6 @@ export function failureReason(err: unknown): string {
   if (err instanceof ItemServiceError) return err.code;
   if (err instanceof EnvironmentError) return err.code;
   return 'WRITE_FAILED';
-}
-
-export async function applyPlan(
-  deps: ContentPromoteDeps,
-  env: EnvironmentRow,
-  prepared: Prepared,
-  mergeRunId: string,
-  lock: MergeLock,
-  /** Rows are appended here as they happen (the caller keeps them if the run stops). */
-  outcomes: ContentOutcomeRow[] = [],
-): Promise<ContentOutcomeRow[]> {
-  const svc = deps.originItems({ environmentId: env.id, mergeRunId });
-  // Before every write: still our lock? (heartbeat + fence, finding 5). Outside
-  // the per-item try, so a lost lock stops the run instead of failing one item.
-  const fence = () => assertMergeLockHeld(deps.db, env, lock);
-  const byIndex = prepared.plan.items.map((p, i) => ({ p, c: prepared.candidates[i]! }));
-  const fileMap = prepared.fileMap;
-
-  // Files that exist only in the environment: register them in the origin first.
-  const neededFiles = [...new Set(byIndex.filter(({ p }) => p.action === 'promote' || p.action === 'create').flatMap(({ c }) => c.newFiles))];
-  if (neededFiles.length > 0) {
-    await fence();
-    await promoteFiles(deps, env, neededFiles, fileMap);
-  }
-  const remap = (c: Candidate) => {
-    // Re-map the env ids of files registered just now.
-    if (c.newFiles.length === 0) return c.data;
-    const swap = new Map(c.newFiles.filter((f) => fileMap.has(f)).map((f) => [f, fileMap.get(f)!]));
-    return Object.fromEntries(
-      Object.entries(c.data).map(([k, v]) => [k, typeof v === 'string' && swap.has(v) ? swap.get(v) : Array.isArray(v) ? v.map((x) => (typeof x === 'string' && swap.has(x) ? swap.get(x) : x)) : v]),
-    );
-  };
-
-  for (const { p, c } of byIndex) {
-    if (!['promote', 'create', 'delete'].includes(p.action)) {
-      outcomes.push({ collection: p.collection, itemId: p.itemId, action: p.action, outcome: p.action === 'unchanged' || p.action === 'origin-only' ? 'unchanged' : p.action === 'conflict' ? 'conflict' : p.action === 'blocked' ? 'failed' : 'skipped', reason: p.reason });
-    }
-  }
-
-  // 1. Creates, dependency order; cyclic references patched afterwards.
-  const creates = byIndex.filter(({ p }) => p.action === 'create');
-  const createById = new Map(creates.map((x) => [x.c.id, x]));
-  const { order, deferred } = orderCreates(creates.map(({ c }) => ({ id: c.id, refs: c.m2oRefs })));
-  const created = new Set<string>();
-  for (const id of order) {
-    await fence();
-    const { p, c } = createById.get(id)!;
-    const data = remap(c);
-    const deferredFields = Object.keys(data).filter((k) => typeof data[k] === 'string' && (deferred.get(id) ?? []).includes(data[k] as string));
-    const first = Object.fromEntries(Object.entries(data).filter(([k]) => !deferredFields.includes(k)));
-    try {
-      const row = (await svc.create(p.collection, { data: first, status: c.envStatus }, { fixedId: c.id })) as { version?: number };
-      created.add(id);
-      outcomes.push({ collection: p.collection, itemId: id, action: 'create', outcome: 'created', revisionId: await latestRevision(deps, env.siteId, id), versionAfter: row.version });
-      if (deferredFields.length === 0) await recordBase(deps, env, c, 'create');
-    } catch (err) {
-      outcomes.push({ collection: p.collection, itemId: id, action: 'create', outcome: 'failed', reason: failureReason(err) });
-    }
-  }
-  for (const [id, refs] of deferred) {
-    if (!created.has(id)) continue;
-    await fence();
-    const { p, c } = createById.get(id)!;
-    const data = remap(c);
-    const patch = Object.fromEntries(Object.entries(data).filter(([, v]) => typeof v === 'string' && refs.includes(v)));
-    try {
-      const row = (await svc.patch(p.collection, id, { data: patch })) as { version?: number };
-      const createdRow = outcomes.find((o) => o.itemId === id && o.action === 'create');
-      if (createdRow) createdRow.versionAfter = row.version;
-      await recordBase(deps, env, c, 'create');
-    } catch (err) {
-      const row = outcomes.find((o) => o.itemId === id && o.action === 'create');
-      if (row) Object.assign(row, { outcome: 'failed', reason: `CYCLE_PATCH_${failureReason(err)}` });
-    }
-  }
-
-  // 2. Updates with the plan's origin version as precondition.
-  for (const { p, c } of byIndex.filter(({ p }) => p.action === 'promote')) {
-    await fence();
-    const data = remap(c);
-    const cleared = Object.fromEntries(Object.keys(c.origin?.data ?? {}).filter((k) => !(k in data)).map((k) => [k, null]));
-    try {
-      const row = (await svc.patch(p.collection, c.id, { data: { ...cleared, ...data } }, { expectedVersions: [c.origin!.version] })) as { version?: number };
-      outcomes.push({ collection: p.collection, itemId: c.id, action: 'promote', outcome: 'promoted', revisionId: await latestRevision(deps, env.siteId, c.id), versionAfter: row.version });
-      await recordBase(deps, env, c, 'promote');
-    } catch (err) {
-      const reason = failureReason(err);
-      outcomes.push({ collection: p.collection, itemId: c.id, action: 'promote', outcome: reason === 'PRECONDITION_FAILED' ? 'conflict' : 'failed', reason: reason === 'PRECONDITION_FAILED' ? 'ORIGIN_CHANGED' : reason });
-    }
-  }
-
-  // 3. Deletes: soft delete, only while the origin is still at the planned version.
-  for (const { p, c } of byIndex.filter(({ p }) => p.action === 'delete')) {
-    await fence();
-    try {
-      const [now] = await deps.systemDb.select({ version: items.version }).from(items).where(and(eq(items.siteId, env.siteId), eq(items.id, c.id))).limit(1);
-      if (!now || now.version !== c.origin?.version) {
-        outcomes.push({ collection: p.collection, itemId: c.id, action: 'delete', outcome: 'conflict', reason: 'ORIGIN_CHANGED' });
-        continue;
-      }
-      await svc.softDelete(p.collection, c.id);
-      outcomes.push({ collection: p.collection, itemId: c.id, action: 'delete', outcome: 'deleted' });
-    } catch (err) {
-      outcomes.push({ collection: p.collection, itemId: c.id, action: 'delete', outcome: 'failed', reason: failureReason(err) });
-    }
-  }
-  return outcomes;
 }
 
 export async function latestRevision(deps: ContentPromoteDeps, siteId: string, itemId: string): Promise<string | null> {
@@ -548,17 +509,30 @@ export async function recordBase(deps: ContentPromoteDeps, env: EnvironmentRow, 
     .onConflictDoUpdate({ target: [environmentLineage.environmentId, environmentLineage.kind, environmentLineage.envRowId], set: { ...values, originRowId: c.id } });
 }
 
-/** Register environment-only files in the origin: metadata row, same storage object. */
-async function promoteFiles(deps: ContentPromoteDeps, env: EnvironmentRow, envFileIds: string[], fileMap: Map<string, string>): Promise<void> {
+/**
+ * Register environment-only files in the origin: metadata row, same storage
+ * object. Idempotent (a resumed apply re-runs it): the lineage row is written
+ * first and names the origin id, so a re-run reuses it instead of adding a
+ * second origin row.
+ */
+export async function promoteFiles(deps: ContentPromoteDeps, env: EnvironmentRow, envFileIds: string[], fileMap: Map<string, string>): Promise<void> {
+  if (envFileIds.length === 0) return;
   const rows = await deps.systemDb.select().from(files).where(and(eq(files.siteId, env.environmentSiteId), inArray(files.id, envFileIds)));
+  const known = await lineageMap(deps.systemDb, env.id, env.environmentSiteId, 'file');
+  const originByEnv = new Map([...known].map(([o, e]) => [e, o]));
   for (const f of rows) {
-    const originId = nanoid();
+    let originId = originByEnv.get(f.id);
+    if (!originId) {
+      const [ins] = await deps.systemDb
+        .insert(environmentLineage)
+        .values({ siteId: env.environmentSiteId, environmentId: env.id, kind: 'file', envRowId: f.id, originRowId: nanoid() })
+        .onConflictDoNothing()
+        .returning({ originRowId: environmentLineage.originRowId });
+      originId = ins?.originRowId ?? (await lineageMap(deps.systemDb, env.id, env.environmentSiteId, 'file').then((m) => [...m].find(([, e]) => e === f.id)?.[0]));
+      if (!originId) continue;
+    }
     const { id: _id, siteId: _s, folder: _folder, ...rest } = f;
-    await deps.systemDb.insert(files).values({ ...rest, id: originId, siteId: env.siteId, folder: null });
-    await deps.systemDb
-      .insert(environmentLineage)
-      .values({ siteId: env.environmentSiteId, environmentId: env.id, kind: 'file', envRowId: f.id, originRowId: originId })
-      .onConflictDoNothing();
+    await deps.systemDb.insert(files).values({ ...rest, id: originId, siteId: env.siteId, folder: null }).onConflictDoNothing();
     fileMap.set(f.id, originId);
   }
 }

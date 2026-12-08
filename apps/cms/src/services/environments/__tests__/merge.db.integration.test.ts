@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { auditLog, environmentMergeRuns, items, revisions, type Database } from '@lumibase/database';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { auditLog, environmentMergeRuns, environments, items, revisions, type Database } from '@lumibase/database';
+import { mergeContent } from '../merge';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
 import { ItemService } from '../../item-service';
 import { SchemaService } from '../../schema-service';
@@ -192,5 +193,54 @@ describe.skipIf(!hasDbIntegrationUrl)('Content Environments — three-way merge 
     const list = await h.call('GET', '/environments/undo/merge-runs');
     expect(JSON.stringify(list.json.data)).not.toContain('beforeSealed');
     expect(JSON.stringify(list.json.data)).not.toContain('"before"');
+  });
+
+  it('a dry run reads which fields the caller may see in one batch, not one detail per conflict', async () => {
+    const env = await h.fork('batch');
+    for (const id of ['hello', 'bye']) {
+      await svc(env.siteId).patch('posts', id, { data: { body: `${id}-env` } });
+      await svc(ORIGIN).patch('posts', id, { data: { body: `${id}-origin` } });
+    }
+    const detail = vi.spyOn(ItemService.prototype, 'detail');
+    const batch = vi.spyOn(ItemService.prototype, 'readableFieldNames');
+    try {
+      const dry = await merge('batch', { dryRun: true });
+      expect(dry.status).toBe(200);
+      expect(item(dry.data, 'hello').conflicts!.map((c) => c.key)).toEqual(['body']);
+      expect(item(dry.data, 'bye').conflicts!.map((c) => c.key)).toEqual(['body']);
+      expect(detail).not.toHaveBeenCalled();
+      expect(batch).toHaveBeenCalledTimes(1);
+      expect(batch.mock.calls[0]![1]).toEqual(expect.arrayContaining(['hello', 'bye']));
+    } finally {
+      detail.mockRestore();
+      batch.mockRestore();
+    }
+  });
+
+  it('a field the caller may not read shows that it differs, never its values', async () => {
+    const env = await h.fork('masked');
+    await svc(env.siteId).patch('posts', 'hello', { data: { body: 'env body', title: 'env title' } });
+    await svc(ORIGIN).patch('posts', 'hello', { data: { body: 'origin body', title: 'origin title' } });
+    const [row] = await db.select().from(environments).where(eq(environments.id, env.id));
+    const dry = await mergeContent(
+      {
+        db,
+        systemDb: db,
+        userId: ADMIN,
+        keyProvider,
+        originItems: () => {
+          const s = svc(ORIGIN);
+          // The caller's role masks everything but `title`.
+          s.readableFieldNames = async (_c, ids) => new Map(ids.map((id) => [id, new Set(['title'])]));
+          return s;
+        },
+      },
+      row!,
+      { dryRun: true },
+    );
+    const conflicts = dry.plan.items.find((i) => i.itemId === 'hello')!.conflicts!;
+    expect(conflicts.find((c) => c.key === 'body')).toMatchObject({ key: 'body', redacted: 'hidden' });
+    expect(JSON.stringify(conflicts.find((c) => c.key === 'body'))).not.toContain('origin body');
+    expect(conflicts.find((c) => c.key === 'title')).toMatchObject({ origin: 'origin title', env: 'env title' });
   });
 });
