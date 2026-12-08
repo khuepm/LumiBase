@@ -52,6 +52,12 @@ export const COEDIT_LIMITS = {
   compactEverySeconds: 600,
   /** … but always once the state passes this fraction of `maxDocBytes` (and compaction frees room). */
   compactNearLimitFraction: 0.75,
+  /**
+   * Recovery compactions (a full document, or a pending log at its cap whose
+   * checkpoint fails) of one document at most this often; an update that
+   * would need one sooner is answered `429` with `Retry-After` and resent.
+   */
+  recoveryCompactEverySeconds: 60,
   /** Deepest element nesting a document may reach (ProseMirror content is shallow). */
   maxDepth: 64,
   /** Most elements and text nodes a document may hold. */

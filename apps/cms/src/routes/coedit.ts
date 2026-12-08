@@ -103,6 +103,13 @@ function service(c: AppContext, doc?: string): CoEditService {
       const gate = await consumeRateLimit(runtime?.rateLimiter, `coedit:${siteId}:compact:${doc}`, 1, COEDIT_LIMITS.compactEverySeconds);
       return gate.status !== 'block';
     },
+    // Recovery compaction: also bounded (every editor reloads), fail-open
+    // like the rest — the size and pending caps hold either way.
+    mayRecover: async () => {
+      if (!doc) return { allowed: true };
+      const gate = await consumeRateLimit(runtime?.rateLimiter, `coedit:${siteId}:recover:${doc}`, 1, COEDIT_LIMITS.recoveryCompactEverySeconds);
+      return gate.status === 'block' ? { allowed: false, retryAfter: gate.retryAfterSeconds } : { allowed: true };
+    },
     db: c.get('db'),
     siteId,
     userId: auth!.userId!,
@@ -117,6 +124,7 @@ function service(c: AppContext, doc?: string): CoEditService {
 
 function toError(c: AppContext, err: unknown) {
   if (err instanceof CoEditError) {
+    if (err.retryAfter !== undefined) c.header('Retry-After', String(err.retryAfter));
     return fail(c, err.status, err.code, err.message, {
       ...(err.generation !== undefined ? { generation: err.generation } : {}),
       ...(err.reason ? { reason: err.reason } : {}),

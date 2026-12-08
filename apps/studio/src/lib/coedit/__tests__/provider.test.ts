@@ -41,6 +41,12 @@ class FakeServer {
   compactOnPost: { code: string; message: string } | null = null;
   /** While set, the CMS declines to co-edit the field (stored value over the structure limits). */
   notCoEditable = false;
+  /** Every POST /updates attempt, refused ones included. */
+  attempts = 0;
+  /** Simulated latency of POST /updates (ms), and the most requests ever in flight at once. */
+  latencyMs = 0;
+  inFlight = 0;
+  maxInFlight = 0;
 
   replace(value: RichTextDocument) {
     this.doc = richTextToYDoc(value);
@@ -101,6 +107,14 @@ class FakeSession implements CoEditChannel {
         };
       },
       postUpdate: async (body, sessionId) => {
+        server.attempts += 1;
+        server.inFlight += 1;
+        server.maxInFlight = Math.max(server.maxInFlight, server.inFlight);
+        try {
+          if (server.latencyMs) await new Promise((r) => setTimeout(r, server.latencyMs));
+        } finally {
+          server.inFlight -= 1;
+        }
         if (!this.online) throw offline();
         if (server.notCoEditable) throw { status: 409, body: { errors: [{ code: 'NOT_COEDITABLE', message: 'too many nodes' }] } };
         if (server.refuse) {
@@ -589,5 +603,45 @@ describe('CoEditProvider (#854)', () => {
     await settle(60);
     expect(server.posts.length).toBe(posts);
     expect(server.checkpoints).toBe(0);
+  });
+
+  // ── Backlog: flushing ────────────────────────────────────────────────────
+
+  it('typing during a 429 wait sends nothing until the time the server asked for', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    server.refuse = { status: 429, code: 'RATE_LIMITED', message: 'slow down', retryAfter: 1 };
+    a.insert(5, '!');
+    await settle(60);
+    expect(a.provider.status).toBe('throttled');
+    const attempts = server.attempts;
+    server.refuse = null;
+    for (let i = 0; i < 5; i++) {
+      a.insert(0, 'x');
+      await settle(60);
+    }
+    expect(server.attempts).toBe(attempts); // keystrokes only queue while throttled
+    await settle(1_000);
+    expect(yDocToRichText(server.doc)).toEqual(para('xxxxxhello!'));
+    // The held batch (same id), then everything typed meanwhile as one batch.
+    expect(server.attempts - attempts).toBe(2);
+    expect(a.provider.status).toBe('synced');
+  });
+
+  it('never has two requests in flight: typing, retries and a checkpoint share one send loop', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    server.latencyMs = 40;
+    for (let i = 0; i < 6; i++) {
+      a.insert(0, `${i}`);
+      await settle(10);
+    }
+    await Promise.all([a.provider.flush(), a.provider.checkpoint(), a.provider.flush()]);
+    await settle(200);
+    expect(server.maxInFlight).toBe(1);
+    expect(yDocToRichText(server.doc)).toEqual(para('543210hello'));
+    expect(new Set(server.posts).size).toBe(server.posts.length); // no batch sent twice
   });
 });

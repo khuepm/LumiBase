@@ -79,12 +79,15 @@ export class CoEditError extends Error {
       | 'CHECKPOINT_CONFLICT'
       | 'CHECKPOINT_REFUSED'
       | 'RESET_NOT_ALLOWED'
+      | 'RATE_LIMITED'
       | 'VALIDATION',
     message: string,
-    public readonly status: 400 | 403 | 404 | 409 | 413 | 422,
+    public readonly status: 400 | 403 | 404 | 409 | 413 | 422 | 429,
     public readonly generation?: number,
     /** Why a checkpoint failed, when the error reports one. */
     public readonly reason?: CheckpointFailure,
+    /** Seconds to wait before retrying (`RATE_LIMITED`). */
+    public readonly retryAfter?: number,
   ) {
     super(message);
     this.name = 'CoEditError';
@@ -96,7 +99,7 @@ class IncomingUpdateError extends CoEditError {}
 
 const asIncoming = (err: unknown): unknown =>
   err instanceof CoEditError && !(err instanceof IncomingUpdateError)
-    ? new IncomingUpdateError(err.code, err.message, err.status, err.generation, err.reason)
+    ? new IncomingUpdateError(err.code, err.message, err.status, err.generation, err.reason, err.retryAfter)
     : err;
 
 /** Run `fn`, turning a `CoEditError` it throws or rejects with into an {@link IncomingUpdateError}. */
@@ -139,6 +142,15 @@ export interface CoEditServiceDeps {
    * log is at its cap, it compacts regardless. Absent: always.
    */
   readonly mayCompact?: () => Promise<boolean>;
+  /**
+   * Whether a recovery compaction (a full document, or a pending log at its
+   * cap whose checkpoint failed) may run now. Every compaction makes every
+   * editor of the field reload, so it is rate-limited too
+   * (`recoveryCompactEverySeconds`); when refused, the update is answered
+   * `429 RATE_LIMITED` with `retryAfter` and the client sends it again
+   * later. Absent: always.
+   */
+  readonly mayRecover?: () => Promise<{ allowed: true } | { allowed: false; retryAfter: number }>;
 }
 
 /** Why a checkpoint failed, as clients see it. */
@@ -821,6 +833,18 @@ export class CoEditService {
           }
         }
       }
+      // Every compaction makes every editor reload: bounded per document.
+      const gate = (await this.deps.mayRecover?.()) ?? { allowed: true as const };
+      if (!gate.allowed) {
+        throw new CoEditError(
+          'RATE_LIMITED',
+          'This document was compacted moments ago; the change is kept and can be sent again shortly.',
+          429,
+          undefined,
+          checkpointError,
+          gate.retryAfter,
+        );
+      }
       const compacted = await this.compactNow(key, input);
       return {
         status: 'accepted',
@@ -833,9 +857,14 @@ export class CoEditService {
     }
     let checkpointed = false;
     let checkpointError: CheckpointFailure | undefined;
+    let generation = outcome.generation;
     if (outcome.due) {
       try {
-        checkpointed = (await this.checkpoint(key)).status === 'checkpointed';
+        const result = await this.checkpoint(key);
+        checkpointed = result.status === 'checkpointed';
+        // A compacting checkpoint moved the document (with this update in it)
+        // to a new generation: say so, or the client keeps sending to the old one.
+        if (checkpointed) generation = result.generation;
       } catch (err) {
         // The update is stored. The failure is reported; the pending cap
         // bounds the log, and recovery compaction keeps the document usable.
@@ -847,7 +876,7 @@ export class CoEditService {
     return {
       status: 'accepted',
       duplicate: outcome.duplicate,
-      generation: outcome.generation,
+      generation,
       checkpointed,
       itemBehind: await this.itemBehind(key),
       ...(checkpointError ? { checkpointError } : {}),

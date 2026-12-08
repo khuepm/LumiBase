@@ -6,7 +6,7 @@ import { coeditDocuments, coeditUpdates, collections, fields, items, sites, user
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
 
 /**
- * Size limits and races of field co-editing (#854
+ * Size limits, recovery compaction and races of field co-editing (#854
  * backlog), on REAL PostgreSQL. The limits are shrunk (a mutable copy of
  * `COEDIT_LIMITS`) so each bound is reached with a few bytes; each test sets
  * the ones it needs.
@@ -50,13 +50,19 @@ function permissions(onCall?: () => Promise<void>): PermissionService {
   } as unknown as PermissionService;
 }
 
-describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing backlog (limits, races) — DB integration', () => {
+describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing backlog (limits, recovery, races) — DB integration', () => {
   let db: Database;
   let itemId = '';
+  let recoverAllowed = true;
+  let recoverCalls = 0;
 
   const service = (userId: string, perms = permissions()) =>
     new CoEditService({
       mayCompact: async () => false,
+      mayRecover: async () => {
+        recoverCalls += 1;
+        return recoverAllowed ? { allowed: true } : { allowed: false, retryAfter: 42 };
+      },
       db,
       siteId: SITE,
       userId,
@@ -112,6 +118,8 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing backlog (limits, races) �
 
   beforeEach(async () => {
     Object.assign(limits.current, DEFAULTS, { maxClientsPerUpdate: 100_000 });
+    recoverAllowed = true;
+    recoverCalls = 0;
     await db.delete(sites).where(eq(sites.id, SITE));
     await db.delete(users).where(sql`${users.id} in (${ALICE}, ${BOB})`);
     await db.insert(users).values([
@@ -194,5 +202,34 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing backlog (limits, races) �
     const ydoc = createCoEditDoc();
     Y.applyUpdate(ydoc, state.state);
     expect(yDocToRichText(ydoc)).toEqual(doc('Alice says: hello!'));
+  });
+
+  // ── Recovery compaction is rate-limited ────────────────────────────────
+
+  it('rate-limits recovery compaction: 429 with retryAfter, nothing stored, then accepted when allowed', async () => {
+    const a = await replica(service(ALICE));
+    const heavy = a.history(150);
+    const probe = createCoEditDoc();
+    Y.applyUpdate(probe, Y.encodeStateAsUpdate(a.ydoc));
+    limits.current.maxDocBytes = Y.encodeStateAsUpdate(probe).byteLength - 8; // this update needs a compaction
+    recoverAllowed = false;
+    await expect(service(ALICE).apply(key(), heavy)).rejects.toMatchObject({ code: 'RATE_LIMITED', status: 429, retryAfter: 42 });
+    expect(await pendingRows()).toBe(0);
+    expect((await storedState())!.generation).toBe(1);
+    recoverAllowed = true;
+    expect(await service(ALICE).apply(key(), heavy)).toMatchObject({ status: 'accepted', generation: 2 });
+    expect(recoverCalls).toBe(2);
+  });
+
+  // ── Compaction on the due-checkpoint path ──────────────────────────────
+
+  it('returns the new generation when the due checkpoint compacted the document', async () => {
+    limits.current.checkpointPendingUpdates = 1; // every update is due
+    limits.current.compactNearLimitFraction = 0; // and every checkpoint that frees room compacts
+    const a = await replica(service(ALICE));
+    const outcome = await service(ALICE).apply(key(), a.history(40));
+    expect(outcome).toMatchObject({ status: 'accepted', checkpointed: true });
+    expect(outcome.generation).toBe((await storedState())!.generation);
+    expect(outcome.generation).toBe(2);
   });
 });

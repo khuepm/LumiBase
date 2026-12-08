@@ -380,6 +380,8 @@ export class CoEditProvider {
     this.sendAwareness();
     this.scheduleRenew(state.grantExpiresAt);
     this.backoff = 0;
+    // Reconnected: send now, unless the server itself asked to wait (429).
+    if (this.retryAfter === null) this.notBefore = 0;
     if (this.hasUnsavedEdits) void this.flush();
     else this.setStatus(this.idleStatus());
   }
@@ -396,11 +398,14 @@ export class CoEditProvider {
     this.renewTimer = this.timers.setTimeout(() => void this.sync(), delay);
   }
 
-  private scheduleRetry(fn: () => void, atLeastMs = 0): void {
+  /** Run `fn` after the (growing) backoff, at least `atLeastMs`; returns the delay. */
+  private scheduleRetry(fn: () => void, atLeastMs = 0): number {
     this.backoff = Math.min(MAX_BACKOFF_MS, this.backoff ? this.backoff * 2 : 1_000);
+    const delay = Math.max(this.backoff, atLeastMs);
     this.timers.setTimeout(() => {
       if (!this.destroyed) fn();
-    }, Math.max(this.backoff, atLeastMs));
+    }, delay);
+    return delay;
   }
 
   /**
@@ -538,8 +543,46 @@ export class CoEditProvider {
     }, ms);
   }
 
-  /** Send queued edits; resolves once the queue is empty or sending failed. */
-  async flush(): Promise<void> {
+  /** The running send loop: there is never more than one (see {@link flush}). */
+  private flushing: Promise<void> | null = null;
+  /**
+   * No update is sent before this time (ms): the server's `Retry-After`, or
+   * the backoff after a failure. Typing meanwhile only queues; the scheduled
+   * retry sends everything at once.
+   */
+  private notBefore = 0;
+  /** Leaving: one last attempt, whatever `notBefore` says. */
+  private leaving = false;
+
+  private now(): number {
+    return this.opts.now?.() ?? Date.now();
+  }
+
+  /**
+   * Send queued edits; resolves once the queue is empty or sending failed.
+   * Single-flight: a call while a loop runs joins it, so a batch is never
+   * POSTed twice at once (a flush timer, a retry, a reconnect and a checkpoint
+   * may all ask at the same time).
+   */
+  flush(): Promise<void> {
+    this.flushing ??= this.sendLoop().finally(() => {
+      this.flushing = null;
+    });
+    return this.flushing;
+  }
+
+  /** Hold sending until `ms` from now, and come back then. */
+  private holdFor(ms: number): void {
+    this.notBefore = Math.max(this.notBefore, this.now() + ms);
+  }
+
+  private async sendLoop(): Promise<void> {
+    const wait = this.notBefore - this.now();
+    if (wait > 0 && !this.leaving) {
+      // Throttled or backing off: what was typed waits for the retry already scheduled.
+      if (this.hasUnsavedEdits) this.scheduleFlush(wait);
+      return;
+    }
     while (!this.destroyed || this.hasUnsavedEdits) {
       if (!this.inflight) {
         if (this.queue.length === 0) break;
@@ -556,6 +599,7 @@ export class CoEditProvider {
         );
         if (this.inflight === batch) this.inflight = null;
         this.backoff = 0;
+        this.notBefore = 0;
         this.retryAfter = null;
         if (outcome.itemBehind !== undefined) this.itemBehind = outcome.itemBehind;
         this.blockedReason = outcome.checkpointError?.message ?? (this.itemBehind ? this.blockedReason : null);
@@ -583,7 +627,7 @@ export class CoEditProvider {
           this.blockedReason = reason ?? 'The item refuses these edits.';
           this.setStatus('blocked');
           this.emit();
-          this.scheduleRetry(() => void this.flush());
+          this.holdFor(this.scheduleRetry(() => void this.flush()));
           return;
         }
         if (status === 429) {
@@ -592,13 +636,13 @@ export class CoEditProvider {
           this.retryAfter = retryAfter ?? 5;
           this.setStatus('throttled');
           this.emit();
-          this.scheduleRetry(() => void this.flush(), this.retryAfter * 1000);
+          this.holdFor(this.scheduleRetry(() => void this.flush(), this.retryAfter * 1000));
           return;
         }
         if (!status || status >= 500) {
           // Offline or a server hiccup: keep the batch (same id) and retry.
           this.setStatus('offline');
-          this.scheduleRetry(() => void this.flush());
+          this.holdFor(this.scheduleRetry(() => void this.flush()));
           return;
         }
         if (code === 'VALIDATION' || code === 'TOO_LARGE' || code === 'INVALID_UPDATE') {
@@ -679,6 +723,7 @@ export class CoEditProvider {
     if (this.idleTimer) this.timers.clearTimeout(this.idleTimer);
     if (this.awarenessTimer) this.timers.clearTimeout(this.awarenessTimer);
     this.flushTimer = this.renewTimer = this.idleTimer = this.awarenessTimer = null;
+    this.leaving = true;
     try {
       await this.checkpoint();
     } catch {
