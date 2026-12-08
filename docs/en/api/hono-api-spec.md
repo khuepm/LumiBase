@@ -1,11 +1,11 @@
 ---
-version: 67
-lastUpdated: 2026-11-30T20:20:16.597Z
+version: 73
+lastUpdated: 2026-12-08T04:44:20.570Z
 sourceLang: en
-contentHash: 82b305dfbb5d9193
-codeVerified: 2026-11-30T20:20:16.597Z
-codeVerifiedHash: 82b305dfbb5d9193
-codeVerifiedClaims: 770
+contentHash: 594280da5d73c504
+codeVerified: 2026-12-08T04:44:20.570Z
+codeVerifiedHash: 594280da5d73c504
+codeVerifiedClaims: 784
 ---
 
 # Hono API Specification — LumiBase
@@ -1265,8 +1265,8 @@ Public (no session; signature-verified):
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/api/v1/deployments/webhook/:provider/:siteId` | Inbound status webhook (`vercel` \| `netlify`) with path tenant (works on the shared API host without `X-Lumi-Site`). `404 UNKNOWN_PROVIDER`, `400 TENANT_INVALID` / `TENANT_MISMATCH`, `401 INVALID_SIGNATURE`; otherwise `200 { data: null }`, including when the body matches no deployment |
-| `POST` | `/api/v1/deployments/webhook/:provider` | Inbound status webhook (`vercel` \| `netlify`). Tenant comes from `withTenant` (`X-Lumi-Site` or host mapping). `404 UNKNOWN_PROVIDER`, `401 INVALID_SIGNATURE`; otherwise `200 { data: null }`, including when the body matches no deployment |
+| `POST` | `/api/v1/deployments/webhook/:provider/:siteId` | Inbound status webhook (`vercel` \| `netlify`) with path tenant (works on the shared API host without `X-Lumi-Site`). `404 UNKNOWN_PROVIDER`, `400 TENANT_INVALID` / `TENANT_MISMATCH`, `401 INVALID_SIGNATURE`, `429 RATE_LIMITED` (per-IP, `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT`); otherwise `200 { data: null }`, including when the body matches no deployment |
+| `POST` | `/api/v1/deployments/webhook/:provider` | Inbound status webhook (`vercel` \| `netlify`). Tenant comes from `withTenant` (`X-Lumi-Site` or host mapping). `404 UNKNOWN_PROVIDER`, `401 INVALID_SIGNATURE`, `429 RATE_LIMITED` (per-IP, `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT`); otherwise `200 { data: null }`, including when the body matches no deployment |
 
 **Target shape** (`data` of the target routes): `{ id, provider, name, projectId, defaultBranch, productionUrl, status, createdAt, updatedAt }`.
 
@@ -1320,7 +1320,7 @@ X-Lumi-Site: <siteId>
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/api/v1/ai/chat` | Send natural-language instruction to AI Copilot |
+| `POST` | `/api/v1/ai/chat` | Send natural-language instruction to AI Copilot. `403 FORBIDDEN` before the body is read for publishable API keys, `frontend`-audience sessions, unresolved principals and roles with no permission. `429` / `503` from the per-site generation quota (below), refused before the turn is stored |
 | `GET` | `/api/v1/ai/approvals` | List pending HITL approvals |
 | `POST` | `/api/v1/ai/approvals/:id/decide` | Approve or reject a pending action |
 | `GET` | `/api/v1/ai/conversations` | List conversation history |
@@ -1345,6 +1345,8 @@ X-Lumi-Site: <siteId>
 | `POST` | `/api/v1/ai/automation/actions/:id/feedback` | Accept / override / reject the decision behind an action (admin) |
 | `POST` | `/api/v1/ai/automation/actions/:id/revert` | Restore the value before an applied action (admin) |
 | `GET` | `/api/v1/ai/automation/metrics?from=&to=` | Shadow precision and coverage in the auto-action zone (admin) |
+
+**Generation quota.** Every paid generation call other than a decision — the Copilot turn (`POST /api/v1/ai/chat`, synchronous and async), the generation skills from the Copilot, MCP `tools/call` and agent runs, `POST /api/v1/intents/compile`, `POST /api/v1/agent/constitution/compile` and the LLM judge (`POST /api/v1/agent/constitution/:id/dry-run` answers a refusal with the same `429`/`503`; in the publish gate it stays a blocking evaluator error, fail closed) — is charged to a per-site quota before the provider is called: calls per site per hour (`AI_SITE_REQUESTS_PER_HOUR`, default 300), calls per user or API key per site per hour (`AI_PRINCIPAL_REQUESTS_PER_HOUR`, default 120), calls in flight (`AI_SITE_MAX_CONCURRENT`, default 4) and estimated tokens per UTC day (`AI_SITE_TOKENS_PER_DAY`, default 5,000,000, settled with the provider-reported usage). A site may tighten them in its `aiGeneration` setting, never raise them. Over a limit → `429 AI_GENERATION_QUOTA_EXCEEDED` / `AI_GENERATION_PRINCIPAL_QUOTA_EXCEEDED` / `AI_GENERATION_CONCURRENCY_LIMITED` / `AI_GENERATION_BUDGET_EXCEEDED` with `Retry-After` (and `retryAfterSeconds` in the error); counters unavailable → `503 AI_GENERATION_QUOTA_UNAVAILABLE` (fail closed). On MCP and in agent runs the refusal is the tool result's `code`. Counters are separate from the decision quota, which is not charged here. No provider configured (`echo`): nothing is charged.
 
 **Chat request:**
 ```json
@@ -2043,7 +2045,7 @@ Public (no session; signature-verified; the site and integration are in the path
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/events` | Slack Events API: `url_verification`; `app_mention` → turn as the linked user, reply in the thread (`chat.postMessage`, bot token). Acks at once; idempotent by `event_id` |
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/commands` | Slash command → ephemeral "Working on it…", answer via `response_url` |
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/interactions` | Approve / Reject buttons → `POST /ai/approvals/:id/decide` as the clicking user's link |
-| `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/messages` | `{ userId, text, threadId? }` → synchronous Copilot result (`+ threadId`). Optional `X-Lumibase-Delivery` makes it idempotent (`409 DUPLICATE_DELIVERY`) |
+| `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/messages` | `{ userId, text, threadId? }` → synchronous Copilot result (`+ threadId`). The same signed request sent again is `409 DUPLICATE_DELIVERY`; optional `X-Lumibase-Delivery` also dedupes a retry signed again |
 | `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/approvals/:approvalId/decide` | `{ userId, decision: approved\|rejected }` → decided as the linked user |
 
 Signatures: Slack `X-Slack-Signature: v0=hex(HMAC-SHA256(secret, "v0:" + ts + ":" + body))`
@@ -2052,6 +2054,16 @@ with `X-Lumibase-Timestamp`. Both refuse a timestamp more than 300 s away.
 Errors: `401 INVALID_SIGNATURE`, `403 WRONG_WORKSPACE` (Slack `team_id` differs),
 `403 USER_NOT_LINKED` (webhook), `404 NOT_FOUND` (unknown, disabled, other-provider
 or other-site integration), `500 SECRET_UNAVAILABLE`.
+Every public chat-agent request first passes a per-client-IP limiter
+(`LUMIBASE_CHAT_AGENT_RATE_LIMIT`, default 600 req/min, keyed by IP only): over it
+the route answers `429 RATE_LIMITED` with `Retry-After` before the integration is
+loaded or its secret decrypted (skipped when the client IP is unknown; per proxy address
+behind an untrusted reverse proxy); a limiter outage follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`
+(`503 RATE_LIMIT_UNAVAILABLE` when `true`). Rejected signatures are audited per
+integration, reason and window (`LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS`, default
+300): the first and then the 10th, 100th, … rejection write a
+`chat_agent_signature_rejected` row with `metadata.rejection.count`; the metric
+`lumibase_chat_agent_signature_rejections_total` has the exact total.
 
 ---
 

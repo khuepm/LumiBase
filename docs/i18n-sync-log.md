@@ -2,6 +2,100 @@
 
 Append-only history of automated EN ⇄ VI documentation syncs. Each run records language detection, preserved content and translation actions so no source content is silently lost.
 
+## 2026-12-04T20:01:07.630Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 224
+
+Summary — up-to-date: 219, translated: 0, preserved: 0, conflicts: 0, planned: 5
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `data-model.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+| `mcp/index.md` | vi → en | source changed since last sync |
+
+---
+
+## 2026-12-04T13:45:45.379Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 224
+
+Summary — up-to-date: 219, translated: 0, preserved: 0, conflicts: 0, planned: 5
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `data-model.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+| `mcp/index.md` | vi → en | source changed since last sync |
+
+---
+
+## 2026-12-04T05:48:07.408Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 224
+
+Summary — up-to-date: 219, translated: 0, preserved: 0, conflicts: 0, planned: 5
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `data-model.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+| `mcp/index.md` | vi → en | source changed since last sync |
+
+---
+
+## 2026-12-02T12:43:32.970Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 224
+
+Summary — up-to-date: 217, translated: 0, preserved: 0, conflicts: 0, planned: 7
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `data-model.md` | en → vi | source changed since last sync |
+| `features/ai-copilot.md` | vi → en | source changed since last sync |
+| `features/chat-agent.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+| `mcp/index.md` | vi → en | source changed since last sync |
+
+---
+
+## 2026-12-02T12:40:29.268Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 224
+
+Summary — up-to-date: 217, translated: 0, preserved: 0, conflicts: 0, planned: 7
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `data-model.md` | en → vi | source changed since last sync |
+| `features/ai-copilot.md` | vi → en | source changed since last sync |
+| `features/chat-agent.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+| `mcp/index.md` | vi → en | source changed since last sync |
+
+---
+
 ## 2026-11-30T18:53:18.736Z — mode `preserve-only` (effective `preserve-only`)
 
 Engine: `claude` · API key: absent · files scanned: 224

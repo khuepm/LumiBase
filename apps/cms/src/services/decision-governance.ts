@@ -25,6 +25,7 @@ import type { UnofficialStatusCode } from 'hono/utils/http-status';
 import { z } from 'zod';
 import { AuditLogger } from '../modules/audit/logger';
 import { resolveStoredSiteFlags } from '../modules/release-flags/gate';
+import { DAY_MS, HOUR_MS, secondsUntil, takeQuotaCounters } from './quota-ledger';
 import {
   recordDecisionRefusal,
   type DecisionRefusalStore,
@@ -320,8 +321,6 @@ export class DecisionGovernanceError extends Error {
   }
 }
 
-const HOUR_MS = 3_600_000;
-const DAY_MS = 86_400_000;
 
 interface Reservation {
   reservedTokens: number;
@@ -371,80 +370,55 @@ export class DecisionQuotaLedger {
     };
     // Each key outlives its window by more than the longest deadline (120 s),
     // so a late settlement never recreates an expired key without a TTL.
-    const ttl: Record<string, number> = {
-      [keys.requests]: HOUR_MS / 1000 + 600,
-      [keys.running]: Math.ceil((this.slotWindowMs * 2) / 1000),
-      [keys.tokens]: DAY_MS / 1000 + 600,
-    };
-    const taken: Array<[string, number]> = [];
-    const undo = async () => {
-      // Best effort: a failed rollback over-counts (denies sooner), never under-counts.
-      await Promise.allSettled(taken.map(([key, by]) => this.cache.increment(key, -by, { ttl: ttl[key] })));
-    };
-    const take = async (key: string, by: number) => {
-      let value: number;
-      try {
-        value = await this.cache.increment(key, by, { ttl: ttl[key] });
-      } catch {
-        await undo();
-        throw new DecisionGovernanceError('DECISION_QUOTA_UNAVAILABLE', 'Decision quota accounting is unavailable.');
-      }
-      // `undefined > limit` and `NaN > limit` are false, so a garbage counter
-      // would admit the request. Fail closed. The bad key is not rolled back:
-      // whether it applied is unknown, and undoing it could under-count.
-      if (typeof value !== 'number' || !Number.isFinite(value)) {
-        await undo();
-        throw new DecisionGovernanceError('DECISION_QUOTA_UNAVAILABLE', 'Decision quota accounting is unavailable.');
-      }
-      taken.push([key, by]);
-      return value;
-    };
-
-    if ((await take(keys.requests, 1)) > this.quota.requestsPerHour) {
-      await undo();
-      throw new DecisionGovernanceError(
-        'DECISION_QUOTA_EXCEEDED',
-        `This site reached its limit of ${this.quota.requestsPerHour} decisions per hour.`,
-        secondsUntil(at, (hour + 1) * HOUR_MS),
-      );
-    }
-    if ((await take(keys.running, 1)) > this.quota.maxConcurrent) {
-      await undo();
-      throw new DecisionGovernanceError(
-        'DECISION_CONCURRENCY_LIMITED',
-        `This site already has ${this.quota.maxConcurrent} decisions in flight.`,
-        1,
-      );
-    }
-    if ((await take(keys.tokens, tokens)) > this.quota.budgetPerDay) {
-      await undo();
-      throw new DecisionGovernanceError(
-        'DECISION_QUOTA_EXCEEDED',
-        `This site's daily decision budget of ${this.quota.budgetPerDay} estimated tokens is used up.`,
-        secondsUntil(at, (day + 1) * DAY_MS),
-      );
-    }
-
-    const adjust = async (changes: Array<[string, number]>) => {
-      const results = await Promise.allSettled(
-        changes.filter(([, by]) => by !== 0).map(([key, by]) => this.cache.increment(key, by, { ttl: ttl[key] })),
-      );
-      if (results.some((result) => result.status === 'rejected')) {
-        console.warn('[decision] quota settlement failed; counters may over-count until the window resets');
-      }
-    };
+    const hold = await takeQuotaCounters(
+      this.cache,
+      [
+        {
+          key: keys.requests,
+          by: 1,
+          limit: this.quota.requestsPerHour,
+          ttlSeconds: HOUR_MS / 1000 + 600,
+          exceeded: () => new DecisionGovernanceError(
+            'DECISION_QUOTA_EXCEEDED',
+            `This site reached its limit of ${this.quota.requestsPerHour} decisions per hour.`,
+            secondsUntil(at, (hour + 1) * HOUR_MS),
+          ),
+        },
+        {
+          key: keys.running,
+          by: 1,
+          limit: this.quota.maxConcurrent,
+          ttlSeconds: Math.ceil((this.slotWindowMs * 2) / 1000),
+          exceeded: () => new DecisionGovernanceError(
+            'DECISION_CONCURRENCY_LIMITED',
+            `This site already has ${this.quota.maxConcurrent} decisions in flight.`,
+            1,
+          ),
+        },
+        {
+          key: keys.tokens,
+          by: tokens,
+          limit: this.quota.budgetPerDay,
+          ttlSeconds: DAY_MS / 1000 + 600,
+          exceeded: () => new DecisionGovernanceError(
+            'DECISION_QUOTA_EXCEEDED',
+            `This site's daily decision budget of ${this.quota.budgetPerDay} estimated tokens is used up.`,
+            secondsUntil(at, (day + 1) * DAY_MS),
+          ),
+        },
+      ],
+      () => new DecisionGovernanceError('DECISION_QUOTA_UNAVAILABLE', 'Decision quota accounting is unavailable.'),
+      'decision',
+    );
 
     return {
       reservedTokens: tokens,
-      release: () => adjust([[keys.requests, -1], [keys.running, -1], [keys.tokens, -tokens]]),
-      settle: (charged) => adjust([[keys.running, -1], [keys.tokens, charged - tokens]]),
+      release: () => hold.adjust([[keys.requests, -1], [keys.running, -1], [keys.tokens, -tokens]]),
+      settle: (charged) => hold.adjust([[keys.running, -1], [keys.tokens, charged - tokens]]),
     };
   }
 }
 
-function secondsUntil(now: number, at: number): number {
-  return Math.max(1, Math.ceil((at - now) / 1000));
-}
 
 // ---------------------------------------------------------------------------
 // Authorization
