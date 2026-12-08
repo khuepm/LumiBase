@@ -1,13 +1,13 @@
 ---
-version: 32
-lastUpdated: 2026-12-03T08:38:55.999Z
+version: 33
+lastUpdated: 2026-12-08T05:21:17.227Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 0c2c2741717d4118
+sourceHash: b18ba210fd21549f
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T08:38:55.999Z
-codeVerifiedHash: 0c2c2741717d4118
+codeVerified: 2026-12-08T05:21:17.227Z
+codeVerifiedHash: b18ba210fd21549f
 codeVerifiedClaims: 24
 ---
 
@@ -688,6 +688,7 @@ organization của origin). Ba bảng ghép nó với origin. Xem
 ### `lumibase_environment_merge_runs`
 - `id`, `siteId` = origin, `environmentId`, `kind` (`schema` | `content` | `merge` | `revert`), `status` (`running` | `succeeded` | `failed` | `reverted`; migration `0060`).
 - `plan` (jsonb, không kèm nội dung item), `outcomes` (jsonb `[{ collection, itemId, action, outcome, reason?, revisionId?, revert? }]`; ở merge run, `revert` giữ những gì cần cho hoàn tác: `versionAfter`, các giá trị origin bị thay — field mã hoá được niêm phong bằng key provider — và base trước đó. API không bao giờ trả nó), `counts`, `error`, `startedBy`, `startedAt`, `finishedAt`.
+- Áp dụng ở nền (migration `0061`): `job` (jsonb: các bước theo thứ tự, principal đã bắt đầu run và các giá trị merge tuỳ chỉnh được niêm phong bằng key provider; bị xoá khi run kết thúc), `cursor` (số bước đã xong), `lockToken` (khoá environment mà run đang giữ), `leaseOwner` / `leaseUntil` (worker đang chạy nó), `inFlight` (một chunk đã bắt đầu mà chưa lưu: worker kế tiếp đối chiếu từng bước với revision của chính run trước khi ghi). Partial index `environment_merge_runs_job_idx` trên `(status, leaseUntil)` khi `job` có giá trị.
 
 Cả ba bảng nằm trong danh sách RLS `site_isolation`. Site con còn mang setting
 dành riêng `environment.origin` (`{ originSiteId, key }`).

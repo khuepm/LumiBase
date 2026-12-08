@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 6
-lastUpdated: 2026-12-04T20:49:13.409Z
-contentHash: 43977de8ba9b3988
-codeVerified: 2026-12-04T20:49:13.409Z
-codeVerifiedHash: 43977de8ba9b3988
+version: 7
+lastUpdated: 2026-12-08T05:21:13.215Z
+contentHash: 25de27d08cf91dbf
+codeVerified: 2026-12-08T05:21:13.215Z
+codeVerifiedHash: 25de27d08cf91dbf
 codeVerifiedClaims: 18
 ---
 
@@ -138,8 +138,13 @@ An apply is refused with `422` until:
   (`MIGRATION_PLAN_REQUIRED`).
 
 The apply runs in one transaction on the origin. **It cannot be undone.** A
-type change updates the field definition; like any schema change in LumiBase,
-it does not convert the values already stored.
+type change also converts the values already stored in the origin — items
+created there after the fork included — by the plan's strategy: `cast` (to the
+new type), `cast-integer`, `cast-float`, `cast-string`, `cast-boolean`, `keep`
+or `clear`. One value that does not convert fails the whole promote
+(`422 MIGRATION_FAILED`, with the items) and nothing is written; an unknown
+strategy is `MIGRATION_PLAN_UNSUPPORTED`. Encrypted fields accept only `keep`
+or `clear`.
 
 ## Promote content
 
@@ -176,6 +181,16 @@ name the source: `sources: [{ type: "environment", environmentId, mergeRunId }]`
 A run that stops half-way can be repeated: applied items now match their new
 base and are not written twice. One run looks at up to 2 000 items
 (`truncated: true` beyond that; run again).
+
+A small apply finishes in the request (`200` with every outcome). One with more
+than `ENVIRONMENTS_SYNC_APPLY_MAX_WRITES` writes (default 100) answers `202`
+with `{ mergeRunId, async: true, status: "running", progress }` and continues in
+the background: the request starts it, and the minute tick resumes it under a
+lease until it ends. Every step re-checks your permissions on the origin; if
+they were revoked the run fails and releases the lock. A worker that dies
+mid-chunk is resumed without writing an item twice. Follow it with
+`GET …/merge-runs/:id` (`progress: { done, total }`); the environment stays
+locked (`409 ENVIRONMENT_BUSY`) until it ends. A merge applies the same way.
 
 To bring an item the origin also changed, use the three-way merge below.
 
@@ -292,7 +307,9 @@ site's key answers `404`. No agent skill can fork or promote in this version.
 
 `DELETE /api/v1/environments/:key` deletes the child site and everything in it.
 The origin is not touched, and storage objects shared with the origin are not
-deleted.
+deleted. Inside an environment, deleting a file that came from the fork keeps
+the origin's object, and replacing its content writes the new bytes under a
+key of the environment.
 
 ## Limits of this version
 

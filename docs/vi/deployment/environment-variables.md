@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 34
-lastUpdated: 2026-12-04T21:13:55.946Z
+version: 35
+lastUpdated: 2026-12-08T05:21:17.650Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 9dcc3c1b3b0dd796
+sourceHash: 806a572f84b37895
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T21:13:55.946Z
-codeVerifiedHash: 9dcc3c1b3b0dd796
+codeVerified: 2026-12-08T05:21:17.650Z
+codeVerifiedHash: 806a572f84b37895
 codeVerifiedClaims: 112
 ---
 
@@ -334,6 +334,7 @@ Mức trần của nền tảng cho [Content Environments](../features/content-e
 | `ENVIRONMENTS_MAX_SCHEMA_ROWS_PER_FORK` | ✗ | `20000` | Số collection, field, relation, role, policy, permission, setting, webhook, flow, operation và folder một lần fork sao chép, khoảng 1–1000000. Vượt mức → `409 ENVIRONMENT_TOO_LARGE`. |
 | `ENVIRONMENTS_FORKS_PER_SITE_PER_HOUR` | ✗ | `10` | Số environment một site được tạo mỗi giờ, kể cả những cái đã xoá, khoảng 1–1000. Vượt mức → `429 ENVIRONMENT_RATE_LIMITED` kèm `Retry-After`; cũng bị từ chối khi runtime không có rate limiter (fail closed). |
 | `ENVIRONMENTS_FORKS_PER_ORGANIZATION_PER_HOUR` | ✗ | `30` | Số environment mà các site của một organization được tạo chung mỗi giờ, kể cả những cái đã xoá, khoảng 1–10000. Kiểm sau rate theo site; vượt mức → `429 ENVIRONMENT_RATE_LIMITED` (`details.scope: "organization"`) kèm `Retry-After`. |
+| `ENVIRONMENTS_SYNC_APPLY_MAX_WRITES` | ✗ | `100` | Số lần ghi mà một content promote hay merge áp dụng ngay trong request, khoảng 0–2000. Vượt mức thì lần áp dụng trả `202` và tick mỗi phút làm nốt ở nền (`0`: mọi lần áp dụng đều chạy ở nền). |
 | `ENVIRONMENTS_MAX_CONCURRENT_DRY_RUNS` | ✗ | `2` | Số dry run promote và merge chạy cùng lúc trên mỗi site gốc, khoảng 1–100. Vượt mức → `429 ENVIRONMENT_DRY_RUN_BUSY`. |
 | `ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS` | ✗ | `20` | Số merge run mỗi environment được giữ dữ liệu undo, khoảng 1–10000. Run cũ hơn không thể undo nữa (`409 NOT_REVERTIBLE`). |
 | `ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS` | ✗ | `30` | Số ngày một merge run giữ dữ liệu undo, khoảng 1–3650. Tick mỗi phút sẽ dọn, dù environment có được merge lại hay không. |

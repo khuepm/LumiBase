@@ -3,11 +3,11 @@ sourceLang: en
 translatedFrom: en
 mtEngine: manual
 syncStatus: human-translated
-version: 6
-lastUpdated: 2026-12-04T20:49:13.409Z
-sourceHash: 43977de8ba9b3988
-codeVerified: 2026-12-04T20:49:13.409Z
-codeVerifiedHash: 43977de8ba9b3988
+version: 7
+lastUpdated: 2026-12-08T05:21:13.215Z
+sourceHash: 25de27d08cf91dbf
+codeVerified: 2026-12-08T05:21:13.215Z
+codeVerifiedHash: 25de27d08cf91dbf
 codeVerifiedClaims: 18
 ---
 
@@ -139,8 +139,12 @@ Lần áp dụng bị từ chối với `422` cho tới khi:
   (`MIGRATION_PLAN_REQUIRED`).
 
 Lần áp dụng chạy trong một transaction trên origin. **Không thể hoàn tác.** Đổi
-kiểu cập nhật định nghĩa field; giống mọi thay đổi schema trong LumiBase, nó
-không chuyển đổi các giá trị đã lưu.
+kiểu còn chuyển đổi các giá trị đã lưu ở origin — kể cả item tạo ở đó sau khi
+fork — theo strategy của plan: `cast` (sang kiểu mới), `cast-integer`,
+`cast-float`, `cast-string`, `cast-boolean`, `keep` hoặc `clear`. Chỉ một giá
+trị không chuyển được là cả lần promote thất bại (`422 MIGRATION_FAILED`, kèm
+danh sách item) và không ghi gì; strategy không biết là
+`MIGRATION_PLAN_UNSUPPORTED`. Field mã hoá chỉ nhận `keep` hoặc `clear`.
 
 ## Promote nội dung
 
@@ -177,6 +181,16 @@ nguồn: `sources: [{ type: "environment", environmentId, mergeRunId }]`. Một 
 chạy dừng giữa chừng có thể chạy lại: item đã áp dụng giờ khớp base mới và
 không bị ghi hai lần. Một lần chạy xét tối đa 2 000 item (`truncated: true` nếu
 nhiều hơn; chạy lại).
+
+Lần áp dụng nhỏ xong ngay trong request (`200` kèm mọi outcome). Lần có hơn
+`ENVIRONMENTS_SYNC_APPLY_MAX_WRITES` lần ghi (mặc định 100) trả `202` với
+`{ mergeRunId, async: true, status: "running", progress }` và chạy tiếp ở nền:
+request bắt đầu nó, và tick mỗi phút tiếp tục nó dưới một lease cho tới khi
+xong. Mỗi bước kiểm lại quyền của bạn ở origin; nếu quyền đã bị thu hồi thì run
+thất bại và nhả khoá. Worker chết giữa một chunk được tiếp tục mà không ghi
+item nào hai lần. Theo dõi bằng `GET …/merge-runs/:id`
+(`progress: { done, total }`); environment bị khoá (`409 ENVIRONMENT_BUSY`)
+tới khi nó kết thúc. Merge áp dụng theo cùng cách.
 
 Để đưa một item mà origin cũng đã đổi, dùng merge ba chiều bên dưới.
 
@@ -289,7 +303,9 @@ Environment luôn được tìm dưới chính site của request; key của sit
 ## Xoá
 
 `DELETE /api/v1/environments/:key` xoá site con và mọi thứ trong đó. Origin
-không bị chạm tới, và object storage dùng chung với origin không bị xoá.
+không bị chạm tới, và object storage dùng chung với origin không bị xoá. Bên
+trong environment, xoá một file có từ lúc fork vẫn giữ object của origin, còn
+thay nội dung của nó thì ghi byte mới dưới một key của environment.
 
 ## Giới hạn của phiên bản này
 

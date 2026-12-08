@@ -1,10 +1,10 @@
 ---
-version: 34
-lastUpdated: 2026-12-04T21:13:55.946Z
+version: 35
+lastUpdated: 2026-12-08T05:21:17.650Z
 sourceLang: en
-contentHash: 9dcc3c1b3b0dd796
-codeVerified: 2026-12-04T21:13:55.946Z
-codeVerifiedHash: 9dcc3c1b3b0dd796
+contentHash: 806a572f84b37895
+codeVerified: 2026-12-08T05:21:17.650Z
+codeVerifiedHash: 806a572f84b37895
 codeVerifiedClaims: 112
 ---
 
@@ -319,6 +319,7 @@ Platform ceilings for [Content Environments](../features/content-environments.md
 | `ENVIRONMENTS_MAX_SCHEMA_ROWS_PER_FORK` | ✗ | `20000` | Collections, fields, relations, roles, policies, permissions, settings, webhooks, flows, operations and folders one fork copies, range 1–1000000. Over it → `409 ENVIRONMENT_TOO_LARGE`. |
 | `ENVIRONMENTS_FORKS_PER_SITE_PER_HOUR` | ✗ | `10` | Environments a site may create per hour, deleted ones included, range 1–1000. Over it → `429 ENVIRONMENT_RATE_LIMITED` with `Retry-After`; also refused when the runtime has no rate limiter (fails closed). |
 | `ENVIRONMENTS_FORKS_PER_ORGANIZATION_PER_HOUR` | ✗ | `30` | Environments the sites of one organization may create together per hour, deleted ones included, range 1–10000. Checked after the per-site rate; over it → `429 ENVIRONMENT_RATE_LIMITED` (`details.scope: "organization"`) with `Retry-After`. |
+| `ENVIRONMENTS_SYNC_APPLY_MAX_WRITES` | ✗ | `100` | Writes a content promote or merge applies inside the request, range 0–2000. Above it the apply answers `202` and the minute tick finishes it in the background (`0`: every apply runs in the background). |
 | `ENVIRONMENTS_MAX_CONCURRENT_DRY_RUNS` | ✗ | `2` | Promote and merge dry runs in flight per origin site, range 1–100. Over it → `429 ENVIRONMENT_DRY_RUN_BUSY`. |
 | `ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS` | ✗ | `20` | Merge runs per environment that keep their undo data, range 1–10000. Older runs can no longer be undone (`409 NOT_REVERTIBLE`). |
 | `ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS` | ✗ | `30` | Days a merge run keeps its undo data, range 1–3650. The minute tick prunes it, merged again or not. |
