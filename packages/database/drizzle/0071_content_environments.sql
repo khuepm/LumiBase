@@ -1,4 +1,4 @@
--- 0059_content_environments — environments, lineage and merge runs (#853, Phase B).
+-- 0071_content_environments — environments, lineage and merge runs (#853, Phase B).
 --
 -- Additive only: three new tables, no backfill, nothing existing altered. The
 -- feature is behind the `content-environments` release flag (dark); the tables

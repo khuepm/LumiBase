@@ -157,7 +157,7 @@ export const environmentMergeRuns = pgTable(
     startedAt: timestamp('started_at').defaultNow().notNull(),
     finishedAt: timestamp('finished_at'),
     /**
-     * Content apply job (#853, migration 0061): ordered steps (ids, planned
+     * Content apply job (#853, migration 0073): ordered steps (ids, planned
      * origin version and environment hash — never item values), the principal
      * to re-resolve off the request, sealed merge resolutions. Null once the
      * run ended, and for schema / revert runs.

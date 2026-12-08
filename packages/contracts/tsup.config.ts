@@ -15,6 +15,7 @@ export default defineConfig({
     'richtext/index': 'src/richtext/index.ts',
     'migrate/index': 'src/migrate/index.ts',
     'backend-templates/index': 'src/backend-templates/index.ts',
+    'members/index': 'src/members/index.ts',
   },
   format: ['cjs', 'esm'],
   dts: true,

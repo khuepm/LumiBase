@@ -1,11 +1,11 @@
 ---
 version: 75
-lastUpdated: 2026-12-08T05:21:13.471Z
+lastUpdated: 2026-12-08T06:07:47.725Z
 sourceLang: en
-contentHash: 4810347ca2518588
-codeVerified: 2026-12-08T05:21:13.471Z
-codeVerifiedHash: 4810347ca2518588
-codeVerifiedClaims: 796
+contentHash: a74630bea1cf3098
+codeVerified: 2026-12-08T06:07:47.725Z
+codeVerifiedHash: a74630bea1cf3098
+codeVerifiedClaims: 846
 ---
 
 # Hono API Specification — LumiBase
@@ -353,14 +353,28 @@ manifest and chosen per site. Full guide: [Release flags](../features/release-fl
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| `GET` | `/api/v1/release-flags` | member | `{ key, enabled }[]` of released flags only for the active site; site admins get every flag plus stage, `releasedBy`, `enabledBy`, `siteValue`, owner and `removeBy` |
-| `PUT` | `/api/v1/release-flags/site` | site-admin | Body `{ flags: { "<key>": true \| false \| null } }`; `null` clears the choice. `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE` |
-| `GET` | `/api/v1/release-flags/manifest` | bootstrap admin | Accepted manifest, trusted key ids, pull configuration and last pull result |
+| `GET` | `/api/v1/release-flags` | member | `{ key, enabled }[]` of released flags only for the active site; site admins get every flag plus stage, `releasedBy`, `enabledBy` (`release` / `site` / `organization` / `site-default`), `siteValue`, `organizationValue`, owner and `removeBy` |
+| `PUT` | `/api/v1/release-flags/site` | site-admin | Body `{ flags: { "<key>": true \| false \| null } }`; `null` clears the choice. Switches that predate the registry (`content-os.*`, `ai-decisions.flows`/`drift`) are written to their original settings object (`contentOs`, `aiDecisions`). `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE` |
+| `GET` | `/api/v1/orgs/{orgId}/release-flags` | org member (`org:read`) | Flags an organization can default: release state, `siteDefault`, `organizationValue`. Roles without `org:settings:write` see released flags only |
+| `PUT` | `/api/v1/orgs/{orgId}/release-flags` | org owner/admin (`org:settings:write`), person only | Body `{ flags: { "<key>": true \| false \| null } }`; `null` clears the default. A site's own choice still wins. `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE` / `NOT_ORGANIZATION_DEFAULT`; `403` for organization keys |
+| `GET` | `/api/v1/release-flags/manifest` | bootstrap admin | Accepted manifest, trusted key ids, pull configuration, last pull result in this process (`lastPull`) and the deployment-wide pull history (`pullHistory`) |
 | `PUT` | `/api/v1/release-flags/manifest` | bootstrap admin | Body `{ keyId, payload, signature }` (Ed25519 over the base64-decoded payload). `422` / `409` `MANIFEST_REJECTED` with a `reason` |
 | `POST` | `/api/v1/release-flags/manifest/pull` | bootstrap admin | Fetch from `LUMIBASE_RELEASE_MANIFEST_URL` now. `409 PULL_NOT_CONFIGURED`, `502 PULL_FAILED` |
 
 The manifest endpoints refuse API keys. A gated route answers `404 NOT_FOUND`
 while its flag is off, like an unknown route.
+
+
+### In-app upgrade
+
+A running instance cannot replace itself: these endpoints check that an upgrade is safe and ask the
+operator's deploy hook to roll the deployment. Full guide: [Upgrade operations](../operations/upgrades.md#in-app-upgrade-button).
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/system/upgrade/preflight` | bootstrap admin (no API key) | In-app upgrade preflight (#898): current and target version, `minimumSafeUpgradeVersion`, pending migrations, `migrationWarning`, who runs migrations, provider configuration, `checks[]`, `canUpgrade`, latest request |
+| `POST` | `/api/v1/system/upgrade` | bootstrap admin (no API key) | Body `{ targetVersion, backupAcknowledged: true, retry? }`. Calls the configured upgrade hook once per target version; `202` new request, `200` + `meta.idempotent` for one already recorded. `422 BACKUP_NOT_ACKNOWLEDGED`, `409 TARGET_MISMATCH` / `PREFLIGHT_FAILED` / `PREVIOUS_ATTEMPT_FAILED`, `502 UPGRADE_HOOK_FAILED`; audited at instance scope |
+| `GET` | `/api/v1/system/upgrade` | bootstrap admin (no API key) | Latest upgrade request; `completed` once the deployment reports the target version, `overdue` after 30 minutes |
 
 ### Email identity policy
 
@@ -1778,6 +1792,68 @@ Site-admin scope (`requireSiteAdmin`). Backed by the shared EmailService
 exactly one of `templateKey` or `inline: { subject, html?, text? }` `}`.
 Returns `502 DELIVERY_FAILED`, `404 NOT_FOUND` (template), or
 `503 EMAIL_NOT_CONFIGURED` (degraded mode).
+
+### Memberships & newsletters (epic #672)
+
+Guide: [features/memberships.md](../features/memberships.md). Admin routes are site-admin only (`requireSiteAdmin`) and sit on the Studio plane; Portal routes are public or need a `frontend` member session.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET/PATCH` | `/api/v1/members/settings` | Portal switch, `allowSelfSignup`, `redirectUris` (exact-match magic-link landings), `defaultNewsletterIds`, `signupCopy` per locale, `senderName` |
+| `GET/POST` | `/api/v1/members` | List (`?limit&offset&search&segmentId&filter&sort`, `{ data, meta: { total, limit, offset } }`) / create `{ email, name?, status, tierId?, tierExpiresAt?, labels?, note?, newsletterIds? }`. `409 MEMBER_EXISTS`, `400 TIER_REQUIRED` / `TIER_STATUS_MISMATCH` |
+| `GET/PATCH/DELETE` | `/api/v1/members/:id` | One member; a status/tier change re-syncs the tier policy on the member's account and bumps the permission version |
+| `PUT` | `/api/v1/members/:id/newsletters/:newsletterId` | `{ subscribed }` toggle |
+| `GET/POST` | `/api/v1/members/tiers` | Tiers (`memberCount`) / create `{ key, name, kind, prices?, currency?, benefits?, externalIds? }`; each tier gets a `member-tier:<key>` policy |
+| `PATCH/DELETE` | `/api/v1/members/tiers/:id` | Update (key and kind are immutable); delete only without members (`409 TIER_IN_USE`) |
+| `GET/PUT` | `/api/v1/members/tiers/:id/access` | Read grants of the tier policy / grant `{ collection, publishedOnly?, fields? }` (read only) |
+| `DELETE` | `/api/v1/members/tiers/:id/access/:collection` | Revoke |
+| `GET/POST` | `/api/v1/members/segments` | Saved segments with a live `count` / create `{ name, description?, filter }` |
+| `POST` | `/api/v1/members/segments/preview` | `{ filter, limit? }` → `{ count, sample }` without saving |
+| `GET/PATCH/DELETE` | `/api/v1/members/segments/:id` | One segment |
+| `GET/POST` | `/api/v1/members/newsletters` | Newsletters (`subscriberCount`) / create `{ key, name, senderEmail?, audience, subscribeOnSignup, trackOpens, trackClicks, layoutKey? }` |
+| `PATCH/DELETE` | `/api/v1/members/newsletters/:id` | Update; delete archives a newsletter that has sends |
+| `GET` | `/api/v1/members/newsletters/:id/audience` | `?segmentId` → `{ count }` |
+| `GET/POST` | `/api/v1/members/newsletters/:id/sends` | Issues / send an item `{ collection, itemId, segmentId?, publish?, compose? }` → `202`. `409 ALREADY_SENT` / `SENDER_DOMAIN_UNVERIFIED` / `NEWSLETTER_ARCHIVED`, `503 EMAIL_NOT_CONFIGURED` |
+| `GET` | `/api/v1/members/sends/:id` | Status and counters (`recipients, sent, failed, skipped, opened, clicked`) |
+| `POST` | `/api/v1/members/sends/:id/cancel` | Cancel a queued or sending issue |
+| `GET` | `/api/v1/members/sequences/templates` | `welcome`, `onboarding`, `win-back` |
+| `POST` | `/api/v1/members/sequences/from-template` | `{ template, key?, segmentId?, fromEmail?, fromName? }` → a draft sequence |
+| `GET/POST` | `/api/v1/members/sequences` | Sequences with enrolment counts / create `{ key, name, trigger, triggerOptions, steps[], status }` |
+| `GET/PATCH/DELETE` | `/api/v1/members/sequences/:id` | One sequence |
+| `GET` | `/api/v1/members/sequences/:id/enrollments` | Enrolments (`stepIndex`, `status`, `nextRunAt`, `stoppedReason`) |
+| `POST` | `/api/v1/members/sequences/:id/enroll` | `{ memberId }`; `409 SEQUENCE_NOT_ACTIVE` |
+| `POST` | `/api/v1/members/signup-card/install` | Install the `signup_card` block template (idempotent) |
+| `GET/POST` | `/api/v1/email/sending-domains` | Domains with DNS records + status / add `{ domain }` (2048-bit DKIM) |
+| `GET/DELETE` | `/api/v1/email/sending-domains/:id` | One domain |
+| `POST` | `/api/v1/email/sending-domains/:id/check` | Look up SPF / DKIM / DMARC (alignment) now |
+| `POST` | `/api/v1/email/sending-domains/:id/rotate` | Start a DKIM rotation; `409 ROTATION_IN_PROGRESS` |
+
+Member Portal (`404 PORTAL_DISABLED` until enabled):
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/portal/config?locale=` | public | Newsletters, active tiers, resolved signup copy |
+| `GET` | `/api/v1/portal/signup-card?locale=` | public | Resolved signup-card copy |
+| `POST` | `/api/v1/portal/magic-link` | public | `{ email, name?, newsletters?, redirectUri?, intent, locale? }` → `202` (anti-enumeration); `400 REDIRECT_NOT_ALLOWED`, `429 RATE_LIMITED` |
+| `POST` | `/api/v1/portal/magic-link/verify` | public | `{ token }` → `frontend` session (same shape as `/auth/login`); `400 MAGIC_LINK_INVALID`, `409 PASSWORD_LOGIN_REQUIRED` for a staff account |
+| `GET/PATCH/DELETE` | `/api/v1/portal/me` | member | Profile; `{ name?, newsletters?: { [id]: boolean }, unsubscribeAll? }`; leave |
+| `POST` | `/api/v1/portal/me/tier` | member | `{ tier, interval?, returnUrl? }` → `{ status: 'switched' }` (free tier) or `{ status: 'checkout', checkoutUrl }`; `402 PAYMENT_PROVIDER_NOT_CONFIGURED` |
+| `GET` | `/api/v1/portal/comments?collection=&item=` | reader (member session or the `public` role) | Approved comments + the reader's own held ones. `404 COMMENTS_DISABLED` unless comments are open on the collection; `404` when the caller cannot read the item (#725) |
+| `POST` | `/api/v1/portal/comments` | member; anyone when `access = 'open'` | `{ collection, itemId, body, parentId?, name?, website? }` (honeypot `website`). Screened: blocked terms, links, duplicates → `pending`. `401 MEMBERS_ONLY`, `403 PAID_MEMBERS_ONLY`, `404 PARENT_NOT_FOUND`, `429 RATE_LIMITED` |
+| `PATCH/DELETE` | `/api/v1/portal/comments/:id` | author | Edit within `editWindowMinutes` (`409 EDIT_WINDOW_CLOSED`), delete |
+| `GET` | `/api/v1/comments?status=&collection=&before=` | site-admin | Moderation queue with `flags`, `memberEmail`; `meta.counts` per status |
+| `POST` | `/api/v1/comments/moderate` | site-admin | `{ ids, status: pending \| approved \| rejected \| spam }` |
+| `DELETE` | `/api/v1/comments/:id` | site-admin | Delete (and its replies) |
+| `GET/PUT` | `/api/v1/comments/settings` | site-admin | `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes`, `anonymousPerItemHourly`, `anonymousPerSiteHourly`, `anonymousPendingCap` |
+| `GET/PUT` | `/api/v1/activitypub/settings` | site-admin | `enabled`, `baseUrl` (https origin), `handle`, `displayName`, `summary`, `iconUrl`, `collections` (`[{ collection, titleField, summaryField?, contentField?, urlTemplate, mode: summary \| full }]`), `maxFollowersPerDomain` (null = deployment default), `uncappedFollowerDomains`. Enabling creates the actor key (#724). Read-only: `followerLimit` (refusals by a follower cap), `deploymentFollowerCaps` |
+| `GET` / `DELETE` | `/api/v1/activitypub/followers[/:id]` | site-admin | Followers / remove one |
+| `POST` | `/api/v1/activitypub/sync` | site-admin | Publish pending `Create` / `Update` / `Delete` now |
+| `GET` | `/.well-known/webfinger?resource=acct:handle@host` | public | JRD pointing at the actor; `404` while disabled |
+| `GET` | `/api/ap/actor`, `/api/ap/outbox[?page=]`, `/api/ap/followers`, `/api/ap/objects/:collection/:id` | public | `application/activity+json`; `404` while disabled |
+| `POST` | `/api/ap/inbox` | HTTP Signature | Signed `Follow` / `Undo` / `Delete`; the signer must be the activity's actor. `401` otherwise, `413` over 256 KiB |
+| `GET/POST` | `/api/v1/portal/email/unsubscribe?token=` | public | Member unsubscribe. `GET` only renders a confirmation form and changes nothing (mail scanners prefetch links); `POST` is the only mutation: RFC 8058 one-click (`List-Unsubscribe=One-Click` → `200`, empty) or the form (→ confirmation page) |
+| `GET` | `/api/v1/portal/email/o?t=` | public | Open pixel (opt-in tracking) |
+| `GET` | `/api/v1/portal/email/c?t=` | public | Click redirect to the signed URL only |
 
 ---
 

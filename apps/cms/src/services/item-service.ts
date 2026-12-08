@@ -2480,9 +2480,15 @@ export class ItemService {
     return rows;
   }
 
+  /**
+   * Revision history of an item. With a principal, requires `read` on the
+   * item itself (row rule included; a trashed item's history stays readable)
+   * and field-masks each snapshot, so history never shows more than the item.
+   */
   async listRevisions(collectionName: string, itemId: string) {
     const coll = await this.resolveCollection(collectionName);
-    return this.deps.db
+    if (this.permissions) await this.assertItemAccess(collectionName, itemId, 'read', { includeDeleted: true });
+    const rows = await this.deps.db
       .select()
       .from(revisions)
       .where(
@@ -2493,6 +2499,21 @@ export class ItemService {
         ),
       )
       .orderBy(desc(revisions.createdAt));
+    if (!this.permissions) return rows;
+    return Promise.all(rows.map(async (row) => ({ ...row, delta: await this.maskRevisionDelta(collectionName, row.delta) })));
+  }
+
+  /** Field-mask the `before` / `after` snapshots of a revision delta. */
+  private async maskRevisionDelta(collectionName: string, delta: unknown): Promise<unknown> {
+    if (!delta || typeof delta !== 'object') return delta;
+    const out: Record<string, unknown> = { ...(delta as Record<string, unknown>) };
+    for (const key of ['before', 'after'] as const) {
+      const snap = out[key];
+      if (snap && typeof snap === 'object' && !Array.isArray(snap)) {
+        out[key] = await this.maskForRead(collectionName, snap as Record<string, unknown>);
+      }
+    }
+    return out;
   }
 
   async revertRevision(collectionName: string, itemId: string, revisionId: string) {
@@ -2598,6 +2619,49 @@ export class ItemService {
     const data: Record<string, unknown> = {};
     for (const key of keys) data[key] = key in snapshot ? snapshot[key] : null;
     return (await this.patch(collectionName, itemId, { data })) as ItemRow;
+  }
+
+  /**
+   * Assert the active principal may `action` this specific item: the
+   * collection-level grant AND the item-level permission rule must match a
+   * live row. Throws FORBIDDEN (403) / NOT_FOUND (404) like `detail`/`patch`.
+   * Used by side stores keyed by item (content versions) that never go
+   * through the CRUD path themselves.
+   */
+  async assertItemAccess(
+    collectionName: string,
+    id: string,
+    action: 'read' | 'update',
+    opts: { includeDeleted?: boolean } = {},
+  ): Promise<void> {
+    const perm = await this.perm(collectionName, action);
+    const permClause = this.permissions?.whereFor(perm) ?? undefined;
+    const coll = await this.resolveCollection(collectionName);
+    const [row] = await this.deps.db
+      .select({ id: items.id })
+      .from(items)
+      .where(
+        and(
+          scopeSite(items.siteId, this.deps.siteId),
+          eq(items.collectionId, coll.id),
+          eq(items.id, id),
+          opts.includeDeleted ? undefined : isNull(items.deletedAt),
+          permClause,
+        ),
+      )
+      .limit(1);
+    if (!row) throw new ItemServiceError('NOT_FOUND', `Item "${id}" not found.`, 404);
+  }
+
+  /** Throw FORBIDDEN when `data` names a field the caller may not update. */
+  async assertWritableData(collectionName: string, data: Record<string, unknown>): Promise<void> {
+    const perm = await this.perm(collectionName, 'update');
+    assertWritablePermissionFields(perm, await this.getKnownWritableFields(collectionName), data);
+  }
+
+  /** Field-mask a data object with the caller's `read` permission (public). */
+  async maskDataForRead(collectionName: string, data: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.maskForRead(collectionName, data);
   }
 
   /** Field-mask a data object with the caller's `read` permission. */

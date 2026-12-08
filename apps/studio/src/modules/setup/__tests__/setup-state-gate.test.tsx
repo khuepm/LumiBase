@@ -241,4 +241,26 @@ describe('SetupStateGate — stable error screen', () => {
 
     await waitFor(() => expect(fetchSetupStateMock).toHaveBeenCalledTimes(2));
   });
+
+  it('says the device is offline and retries once when the network is back', async () => {
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    fetchSetupStateMock.mockRejectedValueOnce(new SetupStateFetchError('network'));
+
+    renderWithClient(
+      <SetupStateGate>
+        <div>wizard</div>
+      </SetupStateGate>,
+    );
+
+    expect(await screen.findByRole('heading', { name: /offline/i })).toBeInTheDocument();
+    expect(fetchSetupStateMock).toHaveBeenCalledTimes(1);
+
+    fetchSetupStateMock.mockResolvedValue({ state: 'uninitialized', requiresSetupToken: false });
+    onLine.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+
+    expect(await screen.findByText('wizard')).toBeInTheDocument();
+    expect(fetchSetupStateMock).toHaveBeenCalledTimes(2);
+  });
 });
+

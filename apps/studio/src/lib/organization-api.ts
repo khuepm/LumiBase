@@ -41,6 +41,21 @@ export interface OrganizationApproval {
   decidedBy?: string | null;
   result?: unknown;
 }
+/** A release flag an organization may set a default for (#869 task 13). */
+export interface OrganizationReleaseFlag {
+  key: string;
+  description: string;
+  stage: 'dark' | 'beta' | 'ga';
+  /** Released on this deployment; a default only applies once it is. */
+  released: boolean;
+  releasedBy: 'env' | 'manifest' | 'stage';
+  /** What a site that never chose gets when the organization sets nothing. */
+  siteDefault: boolean;
+  /** The organization's default, `null` when none is set. */
+  organizationValue: boolean | null;
+  owner: string;
+  removeBy: string;
+}
 export function createOrganizationApi(client: Pick<LumiClient, 'rawRequest'>) {
   const root = '/api/v1/orgs';
   const at = (id: string) => `${root}/${encodeURIComponent(id)}`;
@@ -112,6 +127,17 @@ export function createOrganizationApi(client: Pick<LumiClient, 'rawRequest'>) {
         request<OrganizationKey & { token: string }>(
           `${at(id)}/keys/${encodeURIComponent(key)}/rotate`,
           'POST',
+        ),
+    },
+    releaseFlags: {
+      list: (id: string) =>
+        request<OrganizationReleaseFlag[]>(`${at(id)}/release-flags`),
+      /** `null` clears a default. */
+      save: (id: string, flags: Record<string, boolean | null>) =>
+        request<{ stored: Record<string, boolean>; flags: OrganizationReleaseFlag[] }>(
+          `${at(id)}/release-flags`,
+          'PUT',
+          { flags },
         ),
     },
     approvals: {
