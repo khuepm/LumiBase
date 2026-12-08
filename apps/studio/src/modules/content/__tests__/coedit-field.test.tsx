@@ -68,7 +68,7 @@ describe('co-edited rich-text field', () => {
       </CoEditBoundary>,
     );
     await waitFor(() => expect(screen.getByTestId('coedit-status').textContent).toBe('Saved · editing together'));
-    expect(screen.getByRole('textbox', { name: 'Body' }).textContent).toBe('shared text');
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Body' }).textContent).toBe('shared text'));
 
     await act(async () => {
       const text = (h.provider.ydoc.getXmlFragment('default').toArray()[0] as Y.XmlElement).toArray()[0] as Y.XmlText;
@@ -93,7 +93,7 @@ describe('co-edited rich-text field', () => {
       await h.replace(para('outside'));
     });
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('replaced outside the editing session'));
-    expect(screen.getByRole('textbox', { name: 'Body' }).textContent).toBe('outside');
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Body' }).textContent).toBe('outside'));
     fireEvent.click(screen.getByRole('button', { name: 'Apply my version' }));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     expect(yDocToRichText(h.provider.ydoc)).toEqual(para('one two'));
@@ -136,7 +136,7 @@ describe('co-edited rich-text field', () => {
       (h.provider as unknown as { setStatus(status: string): void }).setStatus('locked');
     });
     await waitFor(() => expect(screen.getByTestId('coedit-status').textContent).toMatch(/decide on your unsaved versions/));
-    expect(screen.getByRole('textbox', { name: 'Body' }).getAttribute('contenteditable')).toBe('false');
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Body' }).getAttribute('contenteditable')).toBe('false'));
     await act(async () => h.provider.destroy());
   });
 });
