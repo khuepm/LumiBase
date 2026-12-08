@@ -15,6 +15,7 @@
  *   - Docker / Node.js:   esbuild src/serve.ts → dist/serve.js (index.ts, no SiteRoom)
  */
 
+import type { EnvironmentLimitsEnv } from './services/environments/limits';
 import * as Sentry from '@sentry/cloudflare';
 import { createCloudflareRuntime } from '@lumibase/runtime';
 import app from './index';
@@ -159,6 +160,22 @@ export default Sentry.withSentry(
             runLocaleJobTick(localeJobDeps(db, env as unknown as Bindings), { budgetMs: 25_000 }),
           )
           .catch(() => console.error('[locale-generation] tick failed')),
+      );
+      // Resume Content Environments forks (#853), same lease guard as imports.
+      ctx.waitUntil(
+        Promise.all([import('./services/environments/fork'), import('./services/environments/limits')])
+          .then(([{ runEnvironmentForkTick }, { environmentLimitsFromEnv }]) =>
+            runEnvironmentForkTick(
+              { db, keyProvider: runtime.keys, encryptionKey: (env as unknown as Bindings).ENCRYPTION_KEY },
+              {
+                budgetMs: 25_000,
+                limits: environmentLimitsFromEnv(env as unknown as EnvironmentLimitsEnv),
+                cache: runtime.cache,
+                env: env as unknown as Record<string, unknown>,
+              },
+            ),
+          )
+          .catch(() => console.error('[environments] fork tick failed')),
       );
       // Members (epic #672): newsletter batches, sequence steps, DKIM
       // rotation — every unit claimed with a row lease, so overlap is safe.

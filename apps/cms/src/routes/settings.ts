@@ -1,12 +1,14 @@
 import { settings, scopeSite } from '@lumibase/database';
 import { and, eq } from 'drizzle-orm';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import { invalidateSiteReleaseValues } from '../modules/release-flags/service';
 import { RELEASE_FLAGS, siteSettingsKeysOf } from '../modules/release-flags/registry';
 import { redactSettingRow } from '../services/settings-redaction';
+import { assertSettingWritable, isReservedSettingKey, SettingWriteError } from '../services/settings-write-guard';
+import { environmentLimitsFromEnv, type EnvironmentLimitsEnv } from '../services/environments/limits';
 
 export const settingsRouter = new Hono<AppEnv>();
 
@@ -20,6 +22,17 @@ export const settingsRouter = new Hono<AppEnv>();
 // `services/settings-redaction.ts`).
 settingsRouter.post('*', requireSiteAdmin());
 settingsRouter.delete('*', requireSiteAdmin());
+
+// Platform-owned keys and limit tightenings: the rule lives in
+// `services/settings-write-guard.ts`, shared with every other settings writer.
+export { isReservedSettingKey };
+
+const reserved = (c: Context<AppEnv>) =>
+  c.json({ errors: [{ code: 'SETTING_RESERVED', message: 'This settings key is managed by the platform.' }] }, 403);
+
+function refused(c: Context<AppEnv>, err: SettingWriteError) {
+  return c.json({ errors: [{ code: err.code, message: err.message }] }, err.status);
+}
 
 // Secret-bearing fields are redacted for every caller. The rule is shared with
 // the `listSettings` agent skill (`services/settings-redaction.ts`, #579).
@@ -75,6 +88,12 @@ settingsRouter.post('/', async (c) => {
   const db = c.get('db');
   const body = await c.req.json();
   const input = settingSchema.parse(body);
+  try {
+    assertSettingWritable(input.key, input.value, { limits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined) });
+  } catch (err) {
+    if (err instanceof SettingWriteError) return refused(c, err);
+    throw err;
+  }
 
   const [row] = await db
     .insert(settings)
@@ -102,6 +121,7 @@ settingsRouter.post('/', async (c) => {
 
 settingsRouter.delete('/:key', async (c) => {
   const key = c.req.param('key');
+  if (isReservedSettingKey(key)) return reserved(c);
   const siteId = c.get('siteId');
   const db = c.get('db');
 

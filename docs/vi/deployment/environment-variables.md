@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 38
-lastUpdated: 2026-12-08T04:58:00.054Z
+version: 39
+lastUpdated: 2026-12-08T06:07:55.736Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e3278738494741fa
+sourceHash: c2a3e25adf1911a9
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T04:58:00.054Z
-codeVerifiedHash: e3278738494741fa
+codeVerified: 2026-12-08T06:07:55.736Z
+codeVerifiedHash: c2a3e25adf1911a9
 codeVerifiedClaims: 126
 ---
 
@@ -325,6 +325,27 @@ Import collection chạy nền (`POST /api/v1/imports`, xem [Data import](../fea
 | `IMPORT_CHUNK_SIZE` | ✗ | `500` | Số dòng ghi trong mỗi bước (tối đa `5000`). Bước nhỏ phản hồi lệnh huỷ nhanh hơn; bước lớn xong sớm hơn. |
 | `IMPORT_MAX_PENDING_JOBS` | ✗ | `100` | Số job một site được có ở trạng thái `queued` hoặc `running` cùng lúc. Upload tiếp theo nhận `429 LIMIT_EXCEEDED`. |
 | `IMPORT_MAX_PENDING_BYTES` | ✗ | `209715200` | Tổng dung lượng file đã upload, tính bằng byte, một site được có ở trạng thái `queued` hoặc `running` cùng lúc (200 MiB). Không bao giờ nhỏ hơn `IMPORT_MAX_BYTES`. Upload tiếp theo nhận `429 LIMIT_EXCEEDED`. |
+
+---
+
+## Content Environments
+
+Mức trần của nền tảng cho [Content Environments](../features/content-environments.md) (`/api/v1/environments`). Admin của site có thể hạ `maxPerSite` và `maxItemsPerFork` cho site của mình bằng các setting `environments.maxPerSite` và `environments.maxItemsPerFork` (`{ "value": n }`), không bao giờ nâng lên: giá trị vượt mức trần bị từ chối với `400 SETTING_LIMIT_EXCEEDS_PLATFORM` (và bị bỏ qua khi import config hay restore backup; hai đường này cũng không bao giờ ghi hay xoá các key `environment.*` do nền tảng sở hữu). Giá trị không hợp lệ bị bỏ qua kèm cảnh báo và mặc định được áp dụng. Các giá trị áp dụng như nhau trên Workers (binding) và Docker (biến môi trường).
+
+| Biến | Bắt buộc | Mặc định | Mô tả |
+|------|----------|----------|-------|
+| `ENVIRONMENTS_MAX_PER_SITE` | ✗ | `3` | Số environment (chưa archived) trên mỗi site gốc, khoảng 1–100. Vượt mức → `409 ENVIRONMENT_LIMIT_REACHED`. |
+| `ENVIRONMENTS_MAX_PER_ORGANIZATION` | ✗ | `20` | Số environment trên toàn bộ site của một organization (mỗi lần fork tạo một site trong đó), khoảng 1–10000. Vượt mức → `409 ENVIRONMENT_ORGANIZATION_LIMIT_REACHED`. |
+| `ENVIRONMENTS_MAX_ITEMS_PER_FORK` | ✗ | `50000` | Số item một lần fork được sao chép, khoảng 1–1000000. Vượt mức → `409 ENVIRONMENT_TOO_LARGE`. |
+| `ENVIRONMENTS_MAX_FILES_PER_FORK` | ✗ | `100000` | Số dòng metadata file một lần fork sao chép (toàn bộ, bất kể content scope), khoảng 1–10000000. Vượt mức → `409 ENVIRONMENT_TOO_LARGE`. Site có nhiều file hơn không tạo được environment cho tới khi operator nâng giá trị này. |
+| `ENVIRONMENTS_MAX_SCHEMA_ROWS_PER_FORK` | ✗ | `20000` | Số collection, field, relation, role, policy, permission, setting, webhook, flow, operation và folder một lần fork sao chép, khoảng 1–1000000. Vượt mức → `409 ENVIRONMENT_TOO_LARGE`. |
+| `ENVIRONMENTS_FORKS_PER_SITE_PER_HOUR` | ✗ | `10` | Số environment một site được tạo mỗi giờ, kể cả những cái đã xoá, khoảng 1–1000. Vượt mức → `429 ENVIRONMENT_RATE_LIMITED` kèm `Retry-After`; cũng bị từ chối khi runtime không có rate limiter (fail closed). |
+| `ENVIRONMENTS_FORKS_PER_ORGANIZATION_PER_HOUR` | ✗ | `30` | Số environment mà các site của một organization được tạo chung mỗi giờ, kể cả những cái đã xoá, khoảng 1–10000. Kiểm sau rate theo site; vượt mức → `429 ENVIRONMENT_RATE_LIMITED` (`details.scope: "organization"`) kèm `Retry-After`. |
+| `ENVIRONMENTS_SYNC_APPLY_MAX_WRITES` | ✗ | `100` | Số lần ghi mà một content promote hay merge áp dụng ngay trong request, khoảng 0–2000. Vượt mức thì lần áp dụng trả `202` và tick mỗi phút làm nốt ở nền (`0`: mọi lần áp dụng đều chạy ở nền). |
+| `ENVIRONMENTS_MAX_CONCURRENT_DRY_RUNS` | ✗ | `2` | Số dry run promote và merge chạy cùng lúc trên mỗi site gốc, khoảng 1–100. Vượt mức → `429 ENVIRONMENT_DRY_RUN_BUSY`. |
+| `ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS` | ✗ | `20` | Số merge run mỗi environment được giữ dữ liệu undo, khoảng 1–10000. Run cũ hơn không thể undo nữa (`409 NOT_REVERTIBLE`). |
+| `ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS` | ✗ | `30` | Số ngày một merge run giữ dữ liệu undo, khoảng 1–3650. Tick mỗi phút sẽ dọn, dù environment có được merge lại hay không. |
+| `ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS` | ✗ | `365` | Số ngày một run promote, merge hay hoàn tác còn nằm trong lịch sử, khoảng 1–36500; không bao giờ ngắn hơn `ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS` (được nâng lên bằng nó). Dòng cũ hơn bị tick mỗi phút xoá theo lô; run còn `running` sau 24 giờ được đánh dấu `failed` trước. Revision vẫn ghi run đó trong `sources`; audit log giữ metadata của nó. |
 
 ---
 

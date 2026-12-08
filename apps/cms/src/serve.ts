@@ -1,3 +1,4 @@
+import type { EnvironmentLimitsEnv } from './services/environments/limits';
 import { serve } from '@hono/node-server';
 import type { Server as HttpServer } from 'node:http';
 // Node-only entry: `@lumibase/runtime/node` carries `createRuntime` (which
@@ -209,6 +210,7 @@ async function main() {
   let goalDispatchTask: ScheduledTask | undefined;
   let importTask: ScheduledTask | undefined;
   let localeJobTask: ScheduledTask | undefined;
+  let environmentForkTask: ScheduledTask | undefined;
   let membersTask: ScheduledTask | undefined;
   let activityPubTask: ScheduledTask | undefined;
   let releasePullTask: ScheduledTask | undefined;
@@ -778,6 +780,34 @@ async function main() {
     ),
   );
 
+  // ── Content Environments fork (#853) ────────────────────────────────────
+  // Same shape as imports: POST /environments drives the first steps; this
+  // tick resumes forks whose lease expired. Gated data-side: a fork row only
+  // exists once the `content-environments` release flag let a site create it.
+  const { runEnvironmentForkTick } = await import('./services/environments/fork');
+  const { environmentLimitsFromEnv } = await import('./services/environments/limits');
+  environmentForkTask = cron.schedule(
+    '* * * * *',
+    leaderLockedCallback(
+      'environment-fork-resume',
+      55_000,
+      async () => {
+        await runEnvironmentForkTick(
+          { db: rotatorDb, keyProvider: runtime.keys, encryptionKey: process.env.ENCRYPTION_KEY },
+          {
+            budgetMs: 50_000,
+            limits: environmentLimitsFromEnv(process.env as unknown as EnvironmentLimitsEnv),
+            cache: runtime.cache,
+            env: process.env as Record<string, unknown>,
+          },
+        ).catch((err) => {
+          console.error('[environments] fork tick failed', formatSafeError(err));
+        });
+      },
+      lockOpts,
+    ),
+  );
+
   // ── Members (epic #672) ─────────────────────────────────────────────────
   // Newsletter batches (resume after the creating request), segment-triggered
   // sequence enrolment, due sequence steps and DKIM rotation. Leader-locked:
@@ -967,6 +997,7 @@ async function main() {
     goalDispatchTask?.stop();
     importTask?.stop();
     localeJobTask?.stop();
+    environmentForkTask?.stop();
     membersTask?.stop();
     activityPubTask?.stop();
     releasePullTask?.stop();

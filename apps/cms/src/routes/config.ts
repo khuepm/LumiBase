@@ -6,6 +6,7 @@ import { ConfigExportService } from '../services/config-export-service';
 import { ConfigImportService } from '../services/config-import-service';
 import type { ApplyMode } from '../services/config-diff';
 import type { SerializeOptions } from '../services/config-serialize';
+import { environmentLimitsFromEnv, type EnvironmentLimitsEnv } from '../services/environments/limits';
 
 /**
  * Code-First Configuration API. Export / diff / apply a site's schema config
@@ -53,6 +54,7 @@ configRouter.post('/import', async (c) => {
     db: c.get('db'),
     siteId: c.get('siteId'),
     cache: c.get('runtime')?.cache,
+    environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined),
   });
 
   let body: unknown;
