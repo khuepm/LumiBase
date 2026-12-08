@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-08T06:24:39.550Z",
+  "generatedAt": "2026-12-08T06:47:55.034Z",
   "mode": "preserve-only",
   "effectiveMode": "preserve-only",
   "engine": "claude",
@@ -8,7 +8,7 @@
     "translated": 0,
     "preserved": 0,
     "conflicts": 0,
-    "upToDate": 222,
+    "upToDate": 224,
     "planned": 4
   },
   "actions": [
@@ -386,6 +386,18 @@
     },
     {
       "rel": "architecture/decisions/adr-015-extension-isolation.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
+      "rel": "architecture/decisions/adr-854-item-co-editing.md",
       "type": "up-to-date",
       "reason": "in sync",
       "enLang": "en",
@@ -1244,6 +1256,18 @@
       "viLang": "vi",
       "sourceLocale": "vi",
       "targetLocale": "en",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
+      "rel": "features/co-editing.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
       "willTranslate": false,
       "preservedTo": null,
       "missingPlaceholders": 0
