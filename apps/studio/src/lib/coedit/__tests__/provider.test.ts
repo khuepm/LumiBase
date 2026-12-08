@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import {
   COEDIT_FRAGMENT,
@@ -176,6 +176,31 @@ afterEach(async () => {
 });
 
 describe('CoEditProvider (#854)', () => {
+  // Browsers' `setTimeout`/`clearTimeout` throw "Illegal invocation" when called
+  // as a method of another object (`{ setTimeout }.setTimeout(...)`); Node does
+  // not. Found by the two-browser e2e: the first awareness update threw.
+  it('calls the default timers unbound, as a browser requires', async () => {
+    const realSet = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    const guard = (fn: (...args: never[]) => unknown) =>
+      function (this: unknown, ...args: never[]) {
+        if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation');
+        return fn(...args);
+      };
+    vi.stubGlobal('setTimeout', guard(realSet as never));
+    vi.stubGlobal('clearTimeout', guard(realClear as never));
+    try {
+      const a = client(new FakeServer(), 'A');
+      await settle();
+      expect(() => a.provider.awareness.setLocalStateField('cursor', { anchor: 1 })).not.toThrow();
+      a.insert(0, 'x');
+      await settle();
+      expect(a.provider.status).toBe('synced');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('two editors typing at once converge, and a late joiner gets the current text', async () => {
     const server = new FakeServer();
     const a = client(server, 'A');

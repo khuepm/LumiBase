@@ -221,7 +221,12 @@ export class CoEditProvider {
   private readonly timers: NonNullable<CoEditProviderOptions['timers']>;
 
   constructor(private readonly opts: CoEditProviderOptions) {
-    this.timers = opts.timers ?? { setTimeout, clearTimeout };
+    // Unbound wrappers: a browser's `setTimeout` throws "Illegal invocation"
+    // when called as a method of another object (`this.timers.setTimeout`).
+    this.timers = opts.timers ?? {
+      setTimeout: ((handler: () => void, ms?: number) => setTimeout(handler, ms)) as typeof setTimeout,
+      clearTimeout: (id) => clearTimeout(id),
+    };
     this.ydoc = createCoEditDoc();
     this.awareness = new Awareness(this.ydoc);
     this.attach();
