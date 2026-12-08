@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 72
-lastUpdated: 2026-12-08T04:44:20.570Z
+version: 73
+lastUpdated: 2026-12-08T05:29:26.856Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 594280da5d73c504
+sourceHash: d63c50a0b77b6daa
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T04:44:20.570Z
-codeVerifiedHash: 594280da5d73c504
-codeVerifiedClaims: 784
+codeVerified: 2026-12-08T05:29:26.856Z
+codeVerifiedHash: d63c50a0b77b6daa
+codeVerifiedClaims: 828
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1530,6 +1530,68 @@ Phạm vi site-admin (`requireSiteAdmin`). Được hỗ trợ bởi EmailServic
 | `POST` | `/api/v1/email/test` | Gửi một email thử nghiệm đơn lẻ |
 
 Body `POST /api/v1/email/send`: `{ to[], cc?, replyTo?, variables?, ` và chính xác một trong `templateKey` hoặc `inline: { subject, html?, text? }` `}`. Trả về `502 DELIVERY_FAILED`, `404 NOT_FOUND` (template), hoặc `503 EMAIL_NOT_CONFIGURED` (chế độ suy giảm).
+
+### Memberships & newsletters (epic #672)
+
+Hướng dẫn: [features/memberships.md](../features/memberships.md). Route admin chỉ dành cho site-admin (`requireSiteAdmin`) và nằm trên Studio plane; route Portal là công khai hoặc cần session member `frontend`.
+
+| Phương thức | Đường dẫn | Mô tả |
+|--------|------|-------------|
+| `GET/PATCH` | `/api/v1/members/settings` | Công tắc Portal, `allowSelfSignup`, `redirectUris` (landing của magic link, khớp chính xác), `defaultNewsletterIds`, `signupCopy` theo locale, `senderName` |
+| `GET/POST` | `/api/v1/members` | Liệt kê (`?limit&offset&search&segmentId&filter&sort`, `{ data, meta: { total, limit, offset } }`) / tạo `{ email, name?, status, tierId?, tierExpiresAt?, labels?, note?, newsletterIds? }`. `409 MEMBER_EXISTS`, `400 TIER_REQUIRED` / `TIER_STATUS_MISMATCH` |
+| `GET/PATCH/DELETE` | `/api/v1/members/:id` | Một member; đổi status/tier sẽ đồng bộ lại policy của tier trên tài khoản member và tăng permission version |
+| `PUT` | `/api/v1/members/:id/newsletters/:newsletterId` | Bật tắt `{ subscribed }` |
+| `GET/POST` | `/api/v1/members/tiers` | Tier (`memberCount`) / tạo `{ key, name, kind, prices?, currency?, benefits?, externalIds? }`; mỗi tier có một policy `member-tier:<key>` |
+| `PATCH/DELETE` | `/api/v1/members/tiers/:id` | Cập nhật (key và kind không đổi được); chỉ xoá khi không còn member (`409 TIER_IN_USE`) |
+| `GET/PUT` | `/api/v1/members/tiers/:id/access` | Các grant đọc của policy tier / cấp `{ collection, publishedOnly?, fields? }` (chỉ read) |
+| `DELETE` | `/api/v1/members/tiers/:id/access/:collection` | Thu hồi |
+| `GET/POST` | `/api/v1/members/segments` | Segment đã lưu với `count` trực tiếp / tạo `{ name, description?, filter }` |
+| `POST` | `/api/v1/members/segments/preview` | `{ filter, limit? }` → `{ count, sample }` mà không lưu |
+| `GET/PATCH/DELETE` | `/api/v1/members/segments/:id` | Một segment |
+| `GET/POST` | `/api/v1/members/newsletters` | Newsletter (`subscriberCount`) / tạo `{ key, name, senderEmail?, audience, subscribeOnSignup, trackOpens, trackClicks, layoutKey? }` |
+| `PATCH/DELETE` | `/api/v1/members/newsletters/:id` | Cập nhật; xoá sẽ archive một newsletter đã có lần gửi |
+| `GET` | `/api/v1/members/newsletters/:id/audience` | `?segmentId` → `{ count }` |
+| `GET/POST` | `/api/v1/members/newsletters/:id/sends` | Các issue / gửi một item `{ collection, itemId, segmentId?, publish?, compose? }` → `202`. `409 ALREADY_SENT` / `SENDER_DOMAIN_UNVERIFIED` / `NEWSLETTER_ARCHIVED`, `503 EMAIL_NOT_CONFIGURED` |
+| `GET` | `/api/v1/members/sends/:id` | Trạng thái và bộ đếm (`recipients, sent, failed, skipped, opened, clicked`) |
+| `POST` | `/api/v1/members/sends/:id/cancel` | Huỷ một issue đang chờ hoặc đang gửi |
+| `GET` | `/api/v1/members/sequences/templates` | `welcome`, `onboarding`, `win-back` |
+| `POST` | `/api/v1/members/sequences/from-template` | `{ template, key?, segmentId?, fromEmail?, fromName? }` → một sequence draft |
+| `GET/POST` | `/api/v1/members/sequences` | Sequence kèm số ghi danh / tạo `{ key, name, trigger, triggerOptions, steps[], status }` |
+| `GET/PATCH/DELETE` | `/api/v1/members/sequences/:id` | Một sequence |
+| `GET` | `/api/v1/members/sequences/:id/enrollments` | Ghi danh (`stepIndex`, `status`, `nextRunAt`, `stoppedReason`) |
+| `POST` | `/api/v1/members/sequences/:id/enroll` | `{ memberId }`; `409 SEQUENCE_NOT_ACTIVE` |
+| `POST` | `/api/v1/members/signup-card/install` | Cài block template `signup_card` (idempotent) |
+| `GET/POST` | `/api/v1/email/sending-domains` | Domain kèm record DNS + trạng thái / thêm `{ domain }` (DKIM 2048-bit) |
+| `GET/DELETE` | `/api/v1/email/sending-domains/:id` | Một domain |
+| `POST` | `/api/v1/email/sending-domains/:id/check` | Tra SPF / DKIM / DMARC (alignment) ngay |
+| `POST` | `/api/v1/email/sending-domains/:id/rotate` | Bắt đầu xoay DKIM; `409 ROTATION_IN_PROGRESS` |
+
+Member Portal (`404 PORTAL_DISABLED` cho tới khi bật):
+
+| Phương thức | Đường dẫn | Auth | Mô tả |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/portal/config?locale=` | public | Newsletter, tier đang hoạt động, copy signup đã giải |
+| `GET` | `/api/v1/portal/signup-card?locale=` | public | Copy signup card đã giải |
+| `POST` | `/api/v1/portal/magic-link` | public | `{ email, name?, newsletters?, redirectUri?, intent, locale? }` → `202` (chống dò tài khoản); `400 REDIRECT_NOT_ALLOWED`, `429 RATE_LIMITED` |
+| `POST` | `/api/v1/portal/magic-link/verify` | public | `{ token }` → session `frontend` (cùng hình dạng với `/auth/login`); `400 MAGIC_LINK_INVALID`, `409 PASSWORD_LOGIN_REQUIRED` với tài khoản staff |
+| `GET/PATCH/DELETE` | `/api/v1/portal/me` | member | Hồ sơ; `{ name?, newsletters?: { [id]: boolean }, unsubscribeAll? }`; rời đi |
+| `POST` | `/api/v1/portal/me/tier` | member | `{ tier, interval?, returnUrl? }` → `{ status: 'switched' }` (free tier) hoặc `{ status: 'checkout', checkoutUrl }`; `402 PAYMENT_PROVIDER_NOT_CONFIGURED` |
+| `GET` | `/api/v1/portal/comments?collection=&item=` | người đọc (phiên member hoặc role `public`) | Bình luận đã duyệt + bình luận đang bị giữ của chính người đọc. `404 COMMENTS_DISABLED` trừ khi collection mở bình luận; `404` khi người gọi không đọc được item (#725) |
+| `POST` | `/api/v1/portal/comments` | member; bất kỳ ai khi `access = 'open'` | `{ collection, itemId, body, parentId?, name?, website? }` (honeypot `website`). Được sàng lọc: từ bị chặn, link, trùng lặp → `pending`. `401 MEMBERS_ONLY`, `403 PAID_MEMBERS_ONLY`, `404 PARENT_NOT_FOUND`, `429 RATE_LIMITED` |
+| `PATCH/DELETE` | `/api/v1/portal/comments/:id` | tác giả | Sửa trong `editWindowMinutes` (`409 EDIT_WINDOW_CLOSED`), xoá |
+| `GET` | `/api/v1/comments?status=&collection=&before=` | site-admin | Hàng chờ kiểm duyệt kèm `flags`, `memberEmail`; `meta.counts` theo status |
+| `POST` | `/api/v1/comments/moderate` | site-admin | `{ ids, status: pending \| approved \| rejected \| spam }` |
+| `DELETE` | `/api/v1/comments/:id` | site-admin | Xoá (cùng các trả lời của nó) |
+| `GET/PUT` | `/api/v1/comments/settings` | site-admin | `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes`, `anonymousPerItemHourly`, `anonymousPerSiteHourly`, `anonymousPendingCap` |
+| `GET/PUT` | `/api/v1/activitypub/settings` | site-admin | `enabled`, `baseUrl` (origin https), `handle`, `displayName`, `summary`, `iconUrl`, `collections` (`[{ collection, titleField, summaryField?, contentField?, urlTemplate, mode: summary \| full }]`), `maxFollowersPerDomain` (null = mặc định của deployment), `uncappedFollowerDomains`. Bật sẽ tạo khoá của actor (#724). Chỉ đọc: `followerLimit` (số lần bị giới hạn follower từ chối), `deploymentFollowerCaps` |
+| `GET` / `DELETE` | `/api/v1/activitypub/followers[/:id]` | site-admin | Danh sách follower / xoá một follower |
+| `POST` | `/api/v1/activitypub/sync` | site-admin | Đăng ngay các `Create` / `Update` / `Delete` đang chờ |
+| `GET` | `/.well-known/webfinger?resource=acct:handle@host` | public | JRD trỏ tới actor; `404` khi đang tắt |
+| `GET` | `/api/ap/actor`, `/api/ap/outbox[?page=]`, `/api/ap/followers`, `/api/ap/objects/:collection/:id` | public | `application/activity+json`; `404` khi đang tắt |
+| `POST` | `/api/ap/inbox` | HTTP Signature | `Follow` / `Undo` / `Delete` có chữ ký; người ký phải là actor của activity. Ngược lại `401`, `413` khi quá 256 KiB |
+| `GET/POST` | `/api/v1/portal/email/unsubscribe?token=` | public | Huỷ đăng ký của member. `GET` chỉ hiển thị form xác nhận và không thay đổi gì (trình quét email tải trước link); `POST` là thao tác thay đổi duy nhất: one-click RFC 8058 (`List-Unsubscribe=One-Click` → `200`, rỗng) hoặc form (→ trang xác nhận) |
+| `GET` | `/api/v1/portal/email/o?t=` | public | Pixel mở thư (theo dõi phải bật) |
+| `GET` | `/api/v1/portal/email/c?t=` | public | Redirect click chỉ tới URL đã ký |
 
 ---
 

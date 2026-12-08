@@ -5,6 +5,11 @@ sourceLang: vi
 contentHash: 92956ee527b6c902
 codeVerified: 2026-11-29T02:51:05.043Z
 codeVerifiedHash: 92956ee527b6c902
+lastUpdated: 2026-11-21T01:11:17.333Z
+sourceLang: vi
+contentHash: 4ed8e8738107a7cb
+codeVerified: 2026-11-21T01:11:17.333Z
+codeVerifiedHash: 4ed8e8738107a7cb
 codeVerifiedClaims: 4
 ---
 
@@ -81,6 +86,7 @@ Tài liệu kỹ thuật cho LumiBase — **Content Operating System (Content OS
   - [chat-agent.md](./features/chat-agent.md) — Chat agent: Content Agent từ Slack (mention, slash command, nút Approve / Reject) hoặc một webhook chung có chữ ký, chạy với tư cách user LumiBase đã liên kết.
   - [backend-templates.md](./features/backend-templates.md) — Backend templates: định dạng JSON `lumibase.template@v1` cho một content model hoàn chỉnh kèm seed pack tuỳ chọn; validation, giới hạn và digest canonical.
   - [locale-generator.md](./features/locale-generator.md) — Locale generator: thêm locale trong một bước; bản dịch máy chờ trong hàng đợi review.
+  - [memberships.md](./features/memberships.md) — Memberships & newsletters: member theo tier, Portal magic link, segment tự cập nhật, newsletter, email sequence, sending domain có DKIM.
   - [external-action-tools.md](./features/external-action-tools.md) — Tool của agent có tác động ngoài CMS, được quản trị: rủi ro khai báo, approval chỉ dành cho người, bí mật theo site.
   - [runtime-abstraction.md](./features/runtime-abstraction.md) — Lớp `@lumibase/runtime` cho phép chạy trên Cloudflare và Docker.
   - [flows-automation.md](./features/flows-automation.md) — Flows / Operations engine (workflow automation).
