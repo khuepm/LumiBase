@@ -393,10 +393,10 @@ export class ActivityPubService {
     return (await this.getFollower(actorUri)) !== null;
   }
 
-  /** The follower row's key id (the key its Follow was signed with), or null when not a follower. */
-  async getFollower(actorUri: string): Promise<{ keyId: string | null } | null> {
+  /** The follower row's key id and pinned key (what its Follow was verified with), or null when not a follower. */
+  async getFollower(actorUri: string): Promise<{ keyId: string | null; publicKeyPem: string | null } | null> {
     const [row] = await this.deps.db
-      .select({ keyId: apFollowers.keyId })
+      .select({ keyId: apFollowers.keyId, publicKeyPem: apFollowers.publicKeyPem })
       .from(apFollowers)
       .where(and(eq(apFollowers.siteId, this.deps.siteId), eq(apFollowers.actorUri, actorUri)))
       .limit(1);
@@ -425,12 +425,21 @@ export class ActivityPubService {
    * the cap.
    */
   async addFollower(
-    input: { actorUri: string; inboxUrl: string; sharedInboxUrl: string | null; handle: string | null; followActivityId: string | null; keyId?: string | null },
+    input: {
+      actorUri: string;
+      inboxUrl: string;
+      sharedInboxUrl: string | null;
+      handle: string | null;
+      followActivityId: string | null;
+      keyId?: string | null;
+      /** The key the Follow verified with, pinned for the follower's later Undo / Delete. */
+      publicKeyPem?: string | null;
+    },
     limits: Partial<FollowerLimits> = {},
   ): Promise<AddFollowerOutcome> {
     const { perSite, perHost: deploymentPerHost } = { ...DEFAULT_FOLLOWER_LIMITS, ...limits };
     const domain = followerDomain(new URL(input.actorUri).host);
-    const row = { ...input, keyId: input.keyId ?? null };
+    const row = { ...input, keyId: input.keyId ?? null, publicKeyPem: input.publicKeyPem ?? null };
     const [conf] = await this.deps.db
       .select({ perDomain: apSettings.maxFollowersPerDomain, uncapped: apSettings.uncappedFollowerDomains })
       .from(apSettings)
@@ -452,6 +461,7 @@ export class ActivityPubService {
         handle: input.handle,
         followActivityId: input.followActivityId,
         keyId: row.keyId,
+        publicKeyPem: row.publicKeyPem,
         actorDomain: domain,
         actorDomainRule: FOLLOWER_DOMAIN_RULE,
       };

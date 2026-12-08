@@ -39,9 +39,11 @@ const ACTOR_TRANSIENT_MISS_TTL = 30;
  * every site; `perSite` and `global` bound the fetches even when the client
  * IP is unknown.
  *
- * A fetch for an actor that already follows the site (Undo, Delete) comes from
- * separate buckets — `perKnownActor` per actor and `perHostKnown` per host — so
- * a flood of Follows for made-up actors cannot starve real followers.
+ * A follower's Undo or Delete signed with the key id stored at Follow time is
+ * verified against the key pinned then, with no fetch at all. Only a follower
+ * stored before keys were pinned still fetches, from separate buckets —
+ * `perKnownActor` per actor and `perHostKnown` per host — so a flood of
+ * Follows for made-up actors cannot starve it.
  */
 export interface FetchBudgets {
   perIp: number;
@@ -417,10 +419,11 @@ async function noteFollowerDelivery(db: Database, siteId: string, inboxUrl: stri
  * whether the activity would do anything here at all (a Follow of this actor,
  * an Undo or Delete from an actual follower). Everything else is answered
  * `202 ignored` without a fetch, and the fetch itself is admitted against
- * {@link FetchBudgets}. An Undo or Delete that fails verification is also
- * answered `202`, so the answer does not reveal whether the named actor
- * follows the site. A verified request is remembered for the Date window so a
- * replay is not acted on twice.
+ * {@link FetchBudgets}. A follower's Undo or Delete signed with the key id
+ * of its Follow is verified against the key pinned at Follow time and needs
+ * no fetch. An Undo or Delete that fails verification is answered `202`. A
+ * verified request is remembered for the Date window so a replay is not
+ * acted on twice.
  */
 export async function handleInbox(input: {
   service: ActivityPubService;
@@ -462,7 +465,7 @@ export async function handleInbox(input: {
   const isActorDelete = activity.type === 'Delete' && objectId(activity.object) === actorId;
   const ip = input.clientIp && input.clientIp !== 'unknown' ? input.clientIp : null;
   let action: InboxAction | null = null;
-  let follower: { keyId: string | null } | null = null;
+  let follower: { keyId: string | null; publicKeyPem: string | null } | null = null;
   if (activity.type === 'Follow' && objectId(activity.object) === self) action = 'follow';
   else if (isUnfollow && (follower = await input.service.getFollower(actorId))) action = 'unfollow';
   else if (isActorDelete && (follower = await input.service.getFollower(actorId))) {
@@ -488,6 +491,15 @@ export async function handleInbox(input: {
   // The key lives with its actor: a keyId on another origin is never fetched.
   if (!sameOrigin(signature.keyId, actorId)) return refuse('ACTOR_MISMATCH');
 
+  // A follower's Undo / Delete signed with the key id its Follow used is
+  // checked against the key pinned then: no fetch, so no budget anyone else
+  // can spend. If it does not verify (a forgery, or the actor rotated its
+  // key), the request goes on as unverified traffic below.
+  if (action !== 'follow' && follower?.keyId === signature.keyId && follower.publicKeyPem) {
+    const byPin = await verifyRequest({ method: input.method, path: input.path, getHeader: input.getHeader, body: input.body, publicKeyPem: follower.publicKeyPem, now: input.now });
+    if (byPin.ok) return act(input, action, actorId, signature.signature);
+  }
+
   let signer: RemoteActor | null;
   try {
     signer = await resolveSigner(signature.keyId, {
@@ -499,9 +511,10 @@ export async function handleInbox(input: {
         failClosed: input.failClosed ?? false,
         siteId: input.service.siteId,
         clientIp: ip,
-        // "Known" only when signed with the key stored at Follow time;
-        // anything else naming a follower is unverified traffic.
-        knownActor: follower && follower.keyId && follower.keyId === signature.keyId ? actorId : null,
+        // "Known" only for a follower stored before keys were pinned, signed
+        // with the key id stored at Follow time; anything else naming a
+        // follower (a pinned key that did not verify included) is unverified.
+        knownActor: follower && follower.keyId && !follower.publicKeyPem && follower.keyId === signature.keyId ? actorId : null,
       }),
       transientAsError: true,
     });
@@ -523,63 +536,68 @@ export async function handleInbox(input: {
   });
   if (!verified.ok) return refuse(verified.reason);
   if (actorId !== signer.id) return refuse('ACTOR_MISMATCH');
+  if (action !== 'follow') return act(input, action, actorId, signature.signature);
+  if (await replayed(input, signature.signature)) return { status: 202, handled: 'duplicate' };
 
-  // Replay: the same signed request inside the Date window is acted on once.
+  const host = new URL(signer.id).host;
+  const followId = typeof activity.id === 'string' && activity.id.length <= 2048 ? activity.id : null;
+  const outcome = await input.service.addFollower(
+    {
+      actorUri: signer.id,
+      inboxUrl: signer.inbox,
+      sharedInboxUrl: signer.sharedInbox,
+      handle: signer.preferredUsername ? `@${signer.preferredUsername}@${host}` : null,
+      followActivityId: followId,
+      keyId: signature.keyId,
+      publicKeyPem: signer.publicKeyPem,
+    },
+    input.limits,
+  );
+  if (outcome === 'limit') return { status: 429, reason: 'FOLLOWER_LIMIT', retryAfterSeconds: FOLLOWER_LIMIT_RETRY_S };
+  // The same Follow again (a retry, or a re-sign of it) is not accepted
+  // twice — unless the first attempt never got as far as its Accept.
+  const retryWithoutAccept = outcome === 'unchanged';
+  if (retryWithoutAccept && (!followId || (await input.service.hasAcceptFor(followId)))) return { status: 202, handled: 'follow' };
+  // A current follower's re-Follow under a new id: one Accept per interval.
   if (input.cache) {
     try {
-      const seen = await input.cache.increment(`ap-seen:${input.service.siteId}:${await sha256Hex(signature.signature)}`, 1, { ttl: REPLAY_TTL_S });
-      if (seen > 1) return { status: 202, handled: 'duplicate' };
+      const n = await input.cache.increment(`ap-accept:${input.service.siteId}:${(await sha256Hex(signer.id)).slice(0, 32)}`, 1, { ttl: REFOLLOW_ACCEPT_TTL_S });
+      if (outcome === 'updated' && n > 1) return { status: 202, handled: 'follow' };
     } catch {
-      /* no counter: Follow below is idempotent on its own */
+      /* no counter: accept */
     }
   }
+  // The Accept names the Follow; it does not carry the sender's body.
+  const follow = { ...(followId ? { id: followId } : {}), type: 'Follow', actor: signer.id, object: self };
+  await input.service.emit(
+    'Accept',
+    { '@context': AP_CONTEXT, id: `${self}#accept-${crypto.randomUUID()}`, type: 'Accept', actor: self, object: follow },
+    [signer.inbox],
+    false,
+  );
+  return { status: 202, handled: 'follow' };
+}
 
-  switch (action) {
-    case 'follow': {
-      const host = new URL(signer.id).host;
-      const followId = typeof activity.id === 'string' && activity.id.length <= 2048 ? activity.id : null;
-      const outcome = await input.service.addFollower(
-        {
-          actorUri: signer.id,
-          inboxUrl: signer.inbox,
-          sharedInboxUrl: signer.sharedInbox,
-          handle: signer.preferredUsername ? `@${signer.preferredUsername}@${host}` : null,
-          followActivityId: followId,
-          keyId: signature.keyId,
-        },
-        input.limits,
-      );
-      if (outcome === 'limit') return { status: 429, reason: 'FOLLOWER_LIMIT', retryAfterSeconds: FOLLOWER_LIMIT_RETRY_S };
-      // The same Follow again (a retry, or a re-sign of it) is not accepted
-      // twice — unless the first attempt never got as far as its Accept.
-      const retryWithoutAccept = outcome === 'unchanged';
-      if (retryWithoutAccept && (!followId || (await input.service.hasAcceptFor(followId)))) return { status: 202, handled: 'follow' };
-      // A current follower's re-Follow under a new id: one Accept per interval.
-      if (input.cache) {
-        try {
-          const n = await input.cache.increment(`ap-accept:${input.service.siteId}:${(await sha256Hex(signer.id)).slice(0, 32)}`, 1, { ttl: REFOLLOW_ACCEPT_TTL_S });
-          if (outcome === 'updated' && n > 1) return { status: 202, handled: 'follow' };
-        } catch {
-          /* no counter: accept */
-        }
-      }
-      // The Accept names the Follow; it does not carry the sender's body.
-      const follow = { ...(followId ? { id: followId } : {}), type: 'Follow', actor: signer.id, object: self };
-      await input.service.emit(
-        'Accept',
-        { '@context': AP_CONTEXT, id: `${self}#accept-${crypto.randomUUID()}`, type: 'Accept', actor: self, object: follow },
-        [signer.inbox],
-        false,
-      );
-      return { status: 202, handled: 'follow' };
-    }
-    case 'unfollow':
-      await input.service.removeFollower(signer.id);
-      return { status: 202, handled: 'unfollow' };
-    case 'actor-deleted':
-      await input.service.removeFollower(signer.id);
-      return { status: 202, handled: 'actor-deleted' };
+/** Replay: the same signed request inside the Date window is acted on once. */
+async function replayed(input: { service: ActivityPubService; cache?: CacheProvider | null }, signature: string): Promise<boolean> {
+  if (!input.cache) return false; // no counter: Follow is idempotent on its own, unfollowing twice is harmless
+  try {
+    return (await input.cache.increment(`ap-seen:${input.service.siteId}:${await sha256Hex(signature)}`, 1, { ttl: REPLAY_TTL_S })) > 1;
+  } catch {
+    return false;
   }
+}
+
+/** Apply a verified Undo / Delete from a follower. */
+async function act(
+  input: { service: ActivityPubService; cache?: CacheProvider | null },
+  action: Exclude<InboxAction, 'follow'>,
+  actorId: string,
+  signature: string,
+): Promise<InboxOutcome> {
+  if (await replayed(input, signature)) return { status: 202, handled: 'duplicate' };
+  await input.service.removeFollower(actorId);
+  return { status: 202, handled: action === 'unfollow' ? 'unfollow' : 'actor-deleted' };
 }
 
 /** Minutes until the next try after `attempts` failures (1, 2, 4 … capped at 6 h). */

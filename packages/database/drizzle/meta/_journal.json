@@ -477,6 +477,13 @@
       "when": 1798012800000,
       "tag": "0067_ap_follower_domain_rule",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1798099200000,
+      "tag": "0068_ap_follower_key_pin",
+      "breakpoints": true
     }
   ]
 }

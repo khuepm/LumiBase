@@ -73,6 +73,8 @@ export const apFollowers = pgTable(
     actorDomainRule: integer('actor_domain_rule'),
     /** The key id the actor signed its Follow with: only a request signed with it is "known". */
     keyId: text('key_id'),
+    /** The public key behind `key_id` when the Follow verified: a later Undo/Delete signed with it verifies without a fetch. */
+    publicKeyPem: text('public_key_pem'),
     /** Last successful delivery to this follower's inbox or shared inbox. */
     lastDeliveredAt: timestamp('last_delivered_at'),
     /** Consecutive final delivery failures answered by the remote over HTTP, and when the streak began and last grew. */

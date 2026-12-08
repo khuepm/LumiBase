@@ -1,13 +1,13 @@
 ---
-version: 14
-lastUpdated: 2026-12-08T05:01:42.386Z
+version: 15
+lastUpdated: 2026-12-08T05:07:48.509Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b1f67730f74774fd
+sourceHash: 93a962edc4e4ed07
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T05:01:42.386Z
-codeVerifiedHash: b1f67730f74774fd
+codeVerified: 2026-12-08T05:07:48.509Z
+codeVerifiedHash: 93a962edc4e4ed07
 codeVerifiedClaims: 64
 ---
 
@@ -243,9 +243,14 @@ client (30, IPv6 tính theo /64, khi biết IP), rồi cho site (120), cho toàn
 (`LUMIBASE_AP_FETCH_PER_HOST`, mặc định 300). Budget đầu tiên bị dùng hết sẽ từ chối (`503` kèm
 `Retry-After` với một `Follow`), mà không tiêu các budget còn lại. 20 lần fetch đầu tiên mỗi phút
 của một site luôn được nhận kể cả khi các site khác đã dùng hết budget toàn cục, nên lưu lượng của
-một site không thể chặn các site khác. Chỉ request được ký bằng đúng key id đã lưu khi `Follow`
-của follower đó được xác minh mới dùng budget "follower đã biết" riêng (10 mỗi actor, 300 mỗi site
-và host). Một request chỉ nêu tên một follower thì bị tính như mọi request chưa xác minh.
+một site không thể chặn các site khác. Public key của follower được ghim lại khi `Follow` của nó
+được xác minh (lưu cùng key id). Một `Undo` hoặc `Delete` ký bằng key id đó được xác minh với khoá
+đã ghim trước, không fetch và không tốn budget, nên người biết danh sách follower của một host không
+thể tiêu hết budget mà một lần unfollow thật cần. Nếu không xác minh được (giả mạo, hoặc follower đã
+đổi khoá), request bị tính như mọi request chưa xác minh, và khoá mới được fetch và kiểm tra theo
+cách đó. Chỉ những follower được lưu trước khi có ghim khoá mới còn fetch từ budget "follower đã
+biết" riêng (10 mỗi actor, 300 mỗi site và host); `Follow` tiếp theo của chúng sẽ ghim khoá. Một
+request chỉ nêu tên một follower với key id khác bị tính như mọi request chưa xác minh.
 Budget theo IP bị bỏ qua khi không biết IP client. Trên Node/Docker, IP lấy từ `CF-Connecting-IP`, và
 PR #1119 là thay đổi giúp biết được IP này sau các proxy khác. Khi không biết IP, budget theo site,
 cùng với budget toàn cục, giới hạn số lần fetch. Vì mỗi site giữ 20 lần fetch dành riêng, trường hợp xấu nhất trên toàn deployment là

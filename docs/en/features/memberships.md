@@ -1,10 +1,10 @@
 ---
-version: 14
-lastUpdated: 2026-12-08T05:01:42.386Z
+version: 15
+lastUpdated: 2026-12-08T05:07:48.509Z
 sourceLang: en
-contentHash: b1f67730f74774fd
-codeVerified: 2026-12-08T05:01:42.386Z
-codeVerifiedHash: b1f67730f74774fd
+contentHash: 93a962edc4e4ed07
+codeVerified: 2026-12-08T05:07:48.509Z
+codeVerifiedHash: 93a962edc4e4ed07
 codeVerifiedClaims: 64
 ---
 
@@ -347,9 +347,14 @@ IP (30, IPv6 counted per /64, when the IP is known), then to the site (120), the
 (`LUMIBASE_AP_FETCH_PER_HOST`, default 300). The first budget that is spent refuses (`503` with
 `Retry-After` for a `Follow`), without spending the others. A site's first 20 fetches a minute
 are admitted even when other sites have spent the global budget, so no single site's traffic can
-shut the others out. Only a request signed with the very key id stored when that follower's
-`Follow` was verified draws on the separate "known follower" budgets (10 per actor, 300 per site
-and host). A request that merely names a follower is charged like any unverified one.
+shut the others out. A follower's public key is pinned when its `Follow` verifies (stored with
+the key id). An `Undo` or `Delete` signed with that key id is verified against the pinned key
+first, with no fetch and no budget, so nobody who knows a host's follower list can spend a budget
+a real unfollow needs. If it does not verify (a forgery, or the follower rotated its key), it is
+charged like any unverified request, and a rotated key is fetched and checked that way. Only
+followers stored before keys were pinned still fetch from the separate "known follower" budgets
+(10 per actor, 300 per site and host); their next `Follow` pins the key. A request that merely
+names a follower under another key id is charged like any unverified one.
 The per-IP budgets are skipped when the client IP is unknown. On Node/Docker the IP comes from
 `CF-Connecting-IP`, and PR #1119 is what makes it known behind other proxies. Without it, the
 site budget, with the global one, bounds the fetches. Because each site keeps its 20 reserved fetches, the deployment-wide worst

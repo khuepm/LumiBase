@@ -717,9 +717,56 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
     expect(statuses.slice(30, 36).every((st) => st === 503)).toBe(true);
   });
 
-  it('a real Undo whose key fetch times out gets 503 and lands on the retry (round 6, c)', async () => {
+  it('a follower\'s Undo verifies against the key pinned at Follow time: forgeries naming known followers cannot spend its budget (item 6)', async () => {
+    const host = 'https://crowd.example/users';
+    const crowd = ['alice', 'bob', 'carol', 'dave'].map((n) => serve(`${host}/${n}`));
+    for (const a of crowd) expect(await follows(A, a, '198.51.100.1')).toBe(202);
+    expect((await followerRows()).every((r) => r.publicKeyPem === pair.publicKeyPem)).toBe(true);
+    // An hour later: nothing cached. Someone who knows the host's follower
+    // list sends forged Undos signed with its own key under the followers' key ids.
+    cache = new MemoryCacheProvider();
+    gets = [];
+    const mallory = await generateActorKeyPair();
+    const budgets = { perHostKnown: 2, perKnownActor: 1 };
+    const inbox = (req: { body: string; headers: Record<string, string> }, ip: string) =>
+      handleInbox({
+        service: new ActivityPubService({ db, siteId: A, keys }),
+        baseUrl: BASE, method: 'POST', path: '/api/ap/inbox', body: req.body,
+        getHeader: (n) => req.headers[n.toLowerCase()] ?? null,
+        fetcher: stub, cache, rateLimiter: limiter, budgets, clientIp: ip,
+      });
+    for (const [i, victim] of crowd.slice(1).entries()) {
+      const body = JSON.stringify({ id: `${victim}#undo-forged`, type: 'Undo', actor: victim, object: follow(victim) });
+      const headers = await signRequest({ method: 'POST', url: `${BASE}/api/ap/inbox`, body, keyId: `${victim}#main-key`, privateKeyPem: mallory.privateKeyPem });
+      expect((await inbox({ body, headers }, `203.0.113.${i + 10}`)).status).toBeGreaterThanOrEqual(202);
+    }
+    expect(await followerRows()).toHaveLength(4); // no forgery acted
+    // The real Undo needs no fetch and no budget: it verifies with the pinned key.
+    const gotBefore = gets.length;
+    const real = await signed({ id: `${crowd[0]}#undo-real`, type: 'Undo', actor: crowd[0], object: follow(crowd[0]!) }, { keyId: `${crowd[0]}#main-key` });
+    expect(await inbox(real, '198.51.100.2')).toEqual({ status: 202, handled: 'unfollow' });
+    expect(gets.slice(gotBefore)).toEqual([]);
+    expect((await followerRows()).map((r) => r.actorUri)).not.toContain(crowd[0]);
+  });
+
+  it('a follower that rotated its key is verified by fetching the new key (unverified budgets)', async () => {
     const alice = serve('https://social.example/users/alice');
     expect(await follows(A, alice, '198.51.100.1')).toBe(202);
+    const rotated = await generateActorKeyPair();
+    actors.set(alice, { ...actorDoc(alice), publicKey: { id: `${alice}#main-key`, owner: alice, publicKeyPem: rotated.publicKeyPem } });
+    cache = new MemoryCacheProvider();
+    gets = [];
+    const body = JSON.stringify({ id: `${alice}#undo-rotated`, type: 'Undo', actor: alice, object: follow(alice) });
+    const headers = await signRequest({ method: 'POST', url: `${BASE}/api/ap/inbox`, body, keyId: `${alice}#main-key`, privateKeyPem: rotated.privateKeyPem });
+    expect(await post(A, { body, headers: { ...headers, 'content-type': 'application/activity+json' } }, '198.51.100.2')).toBe(202);
+    expect(gets).toEqual([alice]);
+    expect(await followerRows()).toEqual([]);
+  });
+
+  it('a real Undo whose key fetch times out gets 503 and lands on the retry (round 6, c; follower without a pinned key)', async () => {
+    const alice = serve('https://social.example/users/alice');
+    expect(await follows(A, alice, '198.51.100.1')).toBe(202);
+    await db.update(apFollowers).set({ publicKeyPem: null }).where(eq(apFollowers.siteId, A)); // stored before keys were pinned
     cache = new MemoryCacheProvider(); // the key has to be fetched again
     unreachable.add(alice);
     const undo = async () => post(A, await signed({ id: `${alice}#undo-real`, type: 'Undo', actor: alice, object: follow(alice) }, { keyId: `${alice}#main-key` }), '198.51.100.2');
@@ -731,9 +778,10 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
     expect(await followerRows()).toEqual([]);
   });
 
-  it('a real Undo refused for fetch budget answers a retryable 503, and lands on the retry (round 5, A)', async () => {
+  it('a real Undo refused for fetch budget answers a retryable 503, and lands on the retry (round 5, A; follower without a pinned key)', async () => {
     const alice = serve('https://social.example/users/alice');
     expect(await follows(A, alice, '198.51.100.1')).toBe(202);
+    await db.update(apFollowers).set({ publicKeyPem: null }).where(eq(apFollowers.siteId, A)); // stored before keys were pinned
     cache = new MemoryCacheProvider();
     const hash = createHash('sha256').update(alice).digest('hex').slice(0, 32);
     for (let i = 0; i < 10; i += 1) await limiter.consume(`rl:${A}:ap-fetch-actor:${hash}`, 10, 60);

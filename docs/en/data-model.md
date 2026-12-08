@@ -1,10 +1,10 @@
 ---
-version: 38
-lastUpdated: 2026-12-08T05:01:45.309Z
+version: 39
+lastUpdated: 2026-12-08T05:07:50.821Z
 sourceLang: en
-contentHash: 48329e14f3e72094
-codeVerified: 2026-12-08T05:01:45.309Z
-codeVerifiedHash: 48329e14f3e72094
+contentHash: 61d5b166d12f507a
+codeVerified: 2026-12-08T05:07:50.821Z
+codeVerifiedHash: 61d5b166d12f507a
 codeVerifiedClaims: 24
 version: 27
 lastUpdated: 2026-11-19T04:12:34.474Z
@@ -698,7 +698,7 @@ Reader comments (#725, migration `0059_comments`) and ActivityPub (#724, migrati
 | `lumibase_comment_settings` | One row per site: `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes`, `anonymousPerItemHourly`, `anonymousPerSiteHourly`, `anonymousPendingCap` |
 | `lumibase_comments` | `collectionId`, `itemId` (composite FK to the item), `parentId`, `memberId` (cascade: a member's comments leave with them), `authorName`, `body`, `status`, `flags`, `ipHash` (salted, anonymous comments), moderation stamps |
 | `lumibase_ap_settings` | One row per site: `enabled`, `baseUrl`, `handle`, profile, `collections`, actor public key + sealed private key; `max_followers_per_domain`, `uncapped_follower_domains`, `follower_limit_*` (refusals by a follower cap, for admins) |
-| `lumibase_ap_followers` | Remote actor, inbox, shared inbox, handle; `actor_domain` (counted for the per-domain cap) with `actor_domain_rule` (rule version; older rows are re-derived by the tick), `key_id` (key the Follow was signed with), `last_delivered_at`, `failure_streak`, `first_failure_at`, `last_failure_at` (delivery history for pruning; migrations `0062_ap_follower_state`, `0063_ap_follower_history`, `0064_ap_drop_inbox_pending`). Unique `(siteId, actorUri)`, indexes `(site_id, actor_domain)`, `(site_id, inbox_url)`, `(site_id, shared_inbox_url)` |
+| `lumibase_ap_followers` | Remote actor, inbox, shared inbox, handle; `actor_domain` (counted for the per-domain cap) with `actor_domain_rule` (rule version; older rows are re-derived by the tick), `key_id` (key the Follow was signed with) and `public_key_pem` (that key, pinned for the follower's Undo / Delete), `last_delivered_at`, `failure_streak`, `first_failure_at`, `last_failure_at` (delivery history for pruning; migrations `0062_ap_follower_state`, `0063_ap_follower_history`, `0064_ap_drop_inbox_pending`). Unique `(siteId, actorUri)`, indexes `(site_id, actor_domain)`, `(site_id, inbox_url)`, `(site_id, shared_inbox_url)` |
 | `lumibase_ap_objects` | Item → object id, hash of what was sent, `deletedAt` (drives `Update` / `Delete`) |
 | `lumibase_ap_activities` | The outbox, append-only; `public = false` for `Accept` |
 | `lumibase_ap_deliveries` | One signed POST per inbox: `status`, `attempts`, `nextAttemptAt`, `lastError`. Unique `(activityId, inboxUrl)` |
