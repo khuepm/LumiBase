@@ -1,10 +1,10 @@
 ---
-version: 35
-lastUpdated: 2026-12-04T23:17:19.384Z
+version: 36
+lastUpdated: 2026-12-08T04:39:15.900Z
 sourceLang: en
-contentHash: ae03489dc272b191
-codeVerified: 2026-12-04T23:17:19.384Z
-codeVerifiedHash: ae03489dc272b191
+contentHash: e160d39cf4e298b1
+codeVerified: 2026-12-08T04:39:15.900Z
+codeVerifiedHash: e160d39cf4e298b1
 codeVerifiedClaims: 24
 version: 27
 lastUpdated: 2026-11-19T04:12:34.474Z
@@ -695,7 +695,7 @@ Reader comments (#725, migration `0059_comments`) and ActivityPub (#724, migrati
 
 | Table | Holds |
 |---|---|
-| `lumibase_comment_settings` | One row per site: `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes` |
+| `lumibase_comment_settings` | One row per site: `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes`, `anonymousPerItemHourly`, `anonymousPerSiteHourly`, `anonymousPendingCap` |
 | `lumibase_comments` | `collectionId`, `itemId` (composite FK to the item), `parentId`, `memberId` (cascade: a member's comments leave with them), `authorName`, `body`, `status`, `flags`, `ipHash` (salted, anonymous comments), moderation stamps |
 | `lumibase_ap_settings` | One row per site: `enabled`, `baseUrl`, `handle`, profile, `collections`, actor public key + sealed private key |
 | `lumibase_ap_followers` | Remote actor, inbox, shared inbox, handle; `actor_domain` (counted for the per-domain cap), `key_id` (key the Follow was signed with), `last_delivered_at`, `failure_streak`, `first_failure_at`, `last_failure_at` (delivery history for pruning; migrations `0062_ap_follower_state`, `0063_ap_follower_history`, `0064_ap_drop_inbox_pending`). Unique `(siteId, actorUri)`, indexes `(site_id, actor_domain)`, `(site_id, inbox_url)`, `(site_id, shared_inbox_url)` |

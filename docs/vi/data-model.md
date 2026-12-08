@@ -1,13 +1,13 @@
 ---
-version: 35
-lastUpdated: 2026-12-04T23:17:19.384Z
+version: 36
+lastUpdated: 2026-12-08T04:39:15.900Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ae03489dc272b191
+sourceHash: e160d39cf4e298b1
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T23:17:19.384Z
-codeVerifiedHash: ae03489dc272b191
+codeVerified: 2026-12-08T04:39:15.900Z
+codeVerifiedHash: e160d39cf4e298b1
 codeVerifiedClaims: 24
 version: 27
 lastUpdated: 2026-11-19T04:12:34.474Z
@@ -701,7 +701,7 @@ Bình luận của người đọc (#725, migration `0059_comments`) và Activit
 
 | Bảng | Chứa |
 |---|---|
-| `lumibase_comment_settings` | Một dòng cho mỗi site: `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes` |
+| `lumibase_comment_settings` | Một dòng cho mỗi site: `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes`, `anonymousPerItemHourly`, `anonymousPerSiteHourly`, `anonymousPendingCap` |
 | `lumibase_comments` | `collectionId`, `itemId` (FK ghép tới item), `parentId`, `memberId` (cascade: bình luận của member bị xoá cùng member), `authorName`, `body`, `status`, `flags`, `ipHash` (có salt, cho bình luận ẩn danh), dấu kiểm duyệt |
 | `lumibase_ap_settings` | Một dòng cho mỗi site: `enabled`, `baseUrl`, `handle`, hồ sơ, `collections`, public key của actor + private key đã niêm phong |
 | `lumibase_ap_followers` | Actor từ xa, inbox, shared inbox, handle; `actor_domain` (được đếm cho giới hạn theo domain), `key_id` (khoá đã ký Follow), `last_delivered_at`, `failure_streak`, `first_failure_at`, `last_failure_at` (lịch sử delivery để prune; migration `0062_ap_follower_state`, `0063_ap_follower_history`, `0064_ap_drop_inbox_pending`). Unique `(siteId, actorUri)`, index `(site_id, actor_domain)`, `(site_id, inbox_url)`, `(site_id, shared_inbox_url)` |

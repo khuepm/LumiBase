@@ -1,13 +1,13 @@
 ---
-version: 9
-lastUpdated: 2026-12-04T23:36:40.094Z
+version: 10
+lastUpdated: 2026-12-08T04:39:10.776Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 894b1c9d321b43d9
+sourceHash: 62166484d922a160
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T23:36:40.094Z
-codeVerifiedHash: 894b1c9d321b43d9
+codeVerified: 2026-12-08T04:39:10.776Z
+codeVerifiedHash: 62166484d922a160
 codeVerifiedClaims: 64
 ---
 
@@ -161,6 +161,7 @@ bình luận.
 | `collections` | Tên các collection được mở bình luận |
 | `blockedTerms`, `maxLinks` | Luật sàng lọc |
 | `editWindowMinutes` | Tác giả được sửa trong bao lâu (mặc định 15) |
+| `anonymousPerItemHourly`, `anonymousPerSiteHourly`, `anonymousPendingCap` | Giới hạn bình luận ẩn danh (mặc định 20, 200, 1.000; `0` = không giới hạn) |
 
 **Ai thấy một luồng bình luận.** Mọi lời gọi của người đọc trước hết hỏi permission engine xem người
 gọi có được đọc item không, giống `GET /items/:collection/:id`: member chỉ đọc được bình luận của bài
@@ -173,13 +174,15 @@ honeypot bị điền thì được trả lời như thành công nhưng không 
 thấy cho tới khi staff duyệt. Bình luận ẩn danh lưu hash có salt của IP, không bao giờ lưu IP; bình
 luận của member bị xoá cùng member.
 
-**Bình luận ẩn danh bị giới hạn** (`access = 'open'`; member không bị tính). Trong một giờ, quá 20
-bình luận ẩn danh trên một item thì các bình luận tiếp theo chờ duyệt (flag `burst`); quá 200 trên
-site thì bị từ chối với `429 RATE_LIMITED`; và khi 1.000 bình luận đang chờ duyệt, bình luận ẩn danh
-lẽ ra phải chờ cũng bị từ chối như vậy. Số lượng được kiểm tra rồi bình luận mới được ghi, nên một
-loạt request đồng thời có thể vượt giới hạn vài bình luận; và các giới hạn dùng chung cho mọi người
-đọc ẩn danh của site, nên một đợt flood có thể giữ lại hoặc từ chối bình luận ẩn danh của mọi người
-tới một giờ (member không bị ảnh hưởng). Body bị giới hạn 64 KB ngay khi đang stream.
+**Bình luận ẩn danh bị giới hạn** (`access = 'open'`; member không bị tính). Trong một giờ, quá
+`anonymousPerItemHourly` (mặc định 20) bình luận ẩn danh trên một item thì các bình luận tiếp theo
+chờ duyệt (flag `burst`); quá `anonymousPerSiteHourly` (mặc định 200) trên site thì bị từ chối với
+`429 RATE_LIMITED`; và khi `anonymousPendingCap` (mặc định 1.000) bình luận đang chờ duyệt, bình
+luận ẩn danh lẽ ra phải chờ cũng bị từ chối như vậy. Admin của site đặt ba giá trị này trong cài đặt
+bình luận (Studio hiện chúng khi ai cũng được bình luận); `0` là tắt giới hạn đó. Việc đếm và insert
+một bình luận ẩn danh chạy trong một transaction dưới khoá theo site, nên các request đồng thời không
+thể vượt giới hạn. Các giới hạn dùng chung cho mọi người đọc ẩn danh của site, nên một đợt flood có
+thể giữ lại hoặc từ chối bình luận ẩn danh của mọi người tới một giờ (member không bị ảnh hưởng). Body bị giới hạn 64 KB ngay khi đang stream.
 
 | Phương thức và đường dẫn | Ai | Mục đích |
 |---|---|---|

@@ -456,6 +456,13 @@
       "when": 1797753600000,
       "tag": "0064_ap_drop_inbox_pending",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1797840000000,
+      "tag": "0065_comment_anonymous_limits",
+      "breakpoints": true
     }
   ]
 }

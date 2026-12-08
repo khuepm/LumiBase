@@ -1,10 +1,10 @@
 ---
-version: 73
-lastUpdated: 2026-12-04T23:57:58.483Z
+version: 74
+lastUpdated: 2026-12-08T04:39:11.379Z
 sourceLang: en
-contentHash: ee968b4c2e721452
-codeVerified: 2026-12-04T23:57:58.483Z
-codeVerifiedHash: ee968b4c2e721452
+contentHash: f2db5fad76de39dc
+codeVerified: 2026-12-08T04:39:11.379Z
+codeVerifiedHash: f2db5fad76de39dc
 codeVerifiedClaims: 822
 ---
 
@@ -1795,7 +1795,7 @@ Member Portal (`404 PORTAL_DISABLED` until enabled):
 | `GET` | `/api/v1/comments?status=&collection=&before=` | site-admin | Moderation queue with `flags`, `memberEmail`; `meta.counts` per status |
 | `POST` | `/api/v1/comments/moderate` | site-admin | `{ ids, status: pending \| approved \| rejected \| spam }` |
 | `DELETE` | `/api/v1/comments/:id` | site-admin | Delete (and its replies) |
-| `GET/PUT` | `/api/v1/comments/settings` | site-admin | `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes` |
+| `GET/PUT` | `/api/v1/comments/settings` | site-admin | `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes`, `anonymousPerItemHourly`, `anonymousPerSiteHourly`, `anonymousPendingCap` |
 | `GET/PUT` | `/api/v1/activitypub/settings` | site-admin | `enabled`, `baseUrl` (https origin), `handle`, `displayName`, `summary`, `iconUrl`, `collections` (`[{ collection, titleField, summaryField?, contentField?, urlTemplate, mode: summary \| full }]`). Enabling creates the actor key (#724) |
 | `GET` / `DELETE` | `/api/v1/activitypub/followers[/:id]` | site-admin | Followers / remove one |
 | `POST` | `/api/v1/activitypub/sync` | site-admin | Publish pending `Create` / `Update` / `Delete` now |

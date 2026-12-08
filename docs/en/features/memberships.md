@@ -1,10 +1,10 @@
 ---
-version: 9
-lastUpdated: 2026-12-04T23:36:40.094Z
+version: 10
+lastUpdated: 2026-12-08T04:39:10.776Z
 sourceLang: en
-contentHash: 894b1c9d321b43d9
-codeVerified: 2026-12-04T23:36:40.094Z
-codeVerifiedHash: 894b1c9d321b43d9
+contentHash: 62166484d922a160
+codeVerified: 2026-12-08T04:39:10.776Z
+codeVerifiedHash: 62166484d922a160
 codeVerifiedClaims: 64
 ---
 
@@ -257,6 +257,7 @@ open on.
 | `collections` | Collection names comments are open on |
 | `blockedTerms`, `maxLinks` | Screening rules |
 | `editWindowMinutes` | How long an author may edit (default 15) |
+| `anonymousPerItemHourly`, `anonymousPerSiteHourly`, `anonymousPendingCap` | Bounds on anonymous comments (defaults 20, 200, 1,000; `0` = no cap) |
 
 **Who sees a thread.** Every reader call first asks the permission engine whether the caller may
 read the item, as `GET /items/:collection/:id` would: a member reads the thread of a tier-gated
@@ -270,12 +271,15 @@ are visible only to their author until staff approve them. Anonymous comments st
 of the IP, never the IP; a member's comments are deleted with the member.
 
 **Anonymous comments are bounded** (`access = 'open'`; members are not counted). Within an hour,
-past 20 anonymous comments on one item the next ones wait for review (flag `burst`); past 200 on
-the site they are refused with `429 RATE_LIMITED`; and while 1,000 comments wait for review, an
-anonymous comment that would wait is refused the same way. The counts are checked, then the
-comment is written, so a burst of simultaneous requests can pass a cap by a few; and the caps
-are shared by all anonymous readers of the site, so a flood holds or refuses everybody's
-anonymous comments for up to an hour (members are unaffected). The body is capped at 64 KB while
+past `anonymousPerItemHourly` (default 20) anonymous comments on one item the next ones wait for
+review (flag `burst`); past `anonymousPerSiteHourly` (default 200) on the site they are refused
+with `429 RATE_LIMITED`; and while `anonymousPendingCap` (default 1,000) comments wait for
+review, an anonymous comment that would wait is refused the same way. A site admin sets the three
+in the comment settings (Studio shows them when anyone may comment); `0` turns a cap off. The
+counts and the insert of an anonymous comment run in one transaction under a per-site lock, so
+simultaneous requests cannot pass a cap. The caps are shared by all anonymous readers of the
+site, so a flood holds or refuses everybody's anonymous comments for up to an hour (members are
+unaffected). The body is capped at 64 KB while
 streaming.
 
 | Method and path | Who | Purpose |

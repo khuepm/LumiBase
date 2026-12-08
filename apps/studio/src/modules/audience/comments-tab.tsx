@@ -32,7 +32,18 @@ export interface CommentSettingsView {
   blockedTerms: string[];
   maxLinks: number;
   editWindowMinutes: number;
+  /** Anonymous comments (access `open`): held past this per item per hour, refused past the site cap; 0 = no cap. */
+  anonymousPerItemHourly: number;
+  anonymousPerSiteHourly: number;
+  anonymousPendingCap: number;
 }
+
+const ANON_LIMITS = [
+  ['anonymousPerItemHourly', 'Per item per hour (then held)'],
+  ['anonymousPerSiteHourly', 'Per site per hour (then refused)'],
+  ['anonymousPendingCap', 'Waiting for review (then refused)'],
+] as const;
+type AnonLimitKey = (typeof ANON_LIMITS)[number][0];
 
 const FLAG_TEXT: Record<string, string> = {
   blocked_term: 'blocked term',
@@ -64,8 +75,12 @@ export function CommentsTab() {
     },
   });
   const settings = useQuery({ queryKey: ['comment-settings'], queryFn: async () => (await client.rawRequest<CommentSettingsView>(`${C}/settings`)).data });
-  const [draft, setDraft] = useState<{ collections: string; terms: string } | null>(null);
-  const current = draft ?? { collections: (settings.data?.collections ?? []).join(', '), terms: (settings.data?.blockedTerms ?? []).join('\n') };
+  const [draft, setDraft] = useState<{ collections: string; terms: string; limits: Record<AnonLimitKey, string> } | null>(null);
+  const current = draft ?? {
+    collections: (settings.data?.collections ?? []).join(', '),
+    terms: (settings.data?.blockedTerms ?? []).join('\n'),
+    limits: Object.fromEntries(ANON_LIMITS.map(([k]) => [k, String(settings.data?.[k] ?? '')])) as Record<AnonLimitKey, string>,
+  };
 
   const moderate = useMutation({
     mutationFn: (vars: { ids: string[]; status: Status }) => client.rawRequest(`${C}/moderate`, { method: 'POST', body: JSON.stringify(vars) }),
@@ -117,16 +132,40 @@ export function CommentsTab() {
           Terms that hold a comment for review (one per line)
           <textarea aria-label="Blocked terms" className={cn(input, 'block h-20 w-full')} value={current.terms} onChange={(e) => setDraft({ ...current, terms: e.target.value })} />
         </label>
+        {s?.access === 'open' ? (
+          <fieldset className="flex flex-wrap gap-4">
+            <legend className="text-muted-foreground">Anonymous comments (0 = no limit)</legend>
+            {ANON_LIMITS.map(([key, label]) => (
+              <label key={key} className="flex items-center gap-2">
+                {label}
+                <input
+                  aria-label={label}
+                  type="number"
+                  min={0}
+                  className={cn(input, 'w-24')}
+                  value={current.limits[key]}
+                  onChange={(e) => setDraft({ ...current, limits: { ...current.limits, [key]: e.target.value } })}
+                />
+              </label>
+            ))}
+          </fieldset>
+        ) : null}
         <button
           type="button"
           className={button}
           disabled={save.isPending || !draft}
-          onClick={() =>
+          onClick={() => {
+            const limits: Partial<Record<AnonLimitKey, number>> = {};
+            for (const [key] of ANON_LIMITS) {
+              const n = Number.parseInt(current.limits[key], 10);
+              if (Number.isFinite(n) && n >= 0 && n !== s?.[key]) limits[key] = n;
+            }
             save.mutate({
               collections: current.collections.split(',').map((x) => x.trim()).filter(Boolean),
               blockedTerms: current.terms.split('\n').map((x) => x.trim()).filter(Boolean),
-            })
-          }
+              ...limits,
+            });
+          }}
         >
           Save settings
         </button>
