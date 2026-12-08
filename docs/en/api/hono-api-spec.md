@@ -1,10 +1,10 @@
 ---
-version: 74
-lastUpdated: 2026-12-08T04:39:11.379Z
+version: 75
+lastUpdated: 2026-12-08T04:53:02.534Z
 sourceLang: en
-contentHash: f2db5fad76de39dc
-codeVerified: 2026-12-08T04:39:11.379Z
-codeVerifiedHash: f2db5fad76de39dc
+contentHash: dad62ee6799aa088
+codeVerified: 2026-12-08T04:53:02.534Z
+codeVerifiedHash: dad62ee6799aa088
 codeVerifiedClaims: 822
 ---
 
@@ -1796,7 +1796,7 @@ Member Portal (`404 PORTAL_DISABLED` until enabled):
 | `POST` | `/api/v1/comments/moderate` | site-admin | `{ ids, status: pending \| approved \| rejected \| spam }` |
 | `DELETE` | `/api/v1/comments/:id` | site-admin | Delete (and its replies) |
 | `GET/PUT` | `/api/v1/comments/settings` | site-admin | `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes`, `anonymousPerItemHourly`, `anonymousPerSiteHourly`, `anonymousPendingCap` |
-| `GET/PUT` | `/api/v1/activitypub/settings` | site-admin | `enabled`, `baseUrl` (https origin), `handle`, `displayName`, `summary`, `iconUrl`, `collections` (`[{ collection, titleField, summaryField?, contentField?, urlTemplate, mode: summary \| full }]`). Enabling creates the actor key (#724) |
+| `GET/PUT` | `/api/v1/activitypub/settings` | site-admin | `enabled`, `baseUrl` (https origin), `handle`, `displayName`, `summary`, `iconUrl`, `collections` (`[{ collection, titleField, summaryField?, contentField?, urlTemplate, mode: summary \| full }]`), `maxFollowersPerDomain` (null = deployment default), `uncappedFollowerDomains`. Enabling creates the actor key (#724). Read-only: `followerLimit` (refusals by a follower cap), `deploymentFollowerCaps` |
 | `GET` / `DELETE` | `/api/v1/activitypub/followers[/:id]` | site-admin | Followers / remove one |
 | `POST` | `/api/v1/activitypub/sync` | site-admin | Publish pending `Create` / `Update` / `Delete` now |
 | `GET` | `/.well-known/webfinger?resource=acct:handle@host` | public | JRD pointing at the actor; `404` while disabled |

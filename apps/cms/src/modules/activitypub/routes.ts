@@ -14,7 +14,8 @@
  * All answer 404 while the site has not enabled ActivityPub.
  *
  * Staff — `/api/v1/activitypub` (site admin):
- *   GET/PUT /settings, GET /followers, DELETE /followers/:id, POST /sync
+ *   GET/PUT /settings (with the follower caps and refusals), GET /followers,
+ *   DELETE /followers/:id, POST /sync
  */
 
 import { Hono, type Context } from 'hono';
@@ -25,7 +26,7 @@ import { requireSiteAdmin } from '../../middleware/site-admin';
 import { MemberError, memberErrorResponse } from '../members/errors';
 import { withActivityPubInboxRateLimit } from '../../middleware/activitypub-rate-limit';
 import { DEFAULT_FETCH_BUDGETS, handleInbox, readCappedText, type Fetcher } from './federation';
-import { AP_CONTENT_TYPE, ActivityPubService, DEFAULT_FOLLOWER_LIMITS, apSettingsSchema } from './service';
+import { AP_CONTENT_TYPE, ActivityPubService, DEFAULT_FOLLOWER_LIMITS, apSettingsSchema, type ApSettingsView } from './service';
 
 type C = Context<AppEnv>;
 
@@ -41,6 +42,18 @@ function envInt(
   const n = Number.parseInt(raw, 10);
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
+
+/** The deployment's follower caps (environment), which a site's own settings refine. */
+const followerLimits = (c: C) => ({
+  perSite: envInt(c, 'LUMIBASE_AP_MAX_FOLLOWERS', DEFAULT_FOLLOWER_LIMITS.perSite),
+  perHost: envInt(c, 'LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST', DEFAULT_FOLLOWER_LIMITS.perHost),
+});
+
+/** Settings for staff, with the deployment caps the site's own values fall back to. */
+const staffView = (c: C, view: ApSettingsView) => {
+  const caps = followerLimits(c);
+  return { ...view, deploymentFollowerCaps: { perSite: caps.perSite, perDomain: caps.perHost } };
+};
 
 const tooLarge = (c: C) => c.json({ errors: [{ code: 'TOO_LARGE', message: 'Payload too large.' }] }, 413);
 
@@ -144,10 +157,7 @@ activityPubPublicRouter.post(
       },
       clientIp: c.get('ip') ?? null,
       failClosed: (c.env?.LUMIBASE_RATE_LIMIT_FAIL_CLOSED ?? (typeof process !== 'undefined' ? process.env?.LUMIBASE_RATE_LIMIT_FAIL_CLOSED : undefined)) === 'true',
-      limits: {
-        perSite: envInt(c, 'LUMIBASE_AP_MAX_FOLLOWERS', DEFAULT_FOLLOWER_LIMITS.perSite),
-        perHost: envInt(c, 'LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST', DEFAULT_FOLLOWER_LIMITS.perHost),
-      },
+      limits: followerLimits(c),
     });
     if (outcome.status === 202) return c.body(null, 202);
     if (outcome.status === 503 || outcome.status === 429) {
@@ -164,14 +174,14 @@ activityPubAdminRouter.use('*', requireSiteAdmin());
 
 activityPubAdminRouter.get(
   '/settings',
-  h(async (c) => c.json({ data: await service(c).settings() })),
+  h(async (c) => c.json({ data: staffView(c, await service(c).settings()) })),
 );
 
 activityPubAdminRouter.put(
   '/settings',
   h(async (c) => {
     const patch = apSettingsSchema.parse(await c.req.json().catch(() => ({})));
-    return c.json({ data: await service(c).updateSettings(patch) });
+    return c.json({ data: staffView(c, await service(c).updateSettings(patch)) });
   }),
 );
 

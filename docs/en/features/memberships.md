@@ -1,10 +1,10 @@
 ---
-version: 11
-lastUpdated: 2026-12-08T04:44:41.347Z
+version: 12
+lastUpdated: 2026-12-08T04:52:54.505Z
 sourceLang: en
-contentHash: 1af218436b1fec21
-codeVerified: 2026-12-08T04:44:41.347Z
-codeVerifiedHash: 1af218436b1fec21
+contentHash: a9439d05bb44d1a2
+codeVerified: 2026-12-08T04:52:54.505Z
+codeVerifiedHash: a9439d05bb44d1a2
 codeVerifiedClaims: 64
 ---
 
@@ -374,6 +374,16 @@ The domain is stored on the follower row when it is added. The cap is checked an
 inserted under a per-site lock. Over a cap a `Follow` gets `429 FOLLOWER_LIMIT` with
 `Retry-After` (six hours), which a Fediverse server retries, not a permanent refusal.
 
+The environment values are the deployment's defaults. A site admin can set the site's own
+per-domain cap (`maxFollowersPerDomain`: empty for the default, `0` for none) and list domains
+exempt from it (`uncappedFollowerDomains`, e.g. `mastodon.social` or `masto.host`; any host of
+the domain may be entered and is stored as counted) in **Audience → Fediverse** or
+`PUT /api/v1/activitypub/settings`. The per-site cap still applies to exempt domains. Every
+`Follow` refused by a cap is counted on the site's settings (`followerLimit`: the number of
+refusals, and the latest one's time, domain and whether the site or the domain cap refused it),
+and Studio shows a notice while that count is not zero. Changing either setting resets the count.
+`GET /api/v1/activitypub/settings` also returns `deploymentFollowerCaps`, the defaults in force.
+
 A removed follower cannot be restored, because its server still believes it follows, so the
 tick removes one only on evidence from that server. Each follower row keeps its delivery history:
 the last successful delivery, and the final failures in a row with when the first and the latest
@@ -434,7 +444,7 @@ it arrives on).
 | `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY`, `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` | Magic-link caps (default 10 per address per day, 500 per site per hour; `0` = no cap). |
 | `LUMIBASE_AP_INBOX_RATE_LIMIT` | ActivityPub inbox requests per client IP per minute (default 300). |
 | `LUMIBASE_AP_FETCH_PER_HOST`, `LUMIBASE_AP_FETCH_GLOBAL` | Outbound actor fetches for unverified requests per remote host (default 300) and for the whole deployment (default 1,000) per minute; `0` = no cap. |
-| `LUMIBASE_AP_MAX_FOLLOWERS`, `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | Follower caps per site (default 20,000) and per domain, subdomains included (default 1,000); `0` = no cap. |
+| `LUMIBASE_AP_MAX_FOLLOWERS`, `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | Follower caps per site (default 20,000) and per domain, subdomains included (default 1,000; a site may set its own or exempt domains); `0` = no cap. |
 
 The members tick runs every minute on Docker (leader-locked) and on the Workers minute trigger. So does the
 ActivityPub tick (`runActivityPubTick`); its deliveries are also claimed with a lease. Both ticks

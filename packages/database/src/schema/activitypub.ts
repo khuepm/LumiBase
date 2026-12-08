@@ -40,6 +40,16 @@ export const apSettings = pgTable(
     collections: jsonb('collections').default([]).notNull(),
     publicKeyPem: text('public_key_pem'),
     privateKeySealed: text('private_key_sealed'),
+    /** Per-domain follower cap for this site; null = the deployment default (`LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST`), 0 = none. */
+    maxFollowersPerDomain: integer('max_followers_per_domain'),
+    /** Domains (as counted, e.g. `mastodon.social`) exempt from the per-domain cap; the per-site cap still applies. */
+    uncappedFollowerDomains: jsonb('uncapped_follower_domains').default([]).notNull(),
+    /** Follows refused by a follower cap since the caps were last changed, and the latest refusal, shown to admins. */
+    followerLimitRefusals: integer('follower_limit_refusals').default(0).notNull(),
+    followerLimitLastAt: timestamp('follower_limit_last_at'),
+    followerLimitLastDomain: text('follower_limit_last_domain'),
+    /** `domain` or `site`: which cap refused the latest Follow. */
+    followerLimitLastScope: text('follower_limit_last_scope'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },

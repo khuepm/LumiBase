@@ -1,13 +1,13 @@
 ---
-version: 11
-lastUpdated: 2026-12-08T04:44:41.347Z
+version: 12
+lastUpdated: 2026-12-08T04:52:54.505Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 1af218436b1fec21
+sourceHash: a9439d05bb44d1a2
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T04:44:41.347Z
-codeVerifiedHash: 1af218436b1fec21
+codeVerified: 2026-12-08T04:52:54.505Z
+codeVerifiedHash: a9439d05bb44d1a2
 codeVerifiedClaims: 64
 ---
 
@@ -274,6 +274,16 @@ follower được chèn dưới khoá theo site; domain được lưu trên dòn
 hạn thì `Follow` nhận `429 FOLLOWER_LIMIT` kèm `Retry-After` (sáu giờ), mà máy chủ Fediverse sẽ
 thử lại, chứ không phải một lời từ chối vĩnh viễn.
 
+Các giá trị env là mặc định của deployment. Admin của site có thể đặt giới hạn theo domain riêng cho
+site (`maxFollowersPerDomain`: để trống là dùng mặc định, `0` là không giới hạn) và liệt kê các
+domain được miễn giới hạn này (`uncappedFollowerDomains`, ví dụ `mastodon.social` hay `masto.host`;
+nhập host nào của domain cũng được và sẽ được lưu theo domain dùng để đếm) ở **Audience → Fediverse**
+hoặc `PUT /api/v1/activitypub/settings`. Giới hạn theo site vẫn áp dụng cho domain được miễn. Mỗi
+`Follow` bị một giới hạn từ chối được đếm trong cài đặt của site (`followerLimit`: số lần từ chối,
+cùng thời điểm, domain của lần gần nhất và giới hạn theo site hay theo domain đã từ chối), và Studio
+hiện thông báo khi số này khác 0. Đổi một trong hai cài đặt sẽ đặt lại bộ đếm.
+`GET /api/v1/activitypub/settings` cũng trả về `deploymentFollowerCaps`, các mặc định đang áp dụng.
+
 Một follower đã bị xoá thì không khôi phục được, vì máy chủ của nó vẫn tin là đang follow, nên tick
 chỉ xoá khi có bằng chứng từ chính máy chủ đó. Mỗi dòng follower giữ lịch sử delivery: lần gửi
 thành công gần nhất, và số lần thất bại liên tiếp cùng thời điểm của lần đầu và lần gần nhất. Chỉ
@@ -321,6 +331,6 @@ Mọi bảng mới có `site_id`, nằm trong danh sách RLS `site_isolation` v�
 | `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY`, `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` | Giới hạn magic link (mặc định 10 mỗi địa chỉ mỗi ngày, 500 mỗi site mỗi giờ; `0` = không giới hạn). |
 | `LUMIBASE_AP_INBOX_RATE_LIMIT` | Số request vào inbox ActivityPub mỗi IP client mỗi phút (mặc định 300). |
 | `LUMIBASE_AP_FETCH_PER_HOST`, `LUMIBASE_AP_FETCH_GLOBAL` | Số lần lấy actor ra ngoài cho request chưa xác minh mỗi host từ xa (mặc định 300) và cho toàn bộ deployment (mặc định 1.000) mỗi phút; `0` = không giới hạn. |
-| `LUMIBASE_AP_MAX_FOLLOWERS`, `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | Giới hạn follower mỗi site (mặc định 20.000) và mỗi domain, tính cả subdomain (mặc định 1.000); `0` = không giới hạn. |
+| `LUMIBASE_AP_MAX_FOLLOWERS`, `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | Giới hạn follower mỗi site (mặc định 20.000) và mỗi domain, tính cả subdomain (mặc định 1.000; site có thể đặt mức riêng hoặc miễn cho một số domain); `0` = không giới hạn. |
 
 Members tick chạy mỗi phút trên Docker (có leader lock) và trên minute trigger của Workers. ActivityPub tick (`runActivityPubTick`) cũng vậy; delivery của nó còn được claim bằng lease. Cả hai tick chia budget giữa các site: tối đa 5 lần gửi đang chạy mỗi site được chọn và tiến luân phiên theo site, mỗi lần một batch (lần gửi có bước bị lỗi chỉ đưa site của nó ra khỏi tick đó, không ảnh hưởng site khác), còn bước sequence và delivery ActivityPub được lấy theo hạn mức mỗi site.

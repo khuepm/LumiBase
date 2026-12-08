@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 36
-lastUpdated: 2026-12-08T04:44:41.850Z
+version: 37
+lastUpdated: 2026-12-08T04:52:56.899Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 6eee8e945b427ab4
+sourceHash: 472438539e6fda9b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T04:44:41.850Z
-codeVerifiedHash: 6eee8e945b427ab4
+codeVerified: 2026-12-08T04:52:56.899Z
+codeVerifiedHash: 472438539e6fda9b
 codeVerifiedClaims: 126
 ---
 
@@ -301,7 +301,7 @@ Import lớn có thể chạm ngân sách mặc định. Tăng `LUMIBASE_RATE_LI
 | `LUMIBASE_AP_FETCH_PER_HOST` | ✗ | `300` | Số lần lấy actor/khoá ActivityPub ra ngoài mỗi phút cho request vào inbox chưa được xác minh, theo từng cặp site và host từ xa. Được tính sau budget theo IP client (30 mỗi IP, IPv6 theo /64; bị bỏ qua khi không biết IP client, điều mà PR #1119 xử lý trên Node) và budget theo site (120). Vượt bất kỳ budget nào, hoặc lấy khoá lỗi tạm thời, thì `Follow`, `Undo` hay `Delete` nhận `503` kèm `Retry-After`. `0` = không giới hạn. Request ký bằng key id đã lưu của follower dùng budget riêng. |
 | `LUMIBASE_AP_FETCH_GLOBAL` | ✗ | `1000` | Số lần fetch ActivityPub ra ngoài cho request vào inbox chưa xác minh mỗi phút trên toàn bộ deployment, giới hạn vẫn giữ khi không biết IP client. 20 lần fetch đầu tiên mỗi phút của một site vẫn được nhận khi budget này đã hết. `0` = không giới hạn. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `LUMIBASE_AP_MAX_FOLLOWERS` | ✗ | `20000` | Số follower ActivityPub mỗi site; `Follow` mới vượt mức nhận `429 FOLLOWER_LIMIT` kèm `Retry-After` (thử lại được). `0` = không giới hạn. |
-| `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | ✗ | `1000` | Số follower ActivityPub mỗi site đến từ một domain, tính cả subdomain (registrable domain theo Public Suffix List, ví dụ `example.co.uk`, `alice.github.io`). `0` = không giới hạn. |
+| `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | ✗ | `1000` | Số follower ActivityPub mỗi site đến từ một domain, tính cả subdomain (registrable domain theo Public Suffix List, ví dụ `example.co.uk`, `alice.github.io`). Là mặc định cho mọi site; admin của site có thể đặt giới hạn riêng hoặc miễn giới hạn cho một số domain trong cài đặt ActivityPub. `0` = không giới hạn. |
 | `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY` | ✗ | `10` | Số magic link của member mỗi địa chỉ email mỗi ngày UTC (ngoài mức 5 mỗi 15 phút); vượt mức thì thêm một link mỗi giờ đồng hồ. Vượt thì request vẫn trả `202` nhưng không gửi thư. `0` = không giới hạn. |
 | `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` | ✗ | `500` | Số magic link của member mỗi site mỗi giờ, đếm riêng cho lần đăng nhập của member đã có và cho lần đăng ký. Vượt thì request vẫn trả `202` nhưng không gửi thư. `0` = không giới hạn. |
 | `LUMIBASE_NEGATIVE_CACHE_TTL` | ✗ | `30` | TTL tombstone (giây) cho các trường hợp xác nhận không tồn tại trên đường đọc công khai, trước khi cộng jitter ±20%. `0` là tắt. |

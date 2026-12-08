@@ -388,6 +388,36 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
       expect((await followerRows()).map((r) => r.actorDomain).sort()).toEqual(['alice.github.io', 'bob.github.io', 'example.co.uk']);
     });
 
+    it('a site sets its own per-domain cap and exempt domains, and admins see refusals', async () => {
+      env.LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST = '2';
+      const svc = new ActivityPubService({ db, siteId: A, keys });
+      const big = (n: number) => serve(`https://big.example/users/u${n}`);
+      expect([await follows(A, big(1)), await follows(A, big(2)), await follows(A, big(3))]).toEqual([202, 202, 429]);
+      let view = await svc.settings();
+      expect(view.followerLimit).toMatchObject({ refusals: 1, lastDomain: 'big.example', lastScope: 'domain' });
+      expect(view.followerLimit.lastAt).toEqual(expect.any(String));
+
+      // The site raises its own cap: refusals reset, the retried Follow passes.
+      view = await svc.updateSettings({ maxFollowersPerDomain: 3 });
+      expect(view).toMatchObject({ maxFollowersPerDomain: 3, followerLimit: { refusals: 0, lastAt: null } });
+      expect(await follows(A, big(3), undefined, 2)).toBe(202); // the remote retries later (new signature)
+      expect(await follows(A, big(4))).toBe(429);
+
+      // An exempt domain (entered as any host of it) is not capped per domain; others still are.
+      view = await svc.updateSettings({ maxFollowersPerDomain: 1, uncappedFollowerDomains: ['Social.BIG.example'] });
+      expect(view.uncappedFollowerDomains).toEqual(['big.example']);
+      expect(await follows(A, big(4), undefined, 2)).toBe(202);
+      expect([await follows(A, serve('https://small.example/users/a')), await follows(A, serve('https://small.example/users/b'))]).toEqual([202, 429]);
+
+      // The per-site cap still applies to exempt domains, and is reported as such.
+      env.LUMIBASE_AP_MAX_FOLLOWERS = '6';
+      expect(await follows(A, big(5))).toBe(202);
+      expect(await follows(A, big(6))).toBe(429);
+      expect((await svc.settings()).followerLimit).toMatchObject({ refusals: 2, lastDomain: 'big.example', lastScope: 'site' });
+      // Another site's settings are untouched.
+      expect((await new ActivityPubService({ db, siteId: B, keys }).settings()).followerLimit.refusals).toBe(0);
+    });
+
     it('admits exactly the cap under concurrent Follows', async () => {
       env.LUMIBASE_AP_MAX_FOLLOWERS = '3';
       const reqs = await Promise.all(Array.from({ length: 8 }, (_, i) => {

@@ -67,6 +67,12 @@ export const apSettingsSchema = z
     summary: z.string().trim().max(500).nullable(),
     iconUrl: z.string().url().max(500).nullable(),
     collections: z.array(apCollectionSchema).max(20),
+    /** Per-domain follower cap for this site; null = the deployment default, 0 = no cap. */
+    maxFollowersPerDomain: z.number().int().min(0).max(1_000_000).nullable(),
+    /** Domains exempt from the per-domain cap (any host of the domain; stored as counted). */
+    uncappedFollowerDomains: z
+      .array(z.string().trim().min(1).max(253).regex(/^[A-Za-z0-9.-]+$/, 'A host name, e.g. mastodon.social.'))
+      .max(100),
   })
   .partial()
   .strict();
@@ -82,6 +88,12 @@ export interface ApSettingsView {
   publicKeyPem: string | null;
   /** `@handle@host`, once a base URL is set. */
   address: string | null;
+  /** Per-domain follower cap of this site (null = deployment default, 0 = none). */
+  maxFollowersPerDomain: number | null;
+  /** Domains exempt from the per-domain cap. */
+  uncappedFollowerDomains: string[];
+  /** Follows refused by a follower cap since the caps last changed, and the latest one. */
+  followerLimit: { refusals: number; lastAt: string | null; lastDomain: string | null; lastScope: 'domain' | 'site' | null };
 }
 
 type SettingsRow = typeof apSettings.$inferSelect;
@@ -204,6 +216,14 @@ export class ActivityPubService {
       collections: Array.isArray(row?.collections) ? (row!.collections as ApCollection[]) : [],
       publicKeyPem: row?.publicKeyPem ?? null,
       address: baseUrl ? `@${handle}@${new URL(baseUrl).host}` : null,
+      maxFollowersPerDomain: row?.maxFollowersPerDomain ?? null,
+      uncappedFollowerDomains: Array.isArray(row?.uncappedFollowerDomains) ? (row!.uncappedFollowerDomains as string[]) : [],
+      followerLimit: {
+        refusals: row?.followerLimitRefusals ?? 0,
+        lastAt: row?.followerLimitLastAt ? row.followerLimitLastAt.toISOString() : null,
+        lastDomain: row?.followerLimitLastDomain ?? null,
+        lastScope: row?.followerLimitLastScope === 'domain' || row?.followerLimitLastScope === 'site' ? row.followerLimitLastScope : null,
+      },
     };
   }
 
@@ -216,6 +236,9 @@ export class ActivityPubService {
     const current = await this.row();
     const next = { ...this.view(current), ...patch };
     if (patch.baseUrl) next.baseUrl = patch.baseUrl.replace(/\/+$/, '');
+    if (patch.uncappedFollowerDomains) next.uncappedFollowerDomains = [...new Set(patch.uncappedFollowerDomains.map((d) => followerDomain(d)))];
+    // Changing the caps acknowledges the refusals reported so far.
+    const capsChanged = patch.maxFollowersPerDomain !== undefined || patch.uncappedFollowerDomains !== undefined;
     if (next.enabled && !next.baseUrl) throw new MemberError('BASE_URL_REQUIRED', 400, 'Set the public base URL before enabling.');
     let keys: { publicKeyPem: string; privateKeySealed: string } | null = null;
     if (next.enabled && !current?.privateKeySealed) {
@@ -232,6 +255,9 @@ export class ActivityPubService {
       summary: next.summary,
       iconUrl: next.iconUrl,
       collections: next.collections,
+      maxFollowersPerDomain: next.maxFollowersPerDomain,
+      uncappedFollowerDomains: next.uncappedFollowerDomains,
+      ...(capsChanged ? { followerLimitRefusals: 0, followerLimitLastAt: null, followerLimitLastDomain: null, followerLimitLastScope: null } : {}),
       ...(keys ?? {}),
       updatedAt: this.now,
     };
@@ -380,16 +406,27 @@ export class ActivityPubService {
    * second Accept is due); a new Follow from a known actor is `updated`. A new
    * actor is refused with `limit` once the site, or the actor's domain
    * ({@link followerDomain}, subdomains included), has reached its cap. The
-   * count and the insert run under a per-site advisory lock, so concurrent
-   * Follows cannot overshoot the cap.
+   * site's own settings override the per-domain cap (`maxFollowersPerDomain`)
+   * and exempt domains from it (`uncappedFollowerDomains`); a refusal is
+   * counted on the settings row for admins. The count and the insert run
+   * under a per-site advisory lock, so concurrent Follows cannot overshoot
+   * the cap.
    */
   async addFollower(
     input: { actorUri: string; inboxUrl: string; sharedInboxUrl: string | null; handle: string | null; followActivityId: string | null; keyId?: string | null },
     limits: Partial<FollowerLimits> = {},
   ): Promise<AddFollowerOutcome> {
-    const { perSite, perHost } = { ...DEFAULT_FOLLOWER_LIMITS, ...limits };
+    const { perSite, perHost: deploymentPerHost } = { ...DEFAULT_FOLLOWER_LIMITS, ...limits };
     const domain = followerDomain(new URL(input.actorUri).host);
     const row = { ...input, keyId: input.keyId ?? null };
+    const [conf] = await this.deps.db
+      .select({ perDomain: apSettings.maxFollowersPerDomain, uncapped: apSettings.uncappedFollowerDomains })
+      .from(apSettings)
+      .where(eq(apSettings.siteId, this.deps.siteId))
+      .limit(1);
+    const exempt = Array.isArray(conf?.uncapped) && (conf.uncapped as unknown[]).includes(domain);
+    const perHost = exempt ? 0 : (conf?.perDomain ?? deploymentPerHost);
+    let refusedBy: 'site' | 'domain' | null = null;
     const work = async (db: Database): Promise<AddFollowerOutcome> => {
       await db.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`ap-followers:${this.deps.siteId}`}, 0))`);
       const [existing] = await db
@@ -414,8 +451,9 @@ export class ActivityPubService {
           })
           .from(apFollowers)
           .where(eq(apFollowers.siteId, this.deps.siteId));
-        if (perSite > 0 && Number(counts?.total ?? 0) >= perSite) return 'limit';
-        if (perHost > 0 && Number(counts?.domain ?? 0) >= perHost) return 'limit';
+        if (perSite > 0 && Number(counts?.total ?? 0) >= perSite) refusedBy = 'site';
+        else if (perHost > 0 && Number(counts?.domain ?? 0) >= perHost) refusedBy = 'domain';
+        if (refusedBy) return 'limit';
       }
       const inserted = await db
         .insert(apFollowers)
@@ -424,7 +462,22 @@ export class ActivityPubService {
         .returning({ id: apFollowers.id });
       return inserted.length ? 'added' : 'unchanged';
     };
-    return this.inTransaction(work);
+    const outcome = await this.inTransaction(work);
+    if (outcome === 'limit' && refusedBy) await this.noteFollowerLimit(domain, refusedBy);
+    return outcome;
+  }
+
+  /** Count a Follow refused by a cap on the settings row, where admins see it. */
+  private async noteFollowerLimit(domain: string, scope: 'site' | 'domain'): Promise<void> {
+    await this.deps.db
+      .update(apSettings)
+      .set({
+        followerLimitRefusals: sql`${apSettings.followerLimitRefusals} + 1`,
+        followerLimitLastAt: this.now,
+        followerLimitLastDomain: domain,
+        followerLimitLastScope: scope,
+      })
+      .where(eq(apSettings.siteId, this.deps.siteId));
   }
 
   private inTransaction<T>(work: (db: Database) => Promise<T>): Promise<T> {

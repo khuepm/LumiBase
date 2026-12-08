@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 73
-lastUpdated: 2026-12-08T04:39:11.379Z
+version: 74
+lastUpdated: 2026-12-08T04:53:02.534Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f2db5fad76de39dc
+sourceHash: dad62ee6799aa088
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T04:39:11.379Z
-codeVerifiedHash: f2db5fad76de39dc
+codeVerified: 2026-12-08T04:53:02.534Z
+codeVerifiedHash: dad62ee6799aa088
 codeVerifiedClaims: 822
 ---
 
@@ -1569,7 +1569,7 @@ Member Portal (`404 PORTAL_DISABLED` cho tới khi bật):
 | `POST` | `/api/v1/comments/moderate` | site-admin | `{ ids, status: pending \| approved \| rejected \| spam }` |
 | `DELETE` | `/api/v1/comments/:id` | site-admin | Xoá (cùng các trả lời của nó) |
 | `GET/PUT` | `/api/v1/comments/settings` | site-admin | `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes`, `anonymousPerItemHourly`, `anonymousPerSiteHourly`, `anonymousPendingCap` |
-| `GET/PUT` | `/api/v1/activitypub/settings` | site-admin | `enabled`, `baseUrl` (origin https), `handle`, `displayName`, `summary`, `iconUrl`, `collections` (`[{ collection, titleField, summaryField?, contentField?, urlTemplate, mode: summary \| full }]`). Bật sẽ tạo khoá của actor (#724) |
+| `GET/PUT` | `/api/v1/activitypub/settings` | site-admin | `enabled`, `baseUrl` (origin https), `handle`, `displayName`, `summary`, `iconUrl`, `collections` (`[{ collection, titleField, summaryField?, contentField?, urlTemplate, mode: summary \| full }]`), `maxFollowersPerDomain` (null = mặc định của deployment), `uncappedFollowerDomains`. Bật sẽ tạo khoá của actor (#724). Chỉ đọc: `followerLimit` (số lần bị giới hạn follower từ chối), `deploymentFollowerCaps` |
 | `GET` / `DELETE` | `/api/v1/activitypub/followers[/:id]` | site-admin | Danh sách follower / xoá một follower |
 | `POST` | `/api/v1/activitypub/sync` | site-admin | Đăng ngay các `Create` / `Update` / `Delete` đang chờ |
 | `GET` | `/.well-known/webfinger?resource=acct:handle@host` | public | JRD trỏ tới actor; `404` khi đang tắt |

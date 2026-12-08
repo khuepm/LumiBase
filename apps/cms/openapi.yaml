@@ -8238,7 +8238,7 @@ paths:
   /activitypub/settings:
     parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
     get: { tags: [ActivityPub], summary: 'Fediverse publishing settings (site admin, #724)', responses: { '200': { description: OK } } }
-    put: { tags: [ActivityPub], summary: 'Update enabled, baseUrl, handle, profile, collections; enabling creates the actor key', responses: { '200': { description: OK }, '400': { description: BASE_URL_REQUIRED or validation }, '503': { description: KEYS_NOT_CONFIGURED } } }
+    put: { tags: [ActivityPub], summary: 'Update enabled, baseUrl, handle, profile, collections, maxFollowersPerDomain, uncappedFollowerDomains; enabling creates the actor key. Returns followerLimit (refusals by a follower cap) and deploymentFollowerCaps', responses: { '200': { description: OK }, '400': { description: BASE_URL_REQUIRED or validation }, '503': { description: KEYS_NOT_CONFIGURED } } }
   /activitypub/followers:
     get: { tags: [ActivityPub], summary: Followers (site admin), parameters: [{ $ref: '#/components/parameters/SiteHeader' }], responses: { '200': { description: OK } } }
   /activitypub/followers/{id}:
