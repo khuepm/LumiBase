@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-08T05:44:51.176Z",
+  "generatedAt": "2026-12-08T06:24:39.550Z",
   "mode": "preserve-only",
   "effectiveMode": "preserve-only",
   "engine": "claude",
@@ -8,7 +8,7 @@
     "translated": 0,
     "preserved": 0,
     "conflicts": 0,
-    "upToDate": 221,
+    "upToDate": 222,
     "planned": 4
   },
   "actions": [
@@ -1274,6 +1274,18 @@
     },
     {
       "rel": "features/commerce.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
+      "rel": "features/content-environments.md",
       "type": "up-to-date",
       "reason": "in sync",
       "enLang": "en",
