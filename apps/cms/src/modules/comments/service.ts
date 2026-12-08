@@ -33,6 +33,10 @@ export const commentSettingsSchema = z
     blockedTerms: z.array(z.string().trim().min(1).max(100)).max(500),
     maxLinks: z.number().int().min(0).max(50),
     editWindowMinutes: z.number().int().min(0).max(24 * 60),
+    /** Bounds on anonymous comments (`access = 'open'`), see {@link AnonymousCommentLimits}; 0 = no cap. */
+    anonymousPerItemHourly: z.number().int().min(0).max(100_000),
+    anonymousPerSiteHourly: z.number().int().min(0).max(1_000_000),
+    anonymousPendingCap: z.number().int().min(0).max(1_000_000),
   })
   .partial()
   .strict();
@@ -47,6 +51,9 @@ const DEFAULT_SETTINGS: CommentSettings = {
   blockedTerms: [],
   maxLinks: 2,
   editWindowMinutes: 15,
+  anonymousPerItemHourly: 20,
+  anonymousPerSiteHourly: 200,
+  anonymousPendingCap: 1_000,
 };
 
 export const commentCreateSchema = z
@@ -114,6 +121,10 @@ export function initialStatus(moderation: CommentSettings['moderation'], verdict
  * anonymous comment waits for review (`flags: ['burst']`); past
  * `perSiteHourly` on the site it is refused (429). Once `pendingCap`
  * comments wait for review, an anonymous one that would wait is refused.
+ * Set per site in the comment settings (`anonymousPerItemHourly`,
+ * `anonymousPerSiteHourly`, `anonymousPendingCap`; `0` = no cap). The
+ * counts and the insert run under a per-site advisory lock, so concurrent
+ * requests cannot overshoot a cap.
  */
 export interface AnonymousCommentLimits {
   perItemHourly: number;
@@ -122,6 +133,8 @@ export interface AnonymousCommentLimits {
 }
 export const DEFAULT_ANONYMOUS_COMMENT_LIMITS: AnonymousCommentLimits = { perItemHourly: 20, perSiteHourly: 200, pendingCap: 1_000 };
 const HOUR_MS = 60 * 60 * 1000;
+
+type TxDatabase = Database & { transaction?: <R>(fn: (tx: Database) => Promise<R>) => Promise<R> };
 
 export class CommentService {
   constructor(private readonly deps: { db: Database; siteId: string; now?: () => Date; limits?: Partial<AnonymousCommentLimits> }) {}
@@ -143,6 +156,9 @@ export class CommentService {
       blockedTerms: Array.isArray(row.blockedTerms) ? (row.blockedTerms as string[]) : [],
       maxLinks: row.maxLinks,
       editWindowMinutes: row.editWindowMinutes,
+      anonymousPerItemHourly: row.anonymousPerItemHourly,
+      anonymousPerSiteHourly: row.anonymousPerSiteHourly,
+      anonymousPendingCap: row.anonymousPendingCap,
     };
   }
 
@@ -240,11 +256,33 @@ export class CommentService {
         mine: false,
       };
     }
-    if (await this.isDuplicate(collectionId, input, author)) verdict.flags.push('duplicate');
-    if (!member) await this.boundAnonymous(collectionId, input.itemId, verdict);
+    // An anonymous comment is counted against the caps and inserted under a
+    // per-site lock, so concurrent requests see each other's rows.
+    const work = async (db: Database) => {
+      if (!member) await db.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`comments-anon:${this.deps.siteId}`}, 0))`);
+      return this.insertScreened(db, collectionId, input, author, settings, verdict, authorName);
+    };
+    const tx = this.deps.db as TxDatabase;
+    const row = !member && typeof tx.transaction === 'function' ? await tx.transaction((t) => work(t)) : await work(this.deps.db);
+    return this.view(row, member?.id ?? null);
+  }
+
+  private async insertScreened(
+    db: Database,
+    collectionId: string,
+    input: CommentCreate,
+    author: CommentAuthor,
+    settings: CommentSettings,
+    verdict: { spam: boolean; flags: string[] },
+    authorName: string,
+  ): Promise<CommentRow> {
+    const member = author.member;
+    const limits = this.limitsFor(settings);
+    if (await this.isDuplicate(db, collectionId, input, author)) verdict.flags.push('duplicate');
+    if (!member) await this.boundAnonymous(db, limits, collectionId, input.itemId, verdict);
     const status = initialStatus(settings.moderation, verdict);
-    if (!member && status === 'pending') await this.assertQueueRoom();
-    const [row] = await this.deps.db
+    if (!member && status === 'pending') await this.assertQueueRoom(db, limits);
+    const [row] = await db
       .insert(comments)
       .values({
         siteId: this.deps.siteId,
@@ -261,18 +299,24 @@ export class CommentService {
         updatedAt: this.now,
       })
       .returning();
-    return this.view(row!, member?.id ?? null);
+    return row!;
   }
 
-  private get limits(): AnonymousCommentLimits {
-    return { ...DEFAULT_ANONYMOUS_COMMENT_LIMITS, ...this.deps.limits };
+  /** The site's anonymous-comment caps; `deps.limits` (a test seam) overrides them. */
+  private limitsFor(settings: Partial<CommentSettings>): AnonymousCommentLimits {
+    return {
+      perItemHourly: settings.anonymousPerItemHourly ?? DEFAULT_ANONYMOUS_COMMENT_LIMITS.perItemHourly,
+      perSiteHourly: settings.anonymousPerSiteHourly ?? DEFAULT_ANONYMOUS_COMMENT_LIMITS.perSiteHourly,
+      pendingCap: settings.anonymousPendingCap ?? DEFAULT_ANONYMOUS_COMMENT_LIMITS.pendingCap,
+      ...this.deps.limits,
+    };
   }
 
   /** Site-wide hourly cap (refuse) and per-item burst (hold) for anonymous comments. */
-  private async boundAnonymous(collectionId: string, itemId: string, verdict: { flags: string[] }): Promise<void> {
-    const { perItemHourly, perSiteHourly } = this.limits;
+  private async boundAnonymous(db: Database, limits: AnonymousCommentLimits, collectionId: string, itemId: string, verdict: { flags: string[] }): Promise<void> {
+    const { perItemHourly, perSiteHourly } = limits;
     const since = new Date(this.now.getTime() - HOUR_MS);
-    const [row] = await this.deps.db
+    const [row] = await db
       .select({
         site: sql<number>`count(*)::int`,
         item: sql<number>`count(*) filter (where ${comments.collectionId} = ${collectionId} and ${comments.itemId} = ${itemId})::int`,
@@ -286,10 +330,10 @@ export class CommentService {
   }
 
   /** Refuse an anonymous comment that would wait when the review queue is full. */
-  private async assertQueueRoom(): Promise<void> {
-    const { pendingCap } = this.limits;
+  private async assertQueueRoom(db: Database, limits: AnonymousCommentLimits): Promise<void> {
+    const { pendingCap } = limits;
     if (pendingCap <= 0) return;
-    const [row] = await this.deps.db
+    const [row] = await db
       .select({ n: sql<number>`count(*)::int` })
       .from(comments)
       .where(and(eq(comments.siteId, this.deps.siteId), eq(comments.status, 'pending')));
@@ -298,10 +342,10 @@ export class CommentService {
     }
   }
 
-  private async isDuplicate(collectionId: string, input: CommentCreate, author: CommentAuthor): Promise<boolean> {
+  private async isDuplicate(db: Database, collectionId: string, input: CommentCreate, author: CommentAuthor): Promise<boolean> {
     const who = author.member ? eq(comments.memberId, author.member.id) : author.ipHash ? eq(comments.ipHash, author.ipHash) : null;
     if (!who) return false;
-    const [row] = await this.deps.db
+    const [row] = await db
       .select({ id: comments.id })
       .from(comments)
       .where(

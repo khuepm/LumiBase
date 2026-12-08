@@ -222,6 +222,31 @@ describe.skipIf(!hasDbIntegrationUrl)('comments — DB integration', () => {
     expect((await queue.create(coll!.id, { ...input(21), name: undefined }, member, { ...conf, moderation: 'all' })).status).toBe('pending');
   });
 
+  it('anonymous caps are set per site and hold under concurrent requests (no overshoot)', async () => {
+    const saved = await settings(A, { access: 'open', anonymousPerSiteHourly: 4, anonymousPerItemHourly: 2, anonymousPendingCap: 50 });
+    expect(saved).toMatchObject({ anonymousPerSiteHourly: 4, anonymousPerItemHourly: 2, anonymousPendingCap: 50 });
+    const [coll] = await db.select({ id: collections.id }).from(collections).where(eq(collections.siteId, A));
+    const svc = new CommentService({ db, siteId: A });
+    const conf = await svc.settings();
+    expect(conf.anonymousPerSiteHourly).toBe(4);
+    const anon = (i: number) => ({ member: null, ipHash: `ip-c${i}` });
+    const input = (i: number) => ({ collection: 'posts', itemId: postId, body: `Concurrent note ${i}`, name: `C${i}` });
+
+    const results = await Promise.allSettled(Array.from({ length: 12 }, (_, i) => svc.create(coll!.id, input(i), anon(i), conf)));
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(4);
+    expect(results.filter((r) => r.status === 'rejected').every((r) => (r as PromiseRejectedResult).reason?.status === 429)).toBe(true);
+    const stored = await db.select({ status: comments.status }).from(comments).where(eq(comments.siteId, A));
+    expect(stored).toHaveLength(4);
+    // Per-item burst under concurrency: exactly two published, the rest held.
+    expect(stored.filter((r) => r.status === 'approved')).toHaveLength(2);
+    expect(stored.filter((r) => r.status === 'pending')).toHaveLength(2);
+
+    // 0 = no cap; the bounds validate.
+    expect((await call(A, principals.admin(), 'PUT', '/api/v1/comments/settings', { anonymousPerSiteHourly: -1 })).status).toBe(400);
+    await settings(A, { anonymousPerSiteHourly: 0 });
+    await svc.create(coll!.id, input(50), anon(50), await svc.settings());
+  });
+
   it('caps a chunked comment body while reading it', async () => {
     let pulled = 0;
     const chunk = new Uint8Array(64 * 1024).fill(32);

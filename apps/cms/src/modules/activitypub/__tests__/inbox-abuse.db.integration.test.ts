@@ -9,9 +9,9 @@ import { apActivities, apDeliveries, apFollowers, sites, type Database } from '@
 import type { AppEnv } from '../../../env';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
 import { generateActorKeyPair, signRequest } from '../http-signature';
-import { fetchActor, handleInbox, runDeliveryTick, type Fetcher } from '../federation';
+import { fetchActor, handleInbox, runActivityPubTick, runDeliveryTick, type Fetcher } from '../federation';
 import { activityPubPublicRouter, setActivityPubFetcherForTests } from '../routes';
-import { ActivityPubService } from '../service';
+import { ActivityPubService, FOLLOWER_DOMAIN_RULE } from '../service';
 
 /**
  * Resource-abuse regressions for the public ActivityPub surface (PR #1103
@@ -378,6 +378,46 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
       expect(statuses).toEqual([202, 202, 429]);
     });
 
+    it('counts by registrable domain from the Public Suffix List: shared-hosting customers apart, co.uk subdomains together', async () => {
+      env.LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST = '1';
+      const statuses = [];
+      for (const host of ['alice.github.io', 'bob.github.io', 'a.example.co.uk', 'b.example.co.uk']) {
+        statuses.push(await follows(A, serve(`https://${host}/users/u`)));
+      }
+      expect(statuses).toEqual([202, 202, 202, 429]);
+      expect((await followerRows()).map((r) => r.actorDomain).sort()).toEqual(['alice.github.io', 'bob.github.io', 'example.co.uk']);
+    });
+
+    it('a site sets its own per-domain cap and exempt domains, and admins see refusals', async () => {
+      env.LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST = '2';
+      const svc = new ActivityPubService({ db, siteId: A, keys });
+      const big = (n: number) => serve(`https://big.example/users/u${n}`);
+      expect([await follows(A, big(1)), await follows(A, big(2)), await follows(A, big(3))]).toEqual([202, 202, 429]);
+      let view = await svc.settings();
+      expect(view.followerLimit).toMatchObject({ refusals: 1, lastDomain: 'big.example', lastScope: 'domain' });
+      expect(view.followerLimit.lastAt).toEqual(expect.any(String));
+
+      // The site raises its own cap: refusals reset, the retried Follow passes.
+      view = await svc.updateSettings({ maxFollowersPerDomain: 3 });
+      expect(view).toMatchObject({ maxFollowersPerDomain: 3, followerLimit: { refusals: 0, lastAt: null } });
+      expect(await follows(A, big(3), undefined, 2)).toBe(202); // the remote retries later (new signature)
+      expect(await follows(A, big(4))).toBe(429);
+
+      // An exempt domain (entered as any host of it) is not capped per domain; others still are.
+      view = await svc.updateSettings({ maxFollowersPerDomain: 1, uncappedFollowerDomains: ['Social.BIG.example'] });
+      expect(view.uncappedFollowerDomains).toEqual(['big.example']);
+      expect(await follows(A, big(4), undefined, 2)).toBe(202);
+      expect([await follows(A, serve('https://small.example/users/a')), await follows(A, serve('https://small.example/users/b'))]).toEqual([202, 429]);
+
+      // The per-site cap still applies to exempt domains, and is reported as such.
+      env.LUMIBASE_AP_MAX_FOLLOWERS = '6';
+      expect(await follows(A, big(5))).toBe(202);
+      expect(await follows(A, big(6))).toBe(429);
+      expect((await svc.settings()).followerLimit).toMatchObject({ refusals: 2, lastDomain: 'big.example', lastScope: 'site' });
+      // Another site's settings are untouched.
+      expect((await new ActivityPubService({ db, siteId: B, keys }).settings()).followerLimit.refusals).toBe(0);
+    });
+
     it('admits exactly the cap under concurrent Follows', async () => {
       env.LUMIBASE_AP_MAX_FOLLOWERS = '3';
       const reqs = await Promise.all(Array.from({ length: 8 }, (_, i) => {
@@ -590,6 +630,32 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
       expect(await followerRows()).toHaveLength(1);
     });
 
+    it('re-derives the domain of followers stored under an older rule, so they count against the cap again (item 5)', async () => {
+      // Legacy rows: 0062 backfilled the full host; the two-label rule put
+      // every github.io customer under one domain. Neither carries a rule version.
+      await db.insert(apFollowers).values([
+        { siteId: A, actorUri: 'https://a.b.old.example/users/o', inboxUrl: 'https://a.b.old.example/users/o/inbox', actorDomain: 'a.b.old.example' },
+        { siteId: A, actorUri: 'https://alice.gith' + 'ub.io/users/a', inboxUrl: 'https://alice.gith' + 'ub.io/users/a/inbox', actorDomain: 'gith' + 'ub.io' },
+        { siteId: B, actorUri: 'https://x.y.other.example/users/b', inboxUrl: 'https://x.y.other.example/users/b/inbox', actorDomain: 'x.y.other.example' },
+      ]);
+      env.LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST = '1';
+      expect((await followerRows()).filter((r) => r.actorDomainRule === null)).toHaveLength(2);
+
+      await runActivityPubTick({ db, keys, fetcher: stub, budgetMs: 10_000 });
+      const rows = await followerRows();
+      expect(rows.map((r) => [r.actorDomain, r.actorDomainRule]).sort()).toEqual([
+        ['alice.gith' + 'ub.io', FOLLOWER_DOMAIN_RULE],
+        ['old.example', FOLLOWER_DOMAIN_RULE],
+      ]);
+      expect(await follows(A, serve('https://c.old.example/users/c'))).toBe(429);
+      // Site B is not enabled: its rows wait until it is (the tick walks enabled sites only).
+      expect((await followerRows(B))[0]!.actorDomainRule).toBeNull();
+      // New followers are written under the current rule; nothing is left to refresh.
+      expect(await follows(A, serve('https://new.example/users/n'))).toBe(202);
+      expect((await followerRows()).every((r) => r.actorDomainRule === FOLLOWER_DOMAIN_RULE)).toBe(true);
+      expect(await new ActivityPubService({ db, siteId: A, keys }).refreshFollowerDomains()).toBe(0);
+    });
+
     it('migrations 0063 and 0064 backfill delivery history and domains of pre-existing followers, and drop the deferred-inbox table', async () => {
       await db.insert(apFollowers).values({ siteId: A, actorUri: 'https://a.b.old.example/users/o', inboxUrl: 'https://a.b.old.example/users/o/inbox', actorDomain: 'a.b.old.example' });
       const act = await queue(A, ['https://a.b.old.example/users/o/inbox']);
@@ -651,9 +717,56 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
     expect(statuses.slice(30, 36).every((st) => st === 503)).toBe(true);
   });
 
-  it('a real Undo whose key fetch times out gets 503 and lands on the retry (round 6, c)', async () => {
+  it('a follower\'s Undo verifies against the key pinned at Follow time: forgeries naming known followers cannot spend its budget (item 6)', async () => {
+    const host = 'https://crowd.example/users';
+    const crowd = ['alice', 'bob', 'carol', 'dave'].map((n) => serve(`${host}/${n}`));
+    for (const a of crowd) expect(await follows(A, a, '198.51.100.1')).toBe(202);
+    expect((await followerRows()).every((r) => r.publicKeyPem === pair.publicKeyPem)).toBe(true);
+    // An hour later: nothing cached. Someone who knows the host's follower
+    // list sends forged Undos signed with its own key under the followers' key ids.
+    cache = new MemoryCacheProvider();
+    gets = [];
+    const mallory = await generateActorKeyPair();
+    const budgets = { perHostKnown: 2, perKnownActor: 1 };
+    const inbox = (req: { body: string; headers: Record<string, string> }, ip: string) =>
+      handleInbox({
+        service: new ActivityPubService({ db, siteId: A, keys }),
+        baseUrl: BASE, method: 'POST', path: '/api/ap/inbox', body: req.body,
+        getHeader: (n) => req.headers[n.toLowerCase()] ?? null,
+        fetcher: stub, cache, rateLimiter: limiter, budgets, clientIp: ip,
+      });
+    for (const [i, victim] of crowd.slice(1).entries()) {
+      const body = JSON.stringify({ id: `${victim}#undo-forged`, type: 'Undo', actor: victim, object: follow(victim) });
+      const headers = await signRequest({ method: 'POST', url: `${BASE}/api/ap/inbox`, body, keyId: `${victim}#main-key`, privateKeyPem: mallory.privateKeyPem });
+      expect((await inbox({ body, headers }, `203.0.113.${i + 10}`)).status).toBeGreaterThanOrEqual(202);
+    }
+    expect(await followerRows()).toHaveLength(4); // no forgery acted
+    // The real Undo needs no fetch and no budget: it verifies with the pinned key.
+    const gotBefore = gets.length;
+    const real = await signed({ id: `${crowd[0]}#undo-real`, type: 'Undo', actor: crowd[0], object: follow(crowd[0]!) }, { keyId: `${crowd[0]}#main-key` });
+    expect(await inbox(real, '198.51.100.2')).toEqual({ status: 202, handled: 'unfollow' });
+    expect(gets.slice(gotBefore)).toEqual([]);
+    expect((await followerRows()).map((r) => r.actorUri)).not.toContain(crowd[0]);
+  });
+
+  it('a follower that rotated its key is verified by fetching the new key (unverified budgets)', async () => {
     const alice = serve('https://social.example/users/alice');
     expect(await follows(A, alice, '198.51.100.1')).toBe(202);
+    const rotated = await generateActorKeyPair();
+    actors.set(alice, { ...actorDoc(alice), publicKey: { id: `${alice}#main-key`, owner: alice, publicKeyPem: rotated.publicKeyPem } });
+    cache = new MemoryCacheProvider();
+    gets = [];
+    const body = JSON.stringify({ id: `${alice}#undo-rotated`, type: 'Undo', actor: alice, object: follow(alice) });
+    const headers = await signRequest({ method: 'POST', url: `${BASE}/api/ap/inbox`, body, keyId: `${alice}#main-key`, privateKeyPem: rotated.privateKeyPem });
+    expect(await post(A, { body, headers: { ...headers, 'content-type': 'application/activity+json' } }, '198.51.100.2')).toBe(202);
+    expect(gets).toEqual([alice]);
+    expect(await followerRows()).toEqual([]);
+  });
+
+  it('a real Undo whose key fetch times out gets 503 and lands on the retry (round 6, c; follower without a pinned key)', async () => {
+    const alice = serve('https://social.example/users/alice');
+    expect(await follows(A, alice, '198.51.100.1')).toBe(202);
+    await db.update(apFollowers).set({ publicKeyPem: null }).where(eq(apFollowers.siteId, A)); // stored before keys were pinned
     cache = new MemoryCacheProvider(); // the key has to be fetched again
     unreachable.add(alice);
     const undo = async () => post(A, await signed({ id: `${alice}#undo-real`, type: 'Undo', actor: alice, object: follow(alice) }, { keyId: `${alice}#main-key` }), '198.51.100.2');
@@ -665,9 +778,10 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
     expect(await followerRows()).toEqual([]);
   });
 
-  it('a real Undo refused for fetch budget answers a retryable 503, and lands on the retry (round 5, A)', async () => {
+  it('a real Undo refused for fetch budget answers a retryable 503, and lands on the retry (round 5, A; follower without a pinned key)', async () => {
     const alice = serve('https://social.example/users/alice');
     expect(await follows(A, alice, '198.51.100.1')).toBe(202);
+    await db.update(apFollowers).set({ publicKeyPem: null }).where(eq(apFollowers.siteId, A)); // stored before keys were pinned
     cache = new MemoryCacheProvider();
     const hash = createHash('sha256').update(alice).digest('hex').slice(0, 32);
     for (let i = 0; i < 10; i += 1) await limiter.consume(`rl:${A}:ap-fetch-actor:${hash}`, 10, 60);

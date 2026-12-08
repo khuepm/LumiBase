@@ -34,6 +34,12 @@ export const commentSettings = pgTable(
     maxLinks: integer('max_links').default(2).notNull(),
     /** Minutes during which an author may edit their comment. */
     editWindowMinutes: integer('edit_window_minutes').default(15).notNull(),
+    /** Anonymous comments (`access = 'open'`) per item per hour before they are held; 0 = no cap. */
+    anonymousPerItemHourly: integer('anonymous_per_item_hourly').default(20).notNull(),
+    /** Anonymous comments per site per hour before they are refused (429); 0 = no cap. */
+    anonymousPerSiteHourly: integer('anonymous_per_site_hourly').default(200).notNull(),
+    /** Comments waiting for review past which an anonymous one that would wait is refused; 0 = no cap. */
+    anonymousPendingCap: integer('anonymous_pending_cap').default(1000).notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },
   (t) => ({

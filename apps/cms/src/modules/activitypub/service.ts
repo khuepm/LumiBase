@@ -11,7 +11,8 @@ import {
 } from '@lumibase/database';
 import type { KeyProvider } from '@lumibase/runtime';
 import { isRichTextDocument, richTextToHtml } from '@lumibase/contracts/richtext';
-import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { getDomain } from 'tldts';
 import { z } from 'zod';
 import { stableStringify } from '../../services/agent-artifact-service';
 import { openSecret, sealSecret } from '../../services/crypto/sealed-secret';
@@ -66,6 +67,12 @@ export const apSettingsSchema = z
     summary: z.string().trim().max(500).nullable(),
     iconUrl: z.string().url().max(500).nullable(),
     collections: z.array(apCollectionSchema).max(20),
+    /** Per-domain follower cap for this site; null = the deployment default, 0 = no cap. */
+    maxFollowersPerDomain: z.number().int().min(0).max(1_000_000).nullable(),
+    /** Domains exempt from the per-domain cap (any host of the domain; stored as counted). */
+    uncappedFollowerDomains: z
+      .array(z.string().trim().min(1).max(253).regex(/^[A-Za-z0-9.-]+$/, 'A host name, e.g. mastodon.social.'))
+      .max(100),
   })
   .partial()
   .strict();
@@ -81,6 +88,12 @@ export interface ApSettingsView {
   publicKeyPem: string | null;
   /** `@handle@host`, once a base URL is set. */
   address: string | null;
+  /** Per-domain follower cap of this site (null = deployment default, 0 = none). */
+  maxFollowersPerDomain: number | null;
+  /** Domains exempt from the per-domain cap. */
+  uncappedFollowerDomains: string[];
+  /** Follows refused by a follower cap since the caps last changed, and the latest one. */
+  followerLimit: { refusals: number; lastAt: string | null; lastDomain: string | null; lastScope: 'domain' | 'site' | null };
 }
 
 type SettingsRow = typeof apSettings.$inferSelect;
@@ -139,28 +152,32 @@ export interface FollowerLimits {
 }
 export const DEFAULT_FOLLOWER_LIMITS: FollowerLimits = { perSite: 20_000, perHost: 1_000 };
 
-/** Second-level labels under which registrations are one level deeper (`example.co.uk`). */
-const SECOND_LEVEL = new Set(['co', 'com', 'net', 'org', 'gov', 'edu', 'ac', 'or', 'ne', 'go', 'gob', 'mil', 'nic']);
-
 /**
- * The domain a follower is counted under for the per-domain cap: the last two
- * labels of the host (`a.b.farm.example` → `farm.example`), or three under a
- * common second-level label of a two-letter TLD (`x.example.co.uk` →
- * `example.co.uk`); an IP literal counts as itself. An approximation of the
- * registrable domain without the Public Suffix List: on shared-hosting suffixes
- * (`*.github.io`) it groups more widely than the PSL would — stricter, never
- * looser, than per registrable domain.
+ * The domain a follower is counted under for the per-domain cap: the
+ * registrable domain of the host by the Public Suffix List (`tldts`), its
+ * private section included — `a.b.farm.example` → `farm.example`,
+ * `x.example.co.uk` → `example.co.uk`, and each customer of a shared-hosting
+ * suffix on its own (`alice.github.io`). A host the list has no registrable
+ * domain (an IP literal, a single label, a public suffix itself) counts as
+ * itself. Bump {@link FOLLOWER_DOMAIN_RULE} whenever this changes what it
+ * returns (a new rule, a `tldts` upgrade whose list changes matter), so stored
+ * rows are re-derived.
  */
 export function followerDomain(host: string): string {
-  const h = host.toLowerCase().replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  const h = host.toLowerCase().replace(/^\[|\](?::\d+)?$/g, '').replace(/^([^:]*):\d+$/, '$1').replace(/\.+$/, '');
   if (/^[\d.]+$/.test(h) || h.includes(':')) return h;
-  const labels = h.split('.').filter(Boolean);
-  if (labels.length <= 2) return labels.join('.');
-  const tld = labels[labels.length - 1]!;
-  const sld = labels[labels.length - 2]!;
-  const take = tld.length === 2 && SECOND_LEVEL.has(sld) ? 3 : 2;
-  return labels.slice(-take).join('.');
+  return getDomain(h, { allowPrivateDomains: true }) ?? h;
 }
+
+/**
+ * Version of the {@link followerDomain} rule, stored with each follower's
+ * `actor_domain`: 1 was the two-label approximation, 2 the Public Suffix List.
+ * Rows of an older or unknown version are re-derived by
+ * {@link ActivityPubService.refreshFollowerDomains}.
+ */
+export const FOLLOWER_DOMAIN_RULE = 2;
+/** Followers re-derived per site per tick. */
+const DOMAIN_REFRESH_BATCH = 1_000;
 
 /** Pruning thresholds, see {@link ActivityPubService.prune}. Deliberately conservative: a pruned follower cannot be restored. */
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -211,6 +228,14 @@ export class ActivityPubService {
       collections: Array.isArray(row?.collections) ? (row!.collections as ApCollection[]) : [],
       publicKeyPem: row?.publicKeyPem ?? null,
       address: baseUrl ? `@${handle}@${new URL(baseUrl).host}` : null,
+      maxFollowersPerDomain: row?.maxFollowersPerDomain ?? null,
+      uncappedFollowerDomains: Array.isArray(row?.uncappedFollowerDomains) ? (row!.uncappedFollowerDomains as string[]) : [],
+      followerLimit: {
+        refusals: row?.followerLimitRefusals ?? 0,
+        lastAt: row?.followerLimitLastAt ? row.followerLimitLastAt.toISOString() : null,
+        lastDomain: row?.followerLimitLastDomain ?? null,
+        lastScope: row?.followerLimitLastScope === 'domain' || row?.followerLimitLastScope === 'site' ? row.followerLimitLastScope : null,
+      },
     };
   }
 
@@ -223,6 +248,9 @@ export class ActivityPubService {
     const current = await this.row();
     const next = { ...this.view(current), ...patch };
     if (patch.baseUrl) next.baseUrl = patch.baseUrl.replace(/\/+$/, '');
+    if (patch.uncappedFollowerDomains) next.uncappedFollowerDomains = [...new Set(patch.uncappedFollowerDomains.map((d) => followerDomain(d)))];
+    // Changing the caps acknowledges the refusals reported so far.
+    const capsChanged = patch.maxFollowersPerDomain !== undefined || patch.uncappedFollowerDomains !== undefined;
     if (next.enabled && !next.baseUrl) throw new MemberError('BASE_URL_REQUIRED', 400, 'Set the public base URL before enabling.');
     let keys: { publicKeyPem: string; privateKeySealed: string } | null = null;
     if (next.enabled && !current?.privateKeySealed) {
@@ -239,6 +267,9 @@ export class ActivityPubService {
       summary: next.summary,
       iconUrl: next.iconUrl,
       collections: next.collections,
+      maxFollowersPerDomain: next.maxFollowersPerDomain,
+      uncappedFollowerDomains: next.uncappedFollowerDomains,
+      ...(capsChanged ? { followerLimitRefusals: 0, followerLimitLastAt: null, followerLimitLastDomain: null, followerLimitLastScope: null } : {}),
       ...(keys ?? {}),
       updatedAt: this.now,
     };
@@ -362,10 +393,10 @@ export class ActivityPubService {
     return (await this.getFollower(actorUri)) !== null;
   }
 
-  /** The follower row's key id (the key its Follow was signed with), or null when not a follower. */
-  async getFollower(actorUri: string): Promise<{ keyId: string | null } | null> {
+  /** The follower row's key id and pinned key (what its Follow was verified with), or null when not a follower. */
+  async getFollower(actorUri: string): Promise<{ keyId: string | null; publicKeyPem: string | null } | null> {
     const [row] = await this.deps.db
-      .select({ keyId: apFollowers.keyId })
+      .select({ keyId: apFollowers.keyId, publicKeyPem: apFollowers.publicKeyPem })
       .from(apFollowers)
       .where(and(eq(apFollowers.siteId, this.deps.siteId), eq(apFollowers.actorUri, actorUri)))
       .limit(1);
@@ -387,16 +418,36 @@ export class ActivityPubService {
    * second Accept is due); a new Follow from a known actor is `updated`. A new
    * actor is refused with `limit` once the site, or the actor's domain
    * ({@link followerDomain}, subdomains included), has reached its cap. The
-   * count and the insert run under a per-site advisory lock, so concurrent
-   * Follows cannot overshoot the cap.
+   * site's own settings override the per-domain cap (`maxFollowersPerDomain`)
+   * and exempt domains from it (`uncappedFollowerDomains`); a refusal is
+   * counted on the settings row for admins. The count and the insert run
+   * under a per-site advisory lock, so concurrent Follows cannot overshoot
+   * the cap.
    */
   async addFollower(
-    input: { actorUri: string; inboxUrl: string; sharedInboxUrl: string | null; handle: string | null; followActivityId: string | null; keyId?: string | null },
+    input: {
+      actorUri: string;
+      inboxUrl: string;
+      sharedInboxUrl: string | null;
+      handle: string | null;
+      followActivityId: string | null;
+      keyId?: string | null;
+      /** The key the Follow verified with, pinned for the follower's later Undo / Delete. */
+      publicKeyPem?: string | null;
+    },
     limits: Partial<FollowerLimits> = {},
   ): Promise<AddFollowerOutcome> {
-    const { perSite, perHost } = { ...DEFAULT_FOLLOWER_LIMITS, ...limits };
+    const { perSite, perHost: deploymentPerHost } = { ...DEFAULT_FOLLOWER_LIMITS, ...limits };
     const domain = followerDomain(new URL(input.actorUri).host);
-    const row = { ...input, keyId: input.keyId ?? null };
+    const row = { ...input, keyId: input.keyId ?? null, publicKeyPem: input.publicKeyPem ?? null };
+    const [conf] = await this.deps.db
+      .select({ perDomain: apSettings.maxFollowersPerDomain, uncapped: apSettings.uncappedFollowerDomains })
+      .from(apSettings)
+      .where(eq(apSettings.siteId, this.deps.siteId))
+      .limit(1);
+    const exempt = Array.isArray(conf?.uncapped) && (conf.uncapped as unknown[]).includes(domain);
+    const perHost = exempt ? 0 : (conf?.perDomain ?? deploymentPerHost);
+    let refusedBy: 'site' | 'domain' | null = null;
     const work = async (db: Database): Promise<AddFollowerOutcome> => {
       await db.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`ap-followers:${this.deps.siteId}`}, 0))`);
       const [existing] = await db
@@ -404,7 +455,16 @@ export class ActivityPubService {
         .from(apFollowers)
         .where(and(eq(apFollowers.siteId, this.deps.siteId), eq(apFollowers.actorUri, input.actorUri)))
         .limit(1);
-      const set = { inboxUrl: input.inboxUrl, sharedInboxUrl: input.sharedInboxUrl, handle: input.handle, followActivityId: input.followActivityId, keyId: row.keyId };
+      const set = {
+        inboxUrl: input.inboxUrl,
+        sharedInboxUrl: input.sharedInboxUrl,
+        handle: input.handle,
+        followActivityId: input.followActivityId,
+        keyId: row.keyId,
+        publicKeyPem: row.publicKeyPem,
+        actorDomain: domain,
+        actorDomainRule: FOLLOWER_DOMAIN_RULE,
+      };
       if (existing) {
         await db
           .update(apFollowers)
@@ -421,17 +481,33 @@ export class ActivityPubService {
           })
           .from(apFollowers)
           .where(eq(apFollowers.siteId, this.deps.siteId));
-        if (perSite > 0 && Number(counts?.total ?? 0) >= perSite) return 'limit';
-        if (perHost > 0 && Number(counts?.domain ?? 0) >= perHost) return 'limit';
+        if (perSite > 0 && Number(counts?.total ?? 0) >= perSite) refusedBy = 'site';
+        else if (perHost > 0 && Number(counts?.domain ?? 0) >= perHost) refusedBy = 'domain';
+        if (refusedBy) return 'limit';
       }
       const inserted = await db
         .insert(apFollowers)
-        .values({ siteId: this.deps.siteId, ...row, actorDomain: domain, createdAt: this.now })
+        .values({ siteId: this.deps.siteId, ...row, actorDomain: domain, actorDomainRule: FOLLOWER_DOMAIN_RULE, createdAt: this.now })
         .onConflictDoNothing({ target: [apFollowers.siteId, apFollowers.actorUri] })
         .returning({ id: apFollowers.id });
       return inserted.length ? 'added' : 'unchanged';
     };
-    return this.inTransaction(work);
+    const outcome = await this.inTransaction(work);
+    if (outcome === 'limit' && refusedBy) await this.noteFollowerLimit(domain, refusedBy);
+    return outcome;
+  }
+
+  /** Count a Follow refused by a cap on the settings row, where admins see it. */
+  private async noteFollowerLimit(domain: string, scope: 'site' | 'domain'): Promise<void> {
+    await this.deps.db
+      .update(apSettings)
+      .set({
+        followerLimitRefusals: sql`${apSettings.followerLimitRefusals} + 1`,
+        followerLimitLastAt: this.now,
+        followerLimitLastDomain: domain,
+        followerLimitLastScope: scope,
+      })
+      .where(eq(apSettings.siteId, this.deps.siteId));
   }
 
   private inTransaction<T>(work: (db: Database) => Promise<T>): Promise<T> {
@@ -494,6 +570,41 @@ export class ActivityPubService {
       AND site_id = ${siteId}
       RETURNING id`);
     return { followers: count(followers), deliveries: count(deliveries), accepts: count(accepts) };
+  }
+
+  /**
+   * Re-derive `actor_domain` for up to `batch` followers stored under an older
+   * or unknown {@link FOLLOWER_DOMAIN_RULE} (rows backfilled by migrations,
+   * or written before the rule changed), with the same {@link followerDomain}
+   * new followers get. Run by the tick per site; returns the rows updated.
+   */
+  async refreshFollowerDomains(batch = DOMAIN_REFRESH_BATCH): Promise<number> {
+    const siteId = this.deps.siteId;
+    const stale = await this.deps.db
+      .select({ id: apFollowers.id, actorUri: apFollowers.actorUri })
+      .from(apFollowers)
+      .where(and(eq(apFollowers.siteId, siteId), or(isNull(apFollowers.actorDomainRule), lt(apFollowers.actorDomainRule, FOLLOWER_DOMAIN_RULE))))
+      .limit(batch);
+    const byDomain = new Map<string, string[]>();
+    for (const r of stale) {
+      let domain: string;
+      try {
+        domain = followerDomain(new URL(r.actorUri).host);
+      } catch {
+        continue;
+      }
+      byDomain.set(domain, [...(byDomain.get(domain) ?? []), r.id]);
+    }
+    let updated = 0;
+    for (const [domain, ids] of byDomain) {
+      const rows = await this.deps.db
+        .update(apFollowers)
+        .set({ actorDomain: domain, actorDomainRule: FOLLOWER_DOMAIN_RULE })
+        .where(and(eq(apFollowers.siteId, siteId), inArray(apFollowers.id, ids)))
+        .returning({ id: apFollowers.id });
+      updated += rows.length;
+    }
+    return updated;
   }
 
   async removeFollower(actorUri: string): Promise<boolean> {

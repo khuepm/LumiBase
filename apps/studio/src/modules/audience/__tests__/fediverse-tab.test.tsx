@@ -36,4 +36,34 @@ describe('FediverseTab', () => {
       }),
     );
   });
+
+  it('warns when follows were refused by a cap, and saves the site caps', async () => {
+    rawRequest.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path.endsWith('/settings') && !init) {
+        return {
+          data: {
+            ...SETTINGS,
+            maxFollowersPerDomain: null,
+            uncappedFollowerDomains: [],
+            followerLimit: { refusals: 3, lastAt: '2026-12-07T10:00:00Z', lastDomain: 'mastodon.social', lastScope: 'domain' },
+            deploymentFollowerCaps: { perSite: 20000, perDomain: 1000 },
+          },
+        };
+      }
+      if (path.endsWith('/followers')) return { data: [] };
+      return { data: {} };
+    });
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><FediverseTab /></QueryClientProvider>);
+    const banner = await screen.findByTestId('ap-follower-limit');
+    expect(banner.textContent).toMatch(/3 follow requests were refused because a domain reached its follower limit \(latest: mastodon\.social/);
+    fireEvent.change(screen.getByLabelText('Followers per domain'), { target: { value: '5000' } });
+    fireEvent.change(screen.getByLabelText('Domains without a per-domain limit'), { target: { value: 'masto.host\n' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(rawRequest).toHaveBeenCalledWith('/api/v1/activitypub/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ baseUrl: 'https://blog.example.com', handle: 'news', displayName: 'News', collections: [], maxFollowersPerDomain: 5000, uncappedFollowerDomains: ['masto.host'] }),
+      }),
+    );
+  });
 });

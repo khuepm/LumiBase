@@ -1,10 +1,10 @@
 ---
-version: 9
-lastUpdated: 2026-12-04T23:36:40.094Z
+version: 15
+lastUpdated: 2026-12-08T05:07:48.509Z
 sourceLang: en
-contentHash: 894b1c9d321b43d9
-codeVerified: 2026-12-04T23:36:40.094Z
-codeVerifiedHash: 894b1c9d321b43d9
+contentHash: 93a962edc4e4ed07
+codeVerified: 2026-12-08T05:07:48.509Z
+codeVerifiedHash: 93a962edc4e4ed07
 codeVerifiedClaims: 64
 ---
 
@@ -59,7 +59,12 @@ The Portal is off until **Portal → Enable the member Portal** is on. Its publi
    then one more per clock hour, so somebody who fills an address's daily cap locks it out for at
    most an hour. `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` (default 500) caps links per site per hour,
    counted separately for sign-ins of existing members and for sign-ups, so a sign-up flood
-   cannot stop members from signing in. The caps are atomic counters (`runtime.cache.increment`;
+   cannot stop members from signing in. A member's first sign-in link of the UTC day does not
+   come from that shared budget but from its own, 20 times larger (10,000 an hour at the
+   default), so someone holding many member addresses who signs in with them over and over spends
+   only the shared budget: other members' daily sign-in still goes out. A second link the same
+   hour can wait while the shared budget is spent. Someone who requests a member's link first
+   sends it to that member, who can use it. The caps are atomic counters (`runtime.cache.increment`;
    without one, the tokens are counted and the new one inserted in one transaction under a
    per-site lock), and a request over any of them gets the same `202` with no mail. The members
    tick deletes tokens that expired more than a day ago. Request bodies are capped at 16 KB while
@@ -257,6 +262,7 @@ open on.
 | `collections` | Collection names comments are open on |
 | `blockedTerms`, `maxLinks` | Screening rules |
 | `editWindowMinutes` | How long an author may edit (default 15) |
+| `anonymousPerItemHourly`, `anonymousPerSiteHourly`, `anonymousPendingCap` | Bounds on anonymous comments (defaults 20, 200, 1,000; `0` = no cap) |
 
 **Who sees a thread.** Every reader call first asks the permission engine whether the caller may
 read the item, as `GET /items/:collection/:id` would: a member reads the thread of a tier-gated
@@ -270,12 +276,15 @@ are visible only to their author until staff approve them. Anonymous comments st
 of the IP, never the IP; a member's comments are deleted with the member.
 
 **Anonymous comments are bounded** (`access = 'open'`; members are not counted). Within an hour,
-past 20 anonymous comments on one item the next ones wait for review (flag `burst`); past 200 on
-the site they are refused with `429 RATE_LIMITED`; and while 1,000 comments wait for review, an
-anonymous comment that would wait is refused the same way. The counts are checked, then the
-comment is written, so a burst of simultaneous requests can pass a cap by a few; and the caps
-are shared by all anonymous readers of the site, so a flood holds or refuses everybody's
-anonymous comments for up to an hour (members are unaffected). The body is capped at 64 KB while
+past `anonymousPerItemHourly` (default 20) anonymous comments on one item the next ones wait for
+review (flag `burst`); past `anonymousPerSiteHourly` (default 200) on the site they are refused
+with `429 RATE_LIMITED`; and while `anonymousPendingCap` (default 1,000) comments wait for
+review, an anonymous comment that would wait is refused the same way. A site admin sets the three
+in the comment settings (Studio shows them when anyone may comment); `0` turns a cap off. The
+counts and the insert of an anonymous comment run in one transaction under a per-site lock, so
+simultaneous requests cannot pass a cap. The caps are shared by all anonymous readers of the
+site, so a flood holds or refuses everybody's anonymous comments for up to an hour (members are
+unaffected). The body is capped at 64 KB while
 streaming.
 
 | Method and path | Who | Purpose |
@@ -338,9 +347,14 @@ IP (30, IPv6 counted per /64, when the IP is known), then to the site (120), the
 (`LUMIBASE_AP_FETCH_PER_HOST`, default 300). The first budget that is spent refuses (`503` with
 `Retry-After` for a `Follow`), without spending the others. A site's first 20 fetches a minute
 are admitted even when other sites have spent the global budget, so no single site's traffic can
-shut the others out. Only a request signed with the very key id stored when that follower's
-`Follow` was verified draws on the separate "known follower" budgets (10 per actor, 300 per site
-and host). A request that merely names a follower is charged like any unverified one.
+shut the others out. A follower's public key is pinned when its `Follow` verifies (stored with
+the key id). An `Undo` or `Delete` signed with that key id is verified against the pinned key
+first, with no fetch and no budget, so nobody who knows a host's follower list can spend a budget
+a real unfollow needs. If it does not verify (a forgery, or the follower rotated its key), it is
+charged like any unverified request, and a rotated key is fetched and checked that way. Only
+followers stored before keys were pinned still fetch from the separate "known follower" budgets
+(10 per actor, 300 per site and host); their next `Follow` pins the key. A request that merely
+names a follower under another key id is charged like any unverified one.
 The per-IP budgets are skipped when the client IP is unknown. On Node/Docker the IP comes from
 `CF-Connecting-IP`, and PR #1119 is what makes it known behind other proxies. Without it, the
 site budget, with the global one, bounds the fetches. Because each site keeps its 20 reserved fetches, the deployment-wide worst
@@ -360,13 +374,28 @@ verified request is remembered for the `Date` window, so a replay is not acted o
 Repeating the same `Follow` id sends no second `Accept`; a current follower's `Follow` under a new
 id is answered with at most one `Accept` an hour. The `Accept` names the `Follow` without copying
 the sender's body. Followers are capped per site (`LUMIBASE_AP_MAX_FOLLOWERS`, default 20,000)
-and per domain (`LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST`, default 1,000). A domain is the last two
-labels of the host, or the last three under a common second-level label of a two-letter TLD
-(`example.co.uk`), so subdomains count together. Without the Public Suffix List this groups
-shared-hosting suffixes (`*.github.io`) together, which is stricter than per registrable domain.
-The domain is stored on the follower row when it is added. The cap is checked and the follower
+and per domain (`LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST`, default 1,000). A domain is the
+registrable domain of the actor's host by the Public Suffix List, its private section included
+(`tldts`): `a.b.farm.example` and `x.farm.example` count together as `farm.example`,
+`x.example.co.uk` as `example.co.uk`, and each customer of a listed shared-hosting suffix on its
+own (`alice.github.io`, `bob.github.io`). Hosting suffixes the list does not carry, such as
+`*.masto.host` or `*.wordpress.com`, still count as one domain.
+The domain is stored on the follower row when it is added, with the version of the rule that
+derived it. Rows from an earlier rule (migration `0062` backfilled the full host, `0063` and
+`0064` the two-label approximation) are re-derived with the current rule by the ActivityPub tick,
+up to 1,000 per enabled site per minute, so they count against the right domain again. The cap is checked and the follower
 inserted under a per-site lock. Over a cap a `Follow` gets `429 FOLLOWER_LIMIT` with
 `Retry-After` (six hours), which a Fediverse server retries, not a permanent refusal.
+
+The environment values are the deployment's defaults. A site admin can set the site's own
+per-domain cap (`maxFollowersPerDomain`: empty for the default, `0` for none) and list domains
+exempt from it (`uncappedFollowerDomains`, e.g. `mastodon.social` or `masto.host`; any host of
+the domain may be entered and is stored as counted) in **Audience → Fediverse** or
+`PUT /api/v1/activitypub/settings`. The per-site cap still applies to exempt domains. Every
+`Follow` refused by a cap is counted on the site's settings (`followerLimit`: the number of
+refusals, and the latest one's time, domain and whether the site or the domain cap refused it),
+and Studio shows a notice while that count is not zero. Changing either setting resets the count.
+`GET /api/v1/activitypub/settings` also returns `deploymentFollowerCaps`, the defaults in force.
 
 A removed follower cannot be restored, because its server still believes it follows, so the
 tick removes one only on evidence from that server. Each follower row keeps its delivery history:
@@ -425,10 +454,10 @@ it arrives on).
 | `LUMIBASE_PUBLIC_URL` | Public CMS origin for unsubscribe and tracking links. Sends started from Studio fall back to the request origin; sequences need it. |
 | `JWT_SECRET` | Signs member link tokens (already required). |
 | `LUMIBASE_SMTP_URL` / MailChannels | Transport, as for all mail. |
-| `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY`, `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` | Magic-link caps (default 10 per address per day, 500 per site per hour; `0` = no cap). |
+| `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY`, `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` | Magic-link caps (default 10 per address per day, 500 per site per hour; members' first sign-in of the day has its own budget of 20 times the hourly cap; `0` = no cap). |
 | `LUMIBASE_AP_INBOX_RATE_LIMIT` | ActivityPub inbox requests per client IP per minute (default 300). |
 | `LUMIBASE_AP_FETCH_PER_HOST`, `LUMIBASE_AP_FETCH_GLOBAL` | Outbound actor fetches for unverified requests per remote host (default 300) and for the whole deployment (default 1,000) per minute; `0` = no cap. |
-| `LUMIBASE_AP_MAX_FOLLOWERS`, `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | Follower caps per site (default 20,000) and per domain, subdomains included (default 1,000); `0` = no cap. |
+| `LUMIBASE_AP_MAX_FOLLOWERS`, `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | Follower caps per site (default 20,000) and per domain, subdomains included (default 1,000; a site may set its own or exempt domains); `0` = no cap. |
 
 The members tick runs every minute on Docker (leader-locked) and on the Workers minute trigger. So does the
 ActivityPub tick (`runActivityPubTick`); its deliveries are also claimed with a lease. Both ticks
