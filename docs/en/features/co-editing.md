@@ -1,11 +1,11 @@
 ---
 sourceLang: en
-version: 6
-lastUpdated: 2026-12-04T23:47:09.294Z
-contentHash: d18ef97227c0b271
-codeVerified: 2026-12-04T23:47:09.294Z
-codeVerifiedHash: d18ef97227c0b271
-codeVerifiedClaims: 28
+version: 7
+lastUpdated: 2026-12-08T05:38:45.026Z
+contentHash: aa808af5ff4cb062
+codeVerified: 2026-12-08T05:38:45.026Z
+codeVerifiedHash: aa808af5ff4cb062
+codeVerifiedClaims: 40
 ---
 
 # Field co-editing
@@ -23,16 +23,23 @@ normal save: `If-Match` on the item version, and the
 
 ## Turning it on
 
-Co-editing is off until a site admin enables it for the site, with the
-settings key `coEditing`:
+Co-editing is behind the [release flag](./release-flags.md) `co-editing`
+(`apps/cms/src/modules/release-flags/registry.ts`). It is in stage `dark`, so
+it is off everywhere by default, and it takes two steps to turn on:
+
+1. The instance releases it, through the signed release manifest or, for a
+   self-hosted instance, the environment variable
+   `LUMIBASE_RELEASE_FLAGS=co-editing=on`.
+2. A site admin opts the site in (`siteToggle`; the default is off):
 
 ```http
-POST /api/v1/settings
-{ "key": "coEditing", "value": { "enabled": true } }
+PUT /api/v1/release-flags/site
+{ "flags": { "co-editing": true } }
 ```
 
-While it is off, every `/api/v1/coedit` route answers `404`, and Studio edits
-rich-text fields through the normal save.
+While it is off for a site, every `/api/v1/coedit` route answers `404`, like an
+unknown route, and Studio edits rich-text fields through the normal save. The
+settings key `coEditing` of earlier builds of this epic is no longer read.
 
 ## How it works
 
@@ -74,6 +81,16 @@ encoding TipTap's Collaboration extension uses (`y-prosemirror`), implemented
 in `packages/contracts/src/coedit/yjs-prosemirror.ts` and shared by the CMS and
 Studio.
 
+Every replica, in Studio and in the CMS, is created by `createCoEditDoc` from
+that file. It turns off the formatting cleanup Yjs runs after applying a
+remote update: that cleanup deletes format markers that look redundant in the
+replica's current view, which depends on the order updates arrived in, and
+those deletions are local operations no other replica receives. With it on,
+two editors who formatted and deleted around the same text at once could end
+up with different marks. The property test in
+`packages/contracts/src/coedit/__tests__/coedit.test.ts` checks that every
+replica converges whatever the delivery order.
+
 ## Who can co-edit
 
 - A signed-in person in Studio. API keys, frontend sessions and anonymous
@@ -84,6 +101,11 @@ Studio.
 - Fields with a sensitivity class other than `none`, and encrypted fields, are
   not co-edited: a Yjs document carries its history, which cannot be masked per
   collaborator.
+- A stored value over the structure limits (more than 20,000 elements and text
+  nodes, or nested deeper than 64 levels; REST accepts more) is not co-edited
+  either: `GET /state` answers `409 NOT_COEDITABLE` and creates nothing, and
+  Studio edits that field through the normal save while the item's other
+  rich-text fields stay co-edited.
 - The room only forwards a field's updates to sessions holding a **doc grant**
   for it: a signed token the CMS issues with each `GET /state`, valid for 60
   seconds and renewed by Studio while the field is open. If a person loses read
@@ -158,9 +180,17 @@ A document cannot be filled up and locked either:
 - One update may carry the items of at most 8 clients (an editor writes as one).
 - The document's state is capped at 2 MiB. An update that would grow it past
   that is folded into a compaction to its content (deleted text, kept in the
-  state as history, is dropped there); only when the content itself is over
-  the limit is the update refused (`413 TOO_LARGE`), and an update that shrinks
-  the document is always accepted.
+  state as history, is dropped there). Only when the content itself is over
+  the limit and the update makes it larger is the update refused
+  (`413 TOO_LARGE`). The comparison is content against content, so a delete is
+  accepted even in a value already over the limit (stored through REST). Two
+  updates racing for the last room do not refuse the second: it is compacted
+  in as well, or refused by the same rule.
+- Compacting to fit an update a checkpoint could not store (the item refuses
+  it, at the size or pending cap) runs at most once per document every
+  60 seconds (`recoveryCompactEverySeconds`); an update arriving sooner gets
+  `429 RATE_LIMITED` with `Retry-After`, and Studio sends it again after that
+  wait.
 - A checkpoint whose state has grown far larger than its content (over 64 KiB
   and 8 times a fresh copy) compacts it, at most once per document every
   10 minutes; past 75 % of the size limit it compacts whenever that frees room.
@@ -181,7 +211,10 @@ on a document they may edit anyway is an accepted risk.
 - A co-edited field shows a status line under the editor: saved, saving,
   offline (changes are kept and will sync), paused because the server asked to
   slow down (sent again after the wait it gave in `Retry-After`), replaced
-  elsewhere, not saved because the item refuses the edits, or not saved.
+  elsewhere, not saved because the item refuses the edits, too large to edit
+  together (saved with the item instead), or not saved.
+- Typing during a wait does not cut it short: new edits queue behind it. Each
+  field has at most one request to the CMS in flight.
 - Unsaved text kept after a replacement or a refusal is shown with its reason;
   if the field is replaced again before the editor decides, every version is
   kept, oldest first. Nothing is dropped: with 10 undecided versions the field
@@ -205,10 +238,18 @@ on a document they may edit anyway is an accepted risk.
 `GET /state` also returns `canEdit`, `pending` (`{ updates, bytes, overdue }`)
 and `checkpointError` (`null`, or `{ code, message }`). `POST /updates` returns
 `checkpointError` when the checkpoint it triggered failed; the update itself is
-stored.
+stored. When an update makes a checkpoint due, the `generation` it returns is
+the one after that checkpoint, which is higher when the checkpoint compacted.
+
+`@lumibase/sdk` has a typed command for each route (`getCoEditState`,
+`postCoEditUpdate`, `checkpointCoEdit`, `resetCoEdit` in
+`packages/sdk/src/rest/coedit.ts`), and `coEditErrorCode(err)` reads the typed
+error code of a rejected call; `LumiError.retryAfter` carries `Retry-After`.
+Studio uses them.
 
 Errors: `400 NOT_COEDITABLE` (not a rich-text field, a locale, a sensitive or
-encrypted field), `403 FORBIDDEN`, `404 NOT_FOUND`, `409 GENERATION_CHANGED`
+encrypted field), `409 NOT_COEDITABLE` (a stored value over the structure
+limits), `403 FORBIDDEN`, `404 NOT_FOUND`, `409 GENERATION_CHANGED`
 (with the new `generation`), `409 CHECKPOINT_CONFLICT` (the item changed during
 the checkpoint; retry), `409 CHECKPOINT_REFUSED` (the item refused the write: a
 pin, a permission rule, a hook), `409 RESET_NOT_ALLOWED`, `413 TOO_LARGE` (the
@@ -217,7 +258,8 @@ does not decode, adds anything other than the field's content, carries too many
 clients' items, or nests the document past its limits), `422 VALIDATION` (the
 item's validation at a checkpoint, or a document that cannot be converted to
 rich text),
-`429 RATE_LIMITED` (with `Retry-After`).
+`429 RATE_LIMITED` (with `Retry-After`: too many updates, or a recovery
+compaction less than a minute after the last one).
 
 Realtime frames, on the existing studio socket:
 
@@ -244,7 +286,8 @@ same secret is refused.
 | Open fields per connection | 32 |
 | Connections per document / per user and document | 64 / 8 |
 | Awareness frame / its state | 4,096 base64 characters / 2 KiB |
-| Compaction | state over 64 KiB and 8 times a fresh copy (once per 10 minutes), over 75 % of the size limit, or to fit an update at the size or pending cap |
+| Compaction | state over 64 KiB and 8 times a fresh copy (once per 10 minutes), over 75 % of the size limit, or to fit an update at the size or pending cap (once per 60 seconds when the item refuses the checkpoint) |
+| Idle document retention | 30 days (`COEDIT_IDLE_RETENTION_DAYS`) |
 
 Every request decodes the document's last checkpoint plus its pending updates.
 With these caps that is at most about 3 MiB of encoded Yjs, roughly 60 MB of
@@ -269,5 +312,24 @@ merged), which leaves room in a 128 MB Workers isolate.
 
 Both tables carry `site_id` and are under the `site_isolation` RLS policy.
 Migration `0058_coedit_documents` also adds `lumibase_revisions.contributors`.
-Verified by `apps/cms/src/services/__tests__/coedit-service.db.integration.test.ts`
-and `apps/cms/src/routes/__tests__/coedit.db.integration.test.ts` on PostgreSQL.
+
+An hourly sweep (`apps/cms/src/services/coedit-retention.ts`; Docker at :29
+under a leader lock, Workers from the hourly Cron Trigger) handles documents
+idle for 30 days (no checkpoint, compaction or update):
+
+- A document whose content version or field is gone, or whose item is in the
+  trash with nothing pending, is deleted. Pending updates dropped that way are
+  recorded in the activity log (`coedit.expired`).
+- A document with nothing pending whose state is over 64 KiB is re-seeded from
+  the stored value as a new generation, which drops its Yjs history. The row
+  stays, so its generation never goes back.
+
+Pending updates of a live document are never dropped: they wait for the next
+editor, whose checkpoint stores them.
+Verified by `apps/cms/src/services/__tests__/coedit-service.db.integration.test.ts`,
+`apps/cms/src/services/__tests__/coedit-retention.db.integration.test.ts` and
+`apps/cms/src/routes/__tests__/coedit.db.integration.test.ts` on PostgreSQL,
+and end to end, with two browsers typing into the same field of a real CMS, by
+`apps/studio/e2e/coedit.e2e.mjs` (`pnpm -F @lumibase/studio test:e2e:coedit`
+against a CMS started with `LUMIBASE_RELEASE_FLAGS=co-editing=on`; set
+`COEDIT_E2E_CMS` to its URL).

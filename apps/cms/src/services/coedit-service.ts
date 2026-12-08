@@ -892,8 +892,8 @@ export class CoEditService {
    * writes the content and names everyone who wrote it. Editors are told
    * (`onReset`) and reload; their unsaved text is kept on screen.
    *
-   * `TOO_LARGE` when even the content alone is over `maxDocBytes`: then only
-   * updates that shrink it are accepted.
+   * `TOO_LARGE` when even the content alone is over `maxDocBytes` and the
+   * update grows it: an update that does not (a delete) is still accepted.
    */
   async compactNow(
     key: CoEditDocKey,
