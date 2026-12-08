@@ -7898,8 +7898,12 @@ paths:
                         stage: { type: string, enum: [dark, beta, ga] }
                         released: { type: boolean }
                         releasedBy: { type: string, enum: [env, manifest, stage] }
-                        enabledBy: { type: string, enum: [release, site, site-default] }
+                        enabledBy: { type: string, enum: [release, site, organization, site-default] }
                         siteValue: { type: boolean, nullable: true }
+                        organizationValue:
+                          type: boolean
+                          nullable: true
+                          description: Default set by the site's organization (#869 task 13).
                         siteToggle: { type: boolean }
                         siteDefault: { type: boolean }
                         description: { type: string }
@@ -7909,6 +7913,10 @@ paths:
     put:
       tags: [Release Flags]
       summary: Set or clear the active site's choices for released flags (site admin)
+      description: >-
+        `null` clears a choice. Switches that predate the registry
+        (`content-os.*`, `ai-decisions.flows`, `ai-decisions.drift`) are
+        written to their original settings object (`contentOs`, `aiDecisions`).
       parameters:
         - { $ref: '#/components/parameters/SiteHeader' }
       requestBody:
@@ -7933,10 +7941,76 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '403': { description: Not a site admin }
+  /orgs/{orgId}/release-flags:
+    parameters:
+      - { name: orgId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Release Flags]
+      summary: Release flags an organization can default for its sites (#869 task 13)
+      description: >-
+        Organization members (`org:read`, including an `lbo_` key). Roles
+        without `org:settings:write` see released flags only. Switches that
+        predate the registry take no organization default and are not listed.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key: { type: string }
+                        description: { type: string }
+                        stage: { type: string, enum: [dark, beta, ga] }
+                        released: { type: boolean }
+                        releasedBy: { type: string, enum: [env, manifest, stage] }
+                        siteDefault: { type: boolean }
+                        organizationValue: { type: boolean, nullable: true }
+                        owner: { type: string }
+                        removeBy: { type: string, format: date }
+        '404': { description: Not a member of this organization }
+    put:
+      tags: [Release Flags]
+      summary: Set or clear organization defaults (owner or admin, person only)
+      description: >-
+        A default applies only to the organization's sites that never chose,
+        and only once the deployment released the flag. `null` clears it.
+        Organization keys get 403, like other organization settings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [flags]
+              properties:
+                flags:
+                  type: object
+                  minProperties: 1
+                  maxProperties: 100
+                  additionalProperties: { type: boolean, nullable: true }
+      responses:
+        '200': { description: Stored defaults and the resulting list }
+        '400':
+          description: Validation error, `UNKNOWN_FLAG`, `NOT_SITE_TOGGLE` or `NOT_ORGANIZATION_DEFAULT`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403': { description: Role without `org:settings:write`, or an organization or site key }
+        '404': { description: Not a member of this organization }
   /release-flags/manifest:
     get:
       tags: [Release Flags]
       summary: Accepted release manifest, trusted key ids and last pull result (bootstrap admin)
+      description: >-
+        `lastPull` is the last attempt in the answering process; `pullHistory`
+        is the deployment-wide record shared by every replica (`lastAttemptAt`,
+        `lastSuccessAt`, `acceptedIssuedAt`, `consecutiveFailures`, `lastError`).
       parameters:
         - { $ref: '#/components/parameters/SiteHeader' }
       responses:
@@ -7981,3 +8055,53 @@ paths:
         '403': { description: Not the bootstrap admin, or an API key }
         '409': { description: '`PULL_NOT_CONFIGURED`' }
         '502': { description: '`PULL_FAILED` with the reason; the accepted manifest stays in force' }
+  /system/upgrade/preflight:
+    get:
+      tags: [System]
+      summary: In-app upgrade preflight (bootstrap admin, never an API key)
+      description: >-
+        Current and target version, `minimumSafeUpgradeVersion`, migrations of the running version that
+        are not applied, `migrationWarning`, who runs migrations (`startup` | `pipeline`), provider
+        configuration, `checks[]`, `canUpgrade` and the latest request (#898).
+      parameters:
+        - { $ref: '#/components/parameters/SiteHeader' }
+      responses:
+        '200': { description: Preflight report }
+        '403': { description: Not the bootstrap admin, or an API key }
+  /system/upgrade:
+    get:
+      tags: [System]
+      summary: Latest in-app upgrade request (bootstrap admin)
+      description: '`completed` once the deployment reports the target version; `overdue` after 30 minutes.'
+      parameters:
+        - { $ref: '#/components/parameters/SiteHeader' }
+      responses:
+        '200': { description: 'The latest request, or `null`' }
+        '403': { description: Not the bootstrap admin, or an API key }
+    post:
+      tags: [System]
+      summary: Ask the configured upgrade hook to roll the deployment (bootstrap admin)
+      description: >-
+        Idempotent per target version: a request already recorded for it is returned without calling the
+        hook again; a failed or overdue one is retried only with `retry: true`. Audited at instance scope.
+      parameters:
+        - { $ref: '#/components/parameters/SiteHeader' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetVersion, backupAcknowledged]
+              properties:
+                targetVersion: { type: string, maxLength: 64 }
+                backupAcknowledged: { type: boolean, description: Must be true }
+                retry: { type: boolean, default: false }
+      responses:
+        '200': { description: 'Already requested for this version (`meta.idempotent: true`)' }
+        '202': { description: Hook accepted the request }
+        '400': { description: Validation error }
+        '403': { description: Not the bootstrap admin, or an API key }
+        '409': { description: '`TARGET_MISMATCH`, `PREFLIGHT_FAILED` (with `meta.checks`) or `PREVIOUS_ATTEMPT_FAILED`' }
+        '422': { description: '`BACKUP_NOT_ACKNOWLEDGED`' }
+        '502': { description: '`UPGRADE_HOOK_FAILED`; the request is recorded as failed and nothing changed' }
