@@ -269,6 +269,20 @@ export class EnvironmentService {
         });
       }
     }
+    // Organization rate bound (#853 follow-up): the per-site rate alone lets an
+    // organization with N sites start N × forksPerHour forks an hour. Checked
+    // after the site's own budget, so a site already over its rate never spends
+    // the organization's. The organization id is the 2nd key segment.
+    if (originSite) {
+      const rate = await this.deps.rateLimiter.consume(forkOrganizationRateKey(originSite.organizationId), limits.forksPerOrganizationPerHour, FORK_RATE_WINDOW_SECONDS);
+      if (!rate.allowed) {
+        throw new EnvironmentError('ENVIRONMENT_RATE_LIMITED', `The sites of this organization may create at most ${limits.forksPerOrganizationPerHour} environment(s) per hour together.`, 429, {
+          scope: 'organization',
+          forksPerOrganizationPerHour: limits.forksPerOrganizationPerHour,
+          retryAfterSeconds: Math.max(1, rate.resetAt - Math.floor(Date.now() / 1000)),
+        });
+      }
+    }
 
     const [origin] = await systemDb.select().from(sites).where(eq(sites.id, siteId)).limit(1);
     if (!origin) throw new EnvironmentError('NOT_FOUND', 'Site not found.', 404);
@@ -382,6 +396,11 @@ export class EnvironmentService {
 /** Rate-limit key of fork creation; the site id is the 2nd segment (Cloudflare counter sharding). */
 export function forkRateKey(siteId: string): string {
   return `envfork:${siteId}`;
+}
+
+/** Rate-limit key of fork creation across an organization; the organization id is the 2nd segment. */
+export function forkOrganizationRateKey(organizationId: string): string {
+  return `envforkorg:${organizationId}`;
 }
 
 async function organizationEnvironmentCount(db: Database, organizationId: string): Promise<number> {

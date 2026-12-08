@@ -6,7 +6,7 @@ import {
   environmentLimitsFromEnv,
   limitSettingValue,
 } from '../limits';
-import { forkRateKey } from '../environment-service';
+import { forkOrganizationRateKey, forkRateKey } from '../environment-service';
 import { dryRunSlotKey, withDryRunSlot } from '../lock';
 import { assertSettingWritable, isReservedSettingKey, SettingWriteError } from '../../settings-write-guard';
 
@@ -30,6 +30,8 @@ describe('environmentLimitsFromEnv', () => {
   it('reads valid values', () => {
     const l = environmentLimitsFromEnv({ ENVIRONMENTS_MAX_PER_SITE: '7', ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS: '5', ENVIRONMENTS_MAX_FILES_PER_FORK: '200000' });
     expect(l).toMatchObject({ maxPerSite: 7, mergeUndoKeepRuns: 5, maxFilesPerFork: 200_000 });
+    expect(environmentLimitsFromEnv({ ENVIRONMENTS_FORKS_PER_ORGANIZATION_PER_HOUR: '12' }).forksPerOrganizationPerHour).toBe(12);
+    expect(environmentLimitsFromEnv({ ENVIRONMENTS_FORKS_PER_ORGANIZATION_PER_HOUR: '0' }).forksPerOrganizationPerHour).toBe(30);
   });
 });
 
@@ -71,6 +73,8 @@ describe('counter keys and the dry-run slot', () => {
   it('put the site id in the second key segment (Cloudflare counters shard by it)', () => {
     expect(forkRateKey('site_a').split(':')[1]).toBe('site_a');
     expect(dryRunSlotKey('site_a').split(':')[1]).toBe('site_a');
+    expect(forkOrganizationRateKey('org_a').split(':')[1]).toBe('org_a');
+    expect(forkOrganizationRateKey('org_a')).not.toBe(forkRateKey('org_a'));
   });
 
   it('bounds concurrent runs and frees the slot', async () => {
