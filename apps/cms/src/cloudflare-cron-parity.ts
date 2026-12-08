@@ -20,6 +20,7 @@ import { formatSafeError } from '@lumibase/contracts/utils';
  * - `sweepDueVetoCommits`: `pending → deciding` claim per approval (B131).
  * - `reconcileBackendTemplateInstallations`: idempotent effects, conditional
  *   `effects_completed_at` mark (epic #900 review).
+ * - `sweepCoEditRetention`: each document under its row lock, re-checked (#854).
  *
  * Cadence differs from Docker where Workers cannot match it: the shortest
  * Cron Trigger is one minute (Docker polls deployments and CDC every 30s), and
@@ -166,11 +167,21 @@ const uploadExpiry: Sweep = async ({ db, runtime }) => {
   return sweepExpiredUploads({ db, storage: runtime.storage });
 };
 
+/**
+ * Field co-editing retention (#854). Docker runs it hourly at :29. Overlap is
+ * safe: each document is handled under its row lock and re-checked after it.
+ */
+const coeditRetention: Sweep = async ({ db }) => {
+  const { sweepCoEditRetention } = await import('./services/coedit-retention');
+  return sweepCoEditRetention({ db });
+};
+
 /** Sweeps Docker runs hourly. */
 export const HOURLY_SWEEPS: Record<string, Sweep> = {
   'retention-sweep': retention,
   'revision-retention': revisionRetention,
   'upload-expiry': uploadExpiry,
+  'coedit-retention': coeditRetention,
 };
 
 /** Runs every sweep in `sweeps` concurrently; resolves when all have settled. Never throws. */

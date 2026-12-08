@@ -332,7 +332,7 @@ export const EMPTY_UPDATE: Uint8Array = new Uint8Array([0, 0]);
  * renewing against an unstored seed is told nothing is missing, and a seed of
  * another value never shares a client id (and clocks) with it.
  */
-function seedState(value: unknown, valueHash: string): Uint8Array {
+export function seedState(value: unknown, valueHash: string): Uint8Array {
   const clientID = parseInt(valueHash.slice(0, 8), 16) || 1;
   return Y.encodeStateAsUpdate(richTextToYDoc(asDocument(value), { clientID }));
 }

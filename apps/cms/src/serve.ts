@@ -202,6 +202,7 @@ async function main() {
   let retentionTask: ScheduledTask | undefined;
   let revisionRetentionTask: ScheduledTask | undefined;
   let uploadExpiryTask: ScheduledTask | undefined;
+  let coeditRetentionTask: ScheduledTask | undefined;
   let videoSweepTask: ScheduledTask | undefined;
   let malwareScanSweepTask: ScheduledTask | undefined;
   let deploymentPollTask: ScheduledTask | undefined;
@@ -708,6 +709,27 @@ async function main() {
     ),
   );
 
+  // Field co-editing retention (#854): removes co-edit documents whose field
+  // or content version is gone, and drops the history of idle ones. Hourly at :29.
+  const { sweepCoEditRetention } = await import('./services/coedit-retention');
+  coeditRetentionTask = cron.schedule(
+    '29 * * * *',
+    leaderLockedCallback(
+      'coedit-retention',
+      3_300_000,
+      async () => {
+        await sweepCoEditRetention({ db: rotatorDb })
+          .then((summary) => {
+            if (summary.expired > 0 || summary.reseeded > 0) console.log('[coedit-retention] pass', JSON.stringify(summary));
+          })
+          .catch((err) => {
+            console.error('[coedit-retention] failed', formatSafeError(err));
+          });
+      },
+      lockOpts,
+    ),
+  );
+
   // ── Reconciler goal dispatch (#455) ─────────────────────────────────────
   //
   // The reconciler creates goals; this tick is what turns them into runs. Before
@@ -887,6 +909,7 @@ async function main() {
     retentionTask?.stop();
     revisionRetentionTask?.stop();
     uploadExpiryTask?.stop();
+    coeditRetentionTask?.stop();
     videoSweepTask?.stop();
     malwareScanSweepTask?.stop();
     deploymentPollTask?.stop();
