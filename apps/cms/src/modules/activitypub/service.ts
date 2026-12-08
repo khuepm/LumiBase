@@ -12,6 +12,7 @@ import {
 import type { KeyProvider } from '@lumibase/runtime';
 import { isRichTextDocument, richTextToHtml } from '@lumibase/contracts/richtext';
 import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { getDomain } from 'tldts';
 import { z } from 'zod';
 import { stableStringify } from '../../services/agent-artifact-service';
 import { openSecret, sealSecret } from '../../services/crypto/sealed-secret';
@@ -139,27 +140,19 @@ export interface FollowerLimits {
 }
 export const DEFAULT_FOLLOWER_LIMITS: FollowerLimits = { perSite: 20_000, perHost: 1_000 };
 
-/** Second-level labels under which registrations are one level deeper (`example.co.uk`). */
-const SECOND_LEVEL = new Set(['co', 'com', 'net', 'org', 'gov', 'edu', 'ac', 'or', 'ne', 'go', 'gob', 'mil', 'nic']);
-
 /**
- * The domain a follower is counted under for the per-domain cap: the last two
- * labels of the host (`a.b.farm.example` → `farm.example`), or three under a
- * common second-level label of a two-letter TLD (`x.example.co.uk` →
- * `example.co.uk`); an IP literal counts as itself. An approximation of the
- * registrable domain without the Public Suffix List: on shared-hosting suffixes
- * (`*.github.io`) it groups more widely than the PSL would — stricter, never
- * looser, than per registrable domain.
+ * The domain a follower is counted under for the per-domain cap: the
+ * registrable domain of the host by the Public Suffix List (`tldts`), its
+ * private section included — `a.b.farm.example` → `farm.example`,
+ * `x.example.co.uk` → `example.co.uk`, and each customer of a shared-hosting
+ * suffix on its own (`alice.github.io`). A host the list has no registrable
+ * domain for (an IP literal, a single label, a public suffix itself) counts as
+ * itself.
  */
 export function followerDomain(host: string): string {
-  const h = host.toLowerCase().replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  const h = host.toLowerCase().replace(/^\[|\](?::\d+)?$/g, '').replace(/^([^:]*):\d+$/, '$1').replace(/\.+$/, '');
   if (/^[\d.]+$/.test(h) || h.includes(':')) return h;
-  const labels = h.split('.').filter(Boolean);
-  if (labels.length <= 2) return labels.join('.');
-  const tld = labels[labels.length - 1]!;
-  const sld = labels[labels.length - 2]!;
-  const take = tld.length === 2 && SECOND_LEVEL.has(sld) ? 3 : 2;
-  return labels.slice(-take).join('.');
+  return getDomain(h, { allowPrivateDomains: true }) ?? h;
 }
 
 /** Pruning thresholds, see {@link ActivityPubService.prune}. Deliberately conservative: a pruned follower cannot be restored. */

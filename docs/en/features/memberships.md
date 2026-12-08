@@ -1,10 +1,10 @@
 ---
-version: 10
-lastUpdated: 2026-12-08T04:39:10.776Z
+version: 11
+lastUpdated: 2026-12-08T04:44:41.347Z
 sourceLang: en
-contentHash: 62166484d922a160
-codeVerified: 2026-12-08T04:39:10.776Z
-codeVerifiedHash: 62166484d922a160
+contentHash: 1af218436b1fec21
+codeVerified: 2026-12-08T04:44:41.347Z
+codeVerifiedHash: 1af218436b1fec21
 codeVerifiedClaims: 64
 ---
 
@@ -364,10 +364,12 @@ verified request is remembered for the `Date` window, so a replay is not acted o
 Repeating the same `Follow` id sends no second `Accept`; a current follower's `Follow` under a new
 id is answered with at most one `Accept` an hour. The `Accept` names the `Follow` without copying
 the sender's body. Followers are capped per site (`LUMIBASE_AP_MAX_FOLLOWERS`, default 20,000)
-and per domain (`LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST`, default 1,000). A domain is the last two
-labels of the host, or the last three under a common second-level label of a two-letter TLD
-(`example.co.uk`), so subdomains count together. Without the Public Suffix List this groups
-shared-hosting suffixes (`*.github.io`) together, which is stricter than per registrable domain.
+and per domain (`LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST`, default 1,000). A domain is the
+registrable domain of the actor's host by the Public Suffix List, its private section included
+(`tldts`): `a.b.farm.example` and `x.farm.example` count together as `farm.example`,
+`x.example.co.uk` as `example.co.uk`, and each customer of a listed shared-hosting suffix on its
+own (`alice.github.io`, `bob.github.io`). Hosting suffixes the list does not carry, such as
+`*.masto.host` or `*.wordpress.com`, still count as one domain.
 The domain is stored on the follower row when it is added. The cap is checked and the follower
 inserted under a per-site lock. Over a cap a `Follow` gets `429 FOLLOWER_LIMIT` with
 `Retry-After` (six hours), which a Fediverse server retries, not a permanent refusal.

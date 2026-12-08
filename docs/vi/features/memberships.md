@@ -1,13 +1,13 @@
 ---
-version: 10
-lastUpdated: 2026-12-08T04:39:10.776Z
+version: 11
+lastUpdated: 2026-12-08T04:44:41.347Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 62166484d922a160
+sourceHash: 1af218436b1fec21
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T04:39:10.776Z
-codeVerifiedHash: 62166484d922a160
+codeVerified: 2026-12-08T04:44:41.347Z
+codeVerifiedHash: 1af218436b1fec21
 codeVerifiedClaims: 64
 ---
 
@@ -264,10 +264,12 @@ minh được ghi nhớ trong cửa sổ `Date`, nên request phát lại không
 id `Follow` không gửi `Accept` thứ hai; `Follow` với id mới của một follower hiện tại được trả lời
 tối đa một `Accept` mỗi giờ. `Accept` chỉ nêu `Follow` mà không chép lại body của người gửi.
 Follower bị giới hạn theo site (`LUMIBASE_AP_MAX_FOLLOWERS`, mặc định 20.000) và theo domain
-(`LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST`, mặc định 1.000). Domain là hai nhãn cuối của host, hoặc ba
-nhãn cuối dưới một nhãn cấp hai phổ biến của TLD hai chữ cái (`example.co.uk`), nên các subdomain
-được đếm chung. Không có Public Suffix List, cách này gộp chung các hậu tố shared hosting
-(`*.github.io`), tức là chặt hơn so với đếm theo registrable domain. Giới hạn được kiểm tra và
+(`LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST`, mặc định 1.000). Domain là registrable domain của host của
+actor theo Public Suffix List, tính cả phần private (`tldts`): `a.b.farm.example` và
+`x.farm.example` được đếm chung là `farm.example`, `x.example.co.uk` là `example.co.uk`, và mỗi
+khách hàng của một hậu tố shared hosting có trong danh sách được đếm riêng (`alice.github.io`,
+`bob.github.io`). Các hậu tố hosting không có trong danh sách, như `*.masto.host` hay
+`*.wordpress.com`, vẫn được đếm là một domain. Giới hạn được kiểm tra và
 follower được chèn dưới khoá theo site; domain được lưu trên dòng follower khi thêm. Vượt giới
 hạn thì `Follow` nhận `429 FOLLOWER_LIMIT` kèm `Retry-After` (sáu giờ), mà máy chủ Fediverse sẽ
 thử lại, chứ không phải một lời từ chối vĩnh viễn.

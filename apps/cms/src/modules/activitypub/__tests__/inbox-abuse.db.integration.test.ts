@@ -378,6 +378,16 @@ describe.skipIf(!hasDbIntegrationUrl)('ActivityPub — inbox and delivery abuse 
       expect(statuses).toEqual([202, 202, 429]);
     });
 
+    it('counts by registrable domain from the Public Suffix List: shared-hosting customers apart, co.uk subdomains together', async () => {
+      env.LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST = '1';
+      const statuses = [];
+      for (const host of ['alice.github.io', 'bob.github.io', 'a.example.co.uk', 'b.example.co.uk']) {
+        statuses.push(await follows(A, serve(`https://${host}/users/u`)));
+      }
+      expect(statuses).toEqual([202, 202, 202, 429]);
+      expect((await followerRows()).map((r) => r.actorDomain).sort()).toEqual(['alice.github.io', 'bob.github.io', 'example.co.uk']);
+    });
+
     it('admits exactly the cap under concurrent Follows', async () => {
       env.LUMIBASE_AP_MAX_FOLLOWERS = '3';
       const reqs = await Promise.all(Array.from({ length: 8 }, (_, i) => {
