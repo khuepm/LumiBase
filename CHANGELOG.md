@@ -9,6 +9,23 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
+_No unreleased changes yet._
+
+## [2.5.0] - 2026-12-09
+
+### Version
+- `v2.5.0`
+
+### Date
+- `2026-12-09`
+
+### Highlights
+- **Release flags (epic #869):** a registry of release flags with stages (`dark`, `beta`, `ga`), instance release by manifest or `LUMIBASE_RELEASE_FLAGS`, per-site and per-organization defaults, a Studio page (**Settings → Release flags**), scheduled manifest pulls and an in-app **Upgrade** button with preflight and audit.
+- **Memberships, newsletters & audience (epic #672):** members on free/paid/comped tiers, the member Portal, newsletters to segments, sequences, sending domains with DKIM, reader comments and Fediverse publishing (ActivityPub). Everything is off per site until enabled.
+- **Content Environments (epic #853, release flag `content-environments`, dark):** fork a site into an isolated environment, promote schema and content back, three-way merge with conflict resolution and undo; large applies run in the background.
+- **Field co-editing (epic #854, release flag `co-editing`, dark):** two people edit the same rich-text field at once (Yjs), with remote cursors, offline edits that merge on reconnect and checkpoints that record every contributor.
+- Migrations `0058`–`0074`, all additive; see Upgrade notes.
+
 ### Added
 
 - **In-app Upgrade button** (#898, epic #869 part 2): **Settings → Updates → Upgrade this deployment** runs a preflight (`GET /api/v1/system/upgrade/preflight`: current vs target version from `releases.json`, minimum safe upgrade version, unapplied migrations, migration warning, who runs migrations, hook configuration), asks for a backup confirmation, then `POST /api/v1/system/upgrade` calls the operator-configured deploy hook — a signed webhook (`X-LumiBase-Signature`, HMAC-SHA256) to a CI relay, an updater service or the LumiBase control plane — once per target version, and Studio polls `/api/v1/system/version` until the target answers, with the rollback instruction after 30 minutes. Bootstrap admin only, never an API key, audited at instance scope. The CMS never holds a credential that can replace its code (no Docker socket, no Cloudflare deploy token); migrations run at start on Docker and in the pipeline on Workers. New env: `LUMIBASE_UPGRADE_PROVIDER`, `LUMIBASE_UPGRADE_WEBHOOK_URL`, `LUMIBASE_UPGRADE_WEBHOOK_SECRET`, `LUMIBASE_RELEASES_URL`, `LUMIBASE_UPGRADE_CHANNEL`, `LUMIBASE_MIGRATIONS_RUNNER`. Migration `0058_upgrade_requests` (new table, additive). See [Upgrade operations → In-app Upgrade button](docs/en/operations/upgrades.md#in-app-upgrade-button).
@@ -29,6 +46,12 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 - Item `version` / `ETag` and Content Environments (#853): a content promote or merge writes each origin item with the version it planned from (`If-Match` semantics inside the run), so an edit that lands in the origin first turns the item into a `conflict` (or a `skipped ENVIRONMENT_CHANGED` when the environment item changed after the plan). A promote, merge, undo and a type-change value conversion each move the `version` of every item they write, so an `ETag` taken before them gets `412 PRECONDITION_FAILED` on the next `PATCH`/`PUT` with `If-Match` — reload the item. Writes without `If-Match` are unaffected.
 - Ten tables that reference an item by `item_id` now have a same-site foreign key `(site_id, item_id) → lumibase_items (site_id, id)` (#868): a row can no longer point at another site's item or at no item. Hard-deleting an item (erasure) now also removes its shares, embeddings, content versions, preview tokens, drifts, translation suggestions and AI automation actions, and clears `item_id` on review runs, review sessions and git provenance. `POST /api/v1/ai/reviews/sessions` answers `404` for an `itemId` the site does not have instead of recording it.
+
+### Changed (dependencies and build)
+
+- Storybook 11.0.2 as one set (#1142); Tauri npm packages held at the Rust crate's minor so `tauri:check` keeps passing, with Dependabot told not to raise their minor (#1143); `glob` 15 (#1136); `distroless/nodejs22-debian13` digest (#1131); `softprops/action-gh-release` 3.0.5 (#1130); `actions/setup-node` 7.2.0 (#1129, #1145); `framer-motion` 15 on the landing site, `tldts` 7.6.4, `eslint` 10.16 (#1151).
+- The root pnpm `overrides` now match the manifests (`vite ^8.4.1`, `ws ^8.23.1`, `postcss ^8.5.34`, `dompurify ^3.5.1`): their lower floors had kept the lockfile at vite 8.3.8 and ws 8.23.0 although the apps declared the newer versions (#1151).
+- Studio initial JS budget raised to 205,500 B (release-flag routes in the boot route table, #869) and then to 206,000 B (the realtime protocol's `doc.*` co-editing messages, #854); the Content Environments banner loads lazily.
 
 ### Fixed
 
@@ -66,10 +89,11 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ### Upgrade notes
 
-- Back up PostgreSQL, apply migrations `0070`–`0074` (Content Environments #853, co-editing #854) and re-apply `rls-policies.sql` before starting the new CMS.
+- Back up PostgreSQL, apply migrations `0058`–`0074` in order and re-apply `rls-policies.sql` before starting the new CMS. All are additive; the new tables are in the `site_isolation` list.
+- New features are off after the upgrade: Content Environments and co-editing are `dark` release flags (release them on the instance, then opt a site in with `PUT /api/v1/release-flags/site`); memberships, the Portal, comments and ActivityPub answer `404` until a site enables them. ActivityPub's public base URL is entered by hand.
 - Migration `0070_item_reference_fks` adds the foreign keys above `NOT VALID` and then validates them. If old rows already point at a missing or other-site item, it logs a `WARNING` and leaves that key `NOT VALID` (new writes are still checked) instead of failing or deleting data; the header of the migration has the query to find those rows and the `VALIDATE CONSTRAINT` step. Requires PostgreSQL 15+, as since `0035`.
 - Migration `0073_environment_apply_job` only adds nullable or defaulted columns to `lumibase_environment_merge_runs`; no RLS change. Optional new env: `ENVIRONMENTS_SYNC_APPLY_MAX_WRITES` (100), `ENVIRONMENTS_FORKS_PER_ORGANIZATION_PER_HOUR` (30).
-- Migration `0071_content_environments` adds `lumibase_environments`, `lumibase_environment_lineage` and `lumibase_environment_merge_runs` (hand-written, additive, no backfill) and lists them in `rls-policies.sql`; re-apply that file on instances with RLS enabled. Nothing changes while the `content-environments` release flag is off. Number assigned at merge: renumber if another epic lands a `0045` first.
+- Migration `0071_content_environments` adds `lumibase_environments`, `lumibase_environment_lineage` and `lumibase_environment_merge_runs` (hand-written, additive, no backfill) and lists them in `rls-policies.sql`; re-apply that file on instances with RLS enabled. Nothing changes while the `content-environments` release flag is off.
 
 ## [2.4.0] - 2026-12-05
 
