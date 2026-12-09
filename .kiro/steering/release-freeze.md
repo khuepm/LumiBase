@@ -85,5 +85,7 @@ Freeze chuyển từ v2.3.0 sang v2.4.0 ngày 2026-12-01, sau khi tag v2.3.0 và
 
 Freeze v2.4.0 được gỡ ngày 2026-12-07, sau khi tag v2.4.0. Cùng ngày, freeze mới cho v2.5.0 được bật (#1139).
 
+Freeze v2.5.0 được gỡ ngày 2026-12-09, sau khi tag v2.5.0 (`"active": false`); bốn epic #869, #672, #853, #854 đã ship. Chưa chọn bản kế tiếp; khi mở freeze mới, đặt lại `active`, `version`, `since`, `tracking` và `allowedEpics`.
+
 Muốn guard thật sự chặn merge: owner thêm check `release-freeze` vào required
 status checks trong branch protection của `main`.
