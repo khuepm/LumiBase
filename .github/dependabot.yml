@@ -51,8 +51,26 @@ updates:
       # its LTS date) must never land. Minor/patch still come through the group.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # Studio's `@tauri-apps/api` must share major.minor with the `tauri`
+      # crate of the native host that embeds it, which is built outside this
+      # repo (apps/studio/NATIVE_HOST_CONTRACT.md). Minors move in one
+      # deliberate PR coordinated with the host, not in the weekly group.
+      # Patches still come through.
+      - dependency-name: "@tauri-apps/*"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   # Keep GitHub Actions pinned to current, maintained versions.
+  # Playwright for the Studio RTL e2e, installed with `npm ci` from its own
+  # lockfile outside the pnpm workspace (Scorecard PinnedDependencies).
+  - package-ecosystem: "npm"
+    directory: "/.github/e2e-tools"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels:
+      - "dependencies"
+      - "ci"
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
