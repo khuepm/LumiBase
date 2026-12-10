@@ -89,6 +89,7 @@ export {
 
 export {
   EXTERNAL_JWT_ALGORITHMS,
+  EXTERNAL_JWT_PQ_ALGORITHMS,
   ExternalJwtAlgorithmSchema,
   ExternalIssuerConfigSchema,
   ExternalIssuerUpdateSchema,

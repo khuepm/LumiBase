@@ -9,6 +9,7 @@ import { makeExternalIssuerConfigSchema, makeExternalIssuerUpdateSchema } from '
 import type { CacheProvider } from '@lumibase/runtime';
 import { AuditLogger } from '../modules/audit/logger';
 import { issuerCacheKey } from '../modules/external-auth/adapter';
+import { unsupportedJwsAlgorithms } from '../modules/external-auth/pq-support';
 
 export class ExternalIssuerError extends Error {
   constructor(public code: string, message: string, public status = 400) {
@@ -73,6 +74,22 @@ export class ExternalIssuerService {
       .orderBy(asc(authExternalIssuers.issuer));
   }
 
+  /**
+   * Refuse an allowlist this runtime could not verify (ML-DSA needs Web Crypto
+   * support that not every runtime has): saved, it would reject every token
+   * from the issuer without saying why.
+   */
+  private async assertAlgorithmsVerifiable(algorithms: readonly string[]): Promise<void> {
+    const unsupported = await unsupportedJwsAlgorithms(algorithms);
+    if (unsupported.length > 0) {
+      throw new ExternalIssuerError(
+        'ALGORITHM_UNSUPPORTED_ON_RUNTIME',
+        `This runtime cannot verify ${unsupported.join(', ')} (ML-DSA needs Node 24.7+ or a runtime whose Web Crypto implements it).`,
+        422,
+      );
+    }
+  }
+
   async get(id: string) {
     const [row] = await this.deps.db
       .select()
@@ -89,6 +106,7 @@ export class ExternalIssuerService {
       throw new ExternalIssuerError('VALIDATION_FAILED', parsed.error.issues[0]?.message ?? 'Invalid issuer config.', 422);
     }
     const cfg = parsed.data;
+    await this.assertAlgorithmsVerifiable(cfg.algorithms);
     // Enforce (site, issuer) uniqueness with a friendly error.
     const [dupe] = await this.deps.db
       .select({ id: authExternalIssuers.id })
@@ -128,6 +146,7 @@ export class ExternalIssuerService {
       throw new ExternalIssuerError('VALIDATION_FAILED', parsed.error.issues[0]?.message ?? 'Invalid issuer patch.', 422);
     }
     const p = parsed.data as Record<string, unknown>;
+    if (Array.isArray(p.algorithms)) await this.assertAlgorithmsVerifiable(p.algorithms as string[]);
     const set: Record<string, unknown> = { updatedAt: new Date() };
     for (const key of [
       'issuer',

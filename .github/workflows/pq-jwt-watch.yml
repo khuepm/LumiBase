@@ -1,0 +1,70 @@
+name: Post-quantum JWT watch
+
+# Watches the OIDC / JWT providers LumiBase verifies tokens from (Google,
+# Apple, Cloudflare Access, Microsoft Entra) for post-quantum signature
+# algorithms (ML-DSA). A JWT verifier only accepts the algorithms it lists, so
+# the day a provider starts signing with ML-DSA the hard-coded `algorithms`
+# allowlists must be extended by hand — this job is what tells us that day has
+# come. It opens (once) an issue naming the provider and the allowlist to edit.
+#
+# Runbook: docs/en/security/cryptography-inventory.md → "OIDC / JWT providers".
+# Providers: scripts/security/pq-jwt-providers.json.
+on:
+  schedule:
+    # 07:17 UTC on the 1st and 15th — providers announce these changes months ahead.
+    - cron: "17 7 1,15 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pq-jwt-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: Check provider algorithms
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    env:
+      # Optional: this team's Cloudflare Access certs URL (tenant-specific).
+      CF_ACCESS_CERTS_URL: ${{ vars.CF_ACCESS_CERTS_URL }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Check providers
+        id: check
+        run: |
+          set -uo pipefail
+          node scripts/security/watch-pq-jwt-providers.mjs --fail-on-pq > "$RUNNER_TEMP/report.md"
+          code=$?
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$code" -eq 3 ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          elif [ "$code" -ne 0 ]; then
+            exit "$code"
+          fi
+
+      - name: Open an issue when a provider publishes a post-quantum algorithm
+        if: steps.check.outputs.found == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: "security(auth): an OIDC/JWT provider now publishes a post-quantum algorithm"
+        run: |
+          set -euo pipefail
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/report.md"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$RUNNER_TEMP/report.md"
+          fi

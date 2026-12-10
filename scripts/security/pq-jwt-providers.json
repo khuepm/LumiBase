@@ -1,0 +1,29 @@
+{
+  "$comment": "Providers whose JWTs LumiBase verifies against a hard-coded algorithm allowlist. `allowlist` is the code to extend when the provider starts signing with a post-quantum algorithm. Read by scripts/security/watch-pq-jwt-providers.mjs.",
+  "providers": [
+    {
+      "id": "google",
+      "name": "Google (social sign-in)",
+      "discoveryUrl": "https://accounts.google.com/.well-known/openid-configuration",
+      "allowlist": "apps/cms/src/modules/social-auth/providers.ts (verifyIdToken)"
+    },
+    {
+      "id": "apple",
+      "name": "Apple (social sign-in)",
+      "discoveryUrl": "https://appleid.apple.com/.well-known/openid-configuration",
+      "allowlist": "apps/cms/src/modules/social-auth/providers.ts (verifyIdToken)"
+    },
+    {
+      "id": "cloudflare-access",
+      "name": "Cloudflare Access (Studio admin assertion)",
+      "jwksUriEnv": "CF_ACCESS_CERTS_URL",
+      "allowlist": "apps/cms/src/middleware/auth.ts (cf-access-jwt-assertion)"
+    },
+    {
+      "id": "microsoft-entra",
+      "name": "Microsoft Entra ID (common external issuer)",
+      "discoveryUrl": "https://login.microsoftonline.com/common/v2.0/.well-known/openid-configuration",
+      "allowlist": "per-site auth_external_issuers.algorithms (Studio \u2192 Settings \u2192 External issuers)"
+    }
+  ]
+}

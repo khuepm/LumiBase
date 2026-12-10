@@ -13,8 +13,26 @@ import { z } from 'zod';
  *    way to express "grant admin to everyone"; mapping is explicit (default-deny).
  */
 
+/**
+ * Post-quantum JWS algorithms (ML-DSA, FIPS 204). Accepted in the allowlist so
+ * an issuer can be moved over as soon as its IdP signs with them; whether a
+ * given runtime can VERIFY them is checked where the config is saved (the CMS
+ * refuses to store an algorithm it could not verify — `external-issuer-service`).
+ * Listing one next to a classical algorithm (`['RS256', 'ML-DSA-65']`) is the
+ * migration path while the IdP rotates its keys.
+ */
+export const EXTERNAL_JWT_PQ_ALGORITHMS = ['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87'] as const;
+
 /** Asymmetric algorithms only — NEVER HS256/HS384/HS512 or `none`. */
-export const EXTERNAL_JWT_ALGORITHMS = ['RS256', 'RS384', 'RS512', 'ES256', 'ES384', 'ES512'] as const;
+export const EXTERNAL_JWT_ALGORITHMS = [
+  'RS256',
+  'RS384',
+  'RS512',
+  'ES256',
+  'ES384',
+  'ES512',
+  ...EXTERNAL_JWT_PQ_ALGORITHMS,
+] as const;
 export const ExternalJwtAlgorithmSchema = z.enum(EXTERNAL_JWT_ALGORITHMS);
 
 const ClaimMappingSchema = z
