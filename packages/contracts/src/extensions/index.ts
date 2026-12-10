@@ -12,6 +12,23 @@ export {
   type KeyResolver,
 } from './signature';
 export {
+  HYBRID_SIGNATURE_ALG,
+  BUNDLE_SIGNATURE_CONTEXT,
+  ML_DSA_65_SPKI_PREFIX,
+  ML_DSA_65_PKCS8_SEED_PREFIX,
+  ML_DSA_65_SEED_BYTES,
+  concatBytes,
+  formatHybridSignature,
+  isHybridPublicKey,
+  mlDsa65SeedFromPkcs8,
+  parseHybridSignature,
+  parsePublisherPublicKey,
+  pemBlocks,
+  toPem,
+  type HybridSignatureParts,
+  type PublisherPublicKey,
+} from './hybrid';
+export {
   EXTENSION_MCP_GRANTS,
   EXTENSION_TOOL_RISK_CLASSES,
   EXTENSION_TOOL_NAME_RE,

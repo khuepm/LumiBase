@@ -1,9 +1,9 @@
 ---
-version: 6
-lastUpdated: 2026-11-26T02:34:33.783Z
+version: 8
+lastUpdated: 2026-12-10T16:46:12.550Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 08c209570ccf65cc
+sourceHash: a72cc654fd1e9cba
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -32,6 +32,7 @@ LumiBase tuân theo [mẫu ADR](https://adr.github.io/) để ghi lại các quy
 | [ADR-014](./adr-014-preview-bridge-threat-model.md) | Cầu nối live preview — preview token, nhúng frame và threat model của postMessage | Accepted |
 | [ADR-015](./adr-015-extension-isolation.md) | Cách ly mã của extension (host ngoài process trên Node; Workers vẫn chạy trong process) | Accepted |
 | [ADR-016](./adr-016-governed-retrieval.md) | Retrieval có quản trị (chọn engine dựa trên bằng chứng; PostgreSQL là source of truth, thử Meili hybrid trước) | Proposed |
+| [ADR-017](./adr-017-crypto-agility-post-quantum.md) | Crypto-agility và sẵn sàng cho hậu lượng tử (định danh thuật toán ở mọi nơi; chữ ký lai ở những chỗ LumiBase nắm cả hai đầu) | Accepted |
 
 ## Template
 
