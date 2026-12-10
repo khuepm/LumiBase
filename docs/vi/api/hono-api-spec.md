@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 75
-lastUpdated: 2026-12-08T06:25:57.693Z
+version: 76
+lastUpdated: 2026-12-10T16:16:38.670Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a3a6aa41ff56f21d
+sourceHash: 90620f338ef0eb37
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T06:25:57.693Z
-codeVerifiedHash: a3a6aa41ff56f21d
+codeVerified: 2026-12-10T16:16:38.670Z
+codeVerifiedHash: 90620f338ef0eb37
 codeVerifiedClaims: 852
 ---
 
@@ -1553,7 +1553,7 @@ Gắn tại `/api/v1/admin/erasure`. Hủy mã hóa (bỏ DEK từng bản ghi) 
 
 **Ký tên & các extension chính thức.** Mọi đường dẫn cài đặt/tải (marketplace install, CRUD chung `POST /extensions`, điểm cuối gắn động, và điều phối hook) đều định tuyến qua một trình xác minh dùng chung. Chữ ký Ed25519 đính kèm được kiểm tra đối chiếu với key nhà xuất bản từ `MARKETPLACE_PUBLIC_KEYS` (env) gộp với bảng `lumibase_publisher_keys` (**DB ghi đè env** cho `official`/`revoked`). `isOfficial` được suy ra ở phía server (tên trong namespace `lumibase-` **và** chữ ký bởi key chính thức) — không bao giờ lấy từ khai báo manifest. Các extension chính thức hoạt động theo chế độ **fail-closed**: gói không thể xác minh sẽ không bao giờ tải. Việc thực thi phía thứ ba tuân theo `LUMIBASE_EXT_SIGNATURE_POLICY` (mặc định `require`, hoặc `warn`). Namespace `lumibase-` được bảo lưu: cộng đồng `/marketplace/submit` sẽ từ chối nó, và các extension chính thức có `autoInstall`/`enabledByDefault` sẽ được cài đặt trong quá trình setup / khi tạo site bởi reconciler. Ký gói với `@lumibase/extension-cli` (`lumibase-ext keygen|sign|verify`).
 
-Một lần `POST /extensions` trực tiếp (hoặc `PATCH /extensions/:id` với bundle mới) mang metadata chữ ký trong body: `bundleSha256` (64 ký tự hex), `signature` (base64), `publisherKeyId` và `signatureAlg` (`ed25519`). Metadata này được xác minh lúc cài và lưu trên dòng dữ liệu, và mọi lần tải sau đều xác minh theo nó. Thay đổi bất kỳ trường nào trong số này sẽ được xác minh lại như một bundle mới. Nếu thiếu, site theo chính sách `require` trả `400 SIGNATURE_REQUIRED` và nêu tên các trường còn thiếu (B228).
+Một lần `POST /extensions` trực tiếp (hoặc `PATCH /extensions/:id` với bundle mới) mang metadata chữ ký trong body: `bundleSha256` (64 ký tự hex), `signature` (base64), `publisherKeyId` và `signatureAlg` (`ed25519`, hoặc `ed25519+ml-dsa-65` với publisher key lai — ADR-016). Metadata này được xác minh lúc cài và lưu trên dòng dữ liệu, và mọi lần tải sau đều xác minh theo nó. Thay đổi bất kỳ trường nào trong số này sẽ được xác minh lại như một bundle mới. Nếu thiếu, site theo chính sách `require` trả `400 SIGNATURE_REQUIRED` và nêu tên các trường còn thiếu (B228).
 
 ---
 

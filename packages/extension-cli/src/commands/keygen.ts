@@ -1,16 +1,28 @@
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
+import {
+  ML_DSA_65_PKCS8_SEED_PREFIX,
+  ML_DSA_65_SEED_BYTES,
+  ML_DSA_65_SPKI_PREFIX,
+  concatBytes,
+  toPem,
+} from '@lumibase/contracts/extensions';
 
 /**
- * Generate an Ed25519 keypair for signing extension bundles.
+ * Generate a keypair for signing extension bundles.
  *
- *   lumibase-ext keygen --key-id <id> [--out ./keys] [--official]
+ *   lumibase-ext keygen --key-id <id> [--out ./keys] [--official] [--hybrid]
  *
  * Writes `<id>.pub.pem` (SPKI — matches the verifier's importKey('spki')) and
  * `<id>.key.pem` (PKCS8). The private key must NEVER be committed; store it in
  * a CI secret / KMS. Prints the JSON fragment for `MARKETPLACE_PUBLIC_KEYS` and
  * the SQL row for `lumibase_publisher_keys`.
+ *
+ * With `--hybrid` (ADR-016) both files hold two PEM blocks: the Ed25519 key
+ * and an ML-DSA-65 key. A hybrid key only verifies `ed25519+ml-dsa-65`
+ * signatures, which `sign` produces on its own when given such a key.
  */
 export function keygen(args: Map<string, string | boolean>): void {
   const keyId = args.get('key-id');
@@ -19,10 +31,18 @@ export function keygen(args: Map<string, string | boolean>): void {
   }
   const outDir = typeof args.get('out') === 'string' ? (args.get('out') as string) : './keys';
   const official = args.get('official') === true;
+  const hybrid = args.get('hybrid') === true;
 
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
-  const pubPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
-  const keyPem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  let pubPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  let keyPem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+
+  if (hybrid) {
+    const seed = new Uint8Array(randomBytes(ML_DSA_65_SEED_BYTES));
+    const pq = ml_dsa65.keygen(seed);
+    pubPem += toPem('PUBLIC KEY', concatBytes(ML_DSA_65_SPKI_PREFIX, pq.publicKey));
+    keyPem += toPem('PRIVATE KEY', concatBytes(ML_DSA_65_PKCS8_SEED_PREFIX, seed));
+  }
 
   mkdirSync(outDir, { recursive: true });
   const pubPath = join(outDir, `${keyId}.pub.pem`);
@@ -37,7 +57,7 @@ export function keygen(args: Map<string, string | boolean>): void {
 
   process.stdout.write(
     [
-      `Wrote ${pubPath}`,
+      `Wrote ${pubPath}${hybrid ? '  (hybrid: Ed25519 + ML-DSA-65)' : ''}`,
       `Wrote ${keyPath}  (keep private — do NOT commit)`,
       '',
       'MARKETPLACE_PUBLIC_KEYS fragment:',

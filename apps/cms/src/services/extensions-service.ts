@@ -70,9 +70,10 @@ export const extensionSchema = z.object({
   // default `require` policy, and a row stored without it could never be
   // verified at load time.
   bundleSha256: z.string().regex(/^[0-9a-f]{64}$/i).transform((v) => v.toLowerCase()).optional(),
-  signature: z.string().min(1).max(4096).optional(),
+  // 8192 fits a hybrid signature (ADR-016): about 4.5k base64 characters.
+  signature: z.string().min(1).max(8192).optional(),
   publisherKeyId: z.string().min(1).max(200).optional(),
-  signatureAlg: z.enum(['ed25519']).optional(),
+  signatureAlg: z.enum(['ed25519', 'ed25519+ml-dsa-65']).optional(),
   // Free-form string metadata, plus the structured `mcp` block (#715), which
   // is validated here so a malformed declaration is refused at install time
   // instead of being skipped silently at request time.

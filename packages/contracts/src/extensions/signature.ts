@@ -7,12 +7,25 @@
  * bundle bytes; the bundle's SHA-256 is carried alongside so a swapped bundle
  * fails the hash check before signature verification even runs.
  *
- * Only Ed25519 is implemented. `rsa-pss-sha256` is a recognised algorithm value
- * (the DB column allows it) but verifying it here returns `unsupported-alg`
- * rather than silently passing — an explicit downgrade guard.
+ * Two algorithms are implemented: `ed25519`, and the hybrid
+ * `ed25519+ml-dsa-65` (ADR-016), which needs an Ed25519 AND an ML-DSA-65
+ * signature to verify. `rsa-pss-sha256` is a recognised algorithm value (the
+ * DB column allows it) but verifying it here returns `unsupported-alg` rather
+ * than silently passing — an explicit downgrade guard.
+ *
+ * The algorithm must match the publisher key: a key that carries an ML-DSA-65
+ * half only verifies hybrid signatures. Otherwise anyone able to forge Ed25519
+ * could strip the post-quantum half and relabel the signature `ed25519`.
  */
 
-export type SignatureAlg = 'ed25519' | 'rsa-pss-sha256';
+import {
+  BUNDLE_SIGNATURE_CONTEXT,
+  HYBRID_SIGNATURE_ALG,
+  parseHybridSignature,
+  parsePublisherPublicKey,
+} from './hybrid';
+
+export type SignatureAlg = 'ed25519' | typeof HYBRID_SIGNATURE_ALG | 'rsa-pss-sha256';
 
 /** Detached signature metadata carried on a marketplace/registry row. */
 export interface BundleSignature {
@@ -86,8 +99,18 @@ export async function verifyEd25519(
   message: ArrayBuffer | Uint8Array,
 ): Promise<boolean> {
   try {
-    const der = pemToDer(publicKeyPem);
-    const sig = b64ToBytes(signatureB64);
+    return await verifyEd25519Raw(pemToDer(publicKeyPem), b64ToBytes(signatureB64), message);
+  } catch {
+    return false;
+  }
+}
+
+async function verifyEd25519Raw(
+  der: Uint8Array,
+  sig: Uint8Array,
+  message: ArrayBuffer | Uint8Array,
+): Promise<boolean> {
+  try {
     const key = await crypto.subtle.importKey(
       'spki',
       toArrayBuffer(der),
@@ -101,6 +124,26 @@ export async function verifyEd25519(
       toArrayBuffer(sig),
       toArrayBuffer(message),
     );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Verify an ML-DSA-65 signature over `message`. The implementation is loaded
+ * on demand so a deployment with no hybrid key never evaluates it.
+ */
+async function verifyMlDsa65(
+  publicKey: Uint8Array,
+  signature: Uint8Array,
+  message: ArrayBuffer | Uint8Array,
+): Promise<boolean> {
+  try {
+    const { ml_dsa65 } = await import('@noble/post-quantum/ml-dsa.js');
+    const msg = message instanceof Uint8Array ? message : new Uint8Array(message);
+    return ml_dsa65.verify(signature, msg, publicKey, {
+      context: new TextEncoder().encode(BUNDLE_SIGNATURE_CONTEXT),
+    });
   } catch {
     return false;
   }
@@ -129,12 +172,29 @@ export async function verifyBundle(
   if (!key) return { ok: false, reason: 'unknown-key', keyId: sig.keyId };
   if (key.revoked) return { ok: false, reason: 'revoked-key', keyId: sig.keyId };
 
-  // Downgrade guard: only Ed25519 is implemented. Anything else is refused.
-  if (sig.alg !== 'ed25519') {
+  // Downgrade guard: an algorithm that is not implemented is refused, and so
+  // is one that does not match the key — a hybrid key never verifies a
+  // classical-only signature, and a classical key cannot verify a hybrid one.
+  if (sig.alg !== 'ed25519' && sig.alg !== HYBRID_SIGNATURE_ALG) {
+    return { ok: false, reason: 'unsupported-alg', keyId: sig.keyId };
+  }
+  const publicKey = parsePublisherPublicKey(key.publicKeyPem);
+  const hybridKey = publicKey?.mlDsa65 != null;
+  const hybrid = sig.alg === HYBRID_SIGNATURE_ALG;
+  if (hybrid !== hybridKey) {
     return { ok: false, reason: 'unsupported-alg', keyId: sig.keyId };
   }
 
-  const valid = await verifyEd25519(key.publicKeyPem, sig.signature, bundleBytes);
+  let valid: boolean;
+  if (hybrid && publicKey?.ed25519Spki && publicKey.mlDsa65) {
+    const parts = parseHybridSignature(sig.signature);
+    // Both halves are always checked, so the result does not say which failed.
+    const classical = parts ? await verifyEd25519Raw(publicKey.ed25519Spki, parts.ed25519, bundleBytes) : false;
+    const postQuantum = parts ? await verifyMlDsa65(publicKey.mlDsa65, parts.mlDsa65, bundleBytes) : false;
+    valid = classical && postQuantum;
+  } else {
+    valid = await verifyEd25519(key.publicKeyPem, sig.signature, bundleBytes);
+  }
   if (!valid) return { ok: false, reason: 'bad-signature', keyId: sig.keyId };
 
   return { ok: true, reason: 'ok', keyId: sig.keyId, official: key.official };

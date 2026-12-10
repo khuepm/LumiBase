@@ -1,17 +1,17 @@
 ---
-version: 1
-lastUpdated: 2026-12-10T15:29:53.216Z
+version: 2
+lastUpdated: 2026-12-10T16:16:37.625Z
 sourceLang: en
-contentHash: b5f33c0120f06434
-codeVerified: 2026-12-10T15:29:53.216Z
-codeVerifiedHash: b5f33c0120f06434
-codeVerifiedClaims: 34
+contentHash: 9f571bef6346613c
+codeVerified: 2026-12-10T16:16:37.625Z
+codeVerifiedHash: 9f571bef6346613c
+codeVerifiedClaims: 36
 ---
 
 # ADR-016: Crypto-agility and post-quantum readiness
 
 **Date:** 2026-12-10  
-**Status:** Proposed
+**Status:** Accepted
 
 ## Context
 
@@ -48,7 +48,9 @@ What LumiBase uses today:
 | Web push | ECDH P-256 + HKDF (RFC 8291) | `apps/cms/src/modules/notifications/web-push.ts` | **Broken by Shor**; set by the browser push services |
 | Transport (TLS) | Whatever the edge, proxy and database connection negotiate | Outside the code base | Harvest-now-decrypt-later applies here |
 
-No post-quantum algorithm is implemented anywhere in the repository.
+When this ADR was written no post-quantum algorithm was implemented anywhere
+in the repository; item 3 of the decision has since added the first one for
+extension bundles (see [Follow-up work](#follow-up-work)).
 
 Some of the agility this needs already exists:
 
@@ -123,8 +125,9 @@ item that changes behaviour lands as its own change.
 
 7. **Post-quantum primitives come from an audited library until Web Crypto
    provides them on both runtimes.** The implementation must run unchanged on
-   Cloudflare Workers and Node (ADR-002), so no native module. The choice of
-   library is made in the change that implements item 3.
+   Cloudflare Workers and Node (ADR-002), so no native module. Extension
+   bundles use `@noble/post-quantum`, loaded on demand by `verifyBundle` so a
+   deployment with no hybrid key never evaluates it.
 
 Unchanged by this ADR: HS256 session tokens, HMAC webhook signatures and
 password hashing are symmetric or hash-based and stay as they are.
@@ -143,7 +146,7 @@ password hashing are symmetric or hash-based and stay as they are.
 **Negative**
 
 - An ML-DSA-65 signature is about 3.3 KB and a public key about 2 KB, against
-  64 and 32 bytes for Ed25519. The manifest envelope's 512-character signature
+  64 and 32 bytes for Ed25519. For bundles this fits the existing text columns. The manifest envelope's 512-character signature
   limit and the publisher-key storage must grow.
 - One more dependency in the verification path of the Worker bundle, counted
   against the bundle budget, until Web Crypto support makes it removable.
@@ -164,5 +167,11 @@ Each item is a separate change and goes through the normal feature process.
 1. Algorithm field on the release-flag manifest envelope (item 1).
 2. 256-bit floor in production validation, warn first (item 2).
 3. Hybrid signature algorithm for extension bundles and manifests, including
-   the signing CLI (items 3 and 7).
+   the signing CLI (items 3 and 7). **Extension bundles: done** — algorithm
+   `ed25519+ml-dsa-65`, encoded by `packages/contracts/src/extensions/hybrid.ts`
+   and produced by `lumibase-ext keygen --hybrid` / `sign`. A publisher key
+   that carries an ML-DSA-65 half only verifies hybrid signatures, so the
+   post-quantum half cannot be stripped; that per-key rule stands in for the
+   deployment-wide policy of item 3, which is not built. Release-flag
+   manifests: not started.
 4. Transport checklist in the deployment guides (item 6).

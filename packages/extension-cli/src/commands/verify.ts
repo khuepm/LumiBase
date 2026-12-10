@@ -3,6 +3,7 @@ import {
   verifyBundle,
   type BundleSignature,
   type ResolvedKey,
+  type SignatureAlg,
 } from '@lumibase/contracts/extensions';
 
 /**
@@ -23,7 +24,7 @@ export async function verify(args: Map<string, string | boolean>): Promise<void>
     bundleSha256: string;
     signature: string;
     publisherKeyId: string;
-    signatureAlg: 'ed25519' | 'rsa-pss-sha256';
+    signatureAlg: SignatureAlg;
   };
   const pubPem = readFileSync(pubPath, 'utf8');
 

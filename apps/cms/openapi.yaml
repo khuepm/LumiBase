@@ -1332,7 +1332,7 @@ components:
         bundleUrl: { type: string, format: uri }
         bundleSha256: { type: string, nullable: true }
         signature: { type: string, nullable: true, description: 'Base64-encoded detached signature' }
-        signatureAlg: { type: string, nullable: true, enum: [ed25519, rsa-pss-sha256] }
+        signatureAlg: { type: string, nullable: true, enum: [ed25519, 'ed25519+ml-dsa-65', rsa-pss-sha256] }
         publisherKeyId: { type: string, nullable: true }
         manifest: { type: object, additionalProperties: true }
         publishedAt: { type: string, format: date-time, nullable: true }

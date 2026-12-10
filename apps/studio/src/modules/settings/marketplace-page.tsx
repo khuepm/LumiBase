@@ -128,6 +128,7 @@ function PublishDialog({
             <span className="mb-1 block text-muted-foreground">Signature alg</span>
             <select value={form.signatureAlg} onChange={set('signatureAlg')} aria-label="Signature algorithm" className="w-full rounded-md border bg-background px-2 py-1.5">
               <option value="ed25519">ed25519</option>
+              <option value="ed25519+ml-dsa-65">ed25519+ml-dsa-65</option>
               <option value="rsa-pss-sha256">rsa-pss-sha256</option>
             </select>
           </label>

@@ -1,20 +1,20 @@
 ---
-version: 1
-lastUpdated: 2026-12-10T15:29:53.216Z
+version: 2
+lastUpdated: 2026-12-10T16:16:37.625Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b5f33c0120f06434
+sourceHash: 9f571bef6346613c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-10T15:29:53.216Z
-codeVerifiedHash: b5f33c0120f06434
-codeVerifiedClaims: 34
+codeVerified: 2026-12-10T16:16:37.625Z
+codeVerifiedHash: 9f571bef6346613c
+codeVerifiedClaims: 36
 ---
 
 # ADR-016: Crypto-agility và sẵn sàng cho hậu lượng tử
 
 **Date:** 2026-12-10  
-**Status:** Proposed
+**Status:** Accepted
 
 ## Context
 
@@ -51,7 +51,9 @@ Những gì LumiBase đang dùng:
 | Web push | ECDH P-256 + HKDF (RFC 8291) | `apps/cms/src/modules/notifications/web-push.ts` | **Bị Shor phá**; do dịch vụ push của trình duyệt quyết định |
 | Đường truyền (TLS) | Tuỳ edge, proxy và kết nối database thương lượng | Ngoài code base | Rủi ro thu-thập-bây-giờ-giải-mã-sau nằm ở đây |
 
-Không có thuật toán hậu lượng tử nào được cài đặt trong repository.
+Khi ADR này được viết, chưa có thuật toán hậu lượng tử nào được cài đặt trong
+repository; mục 3 của quyết định sau đó đã thêm thuật toán đầu tiên cho bundle
+của extension (xem [Follow-up work](#follow-up-work)).
 
 Một phần khả năng linh hoạt cần thiết đã có sẵn:
 
@@ -130,7 +132,8 @@ mục đánh số có thay đổi hành vi sẽ được đưa vào bằng một
 7. **Primitive hậu lượng tử lấy từ một thư viện đã được audit cho tới khi Web
    Crypto cung cấp chúng trên cả hai runtime.** Phần cài đặt phải chạy không
    đổi trên Cloudflare Workers và Node (ADR-002), nên không dùng native module.
-   Việc chọn thư viện được quyết định trong thay đổi cài đặt mục 3.
+   Bundle của extension dùng `@noble/post-quantum`, được `verifyBundle` nạp khi
+   cần nên một deployment không có khoá lai sẽ không bao giờ chạy tới nó.
 
 ADR này không thay đổi: token phiên HS256, chữ ký webhook HMAC và băm mật khẩu
 là đối xứng hoặc dựa trên hàm băm, giữ nguyên như hiện tại.
@@ -150,7 +153,7 @@ là đối xứng hoặc dựa trên hàm băm, giữ nguyên như hiện tại.
 **Tiêu cực**
 
 - Một chữ ký ML-DSA-65 dài khoảng 3,3 KB và một khoá công khai khoảng 2 KB, so
-  với 64 và 32 byte của Ed25519. Giới hạn 512 ký tự cho chữ ký trong envelope
+  với 64 và 32 byte của Ed25519. Với bundle thì vừa các cột text hiện có. Giới hạn 512 ký tự cho chữ ký trong envelope
   của manifest và chỗ lưu khoá publisher phải tăng lên.
 - Thêm một dependency trên đường xác minh trong bundle của Worker, tính vào
   ngân sách bundle, cho tới khi Web Crypto hỗ trợ và có thể bỏ nó đi.
@@ -171,5 +174,10 @@ Mỗi mục là một thay đổi riêng và đi qua quy trình feature thông t
 1. Trường thuật toán trên envelope của manifest release-flag (mục 1).
 2. Sàn 256-bit trong kiểm tra cấu hình production, cảnh báo trước (mục 2).
 3. Thuật toán chữ ký lai cho bundle của extension và manifest, gồm cả CLI ký
-   (mục 3 và 7).
+   (mục 3 và 7). **Bundle của extension: đã xong** — thuật toán
+   `ed25519+ml-dsa-65`, mã hoá bởi `packages/contracts/src/extensions/hybrid.ts`
+   và tạo ra bằng `lumibase-ext keygen --hybrid` / `sign`. Một khoá publisher
+   có nửa ML-DSA-65 chỉ xác minh chữ ký lai, nên không thể cắt bỏ nửa hậu
+   lượng tử; quy tắc theo từng khoá này thay cho policy toàn deployment của
+   mục 3, vốn chưa được xây. Manifest release-flag: chưa bắt đầu.
 4. Checklist đường truyền trong các hướng dẫn triển khai (mục 6).

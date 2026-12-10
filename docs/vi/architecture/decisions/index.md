@@ -1,9 +1,9 @@
 ---
-version: 6
-lastUpdated: 2026-12-10T15:29:53.439Z
+version: 7
+lastUpdated: 2026-12-10T16:16:37.884Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 650435c95624ddc7
+sourceHash: 8981ec563f04bbc3
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -31,7 +31,7 @@ LumiBase tuân theo [mẫu ADR](https://adr.github.io/) để ghi lại các quy
 | [ADR-013](./adr-013-organization-plane.md) | Organization plane (phân cấp tenant và credential phân loại theo phạm vi) | Proposed |
 | [ADR-014](./adr-014-preview-bridge-threat-model.md) | Cầu nối live preview — preview token, nhúng frame và threat model của postMessage | Accepted |
 | [ADR-015](./adr-015-extension-isolation.md) | Cách ly mã của extension (host ngoài process trên Node; Workers vẫn chạy trong process) | Accepted |
-| [ADR-016](./adr-016-crypto-agility-post-quantum.md) | Crypto-agility và sẵn sàng cho hậu lượng tử (định danh thuật toán ở mọi nơi; chữ ký lai ở những chỗ LumiBase nắm cả hai đầu) | Proposed |
+| [ADR-016](./adr-016-crypto-agility-post-quantum.md) | Crypto-agility và sẵn sàng cho hậu lượng tử (định danh thuật toán ở mọi nơi; chữ ký lai ở những chỗ LumiBase nắm cả hai đầu) | Accepted |
 
 ## Template
 
