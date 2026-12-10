@@ -1,13 +1,13 @@
 ---
-version: 17
-lastUpdated: 2026-12-08T06:56:22.854Z
+version: 18
+lastUpdated: 2026-12-10T16:46:04.573Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 259a65f549efd963
+sourceHash: 87fcd1b0b86aaf64
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T06:56:22.854Z
-codeVerifiedHash: 259a65f549efd963
+codeVerified: 2026-12-10T16:46:04.573Z
+codeVerifiedHash: 87fcd1b0b86aaf64
 codeVerifiedClaims: 8
 ---
 
@@ -143,20 +143,6 @@ lint chậm với pattern cố tình dựng, không phải DoS ở production.
 
 **Xem lại khi** không còn gì resolve `minimatch@3`, hoặc upstream backport giới hạn độ dài
 về một bản `1.1.17`.
-
-### `glib` 0.18.5 (Rust / Tauri) — GHSA-wrw7-89jp-8q8g
-
-`apps/shell/src-tauri/Cargo.lock` pin `glib@0.18.5`; advisory (moderate, unsoundness
-trong impl `Iterator`/`DoubleEndedIterator` của `glib::VariantStrIter`) yêu cầu
-`>=0.20.0`. `glib` không phải dependency trực tiếp — nó vào qua stack GTK (`gtk`, `gdk`,
-`gdkx11`, `gdk-pixbuf`, `atk`, `pango`, `cairo-rs`, `gio`, `soup3`, `webkit2gtk`,
-`javascriptcore-rs`, `libappindicator`), tất cả đều pin `0.18.x`. Vì vậy `cargo update -p
-glib` không vượt được minor, và stack này **chỉ được compile vào bản Linux** — target
-macOS (WebKit) và Windows (WebView2) không bao giờ link tới nó. Không chỗ nào trong
-`apps/shell` tạo `VariantStrIter`.
-
-**Xem lại khi** backend Linux của Tauri 2 chuyển sang thế hệ `glib` 0.20 / `gtk` 0.19+.
-Kiểm bằng `cargo tree -i glib` sau khi bump `tauri`.
 
 ## Registry patches
 
