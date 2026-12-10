@@ -810,7 +810,7 @@ export const aiAutomationActions = pgTable(
 
 /**
  * Tables that exist only where the extension they need is installed
- * (migration 0075 skips them otherwise). Schema-drift checks treat their
+ * (migration 0076 skips them otherwise). Schema-drift checks treat their
  * absence as expected; `rls-policies.sql` keeps the same list.
  */
 export const OPTIONAL_EXTENSION_TABLES: readonly string[] = ['lumibase_retrieval_chunks'];
@@ -826,7 +826,7 @@ const tsVector = customType<{ data: string }>({ dataType: () => 'tsvector' });
 
 /**
  * One chunk — text from one field of one item — for the pgvector retrieval
- * engine. Optional table: migration 0075 creates it only where the `vector`
+ * engine. Optional table: migration 0076 creates it only where the `vector`
  * extension is available. Derived data; PostgreSQL items stay the source of
  * truth and every hit is re-authorized through ItemService.
  */
@@ -862,7 +862,7 @@ export const retrievalChunks = pgTable(
 );
 
 /**
- * Per-chunk embedding cache (migration 0076): the vector a chunk's text was
+ * Per-chunk embedding cache (migration 0077): the vector a chunk's text was
  * embedded to, keyed by the chunk id and checked against the SHA-256 of the
  * text and the `model@dimensions` version. The retrieval indexer reuses a
  * matching row instead of calling the embedding provider again (unchanged

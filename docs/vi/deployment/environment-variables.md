@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 41
-lastUpdated: 2026-12-10T16:50:55.189Z
+version: 42
+lastUpdated: 2026-12-10T17:51:25.770Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 964e5b8661ce9fcf
+sourceHash: c85ecac0c7e96c6d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-10T16:50:55.189Z
-codeVerifiedHash: 964e5b8661ce9fcf
+codeVerified: 2026-12-10T17:51:25.770Z
+codeVerifiedHash: c85ecac0c7e96c6d
 codeVerifiedClaims: 132
 ---
 
@@ -253,7 +253,7 @@ Cấu hình tách khỏi `LLM_PROVIDER`. Mọi lời gọi model — generation,
 | `RERANK_PROVIDER` | ✗ | `voyage` hoặc `none` (mặc định). |
 | `RERANK_MODEL` | ✗ | Model rerank, ví dụ `rerank-3-lite` (mặc định của Voyage). |
 | `LUMIBASE_RETRIEVAL_INDEX` | ✗ | `true` bật chỉ mục chunk cho retrieval, do consumer `content-indexing` duy trì, và cho `aiContentAssist` lấy mẫu theo độ liên quan. Cần MeiliSearch. Mặc định tắt. |
-| `LUMIBASE_RETRIEVAL_ENGINE` | ✗ | `meili` (mặc định) hoặc `pgvector`. `pgvector` lưu chunk trong PostgreSQL (cần extension `vector` và migration 0075) và không cần MeiliSearch. |
+| `LUMIBASE_RETRIEVAL_ENGINE` | ✗ | `meili` (mặc định) hoặc `pgvector`. `pgvector` lưu chunk trong PostgreSQL (cần extension `vector` và migration 0076) và không cần MeiliSearch. |
 | `RETRIEVAL_INDEX_DESTINATION` | ✗ | Mã đích của search engine khi nó được host bên ngoài deployment. Khi đó việc index còn cần thêm grant `transfer` tới đích này. |
 | `AI_SITE_EMBEDDING_REQUESTS_PER_HOUR` | ✗ | Mức trần của nền tảng cho số lần gọi provider để embedding tài liệu mỗi site mỗi giờ (mặc định `2000`, khoảng 0–1000000). Indexer retrieval trừ quota cho mỗi lần gọi trước khi gửi; vượt mức thì các item được index không có vector và bị hoãn (ghi log `AI_EMBEDDING_QUOTA_EXCEEDED`, xếp hàng lại cho giờ kế tiếp); embedding query chuyển sang tìm kiếm lexical. `0` là tắt embedding. Site chỉ có thể siết chặt hơn bằng `aiEmbedding.requestsPerHour`. |
 | `AI_SITE_EMBEDDING_TOKENS_PER_DAY` | ✗ | Mức trần của nền tảng cho số token đầu vào ước tính khi embedding tài liệu mỗi site mỗi ngày UTC (mặc định `5000000`, khoảng 0–1000000000). Vượt mức → `AI_EMBEDDING_BUDGET_EXCEEDED`, các item bị hoãn sang ngày UTC kế tiếp. Site chỉ có thể siết chặt hơn bằng `aiEmbedding.budgetPerDay`. Bộ đếm nằm trong cache của runtime; nếu cache không dùng được thì embedding bị từ chối (`AI_EMBEDDING_QUOTA_UNAVAILABLE`). |

@@ -1,13 +1,13 @@
 ---
-version: 8
+version: 9
 sourceLang: en
-lastUpdated: 2026-12-10T16:50:54.219Z
+lastUpdated: 2026-12-10T17:51:24.866Z
 translatedFrom: en
-sourceHash: 782911219de7b454
+sourceHash: 8eef7b3fc125db0d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-10T16:50:54.219Z
-codeVerifiedHash: 782911219de7b454
+codeVerified: 2026-12-10T17:51:24.866Z
+codeVerifiedHash: 8eef7b3fc125db0d
 codeVerifiedClaims: 22
 ---
 
@@ -38,7 +38,7 @@ Item có sẵn vào chỉ mục chunk ở lần ghi tiếp theo, hoặc tất c�
 | `meili` (mặc định) | index `__rag` bên cạnh mỗi index full-text | MeiliSearch; hybrid search cần Meilisearch 1.11 trở lên |
 | `pgvector` | bảng `lumibase_retrieval_chunks` (`apps/cms/src/services/retrieval-vector-store.ts`) | PostgreSQL có extension `vector` (pgvector 0.8 trở lên để quét HNSW có lọc) |
 
-Migration `0075_retrieval_vectors` chỉ tạo bảng pgvector khi extension có sẵn, và không làm gì ở nơi khác. Bảng lưu cả status của item, nên row rule theo status lọc candidate ngay trong engine; index Meilisearch cũng vậy. Vector search sắp các khoảng cách bằng nhau theo id của chunk, nên row bị ẩn không thể đổi thứ tự kết quả nhìn thấy qua các điểm hoà.
+Migration `0076_retrieval_vectors` chỉ tạo bảng pgvector khi extension có sẵn, và không làm gì ở nơi khác. Bảng lưu cả status của item, nên row rule theo status lọc candidate ngay trong engine; index Meilisearch cũng vậy. Vector search sắp các khoảng cách bằng nhau theo id của chunk, nên row bị ẩn không thể đổi thứ tự kết quả nhìn thấy qua các điểm hoà.
 
 ## Policy data egress (B179)
 
@@ -85,7 +85,7 @@ Embedding, rerank và generation được cấu hình riêng, và tất cả đ�
 
 Mỗi vector là một lần gọi có tính phí tới provider embedding, và mỗi lần ghi item trên một collection có text truy xuất được đều reconcile lại các chunk của item đó. Indexer (`apps/cms/src/services/retrieval-index.ts`) giới hạn chi phí đó như sau:
 
-- **Phát hiện thay đổi.** Mỗi chunk đã embedding được lưu trong `lumibase_retrieval_embeddings` (migration `0076_retrieval_embedding_cache`) cùng SHA-256 của text và `model@dimensions` đã dùng. Chunk có hash và version còn khớp thì dùng lại vector; chỉ text mới hoặc đã đổi mới được gửi tới provider, và các text giống hệt nhau chỉ gửi một lần. Vector được lưu ngay khi provider trả lời, trước khi ghi vào engine, nên job bị queue retry sau khi engine lỗi không phải trả tiền lại.
+- **Phát hiện thay đổi.** Mỗi chunk đã embedding được lưu trong `lumibase_retrieval_embeddings` (migration `0077_retrieval_embedding_cache`) cùng SHA-256 của text và `model@dimensions` đã dùng. Chunk có hash và version còn khớp thì dùng lại vector; chỉ text mới hoặc đã đổi mới được gửi tới provider, và các text giống hệt nhau chỉ gửi một lần. Vector được lưu ngay khi provider trả lời, trước khi ghi vào engine, nên job bị queue retry sau khi engine lỗi không phải trả tiền lại.
 - **Budget.** Mỗi lần gọi embedding, cả tài liệu lẫn query, đều bị trừ vào quota embedding của site trước khi gửi (`apps/cms/src/services/embedding-quota.ts`): `AI_SITE_EMBEDDING_REQUESTS_PER_HOUR` (mặc định `2000`) và `AI_SITE_EMBEDDING_TOKENS_PER_DAY` (mặc định `5000000`). Site có thể siết chặt cả hai trong setting `aiEmbedding` (`requestsPerHour`, `budgetPerDay`), không bao giờ nới rộng; `0` là tắt embedding. Embedding query dùng bộ đếm riêng với cùng giới hạn, nên lưu lượng tìm kiếm không thể tiêu hết budget giữ cho index cập nhật. Một request đơn lẻ vượt budget trong ngày sẽ được chia nhỏ và thử lại trước khi bị từ chối. Bộ đếm dùng phép tăng nguyên tử của cache runtime; nếu cache không dùng được thì lời gọi bị từ chối. Token được giữ chỗ theo ước tính (ký tự ASCII tính 4 ký tự một token, mọi ký tự khác tính một token) và chốt theo số token provider báo về, nếu provider có báo. Các lần từ chối được đếm trong `lumibase_ai_embedding_refusals_total`.
 - **Bị từ chối thì giảm chất lượng, không xóa.** Khi quota từ chối một lời gọi, revision hiện tại của item vẫn được index: chunk giữ vector đã có trong cache, phần còn lại được ghi không có vector, nên item vẫn tìm được theo lexical. Job không bị đánh dấu lỗi. Worker ghi log `retrieval embedding refused by the site budget` kèm mã (`AI_EMBEDDING_QUOTA_EXCEEDED`, `AI_EMBEDDING_BUDGET_EXCEEDED` hoặc `AI_EMBEDDING_QUOTA_UNAVAILABLE`) và kết quả, được đếm trong `lumibase_retrieval_embedding_deferrals_total`:
   - `requeued`: một job `retrieval:reconcile` có delay bổ sung vector sau khi cửa sổ reset (cộng thêm jitter), tối đa 4 lần trong một chuỗi. Mỗi lần giao hàng bị hoãn tối đa 12 giờ; job đến trước khi cửa sổ reset sẽ chờ tiếp mà không tốn một lần thử;

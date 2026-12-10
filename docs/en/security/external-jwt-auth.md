@@ -1,11 +1,11 @@
 ---
-version: 2
-lastUpdated: 2026-11-15T13:39:07.853Z
+version: 3
+lastUpdated: 2026-12-04T06:12:31.759Z
 sourceLang: en
-contentHash: f38ed07a22ad842c
-codeVerified: 2026-11-15T13:39:07.853Z
-codeVerifiedHash: f38ed07a22ad842c
-codeVerifiedClaims: 4
+contentHash: 6d985795f635a81d
+codeVerified: 2026-12-04T06:12:31.759Z
+codeVerifiedHash: 6d985795f635a81d
+codeVerifiedClaims: 6
 ---
 
 # External JWT Authentication
@@ -41,7 +41,20 @@ chain (between the API-key and internal-JWT branches):
    (default-deny — unmapped → 403, never implicit admin), optionally falling
    back to `defaultRoleId`.
 7. Resolves the user by `externalId`; with JIT enabled, creates the user and a
-   site membership so permissions resolve normally.
+   site membership so permissions resolve normally. JIT only ever creates a
+   membership that does not exist yet, with the mapped role; once it exists the
+   membership belongs to the site's admins:
+   - a later login never changes its role — an admin's promotion or demotion
+     sticks, whatever the token maps to;
+   - removing the member (`DELETE /users/:id`, the `removeUser` skill or
+     `remove_user` MCP tool, or SCIM deactivation of a member whose account
+     belongs to another site) records the removal in
+     `lumibase_user_site_removals`, and the next login is refused with
+     `403 MEMBERSHIP_REMOVED` instead of re-creating the membership. Re-adding
+     the member is an admin action (invite, access import, SCIM, role
+     assignment);
+   - an existing account without a membership on this site is added only when
+     the issuer has `jitProvisioning` on; otherwise `403 USER_NOT_PROVISIONED`.
 
 Once an issuer matches (step 2), **every** subsequent failure is a fail-closed
 rejection — the request never silently falls back to internal auth.

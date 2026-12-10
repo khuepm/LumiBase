@@ -7,7 +7,7 @@ translatedFrom: en
 sourceHash: b4eb8c5ea75eba67
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-10T16:47:57.315Z
+codeVerified: 2026-12-10T17:51:27.882Z
 codeVerifiedHash: b4eb8c5ea75eba67
 codeVerifiedClaims: 852
 ---

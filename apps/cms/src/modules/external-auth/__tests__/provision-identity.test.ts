@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Database } from '@lumibase/database';
+import { users, type Database } from '@lumibase/database';
 import { provisionExternalUser } from '../adapter';
 import type { TrustedIssuer, VerifiedPrincipalDraft } from '../verifier';
 
@@ -25,19 +25,15 @@ interface FakeOptions {
 /** Minimal chainable stand-in for the Drizzle calls `provisionExternalUser` makes. */
 function fakeDb(opts: FakeOptions) {
   const calls = { usersInserts: 0, membershipInserts: 0, transactions: 0 };
-  let insertCount = 0;
+  // `users` lookups see the existing account; `user_sites` lookups see no membership.
   const select = () => ({
-    from: () => ({
-      where: () => ({ limit: async () => (opts.existing ? [opts.existing] : []) }),
+    from: (table: unknown) => ({
+      where: () => ({ limit: async () => (table === users && opts.existing ? [opts.existing] : []) }),
     }),
   });
+  // The only `insert()` is the JIT `users` row.
   const insert = () => {
-    // First insert in a JIT run is `users`, the next is `user_sites`; with an
-    // existing account the only insert is the membership.
-    const isUsers = !opts.existing && insertCount === 0;
-    insertCount += 1;
-    if (isUsers) calls.usersInserts += 1;
-    else calls.membershipInserts += 1;
+    calls.usersInserts += 1;
     return {
       values: () => ({
         onConflictDoNothing: () => ({
@@ -46,13 +42,16 @@ function fakeDb(opts: FakeOptions) {
             return [{ id: 'u_new' }];
           },
         }),
-        onConflictDoUpdate: async () => {
-          if (opts.failMembershipInsert) throw opts.failMembershipInsert;
-        },
       }),
     };
   };
-  const handle = { select, insert };
+  // The membership is inserted with one guarded `INSERT … SELECT` statement.
+  const execute = async () => {
+    calls.membershipInserts += 1;
+    if (opts.failMembershipInsert) throw opts.failMembershipInsert;
+    return [{ user_id: 'u' }];
+  };
+  const handle = { select, insert, execute };
   const db = {
     ...handle,
     transaction: async <T>(fn: (tx: typeof handle) => Promise<T>): Promise<T> => {

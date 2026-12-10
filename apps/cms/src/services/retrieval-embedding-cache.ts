@@ -1,6 +1,6 @@
 /**
  * Postgres-backed {@link EmbeddingCache} (`lumibase_retrieval_embeddings`,
- * migration 0076): the vectors the retrieval indexer already paid for, per
+ * migration 0077): the vectors the retrieval indexer already paid for, per
  * chunk, with the text hash and vector version they belong to. Every
  * statement filters on `site_id` (and runs under RLS).
  */

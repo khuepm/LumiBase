@@ -531,14 +531,21 @@
       "idx": 75,
       "version": "7",
       "when": 1798617600000,
-      "tag": "0075_retrieval_vectors",
+      "tag": "0075_user_site_removals",
       "breakpoints": true
     },
     {
       "idx": 76,
       "version": "7",
       "when": 1798704000000,
-      "tag": "0076_retrieval_embedding_cache",
+      "tag": "0076_retrieval_vectors",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1798790400000,
+      "tag": "0077_retrieval_embedding_cache",
       "breakpoints": true
     }
   ]

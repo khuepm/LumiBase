@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 5
-lastUpdated: 2026-11-15T15:27:03.886Z
+version: 6
+lastUpdated: 2026-12-04T06:40:08.535Z
 translatedFrom: en
-sourceHash: 7c4a46aa0a7cbab5
+sourceHash: 59fe955cdf93aca1
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T15:27:03.886Z
-codeVerifiedHash: 7c4a46aa0a7cbab5
+codeVerified: 2026-12-04T06:40:08.535Z
+codeVerifiedHash: 59fe955cdf93aca1
 codeVerifiedClaims: 44
 ---
 
@@ -92,6 +92,7 @@ LumiBase. Khi `exchange`:
 | Như trên, nhưng tài khoản chưa xác minh địa chỉ (`invited`) | `409 LINK_REQUIRES_VERIFIED_ACCOUNT` |
 | Như trên, nhưng tài khoản có quyền vào Studio ở bất kỳ site nào (hoặc là bootstrap admin) | `409 LINK_REQUIRES_SIGN_IN` — đăng nhập bình thường, rồi liên kết từ tài khoản. |
 | Provider không chia sẻ email | `422 SOCIAL_EMAIL_MISSING` |
+| Tài khoản đã bị site admin hoặc SCIM gỡ khỏi site này | `403 MEMBERSHIP_REMOVED` — đăng nhập không bao giờ tạo lại membership; site admin phải thêm lại thành viên. |
 
 Việc so khớp email theo chế độ email-identity của instance
 (`apps/cms/src/modules/email-identity/service.ts`): ở chế độ `root` một alias
@@ -232,7 +233,10 @@ chuẩn `{ errors: [{ code, message }] }`: `SOCIAL_CODE_INVALID`,
 - **Dùng chung, có chủ đích:** `lumibase_user_identities`, giống
   `lumibase_users`, là identity-global — một tài khoản Google là cùng một người
   trên mọi site. Đăng nhập ở site B bằng danh tính đã dùng ở site A sẽ thêm
-  membership `subscriber` ở B; không bao giờ mang vai trò của A sang.
+  membership `subscriber` ở B; không bao giờ mang vai trò của A sang. Membership
+  bị site admin hoặc SCIM gỡ được ghi vào `lumibase_user_site_removals` và
+  không được tạo lại ở lần đăng nhập sau (`403 MEMBERSHIP_REMOVED`); đăng nhập
+  cũng không bao giờ đổi vai trò của một membership đã có.
 - **Kiểm chứng bằng:** test route hai site (state hoặc code của site A bị từ
   chối ở site B) và test AAD trong
   `apps/cms/src/modules/social-auth/__tests__/config-service.test.ts`.

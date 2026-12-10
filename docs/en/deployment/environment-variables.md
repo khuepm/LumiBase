@@ -1,10 +1,10 @@
 ---
-version: 41
-lastUpdated: 2026-12-10T16:50:55.189Z
+version: 42
+lastUpdated: 2026-12-10T17:51:25.770Z
 sourceLang: en
-contentHash: 964e5b8661ce9fcf
-codeVerified: 2026-12-10T16:50:55.189Z
-codeVerifiedHash: 964e5b8661ce9fcf
+contentHash: c85ecac0c7e96c6d
+codeVerified: 2026-12-10T17:51:25.770Z
+codeVerifiedHash: c85ecac0c7e96c6d
 codeVerifiedClaims: 132
 ---
 
@@ -247,7 +247,7 @@ Configured separately from `LLM_PROVIDER`. Every model call — generation, deci
 | `RERANK_PROVIDER` | ✗ | `voyage` or `none` (default). |
 | `RERANK_MODEL` | ✗ | Rerank model, e.g. `rerank-3-lite` (Voyage default). |
 | `LUMIBASE_RETRIEVAL_INDEX` | ✗ | `true` turns on the retrieval chunk index, kept by the `content-indexing` consumer, and relevance-based samples in `aiContentAssist`. Needs MeiliSearch. Default off. |
-| `LUMIBASE_RETRIEVAL_ENGINE` | ✗ | `meili` (default) or `pgvector`. `pgvector` stores chunks in PostgreSQL (needs the `vector` extension and migration 0075) and does not need MeiliSearch. |
+| `LUMIBASE_RETRIEVAL_ENGINE` | ✗ | `meili` (default) or `pgvector`. `pgvector` stores chunks in PostgreSQL (needs the `vector` extension and migration 0076) and does not need MeiliSearch. |
 | `RETRIEVAL_INDEX_DESTINATION` | ✗ | Destination id of the search engine when it is hosted outside the deployment. Indexing then also needs a `transfer` grant to that destination. |
 | `AI_SITE_EMBEDDING_REQUESTS_PER_HOUR` | ✗ | Platform ceiling on document-embedding provider calls per site per clock hour (default `2000`, range 0–1000000). The retrieval indexer charges every call before it is sent; over it the items are indexed without vectors and deferred (logged `AI_EMBEDDING_QUOTA_EXCEEDED`, re-queued for the next hour); query embedding falls back to lexical search. `0` turns embedding off. A site may only tighten it with `aiEmbedding.requestsPerHour`. |
 | `AI_SITE_EMBEDDING_TOKENS_PER_DAY` | ✗ | Platform ceiling on estimated document-embedding input tokens per site per UTC day (default `5000000`, range 0–1000000000). Over it → `AI_EMBEDDING_BUDGET_EXCEEDED`, items deferred to the next UTC day. A site may only tighten it with `aiEmbedding.budgetPerDay`. Counters live in the runtime cache; if it is unavailable, embedding is refused (`AI_EMBEDDING_QUOTA_UNAVAILABLE`). |

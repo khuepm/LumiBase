@@ -176,11 +176,11 @@ DECLARE
     'lumibase_experiments', 'lumibase_experiment_arms', 'lumibase_experiment_participants',
     -- Governed retrieval (ADR-016, R05): pgvector chunk store. OPTIONAL — see below.
     'lumibase_retrieval_chunks',
-    -- Governed retrieval: per-chunk embedding cache (0076, no pgvector needed).
+    -- Governed retrieval: per-chunk embedding cache (0077, no pgvector needed).
     'lumibase_retrieval_embeddings'
   ];
   -- Tables that exist only where the extension they need is available
-  -- (lumibase_retrieval_chunks: pgvector, migration 0075). Skipped when absent,
+  -- (lumibase_retrieval_chunks: pgvector, migration 0076). Skipped when absent,
   -- so this file still applies on servers without the extension. Every other
   -- table must exist: a missing one still fails loudly.
   optional text[] := ARRAY['lumibase_retrieval_chunks'];

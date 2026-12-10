@@ -1,4 +1,4 @@
--- 0075_retrieval_vectors — pgvector chunk store for governed retrieval
+-- 0076_retrieval_vectors — pgvector chunk store for governed retrieval
 -- (ADR-016, R05 #1032, epic #1027).
 --
 -- Optional by design: the whole migration is a no-op on a server without the
@@ -15,7 +15,7 @@
 -- the 1024-dimension rows (Voyage default) as an expression index.
 -- RLS: rls-policies.sql adds site_isolation when the table exists.
 --
--- Hand-written, re-runnable. Number: next after 0074 on main (written as 0058
+-- Hand-written, re-runnable. Number: next after 0075 on main (written as 0058
 -- on the epic branch, renumbered when main was merged for v2.5.0).
 -- A role that may not CREATE EXTENSION skips the table with a NOTICE, like a
 -- server without pgvector: install the extension and re-run this file to add it.

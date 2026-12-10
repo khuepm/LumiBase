@@ -1,4 +1,4 @@
--- 0076_retrieval_embedding_cache — per-chunk embedding cache for the governed
+-- 0077_retrieval_embedding_cache — per-chunk embedding cache for the governed
 -- retrieval indexer (security hardening of #1027: document embedding cost).
 --
 -- One row per retrieval chunk (one field position of one item) that has a
@@ -14,7 +14,7 @@
 -- list in rls-policies.sql — re-apply it after migrating, as after every upgrade.
 --
 -- Hand-written, re-runnable (the drizzle snapshot chain stops at 0000, so
--- `drizzle-kit generate` cannot diff it). Number: next after 0075 (written as
+-- `drizzle-kit generate` cannot diff it). Number: next after 0076 (written as
 -- 0059 on the epic branch, renumbered when main was merged for v2.5.0).
 -- Rollback:
 --   DROP TABLE IF EXISTS lumibase_retrieval_embeddings;
