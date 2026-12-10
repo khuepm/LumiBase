@@ -1,18 +1,18 @@
 ---
-version: 7
+version: 8
 sourceLang: en
-lastUpdated: 2026-12-10T16:47:53.275Z
-contentHash: 8e3ff022209147de
-codeVerified: 2026-12-10T16:47:53.275Z
-codeVerifiedHash: 8e3ff022209147de
-codeVerifiedClaims: 20
+lastUpdated: 2026-12-10T16:50:54.219Z
+contentHash: 782911219de7b454
+codeVerified: 2026-12-10T16:50:54.219Z
+codeVerifiedHash: 782911219de7b454
+codeVerifiedClaims: 22
 ---
 
 # Governed retrieval
 
 Governed retrieval gives AI skills the content that is relevant to their instruction, under the same tenant, row and field rules as the items API, and with an explicit per-site policy for what may be indexed or sent to an external provider. The design is ADR-016 (#1025); the work is epic #1027.
 
-Status: in development on `epic/1027-governed-retrieval`. Off by default.
+Status: released with epic #1027. Off by default (`LUMIBASE_RETRIEVAL_INDEX`).
 
 ## What changes when it is on
 

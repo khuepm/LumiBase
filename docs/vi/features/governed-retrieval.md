@@ -1,21 +1,21 @@
 ---
-version: 7
+version: 8
 sourceLang: en
-lastUpdated: 2026-12-10T16:47:53.275Z
+lastUpdated: 2026-12-10T16:50:54.219Z
 translatedFrom: en
-sourceHash: 8e3ff022209147de
+sourceHash: 782911219de7b454
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-10T16:47:53.275Z
-codeVerifiedHash: 8e3ff022209147de
-codeVerifiedClaims: 20
+codeVerified: 2026-12-10T16:50:54.219Z
+codeVerifiedHash: 782911219de7b454
+codeVerifiedClaims: 22
 ---
 
 # Governed retrieval
 
 Governed retrieval đưa cho AI skill những nội dung liên quan tới chỉ dẫn của nó, theo đúng các quy tắc tenant, row và field của items API, kèm một policy tường minh theo từng site về những gì được index hoặc được gửi tới provider bên ngoài. Thiết kế nằm ở ADR-016 (#1025); công việc thuộc epic #1027.
 
-Trạng thái: đang phát triển trên `epic/1027-governed-retrieval`. Mặc định tắt.
+Trạng thái: đã phát hành cùng epic #1027. Mặc định tắt (`LUMIBASE_RETRIEVAL_INDEX`).
 
 ## Bật lên thì thay đổi gì
 
