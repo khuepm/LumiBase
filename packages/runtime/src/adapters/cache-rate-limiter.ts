@@ -3,6 +3,31 @@ import type { RateLimiterProvider, RateLimitConsumeResult } from '../interfaces/
 import { MemoryRateLimiter } from '../memory-rate-limiter';
 
 let warnedMemoryFallback = false;
+let memoryFallbackCount = 0;
+let memoryFallbackLastAt: number | null = null;
+
+/**
+ * Read-only view of the per-isolate fallback, for ops surfaces (the CMS
+ * exposes it as `lumibase_rate_limiter_memory_fallback_total`). While the
+ * fallback is in use, rate-limit budgets are per isolate / per process, not
+ * shared, so a limit is close to no limit across many isolates.
+ */
+export interface RateLimiterFallbackStatus {
+  /** `consume` calls answered by the memory fallback in this isolate. */
+  memoryFallbackCount: number;
+  /** Epoch ms of the most recent fallback, `null` if never. */
+  lastMemoryFallbackAt: number | null;
+}
+
+export function rateLimiterFallbackStatus(): RateLimiterFallbackStatus {
+  return { memoryFallbackCount, lastMemoryFallbackAt: memoryFallbackLastAt };
+}
+
+/** Test hook: forget the fallback history of this isolate. */
+export function resetRateLimiterFallbackStatus(): void {
+  memoryFallbackCount = 0;
+  memoryFallbackLastAt = null;
+}
 
 /**
  * Rate limiter backed by {@link CacheProvider.increment}. Falls back to an
@@ -35,6 +60,8 @@ export class CacheBackedRateLimiter implements RateLimiterProvider {
         resetAt,
       };
     } catch {
+      memoryFallbackCount += 1;
+      memoryFallbackLastAt = Date.now();
       if (!warnedMemoryFallback) {
         warnedMemoryFallback = true;
         console.warn(

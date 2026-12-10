@@ -449,15 +449,17 @@ agentRouter.post('/constitution/compile', async (c) => {
     return validationError(c, parsed.error);
   }
   const { ConstitutionService, ConstitutionError } = await import('../services/constitution-service');
-  const { createConfiguredLLMProvider } = await import('../services/llm-provider');
+  const { createConfiguredBudgetedLLM, generationBudgetForRequest } = await import('../services/generation-quota');
   const service = new ConstitutionService({
     db: c.get('db'),
     siteId: c.get('siteId'),
-    llm: createConfiguredLLMProvider(c.env as unknown as Record<string, string | undefined>),
+    llm: createConfiguredBudgetedLLM(c.env as unknown as Record<string, string | undefined>, generationBudgetForRequest(c)),
   });
   try {
     return c.json({ data: { evaluators: await service.compileFromText(parsed.data.text) } });
   } catch (err) {
+    const { GenerationQuotaError, generationQuotaResponse } = await import('../services/generation-quota');
+    if (err instanceof GenerationQuotaError) return generationQuotaResponse(c, err);
     if (err instanceof ConstitutionError) {
       return c.json({ errors: [{ code: err.code, message: err.message }] }, err.status as 400);
     }
@@ -474,15 +476,17 @@ agentRouter.post('/constitution/:id/dry-run', async (c) => {
     return validationError(c, parsed.error);
   }
   const { ConstitutionService, ConstitutionError } = await import('../services/constitution-service');
-  const { createConfiguredLLMProvider } = await import('../services/llm-provider');
+  const { createConfiguredBudgetedLLM, generationBudgetForRequest } = await import('../services/generation-quota');
   const service = new ConstitutionService({
     db: c.get('db'),
     siteId: c.get('siteId'),
-    llm: createConfiguredLLMProvider(c.env as unknown as Record<string, string | undefined>),
+    llm: createConfiguredBudgetedLLM(c.env as unknown as Record<string, string | undefined>, generationBudgetForRequest(c)),
   });
   try {
     return c.json({ data: await service.dryRun(c.req.param('id'), parsed.data.samples) });
   } catch (err) {
+    const { GenerationQuotaError, generationQuotaResponse } = await import('../services/generation-quota');
+    if (err instanceof GenerationQuotaError) return generationQuotaResponse(c, err);
     if (err instanceof ConstitutionError) {
       return c.json({ errors: [{ code: err.code, message: err.message }] }, err.status as 400);
     }

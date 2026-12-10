@@ -4,7 +4,12 @@ import type { Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { IntentService, IntentServiceError, intentInputSchema } from '../services/intent-service';
-import { createConfiguredLLMProvider } from '../services/llm-provider';
+import {
+  createConfiguredBudgetedLLM,
+  generationBudgetForRequest,
+  generationQuotaResponse,
+  GenerationQuotaError,
+} from '../services/generation-quota';
 
 /**
  * Content intent (SLO) API — /api/v1/agent/intents.
@@ -27,7 +32,7 @@ function service(c: Context<AppEnv>) {
     db: c.get('db'),
     siteId: c.get('siteId'),
     userId: c.get('auth').userId ?? null,
-    llm: createConfiguredLLMProvider(c.env as unknown as Record<string, string | undefined>),
+    llm: createConfiguredBudgetedLLM(c.env as unknown as Record<string, string | undefined>, generationBudgetForRequest(c)),
   });
 }
 
@@ -44,6 +49,7 @@ function forbidden(c: Context<AppEnv>) {
 }
 
 function handleError(c: Context<AppEnv>, err: unknown) {
+  if (err instanceof GenerationQuotaError) return generationQuotaResponse(c, err);
   if (err instanceof IntentServiceError) {
     return c.json({ errors: [{ code: err.code, message: err.message }] }, err.status as 400);
   }

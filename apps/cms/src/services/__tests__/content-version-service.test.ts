@@ -81,10 +81,22 @@ function fakeDb(opts: DbOpts): { db: Database; captured: { insertValues?: Record
   return { db, captured };
 }
 
-function fakeItems(mainData: Record<string, unknown>): ItemAccess & { patch: ReturnType<typeof vi.fn> } {
+function fakeItems(
+  mainData: Record<string, unknown>,
+  opts: { deny?: 'read' | 'update'; hidden?: string[]; readOnly?: string[] } = {},
+): ItemAccess & { patch: ReturnType<typeof vi.fn> } {
+  const forbidden = () => Object.assign(new Error('forbidden'), { code: 'FORBIDDEN', status: 403 });
   return {
     detail: async () => ({ data: mainData }),
     patch: vi.fn(async () => ({ id: 'item_1', data: mainData })),
+    assertItemAccess: async (_c, _id, action) => {
+      if (opts.deny === action || (opts.deny === 'read' && action === 'update')) throw forbidden();
+    },
+    assertWritableData: async (_c, data) => {
+      if (Object.keys(data).some((k) => opts.readOnly?.includes(k))) throw forbidden();
+    },
+    maskDataForRead: async (_c, data) =>
+      Object.fromEntries(Object.entries(data).filter(([k]) => !opts.hidden?.includes(k))),
   };
 }
 
@@ -130,5 +142,51 @@ describe('ContentVersionService', () => {
     const { mainDiverged } = await svc.promote('posts', 'item_1', 'draft');
     expect(items.patch).toHaveBeenCalledWith('posts', 'item_1', { data: { title: 'Promoted' } });
     expect(mainDiverged).toBe(false); // snapshot hash matches current main
+  });
+
+  describe('item-level authorisation', () => {
+    const row = (data: Record<string, unknown>) => ({ id: 'v1', siteId: 's1', itemId: 'item_1', collectionId: 'coll_1', key: 'draft', name: 'D', data, hash: 'x', createdBy: null, createdAt: new Date(), updatedAt: new Date() });
+
+    it('get rejects a caller without item read', async () => {
+      const { db } = fakeDb({ versionRows: [row({ title: 'Secret' })] });
+      const svc = new ContentVersionService({ db, siteId: 's1', userId: null, items: fakeItems({}, { deny: 'read' }) });
+      await expect(svc.get('posts', 'item_1', 'draft')).rejects.toMatchObject({ status: 403 });
+    });
+
+    it('get field-masks version data with the caller read permission', async () => {
+      const { db } = fakeDb({ versionRows: [row({ title: 'T', price: 9 })] });
+      const svc = new ContentVersionService({ db, siteId: 's1', userId: null, items: fakeItems({}, { hidden: ['price'] }) });
+      expect((await svc.get('posts', 'item_1', 'draft'))?.data).toEqual({ title: 'T' });
+    });
+
+    it('list field-masks version data', async () => {
+      const { db } = fakeDb({ versionRows: [row({ title: 'T', price: 9 })] });
+      const svc = new ContentVersionService({ db, siteId: 's1', userId: null, items: fakeItems({}, { hidden: ['price'] }) });
+      expect((await svc.list('posts', 'item_1'))[0]?.data).toEqual({ title: 'T' });
+    });
+
+    it('update rejects a caller without item update', async () => {
+      const { db } = fakeDb({ updated: [row({})] });
+      const svc = new ContentVersionService({ db, siteId: 's1', userId: null, items: fakeItems({}, { deny: 'update' }) });
+      await expect(svc.update('posts', 'item_1', 'draft', { name: 'x' })).rejects.toMatchObject({ status: 403 });
+    });
+
+    it('update rejects writing a field the caller cannot update', async () => {
+      const { db } = fakeDb({ updated: [row({})] });
+      const svc = new ContentVersionService({ db, siteId: 's1', userId: null, items: fakeItems({}, { readOnly: ['price'] }) });
+      await expect(svc.update('posts', 'item_1', 'draft', { data: { price: 0 } })).rejects.toMatchObject({ status: 403 });
+    });
+
+    it('remove rejects a caller without item update', async () => {
+      const { db } = fakeDb({ deleted: [{ id: 'v1' }] });
+      const svc = new ContentVersionService({ db, siteId: 's1', userId: null, items: fakeItems({}, { deny: 'update' }) });
+      await expect(svc.remove('posts', 'item_1', 'draft')).rejects.toMatchObject({ status: 403 });
+    });
+
+    it('create requires item update, not just read', async () => {
+      const { db } = fakeDb({ versionRows: [] });
+      const svc = new ContentVersionService({ db, siteId: 's1', userId: null, items: fakeItems({}, { deny: 'update' }) });
+      await expect(svc.create('posts', 'item_1', 'draft', 'D')).rejects.toMatchObject({ status: 403 });
+    });
   });
 });

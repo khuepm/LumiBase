@@ -71,6 +71,8 @@ v2.3.0: `allowedEpics: [667, 677, 678, 1038]`. Lý do chọn và GO gate ở #10
 
 v2.4.0: `allowedEpics: [670, 900, 668, 671]`. Owner chọn bốn epic ngày 2026-12-01 (nhiều hơn mức 2–3 thường lệ, theo quyết định của owner); cả bốn đã code xong trên nhánh epic. Scope, thứ tự merge, số migration đặt trước và GO gate ở #1089.
 
+v2.5.0: `allowedEpics: [672, 853, 869, 854]`. Owner chọn bốn epic ngày 2026-12-07; cả bốn đã code xong trên nhánh epic, phần còn mở của từng epic ghi trong #1139. Scope, thứ tự merge (#869 → #672 → #853 → #854), số migration đặt trước (`0058`–`0069`) và GO gate ở #1139.
+
 ## Gỡ freeze
 
 Owner (hoặc release owner) gỡ freeze **sau khi** tag phiên bản đang khoá, bằng một PR
@@ -80,6 +82,8 @@ tiếp thì đổi `version`, `since`, `tracking` và `allowedEpics` trong cùng
 v2.2.0 không được tag: version 2.2.0 nằm trên `main` nhưng chưa từng publish, bộ tính năng của nó ship lần đầu ở v2.2.1 (sau đó v2.2.2). Freeze chuyển sang v2.3.0 ngày 2026-11-29.
 
 Freeze chuyển từ v2.3.0 sang v2.4.0 ngày 2026-12-01, sau khi tag v2.3.0 và v2.3.1 (v2.3.1 ship #678 và phần đầu của #1038; #1067 merge vào `main` ngày 2026-11-30, ship ở v2.4.0).
+
+Freeze v2.4.0 được gỡ ngày 2026-12-07, sau khi tag v2.4.0. Cùng ngày, freeze mới cho v2.5.0 được bật (#1139).
 
 Muốn guard thật sự chặn merge: owner thêm check `release-freeze` vào required
 status checks trong branch protection của `main`.
