@@ -13,7 +13,8 @@ import { adminBaseRewrite } from './lib/admin-base';
 import { validateEditorIntentSearch } from './modules/content/editor-intent-search';
 import { BareLayout } from './components/bare-layout';
 import { AdminReadyGate } from './modules/setup/admin-ready-gate';
-import { shouldAutoRedirectToAdmin } from './modules/setup/setup-environment';
+import { resolveAutoAdminPath } from './modules/setup/setup-environment';
+import { ShellServerSwitcher } from './components/shell-server-switcher';
 import { SetupLayout } from './modules/setup/setup-layout';
 import { SetupStateGate } from './modules/setup/setup-state-gate';
 import { useCompleteSetup } from './modules/setup/hooks/use-complete-setup';
@@ -64,11 +65,13 @@ const NotificationsSettingsPage = lazy(() => import('./modules/settings/notifica
 const SiteSettingsPage = lazy(() => import('./modules/settings/site-page').then((m) => ({ default: m.SiteSettingsPage })));
 const DomainsSettingsPage = lazy(() => import('./modules/settings/domains-page').then((m) => ({ default: m.DomainsSettingsPage })));
 const PreviewSettingsPage = lazy(() => import('./modules/settings/preview-page').then((m) => ({ default: m.PreviewSettingsPage })));
+const EnvironmentsSettingsPage = lazy(() => import('./modules/settings/environments-page').then((m) => ({ default: m.EnvironmentsSettingsPage })));
 const SocialLoginSettingsPage = lazy(() => import('./modules/settings/social-login-page').then((m) => ({ default: m.SocialLoginSettingsPage })));
 const KeyboardSettingsPage = lazy(() => import('./modules/settings/keyboard-page').then((m) => ({ default: m.KeyboardSettingsPage })));
 const DateTimeSettingsPage = lazy(() => import('./modules/settings/date-time-page').then((m) => ({ default: m.DateTimeSettingsPage })));
 const MaterializePage = lazy(() => import('./modules/settings/materialize-page').then((m) => ({ default: m.MaterializePage })));
 const TranslationMemoryPage = lazy(() => import('./modules/translations/tm-page').then((m) => ({ default: m.TranslationMemoryPage })));
+const AudiencePage = lazy(() => import('./modules/audience/audience-page').then((m) => ({ default: m.AudiencePage })));
 const LocaleGeneratorPage = lazy(() => import('./modules/translations/locale-generator-page').then((m) => ({ default: m.LocaleGeneratorPage })));
 const ActivityPage = lazy(() => import('./modules/settings/activity-page').then((m) => ({ default: m.ActivityPage })));
 const EncryptionSettingsPage = lazy(() => import('./modules/settings/encryption-page').then((m) => ({ default: m.EncryptionSettingsPage })));
@@ -79,6 +82,9 @@ const ContentIntegritySettingsPage = lazy(() => import('./modules/settings/conte
 const AiDecisionsSettingsPage = lazy(() => import('./modules/settings/ai-decisions-settings').then((m) => ({ default: m.AiDecisionsSettingsPage })));
 const MarketplacePage = lazy(() => import('./modules/settings/marketplace-page').then((m) => ({ default: m.MarketplacePage })));
 const UpdatesPage = lazy(() => import('./modules/settings/updates-page').then((m) => ({ default: m.UpdatesPage })));
+const ReleaseFlagsPage = lazy(() =>
+  import('./modules/settings/release-flags-page').then((m) => ({ default: m.ReleaseFlagsPage })),
+);
 const AgentHarnessPage = lazy(() => import('./modules/settings/agent-harness-page').then((m) => ({ default: m.AgentHarnessPage })));
 const MissionControlPage = lazy(() => import('./modules/mission-control/index-page').then((m) => ({ default: m.MissionControlPage })));
 const MissionControlInboxPage = lazy(() => import('./modules/mission-control/inbox-page').then((m) => ({ default: m.InboxPage })));
@@ -182,15 +188,16 @@ function SetupProjectWithComplete() {
 
 function AdminRootRedirect() {
   const navigate = useNavigate();
-  const adminPath = useSetupStore((s) => s.adminPath);
+  const storeAdminPath = useSetupStore((s) => s.adminPath);
+  const adminPath = resolveAutoAdminPath(storeAdminPath);
 
   useEffect(() => {
-    if (adminPath && shouldAutoRedirectToAdmin()) {
+    if (adminPath) {
       navigate({ to: adminPath });
     }
   }, [adminPath, navigate]);
 
-  if (adminPath && shouldAutoRedirectToAdmin()) {
+  if (adminPath) {
     return <PageLoader />;
   }
 
@@ -201,6 +208,7 @@ function AdminRootRedirect() {
         <p className="mt-2 text-sm text-muted-foreground">
           Use the admin URL saved at the end of setup.
         </p>
+        <ShellServerSwitcher className="mt-4" />
       </div>
     </div>
   );
@@ -785,6 +793,12 @@ const previewSettingsRoute = createRoute({
   component: withSuspense(PreviewSettingsPage),
 });
 
+const environmentsSettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'environments',
+  component: withSuspense(EnvironmentsSettingsPage),
+});
+
 const socialLoginSettingsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: 'social-login',
@@ -820,6 +834,13 @@ const localeGeneratorRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: 'locale-generator',
   component: withSuspense(LocaleGeneratorPage),
+});
+
+// Memberships & newsletters (epic #672).
+const audienceRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'audience',
+  component: withSuspense(AudiencePage),
 });
 
 const activityRoute = createRoute({
@@ -872,6 +893,12 @@ const updatesRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: 'updates',
   component: withSuspense(UpdatesPage),
+});
+
+const releaseFlagsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'release-flags',
+  component: withSuspense(ReleaseFlagsPage),
 });
 
 const agentHarnessRoute = createRoute({
@@ -971,6 +998,12 @@ const adminPathPreviewSettingsRoute = createRoute({
   component: withSuspense(PreviewSettingsPage),
 });
 
+const adminPathEnvironmentsSettingsRoute = createRoute({
+  getParentRoute: () => adminPathSettingsRoute,
+  path: 'environments',
+  component: withSuspense(EnvironmentsSettingsPage),
+});
+
 const adminPathSocialLoginSettingsRoute = createRoute({
   getParentRoute: () => adminPathSettingsRoute,
   path: 'social-login',
@@ -1005,6 +1038,12 @@ const adminPathLocaleGeneratorRoute = createRoute({
   getParentRoute: () => adminPathSettingsRoute,
   path: 'locale-generator',
   component: withSuspense(LocaleGeneratorPage),
+});
+
+const adminPathAudienceRoute = createRoute({
+  getParentRoute: () => adminPathSettingsRoute,
+  path: 'audience',
+  component: withSuspense(AudiencePage),
 });
 
 const adminPathActivityRoute = createRoute({
@@ -1060,6 +1099,12 @@ const adminPathUpdatesRoute = createRoute({
   getParentRoute: () => adminPathSettingsRoute,
   path: 'updates',
   component: withSuspense(UpdatesPage),
+});
+
+const adminPathReleaseFlagsRoute = createRoute({
+  getParentRoute: () => adminPathSettingsRoute,
+  path: 'release-flags',
+  component: withSuspense(ReleaseFlagsPage),
 });
 
 const adminPathAgentHarnessRoute = createRoute({
@@ -1525,6 +1570,7 @@ const routeTree = rootRoute.addChildren([
       organizationSettingsRoute,
       domainsSettingsRoute,
       previewSettingsRoute,
+      environmentsSettingsRoute,
       socialLoginSettingsRoute,
       keyboardSettingsRoute,
       dateTimeSettingsRoute,
@@ -1537,6 +1583,7 @@ const routeTree = rootRoute.addChildren([
       materializeSettingsRoute,
       translationMemoryRoute,
       localeGeneratorRoute,
+      audienceRoute,
       activityRoute,
       encryptionSettingsRoute,
       securitySettingsRoute,
@@ -1546,6 +1593,7 @@ const routeTree = rootRoute.addChildren([
       contentIntegritySettingsRoute,
       marketplaceRoute,
       updatesRoute,
+      releaseFlagsRoute,
       agentHarnessRoute,
     ]),
     automationFlowsRoute,
@@ -1616,6 +1664,7 @@ const routeTree = rootRoute.addChildren([
       adminPathOrganizationSettingsRoute,
       adminPathDomainsSettingsRoute,
       adminPathPreviewSettingsRoute,
+      adminPathEnvironmentsSettingsRoute,
       adminPathSocialLoginSettingsRoute,
       adminPathKeyboardSettingsRoute,
       adminPathDateTimeSettingsRoute,
@@ -1628,6 +1677,7 @@ const routeTree = rootRoute.addChildren([
       adminPathMaterializeSettingsRoute,
       adminPathTranslationMemoryRoute,
       adminPathLocaleGeneratorRoute,
+      adminPathAudienceRoute,
       adminPathActivityRoute,
       adminPathEncryptionSettingsRoute,
       adminPathSecuritySettingsRoute,
@@ -1637,6 +1687,7 @@ const routeTree = rootRoute.addChildren([
       adminPathContentIntegritySettingsRoute,
       adminPathMarketplaceRoute,
       adminPathUpdatesRoute,
+      adminPathReleaseFlagsRoute,
       adminPathAgentHarnessRoute,
     ]),
     adminPathAutomationFlowsRoute,

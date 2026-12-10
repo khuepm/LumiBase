@@ -1,3 +1,4 @@
+import { MemoryCacheProvider } from '@lumibase/runtime';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
 import {
@@ -224,7 +225,7 @@ describe.skipIf(!hasDbIntegrationUrl)('G3 reconciler repair loop — DB integrat
   /** Runs one captured job through the real consumer entrypoint. */
   async function runJob(job: CapturedJob, env: Record<string, string | undefined> = {}) {
     const { processAgentRunJob } = await import('../agent-run-worker');
-    await processAgentRunJob({ db, env }, job.payload as never);
+    await processAgentRunJob({ db, env, cache: new MemoryCacheProvider() }, job.payload as never);
   }
 
   /** Harness shaped like the worker's, used to take the approval decision. */

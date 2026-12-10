@@ -14,7 +14,8 @@ import {
   type GovernedCapabilityResolution,
 } from './governed-capabilities';
 import { itemServiceForPrincipal, itemServiceForSystem } from './item-service-factory';
-import { createConfiguredLLMProvider, type LLMProviderEnv } from './llm-provider';
+import { createConfiguredBudgetedLLM, generationBudgetForJob } from './generation-quota';
+import type { LLMProviderEnv } from './llm-provider';
 import { SchemaService } from './schema-service';
 import {
   emitAgentNotification,
@@ -347,7 +348,19 @@ async function executeAgentRunJob(
       permissionCtx: capabilities.permissionContext, cache: deps.cache,
       env: { ...deps.env, LUMIBASE_ENV: deps.env?.LUMIBASE_ENV ?? 'production' },
     }),
-    llm: createConfiguredLLMProvider(deps.env),
+    // Generation skills in a queued run are charged to the site, and to the
+    // principal when one enqueued it; reconciler runs (no principal) to the
+    // site only (F3).
+    llm: createConfiguredBudgetedLLM(
+      deps.env,
+      generationBudgetForJob({
+        db: deps.db,
+        siteId: payload.siteId,
+        cache: deps.cache,
+        principal: payload.principal ?? null,
+        env: deps.env,
+      }),
+    ),
     queue: deps.queue,
     // Deployment skills need the KeyProvider to decrypt target tokens; a
     // queued run must be able to do exactly what the sync path does.

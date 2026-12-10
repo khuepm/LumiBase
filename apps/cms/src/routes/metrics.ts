@@ -2,10 +2,12 @@ import { Hono } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import {
   Counter,
+  Gauge,
   Histogram,
   Registry,
   collectDefaultMetrics,
 } from 'prom-client';
+import { rateLimiterFallbackStatus } from '@lumibase/runtime';
 import type { AppEnv } from '../env';
 
 // ---------------------------------------------------------------------------
@@ -42,6 +44,31 @@ if (canCollectDefaultMetrics()) {
 // ---------------------------------------------------------------------------
 // Custom metrics
 // ---------------------------------------------------------------------------
+
+/**
+ * Release-manifest pulls by outcome (#897): `accepted` (a newer manifest was
+ * stored), `unchanged` (the same one again), `failed` (fetch or verification).
+ */
+export const releaseManifestPullsTotal = new Counter({
+  name: 'lumibase_release_manifest_pulls_total',
+  help: 'Release manifest pulls by outcome',
+  labelNames: ['outcome'] as const,
+  registers: [register],
+});
+
+/** Consecutive failed release-manifest pulls (0 after a success). */
+export const releaseManifestConsecutiveFailures = new Gauge({
+  name: 'lumibase_release_manifest_consecutive_failures',
+  help: 'Consecutive failed release manifest pulls',
+  registers: [register],
+});
+
+/** Unix time of the last successful release-manifest pull. */
+export const releaseManifestLastSuccess = new Gauge({
+  name: 'lumibase_release_manifest_last_success_timestamp_seconds',
+  help: 'Unix time of the last successful release manifest pull',
+  registers: [register],
+});
 
 /** Total HTTP requests processed. */
 export const httpRequestsTotal = new Counter({
@@ -171,6 +198,35 @@ export const aiDecisionRefusalsTotal = new Counter({
   name: 'lumibase_ai_decision_refusals_total',
   help: 'Refused AI decision requests (authorization refusals), by reason, principal type and audit disposition',
   labelNames: ['reason', 'principal', 'audit'] as const,
+  registers: [register],
+});
+
+/**
+ * Rate-limit checks answered by the per-isolate memory fallback of the
+ * cache-backed limiter (Cloudflare without a counter binding, or a failing
+ * counter). Non-zero means limits on this isolate are NOT shared across
+ * isolates. The paid AI surface does not depend on it: the generation and
+ * decision quotas use the counter directly and fail closed.
+ */
+export const rateLimiterMemoryFallbackTotal = new Gauge({
+  name: 'lumibase_rate_limiter_memory_fallback_total',
+  help: 'Rate-limit checks answered by the per-isolate in-memory fallback (budgets not shared across isolates)',
+  registers: [register],
+  collect() {
+    this.set(rateLimiterFallbackStatus().memoryFallbackCount);
+  },
+});
+
+/**
+ * Rejected signatures on the public chat-agent routes (#711), by provider,
+ * reason and audit disposition (`written` / `suppressed` / `unbounded`, as for
+ * decision refusals). Audit rows are aggregated per integration and window, so
+ * this counter carries the exact total.
+ */
+export const chatAgentSignatureRejectionsTotal = new Counter({
+  name: 'lumibase_chat_agent_signature_rejections_total',
+  help: 'Rejected request signatures on the public chat-agent routes, by provider, reason and audit disposition',
+  labelNames: ['provider', 'reason', 'audit'] as const,
   registers: [register],
 });
 

@@ -2,6 +2,7 @@ import { patchSchema } from '../utils/patch-schema';
 import { contentIntents, type Database } from '@lumibase/database';
 import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
+import { GenerationQuotaError } from './generation-quota';
 import { completeWithInstructions, type ConfiguredLLM } from './llm-provider';
 import { semanticRuleIdentity } from './semantic-drift';
 
@@ -297,6 +298,8 @@ export class IntentService {
       );
       content = response.content;
     } catch (err) {
+      // A quota refusal keeps its code and status (429/503 + Retry-After).
+      if (err instanceof GenerationQuotaError) throw err;
       const message = err instanceof Error ? err.message : String(err);
       throw new IntentServiceError('LLM_PROVIDER_ERROR', message, 502);
     }

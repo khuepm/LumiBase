@@ -1,15 +1,11 @@
 ---
-version: 22
-lastUpdated: 2026-11-19T08:34:44.458Z
+version: 23
+lastUpdated: 2026-12-10T16:45:33.943Z
 sourceLang: en
-translatedFrom: vi
-sourceHash: 0d43631475d2ecb0
-mtEngine: manual
-syncStatus: human-translated
-codeVerified: 2026-11-19T08:34:44.458Z
-codeVerifiedHash: 4d7c0192b7b2fb0a
+codeVerified: 2026-12-10T16:45:33.943Z
+codeVerifiedHash: 61d26fb928d86431
 codeVerifiedClaims: 40
-contentHash: 4d7c0192b7b2fb0a
+contentHash: 61d26fb928d86431
 ---
 
 # Model Context Protocol (MCP) — LumiBase

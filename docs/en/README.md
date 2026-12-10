@@ -1,13 +1,13 @@
 ---
-version: 16
-lastUpdated: 2026-11-29T02:51:05.043Z
+version: 17
+lastUpdated: 2026-12-10T16:45:32.552Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 92956ee527b6c902
+sourceHash: d9bf413c971a9868
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T02:51:05.043Z
-codeVerifiedHash: 92956ee527b6c902
+codeVerified: 2026-12-10T16:45:32.552Z
+codeVerifiedHash: d9bf413c971a9868
 codeVerifiedClaims: 4
 ---
 
@@ -84,6 +84,7 @@ Technical documentation for LumiBase — an Edge-native **Content Operating Syst
   - [chat-agent.md](./features/chat-agent.md) — Chat agent: the Content Agent from Slack (mention, slash command, Approve / Reject buttons) or a signed generic webhook, running as the linked LumiBase user.
   - [backend-templates.md](./features/backend-templates.md) — Backend templates: the `lumibase.template@v1` JSON format for a complete content model with optional seed packs; validation, limits and canonical digest.
   - [locale-generator.md](./features/locale-generator.md) — Locale generator: add a locale in one step; machine translations wait in a review queue.
+  - [memberships.md](./features/memberships.md) — Memberships & newsletters: tiered members, magic-link Portal, self-updating segments, newsletters, email sequences, DKIM sending domains.
   - [external-action-tools.md](./features/external-action-tools.md) — Governed agent tools whose effect lands outside the CMS: declared risk, human-only approval, per-site secrets.
   - [runtime-abstraction.md](./features/runtime-abstraction.md) — The `@lumibase/runtime` layer that allows running on Cloudflare and Docker.
   - [flows-automation.md](./features/flows-automation.md) — The Flows / Operations engine (workflow automation).
