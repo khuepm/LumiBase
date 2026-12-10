@@ -69,7 +69,7 @@ beforeEach(() => {
   window.sessionStorage.clear();
   routes = [
     { match: (s) => s.url.endsWith('/backend-templates/official'), reply: () => ({ status: 200, body: { data: official } }) },
-    { match: (s) => s.url.includes('/backend-templates/?limit'), reply: () => ({ status: 200, body: { data: [], meta: { total: 0 } } }) },
+    { match: (s) => s.url.includes('/backend-templates?limit'), reply: () => ({ status: 200, body: { data: [], meta: { total: 0 } } }) },
   ];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
     const headers = new Headers(init.headers);
@@ -199,7 +199,7 @@ describe('#908 install review', () => {
     }
     // Invalid JSON on import: the server's paths are listed.
     routes.push({
-      match: (s) => s.url.endsWith('/backend-templates/') && s.method === 'POST',
+      match: (s) => s.url.endsWith('/backend-templates') && s.method === 'POST',
       reply: () => ({ status: 422, body: { errors: [{ code: 'INVALID_TEMPLATE', message: 'slug must be kebab-case', path: '$.slug' }] } }),
     });
     fireEvent.change(screen.getByLabelText('Template JSON'), { target: { value: '{"slug":"Bad"}' } });

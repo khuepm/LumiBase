@@ -1,16 +1,16 @@
 ---
-version: 9
-lastUpdated: 2026-11-29T16:54:28.024Z
+version: 11
+lastUpdated: 2026-12-04T06:12:48.204Z
 sourceLang: vi
 translatedFrom: en
 sourceHash: ecc8983d3122446b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T16:54:28.024Z
-codeVerifiedHash: ee507e2dd037cec2
-codeVerifiedClaims: 30
+codeVerified: 2026-12-04T06:12:48.204Z
+codeVerifiedHash: 3cb03a86184084cd
+codeVerifiedClaims: 34
 
-contentHash: ee507e2dd037cec2
+contentHash: 3cb03a86184084cd
 ---
 
 # AI Copilot (HITL)
@@ -113,6 +113,10 @@ Request: `{ "message": string }` (1-2000 chars sau trim).
 Response 200: `{ "data": { "status": "executed" | "pending_approval" | "denied", "data"?, "approvalId"?, "message"? } }`.
 
 Response 400: validation error.
+
+Response 403 `FORBIDDEN`: trả về trước khi đọc body, trước khi ghi gì và trước khi gọi model, khi caller là publishable API key (`lbk_pub_…`) hay một session audience `frontend`, khi principal không resolve được cho site (không phải thành viên, user không active, key đã thu hồi), hoặc khi role không cấp permission nào (`apps/cms/src/services/copilot-chat-authorization.ts`). Một quyền bất kỳ, ví dụ đọc một collection, là đủ; mỗi tool vẫn do harness kiểm tra riêng. Worker của `Prefer: respond-async` kiểm tra lại cùng điều kiện khi nhận job.
+
+Response 429 / 503: quota generation theo site (`apps/cms/src/services/generation-quota.ts`). Mỗi lượt Copilot, và mỗi skill generation mà lượt đó gọi, bị tính vào quota của site trước khi gọi provider: `AI_GENERATION_QUOTA_EXCEEDED` (số lệnh gọi mỗi giờ của site), `AI_GENERATION_PRINCIPAL_QUOTA_EXCEEDED` (số lệnh gọi mỗi giờ của user hoặc API key này), `AI_GENERATION_CONCURRENCY_LIMITED` (số lệnh gọi đang chạy) và `AI_GENERATION_BUDGET_EXCEEDED` (token ước lượng mỗi ngày) đều là `429` kèm `Retry-After`; `503 AI_GENERATION_QUOTA_UNAVAILABLE` khi không dùng được bộ đếm (fail closed). Lượt bị từ chối vì giờ hay ngày đã hết thì không được lưu. Worker của `Prefer: respond-async` kết thúc run với `status: error` và mã lỗi, không retry. Giới hạn mặc định và cách site siết lại: xem [Biến môi trường → Quota generation](../deployment/environment-variables.md). Studio hiển thị thông báo lỗi ngay trong khung chat.
 
 ### `GET /api/v1/ai/approvals`
 

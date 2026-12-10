@@ -11,13 +11,26 @@ import { siteExternalToolRegistry } from '../extensions/mcp-extension-tools';
 import { AISecureHarness } from '../services/ai-harness';
 import { AccessService } from '../services/access-service';
 import { ConfigService } from '../services/config-service';
+import { environmentLimitsFromEnv, type EnvironmentLimitsEnv } from '../services/environments/limits';
 import { ExtensionsService } from '../services/extensions-service';
 import { approvalDeciderFromAuth, approvalRequesterFromAuth, principalRefFromAuth, resolveRequestCapabilities } from '../services/governed-capabilities';
+import { copilotChatRefusal } from '../services/copilot-chat-authorization';
 import { IntentService } from '../services/intent-service';
 import { SchemaService } from '../services/schema-service';
 import { itemServiceForRequest, buildRequestPermissionContext } from '../services/item-service-factory';
 import { withAttachmentNotice, type LLMAttachment } from '../services/llm-provider';
-import { aiScopeFor, resolveConfiguredLLM, resolveDecisionProvider, resolveLLMProvider } from '../services/ai-provider-resolution';
+import {
+  aiScopeFor,
+  precheckResolvedGenerationQuota,
+  resolveBudgetedConfiguredLLM,
+  resolveBudgetedLLMProvider,
+  resolveDecisionProvider,
+} from '../services/ai-provider-resolution';
+import {
+  generationBudgetForRequest,
+  generationQuotaResponse,
+  GenerationQuotaError,
+} from '../services/generation-quota';
 import {
   AI_ATTACHMENT_LIMITS,
   AttachmentError,
@@ -170,7 +183,7 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
   const siteId = c.get('siteId');
   const auth = c.get('auth');
   const runtime = c.get('runtime');
-  const llm = await resolveConfiguredLLM(aiScopeFor(c));
+  const llm = await resolveBudgetedConfiguredLLM(aiScopeFor(c), generationBudgetForRequest(c));
   const itemService = itemServiceForRequest(c);
   // An approved extension tool (#715) is released here, so this harness must
   // know the site's extension tools exactly as the one that parked it did.
@@ -189,7 +202,7 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
     externalTools,
     accessService: new AccessService({ db, siteId, userId: auth.userId ?? null, cache: runtime.cache }),
     intentService: new IntentService({ db, siteId, userId: auth.userId ?? null, llm }),
-    configService: new ConfigService({ db, siteId }),
+    configService: new ConfigService({ db, siteId, environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined) }),
     extensionsService: new ExtensionsService({
       db, siteId, userId: auth.userId ?? null, cache: runtime.cache, env: c.env,
       permissionCtx: buildRequestPermissionContext({ auth, siteId, headers: c.req.header(), ip: c.get('ip') ?? null }),
@@ -252,6 +265,13 @@ function prefersAsyncResponse(c: Context<AppEnv>): boolean {
  * queue worker is available (high-load §10.3; reuses `flow_runs`).
  */
 aiRouter.post('/chat', async (c) => {
+  // Step 0: who may spend a model call. Before the body is read, before any
+  // write and before the provider is called (copilot-chat-authorization.ts).
+  // A refusal writes nothing, so a flood of refused requests costs no rows.
+  const grant = await resolveRequestCapabilities(c);
+  const refusal = copilotChatRefusal(grant);
+  if (refusal) return c.json({ errors: [{ code: refusal.code, message: refusal.message }] }, 403);
+
   // Step 1: Parse and validate input
   const body = await c.req.json().catch(() => null);
   const parsed = chatSchema.safeParse(body);
@@ -298,6 +318,11 @@ aiRouter.post('/chat', async (c) => {
     const runtime = c.get('runtime');
     const userId = auth.userId ?? null;
 
+    // Generation quota (F3): refuse an exhausted hour/day before the user turn
+    // is stored. The provider wrapper still reserves atomically at call time.
+    const generationBudget = generationBudgetForRequest(c);
+    await precheckResolvedGenerationQuota(aiScopeFor(c), generationBudget);
+
     // Step 2: Resolve or create conversation
     let conversationId = inputConversationId;
 
@@ -337,7 +362,7 @@ aiRouter.post('/chat', async (c) => {
       ...(attachments.length > 0 ? { metadata: attachmentsMeta } : {}),
     });
 
-    const userCapabilities = await getUserCapabilities(c);
+    const userCapabilities = grant.capabilities;
 
     // Async path: enqueue LLM + harness on worker; HITL still surfaces via poll.
     // Without a `flow-runs` binding (Workers, B118) fall through to the sync path.
@@ -388,7 +413,7 @@ aiRouter.post('/chat', async (c) => {
     }
 
     // Step 5: Call LLM
-    const llmProvider = await resolveLLMProvider(aiScopeFor(c));
+    const llmProvider = await resolveBudgetedLLMProvider(aiScopeFor(c), generationBudget);
     // Site playbooks (#712) matching the latest user turns join the Copilot prompt.
     const playbooks = await resolveCopilotPlaybooks(
       { db, siteId },
@@ -449,7 +474,7 @@ aiRouter.post('/chat', async (c) => {
       siteId,
       schemaService,
       itemService,
-      llm: await resolveConfiguredLLM(aiScopeFor(c)),
+      llm: await resolveBudgetedConfiguredLLM(aiScopeFor(c), generationBudget),
       attachments: lazyAttachmentReader(c),
       queue: runtime.queue,
       notify: buildAgentNotifier(c),
@@ -515,6 +540,7 @@ aiRouter.post('/chat', async (c) => {
       200,
     );
   } catch (err: unknown) {
+    if (err instanceof GenerationQuotaError) return generationQuotaResponse(c, err);
     const failure = publicLLMFailure(err);
     if (failure) return c.json({ errors: [{ code: failure.code, message: failure.message }] }, failure.status);
     const errorMessage = err instanceof Error ? err.message : 'Internal server error';

@@ -19,6 +19,8 @@ import { invalidateSiteOrganization } from '../services/domains/site-organizatio
 import { createPlaintextToken } from '../services/api-key-token';
 import { AuditLogger } from '../modules/audit/logger';
 import { auditSecurityGuardDenied } from '../middleware/security-audit';
+import { getOrganizationReleaseFlags, putOrganizationReleaseFlags } from '../modules/release-flags/organization-routes';
+import { invalidateOrganizationReleaseValues } from '../modules/release-flags/organization';
 
 export const orgsRouter = new Hono<AppEnv>();
 function mergeSettings(base: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
@@ -126,8 +128,14 @@ orgsRouter.patch('/:orgId', guard('org:settings:write'), humanOnly, async (c) =>
     }).where(eq(organizations.id, current.id)).returning();
   });
   if (!row) fail('NOT_FOUND', 404);
+  // `settings` may carry release-flag defaults (#869 task 13).
+  if (input.data.settings !== undefined) await invalidateOrganizationReleaseValues(c.get('runtime')?.cache, c.req.param('orgId'));
   return c.json({ data: row });
 });
+// Release-flag defaults for the organization's sites (#869 task 13): organization
+// settings, so the write takes the same guard and person-only rule as PATCH above.
+orgsRouter.get('/:orgId/release-flags', guard('org:read'), getOrganizationReleaseFlags);
+orgsRouter.put('/:orgId/release-flags', guard('org:settings:write'), humanOnly, putOrganizationReleaseFlags);
 orgsRouter.delete('/:orgId', guard('org:delete'), async (c) => {
   const orgId = c.req.param('orgId');
   if (c.req.header('X-Confirm-Delete') !== orgId) fail('VALIDATION', 400);

@@ -115,7 +115,7 @@ export async function schemaDrift(sql: Sql): Promise<SchemaDrift> {
   for (const [table, cols] of expectedColumns()) {
     const have = actual.get(table);
     if (!have) {
-      // Created only where its extension exists (pgvector, migration 0058).
+      // Created only where its extension exists (pgvector, migration 0075).
       if (!OPTIONAL_EXTENSION_TABLES.includes(table)) drift.missingTables.push(table);
       continue;
     }

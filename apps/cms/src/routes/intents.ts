@@ -5,7 +5,12 @@ import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { IntentService, IntentServiceError, intentInputSchema } from '../services/intent-service';
 import type { ConfiguredLLM } from '../services/llm-provider';
-import { aiScopeFor, resolveConfiguredLLM } from '../services/ai-provider-resolution';
+import { aiScopeFor, resolveBudgetedConfiguredLLM } from '../services/ai-provider-resolution';
+import {
+  generationBudgetForRequest,
+  generationQuotaResponse,
+  GenerationQuotaError,
+} from '../services/generation-quota';
 
 /**
  * Content intent (SLO) API — /api/v1/agent/intents.
@@ -46,6 +51,7 @@ function forbidden(c: Context<AppEnv>) {
 }
 
 function handleError(c: Context<AppEnv>, err: unknown) {
+  if (err instanceof GenerationQuotaError) return generationQuotaResponse(c, err);
   if (err instanceof IntentServiceError) {
     return c.json({ errors: [{ code: err.code, message: err.message }] }, err.status as 400);
   }
@@ -204,7 +210,7 @@ intentsRouter.post('/compile', async (c) => {
   const parsed = compileSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return handleError(c, parsed.error);
   try {
-    const data = await service(c, await resolveConfiguredLLM(aiScopeFor(c))).compile(parsed.data.description, parsed.data.collection);
+    const data = await service(c, await resolveBudgetedConfiguredLLM(aiScopeFor(c), generationBudgetForRequest(c))).compile(parsed.data.description, parsed.data.collection);
     return c.json({ data });
   } catch (err) {
     return handleError(c, err);

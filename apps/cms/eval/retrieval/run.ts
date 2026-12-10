@@ -6,7 +6,7 @@
  * Options:
  *   --strategies  comma list of E0, E1, E2, E2.5 (Meilisearch) and E3, E4, E5,
  *                 E6 (pgvector: exact, HNSW, hybrid, hybrid + rerank; need
- *                 DATABASE_URL on a server where migration 0058 created the
+ *                 DATABASE_URL on a server where migration 0075 created the
  *                 chunk table). Default E0,E1.
  *   --split       tuning | held-out | all (default tuning)
  *   --engine      meili (default; MEILI_HOST, MEILI_API_KEY) | memory (offline

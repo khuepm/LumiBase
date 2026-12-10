@@ -3,6 +3,7 @@ import {
   boolean,
   check,
   customType,
+  foreignKey,
   primaryKey,
   index,
   integer,
@@ -17,6 +18,7 @@ import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { nanoid } from 'nanoid';
 import { organizations, sites, users } from './core';
 import { apiKeys } from './access';
+import { items } from './cms';
 
 /**
  * AI-First CMS Engine tables. Stores approval records for the
@@ -147,6 +149,12 @@ export const aiEmbeddings = pgTable(
   },
   (t) => ({
     siteCollectionIdx: index('ai_embeddings_site_collection_idx').on(t.siteId, t.collection),
+    /** Same-site item (migration 0070); erasure of the item removes this row. */
+    itemFk: foreignKey({
+      name: 'lumibase_ai_embeddings_item_fk',
+      columns: [t.siteId, t.itemId],
+      foreignColumns: [items.siteId, items.id],
+    }).onDelete('cascade'),
     itemIdx: index('ai_embeddings_item_idx').on(t.itemId),
   }),
 );
@@ -610,6 +618,11 @@ export const reviewRuns = pgTable(
     profileKey: text('profile_key').notNull(),
     profileVersion: integer('profile_version').notNull(),
     collection: text('collection').notNull(),
+    /**
+     * Same-site item. Migration 0070 declares the composite FK with
+     * `ON DELETE SET NULL (item_id)`, which keeps `site_id`; Drizzle has no
+     * column-list form, so that FK lives in SQL only.
+     */
     itemId: text('item_id'),
     revisionId: text('revision_id'),
     contentHash: text('content_hash').notNull(),
@@ -691,6 +704,11 @@ export const reviewSessions = pgTable(
       .notNull()
       .references(() => sites.id, { onDelete: 'cascade' }),
     collection: text('collection').notNull(),
+    /**
+     * Same-site item. Migration 0070 declares the composite FK with
+     * `ON DELETE SET NULL (item_id)`, which keeps `site_id`; Drizzle has no
+     * column-list form, so that FK lives in SQL only.
+     */
     itemId: text('item_id'),
     /** `baseline` | `assisted` */
     mode: text('mode').notNull(),
@@ -704,6 +722,8 @@ export const reviewSessions = pgTable(
   },
   (t) => ({
     siteCreatedIdx: index('review_sessions_site_created_idx').on(t.siteId, t.createdAt),
+    /** Lookup for the item FK's ON DELETE (migration 0070). */
+    siteItemIdx: index('review_sessions_site_item_idx').on(t.siteId, t.itemId),
     siteRunIdx: index('review_sessions_site_run_idx').on(t.siteId, t.runId),
   }),
 );
@@ -774,6 +794,12 @@ export const aiAutomationActions = pgTable(
       t.itemId,
     ),
     siteCreatedIdx: index('ai_automation_actions_site_created_idx').on(t.siteId, t.createdAt),
+    /** Same-site item (migration 0070); erasure of the item removes this row. */
+    itemFk: foreignKey({
+      name: 'lumibase_ai_automation_actions_item_fk',
+      columns: [t.siteId, t.itemId],
+      foreignColumns: [items.siteId, items.id],
+    }).onDelete('cascade'),
     siteItemIdx: index('ai_automation_actions_site_item_idx').on(t.siteId, t.collection, t.itemId),
   }),
 );
@@ -784,7 +810,7 @@ export const aiAutomationActions = pgTable(
 
 /**
  * Tables that exist only where the extension they need is installed
- * (migration 0058 skips them otherwise). Schema-drift checks treat their
+ * (migration 0075 skips them otherwise). Schema-drift checks treat their
  * absence as expected; `rls-policies.sql` keeps the same list.
  */
 export const OPTIONAL_EXTENSION_TABLES: readonly string[] = ['lumibase_retrieval_chunks'];
@@ -800,7 +826,7 @@ const tsVector = customType<{ data: string }>({ dataType: () => 'tsvector' });
 
 /**
  * One chunk — text from one field of one item — for the pgvector retrieval
- * engine. Optional table: migration 0058 creates it only where the `vector`
+ * engine. Optional table: migration 0075 creates it only where the `vector`
  * extension is available. Derived data; PostgreSQL items stay the source of
  * truth and every hit is re-authorized through ItemService.
  */
@@ -836,7 +862,7 @@ export const retrievalChunks = pgTable(
 );
 
 /**
- * Per-chunk embedding cache (migration 0059): the vector a chunk's text was
+ * Per-chunk embedding cache (migration 0076): the vector a chunk's text was
  * embedded to, keyed by the chunk id and checked against the SHA-256 of the
  * text and the `model@dimensions` version. The retrieval indexer reuses a
  * matching row instead of calling the embedding provider again (unchanged

@@ -11,7 +11,7 @@ import { tokens } from './helpers/memory-search';
 
 /**
  * pgvector engine (ADR-016, R05 #1032) against REAL PostgreSQL with pgvector.
- * Skips itself on a server where migration 0058 found no `vector` extension.
+ * Skips itself on a server where migration 0075 found no `vector` extension.
  *
  * The embedder is a deterministic hashed bag of words — it says nothing about
  * retrieval quality, only that the store ranks, filters, versions and removes

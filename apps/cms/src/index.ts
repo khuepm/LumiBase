@@ -10,7 +10,10 @@ import { withAuth } from './middleware/auth';
 import { withDb, withSystemDb } from './middleware/db';
 import { withLogger } from './middleware/logger';
 import { withRateLimit } from './middleware/rate-limit';
+import { withDeployWebhookRateLimit } from './middleware/deploy-webhook-rate-limit';
+import { withChatAgentRateLimit } from './middleware/chat-agent-rate-limit';
 import { withDeliverRateLimit } from './middleware/deliver-rate-limit';
+import { withEnvironmentNoindex } from './middleware/environment-noindex';
 import { withAiIpRateLimit } from './middleware/ai-ip-rate-limit';
 import { withRls } from './middleware/rls';
 import { withRuntime } from './middleware/runtime';
@@ -77,6 +80,7 @@ import { presetsRouter } from './routes/presets';
 import { dashboardLayoutRouter } from './routes/dashboard-layout';
 import { pushRouter } from './routes/push';
 import { realtimeRouter } from './routes/realtime';
+import { coeditRouter } from './routes/coedit';
 import { relationsRouter } from './routes/relations';
 import { releasesRouter } from './routes/releases';
 import { rolesRouter } from './routes/roles';
@@ -104,6 +108,7 @@ import { teamsRouter } from './routes/teams';
 import { translationsRouter } from './routes/translations';
 import { tmRouter } from './routes/translation-memory';
 import { localeGenerationRouter } from './routes/locale-generation';
+import { environmentsRouter } from './routes/environments';
 import { typegenRouter } from './routes/typegen';
 import { openApiRouter } from './routes/openapi';
 import { usersRouter } from './routes/users';
@@ -122,12 +127,19 @@ import { mcpRouter } from './routes/mcp';
 import { protectedResourceRouter } from './routes/oauth-protected-resource';
 import { withMcpAuthChallenge } from './middleware/mcp-oauth';
 import { emailRouter } from './modules/email/routes';
+import { membersRouter } from './modules/members/routes';
+import { portalRouter } from './modules/members/portal-routes';
+import { commentsAdminRouter, portalCommentsRouter } from './modules/comments/routes';
+import { activityPubAdminRouter, activityPubPublicRouter, webfingerRouter } from './modules/activitypub/routes';
+import { memberEmailPublicRouter } from './modules/members/email-public-routes';
+import { sendingDomainsRouter } from './modules/members/sending-domain-routes';
 import { setupRouter } from './modules/setup/routes';
 import { recoveryRouter } from './modules/recovery/routes';
 import { auditRouter } from './modules/audit/routes';
 import { contentIntegrityRouter } from './modules/content-integrity/routes';
 import { cdcRouter } from './modules/cdc';
 import { releaseFlagsRouter } from './modules/release-flags';
+import { upgradeRouter } from './modules/upgrade';
 import { cdcFeedRouter } from './modules/cdc/change-feed/routes';
 import { lumibaseFirebaseSyncRouter } from './modules/lumibase-firebase-sync';
 import { pageviewsRouter, pageviewsPublicRouter } from './modules/pageviews/routes';
@@ -153,20 +165,27 @@ app.use('*', withRuntime());
 // Wraps everything below, so delivery and the authenticated chain are both
 // reported from this one point, after the response.
 app.use('*', withUsage());
-app.use(
-  '*',
-  cors({
-    origin: (origin, c) => resolveCorsOrigin(origin, c.env),
-    credentials: true,
-    // `If-Match` / `ETag`: optimistic concurrency on item writes
-    // (content-environments Phase A). Studio and the Tauri shell are
-    // cross-origin, so both must be listed or the browser hides them.
-    allowHeaders: ['Authorization', 'Content-Type', 'X-Lumi-Site', 'X-Lumi-Client', 'X-Request-Id', 'X-Lumi-Share-Password', 'X-LumiBase-Refresh', 'X-Confirm-Delete', 'If-Match', ...TUS_REQUEST_HEADERS],
-    // TUS (#704): resumable-upload clients read Location / Upload-Offset, and
-    // Studio reads X-Lumi-File-Id from the completing PATCH.
-    exposeHeaders: ['X-Request-Id', 'Retry-After', 'ETag', ...TUS_EXPOSE_HEADERS, 'X-Lumi-File-Id'],
-  }),
-);
+const corsMiddleware = cors({
+  origin: (origin, c) => resolveCorsOrigin(origin, c.env),
+  credentials: true,
+  // `If-Match` / `ETag`: optimistic concurrency on item writes
+  // (content-environments Phase A). Studio and the Tauri shell are
+  // cross-origin, so both must be listed or the browser hides them.
+  // `Prefer`: the Copilot asks `POST /ai/chat` for `respond-async`.
+  allowHeaders: ['Authorization', 'Content-Type', 'X-Lumi-Site', 'X-Lumi-Client', 'X-Request-Id', 'X-Lumi-Share-Password', 'X-LumiBase-Refresh', 'X-Confirm-Delete', 'If-Match', 'Prefer', 'X-Lumi-Realtime-Session', ...TUS_REQUEST_HEADERS],
+  // TUS (#704): resumable-upload clients read Location / Upload-Offset, and
+  // Studio reads X-Lumi-File-Id from the completing PATCH.
+  exposeHeaders: ['X-Request-Id', 'Retry-After', 'ETag', ...TUS_EXPOSE_HEADERS, 'X-Lumi-File-Id'],
+});
+app.use('*', (c, next) => {
+  // `cors()` answers every OPTIONS as a preflight. A TUS discovery request
+  // (OPTIONS without `Access-Control-Request-Method`) is not one: let it
+  // reach the files route, which advertises Tus-Version / Tus-Max-Size (#704).
+  if (c.req.method === 'OPTIONS' && !c.req.header('access-control-request-method') && c.req.path === '/api/v1/files/tus') {
+    return next();
+  }
+  return corsMiddleware(c, next);
+});
 
 // Audit-context middleware (admin-setup-wizard task 11.2; Req 15.1,
 // 15.2; design §6.2). Slots in between `withLogger` (which sets
@@ -256,7 +275,9 @@ app.route('/scim/v2', scimRouter);
 // custom headers (`X-Lumi-Site`); `/:provider` remains supported via
 // `withTenant` for per-site host mappings or callers that send `X-Lumi-Site`.
 // Both routes scope their DB handle with `scopedDbFor(c, siteId)` (#569, B130).
-app.use('/api/v1/deployments/webhook/*', withDb());
+// Every request reads the site's secret before the signature can be checked,
+// so a per-IP limiter runs first (#867).
+app.use('/api/v1/deployments/webhook/*', withDb(), withDeployWebhookRateLimit());
 app.route('/api/v1/deployments/webhook', deploymentsWebhookRouter);
 
 // Git integration public surface — OAuth callback + signature-verified webhook
@@ -280,9 +301,10 @@ app.route('/api/v1/video', videoPublicRouter);
 // carry a session; the per-integration request signature is the gate, and the
 // router scopes every query to the site in the path (`scopedDbFor`). Each chat
 // message then runs as the LINKED LumiBase user. Leaf paths are disjoint from
-// the authenticated `/chat-agent/integrations*` admin surface below.
-app.use('/api/v1/chat-agent/slack/*', withDb());
-app.use('/api/v1/chat-agent/webhook/*', withDb());
+// the authenticated `/chat-agent/integrations*` admin surface below. A per-IP
+// limiter runs before the integration is loaded or its secret decrypted.
+app.use('/api/v1/chat-agent/slack/*', withDb(), withChatAgentRateLimit());
+app.use('/api/v1/chat-agent/webhook/*', withDb(), withChatAgentRateLimit());
 app.route('/api/v1/chat-agent', chatAgentPublicRouter);
 
 // Authenticated + tenant-scoped surface.
@@ -401,9 +423,27 @@ api.route('/teams', teamsRouter);
 api.route('/files', filesRouter);
 api.route('/webhooks', webhooksRouter);
 api.route('/deployments', deploymentsRouter);
+// Custom sending domains (epic #672 N06) inherit the email module's
+// `requireSiteAdmin()`; attached before `emailRouter` is mounted (Hono copies
+// routes at mount time).
+emailRouter.route('/sending-domains', sendingDomainsRouter);
 api.route('/email', emailRouter);
+// Members, tiers, segments, newsletters, sequences (epic #672) — Studio
+// plane, site-admin only (prefix listed in STUDIO_ACCESS_PATH_PREFIXES).
+api.route('/members', membersRouter);
+// Member Portal (epic #672 N01/N02): public sign-up / magic link + the
+// member's own profile under a `frontend` session. Public leaf paths are
+// exact-matched in `isPortalPublicPath` (withAuth bypass).
+// Reader comments (#725): reads open to the `public` role, anonymous posting
+// only on sites with `access = 'open'` (see `isPortalCommentAnonymousPost`).
+api.route('/portal/comments', portalCommentsRouter);
+api.route('/portal', portalRouter);
+api.route('/comments', commentsAdminRouter);
+api.route('/activitypub', activityPubAdminRouter);
 api.route('/activity', activityRouter);
 api.route('/realtime', realtimeRouter);
+// Field co-editing (#854): behind the `co-editing` release flag (dark, site opt-in).
+api.route('/coedit', coeditRouter);
 api.route('/push', pushRouter);
 api.route('/extensions', extensionsRouter);
 api.route('/pageviews', pageviewsRouter);
@@ -452,6 +492,8 @@ api.route('/admin/security', contentIntegrityRouter);
 api.route('/tm', tmRouter);
 // One-shot translation generator for a new locale (#714) — control plane.
 api.route('/locale-generation', localeGenerationRouter);
+// Content Environments (#853) — control plane, release flag `content-environments`.
+api.route('/environments', environmentsRouter);
 api.route('/flows', flowsRouter);
 api.route('/marketplace', marketplaceRouter);
 api.route('/materialize', materializeRouter);
@@ -479,6 +521,11 @@ api.route('/mcp', mcpRouter);
 // endpoints by the bootstrap admin (never an API key) plus the Ed25519
 // signature on the manifest itself.
 api.route('/release-flags', releaseFlagsRouter);
+
+// In-app upgrade (#898). Control-plane, and every route is further limited to
+// the bootstrap admin as a person (never an API key): the request asks the
+// operator's deploy hook to replace the code for every site.
+api.route('/system/upgrade', upgradeRouter);
 
 // ClickHouse CDC control-plane surface (`/api/v1/cdc/*`) — clickhouse-cdc
 // task 12.2; Req 1.1; design "CDC API Routes" §7. Mounted on the
@@ -526,6 +573,14 @@ app.route('/api/v1/shares', sharePublicRouter);
 app.use('/api/v1/email/unsubscribe', withDb());
 app.route('/api/v1/email', emailPublicRouter);
 
+// Member mail links (epic #672 N03): one-click unsubscribe (RFC 8058), open
+// pixel, click redirect. Public for the same reason as the CAN-SPAM route
+// above: the signed token names the site and each handler scopes its DB
+// handle with `scopedDbFor` (B130). Registered before the `api` mount so these
+// leaf paths win over `/api/v1/portal/*` of the authenticated chain.
+app.use('/api/v1/portal/email/*', withDb());
+app.route('/api/v1/portal/email', memberEmailPublicRouter);
+
 // Delivery (public) routes — tenancy is encoded in the URL. MUST be mounted
 // BEFORE `app.route('/api/v1', api)`: the authenticated sub-app's `use('*')`
 // chain flattens to `/api/v1/*`, so any handler registered after that mount
@@ -542,6 +597,8 @@ app.use('/api/v1/deliver/*', withEntitlement({
 // Separate mount so the rate-limit wiring line above stays exactly as the
 // security-guards wiring test pins it. Runs after the limiter.
 app.use('/api/v1/deliver/*', withDeliveryMilestone(deliverPathSiteId));
+// Content Environments (#853): an environment's delivery is never indexed.
+app.use('/api/v1/deliver/*', withEnvironmentNoindex(deliverPathSiteId));
 // Preview reads (epic #667): same public mount + limiter as delivery, site in
 // the path, token in the `x-lumibase-preview` header. Registered before
 // `deliverRouter` so its `/preview/*` leaf paths win.
@@ -566,6 +623,15 @@ app.route('/api/v1/experiment-events', experimentEventsPublicRouter);
 
 // RFC 9728 Protected Resource Metadata for the MCP endpoint (#346). Public
 // (discovery precedes the token) but tenant-resolved: the issuer list is per site.
+// ActivityPub (#724): PUBLIC on purpose — Fediverse servers carry no session.
+// The tenant comes from the Host (the site's own domain); everything answers
+// 404 until the site enables ActivityPub, and the inbox only acts on requests
+// whose HTTP Signature verifies against the signing actor's key.
+app.use('/.well-known/webfinger', withTenant(), withDb(), withTenantExists());
+app.use('/.well-known/webfinger/*', withTenant(), withDb(), withTenantExists());
+app.route('/.well-known/webfinger', webfingerRouter);
+app.use('/api/ap/*', withTenant(), withDb(), withTenantExists());
+app.route('/api/ap', activityPubPublicRouter);
 app.use('/.well-known/oauth-protected-resource', withTenant(), withDb(), withTenantExists());
 app.use('/.well-known/oauth-protected-resource/*', withTenant(), withDb(), withTenantExists());
 app.route('/.well-known/oauth-protected-resource', protectedResourceRouter);

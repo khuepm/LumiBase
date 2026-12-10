@@ -1,7 +1,7 @@
 /**
  * pgvector retrieval engine (ADR-016, R05 #1032) — option C, built so the
  * matrix can run E3–E6 when Gate A fails. Off unless the deployment selects it
- * with `LUMIBASE_RETRIEVAL_ENGINE=pgvector` and migration 0058 created the
+ * with `LUMIBASE_RETRIEVAL_ENGINE=pgvector` and migration 0075 created the
  * table (pgvector available).
  *
  * Same lifecycle as the Meilisearch chunk index (`retrieval-index.ts`): chunks

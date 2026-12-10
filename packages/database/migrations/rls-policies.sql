@@ -129,6 +129,9 @@ DECLARE
     'lumibase_import_jobs', 'lumibase_import_chunks',
     -- Studio home dashboard layouts (#691).
     'lumibase_dashboard_layouts',
+    -- Item co-editing (#854): document state and pending updates. Requests
+    -- read/write their own site only; nothing reads them across sites.
+    'lumibase_coedit_documents', 'lumibase_coedit_updates',
     -- Presigned upload claims (#993). Presign and register run on the request
     -- connection; the signed PUT (no tenant middleware) and the orphan sweep use
     -- the system connection, scoped by site_id.
@@ -136,6 +139,20 @@ DECLARE
     -- Locale generator (#714): jobs + review queue. Requests read/write their
     -- own site; the resume tick claims jobs across sites on the system connection.
     'lumibase_locale_generation_jobs', 'lumibase_translation_suggestions',
+    -- Memberships & newsletters (epic #672). Requests read/write their own
+    -- site; the members tick (newsletter batches, sequence steps, DKIM
+    -- rotation) claims work across sites on the system connection.
+    -- ActivityPub (#724): admin + public routes scope to their site; the
+    -- delivery tick reads across sites on the system connection, by site_id.
+    'lumibase_ap_settings', 'lumibase_ap_followers', 'lumibase_ap_objects',
+    'lumibase_ap_activities', 'lumibase_ap_deliveries',
+    -- Reader comments (#725): requests read/write their own site only.
+    'lumibase_comment_settings', 'lumibase_comments',
+    'lumibase_member_settings', 'lumibase_member_tiers', 'lumibase_members',
+    'lumibase_member_newsletters', 'lumibase_member_login_tokens',
+    'lumibase_member_segments', 'lumibase_newsletters', 'lumibase_newsletter_sends',
+    'lumibase_newsletter_deliveries', 'lumibase_email_sequences',
+    'lumibase_sequence_enrollments', 'lumibase_sending_domains',
     -- Activation milestones (site-isolated). Requests read/write their own
     -- site; the telemetry tick reads across sites on the system connection.
     'lumibase_activation_milestones',
@@ -148,17 +165,22 @@ DECLARE
     -- Preview tokens (#679, site-isolated). Minted and read per site; the
     -- delivery read learns the site from the URL, never from the token.
     'lumibase_preview_secrets',
+    -- Content Environments (#853). lumibase_environments and its merge runs
+    -- belong to the ORIGIN site (it lists, deletes and promotes them); lineage
+    -- rows belong to the environment's child site. The fork/resume tick works
+    -- across sites on the system connection.
+    'lumibase_environments', 'lumibase_environment_merge_runs', 'lumibase_environment_lineage',
     -- Personalisation (#762): audiences, variants and the exposure rollup.
     'lumibase_audiences', 'lumibase_content_variants', 'lumibase_variant_exposures',
     -- A/B experiments (#763): experiments, arms and per-visitor participation.
     'lumibase_experiments', 'lumibase_experiment_arms', 'lumibase_experiment_participants',
     -- Governed retrieval (ADR-016, R05): pgvector chunk store. OPTIONAL — see below.
     'lumibase_retrieval_chunks',
-    -- Governed retrieval: per-chunk embedding cache (0059, no pgvector needed).
+    -- Governed retrieval: per-chunk embedding cache (0076, no pgvector needed).
     'lumibase_retrieval_embeddings'
   ];
   -- Tables that exist only where the extension they need is available
-  -- (lumibase_retrieval_chunks: pgvector, migration 0058). Skipped when absent,
+  -- (lumibase_retrieval_chunks: pgvector, migration 0075). Skipped when absent,
   -- so this file still applies on servers without the extension. Every other
   -- table must exist: a missing one still fails loudly.
   optional text[] := ARRAY['lumibase_retrieval_chunks'];

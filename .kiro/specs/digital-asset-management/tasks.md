@@ -42,7 +42,7 @@ Nguồn: `.kiro/research/competitor-features-2026-07.md` (D01–D08). Doc ngư�
   Bổ sung: adapter clamd native qua `runtime.clamd` (Docker, `CLAMD_HOST`) và
   sweeper quét lại file `pending` > 10 phút (Docker cron + Workers cron),
   partial index `files_pending_scan_idx` (migration 0041).
-- [ ] D04 #704 — upload resumable (TUS / R2 multipart). **Chưa làm** — backlog B220.
+- [x] D04 #704 — upload resumable (TUS / R2 multipart). Xong ở #971 (epic #670, v2.4.0) — backlog B220 `fixed`.
 - [x] #871 video pipeline. Phần 1 (PR #937): port provider + adapter Cloudflare
   Stream / Mux, `lumibase_video_assets` (`uploaded → processing → ready/failed`),
   webhook có chữ ký, URL nguồn có chữ ký, phát có chữ ký, sweeper `video-sweep`.

@@ -45,9 +45,15 @@ import {
   AIProviderResolutionError,
   createConfiguredLLMProvider,
   createLLMProvider,
+  hasConfiguredLLMProvider,
   type ConfiguredLLM,
   type LLMProvider,
 } from './llm-provider';
+import {
+  precheckGenerationQuota,
+  withGenerationQuota,
+  type GenerationBudget,
+} from './generation-quota';
 import { createRerankProvider, type RerankProvider } from './rerank-service';
 
 /** Where a model call happens: configuration, seam context and tenant. */
@@ -253,6 +259,43 @@ export async function resolveDecisionProvider(scope: AiCallScope): Promise<Confi
   if (env.DECISION_PROVIDER !== 'llm') return createDecisionProvider(env);
   const resolved = await effectiveEnv(scope, 'generation');
   return resolved ? createDecisionProvider(resolved.env) : null;
+}
+
+/**
+ * {@link resolveConfiguredLLM} charged to a generation budget: every `chat` is
+ * reserved against the site's (and principal's) generation quota first.
+ */
+export async function resolveBudgetedConfiguredLLM(
+  scope: AiCallScope,
+  budget: GenerationBudget,
+): Promise<ConfiguredLLM | null> {
+  const configured = await resolveConfiguredLLM(scope);
+  return configured ? { ...configured, provider: withGenerationQuota(configured.provider, budget) } : null;
+}
+
+/**
+ * {@link resolveLLMProvider} charged to a generation budget. The echo fallback
+ * (nothing configured, or the resolver disabled generation) calls no model and
+ * is neither charged nor refused.
+ */
+export async function resolveBudgetedLLMProvider(
+  scope: AiCallScope,
+  budget: GenerationBudget,
+): Promise<LLMProvider> {
+  const resolved = await effectiveEnv(scope, 'generation');
+  if (!resolved) return createLLMProvider({ ...stringEnv(scope.env), LLM_PROVIDER: 'echo' });
+  const provider = createLLMProvider(resolved.env);
+  return hasConfiguredLLMProvider(resolved.env) ? withGenerationQuota(provider, budget) : provider;
+}
+
+/**
+ * Generation-quota pre-check on the provider the call will actually resolve
+ * to (a registered resolver may route a site whose instance configuration has
+ * no `LLM_PROVIDER`). No-op when generation resolves to nothing.
+ */
+export async function precheckResolvedGenerationQuota(scope: AiCallScope, budget: GenerationBudget): Promise<void> {
+  const resolved = await effectiveEnv(scope, 'generation');
+  if (resolved) await precheckGenerationQuota(resolved.env, budget);
 }
 
 function reportTokens(provider: string, model: string, purpose: ModelOperation, tokens: number): void {

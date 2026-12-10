@@ -29,7 +29,7 @@ export function retrievalIndexEnabled(env: Record<string, unknown> | undefined):
   return typeof value === 'string' && ['1', 'true', 'on'].includes(value.trim().toLowerCase());
 }
 
-/** `meili` (default) or `pgvector` (R05; needs migration 0058 on a pgvector server). */
+/** `meili` (default) or `pgvector` (R05; needs migration 0075 on a pgvector server). */
 export function retrievalEngine(env: Record<string, unknown> | undefined): 'meili' | 'pgvector' {
   return env?.LUMIBASE_RETRIEVAL_ENGINE === 'pgvector' ? 'pgvector' : 'meili';
 }
