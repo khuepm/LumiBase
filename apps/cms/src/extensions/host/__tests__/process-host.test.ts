@@ -2,8 +2,8 @@ import { Hono } from 'hono';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { sha256Hex, verifyBundle } from '@lumibase/contracts/extensions';
-import { ExtensionSandbox } from '../../sandbox';
-import { evictExtensionProcesses, extensionProcessCount, resolveExtensionRuntime } from '../process-host';
+import { clearVerifiedBundleCache, ExtensionSandbox } from '../../sandbox';
+import { evictExtensionProcesses, extensionEgressWarning, extensionProcessCount, resolveExtensionRuntime } from '../process-host';
 
 /**
  * #990: on Node, `EXTENSION_RUNTIME=process` runs each bundle in a forked
@@ -20,7 +20,8 @@ export default (ctx) => ({
   hooks: {
     'items.create.before': async (input) => {
       calls += 1;
-      const out = { calls, envKeys: Object.keys(process.env).length, echo: input.collection };
+      // macOS injects __CF_USER_TEXT_ENCODING into every process; the host passes nothing.
+      const out = { calls, envKeys: Object.keys(process.env).filter((k) => k !== '__CF_USER_TEXT_ENCODING').length, echo: input.collection };
       try { (await import('node:fs')).writeFileSync('/tmp/lumibase-ext-escape', 'x'); out.wrote = true; }
       catch (err) { out.writeError = err.code ?? String(err); }
       try { await import('node:child_process').then((m) => m.execSync('true')); out.spawned = true; }
@@ -73,6 +74,18 @@ function serve(name: string, source: string): string {
 
 const PROBE = serve('probe', PROBE_SOURCE);
 
+describe('extensionEgressWarning (#1009)', () => {
+  const base = { LUMIBASE_ENV: 'production', EXTENSION_BUNDLE_ORIGINS: 'https://ext.example.com' };
+  it('warns in production with extensions and no egress restriction', () => {
+    expect(extensionEgressWarning(base)).toMatch(/egress is not restricted/);
+  });
+  it('is silent once egress is restricted, without extensions, or outside production', () => {
+    expect(extensionEgressWarning({ ...base, LUMIBASE_EGRESS_RESTRICTED: 'true' })).toBeNull();
+    expect(extensionEgressWarning({ ...base, EXTENSION_BUNDLE_ORIGINS: '' })).toBeNull();
+    expect(extensionEgressWarning({ ...base, LUMIBASE_ENV: 'development', NODE_ENV: 'test' })).toBeNull();
+  });
+});
+
 describe('resolveExtensionRuntime', () => {
   it('follows EXTENSION_RUNTIME, else production → process', () => {
     expect(resolveExtensionRuntime({ EXTENSION_RUNTIME: 'process' })).toBe('process');
@@ -91,6 +104,7 @@ describe('out-of-process extension host (#990)', () => {
   });
   afterEach(async () => {
     await evictExtensionProcesses();
+    clearVerifiedBundleCache();
   });
   afterAll(() => {
     process.env.LUMIBASE_ENV = saved;
@@ -189,12 +203,20 @@ describe('out-of-process extension host (#990)', () => {
       expect(downloads[url]).toBe(1);
       expect(await first!.hooks!['items.create.before']!({ collection: 'x' })).toEqual({ who: 'signed' });
 
-      // A later load (new request) gets the swapped bytes: refused before any child runs them.
+      // A later load (new request) of the same pinned bundle reuses the verified
+      // bytes: the swapped response is never downloaded, let alone run.
       const second = await sandbox().load({ name: 'swap', bundleUrl: url, capabilities: [], siteId: 'site_a', timeoutMs: 20_000, ...opts });
-      expect(second).toBeNull();
-      expect(downloads[url]).toBe(2);
+      expect(await second!.hooks!['items.create.before']!({ collection: 'x' })).toEqual({ who: 'signed' });
+      expect(downloads[url]).toBe(1);
       expect(extensionProcessCount()).toBe(1);
-      expect(await first!.hooks!['items.create.before']!({ collection: 'x' })).toEqual({ who: 'signed' });
+
+      // Without the cached copy, the swapped bytes are refused before any child runs them.
+      clearVerifiedBundleCache();
+      await evictExtensionProcesses();
+      const third = await sandbox().load({ name: 'swap', bundleUrl: url, capabilities: [], siteId: 'site_a', timeoutMs: 20_000, ...opts });
+      expect(third).toBeNull();
+      expect(downloads[url]).toBe(2);
+      expect(extensionProcessCount()).toBe(0);
     }, 40_000);
 
     it('refuses unsigned bytes even though the URL-based verify() would pass', async () => {

@@ -1,8 +1,20 @@
 import { useNavigate } from '@tanstack/react-router';
 import { KeyRound, LogIn } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { getActiveSite, hasActiveToken, setActiveToken, setActiveRefreshToken, setActiveSite } from '@/lib/api';
+import {
+  getActiveSite,
+  handleTenantNotFound,
+  hasActiveToken,
+  isTenantNotFound,
+  setActiveToken,
+  setActiveRefreshToken,
+  setActiveSite,
+} from '@/lib/api';
 import { ADMIN_PATH_REGEX } from '@/modules/setup/schemas/admin-path-rules';
+import { ShellServerSwitcher } from '@/components/shell-server-switcher';
+import { getApiBaseUrl } from '@/lib/api-base';
+import { isDesktopShell } from '@/lib/shell';
+import { fetchSignedInAdminPath, setShellAdminPath } from '@/lib/shell-server';
 import { sanitizeIntentReturnTo } from '@/lib/intents/paths';
 import { passkeyErrorMessage, passkeysSupported, promptPasskey } from '@/lib/passkeys';
 import type { AuthenticationResponseJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
@@ -55,13 +67,30 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
   }, [goAfterLogin, normalizedAdminPath]);
 
   const finishLogin = useCallback(
-    (token: string, refreshToken?: string) => {
-      setActiveSite(getActiveSite());
+    async (token: string, refreshToken?: string) => {
+      const site = getActiveSite();
+      setActiveSite(site);
       setActiveToken(token);
       if (refreshToken) setActiveRefreshToken(refreshToken);
+
+      // Desktop/mobile shell: the admin path came from what the user typed in
+      // onboarding. Now that there is a session, ask the server for the real
+      // one and remember it, so a typo never strands the app on a wrong path.
+      if (isDesktopShell() && normalizedAdminPath) {
+        const base = getApiBaseUrl();
+        const actual = await fetchSignedInAdminPath(base, token, site);
+        if (actual) {
+          setShellAdminPath(base, actual);
+          if (actual !== normalizedAdminPath) {
+            const suffix = returnTo ? returnTo.slice(normalizedAdminPath.length) : '';
+            navigate({ href: `${actual}${suffix}`, replace: true });
+            return;
+          }
+        }
+      }
       goAfterLogin();
     },
-    [goAfterLogin],
+    [goAfterLogin, navigate, normalizedAdminPath, returnTo],
   );
 
   const onSubmitCredentials = useCallback(
@@ -70,6 +99,7 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
       setStatus('submitting');
       setMessage(null);
 
+      const site = getActiveSite();
       try {
         const response = await fetch('/api/v1/auth/login', {
           method: 'POST',
@@ -77,7 +107,7 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
           headers: {
             Accept: 'application/json',
             'Content-Type': 'application/json',
-            'X-Lumi-Site': getActiveSite(),
+            'X-Lumi-Site': site,
             'X-Lumi-Client': 'studio',
           },
           body: JSON.stringify({ email, password }),
@@ -96,16 +126,25 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
           return;
         }
 
+        // A site id remembered from an earlier install (#1044): forget it so
+        // the next attempt goes to the default site.
+        if (response.status === 404 && isTenantNotFound(body)) {
+          handleTenantNotFound(site);
+          setStatus('error');
+          setMessage('This browser remembered a site that no longer exists here. Sign in again.');
+          return;
+        }
+
         if (!response.ok || !body?.data?.token) {
           setStatus('error');
           setMessage(body?.errors?.[0]?.message ?? 'Login failed.');
           return;
         }
 
-        finishLogin(body.data.token, body.data.refreshToken);
+        await finishLogin(body.data.token, body.data.refreshToken);
       } catch {
         setStatus('error');
-        setMessage('Could not reach the login service.');
+        setMessage(navigator.onLine === false ? 'You’re offline. Connect to a network and try again.' : 'Could not reach the login service.');
       }
     },
     [email, finishLogin, password],
@@ -146,10 +185,10 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
           return;
         }
 
-        finishLogin(body.data.token, body.data.refreshToken);
+        await finishLogin(body.data.token, body.data.refreshToken);
       } catch {
         setStatus('error');
-        setMessage('Could not reach the login service.');
+        setMessage(navigator.onLine === false ? 'You’re offline. Connect to a network and try again.' : 'Could not reach the login service.');
       }
     },
     [challengeToken, finishLogin, recoveryCode, totpCode, useRecovery],
@@ -215,10 +254,10 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
           setMessage(verifyBody?.errors?.[0]?.message ?? 'Passkey sign-in failed.');
           return;
         }
-        finishLogin(verifyBody.data.token, verifyBody.data.refreshToken);
+        await finishLogin(verifyBody.data.token, verifyBody.data.refreshToken);
       } catch {
         setStatus('error');
-        setMessage('Could not reach the login service.');
+        setMessage(navigator.onLine === false ? 'You’re offline. Connect to a network and try again.' : 'Could not reach the login service.');
       }
     },
     [finishLogin],
@@ -412,6 +451,8 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
             </a>
           </div>
         ) : null}
+
+        <ShellServerSwitcher className="border-t border-border pt-4" />
       </section>
     </main>
   );

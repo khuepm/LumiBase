@@ -22,11 +22,13 @@ export type FileContentPatch = Partial<
     | 'filesize'
     | 'width'
     | 'height'
+    | 'duration'
     | 'metadata'
     | 'contentHash'
     | 'version'
     | 'scanStatus'
     | 'folder'
+    | 'filenameDisk'
   >
 >;
 

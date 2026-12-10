@@ -206,7 +206,8 @@ export const items = pgTable(
      * Optimistic-concurrency counter (content-environments Phase A, migration
      * 0036). Incremented by every write that changes the item's logical
      * content: `data`, `status`, pins, soft delete (incl. tree cascade),
-     * crypto-shred, moving the item in a tree. Descendant path rebases, sibling
+     * crypto-shred, moving the item in a tree, a field rename moving the
+     * value to the new key. Descendant path rebases, sibling
      * sort renumbering and key-rotation re-encryption leave it alone. Exposed as the strong ETag
      * of `GET /items/:collection/:id`; `If-Match` compares against it.
      */
@@ -329,6 +330,12 @@ export const revisions = pgTable(
     constitutionHash: text('constitution_hash'),
     /** Source references (URLs, item ids, memory ids) used by the agent. */
     sources: jsonb('sources'),
+    /**
+     * Everyone whose edits a co-editing checkpoint folded in (#854): user ids,
+     * in first-contribution order. NULL for an ordinary save, whose author is
+     * `user_id` alone.
+     */
+    contributors: jsonb('contributors'),
     /** Agent self-reported confidence in [0, 1]. */
     confidence: real('confidence'),
     /** Veto-window staging: staged revisions are not live until committed. */
@@ -611,6 +618,12 @@ export const contentVersions = pgTable(
       t.itemId,
       t.key,
     ),
+    /** Same-site item (migration 0070); erasure of the item removes this row. */
+    itemFk: foreignKey({
+      name: 'lumibase_content_versions_item_fk',
+      columns: [t.siteId, t.itemId],
+      foreignColumns: [items.siteId, items.id],
+    }).onDelete('cascade'),
     itemIdx: index('content_versions_item_idx').on(t.siteId, t.itemId),
   }),
 );
@@ -763,6 +776,12 @@ export const previewSecrets = pgTable(
   (t) => ({
     tokenHashUnique: uniqueIndex('preview_secrets_token_hash_unique').on(t.tokenHash),
     siteActiveIdx: index('preview_secrets_site_active_idx').on(t.siteId, t.revokedAt, t.expiresAt),
+    /** Same-site item (migration 0070); erasure of the item removes this row. */
+    itemFk: foreignKey({
+      name: 'lumibase_preview_secrets_item_fk',
+      columns: [t.siteId, t.itemId],
+      foreignColumns: [items.siteId, items.id],
+    }).onDelete('cascade'),
     siteItemIdx: index('preview_secrets_site_item_idx').on(t.siteId, t.collection, t.itemId),
     targetCheck: check(
       'preview_secrets_target_chk',

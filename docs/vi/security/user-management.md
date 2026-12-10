@@ -1,14 +1,14 @@
 ---
-version: 18
-lastUpdated: 2026-11-21T00:02:58.713Z
+version: 24
+lastUpdated: 2026-11-30T04:24:22.991Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e3b0be70412db75d
+sourceHash: 661f96e966e23f38
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-21T00:02:58.713Z
-codeVerifiedHash: e3b0be70412db75d
-codeVerifiedClaims: 132
+codeVerified: 2026-11-30T04:24:22.991Z
+codeVerifiedHash: 661f96e966e23f38
+codeVerifiedClaims: 156
 ---
 
 # User Management Best Practices
@@ -249,20 +249,40 @@ Visitor (Next.js)            CMS                              Email
 | `POST /api/v1/auth/resend-verification` | public | Body `{email}`. Rate-limit theo IP. `202` chung; chỉ gửi lại link kích hoạt cho một tài khoản dựa-trên-mật-khẩu chưa active (khôi phục khi mất email). |
 | `POST /api/v1/auth/forgot-password` | public | Body `{email}`. Rate-limit theo IP. `202` chung (không enumeration); chỉ gửi link reset cho một tài khoản active, dựa-trên-mật-khẩu. |
 | `POST /api/v1/auth/reset-password` | public | Body `{token,password}`. Tiêu thụ một token `password-reset` stateless (TTL 1h), đặt hash mật khẩu mới, và revoke tất cả refresh token. |
+| `POST /api/v1/auth/accept-invite` | public | Body `{token,password,firstName?,lastName?}`. Tiêu thụ token `invite-accept` trong email mời (TTL 7 ngày), đặt mật khẩu đầu tiên và lật người được mời đang chờ `invited`→`active` trong một lệnh update có điều kiện (dùng một lần). Không bao giờ khớp tài khoản tự đăng ký hoặc tài khoản đã active. Trả về admin path để Studio dẫn sang trang đăng nhập. |
 | `POST /api/v1/auth/refresh` | public | Xoay refresh token được trình ra (cookie hoặc body `{refreshToken}`) → access JWT mới + refresh token đã xoay. Việc dùng lại một token đã revoke sẽ revoke toàn bộ family. |
 | `POST /api/v1/auth/logout` | public | Revoke family của refresh token được trình ra và xóa cookie. Idempotent. |
 
-**Mức chi phí băm mật khẩu (#994).** Mật khẩu dùng PBKDF2-SHA256, mặc định
-100.000 vòng. `PASSWORD_PBKDF2_ITERATIONS` nâng mức chi phí cho hash mới trên
-Node/Docker (100.000–2.000.000), và một lần đăng nhập thành công sẽ băm lại mật
-khẩu đang lưu ở mức thấp hơn; nhánh "email không tồn tại" dùng một hash giả cùng
-chi phí để thời gian đăng nhập không lộ email nào có thật. Cloudflare Workers
-giữ ở 100.000 vì Web Crypto của nó từ chối mức cao hơn — đừng nâng giá trị này
-trên bản Docker nếu database sau này có thể được phục vụ bởi Workers.
+**Băm mật khẩu (#994, B230).** Mật khẩu mới được băm bằng scheme do
+`PASSWORD_HASH_SCHEME` chọn:
+
+- `scrypt` (mặc định trên Node/Docker): memory-hard, N=2^15, r=8, p=3
+  (32 MiB cho mỗi hash, mức tối thiểu của OWASP), lưu dạng
+  `scrypt$N$r$p$salt$hash`. Node tính nó bằng mã native.
+- `pbkdf2` (mặc định trên Cloudflare Workers): PBKDF2-SHA256, 100.000 vòng,
+  nâng bằng `PASSWORD_PBKDF2_ITERATIONS` (100.000–2.000.000). Trên Workers, hash
+  PBKDF2 *mới* giữ ở 100.000 vì Web Crypto từ chối mức cao hơn.
+
+Một lần đăng nhập thành công sẽ băm lại mật khẩu đang lưu bằng scheme khác hoặc
+chi phí thấp hơn mục tiêu, nên các hash PBKDF2 hiện có chuyển dần sang scrypt
+khi user đăng nhập. Nhánh "email không tồn tại" dùng một hash giả cùng scheme và
+chi phí, để thời gian đăng nhập không lộ email nào có thật.
+
+Mọi hash đã lưu đều xác minh được trên mọi runtime, nên chuyển database từ
+Docker sang Workers không khoá ai. Workers xác minh hash scrypt và hash PBKDF2
+trên 100.000 vòng bằng JavaScript thay vì Web Crypto, tốn khoảng 300 ms (scrypt)
+tới 1 s (PBKDF2 ở 600.000 vòng) CPU cho mỗi lần đăng nhập. Trên gói Workers có
+giới hạn CPU chặt, hãy giữ `PASSWORD_HASH_SCHEME=pbkdf2` ngay từ đầu, hoặc chấp
+nhận rằng lần đăng nhập của user được băm ở nơi khác cần mức CPU đó. Chỉ đặt
+`PASSWORD_HASH_SCHEME=scrypt` trên Workers khi gói của bạn có giới hạn CPU đủ
+cho nó.
 | `POST /api/v1/me/change-password` | bearer | Body `{currentPassword,newPassword}`. Xác minh mật khẩu hiện tại, đặt hash mới, revoke tất cả refresh token. |
 | `GET /api/v1/me/sessions` | bearer | Các session đang hoạt động của caller (refresh token còn sống), đã redact. |
 | `DELETE /api/v1/me/sessions/:id` | bearer | Revoke một trong các session của chính caller (`:id` = `sessionId`); có hiệu lực ngay. |
 | `DELETE /api/v1/me/sessions` | bearer | Revoke TẤT CẢ session của caller (logout mọi nơi); `?scope=others` giữ lại session hiện tại. |
+| `GET /api/v1/me/delete` | bearer | Preflight xoá tài khoản: `{email,password,secondFactors,recoveryCodes,blockers,reauthAvailable}`. |
+| `POST /api/v1/me/delete/passkey-options` | bearer | Bắt đầu một ceremony passkey step-up gắn với caller (dùng khi xoá tài khoản). |
+| `POST /api/v1/me/delete` | bearer | Body `{confirmEmail,password?,code?,recoveryCode?,passkey?}`. Soft delete tài khoản của caller (§4e). |
 | `GET /api/v1/auth/me` | bearer | Principal hiện tại kèm `isFrontendUser`. |
 
 ### Guardrail được nướng sẵn vào
@@ -433,14 +453,70 @@ nó (bất kỳ giá trị non-empty nào).
     kiểm tra này cho tới khi hết hạn;
   - **xác nhận enroll TOTP** (`POST /me/tfa/confirm`) đăng xuất mọi session
     *khác* — chúng được xác thực chỉ bằng mật khẩu — và giữ lại thiết bị vừa
-    enroll. Đổi/reset mật khẩu vẫn huỷ mọi session, kể cả session hiện tại
-    (tăng `tokenVersion`);
+    enroll. Khi đó là yếu tố đầu tiên (TOTP hoặc passkey đầu tiên), chính
+    session đang enroll được nâng lên trạng thái đã xác minh 2FA và response
+    trả về cặp token mới của nó (#1048). Đổi/reset mật khẩu vẫn huỷ mọi
+    session, kể cả session hiện tại (tăng `tokenVersion`);
   - audit event: `session_revoked` (`sessionId`, `current`) và
     `sessions_revoked` (`scope: all | others`, `revoked`); `mfa_enrolled`
     có thêm `revokedOtherSessions`.
 
   Studio hiển thị danh sách ở **Settings → Security → Active sessions**,
   với nút "Sign out" cho từng thiết bị và "Sign out other sessions".
+
+- **Xoá tài khoản (#1049).** `POST /me/delete` (POST chứ không phải
+  `DELETE /me`: request mang theo bí mật, và một số proxy bỏ body của
+  DELETE). `GET /me/delete` là preflight mà Studio đọc trước.
+  - **Gõ để xác nhận**: `confirmEmail` phải trùng email của tài khoản
+    (không phân biệt hoa thường, đã trim), nếu không trả
+    `400 EMAIL_CONFIRMATION_MISMATCH`.
+  - **Xác thực lại**, do tài khoản quyết định chứ không do body: tài khoản
+    có mật khẩu gửi `password` (`400 PASSWORD_REQUIRED`,
+    `401 INVALID_CREDENTIALS`) cùng một yếu tố thứ hai đã enroll — `code`
+    (TOTP), `recoveryCode`, hoặc `passkey` — nếu không trả
+    `401 SECOND_FACTOR_REQUIRED` (kèm `methods`), `401 INVALID_CODE`,
+    `401 INVALID_PASSKEY`. Tài khoản không có mật khẩu phải trình một
+    passkey có user verification (`401 PASSKEY_REQUIRED`); riêng recovery
+    code là không đủ trong trường hợp này. Tài khoản không có cả mật khẩu
+    lẫn passkey (SSO, Cloudflare Access) nhận `409 REAUTH_UNAVAILABLE`: chỉ
+    có một session còn sống thì không phải là xác thực lại, nên quản trị
+    viên (hoặc SCIM) sẽ gỡ tài khoản đó. Passkey lấy từ
+    `POST /me/delete/passkey-options` → `{ceremonyId, options}`, một
+    ceremony `stepup` gắn với caller và không dùng để đăng nhập được.
+    Mỗi lần thử đều trừ vào hạn mức verify TOTP của caller (`429`).
+  - **Chặn** (`409`, mỗi điều kiện chặn là một error, mỗi error có `ids`):
+    `LAST_ORGANIZATION_OWNER` (owner *đang active* duy nhất của một
+    organization), `LAST_SITE_ADMIN` (giữ role `admin_access` trên một site
+    mà không còn tài khoản active nào khác quản trị được — người giữ role
+    admin khác, owner/admin của organization, hoặc bootstrap admin), và
+    `LAST_INSTANCE_ADMIN` (bootstrap admin trong khi không còn tài khoản
+    active nào khác giữ role administrator). Các kiểm tra này chạy trước
+    khi kiểm tra mật khẩu và yếu tố thứ hai, nên recovery code không bao
+    giờ bị tiêu cho một request bị từ chối.
+  - **Khi thành công** (`{ data: { status: 'deleted' } }`), trong một
+    transaction: `users.status = 'deleted'`, `tokenVersion + 1` (mọi access
+    JWT chết), `passwordChangedAt = now` (mọi link reset chết), mọi refresh
+    token trên **mọi** site bị revoke, passkey, TOTP credential và recovery
+    code bị xoá, API key do user tạo bị revoke. Cookie refresh bị xoá và
+    sự kiện `account_deleted` được ghi audit (phương thức xác thực lại và
+    các con số nằm trong `metadata`).
+  - `deleted` là trạng thái **cuối**: login, refresh, đăng nhập bằng
+    passkey và social, Cloudflare Access, reset mật khẩu, xác minh email và
+    gửi lại email xác minh, invite, SCIM `PUT`/`PATCH`/`DELETE` và
+    `PATCH /users/:id` của admin đều không bao giờ đưa nó về lại `active`
+    (thao tác của admin trả `409 ACCOUNT_DELETED`; đặt `status: 'deleted'`
+    ở đó bị từ chối vì sẽ bỏ qua bước thu hồi credential).
+  - **Ngoài phạm vi** hiện tại: xử lý profile và nội dung, item, revision
+    do user tạo (xoá cứng, ẩn danh hoá, thời gian ân hạn), admin xoá tài
+    khoản của người khác, và xử lý yêu cầu GDPR Art. 17. Hàng `users`,
+    các membership và email vẫn giữ nguyên; không đăng ký lại được bằng
+    địa chỉ đó.
+
+  Studio: **Settings → Security → Delete account**, một khu vực danger
+  zone có nút "Download my data" (`GET /me/data-export`) và một hộp thoại
+  hỏi email, mật khẩu, và mã TOTP chỉ khi đã enroll TOTP (hoặc recovery
+  code hay passkey). Khi thành công, Studio đăng xuất cục bộ và quay về
+  trang đăng nhập.
 
 ## 4f. Xác thực hai yếu tố (TOTP)
 
@@ -526,7 +602,9 @@ client không phải Studio. Quy tắc:
   `/me/passkeys/registration-options`); mọi request khác trả
   `403 TFA_REQUIRED`.
 - User đã đăng ký cần một session có token mang `tfaVerified` (hoặc `amr` có
-  `totp` / `webauthn`); session chỉ có mật khẩu trả `403 TFA_REQUIRED`.
+  `totp` / `webauthn`); session chỉ có mật khẩu trả `403 TFA_REQUIRED`. Ngoại
+  lệ là session enroll yếu tố đầu tiên: chứng minh được yếu tố đó sẽ nâng cấp
+  session, và response enroll mang cặp token đã xác minh 2FA của nó (#1048).
 - API key là credential không tương tác và **không** chịu `enforceTfa`; hãy
   giới hạn chúng bằng policy và thời hạn riêng. Request ẩn danh (role public)
   không có session nên cũng không bị ảnh hưởng.
@@ -568,9 +646,69 @@ POST /api/v1/users/invite     (requireSiteAdmin)
 ```
 
 Việc này tạo/liên kết user với một role Studio (`appAccess: true`) và gửi một
-email mời best-effort. Cưỡng chế TFA trên các admin role qua một policy với
+email mời best-effort. Người được mời mới là một placeholder đang chờ
+(`status: 'invited'`, chưa có mật khẩu), nên email có link chấp nhận dẫn tới
+trang Studio `/accept-invite?token=…`, nơi họ đặt mật khẩu đầu tiên
+(`POST /api/v1/auth/accept-invite`) và tài khoản chuyển sang `active`. Link được
+dựng từ `Origin` của request mời, chỉ khi origin đó đã được tin cậy (cùng
+origin với API, `LUMIBASE_PUBLIC_URL`, hoặc `CORS_ALLOWED_ORIGINS`); nếu không
+thì email không có link. Link hết hạn sau 7 ngày; mời lại cùng địa chỉ sẽ gửi
+link mới. Đồng đội được mời trong Setup Wizard nhận cùng email này khi setup
+hoàn tất. Cưỡng chế TFA trên các admin role qua một policy với
 `enforceTfa: true` (`withStudioAccess` khi đó yêu cầu một session đã verify
 TFA trên mọi route, không chỉ trong Studio — xem §4f).
+
+### Mời teammate trong lúc setup
+
+Danh sách **Invite teammates (optional)** của quick setup wizard gửi
+`invites: [{ email, role }]` cùng `POST /api/v1/setup/complete`. Mỗi người được
+mời được tạo thành một user `status: 'invited'` trong cùng transaction với
+bootstrap admin. Các role, từ cao xuống thấp (một dòng mới mặc định là `member`):
+
+| Role | Setup ghi gì | Quyền khi tài khoản đã active |
+|------|--------------|-------------------------------|
+| `owner` | `organization_members` role `owner` trên organization mà setup tạo, cộng `user_sites` và `user_roles` với role `administrator` của site mặc định | Quyền của bootstrap admin — mọi site và project của organization, thành viên, key và billing — nhưng không có `isBootstrap` |
+| `admin` | `user_sites` với role `administrator` | Administrator của site mặc định; không là thành viên organization |
+| `member` | `user_sites` với role `member` | Quyền Studio tiêu chuẩn, không có đặc quyền admin |
+
+- Chỉ bootstrap admin chạy setup, nên chỉ bootstrap admin cấp được `owner` ở
+  đó. Thay đổi về sau đi qua `POST /api/v1/orgs/:orgId/members`, nơi chỉ một
+  owner mới thêm hoặc đổi được một owner.
+- Cho phép nhiều owner. Xoá hoặc hạ cấp owner cuối cùng vẫn bị từ chối với
+  `409 LAST_OWNER`.
+- Các dòng membership có ngay từ đầu nhưng không có tác dụng khi tài khoản còn
+  `invited`: quyền organization yêu cầu `status: 'active'`.
+- Setup chỉ tạo một site, nên `admin` ở đó vốn đã giới hạn trong site này.
+  Quyền admin cho site khác được cấp sau, từ trang **Users** của site đó (xem
+  bên dưới).
+
+### Phạm vi admin và phân quyền
+
+Quyền admin đi theo mô hình dữ liệu hiện có; không có cấp project riêng dưới
+site:
+
+| Cấp | Cách nắm giữ | Quản trị |
+|------|----------------|-------------|
+| Organization | `organization_members` role `owner` hoặc `admin`, hoặc bootstrap admin | Mọi site của organization (role administrator kế thừa, ghi audit `organization_site_access`) |
+| Site | `user_sites` / `user_roles` với role `administrator` của site đó | Chỉ site đó |
+| Member | Role khác bất kỳ của site | Những gì policy của role cho phép |
+
+Quyền chỉ được uỷ xuống dưới:
+
+- Owner và admin của organization được quản lý tại
+  `/api/v1/orgs/:orgId/members`. Chỉ owner mới thêm, đổi hoặc gỡ được owner, và
+  `LAST_OWNER` vẫn áp dụng.
+- Trên `/api/v1/users` (`requireSiteAdmin`), `roleId` khi invite và update phải
+  là một role của site đang chọn, nếu không trả `400 ROLE_NOT_IN_SITE`.
+- Admin chỉ của site (không phải owner/admin của organization) không update,
+  gỡ hay impersonate được bootstrap admin hoặc owner/admin của organization sở
+  hữu site: `403 OUTRANKS_SCOPE`.
+- `status` áp dụng cho cả tài khoản, nên admin chỉ của site chỉ đổi được nó cho
+  người không thuộc site nào khác: `403 STATUS_OUTSIDE_SCOPE`. Gửi lại status
+  không đổi kèm thay đổi role thì không tính là thay đổi.
+- `GET /api/v1/users` trả về `organizationRole` (`owner`, `admin` hoặc null) và
+  `manageable` cho từng thành viên. Trang Users của Studio hiện role organization
+  và không có thao tác sửa hay gỡ với thành viên mà người gọi không quản lý được.
 
 ---
 

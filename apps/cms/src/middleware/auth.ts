@@ -23,6 +23,7 @@ import {
 import { mergeRequestContext } from './request-context';
 import { mcpResourceContext } from './mcp-oauth';
 import { isSocialAuthPublicPath } from '../modules/social-auth/paths';
+import { isPortalCommentAnonymousPost, isPortalPublicPath } from '../modules/members/portal-paths';
 import { scopesFromClaims } from '../services/mcp-oauth';
 
 const JWKS_CACHE = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
@@ -153,6 +154,7 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
     path === '/api/v1/auth/resend-verification' ||
     path === '/api/v1/auth/forgot-password' ||
     path === '/api/v1/auth/reset-password' ||
+    path === '/api/v1/auth/accept-invite' ||
     path === '/api/v1/auth/password-policy' ||
     path === '/api/v1/auth/refresh' ||
     path === '/api/v1/auth/logout' ||
@@ -163,6 +165,13 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
     // Social login (#736): start / provider callback / one-time code exchange.
     // Self-authenticating via server-side state + PKCE; see modules/social-auth.
     isSocialAuthPublicPath(path) ||
+    // Member Portal (epic #672): catalog, signup-card copy, magic-link request
+    // and redeem. Exact paths; each handler is safe with `auth === undefined`
+    // (portal switch, per-IP brake, single-use hashed token).
+    isPortalPublicPath(path) ||
+    // Reader comments (#725): an anonymous post on an `open` site. Only
+    // without a credential; the handler runs the item check as `public`.
+    isPortalCommentAnonymousPost(path, c.req.method, !!c.req.header('authorization')) ||
     path === '/api/v1/realtime' ||
     path.startsWith('/api/v1/files/upload/') ||
     // Flow webhook trigger authenticates with a per-flow token inside the
@@ -678,6 +687,8 @@ const ANONYMOUS_ALLOWED_PREFIXES = [
   // listed the `public` realm; the anonymous caller then sees only what the
   // `public` role may read.
   '/api/v1/openapi.json',
+  // Reader comments (#725): the thread of an item the `public` role may read.
+  '/api/v1/portal/comments',
 ];
 
 /** Only side-effect-free methods are ever eligible for the anonymous realm. */

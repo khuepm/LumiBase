@@ -119,6 +119,84 @@ describe('resolveReleaseFlag — site choice', () => {
   });
 });
 
+describe('resolveReleaseFlag — organization default (#869 task 13)', () => {
+  const released = { manifestFlags: { demo: true } };
+
+  it('applies the organization default when the site never chose', () => {
+    expect(resolveReleaseFlag(def(), inputs({ ...released, organizationValues: { demo: true } }))).toMatchObject({
+      enabled: true,
+      enabledBy: 'organization',
+      siteValue: null,
+      organizationValue: true,
+    });
+    expect(
+      resolveReleaseFlag(def({ siteDefault: true }), inputs({ ...released, organizationValues: { demo: false } })),
+    ).toMatchObject({ enabled: false, enabledBy: 'organization' });
+  });
+
+  it("the site's own choice beats the organization default", () => {
+    expect(
+      resolveReleaseFlag(def(), inputs({ ...released, siteValues: { demo: false }, organizationValues: { demo: true } })),
+    ).toMatchObject({ enabled: false, enabledBy: 'site', organizationValue: true });
+  });
+
+  it('an organization cannot enable a flag that is not released', () => {
+    expect(resolveReleaseFlag(def(), inputs({ organizationValues: { demo: true } }))).toMatchObject({
+      released: false,
+      enabled: false,
+      enabledBy: 'release',
+    });
+  });
+
+  it('ignores organization values for legacy switches and garbage', () => {
+    const legacy = def({ stage: 'ga', siteSetting: { key: 'contentOs', field: 'mcp' } });
+    expect(resolveReleaseFlag(legacy, inputs({ organizationValues: { demo: true } }))).toMatchObject({
+      enabled: false,
+      enabledBy: 'site-default',
+      organizationValue: null,
+    });
+    expect(resolveReleaseFlag(def(), inputs({ ...released, organizationValues: { demo: 'on' } }))).toMatchObject({
+      enabledBy: 'site-default',
+      organizationValue: null,
+    });
+  });
+
+  // Property: the organization layer only ever fills the gap between a site
+  // that never chose and the flag's siteDefault.
+  it('never widens the release gate nor overrides a site choice (property)', () => {
+    const optBool = fc.option(fc.boolean(), { nil: undefined });
+    fc.assert(
+      fc.property(
+        fc.constantFrom<ReleaseStage>('dark', 'beta', 'ga'),
+        fc.boolean(),
+        fc.boolean(),
+        optBool,
+        optBool,
+        optBool,
+        (stage, siteDefault, legacy, manifestValue, siteValue, orgValue) => {
+          const flag = def({ stage, siteDefault, ...(legacy ? { siteSetting: { key: 'contentOs', field: 'x' } } : {}) });
+          const base = inputs({
+            manifestFlags: manifestValue === undefined ? null : { demo: manifestValue },
+            siteValues: siteValue === undefined ? {} : { demo: siteValue },
+          });
+          const without = resolveReleaseFlag(flag, base);
+          const withOrg = resolveReleaseFlag(flag, {
+            ...base,
+            organizationValues: orgValue === undefined ? {} : { demo: orgValue },
+          });
+          expect(withOrg.released).toBe(without.released);
+          if (!withOrg.released) expect(withOrg.enabled).toBe(false);
+          if (siteValue !== undefined || legacy || orgValue === undefined) {
+            expect(withOrg.enabled).toBe(without.enabled);
+          } else if (withOrg.released) {
+            expect(withOrg).toMatchObject({ enabled: orgValue, enabledBy: 'organization' });
+          }
+        },
+      ),
+    );
+  });
+});
+
 describe('parseReleaseFlagOverrides', () => {
   const known = defineReleaseFlags([def({ key: 'alpha' }), def({ key: 'beta.two' })]);
 

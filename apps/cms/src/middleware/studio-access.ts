@@ -21,6 +21,7 @@ const PUBLIC_AUTH_PATHS = new Set([
   '/api/v1/auth/resend-verification',
   '/api/v1/auth/forgot-password',
   '/api/v1/auth/reset-password',
+  '/api/v1/auth/accept-invite',
   '/api/v1/auth/password-policy',
   '/api/v1/auth/refresh',
   '/api/v1/auth/logout',
@@ -31,12 +32,18 @@ const PUBLIC_AUTH_PATHS = new Set([
 
 export const STUDIO_ACCESS_PATH_PREFIXES = [
   '/api/v1/access',
+  '/api/v1/activitypub',
   '/api/v1/admin',
   '/api/v1/agent',
   '/api/v1/api-keys',
   '/api/v1/collections',
+  '/api/v1/comments',
+  // Studio home dashboard layout (#691) — Studio-only surface.
+  '/api/v1/dashboard',
   '/api/v1/domains',
   '/api/v1/extensions',
+  // Members admin (epic #672); the member-facing Portal is `/api/v1/portal`.
+  '/api/v1/members',
   // Admin switch for the live OpenAPI document (#745). Prefix-matched on
   // `/openapi/…` only — `/api/v1/openapi.json` is NOT under it, so the
   // document itself stays reachable by the realms the site allows.

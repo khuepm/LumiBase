@@ -13,6 +13,7 @@ on:
       - 'packages/ui/**'
       - 'scripts/check-logical-css.mjs'
       - '.github/workflows/studio-rtl-e2e.yml'
+      - '.github/e2e-tools/**'
   push:
     branches:
       - main
@@ -29,7 +30,6 @@ concurrency:
 
 env:
   NODE_VERSION: 24
-  PLAYWRIGHT_VERSION: 1.63.0
 
 jobs:
   rtl-layout:
@@ -41,7 +41,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
@@ -62,12 +62,14 @@ jobs:
         run: pnpm logical-css:check
 
       # Playwright is not a workspace dependency; the e2e script resolves it
-      # with require(), so a global install on NODE_PATH is enough.
+      # with require(), so putting it on NODE_PATH is enough. It is installed
+      # from .github/e2e-tools/package-lock.json with `npm ci`, so the package
+      # is pinned by hash (Scorecard PinnedDependencies), not by version alone.
       - name: Install Playwright + Chromium
         run: |
-          npm install --global "playwright@${PLAYWRIGHT_VERSION}"
-          npx --yes "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium
-          echo "NODE_PATH=$(npm root --global)" >> "$GITHUB_ENV"
+          npm ci --prefix .github/e2e-tools --ignore-scripts --no-audit --no-fund
+          .github/e2e-tools/node_modules/.bin/playwright install --with-deps chromium
+          echo "NODE_PATH=$GITHUB_WORKSPACE/.github/e2e-tools/node_modules" >> "$GITHUB_ENV"
 
       - name: RTL layout e2e (Arabic)
         working-directory: apps/studio

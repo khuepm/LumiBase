@@ -64,10 +64,20 @@ export interface VersionRow {
   updatedAt: Date;
 }
 
-/** Minimal item access the version service needs — satisfied by ItemService. */
+/**
+ * Minimal item access the version service needs — satisfied by ItemService.
+ *
+ * A version is a draft of an item, so every operation is authorised against
+ * that item exactly like the CRUD path: reads need item-level `read` (and
+ * version data is field-masked), writes need item-level `update` (and may only
+ * touch fields the caller can write). The version table itself carries no ACL.
+ */
 export interface ItemAccess {
   detail(collection: string, id: string): Promise<{ data: Record<string, unknown> } | Record<string, unknown>>;
   patch(collection: string, id: string, patch: { data: Record<string, unknown> }): Promise<unknown>;
+  assertItemAccess(collection: string, id: string, action: 'read' | 'update'): Promise<void>;
+  assertWritableData(collection: string, data: Record<string, unknown>): Promise<void>;
+  maskDataForRead(collection: string, data: Record<string, unknown>): Promise<Record<string, unknown>>;
 }
 
 interface Deps {
@@ -108,10 +118,30 @@ export class ContentVersionService {
         ),
       )) as VersionRow[];
     const mainHash = hashData(await this.mainData(collection, itemId));
-    return rows.map((r) => ({ ...r, mainChanged: r.hash !== mainHash }));
+    return Promise.all(
+      rows.map(async (r) => ({
+        ...r,
+        data: await this.deps.items.maskDataForRead(collection, r.data ?? {}),
+        mainChanged: r.hash !== mainHash,
+      })),
+    );
   }
 
+  /** Read a version; requires item-level `read`, data is field-masked. */
   async get(collection: string, itemId: string, key: string): Promise<VersionRow | null> {
+    const row = await this.getRaw(collection, itemId, key, 'read');
+    if (!row) return null;
+    return { ...row, data: await this.deps.items.maskDataForRead(collection, row.data ?? {}) };
+  }
+
+  /** Unmasked row after an item-level access check — internal use only. */
+  private async getRaw(
+    collection: string,
+    itemId: string,
+    key: string,
+    action: 'read' | 'update',
+  ): Promise<VersionRow | null> {
+    await this.deps.items.assertItemAccess(collection, itemId, action);
     const collId = await this.collectionId(collection);
     const [row] = await this.deps.db
       .select()
@@ -130,7 +160,8 @@ export class ContentVersionService {
 
   async create(collection: string, itemId: string, key: string, name: string): Promise<VersionRow> {
     const collId = await this.collectionId(collection);
-    const existing = await this.get(collection, itemId, key);
+    // Branching an item is a write on it, not a read.
+    const existing = await this.getRaw(collection, itemId, key, 'update');
     if (existing) throw new ContentVersionError('VERSION_EXISTS', `Version "${key}" already exists.`, 409);
     const data = await this.mainData(collection, itemId);
     const [row] = await this.deps.db
@@ -155,6 +186,8 @@ export class ContentVersionService {
     key: string,
     patch: { data?: Record<string, unknown>; name?: string },
   ): Promise<VersionRow> {
+    await this.deps.items.assertItemAccess(collection, itemId, 'update');
+    if (patch.data !== undefined) await this.deps.items.assertWritableData(collection, patch.data);
     const collId = await this.collectionId(collection);
     const set: Record<string, unknown> = { updatedAt: new Date() };
     if (patch.data !== undefined) set.data = patch.data;
@@ -176,6 +209,7 @@ export class ContentVersionService {
   }
 
   async remove(collection: string, itemId: string, key: string): Promise<void> {
+    await this.deps.items.assertItemAccess(collection, itemId, 'update');
     const collId = await this.collectionId(collection);
     const deleted = await this.deps.db
       .delete(contentVersions)
@@ -212,7 +246,8 @@ export class ContentVersionService {
     itemId: string,
     key: string,
   ): Promise<{ item: unknown; mainDiverged: boolean }> {
-    const version = await this.get(collection, itemId, key);
+    // Unmasked: patch() re-checks item-level `update` and per-field write rules.
+    const version = await this.getRaw(collection, itemId, key, 'update');
     if (!version) throw new ContentVersionError('NOT_FOUND', `Version "${key}" not found.`, 404);
     const mainDiverged = version.hash !== hashData(await this.mainData(collection, itemId));
     const item = await this.deps.items.patch(collection, itemId, { data: version.data });

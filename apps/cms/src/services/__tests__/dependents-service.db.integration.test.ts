@@ -140,8 +140,9 @@ describe.skipIf(!hasDbIntegrationUrl)('DependentsService — DB integration', ()
       { siteId: SITE_B, collectionId: bComments, name: 'article', type: 'string', interface: 'input' },
     ]);
     await db.insert(relations).values({ siteId: SITE_B, manyCollection: 'comments', manyField: 'article', oneCollection: 'articles', type: 'm2o', onDelete: 'restrict' });
-    const itemB = new ItemService({ db, siteId: SITE_B });
-    await itemB.create('comments', { data: { body: 'cross', article: articleId } });
+    // Written directly: the item API refuses a reference to another site's item
+    // (B241), but rows written before that check, or by other tools, may exist.
+    await db.insert(items).values({ siteId: SITE_B, collectionId: bComments, status: 'draft', data: { body: 'cross', article: articleId } });
 
     try {
       // Site A only sees its own 2 comments — never site B's cross-referencing one.

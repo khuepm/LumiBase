@@ -1,12 +1,12 @@
 ---
 title: Caching
 description: Edge HTTP cache, application CacheProvider, and cache-penetration defences
-version: 10
-lastUpdated: 2026-11-18T04:25:25.638Z
+version: 13
+lastUpdated: 2026-11-29T15:16:57.597Z
 sourceLang: en
-contentHash: 223bc6999f6ddd0d
-codeVerified: 2026-11-18T04:25:25.638Z
-codeVerifiedHash: 223bc6999f6ddd0d
+contentHash: cd9f5d1442479d09
+codeVerified: 2026-11-29T15:16:57.597Z
+codeVerifiedHash: cd9f5d1442479d09
 codeVerifiedClaims: 18
 ---
 
@@ -40,7 +40,7 @@ Purging by tag is one call however many URLs are affected, and it reaches copies
 
 The fallback is why the URL index exists at all. Where tag purge works, the index is redundant; where it does not, it is the whole mechanism.
 
-The URL recorded there is the **canonical** edge key, not the raw request URL: only `locale`, `lang`, `provenance=true` and `preview=true` (or `draft=true`, stored as `preview=true`) survive, in that order. Any other query parameter is dropped before `edgeCache.match/put`, so `?utm_source=…` or `?r=<random>` neither creates a new edge copy nor pushes real page URLs out of the 200-entry index.
+The URL recorded there is the **canonical** edge key, not the raw request URL: only `locale`, `lang`, `provenance=true` and `preview=true` (or `draft=true`, stored as `preview=true`) survive, in that order. Any other query parameter is dropped before `edgeCache.match/put`, so `?utm_source=…` or `?r=<random>` neither creates a new edge copy nor pushes real page URLs out of the 200-entry index. A preview read (`preview=true` or `draft=true`) never touches the edge: it skips `edgeCache.match/put` and the application cache and answers `Cache-Control: no-store`, so a just-saved page shows at once and the preview response never becomes a shared copy.
 
 A `304 Not Modified` is never written to the edge. It answers one client's conditional request, and the edge key carries no request headers, so a stored 304 would be served with an empty body to the next client that has nothing cached. An edge hit answers `If-None-Match` itself by comparing it with the stored copy's `ETag`.
 
@@ -70,6 +70,17 @@ The store is module-level and bounded (256 entries, 5s TTL). Both matter: a per-
 
 **Request-bound policies are not served from the cache.** A policy with an IP allow/deny list or a validity window (`ip_allow`, `ip_deny`, `valid_from`, `valid_until`, or the same keys in `rules`) is active or not depending on the request's ip and clock. When any candidate policy of a principal has such a guard, the cached entry only records that fact, and the bundle is compiled for each request. Unguarded principals keep the cached path. On a local pg17 run of `apps/cms/eval/permission-cache/bench.ts` (500 resolutions, 3 runs, in-process cache), a cached resolution took p95 2.0–2.8 ms, an uncached one 22.8–31.9 ms, and an IP-guarded one 8.1–10.0 ms.
 
+
+### Personalised pages
+
+When a site has audiences ([Personalisation](./personalisation.md)), the
+delivery page route resolves the audience before any layer and keys every
+layer by it: the edge URL gets `__aud=<key>`, the app-cache key and the `ETag`
+include it, and `Vary` lists the headers it depends on. The number of copies
+is bounded by the number of audiences plus one, never by the raw request
+attributes. Audience and variant writes drop the cached audience list and
+purge the site's `deliver:<site>` tag.
+
 ## Media URLs and the `immutable` promise
 
 `Cache-Control: immutable` is a promise that cannot be withdrawn. Once a browser has stored the response, no purge reaches it — not a CDN purge, not `POST /api/v1/utils/cache/purge`, not a redeploy. The promise is only truthful when the **URL** is a function of the **content**, so that changed bytes are reached through a different URL.
@@ -78,9 +89,20 @@ The store is module-level and bounded (256 entries, 5s TTL). Both matter: a per-
 
 | URL | `Cache-Control` |
 |-----|-----------------|
-| `/api/v1/media/logo.png` | `public, max-age=300, must-revalidate` |
-| `/api/v1/media/logo.png?v=<contentHash>` (pin matches stored bytes) | `public, max-age=31536000, immutable` |
-| `/api/v1/media/logo.png?v=<stale>` (pin does not match) | `public, max-age=300, must-revalidate` |
+| `/api/v1/media/logo.png` | `<scope>, max-age=300, must-revalidate` |
+| `/api/v1/media/logo.png?v=<contentHash>` (pin matches stored bytes) | `<scope>, max-age=31536000, immutable` |
+| `/api/v1/media/logo.png?v=<stale>` (pin does not match) | `<scope>, max-age=300, must-revalidate` |
+
+`<scope>` decides who may store the response (#1012). Every media read checks
+`media:read` for the caller, so a shared cache or CDN may only keep bytes that
+any caller could have read:
+
+- `public`, with `Vary: X-Lumi-Site`, when the site's anonymous `public` role
+  grants `media:read` with no row rule. Public sites keep CDN caching, and the
+  site selector is part of the cache key.
+- `private` in every other case: no public access, a public grant limited by a
+  row rule, or a check that cannot be resolved. Only the caller's own browser
+  stores it.
 
 The fingerprint is written to storage metadata (`contentHash`) at upload time and returned as `version` in the upload response. A plain `GET` also reports it as `X-Lumi-Media-Version`, so a client can build the pinned URL without having seen the upload. Responses carry a weak `ETag` over the fingerprint and answer `If-None-Match` with `304`.
 

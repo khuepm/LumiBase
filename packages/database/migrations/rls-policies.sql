@@ -86,7 +86,7 @@ DECLARE
   tables text[] := ARRAY[
     'lumibase_collections', 'lumibase_fields', 'lumibase_relations',
     'lumibase_items', 'lumibase_revisions', 'lumibase_activity',
-    'lumibase_files', 'lumibase_file_versions', 'lumibase_folders', 'lumibase_presets', 'lumibase_translations',
+    'lumibase_files', 'lumibase_file_versions', 'lumibase_upload_sessions', 'lumibase_file_captions', 'lumibase_video_assets', 'lumibase_folders', 'lumibase_presets', 'lumibase_translations',
     'lumibase_settings', 'lumibase_webhooks', 'lumibase_extensions',
     'lumibase_email_layouts', 'lumibase_email_templates', 'lumibase_push_subscriptions',
     'lumibase_roles', 'lumibase_policies', 'lumibase_user_policies',
@@ -106,6 +106,11 @@ DECLARE
     -- Git integration (GitHub / GitLab) — site-isolated.
     'lumibase_git_integrations', 'lumibase_git_pull_requests', 'lumibase_git_ci_runs',
     'lumibase_git_webhook_events', 'lumibase_git_preview_envs', 'lumibase_git_provenance',
+    -- Chat agent (#711): Slack / signed-webhook integrations, user links, events.
+    'lumibase_chat_integrations', 'lumibase_chat_user_links', 'lumibase_chat_events',
+    -- Backend template catalog (#902): private drafts and immutable revisions.
+    'lumibase_backend_templates', 'lumibase_backend_template_revisions', 'lumibase_backend_template_plans',
+    'lumibase_backend_template_installations',
     -- Flow engine (visual-flow-builder + high-load async runs).
     'lumibase_flows', 'lumibase_flow_runs',
     -- Draft review profiles, runs and feedback (Jev J05, site-isolated). The
@@ -122,6 +127,11 @@ DECLARE
     -- Background collection imports (#726). Requests read/write their own site;
     -- the resume tick claims jobs across sites on the system connection.
     'lumibase_import_jobs', 'lumibase_import_chunks',
+    -- Studio home dashboard layouts (#691).
+    'lumibase_dashboard_layouts',
+    -- Item co-editing (#854): document state and pending updates. Requests
+    -- read/write their own site only; nothing reads them across sites.
+    'lumibase_coedit_documents', 'lumibase_coedit_updates',
     -- Presigned upload claims (#993). Presign and register run on the request
     -- connection; the signed PUT (no tenant middleware) and the orphan sweep use
     -- the system connection, scoped by site_id.
@@ -129,6 +139,20 @@ DECLARE
     -- Locale generator (#714): jobs + review queue. Requests read/write their
     -- own site; the resume tick claims jobs across sites on the system connection.
     'lumibase_locale_generation_jobs', 'lumibase_translation_suggestions',
+    -- Memberships & newsletters (epic #672). Requests read/write their own
+    -- site; the members tick (newsletter batches, sequence steps, DKIM
+    -- rotation) claims work across sites on the system connection.
+    -- ActivityPub (#724): admin + public routes scope to their site; the
+    -- delivery tick reads across sites on the system connection, by site_id.
+    'lumibase_ap_settings', 'lumibase_ap_followers', 'lumibase_ap_objects',
+    'lumibase_ap_activities', 'lumibase_ap_deliveries',
+    -- Reader comments (#725): requests read/write their own site only.
+    'lumibase_comment_settings', 'lumibase_comments',
+    'lumibase_member_settings', 'lumibase_member_tiers', 'lumibase_members',
+    'lumibase_member_newsletters', 'lumibase_member_login_tokens',
+    'lumibase_member_segments', 'lumibase_newsletters', 'lumibase_newsletter_sends',
+    'lumibase_newsletter_deliveries', 'lumibase_email_sequences',
+    'lumibase_sequence_enrollments', 'lumibase_sending_domains',
     -- Activation milestones (site-isolated). Requests read/write their own
     -- site; the telemetry tick reads across sites on the system connection.
     'lumibase_activation_milestones',
@@ -140,7 +164,16 @@ DECLARE
     'lumibase_agent_tool_secrets',
     -- Preview tokens (#679, site-isolated). Minted and read per site; the
     -- delivery read learns the site from the URL, never from the token.
-    'lumibase_preview_secrets'
+    'lumibase_preview_secrets',
+    -- Content Environments (#853). lumibase_environments and its merge runs
+    -- belong to the ORIGIN site (it lists, deletes and promotes them); lineage
+    -- rows belong to the environment's child site. The fork/resume tick works
+    -- across sites on the system connection.
+    'lumibase_environments', 'lumibase_environment_merge_runs', 'lumibase_environment_lineage',
+    -- Personalisation (#762): audiences, variants and the exposure rollup.
+    'lumibase_audiences', 'lumibase_content_variants', 'lumibase_variant_exposures',
+    -- A/B experiments (#763): experiments, arms and per-visitor participation.
+    'lumibase_experiments', 'lumibase_experiment_arms', 'lumibase_experiment_participants'
   ];
 BEGIN
   FOREACH tbl IN ARRAY tables LOOP

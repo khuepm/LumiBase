@@ -1,3 +1,4 @@
+import { MemoryCacheProvider } from '@lumibase/runtime';
 import { sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
@@ -46,7 +47,16 @@ const SITE = 'site_582_ctx';
 const OTHER_SITE = 'site_582_other';
 const ADMIN = 'usr_582_admin';
 const ADMIN_ROLE = 'role_582_admin';
-const ENV = { LLM_PROVIDER: 'openai', OPENAI_API_KEY: 'sk-test-582-canary-not-a-key' };
+// The window under test is the 20-message history cap (#582), on the stock
+// configuration (no LLM_CONTEXT_WINDOW_TOKENS). The default model's window must
+// leave room for the system prompt, the whole tool catalogue and 20 history
+// messages: under the old flat 32k default the catalogue alone took ~28 KB and
+// silently trimmed this history (byte-budget trimming itself is covered by
+// llm-context-budget.test.ts).
+const ENV = {
+  LLM_PROVIDER: 'openai',
+  OPENAI_API_KEY: 'sk-test-582-canary-not-a-key',
+};
 
 interface SentBody {
   messages: Array<{ role: string; content: string }>;
@@ -134,7 +144,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#582 Copilot context window — DB integr
       c.set('db', db);
       c.set('siteId', SITE);
       c.set('auth', auth);
-      c.set('runtime', {} as never);
+      c.set('runtime', { cache: new MemoryCacheProvider() } as never);
       await next();
     });
     hono.route('/ai', aiRouter);
@@ -204,7 +214,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#582 Copilot context window — DB integr
       message: 'LATEST-582 async',
       principal: { type: 'user', siteId: SITE, userId: ADMIN },
       userId: ADMIN,
-    }, undefined, ENV);
+    }, undefined, ENV, new MemoryCacheProvider());
     expect(sent).toHaveLength(1);
     assertWindow(sent[0]!, 'LATEST-582 async');
     const [row] = await db.select().from(flowRuns).where(eq(flowRuns.id, run.id));
