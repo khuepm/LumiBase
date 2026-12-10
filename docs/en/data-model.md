@@ -1,17 +1,10 @@
 ---
-version: 42
-lastUpdated: 2026-12-08T06:26:03.638Z
+version: 43
+lastUpdated: 2026-12-10T16:42:28.046Z
 sourceLang: en
-contentHash: 457f3e52cd040c4e
-codeVerified: 2026-12-08T06:26:03.638Z
-codeVerifiedHash: 457f3e52cd040c4e
-codeVerifiedClaims: 22
-version: 27
-lastUpdated: 2026-11-19T04:12:34.474Z
-sourceLang: en
-contentHash: cf32d06eb369aef7
-codeVerified: 2026-11-19T04:12:34.474Z
-codeVerifiedHash: cf32d06eb369aef7
+contentHash: 6126c7f756c38bf0
+codeVerified: 2026-12-10T16:42:28.046Z
+codeVerifiedHash: 6126c7f756c38bf0
 codeVerifiedClaims: 22
 ---
 
@@ -92,7 +85,7 @@ Unique indexes: `users_external_id_unique`, `users_is_bootstrap_unique` (partial
 
 **Email identity policy (migration `0027`).** The instance tier lives in `system_state.email_identity_mode` (`exact` | `root`, default `exact`; existing instances are backfilled to `exact`, so nothing changes on upgrade). Every writer — routes, SCIM, setup, seeds, an older app version — gets the same derived columns because triggers compute them: `lumibase_users_email_identity()` on `users` (reads the singleton `FOR SHARE`), `lumibase_user_sites_identity_key()` on `user_sites` (reads the site `FOR SHARE`) and `lumibase_users_rekey_memberships()` after an email change. The guarded change endpoint holds `FOR UPDATE` on the same rows, so a row is never keyed under a stale policy. See [User management](./security/user-management.md) and `/api/v1/admin/email-identity` in the API spec.
 
-**Release manifest (migration `0041`).** `release_manifests` is a singleton table (`id = 'current'`, CHECK-enforced) with `issued_at_ms` (bigint) and `manifest` (jsonb: the envelope as received, the verified `flags`, `issuedAt`, `acceptedAt`, `source` `push` | `pull`, `acceptedBy`). It holds the last signed release manifest the deployment accepted, written only after Ed25519 verification by an upsert that applies only when `issued_at_ms` is strictly greater. It has no `site_id`: release gates belong to the deployment. It is a separate table rather than a `system_state` column because Drizzle lists every declared column in an INSERT, so a new `system_state` column would break the startup INSERT of an image running on the previous schema. Per-site choices live in `settings` under key `release.flags`. See [Release flags](./features/release-flags.md).
+**Release manifest (migration `0043`).** `release_manifests` is a singleton table (`id = 'current'`, CHECK-enforced) with `issued_at_ms` (bigint) and `manifest` (jsonb: the envelope as received, the verified `flags`, `issuedAt`, `acceptedAt`, `source` `push` | `pull`, `acceptedBy`). It holds the last signed release manifest the deployment accepted, written only after Ed25519 verification by an upsert that applies only when `issued_at_ms` is strictly greater. It has no `site_id`: release gates belong to the deployment. It is a separate table rather than a `system_state` column because Drizzle lists every declared column in an INSERT, so a new `system_state` column would break the startup INSERT of an image running on the previous schema. Per-site choices live in `settings` under key `release.flags`. See [Release flags](./features/release-flags.md).
 
 ### `teams` / `team_members`
 - `teams`: `id`, `siteId`, `name`, `description`.
@@ -287,7 +280,7 @@ SDK generation uses this manifest to emit base collection interfaces and `Collec
 - Rotating, revocable session-renewal tokens. Reuse of a revoked row revokes the whole `familyId` (theft detection). Swept on the hourly cron once expired. See [`security/user-management.md`](./security/user-management.md) §4d.
 - `amr` records the authentication methods the login proved (`["pwd","totp"]`, `["webauthn"]`, …) and is copied to every rotation, so `/auth/refresh` keeps `tfaVerified` for a second-factor session (#987). NULL for single-factor logins and for families minted before `0044`. See §4f of the same guide.
 
-### `user_passkeys` (migration `0031`, physical `lumibase_user_passkeys`)
+### `user_passkeys` (migration `0032`, physical `lumibase_user_passkeys`)
 - `id` (nanoid), `userId`, `credentialId` (base64url, unique), `publicKey` (COSE public key), `counter`, `transports`, `aaguid`, `name`, `deviceType`, `backedUp`, `rpId`, `createdAt`, `lastUsedAt`, `updatedAt`.
 - Identity-scoped like `lumibase_user_totp_credentials`: keyed by `user_id`, no `site_id`, not under RLS — a passkey belongs to an RP ID (domain), not to a site. Nothing secret is stored. See [`security/passkeys.md`](./security/passkeys.md).
 
@@ -353,7 +346,7 @@ When seeding local/staging/prod, seed system collection permissions explicitly. 
 ### `presets` (bookmark + view state)
 - `id`, `siteId`, `bookmark` text nullable, `collection`, `userId?`, `roleId?`, `layout` (`tabular`/`cards`/`kanban`/`calendar`/`map`), `layoutQuery jsonb`, `layoutOptions jsonb`, `search`, `filter jsonb`, `icon`, `color`, `refreshInterval`.
 
-### `dashboard_layouts` (migration `0044`, physical `lumibase_dashboard_layouts`)
+### `dashboard_layouts` (migration `0056`, physical `lumibase_dashboard_layouts`)
 - `id`, `siteId`, `userId?` (null = the site default), `layout jsonb` (`DashboardLayout` from `@lumibase/contracts`), `updatedBy?`, `createdAt`, `updatedAt`. One row per `(siteId, userId)` and one site default per site (two partial unique indexes). RLS-scoped by `site_id`.
 
 ### `translations` (UI strings + content)
@@ -527,11 +520,11 @@ All three are `site_id`-scoped with `site_isolation` RLS. See `docs/en/features/
 - Per-site trusted external JWT issuer. **Public config only — no secrets** (signatures verify against the issuer's JWKS). `id`, `siteId` (FK sites, cascade), `issuer` (matches the `iss` claim), `jwksUri`/`discoveryUrl` (one required), `audience` (jsonb: string|string[]), `algorithms` (jsonb: asymmetric allowlist), `claimMapping` (jsonb: `{ email, roles, siteId?, externalId? }`), `roleMapping` (jsonb: `{ "<claim role>": { roleId|systemKey } }`), `defaultRoleId`, `jitProvisioning`, `clockSkewSeconds`, `enabled`, `createdAt`, `updatedAt`.
 - Unique `(siteId, issuer)`; index `(siteId, enabled)`. Migration: `0000_lumibase_init` (consolidated). See [security/external-jwt-auth.md](./security/external-jwt-auth.md).
 
-### `user_identities` (`social-auth.ts`, migration `0032`)
+### `user_identities` (`social-auth.ts`, migration `0033`)
 - External login identities linked to an account: `id`, `userId` (FK users, cascade), `issuer`, `subject`, `emailAtLink`, `createdAt`. Unique `(issuer, subject)`; index on `user_id`.
-- **Identity-global** like `users` — no `site_id`, not under RLS; site access stays in `user_sites`. Migration `0032` backfills every `users.external_id` under issuer `urn:lumibase:external-id`. See [security/social-login.md](./security/social-login.md).
+- **Identity-global** like `users` — no `site_id`, not under RLS; site access stays in `user_sites`. Migration `0033` backfills every `users.external_id` under issuer `urn:lumibase:external-id`. See [security/social-login.md](./security/social-login.md).
 
-### `social_auth_providers` (`social-auth.ts`, migration `0032`)
+### `social_auth_providers` (`social-auth.ts`, migration `0033`)
 - Per-site Google / Apple / GitHub configuration: `id`, `siteId` (FK sites, cascade), `provider`, `enabled`, `clientId`, `clientSecretCiphertext`, `appleTeamId`, `appleKeyId`, `applePrivateKeyCiphertext`, `allowedRedirectUris` (jsonb), `createdAt`, `updatedAt`. Unique `(siteId, provider)`; RLS `site_isolation`.
 - Secrets are KeyProvider AES-GCM envelopes bound to site + provider, never plaintext and never returned by the API.
 
