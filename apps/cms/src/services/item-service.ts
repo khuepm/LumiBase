@@ -594,7 +594,6 @@ function castOrThrow(raw: unknown, kind: CastKind, key: string, op: string): SQL
   }
 }
 
-/** `_in` / `_nin` take an array; anything else is a client error, not a SQL error. */
 /**
  * Most values one `_in` / `_nin` filter list may hold. Each value is a bound
  * parameter (PostgreSQL takes at most 65,535 per statement) and a caller-chosen
@@ -609,6 +608,7 @@ function assertInListSize(raw: readonly unknown[], op: string): void {
   }
 }
 
+/** `_in` / `_nin` take an array; anything else is a client error, not a SQL error. */
 function asFilterArray(raw: unknown, op: string): unknown[] {
   if (!Array.isArray(raw)) throw new ItemServiceError('INVALID_FILTER', `Operator "${op}" expects an array.`);
   assertInListSize(raw, op);
@@ -3038,13 +3038,6 @@ export class ItemService {
     }
   }
 
-  /**
-   * Remove an item from the search index after soft-delete.
-   * Uses QueueProvider to enqueue a `search:remove` job on the `content-indexing` queue.
-   * Falls back to direct SearchProvider.delete() if the queue is unavailable or
-   * has no producer binding (B131).
-   * Errors are logged but never block the main operation.
-   */
   /** One `retrieval:reconcile` job per collection and 100 ids (`MAX_RECONCILE_BATCH`) of a bulk write. */
   private async enqueueRetrievalBatch(batch: Map<string, string[]> | null): Promise<void> {
     if (!batch || !queueAccepts(this.deps.queue, 'content-indexing')) return;
@@ -3070,6 +3063,13 @@ export class ItemService {
     }
   }
 
+  /**
+   * Remove an item from the search index after soft-delete.
+   * Uses QueueProvider to enqueue a `search:remove` job on the `content-indexing` queue.
+   * Falls back to direct SearchProvider.delete() if the queue is unavailable or
+   * has no producer binding (B131).
+   * Errors are logged but never block the main operation.
+   */
   private async deindexItem(collectionName: string, id: string): Promise<void> {
     try {
       if (queueAccepts(this.deps.queue, 'content-indexing')) {

@@ -13,14 +13,14 @@ import {
 } from './services/content-indexing-worker';
 import { MAX_RECONCILE_BATCH } from './services/retrieval-index';
 import { retrievalEngine, retrievalIndexEnabled, retrievalIndexerFor } from './services/retrieval-indexer';
-
-/** Retrieval chunk-index settings already applied in this isolate. */
-const configuredRetrievalIndexes = new Set<string>();
 import {
   REVALIDATION_DISPATCH_QUEUE,
   registerRevalidationWorker,
   type RevalidationDispatchJob,
 } from './services/content-invalidation';
+
+/** Retrieval chunk-index settings already applied in this isolate. */
+const configuredRetrievalIndexes = new Set<string>();
 
 /**
  * Cloudflare Workers consumers for the content side-effect queues (B131).

@@ -235,6 +235,11 @@ export class PgVectorStore {
         // heap order, which hidden rows change (paired-corpus control, R01).
         .orderBy(distance, retrievalChunks.id)
         .limit(q.limit);
+      // Inside a request transaction this is a savepoint, and SET LOCAL lasts
+      // until the OUTER transaction ends: restore the planner settings so the
+      // rest of the request does not run without index scans.
+      if (exact) await tx.execute(sql`SET LOCAL enable_indexscan TO DEFAULT`);
+      else if (iterative) await tx.execute(sql`SET LOCAL hnsw.iterative_scan TO DEFAULT`);
       return rows.map((r) => ({ ...r, score: Number(r.score) }));
     });
   }
