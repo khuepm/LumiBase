@@ -13,6 +13,7 @@ import type { CacheProvider } from '@lumibase/runtime';
 import { and, eq } from 'drizzle-orm';
 import { apiKeyExpiry, createPlaintextToken } from './api-key-token';
 import { PermissionService } from './permission-service';
+import { removeSiteMembership } from './site-membership-removal';
 import { inviteRefusalMessage, inviteUserToSite } from '../modules/email-identity/invite';
 
 /**
@@ -214,9 +215,7 @@ export class AccessService {
   }
 
   async removeUser(id: string) {
-    await this.deps.db
-      .delete(userSites)
-      .where(and(eq(userSites.siteId, this.deps.siteId), eq(userSites.userId, id)));
+    await removeSiteMembership(this.deps.db, this.deps.siteId, id, this.deps.userId ?? null);
     await this.bumpPermissions();
     return { deleted: true, id };
   }
