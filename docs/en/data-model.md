@@ -1,10 +1,10 @@
 ---
-version: 43
-lastUpdated: 2026-12-10T16:42:28.046Z
+version: 44
+lastUpdated: 2026-12-10T17:38:54.531Z
 sourceLang: en
-contentHash: 6126c7f756c38bf0
-codeVerified: 2026-12-10T16:42:28.046Z
-codeVerifiedHash: 6126c7f756c38bf0
+contentHash: 62abefb08d1f7f52
+codeVerified: 2026-12-10T17:38:54.531Z
+codeVerifiedHash: 62abefb08d1f7f52
 codeVerifiedClaims: 22
 ---
 
@@ -374,7 +374,7 @@ When seeding local/staging/prod, seed system collection permissions explicitly. 
 | `manifest` | jsonb |
 | `capabilities` | jsonb | granted subset of manifest |
 | `installedBy`, `installedAt` |
-| **Marketplace fields (POST-GA5)**: `signature`, `signatureAlg` (`ed25519`/`rsa-pss-sha256`), `publisherKeyId`, `publisher`, `marketplaceSlug`, `publishedAt`, `bundleSha256` |
+| **Marketplace fields (POST-GA5)**: `signature`, `signatureAlg` (`ed25519`/`ed25519+ml-dsa-65`/`rsa-pss-sha256`), `publisherKeyId`, `publisher`, `marketplaceSlug`, `publishedAt`, `bundleSha256` |
 
 Indexes: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`.
 

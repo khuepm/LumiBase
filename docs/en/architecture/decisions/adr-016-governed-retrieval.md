@@ -1,10 +1,10 @@
 ---
-version: 6
+version: 7
 sourceLang: en
-lastUpdated: 2026-11-26T06:00:33.803Z
-contentHash: cf16e470486c2591
-codeVerified: 2026-11-26T06:00:33.803Z
-codeVerifiedHash: cf16e470486c2591
+lastUpdated: 2026-12-10T16:47:55.685Z
+contentHash: a0291118260b4e8e
+codeVerified: 2026-12-10T17:51:30.622Z
+codeVerifiedHash: a0291118260b4e8e
 codeVerifiedClaims: 16
 ---
 
@@ -288,3 +288,9 @@ does not depend on any other implementation.
   authorization stay mandatory; choosing B does not remove R03's work.
 - B180 stays open until R06; Gate A only decides whether another engine is
   tried. R04 must enforce the approved B179 policy before sending real data.
+
+## Follow-up records
+
+- [R01 — contracts and infrastructure audit](./adr-016-r01.md): the approved B179 policy, the provider resolution contract and the leakage threat model.
+- [R06 — engine decision](./adr-016-r06.md): the evidence-driven engine choice; closes B180.
+- [Governed retrieval](../../features/governed-retrieval.md): what epic #1027 shipped and how to enable it.

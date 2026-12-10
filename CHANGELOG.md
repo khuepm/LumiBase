@@ -9,7 +9,11 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Added
+- **Hybrid post-quantum signatures for extension bundles (ADR-017).** New signature algorithm `ed25519+ml-dsa-65`: an Ed25519 and an ML-DSA-65 (FIPS 204) signature over the same bundle bytes, valid only when both verify. `lumibase-ext keygen --hybrid` writes a hybrid key pair and `lumibase-ext sign` signs with whatever the key file holds. A publisher key that carries an ML-DSA-65 half only verifies hybrid signatures, so the post-quantum half cannot be stripped. Accepted by `POST /extensions`, `PATCH /extensions/:id`, marketplace publish, the `publish_extension` MCP tool and the Studio publish form. No migration: the key and the signature fit the existing text columns. Existing Ed25519 keys and signatures are unaffected. `signature` on `POST /extensions` now allows 8192 characters (was 4096), and marketplace publish caps it at 8192.
+
+### Docs
+- **ADR-017 (Accepted): crypto-agility and post-quantum readiness.** Inventory of the cryptography in use, and the rules for moving it: every ciphertext and signature names its algorithm, a 256-bit floor for new symmetric keys, hybrid Ed25519 + ML-DSA signatures where LumiBase owns signer and verifier.
 
 ## [2.5.0] - 2026-12-09
 

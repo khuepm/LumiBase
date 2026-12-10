@@ -1,10 +1,10 @@
 ---
-version: 77
-lastUpdated: 2026-12-10T17:02:28.682Z
+version: 79
+lastUpdated: 2026-12-10T18:31:29.591Z
 sourceLang: en
-contentHash: 935dbcb83730beda
-codeVerified: 2026-12-10T17:02:28.682Z
-codeVerifiedHash: 935dbcb83730beda
+contentHash: 7546235628be8515
+codeVerified: 2026-12-10T18:31:29.591Z
+codeVerifiedHash: 7546235628be8515
 codeVerifiedClaims: 854
 ---
 
@@ -170,7 +170,8 @@ GET /api/v1/items/articles?filter[status][_eq]=published&filter[views][_gte]=100
 - Values are coerced: `true`/`false` → boolean, `null` → null, clean integers/decimals →
   number (leading-zero strings like `007` stay strings), everything else → string.
 - Array operators (`_in`, `_nin`, `_between`) accept comma-separated values:
-  `filter[status][_in]=published,scheduled`.
+  `filter[status][_in]=published,scheduled`. An `_in` / `_nin` list holds at most
+  1000 values; a longer one is refused with `400 INVALID_FILTER`.
 - Logical groups use an index segment: `filter[_and][0][status][_eq]=published`.
 
 **2. JSON form** — better for complex/programmatic filters and the SDK:
@@ -1765,7 +1766,8 @@ setup / on site-create by the reconciler. Sign bundles with the
 
 A direct `POST /extensions` (or `PATCH /extensions/:id` with a new bundle)
 carries the signature metadata in the body: `bundleSha256` (64 hex),
-`signature` (base64), `publisherKeyId` and `signatureAlg` (`ed25519`). It is
+`signature` (base64), `publisherKeyId` and `signatureAlg` (`ed25519`, or
+`ed25519+ml-dsa-65` for a hybrid publisher key — ADR-017). It is
 verified on install and stored on the row, and every later load verifies
 against it. A change to any of these fields re-verifies like a new bundle.
 Without them, a site under the `require` policy answers

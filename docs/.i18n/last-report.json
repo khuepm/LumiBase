@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-10T18:09:49.902Z",
+  "generatedAt": "2026-12-10T18:30:57.840Z",
   "mode": "preserve-only",
   "effectiveMode": "preserve-only",
   "engine": "claude",
@@ -8,7 +8,7 @@
     "translated": 0,
     "preserved": 0,
     "conflicts": 0,
-    "upToDate": 227,
+    "upToDate": 230,
     "planned": 2
   },
   "actions": [
@@ -398,6 +398,30 @@
     },
     {
       "rel": "architecture/decisions/adr-016-governed-retrieval.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
+      "rel": "architecture/decisions/adr-016-r01.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
+      "rel": "architecture/decisions/adr-016-r06.md",
       "type": "up-to-date",
       "reason": "in sync",
       "enLang": "en",
@@ -1610,6 +1634,18 @@
     },
     {
       "rel": "features/git-integration.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
+      "rel": "features/governed-retrieval.md",
       "type": "up-to-date",
       "reason": "in sync",
       "enLang": "en",

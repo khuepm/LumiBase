@@ -351,12 +351,16 @@ async function main() {
   const { registerContentIndexingWorker } = await import(
     './services/content-indexing-worker'
   );
+  const { retrievalIndexerFor } = await import('./services/retrieval-indexer');
+  const retrieval = retrievalIndexerFor({ db: rotatorDb, search: runtime.search, env: process.env, runtime });
   registerContentIndexingWorker({
     // Re-read the item before applying a snapshot, so a retried job cannot
     // resurrect a deleted item or overwrite a newer one (#857).
     db: rotatorDb,
     search: runtime.search,
     queue: runtime.queue,
+    // Retrieval chunk index (ADR-016), opt-in with LUMIBASE_RETRIEVAL_INDEX.
+    ...(retrieval ? { retrieval } : {}),
   });
 
   // ── ISR revalidation dispatch (high-load-cache-readiness task 9.4) ────────
