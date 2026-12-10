@@ -1,13 +1,12 @@
 ---
-version: 22
-lastUpdated: 2026-11-19T08:34:44.458Z
+version: 23
+lastUpdated: 2026-12-10T16:45:33.943Z
 sourceLang: en
-contentHash: 0d43631475d2ecb0
-codeVerified: 2026-11-19T08:34:44.458Z
-codeVerifiedHash: 4d7c0192b7b2fb0a
+codeVerified: 2026-12-10T16:45:33.943Z
+codeVerifiedHash: 61d26fb928d86431
 codeVerifiedClaims: 40
 translatedFrom: en
-sourceHash: 4d7c0192b7b2fb0a
+sourceHash: 61d26fb928d86431
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -27,7 +26,7 @@ LumiBase phơi bày **hai bề mặt MCP**, các tool site có quản trị dùn
 
 ## 1. HTTP MCP endpoint — `POST /api/v1/mcp`
 
-Nguồn: [`apps/cms/src/routes/mcp.ts`](../../../apps/cms/src/routes/mcp.ts), [`apps/cms/src/services/mcp-service.ts`](../../../apps/cms/src/services/mcp-service.ts).
+Nguồn: [`apps/cms/src/routes/mcp.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/routes/mcp.ts), [`apps/cms/src/services/mcp-service.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/services/mcp-service.ts).
 
 - **Transport:** Streamable HTTP — JSON-RPC 2.0 một request/một response. `GET /api/v1/mcp` trả `405 METHOD_NOT_ALLOWED` (không có server-initiated stream/SSE); client fallback plain request/response theo spec MCP.
 - **Protocol versions:** `2025-06-18` (default) và `2025-03-26`. `serverInfo = { name: 'lumibase-mcp', version: '1.0.0' }`.
@@ -53,7 +52,7 @@ Nguồn: [`apps/cms/src/routes/mcp.ts`](../../../apps/cms/src/routes/mcp.ts), [`
 
 ### Tool registry (động)
 
-Nguồn: [`apps/cms/src/services/tool-registry-service.ts`](../../../apps/cms/src/services/tool-registry-service.ts), bảng `agentTools` (`packages/database/src/schema/ai.ts`).
+Nguồn: [`apps/cms/src/services/tool-registry-service.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/services/tool-registry-service.ts), bảng `agentTools` (`packages/database/src/schema/ai.ts`).
 
 - Registry **gộp** core skills (từ harness `CORE_SKILLS`) + override DB (`agentTools` per-site).
 - Mỗi `AgentToolDefinition` có: `inputSchema`, `outputSchema`, `riskPolicy.level` (`safe | review_required | dangerous | blocked`), `rateLimit` (per-minute, per-run), `enabled`, `owner` (`core | db | …`), `extensionId?`.
@@ -64,13 +63,13 @@ Nguồn: [`apps/cms/src/services/tool-registry-service.ts`](../../../apps/cms/sr
 
 ## 2. Standalone MCP server — `@lumibase/mcp-server`
 
-Nguồn: [`packages/mcp-server/`](../../../packages/mcp-server/) (dựng trên `@modelcontextprotocol/sdk`; version lấy ở `package.json` của chính package — không pin lại ở đây để tránh thêm một chỗ trôi lệch).
+Nguồn: [`packages/mcp-server/`](https://github.com/khuepm/lumibase/tree/main/packages/mcp-server) (dựng trên `@modelcontextprotocol/sdk`; version lấy ở `package.json` của chính package — không pin lại ở đây để tránh thêm một chỗ trôi lệch).
 
 - **Transport:** Stdio (`StdioServerTransport`). Dành cho tích hợp editor cục bộ.
 - **Entry:** `packages/mcp-server/src/index.ts` — `new McpServer({ name: 'lumibase', ... })`, đăng ký collection/field/item tools, `connect(StdioServerTransport)`.
 - **Client:** `LumiBaseClient` — HTTP tới `/api/v1` với Bearer token + site header.
-- **Config:** [`docs/en/agent-setup/mcp-config.json`](../../en/agent-setup/mcp-config.json) — env `LUMIBASE_URL`, `LUMIBASE_SITE_ID`, `LUMIBASE_TOKEN`.
-- **Studio:** trang *Data model → Set up MCP for your IDE* (`/data-model/mcp-setup`) tạo API key riêng gắn role, sinh config cho Cursor/Claude Desktop/VS Code, và có mục **Try these prompts** — prompt mẫu copy được, chia nhóm Explore/Content/Schema/Operations, gắn nhãn `Read-only`/`Writes data`/`Admin role`, có bản tiếng Anh và tiếng Việt (nút chuyển ngôn ngữ, mặc định theo ngôn ngữ giao diện Studio). Danh sách ở [`apps/studio/src/modules/data-model/mcp-prompts.ts`](../../../apps/studio/src/modules/data-model/mcp-prompts.ts); mỗi prompt khai các tool nó dùng và test đối chiếu với tool mà server thật sự đăng ký.
+- **Config:** [`docs/en/agent-setup/mcp-config.json`](https://docs.lumibase.dev/en/agent-setup/mcp-config.json) — env `LUMIBASE_URL`, `LUMIBASE_SITE_ID`, `LUMIBASE_TOKEN`.
+- **Studio:** trang *Data model → Set up MCP for your IDE* (`/data-model/mcp-setup`) tạo API key riêng gắn role, sinh config cho Cursor/Claude Desktop/VS Code, và có mục **Try these prompts** — prompt mẫu copy được, chia nhóm Explore/Content/Schema/Operations, gắn nhãn `Read-only`/`Writes data`/`Admin role`, có bản tiếng Anh và tiếng Việt (nút chuyển ngôn ngữ, mặc định theo ngôn ngữ giao diện Studio). Danh sách ở [`apps/studio/src/modules/data-model/mcp-prompts.ts`](https://github.com/khuepm/lumibase/blob/main/apps/studio/src/modules/data-model/mcp-prompts.ts); mỗi prompt khai các tool nó dùng và test đối chiếu với tool mà server thật sự đăng ký.
 
 ### Thông tin xác thực organization (ADR-013)
 
@@ -115,7 +114,7 @@ Tool ghi organization luôn đi qua HTTP endpoint có quản trị, kể cả kh
 | Shares (2) | `create_share`, `revoke_share` |
 | TM / presets / misc | `list_tm`/`lookup_tm`/`translate_text`/`upsert_tm`/`update_tm`/`delete_tm`, `get_effective_preset`, `list_preset_bookmarks`, `list_transform_presets`, `get_flow_run`, `get_site` |
 
-> **Insights (Sóng 1 — [`mcp-application-analysis.md`](mcp-application-analysis.md)):** nhóm read-only cho phép agent "hỏi số liệu" — chạy panel đã lưu hoặc query aggregate ad-hoc (`query_insights`, tool giá trị nhất). Không mutate, mang quyền đọc của token, không vào HITL; aggregation được whitelist field + cap giới hạn server-side bởi `InsightsService`. Bảng trên minh hoạ các nhóm chính; nguồn chân lý là [`packages/mcp-server/src/tools/`](../../../packages/mcp-server/src/tools/).
+> **Insights (Sóng 1 — [`mcp-application-analysis.md`](mcp-application-analysis.md)):** nhóm read-only cho phép agent "hỏi số liệu" — chạy panel đã lưu hoặc query aggregate ad-hoc (`query_insights`, tool giá trị nhất). Không mutate, mang quyền đọc của token, không vào HITL; aggregation được whitelist field + cap giới hạn server-side bởi `InsightsService`. Bảng trên minh hoạ các nhóm chính; nguồn chân lý là [`packages/mcp-server/src/tools/`](https://github.com/khuepm/lumibase/tree/main/packages/mcp-server/src/tools).
 
 ### Cố ý KHÔNG đưa lên MCP (loại trừ có chủ đích)
 
@@ -144,18 +143,18 @@ Versioning **không** nằm ở stdio server. Nó được phơi bày dưới d�
 | `deleteVersion` | `items:write` | **dangerous** | Xoá nhánh (không đụng main); dangerous theo tiền tố `delete`. |
 | `promoteVersion` | `items:write` | **dangerous** | Áp nhánh lên main qua `ItemService.patch` (ghi revision + invalidate cache), rồi xoá nhánh; trả `mainDiverged`. |
 
-- **Nguồn:** handler ở [`apps/cms/src/services/ai-harness.ts`](../../../apps/cms/src/services/ai-harness.ts) (`buildCoreSkills` → `ContentVersionService`); định nghĩa public ở [`packages/ai-skills/src/skills.ts`](../../../packages/ai-skills/src/skills.ts). Hai nơi **phải cùng key set** (test `governed-skills.test.ts`).
+- **Nguồn:** handler ở [`apps/cms/src/services/ai-harness.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/services/ai-harness.ts) (`buildCoreSkills` → `ContentVersionService`); định nghĩa public ở [`packages/ai-skills/src/skills.ts`](https://github.com/khuepm/lumibase/blob/main/packages/ai-skills/src/skills.ts). Hai nơi **phải cùng key set** (test `governed-skills.test.ts`).
 - **Risk:** `createVersion`/`updateVersion`/`promoteVersion` đặt cờ `dangerous`; `deleteVersion` dangerous nhờ tiền tố tên. `ToolRegistryService.coreTool` → `riskPolicy.level = 'dangerous'`, `approvalPolicy = 'before_execute'`.
 - **`promoteVersion` không irreversible:** nó ghi một revision nên khôi phục được → **không** bị hard-cap L2 như schema drops; vẫn `dangerous` (HITL ở ≤L2 mặc định, cho tới khi role earn autonomy cao hơn).
 
 ## 3. Bất biến & ranh giới đã xác lập
 
-- **MCP parity (Property 14):** quyết định `tools/call` khớp **byte-for-byte** với quyết định harness trực tiếp. Test: [`apps/cms/src/services/__tests__/mcp-parity.property.test.ts`](../../../apps/cms/src/services/__tests__/mcp-parity.property.test.ts).
+- **MCP parity (Property 14):** quyết định `tools/call` khớp **byte-for-byte** với quyết định harness trực tiếp. Test: [`apps/cms/src/services/__tests__/mcp-parity.property.test.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/services/__tests__/mcp-parity.property.test.ts).
 - **Không có bảng `mcp_servers`/`mcp_sessions` riêng** — MCP tái dùng hạ tầng agent (approvals, tool calls, permissions). Đây là quyết định kiến trúc cố ý (zero MCP-specific state).
 - **SDK không có MCP client** — MCP không phải mối quan tâm client của SDK REST.
 - **Permission floor:** capability = RBAC bundle của token (một mô hình dùng chung với REST). Mọi mở rộng MCP phải tôn trọng sàn này.
 - **Governed tool contract:** schema, validate, gate write, decision shape và tập tool stdio được governance kiểm soát — tất cả nằm ở [`governed-tool-contract.md`](governed-tool-contract.md).
-- **Độ trung thực của tool schema (#716):** mọi `inputSchema` của cả hai transport phải là JSON Schema hợp lệ (meta-schema + Ajv strict, cả draft-07 lẫn 2020-12), và `tools/list` của hai transport được chốt bằng golden (`name`, `description`, `inputSchema`); đổi có chủ đích thì cập nhật golden bằng `-u` rồi review diff. Mức khớp với server mà suite chứng minh tùy theo loại tool. Tool HTTP và tool stdio được governance kiểm soát được dò từng giá trị (kể cả mọi giá trị enum và phần tử mảng sai) so với contract canonical (`validateAgentToolInput`). 33 mutation stdio không qua governance có gửi body JSON, cùng `diff_schema`, được so với đúng Zod object mà route REST của chúng parse: tập key ở mọi độ sâu, kiểu, enum, key bắt buộc; handler phải gửi mọi key đã quảng bá tới đúng route; và body schema của route phải nhận mọi giá trị dò mà tool chấp nhận. Golden body REST được sinh trong `apps/cms` và được test ở đó chốt khớp với route thật. Không transport nào sinh schema từ định nghĩa field của collection — item tool nhận `data` là record mở — nên ma trận field type × nullable × localized × repeatable (cùng quan hệ m2o/o2m/m2m/m2a và file) được kiểm bằng **giá trị** đi qua `data`. Suite **không** chứng minh: các ràng buộc JSON Schema không diễn đạt được (refine liên field như `webhook_id` khi `kind` là `"webhook"`, giải mã cursor, transform), query param của tool đọc, tài liệu chuyển nguyên vẹn (`apply_access_import`, `restore_backup`), override theo site ngoài tập con thực thi được (B205: override phải hợp lệ và thu hẹp, khi đó được thực thi; skill đọc đã có schema canonical ở B204) và từ vựng `type` của field (B206). Mỗi khoảng hở được chấp nhận đều nằm trong suite kèm lý do và làm test fail khi không còn đúng. Ngoài phần so schema, các request mà tool `apply_schema`, `diff_schema`, `create_cdc_subscription` và `update_cdc_subscription` đã đăng ký thực sự gửi đi được chốt trong một golden rồi phát lại nguyên vẹn vào route REST thật trên PostgreSQL: field `encrypted: true, classification: "pii"` được lưu ở dạng mã hóa và đúng phân loại, chỉ `migrationPlan` cũng qua được chốt chặn thay đổi rủi ro, và `status` tạm dừng rồi tiếp tục một subscription mà `kind` không đổi. Test: [`packages/mcp-server/src/__tests__/tool-schema-fidelity.test.ts`](../../../packages/mcp-server/src/__tests__/tool-schema-fidelity.test.ts), [`apps/cms/src/services/__tests__/mcp-tool-schema-golden.test.ts`](../../../apps/cms/src/services/__tests__/mcp-tool-schema-golden.test.ts), [`apps/cms/src/services/__tests__/mcp-rest-body-golden.test.ts`](../../../apps/cms/src/services/__tests__/mcp-rest-body-golden.test.ts) và [`apps/cms/src/routes/__tests__/mcp-recorded-requests.db.integration.test.ts`](../../../apps/cms/src/routes/__tests__/mcp-recorded-requests.db.integration.test.ts).
+- **Độ trung thực của tool schema (#716):** mọi `inputSchema` của cả hai transport phải là JSON Schema hợp lệ (meta-schema + Ajv strict, cả draft-07 lẫn 2020-12), và `tools/list` của hai transport được chốt bằng golden (`name`, `description`, `inputSchema`); đổi có chủ đích thì cập nhật golden bằng `-u` rồi review diff. Mức khớp với server mà suite chứng minh tùy theo loại tool. Tool HTTP và tool stdio được governance kiểm soát được dò từng giá trị (kể cả mọi giá trị enum và phần tử mảng sai) so với contract canonical (`validateAgentToolInput`). 33 mutation stdio không qua governance có gửi body JSON, cùng `diff_schema`, được so với đúng Zod object mà route REST của chúng parse: tập key ở mọi độ sâu, kiểu, enum, key bắt buộc; handler phải gửi mọi key đã quảng bá tới đúng route; và body schema của route phải nhận mọi giá trị dò mà tool chấp nhận. Golden body REST được sinh trong `apps/cms` và được test ở đó chốt khớp với route thật. Không transport nào sinh schema từ định nghĩa field của collection — item tool nhận `data` là record mở — nên ma trận field type × nullable × localized × repeatable (cùng quan hệ m2o/o2m/m2m/m2a và file) được kiểm bằng **giá trị** đi qua `data`. Suite **không** chứng minh: các ràng buộc JSON Schema không diễn đạt được (refine liên field như `webhook_id` khi `kind` là `"webhook"`, giải mã cursor, transform), query param của tool đọc, tài liệu chuyển nguyên vẹn (`apply_access_import`, `restore_backup`), override theo site ngoài tập con thực thi được (B205: override phải hợp lệ và thu hẹp, khi đó được thực thi; skill đọc đã có schema canonical ở B204) và từ vựng `type` của field (B206). Mỗi khoảng hở được chấp nhận đều nằm trong suite kèm lý do và làm test fail khi không còn đúng. Ngoài phần so schema, các request mà tool `apply_schema`, `diff_schema`, `create_cdc_subscription` và `update_cdc_subscription` đã đăng ký thực sự gửi đi được chốt trong một golden rồi phát lại nguyên vẹn vào route REST thật trên PostgreSQL: field `encrypted: true, classification: "pii"` được lưu ở dạng mã hóa và đúng phân loại, chỉ `migrationPlan` cũng qua được chốt chặn thay đổi rủi ro, và `status` tạm dừng rồi tiếp tục một subscription mà `kind` không đổi. Test: [`packages/mcp-server/src/__tests__/tool-schema-fidelity.test.ts`](https://github.com/khuepm/lumibase/blob/main/packages/mcp-server/src/__tests__/tool-schema-fidelity.test.ts), [`apps/cms/src/services/__tests__/mcp-tool-schema-golden.test.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/services/__tests__/mcp-tool-schema-golden.test.ts), [`apps/cms/src/services/__tests__/mcp-rest-body-golden.test.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/services/__tests__/mcp-rest-body-golden.test.ts) và [`apps/cms/src/routes/__tests__/mcp-recorded-requests.db.integration.test.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/routes/__tests__/mcp-recorded-requests.db.integration.test.ts).
 
 ## 4. Trang liên quan
 

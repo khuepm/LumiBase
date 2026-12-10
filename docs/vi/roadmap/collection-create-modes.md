@@ -1,10 +1,10 @@
 ---
-version: 1
-lastUpdated: 2026-07-03T18:40:47.776Z
+version: 2
+lastUpdated: 2026-12-04T05:51:19.074Z
 sourceLang: vi
-contentHash: a3533e728f9d8446
-codeVerified: 2026-07-25T08:17:41.283Z
-codeVerifiedHash: a3533e728f9d8446
+contentHash: b2afefcba7199438
+codeVerified: 2026-12-04T05:51:19.074Z
+codeVerifiedHash: b2afefcba7199438
 codeVerifiedClaims: 10
 ---
 
@@ -28,22 +28,22 @@ Khi bắt đầu tạo một collection mới, giao diện cho người vận h�
 
 | Spec | Phạm vi | Trạng thái | Tài liệu |
 |------|---------|-----------|----------|
-| **collection-create-modes** | Mode selector, Default_Field_Catalogue, Localize_Dropdown, Localize_Field, Flexible view | `[Proposal]` | [requirements](../../../.kiro/specs/collection-create-modes/requirements.md) · [design](../../../.kiro/specs/collection-create-modes/design.md) · [tasks](../../../.kiro/specs/collection-create-modes/tasks.md) |
-| **db-view-introspection** | Auto-discover cột DB, chấm than ⚠, bootstrap-on-click record `fields`, Type_Map | ⚠ GAP | [requirements](../../../.kiro/specs/db-view-introspection/requirements.md) · [design](../../../.kiro/specs/db-view-introspection/design.md) · [tasks](../../../.kiro/specs/db-view-introspection/tasks.md) |
-| **tenant-localization-config** | Nguồn truth Tenant_Locales + UI Settings → Languages + sửa Admin_Path | ⚠ GAP | [requirements](../../../.kiro/specs/tenant-localization-config/requirements.md) · [design](../../../.kiro/specs/tenant-localization-config/design.md) · [tasks](../../../.kiro/specs/tenant-localization-config/tasks.md) |
+| **collection-create-modes** | Mode selector, Default_Field_Catalogue, Localize_Dropdown, Localize_Field, Flexible view | `[Proposal]` | [requirements](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/collection-create-modes/requirements.md) · [design](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/collection-create-modes/design.md) · [tasks](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/collection-create-modes/tasks.md) |
+| **db-view-introspection** | Auto-discover cột DB, chấm than ⚠, bootstrap-on-click record `fields`, Type_Map | ⚠ GAP | [requirements](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/db-view-introspection/requirements.md) · [design](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/db-view-introspection/design.md) · [tasks](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/db-view-introspection/tasks.md) |
+| **tenant-localization-config** | Nguồn truth Tenant_Locales + UI Settings → Languages + sửa Admin_Path | ⚠ GAP | [requirements](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/tenant-localization-config/requirements.md) · [design](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/tenant-localization-config/design.md) · [tasks](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/tenant-localization-config/tasks.md) |
 
 ## Hiện trạng codebase (verified)
 
 | Thành phần | Trạng thái | Vị trí |
 |---|---|---|
-| Wizard tạo collection (5 bước) | ✅ | [`apps/studio/src/modules/data-model/wizard.tsx`](../../../apps/studio/src/modules/data-model/wizard.tsx) |
-| Field inspector (tabs Field/Interface/Display/Validation/Conditions/Layout/Storage) | ✅ | [`apps/studio/src/modules/data-model/field-inspector.tsx`](../../../apps/studio/src/modules/data-model/field-inspector.tsx) |
-| Bảng `collections` (có `storage_mode`, `primary_key_type`) | ✅ | [`packages/database/src/schema/cms.ts:47`](../../../packages/database/src/schema/cms.ts) |
-| Bảng `fields` (toàn bộ metadata trong 1 row: interface/display/options/validation/conditions/classification) | ✅ | [`packages/database/src/schema/cms.ts:88`](../../../packages/database/src/schema/cms.ts) |
-| Endpoint field upsert `PUT /collections/:name/fields/:field` | ✅ | [`apps/cms/src/routes/collections.ts:210`](../../../apps/cms/src/routes/collections.ts) |
-| Site config `GET/PATCH /api/v1/site` + `sites.default_language` | ✅ | [`apps/cms/src/routes/site.ts`](../../../apps/cms/src/routes/site.ts) · [`packages/database/src/schema/core.ts:36`](../../../packages/database/src/schema/core.ts) |
-| Bảng `translations` (namespace ui/field/content) | ✅ | [`packages/database/src/schema/platform.ts:97`](../../../packages/database/src/schema/platform.ts) |
-| **Available-locales / Tenant_Locales** | ⚠ GAP | Không có bảng/API; fallback hard-code `['en','vi']` ở [`translations/index.tsx`](../../../apps/studio/src/modules/translations/index.tsx) |
+| Wizard tạo collection (5 bước) | ✅ | [`apps/studio/src/modules/data-model/wizard.tsx`](https://github.com/khuepm/lumibase/blob/main/apps/studio/src/modules/data-model/wizard.tsx) |
+| Field inspector (tabs Field/Interface/Display/Validation/Conditions/Layout/Storage) | ✅ | [`apps/studio/src/modules/data-model/field-inspector.tsx`](https://github.com/khuepm/lumibase/blob/main/apps/studio/src/modules/data-model/field-inspector.tsx) |
+| Bảng `collections` (có `storage_mode`, `primary_key_type`) | ✅ | [`packages/database/src/schema/cms.ts:47`](https://github.com/khuepm/lumibase/blob/main/packages/database/src/schema/cms.ts) |
+| Bảng `fields` (toàn bộ metadata trong 1 row: interface/display/options/validation/conditions/classification) | ✅ | [`packages/database/src/schema/cms.ts:88`](https://github.com/khuepm/lumibase/blob/main/packages/database/src/schema/cms.ts) |
+| Endpoint field upsert `PUT /collections/:name/fields/:field` | ✅ | [`apps/cms/src/routes/collections.ts:210`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/routes/collections.ts) |
+| Site config `GET/PATCH /api/v1/site` + `sites.default_language` | ✅ | [`apps/cms/src/routes/site.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/routes/site.ts) · [`packages/database/src/schema/core.ts:36`](https://github.com/khuepm/lumibase/blob/main/packages/database/src/schema/core.ts) |
+| Bảng `translations` (namespace ui/field/content) | ✅ | [`packages/database/src/schema/platform.ts:97`](https://github.com/khuepm/lumibase/blob/main/packages/database/src/schema/platform.ts) |
+| **Available-locales / Tenant_Locales** | ⚠ GAP | Không có bảng/API; fallback hard-code `['en','vi']` ở [`translations/index.tsx`](https://github.com/khuepm/lumibase/blob/main/apps/studio/src/modules/translations/index.tsx) |
 | **Field-level content localization** (`text-localized` / `item_translations`) | ⚠ GAP | Chỉ có translations cho UI/label, không có item-level value đa ngôn ngữ → cần ADR |
 | **DB introspection / chấm than / bootstrap field** | ⚠ GAP | Không có; field chỉ đọc từ bảng `fields` |
 | **Sửa Admin_Path sau setup** | ⚠ GAP | Chỉ đặt ở `/setup/path`, không sửa từ settings |
@@ -70,7 +70,7 @@ Phase 4: collection-create-modes — DB_View_Mode + Flexible_View_Mode (cần mi
 
 ## Definition of Done
 
-Đã ghi 3 dòng (#33–#35) vào Setup Impact Registry [`.kiro/specs/admin-setup-wizard/setup-impact.md`](../../../.kiro/specs/admin-setup-wizard/setup-impact.md) theo [`.kiro/steering/definition-of-done.md`](../../../.kiro/steering/definition-of-done.md).
+Đã ghi 3 dòng (#33–#35) vào Setup Impact Registry [`.kiro/specs/admin-setup-wizard/setup-impact.md`](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/admin-setup-wizard/setup-impact.md) theo [`.kiro/steering/definition-of-done.md`](https://github.com/khuepm/lumibase/blob/main/.kiro/steering/definition-of-done.md).
 
 ## Tham chiếu ngoài
 
