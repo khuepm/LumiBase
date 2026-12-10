@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { deliverRouter } from '../routes/deliver';
 import { edgeUrlIndexKey, purgeEdgeByTag, type CacheProvider, type EdgeCacheProvider } from '@lumibase/runtime';
+import { audiences, experiments } from '@lumibase/database';
 
 /**
  * Route-level tests for Delivery API HTTP caching
@@ -21,10 +22,20 @@ function fakeDb(queue: Row[][]) {
   let selects = 0;
   const db = {
     select: () => {
-      const result = Promise.resolve(queue[selects] ?? []);
-      selects += 1;
+      let result: Promise<Row[]> | null = null;
       const builder = {
-        from: () => builder,
+        // Personalisation (#762): a site with no audiences. Answered outside
+        // the queue so the counts below stay about content queries.
+        from: (table: unknown) => {
+          // A/B experiments (#763): no running experiment, same treatment.
+          if (table === audiences || table === experiments) {
+            result = Promise.resolve([]);
+          } else {
+            result = Promise.resolve(queue[selects] ?? []);
+            selects += 1;
+          }
+          return builder;
+        },
         where: () => builder,
         limit: () => builder,
         orderBy: () => builder,
@@ -32,7 +43,7 @@ function fakeDb(queue: Row[][]) {
         then: (
           onFulfilled?: (value: Row[]) => unknown,
           onRejected?: (reason: unknown) => unknown,
-        ) => result.then(onFulfilled, onRejected),
+        ) => result!.then(onFulfilled, onRejected),
       };
       return builder;
     },
@@ -99,7 +110,7 @@ describe('GET /deliver/page — HTTP caching', () => {
 
     const body = (await res.json()) as { sections: Array<{ data: { items: unknown[] } }> };
     expect(body.sections[0]?.data.items).toHaveLength(1);
-    expect(db.selectCount()).toBe(4); // page + fingerprint + collection + items
+    expect(db.selectCount()).toBe(5); // page + fingerprint + collection + items + withheld fields
   });
 
   it('answers a matching If-None-Match with 304 WITHOUT hydrating sections (Req 1.3; Property P2)', async () => {
@@ -144,8 +155,9 @@ describe('GET /deliver/page — HTTP caching', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('private, no-store');
     expect(res.headers.get('etag')).toBeNull();
-    // Credentialed path skips the fingerprint aggregate entirely.
-    expect(db.selectCount()).toBe(3);
+    // Credentialed path skips the fingerprint aggregate entirely
+    // (page + collection + items + withheld fields).
+    expect(db.selectCount()).toBe(4);
   });
 
   it('marks 404 responses no-store', async () => {
@@ -195,6 +207,24 @@ describe('GET /deliver/page — HTTP caching', () => {
     const stored = put.mock.calls[0]?.[1];
     expect(stored).toBeInstanceOf(Response);
     expect((stored as Response).status).toBe(200);
+  });
+
+  /** #684 — the composer preview must show a save at once and never seed the shared copy. */
+  it('neither reads nor writes the edge for ?preview=true and answers no-store', async () => {
+    const db = fakeDb([[PAGE_ROW], [COLLECTION_ROW], [ITEM_ROW]]);
+    const put = vi.fn(async (_req: Request, _response: Response) => undefined);
+    const match = vi.fn(async (_req: Request) => new Response('stale', { status: 200 }));
+    const purge = vi.fn(async (_target: { urls: string[]; tags?: string[] }) => 0);
+    const edgeCache: EdgeCacheProvider = { match, put, purge };
+
+    const res = await appWith(db, edgeCache).request(`${URL}?preview=true`);
+
+    expect(res.status).toBe(200);
+    expect(await res.text()).not.toBe('stale');
+    expect(match).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(res.headers.get('etag')).toBeNull();
   });
 
   /** URL-keyed store — request headers are not part of the key, as with the Cache API. */

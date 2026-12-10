@@ -29,7 +29,11 @@ export const BASE_SOURCE = {
 export function createFixtureRepo() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-drift-'));
   fs.cpSync(new URL('../../docs-i18n/', import.meta.url), path.join(root, 'scripts/docs-i18n'), { recursive: true });
-  const env = { ...process.env };
+  // A cwd alone does not isolate the fixture: under a git hook (pre-commit runs
+  // scripts:test) GIT_DIR / GIT_INDEX_FILE point at the real repository, and
+  // `git init` there rewrites its config (core.bare = true). Same guard as
+  // gate-changed-parity.test.mjs.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
   delete env.DOCS_ROOT;
   delete env.GITHUB_STEP_SUMMARY;
   const git = (...args) =>

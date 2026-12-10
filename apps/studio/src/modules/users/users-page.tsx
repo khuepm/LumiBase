@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Mail, Shield, UserX, UserCheck, ShieldAlert, Trash2, Edit } from 'lucide-react';
+import { Mail, Shield, UserX, UserCheck, ShieldAlert, Trash2, Edit, Building2 } from 'lucide-react';
 import { useState } from 'react';
 import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -50,6 +50,12 @@ export function UsersPage() {
         </button>
       </div>
 
+      {deleteMutation.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {deleteMutation.error instanceof Error ? deleteMutation.error.message : 'Remove failed.'}
+        </p>
+      )}
+
       <div className="overflow-hidden rounded-lg border bg-background shadow-sm">
         <table className="w-full text-sm">
           <thead className="bg-muted/40 text-start text-xs uppercase text-muted-foreground border-b">
@@ -84,10 +90,21 @@ export function UsersPage() {
                   </div>
                 </td>
                 <td className="px-4 py-3">
-                  <span className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-xs text-foreground">
-                    <Shield className="h-3 w-3" />
-                    {getRoleName(row.roleId)}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-xs text-foreground">
+                      <Shield className="h-3 w-3" />
+                      {getRoleName(row.roleId)}
+                    </span>
+                    {row.organizationRole && (
+                      <span
+                        className="inline-flex items-center gap-1 rounded bg-primary/10 px-2 py-0.5 text-xs text-primary"
+                        title="Administers every site of the organization"
+                      >
+                        <Building2 className="h-3 w-3" />
+                        {row.organizationRole === 'owner' ? 'Organization owner' : 'Organization admin'}
+                      </span>
+                    )}
+                  </div>
                 </td>
                 <td className="px-4 py-3">
                   <UserStatusBadge status={row.status} />
@@ -96,6 +113,14 @@ export function UsersPage() {
                   {row.lastSeenAt ? new Date(row.lastSeenAt).toLocaleString() : 'Never'}
                 </td>
                 <td className="px-4 py-3 text-end">
+                  {row.manageable === false ? (
+                    <span
+                      className="text-xs text-muted-foreground"
+                      title="Outranks a site administrator. Manage from Organization members."
+                    >
+                      Managed by organization
+                    </span>
+                  ) : (
                   <div className="flex items-center justify-end gap-2">
                     <button
                       type="button"
@@ -116,6 +141,7 @@ export function UsersPage() {
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
+                  )}
                 </td>
               </tr>
             ))}
@@ -209,7 +235,17 @@ function InviteDialog({ onClose }: { onClose: () => void }) {
                 <option key={r.id} value={r.id}>{r.name}</option>
               ))}
             </select>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Roles apply to this site only. An Administrator role here administers this site, not the
+              others. Organization owners and admins administer every site and are added from
+              Organization members.
+            </p>
           </div>
+          {mutation.error && (
+            <p role="alert" className="text-sm text-destructive">
+              {mutation.error instanceof Error ? mutation.error.message : 'Invite failed.'}
+            </p>
+          )}
           <div className="flex justify-end gap-2 mt-6">
             <button
               type="button"
@@ -281,7 +317,15 @@ function EditUserDialog({ user, onClose }: { user: UserResource; onClose: () => 
               <option value="invited">Invited</option>
               <option value="suspended">Suspended</option>
             </select>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Status applies to the whole account, on every site it belongs to.
+            </p>
           </div>
+          {mutation.error && (
+            <p role="alert" className="text-sm text-destructive">
+              {mutation.error instanceof Error ? mutation.error.message : 'Save failed.'}
+            </p>
+          )}
           <div className="flex justify-end gap-2 mt-6">
             <button
               type="button"

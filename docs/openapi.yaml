@@ -207,6 +207,20 @@ components:
       properties:
         message:        { type: string, maxLength: 2000 }
         conversationId: { type: string }
+        attachments:
+          type: array
+          maxItems: 4
+          description: >-
+            Media-library images (PNG, JPEG, GIF, WebP; ≤ 5 MB each) or PDFs (≤ 10 MB each) sent to the
+            model with this turn (#709), read with the caller's files read access; 20 MB per turn.
+            Errors: 403 FORBIDDEN, 404 NOT_FOUND, 409 FILE_NOT_AVAILABLE, 413 ATTACHMENT_TOO_LARGE,
+            415 UNSUPPORTED_MEDIA_TYPE, 422 LLM_ATTACHMENTS_UNSUPPORTED.
+          items:
+            type: object
+            additionalProperties: false
+            required: [fileId]
+            properties:
+              fileId: { type: string, maxLength: 64 }
 
     AIChatResponseExecuted:
       type: object
@@ -534,9 +548,9 @@ paths:
           description: Deleted
 
   # ─── Fields ───────────────────────────────────────────────────────────────
-  /api/v1/fields/{collection}:
+  /api/v1/collections/{name}/fields:
     parameters:
-      - name: collection
+      - name: name
         in: path
         required: true
         schema: { type: string }
@@ -555,24 +569,43 @@ paths:
                 properties:
                   data: { type: array, items: { $ref: '#/components/schemas/Field' } }
 
-    post:
+  /api/v1/collections/{name}/fields/{field}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema: { type: string }
+      - name: field
+        in: path
+        required: true
+        schema: { type: string }
+
+    put:
       tags: [fields]
-      summary: Add field
-      operationId: createField
+      summary: Create or update a field
+      operationId: upsertField
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/Field' }
       responses:
-        '201':
-          description: Created field
+        '200':
+          description: The field
           content:
             application/json:
               schema:
                 type: object
                 properties:
                   data: { $ref: '#/components/schemas/Field' }
+
+    delete:
+      tags: [fields]
+      summary: Remove a field
+      operationId: deleteField
+      responses:
+        '204':
+          description: Deleted
 
   # ─── Flows ────────────────────────────────────────────────────────────────
   /api/v1/flows:

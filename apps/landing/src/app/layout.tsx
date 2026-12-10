@@ -3,10 +3,15 @@ import { Archivo, Literata, DM_Mono } from "next/font/google";
 import "./globals.css";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
-import CosmicBackground from "@/components/CosmicBackground";
+import SiteBackground from "@/components/SiteBackground";
 import SmoothScroll from "@/components/scroll/SmoothScroll";
 import Analytics from "@/components/analytics/Analytics";
-import { resolveMeasurementId } from "@lumibase/analytics-consent";
+import {
+  CF_BEACON_SRC,
+  cfBeaconConfig,
+  resolveCfBeaconToken,
+  resolveMeasurementId,
+} from "@lumibase/analytics-consent";
 
 const archivo = Archivo({ subsets: ["latin"], variable: "--font-sans" });
 const literata = Literata({ subsets: ["latin"], variable: "--font-serif" });
@@ -85,6 +90,10 @@ const webSiteJsonLd = {
 // NEXT_PUBLIC_GA_ID ships a bundle with no GA tag and no cookie banner.
 const gaMeasurementId = resolveMeasurementId(process.env.NEXT_PUBLIC_GA_ID);
 
+// Cloudflare Web Analytics (#1045): cookieless, so not consent-gated. Unset or
+// invalid NEXT_PUBLIC_CF_BEACON_TOKEN ships no beacon.
+const cfBeaconToken = resolveCfBeaconToken(process.env.NEXT_PUBLIC_CF_BEACON_TOKEN);
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -107,15 +116,18 @@ export default function RootLayout({
         />
       </head>
       <body className={`${archivo.className} text-foreground antialiased`}>
-        <CosmicBackground />
+        <SiteBackground />
         <SmoothScroll>
           <div className="relative z-[1]">
             <Header />
-            <main className="min-h-screen">{children}</main>
+            <main id="main-content" className="min-h-screen">{children}</main>
             <Footer />
           </div>
         </SmoothScroll>
         {gaMeasurementId && <Analytics measurementId={gaMeasurementId} />}
+        {cfBeaconToken && (
+          <script defer src={CF_BEACON_SRC} data-cf-beacon={cfBeaconConfig(cfBeaconToken)} />
+        )}
       </body>
     </html>
   );

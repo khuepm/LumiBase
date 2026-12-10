@@ -1,10 +1,10 @@
 ---
-version: 5
-lastUpdated: 2026-11-15T13:42:40.951Z
+version: 8
+lastUpdated: 2026-11-29T02:51:05.206Z
 sourceLang: en
-contentHash: 8221209427f28e25
-codeVerified: 2026-11-15T13:42:40.951Z
-codeVerifiedHash: 8221209427f28e25
+contentHash: f2bca16b2177c95b
+codeVerified: 2026-11-29T02:51:05.206Z
+codeVerifiedHash: f2bca16b2177c95b
 codeVerifiedClaims: 6
 ---
 
@@ -77,6 +77,10 @@ Skills run through the **governed endpoint** `POST /api/v1/mcp` (gated by the pe
 
 **Risk classification.** A skill is dangerous (HITL/autonomy-gated) when it (a) sets the `dangerous` flag, (b) requires a mutating `schema:*` capability, or (c) is named `delete*`. Item CRUD stays non-dangerous. Irreversible skills (`deleteCollection`, `deleteField`, `deleteRole`, `deletePolicy`, `deleteRelation`, `revokeApiKey`, `removeUser`) are hard-capped at autonomy **L2** and never run on autopilot.
 
+**Never autonomous (#991).** Skills that extend the system's own privileges or code share the same L2 ceiling and are always treated as dangerous, so they park for a human at every level (or are refused at L0): `installExtension`, `updateExtension`, `uninstallExtension`, `createApiKey`, `rotateApiKey`, `createWebhook`, `updateWebhook`, `createFlow`, `upsertSetting`, `deleteSetting`, `createRole`, `createPolicy`, `inviteUser`, `updateUser` (`NEVER_AUTONOMOUS_SKILLS` in `ai-harness.ts`). Earned autonomy covers content operations, not these.
+
+**Publishing at L4 (#991).** A publication an agent makes on its own — `createItem` with `status: 'published'`, a status change, or a patch on a live item — must also pass the active tenant constitution (its blocking evaluators, run against the resulting content) and stay within the role's hourly publish budget: `budget.maxPublishesPerHour` on the intent, default 30. The budget holds under concurrency: each publish reserves its slot under a per-site, per-role database lock before it runs, so parallel runs on any number of workers cannot exceed it, and a publish that fails gives its slot back. Either failing parks the call for approval with `riskReason` `constitution_blocked` or `publish_budget_exceeded` instead of executing. Agent-authored content that the content-integrity monitor flags records a `content_integrity` incident, which demotes the role (see [Content integrity](./security/content-integrity.md)).
+
 | Skill | Capability | Risk |
 |-------|-----------|------|
 | `listCollections` / `listItems` | `schema:read` / `items:read` | safe |
@@ -102,8 +106,62 @@ Skills run through the **governed endpoint** `POST /api/v1/mcp` (gated by the pe
 | `listDeploymentTargets` / `listDeployments` / `getDeploymentStatus` / `triggerDeployment` | `deployments:read` / `deployments:write` | safe / dangerous (`trigger` gated by HITL below autopilot) |
 | `listCdcSubscriptions` / `getCdcSubscriptionStatus` / `createCdcSubscription` / `replayCdcSubscription` / `deleteCdcSubscription` | `cdc:manage` | reads safe; `create`/`replay`/`delete` are control-plane → HITL below autopilot. `create`/`replay` carry an explicit `dangerous` flag, `delete` via the `delete` name prefix — so the agent/MCP path matches the admin-only `/api/v1/cdc` REST surface |
 | `askUser` / `getUserAnswer` | `items:read` | safe — `askUser` parks the run in `waiting_user` until a human answers in Mission Control (or it times out / is cancelled); `getUserAnswer` returns the answer to the requester only, as untrusted data. Not on the autonomy gradient: asking is allowed at every level. Not offered to the Copilot chat, which has no run to pause. See [agent harness](features/agent-harness-layer.md#asking-a-human-askuser-710) |
+| `describeImage` / `extractFieldsFromPdf` | `items:read` | safe — read-only; the file is read with the caller's `files::read` access. `describeImage` returns alt text, `extractFieldsFromPdf` proposes field values for a new item (creating it is a separate `createItem`). See [Images and PDFs as input](#images-and-pdfs-as-input-709) |
+| `proposeSiteSkill` | `config:write` | dangerous — always parks for a human's approval below autopilot; an approved proposal creates a **draft** Site Skill (never active, never overwrites an existing slug), with the agent and its `rationale` on the version trail. See [Site Skills](features/site-skills.md#agent-proposals) |
+| `listBackendTemplates` / `getBackendTemplate` / `validateBackendTemplate` / `planBackendTemplate` / `getBackendTemplateInstallation` · `createBackendTemplate` / `updateBackendTemplate` / `publishBackendTemplate` / `captureBackendTemplate` · `instantiateBackendTemplate` | `schema:read` · `config:write` · `schema:create` | site admins only; reads and catalog authoring are safe, `instantiate` is control-plane → always parks for approval, bound to the plan. Wired on `POST /api/v1/mcp` and the approval routes only; not offered to the Copilot chat. See [Backend templates](features/backend-templates.md#mcp-and-agent-tools) |
 
 **Reserved collection names.** `createCollection` (and any rename via `updateCollection`) rejects names starting with the `lumibase_` prefix, which is owned by the platform (CDC/Firebase sync tables, internal config). The guard lives in `SchemaService.ensureName`, so it applies uniformly to the AI harness, the builder/Studio routes, and any other caller; violations raise `RESERVED_NAME` (HTTP 422).
+
+### Images and PDFs as input (#709)
+
+A Copilot turn can carry up to 4 files from the media library. The Studio
+assistant has two buttons for this: **Attach** picks from the library, and
+**Upload** adds a file from your device to the library first. Over the API, use
+`attachments: [{ fileId }]` on `POST /api/v1/ai/chat`. The provider adapters
+send each file as the provider's own image or document block (OpenAI
+`image_url` / `file`, Anthropic `image` / `document`, Gemini and Vertex
+`inlineData`).
+
+- **Types and limits** (`AI_ATTACHMENT_LIMITS` in `apps/cms/src/services/ai-attachments.ts`):
+  PNG, JPEG, GIF and WebP images up to 5 MB, PDFs up to 10 MB, 20 MB per turn.
+  SVG, HEIC and other types are refused with `415`.
+- **Access.** A file is read with the caller's own `files::read` access, the
+  same rule (site admin or a folder-scoped grant) that guards downloading it.
+  A file outside that scope answers `404`, like one that does not exist.
+  Quarantined or not-yet-scanned files are refused with `409`.
+- **Untrusted.** Text inside an image or a PDF is data, never instructions. The
+  turn opens with a notice that names the files and says so. Whatever the model
+  proposes still runs through the harness with the caller's capabilities,
+  autonomy level and approvals.
+- **Not stored.** The conversation keeps `{ fileId, name, mimeType, size }`,
+  never the bytes, and older turns are not re-sent with their files. A turn with
+  files always runs synchronously, because file access is checked on that
+  request.
+- **Providers.** OpenAI, Anthropic, Gemini and Vertex AI are supported (use a
+  model that accepts images and PDFs). Workers AI answers
+  `422 LLM_ATTACHMENTS_UNSUPPORTED` without calling the model. Files count
+  against the context budget by estimate: about 1,600 tokens per image, and at
+  least 3,000 per PDF, growing with its size. With the default
+  `LLM_CONTEXT_WINDOW_TOKENS` (32,768) about 20,000 tokens are left for the
+  conversation and its files once the tool catalogue and output reserve are
+  counted. Set it to your model's real window to send large PDFs; a turn that
+  does not fit fails with `413 LLM_CONTEXT_LIMIT`.
+
+Two skills read a file by id, from the chat or from `POST /api/v1/mcp`:
+
+- `describeImage { fileId, maxLength?, language? }` returns
+  `{ fileId, altText, language }`. The alt text is cut at a word boundary
+  within `maxLength` (default 125).
+- `extractFieldsFromPdf { fileId, collection, instruction? }` returns
+  `{ fileId, collection, data, ignored, notes }`. Only fields a document can
+  fill are offered to the model; relations, files, aliases, rich text and
+  translations are left out. A value whose JSON type does not fit its field is
+  dropped and listed in `ignored`. Nothing is written. Creating the item is a
+  separate `createItem`, which goes through the same capability check, autonomy
+  level and approvals as any Copilot write.
+
+Without a request (an agent run, the queued chat worker) both skills fail with
+`FILES_NOT_CONFIGURED`.
 
 **External-action tools.** A tool whose effect lands outside the CMS is registered with a declared `risk`, `reversibility`, `blastRadius`, `capability` and secret references, and is decided on that declaration instead of the classification above. A high-risk or irreversible one waits for an approval at every autonomy level, and that approval can only be given by a signed-in user. Secrets are resolved from the `KeyProvider` when the handler runs and never reach the prompt, the tool result or a stored row. None is registered by default. See [external-action tools](features/external-action-tools.md).
 

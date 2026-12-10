@@ -1,16 +1,16 @@
 ---
-version: 8
-lastUpdated: 2026-11-07T22:02:15.899Z
+version: 11
+lastUpdated: 2026-12-04T06:12:48.204Z
 sourceLang: vi
 translatedFrom: en
 sourceHash: ecc8983d3122446b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-07T22:02:15.899Z
-codeVerifiedHash: 80e544c4c41dcb0c
-codeVerifiedClaims: 30
+codeVerified: 2026-12-04T06:12:48.204Z
+codeVerifiedHash: 3cb03a86184084cd
+codeVerifiedClaims: 34
 
-contentHash: 80e544c4c41dcb0c
+contentHash: 3cb03a86184084cd
 ---
 
 # AI Copilot (HITL)
@@ -114,6 +114,10 @@ Response 200: `{ "data": { "status": "executed" | "pending_approval" | "denied",
 
 Response 400: validation error.
 
+Response 403 `FORBIDDEN`: trả về trước khi đọc body, trước khi ghi gì và trước khi gọi model, khi caller là publishable API key (`lbk_pub_…`) hay một session audience `frontend`, khi principal không resolve được cho site (không phải thành viên, user không active, key đã thu hồi), hoặc khi role không cấp permission nào (`apps/cms/src/services/copilot-chat-authorization.ts`). Một quyền bất kỳ, ví dụ đọc một collection, là đủ; mỗi tool vẫn do harness kiểm tra riêng. Worker của `Prefer: respond-async` kiểm tra lại cùng điều kiện khi nhận job.
+
+Response 429 / 503: quota generation theo site (`apps/cms/src/services/generation-quota.ts`). Mỗi lượt Copilot, và mỗi skill generation mà lượt đó gọi, bị tính vào quota của site trước khi gọi provider: `AI_GENERATION_QUOTA_EXCEEDED` (số lệnh gọi mỗi giờ của site), `AI_GENERATION_PRINCIPAL_QUOTA_EXCEEDED` (số lệnh gọi mỗi giờ của user hoặc API key này), `AI_GENERATION_CONCURRENCY_LIMITED` (số lệnh gọi đang chạy) và `AI_GENERATION_BUDGET_EXCEEDED` (token ước lượng mỗi ngày) đều là `429` kèm `Retry-After`; `503 AI_GENERATION_QUOTA_UNAVAILABLE` khi không dùng được bộ đếm (fail closed). Lượt bị từ chối vì giờ hay ngày đã hết thì không được lưu. Worker của `Prefer: respond-async` kết thúc run với `status: error` và mã lỗi, không retry. Giới hạn mặc định và cách site siết lại: xem [Biến môi trường → Quota generation](../deployment/environment-variables.md). Studio hiển thị thông báo lỗi ngay trong khung chat.
+
 ### `GET /api/v1/ai/approvals`
 
 Trả về tối đa 100 approval có `status='pending'` trong site hiện tại, sắp xếp `createdAt DESC`.
@@ -197,12 +201,16 @@ Hệ thống có 15 property tests (fast-check, ≥100 iterations) được li�
 ## Ngân sách ngữ cảnh và trích dẫn nguồn
 
 Đặt `LLM_CONTEXT_WINDOW_TOKENS` theo cửa sổ mà mô hình triển khai hỗ trợ.
-Nếu chưa đặt, mô hình đã biết dùng mức trần ứng dụng 32.768. Tên mô hình tùy
+Nếu chưa đặt, mô hình đã biết dùng mức trần ứng dụng 128.000 (`gpt-4o-mini`,
+`gpt-4.1-nano`, các mô hình Claude và Gemini mặc định, Llama 3.1 8B trên NVIDIA)
+hoặc 32.768 (Llama 3.1 8B trên Workers AI). Tên mô hình tùy
 chỉnh cần khai báo cửa sổ. Thiếu cửa sổ hoặc giá trị không hợp lệ thì mỗi lần
 gọi mô hình trả `LLM_CONTEXT_LIMIT` trước khi gọi mạng; route không gọi mô hình
 (ví dụ MCP `tools/list`) vẫn chạy bình thường. Trước khi gọi mạng, provider tính byte UTF-8 sau
 serialize làm cận trên thận trọng cho token văn bản, chừa đầu ra (thường 1.024
-token) và tính cả công cụ, phần đóng gói message. Hệ thống bỏ lịch sử cũ trước,
+token) và tính cả công cụ, phần đóng gói message. Riêng danh mục công cụ do code
+định nghĩa được tính 3 byte mỗi token (đo thực tế khoảng 4,7), nên với cửa sổ
+mặc định vẫn còn hơn một nửa cho hội thoại. Hệ thống bỏ lịch sử cũ trước,
 giữ chính sách hệ thống, định nghĩa công cụ và yêu cầu mới nhất. Yêu cầu quá dài
 trả HTTP 413 với `LLM_CONTEXT_LIMIT`. Giới hạn tần suất, phản hồi không hợp lệ và
 mất kết nối đều có mã lỗi để xử lý; không tự ghi hoặc tự sửa bằng lần gọi mới.

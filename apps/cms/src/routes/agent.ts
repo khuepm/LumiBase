@@ -449,15 +449,17 @@ agentRouter.post('/constitution/compile', async (c) => {
     return validationError(c, parsed.error);
   }
   const { ConstitutionService, ConstitutionError } = await import('../services/constitution-service');
-  const { createConfiguredLLMProvider } = await import('../services/llm-provider');
+  const { createConfiguredBudgetedLLM, generationBudgetForRequest } = await import('../services/generation-quota');
   const service = new ConstitutionService({
     db: c.get('db'),
     siteId: c.get('siteId'),
-    llm: createConfiguredLLMProvider(c.env as unknown as Record<string, string | undefined>),
+    llm: createConfiguredBudgetedLLM(c.env as unknown as Record<string, string | undefined>, generationBudgetForRequest(c)),
   });
   try {
     return c.json({ data: { evaluators: await service.compileFromText(parsed.data.text) } });
   } catch (err) {
+    const { GenerationQuotaError, generationQuotaResponse } = await import('../services/generation-quota');
+    if (err instanceof GenerationQuotaError) return generationQuotaResponse(c, err);
     if (err instanceof ConstitutionError) {
       return c.json({ errors: [{ code: err.code, message: err.message }] }, err.status as 400);
     }
@@ -474,15 +476,17 @@ agentRouter.post('/constitution/:id/dry-run', async (c) => {
     return validationError(c, parsed.error);
   }
   const { ConstitutionService, ConstitutionError } = await import('../services/constitution-service');
-  const { createConfiguredLLMProvider } = await import('../services/llm-provider');
+  const { createConfiguredBudgetedLLM, generationBudgetForRequest } = await import('../services/generation-quota');
   const service = new ConstitutionService({
     db: c.get('db'),
     siteId: c.get('siteId'),
-    llm: createConfiguredLLMProvider(c.env as unknown as Record<string, string | undefined>),
+    llm: createConfiguredBudgetedLLM(c.env as unknown as Record<string, string | undefined>, generationBudgetForRequest(c)),
   });
   try {
     return c.json({ data: await service.dryRun(c.req.param('id'), parsed.data.samples) });
   } catch (err) {
+    const { GenerationQuotaError, generationQuotaResponse } = await import('../services/generation-quota');
+    if (err instanceof GenerationQuotaError) return generationQuotaResponse(c, err);
     if (err instanceof ConstitutionError) {
       return c.json({ errors: [{ code: err.code, message: err.message }] }, err.status as 400);
     }
@@ -869,16 +873,35 @@ agentRouter.delete('/tool-secrets/:name', async (c) => {
   return c.json({ data: { name, deleted: true } });
 });
 
+/** Values `GET /approvals?status=` accepts (B209); `all` lifts the filter. */
+export const APPROVAL_LIST_STATUSES = ['pending', 'deciding', 'approved', 'rejected', 'expired', 'failed', 'all'] as const;
+
 agentRouter.get('/approvals', async (c) => {
   const db = c.get('db');
   const siteId = c.get('siteId');
+  // The documented filter (B209): `status` defaults to `pending`. The route
+  // used to ignore it and return the latest 100 rows of every status, so a
+  // busy site could push a pending approval past the page and out of the inbox.
+  const status = c.req.query('status') ?? 'pending';
+  if (!(APPROVAL_LIST_STATUSES as readonly string[]).includes(status)) {
+    return c.json(
+      { errors: [{ code: 'VALIDATION', message: `status must be one of ${APPROVAL_LIST_STATUSES.join(', ')}` }] },
+      400,
+    );
+  }
   const rows = await db
     .select()
     .from(agentApprovals)
     // `askUser` questions (#710) share the table but are not approvals: they
     // have no approve/reject, and listing them here invited a client to decide
     // one. They are listed at `GET /questions`.
-    .where(and(eq(agentApprovals.siteId, siteId), ne(agentApprovals.kind, QUESTION_KIND)))
+    .where(
+      and(
+        eq(agentApprovals.siteId, siteId),
+        ne(agentApprovals.kind, QUESTION_KIND),
+        status === 'all' ? undefined : eq(agentApprovals.status, status),
+      ),
+    )
     .orderBy(desc(agentApprovals.createdAt))
     .limit(100);
   return c.json({ data: rows });

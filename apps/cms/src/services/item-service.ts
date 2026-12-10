@@ -22,6 +22,12 @@ import {
 import { and, asc, desc, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { SchemaService } from './schema-service';
 import { validateItem, type ValidationIssue } from './validation';
+import {
+  ItemIntegrityError,
+  applyFieldDefaults,
+  assertManyToOneTargets,
+  assertUniqueValues,
+} from './item-integrity';
 import { applyHiddenValuePolicy, parseFormLayout } from '@lumibase/contracts/form-layout';
 import { hasBlocksFields, resolveBlockTemplates } from './blocks';
 import {
@@ -54,6 +60,7 @@ import {
 import { PermissionService, type CompiledPermission, type PermissionAction } from './permission-service';
 import { applyFieldMask, evaluate, type MagicContext } from './permission-dsl';
 import type { PolicyRule } from '@lumibase/contracts';
+import { diffFields, type Change } from '@lumibase/contracts';
 import { isZonedDateTimeField, normalizeZonedDateTime, ZonedDateTimeError } from '@lumibase/contracts/field';
 import { CryptoService, DecryptionError, SingleKeyProvider, type CryptoContext } from './crypto-service';
 import {
@@ -73,6 +80,7 @@ import { nanoid } from 'nanoid';
 import { ExtensionSandbox, type ExtensionActorDataAccess } from '../extensions/sandbox';
 import { HookDispatcher } from '../extensions/hook-dispatcher';
 import { buildSandboxVerifyOptions } from './extension-verifier';
+import { checkContentIntegrity, type ContentIntegrityActor } from '../modules/content-integrity/monitor';
 import type { Bindings } from '../env';
 import {
   OutboxWriter,
@@ -117,6 +125,7 @@ import {
   type TreeConfig,
   type TreeQuery,
 } from './tree-service';
+import { isEnvironmentSite } from './environments/isolation';
 
 const BULK_INSERT_CHUNK = 100;
 
@@ -226,11 +235,36 @@ export interface ItemWriteOptions {
    * fails. Omit for the legacy last-write-wins behaviour.
    */
   expectedVersions?: number[];
+  /**
+   * Everyone whose edits this write folds in (#854 co-editing checkpoint),
+   * recorded on the revision as `contributors`. Omit for an ordinary write.
+   */
+  revisionContributors?: string[];
 }
 
 /** Out-parameter for `detail`: values the caller needs that projection may drop. */
 export interface ItemDetailMeta {
   version?: number;
+}
+
+/** A revision named in a comparison (#686). */
+export interface RevisionRef {
+  id: string;
+  createdAt: Date;
+  userId: string | null;
+  authorType: string;
+  staged: boolean;
+}
+
+/** `compareRevisions` result (#686). */
+export interface RevisionComparison {
+  /** `null` = the empty state before the item existed. */
+  from: RevisionRef | null;
+  /** `'current'` = the live item. */
+  to: RevisionRef | 'current';
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+  changes: Change[];
 }
 
 export interface DeepRelationOptions {
@@ -1210,6 +1244,40 @@ export class ItemService {
     return fields ? projectFields(expanded ?? masked as ItemRow, fields) : expanded ?? masked;
   }
 
+  /**
+   * The top-level fields the caller may read, per item, for many items of one
+   * collection in ONE query (Content Environments merge dry runs, #853). Same
+   * row rule and field mask as {@link detail}; an item the caller cannot read
+   * (or that does not exist) is absent from the map. Values are never
+   * decrypted or returned — only which keys survive the mask.
+   */
+  async readableFieldNames(collectionName: string, ids: readonly string[]): Promise<Map<string, Set<string>>> {
+    const out = new Map<string, Set<string>>();
+    if (ids.length === 0) return out;
+    const perm = await this.perm(collectionName, 'read');
+    const permClause = this.permissions?.whereFor(perm) ?? undefined;
+    const coll = await this.resolveCollection(collectionName);
+    const rows = await this.deps.db
+      .select({ id: items.id, data: items.data })
+      .from(items)
+      .where(
+        and(
+          scopeSite(items.siteId, this.deps.siteId),
+          eq(items.collectionId, coll.id),
+          inArray(items.id, [...new Set(ids)]),
+          isNull(items.deletedAt),
+          permClause,
+          publicationStateClause(this.deps.publicationState),
+        ),
+      );
+    const knownFields = (await this.schemaService.getCompiled(collectionName))?.fields.map((f) => f.name) ?? [];
+    for (const row of rows) {
+      const masked = perm && this.permissions ? this.permissions.maskItem(perm, row as unknown as ItemRow, knownFields) : row;
+      out.set(row.id, new Set(Object.keys((masked.data as Record<string, unknown> | null) ?? {})));
+    }
+    return out;
+  }
+
   async create(
     collectionName: string,
     payload: {
@@ -1221,6 +1289,15 @@ export class ItemService {
       /** Tree collections (#749): parent item id; null/absent = root. */
       parentId?: string | null;
     },
+    opts: {
+      /**
+       * Create under this exact id instead of the collection's generated key.
+       * Content Environments (#853): an item created in an environment is
+       * promoted to its origin with the SAME id (design §14.9), whatever the
+       * key type. Taken ids answer `409 ITEM_ID_EXISTS` as usual.
+       */
+      fixedId?: string;
+    } = {},
   ) {
     const coll = await this.resolveCollection(collectionName);
     const tree = parseTreeConfig(coll.meta);
@@ -1300,13 +1377,14 @@ export class ItemService {
     this.assertPermissionValidation(perm, finalCreateSnapshot);
     // Allocate the record id up front so AAD-bound encryption can reference it
     // before the row is flushed (Req 2.3). Matches the schema's nanoid default.
-    const recordId = primaryKey.id ?? nanoid();
+    const recordId = opts.fixedId ?? primaryKey.id ?? nanoid();
     const { publishAt, unpublishAt } = normalizePublishWindow(payload.publishAt, payload.unpublishAt);
     const cryptoOut: CryptoRecordOpts = {};
     const encryptedData = await this.processCrypto(collectionName, data, 'encrypt', recordId, true, false, undefined, cryptoOut);
-    if (primaryKey.id) {
-      await this.assertItemIdAvailable(primaryKey.id);
+    if (primaryKey.id || opts.fixedId) {
+      await this.assertItemIdAvailable(recordId);
     }
+    const integrityFields = (await this.schemaService.getCompiled(collectionName))?.fields;
     const row = await runSiteTransaction(this.deps.db, this.deps.siteId, async (tx) => {
       const placement = tree
         ? await this.placeNewTreeItem(tx, coll.id, tree, recordId, {
@@ -1356,12 +1434,17 @@ export class ItemService {
         itemId: inserted.id,
         payload: { data: payload.data },
       });
+      // B240/B241: unique values and m2o targets, in this transaction.
+      await this.enforceIntegrity(tx, coll.id, collectionName, integrityFields, [{ id: inserted.id, data }]);
       return inserted;
     }).catch((err: unknown) => {
       throw itemIdConflict(err, recordId) ?? err;
     });
     const storedData = row.data;
     row.data = await this.processCrypto(collectionName, row.data as Record<string, unknown>, 'decrypt', row.id, false, false, undefined, { dekWrapped: cryptoOut.wrappedDek ?? null });
+    // Before any fan-out (search, realtime, sync, flows, CDC), so an item the
+    // integrity policy sends back to draft is never announced as published.
+    await this.contentIntegrityGate(collectionName, row, row.status === 'published');
     await this.indexItem(collectionName, row.id, row.data as Record<string, unknown>, storedData);
     await this.publishRealtimeEvent(collectionName, 'create', row.id);
     await this.dispatchFirebaseSync(collectionName, 'create', row.id, row.data as Record<string, unknown>);
@@ -1523,6 +1606,7 @@ export class ItemService {
         )
       : pinnedFields;
 
+    const integrityFields = (await this.schemaService.getCompiled(collectionName))?.fields;
     const [row] = await runSiteTransaction(this.deps.db, this.deps.siteId, async (tx) => {
       const [updated] = await tx
         .update(items)
@@ -1560,6 +1644,13 @@ export class ItemService {
           ? preconditionFailed(id)
           : new ItemServiceError('UPDATE_FAILED', 'Failed to update item.');
       }
+      // B240/B241 for the values this write changes: an untouched legacy
+      // value (a duplicate, a reference to an item deleted since) does not
+      // block an unrelated edit.
+      const changed = Object.fromEntries(
+        Object.entries(finalData).filter(([key, value]) => !sameItemData({ v: value }, { v: currentData[key] })),
+      );
+      await this.enforceIntegrity(tx, coll.id, collectionName, integrityFields, [{ id, data: changed }]);
       if (this.shouldSaveRevision()) await tx.insert(revisions).values({
         siteId: this.deps.siteId,
         collectionId: coll.id,
@@ -1572,6 +1663,7 @@ export class ItemService {
         constitutionHash: this.provenance.constitutionHash ?? null,
         sources: this.provenance.sources ?? null,
         confidence: this.provenance.confidence ?? null,
+        contributors: opts.revisionContributors?.length ? opts.revisionContributors : null,
       });
       await tx.insert(activity).values({
         siteId: this.deps.siteId,
@@ -1598,6 +1690,13 @@ export class ItemService {
     if (!row) throw new ItemServiceError('UPDATE_FAILED', 'Failed to update item.');
     const storedData = row.data;
     row.data = await this.processCrypto(collectionName, row.data as Record<string, unknown>, 'decrypt', row.id, false, false, undefined, { dekWrapped: cryptoOut.wrappedDek ?? null });
+    // Before any fan-out, as on create. A first publish is this write moving
+    // `firstPublishedAt` from unset to set — not any save within a minute of it.
+    await this.contentIntegrityGate(
+      collectionName,
+      row,
+      rawRow.firstPublishedAt == null && row.firstPublishedAt != null,
+    );
     await this.indexItem(collectionName, row.id, row.data as Record<string, unknown>, storedData);
     await this.publishRealtimeEvent(collectionName, 'update', row.id);
     await this.dispatchFirebaseSync(collectionName, 'update', row.id, row.data as Record<string, unknown>);
@@ -1631,6 +1730,9 @@ export class ItemService {
   ): Promise<Record<string, unknown>> {
     const compiled = await this.schemaService.getCompiled(collectionName);
     if (!compiled) return data;
+    // B242: a create fills absent keys from `defaultValue` before validation,
+    // so `required` + default works through the API as in the Studio form.
+    if (!partial) data = applyFieldDefaults(compiled.fields, data);
     const layout = parseFormLayout(compiled.meta?.formLayout);
     // Dynamic zones (#748): resolve the block templates reachable from this
     // collection so each block validates against its own template schema.
@@ -1647,6 +1749,31 @@ export class ItemService {
     }
     if (partial || !layout) return result.data;
     return applyHiddenValuePolicy(compiled.fields, result.data, layout).data;
+  }
+
+  /**
+   * B240/B241 inside a write transaction, after the rows are written: unique
+   * values and m2o targets (same site, live). Plaintext values only.
+   */
+  private async enforceIntegrity(
+    tx: Database,
+    collectionId: string,
+    collectionName: string,
+    /** Resolved BEFORE the transaction: nothing here may wait for another pool connection. */
+    fields: readonly CompiledField[] | undefined,
+    entries: Array<{ id: string; data: Record<string, unknown> }>,
+  ): Promise<void> {
+    if (!fields) return;
+    const scope = { siteId: this.deps.siteId, collectionId, collectionName, fields };
+    try {
+      await assertUniqueValues(tx, scope, entries);
+      await assertManyToOneTargets(tx, scope, entries);
+    } catch (err) {
+      if (err instanceof ItemIntegrityError) {
+        throw new ItemServiceError(err.code, err.message, err.status);
+      }
+      throw err;
+    }
   }
 
   /** Drop stale values of fields hidden with `hiddenValue: 'clear'` (#750). */
@@ -2276,6 +2403,7 @@ export class ItemService {
       });
     }
 
+    const integrityFields = (await this.schemaService.getCompiled(collectionName))?.fields;
     const rows = await runSiteTransaction(this.deps.db, this.deps.siteId, async (tx) => {
       const inserted: ItemRow[] = [];
       for (let i = 0; i < prepared.length; i += BULK_INSERT_CHUNK) {
@@ -2326,6 +2454,7 @@ export class ItemService {
           })),
         );
       }
+      await this.enforceIntegrity(tx, coll.id, collectionName, integrityFields, prepared.map((p) => ({ id: p.recordId, data: p.rawData })));
       return inserted;
     }).catch((err: unknown) => {
       throw itemIdConflict(err, null) ?? err;
@@ -2357,9 +2486,15 @@ export class ItemService {
     return rows;
   }
 
+  /**
+   * Revision history of an item. With a principal, requires `read` on the
+   * item itself (row rule included; a trashed item's history stays readable)
+   * and field-masks each snapshot, so history never shows more than the item.
+   */
   async listRevisions(collectionName: string, itemId: string) {
     const coll = await this.resolveCollection(collectionName);
-    return this.deps.db
+    if (this.permissions) await this.assertItemAccess(collectionName, itemId, 'read', { includeDeleted: true });
+    const rows = await this.deps.db
       .select()
       .from(revisions)
       .where(
@@ -2370,6 +2505,21 @@ export class ItemService {
         ),
       )
       .orderBy(desc(revisions.createdAt));
+    if (!this.permissions) return rows;
+    return Promise.all(rows.map(async (row) => ({ ...row, delta: await this.maskRevisionDelta(collectionName, row.delta) })));
+  }
+
+  /** Field-mask the `before` / `after` snapshots of a revision delta. */
+  private async maskRevisionDelta(collectionName: string, delta: unknown): Promise<unknown> {
+    if (!delta || typeof delta !== 'object') return delta;
+    const out: Record<string, unknown> = { ...(delta as Record<string, unknown>) };
+    for (const key of ['before', 'after'] as const) {
+      const snap = out[key];
+      if (snap && typeof snap === 'object' && !Array.isArray(snap)) {
+        out[key] = await this.maskForRead(collectionName, snap as Record<string, unknown>);
+      }
+    }
+    return out;
   }
 
   async revertRevision(collectionName: string, itemId: string, revisionId: string) {
@@ -2388,6 +2538,145 @@ export class ItemService {
 
     const snapshot = (rev.delta as { after?: Record<string, unknown> }).after ?? {};
     return this.replace(collectionName, itemId, { data: snapshot });
+  }
+
+  /**
+   * Compare two snapshots of an item (#686): a revision's `after`, the empty
+   * state (`from: null`) or the live item (`to: 'current'`). Requires `read`
+   * on the item; values are decrypted and masked with the caller's field
+   * permissions exactly like a normal read, so a diff never shows more than
+   * the item itself would.
+   */
+  async compareRevisions(
+    collectionName: string,
+    itemId: string,
+    from: string | null,
+    to: string | 'current',
+  ): Promise<RevisionComparison> {
+    const coll = await this.resolveCollection(collectionName);
+    const current = (await this.detail(collectionName, itemId)) as ItemRow;
+    const [raw] = await this.deps.db
+      .select({ dekWrapped: items.dekWrapped })
+      .from(items)
+      .where(and(scopeSite(items.siteId, this.deps.siteId), eq(items.collectionId, coll.id), eq(items.id, itemId)))
+      .limit(1);
+    const dekWrapped = raw?.dekWrapped ?? null;
+    const load = async (revisionId: string) => {
+      const [rev] = await this.deps.db
+        .select()
+        .from(revisions)
+        .where(
+          and(
+            scopeSite(revisions.siteId, this.deps.siteId),
+            eq(revisions.collectionId, coll.id),
+            eq(revisions.itemId, itemId),
+            eq(revisions.id, revisionId),
+          ),
+        )
+        .limit(1);
+      if (!rev) throw new ItemServiceError('NOT_FOUND', `Revision "${revisionId}" not found.`, 404);
+      const snapshot = (rev.delta as { after?: Record<string, unknown> } | null)?.after ?? {};
+      const decrypted = await this.processCrypto(collectionName, snapshot, 'decrypt', itemId, false, true, undefined, {
+        dekWrapped,
+      });
+      return {
+        meta: {
+          id: rev.id,
+          createdAt: rev.createdAt,
+          userId: rev.userId,
+          authorType: rev.authorType,
+          staged: rev.staged,
+        } satisfies RevisionRef,
+        data: await this.maskForRead(collectionName, decrypted),
+      };
+    };
+    const left = from === null ? { meta: null, data: {} } : await load(from);
+    const right = to === 'current' ? { meta: 'current' as const, data: current.data ?? {} } : await load(to);
+    return {
+      from: left.meta,
+      to: right.meta,
+      before: left.data,
+      after: right.data,
+      changes: diffFields(left.data, right.data),
+    };
+  }
+
+  /**
+   * Restore some fields (or, with no `fields`, every field) of an item from a
+   * revision's snapshot (#686). Goes through `patch`, so validation, pins,
+   * hooks and permissions apply and a new revision with this caller's
+   * provenance is written. A requested field absent from the snapshot is
+   * restored as `null` (it did not exist then).
+   */
+  async restoreRevisionFields(
+    collectionName: string,
+    itemId: string,
+    revisionId: string,
+    fields?: string[],
+  ): Promise<ItemRow> {
+    const comparison = await this.compareRevisions(collectionName, itemId, revisionId, 'current');
+    const snapshot = comparison.before;
+    const keys = fields && fields.length > 0 ? fields : Object.keys(snapshot);
+    const known = new Set(await this.getKnownWritableFields(collectionName));
+    const unknown = keys.filter((k) => !known.has(k));
+    if (unknown.length > 0) {
+      throw new ItemServiceError('UNKNOWN_FIELD', `Unknown field(s): ${unknown.join(', ')}.`, 400);
+    }
+    const data: Record<string, unknown> = {};
+    for (const key of keys) data[key] = key in snapshot ? snapshot[key] : null;
+    return (await this.patch(collectionName, itemId, { data })) as ItemRow;
+  }
+
+  /**
+   * Assert the active principal may `action` this specific item: the
+   * collection-level grant AND the item-level permission rule must match a
+   * live row. Throws FORBIDDEN (403) / NOT_FOUND (404) like `detail`/`patch`.
+   * Used by side stores keyed by item (content versions) that never go
+   * through the CRUD path themselves.
+   */
+  async assertItemAccess(
+    collectionName: string,
+    id: string,
+    action: 'read' | 'update',
+    opts: { includeDeleted?: boolean } = {},
+  ): Promise<void> {
+    const perm = await this.perm(collectionName, action);
+    const permClause = this.permissions?.whereFor(perm) ?? undefined;
+    const coll = await this.resolveCollection(collectionName);
+    const [row] = await this.deps.db
+      .select({ id: items.id })
+      .from(items)
+      .where(
+        and(
+          scopeSite(items.siteId, this.deps.siteId),
+          eq(items.collectionId, coll.id),
+          eq(items.id, id),
+          opts.includeDeleted ? undefined : isNull(items.deletedAt),
+          permClause,
+        ),
+      )
+      .limit(1);
+    if (!row) throw new ItemServiceError('NOT_FOUND', `Item "${id}" not found.`, 404);
+  }
+
+  /** Throw FORBIDDEN when `data` names a field the caller may not update. */
+  async assertWritableData(collectionName: string, data: Record<string, unknown>): Promise<void> {
+    const perm = await this.perm(collectionName, 'update');
+    assertWritablePermissionFields(perm, await this.getKnownWritableFields(collectionName), data);
+  }
+
+  /** Field-mask a data object with the caller's `read` permission (public). */
+  async maskDataForRead(collectionName: string, data: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.maskForRead(collectionName, data);
+  }
+
+  /** Field-mask a data object with the caller's `read` permission. */
+  private async maskForRead(collectionName: string, data: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (!this.permissions) return data;
+    const perm = await this.perm(collectionName, 'read');
+    if (!perm) return data;
+    const knownFields = (await this.schemaService.getCompiled(collectionName))?.fields.map((f) => f.name) ?? [];
+    return (this.permissions.maskItem(perm, { data }, knownFields).data ?? {}) as Record<string, unknown>;
   }
 
   // ---------- internals ----------
@@ -2804,6 +3093,8 @@ export class ItemService {
     data: Record<string, unknown>,
   ): Promise<void> {
     if (!this.deps.encryptionKey) return;
+    // Content Environments (#853): an environment never syncs out.
+    if (await isEnvironmentSite(this.deps.db, this.deps.siteId)) return;
     try {
       const sync = new FirebaseSyncService({
         db: this.deps.db,
@@ -2814,6 +3105,48 @@ export class ItemService {
     } catch (err) {
       console.error('[item-service] firebase sync failed', { collection, itemId, err: formatSafeError(err) });
     }
+  }
+
+  /**
+   * Names of the collection's encrypted fields (empty when none, or when the
+   * collection is unknown). Content Environments (#853) snapshots these as
+   * hashes, never in clear.
+   */
+  async encryptedFieldNames(collectionName: string): Promise<Set<string>> {
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    return new Set(compiled?.fields.filter((f) => f.encrypted).map((f) => f.name) ?? []);
+  }
+
+  /**
+   * Plaintext of a stored row's `data`, decrypted with THIS site's AAD and the
+   * row's own wrapped DEK. Internal: no masking, no `read_decrypted` check, no
+   * access audit — only for system copies between sites that never return the
+   * value to a caller (Content Environments fork/promote, #853). Fails closed
+   * (`DECRYPTION_FAILED`) rather than copying ciphertext.
+   */
+  async decryptStoredData(
+    collectionName: string,
+    recordId: string,
+    data: Record<string, unknown>,
+    dekWrapped: string | null,
+  ): Promise<Record<string, unknown>> {
+    return this.processCrypto(collectionName, data, 'decrypt', recordId, true, false, false, { dekWrapped });
+  }
+
+  /**
+   * Encrypt plaintext `data` for storage under THIS site (AAD carries the site
+   * id, so ciphertext of one site never decrypts in another). Returns the
+   * wrapped DEK to store when the site writes envelope records. Companion of
+   * {@link decryptStoredData}; same internal-only contract.
+   */
+  async encryptDataForStorage(
+    collectionName: string,
+    recordId: string,
+    data: Record<string, unknown>,
+  ): Promise<{ data: Record<string, unknown>; dekWrapped: string | null }> {
+    const out: CryptoRecordOpts = {};
+    const encrypted = await this.processCrypto(collectionName, data, 'encrypt', recordId, true, false, undefined, out);
+    return { data: encrypted, dekWrapped: out.wrappedDek ?? null };
   }
 
   private async processCrypto(
@@ -3029,6 +3362,50 @@ export class ItemService {
       await this.invalidateContentCache(collection);
     }
     return collections;
+  }
+
+  /**
+   * Content-integrity check for content that is live after this write (#989,
+   * see modules/content-integrity). Under the site's `unpublish` policy, an
+   * item carrying a download link or an off-site SEO URL goes back to draft
+   * here — its revision is kept — and the returned row says so. Never throws.
+   */
+  private async contentIntegrityGate(
+    collectionName: string,
+    row: { id: string; status: string; data: unknown },
+    firstPublish: boolean,
+  ): Promise<void> {
+    if (row.status !== 'published') return;
+    const actor: ContentIntegrityActor =
+      this.provenance.authorType === 'agent'
+        ? { type: 'agent', runId: this.provenance.runId ?? null }
+        : this.deps.cdcActor?.type === 'api_key'
+          ? { type: 'api_key' }
+          : this.deps.userId
+            ? { type: 'user', userId: this.deps.userId }
+            : { type: 'system' };
+    const outcome = await checkContentIntegrity(
+      { db: this.deps.db, siteId: this.deps.siteId, actor },
+      { collection: collectionName, itemId: row.id, content: row.data, firstPublish },
+    );
+    if (!outcome.unpublish) return;
+    try {
+      await this.deps.db
+        .update(items)
+        .set({ status: 'draft', updatedAt: new Date() })
+        .where(and(eq(items.siteId, this.deps.siteId), eq(items.id, row.id)));
+      await this.deps.db.insert(activity).values({
+        siteId: this.deps.siteId,
+        action: 'integrity_unpublish',
+        userId: null,
+        collection: collectionName,
+        itemId: row.id,
+        payload: { signals: outcome.signals },
+      });
+      row.status = 'draft';
+    } catch (err) {
+      console.error('[content-integrity] unpublish failed', formatSafeError(err));
+    }
   }
 
   /** Per-write invalidation: immediate normally, deferred while coalescing. */

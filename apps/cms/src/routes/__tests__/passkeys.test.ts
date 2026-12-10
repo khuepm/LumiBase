@@ -25,6 +25,8 @@ const stub = vi.hoisted(() => ({
   revokeOtherSessions: vi.fn(),
   revokeAllRefreshTokens: vi.fn(),
   audit: vi.fn(),
+  issueRefreshToken: vi.fn(),
+  stepUpSessionFamily: vi.fn(),
 }));
 
 vi.mock('@simplewebauthn/server', async (importOriginal) => {
@@ -40,9 +42,13 @@ vi.mock('../../services/auth/refresh-token', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/auth/refresh-token')>();
   return {
     ...actual,
-    issueRefreshToken: async () => ({ token: 'refresh-token', expiresAt: new Date(Date.now() + 60_000) }),
+    issueRefreshToken: async (...args: unknown[]) => {
+      stub.issueRefreshToken(...args);
+      return { token: 'refresh-token', expiresAt: new Date(Date.now() + 60_000) };
+    },
     revokeOtherSessions: stub.revokeOtherSessions,
     revokeAllRefreshTokens: stub.revokeAllRefreshTokens,
+    stepUpSessionFamily: stub.stepUpSessionFamily,
   };
 });
 vi.mock('../../modules/audit/logger', () => ({
@@ -155,6 +161,8 @@ describe('passkey as second factor', () => {
     const body = await res.json() as { data: { token: string; refreshToken: string } };
     const claims = decodeJwt(body.data.token);
     expect(claims).toMatchObject({ userId: 'usr_staff', siteId: 'site-a', tfaVerified: true, amr: ['pwd', 'webauthn'], tokenVersion: 3 });
+    // The refresh family remembers the second factor, so renewal stays TFA-verified (#987).
+    expect(stub.issueRefreshToken.mock.calls.at(-1)?.[1]).toMatchObject({ amr: ['pwd', 'webauthn'] });
     expect(typeof claims.sid).toBe('string');
     expect(claims.aud).toBe(TOKEN_AUDIENCE.studio);
     expect(isSessionTfaVerified({ raw: claims } as AuthPrincipal)).toBe(true);
@@ -254,6 +262,14 @@ describe('/me/passkeys', () => {
   const staff = { userId: 'usr_staff', email: 'staff@example.test', raw: { sid: 'fam-1' } };
 
   beforeEach(() => {
+    stub.stepUpSessionFamily.mockReset();
+    stub.stepUpSessionFamily.mockResolvedValue({
+      token: 'stepped-up-refresh',
+      expiresAt: new Date(Date.now() + 60_000),
+      familyId: 'fam-1',
+      audience: 'studio',
+      amr: ['pwd', 'webauthn'],
+    });
     // Start from a staff user without any factor.
     const rows = mini.rows(userPasskeys);
     rows.splice(0, rows.length);
@@ -292,6 +308,17 @@ describe('/me/passkeys', () => {
     expect(isTfaEnrolled(mini.rows(users).find((u) => u.id === 'usr_staff')!.tfa)).toBe(true);
     expect(stub.revokeOtherSessions).toHaveBeenCalledWith(expect.anything(), 'site-a', 'usr_staff', 'fam-1');
     expect(stub.audit).toHaveBeenCalledWith(expect.objectContaining({ event: 'passkey_registered' }));
+    // #1048: the first factor upgrades this session in place (same family).
+    expect(stub.stepUpSessionFamily).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ siteId: 'site-a', userId: 'usr_staff', familyId: 'fam-1', method: 'webauthn' }),
+      expect.anything(),
+    );
+    const session = (body.data as { session?: { token: string; refreshToken: string } | null }).session;
+    expect(session?.refreshToken).toBe('stepped-up-refresh');
+    const claims = decodeJwt(session!.token);
+    expect(claims).toMatchObject({ sid: 'fam-1', tfaVerified: true, amr: ['pwd', 'webauthn'] });
+    expect(isSessionTfaVerified({ userId: 'usr_staff', raw: claims } as AuthPrincipal)).toBe(true);
 
     const list = await (await buildApp(staff).request('/api/v1/me/passkeys', {}, ENV)).json() as {
       data: { passkeys: { name: string }[]; recoveryCodesRemaining: number; available: boolean };

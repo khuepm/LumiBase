@@ -25,6 +25,7 @@ import { getLocationHint, resolveRoomName } from '../realtime/shard-config';
 import { resolveAudienceGrant } from '../realtime/audience-grant';
 import { readableCollections } from '../realtime/studio-grant';
 import { permissionServiceForRequest } from '../services/item-service-factory';
+import { REALTIME_TICKET_TYPE, isRealtimeTicket } from '../realtime/ticket';
 
 export const realtimeRouter = new Hono<AppEnv>();
 
@@ -60,6 +61,7 @@ realtimeRouter.post('/ticket', async (c) => {
   }
 
   const ticket = await new SignJWT({
+    typ: REALTIME_TICKET_TYPE,
     plane: 'studio',
     userId: auth.userId || auth.externalId || 'anon',
     roles: auth.roles || [],
@@ -111,6 +113,7 @@ realtimeRouter.post('/audience-ticket', async (c) => {
   }
 
   const ticket = await new SignJWT({
+    typ: REALTIME_TICKET_TYPE,
     plane: 'public',
     subjectId: grant.subjectId,
     channels: grant.channels,
@@ -154,6 +157,10 @@ realtimeRouter.get('/', async (c) => {
     const verified = await jwtVerify(ticket, secretKey, { algorithms: ['HS256'] });
     payload = verified.payload as Record<string, unknown>;
   } catch {
+    return c.json({ errors: [{ code: 'UNAUTHENTICATED', message: 'Invalid or expired ticket' }] }, 401);
+  }
+  // A doc grant or any other JWT signed with JWT_SECRET is not a ticket.
+  if (!isRealtimeTicket(payload)) {
     return c.json({ errors: [{ code: 'UNAUTHENTICATED', message: 'Invalid or expired ticket' }] }, 401);
   }
 

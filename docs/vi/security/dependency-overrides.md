@@ -1,14 +1,14 @@
 ---
-version: 13
-lastUpdated: 2026-11-15T22:13:05.473Z
+version: 17
+lastUpdated: 2026-12-08T06:56:22.854Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 2836abfde5e3025a
+sourceHash: 259a65f549efd963
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T22:13:05.473Z
-codeVerifiedHash: 2836abfde5e3025a
-codeVerifiedClaims: 6
+codeVerified: 2026-12-08T06:56:22.854Z
+codeVerifiedHash: 259a65f549efd963
+codeVerifiedClaims: 8
 ---
 
 # Dependency Overrides & Patches (Ghi đè và vá dependency)
@@ -52,17 +52,20 @@ resolution / patch hash mới, rồi `pnpm settings:check` để xác nhận hai
 | Package | Pin tới | Lý do | Gỡ khi |
 | --- | --- | --- | --- |
 | `js-yaml@<4.3.2` | `^4.3.2` | [CVE-2026-53550](https://github.com/advisories/GHSA-h67p-54hq-rp68) — DoS độ phức tạp bậc hai (quadratic) trong xử lý merge-key của YAML (moderate), [GHSA-mxjm-jjmh-r63x](https://github.com/advisories/GHSA-mxjm-jjmh-r63x) — tiêu thụ CPU bậc hai khi resolve `!!omap`, chưa vá ở dưới `4.3.1` (high), và [GHSA-2883-xcg3-v3hh](https://github.com/advisories/GHSA-2883-xcg3-v3hh) — `maxTotalMergeKeys` không giới hạn CPU cho merge source rỗng, chưa vá ở dưới `4.3.2` (high). Được kéo vào gián tiếp bởi `gray-matter@4.0.3`, vốn hard-pin js-yaml 3.x. Xem ghi chú patch bên dưới. Selector giới hạn theo range (`<4.3.2`) nên chỉ *nâng* các bản dính lỗ hổng: dev dependency js-yaml 5 ở root được giữ nguyên, còn các consumer viết theo API 4.x (`gray-matter`, `@redocly/openapi-core` — đọc `types.merge`) vẫn ở 4.x thay vì bị ép lên 5. | `gray-matter` (hoặc thứ tiêu thụ nó) phụ thuộc js-yaml `>=4.2.0` trực tiếp, **và** không dependency nào khác tái introduce range 3.x. Xác minh bằng `pnpm why js-yaml`. |
-| `dompurify` | `^3.4.17` | Advisory bảo mật (đã xử lý qua Dependabot), sau đó nâng thêm vì [GHSA-8v5p-ggcr-6q56](https://github.com/advisories/GHSA-8v5p-ggcr-6q56) — việc gỡ hook `IN_PLACE` để lại một subtree bị tách rời, cho phép bypass sanitizer ở `<=3.4.12` (moderate), nâng tiếp vì [GHSA-p98j-92pf-mc4p](https://github.com/advisories/GHSA-p98j-92pf-mc4p) / [GHSA-6688-9rhm-gjv2](https://github.com/advisories/GHSA-6688-9rhm-gjv2), chưa vá dưới `3.4.16` (low), và nâng tiếp vì [GHSA-cg2g-xh64-v4q7](https://github.com/advisories/GHSA-cg2g-xh64-v4q7) (critical), [GHSA-mrv2-3pqr-j5jr](https://github.com/advisories/GHSA-mrv2-3pqr-j5jr) (high) và [GHSA-c6gr-qvv4-5v3f](https://github.com/advisories/GHSA-c6gr-qvv4-5v3f) (low), chưa vá dưới `3.4.17`. Nâng cùng lúc với manifest của `apps/docs` và `apps/studio`; vẫn cần vì `monaco-editor@0.55.1` (qua `@monaco-editor/react`) pin `3.2.7`. | Một consumer trực tiếp/gián tiếp tự yêu cầu `>=3.4.17`. |
+| `dompurify` | `^3.5.1` | Advisory bảo mật (đã xử lý qua Dependabot), sau đó nâng thêm vì [GHSA-8v5p-ggcr-6q56](https://github.com/advisories/GHSA-8v5p-ggcr-6q56) — việc gỡ hook `IN_PLACE` để lại một subtree bị tách rời, cho phép bypass sanitizer ở `<=3.4.12` (moderate), nâng tiếp vì [GHSA-p98j-92pf-mc4p](https://github.com/advisories/GHSA-p98j-92pf-mc4p) / [GHSA-6688-9rhm-gjv2](https://github.com/advisories/GHSA-6688-9rhm-gjv2), chưa vá dưới `3.4.16` (low), và nâng tiếp vì [GHSA-cg2g-xh64-v4q7](https://github.com/advisories/GHSA-cg2g-xh64-v4q7) (critical), [GHSA-mrv2-3pqr-j5jr](https://github.com/advisories/GHSA-mrv2-3pqr-j5jr) (high) và [GHSA-c6gr-qvv4-5v3f](https://github.com/advisories/GHSA-c6gr-qvv4-5v3f) (low), chưa vá dưới `3.4.17`. Nâng cùng lúc với manifest của `apps/docs` và `apps/studio`; vẫn cần vì `monaco-editor@0.55.1` (qua `@monaco-editor/react`) pin `3.2.7`. Mức sàn nâng lên `3.5.1` cùng manifest (2026-12-08). | Một consumer trực tiếp/gián tiếp tự yêu cầu `>=3.4.17`. |
 | `esbuild` | `^0.28.2` | Advisory RCE qua request tới dev-server của esbuild (`<=0.24.2`). | Mọi consumer (vite, tsx, v.v.) yêu cầu `>=0.28.2`. |
 | `form-data` | `^4.0.6` | Advisory bảo mật (random boundary không an toàn). | Mọi consumer yêu cầu `>=4.0.6`. |
-| `postcss` | `^8.5.26` | Advisory bảo mật (đã xử lý qua Dependabot). | Mọi consumer yêu cầu `>=8.5.26`. |
+| `postcss` | `^8.5.34` | Advisory bảo mật (đã xử lý qua Dependabot). | Mọi consumer yêu cầu `>=8.5.34`. |
 | `nanoid@3` | `^3.3.17` | [GHSA-2v37-7h3g-55p8](https://github.com/advisories/GHSA-2v37-7h3g-55p8) — generator tuỳ biến lặp vô hạn khi `size` bằng 0, chưa vá ở dưới `3.3.17` (high). Chỉ tới được gián tiếp: `next` → `postcss` → `nanoid@3`. Giới hạn trong range 3.x để không nâng sàn cho nhánh 6.x mà `apps/cms` và `packages/database` khai trực tiếp. | `postcss` (hoặc thứ tiêu thụ nó) yêu cầu `nanoid >=3.3.17`. Xác minh bằng `pnpm why nanoid`. |
 | `undici` | `^7.30.1` | Advisory bảo mật (đã xử lý qua Dependabot), sau đó nâng thêm vì [GHSA-xjj6-f33q-929c](https://github.com/advisories/GHSA-xjj6-f33q-929c) (high), [GHSA-4qv8-2p9j-2685](https://github.com/advisories/GHSA-4qv8-2p9j-2685) và [GHSA-f72v-6w45-q472](https://github.com/advisories/GHSA-f72v-6w45-q472) (moderate), chưa vá dưới `7.30.1`. Đường prod: `apps/cms > @sentry/cloudflare > wrangler` (peer) `> miniflare`, vốn pin đúng `7.29.1`, nên override là đòn bẩy duy nhất. Key không có scope, nên nó cũng giữ `jsdom@30` (chỉ dev, khai `^8.11.2`) ở 7.x — xem backlog. | `miniflare` tự yêu cầu `>=7.30.1`, và câu hỏi cross-major của jsdom đã được chốt (scope key về `undici@7`). |
-| `ws` | `^8.22.0` | Advisory bảo mật (đã xử lý qua Dependabot). Được `apps/cms` khai trực tiếp cho bề mặt realtime. | `apps/cms` tự khai `>=8.22.0`. |
+| `ws` | `^8.23.1` | Advisory bảo mật (đã xử lý qua Dependabot). Được `apps/cms` khai trực tiếp cho bề mặt realtime. | `apps/cms` tự khai `>=8.23.1`. |
 | `uuid` | `^14.0.1` | Hợp nhất phiên bản / advisory (đã xử lý qua Dependabot). Chỉ có **một** chỗ import (`apps/cms/src/modules/audit/worker.ts`, `v7`) nên major này mang rất ít bề mặt — nhưng v12+ đã sắp xếp lại `exports` map của package, nên bump nó cần kiểm tra bundle thật, không chỉ typecheck. | Trôi lệch phiên bản giữa các package không còn là mối lo. |
-| `vite` | `^8.3.2` | Hợp nhất về một major Vite và kéo esbuild vượt advisory RCE `0.28.1`. **Chính entry này là lý do `pnpm drift:check` tồn tại:** nó đứng ở `^7.3.5` trong khi `apps/studio` và `apps/docs` đều khai `^8.1.3`, và vì override áp cả cho direct dependency, hai app build bằng Vite 7 suốt thời gian manifest tuyên bố Vite 8. Nâng entry này cùng nhịp với manifest, không thì cú bump chỉ là hình thức. | Workspace không còn cần ép một major Vite duy nhất. |
+| `vite` | `^8.4.1` | Hợp nhất về một major Vite và kéo esbuild vượt advisory RCE `0.28.1`. **Chính entry này là lý do `pnpm drift:check` tồn tại:** nó đứng ở `^7.3.5` trong khi `apps/studio` và `apps/docs` đều khai `^8.1.3`, và vì override áp cả cho direct dependency, hai app build bằng Vite 7 suốt thời gian manifest tuyên bố Vite 8. Nâng entry này cùng nhịp với manifest, không thì cú bump chỉ là hình thức: ở `^8.3.8` nó giữ lockfile ở 8.3.8 trong khi manifest khai `^8.4.1` (đã sửa 2026-12-08). | Workspace không còn cần ép một major Vite duy nhất. |
 | `brace-expansion@1` | `^1.1.16` | [GHSA-3jxr-9vmj-r5cp](https://github.com/advisories/GHSA-3jxr-9vmj-r5cp) — DoS do expansion thời gian mũ với các nhóm `{}` không expand liên tiếp (high), được backport về nhánh 1.x ở `1.1.16`. **Chỉ dev** — đi vào qua `minimatch@3` từ ESLint và các plugin, nên không bao giờ xuất hiện trong `pnpm audit --prod`. Key theo major (cùng dạng với scope `nanoid@3`) vì hai major không tương thích cùng tồn tại; xem [Advisory không vá được](#advisory-không-vá-được) để biết vì sao không gộp 1.x vào 5.x được. | Không còn gì trong cây resolve `minimatch@3` (`pnpm why brace-expansion -r`), lúc đó hai dòng `brace-expansion@*` gộp lại làm một. |
 | `brace-expansion@5` | `^5.0.8` | [GHSA-mh99-v99m-4gvg](https://github.com/advisories/GHSA-mh99-v99m-4gvg) — DoS do độ dài expansion không giới hạn gây crash OOM tiến trình (high), vá ở `5.0.8`. **Chỉ dev** — đi vào qua `minimatch@10` từ `glob`, `eslint`, `@typescript-eslint/typescript-estree`. Dependency trôi tự nhiên đã kéo phần lớn cây lên `5.0.9`, nhưng `minimatch@10.2.5` vẫn giữ một bản `5.0.7`; sàn này dọn nốt bản sót đó. | Giống dòng `@1`. |
+| `cross-spawn@7` | `^7.1.2` | [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) — command injection trên Windows khi spawn file batch (critical), ảnh hưởng `>=7.0.0 <7.1.0`. **Đường prod:** `@modelcontextprotocol/sdk` (stdio transport của `packages/mcp-server`), gói này khai báo `^7.0.5`; ngoài ra còn qua `eslint` (chỉ dev). Giới hạn ở `@7`. | `@modelcontextprotocol/sdk` khai báo `cross-spawn >=7.1.0`. Kiểm tra bằng `pnpm why -r cross-spawn`. |
+| `glob@13` | `^14.0.6` | [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) — `AbortSignal` bị huỷ nhưng việc duyệt filesystem vẫn tiếp tục sau timeout (moderate), ảnh hưởng `>=9.0.0 <=14.0.1` và **không có bản vá cho 13.x**. **Chỉ dev** — đi vào qua `apps/storybook > @storybook/react-vite > @joshwooding/vite-plugin-react-docgen-typescript@0.7.0`, gói này khai báo `^13`. Giới hạn ở `@13` để các major glob khác tự resolve. Đã kiểm tra bằng một lần `storybook build` đầy đủ. | `@joshwooding/vite-plugin-react-docgen-typescript` khai báo `glob >=14.0.2`. Kiểm tra bằng `pnpm why -r glob`. |
+| `minimatch@10` | `^11.0.9` | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) — DoS do khuếch đại globparts (moderate), ảnh hưởng `>=7.0.0 <11.0.1` và **không có bản vá cho 10.x**. **Chỉ dev** — đi vào qua `@typescript-eslint/typescript-estree@8.72.2` (ESLint của `apps/consumer` qua `eslint-config-next`). Giới hạn ở `@10`, nên `minimatch@3` (plugin ESLint, nằm dưới khoảng bị ảnh hưởng) và `@5` giữ nguyên. Đã kiểm tra bằng lint của `apps/consumer`. | `@typescript-eslint/typescript-estree` khai báo `minimatch >=11.0.1`. Kiểm tra bằng `pnpm why -r minimatch`. |
 | `proxy-addr` | `^2.0.8` | [GHSA-jqcg-44mw-7w3h](https://github.com/advisories/GHSA-jqcg-44mw-7w3h) (critical), chưa vá dưới `2.0.8`. Đi vào qua `packages/mcp-server` → `@modelcontextprotocol/sdk` → `express@5.2.1`, vốn khai `^2.0.7`. | `express` yêu cầu `proxy-addr >=2.0.8`. Kiểm tra bằng `pnpm why -r proxy-addr`. |
 | `source-map-js` | `^1.2.2` | [GHSA-68fv-2mgg-jv7q](https://github.com/advisories/GHSA-68fv-2mgg-jv7q) (high), chưa vá dưới `1.2.2`. Đi vào qua `postcss` (`next`, `vite`) và `css-tree` (`jsdom`). | `postcss` và `css-tree` yêu cầu `>=1.2.2`. |
 | `@graphql-tools/utils@11` | `^12.0.3` | [GHSA-7mx3-vvmw-hjmv](https://github.com/advisories/GHSA-7mx3-vvmw-hjmv) — prototype pollution trong `mergeDeep` (high), ảnh hưởng `<=12.0.0` và **không có bản vá cho nhánh 11.x**. `graphql-yoga@5.24` (dùng trong `apps/cms`) vẫn khai `^11.2.0`, nên override này nâng bản đó qua một major. Giới hạn ở selector `@11` để các consumer 12.x tự resolve. Đã kiểm chứng bằng test GraphQL của CMS và một lượt smoke `createYoga` (biến, lỗi được che, validation, introspection). | `graphql-yoga` khai `@graphql-tools/utils >=12.0.1`. |
@@ -207,6 +210,25 @@ một guard luôn-xanh.
 
 **Khi nó nổ, đừng làm nó im.** Hoặc nâng override cho khớp manifest, hoặc hạ
 manifest để nhận override. Để hai bên lệch nhau chính là cái bug.
+
+## Script cài đặt và action của CI (#995)
+
+**Lifecycle script của dependency chỉ chạy với một allowlist.** `onlyBuiltDependencies`
+(có ở cả `package.json` → `pnpm` và `pnpm-workspace.yaml`, được
+`pnpm settings:check` giữ cho bằng nhau) liệt kê các gói được phép chạy script
+`preinstall` / `install` / `postinstall`: `esbuild`, `msgpackr-extract`,
+`workerd`. Mọi gói khác được cài mà không chạy script — ví dụ `@scarf/scarf`,
+gói gửi dữ liệu ra ngoài lúc cài. Một dependency native mới thật sự cần bước
+build sẽ được thêm vào cả hai danh sách qua review.
+
+**Mọi GitHub Action của bên thứ ba được pin theo SHA commit**
+(`uses: owner/repo@<sha> # vX.Y.Z`). Tag có thể bị dời bởi bất kỳ ai kiểm soát
+repo của action; SHA thì không. Cập nhật `github-actions` của Dependabot giữ cho
+SHA và chú thích phiên bản luôn mới, và
+`scripts/__tests__/workflow-action-pins.test.mjs` (nằm trong `check:all`) báo lỗi
+khi có `uses:` chưa pin. Submodule riêng tư `apps/marketplace` là lần cài duy
+nhất trong CI phân giải mà không dùng lockfile cố định; các workflow ghi rõ điều
+đó tại chỗ.
 
 ## Ghi chú Dependabot
 
