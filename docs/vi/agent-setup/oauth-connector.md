@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 3
-lastUpdated: 2026-11-15T13:39:30.226Z
+version: 4
+lastUpdated: 2026-12-04T05:51:15.978Z
 translatedFrom: en
-sourceHash: 4ebe49716b67d489
+sourceHash: dee77986122f3aca
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T13:39:30.226Z
-codeVerifiedHash: 4ebe49716b67d489
+codeVerified: 2026-12-04T05:51:15.978Z
+codeVerifiedHash: dee77986122f3aca
 codeVerifiedClaims: 18
 ---
 
@@ -29,7 +29,7 @@ Bearer credential thông thường vẫn chạy trên cùng endpoint: API key v�
 3. Client chạy authorization-code + PKCE với issuer đó, gửi `resource=<MCP resource URI>` (RFC 8707), và nhận về access token có `aud` là MCP resource.
 4. Client gọi MCP endpoint với `Authorization: Bearer <token>`. LumiBase verify token theo JWKS của issuer, map nó sang user và role LumiBase giống hệt mọi token external-issuer khác, rồi thu hẹp capability set theo scope của token.
 
-Nguồn: [`apps/cms/src/services/mcp-oauth.ts`](../../../apps/cms/src/services/mcp-oauth.ts), [`apps/cms/src/middleware/mcp-oauth.ts`](../../../apps/cms/src/middleware/mcp-oauth.ts), [`apps/cms/src/routes/oauth-protected-resource.ts`](../../../apps/cms/src/routes/oauth-protected-resource.ts), [`apps/cms/src/modules/external-auth/adapter.ts`](../../../apps/cms/src/modules/external-auth/adapter.ts).
+Nguồn: [`apps/cms/src/services/mcp-oauth.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/services/mcp-oauth.ts), [`apps/cms/src/middleware/mcp-oauth.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/middleware/mcp-oauth.ts), [`apps/cms/src/routes/oauth-protected-resource.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/routes/oauth-protected-resource.ts), [`apps/cms/src/modules/external-auth/adapter.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/modules/external-auth/adapter.ts).
 
 ---
 
@@ -140,7 +140,7 @@ API key và session JWT của chính LumiBase là credential first-party và kh�
 
 ## Interop test
 
-[`apps/cms/src/__tests__/mcp-oauth-hosted-client.e2e.test.ts`](../../../apps/cms/src/__tests__/mcp-oauth-hosted-client.e2e.test.ts) chạy toàn bộ luồng này trong CI, không mock gì. IdP là `oidc-provider` (một implementation đạt chứng nhận OpenID) với DCR mở, PKCE S256 bắt buộc, RFC 8707 resource indicators và access token JWT ES256. Client là MCP TypeScript SDK chính thức (`StreamableHTTPClientTransport` với một `OAuthClientProvider`). Server là toàn bộ app LumiBase qua HTTP trên PostgreSQL, và bài test gọi nó qua URL theo site.
+[`apps/cms/src/__tests__/mcp-oauth-hosted-client.e2e.test.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/__tests__/mcp-oauth-hosted-client.e2e.test.ts) chạy toàn bộ luồng này trong CI, không mock gì. IdP là `oidc-provider` (một implementation đạt chứng nhận OpenID) với DCR mở, PKCE S256 bắt buộc, RFC 8707 resource indicators và access token JWT ES256. Client là MCP TypeScript SDK chính thức (`StreamableHTTPClientTransport` với một `OAuthClientProvider`). Server là toàn bộ app LumiBase qua HTTP trên PostgreSQL, và bài test gọi nó qua URL theo site.
 
 Bài test phủ challenge 401 và discovery metadata, DCR, PKCE + `resource`, `tools/list` có annotations, `tools/call`, thu hẹp theo scope với challenge step-up 403, từ chối theo audience theo cả hai chiều, và refresh. Nó không phủ giao diện của một sản phẩm host cụ thể (claude.ai, ChatGPT), nơi việc đăng ký client và màn hình đồng ý được cấu hình ở phía họ.
 

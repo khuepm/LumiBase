@@ -217,7 +217,7 @@ async function resolveAccessBundle(
       siteId: c.get('siteId'),
       roleId: auth.roleId ?? null,
       user: { id: auth.userId ?? null, email: auth.email ?? null, roles: auth.roles ?? [], ...(auth.raw ?? {}) },
-      ip: c.get('ip') ?? c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
+      ip: c.get('ip') ?? null,
       headers: collectHeaders(c.req.raw.headers),
       apiKey: auth.apiKey ?? null,
     },

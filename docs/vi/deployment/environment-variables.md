@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 42
-lastUpdated: 2026-12-10T17:51:25.770Z
+version: 41
+lastUpdated: 2026-12-10T18:10:48.816Z
 sourceLang: en
 translatedFrom: en
-sourceHash: c85ecac0c7e96c6d
+sourceHash: 6acc1c57a4851a39
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-10T17:51:25.770Z
-codeVerifiedHash: c85ecac0c7e96c6d
-codeVerifiedClaims: 132
+codeVerified: 2026-12-10T18:10:48.816Z
+codeVerifiedHash: 6acc1c57a4851a39
+codeVerifiedClaims: 136
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -317,8 +317,9 @@ Import lớn có thể chạm ngân sách mặc định. Tăng `LUMIBASE_RATE_LI
 | `LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS` | ✗ | `300` | Cửa sổ gộp các dòng audit `chat_agent_signature_rejected` theo integration và lý do: lần từ chối đầu tiên, rồi lần thứ 10, 100, … ghi một dòng kèm số đếm. `0` ghi một dòng cho mỗi lần từ chối. Khoảng `0`–`86400`; giá trị không hợp lệ quay về mặc định. |
 | `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT` | ✗ | `600` | Số request tối đa mỗi phút, theo IP client, trên webhook deploy công khai (`/api/v1/deployments/webhook/*`), kiểm tra trước khi đọc secret webhook của site (#867). Khoá chỉ theo IP, nên đổi site id liên tục vẫn dùng chung một budget. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Xem [Deployment integrations](../features/deployment-integrations.md). |
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client và theo site, trên `/api/v1/ai/*`, kiểm tra trước xác thực (#564). Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt; bỏ qua khi không biết IP client. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
+| `LUMIBASE_TRUSTED_PROXIES` | ✗ | (không đặt) | Danh sách IP và khối CIDR, phân tách bằng dấu phẩy (`10.0.0.0/8, 2001:db8::/32`), của các reverse proxy đứng trước CMS Docker/Node. Chỉ khi TCP peer nằm trong danh sách này, CMS mới đọc `X-Forwarded-For`, duyệt từ phải sang trái: bỏ qua các proxy có trong danh sách và lấy mục đầu tiên còn lại làm client (nếu mục đó không phải IP thì dùng socket peer). Ngược lại nó dùng socket peer, nên client không tự chọn được bucket rate limit. Trên Docker/Node, `CF-Connecting-IP` không bao giờ được tin. Một mục IPv4 cũng khớp peer dạng IPv4-mapped (`::ffff:a.b.c.d`). Mục sai cú pháp bị bỏ qua và mục `/0` tin mọi client; cả hai đều ghi cảnh báo vào log. Sau proxy mà không đặt biến này thì mọi client dùng chung bucket của proxy. `docker/docker-compose.tls.yml` mặc định đặt nó là các dải private của Docker. Không dùng trên Cloudflare Workers, nơi luôn lấy `CF-Connecting-IP`. Xem [Triển khai Docker](./docker.md). |
 | `LUMIBASE_AP_INBOX_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client, trên inbox ActivityPub (`POST /api/ap/inbox`). Khoá chỉ theo IP, nên đổi site liên tục vẫn dùng chung một budget. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt; bỏ qua khi không biết IP client. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Xem [Memberships — Fediverse](../features/memberships.md). |
-| `LUMIBASE_AP_FETCH_PER_HOST` | ✗ | `300` | Số lần lấy actor/khoá ActivityPub ra ngoài mỗi phút cho request vào inbox chưa được xác minh, theo từng cặp site và host từ xa. Được tính sau budget theo IP client (30 mỗi IP, IPv6 theo /64; bị bỏ qua khi không biết IP client, điều mà PR #1119 xử lý trên Node) và budget theo site (120). Vượt bất kỳ budget nào, hoặc lấy khoá lỗi tạm thời, thì `Follow`, `Undo` hay `Delete` nhận `503` kèm `Retry-After`. `0` = không giới hạn. Request ký bằng key id đã lưu của follower dùng budget riêng. |
+| `LUMIBASE_AP_FETCH_PER_HOST` | ✗ | `300` | Số lần lấy actor/khoá ActivityPub ra ngoài mỗi phút cho request vào inbox chưa được xác minh, theo từng cặp site và host từ xa. Được tính sau budget theo IP client (30 mỗi IP, IPv6 theo /64; bị bỏ qua khi không biết IP client) và budget theo site (120). Vượt bất kỳ budget nào, hoặc lấy khoá lỗi tạm thời, thì `Follow`, `Undo` hay `Delete` nhận `503` kèm `Retry-After`. `0` = không giới hạn. Request ký bằng key id đã lưu của follower dùng budget riêng. |
 | `LUMIBASE_AP_FETCH_GLOBAL` | ✗ | `1000` | Số lần fetch ActivityPub ra ngoài cho request vào inbox chưa xác minh mỗi phút trên toàn bộ deployment, giới hạn vẫn giữ khi không biết IP client. 20 lần fetch đầu tiên mỗi phút của một site vẫn được nhận khi budget này đã hết. `0` = không giới hạn. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `LUMIBASE_AP_MAX_FOLLOWERS` | ✗ | `20000` | Số follower ActivityPub mỗi site; `Follow` mới vượt mức nhận `429 FOLLOWER_LIMIT` kèm `Retry-After` (thử lại được). `0` = không giới hạn. |
 | `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | ✗ | `1000` | Số follower ActivityPub mỗi site đến từ một domain, tính cả subdomain (registrable domain theo Public Suffix List, ví dụ `example.co.uk`, `alice.github.io`). Là mặc định cho mọi site; admin của site có thể đặt giới hạn riêng hoặc miễn giới hạn cho một số domain trong cài đặt ActivityPub. `0` = không giới hạn. |

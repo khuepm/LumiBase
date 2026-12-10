@@ -1,8 +1,11 @@
 ---
-version: 1
-lastUpdated: 2026-06-23T09:48:37.000Z
+version: 2
+lastUpdated: 2026-12-04T05:51:18.015Z
 sourceLang: vi
-contentHash: 56a6f2279ce458d8
+contentHash: 738059b171762013
+codeVerified: 2026-12-04T05:51:18.015Z
+codeVerifiedHash: 738059b171762013
+codeVerifiedClaims: 32
 ---
 
 # Email Service
@@ -124,7 +127,7 @@ Route `POST /api/v1/users/invite` sau khi tạo bản ghi `invited` sẽ gửi e
 
 ## 7. Tích hợp từ extension
 
-Extension **không** tự gửi SMTP — nó gọi `POST /api/v1/email/send` của core với một `templateKey`. Xem ví dụ đầy đủ ở [`examples/extension-email-setup`](../../../examples/extension-email-setup/README.md) và hướng dẫn ở [contributing/extension-dev.md](../contributing/extension-dev.md).
+Extension **không** tự gửi SMTP — nó gọi `POST /api/v1/email/send` của core với một `templateKey`. Xem ví dụ đầy đủ ở [`examples/extension-email-setup`](https://github.com/khuepm/lumibase/blob/main/examples/extension-email-setup/README.md) và hướng dẫn ở [contributing/extension-dev.md](../contributing/extension-dev.md).
 
 ## 8. Bảo mật & ghi chú
 

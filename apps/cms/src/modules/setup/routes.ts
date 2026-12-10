@@ -45,6 +45,7 @@ import {
 import { STANDARD_LOCKOUT_POLICY, lockoutPolicySchema } from './policy-codec';
 import { OFFICIAL_KEY_ID } from './official-extensions';
 import { REQUIRE_SETUP_TOKEN_ENV, SETUP_TOKEN_ENV, isSetupTokenRequired, operatorSetupToken } from './setup-token';
+import { extractClientIp } from '../login-guard/ip-extract';
 
 // ── input schema ────────────────────────────────────────────────────────
 
@@ -225,19 +226,6 @@ function readStringEnv(env: AppEnv['Bindings'], key: string): string | undefined
   return typeof v === 'string' && v.length > 0 ? v : undefined;
 }
 
-// ── client IP extraction (mirrors design §6.1) ─────────────────────────
-
-function extractClientIp(req: Request): string {
-  const cf = req.headers.get('cf-connecting-ip');
-  if (cf) return cf;
-  const xff = req.headers.get('x-forwarded-for');
-  if (xff) {
-    const first = xff.split(',')[0]?.trim();
-    if (first) return first;
-  }
-  return 'unknown';
-}
-
 // ── error → HTTP mapping ───────────────────────────────────────────────
 
 function errorToHttp(error: SetupServiceError): { status: number; body: { errors: Array<{ code: string; message?: string; details?: unknown }> } } {
@@ -352,7 +340,7 @@ export const setupRouter = new Hono<AppEnv>();
 setupRouter.use('*', withSystemDb());
 
 setupRouter.get('/state', async (c) => {
-  const ip = extractClientIp(c.req.raw);
+  const ip = extractClientIp(c);
   if (!(await checkStateRateLimit(c.get('runtime')?.rateLimiter, ip))) {
     return c.json(
       { errors: [{ code: 'RATE_LIMITED' }] },
@@ -386,7 +374,7 @@ setupRouter.post('/complete', async (c) => {
   const receivedAt = new Date();
   // Rate-brake *before* parsing the body or hashing a password, so a
   // blocked request costs nothing (CWE-770; analog of Strapi #26494).
-  const ip = extractClientIp(c.req.raw);
+  const ip = extractClientIp(c);
   if (!(await checkCompleteRateLimit(c.get('runtime')?.rateLimiter, ip))) {
     return c.json(
       { errors: [{ code: 'RATE_LIMITED' }] },

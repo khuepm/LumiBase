@@ -1,11 +1,11 @@
 ---
-version: 42
-lastUpdated: 2026-12-10T17:51:25.770Z
+version: 41
+lastUpdated: 2026-12-10T18:10:48.816Z
 sourceLang: en
-contentHash: c85ecac0c7e96c6d
-codeVerified: 2026-12-10T17:51:25.770Z
-codeVerifiedHash: c85ecac0c7e96c6d
-codeVerifiedClaims: 132
+contentHash: 6acc1c57a4851a39
+codeVerified: 2026-12-10T18:10:48.816Z
+codeVerifiedHash: 6acc1c57a4851a39
+codeVerifiedClaims: 136
 ---
 
 # Environment Variables Reference
@@ -307,8 +307,9 @@ Large imports can trip the default budget. Raise `LUMIBASE_RATE_LIMIT_MAX` and p
 | `LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS` | ✗ | `300` | Window for aggregating `chat_agent_signature_rejected` audit rows per integration and reason: the first rejection, then the 10th, 100th, … write a row with a count. `0` writes a row for every rejection. Range `0`–`86400`; invalid values fall back to the default. |
 | `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT` | ✗ | `600` | Max requests per minute per client IP on the public deployment webhook (`/api/v1/deployments/webhook/*`), checked before the site's webhook secret is read (#867). Keyed by IP only, so cycling site ids shares one budget. Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. See [Deployment integrations](../features/deployment-integrations.md). |
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Max requests per minute per client IP per site on `/api/v1/ai/*`, checked before authentication (#564). Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables; skipped when the client IP is unknown. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
+| `LUMIBASE_TRUSTED_PROXIES` | ✗ | (unset) | Comma-separated IPs and CIDR blocks (`10.0.0.0/8, 2001:db8::/32`) of reverse proxies in front of the Docker/Node CMS. Only when the TCP peer is in this list does the CMS read `X-Forwarded-For`, walking it right to left: listed proxies are skipped and the first other entry is the client (if that entry is not an IP, the socket peer is used). Otherwise it uses the socket peer, so a client cannot choose its own rate-limit bucket. `CF-Connecting-IP` is never trusted on Docker/Node. An IPv4 entry also matches an IPv4-mapped peer (`::ffff:a.b.c.d`). Malformed entries are ignored and a `/0` entry trusts every client; both log a warning. Behind a proxy, leaving it unset puts every client in the proxy's bucket. `docker/docker-compose.tls.yml` defaults it to Docker's private ranges. Not used on Cloudflare Workers, which always take `CF-Connecting-IP`. See [Docker deployment](./docker.md). |
 | `LUMIBASE_AP_INBOX_RATE_LIMIT` | ✗ | `300` | Max requests per minute per client IP on the ActivityPub inbox (`POST /api/ap/inbox`). Keyed by IP only, so cycling sites shares one budget. Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables; skipped when the client IP is unknown. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. See [Memberships — Fediverse](../features/memberships.md). |
-| `LUMIBASE_AP_FETCH_PER_HOST` | ✗ | `300` | Outbound ActivityPub actor/key fetches per minute for inbox requests not yet verified, per pair of site and remote host. It is charged after the client-IP budget (30 per IP, IPv6 per /64; skipped when the client IP is unknown, which PR #1119 addresses on Node) and the per-site budget (120). Over any budget, or on a transient key-fetch failure, a `Follow`, `Undo` or `Delete` gets `503` with `Retry-After`. `0` = no cap. Requests signed with a follower's stored key id use separate budgets. |
+| `LUMIBASE_AP_FETCH_PER_HOST` | ✗ | `300` | Outbound ActivityPub actor/key fetches per minute for inbox requests not yet verified, per pair of site and remote host. It is charged after the client-IP budget (30 per IP, IPv6 per /64; skipped when the client IP is unknown) and the per-site budget (120). Over any budget, or on a transient key-fetch failure, a `Follow`, `Undo` or `Delete` gets `503` with `Retry-After`. `0` = no cap. Requests signed with a follower's stored key id use separate budgets. |
 | `LUMIBASE_AP_FETCH_GLOBAL` | ✗ | `1000` | Outbound ActivityPub fetches for unverified inbox requests per minute across the whole deployment, the bound that holds when the client IP is unknown. A site's first 20 fetches a minute are admitted even when it is spent. `0` = no cap. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `LUMIBASE_AP_MAX_FOLLOWERS` | ✗ | `20000` | ActivityPub followers per site; a new `Follow` over it gets `429 FOLLOWER_LIMIT` with `Retry-After` (retryable). `0` = no cap. |
 | `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | ✗ | `1000` | ActivityPub followers per site from one domain, subdomains included (the registrable domain by the Public Suffix List, e.g. `example.co.uk`, `alice.github.io`). The default for every site; a site admin may set its own cap or exempt domains in the ActivityPub settings. `0` = no cap. |

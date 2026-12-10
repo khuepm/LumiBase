@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 
@@ -6,8 +6,10 @@ import {
   canonicalLoopback,
   extractClientIp,
   isTrustedProxy,
-  parseFirstForwardedFor,
+  canonicalIp,
   parseIpToBytes,
+  parseTrustedProxies,
+  resetTrustedProxyWarnings,
 } from '../ip-extract';
 import type { AppEnv } from '../../../env';
 
@@ -28,7 +30,10 @@ import type { AppEnv } from '../../../env';
 interface BuildCtxOptions {
   headers?: Record<string, string>;
   env?: Record<string, unknown>;
+  /** Node socket peer; `null` = Node socket with no address. */
   remote?: string | null;
+  /** Cloudflare Workers: the request has no socket at all. */
+  workers?: boolean;
 }
 
 /**
@@ -49,7 +54,8 @@ async function resolveIp(opts: BuildCtxOptions): Promise<string> {
   let captured = '';
   app.get('/probe', (c) => {
     captured = extractClientIp(c, {
-      getRemoteAddress: () => opts.remote ?? null,
+      getSocketPeer: () =>
+        opts.workers ? null : { remoteAddress: opts.remote ?? null },
     });
     return c.text('ok');
   });
@@ -81,28 +87,50 @@ function buildContext(opts: BuildCtxOptions): Context<AppEnv> {
 // ── extractClientIp: header precedence ─────────────────────────────────
 
 describe('extractClientIp — header precedence (Req 8.4)', () => {
-  it('prefers CF-Connecting-IP over X-Forwarded-For and remote', async () => {
+  it('on Node, never prefers CF-Connecting-IP over X-Forwarded-For from a trusted peer (#1119 review 2)', async () => {
+    // A trusted nginx/Caddy/Traefik passes CF-Connecting-IP through
+    // unchanged, so a client behind it could choose its IP with it.
     const ip = await resolveIp({
       headers: {
-        'CF-Connecting-IP': '203.0.113.5',
-        'X-Forwarded-For': '198.51.100.1',
+        'CF-Connecting-IP': '6.6.6.6',
+        'X-Forwarded-For': '203.0.113.9',
       },
-      env: { LUMIBASE_TRUSTED_PROXIES: '10.0.0.0/8' },
-      remote: '10.0.0.1',
+      env: { LUMIBASE_TRUSTED_PROXIES: '172.16.0.0/12' },
+      remote: '172.18.0.5',
     });
-    expect(ip).toBe('203.0.113.5');
+    expect(ip).toBe('203.0.113.9');
   });
 
-  it('prefers CF-Connecting-IP even when remote is not a trusted proxy', async () => {
-    // Mirrors the Cloudflare-fronted deploy: the Worker only ever sees
-    // CF's edge IP as the socket peer, but the header is always
-    // authoritative.
+  it('ignores CF-Connecting-IP from a socket peer that is not a trusted proxy (B160)', async () => {
+    // Docker/Node: a socket peer exists, so the header is client-supplied
+    // unless that peer is a configured proxy. Trusting it would let any
+    // client pick its own rate-limit bucket.
     const ip = await resolveIp({
       headers: { 'CF-Connecting-IP': '203.0.113.5' },
       env: {},
       remote: '198.51.100.42',
     });
-    expect(ip).toBe('203.0.113.5');
+    expect(ip).toBe('198.51.100.42');
+  });
+
+  it('ignores CF-Connecting-IP even from a trusted proxy peer when no XFF is sent (#1119 review 2)', async () => {
+    const ip = await resolveIp({
+      headers: { 'CF-Connecting-IP': '203.0.113.5' },
+      env: { LUMIBASE_TRUSTED_PROXIES: '172.16.0.0/12' },
+      remote: '172.18.0.2',
+    });
+    expect(ip).toBe('172.18.0.2');
+  });
+
+  it('cloudflared in front of Node: the visitor comes from the XFF Cloudflare appended', async () => {
+    // The client sent its own XFF; Cloudflare's edge appended the real
+    // visitor; cloudflared (trusted) forwards it.
+    const ip = await resolveIp({
+      headers: { 'CF-Connecting-IP': '6.6.6.6', 'X-Forwarded-For': '6.6.6.6, 203.0.113.9' },
+      env: { LUMIBASE_TRUSTED_PROXIES: '172.18.0.2' },
+      remote: '172.18.0.2',
+    });
+    expect(ip).toBe('203.0.113.9');
   });
 
   it('uses X-Forwarded-For when remote is in LUMIBASE_TRUSTED_PROXIES (literal)', async () => {
@@ -162,74 +190,160 @@ describe('extractClientIp — header precedence (Req 8.4)', () => {
   });
 
   it("returns 'unknown' when every signal is missing", async () => {
-    const ip = await resolveIp({ headers: {}, env: {}, remote: null });
+    expect(await resolveIp({ headers: {}, env: {}, remote: null })).toBe('unknown');
+    expect(await resolveIp({ headers: {}, env: {}, workers: true })).toBe('unknown');
+  });
+
+  it('uses CF-Connecting-IP on Workers (no socket), unchanged by B160', async () => {
+    const ip = await resolveIp({
+      headers: { 'CF-Connecting-IP': '203.0.113.5', 'X-Forwarded-For': '6.6.6.6' },
+      env: {},
+      workers: true,
+    });
+    expect(ip).toBe('203.0.113.5');
+  });
+
+  it("on Node with no socket address, returns 'unknown' instead of trusting CF-Connecting-IP (#1119 review 3)", async () => {
+    // Destroyed socket / unix-socket listener: `incoming` exists but
+    // `remoteAddress` is undefined. That is not Workers.
+    const ip = await resolveIp({
+      headers: { 'CF-Connecting-IP': '6.6.6.6', 'X-Forwarded-For': '6.6.6.7' },
+      env: { LUMIBASE_TRUSTED_PROXIES: '0.0.0.0/0' },
+      remote: null,
+    });
     expect(ip).toBe('unknown');
   });
 
-  it('uses CF-Connecting-IP even with no remote address (Workers runtime)', async () => {
-    const ip = await resolveIp({
-      headers: { 'CF-Connecting-IP': '203.0.113.5' },
-      env: {},
-      remote: null,
+  it('default resolver: Node request with an incoming binding but no remoteAddress is not Workers (#1119 review 3)', async () => {
+    const app = new Hono<AppEnv>();
+    let captured = '';
+    app.get('/probe', (c) => {
+      captured = extractClientIp(c);
+      return c.text('ok');
     });
-    expect(ip).toBe('203.0.113.5');
+    const req = new Request('http://localhost/probe', {
+      headers: { 'CF-Connecting-IP': '6.6.6.6' },
+    });
+    await app.fetch(req, { incoming: { socket: { remoteAddress: undefined } } } as never);
+    expect(captured).toBe('unknown');
+    await app.fetch(req, { incoming: { socket: null } } as never);
+    expect(captured).toBe('unknown');
+    // Workers bindings carry no `incoming`: CF-Connecting-IP is used.
+    await app.fetch(req, {} as never);
+    expect(captured).toBe('6.6.6.6');
   });
 });
 
 // ── X-Forwarded-For parsing ────────────────────────────────────────────
 
-describe('X-Forwarded-For parsing (Req 8.4)', () => {
-  it('takes the first non-empty entry from a multi-hop list', async () => {
+describe('X-Forwarded-For right-to-left walk (#1119 review 1)', () => {
+  const TRUSTED = { LUMIBASE_TRUSTED_PROXIES: '172.16.0.0/12' };
+  const PEER = '172.18.0.5';
+
+  it('takes the right-most entry appended by the trusted proxy, not the client-written left one', async () => {
     const ip = await resolveIp({
-      headers: { 'X-Forwarded-For': '203.0.113.5, 70.41.3.18, 150.172.238.178' },
-      env: { LUMIBASE_TRUSTED_PROXIES: '10.0.0.0/8' },
-      remote: '10.0.0.1',
+      headers: { 'X-Forwarded-For': '6.6.6.6, 203.0.113.9' },
+      env: TRUSTED,
+      remote: PEER,
     });
-    expect(ip).toBe('203.0.113.5');
+    expect(ip).toBe('203.0.113.9');
   });
 
-  it('trims whitespace around entries', async () => {
+  it('skips hops that are themselves trusted proxies', async () => {
+    // client → CDN edge (trusted 198.51.100.0/24) → nginx (peer)
     const ip = await resolveIp({
-      headers: { 'X-Forwarded-For': '   203.0.113.5  ,  70.41.3.18  ' },
-      env: { LUMIBASE_TRUSTED_PROXIES: '10.0.0.0/8' },
-      remote: '10.0.0.1',
+      headers: { 'X-Forwarded-For': '6.6.6.6, 203.0.113.9, 198.51.100.7' },
+      env: { LUMIBASE_TRUSTED_PROXIES: '172.16.0.0/12, 198.51.100.0/24' },
+      remote: PEER,
     });
-    expect(ip).toBe('203.0.113.5');
+    expect(ip).toBe('203.0.113.9');
   });
 
-  it('skips leading empty entries (cannot be blanked out by attacker)', async () => {
+  it('does not walk past the first untrusted hop', async () => {
     const ip = await resolveIp({
-      headers: { 'X-Forwarded-For': '  ,  , 203.0.113.5' },
-      env: { LUMIBASE_TRUSTED_PROXIES: '10.0.0.0/8' },
-      remote: '10.0.0.1',
+      headers: { 'X-Forwarded-For': '203.0.113.9, 70.41.3.18, 150.172.238.178' },
+      env: TRUSTED,
+      remote: PEER,
     });
-    expect(ip).toBe('203.0.113.5');
+    expect(ip).toBe('150.172.238.178');
   });
 
-  it('falls back to remote when X-Forwarded-For has only empty entries', async () => {
-    const ip = await resolveIp({
-      headers: { 'X-Forwarded-For': '   ,  ,   ' },
-      env: { LUMIBASE_TRUSTED_PROXIES: '10.0.0.0/8' },
-      remote: '10.0.0.1',
-    });
-    expect(ip).toBe('10.0.0.1');
+  it('falls back to the socket peer when the chosen entry is not an IP', async () => {
+    for (const xff of ['lolnotanip', '203.0.113.9, lolnotanip', '1.2.3.4:5678']) {
+      const ip = await resolveIp({ headers: { 'X-Forwarded-For': xff }, env: TRUSTED, remote: PEER });
+      expect(ip).toBe(PEER);
+    }
   });
 
-  it('supports IPv6 entries in the chain', async () => {
+  it('falls back to the socket peer when every entry is a trusted proxy', async () => {
     const ip = await resolveIp({
-      headers: { 'X-Forwarded-For': '2001:db8::1, 2001:db8::2' },
-      env: { LUMIBASE_TRUSTED_PROXIES: '2001:db8::/32' },
+      headers: { 'X-Forwarded-For': '172.18.0.9, 172.18.0.8' },
+      env: TRUSTED,
+      remote: PEER,
+    });
+    expect(ip).toBe(PEER);
+  });
+
+  it('trims whitespace and skips empty entries', async () => {
+    expect(
+      await resolveIp({ headers: { 'X-Forwarded-For': '  6.6.6.6 , , 203.0.113.9  , ' }, env: TRUSTED, remote: PEER }),
+    ).toBe('203.0.113.9');
+    expect(
+      await resolveIp({ headers: { 'X-Forwarded-For': '   ,  ,   ' }, env: TRUSTED, remote: PEER }),
+    ).toBe(PEER);
+  });
+
+  it('supports IPv6 entries and canonicalises them', async () => {
+    const ip = await resolveIp({
+      headers: { 'X-Forwarded-For': '2001:db8::6, 2001:DB8:0:0:0:0:0:9' },
+      env: { LUMIBASE_TRUSTED_PROXIES: '2001:db8::ff' },
       remote: '2001:db8::ff',
     });
-    expect(ip).toBe('2001:db8::1');
+    expect(ip).toBe('2001:db8::9');
   });
 
-  it('parseFirstForwardedFor handles edge cases', () => {
-    expect(parseFirstForwardedFor('203.0.113.5')).toBe('203.0.113.5');
-    expect(parseFirstForwardedFor('203.0.113.5, 70.41.3.18')).toBe('203.0.113.5');
-    expect(parseFirstForwardedFor('  ')).toBeNull();
-    expect(parseFirstForwardedFor(',,,')).toBeNull();
-    expect(parseFirstForwardedFor('  ,a.b.c.d')).toBe('a.b.c.d');
+  it('folds an IPv4-mapped XFF entry to dotted IPv4', async () => {
+    const ip = await resolveIp({
+      headers: { 'X-Forwarded-For': '::ffff:203.0.113.9' },
+      env: TRUSTED,
+      remote: PEER,
+    });
+    expect(ip).toBe('203.0.113.9');
+  });
+});
+
+// ── Dual-stack / canonical form ────────────────────────────────────────
+
+describe('IPv4-mapped peers and canonical form (#1119 review, smaller points)', () => {
+  it('a bare IPv4 literal in LUMIBASE_TRUSTED_PROXIES matches an IPv4-mapped peer', async () => {
+    // Node listening on `::` reports an IPv4 client as ::ffff:a.b.c.d.
+    const ip = await resolveIp({
+      headers: { 'X-Forwarded-For': '203.0.113.9' },
+      env: { LUMIBASE_TRUSTED_PROXIES: '172.18.0.5' },
+      remote: '::ffff:172.18.0.5',
+    });
+    expect(ip).toBe('203.0.113.9');
+  });
+
+  it('keys an IPv4-mapped peer as dotted IPv4, the same as on an IPv4 listener', async () => {
+    expect(await resolveIp({ env: {}, remote: '::ffff:198.51.100.42' })).toBe('198.51.100.42');
+    expect(await resolveIp({ env: {}, remote: '198.51.100.42' })).toBe('198.51.100.42');
+  });
+
+  it('canonicalises IPv6 peers (case, zero padding)', async () => {
+    expect(await resolveIp({ env: {}, remote: '2001:0DB8:0000:0000:0000:0000:0000:0001' })).toBe('2001:db8::1');
+  });
+
+  it('canonicalIp: dotted IPv4, RFC 5952 IPv6, loopback, non-IP passthrough', () => {
+    expect(canonicalIp('::ffff:1.2.3.4')).toBe('1.2.3.4');
+    expect(canonicalIp('::FFFF:0102:0304')).toBe('1.2.3.4');
+    expect(canonicalIp('2001:DB8:0:0:1:0:0:1')).toBe('2001:db8::1:0:0:1');
+    expect(canonicalIp('2001:db8:0:1:1:1:1:1')).toBe('2001:db8:0:1:1:1:1:1');
+    expect(canonicalIp('0:0:0:0:0:0:0:0')).toBe('::');
+    expect(canonicalIp('fe80:0:0:0:0:0:0:0')).toBe('fe80::');
+    expect(canonicalIp('0:0:0:0:0:0:0:1')).toBe('::1');
+    expect(canonicalIp('::ffff:127.0.0.1')).toBe('127.0.0.1');
+    expect(canonicalIp(' unknown ')).toBe('unknown');
   });
 });
 
@@ -280,7 +394,7 @@ describe('canonicalLoopback (Req 8.5 dev-bypass support)', () => {
     const ip = await resolveIp({
       headers: { 'CF-Connecting-IP': '0:0:0:0:0:0:0:1' },
       env: {},
-      remote: null,
+      workers: true,
     });
     expect(ip).toBe('::1');
   });
@@ -312,6 +426,28 @@ describe('isTrustedProxy', () => {
   it('matches literal IPv6 entries (case-insensitive)', () => {
     expect(isTrustedProxy('::1', '::1')).toBe(true);
     expect(isTrustedProxy('::1', '0:0:0:0:0:0:0:1')).toBe(true);
+    expect(isTrustedProxy('2001:db8::1', '2001:DB8::1')).toBe(true);
+    expect(isTrustedProxy('2001:db8::1', '2001:0db8:0000::0001')).toBe(true);
+  });
+
+  it('matches literals across the IPv4-mapped form, both ways', () => {
+    expect(isTrustedProxy('::ffff:172.18.0.5', '172.18.0.5')).toBe(true);
+    expect(isTrustedProxy('172.18.0.5', '::ffff:172.18.0.5')).toBe(true);
+    expect(isTrustedProxy('::ffff:172.18.0.6', '172.18.0.5')).toBe(false);
+  });
+
+  it('matches an IPv4-mapped CIDR against IPv4 peers', () => {
+    expect(isTrustedProxy('10.1.2.3', '::ffff:10.0.0.0/104')).toBe(true);
+    expect(isTrustedProxy('11.1.2.3', '::ffff:10.0.0.0/104')).toBe(false);
+  });
+
+  it('CIDR edge cases: /31, /127, non-byte-aligned prefixes', () => {
+    expect(isTrustedProxy('10.0.0.1', '10.0.0.0/31')).toBe(true);
+    expect(isTrustedProxy('10.0.0.2', '10.0.0.0/31')).toBe(false);
+    expect(isTrustedProxy('172.31.255.255', '172.16.0.0/12')).toBe(true);
+    expect(isTrustedProxy('172.32.0.0', '172.16.0.0/12')).toBe(false);
+    expect(isTrustedProxy('2001:db8::1', '2001:db8::/127')).toBe(true);
+    expect(isTrustedProxy('2001:db8::2', '2001:db8::/127')).toBe(false);
   });
 
   it('matches CIDR blocks (IPv4)', () => {
@@ -343,6 +479,11 @@ describe('isTrustedProxy', () => {
     expect(isTrustedProxy('10.0.0.1', '10.0.0.0/abc')).toBe(false);
     expect(isTrustedProxy('10.0.0.1', '10.0.0.0/-3')).toBe(false);
     expect(isTrustedProxy('10.0.0.1', '10.0.0.0/40')).toBe(false);
+    // Lenient parseInt used to accept these as /8.
+    expect(isTrustedProxy('10.0.0.1', '10.0.0.0/8abc')).toBe(false);
+    expect(isTrustedProxy('10.0.0.1', '10.0.0.0/ 8')).toBe(false);
+    expect(isTrustedProxy('10.0.0.1', '10.0.0.0/')).toBe(false);
+    expect(isTrustedProxy('10.0.0.1', '10.0.0.0/8.0')).toBe(false);
     // A typo entry shouldn't poison subsequent valid entries.
     expect(isTrustedProxy('10.0.0.1', 'bad, 10.0.0.0/8')).toBe(true);
   });
@@ -355,6 +496,30 @@ describe('isTrustedProxy', () => {
   it('honours whitespace around CSV entries', () => {
     expect(isTrustedProxy('10.0.0.1', '  10.0.0.0/8  , 192.168.0.0/16 ')).toBe(true);
     expect(isTrustedProxy('192.168.42.1', '  10.0.0.0/8  , 192.168.0.0/16 ')).toBe(true);
+  });
+});
+
+describe('parseTrustedProxies warnings', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetTrustedProxyWarnings();
+  });
+
+  it('warns once per malformed entry and once per /0 entry', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    resetTrustedProxyWarnings();
+    parseTrustedProxies('10.0.0.0/8abc, nope, 0.0.0.0/0, 10.0.0.0/8');
+    parseTrustedProxies('10.0.0.0/8abc, nope, 0.0.0.0/0, 10.0.0.0/8');
+    expect(warn).toHaveBeenCalledTimes(3);
+    const text = warn.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(text).toContain('10.0.0.0/8abc');
+    expect(text).toContain('nope');
+    expect(text).toContain('0.0.0.0/0');
+  });
+
+  it('keeps valid entries and drops malformed ones', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(parseTrustedProxies('bad, 10.0.0.0/8, 10.0.0.0/8abc')).toHaveLength(1);
   });
 });
 
@@ -416,13 +581,20 @@ describe('parseIpToBytes', () => {
 // ── Direct context probe (no full Hono fetch) ──────────────────────────
 
 describe('extractClientIp via direct Context (no fetch round-trip)', () => {
-  it('returns the CF header when called against a synthetic context', () => {
+  it('returns the CF header when called against a synthetic Workers context', () => {
     const c = buildContext({
       headers: { 'CF-Connecting-IP': '203.0.113.5' },
       env: {},
     });
-    const ip = extractClientIp(c, { getRemoteAddress: () => null });
-    expect(ip).toBe('203.0.113.5');
+    expect(extractClientIp(c, { getSocketPeer: () => null })).toBe('203.0.113.5');
+  });
+
+  it("getRemoteAddress returning null means a Node socket with no peer, not Workers", () => {
+    const c = buildContext({
+      headers: { 'CF-Connecting-IP': '203.0.113.5' },
+      env: {},
+    });
+    expect(extractClientIp(c, { getRemoteAddress: () => null })).toBe('unknown');
   });
 
   it('does not throw when c.env is missing entirely', () => {
@@ -433,7 +605,7 @@ describe('extractClientIp via direct Context (no fetch round-trip)', () => {
     expect(extractClientIp(c, { getRemoteAddress: () => '10.0.0.1' })).toBe('10.0.0.1');
   });
 
-  it("does not invoke getRemoteAddress when it isn't needed", () => {
+  it('consults getRemoteAddress once, since the peer decides header trust (B160)', () => {
     let calls = 0;
     const c = buildContext({
       headers: { 'CF-Connecting-IP': '203.0.113.5' },
@@ -445,12 +617,10 @@ describe('extractClientIp via direct Context (no fetch round-trip)', () => {
         return '10.0.0.1';
       },
     });
-    expect(ip).toBe('203.0.113.5');
-    // CF header short-circuits — remote resolver should still be safe
-    // to omit. (We don't assert calls===0 because the contract only
-    // says "returns a non-empty string"; both 0 and 1 invocations are
-    // acceptable. We only assert the resolver doesn't crash.)
-    expect(calls).toBeLessThanOrEqual(1);
+    // 10.0.0.1 is not in LUMIBASE_TRUSTED_PROXIES, so the header is
+    // client-supplied and the socket peer wins.
+    expect(ip).toBe('10.0.0.1');
+    expect(calls).toBe(1);
   });
 
   it('treats missing options as "no remote info"', () => {
@@ -461,5 +631,50 @@ describe('extractClientIp via direct Context (no fetch round-trip)', () => {
     // No remote → can't trust the proxy → XFF ignored → fallback to
     // 'unknown' (Req 8.4).
     expect(extractClientIp(c)).toBe('unknown');
+  });
+});
+
+// ── Node runtime: socket address from @hono/node-server bindings (B160) ──
+
+describe('extractClientIp — Node socket remote address (B160)', () => {
+  /** `serve.ts` merges `{ incoming, outgoing }` from `@hono/node-server` into `c.env`. */
+  function nodeEnv(remoteAddress: string | undefined, extra: Record<string, unknown> = {}) {
+    return { ...extra, incoming: { socket: { remoteAddress } }, outgoing: {} };
+  }
+
+  it('uses the socket peer when no resolver is passed', () => {
+    const c = buildContext({ headers: {}, env: nodeEnv('198.51.100.9') });
+    expect(extractClientIp(c)).toBe('198.51.100.9');
+  });
+
+  it('canonicalises an IPv4-mapped socket peer', () => {
+    const c = buildContext({ headers: {}, env: nodeEnv('::ffff:127.0.0.1') });
+    expect(extractClientIp(c)).toBe('127.0.0.1');
+  });
+
+  it('ignores X-Forwarded-For and CF-Connecting-IP without LUMIBASE_TRUSTED_PROXIES', () => {
+    const c = buildContext({
+      headers: { 'X-Forwarded-For': '203.0.113.5', 'CF-Connecting-IP': '203.0.113.6' },
+      env: nodeEnv('198.51.100.9'),
+    });
+    expect(extractClientIp(c)).toBe('198.51.100.9');
+  });
+
+  it('honours X-Forwarded-For when the socket peer is a trusted proxy', () => {
+    const c = buildContext({
+      headers: { 'X-Forwarded-For': '203.0.113.5, 10.0.0.3' },
+      env: nodeEnv('10.0.0.3', { LUMIBASE_TRUSTED_PROXIES: '10.0.0.0/8' }),
+    });
+    expect(extractClientIp(c)).toBe('203.0.113.5');
+  });
+
+  it("stays 'unknown' when the bindings carry no socket address", () => {
+    const c = buildContext({ headers: {}, env: nodeEnv(undefined) });
+    expect(extractClientIp(c)).toBe('unknown');
+  });
+
+  it('lets an explicit resolver override the bindings', () => {
+    const c = buildContext({ headers: {}, env: nodeEnv('198.51.100.9') });
+    expect(extractClientIp(c, { getRemoteAddress: () => '198.51.100.10' })).toBe('198.51.100.10');
   });
 });

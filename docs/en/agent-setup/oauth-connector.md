@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 3
-lastUpdated: 2026-11-15T13:39:30.226Z
-contentHash: 4ebe49716b67d489
-codeVerified: 2026-11-15T13:39:30.226Z
-codeVerifiedHash: 4ebe49716b67d489
+version: 4
+lastUpdated: 2026-12-04T05:51:15.978Z
+contentHash: dee77986122f3aca
+codeVerified: 2026-12-04T05:51:15.978Z
+codeVerifiedHash: dee77986122f3aca
 codeVerifiedClaims: 18
 ---
 
@@ -26,7 +26,7 @@ Plain Bearer credentials keep working on the same endpoint: API keys and Studio 
 3. The client runs authorization-code + PKCE against that issuer, sending `resource=<MCP resource URI>` (RFC 8707), and receives an access token whose `aud` is the MCP resource.
 4. The client calls the MCP endpoint with `Authorization: Bearer <token>`. LumiBase verifies it against the issuer's JWKS, maps it to a LumiBase user and role exactly like any other external-issuer token, and narrows the capability set by the token's scopes.
 
-Sources: [`apps/cms/src/services/mcp-oauth.ts`](../../../apps/cms/src/services/mcp-oauth.ts), [`apps/cms/src/middleware/mcp-oauth.ts`](../../../apps/cms/src/middleware/mcp-oauth.ts), [`apps/cms/src/routes/oauth-protected-resource.ts`](../../../apps/cms/src/routes/oauth-protected-resource.ts), [`apps/cms/src/modules/external-auth/adapter.ts`](../../../apps/cms/src/modules/external-auth/adapter.ts).
+Sources: [`apps/cms/src/services/mcp-oauth.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/services/mcp-oauth.ts), [`apps/cms/src/middleware/mcp-oauth.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/middleware/mcp-oauth.ts), [`apps/cms/src/routes/oauth-protected-resource.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/routes/oauth-protected-resource.ts), [`apps/cms/src/modules/external-auth/adapter.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/modules/external-auth/adapter.ts).
 
 ---
 
@@ -137,7 +137,7 @@ API keys and LumiBase's own session JWTs are first-party credentials and are not
 
 ## Interop test
 
-[`apps/cms/src/__tests__/mcp-oauth-hosted-client.e2e.test.ts`](../../../apps/cms/src/__tests__/mcp-oauth-hosted-client.e2e.test.ts) runs this whole flow in CI with nothing mocked. The IdP is `oidc-provider` (an OpenID Certified implementation) with open DCR, required PKCE S256, RFC 8707 resource indicators and ES256 JWT access tokens. The client is the official MCP TypeScript SDK (`StreamableHTTPClientTransport` with an `OAuthClientProvider`). The server is the full LumiBase app over HTTP on PostgreSQL, and the test reaches it through the site-addressed URL.
+[`apps/cms/src/__tests__/mcp-oauth-hosted-client.e2e.test.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/__tests__/mcp-oauth-hosted-client.e2e.test.ts) runs this whole flow in CI with nothing mocked. The IdP is `oidc-provider` (an OpenID Certified implementation) with open DCR, required PKCE S256, RFC 8707 resource indicators and ES256 JWT access tokens. The client is the official MCP TypeScript SDK (`StreamableHTTPClientTransport` with an `OAuthClientProvider`). The server is the full LumiBase app over HTTP on PostgreSQL, and the test reaches it through the site-addressed URL.
 
 It covers the 401 challenge and metadata discovery, DCR, PKCE + `resource`, `tools/list` with annotations, `tools/call`, scope narrowing with the 403 step-up challenge, audience rejection both ways, and refresh. It does not cover a specific hosted product's UI (claude.ai, ChatGPT), whose client registration and consent screens are configured on their side.
 

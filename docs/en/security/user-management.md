@@ -1,10 +1,10 @@
 ---
-version: 24
-lastUpdated: 2026-11-30T04:24:22.991Z
+version: 26
+lastUpdated: 2026-12-03T23:10:54.550Z
 sourceLang: en
-contentHash: 661f96e966e23f38
-codeVerified: 2026-11-30T04:24:22.991Z
-codeVerifiedHash: 661f96e966e23f38
+contentHash: 571cb53132725b3a
+codeVerified: 2026-12-03T23:10:54.550Z
+codeVerifiedHash: 571cb53132725b3a
 codeVerifiedClaims: 156
 ---
 
@@ -789,19 +789,17 @@ Verified fixes shipped with this feature (see CHANGELOG):
   per-realm audiences existed are rejected → the holder re-authenticates.
 - **`/refresh` re-checks realm (M4).** Membership is re-verified and the
   audience recomputed from the role's *current* `appAccess` on every renewal.
+- **Client IP off Cloudflare (H2, B160).** On the Docker/Node runtime the
+  client IP is the TCP socket peer. `X-Forwarded-For` is used only when that
+  peer is listed in `LUMIBASE_TRUSTED_PROXIES`, and is walked right to left
+  past listed proxies, so the client-written left part is ignored.
+  `CF-Connecting-IP` is not trusted on Node at all. A client can therefore
+  neither rotate a header to escape an IP limit nor collapse all callers into
+  one `unknown` bucket. Cloudflare Workers keep using `CF-Connecting-IP`.
 
 Known limitations — **tracked follow-ups, not yet fixed** (accept or address
 before relying on them in a hostile deployment):
 
-- **H2 — IP-based rate limiting off Cloudflare.** `extractClientIp` trusts
-  `CF-Connecting-IP` and has no wired remote-address resolver on the Node
-  runtime, so on a bare Docker deployment an attacker can rotate the header
-  (bypass the limiter) or collapse all callers into one `unknown` bucket
-  (DoS registration/reset for the whole site). This is a pre-existing,
-  app-wide limitation shared with the login-guard. Mitigate by fronting the
-  API with Cloudflare (or a proxy that strips/sets the header) and setting
-  `LUMIBASE_TRUSTED_PROXIES`; a full fix wires runtime `getConnInfo` at the
-  auth call sites.
 - **M2 — no absolute session lifetime.** Refresh rotation grants a fresh TTL
   every hop, so a chain that refreshes at least once per refresh-TTL window
   lives indefinitely. Only a password change (which revokes all tokens) or
