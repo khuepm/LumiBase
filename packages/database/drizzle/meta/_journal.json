@@ -526,6 +526,13 @@
       "when": 1798531200000,
       "tag": "0074_coedit_documents",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1798617600000,
+      "tag": "0075_user_site_removals",
+      "breakpoints": true
     }
   ]
 }

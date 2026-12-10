@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-11-15T08:37:17.584Z
-contentHash: 3c24ed16f8d5e8dc
-codeVerified: 2026-11-15T08:37:17.584Z
-codeVerifiedHash: 3c24ed16f8d5e8dc
+version: 3
+lastUpdated: 2026-12-04T05:51:17.094Z
+contentHash: 02909e07394254b2
+codeVerified: 2026-12-04T05:51:17.094Z
+codeVerifiedHash: 02909e07394254b2
 codeVerifiedClaims: 18
 ---
 
@@ -14,7 +14,7 @@ codeVerifiedClaims: 18
 
 ## Overview
 
-The static [`docs/openapi.yaml`](../../openapi.yaml) describes the platform. The live document describes **your site**: one path pair per collection, one component schema per collection, with the field types, relations, files and localized fields you actually configured.
+The static [`docs/openapi.yaml`](https://github.com/khuepm/lumibase/blob/main/docs/openapi.yaml) describes the platform. The live document describes **your site**: one path pair per collection, one component schema per collection, with the field types, relations, files and localized fields you actually configured.
 
 It is generated per caller. The same URL returns a different document for an editor, a subscriber and an anonymous visitor, because it lists only:
 

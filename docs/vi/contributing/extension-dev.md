@@ -1,13 +1,13 @@
 ---
 version: 5
-lastUpdated: 2026-12-03T22:03:42.145Z
+lastUpdated: 2026-12-10T18:10:14.363Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 3af979c27a218194
+sourceHash: bd44d4707157edd3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T22:03:42.145Z
-codeVerifiedHash: 3af979c27a218194
+codeVerified: 2026-12-10T18:10:14.363Z
+codeVerifiedHash: bd44d4707157edd3
 codeVerifiedClaims: 4
 ---
 
@@ -266,7 +266,7 @@ Chỉ khai báo `http:fetch` (để gọi tới endpoint) và `env:read` (cho ba
 URL + token) trong manifest của bạn. Author template trong Studio → Settings → Email,
 hoặc cấu hình transport hoàn toàn bằng env. Tham khảo đầy đủ:
 [`features/email-service.md`](../features/email-service.md). Ví dụ thực tế:
-[`examples/extension-email-setup`](../../../examples/extension-email-setup/README.md).
+[`examples/extension-email-setup`](https://github.com/khuepm/lumibase/blob/main/examples/extension-email-setup/README.md).
 
 ## Resources
 

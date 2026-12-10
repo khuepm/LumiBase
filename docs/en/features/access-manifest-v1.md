@@ -1,13 +1,13 @@
 ---
-version: 1
-lastUpdated: 2026-08-02T19:10:57.033Z
+version: 2
+lastUpdated: 2026-12-04T05:51:44.645Z
 sourceLang: en
-contentHash: 45474f4e992dcfdc
+contentHash: 22f03d4777b4975c
 ---
 
 # Access Manifest `lumibase.access@v1`
 
-Schema file: [`docs/schemas/lumibase.access.v1.schema.json`](../../schemas/lumibase.access.v1.schema.json).
+Schema file: [`docs/schemas/lumibase.access.v1.schema.json`](https://github.com/khuepm/lumibase/blob/main/docs/schemas/lumibase.access.v1.schema.json).
 
 This is the contract for access config import/export:
 

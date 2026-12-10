@@ -1,10 +1,10 @@
 ---
-version: 1
-lastUpdated: 2026-07-29T02:34:50.049Z
+version: 2
+lastUpdated: 2026-12-04T05:51:18.365Z
 sourceLang: vi
-contentHash: e9a6e1734723c15d
-codeVerified: 2026-11-14T03:54:13.714Z
-codeVerifiedHash: e9a6e1734723c15d
+contentHash: 9ef7bef533005799
+codeVerified: 2026-12-04T05:51:18.365Z
+codeVerifiedHash: 9ef7bef533005799
 codeVerifiedClaims: 8
 ---
 
@@ -709,7 +709,7 @@ Middleware:
 
 Đây nên là tính năng "Permission Builder Config-as-Code".
 
-Contract versioned đã chốt ở [access-manifest-v1.md](./access-manifest-v1.md) và schema JSON ở [`docs/schemas/lumibase.access.v1.schema.json`](../../schemas/lumibase.access.v1.schema.json).
+Contract versioned đã chốt ở [access-manifest-v1.md](./access-manifest-v1.md) và schema JSON ở [`docs/schemas/lumibase.access.v1.schema.json`](https://github.com/khuepm/lumibase/blob/main/docs/schemas/lumibase.access.v1.schema.json).
 
 ### 11.1. Nguyên tắc
 

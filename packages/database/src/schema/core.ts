@@ -201,6 +201,32 @@ export const userSites = pgTable(
   }),
 );
 
+/**
+ * Removal record (tombstone) for a site membership an admin or SCIM removed.
+ * External-JWT JIT provisioning never re-creates a membership that has one, so
+ * removing a member sticks even while their IdP keeps issuing valid tokens.
+ * Admin paths that re-add the member write `user_sites` directly; with the
+ * membership back, the record is inert (and is refreshed by the next removal).
+ */
+export const userSiteRemovals = pgTable(
+  'lumibase_user_site_removals',
+  {
+    id: id(),
+    siteId: text('site_id')
+      .notNull()
+      .references(() => sites.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** Acting user (null for SCIM / system removals). */
+    removedBy: text('removed_by'),
+    removedAt: timestamp('removed_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    siteUserUnique: uniqueIndex('user_site_removals_site_user_unique').on(t.siteId, t.userId),
+  }),
+);
+
 export const teams = pgTable(
   'lumibase_teams',
   {

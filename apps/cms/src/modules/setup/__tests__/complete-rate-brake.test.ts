@@ -177,4 +177,29 @@ describe('POST /setup/complete — per-IP rate brake', () => {
     const res = await postComplete(app, VALID_BODY, ip);
     expect(res.status).toBe(201);
   });
+
+  it('cannot be bypassed by rotating a client-supplied X-Forwarded-For (B160)', async () => {
+    const stub = makeStubService();
+    const app = buildApp(stub.service);
+    // Node bindings as `@hono/node-server` passes them: one socket peer,
+    // no LUMIBASE_TRUSTED_PROXIES, so the header must not pick the bucket.
+    const env = {
+      ...(TEST_ENV as unknown as Record<string, unknown>),
+      incoming: { socket: { remoteAddress: '198.51.100.77' } },
+    } as unknown as AppEnv['Bindings'];
+    const post = (i: number) =>
+      app.request(
+        '/api/v1/setup/complete',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-forwarded-for': `203.0.113.${i}` },
+          body: JSON.stringify(VALID_BODY),
+        },
+        env,
+      );
+    for (let i = 0; i < COMPLETE_RATE_LIMIT; i += 1) {
+      expect((await post(i)).status).toBe(201);
+    }
+    expect((await post(200)).status).toBe(429);
+  });
 });

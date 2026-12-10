@@ -132,6 +132,8 @@ services:
       # #564: refused-decision audit dedup window (s) and /api/v1/ai/* per-IP limit (req/min).
       DECISION_REFUSAL_AUDIT_WINDOW_SECONDS: ${DECISION_REFUSAL_AUDIT_WINDOW_SECONDS:-}
       LUMIBASE_AI_IP_RATE_LIMIT: ${LUMIBASE_AI_IP_RATE_LIMIT:-}
+      # Reverse proxies whose X-Forwarded-For / CF-Connecting-IP are trusted (B160).
+      LUMIBASE_TRUSTED_PROXIES: ${LUMIBASE_TRUSTED_PROXIES:-}
       # Video pipeline (#871). Unset = no transcoding; videos are stored and
       # served as uploaded. VIDEO_PROVIDER=cloudflare-stream needs CF_STREAM_*;
       # VIDEO_PROVIDER=mux needs MUX_* (signing key only for signed playback).

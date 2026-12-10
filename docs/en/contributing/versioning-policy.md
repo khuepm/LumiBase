@@ -1,10 +1,10 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T16:45:24.375Z
+version: 4
+lastUpdated: 2026-12-04T05:51:17.570Z
 sourceLang: en
-contentHash: 9076eff6b8ece122
-codeVerified: 2026-11-15T16:45:24.375Z
-codeVerifiedHash: 9076eff6b8ece122
+contentHash: 72892ae8033dd99c
+codeVerified: 2026-12-04T05:51:17.570Z
+codeVerifiedHash: 72892ae8033dd99c
 codeVerifiedClaims: 12
 ---
 
@@ -12,7 +12,7 @@ codeVerifiedClaims: 12
 
 > Effective from **v1.0.0**. Before 1.0.0, LumiBase is under active development
 > and `0.x` releases may include breaking changes in any release — only the
-> latest release is supported (see [`SECURITY.md`](../../../SECURITY.md)).
+> latest release is supported (see [`SECURITY.md`](https://github.com/khuepm/lumibase/blob/main/SECURITY.md)).
 
 LumiBase follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`)
 strictly from `1.0.0` onward. This document defines what "breaking" means for
@@ -102,7 +102,7 @@ dropping one is a breaking change under this policy. See
 - There is no fixed calendar cadence; releases ship when a coherent set of
   changes is ready and green.
 - Every release passes the CI gate in
-  [`v1-release-criteria` §3](../../../.kiro/steering/v1-release-criteria.md) and,
+  [`v1-release-criteria` §3](https://github.com/khuepm/lumibase/blob/main/.kiro/steering/v1-release-criteria.md) and,
   if it carries a migration, the upgrade-path test in §4.
 - A **major** release re-runs the entire v1 release-criteria checklist.
 

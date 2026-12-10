@@ -1,10 +1,10 @@
 ---
-version: 18
-lastUpdated: 2026-12-10T16:46:04.573Z
+version: 19
+lastUpdated: 2026-12-10T17:31:45.569Z
 sourceLang: en
-contentHash: 87fcd1b0b86aaf64
-codeVerified: 2026-12-10T16:46:04.573Z
-codeVerifiedHash: 87fcd1b0b86aaf64
+contentHash: a0d91dc6f4371eff
+codeVerified: 2026-12-10T17:31:45.569Z
+codeVerifiedHash: a0d91dc6f4371eff
 codeVerifiedClaims: 8
 ---
 
@@ -15,8 +15,8 @@ This document tracks every `overrides` pin, `patchedDependencies` patch, and
 can be safely removed.
 
 **All three are declared twice, on purpose.** pnpm 9 — the pinned version — reads them
-from the `pnpm` key in root [`package.json`](../../../package.json). pnpm 10+ reads them
-from [`pnpm-workspace.yaml`](../../../pnpm-workspace.yaml) instead, warning once about
+from the `pnpm` key in root [`package.json`](https://github.com/khuepm/lumibase/blob/main/package.json). pnpm 10+ reads them
+from [`pnpm-workspace.yaml`](https://github.com/khuepm/lumibase/blob/main/pnpm-workspace.yaml) instead, warning once about
 the `package.json` key before ignoring it. Keeping both means a future pnpm bump does not
 silently drop the security overrides, the `gray-matter` patch, or the audit ignore
 (#295). `pnpm settings:check` fails CI when the two copies drift; when pnpm 9 support
@@ -34,11 +34,11 @@ ends, delete the `pnpm` key from `package.json` and that script with it.
   workspace, including transitive dependencies that requested a different (often
   vulnerable) range.
 - **`patchedDependencies`** apply a local source patch to an installed package.
-  Patches live in [`patches/`](../../../patches/) and are referenced by exact version.
+  Patches live in [`patches/`](https://github.com/khuepm/lumibase/tree/main/patches) and are referenced by exact version.
   Regenerate with `pnpm patch <pkg>@<version>` → edit → `pnpm patch-commit <dir>`.
 - **`auditConfig.ignoreGhsas`** excludes a specific advisory from the
   `pnpm audit --prod --audit-level high` gate in
-  [`ci.yml`](../../../.github/workflows/ci.yml). Use this **only** when the advisory is
+  [`ci.yml`](https://github.com/khuepm/lumibase/blob/main/.github/workflows/ci.yml). Use this **only** when the advisory is
   structurally inapplicable to how we consume the package and no patched version is
   installable — never to silence a real risk. Every entry needs a row below.
 
@@ -94,7 +94,7 @@ neither:
 - **No actions to execute.** The advisory's impact is *action execution*; the docs viewer
   is read-only and defines no route `action`, `Form`, `useFetcher`, or `useSubmit`.
 - **No server at runtime.** `pnpm build` renders to static HTML and then deletes the SSR
-  bundle (`&& rm -rf dist-ssr` in [`apps/docs/package.json`](../../../apps/docs/package.json)),
+  bundle (`&& rm -rf dist-ssr` in [`apps/docs/package.json`](https://github.com/khuepm/lumibase/blob/main/apps/docs/package.json)),
   so the deployed artifact has no request-handling surface for CSRF to target.
 
 **Why it can't simply be upgraded.** The advisory's patched range is `>=8.3.0`, and
@@ -146,7 +146,7 @@ cap to a `1.1.17`.
 
 ## Patches registry
 
-### `gray-matter@4.0.3` → [`patches/gray-matter@4.0.3.patch`](../../../patches/gray-matter@4.0.3.patch)
+### `gray-matter@4.0.3` → [`patches/gray-matter@4.0.3.patch`](https://github.com/khuepm/lumibase/blob/main/patches/gray-matter@4.0.3.patch)
 
 **What it does:** rewrites gray-matter's YAML engine
 (`lib/engines.js`) from the removed `yaml.safeLoad` / `yaml.safeDump` to
@@ -158,7 +158,7 @@ functions were **removed** in js-yaml 4.x (where `load`/`dump` are safe by defau
 where `safeLoad` is a stub that *throws*). Because the `js-yaml@<4.3.2: ^4.3.2` override (above)
 upgrades js-yaml tree-wide to fix [CVE-2026-53550](https://github.com/advisories/GHSA-h67p-54hq-rp68),
 gray-matter would crash at parse time without this patch. gray-matter is used only at
-build/dev time in [`apps/docs`](../../../apps/docs/src/plugins/vite-plugin-docs-loader.ts)
+build/dev time in [`apps/docs`](https://github.com/khuepm/lumibase/blob/main/apps/docs/src/plugins/vite-plugin-docs-loader.ts)
 to parse trusted, repo-owned Markdown front matter.
 
 **Remove when:** `gray-matter` publishes a release compatible with js-yaml `>=4.2.0`
@@ -183,14 +183,14 @@ that window was false, and no gate said so.
 
 `pnpm settings:check` cannot catch this class: the two override copies agreed
 with each other perfectly: they were only both wrong relative to the manifests.
-So [`scripts/check-override-drift.mjs`](../../../scripts/check-override-drift.mjs)
+So [`scripts/check-override-drift.mjs`](https://github.com/khuepm/lumibase/blob/main/scripts/check-override-drift.mjs)
 fails CI when an override range does not intersect a range some workspace
 package declares directly. Overrides with no direct declaration anywhere are
 skipped, because that is the intended use of a security override.
 
 The guard is dependency-free for the same reason the parity script is: a check
 on install settings must not itself depend on a successful install. Its range
-logic is covered by [`scripts/__tests__/check-override-drift.test.mjs`](../../../scripts/__tests__/check-override-drift.test.mjs)
+logic is covered by [`scripts/__tests__/check-override-drift.test.mjs`](https://github.com/khuepm/lumibase/blob/main/scripts/__tests__/check-override-drift.test.mjs)
 (`pnpm scripts:test`), including the vite case, so the guard cannot silently
 degrade into one that always passes.
 

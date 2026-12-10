@@ -54,6 +54,13 @@ studio:
 
 # Extra non-secret environment variables, rendered into the ConfigMap.
 # Example: { LLM_PROVIDER: gemini, LUMIBASE_TRUSTED_PROXIES: "10.0.0.0/8" }
+#
+# Behind an ingress controller, set LUMIBASE_TRUSTED_PROXIES to the pod CIDR
+# (or the controller pods' addresses). Without it every client is counted as
+# the ingress controller's IP in the per-IP rate limits (login, recovery,
+# setup, Delivery API, AI). Only X-Forwarded-For is read, right to left;
+# CF-Connecting-IP is ignored off Cloudflare Workers. See
+# docs/en/deployment/kubernetes-helm.md ("Client IP behind the ingress").
 config: {}
 
 # Extra container env entries (full EnvVar objects), e.g. a secretKeyRef for
