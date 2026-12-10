@@ -38,7 +38,8 @@ import {
   type DecisionQuotaEnv,
   type DecisionSiteSettings,
 } from './decision-governance';
-import { createDecisionProvider, type DecisionAnswer, type DecisionProviderEnv } from './decision-provider';
+import type { DecisionAnswer, DecisionProviderEnv } from './decision-provider';
+import { backgroundAiScope, resolveDecisionProvider } from './ai-provider-resolution';
 import { diffDrifts, driftFingerprint } from './drift-service';
 import { reviewContentAccessForDriftScan } from './review-content-access';
 import {
@@ -242,7 +243,9 @@ export function semanticDriftRuntimeFromEnv(deps: {
         decide: (request, { signal }) =>
           runGovernedDecision(
             async () => ({
-              configured: createDecisionProvider(providerEnv),
+              configured: await resolveDecisionProvider(backgroundAiScope({
+                  runtime: { cache }, env: providerEnv as unknown as Record<string, unknown>, siteId, db,
+                })),
               // Re-read at call time: the kill switch applies up to the provider
               // call, and so does `aiDecisions.drift` — turning it off alone
               // denies the call (DECISION_DISABLED) like the site switch does.

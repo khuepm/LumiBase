@@ -201,6 +201,22 @@ export const aiDecisionRefusalsTotal = new Counter({
   registers: [register],
 });
 
+/** AI embedding calls refused by the per-site embedding budget, by code and operation. */
+export const aiEmbeddingRefusalsTotal = new Counter({
+  name: 'lumibase_ai_embedding_refusals_total',
+  help: 'AI embedding calls refused by the per-site embedding budget, by code and operation',
+  labelNames: ['code', 'operation'] as const,
+  registers: [register],
+});
+
+/** Retrieval items whose vectors a budget refusal deferred, by what happened to the deferral. */
+export const retrievalEmbeddingDeferralsTotal = new Counter({
+  name: 'lumibase_retrieval_embedding_deferrals_total',
+  help: 'Retrieval items whose embedding was deferred by the budget: requeued, deduplicated, dropped or exhausted',
+  labelNames: ['outcome'] as const,
+  registers: [register],
+});
+
 /**
  * Rate-limit checks answered by the per-isolate memory fallback of the
  * cache-backed limiter (Cloudflare without a counter binding, or a failing

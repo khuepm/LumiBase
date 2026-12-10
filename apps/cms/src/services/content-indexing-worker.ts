@@ -1,4 +1,5 @@
 import {
+  type CacheProvider,
   searchIndexName,
   defaultIndexSettings,
   type QueueProvider,
@@ -8,6 +9,9 @@ import { collections, items, scopeSite, type Database } from '@lumibase/database
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq } from 'drizzle-orm';
 import { buildSearchDocument } from './search-document';
+import { retrievalEmbeddingDeferralsTotal } from '../routes/metrics';
+import { MAX_RECONCILE_BATCH, sha256Hex, type ReconcileBatchResult, type RetrievalIndexerDeps } from './retrieval-index';
+import { reconcileItemsInUsageScope } from './retrieval-indexer';
 
 /**
  * Content indexing worker (search).
@@ -32,6 +36,41 @@ import { buildSearchDocument } from './search-document';
 
 export const CONTENT_INDEXING_QUEUE = 'content-indexing';
 
+/**
+ * Retrieval-only job: reconcile the chunks of several items of one collection
+ * together, so their new text is embedded in as few provider requests as
+ * possible. Enqueued once per bulk write (its `search:index` jobs then carry
+ * `retrievalBatched`), and with a delay for items an embedding budget refusal
+ * deferred. At most {@link MAX_RECONCILE_BATCH} ids per job.
+ */
+export const RETRIEVAL_RECONCILE_JOB = 'retrieval:reconcile';
+
+export interface RetrievalReconcileJob {
+  siteId: string;
+  collection: string;
+  ids: string[];
+  /** Deferral number in a budget-refusal chain; absent on a bulk-write job. */
+  attempt?: number;
+  /**
+   * Epoch ms before which the refusing window has not reset. A delivery
+   * capped at 12 h can arrive earlier: it is re-enqueued for the rest of the
+   * wait without reconciling and without spending an attempt.
+   */
+  notBefore?: number;
+  /** Early deliveries already sent back to wait; bounded by {@link MAX_RETRIEVAL_EARLY_WAITS}. */
+  waits?: number;
+}
+
+/**
+ * Early deliveries a deferred job is sent back for before it runs anyway. Two
+ * suffice for a 24 h wait under the 12 h delivery cap; the bound only matters
+ * for a queue that does not honour delays, where it stops a hot loop.
+ */
+export const MAX_RETRIEVAL_EARLY_WAITS = 3;
+
+/** Cloudflare Queues accept a delivery delay of at most 12 hours. */
+export const MAX_RETRIEVAL_DEFER_SECONDS = 43_200;
+
 export interface SearchIndexJob {
   siteId: string;
   collection: string;
@@ -43,6 +82,11 @@ export interface SearchIndexJob {
    * Optional so jobs enqueued before #857 still drain.
    */
   dataHash?: string;
+  /**
+   * The write was part of a bulk operation that also enqueued a
+   * `retrieval:reconcile` job for it: the retrieval index is left to that job.
+   */
+  retrievalBatched?: boolean;
 }
 
 export interface SearchRemoveJob {
@@ -56,6 +100,12 @@ export interface ContentIndexingWorkerDeps {
   db?: Database;
   search?: SearchProvider;
   queue?: QueueProvider;
+  /**
+   * Retrieval chunk index (ADR-016, R03). When set, every job for an item also
+   * reconciles that item's chunks with its current row. A failure fails the
+   * job, so the queue retries it (B181).
+   */
+  retrieval?: RetrievalIndexerDeps;
 }
 
 /** The item's current stored state, or `null` when the row no longer exists. */
@@ -191,6 +241,124 @@ export async function processSearchRemoveJob(
   await search.delete(indexName, [payload.id]);
 }
 
+/** Split ids into `retrieval:reconcile` payloads of at most {@link MAX_RECONCILE_BATCH}. */
+export function retrievalReconcileJobs(siteId: string, collection: string, ids: readonly string[]): RetrievalReconcileJob[] {
+  const unique = [...new Set(ids)];
+  const jobs: RetrievalReconcileJob[] = [];
+  for (let at = 0; at < unique.length; at += MAX_RECONCILE_BATCH) {
+    jobs.push({ siteId, collection, ids: unique.slice(at, at + MAX_RECONCILE_BATCH) });
+  }
+  return jobs;
+}
+
+/** Deliveries of one deferred `retrieval:reconcile` chain before it is dropped. */
+export const MAX_RETRIEVAL_DEFERRALS = 4;
+
+/** Key of an item's pending-deferral marker; the site id is colon-segment 2 (CF counter routing). */
+async function deferralKey(siteId: string, collection: string, id: string): Promise<string> {
+  return `eqd:${siteId}:${(await sha256Hex(`${collection}\u0000${id}`)).slice(0, 32)}`;
+}
+
+/**
+ * Claims the pending-deferral marker of each item; returns the ids not already
+ * pending. The marker is a counter held at 1 while a deferral is pending:
+ * claim and release both use `increment` only (on Cloudflare `delete` goes to
+ * KV and never reaches the Durable Object counter). A losing claim undoes its
+ * own increment. A counter that fails claims nothing and keeps every id: the
+ * attempt cap still bounds the chain, so deduplication may fail open.
+ */
+async function claimDeferrals(
+  cache: CacheProvider | undefined,
+  siteId: string,
+  collection: string,
+  ids: readonly string[],
+  ttlSeconds: number,
+): Promise<string[]> {
+  if (!cache) return [...ids];
+  const fresh: string[] = [];
+  for (const id of ids) {
+    try {
+      const key = await deferralKey(siteId, collection, id);
+      const value = await cache.increment(key, 1, { ttl: ttlSeconds });
+      if (typeof value === 'number' && value > 1) {
+        await cache.increment(key, -1, { ttl: ttlSeconds }).catch(() => undefined);
+        continue;
+      }
+      // A marker that drifted below zero (a release without its claim) is reset to 1.
+      if (typeof value === 'number' && value < 1) await cache.increment(key, 1 - value, { ttl: ttlSeconds }).catch(() => undefined);
+    } catch {
+      // Fall through: enqueue it; the attempt cap bounds the chain.
+    }
+    fresh.push(id);
+  }
+  return fresh;
+}
+
+/** Releases the markers of a deferred job that is running now, so a new refusal can defer it again. */
+async function releaseDeferrals(cache: CacheProvider | undefined, job: RetrievalReconcileJob): Promise<void> {
+  if (!cache || !job.attempt) return;
+  for (const id of job.ids) {
+    try {
+      await cache.increment(await deferralKey(job.siteId, job.collection, id), -1);
+    } catch {
+      // The marker expires with its TTL.
+    }
+  }
+}
+
+/**
+ * Items an embedding budget refusal left without vectors. Their current
+ * revision is already indexed lexically (`reconcileRetrievalItems`), so this
+ * only fills in vectors later. The job is NOT failed (a queue retry seconds
+ * later would be refused again, in a loop):
+ *
+ *  - a refusal waiting cannot help (a limit of 0, or one call larger than the
+ *    whole daily budget) is dropped;
+ *  - otherwise the items are re-enqueued once, delayed to the window reset
+ *    plus jitter (at most 12 h), at most {@link MAX_RETRIEVAL_DEFERRALS} times
+ *    in a chain, and only items that are not already pending (one marker per
+ *    item in the runtime cache), so a PATCH loop adds no messages.
+ *
+ * Every outcome is logged and counted in `lumibase_retrieval_embedding_deferrals_total`.
+ */
+async function deferRetrieval(
+  queue: QueueProvider,
+  cache: CacheProvider | undefined,
+  source: RetrievalReconcileJob,
+  deferred: NonNullable<ReconcileBatchResult['deferred']>,
+): Promise<void> {
+  const { siteId, collection } = source;
+  const { error, ids } = deferred;
+  const retryAfter = error.retryAfterSeconds;
+  const attempt = (source.attempt ?? 0) + 1;
+  const log = (outcome: 'requeued' | 'deduplicated' | 'dropped' | 'exhausted', count: number) => {
+    if (count === 0) return;
+    retrievalEmbeddingDeferralsTotal.inc({ outcome }, count);
+    console.warn('[content-indexing] retrieval embedding refused by the site budget; items indexed without vectors', {
+      code: error.code, siteId, collection, items: count, outcome, attempt, retryAfterSeconds: retryAfter ?? null,
+    });
+  };
+  if (retryAfter === undefined) return log('dropped', ids.length);
+  if (attempt > MAX_RETRIEVAL_DEFERRALS) return log('exhausted', ids.length);
+  // Jitter after the window reset, never cut by the 12 h delivery cap: the job
+  // carries `notBefore` and waits again if it is delivered earlier.
+  const jitter = Math.floor(Math.random() * Math.min(300, Math.max(1, Math.ceil(retryAfter / 10))));
+  const waitSeconds = Math.max(retryAfter, 1) + jitter;
+  const notBefore = Date.now() + waitSeconds * 1000;
+  const delaySeconds = Math.min(waitSeconds, MAX_RETRIEVAL_DEFER_SECONDS);
+  const fresh = await claimDeferrals(cache, siteId, collection, ids, waitSeconds + 600);
+  log('deduplicated', ids.length - fresh.length);
+  for (const job of retrievalReconcileJobs(siteId, collection, fresh)) {
+    try {
+      await queue.enqueue(CONTENT_INDEXING_QUEUE, RETRIEVAL_RECONCILE_JOB, { ...job, attempt, notBefore, waits: 0 }, { delay: delaySeconds * 1000 });
+    } catch (err) {
+      await releaseDeferrals(cache, { ...job, attempt });
+      throw err;
+    }
+  }
+  log('requeued', fresh.length);
+}
+
 /**
  * Registers the content-indexing consumer on a long-lived runtime (Docker/Node).
  * No-op when there is no queue or no search provider configured.
@@ -199,19 +367,40 @@ export function registerContentIndexingWorker(
   deps: ContentIndexingWorkerDeps,
   options: ContentIndexingWorkerOptions = {},
 ): void {
-  const { queue, search, db } = deps;
-  if (!queue || !search) return;
+  const { queue, search, db, retrieval } = deps;
+  // A pgvector-only retrieval deployment has no Meilisearch but still needs the jobs.
+  if (!queue || (!search && !retrieval)) return;
 
   const configured = options.configured ?? makeConfiguredSet();
   const readCurrent = db ? dbCurrentItemReader(db) : undefined;
 
-  queue.process<SearchIndexJob | SearchRemoveJob>(CONTENT_INDEXING_QUEUE, async (job) => {
+  queue.process<SearchIndexJob | SearchRemoveJob | RetrievalReconcileJob>(CONTENT_INDEXING_QUEUE, async (job) => {
     try {
-      if (job.name === 'search:index') {
+      if (search && job.name === 'search:index') {
         await processSearchIndexJob(search, job.data as SearchIndexJob, configured, readCurrent);
-      } else if (job.name === 'search:remove') {
+      } else if (search && job.name === 'search:remove') {
         await processSearchRemoveJob(search, job.data as SearchRemoveJob);
       }
+      if (!retrieval) return;
+      let target: RetrievalReconcileJob | null = null;
+      if (job.name === RETRIEVAL_RECONCILE_JOB) {
+        target = job.data as RetrievalReconcileJob;
+      } else if (job.name === 'search:remove' || (job.name === 'search:index' && !(job.data as SearchIndexJob).retrievalBatched)) {
+        const { siteId, collection, id } = job.data as SearchRemoveJob;
+        target = { siteId, collection, ids: [id] };
+      }
+      if (!target) return;
+      if (target.notBefore !== undefined && target.notBefore > Date.now() && (target.waits ?? 0) < MAX_RETRIEVAL_EARLY_WAITS) {
+        // Delivered before its window reset (12 h delivery cap): wait again, same attempt.
+        const remaining = Math.ceil((target.notBefore - Date.now()) / 1000);
+        await queue.enqueue(CONTENT_INDEXING_QUEUE, RETRIEVAL_RECONCILE_JOB, { ...target, waits: (target.waits ?? 0) + 1 }, {
+          delay: Math.min(remaining, MAX_RETRIEVAL_DEFER_SECONDS) * 1000,
+        });
+        return;
+      }
+      await releaseDeferrals(retrieval.cache, target);
+      const result = await reconcileItemsInUsageScope(retrieval, target.siteId, target.collection, target.ids);
+      if (result.deferred) await deferRetrieval(queue, retrieval.cache, target, result.deferred);
     } catch (err) {
       // Indexing is non-critical to content correctness; log and let the queue
       // apply its own retry policy rather than crashing the worker.

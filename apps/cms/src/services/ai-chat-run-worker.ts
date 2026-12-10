@@ -9,12 +9,8 @@ import { EffectiveCapabilityService } from './effective-capability-service';
 import { copilotChatRefusal } from './copilot-chat-authorization';
 import { resolvePrincipalCapabilities } from './governed-capabilities';
 import { itemServiceForPrincipal, itemServiceForSystem } from './item-service-factory';
-import {
-  createBudgetedLLMProvider,
-  createConfiguredBudgetedLLM,
-  generationBudgetForJob,
-  GenerationQuotaError,
-} from './generation-quota';
+import { backgroundAiScope, resolveBudgetedConfiguredLLM, resolveBudgetedLLMProvider } from './ai-provider-resolution';
+import { generationBudgetForJob, GenerationQuotaError } from './generation-quota';
 import { SchemaService } from './schema-service';
 import { resolveCopilotPlaybooks } from './site-skill-service';
 import { markRunRunning, persistAiChatOutcome, type AiChatRunJob } from './flow-run-service';
@@ -77,12 +73,13 @@ export async function executeAiChatRun(
     );
     const siteSkillsMeta = playbooks.applied.length > 0 ? { siteSkills: playbooks.applied } : {};
 
+    const aiScope = backgroundAiScope({ runtime: { cache }, env: envRecord, siteId: job.siteId, db });
     // Charged to the site and to the principal that asked (F3). A legacy job
     // without a principal is charged to the site only.
     const generationBudget = generationBudgetForJob({
       db, siteId: job.siteId, cache, principal: job.principal ?? null, env: envRecord,
     });
-    const llmProvider = createBudgetedLLMProvider(envRecord, generationBudget);
+    const llmProvider = await resolveBudgetedLLMProvider(aiScope, generationBudget);
     const llmResponse = await llmProvider.chat(
       llmMessages,
       playbooks.systemPrompt ? { systemPrompt: playbooks.systemPrompt } : undefined,
@@ -148,7 +145,7 @@ export async function executeAiChatRun(
         permissionCtx: capabilities.permissionContext,
         env: { ...envRecord, LUMIBASE_ENV: envRecord.LUMIBASE_ENV ?? 'production' },
       }),
-      llm: createConfiguredBudgetedLLM(envRecord, generationBudget),
+      llm: await resolveBudgetedConfiguredLLM(aiScope, generationBudget),
       keys,
       cache,
     });

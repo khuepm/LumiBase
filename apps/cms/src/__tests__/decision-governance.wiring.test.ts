@@ -27,9 +27,10 @@ vi.mock('../modules/audit/logger', async (importOriginal) => ({
  * that class, in the shape of item-service-rbac-context.test.ts (B72: the
  * dynamic-import construction form must be caught too).
  *
- * Entry points may call `createDecisionProvider` themselves (routes/ai.ts
- * today, routes/ai-review.ts in #530) as long as the same file also calls
- * `authorizeDecision` and `runGovernedDecision`.
+ * Entry points resolve a provider with `resolveDecisionProvider` (the single
+ * AI provider resolution path, #1035) or, in fixtures, `createDecisionProvider`
+ * — routes/ai.ts, routes/ai-review.ts (#530) — as long as the same file also
+ * calls `authorizeDecision` and `runGovernedDecision`.
  */
 function listSourceFiles(dir: string): string[] {
   const out: string[] = [];
@@ -119,7 +120,9 @@ const RULES: Array<{ label: string; test: (source: string) => boolean; allowed: 
   },
 ];
 
-const CREATE = /\bcreateDecisionProvider\s*\(/;
+const CREATE = /\b(?:create|resolve)DecisionProvider\s*\(/;
+/** The resolution seam builds providers for entry points; it decides nothing itself. */
+const RESOLUTION_FILE = 'services/ai-provider-resolution.ts';
 const AUTHORIZE = /\bauthorizeDecision\s*\(/;
 const GOVERNED = /\brunGovernedDecision\s*\(/;
 
@@ -154,7 +157,7 @@ function ungovernedEntryPoints(
   systemEntryPoints: string[] = SYSTEM_ENTRY_POINTS,
 ): string[] {
   return files
-    .filter(({ rel }) => rel !== PROVIDER_FILE && rel !== GOVERNANCE_FILE)
+    .filter(({ rel }) => rel !== PROVIDER_FILE && rel !== GOVERNANCE_FILE && rel !== RESOLUTION_FILE)
     .filter(({ rel, source }) => {
       if (!CREATE.test(source)) return false;
       if (systemEntryPoints.includes(rel)) return !GOVERNED.test(source);

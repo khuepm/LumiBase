@@ -14,7 +14,8 @@ import {
   type GovernedCapabilityResolution,
 } from './governed-capabilities';
 import { itemServiceForPrincipal, itemServiceForSystem } from './item-service-factory';
-import { createConfiguredBudgetedLLM, generationBudgetForJob } from './generation-quota';
+import { backgroundAiScope, resolveBudgetedConfiguredLLM } from './ai-provider-resolution';
+import { generationBudgetForJob } from './generation-quota';
 import type { LLMProviderEnv } from './llm-provider';
 import { SchemaService } from './schema-service';
 import {
@@ -351,8 +352,11 @@ async function executeAgentRunJob(
     // Generation skills in a queued run are charged to the site, and to the
     // principal when one enqueued it; reconciler runs (no principal) to the
     // site only (F3).
-    llm: createConfiguredBudgetedLLM(
-      deps.env,
+    llm: await resolveBudgetedConfiguredLLM(
+      backgroundAiScope({
+        runtime: { cache: deps.cache }, env: deps.env as Record<string, unknown> | undefined,
+        siteId: payload.siteId, db: deps.db,
+      }),
       generationBudgetForJob({
         db: deps.db,
         siteId: payload.siteId,

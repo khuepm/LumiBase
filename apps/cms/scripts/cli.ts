@@ -18,7 +18,7 @@ if (!subcommand) {
   console.error('  config   Import / export / diff site configuration');
   console.error('  access   Import / export access manifests');
   console.error('  migrations  Show migration version or run migration preflight');
-  console.error('  reindex  Rebuild MeiliSearch indexes from the database');
+  console.error('  reindex  Rebuild MeiliSearch indexes from the database (--retrieval: the retrieval chunk index, budgeted)');
   process.exit(1);
 }
 
