@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-10T18:09:02.766Z",
+  "generatedAt": "2026-12-10T18:09:49.902Z",
   "mode": "preserve-only",
   "effectiveMode": "preserve-only",
   "engine": "claude",
@@ -8,8 +8,8 @@
     "translated": 0,
     "preserved": 0,
     "conflicts": 0,
-    "upToDate": 225,
-    "planned": 4
+    "upToDate": 227,
+    "planned": 2
   },
   "actions": [
     {
@@ -26,13 +26,13 @@
     },
     {
       "rel": "README.md",
-      "type": "translate",
-      "reason": "source changed since last sync",
+      "type": "up-to-date",
+      "reason": "in sync",
       "enLang": "en",
       "viLang": "vi",
       "sourceLocale": "vi",
       "targetLocale": "en",
-      "willTranslate": true,
+      "willTranslate": false,
       "preservedTo": null,
       "missingPlaceholders": 0
     },
@@ -2162,13 +2162,13 @@
     },
     {
       "rel": "mcp/index.md",
-      "type": "translate",
-      "reason": "source changed since last sync",
+      "type": "up-to-date",
+      "reason": "in sync",
       "enLang": "en",
       "viLang": "vi",
-      "sourceLocale": "vi",
-      "targetLocale": "en",
-      "willTranslate": true,
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
       "preservedTo": null,
       "missingPlaceholders": 0
     },
