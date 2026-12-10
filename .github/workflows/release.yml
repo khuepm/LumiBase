@@ -274,8 +274,8 @@ jobs:
       # `pnpm --filter @lumibase/marketplace build` can produce apps/marketplace/out.
       # It lives in the private lumibase-ai/marketplace repo, which the runner's
       # GITHUB_TOKEN cannot read, so authenticate with the MARKETPLACE_SUBMODULE_TOKEN
-      # PAT via a scoped insteadOf rewrite. Init ONLY this path — enterprise/extensions
-      # are private too and a blanket `submodules: true` checkout would abort with
+      # PAT via a scoped insteadOf rewrite. Init ONLY this path — enterprise is private
+      # too and a blanket `submodules: true` checkout would abort with
       # "repository not found".
       - name: Fetch marketplace submodule
         if: matrix.app.name == 'marketplace'

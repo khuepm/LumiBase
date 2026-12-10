@@ -10,7 +10,6 @@ Turborepo monorepo, pnpm workspaces (`pnpm-workspace.yaml`). Root version in `pa
 | `packages/` | Shared libraries (`@lumibase/*`, `workspace:*` deps) |
 | `docs/en/`, `docs/vi/` | Bilingual documentation — always edit both (CLAUDE.md rule #7) |
 | `docker/` | Compose files for local infra + Docker deployment |
-| `extensions/` | Git submodule for first-party extensions |
 | `examples/` | Sample integrations |
 | `scripts/` | Repo tooling (version sync, release env check, docs i18n, registry numbering) |
 | `patches/` | pnpm `patchedDependencies` |

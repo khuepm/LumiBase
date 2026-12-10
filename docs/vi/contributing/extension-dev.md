@@ -1,14 +1,14 @@
 ---
-version: 4
-lastUpdated: 2026-12-04T05:51:17.426Z
+version: 5
+lastUpdated: 2026-12-10T18:10:14.363Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ed16d0c39024dc3c
+sourceHash: bd44d4707157edd3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T05:51:17.426Z
-codeVerifiedHash: ed16d0c39024dc3c
-codeVerifiedClaims: 2
+codeVerified: 2026-12-10T18:10:14.363Z
+codeVerifiedHash: bd44d4707157edd3
+codeVerifiedClaims: 4
 ---
 
 # Extension Development Guide
@@ -225,6 +225,27 @@ npx tsx packages/extension-cli/src/cli.ts dev --dir ./my-extension
 ```
 
 `lumibase-ext dev` build lại extension khi lưu file và hot-swap nó vào Studio (UI slot) và vào CMS chạy trên Node (hook, endpoint, operation) mà không cần khởi động lại. Tính năng này chỉ dành cho phát triển cục bộ trên Node/Docker, không áp dụng cho Workers. Xem [Hot reload cho extension](./extension-hot-reload.md) để biết cách thiết lập và mô hình bảo mật.
+
+### Nạp extension cục bộ khi không còn submodule
+
+Submodule `extensions/` đã bị gỡ (#654). Để lặp nhanh trên **mã nguồn** extension trong Studio, clone `lumibase-ai/extensions` ở đâu cũng được rồi trỏ Studio tới đó:
+
+```bash
+git clone https://github.com/lumibase-ai/extensions ../lumibase-extensions   # vị trí mặc định
+LUMIBASE_DEV_EXTENSIONS_ROOT=/path/to/extensions pnpm -F @lumibase/studio dev   # hoặc đường dẫn khác
+```
+
+`LUMIBASE_DEV_EXTENSIONS_ROOT` dạng đường dẫn tương đối được resolve từ thư mục gốc của repo, không phải từ thư mục bạn chạy lệnh.
+
+**Bản clone có sẵn.** `git pull` để lại checkout `extensions/` cũ và `.git/modules/extensions`, còn `.gitignore` giờ ẩn `/extensions/`, nên Studio không còn nạp nó. Hãy xóa:
+
+```bash
+git submodule deinit -f extensions && rm -rf .git/modules/extensions extensions
+```
+
+hoặc giữ checkout bằng cách chuyển nó về vị trí mặc định: `mv extensions ../lumibase-extensions`.
+
+Mỗi thư mục con có `lumibase-extension.json` đều được nhận; entry trong catalog/DB trùng tên sẽ được ưu tiên. Nếu thư mục không tồn tại, Studio dev vẫn chạy bình thường và log một dòng info. Build production bỏ qua hoàn toàn cơ chế này.
 
 ## Gửi email từ một extension
 

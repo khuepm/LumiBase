@@ -1,11 +1,11 @@
 ---
-version: 4
-lastUpdated: 2026-12-04T05:51:17.426Z
+version: 5
+lastUpdated: 2026-12-10T18:10:14.363Z
 sourceLang: en
-contentHash: ed16d0c39024dc3c
-codeVerified: 2026-12-04T05:51:17.426Z
-codeVerifiedHash: ed16d0c39024dc3c
-codeVerifiedClaims: 2
+contentHash: bd44d4707157edd3
+codeVerified: 2026-12-10T18:10:14.363Z
+codeVerifiedHash: bd44d4707157edd3
+codeVerifiedClaims: 4
 ---
 
 # Extension Development Guide
@@ -222,6 +222,27 @@ npx tsx packages/extension-cli/src/cli.ts dev --dir ./my-extension
 ```
 
 `lumibase-ext dev` rebuilds the extension on save and hot-swaps it into Studio (UI slots) and into a CMS running on Node (hooks, endpoints, operations) without a restart. It is for local development on Node/Docker only, not Workers. See [Extension Hot Reload](./extension-hot-reload.md) for setup and the security model.
+
+### Loading a local extension without the submodule
+
+The `extensions/` submodule was removed (#654). To hot-iterate on extension **source** inside Studio, clone `lumibase-ai/extensions` anywhere and point Studio at it:
+
+```bash
+git clone https://github.com/lumibase-ai/extensions ../lumibase-extensions   # the default location
+LUMIBASE_DEV_EXTENSIONS_ROOT=/path/to/extensions pnpm -F @lumibase/studio dev   # or any other path
+```
+
+A relative `LUMIBASE_DEV_EXTENSIONS_ROOT` resolves from the repository root, not from the directory you run the command in.
+
+**Existing clones.** `git pull` leaves the old `extensions/` checkout and `.git/modules/extensions` behind, and `.gitignore` now hides `/extensions/`, so Studio no longer loads it. Either remove it:
+
+```bash
+git submodule deinit -f extensions && rm -rf .git/modules/extensions extensions
+```
+
+or keep the checkout by moving it to the default location: `mv extensions ../lumibase-extensions`.
+
+Each subfolder with a `lumibase-extension.json` is picked up; a catalog/DB entry with the same name wins. If the folder does not exist, Studio dev starts normally and logs one info line. Production builds ignore this entirely.
 
 ## Sending email from an extension
 
