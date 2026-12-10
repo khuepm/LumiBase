@@ -1,13 +1,13 @@
 ---
-version: 6
-lastUpdated: 2026-12-10T16:16:37.931Z
+version: 7
+lastUpdated: 2026-12-10T16:45:56.044Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 7fc3e1776af824f5
+sourceHash: 9422f08b9b7aa88f
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-10T16:16:37.931Z
-codeVerifiedHash: 7fc3e1776af824f5
+codeVerified: 2026-12-10T16:45:56.044Z
+codeVerifiedHash: 9422f08b9b7aa88f
 codeVerifiedClaims: 34
 ---
 
@@ -63,7 +63,7 @@ Implementation: `apps/cms/src/services/extension-verifier.ts`.
 
 ### Hybrid signatures (post-quantum)
 
-A publisher key can be a **hybrid key** (ADR-016): `publicKeyPem` holds two `PUBLIC KEY` blocks in one string, one Ed25519 and one ML-DSA-65 (FIPS 204). A bundle signed with a hybrid key carries `signatureAlg` `ed25519+ml-dsa-65` and a `signature` of the form `<base64 Ed25519>.<base64 ML-DSA-65>`; both halves sign the raw bundle bytes and the bundle verifies only when **both** are valid.
+A publisher key can be a **hybrid key** (ADR-017): `publicKeyPem` holds two `PUBLIC KEY` blocks in one string, one Ed25519 and one ML-DSA-65 (FIPS 204). A bundle signed with a hybrid key carries `signatureAlg` `ed25519+ml-dsa-65` and a `signature` of the form `<base64 Ed25519>.<base64 ML-DSA-65>`; both halves sign the raw bundle bytes and the bundle verifies only when **both** are valid.
 
 ```bash
 lumibase-ext keygen --key-id vendor-acme-2027-01 --hybrid

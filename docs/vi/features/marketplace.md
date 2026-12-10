@@ -1,10 +1,10 @@
 ---
-version: 5
-lastUpdated: 2026-12-10T16:16:37.931Z
+version: 6
+lastUpdated: 2026-12-10T16:45:56.044Z
 sourceLang: vi
-contentHash: 7fc3e1776af824f5
-codeVerified: 2026-12-10T16:16:37.931Z
-codeVerifiedHash: 7fc3e1776af824f5
+contentHash: 9422f08b9b7aa88f
+codeVerified: 2026-12-10T16:45:56.044Z
+codeVerifiedHash: 9422f08b9b7aa88f
 codeVerifiedClaims: 34
 ---
 
@@ -60,7 +60,7 @@ Implementation: `apps/cms/src/services/extension-verifier.ts`.
 
 ### Hybrid signatures (post-quantum)
 
-Một publisher key có thể là **key lai** (ADR-016): `publicKeyPem` chứa hai block `PUBLIC KEY` trong cùng một chuỗi, một Ed25519 và một ML-DSA-65 (FIPS 204). Bundle ký bằng key lai mang `signatureAlg` là `ed25519+ml-dsa-65` và `signature` có dạng `<base64 Ed25519>.<base64 ML-DSA-65>`; cả hai nửa đều ký trên bytes thô của bundle và bundle chỉ verify khi **cả hai** đều đúng.
+Một publisher key có thể là **key lai** (ADR-017): `publicKeyPem` chứa hai block `PUBLIC KEY` trong cùng một chuỗi, một Ed25519 và một ML-DSA-65 (FIPS 204). Bundle ký bằng key lai mang `signatureAlg` là `ed25519+ml-dsa-65` và `signature` có dạng `<base64 Ed25519>.<base64 ML-DSA-65>`; cả hai nửa đều ký trên bytes thô của bundle và bundle chỉ verify khi **cả hai** đều đúng.
 
 ```bash
 lumibase-ext keygen --key-id vendor-acme-2027-01 --hybrid

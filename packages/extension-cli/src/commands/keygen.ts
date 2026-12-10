@@ -20,7 +20,7 @@ import {
  * a CI secret / KMS. Prints the JSON fragment for `MARKETPLACE_PUBLIC_KEYS` and
  * the SQL row for `lumibase_publisher_keys`.
  *
- * With `--hybrid` (ADR-016) both files hold two PEM blocks: the Ed25519 key
+ * With `--hybrid` (ADR-017) both files hold two PEM blocks: the Ed25519 key
  * and an ML-DSA-65 key. A hybrid key only verifies `ed25519+ml-dsa-65`
  * signatures, which `sign` produces on its own when given such a key.
  */

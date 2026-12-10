@@ -1,6 +1,6 @@
 /**
  * Hybrid (classical + post-quantum) signature encoding for extension bundles
- * (ADR-016 item 3).
+ * (ADR-017 item 3).
  *
  * A hybrid signature is an Ed25519 signature AND an ML-DSA-65 (FIPS 204)
  * signature over the same bundle bytes. It is valid only when both verify, so

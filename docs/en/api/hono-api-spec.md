@@ -1,10 +1,10 @@
 ---
-version: 77
-lastUpdated: 2026-12-10T16:16:38.670Z
+version: 78
+lastUpdated: 2026-12-10T16:45:59.228Z
 sourceLang: en
-contentHash: 90620f338ef0eb37
-codeVerified: 2026-12-10T16:16:38.670Z
-codeVerifiedHash: 90620f338ef0eb37
+contentHash: 969bc1076383fc43
+codeVerified: 2026-12-10T16:45:59.228Z
+codeVerifiedHash: 969bc1076383fc43
 codeVerifiedClaims: 852
 ---
 
@@ -1766,7 +1766,7 @@ setup / on site-create by the reconciler. Sign bundles with the
 A direct `POST /extensions` (or `PATCH /extensions/:id` with a new bundle)
 carries the signature metadata in the body: `bundleSha256` (64 hex),
 `signature` (base64), `publisherKeyId` and `signatureAlg` (`ed25519`, or
-`ed25519+ml-dsa-65` for a hybrid publisher key — ADR-016). It is
+`ed25519+ml-dsa-65` for a hybrid publisher key — ADR-017). It is
 verified on install and stored on the row, and every later load verifies
 against it. A change to any of these fields re-verifies like a new bundle.
 Without them, a site under the `require` policy answers

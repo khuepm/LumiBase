@@ -1,17 +1,17 @@
 ---
-version: 2
-lastUpdated: 2026-12-10T16:16:37.625Z
+version: 3
+lastUpdated: 2026-12-10T16:45:54.086Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 9f571bef6346613c
+sourceHash: 58f34770f0210c42
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-10T16:16:37.625Z
-codeVerifiedHash: 9f571bef6346613c
+codeVerified: 2026-12-10T16:45:54.086Z
+codeVerifiedHash: 58f34770f0210c42
 codeVerifiedClaims: 36
 ---
 
-# ADR-016: Crypto-agility và sẵn sàng cho hậu lượng tử
+# ADR-017: Crypto-agility và sẵn sàng cho hậu lượng tử
 
 **Date:** 2026-12-10  
 **Status:** Accepted

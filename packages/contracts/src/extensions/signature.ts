@@ -8,7 +8,7 @@
  * fails the hash check before signature verification even runs.
  *
  * Two algorithms are implemented: `ed25519`, and the hybrid
- * `ed25519+ml-dsa-65` (ADR-016), which needs an Ed25519 AND an ML-DSA-65
+ * `ed25519+ml-dsa-65` (ADR-017), which needs an Ed25519 AND an ML-DSA-65
  * signature to verify. `rsa-pss-sha256` is a recognised algorithm value (the
  * DB column allows it) but verifying it here returns `unsupported-alg` rather
  * than silently passing — an explicit downgrade guard.

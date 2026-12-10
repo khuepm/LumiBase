@@ -1,14 +1,14 @@
 ---
-version: 2
-lastUpdated: 2026-12-10T16:16:37.625Z
+version: 3
+lastUpdated: 2026-12-10T16:45:54.086Z
 sourceLang: en
-contentHash: 9f571bef6346613c
-codeVerified: 2026-12-10T16:16:37.625Z
-codeVerifiedHash: 9f571bef6346613c
+contentHash: 58f34770f0210c42
+codeVerified: 2026-12-10T16:45:54.086Z
+codeVerifiedHash: 58f34770f0210c42
 codeVerifiedClaims: 36
 ---
 
-# ADR-016: Crypto-agility and post-quantum readiness
+# ADR-017: Crypto-agility and post-quantum readiness
 
 **Date:** 2026-12-10  
 **Status:** Accepted
