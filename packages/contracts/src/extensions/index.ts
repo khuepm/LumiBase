@@ -2,6 +2,8 @@ export {
   sha256Hex,
   verifyEd25519,
   verifyBundle,
+  verifyDetachedSignature,
+  VERIFIABLE_SIGNATURE_ALGS,
   deriveIsOfficial,
   OFFICIAL_NAMESPACE_PREFIX,
   type SignatureAlg,
@@ -10,7 +12,17 @@ export {
   type VerifyReason,
   type VerifyResult,
   type KeyResolver,
+  type DetachedVerifyResult,
 } from './signature';
+export {
+  HYBRID_SIGNATURE_ALG,
+  HYBRID_SIGNATURE_BYTES,
+  isHybridPublicKey,
+  verifyHybridSignature,
+  generateHybridKeyPair,
+  signHybrid,
+  type HybridKeyPair,
+} from './hybrid';
 export {
   EXTENSION_MCP_GRANTS,
   EXTENSION_TOOL_RISK_CLASSES,

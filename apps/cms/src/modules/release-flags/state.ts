@@ -1,6 +1,6 @@
 import { releaseManifests, type Database } from '@lumibase/database';
 import { formatSafeError } from '@lumibase/contracts/utils';
-import { verifyEd25519 } from '@lumibase/contracts/extensions';
+import { verifyDetachedSignature } from '@lumibase/contracts/extensions';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { createProcessCache } from '../../services/process-cache';
@@ -90,7 +90,8 @@ function decodePayload(payload: string): Uint8Array | null {
  * key) therefore withdraws every manifest it signed: flags fall back to the
  * next source. The signature is re-checked against the currently configured
  * PEM (memoised per key + signature), so swapping the PEM behind a key id also
- * counts as revoking it.
+ * counts as revoking it — including replacing an Ed25519 key with a hybrid one
+ * under the same id, which is why a hybrid key is published under a new id.
  */
 export async function trustedAcceptedManifest(
   stored: StoredManifest | null,
@@ -99,11 +100,13 @@ export async function trustedAcceptedManifest(
   if (!stored) return null;
   const pem = parseReleasePublicKeys(env.LUMIBASE_RELEASE_PUBLIC_KEYS)[stored.envelope.keyId];
   if (!pem) return null;
-  const memoKey = `${stored.envelope.keyId}\n${pem}\n${stored.envelope.signature}`;
+  const memoKey = `${stored.envelope.keyId}\n${pem}\n${stored.envelope.alg ?? ''}\n${stored.envelope.signature}`;
   let ok = trustCache.get(memoKey);
   if (ok === undefined) {
     const bytes = decodePayload(stored.envelope.payload);
-    ok = bytes ? await verifyEd25519(pem, stored.envelope.signature, bytes) : false;
+    ok = bytes
+      ? (await verifyDetachedSignature(pem, stored.envelope.alg, stored.envelope.signature, bytes)) === 'ok'
+      : false;
     if (trustCache.size > 64) trustCache.clear();
     trustCache.set(memoKey, ok);
   }

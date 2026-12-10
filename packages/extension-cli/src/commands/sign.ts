@@ -1,9 +1,11 @@
 import { createPrivateKey, sign as nodeSign } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { sha256Hex } from '@lumibase/contracts/extensions';
+import { HYBRID_SIGNATURE_ALG, sha256Hex, signHybrid } from '@lumibase/contracts/extensions';
 
 /**
- * Sign an extension bundle with an Ed25519 private key.
+ * Sign an extension bundle. The key decides the scheme: an Ed25519 key signs
+ * `ed25519`; a hybrid key (`keygen --hybrid`, two PRIVATE KEY blocks) signs
+ * `ed25519+ml-dsa-65`.
  *
  *   lumibase-ext sign --bundle ./dist/index.mjs --key ./keys/<id>.key.pem --key-id <id>
  *
@@ -20,17 +22,20 @@ export async function sign(args: Map<string, string | boolean>): Promise<void> {
   if (typeof keyId !== 'string') throw new Error('sign requires --key-id <id>');
 
   const bundle = readFileSync(bundlePath);
-  const privateKey = createPrivateKey(readFileSync(keyPath, 'utf8'));
+  const keyPem = readFileSync(keyPath, 'utf8');
+  const hybrid = (keyPem.match(/-----BEGIN PRIVATE KEY-----/g) ?? []).length > 1;
 
   // Ed25519 is a one-shot algorithm — pass null for the digest name.
-  const signature = nodeSign(null, bundle, privateKey).toString('base64');
+  const signature = hybrid
+    ? await signHybrid(keyPem, new Uint8Array(bundle))
+    : nodeSign(null, bundle, createPrivateKey(keyPem)).toString('base64');
   const bundleSha256 = await sha256Hex(new Uint8Array(bundle));
 
   const sidecar = {
     bundleSha256,
     signature,
     publisherKeyId: keyId,
-    signatureAlg: 'ed25519' as const,
+    signatureAlg: hybrid ? HYBRID_SIGNATURE_ALG : ('ed25519' as const),
   };
   const sidecarPath = `${bundlePath}.sig.json`;
   writeFileSync(sidecarPath, `${JSON.stringify(sidecar, null, 2)}\n`);

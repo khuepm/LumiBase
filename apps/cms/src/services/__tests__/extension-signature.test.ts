@@ -2,7 +2,12 @@ import { generateKeyPairSync, sign as nodeSign, type KeyObject } from 'node:cryp
 import { describe, expect, it } from 'vitest';
 import {
   deriveIsOfficial,
+  generateHybridKeyPair,
+  HYBRID_SIGNATURE_ALG,
+  HYBRID_SIGNATURE_BYTES,
+  isHybridPublicKey,
   sha256Hex,
+  signHybrid,
   verifyBundle,
   type BundleSignature,
   type ResolvedKey,
@@ -100,6 +105,103 @@ describe('verifyBundle reason matrix', () => {
     };
     const key: ResolvedKey = { publicKeyPem: other.pem, publisher: 'x', official: true, revoked: false };
     expect((await verifyBundle(bundle, sig, () => key)).reason).toBe('bad-signature');
+  });
+});
+
+describe('hybrid signatures (ed25519+ml-dsa-65)', () => {
+  const resolved = (publicKeyPem: string): ResolvedKey => ({ publicKeyPem, publisher: 'x', official: true, revoked: false });
+  const b64 = (bytes: Uint8Array) => btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(''));
+  const raw = (s: string) => Uint8Array.from(atob(s), (ch) => ch.charCodeAt(0));
+  const firstBlock = (pem: string) => pem.slice(0, pem.indexOf('-----END') + pem.slice(pem.indexOf('-----END')).indexOf('\n') + 1);
+
+  async function hybridSig(privateKeyPem: string, patch: Partial<BundleSignature> = {}): Promise<BundleSignature> {
+    return {
+      sha256: await sha256Hex(bundle),
+      signature: await signHybrid(privateKeyPem, bundle),
+      keyId: 'k-hybrid',
+      alg: HYBRID_SIGNATURE_ALG,
+      ...patch,
+    };
+  }
+
+  it('verifies when both components are valid', async () => {
+    const pair = await generateHybridKeyPair();
+    expect(isHybridPublicKey(pair.publicKeyPem)).toBe(true);
+    const sig = await hybridSig(pair.privateKeyPem);
+    expect(raw(sig.signature!).length).toBe(HYBRID_SIGNATURE_BYTES);
+    expect(await verifyBundle(bundle, sig, () => resolved(pair.publicKeyPem))).toMatchObject({ ok: true, reason: 'ok', official: true });
+  });
+
+  it('accepts the two public key blocks in either order', async () => {
+    const pair = await generateHybridKeyPair();
+    const ed = firstBlock(pair.publicKeyPem);
+    const swapped = pair.publicKeyPem.slice(ed.length) + ed;
+    expect((await verifyBundle(bundle, await hybridSig(pair.privateKeyPem), () => resolved(swapped))).ok).toBe(true);
+  });
+
+  it.each([
+    ['the Ed25519 half', 5],
+    ['the ML-DSA half', 64 + 100],
+  ])('refuses a signature with %s altered', async (_label, at) => {
+    const pair = await generateHybridKeyPair();
+    const sig = await hybridSig(pair.privateKeyPem);
+    const bytes = raw(sig.signature!);
+    bytes[at] = bytes[at]! ^ 0xff;
+    const r = await verifyBundle(bundle, { ...sig, signature: b64(bytes) }, () => resolved(pair.publicKeyPem));
+    expect(r.reason).toBe('bad-signature');
+  });
+
+  it('refuses a hybrid signature made by one right and one wrong key', async () => {
+    const pair = await generateHybridKeyPair();
+    const other = await generateHybridKeyPair();
+    const good = raw((await hybridSig(pair.privateKeyPem)).signature!);
+    const bad = raw((await hybridSig(other.privateKeyPem)).signature!);
+    for (const mixed of [
+      new Uint8Array([...good.subarray(0, 64), ...bad.subarray(64)]),
+      new Uint8Array([...bad.subarray(0, 64), ...good.subarray(64)]),
+    ]) {
+      const r = await verifyBundle(bundle, await hybridSig(pair.privateKeyPem, { signature: b64(mixed) }), () => resolved(pair.publicKeyPem));
+      expect(r.reason).toBe('bad-signature');
+    }
+  });
+
+  it('hybrid-required: a hybrid key refuses a plain Ed25519 signature (downgrade guard)', async () => {
+    const pair = await generateHybridKeyPair();
+    const hybrid = raw((await hybridSig(pair.privateKeyPem)).signature!);
+    // Even the genuine Ed25519 half, presented as an `ed25519` signature.
+    const sig = await hybridSig(pair.privateKeyPem, { alg: 'ed25519', signature: b64(hybrid.subarray(0, 64)) });
+    expect((await verifyBundle(bundle, sig, () => resolved(pair.publicKeyPem))).reason).toBe('hybrid-required');
+  });
+
+  it('the Ed25519 half is not a plain Ed25519 signature over the bundle (domain separation)', async () => {
+    const pair = await generateHybridKeyPair();
+    const hybrid = raw((await hybridSig(pair.privateKeyPem)).signature!);
+    const sig = await hybridSig(pair.privateKeyPem, { alg: 'ed25519', signature: b64(hybrid.subarray(0, 64)) });
+    const edOnly = resolved(firstBlock(pair.publicKeyPem));
+    expect(isHybridPublicKey(edOnly.publicKeyPem)).toBe(false);
+    expect((await verifyBundle(bundle, sig, () => edOnly)).reason).toBe('bad-signature');
+  });
+
+  it('refuses a hybrid signature under an Ed25519-only key', async () => {
+    const pair = await generateHybridKeyPair();
+    const edOnly = resolved(firstBlock(pair.publicKeyPem));
+    expect((await verifyBundle(bundle, await hybridSig(pair.privateKeyPem), () => edOnly)).reason).toBe('bad-signature');
+  });
+
+  it('refuses a key with a malformed or duplicated second block instead of falling back to Ed25519', async () => {
+    const pair = await generateHybridKeyPair();
+    const ed = firstBlock(pair.publicKeyPem);
+    for (const pem of [ed + ed, `${ed}-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n`]) {
+      expect(isHybridPublicKey(pem)).toBe(true);
+      expect((await verifyBundle(bundle, await hybridSig(pair.privateKeyPem), () => resolved(pem))).ok).toBe(false);
+    }
+  });
+
+  it('refuses a signature over other bytes', async () => {
+    const pair = await generateHybridKeyPair();
+    const other = new TextEncoder().encode('export default { evil: true };');
+    const sig = await hybridSig(pair.privateKeyPem, { sha256: await sha256Hex(other) });
+    expect((await verifyBundle(other, sig, () => resolved(pair.publicKeyPem))).reason).toBe('bad-signature');
   });
 });
 

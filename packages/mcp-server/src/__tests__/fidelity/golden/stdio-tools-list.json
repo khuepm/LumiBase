@@ -6030,10 +6030,11 @@
             "minLength": 1
           },
           "signatureAlg": {
-            "description": "Default ed25519.",
+            "description": "Default ed25519. `ed25519+ml-dsa-65` is the hybrid post-quantum scheme.",
             "type": "string",
             "enum": [
               "ed25519",
+              "ed25519+ml-dsa-65",
               "rsa-pss-sha256"
             ]
           },

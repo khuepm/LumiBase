@@ -629,8 +629,8 @@ export const publishSchema = z.object({
   extensionId: z.string(),
   marketplaceSlug: z.string().regex(/^[a-z0-9-]+$/),
   publisher: z.string().min(1),
-  signature: z.string().min(1),
-  signatureAlg: z.enum(["ed25519", "rsa-pss-sha256"]).default("ed25519"),
+  signature: z.string().min(1).max(8192),
+  signatureAlg: z.enum(["ed25519", "ed25519+ml-dsa-65", "rsa-pss-sha256"]).default("ed25519"),
   publisherKeyId: z.string().min(1),
   bundleSha256: z.string().regex(/^[0-9a-f]{64}$/),
 });

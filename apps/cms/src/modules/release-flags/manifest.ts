@@ -1,4 +1,4 @@
-import { verifyEd25519 } from '@lumibase/contracts/extensions';
+import { verifyDetachedSignature } from '@lumibase/contracts/extensions';
 import { z } from 'zod';
 
 /**
@@ -9,7 +9,14 @@ import { z } from 'zod';
  *
  *   { "keyId": "lumibase-release-v1",
  *     "payload": "<base64 of the UTF-8 JSON payload>",
- *     "signature": "<base64 Ed25519 signature over the decoded payload bytes>" }
+ *     "signature": "<base64 signature over the decoded payload bytes>",
+ *     "alg": "ed25519+ml-dsa-65" }               // optional; absent = "ed25519"
+ *
+ * `alg` selects the signature scheme: plain Ed25519, or the hybrid
+ * Ed25519 + ML-DSA-65 (`@lumibase/contracts/extensions` → `hybrid.ts`), which
+ * stays unforgeable if either algorithm is broken. The scheme is bound to the
+ * key, not chosen by the sender: a key published with an ML-DSA half accepts
+ * hybrid envelopes only, so stripping `alg` cannot downgrade it.
  *
  * Signing the exact payload bytes avoids any JSON canonicalisation question:
  * the verifier checks the bytes it was given and only then parses them.
@@ -42,7 +49,9 @@ export const MANIFEST_MAX_PAYLOAD_CHARS = 64 * 1024;
 export const releaseManifestEnvelopeSchema = z.object({
   keyId: z.string().min(1).max(100),
   payload: z.string().min(1).max(MANIFEST_MAX_PAYLOAD_CHARS),
-  signature: z.string().min(1).max(512),
+  // A hybrid signature is 3373 bytes (4500 base64 characters).
+  signature: z.string().min(1).max(8192),
+  alg: z.enum(['ed25519', 'ed25519+ml-dsa-65']).optional(),
 });
 export type ReleaseManifestEnvelope = z.infer<typeof releaseManifestEnvelopeSchema>;
 
@@ -101,14 +110,17 @@ export async function verifyReleaseManifest(
 ): Promise<VerifyManifestResult> {
   const envelope = releaseManifestEnvelopeSchema.safeParse(input);
   if (!envelope.success) return { ok: false, reason: 'MALFORMED_ENVELOPE' };
-  const { keyId, payload, signature } = envelope.data;
+  const { keyId, payload, signature, alg } = envelope.data;
 
   const publicKeyPem = Object.hasOwn(options.publicKeys, keyId) ? options.publicKeys[keyId] : undefined;
   if (!publicKeyPem) return { ok: false, reason: 'UNKNOWN_KEY' };
 
   const bytes = decodeBase64(payload);
   if (!bytes) return { ok: false, reason: 'MALFORMED_ENVELOPE' };
-  if (!(await verifyEd25519(publicKeyPem, signature, bytes))) return { ok: false, reason: 'BAD_SIGNATURE' };
+  // Every signature refusal, a downgrade attempt included, is BAD_SIGNATURE.
+  if ((await verifyDetachedSignature(publicKeyPem, alg, signature, bytes)) !== 'ok') {
+    return { ok: false, reason: 'BAD_SIGNATURE' };
+  }
 
   let json: unknown;
   try {
@@ -144,7 +156,8 @@ export async function verifyReleaseManifest(
 
 /**
  * Parse `LUMIBASE_RELEASE_PUBLIC_KEYS` — a JSON object `{ keyId: pem }`, the
- * same shape as `MARKETPLACE_PUBLIC_KEYS`. Several keys allow rotation. Escaped
+ * same shape as `MARKETPLACE_PUBLIC_KEYS`. Several keys allow rotation. A hybrid
+ * key is one string holding two `PUBLIC KEY` blocks (Ed25519 + ML-DSA-65). Escaped
  * `\n` in a PEM (common in env files) is restored. Anything else → no keys.
  */
 export function parseReleasePublicKeys(raw: string | undefined): Record<string, string> {

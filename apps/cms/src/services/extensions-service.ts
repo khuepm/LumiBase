@@ -8,7 +8,7 @@ import { PermissionService, type PermissionAction } from './permission-service';
 import { ExtensionVerifierService } from './extension-verifier';
 import { ExtensionSandbox } from '../extensions/sandbox';
 import { patchSchema } from '../utils/patch-schema';
-import { extensionMcpManifestSchema } from '@lumibase/contracts/extensions';
+import { extensionMcpManifestSchema, VERIFIABLE_SIGNATURE_ALGS } from '@lumibase/contracts/extensions';
 
 export interface ExtensionsServiceDeps {
   db: Database;
@@ -70,9 +70,10 @@ export const extensionSchema = z.object({
   // default `require` policy, and a row stored without it could never be
   // verified at load time.
   bundleSha256: z.string().regex(/^[0-9a-f]{64}$/i).transform((v) => v.toLowerCase()).optional(),
-  signature: z.string().min(1).max(4096).optional(),
+  // A hybrid signature (Ed25519 + ML-DSA-65) is 4500 base64 characters.
+  signature: z.string().min(1).max(8192).optional(),
   publisherKeyId: z.string().min(1).max(200).optional(),
-  signatureAlg: z.enum(['ed25519']).optional(),
+  signatureAlg: z.enum(VERIFIABLE_SIGNATURE_ALGS).optional(),
   // Free-form string metadata, plus the structured `mcp` block (#715), which
   // is validated here so a malformed declaration is refused at install time
   // instead of being skipped silently at request time.

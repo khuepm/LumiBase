@@ -132,6 +132,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@noble/post-quantum": "0.7.1",
     "yjs": "13.6.27",
     "zod": "^4.6.7"
   },

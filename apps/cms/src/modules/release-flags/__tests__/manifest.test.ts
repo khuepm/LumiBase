@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseReleasePublicKeys, verifyReleaseManifest, type VerifyManifestOptions } from '../manifest';
-import { iso, makeSigner } from './signing';
+import { iso, makeHybridSigner, makeSigner } from './signing';
 
 const NOW = Date.parse('2026-11-17T10:00:00Z');
 const signer = makeSigner('lumibase-release-v1');
@@ -142,5 +142,52 @@ describe('parseReleasePublicKeys', () => {
   it('a key restored from env verifies a real manifest', async () => {
     const keys = parseReleasePublicKeys(JSON.stringify({ [signer.keyId]: signer.publicKeyPem.replace(/\n/g, '\\n') }));
     expect((await verifyReleaseManifest(signer.envelope(payload()), opts({ publicKeys: keys }))).ok).toBe(true);
+  });
+});
+
+describe('verifyReleaseManifest — hybrid (ed25519+ml-dsa-65)', () => {
+  it('accepts a hybrid envelope under a hybrid key', async () => {
+    const hybrid = await makeHybridSigner('lumibase-release-v2');
+    const result = await verifyReleaseManifest(await hybrid.envelope(payload()), opts({ publicKeys: hybrid.publicKeys }));
+    expect(result).toMatchObject({ ok: true, unchanged: false });
+    if (result.ok) expect(result.manifest.envelope.alg).toBe('ed25519+ml-dsa-65');
+  });
+
+  it('keeps accepting Ed25519 envelopes under an Ed25519 key published next to a hybrid one', async () => {
+    const hybrid = await makeHybridSigner('lumibase-release-v2');
+    const publicKeys = { ...signer.publicKeys, ...hybrid.publicKeys };
+    expect((await verifyReleaseManifest(signer.envelope(payload()), opts({ publicKeys }))).ok).toBe(true);
+    expect((await verifyReleaseManifest(await hybrid.envelope(payload()), opts({ publicKeys }))).ok).toBe(true);
+  });
+
+  it('refuses a downgrade: a hybrid key does not accept an Ed25519 signature', async () => {
+    const hybrid = await makeHybridSigner('lumibase-release-v2');
+    const envelope = await hybrid.envelope(payload());
+    const edHalf = Buffer.from(envelope.signature, 'base64').subarray(0, 64).toString('base64');
+    for (const downgraded of [
+      { keyId: envelope.keyId, payload: envelope.payload, signature: edHalf },
+      { ...envelope, alg: 'ed25519', signature: edHalf },
+      { keyId: envelope.keyId, payload: envelope.payload, signature: envelope.signature },
+    ]) {
+      expect(await verifyReleaseManifest(downgraded, opts({ publicKeys: hybrid.publicKeys }))).toEqual({
+        ok: false,
+        reason: 'BAD_SIGNATURE',
+      });
+    }
+  });
+
+  it('refuses a hybrid envelope whose payload was altered', async () => {
+    const hybrid = await makeHybridSigner('lumibase-release-v2');
+    const envelope = await hybrid.envelope(payload({ flags: { 'content-environments': false } }));
+    const tampered = { ...envelope, payload: Buffer.from(JSON.stringify(payload())).toString('base64') };
+    expect(await verifyReleaseManifest(tampered, opts({ publicKeys: hybrid.publicKeys }))).toEqual({
+      ok: false,
+      reason: 'BAD_SIGNATURE',
+    });
+  });
+
+  it('refuses an unknown algorithm label', async () => {
+    const envelope = { ...signer.envelope(payload()), alg: 'rsa-pss-sha256' };
+    expect(await verifyReleaseManifest(envelope, opts())).toEqual({ ok: false, reason: 'MALFORMED_ENVELOPE' });
   });
 });
