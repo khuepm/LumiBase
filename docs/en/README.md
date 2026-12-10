@@ -135,6 +135,7 @@ Technical documentation for LumiBase — an Edge-native **Content Operating Syst
 - **Security** (`security/`)
   - [security/anti-abuse.md](./security/anti-abuse.md) — Anti-abuse mechanisms & best practices: defense-in-depth registry (rate-limiting, brute-force, anomaly, control-plane guard, RLS, body/upload limits, SSRF, AI load-guard, audit) + known gaps.
   - [security/secure-defaults.md](./security/secure-defaults.md) — Secure-by-default `create-lumibase` templates (generated secrets, no default admin) and the `lumibase doctor --security` rule list.
+  - [security/cryptography-inventory.md](./security/cryptography-inventory.md) — Cryptography inventory and post-quantum readiness: the enforced 256-bit encryption key, password-hashing settings and internal TLS, hybrid `ed25519+ml-dsa-65` signatures, and the OIDC/JWT provider watch.
   - [security/route-guards.md](./security/route-guards.md) — Route / control-plane guard catalogue.
   - [security/runtime-security-guards-plan.md](./security/runtime-security-guards-plan.md) — Runtime security foundation: guard responsibilities and pipeline mount points.
   - [security/cwe-top-100-audit.md](./security/cwe-top-100-audit.md) — CWE-mapped security audit.

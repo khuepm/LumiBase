@@ -1,10 +1,10 @@
 ---
-version: 7
-lastUpdated: 2026-11-28T18:08:36.118Z
+version: 8
+lastUpdated: 2026-12-10T16:31:35.389Z
 sourceLang: en
-contentHash: 7bd5b241f7da2b58
-codeVerified: 2026-11-28T18:08:36.118Z
-codeVerifiedHash: 7bd5b241f7da2b58
+contentHash: aeba5d9377ba02f8
+codeVerified: 2026-12-10T16:31:35.389Z
+codeVerifiedHash: aeba5d9377ba02f8
 codeVerifiedClaims: 50
 ---
 
@@ -90,6 +90,25 @@ An instance accepts a manifest only when all of these hold:
 The last rule stops an old manifest from being replayed to roll flags back. To
 turn a feature off, sign a newer manifest with the flag set to `off`.
 
+### Hybrid (post-quantum) signing keys
+
+`keygen --hybrid` creates an Ed25519 + ML-DSA-65 key pair. `sign` reads the
+scheme from the key and adds `"alg": "ed25519+ml-dsa-65"` to the envelope; the
+signature is valid only when both parts are. Hybrid keys need Node 24.7 or
+newer.
+
+```bash
+node scripts/release-flags/manifest.mjs keygen --out ./keys --key-id lumibase-release-v2 --hybrid
+```
+
+An instance accepts only hybrid envelopes under a hybrid key, so removing
+`alg` or sending only the Ed25519 part is refused as a bad signature. An
+instance older than this feature refuses a hybrid envelope, and swapping the
+PEM behind an existing key id withdraws what that key signed. Introduce a
+hybrid key as a rotation to a **new key id** (below), after the instances on
+the channel have upgraded. Format and rationale:
+[Cryptography inventory](../security/cryptography-inventory.md).
+
 ## Delivering the manifest to an instance
 
 There are two channels. Both go through the same verification.
@@ -146,7 +165,7 @@ needs these settings on the `release-manifest` environment:
 
 | Name | Kind | Value |
 |---|---|---|
-| `LUMIBASE_RELEASE_SIGNING_KEY` | secret | Ed25519 private key (PEM) |
+| `LUMIBASE_RELEASE_SIGNING_KEY` | secret | Private key (PEM): Ed25519, or the two blocks of a hybrid key |
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | secret | R2 write access to the manifest bucket |
 | `LUMIBASE_RELEASE_KEY_ID` | variable | Key id of the signing key, e.g. `lumibase-release-v1` |
 | `LUMIBASE_RELEASE_PUBLIC_KEYS` | variable | The same JSON instances use |
@@ -189,7 +208,7 @@ because the accepted manifest stays in force. `/metrics` exposes
 
 | Variable | Purpose |
 |---|---|
-| `LUMIBASE_RELEASE_PUBLIC_KEYS` | JSON `{ "keyId": "<PEM>" }` of trusted signing keys. Several keys allow rotation. Without it, every manifest is refused. |
+| `LUMIBASE_RELEASE_PUBLIC_KEYS` | JSON `{ "keyId": "<PEM>" }` of trusted signing keys. Several keys allow rotation. A hybrid key is one string with both `PUBLIC KEY` blocks. Without it, every manifest is refused. |
 | `LUMIBASE_RELEASE_FLAGS` | Operator override, e.g. `content-environments=on,other=off`. Unknown keys are ignored and logged. |
 | `LUMIBASE_RELEASE_MANIFEST_URL` | Opt-in pull URL. Plain `http` is allowed only for loopback. |
 | `LUMIBASE_RELEASE_MANIFEST_REFRESH_S` | Pull interval in seconds. |

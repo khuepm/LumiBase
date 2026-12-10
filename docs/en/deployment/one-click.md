@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 3
-lastUpdated: 2026-11-16T15:40:01.990Z
-contentHash: ecb2a5851a2a04d2
-codeVerified: 2026-11-16T15:40:01.990Z
-codeVerifiedHash: ecb2a5851a2a04d2
+version: 4
+lastUpdated: 2026-12-10T16:31:35.163Z
+contentHash: 5aec604fdef9e19d
+codeVerified: 2026-12-10T16:31:35.163Z
+codeVerifiedHash: 5aec604fdef9e19d
 codeVerifiedClaims: 24
 ---
 
@@ -47,7 +47,7 @@ from; see [Pin a version](#pin-a-version).
 
 Production refuses to start without `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`,
 `ENCRYPTION_KEY` and `CORS_ALLOWED_ORIGINS`, and refuses an `ENCRYPTION_KEY`
-that is not standard, padded base64 of a 128, 192 or 256-bit key. The image
+that is not standard, padded base64 of a 256-bit key. The image
 entrypoint (`docker/scripts/entrypoint.mjs`) applies the same checks before it
 touches the database and exits naming the variable.
 
@@ -93,7 +93,7 @@ Render Postgres 16 database and a Render Key Value instance (`noeviction`, which
 the job queues need), all reachable only over Render's private network.
 `JWT_SECRET` and `ENCRYPTION_KEY` use `generateValue`, which Render documents
 as a base64-encoded 256-bit value. If a deploy stops with `ENCRYPTION_KEY must be
-a base64-encoded 128, 192, or 256-bit AES key`, nothing has been encrypted yet:
+a base64-encoded 256-bit AES key`, nothing has been encrypted yet:
 replace the value in the dashboard with the output of `openssl rand -base64 32`.
 
 Plans: the web service uses `starter` because a free instance spins down when

@@ -1,13 +1,13 @@
 ---
-version: 7
-lastUpdated: 2026-11-28T18:08:36.118Z
+version: 8
+lastUpdated: 2026-12-10T16:31:35.389Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 7bd5b241f7da2b58
+sourceHash: aeba5d9377ba02f8
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-28T18:08:36.118Z
-codeVerifiedHash: 7bd5b241f7da2b58
+codeVerified: 2026-12-10T16:31:35.389Z
+codeVerifiedHash: aeba5d9377ba02f8
 codeVerifiedClaims: 50
 ---
 
@@ -93,6 +93,24 @@ Một instance chỉ chấp nhận manifest khi đủ tất cả các điều ki
 Điều kiện cuối ngăn việc phát lại một manifest cũ để quay flag về trạng thái
 trước. Muốn tắt một tính năng, hãy ký một manifest mới hơn với flag đặt `off`.
 
+### Khoá ký lai (hậu lượng tử)
+
+`keygen --hybrid` tạo một cặp khoá Ed25519 + ML-DSA-65. `sign` đọc scheme từ
+khoá và thêm `"alg": "ed25519+ml-dsa-65"` vào envelope; chữ ký chỉ hợp lệ khi
+cả hai phần đều hợp lệ. Khoá lai cần Node 24.7 trở lên.
+
+```bash
+node scripts/release-flags/manifest.mjs keygen --out ./keys --key-id lumibase-release-v2 --hybrid
+```
+
+Instance chỉ nhận envelope lai dưới một khoá lai, nên việc bỏ `alg` hoặc chỉ
+gửi phần Ed25519 bị từ chối như một chữ ký sai. Instance cũ hơn tính năng này
+từ chối envelope lai, và việc đổi PEM phía sau một key id đang có sẽ thu hồi
+những gì khoá đó đã ký. Hãy đưa khoá lai vào như một lần xoay khoá sang một
+**key id mới** (bên dưới), sau khi các instance trên kênh đã nâng cấp. Định
+dạng và lý do:
+[Kiểm kê mật mã](../security/cryptography-inventory.md).
+
 ## Đưa manifest tới instance
 
 Có hai kênh. Cả hai đi qua cùng một bước xác minh.
@@ -149,7 +167,7 @@ cần các thiết lập sau trên environment `release-manifest`:
 
 | Tên | Loại | Giá trị |
 |---|---|---|
-| `LUMIBASE_RELEASE_SIGNING_KEY` | secret | Khoá riêng Ed25519 (PEM) |
+| `LUMIBASE_RELEASE_SIGNING_KEY` | secret | Khoá riêng (PEM): Ed25519, hoặc hai khối của một khoá lai |
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | secret | Quyền ghi R2 vào bucket chứa manifest |
 | `LUMIBASE_RELEASE_KEY_ID` | variable | Key id của khoá ký, ví dụ `lumibase-release-v1` |
 | `LUMIBASE_RELEASE_PUBLIC_KEYS` | variable | Đúng JSON mà các instance dùng |
@@ -192,7 +210,7 @@ manifest đã chấp nhận vẫn có hiệu lực. `/metrics` có
 
 | Biến | Mục đích |
 |---|---|
-| `LUMIBASE_RELEASE_PUBLIC_KEYS` | JSON `{ "keyId": "<PEM>" }` gồm các khoá ký được tin cậy. Nhiều khoá cho phép xoay khoá. Thiếu biến này thì mọi manifest đều bị từ chối. |
+| `LUMIBASE_RELEASE_PUBLIC_KEYS` | JSON `{ "keyId": "<PEM>" }` gồm các khoá ký được tin cậy. Nhiều khoá cho phép xoay khoá. Khoá lai là một chuỗi chứa cả hai khối `PUBLIC KEY`. Thiếu biến này thì mọi manifest đều bị từ chối. |
 | `LUMIBASE_RELEASE_FLAGS` | Ghi đè của operator, ví dụ `content-environments=on,other=off`. Key không khai báo sẽ bị bỏ qua và ghi log. |
 | `LUMIBASE_RELEASE_MANIFEST_URL` | URL cho kênh pull (phải bật). `http` thường chỉ được phép với loopback. |
 | `LUMIBASE_RELEASE_MANIFEST_REFRESH_S` | Chu kỳ pull, tính bằng giây. |

@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 39
-lastUpdated: 2026-12-08T06:07:55.736Z
+version: 40
+lastUpdated: 2026-12-10T16:31:34.733Z
 sourceLang: en
 translatedFrom: en
-sourceHash: c2a3e25adf1911a9
+sourceHash: 46879b1f32b2db28
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T06:07:55.736Z
-codeVerifiedHash: c2a3e25adf1911a9
-codeVerifiedClaims: 126
+codeVerified: 2026-12-10T16:31:34.733Z
+codeVerifiedHash: 46879b1f32b2db28
+codeVerifiedClaims: 128
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -56,8 +56,8 @@ trong build artifact.
 | `LUMIBASE_ADMIN_REQUIRE_MFA` | ✗ | **bật ở production** khi có khoá mã hoá, tắt ở nơi khác | Wizard setup có gắn policy `enforceTfa` "Administrator MFA" vào role Administrator hay không (#987), để admin đầu tiên đăng ký yếu tố thứ hai trước khi dùng Studio. `true` / `1` / `yes` bật (passkey dùng được khi không có khoá mã hoá), `false` / `0` / `no` tắt. Chỉ đọc một lần, lúc setup. |
 | `EXTENSION_RUNTIME` | ✗ (Node/Docker) | **`process` ở production**, `in-process` ở nơi khác | Nơi extension phía server chạy (#990, ADR-015). `process`: mỗi extension trong child process riêng với môi trường rỗng và permission model của Node; các lời gọi `ctx` của nó do CMS kiểm. `in-process`: trong process của CMS. Bị bỏ qua trên Cloudflare Workers (luôn chạy trong process). |
 | `LUMIBASE_EGRESS_RESTRICTED` | ✗ | tắt | Đặt `true` khi lưu lượng ra ngoài của CMS không còn chạm được tới metadata của cloud hay mạng private (#1009, ADR-015). Helm chart tự đặt nó cùng `networkPolicy.egress.restrict`; ở nơi khác, đặt nó sau khi đã thêm rule firewall, mạng Docker hoặc egress proxy. Nếu thiếu, production có `EXTENSION_BUNDLE_ORIGINS` sẽ ghi cảnh báo lúc khởi động và `lumibase doctor --security` báo `extension-egress-unrestricted`. Nó chỉ ghi nhận sự việc, tự nó không giới hạn gì. |
-| `PASSWORD_HASH_SCHEME` | ✗ | **`scrypt` trên Node/Docker**, `pbkdf2` trên Workers | Scheme cho hash mật khẩu mới (B230): `scrypt` (memory-hard, N=2^15 r=8 p=3) hoặc `pbkdf2`. Khi đăng nhập, mật khẩu lưu bằng scheme khác hoặc chi phí thấp hơn sẽ được băm lại. Mọi hash đã lưu đều xác minh được trên mọi runtime; trên Workers scrypt chạy bằng JavaScript (~300 ms CPU mỗi lần đăng nhập), nên chỉ đặt `scrypt` ở đó khi gói của bạn có giới hạn CPU đủ cho nó. |
-| `PASSWORD_PBKDF2_ITERATIONS` | ✗ | `100000` | Mức chi phí PBKDF2 cho hash mới khi scheme là `pbkdf2`, 100.000–2.000.000; khi đăng nhập, mật khẩu cũ được băm lại lên mức này (#994). Hash PBKDF2 mới trên Cloudflare Workers giữ ở 100.000 (giới hạn của Web Crypto), nhưng Workers xác minh hash nhiều vòng hơn bằng JavaScript, nên chuyển database sang đó không khoá ai (B230). |
+| `PASSWORD_HASH_SCHEME` | ✗ | **`scrypt` trên Node/Docker**, `pbkdf2` trên Workers | Scheme cho hash mật khẩu mới (B230): `scrypt` (memory-hard, N=2^15 r=8 p=3) hoặc `pbkdf2`. Khi đăng nhập, mật khẩu lưu bằng scheme khác hoặc chi phí thấp hơn sẽ được băm lại. Mọi hash đã lưu đều xác minh được trên mọi runtime; trên Workers scrypt chạy bằng JavaScript (~300 ms CPU mỗi lần đăng nhập), nên chỉ đặt `scrypt` ở đó khi gói của bạn có giới hạn CPU đủ cho nó. Ở production trên Node/Docker, mọi giá trị khác là lỗi khởi động thay vì lặng lẽ dùng mặc định. |
+| `PASSWORD_PBKDF2_ITERATIONS` | ✗ | `100000` | Mức chi phí PBKDF2 cho hash mới khi scheme là `pbkdf2`, 100.000–2.000.000; khi đăng nhập, mật khẩu cũ được băm lại lên mức này (#994). Hash PBKDF2 mới trên Cloudflare Workers giữ ở 100.000 (giới hạn của Web Crypto), nhưng Workers xác minh hash nhiều vòng hơn bằng JavaScript, nên chuyển database sang đó không khoá ai (B230). Ở production trên Node/Docker, giá trị ngoài khoảng đó, hoặc không phải số nguyên, là lỗi khởi động. |
 | `API_KEY_DEFAULT_TTL_DAYS` | ✗ | `90` | Thời hạn của API key tạo mà không có `expiresAt` (#994). `0` khôi phục mặc định cũ là không bao giờ hết hạn; `"expiresAt": null` tường minh luôn tạo key không hết hạn. |
 | `FILE_UPLOAD_ALLOW_UNCATALOGUED_MIME` | ✗ | tắt | `true` cho phép `FILE_UPLOAD_ALLOWED_MIME_TYPES` nhận các loại ngoài catalogue upload, vốn được nhận mà không dò nội dung (#993). `lumibase doctor --security` sẽ báo cáo. |
 | `LUMIBASE_SETUP_TOKEN` | ✗ (secret) | — | Setup token do bạn tự đặt, tối thiểu 24 ký tự (`openssl rand -base64 32`); giá trị ngắn hơn bị bỏ qua. Bắt buộc để hoàn tất setup trên **Cloudflare Workers** ở production (`wrangler secret put LUMIBASE_SETUP_TOKEN`), vì Workers không có bước khởi động để sinh token. Trên Node/Docker nó thay cho token được sinh. Xoá nó sau khi setup xong. |
@@ -93,9 +93,9 @@ thích thay vì nhận token. Ở đó hãy để cờ tắt và hoàn tất set
 
 | Biến | Bắt buộc | Mặc định | Mô tả |
 |------|----------|----------|-------|
-| `ENCRYPTION_KEY` | Trước lần dùng đầu tiên | — | Base64 của 32 byte ngẫu nhiên (`openssl rand -base64 32`). Bọc các field item được mã hoá và seed 2FA TOTP. Được hiểu là khoá version `v0`. Production yêu cầu base64 chuẩn, có padding, của 16, 24 hoặc 32 byte; giá trị được dùng đúng như được cung cấp (CDC suy ra khoá từ chính chuỗi đó), nên đừng bao giờ mã hóa lại một khoá đang dùng. **Đặt như một secret** (`wrangler secret put ENCRYPTION_KEY --env production`); không commit và không đặt trong `[env.production.vars]` |
+| `ENCRYPTION_KEY` | Trước lần dùng đầu tiên | — | Base64 của 32 byte ngẫu nhiên (`openssl rand -base64 32`). Bọc các field item được mã hoá và seed 2FA TOTP. Được hiểu là khoá version `v0`. Production yêu cầu base64 chuẩn, có padding, và 32 byte (256 bit) khi đây là khoá active; khoá 16 hoặc 24 byte chỉ được nhận với vai trò khoá đã nghỉ, đặt cạnh một khoá active 256 bit ([Kiểm kê mật mã](../security/cryptography-inventory.md)); giá trị được dùng đúng như được cung cấp (CDC suy ra khoá từ chính chuỗi đó), nên đừng bao giờ mã hóa lại một khoá đang dùng. **Đặt như một secret** (`wrangler secret put ENCRYPTION_KEY --env production`); không commit và không đặt trong `[env.production.vars]` |
 | `ENCRYPTION_KEY_<id>` | ✗ | — | Khoá có version, ví dụ `ENCRYPTION_KEY_v1`, dùng khi rotate |
-| `ENCRYPTION_ACTIVE_KEY_ID` | ✗ | khoá duy nhất đang cấu hình, nếu không thì `v0` | Version nào mã hoá dữ liệu mới |
+| `ENCRYPTION_ACTIVE_KEY_ID` | ✗ | khoá duy nhất đang cấu hình, nếu không thì `v0` | Version nào mã hoá dữ liệu mới. Ở production khoá đó phải là 256 bit |
 | `ENCRYPTION_KEY[_<id>]_FILE` | ✗ | — | Đường dẫn file để đọc khoá thay cho biến (Docker secrets). Biến trực tiếp thắng |
 
 "Trước lần dùng đầu tiên" nghĩa là trước khi có ai enroll 2FA hoặc ghi một
@@ -147,6 +147,7 @@ Với Cloudflare Workers, dùng binding `HYPERDRIVE` (xem [Binding Cloudflare](#
 | Biến | Bắt buộc | Mô tả |
 |------|----------|-------|
 | `REDIS_URL` | Chỉ Docker | Chuỗi kết nối Redis (vd `redis://localhost:6379`) |
+| `LUMIBASE_INTERNAL_TLS` | ✗ | `warn` (mặc định), `enforce` hoặc `off`. Ở production trên Node/Docker, kiểm tra TLS trên các chặng từ CMS tới Redis (`rediss://`), `S3_ENDPOINT`, `MEILISEARCH_HOST` và `IMGPROXY_URL` (`https://`) và `DATABASE_SYSTEM_URL` (`sslmode`). `warn` ghi log từng chặng không có TLS lúc khởi động, `enforce` từ chối khởi động, `off` chấp nhận một mạng private. Chặng loopback không bao giờ bị báo. Xem [Kiểm kê mật mã](../security/cryptography-inventory.md) |
 | `CACHE_TTL_SCHEMA` | ✗ | TTL cache schema, đơn vị giây (mặc định: `60`) |
 | `CACHE_TTL_PERMISSIONS` | ✗ | TTL cache permission, đơn vị giây (mặc định: `300`) |
 | `CACHE_TTL_SETTINGS` | ✗ | TTL cache settings, đơn vị giây (mặc định: `60`) |

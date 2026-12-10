@@ -129,6 +129,7 @@ Tài liệu kỹ thuật cho LumiBase — **Content Operating System (Content OS
 - **Security** (`security/`)
   - [security/anti-abuse.md](./security/anti-abuse.md) — Cơ chế chống lạm dụng & thực hành tốt nhất: danh mục phòng thủ nhiều lớp + các khoảng trống đã biết.
   - [security/secure-defaults.md](./security/secure-defaults.md) — Template `create-lumibase` an toàn mặc định (secret được sinh tự động, không có admin mặc định) và danh sách quy tắc của `lumibase doctor --security`.
+  - [security/cryptography-inventory.md](./security/cryptography-inventory.md) — Kiểm kê mật mã và mức sẵn sàng hậu lượng tử: khoá mã hoá 256 bit được ép, cấu hình băm mật khẩu và TLS nội bộ, chữ ký lai `ed25519+ml-dsa-65`, và việc theo dõi nhà cung cấp OIDC/JWT.
   - [security/route-guards.md](./security/route-guards.md) — Danh mục guard cho route / control-plane.
   - [security/runtime-security-guards-plan.md](./security/runtime-security-guards-plan.md) — Nền tảng bảo mật runtime: trách nhiệm guard và điểm gắn pipeline.
   - [security/cwe-top-100-audit.md](./security/cwe-top-100-audit.md) — Audit bảo mật theo ánh xạ CWE.

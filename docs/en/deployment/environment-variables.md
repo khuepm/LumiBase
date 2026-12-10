@@ -1,11 +1,11 @@
 ---
-version: 39
-lastUpdated: 2026-12-08T06:07:55.736Z
+version: 40
+lastUpdated: 2026-12-10T16:31:34.733Z
 sourceLang: en
-contentHash: c2a3e25adf1911a9
-codeVerified: 2026-12-08T06:07:55.736Z
-codeVerifiedHash: c2a3e25adf1911a9
-codeVerifiedClaims: 126
+contentHash: 46879b1f32b2db28
+codeVerified: 2026-12-10T16:31:34.733Z
+codeVerifiedHash: 46879b1f32b2db28
+codeVerifiedClaims: 128
 ---
 
 # Environment Variables Reference
@@ -52,8 +52,8 @@ public/setup routes to it in production. See
 | `LUMIBASE_ADMIN_REQUIRE_MFA` | ✗ | **on in production** with an encryption key, off elsewhere | Whether the setup wizard binds an `enforceTfa` "Administrator MFA" policy to the Administrator role (#987), so the first admin enrols a second factor before using the Studio. `true` / `1` / `yes` on (passkeys work without an encryption key), `false` / `0` / `no` off. Read once, at setup. |
 | `EXTENSION_RUNTIME` | ✗ (Node/Docker) | **`process` in production**, `in-process` elsewhere | Where server extensions run (#990, ADR-015). `process`: each extension in its own child process with an empty environment and Node's permission model; its `ctx` calls are checked by the CMS. `in-process`: inside the CMS process. Ignored on Cloudflare Workers (always in process). |
 | `LUMIBASE_EGRESS_RESTRICTED` | ✗ | off | Set it to `true` once the CMS's outbound traffic cannot reach cloud metadata or private networks (#1009, ADR-015). The Helm chart sets it with `networkPolicy.egress.restrict`; elsewhere set it after adding firewall, Docker network or egress-proxy rules. Without it, production with `EXTENSION_BUNDLE_ORIGINS` logs a startup warning and `lumibase doctor --security` reports `extension-egress-unrestricted`. It only records the fact; it restricts nothing itself. |
-| `PASSWORD_HASH_SCHEME` | ✗ | **`scrypt` on Node/Docker**, `pbkdf2` on Workers | Scheme for new password hashes (B230): `scrypt` (memory-hard, N=2^15 r=8 p=3) or `pbkdf2`. A login re-hashes a password stored with another scheme or a lower cost. Every stored hash verifies on every runtime; on Workers scrypt runs in JavaScript (~300 ms of CPU per login), so set `scrypt` there only on a plan whose CPU limit allows it. |
-| `PASSWORD_PBKDF2_ITERATIONS` | ✗ | `100000` | PBKDF2 work factor for new hashes when the scheme is `pbkdf2`, 100,000–2,000,000; logins re-hash older passwords up to it (#994). New PBKDF2 hashes on Cloudflare Workers stay at 100,000 (Web Crypto's limit), but Workers verify higher-iteration hashes in JavaScript, so moving a database there locks nobody out (B230). |
+| `PASSWORD_HASH_SCHEME` | ✗ | **`scrypt` on Node/Docker**, `pbkdf2` on Workers | Scheme for new password hashes (B230): `scrypt` (memory-hard, N=2^15 r=8 p=3) or `pbkdf2`. A login re-hashes a password stored with another scheme or a lower cost. Every stored hash verifies on every runtime; on Workers scrypt runs in JavaScript (~300 ms of CPU per login), so set `scrypt` there only on a plan whose CPU limit allows it. In production on Node/Docker any other value is a startup error instead of a silent fallback to the default. |
+| `PASSWORD_PBKDF2_ITERATIONS` | ✗ | `100000` | PBKDF2 work factor for new hashes when the scheme is `pbkdf2`, 100,000–2,000,000; logins re-hash older passwords up to it (#994). New PBKDF2 hashes on Cloudflare Workers stay at 100,000 (Web Crypto's limit), but Workers verify higher-iteration hashes in JavaScript, so moving a database there locks nobody out (B230). In production on Node/Docker a value outside that range, or not an integer, is a startup error. |
 | `API_KEY_DEFAULT_TTL_DAYS` | ✗ | `90` | Lifetime of an API key created without `expiresAt` (#994). `0` restores the old never-expires default; an explicit `"expiresAt": null` always creates a non-expiring key. |
 | `FILE_UPLOAD_ALLOW_UNCATALOGUED_MIME` | ✗ | off | `true` lets `FILE_UPLOAD_ALLOWED_MIME_TYPES` admit types outside the upload catalogue, which are accepted without content sniffing (#993). Reported by `lumibase doctor --security`. |
 | `LUMIBASE_SETUP_TOKEN` | ✗ (secret) | — | Your own setup token, at least 24 characters (`openssl rand -base64 32`); a shorter value is ignored. Required to complete setup on **Cloudflare Workers** in production (`wrangler secret put LUMIBASE_SETUP_TOKEN`), which have no startup step to mint one. On Node/Docker it replaces the minted token. Remove it once setup is done. |
@@ -90,9 +90,9 @@ right after deploying.
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `ENCRYPTION_KEY` | Before first use | — | Base64 of 32 random bytes (`openssl rand -base64 32`). Wraps encrypted item fields and TOTP two-factor seeds. Resolved as key version `v0`. Production requires standard, padded base64 of 16, 24 or 32 bytes; the value is used exactly as supplied (CDC derives its key from the string), so never re-encode an existing key. **Set as a secret** (`wrangler secret put ENCRYPTION_KEY --env production`); never commit it or place it in `[env.production.vars]` |
+| `ENCRYPTION_KEY` | Before first use | — | Base64 of 32 random bytes (`openssl rand -base64 32`). Wraps encrypted item fields and TOTP two-factor seeds. Resolved as key version `v0`. Production requires standard, padded base64, and 32 bytes (256-bit) when this is the active key; a 16 or 24-byte key is accepted only as a retired key next to a 256-bit active one ([Cryptography inventory](../security/cryptography-inventory.md)); the value is used exactly as supplied (CDC derives its key from the string), so never re-encode an existing key. **Set as a secret** (`wrangler secret put ENCRYPTION_KEY --env production`); never commit it or place it in `[env.production.vars]` |
 | `ENCRYPTION_KEY_<id>` | ✗ | — | Versioned key material, e.g. `ENCRYPTION_KEY_v1`, used for rotation |
-| `ENCRYPTION_ACTIVE_KEY_ID` | ✗ | only configured key, else `v0` | Which key version encrypts new data |
+| `ENCRYPTION_ACTIVE_KEY_ID` | ✗ | only configured key, else `v0` | Which key version encrypts new data. In production that key must be 256-bit |
 | `ENCRYPTION_KEY[_<id>]_FILE` | ✗ | — | Path to read the key from instead of the variable (Docker secrets). The direct variable wins |
 
 "Before first use" means before anyone enrolls in 2FA or writes an encrypted
@@ -141,6 +141,7 @@ For Cloudflare Workers, use the `HYPERDRIVE` binding (see [Cloudflare Bindings](
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `REDIS_URL` | Docker only | Redis connection string (e.g., `redis://localhost:6379`) |
+| `LUMIBASE_INTERNAL_TLS` | ✗ | `warn` (default), `enforce` or `off`. In production on Node/Docker, checks TLS on the hops from the CMS to Redis (`rediss://`), `S3_ENDPOINT`, `MEILISEARCH_HOST` and `IMGPROXY_URL` (`https://`) and `DATABASE_SYSTEM_URL` (`sslmode`). `warn` logs each hop without TLS at start, `enforce` refuses to start, `off` accepts a private network. Loopback hops are never reported. See [Cryptography inventory](../security/cryptography-inventory.md) |
 | `CACHE_TTL_SCHEMA` | ✗ | Schema cache TTL in seconds (default: `60`) |
 | `CACHE_TTL_PERMISSIONS` | ✗ | Permission cache TTL in seconds (default: `300`) |
 | `CACHE_TTL_SETTINGS` | ✗ | Settings cache TTL in seconds (default: `60`) |

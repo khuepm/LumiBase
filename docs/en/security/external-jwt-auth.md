@@ -1,10 +1,10 @@
 ---
-version: 2
-lastUpdated: 2026-11-15T13:39:07.853Z
+version: 3
+lastUpdated: 2026-12-10T16:31:35.859Z
 sourceLang: en
-contentHash: f38ed07a22ad842c
-codeVerified: 2026-11-15T13:39:07.853Z
-codeVerifiedHash: f38ed07a22ad842c
+contentHash: 20da0e8554d62d30
+codeVerified: 2026-12-10T16:31:35.859Z
+codeVerifiedHash: 20da0e8554d62d30
 codeVerifiedClaims: 4
 ---
 
@@ -28,7 +28,8 @@ chain (between the API-key and internal-JWT branches):
 2. Matches `iss` to a trusted issuer **for the request's site**. No match → the
    token is ignored and the chain falls through to internal auth (`skip`).
 3. Rejects the token if its `alg` isn't in the issuer's allowlist (which can
-   only contain asymmetric algorithms — `RS*`/`ES*`).
+   only contain asymmetric algorithms — `RS*`/`ES*`, and the post-quantum
+   `ML-DSA-*`).
 4. Verifies the signature and `iss`/`aud`/`exp`/`nbf` (with the configured clock
    skew) against the issuer's JWKS.
    On the MCP endpoint (`/api/v1/mcp`, `/api/v1/mcp/sites/<siteId>`) the token
@@ -84,6 +85,13 @@ POST /api/v1/admin/auth/issuers
 
 URLs must be `https://` (only `http://localhost` is allowed in development).
 `algorithms` may not contain `HS256`/`HS384`/`HS512`/`none`.
+
+`algorithms` also accepts `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87` for an IdP
+that signs with a post-quantum key. The issuer is saved only when the runtime
+can verify the algorithm (Node 24.7 or newer); otherwise the API answers
+`422 ALGORITHM_UNSUPPORTED_ON_RUNTIME`. During a migration list both, for
+example `["RS256", "ML-DSA-65"]`. See
+[Cryptography inventory](./cryptography-inventory.md).
 
 ## Relationship to the Cloudflare Access path
 

@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 3
-lastUpdated: 2026-11-16T15:40:01.990Z
+version: 4
+lastUpdated: 2026-12-10T16:31:35.163Z
 translatedFrom: en
-sourceHash: ecb2a5851a2a04d2
+sourceHash: 5aec604fdef9e19d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-16T15:40:01.990Z
-codeVerifiedHash: ecb2a5851a2a04d2
+codeVerified: 2026-12-10T16:31:35.163Z
+codeVerifiedHash: 5aec604fdef9e19d
 codeVerifiedClaims: 24
 ---
 
@@ -50,7 +50,7 @@ bước kiểm tra production với `CORS_ALLOWED_ORIGINS is required in product
 
 Production từ chối khởi động nếu thiếu `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`,
 `ENCRYPTION_KEY` và `CORS_ALLOWED_ORIGINS`, và từ chối một `ENCRYPTION_KEY`
-không phải base64 chuẩn, có padding, của một key 128, 192 hoặc 256 bit. Entrypoint
+không phải base64 chuẩn, có padding, của một key 256 bit. Entrypoint
 của image (`docker/scripts/entrypoint.mjs`) áp dụng cùng các kiểm tra đó trước khi
 chạm tới database và thoát kèm tên biến.
 
@@ -96,7 +96,7 @@ Render Postgres 16 và một instance Render Key Value (`noeviction`, điều m�
 queue cần), tất cả chỉ truy cập được qua mạng private của Render.
 `JWT_SECRET` và `ENCRYPTION_KEY` dùng `generateValue`, mà Render mô tả là một giá
 trị 256 bit mã hóa base64. Nếu một lần deploy dừng với `ENCRYPTION_KEY must be a
-base64-encoded 128, 192, or 256-bit AES key`, thì chưa có gì được mã hóa: hãy thay
+base64-encoded 256-bit AES key`, thì chưa có gì được mã hóa: hãy thay
 giá trị trong dashboard bằng output của `openssl rand -base64 32`.
 
 Plan: web service dùng `starter` vì instance free sẽ ngủ khi rảnh, kéo theo

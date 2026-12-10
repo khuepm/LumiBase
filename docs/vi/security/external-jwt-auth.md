@@ -1,13 +1,13 @@
 ---
-version: 2
-lastUpdated: 2026-11-15T13:39:07.853Z
+version: 3
+lastUpdated: 2026-12-10T16:31:35.859Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f38ed07a22ad842c
+sourceHash: 20da0e8554d62d30
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T13:39:07.853Z
-codeVerifiedHash: f38ed07a22ad842c
+codeVerified: 2026-12-10T16:31:35.859Z
+codeVerifiedHash: 20da0e8554d62d30
 codeVerifiedClaims: 4
 ---
 
@@ -31,7 +31,8 @@ xác thực (nằm giữa nhánh API-key và nhánh JWT nội bộ):
 2. Khớp `iss` với một issuer đáng tin cậy **cho site của request**. Không khớp → token
    bị bỏ qua và chuỗi rơi xuống xác thực nội bộ (`skip`).
 3. Từ chối token nếu `alg` của nó không nằm trong allowlist của issuer (chỉ có thể
-   chứa các thuật toán bất đối xứng — `RS*`/`ES*`).
+   chứa các thuật toán bất đối xứng — `RS*`/`ES*`, và nhóm hậu lượng tử
+   `ML-DSA-*`).
 4. Xác minh chữ ký và `iss`/`aud`/`exp`/`nbf` (với độ lệch đồng hồ đã cấu hình)
    dựa trên JWKS của issuer.
    Trên endpoint MCP (`/api/v1/mcp`, `/api/v1/mcp/sites/<siteId>`) token còn phải
@@ -87,6 +88,13 @@ POST /api/v1/admin/auth/issuers
 
 Các URL phải là `https://` (chỉ `http://localhost` được phép trong môi trường phát triển).
 `algorithms` không được chứa `HS256`/`HS384`/`HS512`/`none`.
+
+`algorithms` cũng nhận `ML-DSA-44`, `ML-DSA-65` và `ML-DSA-87` cho IdP ký bằng
+khoá hậu lượng tử. Issuer chỉ được lưu khi runtime kiểm được thuật toán đó
+(Node 24.7 trở lên); nếu không, API trả
+`422 ALGORITHM_UNSUPPORTED_ON_RUNTIME`. Trong lúc chuyển đổi hãy liệt kê cả hai,
+ví dụ `["RS256", "ML-DSA-65"]`. Xem
+[Kiểm kê mật mã](./cryptography-inventory.md).
 
 ## Quan hệ với đường dẫn Cloudflare Access
 
