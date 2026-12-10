@@ -116,10 +116,14 @@ describe('AI generation quota wiring (F3)', () => {
     expect(passesLlm).toEqual(expect.arrayContaining([
       'routes/agent.ts',
       'routes/ai.ts',
-      'routes/intents.ts',
       'services/agent-run-worker.ts',
       'services/ai-chat-run-worker.ts',
     ]));
+    // Intents resolve the provider only for `/compile` and hand it to the
+    // service builder (`service(c, llm)`), never an unbudgeted one.
+    const intents = code(sources.find((file) => file.rel === 'routes/intents.ts')!.source);
+    expect(intents).toMatch(/service\(c, await resolveBudgetedConfiguredLLM\(aiScopeFor\(c\), generationBudgetForRequest\(c\)\)\)/);
+    expect(intents).not.toMatch(/\bresolveConfiguredLLM\s*\(|\bcreate(?:Configured)?(?:Budgeted)?LLM(?:Provider)?\s*\(/);
     // MCP and the approval-execution harness bind it to a local first.
     for (const rel of ['routes/mcp.ts', 'routes/ai.ts']) {
       expect(code(sources.find((file) => file.rel === rel)!.source)).toMatch(
