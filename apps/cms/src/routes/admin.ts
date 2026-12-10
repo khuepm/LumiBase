@@ -33,6 +33,8 @@ import { Hono, type MiddlewareHandler } from 'hono';
 import { stream } from 'hono/streaming';
 import type { AppEnv } from '../env';
 import { resolveSiteAdminAccess } from '../services/site-admin-access';
+import { assertSettingWritable, SettingWriteError } from '../services/settings-write-guard';
+import { environmentLimitsFromEnv, type EnvironmentLimitsEnv } from '../services/environments/limits';
 
 export const adminRouter = new Hono<AppEnv>();
 
@@ -186,6 +188,7 @@ adminRouter.post('/restore', async (c) => {
   }
 
   let restored = 0;
+  const restoreLimits = environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined);
 
   try {
     await db.transaction(async (tx) => {
@@ -202,6 +205,15 @@ adminRouter.post('/restore', async (c) => {
 
         switch (type) {
           case 'settings':
+            // A bundle never writes a platform-owned key (the environment
+            // marker) or raises a platform limit: same rule as POST /settings.
+            // Such rows are skipped, not restored.
+            try {
+              assertSettingWritable(String(row['key'] ?? ''), row['value'], { limits: restoreLimits });
+            } catch (err) {
+              if (err instanceof SettingWriteError) continue;
+              throw err;
+            }
             await tx
               .insert(settings)
               .values(row as never)

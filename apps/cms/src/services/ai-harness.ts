@@ -27,6 +27,7 @@ import type { ExtensionsService } from './extensions-service';
 import type { IntentService } from './intent-service';
 import { runFlow, type FlowGraph } from './flow-service';
 import { ContentVersionService } from './content-version-service';
+import { GenerationQuotaError } from './generation-quota';
 import { completeWithInstructions, type ConfiguredLLM, type LLMAttachment } from './llm-provider';
 import { AttachmentError, type AttachmentReader } from './ai-attachments';
 import { redactSettingRow } from './settings-redaction';
@@ -538,6 +539,9 @@ async function completeJson<T = unknown>(
     content = response.content;
     usage = response.usage;
   } catch (err) {
+    // A generation quota refusal (F3) is a SkillError: its code reaches the
+    // tool result unchanged instead of reading as a provider failure.
+    if (err instanceof GenerationQuotaError) throw err;
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(`LLM_PROVIDER_ERROR: ${message}`);
   }

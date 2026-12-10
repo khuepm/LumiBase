@@ -1,9 +1,11 @@
+import { ShellServerSwitcher } from '@/components/shell-server-switcher';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useOnline, useOnReconnect } from '@/lib/online';
 import { hasActiveToken } from '@/lib/api';
 import { getAdminBase } from '@/lib/admin-base';
 import { isIntentPathname, loginUrlForIntent } from '@/lib/intents/paths';
-import { shouldAutoRedirectToAdmin } from './setup-environment';
+import { resolveAutoAdminPath } from './setup-environment';
 import { selectAdminPath, useSetupStore } from './setup-store';
 import {
   shouldShowSetupStateError,
@@ -23,7 +25,8 @@ interface AdminReadyGateProps {
 export function AdminReadyGate({ children }: AdminReadyGateProps) {
   const navigate = useNavigate();
   const { location } = useRouterState();
-  const adminPath = useSetupStore(selectAdminPath);
+  const storeAdminPath = useSetupStore(selectAdminPath);
+  const adminPath = resolveAutoAdminPath(storeAdminPath);
   const query = useSetupStateQuery();
   const [hasFailed, setHasFailed] = useState(false);
 
@@ -31,6 +34,15 @@ export function AdminReadyGate({ children }: AdminReadyGateProps) {
     if (query.isError) setHasFailed(true);
     if (query.isSuccess) setHasFailed(false);
   }, [query.isError, query.isSuccess]);
+
+  // The error screen waits for "Try again" so a down backend is not hammered,
+  // but the device regaining its network is a one-off signal worth acting on
+  // (the desktop/mobile app is often opened offline).
+  const { refetch } = query;
+  const retryOnReconnect = useCallback(() => {
+    void refetch();
+  }, [refetch]);
+  useOnReconnect(retryOnReconnect, hasFailed || query.isError);
 
   useEffect(() => {
     if (query.data?.state === 'uninitialized') {
@@ -42,7 +54,7 @@ export function AdminReadyGate({ children }: AdminReadyGateProps) {
       // the user to that login page reveals nothing new; the link survives
       // sign-in as a sanitised `next` (internal intent paths only).
       const base =
-        getAdminBase(location.pathname) || (adminPath && shouldAutoRedirectToAdmin() ? adminPath : '');
+        getAdminBase(location.pathname) || adminPath || '';
       const href = loginUrlForIntent(base, location.pathname, location.searchStr);
       if (href) {
         navigate({ href, replace: true });
@@ -52,8 +64,7 @@ export function AdminReadyGate({ children }: AdminReadyGateProps) {
     if (
       query.data?.state === 'initialized' &&
       !hasActiveToken() &&
-      adminPath &&
-      shouldAutoRedirectToAdmin()
+      adminPath
     ) {
       navigate({ to: `${adminPath}/login` });
     }
@@ -131,14 +142,16 @@ function AdminReadyErrorScreen({
   onRetry: () => void;
   isRetrying?: boolean;
 }) {
+  const online = useOnline();
   return (
     <div className="flex min-h-screen items-center justify-center bg-muted/30 px-4 py-12">
       <div role="alert" className="w-full max-w-md rounded-xl border bg-background p-8 shadow-sm">
         <div className="space-y-4">
-          <h1 className="text-lg font-semibold">Couldn’t reach the server</h1>
+          <h1 className="text-lg font-semibold">{online ? 'Couldn’t reach the server' : 'You’re offline'}</h1>
           <p className="text-sm text-muted-foreground">
-            We couldn’t check whether this instance has finished setup yet.
-            Make sure the LumiBase backend is running, then try again.
+            {online
+              ? 'We couldn’t check whether this instance has finished setup yet. Make sure the LumiBase backend is running, then try again.'
+              : 'This device has no network connection. Studio will reconnect on its own when the connection is back.'}
           </p>
           <button
             type="button"
@@ -155,6 +168,8 @@ function AdminReadyErrorScreen({
             ) : null}
             {isRetrying ? 'Checking…' : 'Try again'}
           </button>
+          {/* Shell only: a wrong server must not be a dead end. */}
+          <ShellServerSwitcher className="border-t border-border pt-4" />
         </div>
       </div>
     </div>

@@ -42,3 +42,9 @@ export {
   type RichTextBlockFeature,
   type RichTextFieldOptions,
 } from './options';
+export {
+  editorJsonToRichText,
+  richTextToEditorJson,
+  type PmMark,
+  type PmNode,
+} from './editor-json';

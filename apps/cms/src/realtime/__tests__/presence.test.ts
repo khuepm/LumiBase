@@ -74,7 +74,7 @@ let close: () => void;
 let port: number;
 
 const ticket = (payload: Record<string, unknown>) =>
-  new SignJWT(payload).setProtectedHeader({ alg: 'HS256' }).setIssuedAt().setExpirationTime('1m').sign(new TextEncoder().encode(JWT_SECRET));
+  new SignJWT({ typ: 'realtime', ...payload }).setProtectedHeader({ alg: 'HS256' }).setIssuedAt().setExpirationTime('1m').sign(new TextEncoder().encode(JWT_SECRET));
 
 function connect(t: string): Promise<{ ws: WebSocket; messages: any[] }> {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/api/v1/realtime?ticket=${encodeURIComponent(t)}`);

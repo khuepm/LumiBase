@@ -189,6 +189,13 @@ export type SystemContextReason =
    */
   | 'semantic-drift-scan'
   /**
+   * Content Environments fork (#853): copies an origin's content into its
+   * environment's child site of the same organization. A site admin of the
+   * origin started the fork; the copy only decrypts/re-encrypts between the
+   * two sites and never returns a value to a caller.
+   */
+  | 'environment-fork'
+  /**
    * Commerce catalogue sync (#764). Writes only the provider-owned rows of
    * `commerce_products` / `commerce_promotions` (keyed by provider + external
    * id), after a site admin connected the store, from a site-admin full sync or

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { serve } from '@hono/node-server';
 import type { AddressInfo } from 'node:net';
 import { request as httpRequest } from 'node:http';
+import { createServer } from 'node:net';
 import { Hono } from 'hono';
 
 import type { AppEnv, Bindings } from '../env';
@@ -111,7 +112,18 @@ describe('client IP on the Node runtime (B160)', () => {
   });
 });
 
-describe('client IP on the default (dual-stack) listener, as in serve.ts', () => {
+/** Linux routes all of 127/8 to loopback; macOS only has 127.0.0.1 unless an
+ * alias is added (`ifconfig lo0 alias 127.0.0.2`), so probe instead of failing. */
+async function canBind(address: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = createServer();
+    probe.once('error', () => resolve(false));
+    probe.listen(0, address, () => probe.close(() => resolve(true)));
+  });
+}
+const hasSecondaryLoopback = await canBind('127.0.0.2');
+
+describe.skipIf(!hasSecondaryLoopback)('client IP on the default (dual-stack) listener, as in serve.ts', () => {
   it('keys an IPv4 client as dotted IPv4 even when Node reports ::ffff:a.b.c.d', async () => {
     trustedProxies = undefined;
     expect(await ipFromSecondaryLoopback({ 'x-forwarded-for': '203.0.113.5' })).toBe('127.0.0.2');

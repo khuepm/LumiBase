@@ -1,6 +1,6 @@
 {
   "name": "@lumibase/contracts",
-  "version": "2.3.1",
+  "version": "2.5.0",
   "description": "Shared Zod schemas, types, policy DSL, and field DSL for LumiBase. Pure ESM — no Hono/React runtime deps.",
   "license": "Apache-2.0",
   "type": "module",
@@ -37,8 +37,10 @@
     "./version": "./src/version.ts",
     "./utils": "./src/utils/logger.ts",
     "./richtext": "./src/richtext/index.ts",
+    "./coedit": "./src/coedit/index.ts",
     "./migrate": "./src/migrate/index.ts",
-    "./backend-templates": "./src/backend-templates/index.ts"
+    "./backend-templates": "./src/backend-templates/index.ts",
+    "./members": "./src/members/index.ts"
   },
   "publishConfig": {
     "access": "public",
@@ -101,6 +103,11 @@
         "import": "./dist/richtext/index.js",
         "require": "./dist/richtext/index.cjs"
       },
+      "./coedit": {
+        "types": "./dist/coedit/index.d.ts",
+        "import": "./dist/coedit/index.js",
+        "require": "./dist/coedit/index.cjs"
+      },
       "./migrate": {
         "types": "./dist/migrate/index.d.ts",
         "import": "./dist/migrate/index.js",
@@ -110,6 +117,11 @@
         "types": "./dist/backend-templates/index.d.ts",
         "import": "./dist/backend-templates/index.js",
         "require": "./dist/backend-templates/index.cjs"
+      },
+      "./members": {
+        "types": "./dist/members/index.d.ts",
+        "import": "./dist/members/index.js",
+        "require": "./dist/members/index.cjs"
       }
     }
   },
@@ -120,6 +132,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "yjs": "13.6.33",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -128,7 +141,7 @@
     "parse5": "^8.1.1",
     "tsup": "^9.0.0",
     "typescript": "^5.6.2",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "files": [
     "dist"

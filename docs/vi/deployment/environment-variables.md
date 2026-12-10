@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 32
-lastUpdated: 2026-12-03T23:10:49.465Z
+version: 40
+lastUpdated: 2026-12-10T17:02:28.377Z
 sourceLang: en
 translatedFrom: en
-sourceHash: cf4e0883b2f7e283
+sourceHash: ce103bc80380a016
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T23:10:49.465Z
-codeVerifiedHash: cf4e0883b2f7e283
-codeVerifiedClaims: 110
+codeVerified: 2026-12-10T17:02:28.377Z
+codeVerifiedHash: ce103bc80380a016
+codeVerifiedClaims: 130
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -196,6 +196,24 @@ Với Cloudflare Workers, dùng binding `HYPERDRIVE` (xem [Binding Cloudflare](#
 
 > **Provider ↔ billing:** `nvidia` và `vertex` gọi các cloud *bên ngoài* — lần lượt là NVIDIA và Google Cloud — nên usage của chúng **không** được tính vào credit AWS. `nvidia` (hoặc NIM self-host qua `NVIDIA_BASE_URL`) và MeiliSearch là các phần ăn khớp tự nhiên với hạ tầng host trên AWS.
 
+### Quota generation
+
+Mọi lệnh gọi generation trả phí ngoài decision model đều bị tính vào quota theo site **trước** khi gọi provider: lượt Copilot (`POST /api/v1/ai/chat`, đồng bộ và `respond-async`), các skill generation (`aiContentAssist`, `aiSuggestField`, `describeImage`, `generateSeedData`, `repairTranslation`, … từ Copilot, MCP và agent run), intent compile, cùng constitution compiler và LLM judge. Decision giữ quota riêng (`DECISION_SITE_*`) và không bị tính ở đây. Khi không cấu hình provider (`echo`) thì không tính phí cũng không từ chối.
+
+| Biến | Bắt buộc | Mô tả |
+|----------|----------|-------------|
+| `AI_SITE_REQUESTS_PER_HOUR` | ✗ | Mức trần của nền tảng cho số lệnh gọi generation được nhận mỗi site mỗi giờ đồng hồ (mặc định `300`, khoảng 0–1000000; `0` là không nhận lệnh nào). Vượt → `429 AI_GENERATION_QUOTA_EXCEEDED` kèm `Retry-After`. |
+| `AI_SITE_MAX_CONCURRENT` | ✗ | Mức trần của nền tảng cho số lệnh gọi generation đang chạy cùng lúc mỗi site (mặc định `4`, khoảng 1–1000). Vượt → `429 AI_GENERATION_CONCURRENCY_LIMITED` kèm `Retry-After: 1`. |
+| `AI_SITE_TOKENS_PER_DAY` | ✗ | Mức trần của nền tảng cho số token input + output ước lượng mỗi site mỗi ngày UTC (mặc định `5000000`, khoảng 0–1000000000; `0` là không nhận lệnh nào). Một lượt Copilot khoảng 8.000 token vì danh mục tool, nên mặc định tương đương khoảng 600 lượt mỗi ngày. Mỗi lệnh gọi giữ trước một ước lượng rồi được quyết toán theo usage provider trả về. Vượt → `429 AI_GENERATION_BUDGET_EXCEEDED`. |
+| `AI_PRINCIPAL_REQUESTS_PER_HOUR` | ✗ | Mức trần của nền tảng cho số lệnh gọi generation của mỗi user hoặc API key trên mỗi site mỗi giờ đồng hồ (mặc định `120`, khoảng 0–1000000; `0` là không nhận lệnh nào), để một thành viên không dùng hết budget của cả site. Việc nền không có principal (agent run do reconciler tạo) chỉ tính vào giới hạn của site. Vượt → `429 AI_GENERATION_PRINCIPAL_QUOTA_EXCEEDED`. |
+
+Giá trị không hợp lệ quay về mặc định kèm cảnh báo; khoảng giá trị và ý nghĩa của `0` giống các biến `DECISION_SITE_*`. Site có thể siết các mức trần này, nhưng không thể nâng lên, qua setting `aiGeneration` (`requestsPerHour`, `maxConcurrent`, `budgetPerDay`, `principalRequestsPerHour`). Bộ đếm nằm trong cache của runtime (Redis trên Docker, counter Durable Object theo site trên Workers). Quota **fail closed**: nếu không đọc hay cập nhật được bộ đếm, lệnh gọi bị từ chối với `503 AI_GENERATION_QUOTA_UNAVAILABLE` và provider không được gọi. Nó không phụ thuộc vào rate limiter request bên dưới.
+
+> **Khi nâng cấp:** các giới hạn này áp dụng cho deployment đang chạy ngay khi
+> bản mới chạy. Site nào từng gọi generation hơn 300 lần một giờ, hoặc thành
+> viên nào hơn 120 lần, giờ sẽ nhận `429`. Nếu đó là lưu lượng bình thường, hãy
+> nâng mức trần của nền tảng trong biến môi trường.
+
 ### Decision model (TypeSafe Jev)
 
 Phục vụ `POST /api/v1/ai/decisions`: trả về câu trả lời có kiểu `noul` / `choice` / `score` kèm xác suất thay vì sinh văn bản. Độc lập với `LLM_PROVIDER`; không đặt thì endpoint trả `503 DECISION_NOT_CONFIGURED`.
@@ -264,6 +282,8 @@ CMS chạy bằng Docker có cơ chế bảo vệ quá tải cho event loop Node
 
 Một throttle cửa sổ-cố-định bảo vệ API đã xác thực. Nó key theo principal (user → API key → IP) và scope theo site. Khi vượt ngưỡng, nó trả HTTP `429` với envelope `RATE_LIMITED` kèm `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`, và `Retry-After`. Nó fail open nếu cache không khả dụng, nên là defence-in-depth chứ không phải quota cứng.
 
+**Mặc định fail-open.** Mọi rate limiter request (`LUMIBASE_RATE_LIMIT_*`, `LUMIBASE_AI_IP_RATE_LIMIT`, các limiter của webhook công khai) đều cho request đi qua khi kho của nó không khả dụng, trừ khi đặt `LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true`. Trên Cloudflare khi thiếu binding counter, hoặc khi counter lỗi, limiter còn chuyển sang cửa sổ bộ nhớ theo từng isolate, gần như không giới hạn khi có nhiều isolate; nó cảnh báo một lần và đếm mỗi lần kiểm tra như vậy trong metric `lumibase_rate_limiter_memory_fallback_total` (khác 0 nghĩa là giới hạn không được chia sẻ). Chi phí model trả phí không phụ thuộc vào các limiter này: quota generation và quota decision dùng thẳng counter và fail closed. Trên production, hãy bind một counter dùng chung (Redis trên Docker, counter Durable Object trên Workers), đặt cảnh báo cho `lumibase_rate_limiter_memory_fallback_total`, và đặt `LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true` nếu muốn khi limiter lỗi thì từ chối thay vì cho qua.
+
 Import lớn có thể chạm ngân sách mặc định. Tăng `LUMIBASE_RATE_LIMIT_MAX` và ưu tiên endpoint bulk — xem [Nhập dữ liệu](../features/data-import.md).
 
 | Biến | Bắt buộc | Mặc định | Mô tả |
@@ -271,10 +291,20 @@ Import lớn có thể chạm ngân sách mặc định. Tăng `LUMIBASE_RATE_LI
 | `LUMIBASE_RATE_LIMIT_MAX` | ✗ | `300` | Số request tối đa mỗi cửa sổ, mỗi principal, mỗi site. |
 | `LUMIBASE_RATE_LIMIT_WINDOW_S` | ✗ | `60` | Độ dài cửa sổ, đơn vị giây. |
 | `LUMIBASE_RATE_LIMIT_DISABLED` | ✗ | (không đặt) | Đặt `true` để tắt hẳn throttle. |
+| `LUMIBASE_RATE_LIMIT_FAIL_CLOSED` | ✗ | (không đặt) | `true` → rate limiter request nào có kho không khả dụng sẽ trả `503 RATE_LIMIT_UNAVAILABLE` thay vì cho request đi qua. Mặc định là fail-open, để limiter lỗi không làm sập API. Không ảnh hưởng quota generation và quota decision của AI, vốn luôn fail closed. |
 | `LUMIBASE_DELIVER_RATE_LIMIT` | ✗ | `1200` | Số request tối đa mỗi phút, theo IP client, trên Delivery API công khai (`/api/v1/deliver/*`). `0` là tắt. Xem [Caching — penetration](../features/caching.md). |
+| `LUMIBASE_CHAT_AGENT_RATE_LIMIT` | ✗ | `600` | Số request tối đa mỗi phút, theo IP client, trên các route chat-agent public (`/api/v1/chat-agent/slack/*`, `/api/v1/chat-agent/webhook/*`), kiểm tra trước khi nạp integration hay giải mã signing secret. Khoá chỉ theo IP, nên đổi site id hay integration id liên tục vẫn dùng chung một budget. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Slack gửi từ các địa chỉ dùng chung và gửi lại khi chưa được xác nhận; hãy để rộng rãi. Bỏ qua khi không biết IP client (không dùng chung một bucket cho các client không xác định được); đứng sau reverse proxy thì giới hạn tính theo địa chỉ của proxy, trừ khi proxy được tin cậy. Xem [Chat agent](../features/chat-agent.md). |
+| `LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS` | ✗ | `300` | Cửa sổ gộp các dòng audit `chat_agent_signature_rejected` theo integration và lý do: lần từ chối đầu tiên, rồi lần thứ 10, 100, … ghi một dòng kèm số đếm. `0` ghi một dòng cho mỗi lần từ chối. Khoảng `0`–`86400`; giá trị không hợp lệ quay về mặc định. |
 | `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT` | ✗ | `600` | Số request tối đa mỗi phút, theo IP client, trên webhook deploy công khai (`/api/v1/deployments/webhook/*`), kiểm tra trước khi đọc secret webhook của site (#867). Khoá chỉ theo IP, nên đổi site id liên tục vẫn dùng chung một budget. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Xem [Deployment integrations](../features/deployment-integrations.md). |
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client và theo site, trên `/api/v1/ai/*`, kiểm tra trước xác thực (#564). Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt; bỏ qua khi không biết IP client. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `LUMIBASE_TRUSTED_PROXIES` | ✗ | (không đặt) | Danh sách IP và khối CIDR, phân tách bằng dấu phẩy (`10.0.0.0/8, 2001:db8::/32`), của các reverse proxy đứng trước CMS Docker/Node. Chỉ khi TCP peer nằm trong danh sách này, CMS mới đọc `X-Forwarded-For`, duyệt từ phải sang trái: bỏ qua các proxy có trong danh sách và lấy mục đầu tiên còn lại làm client (nếu mục đó không phải IP thì dùng socket peer). Ngược lại nó dùng socket peer, nên client không tự chọn được bucket rate limit. Trên Docker/Node, `CF-Connecting-IP` không bao giờ được tin. Một mục IPv4 cũng khớp peer dạng IPv4-mapped (`::ffff:a.b.c.d`). Mục sai cú pháp bị bỏ qua và mục `/0` tin mọi client; cả hai đều ghi cảnh báo vào log. Sau proxy mà không đặt biến này thì mọi client dùng chung bucket của proxy. `docker/docker-compose.tls.yml` mặc định đặt nó là các dải private của Docker. Không dùng trên Cloudflare Workers, nơi luôn lấy `CF-Connecting-IP`. Xem [Triển khai Docker](./docker.md). |
+| `LUMIBASE_AP_INBOX_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client, trên inbox ActivityPub (`POST /api/ap/inbox`). Khoá chỉ theo IP, nên đổi site liên tục vẫn dùng chung một budget. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt; bỏ qua khi không biết IP client. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Xem [Memberships — Fediverse](../features/memberships.md). |
+| `LUMIBASE_AP_FETCH_PER_HOST` | ✗ | `300` | Số lần lấy actor/khoá ActivityPub ra ngoài mỗi phút cho request vào inbox chưa được xác minh, theo từng cặp site và host từ xa. Được tính sau budget theo IP client (30 mỗi IP, IPv6 theo /64; bị bỏ qua khi không biết IP client) và budget theo site (120). Vượt bất kỳ budget nào, hoặc lấy khoá lỗi tạm thời, thì `Follow`, `Undo` hay `Delete` nhận `503` kèm `Retry-After`. `0` = không giới hạn. Request ký bằng key id đã lưu của follower dùng budget riêng. |
+| `LUMIBASE_AP_FETCH_GLOBAL` | ✗ | `1000` | Số lần fetch ActivityPub ra ngoài cho request vào inbox chưa xác minh mỗi phút trên toàn bộ deployment, giới hạn vẫn giữ khi không biết IP client. 20 lần fetch đầu tiên mỗi phút của một site vẫn được nhận khi budget này đã hết. `0` = không giới hạn. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
+| `LUMIBASE_AP_MAX_FOLLOWERS` | ✗ | `20000` | Số follower ActivityPub mỗi site; `Follow` mới vượt mức nhận `429 FOLLOWER_LIMIT` kèm `Retry-After` (thử lại được). `0` = không giới hạn. |
+| `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | ✗ | `1000` | Số follower ActivityPub mỗi site đến từ một domain, tính cả subdomain (registrable domain theo Public Suffix List, ví dụ `example.co.uk`, `alice.github.io`). Là mặc định cho mọi site; admin của site có thể đặt giới hạn riêng hoặc miễn giới hạn cho một số domain trong cài đặt ActivityPub. `0` = không giới hạn. |
+| `LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY` | ✗ | `10` | Số magic link của member mỗi địa chỉ email mỗi ngày UTC (ngoài mức 5 mỗi 15 phút); vượt mức thì thêm một link mỗi giờ đồng hồ. Vượt thì request vẫn trả `202` nhưng không gửi thư. `0` = không giới hạn. |
+| `LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY` | ✗ | `500` | Số magic link của member mỗi site mỗi giờ, đếm riêng cho lần đăng nhập của member đã có và cho lần đăng ký; link đăng nhập đầu tiên trong ngày UTC của một member lấy từ ngân sách riêng gấp 20 lần giá trị này, nên request lặp lại không thể làm cạn lượt đăng nhập của member khác. Vượt thì request vẫn trả `202` nhưng không gửi thư. `0` = không giới hạn. |
 | `LUMIBASE_NEGATIVE_CACHE_TTL` | ✗ | `30` | TTL tombstone (giây) cho các trường hợp xác nhận không tồn tại trên đường đọc công khai, trước khi cộng jitter ±20%. `0` là tắt. |
 
 ---
@@ -296,6 +326,27 @@ Import collection chạy nền (`POST /api/v1/imports`, xem [Data import](../fea
 | `IMPORT_CHUNK_SIZE` | ✗ | `500` | Số dòng ghi trong mỗi bước (tối đa `5000`). Bước nhỏ phản hồi lệnh huỷ nhanh hơn; bước lớn xong sớm hơn. |
 | `IMPORT_MAX_PENDING_JOBS` | ✗ | `100` | Số job một site được có ở trạng thái `queued` hoặc `running` cùng lúc. Upload tiếp theo nhận `429 LIMIT_EXCEEDED`. |
 | `IMPORT_MAX_PENDING_BYTES` | ✗ | `209715200` | Tổng dung lượng file đã upload, tính bằng byte, một site được có ở trạng thái `queued` hoặc `running` cùng lúc (200 MiB). Không bao giờ nhỏ hơn `IMPORT_MAX_BYTES`. Upload tiếp theo nhận `429 LIMIT_EXCEEDED`. |
+
+---
+
+## Content Environments
+
+Mức trần của nền tảng cho [Content Environments](../features/content-environments.md) (`/api/v1/environments`). Admin của site có thể hạ `maxPerSite` và `maxItemsPerFork` cho site của mình bằng các setting `environments.maxPerSite` và `environments.maxItemsPerFork` (`{ "value": n }`), không bao giờ nâng lên: giá trị vượt mức trần bị từ chối với `400 SETTING_LIMIT_EXCEEDS_PLATFORM` (và bị bỏ qua khi import config hay restore backup; hai đường này cũng không bao giờ ghi hay xoá các key `environment.*` do nền tảng sở hữu). Giá trị không hợp lệ bị bỏ qua kèm cảnh báo và mặc định được áp dụng. Các giá trị áp dụng như nhau trên Workers (binding) và Docker (biến môi trường).
+
+| Biến | Bắt buộc | Mặc định | Mô tả |
+|------|----------|----------|-------|
+| `ENVIRONMENTS_MAX_PER_SITE` | ✗ | `3` | Số environment (chưa archived) trên mỗi site gốc, khoảng 1–100. Vượt mức → `409 ENVIRONMENT_LIMIT_REACHED`. |
+| `ENVIRONMENTS_MAX_PER_ORGANIZATION` | ✗ | `20` | Số environment trên toàn bộ site của một organization (mỗi lần fork tạo một site trong đó), khoảng 1–10000. Vượt mức → `409 ENVIRONMENT_ORGANIZATION_LIMIT_REACHED`. |
+| `ENVIRONMENTS_MAX_ITEMS_PER_FORK` | ✗ | `50000` | Số item một lần fork được sao chép, khoảng 1–1000000. Vượt mức → `409 ENVIRONMENT_TOO_LARGE`. |
+| `ENVIRONMENTS_MAX_FILES_PER_FORK` | ✗ | `100000` | Số dòng metadata file một lần fork sao chép (toàn bộ, bất kể content scope), khoảng 1–10000000. Vượt mức → `409 ENVIRONMENT_TOO_LARGE`. Site có nhiều file hơn không tạo được environment cho tới khi operator nâng giá trị này. |
+| `ENVIRONMENTS_MAX_SCHEMA_ROWS_PER_FORK` | ✗ | `20000` | Số collection, field, relation, role, policy, permission, setting, webhook, flow, operation và folder một lần fork sao chép, khoảng 1–1000000. Vượt mức → `409 ENVIRONMENT_TOO_LARGE`. |
+| `ENVIRONMENTS_FORKS_PER_SITE_PER_HOUR` | ✗ | `10` | Số environment một site được tạo mỗi giờ, kể cả những cái đã xoá, khoảng 1–1000. Vượt mức → `429 ENVIRONMENT_RATE_LIMITED` kèm `Retry-After`; cũng bị từ chối khi runtime không có rate limiter (fail closed). |
+| `ENVIRONMENTS_FORKS_PER_ORGANIZATION_PER_HOUR` | ✗ | `30` | Số environment mà các site của một organization được tạo chung mỗi giờ, kể cả những cái đã xoá, khoảng 1–10000. Kiểm sau rate theo site; vượt mức → `429 ENVIRONMENT_RATE_LIMITED` (`details.scope: "organization"`) kèm `Retry-After`. |
+| `ENVIRONMENTS_SYNC_APPLY_MAX_WRITES` | ✗ | `100` | Số lần ghi mà một content promote hay merge áp dụng ngay trong request, khoảng 0–2000. Vượt mức thì lần áp dụng trả `202` và tick mỗi phút làm nốt ở nền (`0`: mọi lần áp dụng đều chạy ở nền). |
+| `ENVIRONMENTS_MAX_CONCURRENT_DRY_RUNS` | ✗ | `2` | Số dry run promote và merge chạy cùng lúc trên mỗi site gốc, khoảng 1–100. Vượt mức → `429 ENVIRONMENT_DRY_RUN_BUSY`. |
+| `ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS` | ✗ | `20` | Số merge run mỗi environment được giữ dữ liệu undo, khoảng 1–10000. Run cũ hơn không thể undo nữa (`409 NOT_REVERTIBLE`). |
+| `ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS` | ✗ | `30` | Số ngày một merge run giữ dữ liệu undo, khoảng 1–3650. Tick mỗi phút sẽ dọn, dù environment có được merge lại hay không. |
+| `ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS` | ✗ | `365` | Số ngày một run promote, merge hay hoàn tác còn nằm trong lịch sử, khoảng 1–36500; không bao giờ ngắn hơn `ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS` (được nâng lên bằng nó). Dòng cũ hơn bị tick mỗi phút xoá theo lô; run còn `running` sau 24 giờ được đánh dấu `failed` trước. Revision vẫn ghi run đó trong `sources`; audit log giữ metadata của nó. |
 
 ---
 
@@ -379,3 +430,4 @@ Trước khi deploy lên production, xác minh:
 - [ ] `S3_SECRET_ACCESS_KEY` lưu dưới dạng secret
 - [ ] `RESEND_API_KEY` lưu dưới dạng secret
 - [ ] CORS được cấu hình chỉ cho phép domain Studio và consumer của bạn
+- [ ] Khi dùng `LLM_PROVIDER` trả phí, các mức trần `AI_SITE_*` / `AI_PRINCIPAL_REQUESTS_PER_HOUR` khớp với mức chi bạn chấp nhận, và rate limiter dùng counter chung (`lumibase_rate_limiter_memory_fallback_total` giữ ở `0`)

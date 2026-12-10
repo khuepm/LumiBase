@@ -47,16 +47,19 @@ export const ADMIN_CHANGE_EVENT = 'admin_change';
  */
 export const ADMIN_CHANGE_AUDIT_PREFIXES = [
   '/api/v1/access',
+  '/api/v1/activitypub',
   '/api/v1/admin',
   '/api/v1/agent',
   '/api/v1/ai/automation',
   '/api/v1/api-keys',
   '/api/v1/cdc',
   '/api/v1/collections',
+  '/api/v1/comments',
   '/api/v1/config',
   '/api/v1/deployments',
   '/api/v1/domains',
   '/api/v1/email',
+  '/api/v1/environments',
   '/api/v1/extensions',
   '/api/v1/files/folders',
   '/api/v1/files/presigned-url',
@@ -67,6 +70,7 @@ export const ADMIN_CHANGE_AUDIT_PREFIXES = [
   '/api/v1/locale-generation',
   '/api/v1/marketplace',
   '/api/v1/materialize',
+  '/api/v1/members',
   '/api/v1/openapi',
   '/api/v1/pages',
   '/api/v1/permissions',
@@ -96,6 +100,8 @@ export const ADMIN_CHANGE_AUDIT_EXCLUSIONS: Readonly<Record<string, string>> = {
   '/api/v1/dashboard':
     'Per-user Studio home layouts are personal preferences; the site-default layout routes audit themselves (`dashboard_default_set` / `dashboard_default_cleared`).',
   '/api/v1/realtime': 'Mints short-lived subscription tickets; stores no configuration.',
+  '/api/v1/system/upgrade':
+    'Instance-wide, not site-scoped; the upgrade routes audit each request themselves at instance scope (`system.upgrade_requested` / `system.upgrade_request_failed`).',
   '/api/v1/typegen': 'Read-only type generation; has no mutating route.',
 };
 

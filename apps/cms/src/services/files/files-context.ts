@@ -28,6 +28,8 @@ import type { FilesAccess, FilesAction } from './file-access';
 import { DrizzleFileRepository, type FileRepository } from './file-repository';
 import { DrizzleFileUsageSource, type FileUsageSource } from './file-usage';
 import { DrizzleUploadSessionRepository, type UploadSessionRepository } from './tus/session-repo';
+import { isSiteStorageKey } from './upload-token';
+import { isEnvironmentSite } from '../environments/isolation';
 
 export interface FilesContext {
   siteId: string;
@@ -49,6 +51,12 @@ export interface FilesContext {
   captions?: CaptionRepository;
   /** The site's locales (`settings.locales.supported`). */
   locales?: () => Promise<string[]>;
+  /**
+   * Whether a storage key is borrowed from another site — a Content
+   * Environment's fork copy points at its origin's object (#853, Req 3.2).
+   * A borrowed object is never deleted or overwritten by this site.
+   */
+  borrowedObject?: (key: string) => Promise<boolean>;
 }
 
 export async function filesContext(c: Context<AppEnv>): Promise<FilesContext> {
@@ -65,6 +73,7 @@ export async function filesContext(c: Context<AppEnv>): Promise<FilesContext> {
     scanner: scannerFromEnv(env, c.get('runtime').clamd),
     captions: new DrizzleCaptionRepository(db, siteId),
     locales: () => siteLocales(db, siteId),
+    borrowedObject: async (key) => !isSiteStorageKey(siteId, key) && (await isEnvironmentSite(db, siteId)),
     video: {
       assets: new DrizzleVideoAssetRepository(db, siteId),
       provider: videoProviderFromEnv(env),
