@@ -1,6 +1,6 @@
 {
   "name": "@lumibase/shell",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "private": true,
   "description": "LumiBase Shell — unified Tauri 2 desktop + mobile app wrapping the Studio SPA.",
   "type": "module",
@@ -22,7 +22,7 @@
   "dependencies": {
     "@tauri-apps/api": "~2.12.5",
     "@tauri-apps/plugin-deep-link": "^2.6.3",
-    "@tauri-apps/plugin-dialog": "^2.8.4",
+    "@tauri-apps/plugin-dialog": "~2.8.4",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1"
   },

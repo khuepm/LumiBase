@@ -213,6 +213,20 @@ export interface Bindings {
   AI_PRINCIPAL_REQUESTS_PER_HOUR?: string;
   /** /api/v1/ai/* rate limit per client IP per site, req/min (default 300; `0` = off). Runs before auth (#564). */
   LUMIBASE_AI_IP_RATE_LIMIT?: string;
+  /** ActivityPub inbox (`POST /api/ap/inbox`) rate limit per client IP, req/min (default 300; `0` = off). */
+  LUMIBASE_AP_INBOX_RATE_LIMIT?: string;
+  /** Outbound ActivityPub actor/key fetches per remote host per minute, a politeness ceiling (default 300; `0` = no cap). */
+  LUMIBASE_AP_FETCH_PER_HOST?: string;
+  /** Outbound ActivityPub fetches for unverified inbox requests, whole deployment, per minute (default 1000; `0` = no cap). */
+  LUMIBASE_AP_FETCH_GLOBAL?: string;
+  /** ActivityPub followers per site (default 20000; `0` = no cap). */
+  LUMIBASE_AP_MAX_FOLLOWERS?: string;
+  /** ActivityPub followers per site from one domain, subdomains included (default 1000; `0` = no cap). */
+  LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST?: string;
+  /** Member magic links per email address per UTC day (default 10; `0` = no cap). */
+  LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY?: string;
+  /** Member magic links per site per hour (default 500; `0` = no cap). */
+  LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY?: string;
   /** Debounce window (seconds) for API-key `lastUsedAt` writes. Default 60; `0` = touch every request. */
   LUMIBASE_APIKEY_TOUCH_INTERVAL?: string;
   /** Max JSON request body in bytes for the app-level guard. Default 1 MiB. */
@@ -313,6 +327,29 @@ export interface Bindings {
   DECISION_REFUSAL_AUDIT_WINDOW_SECONDS?: string;
   /** Days a draft review run (and its feedback) is kept before the hourly purge (default 180). */
   DECISION_REVIEW_RETENTION_DAYS?: string;
+  // ── Content Environments (services/environments/limits.ts, #853) ────────
+  // Platform ceilings. A site may lower `maxPerSite` / `maxItemsPerFork` in its
+  // own settings (`environments.*`), never raise them. Invalid → default.
+  /** Non-archived environments per origin site (default 3, 1–100). */
+  ENVIRONMENTS_MAX_PER_SITE?: string;
+  /** Non-archived environments across all sites of one organization (default 20, 1–10000). */
+  ENVIRONMENTS_MAX_PER_ORGANIZATION?: string;
+  /** Items one fork may copy (default 50000, 1–1000000). */
+  ENVIRONMENTS_MAX_ITEMS_PER_FORK?: string;
+  /** File metadata rows one fork copies, whatever its content scope (default 100000, 1–10000000). */
+  ENVIRONMENTS_MAX_FILES_PER_FORK?: string;
+  /** Schema, access, config and folder rows one fork copies (default 20000, 1–1000000). */
+  ENVIRONMENTS_MAX_SCHEMA_ROWS_PER_FORK?: string;
+  /** Environments a site may create per hour, deleted ones included (default 10, 1–1000). */
+  ENVIRONMENTS_FORKS_PER_SITE_PER_HOUR?: string;
+  /** Promote / merge dry runs in flight per origin site (default 2, 1–100). */
+  ENVIRONMENTS_MAX_CONCURRENT_DRY_RUNS?: string;
+  /** Merge runs per environment that keep their undo data (default 20, 1–10000). */
+  ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS?: string;
+  /** Days a merge run keeps its undo data (default 30, 1–3650). */
+  ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS?: string;
+  /** Days a promote / merge / undo run row is kept at all (default 365, 1–36500). */
+  ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS?: string;
   // ── Custom domains / Cloudflare for SaaS (services/domains/*) ───────────
   /** API token with `SSL and Certificates: Edit` on the SaaS zone. */
   CLOUDFLARE_API_TOKEN?: string;
