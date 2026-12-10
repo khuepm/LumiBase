@@ -15,6 +15,7 @@ import {
 } from './refresh-token';
 import { refreshTtlFor, ttlToSeconds } from './token-audience';
 import { setCookie } from 'hono/cookie';
+import { knownClientIp } from '../../modules/login-guard/ip-extract';
 
 const REFRESH_COOKIE = 'lumibase_refresh';
 const REFRESH_COOKIE_PATH = '/api/v1/auth';
@@ -102,7 +103,7 @@ export async function completePasswordLoginSession(
 
   const tokenRoles = options.tokenRoles
     ?? (options.user.isBootstrap ? ['admin'] : [membership?.roleId ?? 'member']);
-  const ip = c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null;
+  const ip = knownClientIp(c);
   const userAgent = c.req.header('user-agent') ?? null;
 
   const sessionId = newSessionId();
@@ -207,7 +208,7 @@ export async function upgradeSessionAfterFirstFactor(
       familyId: sid,
       priorAmr: priorAmr.length > 0 ? priorAmr : ['pwd'],
       method,
-      ip: c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
+      ip: knownClientIp(c),
       userAgent: c.req.header('user-agent') ?? null,
     },
     c.env,

@@ -1,14 +1,14 @@
 ---
-version: 16
-lastUpdated: 2026-12-08T05:29:31.300Z
+version: 17
+lastUpdated: 2026-12-10T17:02:28.101Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 42e6da15490a84ab
+sourceHash: 603296b0e7d8e4a9
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T05:29:31.300Z
-codeVerifiedHash: 42e6da15490a84ab
-codeVerifiedClaims: 64
+codeVerified: 2026-12-10T17:02:28.101Z
+codeVerifiedHash: 603296b0e7d8e4a9
+codeVerifiedClaims: 66
 ---
 
 # Memberships & newsletters
@@ -251,16 +251,17 @@ thể tiêu hết budget mà một lần unfollow thật cần. Nếu không xá
 cách đó. Chỉ những follower được lưu trước khi có ghim khoá mới còn fetch từ budget "follower đã
 biết" riêng (10 mỗi actor, 300 mỗi site và host); `Follow` tiếp theo của chúng sẽ ghim khoá. Một
 request chỉ nêu tên một follower với key id khác bị tính như mọi request chưa xác minh.
-Budget theo IP bị bỏ qua khi không biết IP client. Trên Node/Docker, IP lấy từ `CF-Connecting-IP`, và
-PR #1119 là thay đổi giúp biết được IP này sau các proxy khác. Khi không biết IP, budget theo site,
+Budget theo IP bị bỏ qua khi không biết IP client. Trên Node/Docker, IP là TCP socket peer, hoặc client
+trong `X-Forwarded-For` khi peer đó có trong `LUMIBASE_TRUSTED_PROXIES`; chỉ không biết IP khi socket
+không báo địa chỉ. Khi không biết IP, budget theo site,
 cùng với budget toàn cục, giới hạn số lần fetch. Vì mỗi site giữ 20 lần fetch dành riêng, trường hợp xấu nhất trên toàn deployment là
 budget toàn cục cộng 20 cho mỗi site đang hoạt động, mỗi phút. Khi rate limiter không khả dụng, fetch vẫn diễn ra trừ khi
 `LUMIBASE_RATE_LIMIT_FAIL_CLOSED` là `true`. Lỗi fetch dứt khoát (404/410, tài liệu hỏng) được cache
 5 phút, lỗi tạm thời (timeout, 5xx, 429) được cache 30 giây. Body (256 KB) và tài liệu actor (1 MB)
 bị giới hạn ngay khi đang stream. `POST /api/ap/inbox` cũng bị giới hạn theo IP client
 (`LUMIBASE_AP_INBOX_RATE_LIMIT`, mặc định 300 mỗi phút, bỏ qua khi không biết IP). Trên Docker, IP
-client lấy từ `CF-Connecting-IP`; không có proxy đặt header này thì IP là không biết, và các giới
-hạn theo IP không áp dụng.
+client là TCP socket peer; đứng sau reverse proxy thì liệt kê proxy trong `LUMIBASE_TRUSTED_PROXIES`
+để dùng client trong `X-Forwarded-For`, nếu không mọi client đều bị tính là IP của proxy.
 
 `inbox` và `sharedInbox` của follower phải cùng origin với `id` của actor, như Mastodon,
 GoToSocial, Pleroma và Misskey vẫn phục vụ. Actor có inbox ở nơi khác bị từ chối, shared inbox ở
