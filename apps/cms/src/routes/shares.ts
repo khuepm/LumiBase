@@ -45,7 +45,7 @@ sharePublicRouter.get('/:token', async (c) => {
     const result = await service.read({
       token: c.req.param('token'),
       password: c.req.header('x-lumi-share-password') ?? c.req.query('password') ?? null,
-      ip: c.get('ip') ?? c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
+      ip: c.get('ip') ?? null,
       headers: headersFromRequest(c.req.raw.headers),
     });
     return c.json({ data: result.item });
@@ -84,7 +84,7 @@ shareAdminRouter.post('/', async (c) => {
         email: auth.email ?? null,
         roles: auth.roles ?? [],
         raw: auth.raw ?? {},
-        ip: c.get('ip') ?? c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
+        ip: c.get('ip') ?? null,
         headers: headersFromRequest(c.req.raw.headers),
       },
     });

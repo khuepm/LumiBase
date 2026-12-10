@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 5
-lastUpdated: 2026-11-15T19:31:37.791Z
+version: 6
+lastUpdated: 2026-12-03T23:10:49.932Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 1b7f9cf6be140d2b
+sourceHash: f2e4bf98806a1202
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T19:31:37.791Z
-codeVerifiedHash: 1b7f9cf6be140d2b
-codeVerifiedClaims: 20
+codeVerified: 2026-12-03T23:10:49.932Z
+codeVerifiedHash: f2e4bf98806a1202
+codeVerifiedClaims: 24
 ---
 
 <!-- check-parity: allow code-fences headings -->
@@ -227,6 +227,44 @@ JSON body quá lớn:
 # Returns 413 { errors: [{ code: "PAYLOAD_TOO_LARGE" }] } when exceeded.
 LUMIBASE_MAX_JSON_BODY=1048576
 ```
+
+## IP client sau reverse proxy
+
+Các rate limit theo IP (đăng nhập, khôi phục, setup, Delivery API, deployment
+webhook, AI) và các dòng audit dùng IP client. Trên Docker, CMS lấy IP này từ
+kết nối TCP. Nó chỉ đọc `X-Forwarded-For` khi kết nối đến từ một peer có trong
+`LUMIBASE_TRUSTED_PROXIES` (IP và khối CIDR), và duyệt header từ phải sang
+trái: bỏ qua các mục là proxy có trong danh sách, mục đầu tiên còn lại là
+client. Các mục xa hơn về bên trái do client tự viết nên bị bỏ qua. Nếu mục đó
+không phải địa chỉ IP thì dùng TCP peer. Trên Docker, `CF-Connecting-IP` không
+bao giờ được tin.
+
+- **`docker/docker-compose.tls.yml` (Caddy):** mặc định đặt
+  `LUMIBASE_TRUSTED_PROXIES` là các address pool private của Docker
+  (`172.16.0.0/12,192.168.0.0/16,10.0.0.0/8`). Khi đó Caddy là cổng publish duy
+  nhất, và Caddy v2 viết lại `X-Forwarded-For` từ client thật. Ghi đè biến này
+  nếu bạn đổi address pool của Docker hoặc publish `cms` theo cách khác.
+- **nginx, Traefik hoặc load balancer của riêng bạn:** đặt biến là địa chỉ hoặc
+  subnet của proxy. Proxy phải nối client vào `X-Forwarded-For`
+  (nginx: `$proxy_add_x_forwarded_for`).
+- **Cloudflare đứng trước proxy đó:** khai báo thêm các dải IP của Cloudflare,
+  để hop Cloudflare mà proxy của bạn nối vào được bỏ qua (cũng là danh sách mà
+  `set_real_ip_from` của nginx cần).
+- **Tunnel `cloudflared`:** khai báo địa chỉ hoặc subnet của container
+  `cloudflared`. Edge của Cloudflare nối visitor vào `X-Forwarded-For`, và
+  `cloudflared` chuyển tiếp header đó.
+- **Không có proxy** (client gọi thẳng cổng 1989): để trống.
+
+```env
+LUMIBASE_TRUSTED_PROXIES=172.18.0.0/16
+```
+
+> **Lưu ý khi nâng cấp:** các bản Docker trước tin `CF-Connecting-IP` từ mọi
+> client, và setup wizard tin `X-Forwarded-For` từ mọi client. Deployment sau
+> proxy mà không có `LUMIBASE_TRUSTED_PROXIES` giờ tính mọi client là IP của
+> proxy, nên một caller có thể dùng hết giới hạn của mọi người. Hãy đặt biến
+> này khi nâng cấp. Đừng dùng `0.0.0.0/0`: nó cho mọi client tự chọn IP, và CMS
+> ghi cảnh báo vào log.
 
 ## Các nút chỉnh caching & write-amplification
 

@@ -1,13 +1,13 @@
 ---
-version: 24
-lastUpdated: 2026-11-30T04:24:22.991Z
+version: 26
+lastUpdated: 2026-12-03T23:10:54.550Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 661f96e966e23f38
+sourceHash: 571cb53132725b3a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-30T04:24:22.991Z
-codeVerifiedHash: 661f96e966e23f38
+codeVerified: 2026-12-03T23:10:54.550Z
+codeVerifiedHash: 571cb53132725b3a
 codeVerifiedClaims: 156
 ---
 
@@ -798,19 +798,17 @@ Các bản vá đã xác minh ship kèm feature này (xem CHANGELOG):
   re-authenticate.
 - **`/refresh` kiểm tra lại realm (M4).** Membership được xác minh lại và
   audience được tính lại từ `appAccess` *hiện tại* của role ở mỗi lần gia hạn.
+- **IP client ngoài Cloudflare (H2, B160).** Trên runtime Docker/Node, IP
+  client là TCP socket peer. `X-Forwarded-For` chỉ được dùng khi peer đó nằm
+  trong `LUMIBASE_TRUSTED_PROXIES`, và được duyệt từ phải sang trái qua các
+  proxy có trong danh sách, nên phần bên trái do client tự viết bị bỏ qua.
+  Trên Node, `CF-Connecting-IP` hoàn toàn không được tin. Vì vậy client không
+  thể xoay header để thoát giới hạn theo IP, cũng không thể gộp mọi caller vào
+  một bucket `unknown`. Cloudflare Workers vẫn dùng `CF-Connecting-IP`.
 
 Giới hạn đã biết — **follow-up được theo dõi, chưa vá** (chấp nhận hoặc xử lý
 trước khi dựa vào chúng trong một triển khai thù địch):
 
-- **H2 — rate limit theo IP ngoài Cloudflare.** `extractClientIp` tin
-  `CF-Connecting-IP` và không có bộ phân giải remote-address được nối trên
-  runtime Node, nên trên một triển khai Docker trần, kẻ tấn công có thể xoay
-  header (bypass bộ giới hạn) hoặc gộp tất cả caller vào một bucket `unknown`
-  (DoS register/reset cho cả site). Đây là một giới hạn có sẵn từ trước, phạm
-  vi toàn app, chia sẻ với login-guard. Giảm thiểu bằng cách đặt Cloudflare
-  trước API (hoặc một proxy strip/đặt header) và cấu hình
-  `LUMIBASE_TRUSTED_PROXIES`; một bản vá đầy đủ nối runtime `getConnInfo` tại
-  các call site auth.
 - **M2 — không có vòng đời session tuyệt đối.** Xoay refresh cấp một TTL mới ở
   mỗi bước, nên một chuỗi refresh ít nhất một lần trong mỗi cửa sổ refresh-TTL
   sẽ sống vô thời hạn. Chỉ một lần đổi mật khẩu (vốn revoke tất cả token) hoặc

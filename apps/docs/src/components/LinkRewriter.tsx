@@ -23,6 +23,11 @@ export interface LinkRewriterContext {
  *   currentSlug: "features/auth", href: "./overview.md" → "features/overview"
  *   currentSlug: "features/auth", href: "../README.md" → "README"
  *   currentSlug: "README", href: "features/auth.md" → "features/auth"
+ *   currentSlug: "tutorials/index", href: "./astro.md" → "tutorials/astro"
+ *
+ * `currentSlug` is the document's *path* without `.md`: for an `index.md`
+ * landing page pass `<dir>/index` (not the collapsed route slug `<dir>`), or
+ * its relative links resolve one directory too high.
  */
 export function resolveRelativeSlug(currentSlug: string, href: string): string {
   // Strip .md extension
@@ -47,7 +52,12 @@ export function resolveRelativeSlug(currentSlug: string, href: string): string {
     }
   }
 
-  return resolved.join('/');
+  // A link to a directory landing page (`./sdk/index.md`) must resolve to the
+  // collapsed slug the docs loader gives `index.md` files (`sdk`). A top-level
+  // `index.md` keeps the literal `index` slug, so never collapse to ''.
+  const joined = resolved.join('/');
+  const collapsed = joined.replace(/(^|\/)index$/, '');
+  return collapsed === '' ? joined : collapsed;
 }
 
 /**

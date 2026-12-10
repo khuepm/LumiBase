@@ -1,14 +1,14 @@
 ---
 sourceLang: en
-version: 6
-lastUpdated: 2026-11-21T12:08:31.012Z
+version: 7
+lastUpdated: 2026-12-03T23:10:50.225Z
 translatedFrom: en
-sourceHash: 49dd5613ca139ca4
+sourceHash: 1545829ab107391d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-21T12:08:31.012Z
-codeVerifiedHash: 49dd5613ca139ca4
-codeVerifiedClaims: 36
+codeVerified: 2026-12-03T23:10:50.225Z
+codeVerifiedHash: 1545829ab107391d
+codeVerifiedClaims: 38
 ---
 
 # Kubernetes (Helm chart)
@@ -292,6 +292,24 @@ major.
 **và** object storage đều được cấu hình; ngược lại dùng `/health`, vì
 `/health/ready` sẽ báo dịch vụ còn thiếu và không bao giờ ready. Đặt tường minh
 để ghi đè. Worker pod probe `/health` và `/health/ready` trên `worker.healthPort`.
+
+## IP client sau ingress
+
+Các rate limit theo IP và các dòng audit dùng IP client. Pod thấy ingress
+controller là TCP peer, nên hãy đặt `LUMIBASE_TRUSTED_PROXIES` trong `config`
+là pod CIDR hoặc địa chỉ các pod của controller:
+
+```yaml
+config:
+  LUMIBASE_TRUSTED_PROXIES: "10.244.0.0/16"
+```
+
+Không có nó, mọi client bị tính là IP của controller. Có nó, CMS đọc
+`X-Forwarded-For` từ phải sang trái, bỏ qua các proxy có trong danh sách;
+`CF-Connecting-IP` bị bỏ qua. Controller phải đặt địa chỉ client vào
+`X-Forwarded-For`; kiểm tra cấu hình forwarded-headers của nó khi có cloud load
+balancer đứng trước. Xem [Triển khai Docker](./docker.md) để biết đầy đủ quy
+tắc.
 
 ## Mở rộng
 

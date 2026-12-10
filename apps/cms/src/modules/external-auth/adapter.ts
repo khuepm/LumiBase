@@ -12,6 +12,7 @@ import type { Context } from 'hono';
 import { and, eq } from 'drizzle-orm';
 import { createRemoteJWKSet } from 'jose';
 import { authExternalIssuers, roles, userSites, users } from '@lumibase/database';
+import { insertMembershipUnlessRemoved } from '../../services/site-membership-removal';
 import { scopeSite } from '@lumibase/database';
 import type { AppEnv } from '../../env';
 import { AuditLogger } from '../audit/logger';
@@ -176,6 +177,12 @@ type ProvisionResult = Awaited<ReturnType<VerifierDeps['provisionUser']>>;
  * Resolve (or JIT-create) the account for an external identity and ensure its
  * membership of `siteId`.
  *
+ * Membership is created at most once, with the mapped role. After that it is
+ * the site admins': a later login never rewrites its role, and a membership an
+ * admin removed (recorded in `lumibase_user_site_removals`) is not re-created —
+ * the login is refused with 403 `MEMBERSHIP_REMOVED` until an admin re-adds
+ * the member. An existing account is added to a new site only with JIT on.
+ *
  * Email identity (#794, #861): the JIT insert only absorbs a conflict on
  * `external_id`. An address that is already taken by another account — the
  * same address, or an alias of it under `root` mode — or a membership refused
@@ -203,9 +210,15 @@ export async function provisionExternalUser(
 
     if (existing) {
       if (existing.status !== 'active') return { error: '401', code: 'USER_INACTIVE' };
-      // Ensure a site membership so PermissionService can resolve the role.
-      await ensureMembership(db, existing.id, siteId, primaryRole);
-      return { userId: existing.id };
+      // The membership belongs to the site's admins once it exists: never
+      // rewrite its role from the token, never re-create one they removed.
+      if (await hasMembership(db, existing.id, siteId)) return { userId: existing.id };
+      if (!draft.issuerConfig.jitProvisioning) return { error: '403', code: 'USER_NOT_PROVISIONED' };
+      if (await ensureMembership(db, existing.id, siteId, primaryRole)) return { userId: existing.id };
+      // Not inserted: either a concurrent login just created it, or the member
+      // was removed by an admin and the removal record blocks re-creation.
+      if (await hasMembership(db, existing.id, siteId)) return { userId: existing.id };
+      return { error: '403', code: 'MEMBERSHIP_REMOVED' };
     }
 
     if (!draft.issuerConfig.jitProvisioning) {
@@ -244,17 +257,23 @@ export async function provisionExternalUser(
   }
 }
 
-type MembershipWriter = Pick<AppEnv['Variables']['db'], 'insert'>;
+type MembershipDb = Pick<AppEnv['Variables']['db'], 'select' | 'execute'>;
 
-/** Idempotently ensure (userId, siteId) membership with the resolved role. */
-async function ensureMembership(
-  db: MembershipWriter,
+async function hasMembership(db: MembershipDb, userId: string, siteId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ userId: userSites.userId })
+    .from(userSites)
+    .where(and(eq(userSites.siteId, siteId), eq(userSites.userId, userId)))
+    .limit(1);
+  return Boolean(row);
+}
+
+/** JIT membership: created once, never re-created after an admin removal. */
+function ensureMembership(
+  db: MembershipDb,
   userId: string,
   siteId: string,
   roleId: string | null,
-): Promise<void> {
-  await db
-    .insert(userSites)
-    .values({ userId, siteId, roleId })
-    .onConflictDoUpdate({ target: [userSites.userId, userSites.siteId], set: { roleId } });
+): Promise<boolean> {
+  return insertMembershipUnlessRemoved(db, userId, siteId, roleId);
 }

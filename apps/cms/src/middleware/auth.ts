@@ -118,7 +118,7 @@ async function auditApiKeyUseDenied(
   await new AuditLogger({ db: systemDbFor(c), siteId: row.siteId }).write({
     event: 'api_key_use_denied',
     actorEmail: null,
-    ip: c.get('ip') ?? c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
+    ip: c.get('ip') ?? null,
     userAgent: c.get('userAgent') ?? c.req.header('user-agent') ?? null,
     requestId: c.get('requestId') ?? null,
     metadata: {
@@ -420,7 +420,7 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
             .update(apiKeys)
             .set({
               lastUsedAt: now,
-              lastUsedIp: c.get('ip') ?? c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
+              lastUsedIp: c.get('ip') ?? null,
               lastUsedUserAgent: c.get('userAgent') ?? c.req.header('user-agent') ?? null,
             })
             .where(eq(apiKeys.id, apiKey.id)),

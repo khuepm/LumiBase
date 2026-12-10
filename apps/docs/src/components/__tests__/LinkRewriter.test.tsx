@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { resolveRelativeSlug, classifyLink, LinkRewriter } from '../LinkRewriter';
+import { linkBaseSlug } from '../../lib/url';
 
 // Mock useNavigate
 const mockNavigate = vi.fn();
@@ -36,6 +37,26 @@ describe('resolveRelativeSlug', () => {
 
   it('handles multiple .. segments', () => {
     expect(resolveRelativeSlug('a/b/c', '../../../root.md')).toBe('root');
+  });
+
+  it('resolves siblings from an index.md landing page (passed as <dir>/index)', () => {
+    expect(resolveRelativeSlug('tutorials/index', './astro-starter.md')).toBe('tutorials/astro-starter');
+  });
+
+  it('collapses a link to a directory index.md to the directory slug', () => {
+    expect(resolveRelativeSlug('getting-started', './agent-setup/index.md')).toBe('agent-setup');
+    expect(resolveRelativeSlug('features/auth', '../index.md')).toBe('index');
+  });
+});
+
+describe('linkBaseSlug', () => {
+  it('maps an index.md route slug back to <dir>/index', () => {
+    expect(linkBaseSlug('tutorials', 'en/tutorials/index.md')).toBe('tutorials/index');
+  });
+
+  it('leaves regular docs and the top-level index unchanged', () => {
+    expect(linkBaseSlug('tutorials/astro-starter', 'en/tutorials/astro-starter.md')).toBe('tutorials/astro-starter');
+    expect(linkBaseSlug('index', 'en/index.md')).toBe('index');
   });
 });
 

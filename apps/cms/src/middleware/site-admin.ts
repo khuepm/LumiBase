@@ -47,7 +47,7 @@ export async function isSiteAdmin(c: Context<AppEnv>): Promise<boolean> {
         user: auth.userId
           ? { id: auth.userId, email: auth.email ?? null, roles: auth.roles ?? [], ...(auth.raw ?? {}) }
           : undefined,
-        ip: c.get('ip') ?? c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
+        ip: c.get('ip') ?? null,
         headers: collectHeaders(c.req.raw.headers),
         apiKey: auth.apiKey ?? null,
       },

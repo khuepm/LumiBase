@@ -12,6 +12,14 @@ services:
     ports: !reset []
     expose:
       - "1989"
+    environment:
+      # Caddy is the only ingress, so every TCP peer of `cms` is on the Compose
+      # network. Trust Docker's private address pools so Caddy's
+      # X-Forwarded-For (which Caddy v2 rewrites from the real client) gives
+      # each client its own rate-limit bucket. Without this every client is
+      # counted as Caddy's IP. Narrow it to your network's subnet, or override
+      # it, if you change the Docker address pools or expose `cms` elsewhere.
+      LUMIBASE_TRUSTED_PROXIES: ${LUMIBASE_TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}
 
   caddy:
     image: caddy:2-alpine
