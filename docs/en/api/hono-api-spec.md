@@ -1,10 +1,10 @@
 ---
-version: 77
-lastUpdated: 2026-12-10T17:02:28.682Z
+version: 78
+lastUpdated: 2026-12-10T18:10:45.989Z
 sourceLang: en
-contentHash: 935dbcb83730beda
-codeVerified: 2026-12-10T17:02:28.682Z
-codeVerifiedHash: 935dbcb83730beda
+contentHash: 9aed01a358ca3f53
+codeVerified: 2026-12-10T18:10:45.989Z
+codeVerifiedHash: 9aed01a358ca3f53
 codeVerifiedClaims: 854
 ---
 
@@ -170,7 +170,8 @@ GET /api/v1/items/articles?filter[status][_eq]=published&filter[views][_gte]=100
 - Values are coerced: `true`/`false` → boolean, `null` → null, clean integers/decimals →
   number (leading-zero strings like `007` stay strings), everything else → string.
 - Array operators (`_in`, `_nin`, `_between`) accept comma-separated values:
-  `filter[status][_in]=published,scheduled`.
+  `filter[status][_in]=published,scheduled`. An `_in` / `_nin` list holds at most
+  1000 values; a longer one is refused with `400 INVALID_FILTER`.
 - Logical groups use an index segment: `filter[_and][0][status][_eq]=published`.
 
 **2. JSON form** — better for complex/programmatic filters and the SDK:

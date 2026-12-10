@@ -1,13 +1,13 @@
 ---
-version: 6
+version: 7
 sourceLang: en
-lastUpdated: 2026-11-26T06:00:33.803Z
+lastUpdated: 2026-12-10T16:47:55.685Z
 translatedFrom: en
-sourceHash: cf16e470486c2591
+sourceHash: a0291118260b4e8e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-26T06:00:33.803Z
-codeVerifiedHash: cf16e470486c2591
+codeVerified: 2026-12-10T17:51:30.622Z
+codeVerifiedHash: a0291118260b4e8e
 codeVerifiedClaims: 16
 ---
 
@@ -290,3 +290,9 @@ không phụ thuộc vào bất kỳ implementation nào khác.
   kiểm tra quyền trực tiếp vẫn bắt buộc; chọn B không bỏ được phần việc của R03.
 - B180 còn mở cho tới R06; Gate A chỉ quyết định có thử thêm engine hay không.
   R04 phải thực thi B179 đã duyệt trước khi gửi dữ liệu thật.
+
+## Hồ sơ tiếp theo
+
+- [R01 — hợp đồng và kiểm tra hạ tầng](./adr-016-r01.md): policy B179 đã duyệt, hợp đồng phân giải provider và threat model về rò rỉ.
+- [R06 — quyết định engine](./adr-016-r06.md): lựa chọn engine dựa trên bằng chứng; đóng B180.
+- [Retrieval có quản trị](../../features/governed-retrieval.md): những gì epic #1027 đã đưa vào và cách bật.

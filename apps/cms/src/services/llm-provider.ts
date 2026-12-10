@@ -133,8 +133,24 @@ export class LLMAttachmentsUnsupportedError extends Error {
   }
 }
 
+/**
+ * The AI provider resolution seam (ADR-016, #1035) could not produce a route:
+ * the resolver threw, returned an incomplete route, or named a credential that
+ * is not configured. The call is aborted; no other provider is tried.
+ */
+export class AIProviderResolutionError extends Error {
+  readonly code = 'AI_PROVIDER_RESOLUTION_FAILED';
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'AIProviderResolutionError';
+  }
+}
+
 export function publicLLMFailure(error: unknown): { code: string; message: string; status: 413 | 422 | 502 | 503 } | null {
   if (error instanceof LLMContextLimitError) return { code: error.code, message: error.message, status: 413 };
+  if (error instanceof AIProviderResolutionError) {
+    return { code: error.code, message: 'The model provider for this site could not be resolved. Check the AI provider configuration.', status: 503 };
+  }
   if (error instanceof LLMAttachmentsUnsupportedError) return { code: error.code, message: error.message, status: 422 };
   if (error instanceof LLMHttpError && error.status === 429) {
     return { code: 'LLM_RATE_LIMIT', message: 'Model provider rate limit reached. Retry after the provider limit resets.', status: 503 };

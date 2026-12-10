@@ -1,4 +1,5 @@
 import type {
+  AIProviderResolver,
   AuthorizeDecision,
   EntitlementResolver,
   EntitlementSnapshot,
@@ -58,8 +59,18 @@ export const defaultExternalActionToolSource: ExternalActionToolSource = Object.
   tools: () => [],
 });
 
+/**
+ * Never consulted: with no resolver registered, model calls resolve from
+ * instance configuration in `services/ai-provider-resolution.ts`, which checks
+ * registration first. Reaching it is a wiring bug, so it says so.
+ */
+export const defaultAIProviderResolver: AIProviderResolver<RuntimeContext> = {
+  resolve: () => Promise.reject(new Error('AI provider resolution uses instance configuration when no resolver is registered.')),
+};
+
 export const DEFAULT_PLATFORM_SEAMS: PlatformSeams = Object.freeze({
   entitlements: defaultEntitlementResolver,
   usage: defaultUsageEmitter,
   externalActions: defaultExternalActionToolSource,
+  aiProviders: defaultAIProviderResolver,
 });

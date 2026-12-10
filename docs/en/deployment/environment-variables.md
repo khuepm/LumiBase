@@ -1,11 +1,11 @@
 ---
-version: 40
-lastUpdated: 2026-12-10T17:02:28.377Z
+version: 41
+lastUpdated: 2026-12-10T18:10:48.816Z
 sourceLang: en
-contentHash: ce103bc80380a016
-codeVerified: 2026-12-10T17:02:28.377Z
-codeVerifiedHash: ce103bc80380a016
-codeVerifiedClaims: 130
+contentHash: 6acc1c57a4851a39
+codeVerified: 2026-12-10T18:10:48.816Z
+codeVerifiedHash: 6acc1c57a4851a39
+codeVerifiedClaims: 136
 ---
 
 # Environment Variables Reference
@@ -233,6 +233,26 @@ Backs `POST /api/v1/ai/decisions`: typed `noul` / `choice` / `score` answers wit
 | `DECISION_REFUSAL_AUDIT_WINDOW_SECONDS` | ✗ | Window for aggregating refused (`403 FORBIDDEN`) decision requests in the audit log (#564): one `ai_decision` event per site, caller and reason per window, then at counts 10, 100, 1000 … (default `300`, range 0–86400; `0` = one event per refusal). The exact total is in `lumibase_ai_decision_refusals_total`. See [Hono API spec — AI decisions](../api/hono-api-spec.md). |
 
 Invalid values in these variables are ignored with a warning and the default applies. A site can tighten the three `DECISION_SITE_*` ceilings, never raise them, through its `aiDecisions` setting. Decisions are also off for a site until a site admin opts in there (see [API spec → Governance](../api/hono-api-spec.md)).
+
+### Embeddings, reranking and governed retrieval (ADR-016)
+
+Configured separately from `LLM_PROVIDER`. Every model call — generation, decisions, embedding, reranking — resolves through one path (`apps/cms/src/services/ai-provider-resolution.ts`); a deployment can register an `aiProviders` resolver to choose provider, model and credential per site. See [Governed retrieval](../features/governed-retrieval.md).
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `EMBEDDING_PROVIDER` | ✗ | `voyage`, `openai`, `workers-ai`, `echo` (development/test only) or `none` (disabled). Once set it never falls back to another provider; a missing credential is an error. Unset keeps the earlier selection from `LLM_PROVIDER`. |
+| `EMBEDDING_MODEL` | ✗ | Embedding model, e.g. `voyage-4-lite` (Voyage default). |
+| `EMBEDDING_DIMENSIONS` | ✗ | Output size for Voyage: `256`, `512`, `1024` (default) or `2048`. |
+| `VOYAGE_API_KEY` | If `voyage` embedding or rerank | Voyage AI API key. |
+| `RERANK_PROVIDER` | ✗ | `voyage` or `none` (default). |
+| `RERANK_MODEL` | ✗ | Rerank model, e.g. `rerank-3-lite` (Voyage default). |
+| `LUMIBASE_RETRIEVAL_INDEX` | ✗ | `true` turns on the retrieval chunk index, kept by the `content-indexing` consumer, and relevance-based samples in `aiContentAssist`. Needs MeiliSearch. Default off. |
+| `LUMIBASE_RETRIEVAL_ENGINE` | ✗ | `meili` (default) or `pgvector`. `pgvector` stores chunks in PostgreSQL (needs the `vector` extension and migration 0076) and does not need MeiliSearch. |
+| `RETRIEVAL_INDEX_DESTINATION` | ✗ | Destination id of the search engine when it is hosted outside the deployment. Indexing then also needs a `transfer` grant to that destination. |
+| `AI_SITE_EMBEDDING_REQUESTS_PER_HOUR` | ✗ | Platform ceiling on document-embedding provider calls per site per clock hour (default `2000`, range 0–1000000). The retrieval indexer charges every call before it is sent; over it the items are indexed without vectors and deferred (logged `AI_EMBEDDING_QUOTA_EXCEEDED`, re-queued for the next hour); query embedding falls back to lexical search. `0` turns embedding off. A site may only tighten it with `aiEmbedding.requestsPerHour`. |
+| `AI_SITE_EMBEDDING_TOKENS_PER_DAY` | ✗ | Platform ceiling on estimated document-embedding input tokens per site per UTC day (default `5000000`, range 0–1000000000). Over it → `AI_EMBEDDING_BUDGET_EXCEEDED`, items deferred to the next UTC day. A site may only tighten it with `aiEmbedding.budgetPerDay`. Counters live in the runtime cache; if it is unavailable, embedding is refused (`AI_EMBEDDING_QUOTA_UNAVAILABLE`). |
+
+What content may be indexed or sent to a provider is a per-site policy (setting `aiRetrieval`), not an environment variable. Without it, `none` and `internal` fields are indexed and nothing is sent to an external provider.
 
 ---
 

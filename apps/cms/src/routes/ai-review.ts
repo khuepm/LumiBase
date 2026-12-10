@@ -34,7 +34,8 @@ import { formatSafeError } from '@lumibase/contracts/utils';
 import { Hono, type Context } from 'hono';
 import type { ZodError } from 'zod';
 import type { AppEnv } from '../env';
-import { createDecisionProvider, type DecisionProviderEnv } from '../services/decision-provider';
+import type { DecisionProviderEnv } from '../services/decision-provider';
+import { aiScopeFor, resolveDecisionProvider } from '../services/ai-provider-resolution';
 import { decisionAuditContextForRequest } from '../services/decision-refusal-audit';
 import {
   authorizeDecision,
@@ -119,7 +120,6 @@ function service(c: Context<AppEnv>): ReviewService {
   const db = c.get('db');
   const siteId = c.get('siteId');
   const env = c.env as unknown as DecisionProviderEnv & DecisionQuotaEnv;
-  const configured = createDecisionProvider(env);
   const audit = decisionAuditContextForRequest(c);
   return new ReviewService({
     store: reviewStoreFor(db),
@@ -128,7 +128,7 @@ function service(c: Context<AppEnv>): ReviewService {
     decide: (request, { signal }) =>
       runGovernedDecision(
         async () => ({
-          configured,
+          configured: await resolveDecisionProvider(aiScopeFor(c)),
           settings: await readDecisionSettings(db, siteId),
           quota: decisionQuotaFromEnv(env),
           cache: c.get('runtime').cache,
