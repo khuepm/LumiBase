@@ -15,7 +15,10 @@
  * never carry a secret's value — only the key name and where it came from.
  *
  * Sources of truth, so a rule can be re-checked when the CMS moves:
- *   apps/cms/src/config/production.ts         required vars, dev values, AES key, sslmode, CORS `*`
+ *   apps/cms/src/config/production.ts         required vars, dev values, AES key (256-bit when active), sslmode,
+ *                                             CORS `*`, PASSWORD_HASH_SCHEME / PASSWORD_PBKDF2_ITERATIONS,
+ *                                             LUMIBASE_INTERNAL_TLS (enforce|warn|off) and the internal hops it covers
+ *   apps/cms/src/services/auth/password.ts    scheme default (scrypt on Node, pbkdf2 on Workers), PBKDF2 bounds
  *   apps/cms/src/config/cors.ts               allowlist semantics (loopback reflected outside prod)
  *   apps/cms/src/services/auth/refresh-token.ts  REFRESH_COOKIE_SAMESITE/SECURE/DOMAIN
  *   apps/cms/src/modules/setup/setup-token.ts LUMIBASE_REQUIRE_SETUP_TOKEN (true|1|yes on, false|0|no off,
@@ -87,12 +90,35 @@ export function isKnownWeak(value: string): boolean {
   return KNOWN_WEAK_VALUES.has(value.trim().toLowerCase());
 }
 
-/** Same rule as `isValidAesGcmKey` in apps/cms/src/config/production.ts. */
-export function isValidAesKey(value: string): boolean {
+/** Same rule as `aesKeyBits` in apps/cms/src/config/production.ts: bits, or null when not an AES key. */
+export function aesKeyBits(value: string): 128 | 192 | 256 | null {
   const normalized = value.trim();
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(normalized)) return false;
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(normalized)) return null;
   const raw = Buffer.from(normalized, 'base64');
-  return [16, 24, 32].includes(raw.byteLength) && raw.toString('base64') === normalized;
+  if (raw.toString('base64') !== normalized) return null;
+  return raw.byteLength === 16 ? 128 : raw.byteLength === 24 ? 192 : raw.byteLength === 32 ? 256 : null;
+}
+
+export function isValidAesKey(value: string): boolean {
+  return aesKeyBits(value) !== null;
+}
+
+/** Loopback hosts and unix sockets never leave the machine (production.ts `isLocalEndpoint`). */
+function isLocalEndpoint(value: string): boolean {
+  try {
+    const host = new URL(value).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    return !host || host === 'localhost' || host === '::1' || /^127\./.test(host);
+  } catch {
+    return false;
+  }
+}
+
+function schemeOf(value: string): string | null {
+  try {
+    return new URL(value).protocol.toLowerCase();
+  } catch {
+    return null;
+  }
 }
 
 /** The setup wizard's floor is 12 characters; the starter asks for all four classes. */
@@ -223,10 +249,78 @@ export function runSecurityChecks(env: ProjectEnv, options: SecurityCheckOptions
       add({
         id: 'encryption-key-format',
         severity: 'critical',
-        rule: 'Encryption keys must be base64 of a 128, 192 or 256-bit AES key (the CMS refuses to start otherwise in production).',
-        message: `${where(key)} is not a base64-encoded 16/24/32-byte key.`,
+        rule: 'Encryption keys must be base64 of an AES key — 256-bit for the active key (the CMS refuses to start otherwise in production).',
+        message: `${where(key)} is not a base64-encoded AES key.`,
         fix: 'Generate one with `openssl rand -base64 32`.',
         keys: [key],
+      });
+    }
+  }
+  // The active key (what new data is encrypted under) must be 256-bit: a
+  // quantum search halves a symmetric key's strength. Same resolution as the
+  // runtime: ENCRYPTION_ACTIVE_KEY_ID, else the only key, else `v0`.
+  {
+    const byId = new Map<string, string>();
+    if (enc) byId.set('v0', 'ENCRYPTION_KEY');
+    for (const key of versioned) byId.set(key.slice('ENCRYPTION_KEY_'.length), key);
+    const activeId = val('ENCRYPTION_ACTIVE_KEY_ID') ?? (byId.size === 1 ? [...byId.keys()][0]! : 'v0');
+    for (const [id, key] of byId) {
+      const bits = aesKeyBits(val(key)!);
+      if (bits === null || bits === 256 || isKnownWeak(val(key)!)) continue;
+      if (id === activeId) {
+        add({
+          id: 'encryption-key-short',
+          severity: env.runtime === 'docker' ? prodOr('critical', 'warning') : 'warning',
+          rule: 'The active encryption key must be 256-bit (the CMS refuses to start otherwise in production on Node/Docker).',
+          message: `${where(key)} is the active encryption key but is only ${bits}-bit.`,
+          fix: 'Do not replace it in place. Add ENCRYPTION_KEY_<id> from `openssl rand -base64 32`, set ENCRYPTION_ACTIVE_KEY_ID=<id>, keep the old key while any data still references it.',
+          keys: [key, 'ENCRYPTION_ACTIVE_KEY_ID'],
+        });
+      } else {
+        add({
+          id: 'encryption-key-retired-short',
+          severity: prodOr('warning', 'info'),
+          rule: 'Data still encrypted under a retired key shorter than 256-bit should be re-wrapped under the active key.',
+          message: `${where(key)} is a retired ${bits}-bit key.`,
+          fix: 'Re-wrap item fields under the active key (TOTP seeds cannot be re-wrapped: those users re-enrol), and remove the key only once nothing references it.',
+          keys: [key],
+        });
+      }
+    }
+  }
+
+  // ── Password hashing defaults ──────────────────────────────────────────
+  const hashScheme = val('PASSWORD_HASH_SCHEME');
+  if (hashScheme !== undefined && hashScheme !== 'scrypt' && hashScheme !== 'pbkdf2') {
+    add({
+      id: 'password-hash-scheme-invalid',
+      severity: env.runtime === 'docker' ? prodOr('critical', 'warning') : 'warning',
+      rule: "PASSWORD_HASH_SCHEME is 'scrypt' or 'pbkdf2'; any other value silently uses the default (the CMS refuses to start in production on Node/Docker).",
+      message: `${where('PASSWORD_HASH_SCHEME')} is not a supported scheme.`,
+      fix: 'Remove it (scrypt on Node/Docker, pbkdf2 on Workers) or set scrypt.',
+      keys: ['PASSWORD_HASH_SCHEME'],
+    });
+  } else if (hashScheme === 'pbkdf2' && env.runtime === 'docker') {
+    add({
+      id: 'password-hash-not-memory-hard',
+      severity: prodOr('warning', 'info'),
+      rule: 'New password hashes should be memory-hard (scrypt, the Node/Docker default).',
+      message: `${where('PASSWORD_HASH_SCHEME')} selects PBKDF2.`,
+      fix: 'Remove PASSWORD_HASH_SCHEME unless this database is also served by Cloudflare Workers.',
+      keys: ['PASSWORD_HASH_SCHEME'],
+    });
+  }
+  const pbkdf2Raw = val('PASSWORD_PBKDF2_ITERATIONS');
+  if (pbkdf2Raw !== undefined) {
+    const n = /^\d+$/.test(pbkdf2Raw) ? Number.parseInt(pbkdf2Raw, 10) : NaN;
+    if (!Number.isInteger(n) || n < 100_000 || n > 2_000_000) {
+      add({
+        id: 'password-pbkdf2-iterations-invalid',
+        severity: env.runtime === 'docker' ? prodOr('critical', 'warning') : 'warning',
+        rule: 'PASSWORD_PBKDF2_ITERATIONS is an integer between 100000 and 2000000 (the CMS refuses to start otherwise in production on Node/Docker).',
+        message: `${where('PASSWORD_PBKDF2_ITERATIONS')} is out of range or not an integer.`,
+        fix: 'Remove it, or set e.g. PASSWORD_PBKDF2_ITERATIONS=600000.',
+        keys: ['PASSWORD_PBKDF2_ITERATIONS'],
       });
     }
   }
@@ -490,6 +584,64 @@ export function runSecurityChecks(env: ProjectEnv, options: SecurityCheckOptions
           message: `${where('DATABASE_URL')} has no sslmode=require|verify-ca|verify-full.`,
           fix: 'Append ?sslmode=verify-full (or require). Set DATABASE_SSL_MODE=disable only on a private network without DB TLS.',
           keys: ['DATABASE_URL'],
+        });
+      }
+    }
+  }
+
+  // ── TLS on internal hops ───────────────────────────────────────────────
+  // Same list as `plaintextInternalHops` in production.ts. `warn` (default)
+  // logs them at start; `enforce` refuses to start; `off` accepts a private
+  // network. DATABASE_URL has its own rule above.
+  if (prod && env.runtime === 'docker') {
+    const tlsMode = val('LUMIBASE_INTERNAL_TLS')?.toLowerCase() ?? 'warn';
+    if (!['enforce', 'warn', 'off'].includes(tlsMode)) {
+      add({
+        id: 'internal-tls-invalid',
+        severity: 'critical',
+        rule: 'LUMIBASE_INTERNAL_TLS must be enforce, warn or off (anything else is a startup error in production).',
+        message: `${where('LUMIBASE_INTERNAL_TLS')} is not a recognised value.`,
+        fix: 'Set LUMIBASE_INTERNAL_TLS=enforce (recommended), warn or off.',
+        keys: ['LUMIBASE_INTERNAL_TLS'],
+      });
+    } else if (tlsMode !== 'off') {
+      const plaintext: string[] = [];
+      const systemUrl = val('DATABASE_SYSTEM_URL');
+      if (systemUrl && val('DATABASE_SSL_MODE')?.toLowerCase() !== 'disable' && !isLocalEndpoint(systemUrl)) {
+        let sslmode = '';
+        try {
+          sslmode = new URL(systemUrl).searchParams.get('sslmode')?.toLowerCase() ?? '';
+        } catch {
+          sslmode = '';
+        }
+        if (!['require', 'verify-ca', 'verify-full'].includes(sslmode)) plaintext.push('DATABASE_SYSTEM_URL');
+      }
+      const redis = val('REDIS_URL');
+      if (redis && !isLocalEndpoint(redis) && schemeOf(redis) !== 'rediss:') plaintext.push('REDIS_URL');
+      for (const key of ['S3_ENDPOINT', 'MEILISEARCH_HOST', 'IMGPROXY_URL']) {
+        const v = val(key);
+        if (v && !isLocalEndpoint(v) && schemeOf(v) !== 'https:') plaintext.push(key);
+      }
+      if (plaintext.length > 0) {
+        add({
+          id: 'internal-tls-plaintext',
+          severity: tlsMode === 'enforce' ? 'critical' : 'warning',
+          rule:
+            tlsMode === 'enforce'
+              ? 'With LUMIBASE_INTERNAL_TLS=enforce the CMS refuses to start while an internal hop has no TLS.'
+              : 'Hops from the CMS to Redis, object storage, search, the image proxy and the system database role should use TLS.',
+          message: `No TLS on: ${plaintext.map(where).join(', ')}.`,
+          fix: 'Use rediss:// for Redis, https:// for S3_ENDPOINT / MEILISEARCH_HOST / IMGPROXY_URL and sslmode=verify-full for DATABASE_SYSTEM_URL, then set LUMIBASE_INTERNAL_TLS=enforce. On a private network you accept, set LUMIBASE_INTERNAL_TLS=off.',
+          keys: [...plaintext, 'LUMIBASE_INTERNAL_TLS'],
+        });
+      } else if (tlsMode !== 'enforce') {
+        add({
+          id: 'internal-tls-not-enforced',
+          severity: 'info',
+          rule: 'LUMIBASE_INTERNAL_TLS=enforce keeps a later configuration change from quietly dropping TLS on an internal hop.',
+          message: 'Every configured internal hop uses TLS, but nothing enforces it.',
+          fix: 'Set LUMIBASE_INTERNAL_TLS=enforce.',
+          keys: ['LUMIBASE_INTERNAL_TLS'],
         });
       }
     }

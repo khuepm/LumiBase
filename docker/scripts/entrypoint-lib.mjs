@@ -121,33 +121,63 @@ export function applyDefaultCorsOrigin(env, publicUrl) {
  * Why the server would reject `ENCRYPTION_KEY`, or `undefined` when it would
  * accept it (or is not in production, where the server does not check it).
  *
- * The same test as `isValidAesGcmKey` in `apps/cms/src/config/production.ts`:
- * standard, canonically padded base64 of 16, 24 or 32 bytes — no stricter,
- * so nothing that boots under `node dist/serve.cjs` is refused here. The
- * value is only read, never rewritten: the CDC registry derives its AES key
- * from the string itself (SHA-256 of its UTF-8 bytes,
- * `apps/cms/src/modules/cdc/registry/encryption.ts`), so re-encoding the same
- * key bytes would still change the key and break every connection string
- * encrypted under the old one.
+ * The same test as `validateProductionConfig` in
+ * `apps/cms/src/config/production.ts`: standard, canonically padded base64 of
+ * an AES key, and 256-bit when `ENCRYPTION_KEY` is the active key (it is,
+ * unless `ENCRYPTION_ACTIVE_KEY_ID` names another configured key) — no
+ * stricter, so nothing that boots under `node dist/serve.cjs` is refused here.
+ * A 128 or 192-bit key is still accepted as a retired key, kept only to read
+ * (and re-wrap) old data. The value is only read, never rewritten: the CDC
+ * registry derives its AES key from the string itself (SHA-256 of its UTF-8
+ * bytes, `apps/cms/src/modules/cdc/registry/encryption.ts`), so re-encoding
+ * the same key bytes would still change the key and break every connection
+ * string encrypted under the old one.
  */
 export function encryptionKeyProblem(env) {
   if (!isProduction(env)) return undefined;
   const value = env.ENCRYPTION_KEY;
   if (!value) return undefined; // reported as missing by missingProductionVars
   const normalized = value.trim();
+  let bytes = 0;
   if (/^[A-Za-z0-9+/]+={0,2}$/.test(normalized)) {
     const raw = Buffer.from(normalized, 'base64');
     if ([16, 24, 32].includes(raw.byteLength) && raw.toString('base64') === normalized) {
-      return undefined;
+      bytes = raw.byteLength;
     }
   }
-  return (
-    'ENCRYPTION_KEY must be a base64-encoded 128, 192, or 256-bit AES key ' +
-    '(standard base64 with padding, e.g. the output of `openssl rand -base64 32`). ' +
-    'The entrypoint does not convert it: if this deployment already encrypted ' +
-    'data under the current value, keep that value and fix how it is supplied ' +
-    'rather than generating a new key.'
+  if (bytes === 0) {
+    return (
+      'ENCRYPTION_KEY must be a base64-encoded 256-bit AES key ' +
+      '(standard base64 with padding, e.g. the output of `openssl rand -base64 32`). ' +
+      'The entrypoint does not convert it: if this deployment already encrypted ' +
+      'data under the current value, keep that value and fix how it is supplied ' +
+      'rather than generating a new key.'
+    );
+  }
+  if (bytes < 32 && legacyEncryptionKeyIsActive(env)) {
+    return (
+      `ENCRYPTION_KEY is the active encryption key but is only ${bytes * 8}-bit; the active key must be 256-bit. ` +
+      'Do not replace it in place, or the data already encrypted under it becomes unreadable: ' +
+      'add a new key (`openssl rand -base64 32`) as ENCRYPTION_KEY_v1, set ENCRYPTION_ACTIVE_KEY_ID=v1, ' +
+      'and keep ENCRYPTION_KEY as it is for as long as any data still references it.'
+    );
+  }
+  return undefined;
+}
+
+/**
+ * Whether the legacy `ENCRYPTION_KEY` (key id `v0`) is the key new data is
+ * encrypted under — the runtime's `resolveActiveKeyId`
+ * (`packages/runtime/src/adapters/shared-keys.ts`).
+ */
+function legacyEncryptionKeyIsActive(env) {
+  const versioned = Object.keys(env).filter(
+    (name) => name.startsWith('ENCRYPTION_KEY_') && !name.endsWith('_FILE') && name !== 'ENCRYPTION_KEY_' && env[name],
   );
+  if (versioned.includes('ENCRYPTION_KEY_v0')) return false; // overrides the legacy variable
+  const explicit = env.ENCRYPTION_ACTIVE_KEY_ID?.trim();
+  if (explicit) return explicit === 'v0';
+  return true; // the only key, or the default `v0` among several
 }
 
 /**

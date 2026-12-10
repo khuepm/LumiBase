@@ -73,7 +73,10 @@ secrets:
   # reuse what is stored in the release Secret (`lookup`). Do not commit real
   # values to a values file.
   jwtSecret: ""
-  # Standard padded base64 of 16, 24 or 32 bytes (`openssl rand -base64 32`).
+  # Standard padded base64 of 32 bytes (`openssl rand -base64 32`). The server
+  # refuses a 16 or 24-byte key as the active key in production; one is only
+  # accepted as a retired key next to a 256-bit ENCRYPTION_KEY_<id> named by
+  # ENCRYPTION_ACTIVE_KEY_ID.
   # Back it up: data encrypted under it cannot be read without it.
   encryptionKey: ""
   # Keep the chart-managed Secret on `helm uninstall`, so a reinstall does not

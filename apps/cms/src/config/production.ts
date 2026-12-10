@@ -81,34 +81,68 @@ export function validateProductionConfig(env: NodeJS.ProcessEnv = process.env): 
     }
   }
 
-  const encryptionKey = env.ENCRYPTION_KEY;
-  if (encryptionKey && !isValidAesGcmKey(encryptionKey)) {
-    errors.push('ENCRYPTION_KEY must be a base64-encoded 128, 192, or 256-bit AES key.');
-  }
-
-  // Validate any versioned encryption keys (ENCRYPTION_KEY_<id>) used for
-  // key rotation. Each must be a valid AES-GCM key and not a dev/default value,
-  // and the active key id (if set) must resolve to a configured key.
-  const versionedKeyIds = new Set<string>();
-  for (const [name, value] of Object.entries(env)) {
-    if (!value || !name.startsWith('ENCRYPTION_KEY_') || name.endsWith('_FILE')) continue;
-    if (name === 'ENCRYPTION_KEY_FILE') continue;
-    const keyId = name.slice('ENCRYPTION_KEY_'.length);
-    if (!keyId) continue;
-    versionedKeyIds.add(keyId);
-    if (DEV_SECRET_VALUES.has(value)) {
+  // Key-encryption keys. Every configured key must be a valid
+  // AES-GCM key and not a dev/default value; the ACTIVE one — the key new
+  // ciphertext is written under — must be 256-bit, because Grover's algorithm
+  // halves the effective strength of a symmetric key (AES-128 → ~64 bits).
+  // Shorter keys stay readable as retired keys so data can be rewrapped.
+  const keys = collectEncryptionKeys(env);
+  for (const { name, value } of keys.values()) {
+    if (name !== 'ENCRYPTION_KEY' && DEV_SECRET_VALUES.has(value)) {
       errors.push(`${name} uses a development/default value.`);
     }
-    if (!isValidAesGcmKey(value)) {
-      errors.push(`${name} must be a base64-encoded 128, 192, or 256-bit AES key.`);
+    if (aesKeyBits(value) === null) {
+      errors.push(`${name} must be a base64-encoded AES key: 256-bit for the active key, 128 or 192-bit only for retired keys.`);
     }
   }
 
-  const activeKeyId = env.ENCRYPTION_ACTIVE_KEY_ID?.trim();
-  if (activeKeyId && activeKeyId !== 'v0' && !versionedKeyIds.has(activeKeyId)) {
+  const activeKeyId = resolveActiveEncryptionKeyId(env, keys);
+  const explicitActive = env.ENCRYPTION_ACTIVE_KEY_ID?.trim();
+  if (explicitActive && !keys.has(explicitActive)) {
     errors.push(
-      `ENCRYPTION_ACTIVE_KEY_ID='${activeKeyId}' has no matching ENCRYPTION_KEY_${activeKeyId}.`,
+      explicitActive === 'v0'
+        ? "ENCRYPTION_ACTIVE_KEY_ID='v0' has no matching ENCRYPTION_KEY."
+        : `ENCRYPTION_ACTIVE_KEY_ID='${explicitActive}' has no matching ENCRYPTION_KEY_${explicitActive}.`,
     );
+  }
+  const active = keys.get(activeKeyId);
+  const activeBits = active ? aesKeyBits(active.value) : null;
+  if (active && activeBits !== null && activeBits < 256) {
+    errors.push(
+      `${active.name} is the active encryption key but is only ${activeBits}-bit; the active key must be 256-bit. ` +
+        'Do not replace it in place (existing ciphertext would become unreadable): add a new key with ' +
+        '`openssl rand -base64 32` as ENCRYPTION_KEY_<id>, set ENCRYPTION_ACTIVE_KEY_ID=<id>, and keep the old key configured for as long as any data still references it.',
+    );
+  }
+
+  // Password hashing defaults. A typo here does not fail at runtime: the
+  // hasher silently falls back to the default scheme / clamps the cost, so
+  // the operator believes one policy is in force while another is.
+  const hashScheme = env.PASSWORD_HASH_SCHEME;
+  if (hashScheme !== undefined && hashScheme !== '' && hashScheme !== 'scrypt' && hashScheme !== 'pbkdf2') {
+    errors.push("PASSWORD_HASH_SCHEME must be 'scrypt' or 'pbkdf2' (unset = scrypt on Node/Docker).");
+  }
+  const iterationsRaw = env.PASSWORD_PBKDF2_ITERATIONS;
+  if (iterationsRaw !== undefined && iterationsRaw !== '') {
+    const iterations = /^\d+$/.test(iterationsRaw.trim()) ? Number.parseInt(iterationsRaw.trim(), 10) : NaN;
+    if (!Number.isInteger(iterations) || iterations < MIN_PBKDF2_ITERATIONS || iterations > MAX_PBKDF2_ITERATIONS) {
+      errors.push(
+        `PASSWORD_PBKDF2_ITERATIONS must be an integer between ${MIN_PBKDF2_ITERATIONS} and ${MAX_PBKDF2_ITERATIONS}.`,
+      );
+    }
+  }
+
+  // TLS on internal hops (CMS → Redis / object storage / search / image proxy /
+  // the system database role). Reported as warnings by default because the
+  // bundled Compose and Helm stacks run those hops inside a private network;
+  // LUMIBASE_INTERNAL_TLS=enforce turns each plaintext hop into a start failure.
+  const internalTls = internalTlsMode(env);
+  if (internalTls === 'invalid') {
+    errors.push("LUMIBASE_INTERNAL_TLS must be 'enforce', 'warn' or 'off'.");
+  } else if (internalTls === 'enforce') {
+    for (const hop of plaintextInternalHops(env)) {
+      errors.push(`${hop.message} (LUMIBASE_INTERNAL_TLS=enforce).`);
+    }
   }
 
   const databaseUrl = env.DATABASE_URL;
@@ -126,12 +160,152 @@ export function validateProductionConfig(env: NodeJS.ProcessEnv = process.env): 
   }
 }
 
-function isValidAesGcmKey(value: string): boolean {
+/**
+ * Things production accepts but an operator should know about: retired
+ * encryption keys shorter than 256-bit, PBKDF2 chosen where memory-hard scrypt
+ * is available, and internal hops without TLS. `serve.ts` logs them at start;
+ * `lumibase doctor --security` reports the same as findings.
+ */
+export function productionConfigWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
+  if (!isProductionEnv(env)) return [];
+  const warnings: string[] = [];
+
+  const keys = collectEncryptionKeys(env);
+  const activeKeyId = resolveActiveEncryptionKeyId(env, keys);
+  for (const [keyId, { name, value }] of keys) {
+    const bits = aesKeyBits(value);
+    if (keyId !== activeKeyId && bits !== null && bits < 256) {
+      warnings.push(`${name} is a retired ${bits}-bit encryption key. Keep it while any data still references it (item fields can be re-wrapped, TOTP seeds cannot) and remove it only once nothing does.`);
+    }
+  }
+
+  if (env.PASSWORD_HASH_SCHEME === 'pbkdf2') {
+    warnings.push('PASSWORD_HASH_SCHEME=pbkdf2: new password hashes are not memory-hard. Unset it to use scrypt (the Node/Docker default) unless this database is also served by Cloudflare Workers.');
+  }
+
+  if (internalTlsMode(env) === 'warn') {
+    for (const hop of plaintextInternalHops(env)) {
+      warnings.push(`${hop.message}. Set LUMIBASE_INTERNAL_TLS=enforce once every hop uses TLS, or LUMIBASE_INTERNAL_TLS=off to accept a private network.`);
+    }
+  }
+  return warnings;
+}
+
+/** PBKDF2 cost bounds — the same as `services/auth/password.ts`. */
+const MIN_PBKDF2_ITERATIONS = 100_000;
+const MAX_PBKDF2_ITERATIONS = 2_000_000;
+
+interface ConfiguredKey {
+  /** The variable the key came from, for messages. */
+  name: string;
+  value: string;
+}
+
+/**
+ * Configured encryption keys by key id — the same resolution as the runtime's
+ * `collectKeys` (`packages/runtime/src/adapters/shared-keys.ts`): the legacy
+ * `ENCRYPTION_KEY` is `v0` unless `ENCRYPTION_KEY_v0` overrides it.
+ */
+function collectEncryptionKeys(env: NodeJS.ProcessEnv): Map<string, ConfiguredKey> {
+  const keys = new Map<string, ConfiguredKey>();
+  const legacy = env.ENCRYPTION_KEY?.trim();
+  if (legacy) keys.set('v0', { name: 'ENCRYPTION_KEY', value: legacy });
+  for (const [name, value] of Object.entries(env)) {
+    if (!value || !name.startsWith('ENCRYPTION_KEY_') || name.endsWith('_FILE')) continue;
+    const keyId = name.slice('ENCRYPTION_KEY_'.length);
+    if (keyId) keys.set(keyId, { name, value: value.trim() });
+  }
+  return keys;
+}
+
+/** Mirrors the runtime's `resolveActiveKeyId`. */
+function resolveActiveEncryptionKeyId(env: NodeJS.ProcessEnv, keys: Map<string, ConfiguredKey>): string {
+  const explicit = env.ENCRYPTION_ACTIVE_KEY_ID?.trim();
+  if (explicit) return explicit;
+  if (keys.size === 1) return [...keys.keys()][0]!;
+  return 'v0';
+}
+
+/** Size in bits of a canonical base64 AES key, or null when it is not one. */
+function aesKeyBits(value: string): 128 | 192 | 256 | null {
   try {
     const normalized = value.trim();
-    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(normalized)) return false;
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(normalized)) return null;
     const raw = Buffer.from(normalized, 'base64');
-    return [16, 24, 32].includes(raw.byteLength) && raw.toString('base64') === normalized;
+    if (raw.toString('base64') !== normalized) return null;
+    if (raw.byteLength === 16) return 128;
+    if (raw.byteLength === 24) return 192;
+    if (raw.byteLength === 32) return 256;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export type InternalTlsMode = 'enforce' | 'warn' | 'off';
+
+function internalTlsMode(env: NodeJS.ProcessEnv): InternalTlsMode | 'invalid' {
+  const raw = env.LUMIBASE_INTERNAL_TLS?.trim().toLowerCase();
+  if (!raw) return 'warn';
+  return raw === 'enforce' || raw === 'warn' || raw === 'off' ? raw : 'invalid';
+}
+
+export interface PlaintextHop {
+  /** The variable that configures the hop. */
+  key: string;
+  message: string;
+}
+
+/**
+ * Internal hops configured without TLS. A hop that is unset, or that points at
+ * this host (loopback or a unix socket), is not reported. `DATABASE_URL` has
+ * its own, always-enforced rule and is not repeated here.
+ */
+export function plaintextInternalHops(env: NodeJS.ProcessEnv = process.env): PlaintextHop[] {
+  const hops: PlaintextHop[] = [];
+
+  const systemUrl = env.DATABASE_SYSTEM_URL?.trim();
+  if (
+    systemUrl &&
+    env.DATABASE_SSL_MODE?.trim().toLowerCase() !== 'disable' &&
+    !isLocalEndpoint(systemUrl) &&
+    !hasRequiredSslMode(systemUrl)
+  ) {
+    hops.push({
+      key: 'DATABASE_SYSTEM_URL',
+      message: 'DATABASE_SYSTEM_URL has no sslmode=require, verify-ca or verify-full',
+    });
+  }
+
+  const redisUrl = env.REDIS_URL?.trim();
+  if (redisUrl && !isLocalEndpoint(redisUrl) && schemeOf(redisUrl) !== 'rediss:') {
+    hops.push({ key: 'REDIS_URL', message: 'REDIS_URL does not use TLS (rediss://)' });
+  }
+
+  for (const key of ['S3_ENDPOINT', 'MEILISEARCH_HOST', 'IMGPROXY_URL'] as const) {
+    const value = env[key]?.trim();
+    if (value && !isLocalEndpoint(value) && schemeOf(value) !== 'https:') {
+      hops.push({ key, message: `${key} does not use TLS (https://)` });
+    }
+  }
+  return hops;
+}
+
+function schemeOf(value: string): string | null {
+  try {
+    return new URL(value).protocol.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/** Loopback hosts and unix sockets never leave the machine. */
+function isLocalEndpoint(value: string): boolean {
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (!host) return true; // e.g. postgres:///db?host=/var/run/postgresql
+    return host === 'localhost' || host === '::1' || /^127\./.test(host);
   } catch {
     return false;
   }

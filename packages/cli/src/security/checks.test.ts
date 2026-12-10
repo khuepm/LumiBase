@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { doctorCommand } from '../commands/doctor.js';
 import { parseArgs } from '../utils/args.js';
-import { isValidAesKey, runSecurityChecks, type SecurityReport } from './checks.js';
+import { aesKeyBits, isValidAesKey, runSecurityChecks, type SecurityReport } from './checks.js';
 import {
   interpolate,
   loadProjectEnv,
@@ -41,6 +41,7 @@ const PROD_OK = {
   LUMIBASE_REQUIRE_SETUP_TOKEN: 'true',
   LUMIBASE_DB_RLS: 'enforce',
   LUMIBASE_RATE_LIMIT_FAIL_CLOSED: 'true',
+  LUMIBASE_INTERNAL_TLS: 'enforce',
 };
 
 describe('env source parsers', () => {
@@ -187,6 +188,52 @@ describe('security rules', () => {
     expect(
       ids(runSecurityChecks(envOf({ ...PROD_OK, DATABASE_URL: 'postgresql://u@h/db', DATABASE_SSL_MODE: 'disable' }))),
     ).not.toContain('database-tls');
+  });
+
+  it('requires a 256-bit active encryption key; a shorter one is only tolerated retired', () => {
+    const KEY_128 = Buffer.alloc(16, 5).toString('base64');
+    expect(aesKeyBits(KEY_128)).toBe(128);
+    expect(aesKeyBits(STRONG_AES)).toBe(256);
+    expect(ids(runSecurityChecks(envOf({ ...PROD_OK, ENCRYPTION_KEY: KEY_128 })), 'critical')).toContain('encryption-key-short');
+    expect(ids(runSecurityChecks(envOf({ ...PROD_OK, ENCRYPTION_KEY: KEY_128, ENCRYPTION_KEY_v1: STRONG_AES })), 'critical')).toContain('encryption-key-short');
+    const rotated = runSecurityChecks(envOf({ ...PROD_OK, ENCRYPTION_KEY: KEY_128, ENCRYPTION_KEY_v1: STRONG_AES, ENCRYPTION_ACTIVE_KEY_ID: 'v1' }));
+    expect(ids(rotated)).not.toContain('encryption-key-short');
+    expect(ids(rotated, 'warning')).toContain('encryption-key-retired-short');
+    expect(ids(runSecurityChecks(envOf({ JWT_SECRET: STRONG_JWT, ENCRYPTION_KEY: KEY_128 })), 'warning')).toContain('encryption-key-short');
+    expect(
+      ids(runSecurityChecks(envOf({ NODE_ENV: 'production', JWT_SECRET: STRONG_JWT, ENCRYPTION_KEY: KEY_128, CORS_ALLOWED_ORIGINS: 'https://a.com' }, 'cloudflare')), 'warning'),
+    ).toContain('encryption-key-short');
+    expect(ids(runSecurityChecks(envOf(PROD_OK)))).not.toEqual(expect.arrayContaining(['encryption-key-short', 'encryption-key-retired-short']));
+  });
+
+  it('checks the password hashing settings the CMS validates at start', () => {
+    expect(ids(runSecurityChecks(envOf({ ...PROD_OK, PASSWORD_HASH_SCHEME: 'argon2' })), 'critical')).toContain('password-hash-scheme-invalid');
+    expect(ids(runSecurityChecks(envOf({ ...PROD_OK, PASSWORD_HASH_SCHEME: 'pbkdf2' })), 'warning')).toContain('password-hash-not-memory-hard');
+    expect(ids(runSecurityChecks(envOf({ ...PROD_OK, PASSWORD_PBKDF2_ITERATIONS: '50000' })), 'critical')).toContain('password-pbkdf2-iterations-invalid');
+    const ok = ids(runSecurityChecks(envOf({ ...PROD_OK, PASSWORD_HASH_SCHEME: 'scrypt', PASSWORD_PBKDF2_ITERATIONS: '600000' })));
+    expect(ok.filter((id) => id.startsWith('password-'))).toEqual([]);
+    // Workers has no memory-hard default to fall back on: choosing pbkdf2 there is not a finding.
+    const workers = runSecurityChecks(
+      envOf({ NODE_ENV: 'production', JWT_SECRET: STRONG_JWT, ENCRYPTION_KEY: STRONG_AES, CORS_ALLOWED_ORIGINS: 'https://a.com', PASSWORD_HASH_SCHEME: 'pbkdf2' }, 'cloudflare'),
+    );
+    expect(ids(workers)).not.toContain('password-hash-not-memory-hard');
+  });
+
+  it('reports internal hops without TLS according to LUMIBASE_INTERNAL_TLS', () => {
+    const plain = { ...PROD_OK, REDIS_URL: 'redis://redis:6379', S3_ENDPOINT: 'http://minio:9000', MEILISEARCH_HOST: 'http://127.0.0.1:7700' };
+    const enforced = runSecurityChecks(envOf(plain));
+    expect(ids(enforced, 'critical')).toContain('internal-tls-plaintext');
+    const finding = enforced.findings.find((f) => f.id === 'internal-tls-plaintext')!;
+    expect(finding.keys).toEqual(['REDIS_URL', 'S3_ENDPOINT', 'LUMIBASE_INTERNAL_TLS']);
+
+    const { LUMIBASE_INTERNAL_TLS: _mode, ...unset } = plain;
+    expect(ids(runSecurityChecks(envOf(unset)), 'warning')).toContain('internal-tls-plaintext');
+    expect(ids(runSecurityChecks(envOf({ ...plain, LUMIBASE_INTERNAL_TLS: 'off' })))).not.toContain('internal-tls-plaintext');
+    expect(ids(runSecurityChecks(envOf({ ...plain, LUMIBASE_INTERNAL_TLS: 'strict' })), 'critical')).toContain('internal-tls-invalid');
+
+    const { LUMIBASE_INTERNAL_TLS: _m, ...tlsButUnenforced } = PROD_OK;
+    expect(ids(runSecurityChecks(envOf(tlsButUnenforced)), 'info')).toContain('internal-tls-not-enforced');
+    expect(ids(runSecurityChecks(envOf(PROD_OK))).filter((id) => id.startsWith('internal-tls'))).toEqual([]);
   });
 
   it('treats the setup gate as on by default in production (#992)', () => {

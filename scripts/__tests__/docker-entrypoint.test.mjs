@@ -89,11 +89,13 @@ test('applyDefaultCorsOrigin treats an origin without a host as unset', () => {
 
 // The server's own check, copied from production.ts so the two cannot drift
 // apart silently: the entrypoint must refuse exactly what the server refuses.
-const serverAcceptsKey = (() => {
-  const body = productionTs.match(/function isValidAesGcmKey\(value: string\): boolean \{([\s\S]*?)\n\}/)?.[1];
-  assert.ok(body, 'isValidAesGcmKey not found in production.ts');
+const serverKeyBits = (() => {
+  const body = productionTs.match(/function aesKeyBits\(value: string\): [^{]+\{([\s\S]*?)\n\}/)?.[1];
+  assert.ok(body, 'aesKeyBits not found in production.ts');
   return new Function('value', body);
 })();
+// A lone ENCRYPTION_KEY is the active key, and the active key must be 256-bit.
+const serverAcceptsKey = (key) => serverKeyBits(key) === 256;
 
 test('encryptionKeyProblem refuses exactly what the server refuses, in production only', () => {
   const bytes = Buffer.alloc(32, 0xfb);
@@ -116,6 +118,20 @@ test('encryptionKeyProblem refuses exactly what the server refuses, in productio
   }
   assert.match(encryptionKeyProblem({ LUMIBASE_ENV: 'production', ENCRYPTION_KEY: 'x' }), /ENCRYPTION_KEY .*openssl rand -base64 32/);
   assert.equal(encryptionKeyProblem({ NODE_ENV: 'production' }), undefined, 'missing is reported elsewhere');
+});
+
+test('a 128/192-bit ENCRYPTION_KEY is refused as the active key and accepted as a retired one', () => {
+  const strong = Buffer.alloc(32, 1).toString('base64');
+  for (const bytes of [16, 24]) {
+    const weak = Buffer.alloc(bytes, 7).toString('base64');
+    const base = { NODE_ENV: 'production', ENCRYPTION_KEY: weak };
+    assert.match(encryptionKeyProblem(base), new RegExp(`only ${bytes * 8}-bit.*ENCRYPTION_ACTIVE_KEY_ID`));
+    // Several keys without an explicit active id: the legacy key (v0) is active.
+    assert.match(encryptionKeyProblem({ ...base, ENCRYPTION_KEY_v1: strong }), /active encryption key/);
+    assert.match(encryptionKeyProblem({ ...base, ENCRYPTION_KEY_v1: strong, ENCRYPTION_ACTIVE_KEY_ID: 'v0' }), /active encryption key/);
+    assert.equal(encryptionKeyProblem({ ...base, ENCRYPTION_KEY_v1: strong, ENCRYPTION_ACTIVE_KEY_ID: 'v1' }), undefined);
+    assert.equal(encryptionKeyProblem({ ...base, ENCRYPTION_KEY_v0: strong }), undefined, 'ENCRYPTION_KEY_v0 overrides it');
+  }
 });
 
 test('exitsAfterPreflight matches the MIGRATION_MODE contract', () => {
@@ -223,7 +239,7 @@ const productionEnv = {
 test('entrypoint hands ENCRYPTION_KEY to the server byte-for-byte', () => {
   for (const key of [
     Buffer.alloc(32, 0xfb).toString('base64'),
-    ` ${Buffer.alloc(16, 0xfe).toString('base64')} `,
+    ` ${Buffer.alloc(32, 0xfe).toString('base64')} `,
   ]) {
     const run = runEntrypoint({ ...productionEnv, ENCRYPTION_KEY: key });
     assert.equal(run.status, 0, run.output);
@@ -238,7 +254,7 @@ test('entrypoint stops before migrating when the server would reject ENCRYPTION_
   const run = runEntrypoint({ ...productionEnv, ENCRYPTION_KEY: urlSafe });
   assert.equal(run.status, 1);
   assert.deepEqual(run.calls, [], 'nothing ran');
-  assert.match(run.output, /ENCRYPTION_KEY must be a base64-encoded 128, 192, or 256-bit AES key/);
+  assert.match(run.output, /ENCRYPTION_KEY must be a base64-encoded 256-bit AES key/);
 });
 
 test('MIGRATION_MODE=preflight|dry-run needs only DATABASE_URL, even in production', () => {

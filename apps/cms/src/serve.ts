@@ -12,7 +12,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import type { Sql } from 'postgres';
 import { schema } from '@lumibase/database';
 import cron, { type ScheduledTask } from 'node-cron';
-import { loadSecretFiles, validateProductionConfig } from './config/production';
+import { loadSecretFiles, productionConfigWarnings, validateProductionConfig } from './config/production';
 import { runScheduledRotation } from './modules/audit/scheduled';
 import { runScheduledRefreshTokenPrune } from './services/auth/refresh-token';
 import { runScheduledReviewRunPurge } from './services/review-run-retention';
@@ -43,6 +43,9 @@ function parseProcessRole(): ProcessRole {
 async function main() {
   loadSecretFiles();
   validateProductionConfig();
+  for (const warning of productionConfigWarnings()) {
+    console.warn(`[lumibase-cms] config: ${warning}`);
+  }
 
   // Bootstrap Node observability before importing the Hono app so optional
   // OpenTelemetry auto-instrumentations can patch supported modules early.
