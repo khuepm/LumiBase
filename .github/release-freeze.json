@@ -6,5 +6,5 @@
   "policy": ".kiro/steering/release-freeze.md",
   "allowedTypes": ["fix", "security", "perf", "test", "docs", "chore", "ci", "build", "revert", "release"],
   "exceptionLabels": ["security"],
-  "allowedEpics": [672, 853, 869, 854]
+  "allowedEpics": [672, 853, 869, 854, 1027]
 }
