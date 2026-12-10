@@ -52,7 +52,7 @@
     "@lumibase/database": "workspace:*",
     "@lumibase/runtime": "workspace:*",
     "@lumibase/sdk": "workspace:*",
-    "@noble/hashes": "2.4.0",
+    "@noble/hashes": "2.5.0",
     "@sentry/cloudflare": "^11.20.0",
     "@simplewebauthn/server": "^14.1.0",
     "drizzle-orm": "^0.45.4",
@@ -63,10 +63,10 @@
     "maxmind": "5.1.1",
     "nanoid": "^6.0.2",
     "node-cron": "^4.6.0",
-    "nodemailer": "10.6.3",
+    "nodemailer": "10.6.4",
     "postgres": "^4.2.0",
     "prom-client": "^15.1.0",
-    "tldts": "7.6.4",
+    "tldts": "7.6.6",
     "uuid": "^14.0.3",
     "ws": "^8.23.1",
     "yjs": "13.6.33",
@@ -82,11 +82,11 @@
     "@types/ws": "^8.18.2",
     "esbuild": "^0.28.0",
     "fast-check": "^4.11.0",
-    "oidc-provider": "9.16.0",
+    "oidc-provider": "9.16.1",
     "openapi-typescript": "7.13.0",
     "tsx": "^4.23.15",
     "typescript": "^5.6.2",
     "vitest": "^5.1.2",
-    "wrangler": "^4.169.1"
+    "wrangler": "^4.171.1"
   }
 }
