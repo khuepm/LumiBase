@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 39
-lastUpdated: 2026-12-08T06:07:55.736Z
+version: 40
+lastUpdated: 2026-12-10T16:47:56.404Z
 sourceLang: en
 translatedFrom: en
-sourceHash: c2a3e25adf1911a9
+sourceHash: 00e55ef848736583
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T06:07:55.736Z
-codeVerifiedHash: c2a3e25adf1911a9
-codeVerifiedClaims: 126
+codeVerified: 2026-12-10T16:47:56.404Z
+codeVerifiedHash: 00e55ef848736583
+codeVerifiedClaims: 132
 ---
 
 <!-- check-parity: allow inline-code -->
