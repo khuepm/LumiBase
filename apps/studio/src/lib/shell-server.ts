@@ -13,7 +13,7 @@
  *   the old `status < 500` probe and leave the user on a broken Studio.
  * - A short list of recently used servers, so switching back is one click.
  *
- * Contract C7 (`apps/shell/README.md`): the probe hits `GET {origin}/health`,
+ * Contract C7 (`apps/studio/NATIVE_HOST_CONTRACT.md`): the probe hits `GET {origin}/health`,
  * which is public and unauthenticated on every LumiBase CMS.
  */
 
