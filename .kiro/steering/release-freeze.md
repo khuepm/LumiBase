@@ -73,6 +73,8 @@ v2.4.0: `allowedEpics: [670, 900, 668, 671]`. Owner chọn bốn epic ngày 2026
 
 v2.5.0: `allowedEpics: [672, 853, 869, 854]`. Owner chọn bốn epic ngày 2026-12-07; cả bốn đã code xong trên nhánh epic, phần còn mở của từng epic ghi trong #1139. Scope, thứ tự merge (#869 → #672 → #853 → #854), số migration đặt trước (`0058`–`0069`) và GO gate ở #1139.
 
+Ngày 2026-12-10 owner mở rộng scope v2.5.0 trước khi tag: thêm epic #1027 (Governed Retrieval, #1099) vào `allowedEpics`, và nhận vào v2.5.0 mọi PR đang mở lúc đó, kể cả hai PR guard chặn theo loại: #1156 (`feat`, chữ ký lai cho bundle extension, ADR-017) và #1003 (`chore(shell)!`, bỏ desktop shell khỏi repo này). Hai PR này merge theo quyết định của owner, không phải tiền lệ cho `feat` lẻ trong freeze.
+
 ## Gỡ freeze
 
 Owner (hoặc release owner) gỡ freeze **sau khi** tag phiên bản đang khoá, bằng một PR

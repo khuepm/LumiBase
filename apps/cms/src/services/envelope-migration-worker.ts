@@ -13,6 +13,13 @@ import {
   type MigrationDirection,
 } from './crypto/envelope-settings';
 import { SchemaService } from './schema-service';
+import {
+  rewriteRowColumns,
+  rewriteWithRetry,
+  writeIfUnchanged,
+  type RewriteOutcome,
+  type RewriteRow,
+} from './crypto/item-rewrite';
 
 /**
  * Envelope mode migration worker (regulated-content-readiness task 3.6; Req 4.5).
@@ -26,6 +33,11 @@ import { SchemaService } from './schema-service';
  * Idempotent: a record already in the target mode is skipped, so re-running over
  * the same range is a no-op and the job is safe to resume after interruption.
  * Reads stay correct throughout because every record is self-describing.
+ *
+ * Writes are version-checked (`AND version = <read>`, see
+ * `crypto/item-rewrite.ts`) so a concurrent `PATCH` is never overwritten; a
+ * row that keeps losing the race ends the batch before it (`conflicts: 1`),
+ * the run reports `done: false` and the next run resumes at that row.
  */
 
 export const ENVELOPE_MIGRATION_QUEUE = 'encryption-envelope-migration';
@@ -39,6 +51,11 @@ export interface EnvelopeMigrationDeps {
 export interface MigrationBatchResult {
   scanned: number;
   migrated: number;
+  /**
+   * Rows left unprocessed because concurrent writes kept winning (0 or 1: the
+   * batch stops at such a row and `nextCursor` points just before it).
+   */
+  conflicts: number;
   /** Pass back as `cursor` to resume; null when the scan is complete. */
   nextCursor: string | null;
 }
@@ -55,12 +72,7 @@ export async function migrateBatch(
 
   const cursorClause: SQL | undefined = opts.cursor ? gt(items.id, opts.cursor) : undefined;
   const rows = await deps.db
-    .select({
-      id: items.id,
-      data: items.data,
-      collectionId: items.collectionId,
-      dekWrapped: items.dekWrapped,
-    })
+    .select(rewriteRowColumns)
     .from(items)
     .where(and(scopeSite(items.siteId, deps.siteId), isNull(items.deletedAt), cursorClause))
     .orderBy(asc(items.id))
@@ -83,28 +95,20 @@ export async function migrateBatch(
     return { name, encrypted };
   };
 
-  let migrated = 0;
-  let nextCursor: string | null = null;
-
-  for (const row of rows) {
-    nextCursor = row.id;
+  const migrateRow = async (row: RewriteRow): Promise<RewriteOutcome> => {
     const isEnvelope = !!row.dekWrapped;
     // Already in the target mode → skip (idempotent).
-    if (direction === 'to_envelope' && isEnvelope) continue;
-    if (direction === 'to_shared' && !isEnvelope) continue;
+    if (direction === 'to_envelope' && isEnvelope) return 'skipped';
+    if (direction === 'to_shared' && !isEnvelope) return 'skipped';
 
     const { name, encrypted } = await resolveColl(row.collectionId);
     if (!name || encrypted.length === 0) {
       // Nothing encrypted to convert. Clear a stray wrapped DEK if heading to
       // shared mode; otherwise leave the record untouched.
       if (direction === 'to_shared' && isEnvelope) {
-        await deps.db
-          .update(items)
-          .set({ dekWrapped: null })
-          .where(and(scopeSite(items.siteId, deps.siteId), eq(items.id, row.id)));
-        migrated += 1;
+        return writeIfUnchanged(deps.db, deps.siteId, row, { dekWrapped: null });
       }
-      continue;
+      return 'skipped';
     }
 
     const data = (row.data ?? {}) as Record<string, unknown>;
@@ -120,36 +124,43 @@ export async function migrateBatch(
         const plain = await reader.decrypt(value, ctx);
         out[field] = await writer.encrypt(plain, ctx);
       }
-      await deps.db
-        .update(items)
-        .set({ data: out, dekWrapped: writer.wrappedDek })
-        .where(and(scopeSite(items.siteId, deps.siteId), eq(items.id, row.id)));
-    } else {
-      const reader = await openEnvelopeRecordCipher(
-        deps.keyProvider,
-        deps.siteId,
-        row.id,
-        row.dekWrapped!,
-      );
-      const writer = sharedRecordCipher(crypto);
-      for (const field of encrypted) {
-        const value = out[field];
-        if (typeof value !== 'string') continue;
-        const ctx: CryptoContext = { siteId: deps.siteId, collection: name, field, recordId: row.id };
-        const plain = await reader.decrypt(value, ctx);
-        out[field] = await writer.encrypt(plain, ctx);
-      }
-      await deps.db
-        .update(items)
-        .set({ data: out, dekWrapped: null })
-        .where(and(scopeSite(items.siteId, deps.siteId), eq(items.id, row.id)));
+      return writeIfUnchanged(deps.db, deps.siteId, row, { data: out, dekWrapped: writer.wrappedDek });
     }
-    migrated += 1;
+
+    const reader = await openEnvelopeRecordCipher(
+      deps.keyProvider,
+      deps.siteId,
+      row.id,
+      row.dekWrapped!,
+    );
+    const writer = sharedRecordCipher(crypto);
+    for (const field of encrypted) {
+      const value = out[field];
+      if (typeof value !== 'string') continue;
+      const ctx: CryptoContext = { siteId: deps.siteId, collection: name, field, recordId: row.id };
+      const plain = await reader.decrypt(value, ctx);
+      out[field] = await writer.encrypt(plain, ctx);
+    }
+    return writeIfUnchanged(deps.db, deps.siteId, row, { data: out, dekWrapped: null });
+  };
+
+  let migrated = 0;
+  let nextCursor: string | null = opts.cursor ?? null;
+
+  for (const row of rows) {
+    const outcome = await rewriteWithRetry(deps.db, deps.siteId, row, migrateRow);
+    if (outcome === 'conflict') {
+      // Stop before this row; the next run resumes at it.
+      return { scanned: rows.length, migrated, conflicts: 1, nextCursor };
+    }
+    if (outcome === 'written') migrated += 1;
+    nextCursor = row.id;
   }
 
   return {
     scanned: rows.length,
     nextCursor: rows.length < batchSize ? null : nextCursor,
+    conflicts: 0,
     migrated,
   };
 }
@@ -180,7 +191,9 @@ export async function runEnvelopeMigration(
     batchMigrated += res.migrated;
     cursor = res.nextCursor;
 
-    const done = cursor === null;
+    // A conflicted row keeps the run open: persist the cursor just before it
+    // and return `done: false` so the queue / poller runs again.
+    const done = cursor === null && res.conflicts === 0;
     await writeEnvelopeSetting(deps.db, deps.siteId, {
       ...setting,
       migration: {
@@ -193,6 +206,7 @@ export async function runEnvelopeMigration(
       },
     });
     if (done) return { scanned, migrated: batchMigrated, done: true };
+    if (res.conflicts > 0) return { scanned, migrated: batchMigrated, done: false };
   }
   return { scanned, migrated: batchMigrated, done: false };
 }

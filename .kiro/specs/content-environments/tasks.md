@@ -257,7 +257,7 @@ Deviation so với design §6: tham số service là `expectedVersions: number[]
 
 Chưa làm trong Phase A (gate GA còn mở): kiểm trên bản shell desktop/mobile (DoD §2d) — chưa chạy được ở môi trường này; thay đổi CORS là điều kiện cần cho shell nhưng chưa được thử thật.
 
-Phát hiện ngoài phạm vi (DoD §7): `envelope-migration-worker` và `rewrap-worker` đọc `data`, mã hoá lại, rồi ghi đè `data` không điều kiện. Một `PATCH` rơi vào giữa hai bước đó bị mất. Giờ đã có cột `version`, sửa được bằng `AND version = <version đã đọc>` trong UPDATE của hai worker; chưa sửa ở đây.
+~~Phát hiện ngoài phạm vi (DoD §7): `envelope-migration-worker` và `rewrap-worker` đọc `data`, mã hoá lại, rồi ghi đè `data` không điều kiện. Một `PATCH` rơi vào giữa hai bước đó bị mất.~~ Đã sửa (fix(security), 2026-12-10): mọi UPDATE của hai worker đi qua `services/crypto/item-rewrite.ts` (`writeIfUnchanged`: `AND version = <version đã đọc>`, vẫn lọc `site_id`); xung đột → đọc lại và thử lại tối đa 3 lần, vẫn xung đột → dừng batch trước item đó, run trả `done: false` (envelope lưu cursor ngay trước item) để lần chạy sau xử lý lại. Worker vẫn **không** tăng `version` (như trên: chỉ mã hoá lại). Test: `services/__tests__/crypto-workers-concurrency.db.integration.test.ts`.
 
 ### Kiểm chứng giả định (G0, 2026-11-15)
 
