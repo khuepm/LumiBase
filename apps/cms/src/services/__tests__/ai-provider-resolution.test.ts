@@ -8,6 +8,9 @@ import { backgroundUsageSource, runWithUsageScope } from '../../platform/usage';
 import {
   AIProviderResolutionError,
   backgroundAiScope,
+  precheckResolvedGenerationQuota,
+  resolveBudgetedConfiguredLLM,
+  resolveBudgetedLLMProvider,
   resolveConfiguredLLM,
   resolveEmbedding,
   resolveEmbeddingProvider,
@@ -17,6 +20,7 @@ import {
   type AiCallScope,
 } from '../ai-provider-resolution';
 import { VoyageEmbeddingProvider } from '../embedding-service';
+import type { GenerationBudget } from '../generation-quota';
 import { publicLLMFailure } from '../llm-provider';
 import { VoyageRerankProvider } from '../rerank-service';
 
@@ -29,6 +33,9 @@ const PROVIDER_MODULES = new Set([
   'services/rerank-service.ts',
   'services/decision-provider.ts',
   'services/ai-provider-resolution.ts',
+  // Generation budget wrappers (#1125) over instance configuration; request
+  // and job code reaches them through resolveBudgeted* below.
+  'services/generation-quota.ts',
 ]);
 
 function sourceFiles(dir: string): string[] {
@@ -153,6 +160,40 @@ describe('single AI provider resolution path (#1035)', () => {
     expect(calls).toBe(1);
     expect(rerank?.route).toMatchObject({ destinationId: 'voyage-eu' });
     expect(rerank?.provider.model).toBe('rerank-eu');
+  });
+
+  it('a resolved generation route is charged to the generation budget before any network call', async () => {
+    registerPlatformSeams({
+      aiProviders: {
+        resolve: async () => ({ provider: 'anthropic', model: 'claude-x', destinationId: 'anthropic', credentialRef: 'SITE_A_ANTHROPIC_API_KEY' }),
+      },
+    });
+    // No counter: the budget fails closed. Instance config names no LLM
+    // provider, so only the resolved route can make this a paid call.
+    const noCounter: GenerationBudget = {
+      cache: undefined, siteId: 'site_a', principal: null,
+      quota: async () => { throw new Error('quota must not be needed without a counter'); },
+    };
+    const fetchSpy = vi.fn(async () => jsonResponse({}));
+    vi.stubGlobal('fetch', fetchSpy);
+    const env = { SITE_A_ANTHROPIC_API_KEY: 'a-key' };
+    const configured = await resolveBudgetedConfiguredLLM(scope(env), noCounter);
+    expect(configured).toMatchObject({ name: 'anthropic', model: 'claude-x' });
+    await expect(configured!.provider.chat([{ role: 'user', content: 'hi' }]))
+      .rejects.toMatchObject({ code: 'AI_GENERATION_QUOTA_UNAVAILABLE' });
+    await expect((await resolveBudgetedLLMProvider(scope(env), noCounter)).chat([{ role: 'user', content: 'hi' }]))
+      .rejects.toMatchObject({ code: 'AI_GENERATION_QUOTA_UNAVAILABLE' });
+    await expect(precheckResolvedGenerationQuota(scope(env), noCounter))
+      .rejects.toMatchObject({ code: 'AI_GENERATION_QUOTA_UNAVAILABLE' });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('a resolver that disables generation leaves the free echo fallback, neither charged nor refused', async () => {
+    registerPlatformSeams({ aiProviders: { resolve: async () => null } });
+    const noCounter: GenerationBudget = { cache: undefined, siteId: 'site_a', principal: null, quota: async () => { throw new Error('unused'); } };
+    expect(await resolveBudgetedConfiguredLLM(scope({}), noCounter)).toBeNull();
+    await expect((await resolveBudgetedLLMProvider(scope({}), noCounter)).chat([{ role: 'user', content: 'hi' }])).resolves.toBeDefined();
+    await expect(precheckResolvedGenerationQuota(scope({}), noCounter)).resolves.toBeUndefined();
   });
 
   it('a failing resolver or a missing credential aborts instead of switching provider', async () => {
