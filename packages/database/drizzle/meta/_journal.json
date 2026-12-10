@@ -526,6 +526,20 @@
       "when": 1798531200000,
       "tag": "0074_coedit_documents",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1798617600000,
+      "tag": "0075_retrieval_vectors",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1798704000000,
+      "tag": "0076_retrieval_embedding_cache",
+      "breakpoints": true
     }
   ]
 }
