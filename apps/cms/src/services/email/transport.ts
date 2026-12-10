@@ -206,11 +206,31 @@ export class NodemailerTransport implements EmailTransport {
 const MAILCHANNELS_ENDPOINT = 'https://api.mailchannels.net/tx/v1/send';
 
 /**
- * Email transport for the Cloudflare Workers runtime. Builds one MailChannels
- * payload per send; the API accepts multiple recipients per personalisation,
- * so unlike SMTP we don't loop. A 4xx is treated as non-retryable (auth/policy)
- * and 5xx / network / timeout as retryable. A 10s `AbortController` keeps a
- * stuck connection from eating the whole Worker request budget.
+ * Most personalizations MailChannels accepts in one `/tx/v1/send` request.
+ * Larger recipient lists are split across several requests.
+ */
+export const MAILCHANNELS_MAX_PERSONALIZATIONS = 1000;
+
+/**
+ * Email transport for the Cloudflare Workers runtime.
+ *
+ * Every `to` recipient gets its **own** personalization (B244). MailChannels
+ * renders one message per personalization and writes that personalization's
+ * `to` list into the `To:` header, so putting all recipients in one
+ * personalization would show every address to everyone — a privacy leak on a
+ * newsletter / marketing send. This mirrors the SMTP transport, which sends
+ * one message per recipient. `cc` is attached to the first personalization
+ * only, so a cc'd address receives exactly one copy (it sees that copy's
+ * single `To:`, never the whole list). Message-level headers (e.g.
+ * `List-Unsubscribe`) apply to every copy; per-recipient headers come from
+ * callers sending one message per recipient (the members mailer does).
+ *
+ * Personalizations are batched {@link MAILCHANNELS_MAX_PERSONALIZATIONS} per
+ * request; `ok: true` only when every batch was accepted, and the first
+ * failing batch stops the send. A 4xx is treated as non-retryable
+ * (auth/policy) and 5xx / network / timeout as retryable. A 10s
+ * `AbortController` per request keeps a stuck connection from eating the
+ * whole Worker request budget.
  */
 export class MailchannelsTransport implements EmailTransport {
   readonly kind = 'mailchannels' as const;
@@ -235,27 +255,37 @@ export class MailchannelsTransport implements EmailTransport {
       return { ok: false, error: 'empty-body', retryable: false };
     }
 
-    const personalization: Record<string, unknown> = {
-      to: recipients.map((email) => ({ email })),
-    };
-    if (cc.length > 0) personalization.cc = cc.map((email) => ({ email }));
-    if (message.dkim) {
-      // MailChannels signs per personalization with the caller's key.
-      personalization.dkim_domain = message.dkim.domainName;
-      personalization.dkim_selector = message.dkim.keySelector;
-      personalization.dkim_private_key = pemToBase64Der(message.dkim.privateKey);
-    }
+    const dkim = message.dkim
+      ? {
+          // MailChannels signs per personalization with the caller's key.
+          dkim_domain: message.dkim.domainName,
+          dkim_selector: message.dkim.keySelector,
+          dkim_private_key: pemToBase64Der(message.dkim.privateKey),
+        }
+      : {};
+    const personalizations = recipients.map((email, i) => ({
+      to: [{ email }],
+      ...(i === 0 && cc.length > 0 ? { cc: cc.map((addr) => ({ email: addr })) } : {}),
+      ...dkim,
+    }));
     const headers = safeHeaders(message.headers);
-
-    const body = JSON.stringify({
-      personalizations: [personalization],
+    const shared = {
       ...(Object.keys(headers).length > 0 ? { headers } : {}),
       from: { email: message.from },
       ...(message.replyTo ? { reply_to: { email: message.replyTo } } : {}),
       subject: message.subject,
       content,
-    });
+    };
 
+    for (let i = 0; i < personalizations.length; i += MAILCHANNELS_MAX_PERSONALIZATIONS) {
+      const batch = personalizations.slice(i, i + MAILCHANNELS_MAX_PERSONALIZATIONS);
+      const result = await this.post(JSON.stringify({ personalizations: batch, ...shared }));
+      if (!result.ok) return result;
+    }
+    return { ok: true };
+  }
+
+  private async post(body: string): Promise<DeliveryResult> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
