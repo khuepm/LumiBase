@@ -9,7 +9,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Docs
+- **ADR-016 (Proposed): crypto-agility and post-quantum readiness.** Inventory of the cryptography in use, and the rules for moving it: every ciphertext and signature names its algorithm, a 256-bit floor for new symmetric keys, hybrid Ed25519 + ML-DSA signatures where LumiBase owns signer and verifier. No behaviour change.
 
 ## [2.4.0] - 2026-12-05
 

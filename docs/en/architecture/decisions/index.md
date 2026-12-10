@@ -1,8 +1,8 @@
 ---
-version: 6
-lastUpdated: 2026-11-21T00:28:04.489Z
+version: 7
+lastUpdated: 2026-12-10T15:29:53.439Z
 sourceLang: en
-contentHash: b0d5b41e59619a84
+contentHash: 650435c95624ddc7
 ---
 
 # Architecture Decision Records (ADR)
@@ -28,6 +28,7 @@ LumiBase follows the [ADR pattern](https://adr.github.io/) to document significa
 | [ADR-013](./adr-013-organization-plane.md) | Organization plane (tenant hierarchy and scope-typed credentials) | Proposed |
 | [ADR-014](./adr-014-preview-bridge-threat-model.md) | Live preview bridge — preview tokens, framing and postMessage threat model | Accepted |
 | [ADR-015](./adr-015-extension-isolation.md) | Extension code isolation (out-of-process host on Node; Workers stay in process) | Accepted |
+| [ADR-016](./adr-016-crypto-agility-post-quantum.md) | Crypto-agility and post-quantum readiness (algorithm identifiers everywhere; hybrid signatures where LumiBase owns both ends) | Proposed |
 
 ## Template
 
