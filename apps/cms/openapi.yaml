@@ -4779,6 +4779,27 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: >-
+            Per-site AI generation quota, checked before the provider is called (and, for an
+            exhausted hour or day, before the turn is stored): AI_GENERATION_QUOTA_EXCEEDED (site
+            calls per hour, AI_SITE_REQUESTS_PER_HOUR), AI_GENERATION_PRINCIPAL_QUOTA_EXCEEDED (calls
+            per hour of this user or API key, AI_PRINCIPAL_REQUESTS_PER_HOUR),
+            AI_GENERATION_CONCURRENCY_LIMITED (AI_SITE_MAX_CONCURRENT) or AI_GENERATION_BUDGET_EXCEEDED
+            (estimated tokens per UTC day, AI_SITE_TOKENS_PER_DAY). The error carries retryAfterSeconds.
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds until the exhausted window resets }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: >-
+            AI_GENERATION_QUOTA_UNAVAILABLE: the quota counters cannot be read or updated, so the call
+            is refused (fail closed) and the provider is not called. Also LLM_RATE_LIMIT when the model
+            provider itself rate-limits.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /ai/conversations:
     get:
@@ -5982,6 +6003,167 @@ paths:
       responses:
         '200': { description: Decision recorded }
         '409': { description: Already processed, or NOT_AN_APPROVAL for an askUser question id }
+
+  /environments:
+    get:
+      summary: List the content environments of this site (#853)
+      description: >-
+        Behind the content-environments release flag (404 while off). Site
+        administrators, staff users only (API keys get 403 STAFF_USER_REQUIRED).
+      parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+      responses:
+        '200': { description: OK }
+        '403': { description: STAFF_USER_REQUIRED or FORBIDDEN }
+        '404': { description: Release flag off }
+    post:
+      summary: Fork this site into a content environment (#853)
+      description: >-
+        Creates a child site and copies the schema, access model, non-secret
+        settings, side systems (inactive), file metadata and the items in
+        contentScope. Runs in resumable steps; answers 202 with status forking.
+      parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [key, name]
+              properties:
+                key: { type: string, pattern: '^[a-z][a-z0-9-]{0,38}[a-z0-9]$' }
+                name: { type: string, maxLength: 120 }
+                contentScope:
+                  type: object
+                  required: [mode]
+                  properties:
+                    mode: { type: string, enum: [none, all, collections] }
+                    collections: { type: array, items: { type: string }, maxItems: 200 }
+      responses:
+        '202': { description: Fork started }
+        '400': { description: VALIDATION or UNKNOWN_COLLECTION }
+        '409': { description: ENVIRONMENT_KEY_TAKEN, ENVIRONMENT_LIMIT_REACHED, ENVIRONMENT_TOO_LARGE or ENVIRONMENT_NESTING_UNSUPPORTED }
+
+  /environments/{key}:
+    get:
+      summary: Read a content environment with originChanged and changedItems (#853)
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+        - { name: key, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: OK }
+        '404': { description: Unknown key or another site's environment }
+    delete:
+      summary: Delete a content environment and its child site (#853)
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+        - { name: key, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Deleted }
+        '404': { description: Not found }
+        '409': { description: ENVIRONMENT_BUSY }
+
+  /environments/{key}/retry:
+    post:
+      summary: Resume a failed fork from its cursor (#853)
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+        - { name: key, in: path, required: true, schema: { type: string } }
+      responses:
+        '202': { description: Fork resumed }
+        '409': { description: ENVIRONMENT_NOT_RETRYABLE }
+
+  /environments/{key}/promote/schema:
+    post:
+      summary: Plan or apply a schema promote from the environment to this site (#853)
+      description: >-
+        Rows are matched by lineage. dryRun (default true) returns the plan.
+        An apply runs in one transaction and cannot be undone.
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+        - { name: key, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                dryRun: { type: boolean, default: true }
+                resolutions:
+                  type: array
+                  items:
+                    type: object
+                    required: [kind, key, take]
+                    properties:
+                      kind: { type: string, enum: [collection, field, relation] }
+                      key: { type: string }
+                      take: { type: string, enum: [origin, environment] }
+                confirmRiskyChange: { type: boolean }
+                migrationPlans: { type: object, additionalProperties: { type: object } }
+      responses:
+        '200': { description: Plan, or the applied plan with mergeRunId }
+        '409': { description: ENVIRONMENT_BUSY or ENVIRONMENT_NOT_READY }
+        '422': { description: UNRESOLVED_CONFLICTS, RISKY_CHANGE_UNCONFIRMED, MIGRATION_PLAN_REQUIRED or a blocked change }
+
+  /environments/{key}/promote/content:
+    post:
+      summary: Plan or apply a one-way content promote (#853)
+      description: >-
+        An item the origin changed after the fork is a conflict and is never
+        overwritten. Writes use the caller's permissions and If-Match.
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+        - { name: key, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                dryRun: { type: boolean, default: true }
+                items:
+                  type: array
+                  maxItems: 2000
+                  items:
+                    type: object
+                    required: [collection, itemId]
+                    properties:
+                      collection: { type: string }
+                      itemId: { type: string }
+      responses:
+        '200': { description: Plan, or per-item outcomes with mergeRunId }
+        '202': { description: 'Apply above ENVIRONMENTS_SYNC_APPLY_MAX_WRITES writes continues in the background: mergeRunId, async true, status running, progress (done, total); poll /environments/{key}/merge-runs/{id}' }
+        '409': { description: ENVIRONMENT_BUSY or ENVIRONMENT_NOT_READY }
+
+  /environments/{key}/merge-runs:
+    get:
+      summary: Applied promotes, merges and undos of an environment, newest first, paged (#853)
+      description: >-
+        Summary rows (plan without its per-item list, `revertible`); the full run
+        is at /environments/{key}/merge-runs/{id}. Next page with `before` set to
+        `meta.nextCursor`.
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+        - { name: key, in: path, required: true, schema: { type: string } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: before, in: query, required: false, schema: { type: string } }
+      responses:
+        '200': { description: OK }
+        '400': { description: VALIDATION }
+        '404': { description: Not found }
+
+  /environments/{key}/merge-runs/{id}:
+    get:
+      summary: One run with its plan and outcomes; undo data never leaves the server (#853)
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+        - { name: key, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: OK }
+        '404': { description: Not found (also for a run of another environment or site) }
 
   /locale-generation/jobs:
     get:
@@ -7349,6 +7531,8 @@ paths:
         '401': { description: Invalid or stale signature }
         '403': { description: Event from another Slack workspace }
         '404': { description: Unknown, disabled, other-provider or other-site integration }
+        '429': { description: 'RATE_LIMITED: per-client-IP limit (LUMIBASE_CHAT_AGENT_RATE_LIMIT) reached; checked before the integration is loaded. Retry-After is set.' }
+        '503': { description: 'RATE_LIMIT_UNAVAILABLE: the limiter is down and LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true' }
   /chat-agent/webhook/{siteId}/{integrationId}/messages:
     post:
       tags: [Chat Agent]
@@ -7377,6 +7561,8 @@ paths:
         '401': { description: Invalid signature }
         '403': { description: USER_NOT_LINKED }
         '409': { description: 'DUPLICATE_DELIVERY: the same signed request (timestamp + body) or the same X-Lumibase-Delivery was already processed' }
+        '429': { description: 'RATE_LIMITED: per-client-IP limit (LUMIBASE_CHAT_AGENT_RATE_LIMIT) reached; checked before the integration is loaded. Retry-After is set.' }
+        '503': { description: 'RATE_LIMIT_UNAVAILABLE: the limiter is down and LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true' }
   /chat-agent/webhook/{siteId}/{integrationId}/approvals/{approvalId}/decide:
     post:
       tags: [Chat Agent]
@@ -7400,6 +7586,9 @@ paths:
       responses:
         '200': { description: Decided }
         '403': { description: USER_NOT_LINKED, or the linked user may not decide it }
+        '401': { description: Invalid signature }
+        '429': { description: 'RATE_LIMITED: per-client-IP limit (LUMIBASE_CHAT_AGENT_RATE_LIMIT) reached; checked before the integration is loaded. Retry-After is set.' }
+        '503': { description: 'RATE_LIMIT_UNAVAILABLE: the limiter is down and LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true' }
   /backend-templates:
     get:
       tags: [Backend Templates]
@@ -7870,8 +8059,12 @@ paths:
                         stage: { type: string, enum: [dark, beta, ga] }
                         released: { type: boolean }
                         releasedBy: { type: string, enum: [env, manifest, stage] }
-                        enabledBy: { type: string, enum: [release, site, site-default] }
+                        enabledBy: { type: string, enum: [release, site, organization, site-default] }
                         siteValue: { type: boolean, nullable: true }
+                        organizationValue:
+                          type: boolean
+                          nullable: true
+                          description: Default set by the site's organization (#869 task 13).
                         siteToggle: { type: boolean }
                         siteDefault: { type: boolean }
                         description: { type: string }
@@ -7881,6 +8074,10 @@ paths:
     put:
       tags: [Release Flags]
       summary: Set or clear the active site's choices for released flags (site admin)
+      description: >-
+        `null` clears a choice. Switches that predate the registry
+        (`content-os.*`, `ai-decisions.flows`, `ai-decisions.drift`) are
+        written to their original settings object (`contentOs`, `aiDecisions`).
       parameters:
         - { $ref: '#/components/parameters/SiteHeader' }
       requestBody:
@@ -7905,10 +8102,76 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '403': { description: Not a site admin }
+  /orgs/{orgId}/release-flags:
+    parameters:
+      - { name: orgId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Release Flags]
+      summary: Release flags an organization can default for its sites (#869 task 13)
+      description: >-
+        Organization members (`org:read`, including an `lbo_` key). Roles
+        without `org:settings:write` see released flags only. Switches that
+        predate the registry take no organization default and are not listed.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key: { type: string }
+                        description: { type: string }
+                        stage: { type: string, enum: [dark, beta, ga] }
+                        released: { type: boolean }
+                        releasedBy: { type: string, enum: [env, manifest, stage] }
+                        siteDefault: { type: boolean }
+                        organizationValue: { type: boolean, nullable: true }
+                        owner: { type: string }
+                        removeBy: { type: string, format: date }
+        '404': { description: Not a member of this organization }
+    put:
+      tags: [Release Flags]
+      summary: Set or clear organization defaults (owner or admin, person only)
+      description: >-
+        A default applies only to the organization's sites that never chose,
+        and only once the deployment released the flag. `null` clears it.
+        Organization keys get 403, like other organization settings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [flags]
+              properties:
+                flags:
+                  type: object
+                  minProperties: 1
+                  maxProperties: 100
+                  additionalProperties: { type: boolean, nullable: true }
+      responses:
+        '200': { description: Stored defaults and the resulting list }
+        '400':
+          description: Validation error, `UNKNOWN_FLAG`, `NOT_SITE_TOGGLE` or `NOT_ORGANIZATION_DEFAULT`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403': { description: Role without `org:settings:write`, or an organization or site key }
+        '404': { description: Not a member of this organization }
   /release-flags/manifest:
     get:
       tags: [Release Flags]
       summary: Accepted release manifest, trusted key ids and last pull result (bootstrap admin)
+      description: >-
+        `lastPull` is the last attempt in the answering process; `pullHistory`
+        is the deployment-wide record shared by every replica (`lastAttemptAt`,
+        `lastSuccessAt`, `acceptedIssuedAt`, `consecutiveFailures`, `lastError`).
       parameters:
         - { $ref: '#/components/parameters/SiteHeader' }
       responses:
@@ -7953,3 +8216,408 @@ paths:
         '403': { description: Not the bootstrap admin, or an API key }
         '409': { description: '`PULL_NOT_CONFIGURED`' }
         '502': { description: '`PULL_FAILED` with the reason; the accepted manifest stays in force' }
+
+  # ── Memberships & newsletters (epic #672) ────────────────────────────────
+  /members:
+    get:
+      tags: [Members]
+      summary: List members (#717)
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+        - { name: limit, in: query, schema: { type: integer, maximum: 200 } }
+        - { name: offset, in: query, schema: { type: integer } }
+        - { name: search, in: query, schema: { type: string } }
+        - { name: segmentId, in: query, schema: { type: string } }
+        - { name: filter, in: query, description: Segment filter as JSON, schema: { type: string } }
+        - { name: sort, in: query, schema: { type: string, enum: [created_at, -created_at, email, -last_seen_at] } }
+      responses:
+        '200': { description: '{ data, meta: { total, limit, offset } }' }
+        '403': { description: Not a site administrator }
+    post:
+      tags: [Members]
+      summary: Create a member (#717)
+      parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+                name: { type: [string, 'null'] }
+                status: { type: string, enum: [free, paid, comped], default: free }
+                tierId: { type: [string, 'null'] }
+                tierExpiresAt: { type: [string, 'null'], format: date-time }
+                labels: { type: array, items: { type: string } }
+                note: { type: [string, 'null'] }
+                newsletterIds: { type: array, items: { type: string } }
+      responses:
+        '201': { description: Created }
+        '400': { description: VALIDATION, TIER_REQUIRED or TIER_STATUS_MISMATCH }
+        '409': { description: MEMBER_EXISTS }
+  /members/{id}:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get: { tags: [Members], summary: Read a member, responses: { '200': { description: OK }, '404': { description: Not found } } }
+    patch: { tags: [Members], summary: Update a member (status/tier change re-syncs the tier policy), responses: { '200': { description: OK } } }
+    delete: { tags: [Members], summary: Delete a member, responses: { '200': { description: Deleted } } }
+  /members/tiers:
+    get: { tags: [Members], summary: List tiers, parameters: [{ $ref: '#/components/parameters/SiteHeader' }], responses: { '200': { description: OK } } }
+    post: { tags: [Members], summary: Create a tier (provisions its member-tier policy), parameters: [{ $ref: '#/components/parameters/SiteHeader' }], responses: { '201': { description: Created }, '409': { description: TIER_KEY_TAKEN } } }
+  /members/tiers/{id}/access:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get: { tags: [Members], summary: Read grants of the tier policy, responses: { '200': { description: OK } } }
+    put: { tags: [Members], summary: Grant read on a collection to the tier, responses: { '200': { description: OK } } }
+  /members/segments:
+    get: { tags: [Members], summary: Saved segments with live counts (#723), parameters: [{ $ref: '#/components/parameters/SiteHeader' }], responses: { '200': { description: OK } } }
+    post: { tags: [Members], summary: Save a segment, parameters: [{ $ref: '#/components/parameters/SiteHeader' }], responses: { '201': { description: Created }, '400': { description: Invalid filter } } }
+  /members/segments/preview:
+    post: { tags: [Members], summary: Count and sample an unsaved filter, parameters: [{ $ref: '#/components/parameters/SiteHeader' }], responses: { '200': { description: '{ count, sample }' } } }
+  /members/newsletters:
+    get: { tags: [Members], summary: List newsletters (#719), parameters: [{ $ref: '#/components/parameters/SiteHeader' }], responses: { '200': { description: OK } } }
+    post: { tags: [Members], summary: Create a newsletter, parameters: [{ $ref: '#/components/parameters/SiteHeader' }], responses: { '201': { description: Created } } }
+  /members/newsletters/{id}/sends:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get: { tags: [Members], summary: Issues of a newsletter, responses: { '200': { description: OK } } }
+    post:
+      tags: [Members]
+      summary: Send an item as a newsletter issue (Publish & send)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [collection, itemId]
+              properties:
+                collection: { type: string }
+                itemId: { type: string }
+                segmentId: { type: [string, 'null'] }
+                publish: { type: boolean, default: false }
+                compose:
+                  type: object
+                  properties:
+                    subjectField: { type: string, default: title }
+                    bodyField: { type: string, default: content }
+                    excerptField: { type: string }
+                    locale: { type: string }
+                    subject: { type: string }
+      responses:
+        '202': { description: Send queued; the first batches run in the background }
+        '409': { description: ALREADY_SENT, SENDER_DOMAIN_UNVERIFIED or NEWSLETTER_ARCHIVED }
+        '503': { description: EMAIL_NOT_CONFIGURED }
+  /members/sends/{id}:
+    get:
+      tags: [Members]
+      summary: Send status and counters
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses: { '200': { description: OK } }
+  /members/sequences:
+    get: { tags: [Members], summary: Email sequences (#720), parameters: [{ $ref: '#/components/parameters/SiteHeader' }], responses: { '200': { description: OK } } }
+    post: { tags: [Members], summary: Create a sequence, parameters: [{ $ref: '#/components/parameters/SiteHeader' }], responses: { '201': { description: Created } } }
+  /members/sequences/from-template:
+    post: { tags: [Members], summary: Create a draft sequence from welcome / onboarding / win-back, parameters: [{ $ref: '#/components/parameters/SiteHeader' }], responses: { '201': { description: Created } } }
+  /members/signup-card/install:
+    post: { tags: [Members], summary: Install the signup_card block template (#721), parameters: [{ $ref: '#/components/parameters/SiteHeader' }], responses: { '200': { description: Already installed }, '201': { description: Installed } } }
+  /email/sending-domains:
+    get: { tags: [Members], summary: Custom sending domains with DNS records and status (#722), parameters: [{ $ref: '#/components/parameters/SiteHeader' }], responses: { '200': { description: OK } } }
+    post: { tags: [Members], summary: Add a sending domain (generates a 2048-bit DKIM key), parameters: [{ $ref: '#/components/parameters/SiteHeader' }], responses: { '201': { description: Created }, '409': { description: DOMAIN_EXISTS } } }
+  /email/sending-domains/{id}/check:
+    post:
+      tags: [Members]
+      summary: Look up SPF, DKIM and DMARC (alignment) now
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses: { '200': { description: OK } }
+  /email/sending-domains/{id}/rotate:
+    post:
+      tags: [Members]
+      summary: Start a zero-downtime DKIM rotation
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses: { '200': { description: OK }, '409': { description: ROTATION_IN_PROGRESS } }
+  /portal/config:
+    get:
+      tags: [Member Portal]
+      summary: Portal catalog and localized signup copy (public)
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+        - { name: locale, in: query, schema: { type: string } }
+      responses: { '200': { description: OK }, '404': { description: PORTAL_DISABLED } }
+  /portal/signup-card:
+    get:
+      tags: [Member Portal]
+      summary: Resolved signup-card copy (public)
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+        - { name: locale, in: query, schema: { type: string } }
+      responses: { '200': { description: OK } }
+  /portal/magic-link:
+    post:
+      tags: [Member Portal]
+      summary: Request a sign-up / sign-in magic link (public, anti-enumeration)
+      security: []
+      parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+                name: { type: string }
+                newsletters: { type: array, items: { type: string } }
+                redirectUri: { type: string, description: Must be a registered landing URL (exact match) }
+                intent: { type: string, enum: [signup, signin], default: signup }
+                locale: { type: string }
+      responses:
+        '202': { description: Same answer whether or not the address is a member }
+        '400': { description: VALIDATION or REDIRECT_NOT_ALLOWED }
+        '429': { description: RATE_LIMITED }
+  /portal/magic-link/verify:
+    post:
+      tags: [Member Portal]
+      summary: Redeem a magic link for a frontend session (public, single use)
+      security: []
+      parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [token], properties: { token: { type: string } } }
+      responses:
+        '200': { description: Session (same shape as /auth/login) }
+        '400': { description: MAGIC_LINK_INVALID }
+        '409': { description: PASSWORD_LOGIN_REQUIRED (staff account) }
+  /portal/me:
+    parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+    get: { tags: [Member Portal], summary: The signed-in member's profile, responses: { '200': { description: OK }, '401': { description: UNAUTHENTICATED }, '404': { description: MEMBER_NOT_FOUND } } }
+    patch: { tags: [Member Portal], summary: 'Update name, toggle newsletters, unsubscribe from everything', responses: { '200': { description: OK } } }
+    delete: { tags: [Member Portal], summary: Leave (delete the member profile), responses: { '200': { description: OK } } }
+  /portal/me/tier:
+    post:
+      tags: [Member Portal]
+      summary: Switch to a free tier or get a checkout URL for a paid tier
+      parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+      responses: { '200': { description: switched or checkout }, '402': { description: PAYMENT_PROVIDER_NOT_CONFIGURED } }
+  /portal/comments:
+    parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+    get:
+      tags: [Comments]
+      summary: Approved comments of an item, plus the reader's own held ones (#725)
+      description: The caller must be able to read the item (member session or the site's `public` role).
+      parameters:
+        - { name: collection, in: query, required: true, schema: { type: string } }
+        - { name: item, in: query, required: true, schema: { type: string } }
+      responses: { '200': { description: OK }, '401': { description: No session and no public access }, '404': { description: COMMENTS_DISABLED or item not readable } }
+    post:
+      tags: [Comments]
+      summary: Post a comment (member; anyone with a name when access is open)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [collection, itemId, body]
+              properties:
+                collection: { type: string }
+                itemId: { type: string }
+                body: { type: string, maxLength: 5000 }
+                parentId: { type: string }
+                name: { type: string, maxLength: 80 }
+                website: { type: string, description: Honeypot; leave empty }
+      responses: { '201': { description: Created (status approved or pending) }, '401': { description: MEMBERS_ONLY }, '403': { description: PAID_MEMBERS_ONLY }, '404': { description: 'COMMENTS_DISABLED, PARENT_NOT_FOUND or item not readable' }, '429': { description: RATE_LIMITED } }
+  /portal/comments/{id}:
+    parameters: [{ $ref: '#/components/parameters/SiteHeader' }, { name: id, in: path, required: true, schema: { type: string } }]
+    patch: { tags: [Comments], summary: Author edits within the edit window, responses: { '200': { description: OK }, '409': { description: EDIT_WINDOW_CLOSED or NOT_EDITABLE } } }
+    delete: { tags: [Comments], summary: Author deletes their comment, responses: { '200': { description: OK }, '404': { description: Not the author } } }
+  /comments:
+    get:
+      tags: [Comments]
+      summary: Moderation queue (site admin)
+      parameters:
+        - { $ref: '#/components/parameters/SiteHeader' }
+        - { name: status, in: query, schema: { type: string, enum: [pending, approved, rejected, spam] } }
+        - { name: collection, in: query, schema: { type: string } }
+        - { name: before, in: query, schema: { type: string, format: date-time } }
+      responses: { '200': { description: 'Comments with flags; meta.counts per status' } }
+  /comments/moderate:
+    post:
+      tags: [Comments]
+      summary: Set the status of comments (site admin)
+      parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [ids, status], properties: { ids: { type: array, items: { type: string } }, status: { type: string, enum: [pending, approved, rejected, spam] } } } } } }
+      responses: { '200': { description: '{ updated }' } }
+  /comments/{id}:
+    delete: { tags: [Comments], summary: Delete a comment and its replies (site admin), parameters: [{ $ref: '#/components/parameters/SiteHeader' }, { name: id, in: path, required: true, schema: { type: string } }], responses: { '200': { description: OK } } }
+  /comments/settings:
+    parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+    get: { tags: [Comments], summary: Comment settings (site admin), responses: { '200': { description: OK } } }
+    put: { tags: [Comments], summary: 'Update enabled, access, moderation, collections, blockedTerms, maxLinks, editWindowMinutes, anonymousPerItemHourly, anonymousPerSiteHourly, anonymousPendingCap', responses: { '200': { description: OK } } }
+  /activitypub/settings:
+    parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+    get: { tags: [ActivityPub], summary: 'Fediverse publishing settings (site admin, #724)', responses: { '200': { description: OK } } }
+    put: { tags: [ActivityPub], summary: 'Update enabled, baseUrl, handle, profile, collections, maxFollowersPerDomain, uncappedFollowerDomains; enabling creates the actor key. Returns followerLimit (refusals by a follower cap) and deploymentFollowerCaps', responses: { '200': { description: OK }, '400': { description: BASE_URL_REQUIRED or validation }, '503': { description: KEYS_NOT_CONFIGURED } } }
+  /activitypub/followers:
+    get: { tags: [ActivityPub], summary: Followers (site admin), parameters: [{ $ref: '#/components/parameters/SiteHeader' }], responses: { '200': { description: OK } } }
+  /activitypub/followers/{id}:
+    delete: { tags: [ActivityPub], summary: Remove a follower (site admin), parameters: [{ $ref: '#/components/parameters/SiteHeader' }, { name: id, in: path, required: true, schema: { type: string } }], responses: { '200': { description: OK }, '404': { description: NOT_FOUND } } }
+  /activitypub/sync:
+    post: { tags: [ActivityPub], summary: Publish pending Create / Update / Delete now (site admin), parameters: [{ $ref: '#/components/parameters/SiteHeader' }], responses: { '200': { description: '{ created, updated, deleted }' } } }
+  /portal/email/unsubscribe:
+    get:
+      tags: [Member Portal]
+      summary: Member unsubscribe confirmation page (public, signed token)
+      security: []
+      parameters: [{ name: token, in: query, required: true, schema: { type: string } }]
+      responses: { '200': { description: HTML }, '400': { description: Invalid token } }
+    post:
+      tags: [Member Portal]
+      summary: RFC 8058 one-click unsubscribe (public, signed token)
+      security: []
+      parameters: [{ name: token, in: query, required: true, schema: { type: string } }]
+      responses: { '200': { description: Unsubscribed }, '400': { description: Invalid token } }
+
+  /system/upgrade/preflight:
+    get:
+      tags: [System]
+      summary: In-app upgrade preflight (bootstrap admin, never an API key)
+      description: >-
+        Current and target version, `minimumSafeUpgradeVersion`, migrations of the running version that
+        are not applied, `migrationWarning`, who runs migrations (`startup` | `pipeline`), provider
+        configuration, `checks[]`, `canUpgrade` and the latest request (#898).
+      parameters:
+        - { $ref: '#/components/parameters/SiteHeader' }
+      responses:
+        '200': { description: Preflight report }
+        '403': { description: Not the bootstrap admin, or an API key }
+  /system/upgrade:
+    get:
+      tags: [System]
+      summary: Latest in-app upgrade request (bootstrap admin)
+      description: '`completed` once the deployment reports the target version; `overdue` after 30 minutes.'
+      parameters:
+        - { $ref: '#/components/parameters/SiteHeader' }
+      responses:
+        '200': { description: 'The latest request, or `null`' }
+        '403': { description: Not the bootstrap admin, or an API key }
+    post:
+      tags: [System]
+      summary: Ask the configured upgrade hook to roll the deployment (bootstrap admin)
+      description: >-
+        Idempotent per target version: a request already recorded for it is returned without calling the
+        hook again; a failed or overdue one is retried only with `retry: true`. Audited at instance scope.
+      parameters:
+        - { $ref: '#/components/parameters/SiteHeader' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetVersion, backupAcknowledged]
+              properties:
+                targetVersion: { type: string, maxLength: 64 }
+                backupAcknowledged: { type: boolean, description: Must be true }
+                retry: { type: boolean, default: false }
+      responses:
+        '200': { description: 'Already requested for this version (`meta.idempotent: true`)' }
+        '202': { description: Hook accepted the request }
+        '400': { description: Validation error }
+        '403': { description: Not the bootstrap admin, or an API key }
+        '409': { description: '`TARGET_MISMATCH`, `PREFLIGHT_FAILED` (with `meta.checks`) or `PREVIOUS_ATTEMPT_FAILED`' }
+        '422': { description: '`BACKUP_NOT_ACKNOWLEDGED`' }
+        '502': { description: '`UPGRADE_HOOK_FAILED`; the request is recorded as failed and nothing changed' }
+  /coedit/state:
+    get:
+      tags: [Co-editing]
+      summary: Join or resync a co-edited rich-text field (#854)
+      description: >-
+        Studio users only; `404` unless the release flag `co-editing` is on for the site. Returns
+        the Yjs document (base64 update), or only what state vector `sv` is
+        missing, with a 60-second doc grant for the realtime room. Needs
+        unmasked read access to the field.
+      parameters:
+        - { $ref: '#/components/parameters/SiteHeader' }
+        - { name: doc, in: query, required: true, schema: { type: string }, description: '`collection/item/version|~/field/locale|~`' }
+        - { name: sv, in: query, required: false, schema: { type: string }, description: Base64 Yjs state vector of the caller }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      doc: { type: string }
+                      generation: { type: integer }
+                      update: { type: string }
+                      stateVector: { type: string }
+                      grant: { type: string }
+                      grantExpiresAt: { type: string, format: date-time }
+        '400': { description: '`VALIDATION` or `NOT_COEDITABLE`' }
+        '403': { description: Not a Studio user, or no read access to the field }
+        '404': { description: Co-editing off for the site, or item/field not found }
+  /coedit/updates:
+    post:
+      tags: [Co-editing]
+      summary: Store one update of a co-edited field, then relay it (#854)
+      parameters:
+        - { $ref: '#/components/parameters/SiteHeader' }
+        - { name: X-Lumi-Realtime-Session, in: header, required: false, schema: { type: string }, description: Realtime session id, so the sender is not echoed }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [doc, generation, updateId, update]
+              properties:
+                doc: { type: string }
+                generation: { type: integer, minimum: 1 }
+                updateId: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' }
+                update: { type: string, description: Base64 Yjs update }
+      responses:
+        '200': { description: 'Stored (`duplicate: true` for a repeated `updateId`)' }
+        '400': { description: '`VALIDATION`, `NOT_COEDITABLE` or `INVALID_UPDATE`' }
+        '403': { description: No update access to the field }
+        '409': { description: '`GENERATION_CHANGED` with the current `generation`' }
+        '413': { description: '`TOO_LARGE`' }
+  /coedit/checkpoint:
+    post:
+      tags: [Co-editing]
+      summary: Fold pending updates into the item with one revision (#854)
+      parameters:
+        - { $ref: '#/components/parameters/SiteHeader' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [doc]
+              properties:
+                doc: { type: string }
+      responses:
+        '200': { description: '`{ status: idle | checkpointed | generation-changed, generation, contributors? }`' }
+        '409': { description: '`CHECKPOINT_CONFLICT`: the item changed during the checkpoint; retry' }
+        '422': { description: '`VALIDATION`: the merged value fails the field rules' }

@@ -1,6 +1,6 @@
-import { sql, and, eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { roles, sites, userSites, users, type Database } from '@lumibase/database';
+import { organizations, roles, sites, userSites, users, type Database } from '@lumibase/database';
 import { AccessService } from '../../../services/access-service';
 import { provisionExternalUser } from '../adapter';
 import type { TrustedIssuer, VerifiedPrincipalDraft } from '../verifier';
@@ -12,6 +12,9 @@ import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/he
  *  (b) a membership an admin removed is not re-created by the next login.
  */
 
+// Own organization: the migration-seeded `default` org is not guaranteed to
+// exist, other DB suites TRUNCATE lumibase_organizations.
+const ORG = 'org_extauth_jit_it';
 const SITE = 'site_extauth_jit_it';
 const EXT = 'ext-jit-1';
 
@@ -46,19 +49,24 @@ describe.skipIf(!hasDbIntegrationUrl)('External JWT JIT — membership is admin-
 
   beforeAll(async () => {
     db = await connectDbIntegration('external-auth-jit');
+    await db.delete(users).where(eq(users.externalId, EXT));
+    await db.delete(sites).where(eq(sites.id, SITE));
+    await db.delete(organizations).where(eq(organizations.id, ORG));
+    await db.insert(organizations).values({ id: ORG, slug: ORG, name: 'ExtAuth JIT IT' });
   });
 
   afterAll(async () => {
     if (!db) return;
     await db.delete(users).where(eq(users.externalId, EXT)).catch(() => undefined);
     await db.delete(sites).where(eq(sites.id, SITE)).catch(() => undefined);
+    await db.delete(organizations).where(eq(organizations.id, ORG)).catch(() => undefined);
   });
 
   beforeEach(async () => {
     await db.delete(users).where(eq(users.externalId, EXT));
     await db.delete(sites).where(eq(sites.id, SITE));
     await db.insert(sites).values({
-      organizationId: sql`(SELECT id FROM lumibase_organizations WHERE slug = 'default')`,
+      organizationId: ORG,
       id: SITE,
       name: 'ExtAuth JIT IT',
     });

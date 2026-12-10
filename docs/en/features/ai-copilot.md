@@ -1,14 +1,14 @@
 ---
-version: 10
-lastUpdated: 2026-12-04T03:07:45.083Z
+version: 11
+lastUpdated: 2026-12-04T06:12:48.204Z
 sourceLang: vi
 contentHash: ecc8983d3122446b
-codeVerified: 2026-12-04T03:07:45.083Z
-codeVerifiedHash: 5360c22fbc0053a7
-codeVerifiedClaims: 32
+codeVerified: 2026-12-04T06:12:48.204Z
+codeVerifiedHash: 3cb03a86184084cd
+codeVerifiedClaims: 34
 
 translatedFrom: vi
-sourceHash: 5360c22fbc0053a7
+sourceHash: 3cb03a86184084cd
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -115,6 +115,8 @@ Response 200: `{ "data": { "status": "executed" | "pending_approval" | "denied",
 Response 400: validation error.
 
 Response 403 `FORBIDDEN`: returned before the body is read, before anything is written and before the model is called, when the caller is a publishable API key (`lbk_pub_…`) or a `frontend`-audience session, when the principal does not resolve for the site (not a member, inactive user, revoked key), or when its role grants no permission at all (`apps/cms/src/services/copilot-chat-authorization.ts`). Any permission, reading one collection for example, is enough; each tool is still checked by the harness. The `Prefer: respond-async` worker checks the same conditions again when it picks the job up.
+
+Response 429 / 503: the per-site generation quota (`apps/cms/src/services/generation-quota.ts`). Each Copilot turn, and each generation skill the turn calls, is charged to the site's quota before the provider is called: `AI_GENERATION_QUOTA_EXCEEDED` (site calls per hour), `AI_GENERATION_PRINCIPAL_QUOTA_EXCEEDED` (calls per hour of this user or API key), `AI_GENERATION_CONCURRENCY_LIMITED` (calls in flight) and `AI_GENERATION_BUDGET_EXCEEDED` (estimated tokens per day) are `429` with `Retry-After`; `503 AI_GENERATION_QUOTA_UNAVAILABLE` when the counters cannot be used (fail closed). A turn refused because the hour or the day is used up is not stored. The `Prefer: respond-async` worker ends the run with `status: error` and the code, without retrying. Defaults and how a site tightens them: see [Environment variables → Generation quota](../deployment/environment-variables.md). Studio shows the error message in the chat panel.
 
 ### `GET /api/v1/ai/approvals`
 

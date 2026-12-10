@@ -1,4 +1,6 @@
 import { getApiBaseUrl } from '@/lib/api-base';
+import { isDesktopShell } from '@/lib/shell';
+import { setShellAdminPath } from '@/lib/shell-admin-path';
 import {
   useMutation,
   type UseMutationResult,
@@ -432,6 +434,9 @@ export function useCompleteSetup(): UseMutationResult<
       const store = useSetupStore.getState();
       store.setAdminPath(data.adminPath);
       store.setCompleted(true);
+      // The wizard's store lives in sessionStorage; the shell has to find
+      // this server's admin path again on its next launch.
+      if (isDesktopShell()) setShellAdminPath(getApiBaseUrl(), data.adminPath);
 
       // 2. Drop in-memory setup drafts.
       clearAccountDraft();

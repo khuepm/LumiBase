@@ -9,7 +9,12 @@ import { EffectiveCapabilityService } from './effective-capability-service';
 import { copilotChatRefusal } from './copilot-chat-authorization';
 import { resolvePrincipalCapabilities } from './governed-capabilities';
 import { itemServiceForPrincipal, itemServiceForSystem } from './item-service-factory';
-import { createConfiguredLLMProvider, createLLMProvider } from './llm-provider';
+import {
+  createBudgetedLLMProvider,
+  createConfiguredBudgetedLLM,
+  generationBudgetForJob,
+  GenerationQuotaError,
+} from './generation-quota';
 import { SchemaService } from './schema-service';
 import { resolveCopilotPlaybooks } from './site-skill-service';
 import { markRunRunning, persistAiChatOutcome, type AiChatRunJob } from './flow-run-service';
@@ -72,7 +77,12 @@ export async function executeAiChatRun(
     );
     const siteSkillsMeta = playbooks.applied.length > 0 ? { siteSkills: playbooks.applied } : {};
 
-    const llmProvider = createLLMProvider(envRecord);
+    // Charged to the site and to the principal that asked (F3). A legacy job
+    // without a principal is charged to the site only.
+    const generationBudget = generationBudgetForJob({
+      db, siteId: job.siteId, cache, principal: job.principal ?? null, env: envRecord,
+    });
+    const llmProvider = createBudgetedLLMProvider(envRecord, generationBudget);
     const llmResponse = await llmProvider.chat(
       llmMessages,
       playbooks.systemPrompt ? { systemPrompt: playbooks.systemPrompt } : undefined,
@@ -138,7 +148,7 @@ export async function executeAiChatRun(
         permissionCtx: capabilities.permissionContext,
         env: { ...envRecord, LUMIBASE_ENV: envRecord.LUMIBASE_ENV ?? 'production' },
       }),
-      llm: createConfiguredLLMProvider(envRecord),
+      llm: createConfiguredBudgetedLLM(envRecord, generationBudget),
       keys,
       cache,
     });
@@ -206,6 +216,25 @@ export async function executeAiChatRun(
       'success',
     );
   } catch (err) {
+    // A quota refusal ends the run as an error carrying its code; the job is
+    // not rethrown, so the queue does not retry it into the same refusal.
+    if (err instanceof GenerationQuotaError) {
+      await persistAiChatOutcome(
+        db,
+        job.runId,
+        job.siteId,
+        {
+          status: 'error',
+          code: err.code,
+          message: err.message,
+          ...(err.retryAfterSeconds !== undefined ? { retryAfterSeconds: err.retryAfterSeconds } : {}),
+          conversationId: job.conversationId,
+        },
+        'error',
+        `${err.code}: ${err.message}`,
+      );
+      return;
+    }
     const failure = publicLLMFailure(err);
     const message = failure ? `${failure.code}: ${failure.message}` : err instanceof Error ? err.message : String(err);
     await persistAiChatOutcome(

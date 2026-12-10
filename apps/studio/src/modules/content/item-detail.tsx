@@ -25,7 +25,12 @@ import { RevisionsPanel } from './revisions-panel';
 import { RawJsonPanel } from './raw-json-panel';
 import { VersionPanel } from './version-panel';
 import { DependentRecordsDialog, type DependentGroup } from './dependent-records-dialog';
-import { isPreconditionFailed } from './save-conflict';
+import {
+  isPreconditionFailed,
+  saveMergingIndependentEdits,
+  type SaveChanges,
+  type SaveOutcome,
+} from './save-conflict';
 import { TranslationMode } from './translation-mode';
 import { translatableFields, tmLearnEntries } from './translatable-fields';
 import { useSiteLocalesState } from './use-site-locales';
@@ -44,6 +49,7 @@ import { lastListSearch } from './list-url-state';
 import { DuplicateItemButton, PublicationInfo } from './item-publication';
 import { useFocusFieldFromHash } from './focus-field';
 import { mergeDrafts, type MergeResult } from './stale-merge';
+import { CoEditBoundary, useCoEditController } from './coedit';
 import { MergeNote, StaleDraftBanner } from './stale-draft';
 import { useRealtimeSubscription } from '@/hooks/use-realtime';
 import { buildFieldPresenceApi, FieldFocusBadge, FieldLockNotice, type FieldPresenceApi } from './field-presence';
@@ -76,6 +82,10 @@ export function ItemDetailPage() {
       intentField={intentSearch.field}
     />
   );
+}
+
+function scheduleOf(row: { publishAt?: string | null; unpublishAt?: string | null }) {
+  return { publishAt: row.publishAt ?? null, unpublishAt: row.unpublishAt ?? null };
 }
 
 function ItemEditor({
@@ -117,6 +127,12 @@ function ItemEditor({
   const [baseVersion, setBaseVersion] = useState<number | undefined>(undefined);
   // Data the draft was built from — the "base" of a three-way merge (#685).
   const [baseData, setBaseData] = useState<Record<string, unknown>>({});
+  // Schedule the draft was built from, so an independent concurrent edit can be
+  // folded in on save (#854) without undoing someone else's schedule change.
+  const [baseSchedule, setBaseSchedule] = useState<{ publishAt: string | null; unpublishAt: string | null }>({
+    publishAt: null,
+    unpublishAt: null,
+  });
   const [mergeNote, setMergeNote] = useState<MergeResult | null>(null);
   // Translation mode (translation-memory-ui): the site's default is the source
   // locale; the user picks a target to translate into.
@@ -249,10 +265,24 @@ function ItemEditor({
       setUnpublishAt(isoToLocalInput(itemQuery.data.unpublishAt));
       setBaseVersion(itemQuery.data.version);
       setBaseData({ ...((itemQuery.data.data ?? {}) as Record<string, unknown>) });
+      setBaseSchedule(scheduleOf(itemQuery.data));
     }
   }, [itemQuery.data, draft]);
 
   const fields = fieldsQuery.data ?? [];
+  // Field co-editing (#854): rich-text fields of a saved item edit a shared
+  // document, saved continuously, when the site enables it. They leave the
+  // form's save (and its If-Match conflict flow) to the shared document.
+  const richTextFields = useMemo(
+    () => fields.filter((f) => f.type === 'richtext' && !(f as { readonly?: boolean }).readonly).map((f) => f.name),
+    [fields],
+  );
+  const coEdit = useCoEditController({ collection, itemId: id, richTextFields, disabled: !canUpdate });
+  const withoutCoEdited = useCallback(
+    (data: Record<string, unknown>) =>
+      coEdit.fields.size ? Object.fromEntries(Object.entries(data).filter(([key]) => !coEdit.fields.has(key))) : data,
+    [coEdit],
+  );
   // Form layout (#750): tabs / groups / dividers + conditional visibility.
   const layout = useFormLayout(collection);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -309,12 +339,12 @@ function ItemEditor({
 
   const isDirty = useMemo(() => {
     if (!itemQuery.data || draft === null) return false;
-    if (!jsonEqual(draft, itemQuery.data.data ?? {})) return true;
+    if (!jsonEqual(withoutCoEdited(draft), withoutCoEdited(itemQuery.data.data ?? {}))) return true;
     return (
       publishAt !== isoToLocalInput(itemQuery.data.publishAt) ||
       unpublishAt !== isoToLocalInput(itemQuery.data.unpublishAt)
     );
-  }, [draft, itemQuery.data, publishAt, unpublishAt]);
+  }, [draft, itemQuery.data, publishAt, unpublishAt, withoutCoEdited]);
 
   const saveMutation = useMutation({
     // `ifMatch` overrides the base version ("Overwrite with my changes", #685).
@@ -324,15 +354,27 @@ function ItemEditor({
       // flag the field — and its tab — without a round trip.
       const missing = checkRequired(fields, draft, layout, true);
       if (Object.keys(missing).length > 0) throw requiredError(missing);
-      const res = await client.items(collection as never).patch(
-        id,
-        {
-          data: draft,
-          publishAt: localInputToIso(publishAt),
-          unpublishAt: localInputToIso(unpublishAt),
-        },
-        { ifMatch: vars?.ifMatch ?? baseVersion },
-      );
+      const api = client.items(collection as never);
+      // A form value the editor left alone keeps the stored instant exactly, so
+      // the datetime-local round trip never reads as a change.
+      const changes: SaveChanges = {
+        data: withoutCoEdited(draft),
+        publishAt: publishAt === isoToLocalInput(baseSchedule.publishAt) ? baseSchedule.publishAt : localInputToIso(publishAt),
+        unpublishAt:
+          unpublishAt === isoToLocalInput(baseSchedule.unpublishAt) ? baseSchedule.unpublishAt : localInputToIso(unpublishAt),
+      };
+      const write = async (body: SaveChanges, ifMatch: number | undefined) =>
+        (await api.patch(id, body, { ifMatch })).data as ItemRow;
+      // "Overwrite with my changes" (#685) writes as-is; a normal save folds in
+      // concurrent edits of other fields and retries once (#854).
+      const outcome: SaveOutcome = vars?.ifMatch !== undefined
+        ? { saved: await write(changes, vars.ifMatch), merged: null }
+        : await saveMergingIndependentEdits(
+            { version: baseVersion, data: withoutCoEdited(baseData), ...baseSchedule },
+            changes,
+            async () => (await api.detail(id)).data as ItemRow,
+            write,
+          );
       // Learn human-edited translations into TM (Req 6.1). Best-effort: a TM
       // write failure must not fail the save that already succeeded.
       const toLearn = tmLearnEntries({
@@ -348,19 +390,32 @@ function ItemEditor({
         );
         setLearnFields(new Set());
       }
-      return res.data as ItemRow;
+      // Co-edited fields are already stored as you type; Save also folds
+      // them into the item now (one revision). Best effort: they stay stored.
+      await coEdit.checkpointAll().catch(() => undefined);
+      return outcome;
     },
     onError: (err: Error) => {
       setFieldErrors(validationErrorsFrom(err, fields.map((f) => f.name)));
     },
-    onSuccess: (saved) => {
+    onSuccess: (outcome) => {
       // The draft stays on screen after a save, so it is now based on the
       // version the server just wrote.
+      const saved = outcome?.saved;
       if (saved) {
         setBaseVersion(saved.version);
         setBaseData({ ...((saved.data ?? {}) as Record<string, unknown>) });
+        setBaseSchedule(scheduleOf(saved));
       }
-      setMergeNote(null);
+      if (saved && outcome.merged) {
+        // Another session saved other fields meanwhile; they are in now (#854).
+        setDraft({ ...((saved.data ?? {}) as Record<string, unknown>) });
+        setPublishAt(isoToLocalInput(saved.publishAt));
+        setUnpublishAt(isoToLocalInput(saved.unpublishAt));
+        setMergeNote(outcome.merged.fromTheirs.length > 0 ? outcome.merged : null);
+      } else {
+        setMergeNote(null);
+      }
       setFieldErrors({});
       queryClient.invalidateQueries({ queryKey: ['item', collection, id] });
       queryClient.invalidateQueries({ queryKey: ['items', collection] });
@@ -389,6 +444,19 @@ function ItemEditor({
     [id, refetchItem],
   );
   useRealtimeSubscription(collection, onItemEvent);
+  // A co-editing checkpoint (ours or a collaborator's) bumps the item version
+  // while only co-edited fields changed: follow it silently, it is not a
+  // conflict for this form (#854).
+  useEffect(() => {
+    const latest = itemQuery.data;
+    if (!coEdit.fields.size || !latest || baseVersion === undefined || typeof latest.version !== 'number') return;
+    if (latest.version <= baseVersion || saveMutation.isPending) return;
+    const latestData = (latest.data ?? {}) as Record<string, unknown>;
+    if (!jsonEqual(withoutCoEdited(latestData), withoutCoEdited(baseData))) return;
+    if ((latest.publishAt ?? null) !== baseSchedule.publishAt || (latest.unpublishAt ?? null) !== baseSchedule.unpublishAt) return;
+    setBaseVersion(latest.version);
+    setBaseData({ ...latestData });
+  }, [itemQuery.data, baseVersion, baseData, baseSchedule, coEdit, withoutCoEdited, saveMutation.isPending]);
   const newerElsewhere =
     !saveMutation.isPending &&
     baseVersion !== undefined &&
@@ -404,6 +472,7 @@ function ItemEditor({
     saveMutation.reset();
     setDraft(result.data);
     setBaseData({ ...theirs });
+    setBaseSchedule(scheduleOf(latest));
     setBaseVersion(latest.version);
     setMergeNote(result);
   };
@@ -413,6 +482,7 @@ function ItemEditor({
     if (!latest) return;
     saveMutation.reset();
     setBaseData({ ...((latest.data ?? {}) as Record<string, unknown>) });
+    setBaseSchedule(scheduleOf(latest));
     setBaseVersion(latest.version);
     saveMutation.mutate({ ifMatch: latest.version });
   };
@@ -822,6 +892,7 @@ function ItemEditor({
         <FieldRevealContext.Provider value={fieldFocus.reveal}>
         <section className="rounded-lg border bg-background p-4">
           {tab === 'fields' && (
+            <CoEditBoundary controller={coEdit}>
             <FieldsTab
               fields={editable}
               value={draft}
@@ -834,6 +905,7 @@ function ItemEditor({
               errors={fieldErrors}
               presence={fieldPresence}
             />
+            </CoEditBoundary>
           )}
           {tab === 'translation' && draft && targetLocale && (
             <div className="space-y-3">

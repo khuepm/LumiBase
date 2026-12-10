@@ -1,4 +1,4 @@
--- 0058_user_site_removals — removal record for site memberships (security fix).
+-- 0075_user_site_removals — removal record for site memberships (security fix).
 --
 -- External-JWT JIT provisioning upserted the (user, site) membership on every
 -- login, so a member an admin (or SCIM) removed got the membership back on the
