@@ -110,7 +110,8 @@ vi.mock('meilisearch', () => ({
 // ─── Import adapters after mocks ────────────────────────────────────────────
 
 import { RedisCacheProvider } from '../adapters/docker/cache';
-import { S3StorageProvider } from '../adapters/docker/storage';
+import { S3StorageProvider, s3StorageConfigFromEnv } from '../adapters/docker/storage';
+import { S3Client } from '@aws-sdk/client-s3';
 import { MeiliSearchProvider } from '../adapters/docker/search';
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -371,6 +372,21 @@ describe('S3StorageProvider', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     provider = new S3StorageProvider(config);
+  });
+
+  describe('client configuration (#1162)', () => {
+    it('keeps the historical defaults: us-east-1 and path-style', () => {
+      expect(S3Client).toHaveBeenLastCalledWith(
+        expect.objectContaining({ region: 'us-east-1', forcePathStyle: true, endpoint: config.endpoint }),
+      );
+    });
+
+    it('passes region and forcePathStyle through to the S3 client', () => {
+      new S3StorageProvider({ ...config, region: 'us-phoenix-1', forcePathStyle: false });
+      expect(S3Client).toHaveBeenLastCalledWith(
+        expect.objectContaining({ region: 'us-phoenix-1', forcePathStyle: false }),
+      );
+    });
   });
 
   describe('put', () => {
@@ -767,5 +783,52 @@ describe('S3StorageProvider multipart (#704)', () => {
     await expect(provider.createMultipart('k')).rejects.toThrow(/UploadId/);
     mockS3Send.mockResolvedValueOnce({});
     await expect(provider.uploadPart('k', 'u', 1, new Uint8Array([1]))).rejects.toThrow(/ETag/);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// S3 config from env (#1162)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe('s3StorageConfigFromEnv', () => {
+  it('defaults to MinIO-compatible settings when nothing is set', () => {
+    expect(s3StorageConfigFromEnv({})).toEqual({
+      endpoint: 'http://localhost:9000',
+      accessKeyId: '',
+      secretAccessKey: '',
+      bucket: 'lumibase-media',
+      region: 'us-east-1',
+      forcePathStyle: true,
+    });
+  });
+
+  it('reads S3_REGION for providers that verify the SigV4 region (OCI, regional AWS)', () => {
+    const cfg = s3StorageConfigFromEnv({
+      S3_ENDPOINT: 'https://ns.compat.objectstorage.us-phoenix-1.oraclecloud.com',
+      S3_ACCESS_KEY: 'ak',
+      S3_SECRET_KEY: 'sk',
+      S3_BUCKET: 'media',
+      S3_REGION: ' us-phoenix-1 ',
+    });
+    expect(cfg).toMatchObject({
+      endpoint: 'https://ns.compat.objectstorage.us-phoenix-1.oraclecloud.com',
+      accessKeyId: 'ak',
+      secretAccessKey: 'sk',
+      bucket: 'media',
+      region: 'us-phoenix-1',
+      forcePathStyle: true,
+    });
+  });
+
+  it('falls back to us-east-1 when S3_REGION is empty', () => {
+    expect(s3StorageConfigFromEnv({ S3_REGION: '' }).region).toBe('us-east-1');
+  });
+
+  it.each(['false', 'FALSE', '0', 'no', 'off'])('turns path-style off for S3_FORCE_PATH_STYLE=%s', (value) => {
+    expect(s3StorageConfigFromEnv({ S3_FORCE_PATH_STYLE: value }).forcePathStyle).toBe(false);
+  });
+
+  it.each(['true', '1', 'yes', ''])('keeps path-style on for S3_FORCE_PATH_STYLE=%s', (value) => {
+    expect(s3StorageConfigFromEnv({ S3_FORCE_PATH_STYLE: value }).forcePathStyle).toBe(true);
   });
 });

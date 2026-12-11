@@ -2,7 +2,7 @@ import Redis from 'ioredis';
 import type { RuntimeContext } from '../../interfaces';
 import { RedisCacheProvider } from './cache';
 import { NoOpEdgeCacheProvider } from './edge-cache';
-import { S3StorageProvider } from './storage';
+import { S3StorageProvider, s3StorageConfigFromEnv } from './storage';
 import { PostgresDatabaseProvider } from './database';
 import { MeiliSearchProvider } from './search';
 import { BullMQProvider } from './queue';
@@ -19,7 +19,8 @@ export {
 } from './realtime';
 export { RedisCacheProvider } from './cache';
 export { NoOpEdgeCacheProvider } from './edge-cache';
-export { S3StorageProvider } from './storage';
+export { S3StorageProvider, s3StorageConfigFromEnv, DEFAULT_S3_REGION } from './storage';
+export type { S3StorageConfig } from './storage';
 export { PostgresDatabaseProvider } from './database';
 export { MeiliSearchProvider } from './search';
 export { BullMQProvider } from './queue';
@@ -37,10 +38,7 @@ export { NodeClamdClient, clamdFromEnv } from './clamd';
 export function createDockerRuntime(env: Record<string, unknown>): RuntimeContext {
   const redisUrl = (env.REDIS_URL as string) || 'redis://localhost:6379';
   const databaseUrl = (env.DATABASE_URL as string) || '';
-  const s3Endpoint = (env.S3_ENDPOINT as string) || 'http://localhost:9000';
-  const s3AccessKey = (env.S3_ACCESS_KEY as string) || '';
-  const s3SecretKey = (env.S3_SECRET_KEY as string) || '';
-  const s3Bucket = (env.S3_BUCKET as string) || 'lumibase-media';
+  const s3Config = s3StorageConfigFromEnv(env);
   const meiliHost = (env.MEILISEARCH_HOST as string) || 'http://localhost:7700';
   const meiliKey = (env.MEILISEARCH_API_KEY as string) || undefined;
   const imgproxyUrl = (env.IMGPROXY_URL as string) || 'http://localhost:8080';
@@ -65,12 +63,7 @@ export function createDockerRuntime(env: Record<string, unknown>): RuntimeContex
     cache: new RedisCacheProvider(redis),
     rateLimiter: new RedisRateLimiter(redis),
     edgeCache: new NoOpEdgeCacheProvider(),
-    storage: new S3StorageProvider({
-      endpoint: s3Endpoint,
-      accessKeyId: s3AccessKey,
-      secretAccessKey: s3SecretKey,
-      bucket: s3Bucket,
-    }),
+    storage: new S3StorageProvider(s3Config),
     database: new PostgresDatabaseProvider(databaseUrl, (env.DATABASE_SYSTEM_URL as string) || undefined),
     search: new MeiliSearchProvider(meiliHost, meiliKey),
     queue: new BullMQProvider(redis),
@@ -78,7 +71,7 @@ export function createDockerRuntime(env: Record<string, unknown>): RuntimeContex
       imgproxyUrl,
       imgproxyKey,
       imgproxySalt,
-      `${s3Endpoint}/${s3Bucket}`,
+      `${s3Config.endpoint}/${s3Config.bucket}`,
     ),
     keys: createDockerKeyProvider(env),
     clamd: clamdFromEnv(env),

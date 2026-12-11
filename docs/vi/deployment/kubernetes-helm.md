@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 7
-lastUpdated: 2026-12-03T23:10:50.225Z
+version: 8
+lastUpdated: 2026-12-11T20:00:13.876Z
 translatedFrom: en
-sourceHash: 1545829ab107391d
+sourceHash: bf7767c3c6b7fb08
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T23:10:50.225Z
-codeVerifiedHash: 1545829ab107391d
+codeVerified: 2026-12-11T20:00:50.539Z
+codeVerifiedHash: bf7767c3c6b7fb08
 codeVerifiedClaims: 38
 ---
 
@@ -165,6 +165,7 @@ meilisearch:
 s3:
   endpoint: https://s3.eu-central-1.amazonaws.com
   bucket: lumibase-media
+  region: eu-central-1                 # S3_REGION (region ký request)
   existingSecret: lumibase-s3          # key S3_ACCESS_KEY, S3_SECRET_KEY
 podDisruptionBudget:
   enabled: true
@@ -196,7 +197,7 @@ các key của chính chart), `extraEnv` hoặc `extraEnvFrom`.
 | `database.rls`, `database.systemUrl.*` | `LUMIBASE_DB_RLS`, `DATABASE_SYSTEM_URL` |
 | `redis.*` | `REDIS_URL` |
 | `meilisearch.*` | `MEILISEARCH_HOST`, `MEILISEARCH_API_KEY` |
-| `s3.*` | `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` |
+| `s3.*` | `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_FORCE_PATH_STYLE`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` |
 | `cms.role`, `worker.enabled` | `LUMIBASE_PROCESS_ROLE` |
 | `worker.healthPort` | `LUMIBASE_WORKER_HEALTH_PORT` |
 | `migrations.mode` | `SKIP_MIGRATIONS`, `MIGRATION_MODE` (init container) |
