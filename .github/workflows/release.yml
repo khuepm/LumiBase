@@ -324,6 +324,12 @@ jobs:
         env:
           NEXT_PUBLIC_GA_ID: ${{ vars.NEXT_PUBLIC_GA_ID }}
           VITE_GA_ID: ${{ vars.VITE_GA_ID }}
+          # Cloudflare Web Analytics (#1045). Public token, cookieless beacon;
+          # read by docs (VITE_) and landing (NEXT_PUBLIC_) only. Must match
+          # pages-deploy.yml: this job deploys the same Pages projects on the same
+          # tag and finishes later, so a build without it ships no beacon.
+          VITE_CF_BEACON_TOKEN: 9c5df9a6053a4038897cb91c143cc109
+          NEXT_PUBLIC_CF_BEACON_TOKEN: 9c5df9a6053a4038897cb91c143cc109
           VITE_API_URL: ${{ vars.LUMIBASE_CMS_PRODUCTION_URL }}
           APP_NAME: ${{ matrix.app.name }}
         run: |
