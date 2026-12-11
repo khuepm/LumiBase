@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 41
-lastUpdated: 2026-12-10T18:10:48.816Z
+version: 42
+lastUpdated: 2026-12-11T20:00:12.968Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 6acc1c57a4851a39
+sourceHash: fd82899d4446628d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-10T18:10:48.816Z
-codeVerifiedHash: 6acc1c57a4851a39
+codeVerified: 2026-12-11T20:00:12.968Z
+codeVerifiedHash: fd82899d4446628d
 codeVerifiedClaims: 136
 ---
 
@@ -159,11 +159,17 @@ Với Cloudflare Workers, dùng binding `HYPERDRIVE` (xem [Binding Cloudflare](#
 | Biến | Bắt buộc | Mô tả |
 |------|----------|-------|
 | `S3_ENDPOINT` | Chỉ Docker/S3 | URL endpoint tương thích S3 (vd MinIO: `http://localhost:9000`) |
-| `S3_ACCESS_KEY_ID` | Chỉ Docker/S3 | Access key S3 |
-| `S3_SECRET_ACCESS_KEY` | Chỉ Docker/S3 | Secret key S3 |
+| `S3_ACCESS_KEY` | Chỉ Docker/S3 | Access key S3 |
+| `S3_SECRET_KEY` | Chỉ Docker/S3 | Secret key S3 |
 | `S3_BUCKET` | Chỉ Docker/S3 | Tên bucket lưu trữ (mặc định: `lumibase-media`) |
-| `S3_REGION` | ✗ | Region S3 (mặc định: `us-east-1`) |
-| `S3_PUBLIC_URL` | ✗ | Base URL công khai cho asset (vd URL CDN trỏ tới bucket) |
+| `S3_REGION` | ✗ | Region dùng để ký request (SigV4); các file compose cũng truyền nó cho imgproxy qua `IMGPROXY_S3_REGION` (mặc định: `us-east-1`) |
+| `S3_FORCE_PATH_STYLE` | ✗ | Địa chỉ kiểu path (`endpoint/bucket/key`); `false`, `0`, `no` hoặc `off` chuyển sang kiểu virtual-hosted (mặc định: `true`) |
+
+Region mặc định dùng được cho MinIO và Cloudflare R2. Provider nào kiểm tra
+region ký sẽ từ chối request ký sai region: với **OCI Object Storage** đặt
+`S3_ENDPOINT=https://<namespace>.compat.objectstorage.<oci-region>.oraclecloud.com`
+và `S3_REGION=<oci-region>` (vd `us-phoenix-1`); với **AWS S3** đặt region của
+bucket.
 
 ---
 <!-- check-parity: allow inline-code -->
@@ -447,7 +453,7 @@ Trước khi deploy lên production, xác minh:
 - [ ] `LUMIBASE_DEV_AUTH` KHÔNG được đặt `true`
 - [ ] Chỉ bật `LUMIBASE_ALLOW_ORG_SIGNUP` khi chủ động cho phép đăng ký organization
 - [ ] Credential database lưu dưới dạng secret, không nằm trong file `.env` commit vào git
-- [ ] `S3_SECRET_ACCESS_KEY` lưu dưới dạng secret
+- [ ] `S3_SECRET_KEY` lưu dưới dạng secret
 - [ ] `RESEND_API_KEY` lưu dưới dạng secret
 - [ ] CORS được cấu hình chỉ cho phép domain Studio và consumer của bạn
 - [ ] Khi dùng `LLM_PROVIDER` trả phí, các mức trần `AI_SITE_*` / `AI_PRINCIPAL_REQUESTS_PER_HOUR` khớp với mức chi bạn chấp nhận, và rate limiter dùng counter chung (`lumibase_rate_limiter_memory_fallback_total` giữ ở `0`)

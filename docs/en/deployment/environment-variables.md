@@ -1,10 +1,10 @@
 ---
-version: 41
-lastUpdated: 2026-12-10T18:10:48.816Z
+version: 42
+lastUpdated: 2026-12-11T20:00:12.968Z
 sourceLang: en
-contentHash: 6acc1c57a4851a39
-codeVerified: 2026-12-10T18:10:48.816Z
-codeVerifiedHash: 6acc1c57a4851a39
+contentHash: fd82899d4446628d
+codeVerified: 2026-12-11T20:00:12.968Z
+codeVerifiedHash: fd82899d4446628d
 codeVerifiedClaims: 136
 ---
 
@@ -152,11 +152,17 @@ For Cloudflare Workers, use the `HYPERDRIVE` binding (see [Cloudflare Bindings](
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `S3_ENDPOINT` | Docker/S3 only | S3-compatible endpoint URL (e.g., MinIO: `http://localhost:9000`) |
-| `S3_ACCESS_KEY_ID` | Docker/S3 only | S3 access key |
-| `S3_SECRET_ACCESS_KEY` | Docker/S3 only | S3 secret key |
+| `S3_ACCESS_KEY` | Docker/S3 only | S3 access key |
+| `S3_SECRET_KEY` | Docker/S3 only | S3 secret key |
 | `S3_BUCKET` | Docker/S3 only | Storage bucket name (default: `lumibase-media`) |
-| `S3_REGION` | ✗ | S3 region (default: `us-east-1`) |
-| `S3_PUBLIC_URL` | ✗ | Public base URL for assets (e.g., CDN URL pointing to the bucket) |
+| `S3_REGION` | ✗ | Region used to sign requests (SigV4); also passed to imgproxy as `IMGPROXY_S3_REGION` by the compose files (default: `us-east-1`) |
+| `S3_FORCE_PATH_STYLE` | ✗ | Path-style addressing (`endpoint/bucket/key`); `false`, `0`, `no` or `off` switches to virtual-hosted style (default: `true`) |
+
+The default region works for MinIO and Cloudflare R2. Providers that check the
+signing region reject requests signed for the wrong one: for **OCI Object
+Storage** set `S3_ENDPOINT=https://<namespace>.compat.objectstorage.<oci-region>.oraclecloud.com`
+and `S3_REGION=<oci-region>` (e.g. `us-phoenix-1`); for **AWS S3** set the
+bucket's region.
 
 ---
 
@@ -429,7 +435,7 @@ Before deploying to production, verify:
 - [ ] `LUMIBASE_DEV_AUTH` is NOT set to `true`
 - [ ] `LUMIBASE_ALLOW_ORG_SIGNUP` is enabled only when organization signup is intended
 - [ ] Database credentials are stored as secrets, not in `.env` files committed to git
-- [ ] `S3_SECRET_ACCESS_KEY` is stored as a secret
+- [ ] `S3_SECRET_KEY` is stored as a secret
 - [ ] `RESEND_API_KEY` is stored as a secret
 - [ ] CORS is configured to allow only your Studio and consumer domains
 - [ ] With a paid `LLM_PROVIDER`, the `AI_SITE_*` / `AI_PRINCIPAL_REQUESTS_PER_HOUR` ceilings match the spend you accept, and the rate limiters use a shared counter (`lumibase_rate_limiter_memory_fallback_total` stays at `0`)
