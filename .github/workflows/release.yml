@@ -217,7 +217,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
       # v1 release criteria §3: the release itself must smoke-test the CF
-      # target, not rely on the separate deploy-cms.yml workflow. Asserts the
+      # target; there is no separate non-production deploy workflow. Asserts the
       # production Worker is healthy AND actually serves the version being
       # released (with-build-metadata injects it at deploy time).
       - name: Verify Worker deployment health
