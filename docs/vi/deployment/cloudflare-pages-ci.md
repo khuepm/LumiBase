@@ -1,19 +1,19 @@
 ---
-version: 5
-lastUpdated: 2026-11-29T02:35:47.321Z
+version: 6
+lastUpdated: 2026-12-12T17:22:53.327Z
 sourceLang: en
 translatedFrom: en
-sourceHash: bbfdba8cfa5eb305
+sourceHash: 6bd6d7063667cc36
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T02:35:47.321Z
-codeVerifiedHash: bbfdba8cfa5eb305
+codeVerified: 2026-12-12T17:22:53.327Z
+codeVerifiedHash: 6bd6d7063667cc36
 codeVerifiedClaims: 12
 ---
 
 # Thiết lập deploy Cloudflare Pages qua CI
 
-Các workflow `pages-deploy.yml` (cùng `deploy-cms.yml`, `release.yml`) deploy lên
+Các workflow `pages-deploy.yml` (cùng `release.yml`) deploy lên
 Cloudflare ở mỗi tag `vX.Y.Z`. Chúng **bỏ qua bước deploy trong im lặng** khi
 thiếu secret cần thiết:
 

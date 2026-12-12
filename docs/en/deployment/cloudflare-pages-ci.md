@@ -1,16 +1,16 @@
 ---
-version: 5
-lastUpdated: 2026-11-29T02:35:47.321Z
+version: 6
+lastUpdated: 2026-12-12T17:22:53.327Z
 sourceLang: en
-contentHash: bbfdba8cfa5eb305
-codeVerified: 2026-11-29T02:35:47.321Z
-codeVerifiedHash: bbfdba8cfa5eb305
+contentHash: 6bd6d7063667cc36
+codeVerified: 2026-12-12T17:22:53.327Z
+codeVerifiedHash: 6bd6d7063667cc36
 codeVerifiedClaims: 12
 ---
 
 # Cloudflare Pages CI Deployment Setup
 
-The `pages-deploy.yml` (and `deploy-cms.yml`, `release.yml`) workflows deploy to
+The `pages-deploy.yml` (and `release.yml`) workflows deploy to
 Cloudflare on every `vX.Y.Z` tag. They **silently skip** the deploy step when the
 required secrets are missing:
 
