@@ -1,10 +1,10 @@
 ---
-version: 5
-lastUpdated: 2026-11-15T08:51:17.806Z
+version: 6
+lastUpdated: 2026-12-12T11:11:27.271Z
 sourceLang: en
-contentHash: 4ceb3ca031f5fcc3
-codeVerified: 2026-11-15T08:51:17.806Z
-codeVerifiedHash: 4ceb3ca031f5fcc3
+contentHash: 03a35e280fb220f1
+codeVerified: 2026-12-12T11:11:27.271Z
+codeVerifiedHash: 03a35e280fb220f1
 codeVerifiedClaims: 10
 ---
 
@@ -119,3 +119,4 @@ Secrets such as `JWT_SECRET`, Cloudflare Access values and database credentials 
 See [Cloudflare deployment](./cloudflare.md) for the detailed Worker and Pages commands.
 See [Private admin path](./private-admin-path.md) for the production no-redirect policy that keeps the Studio entry point secret.
 See [Multi-tenant deployment topologies](./multi-tenant-topologies.md) for how to lay out cells, databases and domains when one deployment serves many tenants.
+See [Environments](./environments.md) for what local, development, staging and production are each for, and how a version moves between them.
