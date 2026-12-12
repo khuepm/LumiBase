@@ -1,0 +1,17 @@
+{
+  "intentComposer": {
+    "collections": {
+      "loading": "Loading collections…",
+      "failed": "Collections could not be loaded. Type the collection name, or try again.",
+      "empty": "This site has no collections yet. An intent needs one.",
+      "noPermission": "This site has no collections yet, and your role cannot create them. Ask an administrator to create one or to give you access to the schema.",
+      "permissionFailed": "This site has no collections yet, and your permissions could not be checked.",
+      "create": "Create a collection",
+      "retry": "Try again"
+    },
+    "createPanel": {
+      "reason": "An intent needs a collection, and this site has none yet. Create one to continue.",
+      "close": "Close create collection"
+    }
+  }
+}
