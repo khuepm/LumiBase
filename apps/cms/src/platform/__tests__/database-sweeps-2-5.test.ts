@@ -90,7 +90,7 @@ describe('retrieval indexer', () => {
     const own = await indexer.forSite!('site-a');
     await own.policyFor('site-a');
     await own.embeddingCache!.prune('site-a', 'posts', 'item-1', []);
-    await own.vectorStore!.removeItem({ siteId: 'site-a', collection: 'posts', id: 'item-1' } as never);
+    await own.vectorStore!.removeItem('site-a', 'posts', 'item-1');
     expect(log.length).toBeGreaterThan(0);
     expect(new Set(log.map((s) => s.database))).toEqual(new Set(['db-a']));
     expect(isDatabaseUnavailableError(await indexer.forSite!('site-down').catch((e: unknown) => e))).toBe(true);

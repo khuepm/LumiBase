@@ -48,7 +48,7 @@ describe('sessionDatabases (#1110)', () => {
   it('with one: the default, the current site, memberships and organization sites, each database once', async () => {
     const log: Statement[] = [];
     const handles = Object.fromEntries(['site-now', 'site-a', 'site-b'].map((id) => [id, recordingDatabase(log, `db-${id}`, { system: true })]));
-    registerPlatformSeams({ database: { resolve: (_ctx, { siteId }) => handles[siteId] ?? 'default' } });
+    registerPlatformSeams({ database: { resolve: (_ctx, { siteId }) => (siteId ? handles[siteId] : undefined) ?? 'default' } });
     expect((await run(log)).revokedOn).toEqual(['default', 'db-site-now', 'db-site-a', 'db-site-b']);
   });
 
