@@ -6,7 +6,7 @@
  * Overlap-safe without a leader lock: `beginRebuild` grants one rebuild per site
  * and adds are idempotent.
  */
-import { and, asc, count, eq, gt, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gt, ne, or, sql, type SQL } from 'drizzle-orm';
 import { users, userSites, type Database } from '@lumibase/database';
 import type { MembershipFilterInfo, MembershipFilterProvider, RuntimeContext } from '@lumibase/runtime';
 import { formatSafeError } from '@lumibase/contracts/utils';
@@ -46,7 +46,10 @@ function needsRebuild(
   return info.fillRatio > 0.5 && capacityFor(members, config) > info.capacity;
 }
 
-/** Keyset scan of a site's member keys, in pages. */
+/**
+ * Keyset scan of a site's member keys, in pages. Deleting an account keeps its
+ * row, address and memberships; it is final, so its key is left out.
+ */
 async function* memberKeys(
   db: Database,
   siteId: string,
@@ -59,7 +62,7 @@ async function* memberKeys(
       .select({ id: userSites.userId, key: users.emailCanonical, email: users.email })
       .from(userSites)
       .innerJoin(users, eq(users.id, userSites.userId))
-      .where(and(eq(userSites.siteId, siteId), gt(userSites.userId, cursor), changed))
+      .where(and(eq(userSites.siteId, siteId), ne(users.status, 'deleted'), gt(userSites.userId, cursor), changed))
       .orderBy(asc(userSites.userId))
       .limit(PAGE);
     if (rows.length > 0) yield rows.map((row) => row.key ?? canonicalEmail(row.email, mode));
@@ -136,8 +139,10 @@ export async function sweepAccountFilters(deps: {
   const mode = await loadEmailIdentityMode(db);
   // Cross-site by design: this is the instance's maintenance job. Every read below is per site.
   const sites = await db
-    .select({ siteId: userSites.siteId, members: count() })
+    // A filtered count, so a site whose last member was deleted is still rebuilt.
+    .select({ siteId: userSites.siteId, members: sql<number>`count(*) filter (where ${users.status} <> 'deleted')::int` })
     .from(userSites)
+    .innerJoin(users, eq(users.id, userSites.userId))
     .groupBy(userSites.siteId);
 
   let maxFill = 0;

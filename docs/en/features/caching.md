@@ -1,12 +1,12 @@
 ---
 title: Caching
 description: Edge HTTP cache, application CacheProvider, and cache-penetration defences
-version: 14
-lastUpdated: 2026-12-12T16:36:22.876Z
+version: 15
+lastUpdated: 2026-12-12T19:06:15.684Z
 sourceLang: en
-contentHash: a9de1e26fa76f55a
-codeVerified: 2026-12-12T16:36:22.876Z
-codeVerifiedHash: a9de1e26fa76f55a
+contentHash: 8cba38fa1fe623f9
+codeVerified: 2026-12-12T19:06:15.684Z
+codeVerifiedHash: 8cba38fa1fe623f9
 codeVerifiedClaims: 24
 ---
 
@@ -184,6 +184,8 @@ This saves work only when most checked addresses are **not** members, such as sc
 **When the filter is not used.** The database answers every address when the feature is off, the backend is missing or failing, no filter is built yet, the instance's email identity mode changed since the build, or the hourly sweep has not synced the filter for 3 hours. `meta.source` in the response says which path answered.
 
 **How it stays current.** Requests that add a member or change an address update the filter after the database commit. An hourly sweep (`sweepAccountFilters`; minute 37 on Docker, the hourly Cron Trigger on Workers) adds anything that was missed, and rebuilds the filter when it is missing, older than `LUMIBASE_ACCOUNT_FILTER_REBUILD_HOURS`, or too full. A rebuild fills a new filter beside the live one, writes new members to both, then swaps. If an update fails, for example during a Redis outage, that member can read as absent until the next sweep, so treat the result as a screening aid. Account creation is still guarded by the unique indexes.
+
+**Deleted accounts and removed members.** They read as absent at once, because every hit is confirmed in the database. A Bloom filter cannot drop a single address, so theirs stay in it, costing a lookup when checked, until the next rebuild leaves them out.
 
 **Sizing.** A filter is sized for twice the site's membership at build time, up to `LUMIBASE_ACCOUNT_FILTER_CAPACITY`. At 1% it needs about 9.6 bits per member: 10 million members take about 12 MB. Measured at 10 million members with a 1% target: 1.01% false positives on the Durable Object adapter and 0.50% on Redis 8, with no false negatives.
 

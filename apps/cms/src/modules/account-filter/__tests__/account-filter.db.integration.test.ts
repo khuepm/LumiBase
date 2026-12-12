@@ -152,7 +152,7 @@ describe.skipIf(!hasDbIntegrationUrl)('account filter — DB integration', () =>
     expect(await check([at('joined-mid-rebuild'), at('a')])).toEqual({ exists: [true, true], source: 'filter' });
   });
 
-  it('reports removed members and deleted accounts as absent, and drops removed ones on rebuild', async () => {
+  it('reports removed members and deleted accounts as absent, and drops both on rebuild', async () => {
     const removed = await member('removed');
     const deleted = await member('deleted');
     await member('stays');
@@ -162,10 +162,21 @@ describe.skipIf(!hasDbIntegrationUrl)('account filter — DB integration', () =>
     expect((await check([at('removed'), at('deleted')])).exists).toEqual([false, false]);
 
     const key = accountFilterKey(SITE);
-    expect((await filter.mightContain(key, [at('removed')]))?.mightContain).toEqual([true]);
+    expect((await filter.mightContain(key, [at('removed'), at('deleted')]))?.mightContain).toEqual([true, true]);
     clock.now += 25 * HOUR;
     await sweep();
-    expect((await filter.mightContain(key, [at('removed'), at('stays')]))?.mightContain).toEqual([false, true]);
+    expect((await filter.mightContain(key, [at('removed'), at('deleted'), at('stays')]))?.mightContain)
+      .toEqual([false, false, true]);
+  });
+
+  it('still rebuilds a site whose only member was deleted', async () => {
+    const id = await member('only');
+    await sweep();
+    await db.update(users).set({ status: 'deleted', updatedAt: new Date() }).where(eq(users.id, id));
+    clock.now += 25 * HOUR;
+    await sweep();
+    expect(await check([at('only')])).toEqual({ exists: [false], source: 'filter' });
+    expect((await filter.mightContain(accountFilterKey(SITE), [at('only')]))?.mightContain).toEqual([false]);
   });
 
   it('ignores a filter built under another email identity mode until it is rebuilt', async () => {
