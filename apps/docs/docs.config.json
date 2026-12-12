@@ -109,6 +109,7 @@
           "deployment/static-export-cloudflare-pages",
           "deployment/kubernetes-helm",
           "deployment/google-cloud-vm",
+          "deployment/environments",
           "deployment/environment-variables",
           "deployment/local-development"
         ]
