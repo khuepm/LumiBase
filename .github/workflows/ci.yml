@@ -265,9 +265,21 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # Redis with the Bloom commands, for the membership filter adapter (#1183).
+      # The main service stays on 7, which lacks them, as the Compose file does.
+      redis-bloom:
+        image: redis:8
+        ports:
+          - 6380:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       DATABASE_URL: postgresql://lumibase:lumibase_ci@localhost:5432/lumibase
       REDIS_URL: redis://localhost:6379
+      REDIS_BLOOM_URL: redis://localhost:6380
       LUMIBASE_RUNTIME: docker
       LUMIBASE_ENV: development
       # Non-secret CI-only signing key — several auth suites read it off c.env.

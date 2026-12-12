@@ -1,5 +1,6 @@
 import type { RuntimeContext } from '../../interfaces';
 import { CloudflareCacheProvider, type KVNamespace } from './cache';
+import { CloudflareMembershipFilter } from './membership-filter';
 import { CloudflareEdgeCacheProvider } from './edge-cache';
 import { CloudflareStorageProvider, type R2Bucket } from './storage';
 import { CloudflareDatabaseProvider, type Hyperdrive } from './database';
@@ -14,6 +15,7 @@ import { MemoryRateLimiter } from '../../memory-rate-limiter';
 export { CloudflareRealtimeProvider } from './realtime';
 export { CloudflareCacheProvider } from './cache';
 export { CloudflareEdgeCacheProvider } from './edge-cache';
+export { CloudflareMembershipFilter } from './membership-filter';
 export { CloudflarePageviewCounter } from './counter';
 export { CloudflareStorageProvider } from './storage';
 export { CloudflareDatabaseProvider } from './database';
@@ -58,6 +60,8 @@ interface CloudflareEnv {
   SITE_ROOM?: DurableObjectNamespaceLike;
   /** PageviewCounter Durable Object namespace — atomic hot-counter/HLL backend. */
   PAGEVIEW_COUNTER?: DurableObjectNamespaceLike;
+  /** MembershipFilter Durable Object namespace — Bloom filter bits (#1183). */
+  MEMBERSHIP_FILTER?: DurableObjectNamespaceLike;
 }
 
 /**
@@ -144,6 +148,9 @@ export function createCloudflareRuntime(env: Record<string, unknown>): RuntimeCo
     media: new CloudflareMediaProcessor(cfEnv.MEDIA_BASE_URL ?? ''),
     keys: createCloudflareKeyProvider(env),
     realtime: new CloudflareRealtimeProvider(cfEnv.SITE_ROOM),
+    ...(cfEnv.MEMBERSHIP_FILTER
+      ? { membershipFilter: new CloudflareMembershipFilter(cfEnv.MEMBERSHIP_FILTER) }
+      : {}),
     runtime: 'cloudflare',
   };
 }

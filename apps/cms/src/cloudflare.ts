@@ -280,3 +280,4 @@ export default Sentry.withSentry(
 // this export to exist in the compiled worker bundle.
 export { SiteRoom } from './realtime/site-room';
 export { PageviewCounter } from './pageviews/counter-do';
+export { MembershipFilter } from './membership-filter/filter-do';

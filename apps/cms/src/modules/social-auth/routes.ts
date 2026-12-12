@@ -30,6 +30,7 @@
  */
 
 import { Hono, type Context } from 'hono';
+import { noteRequestMembers } from '../account-filter/service';
 import type { AppEnv } from '../../env';
 import { AuditLogger } from '../audit/logger';
 import { extractClientIp } from '../login-guard/ip-extract';
@@ -304,6 +305,7 @@ socialAuthRouter.post('/exchange', async (c) => {
     const record = await redeem(c, 'login');
     provider = record.provider;
     const outcome = await resolveSocialLogin(identityRepo(c), { siteId: c.get('siteId'), profile: record.profile });
+    await noteRequestMembers(c, [outcome.user.id]);
     const event =
       outcome.via === 'created' ? 'social_account_created' : outcome.via === 'linked' ? 'social_identity_linked' : 'social_login';
     await audit(c, event, { provider, userId: outcome.user.id, via: outcome.via, automatic: outcome.via === 'linked' }, outcome.user.email);

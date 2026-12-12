@@ -1,6 +1,7 @@
 import Redis from 'ioredis';
 import type { RuntimeContext } from '../../interfaces';
 import { RedisCacheProvider } from './cache';
+import { RedisMembershipFilter } from './membership-filter';
 import { NoOpEdgeCacheProvider } from './edge-cache';
 import { S3StorageProvider, s3StorageConfigFromEnv } from './storage';
 import { PostgresDatabaseProvider } from './database';
@@ -18,6 +19,7 @@ export {
   getSharedRealtimeHub,
 } from './realtime';
 export { RedisCacheProvider } from './cache';
+export { RedisMembershipFilter } from './membership-filter';
 export { NoOpEdgeCacheProvider } from './edge-cache';
 export { S3StorageProvider, s3StorageConfigFromEnv, DEFAULT_S3_REGION } from './storage';
 export type { S3StorageConfig } from './storage';
@@ -76,6 +78,8 @@ export function createDockerRuntime(env: Record<string, unknown>): RuntimeContex
     keys: createDockerKeyProvider(env),
     clamd: clamdFromEnv(env),
     realtime: new DockerRealtimeProvider(getSharedRealtimeHub()),
+    // Reports itself unavailable on a Redis without the Bloom commands (Redis 7).
+    membershipFilter: new RedisMembershipFilter(redis),
     runtime: 'docker',
   };
 }

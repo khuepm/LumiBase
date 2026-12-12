@@ -33,7 +33,7 @@ async function bundle(entry: string, options: Parameters<typeof build>[0]): Prom
 }
 
 describe('a wrapping entry composes with both runtimes', () => {
-  it('Workers: bundles the handler, both Durable Objects and the registration', async () => {
+  it('Workers: bundles the handler, every Durable Object and the registration', async () => {
     const out = await bundle(src('platform/__tests__/fixtures/composed-worker-entry.ts'), {
       // An approximation of wrangler's bundling, close enough to prove the
       // module graph composes: Node built-ins stay external (`nodejs_compat`),
@@ -50,6 +50,7 @@ describe('a wrapping entry composes with both runtimes', () => {
     expect(out).toContain(STUB_MARKER);
     expect(out).toMatch(/export\s*\{[^}]*\bSiteRoom\b[^}]*\}/);
     expect(out).toMatch(/export\s*\{[^}]*\bPageviewCounter\b[^}]*\}/);
+    expect(out).toMatch(/export\s*\{[^}]*\bMembershipFilter\b[^}]*\}/);
     expect(out).toMatch(/export\s*\{[^}]*\bas default\b[^}]*\}/);
     // The Docker adapters must stay out of a wrapped Worker exactly as they
     // stay out of the stock one (scripts/check-worker-bundle.mjs).

@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 78
-lastUpdated: 2026-12-10T18:31:29.591Z
+version: 79
+lastUpdated: 2026-12-12T16:36:23.297Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 7546235628be8515
+sourceHash: ad845a3b5cc7925e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-10T18:31:29.591Z
-codeVerifiedHash: 7546235628be8515
-codeVerifiedClaims: 854
+codeVerified: 2026-12-12T16:36:23.297Z
+codeVerifiedHash: ad845a3b5cc7925e
+codeVerifiedClaims: 856
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -424,6 +424,32 @@ Mỗi thay đổi được áp dụng đều ghi một audit event (`email_ident
 - `POST /api/v1/admin/security/unlock-user`, `/admin/security/recover` và
   `/admin/security/forgot-path` resolve tài khoản theo mode của instance giống
   như login.
+
+### Kiểm tra tài khoản tồn tại
+
+| Phương thức | Đường dẫn | Auth | Mô tả |
+|--------|------|------|-------------|
+| `POST` | `/api/v1/admin/account-existence/check` | bootstrap admin | Địa chỉ nào trong 1 đến 1000 địa chỉ thuộc về một thành viên của site đang chọn — body `{ emails: string[] }` |
+
+```jsonc
+// POST /api/v1/admin/account-existence/check  { "emails": ["a@example.com", "b@example.com"] }  →  200
+{ "data": [{ "email": "a@example.com", "exists": true },
+           { "email": "b@example.com", "exists": false }],
+  "meta": { "source": "filter" } }
+```
+
+- Kết quả giữ đúng thứ tự trong request. Địa chỉ được so khớp theo chế độ định
+  danh email của instance, và tài khoản đã xoá được tính là không tồn tại. Tài
+  khoản chỉ thuộc site khác được báo là không tồn tại.
+- `meta.source` là `filter` khi [account filter](../features/caching.md#account-filter)
+  trả lời các địa chỉ không tồn tại, và là `database` khi mọi địa chỉ đều được
+  tra trong database.
+- Câu trả lời tiết lộ ai có tài khoản, nên chỉ bootstrap admin đăng nhập với tư
+  cách người dùng mới gọi được, không bao giờ là API key (`403 FORBIDDEN`). Giới
+  hạn 60 request mỗi phút (`429 RATE_LIMITED`) và từ chối bằng
+  `503 RATE_LIMIT_UNAVAILABLE` khi bộ giới hạn ngừng hoạt động.
+- Mỗi lần gọi ghi một audit event `account_existence_checked` chỉ có số lượng,
+  không có địa chỉ.
 
 ### Xác thực External JWT
 

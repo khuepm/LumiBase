@@ -26,6 +26,8 @@ import { inviteRefusalMessage, inviteUserToSite } from '../modules/email-identit
 export interface AccessServiceDeps {
   db: Database;
   siteId: string;
+  /** Called after a new membership has committed (account filter, #1183). */
+  onMember?: (userId: string) => Promise<void>;
   /** Acting principal, recorded as createdBy/rotatedBy/revokedBy on API keys. */
   userId?: string | null;
   /**
@@ -196,6 +198,7 @@ export class AccessService {
     if (!invited.ok) {
       throw new Error(`${invited.code}: ${inviteRefusalMessage(invited.code)}`);
     }
+    await this.deps.onMember?.(invited.user.id);
     if (input.roleId) await this.bumpPermissions();
     return invited.user;
   }
