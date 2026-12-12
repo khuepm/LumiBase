@@ -30,7 +30,6 @@ import { ConnectionStatusDot } from '@/components/connection-status-dot';
 import { MissionControlBadge, ModuleNavItem, type ModuleDef } from '@/components/module-nav-item';
 import { SearchPalette } from '@/components/search-palette';
 import { ACTIVE_SITE_EVENT, clearActiveToken, getApiClient, hasActiveToken, logout } from '@/lib/api';
-import { loadExtensions, reloadExtensions } from '@/lib/extension-loader';
 import { VersionInfoFooter } from '@/components/version-info-footer';
 import { SiteLanguageSync } from '@/components/site-language';
 import { UiLanguagePicker } from '@/components/ui-language-picker';
@@ -156,8 +155,11 @@ export function AppShell({ children }: AppShellProps) {
     : null;
   useEffect(() => {
     if (canReadExtensions === null) return;
-    void loadExtensions({ readAllowed: canReadExtensions });
-    const onSiteChange = () => void reloadExtensions();
+    // Imported on demand: the loader (signature and intent code included)
+    // stays out of the initial chunk.
+    const loader = import('@/lib/extension-loader');
+    void loader.then((m) => m.loadExtensions({ readAllowed: canReadExtensions }));
+    const onSiteChange = () => void loader.then((m) => m.reloadExtensions());
     window.addEventListener(ACTIVE_SITE_EVENT, onSiteChange);
     return () => window.removeEventListener(ACTIVE_SITE_EVENT, onSiteChange);
   }, [canReadExtensions]);
