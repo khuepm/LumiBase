@@ -14,7 +14,7 @@ import { hashShareToken, siteBoundShareToken } from '../services/share-service';
 import { connectDbIntegration, dbIntegrationUrl, hasDbIntegrationUrl } from './helpers/db-harness';
 
 /**
- * Database resolver seam (#1110, B246) — public share links against two REAL
+ * Database resolver seam (#1110, B250) — public share links against two REAL
  * Postgres databases with the full schema, through the real route, `withDb`
  * and `ShareService`.
  *

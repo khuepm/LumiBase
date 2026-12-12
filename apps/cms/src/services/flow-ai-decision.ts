@@ -47,7 +47,8 @@ import {
   type DecisionQuotaEnv,
   type DecisionSiteSettings,
 } from './decision-governance';
-import { createDecisionProvider, type DecisionAnswer, type DecisionProviderEnv } from './decision-provider';
+import type { DecisionAnswer, DecisionProviderEnv } from './decision-provider';
+import { backgroundAiScope, resolveDecisionProvider } from './ai-provider-resolution';
 import { EffectiveCapabilityService, type AuthenticatedPrincipalRef } from './effective-capability-service';
 import type { FlowNode, FlowRunContext } from './flow-service';
 import { resolvePrincipalCapabilities, type GovernedCapabilityResolution } from './governed-capabilities';
@@ -187,7 +188,9 @@ export function aiDecisionRuntimeFromEnv(env: Record<string, unknown>): AiDecisi
             async () => {
               if (!cache) throw new Error('ai:decision has no cache for quota accounting');
               return {
-                configured: createDecisionProvider(providerEnv),
+                configured: await resolveDecisionProvider(backgroundAiScope({
+                  runtime: { cache }, env: providerEnv as unknown as Record<string, unknown>, siteId, db,
+                })),
                 // Re-read at call time: the kill switch applies up to the provider call.
                 settings: await readDecisionSettings(db, siteId),
                 quota: decisionQuotaFromEnv(providerEnv),

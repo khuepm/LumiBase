@@ -15,7 +15,7 @@ let close: () => void;
 let port: number;
 
 async function ticket(payload: Record<string, unknown>): Promise<string> {
-  return new SignJWT(payload)
+  return new SignJWT({ typ: 'realtime', ...payload })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
     .setExpirationTime('1m')

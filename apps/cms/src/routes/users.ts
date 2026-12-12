@@ -20,6 +20,7 @@ import {
   type GrantAction,
 } from '../services/auth/realm-access';
 import { bumpPermissionVersion } from '../services/permission-invalidation';
+import { removeSiteMembership } from '../services/site-membership-removal';
 import {
   checkMemberChange,
   delegationTier,
@@ -308,9 +309,8 @@ usersRouter.delete('/:id', async (c) => {
   const refusal = await checkMemberChange(c, { targetUserId: id });
   if (refusal) return refuse(c, refusal);
 
-  const [row] = await db.delete(userSites)
-    .where(and(eq(userSites.siteId, siteId), eq(userSites.userId, id)))
-    .returning();
+  // Records the removal so external-JWT JIT cannot re-create the membership.
+  const row = await removeSiteMembership(db, siteId, id, c.get('auth')?.userId ?? null);
 
   if (!row) {
     return c.json({ errors: [{ code: 'NOT_FOUND' }] }, 404);

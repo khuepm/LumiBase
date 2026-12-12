@@ -22,6 +22,7 @@ import type { DamSettings } from './dam-settings';
 import type { FileContentPatch, FileRecord, FileRepository, FileVersionRecord } from './file-repository';
 import { fileUsage, type FileUsageReport, type FileUsageSource } from './file-usage';
 import { extractMediaMetadata, metadataSearchText, type ExtractedMetadata } from './media-metadata';
+import { filesKeyPrefix } from './upload-token';
 
 export class FileAssetError extends Error {
   constructor(
@@ -115,6 +116,12 @@ export interface FileAssetServiceDeps {
   settings: DamSettings;
   usage?: FileUsageSource;
   now?: () => Date;
+  /**
+   * A key this site borrowed from another one (a Content Environment's fork
+   * copy keeps its origin's object, #853 Req 3.2): never deleted or
+   * overwritten here. A replace writes the new bytes under a key of this site.
+   */
+  borrowedObject?: (key: string) => Promise<boolean>;
 }
 
 export class FileAssetService {
@@ -189,6 +196,11 @@ export class FileAssetService {
 
     const ingest = await ingestBytes(input.bytes, { extractMetadata: settings.extractMetadata });
 
+    // A borrowed object (environment fork copy) is not ours to overwrite: the
+    // replacement goes under a fresh key of this site, the origin keeps its bytes.
+    const borrowed = (await this.deps.borrowedObject?.(current.filenameDisk)) === true;
+    const liveKey = borrowed ? `${filesKeyPrefix(this.siteId)}${this.now().getTime()}_${current.id}` : current.filenameDisk;
+
     // 1. Archive the live bytes (when there is history to keep and bytes exist).
     let archived: string | null = null;
     if (settings.versionRetentionDays > 0) {
@@ -216,6 +228,7 @@ export class FileAssetService {
         filenameDownload: input.filename ?? current.filenameDownload,
         metadata: mergeEmbeddedMetadata(current.metadata, ingest.embedded),
         scanStatus: this.initialScanStatus(),
+        ...(borrowed ? { filenameDisk: liveKey } : {}),
       },
       current.version,
     );
@@ -245,7 +258,7 @@ export class FileAssetService {
 
     // 4. Write the new bytes over the live key; roll the row back on failure.
     try {
-      await storage.put(current.filenameDisk, Buffer.from(input.bytes), {
+      await storage.put(liveKey, Buffer.from(input.bytes), {
         contentType: input.mime,
         contentHash: ingest.contentHash.slice(0, 32),
       });
@@ -263,6 +276,7 @@ export class FileAssetService {
             filenameDownload: current.filenameDownload,
             metadata: current.metadata as Record<string, unknown>,
             scanStatus: current.scanStatus,
+            ...(borrowed ? { filenameDisk: current.filenameDisk } : {}),
           },
           nextVersion,
         )
@@ -355,6 +369,7 @@ export class FileAssetService {
     // Object cleanup after the row is gone; a failure leaves an orphan object,
     // never a row pointing at missing bytes.
     for (const key of [file.filenameDisk, ...versions.map((v) => v.filenameDisk)]) {
+      if ((await this.deps.borrowedObject?.(key).catch(() => true)) === true) continue;
       await this.deps.storage.delete(key).catch(() => undefined);
     }
     return { file: removed, usage, removedVersions: versions.length };

@@ -22,7 +22,7 @@ import { sharePublicRouter } from '../routes/shares';
 import { shareTokenSite, siteBoundShareToken } from '../services/share-service';
 
 /**
- * B246 (#1110): the two paths that learn their site after the request starts
+ * B250 (#1110): the two paths that learn their site after the request starts
  * — public share links (site from the token / share row) and cross-site
  * backend templates (source site from the template reference) — resolve that
  * site's database before running on it, fail closed, and never fall back to
@@ -73,7 +73,7 @@ function shareApp(runtimeDb: RecordingDatabase) {
 
 const PLAIN_TOKEN = 'a'.repeat(64);
 
-describe('B246 — site-bound share tokens', () => {
+describe('B250 — site-bound share tokens', () => {
   it('round-trip any site id, including ids that are not URL-safe', () => {
     for (const siteId of ['site-a', 'site_1', 'acme.example', 'sité/ü', 'x'.repeat(100)]) {
       const token = siteBoundShareToken(siteId);
@@ -93,7 +93,7 @@ describe('B246 — site-bound share tokens', () => {
   });
 });
 
-describe('B246 — public share read', () => {
+describe('B250 — public share read', () => {
   let log: Statement[];
 
   beforeEach(() => {
@@ -193,7 +193,7 @@ describe('B246 — public share read', () => {
   });
 });
 
-describe('B246 — cross-site backend template source', () => {
+describe('B250 — cross-site backend template source', () => {
   let log: Statement[];
 
   beforeEach(() => {

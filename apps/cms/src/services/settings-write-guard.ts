@@ -1,0 +1,48 @@
+/**
+ * One rule for every writer of the generic settings store (`POST /settings`,
+ * the `upsertSetting` / `deleteSetting` agent skills via ConfigService, and
+ * `POST /admin/restore`): platform-owned keys are refused, and a key that
+ * tightens a platform limit may never raise it (#853 security hardening).
+ */
+
+import {
+  checkLimitSettingWrite,
+  DEFAULT_ENVIRONMENT_LIMITS,
+  type EnvironmentLimits,
+} from './environments/limits';
+
+/**
+ * Keys owned by the platform, not by the site admin. `environment.origin`
+ * marks a Content Environment's child site (#853); the side-effect guards read
+ * it, so removing or forging it through this store must not be possible.
+ */
+export function isReservedSettingKey(key: string): boolean {
+  return key === 'environment' || key.startsWith('environment.');
+}
+
+export type SettingWriteErrorCode = 'SETTING_RESERVED' | 'SETTING_LIMIT_EXCEEDS_PLATFORM';
+
+export class SettingWriteError extends Error {
+  constructor(
+    readonly code: SettingWriteErrorCode,
+    message: string,
+    readonly status: 400 | 403,
+  ) {
+    super(message);
+    this.name = 'SettingWriteError';
+  }
+}
+
+/** Throws {@link SettingWriteError} when `key` may not be written (or deleted, `value` omitted). */
+export function assertSettingWritable(
+  key: string,
+  value: unknown,
+  opts: { deleting?: boolean; limits?: EnvironmentLimits } = {},
+): void {
+  if (isReservedSettingKey(key)) {
+    throw new SettingWriteError('SETTING_RESERVED', 'This settings key is managed by the platform.', 403);
+  }
+  if (opts.deleting) return; // Removing a tightening only falls back to the platform ceiling.
+  const problem = checkLimitSettingWrite(key, value, opts.limits ?? DEFAULT_ENVIRONMENT_LIMITS);
+  if (problem) throw new SettingWriteError('SETTING_LIMIT_EXCEEDS_PLATFORM', problem, 400);
+}

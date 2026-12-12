@@ -4,7 +4,13 @@ import type { Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { IntentService, IntentServiceError, intentInputSchema } from '../services/intent-service';
-import { createConfiguredLLMProvider } from '../services/llm-provider';
+import type { ConfiguredLLM } from '../services/llm-provider';
+import { aiScopeFor, resolveBudgetedConfiguredLLM } from '../services/ai-provider-resolution';
+import {
+  generationBudgetForRequest,
+  generationQuotaResponse,
+  GenerationQuotaError,
+} from '../services/generation-quota';
 
 /**
  * Content intent (SLO) API — /api/v1/agent/intents.
@@ -22,12 +28,13 @@ const compileSchema = z.object({
   collection: z.string().min(1).max(120),
 });
 
-function service(c: Context<AppEnv>) {
+/** `llm` is resolved only by the route that generates (`/compile`). */
+function service(c: Context<AppEnv>, llm: ConfiguredLLM | null = null) {
   return new IntentService({
     db: c.get('db'),
     siteId: c.get('siteId'),
     userId: c.get('auth').userId ?? null,
-    llm: createConfiguredLLMProvider(c.env as unknown as Record<string, string | undefined>),
+    llm,
   });
 }
 
@@ -44,6 +51,7 @@ function forbidden(c: Context<AppEnv>) {
 }
 
 function handleError(c: Context<AppEnv>, err: unknown) {
+  if (err instanceof GenerationQuotaError) return generationQuotaResponse(c, err);
   if (err instanceof IntentServiceError) {
     return c.json({ errors: [{ code: err.code, message: err.message }] }, err.status as 400);
   }
@@ -202,7 +210,7 @@ intentsRouter.post('/compile', async (c) => {
   const parsed = compileSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return handleError(c, parsed.error);
   try {
-    const data = await service(c).compile(parsed.data.description, parsed.data.collection);
+    const data = await service(c, await resolveBudgetedConfiguredLLM(aiScopeFor(c), generationBudgetForRequest(c))).compile(parsed.data.description, parsed.data.collection);
     return c.json({ data });
   } catch (err) {
     return handleError(c, err);

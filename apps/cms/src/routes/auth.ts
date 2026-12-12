@@ -22,6 +22,7 @@ import {
   rotateRefreshToken,
   revokeRefreshToken,
   revokeAllRefreshTokens,
+  revokeAllRefreshTokensEverywhere,
   refreshCookieSettings,
   refreshCsrfOk,
   REFRESH_CSRF_HEADER,
@@ -42,7 +43,12 @@ import {
   isResetTokenStale,
 } from '../services/auth/password-reset';
 import { sendVerificationEmail } from '../modules/email/verify-email';
-import { sendPasswordResetEmail } from '../modules/email/password-reset';
+import {
+  instanceResetUrl,
+  sendInstancePasswordResetEmail,
+  sendPasswordResetEmail,
+} from '../modules/email/password-reset';
+import { accountReach } from '../services/auth/account-reach';
 import {
   checkAuthFlowRate,
   DEFAULT_REGISTRATION_RATE_LIMIT,
@@ -87,6 +93,7 @@ import {
 } from '../services/auth/password-policy';
 import { loadSecondFactors, methodsOf } from '../modules/mfa/tfa-state';
 import { signMfaChallengeToken } from '../services/auth/mfa-challenge';
+import { sessionDatabases } from '../services/auth/session-databases';
 
 /**
  * True for a Postgres unique-constraint violation (SQLSTATE 23505),
@@ -222,7 +229,7 @@ const changePasswordSchema = z.object({
 /**
  * `POST /api/v1/me/change-password` — authenticated self-service password
  * change. Verifies the current password, sets the new hash, revokes all
- * refresh tokens, and bumps `tokenVersion` so every outstanding access JWT
+ * refresh tokens on every site, and bumps `tokenVersion` so every outstanding access JWT
  * dies immediately (CWE-613/620). The caller must sign in again.
  */
 meRouter.post('/change-password', async (c) => {
@@ -264,6 +271,7 @@ meRouter.post('/change-password', async (c) => {
   });
   if (policyFailure) return c.json(passwordPolicyErrorBody(policyFailure), 400);
 
+  const sessionDbs = await sessionDatabases(c, user.id, siteId);
   const passwordHash = await hashPassword(input.newPassword, targetPasswordPolicy(c.env as unknown as Record<string, unknown>));
   const now = new Date();
   await db
@@ -277,7 +285,7 @@ meRouter.post('/change-password', async (c) => {
       updatedAt: now,
     })
     .where(eq(users.id, user.id));
-  await revokeAllRefreshTokens(db, siteId, user.id);
+  for (const sessions of sessionDbs) await revokeAllRefreshTokensEverywhere(sessions, user.id);
 
   await new AuditLogger({ db, siteId }).write({
     event: 'password_changed',
@@ -845,12 +853,13 @@ authRouter.post('/verify-email', async (c) => {
   }
 
   const [user] = await db
-    .select({ id: users.id, status: users.status, email: users.email })
+    .select({ id: users.id, status: users.status, email: users.email, isBootstrap: users.isBootstrap })
     .from(users)
     .where(eq(users.id, claims.userId))
     .limit(1);
 
-  if (!user) {
+  // The account must still have access to the site the link was issued for.
+  if (!user || (await accountReach(systemDbFor(c), user, siteId)) === 'none') {
     return c.json(
       { errors: [{ code: 'INVALID_TOKEN', message: 'Verification link is invalid or has expired.' }] },
       400,
@@ -946,16 +955,26 @@ authRouter.post('/resend-verification', async (c) => {
   const emailMatch = (await emailLookup(db, emailLower)).where;
 
   const [user] = await db
-    .select({ id: users.id, status: users.status, passwordHash: users.passwordHash, email: users.email })
+    .select({
+      id: users.id,
+      status: users.status,
+      passwordHash: users.passwordHash,
+      email: users.email,
+      isBootstrap: users.isBootstrap,
+    })
     .from(users)
     .where(emailMatch)
     .limit(1);
+
+  // Only an account of THIS site: the link is built from the site's own URL and
+  // template. Resolved for unknown addresses too, so the query cost is the same.
+  const reach = await accountReach(systemDbFor(c), user, siteId);
 
   // Eligible = exists, not yet activated, and password-based (a self-service
   // registrant). Active accounts have nothing to verify; passwordless
   // accounts (SSO / staff invite) use a different onboarding path; suspended
   // and deleted (#1049) accounts are not mailed a link at all.
-  if (user && user.status === 'invited' && user.passwordHash) {
+  if (user && reach !== 'none' && user.status === 'invited' && user.passwordHash) {
     const jwtSecret = c.env.JWT_SECRET || process.env.JWT_SECRET;
     if (jwtSecret) {
       const token = await signVerificationToken({ userId: user.id, siteId }, jwtSecret);
@@ -1010,7 +1029,9 @@ authRouter.get('/password-policy', async (c) => {
  *
  * Anti-enumeration: always returns the same generic `202` regardless of
  * whether the email exists or is eligible. Only an existing, active,
- * password-based account actually gets a reset email. Per-IP rate-limited.
+ * password-based account with access to this site (same rules as `/login`)
+ * gets a reset email. An account that reaches beyond the site gets an
+ * instance-controlled link instead of the site's. Per-IP rate-limited.
  * Bypassed by `withAuth` / `withStudioAccess` like the other public auth
  * routes.
  */
@@ -1051,34 +1072,51 @@ authRouter.post('/forgot-password', async (c) => {
   const emailMatch = (await emailLookup(db, emailLower)).where;
 
   const [user] = await db
-    .select({ id: users.id, status: users.status, passwordHash: users.passwordHash, email: users.email })
+    .select({
+      id: users.id,
+      status: users.status,
+      passwordHash: users.passwordHash,
+      email: users.email,
+      isBootstrap: users.isBootstrap,
+    })
     .from(users)
     .where(emailMatch)
     .limit(1);
 
-  // Only mint + email for an eligible account. A non-existent, inactive, or
-  // passwordless (SSO/CF Access) account silently falls through to the same
-  // generic response — no enumeration, no reset for accounts that don't use
-  // password auth.
-  if (user && user.status === 'active' && user.passwordHash) {
+  // The password opens every site the account belongs to, so how far it reaches
+  // decides whether this site may issue a link and who carries it. Resolved for
+  // unknown addresses too, so the query cost is the same.
+  const reach = await accountReach(systemDbFor(c), user, siteId);
+
+  // Only mint + email for an eligible account. A non-existent, inactive,
+  // passwordless (SSO/CF Access) or other-site account silently falls through to
+  // the same generic response — no enumeration, no reset for accounts that
+  // don't use password auth.
+  if (user && reach !== 'none' && user.status === 'active' && user.passwordHash) {
     const jwtSecret = c.env.JWT_SECRET || process.env.JWT_SECRET;
     if (jwtSecret) {
-      const token = await signPasswordResetToken({ userId: user.id, siteId }, jwtSecret);
-      const sendMail = sendPasswordResetEmail({
-        db,
-        siteId,
-        env: c.env,
-        email: user.email,
-        token,
-      });
-      runDetached(c, sendMail);
+      const token = await signPasswordResetToken({ userId: user.id, siteId, delivery: reach }, jwtSecret);
+      if (reach === 'site') {
+        runDetached(c, sendPasswordResetEmail({ db, siteId, env: c.env, email: user.email, token }));
+      } else {
+        const resetUrl = instanceResetUrl(c.env, { token, siteId });
+        if (resetUrl) {
+          runDetached(c, sendInstancePasswordResetEmail({ env: c.env, email: user.email, resetUrl }));
+        } else {
+          // Fail closed: never fall back to the site's URL for this account.
+          console.warn('[auth] password reset not sent: set LUMIBASE_PUBLIC_URL to reset multi-site accounts', {
+            requestId: c.get('requestId') ?? null,
+            userId: user.id,
+          });
+        }
+      }
       await new AuditLogger({ db, siteId }).write({
         event: 'password_reset_requested',
         actorEmail: user.email,
         ip,
         userAgent,
         requestId: c.get('requestId') ?? null,
-        metadata: { userId: user.id, siteId },
+        metadata: { userId: user.id, siteId, delivery: reach },
       });
     }
   }
@@ -1141,12 +1179,16 @@ authRouter.post('/reset-password', async (c) => {
       email: users.email,
       passwordChangedAt: users.passwordChangedAt,
       tokenVersion: users.tokenVersion,
+      isBootstrap: users.isBootstrap,
     })
     .from(users)
     .where(eq(users.id, claims.userId))
     .limit(1);
 
-  if (!user) {
+  // Access is checked again: the account may have left the site, or come to
+  // reach beyond it, since a link was sent through the site's own channel.
+  const reach = await accountReach(systemDbFor(c), user, siteId);
+  if (!user || reach === 'none' || (reach === 'instance' && claims.delivery === 'site')) {
     return c.json(
       { errors: [{ code: 'INVALID_TOKEN', message: 'Reset link is invalid or has expired.' }] },
       400,
@@ -1171,6 +1213,7 @@ authRouter.post('/reset-password', async (c) => {
   if (policyFailure) return c.json(passwordPolicyErrorBody(policyFailure), 400);
 
   const passwordHash = await hashPassword(input.password, targetPasswordPolicy(c.env as unknown as Record<string, unknown>));
+  const sessionDbs = await sessionDatabases(c, user.id, siteId);
   // Single winner (#732): compare-and-swap on the session generation read
   // above. A concurrent request with the same link already bumped it, so
   // this one updates nothing and the link reads as spent.
@@ -1186,9 +1229,9 @@ authRouter.post('/reset-password', async (c) => {
     );
   }
 
-  // Revoke all refresh tokens so a stolen session cannot be silently
-  // renewed after the owner resets their password.
-  await revokeAllRefreshTokens(db, siteId, user.id);
+  // Revoke all refresh tokens, on every site (the password is global), so a
+  // stolen session cannot be silently renewed after the owner resets it.
+  for (const sessions of sessionDbs) await revokeAllRefreshTokensEverywhere(sessions, user.id);
 
   await new AuditLogger({ db, siteId }).write({
     event: 'password_reset_completed',

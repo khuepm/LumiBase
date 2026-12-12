@@ -1,11 +1,11 @@
 ---
 sourceLang: en
-version: 6
-lastUpdated: 2026-11-21T12:08:31.012Z
-contentHash: 49dd5613ca139ca4
-codeVerified: 2026-11-21T12:08:31.012Z
-codeVerifiedHash: 49dd5613ca139ca4
-codeVerifiedClaims: 36
+version: 8
+lastUpdated: 2026-12-11T20:00:13.876Z
+contentHash: bf7767c3c6b7fb08
+codeVerified: 2026-12-11T20:00:50.539Z
+codeVerifiedHash: bf7767c3c6b7fb08
+codeVerifiedClaims: 38
 ---
 
 # Kubernetes (Helm chart)
@@ -165,6 +165,7 @@ meilisearch:
 s3:
   endpoint: https://s3.eu-central-1.amazonaws.com
   bucket: lumibase-media
+  region: eu-central-1                 # S3_REGION (signing region)
   existingSecret: lumibase-s3          # keys S3_ACCESS_KEY, S3_SECRET_KEY
 podDisruptionBudget:
   enabled: true
@@ -196,7 +197,7 @@ wins over the chart's own keys), `extraEnv` or `extraEnvFrom`.
 | `database.rls`, `database.systemUrl.*` | `LUMIBASE_DB_RLS`, `DATABASE_SYSTEM_URL` |
 | `redis.*` | `REDIS_URL` |
 | `meilisearch.*` | `MEILISEARCH_HOST`, `MEILISEARCH_API_KEY` |
-| `s3.*` | `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` |
+| `s3.*` | `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_FORCE_PATH_STYLE`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` |
 | `cms.role`, `worker.enabled` | `LUMIBASE_PROCESS_ROLE` |
 | `worker.healthPort` | `LUMIBASE_WORKER_HEALTH_PORT` |
 | `migrations.mode` | `SKIP_MIGRATIONS`, `MIGRATION_MODE` (init container) |
@@ -295,6 +296,24 @@ major release.
 `/health/ready` would report the missing service and never turn ready. Set it
 explicitly to override. Worker pods probe `/health` and `/health/ready` on
 `worker.healthPort`.
+
+## Client IP behind the ingress
+
+Per-IP rate limits and audit rows use the client IP. The pods see the ingress
+controller as the TCP peer, so set `LUMIBASE_TRUSTED_PROXIES` in `config` to
+the pod CIDR or the controller pods' addresses:
+
+```yaml
+config:
+  LUMIBASE_TRUSTED_PROXIES: "10.244.0.0/16"
+```
+
+Without it every client is counted as the controller's IP. With it the CMS
+reads `X-Forwarded-For` right to left, skipping listed proxies;
+`CF-Connecting-IP` is ignored. The controller must put the client address in
+`X-Forwarded-For`; check its forwarded-headers settings when a cloud load
+balancer sits in front of it. See [Docker deployment](./docker.md) for the
+full rules.
 
 ## Scaling
 

@@ -176,7 +176,9 @@ describe('tripwire: LLM calls outside the Copilot set their own system prompt an
     const offenders: string[] = [];
     for (const file of sourceFiles(SRC)) {
       const rel = relative(SRC, file).split('\\').join('/');
-      if (COPILOT_ENTRY_POINTS.has(rel) || rel === 'services/llm-provider.ts') continue;
+      // llm-provider.ts and generation-quota.ts (F3 quota wrapper) only forward
+      // the caller's own `messages, options` to the inner provider.
+      if (COPILOT_ENTRY_POINTS.has(rel) || rel === 'services/llm-provider.ts' || rel === 'services/generation-quota.ts') continue;
       for (const call of chatCalls(readFileSync(file, 'utf8'))) {
         if (!/systemPrompt\s*:/.test(call) || !/tools\s*:\s*false/.test(call)) {
           offenders.push(`${rel}: ${call.slice(0, 80)}`);

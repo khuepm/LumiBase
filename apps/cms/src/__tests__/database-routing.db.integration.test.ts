@@ -15,7 +15,7 @@ import { registerPlatformSeams, resetPlatformSeamsForTests } from '../platform/r
 import { connectDbIntegration, dbIntegrationUrl, hasDbIntegrationUrl } from './helpers/db-harness';
 
 /**
- * Database resolver seam (#1110, B247) against two REAL Postgres databases.
+ * Database resolver seam (#1110, B251) against two REAL Postgres databases.
  *
  * The unit suites (`db-routing.test.ts`, `database-background.test.ts`) prove
  * routing with recording fakes. This one runs the same paths on real

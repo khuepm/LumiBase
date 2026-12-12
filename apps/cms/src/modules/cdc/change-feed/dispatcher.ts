@@ -42,6 +42,7 @@ import {
   type StoredChangeEvent,
 } from './feed-reader';
 import { WebhookSender, type WebhookSendOutcome } from './webhook-sender';
+import { isEnvironmentSite } from '../../../services/environments/isolation';
 import { forEachSiteDatabase, jobDbFor } from '../../../platform/database';
 import { inSiteScope, type SiteScope } from '../../../platform/site-scope';
 
@@ -486,6 +487,11 @@ export function createWebhookEnvelopeSender(db: Database): EnvelopeSender {
     async deliver(sub, envelopes) {
       if (!sub.webhookId) {
         return { ok: false, httpStatus: null, errorMessage: 'Subscription has no webhook' };
+      }
+      // Content Environments (#853): an environment never delivers webhooks
+      // (fork copies them without a secret; this is the second line).
+      if (await isEnvironmentSite(db, sub.siteId)) {
+        return { ok: false, httpStatus: null, errorMessage: 'Environment sites do not deliver webhooks' };
       }
       const target = await loadWebhookTarget(db, sub.siteId, sub.webhookId);
       if (!target) {

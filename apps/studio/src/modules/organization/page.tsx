@@ -7,6 +7,7 @@ import type {
   Organization,
   OrganizationApproval,
 } from '@/lib/organization-api';
+import { OrganizationReleaseFlags } from './release-flags-tab';
 import { useOrganization } from './use-organizations';
 
 const input =
@@ -196,6 +197,7 @@ function OrganizationSettings({
   const tabs = [
     'general',
     'sites',
+    'release flags',
     ...(manageMembers ? ['members'] : []),
     ...(manageKeys ? ['keys', 'approvals'] : []),
   ];
@@ -303,6 +305,9 @@ function OrganizationSettings({
           }
           empty={sites.data?.length === 0}
         />
+      )}
+      {activeTab === 'release flags' && (
+        <OrganizationReleaseFlags org={org} api={api} scope={scope} errorMessage={errorMessage} />
       )}
       {activeTab === 'sites' && (
         <section className="space-y-4">

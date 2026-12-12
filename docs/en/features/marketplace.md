@@ -1,14 +1,14 @@
 ---
-version: 5
-lastUpdated: 2026-11-16T15:30:00.700Z
+version: 7
+lastUpdated: 2026-12-10T16:45:56.044Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 291ea9be1c38e004
+sourceHash: 9422f08b9b7aa88f
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-16T15:30:00.700Z
-codeVerifiedHash: 291ea9be1c38e004
-codeVerifiedClaims: 32
+codeVerified: 2026-12-10T16:45:56.044Z
+codeVerifiedHash: 9422f08b9b7aa88f
+codeVerifiedClaims: 34
 ---
 
 # Marketplace for Extensions
@@ -22,7 +22,7 @@ The LumiBase Marketplace lets you publish and install **digitally signed** exten
 | Column | Purpose |
 |--------|----------|
 | `signature` | Detached signature (base64) over the bundle's SHA-256 |
-| `signatureAlg` | Algorithm: `ed25519` or `rsa-pss-sha256` |
+| `signatureAlg` | Algorithm: `ed25519`, `ed25519+ml-dsa-65` (hybrid, see [Hybrid signatures](#hybrid-signatures-post-quantum)) or `rsa-pss-sha256` (recognised, but verification always answers `unsupported-alg`) |
 | `publisherKeyId` | The key ID used to sign — looked up in the registry |
 | `publisher` | Organization/author name |
 | `marketplaceSlug` | Slug used to build the public detail URL |
@@ -60,6 +60,19 @@ The env map is re-parsed on every key resolution, not cached long-term (can be r
 Besides the env var, keys are registered in the `lumibase_publisher_keys` table (unique `keyId`, `publicKeyPem`, `publisher`, `official`, `revoked`). When a `publisherKeyId` is resolved, the DB row takes precedence over env, so a tampered env var can neither mark a key official nor un-revoke it. An env-only key is always third-party (`official: false`, `revoked: false`); a revoked key always fails verification. The official LumiBase key is seeded into this table during setup.
 
 Implementation: `apps/cms/src/services/extension-verifier.ts`.
+
+### Hybrid signatures (post-quantum)
+
+A publisher key can be a **hybrid key** (ADR-017): `publicKeyPem` holds two `PUBLIC KEY` blocks in one string, one Ed25519 and one ML-DSA-65 (FIPS 204). A bundle signed with a hybrid key carries `signatureAlg` `ed25519+ml-dsa-65` and a `signature` of the form `<base64 Ed25519>.<base64 ML-DSA-65>`; both halves sign the raw bundle bytes and the bundle verifies only when **both** are valid.
+
+```bash
+lumibase-ext keygen --key-id vendor-acme-2027-01 --hybrid
+lumibase-ext sign --bundle ./dist/index.mjs --key ./keys/vendor-acme-2027-01.key.pem --key-id vendor-acme-2027-01
+```
+
+`sign` picks the algorithm from the key file. The algorithm must match the key: a hybrid key only verifies `ed25519+ml-dsa-65` signatures, and an Ed25519-only key only verifies `ed25519` — a mismatch answers `unsupported-alg`. That is what stops someone from cutting off the ML-DSA-65 half and relabelling the rest `ed25519`. Moving a publisher to hybrid signatures means registering a new `keyId` and re-signing the bundles; the old Ed25519 key keeps working until it is revoked.
+
+A hybrid signature is about 4.5 thousand base64 characters and a hybrid public key about 2.8 thousand; both still fit the existing text columns. Implementation: `packages/contracts/src/extensions/hybrid.ts`.
 
 ## API endpoints
 

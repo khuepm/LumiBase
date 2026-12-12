@@ -1,14 +1,14 @@
 ---
-version: 2
-lastUpdated: 2026-11-15T13:39:07.853Z
+version: 3
+lastUpdated: 2026-12-04T06:12:31.759Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f38ed07a22ad842c
+sourceHash: 6d985795f635a81d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T13:39:07.853Z
-codeVerifiedHash: f38ed07a22ad842c
-codeVerifiedClaims: 4
+codeVerified: 2026-12-04T06:12:31.759Z
+codeVerifiedHash: 6d985795f635a81d
+codeVerifiedClaims: 6
 ---
 
 # Xác thực JWT ngoài (External JWT)
@@ -44,7 +44,18 @@ xác thực (nằm giữa nhánh API-key và nhánh JWT nội bộ):
    (default-deny — không ánh xạ → 403, không bao giờ ngầm định admin), tùy chọn
    lùi về `defaultRoleId`.
 7. Giải quyết người dùng theo `externalId`; với JIT bật, tạo người dùng và một
-   thành viên site để phân quyền giải quyết bình thường.
+   thành viên site để phân quyền giải quyết bình thường. JIT chỉ tạo membership
+   khi nó chưa tồn tại, với role đã ánh xạ; một khi đã tồn tại, membership thuộc
+   quyền admin của site:
+   - các lần đăng nhập sau không bao giờ đổi role của nó — việc admin nâng hay hạ
+     role được giữ nguyên, bất kể token ánh xạ sang role nào;
+   - xóa thành viên (`DELETE /users/:id`, skill `removeUser` hoặc tool MCP
+     `remove_user`, hoặc SCIM vô hiệu hóa một thành viên có tài khoản thuộc site khác) ghi lại việc xóa vào
+     `lumibase_user_site_removals`, và lần đăng nhập kế tiếp bị từ chối với
+     `403 MEMBERSHIP_REMOVED` thay vì tạo lại membership. Thêm lại thành viên là
+     hành động của admin (mời, import quyền truy cập, SCIM, gán role);
+   - một tài khoản đã có nhưng chưa là thành viên site này chỉ được thêm khi
+     issuer bật `jitProvisioning`; nếu không thì `403 USER_NOT_PROVISIONED`.
 
 Một khi một issuer khớp (bước 2), **mọi** thất bại tiếp theo là một lần từ chối
 fail-closed — request không bao giờ âm thầm lùi về xác thực nội bộ.

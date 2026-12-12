@@ -1,11 +1,11 @@
 ---
-version: 2
-lastUpdated: 2026-11-21T11:15:33.556Z
+version: 5
+lastUpdated: 2026-12-04T09:31:23.764Z
 sourceLang: en
-contentHash: b948a82ec27aa617
-codeVerified: 2026-11-21T11:15:33.556Z
-codeVerifiedHash: b948a82ec27aa617
-codeVerifiedClaims: 14
+contentHash: 339188f089a72351
+codeVerified: 2026-12-04T09:31:23.764Z
+codeVerifiedHash: 339188f089a72351
+codeVerifiedClaims: 18
 ---
 
 # Chat agent (Slack and generic webhook)
@@ -33,7 +33,10 @@ Code: `apps/cms/src/modules/chat-agent/`. API: [API spec §12d](../api/hono-api-
    another site or provider, or a Slack event from another workspace is
    refused before any work is done.
 2. The event is recorded once per integration (`lumibase_chat_events`, unique
-   event key). When Slack retries a delivery, nothing runs a second time.
+   event key). When Slack retries a delivery, nothing runs a second time. A
+   generic-webhook message is keyed by a hash of what its signature covers
+   (timestamp and raw body), so the same signed request sent again is
+   `409 DUPLICATE_DELIVERY`, with or without `X-Lumibase-Delivery`.
 3. The chat user is looked up in the links. An unlinked user gets a reply
    asking them to have an admin link their account, and no model is called. A
    link counts only while its LumiBase user is still a member of the site.
@@ -97,7 +100,7 @@ await fetch(`${base}/api/v1/chat-agent/webhook/${siteId}/${integrationId}/messag
     'content-type': 'application/json',
     'x-lumibase-timestamp': String(ts),
     'x-lumibase-signature': `v1=${mac}`,
-    'x-lumibase-delivery': deliveryId, // optional: makes the request idempotent
+    'x-lumibase-delivery': deliveryId, // optional: also dedupes a retry signed again with a new timestamp
   },
   body,
 });
@@ -116,8 +119,22 @@ and the old one stops verifying at once.
   rest with `ENCRYPTION_KEY` (AES-GCM, bound to the site, the row and the
   field). They are never returned by a read, and the integration cannot be used
   without `ENCRYPTION_KEY`.
+- The public routes run a per-client-IP limiter before the integration is
+  loaded or its secret decrypted (`LUMIBASE_CHAT_AGENT_RATE_LIMIT`, default 600
+  requests per minute per IP; `0` disables it). Over it the answer is
+  `429 RATE_LIMITED` with `Retry-After`. Slack sends from a shared pool of
+  addresses and retries an unacknowledged delivery, so keep the limit generous.
+  When the client IP is unknown the limiter is skipped, so unresolved clients
+  never share one bucket that junk traffic could fill; the audit aggregation
+  below still bounds the rows. Behind a reverse proxy the limit applies per
+  proxy address unless the proxy is trusted to forward the client IP.
 - A failed signature is answered with `401` and written to the audit log
-  (`chat_agent_signature_rejected`). Installing, changing, rotating and
+  (`chat_agent_signature_rejected`). Rows are aggregated per integration,
+  reason and window (`LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS`, default 300 s):
+  the first rejection and then the 10th, 100th, … write a row with
+  `metadata.rejection.count`, so a flood of forged requests, even from rotating
+  addresses, writes a bounded number of rows. The metric
+  `lumibase_chat_agent_signature_rejections_total` counts every rejection. Installing, changing, rotating and
   deleting an integration, and linking or unlinking a user, are audited too.
 - Removing a user from the site, or changing their role, applies to their very
   next chat message: capabilities are resolved on every request.

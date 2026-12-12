@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import { retrievalServiceForRequest } from '../services/retrieval-request';
 import { organizations } from '@lumibase/database';
 import { systemDbFor } from '../middleware/db';
 import { organizationActorFromAuth, resolveOrganizationActorRole } from '../services/organization-operations';
@@ -13,12 +14,14 @@ import { AccessService } from '../services/access-service';
 import { lazyAttachmentReader } from '../services/ai-attachments';
 import { AISecureHarness, CORE_SKILLS, isControlPlaneSkill, skillCatalog } from '../services/ai-harness';
 import { ConfigService } from '../services/config-service';
+import { environmentLimitsFromEnv, type EnvironmentLimitsEnv } from '../services/environments/limits';
 import { ExtensionsService } from '../services/extensions-service';
 import { getContentOsFlags } from '../services/feature-flags';
 import { approvalRequesterFromAuth, resolveRequestCapabilities } from '../services/governed-capabilities';
 import { IntentService } from '../services/intent-service';
 import { itemServiceForRequest, buildRequestPermissionContext } from '../services/item-service-factory';
-import { createConfiguredLLMProvider } from '../services/llm-provider';
+import { aiScopeFor, resolveBudgetedConfiguredLLM } from '../services/ai-provider-resolution';
+import { generationBudgetForRequest } from '../services/generation-quota';
 import { McpService, toolAnnotations, toolTitle, type McpHarnessPort } from '../services/mcp-service';
 import { SchemaService } from '../services/schema-service';
 import { SiteSkillService } from '../services/site-skill-service';
@@ -113,7 +116,7 @@ async function handleMcp(c: Context<AppEnv>) {
   }
 
   const runtime = c.get('runtime');
-  const llm = createConfiguredLLMProvider(c.env as unknown as Record<string, string | undefined>);
+  const llm = await resolveBudgetedConfiguredLLM(aiScopeFor(c), generationBudgetForRequest(c));
   const itemService = itemServiceForRequest(c);
   // Extension-contributed MCP surface (#715): tools join the harness as
   // external-action tools (same governance as every non-core tool); prompts
@@ -129,6 +132,7 @@ async function handleMcp(c: Context<AppEnv>) {
   const backendTemplates = backendTemplateToolsFor(c);
   const templateToolNames = new Set<string>(BACKEND_TEMPLATE_TOOL_NAMES);
   const harness = new AISecureHarness({
+    retrieval: retrievalServiceForRequest(c),
     db,
     siteId,
     organizationId,
@@ -142,7 +146,7 @@ async function handleMcp(c: Context<AppEnv>) {
     externalTools,
     accessService: new AccessService({ db, siteId, userId: auth.userId ?? null, cache: runtime.cache }),
     intentService: new IntentService({ db, siteId, userId: auth.userId ?? null, llm }),
-    configService: new ConfigService({ db, siteId }),
+    configService: new ConfigService({ db, siteId, environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined) }),
     extensionsService: new ExtensionsService({
       db, siteId, userId: auth.userId ?? null, cache: runtime.cache, env: c.env,
       permissionCtx: buildRequestPermissionContext({ auth, siteId, headers: c.req.header(), ip: c.get('ip') ?? null }),

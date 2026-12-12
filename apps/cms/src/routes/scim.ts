@@ -32,6 +32,7 @@ import { provisionScimUser } from "../modules/email-identity/scim-provision";
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { containsPattern } from "../services/like-pattern";
 import { bumpPermissionVersion } from "../services/permission-invalidation";
+import { removeSiteMembership } from "../services/site-membership-removal";
 
 export const scimRouter = new Hono<AppEnv>();
 
@@ -281,7 +282,7 @@ async function writeSharedSiteUser(
   const row = await getSiteUser(db, siteId, id);
   if (!row) return null;
   if (!deactivate) return toScimUser(row);
-  await db.delete(userSites).where(and(eq(userSites.siteId, siteId), eq(userSites.userId, id)));
+  await removeSiteMembership(db, siteId, id);
   await bumpPermissionVersion(c, siteId);
   return { ...toScimUser(row), active: false };
 }

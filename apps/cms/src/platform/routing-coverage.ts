@@ -44,7 +44,7 @@ export const CONTROL_PLANE_TABLES: readonly string[] = Object.freeze([
 
 /**
  * Queue consumers that run every site on the default database. Empty since
- * the Docker-only consumers were routed (B244); kept so a new consumer has to
+ * the Docker-only consumers were routed (B248); kept so a new consumer has to
  * be classified (the wiring test requires every `register*Worker` call in
  * `serve.ts` to be on the routed list or here).
  */
@@ -52,7 +52,7 @@ export const UNROUTED_QUEUE_CONSUMERS: Readonly<Record<string, { file: string; w
 
 /**
  * Docker cron tasks (`leaderLockedCallback` names in `serve.ts`). Each runs
- * its site work through `perDatabase` (B243). The Workers `scheduled` handler
+ * its site work through `perDatabase` (B247). The Workers `scheduled` handler
  * runs the same sweeps through `cloudflare-cron-parity.ts` `perDatabase`.
  */
 export const ROUTED_DOCKER_CRON_TASKS: readonly string[] = Object.freeze([
@@ -74,7 +74,14 @@ export const ROUTED_DOCKER_CRON_TASKS: readonly string[] = Object.freeze([
   'goal-dispatch',
   'deployment-poll',
   'flow-schedule',
+  'coedit-retention',
+  'environment-fork-resume',
+  'members-tick',
+  'activitypub-tick',
 ]);
+
+/** Docker cron tasks with no site work at all: they run on the default database only. */
+export const CONTROL_PLANE_CRON_TASKS: readonly string[] = Object.freeze(['release-manifest-pull']);
 
 /**
  * Cron work that runs on the default database only, on purpose: it touches
@@ -83,6 +90,7 @@ export const ROUTED_DOCKER_CRON_TASKS: readonly string[] = Object.freeze([
  */
 export const CONTROL_PLANE_CRON_WORK: Readonly<Record<string, string>> = Object.freeze({
   runScheduledTelemetry: 'anonymous usage report; counts the default database only',
+  runScheduledReleasePull: 'pulls the release manifest, one per instance',
 });
 
 export type RoutingCoverageRuntime = 'docker' | 'cloudflare';

@@ -5,6 +5,7 @@ import { WORKER_QUEUE_CONSUMERS } from '../cloudflare-queue';
 import {
   CONTROL_PLANE_CRON_WORK,
   CONTROL_PLANE_TABLES,
+  CONTROL_PLANE_CRON_TASKS,
   ROUTED_DOCKER_CRON_TASKS,
   UNROUTED_QUEUE_CONSUMERS,
   unroutedDatabasePathsMessage,
@@ -100,15 +101,16 @@ describe('request path — who may ask the resolver', () => {
 
 /**
  * System-role statements on one site's DATA (not the control plane) go to that
- * site's database through `systemDbForSite` / `systemDbsForSites` (B245).
+ * site's database through `systemDbForSite` / `systemDbsForSites` (B249).
  */
 const SITE_DATA_SYSTEM_CALLERS: Record<string, string> = {
   'middleware/auth.ts': 'systemDbForSite(c, row.siteId)',
   'routes/files.ts': 'systemDbForSite(c, payload.siteId)',
   'modules/security-history/routes.ts': 'systemDbsForSites(c, [...ids])',
+  'services/auth/session-databases.ts': 'systemDbsForSites(c, [siteId,',
 };
 
-describe('request path — system-role statements on site data are routed (B245)', () => {
+describe('request path — system-role statements on site data are routed (B249)', () => {
   it('the site-data callers use the routed helpers', () => {
     for (const [file, call] of Object.entries(SITE_DATA_SYSTEM_CALLERS)) {
       expect(read(file), file).toContain(call);
@@ -125,6 +127,19 @@ describe('request path — system-role statements on site data are routed (B245)
 
   it('new-site provisioning writes the site extensions on the resolved database', () => {
     expect(read('services/site-provisioning.ts')).toMatch(/backgroundSiteDb\(\{ db, runtime, env: [^}]+\}\)\(siteId\)/);
+  });
+
+  it('a password reset or change revokes sessions on every database the account can have one on', () => {
+    const src = read('routes/auth.ts');
+    expect(src.match(/await sessionDatabases\(c, user\.id, siteId\)/g)).toHaveLength(2);
+    expect(src).not.toContain('revokeAllRefreshTokensEverywhere(systemDbFor(c)');
+  });
+
+  it('environments are refused for a site on another database before any handler runs', () => {
+    const src = read('routes/environments.ts');
+    const guard = src.indexOf("resolveSiteDatabase(c, c.get('siteId'))) !== 'default'");
+    expect(guard).toBeGreaterThan(0);
+    expect(guard).toBeLessThan(src.search(/environmentsRouter\.(get|post|put|patch|delete)\(/));
   });
 
   it('the control-plane list names real tables', () => {
@@ -154,6 +169,8 @@ const SCOPED_DB_CALLERS: Record<string, { class: 'prepared' | 'request-site' | '
   'routes/preview-delivery.ts': { class: 'prepared' },
   'routes/email-public.ts': { class: 'prepared' },
   'routes/video-public.ts': { class: 'prepared' },
+  'middleware/environment-noindex.ts': { class: 'prepared' },
+  'modules/members/email-public-routes.ts': { class: 'prepared' },
   'modules/pageviews/routes.ts': { class: 'prepared' },
   'modules/commerce/webhook.ts': { class: 'prepared' },
   'modules/chat-agent/routes.ts': { class: 'prepared' },
@@ -170,11 +187,11 @@ const SCOPED_DB_CALLERS: Record<string, { class: 'prepared' | 'request-site' | '
   },
   'routes/shares.ts': {
     class: 'prepared',
-    note: 'B246: a site-bound token names its site; the share row site is prepared before the scoped read (database-routing-b246.app.test.ts)',
+    note: 'B250: a site-bound token names its site; the share row site is prepared before the scoped read (database-routing-b246.app.test.ts)',
   },
   'routes/backend-templates.ts': {
     class: 'prepared',
-    note: 'B246: the source site of a cross-site template is prepared before its catalog and admin check (database-routing-b246.app.test.ts)',
+    note: 'B250: the source site of a cross-site template is prepared before its catalog and admin check (database-routing-b246.app.test.ts)',
   },
 };
 
@@ -238,7 +255,7 @@ const ROUTED_QUEUE_CONSUMERS: Record<string, string> = {
 };
 
 /**
- * Queue consumers only Docker runs (B244). Each resolves per job, or — for a
+ * Queue consumers only Docker runs (B248). Each resolves per job, or — for a
  * job that carries no site — runs once per database. `pattern` is the routing
  * call its registration must contain.
  */
@@ -267,7 +284,7 @@ describe('queue path — which consumers resolve per site', () => {
     }
   });
 
-  it('every Docker-only consumer routes too (B244)', () => {
+  it('every Docker-only consumer routes too (B248)', () => {
     for (const [name, { file, pattern }] of Object.entries(DOCKER_ONLY_CONSUMERS)) {
       const src = read(file);
       expect(src, name).toContain(`export function ${name}(`);
@@ -293,7 +310,7 @@ describe('queue path — which consumers resolve per site', () => {
     expect(registered.length).toBe(known.size);
   });
 
-  it('jobDbFor is called only by the routed consumers and the Workers envelope handler', () => {
+  it('jobDbFor is called only by the routed consumers, the Workers envelope handler and the retrieval indexer', () => {
     const callers = walk(CMS_SRC)
       .filter((file) => rel(file) !== 'platform/database.ts' && code(file).includes('jobDbFor('))
       .map(rel)
@@ -301,7 +318,9 @@ describe('queue path — which consumers resolve per site', () => {
     const docker = Object.values(DOCKER_ONLY_CONSUMERS)
       .filter(({ pattern }) => pattern.source.includes('jobDbFor'))
       .map(({ file }) => file);
-    expect(callers).toEqual([...Object.values(ROUTED_QUEUE_CONSUMERS), ...docker, 'cloudflare-envelope-queue.ts'].sort());
+    expect(callers).toEqual([...Object.values(ROUTED_QUEUE_CONSUMERS), ...docker, 'cloudflare-envelope-queue.ts', 'services/retrieval-indexer.ts'].sort());
+    // The content-indexing job hands retrieval the site's own indexer, never the default one.
+    expect(read('services/content-indexing-worker.ts')).toMatch(/await retrieval\.forSite\(target\.siteId\)/);
   });
 });
 
@@ -347,13 +366,13 @@ function cronTaskBody(serve: string, name: string): string {
   return callArgs(serve.slice(start), 'leaderLockedCallback');
 }
 
-describe('cron path — every sweep runs once per database (B243)', () => {
+describe('cron path — every sweep runs once per database (B247)', () => {
   const serve = read('serve.ts');
 
   it('ROUTED_DOCKER_CRON_TASKS is exactly the leader-locked cron tasks in serve.ts', () => {
     const names = [...serve.matchAll(/leaderLockedCallback\(\s*'([\w-]+)'/g)].map((m) => m[1]!);
     expect(names.length).toBe(serve.match(/cron\.schedule\(/g)!.length);
-    expect([...ROUTED_DOCKER_CRON_TASKS].sort()).toEqual([...new Set(names)].sort());
+    expect([...ROUTED_DOCKER_CRON_TASKS, ...CONTROL_PLANE_CRON_TASKS].sort()).toEqual([...new Set(names)].sort());
   });
 
   it('Docker: every cron task runs its site work through perDatabase, never on rotatorDb directly', () => {
@@ -397,9 +416,12 @@ describe('cron path — every sweep runs once per database (B243)', () => {
       'runScheduledReviewRunPurge',
       'runImportTick',
       'runLocaleJobTick',
+      'runEnvironmentForkTick',
+      'runActivityPubTick',
     ]) {
       expect(src, fn).toMatch(new RegExp(`${fn}\\(\\s*(?:\\{\\s*)?(?:db: )?pass\\.db|${fn}\\(localeJobDeps\\(pass\\.db`));
     }
+    expect(src).toContain('runMembersTick({ ...membersTickDeps(pass.db, env, runtime.keys), scope: pass.scope }');
     // Only control-plane work runs on the bare default db.
     const bare = [...src.matchAll(/(\w+)\(\{?\s*(?:db,|db\))/g)].map((m) => m[1]!);
     expect(bare.filter((fn) => fn !== 'attachSiteDatabases' && !(fn in CONTROL_PLANE_CRON_WORK))).toEqual([]);

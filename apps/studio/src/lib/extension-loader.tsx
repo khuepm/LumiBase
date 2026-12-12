@@ -61,8 +61,8 @@ let intentsLoaded: Promise<void> | null = null;
 /**
  * Dev-only: seed the cache from local source extensions discovered by the
  * `lumibase:dev-extensions` Vite plugin (virtual module). This lets authors
- * iterate on extension SOURCE in the `extensions/` submodule without publishing
- * a bundle or touching the DB — the auto-detect path.
+ * iterate on extension SOURCE from a local lumibase-ai/extensions checkout
+ * (`LUMIBASE_DEV_EXTENSIONS_ROOT`) without publishing a bundle or touching the DB — the auto-detect path.
  *
  * In production builds the virtual module resolves to an empty array, and this
  * function is a no-op. The dynamic import is wrapped so a missing virtual

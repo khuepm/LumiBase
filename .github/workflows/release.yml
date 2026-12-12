@@ -43,7 +43,7 @@ jobs:
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
@@ -161,7 +161,7 @@ jobs:
           fi
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ github.ref_name }}
           name: LumiBase ${{ github.ref_name }}
@@ -183,7 +183,7 @@ jobs:
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
@@ -217,7 +217,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
       # v1 release criteria §3: the release itself must smoke-test the CF
-      # target, not rely on the separate deploy-cms.yml workflow. Asserts the
+      # target; there is no separate non-production deploy workflow. Asserts the
       # production Worker is healthy AND actually serves the version being
       # released (with-build-metadata injects it at deploy time).
       - name: Verify Worker deployment health
@@ -274,8 +274,8 @@ jobs:
       # `pnpm --filter @lumibase/marketplace build` can produce apps/marketplace/out.
       # It lives in the private lumibase-ai/marketplace repo, which the runner's
       # GITHUB_TOKEN cannot read, so authenticate with the MARKETPLACE_SUBMODULE_TOKEN
-      # PAT via a scoped insteadOf rewrite. Init ONLY this path — enterprise/extensions
-      # are private too and a blanket `submodules: true` checkout would abort with
+      # PAT via a scoped insteadOf rewrite. Init ONLY this path — enterprise is private
+      # too and a blanket `submodules: true` checkout would abort with
       # "repository not found".
       - name: Fetch marketplace submodule
         if: matrix.app.name == 'marketplace'
@@ -295,7 +295,7 @@ jobs:
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
@@ -324,6 +324,12 @@ jobs:
         env:
           NEXT_PUBLIC_GA_ID: ${{ vars.NEXT_PUBLIC_GA_ID }}
           VITE_GA_ID: ${{ vars.VITE_GA_ID }}
+          # Cloudflare Web Analytics (#1045). Public token, cookieless beacon;
+          # read by docs (VITE_) and landing (NEXT_PUBLIC_) only. Must match
+          # pages-deploy.yml: this job deploys the same Pages projects on the same
+          # tag and finishes later, so a build without it ships no beacon.
+          VITE_CF_BEACON_TOKEN: 9c5df9a6053a4038897cb91c143cc109
+          NEXT_PUBLIC_CF_BEACON_TOKEN: 9c5df9a6053a4038897cb91c143cc109
           VITE_API_URL: ${{ vars.LUMIBASE_CMS_PRODUCTION_URL }}
           APP_NAME: ${{ matrix.app.name }}
         run: |
@@ -691,7 +697,7 @@ jobs:
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false

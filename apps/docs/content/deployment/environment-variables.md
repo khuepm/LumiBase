@@ -68,7 +68,8 @@ REDIS_URL=rediss://default:token@us1-abc-12345.upstash.io:6379
 | `S3_ACCESS_KEY` | `string` | Yes | — | Docker | S3 access key ID. |
 | `S3_SECRET_KEY` | `string` | Yes | — | Docker | S3 secret access key. |
 | `S3_BUCKET` | `string` | Yes | — | Docker | S3 bucket name for media storage. |
-| `S3_REGION` | `string` | No | `us-east-1` | Docker | S3 region (required for AWS S3, optional for MinIO). |
+| `S3_REGION` | `string` | No | `us-east-1` | Docker | SigV4 signing region. Must match providers that verify it (AWS S3 outside `us-east-1`, OCI Object Storage). Also passed to imgproxy as `IMGPROXY_S3_REGION` by the compose files. |
+| `S3_FORCE_PATH_STYLE` | `boolean` | No | `true` | Docker | Path-style addressing. Set `false` for providers that only accept virtual-hosted style. |
 | `MEDIA` | binding | Yes | — | Cloudflare | R2 bucket binding (configured in `wrangler.toml`). |
 
 ### S3 Endpoint Examples
@@ -77,8 +78,17 @@ REDIS_URL=rediss://default:token@us1-abc-12345.upstash.io:6379
 # MinIO (local development)
 S3_ENDPOINT=http://localhost:9000
 
-# AWS S3
-S3_ENDPOINT=https://s3.us-east-1.amazonaws.com
+# AWS S3 (set S3_REGION to the bucket's region)
+S3_ENDPOINT=https://s3.eu-central-1.amazonaws.com
+S3_REGION=eu-central-1
+
+# OCI Object Storage (S3 compatibility API)
+S3_ENDPOINT=https://<namespace>.compat.objectstorage.us-phoenix-1.oraclecloud.com
+S3_REGION=us-phoenix-1
+
+# Cloudflare R2
+S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
+S3_REGION=auto
 
 # DigitalOcean Spaces
 S3_ENDPOINT=https://nyc3.digitaloceanspaces.com

@@ -11,7 +11,7 @@ import { registerPlatformSeams, resetPlatformSeamsForTests } from '../platform/r
 import { connectDbIntegration, dbIntegrationUrl, hasDbIntegrationUrl } from './helpers/db-harness';
 
 /**
- * Database resolver seam (#1110, B243) — a REAL cron sweep, one pass per
+ * Database resolver seam (#1110, B247) — a REAL cron sweep, one pass per
  * database, against three real Postgres databases with the full schema.
  *
  *  - The integration database is the DEFAULT database and holds the site

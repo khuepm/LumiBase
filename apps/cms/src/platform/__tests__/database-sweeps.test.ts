@@ -13,7 +13,7 @@ import { filterSiteScope, inSiteScope, siteScopeWhere } from '../site-scope';
 import { recordingDatabase, statementsOn, type RecordingDatabase, type Statement } from './fixtures/recording-sql';
 
 /**
- * Cross-site work, one pass per database (#1110, B243/B244): the cron sweeps
+ * Cross-site work, one pass per database (#1110, B247/B248): the cron sweeps
  * and the audit-log consumer. Instrumented fake databases: the assertions are
  * about where statements were sent and which sites each pass was given.
  */
@@ -181,7 +181,7 @@ describe('site scope helpers', () => {
   });
 });
 
-describe('audit-log consumer: one batcher per database (B244)', () => {
+describe('audit-log consumer: one batcher per database (B248)', () => {
   type Handler = (job: { id: string; name: string; data: unknown }) => Promise<void>;
   let log: Statement[];
   let main: RecordingDatabase;

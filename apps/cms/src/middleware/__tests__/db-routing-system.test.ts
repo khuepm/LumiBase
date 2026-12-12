@@ -18,7 +18,7 @@ import { dbClientOf, systemDbFor, systemDbForSite, systemDbsForSites, withDb } f
 import { withLogger } from '../logger';
 
 /**
- * System-role statements on site data (#1110, B245): `systemDbForSite`,
+ * System-role statements on site data (#1110, B249): `systemDbForSite`,
  * `systemDbsForSites`, and `systemDbFor` staying on the default database for
  * the control plane even when the request db is routed. Instrumented fakes.
  */

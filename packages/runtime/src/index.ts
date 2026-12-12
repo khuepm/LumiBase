@@ -34,7 +34,12 @@ export { createSiteScopedSql, isSiteScopedSql, scopedSiteIdOf, unscopedSqlOf, SI
 export { MemoryCacheProvider } from './memory-cache';
 export { MemoryRateLimiter } from './memory-rate-limiter';
 export { RedisRateLimiter } from './adapters/redis-rate-limiter';
-export { CacheBackedRateLimiter } from './adapters/cache-rate-limiter';
+export {
+  CacheBackedRateLimiter,
+  rateLimiterFallbackStatus,
+  resetRateLimiterFallbackStatus,
+  type RateLimiterFallbackStatus,
+} from './adapters/cache-rate-limiter';
 export { createNegativeCache, createSwrCache, withProcessCache } from './cache-helpers';
 export type {
   NegativeCache,

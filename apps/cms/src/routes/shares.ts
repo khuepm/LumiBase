@@ -45,7 +45,7 @@ function toError(err: unknown) {
 const shareNotFound = () => new ShareServiceError('NOT_FOUND', 'Share link not found.', 404);
 
 /**
- * The database a public share read runs on for `siteId` (#1110, B246).
+ * The database a public share read runs on for `siteId` (#1110, B250).
  *
  * Without a database resolver this is `scopedDbFor(c, siteId)` as before.
  * With one, the site's database is resolved first (a failure rejects with
@@ -83,7 +83,7 @@ sharePublicRouter.get('/:token', async (c) => {
     const result = await service.read({
       token,
       password: c.req.header('x-lumi-share-password') ?? c.req.query('password') ?? null,
-      ip: c.get('ip') ?? c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
+      ip: c.get('ip') ?? null,
       headers: headersFromRequest(c.req.raw.headers),
     });
     return c.json({ data: result.item });
@@ -110,7 +110,7 @@ shareAdminRouter.post('/', async (c) => {
       cache: c.get('runtime').cache,
       siteId: c.get('siteId'),
       // With a database resolver the public read must learn the site before
-      // its first query, so the token carries it (#1110, B246).
+      // its first query, so the token carries it (#1110, B250).
       siteBoundTokens: databaseRoutingEnabled(),
     });
     const row = await service.create({
@@ -126,7 +126,7 @@ shareAdminRouter.post('/', async (c) => {
         email: auth.email ?? null,
         roles: auth.roles ?? [],
         raw: auth.raw ?? {},
-        ip: c.get('ip') ?? c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
+        ip: c.get('ip') ?? null,
         headers: headersFromRequest(c.req.raw.headers),
       },
     });

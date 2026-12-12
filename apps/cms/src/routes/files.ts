@@ -119,7 +119,7 @@ function background(c: Context<AppEnv>, label: string, work: () => Promise<unkno
 }
 
 function service(ctx: FilesContext): FileAssetService {
-  return new FileAssetService({ repo: ctx.repo, storage: ctx.storage, settings: ctx.settings, usage: ctx.usage });
+  return new FileAssetService({ repo: ctx.repo, storage: ctx.storage, settings: ctx.settings, usage: ctx.usage, borrowedObject: ctx.borrowedObject });
 }
 
 interface Guarded {

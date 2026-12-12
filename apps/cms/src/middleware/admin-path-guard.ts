@@ -122,6 +122,12 @@ const NEVER_STUDIO_SCOPE_PREFIXES: ReadonlyArray<string> = [
   '/metrics',
   '/scim/',
   '/setup',
+  // Studio pages opened from an e-mail link, for the deployment where the CMS
+  // serves the SPA. The recipient may have no admin access, so the link must not
+  // carry the admin path; blocked here, it opened the canonical 404. Like
+  // `/setup`, they return the plain SPA shell and say nothing of that path.
+  '/accept-invite',
+  '/reset-password',
   '/test-auth',
   '/.well-known/',
   // Studio build output, for the Docker deployment where the CMS serves the

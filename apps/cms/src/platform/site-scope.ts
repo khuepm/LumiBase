@@ -28,14 +28,25 @@ export type SiteScope =
  * statement is byte-identical to the unscoped one. Rows with a NULL site are
  * outside every `include` and inside every `exclude` (the default database).
  */
-export function siteScopeWhere(column: AnyColumn, scope: SiteScope | undefined): SQL | undefined {
+export function siteScopeWhere(target: AnyColumn | SQL, scope: SiteScope | undefined): SQL | undefined {
   if (!scope) return undefined;
+  // The operators take either; only their overloads do not accept the union.
+  const column = target as AnyColumn;
   if ('include' in scope) {
     return scope.include.length === 0 ? sql`false` : inArray(column, [...scope.include]);
   }
   // `NOT IN` alone drops NULL rows; a row with no site belongs to the default
   // database's pass, as `inSiteScope` says.
   return scope.exclude.length === 0 ? undefined : or(isNull(column), notInArray(column, [...scope.exclude]));
+}
+
+/**
+ * The same restriction for a raw statement: ` AND (…)` on `column` (for
+ * example sql`s.site_id`), or nothing when unscoped.
+ */
+export function andSiteScope(column: SQL, scope: SiteScope | undefined): SQL {
+  const term = siteScopeWhere(column, scope);
+  return term ? sql` AND (${term})` : sql``;
 }
 
 /** Whether `siteId` belongs to `scope`, for jobs that list sites first and loop. */

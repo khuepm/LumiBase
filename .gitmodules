@@ -1,7 +1,3 @@
-[submodule "extensions"]
-	path = extensions
-	url = https://github.com/lumibase-ai/extensions
-	branch = main
 [submodule "apps/marketplace"]
 	path = apps/marketplace
 	url = https://github.com/lumibase-ai/marketplace.git

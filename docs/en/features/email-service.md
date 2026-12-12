@@ -1,11 +1,14 @@
 ---
-version: 1
-lastUpdated: 2026-06-23T09:48:37.000Z
+version: 2
+lastUpdated: 2026-12-04T05:51:18.015Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 56a6f2279ce458d8
-mtEngine: claude
-syncStatus: machine-translated
+sourceHash: 738059b171762013
+mtEngine: manual
+syncStatus: human-translated
+codeVerified: 2026-12-04T05:51:18.015Z
+codeVerifiedHash: 738059b171762013
+codeVerifiedClaims: 32
 ---
 
 # Email Service
@@ -128,7 +131,7 @@ The `POST /api/v1/users/invite` route, after creating the `invited` record, send
 
 ## 7. Integrating from an extension
 
-An extension does **not** send SMTP itself — it calls the core's `POST /api/v1/email/send` with a `templateKey`. See the full example at [`examples/extension-email-setup`](../../../examples/extension-email-setup/README.md) and the guide in [contributing/extension-dev.md](../contributing/extension-dev.md).
+An extension does **not** send SMTP itself — it calls the core's `POST /api/v1/email/send` with a `templateKey`. See the full example at [`examples/extension-email-setup`](https://github.com/khuepm/lumibase/blob/main/examples/extension-email-setup/README.md) and the guide in [contributing/extension-dev.md](../contributing/extension-dev.md).
 
 ## 8. Security & notes
 

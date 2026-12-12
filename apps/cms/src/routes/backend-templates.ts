@@ -239,7 +239,7 @@ export function asSite(c: Context<AppEnv>, siteId: string, db: Database): Contex
 /**
  * Whether the caller administers `siteId`, another site than the request's
  * (a private source catalog). With a database resolver registered (#1110,
- * B246) that site's database is resolved first: a failure rejects with
+ * B250) that site's database is resolved first: a failure rejects with
  * `DatabaseUnavailableError` (503), never the default database.
  */
 export async function isSourceSiteAdmin(c: Context<AppEnv>, siteId: string): Promise<boolean> {
@@ -247,7 +247,7 @@ export async function isSourceSiteAdmin(c: Context<AppEnv>, siteId: string): Pro
   return isSiteAdmin(asSite(c, siteId, scopedDbFor(c, siteId)));
 }
 
-/** The db of another site than the request's, resolved first (#1110, B246). */
+/** The db of another site than the request's, resolved first (#1110, B250). */
 export async function sourceSiteDb(c: Context<AppEnv>, siteId: string): Promise<Database> {
   await prepareSiteDatabase(c, siteId);
   return scopedDbFor(c, siteId);

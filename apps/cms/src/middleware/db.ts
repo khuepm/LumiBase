@@ -365,7 +365,7 @@ const handleSystemDbs = new WeakMap<object, Map<DatabaseHandle, Database>>();
 
 /**
  * The system-role db (BYPASSRLS, unscoped) on the database that serves
- * `siteId` (#1110, B245) — for a system-connection statement that writes or
+ * `siteId` (#1110, B249) — for a system-connection statement that writes or
  * reads one site's DATA rather than the control plane (an audit row under an
  * API key's own site, an upload claim, a site's extensions).
  *

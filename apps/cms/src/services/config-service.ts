@@ -6,6 +6,8 @@ import {
   type Database,
 } from '@lumibase/database';
 import { and, eq } from 'drizzle-orm';
+import type { EnvironmentLimits } from './environments/limits';
+import { assertSettingWritable } from './settings-write-guard';
 
 /**
  * Thin, tenant-scoped service over delivery-configuration tables (settings,
@@ -15,6 +17,8 @@ import { and, eq } from 'drizzle-orm';
 export interface ConfigServiceDeps {
   db: Database;
   siteId: string;
+  /** Platform ceilings a limit setting may only tighten (defaults when omitted). */
+  environmentLimits?: EnvironmentLimits;
 }
 
 export class ConfigService {
@@ -29,6 +33,8 @@ export class ConfigService {
   }
 
   async upsertSetting(input: { key: string; value: Record<string, unknown>; scope?: string }) {
+    // Same rule as `POST /settings`: no platform-owned key, no raised limit.
+    assertSettingWritable(input.key, input.value, { limits: this.deps.environmentLimits });
     const [row] = await this.deps.db
       .insert(settings)
       .values({ siteId: this.deps.siteId, key: input.key, value: input.value, scope: input.scope })
@@ -41,6 +47,7 @@ export class ConfigService {
   }
 
   async deleteSetting(key: string) {
+    assertSettingWritable(key, undefined, { deleting: true });
     await this.deps.db
       .delete(settings)
       .where(and(eq(settings.key, key), scopeSite(settings.siteId, this.deps.siteId)));

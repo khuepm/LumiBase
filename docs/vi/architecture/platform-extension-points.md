@@ -1,13 +1,13 @@
 ---
-version: 7
-lastUpdated: 2026-12-04T01:15:58.116Z
+version: 8
+lastUpdated: 2026-12-12T20:11:23.892Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 0bf7300c7e999824
+sourceHash: 43f91a1a8a2cec1e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T01:15:58.116Z
-codeVerifiedHash: 0bf7300c7e999824
+codeVerified: 2026-12-12T20:11:23.892Z
+codeVerifiedHash: 43f91a1a8a2cec1e
 codeVerifiedClaims: 66
 ---
 
@@ -492,6 +492,9 @@ hỏi lại resolver.
 | `withDb()` khi `withTenant` đã đặt site | Có | Resolver chạy trước khi lấy bất kỳ kết nối nào |
 | `scopedDbFor(c, siteId)` sau `prepareSiteDatabase(c, siteId)`: delivery, preview delivery, pageview hit, webhook commerce, webhook chat-agent, beacon experiment, huỷ đăng ký email, webhook video và kéo nguồn video, webhook git, webhook deployment | Có | Site lấy từ URL hoặc từ token đã xác minh |
 | `systemDbForSite(c, siteId)` / `systemDbsForSites(c, siteIds)`: dòng audit cho một API key bị từ chối (dưới site của chính key), kiểm tra phiên của token đã đăng nhập, upload claim, lịch sử bảo mật toàn tài khoản | Có | Role system trên database của site. Lịch sử đọc từng database rồi gộp các trang, mới nhất trước |
+| Thu hồi phiên sau khi đặt lại hoặc đổi mật khẩu (`sessionDatabases`) | Có | Mọi database mà tài khoản có thể có phiên: site hiện tại, các site là thành viên và site của các tổ chức của tài khoản. Chúng được resolve trước khi ghi mật khẩu, nên lỗi là 503 và chưa có gì thay đổi |
+| Link trong email thành viên (huỷ đăng ký, mở, bấm) và kiểm tra `noindex` của environment | Có | Site lấy từ token đã ký hoặc URL. Lượt mở hay bấm bị bỏ khi database không dùng được; huỷ đăng ký trả 503 để nhà cung cấp gửi lại |
+| Content Environments (`/api/v1/environments`) | Từ chối | Environment là một site mới cộng một bản sao nội dung của site gốc, ghi cùng nhau trên database mặc định. Với site ở database khác, API trả 409 `ENVIRONMENTS_UNAVAILABLE` |
 | Cấp phát site mới (`finalizeSiteProvisioning`) | Có | Extension của site được ghi trên database được chọn cho site mới; nếu không resolve được thì bước này bị bỏ qua và ghi log |
 | Link share công khai (`GET /api/v1/shares/:token`) | Có | Site lấy từ token share; xem [Link share công khai](#link-share-công-khai) |
 | Backend template xuyên site: đọc catalog của site nguồn và kiểm tra quyền admin trên site đó (plan, cài đặt, agent tool) | Có | `prepareSiteDatabase` chạy cho site nguồn trước câu lệnh đầu tiên; lỗi là HTTP 503, không bao giờ dùng database mặc định |
@@ -499,6 +502,7 @@ hỏi lại resolver.
 | Job queue của scheduler (cả một tick, không có site) và sweep dự phòng của CDC | Có | Một lượt cho mỗi database, giống các cron sweep bên dưới |
 | Mọi cron sweep, trên cả hai runtime | Có | Một lượt cho mỗi database; xem [Cron sweep](#cron-sweep) |
 | `withSystemDb()`, `systemDbFor(c)`, `organizationScopedDbFor()` | Không | Control plane; database mặc định |
+| Kéo release manifest (`release-manifest-pull`) | Không | Một manifest cho mỗi instance |
 | Telemetry sử dụng ẩn danh | Không | Một báo cáo về bản triển khai; chỉ đếm trên database mặc định |
 | Health probe, ops diagnostics và thu lỗi, kiểm tra role lúc khởi động | Không | Database mặc định |
 | Durable Object (`SiteRoom`, `PageviewCounter`) | Không áp dụng | Chúng không giữ database handle nào |
@@ -568,7 +572,8 @@ site nào, trước khi (hoặc không cần) chọn database của site. Danh s
 
 Một database được định tuyến cần bản sao của các dòng control plane mà khoá ngoại
 của chính nó tham chiếu, như dòng `lumibase_sites` của site. Giữ các bản sao đó
-đồng bộ là việc của bản triển khai.
+đồng bộ là việc của bản triển khai. Điều đó gồm cả mật khẩu: tài khoản đăng nhập
+và đổi mật khẩu trên dòng `lumibase_users` của database phục vụ site mà nó đang ở.
 
 Khi có resolver đăng ký, Docker ghi một thông báo lúc khởi động và Workers ghi nó
 một lần cho mỗi isolate, ở lần chạy cron đầu tiên. Thông báo bắt đầu bằng

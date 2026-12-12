@@ -1,13 +1,13 @@
 ---
-version: 24
-lastUpdated: 2026-11-30T04:24:22.991Z
+version: 27
+lastUpdated: 2026-12-12T16:04:11.429Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 661f96e966e23f38
+sourceHash: 3d2214f196859f93
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-30T04:24:22.991Z
-codeVerifiedHash: 661f96e966e23f38
+codeVerified: 2026-12-12T16:04:11.429Z
+codeVerifiedHash: 3d2214f196859f93
 codeVerifiedClaims: 156
 ---
 
@@ -246,9 +246,9 @@ Visitor (Next.js)            CMS                              Email
 | `POST /api/v1/auth/register` | public | Tạo `subscriber`, `status=invited`. Rate-limit theo IP. Trả về `202` chung (không enumeration). Site đặt `auth.registration` là `{ "enabled": false }` sẽ trả `403 REGISTRATION_DISABLED` trước mọi xử lý khác (#994). |
 | `POST /api/v1/auth/verify-email` | public | Body `{token}` (hoặc `?token=`). Lật `invited`→`active`. Idempotent (`already_verified`). |
 | `POST /api/v1/auth/login` | public | Phát JWT `frontend`/`studio`. Bị gate bởi `status='active'`, LoginGuard, bộ dò bất thường. |
-| `POST /api/v1/auth/resend-verification` | public | Body `{email}`. Rate-limit theo IP. `202` chung; chỉ gửi lại link kích hoạt cho một tài khoản dựa-trên-mật-khẩu chưa active (khôi phục khi mất email). |
-| `POST /api/v1/auth/forgot-password` | public | Body `{email}`. Rate-limit theo IP. `202` chung (không enumeration); chỉ gửi link reset cho một tài khoản active, dựa-trên-mật-khẩu. |
-| `POST /api/v1/auth/reset-password` | public | Body `{token,password}`. Tiêu thụ một token `password-reset` stateless (TTL 1h), đặt hash mật khẩu mới, và revoke tất cả refresh token. |
+| `POST /api/v1/auth/resend-verification` | public | Body `{email}`. Rate-limit theo IP. `202` chung; chỉ gửi lại link kích hoạt cho một tài khoản dựa-trên-mật-khẩu chưa active và có quyền truy cập site gửi request (khôi phục khi mất email). |
+| `POST /api/v1/auth/forgot-password` | public | Body `{email}`. Rate-limit theo IP. `202` chung (không enumeration); chỉ gửi link reset cho một tài khoản active, dựa-trên-mật-khẩu và có quyền truy cập site gửi request (cùng quy tắc với `/login`). Xem [Link reset đi qua đâu](#link-reset-đi-qua-đâu). |
+| `POST /api/v1/auth/reset-password` | public | Body `{token,password}`. Tiêu thụ một token `password-reset` stateless (TTL 1h), kiểm tra lại quyền truy cập site, đặt hash mật khẩu mới, và revoke tất cả refresh token trên mọi site. |
 | `POST /api/v1/auth/accept-invite` | public | Body `{token,password,firstName?,lastName?}`. Tiêu thụ token `invite-accept` trong email mời (TTL 7 ngày), đặt mật khẩu đầu tiên và lật người được mời đang chờ `invited`→`active` trong một lệnh update có điều kiện (dùng một lần). Không bao giờ khớp tài khoản tự đăng ký hoặc tài khoản đã active. Trả về admin path để Studio dẫn sang trang đăng nhập. |
 | `POST /api/v1/auth/refresh` | public | Xoay refresh token được trình ra (cookie hoặc body `{refreshToken}`) → access JWT mới + refresh token đã xoay. Việc dùng lại một token đã revoke sẽ revoke toàn bộ family. |
 | `POST /api/v1/auth/logout` | public | Revoke family của refresh token được trình ra và xóa cookie. Idempotent. |
@@ -366,9 +366,26 @@ POST /auth/reset-password  { token, password }  → sets new password hash
 Token reset là một JWT `password-reset` stateless (cùng khuôn với xác minh
 email). Đánh đổi: không revoke được theo từng token và link giữ hiệu lực cho
 tới hết TTL 1h; rotate `JWT_SECRET` để vô hiệu hóa tất cả các link còn treo.
-Một lần reset thành công **revoke tất cả refresh token** của user, nên các
+Một lần reset thành công **revoke tất cả refresh token** của user trên mọi
+site (mật khẩu là toàn cục), nên các
 session hiện có không thể được âm thầm gia hạn nữa (bất kỳ access JWT nào còn
 hợp lệ chỉ sống sót cho tới khi hết TTL ngắn của nó).
+
+### Link reset đi qua đâu
+
+Mật khẩu mở được mọi site mà tài khoản thuộc về, nhưng URL của site và template
+`password_reset` lại do admin của site đó chỉnh sửa. Vì vậy link phụ thuộc vào
+phạm vi của tài khoản:
+
+| Tài khoản | Link |
+| --- | --- |
+| Không có quyền truy cập site gửi request | Không gửi email; vẫn trả `202` chung |
+| Chỉ thuộc site gửi request | Link của site: `${siteUrl}/reset-password?token=…`, template của site |
+| Còn thuộc site khác, nằm trong một tổ chức, hoặc là bootstrap admin | Link của instance: trang Studio `${LUMIBASE_PUBLIC_URL}/reset-password`, email tích hợp sẵn |
+
+**Hãy đặt `LUMIBASE_PUBLIC_URL`** là origin phục vụ Studio. Nếu không có, các tài
+khoản ở dòng cuối không nhận được email reset và server ghi một cảnh báo. Link
+không bao giờ được dựng từ `Host` hay `Origin` của request.
 
 ## 4d. Gia hạn session âm thầm (refresh tokens)
 
@@ -798,19 +815,17 @@ Các bản vá đã xác minh ship kèm feature này (xem CHANGELOG):
   re-authenticate.
 - **`/refresh` kiểm tra lại realm (M4).** Membership được xác minh lại và
   audience được tính lại từ `appAccess` *hiện tại* của role ở mỗi lần gia hạn.
+- **IP client ngoài Cloudflare (H2, B160).** Trên runtime Docker/Node, IP
+  client là TCP socket peer. `X-Forwarded-For` chỉ được dùng khi peer đó nằm
+  trong `LUMIBASE_TRUSTED_PROXIES`, và được duyệt từ phải sang trái qua các
+  proxy có trong danh sách, nên phần bên trái do client tự viết bị bỏ qua.
+  Trên Node, `CF-Connecting-IP` hoàn toàn không được tin. Vì vậy client không
+  thể xoay header để thoát giới hạn theo IP, cũng không thể gộp mọi caller vào
+  một bucket `unknown`. Cloudflare Workers vẫn dùng `CF-Connecting-IP`.
 
 Giới hạn đã biết — **follow-up được theo dõi, chưa vá** (chấp nhận hoặc xử lý
 trước khi dựa vào chúng trong một triển khai thù địch):
 
-- **H2 — rate limit theo IP ngoài Cloudflare.** `extractClientIp` tin
-  `CF-Connecting-IP` và không có bộ phân giải remote-address được nối trên
-  runtime Node, nên trên một triển khai Docker trần, kẻ tấn công có thể xoay
-  header (bypass bộ giới hạn) hoặc gộp tất cả caller vào một bucket `unknown`
-  (DoS register/reset cho cả site). Đây là một giới hạn có sẵn từ trước, phạm
-  vi toàn app, chia sẻ với login-guard. Giảm thiểu bằng cách đặt Cloudflare
-  trước API (hoặc một proxy strip/đặt header) và cấu hình
-  `LUMIBASE_TRUSTED_PROXIES`; một bản vá đầy đủ nối runtime `getConnInfo` tại
-  các call site auth.
 - **M2 — không có vòng đời session tuyệt đối.** Xoay refresh cấp một TTL mới ở
   mỗi bước, nên một chuỗi refresh ít nhất một lần trong mỗi cửa sổ refresh-TTL
   sẽ sống vô thời hạn. Chỉ một lần đổi mật khẩu (vốn revoke tất cả token) hoặc

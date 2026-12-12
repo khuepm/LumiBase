@@ -58,6 +58,9 @@ export class CloudflareSearchProvider implements SearchProvider {
     if (options?.limit !== undefined) body.limit = options.limit;
     if (options?.offset !== undefined) body.offset = options.offset;
     if (options?.attributesToRetrieve) body.attributesToRetrieve = options.attributesToRetrieve;
+    if (options?.vector) body.vector = options.vector;
+    if (options?.hybrid) body.hybrid = options.hybrid;
+    if (options?.showRankingScore) body.showRankingScore = true;
 
     const response = await fetch(
       `${this.host}/indexes/${encodeURIComponent(collection)}/search`,

@@ -1,14 +1,14 @@
 ---
 sourceLang: en
-version: 6
-lastUpdated: 2026-11-21T12:08:31.012Z
+version: 8
+lastUpdated: 2026-12-11T20:00:13.876Z
 translatedFrom: en
-sourceHash: 49dd5613ca139ca4
+sourceHash: bf7767c3c6b7fb08
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-21T12:08:31.012Z
-codeVerifiedHash: 49dd5613ca139ca4
-codeVerifiedClaims: 36
+codeVerified: 2026-12-11T20:00:50.539Z
+codeVerifiedHash: bf7767c3c6b7fb08
+codeVerifiedClaims: 38
 ---
 
 # Kubernetes (Helm chart)
@@ -165,6 +165,7 @@ meilisearch:
 s3:
   endpoint: https://s3.eu-central-1.amazonaws.com
   bucket: lumibase-media
+  region: eu-central-1                 # S3_REGION (region ký request)
   existingSecret: lumibase-s3          # key S3_ACCESS_KEY, S3_SECRET_KEY
 podDisruptionBudget:
   enabled: true
@@ -196,7 +197,7 @@ các key của chính chart), `extraEnv` hoặc `extraEnvFrom`.
 | `database.rls`, `database.systemUrl.*` | `LUMIBASE_DB_RLS`, `DATABASE_SYSTEM_URL` |
 | `redis.*` | `REDIS_URL` |
 | `meilisearch.*` | `MEILISEARCH_HOST`, `MEILISEARCH_API_KEY` |
-| `s3.*` | `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` |
+| `s3.*` | `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_FORCE_PATH_STYLE`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` |
 | `cms.role`, `worker.enabled` | `LUMIBASE_PROCESS_ROLE` |
 | `worker.healthPort` | `LUMIBASE_WORKER_HEALTH_PORT` |
 | `migrations.mode` | `SKIP_MIGRATIONS`, `MIGRATION_MODE` (init container) |
@@ -292,6 +293,24 @@ major.
 **và** object storage đều được cấu hình; ngược lại dùng `/health`, vì
 `/health/ready` sẽ báo dịch vụ còn thiếu và không bao giờ ready. Đặt tường minh
 để ghi đè. Worker pod probe `/health` và `/health/ready` trên `worker.healthPort`.
+
+## IP client sau ingress
+
+Các rate limit theo IP và các dòng audit dùng IP client. Pod thấy ingress
+controller là TCP peer, nên hãy đặt `LUMIBASE_TRUSTED_PROXIES` trong `config`
+là pod CIDR hoặc địa chỉ các pod của controller:
+
+```yaml
+config:
+  LUMIBASE_TRUSTED_PROXIES: "10.244.0.0/16"
+```
+
+Không có nó, mọi client bị tính là IP của controller. Có nó, CMS đọc
+`X-Forwarded-For` từ phải sang trái, bỏ qua các proxy có trong danh sách;
+`CF-Connecting-IP` bị bỏ qua. Controller phải đặt địa chỉ client vào
+`X-Forwarded-For`; kiểm tra cấu hình forwarded-headers của nó khi có cloud load
+balancer đứng trước. Xem [Triển khai Docker](./docker.md) để biết đầy đủ quy
+tắc.
 
 ## Mở rộng
 

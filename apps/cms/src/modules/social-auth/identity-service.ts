@@ -31,6 +31,7 @@
 
 import { and, asc, count, eq, sql } from 'drizzle-orm';
 import { roles, userIdentities, userSites, users, LEGACY_EXTERNAL_ID_ISSUER, type Database } from '@lumibase/database';
+import { insertMembershipUnlessRemoved } from '../../services/site-membership-removal';
 import { emailLookup, isEmailIdentityConflict } from '../email-identity/service';
 import { normalizeEmail } from '../login-guard/email-normalize';
 import { SocialAuthError } from './errors';
@@ -61,7 +62,11 @@ export interface IdentityRepo {
   }): Promise<AccountRow | null>;
   /** `false` when `(issuer, subject)` is already taken. */
   insertIdentity(userId: string, profile: SocialProfile): Promise<boolean>;
-  /** Add a subscriber membership on `siteId` when the account has none there. */
+  /**
+   * Add a subscriber membership on `siteId` when the account has none there.
+   * Refuses (`403 MEMBERSHIP_REMOVED`) when a site admin or SCIM removed the
+   * account from the site — only an admin re-add restores it.
+   */
   ensureMembership(userId: string, siteId: string): Promise<void>;
   /** Set first/last name and avatar ONLY where the account has none. */
   fillMissingProfile(userId: string, profile: SocialProfile): Promise<AccountRow | null>;
@@ -352,10 +357,8 @@ export function drizzleIdentityRepo(
       if (member) return;
       const roleId = await resolveSubscriberRole(siteId);
       try {
-        await db
-          .insert(userSites)
-          .values({ userId, siteId, roleId })
-          .onConflictDoNothing({ target: [userSites.userId, userSites.siteId] });
+        // Never re-creates a membership a site admin or SCIM removed.
+        if (await insertMembershipUnlessRemoved(db, userId, siteId, roleId)) return;
       } catch (err) {
         // A strict site already has another account for this mailbox (#794).
         if (isEmailIdentityConflict(err)) {
@@ -367,6 +370,18 @@ export function drizzleIdentityRepo(
         }
         throw err;
       }
+      // Not inserted: a concurrent login created it, or the removal record blocks it.
+      const [now] = await db
+        .select({ userId: userSites.userId })
+        .from(userSites)
+        .where(and(eq(userSites.userId, userId), eq(userSites.siteId, siteId)))
+        .limit(1);
+      if (now) return;
+      throw new SocialAuthError(
+        'MEMBERSHIP_REMOVED',
+        403,
+        'You were removed from this site. Ask a site admin to add you back.',
+      );
     },
 
     async fillMissingProfile(userId, profile) {

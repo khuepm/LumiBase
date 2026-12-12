@@ -7,6 +7,8 @@ import {
 } from '@lumibase/contracts/richtext';
 import { contentDirProps } from '@/lib/text-direction';
 import { JsonRawInterface } from './json-raw';
+import { CoEditBlockedNotice, CoEditStatusLine, useCoEditField, useCoEditSnapshot } from '../coedit';
+import type { CoEditProvider } from '@/lib/coedit/provider';
 import { readOptions, type InterfaceComponent } from './types';
 
 /**
@@ -43,6 +45,71 @@ function isLocaleMap(value: unknown): value is Record<string, RichTextDocument> 
   return !!value && typeof value === 'object' && !Array.isArray(value) && !isRichTextDocument(value) && richTextEntries(value).length > 0;
 }
 
+/**
+ * A co-edited field (#854): the editor is bound to the shared document; the
+ * form value follows it through `onChange`. When the field was replaced
+ * outside the session while this editor had unsaved text, that text is kept
+ * for an explicit decision instead of being merged into a value it never saw.
+ */
+function CoEditedEditor({
+  provider,
+  onChange,
+  options,
+  label,
+  locale,
+  dir,
+}: {
+  provider: CoEditProvider;
+  onChange: (next: RichTextDocument | null) => void;
+  options: ReturnType<typeof readRichTextFieldOptions>;
+  label: string;
+  locale?: string;
+  dir?: 'ltr' | 'rtl' | 'auto';
+}) {
+  const { status, epoch, stale } = useCoEditSnapshot(provider);
+  const collaboration = useMemo(
+    () => ({ ydoc: provider.ydoc, awareness: provider.awareness, user: provider.awareness.getLocalState()?.user ?? { name: 'Editor', color: '#2563eb' } }),
+    // A new generation replaces the document: rebuild the binding.
+    [provider, epoch], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  return (
+    <div className="space-y-1">
+      {stale && (
+        <div role="alert" className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <p>
+            {provider.refusedReason
+              ? `Your latest change was not saved: ${provider.refusedReason} Your version:`
+              : 'This field was replaced outside the editing session, so your latest changes were not applied. Your version:'}
+            {provider.staleTexts.length > 1 ? ` (1 of ${provider.staleTexts.length} unsaved versions; the others follow.)` : ''}
+          </p>
+          <Preview doc={stale} />
+          <div className="flex gap-2">
+            <button type="button" className="rounded border px-2 py-1" onClick={() => provider.applyStale()}>
+              Apply my version
+            </button>
+            <button type="button" className="rounded border px-2 py-1" onClick={() => provider.discardStale()}>
+              Keep the new value
+            </button>
+          </div>
+        </div>
+      )}
+      {status === 'blocked' && <CoEditBlockedNotice provider={provider} />}
+      <RichTextEditor
+        key={epoch}
+        disabled={status === 'locked'}
+        value={null}
+        onChange={onChange}
+        options={options}
+        label={label}
+        locale={locale}
+        dir={dir}
+        collaboration={collaboration}
+      />
+      <CoEditStatusLine status={status} />
+    </div>
+  );
+}
+
 function Preview({ doc }: { doc: RichTextDocument }) {
   const html = useMemo(() => richTextToHtml(doc), [doc]);
   return (
@@ -66,6 +133,7 @@ export const RichTextInterface: InterfaceComponent<Value> = (props) => {
   const invalid = value !== null && value !== undefined && entries.length === 0;
   const dirProps = contentDirProps(localized ? current?.[0] : contentLocale);
   const label = (field as { label?: string | null }).label ?? field.name;
+  const coEdit = useCoEditField(field.name);
 
   const write = (next: RichTextDocument | null) => {
     if (localized && current) {
@@ -120,6 +188,9 @@ export const RichTextInterface: InterfaceComponent<Value> = (props) => {
         current ? <Preview doc={current[1]} /> : <p className="text-sm text-muted-foreground">Empty.</p>
       ) : (
         <Suspense fallback={current ? <Preview doc={current[1]} /> : <p className="text-sm text-muted-foreground">Loading editor…</p>}>
+          {coEdit && !localized ? (
+            <CoEditedEditor provider={coEdit} onChange={write} options={options} label={label} locale={contentLocale} dir={dirProps.dir} />
+          ) : (
           <RichTextEditor
             key={current?.[0] ?? ''}
             value={current?.[1] ?? null}
@@ -129,6 +200,7 @@ export const RichTextInterface: InterfaceComponent<Value> = (props) => {
             locale={localized ? current?.[0] : contentLocale}
             dir={dirProps.dir}
           />
+          )}
         </Suspense>
       )}
     </div>

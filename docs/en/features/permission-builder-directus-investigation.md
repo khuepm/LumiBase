@@ -1,13 +1,13 @@
 ---
-version: 1
-lastUpdated: 2026-07-29T02:34:50.049Z
+version: 2
+lastUpdated: 2026-12-04T05:51:18.365Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: e9a6e1734723c15d
+sourceHash: 9ef7bef533005799
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-14T03:54:13.714Z
-codeVerifiedHash: e9a6e1734723c15d
+codeVerified: 2026-12-04T05:51:18.365Z
+codeVerifiedHash: 9ef7bef533005799
 codeVerifiedClaims: 8
 ---
 
@@ -712,7 +712,7 @@ Middleware:
 
 This should be the "Permission Builder Config-as-Code" feature.
 
-The versioned contract is settled in [access-manifest-v1.md](./access-manifest-v1.md), with the JSON schema at [`docs/schemas/lumibase.access.v1.schema.json`](../../schemas/lumibase.access.v1.schema.json).
+The versioned contract is settled in [access-manifest-v1.md](./access-manifest-v1.md), with the JSON schema at [`docs/schemas/lumibase.access.v1.schema.json`](https://github.com/khuepm/lumibase/blob/main/docs/schemas/lumibase.access.v1.schema.json).
 
 ### 11.1. Principles
 

@@ -34,6 +34,12 @@
 {{- if .Values.s3.endpoint -}}
 {{- $_ := set $env "S3_ENDPOINT" .Values.s3.endpoint -}}
 {{- $_ := set $env "S3_BUCKET" .Values.s3.bucket -}}
+{{- if .Values.s3.region -}}
+{{- $_ := set $env "S3_REGION" .Values.s3.region -}}
+{{- end -}}
+{{- if eq (toString .Values.s3.forcePathStyle) "false" -}}
+{{- $_ := set $env "S3_FORCE_PATH_STYLE" "false" -}}
+{{- end -}}
 {{- end -}}
 {{- /* `config` wins over the chart's own keys. */ -}}
 {{- range $key, $value := .Values.config -}}

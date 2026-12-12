@@ -1,10 +1,10 @@
 ---
-version: 24
-lastUpdated: 2026-11-30T04:24:22.991Z
+version: 27
+lastUpdated: 2026-12-12T16:04:11.429Z
 sourceLang: en
-contentHash: 661f96e966e23f38
-codeVerified: 2026-11-30T04:24:22.991Z
-codeVerifiedHash: 661f96e966e23f38
+contentHash: 3d2214f196859f93
+codeVerified: 2026-12-12T16:04:11.429Z
+codeVerifiedHash: 3d2214f196859f93
 codeVerifiedClaims: 156
 ---
 
@@ -242,9 +242,9 @@ Visitor (Next.js)            CMS                              Email
 | `POST /api/v1/auth/register` | public | Creates `subscriber`, `status=invited`. Per-IP rate-limited. Returns generic `202` (no enumeration). A site that sets `auth.registration` to `{ "enabled": false }` answers `403 REGISTRATION_DISABLED` before any other work (#994). |
 | `POST /api/v1/auth/verify-email` | public | Body `{token}` (or `?token=`). Flips `invited`→`active`. Idempotent (`already_verified`). |
 | `POST /api/v1/auth/login` | public | Issues `frontend`/`studio` JWT. Gated on `status='active'`, LoginGuard, anomaly detector. |
-| `POST /api/v1/auth/resend-verification` | public | Body `{email}`. Per-IP rate-limited. Generic `202`; re-emails the activation link only for a not-yet-active, password-based account (lost-email recovery). |
-| `POST /api/v1/auth/forgot-password` | public | Body `{email}`. Per-IP rate-limited. Generic `202` (no enumeration); emails a reset link only for an active, password-based account. |
-| `POST /api/v1/auth/reset-password` | public | Body `{token,password}`. Consumes a stateless `password-reset` token (1h TTL), sets the new password hash, and revokes all refresh tokens. |
+| `POST /api/v1/auth/resend-verification` | public | Body `{email}`. Per-IP rate-limited. Generic `202`; re-emails the activation link only for a not-yet-active, password-based account with access to the requesting site (lost-email recovery). |
+| `POST /api/v1/auth/forgot-password` | public | Body `{email}`. Per-IP rate-limited. Generic `202` (no enumeration); emails a reset link only for an active, password-based account with access to the requesting site (same rules as `/login`). See [Who carries the reset link](#who-carries-the-reset-link). |
+| `POST /api/v1/auth/reset-password` | public | Body `{token,password}`. Consumes a stateless `password-reset` token (1h TTL), checks site access again, sets the new password hash, and revokes all refresh tokens on every site. |
 | `POST /api/v1/auth/accept-invite` | public | Body `{token,password,firstName?,lastName?}`. Consumes the `invite-accept` token from an invite email (7-day TTL), sets the first password and flips a pending invitee `invited`→`active` in one conditional update (single use). Never matches a self-registration or an active account. Returns the admin path so the Studio can link to sign-in. |
 | `POST /api/v1/auth/refresh` | public | Rotates the presented refresh token (cookie or body `{refreshToken}`) → fresh access JWT + rotated refresh token. Reuse of a revoked token revokes the whole family. |
 | `POST /api/v1/auth/logout` | public | Revokes the presented refresh token's family and clears the cookie. Idempotent. |
@@ -361,9 +361,25 @@ POST /auth/reset-password  { token, password }  → sets new password hash
 The reset token is a stateless `password-reset` JWT (same pattern as
 email verification). Trade-off: no per-token revocation and the link stays
 valid for its 1h TTL; rotate `JWT_SECRET` to invalidate all outstanding
-links. A successful reset **revokes all refresh tokens** for the user, so
-existing sessions can no longer be silently renewed (any still-valid access
+links. A successful reset **revokes all refresh tokens** for the user on
+every site (the password is global), so existing sessions can no longer be silently renewed (any still-valid access
 JWT survives only until its short TTL expires).
+
+### Who carries the reset link
+
+The password opens every site the account belongs to, but a site's URL and
+`password_reset` template are edited by that site's admin. So the link depends
+on how far the account reaches:
+
+| Account | Link |
+| --- | --- |
+| No access to the requesting site | No email; same generic `202` |
+| Belongs only to the requesting site | Site link: `${siteUrl}/reset-password?token=…`, site template |
+| Also belongs to another site, is in an organization, or is the bootstrap admin | Instance link: Studio page `${LUMIBASE_PUBLIC_URL}/reset-password`, built-in email |
+
+**Set `LUMIBASE_PUBLIC_URL`** to the origin that serves the Studio. Without it,
+accounts in the last row get no reset email and the server logs a warning. The
+link is never built from the request's `Host` or `Origin`.
 
 ## 4d. Silent session renewal (refresh tokens)
 
@@ -789,19 +805,17 @@ Verified fixes shipped with this feature (see CHANGELOG):
   per-realm audiences existed are rejected → the holder re-authenticates.
 - **`/refresh` re-checks realm (M4).** Membership is re-verified and the
   audience recomputed from the role's *current* `appAccess` on every renewal.
+- **Client IP off Cloudflare (H2, B160).** On the Docker/Node runtime the
+  client IP is the TCP socket peer. `X-Forwarded-For` is used only when that
+  peer is listed in `LUMIBASE_TRUSTED_PROXIES`, and is walked right to left
+  past listed proxies, so the client-written left part is ignored.
+  `CF-Connecting-IP` is not trusted on Node at all. A client can therefore
+  neither rotate a header to escape an IP limit nor collapse all callers into
+  one `unknown` bucket. Cloudflare Workers keep using `CF-Connecting-IP`.
 
 Known limitations — **tracked follow-ups, not yet fixed** (accept or address
 before relying on them in a hostile deployment):
 
-- **H2 — IP-based rate limiting off Cloudflare.** `extractClientIp` trusts
-  `CF-Connecting-IP` and has no wired remote-address resolver on the Node
-  runtime, so on a bare Docker deployment an attacker can rotate the header
-  (bypass the limiter) or collapse all callers into one `unknown` bucket
-  (DoS registration/reset for the whole site). This is a pre-existing,
-  app-wide limitation shared with the login-guard. Mitigate by fronting the
-  API with Cloudflare (or a proxy that strips/sets the header) and setting
-  `LUMIBASE_TRUSTED_PROXIES`; a full fix wires runtime `getConnInfo` at the
-  auth call sites.
 - **M2 — no absolute session lifetime.** Refresh rotation grants a fresh TTL
   every hop, so a chain that refreshes at least once per refresh-TTL window
   lives indefinitely. Only a password change (which revokes all tokens) or

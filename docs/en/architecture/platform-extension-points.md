@@ -1,10 +1,10 @@
 ---
-version: 7
-lastUpdated: 2026-12-04T01:15:58.116Z
+version: 8
+lastUpdated: 2026-12-12T20:11:23.892Z
 sourceLang: en
-contentHash: 0bf7300c7e999824
-codeVerified: 2026-12-04T01:15:58.116Z
-codeVerifiedHash: 0bf7300c7e999824
+contentHash: 43f91a1a8a2cec1e
+codeVerified: 2026-12-12T20:11:23.892Z
+codeVerifiedHash: 43f91a1a8a2cec1e
 codeVerifiedClaims: 66
 ---
 
@@ -493,6 +493,9 @@ asks the resolver again.
 | `withDb()` when `withTenant` set the site | Yes | The resolver runs before any connection is obtained |
 | `scopedDbFor(c, siteId)` after `prepareSiteDatabase(c, siteId)`: delivery, preview delivery, pageview hit, commerce webhook, chat-agent webhooks, experiment beacon, email unsubscribe, video webhook and source pull, git webhook, deployment webhook | Yes | The site comes from the URL or a verified token |
 | `systemDbForSite(c, siteId)` / `systemDbsForSites(c, siteIds)`: the audit row for a denied API key (under the key's own site), the session check of a signed-in token, upload claims, the account-wide security history | Yes | System role on the site's database. The history reads each database and merges the pages newest first |
+| Revoking sessions after a password reset or change (`sessionDatabases`) | Yes | Every database the account can have a session on: the current site, its memberships and its organizations' sites. They are resolved before the password is written, so a failure is a 503 with nothing changed |
+| Member e-mail links (unsubscribe, open, click) and the environment `noindex` check | Yes | The site comes from the signed token or the URL. An open or a click is dropped when the database is unavailable; an unsubscribe answers 503 so the provider retries |
+| Content Environments (`/api/v1/environments`) | Refused | An environment is a new site plus a copy of the origin's content, written together on the default database. For a site on another database the API answers 409 `ENVIRONMENTS_UNAVAILABLE` |
 | New-site provisioning (`finalizeSiteProvisioning`) | Yes | The site's extensions are written on the database chosen for the new site; if it cannot be resolved the step is skipped and logged |
 | Public share links (`GET /api/v1/shares/:token`) | Yes | The site comes from the share token; see [Public share links](#public-share-links) |
 | Cross-site backend templates: the source site's catalog read and the admin check on it (plan, install, agent tools) | Yes | `prepareSiteDatabase` runs for the source site before its first statement; a failure is HTTP 503, never the default database |
@@ -500,6 +503,7 @@ asks the resolver again.
 | The scheduler queue job (a whole tick, no site) and the CDC backstop sweep | Yes | One pass per database, like the cron sweeps below |
 | Every cron sweep, on both runtimes | Yes | One pass per database; see [Cron sweeps](#cron-sweeps) |
 | `withSystemDb()`, `systemDbFor(c)`, `organizationScopedDbFor()` | No | Control plane; default database |
+| Release manifest pull (`release-manifest-pull`) | No | One manifest per instance |
 | Anonymous usage telemetry | No | A report on the deployment; counts the default database only |
 | Health probe, ops diagnostics and error capture, startup role check | No | Default database |
 | Durable Objects (`SiteRoom`, `PageviewCounter`) | Not applicable | They hold no database handle |
@@ -570,7 +574,9 @@ on, before or without choosing a site's database. The list is
 
 A routed database needs copies of the control-plane rows its own foreign keys
 reference, such as the site's `lumibase_sites` row. Keeping those copies in
-step is the deployment's job.
+step is the deployment's job. That includes a password: an account signs in, and
+changes its password, against the `lumibase_users` row of the database that
+serves the site it is on.
 
 When a resolver is registered, Docker logs one notice at startup and Workers
 log it once per isolate, on the first cron run. It starts with

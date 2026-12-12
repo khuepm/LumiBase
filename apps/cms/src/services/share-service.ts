@@ -29,7 +29,7 @@ export interface ShareServiceDeps {
    * The db scoped to a given site (B130). The public read only learns the
    * site from the share row, so every query after that lookup runs on
    * `scopedDb(share.siteId)`. Defaults to `db`. May be async: with a
-   * database resolver registered (#1110, B246) the route resolves the site's
+   * database resolver registered (#1110, B250) the route resolves the site's
    * database here, and refuses the share by throwing.
    */
   scopedDb?: (siteId: string) => Database | Promise<Database>;
@@ -101,7 +101,7 @@ function base64UrlDecode(value: string): string | null {
   }
 }
 
-/** A site-bound share token: `<base64url(siteId)>.<64 hex>` (#1110, B246). */
+/** A site-bound share token: `<base64url(siteId)>.<64 hex>` (#1110, B250). */
 export function siteBoundShareToken(siteId: string): string {
   return `${base64UrlEncode(siteId)}.${randomToken()}`;
 }
