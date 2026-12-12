@@ -1,13 +1,13 @@
 ---
-version: 24
-lastUpdated: 2026-11-30T04:24:22.991Z
+version: 25
+lastUpdated: 2026-12-12T18:16:00.728Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 661f96e966e23f38
+sourceHash: 21192ebca3aee9b2
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-30T04:24:22.991Z
-codeVerifiedHash: 661f96e966e23f38
+codeVerified: 2026-12-12T18:16:00.728Z
+codeVerifiedHash: 21192ebca3aee9b2
 codeVerifiedClaims: 156
 ---
 
