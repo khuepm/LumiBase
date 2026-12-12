@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { Database } from '@lumibase/database';
@@ -111,6 +113,26 @@ describe('isStudioScopePath', () => {
     expect(isStudioScopePath('/setup')).toBe(false);
     expect(isStudioScopePath('/setup/account')).toBe(false);
     expect(isStudioScopePath('/.well-known/openid-configuration')).toBe(false);
+  });
+
+  it('lets the pages opened from an e-mail link through, and nothing that looks like them', () => {
+    expect(isStudioScopePath('/accept-invite')).toBe(false);
+    expect(isStudioScopePath('/reset-password')).toBe(false);
+    expect(isStudioScopePath('/accept-invitex')).toBe(true);
+    expect(isStudioScopePath('/reset-password-admin')).toBe(true);
+  });
+
+  it('accounts for every public Studio route that has no admin path', () => {
+    // A public page added to the Studio router but not to the guard is a 404
+    // whenever the CMS serves the Studio, which no Studio test can notice.
+    const router = readFileSync(resolve(__dirname, '../../../../studio/src/router.tsx'), 'utf8');
+    const publicRoutes = [
+      ...router.matchAll(/getParentRoute: \(\) => publicLayoutRoute,\s+path: '(\/[^'$]*)'/g),
+    ].map((match) => match[1]!);
+    expect(publicRoutes).toEqual(expect.arrayContaining(['/accept-invite', '/reset-password']));
+    // Recovery is served under the admin path (`/$adminPath/recovery/…`).
+    const blocked = publicRoutes.filter(isStudioScopePath);
+    expect(blocked.sort()).toEqual(['/recovery/backup-code', '/recovery/forgot-path']);
   });
 
   it('treats default admin bait paths as Studio scope', () => {

@@ -127,6 +127,31 @@ _No unreleased changes yet._
 - **Android app:** v2.5.0 Releases carry no `.apk`/`.aab`; get the app from its own distribution channel.
 - **Contributors:** remove the old submodule with `git submodule deinit -f extensions && rm -rf .git/modules/extensions extensions` (or move it to `../lumibase-extensions`). `pnpm tauri:check`, `pnpm -F @lumibase/shell …` and the Shell check / Release Apps workflows no longer exist.
 
+## [2.4.1] - 2026-12-13
+
+### Version
+- `v2.4.1`
+
+### Date
+- `2026-12-13`
+
+### Highlights
+- Security release for instances that host more than one site. Upgrade from any earlier version; there is no migration.
+
+### Security
+- **Cross-tenant account takeover through password reset ([GHSA-2vp9-4v9v-fgqh](https://github.com/khuepm/lumibase/security/advisories/GHSA-2vp9-4v9v-fgqh), High).** On an instance with several sites, a site's admin could have the reset link of an account from another site built from their own site URL and email template. Reset and verification links are now issued and accepted only for accounts with access to the requesting site. An account that reaches beyond that site gets a built-in email that links to the new Studio page `/reset-password`, never to a site's URL.
+- A password reset or change now signs the account out on every site, not only the one it was made on.
+
+### Fixed
+- When the CMS serves the Studio (Docker), `/accept-invite` answered 404, so the link in an invitation email did not open.
+
+### Upgrade notes
+- **Set `LUMIBASE_PUBLIC_URL`** to the origin that serves the Studio. Without it, accounts that belong to several sites, to an organization, or are the bootstrap admin get no reset email, and the server logs a warning.
+- Reset links sent to those accounts before the upgrade stop working; request a new one (links expire after one hour anyway).
+
+### Migrations
+- None
+
 ## [2.4.0] - 2026-12-05
 
 ### Version
