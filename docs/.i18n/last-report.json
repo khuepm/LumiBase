@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-11T20:22:34.358Z",
+  "generatedAt": "2026-12-12T14:32:34.451Z",
   "mode": "preserve-only",
   "effectiveMode": "preserve-only",
   "engine": "claude",
@@ -8,7 +8,7 @@
     "translated": 0,
     "preserved": 0,
     "conflicts": 0,
-    "upToDate": 231,
+    "upToDate": 232,
     "planned": 2
   },
   "actions": [
@@ -986,6 +986,18 @@
     },
     {
       "rel": "deployment/environment-variables.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
+      "rel": "deployment/environments.md",
       "type": "up-to-date",
       "reason": "in sync",
       "enLang": "en",
