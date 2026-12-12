@@ -1,0 +1,53 @@
+{
+  "title": "Xác thực hai yếu tố (TOTP)",
+  "wait": {
+    "setup": "Đang chuẩn bị thiết lập. Vui lòng chờ một chút…",
+    "confirm": "Đang kiểm tra mã và bật xác thực hai yếu tố. Việc này có thể mất vài giây. Vui lòng chờ, không cần nhập lại mã.",
+    "regenerate": "Đang tạo mã khôi phục mới. Vui lòng chờ…"
+  },
+  "setup": {
+    "password": "Nhập mật khẩu để bắt đầu thiết lập",
+    "start": "Bật 2FA",
+    "starting": "Đang chuẩn bị…",
+    "scan": "Quét mã QR này bằng ứng dụng xác thực:",
+    "cantScan": "Không quét được? Nhập khoá bí mật này:",
+    "addSecret": "Thêm khoá bí mật này vào ứng dụng xác thực:",
+    "showUri": "Hiện URI thiết lập",
+    "code": "Nhập mã 6 chữ số",
+    "confirm": "Xác nhận và bật",
+    "confirming": "Đang bật…",
+    "cancel": "Huỷ thiết lập"
+  },
+  "errors": {
+    "setupFailed": "Thiết lập không thành công. Hãy thử lại.",
+    "confirmFailed": "Xác nhận không thành công. Hãy thử lại.",
+    "network": "Không kết nối được tới máy chủ. Kiểm tra kết nối rồi thử lại.",
+    "INVALID_CODE": "Mã không đúng. Xem mã mới nhất trong ứng dụng xác thực rồi thử lại.",
+    "SETUP_EXPIRED": "Lần thiết lập này đã hết hạn. Nhập mật khẩu để bắt đầu lại, rồi quét mã QR mới.",
+    "SETUP_SUPERSEDED": "Thiết lập đã được bắt đầu lại ở nơi khác nên mã QR này không còn dùng được. Nhập mật khẩu để bắt đầu lại, rồi quét mã mới.",
+    "regenerateFailed": "Không tạo được mã khôi phục mới. Hãy thử lại.",
+    "regenerateCode": "Mã không đúng hoặc đã được dùng. Chờ mã tiếp theo trong ứng dụng xác thực rồi thử lại."
+  },
+  "codes": {
+    "title": "Hãy lưu các mã khôi phục này — chỉ hiện một lần:",
+    "saved": "Tôi đã lưu các mã này"
+  },
+  "missing": {
+    "title": "Xác thực hai yếu tố đã bật, nhưng có thể bạn chưa lưu mã khôi phục",
+    "body": "Trang thiết lập đã bị đóng hoặc mất kết nối trước khi bạn xác nhận đã lưu mã. Hãy tạo mã mới để vẫn đăng nhập được nếu mất ứng dụng xác thực. Các mã cũ sẽ không còn dùng được.",
+    "password": "Mật khẩu",
+    "code": "Mã mới từ ứng dụng xác thực",
+    "codeHint": "Mỗi mã chỉ dùng được một lần, nên hãy chờ một mã bạn chưa dùng.",
+    "create": "Tạo mã khôi phục mới",
+    "creating": "Đang tạo…",
+    "haveCodes": "Tôi đã lưu mã rồi"
+  },
+  "leave": {
+    "pendingTitle": "Đang bật xác thực hai yếu tố",
+    "pendingBody": "Nếu rời đi lúc này, 2FA vẫn có thể được bật và bạn sẽ không thấy mã khôi phục. Vui lòng chờ một chút.",
+    "codesTitle": "Bạn chưa lưu mã khôi phục",
+    "codesBody": "Các mã này chỉ hiện một lần. Không có chúng, bạn có thể mất quyền vào tài khoản nếu mất ứng dụng xác thực.",
+    "stay": "Ở lại trang này",
+    "leave": "Vẫn rời đi"
+  }
+}

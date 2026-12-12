@@ -1,14 +1,14 @@
 ---
-version: 27
-lastUpdated: 2026-12-12T16:04:11.429Z
+version: 28
+lastUpdated: 2026-12-12T19:54:42.289Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 3d2214f196859f93
+sourceHash: b130a553c2c62464
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-12T16:04:11.429Z
-codeVerifiedHash: 3d2214f196859f93
-codeVerifiedClaims: 156
+codeVerified: 2026-12-12T19:54:42.289Z
+codeVerifiedHash: b130a553c2c62464
+codeVerifiedClaims: 158
 ---
 
 # User Management Best Practices
@@ -566,6 +566,20 @@ Tám recovery code hiện một lần và được lưu dưới dạng hash PBKD
 (`lumibase_user_totp_recovery_codes`), dùng-một-lần, có ghi lại IP đã dùng.
 Replay trong cùng cửa sổ verify bị `last_used_step` chặn. `users.tfa` chỉ giữ
 trạng thái enrollment không bí mật.
+
+**Mỗi lần xác nhận chỉ dùng cho một lần setup.** Chỉ lần `POST /me/tfa/setup`
+mới nhất xác nhận được: gọi `POST /me/tfa/confirm` với secret của lần trước đó
+(một tab thứ hai) sẽ nhận `409 SETUP_SUPERSEDED`. Khi hai request confirm chạy
+song song, một cái thành công và cái kia nhận `409 TFA_ALREADY_ENABLED`, nên
+các recovery code trên màn hình luôn là bộ đã được lưu. Một lần setup chưa được
+xác nhận thì không bật gì cả và hết hạn sau 10 phút (`410 SETUP_EXPIRED`).
+
+**Đừng rời trang trước khi lưu recovery code.** Trong lúc đang kiểm tra mã, và
+cho đến khi bạn chọn **I have saved these codes** (Tôi đã lưu các mã này),
+Studio sẽ hỏi lại trước khi bạn rời trang. Nếu tab vẫn bị đóng hoặc mất kết
+nối, **Settings → Security** trong cùng trình duyệt sẽ cho tạo bộ mã mới bằng
+mật khẩu và một mã chưa dùng (`POST /me/tfa/recovery-codes`); các mã cũ không
+còn dùng được.
 
 **Thay đổi 2FA cần step-up.** Setup, tạo lại recovery code, và tháo — cả ba
 đều đòi mật khẩu hiện tại; hai cái sau còn đòi thêm yếu tố thứ hai — một TOTP

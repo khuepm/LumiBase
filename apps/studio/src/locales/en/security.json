@@ -1,0 +1,53 @@
+{
+  "title": "Two-factor authentication (TOTP)",
+  "wait": {
+    "setup": "Preparing your setup. Please wait a moment…",
+    "confirm": "Checking your code and turning on two-factor authentication. This can take a few seconds. Please wait and don't enter the code again.",
+    "regenerate": "Creating new recovery codes. Please wait…"
+  },
+  "setup": {
+    "password": "Confirm password to begin setup",
+    "start": "Enable 2FA",
+    "starting": "Preparing…",
+    "scan": "Scan this QR code with your authenticator app:",
+    "cantScan": "Can't scan it? Enter this secret instead:",
+    "addSecret": "Add this secret to your authenticator app:",
+    "showUri": "Show setup URI",
+    "code": "Enter the 6-digit code",
+    "confirm": "Confirm and enable",
+    "confirming": "Turning on…",
+    "cancel": "Cancel setup"
+  },
+  "errors": {
+    "setupFailed": "Setup failed. Try again.",
+    "confirmFailed": "Confirmation failed. Try again.",
+    "network": "Could not reach the server. Check your connection, then try again.",
+    "INVALID_CODE": "That code is not correct. Check the newest code in your authenticator app and try again.",
+    "SETUP_EXPIRED": "This setup expired. Enter your password to start again, then scan the new QR code.",
+    "SETUP_SUPERSEDED": "Setup was started again somewhere else, so this QR code no longer works. Enter your password to start again, then scan the new one.",
+    "regenerateFailed": "Could not create new recovery codes. Try again.",
+    "regenerateCode": "That code is not correct or was already used. Wait for the next code in your authenticator app and try again."
+  },
+  "codes": {
+    "title": "Save these recovery codes — shown once:",
+    "saved": "I have saved these codes"
+  },
+  "missing": {
+    "title": "Two-factor authentication is on, but your recovery codes may not be saved",
+    "body": "The setup page was closed or lost its connection before you confirmed saving the codes. Create new ones so you can still sign in if you lose your authenticator. The old codes stop working.",
+    "password": "Password",
+    "code": "New code from your authenticator app",
+    "codeHint": "Each code works only once, so wait for a code you have not used yet.",
+    "create": "Create new recovery codes",
+    "creating": "Creating…",
+    "haveCodes": "I already saved my codes"
+  },
+  "leave": {
+    "pendingTitle": "Two-factor authentication is still being turned on",
+    "pendingBody": "If you leave now it may still turn on, and you will not see your recovery codes. Please wait a moment.",
+    "codesTitle": "You have not saved your recovery codes",
+    "codesBody": "They are shown only once. Without them you can lose access to your account if you lose your authenticator.",
+    "stay": "Stay on this page",
+    "leave": "Leave anyway"
+  }
+}

@@ -1,11 +1,11 @@
 ---
-version: 27
-lastUpdated: 2026-12-12T16:04:11.429Z
+version: 28
+lastUpdated: 2026-12-12T19:54:42.289Z
 sourceLang: en
-contentHash: 3d2214f196859f93
-codeVerified: 2026-12-12T16:04:11.429Z
-codeVerifiedHash: 3d2214f196859f93
-codeVerifiedClaims: 156
+contentHash: b130a553c2c62464
+codeVerified: 2026-12-12T19:54:42.289Z
+codeVerifiedHash: b130a553c2c62464
+codeVerifiedClaims: 158
 ---
 
 # User Management Best Practices
@@ -559,6 +559,20 @@ readable afterwards. The eight recovery codes are shown once and persisted as
 PBKDF2 hashes (`lumibase_user_totp_recovery_codes`), single-use, with the
 consuming IP recorded. Replay inside the verify window is blocked by
 `last_used_step`. `users.tfa` holds only non-secret enrollment state.
+
+**Confirming takes one setup, once.** Only the latest `POST /me/tfa/setup` can
+be confirmed: `POST /me/tfa/confirm` with the secret of an earlier one (a
+second tab) answers `409 SETUP_SUPERSEDED`. Of two parallel confirms one wins
+and the other gets `409 TFA_ALREADY_ENABLED`, so the recovery codes on screen
+are always the stored ones. A setup that was never confirmed enables nothing
+and expires after 10 minutes (`410 SETUP_EXPIRED`).
+
+**Do not leave before saving the recovery codes.** While the code is being
+checked, and until you choose **I have saved these codes**, Studio asks before
+you leave the page. If the tab was closed or the connection dropped anyway,
+**Settings → Security** in the same browser offers to create a new set with
+the password and an unused code (`POST /me/tfa/recovery-codes`); the old codes
+stop working.
 
 **Mutating 2FA needs step-up.** Setup, recovery-code regeneration, and
 disable all require the current password; the latter two also require a second

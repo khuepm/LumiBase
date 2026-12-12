@@ -1,10 +1,10 @@
 ---
-version: 80
-lastUpdated: 2026-12-12T16:04:11.718Z
+version: 81
+lastUpdated: 2026-12-12T19:54:44.589Z
 sourceLang: en
-contentHash: ccde9a343c22a083
-codeVerified: 2026-12-12T16:04:11.718Z
-codeVerifiedHash: ccde9a343c22a083
+contentHash: 7700b17f39a88b95
+codeVerified: 2026-12-12T19:54:44.589Z
+codeVerifiedHash: 7700b17f39a88b95
 codeVerifiedClaims: 854
 ---
 
@@ -292,6 +292,12 @@ refresh cookie is rotated too. `session` is `null` for a token without `sid`.
 AEAD envelope, so enrollment requires `ENCRYPTION_KEY` in production;
 recovery codes are stored as PBKDF2 hashes. Set `LUMIBASE_TOTP_ISSUER` to
 control the label shown in authenticator apps (default `LumiBase`).
+
+`confirm` refuses with `400 INVALID_CODE` (wrong code, retry with the same
+secret), `410 SETUP_EXPIRED` (no pending setup), `409 SETUP_SUPERSEDED` (the
+secret belongs to a setup that was started again since) or
+`409 TFA_ALREADY_ENABLED` (already confirmed, for example by a parallel or
+retried request).
 
 Key availability is reported explicitly rather than as a `500`: `setup` returns
 `503 ENCRYPTION_NOT_CONFIGURED` when the deployment has no active key, and

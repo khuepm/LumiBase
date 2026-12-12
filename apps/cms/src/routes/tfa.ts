@@ -265,6 +265,7 @@ tfaMeRouter.post('/tfa/confirm', async (c) => {
     const result = await confirmTotpSetup(
       c.get('db'),
       c.get('runtime').cache,
+      c.get('runtime').keys,
       userId,
       parsed.data.secret,
       parsed.data.code,
@@ -296,7 +297,7 @@ tfaMeRouter.post('/tfa/confirm', async (c) => {
     return c.json({ data: { ...result, session } });
   } catch (err) {
     if (err instanceof TotpError) {
-      const status = err.code === 'SETUP_EXPIRED' ? 410 : 400;
+      const status = err.code === 'SETUP_EXPIRED' ? 410 : err.code === 'INVALID_CODE' ? 400 : 409;
       return c.json({ errors: [{ code: err.code, message: err.message }] }, status);
     }
     throw err;
