@@ -422,8 +422,26 @@ export async function revokeRefreshToken(
 }
 
 /**
- * Revoke every active refresh token for a user on a site — e.g. after a
- * password reset, so existing sessions cannot be silently renewed.
+ * Revoke every active refresh token for a user on EVERY site.
+ *
+ * For events that change the instance-global credential (password reset or
+ * change). `tokenVersion` only kills access JWTs: `/auth/refresh` signs the new
+ * one with the current version, so a refresh token left alive on another site
+ * would carry a stolen session past the password change.
+ *
+ * @param systemDb cross-site write: pass `systemDbFor(c)`.
+ */
+export async function revokeAllRefreshTokensEverywhere(systemDb: Database, userId: string): Promise<void> {
+  await systemDb
+    .update(refreshTokens)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(refreshTokens.userId, userId), isNull(refreshTokens.revokedAt)));
+}
+
+/**
+ * Revoke every active refresh token for a user on one site — e.g. "sign out
+ * everywhere", or an account that lost access to the site. A changed password
+ * needs {@link revokeAllRefreshTokensEverywhere}.
  */
 export async function revokeAllRefreshTokens(
   db: Database,
