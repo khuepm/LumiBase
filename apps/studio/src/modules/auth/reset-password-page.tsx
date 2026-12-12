@@ -1,5 +1,6 @@
 import { CheckCircle2, KeyRound } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { getApiBaseUrl } from '@/lib/api-base';
 
 /**
  * Public "Reset password" page (`/reset-password?site=…&token=…`).
@@ -44,7 +45,7 @@ export function ResetPasswordPage() {
     setStatus('submitting');
     setMessage(null);
     try {
-      const response = await fetch('/api/v1/auth/reset-password', {
+      const response = await fetch(`${getApiBaseUrl()}/api/v1/auth/reset-password`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'X-Lumi-Site': link.site },
         body: JSON.stringify({ token: link.token, password }),

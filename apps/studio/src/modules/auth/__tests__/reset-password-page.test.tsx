@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
+import { setRuntimeApiBaseUrl } from '@/lib/api-base';
 import { ResetPasswordPage } from '../reset-password-page';
 
 /** Multi-site accounts reset their password here, never on a site's own URL. */
@@ -18,6 +19,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  setRuntimeApiBaseUrl(null);
   vi.unstubAllGlobals();
 });
 
@@ -34,6 +36,18 @@ describe('ResetPasswordPage', () => {
     expect(url).toBe('/api/v1/auth/reset-password');
     expect((init.headers as Record<string, string>)['X-Lumi-Site']).toBe('site_b');
     expect(JSON.parse(init.body as string)).toEqual({ token: 'tok-123', password: 'Correct-Horse-Battery-9' });
+  });
+
+  it('calls the CMS origin when the Studio is hosted on another one', async () => {
+    setRuntimeApiBaseUrl('https://api.example.test');
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: { status: 'reset' } }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<ResetPasswordPage />);
+    submit('Correct-Horse-Battery-9');
+
+    expect(await screen.findByText(/Your password is changed/)).toBeTruthy();
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://api.example.test/api/v1/auth/reset-password');
   });
 
   it('refuses mismatched passwords without calling the API', () => {
