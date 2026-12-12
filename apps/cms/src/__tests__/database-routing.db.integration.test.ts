@@ -86,6 +86,10 @@ describe.skipIf(!hasDbIntegrationUrl)('database resolver seam — two real Postg
     );
 
   beforeAll(async () => {
+    // The CI job sets LUMIBASE_ENV=development, and `resolveSql` reads
+    // process.env too: in development a site on 'default' opens DATABASE_URL
+    // instead of using the runtime provider this suite is about.
+    vi.stubEnv('LUMIBASE_ENV', 'production');
     // Fails the suite loudly when DATABASE_URL is set but unreachable. Also the
     // default SYSTEM db for the queue path (the harness superuser).
     systemDefault = await connectDbIntegration('database-routing');
@@ -127,6 +131,7 @@ describe.skipIf(!hasDbIntegrationUrl)('database resolver seam — two real Postg
   afterAll(async () => {
     resetPlatformSeamsForTests();
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     await Promise.allSettled([providerDefault?.close(), providerA?.close(), providerB?.close()]);
     await Promise.allSettled([adminA?.end(), adminB?.end()]);
     if (admin) {
