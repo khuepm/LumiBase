@@ -13,6 +13,7 @@ import { sweepExpiredUploads } from '../services/files/tus/expiry';
 import { sweepVideos } from '../modules/video/sweeper';
 import { sweepPendingScans } from '../modules/malware-scan/sweeper';
 import { sweepCoEditRetention } from '../services/coedit-retention';
+import { sweepAccountFilters } from '../modules/account-filter/sweep';
 
 /**
  * Workers counterparts of the Docker node-cron sweeps (B131). Each sweep gets
@@ -26,6 +27,7 @@ vi.mock('../services/scheduler-worker', () => ({
 }));
 vi.mock('../services/revision-retention', () => ({ sweepRevisionRetention: vi.fn(async () => 0) }));
 vi.mock('../services/coedit-retention', () => ({ sweepCoEditRetention: vi.fn(async () => ({ expired: 0, reseeded: 0 })) }));
+vi.mock('../modules/account-filter/sweep', () => ({ sweepAccountFilters: vi.fn(async () => ({ rebuilt: 0, synced: 0, failed: 0 })) }));
 vi.mock('../services/goal-dispatch-service', () => ({
   runGoalDispatchTick: vi.fn(async () => ({ sites: 0, dispatched: 0, completed: 0, skipped: 0, blocked: 0 })),
 }));
@@ -58,7 +60,7 @@ describe('sweep schedule (B131)', () => {
   it('splits the sweeps by the cadence Docker runs them at', () => {
     expect(Object.keys(MINUTE_SWEEPS).sort()).toEqual(['cdc-dispatch', 'content-scheduler', 'deployment-poll', 'goal-dispatch']);
     expect(Object.keys(FIVE_MINUTE_SWEEPS)).toEqual(['veto-sweep', 'video-sweep', 'malware-scan-sweep', 'backend-template-effects-sweep']);
-    expect(Object.keys(HOURLY_SWEEPS)).toEqual(['retention-sweep', 'revision-retention', 'upload-expiry', 'coedit-retention']);
+    expect(Object.keys(HOURLY_SWEEPS)).toEqual(['retention-sweep', 'revision-retention', 'upload-expiry', 'coedit-retention', 'account-filter']);
   });
 });
 
@@ -78,6 +80,7 @@ describe('runWorkerSweeps passes the Docker providers (B131)', () => {
     expect(sweepRetention).toHaveBeenCalledWith({ db, queue: runtime.queue });
     expect(sweepRevisionRetention).toHaveBeenCalledWith({ db });
     expect(sweepCoEditRetention).toHaveBeenCalledWith({ db });
+    expect(sweepAccountFilters).toHaveBeenCalledWith({ db, runtime, env: undefined });
     expect(reconcileBackendTemplateInstallations).toHaveBeenCalledWith({
       db, cache: runtime.cache, edgeCache: runtime.edgeCache, queue: runtime.queue,
     });

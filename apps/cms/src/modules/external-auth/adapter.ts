@@ -18,6 +18,7 @@ import type { AppEnv } from '../../env';
 import { AuditLogger } from '../audit/logger';
 import { mcpResourceContext } from '../../middleware/mcp-oauth';
 import { isMcpResourceUri } from '../../services/mcp-oauth';
+import { noteRequestMembers } from '../account-filter/service';
 import { isEmailIdentityConflict } from '../email-identity/service';
 import {
   verifyExternalJwt,
@@ -158,7 +159,7 @@ export async function tryExternalJwt(c: Context<AppEnv>, token: string): Promise
         ip: c.get('ip') ?? null,
         userAgent: c.get('userAgent') ?? null,
         requestId: c.get('requestId') ?? null,
-      }),
+      }, (userId) => noteRequestMembers(c, [userId])),
   };
 
   return verifyExternalJwt(token, deps);
@@ -198,6 +199,8 @@ export async function provisionExternalUser(
   draft: VerifiedPrincipalDraft,
   roleIds: string[],
   meta: ProvisionAuditMeta,
+  /** Called after a membership this login created has committed. */
+  onMemberCreated?: (userId: string) => Promise<void>,
 ): Promise<ProvisionResult> {
   const primaryRole = roleIds[0] ?? null;
   try {
@@ -214,7 +217,10 @@ export async function provisionExternalUser(
       // rewrite its role from the token, never re-create one they removed.
       if (await hasMembership(db, existing.id, siteId)) return { userId: existing.id };
       if (!draft.issuerConfig.jitProvisioning) return { error: '403', code: 'USER_NOT_PROVISIONED' };
-      if (await ensureMembership(db, existing.id, siteId, primaryRole)) return { userId: existing.id };
+      if (await ensureMembership(db, existing.id, siteId, primaryRole)) {
+        await onMemberCreated?.(existing.id);
+        return { userId: existing.id };
+      }
       // Not inserted: either a concurrent login just created it, or the member
       // was removed by an admin and the removal record blocks re-creation.
       if (await hasMembership(db, existing.id, siteId)) return { userId: existing.id };
@@ -241,6 +247,7 @@ export async function provisionExternalUser(
       return id;
     });
     if (!userId) return { error: '401', code: 'PROVISION_FAILED' };
+    await onMemberCreated?.(userId);
 
     await new AuditLogger({ db, siteId }).write({
       event: 'external_user_provisioned',

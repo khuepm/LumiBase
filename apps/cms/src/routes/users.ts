@@ -3,6 +3,7 @@ import { and, eq, ne } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { nanoid } from 'nanoid';
+import { noteRequestMembers } from '../modules/account-filter/service';
 import { inviteRefusalMessage, inviteUserToSite } from '../modules/email-identity/invite';
 import type { AppEnv } from '../env';
 import { runDetached } from '../lib/detached';
@@ -213,6 +214,7 @@ usersRouter.post('/invite', async (c) => {
       }],
     }, 409);
   }
+  await noteRequestMembers(c, [invited.user.id]);
   await bumpPermissionVersion(c, siteId);
 
   // Best-effort invite email — sent AFTER the binding so a mail failure can't

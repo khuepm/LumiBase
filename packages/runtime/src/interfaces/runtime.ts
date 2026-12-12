@@ -9,6 +9,7 @@ import type { KeyProvider } from './keys';
 import type { RealtimeProvider } from './realtime';
 import type { RateLimiterProvider } from './rate-limiter';
 import type { ClamdClient } from './clamd';
+import type { MembershipFilterProvider } from './membership-filter';
 
 export interface RuntimeContext {
   cache: CacheProvider;
@@ -24,5 +25,10 @@ export interface RuntimeContext {
   realtime: RealtimeProvider;
   /** Native ClamAV client; Docker only, when `CLAMD_HOST` is configured (#707). */
   clamd?: ClamdClient;
+  /**
+   * Bloom-filter membership (#1183). Optional: detect with
+   * `hasMembershipFilter(runtime)` and fall back to the database.
+   */
+  membershipFilter?: MembershipFilterProvider;
   runtime: 'cloudflare' | 'docker';
 }

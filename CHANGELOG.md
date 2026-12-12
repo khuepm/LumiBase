@@ -9,7 +9,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Added
+
+- **Bulk account-existence check** (#1183): `POST /api/v1/admin/account-existence/check` tells the bootstrap admin which of up to 1000 addresses belong to a member of the active site. With `LUMIBASE_ACCOUNT_FILTER=true` a per-site Bloom filter answers the misses without an account query (Redis 8 or Redis Stack on Docker, the new `MembershipFilter` Durable Object on Cloudflare); otherwise the database answers. Off by default.
+
+### Upgrade notes
+
+- Custom Worker entries that wrap `@lumibase/cms/cloudflare` must also re-export `MembershipFilter` when they adopt the new `wrangler.toml` bindings (Durable Object migration `v3`).
 
 ## [2.5.0] - 2026-12-11
 

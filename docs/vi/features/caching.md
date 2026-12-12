@@ -2,15 +2,15 @@
 title: Caching
 description: HTTP cache ở edge, CacheProvider tầng ứng dụng, và các lớp phòng thủ cache penetration
 translatedFrom: en
-sourceHash: cd9f5d1442479d09
-version: 13
-lastUpdated: 2026-11-29T15:16:57.597Z
+sourceHash: a9de1e26fa76f55a
+version: 14
+lastUpdated: 2026-12-12T16:36:22.876Z
 sourceLang: en
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T15:16:57.597Z
-codeVerifiedHash: cd9f5d1442479d09
-codeVerifiedClaims: 18
+codeVerified: 2026-12-12T16:36:22.876Z
+codeVerifiedHash: a9de1e26fa76f55a
+codeVerifiedClaims: 24
 ---
 
 # Caching
@@ -127,13 +127,9 @@ Ba lớp phòng thủ xếp chồng trên các đường đọc công khai (`GET
 
 ### Vì sao không dùng Bloom filter?
 
-Hoãn cho P0/P1:
+Không dùng cho cache penetration. URL rác đã được tombstone trả lời, bộ nhớ tombstone vẫn nhỏ nhờ IP rate limit và TTL 30s, còn nội dung thay đổi thường xuyên hơn nhiều so với nhịp rebuild được một filter.
 
-- Dual-runtime: RedisBloom không có bản tương đương trên Cloudflare KV; một bitmap trên KV sẽ là read-modify-write và eventually consistent (~60s), có thể sinh lỗi đúng đắn (báo "không tồn tại" sai cho một resource vừa được tạo).
-- Xoá buộc phải rebuild toàn bộ filter (Bloom filter chuẩn không xoá được phần tử).
-- Với IP rate limit và TTL 30s, bộ nhớ tombstone sống theo mỗi IP là nhỏ.
-
-**Mở lại khi:** đo được bộ nhớ tombstone vượt 5% `maxmemory` của Redis, hoặc một triển khai chỉ-Docker bỏ ràng buộc KV, hoặc tập tra cứu vượt ~10⁷ key.
+Có một chỗ tra cứu dùng nó: kiểm tra tài khoản theo lô trên site rất lớn. Xem [Account filter](#account-filter).
 
 ### Observability
 
@@ -172,3 +168,34 @@ Khoá cache penetration theo đúng cách chia shared-vs-isolated như phần c�
 Cả sáu adapter mô hình qua mạng dùng thời hạn upstream 20 giây cho đến khi đọc xong nội dung phản hồi. Hủy từ caller và thời hạn quyết định ngắn hơn vẫn có hiệu lực. Chat thông thường gửi một yêu cầu. Khi upstream lỗi, hệ thống trả lỗi trước khi chuyển provider hoặc thực thi công cụ. Echo cấu hình rõ và fallback khi thiếu thông tin xác thực vẫn đi qua kiểm tra phân quyền của harness. Kỹ năng sinh nội dung cần provider đã cấu hình.
 
 Chạy `pnpm -F @lumibase/cms bench:model-routing` để đo chi phí đóng gói, phân tích phản hồi và fallback cục bộ với phản hồi provider tổng hợp. Tải thử xuất p50/p95/p99, số lần gọi/lỗi, token tổng hợp và USD ước lượng theo đơn giá fixture. Mỗi kịch bản cần p95 cục bộ dưới 100 ms, đúng một lần gọi upstream cho mỗi yêu cầu provider và không gọi upstream với echo. Dùng `apps/cms/eval/permission-cache/bench.ts` trên PostgreSQL dùng riêng để đo phân giải quyền khi cache hit/miss. Baseline mô tả chi phí cục bộ và giá kiểm thử. Độ trễ provider production và hóa đơn cần phép đo riêng.
+
+## Account filter
+
+`POST /api/v1/admin/account-existence/check` cho biết địa chỉ nào trong tối đa 1000 email thuộc về một thành viên của site đang chọn. Khi `LUMIBASE_ACCOUNT_FILTER=true`, mỗi site giữ một Bloom filter chứa địa chỉ chuẩn hoá của các thành viên (`users.email_canonical`):
+
+- Filter báo không có nghĩa là địa chỉ đó không phải thành viên, và không có query tài khoản nào chạy cho nó.
+- Filter báo có nghĩa là "có thể có". Mọi địa chỉ như vậy trong một request được xác nhận bằng một query duy nhất, nên một lần nhầm chỉ tốn một lượt tra và không bao giờ cho kết quả sai.
+
+Cách này chỉ tiết kiệm khi phần lớn địa chỉ được kiểm tra **không** phải thành viên, ví dụ lọc một danh sách trước khi import. Nếu phần lớn đã tồn tại thì hãy để tắt: riêng query có index cũng làm đúng chừng đó việc.
+
+| Runtime | Nơi chứa các bit | Yêu cầu |
+|---------|---------------------|-------------|
+| Docker | Lệnh `BF.*` của Redis | Redis 8 hoặc Redis Stack. Trên Redis 7 thường, bản mà file Compose đi kèm đang chạy, filter tự báo không khả dụng và database trả lời |
+| Cloudflare | Durable Object `MembershipFilter`, mỗi object 16 MiB bit, lớn hơn thì chia ra nhiều object | Binding `MEMBERSHIP_FILTER`. Địa chỉ được băm ngay trong Worker; object không bao giờ nhận được địa chỉ |
+
+**Khi nào không dùng filter.** Database trả lời mọi địa chỉ khi tính năng đang tắt, backend thiếu hoặc lỗi, chưa có filter nào được dựng, chế độ định danh email của instance đã đổi kể từ lần dựng, hoặc sweep hằng giờ đã 3 giờ chưa đồng bộ filter. `meta.source` trong response cho biết đường nào đã trả lời.
+
+**Cách giữ filter cập nhật.** Request thêm thành viên hoặc đổi địa chỉ sẽ cập nhật filter sau khi database commit. Một sweep hằng giờ (`sweepAccountFilters`; phút 37 trên Docker, Cron Trigger hằng giờ trên Workers) bổ sung những gì bị sót, và dựng lại filter khi nó chưa có, cũ hơn `LUMIBASE_ACCOUNT_FILTER_REBUILD_HOURS`, hoặc quá đầy. Khi dựng lại, một filter mới được đổ dữ liệu bên cạnh filter đang dùng, thành viên mới được ghi vào cả hai, rồi mới tráo. Nếu một lần cập nhật thất bại, chẳng hạn khi Redis ngừng hoạt động, thành viên đó có thể bị báo là không tồn tại cho tới lần sweep kế tiếp, nên hãy xem kết quả như công cụ sàng lọc. Việc tạo tài khoản vẫn được các unique index bảo vệ.
+
+**Kích thước.** Filter được tính cho gấp đôi số thành viên của site tại lúc dựng, tối đa `LUMIBASE_ACCOUNT_FILTER_CAPACITY`. Ở mức 1%, mỗi thành viên cần khoảng 9,6 bit: 10 triệu thành viên chiếm khoảng 12 MB. Đo ở 10 triệu thành viên với mục tiêu 1%: adapter Durable Object nhầm 1,01% và Redis 8 nhầm 0,50%, không có lượt nào báo thiếu sai.
+
+Môi trường không có Cron Trigger (`dev` và `demo` trong `wrangler.toml`) không bao giờ dựng filter, nên ở đó database trả lời.
+
+| Metric | Ý nghĩa |
+|--------|---------|
+| `lumibase_account_filter_checks_total` | Số địa chỉ đã kiểm tra, theo `result`: `miss` (không query tài khoản), `hit` (đã xác nhận), `false_positive` (database bác bỏ), `fallback` (không có filter dùng được) |
+| `lumibase_account_filter_write_failures_total` | Số lần cập nhật thất bại, đang chờ sweep |
+| `lumibase_account_filter_fill_ratio_max` | Filter đầy nhất ở lần sweep gần nhất. Trên 0.5 thì tỉ lệ nhầm vượt mục tiêu; hãy tăng capacity |
+| `lumibase_account_filter_oldest_build_timestamp_seconds` | Thời điểm dựng của filter cũ nhất |
+
+Tỉ lệ `hit` cao nghĩa là phần lớn tài khoản được kiểm tra đã tồn tại và filter không đáng với bộ nhớ nó chiếm.

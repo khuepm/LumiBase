@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import { noteRequestMembers } from '../modules/account-filter/service';
 import { retrievalServiceForRequest } from '../services/retrieval-request';
 import { organizations } from '@lumibase/database';
 import { systemDbFor } from '../middleware/db';
@@ -144,7 +145,9 @@ async function handleMcp(c: Context<AppEnv>) {
     // permissionCtx, which silently bypassed RBAC.
     itemService,
     externalTools,
-    accessService: new AccessService({ db, siteId, userId: auth.userId ?? null, cache: runtime.cache }),
+    accessService: new AccessService({
+      db, siteId, userId: auth.userId ?? null, cache: runtime.cache, onMember: (userId) => noteRequestMembers(c, [userId]),
+    }),
     intentService: new IntentService({ db, siteId, userId: auth.userId ?? null, llm }),
     configService: new ConfigService({ db, siteId, environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined) }),
     extensionsService: new ExtensionsService({

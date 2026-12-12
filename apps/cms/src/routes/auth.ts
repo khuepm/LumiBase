@@ -59,6 +59,7 @@ import {
   createCounterStore,
 } from '../modules/login-guard/counter';
 import { normalizeEmail } from '../modules/login-guard/email-normalize';
+import { noteRequestMembers } from '../modules/account-filter/service';
 import { emailLookup, isEmailIdentityConflict } from '../modules/email-identity/service';
 import { STANDARD_LOCKOUT_POLICY } from '../modules/setup/policy-codec';
 import {
@@ -750,6 +751,7 @@ authRouter.post('/register', async (c) => {
     }
 
     if (newUser) {
+      await noteRequestMembers(c, [newUser.id]);
       // Stateless verification token (no DB row); emailed inside the link.
       const jwtSecret = c.env.JWT_SECRET || process.env.JWT_SECRET;
       if (jwtSecret) {

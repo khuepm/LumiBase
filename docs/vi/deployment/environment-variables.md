@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 42
-lastUpdated: 2026-12-11T20:00:12.968Z
+version: 43
+lastUpdated: 2026-12-12T16:36:23.053Z
 sourceLang: en
 translatedFrom: en
-sourceHash: fd82899d4446628d
+sourceHash: d283379d2f7d1640
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-11T20:00:12.968Z
-codeVerifiedHash: fd82899d4446628d
-codeVerifiedClaims: 136
+codeVerified: 2026-12-12T16:36:23.053Z
+codeVerifiedHash: d283379d2f7d1640
+codeVerifiedClaims: 144
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -150,6 +150,10 @@ Với Cloudflare Workers, dùng binding `HYPERDRIVE` (xem [Binding Cloudflare](#
 | `CACHE_TTL_SCHEMA` | ✗ | TTL cache schema, đơn vị giây (mặc định: `60`) |
 | `CACHE_TTL_PERMISSIONS` | ✗ | TTL cache permission, đơn vị giây (mặc định: `300`) |
 | `CACHE_TTL_SETTINGS` | ✗ | TTL cache settings, đơn vị giây (mặc định: `60`) |
+| `LUMIBASE_ACCOUNT_FILTER` | ✗ | `true` giữ một [account filter](../features/caching.md#account-filter) cho mỗi site để kiểm tra tồn tại theo lô (mặc định: tắt). Docker cần Redis 8 hoặc Redis Stack |
+| `LUMIBASE_ACCOUNT_FILTER_CAPACITY` | ✗ | Số thành viên tối đa mà filter của một site được tính kích thước (mặc định: `10000000`, khoảng 12 MB ở mức 1%) |
+| `LUMIBASE_ACCOUNT_FILTER_ERROR_RATE` | ✗ | Tỉ lệ nhầm mục tiêu, trong khoảng 0 đến 1 (mặc định: `0.01`) |
+| `LUMIBASE_ACCOUNT_FILTER_REBUILD_HOURS` | ✗ | Số giờ giữa hai lần dựng lại toàn bộ filter của một site (mặc định: `24`) |
 
 ---
 <!-- check-parity: allow inline-code -->
@@ -422,6 +426,7 @@ Cấu hình các binding này trong `apps/cms/wrangler.toml` (không phải bi�
 | `CONFIG_CACHE` | KV Namespace | Cache schema, permission và settings |
 | `MEDIA` | R2 Bucket | Lưu trữ object media/file |
 | `SITE_ROOM` | Durable Object | Điều phối WebSocket theo từng site (realtime) |
+| `MEMBERSHIP_FILTER` | Durable Object (tuỳ chọn) | Các bit của account filter; không hoạt động trừ khi `LUMIBASE_ACCOUNT_FILTER=true` |
 | `AI` | Workers AI | Binding Workers AI cho provider LLM `workers-ai` |
 
 ```toml

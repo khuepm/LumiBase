@@ -1,10 +1,10 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T14:59:15.675Z
+version: 4
+lastUpdated: 2026-12-12T16:36:24.901Z
 sourceLang: en
-contentHash: b65445cc77793e33
-codeVerified: 2026-11-15T14:59:15.675Z
-codeVerifiedHash: b65445cc77793e33
+contentHash: 38b8df7d46469505
+codeVerified: 2026-12-12T16:36:24.901Z
+codeVerifiedHash: 38b8df7d46469505
 codeVerifiedClaims: 42
 ---
 
@@ -74,7 +74,7 @@ defaults. `isPlatformSeamRegistered(name)` reports whether a seam was supplied.
 | Export | Contents |
 |---|---|
 | `@lumibase/cms/app` | The Hono app |
-| `@lumibase/cms/cloudflare` | The Workers handler (`fetch`, `scheduled`, `queue`) and the `SiteRoom` and `PageviewCounter` Durable Object classes |
+| `@lumibase/cms/cloudflare` | The Workers handler (`fetch`, `scheduled`, `queue`) and the `SiteRoom`, `PageviewCounter` and `MembershipFilter` Durable Object classes |
 | `@lumibase/cms/node` | `startNodeServer()` — importing it starts nothing |
 | `@lumibase/cms/platform` | The registry and the request helpers |
 
@@ -85,14 +85,17 @@ block from `apps/cms/wrangler.toml`; it keeps the Docker adapters out of the
 Worker bundle.
 
 ```ts
-import handler, { PageviewCounter, SiteRoom } from '@lumibase/cms/cloudflare';
+import handler, { MembershipFilter, PageviewCounter, SiteRoom } from '@lumibase/cms/cloudflare';
 import { registerPlatformSeams } from '@lumibase/cms/platform';
 
 registerPlatformSeams({ entitlements: myResolver });
 
 export default handler;
-export { PageviewCounter, SiteRoom };
+export { MembershipFilter, PageviewCounter, SiteRoom };
 ```
+
+Re-export every Durable Object class your `wrangler.toml` binds. If you copy a
+newer binding block without adding its class here, the deploy fails.
 
 Module scope runs once per isolate, before the first request.
 
