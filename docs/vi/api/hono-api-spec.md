@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 79
-lastUpdated: 2026-12-12T16:36:23.297Z
+version: 80
+lastUpdated: 2026-12-12T19:06:19.300Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ad845a3b5cc7925e
+sourceHash: 3621a27751fa991c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-12T16:36:23.297Z
-codeVerifiedHash: ad845a3b5cc7925e
+codeVerified: 2026-12-12T19:06:19.300Z
+codeVerifiedHash: 3621a27751fa991c
 codeVerifiedClaims: 856
 ---
 
@@ -441,6 +441,8 @@ Mỗi thay đổi được áp dụng đều ghi một audit event (`email_ident
 - Kết quả giữ đúng thứ tự trong request. Địa chỉ được so khớp theo chế độ định
   danh email của instance, và tài khoản đã xoá được tính là không tồn tại. Tài
   khoản chỉ thuộc site khác được báo là không tồn tại.
+- `exists: false` không có nghĩa là địa chỉ còn trống để đăng ký: tài khoản đã
+  xoá vẫn giữ địa chỉ của nó, và tài khoản ở site khác cũng vậy.
 - `meta.source` là `filter` khi [account filter](../features/caching.md#account-filter)
   trả lời các địa chỉ không tồn tại, và là `database` khi mọi địa chỉ đều được
   tra trong database.

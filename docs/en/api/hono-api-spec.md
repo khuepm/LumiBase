@@ -1,10 +1,10 @@
 ---
-version: 80
-lastUpdated: 2026-12-12T16:36:23.297Z
+version: 81
+lastUpdated: 2026-12-12T19:06:19.300Z
 sourceLang: en
-contentHash: ad845a3b5cc7925e
-codeVerified: 2026-12-12T16:36:23.297Z
-codeVerifiedHash: ad845a3b5cc7925e
+contentHash: 3621a27751fa991c
+codeVerified: 2026-12-12T19:06:19.300Z
+codeVerifiedHash: 3621a27751fa991c
 codeVerifiedClaims: 856
 ---
 
@@ -477,6 +477,8 @@ Every applied change writes an audit event (`email_identity_mode_changed` /
 - Results keep the request order. Addresses are matched under the instance's
   email identity mode, and deleted accounts count as absent. Accounts that
   belong only to other sites are reported as absent.
+- `exists: false` does not mean the address is free to register: a deleted
+  account keeps its address, and so does an account on another site.
 - `meta.source` is `filter` when the [account filter](../features/caching.md#account-filter)
   answered the misses, and `database` when every address was looked up.
 - The answer reveals who has an account, so only the bootstrap admin signed in

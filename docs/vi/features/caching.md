@@ -2,14 +2,14 @@
 title: Caching
 description: HTTP cache ở edge, CacheProvider tầng ứng dụng, và các lớp phòng thủ cache penetration
 translatedFrom: en
-sourceHash: a9de1e26fa76f55a
-version: 14
-lastUpdated: 2026-12-12T16:36:22.876Z
+sourceHash: 8cba38fa1fe623f9
+version: 15
+lastUpdated: 2026-12-12T19:06:15.684Z
 sourceLang: en
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-12T16:36:22.876Z
-codeVerifiedHash: a9de1e26fa76f55a
+codeVerified: 2026-12-12T19:06:15.684Z
+codeVerifiedHash: 8cba38fa1fe623f9
 codeVerifiedClaims: 24
 ---
 
@@ -186,6 +186,8 @@ Cách này chỉ tiết kiệm khi phần lớn địa chỉ được kiểm tra
 **Khi nào không dùng filter.** Database trả lời mọi địa chỉ khi tính năng đang tắt, backend thiếu hoặc lỗi, chưa có filter nào được dựng, chế độ định danh email của instance đã đổi kể từ lần dựng, hoặc sweep hằng giờ đã 3 giờ chưa đồng bộ filter. `meta.source` trong response cho biết đường nào đã trả lời.
 
 **Cách giữ filter cập nhật.** Request thêm thành viên hoặc đổi địa chỉ sẽ cập nhật filter sau khi database commit. Một sweep hằng giờ (`sweepAccountFilters`; phút 37 trên Docker, Cron Trigger hằng giờ trên Workers) bổ sung những gì bị sót, và dựng lại filter khi nó chưa có, cũ hơn `LUMIBASE_ACCOUNT_FILTER_REBUILD_HOURS`, hoặc quá đầy. Khi dựng lại, một filter mới được đổ dữ liệu bên cạnh filter đang dùng, thành viên mới được ghi vào cả hai, rồi mới tráo. Nếu một lần cập nhật thất bại, chẳng hạn khi Redis ngừng hoạt động, thành viên đó có thể bị báo là không tồn tại cho tới lần sweep kế tiếp, nên hãy xem kết quả như công cụ sàng lọc. Việc tạo tài khoản vẫn được các unique index bảo vệ.
+
+**Tài khoản đã xoá và thành viên bị gỡ.** Chúng được báo là không tồn tại ngay lập tức, vì mọi lượt filter báo có đều được xác nhận trong database. Bloom filter không thể gỡ riêng một địa chỉ, nên địa chỉ của chúng vẫn nằm trong filter, tốn một lượt tra mỗi khi được kiểm tra, cho tới khi lần dựng lại kế tiếp bỏ chúng ra.
 
 **Kích thước.** Filter được tính cho gấp đôi số thành viên của site tại lúc dựng, tối đa `LUMIBASE_ACCOUNT_FILTER_CAPACITY`. Ở mức 1%, mỗi thành viên cần khoảng 9,6 bit: 10 triệu thành viên chiếm khoảng 12 MB. Đo ở 10 triệu thành viên với mục tiêu 1%: adapter Durable Object nhầm 1,01% và Redis 8 nhầm 0,50%, không có lượt nào báo thiếu sai.
 
