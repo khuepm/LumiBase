@@ -37,11 +37,12 @@ import { systemDbFor } from '../middleware/db';
 import { AuditLogger } from '../modules/audit/logger';
 import { extractClientIp } from '../modules/login-guard/ip-extract';
 import { checkTotpVerifyRateLimit } from '../modules/mfa/rate-limit';
-import { countUnusedRecoveryCodes, loadSecondFactors, methodsOf } from '../modules/mfa/tfa-state';
+import { countUnusedRecoveryCodes, loadStaffSecondFactors, methodsOf, type UserSecondFactors } from '../modules/mfa/tfa-state';
 import { TotpError, verifyUserRecoveryCode, verifyUserTotpCode } from '../modules/mfa/totp-service';
 import {
   beginPasskeyAuthentication,
   consumeCeremony,
+  countSitePasskeys,
   PasskeyError,
   verifyPasskeyAssertion,
 } from '../modules/mfa/passkey-service';
@@ -102,6 +103,21 @@ function selfUserId(c: Ctx): string | null {
   return auth.userId;
 }
 
+/**
+ * The factors the caller can present here: TOTP plus the passkeys the step-up
+ * ceremony offers in this realm (this site's frontend passkeys for a frontend
+ * session on a site with them, staff passkeys otherwise). Counting passkeys the
+ * ceremony cannot offer would leave the account unable to confirm (#145).
+ */
+async function deletionFactors(c: Ctx, userId: string): Promise<UserSecondFactors> {
+  const db = systemDbFor(c);
+  const staff = await loadStaffSecondFactors(db, userId);
+  if (!isFrontendAudience(c.get('auth')?.raw?.aud)) return staff;
+  const loaded = await frontendPolicyFor(c);
+  if (!loaded.ok || !frontendPasskeysEnabled(loaded.policy)) return staff;
+  return { totp: staff.totp, passkeys: await countSitePasskeys(db, userId, c.get('siteId')) };
+}
+
 const NO_USER = err('UNAUTHENTICATED', 'Account deletion is only available to a signed-in user.');
 
 accountDeletionRouter.get('/', async (c) => {
@@ -111,7 +127,7 @@ accountDeletionRouter.get('/', async (c) => {
   const account = await loadDeletionAccount(db, userId);
   if (!account) return c.json(NO_USER, 401);
 
-  const factors = await loadSecondFactors(db, userId);
+  const factors = await deletionFactors(c, userId);
   const data: AccountDeletionPreflight = {
     email: account.email,
     password: account.passwordHash !== null,
@@ -204,7 +220,7 @@ accountDeletionRouter.post('/', async (c) => {
     );
   }
 
-  const factors = await loadSecondFactors(db, userId);
+  const factors = await deletionFactors(c, userId);
   const methods = methodsOf(factors);
   const hasPassword = account.passwordHash !== null;
   if (!hasPassword && factors.passkeys === 0) {

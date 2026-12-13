@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 81
-lastUpdated: 2026-12-13T03:51:38.178Z
+version: 82
+lastUpdated: 2026-12-13T04:07:21.403Z
 sourceLang: en
 translatedFrom: en
-sourceHash: deaed2b218ab6c3f
+sourceHash: f8e5121734b2a723
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T03:51:38.178Z
-codeVerifiedHash: deaed2b218ab6c3f
+codeVerified: 2026-12-13T04:07:21.403Z
+codeVerifiedHash: f8e5121734b2a723
 codeVerifiedClaims: 876
 ---
 
@@ -180,7 +180,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `POST` | `/api/v1/auth/verify-totp` | public | Chặng thứ hai của login hai bước (Studio, hoặc `frontend` trên site đã bật `auth.frontendMfa`) — đổi MFA challenge token + TOTP code (hoặc recovery code) lấy một session |
 | `POST` | `/api/v1/auth/email-otp/send` | public | Gửi mã sáu chữ số qua email cho challenge `frontend` có `methods` chứa `email_otp` → `202` |
 | `POST` | `/api/v1/auth/verify-email-otp` | public | Hoàn tất challenge `frontend` bằng mã đã gửi (tiêu challenge) → session, `amr: ["pwd","otp"]` |
-| `POST` | `/api/v1/auth/otp/request` | public | Mã đăng nhập không mật khẩu cho realm frontend (`auth.frontendMfa.emailOtp`); `202` chung |
+| `POST` | `/api/v1/auth/otp/request` | public | Mã đăng nhập không mật khẩu cho realm frontend (`auth.frontendMfa.passwordless`); `202` chung |
 | `POST` | `/api/v1/auth/otp/verify` | public | Đổi mã không mật khẩu → session `frontend`, `amr: ["email_otp"]` |
 | `POST` | `/api/v1/auth/magic-link/request` | public | Gửi link đăng nhập dùng một lần tới `redirectUrl` (một trong các `auth.frontendMfa.origins` của site); `202` chung |
 | `POST` | `/api/v1/auth/magic-link/verify` | public | Đổi token của link → session `frontend`, `amr: ["email_link"]` |
@@ -300,7 +300,7 @@ lỗi mà các đường này thêm vào:
 | `AUTH_POLICY_UNAVAILABLE` | 503 | Một đường frontend không đọc được `auth.frontendMfa` (fail closed) |
 | `MFA_NOT_SUPPORTED` | 403 | Realm của challenge hoặc mode của site không cho phép yếu tố này |
 | `INVALID_CODE` | 401 | Mã email sai, hết hạn hoặc đã dùng |
-| `PASSWORDLESS_DISABLED` | 404 | Site chưa bật `emailOtp` |
+| `PASSWORDLESS_DISABLED` | 404 | Site chưa bật `passwordless` |
 | `PASSWORDLESS_NOT_ALLOWED` | 403 | Tài khoản được vào Studio trên site này, hoặc đã enroll yếu tố thứ hai |
 | `REDIRECT_NOT_ALLOWED` | 400 | `redirectUrl` không nằm trên một trong các origin của site |
 | `MAGIC_LINK_INVALID` | 401 | Link đăng nhập không tồn tại, hết hạn hoặc đã dùng |

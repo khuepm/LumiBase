@@ -1,10 +1,10 @@
 ---
-version: 82
-lastUpdated: 2026-12-13T03:51:38.178Z
+version: 83
+lastUpdated: 2026-12-13T04:07:21.403Z
 sourceLang: en
-contentHash: deaed2b218ab6c3f
-codeVerified: 2026-12-13T03:51:38.178Z
-codeVerifiedHash: deaed2b218ab6c3f
+contentHash: f8e5121734b2a723
+codeVerified: 2026-12-13T04:07:21.403Z
+codeVerifiedHash: f8e5121734b2a723
 codeVerifiedClaims: 876
 ---
 
@@ -202,7 +202,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `POST` | `/api/v1/auth/verify-totp` | public | Second leg of a two-step login (Studio, or `frontend` on a site with `auth.frontendMfa` on) — exchange an MFA challenge token + TOTP (or recovery) code for a session |
 | `POST` | `/api/v1/auth/email-otp/send` | public | Email a six-digit code for a `frontend` challenge whose `methods` include `email_otp` → `202` |
 | `POST` | `/api/v1/auth/verify-email-otp` | public | Finish a `frontend` challenge with the emailed code (spends the challenge) → session, `amr: ["pwd","otp"]` |
-| `POST` | `/api/v1/auth/otp/request` | public | Passwordless sign-in code for the frontend realm (`auth.frontendMfa.emailOtp`); generic `202` |
+| `POST` | `/api/v1/auth/otp/request` | public | Passwordless sign-in code for the frontend realm (`auth.frontendMfa.passwordless`); generic `202` |
 | `POST` | `/api/v1/auth/otp/verify` | public | Redeem the passwordless code → `frontend` session, `amr: ["email_otp"]` |
 | `POST` | `/api/v1/auth/magic-link/request` | public | Email a one-time sign-in link to `redirectUrl` (one of the site's `auth.frontendMfa.origins`); generic `202` |
 | `POST` | `/api/v1/auth/magic-link/verify` | public | Redeem the link token → `frontend` session, `amr: ["email_link"]` |
@@ -328,7 +328,7 @@ codes added by these paths:
 | `AUTH_POLICY_UNAVAILABLE` | 503 | A frontend path could not read `auth.frontendMfa` (fail closed) |
 | `MFA_NOT_SUPPORTED` | 403 | The challenge's realm or the site's mode does not allow this factor |
 | `INVALID_CODE` | 401 | Wrong, expired or used emailed code |
-| `PASSWORDLESS_DISABLED` | 404 | The site has not turned on `emailOtp` |
+| `PASSWORDLESS_DISABLED` | 404 | The site has not turned on `passwordless` |
 | `PASSWORDLESS_NOT_ALLOWED` | 403 | The account has Studio access on this site, or a second factor enrolled |
 | `REDIRECT_NOT_ALLOWED` | 400 | `redirectUrl` is not on one of the site's origins |
 | `MAGIC_LINK_INVALID` | 401 | Unknown, expired or used sign-in link |

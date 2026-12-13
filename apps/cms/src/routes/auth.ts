@@ -2114,7 +2114,12 @@ authRouter.post('/refresh', async (c) => {
       // A family started by a second-factor login renews TFA-verified (#987).
       // Without this, `enforceTfa` refused the user as soon as the first
       // access token expired.
-      ...(amrHasSecondFactor(outcome.amr) ? { tfaVerified: true, amr: outcome.amr } : {}),
+      // A frontend family's factor (an emailed code, a site passkey) never
+      // counts for the Studio when the realm is upgraded on renewal (#145).
+      ...(amrHasSecondFactor(outcome.amr)
+        && !(audience === TOKEN_AUDIENCE.studio && outcome.audience !== TOKEN_AUDIENCE.studio)
+        ? { tfaVerified: true, amr: outcome.amr }
+        : {}),
     },
     jwtSecret,
     audience,

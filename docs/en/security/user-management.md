@@ -1,10 +1,10 @@
 ---
-version: 28
-lastUpdated: 2026-12-13T03:51:37.917Z
+version: 29
+lastUpdated: 2026-12-13T04:07:18.728Z
 sourceLang: en
-contentHash: 33b28ab44a98bca2
-codeVerified: 2026-12-13T03:51:37.917Z
-codeVerifiedHash: 33b28ab44a98bca2
+contentHash: ec5522225290fdbf
+codeVerified: 2026-12-13T04:07:18.728Z
+codeVerifiedHash: ec5522225290fdbf
 codeVerifiedClaims: 180
 ---
 
@@ -658,6 +658,7 @@ Off by default. A site turns it on with the site setting `auth.frontendMfa`
   "mode": "optional",
   "passkeys": true,
   "emailOtp": true,
+  "passwordless": true,
   "origins": ["https://shop.example.com"],
   "rpId": "example.com"
 }
@@ -667,13 +668,14 @@ Off by default. A site turns it on with the site setting `auth.frontendMfa`
 |---|---|
 | `off` (also: absent or malformed) | Exactly what it did before: a token from the password alone. |
 | `optional` | Challenge a user who has a TOTP, or a passkey on this site. |
-| `required` | Always challenge. The emailed code is always offered, so a `frontend` token is never issued from the password alone. |
+| `required` | Always challenge, so a `frontend` token is never issued from the password alone. A user with nothing enrolled is offered the emailed code. |
 | `risk` | Challenge only when the anomaly detector triggers. With no factor to offer: `401 MFA_REQUIRED`. |
 
 The challenge is the same `mfa_required` response as the Studio's.
 `methods` lists the user's `totp`, `webauthn` (a passkey registered on this
-site, with `passkeys: true`) and `email_otp` (with `emailOtp: true`, or always
-under `required`). Each is finished on its own endpoint, and each spends the
+site, with `passkeys: true`). `email_otp` is listed only for a user with neither
+(with `emailOtp: true`, or always under `required`): the emailed code never
+stands in for an enrolled factor. Each is finished on its own endpoint, and each spends the
 challenge (one second factor per challenge):
 
 - `totp`: `POST /api/v1/auth/verify-totp`, as in §4f. TOTP stays per user, so
@@ -690,8 +692,12 @@ for 10 minutes, with at most 5 attempts and single use
 (`apps/cms/src/services/auth/email-otp.ts`). Sending is rate limited per user
 (5) and per IP (20) per 15 minutes; checking per user (10) and per IP (30).
 
-**Passwordless (`emailOtp: true`).** Four public endpoints, answering
-`404 PASSWORDLESS_DISABLED` when the site has not turned them on:
+**Passwordless (`passwordless: true`).** A separate switch from `emailOtp`,
+allowed with `mode: "optional"` only: a mailbox alone is weaker than a password
+plus a factor, and passwordless sign-in runs no anomaly detector, so it cannot
+coexist with `required` or `risk` (the setting is refused on write). Four public
+endpoints, answering `404 PASSWORDLESS_DISABLED` when the site has not turned
+them on:
 
 | Endpoint | Body | Answer |
 |---|---|---|

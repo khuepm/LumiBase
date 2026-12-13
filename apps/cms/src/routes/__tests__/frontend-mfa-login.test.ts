@@ -272,7 +272,8 @@ describe('mode required', () => {
     mini.seed(userTotpCredentials, [{ userId: 'usr_sub', secretCiphertext: 'x', secretKeyId: 'k', verifiedAt: new Date() }]);
     const app = buildApp();
     const { body } = await login(app, 'sub@example.test');
-    expect(body.data!.methods).toEqual(['totp', 'email_otp']);
+    // The emailed code never stands in for an enrolled factor.
+    expect(body.data!.methods).toEqual(['totp']);
     stub.verifyUserTotpCode.mockResolvedValue(true);
     const res = await post(app, '/api/v1/auth/verify-totp', { challengeToken: body.data!.challengeToken, code: '123456' });
     expect(res.status).toBe(200);
@@ -299,7 +300,7 @@ describe('modes optional and risk', () => {
     expect((await login(buildApp(), 'sub@example.test')).body.data!.token).toBeTruthy();
     mini.seed(userTotpCredentials, [{ userId: 'usr_sub', secretCiphertext: 'x', secretKeyId: 'k', verifiedAt: new Date() }]);
     const { body } = await login(buildApp(), 'sub@example.test');
-    expect(body.data).toMatchObject({ status: 'mfa_required', methods: ['totp', 'email_otp'] });
+    expect(body.data).toMatchObject({ status: 'mfa_required', methods: ['totp'] });
   });
 
   it('risk: challenges only when the anomaly detector triggers', async () => {
@@ -333,14 +334,14 @@ describe('policy read failure', () => {
 describe('passwordless email code and sign-in link', () => {
   const ORIGIN = 'https://shop.example.com';
 
-  it('is off unless emailOtp is on', async () => {
+  it('is off unless passwordless is on', async () => {
     setMode({ mode: 'required' });
     const res = await post(buildApp(), '/api/v1/auth/otp/request', { email: 'sub@example.test' });
     expect(res.status).toBe(404);
   });
 
   it('answers 202 for anyone, mails only an eligible member, and signs in with frontend audience', async () => {
-    setMode({ mode: 'optional', emailOtp: true, origins: [ORIGIN] });
+    setMode({ mode: 'optional', passwordless: true, origins: [ORIGIN] });
     const app = buildApp();
     for (const email of ['nobody@example.test', 'staff@example.test', 'sub@example.test']) {
       const res = await post(app, '/api/v1/auth/otp/request', { email });
@@ -359,7 +360,7 @@ describe('passwordless email code and sign-in link', () => {
   });
 
   it('refuses a locked account even with the right code', async () => {
-    setMode({ mode: 'optional', emailOtp: true });
+    setMode({ mode: 'optional', passwordless: true });
     const app = buildApp();
     await post(app, '/api/v1/auth/otp/request', { email: 'sub@example.test' });
     const { code } = stub.sendLoginCodeEmail.mock.calls[0]![0] as { code: string };
@@ -369,7 +370,7 @@ describe('passwordless email code and sign-in link', () => {
   });
 
   it('magic link: only to a configured origin, then one frontend session', async () => {
-    setMode({ mode: 'optional', emailOtp: true, origins: [ORIGIN] });
+    setMode({ mode: 'optional', passwordless: true, origins: [ORIGIN] });
     const app = buildApp();
     const evil = await post(app, '/api/v1/auth/magic-link/request', { email: 'sub@example.test', redirectUrl: 'https://evil.test/cb' });
     expect(evil.status).toBe(400);
@@ -387,7 +388,7 @@ describe('passwordless email code and sign-in link', () => {
   });
 
   it('a staff account gets no passwordless session', async () => {
-    setMode({ mode: 'optional', emailOtp: true });
+    setMode({ mode: 'optional', passwordless: true });
     const app = buildApp();
     await post(app, '/api/v1/auth/otp/request', { email: 'staff@example.test' });
     expect(stub.sendLoginCodeEmail).not.toHaveBeenCalled();

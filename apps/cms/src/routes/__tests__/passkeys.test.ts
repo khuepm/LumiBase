@@ -353,4 +353,16 @@ describe('/me/passkeys', () => {
     expect(ok.status).toBe(200);
     expect((await ok.json() as { data: { recoveryCodes: string[] } }).data.recoveryCodes).toHaveLength(8);
   });
+
+  it('a frontend passkey session cannot mint recovery codes (they also answer Studio TOTP)', async () => {
+    mini.seed(userPasskeys, [{ id: 'pk_1', userId: 'usr_staff', credentialId: 'c1', publicKey: 'p', name: 'Mac', rpId: 'studio.example.com' }]);
+    const res = await post(buildApp({ ...staff, raw: { amr: ['webauthn'], aud: 'frontend' } }), '/api/v1/me/passkeys/recovery-codes', { password: PASSWORD });
+    expect(res.status).toBe(403);
+  });
+
+  it('a passkey bound to a site frontend does not count for recovery codes', async () => {
+    mini.seed(userPasskeys, [{ id: 'pk_1', userId: 'usr_staff', credentialId: 'c1', publicKey: 'p', name: 'Shop', rpId: 'shop.example.com', siteId: 'site-a' }]);
+    const res = await post(buildApp({ ...staff, raw: { amr: ['webauthn'] } }), '/api/v1/me/passkeys/recovery-codes', { password: PASSWORD });
+    expect(res.status).toBe(409);
+  });
 });

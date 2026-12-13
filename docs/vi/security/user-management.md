@@ -1,13 +1,13 @@
 ---
-version: 28
-lastUpdated: 2026-12-13T03:51:37.917Z
+version: 29
+lastUpdated: 2026-12-13T04:07:18.728Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 33b28ab44a98bca2
+sourceHash: ec5522225290fdbf
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T03:51:37.917Z
-codeVerifiedHash: 33b28ab44a98bca2
+codeVerified: 2026-12-13T04:07:18.728Z
+codeVerifiedHash: ec5522225290fdbf
 codeVerifiedClaims: 180
 ---
 
@@ -664,6 +664,7 @@ Mặc định tắt. Một site bật nó bằng setting site `auth.frontendMfa`
   "mode": "optional",
   "passkeys": true,
   "emailOtp": true,
+  "passwordless": true,
   "origins": ["https://shop.example.com"],
   "rpId": "example.com"
 }
@@ -673,13 +674,14 @@ Mặc định tắt. Một site bật nó bằng setting site `auth.frontendMfa`
 |---|---|
 | `off` (cả khi thiếu hoặc sai định dạng) | Đúng như trước: cấp token chỉ từ mật khẩu. |
 | `optional` | Thử thách user có TOTP, hoặc có passkey trên site này. |
-| `required` | Luôn thử thách. Mã gửi qua email luôn được đề nghị, nên token `frontend` không bao giờ được cấp chỉ từ mật khẩu. |
+| `required` | Luôn thử thách, nên token `frontend` không bao giờ được cấp chỉ từ mật khẩu. User chưa đăng ký yếu tố nào được đề nghị mã gửi qua email. |
 | `risk` | Chỉ thử thách khi bộ phát hiện bất thường kích hoạt. Không có yếu tố nào để đề nghị: `401 MFA_REQUIRED`. |
 
 Challenge là cùng phản hồi `mfa_required` như của Studio. `methods` liệt kê
 `totp` của user, `webauthn` (passkey đã đăng ký trên site này, khi
-`passkeys: true`) và `email_otp` (khi `emailOtp: true`, hoặc luôn có dưới
-`required`). Mỗi loại hoàn tất ở endpoint riêng, và mỗi loại tiêu challenge
+`passkeys: true`). `email_otp` chỉ được liệt kê cho user không có cả hai (khi
+`emailOtp: true`, hoặc luôn có dưới `required`): mã gửi qua email không bao giờ
+thay cho một yếu tố đã đăng ký. Mỗi loại hoàn tất ở endpoint riêng, và mỗi loại tiêu challenge
 (một yếu tố thứ hai cho mỗi challenge):
 
 - `totp`: `POST /api/v1/auth/verify-totp`, như ở §4f. TOTP vẫn theo từng user,
@@ -695,8 +697,11 @@ Mã được lưu trong runtime cache dưới dạng HMAC có khóa là `JWT_SEC
 (`apps/cms/src/services/auth/email-otp.ts`). Việc gửi bị giới hạn theo user (5)
 và theo IP (20) mỗi 15 phút; việc kiểm tra theo user (10) và theo IP (30).
 
-**Không mật khẩu (`emailOtp: true`).** Bốn endpoint public, trả
-`404 PASSWORDLESS_DISABLED` khi site chưa bật:
+**Không mật khẩu (`passwordless: true`).** Một công tắc tách khỏi `emailOtp`,
+chỉ được phép với `mode: "optional"`: chỉ hộp thư thì yếu hơn mật khẩu cộng một
+yếu tố, và đăng nhập không mật khẩu không chạy bộ phát hiện bất thường, nên nó
+không thể đi cùng `required` hay `risk` (setting bị từ chối khi ghi). Bốn
+endpoint public, trả `404 PASSWORDLESS_DISABLED` khi site chưa bật:
 
 | Endpoint | Body | Kết quả |
 |---|---|---|

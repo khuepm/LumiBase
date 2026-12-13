@@ -41,6 +41,8 @@ export interface FrontendMfaPolicy {
   mode: FrontendMfaMode;
   passkeys: boolean;
   emailOtp: boolean;
+  /** Passwordless email code / magic link on `/auth/*`; `optional` mode only. */
+  passwordless: boolean;
   /** Normalized origins (`scheme://host[:port]`). */
   origins: string[];
   /** Explicit RP ID, lower-cased; null = host of the first origin. */
@@ -51,11 +53,12 @@ export const FRONTEND_MFA_OFF: FrontendMfaPolicy = Object.freeze({
   mode: 'off',
   passkeys: false,
   emailOtp: false,
+  passwordless: false,
   origins: [],
   rpId: null,
 }) as FrontendMfaPolicy;
 
-const KNOWN_KEYS = new Set(['mode', 'passkeys', 'emailOtp', 'origins', 'rpId']);
+const KNOWN_KEYS = new Set(['mode', 'passkeys', 'emailOtp', 'passwordless', 'origins', 'rpId']);
 const MAX_ORIGINS = 20;
 const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
 
@@ -75,7 +78,7 @@ export function validateFrontendMfaSetting(value: unknown): FrontendMfaValidatio
   if (typeof v.mode !== 'string' || !(FRONTEND_MFA_MODES as readonly string[]).includes(v.mode)) {
     return { ok: false, problem: `auth.frontendMfa.mode must be one of ${FRONTEND_MFA_MODES.join(', ')}.` };
   }
-  for (const key of ['passkeys', 'emailOtp'] as const) {
+  for (const key of ['passkeys', 'emailOtp', 'passwordless'] as const) {
     if (v[key] !== undefined && typeof v[key] !== 'boolean') {
       return { ok: false, problem: `auth.frontendMfa.${key} must be a boolean.` };
     }
@@ -113,9 +116,15 @@ export function validateFrontendMfaSetting(value: unknown): FrontendMfaValidatio
   if (passkeys && origins.length === 0) {
     return { ok: false, problem: 'auth.frontendMfa.passkeys needs at least one origin.' };
   }
+  const passwordless = v.passwordless === true;
+  // A mailbox alone is weaker than a password plus a factor, and passwordless
+  // runs no anomaly detector: it cannot coexist with `required` or `risk`.
+  if (passwordless && v.mode !== 'optional') {
+    return { ok: false, problem: 'auth.frontendMfa.passwordless is only allowed with mode "optional".' };
+  }
   return {
     ok: true,
-    policy: { mode: v.mode as FrontendMfaMode, passkeys, emailOtp: v.emailOtp === true, origins, rpId },
+    policy: { mode: v.mode as FrontendMfaMode, passkeys, emailOtp: v.emailOtp === true, passwordless, origins, rpId },
   };
 }
 
@@ -203,7 +212,7 @@ export function offersEmailOtp(policy: FrontendMfaPolicy): boolean {
 
 /** Passwordless code / magic link on `/auth/*`: on only with `emailOtp`. */
 export function passwordlessEnabled(policy: FrontendMfaPolicy): boolean {
-  return policy.mode !== 'off' && policy.emailOtp;
+  return policy.mode === 'optional' && policy.passwordless;
 }
 
 /** True when `url` is an absolute URL on one of the site's configured origins. */
@@ -259,6 +268,8 @@ export function frontendMethods(input: {
   if (input.policy.mode === 'off') return out;
   if (input.totp) out.push('totp');
   if (input.policy.passkeys && input.sitePasskeys > 0) out.push('webauthn');
-  if (offersEmailOtp(input.policy)) out.push('email_otp');
+  // The emailed code is a fallback for a user with nothing enrolled; it never
+  // stands in for an enrolled TOTP or passkey.
+  if (out.length === 0 && offersEmailOtp(input.policy)) out.push('email_otp');
   return out;
 }

@@ -50,7 +50,7 @@ import {
   type CeremonyRecord,
   type PasskeyAuthResult,
 } from '../modules/mfa/passkey-service';
-import { countUnusedRecoveryCodes, loadSecondFactors } from '../modules/mfa/tfa-state';
+import { countUnusedRecoveryCodes, loadSecondFactors, loadStaffSecondFactors } from '../modules/mfa/tfa-state';
 import { checkPasskeyOptionsRateLimit, checkPasskeyVerifyRateLimit } from '../modules/mfa/rate-limit';
 import { resolveWebAuthnRp, webAuthnEnvFrom, type WebAuthnEnv, type WebAuthnRp } from '../modules/mfa/webauthn-config';
 import { verifyMfaChallengeToken } from '../services/auth/mfa-challenge';
@@ -719,8 +719,10 @@ passkeyMeRouter.post('/passkeys/recovery-codes', async (c) => {
   const parsed = await parseBody(c, PasskeyStepUpSchema);
   if (!parsed.ok) return parsed.res;
 
+  // Recovery codes also answer Studio TOTP challenges, so only a staff passkey
+  // session may mint them, never one opened with a site's frontend passkey.
   const amr = c.get('auth')?.raw?.amr;
-  if (!Array.isArray(amr) || !amr.includes('webauthn')) {
+  if (!Array.isArray(amr) || !amr.includes('webauthn') || isFrontendAudience(c.get('auth')?.raw?.aud)) {
     return c.json(
       { errors: [{ code: 'PASSKEY_SESSION_REQUIRED', message: 'Sign in with a passkey to regenerate recovery codes.' }] },
       403,
@@ -728,7 +730,7 @@ passkeyMeRouter.post('/passkeys/recovery-codes', async (c) => {
   }
   const db = c.get('db');
   if (!(await verifyStepUpPassword(db, me.userId, parsed.data.password))) return c.json(BAD_PASSWORD, 401);
-  const factors = await loadSecondFactors(db, me.userId);
+  const factors = await loadStaffSecondFactors(db, me.userId);
   if (factors.passkeys === 0) {
     return c.json({ errors: [{ code: 'NO_PASSKEY', message: 'This account has no passkey.' }] }, 409);
   }

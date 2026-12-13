@@ -38,6 +38,7 @@ describe('auth.frontendMfa parse', () => {
       mode: 'optional',
       passkeys: true,
       emailOtp: true,
+      passwordless: false,
       origins: ['https://shop.example.com', 'https://www.example.com'],
       rpId: 'example.com',
     });
@@ -135,8 +136,8 @@ describe('frontend login decision', () => {
   it('optional: challenges only a user with a TOTP or a site passkey', () => {
     const p = policy({ mode: 'optional', passkeys: true, emailOtp: true, origins: ['https://shop.example.com'] });
     expect(decideFrontendLogin({ policy: p, ...none })).toEqual({ action: 'issue' });
-    expect(decideFrontendLogin({ policy: p, ...none, totp: true })).toEqual({ action: 'challenge', methods: ['totp', 'email_otp'] });
-    expect(decideFrontendLogin({ policy: p, ...none, sitePasskeys: 1 })).toEqual({ action: 'challenge', methods: ['webauthn', 'email_otp'] });
+    expect(decideFrontendLogin({ policy: p, ...none, totp: true })).toEqual({ action: 'challenge', methods: ['totp'] });
+    expect(decideFrontendLogin({ policy: p, ...none, sitePasskeys: 1 })).toEqual({ action: 'challenge', methods: ['webauthn'] });
     // Passkeys off for the site: a site passkey is not a factor.
     expect(decideFrontendLogin({ policy: { ...p, passkeys: false }, ...none, sitePasskeys: 1 })).toEqual({ action: 'issue' });
   });
@@ -145,7 +146,7 @@ describe('frontend login decision', () => {
     const p = policy({ mode: 'required' });
     expect(offersEmailOtp(p)).toBe(true);
     expect(decideFrontendLogin({ policy: p, ...none })).toEqual({ action: 'challenge', methods: ['email_otp'] });
-    expect(decideFrontendLogin({ policy: p, ...none, totp: true })).toEqual({ action: 'challenge', methods: ['totp', 'email_otp'] });
+    expect(decideFrontendLogin({ policy: p, ...none, totp: true })).toEqual({ action: 'challenge', methods: ['totp'] });
   });
 
   it('risk: challenges only when the anomaly detector triggered', () => {
@@ -156,9 +157,11 @@ describe('frontend login decision', () => {
     expect(decideFrontendLogin({ policy: { ...p, emailOtp: false }, ...none, anomalyTriggered: true })).toEqual({ action: 'refuse' });
   });
 
-  it('passwordless needs a mode and emailOtp', () => {
-    expect(passwordlessEnabled(policy({ mode: 'off', emailOtp: true }))).toBe(false);
-    expect(passwordlessEnabled(policy({ mode: 'required' }))).toBe(false);
-    expect(passwordlessEnabled(policy({ mode: 'optional', emailOtp: true }))).toBe(true);
+  it('passwordless is its own switch, and only with mode optional', () => {
+    expect(passwordlessEnabled(policy({ mode: 'optional', emailOtp: true }))).toBe(false);
+    expect(passwordlessEnabled(policy({ mode: 'optional', passwordless: true }))).toBe(true);
+    for (const mode of ['required', 'risk', 'off']) {
+      expect(validateFrontendMfaSetting({ mode, passwordless: true }).ok).toBe(false);
+    }
   });
 });
