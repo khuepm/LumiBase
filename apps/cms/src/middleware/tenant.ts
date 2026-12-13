@@ -1,7 +1,9 @@
 import type { MiddlewareHandler } from 'hono';
 import { isOrganizationPath, isMcpPath } from '../services/organization-access';
 import type { AppEnv } from '../env';
-import { getHostMapping } from '../services/domains/host-cache';
+import { resolveHostSite } from '../services/domains/host-cache';
+import { lookupActiveDomainSite } from '../services/domains/host-lookup';
+import { systemDbFor } from './db';
 import { isValidSiteId } from '../services/identifier-guard';
 import { mcpSiteIdFromPath } from '../services/mcp-oauth';
 import { socialCallbackSiteId } from '../modules/social-auth/paths';
@@ -82,7 +84,8 @@ export const withTenant = (): MiddlewareHandler<AppEnv> => async (c, next) => {
   // (2) Exact host → site mapping (custom domains + free subdomains).
   const cache = c.get('runtime')?.cache;
   if (host && cache) {
-    const byHost = await getHostMapping(cache, host);
+    // A cache miss falls back to `site_domains` (the mapping expires daily).
+    const byHost = await resolveHostSite(cache, host, (h) => lookupActiveDomainSite(systemDbFor(c), h));
     if (byHost) {
       c.set('siteId', byHost);
       return next();
