@@ -387,6 +387,14 @@ LUMIBASE_DEV_AUTH = "false"
 # Worker, so it must be listed here or browser requests are blocked.
 # Production rejects "*"; adjust to your real Studio/consumer domains.
 CORS_ALLOWED_ORIGINS = "https://studio.lumibase.dev"
+# Studio runs on a different origin than this Worker, so links to Studio pages
+# in email (instance password reset) need it spelled out. LUMIBASE_PUBLIC_URL
+# stays unset: member email links, Git webhooks and the MCP resource URI must
+# keep using the API origin.
+LUMIBASE_STUDIO_URL = "https://studio.lumibase.dev"
+# Sender for all mail. Its domain must be onboarded to Cloudflare Email Sending
+# (`wrangler email sending enable mail.lumibase.dev`); see the EMAIL binding below.
+LUMIBASE_MAIL_FROM = "no-reply@mail.lumibase.dev"
 # ─── Custom domains / Cloudflare for SaaS (routes/domains.ts) ─────────────────
 # Free subdomains and operator-owned custom domains both resolve via the
 # tenant middleware (Host header → KV `site-host:<fqdn>`). The zone id below
@@ -529,6 +537,11 @@ max_batch_size = 1
 max_batch_timeout = 1
 max_retries = 2
 dead_letter_queue = "lumibase-encryption-envelope-migration-production-dlq"
+
+# Cloudflare Email Sending (services/email/transport.ts). Without this binding
+# the Worker falls back to MailChannels, which refuses unauthenticated sends.
+[[env.production.send_email]]
+name = "EMAIL"
 
 [env.production.triggers]
 crons = ["0 * * * *", "*/5 * * * *", "* * * * *"]
