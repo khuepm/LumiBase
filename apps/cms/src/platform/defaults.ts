@@ -1,6 +1,7 @@
 import type {
   AIProviderResolver,
   AuthorizeDecision,
+  DatabaseResolver,
   EntitlementResolver,
   EntitlementSnapshot,
   ExternalActionToolSource,
@@ -67,10 +68,15 @@ export const defaultExternalActionToolSource: ExternalActionToolSource = Object.
 export const defaultAIProviderResolver: AIProviderResolver<RuntimeContext> = {
   resolve: () => Promise.reject(new Error('AI provider resolution uses instance configuration when no resolver is registered.')),
 };
+/** Always the runtime's own database. No lookup, no I/O. */
+export const defaultDatabaseResolver: DatabaseResolver<RuntimeContext> = Object.freeze({
+  resolve: () => 'default' as const,
+});
 
 export const DEFAULT_PLATFORM_SEAMS: PlatformSeams = Object.freeze({
   entitlements: defaultEntitlementResolver,
   usage: defaultUsageEmitter,
   externalActions: defaultExternalActionToolSource,
   aiProviders: defaultAIProviderResolver,
+  database: defaultDatabaseResolver,
 });

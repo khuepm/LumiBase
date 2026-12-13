@@ -42,6 +42,7 @@ import { MemberError, isUniqueViolation } from './errors';
 import type { MemberMailer } from './mailer';
 import { getSegmentRow, parseSegmentFilter, segmentWhere, type SegmentFilter } from './segments';
 import { findDomainForSender } from './sending-domains';
+import { andSiteScope, type SiteScope } from '../../platform/site-scope';
 
 export const NEWSLETTER_CHUNK = 100;
 const LEASE_MS = 120_000;
@@ -603,7 +604,7 @@ const SITES_PER_TICK = 50;
  * cannot spend the whole budget. A send whose step throws is logged and that
  * site sits out the rest of the tick; the others go on.
  */
-export async function runNewsletterTick(deps: SendStepDeps, opts: { budgetMs: number }): Promise<{ resumed: number; failed: number }> {
+export async function runNewsletterTick(deps: SendStepDeps & { scope?: SiteScope }, opts: { budgetMs: number }): Promise<{ resumed: number; failed: number }> {
   const deadline = Date.now() + opts.budgetMs;
   const now = deps.now?.() ?? new Date();
   const result = await deps.db.execute(sql`
@@ -612,7 +613,7 @@ export async function runNewsletterTick(deps: SendStepDeps, opts: { budgetMs: nu
         row_number() OVER (PARTITION BY s.site_id ORDER BY s.created_at, s.id) AS site_rank
       FROM ${newsletterSends} s
       WHERE s.status IN (${sql.join([...ACTIVE].map((a) => sql`${a}`), sql`, `)})
-        AND (s.lease_until IS NULL OR s.lease_until < ${now.toISOString()}::timestamp)
+        AND (s.lease_until IS NULL OR s.lease_until < ${now.toISOString()}::timestamp)${andSiteScope(sql`s.site_id`, deps.scope)}
     ) ranked
     WHERE site_rank <= ${SENDS_PER_SITE_PER_TICK}
     ORDER BY site_rank, created_at, id

@@ -31,6 +31,7 @@ import { formatSafeError } from '@lumibase/contracts/utils';
 import type { AppEnv } from '../env';
 import { runDetached } from '../lib/detached';
 import { systemDbFor } from '../middleware/db';
+import { databaseRoutingEnabled, resolveSiteDatabase } from '../middleware/db-routing';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import { requireReleaseFlag } from '../modules/release-flags';
 import { isFrontendAudience } from '../services/auth/token-audience';
@@ -67,6 +68,15 @@ export const requireStaffUser = (): MiddlewareHandler<AppEnv> => async (c, next)
 environmentsRouter.use('*', requireReleaseFlag('content-environments'));
 environmentsRouter.use('*', requireStaffUser());
 environmentsRouter.use('*', requireSiteAdmin());
+// An environment is a child site in the shared registry plus a copy of the origin's content, written in
+// one transaction on the default database. For an origin served by another database (#1110) that would
+// put its content on the wrong one, so the feature is refused there.
+environmentsRouter.use('*', async (c, next) => {
+  if (databaseRoutingEnabled() && (await resolveSiteDatabase(c, c.get('siteId'))) !== 'default') {
+    return c.json({ errors: [{ code: 'ENVIRONMENTS_UNAVAILABLE', message: 'Environments are not available for a site on its own database.' }] }, 409);
+  }
+  return next();
+});
 
 export function forkDepsFor(c: Context<AppEnv>): ForkDeps {
   const runtime = c.get('runtime');

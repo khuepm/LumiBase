@@ -14,6 +14,7 @@ import { formatSafeError } from '@lumibase/contracts/utils';
 import { accountFilterFillRatio, accountFilterOldestBuild } from '../../routes/metrics';
 import { canonicalEmail, type EmailIdentityMode } from '../email-identity/normalize';
 import { loadEmailIdentityMode } from '../email-identity/service';
+import { siteScopeWhere, type SiteScope } from '../../platform/site-scope';
 import { accountFilterKey, activeFilter, type AccountFilterConfig, type AccountFilterEnv } from './config';
 
 const PAGE = 20_000;
@@ -129,6 +130,8 @@ export async function sweepAccountFilters(deps: {
   runtime: Pick<RuntimeContext, 'membershipFilter'>;
   env: AccountFilterEnv | undefined;
   now?: () => number;
+  /** Sites this pass may touch when a database resolver routes sites (#1110); all when unset. */
+  scope?: SiteScope;
 }): Promise<AccountFilterSweepSummary> {
   const { db, now = Date.now } = deps;
   const summary: AccountFilterSweepSummary = { rebuilt: 0, synced: 0, failed: 0 };
@@ -143,6 +146,7 @@ export async function sweepAccountFilters(deps: {
     .select({ siteId: userSites.siteId, members: sql<number>`count(*) filter (where ${users.status} <> 'deleted')::int` })
     .from(userSites)
     .innerJoin(users, eq(users.id, userSites.userId))
+    .where(siteScopeWhere(userSites.siteId, deps.scope))
     .groupBy(userSites.siteId);
 
   let maxFill = 0;

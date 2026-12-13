@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
 version: 81
-lastUpdated: 2026-12-13T06:21:37.436Z
+lastUpdated: 2026-12-13T13:17:34.412Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 3fe18bfd2c5bb5ef
+sourceHash: 1b96bb2214c4340f
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T06:21:37.436Z
-codeVerifiedHash: 3fe18bfd2c5bb5ef
+codeVerified: 2026-12-13T13:17:34.412Z
+codeVerifiedHash: 1b96bb2214c4340f
 codeVerifiedClaims: 856
 ---
 
@@ -264,6 +264,12 @@ Seed TOTP chỉ được lưu dưới dạng envelope AEAD của KeyProvider, n�
 production đòi `ENCRYPTION_KEY`; recovery code được lưu dưới dạng hash PBKDF2.
 Đặt `LUMIBASE_TOTP_ISSUER` để điều khiển nhãn hiện trong app authenticator (mặc
 định `LumiBase`).
+
+`confirm` từ chối bằng `400 INVALID_CODE` (mã sai, thử lại với cùng secret),
+`410 SETUP_EXPIRED` (không có setup nào đang chờ), `409 SETUP_SUPERSEDED`
+(secret thuộc về một lần setup đã được bắt đầu lại sau đó) hoặc
+`409 TFA_ALREADY_ENABLED` (đã xác nhận rồi, ví dụ bởi một request song song
+hoặc gửi lại).
 
 Tình trạng khoá được báo tường minh chứ không phải `500`: `setup` trả
 `503 ENCRYPTION_NOT_CONFIGURED` khi deployment không có khoá active nào, còn

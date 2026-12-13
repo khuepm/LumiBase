@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 5
-lastUpdated: 2026-11-19T20:14:14.456Z
+version: 6
+lastUpdated: 2026-12-13T03:38:35.278Z
 translatedFrom: en
-sourceHash: 1afa920bbeeca9f8
+sourceHash: 08545802524269bb
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-19T20:14:14.456Z
-codeVerifiedHash: 1afa920bbeeca9f8
+codeVerified: 2026-12-13T03:38:35.278Z
+codeVerifiedHash: 08545802524269bb
 codeVerifiedClaims: 48
 ---
 
@@ -137,6 +137,12 @@ dùng đăng ký passkey khi chưa có TOTP sẽ nhận tám mã, chỉ hiển t
 `recoveryCode`, hoạt động cả với tài khoản chỉ có passkey. Tắt TOTP vẫn giữ các
 mã khi còn passkey; xóa passkey cuối cùng khi không có TOTP sẽ xóa chúng. Mất mọi
 passkey và mọi mã khôi phục nghĩa là quản trị viên phải đặt lại tài khoản.
+
+Trong Studio, khi passkey đang được lưu và cho đến khi bạn chọn **I have
+saved these codes** (Tôi đã lưu các mã này), rời **Settings → Security** sẽ
+phải xác nhận trước. Nếu trang vẫn bị đóng hoặc mất kết nối, trang sẽ cho tạo
+bộ mã mới trong cùng trình duyệt (`POST /api/v1/me/passkeys/recovery-codes`,
+chỉ cần mật khẩu, từ một phiên mở bằng passkey). Các mã cũ không còn dùng được.
 
 ## 5. Cấu hình: RP ID và origin
 

@@ -3,6 +3,7 @@ import type { CacheProvider, KeyProvider, RateLimiterProvider } from '@lumibase/
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq, inArray, lte, or, sql } from 'drizzle-orm';
 import { consumeRateLimit } from '../../middleware/rate-limit-helper';
+import { andSiteScope, siteScopeWhere, type SiteScope } from '../../platform/site-scope';
 import { guardedFetch } from '../../services/ssrf-guard';
 import { readCappedText } from '../../services/read-capped-body';
 
@@ -638,6 +639,8 @@ export async function runDeliveryTick(deps: {
   perSite?: number;
   perHost?: number;
   concurrency?: number;
+  /** The sites `db` serves (#1110). */
+  scope?: SiteScope;
 }): Promise<{ delivered: number; failed: number; retried: number; deferred: number }> {
   const started = Date.now();
   const now = deps.now ?? (() => new Date());
@@ -657,7 +660,7 @@ export async function runDeliveryTick(deps: {
         SELECT d.id, d.site_id, d.next_attempt_at,
           row_number() OVER (PARTITION BY d.site_id, ${hostExpr} ORDER BY d.next_attempt_at, d.id) AS host_rank
         FROM ${apDeliveries} d
-        WHERE d.status = 'pending' AND d.next_attempt_at <= ${at.toISOString()}::timestamp
+        WHERE d.status = 'pending' AND d.next_attempt_at <= ${at.toISOString()}::timestamp${andSiteScope(sql`d.site_id`, deps.scope)}
       ) by_host
       WHERE host_rank <= ${deps.perHost ?? PER_HOST_PER_TICK}
     ) by_site
@@ -840,9 +843,10 @@ export async function runActivityPubTick(deps: {
   fetcher?: Fetcher;
   now?: () => Date;
   budgetMs: number;
+  scope?: SiteScope;
 }) {
   const started = Date.now();
-  const sites = await deps.db.select({ siteId: apSettings.siteId }).from(apSettings).where(eq(apSettings.enabled, true));
+  const sites = await deps.db.select({ siteId: apSettings.siteId }).from(apSettings).where(and(eq(apSettings.enabled, true), siteScopeWhere(apSettings.siteId, deps.scope)));
   const synced: Record<string, unknown> = {};
   for (const { siteId } of sites) {
     if (Date.now() - started > deps.budgetMs / 2) break;

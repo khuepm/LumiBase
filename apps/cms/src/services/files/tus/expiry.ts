@@ -7,6 +7,7 @@
  */
 import type { Database } from '@lumibase/database';
 import type { StorageProvider } from '@lumibase/runtime';
+import { filterSiteScope, type SiteScope } from '../../../platform/site-scope';
 import { abortExpiredSession, expiredSessionsAcrossSites, type UploadSession } from './session-repo';
 import { cleanupSessionStorage } from './tus-service';
 
@@ -15,6 +16,11 @@ export interface UploadExpiryDeps {
   storage: StorageProvider;
   now?: () => Date;
   limit?: number;
+  /**
+   * The sites this pass may touch (#1110); omitted, every site as before.
+   * Pushed into the expired-session query and applied again to `findExpired`.
+   */
+  scope?: SiteScope;
   /** Test seams. */
   findExpired?: (now: Date, limit: number) => Promise<UploadSession[]>;
   abort?: (siteId: string, id: string) => Promise<boolean>;
@@ -23,7 +29,12 @@ export interface UploadExpiryDeps {
 export async function sweepExpiredUploads(deps: UploadExpiryDeps): Promise<{ expired: number }> {
   const now = deps.now?.() ?? new Date();
   const limit = deps.limit ?? 200;
-  const rows = deps.findExpired ? await deps.findExpired(now, limit) : await expiredSessionsAcrossSites(deps.db, now, limit);
+  const rows = filterSiteScope(
+    deps.findExpired
+      ? await deps.findExpired(now, limit)
+      : await expiredSessionsAcrossSites(deps.db, now, limit, { scope: deps.scope }),
+    deps.scope,
+  );
   let expired = 0;
   for (const session of rows) {
     const won = deps.abort ? await deps.abort(session.siteId, session.id) : await abortExpiredSession(deps.db, session.siteId, session.id);

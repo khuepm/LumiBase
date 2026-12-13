@@ -1,13 +1,13 @@
 ---
-version: 5
-lastUpdated: 2026-12-12T19:31:43.143Z
+version: 6
+lastUpdated: 2026-12-13T05:54:57.357Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 553fca32356acdb9
+sourceHash: afc9e2f079d64f5f
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-12T19:31:43.143Z
-codeVerifiedHash: 553fca32356acdb9
+codeVerified: 2026-12-13T05:54:57.357Z
+codeVerifiedHash: afc9e2f079d64f5f
 codeVerifiedClaims: 10
 ---
 
@@ -25,7 +25,7 @@ Organization gom các site dưới những vai trò cố định. Trên màn hì
 
 Switcher ở header chọn organization hiển thị trong Organization settings. Trong **Sites**, dùng **Open site** để chọn không gian nội dung. **Create site** tạo role và membership, chọn site mới rồi tải lại Studio sau khi xóa dữ liệu cache. Request site tiếp tục dùng `X-Lumi-Site`; request organization không gửi header này.
 
-Owner chỉ có thể chuyển site tới organization mà chính họ cũng là owner. Xóa và chuyển cần xác nhận tường minh. Không thể xóa hoặc hạ cấp owner cuối cùng. Organization phải không còn site trước khi bị xóa. Menu **Move to…** chỉ liệt kê organization mà bạn là owner. Khi chỉ có một organization, menu được thay bằng ghi chú và liên kết hướng dẫn tạo organization khác (Studio chưa có form tạo; dùng `POST /api/v1/orgs`). Nếu bạn thuộc organization khác nhưng không là owner của organization nào trong số đó, menu bị vô hiệu hoá và hiển thị **No item**.
+Owner chỉ có thể chuyển site tới organization mà chính họ cũng là owner. Xóa và chuyển cần xác nhận tường minh. Không thể xóa hoặc hạ cấp owner cuối cùng. Organization phải không còn site trước khi bị xóa. Menu **Move to…** chỉ liệt kê organization mà bạn là owner. Khi chỉ có một organization, menu được thay bằng ghi chú và liên kết hướng dẫn tạo organization khác (Studio chưa có form tạo; dùng `POST /api/v1/orgs`). Nếu bạn thuộc organization khác nhưng không là owner của organization nào trong số đó, menu bị vô hiệu hoá và hiển thị **No item**. Khi còn site, **General → Delete organization** bị vô hiệu hoá và nêu tên các site đang chặn, kèm nút **Go to Sites** để chuyển hoặc xóa chúng. Nếu bạn không là owner của organization nào khác, các site chỉ có thể bị xóa; hãy giữ một organization key hoặc phiên Studio trước khi xóa site cuối cùng (xem bên dưới).
 
 ## Key và phê duyệt
 

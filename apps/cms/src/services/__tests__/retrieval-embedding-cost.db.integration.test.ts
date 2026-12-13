@@ -312,7 +312,8 @@ describe.skipIf(!hasDbIntegrationUrl)('retrieval document embedding cost control
       delay: expect.any(Number),
     }]);
     expect(worker.enqueued[0]!.delay!).toBeGreaterThan(0);
-    expect(worker.enqueued[0]!.delay!).toBeLessThanOrEqual(3_600_000);
+    // Up to the hourly window reset, plus the worker's jitter (under 300 s).
+    expect(worker.enqueued[0]!.delay!).toBeLessThan(3_600_000 + 300_000);
     expect(warn.mock.calls.some(([msg, meta]) => String(msg).includes('refused by the site budget')
       && (meta as { code?: string; outcome?: string }).code === 'AI_EMBEDDING_QUOTA_EXCEEDED'
       && (meta as { outcome?: string }).outcome === 'requeued')).toBe(true);

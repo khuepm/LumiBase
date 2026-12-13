@@ -94,6 +94,7 @@ import {
 } from '../services/auth/password-policy';
 import { loadSecondFactors, methodsOf } from '../modules/mfa/tfa-state';
 import { signMfaChallengeToken } from '../services/auth/mfa-challenge';
+import { sessionDatabases } from '../services/auth/session-databases';
 
 /**
  * True for a Postgres unique-constraint violation (SQLSTATE 23505),
@@ -271,6 +272,7 @@ meRouter.post('/change-password', async (c) => {
   });
   if (policyFailure) return c.json(passwordPolicyErrorBody(policyFailure), 400);
 
+  const sessionDbs = await sessionDatabases(c, user.id, siteId);
   const passwordHash = await hashPassword(input.newPassword, targetPasswordPolicy(c.env as unknown as Record<string, unknown>));
   const now = new Date();
   await db
@@ -284,7 +286,7 @@ meRouter.post('/change-password', async (c) => {
       updatedAt: now,
     })
     .where(eq(users.id, user.id));
-  await revokeAllRefreshTokensEverywhere(systemDbFor(c), user.id);
+  for (const sessions of sessionDbs) await revokeAllRefreshTokensEverywhere(sessions, user.id);
 
   await new AuditLogger({ db, siteId }).write({
     event: 'password_changed',
@@ -1213,6 +1215,7 @@ authRouter.post('/reset-password', async (c) => {
   if (policyFailure) return c.json(passwordPolicyErrorBody(policyFailure), 400);
 
   const passwordHash = await hashPassword(input.password, targetPasswordPolicy(c.env as unknown as Record<string, unknown>));
+  const sessionDbs = await sessionDatabases(c, user.id, siteId);
   // Single winner (#732): compare-and-swap on the session generation read
   // above. A concurrent request with the same link already bumped it, so
   // this one updates nothing and the link reads as spent.
@@ -1230,7 +1233,7 @@ authRouter.post('/reset-password', async (c) => {
 
   // Revoke all refresh tokens, on every site (the password is global), so a
   // stolen session cannot be silently renewed after the owner resets it.
-  await revokeAllRefreshTokensEverywhere(systemDbFor(c), user.id);
+  for (const sessions of sessionDbs) await revokeAllRefreshTokensEverywhere(sessions, user.id);
 
   await new AuditLogger({ db, siteId }).write({
     event: 'password_reset_completed',

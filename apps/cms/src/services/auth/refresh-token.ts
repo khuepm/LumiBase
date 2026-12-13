@@ -22,6 +22,7 @@
 import { refreshTokens, type Database } from '@lumibase/database';
 import { and, eq, gt, inArray, isNull, lt, min, ne, or } from 'drizzle-orm';
 import { refreshTtlFor, ttlToSeconds } from './token-audience';
+import { siteScopeWhere, type SiteScope } from '../../platform/site-scope';
 
 /** Entropy of the raw refresh secret. 32 bytes = 256 bits. */
 const TOKEN_BYTES = 32;
@@ -429,7 +430,7 @@ export async function revokeRefreshToken(
  * one with the current version, so a refresh token left alive on another site
  * would carry a stolen session past the password change.
  *
- * @param systemDb cross-site write: pass `systemDbFor(c)`.
+ * @param systemDb cross-site write: pass each database of `sessionDatabases(c, …)`, never just the default one.
  */
 export async function revokeAllRefreshTokensEverywhere(systemDb: Database, userId: string): Promise<void> {
   await systemDb
@@ -632,10 +633,11 @@ export async function revokeOtherSessions(
 export async function pruneRefreshTokens(
   db: Database,
   before: Date = new Date(),
+  scope?: SiteScope,
 ): Promise<number> {
   const deleted = await db
     .delete(refreshTokens)
-    .where(lt(refreshTokens.expiresAt, before))
+    .where(and(lt(refreshTokens.expiresAt, before), siteScopeWhere(refreshTokens.siteId, scope)))
     .returning({ id: refreshTokens.id });
   return deleted.length;
 }
@@ -645,9 +647,14 @@ export async function pruneRefreshTokens(
  * rotator glue. NEVER throws: a cron tick (or Workers `scheduled` handler)
  * must not surface a runtime error.
  */
-export async function runScheduledRefreshTokenPrune(db: Database): Promise<{ deleted: number }> {
+export async function runScheduledRefreshTokenPrune(
+  db: Database,
+  options: { scope?: SiteScope } = {},
+): Promise<{ deleted: number }> {
   try {
-    const deleted = await pruneRefreshTokens(db);
+    // Tokens are per site (`site_id`), written on the site's database: one
+    // prune per database pass (#1110); unscoped without a resolver.
+    const deleted = await pruneRefreshTokens(db, new Date(), options.scope);
     console.log(`[lumibase-cms] refresh-token prune removed ${deleted} expired row(s).`);
     return { deleted };
   } catch (err) {

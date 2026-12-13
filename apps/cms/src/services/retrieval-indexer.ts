@@ -8,6 +8,7 @@
 
 import type { Database } from '@lumibase/database';
 import type { RuntimeContext, SearchProvider } from '@lumibase/runtime';
+import { jobDbFor } from '../platform/database';
 import { backgroundUsageSource, runWithUsageScope, usageEnabled } from '../platform/usage';
 import { backgroundAiScope, resolveEmbedding } from './ai-provider-resolution';
 import { embeddingBudgetForJob, withEmbeddingQuota } from './embedding-quota';
@@ -55,12 +56,17 @@ export function createRetrievalIndexer(input: {
   configured?: Set<string>;
 }): RetrievalIndexerDeps {
   const runtime = input.runtime ?? {};
-  return {
+  const configured = input.configured ?? new Set<string>();
+  const indexer: RetrievalIndexerDeps = {
     db: input.db,
+    forSite: async (siteId) => {
+      const db = await jobDbFor(input.db, siteId);
+      return db === input.db ? indexer : createRetrievalIndexer({ ...input, db, configured });
+    },
     ...(input.search ? { search: input.search } : { vectorStore: new PgVectorStore(input.db) }),
     embeddingCache: new PgEmbeddingCache(input.db),
     ...(runtime.cache ? { cache: runtime.cache } : {}),
-    configured: input.configured ?? new Set<string>(),
+    configured,
     policyFor: (siteId) => readRetrievalPolicy(input.db, siteId, input.env),
     embedderFor: async (siteId): Promise<ChunkEmbedder | null> => {
       const scope = backgroundAiScope({ runtime, env: input.env, siteId, db: input.db });
@@ -82,6 +88,7 @@ export function createRetrievalIndexer(input: {
       }, budget);
     },
   };
+  return indexer;
 }
 
 /** Reconcile one item inside a usage scope for its site, so embedding tokens are attributed. */
