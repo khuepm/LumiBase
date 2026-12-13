@@ -387,6 +387,14 @@ crons = ["0 * * * *", "*/5 * * * *"]
 [env.production]
 name = "lumibase-cms-production"
 
+# Run the Worker next to the database, not next to the visitor. Production
+# Postgres is on a VM in Phoenix (reached through Hyperdrive + a Cloudflare
+# Tunnel) and one API request makes ~25 sequential queries: at the edge
+# nearest a user in Asia every query crossed the Pacific and a request took
+# ~4 s. Azure westus3 is Phoenix. Move this hint with the database.
+[env.production.placement]
+region = "azure:westus3"
+
 [env.production.vars]
 # Release-flag audience (#897): a manifest issued for this channel names it.
 LUMIBASE_INSTANCE_ID = "lumibase-production"
