@@ -30,7 +30,7 @@ export const PASSWORD_POLICY_QUERY_KEY = ['auth-password-policy'] as const;
 const FALLBACK_POLICY: PublicPasswordPolicy = toPublicPasswordPolicy(DEFAULT_PASSWORD_POLICY);
 
 async function fetchPasswordPolicy(): Promise<PublicPasswordPolicy> {
-  const res = await fetch(`${getApiBaseUrl()}/api/v1/auth/password-policy`, {
+  const res = await fetch(`${getApiBaseUrl()}/api/v1/auth/password-policy?realm=studio`, {
     headers: { Accept: 'application/json', 'X-Lumi-Client': 'studio' },
   });
   if (!res.ok) throw new Error('Failed to load the password policy.');

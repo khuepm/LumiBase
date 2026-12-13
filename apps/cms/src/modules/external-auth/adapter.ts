@@ -12,7 +12,8 @@ import type { Context } from 'hono';
 import { and, eq } from 'drizzle-orm';
 import { createRemoteJWKSet } from 'jose';
 import { emitAuthEvent } from '../../services/auth/auth-events';
-import { authExternalIssuers, roles, userSites, users } from '@lumibase/database';
+import { DEFAULT_IDENTITY_POOL_ID, authExternalIssuers, roles, userSites, users } from '@lumibase/database';
+import { poolColumn, resolvePoolForSite } from '../../services/auth/identity-pool';
 import { insertMembershipUnlessRemoved } from '../../services/site-membership-removal';
 import { scopeSite } from '@lumibase/database';
 import type { AppEnv } from '../../env';
@@ -206,12 +207,16 @@ export async function provisionExternalUser(
   meta: ProvisionAuditMeta,
 ): Promise<ProvisionResult> {
   const primaryRole = roleIds[0] ?? null;
+  // A site's external issuer asserts the site's end users: on a site with its
+  // own identity pool they live in that pool (#1202) and never become staff
+  // (pooled accounts always get the `frontend` audience).
+  const poolId = (await resolvePoolForSite(db, siteId)) ?? DEFAULT_IDENTITY_POOL_ID;
   try {
-    // Match by external_id within active users.
+    // Match by external_id within active users of the pool.
     const [existing] = await db
       .select({ id: users.id, status: users.status })
       .from(users)
-      .where(eq(users.externalId, draft.externalId))
+      .where(and(eq(users.externalId, draft.externalId), eq(users.poolId, poolId)))
       .limit(1);
 
     if (existing) {
@@ -236,13 +241,23 @@ export async function provisionExternalUser(
     const userId = await db.transaction(async (tx) => {
       const [created] = await tx
         .insert(users)
-        .values({ externalId: draft.externalId, email: draft.email ?? `${draft.externalId}@external`, status: 'active' })
-        .onConflictDoNothing({ target: users.externalId })
+        .values({
+          externalId: draft.externalId,
+          email: draft.email ?? `${draft.externalId}@external`,
+          status: 'active',
+          ...poolColumn(poolId),
+        })
+        // `external_id` is unique per identity pool (migration 0080).
+        .onConflictDoNothing({ target: [users.poolId, users.externalId] })
         .returning({ id: users.id });
       let id = created?.id;
       inserted = id !== undefined;
       if (!id) {
-        const [row] = await tx.select({ id: users.id }).from(users).where(eq(users.externalId, draft.externalId)).limit(1);
+        const [row] = await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(and(eq(users.externalId, draft.externalId), eq(users.poolId, poolId)))
+          .limit(1);
         id = row?.id;
       }
       if (id) await ensureMembership(tx, id, siteId, primaryRole);

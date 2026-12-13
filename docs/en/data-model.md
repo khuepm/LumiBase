@@ -1,10 +1,10 @@
 ---
-version: 45
-lastUpdated: 2026-12-13T03:51:39.682Z
+version: 46
+lastUpdated: 2026-12-13T04:51:18.939Z
 sourceLang: en
-contentHash: aad31a3bdbce592d
-codeVerified: 2026-12-13T03:51:39.682Z
-codeVerifiedHash: aad31a3bdbce592d
+contentHash: af747e151946f61c
+codeVerified: 2026-12-13T04:51:18.939Z
+codeVerifiedHash: af747e151946f61c
 codeVerifiedClaims: 22
 ---
 
@@ -27,7 +27,7 @@ Schema files are split by domain:
 
 | File | Tables (physical) |
 |------|------|
-| `core.ts` | `lumibase_organizations`, `lumibase_organization_members`, `lumibase_sites`, `lumibase_users`, `lumibase_user_sites`, `lumibase_teams`, `lumibase_team_members`, `lumibase_notifications` |
+| `core.ts` | `lumibase_identity_pools`, `lumibase_organizations`, `lumibase_organization_members`, `lumibase_sites`, `lumibase_users`, `lumibase_user_sites`, `lumibase_teams`, `lumibase_team_members`, `lumibase_notifications` |
 | `access.ts` | `lumibase_roles`, `lumibase_policies`, `lumibase_role_policies`, `lumibase_user_policies`, `lumibase_permissions`, `lumibase_refresh_tokens` |
 | `cms.ts` | `lumibase_pages`, `lumibase_collections`, `lumibase_fields`, `lumibase_relations`, `lumibase_items`, `lumibase_revisions`, `lumibase_releases`, `lumibase_release_items`, `lumibase_activity`, `lumibase_flows`, `lumibase_flow_runs`, `lumibase_operations`, `lumibase_materialized_collections` |
 | `platform.ts` | `lumibase_folders`, `lumibase_files`, `lumibase_file_versions`, `lumibase_upload_claims`, `lumibase_upload_sessions`, `lumibase_file_captions`, `lumibase_video_assets`, `lumibase_presets`, `lumibase_dashboard_layouts`, `lumibase_translations`, `lumibase_settings`, `lumibase_webhooks`, `lumibase_extensions`, `lumibase_translation_memory`, `lumibase_glossary`, `lumibase_push_subscriptions` |
@@ -51,6 +51,10 @@ Migrations live in `packages/database/migrations/` and `packages/database/drizzl
 
 ## 1. Core tenancy & identity (`core.ts`)
 
+### `identity_pools` (migration `0080`, #1202)
+- `id` text PK, `name`, `policy` jsonb default `{}` (password / lockout / session overrides, merged with the instance policy by the stricter value), `createdAt`, `updatedAt`.
+- The default pool `'__default__'` is inserted by the migration itself; every account written without a pool lands in it. Instance-level like `users`: no `site_id`, not in `rls-policies.sql`. Managed by the bootstrap admin at `/api/v1/admin/identity-pools`. See [User management §2c](./security/user-management.md).
+
 ### `organizations`
 - `id` text PK (nanoid), unique `slug`, `name`, `settings` jsonb default `{}`, `createdAt`, `updatedAt`.
 
@@ -61,11 +65,13 @@ Migrations live in `packages/database/migrations/` and `packages/database/drizzl
 - `organizationId` is a required FK to `organizations` with delete RESTRICT. Migration `0024_organizations` backfills existing sites into the `default` organization before enforcing NOT NULL. Setup creates the personal organization and its bootstrap owner before creating the default site.
 - `id`, `name`, `domain`, `createdAt`, plus identity/branding/theme columns and `defaultLanguage`, `defaultAppearance`, and `defaultSaveAction` (`stay`|`return`|`create_new`, default `stay` — the site-wide default Studio save action; per-user override lives in `users.preferences.saveAction`).
 - `emailIdentityStrict` boolean, default `false` (migration `0027`) — per-site email identity tier: when on, one membership per root mailbox (see `user_sites.identityKey`).
+- `endUserPoolId` text, nullable FK to `identity_pools` (migration `0080`) — the site's end-user pool; `NULL` means the default pool (CHECK `sites_end_user_pool_not_default` forbids naming it). A change is refused by trigger `sites_end_user_pool_trg` while end users of another pool are members.
 
 ### `users`
 | Column | Type | Note |
 |---|---|---|
 | `id` | text PK | nanoid |
+| `poolId` | text NOT NULL | FK `identity_pools`, default `'__default__'` (migration `0080`). Immutable (trigger `users_pool_immutable_trg`). |
 | `logtoId` | text unique | OIDC subject |
 | `email`, `firstName`, `lastName`, `avatar` | text |
 | `status` | text | `active`/`invited`/`suspended` |
@@ -77,11 +83,12 @@ Migrations live in `packages/database/migrations/` and `packages/database/drizzl
 | `emailRoot` | text | Root mailbox: `+tag` stripped on every domain; Gmail dots removed and `googlemail.com` → `gmail.com`. Derived by `lumibase_email_root()` in the same trigger. Plain index. |
 | `createdAt`, `updatedAt` | timestamp |
 
-Unique indexes: `users_external_id_unique`, `users_is_bootstrap_unique` (partial, `is_bootstrap = true`), and `users_email_lower_unique` on `lower(email)` (migration `0006`) — email is identity-global, one account per address. ⚠️ Migrating an existing instance fails if it already holds case-insensitive duplicate emails; de-duplicate first. Migration `0027` adds `users_email_canonical_unique` on `email_canonical` and `users_email_root_idx` on `email_root`; under the `root` mode the canonical index makes "one root mailbox = one account" a database guarantee.
+Unique indexes: `users_external_id_unique`, `users_is_bootstrap_unique` (partial, `is_bootstrap = true`), and `users_email_lower_unique` on `lower(email)` (migration `0006`) — email is identity-global, one account per address. ⚠️ Migrating an existing instance fails if it already holds case-insensitive duplicate emails; de-duplicate first. Migration `0027` adds `users_email_canonical_unique` on `email_canonical` and `users_email_root_idx` on `email_root`; under the `root` mode the canonical index makes "one root mailbox = one account" a database guarantee. Migration `0080` (#1202) replaces the email, canonical-email and external-id indexes with per-pool ones — `users_pool_email_lower_unique (pool_id, lower(email))`, `users_pool_email_canonical_unique`, `users_pool_external_id_unique` — plus `users_id_pool_unique (id, pool_id)` for the composite FK of `user_identities`. While only the default pool holds accounts, the uniqueness is exactly what it was.
 
 ### `user_sites` (membership N-N)
 - `userId`, `siteId`, `roleId`, `createdAt`. PK composite.
-- `identityKey` text (migration `0027`) — `users.email_root` when the site is strict, otherwise null. Unique index `user_sites_site_identity_unique` on `(site_id, identity_key)` allows one membership per root mailbox on a strict site (nulls never collide). Set by a trigger on insert and re-keyed when the member's email changes.
+- `identityKey` text (migration `0027`) — `users.email_root` when the site is strict, otherwise null. Unique index `user_sites_site_identity_unique` on `(site_id, identity_key)` allows one membership per root mailbox on a strict site (nulls never collide). Set by a trigger on insert and re-keyed when the member's email changes. Outside the default pool the key is `pool_id|email_root` (migration `0080`), so a staff account and an end user with one mailbox are two keys.
+- Pool compatibility (migration `0080`): trigger `user_sites_pool_compat_trg` refuses (`23514`, `user_sites_pool_compatible`) a membership whose user is outside the default pool and not in the site's `end_user_pool_id`.
 
 **Email identity policy (migration `0027`).** The instance tier lives in `system_state.email_identity_mode` (`exact` | `root`, default `exact`; existing instances are backfilled to `exact`, so nothing changes on upgrade). Every writer — routes, SCIM, setup, seeds, an older app version — gets the same derived columns because triggers compute them: `lumibase_users_email_identity()` on `users` (reads the singleton `FOR SHARE`), `lumibase_user_sites_identity_key()` on `user_sites` (reads the site `FOR SHARE`) and `lumibase_users_rekey_memberships()` after an email change. The guarded change endpoint holds `FOR UPDATE` on the same rows, so a row is never keyed under a stale policy. See [User management](./security/user-management.md) and `/api/v1/admin/email-identity` in the API spec.
 
@@ -523,6 +530,7 @@ All three are `site_id`-scoped with `site_isolation` RLS. See `docs/en/features/
 
 ### `user_identities` (`social-auth.ts`, migration `0033`)
 - External login identities linked to an account: `id`, `userId` (FK users, cascade), `issuer`, `subject`, `emailAtLink`, `createdAt`. Unique `(issuer, subject)`; index on `user_id`.
+- `poolId` (migration `0080`): the account's identity pool, filled by trigger `user_identities_pool_trg` and held to the account by the composite FK `lumibase_user_identities_user_pool_fk` → `users (id, pool_id)`. The unique index is `user_identities_pool_issuer_subject_unique (pool_id, issuer, subject)`.
 - **Identity-global** like `users` — no `site_id`, not under RLS; site access stays in `user_sites`. Migration `0033` backfills every `users.external_id` under issuer `urn:lumibase:external-id`. See [security/social-login.md](./security/social-login.md).
 
 ### `social_auth_providers` (`social-auth.ts`, migration `0033`)

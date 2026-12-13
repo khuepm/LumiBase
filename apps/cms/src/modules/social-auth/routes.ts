@@ -40,6 +40,9 @@ import { emitAuthEvent } from '../../services/auth/auth-events';
 import { checkSignUp, hookRefusalResponse, SignUpRefusedError } from '../../services/auth/auth-hooks';
 import { completePasswordLoginSession } from '../../services/auth/login-session';
 import { TOKEN_AUDIENCE } from '../../services/auth/token-audience';
+import { accountPoolId, resolveRealmPool } from '../../services/auth/identity-pool';
+import { eq } from 'drizzle-orm';
+import { users } from '@lumibase/database';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { SocialAuthError } from './errors';
 import { SocialProviderConfigService } from './config-service';
@@ -71,9 +74,24 @@ function configService(c: Context<AppEnv>): SocialProviderConfigService {
   return new SocialProviderConfigService(c.get('db'), c.get('runtime').keys, c.get('siteId'));
 }
 
-function identityRepo(c: Context<AppEnv>): IdentityRepo {
+/**
+ * Identity repository confined to one identity pool (#1202). Social sign-in
+ * is the frontend realm, so a login reads the site's end-user pool (the
+ * default pool on a site without one); a signed-in member's link, list and
+ * unlink read that member's own pool.
+ */
+function identityRepo(c: Context<AppEnv>, poolId: string): IdentityRepo {
   const db = c.get('db');
-  return drizzleIdentityRepo(db, (siteId) => ensureSubscriberRole(db, siteId));
+  return drizzleIdentityRepo(db, (siteId) => ensureSubscriberRole(db, siteId), poolId);
+}
+
+async function loginPoolId(c: Context<AppEnv>): Promise<string> {
+  return (await resolveRealmPool(c.get('db'), c.get('siteId'), 'frontend')).poolId;
+}
+
+async function memberPoolId(c: Context<AppEnv>, userId: string): Promise<string> {
+  const [row] = await c.get('db').select({ poolId: users.poolId }).from(users).where(eq(users.id, userId)).limit(1);
+  return accountPoolId(row);
 }
 
 function errorResponse(c: Context<AppEnv>, err: unknown) {
@@ -306,7 +324,7 @@ socialAuthRouter.post('/exchange', async (c) => {
   try {
     const record = await redeem(c, 'login');
     provider = record.provider;
-    const outcome = await resolveSocialLogin(identityRepo(c), {
+    const outcome = await resolveSocialLogin(identityRepo(c, await loginPoolId(c)), {
       siteId: c.get('siteId'),
       profile: record.profile,
       beforeSignUp: async (profile) => {
@@ -350,7 +368,7 @@ function requireUser(c: Context<AppEnv>): string {
 socialIdentitiesRouter.get('/', async (c) => {
   try {
     const userId = requireUser(c);
-    const repo = identityRepo(c);
+    const repo = identityRepo(c, await memberPoolId(c, userId));
     const [identities, user] = await Promise.all([repo.listIdentities(userId), repo.findUserById(userId)]);
     return c.json({ data: { identities: identities.map(toIdentityView), hasPassword: !!user?.passwordHash } });
   } catch (err) {
@@ -365,7 +383,7 @@ socialIdentitiesRouter.post('/complete', async (c) => {
     if (record.userId !== userId) {
       throw new SocialAuthError('SOCIAL_CODE_INVALID', 400, 'This link code was started by a different account.');
     }
-    const result = await linkIdentityToUser(identityRepo(c), { userId, profile: record.profile });
+    const result = await linkIdentityToUser(identityRepo(c, await memberPoolId(c, userId)), { userId, profile: record.profile });
     if (result.status === 'linked') {
       await audit(c, 'social_identity_linked', {
         provider: record.provider,
@@ -392,7 +410,7 @@ socialIdentitiesRouter.post('/:provider/link', async (c) => {
 socialIdentitiesRouter.delete('/:id', async (c) => {
   try {
     const userId = requireUser(c);
-    const removed = await unlinkIdentity(identityRepo(c), { userId, identityId: c.req.param('id') });
+    const removed = await unlinkIdentity(identityRepo(c, await memberPoolId(c, userId)), { userId, identityId: c.req.param('id') });
     const view = toIdentityView(removed);
     await audit(c, 'social_identity_unlinked', { provider: view.provider, userId, identityId: removed.id });
     return c.json({ data: { id: removed.id, unlinked: true } });

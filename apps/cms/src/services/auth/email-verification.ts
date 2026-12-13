@@ -34,6 +34,11 @@ export interface VerificationClaims {
   userId: string;
   /** Site the registration belongs to (must match the request tenant). */
   siteId: string;
+  /**
+   * Identity pool of the account (#1202). Absent = the default pool; tokens
+   * for default-pool accounts carry no claim, as before.
+   */
+  poolId?: string;
 }
 
 /**
@@ -45,7 +50,7 @@ export async function signVerificationToken(
   secret: string,
 ): Promise<string> {
   const key = new TextEncoder().encode(secret);
-  return new SignJWT({ siteId: claims.siteId })
+  return new SignJWT({ siteId: claims.siteId, ...(claims.poolId ? { poolId: claims.poolId } : {}) })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(claims.userId)
     .setAudience(TOKEN_AUDIENCE.emailVerify)
@@ -73,7 +78,8 @@ export async function verifyVerificationToken(
     const userId = typeof payload.sub === 'string' ? payload.sub : null;
     const siteId = typeof payload.siteId === 'string' ? payload.siteId : null;
     if (!userId || !siteId) return null;
-    return { userId, siteId };
+    const poolId = typeof payload.poolId === 'string' && payload.poolId ? payload.poolId : undefined;
+    return { userId, siteId, ...(poolId ? { poolId } : {}) };
   } catch {
     return null;
   }

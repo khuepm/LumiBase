@@ -11,6 +11,7 @@ import {
 } from '@lumibase/contracts/schemas';
 import { extractClientIp } from '../modules/login-guard/ip-extract';
 import { recordLoginSuccess } from '../modules/login-guard/hooks';
+import { accountPoolId, poolClaim, tokenPoolMatches } from '../services/auth/identity-pool';
 import { AuditLogger } from '../modules/audit/logger';
 import {
   beginTotpSetup,
@@ -123,6 +124,10 @@ tfaAuthRouter.post('/verify-totp', async (c) => {
   }
 
   const [user] = await db.select().from(users).where(eq(users.id, claims.userId)).limit(1);
+  // The challenge is bound to the account's identity pool (#1202).
+  if (user && !tokenPoolMatches(claims.poolId, user)) {
+    return c.json({ errors: [{ code: 'INVALID_TOKEN', message: 'Invalid or expired challenge token.' }] }, 401);
+  }
   if (!user || user.status !== 'active') {
     return c.json({ errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] }, 403);
   }
@@ -162,6 +167,7 @@ tfaAuthRouter.post('/verify-totp', async (c) => {
       await recordLoginSuccess(db, {
         userId: claims.userId,
         email: user.email.toLowerCase(),
+        ...poolClaim(accountPoolId(user)),
         ip,
         userAgent,
         attempt,

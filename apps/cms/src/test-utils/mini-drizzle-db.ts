@@ -12,7 +12,7 @@
  *
  * Conditions are compiled with the real Postgres dialect and evaluated for the
  * shapes the auth services use: `col = $n`, `col is null`, `col is not null`,
- * joined by `and`. Anything else throws, so a test cannot silently pass on a
+ * `col [not] in (...)`, joined by `and`. Anything else throws, so a test cannot silently pass on a
  * predicate the fake does not understand. Fields selected with a raw SQL
  * expression (other than count) come back `undefined`.
  */
@@ -49,6 +49,14 @@ function compilePredicate(table: PgTable, cond: SQL | undefined): (row: Row) => 
   const body = sql.replace(/^\((.*)\)$/s, '$1');
   const parts = body.split(/ and /i);
   const checks = parts.map((part) => {
+    const list = /^"[^"]+"\."([^"]+)" (not in|in) \(([^)]*)\)$/i.exec(part.trim());
+    if (list) {
+      const listKey = byColumn.get(list[1]!);
+      if (!listKey) throw new Error(`mini-drizzle-db: unknown column ${list[1]}`);
+      const values = list[3]!.split(', ').map((token) => params[Number(token.slice(1)) - 1]);
+      const negate = /not/i.test(list[2]!);
+      return (row: Row) => values.includes(row[listKey]) !== negate;
+    }
     const m = /^"[^"]+"\."([^"]+)" (= \$(\d+)|is null|is not null)$/i.exec(part.trim());
     if (!m) throw new Error(`mini-drizzle-db: unsupported predicate: ${part}`);
     const key = byColumn.get(m[1]!);

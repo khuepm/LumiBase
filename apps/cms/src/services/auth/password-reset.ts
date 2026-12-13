@@ -42,14 +42,23 @@ export interface PasswordResetClaims {
    * once the password changes, this and every earlier link are stale.
    */
   issuedAt: number;
+  /**
+   * Identity pool of the account (#1202). Absent = the default pool; tokens
+   * for default-pool accounts carry no claim, as before.
+   */
+  poolId?: string;
 }
 
 export async function signPasswordResetToken(
-  claims: Pick<PasswordResetClaims, 'userId' | 'siteId'> & { delivery?: ResetDelivery },
+  claims: Pick<PasswordResetClaims, 'userId' | 'siteId' | 'poolId'> & { delivery?: ResetDelivery },
   secret: string,
 ): Promise<string> {
   const key = new TextEncoder().encode(secret);
-  return new SignJWT({ siteId: claims.siteId, delivery: claims.delivery ?? 'site' })
+  return new SignJWT({
+    siteId: claims.siteId,
+    delivery: claims.delivery ?? 'site',
+    ...(claims.poolId ? { poolId: claims.poolId } : {}),
+  })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(claims.userId)
     .setAudience(TOKEN_AUDIENCE.passwordReset)
@@ -93,7 +102,8 @@ export async function verifyPasswordResetToken(
     const issuedAt = typeof payload.iat === 'number' ? payload.iat : null;
     if (!userId || !siteId || issuedAt === null) return null;
     const delivery: ResetDelivery = payload.delivery === 'instance' ? 'instance' : 'site';
-    return { userId, siteId, delivery, issuedAt };
+    const poolId = typeof payload.poolId === 'string' && payload.poolId ? payload.poolId : undefined;
+    return { userId, siteId, delivery, issuedAt, ...(poolId ? { poolId } : {}) };
   } catch {
     return null;
   }

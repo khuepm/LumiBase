@@ -1,14 +1,14 @@
 ---
-version: 29
-lastUpdated: 2026-12-13T04:07:18.728Z
+version: 30
+lastUpdated: 2026-12-13T04:50:40.843Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ec5522225290fdbf
+sourceHash: 341a2d0d7c99a94f
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T04:07:18.728Z
-codeVerifiedHash: ec5522225290fdbf
-codeVerifiedClaims: 180
+codeVerified: 2026-12-13T04:50:40.843Z
+codeVerifiedHash: 341a2d0d7c99a94f
+codeVerifiedClaims: 192
 ---
 
 # User Management Best Practices
@@ -172,6 +172,83 @@ Có thể liên kết nhiều định danh ngoài vào một tài khoản qua b�
 dùng bảng này cho đăng nhập mạng xã hội — xem [Social login](./social-login.md);
 việc tự động liên kết ở đó chỉ xảy ra khi provider khẳng định email đã được
 xác minh, và việc so khớp email theo chế độ ở trên.
+
+---
+
+## 2c. Identity pools (tách các tập người dùng cuối)
+
+Mặc định một instance chỉ có một tập người dùng: mỗi địa chỉ một tài khoản,
+dùng chung cho mọi site người đó tham gia. **Identity pools** (#1202,
+amendment của ADR-011) cho phép một site giữ người dùng cuối của mình tách
+riêng. Khi có pool, cùng một địa chỉ có thể đăng ký độc lập trên hai site,
+thành hai tài khoản với hai mật khẩu.
+
+```
+identity_pools                  ← '__default__' (created by migration 0080) + one per population
+  └─ id, name, policy (password / lockout / session overrides, stricter only)
+users.pool_id      NOT NULL     ← the account's pool; never changes
+sites.end_user_pool_id          ← NULL = the default pool (behaviour as before)
+```
+
+- **Tính duy nhất theo pool.** `email`, email chuẩn hoá (§2b), `external_id`
+  và `(issuer, subject)` của định danh mạng xã hội là duy nhất bên trong một
+  pool. Staff luôn ở pool mặc định, nên tài khoản staff và một người dùng cuối
+  có thể dùng chung một địa chỉ. Trên site strict (§2b) chúng là hai identity
+  key khác nhau.
+- **Realm trước, tài khoản sau.** Các route public auth (`/auth/login`,
+  `/auth/register`, `/auth/forgot-password`, `/auth/reset-password`,
+  `/auth/resend-verification`, mã và link không mật khẩu, passkey, đăng nhập
+  mạng xã hội) nhận một `realm` tuỳ chọn, là `"studio"` hoặc `"frontend"`.
+  Trên site **có** pool, `studio` đọc pool mặc định (staff), còn `frontend`
+  hoặc không có realm thì đọc pool của site. Trên site **không có** pool,
+  realm bị bỏ qua và mọi thứ hoạt động như trước. Studio luôn gửi
+  `realm: "studio"`.
+- **Người dùng cuối vẫn là người dùng cuối.** Tài khoản ngoài pool mặc định
+  luôn nhận audience `frontend` và chỉ role của nó trên site đó. Nó không
+  bao giờ thừa hưởng role tổ chức hay quyền bootstrap, và đăng nhập passkey
+  vào Studio từ chối nó.
+- **Token gắn với pool.** Token xác minh email, đặt lại mật khẩu, thử thách
+  MFA và link đăng nhập không mật khẩu mang claim `poolId` khi nằm ngoài pool
+  mặc định. Chúng bị từ chối với tài khoản của pool khác, và chỉ được phát
+  cho thành viên của site đang yêu cầu. Token của pool mặc định không đổi.
+- **Khoá tài khoản theo pool.** Lần thử thất bại ngoài pool mặc định được
+  đếm dưới một key có tiền tố pool, nên khoá một địa chỉ ở pool này không
+  khoá cùng địa chỉ đó ở pool khác.
+- **Database thực thi membership.** Một user chỉ được tham gia site khi user
+  ở pool mặc định hoặc ở pool của site. `users.pool_id` không thể thay đổi,
+  và pool của site không thể đổi khi còn thành viên là người dùng cuối của
+  pool khác. Cả ba đều raise `23514`.
+
+### Policy theo pool
+
+`policy` của một pool có thể ghi đè policy mật khẩu (`minLength`,
+`requireLowercase`, `requireUppercase`, `requireDigit`, `requireSpecial`,
+`minStrength`, `breachCheck`), khoá tài khoản (`userMaxFailedAttempts`,
+`userLockoutDurationSeconds`) và thời hạn phiên (`accessTtlSeconds`,
+`refreshTtlSeconds`). Nó được gộp với policy của instance bằng cách lấy giá
+trị **chặt hơn** của từng quy tắc, nên một pool có thể nâng mức sàn nhưng
+không bao giờ hạ được. Pool mặc định không có ghi đè: quy tắc của nó chính là
+policy của instance. `GET /auth/password-policy` trên site có pool trả về
+quy tắc đã gộp (`?realm=studio` trả về quy tắc của instance).
+
+### Quản lý pool
+
+Chỉ bootstrap admin (`/api/v1/admin/identity-pools`):
+
+| Method | Path | Ghi chú |
+|--------|------|---------|
+| `GET` | `/admin/identity-pools` | Liệt kê pool; pool mặc định có `isDefault: true` |
+| `POST` | `/admin/identity-pools` | `{ name, policy? }` → `201` |
+| `PATCH` | `/admin/identity-pools/:id` | `{ name?, policy? }`; đặt policy cho pool mặc định → `409 DEFAULT_POOL_POLICY` |
+| `PUT` | `/admin/identity-pools/sites/:siteId` | `{ poolId \| null }`; `409 POOL_IN_USE` khi site còn người dùng cuối của pool khác |
+
+Mỗi thay đổi đều được audit (`identity_pool_created`, `identity_pool_updated`,
+`site_identity_pool_changed`). Pool ở cấp instance, giống `users`, và không có
+RLS policy.
+
+Các tra cứu cố ý giữ ở pool mặc định: Cloudflare Access và principal chỉ có
+external id (identity provider của staff), khôi phục bootstrap, setup và
+membership tổ chức. Các định danh đó luôn là staff.
 
 ---
 
@@ -863,6 +940,7 @@ Tool site cũ giữ các chế độ quản trị hiện có. `LUMIBASE_MCP_GOVE
 | Refresh token xoay vòng (issue/rotate/revoke) | `apps/cms/src/services/auth/refresh-token.ts` (bảng `lumibase_refresh_tokens`) |
 | Token email-verify / password-reset | `apps/cms/src/services/auth/{email-verification,password-reset}.ts` |
 | Rate limit theo IP (register/resend/forgot) | `apps/cms/src/modules/auth/registration-guard.ts` |
+| Identity pools (realm → pool, token gắn pool, admin API) | `apps/cms/src/services/auth/identity-pool.ts` · `apps/cms/src/routes/admin-identity-pools.ts` |
 | Chính sách định danh email (chuẩn hoá, tra cứu, đổi mode có kiểm soát, invite) | `apps/cms/src/modules/email-identity/` · `apps/cms/src/routes/admin-email-identity.ts` |
 | Email verification / reset | `apps/cms/src/modules/email/{verify-email,password-reset}.ts` |
 | Bản ghi quyết định | `docs/en/architecture/decisions/adr-011-user-management-realms.md` |

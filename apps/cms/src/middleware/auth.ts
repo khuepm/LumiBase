@@ -2,7 +2,7 @@ import { classifyTokenPrefix } from '@lumibase/contracts';
 import { isOrganizationPath, isMcpPath, organizationRoleForSite, organizationRoleExpression } from '../services/organization-access';
 import { auditSecurityGuardDenied } from './security-audit';
 import type { MiddlewareHandler } from 'hono';
-import { apiKeys, users, userSites } from '@lumibase/database';
+import { DEFAULT_IDENTITY_POOL_ID, apiKeys, users, userSites } from '@lumibase/database';
 import { and, eq, sql } from 'drizzle-orm';
 import { systemDbFor } from './db';
 import { isSessionLive } from '../services/auth/refresh-token';
@@ -270,7 +270,9 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
           isBootstrap: users.isBootstrap,
         })
         .from(users)
-        .where(sql`lower(${users.email}) = ${email.toLowerCase()}`)
+        // Cloudflare Access gates the Studio: staff, so the default identity
+        // pool (#1202) — never an end-user account of a pooled site.
+        .where(and(sql`lower(${users.email}) = ${email.toLowerCase()}`, eq(users.poolId, DEFAULT_IDENTITY_POOL_ID)))
         .limit(1);
 
       if (!user || user.status !== 'active') {

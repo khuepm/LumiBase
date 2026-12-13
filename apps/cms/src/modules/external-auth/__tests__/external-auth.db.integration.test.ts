@@ -177,7 +177,7 @@ describe.skipIf(!hasDbIntegrationUrl)('External JWT auth — DB integration', ()
         const [created] = await db
           .insert(users)
           .values({ externalId: draft.externalId, email: draft.email ?? 'x@x', status: 'active' })
-          .onConflictDoNothing({ target: users.externalId })
+          .onConflictDoNothing({ target: [users.poolId, users.externalId] })
           .returning({ id: users.id });
         const userId = created?.id ?? (await db.select({ id: users.id }).from(users).where(eq(users.externalId, draft.externalId)).limit(1))[0]?.id;
         if (!userId) return { error: '401', code: 'PROVISION_FAILED' };

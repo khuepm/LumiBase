@@ -364,6 +364,24 @@ export {
   type PublicPasswordPolicy,
 } from './password-policy';
 export {
+  DEFAULT_IDENTITY_POOL_ID,
+  AuthRealmSchema,
+  IdentityPoolPasswordPolicySchema,
+  IdentityPoolLockoutPolicySchema,
+  IdentityPoolSessionPolicySchema,
+  IdentityPoolPolicySchema,
+  CreateIdentityPoolSchema,
+  UpdateIdentityPoolSchema,
+  SetSiteIdentityPoolSchema,
+  parseIdentityPoolPolicy,
+  mergePasswordPolicy,
+  mergeLockoutPolicy,
+  mergeTtlSeconds,
+  type AuthRealm,
+  type IdentityPoolPolicy,
+  type AccountLockoutRules,
+} from './identity-pool';
+export {
   TotpCodeSchema,
   TotpVerifyLoginSchema,
   TotpSetupSchema,

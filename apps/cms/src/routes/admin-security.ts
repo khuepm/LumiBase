@@ -56,7 +56,8 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { z } from 'zod';
 import { and, eq, gte, inArray, sql } from 'drizzle-orm';
-import { loginAttempts, users } from '@lumibase/database';
+import { DEFAULT_IDENTITY_POOL_ID, loginAttempts, users } from '@lumibase/database';
+import { poolAttemptKey, resolvePoolForSite } from '../services/auth/identity-pool';
 
 import type { AppEnv } from '../env';
 import { parseIpToBytes, canonicalLoopback } from '../modules/login-guard/ip-extract';
@@ -75,6 +76,11 @@ const unlockUserSchema = z.object({
   // Match the wider auth surface: RFC 5321 envelope cap of 254 chars
   // and the same `z.string().email()` shape used in `/auth/login`.
   email: z.string().email().max(254),
+  /**
+   * Identity pool of the account (#1202). Omitted = the default pool (staff
+   * and every end user of a site without its own pool), as before.
+   */
+  poolId: z.string().min(1).max(64).optional(),
 });
 
 const unblockIpSchema = z.object({
@@ -234,7 +240,16 @@ adminSecurityRouter.post('/unlock-user', async (c) => {
   //    precheck (`middleware.ts`) and login use — so under `root` an
   //    alias (`foo+x@bar`) unlocks the account it signs in to, and under
   //    `exact` this is the case-insensitive `lower(email)` match.
-  const { where: emailMatch } = await emailLookup(db, emailLower);
+  // A pool other than the default one is only this site's own end-user pool:
+  // an admin of one site never reaches another site's end users (#1202).
+  const poolId = parsed.data.poolId ?? DEFAULT_IDENTITY_POOL_ID;
+  if (poolId !== DEFAULT_IDENTITY_POOL_ID && poolId !== (await resolvePoolForSite(db, c.get('siteId')))) {
+    return c.json(
+      { errors: [{ code: 'USER_NOT_FOUND', message: 'No user matches the supplied email.' }] },
+      404,
+    );
+  }
+  const { where: emailMatch } = await emailLookup(db, emailLower, poolId);
   const [existing] = await db
     .select({ id: users.id, email: users.email })
     .from(users)
@@ -279,7 +294,10 @@ adminSecurityRouter.post('/unlock-user', async (c) => {
       and(
         // The counter is keyed by the typed address, so drain both the
         // address the admin supplied and the account's own address.
-        inArray(loginAttempts.emailLower, [...new Set([emailLower, normalizeEmail(existing.email)])]),
+        // Outside the default pool the counter key is pool-qualified (#1202).
+        inArray(loginAttempts.emailLower, [
+          ...new Set([emailLower, normalizeEmail(existing.email)].map((e) => poolAttemptKey(poolId, e))),
+        ]),
         eq(loginAttempts.result, 'fail'),
         gte(
           loginAttempts.createdAt,

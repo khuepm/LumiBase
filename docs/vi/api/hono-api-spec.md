@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 82
-lastUpdated: 2026-12-13T04:07:21.403Z
+version: 83
+lastUpdated: 2026-12-13T04:51:59.921Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f8e5121734b2a723
+sourceHash: 61b47c454ce3d023
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T04:07:21.403Z
-codeVerifiedHash: f8e5121734b2a723
-codeVerifiedClaims: 876
+codeVerified: 2026-12-13T04:51:59.921Z
+codeVerifiedHash: 61b47c454ce3d023
+codeVerifiedClaims: 884
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -452,6 +452,47 @@ Mỗi thay đổi được áp dụng đều ghi một audit event (`email_ident
 - `POST /api/v1/admin/security/unlock-user`, `/admin/security/recover` và
   `/admin/security/forgot-path` resolve tài khoản theo mode của instance giống
   như login.
+
+### Identity pools
+
+Một instance có thể tách riêng nhiều tập người dùng cuối (#1202, amendment của
+ADR-011). Mỗi tài khoản thuộc một identity pool; email, email chuẩn hoá,
+`external_id` và `(issuer, subject)` của định danh mạng xã hội là duy nhất
+theo pool. Staff luôn ở pool mặc định (`__default__`, do migration `0080`
+tạo). Site có `end_user_pool_id` giữ người dùng cuối của nó trong pool đó;
+site không có thì hoạt động y hệt như trước.
+
+| Method | Path | Auth | Mô tả |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/admin/identity-pools` | bootstrap admin | Liệt kê pool → `{ data: [{ id, name, isDefault, policy, createdAt, updatedAt }] }` |
+| `POST` | `/api/v1/admin/identity-pools` | bootstrap admin | Tạo pool — body `{ name, policy? }` → `201` |
+| `PATCH` | `/api/v1/admin/identity-pools/:id` | bootstrap admin | Đổi tên hoặc đặt policy — body `{ name?, policy? }`; đặt policy cho pool mặc định → `409 DEFAULT_POOL_POLICY`; id không tồn tại → `404` |
+| `PUT` | `/api/v1/admin/identity-pools/sites/:siteId` | bootstrap admin | Đặt pool người dùng cuối của site — body `{ poolId: string \| null }` (`null` hoặc `"__default__"` = pool mặc định); `409 POOL_IN_USE` kèm `members` khi site còn người dùng cuối của pool khác |
+
+`policy` là `{ password?, lockout?, session? }`: `password` nhận các key của
+policy mật khẩu instance, `lockout` nhận `userMaxFailedAttempts` (3–20) và
+`userLockoutDurationSeconds` (60–86400), còn `session` nhận `accessTtlSeconds`
+và `refreshTtlSeconds`. Mỗi giá trị được gộp với policy của instance bằng giá
+trị chặt hơn. Key lạ trả `400`. Cả bốn route trả `403 FORBIDDEN` cho bất kỳ ai
+không phải bootstrap admin (không bao giờ là API key), và mỗi thay đổi đều được
+audit (`identity_pool_created`, `identity_pool_updated`,
+`site_identity_pool_changed`).
+
+Ảnh hưởng tới các route public auth:
+
+- `POST /api/v1/auth/login`, `/register`, `/forgot-password`,
+  `/reset-password`, `/resend-verification`, `/otp/*`, `/magic-link/*` và
+  `/passkey/options` nhận một `realm` tuỳ chọn (`"studio"` | `"frontend"`;
+  giá trị khác → `400`). Trên site có pool, `studio` đọc pool mặc định còn
+  `frontend` hoặc không có realm thì đọc pool của site. Trên site không có
+  pool, realm bị bỏ qua.
+- Tài khoản ngoài pool mặc định luôn nhận `aud: frontend` và chỉ role của nó
+  trên site đó.
+- Token xác minh, đặt lại mật khẩu, thử thách MFA và link không mật khẩu mang
+  claim `poolId` khi nằm ngoài pool mặc định và bị từ chối với tài khoản của
+  pool khác. Token của pool mặc định không đổi.
+- `GET /api/v1/auth/password-policy` trên site có pool trả về quy tắc đã gộp
+  của pool của site; `?realm=studio` trả về quy tắc của instance.
 
 ### Xác thực External JWT
 

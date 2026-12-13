@@ -1,14 +1,14 @@
 ---
-version: 1
-lastUpdated: 2026-07-08T20:23:24.860Z
+version: 2
+lastUpdated: 2026-12-13T04:49:52.280Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ad07e9950138a1c0
+sourceHash: 049ad3826ece6d44
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-14T03:13:31.844Z
-codeVerifiedHash: ad07e9950138a1c0
-codeVerifiedClaims: 20
+codeVerified: 2026-12-13T04:49:52.280Z
+codeVerifiedHash: 049ad3826ece6d44
+codeVerifiedClaims: 24
 ---
 
 # ADR-011: User Management Realms (kho định danh duy nhất, realm phân tách theo role, token audiences)
@@ -141,6 +141,51 @@ Việc xác minh email được thiết kế **stateless** một cách có chủ
   chứng minh được là loại bỏ hoàn toàn — rủi ro leo thang đặc quyền.
   [Inference]
 
+## Amendment (2026-12, #1202): identity pools
+
+Quyết định 1 ("một kho định danh `users` toàn cục") được thu hẹp lại. Một
+instance giờ có thể chứa **nhiều tập người dùng cuối**: mỗi tài khoản thuộc
+đúng một **identity pool** (`lumibase_identity_pools`, migration
+`0080_identity_pools.sql`), và `users.email`, `users.email_canonical`,
+`users.external_id` cùng `user_identities (issuer, subject)` là duy nhất
+**theo pool**, không còn theo instance. Vì vậy cùng một địa chỉ có thể đăng
+ký độc lập trên hai site, thành hai tài khoản với hai mật khẩu.
+
+- **Pool mặc định** (`__default__`) do migration tạo ra. Mọi tài khoản hiện
+  có đều vào pool này, và staff luôn ở đây.
+- **Site tự chọn tham gia** bằng `sites.end_user_pool_id`. `NULL` nghĩa là
+  pool mặc định, và site hoạt động y hệt như trước amendment này: một tài
+  khoản cho mỗi địa chỉ, audience suy từ role (quyết định 3 không đổi).
+- **Realm trước, tài khoản sau.** Trên một site có pool, các route public
+  auth xác định realm trước tiên: `realm: "studio"` đọc pool mặc định
+  (staff), còn `realm: "frontend"` hoặc không có realm thì đọc pool của site.
+  Tài khoản thuộc pool không mặc định luôn nhận audience `frontend` và chỉ
+  role membership của nó trên site đó; nó không bao giờ thừa hưởng role tổ
+  chức hay quyền bootstrap.
+- **Token đơn mục đích gắn với pool.** Token xác minh, đặt lại mật khẩu,
+  thử thách MFA và link đăng nhập không mật khẩu mang claim `poolId` khi nằm
+  ngoài pool mặc định, và bị từ chối với tài khoản của pool khác. Chúng chỉ
+  được phát cho thành viên của site đang yêu cầu. Token của pool mặc định
+  không có claim mới nào.
+- **Database thực thi tính tương thích.** Một membership chỉ được nối user
+  với site khi user ở pool mặc định hoặc ở pool của site; `users.pool_id`
+  không thể thay đổi; pool của site không thể đổi khi còn thành viên là
+  người dùng cuối của pool khác. Cả ba đều raise `23514`, và admin API trả
+  về `409`.
+- **Policy theo pool, chỉ chặt hơn.** Một pool có thể đặt quy tắc mật khẩu,
+  khóa tài khoản và phiên (`lumibase_identity_pools.policy`). Chúng được gộp
+  với policy của instance bằng cách lấy giá trị chặt hơn, nên một pool không
+  bao giờ nới lỏng được mức sàn của instance.
+- **Cấp instance, giống `users`.** Pool không nằm trong `rls-policies.sql`.
+  Chúng do bootstrap admin quản lý tại `/api/v1/admin/identity-pools`.
+
+Hệ quả: câu "một staff cũng có thể là subscriber ở nơi khác" của quyết định
+1 vẫn đúng trên các site không có pool. Trên một site có pool, cùng một
+người là hai tài khoản (staff ở pool mặc định, người dùng cuối ở pool của
+site). Đó chính là mục đích: người dùng cuối của site không thể đăng nhập
+Studio bằng mật khẩu frontend của họ, và việc lộ thông tin xác thực của một
+tập người dùng không lan sang tập kia.
+
 ## MCP exposure (future) — feasibility
 
 Xem `docs/en/security/user-management.md` § "Exposing user management over
@@ -158,4 +203,5 @@ thang user PHẢI đi qua đường HITL `ai_approvals` hiện có (Strict Rule 
 - `apps/cms/src/middleware/auth.ts`, `middleware/studio-access.ts`
 - `apps/cms/src/services/auth/{frontend-role,token-audience,email-verification}.ts`
 - `apps/cms/src/modules/auth/registration-guard.ts`
+- `apps/cms/src/services/auth/identity-pool.ts`, `apps/cms/src/routes/admin-identity-pools.ts` (#1202)
 - ADR-007 (Logto for auth), ADR-008 (Policy DSL)

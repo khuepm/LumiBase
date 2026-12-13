@@ -76,9 +76,15 @@ export function secondFactorOtpKey(jti: string): string {
   return `email-otp:mfa:${jti}`;
 }
 
-/** Passwordless: one code per site and address (the address is hashed). */
-export async function passwordlessOtpKey(siteId: string, emailLower: string): Promise<string> {
-  return `email-otp:login:${siteId}:${(await sha256Hex(`${siteId}:${emailLower}`)).slice(0, 40)}`;
+/**
+ * Passwordless: one code per site, identity pool and address (the address is
+ * hashed). The default pool keeps the pre-#1202 key; another pool's code lives
+ * under its own key, so a code issued for one population never verifies an
+ * account of another (#1202).
+ */
+export async function passwordlessOtpKey(siteId: string, emailLower: string, poolId = '__default__'): Promise<string> {
+  const scope = poolId === '__default__' ? `${siteId}:${emailLower}` : `${siteId}:${poolId}:${emailLower}`;
+  return `email-otp:login:${siteId}:${(await sha256Hex(scope)).slice(0, 40)}`;
 }
 
 const attemptsKey = (key: string) => `${key}:attempts`;

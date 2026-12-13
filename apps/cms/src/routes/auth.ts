@@ -92,6 +92,7 @@ import { UserPreferencesUpdateSchema, toPublicPasswordPolicy } from '@lumibase/c
 import {
   NewPasswordInputSchema,
   checkNewPassword,
+  loadEffectivePasswordPolicy,
   loadPasswordPolicy,
   passwordPolicyErrorBody,
 } from '../services/auth/password-policy';
@@ -106,6 +107,21 @@ import {
 } from '../services/auth/frontend-mfa-settings';
 import { signMfaChallengeToken } from '../services/auth/mfa-challenge';
 import { resolveTokenRealm } from '../services/auth/token-realm';
+import {
+  DEFAULT_IDENTITY_POOL_ID,
+  accountPoolId,
+  capTtl,
+  isPooledAccount,
+  loadPoolPolicy,
+  poolClaim,
+  poolColumn,
+  poolSessionLimits,
+  realmAllowsPool,
+  resolvePoolForSite,
+  resolveRealmPool,
+  tokenPoolMatches,
+} from '../services/auth/identity-pool';
+import { AuthRealmSchema, mergeLockoutPolicy } from '@lumibase/contracts/schemas';
 
 /**
  * True for a Postgres unique-constraint violation (SQLSTATE 23505),
@@ -113,6 +129,13 @@ import { resolveTokenRealm } from '../services/auth/token-realm';
  * nest it under `.cause`). Used by `/auth/register` to treat a lost
  * insert race on `users_email_lower_unique` as "email already exists".
  */
+/** Realm named by a raw JSON body (#1202); undefined when absent or invalid. */
+function realmFromJson(body: unknown): z.infer<typeof AuthRealmSchema> | undefined {
+  const realm = (body as { realm?: unknown } | null | undefined)?.realm;
+  const parsed = AuthRealmSchema.safeParse(realm);
+  return parsed.success ? parsed.data : undefined;
+}
+
 function isUniqueViolation(err: unknown): boolean {
   const code = (e: unknown): string | undefined =>
     e && typeof e === 'object' && 'code' in e ? String((e as { code: unknown }).code) : undefined;
@@ -258,7 +281,7 @@ meRouter.post('/change-password', async (c) => {
   const input = read.data;
 
   const [user] = await db
-    .select({ id: users.id, email: users.email, passwordHash: users.passwordHash })
+    .select({ id: users.id, email: users.email, passwordHash: users.passwordHash, poolId: users.poolId })
     .from(users)
     .where(eq(users.id, userId))
     .limit(1);
@@ -280,6 +303,7 @@ meRouter.post('/change-password', async (c) => {
 
   const policyFailure = await checkNewPassword(c, input.newPassword, {
     userInputs: [user.email, auth.email],
+    poolId: user.poolId,
   });
   if (policyFailure) return c.json(passwordPolicyErrorBody(policyFailure), 400);
 
@@ -613,19 +637,25 @@ const registerSchema = z.object({
   password: NewPasswordInputSchema,
   firstName: z.string().optional(),
   lastName: z.string().optional(),
+  // Identity pools (#1202): which population the request is for. Only read on
+  // a site with its own pool (absent = `frontend`); ignored elsewhere.
+  realm: AuthRealmSchema.optional(),
 });
 
 const loginSchema = z.object({
   email: z.string().email(),
   password: z.string(),
+  realm: AuthRealmSchema.optional(),
 });
 
 const forgotPasswordSchema = z.object({
   email: z.string().email(),
+  realm: AuthRealmSchema.optional(),
 });
 
 const resendVerificationSchema = z.object({
   email: z.string().email(),
+  realm: AuthRealmSchema.optional(),
 });
 
 const resetPasswordSchema = z.object({
@@ -633,6 +663,7 @@ const resetPasswordSchema = z.object({
   // Bounded here; the same password policy as every other path (#733) is
   // enforced in the handler once the token is known to be valid (CWE-521).
   password: NewPasswordInputSchema,
+  realm: AuthRealmSchema.optional(),
 });
 
 /** The `429` every public auth-flow brake answers with. */
@@ -726,8 +757,12 @@ authRouter.post('/register', async (c) => {
   // Password policy (#733). Evaluated before the account lookup and
   // independent of it, so the response cannot reveal whether the e-mail
   // exists (anti-enumeration below still holds).
+  // Identity pool of the new account (#1202): resolved from the site and the
+  // realm before anything else reads an account.
+  const pool = await resolveRealmPool(db, siteId, input.realm);
   const policyFailure = await checkNewPassword(c, input.password, {
     userInputs: [input.email, input.firstName, input.lastName],
+    poolId: pool.poolId,
   });
   if (policyFailure) return c.json(passwordPolicyErrorBody(policyFailure), 400);
   // Before the account lookup, for the same reason: the answer depends on what
@@ -741,8 +776,9 @@ authRouter.post('/register', async (c) => {
   if (refusedSignUp) return hookRefusalResponse(c, refusedSignUp, 'SIGN_UP_DENIED');
   const emailLower = normalizeEmail(input.email);
   // #794: resolve the account under the instance email identity mode
-  // (`root` mode matches any +tag / Gmail-dot alias of the stored address).
-  const emailMatch = (await emailLookup(db, emailLower)).where;
+  // (`root` mode matches any +tag / Gmail-dot alias of the stored address),
+  // in the request's identity pool (#1202).
+  const emailMatch = (await emailLookup(db, emailLower, pool.poolId)).where;
 
   const audit = new AuditLogger({ db, siteId });
 
@@ -780,6 +816,7 @@ authRouter.post('/register', async (c) => {
             lastName: input.lastName,
             // (2) Inactive until email verification flips it to 'active'.
             status: 'invited',
+            ...poolColumn(pool.poolId),
           })
           .returning({ id: users.id, email: users.email });
         if (created) {
@@ -800,7 +837,7 @@ authRouter.post('/register', async (c) => {
       const jwtSecret = c.env.JWT_SECRET || process.env.JWT_SECRET;
       if (jwtSecret) {
         const token = await signVerificationToken(
-          { userId: newUser.id, siteId },
+          { userId: newUser.id, siteId, ...poolClaim(pool.poolId) },
           jwtSecret,
         );
         // Best-effort, fire-and-forget AFTER the row is committed so a mail
@@ -892,13 +929,19 @@ authRouter.post('/verify-email', async (c) => {
   }
 
   const [user] = await db
-    .select({ id: users.id, status: users.status, email: users.email, isBootstrap: users.isBootstrap })
+    .select({ id: users.id, status: users.status, email: users.email, isBootstrap: users.isBootstrap, poolId: users.poolId })
     .from(users)
     .where(eq(users.id, claims.userId))
     .limit(1);
 
-  // The account must still have access to the site the link was issued for.
-  if (!user || (await accountReach(systemDbFor(c), user, siteId)) === 'none') {
+  // The account must still have access to the site the link was issued for,
+  // and be in the identity pool the link was issued for (#1202).
+  if (
+    !user
+    || !tokenPoolMatches(claims.poolId, user)
+    || !(await realmAllowsPool(db, siteId, realmFromJson(body), accountPoolId(user)))
+    || (await accountReach(systemDbFor(c), user, siteId)) === 'none'
+  ) {
     return c.json(
       { errors: [{ code: 'INVALID_TOKEN', message: 'Verification link is invalid or has expired.' }] },
       400,
@@ -991,8 +1034,10 @@ authRouter.post('/resend-verification', async (c) => {
   const input = read.data;
   const emailLower = normalizeEmail(input.email);
   // #794: resolve the account under the instance email identity mode
-  // (`root` mode matches any +tag / Gmail-dot alias of the stored address).
-  const emailMatch = (await emailLookup(db, emailLower)).where;
+  // (`root` mode matches any +tag / Gmail-dot alias of the stored address),
+  // in the identity pool of the requested realm (#1202).
+  const pool = await resolveRealmPool(db, siteId, input.realm);
+  const emailMatch = (await emailLookup(db, emailLower, pool.poolId)).where;
 
   const [user] = await db
     .select({
@@ -1001,6 +1046,7 @@ authRouter.post('/resend-verification', async (c) => {
       passwordHash: users.passwordHash,
       email: users.email,
       isBootstrap: users.isBootstrap,
+      poolId: users.poolId,
     })
     .from(users)
     .where(emailMatch)
@@ -1017,7 +1063,7 @@ authRouter.post('/resend-verification', async (c) => {
   if (user && reach !== 'none' && user.status === 'invited' && user.passwordHash) {
     const jwtSecret = c.env.JWT_SECRET || process.env.JWT_SECRET;
     if (jwtSecret) {
-      const token = await signVerificationToken({ userId: user.id, siteId }, jwtSecret);
+      const token = await signVerificationToken({ userId: user.id, siteId, ...poolClaim(pool.poolId) }, jwtSecret);
       const sendMail = sendVerificationEmail({
         db,
         siteId,
@@ -1059,7 +1105,14 @@ authRouter.post('/resend-verification', async (c) => {
  * settings table every keystroke-driven re-render.
  */
 authRouter.get('/password-policy', async (c) => {
-  const policy = await loadPasswordPolicy(systemDbFor(c));
+  // On a site with its own identity pool (#1202) the frontend realm's rules
+  // include the pool's (stricter) overrides; `?realm=studio` reads the staff
+  // rules. A site without a pool answers exactly as before.
+  const realmParam = AuthRealmSchema.safeParse(c.req.query('realm'));
+  const pool = await resolveRealmPool(systemDbFor(c), c.get('siteId'), realmParam.success ? realmParam.data : undefined);
+  const policy = pool.pooled
+    ? await loadEffectivePasswordPolicy(systemDbFor(c), pool.poolId)
+    : await loadPasswordPolicy(systemDbFor(c));
   c.header('cache-control', 'public, max-age=60');
   return c.json({ data: toPublicPasswordPolicy(policy) });
 });
@@ -1107,9 +1160,11 @@ authRouter.post('/forgot-password', async (c) => {
   if (!read.ok) return read.res;
   const input = read.data;
   const emailLower = normalizeEmail(input.email);
+  // Identity pool of the requested realm (#1202).
+  const pool = await resolveRealmPool(db, siteId, input.realm);
   // #794: resolve the account under the instance email identity mode
   // (`root` mode matches any +tag / Gmail-dot alias of the stored address).
-  const emailMatch = (await emailLookup(db, emailLower)).where;
+  const emailMatch = (await emailLookup(db, emailLower, pool.poolId)).where;
 
   const [user] = await db
     .select({
@@ -1118,6 +1173,7 @@ authRouter.post('/forgot-password', async (c) => {
       passwordHash: users.passwordHash,
       email: users.email,
       isBootstrap: users.isBootstrap,
+      poolId: users.poolId,
     })
     .from(users)
     .where(emailMatch)
@@ -1135,7 +1191,10 @@ authRouter.post('/forgot-password', async (c) => {
   if (user && reach !== 'none' && user.status === 'active' && user.passwordHash) {
     const jwtSecret = c.env.JWT_SECRET || process.env.JWT_SECRET;
     if (jwtSecret) {
-      const token = await signPasswordResetToken({ userId: user.id, siteId, delivery: reach }, jwtSecret);
+      const token = await signPasswordResetToken(
+        { userId: user.id, siteId, delivery: reach, ...poolClaim(accountPoolId(user)) },
+        jwtSecret,
+      );
       if (reach === 'site') {
         runDetached(c, sendPasswordResetEmail({ db, siteId, env: c.env, email: user.email, token }));
       } else {
@@ -1220,6 +1279,7 @@ authRouter.post('/reset-password', async (c) => {
       passwordChangedAt: users.passwordChangedAt,
       tokenVersion: users.tokenVersion,
       isBootstrap: users.isBootstrap,
+      poolId: users.poolId,
     })
     .from(users)
     .where(eq(users.id, claims.userId))
@@ -1228,7 +1288,14 @@ authRouter.post('/reset-password', async (c) => {
   // Access is checked again: the account may have left the site, or come to
   // reach beyond it, since a link was sent through the site's own channel.
   const reach = await accountReach(systemDbFor(c), user, siteId);
-  if (!user || reach === 'none' || (reach === 'instance' && claims.delivery === 'site')) {
+  if (
+    !user
+    || reach === 'none'
+    || (reach === 'instance' && claims.delivery === 'site')
+    // Bound to the identity pool it was issued for (#1202).
+    || !tokenPoolMatches(claims.poolId, user)
+    || !(await realmAllowsPool(db, siteId, input.realm, accountPoolId(user)))
+  ) {
     return c.json(
       { errors: [{ code: 'INVALID_TOKEN', message: 'Reset link is invalid or has expired.' }] },
       400,
@@ -1249,7 +1316,7 @@ authRouter.post('/reset-password', async (c) => {
     );
   }
 
-  const policyFailure = await checkNewPassword(c, input.password, { userInputs: [user.email] });
+  const policyFailure = await checkNewPassword(c, input.password, { userInputs: [user.email], poolId: user.poolId });
   if (policyFailure) return c.json(passwordPolicyErrorBody(policyFailure), 400);
 
   const passwordHash = await hashPassword(input.password, targetPasswordPolicy(c.env as unknown as Record<string, unknown>));
@@ -1345,7 +1412,7 @@ authRouter.post('/accept-invite', async (c) => {
   if (!claims) return invalid();
 
   const [invitee] = await db
-    .select({ id: users.id, address: users.email, firstName: users.firstName, lastName: users.lastName })
+    .select({ id: users.id, address: users.email, firstName: users.firstName, lastName: users.lastName, poolId: users.poolId })
     .from(users)
     .where(eq(users.id, claims.userId))
     .limit(1);
@@ -1353,6 +1420,7 @@ authRouter.post('/accept-invite', async (c) => {
 
   const policyFailure = await checkNewPassword(c, input.password, {
     userInputs: [invitee.address, input.firstName ?? invitee.firstName ?? '', input.lastName ?? invitee.lastName ?? ''],
+    poolId: invitee.poolId,
   });
   if (policyFailure) return c.json(passwordPolicyErrorBody(policyFailure), 400);
 
@@ -1469,9 +1537,13 @@ authRouter.post('/login', async (c) => {
   // key on the exact same canonical form. Drift across these call
   // sites would silently break lockout transitions.
   const emailLower = normalizeEmail(input.email);
+  // Identity pools (#1202): the realm is resolved BEFORE the account. On a
+  // site with its own pool, `studio` reads staff (default pool) and
+  // `frontend` (or no realm) the site's end users; elsewhere the default pool.
+  const pool = await resolveRealmPool(db, c.get('siteId'), input.realm);
   // #794: resolve the account under the instance email identity mode
   // (`root` mode matches any +tag / Gmail-dot alias of the stored address).
-  const emailMatch = (await emailLookup(db, emailLower)).where;
+  const emailMatch = (await emailLookup(db, emailLower, pool.poolId)).where;
   const ip = extractClientIp(c);
   const userAgent = c.req.header('user-agent') ?? null;
 
@@ -1479,9 +1551,13 @@ authRouter.post('/login', async (c) => {
   // construct (the counter is just a wrapper around `db`), and we
   // want the failure hook and the IP/threshold checks to use the
   // exact same instance.
-  const policy = await loadLockoutPolicyFromSettings(db).catch(
+  const instancePolicy = await loadLockoutPolicyFromSettings(db).catch(
     () => freshStandardPolicy(),
   );
+  // A pool may only tighten the per-account lockout (#1202).
+  const policy = pool.pooled
+    ? mergeLockoutPolicy(instancePolicy, await loadPoolPolicy(db, pool.poolId))
+    : instancePolicy;
   const counter = createCounterStore(db, readCounterEnv(c.env));
 
   // Notification wiring (task 9.5; Req 13.1; design §6.3). Resolve the
@@ -1538,6 +1614,7 @@ authRouter.post('/login', async (c) => {
         reason: 'invalid_credentials',
         userAgent,
         userId: null,
+        ...poolClaim(pool.poolId),
       },
       new Date(),
       notify,
@@ -1578,6 +1655,7 @@ authRouter.post('/login', async (c) => {
         reason: 'invalid_credentials',
         userAgent,
         userId: user.id,
+        ...poolClaim(pool.poolId),
       },
       new Date(),
       notify,
@@ -1622,6 +1700,9 @@ authRouter.post('/login', async (c) => {
   }
 
   const siteId = c.get('siteId');
+  // An end user of a pooled site (#1202): membership only, always `frontend`,
+  // never an inherited organization role or Studio access.
+  const pooledAccount = isPooledAccount(user);
   const [membership] = await systemDbFor(c)
     .select({ roleId: userSites.roleId, organizationRole: organizationRoleExpression(user.id, siteId) })
     .from(userSites)
@@ -1629,17 +1710,17 @@ authRouter.post('/login', async (c) => {
     .limit(1);
   // Use live organization authority even when the user also has a weaker direct
   // site role. This only grants the Studio realm to organization owner/admin.
-  const inherited = !user.isBootstrap && (membership?.organizationRole === 'owner' || membership?.organizationRole === 'admin'
+  const inherited = !pooledAccount && !user.isBootstrap && (membership?.organizationRole === 'owner' || membership?.organizationRole === 'admin'
     || (!membership && await organizationRoleForSite(systemDbFor(c), user.id, siteId)));
 
-  if (!membership && !user.isBootstrap && !inherited) {
+  if (!membership && (pooledAccount || (!user.isBootstrap && !inherited))) {
     return c.json(
       { errors: [{ code: 'TENANT_ACCESS_DENIED', message: 'This account is not a member of the selected site.' }] },
       403,
     );
   }
 
-  const tokenRoles = user.isBootstrap || inherited ? ['admin'] : [membership?.roleId ?? 'member'];
+  const tokenRoles = !pooledAccount && (user.isBootstrap || inherited) ? ['admin'] : [membership?.roleId ?? 'member'];
 
   // Resolve the token AUDIENCE (`aud` claim) from the principal's realm.
   // The bootstrap admin and any role with `appAccess` get a `studio`
@@ -1647,8 +1728,8 @@ authRouter.post('/login', async (c) => {
   // `frontend` token that `withStudioAccess` refuses. This is computed
   // here — at sign time — so the wall holds regardless of how the policy
   // bundle is later evaluated. See `services/auth/token-audience.ts`.
-  let appAccess = user.isBootstrap || Boolean(inherited);
-  if (!appAccess && membership?.roleId) {
+  let appAccess = !pooledAccount && (user.isBootstrap || Boolean(inherited));
+  if (!pooledAccount && !appAccess && membership?.roleId) {
     const [roleRow] = await db
       .select({ appAccess: roles.appAccess })
       .from(roles)
@@ -1789,7 +1870,7 @@ authRouter.post('/login', async (c) => {
       }, new Date(), notify);
 
       const challenge = await signMfaChallengeToken(
-        { userId: user.id, siteId, loginAudience: audience },
+        { userId: user.id, siteId, loginAudience: audience, ...poolClaim(accountPoolId(user)) },
         jwtSecret,
       );
       return c.json({
@@ -1837,7 +1918,7 @@ authRouter.post('/login', async (c) => {
 
   if (mustChallenge) {
     const challenge = await signMfaChallengeToken(
-      { userId: user.id, siteId, loginAudience: audience },
+      { userId: user.id, siteId, loginAudience: audience, ...poolClaim(accountPoolId(user)) },
       jwtSecret,
     );
     return c.json({
@@ -1883,6 +1964,7 @@ authRouter.post('/login', async (c) => {
   await recordLoginSuccess(db, {
     userId: user.id,
     email: accountEmail,
+    ...poolClaim(pool.poolId),
     ip,
     userAgent,
     attempt,
@@ -1892,6 +1974,8 @@ authRouter.post('/login', async (c) => {
     method: 'password',
   }, { notify });
 
+  // Session lifetimes of the account's pool (#1202); none for the default pool.
+  const sessionLimits = await poolSessionLimits(db, accountPoolId(user));
   const sessionId = newSessionId();
   const token = await signCustomJwt(
     {
@@ -1910,14 +1994,22 @@ authRouter.post('/login', async (c) => {
     },
     jwtSecret,
     audience,
-    sessionTtlFor(audience, c.env),
+    capTtl(sessionTtlFor(audience, c.env), sessionLimits.accessTtlSeconds),
   );
 
   // Mint the rotating refresh token (new family) that silently renews the
   // short access token above. Delivered via httpOnly cookie AND the body.
   const refresh = await issueRefreshToken(
     db,
-    { siteId, userId: user.id, audience, ip, userAgent, familyId: sessionId },
+    {
+      siteId,
+      userId: user.id,
+      audience,
+      ip,
+      userAgent,
+      familyId: sessionId,
+      ...(sessionLimits.refreshTtlSeconds !== undefined ? { maxTtlSeconds: sessionLimits.refreshTtlSeconds } : {}),
+    },
     c.env,
   );
   setRefreshCookie(c, refresh.token, audience);
@@ -1966,7 +2058,7 @@ async function refreshClaims(c: Context<AppEnv>, rawToken: string) {
   const live = await peekRefreshToken(c.get('db'), rawToken, siteId);
   if (!live) return none;
   const [user] = await c.get('db')
-    .select({ id: users.id, email: users.email, status: users.status, isBootstrap: users.isBootstrap })
+    .select({ id: users.id, email: users.email, status: users.status, isBootstrap: users.isBootstrap, poolId: users.poolId })
     .from(users)
     .where(eq(users.id, live.userId))
     .limit(1);
@@ -2037,7 +2129,23 @@ authRouter.post('/refresh', async (c) => {
     customClaims = custom.value;
   }
 
-  const outcome = await rotateRefreshToken(db, { rawToken: presented.token, siteId, ip, userAgent }, c.env);
+  // A frontend session on a site with its own identity pool renews under the
+  // pool's (stricter) refresh lifetime (#1202). No pool: no extra cap.
+  const sitePool = await resolvePoolForSite(db, siteId);
+  const siteSessionLimits = sitePool ? await poolSessionLimits(db, sitePool) : {};
+  const outcome = await rotateRefreshToken(
+    db,
+    {
+      rawToken: presented.token,
+      siteId,
+      ip,
+      userAgent,
+      ...(siteSessionLimits.refreshTtlSeconds !== undefined
+        ? { frontendMaxTtlSeconds: siteSessionLimits.refreshTtlSeconds }
+        : {}),
+    },
+    c.env,
+  );
   if (!outcome.ok) {
     clearRefreshCookie(c);
     if (outcome.reason === 'reuse') {
@@ -2069,6 +2177,7 @@ authRouter.post('/refresh', async (c) => {
       status: users.status,
       isBootstrap: users.isBootstrap,
       tokenVersion: users.tokenVersion,
+      poolId: users.poolId,
     })
     .from(users)
     .where(eq(users.id, outcome.userId))
@@ -2123,7 +2232,9 @@ authRouter.post('/refresh', async (c) => {
     },
     jwtSecret,
     audience,
-    sessionTtlFor(audience, c.env),
+    isPooledAccount(user)
+      ? capTtl(sessionTtlFor(audience, c.env), (await poolSessionLimits(db, accountPoolId(user))).accessTtlSeconds)
+      : sessionTtlFor(audience, c.env),
   );
   setRefreshCookie(c, outcome.token, audience);
 

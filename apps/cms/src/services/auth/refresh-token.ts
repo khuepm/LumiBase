@@ -21,7 +21,7 @@
 
 import { refreshTokens, type Database } from '@lumibase/database';
 import { and, eq, gt, inArray, isNull, lt, min, ne, or } from 'drizzle-orm';
-import { refreshTtlFor, ttlToSeconds } from './token-audience';
+import { TOKEN_AUDIENCE, refreshTtlFor, ttlToSeconds } from './token-audience';
 
 /** Entropy of the raw refresh secret. 32 bytes = 256 bits. */
 const TOKEN_BYTES = 32;
@@ -127,6 +127,11 @@ interface IssueArgs {
    * copied on every rotation so `/refresh` can keep `tfaVerified`.
    */
   amr?: readonly string[] | null;
+  /**
+   * Upper bound on the lifetime, seconds (#1202: an identity pool's session
+   * policy). Only ever shortens the instance lifetime.
+   */
+  maxTtlSeconds?: number;
 }
 
 /**
@@ -168,7 +173,8 @@ export async function issueRefreshToken(
   const token = newSecret();
   const tokenHash = await hashRefreshToken(token);
   const familyId = args.familyId ?? crypto.randomUUID();
-  const ttlSeconds = ttlToSeconds(refreshTtlFor(args.audience, env));
+  const instanceTtl = ttlToSeconds(refreshTtlFor(args.audience, env));
+  const ttlSeconds = args.maxTtlSeconds !== undefined ? Math.min(instanceTtl, args.maxTtlSeconds) : instanceTtl;
   const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
 
   const [row] = await db
@@ -235,7 +241,17 @@ export type RefreshOutcome =
  */
 export async function rotateRefreshToken(
   db: Database,
-  args: { rawToken: string; siteId: string; ip?: string | null; userAgent?: string | null },
+  args: {
+    rawToken: string;
+    siteId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+    /**
+     * Lifetime cap for the successor of a FRONTEND token (#1202: the session
+     * policy of the site's identity pool). Studio tokens keep the instance TTL.
+     */
+    frontendMaxTtlSeconds?: number;
+  },
   env: RefreshTtlEnv | undefined,
 ): Promise<RefreshOutcome> {
   const tokenHash = await hashRefreshToken(args.rawToken);
@@ -293,6 +309,9 @@ export async function rotateRefreshToken(
         ip: args.ip,
         userAgent: args.userAgent,
         amr: row.amr ?? null,
+        ...(args.frontendMaxTtlSeconds !== undefined && row.audience === TOKEN_AUDIENCE.frontend
+          ? { maxTtlSeconds: args.frontendMaxTtlSeconds }
+          : {}),
       },
       env,
     );

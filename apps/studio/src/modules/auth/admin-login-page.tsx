@@ -110,7 +110,9 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
             'X-Lumi-Site': site,
             'X-Lumi-Client': 'studio',
           },
-          body: JSON.stringify({ email, password }),
+          // Staff realm (#1202): on a site with its own identity pool a request
+          // without a realm signs in the site's end users, not its staff.
+          body: JSON.stringify({ email, password, realm: 'studio' }),
         });
 
         const body = await response.json().catch(() => null) as {
@@ -214,7 +216,7 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
           method: 'POST',
           credentials: 'same-origin',
           headers: jsonHeaders,
-          body: JSON.stringify(mfaChallengeToken ? { challengeToken: mfaChallengeToken } : {}),
+          body: JSON.stringify(mfaChallengeToken ? { challengeToken: mfaChallengeToken } : { realm: 'studio' }),
         });
         const optionsBody = await optionsRes.json().catch(() => null) as {
           data?: { ceremonyId: string; options: PublicKeyCredentialRequestOptionsJSON };

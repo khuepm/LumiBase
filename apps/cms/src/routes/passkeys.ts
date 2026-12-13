@@ -54,6 +54,13 @@ import { countUnusedRecoveryCodes, loadSecondFactors, loadStaffSecondFactors } f
 import { checkPasskeyOptionsRateLimit, checkPasskeyVerifyRateLimit } from '../modules/mfa/rate-limit';
 import { resolveWebAuthnRp, webAuthnEnvFrom, type WebAuthnEnv, type WebAuthnRp } from '../modules/mfa/webauthn-config';
 import { verifyMfaChallengeToken } from '../services/auth/mfa-challenge';
+import {
+  accountPoolId,
+  isPooledAccount,
+  poolClaim,
+  resolveRealmPool,
+  tokenPoolMatches,
+} from '../services/auth/identity-pool';
 import { completePasswordLoginSession, resolveLoginAudience, upgradeSessionAfterFirstFactor } from '../services/auth/login-session';
 import { emitAuthEvent } from '../services/auth/auth-events';
 import { revokeAllRefreshTokens, revokeOtherSessions } from '../services/auth/refresh-token';
@@ -258,7 +265,10 @@ passkeyAuthRouter.post('/passkey/options', async (c) => {
       });
       return c.json({ data: result });
     }
-    if (parsed.data.realm === 'frontend') {
+    // Identity pools (#1202): on a site with its own pool a request naming no
+    // realm is the frontend one; elsewhere no realm is the Studio, as before.
+    const requested = await resolveRealmPool(c.get('db'), siteId, parsed.data.realm);
+    if (parsed.data.realm === 'frontend' || requested.realm === 'frontend') {
       // Passwordless sign-in to this site's frontend with a site passkey.
       const site = await frontendRpFor(c, PASSKEY_NOT_ENABLED);
       if (!site.ok) return site.res;
@@ -335,6 +345,8 @@ async function verifySecondFactor(
   }
 
   const [user] = await db.select().from(users).where(eq(users.id, claims.userId)).limit(1);
+  // The challenge is bound to the account's identity pool (#1202).
+  if (user && !tokenPoolMatches(claims.poolId, user)) return c.json(INVALID_TOKEN, 401);
   if (!user || user.status !== 'active') {
     return c.json({ errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] }, 403);
   }
@@ -360,6 +372,7 @@ async function verifySecondFactor(
       await recordLoginSuccess(db, {
         userId: user.id,
         email: user.email.toLowerCase(),
+        ...poolClaim(accountPoolId(user)),
         ip,
         userAgent: c.req.header('user-agent') ?? null,
         attempt: {},
@@ -400,6 +413,14 @@ async function verifyPasswordless(c: Ctx, ceremonyId: string, response: Credenti
     return c.json({ errors: [{ code: 'ACCOUNT_LOCKED', message: 'This account is temporarily locked.' }] }, 423);
   }
 
+  // A Studio passkey never signs in an end user of a pooled site (#1202).
+  if (isPooledAccount(user)) {
+    return c.json(
+      { errors: [{ code: 'PASSKEY_STUDIO_ONLY', message: 'Passkey sign-in is available for Studio accounts only.' }] },
+      403,
+    );
+  }
+
   // Same tenant + realm rules as `/auth/login`.
   const [membership] = await systemDbFor(c)
     .select({ roleId: userSites.roleId, organizationRole: organizationRoleExpression(user.id, siteId) })
@@ -436,6 +457,7 @@ async function verifyPasswordless(c: Ctx, ceremonyId: string, response: Credenti
       await recordLoginSuccess(db, {
         userId: user.id,
         email: user.email.toLowerCase(),
+        ...poolClaim(accountPoolId(user)),
         ip,
         userAgent: c.req.header('user-agent') ?? null,
         attempt: {},
@@ -479,7 +501,10 @@ async function verifyFrontendPasswordless(
   if (user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
     return c.json({ errors: [{ code: 'ACCOUNT_LOCKED', message: 'This account is temporarily locked.' }] }, 423);
   }
-  const realm = await resolveTokenRealm(c, user, siteId);
+  // On a site with its own identity pool the frontend realm is that pool's
+  // end users only (#1202).
+  const pool = await resolveRealmPool(db, siteId, 'frontend');
+  const realm = pool.pooled && accountPoolId(user) !== pool.poolId ? null : await resolveTokenRealm(c, user, siteId);
   if (!realm) {
     return c.json(
       { errors: [{ code: 'TENANT_ACCESS_DENIED', message: 'This account is not a member of the selected site.' }] },
@@ -504,6 +529,7 @@ async function verifyFrontendPasswordless(
       await recordLoginSuccess(db, {
         userId: user.id,
         email: user.email.toLowerCase(),
+        ...poolClaim(accountPoolId(user)),
         ip,
         userAgent: c.req.header('user-agent') ?? null,
         attempt: {},

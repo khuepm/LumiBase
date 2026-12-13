@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
-import { getTableName } from 'drizzle-orm';
+import { getTableName, type SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import type { Database } from '@lumibase/database';
 
 import type { AppEnv } from '../../env';
@@ -39,8 +40,10 @@ interface Writes {
   updates: Array<{ table: string; values: Record<string, unknown> }>;
 }
 
-function makeFakeDb(opts: { existingUser?: UserRow; memberOfSite?: boolean }) {
+function makeFakeDb(opts: { existingUser?: UserRow; memberOfSite?: boolean; sitePool?: string }) {
   const writes: Writes = { inserts: [], updates: [] };
+  /** Every predicate a `users` read was given, for the pool assertions (#1202). */
+  const userWheres: unknown[] = [];
 
   function rowsFor(name: string): unknown[] {
     switch (name) {
@@ -52,6 +55,8 @@ function makeFakeDb(opts: { existingUser?: UserRow; memberOfSite?: boolean }) {
         return opts.existingUser ? [opts.existingUser] : [];
       case 'lumibase_user_sites':
         return opts.memberOfSite ? [{ userId: opts.existingUser?.id }] : [];
+      case 'lumibase_sites':
+        return [{ endUserPoolId: opts.sitePool ?? null }];
       default:
         return [];
     }
@@ -62,11 +67,14 @@ function makeFakeDb(opts: { existingUser?: UserRow; memberOfSite?: boolean }) {
       return {
         from(table: unknown) {
           const name = getTableName(table as never);
-          return {
-            where() {
+          const chain = {
+            innerJoin: () => chain,
+            where(predicate: unknown) {
+              if (name === 'lumibase_users') userWheres.push(predicate);
               return { limit: async () => rowsFor(name) };
             },
           };
+          return chain;
         },
       };
     },
@@ -111,7 +119,7 @@ function makeFakeDb(opts: { existingUser?: UserRow; memberOfSite?: boolean }) {
     },
   } as unknown as Database;
 
-  return { db, writes };
+  return { db, writes, userWheres };
 }
 
 function buildApp(db: Database): Hono<AppEnv> {
@@ -242,5 +250,33 @@ describe('SCIM userName is trimmed and validated (#862)', () => {
 
     expect(res.status).toBe(400);
     expect(writes.updates.filter((w) => w.table === 'lumibase_users')).toHaveLength(0);
+  });
+});
+
+describe('SCIM provisioning and identity pools (#1202)', () => {
+  const lookupParams = (where: unknown) => new PgDialect().sqlToQuery(where as SQL).params;
+
+  it('a site without a pool reads and writes the default pool, without naming it', async () => {
+    const { db, writes, userWheres } = makeFakeDb({});
+    const res = await post(buildApp(db), { userName: 'bob@example.com' });
+    expect(res.status).toBe(201);
+    expect(lookupParams(userWheres[0])[0]).toBe('__default__');
+    const insert = writes.inserts.find((w) => w.table === 'lumibase_users')!;
+    expect(insert.values).not.toHaveProperty('poolId');
+  });
+
+  it("a pooled site provisions into the site's pool and only looks there", async () => {
+    const { db, writes, userWheres } = makeFakeDb({ sitePool: 'pool_1' });
+    const res = await post(buildApp(db), { userName: 'bob@example.com' });
+    expect(res.status).toBe(201);
+    expect(lookupParams(userWheres[0])[0]).toBe('pool_1');
+    expect(writes.inserts.find((w) => w.table === 'lumibase_users')!.values.poolId).toBe('pool_1');
+  });
+
+  it('GET /Users/:id on a pooled site is confined to the site pool', async () => {
+    const { db, userWheres } = makeFakeDb({ sitePool: 'pool_1' });
+    await buildApp(db).request('/scim/v2/Users/usr_x', { headers: { authorization: `Bearer ${TOKEN}` } });
+    expect(userWheres.length).toBeGreaterThan(0);
+    expect(userWheres.every((w) => lookupParams(w).includes('pool_1'))).toBe(true);
   });
 });

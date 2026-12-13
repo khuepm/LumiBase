@@ -62,7 +62,7 @@ describe('AdminLoginPage — passkeys', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sign in with a passkey' }));
     await waitFor(() => expect(m.setActiveToken).toHaveBeenCalledWith('jwt'));
     expect(String(fetchMock.mock.calls[0]![0])).toBe('/api/v1/auth/passkey/options');
-    expect(bodyOf(fetchMock.mock.calls[0]!)).toEqual({});
+    expect(bodyOf(fetchMock.mock.calls[0]!)).toEqual({ realm: 'studio' });
     expect(bodyOf(fetchMock.mock.calls[1]!)).toEqual({ ceremonyId: 'cer_0123456789abcdef', response: { id: 'cred', type: 'public-key' } });
     expect(m.navigate).toHaveBeenCalledWith({ to: '/studio-admin' });
   });
