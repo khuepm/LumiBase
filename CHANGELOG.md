@@ -9,7 +9,21 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Added
+
+- **Hosted auth pages** for sites without a web frontend (desktop and mobile apps). The site setting
+  `auth.hostedPages` (`{ enabled, returnUrl?, appName? }`) makes the verification and password-reset
+  emails link to `GET /api/v1/hosted-auth/verify-email` and `/reset-password`, served on the site's own
+  domain or free `*.lumibase.dev` subdomain. The pages call the existing public `/auth/*` endpoints, and
+  `returnUrl` may be an app URL scheme (`myapp://…`) to reopen the app afterwards. See
+  `docs/en/security/user-management.md` §4h.
+
+### Fixed
+
+- **Site domains kept resolving after a day.** The host → site cache entry of a custom domain or free
+  subdomain expires after 24 hours and nothing rewrote it, so the domain stopped routing to its site. A
+  cache miss now reads `lumibase_site_domains` and refills the cache; unknown hosts are cached as unknown
+  for a minute.
 
 ## [2.5.0] - 2026-12-13
 

@@ -1,11 +1,11 @@
 ---
-version: 90
-lastUpdated: 2026-12-13T15:09:23.688Z
+version: 91
+lastUpdated: 2026-12-13T18:26:59.559Z
 sourceLang: en
-contentHash: 2347f8fcbe737eb6
-codeVerified: 2026-12-13T15:09:23.688Z
-codeVerifiedHash: 2347f8fcbe737eb6
-codeVerifiedClaims: 898
+contentHash: df08a4bb558b96ca
+codeVerified: 2026-12-13T18:26:59.559Z
+codeVerifiedHash: df08a4bb558b96ca
+codeVerifiedClaims: 900
 ---
 
 # Hono API Specification — LumiBase
@@ -377,6 +377,18 @@ The unsubscribe token is a stateless HS256 JWT (`{ siteId, email }`, no expiry) 
 with `JWT_SECRET`. Marketing sends (`EmailModuleService.send({ category: 'marketing' })`)
 filter recipients against `email_suppressions` before dispatch. Unsubscribe/suppression
 changes audit `email_unsubscribed` / `email_suppressed` / `email_unsuppressed`.
+
+**Hosted auth pages** (sites without a web frontend; see
+[User management §4h](../security/user-management.md#4h-hosted-auth-pages-sites-without-a-web-frontend)):
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/hosted-auth/verify-email?site=…#token=…` | public | Email-verification page (HTML); `404` unless the site setting `auth.hostedPages.enabled` is `true` |
+| `GET` | `/api/v1/hosted-auth/reset-password?site=…#token=…` | public | Password-reset page (HTML); same gate |
+| `GET` | `/api/v1/hosted-auth/hosted-auth.js` | public | Page script; calls `POST /api/v1/auth/verify-email` / `reset-password` |
+
+The site comes from the host when it is a site domain (a different `?site=` answers `400`),
+otherwise from `?site=`.
 
 **Preferences & save action.** `PATCH /api/v1/me/preferences` shallow-merges a
 validated patch into `users.preferences` (other sections like `language` /

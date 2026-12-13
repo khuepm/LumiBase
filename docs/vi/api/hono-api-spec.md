@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 89
-lastUpdated: 2026-12-13T15:09:23.688Z
+version: 90
+lastUpdated: 2026-12-13T18:26:59.559Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 2347f8fcbe737eb6
+sourceHash: df08a4bb558b96ca
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T15:09:23.688Z
-codeVerifiedHash: 2347f8fcbe737eb6
-codeVerifiedClaims: 898
+codeVerified: 2026-12-13T18:26:59.559Z
+codeVerifiedHash: df08a4bb558b96ca
+codeVerifiedClaims: 900
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -344,6 +344,17 @@ Mỗi thay đổi sẽ ghi lại một sự kiện audit `consent_granted` / `co
 | `DELETE` | `/api/v1/email/suppressions/:email` | admin | Xóa địa chỉ khỏi danh sách chặn (đăng ký lại) |
 
 Token hủy đăng ký là một HS256 JWT không lưu trạng thái (`{ siteId, email }`, không hết hạn) được ký bằng `JWT_SECRET`. Việc gửi email Marketing (`EmailModuleService.send({ category: 'marketing' })`) sẽ lọc người nhận đối chiếu với `email_suppressions` trước khi gửi. Việc hủy đăng ký / chặn gửi ghi nhận audit `email_unsubscribed` / `email_suppressed` / `email_unsuppressed`.
+
+**Trang auth hosted** (site không có frontend web; xem
+[Quản lý người dùng §4h](../security/user-management.md#4h-trang-auth-do-instance-phục-vụ-site-không-có-frontend-web)):
+
+| Method | Path | Auth | Mô tả |
+|--------|------|------|-------|
+| `GET` | `/api/v1/hosted-auth/verify-email?site=…#token=…` | public | Trang xác thực email (HTML); `404` trừ khi setting site `auth.hostedPages.enabled` là `true` |
+| `GET` | `/api/v1/hosted-auth/reset-password?site=…#token=…` | public | Trang đặt lại mật khẩu (HTML); cùng điều kiện |
+| `GET` | `/api/v1/hosted-auth/hosted-auth.js` | public | Script của trang; gọi `POST /api/v1/auth/verify-email` / `reset-password` |
+
+Site lấy từ host khi host là domain của một site (`?site=` khác trả `400`), nếu không thì từ `?site=`.
 
 **Tùy chọn & hành động lưu.** `PATCH /api/v1/me/preferences` gộp nông bản vá đã xác thực vào `users.preferences` (các phần khác như `language` / `keybindings` được giữ nguyên). Gửi `{ "saveAction": "stay" | "return" | "create_new" }` để đặt điều hướng sau khi lưu của trình chỉnh sửa Studio; gửi `{ "saveAction": null }` để quay về mặc định của site (`sites.default_save_action`, đặt qua `PATCH /api/v1/site`). Enum không hợp lệ → 400.
 

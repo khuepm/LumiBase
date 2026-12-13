@@ -1,11 +1,11 @@
 ---
-version: 37
-lastUpdated: 2026-12-13T15:09:28.503Z
+version: 38
+lastUpdated: 2026-12-13T18:26:12.358Z
 sourceLang: en
-contentHash: 73639f6a0699afed
-codeVerified: 2026-12-13T15:09:28.503Z
-codeVerifiedHash: 73639f6a0699afed
-codeVerifiedClaims: 204
+contentHash: 2b86ddb60fbf2423
+codeVerified: 2026-12-13T18:26:12.358Z
+codeVerifiedHash: 2b86ddb60fbf2423
+codeVerifiedClaims: 212
 ---
 
 # User Management Best Practices
@@ -414,7 +414,7 @@ it.
 | `REFRESH_COOKIE_SAMESITE`, `REFRESH_COOKIE_DOMAIN`, `REFRESH_COOKIE_SECURE` | Optional cross-domain refresh-cookie attributes (see §4d). |
 | `LUMIBASE_SMTP_URL`, `LUMIBASE_MAIL_FROM` | Outbound verification email. Without it, the user stays `invited` (no link sent). |
 | `CORS_ALLOWED_ORIGINS` | Must include your Next.js origin. |
-| site `siteUrl` | Builds the `…/verify-email?token=` link in the email. |
+| site `siteUrl` | Builds the `…/verify-email?token=` link in the email, unless `auth.hostedPages` is on (§4h). |
 
 ---
 
@@ -863,6 +863,65 @@ they let it through.
 Studio sign-ins never read the setting. The rules live in
 `apps/cms/src/services/auth/frontend-mfa-settings.ts`; the endpoints in
 `apps/cms/src/routes/frontend-otp.ts`.
+
+## 4h. Hosted auth pages (sites without a web frontend)
+
+A site whose end users sign in from a desktop or mobile app has no web page
+for the links in the verification and password-reset emails, which are built
+as `${siteUrl}/verify-email?token=…` and `${siteUrl}/reset-password?token=…`.
+The site setting `auth.hostedPages` makes the instance serve those two pages
+itself (written through `POST /api/v1/settings`, which answers
+`400 SETTING_INVALID` for a value it cannot use):
+
+```json
+{
+  "enabled": true,
+  "returnUrl": "wordai://auth/callback",
+  "appName": "WordAI"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `enabled` | Required. `true` points the emails at the hosted pages. |
+| `returnUrl` | Optional. The "Open the app" button shown after success, with `event=email_verified` or `event=password_reset` added. An `https` URL (`http` on loopback only) or the app's own URL scheme; `javascript:`, `data:`, `file:` and other browser-local schemes are refused. It never carries a token: the app signs in through `/auth/login` afterwards. |
+| `appName` | Optional, 1–60 characters. The name on the pages; defaults to the site's display title. |
+
+**Where the pages live.** `GET /api/v1/hosted-auth/verify-email` and
+`GET /api/v1/hosted-auth/reset-password`, on the site's own host: its primary
+active domain, else an active free subdomain (`<label>.lumibase.dev`, see
+[Free subdomains](#free-subdomains-for-hosted-pages)), else any active domain,
+else the instance's `LUMIBASE_PUBLIC_URL`. With none of these the email keeps
+the `siteUrl` link. The link carries `?site=<id>` and puts the token in the
+fragment (`#token=…`), so the token never reaches the server's access logs;
+the page script removes it from the address bar.
+
+**What the pages do.** Nothing of their own. The page script
+(`/api/v1/hosted-auth/hosted-auth.js`, same origin, no inline script) calls
+`POST /api/v1/auth/verify-email` or `POST /api/v1/auth/reset-password` with
+`X-Lumi-Site`, so the rate limits, password policy, identity-pool and
+site-access checks and audit events of those endpoints apply unchanged. A host
+that is a site's domain only serves that site's pages (`?site=` naming another
+site answers `400`); a site that has not turned the pages on answers `404`.
+The pages follow the site's `defaultLanguage` (Vietnamese or English) and
+`branding.brandColor`.
+
+**Scope.** Only the two site emails change. A reset for an account that reaches
+beyond the site (the `instance` reach) still links to the Studio reset page.
+The pages do not sign anyone in; a desktop app signs in with `/auth/login`,
+or with the emailed code of §4g (`/auth/otp/*`), which needs no page at all.
+
+### Free subdomains for hosted pages
+
+A site claims `<label>.lumibase.dev` with
+`POST /api/v1/domains` `{ "kind": "subdomain", "hostname": "<label>" }`
+(site admin). The row in `lumibase_site_domains` is active at once and maps the
+host to the site; no deploy or configuration change is needed per site. The
+tenant middleware reads the host mapping from the cache and, when the cached
+entry has expired, from `lumibase_site_domains`, refilling the cache. A
+deployment serves these hosts once a wildcard DNS record for the free-domain
+suffix (`LUMIBASE_FREE_DOMAIN_SUFFIX`) points at the API. On Cloudflare Workers
+the route `*.<suffix>/api/*` already covers the hosted pages.
 
 ## 5. Staff onboarding (do NOT use self-service)
 

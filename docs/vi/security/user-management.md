@@ -1,14 +1,14 @@
 ---
-version: 37
-lastUpdated: 2026-12-13T15:09:28.503Z
+version: 38
+lastUpdated: 2026-12-13T18:26:12.358Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 73639f6a0699afed
+sourceHash: 2b86ddb60fbf2423
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T15:09:28.503Z
-codeVerifiedHash: 73639f6a0699afed
-codeVerifiedClaims: 204
+codeVerified: 2026-12-13T18:26:12.358Z
+codeVerifiedHash: 2b86ddb60fbf2423
+codeVerifiedClaims: 212
 ---
 
 # User Management Best Practices
@@ -419,7 +419,7 @@ cho nó.
 | `REFRESH_COOKIE_SAMESITE`, `REFRESH_COOKIE_DOMAIN`, `REFRESH_COOKIE_SECURE` | Thuộc tính refresh-cookie cross-domain, tùy chọn (xem §4d). |
 | `LUMIBASE_SMTP_URL`, `LUMIBASE_MAIL_FROM` | Email xác minh gửi đi. Thiếu nó, user vẫn ở `invited` (không link nào được gửi). |
 | `CORS_ALLOWED_ORIGINS` | Phải bao gồm origin Next.js của bạn. |
-| site `siteUrl` | Dựng link `…/verify-email?token=` trong email. |
+| site `siteUrl` | Dựng link `…/verify-email?token=` trong email, trừ khi bật `auth.hostedPages` (§4h). |
 
 ---
 
@@ -869,6 +869,65 @@ hook cho qua.
 Đăng nhập Studio không bao giờ đọc setting này. Quy tắc nằm ở
 `apps/cms/src/services/auth/frontend-mfa-settings.ts`; các endpoint ở
 `apps/cms/src/routes/frontend-otp.ts`.
+
+## 4h. Trang auth do instance phục vụ (site không có frontend web)
+
+Một site mà người dùng cuối đăng nhập từ app desktop hay mobile không có trang
+web nào cho các link trong email xác thực và email đặt lại mật khẩu, vốn được
+dựng thành `${siteUrl}/verify-email?token=…` và `${siteUrl}/reset-password?token=…`.
+Setting site `auth.hostedPages` cho instance tự phục vụ hai trang đó (ghi qua
+`POST /api/v1/settings`, endpoint trả `400 SETTING_INVALID` với giá trị không
+dùng được):
+
+```json
+{
+  "enabled": true,
+  "returnUrl": "wordai://auth/callback",
+  "appName": "WordAI"
+}
+```
+
+| Trường | Ý nghĩa |
+|---|---|
+| `enabled` | Bắt buộc. `true` thì email trỏ tới các trang hosted. |
+| `returnUrl` | Tuỳ chọn. Nút "Mở app" hiện sau khi xong, kèm thêm `event=email_verified` hoặc `event=password_reset`. Là URL `https` (`http` chỉ cho loopback) hoặc URL scheme riêng của app; `javascript:`, `data:`, `file:` và các scheme cục bộ khác của trình duyệt bị từ chối. Không bao giờ mang token: app đăng nhập lại qua `/auth/login`. |
+| `appName` | Tuỳ chọn, 1–60 ký tự. Tên hiện trên trang; mặc định là display title của site. |
+
+**Trang nằm ở đâu.** `GET /api/v1/hosted-auth/verify-email` và
+`GET /api/v1/hosted-auth/reset-password`, trên host riêng của site: domain
+primary đang active, nếu không có thì một free subdomain đang active
+(`<label>.lumibase.dev`, xem
+[Free subdomain cho trang hosted](#free-subdomain-cho-trang-hosted)), nếu không
+thì bất kỳ domain active nào, cuối cùng là `LUMIBASE_PUBLIC_URL` của instance.
+Không có cái nào thì email giữ link `siteUrl`. Link mang `?site=<id>` và đặt
+token trong fragment (`#token=…`), nên token không bao giờ tới access log của
+server; script của trang xoá nó khỏi thanh địa chỉ.
+
+**Trang làm gì.** Không có logic riêng. Script của trang
+(`/api/v1/hosted-auth/hosted-auth.js`, cùng origin, không có inline script) gọi
+`POST /api/v1/auth/verify-email` hoặc `POST /api/v1/auth/reset-password` kèm
+`X-Lumi-Site`, nên rate limit, password policy, kiểm tra identity pool và quyền
+vào site cùng audit event của các endpoint đó áp dụng y nguyên. Host là domain
+của một site chỉ phục vụ trang của site đó (`?site=` trỏ site khác trả `400`);
+site chưa bật trang trả `404`. Trang theo `defaultLanguage` của site (tiếng
+Việt hoặc tiếng Anh) và `branding.brandColor`.
+
+**Phạm vi.** Chỉ hai email của site thay đổi. Email đặt lại mật khẩu cho tài
+khoản vươn ra ngoài site (reach `instance`) vẫn trỏ tới trang reset của Studio.
+Trang không đăng nhập ai; app desktop đăng nhập bằng `/auth/login`, hoặc bằng
+mã gửi qua email ở §4g (`/auth/otp/*`), cách này không cần trang nào.
+
+### Free subdomain cho trang hosted
+
+Site nhận `<label>.lumibase.dev` bằng
+`POST /api/v1/domains` `{ "kind": "subdomain", "hostname": "<label>" }`
+(admin của site). Dòng trong `lumibase_site_domains` active ngay và map host
+về site; không cần deploy hay đổi cấu hình cho từng site. Middleware tenant đọc
+mapping host từ cache và, khi entry trong cache đã hết hạn, đọc từ
+`lumibase_site_domains` rồi ghi lại cache. Một deployment phục vụ các host này
+khi có bản ghi DNS wildcard cho hậu tố free domain
+(`LUMIBASE_FREE_DOMAIN_SUFFIX`) trỏ về API. Trên Cloudflare Workers route
+`*.<suffix>/api/*` đã bao luôn các trang hosted.
 
 ## 5. Onboarding staff (KHÔNG dùng tự phục vụ)
 
