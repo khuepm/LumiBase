@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { apiKeys, settings, sites, users, type Database } from '@lumibase/database';
@@ -28,14 +28,25 @@ describe.skipIf(!hasDbIntegrationUrl)('credential defaults — DB integration', 
   let siteId: string;
   let userId: string;
 
+  const reset = async (): Promise<void> => {
+    await db.execute(
+      sql`TRUNCATE TABLE lumibase_login_attempts, lumibase_login_baselines, lumibase_audit_log, lumibase_refresh_tokens, lumibase_system_state, lumibase_settings, lumibase_api_keys, lumibase_user_sites, lumibase_sites, lumibase_users RESTART IDENTITY CASCADE`,
+    );
+  };
+
   beforeAll(async () => {
     db = await connectDbIntegration('credential-defaults');
   });
 
+  // Tests here create the bootstrap admin. Left behind, that admin counts as
+  // another site administrator in later suites that share this database
+  // (account-deletion).
+  afterAll(async () => {
+    if (db) await reset();
+  });
+
   beforeEach(async () => {
-    await db.execute(
-      sql`TRUNCATE TABLE lumibase_login_attempts, lumibase_login_baselines, lumibase_audit_log, lumibase_refresh_tokens, lumibase_system_state, lumibase_settings, lumibase_api_keys, lumibase_user_sites, lumibase_sites, lumibase_users RESTART IDENTITY CASCADE`,
-    );
+    await reset();
     const outcome = await new SetupService({ db, requireSetupToken: false, smtpAvailable: false, encryptionAvailable: true }).complete(
       {
         account: { email: EMAIL, password: PASSWORD, firstName: 'Ada', lastName: 'Lovelace' },
