@@ -7,7 +7,10 @@ import { getActiveToken } from '@/lib/api';
  * never seen. Only the user id is stored, never a code.
  */
 
-const KEY = 'lumibase.tfa.recovery-unsaved';
+const KEY_PREFIX = 'lumibase.tfa.recovery-unsaved';
+
+/** One entry per factor, so a TOTP attempt never erases a passkey reminder. */
+const keyFor = (source: RecoveryCodesSource) => `${KEY_PREFIX}.${source}`;
 
 /** Which enrolment minted the codes: they are regenerated differently. */
 export type RecoveryCodesSource = 'totp' | 'passkey';
@@ -28,7 +31,7 @@ export function markRecoveryCodesUnsaved(source: RecoveryCodesSource): void {
   const id = currentUserId();
   if (!id) return;
   try {
-    localStorage.setItem(KEY, `${source}:${id}`);
+    localStorage.setItem(keyFor(source), id);
   } catch {
     /* storage unavailable: the page still works, without the reminder */
   }
@@ -36,7 +39,7 @@ export function markRecoveryCodesUnsaved(source: RecoveryCodesSource): void {
 
 export function clearRecoveryCodesUnsaved(source: RecoveryCodesSource): void {
   try {
-    if (localStorage.getItem(KEY)?.startsWith(`${source}:`)) localStorage.removeItem(KEY);
+    localStorage.removeItem(keyFor(source));
   } catch {
     /* see above */
   }
@@ -46,7 +49,7 @@ export function clearRecoveryCodesUnsaved(source: RecoveryCodesSource): void {
 export function recoveryCodesUnsaved(source: RecoveryCodesSource): boolean {
   try {
     const id = currentUserId();
-    return id !== null && localStorage.getItem(KEY) === `${source}:${id}`;
+    return id !== null && localStorage.getItem(keyFor(source)) === id;
   } catch {
     return false;
   }

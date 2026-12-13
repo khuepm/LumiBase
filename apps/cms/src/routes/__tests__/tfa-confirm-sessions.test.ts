@@ -100,3 +100,19 @@ describe('POST /me/tfa/confirm — session revocation', () => {
     expect(svc.revokeOtherSessions).not.toHaveBeenCalled();
   });
 });
+
+describe('POST /me/tfa/confirm — error status per code (#1191)', () => {
+  it.each([
+    ['INVALID_CODE', 400],
+    ['SETUP_EXPIRED', 410],
+    ['SETUP_SUPERSEDED', 409],
+    ['TFA_KEY_UNAVAILABLE', 400],
+  ] as const)('%s answers %i and keeps the code in the body', async (code, status) => {
+    const { TotpError } = await import('../../modules/mfa/totp-service');
+    svc.confirmTotpSetup.mockRejectedValue(new TotpError(code as never, 'refused'));
+    const res = await confirm(buildApp({ sid: 'fam-current' }));
+    expect(res.status).toBe(status);
+    expect(await res.json()).toEqual({ errors: [{ code, message: 'refused' }] });
+    expect(svc.revokeOtherSessions).not.toHaveBeenCalled();
+  });
+});

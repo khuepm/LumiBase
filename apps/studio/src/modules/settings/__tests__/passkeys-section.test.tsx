@@ -344,10 +344,21 @@ describe('PasskeysSection — saving and recovery codes (#1191)', () => {
   });
 
   it('a TOTP reminder does not show up here', async () => {
-    localStorage.setItem('lumibase.tfa.recovery-unsaved', 'totp:usr_1');
+    localStorage.setItem('lumibase.tfa.recovery-unsaved.totp', 'usr_1');
     listAnswer = () => list([row]);
     renderSection();
     await screen.findByText('Work laptop');
     expect(screen.queryByText(/may not be saved/)).not.toBeInTheDocument();
+  });
+
+  it('marking TOTP codes unsaved does not erase a pending passkey reminder', async () => {
+    const { markRecoveryCodesUnsaved, clearRecoveryCodesUnsaved } = await import(
+      '../recovery-codes-unsaved'
+    );
+    markRecoveryCodesUnsaved('passkey');
+    markRecoveryCodesUnsaved('totp');
+    clearRecoveryCodesUnsaved('totp');
+    expect(localStorage.getItem('lumibase.tfa.recovery-unsaved.passkey')).not.toBeNull();
+    expect(localStorage.getItem('lumibase.tfa.recovery-unsaved.totp')).toBeNull();
   });
 });
