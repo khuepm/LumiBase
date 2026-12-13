@@ -3,7 +3,6 @@ import { systemDbFor } from '../middleware/db';
 import { organizationRoleExpression, organizationRoleForSite } from '../services/organization-access';
 import type { Context } from 'hono';
 import { z } from 'zod';
-import { SignJWT } from 'jose';
 import { and, eq, sql } from 'drizzle-orm';
 import { roles, systemState, users, userSites } from '@lumibase/database';
 import type { AppEnv } from '../env';
@@ -106,6 +105,7 @@ import {
   type FrontendMfaPolicy,
 } from '../services/auth/frontend-mfa-settings';
 import { signMfaChallengeToken } from '../services/auth/mfa-challenge';
+import { SIGNING_KEY_INVALID, resolveSessionTokenSigner } from '../services/auth/session-token';
 import { resolveTokenRealm } from '../services/auth/token-realm';
 import {
   DEFAULT_IDENTITY_POOL_ID,
@@ -611,23 +611,6 @@ function readRefreshToken(
 /** True when the request satisfies the cookie-path CSRF requirement. */
 function cookieCsrfOk(c: Context<AppEnv>, source: 'body' | 'cookie' | 'none'): boolean {
   return refreshCsrfOk(source, c.req.header(REFRESH_CSRF_HEADER));
-}
-
-async function signCustomJwt(
-  payload: any,
-  secret: string,
-  audience: string,
-  /** Session lifetime, per realm — see {@link sessionTtlFor}. */
-  ttl: string,
-): Promise<string> {
-  const encoder = new TextEncoder();
-  const secretKey = encoder.encode(secret);
-  return new SignJWT(payload)
-    .setProtectedHeader({ alg: 'HS256' })
-    .setAudience(audience)
-    .setIssuedAt()
-    .setExpirationTime(ttl)
-    .sign(secretKey);
 }
 
 const registerSchema = z.object({
@@ -1533,6 +1516,8 @@ authRouter.post('/login', async (c) => {
       500
     );
   }
+  const sessionSigner = await resolveSessionTokenSigner(c, jwtSecret);
+  if (!sessionSigner) return c.json(SIGNING_KEY_INVALID, 500);
 
   // Hono caches the parsed body, so this re-read doesn't re-parse the
   // stream that the LoginGuard middleware consumed.
@@ -1987,7 +1972,7 @@ authRouter.post('/login', async (c) => {
   // Session lifetimes of the account's pool (#1202); none for the default pool.
   const sessionLimits = await poolSessionLimits(db, accountPoolId(user));
   const sessionId = newSessionId();
-  const token = await signCustomJwt(
+  const token = await sessionSigner.sign(
     {
       // First, so a claim the CMS signs itself always wins.
       ...gate.claims,
@@ -2002,7 +1987,6 @@ authRouter.post('/login', async (c) => {
       // access token as soon as this session is revoked (#730).
       sid: sessionId,
     },
-    jwtSecret,
     audience,
     capTtl(sessionTtlFor(audience, c.env), sessionLimits.accessTtlSeconds),
   );
@@ -2104,6 +2088,8 @@ authRouter.post('/refresh', async (c) => {
       500,
     );
   }
+  const sessionSigner = await resolveSessionTokenSigner(c, jwtSecret);
+  if (!sessionSigner) return c.json(SIGNING_KEY_INVALID, 500);
 
   // Body is optional — the token may arrive only via the cookie.
   let body: { refreshToken?: unknown } | undefined;
@@ -2217,7 +2203,7 @@ authRouter.post('/refresh', async (c) => {
   }
   const { roles: tokenRoles, audience } = realm;
 
-  const token = await signCustomJwt(
+  const token = await sessionSigner.sign(
     {
       // First, so a claim the CMS signs itself always wins.
       ...customClaims,
@@ -2240,7 +2226,6 @@ authRouter.post('/refresh', async (c) => {
         ? { tfaVerified: true, amr: outcome.amr }
         : {}),
     },
-    jwtSecret,
     audience,
     isPooledAccount(user)
       ? capTtl(sessionTtlFor(audience, c.env), (await poolSessionLimits(db, accountPoolId(user))).accessTtlSeconds)

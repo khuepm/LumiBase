@@ -113,6 +113,18 @@ export interface Bindings {
   /** Secret key for signing internal Custom JWTs (for frontend users) */
   JWT_SECRET?: string;
   /**
+   * Id of the `TOKEN_SIGNING_KEY_<id>` (EC P-256 private JWK) that signs session
+   * tokens as ES256. Unset: session tokens are HS256 with `JWT_SECRET`, and any
+   * configured signing key is only published at `/.well-known/jwks.json`. Read
+   * through `runtime.signingKeys`, never directly.
+   */
+  TOKEN_SIGNING_ACTIVE_KEY_ID?: string;
+  /**
+   * `accept` (default): HS256 session tokens still verify, for the migration
+   * to ES256. `reject`: only ES256 sessions verify; needs an active signing key.
+   */
+  SESSION_TOKEN_HS256?: string;
+  /**
    * Session-token TTL for the `studio` realm (staff/CMS). Accepts a
    * compact duration (`12h`, `30m`, `7d`) or a number of seconds.
    * Defaults to `12h`. Invalid values fall back to the default.

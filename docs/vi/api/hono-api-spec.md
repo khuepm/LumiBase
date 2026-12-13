@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 85
-lastUpdated: 2026-12-13T05:25:14.960Z
+version: 86
+lastUpdated: 2026-12-13T05:53:26.092Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 04069d3ba7275035
+sourceHash: 1adbdbaa929b5d81
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T05:25:14.960Z
-codeVerifiedHash: 04069d3ba7275035
-codeVerifiedClaims: 890
+codeVerified: 2026-12-13T05:53:26.092Z
+codeVerifiedHash: 1adbdbaa929b5d81
+codeVerifiedClaims: 892
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -179,6 +179,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `POST` | `/api/v1/auth/accept-invite` | public | Đặt mật khẩu đầu tiên cho đồng đội được mời từ link trong email mời và kích hoạt tài khoản (dùng một lần) |
 | `POST` | `/api/v1/auth/refresh` | public | Xoay vòng (rotate) refresh token (cookie hoặc body) → access JWT mới + refresh token mới |
 | `POST` | `/api/v1/auth/logout` | public | Thu hồi họ (family) refresh token được xuất trình + xóa cookie |
+| `GET` | `/.well-known/jwks.json` | public | Khoá công khai (JWK Set) để kiểm token phiên ES256; `404` khi chưa cấu hình khoá ký — xem [Khoá ký token](../operations/token-signing-keys.md) |
 | `POST` | `/api/v1/auth/verify-totp` | public | Chặng thứ hai của login hai bước (Studio, hoặc `frontend` trên site đã bật `auth.frontendMfa`) — đổi MFA challenge token + TOTP code (hoặc recovery code) lấy một session |
 | `POST` | `/api/v1/auth/email-otp/send` | public | Gửi mã sáu chữ số qua email cho challenge `frontend` có `methods` chứa `email_otp` → `202` |
 | `POST` | `/api/v1/auth/verify-email-otp` | public | Hoàn tất challenge `frontend` bằng mã đã gửi (tiêu challenge) → session, `amr: ["pwd","otp"]` |

@@ -127,6 +127,7 @@ import { intentsRouter } from './routes/intents';
 import { siteSkillsRouter } from './routes/site-skills';
 import { mcpRouter } from './routes/mcp';
 import { protectedResourceRouter } from './routes/oauth-protected-resource';
+import { jwksRouter } from './routes/jwks';
 import { withMcpAuthChallenge } from './middleware/mcp-oauth';
 import { emailRouter } from './modules/email/routes';
 import { membersRouter } from './modules/members/routes';
@@ -641,6 +642,9 @@ app.route('/api/ap', activityPubPublicRouter);
 app.use('/.well-known/oauth-protected-resource', withTenant(), withDb(), withTenantExists());
 app.use('/.well-known/oauth-protected-resource/*', withTenant(), withDb(), withTenantExists());
 app.route('/.well-known/oauth-protected-resource', protectedResourceRouter);
+// Public keys for verifying session tokens. Instance-level and read from the
+// runtime only: no tenant, no database. 404 until a signing key is configured.
+app.route('/.well-known/jwks.json', jwksRouter);
 
 app.route('/api/v1', api);
 

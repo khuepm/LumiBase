@@ -1,11 +1,11 @@
 ---
-version: 86
-lastUpdated: 2026-12-13T05:25:14.960Z
+version: 87
+lastUpdated: 2026-12-13T05:53:26.092Z
 sourceLang: en
-contentHash: 04069d3ba7275035
-codeVerified: 2026-12-13T05:25:14.960Z
-codeVerifiedHash: 04069d3ba7275035
-codeVerifiedClaims: 890
+contentHash: 1adbdbaa929b5d81
+codeVerified: 2026-12-13T05:53:26.092Z
+codeVerifiedHash: 1adbdbaa929b5d81
+codeVerifiedClaims: 892
 ---
 
 # Hono API Specification — LumiBase
@@ -201,6 +201,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `POST` | `/api/v1/auth/accept-invite` | public | Set an invited teammate's first password from the invite link and activate the account (single use) |
 | `POST` | `/api/v1/auth/refresh` | public | Rotate the refresh token (cookie or body) → fresh access JWT + new refresh token |
 | `POST` | `/api/v1/auth/logout` | public | Revoke the presented refresh token's family + clear the cookie |
+| `GET` | `/.well-known/jwks.json` | public | Public keys (JWK Set) for verifying ES256 session tokens; `404` when no signing key is configured — see [Token signing keys](../operations/token-signing-keys.md) |
 | `POST` | `/api/v1/auth/verify-totp` | public | Second leg of a two-step login (Studio, or `frontend` on a site with `auth.frontendMfa` on) — exchange an MFA challenge token + TOTP (or recovery) code for a session |
 | `POST` | `/api/v1/auth/email-otp/send` | public | Email a six-digit code for a `frontend` challenge whose `methods` include `email_otp` → `202` |
 | `POST` | `/api/v1/auth/verify-email-otp` | public | Finish a `frontend` challenge with the emailed code (spends the challenge) → session, `amr: ["pwd","otp"]` |

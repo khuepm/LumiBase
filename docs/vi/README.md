@@ -1,10 +1,10 @@
 ---
-version: 16
-lastUpdated: 2026-12-10T16:45:32.552Z
+version: 17
+lastUpdated: 2026-12-13T05:53:28.249Z
 sourceLang: vi
-contentHash: d9bf413c971a9868
-codeVerified: 2026-12-10T16:45:32.552Z
-codeVerifiedHash: d9bf413c971a9868
+contentHash: 9f108645d24a3b5d
+codeVerified: 2026-12-13T05:53:28.249Z
+codeVerifiedHash: 9f108645d24a3b5d
 codeVerifiedClaims: 4
 ---
 
@@ -121,6 +121,7 @@ Tài liệu kỹ thuật cho LumiBase — **Content Operating System (Content OS
 - **Operations** (`operations/`)
   - [operations/upgrades.md](./operations/upgrades.md) — Chính sách nâng cấp phiên bản cố định, Cloudflare/Docker flow, backup, migration và giới hạn rollback.
   - [operations/encryption-keys.md](./operations/encryption-keys.md) — `ENCRYPTION_KEY` bảo vệ những gì, rotate re-wrap được gì và không được gì, xử lý khi mất hoặc lộ khoá.
+  - [operations/token-signing-keys.md](./operations/token-signing-keys.md) — Ký token phiên bằng cặp khoá, công bố khoá công khai, xoay khoá, và kiểm phiên từ dịch vụ khác.
 - **Security** (`security/`)
   - [security/anti-abuse.md](./security/anti-abuse.md) — Cơ chế chống lạm dụng & thực hành tốt nhất: danh mục phòng thủ nhiều lớp + các khoảng trống đã biết.
   - [security/secure-defaults.md](./security/secure-defaults.md) — Template `create-lumibase` an toàn mặc định (secret được sinh tự động, không có admin mặc định) và danh sách quy tắc của `lumibase doctor --security`.
