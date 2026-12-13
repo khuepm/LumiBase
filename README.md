@@ -9,6 +9,7 @@
 <!-- [![GitHub Sponsors](https://img.shields.io/github/sponsors/khuepm)](https://github.com/sponsors/khuepm) -->
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://github.com/khuepm/lumibase/blob/main/LICENSE)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/khuepm/LumiBase/badge)](https://scorecard.dev/viewer/?uri=github.com/khuepm/LumiBase)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18084/badge)](https://www.bestpractices.dev/projects/18084)
 
 [Documentation](https://docs.lumibase.dev) • [Agent Setup](https://docs.lumibase.dev/en/agent-setup/) • [Community](https://github.com/khuepm/lumibase/discussions)
 
