@@ -8,13 +8,8 @@ function createKvMock(): KVNamespace {
   const get = vi.fn(async (key: string, type?: 'text' | 'json') => {
     const raw = store.get(key);
     if (raw === undefined) return null;
-    if (type === 'json') {
-      try {
-        return JSON.parse(raw) as unknown;
-      } catch {
-        return raw;
-      }
-    }
+    // Real KV throws on a value that is not JSON when asked for 'json'.
+    if (type === 'json') return JSON.parse(raw) as unknown;
     return raw;
   });
   return {
@@ -54,6 +49,14 @@ function runContractSuite(name: string, factory: () => CacheProvider, opts?: { s
         }
       });
     }
+
+    it('round-trips a plain string that is not JSON', async () => {
+      // Callers store bare site ids, tokens and lock markers (`set` takes a
+      // string); reading one back must be a hit, not `unavailable`.
+      await cache.set('site-exists:__default__', '__default__');
+      expect(await cache.get<string>('site-exists:__default__')).toBe('__default__');
+      expect(await cache.getEntry<string>('site-exists:__default__')).toEqual({ state: 'hit', value: '__default__' });
+    });
 
     it('tags → invalidateByTag → miss', async () => {
       await cache.set('a', JSON.stringify(1), { tags: ['items:site-a:posts'] });

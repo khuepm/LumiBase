@@ -148,7 +148,7 @@ describe("CloudflareCacheProvider", () => {
     it("should return null for a non-existent key", async () => {
       const result = await cache.get("missing-key");
       expect(result).toBeNull();
-      expect(kv.get).toHaveBeenCalledWith("missing-key", "json");
+      expect(kv.get).toHaveBeenCalledWith("missing-key", "text");
     });
 
     it("should return the stored value for an existing key", async () => {
