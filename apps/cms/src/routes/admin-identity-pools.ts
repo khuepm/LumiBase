@@ -16,12 +16,19 @@
  * Changing a site's pool is refused with 409 `POOL_IN_USE` while the site has
  * end-user members in another non-default pool: the database refuses it too
  * (trigger `sites_end_user_pool_trg`, migration 0080), this only answers first
- * with a clear code.
+ * with a clear code. Assigning a pool is refused with 409 `SITE_HAS_END_USERS`
+ * (with a `members` count) while the site has default-pool members whose role
+ * has no Studio access: they are the site's end users, cannot move pools, and
+ * would no longer be able to sign in there. Staff (Studio roles) are unaffected.
+ *
+ * Rolling upgrade: create pools and assign them only after every instance runs
+ * the version with migration 0080 (see its header). An older instance reads
+ * accounts without a pool; nothing here can tell whether one is still running.
  */
 
 import { Hono, type Context } from 'hono';
-import { and, asc, eq, ne, sql } from 'drizzle-orm';
-import { DEFAULT_IDENTITY_POOL_ID, identityPools, sites, userSites, users } from '@lumibase/database';
+import { and, asc, eq, isNull, ne, or, sql } from 'drizzle-orm';
+import { DEFAULT_IDENTITY_POOL_ID, identityPools, roles, sites, userSites, users } from '@lumibase/database';
 import {
   CreateIdentityPoolSchema,
   SetSiteIdentityPoolSchema,
@@ -186,6 +193,40 @@ adminIdentityPoolsRouter.put('/sites/:siteId', async (c) => {
       409,
     );
   if (strandedCount > 0) return inUse();
+
+  // Giving a site a pool moves its END USERS to that pool: sign-in, recovery
+  // and registration on the site then read the site's pool only. Members of
+  // the default pool whose role has no Studio access (or no role) are end
+  // users today, and there is no path that moves an account between pools
+  // (`users.pool_id` is immutable), so they would be unable to sign in. Refuse
+  // instead of stranding them.
+  if (poolId) {
+    const [endUsers] = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(userSites)
+      .innerJoin(users, eq(users.id, userSites.userId))
+      .leftJoin(roles, eq(roles.id, userSites.roleId))
+      .where(and(
+        eq(userSites.siteId, siteId),
+        eq(users.poolId, DEFAULT_IDENTITY_POOL_ID),
+        or(isNull(userSites.roleId), eq(roles.appAccess, false)),
+      ));
+    const endUserCount = Number(endUsers?.n ?? 0);
+    if (endUserCount > 0) {
+      return c.json(
+        {
+          errors: [{
+            code: 'SITE_HAS_END_USERS',
+            message:
+              'This site already has end users in the default identity pool. They cannot be moved to another pool, '
+              + 'so assigning one would leave them unable to sign in. Give a pool only to a site without end users.',
+            members: endUserCount,
+          }],
+        },
+        409,
+      );
+    }
+  }
 
   try {
     await db.update(sites).set({ endUserPoolId: poolId, updatedAt: new Date() }).where(eq(sites.id, siteId));

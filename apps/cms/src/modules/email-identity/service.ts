@@ -25,10 +25,10 @@ import { canonicalEmail, type EmailIdentityMode, isEmailIdentityMode } from './n
 
 /** Unique indexes whose violation means "this mailbox is already taken". */
 export const EMAIL_IDENTITY_CONSTRAINTS: ReadonlySet<string> = new Set([
-  // Per identity pool since #1202 (migration 0080).
-  'users_pool_email_lower_unique',
-  'users_pool_email_canonical_unique',
-  // Pre-0080 names, kept so a database still on the old indexes answers the same.
+  // Per identity pool since #1202, under the same names as before: migration
+  // 0080 swaps the keys but keeps the names, so an instance of the previous
+  // version (which matches only these) answers 409, not 500, during a rolling
+  // upgrade.
   'users_email_lower_unique',
   'users_email_canonical_unique',
   'user_sites_site_identity_unique',

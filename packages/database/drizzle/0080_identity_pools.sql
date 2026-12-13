@@ -2,7 +2,8 @@
 --
 -- Adds lumibase_identity_pools with one default pool ('__default__'), puts
 -- every account in a pool (lumibase_users.pool_id NOT NULL), and turns the
--- account-identity unique indexes into per-pool ones:
+-- account-identity unique indexes into per-pool ones. The index NAMES do not
+-- change, only their keys:
 --   users_email_lower_unique              lower(email)      → (pool_id, lower(email))
 --   users_email_canonical_unique          email_canonical   → (pool_id, email_canonical)
 --   users_external_id_unique              external_id       → (pool_id, external_id)
@@ -20,28 +21,56 @@
 --      naming the column. SET NOT NULL follows and cannot fail: no row is NULL.
 --      user_identities.pool_id is filled by a BEFORE INSERT trigger from the
 --      account, so the old app's identity inserts are pooled correctly too.
---   3. The per-pool unique indexes are created BEFORE the global ones are
---      dropped, so there is no instant with no uniqueness guard. While only the
---      default pool holds accounts (true for the whole rolling window: nothing
---      can create another pool before the new app serves the admin API), every
---      row has the same pool_id and (pool_id, x) is unique exactly when x is.
---      Nothing changes for a single-pool instance, and the CREATE cannot fail
---      on existing data that the global index already accepted.
+--   3. Each per-pool unique index is built under a temporary name, the global
+--      index is dropped and the new one renamed to the global one's name, in
+--      one statement, so there is no instant with no uniqueness guard. The
+--      name is kept on purpose: the previous version recognises a duplicate
+--      address only by constraint name (`users_email_lower_unique`,
+--      `users_email_canonical_unique` in its EMAIL_IDENTITY_CONSTRAINTS) and
+--      would answer 500 instead of 409 under any other name. With the names
+--      unchanged, old and new instances classify the violation identically.
+--      While only the default pool holds accounts every row has the same
+--      pool_id, so (pool_id, x) is unique exactly when x is, and the build
+--      cannot fail on data the global index already accepted.
+--   4. ONLY THE DEFAULT POOL MAY HOLD ACCOUNTS UNTIL EVERY INSTANCE RUNS THIS
+--      VERSION. Nothing in the database stops a new instance's admin API from
+--      creating a second pool (and the instance has no registry of which app
+--      versions are still running), so this is an operator rule: create
+--      identity pools and assign them to sites only after the rollout has
+--      finished. An old instance reads accounts by address without a pool and
+--      would sign in / reset / provision against whichever pool's row it finds.
 --   Known limit of the window: the previous version infers two ON CONFLICT
---   targets from the dropped global indexes — `ON CONFLICT (external_id)`
+--   targets from the global index keys — `ON CONFLICT (external_id)`
 --   (external-issuer JIT creation) and `ON CONFLICT (issuer, subject)` (social
 --   identity link). Postgres cannot infer them from a wider index, so on an old
 --   instance those two inserts fail with 42P10 until it is replaced. The
 --   statement errors before writing; nothing is half-written. Every other
---   old-version path is unaffected (its unique-violation handling also
---   matches the new constraint names, see EMAIL_IDENTITY_CONSTRAINTS).
+--   old-version path is unaffected.
+--
+-- Locks and duration. The migration runner applies every pending migration in
+-- ONE transaction (packages/database/src/migration-runner.ts), so CREATE INDEX
+-- CONCURRENTLY is not available here and every lock below is held until the
+-- whole batch commits:
+--   - ALTER TABLE ... ADD COLUMN / SET NOT NULL / ADD CONSTRAINT take ACCESS
+--     EXCLUSIVE on lumibase_users and lumibase_user_identities: reads AND
+--     writes of accounts (every sign-in) wait until commit.
+--   - SET NOT NULL scans the table; the foreign keys are validated with a
+--     full scan; each unique index build sorts the whole table.
+-- On an instance with many accounts, run this in a maintenance window or
+-- expect sign-ins to stall for the duration. Splitting the foreign keys into
+-- ADD ... NOT VALID + VALIDATE CONSTRAINT, or adding a CHECK (pool_id IS NOT
+-- NULL) NOT VALID before SET NOT NULL, would only help if they ran in separate
+-- transactions: inside this one the ACCESS EXCLUSIVE lock from ADD COLUMN is
+-- already held, and the scans are the same, so it is not done.
 --
 -- Membership compatibility is enforced here, not only in services: a
 -- membership may join a user and a site only when the user is in the default
 -- pool or the user's pool is the site's end_user_pool_id. Triggers check it on
 -- membership insert/update, refuse a site pool change that would strand
 -- existing members, and make users.pool_id immutable. All raise 23514 with a
--- named constraint so the app can answer 409.
+-- named constraint so the app can answer 409. (Default-pool end users of a site
+-- that is being given a pool are refused by the admin API, 409
+-- SITE_HAS_END_USERS, not by the trigger.)
 --
 -- The strict-site identity key (#794, 0027) is prefixed with the pool for
 -- non-default pools, so a staff account and an end-user account with the same
@@ -49,9 +78,11 @@
 -- unchanged.
 --
 -- Not in rls-policies.sql: pools are instance-level like lumibase_users.
--- Re-runnable (IF NOT EXISTS / duplicate_object guards, CREATE OR REPLACE).
+-- Re-runnable (IF NOT EXISTS / duplicate_object guards, CREATE OR REPLACE, and
+-- the index swaps skip an index that is already per-pool).
 -- Rollback (only while no account is outside the default pool; the global
--- indexes cannot be rebuilt once an address exists in two pools):
+-- indexes cannot be rebuilt once an address exists in two pools). The index
+-- swap mirrors the forward one, so the names stay what the old app expects:
 --   DROP TRIGGER IF EXISTS user_sites_pool_compat_trg ON lumibase_user_sites;
 --   DROP TRIGGER IF EXISTS sites_end_user_pool_trg ON lumibase_sites;
 --   DROP TRIGGER IF EXISTS users_pool_immutable_trg ON lumibase_users;
@@ -61,21 +92,27 @@
 --   DROP FUNCTION IF EXISTS lumibase_users_pool_immutable();
 --   DROP FUNCTION IF EXISTS lumibase_user_identities_pool();
 --   -- restore the 0027 bodies of lumibase_user_sites_identity_key() and
---   -- lumibase_users_rekey_memberships() (no pool prefix), then:
---   CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_unique ON lumibase_users (lower(email));
---   CREATE UNIQUE INDEX IF NOT EXISTS users_email_canonical_unique ON lumibase_users (email_canonical);
---   CREATE UNIQUE INDEX IF NOT EXISTS users_external_id_unique ON lumibase_users (external_id);
---   CREATE UNIQUE INDEX IF NOT EXISTS user_identities_issuer_subject_unique ON lumibase_user_identities (issuer, subject);
---   DROP INDEX IF EXISTS users_pool_email_lower_unique;
---   DROP INDEX IF EXISTS users_pool_email_canonical_unique;
---   DROP INDEX IF EXISTS users_pool_external_id_unique;
---   DROP INDEX IF EXISTS user_identities_pool_issuer_subject_unique;
+--   -- lumibase_users_rekey_memberships() (no pool prefix), then, per index:
+--   CREATE UNIQUE INDEX users_email_lower_unique_rb ON lumibase_users (lower(email));
+--   DROP INDEX users_email_lower_unique;
+--   ALTER INDEX users_email_lower_unique_rb RENAME TO users_email_lower_unique;
+--   CREATE UNIQUE INDEX users_email_canonical_unique_rb ON lumibase_users (email_canonical);
+--   DROP INDEX users_email_canonical_unique;
+--   ALTER INDEX users_email_canonical_unique_rb RENAME TO users_email_canonical_unique;
+--   CREATE UNIQUE INDEX users_external_id_unique_rb ON lumibase_users (external_id);
+--   DROP INDEX users_external_id_unique;
+--   ALTER INDEX users_external_id_unique_rb RENAME TO users_external_id_unique;
+--   CREATE UNIQUE INDEX user_identities_issuer_subject_unique_rb ON lumibase_user_identities (issuer, subject);
+--   DROP INDEX user_identities_issuer_subject_unique;
+--   ALTER INDEX user_identities_issuer_subject_unique_rb RENAME TO user_identities_issuer_subject_unique;
 --   ALTER TABLE lumibase_user_identities DROP CONSTRAINT IF EXISTS lumibase_user_identities_user_pool_fk;
 --   ALTER TABLE lumibase_user_identities DROP COLUMN IF EXISTS pool_id;
 --   DROP INDEX IF EXISTS users_id_pool_unique;
 --   ALTER TABLE lumibase_sites DROP COLUMN IF EXISTS end_user_pool_id;
 --   ALTER TABLE lumibase_users DROP COLUMN IF EXISTS pool_id;
 --   DROP TABLE IF EXISTS lumibase_identity_pools;
+--   (Dropping users.pool_id also drops the per-pool indexes that include it,
+--   so run the index swap above BEFORE the column drop, as listed.)
 CREATE TABLE IF NOT EXISTS "lumibase_identity_pools" (
 	"id" text PRIMARY KEY NOT NULL,
 	"name" text NOT NULL,
@@ -143,22 +180,46 @@ DROP TRIGGER IF EXISTS user_identities_pool_trg ON lumibase_user_identities;
 CREATE TRIGGER user_identities_pool_trg BEFORE INSERT OR UPDATE OF user_id ON lumibase_user_identities
   FOR EACH ROW EXECUTE FUNCTION lumibase_user_identities_pool();
 --> statement-breakpoint
--- New per-pool indexes first, then drop the global ones (see header).
-CREATE UNIQUE INDEX IF NOT EXISTS "users_pool_email_lower_unique" ON "lumibase_users" USING btree ("pool_id", lower("email"));
+-- Per-pool unique indexes under the SAME names as the global ones they
+-- replace (see header): build under a temporary name, drop the global index,
+-- rename. One DO block per index, so each swap is a single statement; a
+-- re-run finds the index already per-pool (more than one key column) and
+-- skips it.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('users_email_lower_unique') AND indnatts = 2) THEN
+    CREATE UNIQUE INDEX IF NOT EXISTS "users_email_lower_unique_0080" ON "lumibase_users" USING btree ("pool_id", lower("email"));
+    DROP INDEX IF EXISTS "users_email_lower_unique";
+    ALTER INDEX "users_email_lower_unique_0080" RENAME TO "users_email_lower_unique";
+  END IF;
+END $$;
 --> statement-breakpoint
-CREATE UNIQUE INDEX IF NOT EXISTS "users_pool_email_canonical_unique" ON "lumibase_users" USING btree ("pool_id","email_canonical");
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('users_email_canonical_unique') AND indnatts = 2) THEN
+    CREATE UNIQUE INDEX IF NOT EXISTS "users_email_canonical_unique_0080" ON "lumibase_users" USING btree ("pool_id", "email_canonical");
+    DROP INDEX IF EXISTS "users_email_canonical_unique";
+    ALTER INDEX "users_email_canonical_unique_0080" RENAME TO "users_email_canonical_unique";
+  END IF;
+END $$;
 --> statement-breakpoint
-CREATE UNIQUE INDEX IF NOT EXISTS "users_pool_external_id_unique" ON "lumibase_users" USING btree ("pool_id","external_id");
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('users_external_id_unique') AND indnatts = 2) THEN
+    CREATE UNIQUE INDEX IF NOT EXISTS "users_external_id_unique_0080" ON "lumibase_users" USING btree ("pool_id", "external_id");
+    DROP INDEX IF EXISTS "users_external_id_unique";
+    ALTER INDEX "users_external_id_unique_0080" RENAME TO "users_external_id_unique";
+  END IF;
+END $$;
 --> statement-breakpoint
-CREATE UNIQUE INDEX IF NOT EXISTS "user_identities_pool_issuer_subject_unique" ON "lumibase_user_identities" USING btree ("pool_id","issuer","subject");
---> statement-breakpoint
-DROP INDEX IF EXISTS "users_email_lower_unique";
---> statement-breakpoint
-DROP INDEX IF EXISTS "users_email_canonical_unique";
---> statement-breakpoint
-DROP INDEX IF EXISTS "users_external_id_unique";
---> statement-breakpoint
-DROP INDEX IF EXISTS "user_identities_issuer_subject_unique";
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('user_identities_issuer_subject_unique') AND indnatts = 3) THEN
+    CREATE UNIQUE INDEX IF NOT EXISTS "user_identities_issuer_subject_unique_0080" ON "lumibase_user_identities" USING btree ("pool_id", "issuer", "subject");
+    DROP INDEX IF EXISTS "user_identities_issuer_subject_unique";
+    ALTER INDEX "user_identities_issuer_subject_unique_0080" RENAME TO "user_identities_issuer_subject_unique";
+  END IF;
+END $$;
 --> statement-breakpoint
 -- users.pool_id never changes: tokens, identities and memberships are bound to it.
 CREATE OR REPLACE FUNCTION lumibase_users_pool_immutable() RETURNS trigger

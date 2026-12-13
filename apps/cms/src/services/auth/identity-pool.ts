@@ -13,12 +13,13 @@
  * lookup reads the default pool and the audience is derived from the role.
  */
 
-import { and, eq, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, type SQL } from 'drizzle-orm';
 import {
   DEFAULT_IDENTITY_POOL_ID,
   identityPools,
   roles,
   sites,
+  userSites,
   users,
   type Database,
 } from '@lumibase/database';
@@ -30,6 +31,7 @@ import {
   type IdentityPoolPolicy,
 } from '@lumibase/contracts';
 
+import type { Context } from 'hono';
 import { normalizeEmail } from '../../modules/login-guard/email-normalize';
 import { emailLookup } from '../../modules/email-identity/service';
 import { ttlToSeconds } from './token-audience';
@@ -228,4 +230,88 @@ export async function poolForSiteRole(db: SelectDb, siteId: string, roleId: stri
     .where(and(eq(roles.id, roleId), eq(roles.siteId, siteId)))
     .limit(1);
   return role && !role.appAccess ? sitePool : DEFAULT_IDENTITY_POOL_ID;
+}
+
+/**
+ * Error code answered when a write would give an account outside the default
+ * pool a role with Studio access (#1202: pooled accounts are never staff).
+ */
+export const POOLED_ACCOUNT_STUDIO_ROLE = 'POOLED_ACCOUNT_STUDIO_ROLE';
+
+/** User-facing message for {@link POOLED_ACCOUNT_STUDIO_ROLE}. */
+export const POOLED_ACCOUNT_STUDIO_ROLE_MESSAGE =
+  'This account is an end user of a site with its own identity pool and cannot hold a role with Studio access. Invite the person as staff instead.';
+
+/** True when the role grants Studio access on the site (`roles.app_access`). */
+async function isStudioRole(db: SelectDb, siteId: string, roleId: string): Promise<boolean> {
+  const [role] = await db
+    .select({ appAccess: roles.appAccess })
+    .from(roles)
+    .where(and(eq(roles.id, roleId), eq(roles.siteId, siteId)))
+    .limit(1);
+  return Boolean(role?.appAccess);
+}
+
+/**
+ * True when giving `userId` the role `roleId` on `siteId` would hand a pooled
+ * account (outside the default pool) a Studio-capable membership. Every path
+ * that creates or changes a membership role for an existing account checks
+ * this first (#1202). Tokens of pooled accounts are frontend-only regardless
+ * (`resolveTokenRealm`); this keeps the membership itself honest.
+ */
+export async function pooledStudioRoleConflict(
+  db: SelectDb,
+  userId: string,
+  siteId: string,
+  roleId: string | null | undefined,
+): Promise<boolean> {
+  if (!roleId) return false;
+  const [user] = await db.select({ poolId: users.poolId }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!isPooledAccount(user)) return false;
+  return isStudioRole(db, siteId, roleId);
+}
+
+/**
+ * True when a role of `siteId` is held by at least one pooled account, so it
+ * must not be given Studio access (#1202).
+ */
+export async function roleHasPooledMembers(db: SelectDb, siteId: string, roleId: string): Promise<boolean> {
+  const members = await db
+    .select({ userId: userSites.userId })
+    .from(userSites)
+    .where(and(eq(userSites.siteId, siteId), eq(userSites.roleId, roleId)));
+  if (members.length === 0) return false;
+  const accounts = await db
+    .select({ poolId: users.poolId })
+    .from(users)
+    .where(inArray(users.id, members.map((m) => m.userId)));
+  return accounts.some((account) => isPooledAccount(account));
+}
+
+/**
+ * True when any pooled account holds a Studio-capable role (`app_access`) on
+ * `siteId` — the post-condition a bulk write (access import) checks before it
+ * commits (#1202).
+ */
+export async function siteHasPooledStudioMember(db: SelectDb, siteId: string): Promise<boolean> {
+  const studioRoles = await db
+    .select({ id: roles.id })
+    .from(roles)
+    .where(and(eq(roles.siteId, siteId), eq(roles.appAccess, true)));
+  if (studioRoles.length === 0) return false;
+  const members = await db
+    .select({ userId: userSites.userId })
+    .from(userSites)
+    .where(and(eq(userSites.siteId, siteId), inArray(userSites.roleId, studioRoles.map((r) => r.id))));
+  if (members.length === 0) return false;
+  const accounts = await db
+    .select({ poolId: users.poolId })
+    .from(users)
+    .where(inArray(users.id, members.map((m) => m.userId)));
+  return accounts.some((account) => isPooledAccount(account));
+}
+
+/** The 409 every admin path answers when it refuses {@link POOLED_ACCOUNT_STUDIO_ROLE}. */
+export function pooledStudioRoleResponse(c: Context): Response {
+  return c.json({ errors: [{ code: POOLED_ACCOUNT_STUDIO_ROLE, message: POOLED_ACCOUNT_STUDIO_ROLE_MESSAGE }] }, 409);
 }

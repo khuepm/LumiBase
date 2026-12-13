@@ -33,6 +33,7 @@ import {
   type DelegationRefusal,
 } from '../services/site-member-delegation';
 import { systemDbFor } from '../middleware/db';
+import { pooledStudioRoleConflict, pooledStudioRoleResponse } from '../services/auth/identity-pool';
 
 export const usersRouter = new Hono<AppEnv>();
 usersRouter.use('*', requireSiteAdmin());
@@ -309,6 +310,9 @@ usersRouter.patch('/:id', async (c) => {
     statusChange,
   });
   if (refusal) return refuse(c, refusal);
+  // #1202: an account outside the default pool is an end user and never gets
+  // a role with Studio access.
+  if (await pooledStudioRoleConflict(db, id, siteId, input.roleId)) return pooledStudioRoleResponse(c);
 
   if (input.roleId !== undefined) {
     await db.update(userSites)

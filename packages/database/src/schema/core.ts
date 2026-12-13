@@ -189,8 +189,8 @@ export const users = pgTable(
       name: 'lumibase_users_pool_id_fk' }).onDelete('restrict'),
     /** Target of the `(user_id, pool_id)` foreign key on `user_identities`. */
     idPoolUnique: uniqueIndex('users_id_pool_unique').on(t.id, t.poolId),
-    /** `external_id` is unique per identity pool (#1202). */
-    externalIdUnique: uniqueIndex('users_pool_external_id_unique').on(t.poolId, t.externalId),
+    /** `external_id` is unique per identity pool (#1202; name kept from the global index, migration 0080). */
+    externalIdUnique: uniqueIndex('users_external_id_unique').on(t.poolId, t.externalId),
     /** Enforces at most one row with `is_bootstrap = true` per instance. */
     bootstrapUnique: uniqueIndex('users_is_bootstrap_unique')
       .on(t.isBootstrap)
@@ -201,11 +201,12 @@ export const users = pgTable(
      * is the DB backstop behind the check-then-insert in `/auth/register`:
      * it closes the concurrent-registration race that could otherwise mint
      * two rows for one email. With only the default pool it is exactly the
-     * old global guarantee.
+     * old global guarantee. The name is the pre-#1202 one on purpose (an
+     * older app version classifies violations by it; migration 0080).
      */
-    emailLowerUnique: uniqueIndex('users_pool_email_lower_unique').on(t.poolId, sql`lower(${t.email})`),
+    emailLowerUnique: uniqueIndex('users_email_lower_unique').on(t.poolId, sql`lower(${t.email})`),
     /** Instance-tier identity guard (#794), per pool (#1202). See `emailCanonical`. */
-    emailCanonicalUnique: uniqueIndex('users_pool_email_canonical_unique').on(t.poolId, t.emailCanonical),
+    emailCanonicalUnique: uniqueIndex('users_email_canonical_unique').on(t.poolId, t.emailCanonical),
     emailRootIdx: index('users_email_root_idx').on(t.emailRoot),
   }),
 );

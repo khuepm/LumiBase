@@ -67,6 +67,30 @@ describe('AdminLoginPage — passkeys', () => {
     expect(m.navigate).toHaveBeenCalledWith({ to: '/studio-admin' });
   });
 
+  it('retries once without a realm when an older CMS refuses realm studio (400 VALIDATION)', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(400, { errors: [{ code: 'VALIDATION', message: 'Invalid literal value, expected "frontend"' }] }))
+      .mockResolvedValueOnce(jsonResponse(200, { data: { ceremonyId: 'cer_0123456789abcdef', options: { challenge: 'c' } } }))
+      .mockResolvedValueOnce(jsonResponse(200, { data: { token: 'jwt', refreshToken: 'rt' } }));
+    m.promptPasskey.mockResolvedValue({ id: 'cred', type: 'public-key' });
+    render(<AdminLoginPage adminPath="studio-admin" />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with a passkey' }));
+    await waitFor(() => expect(m.setActiveToken).toHaveBeenCalledWith('jwt'));
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(bodyOf(fetchMock.mock.calls[0]!)).toEqual({ realm: 'studio' });
+    expect(String(fetchMock.mock.calls[1]![0])).toBe('/api/v1/auth/passkey/options');
+    expect(bodyOf(fetchMock.mock.calls[1]!)).toEqual({});
+  });
+
+  it('does not retry on any other refusal of the options call', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(429, { errors: [{ code: 'RATE_LIMITED', message: 'Slow down.' }] }));
+    render(<AdminLoginPage adminPath="studio-admin" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with a passkey' }));
+    expect(await screen.findByText('Slow down.')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('offers the passkey as the second factor when the server lists webauthn', async () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse(200, { data: { status: 'mfa_required', challengeToken: 'chal', expiresIn: 300, methods: ['webauthn'] } }),

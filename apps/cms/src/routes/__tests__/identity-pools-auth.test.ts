@@ -348,6 +348,30 @@ describe('registration', () => {
     expect(decodeJwt(token).poolId).toBeUndefined();
   });
 
+  it('realm studio on a pooled site never creates a staff-pool account (review #1202)', async () => {
+    const res = await post('site-p1', 'register', { email: 'erin@example.test', password: PW, realm: 'studio' });
+    expect(res.status).toBe(202);
+    const erin = mini.rows(users).filter((u) => u.email === 'erin@example.test');
+    expect(erin).toHaveLength(1);
+    expect(erin[0]!.poolId).toBe('pool_1');
+    expect(mini.rows(userSites).filter((m) => m.userId === erin[0]!.id)).toEqual([
+      expect.objectContaining({ siteId: 'site-p1', roleId: 'role_sub_site-p1' }),
+    ]);
+    // The pool's (stricter) password policy applies, not the staff rules.
+    const short = await post('site-p1', 'register', { email: 'erin2@example.test', password: 'Correct-Horse-Battery-9x', realm: 'studio' });
+    expect(short.status).toBe(400);
+    // The staff address is untouched: no second default-pool row for alice.
+    await post('site-p1', 'register', { email: EMAIL, password: PW, realm: 'studio' });
+    expect(mini.rows(users).filter((u) => u.email === EMAIL && u.poolId === '__default__')).toHaveLength(1);
+  });
+
+  it('realm studio on a site without a pool still registers a default-pool end user, as before', async () => {
+    expect((await post('site-a', 'register', { email: 'fay@example.test', password: PW, realm: 'studio' })).status).toBe(202);
+    const fay = mini.rows(users).find((u) => u.email === 'fay@example.test')!;
+    expect(fay.poolId).toBe('__default__');
+    expect(mini.rows(userSites).find((m) => m.userId === fay.id)).toMatchObject({ siteId: 'site-a', roleId: 'role_sub_site-a' });
+  });
+
   it('serves the pool password rules on the pooled site, the instance rules elsewhere', async () => {
     const app = (site: string) => buildApp(site);
     const p1 = await json(await app('site-p1').request('/api/v1/auth/password-policy', {}, ENV));
@@ -356,6 +380,14 @@ describe('registration', () => {
     expect(staff.data!.minLength).toBeLessThan(30);
     const a = await json(await app('site-a').request('/api/v1/auth/password-policy', {}, ENV));
     expect(a.data!.minLength).toBe(staff.data!.minLength);
+  });
+
+  it('marks the per-site password rules private so a shared cache never serves another site (review #1202)', async () => {
+    for (const site of ['site-p1', 'site-a']) {
+      const res = await buildApp(site).request('/api/v1/auth/password-policy', {}, ENV);
+      expect(res.headers.get('cache-control')).toBe('private, max-age=60');
+      expect(res.headers.get('vary')).toMatch(/x-lumi-site/i);
+    }
   });
 });
 

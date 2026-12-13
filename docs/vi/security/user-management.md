@@ -1,14 +1,14 @@
 ---
-version: 30
-lastUpdated: 2026-12-13T04:50:40.843Z
+version: 31
+lastUpdated: 2026-12-13T05:12:59.510Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 341a2d0d7c99a94f
+sourceHash: f6204133a9d43e6b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T04:50:40.843Z
-codeVerifiedHash: 341a2d0d7c99a94f
-codeVerifiedClaims: 192
+codeVerified: 2026-12-13T05:12:59.510Z
+codeVerifiedHash: f6204133a9d43e6b
+codeVerifiedClaims: 196
 ---
 
 # User Management Best Practices
@@ -202,11 +202,24 @@ sites.end_user_pool_id          ← NULL = the default pool (behaviour as before
   Trên site **có** pool, `studio` đọc pool mặc định (staff), còn `frontend`
   hoặc không có realm thì đọc pool của site. Trên site **không có** pool,
   realm bị bỏ qua và mọi thứ hoạt động như trước. Studio luôn gửi
-  `realm: "studio"`.
+  `realm: "studio"`. Một ngoại lệ: `/auth/register` bỏ qua `realm` ở mọi
+  nơi và luôn tạo người dùng cuối (vào pool của site trên site có pool), nên
+  đăng ký công khai không bao giờ tạo được tài khoản ở pool staff. Đăng nhập
+  passkey của Studio thử lại một lần không kèm `realm` khi CMS cũ trả
+  `400 VALIDATION` cho `realm: "studio"`.
 - **Người dùng cuối vẫn là người dùng cuối.** Tài khoản ngoài pool mặc định
   luôn nhận audience `frontend` và chỉ role của nó trên site đó. Nó không
   bao giờ thừa hưởng role tổ chức hay quyền bootstrap, và đăng nhập passkey
   vào Studio từ chối nó.
+- **Tài khoản trong pool không bao giờ là staff.** Pool của tài khoản được
+  mời hoặc đến từ external issuer đi theo role của nó: role có quyền Studio
+  (hoặc không có role) là staff ở pool mặc định, nên issuer ánh xạ tới role
+  Studio sẽ khớp tài khoản staff hiện có theo `external_id` thay vì tạo tài
+  khoản thứ hai; chỉ role không có quyền Studio mới đưa tài khoản vào pool
+  của site. Gán role Studio cho tài khoản trong pool (`PATCH /users/:id`,
+  `POST /roles/:id/users`, công cụ access của AI, access import) hoặc bật
+  quyền Studio cho role mà tài khoản trong pool đang giữ (`PATCH /roles/:id`)
+  đều bị từ chối với `409 POOLED_ACCOUNT_STUDIO_ROLE`.
 - **Token gắn với pool.** Token xác minh email, đặt lại mật khẩu, thử thách
   MFA và link đăng nhập không mật khẩu mang claim `poolId` khi nằm ngoài pool
   mặc định. Chúng bị từ chối với tài khoản của pool khác, và chỉ được phát
@@ -229,7 +242,10 @@ sites.end_user_pool_id          ← NULL = the default pool (behaviour as before
 trị **chặt hơn** của từng quy tắc, nên một pool có thể nâng mức sàn nhưng
 không bao giờ hạ được. Pool mặc định không có ghi đè: quy tắc của nó chính là
 policy của instance. `GET /auth/password-policy` trên site có pool trả về
-quy tắc đã gộp (`?realm=studio` trả về quy tắc của instance).
+quy tắc đã gộp (`?realm=studio` trả về quy tắc của instance). Vì câu trả lời
+khác nhau theo site, nó được gửi với `Cache-Control: private, max-age=60` và
+`Vary: X-Lumi-Site`, nên cache dùng chung không bao giờ trả quy tắc của site
+này cho site khác.
 
 ### Quản lý pool
 
@@ -240,11 +256,25 @@ Chỉ bootstrap admin (`/api/v1/admin/identity-pools`):
 | `GET` | `/admin/identity-pools` | Liệt kê pool; pool mặc định có `isDefault: true` |
 | `POST` | `/admin/identity-pools` | `{ name, policy? }` → `201` |
 | `PATCH` | `/admin/identity-pools/:id` | `{ name?, policy? }`; đặt policy cho pool mặc định → `409 DEFAULT_POOL_POLICY` |
-| `PUT` | `/admin/identity-pools/sites/:siteId` | `{ poolId \| null }`; `409 POOL_IN_USE` khi site còn người dùng cuối của pool khác |
+| `PUT` | `/admin/identity-pools/sites/:siteId` | `{ poolId \| null }`; `409 POOL_IN_USE` khi site còn người dùng cuối của pool khác; `409 SITE_HAS_END_USERS` (kèm `members`) khi gán pool cho site đã có người dùng cuối ở pool mặc định |
 
 Mỗi thay đổi đều được audit (`identity_pool_created`, `identity_pool_updated`,
 `site_identity_pool_changed`). Pool ở cấp instance, giống `users`, và không có
 RLS policy.
+
+**Gán pool cho site trước khi site có người dùng cuối.** Tài khoản không bao
+giờ chuyển pool, nên site mà thành viên ở pool mặc định có người dùng cuối
+(role không có quyền Studio, hoặc không có role) bị từ chối gán pool với
+`409 SITE_HAS_END_USERS` kèm số lượng: họ sẽ không đăng nhập được vào site đó
+nữa. Thành viên staff (role Studio) không bị tính. Hiện chưa có đường migrate
+cho người dùng cuối đã có.
+
+**Chỉ tạo pool sau khi mọi instance đã chạy phiên bản này.** Migration `0080`
+giữ nguyên tên unique index, nên instance của phiên bản trước vẫn trả `409`
+cho địa chỉ đã dùng trong lúc rolling upgrade. Nhưng nó không biết về pool:
+nó đọc tài khoản chỉ theo địa chỉ. Không có gì ghi lại phiên bản app nào còn
+chạy, nên admin API không thể từ chối thay bạn; hãy hoàn tất rollout trước
+khi tạo pool hoặc gán pool cho site.
 
 Các tra cứu cố ý giữ ở pool mặc định: Cloudflare Access và principal chỉ có
 external id (identity provider của staff), khôi phục bootstrap, setup và

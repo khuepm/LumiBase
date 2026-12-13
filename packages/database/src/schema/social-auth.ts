@@ -48,7 +48,8 @@ export const userIdentities = pgTable(
   (t) => ({
     userPoolFk: foreignKey({ columns: [t.userId, t.poolId], foreignColumns: [users.id, users.poolId],
       name: 'lumibase_user_identities_user_pool_fk' }).onDelete('cascade'),
-    issuerSubjectUnique: uniqueIndex('user_identities_pool_issuer_subject_unique').on(t.poolId, t.issuer, t.subject),
+    /** `(issuer, subject)` per identity pool (#1202); name kept from the global index (migration 0080). */
+    issuerSubjectUnique: uniqueIndex('user_identities_issuer_subject_unique').on(t.poolId, t.issuer, t.subject),
     userIdx: index('user_identities_user_idx').on(t.userId),
   }),
 );

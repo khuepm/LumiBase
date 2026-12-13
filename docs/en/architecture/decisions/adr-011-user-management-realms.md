@@ -1,10 +1,10 @@
 ---
-version: 2
-lastUpdated: 2026-12-13T04:49:52.280Z
+version: 3
+lastUpdated: 2026-12-13T05:12:59.322Z
 sourceLang: en
-contentHash: 049ad3826ece6d44
-codeVerified: 2026-12-13T04:49:52.280Z
-codeVerifiedHash: 049ad3826ece6d44
+contentHash: 8903a12a39b4e9c1
+codeVerified: 2026-12-13T05:12:59.322Z
+codeVerifiedHash: 8903a12a39b4e9c1
 codeVerifiedClaims: 24
 ---
 
@@ -153,7 +153,17 @@ independently on two sites, as two accounts with two passwords.
   while `realm: "frontend"` or no realm reads the site's pool. An account of a
   non-default pool always gets the `frontend` audience and only its
   membership role on that site; it never inherits organization roles or
-  bootstrap power.
+  bootstrap power. Public self-registration (`POST /auth/register`) ignores
+  `realm` and always creates an end user: in the site's pool on a pooled
+  site, so `realm: "studio"` can never create a staff-pool account.
+- **Pooled accounts are never staff.** Who lands in which pool follows the
+  role, for an admin invite and an external issuer alike: a role with Studio
+  access (or no role) is staff in the default pool, so an issuer mapping to
+  a Studio role matches the existing staff row by `external_id`; only a role
+  without Studio access puts the account in the site's pool. Assigning a
+  Studio role to a pooled account, or turning Studio access on for a role a
+  pooled account holds, is refused with `409 POOLED_ACCOUNT_STUDIO_ROLE`
+  (service-level, in every admin path that writes a membership role).
 - **Single-purpose tokens are pool-bound.** Verification, password reset,
   MFA challenge and passwordless login links carry a `poolId` claim outside
   the default pool, and are refused for an account of another pool. They
@@ -164,6 +174,16 @@ independently on two sites, as two accounts with two passwords.
   `users.pool_id` is immutable; a site's pool cannot change while end users
   of another pool are members. All three raise `23514`, and the admin API
   answers `409`.
+- **A site with end users cannot be pooled.** Giving a pool to a site whose
+  default-pool members include end users (a role without Studio access, or
+  none) is refused with `409 SITE_HAS_END_USERS` and their count: accounts
+  never move between pools, so they would be locked out. There is no
+  migration path yet; pool a site before it has end users.
+- **Only after the rollout.** Migration `0080` keeps the unique index names,
+  so an older instance still answers `409` for a taken address during a
+  rolling upgrade. But an older instance reads accounts without a pool, and
+  nothing records which app versions are still running: create pools and
+  assign them to sites only after every instance runs this version.
 - **Per-pool policy, only stricter.** A pool may set password, lockout and
   session rules (`lumibase_identity_pools.policy`). They merge with the
   instance policy by taking the stricter value, so a pool can never relax

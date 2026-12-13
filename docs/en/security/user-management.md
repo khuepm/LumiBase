@@ -1,11 +1,11 @@
 ---
-version: 30
-lastUpdated: 2026-12-13T04:50:40.843Z
+version: 31
+lastUpdated: 2026-12-13T05:12:59.510Z
 sourceLang: en
-contentHash: 341a2d0d7c99a94f
-codeVerified: 2026-12-13T04:50:40.843Z
-codeVerifiedHash: 341a2d0d7c99a94f
-codeVerifiedClaims: 192
+contentHash: f6204133a9d43e6b
+codeVerified: 2026-12-13T05:12:59.510Z
+codeVerifiedHash: f6204133a9d43e6b
+codeVerifiedClaims: 196
 ---
 
 # User Management Best Practices
@@ -198,11 +198,24 @@ sites.end_user_pool_id          ← NULL = the default pool (behaviour as before
   site **with** a pool, `studio` reads the default pool (staff) and `frontend`
   or no realm reads the site's pool. On a site **without** a pool the realm is
   ignored and everything behaves as before. Studio always sends
-  `realm: "studio"`.
+  `realm: "studio"`. One exception: `/auth/register` ignores `realm`
+  everywhere and always creates an end user (in the site's pool on a pooled
+  site), so public sign-up can never create a staff-pool account. Studio's
+  passkey sign-in retries once without `realm` when an older CMS answers
+  `400 VALIDATION` to `realm: "studio"`.
 - **End users stay end users.** An account outside the default pool always
   gets the `frontend` audience and only its role on that site. It never
   inherits an organization role or bootstrap power, and Studio passkey sign-in
   refuses it.
+- **Pooled accounts are never staff.** The pool of an invited or
+  external-issuer account follows its role: a role with Studio access (or no
+  role) is staff in the default pool, so an issuer that maps to a Studio role
+  matches the existing staff account by `external_id` instead of creating a
+  second one; only a role without Studio access puts the account in the site's
+  pool. Giving a pooled account a Studio role (`PATCH /users/:id`,
+  `POST /roles/:id/users`, the AI access tools, access import) or turning on
+  Studio access for a role a pooled account holds (`PATCH /roles/:id`) is
+  refused with `409 POOLED_ACCOUNT_STUDIO_ROLE`.
 - **Tokens are bound to the pool.** Email verification, password reset, the MFA
   challenge and passwordless login links carry a `poolId` claim outside the
   default pool. They are refused for an account of another pool, and issued
@@ -225,7 +238,10 @@ A pool's `policy` may override the password policy (`minLength`,
 by taking the **stricter** value of each rule, so a pool can raise the floor
 but never lower it. The default pool has no overrides: its rules are the
 instance policy. `GET /auth/password-policy` on a pooled site returns the
-merged rules (`?realm=studio` returns the instance rules).
+merged rules (`?realm=studio` returns the instance rules). Because the answer
+varies by site, it is sent `Cache-Control: private, max-age=60` with
+`Vary: X-Lumi-Site`, so a shared cache never serves one site's rules to
+another.
 
 ### Managing pools
 
@@ -236,11 +252,24 @@ Bootstrap admin only (`/api/v1/admin/identity-pools`):
 | `GET` | `/admin/identity-pools` | List pools; the default pool has `isDefault: true` |
 | `POST` | `/admin/identity-pools` | `{ name, policy? }` → `201` |
 | `PATCH` | `/admin/identity-pools/:id` | `{ name?, policy? }`; a policy on the default pool → `409 DEFAULT_POOL_POLICY` |
-| `PUT` | `/admin/identity-pools/sites/:siteId` | `{ poolId \| null }`; `409 POOL_IN_USE` while the site has end users of another pool |
+| `PUT` | `/admin/identity-pools/sites/:siteId` | `{ poolId \| null }`; `409 POOL_IN_USE` while the site has end users of another pool; `409 SITE_HAS_END_USERS` (with `members`) when assigning a pool to a site that already has default-pool end users |
 
 Each change is audited (`identity_pool_created`, `identity_pool_updated`,
 `site_identity_pool_changed`). Pools are instance-level, like `users`, and have
 no RLS policy.
+
+**Pool a site before it has end users.** Accounts never move between pools, so
+a site whose default-pool members include end users (a role without Studio
+access, or no role) is refused a pool with `409 SITE_HAS_END_USERS` and their
+count: they would no longer be able to sign in there. Staff members (Studio
+roles) do not count. There is no migration path for existing end users yet.
+
+**Create pools only after every instance runs this version.** Migration `0080`
+keeps the unique index names, so an instance of the previous version still
+answers `409` for a taken address during a rolling upgrade. It does not know
+about pools, though: it reads accounts by address alone. Nothing records which
+app versions are still running, so the admin API cannot refuse for you; finish
+the rollout before creating a pool or assigning one to a site.
 
 Lookups that stay on the default pool on purpose: Cloudflare Access and
 external-id-only principals (staff identity providers), bootstrap recovery,

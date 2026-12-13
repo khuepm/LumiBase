@@ -31,6 +31,18 @@ import {
   type AccessPolicyMeta,
 } from './access-conflicts';
 import type { PermissionAction } from './permission-service';
+import {
+  POOLED_ACCOUNT_STUDIO_ROLE,
+  POOLED_ACCOUNT_STUDIO_ROLE_MESSAGE,
+  siteHasPooledStudioMember,
+} from './auth/identity-pool';
+
+/** Raised inside the import transaction to roll it back (#1202). */
+class PooledStudioRoleRefused extends Error {
+  constructor() {
+    super(POOLED_ACCOUNT_STUDIO_ROLE);
+  }
+}
 
 const andAny = and as unknown as (...conditions: unknown[]) => never;
 const eqAny = eq as unknown as (left: unknown, right: unknown) => never;
@@ -244,12 +256,33 @@ export class AccessImportService {
     };
     const run = async (tx: Database) => {
       await applyManifest({ db: tx, siteId: this.deps.siteId, manifest, mode });
+      // Identity pools (#1202): an account outside the default pool is an end
+      // user and never holds a role with Studio access — whether the manifest
+      // binds one to it or turns Studio access on for a role it already has.
+      // Thrown inside the transaction so nothing of the import commits.
+      if (await siteHasPooledStudioMember(tx, this.deps.siteId)) throw new PooledStudioRoleRefused();
     };
 
-    if (typeof dbWithTransaction.transaction === 'function') {
-      await dbWithTransaction.transaction(run);
-    } else {
-      await run(this.deps.db);
+    try {
+      if (typeof dbWithTransaction.transaction === 'function') {
+        await dbWithTransaction.transaction(run);
+      } else {
+        await run(this.deps.db);
+      }
+    } catch (err) {
+      if (!(err instanceof PooledStudioRoleRefused)) throw err;
+      return {
+        ...dryRun,
+        valid: false,
+        errors: [...dryRun.errors, { code: POOLED_ACCOUNT_STUDIO_ROLE, message: POOLED_ACCOUNT_STUDIO_ROLE_MESSAGE, path: 'bindings.userRoles' }],
+        dryRun: false,
+        mode,
+        applied: false,
+        audit: {
+          event: 'access_import_applied',
+          summary: toSummary(mode, dryRun.diff),
+        },
+      };
     }
 
     return {

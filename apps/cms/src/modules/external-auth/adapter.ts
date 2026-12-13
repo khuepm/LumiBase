@@ -12,8 +12,8 @@ import type { Context } from 'hono';
 import { and, eq } from 'drizzle-orm';
 import { createRemoteJWKSet } from 'jose';
 import { emitAuthEvent } from '../../services/auth/auth-events';
-import { DEFAULT_IDENTITY_POOL_ID, authExternalIssuers, roles, userSites, users } from '@lumibase/database';
-import { poolColumn, resolvePoolForSite } from '../../services/auth/identity-pool';
+import { authExternalIssuers, roles, userSites, users } from '@lumibase/database';
+import { poolColumn, poolForSiteRole } from '../../services/auth/identity-pool';
 import { insertMembershipUnlessRemoved } from '../../services/site-membership-removal';
 import { scopeSite } from '@lumibase/database';
 import type { AppEnv } from '../../env';
@@ -207,10 +207,13 @@ export async function provisionExternalUser(
   meta: ProvisionAuditMeta,
 ): Promise<ProvisionResult> {
   const primaryRole = roleIds[0] ?? null;
-  // A site's external issuer asserts the site's end users: on a site with its
-  // own identity pool they live in that pool (#1202) and never become staff
-  // (pooled accounts always get the `frontend` audience).
-  const poolId = (await resolvePoolForSite(db, siteId)) ?? DEFAULT_IDENTITY_POOL_ID;
+  // Identity pool of the principal (#1202), decided by the role it maps to,
+  // exactly as an admin invite is: a role with Studio access (or no role) is
+  // staff and lives in the default pool, so the existing staff row is matched
+  // by `external_id` and never duplicated; only a role without Studio access
+  // on a site with its own pool puts the principal in that pool. A pooled
+  // account therefore never holds a Studio-capable membership.
+  const poolId = await poolForSiteRole(db, siteId, primaryRole);
   try {
     // Match by external_id within active users of the pool.
     const [existing] = await db

@@ -637,8 +637,9 @@ const registerSchema = z.object({
   password: NewPasswordInputSchema,
   firstName: z.string().optional(),
   lastName: z.string().optional(),
-  // Identity pools (#1202): which population the request is for. Only read on
-  // a site with its own pool (absent = `frontend`); ignored elsewhere.
+  // Identity pools (#1202): accepted for symmetry with the other public auth
+  // bodies but never read — self-registration always creates an end user
+  // (the site's pool on a pooled site, the default pool elsewhere).
   realm: AuthRealmSchema.optional(),
 });
 
@@ -757,9 +758,13 @@ authRouter.post('/register', async (c) => {
   // Password policy (#733). Evaluated before the account lookup and
   // independent of it, so the response cannot reveal whether the e-mail
   // exists (anti-enumeration below still holds).
-  // Identity pool of the new account (#1202): resolved from the site and the
-  // realm before anything else reads an account.
-  const pool = await resolveRealmPool(db, siteId, input.realm);
+  // Identity pool of the new account (#1202), resolved before anything else
+  // reads an account. Public self-registration only ever creates an end user:
+  // on a site with its own pool it always lands in that pool, whatever realm
+  // the caller names (`realm: 'studio'` must never mint a default-pool, i.e.
+  // staff-pool, account there), as social sign-up does. On a site without a
+  // pool the realm was always ignored and still is.
+  const pool = await resolveRealmPool(db, siteId, 'frontend');
   const policyFailure = await checkNewPassword(c, input.password, {
     userInputs: [input.email, input.firstName, input.lastName],
     poolId: pool.poolId,
@@ -1113,7 +1118,12 @@ authRouter.get('/password-policy', async (c) => {
   const policy = pool.pooled
     ? await loadEffectivePasswordPolicy(systemDbFor(c), pool.poolId)
     : await loadPasswordPolicy(systemDbFor(c));
-  c.header('cache-control', 'public, max-age=60');
+  // The answer varies by site (resolved from `X-Lumi-Site` or the host) and by
+  // `?realm` (#1202). Shared caches must not serve one site's rules for
+  // another's: `private` keeps it to the browser, and `Vary` keys the browser
+  // copy on the site header (the host and the query are already in the URL).
+  c.header('cache-control', 'private, max-age=60');
+  c.header('vary', 'X-Lumi-Site');
   return c.json({ data: toPublicPasswordPolicy(policy) });
 });
 

@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 83
-lastUpdated: 2026-12-13T04:51:59.921Z
+version: 84
+lastUpdated: 2026-12-13T05:12:59.813Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 61b47c454ce3d023
+sourceHash: 4ecb56db0986497b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T04:51:59.921Z
-codeVerifiedHash: 61b47c454ce3d023
-codeVerifiedClaims: 884
+codeVerified: 2026-12-13T05:12:59.813Z
+codeVerifiedHash: 4ecb56db0986497b
+codeVerifiedClaims: 890
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -80,6 +80,8 @@ Phản hồi lỗi:
 | `LAST_OWNER` | 409 | Phải giữ ít nhất một owner |
 | `REQUESTER_REVOKED` | 409 | Bên yêu cầu không còn quyền organization hiện tại |
 | `APPROVAL_ALREADY_DECIDED` | 409 | Quyết định phê duyệt trái ngược đã được commit |
+| `POOLED_ACCOUNT_STUDIO_ROLE` | 409 | Tài khoản thuộc identity pool của một site không thể giữ role có quyền Studio (#1202) |
+| `SITE_HAS_END_USERS` | 409 | Site đã có người dùng cuối ở pool mặc định nên không thể gán identity pool (`members` = số lượng) (#1202) |
 
 > **Tín hiệu Deprecation.** Một điểm cuối sắp ngưng hoạt động sẽ trả về các header response IETF `Deprecation` và `Sunset` (RFC 8594) cộng với `Link rel="deprecation"` dẫn tới changelog. Phía client nên log các header này và chuyển đổi trước ngày `Sunset`. Xem `docs/en/security/owasp-api-top-10-audit.md` (API9).
 
@@ -467,7 +469,7 @@ site không có thì hoạt động y hệt như trước.
 | `GET` | `/api/v1/admin/identity-pools` | bootstrap admin | Liệt kê pool → `{ data: [{ id, name, isDefault, policy, createdAt, updatedAt }] }` |
 | `POST` | `/api/v1/admin/identity-pools` | bootstrap admin | Tạo pool — body `{ name, policy? }` → `201` |
 | `PATCH` | `/api/v1/admin/identity-pools/:id` | bootstrap admin | Đổi tên hoặc đặt policy — body `{ name?, policy? }`; đặt policy cho pool mặc định → `409 DEFAULT_POOL_POLICY`; id không tồn tại → `404` |
-| `PUT` | `/api/v1/admin/identity-pools/sites/:siteId` | bootstrap admin | Đặt pool người dùng cuối của site — body `{ poolId: string \| null }` (`null` hoặc `"__default__"` = pool mặc định); `409 POOL_IN_USE` kèm `members` khi site còn người dùng cuối của pool khác |
+| `PUT` | `/api/v1/admin/identity-pools/sites/:siteId` | bootstrap admin | Đặt pool người dùng cuối của site — body `{ poolId: string \| null }` (`null` hoặc `"__default__"` = pool mặc định); `409 POOL_IN_USE` kèm `members` khi site còn người dùng cuối của pool khác; `409 SITE_HAS_END_USERS` kèm `members` khi gán pool cho site mà thành viên ở pool mặc định có người dùng cuối (role không có quyền Studio, hoặc không có role) |
 
 `policy` là `{ password?, lockout?, session? }`: `password` nhận các key của
 policy mật khẩu instance, `lockout` nhận `userMaxFailedAttempts` (3–20) và
@@ -476,7 +478,9 @@ và `refreshTtlSeconds`. Mỗi giá trị được gộp với policy của inst
 trị chặt hơn. Key lạ trả `400`. Cả bốn route trả `403 FORBIDDEN` cho bất kỳ ai
 không phải bootstrap admin (không bao giờ là API key), và mỗi thay đổi đều được
 audit (`identity_pool_created`, `identity_pool_updated`,
-`site_identity_pool_changed`).
+`site_identity_pool_changed`). Chỉ tạo pool và gán pool cho site sau khi mọi
+instance đã chạy phiên bản có migration `0080`: instance cũ đọc tài khoản
+không theo pool, và không có gì ghi lại phiên bản nào còn chạy.
 
 Ảnh hưởng tới các route public auth:
 
@@ -485,14 +489,21 @@ audit (`identity_pool_created`, `identity_pool_updated`,
   `/passkey/options` nhận một `realm` tuỳ chọn (`"studio"` | `"frontend"`;
   giá trị khác → `400`). Trên site có pool, `studio` đọc pool mặc định còn
   `frontend` hoặc không có realm thì đọc pool của site. Trên site không có
-  pool, realm bị bỏ qua.
+  pool, realm bị bỏ qua. `/register` nhận `realm` nhưng không bao giờ đọc nó:
+  luôn tạo người dùng cuối (vào pool của site trên site có pool).
 - Tài khoản ngoài pool mặc định luôn nhận `aud: frontend` và chỉ role của nó
-  trên site đó.
+  trên site đó. Gán role Studio cho nó (`PATCH /users/:id`,
+  `POST /roles/:id/users`) hoặc bật `appAccess` cho role nó đang giữ
+  (`PATCH /roles/:id`) trả `409 POOLED_ACCOUNT_STUDIO_ROLE`.
+- External issuer tin cậy của site có pool cấp tài khoản theo role: role
+  Studio (hoặc không có role) là tài khoản staff ở pool mặc định, khớp theo
+  `external_id`; role không có quyền Studio là tài khoản của pool của site.
 - Token xác minh, đặt lại mật khẩu, thử thách MFA và link không mật khẩu mang
   claim `poolId` khi nằm ngoài pool mặc định và bị từ chối với tài khoản của
   pool khác. Token của pool mặc định không đổi.
 - `GET /api/v1/auth/password-policy` trên site có pool trả về quy tắc đã gộp
-  của pool của site; `?realm=studio` trả về quy tắc của instance.
+  của pool của site; `?realm=studio` trả về quy tắc của instance. Gửi kèm
+  `Cache-Control: private, max-age=60` và `Vary: X-Lumi-Site`.
 
 ### Xác thực External JWT
 

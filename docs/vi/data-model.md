@@ -1,13 +1,13 @@
 ---
-version: 46
-lastUpdated: 2026-12-13T04:51:18.939Z
+version: 47
+lastUpdated: 2026-12-13T05:13:01.606Z
 sourceLang: en
 translatedFrom: en
-sourceHash: af747e151946f61c
+sourceHash: 0cc8ce25742a32ec
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T04:51:18.939Z
-codeVerifiedHash: af747e151946f61c
+codeVerified: 2026-12-13T05:13:01.606Z
+codeVerifiedHash: 0cc8ce25742a32ec
 codeVerifiedClaims: 22
 ---
 
@@ -87,7 +87,7 @@ Migration nằm ở `packages/database/migrations/` và `packages/database/drizz
 | `emailRoot` | text | Hộp thư gốc: bỏ `+tag` trên mọi domain; Gmail bỏ dấu chấm và `googlemail.com` → `gmail.com`. Tính bởi `lumibase_email_root()` trong cùng trigger. Index thường. |
 | `createdAt`, `updatedAt` | timestamp |
 
-Unique index: `users_external_id_unique`, `users_is_bootstrap_unique` (partial, `is_bootstrap = true`), và `users_email_lower_unique` trên `lower(email)` (migration `0006`) — email là identity toàn cục, một account cho một địa chỉ. ⚠️ Migrate một instance đang chạy sẽ fail nếu instance đó đã có email trùng nhau khi bỏ qua hoa/thường; phải de-duplicate trước. Migration `0027` thêm `users_email_canonical_unique` trên `email_canonical` và `users_email_root_idx` trên `email_root`; dưới mode `root`, index canonical biến "một hộp thư gốc = một tài khoản" thành bảo đảm ở tầng database. Migration `0080` (#1202) thay các index email, email chuẩn hoá và external id bằng index theo pool — `users_pool_email_lower_unique (pool_id, lower(email))`, `users_pool_email_canonical_unique`, `users_pool_external_id_unique` — cùng `users_id_pool_unique (id, pool_id)` cho composite FK của `user_identities`. Khi chỉ pool mặc định có tài khoản, tính duy nhất giữ nguyên như trước.
+Unique index: `users_external_id_unique`, `users_is_bootstrap_unique` (partial, `is_bootstrap = true`), và `users_email_lower_unique` trên `lower(email)` (migration `0006`) — email là identity toàn cục, một account cho một địa chỉ. ⚠️ Migrate một instance đang chạy sẽ fail nếu instance đó đã có email trùng nhau khi bỏ qua hoa/thường; phải de-duplicate trước. Migration `0027` thêm `users_email_canonical_unique` trên `email_canonical` và `users_email_root_idx` trên `email_root`; dưới mode `root`, index canonical biến "một hộp thư gốc = một tài khoản" thành bảo đảm ở tầng database. Migration `0080` (#1202) chuyển các index email, email chuẩn hoá và external id thành index theo pool nhưng giữ nguyên tên — `users_email_lower_unique (pool_id, lower(email))`, `users_email_canonical_unique (pool_id, email_canonical)`, `users_external_id_unique (pool_id, external_id)` — cùng `users_id_pool_unique (id, pool_id)` cho composite FK của `user_identities`. Tên được giữ để instance của phiên bản trước vẫn nhận ra địa chỉ trùng (409, không phải 500) trong lúc rolling upgrade. Khi chỉ pool mặc định có tài khoản, tính duy nhất giữ nguyên như trước.
 
 ### `user_sites` (membership N-N)
 - `userId`, `siteId`, `roleId`, `createdAt`. PK composite.
@@ -533,7 +533,7 @@ Cả ba đều scope theo `site_id` với RLS `site_isolation`. Xem `docs/vi/fea
 
 ### `user_identities` (`social-auth.ts`, migration `0033`)
 - Danh tính đăng nhập ngoài liên kết với một tài khoản: `id`, `userId` (FK users, cascade), `issuer`, `subject`, `emailAtLink`, `createdAt`. Unique `(issuer, subject)`; index trên `user_id`.
-- `poolId` (migration `0080`): identity pool của tài khoản, do trigger `user_identities_pool_trg` điền và được composite FK `lumibase_user_identities_user_pool_fk` → `users (id, pool_id)` giữ khớp với tài khoản. Unique index là `user_identities_pool_issuer_subject_unique (pool_id, issuer, subject)`.
+- `poolId` (migration `0080`): identity pool của tài khoản, do trigger `user_identities_pool_trg` điền và được composite FK `lumibase_user_identities_user_pool_fk` → `users (id, pool_id)` giữ khớp với tài khoản. Unique index giữ tên `user_identities_issuer_subject_unique`, nay trên `(pool_id, issuer, subject)`.
 - **Identity-global** giống `users` — không có `site_id`, không chịu RLS; quyền truy cập site vẫn nằm ở `user_sites`. Migration `0033` backfill mọi `users.external_id` với issuer `urn:lumibase:external-id`. Xem [security/social-login.md](./security/social-login.md).
 
 ### `social_auth_providers` (`social-auth.ts`, migration `0033`)

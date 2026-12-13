@@ -90,7 +90,7 @@ describe.skipIf(!hasDbIntegrationUrl)('Identity pools — DB integration', () =>
 
     const dup = await failure(addUser('ALICE', { poolId: POOL_1 }));
     expect(isEmailIdentityConflict(dup)).toBe(true);
-    expect(pgError(dup).constraint).toBe('users_pool_email_lower_unique');
+    expect(pgError(dup).constraint).toBe('users_email_lower_unique');
 
     // Lookups resolve each pool to its own account.
     expect((await findUserByEmail(db, POOL_1, `alice@${DOMAIN}`))?.id).toBe(p1.id);
@@ -101,7 +101,7 @@ describe.skipIf(!hasDbIntegrationUrl)('Identity pools — DB integration', () =>
     await addUser('x1', { externalId: 'ipit-ext-1' });
     await addUser('x2', { externalId: 'ipit-ext-1', poolId: POOL_1 });
     const dup = await failure(addUser('x3', { externalId: 'ipit-ext-1', poolId: POOL_1 }));
-    expect(pgError(dup)).toMatchObject({ code: '23505', constraint: 'users_pool_external_id_unique' });
+    expect(pgError(dup)).toMatchObject({ code: '23505', constraint: 'users_external_id_unique' });
   });
 
   it('user_identities inherits the pool of its user; (issuer, subject) is unique per pool', async () => {
@@ -115,7 +115,7 @@ describe.skipIf(!hasDbIntegrationUrl)('Identity pools — DB integration', () =>
     expect(Object.fromEntries(rows.map((r) => [r.userId, r.poolId]))).toEqual({ [staff.id]: '__default__', [end.id]: POOL_1 });
 
     const dup = await failure(db.insert(userIdentities).values({ userId: end2.id, issuer, subject: 's-1' }));
-    expect(pgError(dup)).toMatchObject({ code: '23505', constraint: 'user_identities_pool_issuer_subject_unique' });
+    expect(pgError(dup)).toMatchObject({ code: '23505', constraint: 'user_identities_issuer_subject_unique' });
     // A pool written explicitly is replaced by the account's own pool (trigger)...
     await db.insert(userIdentities).values({ userId: end2.id, issuer, subject: 's-2', poolId: POOL_2 });
     const [fixed] = await db.select({ poolId: userIdentities.poolId }).from(userIdentities).where(eq(userIdentities.subject, 's-2'));

@@ -1,10 +1,10 @@
 ---
-version: 46
-lastUpdated: 2026-12-13T04:51:18.939Z
+version: 47
+lastUpdated: 2026-12-13T05:13:01.606Z
 sourceLang: en
-contentHash: af747e151946f61c
-codeVerified: 2026-12-13T04:51:18.939Z
-codeVerifiedHash: af747e151946f61c
+contentHash: 0cc8ce25742a32ec
+codeVerified: 2026-12-13T05:13:01.606Z
+codeVerifiedHash: 0cc8ce25742a32ec
 codeVerifiedClaims: 22
 ---
 
@@ -83,7 +83,7 @@ Migrations live in `packages/database/migrations/` and `packages/database/drizzl
 | `emailRoot` | text | Root mailbox: `+tag` stripped on every domain; Gmail dots removed and `googlemail.com` → `gmail.com`. Derived by `lumibase_email_root()` in the same trigger. Plain index. |
 | `createdAt`, `updatedAt` | timestamp |
 
-Unique indexes: `users_external_id_unique`, `users_is_bootstrap_unique` (partial, `is_bootstrap = true`), and `users_email_lower_unique` on `lower(email)` (migration `0006`) — email is identity-global, one account per address. ⚠️ Migrating an existing instance fails if it already holds case-insensitive duplicate emails; de-duplicate first. Migration `0027` adds `users_email_canonical_unique` on `email_canonical` and `users_email_root_idx` on `email_root`; under the `root` mode the canonical index makes "one root mailbox = one account" a database guarantee. Migration `0080` (#1202) replaces the email, canonical-email and external-id indexes with per-pool ones — `users_pool_email_lower_unique (pool_id, lower(email))`, `users_pool_email_canonical_unique`, `users_pool_external_id_unique` — plus `users_id_pool_unique (id, pool_id)` for the composite FK of `user_identities`. While only the default pool holds accounts, the uniqueness is exactly what it was.
+Unique indexes: `users_external_id_unique`, `users_is_bootstrap_unique` (partial, `is_bootstrap = true`), and `users_email_lower_unique` on `lower(email)` (migration `0006`) — email is identity-global, one account per address. ⚠️ Migrating an existing instance fails if it already holds case-insensitive duplicate emails; de-duplicate first. Migration `0027` adds `users_email_canonical_unique` on `email_canonical` and `users_email_root_idx` on `email_root`; under the `root` mode the canonical index makes "one root mailbox = one account" a database guarantee. Migration `0080` (#1202) turns the email, canonical-email and external-id indexes into per-pool ones under the same names — `users_email_lower_unique (pool_id, lower(email))`, `users_email_canonical_unique (pool_id, email_canonical)`, `users_external_id_unique (pool_id, external_id)` — plus `users_id_pool_unique (id, pool_id)` for the composite FK of `user_identities`. The names are kept so an instance of the previous version still recognises a duplicate address (409, not 500) during a rolling upgrade. While only the default pool holds accounts, the uniqueness is exactly what it was.
 
 ### `user_sites` (membership N-N)
 - `userId`, `siteId`, `roleId`, `createdAt`. PK composite.
@@ -530,7 +530,7 @@ All three are `site_id`-scoped with `site_isolation` RLS. See `docs/en/features/
 
 ### `user_identities` (`social-auth.ts`, migration `0033`)
 - External login identities linked to an account: `id`, `userId` (FK users, cascade), `issuer`, `subject`, `emailAtLink`, `createdAt`. Unique `(issuer, subject)`; index on `user_id`.
-- `poolId` (migration `0080`): the account's identity pool, filled by trigger `user_identities_pool_trg` and held to the account by the composite FK `lumibase_user_identities_user_pool_fk` → `users (id, pool_id)`. The unique index is `user_identities_pool_issuer_subject_unique (pool_id, issuer, subject)`.
+- `poolId` (migration `0080`): the account's identity pool, filled by trigger `user_identities_pool_trg` and held to the account by the composite FK `lumibase_user_identities_user_pool_fk` → `users (id, pool_id)`. The unique index keeps its name, `user_identities_issuer_subject_unique`, now on `(pool_id, issuer, subject)`.
 - **Identity-global** like `users` — no `site_id`, not under RLS; site access stays in `user_sites`. Migration `0033` backfills every `users.external_id` under issuer `urn:lumibase:external-id`. See [security/social-login.md](./security/social-login.md).
 
 ### `social_auth_providers` (`social-auth.ts`, migration `0033`)

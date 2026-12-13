@@ -62,15 +62,21 @@ describe.skipIf(!url)('identity pools migration 0080 on a legacy install (real P
         ]);
         expect(String(nullable[1]!.column_default)).toContain('__default__');
 
-        // Per-pool indexes in, global ones out.
-        const indexes = (await tx`SELECT indexname FROM pg_indexes WHERE schemaname = ${namespace}`).map((r) => r.indexname);
-        expect(indexes).toEqual(expect.arrayContaining([
-          'users_pool_email_lower_unique', 'users_pool_email_canonical_unique',
-          'users_pool_external_id_unique', 'user_identities_pool_issuer_subject_unique', 'users_id_pool_unique',
-        ]));
-        for (const old of ['users_email_lower_unique', 'users_email_canonical_unique', 'users_external_id_unique', 'user_identities_issuer_subject_unique']) {
-          expect(indexes).not.toContain(old);
+        // Per-pool indexes in, under the global ones' names (an old instance
+        // classifies a duplicate by name); no temporary name left behind.
+        const indexes = (await tx`SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = ${namespace}`)
+          .map((r) => [String(r.indexname), String(r.indexdef)] as const);
+        const def = new Map(indexes);
+        for (const [name, key] of [
+          ['users_email_lower_unique', '(pool_id, lower(email))'],
+          ['users_email_canonical_unique', '(pool_id, email_canonical)'],
+          ['users_external_id_unique', '(pool_id, external_id)'],
+          ['user_identities_issuer_subject_unique', '(pool_id, issuer, subject)'],
+        ] as const) {
+          expect(def.get(name)).toContain(key);
         }
+        expect(def.has('users_id_pool_unique')).toBe(true);
+        expect(indexes.filter(([name]) => name.endsWith('_0080') || name.includes('_pool_email') || name.includes('pool_issuer'))).toEqual([]);
 
         // The old app inserts without naming a pool: the default pool, still unique there.
         await tx`INSERT INTO lumibase_users (id, email, email_canonical) VALUES ('carol', 'carol@x.test', 'carol@x.test')`;

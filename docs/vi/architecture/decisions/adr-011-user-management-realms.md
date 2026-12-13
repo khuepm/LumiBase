@@ -1,13 +1,13 @@
 ---
-version: 2
-lastUpdated: 2026-12-13T04:49:52.280Z
+version: 3
+lastUpdated: 2026-12-13T05:12:59.322Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 049ad3826ece6d44
+sourceHash: 8903a12a39b4e9c1
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T04:49:52.280Z
-codeVerifiedHash: 049ad3826ece6d44
+codeVerified: 2026-12-13T05:12:59.322Z
+codeVerifiedHash: 8903a12a39b4e9c1
 codeVerifiedClaims: 24
 ---
 
@@ -161,7 +161,19 @@ ký độc lập trên hai site, thành hai tài khoản với hai mật khẩu.
   (staff), còn `realm: "frontend"` hoặc không có realm thì đọc pool của site.
   Tài khoản thuộc pool không mặc định luôn nhận audience `frontend` và chỉ
   role membership của nó trên site đó; nó không bao giờ thừa hưởng role tổ
-  chức hay quyền bootstrap.
+  chức hay quyền bootstrap. Tự đăng ký công khai (`POST /auth/register`) bỏ
+  qua `realm` và luôn tạo người dùng cuối: trên site có pool thì vào pool
+  của site, nên `realm: "studio"` không bao giờ tạo được tài khoản ở pool
+  staff.
+- **Tài khoản trong pool không bao giờ là staff.** Tài khoản vào pool nào là
+  do role quyết định, với lời mời của admin cũng như với external issuer:
+  role có quyền Studio (hoặc không có role) là staff ở pool mặc định, nên
+  issuer ánh xạ tới role Studio sẽ khớp đúng bản ghi staff hiện có theo
+  `external_id`; chỉ role không có quyền Studio mới đưa tài khoản vào pool
+  của site. Gán role Studio cho tài khoản trong pool, hoặc bật quyền Studio
+  cho role mà một tài khoản trong pool đang giữ, đều bị từ chối với
+  `409 POOLED_ACCOUNT_STUDIO_ROLE` (ở tầng service, trên mọi đường admin ghi
+  role của membership).
 - **Token đơn mục đích gắn với pool.** Token xác minh, đặt lại mật khẩu,
   thử thách MFA và link đăng nhập không mật khẩu mang claim `poolId` khi nằm
   ngoài pool mặc định, và bị từ chối với tài khoản của pool khác. Chúng chỉ
@@ -172,6 +184,17 @@ ký độc lập trên hai site, thành hai tài khoản với hai mật khẩu.
   không thể thay đổi; pool của site không thể đổi khi còn thành viên là
   người dùng cuối của pool khác. Cả ba đều raise `23514`, và admin API trả
   về `409`.
+- **Site đã có người dùng cuối thì không gán pool được.** Gán pool cho site
+  mà thành viên ở pool mặc định có người dùng cuối (role không có quyền
+  Studio, hoặc không có role) bị từ chối với `409 SITE_HAS_END_USERS` kèm số
+  lượng: tài khoản không bao giờ chuyển pool, nên họ sẽ bị khóa ngoài. Hiện
+  chưa có đường migrate; hãy gán pool cho site trước khi nó có người dùng
+  cuối.
+- **Chỉ sau khi rollout xong.** Migration `0080` giữ nguyên tên unique
+  index, nên instance cũ vẫn trả `409` cho địa chỉ đã dùng trong lúc rolling
+  upgrade. Nhưng instance cũ đọc tài khoản không theo pool, và không có gì
+  ghi lại phiên bản app nào còn chạy: chỉ tạo pool và gán pool cho site sau
+  khi mọi instance đã chạy phiên bản này.
 - **Policy theo pool, chỉ chặt hơn.** Một pool có thể đặt quy tắc mật khẩu,
   khóa tài khoản và phiên (`lumibase_identity_pools.policy`). Chúng được gộp
   với policy của instance bằng cách lấy giá trị chặt hơn, nên một pool không

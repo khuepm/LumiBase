@@ -35,7 +35,7 @@ let fake: Fake;
 function fakeDb(): Database {
   const chain = (result: () => unknown[]) => {
     const self: Record<string, unknown> = {};
-    for (const m of ['from', 'where', 'limit', 'orderBy', 'innerJoin']) self[m] = () => self;
+    for (const m of ['from', 'where', 'limit', 'orderBy', 'innerJoin', 'leftJoin']) self[m] = () => self;
     self.then = (ok: (v: unknown[]) => unknown, err?: (e: unknown) => unknown) => Promise.resolve().then(result).then(ok, err);
     return self;
   };
@@ -146,7 +146,7 @@ describe('pools', () => {
 
 describe('PUT /sites/:siteId', () => {
   it('assigns a pool to a site with no stranded members', async () => {
-    fake.selects.push([{ id: 'site-a', poolId: null }], [{ id: 'pool_1' }], [{ n: 0 }]);
+    fake.selects.push([{ id: 'site-a', poolId: null }], [{ id: 'pool_1' }], [{ n: 0 }], [{ n: 0 }]);
     const res = await call('PUT', '/sites/site-a', { poolId: 'pool_1' });
     expect(res.status).toBe(200);
     expect(((await res.json()) as Body).data).toEqual({ siteId: 'site-a', poolId: 'pool_1' });
@@ -160,6 +160,23 @@ describe('PUT /sites/:siteId', () => {
     expect(res.status).toBe(409);
     expect(((await res.json()) as Body).errors![0]).toMatchObject({ code: 'POOL_IN_USE', members: 3 });
     expect(fake.updates).toHaveLength(0);
+  });
+
+  it('answers 409 SITE_HAS_END_USERS with a count when the site already has default-pool end users', async () => {
+    fake.selects.push([{ id: 'site-a', poolId: null }], [{ id: 'pool_1' }], [{ n: 0 }], [{ n: 4 }]);
+    const res = await call('PUT', '/sites/site-a', { poolId: 'pool_1' });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as Body).errors![0]).toMatchObject({ code: 'SITE_HAS_END_USERS', members: 4 });
+    expect(fake.updates).toHaveLength(0);
+    expect(h.audit).toHaveLength(0);
+  });
+
+  it('does not count end users when the site goes back to the default pool', async () => {
+    // Only the stranded-members count is read; no end-user query is queued.
+    fake.selects.push([{ id: 'site-a', poolId: 'pool_1' }], [{ n: 0 }]);
+    const res = await call('PUT', '/sites/site-a', { poolId: null });
+    expect(res.status).toBe(200);
+    expect(fake.updates[0]).toMatchObject({ table: sites, patch: { endUserPoolId: null } });
   });
 
   it('turns the database refusal (member joined meanwhile) into the same 409', async () => {
