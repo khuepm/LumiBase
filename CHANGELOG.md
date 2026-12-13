@@ -12,10 +12,16 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ### Added
 
 - **Bulk account-existence check** (#1183): `POST /api/v1/admin/account-existence/check` tells the bootstrap admin which of up to 1000 addresses belong to a member of the active site. With `LUMIBASE_ACCOUNT_FILTER=true` a per-site Bloom filter answers the misses without an account query (Redis 8 or Redis Stack on Docker, the new `MembershipFilter` Durable Object on Cloudflare); otherwise the database answers. Off by default.
+- **Compose an intent on a site without collections:** the composer used to show an empty **Collection** picker and no explanation. It now opens the create-collection wizard in a side panel first, then returns to the composer with the new collection selected and the typed text kept. Closing the panel leaves a notice with a button to reopen it. Users without the `schema:create` grant get an explanation instead of the form, and loading and failed requests have their own states. Raw JSON mode shows the same notice and fills in a blank `collection`. Strings in English and Vietnamese.
 
 ### Upgrade notes
 
 - Custom Worker entries that wrap `@lumibase/cms/cloudflare` must also re-export `MembershipFilter` when they adopt the new `wrangler.toml` bindings (Durable Object migration `v3`).
+
+### Fixed
+
+- **Email on Cloudflare Workers:** mail went to MailChannels without credentials, which MailChannels refuses, so password resets, invitations and security alerts were never delivered. With a `send_email` binding named `EMAIL`, the Worker now sends through Cloudflare Email Sending, one message per recipient. `LUMIBASE_MAIL_FROM` must use a domain onboarded to Email Sending. Without the binding it still falls back to MailChannels.
+- **Reset links when the Studio has its own origin:** new optional `LUMIBASE_STUDIO_URL` gives the Studio origin for the reset links of accounts that reach beyond one site. `LUMIBASE_PUBLIC_URL` stays on the API origin and remains the fallback when one origin serves both.
 
 ## [2.5.0] - 2026-12-11
 
@@ -132,6 +138,33 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Governed retrieval** stays off until `LUMIBASE_RETRIEVAL_INDEX=true` (needs MeiliSearch, or `LUMIBASE_RETRIEVAL_ENGINE=pgvector` with the `vector` extension). Existing items are indexed on their next write, or at once with `lumibase reindex --retrieval`; the first reconcile embeds again and is charged to the embedding budget. To switch to pgvector later, install the extension and re-run `0076_retrieval_vectors.sql`.
 - **Android app:** v2.5.0 Releases carry no `.apk`/`.aab`; get the app from its own distribution channel.
 - **Contributors:** remove the old submodule with `git submodule deinit -f extensions && rm -rf .git/modules/extensions extensions` (or move it to `../lumibase-extensions`). `pnpm tauri:check`, `pnpm -F @lumibase/shell …` and the Shell check / Release Apps workflows no longer exist.
+
+## [2.4.1] - 2026-12-13
+
+### Version
+- `v2.4.1`
+
+### Date
+- `2026-12-13`
+
+### Highlights
+- Security release for instances that host more than one site. Upgrade from any earlier version; there is no migration.
+
+### Security
+- **Cross-tenant account takeover through password reset ([GHSA-2vp9-4v9v-fgqh](https://github.com/khuepm/lumibase/security/advisories/GHSA-2vp9-4v9v-fgqh), High).** On an instance with several sites, a site's admin could have the reset link of an account from another site built from their own site URL and email template. Reset and verification links are now issued and accepted only for accounts with access to the requesting site. An account that reaches beyond that site gets a built-in email that links to the new Studio page `/reset-password`, never to a site's URL.
+- A password reset or change now signs the account out on every site, not only the one it was made on.
+
+### Fixed
+- When the CMS serves the Studio (Docker), `/accept-invite` answered 404, so the link in an invitation email did not open.
+
+### Upgrade notes
+- **When the CMS serves the Studio itself (Docker image), set `LUMIBASE_PUBLIC_URL`** to that origin. Without it, accounts that belong to several sites, to an organization, or are the bootstrap admin get no reset email, and the server logs a warning.
+- **When the Studio runs on a different origin from the API (for example Cloudflare Pages), do not point `LUMIBASE_PUBLIC_URL` at the Studio.** Unsubscribe and tracking links in member email, Git webhook URLs and the MCP OAuth resource URI are built from it and must stay on the API origin. In this setup 2.4.1 sends no reset email to those accounts; a later release adds `LUMIBASE_STUDIO_URL` for the Studio origin.
+- **On Cloudflare Workers, 2.4.1 delivers no email.** It sends through MailChannels without credentials, and MailChannels refuses the request. A later release sends through Cloudflare Email Sending.
+- Reset links sent to those accounts before the upgrade stop working; request a new one (links expire after one hour anyway).
+
+### Migrations
+- None
 
 ## [2.4.0] - 2026-12-05
 

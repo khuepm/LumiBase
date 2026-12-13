@@ -1,11 +1,11 @@
 ---
-version: 26
-lastUpdated: 2026-12-03T23:10:54.550Z
+version: 28
+lastUpdated: 2026-12-13T04:39:39.221Z
 sourceLang: en
-contentHash: 571cb53132725b3a
-codeVerified: 2026-12-03T23:10:54.550Z
-codeVerifiedHash: 571cb53132725b3a
-codeVerifiedClaims: 156
+contentHash: 1a655232719a1b39
+codeVerified: 2026-12-13T04:39:39.221Z
+codeVerifiedHash: 1a655232719a1b39
+codeVerifiedClaims: 158
 ---
 
 # User Management Best Practices
@@ -242,9 +242,9 @@ Visitor (Next.js)            CMS                              Email
 | `POST /api/v1/auth/register` | public | Creates `subscriber`, `status=invited`. Per-IP rate-limited. Returns generic `202` (no enumeration). A site that sets `auth.registration` to `{ "enabled": false }` answers `403 REGISTRATION_DISABLED` before any other work (#994). |
 | `POST /api/v1/auth/verify-email` | public | Body `{token}` (or `?token=`). Flips `invited`→`active`. Idempotent (`already_verified`). |
 | `POST /api/v1/auth/login` | public | Issues `frontend`/`studio` JWT. Gated on `status='active'`, LoginGuard, anomaly detector. |
-| `POST /api/v1/auth/resend-verification` | public | Body `{email}`. Per-IP rate-limited. Generic `202`; re-emails the activation link only for a not-yet-active, password-based account (lost-email recovery). |
-| `POST /api/v1/auth/forgot-password` | public | Body `{email}`. Per-IP rate-limited. Generic `202` (no enumeration); emails a reset link only for an active, password-based account. |
-| `POST /api/v1/auth/reset-password` | public | Body `{token,password}`. Consumes a stateless `password-reset` token (1h TTL), sets the new password hash, and revokes all refresh tokens. |
+| `POST /api/v1/auth/resend-verification` | public | Body `{email}`. Per-IP rate-limited. Generic `202`; re-emails the activation link only for a not-yet-active, password-based account with access to the requesting site (lost-email recovery). |
+| `POST /api/v1/auth/forgot-password` | public | Body `{email}`. Per-IP rate-limited. Generic `202` (no enumeration); emails a reset link only for an active, password-based account with access to the requesting site (same rules as `/login`). See [Who carries the reset link](#who-carries-the-reset-link). |
+| `POST /api/v1/auth/reset-password` | public | Body `{token,password}`. Consumes a stateless `password-reset` token (1h TTL), checks site access again, sets the new password hash, and revokes all refresh tokens on every site. |
 | `POST /api/v1/auth/accept-invite` | public | Body `{token,password,firstName?,lastName?}`. Consumes the `invite-accept` token from an invite email (7-day TTL), sets the first password and flips a pending invitee `invited`→`active` in one conditional update (single use). Never matches a self-registration or an active account. Returns the admin path so the Studio can link to sign-in. |
 | `POST /api/v1/auth/refresh` | public | Rotates the presented refresh token (cookie or body `{refreshToken}`) → fresh access JWT + rotated refresh token. Reuse of a revoked token revokes the whole family. |
 | `POST /api/v1/auth/logout` | public | Revokes the presented refresh token's family and clears the cookie. Idempotent. |
@@ -361,9 +361,26 @@ POST /auth/reset-password  { token, password }  → sets new password hash
 The reset token is a stateless `password-reset` JWT (same pattern as
 email verification). Trade-off: no per-token revocation and the link stays
 valid for its 1h TTL; rotate `JWT_SECRET` to invalidate all outstanding
-links. A successful reset **revokes all refresh tokens** for the user, so
-existing sessions can no longer be silently renewed (any still-valid access
+links. A successful reset **revokes all refresh tokens** for the user on
+every site (the password is global), so existing sessions can no longer be silently renewed (any still-valid access
 JWT survives only until its short TTL expires).
+
+### Who carries the reset link
+
+The password opens every site the account belongs to, but a site's URL and
+`password_reset` template are edited by that site's admin. So the link depends
+on how far the account reaches:
+
+| Account | Link |
+| --- | --- |
+| No access to the requesting site | No email; same generic `202` |
+| Belongs only to the requesting site | Site link: `${siteUrl}/reset-password?token=…`, site template |
+| Also belongs to another site, is in an organization, or is the bootstrap admin | Instance link: Studio page `${LUMIBASE_STUDIO_URL}/reset-password` (or `${LUMIBASE_PUBLIC_URL}/reset-password`), built-in email |
+
+**Set `LUMIBASE_STUDIO_URL`** to the origin that serves the Studio when it differs
+from the API's; when Studio and the API share one origin, `LUMIBASE_PUBLIC_URL` is
+enough. Without either, accounts in the last row get no reset email and the server
+logs a warning. The link is never built from the request's `Host` or `Origin`.
 
 ## 4d. Silent session renewal (refresh tokens)
 

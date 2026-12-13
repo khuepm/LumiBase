@@ -48,6 +48,10 @@ packages/
    (v2.5.0: #672, #853, #869, #854, #1027) are the release's scope and may merge; every other epic continues on its
    `epic/*` branch. Do not open or merge feature PRs into `main`, and do not title a feature `fix`.
    Policy: `.kiro/steering/release-freeze.md`; CI guard: `release-freeze` workflow.
+10. **No empty dropdowns:** a dropdown/select/menu never renders with no values. Give it a designed
+   empty state (existing design-system styles), an option or action to add the missing values
+   (e.g. "Create organization…" in "Move to…", or an explanation + link while that is not built),
+   and a disabled "No item" entry when the user may not add. Details: `AGENTS.md` → UI rules.
 
 ## Docs i18n — mandatory workflow
 

@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 80
-lastUpdated: 2026-12-12T19:06:19.300Z
+version: 81
+lastUpdated: 2026-12-13T06:21:37.436Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 3621a27751fa991c
+sourceHash: 3fe18bfd2c5bb5ef
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-12T19:06:19.300Z
-codeVerifiedHash: 3621a27751fa991c
+codeVerified: 2026-12-13T06:21:37.436Z
+codeVerifiedHash: 3fe18bfd2c5bb5ef
 codeVerifiedClaims: 856
 ---
 
@@ -172,8 +172,8 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `POST` | `/api/v1/auth/register` | public | Đăng ký subscriber tự phục vụ (generic 202, chống liệt kê tài khoản, giới hạn tốc độ) |
 | `POST` | `/api/v1/auth/verify-email` | public | Kích hoạt tài khoản tự phục vụ từ token gửi qua email |
 | `POST` | `/api/v1/auth/resend-verification` | public | Gửi lại email kích hoạt (generic 202, giới hạn tốc độ) |
-| `POST` | `/api/v1/auth/forgot-password` | public | Gửi email link đặt lại mật khẩu (generic 202, giới hạn tốc độ) |
-| `POST` | `/api/v1/auth/reset-password` | public | Sử dụng token đặt lại, thiết lập mật khẩu mới, thu hồi các refresh token |
+| `POST` | `/api/v1/auth/forgot-password` | public | Gửi email link đặt lại mật khẩu cho tài khoản có quyền truy cập site này (generic 202, giới hạn tốc độ) |
+| `POST` | `/api/v1/auth/reset-password` | public | Sử dụng token đặt lại, thiết lập mật khẩu mới, thu hồi các refresh token trên mọi site |
 | `POST` | `/api/v1/auth/accept-invite` | public | Đặt mật khẩu đầu tiên cho đồng đội được mời từ link trong email mời và kích hoạt tài khoản (dùng một lần) |
 | `POST` | `/api/v1/auth/refresh` | public | Xoay vòng (rotate) refresh token (cookie hoặc body) → access JWT mới + refresh token mới |
 | `POST` | `/api/v1/auth/logout` | public | Thu hồi họ (family) refresh token được xuất trình + xóa cookie |
@@ -192,7 +192,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `PATCH` | `/api/v1/me/passkeys/:id` | bearer | Đổi tên passkey |
 | `DELETE` | `/api/v1/me/passkeys/:id` | bearer | Xóa passkey (mật khẩu); yếu tố thứ hai cuối cùng sẽ thu hồi session và tăng `tokenVersion` |
 | `POST` | `/api/v1/me/passkeys/recovery-codes` | bearer | Tạo lại recovery code (mật khẩu + phiên mở bằng passkey) |
-| `POST` | `/api/v1/me/change-password` | bearer | Xác nhận mật khẩu hiện tại, đặt hash mới, thu hồi refresh token + tăng `tokenVersion` |
+| `POST` | `/api/v1/me/change-password` | bearer | Xác nhận mật khẩu hiện tại, đặt hash mới, thu hồi refresh token trên mọi site + tăng `tokenVersion` |
 | `GET` | `/api/v1/me/sessions` | bearer | Liệt kê các phiên hoạt động của người gọi (live refresh tokens, đã ẩn thông tin nhạy cảm) |
 | `DELETE` | `/api/v1/me/sessions/:id` | bearer | Thu hồi một phiên làm việc của người gọi |
 | `DELETE` | `/api/v1/me/sessions` | bearer | Thu hồi tất cả các phiên làm việc của người gọi; `?scope=others` giữ lại phiên hiện tại |

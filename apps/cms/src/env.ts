@@ -1,5 +1,6 @@
 import type { Database } from '@lumibase/database';
 import type { RuntimeContext } from '@lumibase/runtime';
+import type { CloudflareSendEmailBinding } from './services/email/transport';
 
 /**
  * Cloudflare Worker bindings. Configure in `wrangler.toml`.
@@ -92,6 +93,20 @@ export interface Bindings {
   LUMIBASE_MAIL_ENABLED?: string;
   /** Comma-separated cc list for security notifications (legacy name kept). */
   LUMIBASE_SECURITY_RECIPIENTS?: string;
+  /**
+   * Cloudflare Email Sending binding (`[[send_email]] name = "EMAIL"`). When
+   * present on the Workers runtime, all mail goes through it instead of
+   * MailChannels; `LUMIBASE_MAIL_FROM` must use a domain onboarded to Email
+   * Sending.
+   */
+  EMAIL?: CloudflareSendEmailBinding;
+  /**
+   * Public origin of Studio (e.g. `https://studio.example.com`), where links to
+   * Studio pages in email point (instance password reset). Set it when Studio
+   * is served from a different origin than the API; otherwise
+   * `LUMIBASE_PUBLIC_URL` is used.
+   */
+  LUMIBASE_STUDIO_URL?: string;
   // ── Web Push / VAPID (push-noti feature) ────────────────────────────────
   /** VAPID application server public key (base64url, raw 65-byte P-256 point). */
   VAPID_PUBLIC_KEY?: string;

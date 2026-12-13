@@ -71,6 +71,23 @@ legacyRouter.use('*', withDeprecation({
 }))
 ```
 
+## UI rules (Studio and any other frontend)
+
+### No empty dropdowns
+A dropdown, select, combobox or menu must never open (or render) with no values.
+Before shipping one, design what it shows when its list is empty:
+
+- **Designed empty state.** Use the existing design system classes (muted text,
+  the same `input`/`button` styles); never a bare placeholder over nothing.
+- **A way to add the missing values.** Offer an option or action that creates
+  what is missing (for example "Create organization…" in "Move to…"), or, when
+  that is not built yet, a short explanation with a link to how to add one.
+- **No permission to add →** show a disabled **"No item"** entry inside the
+  menu, with a hint saying why, instead of an empty list.
+
+Example: the site "Move to…" control in `apps/studio/src/modules/organization/page.tsx`
+(`TransferSite`). Cover each empty case with a test.
+
 ## Docs
 
 - Edits under `docs/en/` or `docs/vi/` must update the other locale in the same PR when a counterpart exists (or create one); prefer over-syncing, then re-stamp the pair with `scripts/docs-i18n/stamp-pair.mjs`. Full checklist: `.kiro/steering/definition-of-done.md` §4a.

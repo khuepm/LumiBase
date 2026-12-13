@@ -12,6 +12,7 @@ import { cn } from '@/lib/cn';
 import { usePermissions } from '@/lib/use-permissions';
 import { DashboardWidget as WidgetFrame } from '@/components/dashboard-widget';
 import { addWidget, cellAt, moveWidget, removeWidget, resizeWidget } from './layout-engine';
+import { useExtensionUpdates } from '@/lib/extension-loader';
 import { availableWidgets, widgetDefinition } from './widgets';
 
 /**
@@ -41,6 +42,8 @@ const SOURCE_LABEL: Record<DashboardLayoutSource, string> = {
 };
 
 export function HomeDashboardPage() {
+  // Extension widgets in a saved layout render once their extension has loaded.
+  useExtensionUpdates();
   const client = getApiClient();
   const queryClient = useQueryClient();
   const perms = usePermissions();
@@ -172,6 +175,8 @@ export function HomeDashboardPage() {
 }
 
 function WidgetPicker({ onPick }: { onPick: (type: string) => void }) {
+  // Extension panels join the list once their load finishes.
+  useExtensionUpdates();
   return (
     <div className="grid grid-cols-1 gap-2 rounded-lg border bg-background p-3 sm:grid-cols-3" role="menu" aria-label="Add widget">
       {availableWidgets().map((w) => (
