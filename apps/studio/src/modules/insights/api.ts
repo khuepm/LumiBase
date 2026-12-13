@@ -1,5 +1,4 @@
-import { getActiveSite, getActiveToken } from '@/lib/api';
-import { getApiBaseUrl } from '@/lib/api-base';
+import { studioFetch } from '@/lib/api';
 import type { GridPosition, PanelQuery, PanelResult, PanelType } from '@lumibase/contracts';
 
 /**
@@ -8,14 +7,10 @@ import type { GridPosition, PanelQuery, PanelResult, PanelType } from '@lumibase
  */
 
 async function rawFetch(path: string, init?: RequestInit): Promise<{ ok: boolean; status: number; json: Record<string, unknown> }> {
-  const token = getActiveToken();
-  const site = getActiveSite();
-  const res = await fetch(`${getApiBaseUrl()}${path}`, {
+  const res = await studioFetch(path, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(site ? { 'X-Lumi-Site': site } : {}),
       ...(init?.headers ?? {}),
     },
   });

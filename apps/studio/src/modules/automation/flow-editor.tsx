@@ -44,7 +44,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { AUTH_EVENT_TYPES } from '@lumibase/contracts/platform';
-import { getActiveToken, getActiveSite } from '@/lib/api';
+import { studioFetch } from '@/lib/api';
 import { flowNodeTypes } from './flow-node-types';
 import { RunHistoryPanel, type FlowRunDetail } from './run-history-panel';
 
@@ -92,12 +92,10 @@ const OP_PRESENTATION: Record<string, { label: string; icon: typeof Globe; color
 };
 
 function flowsApi(path: string, init?: RequestInit) {
-  return fetch(`/api/v1/flows${path}`, {
+  return studioFetch(`/api/v1/flows${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${getActiveToken()}`,
-      'X-Lumi-Site': getActiveSite(),
       ...(init?.headers ?? {}),
     },
   }).then(async (r) => {

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Globe, Trash2, Users } from 'lucide-react';
-import { getActiveSite, getActiveToken } from '@/lib/api';
+import { studioFetch } from '@/lib/api';
 import { deleteBookmark, type ViewPreset } from './api';
 
 /**
@@ -12,14 +12,7 @@ import { deleteBookmark, type ViewPreset } from './api';
  */
 
 async function listAllPresets(): Promise<ViewPreset[]> {
-  const token = getActiveToken();
-  const site = getActiveSite();
-  const res = await fetch('/api/v1/presets', {
-    headers: {
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(site ? { 'X-Lumi-Site': site } : {}),
-    },
-  });
+  const res = await studioFetch('/api/v1/presets');
   const body = (await res.json().catch(() => ({}))) as { data?: ViewPreset[] };
   return body.data ?? [];
 }

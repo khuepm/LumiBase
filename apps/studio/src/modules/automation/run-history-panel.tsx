@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { AlertCircle, CheckCircle2, Loader2, XCircle } from 'lucide-react';
 import { useState } from 'react';
-import { getActiveToken, getActiveSite } from '@/lib/api';
+import { studioFetch } from '@/lib/api';
 
 /**
  * Run history panel (visual-flow-builder Req 6).
@@ -26,12 +26,7 @@ export interface FlowRunDetail extends FlowRunSummary {
 }
 
 function runsApi<T>(path: string): Promise<T> {
-  return fetch(`/api/v1/flows${path}`, {
-    headers: {
-      Authorization: `Bearer ${getActiveToken()}`,
-      'X-Lumi-Site': getActiveSite(),
-    },
-  }).then(async (r) => {
+  return studioFetch(`/api/v1/flows${path}`).then(async (r) => {
     if (!r.ok) throw new Error(`Flows API error: ${r.status}`);
     return ((await r.json()) as { data: T }).data;
   });
