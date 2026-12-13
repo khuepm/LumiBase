@@ -15,6 +15,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ### Fixed
 
+- **Turning on TOTP in Studio (#1191):** the confirm step shows progress and accepts one submit; errors appear next to the code field; an expired or replaced setup returns to the password step; leaving the page while recovery codes are unsaved asks first. `POST /me/tfa/confirm` now checks the code against the pending secret it stores (a session alone could previously enable 2FA with a secret of its choosing), and answers `409 SETUP_SUPERSEDED` when another setup replaced this one (`410 SETUP_EXPIRED` and `400` otherwise, as before).
+
 - **Email on Cloudflare Workers:** mail went to MailChannels without credentials, which MailChannels refuses, so password resets, invitations and security alerts were never delivered. With a `send_email` binding named `EMAIL`, the Worker now sends through Cloudflare Email Sending, one message per recipient. `LUMIBASE_MAIL_FROM` must use a domain onboarded to Email Sending. Without the binding it still falls back to MailChannels.
 - **Reset links when the Studio has its own origin:** new optional `LUMIBASE_STUDIO_URL` gives the Studio origin for the reset links of accounts that reach beyond one site. `LUMIBASE_PUBLIC_URL` stays on the API origin and remains the fallback when one origin serves both.
 
