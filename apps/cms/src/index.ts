@@ -41,6 +41,7 @@ import { securityHistoryRouter } from './modules/security-history/routes';
 import { passkeyAuthRouter, passkeyMeRouter } from './routes/passkeys';
 import { accountDeletionRouter } from './routes/account-deletion';
 import { adminSecurityRouter } from './routes/admin-security';
+import { adminAccountExistenceRouter } from './routes/admin-account-existence';
 import { adminEmailIdentityRouter } from './routes/admin-email-identity';
 import { adminPasswordPolicyRouter } from './routes/admin-password-policy';
 import { adminAuthIssuersRouter } from './routes/admin-auth-issuers';
@@ -456,6 +457,8 @@ api.route('/admin', adminRouter);
 api.route('/admin/security', adminSecurityRouter);
 // Email identity policy (#794): instance mode (bootstrap admin) + per-site strict.
 api.route('/admin/email-identity', adminEmailIdentityRouter);
+// Bulk account-existence check (#1183): bootstrap admin only.
+api.route('/admin/account-existence', adminAccountExistenceRouter);
 api.route('/admin/password-policy', adminPasswordPolicyRouter);
 // Admin Encryption surface (regulated-content-readiness task 3.4; Req 3.5).
 // Sibling to `/admin/security`, also under `withAuth` with an in-router

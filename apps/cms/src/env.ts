@@ -248,6 +248,14 @@ export interface Bindings {
   LUMIBASE_MAX_JSON_BODY?: string;
   /** Sync flow run ceiling in ms when no queue worker (default 30000). */
   LUMIBASE_FLOW_SYNC_TIMEOUT?: string;
+  /** `true` keeps a Bloom filter of each site's account emails for bulk existence checks (#1183). Default off. */
+  LUMIBASE_ACCOUNT_FILTER?: string;
+  /** Most members one site's account filter is sized for (default 10000000; about 12 MB at 1%). */
+  LUMIBASE_ACCOUNT_FILTER_CAPACITY?: string;
+  /** Target false-positive rate of the account filter, between 0 and 1 (default 0.01). */
+  LUMIBASE_ACCOUNT_FILTER_ERROR_RATE?: string;
+  /** Hours between full rebuilds of a site's account filter (default 24). */
+  LUMIBASE_ACCOUNT_FILTER_REBUILD_HOURS?: string;
   /** Max items per bulk() batch (default 500). */
   LUMIBASE_BULK_MAX?: string;
   /** Set to 'true' to disable the general API rate limiter (CWE-400). */

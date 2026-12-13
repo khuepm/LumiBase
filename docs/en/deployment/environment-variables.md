@@ -1,11 +1,11 @@
 ---
-version: 45
-lastUpdated: 2026-12-13T06:55:41.366Z
+version: 46
+lastUpdated: 2026-12-13T13:17:41.221Z
 sourceLang: en
-contentHash: 487f8e82bc9d90d7
-codeVerified: 2026-12-13T06:55:41.366Z
-codeVerifiedHash: 487f8e82bc9d90d7
-codeVerifiedClaims: 146
+contentHash: 4b12c881217664ad
+codeVerified: 2026-12-13T13:17:41.221Z
+codeVerifiedHash: 4b12c881217664ad
+codeVerifiedClaims: 154
 ---
 
 # Environment Variables Reference
@@ -145,6 +145,10 @@ For Cloudflare Workers, use the `HYPERDRIVE` binding (see [Cloudflare Bindings](
 | `CACHE_TTL_SCHEMA` | ✗ | Schema cache TTL in seconds (default: `60`) |
 | `CACHE_TTL_PERMISSIONS` | ✗ | Permission cache TTL in seconds (default: `300`) |
 | `CACHE_TTL_SETTINGS` | ✗ | Settings cache TTL in seconds (default: `60`) |
+| `LUMIBASE_ACCOUNT_FILTER` | ✗ | `true` keeps a per-site [account filter](../features/caching.md#account-filter) for bulk existence checks (default: off). Docker needs Redis 8 or Redis Stack |
+| `LUMIBASE_ACCOUNT_FILTER_CAPACITY` | ✗ | Most members one site's filter is sized for (default: `10000000`, about 12 MB at 1%) |
+| `LUMIBASE_ACCOUNT_FILTER_ERROR_RATE` | ✗ | Target false-positive rate, between 0 and 1 (default: `0.01`) |
+| `LUMIBASE_ACCOUNT_FILTER_REBUILD_HOURS` | ✗ | Hours between full rebuilds of a site's filter (default: `24`) |
 
 ---
 
@@ -411,6 +415,7 @@ Configure these in `apps/cms/wrangler.toml` (not environment variables):
 | `CONFIG_CACHE` | KV Namespace | Schema, permission, and settings cache |
 | `MEDIA` | R2 Bucket | Media/file object storage |
 | `SITE_ROOM` | Durable Object | Per-site WebSocket coordination (realtime) |
+| `MEMBERSHIP_FILTER` | Durable Object (optional) | Bits of the account filter; idle unless `LUMIBASE_ACCOUNT_FILTER=true` |
 | `AI` | Workers AI | Workers AI binding for `workers-ai` LLM provider |
 
 ```toml

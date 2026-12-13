@@ -1,11 +1,11 @@
 ---
-version: 81
-lastUpdated: 2026-12-12T19:54:44.589Z
+version: 82
+lastUpdated: 2026-12-13T13:17:34.412Z
 sourceLang: en
-contentHash: 7700b17f39a88b95
-codeVerified: 2026-12-12T19:54:44.589Z
-codeVerifiedHash: 7700b17f39a88b95
-codeVerifiedClaims: 854
+contentHash: 1b96bb2214c4340f
+codeVerified: 2026-12-13T13:17:34.412Z
+codeVerifiedHash: 1b96bb2214c4340f
+codeVerifiedClaims: 856
 ---
 
 # Hono API Specification — LumiBase
@@ -466,6 +466,33 @@ Every applied change writes an audit event (`email_identity_mode_changed` /
 - `POST /api/v1/admin/security/unlock-user`, `/admin/security/recover` and
   `/admin/security/forgot-path` resolve the account under the instance mode in
   the same way as login.
+
+### Account existence check
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `POST` | `/api/v1/admin/account-existence/check` | bootstrap admin | Which of 1 to 1000 addresses belong to a member of the active site — body `{ emails: string[] }` |
+
+```jsonc
+// POST /api/v1/admin/account-existence/check  { "emails": ["a@example.com", "b@example.com"] }  →  200
+{ "data": [{ "email": "a@example.com", "exists": true },
+           { "email": "b@example.com", "exists": false }],
+  "meta": { "source": "filter" } }
+```
+
+- Results keep the request order. Addresses are matched under the instance's
+  email identity mode, and deleted accounts count as absent. Accounts that
+  belong only to other sites are reported as absent.
+- `exists: false` does not mean the address is free to register: a deleted
+  account keeps its address, and so does an account on another site.
+- `meta.source` is `filter` when the [account filter](../features/caching.md#account-filter)
+  answered the misses, and `database` when every address was looked up.
+- The answer reveals who has an account, so only the bootstrap admin signed in
+  as a user may call it, never an API key (`403 FORBIDDEN`). It allows 60
+  requests per minute (`429 RATE_LIMITED`) and refuses with
+  `503 RATE_LIMIT_UNAVAILABLE` when the limiter is down.
+- Each call writes an `account_existence_checked` audit event with counts, not
+  addresses.
 
 ### External JWT authentication
 

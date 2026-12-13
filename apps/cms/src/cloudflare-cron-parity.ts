@@ -23,6 +23,7 @@ import type { SiteScope } from './platform/site-scope';
  * - `reconcileBackendTemplateInstallations`: idempotent effects, conditional
  *   `effects_completed_at` mark (epic #900 review).
  * - `sweepCoEditRetention`: each document under its row lock, re-checked (#854).
+ * - `sweepAccountFilters`: per-site rebuild lease, idempotent adds (#1183).
  *
  * Cadence differs from Docker where Workers cannot match it: the shortest
  * Cron Trigger is one minute (Docker polls deployments and CDC every 30s), and
@@ -195,12 +196,22 @@ const coeditRetention: Sweep = async ({ db, scope }) => {
   return sweepCoEditRetention({ db, scope });
 };
 
+/**
+ * Per-site account filters (#1183). Docker runs it hourly at :37. Overlap is
+ * safe: one rebuild per site holds the lease, and adds are idempotent.
+ */
+const accountFilter: Sweep = async ({ db, runtime, env, scope }) => {
+  const { sweepAccountFilters } = await import('./modules/account-filter/sweep');
+  return sweepAccountFilters({ db, runtime, env, scope });
+};
+
 /** Sweeps Docker runs hourly. */
 export const HOURLY_SWEEPS: Record<string, Sweep> = {
   'retention-sweep': retention,
   'revision-retention': revisionRetention,
   'upload-expiry': uploadExpiry,
   'coedit-retention': coeditRetention,
+  'account-filter': accountFilter,
 };
 
 /**

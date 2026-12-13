@@ -194,6 +194,8 @@ export class AccessImportService {
     private readonly deps: {
       db: Database;
       siteId: string;
+      /** Called with the bound users after the import has committed (account filter, #1183). */
+      onMembers?: (userIds: string[]) => Promise<void>;
     },
   ) {}
 
@@ -251,6 +253,7 @@ export class AccessImportService {
     } else {
       await run(this.deps.db);
     }
+    await this.deps.onMembers?.(manifest.bindings.userRoles.filter((b) => b.primary).map((b) => b.userId));
 
     return {
       ...dryRun,

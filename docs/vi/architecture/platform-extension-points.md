@@ -1,13 +1,13 @@
 ---
-version: 8
-lastUpdated: 2026-12-12T20:11:23.892Z
+version: 9
+lastUpdated: 2026-12-13T13:17:39.033Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 43f91a1a8a2cec1e
+sourceHash: 4b490c12033661f3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-12T20:11:23.892Z
-codeVerifiedHash: 43f91a1a8a2cec1e
+codeVerified: 2026-12-13T13:17:39.033Z
+codeVerifiedHash: 4b490c12033661f3
 codeVerifiedClaims: 66
 ---
 
@@ -83,7 +83,7 @@ Quy tắc:
 | Export | Nội dung |
 |---|---|
 | `@lumibase/cms/app` | Ứng dụng Hono |
-| `@lumibase/cms/cloudflare` | Handler Workers (`fetch`, `scheduled`, `queue`) cùng hai lớp Durable Object `SiteRoom` và `PageviewCounter` |
+| `@lumibase/cms/cloudflare` | Handler Workers (`fetch`, `scheduled`, `queue`) cùng các lớp Durable Object `SiteRoom`, `PageviewCounter` và `MembershipFilter` |
 | `@lumibase/cms/node` | `startNodeServer()` — import không khởi động gì cả |
 | `@lumibase/cms/platform` | Registry và các helper theo request |
 
@@ -94,14 +94,17 @@ Trỏ `main` trong `wrangler.toml` của bạn tới một file như dưới đ�
 của Worker.
 
 ```ts
-import handler, { PageviewCounter, SiteRoom } from '@lumibase/cms/cloudflare';
+import handler, { MembershipFilter, PageviewCounter, SiteRoom } from '@lumibase/cms/cloudflare';
 import { registerPlatformSeams } from '@lumibase/cms/platform';
 
 registerPlatformSeams({ entitlements: myResolver });
 
 export default handler;
-export { PageviewCounter, SiteRoom };
+export { MembershipFilter, PageviewCounter, SiteRoom };
 ```
+
+Hãy export lại mọi lớp Durable Object mà `wrangler.toml` của bạn bind. Nếu chép
+khối binding mới hơn mà không thêm lớp tương ứng ở đây thì deploy sẽ lỗi.
 
 Phạm vi module chạy một lần cho mỗi isolate, trước request đầu tiên.
 

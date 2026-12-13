@@ -73,6 +73,12 @@ class_name = "SiteRoom"
 name = "PAGEVIEW_COUNTER"
 class_name = "PageviewCounter"
 
+# Bloom filter bits for the per-site account filter (#1183). Idle unless
+# LUMIBASE_ACCOUNT_FILTER = "true".
+[[durable_objects.bindings]]
+name = "MEMBERSHIP_FILTER"
+class_name = "MembershipFilter"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["SiteRoom"]
@@ -82,6 +88,10 @@ new_sqlite_classes = ["SiteRoom"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["PageviewCounter"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["MembershipFilter"]
 
 # ─── Cron Triggers ────────────────────────────────────────────────────────────
 # Audit-log retention rotation (admin-setup-wizard task 11.4; Req 15.5;
@@ -268,6 +278,10 @@ class_name = "SiteRoom"
 name = "PAGEVIEW_COUNTER"
 class_name = "PageviewCounter"
 
+[[env.staging.durable_objects.bindings]]
+name = "MEMBERSHIP_FILTER"
+class_name = "MembershipFilter"
+
 [[env.staging.migrations]]
 tag = "v1"
 new_sqlite_classes = ["SiteRoom"]
@@ -275,6 +289,10 @@ new_sqlite_classes = ["SiteRoom"]
 [[env.staging.migrations]]
 tag = "v2"
 new_sqlite_classes = ["PageviewCounter"]
+
+[[env.staging.migrations]]
+tag = "v3"
+new_sqlite_classes = ["MembershipFilter"]
 
 # [[env.staging.hyperdrive]]
 # binding = "HYPERDRIVE"
@@ -440,6 +458,10 @@ class_name = "SiteRoom"
 name = "PAGEVIEW_COUNTER"
 class_name = "PageviewCounter"
 
+[[env.production.durable_objects.bindings]]
+name = "MEMBERSHIP_FILTER"
+class_name = "MembershipFilter"
+
 [[env.production.migrations]]
 tag = "v1"
 new_sqlite_classes = ["SiteRoom"]
@@ -447,6 +469,10 @@ new_sqlite_classes = ["SiteRoom"]
 [[env.production.migrations]]
 tag = "v2"
 new_sqlite_classes = ["PageviewCounter"]
+
+[[env.production.migrations]]
+tag = "v3"
+new_sqlite_classes = ["MembershipFilter"]
 
 [[env.production.hyperdrive]]
 binding = "HYPERDRIVE"
@@ -591,6 +617,10 @@ class_name = "SiteRoom"
 name = "PAGEVIEW_COUNTER"
 class_name = "PageviewCounter"
 
+[[env.dev.durable_objects.bindings]]
+name = "MEMBERSHIP_FILTER"
+class_name = "MembershipFilter"
+
 [[env.dev.migrations]]
 tag = "v1"
 new_sqlite_classes = ["SiteRoom"]
@@ -598,6 +628,10 @@ new_sqlite_classes = ["SiteRoom"]
 [[env.dev.migrations]]
 tag = "v2"
 new_sqlite_classes = ["PageviewCounter"]
+
+[[env.dev.migrations]]
+tag = "v3"
+new_sqlite_classes = ["MembershipFilter"]
 
 
 [[env.dev.queues.producers]]
@@ -716,6 +750,10 @@ class_name = "SiteRoom"
 name = "PAGEVIEW_COUNTER"
 class_name = "PageviewCounter"
 
+[[env.demo.durable_objects.bindings]]
+name = "MEMBERSHIP_FILTER"
+class_name = "MembershipFilter"
+
 [[env.demo.migrations]]
 tag = "v1"
 new_sqlite_classes = ["SiteRoom"]
@@ -723,6 +761,10 @@ new_sqlite_classes = ["SiteRoom"]
 [[env.demo.migrations]]
 tag = "v2"
 new_sqlite_classes = ["PageviewCounter"]
+
+[[env.demo.migrations]]
+tag = "v3"
+new_sqlite_classes = ["MembershipFilter"]
 
 
 [[env.demo.queues.producers]]

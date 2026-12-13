@@ -205,6 +205,7 @@ async function main() {
   let revisionRetentionTask: ScheduledTask | undefined;
   let uploadExpiryTask: ScheduledTask | undefined;
   let coeditRetentionTask: ScheduledTask | undefined;
+  let accountFilterTask: ScheduledTask | undefined;
   let videoSweepTask: ScheduledTask | undefined;
   let malwareScanSweepTask: ScheduledTask | undefined;
   let deploymentPollTask: ScheduledTask | undefined;
@@ -802,6 +803,31 @@ async function main() {
     ),
   );
 
+  // Per-site account filters (#1183): builds, rebuilds and syncs them. Hourly at
+  // :37; returns at once unless LUMIBASE_ACCOUNT_FILTER=true.
+  const { sweepAccountFilters } = await import('./modules/account-filter/sweep');
+  accountFilterTask = cron.schedule(
+    '37 * * * *',
+    leaderLockedCallback(
+      'account-filter',
+      3_300_000,
+      async () => {
+        await perDatabase('account-filter', (pass) =>
+          sweepAccountFilters({ db: pass.db, runtime, env: process.env, scope: pass.scope }),
+        )
+          .then((summaries) => {
+            for (const summary of summaries) {
+              if (summary.rebuilt > 0 || summary.failed > 0) console.log('[account-filter] pass', JSON.stringify(summary));
+            }
+          })
+          .catch((err) => {
+            console.error('[account-filter] failed', formatSafeError(err));
+          });
+      },
+      lockOpts,
+    ),
+  );
+
   // ── Reconciler goal dispatch (#455) ─────────────────────────────────────
   //
   // The reconciler creates goals; this tick is what turns them into runs. Before
@@ -1102,6 +1128,7 @@ async function main() {
     revisionRetentionTask?.stop();
     uploadExpiryTask?.stop();
     coeditRetentionTask?.stop();
+    accountFilterTask?.stop();
     videoSweepTask?.stop();
     malwareScanSweepTask?.stop();
     deploymentPollTask?.stop();
