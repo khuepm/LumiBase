@@ -20,6 +20,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ### Security
 
+- **Minimum `JWT_SECRET` length in production (Node/Docker):** a production start now fails when `JWT_SECRET` is shorter than 32 characters, the floor HS256 needs (RFC 7518 §3.2) and the one `lumibase security check` already reports as `jwt-secret-short`. The Docker entrypoint applies the same rule before migrations run. **Upgrade note:** if your secret is shorter, set a new one (`openssl rand -base64 48`) before upgrading; this signs every user out. Cloudflare Workers and non-production starts are not checked.
 - **Signed release assets:** the SBOMs attached to a GitHub Release now come with a Sigstore bundle each (`*.sigstore.json`, keyless cosign, same workflow identity as the image) and a SLSA build provenance file (`lumibase-<tag>.intoto.jsonl`). Verify with `cosign verify-blob --bundle` or `gh attestation verify <file> --repo khuepm/LumiBase`. Applies from the next release.
 - **`minimatch` advisory (dev-only):** the `minimatch@10` override rises from `^11.0.9` to `^11.0.10`, which removes the `11.0.9` copies reached only through ESLint ([GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w)). No runtime change.
 
