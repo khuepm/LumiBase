@@ -82,9 +82,10 @@ that was already connected shows "You're offline" on its start screen and
 retries once when the network is back. **Change server** is disabled while
 offline, so a dropped connection never wipes the saved server or the session.
 
-Inside a host only, `src/lib/shell-fetch.ts` routes root-relative
+Inside a host, `src/lib/shell-fetch.ts` routes root-relative
 `fetch('/api/…')` calls to the chosen server, because several Studio call sites
-still build same-origin URLs. New code must still use `getApiBaseUrl()` (C2);
+still build same-origin URLs. The same shim runs in a browser when the CMS is on
+another origin than the page (the standalone Studio built with `VITE_API_URL`). New code must still use `getApiBaseUrl()` (C2);
 the shim is a safety net.
 
 ## Not available inside a host

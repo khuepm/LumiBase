@@ -6,7 +6,7 @@ import './index.css';
 import { applyDocumentLanguage } from './lib/text-direction';
 import { readStoredUiLanguage } from './lib/ui-language';
 import { createResilientQueryClient } from './lib/request-resilience';
-import { isDesktopShell } from './lib/shell';
+import { installShellApiFetch } from './lib/shell-fetch';
 
 // Set `<html lang dir>` before the first paint so an RTL user does not see the
 // loading screen flash left-to-right (#761). `initI18n` keeps it in sync after.
@@ -33,15 +33,8 @@ function render() {
   );
 }
 
-// Desktop/mobile shell only: route root-relative `/api/…` calls to the server
-// chosen in onboarding (the page itself is served from `tauri://localhost`).
-// Installed before the first render so no request slips past it; a separate
-// chunk so browsers never download it.
-if (isDesktopShell()) {
-  void import('./lib/shell-fetch')
-    .then((m) => m.installShellApiFetch())
-    .catch(() => undefined)
-    .finally(render);
-} else {
-  render();
-}
+// Route root-relative `/api/…` calls to the CMS when it is on another origin
+// (desktop shell, standalone Studio on Pages). Installed before the first
+// render so no request slips past it.
+installShellApiFetch();
+render();
