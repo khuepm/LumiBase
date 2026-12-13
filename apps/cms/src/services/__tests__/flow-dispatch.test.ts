@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import type { Database } from '@lumibase/database';
 import {
   FLOW_EVENTS_QUEUE,
+  dispatchAuthEvent,
   dispatchItemEvent,
   findActiveEventFlows,
   processFlowEventJob,
@@ -124,6 +125,29 @@ describe('dispatchItemEvent (Req 1.1, 7.3)', () => {
     await dispatchItemEvent({ db, siteId: 's1', queue }, EVENT);
     expect(select).not.toHaveBeenCalled();
     expect(enqueue).not.toHaveBeenCalled();
+  });
+});
+
+describe('auth events', () => {
+  const created = { type: 'user.created' as const, userId: 'u1', method: 'password' as const };
+
+  it('runs only the flows that name the event, with the event as input', async () => {
+    const { db } = makeDb([flow('f1', { authEvent: 'user.created' }), flow('f2', { authEvent: ['user.login'] }), flow('f3', {})]);
+    const { queue, enqueued } = makeQueue();
+    await dispatchAuthEvent({ db, siteId: 's1', queue }, created);
+    expect(enqueued.map((j) => j.data)).toEqual([{ siteId: 's1', flowId: 'f1', input: { event: created } }]);
+  });
+
+  it('a flow that names an auth event never runs on an item mutation', async () => {
+    const { db } = makeDb([flow('f1', { authEvent: 'user.created' })]);
+    expect(await findActiveEventFlows(db, 's1', 'posts', 'create')).toEqual([]);
+  });
+
+  it('never throws when the queue is down', async () => {
+    const { db } = makeDb([flow('f1', { authEvent: 'user.created' })]);
+    const { queue, enqueue } = makeQueue();
+    enqueue.mockRejectedValue(new Error('queue down'));
+    await expect(dispatchAuthEvent({ db, siteId: 's1', queue }, created)).resolves.toBeUndefined();
   });
 });
 

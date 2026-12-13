@@ -21,7 +21,7 @@
 
 import { refreshTokens, type Database } from '@lumibase/database';
 import { and, eq, gt, inArray, isNull, lt, min, ne, or } from 'drizzle-orm';
-import { refreshTtlFor, ttlToSeconds } from './token-audience';
+import { TOKEN_AUDIENCE, refreshTtlFor, ttlToSeconds } from './token-audience';
 
 /** Entropy of the raw refresh secret. 32 bytes = 256 bits. */
 const TOKEN_BYTES = 32;
@@ -127,6 +127,11 @@ interface IssueArgs {
    * copied on every rotation so `/refresh` can keep `tfaVerified`.
    */
   amr?: readonly string[] | null;
+  /**
+   * Upper bound on the lifetime, seconds (#1202: an identity pool's session
+   * policy). Only ever shortens the instance lifetime.
+   */
+  maxTtlSeconds?: number;
 }
 
 /**
@@ -168,7 +173,8 @@ export async function issueRefreshToken(
   const token = newSecret();
   const tokenHash = await hashRefreshToken(token);
   const familyId = args.familyId ?? crypto.randomUUID();
-  const ttlSeconds = ttlToSeconds(refreshTtlFor(args.audience, env));
+  const instanceTtl = ttlToSeconds(refreshTtlFor(args.audience, env));
+  const ttlSeconds = args.maxTtlSeconds !== undefined ? Math.min(instanceTtl, args.maxTtlSeconds) : instanceTtl;
   const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
 
   const [row] = await db
@@ -235,7 +241,17 @@ export type RefreshOutcome =
  */
 export async function rotateRefreshToken(
   db: Database,
-  args: { rawToken: string; siteId: string; ip?: string | null; userAgent?: string | null },
+  args: {
+    rawToken: string;
+    siteId: string;
+    ip?: string | null;
+    userAgent?: string | null;
+    /**
+     * Lifetime cap for the successor of a FRONTEND token (#1202: the session
+     * policy of the site's identity pool). Studio tokens keep the instance TTL.
+     */
+    frontendMaxTtlSeconds?: number;
+  },
   env: RefreshTtlEnv | undefined,
 ): Promise<RefreshOutcome> {
   const tokenHash = await hashRefreshToken(args.rawToken);
@@ -293,6 +309,9 @@ export async function rotateRefreshToken(
         ip: args.ip,
         userAgent: args.userAgent,
         amr: row.amr ?? null,
+        ...(args.frontendMaxTtlSeconds !== undefined && row.audience === TOKEN_AUDIENCE.frontend
+          ? { maxTtlSeconds: args.frontendMaxTtlSeconds }
+          : {}),
       },
       env,
     );
@@ -312,6 +331,31 @@ export async function rotateRefreshToken(
       amr: normalizeAmr(row.amr),
     } as const;
   });
+}
+
+/**
+ * Who a presented refresh token belongs to, without consuming it. Only for a
+ * check that must run before the rotation; {@link rotateRefreshToken} is what
+ * decides whether the token is good.
+ */
+export async function peekRefreshToken(
+  db: Database,
+  rawToken: string,
+  siteId: string,
+): Promise<{ userId: string; amr: string[] | null } | null> {
+  const [row] = await db
+    .select({ userId: refreshTokens.userId, amr: refreshTokens.amr })
+    .from(refreshTokens)
+    .where(
+      and(
+        eq(refreshTokens.tokenHash, await hashRefreshToken(rawToken)),
+        eq(refreshTokens.siteId, siteId),
+        isNull(refreshTokens.revokedAt),
+        gt(refreshTokens.expiresAt, new Date()),
+      ),
+    )
+    .limit(1);
+  return row ? { userId: row.userId, amr: normalizeAmr(row.amr) } : null;
 }
 
 export interface SteppedUpFamily {
@@ -422,8 +466,26 @@ export async function revokeRefreshToken(
 }
 
 /**
- * Revoke every active refresh token for a user on a site — e.g. after a
- * password reset, so existing sessions cannot be silently renewed.
+ * Revoke every active refresh token for a user on EVERY site.
+ *
+ * For events that change the instance-global credential (password reset or
+ * change). `tokenVersion` only kills access JWTs: `/auth/refresh` signs the new
+ * one with the current version, so a refresh token left alive on another site
+ * would carry a stolen session past the password change.
+ *
+ * @param systemDb cross-site write: pass `systemDbFor(c)`.
+ */
+export async function revokeAllRefreshTokensEverywhere(systemDb: Database, userId: string): Promise<void> {
+  await systemDb
+    .update(refreshTokens)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(refreshTokens.userId, userId), isNull(refreshTokens.revokedAt)));
+}
+
+/**
+ * Revoke every active refresh token for a user on one site — e.g. "sign out
+ * everywhere", or an account that lost access to the site. A changed password
+ * needs {@link revokeAllRefreshTokensEverywhere}.
  */
 export async function revokeAllRefreshTokens(
   db: Database,

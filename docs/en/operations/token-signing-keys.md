@@ -1,10 +1,10 @@
 ---
-version: 1
-lastUpdated: 2026-12-12T16:15:35.918Z
+version: 2
+lastUpdated: 2026-12-13T05:53:25.920Z
 sourceLang: en
-contentHash: fa9a68c78f6c9071
-codeVerified: 2026-12-12T16:15:35.918Z
-codeVerifiedHash: fa9a68c78f6c9071
+contentHash: 3dd97460e047220a
+codeVerified: 2026-12-13T05:53:25.920Z
+codeVerifiedHash: 3dd97460e047220a
 codeVerifiedClaims: 6
 ---
 
@@ -16,8 +16,8 @@ This is opt-in. Without the variables below nothing changes, and the endpoint an
 
 ## What it covers
 
-- **Covered:** the access tokens of the `studio` and `frontend` realms, from every sign-in path and from `/api/v1/auth/refresh`.
-- **Not covered:** single-purpose tokens (email links, MFA challenge, uploads, realtime tickets, previews). Only LumiBase reads them, so they stay HS256 and `JWT_SECRET` is still required.
+- **Covered:** the access tokens of the `studio` and `frontend` realms, from every sign-in path (password, second factor, passkey, social sign-in, members portal, frontend email code and magic link), from `/api/v1/auth/refresh`, and when a session is upgraded after its first second factor. Claims added by an `authHooks.beforeTokenIssue` hook are signed with the rest of the token.
+- **Not covered:** single-purpose tokens (email links, MFA challenge, email codes, uploads, realtime tickets, previews). Only LumiBase reads them, so they stay HS256 and `JWT_SECRET` is still required.
 
 ## Variables
 

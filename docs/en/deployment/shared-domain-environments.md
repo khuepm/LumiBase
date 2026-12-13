@@ -1,11 +1,11 @@
 ---
-version: 2
-lastUpdated: 2026-10-31T22:37:08.167Z
+version: 3
+lastUpdated: 2026-12-12T17:22:52.498Z
 sourceLang: en
-contentHash: 2d3980a634eeacb6
-codeVerified: 2026-10-31T22:37:08.167Z
-codeVerifiedHash: 2d3980a634eeacb6
-codeVerifiedClaims: 34
+contentHash: 78bbf34e474215a1
+codeVerified: 2026-12-12T17:22:52.498Z
+codeVerifiedHash: 78bbf34e474215a1
+codeVerifiedClaims: 30
 ---
 
 # Shared-domain environments (dev / staging / demo)
@@ -49,10 +49,9 @@ is the per-env name (`dev` / `staging` / `demo`) used by the deploy health check
   `apps/cms/src/__tests__/shared-domain-worker-routes.test.ts` fails when a CMS
   path outside `/api` is not routed.
 - `apps/cms/package.json` — `build:dev|staging|demo`, `deploy:dev|staging|demo`.
-- `.github/workflows/deploy-cms.yml` — branch/dispatch → CMS env, then
+- No CI workflow deploys these environments. Deploy the CMS with
+  `deploy:<env>` and the Studio branch by hand (step 4), then run
   `scripts/verify-cms-deploy.mjs` (see [Deploy check](#deploy-check)).
-- `.github/workflows/deploy-studio-env.yml` — branch/dispatch → Studio Pages
-  branch built with `VITE_API_URL=""`.
 
 ## One-time Cloudflare setup (manual — needs dashboard/API access)
 
@@ -144,7 +143,8 @@ hostname serves the `<env>` preview build, not production.
 Deploy the Studio branch once so the alias exists:
 
 ```bash
-gh workflow run deploy-studio-env.yml -f environment=<env>
+VITE_API_URL="" pnpm --filter @lumibase/studio build
+pnpm exec wrangler pages deploy apps/studio/dist --project-name lumibase-studio --branch <env>
 ```
 
 ### 5. Confirm the Worker routes own `/api`
@@ -176,7 +176,7 @@ Studio HTML there means the `/health/*` route is missing.
 
 ## Deploy check
 
-After `deploy:<env>`, `deploy-cms.yml` runs:
+After `deploy:<env>`, run:
 
 ```bash
 node scripts/verify-cms-deploy.mjs --base-url https://<env>.lumibase.dev --channel <env>

@@ -1,11 +1,11 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T14:59:15.675Z
+version: 6
+lastUpdated: 2026-12-13T05:25:12.230Z
 sourceLang: en
-contentHash: b65445cc77793e33
-codeVerified: 2026-11-15T14:59:15.675Z
-codeVerifiedHash: b65445cc77793e33
-codeVerifiedClaims: 42
+contentHash: ca876c11e099d072
+codeVerified: 2026-12-13T05:25:12.230Z
+codeVerifiedHash: ca876c11e099d072
+codeVerifiedClaims: 52
 ---
 
 # Platform extension points
@@ -24,10 +24,12 @@ Three properties hold for every seam:
   particular answer. With the defaults, every limit is unlimited.
 - **A failing implementation never fails a request.** If an implementation
   throws, the CMS logs the failure and continues as if the default had answered.
+  [Auth hooks](#auth-hooks) are the exception: each one declares what its own
+  failure does.
 
 This page covers the registry, the composable entry points, the cached
-site-to-organization lookup, the entitlement resolver, the usage emitter, and the
-external-action tool source.
+site-to-organization lookup, the entitlement resolver, the usage emitter, the
+external-action tool source, and the auth hooks.
 
 ## Where things live
 
@@ -42,6 +44,8 @@ external-action tool source.
 | Usage scope and `recordUsage()` | `apps/cms/src/platform/usage.ts` |
 | Usage middleware | `apps/cms/src/middleware/usage.ts` |
 | Site-to-organization lookup | `apps/cms/src/services/domains/site-organization-cache.ts` |
+| Auth hook contracts and event types | `packages/contracts/src/platform/auth-hooks.ts` |
+| Auth hook runner | `apps/cms/src/services/auth/auth-hooks.ts` |
 
 The contracts package has no runtime dependencies, so the runtime handle in
 `SeamContext` is a type parameter. The CMS pins it to `RuntimeContext`.
@@ -188,6 +192,7 @@ list is unlimited.
 |---|---|---|---|
 | Authenticated `/api/v1/*` | `api.requests` | `rest`, `graphql`, or `mcp`, by path | The full guard chain |
 | Public `/api/v1/deliver/*` | `delivery.requests` | `delivery` | The delivery rate limiter |
+| `PUT /api/v1/admin/identity-pools/sites/:siteId` giving a site a pool | `identity.enabled` | `rest` | `403` with the same `LIMIT_EXCEEDED` body; no sign-in path asks, so a lost entitlement never signs end users out |
 
 With no resolver registered the middleware passes straight through: no tenant
 lookup, no cache read. With one registered, it calls `authorize` once per
@@ -404,6 +409,102 @@ It differs from the other seams in two ways, both deliberate:
 Default: no tools. The declaration format, the decision rule and the optional
 pre-execution policy are described in
 [External-action tools](../features/external-action-tools.md).
+
+## Auth hooks
+
+The `authHooks` seam lets a deployment refuse a sign-up or a sign-in, and add
+claims to access tokens.
+
+```ts
+registerPlatformSeams({
+  authHooks: {
+    beforeSignUp: {
+      onFailure: 'deny',
+      async run(_ctx, { email }) {
+        return email.endsWith('@example.com')
+          ? { allowed: true }
+          : { allowed: false, code: 'DOMAIN_NOT_ALLOWED', message: 'Use your company address.' };
+      },
+    },
+    beforeTokenIssue: {
+      onFailure: 'allow',
+      timeoutMs: 1000,
+      async run(_ctx, input) {
+        const metadata = await input.loadMetadata();
+        return { allowed: true, claims: { plan: metadata.public.plan } };
+      },
+    },
+  },
+});
+```
+
+| Hook | Runs | Can |
+|---|---|---|
+| `beforeSignUp` | Before a visitor's own account is created: password, member magic link, social sign-in | Refuse |
+| `beforeSignIn` | Once every required factor is proved, before the session exists | Refuse |
+| `beforeTokenIssue` | Before each access token: sign-in, refresh, and the step-up after enrolling a first factor | Refuse, or add claims |
+
+`beforeSignUp` does not run for invites, SCIM, or accounts provisioned from a
+trusted external issuer: an administrator already decided those. Tokens issued
+by an external issuer, API keys and MCP OAuth tokens pass through no hook.
+
+### Failure policy
+
+`onFailure` is required; registration throws without it. A hook fails when it
+throws, returns no decision, returns too many claims, or takes longer than
+`timeoutMs` (3 seconds by default, 10 at most).
+
+| `onFailure` | What the request does |
+|---|---|
+| `'deny'` | Answers 503 `AUTH_HOOK_UNAVAILABLE` |
+| `'allow'` | Proceeds as if the hook were not registered |
+
+A refusal answers 403 `SIGN_UP_DENIED` or `SIGN_IN_DENIED`, with the hook's own
+`code` as `reason`. On password sign-up the hook runs before the account lookup,
+so the answer does not reveal whether the address is taken. On refresh it runs
+before the refresh token is rotated, so a refused or failed renewal leaves the
+session usable for the next attempt. A refresh runs `beforeTokenIssue` only, not
+`beforeSignIn`: to cut off an account that already has a session, refuse in
+`beforeTokenIssue` too, or revoke its sessions.
+
+### Custom claims
+
+Claims must be plain JSON and at most 2,048 bytes serialized. The names in
+`RESERVED_TOKEN_CLAIMS` — the registered JWT claims, every claim the CMS signs
+itself, and every claim a guard reads as proof of a factor or an identity — are
+dropped and logged; they can never be overwritten. The realtime `channels` claim
+is not reserved: a hook that sets it decides which channels a frontend user may
+join.
+
+A token is signed, not encrypted. Never copy private metadata into it.
+
+### User metadata
+
+Each user has two JSON objects per site, at most 8,192 bytes each:
+
+| Object | Read by | Written by |
+|---|---|---|
+| `publicMetadata` | The user, with `GET /api/v1/me/metadata`; site admins; hooks | Site admins |
+| `privateMetadata` | Site admins; hooks | Site admins |
+
+Site admins use `GET` and `PATCH /api/v1/users/:id/metadata`. A `PATCH` replaces
+each object it names and leaves the other alone.
+
+### Auth events
+
+The CMS publishes `user.created`, `user.verified`, `user.login`,
+`user.login_failed`, `session.revoked` and `mfa.enrolled`, whether or not a hook
+is registered. They reach two places:
+
+- **Flows.** A flow with `triggerType: 'event'` and
+  `triggerOptions: { "authEvent": "user.created" }` runs on that event and on
+  nothing else. See [Flows](../features/flows-automation.md).
+- **The change feed**, for consumers that name them, as `auth:user.created`. See
+  [Change Feed](../features/cdc-change-feed.md).
+
+An event carries ids only: no email address, IP or token. `user.login_failed` is
+published only for an account that is a member of the site, because accounts are
+shared by the whole instance and a site must not learn about accounts elsewhere.
 
 ## Multi-tenancy
 

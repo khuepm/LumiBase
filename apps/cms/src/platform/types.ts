@@ -1,5 +1,6 @@
 import type {
   AIProviderResolver,
+  AuthHooks,
   EntitlementResolver,
   ExternalActionToolSource,
   SeamContext,
@@ -30,6 +31,11 @@ export interface PlatformSeams {
    * resolves from instance configuration exactly as before.
    */
   aiProviders: AIProviderResolver<RuntimeContext>;
+  /**
+   * Hooks before sign-up, before sign-in and before an access token is signed.
+   * Each declares what its own failure does; see `services/auth/auth-hooks.ts`.
+   */
+  authHooks: AuthHooks<RuntimeContext>;
 }
 
 export type PlatformSeamName = keyof PlatformSeams;

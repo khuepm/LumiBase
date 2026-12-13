@@ -1,10 +1,10 @@
 ---
-version: 1
-lastUpdated: 2026-08-02T19:08:28.393Z
+version: 2
+lastUpdated: 2026-12-12T20:31:23.043Z
 sourceLang: en
-contentHash: 5bbd5842ee2e602c
-codeVerified: 2026-08-02T19:08:28.393Z
-codeVerifiedHash: 5bbd5842ee2e602c
+contentHash: 23d2f36acb900b4c
+codeVerified: 2026-12-12T20:31:23.043Z
+codeVerifiedHash: 23d2f36acb900b4c
 codeVerifiedClaims: 12
 ---
 
@@ -37,6 +37,7 @@ codeVerifiedClaims: 12
 | Table | Personal data | Purpose | Retention |
 |-------|---------------|---------|-----------|
 | `user_consents` | user id, consent type, grant/withdraw timestamps | Consent record (GDPR Art. 7) | Current-state; history in `audit_log` |
+| `user_metadata` | user id, application-defined public and private JSON, per site | Application profile data chosen by the operator | Deleted with the account, the user or the site. The private half is not in the self-service export; the operator must disclose it on request |
 | `email_suppressions` | normalized email | Unsubscribe / opt-out enforcement | Until re-subscribe |
 | `notifications` | recipient/sender ids, subject, message | In-app notifications | `LUMIBASE_NOTIFICATION_RETENTION_DAYS` (opt-in) |
 
@@ -52,7 +53,7 @@ codeVerifiedClaims: 12
 ## 4. What a data export includes
 
 `GET /api/v1/me/data-export` returns the caller's: profile (secrets excluded),
-consents, activity, authored revisions, and notifications. See
+public metadata, consents, activity, authored revisions, and notifications. See
 [gap-analysis.md](./gap-analysis.md) for the implementation.
 
 ## 5. What erasure removes

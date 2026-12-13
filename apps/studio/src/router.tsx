@@ -137,6 +137,7 @@ let setupBackupCodes: readonly string[] = [];
 // run `SetupStateGate` (which 404s an initialized instance). See design §5.1.
 // ---------------------------------------------------------------------------
 const BackupCodePage = lazy(() => import('./modules/recovery/backup-code-page').then((m) => ({ default: m.BackupCodePage })));
+const ResetPasswordPage = lazy(() => import('./modules/auth/reset-password-page').then((m) => ({ default: m.ResetPasswordPage })));
 const AcceptInvitePage = lazy(() => import('./modules/auth/accept-invite-page').then((m) => ({ default: m.AcceptInvitePage })));
 const ForgotPathPage = lazy(() => import('./modules/recovery/forgot-path-page').then((m) => ({ default: m.ForgotPathPage })));
 
@@ -503,6 +504,13 @@ const acceptInviteRoute = createRoute({
   getParentRoute: () => publicLayoutRoute,
   path: '/accept-invite',
   component: withSuspense(AcceptInvitePage),
+});
+
+// Public: password reset for an account that reaches beyond one site.
+const resetPasswordRoute = createRoute({
+  getParentRoute: () => publicLayoutRoute,
+  path: '/reset-password',
+  component: withSuspense(ResetPasswordPage),
 });
 
 const adminLoginRoute = createRoute({
@@ -1728,6 +1736,7 @@ const routeTree = rootRoute.addChildren([
     adminPathRecoveryBackupCodeRoute,
     adminPathRecoveryForgotPathRoute,
     acceptInviteRoute,
+    resetPasswordRoute,
     adminLoginRoute,
   ]),
 ]);

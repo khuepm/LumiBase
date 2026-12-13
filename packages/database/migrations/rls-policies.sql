@@ -101,6 +101,8 @@ DECLARE
     'lumibase_site_domains',
     -- Auth session store (site-isolated; holds session-equivalent secrets).
     'lumibase_refresh_tokens',
+    -- Per-site user metadata (the private half is for site admins and auth hooks).
+    'lumibase_user_metadata',
     -- Change Feed (outbox + subscriptions + delivery log, site-isolated).
     'lumibase_cdc_change_events', 'lumibase_cdc_subscriptions', 'lumibase_cdc_deliveries',
     -- Git integration (GitHub / GitLab) — site-isolated.
@@ -257,6 +259,7 @@ ALTER TABLE lumibase_ops_errors FORCE ROW LEVEL SECURITY;
 -- Core user identities are global; site and key rows have two possible scopes.
 -- =============================================================================
 -- lumibase_users: intentionally excluded from site-scoped RLS.
+-- lumibase_identity_pools (#1202): instance-level like lumibase_users, excluded too.
 
 ALTER TABLE lumibase_sites ENABLE ROW LEVEL SECURITY;
 ALTER TABLE lumibase_sites FORCE ROW LEVEL SECURITY;

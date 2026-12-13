@@ -10,7 +10,12 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
-- **Asymmetric session tokens (opt-in).** Set `TOKEN_SIGNING_KEY_<id>` (EC P-256 JWK) and `TOKEN_SIGNING_ACTIVE_KEY_ID` to sign `studio` and `frontend` access tokens with ES256 and a `kid`. The public keys are served at `GET /.well-known/jwks.json`, so another service can verify a session without `JWT_SECRET`. Keys rotate without signing anyone out. Without these variables tokens stay HS256 and the endpoint answers `404`. See `docs/en/operations/token-signing-keys.md`.
+
+- **Auth hooks, auth events and user metadata** (LumiBase Identity A03): a deployment entry can register `authHooks` to refuse a sign-up or sign-in and to add claims to access tokens; each hook declares whether its own failure refuses (`onFailure: 'deny' | 'allow'`) and has a timeout. Typed events (`user.created`, `user.login`, `session.revoked`, …) trigger flows (`triggerOptions.authEvent`) and reach change-feed consumers that name them (`auth:user.created`). Per-site `publicMetadata` / `privateMetadata` on users: `GET /api/v1/me/metadata`, `GET`/`PATCH /api/v1/users/:id/metadata`. With nothing registered, sign-in behaves as before. Migration `0078_user_metadata` (additive).
+- **Frontend MFA, passkeys and email codes** (LumiBase Identity A04): the site setting `auth.frontendMfa` (`mode`: `off` · `optional` · `required` · `risk`, plus `passkeys`, `emailOtp`, `passwordless`, `origins`, `rpId`) lets a site challenge subscriber (`frontend`) sign-ins with TOTP, a passkey or an emailed code (`POST /api/v1/auth/email-otp/send`, `POST /api/v1/auth/verify-email-otp`), using the same `mfa_required` response as the Studio; `required` never issues a frontend token from the password alone. Frontend passkeys run on the site's own relying party and are bound to the site that registered them (a site A passkey never works on site B, and never yields a Studio token). Passwordless email code and one-time link for the frontend realm (`/api/v1/auth/otp/*`, `/api/v1/auth/magic-link/*`, generic `202`, members only), behind its own `passwordless` switch and allowed with `mode: optional` only. The emailed code is offered only to a user with no TOTP or site passkey. The setting is validated on write (`400 SETTING_INVALID`); a frontend sign-in that cannot read it answers `503 AUTH_POLICY_UNAVAILABLE`. Absent or `off`: sign-in behaves as before; Studio sign-ins never read it. Migration `0079_passkey_site_scope` (additive, nullable `site_id` on passkeys).
+- **Identity pools** (LumiBase Identity A01, #1202): an instance can keep several end-user populations apart. An account belongs to one identity pool, and email, canonical email, `external_id` and a social identity's `(issuer, subject)` are unique per pool, so the same address registers independently on two sites. Staff always live in the default pool. A site opts in with `sites.end_user_pool_id`; on a pooled site the public auth routes resolve the realm first (`realm: "studio"` → staff, `"frontend"` or none → the site's pool), an end-user account only ever gets a `frontend` token, and verification, reset, MFA and passwordless-link tokens are bound to the pool. The database refuses a membership across pools, a change of an account's pool, and a site pool change while end users of another pool are members. A pool may set stricter (never looser) password, lockout and session rules. Bootstrap-admin API: `/api/v1/admin/identity-pools` (`409 POOL_IN_USE`, `409 DEFAULT_POOL_POLICY`, and `409 SITE_HAS_END_USERS` when a site that already has default-pool end users is given a pool — accounts never move between pools). Pooled accounts are never staff: public `/auth/register` ignores `realm` and always creates an end user, an external issuer of a pooled site provisions a Studio-role principal (or one with no role) as default-pool staff matched by `external_id`, and giving a pooled account a Studio role — or turning on Studio access for a role one holds — answers `409 POOLED_ACCOUNT_STUDIO_ROLE`. An invalid `realm` value answers `400`; Studio now sends `realm: "studio"`, and its passkey sign-in retries once without `realm` when an older CMS answers `400 VALIDATION`. `GET /auth/password-policy` is now `Cache-Control: private, max-age=60` with `Vary: X-Lumi-Site`. A site without a pool behaves as before. Migration `0080_identity_pools` creates the pool table and the default pool, adds `users.pool_id` with a default before making it NOT NULL, and swaps each global unique index for a per-pool one under the same name, so the previous version still answers `409` for a taken address. Upgrade notes: the migration takes ACCESS EXCLUSIVE on `lumibase_users` and `lumibase_user_identities` for the whole migration transaction (sign-ins wait; use a maintenance window on large instances); create pools only after every instance runs this version, since an older instance reads accounts without a pool; and during the rolling window the previous version's external-issuer JIT insert (`ON CONFLICT (external_id)`) and social identity link (`ON CONFLICT (issuer, subject)`) fail with `42P10` until it is replaced. Rollback steps are in the migration header. See [User management §2c](docs/en/security/user-management.md) and the ADR-011 amendment.
+- **Identity entitlement gate** (LumiBase Identity A05, #146): giving a site its own identity pool asks the entitlement seam for `identity.enabled` (`ENTITLEMENT_DIMENSIONS.identityEnabled`) and answers `403 LIMIT_EXCEEDED` when refused. A core build with no entitlement resolver always allows; no sign-in path asks, so a lapsed entitlement never signs end users out.
+- **Asymmetric session tokens (opt-in)** (LumiBase Identity A02, #143): Set `TOKEN_SIGNING_KEY_<id>` (EC P-256 JWK) and `TOKEN_SIGNING_ACTIVE_KEY_ID` to sign `studio` and `frontend` access tokens with ES256 and a `kid`. The public keys are served at `GET /.well-known/jwks.json`, so another service can verify a session without `JWT_SECRET`. Keys rotate without signing anyone out. Without these variables tokens stay HS256 and the endpoint answers `404`. See `docs/en/operations/token-signing-keys.md`.
 - `@lumibase/runtime`: `SigningKeyProvider`, exposed as the optional `RuntimeContext.signingKeys`, on Cloudflare and Docker.
 
 ## [2.5.0] - 2026-12-11
@@ -128,6 +133,31 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Governed retrieval** stays off until `LUMIBASE_RETRIEVAL_INDEX=true` (needs MeiliSearch, or `LUMIBASE_RETRIEVAL_ENGINE=pgvector` with the `vector` extension). Existing items are indexed on their next write, or at once with `lumibase reindex --retrieval`; the first reconcile embeds again and is charged to the embedding budget. To switch to pgvector later, install the extension and re-run `0076_retrieval_vectors.sql`.
 - **Android app:** v2.5.0 Releases carry no `.apk`/`.aab`; get the app from its own distribution channel.
 - **Contributors:** remove the old submodule with `git submodule deinit -f extensions && rm -rf .git/modules/extensions extensions` (or move it to `../lumibase-extensions`). `pnpm tauri:check`, `pnpm -F @lumibase/shell …` and the Shell check / Release Apps workflows no longer exist.
+
+## [2.4.1] - 2026-12-13
+
+### Version
+- `v2.4.1`
+
+### Date
+- `2026-12-13`
+
+### Highlights
+- Security release for instances that host more than one site. Upgrade from any earlier version; there is no migration.
+
+### Security
+- **Cross-tenant account takeover through password reset ([GHSA-2vp9-4v9v-fgqh](https://github.com/khuepm/lumibase/security/advisories/GHSA-2vp9-4v9v-fgqh), High).** On an instance with several sites, a site's admin could have the reset link of an account from another site built from their own site URL and email template. Reset and verification links are now issued and accepted only for accounts with access to the requesting site. An account that reaches beyond that site gets a built-in email that links to the new Studio page `/reset-password`, never to a site's URL.
+- A password reset or change now signs the account out on every site, not only the one it was made on.
+
+### Fixed
+- When the CMS serves the Studio (Docker), `/accept-invite` answered 404, so the link in an invitation email did not open.
+
+### Upgrade notes
+- **Set `LUMIBASE_PUBLIC_URL`** to the origin that serves the Studio. Without it, accounts that belong to several sites, to an organization, or are the bootstrap admin get no reset email, and the server logs a warning.
+- Reset links sent to those accounts before the upgrade stop working; request a new one (links expire after one hour anyway).
+
+### Migrations
+- None
 
 ## [2.4.0] - 2026-12-05
 

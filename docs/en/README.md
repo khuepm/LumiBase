@@ -1,15 +1,14 @@
 ---
 version: 18
-lastUpdated: 2026-12-12T16:15:38.177Z
-sourceLang: en
+lastUpdated: 2026-12-13T05:53:28.249Z
+sourceLang: vi
 translatedFrom: vi
-sourceHash: d9bf413c971a9868
+sourceHash: 9f108645d24a3b5d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-12T16:15:38.177Z
-codeVerifiedHash: 0c527dafc5aec3c1
+codeVerified: 2026-12-13T05:53:28.249Z
+codeVerifiedHash: 9f108645d24a3b5d
 codeVerifiedClaims: 4
-contentHash: 0c527dafc5aec3c1
 ---
 
 # LumiBase Documentation

@@ -1,13 +1,13 @@
 ---
-version: 1
-lastUpdated: 2026-12-12T16:15:35.918Z
+version: 2
+lastUpdated: 2026-12-13T05:53:25.920Z
 sourceLang: en
 translatedFrom: en
-sourceHash: fa9a68c78f6c9071
+sourceHash: 3dd97460e047220a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-12T16:15:35.918Z
-codeVerifiedHash: fa9a68c78f6c9071
+codeVerified: 2026-12-13T05:53:25.920Z
+codeVerifiedHash: 3dd97460e047220a
 codeVerifiedClaims: 6
 ---
 
@@ -19,8 +19,8 @@ Tính năng này phải tự bật. Nếu không đặt các biến dưới đâ
 
 ## Phạm vi
 
-- **Có áp dụng:** access token của realm `studio` và `frontend`, từ mọi đường đăng nhập và từ `/api/v1/auth/refresh`.
-- **Không áp dụng:** token một mục đích (link email, MFA challenge, upload, ticket realtime, preview). Chỉ LumiBase đọc chúng, nên chúng vẫn dùng HS256 và `JWT_SECRET` vẫn bắt buộc.
+- **Có áp dụng:** access token của realm `studio` và `frontend`, từ mọi đường đăng nhập (mật khẩu, yếu tố thứ hai, passkey, đăng nhập mạng xã hội, members portal, mã email và magic link của frontend), từ `/api/v1/auth/refresh`, và khi một phiên được nâng cấp sau yếu tố thứ hai đầu tiên. Claim do hook `authHooks.beforeTokenIssue` thêm vào được ký cùng phần còn lại của token.
+- **Không áp dụng:** token một mục đích (link email, MFA challenge, mã email, upload, ticket realtime, preview). Chỉ LumiBase đọc chúng, nên chúng vẫn dùng HS256 và `JWT_SECRET` vẫn bắt buộc.
 
 ## Các biến
 

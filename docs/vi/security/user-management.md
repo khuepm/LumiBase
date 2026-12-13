@@ -1,14 +1,14 @@
 ---
-version: 27
-lastUpdated: 2026-12-12T16:15:37.664Z
+version: 33
+lastUpdated: 2026-12-13T05:53:27.956Z
 sourceLang: en
 translatedFrom: en
-sourceHash: eaf7deec53c3130e
+sourceHash: 8b1b1e89c30d1819
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-12T16:15:37.664Z
-codeVerifiedHash: eaf7deec53c3130e
-codeVerifiedClaims: 156
+codeVerified: 2026-12-13T05:53:27.956Z
+codeVerifiedHash: 8b1b1e89c30d1819
+codeVerifiedClaims: 196
 ---
 
 # User Management Best Practices
@@ -175,6 +175,113 @@ xác minh, và việc so khớp email theo chế độ ở trên.
 
 ---
 
+## 2c. Identity pools (tách các tập người dùng cuối)
+
+Mặc định một instance chỉ có một tập người dùng: mỗi địa chỉ một tài khoản,
+dùng chung cho mọi site người đó tham gia. **Identity pools** (#1202,
+amendment của ADR-011) cho phép một site giữ người dùng cuối của mình tách
+riêng. Khi có pool, cùng một địa chỉ có thể đăng ký độc lập trên hai site,
+thành hai tài khoản với hai mật khẩu.
+
+```
+identity_pools                  ← '__default__' (created by migration 0080) + one per population
+  └─ id, name, policy (password / lockout / session overrides, stricter only)
+users.pool_id      NOT NULL     ← the account's pool; never changes
+sites.end_user_pool_id          ← NULL = the default pool (behaviour as before)
+```
+
+- **Tính duy nhất theo pool.** `email`, email chuẩn hoá (§2b), `external_id`
+  và `(issuer, subject)` của định danh mạng xã hội là duy nhất bên trong một
+  pool. Staff luôn ở pool mặc định, nên tài khoản staff và một người dùng cuối
+  có thể dùng chung một địa chỉ. Trên site strict (§2b) chúng là hai identity
+  key khác nhau.
+- **Realm trước, tài khoản sau.** Các route public auth (`/auth/login`,
+  `/auth/register`, `/auth/forgot-password`, `/auth/reset-password`,
+  `/auth/resend-verification`, mã và link không mật khẩu, passkey, đăng nhập
+  mạng xã hội) nhận một `realm` tuỳ chọn, là `"studio"` hoặc `"frontend"`.
+  Trên site **có** pool, `studio` đọc pool mặc định (staff), còn `frontend`
+  hoặc không có realm thì đọc pool của site. Trên site **không có** pool,
+  realm bị bỏ qua và mọi thứ hoạt động như trước. Studio luôn gửi
+  `realm: "studio"`. Một ngoại lệ: `/auth/register` bỏ qua `realm` ở mọi
+  nơi và luôn tạo người dùng cuối (vào pool của site trên site có pool), nên
+  đăng ký công khai không bao giờ tạo được tài khoản ở pool staff. Đăng nhập
+  passkey của Studio thử lại một lần không kèm `realm` khi CMS cũ trả
+  `400 VALIDATION` cho `realm: "studio"`.
+- **Người dùng cuối vẫn là người dùng cuối.** Tài khoản ngoài pool mặc định
+  luôn nhận audience `frontend` và chỉ role của nó trên site đó. Nó không
+  bao giờ thừa hưởng role tổ chức hay quyền bootstrap, và đăng nhập passkey
+  vào Studio từ chối nó.
+- **Tài khoản trong pool không bao giờ là staff.** Pool của tài khoản được
+  mời hoặc đến từ external issuer đi theo role của nó: role có quyền Studio
+  (hoặc không có role) là staff ở pool mặc định, nên issuer ánh xạ tới role
+  Studio sẽ khớp tài khoản staff hiện có theo `external_id` thay vì tạo tài
+  khoản thứ hai; chỉ role không có quyền Studio mới đưa tài khoản vào pool
+  của site. Gán role Studio cho tài khoản trong pool (`PATCH /users/:id`,
+  `POST /roles/:id/users`, công cụ access của AI, access import) hoặc bật
+  quyền Studio cho role mà tài khoản trong pool đang giữ (`PATCH /roles/:id`)
+  đều bị từ chối với `409 POOLED_ACCOUNT_STUDIO_ROLE`.
+- **Token gắn với pool.** Token xác minh email, đặt lại mật khẩu, thử thách
+  MFA và link đăng nhập không mật khẩu mang claim `poolId` khi nằm ngoài pool
+  mặc định. Chúng bị từ chối với tài khoản của pool khác, và chỉ được phát
+  cho thành viên của site đang yêu cầu. Token của pool mặc định không đổi.
+- **Khoá tài khoản theo pool.** Lần thử thất bại ngoài pool mặc định được
+  đếm dưới một key có tiền tố pool, nên khoá một địa chỉ ở pool này không
+  khoá cùng địa chỉ đó ở pool khác.
+- **Database thực thi membership.** Một user chỉ được tham gia site khi user
+  ở pool mặc định hoặc ở pool của site. `users.pool_id` không thể thay đổi,
+  và pool của site không thể đổi khi còn thành viên là người dùng cuối của
+  pool khác. Cả ba đều raise `23514`.
+
+### Policy theo pool
+
+`policy` của một pool có thể ghi đè policy mật khẩu (`minLength`,
+`requireLowercase`, `requireUppercase`, `requireDigit`, `requireSpecial`,
+`minStrength`, `breachCheck`), khoá tài khoản (`userMaxFailedAttempts`,
+`userLockoutDurationSeconds`) và thời hạn phiên (`accessTtlSeconds`,
+`refreshTtlSeconds`). Nó được gộp với policy của instance bằng cách lấy giá
+trị **chặt hơn** của từng quy tắc, nên một pool có thể nâng mức sàn nhưng
+không bao giờ hạ được. Pool mặc định không có ghi đè: quy tắc của nó chính là
+policy của instance. `GET /auth/password-policy` trên site có pool trả về
+quy tắc đã gộp (`?realm=studio` trả về quy tắc của instance). Vì câu trả lời
+khác nhau theo site, nó được gửi với `Cache-Control: private, max-age=60` và
+`Vary: X-Lumi-Site`, nên cache dùng chung không bao giờ trả quy tắc của site
+này cho site khác.
+
+### Quản lý pool
+
+Chỉ bootstrap admin (`/api/v1/admin/identity-pools`):
+
+| Method | Path | Ghi chú |
+|--------|------|---------|
+| `GET` | `/admin/identity-pools` | Liệt kê pool; pool mặc định có `isDefault: true` |
+| `POST` | `/admin/identity-pools` | `{ name, policy? }` → `201` |
+| `PATCH` | `/admin/identity-pools/:id` | `{ name?, policy? }`; đặt policy cho pool mặc định → `409 DEFAULT_POOL_POLICY` |
+| `PUT` | `/admin/identity-pools/sites/:siteId` | `{ poolId \| null }`; `409 POOL_IN_USE` khi site còn người dùng cuối của pool khác; `409 SITE_HAS_END_USERS` (kèm `members`) khi gán pool cho site đã có người dùng cuối ở pool mặc định; `403 LIMIT_EXCEEDED` khi quyền lợi của bản triển khai không gồm `identity.enabled` |
+
+Mỗi thay đổi đều được audit (`identity_pool_created`, `identity_pool_updated`,
+`site_identity_pool_changed`). Pool ở cấp instance, giống `users`, và không có
+RLS policy.
+
+**Gán pool cho site trước khi site có người dùng cuối.** Tài khoản không bao
+giờ chuyển pool, nên site mà thành viên ở pool mặc định có người dùng cuối
+(role không có quyền Studio, hoặc không có role) bị từ chối gán pool với
+`409 SITE_HAS_END_USERS` kèm số lượng: họ sẽ không đăng nhập được vào site đó
+nữa. Thành viên staff (role Studio) không bị tính. Hiện chưa có đường migrate
+cho người dùng cuối đã có.
+
+**Chỉ tạo pool sau khi mọi instance đã chạy phiên bản này.** Migration `0080`
+giữ nguyên tên unique index, nên instance của phiên bản trước vẫn trả `409`
+cho địa chỉ đã dùng trong lúc rolling upgrade. Nhưng nó không biết về pool:
+nó đọc tài khoản chỉ theo địa chỉ. Không có gì ghi lại phiên bản app nào còn
+chạy, nên admin API không thể từ chối thay bạn; hãy hoàn tất rollout trước
+khi tạo pool hoặc gán pool cho site.
+
+Các tra cứu cố ý giữ ở pool mặc định: Cloudflare Access và principal chỉ có
+external id (identity provider của staff), khôi phục bootstrap, setup và
+membership tổ chức. Các định danh đó luôn là staff.
+
+---
+
 ## 3. Các phương thức xác thực
 
 `withAuth` (`apps/cms/src/middleware/auth.ts`) thử, theo thứ tự:
@@ -252,9 +359,9 @@ Visitor (Next.js)            CMS                              Email
 | `POST /api/v1/auth/register` | public | Tạo `subscriber`, `status=invited`. Rate-limit theo IP. Trả về `202` chung (không enumeration). Site đặt `auth.registration` là `{ "enabled": false }` sẽ trả `403 REGISTRATION_DISABLED` trước mọi xử lý khác (#994). |
 | `POST /api/v1/auth/verify-email` | public | Body `{token}` (hoặc `?token=`). Lật `invited`→`active`. Idempotent (`already_verified`). |
 | `POST /api/v1/auth/login` | public | Phát JWT `frontend`/`studio`. Bị gate bởi `status='active'`, LoginGuard, bộ dò bất thường. |
-| `POST /api/v1/auth/resend-verification` | public | Body `{email}`. Rate-limit theo IP. `202` chung; chỉ gửi lại link kích hoạt cho một tài khoản dựa-trên-mật-khẩu chưa active (khôi phục khi mất email). |
-| `POST /api/v1/auth/forgot-password` | public | Body `{email}`. Rate-limit theo IP. `202` chung (không enumeration); chỉ gửi link reset cho một tài khoản active, dựa-trên-mật-khẩu. |
-| `POST /api/v1/auth/reset-password` | public | Body `{token,password}`. Tiêu thụ một token `password-reset` stateless (TTL 1h), đặt hash mật khẩu mới, và revoke tất cả refresh token. |
+| `POST /api/v1/auth/resend-verification` | public | Body `{email}`. Rate-limit theo IP. `202` chung; chỉ gửi lại link kích hoạt cho một tài khoản dựa-trên-mật-khẩu chưa active và có quyền truy cập site gửi request (khôi phục khi mất email). |
+| `POST /api/v1/auth/forgot-password` | public | Body `{email}`. Rate-limit theo IP. `202` chung (không enumeration); chỉ gửi link reset cho một tài khoản active, dựa-trên-mật-khẩu và có quyền truy cập site gửi request (cùng quy tắc với `/login`). Xem [Link reset đi qua đâu](#link-reset-đi-qua-đâu). |
+| `POST /api/v1/auth/reset-password` | public | Body `{token,password}`. Tiêu thụ một token `password-reset` stateless (TTL 1h), kiểm tra lại quyền truy cập site, đặt hash mật khẩu mới, và revoke tất cả refresh token trên mọi site. |
 | `POST /api/v1/auth/accept-invite` | public | Body `{token,password,firstName?,lastName?}`. Tiêu thụ token `invite-accept` trong email mời (TTL 7 ngày), đặt mật khẩu đầu tiên và lật người được mời đang chờ `invited`→`active` trong một lệnh update có điều kiện (dùng một lần). Không bao giờ khớp tài khoản tự đăng ký hoặc tài khoản đã active. Trả về admin path để Studio dẫn sang trang đăng nhập. |
 | `POST /api/v1/auth/refresh` | public | Xoay refresh token được trình ra (cookie hoặc body `{refreshToken}`) → access JWT mới + refresh token đã xoay. Việc dùng lại một token đã revoke sẽ revoke toàn bộ family. |
 | `POST /api/v1/auth/logout` | public | Revoke family của refresh token được trình ra và xóa cookie. Idempotent. |
@@ -372,9 +479,26 @@ POST /auth/reset-password  { token, password }  → sets new password hash
 Token reset là một JWT `password-reset` stateless (cùng khuôn với xác minh
 email). Đánh đổi: không revoke được theo từng token và link giữ hiệu lực cho
 tới hết TTL 1h; rotate `JWT_SECRET` để vô hiệu hóa tất cả các link còn treo.
-Một lần reset thành công **revoke tất cả refresh token** của user, nên các
+Một lần reset thành công **revoke tất cả refresh token** của user trên mọi
+site (mật khẩu là toàn cục), nên các
 session hiện có không thể được âm thầm gia hạn nữa (bất kỳ access JWT nào còn
 hợp lệ chỉ sống sót cho tới khi hết TTL ngắn của nó).
+
+### Link reset đi qua đâu
+
+Mật khẩu mở được mọi site mà tài khoản thuộc về, nhưng URL của site và template
+`password_reset` lại do admin của site đó chỉnh sửa. Vì vậy link phụ thuộc vào
+phạm vi của tài khoản:
+
+| Tài khoản | Link |
+| --- | --- |
+| Không có quyền truy cập site gửi request | Không gửi email; vẫn trả `202` chung |
+| Chỉ thuộc site gửi request | Link của site: `${siteUrl}/reset-password?token=…`, template của site |
+| Còn thuộc site khác, nằm trong một tổ chức, hoặc là bootstrap admin | Link của instance: trang Studio `${LUMIBASE_PUBLIC_URL}/reset-password`, email tích hợp sẵn |
+
+**Hãy đặt `LUMIBASE_PUBLIC_URL`** là origin phục vụ Studio. Nếu không có, các tài
+khoản ở dòng cuối không nhận được email reset và server ghi một cảnh báo. Link
+không bao giờ được dựng từ `Host` hay `Origin` của request.
 
 ## 4d. Gia hạn session âm thầm (refresh tokens)
 
@@ -530,7 +654,7 @@ Native, theo từng user, **opt-in**. Việc enroll nằm trong Studio ở
 **Settings → Security**; không có bước wizard và không có công tắc ở mức
 tenant (chính cờ policy `enforceTfa` sẵn có mới là thứ làm 2FA thành bắt
 buộc cho một role). Chỉ realm `studio` bị thử thách — login của subscriber
-(`frontend`) không bị ảnh hưởng.
+(`frontend`) không bị ảnh hưởng, trừ khi site bật `auth.frontendMfa` (§4g).
 
 **Login thành hai chặng.** `POST /auth/login` xác minh mật khẩu như trước,
 rồi nếu user có credential TOTP đã verify, nó trả về
@@ -641,6 +765,82 @@ lần đăng nhập (`lumibase_refresh_tokens.amr`, migration `0044`), nên
 `/auth/refresh` cấp lại `tfaVerified` + `amr` cho session bắt đầu bằng TOTP
 hoặc passkey. Family tạo trước `0044` gia hạn không kèm claim này — những user
 đó đăng nhập lại một lần để bắt đầu family có mang nó.
+
+## 4g. Yếu tố thứ hai và đăng nhập không mật khẩu cho subscriber (realm frontend)
+
+Mặc định tắt. Một site bật nó bằng setting site `auth.frontendMfa` (ghi qua
+`POST /api/v1/settings`, nơi giá trị được kiểm tra và trả
+`400 SETTING_INVALID` nếu đường đăng nhập không dùng được):
+
+```json
+{
+  "mode": "optional",
+  "passkeys": true,
+  "emailOtp": true,
+  "passwordless": true,
+  "origins": ["https://shop.example.com"],
+  "rpId": "example.com"
+}
+```
+
+| `mode` | Đăng nhập bằng mật khẩu của `frontend` làm gì |
+|---|---|
+| `off` (cả khi thiếu hoặc sai định dạng) | Đúng như trước: cấp token chỉ từ mật khẩu. |
+| `optional` | Thử thách user có TOTP, hoặc có passkey trên site này. |
+| `required` | Luôn thử thách, nên token `frontend` không bao giờ được cấp chỉ từ mật khẩu. User chưa đăng ký yếu tố nào được đề nghị mã gửi qua email. |
+| `risk` | Chỉ thử thách khi bộ phát hiện bất thường kích hoạt. Không có yếu tố nào để đề nghị: `401 MFA_REQUIRED`. |
+
+Challenge là cùng phản hồi `mfa_required` như của Studio. `methods` liệt kê
+`totp` của user, `webauthn` (passkey đã đăng ký trên site này, khi
+`passkeys: true`). `email_otp` chỉ được liệt kê cho user không có cả hai (khi
+`emailOtp: true`, hoặc luôn có dưới `required`): mã gửi qua email không bao giờ
+thay cho một yếu tố đã đăng ký. Mỗi loại hoàn tất ở endpoint riêng, và mỗi loại tiêu challenge
+(một yếu tố thứ hai cho mỗi challenge):
+
+- `totp`: `POST /api/v1/auth/verify-totp`, như ở §4f. TOTP vẫn theo từng user,
+  nên subscriber enroll nó qua cùng các endpoint `/me/tfa/*`.
+- `webauthn`: `POST /api/v1/auth/passkey/options` + `/passkey/verify`, trên
+  relying party riêng của site. Xem [Passkey §9](./passkeys.md).
+- `email_otp`: `POST /api/v1/auth/email-otp/send` với `challengeToken` gửi mã
+  sáu chữ số qua email (`202`); `POST /api/v1/auth/verify-email-otp` với
+  `challengeToken` và `code` trả session, `amr: ["pwd","otp"]` và `tfaVerified`.
+
+Mã được lưu trong runtime cache dưới dạng HMAC có khóa là `JWT_SECRET`, trong
+10 phút, tối đa 5 lần thử và chỉ dùng một lần
+(`apps/cms/src/services/auth/email-otp.ts`). Việc gửi bị giới hạn theo user (5)
+và theo IP (20) mỗi 15 phút; việc kiểm tra theo user (10) và theo IP (30).
+
+**Không mật khẩu (`passwordless: true`).** Một công tắc tách khỏi `emailOtp`,
+chỉ được phép với `mode: "optional"`: chỉ hộp thư thì yếu hơn mật khẩu cộng một
+yếu tố, và đăng nhập không mật khẩu không chạy bộ phát hiện bất thường, nên nó
+không thể đi cùng `required` hay `risk` (setting bị từ chối khi ghi). Bốn
+endpoint public, trả `404 PASSWORDLESS_DISABLED` khi site chưa bật:
+
+| Endpoint | Body | Kết quả |
+|---|---|---|
+| `POST /api/v1/auth/otp/request` | `{ email }` | luôn `202` |
+| `POST /api/v1/auth/otp/verify` | `{ email, code }` | session, `amr: ["email_otp"]` |
+| `POST /api/v1/auth/magic-link/request` | `{ email, redirectUrl }` | luôn `202`; `400 REDIRECT_NOT_ALLOWED` khi `redirectUrl` không nằm trên một trong các `origins` |
+| `POST /api/v1/auth/magic-link/verify` | `{ token }` | session, `amr: ["email_link"]` |
+
+Một request trả cùng `202` cho mọi địa chỉ. Mã hoặc link (15 phút, dùng một
+lần, gắn vào `redirectUrl` dưới dạng `?token=`) chỉ được gửi tới một thành viên
+đang active, không bị khóa của site này, có role không được vào Studio và
+**chưa enroll yếu tố thứ hai nào**: tài khoản có TOTP hoặc passkey thì đăng nhập
+bằng nó, không đi vòng qua nó. Session luôn là `frontend` và **không** được xác
+minh TFA (một yếu tố: hộp thư). Email dùng template `login_code` / `login_link`
+của site khi template đó đang bật, nếu không thì dùng nội dung dựng sẵn.
+
+**Mọi đường đều kết thúc ở cùng một cổng.** Mọi session ở trên đều được tạo bởi
+`completePasswordLoginSession`, nên auth hook chạy trước và lần đăng nhập chỉ
+được ghi nhận (`login_success` với `method: email_otp` / `magic_link`) sau khi
+hook cho qua.
+
+**Fail closed.** Đăng nhập frontend không đọc được `auth.frontendMfa` sẽ trả
+`503 AUTH_POLICY_UNAVAILABLE` thay vì bỏ qua một yếu tố mà site có thể yêu cầu.
+Đăng nhập Studio không bao giờ đọc setting này. Quy tắc nằm ở
+`apps/cms/src/services/auth/frontend-mfa-settings.ts`; các endpoint ở
+`apps/cms/src/routes/frontend-otp.ts`.
 
 ## 5. Onboarding staff (KHÔNG dùng tự phục vụ)
 
@@ -776,6 +976,7 @@ Tool site cũ giữ các chế độ quản trị hiện có. `LUMIBASE_MCP_GOVE
 | Refresh token xoay vòng (issue/rotate/revoke) | `apps/cms/src/services/auth/refresh-token.ts` (bảng `lumibase_refresh_tokens`) |
 | Token email-verify / password-reset | `apps/cms/src/services/auth/{email-verification,password-reset}.ts` |
 | Rate limit theo IP (register/resend/forgot) | `apps/cms/src/modules/auth/registration-guard.ts` |
+| Identity pools (realm → pool, token gắn pool, admin API) | `apps/cms/src/services/auth/identity-pool.ts` · `apps/cms/src/routes/admin-identity-pools.ts` |
 | Chính sách định danh email (chuẩn hoá, tra cứu, đổi mode có kiểm soát, invite) | `apps/cms/src/modules/email-identity/` · `apps/cms/src/routes/admin-email-identity.ts` |
 | Email verification / reset | `apps/cms/src/modules/email/{verify-email,password-reset}.ts` |
 | Bản ghi quyết định | `docs/en/architecture/decisions/adr-011-user-management-realms.md` |

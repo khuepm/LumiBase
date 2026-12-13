@@ -19,7 +19,7 @@
  */
 
 import { Hono, type Context } from 'hono';
-import { users } from '@lumibase/database';
+import { DEFAULT_IDENTITY_POOL_ID, users } from '@lumibase/database';
 import { z } from 'zod';
 import { DEFAULT_PASSWORD_POLICY, SetupInviteRoleSchema } from '@lumibase/contracts/schemas';
 import {
@@ -458,7 +458,8 @@ async function sendSetupInvites(c: Context<AppEnv>, emails: readonly string[], i
   const db = c.get('db');
   for (const email of emails) {
     try {
-      const { where } = await emailLookup(db, email);
+      // Setup invites are staff of the default site: default identity pool (#1202).
+      const { where } = await emailLookup(db, email, DEFAULT_IDENTITY_POOL_ID);
       const [user] = await db.select({ id: users.id, email: users.email }).from(users).where(where).limit(1);
       if (!user) continue;
       const acceptUrl = await inviteAcceptUrl({

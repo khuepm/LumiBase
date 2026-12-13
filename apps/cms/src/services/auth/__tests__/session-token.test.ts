@@ -47,7 +47,7 @@ function memberDb(): Database {
 }
 
 /** The real auth middleware and JWKS route, plus a route that mints a token. */
-function instance(env: Env) {
+function instance(env: Env, publicUrl: string | null = `${PUBLIC_URL}/`) {
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
     c.set('runtime', {
@@ -65,7 +65,7 @@ function instance(env: Env) {
   });
   app.use('/me', withAuth());
   app.get('/me', (c) => c.json({ data: c.get('auth') }));
-  const bindings = { JWT_SECRET: SECRET, LUMIBASE_PUBLIC_URL: `${PUBLIC_URL}/` };
+  const bindings = { JWT_SECRET: SECRET, ...(publicUrl ? { LUMIBASE_PUBLIC_URL: publicUrl } : {}) };
   return {
     fetch: (path: string, init?: RequestInit) => app.request(path, init, bindings),
     mint: async (aud = 'studio') => (await app.request(`/mint/${aud}`, {}, bindings)).text(),
@@ -76,6 +76,7 @@ function instance(env: Env) {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   issuerLookup.mockReset().mockResolvedValue([]);
 });
 
@@ -127,6 +128,15 @@ describe('with an active signing key', () => {
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
+  });
+
+  it('still signs and accepts ES256 without LUMIBASE_PUBLIC_URL, with no iss', async () => {
+    vi.stubEnv('LUMIBASE_PUBLIC_URL', '');
+    const app = instance(ACTIVE_K1, null);
+    const token = await app.mint('frontend');
+    expect(decodeProtectedHeader(token)).toMatchObject({ alg: 'ES256', kid: 'k1' });
+    expect(decodeJwt(token).iss).toBeUndefined();
+    expect(await app.status(token)).toBe(200);
   });
 
   it('never publishes the private part', async () => {

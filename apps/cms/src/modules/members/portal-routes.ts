@@ -23,6 +23,8 @@ import type { AppEnv } from '../../env';
 import { checkAuthFlowRate } from '../auth/registration-guard';
 import { AuditLogger } from '../audit/logger';
 import { extractClientIp } from '../login-guard/ip-extract';
+import { emitAuthEvent } from '../../services/auth/auth-events';
+import { checkSignUp, hasSignUpHook, hookRefusalResponse, SignUpRefusedError } from '../../services/auth/auth-hooks';
 import { completePasswordLoginSession } from '../../services/auth/login-session';
 import { TOKEN_AUDIENCE } from '../../services/auth/token-audience';
 import { EmailService } from '../../services/email/email-service';
@@ -57,6 +59,7 @@ function h(fn: (c: Context<AppEnv>) => Promise<Response>) {
     try {
       return await fn(c);
     } catch (err) {
+      if (err instanceof SignUpRefusedError) return hookRefusalResponse(c, err.refusal, 'SIGN_UP_DENIED');
       return memberErrorResponse(c, err);
     }
   };
@@ -155,7 +158,22 @@ portalRouter.post(
     const blocked = await limited(c, 'member-verify', VERIFY_RATE);
     if (blocked) return blocked;
     const { token } = (await cappedJson(c.req.raw, BODY_MAX)) as { token?: unknown };
-    const result = await verifyMagicLink({ ...deps(c), emailService: null }, typeof token === 'string' ? token : '');
+    const beforeSignUp = hasSignUpHook()
+      ? async ({ email, name }: { email: string; name: string | null }) => {
+          const [firstName, ...rest] = (name ?? '').trim().split(/\s+/);
+          const refusal = await checkSignUp(c, {
+            email,
+            firstName: firstName || null,
+            lastName: rest.join(' ') || null,
+            method: 'magic_link',
+          });
+          if (refusal) throw new SignUpRefusedError(refusal);
+        }
+      : undefined;
+    const result = await verifyMagicLink(
+      { ...deps(c), emailService: null, ...(beforeSignUp ? { beforeSignUp } : {}) },
+      typeof token === 'string' ? token : '',
+    );
     if (result.accessChanged) await bumpPermissionVersion(c);
     if (!result.user) {
       await audit(c, 'member_session_refused', { memberId: result.memberId, reason: result.sessionRefused }, null);
@@ -165,6 +183,7 @@ portalRouter.post(
       );
     }
     await audit(c, result.created ? 'member_signed_up' : 'member_signed_in', { memberId: result.memberId, userId: result.user.id }, result.user.email);
+    if (result.accountCreated) emitAuthEvent(c, { type: 'user.created', userId: result.user.id, method: 'magic_link' });
     return completePasswordLoginSession(c, {
       user: result.user,
       siteId: c.get('siteId'),

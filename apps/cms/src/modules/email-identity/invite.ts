@@ -22,6 +22,7 @@ import { nanoid } from 'nanoid';
 import { LEGACY_EXTERNAL_ID_ISSUER, userIdentities, userSites, users, type Database } from '@lumibase/database';
 
 import { emailLookup, isEmailIdentityConflict } from './service';
+import { poolColumn, poolForSiteRole } from '../../services/auth/identity-pool';
 
 export interface InvitedUser {
   readonly id: string;
@@ -137,7 +138,10 @@ async function attempt(
   db: Database,
   input: { siteId: string; email: string; roleId?: string },
 ): Promise<{ user: InvitedUser; created: boolean }> {
-  const { where } = await emailLookup(db, input.email);
+  // Identity pool of the invitee (#1202): a Studio role is staff (default
+  // pool); a non-Studio role on a site with its own pool is an end user.
+  const poolId = await poolForSiteRole(db, input.siteId, input.roleId);
+  const { where } = await emailLookup(db, input.email, poolId);
   return db.transaction(async (tx) => {
     const [existing] = await tx.select(publicColumns).from(users).where(where).limit(1);
     if (existing && !(await isInviteBindable(tx, existing.id))) throw new InviteeEmailUnverified();
@@ -146,7 +150,12 @@ async function attempt(
     if (!user) {
       [user] = await tx
         .insert(users)
-        .values({ email: input.email, externalId: `${INVITE_PLACEHOLDER_PREFIX}${nanoid()}`, status: 'invited' })
+        .values({
+          email: input.email,
+          externalId: `${INVITE_PLACEHOLDER_PREFIX}${nanoid()}`,
+          status: 'invited',
+          ...poolColumn(poolId),
+        })
         .returning(publicColumns);
       created = true;
     }

@@ -1,11 +1,11 @@
 ---
-version: 80
-lastUpdated: 2026-12-12T16:15:36.308Z
+version: 87
+lastUpdated: 2026-12-13T05:53:26.092Z
 sourceLang: en
-contentHash: 3f2a79e226227a6d
-codeVerified: 2026-12-12T16:15:36.308Z
-codeVerifiedHash: 3f2a79e226227a6d
-codeVerifiedClaims: 856
+contentHash: 1adbdbaa929b5d81
+codeVerified: 2026-12-13T05:53:26.092Z
+codeVerifiedHash: 1adbdbaa929b5d81
+codeVerifiedClaims: 892
 ---
 
 # Hono API Specification — LumiBase
@@ -74,6 +74,8 @@ Error response:
 | `LAST_OWNER` | 409 | At least one owner must remain |
 | `REQUESTER_REVOKED` | 409 | Requester no longer holds live organization authority |
 | `APPROVAL_ALREADY_DECIDED` | 409 | A conflicting approval decision is already committed |
+| `POOLED_ACCOUNT_STUDIO_ROLE` | 409 | An account of a site's identity pool cannot hold a role with Studio access (#1202) |
+| `SITE_HAS_END_USERS` | 409 | The site already has default-pool end users, so it cannot be given an identity pool (`members` = count) (#1202) |
 
 > **Deprecation signalling.** A retiring endpoint returns the IETF `Deprecation`
 > and `Sunset` response headers (RFC 8594) plus a `Link rel="deprecation"` to the
@@ -194,20 +196,26 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `POST` | `/api/v1/auth/register` | public | Self-service subscriber sign-up (generic 202, anti-enumeration, rate-limited) |
 | `POST` | `/api/v1/auth/verify-email` | public | Activate a self-service account from the emailed token |
 | `POST` | `/api/v1/auth/resend-verification` | public | Re-send the activation email (generic 202, rate-limited) |
-| `POST` | `/api/v1/auth/forgot-password` | public | Email a password-reset link (generic 202, rate-limited) |
-| `POST` | `/api/v1/auth/reset-password` | public | Consume a reset token, set new password, revoke refresh tokens |
+| `POST` | `/api/v1/auth/forgot-password` | public | Email a password-reset link to an account with access to this site (generic 202, rate-limited) |
+| `POST` | `/api/v1/auth/reset-password` | public | Consume a reset token, set new password, revoke refresh tokens on every site |
 | `POST` | `/api/v1/auth/accept-invite` | public | Set an invited teammate's first password from the invite link and activate the account (single use) |
 | `POST` | `/api/v1/auth/refresh` | public | Rotate the refresh token (cookie or body) → fresh access JWT + new refresh token |
 | `POST` | `/api/v1/auth/logout` | public | Revoke the presented refresh token's family + clear the cookie |
 | `GET` | `/.well-known/jwks.json` | public | Public keys (JWK Set) for verifying ES256 session tokens; `404` when no signing key is configured — see [Token signing keys](../operations/token-signing-keys.md) |
-| `POST` | `/api/v1/auth/verify-totp` | public | Second leg of a two-step Studio login — exchange an MFA challenge token + TOTP (or recovery) code for a session |
+| `POST` | `/api/v1/auth/verify-totp` | public | Second leg of a two-step login (Studio, or `frontend` on a site with `auth.frontendMfa` on) — exchange an MFA challenge token + TOTP (or recovery) code for a session |
+| `POST` | `/api/v1/auth/email-otp/send` | public | Email a six-digit code for a `frontend` challenge whose `methods` include `email_otp` → `202` |
+| `POST` | `/api/v1/auth/verify-email-otp` | public | Finish a `frontend` challenge with the emailed code (spends the challenge) → session, `amr: ["pwd","otp"]` |
+| `POST` | `/api/v1/auth/otp/request` | public | Passwordless sign-in code for the frontend realm (`auth.frontendMfa.passwordless`); generic `202` |
+| `POST` | `/api/v1/auth/otp/verify` | public | Redeem the passwordless code → `frontend` session, `amr: ["email_otp"]` |
+| `POST` | `/api/v1/auth/magic-link/request` | public | Email a one-time sign-in link to `redirectUrl` (one of the site's `auth.frontendMfa.origins`); generic `202` |
+| `POST` | `/api/v1/auth/magic-link/verify` | public | Redeem the link token → `frontend` session, `amr: ["email_link"]` |
 | `GET` | `/api/v1/auth/me` | bearer | Get current user profile |
 | `GET` | `/api/v1/me/tfa` | bearer | TOTP enrollment status (`{ enabled, enrolledAt, recoveryCodesRemaining }`) |
 | `POST` | `/api/v1/me/tfa/setup` | bearer | Begin enrollment (password step-up) → one-time `secret` + `otpauthUrl` |
 | `POST` | `/api/v1/me/tfa/confirm` | bearer | Confirm enrollment with a live code → single-use recovery codes + `session` (TFA-verified token pair, first factor only) |
 | `POST` | `/api/v1/me/tfa/recovery-codes` | bearer | Regenerate recovery codes (password + TOTP code) |
 | `DELETE` | `/api/v1/me/tfa` | bearer | Disable TOTP (password + either a TOTP code or a recovery code); revokes sessions and bumps `tokenVersion` |
-| `POST` | `/api/v1/auth/passkey/options` | public | Passkey authentication options: with `challengeToken` = second factor, without = passwordless staff sign-in → `{ ceremonyId, options }` |
+| `POST` | `/api/v1/auth/passkey/options` | public | Passkey authentication options: with `challengeToken` = second factor, without = passwordless staff sign-in, with `realm: "frontend"` = passwordless sign-in to this site's frontend → `{ ceremonyId, options }` |
 | `POST` | `/api/v1/auth/passkey/verify` | public | Finish a passkey ceremony → same session payload as login (`amr` contains `webauthn`, `tfaVerified`) |
 | `GET` | `/api/v1/me/passkeys` | bearer | The caller's passkeys + `recoveryCodesRemaining`, `totpEnabled`, `available` |
 | `POST` | `/api/v1/me/passkeys/registration-options` | bearer | Begin passkey registration (password step-up) → `{ ceremonyId, options }` |
@@ -215,10 +223,11 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `PATCH` | `/api/v1/me/passkeys/:id` | bearer | Rename a passkey |
 | `DELETE` | `/api/v1/me/passkeys/:id` | bearer | Remove a passkey (password); the last second factor revokes sessions and bumps `tokenVersion` |
 | `POST` | `/api/v1/me/passkeys/recovery-codes` | bearer | Regenerate recovery codes (password + a passkey-opened session) |
-| `POST` | `/api/v1/me/change-password` | bearer | Verify current password, set new hash, revoke refresh tokens + bump `tokenVersion` |
+| `POST` | `/api/v1/me/change-password` | bearer | Verify current password, set new hash, revoke refresh tokens on every site + bump `tokenVersion` |
 | `GET` | `/api/v1/me/sessions` | bearer | List the caller's active sessions (live refresh tokens, redacted) |
 | `DELETE` | `/api/v1/me/sessions/:id` | bearer | Revoke one of the caller's sessions |
 | `DELETE` | `/api/v1/me/sessions` | bearer | Revoke all of the caller's sessions; `?scope=others` keeps the current session |
+| `GET` | `/api/v1/me/metadata` | bearer | The caller's `publicMetadata` on this site |
 | `GET` | `/api/v1/me/security-history` | bearer | The caller's own security events (sign-ins, new devices, password/MFA changes, revocations), redacted; `?cursor=&limit=&scope=site\|account` — see [Security history](../security/security-history.md) |
 | `GET` | `/api/v1/me/security-history/export` | bearer | Download the same history; `?format=json\|csv&scope=` (max 5,000 rows, 10 exports / 15 min) |
 | `GET` | `/api/v1/auth/social/providers` | public | Social login providers enabled for the site |
@@ -308,6 +317,27 @@ and the challenge can be finished with `POST /auth/passkey/options` +
 `POST /auth/passkey/verify` instead of `verify-totp`. The same two endpoints
 without a `challengeToken` give a passwordless staff sign-in. See
 [Passkeys](../security/passkeys.md).
+
+**Frontend second factors and passwordless sign-in.** Off unless the site sets
+`auth.frontendMfa` (`mode`: `off` · `optional` · `required` · `risk`; see
+[User management §4g](../security/user-management.md)). Then a `frontend`
+sign-in can answer the same `mfa_required` challenge, whose `methods` may
+include `email_otp`, finished with `POST /auth/email-otp/send` +
+`POST /auth/verify-email-otp`; TOTP and site passkeys finish it as above. Error
+codes added by these paths:
+
+| Code | Status | When |
+|---|---|---|
+| `AUTH_POLICY_UNAVAILABLE` | 503 | A frontend path could not read `auth.frontendMfa` (fail closed) |
+| `MFA_NOT_SUPPORTED` | 403 | The challenge's realm or the site's mode does not allow this factor |
+| `INVALID_CODE` | 401 | Wrong, expired or used emailed code |
+| `PASSWORDLESS_DISABLED` | 404 | The site has not turned on `passwordless` |
+| `PASSWORDLESS_NOT_ALLOWED` | 403 | The account has Studio access on this site, or a second factor enrolled |
+| `REDIRECT_NOT_ALLOWED` | 400 | `redirectUrl` is not on one of the site's origins |
+| `MAGIC_LINK_INVALID` | 401 | Unknown, expired or used sign-in link |
+| `PASSKEY_NOT_ENABLED` | 403 | Frontend passkeys are off for this site |
+| `PASSKEY_REALM_MISMATCH` | 403 | A frontend passkey for an account that signs in through the Studio |
+| `SETTING_INVALID` | 400 | `POST /settings` with an `auth.frontendMfa` value that does not validate |
 
 **Consent management** (`:type` ∈ `marketing` · `analytics` · `personalization` · `functional` · `sale_share`):
 
@@ -461,6 +491,56 @@ Every applied change writes an audit event (`email_identity_mode_changed` /
 - `POST /api/v1/admin/security/unlock-user`, `/admin/security/recover` and
   `/admin/security/forgot-path` resolve the account under the instance mode in
   the same way as login.
+
+### Identity pools
+
+An instance may keep several end-user populations apart (#1202, ADR-011
+amendment). Each account belongs to one identity pool; email, canonical email,
+`external_id` and a social identity's `(issuer, subject)` are unique per pool.
+Staff always live in the default pool (`__default__`, created by migration
+`0080`). A site with `end_user_pool_id` set keeps its end users in that pool;
+a site without one behaves exactly as before.
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/admin/identity-pools` | bootstrap admin | List pools → `{ data: [{ id, name, isDefault, policy, createdAt, updatedAt }] }` |
+| `POST` | `/api/v1/admin/identity-pools` | bootstrap admin | Create a pool — body `{ name, policy? }` → `201` |
+| `PATCH` | `/api/v1/admin/identity-pools/:id` | bootstrap admin | Rename or set the policy — body `{ name?, policy? }`; a policy on the default pool → `409 DEFAULT_POOL_POLICY`; unknown id → `404` |
+| `PUT` | `/api/v1/admin/identity-pools/sites/:siteId` | bootstrap admin | Set a site's end-user pool — body `{ poolId: string \| null }` (`null` or `"__default__"` = default pool); `409 POOL_IN_USE` with `members` while the site has end users of another pool; `409 SITE_HAS_END_USERS` with `members` when assigning a pool to a site whose default-pool members include end users (a role without Studio access, or none); `403 LIMIT_EXCEEDED` (`dimension: identity.enabled`) when the deployment's entitlements do not include Identity |
+
+`policy` is `{ password?, lockout?, session? }`: `password` takes the instance
+password-policy keys, `lockout` takes `userMaxFailedAttempts` (3–20) and
+`userLockoutDurationSeconds` (60–86400), and `session` takes `accessTtlSeconds`
+and `refreshTtlSeconds`. Each value is merged with the instance policy by the
+stricter one. Unknown keys answer `400`. All four routes answer `403 FORBIDDEN`
+to anyone but the bootstrap admin (never an API key), and each change is audited
+(`identity_pool_created`, `identity_pool_updated`, `site_identity_pool_changed`).
+Create pools and assign them to sites only after every instance runs the
+version with migration `0080`: an older instance reads accounts without a pool,
+and nothing records which versions are still running.
+
+Effects on the public auth routes:
+
+- `POST /api/v1/auth/login`, `/register`, `/forgot-password`,
+  `/reset-password`, `/resend-verification`, `/otp/*`, `/magic-link/*` and
+  `/passkey/options` accept an optional `realm` (`"studio"` | `"frontend"`;
+  any other value → `400`). On a pooled site, `studio` reads the default pool
+  and `frontend` or no realm reads the site's pool. On a site without a pool
+  the realm is ignored. `/register` accepts `realm` but never reads it: it
+  always creates an end user (in the site's pool on a pooled site).
+- An account outside the default pool always gets `aud: frontend` and only its
+  role on that site. Giving it a Studio role (`PATCH /users/:id`,
+  `POST /roles/:id/users`) or turning on `appAccess` for a role it holds
+  (`PATCH /roles/:id`) answers `409 POOLED_ACCOUNT_STUDIO_ROLE`.
+- A trusted external issuer of a pooled site provisions by role: a Studio role
+  (or none) is a default-pool staff account, matched by `external_id`; a role
+  without Studio access is an account of the site's pool.
+- Verification, reset, MFA challenge and passwordless link tokens carry a
+  `poolId` claim outside the default pool and are refused for an account of
+  another pool. Default-pool tokens are unchanged.
+- `GET /api/v1/auth/password-policy` on a pooled site returns the merged rules
+  of the site's pool; `?realm=studio` returns the instance rules. Sent with
+  `Cache-Control: private, max-age=60` and `Vary: X-Lumi-Site`.
 
 ### External JWT authentication
 
@@ -1091,6 +1171,7 @@ environment answers `X-Robots-Tag: noindex, nofollow`.
 |--------|------|-------------|
 | `GET/POST` | `/api/v1/users` | List / create users |
 | `GET/PATCH/DELETE` | `/api/v1/users/:id` | Get / update / delete user |
+| `GET`/`PATCH` | `/api/v1/users/:id/metadata` | Read / replace a member's `publicMetadata` and `privateMetadata` on this site (site admin) |
 | `POST` | `/api/v1/users/invite` | Send invitation email |
 | `POST` | `/api/v1/users/:id/impersonate` | Impersonate (admin only) |
 | `GET` | `/api/v1/users/:id/sessions` | List active sessions |

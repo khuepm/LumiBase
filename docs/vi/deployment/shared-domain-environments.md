@@ -1,14 +1,14 @@
 ---
-version: 2
-lastUpdated: 2026-10-31T22:37:08.167Z
+version: 3
+lastUpdated: 2026-12-12T17:22:52.498Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 2d3980a634eeacb6
+sourceHash: 78bbf34e474215a1
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-10-31T22:37:08.167Z
-codeVerifiedHash: 2d3980a634eeacb6
-codeVerifiedClaims: 34
+codeVerified: 2026-12-12T17:22:52.498Z
+codeVerifiedHash: 78bbf34e474215a1
+codeVerifiedClaims: 30
 ---
 
 # Môi trường dùng chung domain (dev / staging / demo)
@@ -52,10 +52,9 @@ riêng theo từng env (`dev` / `staging` / `demo`), được deploy health chec
   `apps/cms/src/__tests__/shared-domain-worker-routes.test.ts` fail khi một path
   CMS nằm ngoài `/api` không được route.
 - `apps/cms/package.json` — `build:dev|staging|demo`, `deploy:dev|staging|demo`.
-- `.github/workflows/deploy-cms.yml` — branch/dispatch → CMS env, rồi chạy
+- Không có workflow CI nào deploy các môi trường này. Deploy CMS bằng
+  `deploy:<env>` và branch Studio bằng tay (bước 4), rồi chạy
   `scripts/verify-cms-deploy.mjs` (xem [Kiểm tra sau deploy](#kiểm-tra-sau-deploy)).
-- `.github/workflows/deploy-studio-env.yml` — branch/dispatch → branch Studio
-  Pages, build với `VITE_API_URL=""`.
 
 ## Thiết lập Cloudflare một lần (thủ công — cần quyền dashboard/API)
 
@@ -148,7 +147,8 @@ phục vụ build preview của `<env>`, không phải production.
 Deploy branch Studio một lần để alias tồn tại:
 
 ```bash
-gh workflow run deploy-studio-env.yml -f environment=<env>
+VITE_API_URL="" pnpm --filter @lumibase/studio build
+pnpm exec wrangler pages deploy apps/studio/dist --project-name lumibase-studio --branch <env>
 ```
 
 ### 5. Xác nhận Worker route sở hữu `/api`
@@ -180,7 +180,7 @@ HTML của Studio ở đó nghĩa là thiếu route `/health/*`.
 
 ## Kiểm tra sau deploy
 
-Sau `deploy:<env>`, `deploy-cms.yml` chạy:
+Sau `deploy:<env>`, chạy:
 
 ```bash
 node scripts/verify-cms-deploy.mjs --base-url https://<env>.lumibase.dev --channel <env>

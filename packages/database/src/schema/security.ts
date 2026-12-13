@@ -352,11 +352,14 @@ export const userTotpRecoveryCodes = pgTable(
  * WebAuthn passkeys (#735) — staff sign-in and second factor.
  *
  * Belongs to the **identity**, like {@link userTotpCredentials}: keyed by
- * `user_id`, no `site_id`. A passkey is scoped by the browser to an RP ID (the
+ * `user_id`. A staff passkey has no `site_id`. A passkey is scoped by the browser to an RP ID (the
  * deployment's domain), not to a LumiBase site, and the identity store is
  * global (`lumibase_users`), so one enrollment protects the user's login on
  * every site they belong to. `rp_id` pins the domain the credential was minted
  * for, so a deployment that changes its RP ID cannot mis-match old keys.
+ * Frontend passkeys (#145) carry the `site_id` of the site whose relying party
+ * minted them; see the column. The table stays out of the RLS site list: the
+ * staff rows have no site, and every read goes by `user_id` / `credential_id`.
  *
  * Nothing secret is stored: `public_key` is the COSE public key. Recovery
  * codes are shared with TOTP ({@link userTotpRecoveryCodes}).
@@ -386,6 +389,14 @@ export const userPasskeys = pgTable(
     backedUp: boolean('backed_up').default(false).notNull(),
     /** RP ID the credential was registered against. */
     rpId: text('rp_id').notNull(),
+    /**
+     * Realm of the credential (#145). Null = a staff/Studio passkey, minted
+     * against the instance relying party (`WEBAUTHN_*`) and usable on every
+     * site the user belongs to. Set = a frontend passkey, minted against that
+     * site's own relying party (`auth.frontendMfa`); it signs in to that site's
+     * frontend realm only and never yields a Studio session.
+     */
+    siteId: text('site_id').references(() => sites.id, { onDelete: 'cascade' }),
     createdAt: createdAt(),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
@@ -393,6 +404,7 @@ export const userPasskeys = pgTable(
   (t) => ({
     credentialUnique: uniqueIndex('user_passkeys_credential_id_unique').on(t.credentialId),
     byUser: index('user_passkeys_user_idx').on(t.userId),
+    bySite: index('user_passkeys_site_idx').on(t.siteId),
   }),
 );
 

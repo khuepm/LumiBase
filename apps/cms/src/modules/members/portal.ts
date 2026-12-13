@@ -36,8 +36,10 @@ import {
   type Database,
 } from '@lumibase/database';
 import { ensureSubscriberRole, SUBSCRIBER_SYSTEM_KEY } from '../../services/auth/frontend-role';
+import { loadSecondFactors } from '../mfa/tfa-state';
 import type { EmailService } from '../../services/email/email-service';
 import { emailLookup, isEmailIdentityConflict } from '../email-identity/service';
+import { DEFAULT_IDENTITY_POOL_ID, poolColumn, resolvePoolForSite } from '../../services/auth/identity-pool';
 import { normalizeEmail } from '../login-guard/email-normalize';
 import { isAllowedRedirect, validateRedirectUri, withResultParams } from '../social-auth/redirect';
 import { MemberError, isUniqueViolation } from './errors';
@@ -188,6 +190,11 @@ export interface PortalDeps extends MemberServiceDeps {
   /** Atomic counters for the magic-link caps; without one the caps are counted in the database. */
   cache?: CacheProvider | null;
   limits?: Partial<MagicLinkLimits>;
+  /**
+   * Called before a link creates a new account, with nothing written yet;
+   * throw to refuse. Not called for an address that already has an account.
+   */
+  beforeSignUp?: (profile: { email: string; name: string | null }) => Promise<void>;
 }
 
 async function sha256Hex(value: string): Promise<string> {
@@ -408,6 +415,8 @@ type UserRow = typeof users.$inferSelect;
 export interface VerifyResult {
   memberId: string;
   created: boolean;
+  /** The link also created the account itself, not just the member profile. */
+  accountCreated?: boolean;
   /** Account to mint a session for; null when the account is not subscriber-only. */
   user: UserRow | null;
   sessionRefused?: 'staff_account';
@@ -420,6 +429,10 @@ async function isSubscriberOnly(db: Database, user: UserRow): Promise<boolean> {
   if (user.isBootstrap) return false;
   const tfa = user.tfa as Record<string, unknown> | null;
   if (tfa && (tfa.enabled === true || tfa.enrolled === true || tfa.verified === true)) return false;
+  // The mirror counts staff factors only; a passkey bound to a site's frontend
+  // (#145) is still a factor a magic link must not get around.
+  const factors = await loadSecondFactors(db, user.id);
+  if (factors.totp || factors.passkeys > 0) return false;
   const memberships = await db
     .select({ systemKey: roles.systemKey })
     .from(userSites)
@@ -428,9 +441,18 @@ async function isSubscriberOnly(db: Database, user: UserRow): Promise<boolean> {
   return memberships.every((m) => m.systemKey === SUBSCRIBER_SYSTEM_KEY);
 }
 
-async function ensureSubscriberAccount(db: Database, siteId: string, email: string, name: string | null): Promise<UserRow | null> {
+async function ensureSubscriberAccount(
+  db: Database,
+  siteId: string,
+  email: string,
+  name: string | null,
+  onCreated: () => void,
+): Promise<UserRow | null> {
   const emailLower = normalizeEmail(email);
-  const where = (await emailLookup(db, emailLower)).where;
+  // Portal members are the site's end users: its own identity pool when it
+  // has one (#1202), the default pool otherwise.
+  const poolId = (await resolvePoolForSite(db, siteId)) ?? DEFAULT_IDENTITY_POOL_ID;
+  const where = (await emailLookup(db, emailLower, poolId)).where;
   const [existing] = await db.select().from(users).where(where).limit(1);
   const roleId = await ensureSubscriberRole(db, siteId);
   if (existing) {
@@ -446,14 +468,16 @@ async function ensureSubscriberAccount(db: Database, siteId: string, email: stri
   }
   const [first, ...rest] = (name ?? '').trim().split(/\s+/);
   try {
-    return await db.transaction(async (tx) => {
+    const account = await db.transaction(async (tx) => {
       const [created] = await tx
         .insert(users)
-        .values({ email, firstName: first || null, lastName: rest.join(' ') || null, status: 'active' })
+        .values({ email, firstName: first || null, lastName: rest.join(' ') || null, status: 'active', ...poolColumn(poolId) })
         .returning();
       await tx.insert(userSites).values({ userId: created!.id, siteId, roleId });
       return created!;
     });
+    onCreated();
+    return account;
   } catch (err) {
     if (isUniqueViolation(err) || isEmailIdentityConflict(err)) {
       const [raced] = await db.select().from(users).where(where).limit(1);
@@ -486,6 +510,13 @@ export async function verifyMagicLink(deps: PortalDeps, token: string, now = new
   const service = new MemberService(deps);
   let member = await service.findByEmail(consumed.emailLower);
   let created = false;
+  let accountCreated = false;
+  if (deps.beforeSignUp) {
+    const poolId = (await resolvePoolForSite(db, siteId)) ?? DEFAULT_IDENTITY_POOL_ID;
+    const where = (await emailLookup(db, normalizeEmail(email), poolId)).where;
+    const [account] = await db.select({ id: users.id }).from(users).where(where).limit(1);
+    if (!account) await deps.beforeSignUp({ email, name: payload.name ?? null });
+  }
   if (!member) {
     const settings = await getMemberSettings(db, siteId);
     if (!settings.allowSelfSignup) throw new MemberError('SIGNUP_CLOSED', 403, 'Sign-ups are closed for this site.');
@@ -503,7 +534,9 @@ export async function verifyMagicLink(deps: PortalDeps, token: string, now = new
     }
   }
 
-  const user = await ensureSubscriberAccount(db, siteId, email, member.name);
+  const user = await ensureSubscriberAccount(db, siteId, email, member.name, () => {
+    accountCreated = true;
+  });
   if (!user) {
     return { memberId: member.id, created, user: null, sessionRefused: 'staff_account', accessChanged: false, redirectUri: consumed.redirectUri };
   }
@@ -511,7 +544,7 @@ export async function verifyMagicLink(deps: PortalDeps, token: string, now = new
     return { memberId: member.id, created, user: null, sessionRefused: 'staff_account', accessChanged: false, redirectUri: consumed.redirectUri };
   }
   const { accessChanged } = await service.linkUser(member, user.id);
-  return { memberId: member.id, created, user, accessChanged, redirectUri: consumed.redirectUri };
+  return { memberId: member.id, created, accountCreated, user, accessChanged, redirectUri: consumed.redirectUri };
 }
 
 // ── Self-service ──────────────────────────────────────────────────────────

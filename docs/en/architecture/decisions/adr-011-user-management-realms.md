@@ -1,11 +1,11 @@
 ---
-version: 1
-lastUpdated: 2026-07-08T20:23:24.860Z
+version: 3
+lastUpdated: 2026-12-13T05:12:59.322Z
 sourceLang: en
-contentHash: ad07e9950138a1c0
-codeVerified: 2026-11-14T03:13:31.844Z
-codeVerifiedHash: ad07e9950138a1c0
-codeVerifiedClaims: 20
+contentHash: 8903a12a39b4e9c1
+codeVerified: 2026-12-13T05:12:59.322Z
+codeVerifiedHash: 8903a12a39b4e9c1
+codeVerifiedClaims: 24
 ---
 
 # ADR-011: User Management Realms (single identity store, role-scoped realms, token audiences)
@@ -133,6 +133,71 @@ loss of per-token revocation, acceptable for a 24h link.
   `token-audience.test.ts`); they reduce — not provably eliminate —
   privilege-escalation risk. [Inference]
 
+## Amendment (2026-12, #1202): identity pools
+
+Decision 1 ("one global `users` identity store") is narrowed. An instance
+may now hold **several end-user populations**: an account belongs to
+exactly one **identity pool** (`lumibase_identity_pools`, migration
+`0080_identity_pools.sql`), and `users.email`, `users.email_canonical`,
+`users.external_id` and `user_identities (issuer, subject)` are unique
+**per pool**, not per instance. The same address can therefore register
+independently on two sites, as two accounts with two passwords.
+
+- **The default pool** (`__default__`) is created by the migration. Every
+  existing account lands in it, and staff always live there.
+- **A site opts in** with `sites.end_user_pool_id`. `NULL` means the
+  default pool, and the site behaves exactly as before this amendment: one
+  account per address, audience from the role (decision 3 unchanged).
+- **Realm before account.** On a pooled site, the public auth routes
+  resolve the realm first: `realm: "studio"` reads the default pool (staff),
+  while `realm: "frontend"` or no realm reads the site's pool. An account of a
+  non-default pool always gets the `frontend` audience and only its
+  membership role on that site; it never inherits organization roles or
+  bootstrap power. Public self-registration (`POST /auth/register`) ignores
+  `realm` and always creates an end user: in the site's pool on a pooled
+  site, so `realm: "studio"` can never create a staff-pool account.
+- **Pooled accounts are never staff.** Who lands in which pool follows the
+  role, for an admin invite and an external issuer alike: a role with Studio
+  access (or no role) is staff in the default pool, so an issuer mapping to
+  a Studio role matches the existing staff row by `external_id`; only a role
+  without Studio access puts the account in the site's pool. Assigning a
+  Studio role to a pooled account, or turning Studio access on for a role a
+  pooled account holds, is refused with `409 POOLED_ACCOUNT_STUDIO_ROLE`
+  (service-level, in every admin path that writes a membership role).
+- **Single-purpose tokens are pool-bound.** Verification, password reset,
+  MFA challenge and passwordless login links carry a `poolId` claim outside
+  the default pool, and are refused for an account of another pool. They
+  are issued only for members of the requesting site. Default-pool tokens
+  carry no new claim.
+- **The database enforces compatibility.** A membership may join a user and
+  a site only when the user is in the default pool or in the site's pool;
+  `users.pool_id` is immutable; a site's pool cannot change while end users
+  of another pool are members. All three raise `23514`, and the admin API
+  answers `409`.
+- **A site with end users cannot be pooled.** Giving a pool to a site whose
+  default-pool members include end users (a role without Studio access, or
+  none) is refused with `409 SITE_HAS_END_USERS` and their count: accounts
+  never move between pools, so they would be locked out. There is no
+  migration path yet; pool a site before it has end users.
+- **Only after the rollout.** Migration `0080` keeps the unique index names,
+  so an older instance still answers `409` for a taken address during a
+  rolling upgrade. But an older instance reads accounts without a pool, and
+  nothing records which app versions are still running: create pools and
+  assign them to sites only after every instance runs this version.
+- **Per-pool policy, only stricter.** A pool may set password, lockout and
+  session rules (`lumibase_identity_pools.policy`). They merge with the
+  instance policy by taking the stricter value, so a pool can never relax
+  the instance floor.
+- **Instance-level, like `users`.** Pools are not in `rls-policies.sql`.
+  They are managed by the bootstrap admin at `/api/v1/admin/identity-pools`.
+
+Consequence: decision 1's "a staffer can also be a subscriber elsewhere"
+still holds on sites without a pool. On a pooled site, the same person is
+two accounts (staff in the default pool, end user in the site's pool).
+That is the point: the site's end users cannot sign in to Studio with their
+frontend password, and a breach of one population's credentials does not
+reach the other.
+
 ## MCP exposure (future) — feasibility
 
 See `docs/en/security/user-management.md` § "Exposing user management over
@@ -150,4 +215,5 @@ the existing HITL `ai_approvals` path (Strict Rule #4).
 - `apps/cms/src/middleware/auth.ts`, `middleware/studio-access.ts`
 - `apps/cms/src/services/auth/{frontend-role,token-audience,email-verification}.ts`
 - `apps/cms/src/modules/auth/registration-guard.ts`
+- `apps/cms/src/services/auth/identity-pool.ts`, `apps/cms/src/routes/admin-identity-pools.ts` (#1202)
 - ADR-007 (Logto for auth), ADR-008 (Policy DSL)

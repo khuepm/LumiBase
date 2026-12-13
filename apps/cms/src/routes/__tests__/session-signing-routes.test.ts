@@ -1,12 +1,13 @@
 import { generateKeyPairSync } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import { decodeProtectedHeader } from 'jose';
 import { users, type Database } from '@lumibase/database';
 import { EnvSigningKeyProvider } from '@lumibase/runtime';
 import type { AppEnv, AuthPrincipal } from '../../env';
+import { registerPlatformSeams, resetPlatformSeamsForTests } from '../../platform/registry';
 
 /**
  * Every route that hands out a session signs through `session-token.ts`, and an
@@ -69,6 +70,11 @@ function request(path: string, signingKeys: EnvSigningKeyProvider) {
   );
 }
 
+afterEach(() => {
+  resetPlatformSeamsForTests();
+  vi.restoreAllMocks();
+});
+
 beforeEach(() => {
   const expiresAt = new Date(Date.now() + 60_000);
   h.rotate.mockReset().mockResolvedValue({
@@ -104,9 +110,67 @@ describe('routes that hand out a session', () => {
     },
   );
 
+  it('keeps hook claims (A03), amr and tfaVerified on an ES256 session', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    registerPlatformSeams({
+      authHooks: {
+        beforeTokenIssue: {
+          onFailure: 'deny',
+          run: async () => ({ allowed: true, claims: { plan: 'gold', userId: 'forged' } }),
+        },
+      },
+    });
+    // The shared completion of password + second factor, passkey, social,
+    // portal and frontend OTP / magic-link sign-in.
+    const res = await request('/second-factor', GOOD);
+    expect(res.status).toBe(200);
+    const { token } = ((await res.json()) as { data: { token: string } }).data;
+    expect(decodeProtectedHeader(token).alg).toBe('ES256');
+    const claims = await verifySessionToken(token, { secret: JWT_SECRET, signingKeys: GOOD });
+    // The hook's claim is carried; a reserved one never overrides the CMS's.
+    expect(claims).toMatchObject({ plan: 'gold', userId: 'usr_1', tfaVerified: true, amr: ['pwd', 'totp'] });
+  });
+
   it('leaves no second session signer behind', () => {
     for (const file of ['routes/auth.ts', 'services/auth/login-session.ts']) {
       expect(readFileSync(resolve(__dirname, '../..', file), 'utf8')).not.toMatch(/SignJWT/);
+    }
+  });
+
+  // Every sign-in added after A02 (A03 hooks, A04 frontend OTP / magic link /
+  // passkeys, identity pools) must reach `session-token.ts` too. Only the
+  // single-purpose tokens below may sign on their own, and none of them may
+  // carry a session audience.
+  it('signs JWTs elsewhere only for single-purpose tokens', () => {
+    const SINGLE_PURPOSE = new Set([
+      'services/auth/session-token.ts',
+      'services/auth/mfa-challenge.ts',
+      'services/auth/password-reset.ts',
+      'services/auth/invite-accept.ts',
+      'services/auth/email-verification.ts',
+      'services/files/upload-token.ts',
+      'services/preview-service.ts',
+      'routes/realtime.ts',
+      'realtime/coedit-relay.ts',
+      'modules/members/mailer.ts',
+      'modules/email/suppression.ts',
+      'modules/social-auth/providers.ts',
+    ]);
+    const root = resolve(__dirname, '../..');
+    const walk = (dir: string): string[] =>
+      readdirSync(dir).flatMap((name) => {
+        const path = join(dir, name);
+        if (statSync(path).isDirectory()) return name === '__tests__' ? [] : walk(path);
+        return /\.ts$/.test(name) && !/\.test\.ts$/.test(name) ? [path] : [];
+      });
+    const signers = walk(root)
+      .filter((file) => /\bSignJWT\b/.test(readFileSync(file, 'utf8')))
+      .map((file) => relative(root, file).split('\\').join('/'));
+    expect(signers.filter((file) => !SINGLE_PURPOSE.has(file))).toEqual([]);
+    for (const file of SINGLE_PURPOSE) {
+      if (file === 'services/auth/session-token.ts') continue;
+      const source = readFileSync(join(root, file), 'utf8');
+      expect(source, file).not.toMatch(/TOKEN_AUDIENCE\.(studio|frontend)|setAudience\(['"](studio|frontend)['"]\)/);
     }
   });
 });

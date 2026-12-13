@@ -2,7 +2,7 @@ import { classifyTokenPrefix } from '@lumibase/contracts';
 import { isOrganizationPath, isMcpPath, organizationRoleForSite, organizationRoleExpression } from '../services/organization-access';
 import { auditSecurityGuardDenied } from './security-audit';
 import type { MiddlewareHandler } from 'hono';
-import { apiKeys, users, userSites } from '@lumibase/database';
+import { DEFAULT_IDENTITY_POOL_ID, apiKeys, users, userSites } from '@lumibase/database';
 import { and, eq, sql } from 'drizzle-orm';
 import { systemDbFor } from './db';
 import { isSessionLive } from '../services/auth/refresh-token';
@@ -146,6 +146,14 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
     path === '/api/v1/auth/verify-totp' ||
     path === '/api/v1/auth/passkey/options' ||
     path === '/api/v1/auth/passkey/verify' ||
+    // Frontend email codes and sign-in links (#145): carry a challenge token,
+    // an emailed code or a one-time link token.
+    path === '/api/v1/auth/email-otp/send' ||
+    path === '/api/v1/auth/verify-email-otp' ||
+    path === '/api/v1/auth/otp/request' ||
+    path === '/api/v1/auth/otp/verify' ||
+    path === '/api/v1/auth/magic-link/request' ||
+    path === '/api/v1/auth/magic-link/verify' ||
     // Social login (#736): start / provider callback / one-time code exchange.
     // Self-authenticating via server-side state + PKCE; see modules/social-auth.
     isSocialAuthPublicPath(path) ||
@@ -246,7 +254,9 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
           isBootstrap: users.isBootstrap,
         })
         .from(users)
-        .where(sql`lower(${users.email}) = ${email.toLowerCase()}`)
+        // Cloudflare Access gates the Studio: staff, so the default identity
+        // pool (#1202) — never an end-user account of a pooled site.
+        .where(and(sql`lower(${users.email}) = ${email.toLowerCase()}`, eq(users.poolId, DEFAULT_IDENTITY_POOL_ID)))
         .limit(1);
 
       if (!user || user.status !== 'active') {

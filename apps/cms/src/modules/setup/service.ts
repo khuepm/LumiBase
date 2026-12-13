@@ -49,6 +49,7 @@ import {
   userRoles,
   userSites,
   users,
+  DEFAULT_IDENTITY_POOL_ID,
   type Database,
 } from '@lumibase/database';
 import { nanoid } from 'nanoid';
@@ -791,7 +792,8 @@ export class SetupService {
             const existing = await tx
               .select({ id: users.id })
               .from(users)
-              .where(userEmailCondition(invite.email, emailIdentityMode))
+              // Setup creates staff: default identity pool (#1202).
+              .where(userEmailCondition(invite.email, emailIdentityMode, DEFAULT_IDENTITY_POOL_ID))
               .limit(1);
 
             let invitedUserId = existing[0]?.id;

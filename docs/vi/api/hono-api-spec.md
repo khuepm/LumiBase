@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 79
-lastUpdated: 2026-12-12T16:15:36.308Z
+version: 86
+lastUpdated: 2026-12-13T05:53:26.092Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 3f2a79e226227a6d
+sourceHash: 1adbdbaa929b5d81
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-12T16:15:36.308Z
-codeVerifiedHash: 3f2a79e226227a6d
-codeVerifiedClaims: 856
+codeVerified: 2026-12-13T05:53:26.092Z
+codeVerifiedHash: 1adbdbaa929b5d81
+codeVerifiedClaims: 892
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -80,6 +80,8 @@ Phản hồi lỗi:
 | `LAST_OWNER` | 409 | Phải giữ ít nhất một owner |
 | `REQUESTER_REVOKED` | 409 | Bên yêu cầu không còn quyền organization hiện tại |
 | `APPROVAL_ALREADY_DECIDED` | 409 | Quyết định phê duyệt trái ngược đã được commit |
+| `POOLED_ACCOUNT_STUDIO_ROLE` | 409 | Tài khoản thuộc identity pool của một site không thể giữ role có quyền Studio (#1202) |
+| `SITE_HAS_END_USERS` | 409 | Site đã có người dùng cuối ở pool mặc định nên không thể gán identity pool (`members` = số lượng) (#1202) |
 
 > **Tín hiệu Deprecation.** Một điểm cuối sắp ngưng hoạt động sẽ trả về các header response IETF `Deprecation` và `Sunset` (RFC 8594) cộng với `Link rel="deprecation"` dẫn tới changelog. Phía client nên log các header này và chuyển đổi trước ngày `Sunset`. Xem `docs/en/security/owasp-api-top-10-audit.md` (API9).
 
@@ -172,20 +174,26 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `POST` | `/api/v1/auth/register` | public | Đăng ký subscriber tự phục vụ (generic 202, chống liệt kê tài khoản, giới hạn tốc độ) |
 | `POST` | `/api/v1/auth/verify-email` | public | Kích hoạt tài khoản tự phục vụ từ token gửi qua email |
 | `POST` | `/api/v1/auth/resend-verification` | public | Gửi lại email kích hoạt (generic 202, giới hạn tốc độ) |
-| `POST` | `/api/v1/auth/forgot-password` | public | Gửi email link đặt lại mật khẩu (generic 202, giới hạn tốc độ) |
-| `POST` | `/api/v1/auth/reset-password` | public | Sử dụng token đặt lại, thiết lập mật khẩu mới, thu hồi các refresh token |
+| `POST` | `/api/v1/auth/forgot-password` | public | Gửi email link đặt lại mật khẩu cho tài khoản có quyền truy cập site này (generic 202, giới hạn tốc độ) |
+| `POST` | `/api/v1/auth/reset-password` | public | Sử dụng token đặt lại, thiết lập mật khẩu mới, thu hồi các refresh token trên mọi site |
 | `POST` | `/api/v1/auth/accept-invite` | public | Đặt mật khẩu đầu tiên cho đồng đội được mời từ link trong email mời và kích hoạt tài khoản (dùng một lần) |
 | `POST` | `/api/v1/auth/refresh` | public | Xoay vòng (rotate) refresh token (cookie hoặc body) → access JWT mới + refresh token mới |
 | `POST` | `/api/v1/auth/logout` | public | Thu hồi họ (family) refresh token được xuất trình + xóa cookie |
 | `GET` | `/.well-known/jwks.json` | public | Khoá công khai (JWK Set) để kiểm token phiên ES256; `404` khi chưa cấu hình khoá ký — xem [Khoá ký token](../operations/token-signing-keys.md) |
-| `POST` | `/api/v1/auth/verify-totp` | public | Chặng thứ hai của login Studio hai bước — đổi MFA challenge token + TOTP code (hoặc recovery code) lấy một session |
+| `POST` | `/api/v1/auth/verify-totp` | public | Chặng thứ hai của login hai bước (Studio, hoặc `frontend` trên site đã bật `auth.frontendMfa`) — đổi MFA challenge token + TOTP code (hoặc recovery code) lấy một session |
+| `POST` | `/api/v1/auth/email-otp/send` | public | Gửi mã sáu chữ số qua email cho challenge `frontend` có `methods` chứa `email_otp` → `202` |
+| `POST` | `/api/v1/auth/verify-email-otp` | public | Hoàn tất challenge `frontend` bằng mã đã gửi (tiêu challenge) → session, `amr: ["pwd","otp"]` |
+| `POST` | `/api/v1/auth/otp/request` | public | Mã đăng nhập không mật khẩu cho realm frontend (`auth.frontendMfa.passwordless`); `202` chung |
+| `POST` | `/api/v1/auth/otp/verify` | public | Đổi mã không mật khẩu → session `frontend`, `amr: ["email_otp"]` |
+| `POST` | `/api/v1/auth/magic-link/request` | public | Gửi link đăng nhập dùng một lần tới `redirectUrl` (một trong các `auth.frontendMfa.origins` của site); `202` chung |
+| `POST` | `/api/v1/auth/magic-link/verify` | public | Đổi token của link → session `frontend`, `amr: ["email_link"]` |
 | `GET` | `/api/v1/auth/me` | bearer | Lấy thông tin người dùng hiện tại |
 | `GET` | `/api/v1/me/tfa` | bearer | Trạng thái enroll TOTP (`{ enabled, enrolledAt, recoveryCodesRemaining }`) |
 | `POST` | `/api/v1/me/tfa/setup` | bearer | Bắt đầu enroll (step-up mật khẩu) → `secret` + `otpauthUrl` dùng một lần |
 | `POST` | `/api/v1/me/tfa/confirm` | bearer | Xác nhận enroll bằng một code sống → recovery code dùng-một-lần + `session` (cặp token đã xác minh 2FA, chỉ với yếu tố đầu tiên) |
 | `POST` | `/api/v1/me/tfa/recovery-codes` | bearer | Tạo lại recovery code (mật khẩu + TOTP code) |
 | `DELETE` | `/api/v1/me/tfa` | bearer | Tắt TOTP (mật khẩu + một TOTP code hoặc một recovery code); thu hồi session và tăng `tokenVersion` |
-| `POST` | `/api/v1/auth/passkey/options` | public | Options xác thực passkey: có `challengeToken` = yếu tố thứ hai, không có = đăng nhập staff không mật khẩu → `{ ceremonyId, options }` |
+| `POST` | `/api/v1/auth/passkey/options` | public | Options xác thực passkey: có `challengeToken` = yếu tố thứ hai, không có = đăng nhập staff không mật khẩu, có `realm: "frontend"` = đăng nhập không mật khẩu vào frontend của site này → `{ ceremonyId, options }` |
 | `POST` | `/api/v1/auth/passkey/verify` | public | Hoàn tất nghi thức passkey → cùng payload session với login (`amr` chứa `webauthn`, `tfaVerified`) |
 | `GET` | `/api/v1/me/passkeys` | bearer | Các passkey của người gọi + `recoveryCodesRemaining`, `totpEnabled`, `available` |
 | `POST` | `/api/v1/me/passkeys/registration-options` | bearer | Bắt đầu đăng ký passkey (step-up mật khẩu) → `{ ceremonyId, options }` |
@@ -193,10 +201,11 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `PATCH` | `/api/v1/me/passkeys/:id` | bearer | Đổi tên passkey |
 | `DELETE` | `/api/v1/me/passkeys/:id` | bearer | Xóa passkey (mật khẩu); yếu tố thứ hai cuối cùng sẽ thu hồi session và tăng `tokenVersion` |
 | `POST` | `/api/v1/me/passkeys/recovery-codes` | bearer | Tạo lại recovery code (mật khẩu + phiên mở bằng passkey) |
-| `POST` | `/api/v1/me/change-password` | bearer | Xác nhận mật khẩu hiện tại, đặt hash mới, thu hồi refresh token + tăng `tokenVersion` |
+| `POST` | `/api/v1/me/change-password` | bearer | Xác nhận mật khẩu hiện tại, đặt hash mới, thu hồi refresh token trên mọi site + tăng `tokenVersion` |
 | `GET` | `/api/v1/me/sessions` | bearer | Liệt kê các phiên hoạt động của người gọi (live refresh tokens, đã ẩn thông tin nhạy cảm) |
 | `DELETE` | `/api/v1/me/sessions/:id` | bearer | Thu hồi một phiên làm việc của người gọi |
 | `DELETE` | `/api/v1/me/sessions` | bearer | Thu hồi tất cả các phiên làm việc của người gọi; `?scope=others` giữ lại phiên hiện tại |
+| `GET` | `/api/v1/me/metadata` | bearer | `publicMetadata` của người gọi trên site này |
 | `GET` | `/api/v1/me/security-history` | bearer | Các sự kiện bảo mật của chính người gọi (đăng nhập, thiết bị mới, đổi mật khẩu/MFA, thu hồi phiên), đã che bớt; `?cursor=&limit=&scope=site\|account` — xem [Lịch sử bảo mật](../security/security-history.md) |
 | `GET` | `/api/v1/me/security-history/export` | bearer | Tải về cùng lịch sử đó; `?format=json\|csv&scope=` (tối đa 5.000 dòng, 10 lần xuất / 15 phút) |
 | `GET` | `/api/v1/auth/social/providers` | public | Các provider đăng nhập mạng xã hội đang bật cho site |
@@ -280,6 +289,27 @@ challenge có thể hoàn tất bằng `POST /auth/passkey/options` +
 `POST /auth/passkey/verify` thay cho `verify-totp`. Cùng hai endpoint đó khi
 không có `challengeToken` cho đăng nhập staff không mật khẩu. Xem
 [Passkey](../security/passkeys.md).
+
+**Yếu tố thứ hai và đăng nhập không mật khẩu cho frontend.** Tắt, trừ khi site
+đặt `auth.frontendMfa` (`mode`: `off` · `optional` · `required` · `risk`; xem
+[Quản lý người dùng §4g](../security/user-management.md)). Khi đó đăng nhập
+`frontend` có thể trả cùng challenge `mfa_required`, với `methods` có thể chứa
+`email_otp`, hoàn tất bằng `POST /auth/email-otp/send` +
+`POST /auth/verify-email-otp`; TOTP và passkey của site hoàn tất như ở trên. Mã
+lỗi mà các đường này thêm vào:
+
+| Mã | Status | Khi nào |
+|---|---|---|
+| `AUTH_POLICY_UNAVAILABLE` | 503 | Một đường frontend không đọc được `auth.frontendMfa` (fail closed) |
+| `MFA_NOT_SUPPORTED` | 403 | Realm của challenge hoặc mode của site không cho phép yếu tố này |
+| `INVALID_CODE` | 401 | Mã email sai, hết hạn hoặc đã dùng |
+| `PASSWORDLESS_DISABLED` | 404 | Site chưa bật `passwordless` |
+| `PASSWORDLESS_NOT_ALLOWED` | 403 | Tài khoản được vào Studio trên site này, hoặc đã enroll yếu tố thứ hai |
+| `REDIRECT_NOT_ALLOWED` | 400 | `redirectUrl` không nằm trên một trong các origin của site |
+| `MAGIC_LINK_INVALID` | 401 | Link đăng nhập không tồn tại, hết hạn hoặc đã dùng |
+| `PASSKEY_NOT_ENABLED` | 403 | Passkey frontend đang tắt với site này |
+| `PASSKEY_REALM_MISMATCH` | 403 | Passkey frontend của một tài khoản đăng nhập qua Studio |
+| `SETTING_INVALID` | 400 | `POST /settings` với giá trị `auth.frontendMfa` không hợp lệ |
 
 **Quản lý chấp thuận (Consent management)** (`:type` ∈ `marketing` · `analytics` · `personalization` · `functional` · `sale_share`):
 
@@ -425,6 +455,56 @@ Mỗi thay đổi được áp dụng đều ghi một audit event (`email_ident
 - `POST /api/v1/admin/security/unlock-user`, `/admin/security/recover` và
   `/admin/security/forgot-path` resolve tài khoản theo mode của instance giống
   như login.
+
+### Identity pools
+
+Một instance có thể tách riêng nhiều tập người dùng cuối (#1202, amendment của
+ADR-011). Mỗi tài khoản thuộc một identity pool; email, email chuẩn hoá,
+`external_id` và `(issuer, subject)` của định danh mạng xã hội là duy nhất
+theo pool. Staff luôn ở pool mặc định (`__default__`, do migration `0080`
+tạo). Site có `end_user_pool_id` giữ người dùng cuối của nó trong pool đó;
+site không có thì hoạt động y hệt như trước.
+
+| Method | Path | Auth | Mô tả |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/admin/identity-pools` | bootstrap admin | Liệt kê pool → `{ data: [{ id, name, isDefault, policy, createdAt, updatedAt }] }` |
+| `POST` | `/api/v1/admin/identity-pools` | bootstrap admin | Tạo pool — body `{ name, policy? }` → `201` |
+| `PATCH` | `/api/v1/admin/identity-pools/:id` | bootstrap admin | Đổi tên hoặc đặt policy — body `{ name?, policy? }`; đặt policy cho pool mặc định → `409 DEFAULT_POOL_POLICY`; id không tồn tại → `404` |
+| `PUT` | `/api/v1/admin/identity-pools/sites/:siteId` | bootstrap admin | Đặt pool người dùng cuối của site — body `{ poolId: string \| null }` (`null` hoặc `"__default__"` = pool mặc định); `409 POOL_IN_USE` kèm `members` khi site còn người dùng cuối của pool khác; `409 SITE_HAS_END_USERS` kèm `members` khi gán pool cho site mà thành viên ở pool mặc định có người dùng cuối (role không có quyền Studio, hoặc không có role); `403 LIMIT_EXCEEDED` (`dimension: identity.enabled`) khi quyền lợi của bản triển khai không gồm Identity |
+
+`policy` là `{ password?, lockout?, session? }`: `password` nhận các key của
+policy mật khẩu instance, `lockout` nhận `userMaxFailedAttempts` (3–20) và
+`userLockoutDurationSeconds` (60–86400), còn `session` nhận `accessTtlSeconds`
+và `refreshTtlSeconds`. Mỗi giá trị được gộp với policy của instance bằng giá
+trị chặt hơn. Key lạ trả `400`. Cả bốn route trả `403 FORBIDDEN` cho bất kỳ ai
+không phải bootstrap admin (không bao giờ là API key), và mỗi thay đổi đều được
+audit (`identity_pool_created`, `identity_pool_updated`,
+`site_identity_pool_changed`). Chỉ tạo pool và gán pool cho site sau khi mọi
+instance đã chạy phiên bản có migration `0080`: instance cũ đọc tài khoản
+không theo pool, và không có gì ghi lại phiên bản nào còn chạy.
+
+Ảnh hưởng tới các route public auth:
+
+- `POST /api/v1/auth/login`, `/register`, `/forgot-password`,
+  `/reset-password`, `/resend-verification`, `/otp/*`, `/magic-link/*` và
+  `/passkey/options` nhận một `realm` tuỳ chọn (`"studio"` | `"frontend"`;
+  giá trị khác → `400`). Trên site có pool, `studio` đọc pool mặc định còn
+  `frontend` hoặc không có realm thì đọc pool của site. Trên site không có
+  pool, realm bị bỏ qua. `/register` nhận `realm` nhưng không bao giờ đọc nó:
+  luôn tạo người dùng cuối (vào pool của site trên site có pool).
+- Tài khoản ngoài pool mặc định luôn nhận `aud: frontend` và chỉ role của nó
+  trên site đó. Gán role Studio cho nó (`PATCH /users/:id`,
+  `POST /roles/:id/users`) hoặc bật `appAccess` cho role nó đang giữ
+  (`PATCH /roles/:id`) trả `409 POOLED_ACCOUNT_STUDIO_ROLE`.
+- External issuer tin cậy của site có pool cấp tài khoản theo role: role
+  Studio (hoặc không có role) là tài khoản staff ở pool mặc định, khớp theo
+  `external_id`; role không có quyền Studio là tài khoản của pool của site.
+- Token xác minh, đặt lại mật khẩu, thử thách MFA và link không mật khẩu mang
+  claim `poolId` khi nằm ngoài pool mặc định và bị từ chối với tài khoản của
+  pool khác. Token của pool mặc định không đổi.
+- `GET /api/v1/auth/password-policy` trên site có pool trả về quy tắc đã gộp
+  của pool của site; `?realm=studio` trả về quy tắc của instance. Gửi kèm
+  `Cache-Control: private, max-age=60` và `Vary: X-Lumi-Site`.
 
 ### Xác thực External JWT
 
@@ -951,6 +1031,7 @@ environment trả `X-Robots-Tag: noindex, nofollow`.
 |--------|------|-------------|
 | `GET/POST` | `/api/v1/users` | Liệt kê / tạo người dùng |
 | `GET/PATCH/DELETE` | `/api/v1/users/:id` | Lấy / cập nhật / xóa người dùng |
+| `GET`/`PATCH` | `/api/v1/users/:id/metadata` | Đọc / thay `publicMetadata` và `privateMetadata` của một thành viên trên site này (quản trị site) |
 | `POST` | `/api/v1/users/invite` | Gửi email mời |
 | `POST` | `/api/v1/users/:id/impersonate` | Mạo danh (chỉ admin) |
 | `GET` | `/api/v1/users/:id/sessions` | Liệt kê các phiên hoạt động |
