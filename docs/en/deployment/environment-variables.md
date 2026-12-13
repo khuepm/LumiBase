@@ -1,10 +1,10 @@
 ---
-version: 44
-lastUpdated: 2026-12-13T05:53:27.723Z
+version: 45
+lastUpdated: 2026-12-13T06:00:49.612Z
 sourceLang: en
-contentHash: e3f24c1a72bfb18f
-codeVerified: 2026-12-13T05:53:27.723Z
-codeVerifiedHash: e3f24c1a72bfb18f
+contentHash: f9af07882faa9bb6
+codeVerified: 2026-12-13T06:00:49.612Z
+codeVerifiedHash: f9af07882faa9bb6
 codeVerifiedClaims: 136
 ---
 
@@ -29,6 +29,7 @@ This page documents every environment variable and Cloudflare binding used by Lu
 | `JWT_SECRET` | ✓ | — | Secret for signing/verifying application JWTs. Min 32 chars. **For Cloudflare production, set with `wrangler secret put JWT_SECRET --env production`; never commit or place in `[env.production.vars]`.** |
 | `TOKEN_SIGNING_KEY_<id>` | ✗ | — | EC P-256 key as a JWK JSON string; `<id>` is its `kid`. Published (public part only) at `/.well-known/jwks.json`. **Set as a secret.** Also read from `TOKEN_SIGNING_KEY_<id>_FILE` on Docker. See [Token signing keys](../operations/token-signing-keys.md) |
 | `TOKEN_SIGNING_ACTIVE_KEY_ID` | ✗ | — | Which `TOKEN_SIGNING_KEY_<id>` signs session tokens (ES256). Unset: they are signed with HS256 over `JWT_SECRET` |
+| `SESSION_TOKEN_HS256` | ✗ | `accept` | `reject` stops HS256 session tokens from verifying, closing the migration to ES256. Needs `TOKEN_SIGNING_ACTIVE_KEY_ID` |
 | `LUMIBASE_DEV_AUTH` | Local dev only | `false` | Set to `true` to bypass Logto auth in local dev. **Never enable in production; `pnpm release:check` fails if production resolves to `true`.** |
 | `LUMIBASE_ALLOW_ORG_SIGNUP` | Optional | unset | Set to `true` to allow authenticated Studio users to create organizations. Bootstrap instance operators may create organizations without this flag. Site creation and deletion use the organization API; the legacy admin site-management routes and their test-only flag have been removed. |
 | `LUMIBASE_MCP_ORG_TOOLS` | Optional | `on` | Set to `off` to disable organization MCP globally, regardless of `contentOs.mcp.allowOrganizationTools`. Any other value leaves the per-organization setting authoritative; that setting defaults to `false`. This does not disable site MCP. |

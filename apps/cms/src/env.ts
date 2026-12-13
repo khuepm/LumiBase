@@ -120,6 +120,11 @@ export interface Bindings {
    */
   TOKEN_SIGNING_ACTIVE_KEY_ID?: string;
   /**
+   * `accept` (default): HS256 session tokens still verify, for the migration
+   * to ES256. `reject`: only ES256 sessions verify; needs an active signing key.
+   */
+  SESSION_TOKEN_HS256?: string;
+  /**
    * Session-token TTL for the `studio` realm (staff/CMS). Accepts a
    * compact duration (`12h`, `30m`, `7d`) or a number of seconds.
    * Defaults to `12h`. Invalid values fall back to the default.

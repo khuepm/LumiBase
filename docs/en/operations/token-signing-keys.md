@@ -1,10 +1,10 @@
 ---
-version: 2
-lastUpdated: 2026-12-13T05:53:25.920Z
+version: 3
+lastUpdated: 2026-12-13T06:00:48.370Z
 sourceLang: en
-contentHash: 3dd97460e047220a
-codeVerified: 2026-12-13T05:53:25.920Z
-codeVerifiedHash: 3dd97460e047220a
+contentHash: 198e189a62028a6b
+codeVerified: 2026-12-13T06:00:48.370Z
+codeVerifiedHash: 198e189a62028a6b
 codeVerifiedClaims: 6
 ---
 
@@ -26,6 +26,7 @@ This is opt-in. Without the variables below nothing changes, and the endpoint an
 | `TOKEN_SIGNING_KEY_<id>` | An EC P-256 key as a JWK JSON string. `<id>` becomes the `kid`. A key that only verifies may leave out the private `d` |
 | `TOKEN_SIGNING_KEY_<id>_FILE` | Read that key from a file instead (Docker secrets). The direct variable wins |
 | `TOKEN_SIGNING_ACTIVE_KEY_ID` | Which key signs. Unset: none does, and configured keys are only published |
+| `SESSION_TOKEN_HS256` | `accept` (default): HS256 session tokens still verify. `reject`: only ES256 sessions verify. `reject` needs an active key |
 | `LUMIBASE_PUBLIC_URL` | Its origin becomes the `iss` claim. Set it: without it the tokens carry no `iss` |
 
 Generate a key and store it as a secret. Never commit it or print it in a log:
@@ -44,9 +45,13 @@ With `NODE_ENV=production`, the Node server refuses to start when a key is malfo
 2. Wait until every node runs the new configuration and five minutes have passed (the cache lifetime of the key set).
 3. Set `TOKEN_SIGNING_ACTIVE_KEY_ID=k1` and deploy.
 
-Nobody is signed out: HS256 sessions issued earlier stay valid until they expire. To end them early, change `JWT_SECRET`, which also invalidates pending email links.
+Nobody is signed out: HS256 sessions issued earlier stay valid until they expire.
 
-To turn it off, unset `TOKEN_SIGNING_ACTIVE_KEY_ID` but keep the key until its tokens have expired.
+4. Close the migration window: once the longest session TTL has passed since step 3, set `SESSION_TOKEN_HS256=reject` and deploy.
+
+Until step 4, anyone holding `JWT_SECRET` can still mint a valid session, because HS256 sessions keep verifying. `JWT_SECRET` stays on the server for single-purpose tokens, so do not skip this step. Changing `JWT_SECRET` ends earlier HS256 sessions but does not close the window, and it also invalidates pending email links.
+
+To turn it off, first set `SESSION_TOKEN_HS256=accept`, then unset `TOKEN_SIGNING_ACTIVE_KEY_ID` but keep the key until its tokens have expired.
 
 ## Rotate
 

@@ -262,7 +262,14 @@ export async function upgradeSessionAfterFirstFactor(
     tfaVerified: true,
     amr: family.amr,
   };
-  const token = await signer.sign(payload, family.audience, sessionTtlFor(family.audience, c.env));
+  // Same pool TTL cap as every other session signing path.
+  const [account] = await c.get('db').select({ poolId: users.poolId }).from(users).where(eq(users.id, auth.userId)).limit(1);
+  const limits = isPooledAccount(account) ? await poolSessionLimits(c.get('db'), accountPoolId(account)) : {};
+  const token = await signer.sign(
+    payload,
+    family.audience,
+    capTtl(sessionTtlFor(family.audience, c.env), limits.accessTtlSeconds),
+  );
   setRefreshCookie(c, family.token, family.audience);
 
   return {

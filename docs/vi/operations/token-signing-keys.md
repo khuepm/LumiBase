@@ -1,13 +1,13 @@
 ---
-version: 2
-lastUpdated: 2026-12-13T05:53:25.920Z
+version: 3
+lastUpdated: 2026-12-13T06:00:48.370Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 3dd97460e047220a
+sourceHash: 198e189a62028a6b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T05:53:25.920Z
-codeVerifiedHash: 3dd97460e047220a
+codeVerified: 2026-12-13T06:00:48.370Z
+codeVerifiedHash: 198e189a62028a6b
 codeVerifiedClaims: 6
 ---
 
@@ -29,6 +29,7 @@ Tính năng này phải tự bật. Nếu không đặt các biến dưới đâ
 | `TOKEN_SIGNING_KEY_<id>` | Một khoá EC P-256 dạng chuỗi JSON JWK. `<id>` trở thành `kid`. Khoá chỉ dùng để kiểm có thể bỏ phần riêng tư `d` |
 | `TOKEN_SIGNING_KEY_<id>_FILE` | Đọc khoá đó từ file (Docker secrets). Biến trực tiếp thắng |
 | `TOKEN_SIGNING_ACTIVE_KEY_ID` | Khoá nào dùng để ký. Không đặt: không khoá nào ký, các khoá đã cấu hình chỉ được công bố |
+| `SESSION_TOKEN_HS256` | `accept` (mặc định): token phiên HS256 vẫn được kiểm. `reject`: chỉ phiên ES256 được kiểm. `reject` cần một khoá đang ký |
 | `LUMIBASE_PUBLIC_URL` | Origin của nó trở thành claim `iss`. Nên đặt: thiếu nó thì token không có `iss` |
 
 Tạo một khoá rồi lưu như một secret. Không commit và không in ra log:
@@ -47,9 +48,13 @@ Khi `NODE_ENV=production`, server Node từ chối khởi động nếu một kh
 2. Chờ tới khi mọi node chạy cấu hình mới và đã qua năm phút (thời gian cache của bộ khoá).
 3. Đặt `TOKEN_SIGNING_ACTIVE_KEY_ID=k1` rồi deploy.
 
-Không ai bị đăng xuất: phiên HS256 cấp trước đó vẫn hợp lệ tới khi hết hạn. Muốn kết thúc chúng sớm thì đổi `JWT_SECRET`, việc này cũng làm hỏng các link email đang chờ.
+Không ai bị đăng xuất: phiên HS256 cấp trước đó vẫn hợp lệ tới khi hết hạn.
 
-Để tắt, bỏ `TOKEN_SIGNING_ACTIVE_KEY_ID` nhưng giữ khoá cho tới khi token của nó hết hạn.
+4. Đóng giai đoạn chuyển đổi: khi đã qua TTL phiên dài nhất kể từ bước 3, đặt `SESSION_TOKEN_HS256=reject` rồi deploy.
+
+Trước bước 4, ai có `JWT_SECRET` vẫn tạo được phiên hợp lệ, vì phiên HS256 vẫn được kiểm. `JWT_SECRET` vẫn nằm trên server cho các token một mục đích, nên đừng bỏ bước này. Đổi `JWT_SECRET` kết thúc các phiên HS256 cũ nhưng không đóng giai đoạn chuyển đổi, và cũng làm hỏng các link email đang chờ.
+
+Để tắt, trước hết đặt `SESSION_TOKEN_HS256=accept`, rồi bỏ `TOKEN_SIGNING_ACTIVE_KEY_ID` nhưng giữ khoá cho tới khi token của nó hết hạn.
 
 ## Xoay khoá
 

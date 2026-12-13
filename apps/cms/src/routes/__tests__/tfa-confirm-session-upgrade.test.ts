@@ -18,7 +18,14 @@ const svc = vi.hoisted(() => ({
   stepUpSessionFamily: vi.fn(),
   loadSecondFactors: vi.fn(),
   bundle: vi.fn(),
+  poolId: null as string | null,
+  poolLimits: vi.fn(),
 }));
+
+vi.mock('../../services/auth/identity-pool', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/auth/identity-pool')>();
+  return { ...actual, poolSessionLimits: svc.poolLimits };
+});
 
 vi.mock('../../modules/mfa/totp-service', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../modules/mfa/totp-service')>();
@@ -71,7 +78,9 @@ const enforceTfa: PermissionBundle = {
 function confirmApp(raw: Record<string, unknown>): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
-    c.set('db', {} as Database);
+    // Only the step-up's account lookup (pool TTL cap) reads it.
+    const account = () => Promise.resolve([{ poolId: svc.poolId }]);
+    c.set('db', { select: () => ({ from: () => ({ where: () => ({ limit: account }) }) }) } as unknown as Database);
     c.set('siteId', 'site-a');
     c.set('runtime', { cache: {} } as never);
     c.set('auth', { userId: 'usr_1', email: 'admin@example.test', roles: ['admin'], raw } as never);
@@ -118,7 +127,9 @@ type ConfirmBody = {
 };
 
 beforeEach(() => {
-  for (const fn of Object.values(svc)) fn.mockReset();
+  for (const fn of Object.values(svc)) if (typeof fn === 'function') fn.mockReset();
+  svc.poolId = null;
+  svc.poolLimits.mockResolvedValue({});
   svc.confirmTotpSetup.mockResolvedValue({ recoveryCodes: ['code-1', 'code-2'] });
   svc.revokeOtherSessions.mockResolvedValue(2);
   svc.loadSecondFactors.mockResolvedValue({ totp: false, passkeys: 0 });
@@ -133,6 +144,21 @@ beforeEach(() => {
 });
 
 describe('POST /me/tfa/confirm — session upgrade (#1048)', () => {
+  it('caps the upgraded token at the pool access TTL, like every other session path', async () => {
+    svc.poolId = 'pool_shop';
+    svc.poolLimits.mockResolvedValue({ accessTtlSeconds: 120 });
+    const res = await confirm(PASSWORD_SESSION);
+    expect(res.status).toBe(200);
+    const { exp, iat } = decodeJwt(((await res.json()) as ConfirmBody).data.session!.token);
+    expect(exp! - iat!).toBe(120);
+    expect(svc.poolLimits).toHaveBeenCalledWith(expect.anything(), 'pool_shop');
+  });
+
+  it('does not read pool limits for a default-pool account', async () => {
+    expect((await confirm(PASSWORD_SESSION)).status).toBe(200);
+    expect(svc.poolLimits).not.toHaveBeenCalled();
+  });
+
   it('returns a TFA-verified token pair for the same session', async () => {
     const res = await confirm(PASSWORD_SESSION);
     expect(res.status).toBe(200);

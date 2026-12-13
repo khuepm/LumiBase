@@ -111,6 +111,14 @@ describe('token signing keys', () => {
     }
   });
 
+  it('SESSION_TOKEN_HS256 must be accept/reject, and reject needs an active key', () => {
+    const active = { TOKEN_SIGNING_KEY_k1: JSON.stringify(key), TOKEN_SIGNING_ACTIVE_KEY_ID: 'k1' };
+    expect(check({ ...active, SESSION_TOKEN_HS256: 'reject' })).not.toThrow();
+    expect(check({ SESSION_TOKEN_HS256: 'accept' })).not.toThrow();
+    expect(check({ SESSION_TOKEN_HS256: 'reject' })).toThrow(/SESSION_TOKEN_HS256=reject needs/);
+    expect(check({ ...active, SESSION_TOKEN_HS256: 'off' })).toThrow(/must be 'accept' or 'reject'/);
+  });
+
   it('rejects an active id with no key, or with a public-only key', () => {
     const { d: _d, ...publicOnly } = key;
     expect(check({ TOKEN_SIGNING_ACTIVE_KEY_ID: 'k1' })).toThrow(/TOKEN_SIGNING_ACTIVE_KEY_ID='k1' needs/);

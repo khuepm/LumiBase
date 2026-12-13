@@ -115,6 +115,15 @@ export async function claimsOwnSigningKey(c: Context<AppEnv>, token: string): Pr
   }
 }
 
+/**
+ * `SESSION_TOKEN_HS256`: `accept` (default) keeps verifying HS256 session
+ * tokens, for the migration to ES256; `reject` closes that window.
+ */
+export function acceptsHs256Sessions(env: { SESSION_TOKEN_HS256?: string } | undefined): boolean {
+  const value = (env?.SESSION_TOKEN_HS256 ?? process.env.SESSION_TOKEN_HS256 ?? '').trim().toLowerCase();
+  return value !== 'reject';
+}
+
 export const SIGNING_KEY_INVALID = {
   errors: [{ code: 'AUTH_NOT_CONFIGURED', message: 'Token signing key configuration is invalid.' }],
 };
@@ -132,10 +141,14 @@ export const SIGNING_KEY_INVALID = {
  */
 export async function verifySessionToken(
   token: string,
-  deps: { secret: string; signingKeys?: SigningKeys },
+  deps: { secret: string; signingKeys?: SigningKeys; acceptHs256?: boolean },
 ): Promise<JWTPayload> {
   const { kid } = decodeProtectedHeader(token);
   const key = typeof kid === 'string' ? await deps.signingKeys?.getVerificationKey(kid) : null;
+  // Once the migration window is closed (`SESSION_TOKEN_HS256=reject`), an
+  // HS256 session is refused outright: `JWT_SECRET` still signs single-purpose
+  // tokens, and must stop being able to mint sessions.
+  if (!key && deps.acceptHs256 === false) throw new Error('HS256 session tokens are no longer accepted');
   const { payload } = key
     ? await jwtVerify(token, key, { algorithms: [key.alg], audience: SESSION_AUDIENCES })
     : await jwtVerify(token, new TextEncoder().encode(deps.secret), {

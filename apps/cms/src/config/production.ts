@@ -168,6 +168,13 @@ function tokenSigningKeyErrors(env: NodeJS.ProcessEnv): string[] {
       `${SIGNING_ACTIVE_ID_VAR}='${activeId}' needs a valid ${SIGNING_KEY_PREFIX}${activeId} that includes the private part (d).`,
     );
   }
+  const hs256 = env.SESSION_TOKEN_HS256?.trim().toLowerCase();
+  if (hs256 && hs256 !== 'accept' && hs256 !== 'reject') {
+    errors.push(`SESSION_TOKEN_HS256 must be 'accept' or 'reject' (got '${env.SESSION_TOKEN_HS256}').`);
+  }
+  if (hs256 === 'reject' && !activeId) {
+    errors.push(`SESSION_TOKEN_HS256=reject needs ${SIGNING_ACTIVE_ID_VAR}: otherwise no session token could verify.`);
+  }
   return errors;
 }
 

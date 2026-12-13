@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 44
-lastUpdated: 2026-12-13T05:53:27.723Z
+version: 45
+lastUpdated: 2026-12-13T06:00:49.612Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e3f24c1a72bfb18f
+sourceHash: f9af07882faa9bb6
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T05:53:27.723Z
-codeVerifiedHash: e3f24c1a72bfb18f
+codeVerified: 2026-12-13T06:00:49.612Z
+codeVerifiedHash: f9af07882faa9bb6
 codeVerifiedClaims: 136
 ---
 
@@ -36,6 +36,7 @@ Trang này liệt kê mọi biến môi trường và binding Cloudflare mà Lum
 | `JWT_SECRET` | ✓ | — | Secret để ký/xác thực JWT ứng dụng. Tối thiểu 32 ký tự. **Với production Cloudflare, đặt bằng `wrangler secret put JWT_SECRET --env production`; không bao giờ commit hay đặt trong `[env.production.vars]`.** |
 | `TOKEN_SIGNING_KEY_<id>` | ✗ | — | Khoá EC P-256 dạng chuỗi JSON JWK; `<id>` là `kid` của nó. Được công bố (chỉ phần công khai) tại `/.well-known/jwks.json`. **Đặt như một secret.** Trên Docker còn đọc từ `TOKEN_SIGNING_KEY_<id>_FILE`. Xem [Khoá ký token](../operations/token-signing-keys.md) |
 | `TOKEN_SIGNING_ACTIVE_KEY_ID` | ✗ | — | `TOKEN_SIGNING_KEY_<id>` nào ký token phiên (ES256). Không đặt: token được ký bằng HS256 với `JWT_SECRET` |
+| `SESSION_TOKEN_HS256` | ✗ | `accept` | `reject` khiến token phiên HS256 không còn được kiểm, đóng giai đoạn chuyển sang ES256. Cần `TOKEN_SIGNING_ACTIVE_KEY_ID` |
 | `LUMIBASE_DEV_AUTH` | Chỉ local dev | `false` | Đặt `true` để bỏ qua auth Logto trong local dev. **Không bao giờ bật ở production; `pnpm release:check` sẽ fail nếu production resolve thành `true`.** |
 | `LUMIBASE_ALLOW_ORG_SIGNUP` | Tuỳ chọn | không đặt | Đặt `true` để người dùng Studio đã xác thực được tạo organization. Bootstrap instance operator có thể tạo organization mà không cần cờ này. Tạo/xoá site dùng organization API; các route quản lý site admin cũ và cờ riêng cho test đã bị gỡ. |
 | `LUMIBASE_MCP_ORG_TOOLS` | Optional | `on` | Đặt `off` để tắt MCP organization toàn cục, bất kể `contentOs.mcp.allowOrganizationTools`. Giá trị khác giữ quyền quyết định ở setting từng organization; setting này mặc định `false`. Không tắt MCP site. |

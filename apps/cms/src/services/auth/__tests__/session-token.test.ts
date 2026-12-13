@@ -18,7 +18,12 @@ import type { Database } from '@lumibase/database';
 import type { AppEnv } from '../../../env';
 import { withAuth } from '../../../middleware/auth';
 import { jwksRouter } from '../../../routes/jwks';
-import { resolveSessionTokenSigner, sessionTokenIssuer, verifySessionToken } from '../session-token';
+import {
+  acceptsHs256Sessions,
+  resolveSessionTokenSigner,
+  sessionTokenIssuer,
+  verifySessionToken,
+} from '../session-token';
 
 const SECRET = 'test-secret-with-enough-length-for-hs256';
 const PUBLIC_URL = 'https://cms.example.com';
@@ -260,6 +265,31 @@ describe('forged tokens', () => {
   it('rejects a properly signed token for another audience', async () => {
     const app = instance(ACTIVE_K1);
     expect(await app.status(await app.mint('password-reset'))).toBe(401);
+  });
+});
+
+describe('closing the HS256 window (SESSION_TOKEN_HS256=reject)', () => {
+  it('reads the switch: only `reject` closes it', () => {
+    expect(acceptsHs256Sessions({})).toBe(true);
+    expect(acceptsHs256Sessions({ SESSION_TOKEN_HS256: 'accept' })).toBe(true);
+    expect(acceptsHs256Sessions({ SESSION_TOKEN_HS256: ' Reject ' })).toBe(false);
+  });
+
+  it('refuses a session minted with JWT_SECRET, still accepts ES256', async () => {
+    const hs = await instance({}).mint();
+    const es = await instance(ACTIVE_K1).mint();
+    const deps = { secret: SECRET, signingKeys: ring(ACTIVE_K1) };
+    await expect(verifySessionToken(hs, deps)).resolves.toMatchObject({ userId: 'user-1' });
+    await expect(verifySessionToken(hs, { ...deps, acceptHs256: false })).rejects.toThrow(/no longer accepted/);
+    await expect(verifySessionToken(es, { ...deps, acceptHs256: false })).resolves.toMatchObject({ userId: 'user-1' });
+  });
+
+  it('refuses ES256 under a removed kid too (it would fall to HS256)', async () => {
+    const es = await instance(ACTIVE_K1).mint();
+    const after = { TOKEN_SIGNING_KEY_k2: K2, TOKEN_SIGNING_ACTIVE_KEY_ID: 'k2' };
+    await expect(
+      verifySessionToken(es, { secret: SECRET, signingKeys: ring(after), acceptHs256: false }),
+    ).rejects.toThrow();
   });
 });
 

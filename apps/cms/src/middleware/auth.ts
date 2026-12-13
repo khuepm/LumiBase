@@ -7,7 +7,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { systemDbFor } from './db';
 import { isSessionLive } from '../services/auth/refresh-token';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { claimsOwnSigningKey, verifySessionToken } from '../services/auth/session-token';
+import { claimsOwnSigningKey, acceptsHs256Sessions, verifySessionToken } from '../services/auth/session-token';
 import type { AppEnv, AuthPrincipal } from '../env';
 import { runDetached } from '../lib/detached';
 import { AuditLogger } from '../modules/audit/logger';
@@ -518,6 +518,7 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
       const payload = await verifySessionToken(bearerToken, {
         secret: jwtSecret,
         signingKeys: c.get('runtime')?.signingKeys,
+        acceptHs256: acceptsHs256Sessions(c.env),
       });
       const tokenSiteId = typeof payload.siteId === 'string' ? payload.siteId : null;
       const requestSiteId = c.get('siteId');
