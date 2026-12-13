@@ -104,6 +104,12 @@ export const ENTITLEMENT_DIMENSIONS = {
   apiRequests: 'api.requests',
   /** One request on the public delivery API. */
   deliveryRequests: 'delivery.requests',
+  /**
+   * LumiBase Identity: asked once before a site is given its own identity
+   * pool (an "auth project"). A limit of 0 refuses; any other value allows.
+   * No sign-in path asks, so losing it never signs end users out.
+   */
+  identityEnabled: 'identity.enabled',
 } as const;
 
 /** The limit for `dimension`; a key the snapshot does not carry is unlimited. */

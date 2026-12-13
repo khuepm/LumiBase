@@ -1,14 +1,14 @@
 ---
-version: 5
-lastUpdated: 2026-12-13T03:16:56.068Z
+version: 6
+lastUpdated: 2026-12-13T05:25:12.230Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 4ae0ed35f6ca6d77
+sourceHash: ca876c11e099d072
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T03:16:56.068Z
-codeVerifiedHash: 4ae0ed35f6ca6d77
-codeVerifiedClaims: 50
+codeVerified: 2026-12-13T05:25:12.230Z
+codeVerifiedHash: ca876c11e099d072
+codeVerifiedClaims: 52
 ---
 
 # Điểm mở rộng nền tảng
@@ -196,6 +196,7 @@ kê thì không giới hạn.
 |---|---|---|---|
 | `/api/v1/*` có xác thực | `api.requests` | `rest`, `graphql` hoặc `mcp`, theo đường dẫn | Toàn bộ chuỗi guard |
 | `/api/v1/deliver/*` công khai | `delivery.requests` | `delivery` | Rate limiter của delivery |
+| `PUT /api/v1/admin/identity-pools/sites/:siteId` khi gán pool cho site | `identity.enabled` | `rest` | `403` với cùng body `LIMIT_EXCEEDED`; không đường đăng nhập nào hỏi, nên mất quyền không làm end-user mất đăng nhập |
 
 Khi không có resolver nào được đăng ký, middleware cho qua thẳng: không tra cứu
 tenant, không đọc cache. Khi có, nó gọi `authorize` một lần cho mỗi request.

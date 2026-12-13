@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 84
-lastUpdated: 2026-12-13T05:12:59.813Z
+version: 85
+lastUpdated: 2026-12-13T05:25:14.960Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 4ecb56db0986497b
+sourceHash: 04069d3ba7275035
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T05:12:59.813Z
-codeVerifiedHash: 4ecb56db0986497b
+codeVerified: 2026-12-13T05:25:14.960Z
+codeVerifiedHash: 04069d3ba7275035
 codeVerifiedClaims: 890
 ---
 
@@ -469,7 +469,7 @@ site không có thì hoạt động y hệt như trước.
 | `GET` | `/api/v1/admin/identity-pools` | bootstrap admin | Liệt kê pool → `{ data: [{ id, name, isDefault, policy, createdAt, updatedAt }] }` |
 | `POST` | `/api/v1/admin/identity-pools` | bootstrap admin | Tạo pool — body `{ name, policy? }` → `201` |
 | `PATCH` | `/api/v1/admin/identity-pools/:id` | bootstrap admin | Đổi tên hoặc đặt policy — body `{ name?, policy? }`; đặt policy cho pool mặc định → `409 DEFAULT_POOL_POLICY`; id không tồn tại → `404` |
-| `PUT` | `/api/v1/admin/identity-pools/sites/:siteId` | bootstrap admin | Đặt pool người dùng cuối của site — body `{ poolId: string \| null }` (`null` hoặc `"__default__"` = pool mặc định); `409 POOL_IN_USE` kèm `members` khi site còn người dùng cuối của pool khác; `409 SITE_HAS_END_USERS` kèm `members` khi gán pool cho site mà thành viên ở pool mặc định có người dùng cuối (role không có quyền Studio, hoặc không có role) |
+| `PUT` | `/api/v1/admin/identity-pools/sites/:siteId` | bootstrap admin | Đặt pool người dùng cuối của site — body `{ poolId: string \| null }` (`null` hoặc `"__default__"` = pool mặc định); `409 POOL_IN_USE` kèm `members` khi site còn người dùng cuối của pool khác; `409 SITE_HAS_END_USERS` kèm `members` khi gán pool cho site mà thành viên ở pool mặc định có người dùng cuối (role không có quyền Studio, hoặc không có role); `403 LIMIT_EXCEEDED` (`dimension: identity.enabled`) khi quyền lợi của bản triển khai không gồm Identity |
 
 `policy` là `{ password?, lockout?, session? }`: `password` nhận các key của
 policy mật khẩu instance, `lockout` nhận `userMaxFailedAttempts` (3–20) và

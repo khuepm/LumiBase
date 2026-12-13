@@ -36,7 +36,9 @@ import {
   parseIdentityPoolPolicy,
 } from '@lumibase/contracts/schemas';
 
+import { ENTITLEMENT_DIMENSIONS, entitlementDenialBody } from '@lumibase/contracts/platform';
 import type { AppEnv } from '../env';
+import { authorizeEntitlement } from '../platform/request';
 import { systemDbFor } from '../middleware/db';
 import { isBootstrapAdmin } from '../middleware/bootstrap-admin';
 import { AuditLogger } from '../modules/audit/logger';
@@ -226,6 +228,18 @@ adminIdentityPoolsRouter.put('/sites/:siteId', async (c) => {
         409,
       );
     }
+  }
+
+  // Turning a site into an auth project is a new administrative action the
+  // deployment may meter (#146). Going back to the default pool never asks.
+  // With no entitlement seam registered (a core build) this always allows.
+  if (poolId) {
+    const decision = await authorizeEntitlement(c, {
+      siteId,
+      dimension: ENTITLEMENT_DIMENSIONS.identityEnabled,
+      surface: 'rest',
+    });
+    if (!decision.allowed) return c.json(entitlementDenialBody(decision), 403);
   }
 
   try {

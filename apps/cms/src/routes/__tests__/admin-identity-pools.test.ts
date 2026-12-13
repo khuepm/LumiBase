@@ -8,7 +8,19 @@ import type { AppEnv } from '../../env';
  * each `select` resolves to the next queued result, writes are recorded.
  */
 
-const h = vi.hoisted(() => ({ bootstrap: true, audit: [] as Array<{ event: string; metadata: unknown }> }));
+const h = vi.hoisted(() => ({
+  bootstrap: true,
+  audit: [] as Array<{ event: string; metadata: unknown }>,
+  entitlement: { allowed: true } as Record<string, unknown>,
+  asked: [] as Array<Record<string, unknown>>,
+}));
+
+vi.mock('../../platform/request', () => ({
+  authorizeEntitlement: async (_c: unknown, req: Record<string, unknown>) => {
+    h.asked.push(req);
+    return h.entitlement;
+  },
+}));
 
 vi.mock('../../middleware/bootstrap-admin', () => ({ isBootstrapAdmin: async () => h.bootstrap }));
 vi.mock('../../modules/audit/logger', () => ({
@@ -87,6 +99,8 @@ type Body = { data?: Record<string, unknown> & Array<Record<string, unknown>>; e
 beforeEach(() => {
   h.bootstrap = true;
   h.audit.length = 0;
+  h.asked.length = 0;
+  h.entitlement = { allowed: true };
   fake = { selects: [], inserts: [], updates: [], returning: [] };
 });
 
@@ -145,6 +159,24 @@ describe('pools', () => {
 });
 
 describe('PUT /sites/:siteId', () => {
+  it('asks identity.enabled before giving a site a pool, and answers 403 when refused', async () => {
+    h.entitlement = { allowed: false, code: 'LIMIT_EXCEEDED', dimension: 'identity.enabled', limit: 0, retryable: false };
+    fake.selects.push([{ id: 'site-a', poolId: null }], [{ id: 'pool_1' }], [{ n: 0 }], [{ n: 0 }]);
+    const res = await call('PUT', '/sites/site-a', { poolId: 'pool_1' });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as Body).errors?.[0]).toMatchObject({ code: 'LIMIT_EXCEEDED', dimension: 'identity.enabled', limit: 0, retryable: false });
+    expect(h.asked[0]).toMatchObject({ siteId: 'site-a', dimension: 'identity.enabled', surface: 'rest' });
+    expect(fake.updates).toHaveLength(0);
+  });
+
+  it('never asks when the site goes back to the default pool', async () => {
+    h.entitlement = { allowed: false, code: 'LIMIT_EXCEEDED', dimension: 'identity.enabled', limit: 0, retryable: false };
+    fake.selects.push([{ id: 'site-a', poolId: 'pool_1' }], [{ n: 0 }]);
+    const res = await call('PUT', '/sites/site-a', { poolId: null });
+    expect(res.status).toBe(200);
+    expect(h.asked).toHaveLength(0);
+  });
+
   it('assigns a pool to a site with no stranded members', async () => {
     fake.selects.push([{ id: 'site-a', poolId: null }], [{ id: 'pool_1' }], [{ n: 0 }], [{ n: 0 }]);
     const res = await call('PUT', '/sites/site-a', { poolId: 'pool_1' });
