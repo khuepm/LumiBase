@@ -1,5 +1,5 @@
 import { createOrganizationApi } from './organization-api';
-import { createLumiClient, legacyRest } from '@lumibase/sdk';
+import { createLumiClient, legacyRest, LumiError } from '@lumibase/sdk';
 import { getAdminBase } from '@/lib/admin-base';
 import { getApiBaseUrl } from '@/lib/api-base';
 import {
@@ -375,4 +375,33 @@ export function getApiClient(): StudioApiClient {
     };
   }
   return cached.client;
+}
+
+/**
+ * `fetch` for a CMS endpoint, sent through the shared Studio client so it gets
+ * what every other Studio request gets: the API base URL, the Bearer token,
+ * `X-Lumi-Site`, `X-Lumi-Client: studio`, and — the reason it exists — a silent
+ * token refresh and one retry on 401 (signing out only when the refresh fails
+ * too). Pages that called `fetch` with `getActiveToken()` themselves showed
+ * "… failed: 401" as soon as the short-lived access token expired, while the
+ * rest of Studio carried on.
+ *
+ * Unlike `rawFetch` it never throws on an HTTP status: an error response is
+ * handed back as a `Response` carrying the server's `{ errors }` envelope, so
+ * callers keep their `res.ok` / `res.status` branches.
+ *
+ * `path` is `/api/v1/…`; an absolute URL on the API base is accepted too.
+ */
+export async function studioFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const base = getApiBaseUrl();
+  const relative = base && path.startsWith(base) ? path.slice(base.length) : path;
+  try {
+    return await getApiClient().rawFetch(relative, init);
+  } catch (err) {
+    if (!(err instanceof LumiError)) throw err;
+    return new Response(JSON.stringify(err.body), {
+      status: err.status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
 }
