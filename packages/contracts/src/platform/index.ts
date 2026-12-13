@@ -147,3 +147,7 @@ export * from './external-actions';
 
 // Governed retrieval and AI provider resolution (ADR-016).
 export * from './ai-provider';
+// ─── Database resolver ────────────────────────────────────────────────────────
+// The one seam that fails closed instead of falling back: see `./database`.
+
+export * from './database';

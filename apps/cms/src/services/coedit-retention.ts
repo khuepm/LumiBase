@@ -38,6 +38,7 @@ import { activity, coeditDocuments, coeditUpdates, type Database } from '@lumiba
 import { and, count, eq, max, sql } from 'drizzle-orm';
 import { hashFieldValue, seedState } from './coedit-service';
 import { runSiteTransaction } from './rls-transaction';
+import { andSiteScope, type SiteScope } from '../platform/site-scope';
 
 /** Days without any activity after which a co-edit document is idle. */
 export const COEDIT_IDLE_RETENTION_DAYS = 30;
@@ -71,7 +72,7 @@ function rowsOf<T>(result: unknown): T[] {
 }
 
 export async function sweepCoEditRetention(
-  deps: { db: Database },
+  deps: { db: Database; scope?: SiteScope },
   now: Date = new Date(),
   idleDays: number = COEDIT_IDLE_RETENTION_DAYS,
 ): Promise<CoEditRetentionSummary> {
@@ -114,7 +115,7 @@ export async function sweepCoEditRetention(
          AND NOT EXISTS (
            SELECT 1 FROM lumibase_coedit_updates u
             WHERE u.document_id = d.id AND u.created_at >= ${cutoffSql}::timestamp
-         )
+         )${andSiteScope(sql`d.site_id`, deps.scope)}
        ORDER BY d.updated_at
        LIMIT ${BATCH}
     `),

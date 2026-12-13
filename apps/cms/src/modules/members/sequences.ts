@@ -32,6 +32,7 @@ import {
 import { MemberError, isUniqueViolation } from './errors';
 import type { MemberMailer } from './mailer';
 import { getSegmentRow, parseSegmentFilter, segmentWhere } from './segments';
+import { andSiteScope, siteScopeWhere, type SiteScope } from '../../platform/site-scope';
 
 export const SEQUENCE_TRIGGERS = ['member.created', 'member.tier_changed', 'segment', 'manual'] as const;
 export type SequenceTrigger = (typeof SEQUENCE_TRIGGERS)[number];
@@ -363,11 +364,11 @@ export async function listEnrollments(db: Database, siteId: string, sequenceId: 
 // ── Tick ──────────────────────────────────────────────────────────────────
 
 /** Enrol members who entered the segment of each active segment-triggered sequence. */
-export async function enrollSegmentSequences(db: Database, now: Date = new Date(), perSequence = 500): Promise<number> {
+export async function enrollSegmentSequences(db: Database, now: Date = new Date(), perSequence = 500, scope?: SiteScope): Promise<number> {
   const seqs = await db
     .select()
     .from(emailSequences)
-    .where(and(eq(emailSequences.status, 'active'), eq(emailSequences.trigger, 'segment')))
+    .where(and(eq(emailSequences.status, 'active'), eq(emailSequences.trigger, 'segment'), siteScopeWhere(emailSequences.siteId, scope)))
     .limit(200);
   let n = 0;
   for (const s of seqs) {
@@ -395,6 +396,7 @@ export interface SequenceTickDeps {
   /** Mailer for a site; null when email is not configured. */
   mailerFor: (siteId: string) => MemberMailer | null;
   linkBase: string | null;
+  scope?: SiteScope;
 }
 
 /**
@@ -419,7 +421,7 @@ export async function runSequenceTick(
       JOIN ${emailSequences} s ON s.id = e.sequence_id
       WHERE e.status = 'active' AND s.status = 'active'
         AND e.next_run_at <= ${now.toISOString()}::timestamp
-        AND (e.lease_until IS NULL OR e.lease_until < ${now.toISOString()}::timestamp)
+        AND (e.lease_until IS NULL OR e.lease_until < ${now.toISOString()}::timestamp)${andSiteScope(sql`e.site_id`, deps.scope)}
     ) ranked
     WHERE site_rank <= ${opts.perSite ?? SEQUENCE_PER_SITE_PER_TICK}
     ORDER BY site_rank, next_run_at, created_at, id

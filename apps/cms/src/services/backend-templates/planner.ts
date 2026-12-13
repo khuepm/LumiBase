@@ -87,7 +87,7 @@ export interface PlannerDeps {
   siteId: string;
   userId?: string | null;
   /** Db scoped to another site (private source catalogs). */
-  dbForSite?: (siteId: string) => Database;
+  dbForSite?: (siteId: string) => Database | Promise<Database>;
   /** Whether the caller may read the catalog of `siteId` (checked independently of the target). */
   canReadSourceCatalog?: (siteId: string) => Promise<boolean>;
   /** Running CMS version (`unknown` when not stamped). */
@@ -176,7 +176,7 @@ export class BackendTemplatePlanner {
         throw new PlanError('NOT_FOUND', 'Template not found.', 404);
       }
     }
-    const db = sourceSiteId === targetSiteId ? this.deps.db : this.deps.dbForSite!(sourceSiteId);
+    const db = sourceSiteId === targetSiteId ? this.deps.db : await this.deps.dbForSite!(sourceSiteId);
     const templates = await db
       .select({ id: backendTemplates.id, slug: backendTemplates.slug, displayName: backendTemplates.displayName })
       .from(backendTemplates)

@@ -5,7 +5,9 @@ import type { Database } from '@lumibase/database';
 import { CounterStore, handleCounterRequest, type CounterSql } from '../../../pageviews/counter-store';
 import { DecisionGovernanceError, DecisionQuotaLedger } from '../../../services/decision-governance';
 import { DECISION_REFUSAL_KEY_PREFIX, refusalDedupKey } from '../../../services/decision-refusal-audit';
-import { runScheduledPageviewFlush } from '../scheduled';
+import { sql, type SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import { rawEventRollupStatements, runScheduledPageviewFlush } from '../scheduled';
 
 /**
  * #511: the 5-minute pageview flush drains each site's PageviewCounter DO with
@@ -144,5 +146,95 @@ describe('scheduled pageview flush vs decision quota (#511)', () => {
 
     expect(await cache.increment(dedup, 0, { ttl: 660 })).toBe(3);
     expect(await cache.increment(limiter, 0, { ttl: 60 })).toBe(1);
+  });
+});
+
+describe('scheduled pageview flush scope (#1110)', () => {
+  const dialect = new PgDialect();
+  const silent = { log: () => {}, error: () => {} };
+
+  /** The pre-#1110 statements, verbatim. */
+  const LEGACY_ROLLUP = sql`
+    WITH agg AS (
+      SELECT site_id,
+             (occurred_at AT TIME ZONE 'UTC')::date AS day,
+             path,
+             count(*)::int AS views
+      FROM lumibase_pageview_events
+      GROUP BY site_id, day, path
+    )
+    INSERT INTO lumibase_pageview_daily (id, site_id, day, path, views, uniques, updated_at)
+    SELECT
+      substr(md5(random()::text || clock_timestamp()::text), 1, 21),
+      agg.site_id, agg.day, agg.path, agg.views,
+      COALESCE((
+        SELECT count(*)::int FROM lumibase_pageview_uniques u
+        WHERE u.site_id = agg.site_id AND u.day = agg.day
+      ), 0),
+      now()
+    FROM agg
+    ON CONFLICT (site_id, day, path) DO UPDATE
+      SET views = lumibase_pageview_daily.views + excluded.views,
+          updated_at = now();
+  `;
+
+  function recordingDb(siteIds: string[]) {
+    const executed: Array<{ sql: string; params: unknown[] }> = [];
+    const db = {
+      execute: async (q: SQL) => {
+        executed.push(dialect.sqlToQuery(q));
+        return { rowCount: 0 };
+      },
+      select: () => ({ from: async () => siteIds.map((id) => ({ id })) }),
+    } as unknown as Database;
+    return { db, executed };
+  }
+
+  it('unscoped: the rollup and DELETE are the exact legacy statements', async () => {
+    const { db, executed } = recordingDb([]);
+    await runScheduledPageviewFlush(db, { cache: {} } as unknown as RuntimeContext, silent);
+    expect(executed).toEqual([
+      dialect.sqlToQuery(LEGACY_ROLLUP),
+      dialect.sqlToQuery(sql`DELETE FROM lumibase_pageview_events;`),
+    ]);
+  });
+
+  it('include: both statements filter site_id IN the routed sites', () => {
+    const { rollup, purge } = rawEventRollupStatements({ include: ['s1'] });
+    const r = dialect.sqlToQuery(rollup);
+    const p = dialect.sqlToQuery(purge);
+    expect(r.sql).toContain('FROM lumibase_pageview_events WHERE "lumibase_pageview_events"."site_id" in ($1)');
+    expect(r.params).toEqual(['s1']);
+    expect(p).toMatchObject({ sql: 'DELETE FROM lumibase_pageview_events WHERE "lumibase_pageview_events"."site_id" in ($1);', params: ['s1'] });
+  });
+
+  it('exclude: both statements skip the routed sites', () => {
+    const p = dialect.sqlToQuery(rawEventRollupStatements({ exclude: ['s9'] }).purge);
+    expect(p.sql).toMatch(/^DELETE FROM lumibase_pageview_events WHERE .*"site_id" not in \(\$1\)/);
+    expect(p.params).toEqual(['s9']);
+    expect(dialect.sqlToQuery(rawEventRollupStatements({ exclude: [] }).purge).sql).toBe('DELETE FROM lumibase_pageview_events;');
+  });
+
+  it('drains only in-scope sites; an out-of-scope site keeps its counters for its own pass', async () => {
+    addToDaily.mockClear();
+    const { cache, fetches } = cloudflareCache();
+    await cache.increment(`pv:site_1:${DAY}:/a`, 2);
+    await cache.increment(`pv:site_2:${DAY}:/b`, 5);
+    const runtime = { cache } as unknown as RuntimeContext;
+    fetches.length = 0;
+
+    // The default database's pass: site_2 is routed elsewhere.
+    const first = await runScheduledPageviewFlush(fakeDb(['site_1', 'site_2']), runtime, silent, { scope: { exclude: ['site_2'] } });
+    expect(first.countersDrained).toBe(1);
+    expect(fetches.filter(({ url }) => url.includes('/drain')).map(({ doName }) => doName)).toEqual(['site_1']);
+    expect(addToDaily).toHaveBeenCalledTimes(1);
+    expect(addToDaily).toHaveBeenCalledWith(expect.anything(), 'site_1', DAY, '/a', 2, 0);
+
+    // site_2's own pass still finds its counters.
+    addToDaily.mockClear();
+    const second = await runScheduledPageviewFlush(fakeDb(['site_1', 'site_2']), runtime, silent, { scope: { include: ['site_2'] } });
+    expect(second.countersDrained).toBe(1);
+    expect(addToDaily).toHaveBeenCalledTimes(1);
+    expect(addToDaily).toHaveBeenCalledWith(expect.anything(), 'site_2', DAY, '/b', 5, 0);
   });
 });

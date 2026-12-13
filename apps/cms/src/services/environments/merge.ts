@@ -51,6 +51,7 @@ import type { EnvironmentRow } from './environment-service';
 import { acquireMergeLock, assertMergeLockHeld, releaseMergeLock } from './lock';
 import { DEFAULT_ENVIRONMENT_LIMITS, type EnvironmentLimits } from './limits';
 import { changeKey, threeWay, type FieldChange, type Resolution } from './three-way';
+import { andSiteScope, type SiteScope } from '../../platform/site-scope';
 
 export type { Resolution } from './three-way';
 
@@ -441,14 +442,15 @@ export const RETENTION_DELETE_BATCH = 500;
 export async function runMergeRetentionTick(
   db: Database,
   limits: Pick<EnvironmentLimits, 'mergeUndoKeepRuns' | 'mergeUndoRetentionDays' | 'mergeRunRetentionDays'>,
-  opts: { limit?: number } = {},
+  opts: { limit?: number; scope?: SiteScope } = {},
 ): Promise<{ pruned: number; abandoned: number; deleted: number }> {
   const limit = opts.limit ?? 50;
+  const inScope = andSiteScope(sql`site_id`, opts.scope);
   // Oldest first, so the sites a bounded call reaches rotate as they are cleaned.
   const candidates = (await db.execute(sql`
     select environment_id as id, site_id as "siteId"
     from lumibase_environment_merge_runs
-    where kind = 'merge' and not jsonb_exists(plan, 'undoExpired')
+    where kind = 'merge' and not jsonb_exists(plan, 'undoExpired')${inScope}
     group by environment_id, site_id
     having count(*) > ${limits.mergeUndoKeepRuns}::int
         or min(started_at) < now() - make_interval(days => ${limits.mergeUndoRetentionDays}::int)
@@ -462,7 +464,7 @@ export async function runMergeRetentionTick(
   // so the row retention below can take them.
   const sitesWithAbandoned = (await db.execute(sql`
     select site_id as "siteId" from lumibase_environment_merge_runs
-    where status = 'running' and started_at < now() - make_interval(hours => ${ABANDONED_RUN_HOURS}::int)
+    where status = 'running' and started_at < now() - make_interval(hours => ${ABANDONED_RUN_HOURS}::int)${inScope}
     group by site_id order by min(started_at) limit ${limit}::int
   `)) as unknown as Array<{ siteId: string }>;
   let abandoned = 0;
@@ -479,7 +481,7 @@ export async function runMergeRetentionTick(
 
   const sitesWithOld = (await db.execute(sql`
     select site_id as "siteId" from lumibase_environment_merge_runs
-    where status <> 'running' and started_at < now() - make_interval(days => ${limits.mergeRunRetentionDays}::int)
+    where status <> 'running' and started_at < now() - make_interval(days => ${limits.mergeRunRetentionDays}::int)${inScope}
     group by site_id order by min(started_at) limit ${limit}::int
   `)) as unknown as Array<{ siteId: string }>;
   let deleted = 0;

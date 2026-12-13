@@ -15,6 +15,7 @@
  */
 import { formatSafeError } from '@lumibase/contracts/utils';
 import type { Database } from '@lumibase/database';
+import type { SiteScope } from '../../platform/site-scope';
 import { AuditLogger } from '../audit/logger';
 import { loadDamSettings } from '../../services/files/dam-settings';
 import { DrizzleFileRepository } from '../../services/files/file-repository';
@@ -37,6 +38,8 @@ export interface VideoSweepDeps {
   provider?: VideoProvider | null;
   now?: () => Date;
   limit?: number;
+  /** The sites this pass may touch (#1110); omitted, every site as before. */
+  scope?: SiteScope;
 }
 
 export interface VideoSweepSummary {
@@ -52,7 +55,12 @@ export async function sweepVideos(deps: VideoSweepDeps): Promise<VideoSweepSumma
   const provider = deps.provider !== undefined ? deps.provider : videoProviderFromEnv(deps.env);
   if (!provider) return summary;
   const now = deps.now?.() ?? new Date();
-  const rows = await staleVideoAssetsAcrossSites(deps.db, new Date(now.getTime() - SUBMIT_GRACE_MS), deps.limit ?? SWEEP_LIMIT);
+  const rows = await staleVideoAssetsAcrossSites(
+    deps.db,
+    new Date(now.getTime() - SUBMIT_GRACE_MS),
+    deps.limit ?? SWEEP_LIMIT,
+    { scope: deps.scope },
+  );
   const bySite = new Map<string, VideoAssetRecord[]>();
   for (const row of rows) bySite.set(row.siteId, [...(bySite.get(row.siteId) ?? []), row]);
 

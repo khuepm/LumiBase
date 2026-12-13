@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../../env';
 import { scopedDbFor } from '../../middleware/db';
+import { prepareSiteDatabase } from '../../middleware/db-routing';
 import { PageviewService } from './service';
 import { shouldRecord } from './bot-filter';
 
@@ -25,6 +26,7 @@ export const pageviewsPublicRouter = new Hono<AppEnv>();
 pageviewsPublicRouter.post('/:site_id/hit', async (c) => {
   const siteId = c.req.param('site_id');
   // The site comes from the path, not `withTenant`; scope to it (B130).
+  await prepareSiteDatabase(c, siteId);
   const db = scopedDbFor(c, siteId);
   const runtime = c.get('runtime');
 

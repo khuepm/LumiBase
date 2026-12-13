@@ -12,6 +12,7 @@ import { Hono, type Context } from 'hono';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import type { AppEnv } from '../env';
 import { scopedDbFor } from '../middleware/db';
+import { prepareSiteDatabase } from '../middleware/db-routing';
 import { AuditLogger } from '../modules/audit/logger';
 import { isServable } from '../modules/malware-scan';
 import {
@@ -58,6 +59,7 @@ videoPublicRouter.post('/webhook/:provider', async (c) => {
   const target = event ? parsePassthrough(event.passthrough) : null;
   if (!event || !target) return c.json({ data: { outcome: 'ignored' } });
   try {
+    await prepareSiteDatabase(c, target.siteId);
     const db = scopedDbFor(c, target.siteId);
     const settings = await loadDamSettings(db, target.siteId);
     const outcome = await applyWebhookEvent(
@@ -88,6 +90,7 @@ videoPublicRouter.get('/source/:token', async (c) => {
   // One answer for every failure, so the endpoint does not reveal which ids exist.
   const gone = () => c.json({ errors: [{ code: 'NOT_FOUND', message: 'Source not available.' }] }, 404);
   if (!claims) return gone();
+  await prepareSiteDatabase(c, claims.siteId);
   const db = scopedDbFor(c, claims.siteId);
   const file = await new DrizzleFileRepository(db, claims.siteId).get(claims.fileId);
   if (!file || file.version !== claims.version || !isVideoMime(file.mime) || !isServable(file.scanStatus)) return gone();

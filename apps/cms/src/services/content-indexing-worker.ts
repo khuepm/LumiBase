@@ -12,6 +12,7 @@ import { buildSearchDocument } from './search-document';
 import { retrievalEmbeddingDeferralsTotal } from '../routes/metrics';
 import { MAX_RECONCILE_BATCH, sha256Hex, type ReconcileBatchResult, type RetrievalIndexerDeps } from './retrieval-index';
 import { reconcileItemsInUsageScope } from './retrieval-indexer';
+import { jobDbFor } from '../platform/database';
 
 /**
  * Content indexing worker (search).
@@ -367,17 +368,25 @@ export function registerContentIndexingWorker(
   deps: ContentIndexingWorkerDeps,
   options: ContentIndexingWorkerOptions = {},
 ): void {
-  const { queue, search, db, retrieval } = deps;
+  const { queue, search, retrieval } = deps;
   // A pgvector-only retrieval deployment has no Meilisearch but still needs the jobs.
   if (!queue || (!search && !retrieval)) return;
 
   const configured = options.configured ?? makeConfiguredSet();
-  const readCurrent = db ? dbCurrentItemReader(db) : undefined;
+  const defaultReader = deps.db ? dbCurrentItemReader(deps.db) : undefined;
+  // The re-read runs on the job's own site database (#1110). Unless a
+  // resolver routes the site elsewhere this is the one reader built above.
+  const readerFor = async (siteId: string): Promise<CurrentItemReader | undefined> => {
+    if (!deps.db) return undefined;
+    const db = await jobDbFor(deps.db, siteId);
+    return db === deps.db ? defaultReader : dbCurrentItemReader(db);
+  };
 
   queue.process<SearchIndexJob | SearchRemoveJob | RetrievalReconcileJob>(CONTENT_INDEXING_QUEUE, async (job) => {
     try {
       if (search && job.name === 'search:index') {
-        await processSearchIndexJob(search, job.data as SearchIndexJob, configured, readCurrent);
+        const data = job.data as SearchIndexJob;
+        await processSearchIndexJob(search, data, configured, await readerFor(data.siteId));
       } else if (search && job.name === 'search:remove') {
         await processSearchRemoveJob(search, job.data as SearchRemoveJob);
       }
@@ -399,7 +408,8 @@ export function registerContentIndexingWorker(
         return;
       }
       await releaseDeferrals(retrieval.cache, target);
-      const result = await reconcileItemsInUsageScope(retrieval, target.siteId, target.collection, target.ids);
+      const indexer = retrieval.forSite ? await retrieval.forSite(target.siteId) : retrieval;
+      const result = await reconcileItemsInUsageScope(indexer, target.siteId, target.collection, target.ids);
       if (result.deferred) await deferRetrieval(queue, retrieval.cache, target, result.deferred);
     } catch (err) {
       // Indexing is non-critical to content correctness; log and let the queue
