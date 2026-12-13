@@ -8,11 +8,15 @@
  *   - {@link NodemailerTransport} — self-hosted Node / Docker build. Drives
  *     `nodemailer` against an SMTP URL (`LUMIBASE_SMTP_URL`). Imported lazily
  *     so the Workers bundle never drags node-only types into the build graph.
- *   - {@link MailchannelsTransport} — Cloudflare Workers build. Posts to the
- *     MailChannels HTTP API, the transactional path Cloudflare exposes for
- *     Workers (which has no TCP socket primitive `nodemailer` can drive).
+ *   - {@link CloudflareEmailTransport} — Cloudflare Workers build. Sends
+ *     through a Cloudflare Email Sending `send_email` binding (`EMAIL`). Used
+ *     whenever that binding is present.
+ *   - {@link MailchannelsTransport} — Cloudflare Workers fallback when no
+ *     `send_email` binding exists. Posts to the MailChannels HTTP API, which
+ *     refuses unauthenticated sends (401), so it only delivers for accounts
+ *     MailChannels still authorises this way.
  *
- * Both accept a provider-agnostic {@link EmailMessage} (arbitrary subject,
+ * All accept a provider-agnostic {@link EmailMessage} (arbitrary subject,
  * recipients, and HTML/text bodies) and return a {@link DeliveryResult} from
  * the notifications module — expected delivery failures (SMTP 4xx/5xx, network
  * refusal, timeout) round-trip through the result rather than throwing, so the
@@ -81,7 +85,7 @@ export function safeHeaders(headers: Readonly<Record<string, string>> | undefine
  * contract so the security channel can wrap a transport directly.
  */
 export interface EmailTransport {
-  readonly kind: 'smtp' | 'mailchannels';
+  readonly kind: 'smtp' | 'mailchannels' | 'cloudflare';
   send(message: EmailMessage): Promise<DeliveryResult>;
 }
 
@@ -318,7 +322,111 @@ export class MailchannelsTransport implements EmailTransport {
   }
 }
 
+// ── Cloudflare Email Sending (Workers `send_email` binding) ────────────
+
+/**
+ * The structured message a Cloudflare `send_email` binding accepts. Declared
+ * here (not imported from `@cloudflare/workers-types`) so the Docker build
+ * never needs Workers types; only the fields this transport sets are listed.
+ */
+export interface CloudflareEmailBuilder {
+  to: string;
+  cc?: string[];
+  from: string;
+  replyTo?: string;
+  subject: string;
+  html?: string;
+  text?: string;
+  headers?: Record<string, string>;
+}
+
+/** The `send_email` binding (`[[send_email]] name = "EMAIL"`). */
+export interface CloudflareSendEmailBinding {
+  send(message: CloudflareEmailBuilder): Promise<{ messageId: string }>;
+}
+
+/** `true` when `value` looks like a `send_email` binding. */
+export function isSendEmailBinding(value: unknown): value is CloudflareSendEmailBinding {
+  return typeof value === 'object' && value !== null && typeof (value as { send?: unknown }).send === 'function';
+}
+
+/** Binding error codes worth retrying: the service will accept the same message later. */
+const CLOUDFLARE_RETRYABLE_CODES = new Set([
+  'E_RATE_LIMIT_EXCEEDED',
+  'E_DAILY_LIMIT_EXCEEDED',
+  'E_INTERNAL_SERVER_ERROR',
+  'E_EMAIL_SENDING_NOT_READY',
+  'E_DELIVERY_FAILED',
+]);
+
+/**
+ * Email transport over a Cloudflare Email Sending `send_email` binding.
+ *
+ * Sends one message per `to` recipient, like the other transports, so no
+ * recipient sees another's address; `cc` rides on the first message only.
+ * The `from` domain must be onboarded to Email Sending (Cloudflare signs with
+ * its own DKIM), so a caller-supplied {@link EmailMessage.dkim} key is not
+ * used here. Binding errors carry a `code`; rate, quota and transient service
+ * errors are retryable, everything else (unverified sender, plan-restricted
+ * recipient, invalid header) is not. The first failure stops the send.
+ */
+export class CloudflareEmailTransport implements EmailTransport {
+  readonly kind = 'cloudflare' as const;
+
+  constructor(private readonly binding: CloudflareSendEmailBinding) {}
+
+  async send(message: EmailMessage): Promise<DeliveryResult> {
+    const recipients = dedupeAddresses(message.to);
+    if (recipients.length === 0) {
+      return { ok: false, error: 'no-recipients', retryable: false };
+    }
+    if (!message.html && !message.text) {
+      return { ok: false, error: 'empty-body', retryable: false };
+    }
+    const cc = message.cc ? dedupeAddresses(message.cc) : [];
+    const headers = safeHeaders(message.headers);
+    const hasHeaders = Object.keys(headers).length > 0;
+
+    for (const [i, to] of recipients.entries()) {
+      try {
+        await this.binding.send({
+          to,
+          ...(i === 0 && cc.length > 0 ? { cc } : {}),
+          from: message.from,
+          ...(message.replyTo ? { replyTo: message.replyTo } : {}),
+          subject: message.subject,
+          ...(message.html ? { html: message.html } : {}),
+          ...(message.text ? { text: message.text } : {}),
+          ...(hasHeaders ? { headers } : {}),
+        });
+      } catch (err) {
+        const code = errorCode(err);
+        return {
+          ok: false,
+          error: code ? `cloudflare-email-${code}:${errorMessage(err)}` : errorMessage(err),
+          retryable: code !== undefined && CLOUDFLARE_RETRYABLE_CODES.has(code),
+        };
+      }
+    }
+    return { ok: true };
+  }
+}
+
+/**
+ * The transport for the Cloudflare Workers runtime: the `send_email` binding
+ * named `EMAIL` when the Worker has one, otherwise MailChannels.
+ */
+export function cloudflareRuntimeTransport(env: unknown): EmailTransport {
+  const binding = typeof env === 'object' && env !== null ? (env as { EMAIL?: unknown }).EMAIL : undefined;
+  return isSendEmailBinding(binding) ? new CloudflareEmailTransport(binding) : new MailchannelsTransport();
+}
+
 // ── Helpers ─────────────────────────────────────────────────────────────
+
+function errorCode(err: unknown): string | undefined {
+  const code = typeof err === 'object' && err !== null ? (err as { code?: unknown }).code : undefined;
+  return typeof code === 'string' && code.length > 0 ? code : undefined;
+}
 
 /** MailChannels wants the private key as bare base64 DER, not PEM. */
 export function pemToBase64Der(pem: string): string {
