@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 80
-lastUpdated: 2026-12-12T20:29:51.026Z
+version: 82
+lastUpdated: 2026-12-13T04:07:21.403Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 4f54da09049bcec4
+sourceHash: f8e5121734b2a723
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-12T20:29:51.026Z
-codeVerifiedHash: 4f54da09049bcec4
-codeVerifiedClaims: 858
+codeVerified: 2026-12-13T04:07:21.403Z
+codeVerifiedHash: f8e5121734b2a723
+codeVerifiedClaims: 876
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -177,14 +177,20 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `POST` | `/api/v1/auth/accept-invite` | public | Đặt mật khẩu đầu tiên cho đồng đội được mời từ link trong email mời và kích hoạt tài khoản (dùng một lần) |
 | `POST` | `/api/v1/auth/refresh` | public | Xoay vòng (rotate) refresh token (cookie hoặc body) → access JWT mới + refresh token mới |
 | `POST` | `/api/v1/auth/logout` | public | Thu hồi họ (family) refresh token được xuất trình + xóa cookie |
-| `POST` | `/api/v1/auth/verify-totp` | public | Chặng thứ hai của login Studio hai bước — đổi MFA challenge token + TOTP code (hoặc recovery code) lấy một session |
+| `POST` | `/api/v1/auth/verify-totp` | public | Chặng thứ hai của login hai bước (Studio, hoặc `frontend` trên site đã bật `auth.frontendMfa`) — đổi MFA challenge token + TOTP code (hoặc recovery code) lấy một session |
+| `POST` | `/api/v1/auth/email-otp/send` | public | Gửi mã sáu chữ số qua email cho challenge `frontend` có `methods` chứa `email_otp` → `202` |
+| `POST` | `/api/v1/auth/verify-email-otp` | public | Hoàn tất challenge `frontend` bằng mã đã gửi (tiêu challenge) → session, `amr: ["pwd","otp"]` |
+| `POST` | `/api/v1/auth/otp/request` | public | Mã đăng nhập không mật khẩu cho realm frontend (`auth.frontendMfa.passwordless`); `202` chung |
+| `POST` | `/api/v1/auth/otp/verify` | public | Đổi mã không mật khẩu → session `frontend`, `amr: ["email_otp"]` |
+| `POST` | `/api/v1/auth/magic-link/request` | public | Gửi link đăng nhập dùng một lần tới `redirectUrl` (một trong các `auth.frontendMfa.origins` của site); `202` chung |
+| `POST` | `/api/v1/auth/magic-link/verify` | public | Đổi token của link → session `frontend`, `amr: ["email_link"]` |
 | `GET` | `/api/v1/auth/me` | bearer | Lấy thông tin người dùng hiện tại |
 | `GET` | `/api/v1/me/tfa` | bearer | Trạng thái enroll TOTP (`{ enabled, enrolledAt, recoveryCodesRemaining }`) |
 | `POST` | `/api/v1/me/tfa/setup` | bearer | Bắt đầu enroll (step-up mật khẩu) → `secret` + `otpauthUrl` dùng một lần |
 | `POST` | `/api/v1/me/tfa/confirm` | bearer | Xác nhận enroll bằng một code sống → recovery code dùng-một-lần + `session` (cặp token đã xác minh 2FA, chỉ với yếu tố đầu tiên) |
 | `POST` | `/api/v1/me/tfa/recovery-codes` | bearer | Tạo lại recovery code (mật khẩu + TOTP code) |
 | `DELETE` | `/api/v1/me/tfa` | bearer | Tắt TOTP (mật khẩu + một TOTP code hoặc một recovery code); thu hồi session và tăng `tokenVersion` |
-| `POST` | `/api/v1/auth/passkey/options` | public | Options xác thực passkey: có `challengeToken` = yếu tố thứ hai, không có = đăng nhập staff không mật khẩu → `{ ceremonyId, options }` |
+| `POST` | `/api/v1/auth/passkey/options` | public | Options xác thực passkey: có `challengeToken` = yếu tố thứ hai, không có = đăng nhập staff không mật khẩu, có `realm: "frontend"` = đăng nhập không mật khẩu vào frontend của site này → `{ ceremonyId, options }` |
 | `POST` | `/api/v1/auth/passkey/verify` | public | Hoàn tất nghi thức passkey → cùng payload session với login (`amr` chứa `webauthn`, `tfaVerified`) |
 | `GET` | `/api/v1/me/passkeys` | bearer | Các passkey của người gọi + `recoveryCodesRemaining`, `totpEnabled`, `available` |
 | `POST` | `/api/v1/me/passkeys/registration-options` | bearer | Bắt đầu đăng ký passkey (step-up mật khẩu) → `{ ceremonyId, options }` |
@@ -280,6 +286,27 @@ challenge có thể hoàn tất bằng `POST /auth/passkey/options` +
 `POST /auth/passkey/verify` thay cho `verify-totp`. Cùng hai endpoint đó khi
 không có `challengeToken` cho đăng nhập staff không mật khẩu. Xem
 [Passkey](../security/passkeys.md).
+
+**Yếu tố thứ hai và đăng nhập không mật khẩu cho frontend.** Tắt, trừ khi site
+đặt `auth.frontendMfa` (`mode`: `off` · `optional` · `required` · `risk`; xem
+[Quản lý người dùng §4g](../security/user-management.md)). Khi đó đăng nhập
+`frontend` có thể trả cùng challenge `mfa_required`, với `methods` có thể chứa
+`email_otp`, hoàn tất bằng `POST /auth/email-otp/send` +
+`POST /auth/verify-email-otp`; TOTP và passkey của site hoàn tất như ở trên. Mã
+lỗi mà các đường này thêm vào:
+
+| Mã | Status | Khi nào |
+|---|---|---|
+| `AUTH_POLICY_UNAVAILABLE` | 503 | Một đường frontend không đọc được `auth.frontendMfa` (fail closed) |
+| `MFA_NOT_SUPPORTED` | 403 | Realm của challenge hoặc mode của site không cho phép yếu tố này |
+| `INVALID_CODE` | 401 | Mã email sai, hết hạn hoặc đã dùng |
+| `PASSWORDLESS_DISABLED` | 404 | Site chưa bật `passwordless` |
+| `PASSWORDLESS_NOT_ALLOWED` | 403 | Tài khoản được vào Studio trên site này, hoặc đã enroll yếu tố thứ hai |
+| `REDIRECT_NOT_ALLOWED` | 400 | `redirectUrl` không nằm trên một trong các origin của site |
+| `MAGIC_LINK_INVALID` | 401 | Link đăng nhập không tồn tại, hết hạn hoặc đã dùng |
+| `PASSKEY_NOT_ENABLED` | 403 | Passkey frontend đang tắt với site này |
+| `PASSKEY_REALM_MISMATCH` | 403 | Passkey frontend của một tài khoản đăng nhập qua Studio |
+| `SETTING_INVALID` | 400 | `POST /settings` với giá trị `auth.frontendMfa` không hợp lệ |
 
 **Quản lý chấp thuận (Consent management)** (`:type` ∈ `marketing` · `analytics` · `personalization` · `functional` · `sale_share`):
 

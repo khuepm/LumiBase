@@ -36,6 +36,7 @@ import {
   type Database,
 } from '@lumibase/database';
 import { ensureSubscriberRole, SUBSCRIBER_SYSTEM_KEY } from '../../services/auth/frontend-role';
+import { loadSecondFactors } from '../mfa/tfa-state';
 import type { EmailService } from '../../services/email/email-service';
 import { emailLookup, isEmailIdentityConflict } from '../email-identity/service';
 import { normalizeEmail } from '../login-guard/email-normalize';
@@ -427,6 +428,10 @@ async function isSubscriberOnly(db: Database, user: UserRow): Promise<boolean> {
   if (user.isBootstrap) return false;
   const tfa = user.tfa as Record<string, unknown> | null;
   if (tfa && (tfa.enabled === true || tfa.enrolled === true || tfa.verified === true)) return false;
+  // The mirror counts staff factors only; a passkey bound to a site's frontend
+  // (#145) is still a factor a magic link must not get around.
+  const factors = await loadSecondFactors(db, user.id);
+  if (factors.totp || factors.passkeys > 0) return false;
   const memberships = await db
     .select({ systemKey: roles.systemKey })
     .from(userSites)

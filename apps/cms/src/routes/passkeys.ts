@@ -47,18 +47,26 @@ import {
   PasskeyError,
   renamePasskey,
   verifyPasskeyAssertion,
+  type CeremonyRecord,
   type PasskeyAuthResult,
 } from '../modules/mfa/passkey-service';
-import { countUnusedRecoveryCodes, loadSecondFactors } from '../modules/mfa/tfa-state';
+import { countUnusedRecoveryCodes, loadSecondFactors, loadStaffSecondFactors } from '../modules/mfa/tfa-state';
 import { checkPasskeyOptionsRateLimit, checkPasskeyVerifyRateLimit } from '../modules/mfa/rate-limit';
 import { resolveWebAuthnRp, webAuthnEnvFrom, type WebAuthnEnv, type WebAuthnRp } from '../modules/mfa/webauthn-config';
 import { verifyMfaChallengeToken } from '../services/auth/mfa-challenge';
 import { completePasswordLoginSession, resolveLoginAudience, upgradeSessionAfterFirstFactor } from '../services/auth/login-session';
 import { emitAuthEvent } from '../services/auth/auth-events';
 import { revokeAllRefreshTokens, revokeOtherSessions } from '../services/auth/refresh-token';
-import { TOKEN_AUDIENCE } from '../services/auth/token-audience';
+import { TOKEN_AUDIENCE, isFrontendAudience } from '../services/auth/token-audience';
 import { systemDbFor } from '../middleware/db';
 import { organizationRoleExpression, organizationRoleForSite } from '../services/organization-access';
+import { resolveTokenRealm } from '../services/auth/token-realm';
+import {
+  frontendPasskeysEnabled,
+  frontendPolicyFor,
+  resolveFrontendRp,
+  type FrontendMfaPolicy,
+} from '../services/auth/frontend-mfa-settings';
 
 export const passkeyAuthRouter = new Hono<AppEnv>();
 export const passkeyMeRouter = new Hono<AppEnv>();
@@ -98,6 +106,46 @@ function rpFor(c: Ctx): WebAuthnRp | null {
     c.req.header('origin'),
   );
 }
+
+/**
+ * The site relying party for a frontend ceremony (#145), or the response to
+ * send: 503 when the policy cannot be read or names no usable origin, 403
+ * `refusal` when the site has not turned frontend passkeys on.
+ */
+async function frontendRpFor(
+  c: Ctx,
+  refusal: { code: string; message: string },
+): Promise<{ ok: true; rp: WebAuthnRp; policy: FrontendMfaPolicy } | { ok: false; res: Response }> {
+  const loaded = await frontendPolicyFor(c);
+  if (!loaded.ok) return loaded;
+  if (!frontendPasskeysEnabled(loaded.policy)) return { ok: false, res: c.json({ errors: [refusal] }, 403) };
+  const rpName = webAuthnEnvFrom(c.env as Partial<WebAuthnEnv> | undefined).WEBAUTHN_RP_NAME?.trim() || undefined;
+  const rp = resolveFrontendRp(loaded.policy, rpName);
+  if (!rp) {
+    return {
+      ok: false,
+      res: c.json(
+        {
+          errors: [{
+            code: 'WEBAUTHN_NOT_CONFIGURED',
+            message: 'Passkeys are not configured for this site. Set auth.frontendMfa.origins (and rpId).',
+          }],
+        },
+        503,
+      ),
+    };
+  }
+  return { ok: true, rp, policy: loaded.policy };
+}
+
+const MFA_NOT_SUPPORTED = {
+  code: 'MFA_NOT_SUPPORTED',
+  message: 'Two-factor authentication is not enabled for this login type.',
+};
+const PASSKEY_NOT_ENABLED = {
+  code: 'PASSKEY_NOT_ENABLED',
+  message: 'Passkeys are not enabled for this site.',
+};
 
 function notConfigured(c: Ctx) {
   return c.json(
@@ -167,27 +215,62 @@ passkeyAuthRouter.post('/passkey/options', async (c) => {
   if (!rate.allowed) return rateLimited(c, rate.retryAfterSeconds);
 
   const rp = rpFor(c);
-  if (!rp) return notConfigured(c);
-
   const siteId = c.get('siteId');
   const cache = c.get('runtime').cache;
   try {
     if (parsed.data.challengeToken) {
       const jwtSecret = jwtSecretOf(c);
+      if (!rp && !jwtSecret) return notConfigured(c);
       if (!jwtSecret) {
         return c.json({ errors: [{ code: 'AUTH_NOT_CONFIGURED', message: 'JWT_SECRET configuration missing.' }] }, 500);
       }
       const claims = await verifyMfaChallengeToken(parsed.data.challengeToken, jwtSecret);
+      // A frontend challenge on a site with `auth.frontendMfa` on (#145) runs
+      // against the site's own RP; every other one against the instance RP,
+      // exactly as before.
+      let frontend = !!claims && claims.siteId === siteId && claims.loginAudience === TOKEN_AUDIENCE.frontend;
+      if (frontend) {
+        const loaded = await frontendPolicyFor(c);
+        if (!loaded.ok) return loaded.res;
+        frontend = loaded.policy.mode !== 'off';
+      }
+      if (!frontend && !rp) return notConfigured(c);
       if (!claims || claims.siteId !== siteId) return c.json(INVALID_TOKEN, 401);
+      if (frontend) {
+        const site = await frontendRpFor(c, MFA_NOT_SUPPORTED);
+        if (!site.ok) return site.res;
+        const result = await beginPasskeyAuthentication(c.get('db'), cache, {
+          kind: 'mfa',
+          rp: site.rp,
+          userId: claims.userId,
+          siteId,
+          jti: claims.jti,
+          realm: 'frontend',
+        });
+        return c.json({ data: result });
+      }
       const result = await beginPasskeyAuthentication(c.get('db'), cache, {
         kind: 'mfa',
-        rp,
+        rp: rp!,
         userId: claims.userId,
         siteId,
         jti: claims.jti,
       });
       return c.json({ data: result });
     }
+    if (parsed.data.realm === 'frontend') {
+      // Passwordless sign-in to this site's frontend with a site passkey.
+      const site = await frontendRpFor(c, PASSKEY_NOT_ENABLED);
+      if (!site.ok) return site.res;
+      const result = await beginPasskeyAuthentication(c.get('db'), cache, {
+        kind: 'login',
+        rp: site.rp,
+        siteId,
+        realm: 'frontend',
+      });
+      return c.json({ data: result });
+    }
+    if (!rp) return notConfigured(c);
     const result = await beginPasskeyAuthentication(c.get('db'), cache, { kind: 'login', rp, siteId });
     return c.json({ data: result });
   } catch (err) {
@@ -235,6 +318,8 @@ async function verifySecondFactor(
     || ceremony.userId !== claims.userId
     || ceremony.jti !== claims.jti
     || ceremony.siteId !== siteId
+    // A site-RP ceremony only answers a frontend challenge (#145).
+    || (ceremony.realm === 'frontend' && claims.loginAudience !== TOKEN_AUDIENCE.frontend)
   ) {
     return c.json(CEREMONY_EXPIRED, 401);
   }
@@ -254,7 +339,15 @@ async function verifySecondFactor(
     return c.json({ errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] }, 403);
   }
   if (claims.loginAudience !== TOKEN_AUDIENCE.studio) {
-    return c.json({ errors: [{ code: 'MFA_NOT_SUPPORTED', message: 'Two-factor authentication is not enabled for this login type.' }] }, 403);
+    // Frontend: only on the site RP, and only while the site still has
+    // frontend passkeys on (#145).
+    let allowed = false;
+    if (claims.loginAudience === TOKEN_AUDIENCE.frontend && ceremony.realm === 'frontend') {
+      const loaded = await frontendPolicyFor(c);
+      if (!loaded.ok) return loaded.res;
+      allowed = frontendPasskeysEnabled(loaded.policy);
+    }
+    if (!allowed) return c.json({ errors: [MFA_NOT_SUPPORTED] }, 403);
   }
 
   return completePasswordLoginSession(c, {
@@ -288,6 +381,7 @@ async function verifyPasswordless(c: Ctx, ceremonyId: string, response: Credenti
   if (!ceremony || ceremony.kind !== 'login' || ceremony.siteId !== siteId) {
     return c.json(CEREMONY_EXPIRED, 401);
   }
+  if (ceremony.realm === 'frontend') return verifyFrontendPasswordless(c, ceremony, response, ip);
 
   const db = c.get('db');
   const result = await verifyPasskeyAssertion(db, ceremony, response as unknown as AuthenticationResponseJSON);
@@ -353,6 +447,74 @@ async function verifyPasswordless(c: Ctx, ceremonyId: string, response: Credenti
   });
 }
 
+/**
+ * Passwordless sign-in to a site's frontend with a passkey registered on that
+ * site (#145). The assertion only matches this site's passkeys on this site's
+ * RP (see `passkeyInRealm`), and the session is always `frontend`: an account
+ * with Studio access on this site is refused here and signs in through the
+ * Studio instead, so a frontend passkey never yields a Studio token.
+ */
+async function verifyFrontendPasswordless(
+  c: Ctx,
+  ceremony: CeremonyRecord,
+  response: CredentialJson,
+  ip: string,
+) {
+  const siteId = c.get('siteId');
+  const loaded = await frontendPolicyFor(c);
+  if (!loaded.ok) return loaded.res;
+  if (!frontendPasskeysEnabled(loaded.policy)) return c.json({ errors: [PASSKEY_NOT_ENABLED] }, 403);
+
+  const db = c.get('db');
+  const result = await verifyPasskeyAssertion(db, ceremony, response as unknown as AuthenticationResponseJSON);
+  if (!result.ok) {
+    await auditAssertionFailure(c, siteId, result, 'login');
+    return c.json(INVALID_PASSKEY, 401);
+  }
+
+  const [user] = await db.select().from(users).where(eq(users.id, result.userId)).limit(1);
+  if (!user || user.status !== 'active') {
+    return c.json({ errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] }, 403);
+  }
+  if (user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
+    return c.json({ errors: [{ code: 'ACCOUNT_LOCKED', message: 'This account is temporarily locked.' }] }, 423);
+  }
+  const realm = await resolveTokenRealm(c, user, siteId);
+  if (!realm) {
+    return c.json(
+      { errors: [{ code: 'TENANT_ACCESS_DENIED', message: 'This account is not a member of the selected site.' }] },
+      403,
+    );
+  }
+  if (realm.audience !== TOKEN_AUDIENCE.frontend) {
+    return c.json(
+      { errors: [{ code: 'PASSKEY_REALM_MISMATCH', message: 'This account signs in through the Studio.' }] },
+      403,
+    );
+  }
+
+  return completePasswordLoginSession(c, {
+    user,
+    siteId,
+    audience: TOKEN_AUDIENCE.frontend,
+    tfaVerified: true,
+    amr: ['webauthn'],
+    tokenRoles: realm.roles,
+    onAuthorized: async () => {
+      await recordLoginSuccess(db, {
+        userId: user.id,
+        email: user.email.toLowerCase(),
+        ip,
+        userAgent: c.req.header('user-agent') ?? null,
+        attempt: {},
+        anomalyScore: 0,
+        anomalyTriggered: false,
+        baselineWarmup: false,
+      });
+    },
+  });
+}
+
 // ── Self-service management ────────────────────────────────────────────────
 
 function requireUser(c: Ctx): { userId: string; email: string | null; sid: string | null } | null {
@@ -367,6 +529,29 @@ function requireUser(c: Ctx): { userId: string; email: string | null; sid: strin
 
 const UNAUTHORIZED = { errors: [{ code: 'UNAUTHORIZED', message: 'Authentication required.' }] };
 const BAD_PASSWORD = { errors: [{ code: 'INVALID_CREDENTIALS', message: 'Password verification failed.' }] };
+
+/**
+ * Where a new passkey is registered (#145). A Studio session, or a frontend
+ * session on a site with `auth.frontendMfa` off: the instance RP, a staff
+ * passkey (as before). A frontend session on a site that turned frontend MFA
+ * on: the site RP, a passkey bound to this site, or 403 when the site keeps
+ * passkeys off.
+ */
+async function registrationRp(
+  c: Ctx,
+): Promise<{ ok: true; rp: WebAuthnRp; realm?: 'frontend' } | { ok: false; res: Response }> {
+  if (isFrontendAudience(c.get('auth')?.raw?.aud)) {
+    const loaded = await frontendPolicyFor(c);
+    if (!loaded.ok) return loaded;
+    if (loaded.policy.mode !== 'off') {
+      const site = await frontendRpFor(c, PASSKEY_NOT_ENABLED);
+      if (!site.ok) return site;
+      return { ok: true, rp: site.rp, realm: 'frontend' };
+    }
+  }
+  const rp = rpFor(c);
+  return rp ? { ok: true, rp } : { ok: false, res: notConfigured(c) };
+}
 
 passkeyMeRouter.get('/passkeys', async (c) => {
   const me = requireUser(c);
@@ -383,7 +568,7 @@ passkeyMeRouter.get('/passkeys', async (c) => {
       recoveryCodesRemaining,
       totpEnabled: factors.totp,
       // So the UI can explain why the add button is missing instead of failing.
-      available: rpFor(c) !== null,
+      available: (await registrationRp(c)).ok,
     },
   });
 });
@@ -397,8 +582,9 @@ passkeyMeRouter.post('/passkeys/registration-options', async (c) => {
   const db = c.get('db');
   if (!(await verifyStepUpPassword(db, me.userId, parsed.data.password))) return c.json(BAD_PASSWORD, 401);
 
-  const rp = rpFor(c);
-  if (!rp) return notConfigured(c);
+  const target = await registrationRp(c);
+  if (!target.ok) return target.res;
+  const { rp, realm } = target;
 
   const [user] = await db
     .select({ email: users.email, firstName: users.firstName, lastName: users.lastName })
@@ -413,6 +599,7 @@ passkeyMeRouter.post('/passkeys/registration-options', async (c) => {
       userName,
       displayName,
       rp,
+      ...(realm === 'frontend' ? { realm, siteId: c.get('siteId') } : {}),
     });
     return c.json({ data: result });
   } catch (err) {
@@ -532,8 +719,10 @@ passkeyMeRouter.post('/passkeys/recovery-codes', async (c) => {
   const parsed = await parseBody(c, PasskeyStepUpSchema);
   if (!parsed.ok) return parsed.res;
 
+  // Recovery codes also answer Studio TOTP challenges, so only a staff passkey
+  // session may mint them, never one opened with a site's frontend passkey.
   const amr = c.get('auth')?.raw?.amr;
-  if (!Array.isArray(amr) || !amr.includes('webauthn')) {
+  if (!Array.isArray(amr) || !amr.includes('webauthn') || isFrontendAudience(c.get('auth')?.raw?.aud)) {
     return c.json(
       { errors: [{ code: 'PASSKEY_SESSION_REQUIRED', message: 'Sign in with a passkey to regenerate recovery codes.' }] },
       403,
@@ -541,7 +730,7 @@ passkeyMeRouter.post('/passkeys/recovery-codes', async (c) => {
   }
   const db = c.get('db');
   if (!(await verifyStepUpPassword(db, me.userId, parsed.data.password))) return c.json(BAD_PASSWORD, 401);
-  const factors = await loadSecondFactors(db, me.userId);
+  const factors = await loadStaffSecondFactors(db, me.userId);
   if (factors.passkeys === 0) {
     return c.json({ errors: [{ code: 'NO_PASSKEY', message: 'This account has no passkey.' }] }, 409);
   }

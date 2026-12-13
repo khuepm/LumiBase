@@ -39,6 +39,7 @@ import { authRouter, meRouter } from './routes/auth';
 import { tfaAuthRouter, tfaMeRouter } from './routes/tfa';
 import { securityHistoryRouter } from './modules/security-history/routes';
 import { passkeyAuthRouter, passkeyMeRouter } from './routes/passkeys';
+import { frontendOtpAuthRouter } from './routes/frontend-otp';
 import { accountDeletionRouter } from './routes/account-deletion';
 import { adminSecurityRouter } from './routes/admin-security';
 import { adminEmailIdentityRouter } from './routes/admin-email-identity';
@@ -335,6 +336,8 @@ api.use('*', withAdminChangeAudit());
 // the composed app and answers 404.
 authRouter.route('/', tfaAuthRouter);
 authRouter.route('/', passkeyAuthRouter);
+// Frontend email codes, sign-in links and the email second factor (#145).
+authRouter.route('/', frontendOtpAuthRouter);
 // Social login (#736): public start / provider callback / code exchange.
 authRouter.route('/social', socialAuthRouter);
 api.route('/orgs', orgsRouter);

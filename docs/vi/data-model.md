@@ -1,13 +1,13 @@
 ---
-version: 44
-lastUpdated: 2026-12-10T17:38:54.531Z
+version: 45
+lastUpdated: 2026-12-13T03:51:39.682Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 62abefb08d1f7f52
+sourceHash: aad31a3bdbce592d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-10T17:38:54.531Z
-codeVerifiedHash: 62abefb08d1f7f52
+codeVerified: 2026-12-13T03:51:39.682Z
+codeVerifiedHash: aad31a3bdbce592d
 codeVerifiedClaims: 22
 ---
 
@@ -285,8 +285,9 @@ Quá trình sinh SDK dùng manifest này để phát ra interface collection cơ
 - `amr` ghi lại các phương thức xác thực mà lần đăng nhập đã chứng minh (`["pwd","totp"]`, `["webauthn"]`, …) và được chép sang mỗi lần rotation, nên `/auth/refresh` giữ `tfaVerified` cho session có yếu tố thứ hai (#987). NULL với đăng nhập một yếu tố và với family tạo trước `0044`. Xem §4f của cùng tài liệu.
 
 ### `user_passkeys` (migration `0032`, vật lý `lumibase_user_passkeys`)
-- `id` (nanoid), `userId`, `credentialId` (base64url, unique), `publicKey` (khóa công khai COSE), `counter`, `transports`, `aaguid`, `name`, `deviceType`, `backedUp`, `rpId`, `createdAt`, `lastUsedAt`, `updatedAt`.
-- Gắn với định danh như `lumibase_user_totp_credentials`: khóa theo `user_id`, không có `site_id`, không nằm trong RLS — passkey thuộc về một RP ID (tên miền), không thuộc site. Không lưu gì bí mật. Xem [`security/passkeys.md`](./security/passkeys.md).
+- `id` (nanoid), `userId`, `credentialId` (base64url, unique), `publicKey` (khóa công khai COSE), `counter`, `transports`, `aaguid`, `name`, `deviceType`, `backedUp`, `rpId`, `siteId`, `createdAt`, `lastUsedAt`, `updatedAt`.
+- Gắn với định danh như `lumibase_user_totp_credentials`: khóa theo `user_id`, không nằm trong RLS — passkey của staff thuộc về một RP ID (tên miền), không thuộc site. Không lưu gì bí mật. Xem [`security/passkeys.md`](./security/passkeys.md).
+- `siteId` (migration `0079`, cho phép null): null với passkey staff/Studio; có giá trị với passkey frontend, được đăng ký trên relying party riêng của site đó và chỉ dùng được cho realm frontend của site đó (`auth.frontendMfa`).
 
 ### System collections cần seed permissions
 

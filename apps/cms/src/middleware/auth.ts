@@ -162,6 +162,14 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
     path === '/api/v1/auth/verify-totp' ||
     path === '/api/v1/auth/passkey/options' ||
     path === '/api/v1/auth/passkey/verify' ||
+    // Frontend email codes and sign-in links (#145): carry a challenge token,
+    // an emailed code or a one-time link token.
+    path === '/api/v1/auth/email-otp/send' ||
+    path === '/api/v1/auth/verify-email-otp' ||
+    path === '/api/v1/auth/otp/request' ||
+    path === '/api/v1/auth/otp/verify' ||
+    path === '/api/v1/auth/magic-link/request' ||
+    path === '/api/v1/auth/magic-link/verify' ||
     // Social login (#736): start / provider callback / one-time code exchange.
     // Self-authenticating via server-side state + PKCE; see modules/social-auth.
     isSocialAuthPublicPath(path) ||

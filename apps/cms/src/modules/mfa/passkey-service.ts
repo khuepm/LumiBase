@@ -46,6 +46,14 @@ export const MAX_PASSKEYS_PER_USER = 20;
  */
 export type CeremonyKind = 'register' | 'mfa' | 'login' | 'stepup';
 
+/**
+ * Which relying party a ceremony runs against (#145). Absent = the instance
+ * (Studio) RP from `WEBAUTHN_*`, matching only staff passkeys (`site_id IS
+ * NULL`). `frontend` = the site's own RP from `auth.frontendMfa`, matching
+ * only passkeys registered on that site.
+ */
+export type PasskeyRealm = 'frontend';
+
 export interface CeremonyRecord {
   kind: CeremonyKind;
   challenge: string;
@@ -57,7 +65,21 @@ export interface CeremonyRecord {
   siteId?: string;
   /** mfa: the password-leg challenge token's jti. */
   jti?: string;
+  /** `frontend`: site RP, site passkeys only (`siteId` names the site). */
+  realm?: PasskeyRealm;
   expiresAt: number;
+}
+
+/**
+ * Does a stored passkey belong to the ceremony's realm? A staff ceremony takes
+ * only staff passkeys; a frontend ceremony only the passkeys of its own site.
+ */
+export function passkeyInRealm(
+  row: { siteId?: string | null },
+  ceremony: { realm?: PasskeyRealm; siteId?: string },
+): boolean {
+  if (ceremony.realm === 'frontend') return !!ceremony.siteId && row.siteId === ceremony.siteId;
+  return row.siteId == null;
 }
 
 export class PasskeyError extends Error {
@@ -155,6 +177,15 @@ async function loadUserPasskeys(db: Database, userId: string): Promise<PasskeyRo
   return db.select().from(userPasskeys).where(eq(userPasskeys.userId, userId));
 }
 
+/** How many passkeys the user registered on this site's frontend realm (#145). */
+export async function countSitePasskeys(db: Database, userId: string, siteId: string): Promise<number> {
+  const rows = await db
+    .select({ id: userPasskeys.id })
+    .from(userPasskeys)
+    .where(and(eq(userPasskeys.userId, userId), eq(userPasskeys.siteId, siteId)));
+  return rows.length;
+}
+
 export async function renamePasskey(db: Database, userId: string, id: string, name: string): Promise<PasskeyView | null> {
   const [row] = await db
     .update(userPasskeys)
@@ -193,8 +224,19 @@ export async function deletePasskey(
 export async function beginPasskeyRegistration(
   db: Database,
   cache: CacheProvider,
-  input: { userId: string; userName: string; displayName: string; rp: WebAuthnRp },
+  input: {
+    userId: string;
+    userName: string;
+    displayName: string;
+    rp: WebAuthnRp;
+    /** `frontend` registers a passkey bound to `siteId` against the site RP. */
+    realm?: PasskeyRealm;
+    siteId?: string;
+  },
 ): Promise<{ ceremonyId: string; options: PublicKeyCredentialCreationOptionsJSON }> {
+  if (input.realm === 'frontend' && !input.siteId) {
+    throw new PasskeyError('INVALID_REQUEST', 'A frontend passkey needs a site.');
+  }
   const existing = await loadUserPasskeys(db, input.userId);
   if (existing.length >= MAX_PASSKEYS_PER_USER) {
     throw new PasskeyError('PASSKEY_LIMIT', `At most ${MAX_PASSKEYS_PER_USER} passkeys per account.`);
@@ -225,6 +267,7 @@ export async function beginPasskeyRegistration(
     rpId: input.rp.rpId,
     origins: input.rp.origins,
     userId: input.userId,
+    ...(input.realm === 'frontend' ? { realm: 'frontend' as const, siteId: input.siteId } : {}),
   });
   return { ceremonyId, options };
 }
@@ -290,6 +333,8 @@ export async function finishPasskeyRegistration(
       deviceType: info.credentialDeviceType,
       backedUp: info.credentialBackedUp,
       rpId: ceremony.rpId,
+      // Frontend passkeys are bound to the site that registered them (#145).
+      siteId: ceremony.realm === 'frontend' ? ceremony.siteId ?? null : null,
       createdAt: now,
       updatedAt: now,
     })
@@ -316,14 +361,17 @@ function defaultPasskeyName(deviceType: string, backedUp: boolean): string {
 export async function beginPasskeyAuthentication(
   db: Database,
   cache: CacheProvider,
-  input:
+  input: (
     | { kind: 'mfa'; rp: WebAuthnRp; userId: string; siteId: string; jti: string }
     | { kind: 'stepup'; rp: WebAuthnRp; userId: string; siteId: string }
-    | { kind: 'login'; rp: WebAuthnRp; siteId: string },
+    | { kind: 'login'; rp: WebAuthnRp; siteId: string }
+  ) & { realm?: PasskeyRealm },
 ): Promise<{ ceremonyId: string; options: PublicKeyCredentialRequestOptionsJSON }> {
   let allowCredentials: { id: string; transports?: string[] }[] | undefined;
   if (input.kind === 'mfa' || input.kind === 'stepup') {
-    const rows = (await loadUserPasskeys(db, input.userId)).filter((p) => p.rpId === input.rp.rpId);
+    const rows = (await loadUserPasskeys(db, input.userId)).filter(
+      (p) => p.rpId === input.rp.rpId && passkeyInRealm(p, input),
+    );
     if (rows.length === 0) {
       throw new PasskeyError('NO_PASSKEY', 'This account has no passkey for this domain.');
     }
@@ -346,6 +394,7 @@ export async function beginPasskeyAuthentication(
     rpId: input.rp.rpId,
     origins: input.rp.origins,
     siteId: input.siteId,
+    ...(input.realm === 'frontend' ? { realm: 'frontend' as const } : {}),
     ...(input.kind === 'mfa' ? { userId: input.userId, jti: input.jti } : {}),
     ...(input.kind === 'stepup' ? { userId: input.userId } : {}),
   });
@@ -377,7 +426,12 @@ export async function verifyPasskeyAssertion(
     .from(userPasskeys)
     .where(eq(userPasskeys.credentialId, response.id))
     .limit(1);
-  if (!row || row.rpId !== ceremony.rpId) return { ok: false, reason: 'unknown_credential' };
+  // The credential must have been minted for this RP and belong to this
+  // ceremony's realm: a site-A passkey never answers a site-B or a Studio
+  // ceremony, and a staff passkey never answers a frontend one (#145).
+  if (!row || row.rpId !== ceremony.rpId || !passkeyInRealm(row, ceremony)) {
+    return { ok: false, reason: 'unknown_credential' };
+  }
 
   // Second factor: the credential must belong to the user who passed the
   // password leg. Usernameless: the user handle (if sent) must name the owner.

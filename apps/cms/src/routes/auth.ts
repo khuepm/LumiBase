@@ -95,8 +95,17 @@ import {
   loadPasswordPolicy,
   passwordPolicyErrorBody,
 } from '../services/auth/password-policy';
-import { loadSecondFactors, methodsOf } from '../modules/mfa/tfa-state';
+import { loadSecondFactors, loadStaffSecondFactors, methodsOf } from '../modules/mfa/tfa-state';
+import { countSitePasskeys } from '../modules/mfa/passkey-service';
+import {
+  FRONTEND_MFA_OFF,
+  decideFrontendLogin,
+  frontendMethods,
+  frontendPolicyFor,
+  type FrontendMfaPolicy,
+} from '../services/auth/frontend-mfa-settings';
 import { signMfaChallengeToken } from '../services/auth/mfa-challenge';
+import { resolveTokenRealm } from '../services/auth/token-realm';
 
 /**
  * True for a Postgres unique-constraint violation (SQLSTATE 23505),
@@ -1649,6 +1658,16 @@ authRouter.post('/login', async (c) => {
   }
   const audience = appAccess ? TOKEN_AUDIENCE.studio : TOKEN_AUDIENCE.frontend;
 
+  // Frontend second factors (#145). Read only for a frontend sign-in, so the
+  // Studio path is untouched; a read failure refuses the sign-in (fail
+  // closed) rather than skipping a factor the site may require.
+  let frontendPolicy: FrontendMfaPolicy = FRONTEND_MFA_OFF;
+  if (audience === TOKEN_AUDIENCE.frontend) {
+    const loaded = await frontendPolicyFor(c, siteId);
+    if (!loaded.ok) return loaded.res;
+    frontendPolicy = loaded.policy;
+  }
+
   // ── Anomaly detection (task 8.1; Req 12.2-12.5; design §8.5) ───────
   //
   // The credentials are valid, but before we issue the JWT we need to
@@ -1733,8 +1752,28 @@ authRouter.post('/login', async (c) => {
     );
   }
 
-  // Second factors the user can present: TOTP and/or passkeys (#735).
-  const mfaMethods = audience === TOKEN_AUDIENCE.studio ? methodsOf(await loadSecondFactors(db, user.id)) : [];
+  // Second factors the user can present: TOTP and/or passkeys (#735). A
+  // frontend sign-in has none unless the site turned `auth.frontendMfa` on
+  // (#145); then its methods and whether to challenge come from the site mode.
+  let mfaMethods: string[] = [];
+  let mustChallenge = false;
+  let frontendFactorMissing = false;
+  if (audience === TOKEN_AUDIENCE.studio) {
+    mfaMethods = methodsOf(await loadStaffSecondFactors(db, user.id));
+    mustChallenge = mfaMethods.length > 0;
+  } else if (frontendPolicy.mode !== 'off') {
+    const factors = await loadSecondFactors(db, user.id);
+    const sitePasskeys = frontendPolicy.passkeys ? await countSitePasskeys(db, user.id, siteId) : 0;
+    const step = decideFrontendLogin({
+      policy: frontendPolicy,
+      totp: factors.totp,
+      sitePasskeys,
+      anomalyTriggered: triggered,
+    });
+    mfaMethods = frontendMethods({ policy: frontendPolicy, totp: factors.totp, sitePasskeys });
+    mustChallenge = step.action === 'challenge';
+    frontendFactorMissing = step.action === 'refuse';
+  }
 
   if (triggered && policy.anomalyAction === 'require_mfa') {
     if (mfaMethods.length > 0) {
@@ -1787,7 +1826,16 @@ authRouter.post('/login', async (c) => {
     );
   }
 
-  if (mfaMethods.length > 0) {
+  // The site asks for a second factor (`risk` mode, anomaly) and the user has
+  // none to give: same answer as the anomaly `require_mfa` path above.
+  if (frontendFactorMissing) {
+    return c.json(
+      { errors: [{ code: 'MFA_REQUIRED', message: 'Multi-factor authentication is required to complete login.' }] },
+      401,
+    );
+  }
+
+  if (mustChallenge) {
     const challenge = await signMfaChallengeToken(
       { userId: user.id, siteId, loginAudience: audience },
       jwtSecret,
@@ -1798,7 +1846,8 @@ authRouter.post('/login', async (c) => {
         challengeToken: challenge.token,
         expiresIn: challenge.expiresInSeconds,
         // Which second-factor endpoints will accept this token:
-        // `totp` → POST /auth/verify-totp, `webauthn` → /auth/passkey/*.
+        // `totp` → POST /auth/verify-totp, `webauthn` → /auth/passkey/*,
+        // `email_otp` → POST /auth/email-otp/send + /auth/verify-email-otp.
         methods: mfaMethods,
       },
     });
@@ -1906,40 +1955,6 @@ authRouter.post('/login', async (c) => {
     },
   });
 });
-
-/**
- * Roles and token audience an account has on a site right now, or null when it
- * has no access there. Live organization authority counts even when the user
- * also has a weaker direct site role; the bootstrap admin needs no membership.
- */
-async function resolveTokenRealm(
-  c: Context<AppEnv>,
-  user: { id: string; isBootstrap: boolean },
-  siteId: string,
-): Promise<{ roles: string[]; audience: string } | null> {
-  const [membership] = await systemDbFor(c)
-    .select({ roleId: userSites.roleId, organizationRole: organizationRoleExpression(user.id, siteId) })
-    .from(userSites)
-    .where(and(eq(userSites.userId, user.id), eq(userSites.siteId, siteId)))
-    .limit(1);
-  const inherited = !user.isBootstrap && (membership?.organizationRole === 'owner' || membership?.organizationRole === 'admin'
-    || (!membership && await organizationRoleForSite(systemDbFor(c), user.id, siteId)));
-  if (!membership && !user.isBootstrap && !inherited) return null;
-
-  let appAccess = user.isBootstrap || Boolean(inherited);
-  if (!appAccess && membership?.roleId) {
-    const [roleRow] = await c.get('db')
-      .select({ appAccess: roles.appAccess })
-      .from(roles)
-      .where(and(eq(roles.id, membership.roleId), eq(roles.siteId, siteId)))
-      .limit(1);
-    appAccess = roleRow?.appAccess ?? false;
-  }
-  return {
-    roles: user.isBootstrap || inherited ? ['admin'] : [membership?.roleId ?? 'member'],
-    audience: appAccess ? TOKEN_AUDIENCE.studio : TOKEN_AUDIENCE.frontend,
-  };
-}
 
 /**
  * Custom claims for a renewal. A token that names no live session, or an
@@ -2099,7 +2114,12 @@ authRouter.post('/refresh', async (c) => {
       // A family started by a second-factor login renews TFA-verified (#987).
       // Without this, `enforceTfa` refused the user as soon as the first
       // access token expired.
-      ...(amrHasSecondFactor(outcome.amr) ? { tfaVerified: true, amr: outcome.amr } : {}),
+      // A frontend family's factor (an emailed code, a site passkey) never
+      // counts for the Studio when the realm is upgraded on renewal (#145).
+      ...(amrHasSecondFactor(outcome.amr)
+        && !(audience === TOKEN_AUDIENCE.studio && outcome.audience !== TOKEN_AUDIENCE.studio)
+        ? { tfaVerified: true, amr: outcome.amr }
+        : {}),
     },
     jwtSecret,
     audience,
