@@ -1,11 +1,11 @@
 ---
-version: 4
-lastUpdated: 2026-11-12T06:58:59.409Z
+version: 5
+lastUpdated: 2026-12-12T19:31:43.143Z
 sourceLang: en
-contentHash: 7fb7ff68405b0a37
-codeVerified: 2026-11-12T06:58:59.409Z
-codeVerifiedHash: 7fb7ff68405b0a37
-codeVerifiedClaims: 8
+contentHash: 553fca32356acdb9
+codeVerified: 2026-12-12T19:31:43.143Z
+codeVerifiedHash: 553fca32356acdb9
+codeVerifiedClaims: 10
 ---
 
 # Organization settings
@@ -22,7 +22,7 @@ Organizations group sites under fixed roles. On narrow screens, expand **Setting
 
 The header switcher selects the organization shown in Organization settings. In **Sites**, use **Open site** to choose the content workspace. **Create site** provisions its roles and membership, selects the new site, and reloads Studio after clearing cached data. Site requests continue to use `X-Lumi-Site`; organization requests omit it.
 
-An owner can transfer a site only to an organization they also own. Deletion and transfer require an explicit confirmation. The last owner cannot be removed or demoted. An organization must have no sites before deletion.
+An owner can transfer a site only to an organization they also own. Deletion and transfer require an explicit confirmation. The last owner cannot be removed or demoted. An organization must have no sites before deletion. The **Move to…** menu lists only organizations you own. With a single organization it is replaced by a note and a link on creating another organization (Studio has no create form; use `POST /api/v1/orgs`). If you belong to other organizations but own none of them, the menu is disabled and shows **No item**.
 
 ## Keys and approvals
 

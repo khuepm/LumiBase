@@ -1,14 +1,14 @@
 ---
-version: 33
-lastUpdated: 2026-12-13T05:53:27.956Z
+version: 34
+lastUpdated: 2026-12-13T06:24:54.158Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 8b1b1e89c30d1819
+sourceHash: 48d65b256b76e1a2
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T05:53:27.956Z
-codeVerifiedHash: 8b1b1e89c30d1819
-codeVerifiedClaims: 196
+codeVerified: 2026-12-13T06:24:54.158Z
+codeVerifiedHash: 48d65b256b76e1a2
+codeVerifiedClaims: 198
 ---
 
 # User Management Best Practices
@@ -494,11 +494,12 @@ phạm vi của tài khoản:
 | --- | --- |
 | Không có quyền truy cập site gửi request | Không gửi email; vẫn trả `202` chung |
 | Chỉ thuộc site gửi request | Link của site: `${siteUrl}/reset-password?token=…`, template của site |
-| Còn thuộc site khác, nằm trong một tổ chức, hoặc là bootstrap admin | Link của instance: trang Studio `${LUMIBASE_PUBLIC_URL}/reset-password`, email tích hợp sẵn |
+| Còn thuộc site khác, nằm trong một tổ chức, hoặc là bootstrap admin | Link của instance: trang Studio `${LUMIBASE_STUDIO_URL}/reset-password` (hoặc `${LUMIBASE_PUBLIC_URL}/reset-password`), email tích hợp sẵn |
 
-**Hãy đặt `LUMIBASE_PUBLIC_URL`** là origin phục vụ Studio. Nếu không có, các tài
-khoản ở dòng cuối không nhận được email reset và server ghi một cảnh báo. Link
-không bao giờ được dựng từ `Host` hay `Origin` của request.
+**Hãy đặt `LUMIBASE_STUDIO_URL`** là origin phục vụ Studio khi nó khác origin của
+API; nếu Studio và API dùng chung một origin thì chỉ cần `LUMIBASE_PUBLIC_URL`. Nếu
+không có biến nào, các tài khoản ở dòng cuối không nhận được email reset và server
+ghi một cảnh báo. Link không bao giờ được dựng từ `Host` hay `Origin` của request.
 
 ## 4d. Gia hạn session âm thầm (refresh tokens)
 

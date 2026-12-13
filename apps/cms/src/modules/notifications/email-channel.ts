@@ -45,7 +45,7 @@
 
 import type { AppEnv } from '../../env';
 import {
-  MailchannelsTransport,
+  cloudflareRuntimeTransport,
   NodemailerTransport,
   type EmailTransport,
 } from '../../services/email/transport';
@@ -235,11 +235,10 @@ export const EmailChannelFactory = {
    * Decision tree (mirrors design §9.2):
    *
    *   1. Cloudflare runtime (`LUMIBASE_RUNTIME='cloudflare'`) → a
-   *      {@link SecurityEmailChannel} over a MailChannels transport.
-   *      The MailChannels API is reachable from any Worker; the
-   *      operator still has to configure SPF/DKIM at the DNS layer
-   *      for non-trivial deliverability, but the adapter doesn't gate
-   *      on that.
+   *      {@link SecurityEmailChannel} over the Cloudflare Email Sending
+   *      `send_email` binding (`EMAIL`) when the Worker has one, else
+   *      over a MailChannels transport. With the binding, the `from`
+   *      domain must be onboarded to Email Sending.
    *   2. Anything else (`'docker'`, undefined, custom) → if
    *      `LUMIBASE_SMTP_URL` is set, a {@link SecurityEmailChannel}
    *      over an SMTP transport bound to that URL. Otherwise `null`
@@ -261,7 +260,7 @@ export const EmailChannelFactory = {
     );
 
     if (runtime === 'cloudflare') {
-      return new SecurityEmailChannel(new MailchannelsTransport(), {
+      return new SecurityEmailChannel(cloudflareRuntimeTransport(env), {
         from,
         recipients,
       });
