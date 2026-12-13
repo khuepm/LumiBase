@@ -193,6 +193,17 @@ describe('POST /auth/forgot-password — account that reaches beyond the request
     expect(res.status).toBe(200);
   });
 
+  it('points the link at LUMIBASE_STUDIO_URL when Studio is served apart from the API', async () => {
+    const studioUrl = 'https://studio.instance.test';
+    join(SITE_A, SITE_B);
+    const env = { LUMIBASE_PUBLIC_URL: INSTANCE_URL, LUMIBASE_STUDIO_URL: `${studioUrl}/` };
+    expect((await post(SITE_B, 'auth/forgot-password', { email: EMAIL }, env)).status).toBe(202);
+
+    expect(sent).toHaveLength(1);
+    expect(bodyOf(sent[0]!)).toContain(`${studioUrl}/reset-password?`);
+    expect(bodyOf(sent[0]!)).not.toContain(`${INSTANCE_URL}/reset-password`);
+  });
+
   it('sends no token anywhere when the instance has no public URL', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     join(SITE_A, SITE_B);
