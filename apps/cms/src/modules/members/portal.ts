@@ -39,6 +39,7 @@ import { ensureSubscriberRole, SUBSCRIBER_SYSTEM_KEY } from '../../services/auth
 import { loadSecondFactors } from '../mfa/tfa-state';
 import type { EmailService } from '../../services/email/email-service';
 import { emailLookup, isEmailIdentityConflict } from '../email-identity/service';
+import { DEFAULT_IDENTITY_POOL_ID, poolColumn, resolvePoolForSite } from '../../services/auth/identity-pool';
 import { normalizeEmail } from '../login-guard/email-normalize';
 import { isAllowedRedirect, validateRedirectUri, withResultParams } from '../social-auth/redirect';
 import { MemberError, isUniqueViolation } from './errors';
@@ -448,7 +449,10 @@ async function ensureSubscriberAccount(
   onCreated: () => void,
 ): Promise<UserRow | null> {
   const emailLower = normalizeEmail(email);
-  const where = (await emailLookup(db, emailLower)).where;
+  // Portal members are the site's end users: its own identity pool when it
+  // has one (#1202), the default pool otherwise.
+  const poolId = (await resolvePoolForSite(db, siteId)) ?? DEFAULT_IDENTITY_POOL_ID;
+  const where = (await emailLookup(db, emailLower, poolId)).where;
   const [existing] = await db.select().from(users).where(where).limit(1);
   const roleId = await ensureSubscriberRole(db, siteId);
   if (existing) {
@@ -467,7 +471,7 @@ async function ensureSubscriberAccount(
     const account = await db.transaction(async (tx) => {
       const [created] = await tx
         .insert(users)
-        .values({ email, firstName: first || null, lastName: rest.join(' ') || null, status: 'active' })
+        .values({ email, firstName: first || null, lastName: rest.join(' ') || null, status: 'active', ...poolColumn(poolId) })
         .returning();
       await tx.insert(userSites).values({ userId: created!.id, siteId, roleId });
       return created!;
@@ -508,7 +512,8 @@ export async function verifyMagicLink(deps: PortalDeps, token: string, now = new
   let created = false;
   let accountCreated = false;
   if (deps.beforeSignUp) {
-    const where = (await emailLookup(db, normalizeEmail(email))).where;
+    const poolId = (await resolvePoolForSite(db, siteId)) ?? DEFAULT_IDENTITY_POOL_ID;
+    const where = (await emailLookup(db, normalizeEmail(email), poolId)).where;
     const [account] = await db.select({ id: users.id }).from(users).where(where).limit(1);
     if (!account) await deps.beforeSignUp({ email, name: payload.name ?? null });
   }

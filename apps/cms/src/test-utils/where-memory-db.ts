@@ -36,9 +36,11 @@ function matches(table: Table, row: MemoryRow, where: SQL | undefined): boolean 
   const query = dialect.sqlToQuery(where);
   const param = (token: string): unknown => query.params[Number(token.slice(1)) - 1];
 
-  // `userEmailCondition`: canonical match, or lower(email) for legacy rows.
+  // `userEmailCondition`: identity pool (#1202), then the canonical match, or
+  // lower(email) for legacy rows. Params: [poolId, canonical, lower(email)].
   if (query.sql.includes('"email_canonical" is null')) {
-    return String(row.email).toLowerCase() === query.params[0];
+    return (row.poolId ?? '__default__') === query.params[0]
+      && String(row.email).toLowerCase() === query.params[1];
   }
 
   return stripParens(query.sql)
@@ -64,6 +66,16 @@ function matches(table: Table, row: MemoryRow, where: SQL | undefined): boolean 
     });
 }
 
+/**
+ * Rows without `pool_id` get the column default, as Postgres would: every
+ * account (and identity) written without a pool is in the default pool (#1202).
+ */
+function withPoolDefault(table: Table, row: MemoryRow): MemoryRow {
+  const pool = getTableColumns(table).poolId;
+  if (pool && row.poolId === undefined) row.poolId = (pool as { default?: unknown }).default;
+  return row;
+}
+
 export class WhereMemoryDb {
   private readonly tables = new Map<string, MemoryRow[]>();
 
@@ -77,7 +89,7 @@ export class WhereMemoryDb {
   }
 
   seed(table: Table, ...rows: MemoryRow[]): void {
-    this.rows(table).push(...rows);
+    this.rows(table).push(...rows.map((row) => withPoolDefault(table, row)));
   }
 
   private project(table: Table, row: MemoryRow, fields?: Record<string, unknown>): MemoryRow {

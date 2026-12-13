@@ -54,8 +54,10 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { DEFAULT_SITE_ID } from '../setup/site-constants';
 import { eq, sql } from 'drizzle-orm';
-import { users, type Database } from '@lumibase/database';
+import { DEFAULT_IDENTITY_POOL_ID, users, type Database } from '@lumibase/database';
 import { emailLookup } from '../email-identity/service';
+import { loadPoolPolicy, realmFromBody, resolveRealmPool } from '../../services/auth/identity-pool';
+import { mergeLockoutPolicy } from '@lumibase/contracts/schemas';
 
 import type { AppEnv } from '../../env';
 import {
@@ -150,9 +152,16 @@ export function loginGuardMiddleware(
       return next();
     }
 
-    const email = await readEmailFromRequest(c);
+    const { email, realm } = await readEmailFromRequest(c);
     const ip = extractClientIp(c, options.ipExtraction);
-    const policy = await loadPolicy(db, options);
+    // Identity pool of the attempted account (#1202): resolved from the site
+    // and the realm the body names, exactly as the login handler does, so the
+    // lock read here is the lock of the account the handler will check.
+    const pool = await resolveRealmPool(db, c.get('siteId'), realm);
+    const instancePolicy = await loadPolicy(db, options);
+    const policy = pool.pooled
+      ? mergeLockoutPolicy(instancePolicy, await loadPoolPolicy(db, pool.poolId))
+      : instancePolicy;
     const counter = options.counterStore
       ? options.counterStore(db, readEnvForCounter(c))
       : createCounterStore(db, readEnvForCounter(c), { cache: c.get('runtime')?.cache });
@@ -163,6 +172,7 @@ export function loginGuardMiddleware(
       policy,
       email,
       ip,
+      poolId: pool.poolId,
       now: options.now ? options.now() : new Date(),
     });
 
@@ -183,6 +193,8 @@ interface PrecheckArgs {
   readonly email: string;
   readonly ip: string;
   readonly now: Date;
+  /** Identity pool the email is looked up in (#1202). Absent = the default pool. */
+  readonly poolId?: string;
 }
 
 /**
@@ -226,6 +238,7 @@ export async function precheckLogin(
   args: PrecheckArgs,
 ): Promise<PrecheckOutcome> {
   const { db, counter, policy, email, ip, now } = args;
+  const poolId = args.poolId ?? DEFAULT_IDENTITY_POOL_ID;
   const emailLower = normalizeEmail(email);
 
   // ── 1. Account lockout check (Req 7.3) ──────────────────────────────
@@ -233,7 +246,7 @@ export async function precheckLogin(
   // Always run the SELECT, even when the email is empty/blank, so the
   // request timing profile doesn't change shape based on whether the
   // body parsed cleanly. A blank email simply won't match any row.
-  const lockedUntil = await selectUserLockedUntil(db, emailLower);
+  const lockedUntil = await selectUserLockedUntil(db, emailLower, poolId);
   if (lockedUntil && lockedUntil.getTime() > now.getTime()) {
     const retryAfterSeconds = Math.max(
       1,
@@ -385,17 +398,17 @@ async function loadPolicy(
  */
 async function readEmailFromRequest(
   c: Context<AppEnv>,
-): Promise<string> {
+): Promise<{ email: string; realm: ReturnType<typeof realmFromBody> }> {
   try {
     const body = (await c.req.json()) as unknown;
-    if (typeof body !== 'object' || body === null) return '';
+    if (typeof body !== 'object' || body === null) return { email: '', realm: undefined };
     const email = (body as { email?: unknown }).email;
-    return typeof email === 'string' ? email : '';
+    return { email: typeof email === 'string' ? email : '', realm: realmFromBody(body) };
   } catch {
     // Malformed JSON: the route handler will produce a 400 once it
     // tries to parse the body. We just want to make sure we don't
     // throw out of the middleware.
-    return '';
+    return { email: '', realm: undefined };
   }
 }
 
@@ -415,13 +428,14 @@ function readEnvForCounter(c: Context<AppEnv>): CounterStoreEnv {
 async function selectUserLockedUntil(
   db: Database,
   emailLower: string,
+  poolId: string,
 ): Promise<Date | null> {
   // #794: resolve the account under the instance email identity mode, so
   // under `root` a lock on `foo@x.com` also blocks `foo+tag@x.com` (the
   // lock lives on the account row, not on the typed address). An empty
   // string still issues the query so the timing profile matches; it
   // matches no row, and the LIMIT 1 keeps it cheap.
-  const { where } = await emailLookup(db, emailLower);
+  const { where } = await emailLookup(db, emailLower, poolId);
   const rows = await db
     .select({ lockedUntil: users.lockedUntil })
     .from(users)

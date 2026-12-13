@@ -44,6 +44,7 @@ import { accountDeletionRouter } from './routes/account-deletion';
 import { adminSecurityRouter } from './routes/admin-security';
 import { adminEmailIdentityRouter } from './routes/admin-email-identity';
 import { adminPasswordPolicyRouter } from './routes/admin-password-policy';
+import { adminIdentityPoolsRouter } from './routes/admin-identity-pools';
 import { adminAuthIssuersRouter } from './routes/admin-auth-issuers';
 import { adminSocialProvidersRouter, socialAuthRouter, socialIdentitiesRouter } from './modules/social-auth/routes';
 import { adminEncryptionRouter } from './routes/admin-encryption';
@@ -460,6 +461,8 @@ api.route('/admin/security', adminSecurityRouter);
 // Email identity policy (#794): instance mode (bootstrap admin) + per-site strict.
 api.route('/admin/email-identity', adminEmailIdentityRouter);
 api.route('/admin/password-policy', adminPasswordPolicyRouter);
+// Identity pools (#1202): bootstrap admin only (instance-level, like users).
+api.route('/admin/identity-pools', adminIdentityPoolsRouter);
 // Admin Encryption surface (regulated-content-readiness task 3.4; Req 3.5).
 // Sibling to `/admin/security`, also under `withAuth` with an in-router
 // admin-role gate. Handles key-rotation metadata + key listing.

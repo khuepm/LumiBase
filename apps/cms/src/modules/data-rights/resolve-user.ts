@@ -1,6 +1,6 @@
 import type { Context } from 'hono';
-import { eq } from 'drizzle-orm';
-import { users } from '@lumibase/database';
+import { and, eq } from 'drizzle-orm';
+import { DEFAULT_IDENTITY_POOL_ID, users } from '@lumibase/database';
 import type { AppEnv } from '../../env';
 
 /**
@@ -20,7 +20,7 @@ export async function resolveCurrentUserId(c: Context<AppEnv>): Promise<string |
       .get('db')
       .select({ id: users.id })
       .from(users)
-      .where(eq(users.externalId, auth.externalId))
+      .where(and(eq(users.externalId, auth.externalId), eq(users.poolId, DEFAULT_IDENTITY_POOL_ID)))
       .limit(1);
     return row?.id ?? null;
   }

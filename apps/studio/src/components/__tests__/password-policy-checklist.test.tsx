@@ -82,7 +82,7 @@ describe('ChangePasswordSection', () => {
       'fetch',
       vi.fn(async (url: string) => {
         calls.push(url);
-        if (url.endsWith('/api/v1/auth/password-policy')) {
+        if (url.endsWith('/api/v1/auth/password-policy?realm=studio')) {
           return new Response(JSON.stringify({ data: { ...policy, breachCheck: true } }), { status: 200 });
         }
         return new Response(

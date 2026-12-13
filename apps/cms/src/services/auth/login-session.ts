@@ -18,6 +18,7 @@ import { setCookie } from 'hono/cookie';
 import { knownClientIp } from '../../modules/login-guard/ip-extract';
 import { emitAuthEvent } from './auth-events';
 import { authorizeSession, customClaimsFor } from './auth-hooks';
+import { accountPoolId, capTtl, isPooledAccount, poolSessionLimits } from './identity-pool';
 
 const REFRESH_COOKIE = 'lumibase_refresh';
 const REFRESH_COOKIE_PATH = '/api/v1/auth';
@@ -63,6 +64,8 @@ export async function resolveLoginAudience(
   siteId: string,
   membershipRoleId: string | null | undefined,
 ): Promise<string> {
+  // An end user of a pooled site never gets the Studio audience (#1202).
+  if (isPooledAccount(user)) return TOKEN_AUDIENCE.frontend;
   let appAccess = user.isBootstrap;
   if (!appAccess && membershipRoleId) {
     const [roleRow] = await db
@@ -142,11 +145,14 @@ export async function completePasswordLoginSession(
   if (options.tfaVerified) jwtPayload.tfaVerified = true;
   if (options.amr?.length) jwtPayload.amr = options.amr;
 
+  // Session lifetimes of the account's identity pool (#1202): only ever
+  // shorter than the instance's; none for the default pool.
+  const limits = isPooledAccount(options.user) ? await poolSessionLimits(db, accountPoolId(options.user)) : {};
   const token = await signSessionJwt(
     jwtPayload,
     jwtSecret,
     options.audience,
-    sessionTtlFor(options.audience, c.env),
+    capTtl(sessionTtlFor(options.audience, c.env), limits.accessTtlSeconds),
   );
 
   const refresh = await issueRefreshToken(
@@ -160,6 +166,7 @@ export async function completePasswordLoginSession(
       familyId: sessionId,
       // Carried on every rotation so a renewed token stays TFA-verified (#987).
       amr: options.tfaVerified ? options.amr ?? null : null,
+      ...(limits.refreshTtlSeconds !== undefined ? { maxTtlSeconds: limits.refreshTtlSeconds } : {}),
     },
     c.env,
   );

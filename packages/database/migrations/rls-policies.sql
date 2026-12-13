@@ -259,6 +259,7 @@ ALTER TABLE lumibase_ops_errors FORCE ROW LEVEL SECURITY;
 -- Core user identities are global; site and key rows have two possible scopes.
 -- =============================================================================
 -- lumibase_users: intentionally excluded from site-scoped RLS.
+-- lumibase_identity_pools (#1202): instance-level like lumibase_users, excluded too.
 
 ALTER TABLE lumibase_sites ENABLE ROW LEVEL SECURITY;
 ALTER TABLE lumibase_sites FORCE ROW LEVEL SECURITY;

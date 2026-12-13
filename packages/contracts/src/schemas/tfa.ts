@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { AuthRealmSchema } from './identity-pool';
+
 export const TotpCodeSchema = z
   .string()
   .trim()
@@ -104,9 +106,11 @@ export const PasskeyLoginOptionsSchema = z.object({
   /**
    * Passwordless only (#145): `frontend` runs the usernameless ceremony against
    * the site's own relying party (`auth.frontendMfa`) and only matches passkeys
-   * registered on this site. Omitted = the Studio sign-in, as before.
+   * registered on this site. `studio` = the Studio sign-in. Omitted = the
+   * Studio sign-in, as before, except on a site with its own identity pool
+   * (#1202), where a request naming no realm is `frontend`.
    */
-  realm: z.literal('frontend').optional(),
+  realm: AuthRealmSchema.optional(),
 });
 
 /** `POST /auth/passkey/verify` — finish either authentication ceremony. */
@@ -138,23 +142,28 @@ export const EmailOtpVerifySchema = z.object({
 /** `POST /auth/otp/request` — passwordless sign-in code (frontend realm). */
 export const PasswordlessOtpRequestSchema = z.object({
   email: z.string().trim().email().max(320),
+  /** Identity pools (#1202): read on a site with its own pool only. */
+  realm: AuthRealmSchema.optional(),
 });
 
 /** `POST /auth/otp/verify`. */
 export const PasswordlessOtpVerifySchema = z.object({
   email: z.string().trim().email().max(320),
   code: EmailOtpCodeSchema,
+  realm: AuthRealmSchema.optional(),
 });
 
 /** `POST /auth/magic-link/request` — `redirectUrl` must be on one of the site's origins. */
 export const MagicLinkLoginRequestSchema = z.object({
   email: z.string().trim().email().max(320),
   redirectUrl: z.string().min(1).max(2000),
+  realm: AuthRealmSchema.optional(),
 });
 
 /** `POST /auth/magic-link/verify`. */
 export const MagicLinkLoginVerifySchema = z.object({
   token: z.string().min(16).max(200),
+  realm: AuthRealmSchema.optional(),
 });
 
 export type EmailOtpSendInput = z.infer<typeof EmailOtpSendSchema>;

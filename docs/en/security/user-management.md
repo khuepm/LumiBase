@@ -1,11 +1,11 @@
 ---
-version: 29
-lastUpdated: 2026-12-13T04:07:18.728Z
+version: 31
+lastUpdated: 2026-12-13T05:12:59.510Z
 sourceLang: en
-contentHash: ec5522225290fdbf
-codeVerified: 2026-12-13T04:07:18.728Z
-codeVerifiedHash: ec5522225290fdbf
-codeVerifiedClaims: 180
+contentHash: f6204133a9d43e6b
+codeVerified: 2026-12-13T05:12:59.510Z
+codeVerifiedHash: f6204133a9d43e6b
+codeVerifiedClaims: 196
 ---
 
 # User Management Best Practices
@@ -169,6 +169,111 @@ Several external identities can be linked to one account through the
 it for social login — see [Social login](./social-login.md); automatic linking
 there only happens when the provider asserts the email is verified, and email
 matching follows the mode above.
+
+---
+
+## 2c. Identity pools (separate end-user populations)
+
+By default an instance has one population: one account per address, shared by
+every site the person belongs to. **Identity pools** (#1202, ADR-011
+amendment) let a site keep its own end users apart. With a pool, the same
+address can register independently on two sites, as two accounts with two
+passwords.
+
+```
+identity_pools                  ← '__default__' (created by migration 0080) + one per population
+  └─ id, name, policy (password / lockout / session overrides, stricter only)
+users.pool_id      NOT NULL     ← the account's pool; never changes
+sites.end_user_pool_id          ← NULL = the default pool (behaviour as before)
+```
+
+- **Uniqueness is per pool.** `email`, the canonical email (§2b), `external_id`
+  and a social identity's `(issuer, subject)` are unique inside a pool. Staff
+  always live in the default pool, so a staff account and an end user may share
+  an address. On a strict site (§2b) they are two different identity keys.
+- **Realm before account.** The public auth routes (`/auth/login`,
+  `/auth/register`, `/auth/forgot-password`, `/auth/reset-password`,
+  `/auth/resend-verification`, passwordless codes and links, passkeys, social
+  login) accept an optional `realm`, either `"studio"` or `"frontend"`. On a
+  site **with** a pool, `studio` reads the default pool (staff) and `frontend`
+  or no realm reads the site's pool. On a site **without** a pool the realm is
+  ignored and everything behaves as before. Studio always sends
+  `realm: "studio"`. One exception: `/auth/register` ignores `realm`
+  everywhere and always creates an end user (in the site's pool on a pooled
+  site), so public sign-up can never create a staff-pool account. Studio's
+  passkey sign-in retries once without `realm` when an older CMS answers
+  `400 VALIDATION` to `realm: "studio"`.
+- **End users stay end users.** An account outside the default pool always
+  gets the `frontend` audience and only its role on that site. It never
+  inherits an organization role or bootstrap power, and Studio passkey sign-in
+  refuses it.
+- **Pooled accounts are never staff.** The pool of an invited or
+  external-issuer account follows its role: a role with Studio access (or no
+  role) is staff in the default pool, so an issuer that maps to a Studio role
+  matches the existing staff account by `external_id` instead of creating a
+  second one; only a role without Studio access puts the account in the site's
+  pool. Giving a pooled account a Studio role (`PATCH /users/:id`,
+  `POST /roles/:id/users`, the AI access tools, access import) or turning on
+  Studio access for a role a pooled account holds (`PATCH /roles/:id`) is
+  refused with `409 POOLED_ACCOUNT_STUDIO_ROLE`.
+- **Tokens are bound to the pool.** Email verification, password reset, the MFA
+  challenge and passwordless login links carry a `poolId` claim outside the
+  default pool. They are refused for an account of another pool, and issued
+  only for members of the requesting site. Default-pool tokens are unchanged.
+- **Lockout is per pool.** Failed attempts outside the default pool are counted
+  under a pool-qualified key, so locking an address in one pool does not lock
+  the same address in another.
+- **The database enforces membership.** A user may join a site only when the
+  user is in the default pool or in the site's pool. `users.pool_id` is
+  immutable, and a site's pool cannot change while end users of another pool
+  are members. All three raise `23514`.
+
+### Per-pool policy
+
+A pool's `policy` may override the password policy (`minLength`,
+`requireLowercase`, `requireUppercase`, `requireDigit`, `requireSpecial`,
+`minStrength`, `breachCheck`), the lockout
+(`userMaxFailedAttempts`, `userLockoutDurationSeconds`) and the session lifetime
+(`accessTtlSeconds`, `refreshTtlSeconds`). It is merged with the instance policy
+by taking the **stricter** value of each rule, so a pool can raise the floor
+but never lower it. The default pool has no overrides: its rules are the
+instance policy. `GET /auth/password-policy` on a pooled site returns the
+merged rules (`?realm=studio` returns the instance rules). Because the answer
+varies by site, it is sent `Cache-Control: private, max-age=60` with
+`Vary: X-Lumi-Site`, so a shared cache never serves one site's rules to
+another.
+
+### Managing pools
+
+Bootstrap admin only (`/api/v1/admin/identity-pools`):
+
+| Method | Path | Notes |
+|--------|------|-------|
+| `GET` | `/admin/identity-pools` | List pools; the default pool has `isDefault: true` |
+| `POST` | `/admin/identity-pools` | `{ name, policy? }` → `201` |
+| `PATCH` | `/admin/identity-pools/:id` | `{ name?, policy? }`; a policy on the default pool → `409 DEFAULT_POOL_POLICY` |
+| `PUT` | `/admin/identity-pools/sites/:siteId` | `{ poolId \| null }`; `409 POOL_IN_USE` while the site has end users of another pool; `409 SITE_HAS_END_USERS` (with `members`) when assigning a pool to a site that already has default-pool end users |
+
+Each change is audited (`identity_pool_created`, `identity_pool_updated`,
+`site_identity_pool_changed`). Pools are instance-level, like `users`, and have
+no RLS policy.
+
+**Pool a site before it has end users.** Accounts never move between pools, so
+a site whose default-pool members include end users (a role without Studio
+access, or no role) is refused a pool with `409 SITE_HAS_END_USERS` and their
+count: they would no longer be able to sign in there. Staff members (Studio
+roles) do not count. There is no migration path for existing end users yet.
+
+**Create pools only after every instance runs this version.** Migration `0080`
+keeps the unique index names, so an instance of the previous version still
+answers `409` for a taken address during a rolling upgrade. It does not know
+about pools, though: it reads accounts by address alone. Nothing records which
+app versions are still running, so the admin API cannot refuse for you; finish
+the rollout before creating a pool or assigning one to a site.
+
+Lookups that stay on the default pool on purpose: Cloudflare Access and
+external-id-only principals (staff identity providers), bootstrap recovery,
+setup and organization membership. Those identities are always staff.
 
 ---
 
@@ -856,6 +961,7 @@ Public registration, password login, verification, and reset remain HTTP authent
 | Rotating refresh tokens (issue/rotate/revoke) | `apps/cms/src/services/auth/refresh-token.ts` (table `lumibase_refresh_tokens`) |
 | Email-verify / password-reset tokens | `apps/cms/src/services/auth/{email-verification,password-reset}.ts` |
 | Per-IP rate limit (register/resend/forgot) | `apps/cms/src/modules/auth/registration-guard.ts` |
+| Identity pools (realm → pool resolution, pool-bound tokens, admin API) | `apps/cms/src/services/auth/identity-pool.ts` · `apps/cms/src/routes/admin-identity-pools.ts` |
 | Email identity policy (normaliser, lookups, guarded mode change, invite) | `apps/cms/src/modules/email-identity/` · `apps/cms/src/routes/admin-email-identity.ts` |
 | Verification / reset emails | `apps/cms/src/modules/email/{verify-email,password-reset}.ts` |
 | Decision record | `docs/en/architecture/decisions/adr-011-user-management-realms.md` |

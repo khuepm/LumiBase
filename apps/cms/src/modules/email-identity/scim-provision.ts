@@ -33,6 +33,7 @@ import { userSites, users, type Database } from '@lumibase/database';
 
 import { isInviteBindable } from './invite';
 import { emailLookup, isEmailIdentityConflict } from './service';
+import { DEFAULT_IDENTITY_POOL_ID, poolColumn, resolvePoolForSite } from '../../services/auth/identity-pool';
 
 export type ScimUserRow = typeof users.$inferSelect;
 
@@ -59,7 +60,10 @@ export type ScimProvisionResult =
 class ProvisionRefused extends Error {}
 
 async function attempt(db: Database, input: ScimProvisionInput): Promise<{ user: ScimUserRow; created: boolean }> {
-  const { where } = await emailLookup(db, input.userName);
+  // SCIM provisions the site's end users: into the site's own identity pool
+  // when it has one (#1202), the default pool otherwise.
+  const poolId = (await resolvePoolForSite(db, input.siteId)) ?? DEFAULT_IDENTITY_POOL_ID;
+  const { where } = await emailLookup(db, input.userName, poolId);
   return db.transaction(async (tx) => {
     const [existing] = await tx.select().from(users).where(where).limit(1);
     if (existing) {
@@ -86,6 +90,7 @@ async function attempt(db: Database, input: ScimProvisionInput): Promise<{ user:
         firstName: input.givenName ?? null,
         lastName: input.familyName ?? null,
         status: input.active === false ? 'suspended' : 'active',
+        ...poolColumn(poolId),
       })
       .returning();
     if (!row) throw new Error('scim: user insert returned no row');

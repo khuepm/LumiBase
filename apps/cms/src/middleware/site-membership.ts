@@ -4,7 +4,7 @@ import { isOrganizationPath, isMcpPath } from '../services/organization-access';
 import { inheritedAdministratorRole } from '../services/site-admin-access';
 import type { MiddlewareHandler } from 'hono';
 import { and, eq } from 'drizzle-orm';
-import { userSites, users } from '@lumibase/database';
+import { DEFAULT_IDENTITY_POOL_ID, userSites, users } from '@lumibase/database';
 import type { AppEnv, AuthPrincipal } from '../env';
 import { PermissionService } from '../services/permission-service';
 import { getRequestContext, mergeRequestContext } from './request-context';
@@ -170,7 +170,7 @@ async function resolveUser(
     const [row] = await db
       .select({ id: users.id, externalId: users.externalId, email: users.email, isBootstrap: users.isBootstrap })
       .from(users)
-      .where(eq(users.externalId, auth.externalId))
+      .where(and(eq(users.externalId, auth.externalId), eq(users.poolId, DEFAULT_IDENTITY_POOL_ID)))
       .limit(1);
     return row ?? null;
   }

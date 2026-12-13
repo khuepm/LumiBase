@@ -26,11 +26,12 @@
 import { and, eq } from 'drizzle-orm';
 import type { Context } from 'hono';
 import { z } from 'zod';
-import { settings, type Database } from '@lumibase/database';
+import { DEFAULT_IDENTITY_POOL_ID, settings, type Database } from '@lumibase/database';
 import {
   DEFAULT_PASSWORD_POLICY,
   PasswordPolicySchema,
   evaluatePasswordPolicy,
+  mergePasswordPolicy,
   summarizePasswordPolicyFailure,
   type PasswordPolicy,
   type PasswordRuleResult,
@@ -41,6 +42,7 @@ import type { AppEnv } from '../../env';
 import { systemDbFor } from '../../middleware/db';
 import { AuditLogger } from '../../modules/audit/logger';
 import { DEFAULT_SITE_ID } from '../../modules/setup/site-constants';
+import { loadPoolPolicy } from './identity-pool';
 
 export const PASSWORD_POLICY_SETTINGS_KEY = 'password_policy';
 export const PASSWORD_POLICY_ERROR_CODE = 'PASSWORD_POLICY';
@@ -75,6 +77,20 @@ export async function loadPasswordPolicy(db: SettingsDb): Promise<PasswordPolicy
     .limit(1);
   const parsed = PasswordPolicySchema.safeParse(rows[0]?.value ?? {});
   return parsed.success ? parsed.data : { ...DEFAULT_PASSWORD_POLICY };
+}
+
+/**
+ * The policy a new password in identity pool `poolId` must meet (#1202): the
+ * instance policy, tightened by the pool's overrides. The default pool (or
+ * none) is exactly {@link loadPasswordPolicy}.
+ */
+export async function loadEffectivePasswordPolicy(
+  db: SettingsDb,
+  poolId: string | null | undefined,
+): Promise<PasswordPolicy> {
+  const instance = await loadPasswordPolicy(db);
+  if (!poolId || poolId === DEFAULT_IDENTITY_POOL_ID) return instance;
+  return mergePasswordPolicy(instance, await loadPoolPolicy(db, poolId));
 }
 
 /** Persist the instance-wide policy (validated by the caller). */
@@ -239,9 +255,17 @@ export function __setBreachCheckerForTests(checker: BreachChecker | null): void 
 export async function checkNewPassword(
   c: Context<AppEnv>,
   password: string,
-  opts: { userInputs?: readonly (string | null | undefined)[]; policy?: PasswordPolicy } = {},
+  opts: {
+    userInputs?: readonly (string | null | undefined)[];
+    policy?: PasswordPolicy;
+    /**
+     * Identity pool of the account (#1202). A pool other than the default one
+     * may tighten the instance policy (never loosen it).
+     */
+    poolId?: string | null;
+  } = {},
 ): Promise<PasswordPolicyFailure | null> {
-  const policy = opts.policy ?? (await loadPasswordPolicy(systemDbFor(c)));
+  const policy = opts.policy ?? (await loadEffectivePasswordPolicy(systemDbFor(c), opts.poolId));
   const result = await enforcePasswordPolicy(password, {
     policy,
     userInputs: opts.userInputs,

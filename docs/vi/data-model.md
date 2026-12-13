@@ -1,13 +1,13 @@
 ---
-version: 45
-lastUpdated: 2026-12-13T03:51:39.682Z
+version: 47
+lastUpdated: 2026-12-13T05:13:01.606Z
 sourceLang: en
 translatedFrom: en
-sourceHash: aad31a3bdbce592d
+sourceHash: 0cc8ce25742a32ec
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T03:51:39.682Z
-codeVerifiedHash: aad31a3bdbce592d
+codeVerified: 2026-12-13T05:13:01.606Z
+codeVerifiedHash: 0cc8ce25742a32ec
 codeVerifiedClaims: 22
 ---
 
@@ -31,7 +31,7 @@ Các file schema được chia theo domain:
 
 | File | Bảng (vật lý) |
 |------|------|
-| `core.ts` | `lumibase_organizations`, `lumibase_organization_members`, `lumibase_sites`, `lumibase_users`, `lumibase_user_sites`, `lumibase_teams`, `lumibase_team_members`, `lumibase_notifications` |
+| `core.ts` | `lumibase_identity_pools`, `lumibase_organizations`, `lumibase_organization_members`, `lumibase_sites`, `lumibase_users`, `lumibase_user_sites`, `lumibase_teams`, `lumibase_team_members`, `lumibase_notifications` |
 | `access.ts` | `lumibase_roles`, `lumibase_policies`, `lumibase_role_policies`, `lumibase_user_policies`, `lumibase_permissions`, `lumibase_refresh_tokens` |
 | `cms.ts` | `lumibase_pages`, `lumibase_collections`, `lumibase_fields`, `lumibase_relations`, `lumibase_items`, `lumibase_revisions`, `lumibase_releases`, `lumibase_release_items`, `lumibase_activity`, `lumibase_flows`, `lumibase_flow_runs`, `lumibase_operations`, `lumibase_materialized_collections` |
 | `platform.ts` | `lumibase_folders`, `lumibase_files`, `lumibase_file_versions`, `lumibase_upload_claims`, `lumibase_upload_sessions`, `lumibase_file_captions`, `lumibase_video_assets`, `lumibase_presets`, `lumibase_dashboard_layouts`, `lumibase_translations`, `lumibase_settings`, `lumibase_webhooks`, `lumibase_extensions`, `lumibase_translation_memory`, `lumibase_glossary`, `lumibase_push_subscriptions` |
@@ -55,6 +55,10 @@ Migration nằm ở `packages/database/migrations/` và `packages/database/drizz
 
 ## 1. Core tenancy & identity (`core.ts`)
 
+### `identity_pools` (migration `0080`, #1202)
+- `id` text PK, `name`, `policy` jsonb mặc định `{}` (ghi đè mật khẩu / khoá tài khoản / phiên, gộp với policy của instance bằng giá trị chặt hơn), `createdAt`, `updatedAt`.
+- Pool mặc định `'__default__'` do chính migration insert; mọi tài khoản ghi mà không nêu pool đều vào pool này. Cấp instance giống `users`: không có `site_id`, không nằm trong `rls-policies.sql`. Bootstrap admin quản lý tại `/api/v1/admin/identity-pools`. Xem [Quản lý người dùng §2c](./security/user-management.md).
+
 ### `organizations`
 - `id` text PK (nanoid), `slug` duy nhất, `name`, `settings` jsonb mặc định `{}`, `createdAt`, `updatedAt`.
 
@@ -65,11 +69,13 @@ Migration nằm ở `packages/database/migrations/` và `packages/database/drizz
 - `organizationId` là FK bắt buộc tới `organizations`, xóa RESTRICT. Migration `0024_organizations` backfill các site hiện có vào organization `default` trước khi áp NOT NULL. Setup tạo personal organization và bootstrap owner trước khi tạo site mặc định.
 - `id`, `name`, `domain`, `createdAt`, cùng các cột identity/branding/theme và `defaultLanguage`, `defaultAppearance`, `defaultSaveAction` (`stay`|`return`|`create_new`, mặc định `stay` — save action mặc định của Studio ở cấp site; override theo từng user nằm ở `users.preferences.saveAction`).
 - `emailIdentityStrict` boolean, mặc định `false` (migration `0027`) — tầng định danh email theo site: khi bật, mỗi hộp thư gốc chỉ có một membership (xem `user_sites.identityKey`).
+- `endUserPoolId` text, FK nullable tới `identity_pools` (migration `0080`) — pool người dùng cuối của site; `NULL` nghĩa là pool mặc định (CHECK `sites_end_user_pool_not_default` cấm ghi tên nó). Trigger `sites_end_user_pool_trg` từ chối thay đổi khi còn thành viên là người dùng cuối của pool khác.
 
 ### `users`
 | Column | Type | Note |
 |---|---|---|
 | `id` | text PK | nanoid |
+| `poolId` | text NOT NULL | FK `identity_pools`, mặc định `'__default__'` (migration `0080`). Không thể thay đổi (trigger `users_pool_immutable_trg`). |
 | `logtoId` | text unique | OIDC subject |
 | `email`, `firstName`, `lastName`, `avatar` | text |
 | `status` | text | `active`/`invited`/`suspended` |
@@ -81,11 +87,12 @@ Migration nằm ở `packages/database/migrations/` và `packages/database/drizz
 | `emailRoot` | text | Hộp thư gốc: bỏ `+tag` trên mọi domain; Gmail bỏ dấu chấm và `googlemail.com` → `gmail.com`. Tính bởi `lumibase_email_root()` trong cùng trigger. Index thường. |
 | `createdAt`, `updatedAt` | timestamp |
 
-Unique index: `users_external_id_unique`, `users_is_bootstrap_unique` (partial, `is_bootstrap = true`), và `users_email_lower_unique` trên `lower(email)` (migration `0006`) — email là identity toàn cục, một account cho một địa chỉ. ⚠️ Migrate một instance đang chạy sẽ fail nếu instance đó đã có email trùng nhau khi bỏ qua hoa/thường; phải de-duplicate trước. Migration `0027` thêm `users_email_canonical_unique` trên `email_canonical` và `users_email_root_idx` trên `email_root`; dưới mode `root`, index canonical biến "một hộp thư gốc = một tài khoản" thành bảo đảm ở tầng database.
+Unique index: `users_external_id_unique`, `users_is_bootstrap_unique` (partial, `is_bootstrap = true`), và `users_email_lower_unique` trên `lower(email)` (migration `0006`) — email là identity toàn cục, một account cho một địa chỉ. ⚠️ Migrate một instance đang chạy sẽ fail nếu instance đó đã có email trùng nhau khi bỏ qua hoa/thường; phải de-duplicate trước. Migration `0027` thêm `users_email_canonical_unique` trên `email_canonical` và `users_email_root_idx` trên `email_root`; dưới mode `root`, index canonical biến "một hộp thư gốc = một tài khoản" thành bảo đảm ở tầng database. Migration `0080` (#1202) chuyển các index email, email chuẩn hoá và external id thành index theo pool nhưng giữ nguyên tên — `users_email_lower_unique (pool_id, lower(email))`, `users_email_canonical_unique (pool_id, email_canonical)`, `users_external_id_unique (pool_id, external_id)` — cùng `users_id_pool_unique (id, pool_id)` cho composite FK của `user_identities`. Tên được giữ để instance của phiên bản trước vẫn nhận ra địa chỉ trùng (409, không phải 500) trong lúc rolling upgrade. Khi chỉ pool mặc định có tài khoản, tính duy nhất giữ nguyên như trước.
 
 ### `user_sites` (membership N-N)
 - `userId`, `siteId`, `roleId`, `createdAt`. PK composite.
-- `identityKey` text (migration `0027`) — bằng `users.email_root` khi site strict, ngược lại là null. Unique index `user_sites_site_identity_unique` trên `(site_id, identity_key)` chỉ cho một membership mỗi hộp thư gốc trên site strict (null không bao giờ xung đột). Được trigger điền khi insert và cập nhật lại khi email của thành viên thay đổi.
+- `identityKey` text (migration `0027`) — bằng `users.email_root` khi site strict, ngược lại là null. Unique index `user_sites_site_identity_unique` trên `(site_id, identity_key)` chỉ cho một membership mỗi hộp thư gốc trên site strict (null không bao giờ xung đột). Được trigger điền khi insert và cập nhật lại khi email của thành viên thay đổi. Ngoài pool mặc định, key là `pool_id|email_root` (migration `0080`), nên tài khoản staff và người dùng cuối cùng một hộp thư là hai key.
+- Tương thích pool (migration `0080`): trigger `user_sites_pool_compat_trg` từ chối (`23514`, `user_sites_pool_compatible`) membership có user ngoài pool mặc định và không thuộc `end_user_pool_id` của site.
 
 **Chính sách định danh email (migration `0027`).** Tầng instance nằm ở `system_state.email_identity_mode` (`exact` | `root`, mặc định `exact`; instance hiện có được backfill thành `exact`, nên nâng cấp không đổi hành vi). Mọi writer — route, SCIM, setup, seed, bản app cũ — đều có cùng giá trị cột dẫn xuất vì trigger tính chúng: `lumibase_users_email_identity()` trên `users` (đọc singleton `FOR SHARE`), `lumibase_user_sites_identity_key()` trên `user_sites` (đọc site `FOR SHARE`) và `lumibase_users_rekey_memberships()` sau khi đổi email. Endpoint đổi policy giữ `FOR UPDATE` trên cùng các hàng đó, nên không hàng nào bị gán khoá theo policy cũ. Xem [Quản lý người dùng](./security/user-management.md) và `/api/v1/admin/email-identity` trong API spec.
 
@@ -526,6 +533,7 @@ Cả ba đều scope theo `site_id` với RLS `site_isolation`. Xem `docs/vi/fea
 
 ### `user_identities` (`social-auth.ts`, migration `0033`)
 - Danh tính đăng nhập ngoài liên kết với một tài khoản: `id`, `userId` (FK users, cascade), `issuer`, `subject`, `emailAtLink`, `createdAt`. Unique `(issuer, subject)`; index trên `user_id`.
+- `poolId` (migration `0080`): identity pool của tài khoản, do trigger `user_identities_pool_trg` điền và được composite FK `lumibase_user_identities_user_pool_fk` → `users (id, pool_id)` giữ khớp với tài khoản. Unique index giữ tên `user_identities_issuer_subject_unique`, nay trên `(pool_id, issuer, subject)`.
 - **Identity-global** giống `users` — không có `site_id`, không chịu RLS; quyền truy cập site vẫn nằm ở `user_sites`. Migration `0033` backfill mọi `users.external_id` với issuer `urn:lumibase:external-id`. Xem [security/social-login.md](./security/social-login.md).
 
 ### `social_auth_providers` (`social-auth.ts`, migration `0033`)

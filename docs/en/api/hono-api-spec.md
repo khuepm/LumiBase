@@ -1,11 +1,11 @@
 ---
-version: 83
-lastUpdated: 2026-12-13T04:07:21.403Z
+version: 85
+lastUpdated: 2026-12-13T05:12:59.813Z
 sourceLang: en
-contentHash: f8e5121734b2a723
-codeVerified: 2026-12-13T04:07:21.403Z
-codeVerifiedHash: f8e5121734b2a723
-codeVerifiedClaims: 876
+contentHash: 4ecb56db0986497b
+codeVerified: 2026-12-13T05:12:59.813Z
+codeVerifiedHash: 4ecb56db0986497b
+codeVerifiedClaims: 890
 ---
 
 # Hono API Specification — LumiBase
@@ -74,6 +74,8 @@ Error response:
 | `LAST_OWNER` | 409 | At least one owner must remain |
 | `REQUESTER_REVOKED` | 409 | Requester no longer holds live organization authority |
 | `APPROVAL_ALREADY_DECIDED` | 409 | A conflicting approval decision is already committed |
+| `POOLED_ACCOUNT_STUDIO_ROLE` | 409 | An account of a site's identity pool cannot hold a role with Studio access (#1202) |
+| `SITE_HAS_END_USERS` | 409 | The site already has default-pool end users, so it cannot be given an identity pool (`members` = count) (#1202) |
 
 > **Deprecation signalling.** A retiring endpoint returns the IETF `Deprecation`
 > and `Sunset` response headers (RFC 8594) plus a `Link rel="deprecation"` to the
@@ -488,6 +490,56 @@ Every applied change writes an audit event (`email_identity_mode_changed` /
 - `POST /api/v1/admin/security/unlock-user`, `/admin/security/recover` and
   `/admin/security/forgot-path` resolve the account under the instance mode in
   the same way as login.
+
+### Identity pools
+
+An instance may keep several end-user populations apart (#1202, ADR-011
+amendment). Each account belongs to one identity pool; email, canonical email,
+`external_id` and a social identity's `(issuer, subject)` are unique per pool.
+Staff always live in the default pool (`__default__`, created by migration
+`0080`). A site with `end_user_pool_id` set keeps its end users in that pool;
+a site without one behaves exactly as before.
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/admin/identity-pools` | bootstrap admin | List pools → `{ data: [{ id, name, isDefault, policy, createdAt, updatedAt }] }` |
+| `POST` | `/api/v1/admin/identity-pools` | bootstrap admin | Create a pool — body `{ name, policy? }` → `201` |
+| `PATCH` | `/api/v1/admin/identity-pools/:id` | bootstrap admin | Rename or set the policy — body `{ name?, policy? }`; a policy on the default pool → `409 DEFAULT_POOL_POLICY`; unknown id → `404` |
+| `PUT` | `/api/v1/admin/identity-pools/sites/:siteId` | bootstrap admin | Set a site's end-user pool — body `{ poolId: string \| null }` (`null` or `"__default__"` = default pool); `409 POOL_IN_USE` with `members` while the site has end users of another pool; `409 SITE_HAS_END_USERS` with `members` when assigning a pool to a site whose default-pool members include end users (a role without Studio access, or none) |
+
+`policy` is `{ password?, lockout?, session? }`: `password` takes the instance
+password-policy keys, `lockout` takes `userMaxFailedAttempts` (3–20) and
+`userLockoutDurationSeconds` (60–86400), and `session` takes `accessTtlSeconds`
+and `refreshTtlSeconds`. Each value is merged with the instance policy by the
+stricter one. Unknown keys answer `400`. All four routes answer `403 FORBIDDEN`
+to anyone but the bootstrap admin (never an API key), and each change is audited
+(`identity_pool_created`, `identity_pool_updated`, `site_identity_pool_changed`).
+Create pools and assign them to sites only after every instance runs the
+version with migration `0080`: an older instance reads accounts without a pool,
+and nothing records which versions are still running.
+
+Effects on the public auth routes:
+
+- `POST /api/v1/auth/login`, `/register`, `/forgot-password`,
+  `/reset-password`, `/resend-verification`, `/otp/*`, `/magic-link/*` and
+  `/passkey/options` accept an optional `realm` (`"studio"` | `"frontend"`;
+  any other value → `400`). On a pooled site, `studio` reads the default pool
+  and `frontend` or no realm reads the site's pool. On a site without a pool
+  the realm is ignored. `/register` accepts `realm` but never reads it: it
+  always creates an end user (in the site's pool on a pooled site).
+- An account outside the default pool always gets `aud: frontend` and only its
+  role on that site. Giving it a Studio role (`PATCH /users/:id`,
+  `POST /roles/:id/users`) or turning on `appAccess` for a role it holds
+  (`PATCH /roles/:id`) answers `409 POOLED_ACCOUNT_STUDIO_ROLE`.
+- A trusted external issuer of a pooled site provisions by role: a Studio role
+  (or none) is a default-pool staff account, matched by `external_id`; a role
+  without Studio access is an account of the site's pool.
+- Verification, reset, MFA challenge and passwordless link tokens carry a
+  `poolId` claim outside the default pool and are refused for an account of
+  another pool. Default-pool tokens are unchanged.
+- `GET /api/v1/auth/password-policy` on a pooled site returns the merged rules
+  of the site's pool; `?realm=studio` returns the instance rules. Sent with
+  `Cache-Control: private, max-age=60` and `Vary: X-Lumi-Site`.
 
 ### External JWT authentication
 

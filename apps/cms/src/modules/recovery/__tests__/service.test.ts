@@ -831,8 +831,11 @@ describe('RecoveryService — lookups follow the instance email identity mode (#
     expect(result).not.toBeNull();
     expect(userWheres).toHaveLength(1);
     const lookup = renderSql(userWheres[0]);
-    expect(lookup.sql).toContain('"email_canonical" = $1');
-    expect(lookup.params[0]).toBe(BOOT_EMAIL);
+    // Confined to the default identity pool (#1202), then the canonical key.
+    expect(lookup.sql).toContain('"pool_id" = $1');
+    expect(lookup.params[0]).toBe('__default__');
+    expect(lookup.sql).toContain('"email_canonical" = $2');
+    expect(lookup.params[1]).toBe(BOOT_EMAIL);
   });
 
   it('forgotPath resolves an alias under root mode and mails the stored address', async () => {
@@ -846,8 +849,11 @@ describe('RecoveryService — lookups follow the instance email identity mode (#
     await svc.forgotPath('boot+ops@example.com', IP);
 
     const lookup = renderSql(userWheres[0]);
-    expect(lookup.sql).toContain('"email_canonical" = $1');
-    expect(lookup.params[0]).toBe(BOOT_EMAIL);
+    // Confined to the default identity pool (#1202), then the canonical key.
+    expect(lookup.sql).toContain('"pool_id" = $1');
+    expect(lookup.params[0]).toBe('__default__');
+    expect(lookup.sql).toContain('"email_canonical" = $2');
+    expect(lookup.params[1]).toBe(BOOT_EMAIL);
     expect(sender.calls).toHaveLength(1);
     expect(sender.calls[0]!.to).toBe(BOOT_EMAIL);
   });
@@ -861,6 +867,7 @@ describe('RecoveryService — lookups follow the instance email identity mode (#
 
     await svc.forgotPath('Boot+ops@Example.com', IP);
 
-    expect(renderSql(userWheres[0]).params[0]).toBe('boot+ops@example.com');
+    // params[0] is the identity pool (#1202).
+    expect(renderSql(userWheres[0]).params[1]).toBe('boot+ops@example.com');
   });
 });

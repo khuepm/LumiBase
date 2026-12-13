@@ -33,6 +33,35 @@ export const organizations = pgTable('lumibase_organizations', {
   updatedAt: updatedAt(),
 });
 
+/**
+ * Well-known id of the default identity pool (#1202). Seeded by migration
+ * 0080; every account that existed before pools, every staff account and
+ * every end user of a site without its own pool lives here.
+ */
+export const DEFAULT_IDENTITY_POOL_ID = '__default__';
+
+/**
+ * Identity pools (#1202): separate end-user populations on one instance.
+ *
+ * An account (`users` row) belongs to exactly one pool, and email, canonical
+ * email, `external_id` and `(issuer, subject)` are unique per pool, so the same
+ * address can be two unrelated accounts in two pools (two passwords, two
+ * lockouts). A site points its end users at a pool with
+ * `sites.end_user_pool_id`; null means the default pool. Instance-level, like
+ * `users`: no `site_id`, not under site RLS.
+ *
+ * `policy` holds per-pool password, lockout and session rules
+ * (`IdentityPoolPolicySchema` in `@lumibase/contracts`). They are merged with
+ * the instance policy as the stricter of the two, never weaker.
+ */
+export const identityPools = pgTable('lumibase_identity_pools', {
+  id: id(),
+  name: text('name').notNull(),
+  policy: jsonb('policy').default({}).notNull(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
 export const sites = pgTable('lumibase_sites', {
   id: id(),
   organizationId: text('organization_id').notNull(),
@@ -62,9 +91,19 @@ export const sites = pgTable('lumibase_sites', {
    * site stricter than the instance; a no-op when the instance mode is `root`.
    */
   emailIdentityStrict: boolean('email_identity_strict').default(false).notNull(),
+  /**
+   * Identity pool of this site's end users (#1202). Null = the default pool
+   * (the behaviour before pools). Staff always live in the default pool. Never
+   * the default pool's id itself: null is the only spelling of "default".
+   */
+  endUserPoolId: text('end_user_pool_id'),
   updatedAt: updatedAt(),
   createdAt: createdAt(),
 }, (t) => ({
+  endUserPoolFk: foreignKey({ columns: [t.endUserPoolId], foreignColumns: [identityPools.id],
+    name: 'lumibase_sites_end_user_pool_id_fk' }).onDelete('restrict'),
+  endUserPoolNotDefault: check('sites_end_user_pool_not_default',
+    sql`${t.endUserPoolId} IS NULL OR ${t.endUserPoolId} <> '__default__'`),
   organizationFk: foreignKey({ columns: [t.organizationId], foreignColumns: [organizations.id],
     name: 'lumibase_sites_organization_id_fk' }).onDelete('restrict'),
 }));
@@ -73,6 +112,13 @@ export const users = pgTable(
   'lumibase_users',
   {
     id: id(),
+    /**
+     * Identity pool of the account (#1202). Defaults to the default pool so a
+     * writer that does not know about pools (the previous app version during a
+     * rolling upgrade, seeds) keeps creating default-pool accounts. Immutable:
+     * a trigger refuses a change, so tokens and identities bound to it hold.
+     */
+    poolId: text('pool_id').default(DEFAULT_IDENTITY_POOL_ID).notNull(),
     externalId: text('external_id'),
     passwordHash: text('password_hash'),
     email: text('email').notNull(),
@@ -139,22 +185,28 @@ export const users = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => ({
-    externalIdUnique: uniqueIndex('users_external_id_unique').on(t.externalId),
+    poolFk: foreignKey({ columns: [t.poolId], foreignColumns: [identityPools.id],
+      name: 'lumibase_users_pool_id_fk' }).onDelete('restrict'),
+    /** Target of the `(user_id, pool_id)` foreign key on `user_identities`. */
+    idPoolUnique: uniqueIndex('users_id_pool_unique').on(t.id, t.poolId),
+    /** `external_id` is unique per identity pool (#1202; name kept from the global index, migration 0080). */
+    externalIdUnique: uniqueIndex('users_external_id_unique').on(t.poolId, t.externalId),
     /** Enforces at most one row with `is_bootstrap = true` per instance. */
     bootstrapUnique: uniqueIndex('users_is_bootstrap_unique')
       .on(t.isBootstrap)
       .where(sql`${t.isBootstrap} = true`),
     /**
-     * Global case-insensitive email uniqueness. `users` is an
-     * identity-global table (one row per human across sites), so an email
-     * must resolve to exactly one account. This is the DB backstop behind
-     * the check-then-insert in `/auth/register`: it closes the
-     * concurrent-registration race that could otherwise mint two rows for
-     * one email.
+     * Case-insensitive email uniqueness per identity pool (#1202; global
+     * before). Within a pool an email resolves to exactly one account. This
+     * is the DB backstop behind the check-then-insert in `/auth/register`:
+     * it closes the concurrent-registration race that could otherwise mint
+     * two rows for one email. With only the default pool it is exactly the
+     * old global guarantee. The name is the pre-#1202 one on purpose (an
+     * older app version classifies violations by it; migration 0080).
      */
-    emailLowerUnique: uniqueIndex('users_email_lower_unique').on(sql`lower(${t.email})`),
-    /** Instance-tier identity guard (#794). See `emailCanonical`. */
-    emailCanonicalUnique: uniqueIndex('users_email_canonical_unique').on(t.emailCanonical),
+    emailLowerUnique: uniqueIndex('users_email_lower_unique').on(t.poolId, sql`lower(${t.email})`),
+    /** Instance-tier identity guard (#794), per pool (#1202). See `emailCanonical`. */
+    emailCanonicalUnique: uniqueIndex('users_email_canonical_unique').on(t.poolId, t.emailCanonical),
     emailRootIdx: index('users_email_root_idx').on(t.emailRoot),
   }),
 );

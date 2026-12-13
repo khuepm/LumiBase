@@ -48,7 +48,7 @@ export function ResetPasswordPage() {
       const response = await fetch(`${getApiBaseUrl()}/api/v1/auth/reset-password`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'X-Lumi-Site': link.site },
-        body: JSON.stringify({ token: link.token, password }),
+        body: JSON.stringify({ token: link.token, password, realm: 'studio' }),
       });
       if (!response.ok) {
         setStatus('idle');

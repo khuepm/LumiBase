@@ -40,7 +40,15 @@ import { runDetached } from '../lib/detached';
 import { extractClientIp } from '../modules/login-guard/ip-extract';
 import { recordLoginSuccess } from '../modules/login-guard/hooks';
 import { normalizeEmail } from '../modules/login-guard/email-normalize';
-import { emailLookup } from '../modules/email-identity/service';
+import {
+  DEFAULT_IDENTITY_POOL_ID,
+  accountPoolId,
+  findUserByEmail,
+  poolClaim,
+  resolveRealmPool,
+  tokenPoolMatches,
+  type AuthRealm,
+} from '../services/auth/identity-pool';
 import { AuditLogger } from '../modules/audit/logger';
 import { consumeMfaChallengeJti } from '../modules/mfa/totp-service';
 import { loadSecondFactors } from '../modules/mfa/tfa-state';
@@ -155,6 +163,8 @@ frontendOtpAuthRouter.post('/email-otp/send', async (c) => {
 
   const db = c.get('db');
   const [user] = await db.select().from(users).where(eq(users.id, claims.userId)).limit(1);
+  // The challenge is bound to the account's identity pool (#1202).
+  if (user && !tokenPoolMatches(claims.poolId, user)) return c.json(INVALID_TOKEN, 401);
   if (!user || user.status !== 'active') {
     return c.json({ errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] }, 403);
   }
@@ -204,6 +214,7 @@ frontendOtpAuthRouter.post('/verify-email-otp', async (c) => {
   }
 
   const [user] = await db.select().from(users).where(eq(users.id, claims.userId)).limit(1);
+  if (user && !tokenPoolMatches(claims.poolId, user)) return c.json(INVALID_TOKEN, 401);
   if (!user || user.status !== 'active') {
     return c.json({ errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] }, 403);
   }
@@ -221,6 +232,7 @@ frontendOtpAuthRouter.post('/verify-email-otp', async (c) => {
       await recordLoginSuccess(db, {
         userId: user.id,
         email: user.email.toLowerCase(),
+        ...poolClaim(accountPoolId(user)),
         ip,
         userAgent,
         attempt,
@@ -255,11 +267,16 @@ async function passwordlessPolicy(c: Ctx): Promise<{ ok: true; policy: FrontendM
   return loaded;
 }
 
-async function findAccount(c: Ctx, email: string): Promise<UserRow | null> {
-  const db = c.get('db');
-  const where = (await emailLookup(db, normalizeEmail(email))).where;
-  const [user] = await db.select().from(users).where(where).limit(1);
-  return user ?? null;
+/**
+ * Identity pool a passwordless request reads (#1202): the site's end-user pool
+ * on a pooled site (realm `frontend`, the default), the default pool elsewhere.
+ */
+async function requestPool(c: Ctx, realm: AuthRealm | undefined): Promise<string> {
+  return (await resolveRealmPool(c.get('db'), c.get('siteId'), realm)).poolId;
+}
+
+async function findAccount(c: Ctx, email: string, poolId: string): Promise<UserRow | null> {
+  return (await findUserByEmail(c.get('db'), poolId, email)) ?? null;
 }
 
 type Eligibility =
@@ -319,6 +336,7 @@ async function passwordlessSession(
       await recordLoginSuccess(db, {
         userId: user.id,
         email: user.email.toLowerCase(),
+        ...poolClaim(accountPoolId(user)),
         ip,
         userAgent,
         attempt,
@@ -351,6 +369,7 @@ async function passwordlessSession(
 async function passwordlessRequestTarget(
   c: Ctx,
   email: string,
+  poolId: string,
 ): Promise<{ ok: true; user: UserRow | null } | { ok: false; res: Response }> {
   const ip = extractClientIp(c);
   const siteId = c.get('siteId');
@@ -362,7 +381,7 @@ async function passwordlessRequestTarget(
   const addressKey = (await sha256Hex(`${siteId}:${normalizeEmail(email)}`)).slice(0, 32);
   const addressRate = await checkEmailOtpSendSubjectRateLimit(limiter, `login:${addressKey}`);
   if (!addressRate.allowed) return { ok: true, user: null };
-  const user = await findAccount(c, email);
+  const user = await findAccount(c, email, poolId);
   if (!user) return { ok: true, user: null };
   const eligible = await passwordlessEligibility(c, user);
   return { ok: true, user: eligible.ok ? user : null };
@@ -376,11 +395,12 @@ frontendOtpAuthRouter.post('/otp/request', async (c) => {
   const parsed = await parseBody(c, PasswordlessOtpRequestSchema);
   if (!parsed.ok) return parsed.res;
 
-  const target = await passwordlessRequestTarget(c, parsed.data.email);
+  const poolId = await requestPool(c, parsed.data.realm);
+  const target = await passwordlessRequestTarget(c, parsed.data.email, poolId);
   if (!target.ok) return target.res;
   if (target.user) {
     const siteId = c.get('siteId');
-    const key = await passwordlessOtpKey(siteId, target.user.id);
+    const key = await passwordlessOtpKey(siteId, target.user.id, poolId);
     const code = await issueEmailOtp(c.get('runtime').cache, key, jwtSecret, target.user.id);
     runDetached(c, sendLoginCodeEmail({ db: c.get('db'), siteId, env: c.env, email: target.user.email, code }));
   }
@@ -401,10 +421,11 @@ frontendOtpAuthRouter.post('/otp/verify', async (c) => {
   const rate = await checkEmailOtpVerifyRateLimit(c.get('runtime').rateLimiter, ip, `login:${addressKey}`);
   if (!rate.allowed) return rateLimited(c, rate.retryAfterSeconds);
 
-  const user = await findAccount(c, parsed.data.email);
+  const poolId = await requestPool(c, parsed.data.realm);
+  const user = await findAccount(c, parsed.data.email, poolId);
   // Unknown address and wrong code answer alike.
   if (!user) return c.json(INVALID_CODE, 401);
-  const key = await passwordlessOtpKey(siteId, user.id);
+  const key = await passwordlessOtpKey(siteId, user.id, poolId);
   const result = await verifyEmailOtp(c.get('runtime').cache, key, parsed.data.code, jwtSecret);
   if (!result.ok || result.userId !== user.id) {
     // Accounts are instance-wide: only a member's failure is this site's to log.
@@ -438,11 +459,12 @@ frontendOtpAuthRouter.post('/magic-link/request', async (c) => {
     );
   }
 
-  const target = await passwordlessRequestTarget(c, parsed.data.email);
+  const poolId = await requestPool(c, parsed.data.realm);
+  const target = await passwordlessRequestTarget(c, parsed.data.email, poolId);
   if (!target.ok) return target.res;
   if (target.user) {
     const siteId = c.get('siteId');
-    const token = await issueLoginLink(c.get('runtime').cache, siteId, target.user.id);
+    const token = await issueLoginLink(c.get('runtime').cache, siteId, target.user.id, Date.now(), poolId);
     const link = withResultParams(parsed.data.redirectUrl, { [LOGIN_LINK_PARAM]: token });
     runDetached(c, sendLoginLinkEmail({ db: c.get('db'), siteId, env: c.env, email: target.user.email, link }));
   }
@@ -460,11 +482,14 @@ frontendOtpAuthRouter.post('/magic-link/verify', async (c) => {
   if (!rate.allowed) return rateLimited(c, rate.retryAfterSeconds);
 
   const siteId = c.get('siteId');
-  const userId = await consumeLoginLink(c.get('runtime').cache, siteId, parsed.data.token);
+  const poolId = await requestPool(c, parsed.data.realm);
+  const userId = await consumeLoginLink(c.get('runtime').cache, siteId, parsed.data.token, Date.now(), poolId);
   if (!userId) return c.json(MAGIC_LINK_INVALID, 401);
 
   const [user] = await c.get('db').select().from(users).where(eq(users.id, userId)).limit(1);
-  if (!user) return c.json(MAGIC_LINK_INVALID, 401);
+  if (!user || !tokenPoolMatches(poolId === DEFAULT_IDENTITY_POOL_ID ? undefined : poolId, user)) {
+    return c.json(MAGIC_LINK_INVALID, 401);
+  }
   const eligible = await passwordlessEligibility(c, user);
   if (!eligible.ok) return c.json({ errors: [{ code: eligible.code, message: eligible.message }] }, eligible.status);
   return passwordlessSession(c, user, eligible.roles, 'magic_link');

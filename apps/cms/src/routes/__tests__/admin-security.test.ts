@@ -228,8 +228,11 @@ describe('POST /admin/security/unlock-user — Req 7.6, design §4.5', () => {
     // Matches on `email_canonical` with the root mailbox — the same key
     // login and forgot-password resolve the alias to.
     const lookup = renderSql(state.selectCalls[0]?.predicate);
-    expect(lookup.sql).toContain('"email_canonical" = $1');
-    expect(lookup.params[0]).toBe('locked@example.com');
+    // Confined to the default identity pool (#1202), then the canonical key.
+    expect(lookup.sql).toContain('"pool_id" = $1');
+    expect(lookup.params[0]).toBe('__default__');
+    expect(lookup.sql).toContain('"email_canonical" = $2');
+    expect(lookup.params[1]).toBe('locked@example.com');
     // Drains the counter for both the typed alias and the account address.
     const drain = renderSql(state.deleteCalls[0]?.predicate);
     expect(drain.params).toEqual(
