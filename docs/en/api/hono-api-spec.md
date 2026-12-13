@@ -1,10 +1,10 @@
 ---
-version: 89
-lastUpdated: 2026-12-13T14:16:33.520Z
+version: 90
+lastUpdated: 2026-12-13T15:09:23.688Z
 sourceLang: en
-contentHash: 50ce94ba30585fb9
-codeVerified: 2026-12-13T14:16:33.520Z
-codeVerifiedHash: 50ce94ba30585fb9
+contentHash: 2347f8fcbe737eb6
+codeVerified: 2026-12-13T15:09:23.688Z
+codeVerifiedHash: 2347f8fcbe737eb6
 codeVerifiedClaims: 898
 ---
 
@@ -339,7 +339,7 @@ codes added by these paths:
 | `MFA_NOT_SUPPORTED` | 403 | The challenge's realm or the site's mode does not allow this factor |
 | `INVALID_CODE` | 401 | Wrong, expired or used emailed code |
 | `PASSWORDLESS_DISABLED` | 404 | The site has not turned on `passwordless` |
-| `PASSWORDLESS_NOT_ALLOWED` | 403 | The account has Studio access on this site, or a second factor enrolled |
+| `PASSWORDLESS_NOT_ALLOWED` | 403 | The account has Studio access on this site, a second factor enrolled, or belongs to more than this site (another site, an organization, the bootstrap account) |
 | `REDIRECT_NOT_ALLOWED` | 400 | `redirectUrl` is not on one of the site's origins |
 | `MAGIC_LINK_INVALID` | 401 | Unknown, expired or used sign-in link |
 | `PASSKEY_NOT_ENABLED` | 403 | Frontend passkeys are off for this site |

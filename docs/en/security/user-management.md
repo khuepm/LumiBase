@@ -1,10 +1,10 @@
 ---
-version: 36
-lastUpdated: 2026-12-13T14:16:36.465Z
+version: 37
+lastUpdated: 2026-12-13T15:09:28.503Z
 sourceLang: en
-contentHash: 6538b4eaf6e5ecef
-codeVerified: 2026-12-13T14:16:36.465Z
-codeVerifiedHash: 6538b4eaf6e5ecef
+contentHash: 73639f6a0699afed
+codeVerified: 2026-12-13T15:09:28.503Z
+codeVerifiedHash: 73639f6a0699afed
 codeVerifiedClaims: 204
 ---
 
@@ -835,11 +835,23 @@ them on:
 
 A request answers the same `202` for every address. A code or link (15
 minutes, single use, appended to `redirectUrl` as `?token=`) is mailed only to
-an active, unlocked member of this site whose role has no Studio access and
-who has **no second factor enrolled**: an account with a TOTP or a passkey signs
-in with it, not around it. The session is always `frontend` and is **not**
-TFA-verified (one factor: the mailbox). The mail uses the site's `login_code` /
-`login_link` email template when one is enabled, otherwise a built-in message.
+an active, unlocked member of this site whose role has no Studio access, who
+has **no second factor enrolled** (an account with a TOTP or a passkey signs in
+with it, not around it), and who belongs to **this site alone**. The session is
+always `frontend` and is **not** TFA-verified (one factor: the mailbox). The
+mail uses the site's `login_code` / `login_link` email template when one is
+enabled, otherwise a built-in message.
+
+**Accounts of more than this site never sign in without their password.** An
+account that also belongs to another site or to an organization, or the
+bootstrap account (the password reset's `instance` reach), gets no code or link
+here, and one mailed before it reached further is refused at `verify` with
+`403 PASSWORDLESS_NOT_ALLOWED`. This site's admin edits both the mail template
+and the `origins` the link points to, so could read either; the session would
+then serve that account everywhere (a linked social identity signs in on its
+other sites, where `/auth/refresh` resolves the Studio realm). For the same
+reason the `email_otp` second-factor code of such an account is always sent in
+the built-in message, never the site's `login_code` template.
 
 **Every path ends in the same gate.** Every session above is minted by
 `completePasswordLoginSession`, so the auth hooks run first and the sign-in is

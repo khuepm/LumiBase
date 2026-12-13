@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 88
-lastUpdated: 2026-12-13T14:16:33.520Z
+version: 89
+lastUpdated: 2026-12-13T15:09:23.688Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 50ce94ba30585fb9
+sourceHash: 2347f8fcbe737eb6
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T14:16:33.520Z
-codeVerifiedHash: 50ce94ba30585fb9
+codeVerified: 2026-12-13T15:09:23.688Z
+codeVerifiedHash: 2347f8fcbe737eb6
 codeVerifiedClaims: 898
 ---
 
@@ -311,7 +311,7 @@ lỗi mà các đường này thêm vào:
 | `MFA_NOT_SUPPORTED` | 403 | Realm của challenge hoặc mode của site không cho phép yếu tố này |
 | `INVALID_CODE` | 401 | Mã email sai, hết hạn hoặc đã dùng |
 | `PASSWORDLESS_DISABLED` | 404 | Site chưa bật `passwordless` |
-| `PASSWORDLESS_NOT_ALLOWED` | 403 | Tài khoản được vào Studio trên site này, hoặc đã enroll yếu tố thứ hai |
+| `PASSWORDLESS_NOT_ALLOWED` | 403 | Tài khoản được vào Studio trên site này, đã enroll yếu tố thứ hai, hoặc thuộc nhiều hơn site này (site khác, một tổ chức, tài khoản bootstrap) |
 | `REDIRECT_NOT_ALLOWED` | 400 | `redirectUrl` không nằm trên một trong các origin của site |
 | `MAGIC_LINK_INVALID` | 401 | Link đăng nhập không tồn tại, hết hạn hoặc đã dùng |
 | `PASSKEY_NOT_ENABLED` | 403 | Passkey frontend đang tắt với site này |

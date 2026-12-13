@@ -1,13 +1,13 @@
 ---
-version: 36
-lastUpdated: 2026-12-13T14:16:36.465Z
+version: 37
+lastUpdated: 2026-12-13T15:09:28.503Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 6538b4eaf6e5ecef
+sourceHash: 73639f6a0699afed
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T14:16:36.465Z
-codeVerifiedHash: 6538b4eaf6e5ecef
+codeVerified: 2026-12-13T15:09:28.503Z
+codeVerifiedHash: 73639f6a0699afed
 codeVerifiedClaims: 204
 ---
 
@@ -841,11 +841,23 @@ endpoint public, trả `404 PASSWORDLESS_DISABLED` khi site chưa bật:
 
 Một request trả cùng `202` cho mọi địa chỉ. Mã hoặc link (15 phút, dùng một
 lần, gắn vào `redirectUrl` dưới dạng `?token=`) chỉ được gửi tới một thành viên
-đang active, không bị khóa của site này, có role không được vào Studio và
-**chưa enroll yếu tố thứ hai nào**: tài khoản có TOTP hoặc passkey thì đăng nhập
-bằng nó, không đi vòng qua nó. Session luôn là `frontend` và **không** được xác
-minh TFA (một yếu tố: hộp thư). Email dùng template `login_code` / `login_link`
-của site khi template đó đang bật, nếu không thì dùng nội dung dựng sẵn.
+đang active, không bị khóa của site này, có role không được vào Studio,
+**chưa enroll yếu tố thứ hai nào** (tài khoản có TOTP hoặc passkey thì đăng nhập
+bằng nó, không đi vòng qua nó) và **chỉ thuộc site này**. Session luôn là
+`frontend` và **không** được xác minh TFA (một yếu tố: hộp thư). Email dùng
+template `login_code` / `login_link` của site khi template đó đang bật, nếu
+không thì dùng nội dung dựng sẵn.
+
+**Tài khoản thuộc nhiều hơn site này không bao giờ đăng nhập mà thiếu mật khẩu.**
+Tài khoản đồng thời thuộc site khác hoặc một tổ chức, hay tài khoản bootstrap
+(mức `instance` của password reset), không nhận mã hay link ở đây; mã hoặc link
+đã gửi trước khi tài khoản thuộc thêm nơi khác bị từ chối ở bước `verify` với
+`403 PASSWORDLESS_NOT_ALLOWED`. Admin của site này sửa được cả template email
+lẫn các `origins` mà link trỏ tới, nên đọc được cả hai; khi đó session sẽ dùng
+được cho tài khoản ấy ở mọi nơi (một danh tính social đã liên kết sẽ đăng nhập
+ở các site khác của nó, nơi `/auth/refresh` xác định realm Studio). Cũng vì lý
+do đó, mã yếu tố thứ hai `email_otp` của tài khoản như vậy luôn được gửi bằng
+nội dung dựng sẵn, không bao giờ qua template `login_code` của site.
 
 **Mọi đường đều kết thúc ở cùng một cổng.** Mọi session ở trên đều được tạo bởi
 `completePasswordLoginSession`, nên auth hook chạy trước và lần đăng nhập chỉ

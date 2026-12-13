@@ -6,8 +6,11 @@
  * template when one is enabled (`login_code`, `login_link`), otherwise a
  * built-in message, sent through the EmailService. Never throws.
  *
- * Site delivery is right here, unlike a reset for an account that reaches
- * other sites: the code or link opens a `frontend` session on this site only.
+ * The site's template is edited by that site's admin, who can make it send
+ * `{{code}}` or `{{link}}` anywhere (an `<img src>`). Passwordless sign-in is
+ * therefore only offered to accounts of this site alone
+ * (`passwordlessEligibility` in `routes/frontend-otp.ts`); the second-factor
+ * code of an account that reaches beyond the site is sent with `builtInOnly`.
  */
 import type { Database } from '@lumibase/database';
 import { sites } from '@lumibase/database';
@@ -43,13 +46,15 @@ async function send(opts: {
   templateKey: string;
   variables: Record<string, string>;
   inline: { subject: string; html: string; text: string };
+  /** Never the site's template: the built-in message only. */
+  builtInOnly?: boolean;
 }): Promise<LoginEmailResult> {
   const emailService = EmailService.fromEnv(opts.env);
   if (!emailService) return { attempted: false, ok: false, reason: 'email-not-configured' };
   try {
     const service = new EmailModuleService({ db: opts.db, siteId: opts.siteId, emailService });
     const templates = await service.listTemplates();
-    const hasTemplate = templates.some((t) => t.key === opts.templateKey && t.enabled);
+    const hasTemplate = !opts.builtInOnly && templates.some((t) => t.key === opts.templateKey && t.enabled);
     const { result } = hasTemplate
       ? await service.send({ to: [opts.email], templateKey: opts.templateKey, variables: opts.variables })
       : await service.send({ to: [opts.email], inline: opts.inline, variables: opts.variables });
@@ -66,6 +71,8 @@ export async function sendLoginCodeEmail(opts: {
   env: AppEnv['Bindings'];
   email: string;
   code: string;
+  /** Account that reaches beyond the site: the built-in message, never the site's template. */
+  builtInOnly?: boolean;
 }): Promise<LoginEmailResult> {
   const siteName = await siteTitleOf(opts.db, opts.siteId);
   const notice = "It expires in 10 minutes. If you didn't try to sign in, you can ignore this email.";

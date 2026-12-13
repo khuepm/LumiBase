@@ -67,6 +67,8 @@ import { completePasswordLoginSession } from '../services/auth/login-session';
 import { emitAuthEvent } from '../services/auth/auth-events';
 import { TOKEN_AUDIENCE } from '../services/auth/token-audience';
 import { resolveTokenRealm } from '../services/auth/token-realm';
+import { accountReach } from '../services/auth/account-reach';
+import { systemDbFor } from '../middleware/db';
 import {
   frontendPolicyFor,
   isFrontendOriginUrl,
@@ -170,7 +172,10 @@ frontendOtpAuthRouter.post('/email-otp/send', async (c) => {
   }
 
   const code = await issueEmailOtp(c.get('runtime').cache, secondFactorOtpKey(claims.jti), jwtSecret, user.id);
-  runDetached(c, sendLoginCodeEmail({ db, siteId, env: c.env, email: user.email, code }));
+  // The second factor of an account that reaches beyond the site: never
+  // through this site's template, which its admin edits.
+  const builtInOnly = (await accountReach(systemDbFor(c), user, siteId)) === 'instance';
+  runDetached(c, sendLoginCodeEmail({ db, siteId, env: c.env, email: user.email, code, builtInOnly }));
   return c.json({ data: { status: 'sent', expiresIn: EMAIL_OTP_TTL_SECONDS } }, 202);
 });
 
@@ -285,8 +290,18 @@ type Eligibility =
 
 /**
  * May this account get a passwordless frontend session on this site? Active,
- * not locked, a member whose role has no Studio access, and no second factor
- * enrolled (that account signs in with its factor, not around it).
+ * not locked, a member whose role has no Studio access, no second factor
+ * enrolled (that account signs in with its factor, not around it), and an
+ * account of this site alone.
+ *
+ * An account that reaches beyond the site (another site, an organization, the
+ * bootstrap account: `accountReach` = `instance`) never signs in here without
+ * its password. The code goes out through this site's own template and the
+ * link to an origin this site's admin lists, so that admin could read either;
+ * the session would then be the account's everywhere — it can link a social
+ * identity, which signs in on its other sites, where `/auth/refresh` resolves
+ * the Studio realm. Same rule as the password reset, whose site-delivered link
+ * is only for `site` accounts.
  */
 async function passwordlessEligibility(c: Ctx, user: UserRow): Promise<Eligibility> {
   if (user.status !== 'active') return { ok: false, status: 403, code: 'ACCOUNT_DISABLED', message: 'This account is not active.' };
@@ -299,6 +314,14 @@ async function passwordlessEligibility(c: Ctx, user: UserRow): Promise<Eligibili
   }
   if (realm.audience !== TOKEN_AUDIENCE.frontend) {
     return { ok: false, status: 403, code: 'PASSWORDLESS_NOT_ALLOWED', message: 'This account signs in through the Studio.' };
+  }
+  if ((await accountReach(systemDbFor(c), user, c.get('siteId'))) === 'instance') {
+    return {
+      ok: false,
+      status: 403,
+      code: 'PASSWORDLESS_NOT_ALLOWED',
+      message: 'This account is used on more than this site. Sign in with your password.',
+    };
   }
   const factors = await loadSecondFactors(c.get('db'), user.id);
   if (factors.totp || factors.passkeys > 0) {

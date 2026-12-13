@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { decodeJwt } from 'jose';
 import { MemoryCacheProvider, MemoryRateLimiter, type CacheProvider } from '@lumibase/runtime';
 import {
+  organizationMembers,
   roles,
   settings,
   userSites,
@@ -394,5 +395,80 @@ describe('passwordless email code and sign-in link', () => {
     expect(stub.sendLoginCodeEmail).not.toHaveBeenCalled();
     // Nothing to redeem either.
     expect((await post(app, '/api/v1/auth/otp/verify', { email: 'staff@example.test', code: '123456' })).status).toBe(401);
+  });
+});
+
+/**
+ * GHSA-hvhg-5rfv-j5f5 (frontend passwordless, #145): the code and the link go
+ * out through this site's own template, to an origin this site's admin lists.
+ * An account that reaches beyond the site (`accountReach` = `instance`) would
+ * hand that admin a session usable everywhere, so it never signs in here
+ * without its password, and its second-factor code skips the site template.
+ */
+describe('an account that reaches beyond the site', () => {
+  const ORIGIN = 'https://shop.example.com';
+  // The bootstrap account signs in to the Studio (no frontend challenge), so it
+  // has no frontend second factor to test.
+  const reaches: Array<[string, () => void, { frontendLogin: boolean }]> = [
+    ['a membership on another site', () => mini.seed(userSites, [{ userId: 'usr_sub', siteId: 'site-b', roleId: null }]), { frontendLogin: true }],
+    ['an organization membership', () => mini.seed(organizationMembers, [{ userId: 'usr_sub', organizationId: 'org-x', role: 'member' }]), { frontendLogin: true }],
+    ['the bootstrap account', () => {
+      mini.rows(users).find((u) => u.id === 'usr_sub')!.isBootstrap = true;
+    }, { frontendLogin: false }],
+  ];
+
+  describe.each(reaches)('through %s', (_label, reachFurther, { frontendLogin }) => {
+    it('gets no sign-in code, and a code sent before is refused', async () => {
+      setMode({ mode: 'optional', passwordless: true });
+      const app = buildApp();
+      await post(app, '/api/v1/auth/otp/request', { email: 'sub@example.test' });
+      const { code } = stub.sendLoginCodeEmail.mock.calls[0]![0] as { code: string };
+      stub.sendLoginCodeEmail.mockReset();
+
+      reachFurther();
+      const again = await post(app, '/api/v1/auth/otp/request', { email: 'sub@example.test' });
+      expect(again.status).toBe(202);
+      expect(await again.json()).toEqual({ data: { status: 'requested' } });
+      expect(stub.sendLoginCodeEmail).not.toHaveBeenCalled();
+
+      const res = await post(app, '/api/v1/auth/otp/verify', { email: 'sub@example.test', code });
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as LoginBody).errors?.[0]?.code).toBe('PASSWORDLESS_NOT_ALLOWED');
+      expect(stub.issueRefreshToken).not.toHaveBeenCalled();
+    });
+
+    it('gets no sign-in link, and a link sent before is refused', async () => {
+      setMode({ mode: 'optional', passwordless: true, origins: [ORIGIN] });
+      const app = buildApp();
+      await post(app, '/api/v1/auth/magic-link/request', { email: 'sub@example.test', redirectUrl: `${ORIGIN}/welcome` });
+      const { link } = stub.sendLoginLinkEmail.mock.calls[0]![0] as { link: string };
+      stub.sendLoginLinkEmail.mockReset();
+
+      reachFurther();
+      await post(app, '/api/v1/auth/magic-link/request', { email: 'sub@example.test', redirectUrl: `${ORIGIN}/welcome` });
+      expect(stub.sendLoginLinkEmail).not.toHaveBeenCalled();
+
+      const res = await post(app, '/api/v1/auth/magic-link/verify', { token: new URL(link).searchParams.get('token')! });
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as LoginBody).errors?.[0]?.code).toBe('PASSWORDLESS_NOT_ALLOWED');
+      expect(stub.issueRefreshToken).not.toHaveBeenCalled();
+    });
+
+    it.runIf(frontendLogin)('still gets its second-factor code after the password, in the built-in message only', async () => {
+      setMode({ mode: 'required' });
+      reachFurther();
+      const app = buildApp();
+      const challengeToken = (await login(app, 'sub@example.test')).body.data!.challengeToken!;
+      expect((await post(app, '/api/v1/auth/email-otp/send', { challengeToken })).status).toBe(202);
+      expect(stub.sendLoginCodeEmail.mock.calls[0]![0]).toMatchObject({ email: 'sub@example.test', builtInOnly: true });
+    });
+  });
+
+  it("an account of this site alone keeps the site's template for its second-factor code", async () => {
+    setMode({ mode: 'required' });
+    const app = buildApp();
+    const challengeToken = (await login(app, 'sub@example.test')).body.data!.challengeToken!;
+    await post(app, '/api/v1/auth/email-otp/send', { challengeToken });
+    expect(stub.sendLoginCodeEmail.mock.calls[0]![0]).toMatchObject({ builtInOnly: false });
   });
 });
