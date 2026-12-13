@@ -103,16 +103,19 @@ export async function sendPasswordResetEmail(opts: {
 
 /**
  * Where an instance-delivered reset link points: the Studio `/reset-password`
- * page on `LUMIBASE_PUBLIC_URL`, or `null` when that is not configured.
- * Deliberately not derived from the request: `Host` and `Origin` are chosen by
- * whoever calls the public endpoint, and an allowed CORS origin can be a site's.
+ * page on `LUMIBASE_STUDIO_URL` (falling back to `LUMIBASE_PUBLIC_URL`, for
+ * deployments that serve Studio and the API from one origin), or `null` when
+ * neither is configured. Deliberately not derived from the request: `Host` and
+ * `Origin` are chosen by whoever calls the public endpoint, and an allowed CORS
+ * origin can be a site's.
  */
 export function instanceResetUrl(
-  env: { readonly LUMIBASE_PUBLIC_URL?: string } | undefined,
+  env: { readonly LUMIBASE_STUDIO_URL?: string; readonly LUMIBASE_PUBLIC_URL?: string } | undefined,
   link: { readonly token: string; readonly siteId: string },
 ): string | null {
+  const proc = typeof process !== 'undefined' ? process.env : undefined;
   const configured =
-    env?.LUMIBASE_PUBLIC_URL || (typeof process !== 'undefined' ? process.env.LUMIBASE_PUBLIC_URL : undefined);
+    env?.LUMIBASE_STUDIO_URL || proc?.LUMIBASE_STUDIO_URL || env?.LUMIBASE_PUBLIC_URL || proc?.LUMIBASE_PUBLIC_URL;
   const origin = configured ? normalizeOrigin(configured) : null;
   if (!origin) return null;
   return `${origin}/reset-password?${new URLSearchParams({ site: link.siteId, token: link.token }).toString()}`;

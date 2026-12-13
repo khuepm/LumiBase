@@ -1,10 +1,10 @@
 ---
-version: 2
-lastUpdated: 2026-12-04T05:51:18.015Z
+version: 3
+lastUpdated: 2026-12-13T04:39:39.565Z
 sourceLang: vi
-contentHash: 738059b171762013
-codeVerified: 2026-12-04T05:51:18.015Z
-codeVerifiedHash: 738059b171762013
+contentHash: b54b746477f225e8
+codeVerified: 2026-12-13T04:39:39.565Z
+codeVerifiedHash: b54b746477f225e8
 codeVerifiedClaims: 32
 ---
 
@@ -24,7 +24,7 @@ LumiBase tách email thành hai tầng rõ ràng:
 
 | Tầng | Trách nhiệm | Vị trí |
 |---|---|---|
-| **Transport** (gửi byte) | SMTP (Nodemailer) cho Docker/Node, MailChannels HTTP cho Cloudflare Workers | `apps/cms/src/services/email/transport.ts` |
+| **Transport** (gửi byte) | SMTP (Nodemailer) cho Docker/Node; binding Cloudflare Email Sending (`EMAIL`) cho Cloudflare Workers, MailChannels HTTP nếu Worker không có binding đó | `apps/cms/src/services/email/transport.ts` |
 | **EmailService** | Chọn transport theo runtime, áp default `from`/`replyTo`, expose `send()` | `apps/cms/src/services/email/email-service.ts` |
 | **Render engine** | Thay biến `{{var}}` an toàn (escape HTML mặc định), ghép body vào layout | `apps/cms/src/services/email/render.ts` |
 | **Template/layout store** | Bảng `email_templates`, `email_layouts` (site-scoped, RLS) | `packages/database/src/schema/platform.ts` |
@@ -45,16 +45,20 @@ EmailService cấu hình hoàn toàn qua biến môi trường. Thêm vào `apps
 | `LUMIBASE_MAIL_FROM` | nên có | Địa chỉ gửi mặc định. Mặc định fallback `no-reply@lumibase.local`. |
 | `LUMIBASE_MAIL_REPLY_TO` | không | Reply-To mặc định. |
 | `LUMIBASE_MAIL_ENABLED` | không | Đặt `"false"` để tắt toàn bộ gửi email (kill switch). |
-| `LUMIBASE_RUNTIME` | không | `"cloudflare"` ⇒ dùng MailChannels; còn lại ⇒ SMTP. Mặc định `"docker"`. |
+| `LUMIBASE_RUNTIME` | không | `"cloudflare"` ⇒ dùng binding `EMAIL` nếu có, nếu không thì MailChannels; còn lại ⇒ SMTP. Mặc định `"docker"`. |
+| `EMAIL` (binding) | Workers: nên có | Binding `send_email` của Cloudflare Email Sending, khai báo trong `wrangler.toml` bằng `[[send_email]]` với `name = "EMAIL"`. Domain của `LUMIBASE_MAIL_FROM` phải đã onboard vào Email Sending. Ở gói Workers Free, Cloudflare chỉ gửi tới các địa chỉ đích đã xác minh. |
 
 ### Quyết định transport
 
 ```
-LUMIBASE_RUNTIME === 'cloudflare' → MailChannels (HTTP)
-ngược lại                         → SMTP qua LUMIBASE_SMTP_URL (null nếu chưa set → degraded)
+LUMIBASE_RUNTIME === 'cloudflare' và có binding EMAIL → Cloudflare Email Sending
+LUMIBASE_RUNTIME === 'cloudflare', không có binding   → MailChannels (HTTP)
+ngược lại                                             → SMTP qua LUMIBASE_SMTP_URL (null nếu chưa set → degraded)
 ```
 
-> **Deliverability:** trên Cloudflare/MailChannels cần cấu hình SPF/DKIM/DMARC ở tầng DNS; adapter không tự kiểm tra. Trên SMTP, deliverability phụ thuộc nhà cung cấp.
+> **MailChannels:** API của MailChannels từ chối gửi không kèm xác thực (`401`), nên trên Workers hãy khai báo binding `EMAIL`. Lỗi của binding được trả về dạng `cloudflare-email-<code>`; lỗi rate limit, quota và lỗi tạm thời của dịch vụ được thử lại.
+
+> **Deliverability:** với Cloudflare Email Sending, Cloudflare tự ký DKIM cho domain đã onboard. Với MailChannels cần cấu hình SPF/DKIM/DMARC ở tầng DNS; adapter không tự kiểm tra. Trên SMTP, deliverability phụ thuộc nhà cung cấp.
 
 ### Chế độ degraded
 
