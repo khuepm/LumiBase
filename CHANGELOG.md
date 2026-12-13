@@ -12,6 +12,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ### Changed
 - **Release:** a tag release now applies the database migrations to production before it deploys the CMS Worker. The new job `migrate-production-database` runs the published image's migrator over SSH through `scripts/release/production-migrate.sh`, which dumps the database before applying anything. The Worker deploy waits for that job and does not run if it fails. Set-up: `docs/en/deployment/cloudflare.md`, section Production database migrations.
 
+### Fixed
+- **Studio: "Agent request failed: 401" once the access token expired.** The Agent Harness page, Mission Control and several Settings, Automation, Presets, Insights and content version screens called the API with a bare `fetch` and the stored access token. When that short-lived token expired they failed with 401 while the rest of Studio kept working. They now go through the shared Studio client (new `studioFetch` helper), which refreshes the token and retries once, and signs out only when the refresh fails too.
+
 ## [2.5.0] - 2026-12-13
 
 ### Version

@@ -1,8 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Change } from '@lumibase/contracts';
 import { useState } from 'react';
-import { getActiveSite, getActiveToken } from '@/lib/api';
-import { getApiBaseUrl } from '@/lib/api-base';
+import { studioFetch } from '@/lib/api';
 import { RevisionsDiff } from './revisions-diff';
 
 /**
@@ -27,14 +26,10 @@ interface CompareResult {
 }
 
 async function versionFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = getActiveToken();
-  const site = getActiveSite();
-  const res = await fetch(`${getApiBaseUrl()}${path}`, {
+  const res = await studioFetch(path, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(site ? { 'X-Lumi-Site': site } : {}),
       ...(init?.headers ?? {}),
     },
   });

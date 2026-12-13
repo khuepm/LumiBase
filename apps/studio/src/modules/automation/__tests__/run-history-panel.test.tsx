@@ -12,6 +12,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 vi.mock('@/lib/api', () => ({
   getActiveToken: () => 'token',
   getActiveSite: () => 'site_1',
+  // Pages call the CMS through `studioFetch`; pass it to the `fetch` stub.
+  studioFetch: (path: string, init?: RequestInit) => fetch(path, init),
 }));
 
 import { RunHistoryPanel, type FlowRunDetail } from '../run-history-panel';
@@ -68,7 +70,7 @@ describe('RunHistoryPanel', () => {
   it('lists runs with status and duration', async () => {
     renderPanel();
     expect(await screen.findByText(/1.5s/)).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith('/api/v1/flows/f1/runs', expect.anything());
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/flows/f1/runs', undefined);
   });
 
   it('loads run detail with per-node steps on selection and reports it up', async () => {
@@ -77,7 +79,7 @@ describe('RunHistoryPanel', () => {
     fireEvent.click(await screen.findByRole('button', { name: /1.5s/ }));
 
     await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith('/api/v1/flows/f1/runs/run_1', expect.anything()),
+      expect(fetchMock).toHaveBeenCalledWith('/api/v1/flows/f1/runs/run_1', undefined),
     );
     expect(await screen.findByTestId('run-detail')).toBeInTheDocument();
     // Both node ids from steps render in the detail JSON (canvas highlight source).

@@ -13,6 +13,8 @@ import type { FlowGraph } from '@lumibase/contracts';
 vi.mock('@/lib/api', () => ({
   getActiveToken: () => 'token',
   getActiveSite: () => 'site_1',
+  // Pages call the CMS through `studioFetch`; pass it to the `fetch` stub.
+  studioFetch: (path: string, init?: RequestInit) => fetch(path, init),
 }));
 vi.mock('@tanstack/react-router', () => ({
   useParams: () => ({ id: 'new' }),

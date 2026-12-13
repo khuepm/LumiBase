@@ -2,11 +2,10 @@
  * Thin REST client for the Git-integration endpoints.
  *
  * The Studio SDK doesn't (yet) expose a `gitIntegrations` module, so this page
- * talks to `/api/v1/integrations/git/*` with raw fetch — same base-URL + auth
- * header pattern the SDK uses (`getApiBaseUrl()`, Bearer token, `X-Lumi-Site`).
+ * talks to `/api/v1/integrations/git/*` through `studioFetch` (the shared
+ * client: base URL, auth headers, silent token refresh on 401).
  */
-import { getApiBaseUrl } from '@/lib/api-base';
-import { getActiveSite, getActiveToken } from '@/lib/api';
+import { studioFetch } from '@/lib/api';
 import type {
   CiRunResource,
   GitIntegrationResource,
@@ -16,12 +15,10 @@ import type {
 const PREFIX = '/api/v1/integrations/git';
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${getApiBaseUrl()}${PREFIX}${path}`, {
+  const res = await studioFetch(`${PREFIX}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${getActiveToken()}`,
-      'X-Lumi-Site': getActiveSite(),
       ...(init?.headers ?? {}),
     },
   });

@@ -1,4 +1,4 @@
-import { getActiveSite, getActiveToken } from '@/lib/api';
+import { studioFetch } from '@/lib/api';
 
 /**
  * View-preset API access. Thin typed fetchers over `/api/v1/presets`, same
@@ -30,14 +30,10 @@ export interface ScopedViewPreset extends ViewPreset {
 }
 
 async function presetFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = getActiveToken();
-  const site = getActiveSite();
-  const res = await fetch(`/api/v1/presets${path}`, {
+  const res = await studioFetch(`/api/v1/presets${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(site ? { 'X-Lumi-Site': site } : {}),
       ...(init?.headers ?? {}),
     },
   });

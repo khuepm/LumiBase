@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import type { ComponentType } from 'react';
 import { AlertTriangle, Bot, Boxes, CheckCircle2, ClipboardCheck, Database, Loader2, Play, RefreshCw, RotateCcw, Wrench } from 'lucide-react';
-import { getActiveSite, getActiveToken } from '@/lib/api';
+import { getApiClient } from '@/lib/api';
 
 type Tab = 'runs' | 'tools' | 'approvals' | 'artifacts' | 'memory';
 
@@ -57,24 +57,17 @@ interface AgentMemoryContext {
   approvedArtifacts: AgentArtifact[];
 }
 
+/**
+ * Goes through the shared Studio client rather than a bare `fetch`: it
+ * resolves the API base URL, and on a 401 it refreshes the short-lived access
+ * token and retries once (signing out only when the refresh also fails). A
+ * bare `fetch` sent whatever token was stored, so once it expired every call
+ * here failed with "Agent request failed: 401" while the rest of Studio, which
+ * uses the client, kept working.
+ */
 async function agentRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = getActiveToken();
-  const site = getActiveSite();
-  const res = await fetch(`/api/v1/agent${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(site ? { 'X-Lumi-Site': site } : {}),
-      ...init.headers,
-      'X-Lumi-Client': 'studio',
-    },
-  });
-  if (!res.ok) {
-    throw new Error(`Agent request failed: ${res.status}`);
-  }
-  const body = (await res.json()) as { data: T };
-  return body.data;
+  const res = await getApiClient().rawRequest<T>(`/api/v1/agent${path}`, init);
+  return res.data;
 }
 
 const tabs: Array<{ id: Tab; label: string; icon: ComponentType<{ className?: string }> }> = [
