@@ -1,4 +1,4 @@
-import { getActiveSite, getActiveToken } from '@/lib/api';
+import { studioFetch } from '@/lib/api';
 import type {
   AgentReceipts,
   AgentReceiptsAlertThresholds,
@@ -9,19 +9,11 @@ export type { AgentReceipts, AgentReceiptsAlertThresholds, AgentReceiptsExportKi
 
 /**
  * Mission Control API access (content-os tasks 17-18).
- * Thin typed fetchers over the Agent API; same auth header convention as
- * the AI approvals settings page.
+ * Thin typed fetchers over the Agent API. Every call goes through
+ * `studioFetch`, so an expired access token is refreshed and the request
+ * retried instead of failing with 401, and the Studio client signal
+ * (`X-Lumi-Client: studio`) makes withStudioAccess enforce appAccess/TFA.
  */
-
-function agentHeaders(): Record<string, string> {
-  const token = getActiveToken();
-  const site = getActiveSite();
-  return {
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(site ? { 'X-Lumi-Site': site } : {}),
-    'X-Lumi-Client': 'studio',
-  };
-}
 
 /** `?since=…&until=…` for the receipts endpoints (#713). */
 function receiptsQuery(window: { since: string; until: string }, extra: Record<string, string> = {}): string {
@@ -33,7 +25,7 @@ function receiptsQuery(window: { since: string; until: string }, extra: Record<s
  * headers, and the server's error envelope is surfaced verbatim.
  */
 async function receiptsCsv(kind: AgentReceiptsExportKind, window: { since: string; until: string }): Promise<{ blob: Blob; truncated: boolean }> {
-  const res = await fetch(`/api/v1/agent/receipts/export${receiptsQuery(window, { kind })}`, { headers: agentHeaders() });
+  const res = await studioFetch(`/api/v1/agent/receipts/export${receiptsQuery(window, { kind })}`);
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { errors?: Array<{ message: string }> };
     throw new Error(body.errors?.[0]?.message ?? `Request failed: ${res.status}`);
@@ -42,21 +34,7 @@ async function receiptsCsv(kind: AgentReceiptsExportKind, window: { since: strin
 }
 
 async function agentFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = getActiveToken();
-  const site = getActiveSite();
-  const res = await fetch(path, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(site ? { 'X-Lumi-Site': site } : {}),
-      ...(init?.headers ?? {}),
-      // Mission Control is the primary Studio control-plane UI for the Agent
-      // Harness; assert the Studio client signal so withStudioAccess enforces
-      // appAccess/TFA (mirrors agent-harness-page.tsx).
-      'X-Lumi-Client': 'studio',
-    },
-  });
+  const res = await studioFetch(path, init);
   const body = (await res.json().catch(() => ({}))) as {
     data?: T;
     errors?: Array<{ code: string; message: string }>;
@@ -538,15 +516,7 @@ export const missionControlApi = {
    * as `getContentOsFlags` on the CMS side.
    */
   contentOsFlags: async (): Promise<ContentOsFlagsSnapshot> => {
-    const token = getActiveToken();
-    const site = getActiveSite();
-    const res = await fetch('/api/v1/settings/contentOs', {
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(site ? { 'X-Lumi-Site': site } : {}),
-      },
-    });
+    const res = await studioFetch('/api/v1/settings/contentOs');
     if (res.status === 404) {
       return {
         flags: { reconciler: false, vetoWindow: false, agentReview: false, mcp: false },
