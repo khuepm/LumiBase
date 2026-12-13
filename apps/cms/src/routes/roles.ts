@@ -18,6 +18,11 @@ import {
   isPublicRole,
   screenPolicyForPublicRole,
 } from '../services/auth/public-role';
+import {
+  pooledStudioRoleConflict,
+  pooledStudioRoleResponse,
+  roleHasPooledMembers,
+} from '../services/auth/identity-pool';
 
 /** 400 body for an edit that would elevate the anonymous realm. */
 const publicElevationError = (flags: string[]) => ({
@@ -139,6 +144,11 @@ rolesRouter.patch('/:id', async (c) => {
   const flags = elevationFlags(parsed.data);
   if (flags.length && (await isPublicRole(db, c.get('siteId'), id))) {
     return c.json(publicElevationError(flags), 400);
+  }
+  // #1202: a role held by an end user of the site's identity pool cannot gain
+  // Studio access — pooled accounts are never staff.
+  if (parsed.data.appAccess === true && (await roleHasPooledMembers(db, c.get('siteId'), id))) {
+    return pooledStudioRoleResponse(c);
   }
   const [row] = await db
     .update(roles)
@@ -267,6 +277,10 @@ rolesRouter.post('/:id/users', async (c) => {
     return c.json({ errors: parsed.error.issues.map((i) => ({ code: 'VALIDATION', message: i.message })) }, 400);
   }
   const db = c.get('db');
+  // #1202: an account outside the default pool never gets a Studio role.
+  if (await pooledStudioRoleConflict(db, parsed.data.userId, c.get('siteId'), c.req.param('id'))) {
+    return pooledStudioRoleResponse(c);
+  }
   // user_sites is the source of truth for the user's primary role per site.
   const [row] = await db
     .insert(userSites)

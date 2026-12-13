@@ -6,6 +6,7 @@ import type { SearchProvider } from './search';
 import type { QueueProvider } from './queue';
 import type { MediaProcessor } from './media';
 import type { KeyProvider } from './keys';
+import type { SigningKeyProvider } from './signing-keys';
 import type { RealtimeProvider } from './realtime';
 import type { RateLimiterProvider } from './rate-limiter';
 import type { ClamdClient } from './clamd';
@@ -22,6 +23,11 @@ export interface RuntimeContext {
   queue: QueueProvider;
   media: MediaProcessor;
   keys: KeyProvider;
+  /**
+   * Asymmetric token-signing keys. Optional so an existing custom runtime keeps
+   * compiling; absent means the same as none configured.
+   */
+  signingKeys?: SigningKeyProvider;
   realtime: RealtimeProvider;
   /** Native ClamAV client; Docker only, when `CLAMD_HOST` is configured (#707). */
   clamd?: ClamdClient;

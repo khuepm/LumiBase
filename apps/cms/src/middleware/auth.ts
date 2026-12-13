@@ -2,12 +2,13 @@ import { classifyTokenPrefix } from '@lumibase/contracts';
 import { isOrganizationPath, isMcpPath, organizationRoleForSite, organizationRoleExpression } from '../services/organization-access';
 import { auditSecurityGuardDenied } from './security-audit';
 import type { MiddlewareHandler } from 'hono';
-import { apiKeys, users, userSites, type Database } from '@lumibase/database';
+import { DEFAULT_IDENTITY_POOL_ID, apiKeys, users, userSites, type Database } from '@lumibase/database';
 import { and, eq, sql } from 'drizzle-orm';
 import { systemDbFor, systemDbForSite } from './db';
 import { isDatabaseUnavailableError } from './db-routing';
 import { isSessionLive } from '../services/auth/refresh-token';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { claimsOwnSigningKey, acceptsHs256Sessions, verifySessionToken } from '../services/auth/session-token';
 import type { AppEnv, AuthPrincipal } from '../env';
 import { runDetached } from '../lib/detached';
 import { AuditLogger } from '../modules/audit/logger';
@@ -60,23 +61,6 @@ const getJwks = (certsUrl: string) => {
   }
   return jwks;
 };
-
-// Verify Custom JWT (HS256).
-//
-// The `audience` is pinned to the two SESSION realms (M5): a single-purpose
-// `email-verify` / `password-reset` JWT — signed with the same JWT_SECRET —
-// therefore cannot be replayed as a session token even if its claim shape
-// later changes. Tokens with no `aud` (minted before per-realm audiences
-// existed) are rejected here and the holder simply re-authenticates.
-async function verifyCustomJwt(token: string, secret: string): Promise<any> {
-  const encoder = new TextEncoder();
-  const secretKey = encoder.encode(secret);
-  const { payload } = await jwtVerify(token, secretKey, {
-    algorithms: ['HS256'],
-    audience: [TOKEN_AUDIENCE.studio, TOKEN_AUDIENCE.frontend],
-  });
-  return payload;
-}
 
 async function sha256Hex(input: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
@@ -178,6 +162,14 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
     path === '/api/v1/auth/verify-totp' ||
     path === '/api/v1/auth/passkey/options' ||
     path === '/api/v1/auth/passkey/verify' ||
+    // Frontend email codes and sign-in links (#145): carry a challenge token,
+    // an emailed code or a one-time link token.
+    path === '/api/v1/auth/email-otp/send' ||
+    path === '/api/v1/auth/verify-email-otp' ||
+    path === '/api/v1/auth/otp/request' ||
+    path === '/api/v1/auth/otp/verify' ||
+    path === '/api/v1/auth/magic-link/request' ||
+    path === '/api/v1/auth/magic-link/verify' ||
     // Social login (#736): start / provider callback / one-time code exchange.
     // Self-authenticating via server-side state + PKCE; see modules/social-auth.
     isSocialAuthPublicPath(path) ||
@@ -278,7 +270,9 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
           isBootstrap: users.isBootstrap,
         })
         .from(users)
-        .where(sql`lower(${users.email}) = ${email.toLowerCase()}`)
+        // Cloudflare Access gates the Studio: staff, so the default identity
+        // pool (#1202) — never an end-user account of a pooled site.
+        .where(and(sql`lower(${users.email}) = ${email.toLowerCase()}`, eq(users.poolId, DEFAULT_IDENTITY_POOL_ID)))
         .limit(1);
 
       if (!user || user.status !== 'active') {
@@ -465,7 +459,10 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
     // internal custom JWT. `skip` → the token isn't for any trusted issuer of
     // this site, so fall through to the custom-JWT branch; `rejected` →
     // fail-closed (the issuer matched but the token is invalid / unauthorized).
-    const ext = await tryExternalJwt(c, bearerToken);
+    // Our own ES256 tokens carry an `iss` too, so they are recognised first.
+    const ext = (await claimsOwnSigningKey(c, bearerToken))
+      ? ({ kind: 'skip' } as const)
+      : await tryExternalJwt(c, bearerToken);
     if (ext.kind === 'authenticated') {
       const principal: AuthPrincipal = {
         type: 'user',
@@ -534,7 +531,11 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
     }
 
     try {
-      const payload = await verifyCustomJwt(bearerToken, jwtSecret);
+      const payload = await verifySessionToken(bearerToken, {
+        secret: jwtSecret,
+        signingKeys: c.get('runtime')?.signingKeys,
+        acceptHs256: acceptsHs256Sessions(c.env),
+      });
       const tokenSiteId = typeof payload.siteId === 'string' ? payload.siteId : null;
       const requestSiteId = c.get('siteId');
       const orgPath = isOrganizationPath(path);

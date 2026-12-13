@@ -7,6 +7,8 @@ import { noteRequestMembers } from '../modules/account-filter/service';
 import { inviteRefusalMessage, inviteUserToSite } from '../modules/email-identity/invite';
 import type { AppEnv } from '../env';
 import { runDetached } from '../lib/detached';
+import { emitAuthEvent } from '../services/auth/auth-events';
+import { readUserMetadata, userMetadataPatchSchema, writeUserMetadata } from '../services/auth/user-metadata';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import { sendTeammateInvite } from '../modules/email/invite';
 import { inviteAcceptUrl } from '../modules/email-identity/invite-link';
@@ -32,6 +34,7 @@ import {
   type DelegationRefusal,
 } from '../services/site-member-delegation';
 import { systemDbFor } from '../middleware/db';
+import { pooledStudioRoleConflict, pooledStudioRoleResponse } from '../services/auth/identity-pool';
 
 export const usersRouter = new Hono<AppEnv>();
 usersRouter.use('*', requireSiteAdmin());
@@ -181,6 +184,39 @@ usersRouter.get('/:id', async (c) => {
   return c.json({ data: row });
 });
 
+async function isMember(c: Context<AppEnv>, userId: string): Promise<boolean> {
+  const [row] = await c.get('db')
+    .select({ userId: userSites.userId })
+    .from(userSites)
+    .where(and(eq(userSites.siteId, c.get('siteId')), eq(userSites.userId, userId)))
+    .limit(1);
+  return Boolean(row);
+}
+
+// Public and private metadata of a member of the active site
+usersRouter.get('/:id/metadata', async (c) => {
+  const id = c.req.param('id');
+  if (!(await isMember(c, id))) return c.json({ errors: [{ code: 'NOT_FOUND' }] }, 404);
+  const stored = await readUserMetadata(c.get('db'), c.get('siteId'), id);
+  return c.json({ data: { publicMetadata: stored.public, privateMetadata: stored.private } });
+});
+
+// Each half given replaces the stored one; an omitted half is left alone
+usersRouter.patch('/:id/metadata', async (c) => {
+  const id = c.req.param('id');
+  const parsed = userMetadataPatchSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ errors: parsed.error.issues.map((i) => ({ code: 'VALIDATION', message: i.message, path: i.path })) }, 400);
+  }
+  if (!(await isMember(c, id))) return c.json({ errors: [{ code: 'NOT_FOUND' }] }, 404);
+  // Metadata can decide what a token says about its owner, so it follows the
+  // same rule as any other change to a member (#1067).
+  const refusal = await checkMemberChange(c, { targetUserId: id });
+  if (refusal) return refuse(c, refusal);
+  const stored = await writeUserMetadata(c.get('db'), c.get('siteId'), id, parsed.data);
+  return c.json({ data: { publicMetadata: stored.public, privateMetadata: stored.private } });
+});
+
 // Invite user
 const inviteSchema = z.object({
   email: z.string().email(),
@@ -216,6 +252,7 @@ usersRouter.post('/invite', async (c) => {
   }
   await noteRequestMembers(c, [invited.user.id]);
   await bumpPermissionVersion(c, siteId);
+  if (invited.created) emitAuthEvent(c, { type: 'user.created', userId: invited.user.id, method: 'invite' });
 
   // Best-effort invite email — sent AFTER the binding so a mail failure can't
   // affect the invite itself. Detached via waitUntil on Workers; the helper
@@ -275,6 +312,9 @@ usersRouter.patch('/:id', async (c) => {
     statusChange,
   });
   if (refusal) return refuse(c, refusal);
+  // #1202: an account outside the default pool is an end user and never gets
+  // a role with Studio access.
+  if (await pooledStudioRoleConflict(db, id, siteId, input.roleId)) return pooledStudioRoleResponse(c);
 
   if (input.roleId !== undefined) {
     await db.update(userSites)

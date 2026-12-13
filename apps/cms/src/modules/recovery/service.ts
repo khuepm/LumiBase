@@ -168,6 +168,7 @@ import {
   loginAttempts,
   systemState,
   users,
+  DEFAULT_IDENTITY_POOL_ID,
   type Database,
 } from '@lumibase/database';
 
@@ -795,7 +796,8 @@ export class RecoveryService {
     //    (#794/#862) — the same resolution login and the LoginGuard use,
     //    so under `root` an alias reaches the account it signs in to;
     //    under `exact` this is the case-insensitive `lower(email)` match.
-    const { where: emailMatch } = await emailLookup(this.db, emailLower);
+    // Bootstrap-admin recovery: the bootstrap admin is staff, default pool (#1202).
+    const { where: emailMatch } = await emailLookup(this.db, emailLower, DEFAULT_IDENTITY_POOL_ID);
     const [user] = await this.db
       .select({ id: users.id, email: users.email, isBootstrap: users.isBootstrap })
       .from(users)
@@ -992,7 +994,8 @@ export class RecoveryService {
     // 1. Look up the user under the instance email identity mode (same
     //    resolution as `recover`). The link is mailed to the account's
     //    stored address (`user.email`), never to the typed alias.
-    const { where: emailMatch } = await emailLookup(this.db, emailLower);
+    // Bootstrap-admin recovery: the bootstrap admin is staff, default pool (#1202).
+    const { where: emailMatch } = await emailLookup(this.db, emailLower, DEFAULT_IDENTITY_POOL_ID);
     const [user] = await this.db
       .select({
         id: users.id,

@@ -72,3 +72,47 @@ export async function checkPasskeyVerifyRateLimit(
   if (!ipResult.allowed || !userId) return ipResult;
   return checkLimit(rl, `rl:passkey:user:${userId}`, TOTP_VERIFY_USER_LIMIT);
 }
+
+/**
+ * Emailed codes and sign-in links (#145). Sending costs a mail, so it gets a
+ * tight per-subject budget (subject = the user, or the hashed address on the
+ * passwordless request) and a per-IP one. Verification shares the TOTP budget
+ * sizes on its own counters. Same window as the TOTP budgets.
+ */
+export const EMAIL_OTP_SEND_SUBJECT_LIMIT = 5;
+export const EMAIL_OTP_SEND_IP_LIMIT = 20;
+
+export function checkEmailOtpSendIpRateLimit(
+  limiter: RateLimiterProvider | undefined,
+  ip: string,
+): Promise<TotpRateLimitResult> {
+  return checkLimit(limiter ?? fallbackLimiter, `rl:email-otp-send:ip:${ip}`, EMAIL_OTP_SEND_IP_LIMIT);
+}
+
+export function checkEmailOtpSendSubjectRateLimit(
+  limiter: RateLimiterProvider | undefined,
+  subject: string,
+): Promise<TotpRateLimitResult> {
+  return checkLimit(limiter ?? fallbackLimiter, `rl:email-otp-send:sub:${subject}`, EMAIL_OTP_SEND_SUBJECT_LIMIT);
+}
+
+export async function checkEmailOtpSendRateLimit(
+  limiter: RateLimiterProvider | undefined,
+  ip: string,
+  subject: string,
+): Promise<TotpRateLimitResult> {
+  const ipResult = await checkEmailOtpSendIpRateLimit(limiter, ip);
+  if (!ipResult.allowed) return ipResult;
+  return checkEmailOtpSendSubjectRateLimit(limiter, subject);
+}
+
+export async function checkEmailOtpVerifyRateLimit(
+  limiter: RateLimiterProvider | undefined,
+  ip: string,
+  subject?: string,
+): Promise<TotpRateLimitResult> {
+  const rl = limiter ?? fallbackLimiter;
+  const ipResult = await checkLimit(rl, `rl:email-otp:ip:${ip}`, TOTP_VERIFY_IP_LIMIT);
+  if (!ipResult.allowed || !subject) return ipResult;
+  return checkLimit(rl, `rl:email-otp:sub:${subject}`, TOTP_VERIFY_USER_LIMIT);
+}

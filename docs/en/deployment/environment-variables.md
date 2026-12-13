@@ -1,10 +1,10 @@
 ---
-version: 46
-lastUpdated: 2026-12-13T13:17:41.221Z
+version: 47
+lastUpdated: 2026-12-13T13:48:04.789Z
 sourceLang: en
-contentHash: 4b12c881217664ad
-codeVerified: 2026-12-13T13:17:41.221Z
-codeVerifiedHash: 4b12c881217664ad
+contentHash: b635bc17bebbe6ab
+codeVerified: 2026-12-13T13:48:04.789Z
+codeVerifiedHash: b635bc17bebbe6ab
 codeVerifiedClaims: 154
 ---
 
@@ -28,6 +28,9 @@ This page documents every environment variable and Cloudflare binding used by Lu
 | `LUMIBASE_PUBLIC_URL` | ✗ | — | Public origin of this deployment, e.g. `https://cms.example.com`. Read by the image entrypoint to default `CORS_ALLOWED_ORIGINS` and to print the setup wizard URL. Without it the entrypoint uses `RENDER_EXTERNAL_URL`, `RAILWAY_PUBLIC_DOMAIN` or `FLY_APP_NAME` when the platform sets them. See [One-click deploys](./one-click.md). The server also uses it to build the MCP OAuth resource URI (`<origin>/api/v1/mcp…`) that a token's `aud` must match. Without it that origin comes from the request (upgraded to `https` by `X-Forwarded-Proto`), so **set it behind a TLS-terminating proxy** when you use the [remote MCP connector](../agent-setup/oauth-connector.md). Password-reset links for accounts that reach beyond one site point here unless `LUMIBASE_STUDIO_URL` is set; without either, those accounts get no reset email ([details](../security/user-management.md#who-carries-the-reset-link)) |
 | `LUMIBASE_STUDIO_URL` | ✗ | — | Public origin of Studio, e.g. `https://studio.example.com`. Set it when Studio is served from a different origin than the API (for example Studio on Cloudflare Pages, the API on a Worker). Password-reset links for accounts that reach beyond one site point to `<origin>/reset-password`; it takes precedence over `LUMIBASE_PUBLIC_URL` for those links only. Leave `LUMIBASE_PUBLIC_URL` on the API origin, because member email links, Git webhooks and the MCP resource URI are built from it |
 | `JWT_SECRET` | ✓ | — | Secret for signing/verifying application JWTs. Min 32 chars: on Node/Docker a production start (`NODE_ENV` or `LUMIBASE_ENV` is `production`) fails when it is shorter, and the Docker entrypoint stops before migrations run. Cloudflare Workers has no startup check, so verify the length yourself. **For Cloudflare production, set with `wrangler secret put JWT_SECRET --env production`; never commit or place in `[env.production.vars]`.** |
+| `TOKEN_SIGNING_KEY_<id>` | ✗ | — | EC P-256 key as a JWK JSON string; `<id>` is its `kid`. Published (public part only) at `/.well-known/jwks.json`. **Set as a secret.** Also read from `TOKEN_SIGNING_KEY_<id>_FILE` on Docker. See [Token signing keys](../operations/token-signing-keys.md) |
+| `TOKEN_SIGNING_ACTIVE_KEY_ID` | ✗ | — | Which `TOKEN_SIGNING_KEY_<id>` signs session tokens (ES256). Unset: they are signed with HS256 over `JWT_SECRET` |
+| `SESSION_TOKEN_HS256` | ✗ | `accept` | `reject` stops HS256 session tokens from verifying, closing the migration to ES256. Needs `TOKEN_SIGNING_ACTIVE_KEY_ID` |
 | `LUMIBASE_DEV_AUTH` | Local dev only | `false` | Set to `true` to bypass Logto auth in local dev. **Never enable in production; `pnpm release:check` fails if production resolves to `true`.** |
 | `LUMIBASE_ALLOW_ORG_SIGNUP` | Optional | unset | Set to `true` to allow authenticated Studio users to create organizations. Bootstrap instance operators may create organizations without this flag. Site creation and deletion use the organization API; the legacy admin site-management routes and their test-only flag have been removed. |
 | `LUMIBASE_MCP_ORG_TOOLS` | Optional | `on` | Set to `off` to disable organization MCP globally, regardless of `contentOs.mcp.allowOrganizationTools`. Any other value leaves the per-organization setting authoritative; that setting defaults to `false`. This does not disable site MCP. |

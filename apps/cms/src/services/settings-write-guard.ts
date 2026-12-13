@@ -10,6 +10,7 @@ import {
   DEFAULT_ENVIRONMENT_LIMITS,
   type EnvironmentLimits,
 } from './environments/limits';
+import { FRONTEND_MFA_SETTING_KEY, validateFrontendMfaSetting } from './auth/frontend-mfa-settings';
 
 /**
  * Keys owned by the platform, not by the site admin. `environment.origin`
@@ -20,7 +21,7 @@ export function isReservedSettingKey(key: string): boolean {
   return key === 'environment' || key.startsWith('environment.');
 }
 
-export type SettingWriteErrorCode = 'SETTING_RESERVED' | 'SETTING_LIMIT_EXCEEDS_PLATFORM';
+export type SettingWriteErrorCode = 'SETTING_RESERVED' | 'SETTING_LIMIT_EXCEEDS_PLATFORM' | 'SETTING_INVALID';
 
 export class SettingWriteError extends Error {
   constructor(
@@ -45,4 +46,10 @@ export function assertSettingWritable(
   if (opts.deleting) return; // Removing a tightening only falls back to the platform ceiling.
   const problem = checkLimitSettingWrite(key, value, opts.limits ?? DEFAULT_ENVIRONMENT_LIMITS);
   if (problem) throw new SettingWriteError('SETTING_LIMIT_EXCEEDS_PLATFORM', problem, 400);
+  // Settings with a schema the sign-in path depends on (#145): refuse a value
+  // the reader would silently treat as `off`.
+  if (key === FRONTEND_MFA_SETTING_KEY) {
+    const checked = validateFrontendMfaSetting(value);
+    if (!checked.ok) throw new SettingWriteError('SETTING_INVALID', checked.problem, 400);
+  }
 }

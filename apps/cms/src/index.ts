@@ -39,11 +39,13 @@ import { authRouter, meRouter } from './routes/auth';
 import { tfaAuthRouter, tfaMeRouter } from './routes/tfa';
 import { securityHistoryRouter } from './modules/security-history/routes';
 import { passkeyAuthRouter, passkeyMeRouter } from './routes/passkeys';
+import { frontendOtpAuthRouter } from './routes/frontend-otp';
 import { accountDeletionRouter } from './routes/account-deletion';
 import { adminSecurityRouter } from './routes/admin-security';
 import { adminAccountExistenceRouter } from './routes/admin-account-existence';
 import { adminEmailIdentityRouter } from './routes/admin-email-identity';
 import { adminPasswordPolicyRouter } from './routes/admin-password-policy';
+import { adminIdentityPoolsRouter } from './routes/admin-identity-pools';
 import { adminAuthIssuersRouter } from './routes/admin-auth-issuers';
 import { adminSocialProvidersRouter, socialAuthRouter, socialIdentitiesRouter } from './modules/social-auth/routes';
 import { adminEncryptionRouter } from './routes/admin-encryption';
@@ -126,6 +128,7 @@ import { intentsRouter } from './routes/intents';
 import { siteSkillsRouter } from './routes/site-skills';
 import { mcpRouter } from './routes/mcp';
 import { protectedResourceRouter } from './routes/oauth-protected-resource';
+import { jwksRouter } from './routes/jwks';
 import { withMcpAuthChallenge } from './middleware/mcp-oauth';
 import { emailRouter } from './modules/email/routes';
 import { membersRouter } from './modules/members/routes';
@@ -336,6 +339,8 @@ api.use('*', withAdminChangeAudit());
 // the composed app and answers 404.
 authRouter.route('/', tfaAuthRouter);
 authRouter.route('/', passkeyAuthRouter);
+// Frontend email codes, sign-in links and the email second factor (#145).
+authRouter.route('/', frontendOtpAuthRouter);
 // Social login (#736): public start / provider callback / code exchange.
 authRouter.route('/social', socialAuthRouter);
 api.route('/orgs', orgsRouter);
@@ -460,6 +465,8 @@ api.route('/admin/email-identity', adminEmailIdentityRouter);
 // Bulk account-existence check (#1183): bootstrap admin only.
 api.route('/admin/account-existence', adminAccountExistenceRouter);
 api.route('/admin/password-policy', adminPasswordPolicyRouter);
+// Identity pools (#1202): bootstrap admin only (instance-level, like users).
+api.route('/admin/identity-pools', adminIdentityPoolsRouter);
 // Admin Encryption surface (regulated-content-readiness task 3.4; Req 3.5).
 // Sibling to `/admin/security`, also under `withAuth` with an in-router
 // admin-role gate. Handles key-rotation metadata + key listing.
@@ -638,6 +645,9 @@ app.route('/api/ap', activityPubPublicRouter);
 app.use('/.well-known/oauth-protected-resource', withTenant(), withDb(), withTenantExists());
 app.use('/.well-known/oauth-protected-resource/*', withTenant(), withDb(), withTenantExists());
 app.route('/.well-known/oauth-protected-resource', protectedResourceRouter);
+// Public keys for verifying session tokens. Instance-level and read from the
+// runtime only: no tenant, no database. 404 until a signing key is configured.
+app.route('/.well-known/jwks.json', jwksRouter);
 
 app.route('/api/v1', api);
 

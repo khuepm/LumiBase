@@ -1,5 +1,6 @@
 import type {
   AIProviderResolver,
+  AuthHooks,
   AuthorizeDecision,
   DatabaseResolver,
   EntitlementResolver,
@@ -73,10 +74,14 @@ export const defaultDatabaseResolver: DatabaseResolver<RuntimeContext> = Object.
   resolve: () => 'default' as const,
 });
 
+/** No hook: every sign-up, sign-in and token proceeds unchanged. */
+export const defaultAuthHooks: AuthHooks<RuntimeContext> = Object.freeze({});
+
 export const DEFAULT_PLATFORM_SEAMS: PlatformSeams = Object.freeze({
   entitlements: defaultEntitlementResolver,
   usage: defaultUsageEmitter,
   externalActions: defaultExternalActionToolSource,
   aiProviders: defaultAIProviderResolver,
+  authHooks: defaultAuthHooks,
   database: defaultDatabaseResolver,
 });

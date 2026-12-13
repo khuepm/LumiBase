@@ -30,7 +30,15 @@
  */
 
 import { and, asc, count, eq, sql } from 'drizzle-orm';
-import { roles, userIdentities, userSites, users, LEGACY_EXTERNAL_ID_ISSUER, type Database } from '@lumibase/database';
+import {
+  DEFAULT_IDENTITY_POOL_ID,
+  roles,
+  userIdentities,
+  userSites,
+  users,
+  LEGACY_EXTERNAL_ID_ISSUER,
+  type Database,
+} from '@lumibase/database';
 import { insertMembershipUnlessRemoved } from '../../services/site-membership-removal';
 import { emailLookup, isEmailIdentityConflict } from '../email-identity/service';
 import { normalizeEmail } from '../login-guard/email-normalize';
@@ -99,7 +107,12 @@ function assertActive(user: AccountRow): void {
 
 export async function resolveSocialLogin(
   repo: IdentityRepo,
-  input: { siteId: string; profile: SocialProfile },
+  input: {
+    siteId: string;
+    profile: SocialProfile;
+    /** Called before a brand-new account is created; throw to refuse. */
+    beforeSignUp?: (profile: SocialProfile) => Promise<void>;
+  },
 ): Promise<SocialLoginOutcome> {
   const { siteId, profile } = input;
 
@@ -156,6 +169,7 @@ export async function resolveSocialLogin(
   }
 
   // 3. Brand-new account.
+  await input.beforeSignUp?.(profile);
   const created = await repo.createAccount({ siteId, profile });
   if (!created) {
     throw new SocialAuthError(
@@ -267,6 +281,12 @@ function isUniqueViolation(err: unknown): boolean {
 export function drizzleIdentityRepo(
   db: Database,
   resolveSubscriberRole: (siteId: string) => Promise<string>,
+  /**
+   * Identity pool every lookup is confined to (#1202): `(issuer, subject)` and
+   * the email match only ever resolve to accounts of this pool, and a new
+   * account is created in it.
+   */
+  poolId: string = DEFAULT_IDENTITY_POOL_ID,
 ): IdentityRepo {
   const identityCols = {
     id: userIdentities.id,
@@ -282,7 +302,7 @@ export function drizzleIdentityRepo(
       const [row] = await db
         .select(identityCols)
         .from(userIdentities)
-        .where(and(eq(userIdentities.issuer, issuer), eq(userIdentities.subject, subject)))
+        .where(and(eq(userIdentities.poolId, poolId), eq(userIdentities.issuer, issuer), eq(userIdentities.subject, subject)))
         .limit(1);
       return row ?? null;
     },
@@ -293,7 +313,7 @@ export function drizzleIdentityRepo(
     },
 
     async findUserByEmail(email) {
-      const { where } = await emailLookup(db, normalizeEmail(email));
+      const { where } = await emailLookup(db, normalizeEmail(email), poolId);
       const [row] = await db.select().from(users).where(where).limit(1);
       return row ?? null;
     },
@@ -321,6 +341,7 @@ export function drizzleIdentityRepo(
               avatar: profile.avatar,
               // The provider verified the address; no password is set.
               status: 'active',
+              ...(poolId === DEFAULT_IDENTITY_POOL_ID ? {} : { poolId }),
             })
             .returning();
           if (!created) return null;
@@ -343,7 +364,9 @@ export function drizzleIdentityRepo(
       const inserted = await db
         .insert(userIdentities)
         .values({ userId, issuer: profile.issuer, subject: profile.subject, emailAtLink: profile.email })
-        .onConflictDoNothing({ target: [userIdentities.issuer, userIdentities.subject] })
+        // `pool_id` is the account's (trigger, migration 0080); the unique key
+        // is `(pool_id, issuer, subject)`.
+        .onConflictDoNothing({ target: [userIdentities.poolId, userIdentities.issuer, userIdentities.subject] })
         .returning({ id: userIdentities.id });
       return inserted.length > 0;
     },

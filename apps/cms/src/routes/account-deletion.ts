@@ -37,16 +37,19 @@ import { systemDbFor } from '../middleware/db';
 import { AuditLogger } from '../modules/audit/logger';
 import { extractClientIp } from '../modules/login-guard/ip-extract';
 import { checkTotpVerifyRateLimit } from '../modules/mfa/rate-limit';
-import { countUnusedRecoveryCodes, loadSecondFactors, methodsOf } from '../modules/mfa/tfa-state';
+import { countUnusedRecoveryCodes, loadStaffSecondFactors, methodsOf, type UserSecondFactors } from '../modules/mfa/tfa-state';
 import { TotpError, verifyUserRecoveryCode, verifyUserTotpCode } from '../modules/mfa/totp-service';
 import {
   beginPasskeyAuthentication,
   consumeCeremony,
+  countSitePasskeys,
   PasskeyError,
   verifyPasskeyAssertion,
 } from '../modules/mfa/passkey-service';
 import { resolveWebAuthnRp, webAuthnEnvFrom, type WebAuthnEnv } from '../modules/mfa/webauthn-config';
 import { verifyPassword } from '../services/auth/password';
+import { frontendPasskeysEnabled, frontendPolicyFor, resolveFrontendRp } from '../services/auth/frontend-mfa-settings';
+import { isFrontendAudience } from '../services/auth/token-audience';
 import { clearRefreshCookie } from './auth';
 import {
   AccountNoLongerActiveError,
@@ -100,6 +103,23 @@ function selfUserId(c: Ctx): string | null {
   return auth.userId;
 }
 
+/**
+ * The factors the caller can present here: TOTP plus the passkeys the step-up
+ * ceremony offers in this realm (this site's frontend passkeys for a frontend
+ * session on a site with them, staff passkeys otherwise). Counting passkeys the
+ * ceremony cannot offer would leave the account unable to confirm (#145).
+ */
+async function deletionFactors(c: Ctx, userId: string): Promise<UserSecondFactors> {
+  const db = systemDbFor(c);
+  const staff = await loadStaffSecondFactors(db, userId);
+  if (!isFrontendAudience(c.get('auth')?.raw?.aud)) return staff;
+  const loaded = await frontendPolicyFor(c);
+  if (!loaded.ok || !frontendPasskeysEnabled(loaded.policy)) return staff;
+  // Site-bound passkeys are the site's data: read them where the passkey
+  // routes write them, on the request db the resolver chose (#1110).
+  return { totp: staff.totp, passkeys: await countSitePasskeys(c.get('db'), userId, c.get('siteId')) };
+}
+
 const NO_USER = err('UNAUTHENTICATED', 'Account deletion is only available to a signed-in user.');
 
 accountDeletionRouter.get('/', async (c) => {
@@ -109,7 +129,7 @@ accountDeletionRouter.get('/', async (c) => {
   const account = await loadDeletionAccount(db, userId);
   if (!account) return c.json(NO_USER, 401);
 
-  const factors = await loadSecondFactors(db, userId);
+  const factors = await deletionFactors(c, userId);
   const data: AccountDeletionPreflight = {
     email: account.email,
     password: account.passwordHash !== null,
@@ -124,6 +144,31 @@ accountDeletionRouter.get('/', async (c) => {
 accountDeletionRouter.post('/passkey-options', async (c) => {
   const userId = selfUserId(c);
   if (!userId) return c.json(NO_USER, 401);
+  // A frontend session on a site with frontend passkeys (#145) confirms with a
+  // passkey bound to this site, on the site's own relying party.
+  if (isFrontendAudience(c.get('auth')?.raw?.aud)) {
+    const loaded = await frontendPolicyFor(c);
+    if (!loaded.ok) return loaded.res;
+    if (frontendPasskeysEnabled(loaded.policy)) {
+      const siteRp = resolveFrontendRp(loaded.policy);
+      if (!siteRp) {
+        return c.json(err('WEBAUTHN_NOT_CONFIGURED', 'Passkeys are not configured for this site.'), 503);
+      }
+      try {
+        const result = await beginPasskeyAuthentication(c.get('db'), c.get('runtime').cache, {
+          kind: 'stepup',
+          rp: siteRp,
+          userId,
+          siteId: c.get('siteId'),
+          realm: 'frontend',
+        });
+        return c.json({ data: result });
+      } catch (e) {
+        if (e instanceof PasskeyError) return c.json(err(e.code, e.message), 409);
+        throw e;
+      }
+    }
+  }
   const rp = resolveWebAuthnRp(
     webAuthnEnvFrom(c.env as Partial<WebAuthnEnv> | undefined),
     c.req.url,
@@ -177,7 +222,7 @@ accountDeletionRouter.post('/', async (c) => {
     );
   }
 
-  const factors = await loadSecondFactors(db, userId);
+  const factors = await deletionFactors(c, userId);
   const methods = methodsOf(factors);
   const hasPassword = account.passwordHash !== null;
   if (!hasPassword && factors.passkeys === 0) {
@@ -222,7 +267,8 @@ accountDeletionRouter.post('/', async (c) => {
         return c.json(err('CEREMONY_EXPIRED', 'This passkey request expired. Start again.'), 401);
       }
       const result = await verifyPasskeyAssertion(
-        db,
+        // A frontend ceremony checks a site-bound passkey, on the site's db (#1110).
+        ceremony.realm === 'frontend' ? c.get('db') : db,
         ceremony,
         input.passkey.response as unknown as AuthenticationResponseJSON,
       );

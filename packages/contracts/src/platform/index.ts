@@ -14,7 +14,8 @@
  *  - The CMS never turns an implementation failure into a refusal. A seam that
  *    throws is logged and the request proceeds as if the default had answered.
  *    An implementation that wants to refuse while its own backing store is
- *    unavailable returns that refusal itself.
+ *    unavailable returns that refusal itself. Auth hooks are the exception:
+ *    each declares whether its own failure refuses (`./auth-hooks`).
  *
  * Pure types: this package stays free of runtime dependencies, so the runtime
  * handle is a type parameter that the CMS pins to its own `RuntimeContext`.
@@ -103,6 +104,12 @@ export const ENTITLEMENT_DIMENSIONS = {
   apiRequests: 'api.requests',
   /** One request on the public delivery API. */
   deliveryRequests: 'delivery.requests',
+  /**
+   * LumiBase Identity: asked once before a site is given its own identity
+   * pool (an "auth project"). A limit of 0 refuses; any other value allows.
+   * No sign-in path asks, so losing it never signs end users out.
+   */
+  identityEnabled: 'identity.enabled',
 } as const;
 
 /** The limit for `dimension`; a key the snapshot does not carry is unlimited. */
@@ -147,6 +154,10 @@ export * from './external-actions';
 
 // Governed retrieval and AI provider resolution (ADR-016).
 export * from './ai-provider';
+
+// Auth hooks and auth events.
+export * from './auth-hooks';
+
 // ─── Database resolver ────────────────────────────────────────────────────────
 // The one seam that fails closed instead of falling back: see `./database`.
 

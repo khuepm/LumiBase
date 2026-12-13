@@ -15,7 +15,7 @@
  *      (`POST /users/invite`) without its owner agreeing.
  */
 
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { organizationMembers, userSites, type Database } from '@lumibase/database';
 
 import { organizationRoleForSite } from '../organization-access';
@@ -29,7 +29,7 @@ export type AccountReach =
   | 'instance';
 
 /** Looked up for an unknown address, so it costs the same queries as a known one. */
-const NO_USER = { id: '', isBootstrap: false };
+const NO_USER: { id: string; isBootstrap: boolean; poolId?: string | null } = { id: '', isBootstrap: false };
 
 /**
  * @param systemDb cross-site reads: pass `systemDbFor(c)`, never the
@@ -37,10 +37,21 @@ const NO_USER = { id: '', isBootstrap: false };
  */
 export async function accountReach(
   systemDb: Database,
-  user: { readonly id: string; readonly isBootstrap: boolean } | undefined,
+  user: { readonly id: string; readonly isBootstrap: boolean; readonly poolId?: string | null } | undefined,
   siteId: string,
 ): Promise<AccountReach> {
-  const { id, isBootstrap } = user ?? NO_USER;
+  const { id, isBootstrap, poolId } = user ?? NO_USER;
+  // An end user of a pooled site (#1202) reaches the sites of its pool by
+  // membership only: never through an organization role or the bootstrap
+  // flag, and never as `instance` (its links always go through the site).
+  if (poolId && poolId !== '__default__') {
+    const [member] = await systemDb
+      .select({ siteId: userSites.siteId })
+      .from(userSites)
+      .where(and(eq(userSites.userId, id), eq(userSites.siteId, siteId)))
+      .limit(1);
+    return member ? 'site' : 'none';
+  }
   const [memberships, organizations, inheritedRole] = await Promise.all([
     systemDb.select({ siteId: userSites.siteId }).from(userSites).where(eq(userSites.userId, id)),
     systemDb

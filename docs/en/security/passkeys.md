@@ -1,11 +1,11 @@
 ---
 sourceLang: en
-version: 6
-lastUpdated: 2026-12-13T03:38:35.278Z
-contentHash: 08545802524269bb
-codeVerified: 2026-12-13T03:38:35.278Z
-codeVerifiedHash: 08545802524269bb
-codeVerifiedClaims: 48
+version: 8
+lastUpdated: 2026-12-13T13:48:05.539Z
+contentHash: 29f460a516585f28
+codeVerified: 2026-12-13T13:48:05.539Z
+codeVerifiedHash: 29f460a516585f28
+codeVerifiedClaims: 54
 ---
 
 # Passkeys (WebAuthn)
@@ -16,7 +16,8 @@ codeVerifiedClaims: 48
 > Passkeys** and then either sign in **without a password** or use the passkey as
 > the **second factor** after the password. Either way the session is
 > TFA-verified, so a policy with `enforceTfa` is satisfied. Subscribers
-> (`frontend` realm) are not offered passkeys.
+> (`frontend` realm) get passkeys only on a site that turns them on in
+> `auth.frontendMfa`, bound to that site's own relying party (§9).
 
 ## 1. How it fits with password + TOTP
 
@@ -184,7 +185,7 @@ browser.
 - Service: `apps/cms/src/modules/mfa/passkey-service.ts` (uses `@simplewebauthn/server`, Web Crypto only, runs on Workers and Node).
 - Routes: `apps/cms/src/routes/passkeys.ts`.
 - Shared factor state: `apps/cms/src/modules/mfa/tfa-state.ts`.
-- Table: `packages/database/src/schema/security.ts` (`userPasskeys`), migration `packages/database/drizzle/0032_user_passkeys.sql`. Identity-scoped like the TOTP tables (keyed by `user_id`, no `site_id`): a passkey belongs to a domain, not to a LumiBase site.
+- Table: `packages/database/src/schema/security.ts` (`userPasskeys`), migration `packages/database/drizzle/0032_user_passkeys.sql`. Identity-scoped like the TOTP tables (keyed by `user_id`): a staff passkey belongs to a domain, not to a LumiBase site. Migration `packages/database/drizzle/0079_passkey_site_scope.sql` adds a nullable `site_id`: null for a staff passkey, the registering site for a frontend passkey (§9).
 - Studio: `apps/studio/src/modules/settings/passkeys-section.tsx`, `apps/studio/src/modules/auth/admin-login-page.tsx`, `apps/studio/src/lib/passkeys.ts`.
 
 ## 8. Known limits
@@ -196,3 +197,50 @@ browser.
   provider) cannot pass the password step-up, so they cannot register a passkey.
 - Attestation is not requested, so an AAGUID allow-list of authenticator models
   is not enforced.
+- The account-deletion step-up follows the session: for a frontend session on a
+  site with frontend passkeys, `POST /api/v1/me/delete/passkey-options` runs on
+  the site's relying party and matches that site's passkeys; otherwise it runs
+  on the instance relying party and matches staff passkeys.
+- The `users.tfa` mirror that Studio enforcement reads counts staff factors
+  only, so a frontend passkey never marks an account as enrolled for the Studio.
+
+## 9. Frontend realm (per-site relying party)
+
+A site can offer passkeys to its subscribers by turning them on in the site
+setting `auth.frontendMfa` (see
+[User management §4g](./user-management.md)):
+
+```json
+{ "mode": "optional", "passkeys": true, "origins": ["https://shop.example.com"], "rpId": "example.com" }
+```
+
+- **Relying party.** The site's frontend runs the ceremonies, so the RP is the
+  site's, not the Studio's: `origins` are the site's frontend origins (`https:`,
+  or `http:` on a loopback host, the same rule as `WEBAUTHN_ORIGINS`) and the
+  RP ID is `rpId`, or the host of the first origin. Every origin must be on the
+  RP ID; the setting is refused on write otherwise. With no usable origin the
+  endpoints answer `503 WEBAUTHN_NOT_CONFIGURED`. Resolution:
+  `resolveFrontendRp` in `apps/cms/src/services/auth/frontend-mfa-settings.ts`.
+- **Registration.** `POST /api/v1/me/passkeys/registration-options` with a
+  `frontend` session on such a site registers against the site RP and stores
+  the site in `site_id`. If the site keeps `passkeys` off it answers
+  `403 PASSKEY_NOT_ENABLED`. With the mode `off`, registration behaves as
+  before (instance RP, no site).
+- **Binding.** A frontend ceremony only matches passkeys with that `site_id`
+  **and** the ceremony's RP ID; a Studio ceremony only matches passkeys with no
+  `site_id` (`passkeyInRealm` in `apps/cms/src/modules/mfa/passkey-service.ts`).
+  A site A passkey therefore never answers on site B, even when both sites
+  share an RP ID, and a frontend passkey never answers a Studio ceremony.
+- **Second factor.** A `frontend` challenge from `/auth/login` lists `webauthn`
+  in `methods` when the user has a passkey on this site;
+  `POST /api/v1/auth/passkey/options` with that `challengeToken` runs on the
+  site RP.
+  The session carries `aud: frontend`, `amr: ["pwd","webauthn"]`.
+- **Passwordless.** `POST /api/v1/auth/passkey/options` with
+  `{ "realm": "frontend" }`, then `POST /api/v1/auth/passkey/verify`. The
+  session is always `frontend` (`amr: ["webauthn"]`, `tfaVerified`). An account
+  whose role on the site has Studio access is refused with
+  `403 PASSKEY_REALM_MISMATCH`: a frontend passkey never yields a Studio token.
+  Locked accounts answer `423` as on the Studio path.
+
+Studio sign-ins never read `auth.frontendMfa`.

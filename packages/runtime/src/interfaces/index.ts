@@ -29,6 +29,12 @@ export type { JobOptions, Job, QueueProvider } from './queue';
 export type { TransformOptions, MediaProcessor } from './media';
 export type { KeyStatus, KeyMeta, ResolvedKey, KeyProvider } from './keys';
 export type {
+  PrivateSigningJwk,
+  PublicSigningJwk,
+  SigningAlgorithm,
+  SigningKeyProvider,
+} from './signing-keys';
+export type {
   RealtimePlane,
   RealtimeTargetLike,
   RealtimeEventLike,

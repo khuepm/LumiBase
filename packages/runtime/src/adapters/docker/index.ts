@@ -8,7 +8,7 @@ import { PostgresDatabaseProvider } from './database';
 import { MeiliSearchProvider } from './search';
 import { BullMQProvider } from './queue';
 import { ImgproxyMediaProcessor } from './media';
-import { createDockerKeyProvider } from './keys';
+import { createDockerKeyProvider, createDockerSigningKeyProvider } from './keys';
 import { DockerRealtimeProvider, getSharedRealtimeHub } from './realtime';
 import { RedisRateLimiter } from '../redis-rate-limiter';
 import { clamdFromEnv } from './clamd';
@@ -27,7 +27,7 @@ export { PostgresDatabaseProvider } from './database';
 export { MeiliSearchProvider } from './search';
 export { BullMQProvider } from './queue';
 export { ImgproxyMediaProcessor } from './media';
-export { createDockerKeyProvider } from './keys';
+export { createDockerKeyProvider, createDockerSigningKeyProvider } from './keys';
 export { RedisRateLimiter } from '../redis-rate-limiter';
 export { NodeClamdClient, clamdFromEnv } from './clamd';
 
@@ -76,6 +76,7 @@ export function createDockerRuntime(env: Record<string, unknown>): RuntimeContex
       `${s3Config.endpoint}/${s3Config.bucket}`,
     ),
     keys: createDockerKeyProvider(env),
+    signingKeys: createDockerSigningKeyProvider(env),
     clamd: clamdFromEnv(env),
     realtime: new DockerRealtimeProvider(getSharedRealtimeHub()),
     // Reports itself unavailable on a Redis without the Bloom commands (Redis 7).

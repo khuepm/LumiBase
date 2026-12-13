@@ -15,6 +15,11 @@ import { apiKeyExpiry, createPlaintextToken } from './api-key-token';
 import { PermissionService } from './permission-service';
 import { removeSiteMembership } from './site-membership-removal';
 import { inviteRefusalMessage, inviteUserToSite } from '../modules/email-identity/invite';
+import {
+  POOLED_ACCOUNT_STUDIO_ROLE,
+  POOLED_ACCOUNT_STUDIO_ROLE_MESSAGE,
+  pooledStudioRoleConflict,
+} from './auth/identity-pool';
 
 /**
  * Thin, tenant-scoped service over RBAC + identity tables, used by the governed
@@ -204,6 +209,10 @@ export class AccessService {
   }
 
   async updateUser(id: string, patch: { roleId?: string | null; status?: string }) {
+    // #1202: an account outside the default pool never gets a Studio role.
+    if (await pooledStudioRoleConflict(this.deps.db, id, this.deps.siteId, patch.roleId)) {
+      throw new Error(`${POOLED_ACCOUNT_STUDIO_ROLE}: ${POOLED_ACCOUNT_STUDIO_ROLE_MESSAGE}`);
+    }
     if (patch.roleId !== undefined) {
       await this.deps.db
         .update(userSites)

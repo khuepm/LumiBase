@@ -35,7 +35,7 @@ describe('ResetPasswordPage', () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/api/v1/auth/reset-password');
     expect((init.headers as Record<string, string>)['X-Lumi-Site']).toBe('site_b');
-    expect(JSON.parse(init.body as string)).toEqual({ token: 'tok-123', password: 'Correct-Horse-Battery-9' });
+    expect(JSON.parse(init.body as string)).toEqual({ token: 'tok-123', password: 'Correct-Horse-Battery-9', realm: 'studio' });
   });
 
   it('calls the CMS origin when the Studio is hosted on another one', async () => {

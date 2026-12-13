@@ -11,7 +11,9 @@
 import type { Context } from 'hono';
 import { and, eq } from 'drizzle-orm';
 import { createRemoteJWKSet } from 'jose';
+import { emitAuthEvent } from '../../services/auth/auth-events';
 import { authExternalIssuers, roles, userSites, users } from '@lumibase/database';
+import { poolColumn, poolForSiteRole } from '../../services/auth/identity-pool';
 import { insertMembershipUnlessRemoved } from '../../services/site-membership-removal';
 import { scopeSite } from '@lumibase/database';
 import type { AppEnv } from '../../env';
@@ -154,12 +156,17 @@ export async function tryExternalJwt(c: Context<AppEnv>, token: string): Promise
       return [...resolved];
     },
 
-    provisionUser: (draft, roleIds) =>
-      provisionExternalUser(db, siteId, draft, roleIds, {
+    provisionUser: async (draft, roleIds) => {
+      const result = await provisionExternalUser(db, siteId, draft, roleIds, {
         ip: c.get('ip') ?? null,
         userAgent: c.get('userAgent') ?? null,
         requestId: c.get('requestId') ?? null,
-      }, (userId) => noteRequestMembers(c, [userId])),
+      }, (userId) => noteRequestMembers(c, [userId]));
+      if ('userId' in result && result.created) {
+        emitAuthEvent(c, { type: 'user.created', userId: result.userId, method: 'external_issuer' }, siteId);
+      }
+      return result;
+    },
   };
 
   return verifyExternalJwt(token, deps);
@@ -203,12 +210,19 @@ export async function provisionExternalUser(
   onMemberCreated?: (userId: string) => Promise<void>,
 ): Promise<ProvisionResult> {
   const primaryRole = roleIds[0] ?? null;
+  // Identity pool of the principal (#1202), decided by the role it maps to,
+  // exactly as an admin invite is: a role with Studio access (or no role) is
+  // staff and lives in the default pool, so the existing staff row is matched
+  // by `external_id` and never duplicated; only a role without Studio access
+  // on a site with its own pool puts the principal in that pool. A pooled
+  // account therefore never holds a Studio-capable membership.
+  const poolId = await poolForSiteRole(db, siteId, primaryRole);
   try {
-    // Match by external_id within active users.
+    // Match by external_id within active users of the pool.
     const [existing] = await db
       .select({ id: users.id, status: users.status })
       .from(users)
-      .where(eq(users.externalId, draft.externalId))
+      .where(and(eq(users.externalId, draft.externalId), eq(users.poolId, poolId)))
       .limit(1);
 
     if (existing) {
@@ -232,15 +246,27 @@ export async function provisionExternalUser(
     }
 
     // JIT: create the user + membership idempotently, in one transaction.
+    let inserted = false;
     const userId = await db.transaction(async (tx) => {
       const [created] = await tx
         .insert(users)
-        .values({ externalId: draft.externalId, email: draft.email ?? `${draft.externalId}@external`, status: 'active' })
-        .onConflictDoNothing({ target: users.externalId })
+        .values({
+          externalId: draft.externalId,
+          email: draft.email ?? `${draft.externalId}@external`,
+          status: 'active',
+          ...poolColumn(poolId),
+        })
+        // `external_id` is unique per identity pool (migration 0080).
+        .onConflictDoNothing({ target: [users.poolId, users.externalId] })
         .returning({ id: users.id });
       let id = created?.id;
+      inserted = id !== undefined;
       if (!id) {
-        const [row] = await tx.select({ id: users.id }).from(users).where(eq(users.externalId, draft.externalId)).limit(1);
+        const [row] = await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(and(eq(users.externalId, draft.externalId), eq(users.poolId, poolId)))
+          .limit(1);
         id = row?.id;
       }
       if (id) await ensureMembership(tx, id, siteId, primaryRole);
@@ -257,7 +283,7 @@ export async function provisionExternalUser(
       requestId: meta.requestId,
       metadata: { externalId: draft.externalId, issuer: draft.issuerConfig.issuer, roleIds } as Record<string, unknown>,
     });
-    return { userId };
+    return { userId, ...(inserted ? { created: true } : {}) };
   } catch (err) {
     if (isEmailIdentityConflict(err)) return { error: '403', code: 'EMAIL_IDENTITY_CONFLICT' };
     throw err;

@@ -27,7 +27,9 @@ import { and, eq, ilike, ne, notExists, or, isNull, inArray, sql } from "drizzle
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { AppEnv } from "../env";
+import { emitAuthEvent } from "../services/auth/auth-events";
 import { emailLookup, isEmailIdentityConflict } from "../modules/email-identity/service";
+import { DEFAULT_IDENTITY_POOL_ID, resolvePoolForSite } from "../services/auth/identity-pool";
 import { noteRequestMembers } from "../modules/account-filter/service";
 import { provisionScimUser } from "../modules/email-identity/scim-provision";
 import { formatSafeError } from '@lumibase/contracts/utils';
@@ -207,7 +209,18 @@ function siteUserIds(siteId: string) {
     db.select({ id: userSites.userId }).from(userSites).where(eq(userSites.siteId, siteId));
 }
 
+/**
+ * Identity pool a site's SCIM token owns (#1202): the site's end-user pool
+ * when it has one, the default pool otherwise. Every SCIM read and write is
+ * confined to it, so a pooled site's directory never reaches its staff
+ * (default pool) or another pool's accounts.
+ */
+async function scimPoolId(db: AppEnv["Variables"]["db"], siteId: string): Promise<string> {
+  return (await resolvePoolForSite(db, siteId)) ?? DEFAULT_IDENTITY_POOL_ID;
+}
+
 async function getSiteUser(db: AppEnv["Variables"]["db"], siteId: string, id: string) {
+  const poolId = await scimPoolId(db, siteId);
   const [row] = await db
     .select({
       id: users.id,
@@ -230,7 +243,7 @@ async function getSiteUser(db: AppEnv["Variables"]["db"], siteId: string, id: st
     })
     .from(users)
     .innerJoin(userSites, eq(users.id, userSites.userId))
-    .where(and(eq(userSites.siteId, siteId), eq(users.id, id)))
+    .where(and(eq(userSites.siteId, siteId), eq(users.id, id), eq(users.poolId, poolId)))
     .limit(1);
 
   return row;
@@ -396,22 +409,25 @@ scimRouter.get("/Users", async (c) => {
       .from(users)
       .innerJoin(userSites, eq(users.id, userSites.userId));
 
+  const poolId = await scimPoolId(db, siteId);
+  const inPool = eq(users.poolId, poolId);
   if (filter) {
     const parsed = parseFilter(filter);
     if (parsed.field === "userName" && parsed.value) {
       // RFC 7643 §4.1.1: userName is caseExact=false. Identity-aware (#794):
-      // under `root` mode an alias finds the account it resolves to.
-      const { where } = await emailLookup(db, parsed.value);
+      // under `root` mode an alias finds the account it resolves to, in the
+      // site's identity pool (#1202).
+      const { where } = await emailLookup(db, parsed.value, poolId);
       rows = await selectSiteUsers().where(and(eq(userSites.siteId, siteId), where));
     } else if (parsed.field === "externalId" && parsed.value) {
-      rows = await selectSiteUsers().where(and(eq(userSites.siteId, siteId), eq(users.externalId, parsed.value)));
+      rows = await selectSiteUsers().where(and(eq(userSites.siteId, siteId), inPool, eq(users.externalId, parsed.value)));
     } else {
       rows = await selectSiteUsers().where(
-        and(eq(userSites.siteId, siteId), or(ilike(users.email, containsPattern(parsed.value ?? "")))),
+        and(eq(userSites.siteId, siteId), inPool, or(ilike(users.email, containsPattern(parsed.value ?? "")))),
       );
     }
   } else {
-    rows = await selectSiteUsers().where(eq(userSites.siteId, siteId)).limit(200);
+    rows = await selectSiteUsers().where(and(eq(userSites.siteId, siteId), inPool)).limit(200);
   }
 
   return c.json({
@@ -467,6 +483,7 @@ scimRouter.post("/Users", async (c) => {
     active: body.active,
   });
   if (!result.ok) return scimUniqueness(c);
+  if (result.created) emitAuthEvent(c, { type: 'user.created', userId: result.user.id, method: 'scim' });
   await noteRequestMembers(c, [result.user.id]);
 
   return c.json(toScimUser(result.user), 201);
@@ -496,7 +513,7 @@ scimRouter.put("/Users/:id", async (c) => {
         status: body.active === false ? "suspended" : "active",
         updatedAt: new Date(),
       })
-      .where(and(eq(users.id, id), notDeleted(), inArray(users.id, siteUserIds(siteId)(db)), notOnAnotherSite(siteId)(db)))
+      .where(and(eq(users.id, id), eq(users.poolId, await scimPoolId(db, siteId)), notDeleted(), inArray(users.id, siteUserIds(siteId)(db)), notOnAnotherSite(siteId)(db)))
       .returning();
   } catch (err) {
     // A new userName that another account (or strict-site member) already owns.
@@ -546,7 +563,7 @@ scimRouter.patch("/Users/:id", async (c) => {
     updated = await db
       .update(users)
       .set(set)
-      .where(and(eq(users.id, id), notDeleted(), inArray(users.id, siteUserIds(siteId)(db)), notOnAnotherSite(siteId)(db)))
+      .where(and(eq(users.id, id), eq(users.poolId, await scimPoolId(db, siteId)), notDeleted(), inArray(users.id, siteUserIds(siteId)(db)), notOnAnotherSite(siteId)(db)))
       .returning();
   } catch (err) {
     if (isEmailIdentityConflict(err)) return scimUniqueness(c);
@@ -572,7 +589,7 @@ scimRouter.delete("/Users/:id", async (c) => {
   const updated = await db
     .update(users)
     .set({ status: "suspended", updatedAt: new Date() })
-    .where(and(eq(users.id, id), notDeleted(), inArray(users.id, siteUserIds(siteId)(db)), notOnAnotherSite(siteId)(db)))
+    .where(and(eq(users.id, id), eq(users.poolId, await scimPoolId(db, siteId)), notDeleted(), inArray(users.id, siteUserIds(siteId)(db)), notOnAnotherSite(siteId)(db)))
     .returning({ id: users.id });
   if (updated.length === 0) {
     if (await writeSharedSiteUser(c, id, true)) return c.body(null, 204);

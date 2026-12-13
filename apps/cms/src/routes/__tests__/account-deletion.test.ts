@@ -37,7 +37,7 @@ vi.mock('../../services/account-deletion', async (importOriginal) => ({
 }));
 vi.mock('../../modules/mfa/tfa-state', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../modules/mfa/tfa-state')>()),
-  loadSecondFactors: m.loadSecondFactors,
+  loadStaffSecondFactors: m.loadSecondFactors,
   countUnusedRecoveryCodes: m.countUnusedRecoveryCodes,
 }));
 vi.mock('../../modules/mfa/totp-service', async (importOriginal) => ({

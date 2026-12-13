@@ -7,7 +7,7 @@ import { CloudflareDatabaseProvider, type Hyperdrive } from './database';
 import { CloudflareSearchProvider } from './search';
 import { CloudflareQueueProvider, type CloudflareQueue } from './queue';
 import { CloudflareMediaProcessor } from './media';
-import { createCloudflareKeyProvider } from './keys';
+import { createCloudflareKeyProvider, createCloudflareSigningKeyProvider } from './keys';
 import { CloudflareRealtimeProvider, type DurableObjectNamespaceLike } from './realtime';
 import { CacheBackedRateLimiter } from '../cache-rate-limiter';
 import { MemoryRateLimiter } from '../../memory-rate-limiter';
@@ -22,7 +22,7 @@ export { CloudflareDatabaseProvider } from './database';
 export { CloudflareSearchProvider } from './search';
 export { CloudflareQueueProvider } from './queue';
 export { CloudflareMediaProcessor } from './media';
-export { createCloudflareKeyProvider } from './keys';
+export { createCloudflareKeyProvider, createCloudflareSigningKeyProvider } from './keys';
 export { CacheBackedRateLimiter } from '../cache-rate-limiter';
 
 /**
@@ -147,6 +147,7 @@ export function createCloudflareRuntime(env: Record<string, unknown>): RuntimeCo
     queue: new CloudflareQueueProvider(collectQueues(env)),
     media: new CloudflareMediaProcessor(cfEnv.MEDIA_BASE_URL ?? ''),
     keys: createCloudflareKeyProvider(env),
+    signingKeys: createCloudflareSigningKeyProvider(env),
     realtime: new CloudflareRealtimeProvider(cfEnv.SITE_ROOM),
     ...(cfEnv.MEMBERSHIP_FILTER
       ? { membershipFilter: new CloudflareMembershipFilter(cfEnv.MEMBERSHIP_FILTER) }
