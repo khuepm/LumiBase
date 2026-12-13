@@ -1,14 +1,14 @@
 ---
-version: 35
-lastUpdated: 2026-12-13T13:48:06.070Z
+version: 36
+lastUpdated: 2026-12-13T14:16:36.465Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 2a668baa333f5e17
+sourceHash: 6538b4eaf6e5ecef
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T13:48:06.070Z
-codeVerifiedHash: 2a668baa333f5e17
-codeVerifiedClaims: 200
+codeVerified: 2026-12-13T14:16:36.465Z
+codeVerifiedHash: 6538b4eaf6e5ecef
+codeVerifiedClaims: 204
 ---
 
 # User Management Best Practices
@@ -150,9 +150,9 @@ công. Cả hai nhận `dryRun: true`, và mọi thay đổi được áp dụng
 - **Membership bị từ chối là lỗi, không bao giờ là thành công âm thầm.** Mọi
   writer của `user_sites` đặt `(user_id, site_id)` làm conflict target, nên
   "đã là thành viên" vẫn là no-op, còn alias của một thành viên hiện có trên
-  site strict thì lộ ra thành lỗi: SCIM `POST /Groups` trả `409` với
-  `scimType: "uniqueness"` và không tạo gì, còn setup trả
-  `409 EMAIL_IDENTITY_CONFLICT`.
+  site strict thì lộ ra thành lỗi: setup trả `409 EMAIL_IDENTITY_CONFLICT`.
+  (SCIM `POST /Groups` không còn ghi membership nào: mọi thành viên phải đã là
+  người dùng của site của token, nếu không sẽ trả `400 invalidValue`.)
 - **SSO JIT không bao giờ liên kết theo email.** Một lần đăng nhập external-JWT
   có claim email xung đột với tài khoản khác (alias dưới `root`, hoặc alias của
   một thành viên trên site strict) bị từ chối với `403` — log server và dòng
@@ -363,6 +363,7 @@ Visitor (Next.js)            CMS                              Email
 | `POST /api/v1/auth/forgot-password` | public | Body `{email}`. Rate-limit theo IP. `202` chung (không enumeration); chỉ gửi link reset cho một tài khoản active, dựa-trên-mật-khẩu và có quyền truy cập site gửi request (cùng quy tắc với `/login`). Xem [Link reset đi qua đâu](#link-reset-đi-qua-đâu). |
 | `POST /api/v1/auth/reset-password` | public | Body `{token,password}`. Tiêu thụ một token `password-reset` stateless (TTL 1h), kiểm tra lại quyền truy cập site, đặt hash mật khẩu mới, và revoke tất cả refresh token trên mọi site. |
 | `POST /api/v1/auth/accept-invite` | public | Body `{token,password,firstName?,lastName?}`. Tiêu thụ token `invite-accept` trong email mời (TTL 7 ngày), đặt mật khẩu đầu tiên và lật người được mời đang chờ `invited`→`active` trong một lệnh update có điều kiện (dùng một lần). Không bao giờ khớp tài khoản tự đăng ký hoặc tài khoản đã active. Trả về admin path để Studio dẫn sang trang đăng nhập. |
+| `POST /api/v1/auth/site-invite` | public | Body `{token,action}` với `action` là `preview` hoặc `accept`. Tiêu thụ token `site-join` (TTL 7 ngày) mà một tài khoản đã có nhận được khi một site mời nó. `preview` trả `{siteName,email}` và không thay đổi gì; `accept` thêm tài khoản vào site với role được mời (bỏ role nếu nó không còn thuộc site). Chấp nhận lần nữa không làm gì; một lần gỡ khỏi site được ghi nhận sau khi link được tạo sẽ vô hiệu hóa link. |
 | `POST /api/v1/auth/refresh` | public | Xoay refresh token được trình ra (cookie hoặc body `{refreshToken}`) → access JWT mới + refresh token đã xoay. Việc dùng lại một token đã revoke sẽ revoke toàn bộ family. |
 | `POST /api/v1/auth/logout` | public | Revoke family của refresh token được trình ra và xóa cookie. Idempotent. |
 
@@ -875,7 +876,34 @@ dựng từ `Origin` của request mời, chỉ khi origin đó đã được ti
 origin với API, `LUMIBASE_PUBLIC_URL`, hoặc `CORS_ALLOWED_ORIGINS`); nếu không
 thì email không có link. Link hết hạn sau 7 ngày; mời lại cùng địa chỉ sẽ gửi
 link mới. Đồng đội được mời trong Setup Wizard nhận cùng email này khi setup
-hoàn tất. Cưỡng chế TFA trên các admin role qua một policy với
+hoàn tất.
+
+Một địa chỉ đã thuộc về một tài khoản nằm ngoài site thì **không** được thêm
+chỉ vì người mời yêu cầu: tài khoản có phạm vi toàn instance, nên làm vậy cho
+phép bất kỳ admin site nào đưa tài khoản của người khác vào site của mình. Chủ
+tài khoản nhận thông điệp dựng sẵn (không bao giờ dùng template
+`teammate_invite` của site) với link tới `/accept-invite?mode=join&token=…`,
+trang này nêu tên site và chỉ thêm họ khi họ xác nhận
+(`POST /api/v1/auth/site-invite`). Trước đó, phản hồi của lời mời chỉ chứa id
+tài khoản và địa chỉ đã nhập, và tài khoản không xuất hiện trong danh sách
+thành viên của site. Skill AI `inviteUser` không gửi được link đó và từ chối
+địa chỉ như vậy với `CONSENT_REQUIRED`. Điều tương tự áp dụng cho một lời mời
+đang chờ của **site khác**: tài khoản giữ chỗ chỉ được gắn trực tiếp khi nó
+không vươn ra ngoài site đang mời (không có membership ở site khác, không là
+thành viên organization). Email mời luôn gửi tới địa chỉ đang lưu của tài
+khoản, không bao giờ tới alias người mời đã gõ (dưới mode định danh `root`, hai
+địa chỉ đó có thể là hai hộp thư khác nhau).
+
+Template `teammate_invite` của site do admin site chỉnh sửa, nên một link đặt
+mật khẩu chỉ được đi qua nó khi tài khoản chỉ thuộc riêng site đó. Với tài
+khoản vươn ra ngoài site, link chỉ được gửi trong thông điệp dựng sẵn, và
+`POST /api/v1/auth/accept-invite` từ chối một link được tạo lúc tài khoản còn
+chỉ thuộc site một khi tài khoản đã vươn ra ngoài site (hãy xin lời mời mới).
+SCIM theo cùng quy tắc đồng ý: `POST /Users` không bao giờ gắn tài khoản đã
+có, `POST /Groups` chỉ nhóm người dùng của chính site, và
+`PUT`/`PATCH`/`DELETE` không bao giờ ghi đè một tài khoản vươn ra ngoài site. `POST /api/v1/roles/:id/users` và việc
+import quyền chỉ đổi role của người đã ở trong site; không cái nào tạo
+membership. Cưỡng chế TFA trên các admin role qua một policy với
 `enforceTfa: true` (`withStudioAccess` khi đó yêu cầu một session đã verify
 TFA trên mọi route, không chỉ trong Studio — xem §4f).
 

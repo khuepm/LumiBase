@@ -10,6 +10,7 @@ import { buildAgentNotifier } from '../modules/notifications/notify-context';
 import { backendTemplateToolsFor } from './backend-templates';
 import { siteExternalToolRegistry } from '../extensions/mcp-extension-tools';
 import { AISecureHarness } from '../services/ai-harness';
+import { systemDbFor } from '../middleware/db';
 import { AccessService } from '../services/access-service';
 import { ConfigService } from '../services/config-service';
 import { environmentLimitsFromEnv, type EnvironmentLimitsEnv } from '../services/environments/limits';
@@ -202,7 +203,8 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
     itemService,
     externalTools,
     accessService: new AccessService({
-      db, siteId, userId: auth.userId ?? null, cache: runtime.cache, onMember: (userId) => noteRequestMembers(c, [userId]),
+      db, systemDb: systemDbFor(c), siteId, userId: auth.userId ?? null, cache: runtime.cache,
+      onMember: (userId) => noteRequestMembers(c, [userId]),
     }),
     intentService: new IntentService({ db, siteId, userId: auth.userId ?? null, llm }),
     configService: new ConfigService({ db, siteId, environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined) }),

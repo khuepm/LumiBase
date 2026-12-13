@@ -33,6 +33,12 @@ export interface AccessServiceDeps {
   siteId: string;
   /** Called after a new membership has committed (account filter, #1183). */
   onMember?: (userId: string) => Promise<void>;
+  /**
+   * Cross-site reads (`systemDbFor(c)`): lets an invite bind a pending
+   * placeholder that reaches nothing beyond this site. Without it such a
+   * placeholder is treated like any existing account (consent required).
+   */
+  systemDb?: Database;
   /** Acting principal, recorded as createdBy/rotatedBy/revokedBy on API keys. */
   userId?: string | null;
   /**
@@ -199,9 +205,16 @@ export class AccessService {
 
   /** Create-or-find a user by email and bind them to the site (no email sent). */
   async inviteUser(input: { email: string; roleId?: string }) {
-    const invited = await inviteUserToSite(this.deps.db, { siteId: this.deps.siteId, ...input });
+    const invited = await inviteUserToSite(this.deps.db, { siteId: this.deps.siteId, ...input, systemDb: this.deps.systemDb });
     if (!invited.ok) {
       throw new Error(`${invited.code}: ${inviteRefusalMessage(invited.code)}`);
+    }
+    // An existing account joins only by accepting an emailed link, which this
+    // path cannot send (it has no Studio origin). Nothing was bound.
+    if (!invited.bound) {
+      throw new Error(
+        'CONSENT_REQUIRED: An account with this email already exists. Invite it from the Users page so its owner can accept the invitation.',
+      );
     }
     await this.deps.onMember?.(invited.user.id);
     if (input.roleId) await this.bumpPermissions();

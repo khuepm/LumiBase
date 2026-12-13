@@ -1,4 +1,3 @@
-import { noteRequestMembers } from '../modules/account-filter/service';
 import { patchSchema } from '../utils/patch-schema';
 import {
   rolePolicies,
@@ -13,6 +12,7 @@ import type { AppEnv } from '../env';
 import { AuditLogger } from '../modules/audit/logger';
 import { buildAccessConflictReport } from '../services/access-conflict-report';
 import { bumpPermissionVersion } from '../services/permission-invalidation';
+import { checkMemberChange, DELEGATION_MESSAGES, DELEGATION_STATUS } from '../services/site-member-delegation';
 import {
   PUBLIC_SYSTEM_KEY,
   isPublicRole,
@@ -277,24 +277,33 @@ rolesRouter.post('/:id/users', async (c) => {
     return c.json({ errors: parsed.error.issues.map((i) => ({ code: 'VALIDATION', message: i.message })) }, 400);
   }
   const db = c.get('db');
+  const siteId = c.get('siteId');
+  const roleId = c.req.param('id');
+  // Sets the primary role of someone already in the site. It used to upsert
+  // the membership, so any account id on the instance could be put into this
+  // site without its owner knowing; joining now goes through
+  // `POST /users/invite`, which asks an existing account's owner first.
+  // Same delegation rules as `PATCH /users/:id` (#1067).
+  const refusal = await checkMemberChange(c, { targetUserId: parsed.data.userId, roleId });
+  if (refusal) {
+    return c.json({ errors: [{ code: refusal, message: DELEGATION_MESSAGES[refusal] }] }, DELEGATION_STATUS[refusal]);
+  }
   // #1202: an account outside the default pool never gets a Studio role.
-  if (await pooledStudioRoleConflict(db, parsed.data.userId, c.get('siteId'), c.req.param('id'))) {
+  if (await pooledStudioRoleConflict(db, parsed.data.userId, siteId, roleId)) {
     return pooledStudioRoleResponse(c);
   }
   // user_sites is the source of truth for the user's primary role per site.
   const [row] = await db
-    .insert(userSites)
-    .values({
-      userId: parsed.data.userId,
-      siteId: c.get('siteId'),
-      roleId: c.req.param('id'),
-    })
-    .onConflictDoUpdate({
-      target: [userSites.userId, userSites.siteId],
-      set: { roleId: c.req.param('id') },
-    })
+    .update(userSites)
+    .set({ roleId })
+    .where(and(eq(userSites.userId, parsed.data.userId), eq(userSites.siteId, siteId)))
     .returning();
-  await noteRequestMembers(c, [parsed.data.userId]);
+  if (!row) {
+    return c.json(
+      { errors: [{ code: 'NOT_A_MEMBER', message: 'This user is not a member of this site. Invite them first.' }] },
+      404,
+    );
+  }
   await bumpPermissionVersion(c);
   return c.json({ data: row }, 201);
 });

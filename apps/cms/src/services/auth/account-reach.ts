@@ -15,8 +15,8 @@
  *      (`POST /users/invite`) without its owner agreeing.
  */
 
-import { and, eq } from 'drizzle-orm';
-import { organizationMembers, userSites, type Database } from '@lumibase/database';
+import { and, eq, ne } from 'drizzle-orm';
+import { organizationMembers, userSites, users, type Database } from '@lumibase/database';
 
 import { organizationRoleForSite } from '../organization-access';
 
@@ -67,4 +67,37 @@ export async function accountReach(
   const beyondSite =
     isBootstrap || organizations.length > 0 || memberships.some((m) => m.siteId !== siteId);
   return beyondSite ? 'instance' : 'site';
+}
+
+/**
+ * Whether the account reaches anything BEYOND `siteId`: a membership of
+ * another site, an organization membership (inherited owner/admin reach), or
+ * the bootstrap admin. Unlike {@link accountReach} it does not require access
+ * to `siteId` itself, so it also answers for an account that is not (yet) a
+ * member: an invite, a SCIM write or an accept link issued by `siteId` must
+ * never act on such an account through things that site's admin controls.
+ *
+ * @param systemDb cross-site reads: pass `systemDbFor(c)`, never the
+ *   site-scoped request db — `lumibase_organization_members` is under RLS, so
+ *   the request db would see no organization and answer `false`.
+ */
+export async function reachesBeyondSite(
+  systemDb: Pick<Database, 'select'>,
+  userId: string,
+  siteId: string,
+): Promise<boolean> {
+  const [[account], [elsewhere], [organization]] = await Promise.all([
+    systemDb.select({ isBootstrap: users.isBootstrap }).from(users).where(eq(users.id, userId)).limit(1),
+    systemDb
+      .select({ siteId: userSites.siteId })
+      .from(userSites)
+      .where(and(eq(userSites.userId, userId), ne(userSites.siteId, siteId)))
+      .limit(1),
+    systemDb
+      .select({ organizationId: organizationMembers.organizationId })
+      .from(organizationMembers)
+      .where(eq(organizationMembers.userId, userId))
+      .limit(1),
+  ]);
+  return account?.isBootstrap === true || elsewhere !== undefined || organization !== undefined;
 }

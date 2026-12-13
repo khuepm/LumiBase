@@ -4,7 +4,7 @@ import { organizationRoleExpression, organizationRoleForSite } from '../services
 import type { Context } from 'hono';
 import { z } from 'zod';
 import { and, eq, sql } from 'drizzle-orm';
-import { roles, systemState, users, userSites } from '@lumibase/database';
+import { roles, sites, systemState, userSiteRemovals, users, userSites } from '@lumibase/database';
 import type { AppEnv } from '../env';
 import { runDetached } from '../lib/detached';
 import { emitAuthEvent } from '../services/auth/auth-events';
@@ -51,7 +51,7 @@ import {
   sendInstancePasswordResetEmail,
   sendPasswordResetEmail,
 } from '../modules/email/password-reset';
-import { accountReach } from '../services/auth/account-reach';
+import { accountReach, reachesBeyondSite } from '../services/auth/account-reach';
 import {
   checkAuthFlowRate,
   DEFAULT_REGISTRATION_RATE_LIMIT,
@@ -59,6 +59,9 @@ import {
 } from '../modules/auth/registration-guard';
 import { consumeEmailVerification, consumeInviteAccept, consumePasswordReset } from '../services/auth/single-use-consume';
 import { verifyInviteAcceptToken } from '../services/auth/invite-accept';
+import { verifySiteJoinToken } from '../services/auth/site-join';
+import { bumpPermissionVersion } from '../services/permission-invalidation';
+import { roleBelongsToSite } from '../services/site-member-delegation';
 import {
   loginGuardMiddleware,
   loadLockoutPolicyFromSettings,
@@ -68,7 +71,8 @@ import {
   createCounterStore,
 } from '../modules/login-guard/counter';
 import { normalizeEmail } from '../modules/login-guard/email-normalize';
-import { noteRequestMembers } from '../modules/account-filter/service';
+import { noteRequestMembers, noteSiteMembers } from '../modules/account-filter/service';
+import type { AccountFilterEnv } from '../modules/account-filter/config';
 import { emailLookup, isEmailIdentityConflict } from '../modules/email-identity/service';
 import { STANDARD_LOCKOUT_POLICY } from '../modules/setup/policy-codec';
 import {
@@ -1418,6 +1422,13 @@ authRouter.post('/accept-invite', async (c) => {
     .where(eq(users.id, claims.userId))
     .limit(1);
   if (!invitee) return invalid();
+  // A link minted for a site-only account may have gone out through that
+  // site's own template, which its admin edits. Once the account reaches
+  // beyond the site (another site's membership, an organization) such a link
+  // would hand that admin an account that opens more than their site.
+  if (!claims.beyondSite && (await reachesBeyondSite(systemDbFor(c), invitee.id, claims.siteId))) {
+    return invalid();
+  }
 
   const policyFailure = await checkNewPassword(c, input.password, {
     userInputs: [invitee.address, input.firstName ?? invitee.firstName ?? '', input.lastName ?? invitee.lastName ?? ''],
@@ -1452,6 +1463,131 @@ authRouter.post('/accept-invite', async (c) => {
   return c.json({ data: { status: 'accepted', email: invitee.address, adminPath: state?.adminPath ?? null } });
 });
 
+
+const siteInviteSchema = z.object({
+  token: z.string().min(1),
+  /** `preview` only reads what the link is for; `accept` joins the site. */
+  action: z.enum(['preview', 'accept']),
+});
+
+/**
+ * `POST /api/v1/auth/site-invite` — public. Consumes the consent link an
+ * existing account gets when a site invites it
+ * ({@link import('../services/auth/site-join')}). The account is not added to
+ * the site until its owner opens the link and confirms: `preview` returns the
+ * site name and the invited address for the Studio page to show, `accept`
+ * creates the membership with the role the inviter picked (dropped if that
+ * role no longer belongs to the site).
+ *
+ * Holding the link proves control of the mailbox, as for every other emailed
+ * link. Accepting twice is a no-op; a removal from the site recorded after the
+ * link was minted voids it, so a removed member cannot rejoin with an old link.
+ */
+authRouter.post('/site-invite', async (c) => {
+  const db = c.get('db');
+  const ip = extractClientIp(c);
+  const userAgent = c.req.header('user-agent') ?? null;
+
+  const rate = await checkAuthFlowRate(c.get('runtime'), 'site-invite-rate', c.get('siteId'), ip, TOKEN_CONSUME_RATE_LIMIT);
+  if (!rate.allowed) {
+    return rateLimitedResponse(c, rate.retryAfterSeconds, 'Too many requests. Please try again later.');
+  }
+
+  const jwtSecret = c.env.JWT_SECRET || process.env.JWT_SECRET;
+  if (!jwtSecret) {
+    return c.json(
+      { errors: [{ code: 'AUTH_NOT_CONFIGURED', message: 'JWT_SECRET configuration missing.' }] },
+      500,
+    );
+  }
+
+  const read = await readJsonBody(c, siteInviteSchema);
+  if (!read.ok) return read.res;
+  const input = read.data;
+
+  const invalid = () =>
+    c.json(
+      {
+        errors: [
+          {
+            code: 'INVALID_TOKEN',
+            message: 'This invitation link is invalid or expired. Ask for a new invitation.',
+          },
+        ],
+      },
+      400,
+    );
+
+  const claims = await verifySiteJoinToken(input.token, jwtSecret);
+  if (!claims) return invalid();
+
+  const [account] = await db
+    .select({ id: users.id, address: users.email, status: users.status })
+    .from(users)
+    .where(eq(users.id, claims.userId))
+    .limit(1);
+  if (!account || account.status === 'deleted') return invalid();
+  const [site] = await db
+    .select({ id: sites.id, title: sites.displayTitle })
+    .from(sites)
+    .where(eq(sites.id, claims.siteId))
+    .limit(1);
+  if (!site) return invalid();
+
+  const [removal] = await db
+    .select({ removedAt: userSiteRemovals.removedAt })
+    .from(userSiteRemovals)
+    .where(and(eq(userSiteRemovals.siteId, site.id), eq(userSiteRemovals.userId, account.id)))
+    .limit(1);
+  if (removal && removal.removedAt.getTime() >= claims.issuedAt * 1000) return invalid();
+
+  if (input.action === 'preview') {
+    return c.json({ data: { siteName: site.title ?? null, email: account.address } });
+  }
+
+  const roleId = claims.roleId && (await roleBelongsToSite(db, site.id, claims.roleId)) ? claims.roleId : null;
+  let joined: boolean;
+  try {
+    const rows = await db
+      .insert(userSites)
+      .values({ userId: account.id, siteId: site.id, roleId })
+      .onConflictDoNothing({ target: [userSites.userId, userSites.siteId] })
+      .returning({ userId: userSites.userId });
+    joined = rows.length > 0;
+  } catch (err) {
+    if (!isEmailIdentityConflict(err)) throw err;
+    return c.json(
+      { errors: [{ code: 'EMAIL_IDENTITY_CONFLICT', message: 'This mailbox is already a member of this site under another address.' }] },
+      409,
+    );
+  }
+
+  if (joined) {
+    // The link's site, not the request's: the account filter (#1183) keys by it.
+    await noteSiteMembers(
+      { db, runtime: c.get('runtime'), env: c.env as unknown as AccountFilterEnv },
+      site.id,
+      [account.id],
+    );
+    await bumpPermissionVersion(c, site.id);
+    await new AuditLogger({ db, siteId: site.id }).write({
+      event: 'site_invite_accepted',
+      actorEmail: account.address,
+      ip,
+      userAgent,
+      requestId: c.get('requestId') ?? null,
+      metadata: { userId: account.id, siteId: site.id, roleId },
+    });
+  }
+
+  const [state] = await db
+    .select({ adminPath: systemState.adminPath })
+    .from(systemState)
+    .where(eq(systemState.id, 'singleton'))
+    .limit(1);
+
+  return c.json({ data: { status: joined ? 'joined' : 'already_member', siteName: site.title ?? null, adminPath: state?.adminPath ?? null } });
+});
 
 // Login Guard middleware (admin-setup-wizard task 6.1; Req 7.3, 8.3;
 // design §6.2). Mounted on `/login` only — the rate-limit and account

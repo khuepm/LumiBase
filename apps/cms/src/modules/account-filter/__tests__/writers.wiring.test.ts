@@ -16,10 +16,9 @@ const WRITERS: Record<string, string[] | 'new-site'> = {
   'modules/members/portal.ts': ['modules/members/portal-routes.ts'],
   'modules/social-auth/identity-service.ts': ['modules/social-auth/routes.ts'],
   'services/site-membership-removal.ts': ['modules/external-auth/adapter.ts', 'modules/social-auth/routes.ts'],
-  'services/access-import.ts': ['routes/access.ts'],
   'routes/auth.ts': ['routes/auth.ts'],
-  'routes/roles.ts': ['routes/roles.ts'],
-  'routes/scim.ts': ['routes/scim.ts'],
+  // Role assignment, access import and SCIM Groups only touch existing
+  // members: joining a site needs the owner's consent (GHSA-hvhg-5rfv-j5f5).
   // A site being created has no filter yet; its first build reads these rows.
   'modules/setup/service.ts': 'new-site',
   'services/site-provisioning.ts': 'new-site',

@@ -648,10 +648,11 @@ async function replaceBindings(
     const roleId = roleIds.get(binding.role);
     if (!roleId) continue;
     if (binding.primary) {
-      await db.insert(userSites).values({ userId: binding.userId, siteId, roleId }).onConflictDoUpdate({
-        target: [userSites.userId, userSites.siteId],
-        set: { roleId },
-      });
+      // Only re-points an existing member's role. An import never creates a
+      // membership: the manifest names accounts by id, and putting an account
+      // into a site needs its owner's consent (`POST /users/invite`).
+      await db.update(userSites).set({ roleId })
+        .where(and(eq(userSites.userId, binding.userId), eq(userSites.siteId, siteId)));
     } else {
       await db.insert(userRoles).values({ userId: binding.userId, siteId, roleId }).onConflictDoNothing();
     }

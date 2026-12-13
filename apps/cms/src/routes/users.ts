@@ -11,7 +11,7 @@ import { emitAuthEvent } from '../services/auth/auth-events';
 import { readUserMetadata, userMetadataPatchSchema, writeUserMetadata } from '../services/auth/user-metadata';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import { sendTeammateInvite } from '../modules/email/invite';
-import { inviteAcceptUrl } from '../modules/email-identity/invite-link';
+import { inviteAcceptUrl, siteJoinUrl } from '../modules/email-identity/invite-link';
 import {
   grantSubscriberRead,
   revokeSubscriberRead,
@@ -241,7 +241,12 @@ usersRouter.post('/invite', async (c) => {
   }
 
   // #794: identity-aware, case-insensitive lookup + atomic membership bind.
-  const invited = await inviteUserToSite(db, { siteId, email: input.email, roleId: input.roleId });
+  const invited = await inviteUserToSite(db, {
+    siteId,
+    email: input.email,
+    roleId: input.roleId,
+    systemDb: systemDbFor(c),
+  });
   if (!invited.ok) {
     return c.json({
       errors: [{
@@ -250,8 +255,10 @@ usersRouter.post('/invite', async (c) => {
       }],
     }, 409);
   }
-  await noteRequestMembers(c, [invited.user.id]);
-  await bumpPermissionVersion(c, siteId);
+  if (invited.bound) {
+    await noteRequestMembers(c, [invited.user.id]);
+    await bumpPermissionVersion(c, siteId);
+  }
   if (invited.created) emitAuthEvent(c, { type: 'user.created', userId: invited.user.id, method: 'invite' });
 
   // Best-effort invite email — sent AFTER the binding so a mail failure can't
@@ -259,22 +266,36 @@ usersRouter.post('/invite', async (c) => {
   // never throws, so a fire-and-forget on Node is safe too.
   // A pending invitee gets an accept link that sets their first password;
   // re-inviting them mints a fresh one (the old link expires on its own).
-  const acceptUrl = await inviteAcceptUrl({
-    db,
+  // An existing account that is not in the site yet was not bound: its owner
+  // gets a join link instead, and joins only by accepting it.
+  const link = {
     env: c.env,
     requestUrl: c.req.url,
     origin: c.req.header('origin'),
     siteId,
     userId: invited.user.id,
-  });
-  const inviteEmail = sendTeammateInvite({
-    db,
-    siteId,
-    env: c.env,
-    email: input.email,
-    invitedBy: c.get('auth')?.email ?? undefined,
-    acceptUrl,
-  });
+  };
+  // Mail goes to the account's stored address, never the one typed: under the
+  // `root` identity mode the typed alias may be a different mailbox.
+  const accept = invited.bound ? await inviteAcceptUrl({ ...link, db, systemDb: systemDbFor(c) }) : null;
+  const inviteEmail = invited.bound
+    ? sendTeammateInvite({
+        db,
+        siteId,
+        env: c.env,
+        email: invited.mailTo,
+        invitedBy: c.get('auth')?.email ?? undefined,
+        acceptUrl: accept?.url ?? null,
+        builtInOnly: accept?.builtInOnly ?? false,
+      })
+    : sendTeammateInvite({
+        db,
+        siteId,
+        env: c.env,
+        email: invited.mailTo,
+        invitedBy: c.get('auth')?.email ?? undefined,
+        joinUrl: await siteJoinUrl({ ...link, roleId: input.roleId ?? null }),
+      });
   runDetached(c, inviteEmail);
 
   return c.json({ data: invited.user });

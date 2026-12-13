@@ -35,7 +35,7 @@ import { emailLookup } from '../email-identity/service';
 import { inviteAcceptUrl } from '../email-identity/invite-link';
 import { sendTeammateInvite } from '../email/invite';
 import { DEFAULT_SITE_ID } from './site-constants';
-import { withSystemDb } from '../../middleware/db';
+import { systemDbFor, withSystemDb } from '../../middleware/db';
 import { consumeRateLimit } from '../../middleware/rate-limit-helper';
 import {
   SetupService,
@@ -462,15 +462,24 @@ async function sendSetupInvites(c: Context<AppEnv>, emails: readonly string[], i
       const { where } = await emailLookup(db, email, DEFAULT_IDENTITY_POOL_ID);
       const [user] = await db.select({ id: users.id, email: users.email }).from(users).where(where).limit(1);
       if (!user) continue;
-      const acceptUrl = await inviteAcceptUrl({
+      const accept = await inviteAcceptUrl({
         db,
+        systemDb: systemDbFor(c),
         env: c.env,
         requestUrl: c.req.url,
         origin: c.req.header('origin'),
         siteId: DEFAULT_SITE_ID,
         userId: user.id,
       });
-      await sendTeammateInvite({ db, siteId: DEFAULT_SITE_ID, env: c.env, email: user.email, invitedBy, acceptUrl });
+      await sendTeammateInvite({
+        db,
+        siteId: DEFAULT_SITE_ID,
+        env: c.env,
+        email: user.email,
+        invitedBy,
+        acceptUrl: accept?.url ?? null,
+        builtInOnly: accept?.builtInOnly ?? false,
+      });
     } catch {
       // Best-effort: one failed mail must not stop the others.
     }

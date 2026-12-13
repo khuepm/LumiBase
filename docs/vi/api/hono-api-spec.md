@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 87
-lastUpdated: 2026-12-13T13:47:57.834Z
+version: 88
+lastUpdated: 2026-12-13T14:16:33.520Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e6453f6aab56211c
+sourceHash: 50ce94ba30585fb9
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T13:47:57.834Z
-codeVerifiedHash: e6453f6aab56211c
-codeVerifiedClaims: 894
+codeVerified: 2026-12-13T14:16:33.520Z
+codeVerifiedHash: 50ce94ba30585fb9
+codeVerifiedClaims: 898
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -177,6 +177,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `POST` | `/api/v1/auth/forgot-password` | public | Gửi email link đặt lại mật khẩu cho tài khoản có quyền truy cập site này (generic 202, giới hạn tốc độ) |
 | `POST` | `/api/v1/auth/reset-password` | public | Sử dụng token đặt lại, thiết lập mật khẩu mới, thu hồi các refresh token trên mọi site |
 | `POST` | `/api/v1/auth/accept-invite` | public | Đặt mật khẩu đầu tiên cho đồng đội được mời từ link trong email mời và kích hoạt tài khoản (dùng một lần) |
+| `POST` | `/api/v1/auth/site-invite` | public | Xem trước hoặc chấp nhận link tham gia mà một tài khoản đã có nhận được khi một site mời nó; chỉ `accept` mới thêm membership |
 | `POST` | `/api/v1/auth/refresh` | public | Xoay vòng (rotate) refresh token (cookie hoặc body) → access JWT mới + refresh token mới |
 | `POST` | `/api/v1/auth/logout` | public | Thu hồi họ (family) refresh token được xuất trình + xóa cookie |
 | `GET` | `/.well-known/jwks.json` | public | Khoá công khai (JWK Set) để kiểm token phiên ES256; `404` khi chưa cấu hình khoá ký — xem [Khoá ký token](../operations/token-signing-keys.md) |
@@ -442,22 +443,33 @@ Mỗi thay đổi được áp dụng đều ghi một audit event (`email_ident
   đăng ký chưa xác minh) trả `409 INVITEE_EMAIL_UNVERIFIED` và không được gắn.
   Quy tắc này cũng áp dụng cho `POST /api/v1/orgs/:orgId/members` khi mời bằng
   `email`.
-- SCIM `POST /scim/v2/Users` liên kết một tài khoản chỉ thuộc các site khác
-  vào site của token và trả như một lần tạo mới (`201`) chỉ khi hộp thư của
-  tài khoản đã được chứng minh, theo cùng quy tắc với lời mời (#856, #912). Mọi
-  kết quả khớp khác trả một `409` chung với `scimType: "uniqueness"` và không
-  gắn gì: tài khoản đã ở site này, xung đột trên site strict, hoặc tài khoản
-  có hộp thư chưa được chứng minh (tài khoản SSO JIT hoặc SCIM từ IdP khác,
-  hoặc tài khoản tự đăng ký chưa xác minh). Body giống nhau trong mọi trường
-  hợp này, nên không cho biết tài khoản tồn tại trên site khác.
-  `userName` được trim; giá trị không phải một token `local@domain` duy nhất
-  trả `400` với `scimType: "invalidValue"`.
-- SCIM `PUT`, `PATCH` và `DELETE /scim/v2/Users/:id` trên một tài khoản đồng
-  thời là thành viên của site khác không thay đổi chính tài khoản đó. Thay đổi
-  `userName` và tên bị bỏ qua, và response trả về giá trị đang lưu.
-  `active: false` và `DELETE` gỡ tư cách thành viên của tài khoản ở site của
-  token và giữ tài khoản hoạt động trên các site khác. Tài khoản chỉ thuộc
-  site của token vẫn được cập nhật và tạm ngưng như trước.
+  Một tài khoản đã chứng minh hộp thư nhưng chưa ở trong site vẫn không được
+  lời mời gắn vào: chủ tài khoản được gửi email một link tham gia và chỉ được
+  thêm khi chấp nhận nó (`POST /api/v1/auth/site-invite`). Chỉ thành viên hiện
+  có, và lời mời đang chờ không vươn ra ngoài site (không có membership ở site
+  khác, không là thành viên organization), mới được gắn trực tiếp; lời mời
+  đang chờ của site khác cũng nhận link tham gia. Email mời gửi tới địa chỉ
+  đang lưu của tài khoản, không bao giờ tới alias được gõ.
+- SCIM `POST /scim/v2/Users` chỉ tạo tài khoản mới. Một địa chỉ resolve tới
+  bất kỳ tài khoản nào đã có trả một `409` chung với `scimType: "uniqueness"`
+  và không gắn gì: tài khoản đã ở site này, tài khoản của site khác (đã chứng
+  minh hộp thư hay chưa), hoặc xung đột trên site strict. Token SCIM không bao
+  giờ đưa một tài khoản đã có vào site của nó: chủ tài khoản chỉ tham gia khi
+  chấp nhận link tham gia. `409` cho một địa chỉ mà site không liệt kê được có
+  cho biết một tài khoản tồn tại ở nơi khác; chỉ quản trị viên site mới tạo
+  được token SCIM. `userName` được trim; giá trị không phải một token
+  `local@domain` duy nhất trả `400` với `scimType: "invalidValue"`.
+- SCIM `POST /scim/v2/Groups` chỉ nhóm người dùng của site của token. Một
+  `members[].value` không phải người dùng đó trả `400` với
+  `scimType: "invalidValue"` và không tạo gì; group không bao giờ thêm
+  membership của site.
+- SCIM `PUT`, `PATCH` và `DELETE /scim/v2/Users/:id` trên một tài khoản vươn ra
+  ngoài site của token (thành viên site khác, thành viên organization, hoặc
+  bootstrap admin) không thay đổi chính tài khoản đó. Thay đổi `userName` và
+  tên bị bỏ qua, và response trả về giá trị đang lưu. `active: false` và
+  `DELETE` gỡ tư cách thành viên của tài khoản ở site của token và giữ tài
+  khoản hoạt động. Tài khoản chỉ thuộc site của token vẫn được cập nhật và tạm
+  ngưng như trước.
 - `POST /api/v1/admin/security/unlock-user`, `/admin/security/recover` và
   `/admin/security/forgot-path` resolve tài khoản theo mode của instance giống
   như login.

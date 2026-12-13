@@ -146,7 +146,8 @@ async function handleMcp(c: Context<AppEnv>) {
     itemService,
     externalTools,
     accessService: new AccessService({
-      db, siteId, userId: auth.userId ?? null, cache: runtime.cache, onMember: (userId) => noteRequestMembers(c, [userId]),
+      db, systemDb: systemDbFor(c), siteId, userId: auth.userId ?? null, cache: runtime.cache,
+      onMember: (userId) => noteRequestMembers(c, [userId]),
     }),
     intentService: new IntentService({ db, siteId, userId: auth.userId ?? null, llm }),
     configService: new ConfigService({ db, siteId, environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined) }),

@@ -1,11 +1,11 @@
 ---
-version: 88
-lastUpdated: 2026-12-13T13:47:57.834Z
+version: 89
+lastUpdated: 2026-12-13T14:16:33.520Z
 sourceLang: en
-contentHash: e6453f6aab56211c
-codeVerified: 2026-12-13T13:47:57.834Z
-codeVerifiedHash: e6453f6aab56211c
-codeVerifiedClaims: 894
+contentHash: 50ce94ba30585fb9
+codeVerified: 2026-12-13T14:16:33.520Z
+codeVerifiedHash: 50ce94ba30585fb9
+codeVerifiedClaims: 898
 ---
 
 # Hono API Specification — LumiBase
@@ -199,6 +199,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `POST` | `/api/v1/auth/forgot-password` | public | Email a password-reset link to an account with access to this site (generic 202, rate-limited) |
 | `POST` | `/api/v1/auth/reset-password` | public | Consume a reset token, set new password, revoke refresh tokens on every site |
 | `POST` | `/api/v1/auth/accept-invite` | public | Set an invited teammate's first password from the invite link and activate the account (single use) |
+| `POST` | `/api/v1/auth/site-invite` | public | Preview or accept the join link an existing account gets when a site invites it; only `accept` adds the membership |
 | `POST` | `/api/v1/auth/refresh` | public | Rotate the refresh token (cookie or body) → fresh access JWT + new refresh token |
 | `POST` | `/api/v1/auth/logout` | public | Revoke the presented refresh token's family + clear the cookie |
 | `GET` | `/.well-known/jwks.json` | public | Public keys (JWK Set) for verifying ES256 session tokens; `404` when no signing key is configured — see [Token signing keys](../operations/token-signing-keys.md) |
@@ -478,22 +479,33 @@ Every applied change writes an audit event (`email_identity_mode_changed` /
   or SCIM account whose email came from the IdP, or a self-registration that
   never verified) answers `409 INVITEE_EMAIL_UNVERIFIED` and is not bound. The
   same rule applies to `POST /api/v1/orgs/:orgId/members` invited by `email`.
-- SCIM `POST /scim/v2/Users` links an account that belongs only to other
-  sites to the token's site and answers it as a create (`201`) only when the
-  account's mailbox is proven, by the same rule as invites (#856, #912). Every
-  other match answers one generic `409` with `scimType: "uniqueness"` and binds
-  nothing: an account already in this site, a strict-site collision, or an
-  account whose mailbox is unproven (an SSO JIT or SCIM account from another
-  IdP, or an unverified self-registration). The body is the same in all these
-  cases, so it does not say that the account exists on another site.
-  `userName` is trimmed; a value that is not a single `local@domain` token
-  answers `400` with `scimType: "invalidValue"`.
-- SCIM `PUT`, `PATCH` and `DELETE /scim/v2/Users/:id` on an account that is
-  also a member of another site do not change the account itself. `userName`
-  and name changes are ignored, and the response returns the stored values.
-  `active: false` and `DELETE` remove the account's membership of the token's
-  site and leave it active on its other sites. An account that belongs only to
-  the token's site is updated and suspended as before.
+  A proven account that is not in the site yet is still not bound by the
+  invite: its owner is emailed a join link and is added only on accepting it
+  (`POST /api/v1/auth/site-invite`). Only an existing member, and a pending
+  invitation that reaches nothing beyond the site (no other site's
+  membership, no organization membership), are bound directly; a pending
+  invitation from another site gets a join link too. Invite mail goes to the
+  account's stored address, never the alias typed.
+- SCIM `POST /scim/v2/Users` only creates new accounts. An address that
+  resolves to any existing account answers one generic `409` with
+  `scimType: "uniqueness"` and binds nothing: an account already in this site,
+  an account of another site (proven or not), or a strict-site collision. A
+  SCIM token never puts an existing account into its site: its owner joins
+  only by accepting a join link. The `409` for an address the site cannot list
+  does say that an account exists elsewhere; only a site administrator can
+  mint a SCIM token. `userName` is trimmed; a value that is not a single
+  `local@domain` token answers `400` with `scimType: "invalidValue"`.
+- SCIM `POST /scim/v2/Groups` only groups users of the token's site. A
+  `members[].value` that is not one answers `400` with
+  `scimType: "invalidValue"`, and nothing is created; the group never adds a
+  site membership.
+- SCIM `PUT`, `PATCH` and `DELETE /scim/v2/Users/:id` on an account that
+  reaches beyond the token's site (a member of another site, an organization
+  member, or the bootstrap admin) do not change the account itself.
+  `userName` and name changes are ignored, and the response returns the
+  stored values. `active: false` and `DELETE` remove the account's membership
+  of the token's site and leave the account active. An account that belongs
+  only to the token's site is updated and suspended as before.
 - `POST /api/v1/admin/security/unlock-user`, `/admin/security/recover` and
   `/admin/security/forgot-path` resolve the account under the instance mode in
   the same way as login.

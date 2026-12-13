@@ -147,6 +147,7 @@ describe('routes that hand out a session', () => {
       'services/auth/mfa-challenge.ts',
       'services/auth/password-reset.ts',
       'services/auth/invite-accept.ts',
+      'services/auth/site-join.ts',
       'services/auth/email-verification.ts',
       'services/files/upload-token.ts',
       'services/preview-service.ts',

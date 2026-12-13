@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
+import { setRuntimeApiBaseUrl } from '@/lib/api-base';
 import { AcceptInvitePage } from '../accept-invite-page';
 
 /** Invited teammates set their first password from the invite email link. */
@@ -17,6 +18,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  setRuntimeApiBaseUrl(null);
 });
 
 describe('AcceptInvitePage', () => {
@@ -80,5 +82,67 @@ describe('AcceptInvitePage', () => {
     render(<AcceptInvitePage />);
     expect(screen.getByRole('alert').textContent).toMatch(/incomplete/);
     expect(screen.queryByRole('button', { name: /Activate account/ })).toBeNull();
+  });
+
+  it('calls the configured API origin on a split-origin deployment', async () => {
+    setRuntimeApiBaseUrl('https://api.example.test');
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ data: { status: 'accepted', adminPath: null } }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<AcceptInvitePage />);
+    fill('Password', 'Correct-Horse-Battery-9');
+    fill('Confirm password', 'Correct-Horse-Battery-9');
+    fireEvent.click(screen.getByRole('button', { name: /Activate account/ }));
+
+    await screen.findByRole('link', { name: /Go to sign in/ });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://api.example.test/api/v1/auth/accept-invite');
+  });
+});
+
+describe('AcceptInvitePage — join a site (existing account)', () => {
+  beforeEach(() => {
+    window.history.replaceState({}, '', '/accept-invite?mode=join&token=join-1');
+  });
+
+  function respond(...bodies: Array<[unknown, number]>) {
+    const fetchMock = vi.fn();
+    for (const [body, status] of bodies) {
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(body), { status }));
+    }
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  it('previews on load and joins only when the owner confirms', async () => {
+    const fetchMock = respond(
+      [{ data: { siteName: 'Acme Docs', email: 'owner@example.test' } }, 200],
+      [{ data: { status: 'joined', siteName: 'Acme Docs', adminPath: '/lumi-abc123' } }, 200],
+    );
+
+    render(<AcceptInvitePage />);
+    const button = await screen.findByRole('button', { name: /Join Acme Docs/ });
+    expect(screen.queryByLabelText('Password')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)).toEqual({
+      token: 'join-1',
+      action: 'preview',
+    });
+
+    fireEvent.click(button);
+    const link = await screen.findByRole('link', { name: /Go to sign in/ });
+    expect(link.getAttribute('href')).toBe('/lumi-abc123/login');
+    const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe('/api/v1/auth/site-invite');
+    expect(JSON.parse(init.body as string)).toEqual({ token: 'join-1', action: 'accept' });
+  });
+
+  it('shows the server message for an invalid link and offers no join button', async () => {
+    respond([{ errors: [{ code: 'INVALID_TOKEN', message: 'This invitation link is invalid or expired.' }] }, 400]);
+
+    render(<AcceptInvitePage />);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/invalid or expired/);
+    expect(screen.queryByRole('button')).toBeNull();
   });
 });

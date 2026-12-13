@@ -1,11 +1,11 @@
 ---
-version: 35
-lastUpdated: 2026-12-13T13:48:06.070Z
+version: 36
+lastUpdated: 2026-12-13T14:16:36.465Z
 sourceLang: en
-contentHash: 2a668baa333f5e17
-codeVerified: 2026-12-13T13:48:06.070Z
-codeVerifiedHash: 2a668baa333f5e17
-codeVerifiedClaims: 200
+contentHash: 6538b4eaf6e5ecef
+codeVerified: 2026-12-13T14:16:36.465Z
+codeVerifiedHash: 6538b4eaf6e5ecef
+codeVerifiedClaims: 204
 ---
 
 # User Management Best Practices
@@ -147,9 +147,9 @@ succeeds. Both accept `dryRun: true`, and every applied change is audit-logged.
 - **A refused membership is an error, never a silent success.** Every
   `user_sites` writer names `(user_id, site_id)` as its conflict target, so
   "already a member" stays a no-op while an alias of an existing member of a
-  strict site surfaces: SCIM `POST /Groups` answers `409` with
-  `scimType: "uniqueness"` and creates nothing, and setup answers
-  `409 EMAIL_IDENTITY_CONFLICT`.
+  strict site surfaces: setup answers `409 EMAIL_IDENTITY_CONFLICT`. (SCIM
+  `POST /Groups` no longer writes memberships at all: every member must
+  already be a user of the token's site, or it answers `400 invalidValue`.)
 - **SSO JIT never links by email.** An external-JWT login whose email claim
   collides with another account (an alias under `root`, or an alias of a member
   of a strict site) is rejected with `403` — the server log and the
@@ -357,6 +357,7 @@ Visitor (Next.js)            CMS                              Email
 | `POST /api/v1/auth/forgot-password` | public | Body `{email}`. Per-IP rate-limited. Generic `202` (no enumeration); emails a reset link only for an active, password-based account with access to the requesting site (same rules as `/login`). See [Who carries the reset link](#who-carries-the-reset-link). |
 | `POST /api/v1/auth/reset-password` | public | Body `{token,password}`. Consumes a stateless `password-reset` token (1h TTL), checks site access again, sets the new password hash, and revokes all refresh tokens on every site. |
 | `POST /api/v1/auth/accept-invite` | public | Body `{token,password,firstName?,lastName?}`. Consumes the `invite-accept` token from an invite email (7-day TTL), sets the first password and flips a pending invitee `invited`→`active` in one conditional update (single use). Never matches a self-registration or an active account. Returns the admin path so the Studio can link to sign-in. |
+| `POST /api/v1/auth/site-invite` | public | Body `{token,action}` with `action` `preview` or `accept`. Consumes the `site-join` token (7-day TTL) an existing account gets when a site invites it. `preview` returns `{siteName,email}` and changes nothing; `accept` adds the account to the site with the invited role (dropped if it no longer belongs to the site). Accepting again is a no-op; a removal from the site recorded after the link was minted voids it. |
 | `POST /api/v1/auth/refresh` | public | Rotates the presented refresh token (cookie or body `{refreshToken}`) → fresh access JWT + rotated refresh token. Reuse of a revoked token revokes the whole family. |
 | `POST /api/v1/auth/logout` | public | Revokes the presented refresh token's family and clears the cookie. Idempotent. |
 
@@ -869,7 +870,34 @@ is built from the inviting request's `Origin` only when that origin is already
 trusted (same origin as the API, `LUMIBASE_PUBLIC_URL`, or
 `CORS_ALLOWED_ORIGINS`); otherwise the email has no link. It expires after 7
 days; inviting the same address again sends a fresh one. Teammates invited in
-the Setup Wizard get the same email once setup completes. Enforce TFA on admin roles via a policy
+the Setup Wizard get the same email once setup completes.
+
+An address that already belongs to an account outside the site is **not**
+added on the inviter's word: accounts are instance-wide, so that would let any
+site administrator put someone else's account into their site. The owner gets
+the built-in message (never the site's `teammate_invite` template) with a link
+to `/accept-invite?mode=join&token=…`, which names the site and adds them only
+when they confirm (`POST /api/v1/auth/site-invite`). Until then the invite
+response carries only the account id and the address typed, and the account
+does not appear in the site's members. The AI `inviteUser` skill cannot send
+that link and refuses such an address with `CONSENT_REQUIRED`. The same holds
+for a pending invitation from **another** site: a placeholder is bound
+directly only while it reaches nothing beyond the inviting site (no other
+site's membership, no organization membership). Invite mail always goes to
+the account's stored address, never the alias the inviter typed (under the
+`root` identity mode those can be different mailboxes).
+
+The site's `teammate_invite` template is edited by the site administrator, so
+a set-password link may pass through it only while the account belongs to
+that site alone. For an account that reaches beyond the site, the link goes
+out in the built-in message only, and `POST /api/v1/auth/accept-invite`
+refuses a link minted while the account was site-only once it reaches beyond
+the site (ask for a new invitation). SCIM follows the same consent rule:
+`POST /Users` never binds an existing account, `POST /Groups` only groups the
+site's own users, and `PUT`/`PATCH`/`DELETE` never rewrite an account that
+reaches beyond the site.
+`POST /api/v1/roles/:id/users` and an access import only change the role of
+someone already in the site; neither creates a membership. Enforce TFA on admin roles via a policy
 with `enforceTfa: true` (`withStudioAccess` then requires a TFA-verified
 session on every route, not only in Studio — see §4f).
 
