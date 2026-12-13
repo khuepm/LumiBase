@@ -1104,7 +1104,7 @@ authRouter.post('/forgot-password', async (c) => {
           runDetached(c, sendInstancePasswordResetEmail({ env: c.env, email: user.email, resetUrl }));
         } else {
           // Fail closed: never fall back to the site's URL for this account.
-          console.warn('[auth] password reset not sent: set LUMIBASE_PUBLIC_URL to reset multi-site accounts', {
+          console.warn('[auth] password reset not sent: set LUMIBASE_STUDIO_URL to reset multi-site accounts', {
             requestId: c.get('requestId') ?? null,
             userId: user.id,
           });

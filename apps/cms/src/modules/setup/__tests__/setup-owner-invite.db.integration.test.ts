@@ -58,9 +58,12 @@ async function userIdFor(db: Database, email: string): Promise<string> {
 describe.skipIf(!hasDbIntegrationUrl)('setup — Owner invites (Postgres)', () => {
   let db: Database;
 
+  // Leave lumibase_organizations alone: migration 0024 seeds the `default` org
+  // once, setup reuses it, and later suites in this shared database need it.
+  // Memberships still go, through the cascade from lumibase_users.
   const reset = async (): Promise<void> => {
     await db.execute(
-      sql`TRUNCATE TABLE lumibase_admin_backup_codes, lumibase_audit_log, lumibase_system_state, lumibase_users, lumibase_sites, lumibase_organizations RESTART IDENTITY CASCADE`,
+      sql`TRUNCATE TABLE lumibase_admin_backup_codes, lumibase_audit_log, lumibase_system_state, lumibase_users, lumibase_sites RESTART IDENTITY CASCADE`,
     );
   };
 

@@ -1,0 +1,17 @@
+{
+  "intentComposer": {
+    "collections": {
+      "loading": "Đang tải collection…",
+      "failed": "Không tải được danh sách collection. Hãy nhập tên collection hoặc thử lại.",
+      "empty": "Site này chưa có collection nào. Intent cần một collection.",
+      "noPermission": "Site này chưa có collection nào và vai trò của bạn không được tạo collection. Hãy nhờ quản trị viên tạo giúp hoặc cấp quyền schema cho bạn.",
+      "permissionFailed": "Site này chưa có collection nào và không kiểm tra được quyền của bạn.",
+      "create": "Tạo collection",
+      "retry": "Thử lại"
+    },
+    "createPanel": {
+      "reason": "Intent cần một collection mà site này chưa có. Hãy tạo một collection để tiếp tục.",
+      "close": "Đóng phần tạo collection"
+    }
+  }
+}

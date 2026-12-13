@@ -1,10 +1,15 @@
+import type { CollectionResource } from '@lumibase/sdk';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Braces, Plus, Sparkles, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { FillIcon } from '@/components/fill-icon';
 import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { PERMISSIONS_QUERY_KEY } from '@/lib/me-queries';
+import { canManageSchema, usePermissions } from '@/lib/use-permissions';
+import { CreateCollectionPanel } from '../data-model/create-collection-panel';
 import { missionControlApi } from './api';
+import { useMissionControlT } from './mission-control-i18n';
 
 /**
  * Intent composer v2 (content-os-ui task 12; Req 11.1-11.6) — the primary
@@ -216,8 +221,70 @@ function RuleCard({
   );
 }
 
+/** Shared with the data-model pages, so a collection created there shows up here. */
+const COLLECTIONS_KEY = ['collections'] as const;
+
+/** Whether this user can create the site's first collection. */
+type CreateAccess = 'checking' | 'allowed' | 'denied' | 'failed';
+
+/** Replaces the collection picker on a site that has nothing to pick. */
+function NoCollectionsNotice({
+  access,
+  onCreate,
+  onRetry,
+  createButtonRef,
+}: {
+  access: CreateAccess;
+  onCreate: () => void;
+  onRetry: () => void;
+  createButtonRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const t = useMissionControlT();
+  const message = {
+    checking: 'intentComposer.collections.loading',
+    allowed: 'intentComposer.collections.empty',
+    denied: 'intentComposer.collections.noPermission',
+    failed: 'intentComposer.collections.permissionFailed',
+  }[access];
+  return (
+    <div role="status" className="rounded-md border border-dashed p-2 text-xs text-muted-foreground">
+      <p>{t(message)}</p>
+      {access === 'allowed' && (
+        <button
+          ref={createButtonRef}
+          type="button"
+          onClick={onCreate}
+          className="mt-2 inline-flex items-center gap-1 rounded-md border bg-background px-2 py-1 text-xs font-medium text-foreground hover:bg-muted"
+        >
+          <Plus className="h-3 w-3" /> {t('intentComposer.collections.create')}
+        </button>
+      )}
+      {access === 'failed' && (
+        <button type="button" onClick={onRetry} className="mt-2 rounded-md border px-2 py-1 text-xs hover:bg-muted">
+          {t('intentComposer.collections.retry')}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Fills a blank `collection` in the raw JSON; anything already there is kept. */
+function withCollection(rawJson: string, collection: string): string {
+  try {
+    const parsed: unknown = JSON.parse(rawJson);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return rawJson;
+    if ((parsed as Record<string, unknown>).collection) return rawJson;
+    return JSON.stringify({ ...parsed, collection }, null, 2);
+  } catch {
+    return rawJson;
+  }
+}
+
 export function IntentComposer({ onClose }: { onClose: () => void }) {
   const queryClient = useQueryClient();
+  const t = useMissionControlT();
+  const titleId = useId();
+  const collectionLabelId = useId();
   const [description, setDescription] = useState('');
   const [collection, setCollection] = useState('');
   const [name, setName] = useState('');
@@ -231,10 +298,78 @@ export function IntentComposer({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
 
   const collectionsQuery = useQuery({
-    queryKey: ['mc-collections'],
+    queryKey: COLLECTIONS_KEY,
     queryFn: async () => (await getApiClient().schema.listCollections()).data,
     retry: false,
   });
+  const collections = collectionsQuery.data;
+  // Empty means "nothing to pick": the API lists exactly the site's own
+  // collections (system tables are never in it), and so does the picker.
+  const isEmpty = collections?.length === 0;
+
+  const { bundle, isLoading: permissionsLoading } = usePermissions();
+  const createAccess: CreateAccess = bundle
+    ? canManageSchema(bundle, 'create')
+      ? 'allowed'
+      : 'denied'
+    : permissionsLoading
+      ? 'checking'
+      : 'failed';
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const autoOpened = useRef(false);
+  const focusAfterCreate = useRef<'created' | 'dismissed' | null>(null);
+  const selectRef = useRef<HTMLSelectElement>(null);
+  const rawRef = useRef<HTMLTextAreaElement>(null);
+  const createButtonRef = useRef<HTMLButtonElement>(null);
+
+  // An intent cannot exist without a collection, so a site with none starts
+  // there. Once only: after a dismissal the user reopens it from the notice.
+  // `isFetching` skips a cached empty list that is being refreshed.
+  const shouldAutoOpen =
+    isEmpty && !collectionsQuery.isFetching && createAccess === 'allowed' && !rawMode;
+  useEffect(() => {
+    if (!shouldAutoOpen || autoOpened.current) return;
+    autoOpened.current = true;
+    setCreateOpen(true);
+  }, [shouldAutoOpen]);
+
+  // Runs on every render until its target exists: the picker only appears once
+  // the new collection has reached the query cache.
+  useEffect(() => {
+    if (createOpen || !focusAfterCreate.current) return;
+    const target =
+      focusAfterCreate.current === 'dismissed'
+        ? createButtonRef.current
+        : rawMode
+          ? rawRef.current
+          : selectRef.current;
+    if (!target) return;
+    focusAfterCreate.current = null;
+    target.focus();
+  });
+
+  const openCreate = () => {
+    autoOpened.current = true;
+    setCreateOpen(true);
+  };
+
+  const dismissCreate = () => {
+    focusAfterCreate.current = 'dismissed';
+    setCreateOpen(false);
+  };
+
+  const onCollectionCreated = (created: CollectionResource) => {
+    // Listed at once so the preselected value has an option; the refetch the
+    // wizard triggered then brings the server's list.
+    queryClient.setQueryData<CollectionResource[]>(COLLECTIONS_KEY, (list = []) =>
+      list.some((c) => c.name === created.name) ? list : [...list, created],
+    );
+    setCollection(created.name);
+    if (rawMode) setRawJson((json) => withCollection(json, created.name));
+    focusAfterCreate.current = 'created';
+    setCreateOpen(false);
+  };
 
   const payload = () => ({ name, collection, rules, schedule, autonomyCap, budget });
 
@@ -289,13 +424,30 @@ export function IntentComposer({ onClose }: { onClose: () => void }) {
 
   const canConfirm = rawMode
     ? rawJson.trim().length > 0
-    : Boolean(name.trim() && collection && rules.length > 0);
+    : Boolean(name.trim() && collection && !isEmpty && rules.length > 0);
+
+  const noCollectionsNotice = (
+    <NoCollectionsNotice
+      access={createAccess}
+      onCreate={openCreate}
+      onRetry={() => void queryClient.invalidateQueries({ queryKey: PERMISSIONS_QUERY_KEY })}
+      createButtonRef={createButtonRef}
+    />
+  );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4">
+    <>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      // Out of reach while the create-collection panel is stacked on top.
+      inert={createOpen}
+    >
       <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-lg border bg-background p-4 shadow-xl">
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="inline-flex items-center gap-2 text-base font-semibold">
+          <h2 id={titleId} className="inline-flex items-center gap-2 text-base font-semibold">
             <FillIcon icon={Sparkles} className="h-4 w-4 text-primary" /> Compose a content intent
           </h2>
           <button
@@ -317,13 +469,17 @@ export function IntentComposer({ onClose }: { onClose: () => void }) {
         )}
 
         {rawMode ? (
-          <textarea
-            value={rawJson}
-            onChange={(e) => setRawJson(e.target.value)}
-            rows={16}
-            aria-label="Raw intent JSON"
-            className="w-full rounded-md border bg-background p-2 font-mono text-xs"
-          />
+          <div className="space-y-2">
+            {isEmpty && noCollectionsNotice}
+            <textarea
+              ref={rawRef}
+              value={rawJson}
+              onChange={(e) => setRawJson(e.target.value)}
+              rows={16}
+              aria-label="Raw intent JSON"
+              className="w-full rounded-md border bg-background p-2 font-mono text-xs"
+            />
+          </div>
         ) : (
           <div className="space-y-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_14rem]">
@@ -337,36 +493,58 @@ export function IntentComposer({ onClose }: { onClose: () => void }) {
                   className="mt-1 w-full rounded-md border bg-background p-2 text-sm"
                 />
               </label>
-              <label className="block text-xs font-medium text-muted-foreground">
-                Collection
-                {collectionsQuery.isError ? (
-                  <input
-                    value={collection}
-                    onChange={(e) => setCollection(e.target.value)}
-                    placeholder="collection name"
-                    className="mt-1 w-full rounded-md border bg-background px-2 py-2 text-sm"
-                  />
-                ) : (
-                  <select
-                    value={collection}
-                    onChange={(e) => setCollection(e.target.value)}
-                    className="mt-1 w-full rounded-md border bg-background px-2 py-2 text-sm"
-                  >
-                    <option value="">Select…</option>
-                    {(collectionsQuery.data ?? []).map((c: { name: string; label?: string | null }) => (
-                      <option key={c.name} value={c.name}>
-                        {c.label ?? c.name}
+              <div className="text-xs font-medium text-muted-foreground">
+                <span id={collectionLabelId}>Collection</span>
+                <div className="mt-1 space-y-1">
+                  {isEmpty ? (
+                    noCollectionsNotice
+                  ) : collections || collectionsQuery.isPending ? (
+                    <select
+                      ref={selectRef}
+                      aria-labelledby={collectionLabelId}
+                      value={collection}
+                      disabled={!collections}
+                      onChange={(e) => setCollection(e.target.value)}
+                      className="w-full rounded-md border bg-background px-2 py-2 text-sm disabled:opacity-60"
+                    >
+                      <option value="">
+                        {collections ? 'Select…' : t('intentComposer.collections.loading')}
                       </option>
-                    ))}
-                  </select>
-                )}
-              </label>
+                      {(collections ?? []).map((c) => (
+                        <option key={c.name} value={c.name}>
+                          {c.label ?? c.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <>
+                      <input
+                        aria-labelledby={collectionLabelId}
+                        value={collection}
+                        onChange={(e) => setCollection(e.target.value)}
+                        placeholder="collection name"
+                        className="w-full rounded-md border bg-background px-2 py-2 text-sm"
+                      />
+                      <p role="alert" className="font-normal">
+                        {t('intentComposer.collections.failed')}{' '}
+                        <button
+                          type="button"
+                          onClick={() => void collectionsQuery.refetch()}
+                          className="font-medium text-foreground underline"
+                        >
+                          {t('intentComposer.collections.retry')}
+                        </button>
+                      </p>
+                    </>
+                  )}
+                </div>
+              </div>
             </div>
 
             <button
               type="button"
               onClick={() => compileMutation.mutate()}
-              disabled={!description.trim() || !collection || compileMutation.isPending}
+              disabled={!description.trim() || !collection || isEmpty || compileMutation.isPending}
               className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
             >
               {compileMutation.isPending ? 'Compiling…' : 'Compile to rules'}
@@ -482,5 +660,14 @@ export function IntentComposer({ onClose }: { onClose: () => void }) {
         </div>
       </div>
     </div>
+    {createOpen && (
+      <CreateCollectionPanel
+        reason={t('intentComposer.createPanel.reason')}
+        closeLabel={t('intentComposer.createPanel.close')}
+        onCreated={onCollectionCreated}
+        onClose={dismissCreate}
+      />
+    )}
+    </>
   );
 }
