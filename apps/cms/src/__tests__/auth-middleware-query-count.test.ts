@@ -111,8 +111,9 @@ describe('middleware query count — content-plane GET (task 11.3)', () => {
       policies: [],
     });
 
+    // A session JWT has no API-key prefix, so the API-key table is not
+    // probed: only the user row and the membership are read.
     const jwtResults = [
-      [], // API-key lookup miss
       [{ id: USER_ID, status: 'active', isBootstrap: false, tokenVersion: 0 }],
       [{ roleId: 'role_member' }],
     ];
@@ -139,6 +140,96 @@ describe('middleware query count — content-plane GET (task 11.3)', () => {
 
     expect(res.status).toBe(200);
     expect(selectCount()).toBeLessThanOrEqual(3);
-    expect(selectCount()).toBe(3);
+    expect(selectCount()).toBe(2);
+  });
+});
+
+/**
+ * Round-trip budget for an authenticated Studio request.
+ *
+ * On Workers every query crosses to the database and back, so what costs
+ * time is the number of sequential waits, not only the number of queries.
+ * A session JWT must not probe the API-key table, and the user row, the
+ * session family and the site membership must be read together: one wait.
+ */
+describe('round-trip budget — Studio session request', () => {
+  function makeTimedDb(results: unknown[][]) {
+    let next = 0;
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let selects = 0;
+    const tables: unknown[] = [];
+    const query = () => {
+      const fluent = {
+        from: (table: unknown) => {
+          tables.push(table);
+          return fluent;
+        },
+        where: () => fluent,
+        limit: () => {
+          const result = results[next++] ?? [];
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          return new Promise((resolve) => setTimeout(() => {
+            inFlight -= 1;
+            resolve(result);
+          }, 5));
+        },
+      };
+      return fluent;
+    };
+    const db = {
+      select: () => {
+        selects += 1;
+        return query();
+      },
+      update: () => query(),
+      insert: () => ({ values: () => Promise.resolve() }),
+    } as unknown as Database;
+    return { db, stats: () => ({ selects, maxInFlight, tables }) };
+  }
+
+  async function sessionToken(claims: Record<string, unknown>): Promise<string> {
+    const { SignJWT } = await import('jose');
+    return new SignJWT({ userId: USER_ID, siteId: SITE_ID, tokenVersion: 0, aud: 'studio', ...claims })
+      .setProtectedHeader({ alg: 'HS256' })
+      .sign(new TextEncoder().encode('budget-test-secret'));
+  }
+
+  it('reads user, membership and session in one round trip, with no API-key probe', async () => {
+    bundleMock.mockResolvedValue({ admin: false, appAccess: true, tfaRequired: false, byKey: {}, roles: [], policies: [] });
+    const { apiKeys } = await import('@lumibase/database');
+    const { db, stats } = makeTimedDb([
+      [{ id: USER_ID, status: 'active', isBootstrap: false, tokenVersion: 0 }],
+      [{ roleId: 'role_member', organizationRole: null, administratorRoleId: 'role_admin' }],
+      [{ id: 'rt-1' }],
+    ]);
+    const app = buildContentPlaneApp(db);
+    const res = await app.request(
+      '/api/v1/items/posts',
+      { headers: { authorization: `Bearer ${await sessionToken({ sid: 'fam-1' })}` } },
+      { JWT_SECRET: 'budget-test-secret' },
+    );
+
+    expect(res.status).toBe(200);
+    const { selects, maxInFlight, tables } = stats();
+    expect(selects).toBe(3);
+    // All three were waiting at once: one round trip, not three.
+    expect(maxInFlight).toBe(3);
+    expect(tables).not.toContain(apiKeys);
+  });
+
+  it('still looks up a prefixed API key', async () => {
+    const { apiKeys } = await import('@lumibase/database');
+    const { db, stats } = makeTimedDb([[]]);
+    const app = buildContentPlaneApp(db);
+    const res = await app.request(
+      '/api/v1/items/posts',
+      { headers: { authorization: 'Bearer lbk_unknownkeyvalue0000000000000000' } },
+      { JWT_SECRET: 'budget-test-secret' },
+    );
+
+    expect(res.status).toBe(401);
+    expect(stats().tables).toContain(apiKeys);
   });
 });

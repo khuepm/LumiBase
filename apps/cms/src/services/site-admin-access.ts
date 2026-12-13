@@ -29,8 +29,13 @@ export async function inheritedAdministratorRole(c: Context<AppEnv>): Promise<st
       inherited = known !== undefined ? known === 'owner' || known === 'admin' : Boolean(await organizationRoleForSite(db, auth.userId, siteId));
     }
     if (!inherited) return null;
-    const [role] = await db.select({ id: roles.id }).from(roles)
-      .where(and(eq(roles.siteId, siteId), eq(roles.systemKey, 'administrator'))).limit(1);
+    // `withAuth` reads the administrator role with the membership row; only
+    // query when it was not resolved there (API keys, standalone guards).
+    const known = getRequestContext(c).siteAdministratorRoleId;
+    const [role] = known !== undefined
+      ? (known === null ? [] : [{ id: known }])
+      : await db.select({ id: roles.id }).from(roles)
+        .where(and(eq(roles.siteId, siteId), eq(roles.systemKey, 'administrator'))).limit(1);
     if (!role) return null;
     c.set('siteAdminVia', 'organization');
     c.set('auth', { ...auth, roleId: role.id });
