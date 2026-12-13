@@ -56,6 +56,7 @@ import { fileFieldsOf, rewriteFileIds } from './file-refs';
 import { NOTIFICATIONS_KEY } from './isolation';
 import { DEFAULT_ENVIRONMENT_LIMITS, type EnvironmentLimits } from './limits';
 import { runMergeRetentionTick } from './merge';
+import { siteScopeWhere, type SiteScope } from '../../platform/site-scope';
 
 export const ITEM_BATCH = 100;
 export const FILE_BATCH = 500;
@@ -583,13 +584,13 @@ export async function driveFork(deps: ForkDeps, environmentId: string, budgetMs:
  */
 export async function runEnvironmentForkTick(
   deps: ForkDeps,
-  opts: { budgetMs?: number; limit?: number; limits?: EnvironmentLimits; cache?: CacheProvider; env?: Record<string, unknown> } = {},
+  opts: { budgetMs?: number; limit?: number; limits?: EnvironmentLimits; cache?: CacheProvider; env?: Record<string, unknown>; scope?: SiteScope } = {},
 ): Promise<number> {
   const now = deps.now?.() ?? new Date();
   const due = await deps.db
     .select({ id: environments.id })
     .from(environments)
-    .where(and(eq(environments.status, 'forking'), or(isNull(environments.leaseUntil), lt(environments.leaseUntil, now))))
+    .where(and(eq(environments.status, 'forking'), or(isNull(environments.leaseUntil), lt(environments.leaseUntil, now)), siteScopeWhere(environments.siteId, opts.scope)))
     .orderBy(asc(environments.updatedAt))
     .limit(opts.limit ?? 5);
   const budget = opts.budgetMs ?? 45_000;
@@ -612,13 +613,13 @@ export async function runEnvironmentForkTick(
     const { runEnvironmentApplyTick } = await import('./apply-job');
     await runEnvironmentApplyTick(
       { db: deps.db, keyProvider: deps.keyProvider, encryptionKey: deps.encryptionKey, cache: opts.cache, limits: opts.limits, env: opts.env },
-      { budgetMs: applyLeft - 5_000 },
+      { budgetMs: applyLeft - 5_000, scope: opts.scope },
     ).catch((err: unknown) => console.error('[environments] apply tick failed', { err: err instanceof Error ? err.message : String(err) }));
   }
   // Merge-run retention rides the same tick (#853 hardening), after the fork
   // resume and only with budget left: bounded batches, cheap when nothing is due.
   if (budget - (Date.now() - started) > 5_000) {
-    await runMergeRetentionTick(deps.db, opts.limits ?? DEFAULT_ENVIRONMENT_LIMITS).catch((err: unknown) =>
+    await runMergeRetentionTick(deps.db, opts.limits ?? DEFAULT_ENVIRONMENT_LIMITS, { scope: opts.scope }).catch((err: unknown) =>
       console.error('[environments] merge retention failed', { err: err instanceof Error ? err.message : String(err) }),
     );
   }

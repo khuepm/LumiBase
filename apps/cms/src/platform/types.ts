@@ -1,5 +1,6 @@
 import type {
   AIProviderResolver,
+  DatabaseResolver,
   EntitlementResolver,
   ExternalActionToolSource,
   SeamContext,
@@ -30,6 +31,11 @@ export interface PlatformSeams {
    * resolves from instance configuration exactly as before.
    */
   aiProviders: AIProviderResolver<RuntimeContext>;
+  /**
+   * Which database serves a site. Unlike the seams above it fails closed: see
+   * `./database` and `middleware/db-routing.ts`.
+   */
+  database: DatabaseResolver<RuntimeContext>;
 }
 
 export type PlatformSeamName = keyof PlatformSeams;

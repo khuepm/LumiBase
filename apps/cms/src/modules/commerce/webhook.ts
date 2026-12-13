@@ -8,6 +8,7 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../../env';
 import { scopedDbFor } from '../../middleware/db';
+import { prepareSiteDatabase } from '../../middleware/db-routing';
 import { CommerceConfigStore, adapterFor } from './config';
 import { fail, handle, providerOf, syncDeps } from './http';
 import { deleteProduct, syncProduct, syncPromotions } from './sync';
@@ -24,6 +25,7 @@ commerceWebhookRouter.post('/:site_id/:provider', async (c) => {
   const provider = providerOf(c);
   if (!provider || !/^[A-Za-z0-9_-]{1,64}$/.test(siteId)) return fail(c, 404, 'NOT_FOUND', 'Not found.');
   // The site comes from the path, not `withTenant`; scope to it (B130).
+  await prepareSiteDatabase(c, siteId);
   const db = scopedDbFor(c, siteId);
   const raw = await c.req.text();
   if (raw.length > 1_000_000) return fail(c, 400, 'BODY_TOO_LARGE', 'Webhook body too large.');

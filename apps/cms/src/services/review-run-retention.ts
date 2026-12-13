@@ -15,6 +15,7 @@
 
 import { reviewRuns, sites, type Database } from '@lumibase/database';
 import { and, eq, lt } from 'drizzle-orm';
+import { inSiteScope, type SiteScope } from '../platform/site-scope';
 import { runSiteTransaction } from './rls-transaction';
 
 export const DEFAULT_REVIEW_RETENTION_DAYS = 180;
@@ -32,13 +33,21 @@ export function resolveReviewRetentionDays(value: string | undefined): number {
 
 /**
  * Deletes runs created before `now - days`, site by site, each in its own
- * RLS-scoped transaction. Returns the number of runs deleted.
+ * RLS-scoped transaction. Returns the number of runs deleted. `scope`
+ * (#1110) limits the pass to the sites its database serves; omitted, every
+ * site in the registry is purged as before.
  */
-export async function purgeExpiredReviewRuns(db: Database, now: Date, days: number): Promise<number> {
+export async function purgeExpiredReviewRuns(
+  db: Database,
+  now: Date,
+  days: number,
+  options: { scope?: SiteScope } = {},
+): Promise<number> {
   const cutoff = new Date(now.getTime() - days * DAY_MS);
   const siteRows = await db.select({ id: sites.id }).from(sites);
   let total = 0;
   for (const { id: siteId } of siteRows) {
+    if (!inSiteScope(siteId, options.scope)) continue;
     const deleted = await runSiteTransaction(db, siteId, (tx) =>
       tx
         .delete(reviewRuns)
@@ -55,9 +64,10 @@ export async function runScheduledReviewRunPurge(
   db: Database,
   retentionDays: string | undefined,
   log: Pick<Console, 'log' | 'error'> = console,
+  options: { scope?: SiteScope } = {},
 ): Promise<{ deleted: number }> {
   try {
-    const deleted = await purgeExpiredReviewRuns(db, new Date(), resolveReviewRetentionDays(retentionDays));
+    const deleted = await purgeExpiredReviewRuns(db, new Date(), resolveReviewRetentionDays(retentionDays), options);
     log.log(`[lumibase-cms] review-run retention removed ${deleted} expired run(s).`);
     return { deleted };
   } catch (err) {

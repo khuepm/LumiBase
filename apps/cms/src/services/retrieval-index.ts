@@ -507,6 +507,8 @@ export interface RetrievalIndexerDeps {
   /** The runtime's counter: one pending deferral per item (`content-indexing-worker.ts`). */
   cache?: CacheProvider;
   configured?: Set<string>;
+  /** The same indexer on the site's own database (#1110). Rejects when that database cannot be resolved. */
+  forSite?(siteId: string): Promise<RetrievalIndexerDeps>;
 }
 
 /** The pgvector store's lifecycle surface (`retrieval-vector-store.ts`). */

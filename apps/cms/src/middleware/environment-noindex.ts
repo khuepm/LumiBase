@@ -2,6 +2,7 @@ import type { Context, MiddlewareHandler } from 'hono';
 import type { AppEnv } from '../env';
 import { isEnvironmentSite } from '../services/environments/isolation';
 import { scopedDbFor } from './db';
+import { isDatabaseUnavailableError, prepareSiteDatabase } from './db-routing';
 
 /**
  * Content Environments (#853 task 5.3, Req 4.4): every public delivery
@@ -26,8 +27,11 @@ export function withEnvironmentNoindex(siteIdOf: (c: Context<AppEnv>) => string 
     if (!siteId) return;
     let db;
     try {
+      await prepareSiteDatabase(c, siteId);
       db = scopedDbFor(c, siteId);
-    } catch {
+    } catch (err) {
+      // A cached response can be served while the site's database cannot be resolved (#1110).
+      if (isDatabaseUnavailableError(err)) c.header('X-Robots-Tag', 'noindex, nofollow');
       return;
     }
     if (await isEnvironmentSite(db, siteId)) c.header('X-Robots-Tag', 'noindex, nofollow');

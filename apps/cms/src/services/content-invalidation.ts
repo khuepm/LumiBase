@@ -10,6 +10,7 @@ import { purgeEdgeByTag } from '@lumibase/runtime';
 import { dispatchRevalidation, parseTargets } from './revalidation';
 import { queueAccepts } from './queue-routing';
 import { isEnvironmentSite } from './environments/isolation';
+import { jobDbFor } from '../platform/database';
 
 export const REVALIDATION_DISPATCH_QUEUE = 'revalidation-dispatch';
 
@@ -168,7 +169,7 @@ export interface RevalidationWorkerDeps {
 export function registerRevalidationWorker(deps: RevalidationWorkerDeps): void {
   deps.queue?.process<RevalidationDispatchJob>(REVALIDATION_DISPATCH_QUEUE, async (job) => {
     try {
-      await runRevalidationDispatch(deps.db, job.data.siteId, job.data.collection);
+      await runRevalidationDispatch(await jobDbFor(deps.db, job.data.siteId), job.data.siteId, job.data.collection);
     } catch (error) {
       console.error('[revalidation-dispatch] job failed', {
         siteId: job.data.siteId,

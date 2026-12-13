@@ -28,6 +28,7 @@ import {
 } from '@lumibase/database';
 import { type ItemService, ItemServiceError } from './item-service';
 import type { ValidationIssue } from './validation';
+import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 import { itemServiceForSystem } from './item-service-factory';
 import { AuditLogger } from '../modules/audit/logger';
 
@@ -589,14 +590,22 @@ function summarize(outcomes: PublishOutcome[]): string {
  * from the shared content-scheduler tick.
  */
 export async function sweepDueReleases(
-  deps: { db: Database },
+  deps: { db: Database; scope?: SiteScope },
   now = new Date(),
   publishFn?: (siteId: string, releaseId: string) => Promise<void>,
 ): Promise<number> {
   const due = await deps.db
     .select({ id: releases.id, siteId: releases.siteId, maintenanceWindow: releases.maintenanceWindow })
     .from(releases)
-    .where(and(eq(releases.status, 'scheduled'), isNotNull(releases.publishAt), lte(releases.publishAt, now)))
+    .where(
+      and(
+        eq(releases.status, 'scheduled'),
+        isNotNull(releases.publishAt),
+        lte(releases.publishAt, now),
+        // Only the sites this pass may touch (#1110); nothing when unscoped.
+        siteScopeWhere(releases.siteId, deps.scope),
+      ),
+    )
     .orderBy(asc(releases.publishAt))
     .limit(100);
   if (due.length === 0) return 0;

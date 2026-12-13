@@ -25,6 +25,7 @@ import { runNewsletterTick } from './newsletters';
 import { DohResolver, runSendingDomainTick, transportProvider, type DnsResolver } from './sending-domains';
 import { purgeExpiredLoginTokens } from './portal';
 import { enrollSegmentSequences, runSequenceTick } from './sequences';
+import type { SiteScope } from '../../platform/site-scope';
 
 export interface MembersTickDeps {
   db: Database;
@@ -34,6 +35,8 @@ export interface MembersTickDeps {
   linkBase: string | null;
   resolver?: DnsResolver;
   now?: () => Date;
+  /** The sites `db` serves (#1110): rows of any other site are a stale copy and must never be sent from. */
+  scope?: SiteScope;
 }
 
 function readEnv(env: AppEnv['Bindings'], key: string): string | null {
@@ -73,14 +76,14 @@ export async function runMembersTick(deps: MembersTickDeps, opts: { budgetMs: nu
       console.error(`[members] ${name} failed`, formatSafeError(err));
     }
   };
-  await step('newsletters', () => runNewsletterTick({ db: deps.db, mailerFor, ...(deps.now ? { now: deps.now } : {}) }, { budgetMs: Math.floor(left() * 0.6) }));
-  await step('segmentEnrolment', () => enrollSegmentSequences(deps.db, deps.now?.() ?? new Date()));
+  await step('newsletters', () => runNewsletterTick({ db: deps.db, mailerFor, scope: deps.scope, ...(deps.now ? { now: deps.now } : {}) }, { budgetMs: Math.floor(left() * 0.6) }));
+  await step('segmentEnrolment', () => enrollSegmentSequences(deps.db, deps.now?.() ?? new Date(), undefined, deps.scope));
   await step('sequences', () =>
-    runSequenceTick({ db: deps.db, mailerFor, linkBase: deps.linkBase }, { now: deps.now?.() ?? new Date(), budgetMs: Math.floor(left() * 0.8) }),
+    runSequenceTick({ db: deps.db, mailerFor, linkBase: deps.linkBase, scope: deps.scope }, { now: deps.now?.() ?? new Date(), budgetMs: Math.floor(left() * 0.8) }),
   );
   await step('sendingDomains', () =>
-    runSendingDomainTick(deps.db, deps.keys, deps.resolver ?? new DohResolver(), transportProvider(deps.emailService?.transportKind), deps.now?.() ?? new Date()),
+    runSendingDomainTick(deps.db, deps.keys, deps.resolver ?? new DohResolver(), transportProvider(deps.emailService?.transportKind), deps.now?.() ?? new Date(), deps.scope),
   );
-  await step('loginTokens', () => purgeExpiredLoginTokens(deps.db, deps.now?.() ?? new Date()));
+  await step('loginTokens', () => purgeExpiredLoginTokens(deps.db, deps.now?.() ?? new Date(), { scope: deps.scope }));
   return summary;
 }
