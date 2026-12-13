@@ -6,7 +6,7 @@ import type {
   MemberBatch,
   MemberSetProvider,
 } from './interfaces/cache';
-import { classifyCacheValue, negativeCacheWireValue } from './cache-entry';
+import { classifyCacheValue, decodeCacheWire, negativeCacheWireValue } from './cache-entry';
 
 interface MemoryEntry {
   value: string;
@@ -95,7 +95,7 @@ export class MemoryCacheProvider implements CacheProvider, MemberSetProvider {
       return { state: 'miss' };
     }
     try {
-      const classified = classifyCacheValue<T>(JSON.parse(raw) as unknown);
+      const classified = classifyCacheValue<T>(decodeCacheWire(raw));
       if (classified.state === 'negative') {
         this.emit({ op: 'getEntry', result: 'negative', backend: 'memory' });
       } else if (classified.state === 'hit') {

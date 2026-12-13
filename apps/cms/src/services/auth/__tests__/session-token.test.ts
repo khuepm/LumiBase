@@ -41,9 +41,9 @@ const ACTIVE_K1: Env = { TOKEN_SIGNING_KEY_k1: K1, TOKEN_SIGNING_ACTIVE_KEY_ID: 
 const issuerLookup = vi.fn(() => Promise.resolve([] as unknown[]));
 
 function memberDb(): Database {
-  // External issuers, then the user row, then the site membership.
+  // The user row, then the site membership. A session token has no API-key
+  // prefix, so the API-key table is never probed.
   const queue: unknown[][] = [
-    [],
     [{ id: 'user-1', status: 'active', isBootstrap: false, tokenVersion: 0 }],
     [{ roleId: 'member' }],
   ];

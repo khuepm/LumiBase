@@ -153,10 +153,14 @@ export function AppShell({ children }: AppShellProps) {
   const canReadExtensions = permissionBundle
     ? permissionBundle.admin === true || Boolean(permissionBundle.byKey?.['extensions::read'])
     : null;
+  // Imported on demand: the loader (signature and intent code included)
+  // stays out of the initial chunk. The download starts with the shell, not
+  // after the permission bundle, so the two travel together on boot.
+  useEffect(() => {
+    void import('@/lib/extension-loader');
+  }, []);
   useEffect(() => {
     if (canReadExtensions === null) return;
-    // Imported on demand: the loader (signature and intent code included)
-    // stays out of the initial chunk.
     const loader = import('@/lib/extension-loader');
     void loader.then((m) => m.loadExtensions({ readAllowed: canReadExtensions }));
     const onSiteChange = () => void loader.then((m) => m.reloadExtensions());

@@ -1,5 +1,5 @@
 import { classifyTokenPrefix } from '@lumibase/contracts';
-import { isOrganizationPath, isMcpPath, organizationRoleForSite, organizationRoleExpression } from '../services/organization-access';
+import { isOrganizationPath, isMcpPath, organizationRoleForSite, organizationRoleExpression, siteAdministratorRoleExpression } from '../services/organization-access';
 import { auditSecurityGuardDenied } from './security-audit';
 import type { MiddlewareHandler } from 'hono';
 import { DEFAULT_IDENTITY_POOL_ID, apiKeys, users, userSites, type Database } from '@lumibase/database';
@@ -334,12 +334,17 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
     scheme?.toLowerCase() === 'bearer' && token ? token : undefined;
 
   if (bearerToken) {
-    const tokenHash = await sha256Hex(bearerToken);
-    const [apiKey] = await (isOrganizationPath(path) || classifyTokenPrefix(bearerToken) === 'organization' ? systemDbFor(c) : c.get('db'))
-      .select()
-      .from(apiKeys)
-      .where(eq(apiKeys.tokenHash, tokenHash))
-      .limit(1);
+    // Every API key is minted with a `lbk_`, `lbk_pub_` or `lbo_` prefix
+    // (`createPlaintextToken`, since the first key), so a token without one —
+    // a session JWT — cannot match a row. Skipping the lookup saves a database
+    // round trip on every Studio request.
+    const [apiKey] = classifyTokenPrefix(bearerToken) === 'unknown'
+      ? []
+      : await (isOrganizationPath(path) || classifyTokenPrefix(bearerToken) === 'organization' ? systemDbFor(c) : c.get('db'))
+        .select()
+        .from(apiKeys)
+        .where(eq(apiKeys.tokenHash, await sha256Hex(bearerToken)))
+        .limit(1);
 
     if (apiKey) {
       const now = new Date();
@@ -552,19 +557,49 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
       }
 
       const userId = String(payload.userId);
-      const [user] = await c
-        .get('db')
-        .select({
-          id: users.id,
-          externalId: users.externalId,
-          email: users.email,
-          status: users.status,
-          isBootstrap: users.isBootstrap,
-          tokenVersion: users.tokenVersion,
-        })
-        .from(users)
-        .where(eq(users.id, userId))
-        .limit(1);
+      // Per-session revocation (#730): a login/refresh token carries `sid`,
+      // its refresh-token family. Once that session is revoked ("sign out
+      // this device", "sign out other devices", reuse detection) it has no
+      // live refresh row and its access token dies now, not at `exp`.
+      // System handle: a Studio token may act on a sibling site whose RLS
+      // scope would hide the family row; the random `sid` is the only key.
+      // Tokens minted before `sid` existed skip the check until they expire.
+      const sessionId = typeof payload.sid === 'string' ? payload.sid : null;
+      // The family row is the token site's data, on that site's database
+      // when a resolver routes it (#1110); an unresolvable site is a 503.
+      const sessionDb = () => (tokenSiteId ? systemDbForSite(c, tokenSiteId) : systemDbFor(c));
+      // The user row, the session family and the site membership do not
+      // depend on each other, so they are read together: one database round
+      // trip instead of three on every authenticated request. The checks
+      // below still run in the original order and fail the same way; a
+      // rejected token only costs reads that are then discarded.
+      const [[user], sessionLive, [membership]] = await Promise.all([
+        c
+          .get('db')
+          .select({
+            id: users.id,
+            externalId: users.externalId,
+            email: users.email,
+            status: users.status,
+            isBootstrap: users.isBootstrap,
+            tokenVersion: users.tokenVersion,
+          })
+          .from(users)
+          .where(eq(users.id, userId))
+          .limit(1),
+        sessionId ? (async () => isSessionLive(await sessionDb(), sessionId))() : Promise.resolve(true),
+        orgPath
+          ? Promise.resolve([])
+          : systemDbFor(c)
+            .select({
+              roleId: userSites.roleId,
+              organizationRole: organizationRoleExpression(userId, requestSiteId),
+              administratorRoleId: siteAdministratorRoleExpression(requestSiteId),
+            })
+            .from(userSites)
+            .where(and(eq(userSites.userId, userId), eq(userSites.siteId, requestSiteId)))
+            .limit(1),
+      ]);
       if (!user || user.status !== 'active') {
         return c.json(
           { errors: [{ code: 'UNAUTHENTICATED', message: 'Invalid bearer token.' }] },
@@ -583,29 +618,13 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
         );
       }
 
-      // Per-session revocation (#730): a login/refresh token carries `sid`,
-      // its refresh-token family. Once that session is revoked ("sign out
-      // this device", "sign out other devices", reuse detection) it has no
-      // live refresh row and its access token dies now, not at `exp`.
-      // System handle: a Studio token may act on a sibling site whose RLS
-      // scope would hide the family row; the random `sid` is the only key.
-      // Tokens minted before `sid` existed skip the check until they expire.
-      const sessionId = typeof payload.sid === 'string' ? payload.sid : null;
-      // The family row is the token site's data, on that site's database
-      // when a resolver routes it (#1110); an unresolvable site is a 503.
-      const sessionDb = () => (tokenSiteId ? systemDbForSite(c, tokenSiteId) : systemDbFor(c));
-      if (sessionId && !(await isSessionLive(await sessionDb(), sessionId))) {
+      if (!sessionLive) {
         return c.json(
           { errors: [{ code: 'UNAUTHENTICATED', message: 'Session revoked. Please sign in again.' }] },
           401,
         );
       }
 
-      const [membership] = orgPath ? [] : await systemDbFor(c)
-        .select({ roleId: userSites.roleId, organizationRole: organizationRoleExpression(user.id, requestSiteId) })
-        .from(userSites)
-        .where(and(eq(userSites.userId, userId), eq(userSites.siteId, requestSiteId)))
-        .limit(1);
       const inherited = !orgPath && studioSession && (!membership || tokenSiteId !== requestSiteId)
         ? await organizationRoleForSite(systemDbFor(c), user.id, requestSiteId) : null;
       if ((!orgPath && tokenSiteId !== requestSiteId && !inherited) || (!orgPath && !membership && !user.isBootstrap && !inherited)) {
@@ -630,6 +649,7 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
         },
         organizationRole: membership?.organizationRole ?? (inherited || null),
         membership: membership ? { roleId: membership.roleId ?? null } : null,
+        ...(membership ? { siteAdministratorRoleId: membership.administratorRoleId ?? null } : {}),
       });
 
       const principal: AuthPrincipal = {
