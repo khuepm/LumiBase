@@ -3,7 +3,6 @@ import { systemDbFor } from '../middleware/db';
 import { organizationRoleExpression, organizationRoleForSite } from '../services/organization-access';
 import type { Context } from 'hono';
 import { z } from 'zod';
-import { SignJWT } from 'jose';
 import { and, eq, sql } from 'drizzle-orm';
 import { roles, systemState, users, userSites } from '@lumibase/database';
 import type { AppEnv } from '../env';
@@ -87,6 +86,7 @@ import {
 } from '../services/auth/password-policy';
 import { loadSecondFactors, methodsOf } from '../modules/mfa/tfa-state';
 import { signMfaChallengeToken } from '../services/auth/mfa-challenge';
+import { SIGNING_KEY_INVALID, resolveSessionTokenSigner } from '../services/auth/session-token';
 
 /**
  * True for a Postgres unique-constraint violation (SQLSTATE 23505),
@@ -550,23 +550,6 @@ function readRefreshToken(
 /** True when the request satisfies the cookie-path CSRF requirement. */
 function cookieCsrfOk(c: Context<AppEnv>, source: 'body' | 'cookie' | 'none'): boolean {
   return refreshCsrfOk(source, c.req.header(REFRESH_CSRF_HEADER));
-}
-
-async function signCustomJwt(
-  payload: any,
-  secret: string,
-  audience: string,
-  /** Session lifetime, per realm — see {@link sessionTtlFor}. */
-  ttl: string,
-): Promise<string> {
-  const encoder = new TextEncoder();
-  const secretKey = encoder.encode(secret);
-  return new SignJWT(payload)
-    .setProtectedHeader({ alg: 'HS256' })
-    .setAudience(audience)
-    .setIssuedAt()
-    .setExpirationTime(ttl)
-    .sign(secretKey);
 }
 
 const registerSchema = z.object({
@@ -1372,6 +1355,8 @@ authRouter.post('/login', async (c) => {
       500
     );
   }
+  const sessionSigner = await resolveSessionTokenSigner(c, jwtSecret);
+  if (!sessionSigner) return c.json(SIGNING_KEY_INVALID, 500);
 
   // Hono caches the parsed body, so this re-read doesn't re-parse the
   // stream that the LoginGuard middleware consumed.
@@ -1757,7 +1742,7 @@ authRouter.post('/login', async (c) => {
   }, { notify });
 
   const sessionId = newSessionId();
-  const token = await signCustomJwt(
+  const token = await sessionSigner.sign(
     {
       userId: user.id,
       email: user.email,
@@ -1770,7 +1755,6 @@ authRouter.post('/login', async (c) => {
       // access token as soon as this session is revoked (#730).
       sid: sessionId,
     },
-    jwtSecret,
     audience,
     sessionTtlFor(audience, c.env),
   );
@@ -1836,6 +1820,8 @@ authRouter.post('/refresh', async (c) => {
       500,
     );
   }
+  const sessionSigner = await resolveSessionTokenSigner(c, jwtSecret);
+  if (!sessionSigner) return c.json(SIGNING_KEY_INVALID, 500);
 
   // Body is optional — the token may arrive only via the cookie.
   let body: { refreshToken?: unknown } | undefined;
@@ -1943,7 +1929,7 @@ authRouter.post('/refresh', async (c) => {
   }
   const audience = appAccess ? TOKEN_AUDIENCE.studio : TOKEN_AUDIENCE.frontend;
 
-  const token = await signCustomJwt(
+  const token = await sessionSigner.sign(
     {
       userId: user.id,
       email: user.email,
@@ -1959,7 +1945,6 @@ authRouter.post('/refresh', async (c) => {
       // access token expired.
       ...(amrHasSecondFactor(outcome.amr) ? { tfaVerified: true, amr: outcome.amr } : {}),
     },
-    jwtSecret,
     audience,
     sessionTtlFor(audience, c.env),
   );

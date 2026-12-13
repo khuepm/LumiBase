@@ -1,10 +1,10 @@
 ---
-version: 26
-lastUpdated: 2026-12-03T23:10:54.550Z
+version: 27
+lastUpdated: 2026-12-12T16:15:37.664Z
 sourceLang: en
-contentHash: 571cb53132725b3a
-codeVerified: 2026-12-03T23:10:54.550Z
-codeVerifiedHash: 571cb53132725b3a
+contentHash: eaf7deec53c3130e
+codeVerified: 2026-12-12T16:15:37.664Z
+codeVerifiedHash: eaf7deec53c3130e
 codeVerifiedClaims: 156
 ---
 
@@ -208,6 +208,12 @@ default so a typo can't break login.
 The audience wall is **defense-in-depth**: even if a role were
 misconfigured to grant `appAccess`, a `frontend` token is rejected before
 the policy bundle is consulted.
+
+**Signature.** Session tokens are HS256 over `JWT_SECRET` by default. A
+deployment can sign them with an ES256 key pair instead, so other services can
+verify them from `/.well-known/jwks.json`; see
+[Token signing keys](../operations/token-signing-keys.md). The single-purpose
+tokens in the table stay HS256.
 
 ---
 

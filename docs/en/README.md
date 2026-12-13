@@ -1,14 +1,15 @@
 ---
-version: 17
-lastUpdated: 2026-12-10T16:45:32.552Z
-sourceLang: vi
+version: 18
+lastUpdated: 2026-12-12T16:15:38.177Z
+sourceLang: en
 translatedFrom: vi
 sourceHash: d9bf413c971a9868
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-10T16:45:32.552Z
-codeVerifiedHash: d9bf413c971a9868
+codeVerified: 2026-12-12T16:15:38.177Z
+codeVerifiedHash: 0c527dafc5aec3c1
 codeVerifiedClaims: 4
+contentHash: 0c527dafc5aec3c1
 ---
 
 # LumiBase Documentation
@@ -124,6 +125,7 @@ Technical documentation for LumiBase — an Edge-native **Content Operating Syst
 - **Operations** (`operations/`)
   - [operations/upgrades.md](./operations/upgrades.md) — Fixed-version upgrade policy, Cloudflare/Docker flows, backup, migrations, and rollback limits.
   - [operations/encryption-keys.md](./operations/encryption-keys.md) — What `ENCRYPTION_KEY` protects, what rotation does and does not re-wrap, and how to respond to a lost or leaked key.
+  - [operations/token-signing-keys.md](./operations/token-signing-keys.md) — Sign session tokens with a key pair, publish the public key, rotate it, and verify sessions from another service.
 - **Security** (`security/`)
   - [security/anti-abuse.md](./security/anti-abuse.md) — Anti-abuse mechanisms & best practices: defense-in-depth registry (rate-limiting, brute-force, anomaly, control-plane guard, RLS, body/upload limits, SSRF, AI load-guard, audit) + known gaps.
   - [security/secure-defaults.md](./security/secure-defaults.md) — Secure-by-default `create-lumibase` templates (generated secrets, no default admin) and the `lumibase doctor --security` rule list.

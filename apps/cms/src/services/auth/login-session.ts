@@ -1,6 +1,5 @@
 import type { Context } from 'hono';
 import { and, eq } from 'drizzle-orm';
-import { SignJWT } from 'jose';
 import { roles, userSites, users } from '@lumibase/database';
 import type { AppEnv, AuthPrincipal } from '../../env';
 import {
@@ -14,6 +13,7 @@ import {
   stepUpSessionFamily,
 } from './refresh-token';
 import { refreshTtlFor, ttlToSeconds } from './token-audience';
+import { SIGNING_KEY_INVALID, resolveSessionTokenSigner } from './session-token';
 import { setCookie } from 'hono/cookie';
 import { knownClientIp } from '../../modules/login-guard/ip-extract';
 
@@ -36,21 +36,6 @@ function setRefreshCookie(c: Context<AppEnv>, token: string, audience: string): 
     ...refreshCookieBase(c),
     maxAge: ttlToSeconds(refreshTtlFor(audience, c.env)),
   });
-}
-
-async function signSessionJwt(
-  payload: Record<string, unknown>,
-  secret: string,
-  audience: string,
-  ttl: string,
-): Promise<string> {
-  const secretKey = new TextEncoder().encode(secret);
-  return new SignJWT(payload)
-    .setProtectedHeader({ alg: 'HS256' })
-    .setAudience(audience)
-    .setIssuedAt()
-    .setExpirationTime(ttl)
-    .sign(secretKey);
 }
 
 type UserRow = typeof users.$inferSelect;
@@ -93,6 +78,8 @@ export async function completePasswordLoginSession(
   if (!jwtSecret) {
     return c.json({ errors: [{ code: 'AUTH_NOT_CONFIGURED', message: 'JWT_SECRET configuration missing.' }] }, 500);
   }
+  const signer = await resolveSessionTokenSigner(c, jwtSecret);
+  if (!signer) return c.json(SIGNING_KEY_INVALID, 500);
 
   const db = c.get('db');
   const [membership] = await db
@@ -120,9 +107,8 @@ export async function completePasswordLoginSession(
   if (options.tfaVerified) jwtPayload.tfaVerified = true;
   if (options.amr?.length) jwtPayload.amr = options.amr;
 
-  const token = await signSessionJwt(
+  const token = await signer.sign(
     jwtPayload,
-    jwtSecret,
     options.audience,
     sessionTtlFor(options.audience, c.env),
   );
@@ -180,7 +166,8 @@ export interface UpgradedSession {
  * `stepUpSessionFamily`), and a fresh access token carries `tfaVerified`.
  *
  * Returns null, leaving the session untouched, for a legacy token without
- * `sid`, a session with no live refresh row, or a server without JWT secret.
+ * `sid`, a session with no live refresh row, or a server without a usable signing
+ * secret or key.
  * The client then asks the user to sign in again with the new factor.
  */
 export async function upgradeSessionAfterFirstFactor(
@@ -192,6 +179,8 @@ export async function upgradeSessionAfterFirstFactor(
   const raw = auth.raw ?? {};
   const sid = typeof raw.sid === 'string' ? raw.sid : null;
   if (!jwtSecret || !sid || !auth.userId) return null;
+  const signer = await resolveSessionTokenSigner(c, jwtSecret);
+  if (!signer) return null;
 
   // The family lives on the site the session was opened on, which a Studio
   // token visiting a sibling site does not share with the request.
@@ -227,7 +216,7 @@ export async function upgradeSessionAfterFirstFactor(
     tfaVerified: true,
     amr: family.amr,
   };
-  const token = await signSessionJwt(payload, jwtSecret, family.audience, sessionTtlFor(family.audience, c.env));
+  const token = await signer.sign(payload, family.audience, sessionTtlFor(family.audience, c.env));
   setRefreshCookie(c, family.token, family.audience);
 
   return {

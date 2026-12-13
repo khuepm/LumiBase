@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 78
-lastUpdated: 2026-12-10T18:31:29.591Z
+version: 79
+lastUpdated: 2026-12-12T16:15:36.308Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 7546235628be8515
+sourceHash: 3f2a79e226227a6d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-10T18:31:29.591Z
-codeVerifiedHash: 7546235628be8515
-codeVerifiedClaims: 854
+codeVerified: 2026-12-12T16:15:36.308Z
+codeVerifiedHash: 3f2a79e226227a6d
+codeVerifiedClaims: 856
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -177,6 +177,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `POST` | `/api/v1/auth/accept-invite` | public | Đặt mật khẩu đầu tiên cho đồng đội được mời từ link trong email mời và kích hoạt tài khoản (dùng một lần) |
 | `POST` | `/api/v1/auth/refresh` | public | Xoay vòng (rotate) refresh token (cookie hoặc body) → access JWT mới + refresh token mới |
 | `POST` | `/api/v1/auth/logout` | public | Thu hồi họ (family) refresh token được xuất trình + xóa cookie |
+| `GET` | `/.well-known/jwks.json` | public | Khoá công khai (JWK Set) để kiểm token phiên ES256; `404` khi chưa cấu hình khoá ký — xem [Khoá ký token](../operations/token-signing-keys.md) |
 | `POST` | `/api/v1/auth/verify-totp` | public | Chặng thứ hai của login Studio hai bước — đổi MFA challenge token + TOTP code (hoặc recovery code) lấy một session |
 | `GET` | `/api/v1/auth/me` | bearer | Lấy thông tin người dùng hiện tại |
 | `GET` | `/api/v1/me/tfa` | bearer | Trạng thái enroll TOTP (`{ enabled, enrolledAt, recoveryCodesRemaining }`) |

@@ -87,7 +87,7 @@ const FORBIDDEN_ALGS = new Set(['none', 'HS256', 'HS384', 'HS512']);
  *  - `MAX_ROLE_CLAIMS` caps how many role strings the mapper/DB resolver walks,
  *    so a token carrying thousands of roles can't amplify into a large query.
  */
-const MAX_TOKEN_CHARS = 8192;
+export const MAX_TOKEN_CHARS = 8192;
 const MAX_ROLE_CLAIMS = 50;
 
 /** Read a (possibly dotted) claim path from the payload. */

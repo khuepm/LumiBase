@@ -1,5 +1,7 @@
 import type { KeyProvider } from '../../interfaces/keys';
+import type { SigningKeyProvider } from '../../interfaces/signing-keys';
 import { collectKeys, resolveActiveKeyId, EnvKeyProvider } from '../shared-keys';
+import { EnvSigningKeyProvider } from '../shared-signing-keys';
 
 /**
  * Creates a {@link KeyProvider} for Cloudflare Workers.
@@ -14,4 +16,9 @@ export function createCloudflareKeyProvider(env: Record<string, unknown>): KeyPr
   const keys = collectKeys(record);
   const activeKeyId = resolveActiveKeyId(record, keys);
   return new EnvKeyProvider(keys, activeKeyId);
+}
+
+/** Creates a {@link SigningKeyProvider} from Workers Secrets. */
+export function createCloudflareSigningKeyProvider(env: Record<string, unknown>): SigningKeyProvider {
+  return new EnvSigningKeyProvider(env);
 }

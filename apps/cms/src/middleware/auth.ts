@@ -7,6 +7,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { systemDbFor } from './db';
 import { isSessionLive } from '../services/auth/refresh-token';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { claimsOwnSigningKey, verifySessionToken } from '../services/auth/session-token';
 import type { AppEnv, AuthPrincipal } from '../env';
 import { runDetached } from '../lib/detached';
 import { AuditLogger } from '../modules/audit/logger';
@@ -59,23 +60,6 @@ const getJwks = (certsUrl: string) => {
   }
   return jwks;
 };
-
-// Verify Custom JWT (HS256).
-//
-// The `audience` is pinned to the two SESSION realms (M5): a single-purpose
-// `email-verify` / `password-reset` JWT — signed with the same JWT_SECRET —
-// therefore cannot be replayed as a session token even if its claim shape
-// later changes. Tokens with no `aud` (minted before per-realm audiences
-// existed) are rejected here and the holder simply re-authenticates.
-async function verifyCustomJwt(token: string, secret: string): Promise<any> {
-  const encoder = new TextEncoder();
-  const secretKey = encoder.encode(secret);
-  const { payload } = await jwtVerify(token, secretKey, {
-    algorithms: ['HS256'],
-    audience: [TOKEN_AUDIENCE.studio, TOKEN_AUDIENCE.frontend],
-  });
-  return payload;
-}
 
 async function sha256Hex(input: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
@@ -449,7 +433,10 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
     // internal custom JWT. `skip` → the token isn't for any trusted issuer of
     // this site, so fall through to the custom-JWT branch; `rejected` →
     // fail-closed (the issuer matched but the token is invalid / unauthorized).
-    const ext = await tryExternalJwt(c, bearerToken);
+    // Our own ES256 tokens carry an `iss` too, so they are recognised first.
+    const ext = (await claimsOwnSigningKey(c, bearerToken))
+      ? ({ kind: 'skip' } as const)
+      : await tryExternalJwt(c, bearerToken);
     if (ext.kind === 'authenticated') {
       const principal: AuthPrincipal = {
         type: 'user',
@@ -518,7 +505,10 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
     }
 
     try {
-      const payload = await verifyCustomJwt(bearerToken, jwtSecret);
+      const payload = await verifySessionToken(bearerToken, {
+        secret: jwtSecret,
+        signingKeys: c.get('runtime')?.signingKeys,
+      });
       const tokenSiteId = typeof payload.siteId === 'string' ? payload.siteId : null;
       const requestSiteId = c.get('siteId');
       const orgPath = isOrganizationPath(path);

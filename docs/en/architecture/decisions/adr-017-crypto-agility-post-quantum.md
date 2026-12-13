@@ -1,10 +1,10 @@
 ---
-version: 3
-lastUpdated: 2026-12-10T16:45:54.086Z
+version: 4
+lastUpdated: 2026-12-12T16:15:37.908Z
 sourceLang: en
-contentHash: 58f34770f0210c42
-codeVerified: 2026-12-10T16:45:54.086Z
-codeVerifiedHash: 58f34770f0210c42
+contentHash: ec858d98b503e3c9
+codeVerified: 2026-12-12T16:15:37.908Z
+codeVerifiedHash: ec858d98b503e3c9
 codeVerifiedClaims: 36
 ---
 
@@ -39,7 +39,8 @@ What LumiBase uses today:
 | Use | Algorithm | Where | Quantum exposure |
 | --- | --- | --- | --- |
 | Field and secret encryption at rest | AES-GCM; per-record DEK is 256-bit, wrapped by a symmetric KEK | `apps/cms/src/services/crypto-service.ts`, `apps/cms/src/services/crypto/envelope-encryption.ts`, `apps/cms/src/services/crypto/sealed-secret.ts` | Low with a 256-bit KEK. `validateProductionConfig` (`apps/cms/src/config/production.ts`) also accepts 128- and 192-bit keys |
-| Session and single-purpose tokens | HS256 over `JWT_SECRET` | `apps/cms/src/middleware/auth.ts` | Low (symmetric) |
+| Session and single-purpose tokens | HS256 over `JWT_SECRET` | `apps/cms/src/services/auth/session-token.ts` | Low (symmetric) |
+| Session tokens, when a signing key is configured | ES256 (see the [amendment](#amendment-2026-12-12-asymmetric-session-tokens)) | `apps/cms/src/services/auth/session-token.ts` | **Broken by Shor**; opt-in, short-lived |
 | Webhook and request signatures | HMAC-SHA256 | `apps/cms/src/modules/commerce/signature.ts`, `apps/cms/src/modules/chat-agent/signatures.ts` | Low (symmetric) |
 | Password hashing | scrypt on Node, PBKDF2-SHA256 on Workers | `apps/cms/src/services/auth/password.ts` | Low; the limit is offline guessing, not quantum |
 | Extension bundle signatures | Ed25519, detached, plus SHA-256 of the bundle | `packages/contracts/src/extensions/signature.ts` | **Broken by Shor** |
@@ -129,8 +130,29 @@ item that changes behaviour lands as its own change.
    bundles use `@noble/post-quantum`, loaded on demand by `verifyBundle` so a
    deployment with no hybrid key never evaluates it.
 
-Unchanged by this ADR: HS256 session tokens, HMAC webhook signatures and
+Unchanged by this ADR: HS256 session tokens (still the default; see the
+amendment below), HMAC webhook signatures and
 password hashing are symmetric or hash-based and stay as they are.
+
+## Amendment 2026-12-12: asymmetric session tokens
+
+A deployment may sign its session tokens with ES256, so that another service can
+verify them from a published key set instead of holding `JWT_SECRET`.
+
+This is a new classical-only signature, which item 4 rules out for formats
+LumiBase defines. It is allowed here because:
+
+- **The format is not ours.** The verifiers are third-party JOSE libraries. They
+  support ES256; a hybrid or post-quantum algorithm would leave the token
+  unverifiable for them, which defeats the purpose (item 5).
+- **There is nothing to harvest.** Forging a token needs a quantum computer
+  while its key is still trusted. Keys rotate and tokens expire, unlike the
+  extension trust root.
+- **It can be replaced.** Each token names its `alg` and `kid` (item 1). The
+  verifier maps a configured `kid` to one algorithm and refuses the rest, so a
+  post-quantum JOSE algorithm can be added next to ES256 and rotated in.
+
+HS256 stays the default, and single-purpose tokens stay HS256.
 
 ## Consequences
 

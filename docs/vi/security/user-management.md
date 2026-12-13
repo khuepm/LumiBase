@@ -1,13 +1,13 @@
 ---
-version: 26
-lastUpdated: 2026-12-03T23:10:54.550Z
+version: 27
+lastUpdated: 2026-12-12T16:15:37.664Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 571cb53132725b3a
+sourceHash: eaf7deec53c3130e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T23:10:54.550Z
-codeVerifiedHash: 571cb53132725b3a
+codeVerified: 2026-12-12T16:15:37.664Z
+codeVerifiedHash: eaf7deec53c3130e
 codeVerifiedClaims: 156
 ---
 
@@ -212,6 +212,12 @@ không làm hỏng đăng nhập.
 Bức tường audience là **defense-in-depth**: kể cả khi một role bị cấu hình
 sai để cấp `appAccess`, một token `frontend` vẫn bị từ chối trước khi bundle
 policy được tra cứu.
+
+**Chữ ký.** Mặc định token phiên dùng HS256 với `JWT_SECRET`. Một deployment
+có thể ký chúng bằng cặp khoá ES256, để dịch vụ khác kiểm được qua
+`/.well-known/jwks.json`; xem
+[Khoá ký token](../operations/token-signing-keys.md). Các token một mục đích
+trong bảng vẫn dùng HS256.
 
 ---
 

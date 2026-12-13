@@ -1,13 +1,13 @@
 ---
-version: 3
-lastUpdated: 2026-12-10T16:45:54.086Z
+version: 4
+lastUpdated: 2026-12-12T16:15:37.908Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 58f34770f0210c42
+sourceHash: ec858d98b503e3c9
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-10T16:45:54.086Z
-codeVerifiedHash: 58f34770f0210c42
+codeVerified: 2026-12-12T16:15:37.908Z
+codeVerifiedHash: ec858d98b503e3c9
 codeVerifiedClaims: 36
 ---
 
@@ -42,7 +42,8 @@ Những gì LumiBase đang dùng:
 | Mục đích | Thuật toán | Ở đâu | Mức phơi nhiễm lượng tử |
 | --- | --- | --- | --- |
 | Mã hoá field và secret khi lưu trữ | AES-GCM; DEK theo từng bản ghi dài 256-bit, được bọc bằng KEK đối xứng | `apps/cms/src/services/crypto-service.ts`, `apps/cms/src/services/crypto/envelope-encryption.ts`, `apps/cms/src/services/crypto/sealed-secret.ts` | Thấp nếu KEK 256-bit. `validateProductionConfig` (`apps/cms/src/config/production.ts`) vẫn chấp nhận cả khoá 128- và 192-bit |
-| Token phiên và token một mục đích | HS256 trên `JWT_SECRET` | `apps/cms/src/middleware/auth.ts` | Thấp (đối xứng) |
+| Token phiên và token một mục đích | HS256 trên `JWT_SECRET` | `apps/cms/src/services/auth/session-token.ts` | Thấp (đối xứng) |
+| Token phiên, khi có cấu hình khoá ký | ES256 (xem phần [sửa đổi](#sửa-đổi-2026-12-12-token-phiên-bất-đối-xứng)) | `apps/cms/src/services/auth/session-token.ts` | **Bị Shor phá**; phải tự bật, sống ngắn |
 | Chữ ký webhook và request | HMAC-SHA256 | `apps/cms/src/modules/commerce/signature.ts`, `apps/cms/src/modules/chat-agent/signatures.ts` | Thấp (đối xứng) |
 | Băm mật khẩu | scrypt trên Node, PBKDF2-SHA256 trên Workers | `apps/cms/src/services/auth/password.ts` | Thấp; giới hạn là dò mật khẩu offline, không phải lượng tử |
 | Chữ ký bundle của extension | Ed25519, tách rời, kèm SHA-256 của bundle | `packages/contracts/src/extensions/signature.ts` | **Bị Shor phá** |
@@ -135,8 +136,29 @@ mục đánh số có thay đổi hành vi sẽ được đưa vào bằng một
    Bundle của extension dùng `@noble/post-quantum`, được `verifyBundle` nạp khi
    cần nên một deployment không có khoá lai sẽ không bao giờ chạy tới nó.
 
-ADR này không thay đổi: token phiên HS256, chữ ký webhook HMAC và băm mật khẩu
+ADR này không thay đổi: token phiên HS256 (vẫn là mặc định; xem phần sửa đổi
+bên dưới), chữ ký webhook HMAC và băm mật khẩu
 là đối xứng hoặc dựa trên hàm băm, giữ nguyên như hiện tại.
+
+## Sửa đổi 2026-12-12: token phiên bất đối xứng
+
+Một deployment có thể ký token phiên bằng ES256, để dịch vụ khác kiểm được token
+từ một bộ khoá công bố thay vì phải giữ `JWT_SECRET`.
+
+Đây là một chữ ký chỉ-cổ-điển mới, thứ mà mục 4 không cho phép với các định dạng
+do LumiBase định nghĩa. Nó được chấp nhận ở đây vì:
+
+- **Định dạng không phải của chúng ta.** Bên kiểm là các thư viện JOSE của bên
+  thứ ba. Chúng hỗ trợ ES256; một thuật toán lai hoặc hậu lượng tử sẽ khiến họ
+  không kiểm được token, làm mất mục đích ban đầu (mục 5).
+- **Không có gì để thu thập trước.** Muốn giả token phải có máy tính lượng tử
+  trong lúc khoá còn được tin. Khoá được xoay và token hết hạn, khác với gốc tin
+  cậy của extension.
+- **Có thể thay thế.** Mỗi token ghi `alg` và `kid` của nó (mục 1). Bên kiểm gắn
+  một `kid` đã cấu hình với đúng một thuật toán và từ chối phần còn lại, nên một
+  thuật toán JOSE hậu lượng tử có thể được thêm cạnh ES256 rồi xoay sang.
+
+HS256 vẫn là mặc định, và token một mục đích vẫn dùng HS256.
 
 ## Consequences
 

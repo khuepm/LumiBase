@@ -1,11 +1,11 @@
 ---
-version: 79
-lastUpdated: 2026-12-10T18:31:29.591Z
+version: 80
+lastUpdated: 2026-12-12T16:15:36.308Z
 sourceLang: en
-contentHash: 7546235628be8515
-codeVerified: 2026-12-10T18:31:29.591Z
-codeVerifiedHash: 7546235628be8515
-codeVerifiedClaims: 854
+contentHash: 3f2a79e226227a6d
+codeVerified: 2026-12-12T16:15:36.308Z
+codeVerifiedHash: 3f2a79e226227a6d
+codeVerifiedClaims: 856
 ---
 
 # Hono API Specification — LumiBase
@@ -199,6 +199,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `POST` | `/api/v1/auth/accept-invite` | public | Set an invited teammate's first password from the invite link and activate the account (single use) |
 | `POST` | `/api/v1/auth/refresh` | public | Rotate the refresh token (cookie or body) → fresh access JWT + new refresh token |
 | `POST` | `/api/v1/auth/logout` | public | Revoke the presented refresh token's family + clear the cookie |
+| `GET` | `/.well-known/jwks.json` | public | Public keys (JWK Set) for verifying ES256 session tokens; `404` when no signing key is configured — see [Token signing keys](../operations/token-signing-keys.md) |
 | `POST` | `/api/v1/auth/verify-totp` | public | Second leg of a two-step Studio login — exchange an MFA challenge token + TOTP (or recovery) code for a session |
 | `GET` | `/api/v1/auth/me` | bearer | Get current user profile |
 | `GET` | `/api/v1/me/tfa` | bearer | TOTP enrollment status (`{ enabled, enrolledAt, recoveryCodesRemaining }`) |

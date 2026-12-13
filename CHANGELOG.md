@@ -9,7 +9,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Added
+- **Asymmetric session tokens (opt-in).** Set `TOKEN_SIGNING_KEY_<id>` (EC P-256 JWK) and `TOKEN_SIGNING_ACTIVE_KEY_ID` to sign `studio` and `frontend` access tokens with ES256 and a `kid`. The public keys are served at `GET /.well-known/jwks.json`, so another service can verify a session without `JWT_SECRET`. Keys rotate without signing anyone out. Without these variables tokens stay HS256 and the endpoint answers `404`. See `docs/en/operations/token-signing-keys.md`.
+- `@lumibase/runtime`: `SigningKeyProvider`, exposed as the optional `RuntimeContext.signingKeys`, on Cloudflare and Docker.
 
 ## [2.5.0] - 2026-12-11
 
