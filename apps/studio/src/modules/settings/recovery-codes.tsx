@@ -15,7 +15,7 @@ export function WaitNotice({ active, text }: { active: boolean; text: string }) 
 }
 
 /** One-time recovery codes, on screen until the user says they are saved. */
-export function RecoveryCodesPanel({ codes, onSaved }: { codes: string[]; onSaved: () => void }) {
+export function RecoveryCodesPanel({ codes, title, onSaved }: { codes: string[]; title?: string; onSaved: () => void }) {
   const t = useSecurityT();
   const titleId = useId();
   const ref = useRef<HTMLDivElement>(null);
@@ -29,7 +29,7 @@ export function RecoveryCodesPanel({ codes, onSaved }: { codes: string[]; onSave
       tabIndex={-1}
       className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-800 dark:bg-amber-950/30"
     >
-      <p id={titleId} className="font-medium">{t('codes.title')}</p>
+      <p id={titleId} className="font-medium">{title ?? t('codes.title')}</p>
       <ul className="font-mono text-xs space-y-1">
         {codes.map((c) => (
           <li key={c}>{c}</li>
@@ -48,9 +48,11 @@ export function RecoveryCodesPanel({ codes, onSaved }: { codes: string[]; onSave
 
 /**
  * Shown when 2FA is on but its recovery codes may never have been seen
- * (#1191): offers a new set, against the password and an unused code.
+ * (#1191): offers a new set. TOTP asks for the password and an unused code;
+ * a passkey session already proves the factor, so the password is enough.
  */
-export function MissingRecoveryCodes({ regenerate, onPendingChange, onCodes, onDismiss }: {
+export function MissingRecoveryCodes({ factor, regenerate, onPendingChange, onCodes, onDismiss }: {
+  factor: 'totp' | 'passkey';
   regenerate: (input: { password: string; code: string }) => Promise<string[]>;
   onPendingChange: (pending: boolean) => void;
   onCodes: (codes: string[]) => void;
@@ -61,6 +63,8 @@ export function MissingRecoveryCodes({ regenerate, onPendingChange, onCodes, onD
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const submitting = useRef(false);
+  const needsCode = factor === 'totp';
+  const ready = password.length > 0 && (!needsCode || code.trim().length >= 6);
   const mutation = useMutation({
     mutationFn: () => regenerate({ password, code: code.trim() }),
     onSuccess: onCodes,
@@ -76,7 +80,7 @@ export function MissingRecoveryCodes({ regenerate, onPendingChange, onCodes, onD
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (submitting.current || !password || code.trim().length < 6) return;
+    if (submitting.current || !ready) return;
     submitting.current = true;
     mutation.mutate();
   };
@@ -89,7 +93,7 @@ export function MissingRecoveryCodes({ regenerate, onPendingChange, onCodes, onD
       className="space-y-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-800 dark:bg-amber-950/30"
     >
       <p id={`${id}-title`} className="font-medium">{t('missing.title')}</p>
-      <p>{t('missing.body')}</p>
+      <p>{t(needsCode ? 'missing.body' : 'missing.passkeyBody')}</p>
       <label htmlFor={`${id}-password`} className="block font-medium">{t('missing.password')}</label>
       <input
         id={`${id}-password`}
@@ -100,6 +104,7 @@ export function MissingRecoveryCodes({ regenerate, onPendingChange, onCodes, onD
         onChange={(e) => setPassword(e.target.value)}
         className="block w-full rounded-md border border-border bg-background px-3 py-2 disabled:opacity-60"
       />
+      {needsCode ? (<>
       <label htmlFor={`${id}-code`} className="block font-medium">{t('missing.code')}</label>
       <input
         id={`${id}-code`}
@@ -113,12 +118,13 @@ export function MissingRecoveryCodes({ regenerate, onPendingChange, onCodes, onD
         className="block w-full rounded-md border border-border bg-background px-3 py-2 disabled:opacity-60"
       />
       <p id={`${id}-hint`} className="text-xs">{t('missing.codeHint')}</p>
+      </>) : null}
       {mutation.isError ? <p role="alert" className="text-red-600">{mutation.error.message}</p> : null}
       <WaitNotice active={pending} text={t('wait.regenerate')} />
       <div className="flex flex-wrap gap-2">
         <button
           type="submit"
-          disabled={pending || !password || code.trim().length < 6}
+          disabled={pending || !ready}
           className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 font-medium text-primary-foreground disabled:opacity-60"
         >
           {pending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}

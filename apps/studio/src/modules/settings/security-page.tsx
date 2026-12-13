@@ -105,7 +105,7 @@ export function SecuritySettingsPage() {
   const [disableWithRecovery, setDisableWithRecovery] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [setupError, setSetupError] = useState<string | null>(null);
-  const [codesUnsaved, setCodesUnsaved] = useState(recoveryCodesUnsaved);
+  const [codesUnsaved, setCodesUnsaved] = useState(() => recoveryCodesUnsaved('totp'));
   const [regenerating, setRegenerating] = useState(false);
   const codeRef = useRef<HTMLInputElement>(null);
   // `isPending` only turns true on the next render; two submits can come first.
@@ -148,7 +148,7 @@ export function SecuritySettingsPage() {
     mutationFn: async (): Promise<ConfirmResult> => {
       // Set before sending: from here on the server may enable 2FA even if
       // this page never gets the answer (#1191).
-      markRecoveryCodesUnsaved();
+      markRecoveryCodesUnsaved('totp');
       try {
         const data = await postTfa<{ recoveryCodes?: string[]; session?: UpgradedSession | null }>(
           '/api/v1/me/tfa/confirm',
@@ -161,7 +161,7 @@ export function SecuritySettingsPage() {
         const refusal = err instanceof EnrolmentError ? err.code : null;
         if (refusal === 'TFA_ALREADY_ENABLED') return { codes: null };
         if (refusal !== null) {
-          clearRecoveryCodesUnsaved();
+          clearRecoveryCodesUnsaved('totp');
           throw err;
         }
         // No usable answer: ask whether the confirmation went through.
@@ -232,7 +232,7 @@ export function SecuritySettingsPage() {
   };
 
   const recoveryCodesSettled = () => {
-    clearRecoveryCodesUnsaved();
+    clearRecoveryCodesUnsaved('totp');
     setCodesUnsaved(false);
     setRecoveryCodes(null);
   };
@@ -427,6 +427,7 @@ export function SecuritySettingsPage() {
           <RecoveryCodesPanel codes={recoveryCodes} onSaved={recoveryCodesSettled} />
         ) : enabled && codesUnsaved ? (
           <MissingRecoveryCodes
+            factor="totp"
             regenerate={regenerateCodes}
             onPendingChange={setRegenerating}
             onCodes={(codes) => {

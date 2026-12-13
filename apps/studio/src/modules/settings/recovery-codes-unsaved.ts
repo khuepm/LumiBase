@@ -9,6 +9,9 @@ import { getActiveToken } from '@/lib/api';
 
 const KEY = 'lumibase.tfa.recovery-unsaved';
 
+/** Which enrolment minted the codes: they are regenerated differently. */
+export type RecoveryCodesSource = 'totp' | 'passkey';
+
 function currentUserId(): string | null {
   try {
     const part = getActiveToken().split('.')[1];
@@ -21,29 +24,29 @@ function currentUserId(): string | null {
   }
 }
 
-export function markRecoveryCodesUnsaved(): void {
+export function markRecoveryCodesUnsaved(source: RecoveryCodesSource): void {
   const id = currentUserId();
   if (!id) return;
   try {
-    localStorage.setItem(KEY, id);
+    localStorage.setItem(KEY, `${source}:${id}`);
   } catch {
     /* storage unavailable: the page still works, without the reminder */
   }
 }
 
-export function clearRecoveryCodesUnsaved(): void {
+export function clearRecoveryCodesUnsaved(source: RecoveryCodesSource): void {
   try {
-    localStorage.removeItem(KEY);
+    if (localStorage.getItem(KEY)?.startsWith(`${source}:`)) localStorage.removeItem(KEY);
   } catch {
     /* see above */
   }
 }
 
 /** True when the signed-in user left a setup without confirming the codes. */
-export function recoveryCodesUnsaved(): boolean {
+export function recoveryCodesUnsaved(source: RecoveryCodesSource): boolean {
   try {
     const id = currentUserId();
-    return id !== null && localStorage.getItem(KEY) === id;
+    return id !== null && localStorage.getItem(KEY) === `${source}:${id}`;
   } catch {
     return false;
   }

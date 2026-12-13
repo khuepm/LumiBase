@@ -26,7 +26,8 @@
     "SETUP_EXPIRED": "Lần thiết lập này đã hết hạn. Nhập mật khẩu để bắt đầu lại, rồi quét mã QR mới.",
     "SETUP_SUPERSEDED": "Thiết lập đã được bắt đầu lại ở nơi khác nên mã QR này không còn dùng được. Nhập mật khẩu để bắt đầu lại, rồi quét mã mới.",
     "regenerateFailed": "Không tạo được mã khôi phục mới. Hãy thử lại.",
-    "regenerateCode": "Mã không đúng hoặc đã được dùng. Chờ mã tiếp theo trong ứng dụng xác thực rồi thử lại."
+    "regenerateCode": "Mã không đúng hoặc đã được dùng. Chờ mã tiếp theo trong ứng dụng xác thực rồi thử lại.",
+    "PASSKEY_SESSION_REQUIRED": "Hãy đăng xuất, đăng nhập lại bằng passkey, rồi quay lại đây để tạo mã khôi phục mới."
   },
   "codes": {
     "title": "Hãy lưu các mã khôi phục này — chỉ hiện một lần:",
@@ -40,7 +41,8 @@
     "codeHint": "Mỗi mã chỉ dùng được một lần, nên hãy chờ một mã bạn chưa dùng.",
     "create": "Tạo mã khôi phục mới",
     "creating": "Đang tạo…",
-    "haveCodes": "Tôi đã lưu mã rồi"
+    "haveCodes": "Tôi đã lưu mã rồi",
+    "passkeyBody": "Trang đã bị đóng hoặc mất kết nối trước khi bạn xác nhận đã lưu mã khôi phục của passkey đầu tiên. Hãy tạo mã mới để vẫn đăng nhập được nếu mất passkey. Các mã cũ sẽ không còn dùng được."
   },
   "leave": {
     "pendingTitle": "Đang bật xác thực hai yếu tố",
@@ -49,5 +51,12 @@
     "codesBody": "Các mã này chỉ hiện một lần. Không có chúng, bạn có thể mất quyền vào tài khoản nếu mất ứng dụng xác thực.",
     "stay": "Ở lại trang này",
     "leave": "Vẫn rời đi"
+  },
+  "passkeys": {
+    "codesTitle": "Hãy lưu các mã khôi phục này — chỉ hiện một lần. Chúng giúp bạn vào được tài khoản nếu mất passkey.",
+    "wait": "Đang lưu passkey. Vui lòng chờ một chút và ở lại trang này…",
+    "saving": "Đang lưu…",
+    "leaveTitle": "Passkey của bạn vẫn đang được lưu",
+    "leaveBody": "Nếu rời đi lúc này, passkey vẫn có thể được lưu và bạn sẽ không thấy mã khôi phục. Vui lòng chờ một chút."
   }
 }

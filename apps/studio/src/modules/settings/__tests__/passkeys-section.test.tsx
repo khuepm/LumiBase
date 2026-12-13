@@ -1,11 +1,22 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Link,
+  Outlet,
+  RouterProvider,
+} from '@tanstack/react-router';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 /**
  * Settings → Security → Passkeys (#735): list, add (password step-up → browser
  * prompt → register), rename, remove; hidden "add" inside the desktop shell.
+ * #1191: a wait state while the passkey is stored, no leaving with unsaved
+ * recovery codes, and a new set when they were lost.
  */
 
 const pk = vi.hoisted(() => ({
@@ -28,9 +39,17 @@ function renderSection() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  const root = createRootRoute({ component: () => <><Link to={'/other' as string}>Other page</Link><Outlet /></> });
+  const router = createRouter({
+    routeTree: root.addChildren([
+      createRoute({ getParentRoute: () => root, path: '/', component: PasskeysSection }),
+      createRoute({ getParentRoute: () => root, path: '/other', component: () => <p>Another screen</p> }),
+    ]),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  });
   return render(
     <QueryClientProvider client={client}>
-      <PasskeysSection />
+      <RouterProvider router={router as never} />
     </QueryClientProvider>,
   );
 }
@@ -64,6 +83,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  localStorage.clear();
 });
 
 describe('PasskeysSection', () => {
@@ -195,5 +215,139 @@ describe('PasskeysSection', () => {
     fetchMock.mockResolvedValueOnce(list([], { available: false }));
     renderSection();
     expect(await screen.findByText(/WEBAUTHN_ORIGINS/)).toBeInTheDocument();
+  });
+});
+
+describe('PasskeysSection — saving and recovery codes (#1191)', () => {
+  const jwt = (userId: string) => `h.${btoa(JSON.stringify({ userId }))}.s`;
+  const OPTIONS = { data: { ceremonyId: 'cer_0123456789abcdef', options: { challenge: 'c' } } };
+  let register: Array<{ resolve: (r: Response) => void; reject: (e: unknown) => void }>;
+  let listAnswer: () => Response;
+  let regenerate: ReturnType<typeof vi.fn<(body: unknown) => Response>>;
+
+  beforeEach(async () => {
+    (await import('@/lib/api')).setActiveToken(jwt('usr_1'));
+    register = [];
+    listAnswer = () => list([], { recoveryCodesRemaining: 0 });
+    regenerate = vi.fn<(body: unknown) => Response>();
+    pk.createPasskey.mockResolvedValue({ id: 'cred', rawId: 'cred', type: 'public-key', response: {} });
+    fetchMock.mockImplementation((input: string, init?: RequestInit) => {
+      if (input.endsWith('/registration-options')) return Promise.resolve(jsonResponse(200, OPTIONS));
+      if (input.endsWith('/passkeys/recovery-codes')) return Promise.resolve(regenerate(JSON.parse(String(init?.body))));
+      if (input.endsWith('/me/passkeys') && init?.method === 'POST') {
+        return new Promise<Response>((resolve, reject) => register.push({ resolve, reject }));
+      }
+      return Promise.resolve(listAnswer());
+    });
+  });
+
+  const unloadBlocked = () => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  async function startAdding() {
+    renderSection();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add a passkey' }));
+    fireEvent.change(screen.getByLabelText('Confirm password'), { target: { value: 'pw' } });
+    const form = screen.getByLabelText('Confirm password').closest('form')!;
+    act(() => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    await waitFor(() => expect(register).toHaveLength(1));
+  }
+  const answer = async (codes: string[] | null) => {
+    listAnswer = () => list([row], { recoveryCodesRemaining: codes?.length ?? 0 });
+    await act(async () => register[0]!.resolve(jsonResponse(201, { data: { passkey: row, recoveryCodes: codes } })));
+  };
+
+  it('says to wait while the passkey is stored, once, and asks before leaving', async () => {
+    await startAdding();
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/registration-options'))).toHaveLength(1);
+    const notice = await screen.findByText(/Saving your passkey/);
+    expect(notice).toHaveAttribute('role', 'status');
+    expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled();
+    expect(screen.getByLabelText('Confirm password')).toBeDisabled();
+    expect(unloadBlocked()).toBe(true);
+
+    fireEvent.click(screen.getByText('Other page'));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent(/still being saved/);
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(screen.queryByText('Another screen')).not.toBeInTheDocument();
+    await answer(['AAAA-BBBB']);
+    expect(await screen.findByText('AAAA-BBBB')).toBeInTheDocument();
+  });
+
+  it('keeps the recovery codes until they are saved', async () => {
+    await startAdding();
+    await answer(['AAAA-BBBB']);
+    await screen.findByText('AAAA-BBBB');
+    expect(unloadBlocked()).toBe(true);
+    fireEvent.click(screen.getByText('Other page'));
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent(/not saved your recovery codes/);
+    fireEvent.click(screen.getByRole('button', { name: 'Stay on this page' }));
+    expect(screen.getByText('AAAA-BBBB')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'I have saved these codes' }));
+    await waitFor(() => expect(unloadBlocked()).toBe(false));
+    fireEvent.click(screen.getByText('Other page'));
+    expect(await screen.findByText('Another screen')).toBeInTheDocument();
+  });
+
+  it('does not ask when the passkey brings no new codes', async () => {
+    listAnswer = () => list([row], { recoveryCodesRemaining: 8 });
+    await startAdding();
+    await answer(null);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add a passkey' })).toBeInTheDocument());
+    expect(unloadBlocked()).toBe(false);
+    cleanup();
+    renderSection();
+    await screen.findByText('Work laptop');
+    expect(screen.queryByText(/may not be saved/)).not.toBeInTheDocument();
+  });
+
+  it('offers a new set after a reload that lost the codes', async () => {
+    await startAdding();
+    await answer(['AAAA-BBBB']);
+    await screen.findByText('AAAA-BBBB');
+    cleanup();
+    renderSection();
+    expect(await screen.findByText(/your recovery codes may not be saved/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('New code from your authenticator app')).not.toBeInTheDocument();
+
+    regenerate.mockReturnValueOnce(jsonResponse(403, { errors: [{ code: 'PASSKEY_SESSION_REQUIRED', message: 'x' }] }));
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'pw' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create new recovery codes' }));
+    expect(await screen.findByText(/sign in again with your passkey/)).toBeInTheDocument();
+
+    regenerate.mockReturnValueOnce(jsonResponse(200, { data: { recoveryCodes: ['EEEE-FFFF'] } }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create new recovery codes' }));
+    expect(await screen.findByText('EEEE-FFFF')).toBeInTheDocument();
+    expect(regenerate).toHaveBeenLastCalledWith({ password: 'pw' });
+    fireEvent.click(screen.getByRole('button', { name: 'I have saved these codes' }));
+    cleanup();
+    renderSection();
+    await screen.findByText('Work laptop');
+    expect(screen.queryByText(/may not be saved/)).not.toBeInTheDocument();
+  });
+
+  it('when the answer is lost, keeps the reminder if the passkey was stored', async () => {
+    await startAdding();
+    listAnswer = () => list([row], { recoveryCodesRemaining: 8 });
+    await act(async () => register[0]!.reject(new TypeError('Failed to fetch')));
+    expect(await screen.findByText(/Could not reach the server/)).toBeInTheDocument();
+    expect(await screen.findByText(/your recovery codes may not be saved/)).toBeInTheDocument();
+  });
+
+  it('a TOTP reminder does not show up here', async () => {
+    localStorage.setItem('lumibase.tfa.recovery-unsaved', 'totp:usr_1');
+    listAnswer = () => list([row]);
+    renderSection();
+    await screen.findByText('Work laptop');
+    expect(screen.queryByText(/may not be saved/)).not.toBeInTheDocument();
   });
 });
