@@ -1,11 +1,11 @@
 ---
-version: 28
-lastUpdated: 2026-12-12T19:54:42.289Z
+version: 29
+lastUpdated: 2026-12-13T05:33:29.873Z
 sourceLang: en
-contentHash: b130a553c2c62464
-codeVerified: 2026-12-12T19:54:42.289Z
-codeVerifiedHash: b130a553c2c62464
-codeVerifiedClaims: 158
+contentHash: 6a48bd4ef5617232
+codeVerified: 2026-12-13T05:33:29.873Z
+codeVerifiedHash: 6a48bd4ef5617232
+codeVerifiedClaims: 160
 ---
 
 # User Management Best Practices
@@ -375,11 +375,12 @@ on how far the account reaches:
 | --- | --- |
 | No access to the requesting site | No email; same generic `202` |
 | Belongs only to the requesting site | Site link: `${siteUrl}/reset-password?token=…`, site template |
-| Also belongs to another site, is in an organization, or is the bootstrap admin | Instance link: Studio page `${LUMIBASE_PUBLIC_URL}/reset-password`, built-in email |
+| Also belongs to another site, is in an organization, or is the bootstrap admin | Instance link: Studio page `${LUMIBASE_STUDIO_URL}/reset-password` (or `${LUMIBASE_PUBLIC_URL}/reset-password`), built-in email |
 
-**Set `LUMIBASE_PUBLIC_URL`** to the origin that serves the Studio. Without it,
-accounts in the last row get no reset email and the server logs a warning. The
-link is never built from the request's `Host` or `Origin`.
+**Set `LUMIBASE_STUDIO_URL`** to the origin that serves the Studio when it differs
+from the API's; when Studio and the API share one origin, `LUMIBASE_PUBLIC_URL` is
+enough. Without either, accounts in the last row get no reset email and the server
+logs a warning. The link is never built from the request's `Host` or `Origin`.
 
 ## 4d. Silent session renewal (refresh tokens)
 

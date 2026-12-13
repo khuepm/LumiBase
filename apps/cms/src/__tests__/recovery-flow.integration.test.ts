@@ -1,4 +1,5 @@
 import {
+  afterAll,
   describe,
   it,
   expect,
@@ -108,6 +109,12 @@ describe('Recovery flow — integration', () => {
   let db: Database;
   let canConnect = false;
 
+  const reset = async (): Promise<void> => {
+    await db.execute(
+      sql`TRUNCATE TABLE lumibase_login_attempts, lumibase_audit_log, lumibase_admin_backup_codes, lumibase_system_state, lumibase_settings, lumibase_user_sites, lumibase_sites, lumibase_users RESTART IDENTITY CASCADE`,
+    );
+  };
+
   beforeAll(async () => {
     if (!TEST_DATABASE_URL) return;
     try {
@@ -119,14 +126,19 @@ describe('Recovery flow — integration', () => {
     }
   });
 
+  // Tests here create the bootstrap admin. Left behind, that admin counts as
+  // another site administrator in later suites that share this database
+  // (account-deletion).
+  afterAll(async () => {
+    if (canConnect) await reset();
+  });
+
   beforeEach(async () => {
     if (!canConnect) return;
     // Reset every relevant table so each test starts clean. CASCADE
     // handles incidental FK references; `admin_backup_codes` is included
     // because the recovery flow reads/writes it directly.
-    await db.execute(
-      sql`TRUNCATE TABLE lumibase_login_attempts, lumibase_audit_log, lumibase_admin_backup_codes, lumibase_system_state, lumibase_settings, lumibase_user_sites, lumibase_sites, lumibase_users RESTART IDENTITY CASCADE`,
-    );
+    await reset();
     // The recovery rate limiter is a module-level bucket map shared
     // across the whole process — clear it so a prior test's requests
     // don't count against this test's 3/IP/hour budget.

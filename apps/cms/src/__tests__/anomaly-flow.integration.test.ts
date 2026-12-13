@@ -1,4 +1,5 @@
 import {
+  afterAll,
   describe,
   it,
   expect,
@@ -136,6 +137,12 @@ describe('Anomaly flow — integration', () => {
   let db: Database;
   let canConnect = false;
 
+  const reset = async (): Promise<void> => {
+    await db.execute(
+      sql`TRUNCATE TABLE lumibase_login_attempts, lumibase_login_baselines, lumibase_audit_log, lumibase_system_state, lumibase_settings, lumibase_user_sites, lumibase_sites, lumibase_users RESTART IDENTITY CASCADE`,
+    );
+  };
+
   beforeAll(async () => {
     if (!TEST_DATABASE_URL) return;
     try {
@@ -147,6 +154,13 @@ describe('Anomaly flow — integration', () => {
     }
   });
 
+  // Tests here create the bootstrap admin. Left behind, that admin counts as
+  // another site administrator in later suites that share this database
+  // (account-deletion).
+  afterAll(async () => {
+    if (canConnect) await reset();
+  });
+
   beforeEach(async () => {
     if (!canConnect) return;
     // Reset every relevant table so each test starts on a clean
@@ -154,9 +168,7 @@ describe('Anomaly flow — integration', () => {
     // → users, login_baselines → users, settings → sites,
     // user_sites → users) so we don't have to enumerate every
     // dependent.
-    await db.execute(
-      sql`TRUNCATE TABLE lumibase_login_attempts, lumibase_login_baselines, lumibase_audit_log, lumibase_system_state, lumibase_settings, lumibase_user_sites, lumibase_sites, lumibase_users RESTART IDENTITY CASCADE`,
-    );
+    await reset();
   });
 
   /**
