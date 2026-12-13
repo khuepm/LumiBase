@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { CheckCircle, XCircle, Loader2 } from 'lucide-react';
-import { getActiveToken, getActiveSite } from '@/lib/api';
+import { studioFetch } from '@/lib/api';
 
 interface ApprovalRecord {
   id: string;
@@ -16,13 +16,9 @@ interface ApprovalRecord {
 }
 
 async function fetchApprovals(): Promise<ApprovalRecord[]> {
-  const token = getActiveToken();
-  const site = getActiveSite();
-  const res = await fetch('/api/v1/ai/approvals', {
+  const res = await studioFetch('/api/v1/ai/approvals', {
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(site ? { 'X-Lumi-Site': site } : {}),
     },
   });
   if (!res.ok) {
@@ -36,14 +32,10 @@ async function decideApproval(
   id: string,
   decision: 'approved' | 'rejected',
 ): Promise<void> {
-  const token = getActiveToken();
-  const site = getActiveSite();
-  const res = await fetch(`/api/v1/ai/approvals/${id}/decide`, {
+  const res = await studioFetch(`/api/v1/ai/approvals/${id}/decide`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(site ? { 'X-Lumi-Site': site } : {}),
     },
     body: JSON.stringify({ decision }),
   });

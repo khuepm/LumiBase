@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
-import { getActiveSite, getActiveToken, getApiClient } from '@/lib/api';
+import { getApiClient, studioFetch } from '@/lib/api';
 
 /**
  * Materialized views manager (studio-ops-ui task 1; Req 1).
@@ -26,14 +26,10 @@ interface MaterializationRow {
 }
 
 async function materializeFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = getActiveToken();
-  const site = getActiveSite();
-  const res = await fetch(`/api/v1/materialize${path}`, {
+  const res = await studioFetch(`/api/v1/materialize${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(site ? { 'X-Lumi-Site': site } : {}),
       ...(init?.headers ?? {}),
     },
   });

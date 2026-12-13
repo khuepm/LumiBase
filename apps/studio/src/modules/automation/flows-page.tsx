@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Activity, Play, Workflow, Plus, Edit, LayoutTemplate } from 'lucide-react';
 import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
-import { getActiveSite, getActiveToken } from '@/lib/api';
+import { studioFetch } from '@/lib/api';
 import { CreateFromTemplate } from './create-from-template';
 
 interface FlowRow {
@@ -14,12 +14,10 @@ interface FlowRow {
 }
 
 function flowsApi(path: string, init?: RequestInit) {
-  return fetch(`/api/v1/flows${path}`, {
+  return studioFetch(`/api/v1/flows${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${getActiveToken()}`,
-      'X-Lumi-Site': getActiveSite(),
       ...(init?.headers ?? {}),
     },
   }).then((r) => {

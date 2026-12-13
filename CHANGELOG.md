@@ -18,9 +18,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   `returnUrl` may be an app URL scheme (`myapp://…`) to reopen the app afterwards. See
   `docs/en/security/user-management.md` §4h.
 
-### Fixed
+### Changed
+- **Release:** a tag release now applies the database migrations to production before it deploys the CMS Worker. The new job `migrate-production-database` runs the published image's migrator over SSH through `scripts/release/production-migrate.sh`, which dumps the database before applying anything. The Worker deploy waits for that job and does not run if it fails. Set-up: `docs/en/deployment/cloudflare.md`, section Production database migrations.
 
-- **Site domains kept resolving after a day.** The host → site cache entry of a custom domain or free
+### Fixed
+- **Studio: "Agent request failed: 401" once the access token expired.** The Agent Harness page, Mission Control and several Settings, Automation, Presets, Insights and content version screens called the API with a bare `fetch` and the stored access token. When that short-lived token expired they failed with 401 while the rest of Studio kept working. They now go through the shared Studio client (new `studioFetch` helper), which refreshes the token and retries once, and signs out only when the refresh fails too.
+
+- **Site domains stopped resolving after a day.** The host → site cache entry of a custom domain or free
   subdomain expires after 24 hours and nothing rewrote it, so the domain stopped routing to its site. A
   cache miss now reads `lumibase_site_domains` and refills the cache; unknown hosts are cached as unknown
   for a minute.
