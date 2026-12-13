@@ -1,13 +1,13 @@
 ---
-version: 4
-lastUpdated: 2026-11-12T06:58:59.409Z
+version: 5
+lastUpdated: 2026-12-13T02:08:56.517Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 7fb7ff68405b0a37
+sourceHash: 266a9a90f51f93fc
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-12T06:58:59.409Z
-codeVerifiedHash: 7fb7ff68405b0a37
+codeVerified: 2026-12-13T02:08:56.517Z
+codeVerifiedHash: 266a9a90f51f93fc
 codeVerifiedClaims: 8
 ---
 
@@ -25,7 +25,7 @@ Organization gom các site dưới những vai trò cố định. Trên màn hì
 
 Switcher ở header chọn organization hiển thị trong Organization settings. Trong **Sites**, dùng **Open site** để chọn không gian nội dung. **Create site** tạo role và membership, chọn site mới rồi tải lại Studio sau khi xóa dữ liệu cache. Request site tiếp tục dùng `X-Lumi-Site`; request organization không gửi header này.
 
-Owner chỉ có thể chuyển site tới organization mà chính họ cũng là owner. Xóa và chuyển cần xác nhận tường minh. Không thể xóa hoặc hạ cấp owner cuối cùng. Organization phải không còn site trước khi bị xóa.
+Owner chỉ có thể chuyển site tới organization mà chính họ cũng là owner. Xóa và chuyển cần xác nhận tường minh. Không thể xóa hoặc hạ cấp owner cuối cùng. Organization phải không còn site trước khi bị xóa. Khi còn site, **General → Delete organization** bị vô hiệu hoá và nêu tên các site đang chặn, kèm nút **Go to Sites** để chuyển hoặc xóa chúng. Nếu bạn không là owner của organization nào khác, các site chỉ có thể bị xóa; hãy giữ một organization key hoặc phiên Studio trước khi xóa site cuối cùng (xem bên dưới).
 
 ## Key và phê duyệt
 

@@ -1,10 +1,10 @@
 ---
-version: 4
-lastUpdated: 2026-11-12T06:58:59.409Z
+version: 5
+lastUpdated: 2026-12-13T02:08:56.517Z
 sourceLang: en
-contentHash: 7fb7ff68405b0a37
-codeVerified: 2026-11-12T06:58:59.409Z
-codeVerifiedHash: 7fb7ff68405b0a37
+contentHash: 266a9a90f51f93fc
+codeVerified: 2026-12-13T02:08:56.517Z
+codeVerifiedHash: 266a9a90f51f93fc
 codeVerifiedClaims: 8
 ---
 
@@ -22,7 +22,7 @@ Organizations group sites under fixed roles. On narrow screens, expand **Setting
 
 The header switcher selects the organization shown in Organization settings. In **Sites**, use **Open site** to choose the content workspace. **Create site** provisions its roles and membership, selects the new site, and reloads Studio after clearing cached data. Site requests continue to use `X-Lumi-Site`; organization requests omit it.
 
-An owner can transfer a site only to an organization they also own. Deletion and transfer require an explicit confirmation. The last owner cannot be removed or demoted. An organization must have no sites before deletion.
+An owner can transfer a site only to an organization they also own. Deletion and transfer require an explicit confirmation. The last owner cannot be removed or demoted. An organization must have no sites before deletion. While sites remain, **General → Delete organization** stays disabled and names the blocking sites, with **Go to Sites** to move or delete them. If you own no other organization, the sites can only be deleted; keep an organization key or Studio session before deleting the last site (see below).
 
 ## Keys and approvals
 
