@@ -183,6 +183,15 @@ describe('RedisCacheProvider', () => {
       expect(result).toBe('hello');
     });
 
+    it('returns a plain (non-JSON) string as stored', async () => {
+      // `set` takes a string; site ids, tokens and lock markers are stored bare.
+      mockRedis.get.mockResolvedValue('__default__');
+
+      expect(await provider.get<string>('site-exists:__default__')).toBe('__default__');
+      mockRedis.get.mockResolvedValue('locked');
+      expect(await provider.getEntry<string>('lock')).toEqual({ state: 'hit', value: 'locked' });
+    });
+
     it('should handle numeric values stored as JSON', async () => {
       mockRedis.get.mockResolvedValue(JSON.stringify(42));
 

@@ -1,5 +1,5 @@
 import Redis from 'ioredis';
-import { classifyCacheValue, negativeCacheWireValue } from '../../cache-entry';
+import { classifyCacheValue, decodeCacheWire, negativeCacheWireValue } from '../../cache-entry';
 import type {
   CacheEvent,
   CacheEntry,
@@ -70,7 +70,7 @@ export class RedisCacheProvider implements CacheProvider, UniqueCounterProvider,
         this.emit({ op: 'getEntry', result: 'miss', backend: 'redis' });
         return { state: 'miss' };
       }
-      const classified = classifyCacheValue<T>(JSON.parse(val) as unknown);
+      const classified = classifyCacheValue<T>(decodeCacheWire(val));
       if (classified.state === 'negative') {
         this.emit({ op: 'getEntry', result: 'negative', backend: 'redis' });
       } else if (classified.state === 'hit') {

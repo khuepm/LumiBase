@@ -32,7 +32,9 @@ export async function getHostMapping(
   cache: CacheProvider,
   hostname: string,
 ): Promise<string | null> {
-  return cache.get<string>(hostKey(hostname));
+  // Stored bare; an all-digit site id reads back as a JSON number.
+  const siteId = await cache.get<unknown>(hostKey(hostname));
+  return siteId === null || siteId === undefined ? null : String(siteId);
 }
 
 export async function deleteHostMapping(cache: CacheProvider, hostname: string): Promise<void> {

@@ -125,21 +125,22 @@ describe('Request_Context_Bundle — de-duplication across the guard chain', () 
 
   it('resolves identity once: withSiteMembership adds no users/userSites reads', async () => {
     const token = await signToken({ userId: 'user-1', email: 'user@example.com', siteId: 'site-a' });
-    // withAuth drains: apiKeys (miss), users (hit), userSites (membership).
-    const { db, reads } = makeCountingDb([[], [activeUser], [{ roleId: 'member' }]]);
+    // withAuth drains: users (hit), userSites (membership). A session JWT has
+    // no API-key prefix, so the API-key table is not probed.
+    const { db, reads } = makeCountingDb([[activeUser], [{ roleId: 'member' }]]);
     const app = buildChainApp(db, 'site-a');
 
     const res = await request(app, '/api/v1/items/posts', token);
 
     expect(res.status).toBe(200);
-    // Exactly the three withAuth reads — withSiteMembership reused the cached
+    // Exactly the two withAuth reads — withSiteMembership reused the cached
     // principal instead of re-querying `users` + `userSites`.
-    expect(reads()).toBe(3);
+    expect(reads()).toBe(2);
   });
 
   it('resolves the permission bundle once and reuses it in withStudioAccess', async () => {
     const token = await signToken({ userId: 'user-1', email: 'user@example.com', siteId: 'site-a' });
-    const { db } = makeCountingDb([[], [activeUser], [{ roleId: 'member' }]]);
+    const { db } = makeCountingDb([[activeUser], [{ roleId: 'member' }]]);
     const app = buildChainApp(db, 'site-a');
 
     // A Studio-management route (`/roles`) forces withStudioAccess to evaluate
@@ -159,7 +160,7 @@ describe('Request_Context_Bundle — guard semantics unchanged (principal × rou
 
   it('member user → content route → 200', async () => {
     const token = await signToken({ userId: 'user-1', email: 'user@example.com', siteId: 'site-a' });
-    const { db } = makeCountingDb([[], [activeUser], [{ roleId: 'member' }]]);
+    const { db } = makeCountingDb([[activeUser], [{ roleId: 'member' }]]);
     const res = await request(buildChainApp(db, 'site-a'), '/api/v1/items/posts', token);
     expect(res.status).toBe(200);
   });
@@ -167,7 +168,7 @@ describe('Request_Context_Bundle — guard semantics unchanged (principal × rou
   it('member user with appAccess → studio route → 201', async () => {
     bundleMock.mockResolvedValue(makeBundle({ appAccess: true }));
     const token = await signToken({ userId: 'user-1', email: 'user@example.com', siteId: 'site-a' });
-    const { db } = makeCountingDb([[], [activeUser], [{ roleId: 'member' }]]);
+    const { db } = makeCountingDb([[activeUser], [{ roleId: 'member' }]]);
     const res = await request(buildChainApp(db, 'site-a'), '/api/v1/roles', token, 'POST');
     expect(res.status).toBe(201);
   });
@@ -175,7 +176,7 @@ describe('Request_Context_Bundle — guard semantics unchanged (principal × rou
   it('user without appAccess → studio route → 403 APP_ACCESS_DENIED', async () => {
     bundleMock.mockResolvedValue(makeBundle({ appAccess: false }));
     const token = await signToken({ userId: 'user-1', email: 'user@example.com', siteId: 'site-a' });
-    const { db } = makeCountingDb([[], [activeUser], [{ roleId: 'member' }]]);
+    const { db } = makeCountingDb([[activeUser], [{ roleId: 'member' }]]);
     const res = await request(buildChainApp(db, 'site-a'), '/api/v1/roles', token, 'POST');
     const body = (await res.json()) as { errors: Array<{ code: string }> };
     expect(res.status).toBe(403);
@@ -185,7 +186,7 @@ describe('Request_Context_Bundle — guard semantics unchanged (principal × rou
   it('non-member user → rejected at withAuth membership gate → 401', async () => {
     const token = await signToken({ userId: 'user-1', email: 'user@example.com', siteId: 'site-a' });
     // users hit, userSites miss → withAuth rejects before the chain continues.
-    const { db } = makeCountingDb([[], [activeUser], []]);
+    const { db } = makeCountingDb([[activeUser], []]);
     const res = await request(buildChainApp(db, 'site-a'), '/api/v1/items/posts', token);
     expect(res.status).toBe(401);
   });
@@ -197,7 +198,7 @@ describe('Request_Context_Bundle — guard semantics unchanged (principal × rou
       .setIssuedAt()
       .setExpirationTime('24h')
       .sign(new TextEncoder().encode('test-secret'));
-    const { db } = makeCountingDb([[], [activeUser], [{ roleId: 'member' }]]);
+    const { db } = makeCountingDb([[activeUser], [{ roleId: 'member' }]]);
     const res = await request(buildChainApp(db, 'site-a'), '/api/v1/roles', frontendToken, 'POST');
     const body = (await res.json()) as { errors: Array<{ code: string }> };
     expect(res.status).toBe(403);

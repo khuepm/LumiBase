@@ -14,6 +14,20 @@ export function classifyCacheValue<T>(raw: unknown): CacheEntry<T> {
   return { state: 'hit', value: raw as T };
 }
 
+/**
+ * Decode a stored cache value. `set` takes a string and many callers store a
+ * plain one (a site id, a token, `'locked'`), so a value that is not JSON is
+ * the string itself, not a read error. Before this every such value was
+ * reported `unavailable` and never hit.
+ */
+export function decodeCacheWire(raw: string): unknown {
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return raw;
+  }
+}
+
 /** Serialise the tombstone envelope for `CacheProvider.set`. */
 export function negativeCacheWireValue(): string {
   return JSON.stringify(NEGATIVE_CACHE_ENVELOPE);

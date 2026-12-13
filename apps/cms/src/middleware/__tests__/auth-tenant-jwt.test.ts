@@ -59,7 +59,6 @@ describe('withAuth custom JWT tenant binding', () => {
     const token = await signToken({ userId: 'user-1', email: 'user@example.com', roles: ['member'], siteId: 'site-a' });
     const app = buildApp(
       makeSelectOnlyDb([
-        [],
         [{ id: 'user-1', status: 'active', isBootstrap: false }],
         [],
       ]),
@@ -79,7 +78,6 @@ describe('withAuth custom JWT tenant binding', () => {
     const token = await signToken({ userId: 'user-1', email: 'user@example.com', roles: ['member'], siteId: 'site-a' });
     const app = buildApp(
       makeSelectOnlyDb([
-        [],
         [{ id: 'user-1', status: 'active', isBootstrap: false }],
         [{ roleId: 'member' }],
       ]),
@@ -109,7 +107,6 @@ describe('withAuth custom JWT tenant binding', () => {
     // Stored user is now on tokenVersion 1 (e.g. after a password change).
     const app = buildApp(
       makeSelectOnlyDb([
-        [],
         [{ id: 'user-1', status: 'active', isBootstrap: false, tokenVersion: 1 }],
         [{ roleId: 'member' }],
       ]),
@@ -135,7 +132,6 @@ describe('withAuth custom JWT tenant binding', () => {
     });
     const app = buildApp(
       makeSelectOnlyDb([
-        [],
         [{ id: 'user-1', status: 'active', isBootstrap: false, tokenVersion: 2 }],
         [{ roleId: 'member' }],
       ]),
@@ -151,18 +147,18 @@ describe('withAuth custom JWT tenant binding', () => {
     expect(res.status).toBe(200);
   });
 
-  // #730 — per-session revocation. Queue order: api-key probe, user row,
-  // live-session probe (`sid`), membership.
+  // #730 — per-session revocation. The three lookups start together; the
+  // queue answers them in call order: user row, membership, live-session
+  // probe (`sid`). Unprefixed tokens never probe the API-key table.
   it('rejects a token whose session (sid) has been revoked', async () => {
     const token = await signToken({
       userId: 'user-1', roles: ['member'], siteId: 'site-a', tokenVersion: 0, sid: 'fam-revoked',
     });
     const app = buildApp(
       makeSelectOnlyDb([
-        [],
         [{ id: 'user-1', status: 'active', isBootstrap: false, tokenVersion: 0 }],
-        [], // no live refresh row left in the family
         [{ roleId: 'member' }],
+        [], // no live refresh row left in the family
       ]),
       'site-a',
     );
@@ -182,10 +178,9 @@ describe('withAuth custom JWT tenant binding', () => {
     });
     const app = buildApp(
       makeSelectOnlyDb([
-        [],
         [{ id: 'user-1', status: 'active', isBootstrap: false, tokenVersion: 0 }],
-        [{ id: 'rt-1' }],
         [{ roleId: 'member' }],
+        [{ id: 'rt-1' }],
       ]),
       'site-a',
     );
