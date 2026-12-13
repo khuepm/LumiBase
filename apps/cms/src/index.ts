@@ -102,6 +102,7 @@ import { scimRouter } from './routes/scim';
 import { scimAdminRouter } from './routes/scim-admin';
 import { settingsRouter } from './routes/settings';
 import { domainsRouter } from './routes/domains';
+import { hostedAuthRouter } from './routes/hosted-auth';
 import { siteRouter } from './routes/site';
 import { systemRouter } from './routes/system';
 import { shareAdminRouter, sharePublicRouter } from './routes/shares';
@@ -590,6 +591,15 @@ app.route('/api/v1/email', emailPublicRouter);
 // leaf paths win over `/api/v1/portal/*` of the authenticated chain.
 app.use('/api/v1/portal/email/*', withDb());
 app.route('/api/v1/portal/email', memberEmailPublicRouter);
+
+// Hosted auth pages (`auth.hostedPages`): email-verification and
+// password-reset pages for sites without a web frontend (desktop apps). Public:
+// the person comes from an email link without a session. The page resolves
+// its site from the host (a site domain) or `?site=` and its script calls the
+// public `/auth/*` endpoints, so no rule of those endpoints is bypassed.
+// Registered before the `api` mount so these leaf paths win.
+app.use('/api/v1/hosted-auth/*', withDb());
+app.route('/api/v1/hosted-auth', hostedAuthRouter);
 
 // Delivery (public) routes — tenancy is encoded in the URL. MUST be mounted
 // BEFORE `app.route('/api/v1', api)`: the authenticated sub-app's `use('*')`
