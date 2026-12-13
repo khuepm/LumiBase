@@ -31,6 +31,14 @@ const DEV_SECRET_VALUES = new Set([
   'lumibase-cdc-default-encryption-key-do-not-use-in-prod',
 ]);
 
+/**
+ * Shortest `JWT_SECRET` a production start accepts. Tokens are signed with
+ * HS256, and RFC 7518 §3.2 requires an HMAC-SHA256 key of at least 256 bits;
+ * 32 characters is also the floor `lumibase security check` reports as
+ * `jwt-secret-short` (`packages/cli/src/security/checks.ts`).
+ */
+export const MIN_JWT_SECRET_LENGTH = 32;
+
 export function loadSecretFiles(env: NodeJS.ProcessEnv = process.env): void {
   for (const key of SECRET_FILE_VARS) {
     const fileVar = `${key}_FILE`;
@@ -79,6 +87,15 @@ export function validateProductionConfig(env: NodeJS.ProcessEnv = process.env): 
     if (value && DEV_SECRET_VALUES.has(value)) {
       errors.push(`${key} uses a development/default value.`);
     }
+  }
+
+  // A short signing secret can be brute-forced offline from any issued token.
+  // A known default is already reported above, so it is not reported twice.
+  const jwtSecret = env.JWT_SECRET?.trim();
+  if (jwtSecret && !DEV_SECRET_VALUES.has(jwtSecret) && jwtSecret.length < MIN_JWT_SECRET_LENGTH) {
+    errors.push(
+      `JWT_SECRET must be at least ${MIN_JWT_SECRET_LENGTH} characters in production (it is ${jwtSecret.length}). Generate one with \`openssl rand -base64 48\`.`,
+    );
   }
 
   const encryptionKey = env.ENCRYPTION_KEY;

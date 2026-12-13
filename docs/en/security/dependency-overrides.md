@@ -1,10 +1,10 @@
 ---
-version: 19
-lastUpdated: 2026-12-10T17:31:45.569Z
+version: 20
+lastUpdated: 2026-12-13T06:11:38.320Z
 sourceLang: en
-contentHash: a0d91dc6f4371eff
-codeVerified: 2026-12-10T17:31:45.569Z
-codeVerifiedHash: a0d91dc6f4371eff
+contentHash: 711425ec20d4c9b1
+codeVerified: 2026-12-13T06:11:38.320Z
+codeVerifiedHash: 711425ec20d4c9b1
 codeVerifiedClaims: 8
 ---
 
@@ -64,7 +64,7 @@ still agree.
 | `brace-expansion@5` | `^5.0.8` | [GHSA-mh99-v99m-4gvg](https://github.com/advisories/GHSA-mh99-v99m-4gvg) — DoS via unbounded expansion length causing an OOM process crash (high), patched in `5.0.8`. **Dev-only** — reached through `minimatch@10` from `glob`, `eslint`, `@typescript-eslint/typescript-estree`. Natural drift already lifted most of the tree to `5.0.9`, but `minimatch@10.2.5` still pinned a `5.0.7` copy; this floor removes that straggler. | Same as the `@1` row. |
 | `cross-spawn@7` | `^7.1.2` | [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) — command injection on Windows when spawning batch files (critical), affecting `>=7.0.0 <7.1.0`. **Prod path:** `@modelcontextprotocol/sdk` (stdio transport of `packages/mcp-server`), which declares `^7.0.5`; also dev-only through `eslint`. Scoped to `@7`. | `@modelcontextprotocol/sdk` declares `cross-spawn >=7.1.0`. Verify with `pnpm why -r cross-spawn`. |
 | `glob@13` | `^14.0.6` | [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) — an aborted `AbortSignal` does not stop filesystem traversal after a timeout (moderate), affecting `>=9.0.0 <=14.0.1` with **no 13.x backport**. **Dev-only** — reached through `apps/storybook > @storybook/react-vite > @joshwooding/vite-plugin-react-docgen-typescript@0.7.0`, which declares `^13`. Scoped to `@13` so other glob majors resolve on their own. Verified with a full `storybook build`. | `@joshwooding/vite-plugin-react-docgen-typescript` declares `glob >=14.0.2`. Verify with `pnpm why -r glob`. |
-| `minimatch@10` | `^11.0.9` | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) — DoS through globparts amplification (moderate), affecting `>=7.0.0 <11.0.1` with **no 10.x backport**. **Dev-only** — reached through `@typescript-eslint/typescript-estree@8.72.2` (ESLint in `apps/consumer` via `eslint-config-next`). Scoped to `@10`, so `minimatch@3` (ESLint plugins, below the affected range) and `@5` are left alone. Verified with `apps/consumer` lint. | `@typescript-eslint/typescript-estree` declares `minimatch >=11.0.1`. Verify with `pnpm why -r minimatch`. |
+| `minimatch@10` | `^11.0.10` | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) — DoS through globparts amplification (moderate), affecting `>=7.0.0 <11.0.1` with **no 10.x backport**. The floor is `11.0.10` rather than `11.0.1` because of [GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w) — a `__proto__` key bypasses the cache-key weighting of the shared matcher cache, affecting `>=11.0.6 <11.0.10`. **Dev-only** — reached through `@typescript-eslint/typescript-estree@8.72.2` (ESLint in `apps/consumer` via `eslint-config-next`). Scoped to `@10`, so `minimatch@3` (ESLint plugins, below the affected range) and `@5` are left alone. Verified with `apps/consumer` lint. | `@typescript-eslint/typescript-estree` declares `minimatch >=11.0.1`. Verify with `pnpm why -r minimatch`. |
 | `proxy-addr` | `^2.0.8` | [GHSA-jqcg-44mw-7w3h](https://github.com/advisories/GHSA-jqcg-44mw-7w3h) (critical), unpatched below `2.0.8`. Reached through `packages/mcp-server` → `@modelcontextprotocol/sdk` → `express@5.2.1`, which declares `^2.0.7`. | `express` requires `proxy-addr >=2.0.8`. Verify with `pnpm why -r proxy-addr`. |
 | `source-map-js` | `^1.2.2` | [GHSA-68fv-2mgg-jv7q](https://github.com/advisories/GHSA-68fv-2mgg-jv7q) (high), unpatched below `1.2.2`. Reached through `postcss` (`next`, `vite`) and `css-tree` (`jsdom`). | `postcss` and `css-tree` require `>=1.2.2`. |
 | `@graphql-tools/utils@11` | `^12.0.3` | [GHSA-7mx3-vvmw-hjmv](https://github.com/advisories/GHSA-7mx3-vvmw-hjmv) — prototype pollution in `mergeDeep` (high), affecting `<=12.0.0` with **no 11.x backport**. `graphql-yoga@5.24` (used by `apps/cms`) still declares `^11.2.0`, so this lifts that copy across a major. Scoped to the `@11` selector so 12.x consumers resolve on their own. Verified by the CMS GraphQL tests plus a `createYoga` smoke run (variables, masked errors, validation, introspection). | `graphql-yoga` declares `@graphql-tools/utils >=12.0.1`. |

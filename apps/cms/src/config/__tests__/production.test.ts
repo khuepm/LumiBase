@@ -42,6 +42,33 @@ describe('production config validation', () => {
     ).toThrow(/LUMIBASE_DEV_AUTH must not be true/);
   });
 
+  it('rejects a JWT_SECRET shorter than 32 characters', () => {
+    expect(() => validateProductionConfig(validEnv({ JWT_SECRET: 'a'.repeat(31) }))).toThrow(
+      /JWT_SECRET must be at least 32 characters in production \(it is 31\)/,
+    );
+    expect(() => validateProductionConfig(validEnv({ JWT_SECRET: `  ${'a'.repeat(31)}  ` }))).toThrow(
+      /JWT_SECRET must be at least 32 characters/,
+    );
+    expect(() => validateProductionConfig(validEnv({ JWT_SECRET: 'a'.repeat(32) }))).not.toThrow();
+  });
+
+  it('reports a default JWT_SECRET once, as a default and not as short', () => {
+    let message = '';
+    try {
+      validateProductionConfig(validEnv({ JWT_SECRET: 'dev_secret_key' }));
+    } catch (err) {
+      message = err instanceof Error ? err.message : String(err);
+    }
+    expect(message).toMatch(/JWT_SECRET uses a development\/default value/);
+    expect(message).not.toMatch(/at least 32 characters/);
+  });
+
+  it('does not check JWT_SECRET length outside production', () => {
+    expect(() =>
+      validateProductionConfig(validEnv({ NODE_ENV: 'development', LUMIBASE_ENV: 'development', JWT_SECRET: 'short' })),
+    ).not.toThrow();
+  });
+
   it('requires database TLS unless explicitly disabled', () => {
     expect(() =>
       validateProductionConfig(
