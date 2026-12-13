@@ -1,6 +1,7 @@
 import type {
   AIProviderResolver,
   AuthHooks,
+  DatabaseResolver,
   EntitlementResolver,
   ExternalActionToolSource,
   SeamContext,
@@ -36,6 +37,11 @@ export interface PlatformSeams {
    * Each declares what its own failure does; see `services/auth/auth-hooks.ts`.
    */
   authHooks: AuthHooks<RuntimeContext>;
+  /**
+   * Which database serves a site. Unlike the seams above it fails closed: see
+   * `./database` and `middleware/db-routing.ts`.
+   */
+  database: DatabaseResolver<RuntimeContext>;
 }
 
 export type PlatformSeamName = keyof PlatformSeams;

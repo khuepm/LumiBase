@@ -115,7 +115,9 @@ async function deletionFactors(c: Ctx, userId: string): Promise<UserSecondFactor
   if (!isFrontendAudience(c.get('auth')?.raw?.aud)) return staff;
   const loaded = await frontendPolicyFor(c);
   if (!loaded.ok || !frontendPasskeysEnabled(loaded.policy)) return staff;
-  return { totp: staff.totp, passkeys: await countSitePasskeys(db, userId, c.get('siteId')) };
+  // Site-bound passkeys are the site's data: read them where the passkey
+  // routes write them, on the request db the resolver chose (#1110).
+  return { totp: staff.totp, passkeys: await countSitePasskeys(c.get('db'), userId, c.get('siteId')) };
 }
 
 const NO_USER = err('UNAUTHENTICATED', 'Account deletion is only available to a signed-in user.');
@@ -153,7 +155,7 @@ accountDeletionRouter.post('/passkey-options', async (c) => {
         return c.json(err('WEBAUTHN_NOT_CONFIGURED', 'Passkeys are not configured for this site.'), 503);
       }
       try {
-        const result = await beginPasskeyAuthentication(systemDbFor(c), c.get('runtime').cache, {
+        const result = await beginPasskeyAuthentication(c.get('db'), c.get('runtime').cache, {
           kind: 'stepup',
           rp: siteRp,
           userId,
@@ -265,7 +267,8 @@ accountDeletionRouter.post('/', async (c) => {
         return c.json(err('CEREMONY_EXPIRED', 'This passkey request expired. Start again.'), 401);
       }
       const result = await verifyPasskeyAssertion(
-        db,
+        // A frontend ceremony checks a site-bound passkey, on the site's db (#1110).
+        ceremony.realm === 'frontend' ? c.get('db') : db,
         ceremony,
         input.passkey.response as unknown as AuthenticationResponseJSON,
       );

@@ -1,3 +1,4 @@
+import { noteRequestMembers } from '../modules/account-filter/service';
 import { patchSchema } from '../utils/patch-schema';
 import {
   rolePolicies,
@@ -293,6 +294,7 @@ rolesRouter.post('/:id/users', async (c) => {
       set: { roleId: c.req.param('id') },
     })
     .returning();
+  await noteRequestMembers(c, [parsed.data.userId]);
   await bumpPermissionVersion(c);
   return c.json({ data: row }, 201);
 });

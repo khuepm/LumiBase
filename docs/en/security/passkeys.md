@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 7
-lastUpdated: 2026-12-13T03:57:36.552Z
-contentHash: 52ddf8416b4baf7a
-codeVerified: 2026-12-13T03:57:36.552Z
-codeVerifiedHash: 52ddf8416b4baf7a
+version: 8
+lastUpdated: 2026-12-13T13:48:05.539Z
+contentHash: 29f460a516585f28
+codeVerified: 2026-12-13T13:48:05.539Z
+codeVerifiedHash: 29f460a516585f28
 codeVerifiedClaims: 54
 ---
 
@@ -136,6 +136,12 @@ once. They are redeemed on the second-factor step through
 passkey-only account. Disabling TOTP keeps the codes while a passkey remains;
 removing the last passkey with no TOTP deletes them. Losing every passkey and
 every recovery code means an administrator has to reset the account.
+
+In Studio, while the passkey is being saved and until you choose **I have
+saved these codes**, leaving **Settings → Security** asks first. If the page
+was closed or lost its connection anyway, it offers to create a new set in the
+same browser (`POST /api/v1/me/passkeys/recovery-codes`, password only, from a
+session opened with a passkey). The old codes stop working.
 
 ## 5. Configuration: RP ID and origins
 

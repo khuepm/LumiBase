@@ -1,11 +1,11 @@
 ---
-version: 87
-lastUpdated: 2026-12-13T05:53:26.092Z
+version: 88
+lastUpdated: 2026-12-13T13:47:57.834Z
 sourceLang: en
-contentHash: 1adbdbaa929b5d81
-codeVerified: 2026-12-13T05:53:26.092Z
-codeVerifiedHash: 1adbdbaa929b5d81
-codeVerifiedClaims: 892
+contentHash: e6453f6aab56211c
+codeVerified: 2026-12-13T13:47:57.834Z
+codeVerifiedHash: e6453f6aab56211c
+codeVerifiedClaims: 894
 ---
 
 # Hono API Specification — LumiBase
@@ -303,6 +303,12 @@ AEAD envelope, so enrollment requires `ENCRYPTION_KEY` in production;
 recovery codes are stored as PBKDF2 hashes. Set `LUMIBASE_TOTP_ISSUER` to
 control the label shown in authenticator apps (default `LumiBase`).
 
+`confirm` refuses with `400 INVALID_CODE` (wrong code, retry with the same
+secret), `410 SETUP_EXPIRED` (no pending setup), `409 SETUP_SUPERSEDED` (the
+secret belongs to a setup that was started again since) or
+`409 TFA_ALREADY_ENABLED` (already confirmed, for example by a parallel or
+retried request).
+
 Key availability is reported explicitly rather than as a `500`: `setup` returns
 `503 ENCRYPTION_NOT_CONFIGURED` when the deployment has no active key, and
 verify / regenerate return `409 TFA_KEY_UNAVAILABLE` when the key that wrapped
@@ -541,6 +547,33 @@ Effects on the public auth routes:
 - `GET /api/v1/auth/password-policy` on a pooled site returns the merged rules
   of the site's pool; `?realm=studio` returns the instance rules. Sent with
   `Cache-Control: private, max-age=60` and `Vary: X-Lumi-Site`.
+
+### Account existence check
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `POST` | `/api/v1/admin/account-existence/check` | bootstrap admin | Which of 1 to 1000 addresses belong to a member of the active site — body `{ emails: string[] }` |
+
+```jsonc
+// POST /api/v1/admin/account-existence/check  { "emails": ["a@example.com", "b@example.com"] }  →  200
+{ "data": [{ "email": "a@example.com", "exists": true },
+           { "email": "b@example.com", "exists": false }],
+  "meta": { "source": "filter" } }
+```
+
+- Results keep the request order. Addresses are matched under the instance's
+  email identity mode, and deleted accounts count as absent. Accounts that
+  belong only to other sites are reported as absent.
+- `exists: false` does not mean the address is free to register: a deleted
+  account keeps its address, and so does an account on another site.
+- `meta.source` is `filter` when the [account filter](../features/caching.md#account-filter)
+  answered the misses, and `database` when every address was looked up.
+- The answer reveals who has an account, so only the bootstrap admin signed in
+  as a user may call it, never an API key (`403 FORBIDDEN`). It allows 60
+  requests per minute (`429 RATE_LIMITED`) and refuses with
+  `503 RATE_LIMIT_UNAVAILABLE` when the limiter is down.
+- Each call writes an `account_existence_checked` audit event with counts, not
+  addresses.
 
 ### External JWT authentication
 

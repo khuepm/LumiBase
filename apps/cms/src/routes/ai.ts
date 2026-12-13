@@ -1,3 +1,4 @@
+import { noteRequestMembers } from '../modules/account-filter/service';
 import { publicLLMFailure } from '../services/llm-provider';
 import { retrievalServiceForRequest } from '../services/retrieval-request';
 import { aiApprovals, aiConversations, aiMessages } from '@lumibase/database';
@@ -200,7 +201,9 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
     // caller's own token would.
     itemService,
     externalTools,
-    accessService: new AccessService({ db, siteId, userId: auth.userId ?? null, cache: runtime.cache }),
+    accessService: new AccessService({
+      db, siteId, userId: auth.userId ?? null, cache: runtime.cache, onMember: (userId) => noteRequestMembers(c, [userId]),
+    }),
     intentService: new IntentService({ db, siteId, userId: auth.userId ?? null, llm }),
     configService: new ConfigService({ db, siteId, environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined) }),
     extensionsService: new ExtensionsService({

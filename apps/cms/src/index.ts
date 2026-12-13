@@ -42,6 +42,7 @@ import { passkeyAuthRouter, passkeyMeRouter } from './routes/passkeys';
 import { frontendOtpAuthRouter } from './routes/frontend-otp';
 import { accountDeletionRouter } from './routes/account-deletion';
 import { adminSecurityRouter } from './routes/admin-security';
+import { adminAccountExistenceRouter } from './routes/admin-account-existence';
 import { adminEmailIdentityRouter } from './routes/admin-email-identity';
 import { adminPasswordPolicyRouter } from './routes/admin-password-policy';
 import { adminIdentityPoolsRouter } from './routes/admin-identity-pools';
@@ -461,6 +462,8 @@ api.route('/admin', adminRouter);
 api.route('/admin/security', adminSecurityRouter);
 // Email identity policy (#794): instance mode (bootstrap admin) + per-site strict.
 api.route('/admin/email-identity', adminEmailIdentityRouter);
+// Bulk account-existence check (#1183): bootstrap admin only.
+api.route('/admin/account-existence', adminAccountExistenceRouter);
 api.route('/admin/password-policy', adminPasswordPolicyRouter);
 // Identity pools (#1202): bootstrap admin only (instance-level, like users).
 api.route('/admin/identity-pools', adminIdentityPoolsRouter);

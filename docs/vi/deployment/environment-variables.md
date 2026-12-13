@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 46
-lastUpdated: 2026-12-13T06:24:54.465Z
+version: 47
+lastUpdated: 2026-12-13T13:48:04.789Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 32d2f4f534de4264
+sourceHash: b635bc17bebbe6ab
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T06:24:54.465Z
-codeVerifiedHash: 32d2f4f534de4264
-codeVerifiedClaims: 146
+codeVerified: 2026-12-13T13:48:04.789Z
+codeVerifiedHash: b635bc17bebbe6ab
+codeVerifiedClaims: 154
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -34,7 +34,7 @@ Trang này liệt kê mọi biến môi trường và binding Cloudflare mà Lum
 | `CORS_ALLOWED_ORIGINS` | ✓ ở production | — | Danh sách origin trình duyệt (phân cách bằng dấu phẩy) được phép gọi API; `*` bị từ chối ở production. Trên Docker, khi chưa đặt, entrypoint của image dùng chính origin của deployment này (`LUMIBASE_PUBLIC_URL`, rồi tới URL công khai của nền tảng) — Studio được phục vụ từ origin đó. Một giá trị không có host, như `https://`, được coi là chưa đặt |
 | `LUMIBASE_PUBLIC_URL` | ✗ | — | Origin công khai của deployment này, ví dụ `https://cms.example.com`. Entrypoint của image đọc nó để đặt mặc định cho `CORS_ALLOWED_ORIGINS` và để in URL của setup wizard. Khi không có, entrypoint dùng `RENDER_EXTERNAL_URL`, `RAILWAY_PUBLIC_DOMAIN` hoặc `FLY_APP_NAME` nếu nền tảng có đặt. Xem [Deploy một cú nhấp](./one-click.md). Server cũng dùng nó để dựng resource URI OAuth của MCP (`<origin>/api/v1/mcp…`) mà `aud` của token phải khớp. Khi không có, origin đó lấy từ request (nâng lên `https` theo `X-Forwarded-Proto`), nên **hãy đặt biến này khi đứng sau proxy terminate TLS** nếu dùng [remote MCP connector](../agent-setup/oauth-connector.md). Link đặt lại mật khẩu của tài khoản có phạm vi vượt quá một site trỏ về đây, trừ khi đã đặt `LUMIBASE_STUDIO_URL`; nếu không đặt biến nào, các tài khoản đó không nhận được email reset ([chi tiết](../security/user-management.md#link-reset-đi-qua-đâu)) |
 | `LUMIBASE_STUDIO_URL` | ✗ | — | Origin công khai của Studio, vd `https://studio.example.com`. Đặt biến này khi Studio chạy ở origin khác với API (ví dụ Studio trên Cloudflare Pages, API trên Worker). Link đặt lại mật khẩu của tài khoản có phạm vi vượt quá một site trỏ về `<origin>/reset-password`; với các link đó, biến này được ưu tiên hơn `LUMIBASE_PUBLIC_URL`. Giữ `LUMIBASE_PUBLIC_URL` ở origin của API, vì link trong email gửi member, webhook Git và resource URI của MCP đều dựng từ nó |
-| `JWT_SECRET` | ✓ | — | Secret để ký/xác thực JWT ứng dụng. Tối thiểu 32 ký tự. **Với production Cloudflare, đặt bằng `wrangler secret put JWT_SECRET --env production`; không bao giờ commit hay đặt trong `[env.production.vars]`.** |
+| `JWT_SECRET` | ✓ | — | Secret để ký/xác thực JWT ứng dụng. Tối thiểu 32 ký tự: trên Node/Docker, khởi động production (`NODE_ENV` hoặc `LUMIBASE_ENV` là `production`) sẽ thất bại nếu secret ngắn hơn, và Docker entrypoint dừng trước khi chạy migration. Cloudflare Workers không có bước kiểm tra lúc khởi động, nên bạn cần tự kiểm tra độ dài. **Với production Cloudflare, đặt bằng `wrangler secret put JWT_SECRET --env production`; không bao giờ commit hay đặt trong `[env.production.vars]`.** |
 | `TOKEN_SIGNING_KEY_<id>` | ✗ | — | Khoá EC P-256 dạng chuỗi JSON JWK; `<id>` là `kid` của nó. Được công bố (chỉ phần công khai) tại `/.well-known/jwks.json`. **Đặt như một secret.** Trên Docker còn đọc từ `TOKEN_SIGNING_KEY_<id>_FILE`. Xem [Khoá ký token](../operations/token-signing-keys.md) |
 | `TOKEN_SIGNING_ACTIVE_KEY_ID` | ✗ | — | `TOKEN_SIGNING_KEY_<id>` nào ký token phiên (ES256). Không đặt: token được ký bằng HS256 với `JWT_SECRET` |
 | `SESSION_TOKEN_HS256` | ✗ | `accept` | `reject` khiến token phiên HS256 không còn được kiểm, đóng giai đoạn chuyển sang ES256. Cần `TOKEN_SIGNING_ACTIVE_KEY_ID` |
@@ -154,6 +154,10 @@ Với Cloudflare Workers, dùng binding `HYPERDRIVE` (xem [Binding Cloudflare](#
 | `CACHE_TTL_SCHEMA` | ✗ | TTL cache schema, đơn vị giây (mặc định: `60`) |
 | `CACHE_TTL_PERMISSIONS` | ✗ | TTL cache permission, đơn vị giây (mặc định: `300`) |
 | `CACHE_TTL_SETTINGS` | ✗ | TTL cache settings, đơn vị giây (mặc định: `60`) |
+| `LUMIBASE_ACCOUNT_FILTER` | ✗ | `true` giữ một [account filter](../features/caching.md#account-filter) cho mỗi site để kiểm tra tồn tại theo lô (mặc định: tắt). Docker cần Redis 8 hoặc Redis Stack |
+| `LUMIBASE_ACCOUNT_FILTER_CAPACITY` | ✗ | Số thành viên tối đa mà filter của một site được tính kích thước (mặc định: `10000000`, khoảng 12 MB ở mức 1%) |
+| `LUMIBASE_ACCOUNT_FILTER_ERROR_RATE` | ✗ | Tỉ lệ nhầm mục tiêu, trong khoảng 0 đến 1 (mặc định: `0.01`) |
+| `LUMIBASE_ACCOUNT_FILTER_REBUILD_HOURS` | ✗ | Số giờ giữa hai lần dựng lại toàn bộ filter của một site (mặc định: `24`) |
 
 ---
 <!-- check-parity: allow inline-code -->
@@ -431,6 +435,7 @@ Cấu hình các binding này trong `apps/cms/wrangler.toml` (không phải bi�
 | `CONFIG_CACHE` | KV Namespace | Cache schema, permission và settings |
 | `MEDIA` | R2 Bucket | Lưu trữ object media/file |
 | `SITE_ROOM` | Durable Object | Điều phối WebSocket theo từng site (realtime) |
+| `MEMBERSHIP_FILTER` | Durable Object (tuỳ chọn) | Các bit của account filter; không hoạt động trừ khi `LUMIBASE_ACCOUNT_FILTER=true` |
 | `AI` | Workers AI | Binding Workers AI cho provider LLM `workers-ai` |
 
 ```toml

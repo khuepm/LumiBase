@@ -2,6 +2,7 @@ import type { Database } from '@lumibase/database';
 import { createCloudflareRuntime, type RuntimeContext } from '@lumibase/runtime';
 import { z } from 'zod';
 import { createCloudflareSystemDb } from './cloudflare-system-db';
+import { attachSiteDatabases } from './platform/database';
 import type { Bindings } from './env';
 
 /**
@@ -62,5 +63,8 @@ export function openWorkerQueueResources(env: Bindings, label: string): WorkerQu
   for (const [key, value] of Object.entries(env)) {
     if (typeof value === 'string') workerEnv[key] = value;
   }
+  // Per-site routing for this batch's jobs (#1110): `jobDbFor(db, siteId)` in
+  // the consumers. A no-op lookup unless a database resolver is registered.
+  attachSiteDatabases({ db, runtime, env: workerEnv });
   return { db, runtime, workerEnv };
 }

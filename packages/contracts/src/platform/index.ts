@@ -157,3 +157,8 @@ export * from './ai-provider';
 
 // Auth hooks and auth events.
 export * from './auth-hooks';
+
+// ─── Database resolver ────────────────────────────────────────────────────────
+// The one seam that fails closed instead of falling back: see `./database`.
+
+export * from './database';

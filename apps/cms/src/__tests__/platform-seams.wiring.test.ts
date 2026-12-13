@@ -150,11 +150,12 @@ describe('platform seams — package entry points', () => {
     }
   });
 
-  it('the Workers entry still exports the handler and both Durable Objects', () => {
+  it('the Workers entry still exports the handler and every Durable Object', () => {
     const entry = read('cloudflare.ts');
     expect(entry).toMatch(/export default Sentry\.withSentry\(/);
     expect(entry).toContain("export { SiteRoom } from './realtime/site-room';");
     expect(entry).toContain("export { PageviewCounter } from './pageviews/counter-do';");
+    expect(entry).toContain("export { MembershipFilter } from './membership-filter/filter-do';");
   });
 
   it('the contracts package exports the seam contracts', () => {

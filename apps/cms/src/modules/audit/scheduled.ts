@@ -46,7 +46,13 @@
  */
 
 import type { Database } from '@lumibase/database';
+import type { SiteScope } from '../../platform/site-scope';
 import { AuditRotator, type RotateResult } from './rotator';
+
+/** Per-pass options (#1110): the sites this pass's `audit_log` prune may touch. */
+export interface ScheduledRotationOptions {
+  scope?: SiteScope;
+}
 
 /** Log prefix shared with the rest of the CMS runtime logs. */
 const LOG_PREFIX = '[lumibase-cms]';
@@ -61,8 +67,8 @@ const LOG_PREFIX = '[lumibase-cms]';
  * the ambient env defensively (see `rotator.ts`), so no env plumbing is
  * required from the caller.
  */
-export function buildAuditRotator(db: Database): AuditRotator {
-  return new AuditRotator({ db });
+export function buildAuditRotator(db: Database, options: ScheduledRotationOptions = {}): AuditRotator {
+  return new AuditRotator({ db, scope: options.scope });
 }
 
 /**
@@ -79,14 +85,18 @@ export function buildAuditRotator(db: Database): AuditRotator {
  *              connection; on Workers from the Hyperdrive binding.
  * @param log   injectable logger (defaults to `console`) so the test can
  *              assert the pruned-count line without capturing stdout.
+ * @param options.scope the sites this pass may touch (#1110); omitted, the
+ *              prune covers every site as before. Only `audit_log` is
+ *              scoped — `login_attempts` has no `site_id` (control plane).
  * @returns the {@link RotateResult} from the prune.
  */
 export async function runScheduledRotation(
   db: Database,
   log: Pick<Console, 'log' | 'error'> = console,
+  options: ScheduledRotationOptions = {},
 ): Promise<RotateResult> {
   try {
-    const result = await buildAuditRotator(db).rotate();
+    const result = await buildAuditRotator(db, options).rotate();
     log.log(`${LOG_PREFIX} audit rotation pruned ${result.deleted} rows`);
     return result;
   } catch (err) {

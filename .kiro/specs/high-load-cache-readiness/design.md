@@ -448,6 +448,14 @@ Cùng vị trí và cùng chính sách lỗi với tag purge của Req 8.1: lỗ
 
 **Điều kiện tái mở** (ghi để phase sau không phải tranh luận lại): (a) đo được bộ nhớ tombstone > 5% maxmemory Redis trên môi trường thật, HOẶC (b) triển khai Docker-only cho phép bỏ ràng buộc KV, HOẶC (c) xuất hiện use-case tra cứu tồn tại trên tập > 10⁷ khoá.
 
+**Mở lại 2026-12-12 theo điều kiện (c) — #1183.** Dùng Bloom filter cho đúng một chỗ: kiểm tra tài khoản theo lô (`POST /api/v1/admin/account-existence/check`), mỗi site một filter theo `users.email_canonical`, mặc định tắt. Cache penetration vẫn theo quyết định P0/P1 ở trên. Ba lý do cũ được xử lý như sau:
+
+1. *Dual-runtime*: capability tuỳ chọn `membershipFilter` trong `RuntimeContext`. Docker dùng `BF.*` của Redis 8 / Redis Stack (Redis 7 tự báo không khả dụng); Cloudflare giữ mảng bit trong Durable Object `MembershipFilter`, vốn strongly consistent nên không có độ trễ ~60s của KV.
+2. *Rebuild*: dựng filter mới bên cạnh, ghi đôi trong lúc dựng rồi tráo; mặc định 24 giờ một lần. Sweep hằng giờ bổ sung lượt ghi bị sót, và filter quá 3 giờ chưa đồng bộ thì không được dùng.
+3. *Lợi ích*: chỉ có khi đa số địa chỉ được kiểm là chưa tồn tại (owner xác nhận 2026-12-12). Theo dõi bằng `lumibase_account_filter_checks_total`.
+
+Chọn Bloom thay cho cuckoo vì thêm phần tử là idempotent: retry và ghi đồng thời không làm hỏng filter, còn xoá nhầm ở cuckoo sinh false-negative.
+
 ### 14.9 Rate limit cho Delivery API (Req 19.10; chốt open question §21.2)
 
 Chốt theo hướng **CÓ**. Sửa quyết định "skip health/metrics/deliver" ở `tasks.md` task 13.2 — riêng `deliver` vào phạm vi, `health`/`metrics` vẫn ngoài.

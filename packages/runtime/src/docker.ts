@@ -20,6 +20,7 @@ export {
   S3StorageProvider,
   PostgresDatabaseProvider,
   MeiliSearchProvider,
+  RedisMembershipFilter,
   BullMQProvider,
   ImgproxyMediaProcessor,
   NodeClamdClient,

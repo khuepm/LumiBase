@@ -19,6 +19,7 @@
 
 import { Hono, type Context } from 'hono';
 import { resolveSignupCopy } from '@lumibase/contracts/members';
+import { noteRequestMembers } from '../account-filter/service';
 import type { AppEnv } from '../../env';
 import { checkAuthFlowRate } from '../auth/registration-guard';
 import { AuditLogger } from '../audit/logger';
@@ -182,6 +183,7 @@ portalRouter.post(
         409,
       );
     }
+    await noteRequestMembers(c, [result.user.id]);
     await audit(c, result.created ? 'member_signed_up' : 'member_signed_in', { memberId: result.memberId, userId: result.user.id }, result.user.email);
     if (result.accountCreated) emitAuthEvent(c, { type: 'user.created', userId: result.user.id, method: 'magic_link' });
     return completePasswordLoginSession(c, {

@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 86
-lastUpdated: 2026-12-13T05:53:26.092Z
+version: 87
+lastUpdated: 2026-12-13T13:47:57.834Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 1adbdbaa929b5d81
+sourceHash: e6453f6aab56211c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T05:53:26.092Z
-codeVerifiedHash: 1adbdbaa929b5d81
-codeVerifiedClaims: 892
+codeVerified: 2026-12-13T13:47:57.834Z
+codeVerifiedHash: e6453f6aab56211c
+codeVerifiedClaims: 894
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -275,6 +275,12 @@ production đòi `ENCRYPTION_KEY`; recovery code được lưu dưới dạng ha
 Đặt `LUMIBASE_TOTP_ISSUER` để điều khiển nhãn hiện trong app authenticator (mặc
 định `LumiBase`).
 
+`confirm` từ chối bằng `400 INVALID_CODE` (mã sai, thử lại với cùng secret),
+`410 SETUP_EXPIRED` (không có setup nào đang chờ), `409 SETUP_SUPERSEDED`
+(secret thuộc về một lần setup đã được bắt đầu lại sau đó) hoặc
+`409 TFA_ALREADY_ENABLED` (đã xác nhận rồi, ví dụ bởi một request song song
+hoặc gửi lại).
+
 Tình trạng khoá được báo tường minh chứ không phải `500`: `setup` trả
 `503 ENCRYPTION_NOT_CONFIGURED` khi deployment không có khoá active nào, còn
 verify / regenerate trả `409 TFA_KEY_UNAVAILABLE` khi khoá đã bọc chính seed đó
@@ -505,6 +511,34 @@ không theo pool, và không có gì ghi lại phiên bản nào còn chạy.
 - `GET /api/v1/auth/password-policy` trên site có pool trả về quy tắc đã gộp
   của pool của site; `?realm=studio` trả về quy tắc của instance. Gửi kèm
   `Cache-Control: private, max-age=60` và `Vary: X-Lumi-Site`.
+
+### Kiểm tra tài khoản tồn tại
+
+| Phương thức | Đường dẫn | Auth | Mô tả |
+|--------|------|------|-------------|
+| `POST` | `/api/v1/admin/account-existence/check` | bootstrap admin | Địa chỉ nào trong 1 đến 1000 địa chỉ thuộc về một thành viên của site đang chọn — body `{ emails: string[] }` |
+
+```jsonc
+// POST /api/v1/admin/account-existence/check  { "emails": ["a@example.com", "b@example.com"] }  →  200
+{ "data": [{ "email": "a@example.com", "exists": true },
+           { "email": "b@example.com", "exists": false }],
+  "meta": { "source": "filter" } }
+```
+
+- Kết quả giữ đúng thứ tự trong request. Địa chỉ được so khớp theo chế độ định
+  danh email của instance, và tài khoản đã xoá được tính là không tồn tại. Tài
+  khoản chỉ thuộc site khác được báo là không tồn tại.
+- `exists: false` không có nghĩa là địa chỉ còn trống để đăng ký: tài khoản đã
+  xoá vẫn giữ địa chỉ của nó, và tài khoản ở site khác cũng vậy.
+- `meta.source` là `filter` khi [account filter](../features/caching.md#account-filter)
+  trả lời các địa chỉ không tồn tại, và là `database` khi mọi địa chỉ đều được
+  tra trong database.
+- Câu trả lời tiết lộ ai có tài khoản, nên chỉ bootstrap admin đăng nhập với tư
+  cách người dùng mới gọi được, không bao giờ là API key (`403 FORBIDDEN`). Giới
+  hạn 60 request mỗi phút (`429 RATE_LIMITED`) và từ chối bằng
+  `503 RATE_LIMIT_UNAVAILABLE` khi bộ giới hạn ngừng hoạt động.
+- Mỗi lần gọi ghi một audit event `account_existence_checked` chỉ có số lượng,
+  không có địa chỉ.
 
 ### Xác thực External JWT
 

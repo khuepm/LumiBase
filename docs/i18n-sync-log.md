@@ -2,6 +2,81 @@
 
 Append-only history of automated EN ⇄ VI documentation syncs. Each run records language detection, preserved content and translation actions so no source content is silently lost.
 
+## 2026-12-13T13:17:23.078Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 234
+
+Summary — up-to-date: 232, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-13T08:19:42.197Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 234
+
+Summary — up-to-date: 232, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-13T08:04:16.637Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 234
+
+Summary — up-to-date: 232, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-13T06:44:56.500Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 234
+
+Summary — up-to-date: 232, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-13T06:20:03.865Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 234
+
+Summary — up-to-date: 232, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
 ## 2026-12-13T05:54:37.957Z — mode `preserve-only` (effective `preserve-only`)
 
 Engine: `claude` · API key: absent · files scanned: 234

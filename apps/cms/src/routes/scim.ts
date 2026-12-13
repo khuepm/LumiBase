@@ -30,6 +30,7 @@ import type { AppEnv } from "../env";
 import { emitAuthEvent } from "../services/auth/auth-events";
 import { emailLookup, isEmailIdentityConflict } from "../modules/email-identity/service";
 import { DEFAULT_IDENTITY_POOL_ID, resolvePoolForSite } from "../services/auth/identity-pool";
+import { noteRequestMembers } from "../modules/account-filter/service";
 import { provisionScimUser } from "../modules/email-identity/scim-provision";
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { containsPattern } from "../services/like-pattern";
@@ -483,6 +484,7 @@ scimRouter.post("/Users", async (c) => {
   });
   if (!result.ok) return scimUniqueness(c);
   if (result.created) emitAuthEvent(c, { type: 'user.created', userId: result.user.id, method: 'scim' });
+  await noteRequestMembers(c, [result.user.id]);
 
   return c.json(toScimUser(result.user), 201);
 });
@@ -528,6 +530,8 @@ scimRouter.put("/Users/:id", async (c) => {
       404,
     );
   }
+  // The address may have changed, and with it the account filter key.
+  await noteRequestMembers(c, updated.map((user) => user.id));
   return c.json(toScimUser(updated[0]));
 });
 
@@ -573,6 +577,8 @@ scimRouter.patch("/Users/:id", async (c) => {
       404,
     );
   }
+  // The address may have changed, and with it the account filter key.
+  await noteRequestMembers(c, updated.map((user) => user.id));
   return c.json(toScimUser(updated[0]));
 });
 
@@ -660,6 +666,7 @@ scimRouter.post("/Groups", async (c) => {
       409,
     );
   }
+  await noteRequestMembers(c, (body.members ?? []).map((member) => member.value));
 
   return c.json(
     {

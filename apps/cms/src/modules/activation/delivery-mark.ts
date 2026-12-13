@@ -19,6 +19,7 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import type { AppEnv } from '../../env';
 import { scopedDbFor } from '../../middleware/db';
+import { prepareSiteDatabase } from '../../middleware/db-routing';
 import { ActivationService } from './service';
 
 type AppContext = Context<AppEnv>;
@@ -46,6 +47,7 @@ async function mark(c: AppContext, siteId: string): Promise<void> {
     remember(siteId);
     return;
   }
+  await prepareSiteDatabase(c, siteId);
   await new ActivationService({ db: scopedDbFor(c, siteId), siteId }).record('delivery_request');
   remember(siteId);
   if (cache) await cache.set(key, '1', { ttl: MARK_TTL_SECONDS });

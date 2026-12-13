@@ -43,3 +43,10 @@ export type {
 export type { RuntimeContext } from './runtime';
 export type { ClamdClient } from './clamd';
 export type { RateLimiterProvider, RateLimitConsumeResult } from './rate-limiter';
+export type {
+  MembershipCheck,
+  MembershipFilterInfo,
+  MembershipFilterProvider,
+  MembershipFilterSpec,
+} from './membership-filter';
+export { hasMembershipFilter, MembershipRebuildLostError } from './membership-filter';

@@ -27,7 +27,12 @@ export {
   createCloudflareKeyProvider,
   createCloudflareSigningKeyProvider,
 } from './adapters/cloudflare';
-export { CloudflareRealtimeProvider, CloudflareEdgeCacheProvider, CloudflareCacheProvider } from './adapters/cloudflare';
+export {
+  CloudflareRealtimeProvider,
+  CloudflareEdgeCacheProvider,
+  CloudflareCacheProvider,
+  CloudflareMembershipFilter,
+} from './adapters/cloudflare';
 export {
   EnvKeyProvider,
   collectKeys,
@@ -50,6 +55,7 @@ export {
   resetRateLimiterFallbackStatus,
   type RateLimiterFallbackStatus,
 } from './adapters/cache-rate-limiter';
+export { bitPosition, bloomParameters, hashMember, popcount } from './bloom';
 export { createNegativeCache, createSwrCache, withProcessCache } from './cache-helpers';
 export type {
   NegativeCache,

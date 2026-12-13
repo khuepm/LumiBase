@@ -44,6 +44,7 @@ import { normalizeEmail } from '../login-guard/email-normalize';
 import { isAllowedRedirect, validateRedirectUri, withResultParams } from '../social-auth/redirect';
 import { MemberError, isUniqueViolation } from './errors';
 import { MemberService, type MemberServiceDeps } from './member-service';
+import { siteScopeWhere, type SiteScope } from '../../platform/site-scope';
 
 export const MAGIC_LINK_TTL_MS = 24 * 60 * 60 * 1000;
 /** Links per email per window before requests are silently dropped. */
@@ -317,12 +318,12 @@ async function spendMagicLink(
  * bounded batch per site. Run by the members tick across sites; each delete
  * is scoped to one site.
  */
-export async function purgeExpiredLoginTokens(db: Database, now = new Date(), opts: { sites?: number; perSite?: number } = {}): Promise<number> {
+export async function purgeExpiredLoginTokens(db: Database, now = new Date(), opts: { sites?: number; perSite?: number; scope?: SiteScope } = {}): Promise<number> {
   const cutoff = new Date(now.getTime() - DAY_MS);
   const siteRows = await db
     .selectDistinct({ siteId: memberLoginTokens.siteId })
     .from(memberLoginTokens)
-    .where(lt(memberLoginTokens.expiresAt, cutoff))
+    .where(and(lt(memberLoginTokens.expiresAt, cutoff), siteScopeWhere(memberLoginTokens.siteId, opts.scope)))
     .limit(opts.sites ?? 100);
   let purged = 0;
   for (const { siteId } of siteRows) {

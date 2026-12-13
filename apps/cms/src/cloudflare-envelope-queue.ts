@@ -2,6 +2,7 @@ import type { QueueProvider } from '@lumibase/runtime';
 import { z } from 'zod';
 import { ackHealthProbes, openWorkerQueueResources } from './cloudflare-queue-common';
 import type { Bindings } from './env';
+import { jobDbFor } from './platform/database';
 import { ENVELOPE_MIGRATION_QUEUE, runEnvelopeMigration } from './services/envelope-migration-worker';
 
 /**
@@ -39,7 +40,7 @@ export async function processCloudflareEnvelopeMigrationQueue(
     try {
       const { data } = message.parse(m.body);
       const result = await runEnvelopeMigration(
-        { db, siteId: data.siteId, keyProvider: runtime.keys },
+        { db: await jobDbFor(db, data.siteId), siteId: data.siteId, keyProvider: runtime.keys },
         { maxBatches: WORKER_MAX_BATCHES },
       );
       if (!result.done) {

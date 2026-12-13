@@ -20,6 +20,7 @@ import {
 import { maskSecrets, WAITING_USER_RUN_STATUS } from './agent-run-service';
 import { parseApprovalRequester, resolveApprovalRequester, type ApprovalRequester } from './approval-requester';
 import { UNTRUSTED_CONTENT_RULE, untrustedBlock } from './llm-provider';
+import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 
 /**
  * `askUser` — the clarification tool of the governed harness (#710).
@@ -696,6 +697,8 @@ export async function sweepExpiredQuestions(deps: {
   db: Database;
   now?: () => Date;
   limit?: number;
+  /** Sites this pass may touch (#1110); `undefined` = every site. */
+  scope?: SiteScope;
 }): Promise<ExpiredQuestionSweepResult[]> {
   const now = deps.now?.() ?? new Date();
   const swept: ExpiredQuestionSweepResult[] = [];
@@ -709,6 +712,7 @@ export async function sweepExpiredQuestions(deps: {
           eq(agentApprovals.kind, QUESTION_KIND),
           eq(agentApprovals.status, 'pending'),
           lte(agentApprovals.expiresAt, now),
+          siteScopeWhere(agentApprovals.siteId, deps.scope),
         ),
       )
       .orderBy(asc(agentApprovals.expiresAt))

@@ -253,6 +253,39 @@ export const aiIpRateLimitedTotal = new Counter({
   registers: [register],
 });
 
+/**
+ * Addresses checked against the per-site account filter (#1183): `miss` was
+ * answered without an account lookup, `hit` was confirmed, `false_positive` was
+ * refuted by the database, `fallback` had no usable filter.
+ */
+export const accountFilterChecksTotal = new Counter({
+  name: 'lumibase_account_filter_checks_total',
+  help: 'Account existence checks by how the account filter answered',
+  labelNames: ['result'] as const,
+  registers: [register],
+});
+
+/** New members that could not be added to the account filter; the hourly sweep adds them. */
+export const accountFilterWriteFailuresTotal = new Counter({
+  name: 'lumibase_account_filter_write_failures_total',
+  help: 'Failed additions to the account filter',
+  registers: [register],
+});
+
+/** Fullest account filter at the last sweep; above 0.5 its error rate exceeds the target. */
+export const accountFilterFillRatio = new Gauge({
+  name: 'lumibase_account_filter_fill_ratio_max',
+  help: 'Highest share of bits set across account filters at the last sweep',
+  registers: [register],
+});
+
+/** Build time of the oldest account filter at the last sweep. */
+export const accountFilterOldestBuild = new Gauge({
+  name: 'lumibase_account_filter_oldest_build_timestamp_seconds',
+  help: 'Unix time the oldest live account filter was built',
+  registers: [register],
+});
+
 /** Database query duration histogram (per operation type). */
 export const dbQueryDuration = new Histogram({
   name: 'lumibase_db_query_duration_seconds',

@@ -68,6 +68,7 @@ import {
   createCounterStore,
 } from '../modules/login-guard/counter';
 import { normalizeEmail } from '../modules/login-guard/email-normalize';
+import { noteRequestMembers } from '../modules/account-filter/service';
 import { emailLookup, isEmailIdentityConflict } from '../modules/email-identity/service';
 import { STANDARD_LOCKOUT_POLICY } from '../modules/setup/policy-codec';
 import {
@@ -122,6 +123,7 @@ import {
   tokenPoolMatches,
 } from '../services/auth/identity-pool';
 import { AuthRealmSchema, mergeLockoutPolicy } from '@lumibase/contracts/schemas';
+import { sessionDatabases } from '../services/auth/session-databases';
 
 /**
  * True for a Postgres unique-constraint violation (SQLSTATE 23505),
@@ -307,6 +309,7 @@ meRouter.post('/change-password', async (c) => {
   });
   if (policyFailure) return c.json(passwordPolicyErrorBody(policyFailure), 400);
 
+  const sessionDbs = await sessionDatabases(c, user.id, siteId);
   const passwordHash = await hashPassword(input.newPassword, targetPasswordPolicy(c.env as unknown as Record<string, unknown>));
   const now = new Date();
   await db
@@ -320,7 +323,7 @@ meRouter.post('/change-password', async (c) => {
       updatedAt: now,
     })
     .where(eq(users.id, user.id));
-  await revokeAllRefreshTokensEverywhere(systemDbFor(c), user.id);
+  for (const sessions of sessionDbs) await revokeAllRefreshTokensEverywhere(sessions, user.id);
   emitAuthEvent(c, { type: 'session.revoked', userId: user.id, scope: 'all', reason: 'password_changed' });
 
   await new AuditLogger({ db, siteId }).write({
@@ -821,6 +824,7 @@ authRouter.post('/register', async (c) => {
     }
 
     if (newUser) {
+      await noteRequestMembers(c, [newUser.id]);
       // Stateless verification token (no DB row); emailed inside the link.
       const jwtSecret = c.env.JWT_SECRET || process.env.JWT_SECRET;
       if (jwtSecret) {
@@ -1096,8 +1100,11 @@ authRouter.get('/password-policy', async (c) => {
   // On a site with its own identity pool (#1202) the frontend realm's rules
   // include the pool's (stricter) overrides; `?realm=studio` reads the staff
   // rules. A site without a pool answers exactly as before.
+  // The pool is resolved on the request db, as login and registration resolve
+  // it (B253, #1110); the rules themselves are instance settings, read on the
+  // default database exactly as `checkNewPassword` reads them when enforcing.
   const realmParam = AuthRealmSchema.safeParse(c.req.query('realm'));
-  const pool = await resolveRealmPool(systemDbFor(c), c.get('siteId'), realmParam.success ? realmParam.data : undefined);
+  const pool = await resolveRealmPool(c.get('db'), c.get('siteId'), realmParam.success ? realmParam.data : undefined);
   const policy = pool.pooled
     ? await loadEffectivePasswordPolicy(systemDbFor(c), pool.poolId)
     : await loadPasswordPolicy(systemDbFor(c));
@@ -1313,6 +1320,7 @@ authRouter.post('/reset-password', async (c) => {
   if (policyFailure) return c.json(passwordPolicyErrorBody(policyFailure), 400);
 
   const passwordHash = await hashPassword(input.password, targetPasswordPolicy(c.env as unknown as Record<string, unknown>));
+  const sessionDbs = await sessionDatabases(c, user.id, siteId);
   // Single winner (#732): compare-and-swap on the session generation read
   // above. A concurrent request with the same link already bumped it, so
   // this one updates nothing and the link reads as spent.
@@ -1330,7 +1338,7 @@ authRouter.post('/reset-password', async (c) => {
 
   // Revoke all refresh tokens, on every site (the password is global), so a
   // stolen session cannot be silently renewed after the owner resets it.
-  await revokeAllRefreshTokensEverywhere(systemDbFor(c), user.id);
+  for (const sessions of sessionDbs) await revokeAllRefreshTokensEverywhere(sessions, user.id);
   emitAuthEvent(c, { type: 'session.revoked', userId: user.id, scope: 'all', reason: 'password_changed' });
 
   await new AuditLogger({ db, siteId }).write({

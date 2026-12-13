@@ -110,6 +110,13 @@ const DB_CONSTRUCTION_ALLOWLIST: Record<string, { class: DbClass; tokens: Token[
     tokens: ['createDb('],
     reason: 'Workers scheduled/queue handlers build their system db here.',
   },
+  'apps/cms/src/platform/database.ts': {
+    class: 'system',
+    tokens: ['drizzle(', 'getSystemConnection()'],
+    reason:
+      'Per-site db for queue jobs (#1110): the system connection of the database a registered resolver chose. ' +
+      'Never reached without a resolver; the default background db is still built in serve.ts / cloudflare-system-db.ts.',
+  },
   'apps/cms/src/config/db-rls-startup.ts': {
     class: 'probe',
     tokens: ['getConnection()', 'getSystemConnection()'],
@@ -184,7 +191,9 @@ describe('T3 — workers, cron and queue consumers use the system connection', (
     const values = [...src.matchAll(/\bdb:\s*([^,}\n]+)/g)].map((m) => m[1]!.trim());
     expect(values.length).toBeGreaterThan(5);
     for (const v of values) {
-      expect(v, `serve.ts db: ${v}`).toMatch(/^(rotatorDb|drizzle\(runtime\.database\.getSystemConnection\(\))/);
+      // `pass.db` (#1110): a `forEachSiteDatabase` pass — rotatorDb itself, or
+      // a routed database's SYSTEM connection (`platform/database.ts`).
+      expect(v, `serve.ts db: ${v}`).toMatch(/^(rotatorDb|pass\.db|drizzle\(runtime\.database\.getSystemConnection\(\))/);
     }
   });
 

@@ -72,6 +72,7 @@ import type { EnvironmentRow } from './environment-service';
 import { assertMergeLockHeld, releaseMergeLock, type MergeLock } from './lock';
 import { DEFAULT_ENVIRONMENT_LIMITS, type EnvironmentLimits } from './limits';
 import { threeWay, type Resolution } from './three-way';
+import { siteScopeWhere, type SiteScope } from '../../platform/site-scope';
 
 /** Above this many writes an apply runs as a background job (202). */
 export const SYNC_APPLY_MAX_WRITES = 100;
@@ -765,7 +766,7 @@ async function tickDeps(deps: ApplyTickDeps, siteId: string, run: RunRow): Promi
  * Minute tick: resume apply runs whose lease is free (a request that ran out
  * of budget, a crash, a restart). Oldest first; bounded by `budgetMs`.
  */
-export async function runEnvironmentApplyTick(deps: ApplyTickDeps, opts: { budgetMs?: number; limit?: number } = {}): Promise<number> {
+export async function runEnvironmentApplyTick(deps: ApplyTickDeps, opts: { budgetMs?: number; limit?: number; scope?: SiteScope } = {}): Promise<number> {
   const now = new Date();
   const due = await deps.db
     .select({ id: environmentMergeRuns.id, siteId: environmentMergeRuns.siteId, environmentId: environmentMergeRuns.environmentId })
@@ -775,6 +776,7 @@ export async function runEnvironmentApplyTick(deps: ApplyTickDeps, opts: { budge
         eq(environmentMergeRuns.status, 'running'),
         isNotNull(environmentMergeRuns.job),
         or(isNull(environmentMergeRuns.leaseUntil), lt(environmentMergeRuns.leaseUntil, now)),
+        siteScopeWhere(environmentMergeRuns.siteId, opts.scope),
       ),
     )
     .orderBy(asc(environmentMergeRuns.startedAt))
