@@ -2,6 +2,310 @@
 
 Append-only history of automated EN ⇄ VI documentation syncs. Each run records language detection, preserved content and translation actions so no source content is silently lost.
 
+## 2026-12-13T15:33:11.490Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 235
+
+Summary — up-to-date: 233, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-13T14:04:03.753Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 235
+
+Summary — up-to-date: 233, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-13T13:40:35.283Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 234
+
+Summary — up-to-date: 232, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-13T13:17:23.078Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 234
+
+Summary — up-to-date: 232, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-13T08:19:42.197Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 234
+
+Summary — up-to-date: 232, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-13T08:04:16.637Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 234
+
+Summary — up-to-date: 232, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-13T06:44:56.500Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 234
+
+Summary — up-to-date: 232, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-13T06:20:03.865Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 234
+
+Summary — up-to-date: 232, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-13T05:54:37.957Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 234
+
+Summary — up-to-date: 232, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-13T05:29:41.523Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 234
+
+Summary — up-to-date: 232, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-12T19:39:20.790Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 234
+
+Summary — up-to-date: 232, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-12T18:34:41.864Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 234
+
+Summary — up-to-date: 232, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-12T17:35:00.560Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 234
+
+Summary — up-to-date: 232, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-12T14:32:34.451Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 234
+
+Summary — up-to-date: 232, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-11T20:22:34.358Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 233
+
+Summary — up-to-date: 231, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-10T18:44:56.312Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 233
+
+Summary — up-to-date: 231, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-10T18:30:57.840Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 232
+
+Summary — up-to-date: 230, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-10T18:09:49.902Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 229
+
+Summary — up-to-date: 227, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-10T18:09:02.766Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 229
+
+Summary — up-to-date: 225, translated: 0, preserved: 0, conflicts: 0, planned: 4
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+| `mcp/index.md` | vi → en | source changed since last sync |
+
+---
+
+## 2026-12-10T17:51:12.717Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 229
+
+Summary — up-to-date: 225, translated: 0, preserved: 0, conflicts: 0, planned: 4
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+| `mcp/index.md` | vi → en | source changed since last sync |
+
+---
+
 ## 2026-12-08T07:07:45.599Z — mode `preserve-only` (effective `preserve-only`)
 
 Engine: `claude` · API key: absent · files scanned: 228

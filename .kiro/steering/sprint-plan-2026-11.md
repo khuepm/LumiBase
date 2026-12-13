@@ -1,14 +1,86 @@
 # Kế hoạch 20 sprint — 2026-11-19 → 2027-02-25
 
 > Lập ngày 2026-11-19, ngay sau khi gộp hàng đợi v2.2.0 (PR #944).
+> **Cập nhật 2026-12-03** sau khi bốn epic của v2.4.0 lên `main` (#1089, #1112).
 > Mỗi sprint dài 3–7 ngày lịch và có ít nhất một epic. Ngày tháng là mục tiêu
 > để xếp thứ tự, không phải cam kết: release vẫn theo cổng chất lượng và cần
-> GO của release owner (#890, #891, #892).
+> GO của release owner (#890, #891, #892, #1089).
 >
-> Ước lượng dựa trên số issue/PR đang mở, chưa có số đo velocity thực tế. Sau
-> sprint 3 nên so lại số issue đóng được mỗi sprint rồi chỉnh các sprint sau.
+> Ước lượng dựa trên số issue/PR đang mở, chưa có số đo velocity thực tế. Lần
+> cập nhật này vẫn **không** đo velocity: nó chỉ ghi lại cái gì đã ship, lấy từ
+> `CHANGELOG.md`, git tag và `git log`, rồi xếp lại các epic còn lại theo version.
 
-## Tổng quan
+## Trạng thái ngày 2026-12-03
+
+Nguồn: `CHANGELOG.md` trên `main` (`426ed3cc`), `git tag --list 'v2.*'` sau
+`git fetch --tags`, `git log origin/main..origin/epic/*`, trạng thái issue/PR
+trên GitHub. Kế hoạch gốc giả định mỗi release một hai epic theo đúng thứ tự
+bảng dưới; thực tế release được cắt theo epic **đã xong trên nhánh epic của
+nó** (#1058, #1089), nên thứ tự đã đổi.
+
+| Version | Tag | Ngày (CHANGELOG) | Thực tế ship |
+|---|---|---|---|
+| v2.2.0 | **không có tag** | 2026-11-21 | Version trên `main` nhưng không publish; ship lần đầu cùng v2.2.1. Gồm #673, #669, phần đầu #667/#668/#670/#671, #869 phần 1, #985 |
+| v2.2.1 | `v2.2.1` | 2026-11-25 | Chuyển tài khoản Cloudflare production; bản build đầu tiên của bộ tính năng 2.2.0 |
+| v2.2.2 | `v2.2.2` | 2026-11-27 | Đóng phần bảo mật của #985 |
+| v2.3.0 | `v2.3.0` | 2026-11-29 | #667 Visual editing (#682, #684) và #677 DevEx/Figma (#758), theo #1058 — **không** phải Content Environments như kế hoạch gốc |
+| v2.3.1 | `v2.3.1` | 2026-11-29 | #678 Personalisation/A-B/commerce, #1038 |
+| v2.4.0 | **chưa có tag** (kiểm 2026-12-03) | `[Unreleased]` | #670 DAM, #900 Backend Templates, #668 Editorial UX, #671 AI & MCP — cả bốn đã merge vào `main` (#1089); còn `chore(release): v2.4.0` và tag |
+
+Như vậy #900 và #671 (kế hoạch gốc: v2.5.0 và sau v2.4.0) cùng #668 (gốc:
+v2.7.0) đã vào v2.4.0; còn #361 MCP (gốc: v2.4.0) và #853 (gốc: v2.3.0) chưa ship.
+
+### Từng sprint
+
+| # | Kế hoạch gốc | Trạng thái | Ghi chú |
+|---|---|---|---|
+| 1 | v2.2.0: #673, #669 | **xong** | v2.2.0 version 21/11, ship qua v2.2.1. #888 và #889 vẫn mở |
+| 2 | #869 Release flags | **dời** | Phần 1 đã có trong v2.2.0. #895, #896, #897, #898 vẫn mở; #1062 (org defaults) merge vào `epic/869-release-flags`, chưa lên `main` |
+| 3 | #670 DAM | **xong** (ship ở v2.4.0) | PR #933, #935, #936 merge vào `epic/670-dam` 19/11; epic vào `main` qua #971, migration `0048`–`0051` |
+| 4 | #667 Visual editing | **xong** (v2.3.0) | #682, #684 trong v2.3.0; epic #667 đã đóng. #694 ship cùng #668 ở v2.4.0 |
+| 5 | #853 pha B | **làm một phần, dời** | #886 (#868) và #1021 (fork, cô lập, promote schema và nội dung) đã merge vào `epic/853-content-environments`; chưa lên `main` |
+| 6 | #853 pha C, D | **làm một phần, dời** | Code pha C và D có trên nhánh epic (cùng #1021); cổng GO #891 chưa chạy |
+| 7 | v2.3.0: #853 + #869 phần 2 | **dời** | v2.3.0 đã phát hành với phạm vi khác (#1058); #891 vẫn mở |
+| 8 | #361 MCP resources/prompts | **dời** | #344, #345 mở. #716 đã xong cùng #671 (v2.4.0) |
+| 9 | #361 transport, v2.4.0 | **dời** | #347 mở; #892 mở. v2.4.0 đổi phạm vi theo #1089 |
+| 10 | #671 AI & agent skills | **xong** (v2.4.0) | #709, #710, #711, #712, #716; #455 vẫn mở |
+| 11 | #900 BT01–04 | **xong** (v2.4.0) | Migration `0052`–`0055` |
+| 12 | #900 BT05–09, v2.5.0 | **xong** (v2.4.0) | #910 BT10 là follow-up, vẫn mở |
+| 13 | #672 Memberships | **làm một phần, dời** | PR #851 (N01–N07) merge vào `epic/672-memberships` 19/11; nhánh đi sau `main` nhiều, cần merge lại trước khi review |
+| 14 | #672 Newsletters, v2.6.0 | **dời** | |
+| 15 | #870 Forms backend | **chưa bắt đầu** | `epic/870-forms` không có commit nào ngoài `main`; ADR #919 mở |
+| 16 | #870 Forms UI, #668, v2.7.0 | **#668 xong (v2.4.0), #870 dời** | #685, #686, #691 trong v2.4.0 |
+| 17 | #643 Marketplace M01–M07 | **chưa bắt đầu** | #644–#650 mở |
+| 18 | #643 M08–M18, v2.8.0 | **chưa bắt đầu** | #654 (gỡ submodule `extensions/`) mở |
+| 19 | #854 Co-editing nền tảng | **làm một phần** | `epic/854-co-editing` có quyết định mô hình (#1023) và lưu song song theo field (#1024); issue ADR #913 vẫn mở |
+| 20 | #854, #872 ADR | **chưa bắt đầu** | `epic/872-multi-region` không có commit ngoài `main`; #926 mở |
+
+### Xếp lại các epic còn lại (từ v2.5.0)
+
+Đề xuất, chưa phải quyết định: release owner chốt phạm vi mỗi release trong
+issue tracking của nó, như #1058 và #1089. Thứ tự ưu tiên epic đã có code trên
+nhánh, để release vẫn theo nguyên tắc "epic xong trên nhánh rồi mới lên `main`".
+Cửa sổ sprint dùng lại lịch gốc bên dưới (các sprint đã giải phóng do #900, #671,
+#668 ship sớm), là mục tiêu, không phải cam kết.
+
+| Version | Epic | Đang ở đâu | Cửa sổ sprint (mục tiêu) | Điều kiện vào release |
+|---|---|---|---|---|
+| **v2.5.0** | #853 Content Environments; #869 Release flags phần 2 | Code pha B–D và org defaults trên nhánh epic | 5–7 (05–19/12) | Cổng GO #891; #895–#897 xong hoặc tách khỏi phạm vi; #898 nếu #897 xong |
+| **v2.6.0** | #361 MCP spec compliance; #910 BT10 | Chưa có nhánh epic cho #361 | 8–9 (20–30/12) | Cổng GO #892 (#344, #345, #347) |
+| **v2.7.0** | #672 Memberships & newsletters | N01–N07 trên `epic/672-memberships` | 10–12 (31/12–14/01) | Merge lại `main`, review lại #851, #717–#723 |
+| **v2.8.0** | #870 Forms | Chưa bắt đầu | 13–14 (15–23/01) | ADR #919, #920–#925 |
+| **v2.9.0** | #643 Marketplace | Chưa bắt đầu | 15–18 (24/01–13/02) | M01–M18; thanh toán thật (#662, #663) và #658 vẫn ngoài kế hoạch |
+| sau v2.9.0 | #854 Co-editing; #872 Multi-region | #854 có code trên nhánh; #872 chưa | 19–20 (14–25/02) | #913–#918; ADR #926 trước khi xếp #927–#931 |
+
+Các epic đã ship phần chính nhưng issue epic còn mở (#669, #673, #670, #668,
+#671, #900, #985): đóng khi các ô còn lại được rà, không cần sprint riêng.
+
+---
+
+Phần dưới là **kế hoạch gốc ngày 2026-11-19**, giữ nguyên để đối chiếu.
+Trạng thái từng sprint xem bảng phía trên.
+
+## Tổng quan (kế hoạch gốc)
 
 | # | Ngày | Dài | Epic chính | Mốc |
 |---|---|---|---|---|
@@ -169,6 +241,10 @@ nhánh tích hợp và chạy `migration-journal.test.ts`.
 - **Điều kiện xong:** co-editing không lộ field bị che; ADR #926 được duyệt để xếp #927–#931 vào đợt kế hoạch sau.
 
 ## Chưa xếp vào 20 sprint
+
+> Cập nhật 2026-12-03: #678 đã ship ở v2.3.1, #758 ở v2.3.0 (#677), #885 và
+> PR #943 đã merge. Các mục còn lại vẫn chưa xếp.
+
 
 - #362 GitOps hai chiều (#348–#352, #765–#767), #363 Change Feed (#353, #355), #364 Authz (#356–#358).
 - #678 Personalisation, A/B, commerce (#762–#764); #724 ActivityPub; #725 bình luận độc giả; #758 Figma.

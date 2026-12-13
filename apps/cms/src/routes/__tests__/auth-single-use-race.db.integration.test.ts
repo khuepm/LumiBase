@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import { eq, inArray } from 'drizzle-orm';
-import { organizations, sites, users, type Database } from '@lumibase/database';
+import { organizations, sites, userSites, users, type Database } from '@lumibase/database';
 import { MemoryCacheProvider, MemoryRateLimiter } from '@lumibase/runtime';
 
 import type { AppEnv } from '../../env';
@@ -98,6 +98,7 @@ describe.skipIf(!hasDbIntegrationUrl)('single-use auth links under concurrency (
       passwordHash: await hashPassword('Single-Use-Verify-732!'),
       status: 'invited',
     });
+    await db.insert(userSites).values({ userId: USER, siteId: SITE });
     const token = await signVerificationToken({ userId: USER, siteId: SITE }, SECRET);
 
     const responses = await Promise.all(Array.from({ length: N }, (_, i) => post('verify-email', { token }, i)));
@@ -117,6 +118,7 @@ describe.skipIf(!hasDbIntegrationUrl)('single-use auth links under concurrency (
       passwordHash: await hashPassword('Original-Password-732!'),
       status: 'active',
     });
+    await db.insert(userSites).values({ userId: USER, siteId: SITE });
     const token = await signPasswordResetToken({ userId: USER, siteId: SITE }, SECRET);
     const passwords = Array.from({ length: N }, (_, i) => `Racing-Password-732-${i}!`);
 

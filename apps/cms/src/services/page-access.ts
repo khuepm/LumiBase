@@ -50,7 +50,7 @@ export async function resolvePagesAccess(c: Context<AppEnv>, action: PagesAction
     auth: c.get('auth'),
     siteId: c.get('siteId'),
     headers: requestHeaders(c),
-    ip: c.get('ip') ?? c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
+    ip: c.get('ip') ?? null,
   });
   if (await isSiteAdmin(c)) return { admin: true, rule: null, ctx };
   const perm = await permissionServiceForRequest(c).canAccess(PAGES_PERMISSION_COLLECTION, action);

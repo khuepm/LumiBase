@@ -1,13 +1,13 @@
 ---
-version: 17
-lastUpdated: 2026-12-08T06:56:22.854Z
+version: 20
+lastUpdated: 2026-12-13T06:11:38.320Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 259a65f549efd963
+sourceHash: 711425ec20d4c9b1
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T06:56:22.854Z
-codeVerifiedHash: 259a65f549efd963
+codeVerified: 2026-12-13T06:11:38.320Z
+codeVerifiedHash: 711425ec20d4c9b1
 codeVerifiedClaims: 8
 ---
 
@@ -17,8 +17,8 @@ Tài liệu này theo dõi mọi pin `overrides`, patch `patchedDependencies` v�
 `auditConfig.ignoreGhsas`: lý do mỗi mục tồn tại, và điều kiện để có thể gỡ bỏ an toàn.
 
 **Cả ba đều được khai hai lần, có chủ đích.** pnpm 9 — bản đang pin — đọc chúng từ key
-`pnpm` trong [`package.json`](../../../package.json) gốc. pnpm 10+ lại đọc từ
-[`pnpm-workspace.yaml`](../../../pnpm-workspace.yaml), và chỉ cảnh báo một dòng về key
+`pnpm` trong [`package.json`](https://github.com/khuepm/lumibase/blob/main/package.json) gốc. pnpm 10+ lại đọc từ
+[`pnpm-workspace.yaml`](https://github.com/khuepm/lumibase/blob/main/pnpm-workspace.yaml), và chỉ cảnh báo một dòng về key
 trong `package.json` trước khi bỏ qua nó. Giữ cả hai nghĩa là một lần nâng pnpm trong
 tương lai sẽ không âm thầm làm mất các override bảo mật, patch `gray-matter`, hay audit
 ignore (#295). `pnpm settings:check` sẽ fail CI khi hai bản lệch nhau; khi nào bỏ hỗ trợ
@@ -36,11 +36,11 @@ pnpm 9 thì xoá key `pnpm` khỏi `package.json` cùng với script đó.
   workspace, bao gồm cả các transitive dependency vốn yêu cầu một range khác (thường là
   range dính lỗ hổng).
 - **`patchedDependencies`** áp một source patch cục bộ vào package đã cài. Patch nằm
-  trong [`patches/`](../../../patches/) và được tham chiếu theo phiên bản chính xác.
+  trong [`patches/`](https://github.com/khuepm/lumibase/tree/main/patches) và được tham chiếu theo phiên bản chính xác.
   Tạo lại bằng `pnpm patch <pkg>@<version>` → sửa → `pnpm patch-commit <dir>`.
 - **`auditConfig.ignoreGhsas`** loại một advisory cụ thể khỏi cổng
   `pnpm audit --prod --audit-level high` trong
-  [`ci.yml`](../../../.github/workflows/ci.yml). **Chỉ** dùng khi advisory đó về mặt cấu
+  [`ci.yml`](https://github.com/khuepm/lumibase/blob/main/.github/workflows/ci.yml). **Chỉ** dùng khi advisory đó về mặt cấu
   trúc không áp dụng được vào cách ta tiêu thụ package và không có bản đã vá nào cài
   được — tuyệt đối không dùng để dập một rủi ro thật. Mỗi mục cần một dòng ở bảng dưới.
 
@@ -65,7 +65,7 @@ resolution / patch hash mới, rồi `pnpm settings:check` để xác nhận hai
 | `brace-expansion@5` | `^5.0.8` | [GHSA-mh99-v99m-4gvg](https://github.com/advisories/GHSA-mh99-v99m-4gvg) — DoS do độ dài expansion không giới hạn gây crash OOM tiến trình (high), vá ở `5.0.8`. **Chỉ dev** — đi vào qua `minimatch@10` từ `glob`, `eslint`, `@typescript-eslint/typescript-estree`. Dependency trôi tự nhiên đã kéo phần lớn cây lên `5.0.9`, nhưng `minimatch@10.2.5` vẫn giữ một bản `5.0.7`; sàn này dọn nốt bản sót đó. | Giống dòng `@1`. |
 | `cross-spawn@7` | `^7.1.2` | [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) — command injection trên Windows khi spawn file batch (critical), ảnh hưởng `>=7.0.0 <7.1.0`. **Đường prod:** `@modelcontextprotocol/sdk` (stdio transport của `packages/mcp-server`), gói này khai báo `^7.0.5`; ngoài ra còn qua `eslint` (chỉ dev). Giới hạn ở `@7`. | `@modelcontextprotocol/sdk` khai báo `cross-spawn >=7.1.0`. Kiểm tra bằng `pnpm why -r cross-spawn`. |
 | `glob@13` | `^14.0.6` | [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) — `AbortSignal` bị huỷ nhưng việc duyệt filesystem vẫn tiếp tục sau timeout (moderate), ảnh hưởng `>=9.0.0 <=14.0.1` và **không có bản vá cho 13.x**. **Chỉ dev** — đi vào qua `apps/storybook > @storybook/react-vite > @joshwooding/vite-plugin-react-docgen-typescript@0.7.0`, gói này khai báo `^13`. Giới hạn ở `@13` để các major glob khác tự resolve. Đã kiểm tra bằng một lần `storybook build` đầy đủ. | `@joshwooding/vite-plugin-react-docgen-typescript` khai báo `glob >=14.0.2`. Kiểm tra bằng `pnpm why -r glob`. |
-| `minimatch@10` | `^11.0.9` | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) — DoS do khuếch đại globparts (moderate), ảnh hưởng `>=7.0.0 <11.0.1` và **không có bản vá cho 10.x**. **Chỉ dev** — đi vào qua `@typescript-eslint/typescript-estree@8.72.2` (ESLint của `apps/consumer` qua `eslint-config-next`). Giới hạn ở `@10`, nên `minimatch@3` (plugin ESLint, nằm dưới khoảng bị ảnh hưởng) và `@5` giữ nguyên. Đã kiểm tra bằng lint của `apps/consumer`. | `@typescript-eslint/typescript-estree` khai báo `minimatch >=11.0.1`. Kiểm tra bằng `pnpm why -r minimatch`. |
+| `minimatch@10` | `^11.0.10` | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) — DoS do khuếch đại globparts (moderate), ảnh hưởng `>=7.0.0 <11.0.1` và **không có bản vá cho 10.x**. Sàn là `11.0.10` chứ không phải `11.0.1` vì [GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w) — key `__proto__` vượt qua cơ chế tính trọng số cache-key của matcher cache dùng chung, ảnh hưởng `>=11.0.6 <11.0.10`. **Chỉ dev** — đi vào qua `@typescript-eslint/typescript-estree@8.72.2` (ESLint của `apps/consumer` qua `eslint-config-next`). Giới hạn ở `@10`, nên `minimatch@3` (plugin ESLint, nằm dưới khoảng bị ảnh hưởng) và `@5` giữ nguyên. Đã kiểm tra bằng lint của `apps/consumer`. | `@typescript-eslint/typescript-estree` khai báo `minimatch >=11.0.1`. Kiểm tra bằng `pnpm why -r minimatch`. |
 | `proxy-addr` | `^2.0.8` | [GHSA-jqcg-44mw-7w3h](https://github.com/advisories/GHSA-jqcg-44mw-7w3h) (critical), chưa vá dưới `2.0.8`. Đi vào qua `packages/mcp-server` → `@modelcontextprotocol/sdk` → `express@5.2.1`, vốn khai `^2.0.7`. | `express` yêu cầu `proxy-addr >=2.0.8`. Kiểm tra bằng `pnpm why -r proxy-addr`. |
 | `source-map-js` | `^1.2.2` | [GHSA-68fv-2mgg-jv7q](https://github.com/advisories/GHSA-68fv-2mgg-jv7q) (high), chưa vá dưới `1.2.2`. Đi vào qua `postcss` (`next`, `vite`) và `css-tree` (`jsdom`). | `postcss` và `css-tree` yêu cầu `>=1.2.2`. |
 | `@graphql-tools/utils@11` | `^12.0.3` | [GHSA-7mx3-vvmw-hjmv](https://github.com/advisories/GHSA-7mx3-vvmw-hjmv) — prototype pollution trong `mergeDeep` (high), ảnh hưởng `<=12.0.0` và **không có bản vá cho nhánh 11.x**. `graphql-yoga@5.24` (dùng trong `apps/cms`) vẫn khai `^11.2.0`, nên override này nâng bản đó qua một major. Giới hạn ở selector `@11` để các consumer 12.x tự resolve. Đã kiểm chứng bằng test GraphQL của CMS và một lượt smoke `createYoga` (biến, lỗi được che, validation, introspection). | `graphql-yoga` khai `@graphql-tools/utils >=12.0.1`. |
@@ -94,7 +94,7 @@ resolution / patch hash mới, rồi `pnpm settings:check` để xác nhận hai
 - **Không có action nào để chạy.** Tác động của advisory là *thực thi action*; trình xem
   docs chỉ đọc, không định nghĩa route `action`, `Form`, `useFetcher`, hay `useSubmit`.
 - **Không có server lúc chạy.** `pnpm build` render ra HTML tĩnh rồi xoá bundle SSR
-  (`&& rm -rf dist-ssr` trong [`apps/docs/package.json`](../../../apps/docs/package.json)),
+  (`&& rm -rf dist-ssr` trong [`apps/docs/package.json`](https://github.com/khuepm/lumibase/blob/main/apps/docs/package.json)),
   nên artifact đã deploy không còn bề mặt xử lý request nào cho CSRF nhắm vào.
 
 **Vì sao không nâng thẳng được.** Range đã vá của advisory là `>=8.3.0`, còn
@@ -144,23 +144,9 @@ lint chậm với pattern cố tình dựng, không phải DoS ở production.
 **Xem lại khi** không còn gì resolve `minimatch@3`, hoặc upstream backport giới hạn độ dài
 về một bản `1.1.17`.
 
-### `glib` 0.18.5 (Rust / Tauri) — GHSA-wrw7-89jp-8q8g
-
-`apps/shell/src-tauri/Cargo.lock` pin `glib@0.18.5`; advisory (moderate, unsoundness
-trong impl `Iterator`/`DoubleEndedIterator` của `glib::VariantStrIter`) yêu cầu
-`>=0.20.0`. `glib` không phải dependency trực tiếp — nó vào qua stack GTK (`gtk`, `gdk`,
-`gdkx11`, `gdk-pixbuf`, `atk`, `pango`, `cairo-rs`, `gio`, `soup3`, `webkit2gtk`,
-`javascriptcore-rs`, `libappindicator`), tất cả đều pin `0.18.x`. Vì vậy `cargo update -p
-glib` không vượt được minor, và stack này **chỉ được compile vào bản Linux** — target
-macOS (WebKit) và Windows (WebView2) không bao giờ link tới nó. Không chỗ nào trong
-`apps/shell` tạo `VariantStrIter`.
-
-**Xem lại khi** backend Linux của Tauri 2 chuyển sang thế hệ `glib` 0.20 / `gtk` 0.19+.
-Kiểm bằng `cargo tree -i glib` sau khi bump `tauri`.
-
 ## Registry patches
 
-### `gray-matter@4.0.3` → [`patches/gray-matter@4.0.3.patch`](../../../patches/gray-matter@4.0.3.patch)
+### `gray-matter@4.0.3` → [`patches/gray-matter@4.0.3.patch`](https://github.com/khuepm/lumibase/blob/main/patches/gray-matter@4.0.3.patch)
 
 **Nó làm gì:** viết lại YAML engine của gray-matter
 (`lib/engines.js`) từ `yaml.safeLoad` / `yaml.safeDump` (đã bị gỡ) sang
@@ -172,7 +158,7 @@ js-yaml 4.x (nơi `load`/`dump` an toàn mặc định — và `safeLoad` là st
 override `js-yaml@<4.3.2: ^4.3.2` (ở trên) nâng js-yaml toàn cây để vá
 [CVE-2026-53550](https://github.com/advisories/GHSA-h67p-54hq-rp68), gray-matter sẽ crash
 lúc parse nếu không có patch này. gray-matter chỉ được dùng ở thời điểm build/dev trong
-[`apps/docs`](../../../apps/docs/src/plugins/vite-plugin-docs-loader.ts) để parse front
+[`apps/docs`](https://github.com/khuepm/lumibase/blob/main/apps/docs/src/plugins/vite-plugin-docs-loader.ts) để parse front
 matter Markdown thuộc repo (tin cậy).
 
 **Gỡ khi:** `gray-matter` phát hành bản tương thích js-yaml `>=4.2.0` (khi đó bỏ cả nhu cầu
@@ -196,7 +182,7 @@ trong khoảng đó đều sai, và không gate nào nói ra.
 
 `pnpm settings:check` không bắt được class này: hai bản khai override khớp nhau
 hoàn hảo — chúng chỉ cùng sai so với manifest. Nên
-[`scripts/check-override-drift.mjs`](../../../scripts/check-override-drift.mjs)
+[`scripts/check-override-drift.mjs`](https://github.com/khuepm/lumibase/blob/main/scripts/check-override-drift.mjs)
 fail CI khi range của một override không giao với range mà một workspace package
 khai trực tiếp. Override không có khai báo trực tiếp ở đâu cả thì được bỏ qua,
 vì đó chính là cách dùng đúng của một override bảo mật.
@@ -204,7 +190,7 @@ vì đó chính là cách dùng đúng của một override bảo mật.
 Guard này dependency-free cùng lý do với script parity: kiểm tra install
 settings thì không được phụ thuộc vào một lần install thành công. Phần range
 logic được phủ bởi
-[`scripts/__tests__/check-override-drift.test.mjs`](../../../scripts/__tests__/check-override-drift.test.mjs)
+[`scripts/__tests__/check-override-drift.test.mjs`](https://github.com/khuepm/lumibase/blob/main/scripts/__tests__/check-override-drift.test.mjs)
 (`pnpm scripts:test`), gồm chính ca vite, để guard không âm thầm thoái hoá thành
 một guard luôn-xanh.
 

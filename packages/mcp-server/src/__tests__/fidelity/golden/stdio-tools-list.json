@@ -6027,13 +6027,15 @@
           },
           "signature": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 8192
           },
           "signatureAlg": {
-            "description": "Default ed25519.",
+            "description": "Default ed25519. A hybrid publisher key needs ed25519+ml-dsa-65.",
             "type": "string",
             "enum": [
               "ed25519",
+              "ed25519+ml-dsa-65",
               "rsa-pss-sha256"
             ]
           },

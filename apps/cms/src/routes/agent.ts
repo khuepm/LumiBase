@@ -449,11 +449,12 @@ agentRouter.post('/constitution/compile', async (c) => {
     return validationError(c, parsed.error);
   }
   const { ConstitutionService, ConstitutionError } = await import('../services/constitution-service');
-  const { createConfiguredBudgetedLLM, generationBudgetForRequest } = await import('../services/generation-quota');
+  const { aiScopeFor, resolveBudgetedConfiguredLLM } = await import('../services/ai-provider-resolution');
+  const { generationBudgetForRequest } = await import('../services/generation-quota');
   const service = new ConstitutionService({
     db: c.get('db'),
     siteId: c.get('siteId'),
-    llm: createConfiguredBudgetedLLM(c.env as unknown as Record<string, string | undefined>, generationBudgetForRequest(c)),
+    llm: await resolveBudgetedConfiguredLLM(aiScopeFor(c), generationBudgetForRequest(c)),
   });
   try {
     return c.json({ data: { evaluators: await service.compileFromText(parsed.data.text) } });
@@ -476,11 +477,12 @@ agentRouter.post('/constitution/:id/dry-run', async (c) => {
     return validationError(c, parsed.error);
   }
   const { ConstitutionService, ConstitutionError } = await import('../services/constitution-service');
-  const { createConfiguredBudgetedLLM, generationBudgetForRequest } = await import('../services/generation-quota');
+  const { aiScopeFor, resolveBudgetedConfiguredLLM } = await import('../services/ai-provider-resolution');
+  const { generationBudgetForRequest } = await import('../services/generation-quota');
   const service = new ConstitutionService({
     db: c.get('db'),
     siteId: c.get('siteId'),
-    llm: createConfiguredBudgetedLLM(c.env as unknown as Record<string, string | undefined>, generationBudgetForRequest(c)),
+    llm: await resolveBudgetedConfiguredLLM(aiScopeFor(c), generationBudgetForRequest(c)),
   });
   try {
     return c.json({ data: await service.dryRun(c.req.param('id'), parsed.data.samples) });

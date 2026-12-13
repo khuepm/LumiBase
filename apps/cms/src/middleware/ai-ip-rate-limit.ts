@@ -24,10 +24,11 @@ import { consumeRateLimit } from './rate-limit-helper';
  *   - LUMIBASE_RATE_LIMIT_FAIL_CLOSED  = `true` → 503 when the limiter is unavailable
  *     (default: fail open, like `withRateLimit` / `withDeliverRateLimit`)
  *
- * Skipped when the client IP is unknown: on Docker without a proxy that sets
- * `CF-Connecting-IP`, every client resolves to `'unknown'` (B160), and one
- * shared bucket would let one caller lock every Studio user out of AI. The
- * refusal-audit bound does not depend on this limiter.
+ * Skipped when the client IP is unknown (no `CF-Connecting-IP` on Workers and
+ * no socket peer on Node): one shared `'unknown'` bucket would let one caller
+ * lock every Studio user out of AI. On Docker the IP is the socket peer, or the
+ * forwarded client IP when that peer is in `LUMIBASE_TRUSTED_PROXIES` (B160).
+ * The refusal-audit bound does not depend on this limiter.
  *
  * On allow it sets no `X-RateLimit-*` headers; the general per-principal
  * limiter later in the chain owns those.
@@ -63,7 +64,7 @@ export function withAiIpRateLimit() {
         warnedUnknownIp = true;
         console.warn(
           '[ai-ip-rate-limit] client IP is unknown; the /api/v1/ai/* IP limit is skipped. ' +
-            'Behind a reverse proxy, set CF-Connecting-IP to the real client IP.',
+            'Behind a reverse proxy, list it in LUMIBASE_TRUSTED_PROXIES so X-Forwarded-For is honoured.',
         );
       }
       return next();

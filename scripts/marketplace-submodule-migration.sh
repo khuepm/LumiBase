@@ -102,5 +102,5 @@ Follow-ups after APPLY:
     @lumibase/marketplace package in the workspace once checked out.
   * Contributors must run: git submodule update --init --recursive
   * CI must checkout submodules (actions/checkout: submodules: recursive).
-  * .gitmodules will now contain BOTH `extensions` and `apps/marketplace`.
+  * .gitmodules will now list `apps/marketplace`.
 NOTE

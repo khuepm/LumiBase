@@ -180,10 +180,11 @@ describe('SecurityEmailChannel (MailChannels transport)', () => {
     const body = JSON.parse(init.body as string);
     expect(body.subject).toBe('[LumiBase Security] anomaly_triggered');
     expect(body.from).toEqual({ email: 'security@example.test' });
-    // Recipients merge: configured + payload.email, deduped.
-    expect(body.personalizations[0].to).toEqual([
-      { email: 'ops@example.test' },
-      { email: 'admin@example.com' },
+    // Recipients merge: configured + payload.email, deduped — one
+    // personalization each so recipients never see each other (B244).
+    expect(body.personalizations).toEqual([
+      { to: [{ email: 'ops@example.test' }] },
+      { to: [{ email: 'admin@example.com' }] },
     ]);
     expect(body.content[0].type).toBe('text/plain');
     expect(body.content[0].value).toContain('admin@example.com');
@@ -247,6 +248,7 @@ describe('SecurityEmailChannel (MailChannels transport)', () => {
     await ch.send(samplePayload);
     const init = fetchMock.mock.calls[0]![1] as RequestInit;
     const body = JSON.parse(init.body as string);
+    expect(body.personalizations).toHaveLength(1);
     expect(body.personalizations[0].to).toHaveLength(1);
   });
 });

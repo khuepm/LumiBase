@@ -1,10 +1,10 @@
 ---
-version: 4
-lastUpdated: 2026-11-21T12:08:32.348Z
+version: 5
+lastUpdated: 2026-12-04T05:51:19.629Z
 sourceLang: en
-contentHash: 493dacdb586f3c5b
-codeVerified: 2026-11-21T12:08:32.348Z
-codeVerifiedHash: 493dacdb586f3c5b
+contentHash: 7ffd39665efb0107
+codeVerified: 2026-12-04T05:51:19.629Z
+codeVerifiedHash: 7ffd39665efb0107
 codeVerifiedClaims: 16
 ---
 
@@ -133,5 +133,5 @@ When you suspect injected content:
 7. **Re-enable with stronger defaults.** Turn on `enforceTfa` for every policy
    that can write, and the `unpublish` action of the content-integrity monitor.
 8. **Report.** If LumiBase itself was the entry point, report it privately as
-   described in [SECURITY.md](../../../SECURITY.md); you can also report the
+   described in [SECURITY.md](https://github.com/khuepm/lumibase/blob/main/SECURITY.md); you can also report the
    incident to the FBI field office or IC3, as the FLASH asks.

@@ -15,9 +15,10 @@ import { consumeRateLimit } from './rate-limit-helper';
  * Fediverse servers deliver from a few egress IPs to every site, so the
  * default is generous; a sender that gets a 429 retries the delivery.
  *
- * Skipped when the client IP is unknown (Docker without a proxy that sets
- * `CF-Connecting-IP`): one shared `'unknown'` bucket would let anyone lock
- * the inbox of every site. The inbox's own bounds (cheap checks first,
+ * Skipped when the client IP is unknown (no `CF-Connecting-IP` on Workers and
+ * no socket peer on Node): one shared `'unknown'` bucket would let anyone lock
+ * the inbox of every site. On Docker the IP is the socket peer, or the
+ * forwarded client IP when that peer is in `LUMIBASE_TRUSTED_PROXIES` (B160). The inbox's own bounds (cheap checks first,
  * negative cache, per-host fetch budget) do not depend on this limiter.
  *
  * Config:
@@ -48,7 +49,7 @@ export function withActivityPubInboxRateLimit() {
         warnedUnknownIp = true;
         console.warn(
           '[ap-inbox-rate-limit] client IP is unknown; the ActivityPub inbox IP limit is skipped. ' +
-            'Behind a reverse proxy, set CF-Connecting-IP to the real client IP.',
+            'Behind a reverse proxy, list it in LUMIBASE_TRUSTED_PROXIES so X-Forwarded-For is honoured.',
         );
       }
       return next();

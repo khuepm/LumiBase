@@ -1,16 +1,16 @@
 ---
-version: 3
-lastUpdated: 2026-11-12T18:31:27.268Z
+version: 4
+lastUpdated: 2026-12-04T05:51:43.277Z
 sourceLang: en
-contentHash: 8a58ca3d5d214c3e
-codeVerified: 2026-11-12T18:31:27.268Z
-codeVerifiedHash: 8a58ca3d5d214c3e
+contentHash: 76192fd3c187c2cb
+codeVerified: 2026-12-04T05:51:43.277Z
+codeVerifiedHash: 76192fd3c187c2cb
 codeVerifiedClaims: 10
 ---
 
 # Agent Setup — LumiBase
 
-> **For AI agents:** This page is also available as clean Markdown. If you are reading HTML, request `index.md` instead. For the full page index, see [`llms.txt`](../llms.txt).
+> **For AI agents:** This page is also available as clean Markdown. If you are reading HTML, request `index.md` instead. For the full page index, see [`llms.txt`](https://docs.lumibase.dev/en/llms.txt).
 
 LumiBase provides a [prompt template](./prompt.md), MCP server configs, and structured context files so AI coding agents can understand the codebase, call the API, and build features correctly. Pick your agent below to get started.
 
@@ -60,8 +60,8 @@ Append `/index.md` to any LumiBase docs URL to get a clean Markdown version.
 
 Every top-level section has its own `llms.txt` — a page index sized to fit in a single context window:
 
-- [`docs/llms.txt`](../../llms.txt) — directory of all LumiBase docs.
-- [`docs/en/llms.txt`](../llms.txt) — full English docs index.
+- [`docs/llms.txt`](https://docs.lumibase.dev/llms.txt) — directory of all LumiBase docs.
+- [`docs/en/llms.txt`](https://docs.lumibase.dev/en/llms.txt) — full English docs index.
 
 ### Agent prompt
 

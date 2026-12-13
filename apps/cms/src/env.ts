@@ -1,5 +1,6 @@
 import type { Database } from '@lumibase/database';
 import type { RuntimeContext } from '@lumibase/runtime';
+import type { CloudflareSendEmailBinding } from './services/email/transport';
 
 /**
  * Cloudflare Worker bindings. Configure in `wrangler.toml`.
@@ -92,6 +93,20 @@ export interface Bindings {
   LUMIBASE_MAIL_ENABLED?: string;
   /** Comma-separated cc list for security notifications (legacy name kept). */
   LUMIBASE_SECURITY_RECIPIENTS?: string;
+  /**
+   * Cloudflare Email Sending binding (`[[send_email]] name = "EMAIL"`). When
+   * present on the Workers runtime, all mail goes through it instead of
+   * MailChannels; `LUMIBASE_MAIL_FROM` must use a domain onboarded to Email
+   * Sending.
+   */
+  EMAIL?: CloudflareSendEmailBinding;
+  /**
+   * Public origin of Studio (e.g. `https://studio.example.com`), where links to
+   * Studio pages in email point (instance password reset). Set it when Studio
+   * is served from a different origin than the API; otherwise
+   * `LUMIBASE_PUBLIC_URL` is used.
+   */
+  LUMIBASE_STUDIO_URL?: string;
   // ── Web Push / VAPID (push-noti feature) ────────────────────────────────
   /** VAPID application server public key (base64url, raw 65-byte P-256 point). */
   VAPID_PUBLIC_KEY?: string;
@@ -112,6 +127,18 @@ export interface Bindings {
   CF_ACCESS_AUDIENCE?: string;
   /** Secret key for signing internal Custom JWTs (for frontend users) */
   JWT_SECRET?: string;
+  /**
+   * Id of the `TOKEN_SIGNING_KEY_<id>` (EC P-256 private JWK) that signs session
+   * tokens as ES256. Unset: session tokens are HS256 with `JWT_SECRET`, and any
+   * configured signing key is only published at `/.well-known/jwks.json`. Read
+   * through `runtime.signingKeys`, never directly.
+   */
+  TOKEN_SIGNING_ACTIVE_KEY_ID?: string;
+  /**
+   * `accept` (default): HS256 session tokens still verify, for the migration
+   * to ES256. `reject`: only ES256 sessions verify; needs an active signing key.
+   */
+  SESSION_TOKEN_HS256?: string;
   /**
    * Session-token TTL for the `studio` realm (staff/CMS). Accepts a
    * compact duration (`12h`, `30m`, `7d`) or a number of seconds.
@@ -233,6 +260,14 @@ export interface Bindings {
   LUMIBASE_MAX_JSON_BODY?: string;
   /** Sync flow run ceiling in ms when no queue worker (default 30000). */
   LUMIBASE_FLOW_SYNC_TIMEOUT?: string;
+  /** `true` keeps a Bloom filter of each site's account emails for bulk existence checks (#1183). Default off. */
+  LUMIBASE_ACCOUNT_FILTER?: string;
+  /** Most members one site's account filter is sized for (default 10000000; about 12 MB at 1%). */
+  LUMIBASE_ACCOUNT_FILTER_CAPACITY?: string;
+  /** Target false-positive rate of the account filter, between 0 and 1 (default 0.01). */
+  LUMIBASE_ACCOUNT_FILTER_ERROR_RATE?: string;
+  /** Hours between full rebuilds of a site's account filter (default 24). */
+  LUMIBASE_ACCOUNT_FILTER_REBUILD_HOURS?: string;
   /** Max items per bulk() batch (default 500). */
   LUMIBASE_BULK_MAX?: string;
   /** Set to 'true' to disable the general API rate limiter (CWE-400). */
@@ -323,6 +358,18 @@ export interface Bindings {
   DECISION_SITE_MAX_CONCURRENT?: string;
   /** Platform ceiling: estimated tokens per site per UTC day, retries included (default 2,000,000). */
   DECISION_SITE_TOKENS_PER_DAY?: string;
+  /**
+   * Platform ceiling: retrieval document-embedding provider calls per site per
+   * clock hour (default 2000, `0` admits none). A site may only tighten it
+   * (`aiEmbedding.requestsPerHour`). See `services/embedding-quota.ts`.
+   */
+  AI_SITE_EMBEDDING_REQUESTS_PER_HOUR?: string;
+  /**
+   * Platform ceiling: estimated document-embedding input tokens per site per
+   * UTC day (default 5,000,000, `0` admits none). A site may only tighten it
+   * (`aiEmbedding.budgetPerDay`).
+   */
+  AI_SITE_EMBEDDING_TOKENS_PER_DAY?: string;
   /** Dedup window (s) for refused-decision audit rows (default 300; `0` = one row per refusal) (#564). */
   DECISION_REFUSAL_AUDIT_WINDOW_SECONDS?: string;
   /** Days a draft review run (and its feedback) is kept before the hourly purge (default 180). */

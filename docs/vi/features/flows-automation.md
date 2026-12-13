@@ -1,10 +1,10 @@
 ---
-version: 9
-lastUpdated: 2026-11-12T18:28:18.160Z
+version: 10
+lastUpdated: 2026-12-12T20:29:50.837Z
 sourceLang: vi
-contentHash: 74735c880cf59444
-codeVerified: 2026-11-12T18:28:18.160Z
-codeVerifiedHash: 74735c880cf59444
+contentHash: db4d21ffdc5c2f23
+codeVerified: 2026-12-12T20:29:50.837Z
+codeVerifiedHash: db4d21ffdc5c2f23
 codeVerifiedClaims: 16
 translatedFrom: en
 sourceHash: a3fe5733ba13b42f
@@ -32,6 +32,7 @@ Status flow: `active` / `inactive` / `draft`. Status run: `pending` / `running` 
 |------|-----------------|
 | `webhook` | HTTP POST đến URL public của flow |
 | `event` | Item lifecycle: `item.create` / `item.update` / `item.delete` (cấu hình collection trong `triggerOptions`) |
+| `event` (auth) | Sự kiện auth: `user.created`, `user.verified`, `user.login`, `user.login_failed`, `session.revoked`, `mfa.enrolled`. Đặt `authEvent` trong `triggerOptions`; khi đó flow không bao giờ chạy vì thay đổi item. Lượt chạy thấy `event.type` và `event.userId` |
 | `schedule` | Cron expression — `nextRunAt` được tính sẵn |
 | `manual` | Admin click "Run" trong Studio hoặc gọi `POST /api/v1/flows/:id/run` |
 

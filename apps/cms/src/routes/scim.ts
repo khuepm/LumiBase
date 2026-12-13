@@ -27,11 +27,17 @@ import { and, eq, ilike, ne, notExists, or, isNull, inArray, sql } from "drizzle
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { AppEnv } from "../env";
+import { emitAuthEvent } from "../services/auth/auth-events";
 import { emailLookup, isEmailIdentityConflict } from "../modules/email-identity/service";
+import { DEFAULT_IDENTITY_POOL_ID, resolvePoolForSite } from "../services/auth/identity-pool";
+import { noteRequestMembers } from "../modules/account-filter/service";
 import { provisionScimUser } from "../modules/email-identity/scim-provision";
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { containsPattern } from "../services/like-pattern";
 import { bumpPermissionVersion } from "../services/permission-invalidation";
+import { removeSiteMembership } from "../services/site-membership-removal";
+import { systemDbFor } from "../middleware/db";
+import { reachesBeyondSite } from "../services/auth/account-reach";
 
 export const scimRouter = new Hono<AppEnv>();
 
@@ -205,7 +211,18 @@ function siteUserIds(siteId: string) {
     db.select({ id: userSites.userId }).from(userSites).where(eq(userSites.siteId, siteId));
 }
 
+/**
+ * Identity pool a site's SCIM token owns (#1202): the site's end-user pool
+ * when it has one, the default pool otherwise. Every SCIM read and write is
+ * confined to it, so a pooled site's directory never reaches its staff
+ * (default pool) or another pool's accounts.
+ */
+async function scimPoolId(db: AppEnv["Variables"]["db"], siteId: string): Promise<string> {
+  return (await resolvePoolForSite(db, siteId)) ?? DEFAULT_IDENTITY_POOL_ID;
+}
+
 async function getSiteUser(db: AppEnv["Variables"]["db"], siteId: string, id: string) {
+  const poolId = await scimPoolId(db, siteId);
   const [row] = await db
     .select({
       id: users.id,
@@ -228,17 +245,18 @@ async function getSiteUser(db: AppEnv["Variables"]["db"], siteId: string, id: st
     })
     .from(users)
     .innerJoin(userSites, eq(users.id, userSites.userId))
-    .where(and(eq(userSites.siteId, siteId), eq(users.id, id)))
+    .where(and(eq(userSites.siteId, siteId), eq(users.id, id), eq(users.poolId, poolId)))
     .limit(1);
 
   return row;
 }
 
 /**
- * `users` is instance-global, so an account can be a member of several sites
- * (#862 links a proven account instead of answering 409). A site's SCIM token
- * must only ever own what belongs to that site. For an account that also has a
- * membership elsewhere it may therefore:
+ * `users` is instance-global, so an account can be a member of several sites.
+ * A site's SCIM token must only ever own what belongs to that site. For an
+ * account that reaches beyond it — a membership elsewhere, an organization
+ * membership (inherited owner/admin reach), or the bootstrap admin, see
+ * {@link reachesBeyondSite} — it may therefore:
  *   - not rewrite the global profile (`email`, names) — changing `email` and
  *     then running password recovery would take the account over on every
  *     site it belongs to;
@@ -281,7 +299,7 @@ async function writeSharedSiteUser(
   const row = await getSiteUser(db, siteId, id);
   if (!row) return null;
   if (!deactivate) return toScimUser(row);
-  await db.delete(userSites).where(and(eq(userSites.siteId, siteId), eq(userSites.userId, id)));
+  await removeSiteMembership(db, siteId, id);
   await bumpPermissionVersion(c, siteId);
   return { ...toScimUser(row), active: false };
 }
@@ -394,22 +412,25 @@ scimRouter.get("/Users", async (c) => {
       .from(users)
       .innerJoin(userSites, eq(users.id, userSites.userId));
 
+  const poolId = await scimPoolId(db, siteId);
+  const inPool = eq(users.poolId, poolId);
   if (filter) {
     const parsed = parseFilter(filter);
     if (parsed.field === "userName" && parsed.value) {
       // RFC 7643 §4.1.1: userName is caseExact=false. Identity-aware (#794):
-      // under `root` mode an alias finds the account it resolves to.
-      const { where } = await emailLookup(db, parsed.value);
+      // under `root` mode an alias finds the account it resolves to, in the
+      // site's identity pool (#1202).
+      const { where } = await emailLookup(db, parsed.value, poolId);
       rows = await selectSiteUsers().where(and(eq(userSites.siteId, siteId), where));
     } else if (parsed.field === "externalId" && parsed.value) {
-      rows = await selectSiteUsers().where(and(eq(userSites.siteId, siteId), eq(users.externalId, parsed.value)));
+      rows = await selectSiteUsers().where(and(eq(userSites.siteId, siteId), inPool, eq(users.externalId, parsed.value)));
     } else {
       rows = await selectSiteUsers().where(
-        and(eq(userSites.siteId, siteId), or(ilike(users.email, containsPattern(parsed.value ?? "")))),
+        and(eq(userSites.siteId, siteId), inPool, or(ilike(users.email, containsPattern(parsed.value ?? "")))),
       );
     }
   } else {
-    rows = await selectSiteUsers().where(eq(userSites.siteId, siteId)).limit(200);
+    rows = await selectSiteUsers().where(and(eq(userSites.siteId, siteId), inPool)).limit(200);
   }
 
   return c.json({
@@ -451,11 +472,10 @@ scimRouter.post("/Users", async (c) => {
   if (userName === null) return scimInvalidUserName(c);
 
   const siteId = c.get("siteId");
-  // #862: an address whose account belongs only to another site is linked
-  // here instead of answering 409, so the response never reveals accounts
-  // outside this site. 409 `uniqueness` (RFC 7644 §3.3) is kept for an
-  // account that is already a member of this site, or an alias of a member
-  // of a `strict` site. Account + membership commit together (#794).
+  // Creates a new account only. An address that resolves to any existing
+  // account answers 409 `uniqueness` (RFC 7644 §3.3): a SCIM token never puts
+  // an existing account into its site, since its owner never agreed (see
+  // `scim-provision.ts`). Account + membership commit together (#794).
   const result = await provisionScimUser(db, {
     siteId,
     userName,
@@ -465,6 +485,8 @@ scimRouter.post("/Users", async (c) => {
     active: body.active,
   });
   if (!result.ok) return scimUniqueness(c);
+  if (result.created) emitAuthEvent(c, { type: 'user.created', userId: result.user.id, method: 'scim' });
+  await noteRequestMembers(c, [result.user.id]);
 
   return c.json(toScimUser(result.user), 201);
 });
@@ -482,9 +504,9 @@ scimRouter.put("/Users/:id", async (c) => {
     email = parsed;
   }
 
-  let updated: Array<typeof users.$inferSelect>;
+  let updated: Array<typeof users.$inferSelect> = [];
   try {
-    updated = await db
+    if (!(await reachesBeyondSite(systemDbFor(c), id, siteId))) updated = await db
       .update(users)
       .set({
         email,
@@ -493,7 +515,7 @@ scimRouter.put("/Users/:id", async (c) => {
         status: body.active === false ? "suspended" : "active",
         updatedAt: new Date(),
       })
-      .where(and(eq(users.id, id), notDeleted(), inArray(users.id, siteUserIds(siteId)(db)), notOnAnotherSite(siteId)(db)))
+      .where(and(eq(users.id, id), eq(users.poolId, await scimPoolId(db, siteId)), notDeleted(), inArray(users.id, siteUserIds(siteId)(db)), notOnAnotherSite(siteId)(db)))
       .returning();
   } catch (err) {
     // A new userName that another account (or strict-site member) already owns.
@@ -502,7 +524,7 @@ scimRouter.put("/Users/:id", async (c) => {
   }
 
   if (updated.length === 0) {
-    // Not a member, or an account shared with another site (see notOnAnotherSite).
+    // Not a member, or an account that reaches beyond this site.
     const shared = await writeSharedSiteUser(c, id, body.active === false);
     if (shared) return c.json(shared);
     return c.json(
@@ -510,6 +532,8 @@ scimRouter.put("/Users/:id", async (c) => {
       404,
     );
   }
+  // The address may have changed, and with it the account filter key.
+  await noteRequestMembers(c, updated.map((user) => user.id));
   return c.json(toScimUser(updated[0]));
 });
 
@@ -536,12 +560,12 @@ scimRouter.patch("/Users/:id", async (c) => {
     }
   }
 
-  let updated: Array<typeof users.$inferSelect>;
+  let updated: Array<typeof users.$inferSelect> = [];
   try {
-    updated = await db
+    if (!(await reachesBeyondSite(systemDbFor(c), id, siteId))) updated = await db
       .update(users)
       .set(set)
-      .where(and(eq(users.id, id), notDeleted(), inArray(users.id, siteUserIds(siteId)(db)), notOnAnotherSite(siteId)(db)))
+      .where(and(eq(users.id, id), eq(users.poolId, await scimPoolId(db, siteId)), notDeleted(), inArray(users.id, siteUserIds(siteId)(db)), notOnAnotherSite(siteId)(db)))
       .returning();
   } catch (err) {
     if (isEmailIdentityConflict(err)) return scimUniqueness(c);
@@ -555,6 +579,8 @@ scimRouter.patch("/Users/:id", async (c) => {
       404,
     );
   }
+  // The address may have changed, and with it the account filter key.
+  await noteRequestMembers(c, updated.map((user) => user.id));
   return c.json(toScimUser(updated[0]));
 });
 
@@ -562,10 +588,10 @@ scimRouter.delete("/Users/:id", async (c) => {
   const db = c.get("db");
   const siteId = c.get("siteId");
   const id = c.req.param("id");
-  const updated = await db
+  const updated = (await reachesBeyondSite(systemDbFor(c), id, siteId)) ? [] : await db
     .update(users)
     .set({ status: "suspended", updatedAt: new Date() })
-    .where(and(eq(users.id, id), notDeleted(), inArray(users.id, siteUserIds(siteId)(db)), notOnAnotherSite(siteId)(db)))
+    .where(and(eq(users.id, id), eq(users.poolId, await scimPoolId(db, siteId)), notDeleted(), inArray(users.id, siteUserIds(siteId)(db)), notOnAnotherSite(siteId)(db)))
     .returning({ id: users.id });
   if (updated.length === 0) {
     if (await writeSharedSiteUser(c, id, true)) return c.body(null, 204);
@@ -606,42 +632,48 @@ scimRouter.post("/Groups", async (c) => {
     displayName: string;
     members?: Array<{ value: string }>;
   };
-  // Team + memberships commit together (#861). The membership insert targets
-  // `(user_id, site_id)` only, so "already a member" is a no-op while an alias
-  // of an existing member of a `strict` site (`user_sites_site_identity_unique`)
-  // is answered as RFC 7644 §3.3 409 `uniqueness` instead of being dropped by a
-  // target-less ON CONFLICT DO NOTHING and reported as success.
-  let inserted: Array<typeof teams.$inferSelect>;
-  try {
-    inserted = await db.transaction(async (tx) => {
+  // A group only groups this site's own users. It used to insert a
+  // membership for every `members[].value`, so a site's SCIM token could put
+  // any account id on the instance into its site, then rewrite that account's
+  // email and take it over through password recovery.
+  const memberIds = [...new Set((body.members ?? []).map((m) => m.value))];
+  if (memberIds.some((v) => typeof v !== "string" || v === "")) {
+    return c.json(
+      { schemas: [SCIM_ERROR], status: "400", scimType: "invalidValue", detail: "Invalid member value" },
+      400,
+    );
+  }
+  if (memberIds.length > 0) {
+    const known = await db
+      .select({ id: userSites.userId })
+      .from(userSites)
+      .where(and(eq(userSites.siteId, siteId), inArray(userSites.userId, memberIds)));
+    if (known.length !== memberIds.length) {
+      return c.json(
+        {
+          schemas: [SCIM_ERROR],
+          status: "400",
+          scimType: "invalidValue",
+          detail: "Every member must be a user of this site; provision it with POST /Users first",
+        },
+        400,
+      );
+    }
+  }
+  // Team + team memberships commit together (#861).
+  const inserted = await db.transaction(async (tx) => {
       const rows = await tx
         .insert(teams)
         .values({ siteId, name: body.displayName })
         .returning();
-      for (const m of body.members ?? []) {
+      for (const userId of memberIds) {
         await tx
           .insert(teamMembers)
-          .values({ teamId: rows[0]!.id, userId: m.value })
+          .values({ teamId: rows[0]!.id, userId })
           .onConflictDoNothing();
-        await tx
-          .insert(userSites)
-          .values({ userId: m.value, siteId })
-          .onConflictDoNothing({ target: [userSites.userId, userSites.siteId] });
       }
       return rows;
     });
-  } catch (err) {
-    if (!isEmailIdentityConflict(err)) throw err;
-    return c.json(
-      {
-        schemas: [SCIM_ERROR],
-        status: "409",
-        scimType: "uniqueness",
-        detail: "A member is already on this site under another address of the same mailbox",
-      },
-      409,
-    );
-  }
 
   return c.json(
     {

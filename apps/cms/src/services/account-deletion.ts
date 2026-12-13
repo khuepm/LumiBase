@@ -16,6 +16,7 @@ import {
   apiKeys,
   organizationMembers,
   refreshTokens,
+  userMetadata,
   roles,
   sites,
   userPasskeys,
@@ -224,6 +225,7 @@ export class AccountNoLongerActiveError extends Error {
  *     the `tfa` mirror cleared;
  *   - every live refresh token on EVERY site revoked;
  *   - passkeys, TOTP credential and recovery codes deleted;
+ *   - the per-site application metadata deleted on every site;
  *   - API keys the user created and that are still live revoked.
  *
  * The `status = 'active'` predicate on the update makes a concurrent second
@@ -265,6 +267,8 @@ export async function executeAccountDeletion(
       .delete(userTotpRecoveryCodes)
       .where(eq(userTotpRecoveryCodes.userId, userId))
       .returning({ id: userTotpRecoveryCodes.id });
+    // The account row stays (soft delete), so its foreign key never cascades.
+    await tx.delete(userMetadata).where(eq(userMetadata.userId, userId));
     const keys = await tx
       .update(apiKeys)
       .set({ revokedAt: now, revokedBy: userId })

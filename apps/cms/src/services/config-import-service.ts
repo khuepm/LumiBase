@@ -36,7 +36,7 @@ import {
 import type { CacheProvider } from '@lumibase/runtime';
 import { SchemaService, type FieldInput, type RelationInput, type CollectionInput } from './schema-service';
 import { ConfigExportService } from './config-export-service';
-import { assertSettingWritable, isReservedSettingKey, SettingWriteError } from './settings-write-guard';
+import { assertSettingWritable, isReservedSettingKey, SettingWriteError, type SettingWriteErrorCode } from './settings-write-guard';
 import type { EnvironmentLimits } from './environments/limits';
 import { serializeConfig } from './config-serialize';
 import {
@@ -63,7 +63,7 @@ export interface ConfigImportError {
 
 /** A setting the manifest carried that an import never writes (reported, not applied). */
 export interface ConfigImportWarning {
-  code: 'SETTING_RESERVED' | 'SETTING_LIMIT_EXCEEDS_PLATFORM';
+  code: SettingWriteErrorCode;
   key: string;
   message: string;
 }

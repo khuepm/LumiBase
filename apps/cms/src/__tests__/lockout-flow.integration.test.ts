@@ -1,4 +1,5 @@
 import {
+  afterAll,
   describe,
   it,
   expect,
@@ -85,6 +86,12 @@ describe('Lockout flow — integration', () => {
   let db: Database;
   let canConnect = false;
 
+  const reset = async (): Promise<void> => {
+    await db.execute(
+      sql`TRUNCATE TABLE lumibase_login_attempts, lumibase_audit_log, lumibase_system_state, lumibase_settings, lumibase_user_sites, lumibase_sites, lumibase_users RESTART IDENTITY CASCADE`,
+    );
+  };
+
   beforeAll(async () => {
     if (!TEST_DATABASE_URL) return;
     try {
@@ -96,15 +103,20 @@ describe('Lockout flow — integration', () => {
     }
   });
 
+  // Tests here create the bootstrap admin. Left behind, that admin counts as
+  // another site administrator in later suites that share this database
+  // (account-deletion).
+  afterAll(async () => {
+    if (canConnect) await reset();
+  });
+
   beforeEach(async () => {
     if (!canConnect) return;
     // Reset every relevant table so each test starts on a clean slate.
     // CASCADE handles incidental FK references (user_sites → users,
     // settings → sites, login_attempts → users) so we don't have to
     // enumerate every dependent.
-    await db.execute(
-      sql`TRUNCATE TABLE lumibase_login_attempts, lumibase_audit_log, lumibase_system_state, lumibase_settings, lumibase_user_sites, lumibase_sites, lumibase_users RESTART IDENTITY CASCADE`,
-    );
+    await reset();
   });
 
   /**

@@ -101,6 +101,8 @@ DECLARE
     'lumibase_site_domains',
     -- Auth session store (site-isolated; holds session-equivalent secrets).
     'lumibase_refresh_tokens',
+    -- Per-site user metadata (the private half is for site admins and auth hooks).
+    'lumibase_user_metadata',
     -- Change Feed (outbox + subscriptions + delivery log, site-isolated).
     'lumibase_cdc_change_events', 'lumibase_cdc_subscriptions', 'lumibase_cdc_deliveries',
     -- Git integration (GitHub / GitLab) — site-isolated.
@@ -173,10 +175,22 @@ DECLARE
     -- Personalisation (#762): audiences, variants and the exposure rollup.
     'lumibase_audiences', 'lumibase_content_variants', 'lumibase_variant_exposures',
     -- A/B experiments (#763): experiments, arms and per-visitor participation.
-    'lumibase_experiments', 'lumibase_experiment_arms', 'lumibase_experiment_participants'
+    'lumibase_experiments', 'lumibase_experiment_arms', 'lumibase_experiment_participants',
+    -- Governed retrieval (ADR-016, R05): pgvector chunk store. OPTIONAL — see below.
+    'lumibase_retrieval_chunks',
+    -- Governed retrieval: per-chunk embedding cache (0077, no pgvector needed).
+    'lumibase_retrieval_embeddings'
   ];
+  -- Tables that exist only where the extension they need is available
+  -- (lumibase_retrieval_chunks: pgvector, migration 0076). Skipped when absent,
+  -- so this file still applies on servers without the extension. Every other
+  -- table must exist: a missing one still fails loudly.
+  optional text[] := ARRAY['lumibase_retrieval_chunks'];
 BEGIN
   FOREACH tbl IN ARRAY tables LOOP
+    IF tbl = ANY(optional) AND to_regclass(tbl) IS NULL THEN
+      CONTINUE;
+    END IF;
     -- Enable RLS (idempotent).
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', tbl);
     -- Force RLS even for table owner (defence-in-depth).
@@ -245,6 +259,7 @@ ALTER TABLE lumibase_ops_errors FORCE ROW LEVEL SECURITY;
 -- Core user identities are global; site and key rows have two possible scopes.
 -- =============================================================================
 -- lumibase_users: intentionally excluded from site-scoped RLS.
+-- lumibase_identity_pools (#1202): instance-level like lumibase_users, excluded too.
 
 ALTER TABLE lumibase_sites ENABLE ROW LEVEL SECURITY;
 ALTER TABLE lumibase_sites FORCE ROW LEVEL SECURITY;

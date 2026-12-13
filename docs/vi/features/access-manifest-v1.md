@@ -1,16 +1,16 @@
 ---
-version: 1
-lastUpdated: 2026-08-02T19:10:57.033Z
+version: 2
+lastUpdated: 2026-12-04T05:51:44.645Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 45474f4e992dcfdc
+sourceHash: 22f03d4777b4975c
 mtEngine: manual
 syncStatus: human-translated
 ---
 
 # Access Manifest `lumibase.access@v1`
 
-File schema: [`docs/schemas/lumibase.access.v1.schema.json`](../../schemas/lumibase.access.v1.schema.json).
+File schema: [`docs/schemas/lumibase.access.v1.schema.json`](https://github.com/khuepm/lumibase/blob/main/docs/schemas/lumibase.access.v1.schema.json).
 
 Đây là hợp đồng (contract) cho việc import/export cấu hình truy cập:
 

@@ -5,7 +5,7 @@
  * imports the same modules through the package (`@lumibase/cms/cloudflare`,
  * `@lumibase/cms/platform`).
  */
-import handler, { PageviewCounter, SiteRoom } from '../../../cloudflare';
+import handler, { MembershipFilter, PageviewCounter, SiteRoom } from '../../../cloudflare';
 import { registerPlatformSeams } from '../../index';
 import { stubEntitlements } from './stub-seams';
 
@@ -13,4 +13,4 @@ import { stubEntitlements } from './stub-seams';
 registerPlatformSeams({ entitlements: stubEntitlements });
 
 export default handler;
-export { PageviewCounter, SiteRoom };
+export { MembershipFilter, PageviewCounter, SiteRoom };

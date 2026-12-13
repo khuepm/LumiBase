@@ -1,4 +1,6 @@
+import { noteRequestMembers } from '../modules/account-filter/service';
 import { publicLLMFailure } from '../services/llm-provider';
+import { retrievalServiceForRequest } from '../services/retrieval-request';
 import { aiApprovals, aiConversations, aiMessages } from '@lumibase/database';
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
@@ -8,6 +10,7 @@ import { buildAgentNotifier } from '../modules/notifications/notify-context';
 import { backendTemplateToolsFor } from './backend-templates';
 import { siteExternalToolRegistry } from '../extensions/mcp-extension-tools';
 import { AISecureHarness } from '../services/ai-harness';
+import { systemDbFor } from '../middleware/db';
 import { AccessService } from '../services/access-service';
 import { ConfigService } from '../services/config-service';
 import { environmentLimitsFromEnv, type EnvironmentLimitsEnv } from '../services/environments/limits';
@@ -19,12 +22,16 @@ import { SchemaService } from '../services/schema-service';
 import { itemServiceForRequest, buildRequestPermissionContext } from '../services/item-service-factory';
 import { withAttachmentNotice, type LLMAttachment } from '../services/llm-provider';
 import {
-  createBudgetedLLMProvider,
-  createConfiguredBudgetedLLM,
+  aiScopeFor,
+  precheckResolvedGenerationQuota,
+  resolveBudgetedConfiguredLLM,
+  resolveBudgetedLLMProvider,
+  resolveDecisionProvider,
+} from '../services/ai-provider-resolution';
+import {
   generationBudgetForRequest,
   generationQuotaResponse,
   GenerationQuotaError,
-  precheckGenerationQuota,
 } from '../services/generation-quota';
 import {
   AI_ATTACHMENT_LIMITS,
@@ -35,7 +42,7 @@ import {
 } from '../services/ai-attachments';
 import { loadCopilotHistory } from '../services/copilot-history';
 import { resolveCopilotPlaybooks } from '../services/site-skill-service';
-import { createDecisionProvider, type DecisionProviderEnv } from '../services/decision-provider';
+import type { DecisionProviderEnv } from '../services/decision-provider';
 import { decisionAuditContextForRequest } from '../services/decision-refusal-audit';
 import {
   authorizeDecision,
@@ -178,7 +185,7 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
   const siteId = c.get('siteId');
   const auth = c.get('auth');
   const runtime = c.get('runtime');
-  const llm = createConfiguredBudgetedLLM(c.env as unknown as Record<string, string | undefined>, generationBudgetForRequest(c));
+  const llm = await resolveBudgetedConfiguredLLM(aiScopeFor(c), generationBudgetForRequest(c));
   const itemService = itemServiceForRequest(c);
   // An approved extension tool (#715) is released here, so this harness must
   // know the site's extension tools exactly as the one that parked it did.
@@ -187,6 +194,7 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
   });
 
   return new AISecureHarness({
+    retrieval: retrievalServiceForRequest(c),
     db,
     siteId,
     schemaService: new SchemaService({ db, siteId, cache: runtime.cache }),
@@ -194,7 +202,10 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
     // caller's own token would.
     itemService,
     externalTools,
-    accessService: new AccessService({ db, siteId, userId: auth.userId ?? null, cache: runtime.cache }),
+    accessService: new AccessService({
+      db, systemDb: systemDbFor(c), siteId, userId: auth.userId ?? null, cache: runtime.cache,
+      onMember: (userId) => noteRequestMembers(c, [userId]),
+    }),
     intentService: new IntentService({ db, siteId, userId: auth.userId ?? null, llm }),
     configService: new ConfigService({ db, siteId, environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined) }),
     extensionsService: new ExtensionsService({
@@ -315,7 +326,7 @@ aiRouter.post('/chat', async (c) => {
     // Generation quota (F3): refuse an exhausted hour/day before the user turn
     // is stored. The provider wrapper still reserves atomically at call time.
     const generationBudget = generationBudgetForRequest(c);
-    await precheckGenerationQuota(c.env as unknown as Record<string, string | undefined>, generationBudget);
+    await precheckResolvedGenerationQuota(aiScopeFor(c), generationBudget);
 
     // Step 2: Resolve or create conversation
     let conversationId = inputConversationId;
@@ -407,10 +418,7 @@ aiRouter.post('/chat', async (c) => {
     }
 
     // Step 5: Call LLM
-    const llmProvider = createBudgetedLLMProvider(
-      c.env as unknown as Record<string, string | undefined>,
-      generationBudget,
-    );
+    const llmProvider = await resolveBudgetedLLMProvider(aiScopeFor(c), generationBudget);
     // Site playbooks (#712) matching the latest user turns join the Copilot prompt.
     const playbooks = await resolveCopilotPlaybooks(
       { db, siteId },
@@ -466,11 +474,12 @@ aiRouter.post('/chat', async (c) => {
     const itemService = itemServiceForRequest(c);
 
     const harness = new AISecureHarness({
+      retrieval: retrievalServiceForRequest(c),
       db,
       siteId,
       schemaService,
       itemService,
-      llm: createConfiguredBudgetedLLM(c.env as unknown as Record<string, string | undefined>, generationBudget),
+      llm: await resolveBudgetedConfiguredLLM(aiScopeFor(c), generationBudget),
       attachments: lazyAttachmentReader(c),
       queue: runtime.queue,
       notify: buildAgentNotifier(c),
@@ -693,10 +702,9 @@ aiRouter.post('/decisions', async (c) => {
 
   const request = parsed.data;
   const env = c.env as unknown as DecisionProviderEnv & DecisionQuotaEnv;
-  const configured = createDecisionProvider(env);
   const outcome = await runGovernedDecision(
     async () => ({
-      configured,
+      configured: await resolveDecisionProvider(aiScopeFor(c)),
       settings: await readDecisionSettings(c.get('db'), c.get('siteId')),
       quota: decisionQuotaFromEnv(env),
       cache: c.get('runtime').cache,

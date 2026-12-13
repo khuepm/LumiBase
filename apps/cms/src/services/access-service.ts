@@ -13,7 +13,13 @@ import type { CacheProvider } from '@lumibase/runtime';
 import { and, eq } from 'drizzle-orm';
 import { apiKeyExpiry, createPlaintextToken } from './api-key-token';
 import { PermissionService } from './permission-service';
+import { removeSiteMembership } from './site-membership-removal';
 import { inviteRefusalMessage, inviteUserToSite } from '../modules/email-identity/invite';
+import {
+  POOLED_ACCOUNT_STUDIO_ROLE,
+  POOLED_ACCOUNT_STUDIO_ROLE_MESSAGE,
+  pooledStudioRoleConflict,
+} from './auth/identity-pool';
 
 /**
  * Thin, tenant-scoped service over RBAC + identity tables, used by the governed
@@ -25,6 +31,14 @@ import { inviteRefusalMessage, inviteUserToSite } from '../modules/email-identit
 export interface AccessServiceDeps {
   db: Database;
   siteId: string;
+  /** Called after a new membership has committed (account filter, #1183). */
+  onMember?: (userId: string) => Promise<void>;
+  /**
+   * Cross-site reads (`systemDbFor(c)`): lets an invite bind a pending
+   * placeholder that reaches nothing beyond this site. Without it such a
+   * placeholder is treated like any existing account (consent required).
+   */
+  systemDb?: Database;
   /** Acting principal, recorded as createdBy/rotatedBy/revokedBy on API keys. */
   userId?: string | null;
   /**
@@ -191,15 +205,27 @@ export class AccessService {
 
   /** Create-or-find a user by email and bind them to the site (no email sent). */
   async inviteUser(input: { email: string; roleId?: string }) {
-    const invited = await inviteUserToSite(this.deps.db, { siteId: this.deps.siteId, ...input });
+    const invited = await inviteUserToSite(this.deps.db, { siteId: this.deps.siteId, ...input, systemDb: this.deps.systemDb });
     if (!invited.ok) {
       throw new Error(`${invited.code}: ${inviteRefusalMessage(invited.code)}`);
     }
+    // An existing account joins only by accepting an emailed link, which this
+    // path cannot send (it has no Studio origin). Nothing was bound.
+    if (!invited.bound) {
+      throw new Error(
+        'CONSENT_REQUIRED: An account with this email already exists. Invite it from the Users page so its owner can accept the invitation.',
+      );
+    }
+    await this.deps.onMember?.(invited.user.id);
     if (input.roleId) await this.bumpPermissions();
     return invited.user;
   }
 
   async updateUser(id: string, patch: { roleId?: string | null; status?: string }) {
+    // #1202: an account outside the default pool never gets a Studio role.
+    if (await pooledStudioRoleConflict(this.deps.db, id, this.deps.siteId, patch.roleId)) {
+      throw new Error(`${POOLED_ACCOUNT_STUDIO_ROLE}: ${POOLED_ACCOUNT_STUDIO_ROLE_MESSAGE}`);
+    }
     if (patch.roleId !== undefined) {
       await this.deps.db
         .update(userSites)
@@ -214,9 +240,7 @@ export class AccessService {
   }
 
   async removeUser(id: string) {
-    await this.deps.db
-      .delete(userSites)
-      .where(and(eq(userSites.siteId, this.deps.siteId), eq(userSites.userId, id)));
+    await removeSiteMembership(this.deps.db, this.deps.siteId, id, this.deps.userId ?? null);
     await this.bumpPermissions();
     return { deleted: true, id };
   }

@@ -13,6 +13,11 @@ export interface MfaChallengeClaims {
   siteId: string;
   jti: string;
   loginAudience: string;
+  /**
+   * Identity pool of the account (#1202). Absent = the default pool; tokens
+   * for default-pool accounts carry no claim, as before.
+   */
+  poolId?: string;
 }
 
 export async function signMfaChallengeToken(
@@ -25,6 +30,7 @@ export async function signMfaChallengeToken(
     siteId: claims.siteId,
     jti,
     loginAudience: claims.loginAudience,
+    ...(claims.poolId ? { poolId: claims.poolId } : {}),
   })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(claims.userId)
@@ -50,7 +56,8 @@ export async function verifyMfaChallengeToken(
     const jti = typeof payload.jti === 'string' ? payload.jti : null;
     const loginAudience = typeof payload.loginAudience === 'string' ? payload.loginAudience : null;
     if (!userId || !siteId || !jti || !loginAudience) return null;
-    return { userId, siteId, jti, loginAudience };
+    const poolId = typeof payload.poolId === 'string' && payload.poolId ? payload.poolId : undefined;
+    return { userId, siteId, jti, loginAudience, ...(poolId ? { poolId } : {}) };
   } catch {
     return null;
   }

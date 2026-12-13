@@ -6,7 +6,7 @@ import { getRuntimeApiBaseUrl } from '@/lib/api-base';
 import { getRecentServers, getShellAdminPath, rememberServer, setShellAdminPath } from '@/lib/shell-server';
 
 /**
- * Shell onboarding (apps/shell): welcome → server → admin path → summary.
+ * Shell onboarding (native host, see NATIVE_HOST_CONTRACT.md): welcome → server → admin path → summary.
  * Nothing is persisted until the user confirms on the summary step.
  */
 

@@ -1,13 +1,13 @@
 ---
-version: 1
-lastUpdated: 2026-08-02T19:08:28.393Z
+version: 2
+lastUpdated: 2026-12-12T20:31:23.043Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 5bbd5842ee2e602c
+sourceHash: 23d2f36acb900b4c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-08-02T19:08:28.393Z
-codeVerifiedHash: 5bbd5842ee2e602c
+codeVerified: 2026-12-12T20:31:23.043Z
+codeVerifiedHash: 23d2f36acb900b4c
 codeVerifiedClaims: 12
 ---
 
@@ -40,6 +40,7 @@ codeVerifiedClaims: 12
 | Bảng | Dữ liệu cá nhân | Mục đích | Lưu giữ |
 |------|-----------------|----------|---------|
 | `user_consents` | user id, loại consent, mốc grant/withdraw | Bản ghi đồng ý (GDPR Điều 7) | Trạng thái hiện tại; lịch sử ở `audit_log` |
+| `user_metadata` | user id, JSON công khai và riêng tư do ứng dụng định nghĩa, theo từng site | Dữ liệu hồ sơ ứng dụng do operator chọn | Xoá cùng tài khoản, user hoặc site. Phần riêng tư không nằm trong bản tự xuất dữ liệu; operator phải cung cấp khi có yêu cầu |
 | `email_suppressions` | email chuẩn hoá | Thực thi unsubscribe / opt-out | Đến khi đăng ký lại |
 | `notifications` | id người nhận/gửi, tiêu đề, nội dung | Thông báo in-app | `LUMIBASE_NOTIFICATION_RETENTION_DAYS` (opt-in) |
 
@@ -54,7 +55,7 @@ codeVerifiedClaims: 12
 
 ## 4. Data export gồm gì
 
-`GET /api/v1/me/data-export` trả về của người gọi: hồ sơ (loại trừ secret), consents,
+`GET /api/v1/me/data-export` trả về của người gọi: hồ sơ (loại trừ secret), metadata công khai, consents,
 hoạt động, revisions tự viết và thông báo. Xem [gap-analysis.md](./gap-analysis.md).
 
 ## 5. Erasure xoá gì

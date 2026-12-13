@@ -1,13 +1,13 @@
 ---
-version: 5
-lastUpdated: 2026-11-15T08:51:17.806Z
+version: 6
+lastUpdated: 2026-12-12T11:11:27.271Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 4ceb3ca031f5fcc3
+sourceHash: 03a35e280fb220f1
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T08:51:17.806Z
-codeVerifiedHash: 4ceb3ca031f5fcc3
+codeVerified: 2026-12-12T11:11:27.271Z
+codeVerifiedHash: 03a35e280fb220f1
 codeVerifiedClaims: 10
 ---
 
@@ -98,3 +98,4 @@ Các secret như `JWT_SECRET`, các giá trị Cloudflare Access và chứng th�
 Xem [Cloudflare deployment](./cloudflare.md) để biết các lệnh Worker và Pages chi tiết.
 Xem [Private admin path](./private-admin-path.md) để biết chính sách không chuyển hướng ở production giúp giữ bí mật điểm truy cập Studio.
 Xem [Multi-tenant deployment topologies](./multi-tenant-topologies.md) để biết cách sắp xếp các cell, database và domain khi một bản triển khai phục vụ nhiều tenant.
+Xem [Environments](./environments.md) để biết local, development, staging và production mỗi môi trường dùng để làm gì, và một phiên bản đi qua chúng như thế nào.

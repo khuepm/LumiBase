@@ -1,11 +1,11 @@
 ---
-version: 76
-lastUpdated: 2026-12-08T06:25:57.693Z
+version: 90
+lastUpdated: 2026-12-13T15:09:23.688Z
 sourceLang: en
-contentHash: a3a6aa41ff56f21d
-codeVerified: 2026-12-08T06:25:57.693Z
-codeVerifiedHash: a3a6aa41ff56f21d
-codeVerifiedClaims: 852
+contentHash: 2347f8fcbe737eb6
+codeVerified: 2026-12-13T15:09:23.688Z
+codeVerifiedHash: 2347f8fcbe737eb6
+codeVerifiedClaims: 898
 ---
 
 # Hono API Specification — LumiBase
@@ -74,6 +74,8 @@ Error response:
 | `LAST_OWNER` | 409 | At least one owner must remain |
 | `REQUESTER_REVOKED` | 409 | Requester no longer holds live organization authority |
 | `APPROVAL_ALREADY_DECIDED` | 409 | A conflicting approval decision is already committed |
+| `POOLED_ACCOUNT_STUDIO_ROLE` | 409 | An account of a site's identity pool cannot hold a role with Studio access (#1202) |
+| `SITE_HAS_END_USERS` | 409 | The site already has default-pool end users, so it cannot be given an identity pool (`members` = count) (#1202) |
 
 > **Deprecation signalling.** A retiring endpoint returns the IETF `Deprecation`
 > and `Sunset` response headers (RFC 8594) plus a `Link rel="deprecation"` to the
@@ -170,7 +172,8 @@ GET /api/v1/items/articles?filter[status][_eq]=published&filter[views][_gte]=100
 - Values are coerced: `true`/`false` → boolean, `null` → null, clean integers/decimals →
   number (leading-zero strings like `007` stay strings), everything else → string.
 - Array operators (`_in`, `_nin`, `_between`) accept comma-separated values:
-  `filter[status][_in]=published,scheduled`.
+  `filter[status][_in]=published,scheduled`. An `_in` / `_nin` list holds at most
+  1000 values; a longer one is refused with `400 INVALID_FILTER`.
 - Logical groups use an index segment: `filter[_and][0][status][_eq]=published`.
 
 **2. JSON form** — better for complex/programmatic filters and the SDK:
@@ -193,19 +196,27 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `POST` | `/api/v1/auth/register` | public | Self-service subscriber sign-up (generic 202, anti-enumeration, rate-limited) |
 | `POST` | `/api/v1/auth/verify-email` | public | Activate a self-service account from the emailed token |
 | `POST` | `/api/v1/auth/resend-verification` | public | Re-send the activation email (generic 202, rate-limited) |
-| `POST` | `/api/v1/auth/forgot-password` | public | Email a password-reset link (generic 202, rate-limited) |
-| `POST` | `/api/v1/auth/reset-password` | public | Consume a reset token, set new password, revoke refresh tokens |
+| `POST` | `/api/v1/auth/forgot-password` | public | Email a password-reset link to an account with access to this site (generic 202, rate-limited) |
+| `POST` | `/api/v1/auth/reset-password` | public | Consume a reset token, set new password, revoke refresh tokens on every site |
 | `POST` | `/api/v1/auth/accept-invite` | public | Set an invited teammate's first password from the invite link and activate the account (single use) |
+| `POST` | `/api/v1/auth/site-invite` | public | Preview or accept the join link an existing account gets when a site invites it; only `accept` adds the membership |
 | `POST` | `/api/v1/auth/refresh` | public | Rotate the refresh token (cookie or body) → fresh access JWT + new refresh token |
 | `POST` | `/api/v1/auth/logout` | public | Revoke the presented refresh token's family + clear the cookie |
-| `POST` | `/api/v1/auth/verify-totp` | public | Second leg of a two-step Studio login — exchange an MFA challenge token + TOTP (or recovery) code for a session |
+| `GET` | `/.well-known/jwks.json` | public | Public keys (JWK Set) for verifying ES256 session tokens; `404` when no signing key is configured — see [Token signing keys](../operations/token-signing-keys.md) |
+| `POST` | `/api/v1/auth/verify-totp` | public | Second leg of a two-step login (Studio, or `frontend` on a site with `auth.frontendMfa` on) — exchange an MFA challenge token + TOTP (or recovery) code for a session |
+| `POST` | `/api/v1/auth/email-otp/send` | public | Email a six-digit code for a `frontend` challenge whose `methods` include `email_otp` → `202` |
+| `POST` | `/api/v1/auth/verify-email-otp` | public | Finish a `frontend` challenge with the emailed code (spends the challenge) → session, `amr: ["pwd","otp"]` |
+| `POST` | `/api/v1/auth/otp/request` | public | Passwordless sign-in code for the frontend realm (`auth.frontendMfa.passwordless`); generic `202` |
+| `POST` | `/api/v1/auth/otp/verify` | public | Redeem the passwordless code → `frontend` session, `amr: ["email_otp"]` |
+| `POST` | `/api/v1/auth/magic-link/request` | public | Email a one-time sign-in link to `redirectUrl` (one of the site's `auth.frontendMfa.origins`); generic `202` |
+| `POST` | `/api/v1/auth/magic-link/verify` | public | Redeem the link token → `frontend` session, `amr: ["email_link"]` |
 | `GET` | `/api/v1/auth/me` | bearer | Get current user profile |
 | `GET` | `/api/v1/me/tfa` | bearer | TOTP enrollment status (`{ enabled, enrolledAt, recoveryCodesRemaining }`) |
 | `POST` | `/api/v1/me/tfa/setup` | bearer | Begin enrollment (password step-up) → one-time `secret` + `otpauthUrl` |
 | `POST` | `/api/v1/me/tfa/confirm` | bearer | Confirm enrollment with a live code → single-use recovery codes + `session` (TFA-verified token pair, first factor only) |
 | `POST` | `/api/v1/me/tfa/recovery-codes` | bearer | Regenerate recovery codes (password + TOTP code) |
 | `DELETE` | `/api/v1/me/tfa` | bearer | Disable TOTP (password + either a TOTP code or a recovery code); revokes sessions and bumps `tokenVersion` |
-| `POST` | `/api/v1/auth/passkey/options` | public | Passkey authentication options: with `challengeToken` = second factor, without = passwordless staff sign-in → `{ ceremonyId, options }` |
+| `POST` | `/api/v1/auth/passkey/options` | public | Passkey authentication options: with `challengeToken` = second factor, without = passwordless staff sign-in, with `realm: "frontend"` = passwordless sign-in to this site's frontend → `{ ceremonyId, options }` |
 | `POST` | `/api/v1/auth/passkey/verify` | public | Finish a passkey ceremony → same session payload as login (`amr` contains `webauthn`, `tfaVerified`) |
 | `GET` | `/api/v1/me/passkeys` | bearer | The caller's passkeys + `recoveryCodesRemaining`, `totpEnabled`, `available` |
 | `POST` | `/api/v1/me/passkeys/registration-options` | bearer | Begin passkey registration (password step-up) → `{ ceremonyId, options }` |
@@ -213,10 +224,11 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `PATCH` | `/api/v1/me/passkeys/:id` | bearer | Rename a passkey |
 | `DELETE` | `/api/v1/me/passkeys/:id` | bearer | Remove a passkey (password); the last second factor revokes sessions and bumps `tokenVersion` |
 | `POST` | `/api/v1/me/passkeys/recovery-codes` | bearer | Regenerate recovery codes (password + a passkey-opened session) |
-| `POST` | `/api/v1/me/change-password` | bearer | Verify current password, set new hash, revoke refresh tokens + bump `tokenVersion` |
+| `POST` | `/api/v1/me/change-password` | bearer | Verify current password, set new hash, revoke refresh tokens on every site + bump `tokenVersion` |
 | `GET` | `/api/v1/me/sessions` | bearer | List the caller's active sessions (live refresh tokens, redacted) |
 | `DELETE` | `/api/v1/me/sessions/:id` | bearer | Revoke one of the caller's sessions |
 | `DELETE` | `/api/v1/me/sessions` | bearer | Revoke all of the caller's sessions; `?scope=others` keeps the current session |
+| `GET` | `/api/v1/me/metadata` | bearer | The caller's `publicMetadata` on this site |
 | `GET` | `/api/v1/me/security-history` | bearer | The caller's own security events (sign-ins, new devices, password/MFA changes, revocations), redacted; `?cursor=&limit=&scope=site\|account` — see [Security history](../security/security-history.md) |
 | `GET` | `/api/v1/me/security-history/export` | bearer | Download the same history; `?format=json\|csv&scope=` (max 5,000 rows, 10 exports / 15 min) |
 | `GET` | `/api/v1/auth/social/providers` | public | Social login providers enabled for the site |
@@ -292,6 +304,12 @@ AEAD envelope, so enrollment requires `ENCRYPTION_KEY` in production;
 recovery codes are stored as PBKDF2 hashes. Set `LUMIBASE_TOTP_ISSUER` to
 control the label shown in authenticator apps (default `LumiBase`).
 
+`confirm` refuses with `400 INVALID_CODE` (wrong code, retry with the same
+secret), `410 SETUP_EXPIRED` (no pending setup), `409 SETUP_SUPERSEDED` (the
+secret belongs to a setup that was started again since) or
+`409 TFA_ALREADY_ENABLED` (already confirmed, for example by a parallel or
+retried request).
+
 Key availability is reported explicitly rather than as a `500`: `setup` returns
 `503 ENCRYPTION_NOT_CONFIGURED` when the deployment has no active key, and
 verify / regenerate return `409 TFA_KEY_UNAVAILABLE` when the key that wrapped
@@ -306,6 +324,27 @@ and the challenge can be finished with `POST /auth/passkey/options` +
 `POST /auth/passkey/verify` instead of `verify-totp`. The same two endpoints
 without a `challengeToken` give a passwordless staff sign-in. See
 [Passkeys](../security/passkeys.md).
+
+**Frontend second factors and passwordless sign-in.** Off unless the site sets
+`auth.frontendMfa` (`mode`: `off` · `optional` · `required` · `risk`; see
+[User management §4g](../security/user-management.md)). Then a `frontend`
+sign-in can answer the same `mfa_required` challenge, whose `methods` may
+include `email_otp`, finished with `POST /auth/email-otp/send` +
+`POST /auth/verify-email-otp`; TOTP and site passkeys finish it as above. Error
+codes added by these paths:
+
+| Code | Status | When |
+|---|---|---|
+| `AUTH_POLICY_UNAVAILABLE` | 503 | A frontend path could not read `auth.frontendMfa` (fail closed) |
+| `MFA_NOT_SUPPORTED` | 403 | The challenge's realm or the site's mode does not allow this factor |
+| `INVALID_CODE` | 401 | Wrong, expired or used emailed code |
+| `PASSWORDLESS_DISABLED` | 404 | The site has not turned on `passwordless` |
+| `PASSWORDLESS_NOT_ALLOWED` | 403 | The account has Studio access on this site, a second factor enrolled, or belongs to more than this site (another site, an organization, the bootstrap account) |
+| `REDIRECT_NOT_ALLOWED` | 400 | `redirectUrl` is not on one of the site's origins |
+| `MAGIC_LINK_INVALID` | 401 | Unknown, expired or used sign-in link |
+| `PASSKEY_NOT_ENABLED` | 403 | Frontend passkeys are off for this site |
+| `PASSKEY_REALM_MISMATCH` | 403 | A frontend passkey for an account that signs in through the Studio |
+| `SETTING_INVALID` | 400 | `POST /settings` with an `auth.frontendMfa` value that does not validate |
 
 **Consent management** (`:type` ∈ `marketing` · `analytics` · `personalization` · `functional` · `sale_share`):
 
@@ -440,25 +479,113 @@ Every applied change writes an audit event (`email_identity_mode_changed` /
   or SCIM account whose email came from the IdP, or a self-registration that
   never verified) answers `409 INVITEE_EMAIL_UNVERIFIED` and is not bound. The
   same rule applies to `POST /api/v1/orgs/:orgId/members` invited by `email`.
-- SCIM `POST /scim/v2/Users` links an account that belongs only to other
-  sites to the token's site and answers it as a create (`201`) only when the
-  account's mailbox is proven, by the same rule as invites (#856, #912). Every
-  other match answers one generic `409` with `scimType: "uniqueness"` and binds
-  nothing: an account already in this site, a strict-site collision, or an
-  account whose mailbox is unproven (an SSO JIT or SCIM account from another
-  IdP, or an unverified self-registration). The body is the same in all these
-  cases, so it does not say that the account exists on another site.
-  `userName` is trimmed; a value that is not a single `local@domain` token
-  answers `400` with `scimType: "invalidValue"`.
-- SCIM `PUT`, `PATCH` and `DELETE /scim/v2/Users/:id` on an account that is
-  also a member of another site do not change the account itself. `userName`
-  and name changes are ignored, and the response returns the stored values.
-  `active: false` and `DELETE` remove the account's membership of the token's
-  site and leave it active on its other sites. An account that belongs only to
-  the token's site is updated and suspended as before.
+  A proven account that is not in the site yet is still not bound by the
+  invite: its owner is emailed a join link and is added only on accepting it
+  (`POST /api/v1/auth/site-invite`). Only an existing member, and a pending
+  invitation that reaches nothing beyond the site (no other site's
+  membership, no organization membership), are bound directly; a pending
+  invitation from another site gets a join link too. Invite mail goes to the
+  account's stored address, never the alias typed.
+- SCIM `POST /scim/v2/Users` only creates new accounts. An address that
+  resolves to any existing account answers one generic `409` with
+  `scimType: "uniqueness"` and binds nothing: an account already in this site,
+  an account of another site (proven or not), or a strict-site collision. A
+  SCIM token never puts an existing account into its site: its owner joins
+  only by accepting a join link. The `409` for an address the site cannot list
+  does say that an account exists elsewhere; only a site administrator can
+  mint a SCIM token. `userName` is trimmed; a value that is not a single
+  `local@domain` token answers `400` with `scimType: "invalidValue"`.
+- SCIM `POST /scim/v2/Groups` only groups users of the token's site. A
+  `members[].value` that is not one answers `400` with
+  `scimType: "invalidValue"`, and nothing is created; the group never adds a
+  site membership.
+- SCIM `PUT`, `PATCH` and `DELETE /scim/v2/Users/:id` on an account that
+  reaches beyond the token's site (a member of another site, an organization
+  member, or the bootstrap admin) do not change the account itself.
+  `userName` and name changes are ignored, and the response returns the
+  stored values. `active: false` and `DELETE` remove the account's membership
+  of the token's site and leave the account active. An account that belongs
+  only to the token's site is updated and suspended as before.
 - `POST /api/v1/admin/security/unlock-user`, `/admin/security/recover` and
   `/admin/security/forgot-path` resolve the account under the instance mode in
   the same way as login.
+
+### Identity pools
+
+An instance may keep several end-user populations apart (#1202, ADR-011
+amendment). Each account belongs to one identity pool; email, canonical email,
+`external_id` and a social identity's `(issuer, subject)` are unique per pool.
+Staff always live in the default pool (`__default__`, created by migration
+`0080`). A site with `end_user_pool_id` set keeps its end users in that pool;
+a site without one behaves exactly as before.
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/admin/identity-pools` | bootstrap admin | List pools → `{ data: [{ id, name, isDefault, policy, createdAt, updatedAt }] }` |
+| `POST` | `/api/v1/admin/identity-pools` | bootstrap admin | Create a pool — body `{ name, policy? }` → `201` |
+| `PATCH` | `/api/v1/admin/identity-pools/:id` | bootstrap admin | Rename or set the policy — body `{ name?, policy? }`; a policy on the default pool → `409 DEFAULT_POOL_POLICY`; unknown id → `404` |
+| `PUT` | `/api/v1/admin/identity-pools/sites/:siteId` | bootstrap admin | Set a site's end-user pool — body `{ poolId: string \| null }` (`null` or `"__default__"` = default pool); `409 POOL_IN_USE` with `members` while the site has end users of another pool; `409 SITE_HAS_END_USERS` with `members` when assigning a pool to a site whose default-pool members include end users (a role without Studio access, or none); `403 LIMIT_EXCEEDED` (`dimension: identity.enabled`) when the deployment's entitlements do not include Identity |
+
+`policy` is `{ password?, lockout?, session? }`: `password` takes the instance
+password-policy keys, `lockout` takes `userMaxFailedAttempts` (3–20) and
+`userLockoutDurationSeconds` (60–86400), and `session` takes `accessTtlSeconds`
+and `refreshTtlSeconds`. Each value is merged with the instance policy by the
+stricter one. Unknown keys answer `400`. All four routes answer `403 FORBIDDEN`
+to anyone but the bootstrap admin (never an API key), and each change is audited
+(`identity_pool_created`, `identity_pool_updated`, `site_identity_pool_changed`).
+Create pools and assign them to sites only after every instance runs the
+version with migration `0080`: an older instance reads accounts without a pool,
+and nothing records which versions are still running.
+
+Effects on the public auth routes:
+
+- `POST /api/v1/auth/login`, `/register`, `/forgot-password`,
+  `/reset-password`, `/resend-verification`, `/otp/*`, `/magic-link/*` and
+  `/passkey/options` accept an optional `realm` (`"studio"` | `"frontend"`;
+  any other value → `400`). On a pooled site, `studio` reads the default pool
+  and `frontend` or no realm reads the site's pool. On a site without a pool
+  the realm is ignored. `/register` accepts `realm` but never reads it: it
+  always creates an end user (in the site's pool on a pooled site).
+- An account outside the default pool always gets `aud: frontend` and only its
+  role on that site. Giving it a Studio role (`PATCH /users/:id`,
+  `POST /roles/:id/users`) or turning on `appAccess` for a role it holds
+  (`PATCH /roles/:id`) answers `409 POOLED_ACCOUNT_STUDIO_ROLE`.
+- A trusted external issuer of a pooled site provisions by role: a Studio role
+  (or none) is a default-pool staff account, matched by `external_id`; a role
+  without Studio access is an account of the site's pool.
+- Verification, reset, MFA challenge and passwordless link tokens carry a
+  `poolId` claim outside the default pool and are refused for an account of
+  another pool. Default-pool tokens are unchanged.
+- `GET /api/v1/auth/password-policy` on a pooled site returns the merged rules
+  of the site's pool; `?realm=studio` returns the instance rules. Sent with
+  `Cache-Control: private, max-age=60` and `Vary: X-Lumi-Site`.
+
+### Account existence check
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `POST` | `/api/v1/admin/account-existence/check` | bootstrap admin | Which of 1 to 1000 addresses belong to a member of the active site — body `{ emails: string[] }` |
+
+```jsonc
+// POST /api/v1/admin/account-existence/check  { "emails": ["a@example.com", "b@example.com"] }  →  200
+{ "data": [{ "email": "a@example.com", "exists": true },
+           { "email": "b@example.com", "exists": false }],
+  "meta": { "source": "filter" } }
+```
+
+- Results keep the request order. Addresses are matched under the instance's
+  email identity mode, and deleted accounts count as absent. Accounts that
+  belong only to other sites are reported as absent.
+- `exists: false` does not mean the address is free to register: a deleted
+  account keeps its address, and so does an account on another site.
+- `meta.source` is `filter` when the [account filter](../features/caching.md#account-filter)
+  answered the misses, and `database` when every address was looked up.
+- The answer reveals who has an account, so only the bootstrap admin signed in
+  as a user may call it, never an API key (`403 FORBIDDEN`). It allows 60
+  requests per minute (`429 RATE_LIMITED`) and refuses with
+  `503 RATE_LIMIT_UNAVAILABLE` when the limiter is down.
+- Each call writes an `account_existence_checked` audit event with counts, not
+  addresses.
 
 ### External JWT authentication
 
@@ -1089,6 +1216,7 @@ environment answers `X-Robots-Tag: noindex, nofollow`.
 |--------|------|-------------|
 | `GET/POST` | `/api/v1/users` | List / create users |
 | `GET/PATCH/DELETE` | `/api/v1/users/:id` | Get / update / delete user |
+| `GET`/`PATCH` | `/api/v1/users/:id/metadata` | Read / replace a member's `publicMetadata` and `privateMetadata` on this site (site admin) |
 | `POST` | `/api/v1/users/invite` | Send invitation email |
 | `POST` | `/api/v1/users/:id/impersonate` | Impersonate (admin only) |
 | `GET` | `/api/v1/users/:id/sessions` | List active sessions |
@@ -1499,7 +1627,7 @@ Each admitted call, and each call refused after this first step, writes one `ai_
 
 **Refusals are audited in aggregate (#564).** A `403 FORBIDDEN` from step 1 does not write one event per request, so a flood of refused requests cannot flood the audit log. Refusals are counted per site, refusal reason and subject: the principal (type and ID), or a keyed hash of the client IP when there is no principal. The first refusal in each `DECISION_REFUSAL_AUDIT_WINDOW_SECONDS` window (default 300 s) writes an event with `refusal.count: 1`. Later refusals in the same window write again only at counts 10, 100, 1000, and so on. The first event of the next window carries `refusal.previousWindowCount`, the exact count of the window before. If no refusal follows, the last event's count is a lower bound, and the metric `lumibase_ai_decision_refusals_total{reason,principal,audit}` has the exact number of every refusal. If the counter store is unavailable, every refusal writes an event (evidence is never dropped). `0` turns aggregation off. Each refusal event has `metadata.refusal` (`reason`, `count`, `dedup`: `first` / `checkpoint` / `unbounded`, `windowStart`, `windowSeconds`) and `clientIpHash`: HMAC-SHA256 of the site and IP keyed by `JWT_SECRET`, 16 hex characters, or `null` when the IP is unknown. The `ip` column stays empty. Rotating `JWT_SECRET` changes the hashes. `refusal.reason` is one of `publishable_api_key`, `frontend_session`, `unclassified_caller`, `capability_missing`, `principal_unresolved`, `principal_site_mismatch`, `principal_not_found`, `principal_inactive`, `principal_not_member`, `api_key_revoked`, `api_key_expired`, `dev_principal_forbidden`, `principal_denied`, `other`. A key of another site is reported as `principal_not_found`.
 
-**Abuse bounds for `/api/v1/ai/*` (#564).** Every request under `/api/v1/ai` counts against a per-client-IP, per-site limit, `LUMIBASE_AI_IP_RATE_LIMIT` (default 300 per minute, 60-second window, `0` = off). It runs after the site check and before authentication, so a blocked request costs no token or API-key check, no quota reservation, no provider call and no audit event. Over the limit → `429 RATE_LIMITED` with `Retry-After` (listed in `Access-Control-Expose-Headers`); the counter is `lumibase_ai_ip_rate_limited_total`. If the limiter store is unavailable, the request passes, or gets `503 RATE_LIMIT_UNAVAILABLE` when `LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true` (the same rule as the other limiters). The limit is skipped when the client IP cannot be resolved. On Docker behind a reverse proxy, the proxy must **overwrite** `CF-Connecting-IP` with the real client IP: the CMS trusts that header as sent, so a client-supplied value must never pass through.
+**Abuse bounds for `/api/v1/ai/*` (#564).** Every request under `/api/v1/ai` counts against a per-client-IP, per-site limit, `LUMIBASE_AI_IP_RATE_LIMIT` (default 300 per minute, 60-second window, `0` = off). It runs after the site check and before authentication, so a blocked request costs no token or API-key check, no quota reservation, no provider call and no audit event. Over the limit → `429 RATE_LIMITED` with `Retry-After` (listed in `Access-Control-Expose-Headers`); the counter is `lumibase_ai_ip_rate_limited_total`. If the limiter store is unavailable, the request passes, or gets `503 RATE_LIMIT_UNAVAILABLE` when `LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true` (the same rule as the other limiters). The limit is skipped when the client IP cannot be resolved. On Docker the client IP is the TCP socket peer; behind a reverse proxy, list the proxy in `LUMIBASE_TRUSTED_PROXIES` so the client is read from its `X-Forwarded-For` (right to left, skipping listed proxies). From any other peer `X-Forwarded-For` is ignored, and `CF-Connecting-IP` is ignored on Docker from every peer.
 
 As an outer defence, add a Cloudflare WAF rate-limiting rule in front of the Worker or the Docker origin: expression `(http.request.uri.path wildcard "/api/v1/ai/*")` (optionally `and http.request.method eq "POST"`), counting by IP, for example 120 requests per 1 minute, action **Block** for 1 minute (block, not a challenge, because callers are APIs). The CMS limits stay in force behind it.
 
@@ -1765,7 +1893,8 @@ setup / on site-create by the reconciler. Sign bundles with the
 
 A direct `POST /extensions` (or `PATCH /extensions/:id` with a new bundle)
 carries the signature metadata in the body: `bundleSha256` (64 hex),
-`signature` (base64), `publisherKeyId` and `signatureAlg` (`ed25519`). It is
+`signature` (base64), `publisherKeyId` and `signatureAlg` (`ed25519`, or
+`ed25519+ml-dsa-65` for a hybrid publisher key — ADR-017). It is
 verified on install and stored on the row, and every later load verifies
 against it. A change to any of these fields re-verifies like a new bundle.
 Without them, a site under the `require` policy answers

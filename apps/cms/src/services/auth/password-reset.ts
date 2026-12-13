@@ -22,25 +22,43 @@ import { TOKEN_AUDIENCE } from './token-audience';
 /** Validity window for a reset link. Deliberately shorter than verify. */
 const RESET_TOKEN_TTL = '1h';
 
+/**
+ * Which channel carried the link: the requesting site's own URL/template, or
+ * the instance's (see `account-reach.ts`). The consumer refuses a
+ * site-delivered link for an account that reaches beyond that site.
+ */
+export type ResetDelivery = 'site' | 'instance';
+
 export interface PasswordResetClaims {
   /** Internal `users.id` whose password is being reset. */
   userId: string;
   /** Site the reset belongs to (must match the request tenant). */
   siteId: string;
+  /** Read as `site` when absent: links minted before this claim all were. */
+  delivery: ResetDelivery;
   /**
    * Issued-at (seconds since epoch). The consumer rejects the token when
    * this predates `users.password_changed_at`, making the token single-use:
    * once the password changes, this and every earlier link are stale.
    */
   issuedAt: number;
+  /**
+   * Identity pool of the account (#1202). Absent = the default pool; tokens
+   * for default-pool accounts carry no claim, as before.
+   */
+  poolId?: string;
 }
 
 export async function signPasswordResetToken(
-  claims: Omit<PasswordResetClaims, 'issuedAt'>,
+  claims: Pick<PasswordResetClaims, 'userId' | 'siteId' | 'poolId'> & { delivery?: ResetDelivery },
   secret: string,
 ): Promise<string> {
   const key = new TextEncoder().encode(secret);
-  return new SignJWT({ siteId: claims.siteId })
+  return new SignJWT({
+    siteId: claims.siteId,
+    delivery: claims.delivery ?? 'site',
+    ...(claims.poolId ? { poolId: claims.poolId } : {}),
+  })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(claims.userId)
     .setAudience(TOKEN_AUDIENCE.passwordReset)
@@ -83,7 +101,9 @@ export async function verifyPasswordResetToken(
     const siteId = typeof payload.siteId === 'string' ? payload.siteId : null;
     const issuedAt = typeof payload.iat === 'number' ? payload.iat : null;
     if (!userId || !siteId || issuedAt === null) return null;
-    return { userId, siteId, issuedAt };
+    const delivery: ResetDelivery = payload.delivery === 'instance' ? 'instance' : 'site';
+    const poolId = typeof payload.poolId === 'string' && payload.poolId ? payload.poolId : undefined;
+    return { userId, siteId, delivery, issuedAt, ...(poolId ? { poolId } : {}) };
   } catch {
     return null;
   }

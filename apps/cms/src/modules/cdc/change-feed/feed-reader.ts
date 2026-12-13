@@ -13,7 +13,7 @@
  *   then skipped.
  */
 
-import { and, asc, count, desc, eq, gt, inArray, lt, or, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, inArray, lt, ne, or, type SQL } from 'drizzle-orm';
 import { cdcChangeEvents, type Database } from '@lumibase/database';
 import {
   encodeCdcCursor,
@@ -91,7 +91,7 @@ export class InMemoryCdcEventStore implements CdcEventStore {
       .filter((e) => e.occurredAt.getTime() < notAfter.getTime())
       .filter((e) => (after ? compareKeyset(eventKeyset(e), after) > 0 : true))
       .filter((e) =>
-        filters.collections?.length ? filters.collections.includes(e.collection) : true,
+        filters.collections?.length ? filters.collections.includes(e.collection) : e.resource !== 'auth',
       )
       .filter((e) =>
         filters.operations?.length ? filters.operations.includes(e.operation) : true,
@@ -149,6 +149,10 @@ export class DrizzleCdcEventStore implements CdcEventStore {
     }
     if (filters.collections?.length) {
       conditions.push(inArray(cdcChangeEvents.collection, filters.collections));
+    } else {
+      // "All collections" means content and schema. Auth events say who signed
+      // in and when, so a consumer receives them only by naming them.
+      conditions.push(ne(cdcChangeEvents.resource, 'auth'));
     }
     if (filters.operations?.length) {
       conditions.push(inArray(cdcChangeEvents.operation, filters.operations));

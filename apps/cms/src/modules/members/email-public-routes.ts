@@ -27,6 +27,7 @@
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../../env';
 import { scopedDbFor } from '../../middleware/db';
+import { prepareSiteDatabase } from '../../middleware/db-routing';
 import { AuditLogger } from '../audit/logger';
 import { MemberService } from './member-service';
 import { verifyTrackToken, verifyUnsubscribeToken } from './mailer';
@@ -75,6 +76,7 @@ async function unsubscribe(c: Context<AppEnv>, token: string | undefined): Promi
       /* no counter: the link is idempotent, go on */
     }
   }
+  await prepareSiteDatabase(c, claims.siteId);
   const db = scopedDbFor(c, claims.siteId);
   const service = new MemberService({ db, siteId: claims.siteId, queue: c.get('runtime')?.queue });
   let member;
@@ -97,6 +99,17 @@ async function unsubscribe(c: Context<AppEnv>, token: string | undefined): Promi
     metadata: { memberId: member.id, newsletterId: claims.newsletterId ?? null, source: 'one_click' },
   });
   return true;
+}
+
+/** Best effort: the pixel and the redirect answer even when the site's database is unavailable. */
+async function record(c: Context<AppEnv>, siteId: string, write: (db: ReturnType<typeof scopedDbFor>) => Promise<unknown>): Promise<void> {
+  try {
+    await prepareSiteDatabase(c, siteId);
+    const db = scopedDbFor(c, siteId);
+    await write(db);
+  } catch {
+    /* tracking only */
+  }
 }
 
 function escapeAttr(v: string): string {
@@ -142,7 +155,7 @@ memberEmailPublicRouter.get('/o', async (c) => {
   if (secret && t) {
     const claims = await verifyTrackToken('open', t, secret);
     if (claims) {
-      await recordOpen(scopedDbFor(c, claims.siteId), claims.siteId, claims.sendId, claims.memberId).catch(() => false);
+      await record(c, claims.siteId, (db) => recordOpen(db, claims.siteId, claims.sendId, claims.memberId));
     }
   }
   // Always the pixel: a bad token must not break the rendered email.
@@ -156,6 +169,6 @@ memberEmailPublicRouter.get('/c', async (c) => {
   if (!claims?.url || !/^https?:\/\//i.test(claims.url)) {
     return page('Link expired', 'This link is no longer valid.', 400);
   }
-  await recordClick(scopedDbFor(c, claims.siteId), claims.siteId, claims.sendId, claims.memberId).catch(() => false);
+  await record(c, claims.siteId, (db) => recordClick(db, claims.siteId, claims.sendId, claims.memberId));
   return c.redirect(claims.url, 302);
 });

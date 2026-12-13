@@ -39,6 +39,8 @@ export const TOKEN_AUDIENCE = {
   mfaChallenge: 'mfa-challenge',
   /** Single-purpose teammate-invite link token: set a first password (not a session). */
   inviteAccept: 'invite-accept',
+  /** Single-purpose site-join consent link for an existing account (not a session). */
+  siteJoin: 'site-join',
 } as const;
 
 export type TokenAudience = (typeof TOKEN_AUDIENCE)[keyof typeof TOKEN_AUDIENCE];

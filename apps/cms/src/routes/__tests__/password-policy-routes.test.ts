@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
-import { settings, users, type Database } from '@lumibase/database';
+import { settings, userSites, users, type Database } from '@lumibase/database';
 import { DEFAULT_PASSWORD_POLICY, type PasswordPolicy } from '@lumibase/contracts/schemas';
 import type { AppEnv } from '../../env';
 
@@ -9,8 +9,8 @@ import type { AppEnv } from '../../env';
  * (#733) and answers a failure with
  * `{ errors: [{ code: 'PASSWORD_POLICY', message, rules: [{ rule, ok, … }] }] }`.
  *
- * The DB is a fake that answers the two reads these routes make (the
- * instance `password_policy` settings row and the `users` row); the breach
+ * The DB is a fake that answers the reads these routes make (the instance
+ * `password_policy` settings row, the `users` row and its site membership); the breach
  * checker is swapped through the service's test seam, so nothing touches the
  * network.
  */
@@ -31,7 +31,7 @@ vi.mock('../../modules/audit/logger', () => ({
 
 vi.mock('../../services/auth/refresh-token', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/auth/refresh-token')>();
-  return { ...actual, revokeAllRefreshTokens: h.revokeAll };
+  return { ...actual, revokeAllRefreshTokensEverywhere: h.revokeAll };
 });
 
 vi.mock('../../modules/auth/registration-guard', async (importOriginal) => {
@@ -59,12 +59,14 @@ function fakeDb(state: FakeState): Database {
   const rowsFor = (table: unknown): unknown[] => {
     if (table === settings) return state.policy ? [{ value: state.policy }] : [];
     if (table === users) return state.user ? [state.user] : [];
+    if (table === userSites) return state.user ? [{ siteId: 'site-a' }] : [];
     return [];
   };
   const db = {
     select: () => ({
       from: (table: unknown) => ({
-        where: () => ({ limit: () => Promise.resolve(rowsFor(table)) }),
+        where: () =>
+          Object.assign(Promise.resolve(rowsFor(table)), { limit: () => Promise.resolve(rowsFor(table)) }),
       }),
     }),
     update: () => ({

@@ -526,6 +526,48 @@
       "when": 1798531200000,
       "tag": "0074_coedit_documents",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1798617600000,
+      "tag": "0075_user_site_removals",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1798704000000,
+      "tag": "0076_retrieval_vectors",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1798790400000,
+      "tag": "0077_retrieval_embedding_cache",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1798876800000,
+      "tag": "0078_user_metadata",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1798963200000,
+      "tag": "0079_passkey_site_scope",
+      "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1799049600000,
+      "tag": "0080_identity_pools",
+      "breakpoints": true
     }
   ]
 }

@@ -39,6 +39,7 @@ import type { KeyProvider } from '@lumibase/runtime';
 import { openSecret, sealSecret } from '../../services/crypto/sealed-secret';
 import type { DkimSigningKey } from '../../services/email/transport';
 import { MemberError, isUniqueViolation } from './errors';
+import { siteScopeWhere, type SiteScope } from '../../platform/site-scope';
 
 export const DKIM_KEY_BITS = 2048;
 export const DNS_PROPAGATION_GRACE_MS = 60 * 60 * 1000; // 1h past first sighting
@@ -483,6 +484,7 @@ export async function runSendingDomainTick(
   resolver: DnsResolver,
   provider: 'smtp' | 'mailchannels' | null,
   now: Date = new Date(),
+  scope?: SiteScope,
 ): Promise<{ checked: number; rotated: number; started: number }> {
   let checked = 0;
   let rotated = 0;
@@ -491,11 +493,11 @@ export async function runSendingDomainTick(
     .select()
     .from(sendingDomains)
     .where(
-      or(
+      and(siteScopeWhere(sendingDomains.siteId, scope), or(
         isNotNull(sendingDomains.nextSelector),
         and(eq(sendingDomains.status, 'verified'), lt(sendingDomains.rotateAfter, now)),
         lt(sendingDomains.previousRetireAfter, new Date(now.getTime() - PREVIOUS_KEY_RETENTION_MS)),
-      ),
+      )),
     )
     .limit(50);
   for (const row of due) {

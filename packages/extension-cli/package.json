@@ -15,6 +15,7 @@
   "dependencies": {
     "@lumibase/contracts": "workspace:*",
     "@lumibase/extensions": "workspace:*",
+    "@noble/post-quantum": "0.8.0",
     "esbuild": "^0.28.2"
   },
   "devDependencies": {

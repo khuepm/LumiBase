@@ -217,7 +217,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
       # v1 release criteria §3: the release itself must smoke-test the CF
-      # target, not rely on the separate deploy-cms.yml workflow. Asserts the
+      # target; there is no separate non-production deploy workflow. Asserts the
       # production Worker is healthy AND actually serves the version being
       # released (with-build-metadata injects it at deploy time).
       - name: Verify Worker deployment health
@@ -274,8 +274,8 @@ jobs:
       # `pnpm --filter @lumibase/marketplace build` can produce apps/marketplace/out.
       # It lives in the private lumibase-ai/marketplace repo, which the runner's
       # GITHUB_TOKEN cannot read, so authenticate with the MARKETPLACE_SUBMODULE_TOKEN
-      # PAT via a scoped insteadOf rewrite. Init ONLY this path — enterprise/extensions
-      # are private too and a blanket `submodules: true` checkout would abort with
+      # PAT via a scoped insteadOf rewrite. Init ONLY this path — enterprise is private
+      # too and a blanket `submodules: true` checkout would abort with
       # "repository not found".
       - name: Fetch marketplace submodule
         if: matrix.app.name == 'marketplace'
@@ -324,6 +324,12 @@ jobs:
         env:
           NEXT_PUBLIC_GA_ID: ${{ vars.NEXT_PUBLIC_GA_ID }}
           VITE_GA_ID: ${{ vars.VITE_GA_ID }}
+          # Cloudflare Web Analytics (#1045). Public token, cookieless beacon;
+          # read by docs (VITE_) and landing (NEXT_PUBLIC_) only. Must match
+          # pages-deploy.yml: this job deploys the same Pages projects on the same
+          # tag and finishes later, so a build without it ships no beacon.
+          VITE_CF_BEACON_TOKEN: 9c5df9a6053a4038897cb91c143cc109
+          NEXT_PUBLIC_CF_BEACON_TOKEN: 9c5df9a6053a4038897cb91c143cc109
           VITE_API_URL: ${{ vars.LUMIBASE_CMS_PRODUCTION_URL }}
           APP_NAME: ${{ matrix.app.name }}
         run: |
@@ -359,13 +365,16 @@ jobs:
     # native amd64 build — allow extra headroom over the amd64-only budget.
     timeout-minutes: 90
     permissions:
-      # contents: write only to attach the SBOMs to this tag's GitHub Release.
+      # contents: write only to attach the SBOMs, their signatures and the
+      # provenance to this tag's GitHub Release.
       contents: write
       packages: write
       # Keyless cosign signing (#734): the workflow's OIDC identity is the
       # signing identity, so there is no long-lived signing key to store,
       # rotate or leak.
       id-token: write
+      # Stores the SLSA build provenance of the release assets with GitHub.
+      attestations: write
     outputs:
       digest: ${{ steps.push.outputs.digest }}
     steps:
@@ -438,10 +447,45 @@ jobs:
           cosign sign --yes "$IMAGE"
           cosign attest --yes --type spdxjson --predicate lumibase-cms-image.spdx.json "$IMAGE"
 
-      - name: Attach SBOMs to the GitHub Release
+      # The release assets get the same keyless identity as the image: one
+      # Sigstore bundle per file, verified straight away so that a signing
+      # step that silently did nothing fails the release.
+      - name: Sign release assets (keyless)
+        env:
+          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
+        run: |
+          set -euo pipefail
+          for asset in lumibase-cms-image.spdx.json lumibase-dependencies.spdx.json; do
+            cosign sign-blob --yes --bundle "${asset}.sigstore.json" "$asset"
+            cosign verify-blob "$asset" --bundle "${asset}.sigstore.json" \
+              --certificate-identity "$IDENTITY" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          done
+
+      # SLSA build provenance for the same files: which workflow, commit and
+      # runner produced them. Verify with `gh attestation verify <file>
+      # --repo khuepm/LumiBase`, or offline against the .intoto.jsonl asset.
+      - name: Attest build provenance of release assets
+        id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            lumibase-cms-image.spdx.json
+            lumibase-dependencies.spdx.json
+
+      - name: Attach SBOMs, signatures and provenance to the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$GITHUB_REF_NAME" lumibase-cms-image.spdx.json lumibase-dependencies.spdx.json --clobber
+          PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          cp "$PROVENANCE_BUNDLE" "lumibase-${GITHUB_REF_NAME}.intoto.jsonl"
+          gh release upload "$GITHUB_REF_NAME" --clobber \
+            lumibase-cms-image.spdx.json \
+            lumibase-cms-image.spdx.json.sigstore.json \
+            lumibase-dependencies.spdx.json \
+            lumibase-dependencies.spdx.json.sigstore.json \
+            "lumibase-${GITHUB_REF_NAME}.intoto.jsonl"
 
   # v1 release criteria §3: both deployment targets get smoke-tested on the
   # release itself. The Worker is verified post-deploy above; this job pulls

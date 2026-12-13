@@ -1,11 +1,11 @@
 ---
-version: 39
-lastUpdated: 2026-12-08T06:07:55.736Z
+version: 47
+lastUpdated: 2026-12-13T13:48:04.789Z
 sourceLang: en
-contentHash: c2a3e25adf1911a9
-codeVerified: 2026-12-08T06:07:55.736Z
-codeVerifiedHash: c2a3e25adf1911a9
-codeVerifiedClaims: 126
+contentHash: b635bc17bebbe6ab
+codeVerified: 2026-12-13T13:48:04.789Z
+codeVerifiedHash: b635bc17bebbe6ab
+codeVerifiedClaims: 154
 ---
 
 # Environment Variables Reference
@@ -25,8 +25,12 @@ This page documents every environment variable and Cloudflare binding used by Lu
 | `LUMIBASE_ENV` | ✓ | — | Environment label: `development`, `staging`, `production` |
 | `LUMIBASE_RUNTIME` | Docker only | `cloudflare` | `docker` for Node.js/Docker; Cloudflare Workers infers from bindings |
 | `CORS_ALLOWED_ORIGINS` | ✓ in production | — | Comma-separated browser origins allowed to call the API; `*` is rejected in production. On Docker, when unset, the image entrypoint uses this deployment's own origin (`LUMIBASE_PUBLIC_URL`, then the platform's public URL) — the Studio is served from that origin. A value with no host, such as `https://`, counts as unset |
-| `LUMIBASE_PUBLIC_URL` | ✗ | — | Public origin of this deployment, e.g. `https://cms.example.com`. Read by the image entrypoint to default `CORS_ALLOWED_ORIGINS` and to print the setup wizard URL. Without it the entrypoint uses `RENDER_EXTERNAL_URL`, `RAILWAY_PUBLIC_DOMAIN` or `FLY_APP_NAME` when the platform sets them. See [One-click deploys](./one-click.md). The server also uses it to build the MCP OAuth resource URI (`<origin>/api/v1/mcp…`) that a token's `aud` must match. Without it that origin comes from the request (upgraded to `https` by `X-Forwarded-Proto`), so **set it behind a TLS-terminating proxy** when you use the [remote MCP connector](../agent-setup/oauth-connector.md) |
-| `JWT_SECRET` | ✓ | — | Secret for signing/verifying application JWTs. Min 32 chars. **For Cloudflare production, set with `wrangler secret put JWT_SECRET --env production`; never commit or place in `[env.production.vars]`.** |
+| `LUMIBASE_PUBLIC_URL` | ✗ | — | Public origin of this deployment, e.g. `https://cms.example.com`. Read by the image entrypoint to default `CORS_ALLOWED_ORIGINS` and to print the setup wizard URL. Without it the entrypoint uses `RENDER_EXTERNAL_URL`, `RAILWAY_PUBLIC_DOMAIN` or `FLY_APP_NAME` when the platform sets them. See [One-click deploys](./one-click.md). The server also uses it to build the MCP OAuth resource URI (`<origin>/api/v1/mcp…`) that a token's `aud` must match. Without it that origin comes from the request (upgraded to `https` by `X-Forwarded-Proto`), so **set it behind a TLS-terminating proxy** when you use the [remote MCP connector](../agent-setup/oauth-connector.md). Password-reset links for accounts that reach beyond one site point here unless `LUMIBASE_STUDIO_URL` is set; without either, those accounts get no reset email ([details](../security/user-management.md#who-carries-the-reset-link)) |
+| `LUMIBASE_STUDIO_URL` | ✗ | — | Public origin of Studio, e.g. `https://studio.example.com`. Set it when Studio is served from a different origin than the API (for example Studio on Cloudflare Pages, the API on a Worker). Password-reset links for accounts that reach beyond one site point to `<origin>/reset-password`; it takes precedence over `LUMIBASE_PUBLIC_URL` for those links only. Leave `LUMIBASE_PUBLIC_URL` on the API origin, because member email links, Git webhooks and the MCP resource URI are built from it |
+| `JWT_SECRET` | ✓ | — | Secret for signing/verifying application JWTs. Min 32 chars: on Node/Docker a production start (`NODE_ENV` or `LUMIBASE_ENV` is `production`) fails when it is shorter, and the Docker entrypoint stops before migrations run. Cloudflare Workers has no startup check, so verify the length yourself. **For Cloudflare production, set with `wrangler secret put JWT_SECRET --env production`; never commit or place in `[env.production.vars]`.** |
+| `TOKEN_SIGNING_KEY_<id>` | ✗ | — | EC P-256 key as a JWK JSON string; `<id>` is its `kid`. Published (public part only) at `/.well-known/jwks.json`. **Set as a secret.** Also read from `TOKEN_SIGNING_KEY_<id>_FILE` on Docker. See [Token signing keys](../operations/token-signing-keys.md) |
+| `TOKEN_SIGNING_ACTIVE_KEY_ID` | ✗ | — | Which `TOKEN_SIGNING_KEY_<id>` signs session tokens (ES256). Unset: they are signed with HS256 over `JWT_SECRET` |
+| `SESSION_TOKEN_HS256` | ✗ | `accept` | `reject` stops HS256 session tokens from verifying, closing the migration to ES256. Needs `TOKEN_SIGNING_ACTIVE_KEY_ID` |
 | `LUMIBASE_DEV_AUTH` | Local dev only | `false` | Set to `true` to bypass Logto auth in local dev. **Never enable in production; `pnpm release:check` fails if production resolves to `true`.** |
 | `LUMIBASE_ALLOW_ORG_SIGNUP` | Optional | unset | Set to `true` to allow authenticated Studio users to create organizations. Bootstrap instance operators may create organizations without this flag. Site creation and deletion use the organization API; the legacy admin site-management routes and their test-only flag have been removed. |
 | `LUMIBASE_MCP_ORG_TOOLS` | Optional | `on` | Set to `off` to disable organization MCP globally, regardless of `contentOs.mcp.allowOrganizationTools`. Any other value leaves the per-organization setting authoritative; that setting defaults to `false`. This does not disable site MCP. |
@@ -144,6 +148,10 @@ For Cloudflare Workers, use the `HYPERDRIVE` binding (see [Cloudflare Bindings](
 | `CACHE_TTL_SCHEMA` | ✗ | Schema cache TTL in seconds (default: `60`) |
 | `CACHE_TTL_PERMISSIONS` | ✗ | Permission cache TTL in seconds (default: `300`) |
 | `CACHE_TTL_SETTINGS` | ✗ | Settings cache TTL in seconds (default: `60`) |
+| `LUMIBASE_ACCOUNT_FILTER` | ✗ | `true` keeps a per-site [account filter](../features/caching.md#account-filter) for bulk existence checks (default: off). Docker needs Redis 8 or Redis Stack |
+| `LUMIBASE_ACCOUNT_FILTER_CAPACITY` | ✗ | Most members one site's filter is sized for (default: `10000000`, about 12 MB at 1%) |
+| `LUMIBASE_ACCOUNT_FILTER_ERROR_RATE` | ✗ | Target false-positive rate, between 0 and 1 (default: `0.01`) |
+| `LUMIBASE_ACCOUNT_FILTER_REBUILD_HOURS` | ✗ | Hours between full rebuilds of a site's filter (default: `24`) |
 
 ---
 
@@ -152,11 +160,17 @@ For Cloudflare Workers, use the `HYPERDRIVE` binding (see [Cloudflare Bindings](
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `S3_ENDPOINT` | Docker/S3 only | S3-compatible endpoint URL (e.g., MinIO: `http://localhost:9000`) |
-| `S3_ACCESS_KEY_ID` | Docker/S3 only | S3 access key |
-| `S3_SECRET_ACCESS_KEY` | Docker/S3 only | S3 secret key |
+| `S3_ACCESS_KEY` | Docker/S3 only | S3 access key |
+| `S3_SECRET_KEY` | Docker/S3 only | S3 secret key |
 | `S3_BUCKET` | Docker/S3 only | Storage bucket name (default: `lumibase-media`) |
-| `S3_REGION` | ✗ | S3 region (default: `us-east-1`) |
-| `S3_PUBLIC_URL` | ✗ | Public base URL for assets (e.g., CDN URL pointing to the bucket) |
+| `S3_REGION` | ✗ | Region used to sign requests (SigV4); also passed to imgproxy as `IMGPROXY_S3_REGION` by the compose files (default: `us-east-1`) |
+| `S3_FORCE_PATH_STYLE` | ✗ | Path-style addressing (`endpoint/bucket/key`); `false`, `0`, `no` or `off` switches to virtual-hosted style (default: `true`) |
+
+The default region works for MinIO and Cloudflare R2. Providers that check the
+signing region reject requests signed for the wrong one: for **OCI Object
+Storage** set `S3_ENDPOINT=https://<namespace>.compat.objectstorage.<oci-region>.oraclecloud.com`
+and `S3_REGION=<oci-region>` (e.g. `us-phoenix-1`); for **AWS S3** set the
+bucket's region.
 
 ---
 
@@ -234,14 +248,39 @@ Backs `POST /api/v1/ai/decisions`: typed `noul` / `choice` / `score` answers wit
 
 Invalid values in these variables are ignored with a warning and the default applies. A site can tighten the three `DECISION_SITE_*` ceilings, never raise them, through its `aiDecisions` setting. Decisions are also off for a site until a site admin opts in there (see [API spec → Governance](../api/hono-api-spec.md)).
 
----
+### Embeddings, reranking and governed retrieval (ADR-016)
 
-## Email (Resend)
+Configured separately from `LLM_PROVIDER`. Every model call — generation, decisions, embedding, reranking — resolves through one path (`apps/cms/src/services/ai-provider-resolution.ts`); a deployment can register an `aiProviders` resolver to choose provider, model and credential per site. See [Governed retrieval](../features/governed-retrieval.md).
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `RESEND_API_KEY` | If email enabled | Resend API key for transactional email |
-| `EMAIL_FROM` | If email enabled | Sender address (e.g., `noreply@yourdomain.com`) |
+| `EMBEDDING_PROVIDER` | ✗ | `voyage`, `openai`, `workers-ai`, `echo` (development/test only) or `none` (disabled). Once set it never falls back to another provider; a missing credential is an error. Unset keeps the earlier selection from `LLM_PROVIDER`. |
+| `EMBEDDING_MODEL` | ✗ | Embedding model, e.g. `voyage-4-lite` (Voyage default). |
+| `EMBEDDING_DIMENSIONS` | ✗ | Output size for Voyage: `256`, `512`, `1024` (default) or `2048`. |
+| `VOYAGE_API_KEY` | If `voyage` embedding or rerank | Voyage AI API key. |
+| `RERANK_PROVIDER` | ✗ | `voyage` or `none` (default). |
+| `RERANK_MODEL` | ✗ | Rerank model, e.g. `rerank-3-lite` (Voyage default). |
+| `LUMIBASE_RETRIEVAL_INDEX` | ✗ | `true` turns on the retrieval chunk index, kept by the `content-indexing` consumer, and relevance-based samples in `aiContentAssist`. Needs MeiliSearch. Default off. |
+| `LUMIBASE_RETRIEVAL_ENGINE` | ✗ | `meili` (default) or `pgvector`. `pgvector` stores chunks in PostgreSQL (needs the `vector` extension and migration 0076) and does not need MeiliSearch. |
+| `RETRIEVAL_INDEX_DESTINATION` | ✗ | Destination id of the search engine when it is hosted outside the deployment. Indexing then also needs a `transfer` grant to that destination. |
+| `AI_SITE_EMBEDDING_REQUESTS_PER_HOUR` | ✗ | Platform ceiling on document-embedding provider calls per site per clock hour (default `2000`, range 0–1000000). The retrieval indexer charges every call before it is sent; over it the items are indexed without vectors and deferred (logged `AI_EMBEDDING_QUOTA_EXCEEDED`, re-queued for the next hour); query embedding falls back to lexical search. `0` turns embedding off. A site may only tighten it with `aiEmbedding.requestsPerHour`. |
+| `AI_SITE_EMBEDDING_TOKENS_PER_DAY` | ✗ | Platform ceiling on estimated document-embedding input tokens per site per UTC day (default `5000000`, range 0–1000000000). Over it → `AI_EMBEDDING_BUDGET_EXCEEDED`, items deferred to the next UTC day. A site may only tighten it with `aiEmbedding.budgetPerDay`. Counters live in the runtime cache; if it is unavailable, embedding is refused (`AI_EMBEDDING_QUOTA_UNAVAILABLE`). |
+
+What content may be indexed or sent to a provider is a per-site policy (setting `aiRetrieval`), not an environment variable. Without it, `none` and `internal` fields are indexed and nothing is sent to an external provider.
+
+---
+
+## Email
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `LUMIBASE_SMTP_URL` | Docker: if email enabled | Nodemailer-style SMTP connection string, e.g. `smtps://user:pass@smtp.example.com:465` |
+| `EMAIL` (binding) | Workers: if email enabled | Cloudflare Email Sending `send_email` binding (`[[send_email]]`, `name = "EMAIL"`). Without it the Worker falls back to MailChannels, which refuses unauthenticated sends |
+| `LUMIBASE_MAIL_FROM` | Recommended | Sender address (e.g., `noreply@mail.yourdomain.com`). On Workers its domain must be onboarded to Email Sending |
+| `LUMIBASE_MAIL_REPLY_TO` | ✗ | Default Reply-To |
+| `LUMIBASE_MAIL_ENABLED` | ✗ | Set to `false` to disable all email sending |
+
+Full guide: [Email service](../features/email-service.md).
 
 ---
 
@@ -287,8 +326,9 @@ Large imports can trip the default budget. Raise `LUMIBASE_RATE_LIMIT_MAX` and p
 | `LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS` | ✗ | `300` | Window for aggregating `chat_agent_signature_rejected` audit rows per integration and reason: the first rejection, then the 10th, 100th, … write a row with a count. `0` writes a row for every rejection. Range `0`–`86400`; invalid values fall back to the default. |
 | `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT` | ✗ | `600` | Max requests per minute per client IP on the public deployment webhook (`/api/v1/deployments/webhook/*`), checked before the site's webhook secret is read (#867). Keyed by IP only, so cycling site ids shares one budget. Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. See [Deployment integrations](../features/deployment-integrations.md). |
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Max requests per minute per client IP per site on `/api/v1/ai/*`, checked before authentication (#564). Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables; skipped when the client IP is unknown. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
+| `LUMIBASE_TRUSTED_PROXIES` | ✗ | (unset) | Comma-separated IPs and CIDR blocks (`10.0.0.0/8, 2001:db8::/32`) of reverse proxies in front of the Docker/Node CMS. Only when the TCP peer is in this list does the CMS read `X-Forwarded-For`, walking it right to left: listed proxies are skipped and the first other entry is the client (if that entry is not an IP, the socket peer is used). Otherwise it uses the socket peer, so a client cannot choose its own rate-limit bucket. `CF-Connecting-IP` is never trusted on Docker/Node. An IPv4 entry also matches an IPv4-mapped peer (`::ffff:a.b.c.d`). Malformed entries are ignored and a `/0` entry trusts every client; both log a warning. Behind a proxy, leaving it unset puts every client in the proxy's bucket. `docker/docker-compose.tls.yml` defaults it to Docker's private ranges. Not used on Cloudflare Workers, which always take `CF-Connecting-IP`. See [Docker deployment](./docker.md). |
 | `LUMIBASE_AP_INBOX_RATE_LIMIT` | ✗ | `300` | Max requests per minute per client IP on the ActivityPub inbox (`POST /api/ap/inbox`). Keyed by IP only, so cycling sites shares one budget. Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables; skipped when the client IP is unknown. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. See [Memberships — Fediverse](../features/memberships.md). |
-| `LUMIBASE_AP_FETCH_PER_HOST` | ✗ | `300` | Outbound ActivityPub actor/key fetches per minute for inbox requests not yet verified, per pair of site and remote host. It is charged after the client-IP budget (30 per IP, IPv6 per /64; skipped when the client IP is unknown, which PR #1119 addresses on Node) and the per-site budget (120). Over any budget, or on a transient key-fetch failure, a `Follow`, `Undo` or `Delete` gets `503` with `Retry-After`. `0` = no cap. Requests signed with a follower's stored key id use separate budgets. |
+| `LUMIBASE_AP_FETCH_PER_HOST` | ✗ | `300` | Outbound ActivityPub actor/key fetches per minute for inbox requests not yet verified, per pair of site and remote host. It is charged after the client-IP budget (30 per IP, IPv6 per /64; skipped when the client IP is unknown) and the per-site budget (120). Over any budget, or on a transient key-fetch failure, a `Follow`, `Undo` or `Delete` gets `503` with `Retry-After`. `0` = no cap. Requests signed with a follower's stored key id use separate budgets. |
 | `LUMIBASE_AP_FETCH_GLOBAL` | ✗ | `1000` | Outbound ActivityPub fetches for unverified inbox requests per minute across the whole deployment, the bound that holds when the client IP is unknown. A site's first 20 fetches a minute are admitted even when it is spent. `0` = no cap. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `LUMIBASE_AP_MAX_FOLLOWERS` | ✗ | `20000` | ActivityPub followers per site; a new `Follow` over it gets `429 FOLLOWER_LIMIT` with `Retry-After` (retryable). `0` = no cap. |
 | `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | ✗ | `1000` | ActivityPub followers per site from one domain, subdomains included (the registrable domain by the Public Suffix List, e.g. `example.co.uk`, `alice.github.io`). The default for every site; a site admin may set its own cap or exempt domains in the ActivityPub settings. `0` = no cap. |
@@ -378,6 +418,7 @@ Configure these in `apps/cms/wrangler.toml` (not environment variables):
 | `CONFIG_CACHE` | KV Namespace | Schema, permission, and settings cache |
 | `MEDIA` | R2 Bucket | Media/file object storage |
 | `SITE_ROOM` | Durable Object | Per-site WebSocket coordination (realtime) |
+| `MEMBERSHIP_FILTER` | Durable Object (optional) | Bits of the account filter; idle unless `LUMIBASE_ACCOUNT_FILTER=true` |
 | `AI` | Workers AI | Workers AI binding for `workers-ai` LLM provider |
 
 ```toml
@@ -408,7 +449,7 @@ Before deploying to production, verify:
 - [ ] `LUMIBASE_DEV_AUTH` is NOT set to `true`
 - [ ] `LUMIBASE_ALLOW_ORG_SIGNUP` is enabled only when organization signup is intended
 - [ ] Database credentials are stored as secrets, not in `.env` files committed to git
-- [ ] `S3_SECRET_ACCESS_KEY` is stored as a secret
+- [ ] `S3_SECRET_KEY` is stored as a secret
 - [ ] `RESEND_API_KEY` is stored as a secret
 - [ ] CORS is configured to allow only your Studio and consumer domains
 - [ ] With a paid `LLM_PROVIDER`, the `AI_SITE_*` / `AI_PRINCIPAL_REQUESTS_PER_HOUR` ceilings match the spend you accept, and the rate limiters use a shared counter (`lumibase_rate_limiter_memory_fallback_total` stays at `0`)

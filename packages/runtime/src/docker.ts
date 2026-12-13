@@ -11,6 +11,7 @@
 export {
   createDockerRuntime,
   createDockerKeyProvider,
+  createDockerSigningKeyProvider,
   DockerRealtimeProvider,
   InProcessRealtimeHub,
   getSharedRealtimeHub,
@@ -19,6 +20,7 @@ export {
   S3StorageProvider,
   PostgresDatabaseProvider,
   MeiliSearchProvider,
+  RedisMembershipFilter,
   BullMQProvider,
   ImgproxyMediaProcessor,
   NodeClamdClient,

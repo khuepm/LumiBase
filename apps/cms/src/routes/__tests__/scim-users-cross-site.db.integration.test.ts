@@ -2,7 +2,18 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
-import { activity, scimTokens, sites, userIdentities, userSites, users, type Database } from '@lumibase/database';
+import {
+  activity,
+  organizationMembers,
+  organizations,
+  scimTokens,
+  sites,
+  teams,
+  userIdentities,
+  userSites,
+  users,
+  type Database,
+} from '@lumibase/database';
 
 import type { AppEnv } from '../../env';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
@@ -13,10 +24,11 @@ import { scimRouter } from '../scim';
  * on real Postgres through the real router.
  *
  * Site A holds the existing accounts; site B's SCIM token provisions the same
- * address. An account whose mailbox is unproven (SSO JIT, SCIM-created) must
- * not be bound to site B, and the response must be indistinguishable from the
- * "already a member of this site" answer. A proven account (password, past
- * verification) is linked, as before.
+ * address. No existing account is bound to site B — not even a proven one
+ * (#862 used to link it without its owner's consent) — and the answer is the
+ * same `409 uniqueness` as "already a member of this site". Writes from site B
+ * never rewrite an account that reaches beyond it, and `POST /Groups` cannot
+ * put an outside account into site B.
  *
  * Rows are tagged `scimx` / the `scimx-it.test` domain for cleanup.
  */
@@ -34,6 +46,7 @@ describe.skipIf(!hasDbIntegrationUrl)('SCIM POST /Users — cross-site binding (
 
   async function cleanup(): Promise<void> {
     await db.delete(userSites).where(inArray(userSites.siteId, [SITE_A, SITE_B]));
+    await db.delete(teams).where(inArray(teams.siteId, [SITE_A, SITE_B]));
     await db.delete(activity).where(inArray(activity.siteId, [SITE_A, SITE_B]));
     await db.execute(sql`DELETE FROM lumibase_user_identities WHERE lower(email_at_link) LIKE ${`%@${DOMAIN}`}`);
     await db.execute(sql`DELETE FROM lumibase_users WHERE lower(email) LIKE ${`%@${DOMAIN}`}`);
@@ -68,6 +81,8 @@ describe.skipIf(!hasDbIntegrationUrl)('SCIM POST /Users — cross-site binding (
     app = new Hono<AppEnv>();
     app.use('*', async (c, next) => {
       c.set('db', db);
+      // Cross-site reads (other sites' and organizations' memberships).
+      c.set('systemDb', db);
       await next();
     });
     app.route('/scim/v2', scimRouter);
@@ -127,7 +142,7 @@ describe.skipIf(!hasDbIntegrationUrl)('SCIM POST /Users — cross-site binding (
     expect(await memberOn(SITE_B, pendingId)).toBe(false);
   });
 
-  it('links a verified account from site A (201, membership on site B, profile untouched)', async () => {
+  it('does not bind a verified account from site A either: its owner never agreed', async () => {
     const verifiedId = await accountOnSiteA({
       email: `verified@${DOMAIN}`,
       passwordHash: 'pbkdf2$placeholder',
@@ -136,14 +151,14 @@ describe.skipIf(!hasDbIntegrationUrl)('SCIM POST /Users — cross-site binding (
 
     const res = await provisionFromSiteB(`verified@${DOMAIN}`);
 
-    expect(res.status).toBe(201);
-    expect(((await res.json()) as { id: string }).id).toBe(verifiedId);
-    expect(await memberOn(SITE_B, verifiedId)).toBe(true);
-    const [row] = await db.select({ firstName: users.firstName, externalId: users.externalId }).from(users).where(eq(users.id, verifiedId));
-    expect(row).toEqual({ firstName: 'Vera', externalId: null });
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { id?: string; detail?: string };
+    expect(body.id).toBeUndefined();
+    expect(body.detail).toBe('userName is already in use');
+    expect(await memberOn(SITE_B, verifiedId)).toBe(false);
   });
 
-  it('links a social-login account whose provider identity is linked under that address', async () => {
+  it('does not bind a social-login account whose provider identity is linked under that address', async () => {
     const socialId = await accountOnSiteA({ email: `social@${DOMAIN}` });
     await db.insert(userIdentities).values({
       userId: socialId,
@@ -154,8 +169,8 @@ describe.skipIf(!hasDbIntegrationUrl)('SCIM POST /Users — cross-site binding (
 
     const res = await provisionFromSiteB(`social@${DOMAIN}`);
 
-    expect(res.status).toBe(201);
-    expect(await memberOn(SITE_B, socialId)).toBe(true);
+    expect(res.status).toBe(409);
+    expect(await memberOn(SITE_B, socialId)).toBe(false);
   });
 
   it('creates a brand-new account when nothing resolves', async () => {
@@ -166,7 +181,45 @@ describe.skipIf(!hasDbIntegrationUrl)('SCIM POST /Users — cross-site binding (
     expect(body.userName).toBe(`fresh@${DOMAIN}`);
     expect(await memberOn(SITE_B, body.id)).toBe(true);
   });
-  describe('writes to an account linked from another site', () => {
+  it('POST /Groups refuses a member that is not a user of site B and binds nothing', async () => {
+    const outsiderId = await accountOnSiteA({ email: `outsider@${DOMAIN}`, passwordHash: 'x' });
+
+    const res = await app.request('/scim/v2/Groups', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN_B}` },
+      body: JSON.stringify({ displayName: 'Takeover', members: [{ value: outsiderId }] }),
+    });
+
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { scimType?: string }).scimType).toBe('invalidValue');
+    expect(await memberOn(SITE_B, outsiderId)).toBe(false);
+    expect(await db.select().from(teams).where(eq(teams.siteId, SITE_B))).toHaveLength(0);
+  });
+
+  it('PATCH cannot rewrite an organization member that belongs to no other site', async () => {
+    // Org owners/admins reach sites by inheritance, so they may have no other
+    // membership row; one on site B alone must not make them site B's to edit.
+    const [row] = await db
+      .insert(users)
+      .values({ email: `owner@${DOMAIN}`, passwordHash: 'x', status: 'active' })
+      .returning({ id: users.id });
+    const ownerId = row!.id;
+    const [org] = await db.select({ id: organizations.id }).from(organizations).where(eq(organizations.slug, 'default'));
+    await db.insert(organizationMembers).values({ userId: ownerId, organizationId: org!.id, role: 'owner' });
+    await db.insert(userSites).values({ userId: ownerId, siteId: SITE_B });
+
+    const res = await app.request(`/scim/v2/Users/${ownerId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN_B}` },
+      body: JSON.stringify({ Operations: [{ op: 'replace', path: 'userName', value: `attacker@${DOMAIN}` }] }),
+    });
+
+    expect(res.status).toBe(200);
+    const [after] = await db.select({ email: users.email, status: users.status }).from(users).where(eq(users.id, ownerId));
+    expect(after).toEqual({ email: `owner@${DOMAIN}`, status: 'active' });
+  });
+
+  describe('writes to an account shared with another site', () => {
     function scimB(method: string, id: string, body?: unknown) {
       return app.request(`/scim/v2/Users/${id}`, {
         method,
@@ -182,7 +235,8 @@ describe.skipIf(!hasDbIntegrationUrl)('SCIM POST /Users — cross-site binding (
         firstName: 'Vera',
         lastName: 'Shared',
       });
-      expect((await provisionFromSiteB(`shared@${DOMAIN}`)).status).toBe(201);
+      // As accepting a site-B join link would leave it.
+      await db.insert(userSites).values({ userId: id, siteId: SITE_B });
       return id;
     }
 

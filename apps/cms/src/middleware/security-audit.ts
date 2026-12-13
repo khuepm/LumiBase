@@ -20,7 +20,7 @@ export async function auditSecurityGuardDenied(
   await new AuditLogger({ db, siteId: safeGetSiteId(c) }).write({
     event,
     actorEmail: auth?.email ?? null,
-    ip: safeGetStringVar(c, 'ip') ?? c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
+    ip: safeGetStringVar(c, 'ip') ?? null,
     userAgent: safeGetStringVar(c, 'userAgent') ?? c.req.header('user-agent') ?? null,
     requestId: safeGetStringVar(c, 'requestId') ?? null,
     metadata,

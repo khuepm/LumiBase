@@ -1,11 +1,11 @@
 ---
-version: 16
-lastUpdated: 2026-12-08T05:29:31.300Z
+version: 17
+lastUpdated: 2026-12-10T17:02:28.101Z
 sourceLang: en
-contentHash: 42e6da15490a84ab
-codeVerified: 2026-12-08T05:29:31.300Z
-codeVerifiedHash: 42e6da15490a84ab
-codeVerifiedClaims: 64
+contentHash: 603296b0e7d8e4a9
+codeVerified: 2026-12-10T17:02:28.101Z
+codeVerifiedHash: 603296b0e7d8e4a9
+codeVerifiedClaims: 66
 ---
 
 # Memberships & newsletters
@@ -355,17 +355,18 @@ charged like any unverified request, and a rotated key is fetched and checked th
 followers stored before keys were pinned still fetch from the separate "known follower" budgets
 (10 per actor, 300 per site and host); their next `Follow` pins the key. A request that merely
 names a follower under another key id is charged like any unverified one.
-The per-IP budgets are skipped when the client IP is unknown. On Node/Docker the IP comes from
-`CF-Connecting-IP`, and PR #1119 is what makes it known behind other proxies. Without it, the
+The per-IP budgets are skipped when the client IP is unknown. On Node/Docker the IP is the TCP
+socket peer, or the `X-Forwarded-For` client when that peer is listed in `LUMIBASE_TRUSTED_PROXIES`;
+it is unknown only when the socket reports no address. Without it, the
 site budget, with the global one, bounds the fetches. Because each site keeps its 20 reserved fetches, the deployment-wide worst
 case is the global budget plus 20 per active site, per minute. While the rate limiter is
 unavailable, fetches go ahead unless `LUMIBASE_RATE_LIMIT_FAIL_CLOSED` is `true`. A definite
 fetch failure (404/410, a bad document) is cached for 5 minutes, and a transient one (timeout,
 5xx, 429) for 30 seconds. The body (256 KB) and actor documents (1 MB) are capped while
 streaming. `POST /api/ap/inbox` is also limited per client IP (`LUMIBASE_AP_INBOX_RATE_LIMIT`,
-default 300 per minute, skipped when the IP is unknown). On Docker the client IP comes from
-`CF-Connecting-IP`; without a proxy that sets it the IP is unknown, and the per-IP limits do
-not apply.
+default 300 per minute, skipped when the IP is unknown). On Docker the client IP is the TCP socket
+peer; behind a reverse proxy, list the proxy in `LUMIBASE_TRUSTED_PROXIES` so the client in
+`X-Forwarded-For` is used, or every client counts as the proxy's IP.
 
 A follower's `inbox` and `sharedInbox` must share the origin of the actor's `id`, as Mastodon,
 GoToSocial, Pleroma and Misskey serve them. An actor whose inbox is elsewhere is refused, and a

@@ -1,11 +1,14 @@
 ---
-version: 1
-lastUpdated: 2026-06-23T09:48:37.000Z
+version: 3
+lastUpdated: 2026-12-13T04:39:39.565Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 56a6f2279ce458d8
-mtEngine: claude
-syncStatus: machine-translated
+sourceHash: b54b746477f225e8
+mtEngine: manual
+syncStatus: human-translated
+codeVerified: 2026-12-13T04:39:39.565Z
+codeVerifiedHash: b54b746477f225e8
+codeVerifiedClaims: 32
 ---
 
 # Email Service
@@ -25,7 +28,7 @@ LumiBase splits email into two clear layers:
 
 | Layer | Responsibility | Location |
 |---|---|---|
-| **Transport** (sends bytes) | SMTP (Nodemailer) for Docker/Node, MailChannels HTTP for Cloudflare Workers | `apps/cms/src/services/email/transport.ts` |
+| **Transport** (sends bytes) | SMTP (Nodemailer) for Docker/Node; the Cloudflare Email Sending binding (`EMAIL`) for Cloudflare Workers, MailChannels HTTP when the Worker has no such binding | `apps/cms/src/services/email/transport.ts` |
 | **EmailService** | Picks the transport by runtime, applies default `from`/`replyTo`, exposes `send()` | `apps/cms/src/services/email/email-service.ts` |
 | **Render engine** | Safely substitutes `{{var}}` (HTML-escaped by default), composes the body into a layout | `apps/cms/src/services/email/render.ts` |
 | **Template/layout store** | Tables `email_templates`, `email_layouts` (site-scoped, RLS) | `packages/database/src/schema/platform.ts` |
@@ -46,16 +49,20 @@ EmailService can be configured entirely through environment variables. Add them 
 | `LUMIBASE_MAIL_FROM` | recommended | Default sender address. Defaults to `no-reply@lumibase.local`. |
 | `LUMIBASE_MAIL_REPLY_TO` | no | Default Reply-To. |
 | `LUMIBASE_MAIL_ENABLED` | no | Set to `"false"` to disable all email sending (kill switch). |
-| `LUMIBASE_RUNTIME` | no | `"cloudflare"` ⇒ use MailChannels; otherwise ⇒ SMTP. Defaults to `"docker"`. |
+| `LUMIBASE_RUNTIME` | no | `"cloudflare"` ⇒ use the `EMAIL` binding when present, otherwise MailChannels; otherwise ⇒ SMTP. Defaults to `"docker"`. |
+| `EMAIL` (binding) | Workers: recommended | Cloudflare Email Sending `send_email` binding, declared in `wrangler.toml` as `[[send_email]]` with `name = "EMAIL"`. The domain of `LUMIBASE_MAIL_FROM` must be onboarded to Email Sending. On the Workers Free plan, Cloudflare only sends to verified destination addresses. |
 
 ### Transport decision
 
 ```
-LUMIBASE_RUNTIME === 'cloudflare' → MailChannels (HTTP)
-otherwise                         → SMTP via LUMIBASE_SMTP_URL (null if unset → degraded)
+LUMIBASE_RUNTIME === 'cloudflare' with an EMAIL binding → Cloudflare Email Sending
+LUMIBASE_RUNTIME === 'cloudflare', no binding           → MailChannels (HTTP)
+otherwise                                               → SMTP via LUMIBASE_SMTP_URL (null if unset → degraded)
 ```
 
-> **Deliverability:** on Cloudflare/MailChannels you must configure SPF/DKIM/DMARC at the DNS layer; the adapter does not check this itself. On SMTP, deliverability depends on the provider.
+> **MailChannels:** the MailChannels API refuses unauthenticated sends (`401`), so declare the `EMAIL` binding on Workers. Binding failures come back as `cloudflare-email-<code>`; rate-limit, quota and transient service errors are retried.
+
+> **Deliverability:** with Cloudflare Email Sending, Cloudflare signs DKIM for the onboarded domain. With MailChannels you must configure SPF/DKIM/DMARC at the DNS layer; the adapter does not check this itself. On SMTP, deliverability depends on the provider.
 
 ### Degraded mode
 
@@ -128,7 +135,7 @@ The `POST /api/v1/users/invite` route, after creating the `invited` record, send
 
 ## 7. Integrating from an extension
 
-An extension does **not** send SMTP itself — it calls the core's `POST /api/v1/email/send` with a `templateKey`. See the full example at [`examples/extension-email-setup`](../../../examples/extension-email-setup/README.md) and the guide in [contributing/extension-dev.md](../contributing/extension-dev.md).
+An extension does **not** send SMTP itself — it calls the core's `POST /api/v1/email/send` with a `templateKey`. See the full example at [`examples/extension-email-setup`](https://github.com/khuepm/lumibase/blob/main/examples/extension-email-setup/README.md) and the guide in [contributing/extension-dev.md](../contributing/extension-dev.md).
 
 ## 8. Security & notes
 

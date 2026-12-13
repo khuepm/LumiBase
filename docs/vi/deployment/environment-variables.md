@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 39
-lastUpdated: 2026-12-08T06:07:55.736Z
+version: 47
+lastUpdated: 2026-12-13T13:48:04.789Z
 sourceLang: en
 translatedFrom: en
-sourceHash: c2a3e25adf1911a9
+sourceHash: b635bc17bebbe6ab
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T06:07:55.736Z
-codeVerifiedHash: c2a3e25adf1911a9
-codeVerifiedClaims: 126
+codeVerified: 2026-12-13T13:48:04.789Z
+codeVerifiedHash: b635bc17bebbe6ab
+codeVerifiedClaims: 154
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -32,8 +32,12 @@ Trang này liệt kê mọi biến môi trường và binding Cloudflare mà Lum
 | `LUMIBASE_ENV` | ✓ | — | Nhãn môi trường: `development`, `staging`, `production` |
 | `LUMIBASE_RUNTIME` | Chỉ Docker | `cloudflare` | `docker` cho Node.js/Docker; Cloudflare Workers tự suy ra từ binding |
 | `CORS_ALLOWED_ORIGINS` | ✓ ở production | — | Danh sách origin trình duyệt (phân cách bằng dấu phẩy) được phép gọi API; `*` bị từ chối ở production. Trên Docker, khi chưa đặt, entrypoint của image dùng chính origin của deployment này (`LUMIBASE_PUBLIC_URL`, rồi tới URL công khai của nền tảng) — Studio được phục vụ từ origin đó. Một giá trị không có host, như `https://`, được coi là chưa đặt |
-| `LUMIBASE_PUBLIC_URL` | ✗ | — | Origin công khai của deployment này, ví dụ `https://cms.example.com`. Entrypoint của image đọc nó để đặt mặc định cho `CORS_ALLOWED_ORIGINS` và để in URL của setup wizard. Khi không có, entrypoint dùng `RENDER_EXTERNAL_URL`, `RAILWAY_PUBLIC_DOMAIN` hoặc `FLY_APP_NAME` nếu nền tảng có đặt. Xem [Deploy một cú nhấp](./one-click.md). Server cũng dùng nó để dựng resource URI OAuth của MCP (`<origin>/api/v1/mcp…`) mà `aud` của token phải khớp. Khi không có, origin đó lấy từ request (nâng lên `https` theo `X-Forwarded-Proto`), nên **hãy đặt biến này khi đứng sau proxy terminate TLS** nếu dùng [remote MCP connector](../agent-setup/oauth-connector.md) |
-| `JWT_SECRET` | ✓ | — | Secret để ký/xác thực JWT ứng dụng. Tối thiểu 32 ký tự. **Với production Cloudflare, đặt bằng `wrangler secret put JWT_SECRET --env production`; không bao giờ commit hay đặt trong `[env.production.vars]`.** |
+| `LUMIBASE_PUBLIC_URL` | ✗ | — | Origin công khai của deployment này, ví dụ `https://cms.example.com`. Entrypoint của image đọc nó để đặt mặc định cho `CORS_ALLOWED_ORIGINS` và để in URL của setup wizard. Khi không có, entrypoint dùng `RENDER_EXTERNAL_URL`, `RAILWAY_PUBLIC_DOMAIN` hoặc `FLY_APP_NAME` nếu nền tảng có đặt. Xem [Deploy một cú nhấp](./one-click.md). Server cũng dùng nó để dựng resource URI OAuth của MCP (`<origin>/api/v1/mcp…`) mà `aud` của token phải khớp. Khi không có, origin đó lấy từ request (nâng lên `https` theo `X-Forwarded-Proto`), nên **hãy đặt biến này khi đứng sau proxy terminate TLS** nếu dùng [remote MCP connector](../agent-setup/oauth-connector.md). Link đặt lại mật khẩu của tài khoản có phạm vi vượt quá một site trỏ về đây, trừ khi đã đặt `LUMIBASE_STUDIO_URL`; nếu không đặt biến nào, các tài khoản đó không nhận được email reset ([chi tiết](../security/user-management.md#link-reset-đi-qua-đâu)) |
+| `LUMIBASE_STUDIO_URL` | ✗ | — | Origin công khai của Studio, vd `https://studio.example.com`. Đặt biến này khi Studio chạy ở origin khác với API (ví dụ Studio trên Cloudflare Pages, API trên Worker). Link đặt lại mật khẩu của tài khoản có phạm vi vượt quá một site trỏ về `<origin>/reset-password`; với các link đó, biến này được ưu tiên hơn `LUMIBASE_PUBLIC_URL`. Giữ `LUMIBASE_PUBLIC_URL` ở origin của API, vì link trong email gửi member, webhook Git và resource URI của MCP đều dựng từ nó |
+| `JWT_SECRET` | ✓ | — | Secret để ký/xác thực JWT ứng dụng. Tối thiểu 32 ký tự: trên Node/Docker, khởi động production (`NODE_ENV` hoặc `LUMIBASE_ENV` là `production`) sẽ thất bại nếu secret ngắn hơn, và Docker entrypoint dừng trước khi chạy migration. Cloudflare Workers không có bước kiểm tra lúc khởi động, nên bạn cần tự kiểm tra độ dài. **Với production Cloudflare, đặt bằng `wrangler secret put JWT_SECRET --env production`; không bao giờ commit hay đặt trong `[env.production.vars]`.** |
+| `TOKEN_SIGNING_KEY_<id>` | ✗ | — | Khoá EC P-256 dạng chuỗi JSON JWK; `<id>` là `kid` của nó. Được công bố (chỉ phần công khai) tại `/.well-known/jwks.json`. **Đặt như một secret.** Trên Docker còn đọc từ `TOKEN_SIGNING_KEY_<id>_FILE`. Xem [Khoá ký token](../operations/token-signing-keys.md) |
+| `TOKEN_SIGNING_ACTIVE_KEY_ID` | ✗ | — | `TOKEN_SIGNING_KEY_<id>` nào ký token phiên (ES256). Không đặt: token được ký bằng HS256 với `JWT_SECRET` |
+| `SESSION_TOKEN_HS256` | ✗ | `accept` | `reject` khiến token phiên HS256 không còn được kiểm, đóng giai đoạn chuyển sang ES256. Cần `TOKEN_SIGNING_ACTIVE_KEY_ID` |
 | `LUMIBASE_DEV_AUTH` | Chỉ local dev | `false` | Đặt `true` để bỏ qua auth Logto trong local dev. **Không bao giờ bật ở production; `pnpm release:check` sẽ fail nếu production resolve thành `true`.** |
 | `LUMIBASE_ALLOW_ORG_SIGNUP` | Tuỳ chọn | không đặt | Đặt `true` để người dùng Studio đã xác thực được tạo organization. Bootstrap instance operator có thể tạo organization mà không cần cờ này. Tạo/xoá site dùng organization API; các route quản lý site admin cũ và cờ riêng cho test đã bị gỡ. |
 | `LUMIBASE_MCP_ORG_TOOLS` | Optional | `on` | Đặt `off` để tắt MCP organization toàn cục, bất kể `contentOs.mcp.allowOrganizationTools`. Giá trị khác giữ quyền quyết định ở setting từng organization; setting này mặc định `false`. Không tắt MCP site. |
@@ -150,6 +154,10 @@ Với Cloudflare Workers, dùng binding `HYPERDRIVE` (xem [Binding Cloudflare](#
 | `CACHE_TTL_SCHEMA` | ✗ | TTL cache schema, đơn vị giây (mặc định: `60`) |
 | `CACHE_TTL_PERMISSIONS` | ✗ | TTL cache permission, đơn vị giây (mặc định: `300`) |
 | `CACHE_TTL_SETTINGS` | ✗ | TTL cache settings, đơn vị giây (mặc định: `60`) |
+| `LUMIBASE_ACCOUNT_FILTER` | ✗ | `true` giữ một [account filter](../features/caching.md#account-filter) cho mỗi site để kiểm tra tồn tại theo lô (mặc định: tắt). Docker cần Redis 8 hoặc Redis Stack |
+| `LUMIBASE_ACCOUNT_FILTER_CAPACITY` | ✗ | Số thành viên tối đa mà filter của một site được tính kích thước (mặc định: `10000000`, khoảng 12 MB ở mức 1%) |
+| `LUMIBASE_ACCOUNT_FILTER_ERROR_RATE` | ✗ | Tỉ lệ nhầm mục tiêu, trong khoảng 0 đến 1 (mặc định: `0.01`) |
+| `LUMIBASE_ACCOUNT_FILTER_REBUILD_HOURS` | ✗ | Số giờ giữa hai lần dựng lại toàn bộ filter của một site (mặc định: `24`) |
 
 ---
 <!-- check-parity: allow inline-code -->
@@ -159,11 +167,17 @@ Với Cloudflare Workers, dùng binding `HYPERDRIVE` (xem [Binding Cloudflare](#
 | Biến | Bắt buộc | Mô tả |
 |------|----------|-------|
 | `S3_ENDPOINT` | Chỉ Docker/S3 | URL endpoint tương thích S3 (vd MinIO: `http://localhost:9000`) |
-| `S3_ACCESS_KEY_ID` | Chỉ Docker/S3 | Access key S3 |
-| `S3_SECRET_ACCESS_KEY` | Chỉ Docker/S3 | Secret key S3 |
+| `S3_ACCESS_KEY` | Chỉ Docker/S3 | Access key S3 |
+| `S3_SECRET_KEY` | Chỉ Docker/S3 | Secret key S3 |
 | `S3_BUCKET` | Chỉ Docker/S3 | Tên bucket lưu trữ (mặc định: `lumibase-media`) |
-| `S3_REGION` | ✗ | Region S3 (mặc định: `us-east-1`) |
-| `S3_PUBLIC_URL` | ✗ | Base URL công khai cho asset (vd URL CDN trỏ tới bucket) |
+| `S3_REGION` | ✗ | Region dùng để ký request (SigV4); các file compose cũng truyền nó cho imgproxy qua `IMGPROXY_S3_REGION` (mặc định: `us-east-1`) |
+| `S3_FORCE_PATH_STYLE` | ✗ | Địa chỉ kiểu path (`endpoint/bucket/key`); `false`, `0`, `no` hoặc `off` chuyển sang kiểu virtual-hosted (mặc định: `true`) |
+
+Region mặc định dùng được cho MinIO và Cloudflare R2. Provider nào kiểm tra
+region ký sẽ từ chối request ký sai region: với **OCI Object Storage** đặt
+`S3_ENDPOINT=https://<namespace>.compat.objectstorage.<oci-region>.oraclecloud.com`
+và `S3_REGION=<oci-region>` (vd `us-phoenix-1`); với **AWS S3** đặt region của
+bucket.
 
 ---
 <!-- check-parity: allow inline-code -->
@@ -240,15 +254,40 @@ Phục vụ `POST /api/v1/ai/decisions`: trả về câu trả lời có kiểu 
 
 Giá trị không hợp lệ ở các biến này sẽ bị bỏ qua kèm cảnh báo và dùng giá trị mặc định. Site có thể siết ba mức trần `DECISION_SITE_*` qua setting `aiDecisions`, nhưng không thể nâng lên. Decision cũng bị tắt với một site cho tới khi site admin opt-in ở setting đó (xem [API spec → Governance](../api/hono-api-spec.md)).
 
+### Embedding, rerank và governed retrieval (ADR-016)
+
+Cấu hình tách khỏi `LLM_PROVIDER`. Mọi lời gọi model — generation, decision, embedding, rerank — đi qua một đường phân giải duy nhất (`apps/cms/src/services/ai-provider-resolution.ts`); một deployment có thể đăng ký resolver `aiProviders` để chọn provider, model và credential theo từng site. Xem [Governed retrieval](../features/governed-retrieval.md).
+
+| Biến | Bắt buộc | Mô tả |
+|----------|----------|-------------|
+| `EMBEDDING_PROVIDER` | ✗ | `voyage`, `openai`, `workers-ai`, `echo` (chỉ development/test) hoặc `none` (tắt). Đã đặt thì không bao giờ fallback sang provider khác; thiếu credential là lỗi. Không đặt thì giữ cách chọn cũ theo `LLM_PROVIDER`. |
+| `EMBEDDING_MODEL` | ✗ | Model embedding, ví dụ `voyage-4-lite` (mặc định của Voyage). |
+| `EMBEDDING_DIMENSIONS` | ✗ | Số chiều đầu ra cho Voyage: `256`, `512`, `1024` (mặc định) hoặc `2048`. |
+| `VOYAGE_API_KEY` | Nếu embedding hoặc rerank là `voyage` | API key của Voyage AI. |
+| `RERANK_PROVIDER` | ✗ | `voyage` hoặc `none` (mặc định). |
+| `RERANK_MODEL` | ✗ | Model rerank, ví dụ `rerank-3-lite` (mặc định của Voyage). |
+| `LUMIBASE_RETRIEVAL_INDEX` | ✗ | `true` bật chỉ mục chunk cho retrieval, do consumer `content-indexing` duy trì, và cho `aiContentAssist` lấy mẫu theo độ liên quan. Cần MeiliSearch. Mặc định tắt. |
+| `LUMIBASE_RETRIEVAL_ENGINE` | ✗ | `meili` (mặc định) hoặc `pgvector`. `pgvector` lưu chunk trong PostgreSQL (cần extension `vector` và migration 0076) và không cần MeiliSearch. |
+| `RETRIEVAL_INDEX_DESTINATION` | ✗ | Mã đích của search engine khi nó được host bên ngoài deployment. Khi đó việc index còn cần thêm grant `transfer` tới đích này. |
+| `AI_SITE_EMBEDDING_REQUESTS_PER_HOUR` | ✗ | Mức trần của nền tảng cho số lần gọi provider để embedding tài liệu mỗi site mỗi giờ (mặc định `2000`, khoảng 0–1000000). Indexer retrieval trừ quota cho mỗi lần gọi trước khi gửi; vượt mức thì các item được index không có vector và bị hoãn (ghi log `AI_EMBEDDING_QUOTA_EXCEEDED`, xếp hàng lại cho giờ kế tiếp); embedding query chuyển sang tìm kiếm lexical. `0` là tắt embedding. Site chỉ có thể siết chặt hơn bằng `aiEmbedding.requestsPerHour`. |
+| `AI_SITE_EMBEDDING_TOKENS_PER_DAY` | ✗ | Mức trần của nền tảng cho số token đầu vào ước tính khi embedding tài liệu mỗi site mỗi ngày UTC (mặc định `5000000`, khoảng 0–1000000000). Vượt mức → `AI_EMBEDDING_BUDGET_EXCEEDED`, các item bị hoãn sang ngày UTC kế tiếp. Site chỉ có thể siết chặt hơn bằng `aiEmbedding.budgetPerDay`. Bộ đếm nằm trong cache của runtime; nếu cache không dùng được thì embedding bị từ chối (`AI_EMBEDDING_QUOTA_UNAVAILABLE`). |
+
+Nội dung nào được index hay được gửi tới provider là policy theo từng site (setting `aiRetrieval`), không phải biến môi trường. Không có setting này thì field `none` và `internal` được index và không có gì được gửi ra provider bên ngoài.
+
 ---
 <!-- check-parity: allow inline-code -->
 
-## Email (Resend)
+## Email
 
 | Biến | Bắt buộc | Mô tả |
 |------|----------|-------|
-| `RESEND_API_KEY` | Nếu bật email | API key Resend cho email giao dịch |
-| `EMAIL_FROM` | Nếu bật email | Địa chỉ người gửi (vd `noreply@yourdomain.com`) |
+| `LUMIBASE_SMTP_URL` | Docker: nếu bật email | Chuỗi kết nối SMTP dạng nodemailer, vd `smtps://user:pass@smtp.example.com:465` |
+| `EMAIL` (binding) | Workers: nếu bật email | Binding `send_email` của Cloudflare Email Sending (`[[send_email]]`, `name = "EMAIL"`). Nếu thiếu, Worker quay về MailChannels, vốn từ chối gửi không kèm xác thực |
+| `LUMIBASE_MAIL_FROM` | Nên có | Địa chỉ người gửi (vd `noreply@mail.yourdomain.com`). Trên Workers, domain của nó phải đã onboard vào Email Sending |
+| `LUMIBASE_MAIL_REPLY_TO` | ✗ | Reply-To mặc định |
+| `LUMIBASE_MAIL_ENABLED` | ✗ | Đặt `false` để tắt toàn bộ gửi email |
+
+Hướng dẫn đầy đủ: [Email service](../features/email-service.md).
 
 ---
 <!-- check-parity: allow inline-code -->
@@ -297,8 +336,9 @@ Import lớn có thể chạm ngân sách mặc định. Tăng `LUMIBASE_RATE_LI
 | `LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS` | ✗ | `300` | Cửa sổ gộp các dòng audit `chat_agent_signature_rejected` theo integration và lý do: lần từ chối đầu tiên, rồi lần thứ 10, 100, … ghi một dòng kèm số đếm. `0` ghi một dòng cho mỗi lần từ chối. Khoảng `0`–`86400`; giá trị không hợp lệ quay về mặc định. |
 | `LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT` | ✗ | `600` | Số request tối đa mỗi phút, theo IP client, trên webhook deploy công khai (`/api/v1/deployments/webhook/*`), kiểm tra trước khi đọc secret webhook của site (#867). Khoá chỉ theo IP, nên đổi site id liên tục vẫn dùng chung một budget. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Xem [Deployment integrations](../features/deployment-integrations.md). |
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client và theo site, trên `/api/v1/ai/*`, kiểm tra trước xác thực (#564). Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt; bỏ qua khi không biết IP client. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
+| `LUMIBASE_TRUSTED_PROXIES` | ✗ | (không đặt) | Danh sách IP và khối CIDR, phân tách bằng dấu phẩy (`10.0.0.0/8, 2001:db8::/32`), của các reverse proxy đứng trước CMS Docker/Node. Chỉ khi TCP peer nằm trong danh sách này, CMS mới đọc `X-Forwarded-For`, duyệt từ phải sang trái: bỏ qua các proxy có trong danh sách và lấy mục đầu tiên còn lại làm client (nếu mục đó không phải IP thì dùng socket peer). Ngược lại nó dùng socket peer, nên client không tự chọn được bucket rate limit. Trên Docker/Node, `CF-Connecting-IP` không bao giờ được tin. Một mục IPv4 cũng khớp peer dạng IPv4-mapped (`::ffff:a.b.c.d`). Mục sai cú pháp bị bỏ qua và mục `/0` tin mọi client; cả hai đều ghi cảnh báo vào log. Sau proxy mà không đặt biến này thì mọi client dùng chung bucket của proxy. `docker/docker-compose.tls.yml` mặc định đặt nó là các dải private của Docker. Không dùng trên Cloudflare Workers, nơi luôn lấy `CF-Connecting-IP`. Xem [Triển khai Docker](./docker.md). |
 | `LUMIBASE_AP_INBOX_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client, trên inbox ActivityPub (`POST /api/ap/inbox`). Khoá chỉ theo IP, nên đổi site liên tục vẫn dùng chung một budget. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt; bỏ qua khi không biết IP client. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Xem [Memberships — Fediverse](../features/memberships.md). |
-| `LUMIBASE_AP_FETCH_PER_HOST` | ✗ | `300` | Số lần lấy actor/khoá ActivityPub ra ngoài mỗi phút cho request vào inbox chưa được xác minh, theo từng cặp site và host từ xa. Được tính sau budget theo IP client (30 mỗi IP, IPv6 theo /64; bị bỏ qua khi không biết IP client, điều mà PR #1119 xử lý trên Node) và budget theo site (120). Vượt bất kỳ budget nào, hoặc lấy khoá lỗi tạm thời, thì `Follow`, `Undo` hay `Delete` nhận `503` kèm `Retry-After`. `0` = không giới hạn. Request ký bằng key id đã lưu của follower dùng budget riêng. |
+| `LUMIBASE_AP_FETCH_PER_HOST` | ✗ | `300` | Số lần lấy actor/khoá ActivityPub ra ngoài mỗi phút cho request vào inbox chưa được xác minh, theo từng cặp site và host từ xa. Được tính sau budget theo IP client (30 mỗi IP, IPv6 theo /64; bị bỏ qua khi không biết IP client) và budget theo site (120). Vượt bất kỳ budget nào, hoặc lấy khoá lỗi tạm thời, thì `Follow`, `Undo` hay `Delete` nhận `503` kèm `Retry-After`. `0` = không giới hạn. Request ký bằng key id đã lưu của follower dùng budget riêng. |
 | `LUMIBASE_AP_FETCH_GLOBAL` | ✗ | `1000` | Số lần fetch ActivityPub ra ngoài cho request vào inbox chưa xác minh mỗi phút trên toàn bộ deployment, giới hạn vẫn giữ khi không biết IP client. 20 lần fetch đầu tiên mỗi phút của một site vẫn được nhận khi budget này đã hết. `0` = không giới hạn. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `LUMIBASE_AP_MAX_FOLLOWERS` | ✗ | `20000` | Số follower ActivityPub mỗi site; `Follow` mới vượt mức nhận `429 FOLLOWER_LIMIT` kèm `Retry-After` (thử lại được). `0` = không giới hạn. |
 | `LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST` | ✗ | `1000` | Số follower ActivityPub mỗi site đến từ một domain, tính cả subdomain (registrable domain theo Public Suffix List, ví dụ `example.co.uk`, `alice.github.io`). Là mặc định cho mọi site; admin của site có thể đặt giới hạn riêng hoặc miễn giới hạn cho một số domain trong cài đặt ActivityPub. `0` = không giới hạn. |
@@ -395,6 +435,7 @@ Cấu hình các binding này trong `apps/cms/wrangler.toml` (không phải bi�
 | `CONFIG_CACHE` | KV Namespace | Cache schema, permission và settings |
 | `MEDIA` | R2 Bucket | Lưu trữ object media/file |
 | `SITE_ROOM` | Durable Object | Điều phối WebSocket theo từng site (realtime) |
+| `MEMBERSHIP_FILTER` | Durable Object (tuỳ chọn) | Các bit của account filter; không hoạt động trừ khi `LUMIBASE_ACCOUNT_FILTER=true` |
 | `AI` | Workers AI | Binding Workers AI cho provider LLM `workers-ai` |
 
 ```toml
@@ -426,7 +467,7 @@ Trước khi deploy lên production, xác minh:
 - [ ] `LUMIBASE_DEV_AUTH` KHÔNG được đặt `true`
 - [ ] Chỉ bật `LUMIBASE_ALLOW_ORG_SIGNUP` khi chủ động cho phép đăng ký organization
 - [ ] Credential database lưu dưới dạng secret, không nằm trong file `.env` commit vào git
-- [ ] `S3_SECRET_ACCESS_KEY` lưu dưới dạng secret
+- [ ] `S3_SECRET_KEY` lưu dưới dạng secret
 - [ ] `RESEND_API_KEY` lưu dưới dạng secret
 - [ ] CORS được cấu hình chỉ cho phép domain Studio và consumer của bạn
 - [ ] Khi dùng `LLM_PROVIDER` trả phí, các mức trần `AI_SITE_*` / `AI_PRINCIPAL_REQUESTS_PER_HOUR` khớp với mức chi bạn chấp nhận, và rate limiter dùng counter chung (`lumibase_rate_limiter_memory_fallback_total` giữ ở `0`)

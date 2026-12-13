@@ -110,7 +110,9 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
             'X-Lumi-Site': site,
             'X-Lumi-Client': 'studio',
           },
-          body: JSON.stringify({ email, password }),
+          // Staff realm (#1202): on a site with its own identity pool a request
+          // without a realm signs in the site's end users, not its staff.
+          body: JSON.stringify({ email, password, realm: 'studio' }),
         });
 
         const body = await response.json().catch(() => null) as {
@@ -210,16 +212,32 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
         'X-Lumi-Client': 'studio',
       };
       try {
-        const optionsRes = await fetch('/api/v1/auth/passkey/options', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: jsonHeaders,
-          body: JSON.stringify(mfaChallengeToken ? { challengeToken: mfaChallengeToken } : {}),
-        });
-        const optionsBody = await optionsRes.json().catch(() => null) as {
+        type OptionsBody = {
           data?: { ceremonyId: string; options: PublicKeyCredentialRequestOptionsJSON };
-          errors?: Array<{ message?: string }>;
+          errors?: Array<{ code?: string; message?: string }>;
         } | null;
+        const requestOptions = async (payload: Record<string, unknown>) => {
+          const res = await fetch('/api/v1/auth/passkey/options', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: jsonHeaders,
+            body: JSON.stringify(payload),
+          });
+          return { res, body: await res.json().catch(() => null) as OptionsBody };
+        };
+        let { res: optionsRes, body: optionsBody } = await requestOptions(
+          mfaChallengeToken ? { challengeToken: mfaChallengeToken } : { realm: 'studio' },
+        );
+        // A CMS older than identity pools (#1202) only accepts `realm: 'frontend'`
+        // and answers 400 VALIDATION to `realm: 'studio'`. Without a realm such a
+        // server already runs the Studio ceremony, so ask once more without it.
+        if (
+          !mfaChallengeToken
+          && optionsRes.status === 400
+          && optionsBody?.errors?.some((e) => e.code === 'VALIDATION')
+        ) {
+          ({ res: optionsRes, body: optionsBody } = await requestOptions({}));
+        }
         if (!optionsRes.ok || !optionsBody?.data) {
           setStatus('error');
           setMessage(optionsBody?.errors?.[0]?.message ?? 'Passkey sign-in is not available.');

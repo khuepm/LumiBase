@@ -13,10 +13,11 @@
  *      rollup (hot-counter / hll strategies).
  */
 
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import type { Database } from '@lumibase/database';
-import { sites } from '@lumibase/database';
+import { pageviewEvents, sites } from '@lumibase/database';
 import type { RuntimeContext } from '@lumibase/runtime';
+import { inSiteScope, siteScopeWhere, type SiteScope } from '../../platform/site-scope';
 import { addToDaily } from './rollup';
 
 const LOG_PREFIX = '[lumibase-cms]';
@@ -27,21 +28,22 @@ export interface FlushResult {
 }
 
 /**
- * Aggregate raw events into the daily rollup, then delete them. Runs a single
- * INSERT ... SELECT ... ON CONFLICT so the rollup upsert is atomic per bucket,
- * then removes the rows it summed. Uniques are taken from the dedup table's
- * distinct count for the same (site, day, path).
+ * The raw-event rollup statements (#1110: exported for the scope tests).
+ * `scope` adds a `WHERE` on `site_id` to both the aggregate and the DELETE, so
+ * a pass sums and removes only the events of its own sites; without one the
+ * fragment is empty and the SQL is exactly the unscoped text.
  */
-async function rollupRawEvents(db: Database): Promise<number> {
-  // Sum views per (site, day, path) and merge into the daily rollup. Uniques
-  // are computed from the distinct visitor set recorded alongside each event.
-  const result = await db.execute(sql`
+export function rawEventRollupStatements(scope: SiteScope | undefined): { rollup: SQL; purge: SQL } {
+  const term = siteScopeWhere(pageviewEvents.siteId, scope);
+  const where = term ? sql` WHERE ${term}` : sql``;
+  return {
+    rollup: sql`
     WITH agg AS (
       SELECT site_id,
              (occurred_at AT TIME ZONE 'UTC')::date AS day,
              path,
              count(*)::int AS views
-      FROM lumibase_pageview_events
+      FROM lumibase_pageview_events${where}
       GROUP BY site_id, day, path
     )
     INSERT INTO lumibase_pageview_daily (id, site_id, day, path, views, uniques, updated_at)
@@ -57,11 +59,26 @@ async function rollupRawEvents(db: Database): Promise<number> {
     ON CONFLICT (site_id, day, path) DO UPDATE
       SET views = lumibase_pageview_daily.views + excluded.views,
           updated_at = now();
-  `);
+  `,
+    purge: sql`DELETE FROM lumibase_pageview_events${where};`,
+  };
+}
+
+/**
+ * Aggregate raw events into the daily rollup, then delete them. Runs a single
+ * INSERT ... SELECT ... ON CONFLICT so the rollup upsert is atomic per bucket,
+ * then removes the rows it summed. Uniques are taken from the dedup table's
+ * distinct count for the same (site, day, path).
+ */
+async function rollupRawEvents(db: Database, scope: SiteScope | undefined): Promise<number> {
+  const statements = rawEventRollupStatements(scope);
+  // Sum views per (site, day, path) and merge into the daily rollup. Uniques
+  // are computed from the distinct visitor set recorded alongside each event.
+  const result = await db.execute(statements.rollup);
 
   // Delete the raw rows we just summed. (New rows inserted after the aggregate
   // began are left for the next flush.)
-  await db.execute(sql`DELETE FROM lumibase_pageview_events;`);
+  await db.execute(statements.purge);
 
   // drizzle's execute() returns a driver-specific shape; row count is best-effort.
   const rowCount = (result as unknown as { rowCount?: number }).rowCount;
@@ -93,6 +110,7 @@ function parseCounterKey(
 async function drainCounters(
   db: Database,
   runtime: RuntimeContext,
+  scope: SiteScope | undefined,
 ): Promise<number> {
   const cache = runtime.cache as unknown as {
     drainSite?: (siteId: string) => Promise<{
@@ -106,6 +124,10 @@ async function drainCounters(
   let drainedKeys = 0;
 
   for (const { id: siteId } of siteRows) {
+    // Draining is destructive (the DO resets what it hands back), so a site
+    // outside this pass's scope is not drained at all: its counters stay in
+    // the DO for the pass of the database that site lives on (#1110).
+    if (!inSiteScope(siteId, scope)) continue;
     const { counters, uniques } = await cache.drainSite(siteId);
     for (const c of counters) {
       const parsed = parseCounterKey(c.key);
@@ -133,16 +155,17 @@ export async function runScheduledPageviewFlush(
   db: Database,
   runtime: RuntimeContext,
   log: Pick<Console, 'log' | 'error'> = console,
+  options: { scope?: SiteScope } = {},
 ): Promise<FlushResult> {
   let eventsRolledUp = 0;
   let countersDrained = 0;
   try {
-    eventsRolledUp = await rollupRawEvents(db);
+    eventsRolledUp = await rollupRawEvents(db, options.scope);
   } catch (err) {
     log.error(`${LOG_PREFIX} pageview event rollup failed`, err);
   }
   try {
-    countersDrained = await drainCounters(db, runtime);
+    countersDrained = await drainCounters(db, runtime, options.scope);
   } catch (err) {
     log.error(`${LOG_PREFIX} pageview counter drain failed`, err);
   }

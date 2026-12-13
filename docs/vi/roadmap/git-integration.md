@@ -1,10 +1,10 @@
 ---
-version: 1
-lastUpdated: 2026-07-12T05:50:14.462Z
+version: 2
+lastUpdated: 2026-12-04T05:51:19.343Z
 sourceLang: vi
-contentHash: d8c6f58dbfe3b8c0
-codeVerified: 2026-07-25T08:19:21.699Z
-codeVerifiedHash: d8c6f58dbfe3b8c0
+contentHash: 9998175031be7afe
+codeVerified: 2026-12-04T05:51:19.343Z
+codeVerifiedHash: 9998175031be7afe
 codeVerifiedClaims: 6
 ---
 
@@ -12,7 +12,7 @@ codeVerifiedClaims: 6
 
 > **Scope:** Cho phép một instance LumiBase production kết nối tới repository GitHub/GitLab **theo từng site/tenant** — kết nối repo qua UI, theo dõi PR + CI, hiển thị & lưu log, tạo preview environment tự động, và đặt nền cho Config-as-Code + Earned autonomy.
 >
-> **Spec đầy đủ:** [`.kiro/specs/git-integration/`](../../../.kiro/specs/git-integration/) — `requirements.md` · `design.md` · `tasks.md` · `setup-impact.md`.
+> **Spec đầy đủ:** [`.kiro/specs/git-integration/`](https://github.com/khuepm/lumibase/tree/main/.kiro/specs/git-integration) — `requirements.md` · `design.md` · `tasks.md` · `setup-impact.md`.
 
 ## Mục tiêu
 
@@ -35,7 +35,7 @@ codeVerifiedClaims: 6
 ## Nguyên tắc kiến trúc
 
 - **Provider abstraction:** interface `GitProvider` chung; adapter `GitHubProvider` / `GitLabProvider`. Business logic không phụ thuộc provider cụ thể.
-- **Tái dùng hạ tầng sẵn có:** webhook HMAC ([`modules/notifications/webhook-channel.ts`](../../../apps/cms/src/modules/notifications/webhook-channel.ts)), mã hoá token (`CryptoService` + `encryption_keys`), audit + masking, intent/reconciler (`content_intents`), autonomy (`AutonomyService`), deployment lifecycle của CDC cho preview.
+- **Tái dùng hạ tầng sẵn có:** webhook HMAC ([`modules/notifications/webhook-channel.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/modules/notifications/webhook-channel.ts)), mã hoá token (`CryptoService` + `encryption_keys`), audit + masking, intent/reconciler (`content_intents`), autonomy (`AutonomyService`), deployment lifecycle của CDC cho preview.
 - **Non-negotiable:** mọi bảng có `site_id` + RLS; ID `nanoid()`/`uuidv7()`; runtime abstraction; HITL cho `schema:write`/delete; response `{ data, meta? }` / `{ errors }`.
 
 ## Phase Breakdown
@@ -87,5 +87,5 @@ Ngoài dashboard + log viewer cốt lõi, các kịch bản xoay quanh log/sự 
 
 ## Liên quan
 
-- Setup impact: [`.kiro/specs/git-integration/setup-impact.md`](../../../.kiro/specs/git-integration/setup-impact.md) + registry chung trong `admin-setup-wizard/setup-impact.md` (#30).
-- Definition of Done: [`.kiro/steering/definition-of-done.md`](../../../.kiro/steering/definition-of-done.md).
+- Setup impact: [`.kiro/specs/git-integration/setup-impact.md`](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/git-integration/setup-impact.md) + registry chung trong `admin-setup-wizard/setup-impact.md` (#30).
+- Definition of Done: [`.kiro/steering/definition-of-done.md`](https://github.com/khuepm/lumibase/blob/main/.kiro/steering/definition-of-done.md).

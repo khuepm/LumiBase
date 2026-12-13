@@ -201,6 +201,22 @@ export const aiDecisionRefusalsTotal = new Counter({
   registers: [register],
 });
 
+/** AI embedding calls refused by the per-site embedding budget, by code and operation. */
+export const aiEmbeddingRefusalsTotal = new Counter({
+  name: 'lumibase_ai_embedding_refusals_total',
+  help: 'AI embedding calls refused by the per-site embedding budget, by code and operation',
+  labelNames: ['code', 'operation'] as const,
+  registers: [register],
+});
+
+/** Retrieval items whose vectors a budget refusal deferred, by what happened to the deferral. */
+export const retrievalEmbeddingDeferralsTotal = new Counter({
+  name: 'lumibase_retrieval_embedding_deferrals_total',
+  help: 'Retrieval items whose embedding was deferred by the budget: requeued, deduplicated, dropped or exhausted',
+  labelNames: ['outcome'] as const,
+  registers: [register],
+});
+
 /**
  * Rate-limit checks answered by the per-isolate memory fallback of the
  * cache-backed limiter (Cloudflare without a counter binding, or a failing
@@ -234,6 +250,39 @@ export const chatAgentSignatureRejectionsTotal = new Counter({
 export const aiIpRateLimitedTotal = new Counter({
   name: 'lumibase_ai_ip_rate_limited_total',
   help: 'Requests to /api/v1/ai/* refused by the per-client-IP rate limit',
+  registers: [register],
+});
+
+/**
+ * Addresses checked against the per-site account filter (#1183): `miss` was
+ * answered without an account lookup, `hit` was confirmed, `false_positive` was
+ * refuted by the database, `fallback` had no usable filter.
+ */
+export const accountFilterChecksTotal = new Counter({
+  name: 'lumibase_account_filter_checks_total',
+  help: 'Account existence checks by how the account filter answered',
+  labelNames: ['result'] as const,
+  registers: [register],
+});
+
+/** New members that could not be added to the account filter; the hourly sweep adds them. */
+export const accountFilterWriteFailuresTotal = new Counter({
+  name: 'lumibase_account_filter_write_failures_total',
+  help: 'Failed additions to the account filter',
+  registers: [register],
+});
+
+/** Fullest account filter at the last sweep; above 0.5 its error rate exceeds the target. */
+export const accountFilterFillRatio = new Gauge({
+  name: 'lumibase_account_filter_fill_ratio_max',
+  help: 'Highest share of bits set across account filters at the last sweep',
+  registers: [register],
+});
+
+/** Build time of the oldest account filter at the last sweep. */
+export const accountFilterOldestBuild = new Gauge({
+  name: 'lumibase_account_filter_oldest_build_timestamp_seconds',
+  help: 'Unix time the oldest live account filter was built',
   registers: [register],
 });
 

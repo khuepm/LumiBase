@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { canOrg, type OrgRole } from '@lumibase/contracts';
 import { getActiveSite, getApiClient, getSessionGeneration } from '@/lib/api';
@@ -6,6 +6,7 @@ import { getApiBaseUrl } from '@/lib/api-base';
 import type {
   Organization,
   OrganizationApproval,
+  OrganizationSite,
 } from '@/lib/organization-api';
 import { OrganizationReleaseFlags } from './release-flags-tab';
 import { useOrganization } from './use-organizations';
@@ -303,7 +304,11 @@ function OrganizationSettings({
               },
             )
           }
-          empty={sites.data?.length === 0}
+          sites={sites.data}
+          canTransfer={organizations.some(
+            (o) => o.id !== id && o.role === 'owner',
+          )}
+          openSites={() => setTab('sites')}
         />
       )}
       {activeTab === 'release flags' && (
@@ -367,41 +372,19 @@ function OrganizationSettings({
                 </button>
               )}
               {canOrg(org.role, 'org:sites:transfer') && (
-                <form
-                  className="flex gap-2"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const to = String(
-                      new FormData(e.currentTarget).get('destination'),
-                    );
-                    const destination = organizations.find((o) => o.id === to);
-                    if (destination)
-                      ask(
-                        site.id,
-                        `Move ${site.name} to ${destination.name}? Members and keys of the destination organization will gain access.`,
-                        () => api.sites.transfer(id, site.id, to),
-                      );
-                  }}
-                >
-                  <select
-                    name="destination"
-                    aria-label={`Destination for ${site.name}`}
-                    required
-                    className={input}
-                  >
-                    <option value="">Move to…</option>
-                    {organizations
-                      .filter((o) => o.id !== id && o.role === 'owner')
-                      .map((o) => (
-                        <option key={o.id} value={o.id}>
-                          {o.name}
-                        </option>
-                      ))}
-                  </select>
-                  <button disabled={busy} className={button}>
-                    Transfer
-                  </button>
-                </form>
+                <TransferSite
+                  site={site}
+                  currentOrgId={id}
+                  organizations={organizations}
+                  busy={busy}
+                  onTransfer={(destination) =>
+                    ask(
+                      site.id,
+                      `Move ${site.name} to ${destination.name}? Members and keys of the destination organization will gain access.`,
+                      () => api.sites.transfer(id, site.id, destination.id),
+                    )
+                  }
+                />
               )}
               {canOrg(org.role, 'org:sites:delete') && (
                 <button
@@ -636,6 +619,97 @@ function OrganizationSettings({
     </div>
   );
 }
+// Organizations are created through `POST /api/v1/orgs` (bootstrap operator,
+// or `LUMIBASE_ALLOW_ORG_SIGNUP=true`); Studio has no create form yet.
+const CREATE_ORGANIZATION_DOCS_URL =
+  'https://docs.lumibase.dev/en/docs/api/hono-api-spec/#1b-organizations-adr-013';
+/**
+ * "Move to…" for one site. Never renders an empty dropdown (AGENTS.md, UI
+ * rules): with no other organization it explains how to add one, and when
+ * other organizations exist but the caller owns none of them the menu shows a
+ * disabled "No item" entry, because a transfer needs the same human to own
+ * both organizations.
+ */
+export function TransferSite({
+  site,
+  currentOrgId,
+  organizations,
+  busy,
+  onTransfer,
+}: {
+  site: { id: string; name: string };
+  currentOrgId: string;
+  organizations: Organization[];
+  busy: boolean;
+  onTransfer: (destination: Organization) => void;
+}) {
+  const others = organizations.filter((o) => o.id !== currentOrgId);
+  const destinations = others.filter((o) => o.role === 'owner');
+  const hintId = `transfer-hint-${site.id}`;
+  if (others.length === 0)
+    return (
+      <p className="max-w-xs text-xs text-muted-foreground">
+        This is your only organization, so there is nowhere to move this site
+        yet.{' '}
+        <a
+          href={CREATE_ORGANIZATION_DOCS_URL}
+          target="_blank"
+          rel="noreferrer"
+          className="underline underline-offset-2 hover:text-foreground"
+        >
+          Create an organization
+        </a>{' '}
+        to move sites between organizations.
+      </p>
+    );
+  if (destinations.length === 0)
+    return (
+      <div className="flex flex-col gap-1">
+        <select
+          aria-label={`Destination for ${site.name}`}
+          aria-describedby={hintId}
+          disabled
+          defaultValue=""
+          className={input}
+        >
+          <option value="" disabled>
+            No item
+          </option>
+        </select>
+        <p id={hintId} className="max-w-xs text-xs text-muted-foreground">
+          You must own the destination organization to move a site there.
+        </p>
+      </div>
+    );
+  return (
+    <form
+      className="flex gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const to = String(new FormData(e.currentTarget).get('destination'));
+        const destination = destinations.find((o) => o.id === to);
+        if (destination) onTransfer(destination);
+      }}
+    >
+      <select
+        name="destination"
+        aria-label={`Destination for ${site.name}`}
+        required
+        className={input}
+      >
+        <option value="">Move to…</option>
+        {destinations.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.name}
+          </option>
+        ))}
+      </select>
+      <button disabled={busy} className={button}>
+        Transfer
+      </button>
+    </form>
+  );
+}
 function QueryStatus({
   query,
 }: {
@@ -666,7 +740,9 @@ function General({
   busy,
   save,
   remove,
-  empty,
+  sites,
+  canTransfer,
+  openSites,
 }: {
   org: Organization;
   busy: boolean;
@@ -676,7 +752,11 @@ function General({
     settings: Record<string, unknown>;
   }) => void;
   remove: () => void;
-  empty: boolean;
+  /** The organization's sites; `undefined` while they are still loading. */
+  sites: OrganizationSite[] | undefined;
+  /** The caller owns another organization a site could be moved to. */
+  canTransfer: boolean;
+  openSites: () => void;
 }) {
   const contentOs = org.settings?.contentOs as
     | Record<string, unknown>
@@ -745,16 +825,86 @@ function General({
         )}
       </form>
       {canOrg(org.role, 'org:delete') && (
-        <section className="space-y-2 border-t pt-4">
-          <h2 className="font-medium">Delete organization</h2>
-          <p className="text-sm text-muted-foreground">
-            An organization must have no sites before it can be deleted.
-          </p>
-          <button className={button} disabled={busy || !empty} onClick={remove}>
-            Delete organization
-          </button>
-        </section>
+        <DeleteOrganization
+          sites={sites}
+          canTransfer={canTransfer}
+          busy={busy}
+          remove={remove}
+          openSites={openSites}
+        />
       )}
+
+    </section>
+  );
+}
+const LISTED_BLOCKING_SITES = 5;
+/**
+ * Delete is only possible once the organization has no sites (the API answers
+ * `ORGANIZATION_NOT_EMPTY`). While it is blocked, say which sites block it,
+ * where to move or delete them, and what deleting the last site means (#1054).
+ */
+export function DeleteOrganization({
+  sites,
+  canTransfer,
+  busy,
+  remove,
+  openSites,
+}: {
+  sites: OrganizationSite[] | undefined;
+  canTransfer: boolean;
+  busy: boolean;
+  remove: () => void;
+  openSites: () => void;
+}) {
+  const reasonId = useId();
+  const blocking = sites ?? [];
+  const blocked = sites === undefined || blocking.length > 0;
+  const listed = blocking.slice(0, LISTED_BLOCKING_SITES).map((s) => s.name);
+  const more = blocking.length - listed.length;
+  const them = blocking.length === 1 ? 'it' : 'them';
+  const reason =
+    sites === undefined
+      ? 'Checking which sites this organization still has…'
+      : blocking.length === 0
+        ? 'This organization has no sites and can be deleted.'
+        : `This organization still has ${blocking.length} ${
+            blocking.length === 1 ? 'site' : 'sites'
+          }: ${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}. ${
+            canTransfer
+              ? `Move or delete ${them} in Sites before deleting the organization.`
+              : `You own no other organization to move ${them} to, so ${
+                  blocking.length === 1 ? 'it' : 'they'
+                } must be deleted in Sites first.`
+          }`;
+  return (
+    <section className="space-y-2 border-t pt-4">
+      <h2 className="font-medium">Delete organization</h2>
+      <p id={reasonId} className="text-sm text-muted-foreground">
+        {reason}
+      </p>
+      {sites !== undefined && blocking.length > 0 && !canTransfer && (
+        <p className="text-sm text-muted-foreground">
+          Password sign-in needs at least one site. Before deleting the last
+          site, keep an organization key or this Studio session so you can
+          create a site again.
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button
+          className={button}
+          disabled={busy || blocked}
+          aria-describedby={reasonId}
+          title={blocked ? reason : undefined}
+          onClick={remove}
+        >
+          Delete organization
+        </button>
+        {sites !== undefined && blocking.length > 0 && (
+          <button type="button" className={button} onClick={openSites}>
+            Go to Sites
+          </button>
+        )}
+      </div>
     </section>
   );
 }

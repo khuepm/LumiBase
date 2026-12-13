@@ -19,6 +19,7 @@
  */
 
 import { Hono, type Context } from 'hono';
+import { knownClientIp } from '../../login-guard/ip-extract';
 import {
   CdcAckSchema,
   CdcFeedQuerySchema,
@@ -134,7 +135,7 @@ export const defaultCdcFeedServicesFactory = (
         await new AuditLogger({ db, siteId }).write({
           event,
           actorEmail: null,
-          ip: c.req.header('cf-connecting-ip') ?? null,
+          ip: knownClientIp(c),
           userAgent: c.req.header('user-agent') ?? null,
           requestId: null,
           metadata,

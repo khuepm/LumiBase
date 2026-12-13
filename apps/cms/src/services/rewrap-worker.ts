@@ -5,6 +5,13 @@ import { CryptoService, type CryptoContext } from './crypto-service';
 import { parseEnvelope } from './crypto/envelope-codec';
 import { unwrapDek, wrapDek } from './crypto/envelope-encryption';
 import { SchemaService } from './schema-service';
+import {
+  rewriteRowColumns,
+  rewriteWithRetry,
+  writeIfUnchanged,
+  type RewriteOutcome,
+  type RewriteRow,
+} from './crypto/item-rewrite';
 
 /**
  * Key-rotation rewrap worker (regulated-content-readiness task 3.5; Req 3.6).
@@ -14,6 +21,11 @@ import { SchemaService } from './schema-service';
  * re-encrypt with the active key under the same AAD context). Idempotent and
  * resumable via an item-id cursor: a field already on the active version is
  * skipped, so a re-run over the same range is a no-op.
+ *
+ * Writes are version-checked (`AND version = <read>`, see
+ * `crypto/item-rewrite.ts`) so a concurrent `PATCH` is never overwritten; a
+ * row that keeps losing the race ends the batch before it (`conflicts: 1`)
+ * and is retried on the next run.
  */
 
 export const REWRAP_QUEUE = 'encryption-rewrap';
@@ -27,6 +39,11 @@ export interface RewrapDeps {
 export interface RewrapBatchResult {
   scanned: number;
   rewrapped: number;
+  /**
+   * Rows left unprocessed because concurrent writes kept winning (0 or 1: the
+   * batch stops at such a row and `nextCursor` points just before it).
+   */
+  conflicts: number;
   /** Pass back as `cursor` to resume; null when the scan is complete. */
   nextCursor: string | null;
 }
@@ -46,7 +63,7 @@ export async function rewrapBatch(
 
   const cursorClause: SQL | undefined = opts.cursor ? gt(items.id, opts.cursor) : undefined;
   const rows = await deps.db
-    .select({ id: items.id, data: items.data, collectionId: items.collectionId, dekWrapped: items.dekWrapped })
+    .select(rewriteRowColumns)
     .from(items)
     .where(and(scopeSite(items.siteId, deps.siteId), isNull(items.deletedAt), cursorClause))
     .orderBy(asc(items.id))
@@ -70,13 +87,9 @@ export async function rewrapBatch(
     return info;
   };
 
-  let rewrapped = 0;
-  let nextCursor: string | null = null;
-
-  for (const row of rows) {
-    nextCursor = row.id;
+  const rewrapRow = async (row: RewriteRow): Promise<RewriteOutcome> => {
     const { name, encrypted } = await resolveColl(row.collectionId);
-    if (!name || encrypted.length === 0) continue;
+    if (!name || encrypted.length === 0) return 'skipped';
 
     // Envelope-mode records: the field bodies are DEK-encrypted (not tagged
     // with a KEK version), so KEK rotation rewraps the *wrapped DEK* instead.
@@ -84,15 +97,10 @@ export async function rewrapBatch(
     // check applies uniformly.
     if (row.dekWrapped) {
       const { keyId, legacy } = parseEnvelope(row.dekWrapped);
-      if (!legacy && keyId === activeKeyId) continue;
+      if (!legacy && keyId === activeKeyId) return 'skipped';
       const dek = await unwrapDek(deps.keyProvider, row.dekWrapped, deps.siteId, row.id);
       const rewrappedDek = await wrapDek(deps.keyProvider, dek, deps.siteId, row.id);
-      await deps.db
-        .update(items)
-        .set({ dekWrapped: rewrappedDek })
-        .where(and(scopeSite(items.siteId, deps.siteId), eq(items.id, row.id)));
-      rewrapped += 1;
-      continue;
+      return writeIfUnchanged(deps.db, deps.siteId, row, { dekWrapped: rewrappedDek });
     }
 
     const data = (row.data ?? {}) as Record<string, unknown>;
@@ -112,18 +120,27 @@ export async function rewrapBatch(
       changed = true;
     }
 
-    if (changed) {
-      await deps.db
-        .update(items)
-        .set({ data: out })
-        .where(and(scopeSite(items.siteId, deps.siteId), eq(items.id, row.id)));
-      rewrapped += 1;
+    if (!changed) return 'skipped';
+    return writeIfUnchanged(deps.db, deps.siteId, row, { data: out });
+  };
+
+  let rewrapped = 0;
+  let nextCursor: string | null = opts.cursor ?? null;
+
+  for (const row of rows) {
+    const outcome = await rewriteWithRetry(deps.db, deps.siteId, row, rewrapRow);
+    if (outcome === 'conflict') {
+      // Stop before this row; the next run resumes at it.
+      return { scanned: rows.length, rewrapped, conflicts: 1, nextCursor };
     }
+    if (outcome === 'written') rewrapped += 1;
+    nextCursor = row.id;
   }
 
   return {
     scanned: rows.length,
     rewrapped,
+    conflicts: 0,
     nextCursor: rows.length < batchSize ? null : nextCursor,
   };
 }
@@ -136,6 +153,8 @@ export async function runRewrap(
   deps: RewrapDeps,
   opts: { batchSize?: number; maxBatches?: number } = {},
 ): Promise<{ scanned: number; rewrapped: number; done: boolean }> {
+  // A row lost to a concurrent write ends the run with `done: false`; the
+  // caller polls again (the scan restarts and skips rows already rewrapped).
   const maxBatches = opts.maxBatches ?? 1000;
   let cursor: string | null = null;
   let scanned = 0;
@@ -144,6 +163,7 @@ export async function runRewrap(
     const res = await rewrapBatch(deps, { cursor, batchSize: opts.batchSize });
     scanned += res.scanned;
     rewrapped += res.rewrapped;
+    if (res.conflicts > 0) return { scanned, rewrapped, done: false };
     cursor = res.nextCursor;
     if (cursor === null) return { scanned, rewrapped, done: true };
   }

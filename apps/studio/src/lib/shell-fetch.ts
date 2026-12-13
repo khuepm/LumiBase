@@ -2,7 +2,7 @@ import { getApiBaseUrl } from './api-base';
 import { isDesktopShell } from './shell';
 
 /**
- * Safety net for contract C2 (`apps/shell/README.md`) inside the shell.
+ * Safety net for contract C2 (`apps/studio/NATIVE_HOST_CONTRACT.md`) inside the shell.
  *
  * Studio code should build CMS URLs with `getApiBaseUrl()`, but a number of
  * call sites (the login and MFA forms, recovery, several settings pages)

@@ -42,6 +42,10 @@ export class TotpError extends Error {
   }
 }
 
+function alreadyEnabled(): TotpError {
+  return new TotpError('TFA_ALREADY_ENABLED', 'Two-factor authentication is already enabled.');
+}
+
 /**
  * `KeyProvider` reports a missing key by throwing a plain `Error`, which would
  * otherwise reach the global error boundary as an opaque `500` — the operator
@@ -106,7 +110,7 @@ export async function beginTotpSetup(
 ): Promise<{ secret: string; otpauthUrl: string }> {
   const existing = await loadCredential(db, userId);
   if (existing?.verifiedAt) {
-    throw new TotpError('TFA_ALREADY_ENABLED', 'Two-factor authentication is already enabled.');
+    throw alreadyEnabled();
   }
 
   const secret = generateTotpSecret();
@@ -130,6 +134,7 @@ export async function beginTotpSetup(
 export async function confirmTotpSetup(
   db: Db,
   cache: CacheProvider,
+  keys: KeyProvider,
   userId: string,
   secret: string,
   code: string,
@@ -140,10 +145,28 @@ export async function confirmTotpSetup(
     pendingSetupKey(userId),
   );
   if (!pending) {
+    // A retry after a lost response finds the setup consumed: say it worked
+    // rather than claiming it expired (#1191).
+    if (await isUserTotpEnabled(db, userId)) throw alreadyEnabled();
     throw new TotpError('SETUP_EXPIRED', 'Setup session expired. Start again from Settings.');
   }
 
-  const verify = await verifyTotpCode(secret, code);
+  // Only the latest setup is stored. Without this check, confirming with the
+  // secret of an earlier one (another tab) would pass the code check yet save
+  // the other secret, locking the user out at the next sign-in (#1191).
+  const pendingSecret = await withKeyErrors(
+    () => decryptTotpSecret(keys, userId, pending.secretEnc),
+    'TFA_KEY_UNAVAILABLE',
+    `The encryption key that protects this setup (${pending.secretKeyId}) is not configured.`,
+  );
+  if (pendingSecret !== secret) {
+    throw new TotpError(
+      'SETUP_SUPERSEDED',
+      'Setup was started again somewhere else, so this secret is no longer valid. Start again.',
+    );
+  }
+
+  const verify = await verifyTotpCode(pendingSecret, code);
   if (!verify.valid) {
     throw new TotpError('INVALID_CODE', 'Invalid verification code.');
   }
@@ -152,7 +175,7 @@ export async function confirmTotpSetup(
   const now = new Date();
 
   await db.transaction(async (tx) => {
-    await tx
+    const enrolled = await tx
       .insert(userTotpCredentials)
       .values({
         userId,
@@ -175,12 +198,17 @@ export async function confirmTotpSetup(
           lastUsedAt: now,
           updatedAt: now,
         },
-      });
+        setWhere: isNull(userTotpCredentials.verifiedAt),
+      })
+      .returning({ userId: userTotpCredentials.userId });
+    // A concurrent confirm won. Replacing its recovery codes here would kill
+    // the set that request is about to show (#1191).
+    if (enrolled.length === 0) throw alreadyEnabled();
 
     await tx.delete(userTotpRecoveryCodes).where(eq(userTotpRecoveryCodes.userId, userId));
-    for (const item of codes) {
-      await tx.insert(userTotpRecoveryCodes).values({ userId, codeHash: item.hash });
-    }
+    await tx
+      .insert(userTotpRecoveryCodes)
+      .values(codes.map((item) => ({ userId, codeHash: item.hash })));
   });
   // `users.tfa` covers every method (TOTP + passkeys, #735), so it is
   // recomputed from the factor tables rather than overwritten with TOTP-only state.
@@ -282,9 +310,9 @@ export async function replaceRecoveryCodes(db: Db, userId: string): Promise<stri
   const codes = await mintRecoveryCodes(8);
   await db.transaction(async (tx) => {
     await tx.delete(userTotpRecoveryCodes).where(eq(userTotpRecoveryCodes.userId, userId));
-    for (const item of codes) {
-      await tx.insert(userTotpRecoveryCodes).values({ userId, codeHash: item.hash });
-    }
+    await tx
+      .insert(userTotpRecoveryCodes)
+      .values(codes.map((item) => ({ userId, codeHash: item.hash })));
   });
   await syncUserTfaState(db, userId);
   return codes.map((c) => c.plain);

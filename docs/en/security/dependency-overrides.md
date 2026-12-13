@@ -1,10 +1,10 @@
 ---
-version: 17
-lastUpdated: 2026-12-08T06:56:22.854Z
+version: 20
+lastUpdated: 2026-12-13T06:11:38.320Z
 sourceLang: en
-contentHash: 259a65f549efd963
-codeVerified: 2026-12-08T06:56:22.854Z
-codeVerifiedHash: 259a65f549efd963
+contentHash: 711425ec20d4c9b1
+codeVerified: 2026-12-13T06:11:38.320Z
+codeVerifiedHash: 711425ec20d4c9b1
 codeVerifiedClaims: 8
 ---
 
@@ -15,8 +15,8 @@ This document tracks every `overrides` pin, `patchedDependencies` patch, and
 can be safely removed.
 
 **All three are declared twice, on purpose.** pnpm 9 — the pinned version — reads them
-from the `pnpm` key in root [`package.json`](../../../package.json). pnpm 10+ reads them
-from [`pnpm-workspace.yaml`](../../../pnpm-workspace.yaml) instead, warning once about
+from the `pnpm` key in root [`package.json`](https://github.com/khuepm/lumibase/blob/main/package.json). pnpm 10+ reads them
+from [`pnpm-workspace.yaml`](https://github.com/khuepm/lumibase/blob/main/pnpm-workspace.yaml) instead, warning once about
 the `package.json` key before ignoring it. Keeping both means a future pnpm bump does not
 silently drop the security overrides, the `gray-matter` patch, or the audit ignore
 (#295). `pnpm settings:check` fails CI when the two copies drift; when pnpm 9 support
@@ -34,11 +34,11 @@ ends, delete the `pnpm` key from `package.json` and that script with it.
   workspace, including transitive dependencies that requested a different (often
   vulnerable) range.
 - **`patchedDependencies`** apply a local source patch to an installed package.
-  Patches live in [`patches/`](../../../patches/) and are referenced by exact version.
+  Patches live in [`patches/`](https://github.com/khuepm/lumibase/tree/main/patches) and are referenced by exact version.
   Regenerate with `pnpm patch <pkg>@<version>` → edit → `pnpm patch-commit <dir>`.
 - **`auditConfig.ignoreGhsas`** excludes a specific advisory from the
   `pnpm audit --prod --audit-level high` gate in
-  [`ci.yml`](../../../.github/workflows/ci.yml). Use this **only** when the advisory is
+  [`ci.yml`](https://github.com/khuepm/lumibase/blob/main/.github/workflows/ci.yml). Use this **only** when the advisory is
   structurally inapplicable to how we consume the package and no patched version is
   installable — never to silence a real risk. Every entry needs a row below.
 
@@ -64,7 +64,7 @@ still agree.
 | `brace-expansion@5` | `^5.0.8` | [GHSA-mh99-v99m-4gvg](https://github.com/advisories/GHSA-mh99-v99m-4gvg) — DoS via unbounded expansion length causing an OOM process crash (high), patched in `5.0.8`. **Dev-only** — reached through `minimatch@10` from `glob`, `eslint`, `@typescript-eslint/typescript-estree`. Natural drift already lifted most of the tree to `5.0.9`, but `minimatch@10.2.5` still pinned a `5.0.7` copy; this floor removes that straggler. | Same as the `@1` row. |
 | `cross-spawn@7` | `^7.1.2` | [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) — command injection on Windows when spawning batch files (critical), affecting `>=7.0.0 <7.1.0`. **Prod path:** `@modelcontextprotocol/sdk` (stdio transport of `packages/mcp-server`), which declares `^7.0.5`; also dev-only through `eslint`. Scoped to `@7`. | `@modelcontextprotocol/sdk` declares `cross-spawn >=7.1.0`. Verify with `pnpm why -r cross-spawn`. |
 | `glob@13` | `^14.0.6` | [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) — an aborted `AbortSignal` does not stop filesystem traversal after a timeout (moderate), affecting `>=9.0.0 <=14.0.1` with **no 13.x backport**. **Dev-only** — reached through `apps/storybook > @storybook/react-vite > @joshwooding/vite-plugin-react-docgen-typescript@0.7.0`, which declares `^13`. Scoped to `@13` so other glob majors resolve on their own. Verified with a full `storybook build`. | `@joshwooding/vite-plugin-react-docgen-typescript` declares `glob >=14.0.2`. Verify with `pnpm why -r glob`. |
-| `minimatch@10` | `^11.0.9` | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) — DoS through globparts amplification (moderate), affecting `>=7.0.0 <11.0.1` with **no 10.x backport**. **Dev-only** — reached through `@typescript-eslint/typescript-estree@8.72.2` (ESLint in `apps/consumer` via `eslint-config-next`). Scoped to `@10`, so `minimatch@3` (ESLint plugins, below the affected range) and `@5` are left alone. Verified with `apps/consumer` lint. | `@typescript-eslint/typescript-estree` declares `minimatch >=11.0.1`. Verify with `pnpm why -r minimatch`. |
+| `minimatch@10` | `^11.0.10` | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) — DoS through globparts amplification (moderate), affecting `>=7.0.0 <11.0.1` with **no 10.x backport**. The floor is `11.0.10` rather than `11.0.1` because of [GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w) — a `__proto__` key bypasses the cache-key weighting of the shared matcher cache, affecting `>=11.0.6 <11.0.10`. **Dev-only** — reached through `@typescript-eslint/typescript-estree@8.72.2` (ESLint in `apps/consumer` via `eslint-config-next`). Scoped to `@10`, so `minimatch@3` (ESLint plugins, below the affected range) and `@5` are left alone. Verified with `apps/consumer` lint. | `@typescript-eslint/typescript-estree` declares `minimatch >=11.0.1`. Verify with `pnpm why -r minimatch`. |
 | `proxy-addr` | `^2.0.8` | [GHSA-jqcg-44mw-7w3h](https://github.com/advisories/GHSA-jqcg-44mw-7w3h) (critical), unpatched below `2.0.8`. Reached through `packages/mcp-server` → `@modelcontextprotocol/sdk` → `express@5.2.1`, which declares `^2.0.7`. | `express` requires `proxy-addr >=2.0.8`. Verify with `pnpm why -r proxy-addr`. |
 | `source-map-js` | `^1.2.2` | [GHSA-68fv-2mgg-jv7q](https://github.com/advisories/GHSA-68fv-2mgg-jv7q) (high), unpatched below `1.2.2`. Reached through `postcss` (`next`, `vite`) and `css-tree` (`jsdom`). | `postcss` and `css-tree` require `>=1.2.2`. |
 | `@graphql-tools/utils@11` | `^12.0.3` | [GHSA-7mx3-vvmw-hjmv](https://github.com/advisories/GHSA-7mx3-vvmw-hjmv) — prototype pollution in `mergeDeep` (high), affecting `<=12.0.0` with **no 11.x backport**. `graphql-yoga@5.24` (used by `apps/cms`) still declares `^11.2.0`, so this lifts that copy across a major. Scoped to the `@11` selector so 12.x consumers resolve on their own. Verified by the CMS GraphQL tests plus a `createYoga` smoke run (variables, masked errors, validation, introspection). | `graphql-yoga` declares `@graphql-tools/utils >=12.0.1`. |
@@ -94,7 +94,7 @@ neither:
 - **No actions to execute.** The advisory's impact is *action execution*; the docs viewer
   is read-only and defines no route `action`, `Form`, `useFetcher`, or `useSubmit`.
 - **No server at runtime.** `pnpm build` renders to static HTML and then deletes the SSR
-  bundle (`&& rm -rf dist-ssr` in [`apps/docs/package.json`](../../../apps/docs/package.json)),
+  bundle (`&& rm -rf dist-ssr` in [`apps/docs/package.json`](https://github.com/khuepm/lumibase/blob/main/apps/docs/package.json)),
   so the deployed artifact has no request-handling surface for CSRF to target.
 
 **Why it can't simply be upgraded.** The advisory's patched range is `>=8.3.0`, and
@@ -144,23 +144,9 @@ hand-crafted pattern, not a production DoS.
 **Revisit when** nothing resolves `minimatch@3` any more, or upstream backports the length
 cap to a `1.1.17`.
 
-### `glib` 0.18.5 (Rust / Tauri) — GHSA-wrw7-89jp-8q8g
-
-`apps/shell/src-tauri/Cargo.lock` pins `glib@0.18.5`; the advisory (moderate,
-unsoundness in the `Iterator`/`DoubleEndedIterator` impls for `glib::VariantStrIter`)
-wants `>=0.20.0`. `glib` is not a direct dependency — it arrives through the GTK stack
-(`gtk`, `gdk`, `gdkx11`, `gdk-pixbuf`, `atk`, `pango`, `cairo-rs`, `gio`, `soup3`,
-`webkit2gtk`, `javascriptcore-rs`, `libappindicator`), all of which pin `0.18.x`. `cargo
-update -p glib` therefore cannot cross the minor, and this stack is **compiled only into
-Linux builds** — the macOS (WebKit) and Windows (WebView2) targets never link it. Nothing
-in `apps/shell` constructs a `VariantStrIter`.
-
-**Revisit when** Tauri 2's Linux backend moves to the `glib` 0.20 / `gtk` 0.19+ generation.
-Check with `cargo tree -i glib` after a `tauri` bump.
-
 ## Patches registry
 
-### `gray-matter@4.0.3` → [`patches/gray-matter@4.0.3.patch`](../../../patches/gray-matter@4.0.3.patch)
+### `gray-matter@4.0.3` → [`patches/gray-matter@4.0.3.patch`](https://github.com/khuepm/lumibase/blob/main/patches/gray-matter@4.0.3.patch)
 
 **What it does:** rewrites gray-matter's YAML engine
 (`lib/engines.js`) from the removed `yaml.safeLoad` / `yaml.safeDump` to
@@ -172,7 +158,7 @@ functions were **removed** in js-yaml 4.x (where `load`/`dump` are safe by defau
 where `safeLoad` is a stub that *throws*). Because the `js-yaml@<4.3.2: ^4.3.2` override (above)
 upgrades js-yaml tree-wide to fix [CVE-2026-53550](https://github.com/advisories/GHSA-h67p-54hq-rp68),
 gray-matter would crash at parse time without this patch. gray-matter is used only at
-build/dev time in [`apps/docs`](../../../apps/docs/src/plugins/vite-plugin-docs-loader.ts)
+build/dev time in [`apps/docs`](https://github.com/khuepm/lumibase/blob/main/apps/docs/src/plugins/vite-plugin-docs-loader.ts)
 to parse trusted, repo-owned Markdown front matter.
 
 **Remove when:** `gray-matter` publishes a release compatible with js-yaml `>=4.2.0`
@@ -197,14 +183,14 @@ that window was false, and no gate said so.
 
 `pnpm settings:check` cannot catch this class: the two override copies agreed
 with each other perfectly: they were only both wrong relative to the manifests.
-So [`scripts/check-override-drift.mjs`](../../../scripts/check-override-drift.mjs)
+So [`scripts/check-override-drift.mjs`](https://github.com/khuepm/lumibase/blob/main/scripts/check-override-drift.mjs)
 fails CI when an override range does not intersect a range some workspace
 package declares directly. Overrides with no direct declaration anywhere are
 skipped, because that is the intended use of a security override.
 
 The guard is dependency-free for the same reason the parity script is: a check
 on install settings must not itself depend on a successful install. Its range
-logic is covered by [`scripts/__tests__/check-override-drift.test.mjs`](../../../scripts/__tests__/check-override-drift.test.mjs)
+logic is covered by [`scripts/__tests__/check-override-drift.test.mjs`](https://github.com/khuepm/lumibase/blob/main/scripts/__tests__/check-override-drift.test.mjs)
 (`pnpm scripts:test`), including the vite case, so the guard cannot silently
 degrade into one that always passes.
 

@@ -16,13 +16,25 @@
 // Types
 // ---------------------------------------------------------------------------
 
+/**
+ * Retrieval models embed a query and a document differently (ADR-016).
+ * Providers that make no such distinction ignore it.
+ */
+export type EmbeddingInputType = 'query' | 'document';
+
+export interface EmbedOptions {
+  inputType?: EmbeddingInputType;
+}
+
 export interface EmbeddingProvider {
   /** Generate embeddings for an array of texts. */
-  embed(texts: string[]): Promise<number[][]>;
+  embed(texts: string[], options?: EmbedOptions): Promise<number[][]>;
   /** Dimension of the output vectors. */
   dimensions: number;
   /** Model id the vectors came from; store it next to every vector. */
   model: string;
+  /** Input tokens the provider reported for its last call; absent when it reports none. */
+  readonly lastUsageTokens?: number;
 }
 
 /**
@@ -55,6 +67,16 @@ export function assertEmbeddings(
 }
 
 export interface EmbeddingProviderEnv {
+  /**
+   * Embedding provider, configured separately from generation (ADR-016).
+   * `none` disables embeddings. Unset keeps the pre-ADR-016 selection from
+   * `LLM_PROVIDER`.
+   */
+  EMBEDDING_PROVIDER?: string;
+  EMBEDDING_MODEL?: string;
+  /** Output size for providers that support several (Voyage). */
+  EMBEDDING_DIMENSIONS?: string;
+  VOYAGE_API_KEY?: string;
   LLM_PROVIDER?: string;
   LUMIBASE_ENV?: string;
   OPENAI_API_KEY?: string;
@@ -109,6 +131,8 @@ export const OPENAI_EMBEDDING_DIMENSIONS: Readonly<Record<string, number>> = {
 export class OpenAIEmbeddingProvider implements EmbeddingProvider {
   readonly dimensions: number;
   readonly model: string;
+  /** Tokens reported by the last call (`usage.prompt_tokens`), for usage reporting and the budget. */
+  lastUsageTokens = 0;
   private readonly apiKey: string;
 
   constructor(apiKey: string, model = 'text-embedding-3-small') {
@@ -144,7 +168,9 @@ export class OpenAIEmbeddingProvider implements EmbeddingProvider {
 
     const data = (await res.json()) as {
       data: Array<{ embedding: number[]; index: number }>;
+      usage?: { prompt_tokens?: number; total_tokens?: number };
     };
+    this.lastUsageTokens = Number(data?.usage?.prompt_tokens ?? data?.usage?.total_tokens) || 0;
 
     // Sort by index to maintain order
     const vectors = Array.isArray(data?.data)
@@ -203,6 +229,70 @@ export class WorkersAIEmbeddingProvider implements EmbeddingProvider {
 }
 
 // ---------------------------------------------------------------------------
+// Voyage AI Embedding Provider (ADR-016, R04)
+// ---------------------------------------------------------------------------
+
+export const VOYAGE_API_BASE = 'https://api.voyageai.com/v1';
+export const VOYAGE_DEFAULT_EMBEDDING_MODEL = 'voyage-4-lite';
+/** Output sizes the Voyage 4 series accepts (`output_dimension`). */
+export const VOYAGE_EMBEDDING_DIMENSIONS: readonly number[] = [256, 512, 1024, 2048];
+
+export interface VoyageEmbeddingOptions {
+  apiKey: string;
+  model?: string;
+  dimensions?: number;
+  /** Test hook. */
+  fetchImpl?: typeof fetch;
+}
+
+export class VoyageEmbeddingProvider implements EmbeddingProvider {
+  readonly dimensions: number;
+  readonly model: string;
+  /** Tokens reported by the last call, for usage reporting. */
+  lastUsageTokens = 0;
+  private readonly apiKey: string;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(opts: VoyageEmbeddingOptions) {
+    const dimensions = opts.dimensions ?? 1024;
+    if (!VOYAGE_EMBEDDING_DIMENSIONS.includes(dimensions)) {
+      throw new Error(`EMBEDDING_MODEL_UNKNOWN: Voyage does not offer ${dimensions}-dimension output`);
+    }
+    this.apiKey = opts.apiKey;
+    this.model = opts.model ?? VOYAGE_DEFAULT_EMBEDDING_MODEL;
+    this.dimensions = dimensions;
+    this.fetchImpl = opts.fetchImpl ?? fetch;
+  }
+
+  async embed(texts: string[], options: EmbedOptions = {}): Promise<number[][]> {
+    if (texts.length === 0) return [];
+    const res = await this.fetchImpl(`${VOYAGE_API_BASE}/embeddings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}` },
+      body: JSON.stringify({
+        input: texts,
+        model: this.model,
+        input_type: options.inputType ?? 'document',
+        output_dimension: this.dimensions,
+      }),
+    });
+    if (!res.ok) {
+      // The body can echo the request; report the status only.
+      throw new Error(`Voyage Embeddings API error ${res.status}`);
+    }
+    const data = (await res.json()) as {
+      data?: Array<{ embedding: number[]; index: number }>;
+      usage?: { total_tokens?: number };
+    };
+    this.lastUsageTokens = Number(data?.usage?.total_tokens) || 0;
+    const vectors = Array.isArray(data?.data)
+      ? [...data.data].sort((a, b) => a.index - b.index).map((d) => d.embedding)
+      : undefined;
+    return assertEmbeddings(vectors, texts.length, this.dimensions, `voyage:${this.model}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Echo Embedding Provider (testing / no-op)
 // ---------------------------------------------------------------------------
 
@@ -236,6 +326,53 @@ function simpleHash(str: string): number {
 
 /** A null provider means this deployment has embeddings disabled. */
 export function createEmbeddingProvider(env: EmbeddingProviderEnv): EmbeddingProvider | null {
+  const explicit = env.EMBEDDING_PROVIDER?.trim();
+  if (explicit) return createExplicitEmbeddingProvider(explicit, env);
+  return createLegacyEmbeddingProvider(env);
+}
+
+function parseDimensions(value: string | undefined): number | undefined {
+  if (!value?.trim()) return undefined;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n <= 0) throw new Error('EMBEDDING_DIMENSIONS must be a positive integer');
+  return n;
+}
+
+/** `EMBEDDING_PROVIDER` set: no fallback to any other provider (ADR-016). */
+function createExplicitEmbeddingProvider(name: string, env: EmbeddingProviderEnv): EmbeddingProvider | null {
+  switch (name) {
+    case 'none':
+      return null;
+    case 'voyage':
+      if (!env.VOYAGE_API_KEY) throw new Error('Embedding configuration requires VOYAGE_API_KEY');
+      return new VoyageEmbeddingProvider({
+        apiKey: env.VOYAGE_API_KEY,
+        ...(env.EMBEDDING_MODEL ? { model: env.EMBEDDING_MODEL } : {}),
+        ...(parseDimensions(env.EMBEDDING_DIMENSIONS) !== undefined
+          ? { dimensions: parseDimensions(env.EMBEDDING_DIMENSIONS)! } : {}),
+      });
+    case 'openai':
+      if (!env.OPENAI_API_KEY) throw new Error('Embedding configuration requires OPENAI_API_KEY');
+      return new OpenAIEmbeddingProvider(env.OPENAI_API_KEY, env.EMBEDDING_MODEL || undefined);
+    case 'workers-ai':
+      if (!env.WORKERS_AI_ACCOUNT_ID || !env.WORKERS_AI_API_TOKEN) {
+        throw new Error('Embedding configuration requires WORKERS_AI_ACCOUNT_ID and WORKERS_AI_API_TOKEN');
+      }
+      return new WorkersAIEmbeddingProvider({
+        accountId: env.WORKERS_AI_ACCOUNT_ID,
+        apiToken: env.WORKERS_AI_API_TOKEN,
+        ...(env.EMBEDDING_MODEL ? { model: env.EMBEDDING_MODEL } : {}),
+      });
+    case 'echo':
+      if (env.LUMIBASE_ENV === 'development' || env.LUMIBASE_ENV === 'test') return new EchoEmbeddingProvider();
+      throw new Error('Echo embeddings require a development or test environment');
+    default:
+      throw new Error('Unsupported embedding provider configuration');
+  }
+}
+
+/** Pre-ADR-016 selection from `LLM_PROVIDER`, kept for existing deployments. */
+function createLegacyEmbeddingProvider(env: EmbeddingProviderEnv): EmbeddingProvider | null {
   switch (env.LLM_PROVIDER) {
     case 'openai':
       if (!env.OPENAI_API_KEY) {

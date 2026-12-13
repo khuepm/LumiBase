@@ -1,52 +1,50 @@
 import { describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
-import { teams, userSites } from '@lumibase/database';
+import { scimTokens, teamMembers, teams, userSites } from '@lumibase/database';
 import type { AppEnv } from '../../env';
 import { scimRouter } from '../scim';
 
 /**
- * #861 sub-bug 2: `POST /Groups` added each member to the site with a
- * target-less `ON CONFLICT DO NOTHING`, which also swallows a strict site's
- * `user_sites_site_identity_unique` violation — the member was silently not
- * added and SCIM answered 201.
- *
- * The fake models Postgres' ON CONFLICT semantics for the strict-site case:
- * with no conflict target every unique violation is swallowed; with the
- * `(user_id, site_id)` target only that index is, so the identity index raises.
+ * `POST /Groups` only groups this site's own users. It used to insert a
+ * `user_sites` row for every `members[].value`, so a site's SCIM token could
+ * put any account id on the instance into its site (and then rewrite that
+ * account's email). A member that is not a user of the site is now refused
+ * with `400 invalidValue` before anything is written, and the group never
+ * creates a site membership.
  */
-
-function identityViolation(): Error {
-  return Object.assign(new Error('Failed query'), {
-    cause: Object.assign(new Error('duplicate key value'), {
-      code: '23505',
-      constraint_name: 'user_sites_site_identity_unique',
-    }),
-  });
-}
 
 interface Recorder {
   teamsCreated: number;
-  membershipsWritten: number;
+  teamMembersWritten: number;
+  siteMembershipsWritten: number;
   committed: boolean;
 }
 
-function fakeDb(rec: Recorder, aliasCollides: boolean) {
-  const token = { id: 'tok_1', siteId: 'site_strict', label: 'okta', expiresAt: null, revokedAt: null };
+/** `siteUsers`: the user ids that are members of the token's site. */
+function fakeDb(rec: Recorder, siteUsers: readonly string[]) {
+  const token = { id: 'tok_1', siteId: 'site_a', label: 'okta', expiresAt: null, revokedAt: null };
+  const select = () => ({
+    from: (table: unknown) => ({
+      where: () => {
+        const rows = table === scimTokens ? [token] : table === userSites ? siteUsers.map((id) => ({ id })) : [];
+        return Object.assign(Promise.resolve(rows), { limit: async () => rows });
+      },
+    }),
+  });
   const insert = (table: unknown) => ({
     values: () => ({
       returning: async () => {
         if (table === teams) rec.teamsCreated += 1;
-        return [{ id: 'team_1', siteId: 'site_strict', name: 'Editors' }];
+        return [{ id: 'team_1', siteId: 'site_a', name: 'Editors' }];
       },
-      onConflictDoNothing: async (config?: { target?: unknown }) => {
-        if (table !== userSites) return;
-        if (aliasCollides && config?.target) throw identityViolation();
-        if (!aliasCollides) rec.membershipsWritten += 1;
+      onConflictDoNothing: async () => {
+        if (table === teamMembers) rec.teamMembersWritten += 1;
+        if (table === userSites) rec.siteMembershipsWritten += 1;
       },
     }),
   });
   const handle = {
-    select: () => ({ from: () => ({ where: () => ({ limit: async () => [token] }) }) }),
+    select,
     update: () => ({ set: () => ({ where: async () => undefined }) }),
     insert,
   };
@@ -60,39 +58,49 @@ function fakeDb(rec: Recorder, aliasCollides: boolean) {
   };
 }
 
-function app(rec: Recorder, aliasCollides: boolean) {
+function app(rec: Recorder, siteUsers: readonly string[]) {
   const a = new Hono<AppEnv>();
   a.use('*', async (c, next) => {
-    c.set('db', fakeDb(rec, aliasCollides) as unknown as AppEnv['Variables']['db']);
+    c.set('db', fakeDb(rec, siteUsers) as unknown as AppEnv['Variables']['db']);
     await next();
   });
   a.route('/', scimRouter);
   return a;
 }
 
-function postGroup(a: Hono<AppEnv>) {
+function postGroup(a: Hono<AppEnv>, members: readonly string[]) {
   return a.request('/Groups', {
     method: 'POST',
     headers: { Authorization: 'Bearer scim-secret', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ displayName: 'Editors', members: [{ value: 'u_alias' }] }),
+    body: JSON.stringify({ displayName: 'Editors', members: members.map((value) => ({ value })) }),
   });
 }
 
-describe('SCIM POST /Groups — strict-site membership (#861)', () => {
-  it('an alias of an existing member on a strict site → 409 uniqueness, nothing committed', async () => {
-    const rec: Recorder = { teamsCreated: 0, membershipsWritten: 0, committed: false };
-    const res = await postGroup(app(rec, true));
-    expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ status: '409', scimType: 'uniqueness' });
-    expect(rec.committed).toBe(false);
+const fresh = (): Recorder => ({ teamsCreated: 0, teamMembersWritten: 0, siteMembershipsWritten: 0, committed: false });
+
+describe('SCIM POST /Groups — members must already be users of the site', () => {
+  it('an account id from outside the site → 400 invalidValue, nothing written', async () => {
+    const rec = fresh();
+    const res = await postGroup(app(rec, ['u_member']), ['u_member', 'u_elsewhere']);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ status: '400', scimType: 'invalidValue' });
+    expect(rec).toEqual(fresh());
   });
 
-  it('a member with no collision is added and the group is created', async () => {
-    const rec: Recorder = { teamsCreated: 0, membershipsWritten: 0, committed: false };
-    const res = await postGroup(app(rec, false));
+  it("the site's own users are grouped and no site membership is created", async () => {
+    const rec = fresh();
+    const res = await postGroup(app(rec, ['u_member']), ['u_member', 'u_member']);
     expect(res.status).toBe(201);
     expect(rec.teamsCreated).toBe(1);
-    expect(rec.membershipsWritten).toBe(1);
+    expect(rec.teamMembersWritten).toBe(1);
+    expect(rec.siteMembershipsWritten).toBe(0);
     expect(rec.committed).toBe(true);
+  });
+
+  it('a group with no members is created', async () => {
+    const rec = fresh();
+    const res = await postGroup(app(rec, []), []);
+    expect(res.status).toBe(201);
+    expect(rec.teamsCreated).toBe(1);
   });
 });

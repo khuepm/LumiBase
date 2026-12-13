@@ -11,12 +11,16 @@
 import type { Context } from 'hono';
 import { and, eq } from 'drizzle-orm';
 import { createRemoteJWKSet } from 'jose';
+import { emitAuthEvent } from '../../services/auth/auth-events';
 import { authExternalIssuers, roles, userSites, users } from '@lumibase/database';
+import { poolColumn, poolForSiteRole } from '../../services/auth/identity-pool';
+import { insertMembershipUnlessRemoved } from '../../services/site-membership-removal';
 import { scopeSite } from '@lumibase/database';
 import type { AppEnv } from '../../env';
 import { AuditLogger } from '../audit/logger';
 import { mcpResourceContext } from '../../middleware/mcp-oauth';
 import { isMcpResourceUri } from '../../services/mcp-oauth';
+import { noteRequestMembers } from '../account-filter/service';
 import { isEmailIdentityConflict } from '../email-identity/service';
 import {
   verifyExternalJwt,
@@ -152,12 +156,17 @@ export async function tryExternalJwt(c: Context<AppEnv>, token: string): Promise
       return [...resolved];
     },
 
-    provisionUser: (draft, roleIds) =>
-      provisionExternalUser(db, siteId, draft, roleIds, {
+    provisionUser: async (draft, roleIds) => {
+      const result = await provisionExternalUser(db, siteId, draft, roleIds, {
         ip: c.get('ip') ?? null,
         userAgent: c.get('userAgent') ?? null,
         requestId: c.get('requestId') ?? null,
-      }),
+      }, (userId) => noteRequestMembers(c, [userId]));
+      if ('userId' in result && result.created) {
+        emitAuthEvent(c, { type: 'user.created', userId: result.userId, method: 'external_issuer' }, siteId);
+      }
+      return result;
+    },
   };
 
   return verifyExternalJwt(token, deps);
@@ -176,6 +185,12 @@ type ProvisionResult = Awaited<ReturnType<VerifierDeps['provisionUser']>>;
  * Resolve (or JIT-create) the account for an external identity and ensure its
  * membership of `siteId`.
  *
+ * Membership is created at most once, with the mapped role. After that it is
+ * the site admins': a later login never rewrites its role, and a membership an
+ * admin removed (recorded in `lumibase_user_site_removals`) is not re-created —
+ * the login is refused with 403 `MEMBERSHIP_REMOVED` until an admin re-adds
+ * the member. An existing account is added to a new site only with JIT on.
+ *
  * Email identity (#794, #861): the JIT insert only absorbs a conflict on
  * `external_id`. An address that is already taken by another account — the
  * same address, or an alias of it under `root` mode — or a membership refused
@@ -191,21 +206,39 @@ export async function provisionExternalUser(
   draft: VerifiedPrincipalDraft,
   roleIds: string[],
   meta: ProvisionAuditMeta,
+  /** Called after a membership this login created has committed. */
+  onMemberCreated?: (userId: string) => Promise<void>,
 ): Promise<ProvisionResult> {
   const primaryRole = roleIds[0] ?? null;
+  // Identity pool of the principal (#1202), decided by the role it maps to,
+  // exactly as an admin invite is: a role with Studio access (or no role) is
+  // staff and lives in the default pool, so the existing staff row is matched
+  // by `external_id` and never duplicated; only a role without Studio access
+  // on a site with its own pool puts the principal in that pool. A pooled
+  // account therefore never holds a Studio-capable membership.
+  const poolId = await poolForSiteRole(db, siteId, primaryRole);
   try {
-    // Match by external_id within active users.
+    // Match by external_id within active users of the pool.
     const [existing] = await db
       .select({ id: users.id, status: users.status })
       .from(users)
-      .where(eq(users.externalId, draft.externalId))
+      .where(and(eq(users.externalId, draft.externalId), eq(users.poolId, poolId)))
       .limit(1);
 
     if (existing) {
       if (existing.status !== 'active') return { error: '401', code: 'USER_INACTIVE' };
-      // Ensure a site membership so PermissionService can resolve the role.
-      await ensureMembership(db, existing.id, siteId, primaryRole);
-      return { userId: existing.id };
+      // The membership belongs to the site's admins once it exists: never
+      // rewrite its role from the token, never re-create one they removed.
+      if (await hasMembership(db, existing.id, siteId)) return { userId: existing.id };
+      if (!draft.issuerConfig.jitProvisioning) return { error: '403', code: 'USER_NOT_PROVISIONED' };
+      if (await ensureMembership(db, existing.id, siteId, primaryRole)) {
+        await onMemberCreated?.(existing.id);
+        return { userId: existing.id };
+      }
+      // Not inserted: either a concurrent login just created it, or the member
+      // was removed by an admin and the removal record blocks re-creation.
+      if (await hasMembership(db, existing.id, siteId)) return { userId: existing.id };
+      return { error: '403', code: 'MEMBERSHIP_REMOVED' };
     }
 
     if (!draft.issuerConfig.jitProvisioning) {
@@ -213,21 +246,34 @@ export async function provisionExternalUser(
     }
 
     // JIT: create the user + membership idempotently, in one transaction.
+    let inserted = false;
     const userId = await db.transaction(async (tx) => {
       const [created] = await tx
         .insert(users)
-        .values({ externalId: draft.externalId, email: draft.email ?? `${draft.externalId}@external`, status: 'active' })
-        .onConflictDoNothing({ target: users.externalId })
+        .values({
+          externalId: draft.externalId,
+          email: draft.email ?? `${draft.externalId}@external`,
+          status: 'active',
+          ...poolColumn(poolId),
+        })
+        // `external_id` is unique per identity pool (migration 0080).
+        .onConflictDoNothing({ target: [users.poolId, users.externalId] })
         .returning({ id: users.id });
       let id = created?.id;
+      inserted = id !== undefined;
       if (!id) {
-        const [row] = await tx.select({ id: users.id }).from(users).where(eq(users.externalId, draft.externalId)).limit(1);
+        const [row] = await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(and(eq(users.externalId, draft.externalId), eq(users.poolId, poolId)))
+          .limit(1);
         id = row?.id;
       }
       if (id) await ensureMembership(tx, id, siteId, primaryRole);
       return id;
     });
     if (!userId) return { error: '401', code: 'PROVISION_FAILED' };
+    await onMemberCreated?.(userId);
 
     await new AuditLogger({ db, siteId }).write({
       event: 'external_user_provisioned',
@@ -237,24 +283,30 @@ export async function provisionExternalUser(
       requestId: meta.requestId,
       metadata: { externalId: draft.externalId, issuer: draft.issuerConfig.issuer, roleIds } as Record<string, unknown>,
     });
-    return { userId };
+    return { userId, ...(inserted ? { created: true } : {}) };
   } catch (err) {
     if (isEmailIdentityConflict(err)) return { error: '403', code: 'EMAIL_IDENTITY_CONFLICT' };
     throw err;
   }
 }
 
-type MembershipWriter = Pick<AppEnv['Variables']['db'], 'insert'>;
+type MembershipDb = Pick<AppEnv['Variables']['db'], 'select' | 'execute'>;
 
-/** Idempotently ensure (userId, siteId) membership with the resolved role. */
-async function ensureMembership(
-  db: MembershipWriter,
+async function hasMembership(db: MembershipDb, userId: string, siteId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ userId: userSites.userId })
+    .from(userSites)
+    .where(and(eq(userSites.siteId, siteId), eq(userSites.userId, userId)))
+    .limit(1);
+  return Boolean(row);
+}
+
+/** JIT membership: created once, never re-created after an admin removal. */
+function ensureMembership(
+  db: MembershipDb,
   userId: string,
   siteId: string,
   roleId: string | null,
-): Promise<void> {
-  await db
-    .insert(userSites)
-    .values({ userId, siteId, roleId })
-    .onConflictDoUpdate({ target: [userSites.userId, userSites.siteId], set: { roleId } });
+): Promise<boolean> {
+  return insertMembershipUnlessRemoved(db, userId, siteId, roleId);
 }

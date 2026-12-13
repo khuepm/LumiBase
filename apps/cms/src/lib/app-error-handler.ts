@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 import { z } from 'zod';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import type { AppEnv } from '../env';
+import { databaseUnavailableResponse, isDatabaseUnavailableError } from '../middleware/db-routing';
 import { captureOpsError } from '../modules/ops/capture';
 
 type ValidationError = { code: 'VALIDATION'; message: string };
@@ -54,6 +55,11 @@ export function appErrorHandler(err: Error, c: Context<AppEnv>): Response {
   const validation = clientValidationErrors(err, c.req.method);
   if (validation) {
     return c.json({ errors: validation }, 400);
+  }
+  // A site whose database could not be chosen (#1110): 503, and no capture
+  // row — that write would land on the default database.
+  if (isDatabaseUnavailableError(err)) {
+    return databaseUnavailableResponse(c);
   }
   const requestId = c.get('requestId');
   console.error('[lumibase-cms] unhandled error', { requestId, err: formatSafeError(err) });

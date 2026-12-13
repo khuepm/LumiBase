@@ -28,6 +28,13 @@ const PUBLIC_AUTH_PATHS = new Set([
   '/api/v1/auth/verify-totp',
   '/api/v1/auth/passkey/options',
   '/api/v1/auth/passkey/verify',
+  // Frontend email codes and sign-in links (#145).
+  '/api/v1/auth/email-otp/send',
+  '/api/v1/auth/verify-email-otp',
+  '/api/v1/auth/otp/request',
+  '/api/v1/auth/otp/verify',
+  '/api/v1/auth/magic-link/request',
+  '/api/v1/auth/magic-link/verify',
 ]);
 
 export const STUDIO_ACCESS_PATH_PREFIXES = [
@@ -217,7 +224,7 @@ async function resolveAccessBundle(
       siteId: c.get('siteId'),
       roleId: auth.roleId ?? null,
       user: { id: auth.userId ?? null, email: auth.email ?? null, roles: auth.roles ?? [], ...(auth.raw ?? {}) },
-      ip: c.get('ip') ?? c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
+      ip: c.get('ip') ?? null,
       headers: collectHeaders(c.req.raw.headers),
       apiKey: auth.apiKey ?? null,
     },

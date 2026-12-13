@@ -16,13 +16,44 @@ export interface S3StorageConfig {
   accessKeyId: string;
   secretAccessKey: string;
   bucket: string;
+  /** SigV4 signing region. Defaults to `us-east-1` (MinIO, R2). */
   region?: string;
+  /**
+   * Path-style addressing (`endpoint/bucket/key`). Defaults to `true`, which
+   * MinIO needs; set `false` for providers that require virtual-hosted style.
+   */
+  forcePathStyle?: boolean;
+}
+
+export const DEFAULT_S3_REGION = 'us-east-1';
+
+const FALSE_VALUES = new Set(['false', '0', 'no', 'off']);
+
+/**
+ * Builds the S3 storage config from the Docker runtime's environment.
+ *
+ * `S3_REGION` must match what the provider verifies in the SigV4 signature
+ * (e.g. `us-phoenix-1` for OCI Object Storage, the bucket's region on AWS S3).
+ * `S3_FORCE_PATH_STYLE` is on unless set to false/0/no/off.
+ */
+export function s3StorageConfigFromEnv(env: Record<string, unknown>): S3StorageConfig {
+  const region = typeof env.S3_REGION === 'string' ? env.S3_REGION.trim() : '';
+  const pathStyle = typeof env.S3_FORCE_PATH_STYLE === 'string' ? env.S3_FORCE_PATH_STYLE.trim().toLowerCase() : '';
+  return {
+    endpoint: (env.S3_ENDPOINT as string) || 'http://localhost:9000',
+    accessKeyId: (env.S3_ACCESS_KEY as string) || '',
+    secretAccessKey: (env.S3_SECRET_KEY as string) || '',
+    bucket: (env.S3_BUCKET as string) || 'lumibase-media',
+    region: region || DEFAULT_S3_REGION,
+    forcePathStyle: !FALSE_VALUES.has(pathStyle),
+  };
 }
 
 /**
- * S3/MinIO-backed StorageProvider implementation for Docker environments.
+ * S3-compatible StorageProvider implementation for Docker environments
+ * (MinIO, Cloudflare R2, OCI Object Storage, AWS S3).
  *
- * Uses @aws-sdk/client-s3 with forcePathStyle enabled for MinIO compatibility.
+ * Uses @aws-sdk/client-s3; path-style addressing is on by default for MinIO.
  */
 export class S3StorageProvider implements StorageProvider {
   private client: S3Client;
@@ -32,12 +63,12 @@ export class S3StorageProvider implements StorageProvider {
     this.bucket = config.bucket;
     this.client = new S3Client({
       endpoint: config.endpoint,
-      region: config.region ?? 'us-east-1',
+      region: config.region || DEFAULT_S3_REGION,
       credentials: {
         accessKeyId: config.accessKeyId,
         secretAccessKey: config.secretAccessKey,
       },
-      forcePathStyle: true,
+      forcePathStyle: config.forcePathStyle ?? true,
     });
   }
 

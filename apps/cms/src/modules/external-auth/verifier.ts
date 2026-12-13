@@ -64,7 +64,7 @@ export interface VerifierDeps {
    * site membership with `roleIds`. Returns the internal user id, or null if
    * the user is not provisioned and JIT is off / the user is inactive.
    */
-  provisionUser: (draft: VerifiedPrincipalDraft, roleIds: string[]) => Promise<{ userId: string } | { error: '401' | '403'; code: string }>;
+  provisionUser: (draft: VerifiedPrincipalDraft, roleIds: string[]) => Promise<{ userId: string; created?: boolean } | { error: '401' | '403'; code: string }>;
   /** The request's resolved siteId (for the multi-tenant gate). */
   requestSiteId: string;
   /**
@@ -87,7 +87,7 @@ const FORBIDDEN_ALGS = new Set(['none', 'HS256', 'HS384', 'HS512']);
  *  - `MAX_ROLE_CLAIMS` caps how many role strings the mapper/DB resolver walks,
  *    so a token carrying thousands of roles can't amplify into a large query.
  */
-const MAX_TOKEN_CHARS = 8192;
+export const MAX_TOKEN_CHARS = 8192;
 const MAX_ROLE_CLAIMS = 50;
 
 /** Read a (possibly dotted) claim path from the payload. */

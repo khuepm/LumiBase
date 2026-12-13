@@ -1,10 +1,10 @@
 ---
 title: Tutorials
-version: 3
-lastUpdated: 2026-11-19T09:00:27.639Z
+version: 4
+lastUpdated: 2026-12-04T05:46:13.653Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 739848d92528082c
+sourceHash: b79e407dfb46d743
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -59,7 +59,7 @@ giả định kiến thức LumiBase trước đó và liệt kê điều kiện
   cùng**) và đúng các contract nó dựa vào. Đối chiếu phiên bản LumiBase của bạn với dòng
   trên cùng phù hợp.
 - Khi một release phá vỡ contract, ta bump bảng của riêng tutorial đó và verify lại — được
-  ép buộc bởi [Definition of Done](../../../.kiro/steering/definition-of-done.md) §5
+  ép buộc bởi [Definition of Done](https://github.com/khuepm/lumibase/blob/main/.kiro/steering/definition-of-done.md) §5
   (Tutorial impact). Ta **không** tạo bản sao mới theo từng version.
 
 > Muốn khởi tạo dự án LumiBase mới từ đầu? Xem [Getting Started](../getting-started.md).

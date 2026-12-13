@@ -156,7 +156,7 @@ export const withAdminChangeAudit = (): MiddlewareHandler<AppEnv> => async (c, n
     new AuditLogger({ db, siteId }).write({
       event: ADMIN_CHANGE_EVENT,
       actorEmail: auth?.email ?? null,
-      ip: c.get('ip') ?? c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
+      ip: c.get('ip') ?? null,
       userAgent: c.get('userAgent') ?? c.req.header('user-agent') ?? null,
       requestId: c.get('requestId') ?? null,
       metadata: {

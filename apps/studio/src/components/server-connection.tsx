@@ -36,7 +36,7 @@ import { useOnReconnect } from '@/lib/online';
  * A server that has not run setup yet skips this step and opens the wizard.
  *
  * The address is validated against the CMS `/health` endpoint (contract C7,
- * `apps/shell/README.md`) and must answer with a LumiBase health document — a
+ * `apps/studio/NATIVE_HOST_CONTRACT.md`) and must answer with a LumiBase health document — a
  * login wall or an unrelated site is reported as such instead of being
  * accepted. Only on "Continue" is the origin persisted as the runtime
  * API-base override (`lib/api-base.ts`).

@@ -1,10 +1,12 @@
 import { flows, flowRuns, type Database } from '@lumibase/database';
 import type { CacheProvider, KeyProvider, QueueProvider } from '@lumibase/runtime';
+import type { AuthEvent, AuthEventType } from '@lumibase/contracts/platform';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq } from 'drizzle-orm';
 import { runFlow, type FlowGraph } from './flow-service';
 import { queueAccepts } from './queue-routing';
 import { isEnvironmentSite } from './environments/isolation';
+import { jobDbFor } from '../platform/database';
 
 /**
  * Flow event trigger (visual-flow-builder Req 1).
@@ -43,6 +45,12 @@ interface EventTriggerOptions {
   collection?: string | string[];
   /** Action(s) to match; missing/empty = every action. */
   action?: string | string[];
+  /**
+   * Auth event type(s), e.g. `user.created`. A flow that sets this runs on
+   * those auth events only, never on item mutations; a flow that does not set
+   * it never runs on an auth event.
+   */
+  authEvent?: string | string[];
 }
 
 function asList(v: string | string[] | undefined): string[] {
@@ -51,6 +59,7 @@ function asList(v: string | string[] | undefined): string[] {
 }
 
 function triggerMatches(options: EventTriggerOptions, collection: string, action: ItemEventAction): boolean {
+  if (asList(options.authEvent).length > 0) return false;
   const collections = asList(options.collection);
   const actions = asList(options.action);
   return (
@@ -114,6 +123,39 @@ export async function dispatchItemEvent(deps: FlowDispatchDeps, event: ItemEvent
   }
 }
 
+/** Active event-triggered flows of this site that name this auth event. */
+export async function findActiveAuthEventFlows(db: Database, siteId: string, type: AuthEventType) {
+  const rows = await db
+    .select()
+    .from(flows)
+    .where(and(eq(flows.siteId, siteId), eq(flows.status, 'active'), eq(flows.triggerType, 'event')));
+  return rows.filter((f) => asList(((f.triggerOptions ?? {}) as EventTriggerOptions).authEvent).includes(type));
+}
+
+/**
+ * Enqueue one `flow:event` job per flow triggered by an auth event. The run
+ * sees it as `{ event: { type, userId, … } }`. Never throws.
+ */
+export async function dispatchAuthEvent(deps: FlowDispatchDeps, event: AuthEvent): Promise<void> {
+  const queue = deps.queue;
+  if (!queueAccepts(queue, FLOW_EVENTS_QUEUE)) return;
+  try {
+    if (await isEnvironmentSite(deps.db, deps.siteId)) return;
+    const matched = await findActiveAuthEventFlows(deps.db, deps.siteId, event.type);
+    await Promise.allSettled(
+      matched.map((flow) =>
+        queue.enqueue<FlowEventJob>(FLOW_EVENTS_QUEUE, 'flow:event', {
+          siteId: deps.siteId,
+          flowId: flow.id,
+          input: { event },
+        }),
+      ),
+    );
+  } catch (err) {
+    console.error('[flow-dispatch] auth event dispatch failed', { type: event.type, err: formatSafeError(err) });
+  }
+}
+
 /**
  * Execute one enqueued flow job: re-check the flow is still active (it may
  * have been deactivated between enqueue and consume), record the run, execute,
@@ -169,13 +211,13 @@ export interface FlowEventWorkerDeps {
 
 /** Registers the flow-events consumer on a long-lived runtime (Docker/Node). */
 export function registerFlowEventWorker(deps: FlowEventWorkerDeps): void {
-  const { db, queue, keys, cache, env } = deps;
+  const { queue, keys, cache, env } = deps;
   if (!queue) return;
 
   queue.process<FlowEventJob>(FLOW_EVENTS_QUEUE, async (job) => {
     try {
       if (job.name === 'flow:event' || job.name === 'flow:scheduled') {
-        await processFlowEventJob(db, job.data, keys, { cache, processEnv: env });
+        await processFlowEventJob(await jobDbFor(deps.db, job.data.siteId), job.data, keys, { cache, processEnv: env });
       }
     } catch (err) {
       // A failed flow run must not crash the worker; the queue applies its

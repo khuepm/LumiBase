@@ -1,11 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 import { KeyRound, Loader2 } from 'lucide-react';
 import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
 import { getActiveSite, getActiveToken } from '@/lib/api';
 import { getApiBaseUrl } from '@/lib/api-base';
 import { createPasskey, passkeyErrorMessage, passkeysSupported } from '@/lib/passkeys';
 import { SESSIONS_QUERY_KEY } from './sessions-section';
+import { LeaveGuard } from './leave-guard';
+import { MissingRecoveryCodes, RecoveryCodesPanel, WaitNotice } from './recovery-codes';
+import {
+  clearRecoveryCodesUnsaved,
+  markRecoveryCodesUnsaved,
+  recoveryCodesUnsaved,
+} from './recovery-codes-unsaved';
+import { useSecurityT } from './security-i18n';
 import {
   adoptUpgradedSession,
   isTfaVerificationRequired,
@@ -85,6 +93,12 @@ export function PasskeysSection() {
   const [removing, setRemoving] = useState<{ id: string; password: string } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [reverify, setReverify] = useState(false);
+  // The browser prompt is done and the passkey is being stored (#1191).
+  const [saving, setSaving] = useState(false);
+  const [codesUnsaved, setCodesUnsaved] = useState(() => recoveryCodesUnsaved('passkey'));
+  const [regenerating, setRegenerating] = useState(false);
+  const submitting = useRef(false);
+  const t = useSecurityT();
 
   const query = useQuery({ queryKey: PASSKEYS_QUERY_KEY, queryFn: fetchPasskeys });
 
@@ -111,20 +125,37 @@ export function PasskeysSection() {
       } catch (err) {
         throw new Error(passkeyErrorMessage(err, 'Passkey setup failed.'));
       }
-      const res = await fetch(url('/api/v1/me/passkeys'), {
-        method: 'POST',
-        headers: headers(),
-        body: JSON.stringify({ ceremonyId: data.ceremonyId, response, ...(name.trim() ? { name: name.trim() } : {}) }),
-      });
+      // A passkey on an account without TOTP or unused codes comes back with
+      // one-time recovery codes: from here on they could be minted unseen.
+      const mintsCodes = !query.data?.totpEnabled && (query.data?.recoveryCodesRemaining ?? 0) === 0;
+      if (mintsCodes) markRecoveryCodesUnsaved('passkey');
+      setSaving(true);
+      let res: Response;
+      try {
+        res = await fetch(url('/api/v1/me/passkeys'), {
+          method: 'POST',
+          headers: headers(),
+          body: JSON.stringify({ ceremonyId: data.ceremonyId, response, ...(name.trim() ? { name: name.trim() } : {}) }),
+        });
+      } catch {
+        // Maybe stored, maybe not: the list says, and the reminder stays set.
+        refresh();
+        if (mintsCodes) setCodesUnsaved(true);
+        throw new Error(t('errors.network'));
+      }
+      if (!res.ok) clearRecoveryCodesUnsaved('passkey');
       await throwIfTfaRequired(res);
       if (!res.ok) throw new Error(await errorMessage(res, 'Passkey setup failed.'));
-      return ((await res.json()) as { data: { recoveryCodes: string[] | null; session?: UpgradedSession | null } }).data;
+      const result = ((await res.json()) as { data: { recoveryCodes: string[] | null; session?: UpgradedSession | null } }).data;
+      if (!result.recoveryCodes?.length) clearRecoveryCodesUnsaved('passkey');
+      return result;
     },
     onSuccess: (data) => {
       // A first factor upgrades this session to TFA-verified (#1048).
       adoptUpgradedSession(data.session);
       setReverify(false);
       setRecoveryCodes(data.recoveryCodes);
+      setCodesUnsaved((data.recoveryCodes?.length ?? 0) > 0);
       setPassword('');
       setName('');
       setAdding(false);
@@ -141,7 +172,44 @@ export function PasskeysSection() {
       }
       setMessage(err.message);
     },
+    onSettled: () => {
+      setSaving(false);
+      submitting.current = false;
+    },
   });
+
+  const recoveryCodesSettled = () => {
+    clearRecoveryCodesUnsaved('passkey');
+    setCodesUnsaved(false);
+    setRecoveryCodes(null);
+  };
+
+  const regenerateCodes = async ({ password: stepUp }: { password: string }) => {
+    let res: Response;
+    try {
+      res = await fetch(url('/api/v1/me/passkeys/recovery-codes'), {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({ password: stepUp }),
+      });
+    } catch {
+      throw new Error(t('errors.network'));
+    }
+    const body = (await res.json().catch(() => null)) as
+      | { data?: { recoveryCodes?: string[] }; errors?: { code?: string; message?: string }[] }
+      | null;
+    if (res.ok && body?.data?.recoveryCodes) return body.data.recoveryCodes;
+    const error = body?.errors?.[0];
+    if (error?.code === 'PASSKEY_SESSION_REQUIRED') throw new Error(t('errors.PASSKEY_SESSION_REQUIRED'));
+    throw new Error(error?.message ?? t('errors.regenerateFailed'));
+  };
+
+  const submitAdd = (e: FormEvent) => {
+    e.preventDefault();
+    if (submitting.current || password.length === 0) return;
+    submitting.current = true;
+    addMutation.mutate();
+  };
 
   const renameMutation = useMutation({
     mutationFn: async (input: { id: string; name: string }) => {
@@ -183,13 +251,20 @@ export function PasskeysSection() {
   });
 
   const showingRecoveryCodes = (recoveryCodes?.length ?? 0) > 0;
-  useHoldTfaRedirect(addMutation.isPending || showingRecoveryCodes);
+  useHoldTfaRedirect(addMutation.isPending || regenerating || showingRecoveryCodes);
 
   const rows = query.data?.passkeys ?? [];
   const canAdd = supported && query.data?.available !== false;
 
   return (
     <section className="space-y-3 rounded-md border border-border bg-background p-4">
+      <LeaveGuard
+        active={saving || regenerating || showingRecoveryCodes}
+        title={saving ? t('passkeys.leaveTitle') : t('leave.codesTitle')}
+        body={saving ? t('passkeys.leaveBody') : t('leave.codesBody')}
+        stay={t('leave.stay')}
+        leave={t('leave.leave')}
+      />
       <h2 className="flex items-center gap-2 font-medium">
         <KeyRound className="h-4 w-4" aria-hidden="true" />
         Passkeys
@@ -298,21 +373,18 @@ export function PasskeysSection() {
       ) : null}
 
       {recoveryCodes?.length ? (
-        <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-800 dark:bg-amber-950/30">
-          <p className="font-medium">Save these recovery codes — shown once. They let you in if you lose your passkey.</p>
-          <ul className="space-y-1 font-mono text-xs">
-            {recoveryCodes.map((c) => (
-              <li key={c}>{c}</li>
-            ))}
-          </ul>
-          <button
-            type="button"
-            onClick={() => setRecoveryCodes(null)}
-            className="rounded-md border border-amber-400 px-3 py-1 text-xs font-medium dark:border-amber-700"
-          >
-            I have saved these codes
-          </button>
-        </div>
+        <RecoveryCodesPanel codes={recoveryCodes} title={t('passkeys.codesTitle')} onSaved={recoveryCodesSettled} />
+      ) : codesUnsaved && rows.length > 0 ? (
+        <MissingRecoveryCodes
+          factor="passkey"
+          regenerate={regenerateCodes}
+          onPendingChange={setRegenerating}
+          onCodes={(codes) => {
+            setRecoveryCodes(codes);
+            refresh();
+          }}
+          onDismiss={recoveryCodesSettled}
+        />
       ) : null}
 
       {!canAdd ? (
@@ -333,15 +405,16 @@ export function PasskeysSection() {
           Add a passkey
         </button>
       ) : (
-        <div className="space-y-3">
+        <form className="space-y-3" aria-busy={addMutation.isPending} onSubmit={submitAdd}>
           <label htmlFor={nameId} className="block text-sm font-medium">Name (optional)</label>
           <input
             id={nameId}
             value={name}
             maxLength={64}
             placeholder="e.g. Work laptop"
+            disabled={addMutation.isPending}
             onChange={(e) => setName(e.target.value)}
-            className="block w-full rounded-md border border-border px-3 py-2 text-sm"
+            className="block w-full rounded-md border border-border px-3 py-2 text-sm disabled:opacity-60"
           />
           <label htmlFor={passwordId} className="block text-sm font-medium">Confirm password</label>
           <input
@@ -349,22 +422,23 @@ export function PasskeysSection() {
             type="password"
             autoComplete="current-password"
             value={password}
+            disabled={addMutation.isPending}
             onChange={(e) => setPassword(e.target.value)}
-            className="block w-full rounded-md border border-border px-3 py-2 text-sm"
+            className="block w-full rounded-md border border-border px-3 py-2 text-sm disabled:opacity-60"
           />
+          <WaitNotice active={saving} text={t('passkeys.wait')} />
           <div className="flex gap-2">
             <button
-              type="button"
+              type="submit"
               disabled={addMutation.isPending || password.length === 0}
-              onClick={() => addMutation.mutate()}
               className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60"
             >
               {addMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
-              Continue
+              {saving ? t('passkeys.saving') : 'Continue'}
             </button>
-            <button type="button" className="text-sm" onClick={() => setAdding(false)}>Cancel</button>
+            <button type="button" className="text-sm disabled:opacity-60" disabled={addMutation.isPending} onClick={() => setAdding(false)}>Cancel</button>
           </div>
-        </div>
+        </form>
       )}
     </section>
   );

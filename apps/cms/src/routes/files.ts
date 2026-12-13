@@ -40,7 +40,7 @@ import {
   type UploadTokenPayload,
 } from '../services/files/upload-token';
 import { claimPrincipal, uploadClaimsFor } from '../services/files/upload-claims';
-import { systemDbFor } from '../middleware/db';
+import { systemDbForSite } from '../middleware/db';
 import { nanoid } from 'nanoid';
 
 export { filesKeyPrefix, isSiteStorageKey };
@@ -322,8 +322,9 @@ filesRouter.put('/upload/:key', async (c) => {
   // One upload at a time, and none once the key is registered (#993): a
   // replayed token cannot replace the bytes behind a file record that was
   // already registered and scanned. This path has no tenant middleware, so it
-  // reads the claim on the system connection, scoped by the token's site.
-  const claims = uploadClaimsFor(systemDbFor(c));
+  // reads the claim on the system connection, scoped by the token's site —
+  // on that site's database when a resolver routes it (#1110).
+  const claims = uploadClaimsFor(await systemDbForSite(c, payload.siteId));
   const begun = await claims.beginUpload(payload.siteId, key);
   if (begun === 'missing') {
     return c.json({ errors: [{ code: 'UPLOAD_CLAIM_MISSING', message: 'This upload URL is no longer valid; request a new one.' }] }, 403);
