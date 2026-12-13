@@ -1,14 +1,14 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T14:59:15.675Z
+version: 5
+lastUpdated: 2026-12-13T03:16:56.068Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b65445cc77793e33
+sourceHash: 4ae0ed35f6ca6d77
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T14:59:15.675Z
-codeVerifiedHash: b65445cc77793e33
-codeVerifiedClaims: 42
+codeVerified: 2026-12-13T03:16:56.068Z
+codeVerifiedHash: 4ae0ed35f6ca6d77
+codeVerifiedClaims: 50
 ---
 
 # Điểm mở rộng nền tảng
@@ -28,10 +28,12 @@ Ba tính chất đúng với mọi seam:
   đều là không giới hạn.
 - **Cài đặt lỗi không bao giờ làm hỏng request.** Nếu một cài đặt ném lỗi, CMS ghi
   log và tiếp tục như thể cài đặt mặc định đã trả lời.
+  [Auth hook](#auth-hook) là ngoại lệ: mỗi hook tự khai báo lỗi của nó dẫn tới
+  điều gì.
 
 Trang này trình bày registry, các entry point ghép được, phép tra cứu
-site → organization có cache, entitlement resolver, usage emitter, và nguồn
-external-action tool.
+site → organization có cache, entitlement resolver, usage emitter, nguồn
+external-action tool, và các auth hook.
 
 ## Vị trí các thành phần
 
@@ -46,6 +48,8 @@ external-action tool.
 | Usage scope và `recordUsage()` | `apps/cms/src/platform/usage.ts` |
 | Middleware usage | `apps/cms/src/middleware/usage.ts` |
 | Tra cứu site → organization | `apps/cms/src/services/domains/site-organization-cache.ts` |
+| Hợp đồng auth hook và kiểu sự kiện | `packages/contracts/src/platform/auth-hooks.ts` |
+| Bộ chạy auth hook | `apps/cms/src/services/auth/auth-hooks.ts` |
 
 Gói contracts không có phụ thuộc lúc chạy, nên runtime trong `SeamContext` là một
 tham số kiểu. CMS gắn nó với `RuntimeContext`.
@@ -405,6 +409,102 @@ Nó khác các seam còn lại ở hai điểm, đều có chủ ý:
 Mặc định: không có tool nào. Định dạng bản khai, quy tắc quyết định và policy
 trước khi thực thi (tuỳ chọn) được mô tả ở
 [External-action tools](../features/external-action-tools.md).
+
+## Auth hook
+
+Seam `authHooks` cho phép một bản triển khai từ chối lượt đăng ký hoặc đăng nhập,
+và thêm claim vào access token.
+
+```ts
+registerPlatformSeams({
+  authHooks: {
+    beforeSignUp: {
+      onFailure: 'deny',
+      async run(_ctx, { email }) {
+        return email.endsWith('@example.com')
+          ? { allowed: true }
+          : { allowed: false, code: 'DOMAIN_NOT_ALLOWED', message: 'Use your company address.' };
+      },
+    },
+    beforeTokenIssue: {
+      onFailure: 'allow',
+      timeoutMs: 1000,
+      async run(_ctx, input) {
+        const metadata = await input.loadMetadata();
+        return { allowed: true, claims: { plan: metadata.public.plan } };
+      },
+    },
+  },
+});
+```
+
+| Hook | Chạy khi | Có thể |
+|---|---|---|
+| `beforeSignUp` | Trước khi tạo tài khoản do chính khách đăng ký: mật khẩu, magic link của member, đăng nhập mạng xã hội | Từ chối |
+| `beforeSignIn` | Khi mọi yếu tố bắt buộc đã được chứng minh, trước khi phiên tồn tại | Từ chối |
+| `beforeTokenIssue` | Trước mỗi access token: đăng nhập, refresh, và lần nâng phiên sau khi đăng ký yếu tố đầu tiên | Từ chối, hoặc thêm claim |
+
+`beforeSignUp` không chạy cho lời mời, SCIM, hay tài khoản được cấp từ một issuer
+ngoài đã tin cậy: quản trị viên đã quyết định các trường hợp đó. Token do issuer
+ngoài phát, API key và token MCP OAuth không đi qua hook nào.
+
+### Chính sách khi lỗi
+
+`onFailure` là bắt buộc; thiếu nó thì việc đăng ký ném lỗi. Một hook bị coi là lỗi
+khi nó ném lỗi, không trả quyết định, trả quá nhiều claim, hoặc chạy lâu hơn
+`timeoutMs` (mặc định 3 giây, tối đa 10).
+
+| `onFailure` | Request sẽ |
+|---|---|
+| `'deny'` | Trả 503 `AUTH_HOOK_UNAVAILABLE` |
+| `'allow'` | Đi tiếp như thể hook không được đăng ký |
+
+Khi bị từ chối, request trả 403 `SIGN_UP_DENIED` hoặc `SIGN_IN_DENIED`, với `code`
+của hook nằm ở `reason`. Khi đăng ký bằng mật khẩu, hook chạy trước bước tra tài
+khoản, nên câu trả lời không để lộ địa chỉ đã có người dùng hay chưa. Khi refresh,
+hook chạy trước khi refresh token được xoay, nên một lần gia hạn bị từ chối hoặc
+lỗi vẫn để phiên dùng được cho lần thử sau. Refresh chỉ chạy `beforeTokenIssue`,
+không chạy `beforeSignIn`: muốn chặn một tài khoản đã có phiên, hãy từ chối cả ở
+`beforeTokenIssue`, hoặc thu hồi các phiên của nó.
+
+### Custom claim
+
+Claim phải là JSON thuần và tối đa 2.048 byte sau khi tuần tự hoá. Các tên trong
+`RESERVED_TOKEN_CLAIMS` — những claim JWT đã đăng ký, mọi claim CMS tự ký, và mọi
+claim mà một guard đọc như bằng chứng về yếu tố xác thực hay danh tính — bị bỏ và
+ghi log; không bao giờ ghi đè được chúng. Claim `channels` của realtime không nằm
+trong danh sách: hook nào đặt nó thì quyết định người dùng frontend được vào kênh
+nào.
+
+Token được ký chứ không được mã hoá. Đừng bao giờ chép metadata riêng tư vào đó.
+
+### Metadata của user
+
+Mỗi user có hai đối tượng JSON cho mỗi site, mỗi đối tượng tối đa 8.192 byte:
+
+| Đối tượng | Ai đọc được | Ai ghi được |
+|---|---|---|
+| `publicMetadata` | Chính user, qua `GET /api/v1/me/metadata`; quản trị site; hook | Quản trị site |
+| `privateMetadata` | Quản trị site; hook | Quản trị site |
+
+Quản trị site dùng `GET` và `PATCH /api/v1/users/:id/metadata`. `PATCH` thay thế
+từng đối tượng được nêu tên và giữ nguyên đối tượng còn lại.
+
+### Sự kiện auth
+
+CMS phát `user.created`, `user.verified`, `user.login`, `user.login_failed`,
+`session.revoked` và `mfa.enrolled`, dù có đăng ký hook hay không. Chúng tới hai
+nơi:
+
+- **Flow.** Một flow có `triggerType: 'event'` và
+  `triggerOptions: { "authEvent": "user.created" }` chạy khi có đúng sự kiện đó và
+  không chạy vì lý do nào khác. Xem [Flows](../features/flows-automation.md).
+- **Change feed**, cho những consumer gọi đích danh, dưới tên `auth:user.created`.
+  Xem [Change Feed](../features/cdc-change-feed.md).
+
+Sự kiện chỉ mang id: không có địa chỉ email, IP hay token. `user.login_failed` chỉ
+được phát cho tài khoản là thành viên của site, vì tài khoản dùng chung toàn
+instance và một site không được biết về tài khoản ở nơi khác.
 
 ## Multi-tenancy
 

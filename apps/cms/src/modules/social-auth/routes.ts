@@ -36,6 +36,8 @@ import { extractClientIp } from '../login-guard/ip-extract';
 import { checkIpRateLimit } from '../auth/registration-guard';
 import { requireSiteAdmin } from '../../middleware/site-admin';
 import { ensureSubscriberRole } from '../../services/auth/frontend-role';
+import { emitAuthEvent } from '../../services/auth/auth-events';
+import { checkSignUp, hookRefusalResponse, SignUpRefusedError } from '../../services/auth/auth-hooks';
 import { completePasswordLoginSession } from '../../services/auth/login-session';
 import { TOKEN_AUDIENCE } from '../../services/auth/token-audience';
 import { formatSafeError } from '@lumibase/contracts/utils';
@@ -75,6 +77,7 @@ function identityRepo(c: Context<AppEnv>): IdentityRepo {
 }
 
 function errorResponse(c: Context<AppEnv>, err: unknown) {
+  if (err instanceof SignUpRefusedError) return hookRefusalResponse(c, err.refusal, 'SIGN_UP_DENIED');
   if (err instanceof SocialAuthError) {
     return c.json({ errors: [{ code: err.code, message: err.message }] }, err.status);
   }
@@ -303,10 +306,23 @@ socialAuthRouter.post('/exchange', async (c) => {
   try {
     const record = await redeem(c, 'login');
     provider = record.provider;
-    const outcome = await resolveSocialLogin(identityRepo(c), { siteId: c.get('siteId'), profile: record.profile });
+    const outcome = await resolveSocialLogin(identityRepo(c), {
+      siteId: c.get('siteId'),
+      profile: record.profile,
+      beforeSignUp: async (profile) => {
+        const refusal = await checkSignUp(c, {
+          email: profile.email!,
+          firstName: profile.firstName ?? null,
+          lastName: profile.lastName ?? null,
+          method: 'social',
+        });
+        if (refusal) throw new SignUpRefusedError(refusal);
+      },
+    });
     const event =
       outcome.via === 'created' ? 'social_account_created' : outcome.via === 'linked' ? 'social_identity_linked' : 'social_login';
     await audit(c, event, { provider, userId: outcome.user.id, via: outcome.via, automatic: outcome.via === 'linked' }, outcome.user.email);
+    if (outcome.via === 'created') emitAuthEvent(c, { type: 'user.created', userId: outcome.user.id, method: 'social' });
     // Same session minting as password login: `sid` (refresh family), refresh
     // cookie + body token, `aud: frontend` — social login is the subscriber realm.
     return completePasswordLoginSession(c, {

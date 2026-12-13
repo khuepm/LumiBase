@@ -16,6 +16,8 @@ import {
 import { refreshTtlFor, ttlToSeconds } from './token-audience';
 import { setCookie } from 'hono/cookie';
 import { knownClientIp } from '../../modules/login-guard/ip-extract';
+import { emitAuthEvent } from './auth-events';
+import { authorizeSession, customClaimsFor } from './auth-hooks';
 
 const REFRESH_COOKIE = 'lumibase_refresh';
 const REFRESH_COOKIE_PATH = '/api/v1/auth';
@@ -87,6 +89,12 @@ export async function completePasswordLoginSession(
      * Defaults to the direct site membership.
      */
     tokenRoles?: string[];
+    /**
+     * Runs once the auth hooks let the sign-in through and before the session
+     * exists. Record the sign-in as successful here, not before the call: a
+     * hook may still refuse it.
+     */
+    onAuthorized?: () => Promise<void>;
   },
 ) {
   const jwtSecret = c.env.JWT_SECRET || process.env.JWT_SECRET;
@@ -106,8 +114,22 @@ export async function completePasswordLoginSession(
   const ip = knownClientIp(c);
   const userAgent = c.req.header('user-agent') ?? null;
 
+  const amr = options.amr?.length ? options.amr : ['pwd'];
+  const gate = await authorizeSession(c, {
+    siteId: options.siteId,
+    userId: options.user.id,
+    email: options.user.email,
+    audience: options.audience,
+    roles: tokenRoles,
+    amr,
+  });
+  if (!gate.ok) return gate.response;
+  await options.onAuthorized?.();
+
   const sessionId = newSessionId();
   const jwtPayload: Record<string, unknown> = {
+    // First, so a claim the CMS signs itself always wins.
+    ...gate.claims,
     userId: options.user.id,
     email: options.user.email,
     roles: tokenRoles,
@@ -142,6 +164,11 @@ export async function completePasswordLoginSession(
     c.env,
   );
   setRefreshCookie(c, refresh.token, options.audience);
+  emitAuthEvent(
+    c,
+    { type: 'user.login', userId: options.user.id, sessionId, audience: options.audience, amr },
+    options.siteId,
+  );
 
   return c.json({
     data: {
@@ -200,6 +227,17 @@ export async function upgradeSessionAfterFirstFactor(
     ? raw.amr.filter((v): v is string => typeof v === 'string')
     : ['pwd'];
 
+  // Before the family is rotated, so a refusal leaves the session as it was.
+  const custom = await customClaimsFor(c, 'step_up', {
+    siteId: sessionSiteId,
+    userId: auth.userId,
+    email: typeof raw.email === 'string' ? raw.email : auth.email ?? '',
+    audience: typeof raw.aud === 'string' ? raw.aud : TOKEN_AUDIENCE.studio,
+    roles: auth.roles ?? [],
+    amr: [...new Set([...priorAmr, method])],
+  });
+  if (!custom.ok) return null;
+
   const family = await stepUpSessionFamily(
     c.get('db'),
     {
@@ -218,6 +256,7 @@ export async function upgradeSessionAfterFirstFactor(
   // Same claims as the token being replaced (the auth middleware has already
   // checked `tokenVersion` against the user row), plus the second factor.
   const payload: Record<string, unknown> = {
+    ...custom.value,
     userId: auth.userId,
     email: typeof raw.email === 'string' ? raw.email : auth.email,
     roles: Array.isArray(raw.roles) ? raw.roles : auth.roles,

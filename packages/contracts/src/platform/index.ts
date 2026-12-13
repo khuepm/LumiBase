@@ -14,7 +14,8 @@
  *  - The CMS never turns an implementation failure into a refusal. A seam that
  *    throws is logged and the request proceeds as if the default had answered.
  *    An implementation that wants to refuse while its own backing store is
- *    unavailable returns that refusal itself.
+ *    unavailable returns that refusal itself. Auth hooks are the exception:
+ *    each declares whether its own failure refuses (`./auth-hooks`).
  *
  * Pure types: this package stays free of runtime dependencies, so the runtime
  * handle is a type parameter that the CMS pins to its own `RuntimeContext`.
@@ -147,3 +148,6 @@ export * from './external-actions';
 
 // Governed retrieval and AI provider resolution (ADR-016).
 export * from './ai-provider';
+
+// Auth hooks and auth events.
+export * from './auth-hooks';

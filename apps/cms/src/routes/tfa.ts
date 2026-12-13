@@ -29,6 +29,7 @@ import {
   signMfaChallengeToken,
   verifyMfaChallengeToken,
 } from '../services/auth/mfa-challenge';
+import { emitAuthEvent } from '../services/auth/auth-events';
 import { revokeAllRefreshTokens, revokeOtherSessions } from '../services/auth/refresh-token';
 import { TOKEN_AUDIENCE } from '../services/auth/token-audience';
 import { completePasswordLoginSession, upgradeSessionAfterFirstFactor } from '../services/auth/login-session';
@@ -136,22 +137,6 @@ tfaAuthRouter.post('/verify-totp', async (c) => {
     attempt,
   );
 
-  await recordLoginSuccess(db, {
-    userId: claims.userId,
-    email: user.email.toLowerCase(),
-    ip,
-    userAgent,
-    attempt,
-    anomalyScore: 0,
-    anomalyTriggered: false,
-    baselineWarmup: false,
-    method: 'totp',
-  }, {
-    // `login_success` audit entry, so TOTP sign-ins appear in the user's
-    // security history like password sign-ins do (#739).
-    notify: { audit, requestId: c.get('requestId') },
-  });
-
   // Studio-only TOTP: only issue session for studio audience challenges.
   if (claims.loginAudience !== TOKEN_AUDIENCE.studio) {
     return c.json({ errors: [{ code: 'MFA_NOT_SUPPORTED', message: 'Two-factor authentication is not enabled for this login type.' }] }, 403);
@@ -163,6 +148,23 @@ tfaAuthRouter.post('/verify-totp', async (c) => {
     audience: claims.loginAudience,
     tfaVerified: true,
     amr: ['pwd', 'totp'],
+    onAuthorized: async () => {
+      await recordLoginSuccess(db, {
+        userId: claims.userId,
+        email: user.email.toLowerCase(),
+        ip,
+        userAgent,
+        attempt,
+        anomalyScore: 0,
+        anomalyTriggered: false,
+        baselineWarmup: false,
+        method: 'totp',
+      }, {
+        // `login_success` audit entry, so TOTP sign-ins appear in the user's
+        // security history like password sign-ins do (#739).
+        notify: { audit, requestId: c.get('requestId') },
+      });
+    },
   });
   if (response.status === 200) {
     scheduleNewDeviceNotice(c, newDevice, {
@@ -286,6 +288,10 @@ tfaMeRouter.post('/tfa/confirm', async (c) => {
       requestId: c.get('requestId'),
       ip: extractClientIp(c),
     });
+    emitAuthEvent(c, { type: 'mfa.enrolled', userId, method: 'totp' });
+    if (revokedSessions > 0) {
+      emitAuthEvent(c, { type: 'session.revoked', userId, scope: 'others', reason: 'factor_changed' });
+    }
     // The code just verified proves the factor on this device, so this
     // session is now TFA-verified (#1048): a fresh token pair, same `sid`,
     // so `enforceTfa` does not lock the user out while the recovery codes are
@@ -418,6 +424,7 @@ tfaMeRouter.delete('/tfa', async (c) => {
     .set({ tokenVersion: nextVersion, updatedAt: new Date() })
     .where(eq(users.id, userId));
   await revokeAllRefreshTokens(c.get('db'), c.get('siteId'), userId);
+  emitAuthEvent(c, { type: 'session.revoked', userId, scope: 'all', reason: 'factor_changed' });
 
   const audit = new AuditLogger({ db: c.get('db'), siteId: c.get('siteId') });
   await audit.write({

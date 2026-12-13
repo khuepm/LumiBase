@@ -8,7 +8,7 @@ import { dataExportRouter } from '../../../routes/data-export';
 /**
  * Fake DB that returns queued result sets in call order. `export()` issues its
  * queries in a fixed sequence: profile, consents, activity, revisions,
- * notifications — so the queue mirrors that order.
+ * notifications, public metadata — so the queue mirrors that order.
  */
 function makeFakeDb(queue: unknown[][]) {
   const q = [...queue];
@@ -56,6 +56,7 @@ function fullQueue() {
     [{ action: 'login', createdAt: FIXED_NOW }], // activity
     [{ id: 'rev1', itemId: 'i1' }], // revisions
     [{ subject: 'Welcome', status: 'read' }], // notifications
+    [{ public: { plan: 'gold' } }], // public metadata
   ];
 }
 
@@ -76,6 +77,7 @@ describe('DataExportService', () => {
     expect(result.activity).toHaveLength(1);
     expect(result.revisionsAuthored).toHaveLength(1);
     expect(result.notifications).toHaveLength(1);
+    expect(result.publicMetadata).toEqual({ plan: 'gold' });
     expect(result.truncated.activity).toBe(false);
   });
 

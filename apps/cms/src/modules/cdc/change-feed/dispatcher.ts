@@ -138,7 +138,7 @@ export function buildEnvelope(
 ): CdcEventEnvelope {
   return {
     id: event.id,
-    type: cdcEventType((event.resource as CdcResource | undefined) ?? 'item', event.operation),
+    type: cdcEventType((event.resource as CdcResource | undefined) ?? 'item', event.operation, event.collection),
     schemaVersion: event.schemaVersion ?? CDC_FEED_SCHEMA_VERSION,
     siteId: event.siteId,
     collection: event.collection,

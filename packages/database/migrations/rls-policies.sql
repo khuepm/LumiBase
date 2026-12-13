@@ -101,6 +101,8 @@ DECLARE
     'lumibase_site_domains',
     -- Auth session store (site-isolated; holds session-equivalent secrets).
     'lumibase_refresh_tokens',
+    -- Per-site user metadata (the private half is for site admins and auth hooks).
+    'lumibase_user_metadata',
     -- Change Feed (outbox + subscriptions + delivery log, site-isolated).
     'lumibase_cdc_change_events', 'lumibase_cdc_subscriptions', 'lumibase_cdc_deliveries',
     -- Git integration (GitHub / GitLab) — site-isolated.

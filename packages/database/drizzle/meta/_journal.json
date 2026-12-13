@@ -547,6 +547,13 @@
       "when": 1798790400000,
       "tag": "0077_retrieval_embedding_cache",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1798876800000,
+      "tag": "0078_user_metadata",
+      "breakpoints": true
     }
   ]
 }

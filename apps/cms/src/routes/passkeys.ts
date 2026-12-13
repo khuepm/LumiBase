@@ -54,6 +54,7 @@ import { checkPasskeyOptionsRateLimit, checkPasskeyVerifyRateLimit } from '../mo
 import { resolveWebAuthnRp, webAuthnEnvFrom, type WebAuthnEnv, type WebAuthnRp } from '../modules/mfa/webauthn-config';
 import { verifyMfaChallengeToken } from '../services/auth/mfa-challenge';
 import { completePasswordLoginSession, resolveLoginAudience, upgradeSessionAfterFirstFactor } from '../services/auth/login-session';
+import { emitAuthEvent } from '../services/auth/auth-events';
 import { revokeAllRefreshTokens, revokeOtherSessions } from '../services/auth/refresh-token';
 import { TOKEN_AUDIENCE } from '../services/auth/token-audience';
 import { systemDbFor } from '../middleware/db';
@@ -256,23 +257,24 @@ async function verifySecondFactor(
     return c.json({ errors: [{ code: 'MFA_NOT_SUPPORTED', message: 'Two-factor authentication is not enabled for this login type.' }] }, 403);
   }
 
-  await recordLoginSuccess(db, {
-    userId: user.id,
-    email: user.email.toLowerCase(),
-    ip,
-    userAgent: c.req.header('user-agent') ?? null,
-    attempt: {},
-    anomalyScore: 0,
-    anomalyTriggered: false,
-    baselineWarmup: false,
-  });
-
   return completePasswordLoginSession(c, {
     user,
     siteId,
     audience: claims.loginAudience,
     tfaVerified: true,
     amr: ['pwd', 'webauthn'],
+    onAuthorized: async () => {
+      await recordLoginSuccess(db, {
+        userId: user.id,
+        email: user.email.toLowerCase(),
+        ip,
+        userAgent: c.req.header('user-agent') ?? null,
+        attempt: {},
+        anomalyScore: 0,
+        anomalyTriggered: false,
+        baselineWarmup: false,
+      });
+    },
   });
 }
 
@@ -329,17 +331,6 @@ async function verifyPasswordless(c: Ctx, ceremonyId: string, response: Credenti
     );
   }
 
-  await recordLoginSuccess(db, {
-    userId: user.id,
-    email: user.email.toLowerCase(),
-    ip,
-    userAgent: c.req.header('user-agent') ?? null,
-    attempt: {},
-    anomalyScore: 0,
-    anomalyTriggered: false,
-    baselineWarmup: false,
-  });
-
   return completePasswordLoginSession(c, {
     user,
     siteId,
@@ -347,6 +338,18 @@ async function verifyPasswordless(c: Ctx, ceremonyId: string, response: Credenti
     tfaVerified: true,
     amr: ['webauthn'],
     tokenRoles: user.isBootstrap || inherited ? ['admin'] : [membership?.roleId ?? 'member'],
+    onAuthorized: async () => {
+      await recordLoginSuccess(db, {
+        userId: user.id,
+        email: user.email.toLowerCase(),
+        ip,
+        userAgent: c.req.header('user-agent') ?? null,
+        attempt: {},
+        anomalyScore: 0,
+        anomalyTriggered: false,
+        baselineWarmup: false,
+      });
+    },
   });
 }
 
@@ -453,6 +456,10 @@ passkeyMeRouter.post('/passkeys', async (c) => {
       requestId: c.get('requestId'),
       ip: extractClientIp(c),
     });
+    emitAuthEvent(c, { type: 'mfa.enrolled', userId: me.userId, method: 'webauthn' });
+    if (revokedSessions > 0) {
+      emitAuthEvent(c, { type: 'session.revoked', userId: me.userId, scope: 'others', reason: 'factor_changed' });
+    }
     // Same as TOTP confirmation (#1048): the first factor was just proved on
     // this device, so the session is upgraded instead of being locked out by
     // `enforceTfa` with the recovery codes still on screen.
@@ -500,6 +507,7 @@ passkeyMeRouter.delete('/passkeys/:id', async (c) => {
       .set({ tokenVersion: (row?.tokenVersion ?? 0) + 1, updatedAt: new Date() })
       .where(eq(users.id, me.userId));
     await revokeAllRefreshTokens(db, c.get('siteId'), me.userId);
+    emitAuthEvent(c, { type: 'session.revoked', userId: me.userId, scope: 'all', reason: 'factor_changed' });
   }
 
   const audit = new AuditLogger({ db, siteId: c.get('siteId') });

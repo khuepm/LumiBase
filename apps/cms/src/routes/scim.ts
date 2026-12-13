@@ -27,6 +27,7 @@ import { and, eq, ilike, ne, notExists, or, isNull, inArray, sql } from "drizzle
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { AppEnv } from "../env";
+import { emitAuthEvent } from "../services/auth/auth-events";
 import { emailLookup, isEmailIdentityConflict } from "../modules/email-identity/service";
 import { provisionScimUser } from "../modules/email-identity/scim-provision";
 import { formatSafeError } from '@lumibase/contracts/utils';
@@ -466,6 +467,7 @@ scimRouter.post("/Users", async (c) => {
     active: body.active,
   });
   if (!result.ok) return scimUniqueness(c);
+  if (result.created) emitAuthEvent(c, { type: 'user.created', userId: result.user.id, method: 'scim' });
 
   return c.json(toScimUser(result.user), 201);
 });

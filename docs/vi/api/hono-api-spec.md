@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 79
-lastUpdated: 2026-12-12T16:04:11.718Z
+version: 80
+lastUpdated: 2026-12-12T20:29:51.026Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ccde9a343c22a083
+sourceHash: 4f54da09049bcec4
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-12T16:04:11.718Z
-codeVerifiedHash: ccde9a343c22a083
-codeVerifiedClaims: 854
+codeVerified: 2026-12-12T20:29:51.026Z
+codeVerifiedHash: 4f54da09049bcec4
+codeVerifiedClaims: 858
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -196,6 +196,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/api/v1/me/sessions` | bearer | Liệt kê các phiên hoạt động của người gọi (live refresh tokens, đã ẩn thông tin nhạy cảm) |
 | `DELETE` | `/api/v1/me/sessions/:id` | bearer | Thu hồi một phiên làm việc của người gọi |
 | `DELETE` | `/api/v1/me/sessions` | bearer | Thu hồi tất cả các phiên làm việc của người gọi; `?scope=others` giữ lại phiên hiện tại |
+| `GET` | `/api/v1/me/metadata` | bearer | `publicMetadata` của người gọi trên site này |
 | `GET` | `/api/v1/me/security-history` | bearer | Các sự kiện bảo mật của chính người gọi (đăng nhập, thiết bị mới, đổi mật khẩu/MFA, thu hồi phiên), đã che bớt; `?cursor=&limit=&scope=site\|account` — xem [Lịch sử bảo mật](../security/security-history.md) |
 | `GET` | `/api/v1/me/security-history/export` | bearer | Tải về cùng lịch sử đó; `?format=json\|csv&scope=` (tối đa 5.000 dòng, 10 lần xuất / 15 phút) |
 | `GET` | `/api/v1/auth/social/providers` | public | Các provider đăng nhập mạng xã hội đang bật cho site |
@@ -950,6 +951,7 @@ environment trả `X-Robots-Tag: noindex, nofollow`.
 |--------|------|-------------|
 | `GET/POST` | `/api/v1/users` | Liệt kê / tạo người dùng |
 | `GET/PATCH/DELETE` | `/api/v1/users/:id` | Lấy / cập nhật / xóa người dùng |
+| `GET`/`PATCH` | `/api/v1/users/:id/metadata` | Đọc / thay `publicMetadata` và `privateMetadata` của một thành viên trên site này (quản trị site) |
 | `POST` | `/api/v1/users/invite` | Gửi email mời |
 | `POST` | `/api/v1/users/:id/impersonate` | Mạo danh (chỉ admin) |
 | `GET` | `/api/v1/users/:id/sessions` | Liệt kê các phiên hoạt động |

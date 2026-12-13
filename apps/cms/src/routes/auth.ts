@@ -8,6 +8,9 @@ import { and, eq, sql } from 'drizzle-orm';
 import { roles, systemState, users, userSites } from '@lumibase/database';
 import type { AppEnv } from '../env';
 import { runDetached } from '../lib/detached';
+import { emitAuthEvent } from '../services/auth/auth-events';
+import { authorizeSession, checkSignUp, customClaimsFor, hasTokenHook, hookRefusalResponse } from '../services/auth/auth-hooks';
+import { readPublicMetadata } from '../services/auth/user-metadata';
 import { hashPassword, passwordNeedsRehash, passwordPolicyKey, targetPasswordPolicy, verifyPassword, type PasswordHashPolicy } from '../services/auth/password';
 import { isSelfRegistrationEnabled } from '../services/auth/registration-settings';
 import { ensureSubscriberRole } from '../services/auth/frontend-role';
@@ -20,6 +23,7 @@ import {
 import {
   issueRefreshToken,
   rotateRefreshToken,
+  peekRefreshToken,
   revokeRefreshToken,
   revokeAllRefreshTokens,
   revokeAllRefreshTokensEverywhere,
@@ -284,6 +288,7 @@ meRouter.post('/change-password', async (c) => {
     })
     .where(eq(users.id, user.id));
   await revokeAllRefreshTokensEverywhere(systemDbFor(c), user.id);
+  emitAuthEvent(c, { type: 'session.revoked', userId: user.id, scope: 'all', reason: 'password_changed' });
 
   await new AuditLogger({ db, siteId }).write({
     event: 'password_changed',
@@ -411,7 +416,24 @@ async function auditSessionRevocation(
     requestId: c.get('requestId') ?? null,
     metadata: { userId: auth.userId, siteId: c.get('siteId'), ...metadata },
   });
+  if (!auth.userId) return;
+  emitAuthEvent(c, {
+    type: 'session.revoked',
+    userId: auth.userId,
+    ...(typeof metadata.sessionId === 'string' ? { sessionId: metadata.sessionId } : {}),
+    scope: event === 'session_revoked' ? 'one' : metadata.scope === 'others' ? 'others' : 'all',
+    reason: 'user_request',
+  });
 }
+
+/** `GET /api/v1/me/metadata` — the caller's public metadata on this site. */
+meRouter.get('/metadata', async (c) => {
+  const userId = c.get('auth').userId;
+  if (!userId) {
+    return c.json({ errors: [{ code: 'UNAUTHENTICATED', message: 'No active session.' }] }, 401);
+  }
+  return c.json({ data: { publicMetadata: await readPublicMetadata(c.get('db'), c.get('siteId'), userId) } });
+});
 
 /**
  * `DELETE /api/v1/me/sessions/:id` — revoke one of the caller's own
@@ -699,6 +721,15 @@ authRouter.post('/register', async (c) => {
     userInputs: [input.email, input.firstName, input.lastName],
   });
   if (policyFailure) return c.json(passwordPolicyErrorBody(policyFailure), 400);
+  // Before the account lookup, for the same reason: the answer depends on what
+  // was typed, never on whether the address is taken.
+  const refusedSignUp = await checkSignUp(c, {
+    email: input.email,
+    firstName: input.firstName ?? null,
+    lastName: input.lastName ?? null,
+    method: 'password',
+  });
+  if (refusedSignUp) return hookRefusalResponse(c, refusedSignUp, 'SIGN_UP_DENIED');
   const emailLower = normalizeEmail(input.email);
   // #794: resolve the account under the instance email identity mode
   // (`root` mode matches any +tag / Gmail-dot alias of the stored address).
@@ -788,6 +819,7 @@ authRouter.post('/register', async (c) => {
           selfService: true,
         },
       });
+      emitAuthEvent(c, { type: 'user.created', userId: newUser.id, method: 'password' });
     }
   }
 
@@ -902,6 +934,7 @@ authRouter.post('/verify-email', async (c) => {
     requestId: c.get('requestId') ?? null,
     metadata: { userId: user.id, siteId, selfService: true },
   });
+  emitAuthEvent(c, { type: 'user.verified', userId: user.id });
 
   return c.json({ data: { status: 'verified' } });
 });
@@ -1229,6 +1262,7 @@ authRouter.post('/reset-password', async (c) => {
   // Revoke all refresh tokens, on every site (the password is global), so a
   // stolen session cannot be silently renewed after the owner resets it.
   await revokeAllRefreshTokensEverywhere(systemDbFor(c), user.id);
+  emitAuthEvent(c, { type: 'session.revoked', userId: user.id, scope: 'all', reason: 'password_changed' });
 
   await new AuditLogger({ db, siteId }).write({
     event: 'password_reset_completed',
@@ -1539,6 +1573,7 @@ authRouter.post('/login', async (c) => {
       new Date(),
       notify,
     );
+    emitAuthEvent(c, { type: 'user.login_failed', userId: user.id, reason: 'invalid_credentials' });
 
     // Workers runtime: drain queued notifications after the response.
     scheduleWorkersDrain(c, dispatcher, c.env);
@@ -1769,6 +1804,18 @@ authRouter.post('/login', async (c) => {
     });
   }
 
+  // Every factor this account needs is proved: the deployment's hooks decide
+  // now, before anything records the sign-in as successful.
+  const gate = await authorizeSession(c, {
+    siteId,
+    userId: user.id,
+    email: user.email,
+    audience,
+    roles: tokenRoles,
+    amr: ['pwd'],
+  });
+  if (!gate.ok) return gate.response;
+
   // Generate JWT token. The success hook records the attempt and
   // resets the counter; we run it before issuing the JWT so the
   // counter reset + baseline update are durable even if the token
@@ -1799,6 +1846,8 @@ authRouter.post('/login', async (c) => {
   const sessionId = newSessionId();
   const token = await signCustomJwt(
     {
+      // First, so a claim the CMS signs itself always wins.
+      ...gate.claims,
       userId: user.id,
       email: user.email,
       roles: tokenRoles,
@@ -1823,6 +1872,7 @@ authRouter.post('/login', async (c) => {
     c.env,
   );
   setRefreshCookie(c, refresh.token, audience);
+  emitAuthEvent(c, { type: 'user.login', userId: user.id, sessionId, audience, amr: ['pwd'] });
 
   // New-device email (#739): detached from the response, rate-limited per
   // user, never changes this response.
@@ -1856,6 +1906,67 @@ authRouter.post('/login', async (c) => {
     },
   });
 });
+
+/**
+ * Roles and token audience an account has on a site right now, or null when it
+ * has no access there. Live organization authority counts even when the user
+ * also has a weaker direct site role; the bootstrap admin needs no membership.
+ */
+async function resolveTokenRealm(
+  c: Context<AppEnv>,
+  user: { id: string; isBootstrap: boolean },
+  siteId: string,
+): Promise<{ roles: string[]; audience: string } | null> {
+  const [membership] = await systemDbFor(c)
+    .select({ roleId: userSites.roleId, organizationRole: organizationRoleExpression(user.id, siteId) })
+    .from(userSites)
+    .where(and(eq(userSites.userId, user.id), eq(userSites.siteId, siteId)))
+    .limit(1);
+  const inherited = !user.isBootstrap && (membership?.organizationRole === 'owner' || membership?.organizationRole === 'admin'
+    || (!membership && await organizationRoleForSite(systemDbFor(c), user.id, siteId)));
+  if (!membership && !user.isBootstrap && !inherited) return null;
+
+  let appAccess = user.isBootstrap || Boolean(inherited);
+  if (!appAccess && membership?.roleId) {
+    const [roleRow] = await c.get('db')
+      .select({ appAccess: roles.appAccess })
+      .from(roles)
+      .where(and(eq(roles.id, membership.roleId), eq(roles.siteId, siteId)))
+      .limit(1);
+    appAccess = roleRow?.appAccess ?? false;
+  }
+  return {
+    roles: user.isBootstrap || inherited ? ['admin'] : [membership?.roleId ?? 'member'],
+    audience: appAccess ? TOKEN_AUDIENCE.studio : TOKEN_AUDIENCE.frontend,
+  };
+}
+
+/**
+ * Custom claims for a renewal. A token that names no live session, or an
+ * account without access, gets none: the rotation that follows refuses it.
+ */
+async function refreshClaims(c: Context<AppEnv>, rawToken: string) {
+  const none = { ok: true as const, value: {} };
+  const siteId = c.get('siteId');
+  const live = await peekRefreshToken(c.get('db'), rawToken, siteId);
+  if (!live) return none;
+  const [user] = await c.get('db')
+    .select({ id: users.id, email: users.email, status: users.status, isBootstrap: users.isBootstrap })
+    .from(users)
+    .where(eq(users.id, live.userId))
+    .limit(1);
+  if (!user || user.status !== 'active') return none;
+  const realm = await resolveTokenRealm(c, user, siteId);
+  if (!realm) return none;
+  return customClaimsFor(c, 'refresh', {
+    siteId,
+    userId: user.id,
+    email: user.email,
+    audience: realm.audience,
+    roles: realm.roles,
+    amr: live.amr?.length ? live.amr : ['pwd'],
+  });
+}
 
 /**
  * Silent session renewal. Verifies + rotates the presented refresh token
@@ -1902,6 +2013,15 @@ authRouter.post('/refresh', async (c) => {
     );
   }
 
+  // The token hook runs before the rotation: refusing afterwards would leave the
+  // client with a spent refresh token, and a hook outage would sign everyone out.
+  let customClaims: Record<string, unknown> = {};
+  if (hasTokenHook()) {
+    const custom = await refreshClaims(c, presented.token);
+    if (!custom.ok) return hookRefusalResponse(c, custom.refusal, 'SIGN_IN_DENIED');
+    customClaims = custom.value;
+  }
+
   const outcome = await rotateRefreshToken(db, { rawToken: presented.token, siteId, ip, userAgent }, c.env);
   if (!outcome.ok) {
     clearRefreshCookie(c);
@@ -1915,6 +2035,9 @@ authRouter.post('/refresh', async (c) => {
         // security history (#739); no token material is recorded.
         metadata: { siteId, ...(outcome.userId ? { userId: outcome.userId } : {}) },
       });
+      if (outcome.userId) {
+        emitAuthEvent(c, { type: 'session.revoked', userId: outcome.userId, scope: 'one', reason: 'token_reuse' });
+      }
     }
     return c.json(
       { errors: [{ code: 'INVALID_REFRESH_TOKEN', message: 'Refresh token is invalid or expired.' }] },
@@ -1937,6 +2060,7 @@ authRouter.post('/refresh', async (c) => {
     .limit(1);
   if (!user || user.status !== 'active') {
     await revokeAllRefreshTokens(db, siteId, outcome.userId);
+    emitAuthEvent(c, { type: 'session.revoked', userId: outcome.userId, scope: 'all', reason: 'access_lost' });
     clearRefreshCookie(c);
     return c.json(
       { errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] },
@@ -1944,47 +2068,25 @@ authRouter.post('/refresh', async (c) => {
     );
   }
 
-  const [membership] = await systemDbFor(c)
-    .select({ roleId: userSites.roleId, organizationRole: organizationRoleExpression(user.id, siteId) })
-    .from(userSites)
-    .where(and(eq(userSites.userId, user.id), eq(userSites.siteId, siteId)))
-    .limit(1);
-  // Use live organization authority even when the user also has a weaker direct
-  // site role. This only grants the Studio realm to organization owner/admin.
-  const inherited = !user.isBootstrap && (membership?.organizationRole === 'owner' || membership?.organizationRole === 'admin'
-    || (!membership && await organizationRoleForSite(systemDbFor(c), user.id, siteId)));
-
-  // Re-check tenant membership on every renewal (M4): a user removed from
-  // the site must not keep minting access tokens for it. Bootstrap admin is
-  // exempt (it has no per-site membership row), mirroring login.
-  if (!membership && !user.isBootstrap && !inherited) {
+  // Roles, realm and tenant membership are resolved again on every renewal (M4):
+  // a user removed from the site must not keep minting access tokens for it,
+  // and a role demoted out of Studio since login renews as a `frontend` token.
+  const realm = await resolveTokenRealm(c, user, siteId);
+  if (!realm) {
     await revokeAllRefreshTokens(db, siteId, outcome.userId);
+    emitAuthEvent(c, { type: 'session.revoked', userId: outcome.userId, scope: 'all', reason: 'access_lost' });
     clearRefreshCookie(c);
     return c.json(
       { errors: [{ code: 'TENANT_ACCESS_DENIED', message: 'This account is not a member of the selected site.' }] },
       403,
     );
   }
-
-  const tokenRoles = user.isBootstrap || inherited ? ['admin'] : [membership?.roleId ?? 'member'];
-
-  // Recompute the realm from the role's CURRENT `appAccess` (M4) rather than
-  // trusting the audience frozen into the refresh row at login: a role
-  // demoted out of Studio since then must renew as a `frontend` token, and
-  // a promoted one as `studio`. Keeps the audience wall honest over time.
-  let appAccess = user.isBootstrap || Boolean(inherited);
-  if (!appAccess && membership?.roleId) {
-    const [roleRow] = await db
-      .select({ appAccess: roles.appAccess })
-      .from(roles)
-      .where(and(eq(roles.id, membership.roleId), eq(roles.siteId, siteId)))
-      .limit(1);
-    appAccess = roleRow?.appAccess ?? false;
-  }
-  const audience = appAccess ? TOKEN_AUDIENCE.studio : TOKEN_AUDIENCE.frontend;
+  const { roles: tokenRoles, audience } = realm;
 
   const token = await signCustomJwt(
     {
+      // First, so a claim the CMS signs itself always wins.
+      ...customClaims,
       userId: user.id,
       email: user.email,
       roles: tokenRoles,
@@ -2039,7 +2141,10 @@ authRouter.post('/logout', async (c) => {
     );
   }
   if (presented.token) {
-    await revokeRefreshToken(db, presented.token, siteId);
+    const owner = await peekRefreshToken(db, presented.token, siteId);
+    if ((await revokeRefreshToken(db, presented.token, siteId)) && owner) {
+      emitAuthEvent(c, { type: 'session.revoked', userId: owner.userId, scope: 'one', reason: 'sign_out' });
+    }
   }
   clearRefreshCookie(c);
   return c.json({ data: { status: 'logged_out' } });

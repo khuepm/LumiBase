@@ -188,6 +188,11 @@ export interface PortalDeps extends MemberServiceDeps {
   /** Atomic counters for the magic-link caps; without one the caps are counted in the database. */
   cache?: CacheProvider | null;
   limits?: Partial<MagicLinkLimits>;
+  /**
+   * Called before a link creates a new account, with nothing written yet;
+   * throw to refuse. Not called for an address that already has an account.
+   */
+  beforeSignUp?: (profile: { email: string; name: string | null }) => Promise<void>;
 }
 
 async function sha256Hex(value: string): Promise<string> {
@@ -408,6 +413,8 @@ type UserRow = typeof users.$inferSelect;
 export interface VerifyResult {
   memberId: string;
   created: boolean;
+  /** The link also created the account itself, not just the member profile. */
+  accountCreated?: boolean;
   /** Account to mint a session for; null when the account is not subscriber-only. */
   user: UserRow | null;
   sessionRefused?: 'staff_account';
@@ -428,7 +435,13 @@ async function isSubscriberOnly(db: Database, user: UserRow): Promise<boolean> {
   return memberships.every((m) => m.systemKey === SUBSCRIBER_SYSTEM_KEY);
 }
 
-async function ensureSubscriberAccount(db: Database, siteId: string, email: string, name: string | null): Promise<UserRow | null> {
+async function ensureSubscriberAccount(
+  db: Database,
+  siteId: string,
+  email: string,
+  name: string | null,
+  onCreated: () => void,
+): Promise<UserRow | null> {
   const emailLower = normalizeEmail(email);
   const where = (await emailLookup(db, emailLower)).where;
   const [existing] = await db.select().from(users).where(where).limit(1);
@@ -446,7 +459,7 @@ async function ensureSubscriberAccount(db: Database, siteId: string, email: stri
   }
   const [first, ...rest] = (name ?? '').trim().split(/\s+/);
   try {
-    return await db.transaction(async (tx) => {
+    const account = await db.transaction(async (tx) => {
       const [created] = await tx
         .insert(users)
         .values({ email, firstName: first || null, lastName: rest.join(' ') || null, status: 'active' })
@@ -454,6 +467,8 @@ async function ensureSubscriberAccount(db: Database, siteId: string, email: stri
       await tx.insert(userSites).values({ userId: created!.id, siteId, roleId });
       return created!;
     });
+    onCreated();
+    return account;
   } catch (err) {
     if (isUniqueViolation(err) || isEmailIdentityConflict(err)) {
       const [raced] = await db.select().from(users).where(where).limit(1);
@@ -486,6 +501,12 @@ export async function verifyMagicLink(deps: PortalDeps, token: string, now = new
   const service = new MemberService(deps);
   let member = await service.findByEmail(consumed.emailLower);
   let created = false;
+  let accountCreated = false;
+  if (deps.beforeSignUp) {
+    const where = (await emailLookup(db, normalizeEmail(email))).where;
+    const [account] = await db.select({ id: users.id }).from(users).where(where).limit(1);
+    if (!account) await deps.beforeSignUp({ email, name: payload.name ?? null });
+  }
   if (!member) {
     const settings = await getMemberSettings(db, siteId);
     if (!settings.allowSelfSignup) throw new MemberError('SIGNUP_CLOSED', 403, 'Sign-ups are closed for this site.');
@@ -503,7 +524,9 @@ export async function verifyMagicLink(deps: PortalDeps, token: string, now = new
     }
   }
 
-  const user = await ensureSubscriberAccount(db, siteId, email, member.name);
+  const user = await ensureSubscriberAccount(db, siteId, email, member.name, () => {
+    accountCreated = true;
+  });
   if (!user) {
     return { memberId: member.id, created, user: null, sessionRefused: 'staff_account', accessChanged: false, redirectUri: consumed.redirectUri };
   }
@@ -511,7 +534,7 @@ export async function verifyMagicLink(deps: PortalDeps, token: string, now = new
     return { memberId: member.id, created, user: null, sessionRefused: 'staff_account', accessChanged: false, redirectUri: consumed.redirectUri };
   }
   const { accessChanged } = await service.linkUser(member, user.id);
-  return { memberId: member.id, created, user, accessChanged, redirectUri: consumed.redirectUri };
+  return { memberId: member.id, created, accountCreated, user, accessChanged, redirectUri: consumed.redirectUri };
 }
 
 // ── Self-service ──────────────────────────────────────────────────────────

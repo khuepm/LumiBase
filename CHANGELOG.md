@@ -9,7 +9,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Added
+
+- **Auth hooks, auth events and user metadata** (LumiBase Identity A03): a deployment entry can register `authHooks` to refuse a sign-up or sign-in and to add claims to access tokens; each hook declares whether its own failure refuses (`onFailure: 'deny' | 'allow'`) and has a timeout. Typed events (`user.created`, `user.login`, `session.revoked`, …) trigger flows (`triggerOptions.authEvent`) and reach change-feed consumers that name them (`auth:user.created`). Per-site `publicMetadata` / `privateMetadata` on users: `GET /api/v1/me/metadata`, `GET`/`PATCH /api/v1/users/:id/metadata`. With nothing registered, sign-in behaves as before. Migration `0078_user_metadata` (additive).
 
 ## [2.5.0] - 2026-12-11
 

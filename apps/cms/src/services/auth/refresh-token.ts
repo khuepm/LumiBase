@@ -314,6 +314,31 @@ export async function rotateRefreshToken(
   });
 }
 
+/**
+ * Who a presented refresh token belongs to, without consuming it. Only for a
+ * check that must run before the rotation; {@link rotateRefreshToken} is what
+ * decides whether the token is good.
+ */
+export async function peekRefreshToken(
+  db: Database,
+  rawToken: string,
+  siteId: string,
+): Promise<{ userId: string; amr: string[] | null } | null> {
+  const [row] = await db
+    .select({ userId: refreshTokens.userId, amr: refreshTokens.amr })
+    .from(refreshTokens)
+    .where(
+      and(
+        eq(refreshTokens.tokenHash, await hashRefreshToken(rawToken)),
+        eq(refreshTokens.siteId, siteId),
+        isNull(refreshTokens.revokedAt),
+        gt(refreshTokens.expiresAt, new Date()),
+      ),
+    )
+    .limit(1);
+  return row ? { userId: row.userId, amr: normalizeAmr(row.amr) } : null;
+}
+
 export interface SteppedUpFamily {
   token: string;
   expiresAt: Date;

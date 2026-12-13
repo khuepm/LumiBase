@@ -12,6 +12,7 @@ import {
   sites,
   userPasskeys,
   userSites,
+  userMetadata,
   userTotpRecoveryCodes,
   users,
   type Database,
@@ -213,6 +214,7 @@ describe.skipIf(!hasDbIntegrationUrl)('self-service account deletion (real Postg
     await db.insert(userPasskeys).values({
       userId: MEMBER, credentialId: 'cred-1049-b', publicKey: 'pk', name: 'Key', rpId: 'localhost',
     });
+    await db.insert(userMetadata).values({ siteId: SITE, userId: MEMBER, privateMetadata: { note: 'x' } });
     await db.insert(userTotpRecoveryCodes).values([
       { userId: MEMBER, codeHash: await hashPassword(normalizeRecoveryCode(RECOVERY)) },
       { userId: MEMBER, codeHash: await hashPassword(normalizeRecoveryCode('ZZZZ-YYYY-XXXX')) },
@@ -237,6 +239,7 @@ describe.skipIf(!hasDbIntegrationUrl)('self-service account deletion (real Postg
     expect(tokens.every((t) => t.revokedAt !== null)).toBe(true);
     expect(await db.select().from(userPasskeys).where(eq(userPasskeys.userId, MEMBER))).toEqual([]);
     expect(await db.select().from(userTotpRecoveryCodes).where(eq(userTotpRecoveryCodes.userId, MEMBER))).toEqual([]);
+    expect(await db.select().from(userMetadata).where(eq(userMetadata.userId, MEMBER))).toEqual([]);
     const [revoked] = await db.select({ revokedAt: apiKeys.revokedAt, revokedBy: apiKeys.revokedBy })
       .from(apiKeys).where(eq(apiKeys.id, key!.id));
     expect(revoked!.revokedAt).not.toBeNull();

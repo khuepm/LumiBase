@@ -1,5 +1,6 @@
 import type {
   AIProviderResolver,
+  AuthHooks,
   AuthorizeDecision,
   EntitlementResolver,
   EntitlementSnapshot,
@@ -68,9 +69,13 @@ export const defaultAIProviderResolver: AIProviderResolver<RuntimeContext> = {
   resolve: () => Promise.reject(new Error('AI provider resolution uses instance configuration when no resolver is registered.')),
 };
 
+/** No hook: every sign-up, sign-in and token proceeds unchanged. */
+export const defaultAuthHooks: AuthHooks<RuntimeContext> = Object.freeze({});
+
 export const DEFAULT_PLATFORM_SEAMS: PlatformSeams = Object.freeze({
   entitlements: defaultEntitlementResolver,
   usage: defaultUsageEmitter,
   externalActions: defaultExternalActionToolSource,
   aiProviders: defaultAIProviderResolver,
+  authHooks: defaultAuthHooks,
 });
