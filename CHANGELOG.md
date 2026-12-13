@@ -18,6 +18,11 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Email on Cloudflare Workers:** mail went to MailChannels without credentials, which MailChannels refuses, so password resets, invitations and security alerts were never delivered. With a `send_email` binding named `EMAIL`, the Worker now sends through Cloudflare Email Sending, one message per recipient. `LUMIBASE_MAIL_FROM` must use a domain onboarded to Email Sending. Without the binding it still falls back to MailChannels.
 - **Reset links when the Studio has its own origin:** new optional `LUMIBASE_STUDIO_URL` gives the Studio origin for the reset links of accounts that reach beyond one site. `LUMIBASE_PUBLIC_URL` stays on the API origin and remains the fallback when one origin serves both.
 
+### Security
+
+- **Signed release assets:** the SBOMs attached to a GitHub Release now come with a Sigstore bundle each (`*.sigstore.json`, keyless cosign, same workflow identity as the image) and a SLSA build provenance file (`lumibase-<tag>.intoto.jsonl`). Verify with `cosign verify-blob --bundle` or `gh attestation verify <file> --repo khuepm/LumiBase`. Applies from the next release.
+- **`minimatch` advisory (dev-only):** the remaining `11.0.9` copies, reached only through ESLint, move to `^11.0.10` ([GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w)). No runtime change.
+
 ## [2.5.0] - 2026-12-11
 
 ### Version
