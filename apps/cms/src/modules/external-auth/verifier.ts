@@ -64,7 +64,7 @@ export interface VerifierDeps {
    * site membership with `roleIds`. Returns the internal user id, or null if
    * the user is not provisioned and JIT is off / the user is inactive.
    */
-  provisionUser: (draft: VerifiedPrincipalDraft, roleIds: string[]) => Promise<{ userId: string } | { error: '401' | '403'; code: string }>;
+  provisionUser: (draft: VerifiedPrincipalDraft, roleIds: string[]) => Promise<{ userId: string; created?: boolean } | { error: '401' | '403'; code: string }>;
   /** The request's resolved siteId (for the multi-tenant gate). */
   requestSiteId: string;
   /**

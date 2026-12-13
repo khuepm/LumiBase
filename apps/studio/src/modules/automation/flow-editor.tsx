@@ -43,6 +43,7 @@ import {
   AlertTriangle,
   Sparkles,
 } from 'lucide-react';
+import { AUTH_EVENT_TYPES } from '@lumibase/contracts/platform';
 import { getActiveToken, getActiveSite } from '@/lib/api';
 import { flowNodeTypes } from './flow-node-types';
 import { RunHistoryPanel, type FlowRunDetail } from './run-history-panel';
@@ -554,6 +555,24 @@ export function FlowEditor() {
                 </div>
               )}
               {triggerType === 'event' && (
+                <div className="space-y-2">
+                  <div>
+                    <label className="text-[10px] font-medium text-muted-foreground">Auth event (empty = content changes)</label>
+                    <select
+                      value={String(triggerOptions.authEvent ?? '')}
+                      onChange={(e) => setTriggerOption('authEvent', e.target.value || undefined)}
+                      aria-label="Auth event"
+                      className="w-full rounded-md border bg-background px-2 py-1 text-xs outline-none focus:border-primary mt-1"
+                    >
+                      <option value="">None</option>
+                      {AUTH_EVENT_TYPES.map((type) => (
+                        <option key={type} value={type}>{type}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+              {triggerType === 'event' && !triggerOptions.authEvent && (
                 <div className="space-y-2">
                   <div>
                     <label className="text-[10px] font-medium text-muted-foreground">Collection (empty = all)</label>

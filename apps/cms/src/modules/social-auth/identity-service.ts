@@ -99,7 +99,12 @@ function assertActive(user: AccountRow): void {
 
 export async function resolveSocialLogin(
   repo: IdentityRepo,
-  input: { siteId: string; profile: SocialProfile },
+  input: {
+    siteId: string;
+    profile: SocialProfile;
+    /** Called before a brand-new account is created; throw to refuse. */
+    beforeSignUp?: (profile: SocialProfile) => Promise<void>;
+  },
 ): Promise<SocialLoginOutcome> {
   const { siteId, profile } = input;
 
@@ -156,6 +161,7 @@ export async function resolveSocialLogin(
   }
 
   // 3. Brand-new account.
+  await input.beforeSignUp?.(profile);
   const created = await repo.createAccount({ siteId, profile });
   if (!created) {
     throw new SocialAuthError(

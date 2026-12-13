@@ -227,6 +227,32 @@ export const userSiteRemovals = pgTable(
   }),
 );
 
+/**
+ * Application metadata of a user on one site. A separate table, not columns on
+ * `user_sites`, so that no query listing memberships can return the private
+ * half by accident.
+ */
+export const userMetadata = pgTable(
+  'lumibase_user_metadata',
+  {
+    id: id(),
+    siteId: text('site_id')
+      .notNull()
+      .references(() => sites.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** Readable by the user (`GET /api/v1/me/metadata`). */
+    publicMetadata: jsonb('public_metadata').$type<Record<string, unknown>>().default({}).notNull(),
+    /** Server side only: site admins and auth hooks. */
+    privateMetadata: jsonb('private_metadata').$type<Record<string, unknown>>().default({}).notNull(),
+    updatedAt: updatedAt(),
+  },
+  (t) => ({
+    siteUserUnique: uniqueIndex('user_metadata_site_user_unique').on(t.siteId, t.userId),
+  }),
+);
+
 export const teams = pgTable(
   'lumibase_teams',
   {

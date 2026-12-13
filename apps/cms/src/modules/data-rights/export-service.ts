@@ -16,6 +16,7 @@ import {
   users,
 } from '@lumibase/database';
 import { and, desc, eq } from 'drizzle-orm';
+import { readPublicMetadata } from '../../services/auth/user-metadata';
 
 /** Max rows per list section. */
 const SECTION_LIMIT = 5000;
@@ -25,6 +26,8 @@ export interface DataExport {
   siteId: string;
   userId: string;
   profile: Record<string, unknown> | null;
+  /** The user's public metadata on this site. Private metadata is the operator's to disclose. */
+  publicMetadata: Record<string, unknown>;
   consents: unknown[];
   activity: unknown[];
   revisionsAuthored: unknown[];
@@ -116,6 +119,8 @@ export class DataExportService {
       .orderBy(desc(notifications.createdAt))
       .limit(SECTION_LIMIT + 1);
 
+    const publicMetadata = await readPublicMetadata(this.db, siteId, userId);
+
     const cap = <T>(rows: T[]): { rows: T[]; truncated: boolean } =>
       rows.length > SECTION_LIMIT
         ? { rows: rows.slice(0, SECTION_LIMIT), truncated: true }
@@ -131,6 +136,7 @@ export class DataExportService {
       siteId,
       userId,
       profile: profileRow ?? null,
+      publicMetadata,
       consents: c.rows,
       activity: a.rows,
       revisionsAuthored: r.rows,

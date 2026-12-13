@@ -1,11 +1,11 @@
 ---
-version: 80
-lastUpdated: 2026-12-12T16:04:11.718Z
+version: 81
+lastUpdated: 2026-12-12T20:29:51.026Z
 sourceLang: en
-contentHash: ccde9a343c22a083
-codeVerified: 2026-12-12T16:04:11.718Z
-codeVerifiedHash: ccde9a343c22a083
-codeVerifiedClaims: 854
+contentHash: 4f54da09049bcec4
+codeVerified: 2026-12-12T20:29:51.026Z
+codeVerifiedHash: 4f54da09049bcec4
+codeVerifiedClaims: 858
 ---
 
 # Hono API Specification — LumiBase
@@ -218,6 +218,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/api/v1/me/sessions` | bearer | List the caller's active sessions (live refresh tokens, redacted) |
 | `DELETE` | `/api/v1/me/sessions/:id` | bearer | Revoke one of the caller's sessions |
 | `DELETE` | `/api/v1/me/sessions` | bearer | Revoke all of the caller's sessions; `?scope=others` keeps the current session |
+| `GET` | `/api/v1/me/metadata` | bearer | The caller's `publicMetadata` on this site |
 | `GET` | `/api/v1/me/security-history` | bearer | The caller's own security events (sign-ins, new devices, password/MFA changes, revocations), redacted; `?cursor=&limit=&scope=site\|account` — see [Security history](../security/security-history.md) |
 | `GET` | `/api/v1/me/security-history/export` | bearer | Download the same history; `?format=json\|csv&scope=` (max 5,000 rows, 10 exports / 15 min) |
 | `GET` | `/api/v1/auth/social/providers` | public | Social login providers enabled for the site |
@@ -1090,6 +1091,7 @@ environment answers `X-Robots-Tag: noindex, nofollow`.
 |--------|------|-------------|
 | `GET/POST` | `/api/v1/users` | List / create users |
 | `GET/PATCH/DELETE` | `/api/v1/users/:id` | Get / update / delete user |
+| `GET`/`PATCH` | `/api/v1/users/:id/metadata` | Read / replace a member's `publicMetadata` and `privateMetadata` on this site (site admin) |
 | `POST` | `/api/v1/users/invite` | Send invitation email |
 | `POST` | `/api/v1/users/:id/impersonate` | Impersonate (admin only) |
 | `GET` | `/api/v1/users/:id/sessions` | List active sessions |

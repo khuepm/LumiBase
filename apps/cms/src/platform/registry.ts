@@ -50,6 +50,21 @@ export function loadExternalActionTools(
   return loaded;
 }
 
+/** A hook that does not say what its failure means is refused at boot. */
+function assertAuthHooks(hooks: PlatformSeams['authHooks']): void {
+  for (const name of ['beforeSignUp', 'beforeSignIn', 'beforeTokenIssue'] as const) {
+    const hook = hooks[name];
+    if (hook === undefined) continue;
+    if (typeof hook.run !== 'function') throw new Error(`authHooks.${name}.run must be a function.`);
+    if (hook.onFailure !== 'deny' && hook.onFailure !== 'allow') {
+      throw new Error(`authHooks.${name}.onFailure must be 'deny' or 'allow'.`);
+    }
+    if (hook.timeoutMs !== undefined && !(Number.isFinite(hook.timeoutMs) && hook.timeoutMs > 0)) {
+      throw new Error(`authHooks.${name}.timeoutMs must be a positive number.`);
+    }
+  }
+}
+
 /**
  * Supply implementations for one or more seams. Callable once, and only before
  * the first `platform()` read: a registration that arrives after a request has
@@ -63,6 +78,7 @@ export function registerPlatformSeams(seams: Partial<PlatformSeams>): void {
   if (resolved) {
     throw new Error('registerPlatformSeams() must run before the first request is served.');
   }
+  if (seams.authHooks) assertAuthHooks(seams.authHooks);
   const accepted: Record<string, unknown> = {};
   for (const name of Object.keys(DEFAULT_PLATFORM_SEAMS) as PlatformSeamName[]) {
     const implementation = seams[name];
