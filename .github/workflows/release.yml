@@ -169,10 +169,68 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           fail_on_unmatched_files: true
 
+  # Applies the release's database migrations to production BEFORE the Worker
+  # that depends on them is deployed: a Worker has no startup step to migrate,
+  # so without this job a release ships code against an old schema. Runs the
+  # migrator of the image just published, over SSH on a host that reaches the
+  # production Postgres. That host's authorized_keys pins this key to
+  # scripts/release/production-migrate.sh (forced command), which takes a dump
+  # first; the database credentials never leave it.
+  migrate-production-database:
+    name: Migrate production database
+    runs-on: ubuntu-latest
+    needs: [github-release, publish-docker-image]
+    if: ${{ !contains(github.ref_name, '-') }}
+    timeout-minutes: 20
+    environment: production
+    concurrency:
+      group: production-database-migrate
+      cancel-in-progress: false
+    steps:
+      - name: Check migration credentials
+        id: credentials
+        shell: bash
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          SSH_KEY: ${{ secrets.PROD_MIGRATE_SSH_KEY }}
+          SSH_TARGET: ${{ secrets.PROD_MIGRATE_SSH_TARGET }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PROD_MIGRATE_SSH_KNOWN_HOSTS }}
+        run: |
+          if [ -z "$CF_TOKEN" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No Cloudflare credentials: the Worker is not deployed, so there is nothing to migrate for."
+            exit 0
+          fi
+          if [ -z "$SSH_KEY" ] || [ -z "$SSH_TARGET" ] || [ -z "$SSH_KNOWN_HOSTS" ]; then
+            echo "::error::The Worker will be deployed but PROD_MIGRATE_SSH_KEY, PROD_MIGRATE_SSH_TARGET or PROD_MIGRATE_SSH_KNOWN_HOSTS is not set, so its migrations cannot be applied. Set them (docs/en/deployment/cloudflare.md, Production database migrations)."
+            exit 1
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - name: Apply migrations
+        if: steps.credentials.outputs.run == 'true'
+        shell: bash
+        env:
+          SSH_KEY: ${{ secrets.PROD_MIGRATE_SSH_KEY }}
+          SSH_TARGET: ${{ secrets.PROD_MIGRATE_SSH_TARGET }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PROD_MIGRATE_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          dir="$(mktemp -d)"
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$dir/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$dir/known_hosts"
+          chmod 600 "$dir/key"
+          ssh -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" \
+            -o ConnectTimeout=20 -o ServerAliveInterval=30 \
+            "$SSH_TARGET" "migrate ${VERSION}"
+
   deploy-cloudflare-worker-cms:
     name: Deploy Cloudflare Worker CMS
     runs-on: ubuntu-latest
-    needs: github-release
+    needs: [github-release, migrate-production-database]
     if: ${{ !contains(github.ref_name, '-') }}
     timeout-minutes: 20
     environment: production
