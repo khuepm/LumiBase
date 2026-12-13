@@ -1,3 +1,4 @@
+import type { CollectionResource } from '@lumibase/sdk';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
@@ -37,7 +38,37 @@ const STORAGE_MODE_INFO: Record<StorageMode, { badge: string; text: string }> = 
   },
 };
 
+/** Data Model → New collection: the wizard as a page of its own. */
 export function CollectionWizardPage() {
+  const navigate = useNavigate();
+  return (
+    <div className="mx-auto max-w-2xl">
+      <CollectionWizard
+        onCreated={(collection) =>
+          navigate({ to: '/data-model/$name', params: { name: collection.name } })
+        }
+        onCancel={() => navigate({ to: '/data-model' })}
+      />
+    </div>
+  );
+}
+
+/**
+ * The create-collection steps, without a page around them. The host decides
+ * what follows: the page above navigates, `CreateCollectionPanel` hands the new
+ * collection back to the screen that needed one.
+ */
+export function CollectionWizard({
+  onCreated,
+  onCancel,
+  headingLevel: Heading = 'h1',
+  headingId,
+}: {
+  onCreated: (collection: CollectionResource) => void;
+  onCancel: () => void;
+  headingLevel?: 'h1' | 'h2';
+  headingId?: string;
+}) {
   const [step, setStep] = useState<Step>(1);
   const [name, setName] = useState('');
   const [label, setLabel] = useState('');
@@ -57,7 +88,6 @@ export function CollectionWizardPage() {
   const [auditFields, setAuditFields] = useState(true);
   const [permissionDefault, setPermissionDefault] = useState<PermissionDefault>('inherit');
 
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const client = getApiClient();
   const storageWarning =
@@ -123,7 +153,7 @@ export function CollectionWizardPage() {
     },
     onSuccess: (collection) => {
       queryClient.invalidateQueries({ queryKey: ['collections'] });
-      navigate({ to: '/data-model/$name', params: { name: collection.name } });
+      onCreated(collection);
     },
   });
 
@@ -131,9 +161,9 @@ export function CollectionWizardPage() {
   const canNext = step === 1 ? nameValid : step === 2 ? !storageWarning : true;
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6">
+    <div className="space-y-6">
       <header>
-        <h1 className="text-2xl font-semibold">New collection</h1>
+        <Heading id={headingId} className="text-2xl font-semibold">New collection</Heading>
         <p className="text-sm text-muted-foreground">
           Step {step} of 5 — {STEPS.find((s) => s.id === step)?.label.toLowerCase()}
         </p>
@@ -387,7 +417,7 @@ export function CollectionWizardPage() {
       <div className="flex justify-between">
         <button
           type="button"
-          onClick={() => (step > 1 ? setStep((step - 1) as Step) : navigate({ to: '/data-model' }))}
+          onClick={() => (step > 1 ? setStep((step - 1) as Step) : onCancel())}
           className="rounded-md border px-4 py-2 text-sm"
         >
           {step === 1 ? 'Cancel' : 'Back'}

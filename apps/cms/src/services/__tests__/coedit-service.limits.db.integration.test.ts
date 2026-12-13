@@ -550,10 +550,15 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing resource bounds — DB in
   /** One client prepending `count` characters and deleting them: history the content never shows. */
   function historyOnly(t: Y.XmlText, count: number): void {
     const doc = t.doc!;
+    // Yjs picks a random client id and encodes a small one in fewer bytes: below
+    // 2^28 (1 run in 16) 210 000 entries lose 210 KB and stay under the limit.
+    const own = doc.clientID;
+    doc.clientID = 4_000_000_000;
     doc.transact(() => {
       for (let i = 0; i < count; i++) t.insert(0, 'z');
     });
     doc.transact(() => t.delete(0, count));
+    doc.clientID = own;
   }
 
   it('an update growing a document full of history past its limit is accepted through a compaction', async () => {

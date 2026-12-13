@@ -9,7 +9,14 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Added
+
+- **Compose an intent on a site without collections:** the composer used to show an empty **Collection** picker and no explanation. It now opens the create-collection wizard in a side panel first, then returns to the composer with the new collection selected and the typed text kept. Closing the panel leaves a notice with a button to reopen it. Users without the `schema:create` grant get an explanation instead of the form, and loading and failed requests have their own states. Raw JSON mode shows the same notice and fills in a blank `collection`. Strings in English and Vietnamese.
+
+### Fixed
+
+- **Email on Cloudflare Workers:** mail went to MailChannels without credentials, which MailChannels refuses, so password resets, invitations and security alerts were never delivered. With a `send_email` binding named `EMAIL`, the Worker now sends through Cloudflare Email Sending, one message per recipient. `LUMIBASE_MAIL_FROM` must use a domain onboarded to Email Sending. Without the binding it still falls back to MailChannels.
+- **Reset links when the Studio has its own origin:** new optional `LUMIBASE_STUDIO_URL` gives the Studio origin for the reset links of accounts that reach beyond one site. `LUMIBASE_PUBLIC_URL` stays on the API origin and remains the fallback when one origin serves both.
 
 ## [2.5.0] - 2026-12-11
 
@@ -146,7 +153,9 @@ _No unreleased changes yet._
 - When the CMS serves the Studio (Docker), `/accept-invite` answered 404, so the link in an invitation email did not open.
 
 ### Upgrade notes
-- **Set `LUMIBASE_PUBLIC_URL`** to the origin that serves the Studio. Without it, accounts that belong to several sites, to an organization, or are the bootstrap admin get no reset email, and the server logs a warning.
+- **When the CMS serves the Studio itself (Docker image), set `LUMIBASE_PUBLIC_URL`** to that origin. Without it, accounts that belong to several sites, to an organization, or are the bootstrap admin get no reset email, and the server logs a warning.
+- **When the Studio runs on a different origin from the API (for example Cloudflare Pages), do not point `LUMIBASE_PUBLIC_URL` at the Studio.** Unsubscribe and tracking links in member email, Git webhook URLs and the MCP OAuth resource URI are built from it and must stay on the API origin. In this setup 2.4.1 sends no reset email to those accounts; a later release adds `LUMIBASE_STUDIO_URL` for the Studio origin.
+- **On Cloudflare Workers, 2.4.1 delivers no email.** It sends through MailChannels without credentials, and MailChannels refuses the request. A later release sends through Cloudflare Email Sending.
 - Reset links sent to those accounts before the upgrade stop working; request a new one (links expire after one hour anyway).
 
 ### Migrations
