@@ -19,8 +19,16 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ### Fixed
 
+- **Turning on TOTP in Studio (#1191):** the confirm step shows progress and accepts one submit; errors appear next to the code field; an expired or replaced setup returns to the password step; leaving the page while recovery codes are unsaved asks first. `POST /me/tfa/confirm` now checks the code against the pending secret it stores (a session alone could previously enable 2FA with a secret of its choosing), and answers `409 SETUP_SUPERSEDED` when another setup replaced this one (`410 SETUP_EXPIRED` and `400` otherwise, as before).
+
 - **Email on Cloudflare Workers:** mail went to MailChannels without credentials, which MailChannels refuses, so password resets, invitations and security alerts were never delivered. With a `send_email` binding named `EMAIL`, the Worker now sends through Cloudflare Email Sending, one message per recipient. `LUMIBASE_MAIL_FROM` must use a domain onboarded to Email Sending. Without the binding it still falls back to MailChannels.
 - **Reset links when the Studio has its own origin:** new optional `LUMIBASE_STUDIO_URL` gives the Studio origin for the reset links of accounts that reach beyond one site. `LUMIBASE_PUBLIC_URL` stays on the API origin and remains the fallback when one origin serves both.
+
+### Security
+
+- **Minimum `JWT_SECRET` length in production (Node/Docker):** a production start now fails when `JWT_SECRET` is shorter than 32 characters, the floor HS256 needs (RFC 7518 §3.2) and the one `lumibase security check` already reports as `jwt-secret-short`. The Docker entrypoint applies the same rule before migrations run. **Upgrade note:** if your secret is shorter, set a new one (`openssl rand -base64 48`) before upgrading; this signs every user out. Cloudflare Workers and non-production starts are not checked.
+- **Signed release assets:** the SBOMs attached to a GitHub Release now come with a Sigstore bundle each (`*.sigstore.json`, keyless cosign, same workflow identity as the image) and a SLSA build provenance file (`lumibase-<tag>.intoto.jsonl`). Verify with `cosign verify-blob --bundle` or `gh attestation verify <file> --repo khuepm/LumiBase`. Applies from the next release.
+- **`minimatch` advisory (dev-only):** the `minimatch@10` override rises from `^11.0.9` to `^11.0.10`, which removes the `11.0.9` copies reached only through ESLint ([GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w)). No runtime change.
 
 ## [2.5.0] - 2026-12-11
 
