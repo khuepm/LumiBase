@@ -16,6 +16,13 @@ const PUBLIC_AUTH_PATHS = new Set([
   '/api/v1/auth/verify-totp',
   '/api/v1/auth/passkey/options',
   '/api/v1/auth/passkey/verify',
+  // Frontend email codes and sign-in links (#145).
+  '/api/v1/auth/email-otp/send',
+  '/api/v1/auth/verify-email-otp',
+  '/api/v1/auth/otp/request',
+  '/api/v1/auth/otp/verify',
+  '/api/v1/auth/magic-link/request',
+  '/api/v1/auth/magic-link/verify',
 ]);
 
 /**

@@ -1,11 +1,11 @@
 ---
-version: 81
-lastUpdated: 2026-12-12T20:29:51.026Z
+version: 82
+lastUpdated: 2026-12-13T03:51:38.178Z
 sourceLang: en
-contentHash: 4f54da09049bcec4
-codeVerified: 2026-12-12T20:29:51.026Z
-codeVerifiedHash: 4f54da09049bcec4
-codeVerifiedClaims: 858
+contentHash: deaed2b218ab6c3f
+codeVerified: 2026-12-13T03:51:38.178Z
+codeVerifiedHash: deaed2b218ab6c3f
+codeVerifiedClaims: 876
 ---
 
 # Hono API Specification — LumiBase
@@ -199,14 +199,20 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `POST` | `/api/v1/auth/accept-invite` | public | Set an invited teammate's first password from the invite link and activate the account (single use) |
 | `POST` | `/api/v1/auth/refresh` | public | Rotate the refresh token (cookie or body) → fresh access JWT + new refresh token |
 | `POST` | `/api/v1/auth/logout` | public | Revoke the presented refresh token's family + clear the cookie |
-| `POST` | `/api/v1/auth/verify-totp` | public | Second leg of a two-step Studio login — exchange an MFA challenge token + TOTP (or recovery) code for a session |
+| `POST` | `/api/v1/auth/verify-totp` | public | Second leg of a two-step login (Studio, or `frontend` on a site with `auth.frontendMfa` on) — exchange an MFA challenge token + TOTP (or recovery) code for a session |
+| `POST` | `/api/v1/auth/email-otp/send` | public | Email a six-digit code for a `frontend` challenge whose `methods` include `email_otp` → `202` |
+| `POST` | `/api/v1/auth/verify-email-otp` | public | Finish a `frontend` challenge with the emailed code (spends the challenge) → session, `amr: ["pwd","otp"]` |
+| `POST` | `/api/v1/auth/otp/request` | public | Passwordless sign-in code for the frontend realm (`auth.frontendMfa.emailOtp`); generic `202` |
+| `POST` | `/api/v1/auth/otp/verify` | public | Redeem the passwordless code → `frontend` session, `amr: ["email_otp"]` |
+| `POST` | `/api/v1/auth/magic-link/request` | public | Email a one-time sign-in link to `redirectUrl` (one of the site's `auth.frontendMfa.origins`); generic `202` |
+| `POST` | `/api/v1/auth/magic-link/verify` | public | Redeem the link token → `frontend` session, `amr: ["email_link"]` |
 | `GET` | `/api/v1/auth/me` | bearer | Get current user profile |
 | `GET` | `/api/v1/me/tfa` | bearer | TOTP enrollment status (`{ enabled, enrolledAt, recoveryCodesRemaining }`) |
 | `POST` | `/api/v1/me/tfa/setup` | bearer | Begin enrollment (password step-up) → one-time `secret` + `otpauthUrl` |
 | `POST` | `/api/v1/me/tfa/confirm` | bearer | Confirm enrollment with a live code → single-use recovery codes + `session` (TFA-verified token pair, first factor only) |
 | `POST` | `/api/v1/me/tfa/recovery-codes` | bearer | Regenerate recovery codes (password + TOTP code) |
 | `DELETE` | `/api/v1/me/tfa` | bearer | Disable TOTP (password + either a TOTP code or a recovery code); revokes sessions and bumps `tokenVersion` |
-| `POST` | `/api/v1/auth/passkey/options` | public | Passkey authentication options: with `challengeToken` = second factor, without = passwordless staff sign-in → `{ ceremonyId, options }` |
+| `POST` | `/api/v1/auth/passkey/options` | public | Passkey authentication options: with `challengeToken` = second factor, without = passwordless staff sign-in, with `realm: "frontend"` = passwordless sign-in to this site's frontend → `{ ceremonyId, options }` |
 | `POST` | `/api/v1/auth/passkey/verify` | public | Finish a passkey ceremony → same session payload as login (`amr` contains `webauthn`, `tfaVerified`) |
 | `GET` | `/api/v1/me/passkeys` | bearer | The caller's passkeys + `recoveryCodesRemaining`, `totpEnabled`, `available` |
 | `POST` | `/api/v1/me/passkeys/registration-options` | bearer | Begin passkey registration (password step-up) → `{ ceremonyId, options }` |
@@ -308,6 +314,27 @@ and the challenge can be finished with `POST /auth/passkey/options` +
 `POST /auth/passkey/verify` instead of `verify-totp`. The same two endpoints
 without a `challengeToken` give a passwordless staff sign-in. See
 [Passkeys](../security/passkeys.md).
+
+**Frontend second factors and passwordless sign-in.** Off unless the site sets
+`auth.frontendMfa` (`mode`: `off` · `optional` · `required` · `risk`; see
+[User management §4g](../security/user-management.md)). Then a `frontend`
+sign-in can answer the same `mfa_required` challenge, whose `methods` may
+include `email_otp`, finished with `POST /auth/email-otp/send` +
+`POST /auth/verify-email-otp`; TOTP and site passkeys finish it as above. Error
+codes added by these paths:
+
+| Code | Status | When |
+|---|---|---|
+| `AUTH_POLICY_UNAVAILABLE` | 503 | A frontend path could not read `auth.frontendMfa` (fail closed) |
+| `MFA_NOT_SUPPORTED` | 403 | The challenge's realm or the site's mode does not allow this factor |
+| `INVALID_CODE` | 401 | Wrong, expired or used emailed code |
+| `PASSWORDLESS_DISABLED` | 404 | The site has not turned on `emailOtp` |
+| `PASSWORDLESS_NOT_ALLOWED` | 403 | The account has Studio access on this site, or a second factor enrolled |
+| `REDIRECT_NOT_ALLOWED` | 400 | `redirectUrl` is not on one of the site's origins |
+| `MAGIC_LINK_INVALID` | 401 | Unknown, expired or used sign-in link |
+| `PASSKEY_NOT_ENABLED` | 403 | Frontend passkeys are off for this site |
+| `PASSKEY_REALM_MISMATCH` | 403 | A frontend passkey for an account that signs in through the Studio |
+| `SETTING_INVALID` | 400 | `POST /settings` with an `auth.frontendMfa` value that does not validate |
 
 **Consent management** (`:type` ∈ `marketing` · `analytics` · `personalization` · `functional` · `sale_share`):
 

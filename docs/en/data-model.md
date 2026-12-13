@@ -1,10 +1,10 @@
 ---
-version: 44
-lastUpdated: 2026-12-10T17:38:54.531Z
+version: 45
+lastUpdated: 2026-12-13T03:51:39.682Z
 sourceLang: en
-contentHash: 62abefb08d1f7f52
-codeVerified: 2026-12-10T17:38:54.531Z
-codeVerifiedHash: 62abefb08d1f7f52
+contentHash: aad31a3bdbce592d
+codeVerified: 2026-12-13T03:51:39.682Z
+codeVerifiedHash: aad31a3bdbce592d
 codeVerifiedClaims: 22
 ---
 
@@ -281,8 +281,9 @@ SDK generation uses this manifest to emit base collection interfaces and `Collec
 - `amr` records the authentication methods the login proved (`["pwd","totp"]`, `["webauthn"]`, …) and is copied to every rotation, so `/auth/refresh` keeps `tfaVerified` for a second-factor session (#987). NULL for single-factor logins and for families minted before `0044`. See §4f of the same guide.
 
 ### `user_passkeys` (migration `0032`, physical `lumibase_user_passkeys`)
-- `id` (nanoid), `userId`, `credentialId` (base64url, unique), `publicKey` (COSE public key), `counter`, `transports`, `aaguid`, `name`, `deviceType`, `backedUp`, `rpId`, `createdAt`, `lastUsedAt`, `updatedAt`.
-- Identity-scoped like `lumibase_user_totp_credentials`: keyed by `user_id`, no `site_id`, not under RLS — a passkey belongs to an RP ID (domain), not to a site. Nothing secret is stored. See [`security/passkeys.md`](./security/passkeys.md).
+- `id` (nanoid), `userId`, `credentialId` (base64url, unique), `publicKey` (COSE public key), `counter`, `transports`, `aaguid`, `name`, `deviceType`, `backedUp`, `rpId`, `siteId`, `createdAt`, `lastUsedAt`, `updatedAt`.
+- Identity-scoped like `lumibase_user_totp_credentials`: keyed by `user_id`, not under RLS — a staff passkey belongs to an RP ID (domain), not to a site. Nothing secret is stored. See [`security/passkeys.md`](./security/passkeys.md).
+- `siteId` (migration `0079`, nullable): null for a staff/Studio passkey; set for a frontend passkey, registered on that site's own relying party and usable only for that site's frontend realm (`auth.frontendMfa`).
 
 ### System collections seed permissions
 

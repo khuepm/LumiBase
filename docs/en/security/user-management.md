@@ -1,11 +1,11 @@
 ---
-version: 27
-lastUpdated: 2026-12-12T16:04:11.429Z
+version: 28
+lastUpdated: 2026-12-13T03:51:37.917Z
 sourceLang: en
-contentHash: 3d2214f196859f93
-codeVerified: 2026-12-12T16:04:11.429Z
-codeVerifiedHash: 3d2214f196859f93
-codeVerifiedClaims: 156
+contentHash: 33b28ab44a98bca2
+codeVerified: 2026-12-13T03:51:37.917Z
+codeVerifiedHash: 33b28ab44a98bca2
+codeVerifiedClaims: 180
 ---
 
 # User Management Best Practices
@@ -534,7 +534,7 @@ Native, per-user, **opt-in**. Enrollment lives in Studio under
 **Settings → Security**; there is no wizard step and no tenant-wide switch
 (the existing `enforceTfa` policy flag is what makes 2FA mandatory for a
 role). Only the `studio` realm is challenged — subscriber (`frontend`)
-logins are unaffected.
+logins are unaffected unless the site turns on `auth.frontendMfa` (§4g).
 
 **Login becomes two legs.** `POST /auth/login` verifies the password as
 before, then, if the user has a verified TOTP credential, returns
@@ -646,6 +646,78 @@ login's `amr` (`lumibase_refresh_tokens.amr`, migration `0044`), so
 `/auth/refresh` re-issues `tfaVerified` + `amr` for a session that started
 with TOTP or a passkey. Families minted before `0044` renew without the claim
 — those users sign in again once to start a family that carries it.
+
+## 4g. Second factors and passwordless sign-in for subscribers (frontend realm)
+
+Off by default. A site turns it on with the site setting `auth.frontendMfa`
+(written through `POST /api/v1/settings`, which validates it and answers
+`400 SETTING_INVALID` for a value the sign-in path could not use):
+
+```json
+{
+  "mode": "optional",
+  "passkeys": true,
+  "emailOtp": true,
+  "origins": ["https://shop.example.com"],
+  "rpId": "example.com"
+}
+```
+
+| `mode` | What a `frontend` password sign-in does |
+|---|---|
+| `off` (also: absent or malformed) | Exactly what it did before: a token from the password alone. |
+| `optional` | Challenge a user who has a TOTP, or a passkey on this site. |
+| `required` | Always challenge. The emailed code is always offered, so a `frontend` token is never issued from the password alone. |
+| `risk` | Challenge only when the anomaly detector triggers. With no factor to offer: `401 MFA_REQUIRED`. |
+
+The challenge is the same `mfa_required` response as the Studio's.
+`methods` lists the user's `totp`, `webauthn` (a passkey registered on this
+site, with `passkeys: true`) and `email_otp` (with `emailOtp: true`, or always
+under `required`). Each is finished on its own endpoint, and each spends the
+challenge (one second factor per challenge):
+
+- `totp`: `POST /api/v1/auth/verify-totp`, as in §4f. TOTP stays per user, so
+  a subscriber enrols it through the same `/me/tfa/*` endpoints.
+- `webauthn`: `POST /api/v1/auth/passkey/options` + `/passkey/verify`, on the
+  site's own relying party. See [Passkeys §9](./passkeys.md).
+- `email_otp`: `POST /api/v1/auth/email-otp/send` with the `challengeToken`
+  emails a six-digit code (`202`); `POST /api/v1/auth/verify-email-otp`
+  with the `challengeToken` and `code` returns the session, `amr: ["pwd","otp"]`
+  and `tfaVerified`.
+
+The code is stored in the runtime cache as an HMAC keyed with `JWT_SECRET`,
+for 10 minutes, with at most 5 attempts and single use
+(`apps/cms/src/services/auth/email-otp.ts`). Sending is rate limited per user
+(5) and per IP (20) per 15 minutes; checking per user (10) and per IP (30).
+
+**Passwordless (`emailOtp: true`).** Four public endpoints, answering
+`404 PASSWORDLESS_DISABLED` when the site has not turned them on:
+
+| Endpoint | Body | Answer |
+|---|---|---|
+| `POST /api/v1/auth/otp/request` | `{ email }` | `202` always |
+| `POST /api/v1/auth/otp/verify` | `{ email, code }` | session, `amr: ["email_otp"]` |
+| `POST /api/v1/auth/magic-link/request` | `{ email, redirectUrl }` | `202` always; `400 REDIRECT_NOT_ALLOWED` when `redirectUrl` is not on one of `origins` |
+| `POST /api/v1/auth/magic-link/verify` | `{ token }` | session, `amr: ["email_link"]` |
+
+A request answers the same `202` for every address. A code or link (15
+minutes, single use, appended to `redirectUrl` as `?token=`) is mailed only to
+an active, unlocked member of this site whose role has no Studio access and
+who has **no second factor enrolled**: an account with a TOTP or a passkey signs
+in with it, not around it. The session is always `frontend` and is **not**
+TFA-verified (one factor: the mailbox). The mail uses the site's `login_code` /
+`login_link` email template when one is enabled, otherwise a built-in message.
+
+**Every path ends in the same gate.** Every session above is minted by
+`completePasswordLoginSession`, so the auth hooks run first and the sign-in is
+recorded (`login_success` with `method: email_otp` / `magic_link`) only once
+they let it through.
+
+**Fail closed.** A frontend sign-in that cannot read `auth.frontendMfa` answers
+`503 AUTH_POLICY_UNAVAILABLE` instead of skipping a factor the site may require.
+Studio sign-ins never read the setting. The rules live in
+`apps/cms/src/services/auth/frontend-mfa-settings.ts`; the endpoints in
+`apps/cms/src/routes/frontend-otp.ts`.
 
 ## 5. Staff onboarding (do NOT use self-service)
 

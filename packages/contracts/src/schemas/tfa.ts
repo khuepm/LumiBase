@@ -101,6 +101,12 @@ export const PasskeyStepUpSchema = z.object({
  */
 export const PasskeyLoginOptionsSchema = z.object({
   challengeToken: z.string().min(1).optional(),
+  /**
+   * Passwordless only (#145): `frontend` runs the usernameless ceremony against
+   * the site's own relying party (`auth.frontendMfa`) and only matches passkeys
+   * registered on this site. Omitted = the Studio sign-in, as before.
+   */
+  realm: z.literal('frontend').optional(),
 });
 
 /** `POST /auth/passkey/verify` — finish either authentication ceremony. */
@@ -109,6 +115,54 @@ export const PasskeyLoginVerifySchema = z.object({
   response: WebAuthnCredentialJsonSchema,
   challengeToken: z.string().min(1).optional(),
 });
+
+// ── Frontend email codes and magic links (#145) ────────────────────────────
+
+/** A six-digit code sent by email. */
+export const EmailOtpCodeSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{6}$/, 'Code must be 6 digits.');
+
+/** `POST /auth/email-otp/send` — email a code for the second factor of a login. */
+export const EmailOtpSendSchema = z.object({
+  challengeToken: z.string().min(1),
+});
+
+/** `POST /auth/verify-email-otp` — finish a login with the emailed code. */
+export const EmailOtpVerifySchema = z.object({
+  challengeToken: z.string().min(1),
+  code: EmailOtpCodeSchema,
+});
+
+/** `POST /auth/otp/request` — passwordless sign-in code (frontend realm). */
+export const PasswordlessOtpRequestSchema = z.object({
+  email: z.string().trim().email().max(320),
+});
+
+/** `POST /auth/otp/verify`. */
+export const PasswordlessOtpVerifySchema = z.object({
+  email: z.string().trim().email().max(320),
+  code: EmailOtpCodeSchema,
+});
+
+/** `POST /auth/magic-link/request` — `redirectUrl` must be on one of the site's origins. */
+export const MagicLinkLoginRequestSchema = z.object({
+  email: z.string().trim().email().max(320),
+  redirectUrl: z.string().min(1).max(2000),
+});
+
+/** `POST /auth/magic-link/verify`. */
+export const MagicLinkLoginVerifySchema = z.object({
+  token: z.string().min(16).max(200),
+});
+
+export type EmailOtpSendInput = z.infer<typeof EmailOtpSendSchema>;
+export type EmailOtpVerifyInput = z.infer<typeof EmailOtpVerifySchema>;
+export type PasswordlessOtpRequestInput = z.infer<typeof PasswordlessOtpRequestSchema>;
+export type PasswordlessOtpVerifyInput = z.infer<typeof PasswordlessOtpVerifySchema>;
+export type MagicLinkLoginRequestInput = z.infer<typeof MagicLinkLoginRequestSchema>;
+export type MagicLinkLoginVerifyInput = z.infer<typeof MagicLinkLoginVerifySchema>;
 
 export type PasskeyRegistrationOptionsInput = z.infer<typeof PasskeyRegistrationOptionsSchema>;
 export type PasskeyRegisterInput = z.infer<typeof PasskeyRegisterSchema>;

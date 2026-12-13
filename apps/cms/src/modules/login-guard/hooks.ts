@@ -156,7 +156,7 @@ export interface LoginSuccessContext {
    * How the user proved who they are, recorded on the `login_success` audit
    * entry for the user's security history (#739). Omitted → not recorded.
    */
-  readonly method?: 'password' | 'totp';
+  readonly method?: 'password' | 'totp' | 'email_otp' | 'magic_link';
 }
 
 /**

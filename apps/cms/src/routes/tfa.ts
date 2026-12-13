@@ -32,6 +32,7 @@ import {
 import { emitAuthEvent } from '../services/auth/auth-events';
 import { revokeAllRefreshTokens, revokeOtherSessions } from '../services/auth/refresh-token';
 import { TOKEN_AUDIENCE } from '../services/auth/token-audience';
+import { frontendMfaEnabled, frontendPolicyFor } from '../services/auth/frontend-mfa-settings';
 import { completePasswordLoginSession, upgradeSessionAfterFirstFactor } from '../services/auth/login-session';
 import { loadSecondFactors } from '../modules/mfa/tfa-state';
 import { detectNewDevice, scheduleNewDeviceNotice } from '../modules/security-history/new-device';
@@ -137,9 +138,18 @@ tfaAuthRouter.post('/verify-totp', async (c) => {
     attempt,
   );
 
-  // Studio-only TOTP: only issue session for studio audience challenges.
+  // A Studio challenge, or a frontend one on a site that turned
+  // `auth.frontendMfa` on (#145). Anything else issues no session.
   if (claims.loginAudience !== TOKEN_AUDIENCE.studio) {
-    return c.json({ errors: [{ code: 'MFA_NOT_SUPPORTED', message: 'Two-factor authentication is not enabled for this login type.' }] }, 403);
+    let allowed = false;
+    if (claims.loginAudience === TOKEN_AUDIENCE.frontend) {
+      const loaded = await frontendPolicyFor(c, claims.siteId);
+      if (!loaded.ok) return loaded.res;
+      allowed = frontendMfaEnabled(loaded.policy);
+    }
+    if (!allowed) {
+      return c.json({ errors: [{ code: 'MFA_NOT_SUPPORTED', message: 'Two-factor authentication is not enabled for this login type.' }] }, 403);
+    }
   }
 
   const response = await completePasswordLoginSession(c, {

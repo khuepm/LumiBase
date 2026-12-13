@@ -47,6 +47,8 @@ import {
 } from '../modules/mfa/passkey-service';
 import { resolveWebAuthnRp, webAuthnEnvFrom, type WebAuthnEnv } from '../modules/mfa/webauthn-config';
 import { verifyPassword } from '../services/auth/password';
+import { frontendPasskeysEnabled, frontendPolicyFor, resolveFrontendRp } from '../services/auth/frontend-mfa-settings';
+import { isFrontendAudience } from '../services/auth/token-audience';
 import { clearRefreshCookie } from './auth';
 import {
   AccountNoLongerActiveError,
@@ -124,6 +126,31 @@ accountDeletionRouter.get('/', async (c) => {
 accountDeletionRouter.post('/passkey-options', async (c) => {
   const userId = selfUserId(c);
   if (!userId) return c.json(NO_USER, 401);
+  // A frontend session on a site with frontend passkeys (#145) confirms with a
+  // passkey bound to this site, on the site's own relying party.
+  if (isFrontendAudience(c.get('auth')?.raw?.aud)) {
+    const loaded = await frontendPolicyFor(c);
+    if (!loaded.ok) return loaded.res;
+    if (frontendPasskeysEnabled(loaded.policy)) {
+      const siteRp = resolveFrontendRp(loaded.policy);
+      if (!siteRp) {
+        return c.json(err('WEBAUTHN_NOT_CONFIGURED', 'Passkeys are not configured for this site.'), 503);
+      }
+      try {
+        const result = await beginPasskeyAuthentication(systemDbFor(c), c.get('runtime').cache, {
+          kind: 'stepup',
+          rp: siteRp,
+          userId,
+          siteId: c.get('siteId'),
+          realm: 'frontend',
+        });
+        return c.json({ data: result });
+      } catch (e) {
+        if (e instanceof PasskeyError) return c.json(err(e.code, e.message), 409);
+        throw e;
+      }
+    }
+  }
   const rp = resolveWebAuthnRp(
     webAuthnEnvFrom(c.env as Partial<WebAuthnEnv> | undefined),
     c.req.url,

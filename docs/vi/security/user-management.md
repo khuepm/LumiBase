@@ -1,14 +1,14 @@
 ---
-version: 27
-lastUpdated: 2026-12-12T16:04:11.429Z
+version: 28
+lastUpdated: 2026-12-13T03:51:37.917Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 3d2214f196859f93
+sourceHash: 33b28ab44a98bca2
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-12T16:04:11.429Z
-codeVerifiedHash: 3d2214f196859f93
-codeVerifiedClaims: 156
+codeVerified: 2026-12-13T03:51:37.917Z
+codeVerifiedHash: 33b28ab44a98bca2
+codeVerifiedClaims: 180
 ---
 
 # User Management Best Practices
@@ -541,7 +541,7 @@ Native, theo từng user, **opt-in**. Việc enroll nằm trong Studio ở
 **Settings → Security**; không có bước wizard và không có công tắc ở mức
 tenant (chính cờ policy `enforceTfa` sẵn có mới là thứ làm 2FA thành bắt
 buộc cho một role). Chỉ realm `studio` bị thử thách — login của subscriber
-(`frontend`) không bị ảnh hưởng.
+(`frontend`) không bị ảnh hưởng, trừ khi site bật `auth.frontendMfa` (§4g).
 
 **Login thành hai chặng.** `POST /auth/login` xác minh mật khẩu như trước,
 rồi nếu user có credential TOTP đã verify, nó trả về
@@ -652,6 +652,77 @@ lần đăng nhập (`lumibase_refresh_tokens.amr`, migration `0044`), nên
 `/auth/refresh` cấp lại `tfaVerified` + `amr` cho session bắt đầu bằng TOTP
 hoặc passkey. Family tạo trước `0044` gia hạn không kèm claim này — những user
 đó đăng nhập lại một lần để bắt đầu family có mang nó.
+
+## 4g. Yếu tố thứ hai và đăng nhập không mật khẩu cho subscriber (realm frontend)
+
+Mặc định tắt. Một site bật nó bằng setting site `auth.frontendMfa` (ghi qua
+`POST /api/v1/settings`, nơi giá trị được kiểm tra và trả
+`400 SETTING_INVALID` nếu đường đăng nhập không dùng được):
+
+```json
+{
+  "mode": "optional",
+  "passkeys": true,
+  "emailOtp": true,
+  "origins": ["https://shop.example.com"],
+  "rpId": "example.com"
+}
+```
+
+| `mode` | Đăng nhập bằng mật khẩu của `frontend` làm gì |
+|---|---|
+| `off` (cả khi thiếu hoặc sai định dạng) | Đúng như trước: cấp token chỉ từ mật khẩu. |
+| `optional` | Thử thách user có TOTP, hoặc có passkey trên site này. |
+| `required` | Luôn thử thách. Mã gửi qua email luôn được đề nghị, nên token `frontend` không bao giờ được cấp chỉ từ mật khẩu. |
+| `risk` | Chỉ thử thách khi bộ phát hiện bất thường kích hoạt. Không có yếu tố nào để đề nghị: `401 MFA_REQUIRED`. |
+
+Challenge là cùng phản hồi `mfa_required` như của Studio. `methods` liệt kê
+`totp` của user, `webauthn` (passkey đã đăng ký trên site này, khi
+`passkeys: true`) và `email_otp` (khi `emailOtp: true`, hoặc luôn có dưới
+`required`). Mỗi loại hoàn tất ở endpoint riêng, và mỗi loại tiêu challenge
+(một yếu tố thứ hai cho mỗi challenge):
+
+- `totp`: `POST /api/v1/auth/verify-totp`, như ở §4f. TOTP vẫn theo từng user,
+  nên subscriber enroll nó qua cùng các endpoint `/me/tfa/*`.
+- `webauthn`: `POST /api/v1/auth/passkey/options` + `/passkey/verify`, trên
+  relying party riêng của site. Xem [Passkey §9](./passkeys.md).
+- `email_otp`: `POST /api/v1/auth/email-otp/send` với `challengeToken` gửi mã
+  sáu chữ số qua email (`202`); `POST /api/v1/auth/verify-email-otp` với
+  `challengeToken` và `code` trả session, `amr: ["pwd","otp"]` và `tfaVerified`.
+
+Mã được lưu trong runtime cache dưới dạng HMAC có khóa là `JWT_SECRET`, trong
+10 phút, tối đa 5 lần thử và chỉ dùng một lần
+(`apps/cms/src/services/auth/email-otp.ts`). Việc gửi bị giới hạn theo user (5)
+và theo IP (20) mỗi 15 phút; việc kiểm tra theo user (10) và theo IP (30).
+
+**Không mật khẩu (`emailOtp: true`).** Bốn endpoint public, trả
+`404 PASSWORDLESS_DISABLED` khi site chưa bật:
+
+| Endpoint | Body | Kết quả |
+|---|---|---|
+| `POST /api/v1/auth/otp/request` | `{ email }` | luôn `202` |
+| `POST /api/v1/auth/otp/verify` | `{ email, code }` | session, `amr: ["email_otp"]` |
+| `POST /api/v1/auth/magic-link/request` | `{ email, redirectUrl }` | luôn `202`; `400 REDIRECT_NOT_ALLOWED` khi `redirectUrl` không nằm trên một trong các `origins` |
+| `POST /api/v1/auth/magic-link/verify` | `{ token }` | session, `amr: ["email_link"]` |
+
+Một request trả cùng `202` cho mọi địa chỉ. Mã hoặc link (15 phút, dùng một
+lần, gắn vào `redirectUrl` dưới dạng `?token=`) chỉ được gửi tới một thành viên
+đang active, không bị khóa của site này, có role không được vào Studio và
+**chưa enroll yếu tố thứ hai nào**: tài khoản có TOTP hoặc passkey thì đăng nhập
+bằng nó, không đi vòng qua nó. Session luôn là `frontend` và **không** được xác
+minh TFA (một yếu tố: hộp thư). Email dùng template `login_code` / `login_link`
+của site khi template đó đang bật, nếu không thì dùng nội dung dựng sẵn.
+
+**Mọi đường đều kết thúc ở cùng một cổng.** Mọi session ở trên đều được tạo bởi
+`completePasswordLoginSession`, nên auth hook chạy trước và lần đăng nhập chỉ
+được ghi nhận (`login_success` với `method: email_otp` / `magic_link`) sau khi
+hook cho qua.
+
+**Fail closed.** Đăng nhập frontend không đọc được `auth.frontendMfa` sẽ trả
+`503 AUTH_POLICY_UNAVAILABLE` thay vì bỏ qua một yếu tố mà site có thể yêu cầu.
+Đăng nhập Studio không bao giờ đọc setting này. Quy tắc nằm ở
+`apps/cms/src/services/auth/frontend-mfa-settings.ts`; các endpoint ở
+`apps/cms/src/routes/frontend-otp.ts`.
 
 ## 5. Onboarding staff (KHÔNG dùng tự phục vụ)
 
