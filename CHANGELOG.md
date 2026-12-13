@@ -21,7 +21,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ### Security
 
 - **Signed release assets:** the SBOMs attached to a GitHub Release now come with a Sigstore bundle each (`*.sigstore.json`, keyless cosign, same workflow identity as the image) and a SLSA build provenance file (`lumibase-<tag>.intoto.jsonl`). Verify with `cosign verify-blob --bundle` or `gh attestation verify <file> --repo khuepm/LumiBase`. Applies from the next release.
-- **`minimatch` advisory (dev-only):** the remaining `11.0.9` copies, reached only through ESLint, move to `^11.0.10` ([GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w)). No runtime change.
+- **`minimatch` advisory (dev-only):** the `minimatch@10` override rises from `^11.0.9` to `^11.0.10`, which removes the `11.0.9` copies reached only through ESLint ([GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w)). No runtime change.
 
 ## [2.5.0] - 2026-12-11
 
