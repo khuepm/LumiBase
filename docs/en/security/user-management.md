@@ -1,10 +1,10 @@
 ---
-version: 31
-lastUpdated: 2026-12-13T05:12:59.510Z
+version: 32
+lastUpdated: 2026-12-13T05:25:17.593Z
 sourceLang: en
-contentHash: f6204133a9d43e6b
-codeVerified: 2026-12-13T05:12:59.510Z
-codeVerifiedHash: f6204133a9d43e6b
+contentHash: 1bed8a0544248f76
+codeVerified: 2026-12-13T05:25:17.593Z
+codeVerifiedHash: 1bed8a0544248f76
 codeVerifiedClaims: 196
 ---
 
@@ -252,7 +252,7 @@ Bootstrap admin only (`/api/v1/admin/identity-pools`):
 | `GET` | `/admin/identity-pools` | List pools; the default pool has `isDefault: true` |
 | `POST` | `/admin/identity-pools` | `{ name, policy? }` → `201` |
 | `PATCH` | `/admin/identity-pools/:id` | `{ name?, policy? }`; a policy on the default pool → `409 DEFAULT_POOL_POLICY` |
-| `PUT` | `/admin/identity-pools/sites/:siteId` | `{ poolId \| null }`; `409 POOL_IN_USE` while the site has end users of another pool; `409 SITE_HAS_END_USERS` (with `members`) when assigning a pool to a site that already has default-pool end users |
+| `PUT` | `/admin/identity-pools/sites/:siteId` | `{ poolId \| null }`; `409 POOL_IN_USE` while the site has end users of another pool; `409 SITE_HAS_END_USERS` (with `members`) when assigning a pool to a site that already has default-pool end users; `403 LIMIT_EXCEEDED` when the deployment's entitlements do not include `identity.enabled` |
 
 Each change is audited (`identity_pool_created`, `identity_pool_updated`,
 `site_identity_pool_changed`). Pools are instance-level, like `users`, and have

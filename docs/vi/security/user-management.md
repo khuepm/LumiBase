@@ -1,13 +1,13 @@
 ---
-version: 31
-lastUpdated: 2026-12-13T05:12:59.510Z
+version: 32
+lastUpdated: 2026-12-13T05:25:17.593Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f6204133a9d43e6b
+sourceHash: 1bed8a0544248f76
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T05:12:59.510Z
-codeVerifiedHash: f6204133a9d43e6b
+codeVerified: 2026-12-13T05:25:17.593Z
+codeVerifiedHash: 1bed8a0544248f76
 codeVerifiedClaims: 196
 ---
 
@@ -256,7 +256,7 @@ Chỉ bootstrap admin (`/api/v1/admin/identity-pools`):
 | `GET` | `/admin/identity-pools` | Liệt kê pool; pool mặc định có `isDefault: true` |
 | `POST` | `/admin/identity-pools` | `{ name, policy? }` → `201` |
 | `PATCH` | `/admin/identity-pools/:id` | `{ name?, policy? }`; đặt policy cho pool mặc định → `409 DEFAULT_POOL_POLICY` |
-| `PUT` | `/admin/identity-pools/sites/:siteId` | `{ poolId \| null }`; `409 POOL_IN_USE` khi site còn người dùng cuối của pool khác; `409 SITE_HAS_END_USERS` (kèm `members`) khi gán pool cho site đã có người dùng cuối ở pool mặc định |
+| `PUT` | `/admin/identity-pools/sites/:siteId` | `{ poolId \| null }`; `409 POOL_IN_USE` khi site còn người dùng cuối của pool khác; `409 SITE_HAS_END_USERS` (kèm `members`) khi gán pool cho site đã có người dùng cuối ở pool mặc định; `403 LIMIT_EXCEEDED` khi quyền lợi của bản triển khai không gồm `identity.enabled` |
 
 Mỗi thay đổi đều được audit (`identity_pool_created`, `identity_pool_updated`,
 `site_identity_pool_changed`). Pool ở cấp instance, giống `users`, và không có

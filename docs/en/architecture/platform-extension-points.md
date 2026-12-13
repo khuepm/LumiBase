@@ -1,11 +1,11 @@
 ---
-version: 5
-lastUpdated: 2026-12-13T03:16:56.068Z
+version: 6
+lastUpdated: 2026-12-13T05:25:12.230Z
 sourceLang: en
-contentHash: 4ae0ed35f6ca6d77
-codeVerified: 2026-12-13T03:16:56.068Z
-codeVerifiedHash: 4ae0ed35f6ca6d77
-codeVerifiedClaims: 50
+contentHash: ca876c11e099d072
+codeVerified: 2026-12-13T05:25:12.230Z
+codeVerifiedHash: ca876c11e099d072
+codeVerifiedClaims: 52
 ---
 
 # Platform extension points
@@ -192,6 +192,7 @@ list is unlimited.
 |---|---|---|---|
 | Authenticated `/api/v1/*` | `api.requests` | `rest`, `graphql`, or `mcp`, by path | The full guard chain |
 | Public `/api/v1/deliver/*` | `delivery.requests` | `delivery` | The delivery rate limiter |
+| `PUT /api/v1/admin/identity-pools/sites/:siteId` giving a site a pool | `identity.enabled` | `rest` | `403` with the same `LIMIT_EXCEEDED` body; no sign-in path asks, so a lost entitlement never signs end users out |
 
 With no resolver registered the middleware passes straight through: no tenant
 lookup, no cache read. With one registered, it calls `authorize` once per

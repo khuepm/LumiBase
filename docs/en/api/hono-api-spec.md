@@ -1,10 +1,10 @@
 ---
-version: 85
-lastUpdated: 2026-12-13T05:12:59.813Z
+version: 86
+lastUpdated: 2026-12-13T05:25:14.960Z
 sourceLang: en
-contentHash: 4ecb56db0986497b
-codeVerified: 2026-12-13T05:12:59.813Z
-codeVerifiedHash: 4ecb56db0986497b
+contentHash: 04069d3ba7275035
+codeVerified: 2026-12-13T05:25:14.960Z
+codeVerifiedHash: 04069d3ba7275035
 codeVerifiedClaims: 890
 ---
 
@@ -505,7 +505,7 @@ a site without one behaves exactly as before.
 | `GET` | `/api/v1/admin/identity-pools` | bootstrap admin | List pools → `{ data: [{ id, name, isDefault, policy, createdAt, updatedAt }] }` |
 | `POST` | `/api/v1/admin/identity-pools` | bootstrap admin | Create a pool — body `{ name, policy? }` → `201` |
 | `PATCH` | `/api/v1/admin/identity-pools/:id` | bootstrap admin | Rename or set the policy — body `{ name?, policy? }`; a policy on the default pool → `409 DEFAULT_POOL_POLICY`; unknown id → `404` |
-| `PUT` | `/api/v1/admin/identity-pools/sites/:siteId` | bootstrap admin | Set a site's end-user pool — body `{ poolId: string \| null }` (`null` or `"__default__"` = default pool); `409 POOL_IN_USE` with `members` while the site has end users of another pool; `409 SITE_HAS_END_USERS` with `members` when assigning a pool to a site whose default-pool members include end users (a role without Studio access, or none) |
+| `PUT` | `/api/v1/admin/identity-pools/sites/:siteId` | bootstrap admin | Set a site's end-user pool — body `{ poolId: string \| null }` (`null` or `"__default__"` = default pool); `409 POOL_IN_USE` with `members` while the site has end users of another pool; `409 SITE_HAS_END_USERS` with `members` when assigning a pool to a site whose default-pool members include end users (a role without Studio access, or none); `403 LIMIT_EXCEEDED` (`dimension: identity.enabled`) when the deployment's entitlements do not include Identity |
 
 `policy` is `{ password?, lockout?, session? }`: `password` takes the instance
 password-policy keys, `lockout` takes `userMaxFailedAttempts` (3–20) and
