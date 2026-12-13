@@ -64,7 +64,19 @@ export function sanitizeCustomClaims(claims: unknown): { claims: CustomClaims; d
   if (new TextEncoder().encode(json).length > CUSTOM_CLAIMS_MAX_BYTES) {
     throw new Error(`custom claims exceed ${CUSTOM_CLAIMS_MAX_BYTES} bytes`);
   }
-  return { claims: JSON.parse(json) as CustomClaims, dropped };
+  // Filter again after the round trip: a `toJSON` value can serialize to
+  // names the first pass never saw.
+  const parsed: unknown = JSON.parse(json);
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('claims must serialize to an object');
+  }
+  const out: CustomClaims = {};
+  for (const [name, value] of Object.entries(parsed)) {
+    if (reserved.has(name)) {
+      if (!dropped.includes(name)) dropped.push(name);
+    } else out[name] = value;
+  }
+  return { claims: out, dropped };
 }
 
 async function withTimeout<T>(ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {

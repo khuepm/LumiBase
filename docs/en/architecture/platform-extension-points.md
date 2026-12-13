@@ -1,10 +1,10 @@
 ---
-version: 4
-lastUpdated: 2026-12-12T20:29:50.437Z
+version: 5
+lastUpdated: 2026-12-13T03:16:56.068Z
 sourceLang: en
-contentHash: a08ed977262ca7be
-codeVerified: 2026-12-12T20:29:50.437Z
-codeVerifiedHash: a08ed977262ca7be
+contentHash: 4ae0ed35f6ca6d77
+codeVerified: 2026-12-13T03:16:56.068Z
+codeVerifiedHash: 4ae0ed35f6ca6d77
 codeVerifiedClaims: 50
 ---
 
@@ -462,7 +462,9 @@ A refusal answers 403 `SIGN_UP_DENIED` or `SIGN_IN_DENIED`, with the hook's own
 `code` as `reason`. On password sign-up the hook runs before the account lookup,
 so the answer does not reveal whether the address is taken. On refresh it runs
 before the refresh token is rotated, so a refused or failed renewal leaves the
-session usable for the next attempt.
+session usable for the next attempt. A refresh runs `beforeTokenIssue` only, not
+`beforeSignIn`: to cut off an account that already has a session, refuse in
+`beforeTokenIssue` too, or revoke its sessions.
 
 ### Custom claims
 

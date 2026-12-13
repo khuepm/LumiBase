@@ -331,17 +331,6 @@ async function verifyPasswordless(c: Ctx, ceremonyId: string, response: Credenti
     );
   }
 
-  await recordLoginSuccess(db, {
-    userId: user.id,
-    email: user.email.toLowerCase(),
-    ip,
-    userAgent: c.req.header('user-agent') ?? null,
-    attempt: {},
-    anomalyScore: 0,
-    anomalyTriggered: false,
-    baselineWarmup: false,
-  });
-
   return completePasswordLoginSession(c, {
     user,
     siteId,

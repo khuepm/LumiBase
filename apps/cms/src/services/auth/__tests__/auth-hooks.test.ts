@@ -198,3 +198,13 @@ describe('sanitizeCustomClaims', () => {
     expect(sanitizeCustomClaims(undefined)).toEqual({ claims: {}, dropped: [] });
   });
 });
+
+describe('sanitizeCustomClaims — toJSON', () => {
+  it('drops reserved names that only appear after serialization', () => {
+    const { claims, dropped } = sanitizeCustomClaims({
+      toJSON: () => ({ dev: true, isBootstrap: true, plan: 'gold' }),
+    });
+    expect(claims).toEqual({ plan: 'gold' });
+    expect(dropped).toEqual(expect.arrayContaining(['dev', 'isBootstrap']));
+  });
+});

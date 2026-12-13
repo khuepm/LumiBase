@@ -1,13 +1,13 @@
 ---
-version: 4
-lastUpdated: 2026-12-12T20:29:50.437Z
+version: 5
+lastUpdated: 2026-12-13T03:16:56.068Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a08ed977262ca7be
+sourceHash: 4ae0ed35f6ca6d77
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-12T20:29:50.437Z
-codeVerifiedHash: a08ed977262ca7be
+codeVerified: 2026-12-13T03:16:56.068Z
+codeVerifiedHash: 4ae0ed35f6ca6d77
 codeVerifiedClaims: 50
 ---
 
@@ -463,7 +463,9 @@ Khi bị từ chối, request trả 403 `SIGN_UP_DENIED` hoặc `SIGN_IN_DENIED`
 của hook nằm ở `reason`. Khi đăng ký bằng mật khẩu, hook chạy trước bước tra tài
 khoản, nên câu trả lời không để lộ địa chỉ đã có người dùng hay chưa. Khi refresh,
 hook chạy trước khi refresh token được xoay, nên một lần gia hạn bị từ chối hoặc
-lỗi vẫn để phiên dùng được cho lần thử sau.
+lỗi vẫn để phiên dùng được cho lần thử sau. Refresh chỉ chạy `beforeTokenIssue`,
+không chạy `beforeSignIn`: muốn chặn một tài khoản đã có phiên, hãy từ chối cả ở
+`beforeTokenIssue`, hoặc thu hồi các phiên của nó.
 
 ### Custom claim
 
