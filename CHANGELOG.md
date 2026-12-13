@@ -9,7 +9,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Added
+
+- **Compose an intent on a site without collections:** the composer used to show an empty **Collection** picker and no explanation. It now opens the create-collection wizard in a side panel first, then returns to the composer with the new collection selected and the typed text kept. Closing the panel leaves a notice with a button to reopen it. Users without the `schema:create` grant get an explanation instead of the form, and loading and failed requests have their own states. Raw JSON mode shows the same notice and fills in a blank `collection`. Strings in English and Vietnamese.
 
 ## [2.5.0] - 2026-12-11
 
