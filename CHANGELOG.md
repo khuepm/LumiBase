@@ -17,6 +17,10 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   domain or free `*.lumibase.dev` subdomain. The pages call the existing public `/auth/*` endpoints, and
   `returnUrl` may be an app URL scheme (`myapp://…`) to reopen the app afterwards. See
   `docs/en/security/user-management.md` §4h.
+- **Studio: visual icon picker for collections.** The Icon field of Data model → New collection is now a
+  searchable grid of every lucide icon instead of a text box. It still stores the icon name (`newspaper`);
+  an existing name lucide does not know is kept and marked "unknown icon". The icon catalogue loads in its
+  own chunk only when the picker is shown (#1181).
 
 ### Changed
 - **Release:** a tag release now applies the database migrations to production before it deploys the CMS Worker. The new job `migrate-production-database` runs the published image's migrator over SSH through `scripts/release/production-migrate.sh`, which dumps the database before applying anything. The Worker deploy waits for that job and does not run if it fails. Set-up: `docs/en/deployment/cloudflare.md`, section Production database migrations.
