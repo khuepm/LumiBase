@@ -43,7 +43,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Release:** a tag release now applies the database migrations to production before it deploys the CMS Worker. The new job `migrate-production-database` runs the published image's migrator over SSH through `scripts/release/production-migrate.sh`, which dumps the database before applying anything. The Worker deploy waits for that job and does not run if it fails. Set-up: `docs/en/deployment/cloudflare.md`, section Production database migrations.
 
 ### Fixed
-
+- **Retrieval eval runner**: with a real embedder, every query embedding was refused by the site quota (the runner has no quota accounting), so vector and hybrid strategies silently measured the lexical fallback. The runner now uses the resolved query embedder and stops on an unembedded semantic query. First real E7 tuning run recorded in ADR-016 R06.
 - **Astro starter: `css-what` raised to `^8.1.0`.** `astro` reaches `css-what@7` through `svgo`, which three
   moderate advisories cover ([GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4),
   [GHSA-2xp8-p559-r942](https://github.com/advisories/GHSA-2xp8-p559-r942),
