@@ -6,3 +6,13 @@ export * from './types';
 export * from './plan';
 export * from './transform';
 export { parseContentfulExport, contentfulRichTextToDocument, ContentfulExportError } from './contentful';
+export {
+  parseMongoExport,
+  plainMongoValue,
+  isDefaultExcludedCollection,
+  MongoExportError,
+  MONGODB_DEFAULT_SAMPLE_SIZE,
+  MONGODB_DEFAULT_LONG_TEXT,
+  type MongoExportInput,
+  type MongoExportOptions,
+} from './mongodb';
