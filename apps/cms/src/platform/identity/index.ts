@@ -268,9 +268,14 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
     return userView(found.row, found.roleId);
   }
 
-  /** Bump the session generation and revoke refresh tokens on every database holding a session. */
-  async function endSessions(userId: string): Promise<void> {
-    const sessionDbs = await sessionDatabases(c, userId, siteId);
+  /**
+   * Bump the session generation and revoke refresh tokens on every database
+   * holding a session. Pass `sessionDbs` resolved BEFORE any other write of
+   * the operation: an unresolvable site database then fails it while nothing
+   * has changed (see `session-databases.ts`).
+   */
+  async function endSessions(userId: string, sessionDbs?: Database[]): Promise<void> {
+    sessionDbs ??= await sessionDatabases(c, userId, siteId);
     await db()
       .update(users)
       .set({ tokenVersion: sql`${users.tokenVersion} + 1`, updatedAt: new Date() })
@@ -289,14 +294,17 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
     if (status === 'deleted') return fail('ACCOUNT_DELETED', 409, 'This account was deleted.');
     if (status === to) return ok(userView(found.row, found.roleId));
     if (status !== from) return fail('INVALID_STATE', 409, `Only an account that is ${from} can become ${to}.`, { status });
+    // Resolved before the status write: suspended with sessions still alive
+    // would never be repaired, since a retry answers ok without revoking.
+    const sessionDbs = to === 'suspended' ? await sessionDatabases(c, userId, siteId) : null;
     const [updated] = await db()
       .update(users)
       .set({ status: to, updatedAt: new Date() })
       .where(and(eq(users.id, userId), eq(users.status, from)))
       .returning({ id: users.id });
     if (!updated) return fail('INVALID_STATE', 409, 'The account changed state concurrently.');
-    if (to === 'suspended') {
-      await endSessions(userId);
+    if (sessionDbs) {
+      await endSessions(userId, sessionDbs);
       emit({ type: 'session.revoked', userId, scope: 'all', reason: 'access_lost' });
     }
     await audit('user_status_changed', { userId, previous: from, current: to }, found.row.email);

@@ -23,6 +23,7 @@ const h = vi.hoisted(() => ({
   metadata: [] as Array<{ siteId: string; userId: string; patch: unknown }>,
   deletions: [] as Array<{ userId: string; statuses: unknown }>,
   memory: null as unknown,
+  sessionDbsUnavailable: false,
 }));
 
 vi.mock('../request', () => ({
@@ -62,7 +63,11 @@ vi.mock('../../services/auth/user-metadata', async (importOriginal) => ({
   },
 }));
 vi.mock('../../services/auth/session-databases', () => ({
-  sessionDatabases: async (c: { get(k: string): unknown }) => [c.get('db')],
+  sessionDatabases: async (c: { get(k: string): unknown }) => {
+    // A routed site database that cannot be resolved (DatabaseUnavailableError).
+    if (h.sessionDbsUnavailable) throw new Error('site database unavailable');
+    return [c.get('db')];
+  },
 }));
 vi.mock('../../modules/account-filter/service', () => ({ noteRequestMembers: async () => undefined }));
 vi.mock('../../services/account-deletion', async (importOriginal) => ({
@@ -173,6 +178,7 @@ beforeEach(() => {
   h.deletions.length = 0;
   h.entitlement = { allowed: true };
   h.passwordFailure = null;
+  h.sessionDbsUnavailable = false;
   memory.seed(roles, { id: 'subscriber-site-a', siteId: 'site-a', appAccess: false });
   memory.seed(roles, { id: 'editor-a', siteId: 'site-a', appAccess: true });
   memory.seed(roles, { id: 'member-a', siteId: 'site-a', appAccess: false });
@@ -346,6 +352,20 @@ describe('users', () => {
 
     expect(await as('site-a', (s) => s.users.enable('end-a'))).toMatchObject({ ok: true, data: { status: 'active' } });
     expect(await as('site-a', (s) => s.users.enable('end-a'))).toMatchObject({ ok: true, data: { status: 'active' } });
+  });
+
+  it('disable changes nothing when the session databases cannot be resolved, so a retry still ends every session', async () => {
+    seedUser('end-1', 'pool-a', 'site-a');
+    h.sessionDbsUnavailable = true;
+    await expect(as('site-a', (s) => s.users.disable('end-1'))).rejects.toThrow(/unavailable/);
+    // Not suspended with sessions alive: an idempotent retry would answer ok
+    // without revoking, and enable would revive every old session.
+    expect(userRow('end-1')).toMatchObject({ status: 'active', tokenVersion: 0 });
+    expect(h.audit).toHaveLength(0);
+
+    h.sessionDbsUnavailable = false;
+    expect(await as('site-a', (s) => s.users.disable('end-1'))).toMatchObject({ ok: true, data: { status: 'suspended' } });
+    expect(userRow('end-1')).toMatchObject({ status: 'suspended', tokenVersion: 1 });
   });
 
   it('enable does not skip email verification', async () => {
