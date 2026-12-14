@@ -1,14 +1,14 @@
 ---
-version: 30
-lastUpdated: 2026-11-29T15:16:57.799Z
+version: 47
+lastUpdated: 2026-12-13T05:13:01.606Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 629f67fb2e1ed0cf
+sourceHash: 0cc8ce25742a32ec
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T15:16:57.799Z
-codeVerifiedHash: 629f67fb2e1ed0cf
-codeVerifiedClaims: 24
+codeVerified: 2026-12-13T05:13:01.606Z
+codeVerifiedHash: 0cc8ce25742a32ec
+codeVerifiedClaims: 22
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -31,16 +31,20 @@ Các file schema được chia theo domain:
 
 | File | Bảng (vật lý) |
 |------|------|
-| `core.ts` | `lumibase_organizations`, `lumibase_organization_members`, `lumibase_sites`, `lumibase_users`, `lumibase_user_sites`, `lumibase_teams`, `lumibase_team_members`, `lumibase_notifications` |
+| `core.ts` | `lumibase_identity_pools`, `lumibase_organizations`, `lumibase_organization_members`, `lumibase_sites`, `lumibase_users`, `lumibase_user_sites`, `lumibase_teams`, `lumibase_team_members`, `lumibase_notifications` |
 | `access.ts` | `lumibase_roles`, `lumibase_policies`, `lumibase_role_policies`, `lumibase_user_policies`, `lumibase_permissions`, `lumibase_refresh_tokens` |
 | `cms.ts` | `lumibase_pages`, `lumibase_collections`, `lumibase_fields`, `lumibase_relations`, `lumibase_items`, `lumibase_revisions`, `lumibase_releases`, `lumibase_release_items`, `lumibase_activity`, `lumibase_flows`, `lumibase_flow_runs`, `lumibase_operations`, `lumibase_materialized_collections` |
 | `platform.ts` | `lumibase_folders`, `lumibase_files`, `lumibase_file_versions`, `lumibase_upload_claims`, `lumibase_upload_sessions`, `lumibase_file_captions`, `lumibase_video_assets`, `lumibase_presets`, `lumibase_dashboard_layouts`, `lumibase_translations`, `lumibase_settings`, `lumibase_webhooks`, `lumibase_extensions`, `lumibase_translation_memory`, `lumibase_glossary`, `lumibase_push_subscriptions` |
+| `coedit.ts` | `lumibase_coedit_documents`, `lumibase_coedit_updates` |
 | `ai.ts` | `lumibase_ai_approvals`, `lumibase_agent_*` |
 | `firebase-sync.ts` | `lumibase_firebase_sync_pipelines`, `lumibase_firebase_sync_log` |
 | `external-auth.ts` | `lumibase_auth_external_issuers` |
 | `social-auth.ts` | `lumibase_user_identities`, `lumibase_social_auth_providers` |
 | `imports.ts` | `lumibase_import_jobs` |
 | `locale-generation.ts` | `lumibase_locale_generation_jobs`, `lumibase_translation_suggestions` |
+| `members.ts` | `lumibase_member_settings`, `lumibase_member_tiers`, `lumibase_members`, `lumibase_member_newsletters`, `lumibase_member_login_tokens`, `lumibase_member_segments`, `lumibase_newsletters`, `lumibase_newsletter_sends`, `lumibase_newsletter_deliveries`, `lumibase_email_sequences`, `lumibase_sequence_enrollments`, `lumibase_sending_domains` |
+| `comments.ts` | `lumibase_comment_settings`, `lumibase_comments` |
+| `activitypub.ts` | `lumibase_ap_settings`, `lumibase_ap_followers`, `lumibase_ap_objects`, `lumibase_ap_activities`, `lumibase_ap_deliveries` |
 | `activation.ts` | `lumibase_activation_milestones`, `lumibase_telemetry_state` |
 | `personalisation.ts` | `lumibase_audiences`, `lumibase_content_variants`, `lumibase_variant_exposures` |
 | `experiments.ts` | `lumibase_experiments`, `lumibase_experiment_arms`, `lumibase_experiment_participants` |
@@ -50,6 +54,10 @@ Migration nằm ở `packages/database/migrations/` và `packages/database/drizz
 ---
 
 ## 1. Core tenancy & identity (`core.ts`)
+
+### `identity_pools` (migration `0080`, #1202)
+- `id` text PK, `name`, `policy` jsonb mặc định `{}` (ghi đè mật khẩu / khoá tài khoản / phiên, gộp với policy của instance bằng giá trị chặt hơn), `createdAt`, `updatedAt`.
+- Pool mặc định `'__default__'` do chính migration insert; mọi tài khoản ghi mà không nêu pool đều vào pool này. Cấp instance giống `users`: không có `site_id`, không nằm trong `rls-policies.sql`. Bootstrap admin quản lý tại `/api/v1/admin/identity-pools`. Xem [Quản lý người dùng §2c](./security/user-management.md).
 
 ### `organizations`
 - `id` text PK (nanoid), `slug` duy nhất, `name`, `settings` jsonb mặc định `{}`, `createdAt`, `updatedAt`.
@@ -61,11 +69,13 @@ Migration nằm ở `packages/database/migrations/` và `packages/database/drizz
 - `organizationId` là FK bắt buộc tới `organizations`, xóa RESTRICT. Migration `0024_organizations` backfill các site hiện có vào organization `default` trước khi áp NOT NULL. Setup tạo personal organization và bootstrap owner trước khi tạo site mặc định.
 - `id`, `name`, `domain`, `createdAt`, cùng các cột identity/branding/theme và `defaultLanguage`, `defaultAppearance`, `defaultSaveAction` (`stay`|`return`|`create_new`, mặc định `stay` — save action mặc định của Studio ở cấp site; override theo từng user nằm ở `users.preferences.saveAction`).
 - `emailIdentityStrict` boolean, mặc định `false` (migration `0027`) — tầng định danh email theo site: khi bật, mỗi hộp thư gốc chỉ có một membership (xem `user_sites.identityKey`).
+- `endUserPoolId` text, FK nullable tới `identity_pools` (migration `0080`) — pool người dùng cuối của site; `NULL` nghĩa là pool mặc định (CHECK `sites_end_user_pool_not_default` cấm ghi tên nó). Trigger `sites_end_user_pool_trg` từ chối thay đổi khi còn thành viên là người dùng cuối của pool khác.
 
 ### `users`
 | Column | Type | Note |
 |---|---|---|
 | `id` | text PK | nanoid |
+| `poolId` | text NOT NULL | FK `identity_pools`, mặc định `'__default__'` (migration `0080`). Không thể thay đổi (trigger `users_pool_immutable_trg`). |
 | `logtoId` | text unique | OIDC subject |
 | `email`, `firstName`, `lastName`, `avatar` | text |
 | `status` | text | `active`/`invited`/`suspended` |
@@ -77,15 +87,16 @@ Migration nằm ở `packages/database/migrations/` và `packages/database/drizz
 | `emailRoot` | text | Hộp thư gốc: bỏ `+tag` trên mọi domain; Gmail bỏ dấu chấm và `googlemail.com` → `gmail.com`. Tính bởi `lumibase_email_root()` trong cùng trigger. Index thường. |
 | `createdAt`, `updatedAt` | timestamp |
 
-Unique index: `users_external_id_unique`, `users_is_bootstrap_unique` (partial, `is_bootstrap = true`), và `users_email_lower_unique` trên `lower(email)` (migration `0006`) — email là identity toàn cục, một account cho một địa chỉ. ⚠️ Migrate một instance đang chạy sẽ fail nếu instance đó đã có email trùng nhau khi bỏ qua hoa/thường; phải de-duplicate trước. Migration `0027` thêm `users_email_canonical_unique` trên `email_canonical` và `users_email_root_idx` trên `email_root`; dưới mode `root`, index canonical biến "một hộp thư gốc = một tài khoản" thành bảo đảm ở tầng database.
+Unique index: `users_external_id_unique`, `users_is_bootstrap_unique` (partial, `is_bootstrap = true`), và `users_email_lower_unique` trên `lower(email)` (migration `0006`) — email là identity toàn cục, một account cho một địa chỉ. ⚠️ Migrate một instance đang chạy sẽ fail nếu instance đó đã có email trùng nhau khi bỏ qua hoa/thường; phải de-duplicate trước. Migration `0027` thêm `users_email_canonical_unique` trên `email_canonical` và `users_email_root_idx` trên `email_root`; dưới mode `root`, index canonical biến "một hộp thư gốc = một tài khoản" thành bảo đảm ở tầng database. Migration `0080` (#1202) chuyển các index email, email chuẩn hoá và external id thành index theo pool nhưng giữ nguyên tên — `users_email_lower_unique (pool_id, lower(email))`, `users_email_canonical_unique (pool_id, email_canonical)`, `users_external_id_unique (pool_id, external_id)` — cùng `users_id_pool_unique (id, pool_id)` cho composite FK của `user_identities`. Tên được giữ để instance của phiên bản trước vẫn nhận ra địa chỉ trùng (409, không phải 500) trong lúc rolling upgrade. Khi chỉ pool mặc định có tài khoản, tính duy nhất giữ nguyên như trước.
 
 ### `user_sites` (membership N-N)
 - `userId`, `siteId`, `roleId`, `createdAt`. PK composite.
-- `identityKey` text (migration `0027`) — bằng `users.email_root` khi site strict, ngược lại là null. Unique index `user_sites_site_identity_unique` trên `(site_id, identity_key)` chỉ cho một membership mỗi hộp thư gốc trên site strict (null không bao giờ xung đột). Được trigger điền khi insert và cập nhật lại khi email của thành viên thay đổi.
+- `identityKey` text (migration `0027`) — bằng `users.email_root` khi site strict, ngược lại là null. Unique index `user_sites_site_identity_unique` trên `(site_id, identity_key)` chỉ cho một membership mỗi hộp thư gốc trên site strict (null không bao giờ xung đột). Được trigger điền khi insert và cập nhật lại khi email của thành viên thay đổi. Ngoài pool mặc định, key là `pool_id|email_root` (migration `0080`), nên tài khoản staff và người dùng cuối cùng một hộp thư là hai key.
+- Tương thích pool (migration `0080`): trigger `user_sites_pool_compat_trg` từ chối (`23514`, `user_sites_pool_compatible`) membership có user ngoài pool mặc định và không thuộc `end_user_pool_id` của site.
 
 **Chính sách định danh email (migration `0027`).** Tầng instance nằm ở `system_state.email_identity_mode` (`exact` | `root`, mặc định `exact`; instance hiện có được backfill thành `exact`, nên nâng cấp không đổi hành vi). Mọi writer — route, SCIM, setup, seed, bản app cũ — đều có cùng giá trị cột dẫn xuất vì trigger tính chúng: `lumibase_users_email_identity()` trên `users` (đọc singleton `FOR SHARE`), `lumibase_user_sites_identity_key()` trên `user_sites` (đọc site `FOR SHARE`) và `lumibase_users_rekey_memberships()` sau khi đổi email. Endpoint đổi policy giữ `FOR UPDATE` trên cùng các hàng đó, nên không hàng nào bị gán khoá theo policy cũ. Xem [Quản lý người dùng](./security/user-management.md) và `/api/v1/admin/email-identity` trong API spec.
 
-**Release manifest (migration `0041`).** `release_manifests` là bảng một dòng (`id = 'current'`, ép bằng CHECK) với `issued_at_ms` (bigint) và `manifest` (jsonb: envelope như khi nhận, `flags` đã xác minh, `issuedAt`, `acceptedAt`, `source` `push` | `pull`, `acceptedBy`). Bảng giữ manifest phát hành có chữ ký gần nhất mà deployment đã chấp nhận, chỉ được ghi sau khi xác minh Ed25519 bằng một câu upsert chỉ cập nhật khi `issued_at_ms` lớn hơn hẳn. Bảng không có `site_id`: cổng phát hành thuộc về deployment. Đây là bảng riêng chứ không phải một cột của `system_state` vì Drizzle liệt kê mọi cột đã khai báo trong câu INSERT, nên thêm cột vào `system_state` sẽ làm hỏng câu INSERT lúc khởi động của image chạy trên schema trước đó. Lựa chọn theo site nằm trong `settings` với key `release.flags`. Xem [Release flags](./features/release-flags.md).
+**Release manifest (migration `0043`).** `release_manifests` là bảng một dòng (`id = 'current'`, ép bằng CHECK) với `issued_at_ms` (bigint) và `manifest` (jsonb: envelope như khi nhận, `flags` đã xác minh, `issuedAt`, `acceptedAt`, `source` `push` | `pull`, `acceptedBy`). Bảng giữ manifest phát hành có chữ ký gần nhất mà deployment đã chấp nhận, chỉ được ghi sau khi xác minh Ed25519 bằng một câu upsert chỉ cập nhật khi `issued_at_ms` lớn hơn hẳn. Bảng không có `site_id`: cổng phát hành thuộc về deployment. Đây là bảng riêng chứ không phải một cột của `system_state` vì Drizzle liệt kê mọi cột đã khai báo trong câu INSERT, nên thêm cột vào `system_state` sẽ làm hỏng câu INSERT lúc khởi động của image chạy trên schema trước đó. Lựa chọn theo site nằm trong `settings` với key `release.flags`. Xem [Release flags](./features/release-flags.md).
 
 ### `teams` / `team_members`
 - `teams`: `id`, `siteId`, `name`, `description`.
@@ -193,6 +204,7 @@ Primary key `(siteId, id)`. Index: `(siteId, collectionId, status)`, GIN trên `
 ### `revisions`
 - `id`, `siteId`, `itemId`, `collectionId`, `delta jsonb`, `parentId`, `userId`, `createdAt`.
 - `(siteId, itemId) → items (siteId, id)` (cascade): một revision luôn thuộc về một item của chính site đó.
+- `contributors jsonb` (migration 0074, #854): các user id mà một checkpoint cùng chỉnh sửa đã gộp vào; `NULL` với lần lưu thông thường.
 - `PATCH ?saveRevision=false` không ghi revision (#693); `meta.revisionRetention: { maxRevisions?, maxAgeDays? }` của collection cho phép lượt quét `revision-retention` mỗi giờ xoá dòng cũ (không bao giờ xoá revision mới nhất của một item, revision đang staged, revision được release ghim hay revision của agent).
 
 ### `releases` (Content Releases)
@@ -279,9 +291,10 @@ Quá trình sinh SDK dùng manifest này để phát ra interface collection cơ
 - Token gia hạn session, có rotation và thu hồi được. Dùng lại một row đã revoke sẽ revoke toàn bộ `familyId` (phát hiện đánh cắp). Được quét dọn bởi cron mỗi giờ sau khi hết hạn. Xem [`security/user-management.md`](./security/user-management.md) §4d.
 - `amr` ghi lại các phương thức xác thực mà lần đăng nhập đã chứng minh (`["pwd","totp"]`, `["webauthn"]`, …) và được chép sang mỗi lần rotation, nên `/auth/refresh` giữ `tfaVerified` cho session có yếu tố thứ hai (#987). NULL với đăng nhập một yếu tố và với family tạo trước `0044`. Xem §4f của cùng tài liệu.
 
-### `user_passkeys` (migration `0031`, vật lý `lumibase_user_passkeys`)
-- `id` (nanoid), `userId`, `credentialId` (base64url, unique), `publicKey` (khóa công khai COSE), `counter`, `transports`, `aaguid`, `name`, `deviceType`, `backedUp`, `rpId`, `createdAt`, `lastUsedAt`, `updatedAt`.
-- Gắn với định danh như `lumibase_user_totp_credentials`: khóa theo `user_id`, không có `site_id`, không nằm trong RLS — passkey thuộc về một RP ID (tên miền), không thuộc site. Không lưu gì bí mật. Xem [`security/passkeys.md`](./security/passkeys.md).
+### `user_passkeys` (migration `0032`, vật lý `lumibase_user_passkeys`)
+- `id` (nanoid), `userId`, `credentialId` (base64url, unique), `publicKey` (khóa công khai COSE), `counter`, `transports`, `aaguid`, `name`, `deviceType`, `backedUp`, `rpId`, `siteId`, `createdAt`, `lastUsedAt`, `updatedAt`.
+- Gắn với định danh như `lumibase_user_totp_credentials`: khóa theo `user_id`, không nằm trong RLS — passkey của staff thuộc về một RP ID (tên miền), không thuộc site. Không lưu gì bí mật. Xem [`security/passkeys.md`](./security/passkeys.md).
+- `siteId` (migration `0079`, cho phép null): null với passkey staff/Studio; có giá trị với passkey frontend, được đăng ký trên relying party riêng của site đó và chỉ dùng được cho realm frontend của site đó (`auth.frontendMfa`).
 
 ### System collections cần seed permissions
 
@@ -345,7 +358,7 @@ Khi seed local/staging/prod, phải seed permission cho system collection một 
 ### `presets` (bookmark + view state)
 - `id`, `siteId`, `bookmark` text nullable, `collection`, `userId?`, `roleId?`, `layout` (`tabular`/`cards`/`kanban`/`calendar`/`map`), `layoutQuery jsonb`, `layoutOptions jsonb`, `search`, `filter jsonb`, `icon`, `color`, `refreshInterval`.
 
-### `dashboard_layouts` (migration `0044`, bảng vật lý `lumibase_dashboard_layouts`)
+### `dashboard_layouts` (migration `0056`, bảng vật lý `lumibase_dashboard_layouts`)
 - `id`, `siteId`, `userId?` (null = bố cục mặc định của site), `layout jsonb` (`DashboardLayout` từ `@lumibase/contracts`), `updatedBy?`, `createdAt`, `updatedAt`. Một dòng cho mỗi `(siteId, userId)` và một bố cục mặc định cho mỗi site (hai partial unique index). RLS theo `site_id`.
 
 ### `translations` (UI strings + content)
@@ -373,7 +386,7 @@ Khi seed local/staging/prod, phải seed permission cho system collection một 
 | `manifest` | jsonb |
 | `capabilities` | jsonb | tập con của manifest đã được cấp |
 | `installedBy`, `installedAt` |
-| **Marketplace fields (POST-GA5)**: `signature`, `signatureAlg` (`ed25519`/`rsa-pss-sha256`), `publisherKeyId`, `publisher`, `marketplaceSlug`, `publishedAt`, `bundleSha256` |
+| **Marketplace fields (POST-GA5)**: `signature`, `signatureAlg` (`ed25519`/`ed25519+ml-dsa-65`/`rsa-pss-sha256`), `publisherKeyId`, `publisher`, `marketplaceSlug`, `publishedAt`, `bundleSha256` |
 
 Index: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`.
 
@@ -390,7 +403,10 @@ Index: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`.
 ### `notifications`
 - `id`, `siteId`, `recipient` (userId), `sender?`, `subject`, `message`, `collection?`, `item?`, `status`, `createdAt`.
 
-> Realtime cursor data (CRDT-lite) **không** persist trong Postgres — chỉ broadcast qua Durable Object/host process. Xem `apps/cms/src/services/cursor-protocol.ts`.
+### `coedit_documents`, `coedit_updates` (cùng chỉnh sửa field, #854)
+- `lumibase_coedit_documents`: một dòng cho mỗi field rich-text được cùng chỉnh sửa. `id`, `siteId`, `collectionId`, `itemId`, `versionKey` (`''` = chính item), `field`, `locale` (`''` = không đa ngôn ngữ), `generation`, `state bytea` (trạng thái Yjs ở checkpoint gần nhất), `projectedHash` (hash của giá trị checkpoint đó đã lưu), `createdAt`, `updatedAt`. Unique `(siteId, itemId, versionKey, field, locale)`; `(siteId, itemId) → items (siteId, id)` (cascade).
+- `lumibase_coedit_updates`: các update đã được xác nhận kể từ checkpoint gần nhất. `id`, `siteId`, `documentId` (cascade), `generation`, `updateId` (unique theo tài liệu: request gửi lại chỉ được lưu một lần), `update bytea`, `userId → users (set null)`, `createdAt`.
+- Cả hai nằm dưới RLS `site_isolation` (migration 0074). Con trỏ và vùng chọn không được lưu: chúng chỉ được phòng realtime chuyển tiếp. Xem [Cùng chỉnh sửa field](./features/co-editing.md).
 
 ## 10. AI Copilot và Agent Harness (`ai.ts`)
 
@@ -515,11 +531,12 @@ Cả ba đều scope theo `site_id` với RLS `site_isolation`. Xem `docs/vi/fea
 - Issuer JWT ngoài được tin cậy, theo từng site. **Chỉ config public — không có secret** (chữ ký được verify dựa trên JWKS của issuer). `id`, `siteId` (FK sites, cascade), `issuer` (khớp claim `iss`), `jwksUri`/`discoveryUrl` (bắt buộc một trong hai), `audience` (jsonb: string|string[]), `algorithms` (jsonb: allowlist thuật toán bất đối xứng), `claimMapping` (jsonb: `{ email, roles, siteId?, externalId? }`), `roleMapping` (jsonb: `{ "<claim role>": { roleId|systemKey } }`), `defaultRoleId`, `jitProvisioning`, `clockSkewSeconds`, `enabled`, `createdAt`, `updatedAt`.
 - Unique `(siteId, issuer)`; index `(siteId, enabled)`. Migration: `0000_lumibase_init` (đã hợp nhất). Xem [security/external-jwt-auth.md](./security/external-jwt-auth.md).
 
-### `user_identities` (`social-auth.ts`, migration `0032`)
+### `user_identities` (`social-auth.ts`, migration `0033`)
 - Danh tính đăng nhập ngoài liên kết với một tài khoản: `id`, `userId` (FK users, cascade), `issuer`, `subject`, `emailAtLink`, `createdAt`. Unique `(issuer, subject)`; index trên `user_id`.
-- **Identity-global** giống `users` — không có `site_id`, không chịu RLS; quyền truy cập site vẫn nằm ở `user_sites`. Migration `0032` backfill mọi `users.external_id` với issuer `urn:lumibase:external-id`. Xem [security/social-login.md](./security/social-login.md).
+- `poolId` (migration `0080`): identity pool của tài khoản, do trigger `user_identities_pool_trg` điền và được composite FK `lumibase_user_identities_user_pool_fk` → `users (id, pool_id)` giữ khớp với tài khoản. Unique index giữ tên `user_identities_issuer_subject_unique`, nay trên `(pool_id, issuer, subject)`.
+- **Identity-global** giống `users` — không có `site_id`, không chịu RLS; quyền truy cập site vẫn nằm ở `user_sites`. Migration `0033` backfill mọi `users.external_id` với issuer `urn:lumibase:external-id`. Xem [security/social-login.md](./security/social-login.md).
 
-### `social_auth_providers` (`social-auth.ts`, migration `0032`)
+### `social_auth_providers` (`social-auth.ts`, migration `0033`)
 - Cấu hình Google / Apple / GitHub theo site: `id`, `siteId` (FK sites, cascade), `provider`, `enabled`, `clientId`, `clientSecretCiphertext`, `appleTeamId`, `appleKeyId`, `applePrivateKeyCiphertext`, `allowedRedirectUris` (jsonb), `createdAt`, `updatedAt`. Unique `(siteId, provider)`; RLS `site_isolation`.
 - Secret là envelope AES-GCM của KeyProvider, ràng buộc theo site + provider, không bao giờ lưu plaintext và không bao giờ được API trả về.
 
@@ -665,6 +682,63 @@ bảng đều có `site_id` (cascade) và được đăng ký cho RLS. Migration
 Signing secret và bot token được mã hoá at rest qua `CryptoService`
 (AES-GCM, AAD ràng buộc vào `{ siteId, collection: 'chat_integrations', field, recordId }`).
 Một liên kết chỉ có hiệu lực khi user của nó vẫn là thành viên của site.
+## 11e. Memberships & newsletters (`members.ts`, epic #672)
+
+Migration `0059_members`, chỉ thêm mới. Mọi bảng có `site_id` và nằm trong danh sách RLS. Hướng dẫn: [features/memberships.md](./features/memberships.md).
+
+| Bảng | Mục đích |
+|---|---|
+| `lumibase_member_settings` | Một dòng mỗi site: công tắc Portal, tự đăng ký, `redirect_uris` của magic link, newsletter mặc định, `signup_copy` theo locale |
+| `lumibase_member_tiers` | Tier (`kind` `free`/`paid`, giá, `external_ids` cho nhà cung cấp thanh toán); `policy_id` → policy `member-tier:<key>` của tier |
+| `lumibase_members` | Hồ sơ member: `email_lower` duy nhất theo site, `status` `free`/`paid`/`comped`, `tier_id`, `tier_expires_at`, `labels`, `user_id` (tài khoản subscriber, đặt ở lần đăng nhập Portal đầu tiên), bộ đếm email |
+| `lumibase_member_newsletters` | Bật tắt newsletter theo từng member, PK `(member_id, newsletter_id)` |
+| `lumibase_member_login_tokens` | Magic link: chỉ lưu `token_hash` SHA-256, `expires_at`, `consumed_at` dùng một lần |
+| `lumibase_member_segments` | Bộ lọc segment đã lưu (tính trực tiếp, không bao giờ materialize) |
+| `lumibase_newsletters` | Newsletter: người gửi, `audience`, theo dõi phải bật, layout |
+| `lumibase_newsletter_sends` | Một issue mỗi (newsletter, collection, item): `segment_filter` đóng băng, body đã render, `link_base`, keyset `cursor`, lease, `counters` |
+| `lumibase_newsletter_deliveries` | Một dòng mỗi người nhận, PK `(send_id, member_id)`: claim đúng một lần, `opened_at` / `clicked_at` |
+| `lumibase_email_sequences` | Định nghĩa sequence: `trigger`, `trigger_options`, `steps` |
+| `lumibase_sequence_enrollments` | Vị trí theo từng member: `step_index`, `next_run_at`, lease, `attempts` (số lần gửi thất bại của bước hiện tại; migration `0062_sequence_attempts`), `status` / `stopped_reason`; duy nhất `(sequence_id, member_id)` |
+| `lumibase_sending_domains` | Domain, DKIM selector + public key + private key đã niêm phong, khoá next/previous cho việc xoay, `checks`, `status` |
+
+Bình luận của người đọc (#725, migration `0060_comments`) và ActivityPub (#724, migration `0061_activitypub`), đều chỉ thêm mới, mọi bảng có `site_id` và nằm trong danh sách RLS:
+
+| Bảng | Chứa |
+|---|---|
+| `lumibase_comment_settings` | Một dòng cho mỗi site: `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes`, `anonymousPerItemHourly`, `anonymousPerSiteHourly`, `anonymousPendingCap` |
+| `lumibase_comments` | `collectionId`, `itemId` (FK ghép tới item), `parentId`, `memberId` (cascade: bình luận của member bị xoá cùng member), `authorName`, `body`, `status`, `flags`, `ipHash` (có salt, cho bình luận ẩn danh), dấu kiểm duyệt |
+| `lumibase_ap_settings` | Một dòng cho mỗi site: `enabled`, `baseUrl`, `handle`, hồ sơ, `collections`, public key của actor + private key đã niêm phong; `max_followers_per_domain`, `uncapped_follower_domains`, `follower_limit_*` (số lần giới hạn follower từ chối, cho admin) |
+| `lumibase_ap_followers` | Actor từ xa, inbox, shared inbox, handle; `actor_domain` (được đếm cho giới hạn theo domain) kèm `actor_domain_rule` (phiên bản quy tắc; dòng cũ được tick tính lại), `key_id` (khoá đã ký Follow) và `public_key_pem` (khoá đó, được ghim cho Undo / Delete của follower), `last_delivered_at`, `failure_streak`, `first_failure_at`, `last_failure_at` (lịch sử delivery để prune; migration `0063_ap_follower_state`, `0064_ap_follower_history`, `0065_ap_drop_inbox_pending`). Unique `(siteId, actorUri)`, index `(site_id, actor_domain)`, `(site_id, inbox_url)`, `(site_id, shared_inbox_url)` |
+| `lumibase_ap_objects` | Item → object id, hash của nội dung đã gửi, `deletedAt` (dẫn tới `Update` / `Delete`) |
+| `lumibase_ap_activities` | Outbox, chỉ ghi thêm; `public = false` với `Accept` |
+| `lumibase_ap_deliveries` | Một POST có chữ ký cho mỗi inbox: `status`, `attempts`, `nextAttemptAt`, `lastError`. Unique `(activityId, inboxUrl)` |
+
+## 11g. Content Environments (`environments.ts`, migration `0071`)
+
+Một environment là một site con (một dòng `sites` bình thường trong
+organization của origin). Ba bảng ghép nó với origin. Xem
+[Content Environments](./features/content-environments.md).
+
+### `lumibase_environments`
+- `id` (nanoid), `siteId` = **origin** (FK cascade), `environmentSiteId` = site con (unique, FK cascade), `key` (unique trong mỗi origin), `name`.
+- `status` (`forking` | `ready` | `merging` | `failed` | `archived`, CHECK), `statusReason`, `contentScope` (jsonb `{ mode: 'none' | 'all' | 'collections', collections? }`).
+- `forkCursor` (jsonb: phase, chỉ số collection, id cuối, số đếm), `leaseOwner`, `leaseUntil` — các bước resumable của fork.
+- `forkedBy` (FK users, set null), `forkedAt`, `mergedAt` (lần content promote gần nhất), `createdAt`, `updatedAt`.
+- `site_id` là origin, không phải site con, để một kết nối scoped theo origin dưới `LUMIBASE_DB_RLS=enforce` liệt kê và khoá được các environment của nó.
+
+### `lumibase_environment_lineage`
+- `id`, `siteId` = site con, `environmentId` (FK cascade), `kind` (`collection` | `field` | `relation` | `item` | `file` | `folder`, CHECK), `collection`.
+- `envRowId`, `originRowId` (null cho dòng tạo trong environment và chưa được promote). Item giữ nguyên id khi fork, nên với `item` thì `envRowId = originRowId`.
+- `baseHash` (SHA-256 của `baseSnapshot`), `baseSnapshot` (trạng thái của origin lúc fork hoặc lúc promote gần nhất; giá trị mã hoá lưu dạng `{ "$enc": "<sha256>" }`, không bao giờ lưu rõ), `baseRevisionId` (chỉ để truy vết), `external` (tham chiếu chỉ đọc: item ở origin nằm ngoài phạm vi nội dung).
+- Unique `(environmentId, kind, envRowId)` và, khi `originRowId` khác null, `(environmentId, kind, originRowId)`.
+
+### `lumibase_environment_merge_runs`
+- `id`, `siteId` = origin, `environmentId`, `kind` (`schema` | `content` | `merge` | `revert`), `status` (`running` | `succeeded` | `failed` | `reverted`; migration `0072`).
+- `plan` (jsonb, không kèm nội dung item), `outcomes` (jsonb `[{ collection, itemId, action, outcome, reason?, revisionId?, revert? }]`; ở merge run, `revert` giữ những gì cần cho hoàn tác: `versionAfter`, các giá trị origin bị thay — field mã hoá được niêm phong bằng key provider — và base trước đó. API không bao giờ trả nó), `counts`, `error`, `startedBy`, `startedAt`, `finishedAt`.
+- Áp dụng ở nền (migration `0073`): `job` (jsonb: các bước theo thứ tự, principal đã bắt đầu run và các giá trị merge tuỳ chỉnh được niêm phong bằng key provider; bị xoá khi run kết thúc), `cursor` (số bước đã xong), `lockToken` (khoá environment mà run đang giữ), `leaseOwner` / `leaseUntil` (worker đang chạy nó), `inFlight` (một chunk đã bắt đầu mà chưa lưu: worker kế tiếp đối chiếu từng bước với revision của chính run trước khi ghi). Partial index `environment_merge_runs_job_idx` trên `(status, leaseUntil)` khi `job` có giá trị.
+
+Cả ba bảng nằm trong danh sách RLS `site_isolation`. Site con còn mang setting
+dành riêng `environment.origin` (`{ originSiteId, key }`).
 
 ## 12. Indexing & RLS
 

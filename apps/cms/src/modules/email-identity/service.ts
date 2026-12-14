@@ -25,6 +25,10 @@ import { canonicalEmail, type EmailIdentityMode, isEmailIdentityMode } from './n
 
 /** Unique indexes whose violation means "this mailbox is already taken". */
 export const EMAIL_IDENTITY_CONSTRAINTS: ReadonlySet<string> = new Set([
+  // Per identity pool since #1202, under the same names as before: migration
+  // 0080 swaps the keys but keeps the names, so an instance of the previous
+  // version (which matches only these) answers 409, not 500, during a rolling
+  // upgrade.
   'users_email_lower_unique',
   'users_email_canonical_unique',
   'user_sites_site_identity_unique',
@@ -61,22 +65,35 @@ export async function loadEmailIdentityMode(db: SelectCapableDb): Promise<EmailI
 }
 
 /**
- * `WHERE` fragment matching the account `email` resolves to under `mode`.
+ * `WHERE` fragment matching the account `email` resolves to under `mode`, in
+ * identity pool `poolId` (#1202: an address is unique per pool, so a lookup
+ * without the pool could resolve to another population's account).
  * Rows whose `email_canonical` is still null (written before migration 0027's
  * trigger existed) fall back to the pre-#794 `lower(email)` comparison.
  */
-export function userEmailCondition(email: string, mode: EmailIdentityMode): SQL {
+export function userEmailCondition(email: string, mode: EmailIdentityMode, poolId: string): SQL {
   const canonical = canonicalEmail(email, mode);
-  return or(
-    eq(users.emailCanonical, canonical),
-    and(isNull(users.emailCanonical), sql`lower(${users.email}) = ${normalizeEmail(email)}`),
+  return and(
+    eq(users.poolId, poolId),
+    or(
+      eq(users.emailCanonical, canonical),
+      and(isNull(users.emailCanonical), sql`lower(${users.email}) = ${normalizeEmail(email)}`),
+    ),
   ) as SQL;
 }
 
-/** Load the instance mode and build the lookup for `email` in one call. */
-export async function emailLookup(db: SelectCapableDb, email: string): Promise<{ mode: EmailIdentityMode; where: SQL }> {
+/**
+ * Load the instance mode and build the lookup for `email` in pool `poolId` in
+ * one call. The pool is required: callers resolve it first
+ * (`services/auth/identity-pool.ts`).
+ */
+export async function emailLookup(
+  db: SelectCapableDb,
+  email: string,
+  poolId: string,
+): Promise<{ mode: EmailIdentityMode; where: SQL }> {
   const mode = await loadEmailIdentityMode(db);
-  return { mode, where: userEmailCondition(email, mode) };
+  return { mode, where: userEmailCondition(email, mode, poolId) };
 }
 
 function pgField(err: unknown, field: 'code' | 'constraint_name'): string | undefined {
@@ -113,7 +130,7 @@ async function instanceCollisions(db: Database): Promise<IdentityCollision[]> {
            array_agg(email ORDER BY created_at, id) AS emails
       FROM lumibase_users
      WHERE email_root IS NOT NULL
-     GROUP BY email_root
+     GROUP BY pool_id, email_root
     HAVING count(*) > 1
      ORDER BY email_root
      LIMIT ${COLLISION_REPORT_LIMIT}`);
@@ -128,7 +145,7 @@ async function siteCollisions(db: Database, siteId: string): Promise<IdentityCol
       FROM lumibase_user_sites us
       JOIN lumibase_users u ON u.id = us.user_id
      WHERE us.site_id = ${siteId} AND u.email_root IS NOT NULL
-     GROUP BY u.email_root
+     GROUP BY u.pool_id, u.email_root
     HAVING count(*) > 1
      ORDER BY u.email_root
      LIMIT ${COLLISION_REPORT_LIMIT}`);
@@ -214,8 +231,12 @@ export async function setSiteEmailIdentityStrict(
           result = { ok: false, code: 'IDENTITY_COLLISION', collisions };
           return;
         }
+        // Same key as the 0080 trigger: pool-qualified outside the default
+        // pool, so a staff and an end-user account may share a mailbox.
         await tx.execute(sql`
-          UPDATE lumibase_user_sites us SET identity_key = u.email_root
+          UPDATE lumibase_user_sites us
+             SET identity_key = CASE WHEN u.pool_id = '__default__' THEN u.email_root
+                                     ELSE u.pool_id || '|' || u.email_root END
             FROM lumibase_users u
            WHERE us.user_id = u.id AND us.site_id = ${siteId}`);
       } else {

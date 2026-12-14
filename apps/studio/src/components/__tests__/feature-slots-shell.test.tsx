@@ -61,6 +61,7 @@ vi.mock('@/lib/api', () => {
   const client = stubClient();
   return {
     getApiClient: () => client,
+    ACTIVE_SITE_EVENT: 'lumibase:active-site',
     hasActiveToken: () => true,
     getActiveToken: () => 'token',
     getActiveSite: () => 'site_boot',

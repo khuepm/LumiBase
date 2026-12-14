@@ -2,6 +2,9 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
+  customType,
+  foreignKey,
+  primaryKey,
   index,
   integer,
   jsonb,
@@ -15,6 +18,7 @@ import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { nanoid } from 'nanoid';
 import { organizations, sites, users } from './core';
 import { apiKeys } from './access';
+import { items } from './cms';
 
 /**
  * AI-First CMS Engine tables. Stores approval records for the
@@ -145,6 +149,12 @@ export const aiEmbeddings = pgTable(
   },
   (t) => ({
     siteCollectionIdx: index('ai_embeddings_site_collection_idx').on(t.siteId, t.collection),
+    /** Same-site item (migration 0070); erasure of the item removes this row. */
+    itemFk: foreignKey({
+      name: 'lumibase_ai_embeddings_item_fk',
+      columns: [t.siteId, t.itemId],
+      foreignColumns: [items.siteId, items.id],
+    }).onDelete('cascade'),
     itemIdx: index('ai_embeddings_item_idx').on(t.itemId),
   }),
 );
@@ -608,6 +618,11 @@ export const reviewRuns = pgTable(
     profileKey: text('profile_key').notNull(),
     profileVersion: integer('profile_version').notNull(),
     collection: text('collection').notNull(),
+    /**
+     * Same-site item. Migration 0070 declares the composite FK with
+     * `ON DELETE SET NULL (item_id)`, which keeps `site_id`; Drizzle has no
+     * column-list form, so that FK lives in SQL only.
+     */
     itemId: text('item_id'),
     revisionId: text('revision_id'),
     contentHash: text('content_hash').notNull(),
@@ -689,6 +704,11 @@ export const reviewSessions = pgTable(
       .notNull()
       .references(() => sites.id, { onDelete: 'cascade' }),
     collection: text('collection').notNull(),
+    /**
+     * Same-site item. Migration 0070 declares the composite FK with
+     * `ON DELETE SET NULL (item_id)`, which keeps `site_id`; Drizzle has no
+     * column-list form, so that FK lives in SQL only.
+     */
     itemId: text('item_id'),
     /** `baseline` | `assisted` */
     mode: text('mode').notNull(),
@@ -702,6 +722,8 @@ export const reviewSessions = pgTable(
   },
   (t) => ({
     siteCreatedIdx: index('review_sessions_site_created_idx').on(t.siteId, t.createdAt),
+    /** Lookup for the item FK's ON DELETE (migration 0070). */
+    siteItemIdx: index('review_sessions_site_item_idx').on(t.siteId, t.itemId),
     siteRunIdx: index('review_sessions_site_run_idx').on(t.siteId, t.runId),
   }),
 );
@@ -772,6 +794,100 @@ export const aiAutomationActions = pgTable(
       t.itemId,
     ),
     siteCreatedIdx: index('ai_automation_actions_site_created_idx').on(t.siteId, t.createdAt),
+    /** Same-site item (migration 0070); erasure of the item removes this row. */
+    itemFk: foreignKey({
+      name: 'lumibase_ai_automation_actions_item_fk',
+      columns: [t.siteId, t.itemId],
+      foreignColumns: [items.siteId, items.id],
+    }).onDelete('cascade'),
     siteItemIdx: index('ai_automation_actions_site_item_idx').on(t.siteId, t.collection, t.itemId),
   }),
 );
+
+// ---------------------------------------------------------------------------
+// Governed retrieval — pgvector chunk store (ADR-016, R05 #1032)
+// ---------------------------------------------------------------------------
+
+/**
+ * Tables that exist only where the extension they need is installed
+ * (migration 0076 skips them otherwise). Schema-drift checks treat their
+ * absence as expected; `rls-policies.sql` keeps the same list.
+ */
+export const OPTIONAL_EXTENSION_TABLES: readonly string[] = ['lumibase_retrieval_chunks'];
+
+/** pgvector `vector` without a fixed size: each row records its own model and size. */
+const pgVector = customType<{ data: number[]; driverData: string }>({
+  dataType: () => 'vector',
+  toDriver: (value) => `[${value.join(',')}]`,
+  fromDriver: (value) => JSON.parse(value) as number[],
+});
+
+const tsVector = customType<{ data: string }>({ dataType: () => 'tsvector' });
+
+/**
+ * One chunk — text from one field of one item — for the pgvector retrieval
+ * engine. Optional table: migration 0076 creates it only where the `vector`
+ * extension is available. Derived data; PostgreSQL items stay the source of
+ * truth and every hit is re-authorized through ItemService.
+ */
+export const retrievalChunks = pgTable(
+  'lumibase_retrieval_chunks',
+  {
+    /** Deterministic per item, field and position (`retrieval-index.ts`). */
+    id: text('id').notNull(),
+    siteId: text('site_id')
+      .notNull()
+      .references(() => sites.id, { onDelete: 'cascade' }),
+    collection: text('collection').notNull(),
+    itemId: text('item_id').notNull(),
+    field: text('field').notNull(),
+    position: integer('position').notNull(),
+    /** `items.version` the chunk was built from. */
+    revision: integer('revision').notNull(),
+    /** Item status, so a status row rule is a pre-filter (ADR-016 decision 8). */
+    status: text('status').notNull(),
+    dataClasses: jsonb('data_classes').default([]).notNull(),
+    text: text('text').notNull(),
+    /** `model@dimensions`; null when the chunk has no vector. */
+    vectorVersion: text('vector_version'),
+    dimensions: integer('dimensions'),
+    embedding: pgVector('embedding'),
+    tsv: tsVector('tsv').generatedAlwaysAs(sql`to_tsvector('simple', "text")`),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.siteId, t.id] }),
+    itemIdx: index('retrieval_chunks_item_idx').on(t.siteId, t.collection, t.itemId),
+  }),
+);
+
+/**
+ * Per-chunk embedding cache (migration 0077): the vector a chunk's text was
+ * embedded to, keyed by the chunk id and checked against the SHA-256 of the
+ * text and the `model@dimensions` version. The retrieval indexer reuses a
+ * matching row instead of calling the embedding provider again (unchanged
+ * re-index, retried job, PATCH loop). Plain `real[]`: no pgvector needed.
+ */
+export const retrievalEmbeddings = pgTable(
+  'lumibase_retrieval_embeddings',
+  {
+    /** Chunk id (`retrieval-index.ts` `chunkId`): collection, item, field and position. */
+    id: text('id').notNull(),
+    siteId: text('site_id')
+      .notNull()
+      .references(() => sites.id, { onDelete: 'cascade' }),
+    collection: text('collection').notNull(),
+    itemId: text('item_id').notNull(),
+    /** SHA-256 hex of the chunk text the vector was computed from. */
+    contentHash: text('content_hash').notNull(),
+    /** `model@dimensions` of the vector. */
+    vectorVersion: text('vector_version').notNull(),
+    embedding: real('embedding').array().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.siteId, t.id] }),
+    itemIdx: index('retrieval_embeddings_item_idx').on(t.siteId, t.collection, t.itemId),
+  }),
+);
+

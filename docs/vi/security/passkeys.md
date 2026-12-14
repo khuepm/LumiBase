@@ -1,14 +1,14 @@
 ---
 sourceLang: en
-version: 4
-lastUpdated: 2026-11-15T15:27:03.615Z
+version: 8
+lastUpdated: 2026-12-13T13:48:05.539Z
 translatedFrom: en
-sourceHash: 1a727fb726aa330f
+sourceHash: 29f460a516585f28
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T15:27:03.615Z
-codeVerifiedHash: 1a727fb726aa330f
-codeVerifiedClaims: 48
+codeVerified: 2026-12-13T13:48:05.539Z
+codeVerifiedHash: 29f460a516585f28
+codeVerifiedClaims: 54
 ---
 
 # Passkey (WebAuthn)
@@ -18,8 +18,9 @@ codeVerifiedClaims: 48
 > **Tóm tắt:** Người dùng Studio đăng ký passkey tại **Settings → Security →
 > Passkeys**, sau đó có thể đăng nhập **không cần mật khẩu** hoặc dùng passkey làm
 > **yếu tố thứ hai** sau mật khẩu. Cả hai cách đều cho phiên đã xác minh TFA, nên
-> policy có `enforceTfa` được thỏa mãn. Subscriber (realm `frontend`) không được
-> cung cấp passkey.
+> policy có `enforceTfa` được thỏa mãn. Subscriber (realm `frontend`) chỉ có
+> passkey trên site đã bật nó trong `auth.frontendMfa`, gắn với relying party
+> riêng của site đó (§9).
 
 ## 1. Quan hệ với mật khẩu + TOTP
 
@@ -138,6 +139,12 @@ dùng đăng ký passkey khi chưa có TOTP sẽ nhận tám mã, chỉ hiển t
 mã khi còn passkey; xóa passkey cuối cùng khi không có TOTP sẽ xóa chúng. Mất mọi
 passkey và mọi mã khôi phục nghĩa là quản trị viên phải đặt lại tài khoản.
 
+Trong Studio, khi passkey đang được lưu và cho đến khi bạn chọn **I have
+saved these codes** (Tôi đã lưu các mã này), rời **Settings → Security** sẽ
+phải xác nhận trước. Nếu trang vẫn bị đóng hoặc mất kết nối, trang sẽ cho tạo
+bộ mã mới trong cùng trình duyệt (`POST /api/v1/me/passkeys/recovery-codes`,
+chỉ cần mật khẩu, từ một phiên mở bằng passkey). Các mã cũ không còn dùng được.
+
 ## 5. Cấu hình: RP ID và origin
 
 Trình duyệt gắn passkey với một **RP ID** (một tên miền) và mỗi phản hồi ghi
@@ -165,10 +172,10 @@ Studio giải thích điều này thay vì đề nghị thêm passkey. Logic ph�
 
 ## 6. Ứng dụng desktop và mobile
 
-Shell Tauri (`apps/shell`) tải Studio từ `tauri://localhost` trong WKWebView,
+Ứng dụng desktop và mobile (một shell Tauri) tải Studio từ `tauri://localhost` trong WKWebView,
 WebView2 hoặc WebKitGTK. Ở đó WebAuthn hoặc không có, hoặc gắn với một origin mà
 không RP ID nào khớp, nên Studio ẩn mọi điều khiển passkey trong shell (hợp đồng
-C5 trong `apps/shell/README.md`). Mật khẩu, TOTP và mã khôi phục vẫn hoạt động;
+C5 trong `apps/studio/NATIVE_HOST_CONTRACT.md`). Mật khẩu, TOTP và mã khôi phục vẫn hoạt động;
 người dùng chỉ có passkey đăng nhập bằng mã khôi phục trong ứng dụng, hoặc dùng
 trình duyệt. Passkey đăng ký trong trình duyệt vẫn dùng được trong trình duyệt đó.
 
@@ -177,7 +184,7 @@ trình duyệt. Passkey đăng ký trong trình duyệt vẫn dùng được tro
 - Service: `apps/cms/src/modules/mfa/passkey-service.ts` (dùng `@simplewebauthn/server`, chỉ Web Crypto, chạy trên Workers và Node).
 - Route: `apps/cms/src/routes/passkeys.ts`.
 - Trạng thái yếu tố dùng chung: `apps/cms/src/modules/mfa/tfa-state.ts`.
-- Bảng: `packages/database/src/schema/security.ts` (`userPasskeys`), migration `packages/database/drizzle/0032_user_passkeys.sql`. Gắn với danh tính giống các bảng TOTP (khóa theo `user_id`, không có `site_id`): passkey thuộc về một tên miền, không thuộc về một site LumiBase.
+- Bảng: `packages/database/src/schema/security.ts` (`userPasskeys`), migration `packages/database/drizzle/0032_user_passkeys.sql`. Gắn với danh tính giống các bảng TOTP (khóa theo `user_id`): passkey của staff thuộc về một tên miền, không thuộc về một site LumiBase. Migration `packages/database/drizzle/0079_passkey_site_scope.sql` thêm cột `site_id` cho phép null: null với passkey của staff, là site đã đăng ký với passkey frontend (§9).
 - Studio: `apps/studio/src/modules/settings/passkeys-section.tsx`, `apps/studio/src/modules/auth/admin-login-page.tsx`, `apps/studio/src/lib/passkeys.ts`.
 
 ## 8. Giới hạn đã biết
@@ -188,3 +195,51 @@ trình duyệt. Passkey đăng ký trong trình duyệt vẫn dùng được tro
   không qua được bước xác nhận mật khẩu, nên không đăng ký được passkey.
 - Không yêu cầu attestation, nên không áp danh sách cho phép AAGUID theo mẫu
   authenticator.
+- Bước xác nhận lại khi xóa tài khoản đi theo phiên: với phiên frontend trên site
+  bật passkey frontend, `POST /api/v1/me/delete/passkey-options` chạy trên
+  relying party của site và khớp passkey của site đó; ngược lại nó chạy trên
+  relying party của instance và khớp passkey của staff.
+- Bản sao `users.tfa` mà cơ chế bắt buộc TFA của Studio đọc chỉ đếm yếu tố của
+  staff, nên passkey frontend không bao giờ đánh dấu tài khoản là đã đăng ký cho
+  Studio.
+
+## 9. Realm frontend (relying party theo từng site)
+
+Một site có thể cung cấp passkey cho subscriber của mình bằng cách bật nó trong
+setting site `auth.frontendMfa` (xem
+[Quản lý người dùng §4g](./user-management.md)):
+
+```json
+{ "mode": "optional", "passkeys": true, "origins": ["https://shop.example.com"], "rpId": "example.com" }
+```
+
+- **Relying party.** Frontend của site chạy các nghi thức, nên RP là của site,
+  không phải của Studio: `origins` là các origin frontend của site (`https:`,
+  hoặc `http:` trên host loopback, cùng quy tắc với `WEBAUTHN_ORIGINS`) và RP
+  ID là `rpId`, hoặc host của origin đầu tiên. Mọi origin phải nằm trên RP ID;
+  nếu không, setting bị từ chối khi ghi. Không có origin dùng được thì các
+  endpoint trả `503 WEBAUTHN_NOT_CONFIGURED`. Phần phân giải:
+  `resolveFrontendRp` trong `apps/cms/src/services/auth/frontend-mfa-settings.ts`.
+- **Đăng ký.** `POST /api/v1/me/passkeys/registration-options` với một phiên
+  `frontend` trên site như vậy sẽ đăng ký theo RP của site và lưu site vào
+  `site_id`. Nếu site để `passkeys` tắt thì trả `403 PASSKEY_NOT_ENABLED`. Với
+  mode `off`, việc đăng ký giữ như trước (RP của instance, không có site).
+- **Ràng buộc.** Một nghi thức frontend chỉ khớp passkey có đúng `site_id` đó
+  **và** đúng RP ID của nghi thức; một nghi thức Studio chỉ khớp passkey không
+  có `site_id` (`passkeyInRealm` trong
+  `apps/cms/src/modules/mfa/passkey-service.ts`). Vì vậy passkey của site A
+  không bao giờ trả lời trên site B, kể cả khi hai site dùng chung RP ID, và
+  passkey frontend không bao giờ trả lời một nghi thức Studio.
+- **Yếu tố thứ hai.** Challenge `frontend` từ `/auth/login` liệt kê `webauthn`
+  trong `methods` khi user có passkey trên site này;
+  `POST /api/v1/auth/passkey/options` với `challengeToken` đó chạy trên RP của
+  site.
+  Phiên mang `aud: frontend`, `amr: ["pwd","webauthn"]`.
+- **Không mật khẩu.** `POST /api/v1/auth/passkey/options` với
+  `{ "realm": "frontend" }`, rồi `POST /api/v1/auth/passkey/verify`. Phiên luôn
+  là `frontend` (`amr: ["webauthn"]`, `tfaVerified`). Tài khoản có role trên
+  site được vào Studio bị từ chối với `403 PASSKEY_REALM_MISMATCH`: passkey
+  frontend không bao giờ cho ra token Studio. Tài khoản bị khóa trả `423` như
+  trên đường Studio.
+
+Đăng nhập Studio không bao giờ đọc `auth.frontendMfa`.

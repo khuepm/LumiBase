@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Copy, Plus, Trash2 } from 'lucide-react';
-import { getActiveSite, getActiveToken } from '@/lib/api';
+import { studioFetch } from '@/lib/api';
 import { transformUrl } from './transform-panel';
 
 /**
@@ -18,12 +18,10 @@ interface TransformPreset {
 }
 
 async function presetApi<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`/api/v1/transform-presets${path}`, {
+  const res = await studioFetch(`/api/v1/transform-presets${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
-      ...(getActiveToken() ? { Authorization: `Bearer ${getActiveToken()}` } : {}),
-      ...(getActiveSite() ? { 'X-Lumi-Site': getActiveSite()! } : {}),
       ...(init?.headers ?? {}),
     },
   });

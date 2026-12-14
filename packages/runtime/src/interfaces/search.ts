@@ -10,6 +10,16 @@ export interface SearchOptions {
   limit?: number;
   offset?: number;
   attributesToRetrieve?: string[];
+  /**
+   * Query vector for semantic or hybrid search against a user-provided
+   * embedder. The caller computes it (ADR-016: vectors never come from an
+   * engine-side embedder that would bypass the egress policy).
+   */
+  vector?: number[];
+  /** Hybrid ranking: which embedder, and the weight of the semantic side (0–1). */
+  hybrid?: { embedder: string; semanticRatio: number };
+  /** Return the engine's ranking score on each hit (`_rankingScore`). */
+  showRankingScore?: boolean;
 }
 
 /**
@@ -27,6 +37,8 @@ export interface SearchIndexSettings {
     enabled?: boolean;
     minWordSizeForTypos?: { oneTypo?: number; twoTypos?: number };
   };
+  /** Vector stores. Only user-provided vectors: the CMS embeds, the engine stores. */
+  embedders?: Record<string, { source: 'userProvided'; dimensions: number }>;
 }
 
 export interface SearchProvider {

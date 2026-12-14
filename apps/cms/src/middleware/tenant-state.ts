@@ -110,7 +110,7 @@ export async function organizationTenantStateRefusal(c: AppContext): Promise<Res
  */
 export function withPublicTenantState(
   resolveSiteId: (c: AppContext) => string | null | undefined,
-  kind: PublicSurfaceKind,
+  kind: PublicSurfaceKind | ((c: AppContext) => PublicSurfaceKind),
 ): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     if (!isPlatformSeamRegistered('tenantState')) return next();
@@ -133,7 +133,7 @@ export function withPublicTenantState(
     }
     if (!known) return tenantNotFound(c);
     const { mode } = await tenantStateFor(c, siteId);
-    if (modeAllowsPublic(mode, kind)) return next();
+    if (modeAllowsPublic(mode, typeof kind === 'function' ? kind(c) : kind)) return next();
     if (mode === 'suspended') return tenantNotFound(c);
     return c.json(tenantStateDenialBody({ mode: 'read_only' }), 403);
   };
@@ -168,6 +168,21 @@ export async function signedUploadTenantRefusal(c: AppContext, siteId: string): 
   const state = await tenantStateFor(c, siteId);
   if (state.mode === 'active' || modeAllowsApiRequest(state.mode, c.req.method, c.req.path)) return null;
   return c.json(tenantStateDenialBody({ mode: state.mode, reasonCode: state.reasonCode }), 403);
+}
+
+/**
+ * The kind of a public surface that both serves and receives — ActivityPub
+ * actors and outboxes are read with `GET`, the inbox takes `POST`. Safe
+ * methods are `read`; anything else changes the site (`write`).
+ */
+export function readOrWriteByMethod(c: AppContext): PublicSurfaceKind {
+  const method = c.req.method.toUpperCase();
+  return method === 'GET' || method === 'HEAD' || method === 'OPTIONS' ? 'read' : 'write';
+}
+
+/** The site `withTenant` resolved from the host, for {@link withPublicTenantState}. */
+export function hostSiteId(c: AppContext): string | undefined {
+  return c.get('siteId') ?? undefined;
 }
 
 /** Reads a path parameter, for {@link withPublicTenantState}. */

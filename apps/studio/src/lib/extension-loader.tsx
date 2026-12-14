@@ -42,6 +42,9 @@ export interface ExtensionEntry {
 
 const cache = new Map<string, ExtensionEntry>();
 let loaded = false;
+let loading: Promise<ExtensionEntry[]> | null = null;
+/** Bumped by `clearExtensionCache`, so a superseded fetch cannot fill the cache. */
+let cacheGeneration = 0;
 
 /**
  * Extensions granted an `intents:claim:*` capability (issue #759). Their
@@ -61,8 +64,8 @@ let intentsLoaded: Promise<void> | null = null;
 /**
  * Dev-only: seed the cache from local source extensions discovered by the
  * `lumibase:dev-extensions` Vite plugin (virtual module). This lets authors
- * iterate on extension SOURCE in the `extensions/` submodule without publishing
- * a bundle or touching the DB — the auto-detect path.
+ * iterate on extension SOURCE from a local lumibase-ai/extensions checkout
+ * (`LUMIBASE_DEV_EXTENSIONS_ROOT`) without publishing a bundle or touching the DB — the auto-detect path.
  *
  * In production builds the virtual module resolves to an empty array, and this
  * function is a no-op. The dynamic import is wrapped so a missing virtual
@@ -110,8 +113,51 @@ async function seedDevExtensions(): Promise<void> {
   }
 }
 
-export async function loadExtensions(): Promise<ExtensionEntry[]> {
-  if (loaded) return Array.from(cache.values());
+export function loadExtensions(options: LoadExtensionsOptions = {}): Promise<ExtensionEntry[]> {
+  if (loaded) return Promise.resolve(Array.from(cache.values()));
+  // One fetch per load: the shell, a settings page and the intent route may
+  // all ask before the first answer arrives.
+  if (!loading) {
+    const run: Promise<ExtensionEntry[]> = fetchExtensions(options).finally(() => {
+      if (loading === run) loading = null;
+    });
+    loading = run;
+  }
+  return loading;
+}
+
+/**
+ * Drop the cache and load again. Call after an extension is installed,
+ * enabled, disabled or removed, and when the active site changes.
+ */
+export function reloadExtensions(): Promise<ExtensionEntry[]> {
+  clearExtensionCache();
+  return loadExtensions();
+}
+
+/**
+ * The component of a UI bundle. A bundle exports the component itself, or a
+ * definition object (`{ id, name, component, ... }`) as its default export,
+ * or a named `component`.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function resolveBundleComponent(mod: Record<string, unknown>): ComponentType<any> | undefined {
+  const candidates = [mod.default, (mod.default as { component?: unknown } | undefined)?.component, mod.component];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return candidates.find((c): c is ComponentType<any> => typeof c === 'function');
+}
+
+export interface LoadExtensionsOptions {
+  /**
+   * Whether the principal may read extensions, when the caller already knows
+   * (the shell holds the permission bundle). Omitted: the loader asks the API.
+   */
+  readAllowed?: boolean;
+}
+
+async function fetchExtensions(options: LoadExtensionsOptions): Promise<ExtensionEntry[]> {
+  // A reload that started while this fetch was in flight owns the cache.
+  const generation = cacheGeneration;
 
   // Dev source extensions are seeded first; API/DB entries (below) take
   // precedence if a name collides (handled by the `cache.has` guard above).
@@ -119,9 +165,11 @@ export async function loadExtensions(): Promise<ExtensionEntry[]> {
 
   try {
     const client = getApiClient();
-    const readCheck = await client.permissions.check({ collection: 'extensions', action: 'read' });
-    if (!readCheck.data.allowed) {
-      loaded = true;
+    const readAllowed =
+      options.readAllowed ??
+      (await client.permissions.check({ collection: 'extensions', action: 'read' })).data.allowed;
+    if (!readAllowed) {
+      if (generation === cacheGeneration) loaded = true;
       return [];
     }
 
@@ -135,6 +183,8 @@ export async function loadExtensions(): Promise<ExtensionEntry[]> {
       manifest: Record<string, string>;
       capabilities?: unknown;
     }>;
+
+    if (generation !== cacheGeneration) return Array.from(cache.values());
 
     for (const ext of exts) {
       if (!ext.enabled || !ext.bundleUrl) continue;
@@ -160,9 +210,8 @@ export async function loadExtensions(): Promise<ExtensionEntry[]> {
       // Create a lazy component from the bundle's default export.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const LazyComponent = lazy(async (): Promise<{ default: ComponentType<any> }> => {
-        const mod = await load();
-        const component = (mod.default ?? mod.component) as ComponentType<unknown> | undefined;
-        if (!component) throw new Error(`Extension "${name}" does not export a default component.`);
+        const component = resolveBundleComponent(await load());
+        if (!component) throw new Error(`Extension "${name}" does not export a component.`);
         return { default: component };
       });
 
@@ -177,8 +226,10 @@ export async function loadExtensions(): Promise<ExtensionEntry[]> {
     console.warn('[extension-loader] failed to load extensions:', formatSafeError(err));
   }
 
-  loaded = true;
-  notifyExtensionUpdates();
+  if (generation === cacheGeneration) {
+    loaded = true;
+    notifyExtensionUpdates();
+  }
   return Array.from(cache.values());
 }
 
@@ -187,6 +238,8 @@ export function clearExtensionCache(): void {
   cache.clear();
   hotImpls.clear();
   loaded = false;
+  loading = null;
+  cacheGeneration += 1;
   intentSources.clear();
   intentsLoaded = null;
   clearIntentHandlers();

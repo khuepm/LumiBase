@@ -31,6 +31,18 @@ import {
   type AccessPolicyMeta,
 } from './access-conflicts';
 import type { PermissionAction } from './permission-service';
+import {
+  POOLED_ACCOUNT_STUDIO_ROLE,
+  POOLED_ACCOUNT_STUDIO_ROLE_MESSAGE,
+  siteHasPooledStudioMember,
+} from './auth/identity-pool';
+
+/** Raised inside the import transaction to roll it back (#1202). */
+class PooledStudioRoleRefused extends Error {
+  constructor() {
+    super(POOLED_ACCOUNT_STUDIO_ROLE);
+  }
+}
 
 const andAny = and as unknown as (...conditions: unknown[]) => never;
 const eqAny = eq as unknown as (left: unknown, right: unknown) => never;
@@ -194,6 +206,8 @@ export class AccessImportService {
     private readonly deps: {
       db: Database;
       siteId: string;
+      /** Called with the bound users after the import has committed (account filter, #1183). */
+      onMembers?: (userIds: string[]) => Promise<void>;
     },
   ) {}
 
@@ -244,13 +258,35 @@ export class AccessImportService {
     };
     const run = async (tx: Database) => {
       await applyManifest({ db: tx, siteId: this.deps.siteId, manifest, mode });
+      // Identity pools (#1202): an account outside the default pool is an end
+      // user and never holds a role with Studio access — whether the manifest
+      // binds one to it or turns Studio access on for a role it already has.
+      // Thrown inside the transaction so nothing of the import commits.
+      if (await siteHasPooledStudioMember(tx, this.deps.siteId)) throw new PooledStudioRoleRefused();
     };
 
-    if (typeof dbWithTransaction.transaction === 'function') {
-      await dbWithTransaction.transaction(run);
-    } else {
-      await run(this.deps.db);
+    try {
+      if (typeof dbWithTransaction.transaction === 'function') {
+        await dbWithTransaction.transaction(run);
+      } else {
+        await run(this.deps.db);
+      }
+    } catch (err) {
+      if (!(err instanceof PooledStudioRoleRefused)) throw err;
+      return {
+        ...dryRun,
+        valid: false,
+        errors: [...dryRun.errors, { code: POOLED_ACCOUNT_STUDIO_ROLE, message: POOLED_ACCOUNT_STUDIO_ROLE_MESSAGE, path: 'bindings.userRoles' }],
+        dryRun: false,
+        mode,
+        applied: false,
+        audit: {
+          event: 'access_import_applied',
+          summary: toSummary(mode, dryRun.diff),
+        },
+      };
     }
+    await this.deps.onMembers?.(manifest.bindings.userRoles.filter((b) => b.primary).map((b) => b.userId));
 
     return {
       ...dryRun,
@@ -612,10 +648,11 @@ async function replaceBindings(
     const roleId = roleIds.get(binding.role);
     if (!roleId) continue;
     if (binding.primary) {
-      await db.insert(userSites).values({ userId: binding.userId, siteId, roleId }).onConflictDoUpdate({
-        target: [userSites.userId, userSites.siteId],
-        set: { roleId },
-      });
+      // Only re-points an existing member's role. An import never creates a
+      // membership: the manifest names accounts by id, and putting an account
+      // into a site needs its owner's consent (`POST /users/invite`).
+      await db.update(userSites).set({ roleId })
+        .where(and(eq(userSites.userId, binding.userId), eq(userSites.siteId, siteId)));
     } else {
       await db.insert(userRoles).values({ userId: binding.userId, siteId, roleId }).onConflictDoNothing();
     }

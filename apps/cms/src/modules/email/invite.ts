@@ -39,6 +39,21 @@ export async function sendTeammateInvite(opts: {
    * signs in as before.
    */
   acceptUrl?: string | null;
+  /**
+   * Send `acceptUrl` in the built-in message, never the site's template
+   * (`InviteAcceptLink.builtInOnly`): the account already reaches beyond this
+   * site, and the template is edited by this site's admin, who could make it
+   * send the link anywhere (an `<img src>` carrying `{{acceptUrl}}`).
+   */
+  builtInOnly?: boolean;
+  /**
+   * Studio link that lets an existing account consent to joining the site
+   * (`/accept-invite?mode=join&token=`). When given, the built-in message is
+   * always used, never the site's own template: the site that sent the invite
+   * must not be able to reword a consent request to someone else's account.
+   * `null` means no link could be built; nothing is sent then.
+   */
+  joinUrl?: string | null;
 }): Promise<InviteEmailResult> {
   const emailService = EmailService.fromEnv(opts.env);
   if (!emailService) {
@@ -61,6 +76,24 @@ export async function sendTeammateInvite(opts: {
   }
 
   const service = new EmailModuleService({ db: opts.db, siteId: opts.siteId, emailService });
+
+  if (opts.joinUrl !== undefined) {
+    if (!opts.joinUrl) return { attempted: false, ok: false, reason: 'no-join-link' };
+    try {
+      const { result } = await service.send({
+        to: [opts.email],
+        inline: {
+          subject: `Invitation to join ${siteTitle}`,
+          html: `<p>You've been invited to join <strong>${escape(siteTitle)}</strong> on LumiBase with your existing account.</p><p>You will only be added if you accept. <a href="${escape(opts.joinUrl)}">Review the invitation</a></p><p>This link expires in 7 days. If you don't recognise this site, ignore this email.</p>`,
+          text: `You've been invited to join ${siteTitle} on LumiBase with your existing account.\nYou will only be added if you accept. Review the invitation: ${opts.joinUrl}\nThis link expires in 7 days. If you don't recognise this site, ignore this email.`,
+        },
+        variables: {},
+      });
+      return { attempted: true, ok: result.ok, reason: result.ok ? undefined : result.error };
+    } catch (err) {
+      return { attempted: true, ok: false, reason: err instanceof Error ? err.message.slice(0, 200) : 'unknown-error' };
+    }
+  }
   const vars = {
     email: opts.email,
     siteName: siteTitle,
@@ -73,7 +106,7 @@ export async function sendTeammateInvite(opts: {
   try {
     // Prefer a stored template; fall back to a built-in message.
     const templates = await service.listTemplates();
-    const hasTemplate = templates.some((t) => t.key === DEFAULT_TEMPLATE_KEY && t.enabled);
+    const hasTemplate = !opts.builtInOnly && templates.some((t) => t.key === DEFAULT_TEMPLATE_KEY && t.enabled);
 
     const { result } = hasTemplate
       ? await service.send({ to: [opts.email], templateKey: DEFAULT_TEMPLATE_KEY, variables: vars })

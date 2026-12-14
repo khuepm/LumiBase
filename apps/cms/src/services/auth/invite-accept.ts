@@ -25,13 +25,20 @@ export const INVITE_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
 export interface InviteAcceptClaims {
   /** Internal `users.id` of the invited account. */
   userId: string;
-  /** Site the invite belongs to (must match the request tenant). */
+  /** Site the invite belongs to. */
   siteId: string;
+  /**
+   * Minted for an account that already reached beyond `siteId`, so the link
+   * went out in the built-in message only, never through the site's own
+   * (admin-editable) template. A token without it is refused once the account
+   * reaches beyond the site: that link may have passed through the template.
+   */
+  beyondSite?: boolean;
 }
 
 export async function signInviteAcceptToken(claims: InviteAcceptClaims, secret: string): Promise<string> {
   const key = new TextEncoder().encode(secret);
-  return new SignJWT({ siteId: claims.siteId })
+  return new SignJWT(claims.beyondSite ? { siteId: claims.siteId, beyondSite: true } : { siteId: claims.siteId })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(claims.userId)
     .setAudience(TOKEN_AUDIENCE.inviteAccept)
@@ -51,7 +58,7 @@ export async function verifyInviteAcceptToken(token: string, secret: string): Pr
     const userId = typeof payload.sub === 'string' ? payload.sub : null;
     const siteId = typeof payload.siteId === 'string' ? payload.siteId : null;
     if (!userId || !siteId) return null;
-    return { userId, siteId };
+    return payload.beyondSite === true ? { userId, siteId, beyondSite: true } : { userId, siteId };
   } catch {
     return null;
   }

@@ -1,11 +1,11 @@
 ---
-version: 24
-lastUpdated: 2026-11-30T04:24:22.991Z
+version: 39
+lastUpdated: 2026-12-14T04:03:40.831Z
 sourceLang: en
-contentHash: 661f96e966e23f38
-codeVerified: 2026-11-30T04:24:22.991Z
-codeVerifiedHash: 661f96e966e23f38
-codeVerifiedClaims: 156
+contentHash: 1ebd5e00be09f77c
+codeVerified: 2026-12-14T04:03:40.831Z
+codeVerifiedHash: 1ebd5e00be09f77c
+codeVerifiedClaims: 214
 ---
 
 # User Management Best Practices
@@ -147,9 +147,9 @@ succeeds. Both accept `dryRun: true`, and every applied change is audit-logged.
 - **A refused membership is an error, never a silent success.** Every
   `user_sites` writer names `(user_id, site_id)` as its conflict target, so
   "already a member" stays a no-op while an alias of an existing member of a
-  strict site surfaces: SCIM `POST /Groups` answers `409` with
-  `scimType: "uniqueness"` and creates nothing, and setup answers
-  `409 EMAIL_IDENTITY_CONFLICT`.
+  strict site surfaces: setup answers `409 EMAIL_IDENTITY_CONFLICT`. (SCIM
+  `POST /Groups` no longer writes memberships at all: every member must
+  already be a user of the token's site, or it answers `400 invalidValue`.)
 - **SSO JIT never links by email.** An external-JWT login whose email claim
   collides with another account (an alias under `root`, or an alias of a member
   of a strict site) is rejected with `403` — the server log and the
@@ -169,6 +169,111 @@ Several external identities can be linked to one account through the
 it for social login — see [Social login](./social-login.md); automatic linking
 there only happens when the provider asserts the email is verified, and email
 matching follows the mode above.
+
+---
+
+## 2c. Identity pools (separate end-user populations)
+
+By default an instance has one population: one account per address, shared by
+every site the person belongs to. **Identity pools** (#1202, ADR-011
+amendment) let a site keep its own end users apart. With a pool, the same
+address can register independently on two sites, as two accounts with two
+passwords.
+
+```
+identity_pools                  ← '__default__' (created by migration 0080) + one per population
+  └─ id, name, policy (password / lockout / session overrides, stricter only)
+users.pool_id      NOT NULL     ← the account's pool; never changes
+sites.end_user_pool_id          ← NULL = the default pool (behaviour as before)
+```
+
+- **Uniqueness is per pool.** `email`, the canonical email (§2b), `external_id`
+  and a social identity's `(issuer, subject)` are unique inside a pool. Staff
+  always live in the default pool, so a staff account and an end user may share
+  an address. On a strict site (§2b) they are two different identity keys.
+- **Realm before account.** The public auth routes (`/auth/login`,
+  `/auth/register`, `/auth/forgot-password`, `/auth/reset-password`,
+  `/auth/resend-verification`, passwordless codes and links, passkeys, social
+  login) accept an optional `realm`, either `"studio"` or `"frontend"`. On a
+  site **with** a pool, `studio` reads the default pool (staff) and `frontend`
+  or no realm reads the site's pool. On a site **without** a pool the realm is
+  ignored and everything behaves as before. Studio always sends
+  `realm: "studio"`. One exception: `/auth/register` ignores `realm`
+  everywhere and always creates an end user (in the site's pool on a pooled
+  site), so public sign-up can never create a staff-pool account. Studio's
+  passkey sign-in retries once without `realm` when an older CMS answers
+  `400 VALIDATION` to `realm: "studio"`.
+- **End users stay end users.** An account outside the default pool always
+  gets the `frontend` audience and only its role on that site. It never
+  inherits an organization role or bootstrap power, and Studio passkey sign-in
+  refuses it.
+- **Pooled accounts are never staff.** The pool of an invited or
+  external-issuer account follows its role: a role with Studio access (or no
+  role) is staff in the default pool, so an issuer that maps to a Studio role
+  matches the existing staff account by `external_id` instead of creating a
+  second one; only a role without Studio access puts the account in the site's
+  pool. Giving a pooled account a Studio role (`PATCH /users/:id`,
+  `POST /roles/:id/users`, the AI access tools, access import) or turning on
+  Studio access for a role a pooled account holds (`PATCH /roles/:id`) is
+  refused with `409 POOLED_ACCOUNT_STUDIO_ROLE`.
+- **Tokens are bound to the pool.** Email verification, password reset, the MFA
+  challenge and passwordless login links carry a `poolId` claim outside the
+  default pool. They are refused for an account of another pool, and issued
+  only for members of the requesting site. Default-pool tokens are unchanged.
+- **Lockout is per pool.** Failed attempts outside the default pool are counted
+  under a pool-qualified key, so locking an address in one pool does not lock
+  the same address in another.
+- **The database enforces membership.** A user may join a site only when the
+  user is in the default pool or in the site's pool. `users.pool_id` is
+  immutable, and a site's pool cannot change while end users of another pool
+  are members. All three raise `23514`.
+
+### Per-pool policy
+
+A pool's `policy` may override the password policy (`minLength`,
+`requireLowercase`, `requireUppercase`, `requireDigit`, `requireSpecial`,
+`minStrength`, `breachCheck`), the lockout
+(`userMaxFailedAttempts`, `userLockoutDurationSeconds`) and the session lifetime
+(`accessTtlSeconds`, `refreshTtlSeconds`). It is merged with the instance policy
+by taking the **stricter** value of each rule, so a pool can raise the floor
+but never lower it. The default pool has no overrides: its rules are the
+instance policy. `GET /auth/password-policy` on a pooled site returns the
+merged rules (`?realm=studio` returns the instance rules). Because the answer
+varies by site, it is sent `Cache-Control: private, max-age=60` with
+`Vary: X-Lumi-Site`, so a shared cache never serves one site's rules to
+another.
+
+### Managing pools
+
+Bootstrap admin only (`/api/v1/admin/identity-pools`):
+
+| Method | Path | Notes |
+|--------|------|-------|
+| `GET` | `/admin/identity-pools` | List pools; the default pool has `isDefault: true` |
+| `POST` | `/admin/identity-pools` | `{ name, policy? }` → `201` |
+| `PATCH` | `/admin/identity-pools/:id` | `{ name?, policy? }`; a policy on the default pool → `409 DEFAULT_POOL_POLICY` |
+| `PUT` | `/admin/identity-pools/sites/:siteId` | `{ poolId \| null }`; `409 POOL_IN_USE` while the site has end users of another pool; `409 SITE_HAS_END_USERS` (with `members`) when assigning a pool to a site that already has default-pool end users; `403 LIMIT_EXCEEDED` when the deployment's entitlements do not include `identity.enabled` |
+
+Each change is audited (`identity_pool_created`, `identity_pool_updated`,
+`site_identity_pool_changed`). Pools are instance-level, like `users`, and have
+no RLS policy.
+
+**Pool a site before it has end users.** Accounts never move between pools, so
+a site whose default-pool members include end users (a role without Studio
+access, or no role) is refused a pool with `409 SITE_HAS_END_USERS` and their
+count: they would no longer be able to sign in there. Staff members (Studio
+roles) do not count. There is no migration path for existing end users yet.
+
+**Create pools only after every instance runs this version.** Migration `0080`
+keeps the unique index names, so an instance of the previous version still
+answers `409` for a taken address during a rolling upgrade. It does not know
+about pools, though: it reads accounts by address alone. Nothing records which
+app versions are still running, so the admin API cannot refuse for you; finish
+the rollout before creating a pool or assigning one to a site.
+
+Lookups that stay on the default pool on purpose: Cloudflare Access and
+external-id-only principals (staff identity providers), bootstrap recovery,
+setup and organization membership. Those identities are always staff.
 
 ---
 
@@ -209,6 +314,12 @@ The audience wall is **defense-in-depth**: even if a role were
 misconfigured to grant `appAccess`, a `frontend` token is rejected before
 the policy bundle is consulted.
 
+**Signature.** Session tokens are HS256 over `JWT_SECRET` by default. A
+deployment can sign them with an ES256 key pair instead, so other services can
+verify them from `/.well-known/jwks.json`; see
+[Token signing keys](../operations/token-signing-keys.md). The single-purpose
+tokens in the table stay HS256.
+
 ---
 
 ## 4. Self-service registration flow (frontend visitors)
@@ -242,10 +353,11 @@ Visitor (Next.js)            CMS                              Email
 | `POST /api/v1/auth/register` | public | Creates `subscriber`, `status=invited`. Per-IP rate-limited. Returns generic `202` (no enumeration). A site that sets `auth.registration` to `{ "enabled": false }` answers `403 REGISTRATION_DISABLED` before any other work (#994). |
 | `POST /api/v1/auth/verify-email` | public | Body `{token}` (or `?token=`). Flips `invited`→`active`. Idempotent (`already_verified`). |
 | `POST /api/v1/auth/login` | public | Issues `frontend`/`studio` JWT. Gated on `status='active'`, LoginGuard, anomaly detector. |
-| `POST /api/v1/auth/resend-verification` | public | Body `{email}`. Per-IP rate-limited. Generic `202`; re-emails the activation link only for a not-yet-active, password-based account (lost-email recovery). |
-| `POST /api/v1/auth/forgot-password` | public | Body `{email}`. Per-IP rate-limited. Generic `202` (no enumeration); emails a reset link only for an active, password-based account. |
-| `POST /api/v1/auth/reset-password` | public | Body `{token,password}`. Consumes a stateless `password-reset` token (1h TTL), sets the new password hash, and revokes all refresh tokens. |
+| `POST /api/v1/auth/resend-verification` | public | Body `{email}`. Per-IP rate-limited. Generic `202`; re-emails the activation link only for a not-yet-active, password-based account with access to the requesting site (lost-email recovery). |
+| `POST /api/v1/auth/forgot-password` | public | Body `{email}`. Per-IP rate-limited. Generic `202` (no enumeration); emails a reset link only for an active, password-based account with access to the requesting site (same rules as `/login`). See [Who carries the reset link](#who-carries-the-reset-link). |
+| `POST /api/v1/auth/reset-password` | public | Body `{token,password}`. Consumes a stateless `password-reset` token (1h TTL), checks site access again, sets the new password hash, and revokes all refresh tokens on every site. |
 | `POST /api/v1/auth/accept-invite` | public | Body `{token,password,firstName?,lastName?}`. Consumes the `invite-accept` token from an invite email (7-day TTL), sets the first password and flips a pending invitee `invited`→`active` in one conditional update (single use). Never matches a self-registration or an active account. Returns the admin path so the Studio can link to sign-in. |
+| `POST /api/v1/auth/site-invite` | public | Body `{token,action}` with `action` `preview` or `accept`. Consumes the `site-join` token (7-day TTL) an existing account gets when a site invites it. `preview` returns `{siteName,email}` and changes nothing; `accept` adds the account to the site with the invited role (dropped if it no longer belongs to the site). Accepting again is a no-op; a removal from the site recorded after the link was minted voids it. |
 | `POST /api/v1/auth/refresh` | public | Rotates the presented refresh token (cookie or body `{refreshToken}`) → fresh access JWT + rotated refresh token. Reuse of a revoked token revokes the whole family. |
 | `POST /api/v1/auth/logout` | public | Revokes the presented refresh token's family and clears the cookie. Idempotent. |
 
@@ -302,7 +414,7 @@ it.
 | `REFRESH_COOKIE_SAMESITE`, `REFRESH_COOKIE_DOMAIN`, `REFRESH_COOKIE_SECURE` | Optional cross-domain refresh-cookie attributes (see §4d). |
 | `LUMIBASE_SMTP_URL`, `LUMIBASE_MAIL_FROM` | Outbound verification email. Without it, the user stays `invited` (no link sent). |
 | `CORS_ALLOWED_ORIGINS` | Must include your Next.js origin. |
-| site `siteUrl` | Builds the `…/verify-email?token=` link in the email. |
+| site `siteUrl` | Builds the `…/verify-email?token=` link in the email, unless `auth.hostedPages` is on (§4h). |
 
 ---
 
@@ -361,9 +473,26 @@ POST /auth/reset-password  { token, password }  → sets new password hash
 The reset token is a stateless `password-reset` JWT (same pattern as
 email verification). Trade-off: no per-token revocation and the link stays
 valid for its 1h TTL; rotate `JWT_SECRET` to invalidate all outstanding
-links. A successful reset **revokes all refresh tokens** for the user, so
-existing sessions can no longer be silently renewed (any still-valid access
+links. A successful reset **revokes all refresh tokens** for the user on
+every site (the password is global), so existing sessions can no longer be silently renewed (any still-valid access
 JWT survives only until its short TTL expires).
+
+### Who carries the reset link
+
+The password opens every site the account belongs to, but a site's URL and
+`password_reset` template are edited by that site's admin. So the link depends
+on how far the account reaches:
+
+| Account | Link |
+| --- | --- |
+| No access to the requesting site | No email; same generic `202` |
+| Belongs only to the requesting site | Site link: `${siteUrl}/reset-password?token=…`, site template |
+| Also belongs to another site, is in an organization, or is the bootstrap admin | Instance link: Studio page `${LUMIBASE_STUDIO_URL}/reset-password` (or `${LUMIBASE_PUBLIC_URL}/reset-password`), built-in email |
+
+**Set `LUMIBASE_STUDIO_URL`** to the origin that serves the Studio when it differs
+from the API's; when Studio and the API share one origin, `LUMIBASE_PUBLIC_URL` is
+enough. Without either, accounts in the last row get no reset email and the server
+logs a warning. The link is never built from the request's `Host` or `Origin`.
 
 ## 4d. Silent session renewal (refresh tokens)
 
@@ -518,7 +647,7 @@ Native, per-user, **opt-in**. Enrollment lives in Studio under
 **Settings → Security**; there is no wizard step and no tenant-wide switch
 (the existing `enforceTfa` policy flag is what makes 2FA mandatory for a
 role). Only the `studio` realm is challenged — subscriber (`frontend`)
-logins are unaffected.
+logins are unaffected unless the site turns on `auth.frontendMfa` (§4g).
 
 **Login becomes two legs.** `POST /auth/login` verifies the password as
 before, then, if the user has a verified TOTP credential, returns
@@ -543,6 +672,20 @@ readable afterwards. The eight recovery codes are shown once and persisted as
 PBKDF2 hashes (`lumibase_user_totp_recovery_codes`), single-use, with the
 consuming IP recorded. Replay inside the verify window is blocked by
 `last_used_step`. `users.tfa` holds only non-secret enrollment state.
+
+**Confirming takes one setup, once.** Only the latest `POST /me/tfa/setup` can
+be confirmed: `POST /me/tfa/confirm` with the secret of an earlier one (a
+second tab) answers `409 SETUP_SUPERSEDED`. Of two parallel confirms one wins
+and the other gets `409 TFA_ALREADY_ENABLED`, so the recovery codes on screen
+are always the stored ones. A setup that was never confirmed enables nothing
+and expires after 10 minutes (`410 SETUP_EXPIRED`).
+
+**Do not leave before saving the recovery codes.** While the code is being
+checked, and until you choose **I have saved these codes**, Studio asks before
+you leave the page. If the tab was closed or the connection dropped anyway,
+**Settings → Security** in the same browser offers to create a new set with
+the password and an unused code (`POST /me/tfa/recovery-codes`); the old codes
+stop working.
 
 **Mutating 2FA needs step-up.** Setup, recovery-code regeneration, and
 disable all require the current password; the latter two also require a second
@@ -631,6 +774,166 @@ login's `amr` (`lumibase_refresh_tokens.amr`, migration `0044`), so
 with TOTP or a passkey. Families minted before `0044` renew without the claim
 — those users sign in again once to start a family that carries it.
 
+## 4g. Second factors and passwordless sign-in for subscribers (frontend realm)
+
+Off by default. A site turns it on with the site setting `auth.frontendMfa`
+(written through `POST /api/v1/settings`, which validates it and answers
+`400 SETTING_INVALID` for a value the sign-in path could not use):
+
+```json
+{
+  "mode": "optional",
+  "passkeys": true,
+  "emailOtp": true,
+  "passwordless": true,
+  "origins": ["https://shop.example.com"],
+  "rpId": "example.com"
+}
+```
+
+| `mode` | What a `frontend` password sign-in does |
+|---|---|
+| `off` (also: absent or malformed) | Exactly what it did before: a token from the password alone. |
+| `optional` | Challenge a user who has a TOTP, or a passkey on this site. |
+| `required` | Always challenge, so a `frontend` token is never issued from the password alone. A user with nothing enrolled is offered the emailed code. |
+| `risk` | Challenge only when the anomaly detector triggers. With no factor to offer: `401 MFA_REQUIRED`. |
+
+The challenge is the same `mfa_required` response as the Studio's.
+`methods` lists the user's `totp`, `webauthn` (a passkey registered on this
+site, with `passkeys: true`). `email_otp` is listed only for a user with neither
+(with `emailOtp: true`, or always under `required`): the emailed code never
+stands in for an enrolled factor. Each is finished on its own endpoint, and each spends the
+challenge (one second factor per challenge):
+
+- `totp`: `POST /api/v1/auth/verify-totp`, as in §4f. TOTP stays per user, so
+  a subscriber enrols it through the same `/me/tfa/*` endpoints.
+- `webauthn`: `POST /api/v1/auth/passkey/options` + `/passkey/verify`, on the
+  site's own relying party. See [Passkeys §9](./passkeys.md).
+- `email_otp`: `POST /api/v1/auth/email-otp/send` with the `challengeToken`
+  emails a six-digit code (`202`); `POST /api/v1/auth/verify-email-otp`
+  with the `challengeToken` and `code` returns the session, `amr: ["pwd","otp"]`
+  and `tfaVerified`.
+
+The code is stored in the runtime cache as an HMAC keyed with `JWT_SECRET`,
+for 10 minutes, with at most 5 attempts and single use
+(`apps/cms/src/services/auth/email-otp.ts`). Sending is rate limited per user
+(5) and per IP (20) per 15 minutes; checking per user (10) and per IP (30).
+
+**Passwordless (`passwordless: true`).** A separate switch from `emailOtp`,
+allowed with `mode: "optional"` only: a mailbox alone is weaker than a password
+plus a factor, and passwordless sign-in runs no anomaly detector, so it cannot
+coexist with `required` or `risk` (the setting is refused on write). Four public
+endpoints, answering `404 PASSWORDLESS_DISABLED` when the site has not turned
+them on:
+
+| Endpoint | Body | Answer |
+|---|---|---|
+| `POST /api/v1/auth/otp/request` | `{ email }` | `202` always |
+| `POST /api/v1/auth/otp/verify` | `{ email, code }` | session, `amr: ["email_otp"]` |
+| `POST /api/v1/auth/magic-link/request` | `{ email, redirectUrl }` | `202` always; `400 REDIRECT_NOT_ALLOWED` when `redirectUrl` is not on one of `origins` |
+| `POST /api/v1/auth/magic-link/verify` | `{ token }` | session, `amr: ["email_link"]` |
+
+A request answers the same `202` for every address. A code or link (15
+minutes, single use, appended to `redirectUrl` as `?token=`) is mailed only to
+an active, unlocked member of this site whose role has no Studio access, who
+has **no second factor enrolled** (an account with a TOTP or a passkey signs in
+with it, not around it), and who belongs to **this site alone**. The session is
+always `frontend` and is **not** TFA-verified (one factor: the mailbox). The
+mail uses the site's `login_code` / `login_link` email template when one is
+enabled, otherwise a built-in message.
+
+**Accounts of more than this site never sign in without their password.** An
+account that also belongs to another site or to an organization, or the
+bootstrap account (the password reset's `instance` reach), gets no code or link
+here, and one mailed before it reached further is refused at `verify` with
+`403 PASSWORDLESS_NOT_ALLOWED`. This site's admin edits both the mail template
+and the `origins` the link points to, so could read either; the session would
+then serve that account everywhere (a linked social identity signs in on its
+other sites, where `/auth/refresh` resolves the Studio realm). For the same
+reason the `email_otp` second-factor code of such an account is always sent in
+the built-in message, never the site's `login_code` template.
+
+**Every path ends in the same gate.** Every session above is minted by
+`completePasswordLoginSession`, so the auth hooks run first and the sign-in is
+recorded (`login_success` with `method: email_otp` / `magic_link`) only once
+they let it through.
+
+**Fail closed.** A frontend sign-in that cannot read `auth.frontendMfa` answers
+`503 AUTH_POLICY_UNAVAILABLE` instead of skipping a factor the site may require.
+Studio sign-ins never read the setting. The rules live in
+`apps/cms/src/services/auth/frontend-mfa-settings.ts`; the endpoints in
+`apps/cms/src/routes/frontend-otp.ts`.
+
+## 4h. Hosted auth pages (sites without a web frontend)
+
+A site whose end users sign in from a desktop or mobile app has no web page
+for the links in the verification and password-reset emails, which are built
+as `${siteUrl}/verify-email?token=…` and `${siteUrl}/reset-password?token=…`.
+The site setting `auth.hostedPages` makes the instance serve those two pages
+itself (written through `POST /api/v1/settings`, which answers
+`400 SETTING_INVALID` for a value it cannot use):
+
+```json
+{
+  "enabled": true,
+  "returnUrl": "wordai://auth/callback",
+  "appName": "WordAI"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `enabled` | Required. `true` points the emails at the hosted pages. |
+| `returnUrl` | Optional. The "Open the app" button shown after success, with `event=email_verified` or `event=password_reset` added. Checked against an allowlist: an `https` URL (`http` on loopback only), or the app's own URL scheme in the form `myapp://…` (or a reverse-DNS scheme such as `com.example.app:/…`). Browser-internal and operating-system handler schemes (`javascript:`, `file:`, `ms-msdt:`, `search-ms:`, `intent:` …) are refused. It never carries a token: the app signs in through `/auth/login` afterwards. |
+| `appName` | Optional, 1–60 characters. The name on the pages; defaults to the site's display title. |
+
+**Where the pages live.** `GET /api/v1/hosted-auth/verify-email` and
+`GET /api/v1/hosted-auth/reset-password`, on the site's own host: its primary
+active domain, else an active free subdomain (`<label>.lumibase.dev`, see
+[Free subdomains](#free-subdomains-for-hosted-pages)), else any active domain,
+else the instance's `LUMIBASE_PUBLIC_URL`. With none of these the email keeps
+the `siteUrl` link. The link carries `?site=<id>` and puts the token in the
+fragment (`#token=…`), so the token never reaches the server's access logs;
+the page script removes it from the address bar.
+
+**What the pages do.** Nothing of their own. The page script
+(`/api/v1/hosted-auth/hosted-auth.js`, same origin, no inline script) calls
+`POST /api/v1/auth/verify-email` or `POST /api/v1/auth/reset-password` with
+`X-Lumi-Site`, so the rate limits, password policy, identity-pool and
+site-access checks and audit events of those endpoints apply unchanged. A host
+that is a site's domain only serves that site's pages (`?site=` naming another
+site answers `400`); a site that has not turned the pages on answers `404`,
+the same English page as an unknown site id. Pages reached by `?site=` on a
+shared host count against a small per-IP budget (`429` beyond it). After a
+network error, a server error or a `429`, the verify page offers "Try again"
+with the same token.
+The pages follow the site's `defaultLanguage` (Vietnamese or English) and
+`branding.brandColor`.
+
+**Scope.** Only the two site emails change. A reset for an account that reaches
+beyond the site (the `instance` reach) still links to the Studio reset page.
+The pages do not sign anyone in; a desktop app signs in with `/auth/login`,
+or with the emailed code of §4g (`/auth/otp/*`), which needs no page at all.
+
+### Free subdomains for hosted pages
+
+A site claims `<label>.lumibase.dev` with
+`POST /api/v1/domains` `{ "kind": "subdomain", "hostname": "<label>" }`
+(site admin). The row in `lumibase_site_domains` is active at once and maps the
+host to the site; no deploy or configuration change is needed per site. The
+host mapping is cached without expiry and deleted with the domain. When it is
+missing from the cache, the tenant middleware reads `lumibase_site_domains` on
+the default database and refills the cache, within a per-IP budget of such
+lookups. A site on its own database (database routing) relies on the cached
+mapping alone; rewrite a lost one with `POST /api/v1/domains/:id/verify`.
+Reserved labels (`api`, `studio`, `docs`, `www` …, `RESERVED_SUBDOMAIN_LABELS`
+in `@lumibase/contracts`) and the hosts of `LUMIBASE_PUBLIC_URL` and
+`LUMIBASE_STUDIO_URL` cannot be claimed (a validation error, or
+`409 DOMAIN_RESERVED`) and never route to a site. A
+deployment serves these hosts once a wildcard DNS record for the free-domain
+suffix (`LUMIBASE_FREE_DOMAIN_SUFFIX`) points at the API. On Cloudflare Workers
+the route `*.<suffix>/api/*` already covers the hosted pages.
+
 ## 5. Staff onboarding (do NOT use self-service)
 
 Staff are created **invite-only**:
@@ -649,7 +952,34 @@ is built from the inviting request's `Origin` only when that origin is already
 trusted (same origin as the API, `LUMIBASE_PUBLIC_URL`, or
 `CORS_ALLOWED_ORIGINS`); otherwise the email has no link. It expires after 7
 days; inviting the same address again sends a fresh one. Teammates invited in
-the Setup Wizard get the same email once setup completes. Enforce TFA on admin roles via a policy
+the Setup Wizard get the same email once setup completes.
+
+An address that already belongs to an account outside the site is **not**
+added on the inviter's word: accounts are instance-wide, so that would let any
+site administrator put someone else's account into their site. The owner gets
+the built-in message (never the site's `teammate_invite` template) with a link
+to `/accept-invite?mode=join&token=…`, which names the site and adds them only
+when they confirm (`POST /api/v1/auth/site-invite`). Until then the invite
+response carries only the account id and the address typed, and the account
+does not appear in the site's members. The AI `inviteUser` skill cannot send
+that link and refuses such an address with `CONSENT_REQUIRED`. The same holds
+for a pending invitation from **another** site: a placeholder is bound
+directly only while it reaches nothing beyond the inviting site (no other
+site's membership, no organization membership). Invite mail always goes to
+the account's stored address, never the alias the inviter typed (under the
+`root` identity mode those can be different mailboxes).
+
+The site's `teammate_invite` template is edited by the site administrator, so
+a set-password link may pass through it only while the account belongs to
+that site alone. For an account that reaches beyond the site, the link goes
+out in the built-in message only, and `POST /api/v1/auth/accept-invite`
+refuses a link minted while the account was site-only once it reaches beyond
+the site (ask for a new invitation). SCIM follows the same consent rule:
+`POST /Users` never binds an existing account, `POST /Groups` only groups the
+site's own users, and `PUT`/`PATCH`/`DELETE` never rewrite an account that
+reaches beyond the site.
+`POST /api/v1/roles/:id/users` and an access import only change the role of
+someone already in the site; neither creates a membership. Enforce TFA on admin roles via a policy
 with `enforceTfa: true` (`withStudioAccess` then requires a TFA-verified
 session on every route, not only in Studio — see §4f).
 
@@ -762,6 +1092,7 @@ Public registration, password login, verification, and reset remain HTTP authent
 | Rotating refresh tokens (issue/rotate/revoke) | `apps/cms/src/services/auth/refresh-token.ts` (table `lumibase_refresh_tokens`) |
 | Email-verify / password-reset tokens | `apps/cms/src/services/auth/{email-verification,password-reset}.ts` |
 | Per-IP rate limit (register/resend/forgot) | `apps/cms/src/modules/auth/registration-guard.ts` |
+| Identity pools (realm → pool resolution, pool-bound tokens, admin API) | `apps/cms/src/services/auth/identity-pool.ts` · `apps/cms/src/routes/admin-identity-pools.ts` |
 | Email identity policy (normaliser, lookups, guarded mode change, invite) | `apps/cms/src/modules/email-identity/` · `apps/cms/src/routes/admin-email-identity.ts` |
 | Verification / reset emails | `apps/cms/src/modules/email/{verify-email,password-reset}.ts` |
 | Decision record | `docs/en/architecture/decisions/adr-011-user-management-realms.md` |
@@ -789,19 +1120,17 @@ Verified fixes shipped with this feature (see CHANGELOG):
   per-realm audiences existed are rejected → the holder re-authenticates.
 - **`/refresh` re-checks realm (M4).** Membership is re-verified and the
   audience recomputed from the role's *current* `appAccess` on every renewal.
+- **Client IP off Cloudflare (H2, B160).** On the Docker/Node runtime the
+  client IP is the TCP socket peer. `X-Forwarded-For` is used only when that
+  peer is listed in `LUMIBASE_TRUSTED_PROXIES`, and is walked right to left
+  past listed proxies, so the client-written left part is ignored.
+  `CF-Connecting-IP` is not trusted on Node at all. A client can therefore
+  neither rotate a header to escape an IP limit nor collapse all callers into
+  one `unknown` bucket. Cloudflare Workers keep using `CF-Connecting-IP`.
 
 Known limitations — **tracked follow-ups, not yet fixed** (accept or address
 before relying on them in a hostile deployment):
 
-- **H2 — IP-based rate limiting off Cloudflare.** `extractClientIp` trusts
-  `CF-Connecting-IP` and has no wired remote-address resolver on the Node
-  runtime, so on a bare Docker deployment an attacker can rotate the header
-  (bypass the limiter) or collapse all callers into one `unknown` bucket
-  (DoS registration/reset for the whole site). This is a pre-existing,
-  app-wide limitation shared with the login-guard. Mitigate by fronting the
-  API with Cloudflare (or a proxy that strips/sets the header) and setting
-  `LUMIBASE_TRUSTED_PROXIES`; a full fix wires runtime `getConnInfo` at the
-  auth call sites.
 - **M2 — no absolute session lifetime.** Refresh rotation grants a fresh TTL
   every hop, so a chain that refreshes at least once per refresh-TTL window
   lives indefinitely. Only a password change (which revokes all tokens) or

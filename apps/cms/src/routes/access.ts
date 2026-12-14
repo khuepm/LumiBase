@@ -4,6 +4,7 @@ import type { AppEnv } from '../env';
 import { AuditLogger } from '../modules/audit/logger';
 import { buildAccessConflictReport } from '../services/access-conflict-report';
 import { AccessExportService } from '../services/access-export';
+import { noteRequestMembers } from '../modules/account-filter/service';
 import { AccessImportService, type AccessImportMode } from '../services/access-import';
 import { bumpPermissionVersion } from '../services/permission-invalidation';
 
@@ -32,6 +33,7 @@ accessRouter.post('/import', async (c) => {
   const service = new AccessImportService({
     db: c.get('db'),
     siteId: c.get('siteId'),
+    onMembers: (userIds) => noteRequestMembers(c, userIds),
   });
   const body = await c.req.json();
 

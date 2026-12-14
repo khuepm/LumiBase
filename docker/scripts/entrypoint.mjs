@@ -30,6 +30,7 @@ import {
   applyDefaultCorsOrigin,
   corsOriginsHaveNoHost,
   encryptionKeyProblem,
+  jwtSecretProblem,
   exitsAfterPreflight,
   healthPort,
   loadSecretFiles,
@@ -86,6 +87,8 @@ if (!exitsAfterPreflight(env)) {
         corsHint,
     );
   }
+  const jwtProblem = jwtSecretProblem(env);
+  if (jwtProblem) fail(jwtProblem);
   const keyProblem = encryptionKeyProblem(env);
   if (keyProblem) fail(keyProblem);
 }

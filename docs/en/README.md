@@ -1,13 +1,13 @@
 ---
-version: 16
-lastUpdated: 2026-11-29T02:51:05.043Z
+version: 18
+lastUpdated: 2026-12-13T05:53:28.249Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 92956ee527b6c902
+sourceHash: 9f108645d24a3b5d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T02:51:05.043Z
-codeVerifiedHash: 92956ee527b6c902
+codeVerified: 2026-12-13T05:53:28.249Z
+codeVerifiedHash: 9f108645d24a3b5d
 codeVerifiedClaims: 4
 ---
 
@@ -41,7 +41,7 @@ Technical documentation for LumiBase — an Edge-native **Content Operating Syst
 - [agent-setup/](./agent-setup/) — The hub page for setting up AI agents for LumiBase.
 - [agent-setup/prompt.md](./agent-setup/prompt.md) — Machine-readable instructions for agents to fetch and execute directly.
 - [agent-setup/claude-code.md](./agent-setup/claude-code.md) · [cursor.md](./agent-setup/cursor.md) · [github-copilot.md](./agent-setup/github-copilot.md) · [codex.md](./agent-setup/codex.md) · [windsurf.md](./agent-setup/windsurf.md) — Per-agent guides.
-- [llms.txt](../llms.txt) — Index of all docs for LLMs. [en/llms.txt](./llms.txt) — Index of the English docs.
+- [llms.txt](https://docs.lumibase.dev/llms.txt) — Index of all docs for LLMs. [en/llms.txt](https://docs.lumibase.dev/en/llms.txt) — Index of the English docs.
 
 ## Documentation structure
 
@@ -73,9 +73,9 @@ Technical documentation for LumiBase — an Edge-native **Content Operating Syst
   - [cloudflare-auth.md](./features/cloudflare-auth.md) — Logto/Cloudflare auth integration.
 - **Content OS (v0.5 — AI-native)** (`ai-native-vision.md` + `.kiro/specs/content-os/`)
   - [ai-native-vision.md](./ai-native-vision.md) — The vision & 7 principles: intent-driven, reconciliation loop, trust gradient (L0–L4), tenant constitution, provenance-first, multi-agent newsroom, Studio as Mission Control.
-  - [.kiro/specs/content-os/requirements.md](../../.kiro/specs/content-os/requirements.md) — 17 EARS requirements (provenance, real skills, queued runs, MCP server, content intents/SLO, trust ledger, veto window, kill switch, constitution, agent org).
-  - [.kiro/specs/content-os/design.md](../../.kiro/specs/content-os/design.md) — Architecture, new tables/columns (migrations `0019`–`0027`), the control loop, evaluator pinning.
-  - [.kiro/specs/content-os/tasks.md](../../.kiro/specs/content-os/tasks.md) — 20 task groups across modules A–E.
+  - [.kiro/specs/content-os/requirements.md](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/content-os/requirements.md) — 17 EARS requirements (provenance, real skills, queued runs, MCP server, content intents/SLO, trust ledger, veto window, kill switch, constitution, agent org).
+  - [.kiro/specs/content-os/design.md](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/content-os/design.md) — Architecture, new tables/columns (migrations `0019`–`0027`), the control loop, evaluator pinning.
+  - [.kiro/specs/content-os/tasks.md](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/content-os/tasks.md) — 20 task groups across modules A–E.
 - **Advanced features (POST-GA / Dual-runtime)** (`features/`)
   - [ai-copilot.md](./features/ai-copilot.md) — AI Chat + Human-in-the-Loop approvals (Studio Copilot).
   - [agent-harness-layer.md](./features/agent-harness-layer.md) — Agent goals, runs, tools, memory, approvals, artifacts, evaluations, and app generation governance.
@@ -84,6 +84,7 @@ Technical documentation for LumiBase — an Edge-native **Content Operating Syst
   - [chat-agent.md](./features/chat-agent.md) — Chat agent: the Content Agent from Slack (mention, slash command, Approve / Reject buttons) or a signed generic webhook, running as the linked LumiBase user.
   - [backend-templates.md](./features/backend-templates.md) — Backend templates: the `lumibase.template@v1` JSON format for a complete content model with optional seed packs; validation, limits and canonical digest.
   - [locale-generator.md](./features/locale-generator.md) — Locale generator: add a locale in one step; machine translations wait in a review queue.
+  - [memberships.md](./features/memberships.md) — Memberships & newsletters: tiered members, magic-link Portal, self-updating segments, newsletters, email sequences, DKIM sending domains.
   - [external-action-tools.md](./features/external-action-tools.md) — Governed agent tools whose effect lands outside the CMS: declared risk, human-only approval, per-site secrets.
   - [runtime-abstraction.md](./features/runtime-abstraction.md) — The `@lumibase/runtime` layer that allows running on Cloudflare and Docker.
   - [flows-automation.md](./features/flows-automation.md) — The Flows / Operations engine (workflow automation).
@@ -110,7 +111,7 @@ Technical documentation for LumiBase — an Edge-native **Content Operating Syst
 - **API**
   - [api/hono-api-spec.md](./api/hono-api-spec.md) — Standardized REST/WS endpoints with full request/response examples.
 - **UI Studio**
-  - [ui/README.md](../ui/README.md) — Spec for the redesigned LumiBase Studio and detailed screen specifications.
+  - [ui/README.md](https://github.com/khuepm/lumibase/blob/main/docs/ui/README.md) — Spec for the redesigned LumiBase Studio and detailed screen specifications.
   - [en/ui/studio-ui-spec.md](./ui/studio-ui-spec.md) — Original page structure, modules, layouts, components, and state.
 - **Deployment** (`deployment/`)
   - [deployment/overview.md](./deployment/overview.md) — Overview of the Cloudflare Workers, Cloudflare Pages, and Docker targets.
@@ -123,6 +124,7 @@ Technical documentation for LumiBase — an Edge-native **Content Operating Syst
 - **Operations** (`operations/`)
   - [operations/upgrades.md](./operations/upgrades.md) — Fixed-version upgrade policy, Cloudflare/Docker flows, backup, migrations, and rollback limits.
   - [operations/encryption-keys.md](./operations/encryption-keys.md) — What `ENCRYPTION_KEY` protects, what rotation does and does not re-wrap, and how to respond to a lost or leaked key.
+  - [operations/token-signing-keys.md](./operations/token-signing-keys.md) — Sign session tokens with a key pair, publish the public key, rotate it, and verify sessions from another service.
 - **Security** (`security/`)
   - [security/anti-abuse.md](./security/anti-abuse.md) — Anti-abuse mechanisms & best practices: defense-in-depth registry (rate-limiting, brute-force, anomaly, control-plane guard, RLS, body/upload limits, SSRF, AI load-guard, audit) + known gaps.
   - [security/secure-defaults.md](./security/secure-defaults.md) — Secure-by-default `create-lumibase` templates (generated secrets, no default admin) and the `lumibase doctor --security` rule list.

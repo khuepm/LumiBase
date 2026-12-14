@@ -3,11 +3,11 @@ sourceLang: en
 translatedFrom: en
 mtEngine: manual
 syncStatus: human-translated
-version: 2
-lastUpdated: 2026-11-15T08:37:17.584Z
-sourceHash: 3c24ed16f8d5e8dc
-codeVerified: 2026-11-15T08:37:17.584Z
-codeVerifiedHash: 3c24ed16f8d5e8dc
+version: 3
+lastUpdated: 2026-12-04T05:51:17.094Z
+sourceHash: 02909e07394254b2
+codeVerified: 2026-12-04T05:51:17.094Z
+codeVerifiedHash: 02909e07394254b2
 codeVerifiedClaims: 18
 ---
 
@@ -17,7 +17,7 @@ codeVerifiedClaims: 18
 
 ## Tổng quan
 
-File tĩnh [`docs/openapi.yaml`](../../openapi.yaml) mô tả nền tảng. Tài liệu trực tiếp mô tả **site của bạn**: mỗi collection một cặp path, mỗi collection một component schema, với đúng các kiểu field, relation, file và field đa ngôn ngữ mà bạn đã cấu hình.
+File tĩnh [`docs/openapi.yaml`](https://github.com/khuepm/lumibase/blob/main/docs/openapi.yaml) mô tả nền tảng. Tài liệu trực tiếp mô tả **site của bạn**: mỗi collection một cặp path, mỗi collection một component schema, với đúng các kiểu field, relation, file và field đa ngôn ngữ mà bạn đã cấu hình.
 
 Tài liệu được sinh theo từng người gọi. Cùng một URL trả về tài liệu khác nhau cho editor, subscriber và khách ẩn danh, vì nó chỉ liệt kê:
 

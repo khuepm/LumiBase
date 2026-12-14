@@ -8,7 +8,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
  * **Validates: Requirements 4.1, 4.3, 4.5**
  */
 
-vi.mock('@/lib/api', () => ({ getActiveToken: () => 'tok', getActiveSite: () => 'site_1' }));
+vi.mock('@/lib/api', () => ({
+  getActiveToken: () => 'tok',
+  getActiveSite: () => 'site_1',
+  // The panel calls the CMS through `studioFetch`; pass it to the `fetch` stub.
+  studioFetch: (path: string, init?: RequestInit) => fetch(path, init),
+}));
 vi.mock('@/lib/api-base', () => ({ getApiBaseUrl: () => '' }));
 
 import { VersionPanel } from '../version-panel';

@@ -14,6 +14,7 @@ import { nanoid } from 'nanoid';
 import { AgentRunService, type AgentRunContext } from './agent-run-service';
 import { AGENT_RUNS_QUEUE, type AgentRunJobPayload } from './agent-run-worker';
 import { KillSwitchService } from './kill-switch-service';
+import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 
 /**
  * GoalDispatchService — the missing link between a reconciler goal and an
@@ -1206,6 +1207,8 @@ export async function runGoalDispatchTick(deps: {
   now?: () => Date;
   /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
   tenantGate?: SiteWorkGate;
+  /** Sites this pass may touch (#1110); `undefined` = every site, as before. */
+  scope?: SiteScope;
 }): Promise<GoalDispatchTickResult> {
   const summary: GoalDispatchTickResult = {
     sites: 0,
@@ -1248,6 +1251,7 @@ export async function runGoalDispatchTick(deps: {
         // A site not accepting writes is never dispatched, so its rotation key
         // never moves; left in, it would hold a `sitesLimit` slot on every tick.
         excluded.length > 0 ? notInArray(agentGoals.siteId, [...excluded]) : undefined,
+        siteScopeWhere(agentGoals.siteId, deps.scope),
       ),
     )
     .groupBy(agentGoals.siteId)

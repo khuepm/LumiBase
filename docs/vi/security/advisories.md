@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 1
-lastUpdated: 2026-11-14T01:59:40.851Z
+version: 3
+lastUpdated: 2026-12-14T04:27:04.788Z
 translatedFrom: en
-sourceHash: d879ebbc6005e4ba
+sourceHash: d9ee2d0b0470aa31
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-14T01:59:40.851Z
-codeVerifiedHash: d879ebbc6005e4ba
+codeVerified: 2026-12-14T04:27:04.788Z
+codeVerifiedHash: d9ee2d0b0470aa31
 codeVerifiedClaims: 2
 ---
 
@@ -79,7 +79,8 @@ curl -s -d '{"package":{"ecosystem":"npm","name":"@lumibase/sdk"}}' \
 
 | Advisory | CVE | Mức độ | Bị ảnh hưởng | Đã vá | Công bố |
 |----------|-----|--------|--------------|-------|---------|
-| _Chưa có._ | — | — | — | — | — |
+| [GHSA-hvhg-5rfv-j5f5](https://github.com/khuepm/lumibase/security/advisories/GHSA-hvhg-5rfv-j5f5) — quản trị viên site thêm được tài khoản có sẵn vào site của mình mà không cần chủ tài khoản đồng ý | Đã yêu cầu | Cao (CVSS 8.7) | `< 2.5.0` | `2.5.0` | 2026-12-14 |
+| [GHSA-2vp9-4v9v-fgqh](https://github.com/khuepm/lumibase/security/advisories/GHSA-2vp9-4v9v-fgqh) — chiếm tài khoản chéo tenant qua đặt lại mật khẩu | Đã yêu cầu | Cao (CVSS 8.1) | `>= 0.21.0, <= 2.4.0` | `2.4.1` | 2026-12-12 |
 
 Maintainer thêm một dòng vào đây trong cùng pull request công bố advisory (xem
 [runbook §9](./advisory-runbook.md#9-sau-khi-công-bố)). Nếu hai nơi lệch nhau,

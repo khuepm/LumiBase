@@ -94,7 +94,7 @@ describe('BackupCodePage — successful recovery (200)', () => {
     // route by URL so the recover / reset assertions stay order-exact.
     const actionCalls: unknown[][] = [];
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.endsWith('/api/v1/auth/password-policy')) {
+      if (url.endsWith('/api/v1/auth/password-policy?realm=studio')) {
         return { ok: false, status: 503, headers: { get: () => null }, json: async () => ({}) } as unknown as Response;
       }
       actionCalls.push([url, init]);

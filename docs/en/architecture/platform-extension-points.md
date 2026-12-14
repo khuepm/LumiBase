@@ -1,11 +1,11 @@
 ---
-version: 6
-lastUpdated: 2026-12-03T22:14:53.223Z
+version: 8
+lastUpdated: 2026-12-14T15:13:41.868Z
 sourceLang: en
-contentHash: 39351db5f77a0020
-codeVerified: 2026-12-03T22:14:53.223Z
-codeVerifiedHash: 39351db5f77a0020
-codeVerifiedClaims: 74
+contentHash: 3e70cdd92b63f4b5
+codeVerified: 2026-12-14T15:13:41.868Z
+codeVerifiedHash: 3e70cdd92b63f4b5
+codeVerifiedClaims: 108
 ---
 
 # Platform extension points
@@ -25,10 +25,14 @@ Three properties hold for every seam:
   is `active` and no additional feature is listed.
 - **A failing implementation never fails a request.** If an implementation
   throws, the CMS logs the failure and continues as if the default had answered.
+  [Auth hooks](#auth-hooks) are an exception: each one declares what its own
+  failure does. The database resolver is the deliberate exception: on the paths
+  it routes, it fails closed. See [Database resolver](#database-resolver).
 
 This page covers the registry, the composable entry points, the cached
 site-to-organization lookup, the entitlement resolver, the usage emitter, the
-external-action tool source, the tenant state guard, and the feature gate.
+external-action tool source, the tenant state guard, the feature gate, the auth
+hooks, and the database resolver.
 
 ## Where things live
 
@@ -50,6 +54,11 @@ external-action tool source, the tenant state guard, and the feature gate.
 | Feature gate helpers | `apps/cms/src/platform/features.ts` |
 | Feature discovery endpoint | `apps/cms/src/routes/system-features.ts` |
 | Studio feature slots | `apps/studio/src/lib/feature-slots.tsx` |
+| Auth hook contracts and event types | `packages/contracts/src/platform/auth-hooks.ts` |
+| Auth hook runner | `apps/cms/src/services/auth/auth-hooks.ts` |
+| Database resolver contract | `packages/contracts/src/platform/database.ts` |
+| Per-request database routing | `apps/cms/src/middleware/db-routing.ts` |
+| Per-site database for queue jobs | `apps/cms/src/platform/database.ts` |
 
 The contracts package has no runtime dependencies, so the runtime handle in
 `SeamContext` is a type parameter. The CMS pins it to `RuntimeContext`.
@@ -82,7 +91,7 @@ defaults. `isPlatformSeamRegistered(name)` reports whether a seam was supplied.
 | Export | Contents |
 |---|---|
 | `@lumibase/cms/app` | The Hono app |
-| `@lumibase/cms/cloudflare` | The Workers handler (`fetch`, `scheduled`, `queue`) and the `SiteRoom` and `PageviewCounter` Durable Object classes |
+| `@lumibase/cms/cloudflare` | The Workers handler (`fetch`, `scheduled`, `queue`) and the `SiteRoom`, `PageviewCounter` and `MembershipFilter` Durable Object classes |
 | `@lumibase/cms/node` | `startNodeServer()` — importing it starts nothing |
 | `@lumibase/cms/platform` | The registry and the request helpers |
 
@@ -93,14 +102,17 @@ block from `apps/cms/wrangler.toml`; it keeps the Docker adapters out of the
 Worker bundle.
 
 ```ts
-import handler, { PageviewCounter, SiteRoom } from '@lumibase/cms/cloudflare';
+import handler, { MembershipFilter, PageviewCounter, SiteRoom } from '@lumibase/cms/cloudflare';
 import { registerPlatformSeams } from '@lumibase/cms/platform';
 
 registerPlatformSeams({ entitlements: myResolver });
 
 export default handler;
-export { PageviewCounter, SiteRoom };
+export { MembershipFilter, PageviewCounter, SiteRoom };
 ```
+
+Re-export every Durable Object class your `wrangler.toml` binds. If you copy a
+newer binding block without adding its class here, the deploy fails.
 
 Module scope runs once per isolate, before the first request.
 
@@ -196,6 +208,7 @@ list is unlimited.
 |---|---|---|---|
 | Authenticated `/api/v1/*` | `api.requests` | `rest`, `graphql`, or `mcp`, by path | The full guard chain |
 | Public `/api/v1/deliver/*` | `delivery.requests` | `delivery` | The delivery rate limiter |
+| `PUT /api/v1/admin/identity-pools/sites/:siteId` giving a site a pool | `identity.enabled` | `rest` | `403` with the same `LIMIT_EXCEEDED` body; no sign-in path asks, so a lost entitlement never signs end users out |
 
 With no resolver registered the middleware passes straight through: no tenant
 lookup, no cache read. With one registered, it calls `authorize` once per
@@ -452,15 +465,19 @@ first, so a standard build asks nothing and looks nothing up.
 | Signed byte upload, `PUT /api/v1/files/upload/:key` | served | `403 TENANT_READ_ONLY` | `403 TENANT_SUSPENDED` |
 | Organization plane, `/api/v1/orgs/:orgId/*` and organization MCP, `GET` / `HEAD` / `OPTIONS` | served | served | `403 TENANT_SUSPENDED` |
 | Organization plane, any other method | served | `403 TENANT_READ_ONLY` | `403 TENANT_SUSPENDED` |
-| Public `read` surfaces: delivery `/api/v1/deliver/*`, share links `/api/v1/shares/:token`, video source `/api/v1/video/source/:token`, pageview and experiment beacons | served | served | `404 TENANT_NOT_FOUND` |
+| Public `read` surfaces: delivery `/api/v1/deliver/*`, share links `/api/v1/shares/:token`, video source `/api/v1/video/source/:token`, pageview and experiment beacons, WebFinger `/.well-known/webfinger`, ActivityPub `GET /api/ap/*` | served | served | `404 TENANT_NOT_FOUND` |
 | Public `maintain` surfaces: deployment status webhooks `/api/v1/deployments/webhook/*`, video webhook `/api/v1/video/webhook/:provider` | served | served | `404 TENANT_NOT_FOUND` |
-| Public `write` surfaces: chat agent `/api/v1/chat-agent/slack/*` and `/api/v1/chat-agent/webhook/*`, git webhook `/api/v1/integrations/git/webhook/*`, commerce webhooks `/api/v1/commerce-webhooks/*` | served | `403 TENANT_READ_ONLY` | `404 TENANT_NOT_FOUND` |
+| Public `write` surfaces: chat agent `/api/v1/chat-agent/slack/*` and `/api/v1/chat-agent/webhook/*`, git webhook `/api/v1/integrations/git/webhook/*`, commerce webhooks `/api/v1/commerce-webhooks/*`, ActivityPub inbox `POST /api/ap/*` | served | `403 TENANT_READ_ONLY` | `404 TENANT_NOT_FOUND` |
 | Background work that writes | runs | skipped | skipped |
 | Background work that maintains derived state | runs | runs | skipped |
 | Realtime sockets already open | open | open | open |
 
 Not gated, in every mode: email unsubscribe (`/api/v1/email/unsubscribe`, which
-must keep working for recipients), the git OAuth callback (it carries no site in
+must keep working for recipients), member mail links (`/api/v1/portal/email/*`:
+one-click unsubscribe for the same reason, and open and click tracking that only
+records mail already sent), hosted auth pages (`/api/v1/hosted-auth/*`: pages
+whose script calls `/api/v1/auth/*`, which every mode serves), the session token
+public keys (`/.well-known/jwks.json`, instance-level, no site), the git OAuth callback (it carries no site in
 its path and only completes a connection the authenticated API started), SCIM
 (`/scim/v2`), setup, recovery (`/api/v1/admin/security` before sign-in),
 health, metrics, `/api/v1/system`, `/api/v1/ops`, `/api/v1/utils` and
@@ -565,7 +582,7 @@ everything without a lookup. Work is one of two kinds:
 
 | Kind | Meaning | Consumers and sweeps |
 |---|---|---|
-| `write` | Creates or changes the site's content, or acts on its behalf | `agent-runs`, `flow-runs`, `flow-events`, `agent-veto-commits`; content scheduler (publish, unpublish, releases, schedule flows), goal dispatch, retention, revision retention, import resume, locale generation resume, weekly content digest |
+| `write` | Creates or changes the site's content, or acts on its behalf | `agent-runs`, `flow-runs`, `flow-events`, `agent-veto-commits`; content scheduler (publish, unpublish, releases, schedule flows), goal dispatch, retention, revision retention, import resume, locale generation resume, weekly content digest, members tick (newsletters, sequences, sending domains), ActivityPub tick (sync and delivery), Content Environments fork resume |
 | `maintain` | Brings derived state in line with content that already exists | `content-indexing`, `revalidation-dispatch`, `cdc-dispatch`, `encryption-envelope-migration`; deployment poll, backend template effects |
 
 A queued job that does not run is dropped: the consumer returns normally, so the
@@ -575,7 +592,11 @@ picked up on the first pass after the site is open again. Sweeps that read a
 bounded batch — the content scheduler, goal dispatch, locale generation and the
 veto commit sweep — use `batchForOpenSites()`, which re-reads without the closed
 sites so their rows cannot hold the batch, and asks about each site once per
-pass.
+pass. The members, ActivityPub and environment fork ticks pick their rows inside
+their own modules, all of which already honour the per-database `SiteScope`
+(#1110); `openSiteScope()` narrows that scope to the sites accepting writes
+before the tick runs (one query on the site table per pass, none when the pass
+already lists its sites), so none of their queries change.
 
 Dropped jobs are not replayed when the mode is lifted. After reopening a site:
 
@@ -592,8 +613,9 @@ own.
 
 These run in every mode: the audit log writer, audit rotation, refresh-token
 prune, review-run purge, pageview flush, the stale approval, run and question
-sweeps, upload expiry, the orphan sweep, the malware scan sweep and the video
-sweep. They only record, expire or quarantine what already exists.
+sweeps, upload expiry, the orphan sweep, the malware scan sweep, the video
+sweep, co-editing retention and the account-existence filter rebuild. They only
+record, expire or quarantine what already exists, or act for no single site.
 
 ### Failure handling
 
@@ -743,13 +765,342 @@ export const myGate: FeatureGate<RuntimeContext> = {
 Keep `list` and `isEnabled` consistent: a feature `isEnabled` accepts should
 appear in `list`.
 
+## Auth hooks
+
+The `authHooks` seam lets a deployment refuse a sign-up or a sign-in, and add
+claims to access tokens.
+
+```ts
+registerPlatformSeams({
+  authHooks: {
+    beforeSignUp: {
+      onFailure: 'deny',
+      async run(_ctx, { email }) {
+        return email.endsWith('@example.com')
+          ? { allowed: true }
+          : { allowed: false, code: 'DOMAIN_NOT_ALLOWED', message: 'Use your company address.' };
+      },
+    },
+    beforeTokenIssue: {
+      onFailure: 'allow',
+      timeoutMs: 1000,
+      async run(_ctx, input) {
+        const metadata = await input.loadMetadata();
+        return { allowed: true, claims: { plan: metadata.public.plan } };
+      },
+    },
+  },
+});
+```
+
+| Hook | Runs | Can |
+|---|---|---|
+| `beforeSignUp` | Before a visitor's own account is created: password, member magic link, social sign-in | Refuse |
+| `beforeSignIn` | Once every required factor is proved, before the session exists | Refuse |
+| `beforeTokenIssue` | Before each access token: sign-in, refresh, and the step-up after enrolling a first factor | Refuse, or add claims |
+
+`beforeSignUp` does not run for invites, SCIM, or accounts provisioned from a
+trusted external issuer: an administrator already decided those. Tokens issued
+by an external issuer, API keys and MCP OAuth tokens pass through no hook.
+
+### Failure policy
+
+`onFailure` is required; registration throws without it. A hook fails when it
+throws, returns no decision, returns too many claims, or takes longer than
+`timeoutMs` (3 seconds by default, 10 at most).
+
+| `onFailure` | What the request does |
+|---|---|
+| `'deny'` | Answers 503 `AUTH_HOOK_UNAVAILABLE` |
+| `'allow'` | Proceeds as if the hook were not registered |
+
+A refusal answers 403 `SIGN_UP_DENIED` or `SIGN_IN_DENIED`, with the hook's own
+`code` as `reason`. On password sign-up the hook runs before the account lookup,
+so the answer does not reveal whether the address is taken. On refresh it runs
+before the refresh token is rotated, so a refused or failed renewal leaves the
+session usable for the next attempt. A refresh runs `beforeTokenIssue` only, not
+`beforeSignIn`: to cut off an account that already has a session, refuse in
+`beforeTokenIssue` too, or revoke its sessions.
+
+### Custom claims
+
+Claims must be plain JSON and at most 2,048 bytes serialized. The names in
+`RESERVED_TOKEN_CLAIMS` — the registered JWT claims, every claim the CMS signs
+itself, and every claim a guard reads as proof of a factor or an identity — are
+dropped and logged; they can never be overwritten. The realtime `channels` claim
+is not reserved: a hook that sets it decides which channels a frontend user may
+join.
+
+A token is signed, not encrypted. Never copy private metadata into it.
+
+### User metadata
+
+Each user has two JSON objects per site, at most 8,192 bytes each:
+
+| Object | Read by | Written by |
+|---|---|---|
+| `publicMetadata` | The user, with `GET /api/v1/me/metadata`; site admins; hooks | Site admins |
+| `privateMetadata` | Site admins; hooks | Site admins |
+
+Site admins use `GET` and `PATCH /api/v1/users/:id/metadata`. A `PATCH` replaces
+each object it names and leaves the other alone.
+
+### Auth events
+
+The CMS publishes `user.created`, `user.verified`, `user.login`,
+`user.login_failed`, `session.revoked` and `mfa.enrolled`, whether or not a hook
+is registered. They reach two places:
+
+- **Flows.** A flow with `triggerType: 'event'` and
+  `triggerOptions: { "authEvent": "user.created" }` runs on that event and on
+  nothing else. See [Flows](../features/flows-automation.md).
+- **The change feed**, for consumers that name them, as `auth:user.created`. See
+  [Change Feed](../features/cdc-change-feed.md).
+
+An event carries ids only: no email address, IP or token. `user.login_failed` is
+published only for an account that is a member of the site, because accounts are
+shared by the whole instance and a site must not learn about accounts elsewhere.
+
+## Database resolver
+
+The `database` seam lets a deployment keep some sites on a different PostgreSQL
+database. Before the CMS issues the first statement for a site, it asks the
+resolver which database serves that site.
+
+```ts
+interface DatabaseHandle<TConnection = unknown> {
+  getConnection(): TConnection;       // application role: the request path
+  getSystemConnection(): TConnection; // system role: queue consumers and cron sweeps
+  hasSystemConnection(): boolean;
+}
+
+type DatabaseResolution<TConnection = unknown> = 'default' | DatabaseHandle<TConnection>;
+
+interface DatabaseResolver<TRuntime = unknown, TConnection = unknown> {
+  resolve(
+    ctx: SeamContext<TRuntime>,
+    tenant: TenantRef,
+  ): DatabaseResolution<TConnection> | Promise<DatabaseResolution<TConnection>>;
+}
+```
+
+`'default'` is the runtime's own database, obtained exactly as it is without a
+resolver. A handle has the same three methods as the runtime's
+`DatabaseProvider`, so the Hyperdrive provider (Workers) and the pool provider
+(Docker) are both valid handles.
+
+In this call `tenant.siteId` is always set and `tenant.organizationId` is always
+`null`. Finding the organization is a query, and no query may run before the
+database is chosen.
+
+### Default
+
+The built-in resolver returns `'default'` for every site and performs no I/O.
+The CMS does not call it: every call site checks registration first, so with
+nothing registered there is no lookup and the code that runs is the code that
+ran before the seam existed.
+
+### It fails closed
+
+This is the one seam where a failing implementation fails the request. Running
+a site's statements on a database that is not the site's is a cross-tenant
+fault, which is worse than an outage. This holds on every path that acts on a
+site's data: requests, queue jobs and cron sweeps. Only the control plane stays
+on the default database whatever the resolver answers; see
+[Control plane](#control-plane).
+
+| What the implementation does | Request path | Queue job | Cron sweep |
+|---|---|---|---|
+| `resolve` throws or rejects | HTTP 503 `DATABASE_UNAVAILABLE` | The job rejects; the queue retries it, then dead-letters it | The site is skipped for this pass, with a logged error |
+| `resolve` returns something that is neither `'default'` nor a handle | HTTP 503 `DATABASE_UNAVAILABLE` | The job rejects | The site is skipped |
+| The handle throws when asked for a connection, or returns none | HTTP 503 `DATABASE_UNAVAILABLE` | The job rejects | The site is skipped |
+
+None of these falls back to the default database, and none of them sends a
+statement for that site to it. The response body is:
+
+```json
+{
+  "errors": [
+    {
+      "code": "DATABASE_UNAVAILABLE",
+      "message": "The database for this site is unavailable. Please retry."
+    }
+  ]
+}
+```
+
+The log line starts with `[lumibase-cms] database resolver failed` and carries
+the request id, the error name, and the error message with URL credentials
+removed. The stack is not logged. This 503 is also left out of the operator
+error capture table: that row would be a statement on the default database.
+
+A failure is remembered for the rest of that request only. The next request
+asks the resolver again.
+
+### Where the CMS calls it
+
+| Path | Routed | Notes |
+|---|---|---|
+| `withDb()` when `withTenant` set the site | Yes | The resolver runs before any connection is obtained |
+| `scopedDbFor(c, siteId)` after `prepareSiteDatabase(c, siteId)`: delivery, preview delivery, pageview hit, commerce webhook, chat-agent webhooks, experiment beacon, email unsubscribe, video webhook and source pull, git webhook, deployment webhook | Yes | The site comes from the URL or a verified token |
+| `systemDbForSite(c, siteId)` / `systemDbsForSites(c, siteIds)`: the audit row for a denied API key (under the key's own site), the session check of a signed-in token, upload claims, the account-wide security history | Yes | System role on the site's database. The history reads each database and merges the pages newest first |
+| Revoking sessions after a password reset or change (`sessionDatabases`) | Yes | Every database the account can have a session on: the current site, its memberships and its organizations' sites. They are resolved before the password is written, so a failure is a 503 with nothing changed |
+| Member e-mail links (unsubscribe, open, click) and the environment `noindex` check | Yes | The site comes from the signed token or the URL. An open or a click is dropped when the database is unavailable; an unsubscribe answers 503 so the provider retries |
+| Content Environments (`/api/v1/environments`) | Refused | An environment is a new site plus a copy of the origin's content, written together on the default database. For a site on another database the API answers 409 `ENVIRONMENTS_UNAVAILABLE` |
+| New-site provisioning (`finalizeSiteProvisioning`) | Yes | The site's extensions are written on the database chosen for the new site; if it cannot be resolved the step is skipped and logged |
+| Public share links (`GET /api/v1/shares/:token`) | Yes | The site comes from the share token; see [Public share links](#public-share-links) |
+| Cross-site backend templates: the source site's catalog read and the admin check on it (plan, install, agent tools) | Yes | `prepareSiteDatabase` runs for the source site before its first statement; a failure is HTTP 503, never the default database |
+| Every queue consumer on both runtimes: `agent-runs`, `flow-runs`, `flow-events`, `content-indexing`, `revalidation-dispatch`, `encryption-envelope-migration`, and the Docker-only audit log, CDC dispatch, veto commit and deployment poll | Yes | Once per job, on the handle's system connection. The audit log keeps one batch per database |
+| The scheduler queue job (a whole tick, no site) and the CDC backstop sweep | Yes | One pass per database, like the cron sweeps below |
+| Every cron sweep, on both runtimes | Yes | One pass per database; see [Cron sweeps](#cron-sweeps) |
+| `withSystemDb()`, `systemDbFor(c)`, `organizationScopedDbFor()` | No | Control plane; default database |
+| Release manifest pull (`release-manifest-pull`) | No | One manifest per instance |
+| Anonymous usage telemetry | No | A report on the deployment; counts the default database only |
+| Health probe, ops diagnostics and error capture, startup role check | No | Default database |
+| Durable Objects (`SiteRoom`, `PageviewCounter`) | Not applicable | They hold no database handle |
+
+`apps/cms/src/__tests__/database-routing.wiring.test.ts` pins this inventory. A
+new `scopedDbFor` caller, a new queue consumer or a new cron task fails that
+test until it is placed on one of the lists.
+
+### Public share links
+
+A public share read starts with no site: the token is the only input. With a
+resolver registered:
+
+- **New tokens name their site.** `POST /api/v1/shares` issues
+  `<base64url(siteId)>.<64 hex>`. The read decodes the site, resolves its
+  database, and runs the token lookup and every later statement there. A
+  resolver failure is HTTP 503 with no statement on any database. The whole
+  token is hashed, so editing the prefix finds nothing. A row whose site is not
+  the one the token names is "not found".
+- **Plain tokens** (issued before the resolver was registered) are looked up on
+  the default database, as before. If the resolver keeps the row's site on the
+  default database, the read goes on there. If it routes the site elsewhere, the
+  row is a stale copy left by the move, so the answer is 404 and nothing more
+  runs. Issue a new link for such a share.
+
+Without a resolver, tokens stay 64 hex characters and every read runs on the
+default database, exactly as before.
+
+### Cron sweeps
+
+A sweep scans every site, so it cannot ask about one site. With a resolver
+registered, each sweep runs once per database, through `forEachSiteDatabase`
+(`apps/cms/src/platform/database.ts`) on Docker and through `perDatabase`
+(`apps/cms/src/cloudflare-cron-parity.ts`) on Workers:
+
+1. The sites are listed from the site registry (`lumibase_sites`) on the default
+   database, and the resolver is asked about each one.
+2. The sites are grouped by the handle the resolver answered with.
+3. Each routed database gets one pass on its handle's system connection, limited
+   to the sites routed there (`{ include }`).
+4. The default database gets one pass limited to every site that is not routed
+   elsewhere and did not fail (`{ exclude }`). Rows a routed site left behind on
+   the default database are therefore never acted on there. Rows with no site
+   stay in this pass.
+5. A site whose resolution failed is in no pass. It is logged and picked up by
+   a later pass once its database resolves.
+
+Each sweep applies the limit to the queries that find work across sites
+(`siteScopeWhere` in `apps/cms/src/platform/site-scope.ts`). Passes run one
+after another; a failing pass does not stop the others. With no resolver
+registered, `forEachSiteDatabase` makes exactly one call on the default
+database with no limit, so the statements are the ones that ran before the seam
+existed.
+
+The pageview flush drains a site's hot counters only in the pass that owns the
+site, so the counters of a site on another database stay in place for that pass.
+
+### Control plane
+
+These tables stay on the default database for every site:
+`lumibase_users`, `lumibase_login_attempts`, `lumibase_login_baselines`,
+`lumibase_user_totp_credentials`, `lumibase_organizations`,
+`lumibase_organization_members`, `lumibase_sites`, `lumibase_user_sites`,
+`lumibase_roles`, `lumibase_policies`, `lumibase_role_policies` and
+`lumibase_api_keys`. The CMS reads them to decide which site a caller may act
+on, before or without choosing a site's database. The list is
+`CONTROL_PLANE_TABLES` in `apps/cms/src/platform/routing-coverage.ts`.
+
+A routed database needs copies of the control-plane rows its own foreign keys
+reference, such as the site's `lumibase_sites` row. Keeping those copies in
+step is the deployment's job. That includes a password: an account signs in, and
+changes its password, against the `lumibase_users` row of the database that
+serves the site it is on.
+
+When a resolver is registered, Docker logs one notice at startup and Workers
+log it once per isolate, on the first cron run. It starts with
+`[lumibase-cms] database resolver registered (#1110)` and names the
+control-plane tables and the cron work that stays on the default database.
+
+### Row-level security
+
+With `LUMIBASE_DB_RLS=enforce`, a request db built on a handle is wrapped by the
+same site-scoped client as the default one. Each statement runs in its own
+transaction with `app.site_id` set, on the chosen connection. The handle must
+report `hasSystemConnection()` as `true`; otherwise the request is refused with
+HTTP 503 `RLS_MISCONFIGURED`, as it is for the default database.
+
+Queue jobs and cron passes run on the handle's system connection, unscoped,
+like the default background db. Under `enforce`, a handle without a system
+connection fails the job, and the cron pass skips that database's sites.
+
+### Connection lifetime
+
+The CMS keeps a resolution for one request or one job. It never opens, pools or
+closes a handle's connections.
+
+- **Workers.** A client must not be used by an invocation other than the one
+  that created it. Build the handle per invocation. `ctx.runtime` is a new object
+  for every request, queue batch and cron run, so a `WeakMap` keyed on it gives
+  one handle per invocation.
+- **Node.js and Docker.** Return a long-lived pool created at startup, and close
+  it in your own shutdown path.
+
+For queue jobs the CMS keeps one drizzle wrapper per handle object, in a
+`WeakMap`. The wrapper lives exactly as long as your handle does.
+
+### Writing a database resolver
+
+```ts
+import type { DatabaseHandle, DatabaseResolver } from '@lumibase/contracts/platform';
+import type { RuntimeContext } from '@lumibase/runtime';
+
+export function createResolver(
+  handles: ReadonlyMap<string, DatabaseHandle>,
+  placementOf: (siteId: string) => Promise<string | null>,
+): DatabaseResolver<RuntimeContext> {
+  return {
+    async resolve(_ctx, tenant) {
+      const name = await placementOf(tenant.siteId!);
+      if (name === null) return 'default';
+      const handle = handles.get(name);
+      if (!handle) throw new Error(`no database named "${name}"`);
+      return handle;
+    },
+  };
+}
+```
+
+Guidelines:
+
+- `resolve` runs once per site per request, once per queue job, and once per
+  site for every cron pass (every minute on both runtimes). Keep it to a cache
+  read.
+- Throw when you cannot tell. Never return `'default'` because a lookup failed:
+  that sends a site's statements to the wrong database.
+- Do not put a connection string in an error message. The CMS removes URL
+  credentials before logging, but only from URLs it recognises.
+
 ## Multi-tenancy
 
 - **Isolated per tenant:** the site-to-organization cache entry (keyed by site
   id), the memoised tenant, snapshot and tenant state (kept on the per-request
-  context), the usage scope (one per request or job, attributed per site). The
-  guard is asked about one site at a time; background work asks about the site
-  named in the job or the row.
+  context), the usage scope (one per request or job, attributed per site), the
+  database resolution (kept for one request, one job or one cron pass, keyed by
+  site id). The tenant state guard is asked about one site at a time; background
+  work asks about the site named in the job or the row.
 - **Shared across the deployment:** the registry. One registration applies to
   every site in the process or isolate. The same emitter object receives every
   site's events; each event carries its own tenant.
@@ -764,3 +1115,12 @@ covers attribution of request and service events to their site.
 surface matrix and asserts that a site in one mode leaves another site untouched.
 `apps/cms/src/platform/__tests__/features.test.ts` asserts that the discovery
 endpoint lists one site's features and never another's.
+
+For the database resolver, `apps/cms/src/middleware/__tests__/db-routing.test.ts`
+routes two sites to two databases and asserts that no statement for one site
+reaches the other site's database, and that a failing resolver sends nothing to
+the default database. `apps/cms/src/platform/__tests__/database-background.test.ts`
+asserts the same for each routed queue consumer, and
+`apps/cms/src/__tests__/database-routing.app.test.ts` repeats the failure case
+through the full middleware stack. These tests use instrumented stand-ins that
+record where each statement was sent. They do not run against PostgreSQL.

@@ -110,6 +110,13 @@ const DB_CONSTRUCTION_ALLOWLIST: Record<string, { class: DbClass; tokens: Token[
     tokens: ['createDb('],
     reason: 'Workers scheduled/queue handlers build their system db here.',
   },
+  'apps/cms/src/platform/database.ts': {
+    class: 'system',
+    tokens: ['drizzle(', 'getSystemConnection()'],
+    reason:
+      'Per-site db for queue jobs (#1110): the system connection of the database a registered resolver chose. ' +
+      'Never reached without a resolver; the default background db is still built in serve.ts / cloudflare-system-db.ts.',
+  },
   'apps/cms/src/config/db-rls-startup.ts': {
     class: 'probe',
     tokens: ['getConnection()', 'getSystemConnection()'],
@@ -184,7 +191,9 @@ describe('T3 — workers, cron and queue consumers use the system connection', (
     const values = [...src.matchAll(/\bdb:\s*([^,}\n]+)/g)].map((m) => m[1]!.trim());
     expect(values.length).toBeGreaterThan(5);
     for (const v of values) {
-      expect(v, `serve.ts db: ${v}`).toMatch(/^(rotatorDb|drizzle\(runtime\.database\.getSystemConnection\(\))/);
+      // `pass.db` (#1110): a `forEachSiteDatabase` pass — rotatorDb itself, or
+      // a routed database's SYSTEM connection (`platform/database.ts`).
+      expect(v, `serve.ts db: ${v}`).toMatch(/^(rotatorDb|pass\.db|drizzle\(runtime\.database\.getSystemConnection\(\))/);
     }
   });
 
@@ -238,8 +247,21 @@ const ROUTER_DB_CLASS: Record<string, { class: RouterClass; file?: string; note?
   '/api/v1/video': { class: 'self-scoped', file: 'routes/video-public.ts', note: 'provider webhook + signed source pull (#871): site from the verified payload / token' },
   '/api/v1': { class: 'request-scoped' },
   '/.well-known/oauth-protected-resource': { class: 'request-scoped', note: 'MCP OAuth metadata (#346): public, tenant-resolved issuer list' },
+  '/.well-known/jwks.json': { class: 'no-db', note: 'public token-signing keys of the deployment, from runtime.signingKeys' },
+  '/.well-known/webfinger': { class: 'request-scoped', note: 'ActivityPub discovery (#724): public, tenant from Host, 404 while disabled' },
+  '/api/ap': { class: 'request-scoped', note: 'ActivityPub actor/outbox/inbox (#724): public, tenant from Host; inbox acts only on verified HTTP Signatures' },
   '/api/v1/shares': { class: 'self-scoped', file: 'routes/shares.ts' },
   '/api/v1/email': { class: 'self-scoped', file: 'routes/email-public.ts' },
+  '/api/v1/hosted-auth': {
+    class: 'self-scoped',
+    file: 'routes/hosted-auth.ts',
+    note: 'hosted auth pages: site from the host (system-db hostname lookup) or ?site=; scopedDbFor for that site only',
+  },
+  '/api/v1/portal/email': {
+    class: 'self-scoped',
+    file: 'modules/members/email-public-routes.ts',
+    note: 'member mail links (#672): the signed token names the site; scopedDbFor per handler',
+  },
   '/api/v1/deliver': { class: 'self-scoped', file: 'routes/deliver.ts' },
   '/api/v1/deliver/preview': { class: 'self-scoped', file: 'routes/preview-delivery.ts' },
   '/api/v1/pageviews': { class: 'self-scoped', file: 'modules/pageviews/routes.ts' },

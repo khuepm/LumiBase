@@ -11,7 +11,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { getActiveSite, getActiveToken } from '@/lib/api';
+import { studioFetch } from '@/lib/api';
 import { useSaveHandler } from '@/lib/keybindings/use-keybindings';
 
 /**
@@ -57,14 +57,10 @@ interface Rendered {
 }
 
 async function emailFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = getActiveToken();
-  const site = getActiveSite();
-  const res = await fetch(`/api/v1/email${path}`, {
+  const res = await studioFetch(`/api/v1/email${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(site ? { 'X-Lumi-Site': site } : {}),
       ...(init?.headers ?? {}),
     },
   });

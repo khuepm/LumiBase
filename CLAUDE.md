@@ -41,13 +41,17 @@ packages/
    `.kiro/steering/definition-of-done.md` §4a (prefer over-syncing; re-stamp
    provenance with `stamp-pair.mjs` when the pair is already 1-1 translated).
 8. **Deprecation is opt-in:** `withDeprecation` (`apps/cms/src/middleware/deprecation.ts`) is a reusable RFC 8594 tool. Attach it **only** when explicitly told to deprecate/retire/sunset a specific route — never globally, never on healthy endpoints. Unwired while nothing is retiring is correct.
-9. **Release freeze:** while `.github/release-freeze.json` is `active` (now: v2.4.0, #1089), `main` takes
+9. **Release freeze:** while `.github/release-freeze.json` is `active` (now: not active — v2.5.0 freeze lifted 2026-12-13 after the tag), `main` takes
    no `feat`, `refactor`, breaking change, `epic/*` branch or `release(epic …)` PR — only fixes,
    tests, docs, chore/ci/build and the release PR. **Security fixes are the exception**
    (`fix(security)`, `security(...)`, or the `security` label). The epics listed in `allowedEpics`
-   (v2.4.0: #670, #900, #668, #671) are the release's scope and may merge; every other epic continues on its
+   (last: v2.5.0, #672, #853, #869, #854, #1027, #1110, #1183, #1202) are the release's scope and may merge; every other epic continues on its
    `epic/*` branch. Do not open or merge feature PRs into `main`, and do not title a feature `fix`.
    Policy: `.kiro/steering/release-freeze.md`; CI guard: `release-freeze` workflow.
+10. **No empty dropdowns:** a dropdown/select/menu never renders with no values. Give it a designed
+   empty state (existing design-system styles), an option or action to add the missing values
+   (e.g. "Create organization…" in "Move to…", or an explanation + link while that is not built),
+   and a disabled "No item" entry when the user may not add. Details: `AGENTS.md` → UI rules.
 
 ## Docs i18n — mandatory workflow
 
@@ -119,7 +123,7 @@ pnpm typecheck
 
 Mọi feature trước khi đánh dấu hoàn thành phải qua checklist `.kiro/steering/definition-of-done.md` — đặc biệt mục **Setup impact**: rà soát `.kiro/specs/admin-setup-wizard/setup-impact.md` (Setup Impact Registry) và ghi kết quả vào bảng Registry, kể cả khi kết quả là `n/a`.
 
-Ngoài Setup impact, DoD còn có **§2d Desktop/mobile shell impact**: feature đụng auth/token, API base URL, build/dev của Studio, hoặc thêm endpoint mà SPA gọi phải giữ các contract mà `apps/shell` (Tauri) phụ thuộc — xem bảng "Contracts future work must not break" trong `apps/shell/README.md`. Thay đổi có thể hỏng bản desktop/mobile mà không hỏng bản trình duyệt.
+Ngoài Setup impact, DoD còn có **§2d Native host (desktop/mobile) impact**: feature đụng auth/token, API base URL, build/dev của Studio, hoặc thêm endpoint mà SPA gọi phải giữ các contract mà bản desktop/mobile (một native host Tauri, build và phát hành ngoài repo này) phụ thuộc — xem bảng "Contracts future work must not break" trong `apps/studio/NATIVE_HOST_CONTRACT.md`. Thay đổi có thể hỏng bản desktop/mobile mà không hỏng bản trình duyệt.
 
 Điều kiện thoát cho một **release major** (v1.0.0 và các major sau) nằm ở `.kiro/steering/v1-release-criteria.md` — checklist ở cấp release, tách khỏi DoD per-feature: security audit, scope freeze, quality gate, upgrade-path test, docs/release mechanics và semver policy. Khi bàn "lên v1/major chưa", đối chiếu file đó thay vì khảo sát lại từ đầu.
 

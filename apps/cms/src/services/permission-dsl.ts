@@ -2,6 +2,7 @@ import type { SQL } from 'drizzle-orm';
 import { sql } from 'drizzle-orm';
 import { items } from '@lumibase/database';
 import { containsPattern, endsWithPattern, startsWithPattern } from './like-pattern';
+import { sqlInList } from './sql-in-list';
 import type { PolicyRule } from '@lumibase/contracts';
 
 /**
@@ -167,10 +168,10 @@ export function compileWhere(rule: PolicyRule | null | undefined, ctx: MagicCont
           clauses.push(sql`${expr} <> ${v}`);
           break;
         case '_in':
-          clauses.push(Array.isArray(v) ? sql`${expr} = any(${v as unknown[]})` : sql`false`);
+          clauses.push(Array.isArray(v) ? sqlInList(expr, v, false) : sql`false`);
           break;
         case '_nin':
-          clauses.push(Array.isArray(v) ? sql`${expr} <> all(${v as unknown[]})` : sql`false`);
+          clauses.push(Array.isArray(v) ? sqlInList(expr, v, true) : sql`false`);
           break;
         case '_gt':
           clauses.push(sql`${expr} > ${v}`);

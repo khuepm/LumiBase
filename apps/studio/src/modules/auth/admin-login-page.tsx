@@ -11,6 +11,10 @@ import {
   setActiveSite,
 } from '@/lib/api';
 import { ADMIN_PATH_REGEX } from '@/modules/setup/schemas/admin-path-rules';
+import { ShellServerSwitcher } from '@/components/shell-server-switcher';
+import { getApiBaseUrl } from '@/lib/api-base';
+import { isDesktopShell } from '@/lib/shell';
+import { fetchSignedInAdminPath, setShellAdminPath } from '@/lib/shell-server';
 import { sanitizeIntentReturnTo } from '@/lib/intents/paths';
 import { passkeyErrorMessage, passkeysSupported, promptPasskey } from '@/lib/passkeys';
 import type { AuthenticationResponseJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
@@ -63,13 +67,30 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
   }, [goAfterLogin, normalizedAdminPath]);
 
   const finishLogin = useCallback(
-    (token: string, refreshToken?: string) => {
-      setActiveSite(getActiveSite());
+    async (token: string, refreshToken?: string) => {
+      const site = getActiveSite();
+      setActiveSite(site);
       setActiveToken(token);
       if (refreshToken) setActiveRefreshToken(refreshToken);
+
+      // Desktop/mobile shell: the admin path came from what the user typed in
+      // onboarding. Now that there is a session, ask the server for the real
+      // one and remember it, so a typo never strands the app on a wrong path.
+      if (isDesktopShell() && normalizedAdminPath) {
+        const base = getApiBaseUrl();
+        const actual = await fetchSignedInAdminPath(base, token, site);
+        if (actual) {
+          setShellAdminPath(base, actual);
+          if (actual !== normalizedAdminPath) {
+            const suffix = returnTo ? returnTo.slice(normalizedAdminPath.length) : '';
+            navigate({ href: `${actual}${suffix}`, replace: true });
+            return;
+          }
+        }
+      }
       goAfterLogin();
     },
-    [goAfterLogin],
+    [goAfterLogin, navigate, normalizedAdminPath, returnTo],
   );
 
   const onSubmitCredentials = useCallback(
@@ -89,7 +110,9 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
             'X-Lumi-Site': site,
             'X-Lumi-Client': 'studio',
           },
-          body: JSON.stringify({ email, password }),
+          // Staff realm (#1202): on a site with its own identity pool a request
+          // without a realm signs in the site's end users, not its staff.
+          body: JSON.stringify({ email, password, realm: 'studio' }),
         });
 
         const body = await response.json().catch(() => null) as {
@@ -120,10 +143,10 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
           return;
         }
 
-        finishLogin(body.data.token, body.data.refreshToken);
+        await finishLogin(body.data.token, body.data.refreshToken);
       } catch {
         setStatus('error');
-        setMessage('Could not reach the login service.');
+        setMessage(navigator.onLine === false ? 'You’re offline. Connect to a network and try again.' : 'Could not reach the login service.');
       }
     },
     [email, finishLogin, password],
@@ -164,10 +187,10 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
           return;
         }
 
-        finishLogin(body.data.token, body.data.refreshToken);
+        await finishLogin(body.data.token, body.data.refreshToken);
       } catch {
         setStatus('error');
-        setMessage('Could not reach the login service.');
+        setMessage(navigator.onLine === false ? 'You’re offline. Connect to a network and try again.' : 'Could not reach the login service.');
       }
     },
     [challengeToken, finishLogin, recoveryCode, totpCode, useRecovery],
@@ -189,16 +212,32 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
         'X-Lumi-Client': 'studio',
       };
       try {
-        const optionsRes = await fetch('/api/v1/auth/passkey/options', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: jsonHeaders,
-          body: JSON.stringify(mfaChallengeToken ? { challengeToken: mfaChallengeToken } : {}),
-        });
-        const optionsBody = await optionsRes.json().catch(() => null) as {
+        type OptionsBody = {
           data?: { ceremonyId: string; options: PublicKeyCredentialRequestOptionsJSON };
-          errors?: Array<{ message?: string }>;
+          errors?: Array<{ code?: string; message?: string }>;
         } | null;
+        const requestOptions = async (payload: Record<string, unknown>) => {
+          const res = await fetch('/api/v1/auth/passkey/options', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: jsonHeaders,
+            body: JSON.stringify(payload),
+          });
+          return { res, body: await res.json().catch(() => null) as OptionsBody };
+        };
+        let { res: optionsRes, body: optionsBody } = await requestOptions(
+          mfaChallengeToken ? { challengeToken: mfaChallengeToken } : { realm: 'studio' },
+        );
+        // A CMS older than identity pools (#1202) only accepts `realm: 'frontend'`
+        // and answers 400 VALIDATION to `realm: 'studio'`. Without a realm such a
+        // server already runs the Studio ceremony, so ask once more without it.
+        if (
+          !mfaChallengeToken
+          && optionsRes.status === 400
+          && optionsBody?.errors?.some((e) => e.code === 'VALIDATION')
+        ) {
+          ({ res: optionsRes, body: optionsBody } = await requestOptions({}));
+        }
         if (!optionsRes.ok || !optionsBody?.data) {
           setStatus('error');
           setMessage(optionsBody?.errors?.[0]?.message ?? 'Passkey sign-in is not available.');
@@ -233,10 +272,10 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
           setMessage(verifyBody?.errors?.[0]?.message ?? 'Passkey sign-in failed.');
           return;
         }
-        finishLogin(verifyBody.data.token, verifyBody.data.refreshToken);
+        await finishLogin(verifyBody.data.token, verifyBody.data.refreshToken);
       } catch {
         setStatus('error');
-        setMessage('Could not reach the login service.');
+        setMessage(navigator.onLine === false ? 'You’re offline. Connect to a network and try again.' : 'Could not reach the login service.');
       }
     },
     [finishLogin],
@@ -430,6 +469,8 @@ export function AdminLoginPage({ adminPath }: AdminLoginPageProps) {
             </a>
           </div>
         ) : null}
+
+        <ShellServerSwitcher className="border-t border-border pt-4" />
       </section>
     </main>
   );

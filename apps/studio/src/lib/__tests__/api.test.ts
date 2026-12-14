@@ -100,3 +100,44 @@ describe('organization transport and switched-site sessions', () => {
     expect(new Headers(fetchMock.mock.calls[3]![1]?.headers).get('X-Lumi-Site')).toBe('site_a');
   });
 });
+
+describe('studioFetch', () => {
+  const access = (marker: string) => `eyJhbGciOiJIUzI1NiJ9.${btoa(JSON.stringify({ siteId: 'site_a', marker, aud: 'studio' }))}.signature`;
+  beforeEach(() => { localStorage.clear(); vi.restoreAllMocks(); });
+  afterEach(() => { localStorage.clear(); vi.restoreAllMocks(); });
+
+  it('refreshes an expired access token and retries, instead of surfacing the 401', async () => {
+    const { studioFetch, getActiveToken } = await import('@/lib/api');
+    setActiveToken(access('expired')); setActiveRefreshToken('refresh_a');
+    const fresh = access('fresh');
+    let agentCalls = 0;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (String(url).endsWith('/auth/refresh')) return Response.json({ data: { token: fresh, refreshToken: 'refresh_a2' } });
+      agentCalls++;
+      return agentCalls === 1 ? Response.json({ errors: [{ code: 'UNAUTHENTICATED' }] }, { status: 401 })
+        : Response.json({ data: [{ id: 'run_1' }] });
+    });
+
+    const res = await studioFetch('/api/v1/agent/runs');
+
+    expect(res.ok).toBe(true);
+    expect(await res.json()).toEqual({ data: [{ id: 'run_1' }] });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const retry = new Headers(fetchMock.mock.calls[2]![1]?.headers);
+    expect(retry.get('Authorization')).toBe(`Bearer ${fresh}`);
+    expect(retry.get('X-Lumi-Client')).toBe('studio');
+    expect(getActiveToken()).toBe(fresh);
+  });
+
+  it('hands an error status back as a Response with the server envelope, not a throw', async () => {
+    const { studioFetch } = await import('@/lib/api');
+    setActiveToken(access('current'));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({ errors: [{ code: 'NOT_FOUND', message: 'No such flow' }] }, { status: 404 }));
+
+    const res = await studioFetch('/api/v1/flows/missing');
+
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ errors: [{ code: 'NOT_FOUND', message: 'No such flow' }] });
+  });
+});

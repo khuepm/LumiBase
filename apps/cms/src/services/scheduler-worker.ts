@@ -9,6 +9,8 @@ import { itemServiceForSystem } from './item-service-factory';
 import { sweepDueReleases } from './release-service';
 import { runDueScheduledFlows } from './flow-scheduler';
 import { publishStampsSql } from './publication-state';
+import { forEachSiteDatabase } from '../platform/database';
+import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 
 /**
  * Content scheduler (regulated-content-readiness task 7; Req 7.3, 7.4, 7.6, 7.7).
@@ -30,6 +32,11 @@ export interface SchedulerDeps {
   queue?: QueueProvider;
   /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
   tenantGate?: SiteWorkGate;
+  /**
+   * Sites this pass may touch (#1110). `undefined` = every site, exactly as
+   * before; set per database by `forEachSiteDatabase`.
+   */
+  scope?: SiteScope;
 }
 
 export interface SchedulerTickResult {
@@ -90,6 +97,7 @@ export async function sweepDuePublish(deps: SchedulerDeps, now = new Date()): Pr
         lte(items.publishAt, now),
         // Respect any unpublish bound that has not yet elapsed.
         or(isNull(items.unpublishAt), gt(items.unpublishAt, now)),
+        siteScopeWhere(items.siteId, deps.scope),
         excluded.length > 0 ? notInArray(items.siteId, [...excluded]) : undefined,
       ),
     )
@@ -135,6 +143,7 @@ export async function sweepDueUnpublish(deps: SchedulerDeps, now = new Date()): 
         isNull(items.deletedAt),
         isNotNull(items.unpublishAt),
         lte(items.unpublishAt, now),
+        siteScopeWhere(items.siteId, deps.scope),
         excluded.length > 0 ? notInArray(items.siteId, [...excluded]) : undefined,
       ),
     )
@@ -183,7 +192,10 @@ export async function runSchedulerTick(deps: SchedulerDeps, now = new Date()): P
   // Scheduled flows: enqueue due cron flows on the same tick (executed by the
   // flow-events consumer). Idempotent — next_run_at advances before enqueue.
   // See .kiro/specs/visual-flow-builder Req 2.
-  const flowsEnqueued = await runDueScheduledFlows({ db: deps.db, queue: deps.queue, tenantGate: deps.tenantGate }, now);
+  const flowsEnqueued = await runDueScheduledFlows(
+    { db: deps.db, queue: deps.queue, scope: deps.scope, tenantGate: deps.tenantGate },
+    now,
+  );
   return { published, unpublished, releasesPublished, flowsEnqueued };
 }
 
@@ -223,7 +235,7 @@ export async function sweepRetention(deps: SchedulerDeps, now = new Date()): Pro
   const rows = await deps.db
     .select({ siteId: settings.siteId, value: settings.value })
     .from(settings)
-    .where(eq(settings.key, 'retention.policies'));
+    .where(and(eq(settings.key, 'retention.policies'), siteScopeWhere(settings.siteId, deps.scope)));
 
   let applied = 0;
   for (const row of rows) {
@@ -287,9 +299,17 @@ export async function sweepRetention(deps: SchedulerDeps, now = new Date()): Pro
   return applied;
 }
 
-/** Long-lived runtime consumer (Docker/Node). Mirrors the veto worker. */
+/**
+ * Long-lived runtime consumer (Docker/Node). Mirrors the veto worker. A tick
+ * names no site, so it runs once per database (#1110): without a resolver
+ * that is one pass on `deps.db` with no scope, exactly the old tick.
+ */
 export function registerSchedulerWorker(deps: SchedulerDeps): void {
   deps.queue?.process(SCHEDULER_QUEUE, async () => {
-    await runSchedulerTick(deps);
+    await forEachSiteDatabase(
+      deps.db,
+      (pass) => runSchedulerTick({ ...deps, db: pass.db, scope: pass.scope }),
+      { tag: 'content-scheduler' },
+    );
   });
 }

@@ -10,6 +10,24 @@ import { z } from 'zod';
 /** Reserved suffix offered for free. Custom domains may NOT live under it. */
 export const FREE_DOMAIN_SUFFIX = 'lumibase.dev';
 
+/**
+ * Labels the platform serves itself under the free suffix (`api.lumibase.dev`,
+ * `studio.lumibase.dev` …) or may need later. A site cannot claim them as a
+ * free subdomain, and host routing ignores them even if an older row exists,
+ * so a site can never take over a platform host.
+ */
+export const RESERVED_SUBDOMAIN_LABELS: readonly string[] = Object.freeze([
+  'api', 'app', 'admin', 'assets', 'auth', 'billing', 'blog', 'cdn', 'cname', 'console',
+  'dashboard', 'dev', 'docs', 'download', 'downloads', 'help', 'id', 'login', 'mail',
+  'marketplace', 'mcp', 'preview', 'root', 'smtp', 'sso', 'staging', 'static', 'status',
+  'studio', 'support', 'test', 'www',
+]);
+
+/** True when `label` (a single DNS label) is reserved for the platform. */
+export function isReservedSubdomainLabel(label: string): boolean {
+  return RESERVED_SUBDOMAIN_LABELS.includes(label.trim().toLowerCase());
+}
+
 /** A valid FQDN like `cms.example.com` (labels, lowercased, ≤253 chars). */
 const HOSTNAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 
@@ -59,6 +77,12 @@ export const DomainCreateSchema = z
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           message: 'Enter a single label like "acme" (letters, numbers, hyphens).',
+          path: ['hostname'],
+        });
+      } else if (isReservedSubdomainLabel(value.hostname)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `"${value.hostname}" is reserved. Choose another name.`,
           path: ['hostname'],
         });
       }

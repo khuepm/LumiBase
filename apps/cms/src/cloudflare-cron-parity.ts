@@ -2,6 +2,8 @@ import type { Database } from '@lumibase/database';
 import type { RuntimeContext } from '@lumibase/runtime';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import type { SiteWorkGate } from './platform/tenant-state';
+import { forEachSiteDatabase } from './platform/database';
+import type { SiteScope } from './platform/site-scope';
 
 /**
  * Workers counterparts of the periodic sweeps `serve.ts` runs on `node-cron`
@@ -21,10 +23,17 @@ import type { SiteWorkGate } from './platform/tenant-state';
  * - `sweepDueVetoCommits`: `pending → deciding` claim per approval (B131).
  * - `reconcileBackendTemplateInstallations`: idempotent effects, conditional
  *   `effects_completed_at` mark (epic #900 review).
+ * - `sweepCoEditRetention`: each document under its row lock, re-checked (#854).
+ * - `sweepAccountFilters`: per-site rebuild lease, idempotent adds (#1183).
  *
  * Cadence differs from Docker where Workers cannot match it: the shortest
  * Cron Trigger is one minute (Docker polls deployments and CDC every 30s), and
  * profiles without the minute trigger (staging) run these every five minutes.
+ *
+ * Per-site database (#1110): `runWorkerSweeps` runs each sweep once per
+ * database (`forEachSiteDatabase`) with that database's sites as `scope`; with
+ * no resolver registered that is one pass on `deps.db`, unscoped, as before.
+ * The caller attaches the db (`attachSiteDatabases`) so the passes can route.
  *
  * Each sweep is isolated: one failing never stops the others, and failures
  * are logged with `formatSafeError`, never swallowed. Workers-only: never
@@ -41,6 +50,11 @@ export interface WorkerSweepDeps {
    * for one site at a time; the same sweeps receive it on Docker (`serve.ts`).
    */
   tenantGate?: SiteWorkGate;
+  /**
+   * Sites this pass may touch (#1110). Set by `runWorkerSweeps`, one pass per
+   * database; `undefined` (everything) when no database resolver is registered.
+   */
+  scope?: SiteScope;
 }
 
 type Sweep = (deps: WorkerSweepDeps) => Promise<unknown>;
@@ -54,15 +68,15 @@ async function guarded(tag: string, sweep: () => Promise<unknown>): Promise<void
 }
 
 /** Content scheduler tick: scheduled publish/unpublish, releases and schedule flows. */
-const contentScheduler: Sweep = async ({ db, runtime, tenantGate }) => {
+const contentScheduler: Sweep = async ({ db, runtime, scope, tenantGate }) => {
   const { runSchedulerTick } = await import('./services/scheduler-worker');
-  return runSchedulerTick({ db, queue: runtime.queue, tenantGate });
+  return runSchedulerTick({ db, queue: runtime.queue, scope, tenantGate });
 };
 
 /** Reconciler goal dispatch: turns reconciler goals into agent runs. */
-const goalDispatch: Sweep = async ({ db, runtime, tenantGate }) => {
+const goalDispatch: Sweep = async ({ db, runtime, scope, tenantGate }) => {
   const { runGoalDispatchTick } = await import('./services/goal-dispatch-service');
-  const summary = await runGoalDispatchTick({ db, queue: runtime.queue, tenantGate });
+  const summary = await runGoalDispatchTick({ db, queue: runtime.queue, scope, tenantGate });
   if (summary.dispatched > 0 || summary.blocked > 0 || summary.completed > 0) {
     console.log('[goal-dispatch] pass', JSON.stringify(summary));
   }
@@ -70,9 +84,9 @@ const goalDispatch: Sweep = async ({ db, runtime, tenantGate }) => {
 };
 
 /** Deployment status poller: syncs queued/building deployments from their provider. */
-const deploymentPoll: Sweep = async ({ db, runtime, tenantGate }) => {
+const deploymentPoll: Sweep = async ({ db, runtime, scope, tenantGate }) => {
   const { sweepAllSites } = await import('./services/deployment/status-poller');
-  return sweepAllSites({ db, keys: runtime.keys, queue: runtime.queue, tenantGate });
+  return sweepAllSites({ db, keys: runtime.keys, queue: runtime.queue, scope, tenantGate });
 };
 
 /**
@@ -82,7 +96,7 @@ const deploymentPoll: Sweep = async ({ db, runtime, tenantGate }) => {
  * dead. With no `extension` sender the dispatcher skips those lanes untouched;
  * they stay Docker-only (B131).
  */
-const cdcDispatch: Sweep = async ({ db, runtime, tenantGate }) => {
+const cdcDispatch: Sweep = async ({ db, runtime, scope, tenantGate }) => {
   const { runCdcDispatchSweep, CdcDispatcher, createWebhookEnvelopeSender, DrizzleDeliveryLog, DrizzleSubscriptionDispatchStore } =
     await import('./modules/cdc/change-feed/dispatcher');
   const { DrizzleCdcEventStore } = await import('./modules/cdc/change-feed/feed-reader');
@@ -90,6 +104,7 @@ const cdcDispatch: Sweep = async ({ db, runtime, tenantGate }) => {
   const subscriptions = new DrizzleSubscriptionDispatchStore(db);
   return runCdcDispatchSweep({
     tenantGate,
+    scope,
     subscriptions,
     prune: async (siteId) => {
       await pruneChangeFeed(
@@ -109,15 +124,22 @@ const cdcDispatch: Sweep = async ({ db, runtime, tenantGate }) => {
 };
 
 /** Veto-window commits: commits every due staging the queue path did not. */
-const vetoCommits: Sweep = async ({ db, runtime, tenantGate }) => {
+const vetoCommits: Sweep = async ({ db, runtime, scope, tenantGate }) => {
   const { sweepDueVetoCommits } = await import('./services/veto-commit-worker');
-  return sweepDueVetoCommits({ db, cache: runtime.cache, search: runtime.search, queue: runtime.queue, tenantGate });
+  return sweepDueVetoCommits({ db, cache: runtime.cache, search: runtime.search, queue: runtime.queue, scope, tenantGate });
 };
 
 /** Backend template installs whose post-commit effects a dead worker left owed (epic #900). */
-const templateInstallEffects: Sweep = async ({ db, runtime, tenantGate }) => {
+const templateInstallEffects: Sweep = async ({ db, runtime, scope, tenantGate }) => {
   const { reconcileBackendTemplateInstallations } = await import('./services/backend-templates/installer');
-  return reconcileBackendTemplateInstallations({ db, cache: runtime.cache, edgeCache: runtime.edgeCache, queue: runtime.queue, tenantGate });
+  return reconcileBackendTemplateInstallations({
+    db,
+    cache: runtime.cache,
+    edgeCache: runtime.edgeCache,
+    queue: runtime.queue,
+    scope,
+    tenantGate,
+  });
 };
 
 /**
@@ -125,30 +147,30 @@ const templateInstallEffects: Sweep = async ({ db, runtime, tenantGate }) => {
  * Workers the scanner is the HTTP adapter (`MALWARE_SCAN_URL`; no clamd TCP);
  * overlap is safe because each verdict is written under the file's version.
  */
-const malwareScanSweep: Sweep = async ({ db, runtime, env }) => {
+const malwareScanSweep: Sweep = async ({ db, runtime, env, scope }) => {
   const { sweepPendingScans } = await import('./modules/malware-scan/sweeper');
-  return sweepPendingScans({ db, storage: runtime.storage, clamd: runtime.clamd, env });
+  return sweepPendingScans({ db, storage: runtime.storage, clamd: runtime.clamd, env, scope });
 };
 
 /**
  * Video pipeline backstop (#871). Docker runs it every five minutes. Overlap
  * is safe: every write is a compare-and-set on the asset's status + version.
  */
-const videoSweep: Sweep = async ({ db, env }) => {
+const videoSweep: Sweep = async ({ db, env, scope }) => {
   const { sweepVideos } = await import('./modules/video/sweeper');
-  return sweepVideos({ db, env });
+  return sweepVideos({ db, env, scope });
 };
 
 /** Retention policies (Req 12.2). Docker runs it hourly at :17. */
-const retention: Sweep = async ({ db, runtime, tenantGate }) => {
+const retention: Sweep = async ({ db, runtime, scope, tenantGate }) => {
   const { sweepRetention } = await import('./services/scheduler-worker');
-  return sweepRetention({ db, queue: runtime.queue, tenantGate });
+  return sweepRetention({ db, queue: runtime.queue, scope, tenantGate });
 };
 
 /** Revision retention (#693). Docker runs it hourly at :23. */
-const revisionRetention: Sweep = async ({ db, tenantGate }) => {
+const revisionRetention: Sweep = async ({ db, scope, tenantGate }) => {
   const { sweepRevisionRetention } = await import('./services/revision-retention');
-  return sweepRevisionRetention({ db, tenantGate });
+  return sweepRevisionRetention({ db, scope, tenantGate });
 };
 
 /** Sweeps Docker runs every minute or faster. */
@@ -168,9 +190,27 @@ export const FIVE_MINUTE_SWEEPS: Record<string, Sweep> = {
 };
 
 /** Expired resumable uploads (#704). Docker runs it hourly at :41. */
-const uploadExpiry: Sweep = async ({ db, runtime }) => {
+const uploadExpiry: Sweep = async ({ db, runtime, scope }) => {
   const { sweepExpiredUploads } = await import('./services/files/tus/expiry');
-  return sweepExpiredUploads({ db, storage: runtime.storage });
+  return sweepExpiredUploads({ db, storage: runtime.storage, scope });
+};
+
+/**
+ * Field co-editing retention (#854). Docker runs it hourly at :29. Overlap is
+ * safe: each document is handled under its row lock and re-checked after it.
+ */
+const coeditRetention: Sweep = async ({ db, scope }) => {
+  const { sweepCoEditRetention } = await import('./services/coedit-retention');
+  return sweepCoEditRetention({ db, scope });
+};
+
+/**
+ * Per-site account filters (#1183). Docker runs it hourly at :37. Overlap is
+ * safe: one rebuild per site holds the lease, and adds are idempotent.
+ */
+const accountFilter: Sweep = async ({ db, runtime, env, scope }) => {
+  const { sweepAccountFilters } = await import('./modules/account-filter/sweep');
+  return sweepAccountFilters({ db, runtime, env, scope });
 };
 
 /** Sweeps Docker runs hourly. */
@@ -178,9 +218,19 @@ export const HOURLY_SWEEPS: Record<string, Sweep> = {
   'retention-sweep': retention,
   'revision-retention': revisionRetention,
   'upload-expiry': uploadExpiry,
+  'coedit-retention': coeditRetention,
+  'account-filter': accountFilter,
 };
 
-/** Runs every sweep in `sweeps` concurrently; resolves when all have settled. Never throws. */
+/**
+ * Runs every sweep in `sweeps` concurrently, each once per database (#1110);
+ * resolves when all have settled. Never throws.
+ */
 export async function runWorkerSweeps(sweeps: Record<string, Sweep>, deps: WorkerSweepDeps): Promise<void> {
-  await Promise.all(Object.entries(sweeps).map(([tag, sweep]) => guarded(tag, () => sweep(deps))));
+  await Promise.all(Object.entries(sweeps).map(([tag, sweep]) => guarded(tag, () => perDatabase(tag, sweep, deps))));
+}
+
+/** One sweep over every database `deps.db` routes to; one plain call without a resolver. */
+export function perDatabase<T>(tag: string, sweep: (deps: WorkerSweepDeps) => Promise<T>, deps: WorkerSweepDeps): Promise<T[]> {
+  return forEachSiteDatabase(deps.db, (pass) => sweep({ ...deps, db: pass.db, scope: pass.scope }), { tag });
 }

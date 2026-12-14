@@ -61,8 +61,9 @@
  * 12.4 (design §6.3, §8.5).
  */
 
-import { eq, sql } from 'drizzle-orm';
-import { loginAttempts, users, type Database } from '@lumibase/database';
+import { and, eq, sql } from 'drizzle-orm';
+import { DEFAULT_IDENTITY_POOL_ID, loginAttempts, users, type Database } from '@lumibase/database';
+import { poolAttemptKey } from '../../services/auth/identity-pool';
 
 import { updateBaseline as defaultUpdateBaseline } from '../anomaly/baseline-store';
 import type { LoginAttemptDraft } from '../anomaly/types';
@@ -105,11 +106,26 @@ export interface LoginFailureContext {
    * attempts stay queryable per user.
    */
   readonly userId?: string | null;
+  /**
+   * Identity pool of the attempted account (#1202). Outside the default pool
+   * the attempt is counted under a pool-qualified key (`poolAttemptKey`), so
+   * failures in one pool never lock the same address in another. Absent =
+   * the default pool (the pre-pool key).
+   */
+  readonly poolId?: string;
 }
 
 export interface LoginSuccessContext {
   readonly userId: string;
   readonly email: string;
+  /**
+   * Identity pool of the attempted account (#1202). Outside the default pool
+   * the attempt is counted under a pool-qualified key (`poolAttemptKey`), so
+   * failures in one pool never lock the same address in another. Absent =
+   * the default pool (the pre-pool key).
+   */
+  readonly poolId?: string;
+
   readonly ip: string;
   readonly userAgent?: string | null;
   /**
@@ -156,7 +172,7 @@ export interface LoginSuccessContext {
    * How the user proved who they are, recorded on the `login_success` audit
    * entry for the user's security history (#739). Omitted → not recorded.
    */
-  readonly method?: 'password' | 'totp';
+  readonly method?: 'password' | 'totp' | 'email_otp' | 'magic_link';
 }
 
 /**
@@ -171,6 +187,14 @@ export interface LoginSuccessContext {
 export interface AnomalyBlockContext {
   readonly userId: string;
   readonly email: string;
+  /**
+   * Identity pool of the attempted account (#1202). Outside the default pool
+   * the attempt is counted under a pool-qualified key (`poolAttemptKey`), so
+   * failures in one pool never lock the same address in another. Absent =
+   * the default pool (the pre-pool key).
+   */
+  readonly poolId?: string;
+
   readonly ip: string;
   readonly userAgent?: string | null;
   readonly attempt?: LoginAttemptDraft;
@@ -417,6 +441,7 @@ export async function recordLoginFailure(
   notify?: NotificationDeps,
 ): Promise<LoginFailureOutcome> {
   const emailLower = normalizeEmail(ctx.email);
+  const attemptKey = poolAttemptKey(ctx.poolId ?? DEFAULT_IDENTITY_POOL_ID, emailLower);
   const ip = normaliseIp(ctx.ip);
 
   // 1. Insert the fail row. `userId` is `null` when the email didn't
@@ -425,7 +450,7 @@ export async function recordLoginFailure(
   //    typed-in email so a brute-force loop on a single non-existent
   //    address still trips IP rate-limit.
   await db.insert(loginAttempts).values({
-    emailLower,
+    emailLower: attemptKey,
     userId: ctx.userId ?? null,
     ip,
     userAgent: ctx.userAgent ?? null,
@@ -434,7 +459,7 @@ export async function recordLoginFailure(
   });
 
   if (counter.onFailureRecorded) {
-    await counter.onFailureRecorded(emailLower, ip, policy.lockoutWindowSeconds);
+    await counter.onFailureRecorded(attemptKey, ip, policy.lockoutWindowSeconds);
   }
 
   // Req 15.1 — `login_failed` audit entry for EVERY failed attempt
@@ -463,7 +488,7 @@ export async function recordLoginFailure(
   let userLocked = false;
   if (emailLower.length > 0) {
     userFailedCount = await safeCount(() =>
-      counter.userFailedCount(emailLower, policy.lockoutWindowSeconds),
+      counter.userFailedCount(attemptKey, policy.lockoutWindowSeconds),
     );
 
     if (userFailedCount >= policy.userMaxFailedAttempts) {
@@ -485,7 +510,7 @@ export async function recordLoginFailure(
         .where(
           ctx.userId
             ? eq(users.id, ctx.userId)
-            : sql`lower(${users.email}) = ${emailLower}`,
+            : and(sql`lower(${users.email}) = ${emailLower}`, eq(users.poolId, ctx.poolId ?? DEFAULT_IDENTITY_POOL_ID)),
         );
       userLocked = true;
 
@@ -670,7 +695,7 @@ export async function recordLoginSuccess(
   // (and the baseline writer) can be called without modification.
   await db.transaction(async (tx) => {
     await tx.insert(loginAttempts).values({
-      emailLower,
+      emailLower: poolAttemptKey(ctx.poolId ?? DEFAULT_IDENTITY_POOL_ID, emailLower),
       userId: ctx.userId,
       ip,
       userAgent: ctx.userAgent ?? null,
@@ -832,7 +857,7 @@ export async function recordAnomalyBlock(
     ctx.action === 'lock' ? 'anomaly_lock' : 'mfa_required';
 
   await db.insert(loginAttempts).values({
-    emailLower,
+    emailLower: poolAttemptKey(ctx.poolId ?? DEFAULT_IDENTITY_POOL_ID, emailLower),
     userId: ctx.userId,
     ip,
     userAgent: ctx.userAgent ?? null,

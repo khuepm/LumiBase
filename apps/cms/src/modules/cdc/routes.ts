@@ -87,7 +87,7 @@ import { Hono } from 'hono';
 import type { Context, MiddlewareHandler } from 'hono';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { cdcDeployments, users } from '@lumibase/database';
+import { DEFAULT_IDENTITY_POOL_ID, cdcDeployments, users } from '@lumibase/database';
 import { PipelineCreateSchema, CdcConnectorTypeSchema } from '@lumibase/contracts';
 
 import type { AppEnv } from '../../env';
@@ -403,7 +403,7 @@ async function authorizeCurrentPrincipalForSite(
       userId,
       siteId,
       roleId: auth?.roleId ?? null,
-      ip: c.get('ip') ?? c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
+      ip: c.get('ip') ?? null,
       headers,
       apiKey: auth?.apiKey ?? null,
     },
@@ -422,7 +422,7 @@ async function resolveAuthUserId(c: Context<AppEnv>): Promise<string | null> {
     .get('db')
     .select({ id: users.id })
     .from(users)
-    .where(eq(users.externalId, auth.externalId))
+    .where(and(eq(users.externalId, auth.externalId), eq(users.poolId, DEFAULT_IDENTITY_POOL_ID)))
     .limit(1);
   return row?.id ?? null;
 }

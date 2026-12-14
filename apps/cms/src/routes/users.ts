@@ -3,12 +3,15 @@ import { and, eq, ne } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { nanoid } from 'nanoid';
+import { noteRequestMembers } from '../modules/account-filter/service';
 import { inviteRefusalMessage, inviteUserToSite } from '../modules/email-identity/invite';
 import type { AppEnv } from '../env';
 import { runDetached } from '../lib/detached';
+import { emitAuthEvent } from '../services/auth/auth-events';
+import { readUserMetadata, userMetadataPatchSchema, writeUserMetadata } from '../services/auth/user-metadata';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import { sendTeammateInvite } from '../modules/email/invite';
-import { inviteAcceptUrl } from '../modules/email-identity/invite-link';
+import { inviteAcceptUrl, siteJoinUrl } from '../modules/email-identity/invite-link';
 import {
   grantSubscriberRead,
   revokeSubscriberRead,
@@ -20,6 +23,7 @@ import {
   type GrantAction,
 } from '../services/auth/realm-access';
 import { bumpPermissionVersion } from '../services/permission-invalidation';
+import { removeSiteMembership } from '../services/site-membership-removal';
 import {
   checkMemberChange,
   delegationTier,
@@ -30,6 +34,7 @@ import {
   type DelegationRefusal,
 } from '../services/site-member-delegation';
 import { systemDbFor } from '../middleware/db';
+import { pooledStudioRoleConflict, pooledStudioRoleResponse } from '../services/auth/identity-pool';
 
 export const usersRouter = new Hono<AppEnv>();
 usersRouter.use('*', requireSiteAdmin());
@@ -179,6 +184,39 @@ usersRouter.get('/:id', async (c) => {
   return c.json({ data: row });
 });
 
+async function isMember(c: Context<AppEnv>, userId: string): Promise<boolean> {
+  const [row] = await c.get('db')
+    .select({ userId: userSites.userId })
+    .from(userSites)
+    .where(and(eq(userSites.siteId, c.get('siteId')), eq(userSites.userId, userId)))
+    .limit(1);
+  return Boolean(row);
+}
+
+// Public and private metadata of a member of the active site
+usersRouter.get('/:id/metadata', async (c) => {
+  const id = c.req.param('id');
+  if (!(await isMember(c, id))) return c.json({ errors: [{ code: 'NOT_FOUND' }] }, 404);
+  const stored = await readUserMetadata(c.get('db'), c.get('siteId'), id);
+  return c.json({ data: { publicMetadata: stored.public, privateMetadata: stored.private } });
+});
+
+// Each half given replaces the stored one; an omitted half is left alone
+usersRouter.patch('/:id/metadata', async (c) => {
+  const id = c.req.param('id');
+  const parsed = userMetadataPatchSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ errors: parsed.error.issues.map((i) => ({ code: 'VALIDATION', message: i.message, path: i.path })) }, 400);
+  }
+  if (!(await isMember(c, id))) return c.json({ errors: [{ code: 'NOT_FOUND' }] }, 404);
+  // Metadata can decide what a token says about its owner, so it follows the
+  // same rule as any other change to a member (#1067).
+  const refusal = await checkMemberChange(c, { targetUserId: id });
+  if (refusal) return refuse(c, refusal);
+  const stored = await writeUserMetadata(c.get('db'), c.get('siteId'), id, parsed.data);
+  return c.json({ data: { publicMetadata: stored.public, privateMetadata: stored.private } });
+});
+
 // Invite user
 const inviteSchema = z.object({
   email: z.string().email(),
@@ -203,7 +241,12 @@ usersRouter.post('/invite', async (c) => {
   }
 
   // #794: identity-aware, case-insensitive lookup + atomic membership bind.
-  const invited = await inviteUserToSite(db, { siteId, email: input.email, roleId: input.roleId });
+  const invited = await inviteUserToSite(db, {
+    siteId,
+    email: input.email,
+    roleId: input.roleId,
+    systemDb: systemDbFor(c),
+  });
   if (!invited.ok) {
     return c.json({
       errors: [{
@@ -212,29 +255,47 @@ usersRouter.post('/invite', async (c) => {
       }],
     }, 409);
   }
-  await bumpPermissionVersion(c, siteId);
+  if (invited.bound) {
+    await noteRequestMembers(c, [invited.user.id]);
+    await bumpPermissionVersion(c, siteId);
+  }
+  if (invited.created) emitAuthEvent(c, { type: 'user.created', userId: invited.user.id, method: 'invite' });
 
   // Best-effort invite email — sent AFTER the binding so a mail failure can't
   // affect the invite itself. Detached via waitUntil on Workers; the helper
   // never throws, so a fire-and-forget on Node is safe too.
   // A pending invitee gets an accept link that sets their first password;
   // re-inviting them mints a fresh one (the old link expires on its own).
-  const acceptUrl = await inviteAcceptUrl({
-    db,
+  // An existing account that is not in the site yet was not bound: its owner
+  // gets a join link instead, and joins only by accepting it.
+  const link = {
     env: c.env,
     requestUrl: c.req.url,
     origin: c.req.header('origin'),
     siteId,
     userId: invited.user.id,
-  });
-  const inviteEmail = sendTeammateInvite({
-    db,
-    siteId,
-    env: c.env,
-    email: input.email,
-    invitedBy: c.get('auth')?.email ?? undefined,
-    acceptUrl,
-  });
+  };
+  // Mail goes to the account's stored address, never the one typed: under the
+  // `root` identity mode the typed alias may be a different mailbox.
+  const accept = invited.bound ? await inviteAcceptUrl({ ...link, db, systemDb: systemDbFor(c) }) : null;
+  const inviteEmail = invited.bound
+    ? sendTeammateInvite({
+        db,
+        siteId,
+        env: c.env,
+        email: invited.mailTo,
+        invitedBy: c.get('auth')?.email ?? undefined,
+        acceptUrl: accept?.url ?? null,
+        builtInOnly: accept?.builtInOnly ?? false,
+      })
+    : sendTeammateInvite({
+        db,
+        siteId,
+        env: c.env,
+        email: invited.mailTo,
+        invitedBy: c.get('auth')?.email ?? undefined,
+        joinUrl: await siteJoinUrl({ ...link, roleId: input.roleId ?? null }),
+      });
   runDetached(c, inviteEmail);
 
   return c.json({ data: invited.user });
@@ -272,6 +333,9 @@ usersRouter.patch('/:id', async (c) => {
     statusChange,
   });
   if (refusal) return refuse(c, refusal);
+  // #1202: an account outside the default pool is an end user and never gets
+  // a role with Studio access.
+  if (await pooledStudioRoleConflict(db, id, siteId, input.roleId)) return pooledStudioRoleResponse(c);
 
   if (input.roleId !== undefined) {
     await db.update(userSites)
@@ -308,9 +372,8 @@ usersRouter.delete('/:id', async (c) => {
   const refusal = await checkMemberChange(c, { targetUserId: id });
   if (refusal) return refuse(c, refusal);
 
-  const [row] = await db.delete(userSites)
-    .where(and(eq(userSites.siteId, siteId), eq(userSites.userId, id)))
-    .returning();
+  // Records the removal so external-JWT JIT cannot re-create the membership.
+  const row = await removeSiteMembership(db, siteId, id, c.get('auth')?.userId ?? null);
 
   if (!row) {
     return c.json({ errors: [{ code: 'NOT_FOUND' }] }, 404);

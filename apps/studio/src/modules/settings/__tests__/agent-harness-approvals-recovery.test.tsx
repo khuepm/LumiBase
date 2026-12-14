@@ -18,9 +18,16 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
  * that records the authorization.
  */
 
+// The page talks through the shared Studio client; route its rawRequest to
+// the per-path `fetch` stub below so the tests keep asserting on URLs.
 vi.mock('@/lib/api', () => ({
-  getActiveToken: () => 'token',
-  getActiveSite: () => 'site_1',
+  getApiClient: () => ({
+    rawRequest: async (path: string, init?: RequestInit) => {
+      const res = (await fetch(path, init)) as Response;
+      if (!res.ok) throw new Error(`LumiBase ${res.status}`);
+      return res.json();
+    },
+  }),
 }));
 
 import { AgentHarnessPage } from '../agent-harness-page';

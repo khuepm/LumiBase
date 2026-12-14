@@ -78,6 +78,133 @@ describe('extension-loader access filtering', () => {
   });
 });
 
+describe('loading installed extensions', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    getApiClientMock.mockReset();
+  });
+
+  function panel(name: string) {
+    return { name, type: 'panel', enabled: true, bundleUrl: `https://cdn.example/${name}.js`, manifest: {} };
+  }
+
+  it('lists once when several callers ask before the first answer arrives', async () => {
+    const list = vi.fn().mockResolvedValue({ data: [panel('clock')] });
+    getApiClientMock.mockReturnValue({
+      permissions: { check: vi.fn().mockResolvedValue({ data: { allowed: true } }) },
+      extensions: { list },
+    });
+    const { loadExtensions } = await import('../extension-loader');
+
+    const [a, b] = await Promise.all([loadExtensions(), loadExtensions()]);
+
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(a.map((e) => e.name)).toEqual(['clock']);
+    expect(b.map((e) => e.name)).toEqual(['clock']);
+  });
+
+  it('reloadExtensions picks up an extension installed after the first load', async () => {
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce({ data: [] })
+      .mockResolvedValueOnce({ data: [panel('clock')] });
+    getApiClientMock.mockReturnValue({
+      permissions: { check: vi.fn().mockResolvedValue({ data: { allowed: true } }) },
+      extensions: { list },
+    });
+    const { getExtensionsForSlot, loadExtensions, reloadExtensions } = await import('../extension-loader');
+
+    await loadExtensions();
+    expect(getExtensionsForSlot('panel')).toEqual([]);
+
+    await reloadExtensions();
+    expect(getExtensionsForSlot('panel').map((e) => e.name)).toEqual(['clock']);
+  });
+
+  it('a load superseded by a reload does not fill the cache with its stale answer', async () => {
+    let releaseFirst: (value: { data: unknown[] }) => void = () => undefined;
+    const list = vi
+      .fn()
+      .mockReturnValueOnce(new Promise((resolve) => { releaseFirst = resolve; }))
+      .mockResolvedValueOnce({ data: [panel('fresh')] });
+    getApiClientMock.mockReturnValue({
+      permissions: { check: vi.fn().mockResolvedValue({ data: { allowed: true } }) },
+      extensions: { list },
+    });
+    const { getExtensionsForSlot, loadExtensions, reloadExtensions } = await import('../extension-loader');
+
+    const first = loadExtensions();
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await reloadExtensions();
+    releaseFirst({ data: [panel('stale')] });
+    await first;
+
+    expect(getExtensionsForSlot('panel').map((e) => e.name)).toEqual(['fresh']);
+  });
+
+  it('skips the permission request when the caller already knows the answer', async () => {
+    const check = vi.fn();
+    const list = vi.fn().mockResolvedValue({ data: [panel('clock')] });
+    getApiClientMock.mockReturnValue({ permissions: { check }, extensions: { list } });
+    const { loadExtensions } = await import('../extension-loader');
+
+    const loaded = await loadExtensions({ readAllowed: true });
+
+    expect(check).not.toHaveBeenCalled();
+    expect(loaded.map((e) => e.name)).toEqual(['clock']);
+  });
+
+  it('lists nothing when the caller says the principal cannot read extensions', async () => {
+    const check = vi.fn();
+    const list = vi.fn();
+    getApiClientMock.mockReturnValue({ permissions: { check }, extensions: { list } });
+    const { loadExtensions } = await import('../extension-loader');
+
+    await expect(loadExtensions({ readAllowed: false })).resolves.toEqual([]);
+    expect(check).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it('notifies subscribers when a load finishes', async () => {
+    getApiClientMock.mockReturnValue({
+      permissions: { check: vi.fn().mockResolvedValue({ data: { allowed: true } }) },
+      extensions: { list: vi.fn().mockResolvedValue({ data: [panel('clock')] }) },
+    });
+    const { loadExtensions, subscribeExtensionUpdates } = await import('../extension-loader');
+    const listener = vi.fn();
+    const unsubscribe = subscribeExtensionUpdates(listener);
+
+    await loadExtensions();
+    unsubscribe();
+
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('resolveBundleComponent', () => {
+  const Component = () => null;
+
+  it('accepts a component as the default export', async () => {
+    const { resolveBundleComponent } = await import('../extension-loader');
+    expect(resolveBundleComponent({ default: Component })).toBe(Component);
+  });
+
+  it('unwraps a definition object exported as default', async () => {
+    const { resolveBundleComponent } = await import('../extension-loader');
+    expect(resolveBundleComponent({ default: { id: 'x', name: 'X', component: Component } })).toBe(Component);
+  });
+
+  it('falls back to a named component export', async () => {
+    const { resolveBundleComponent } = await import('../extension-loader');
+    expect(resolveBundleComponent({ default: { id: 'x' }, component: Component })).toBe(Component);
+  });
+
+  it('returns undefined when the bundle exports no component', async () => {
+    const { resolveBundleComponent } = await import('../extension-loader');
+    expect(resolveBundleComponent({ default: { id: 'x' }, manifest: {} })).toBeUndefined();
+  });
+});
+
 describe('bundle integrity (#990)', () => {
   const bytes = new TextEncoder().encode('export default function Panel() { return null; }');
   async function sha256(data: BufferSource): Promise<string> {

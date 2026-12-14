@@ -14,6 +14,7 @@ import type { AppEnv } from '../env';
 import { scopedDbFor } from '../middleware/db';
 import { tenantNotFound } from '../middleware/tenant-exists';
 import { publicSiteServed } from '../middleware/tenant-state';
+import { prepareSiteDatabase } from '../middleware/db-routing';
 import { AuditLogger } from '../modules/audit/logger';
 import { isServable } from '../modules/malware-scan';
 import {
@@ -63,6 +64,7 @@ videoPublicRouter.post('/webhook/:provider', async (c) => {
   // site already has is `maintain`; a suspended site reads as unknown.
   if (!(await publicSiteServed(c, target.siteId, 'maintain'))) return tenantNotFound(c);
   try {
+    await prepareSiteDatabase(c, target.siteId);
     const db = scopedDbFor(c, target.siteId);
     const settings = await loadDamSettings(db, target.siteId);
     const outcome = await applyWebhookEvent(
@@ -95,6 +97,7 @@ videoPublicRouter.get('/source/:token', async (c) => {
   if (!claims) return gone();
   // Tenant state: a suspended site's sources are gone, like any other failure.
   if (!(await publicSiteServed(c, claims.siteId, 'read'))) return gone();
+  await prepareSiteDatabase(c, claims.siteId);
   const db = scopedDbFor(c, claims.siteId);
   const file = await new DrizzleFileRepository(db, claims.siteId).get(claims.fileId);
   if (!file || file.version !== claims.version || !isVideoMime(file.mime) || !isServable(file.scanStatus)) return gone();

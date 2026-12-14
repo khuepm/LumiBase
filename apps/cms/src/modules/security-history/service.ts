@@ -111,6 +111,36 @@ async function fetchRows(db: Database, q: SecurityHistoryQuery, take: number): P
     .limit(take);
 }
 
+/**
+ * Where history rows live: one db, or (#1110) one db per group of sites when a
+ * database resolver spreads the caller's sites over several databases.
+ */
+export type SecurityHistorySource = Database | ReadonlyArray<{ readonly db: Database; readonly siteIds: readonly string[] }>;
+
+const newestFirst = (a: HistoryAuditRow, b: HistoryAuditRow): number => {
+  const byTime = b.timestamp.getTime() - a.timestamp.getTime();
+  if (byTime !== 0) return byTime;
+  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+};
+
+/**
+ * `fetchRows` over a source. A single db is exactly `fetchRows`. Several
+ * groups: the same keyset query on each database (restricted to that group's
+ * sites), merged newest first and cut to `take` — the merged page is what one
+ * query over all the rows would have returned, so cursors stay valid.
+ */
+async function fetchRowsFrom(source: SecurityHistorySource, q: SecurityHistoryQuery, take: number): Promise<HistoryAuditRow[]> {
+  if (!Array.isArray(source)) return fetchRows(source as Database, q, take);
+  const groups = source as ReadonlyArray<{ readonly db: Database; readonly siteIds: readonly string[] }>;
+  if (groups.length === 1) return fetchRows(groups[0]!.db, { ...q, siteIds: groups[0]!.siteIds }, take);
+  const perDb = await Promise.all(
+    groups
+      .filter((group) => group.siteIds.length > 0)
+      .map((group) => fetchRows(group.db, { ...q, siteIds: group.siteIds }, take)),
+  );
+  return perDb.flat().sort(newestFirst).slice(0, take);
+}
+
 function redact(rows: readonly HistoryAuditRow[], email: string): SecurityHistoryItem[] {
   const out: SecurityHistoryItem[] = [];
   for (const row of rows) {
@@ -122,12 +152,12 @@ function redact(rows: readonly HistoryAuditRow[], email: string): SecurityHistor
 
 /** One page of the caller's history, newest first. */
 export async function querySecurityHistory(
-  db: Database,
+  db: SecurityHistorySource,
   q: SecurityHistoryQuery,
 ): Promise<SecurityHistoryPage> {
   if (q.siteIds.length === 0) return { items: [], nextCursor: null };
   const limit = Math.min(Math.max(1, Math.floor(q.limit)), HISTORY_MAX_LIMIT);
-  const rows = await fetchRows(db, { ...q, limit }, limit + 1);
+  const rows = await fetchRowsFrom(db, { ...q, limit }, limit + 1);
   const page = rows.slice(0, limit);
   const last = page[page.length - 1];
   return {
@@ -141,7 +171,7 @@ export async function querySecurityHistory(
  * fetched in keyset batches so memory stays bounded per batch.
  */
 export async function exportSecurityHistory(
-  db: Database,
+  db: SecurityHistorySource,
   q: Omit<SecurityHistoryQuery, 'cursor' | 'limit'>,
 ): Promise<{ items: SecurityHistoryItem[]; truncated: boolean }> {
   if (q.siteIds.length === 0) return { items: [], truncated: false };
@@ -152,11 +182,11 @@ export async function exportSecurityHistory(
     const remaining = HISTORY_EXPORT_MAX_ROWS - scanned;
     if (remaining <= 0) {
       // Peek one row to tell "exactly the cap" from "more than the cap".
-      const more = await fetchRows(db, { ...q, cursor, limit: 1 }, 1);
+      const more = await fetchRowsFrom(db, { ...q, cursor, limit: 1 }, 1);
       return { items, truncated: more.length > 0 };
     }
     const take = Math.min(HISTORY_EXPORT_BATCH, remaining);
-    const rows = await fetchRows(db, { ...q, cursor, limit: take }, take);
+    const rows = await fetchRowsFrom(db, { ...q, cursor, limit: take }, take);
     scanned += rows.length;
     items.push(...redact(rows, q.subject.email));
     const last = rows[rows.length - 1];

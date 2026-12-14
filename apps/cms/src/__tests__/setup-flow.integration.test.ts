@@ -53,6 +53,12 @@ describe('Setup flow — integration', () => {
   let db: Database;
   let canConnect = false;
 
+  const reset = async (): Promise<void> => {
+    await db.execute(
+      sql`TRUNCATE TABLE lumibase_admin_backup_codes, lumibase_audit_log, lumibase_system_state, lumibase_users, lumibase_sites RESTART IDENTITY CASCADE`,
+    );
+  };
+
   beforeAll(async () => {
     if (!TEST_DATABASE_URL) return;
     try {
@@ -64,10 +70,11 @@ describe('Setup flow — integration', () => {
     }
   });
 
+  // Tests here create the bootstrap admin. Left behind, that admin counts as
+  // another site administrator in later suites that share this database
+  // (account-deletion).
   afterAll(async () => {
-    // createDb returns a Drizzle wrapper; we let the underlying postgres
-    // client be GC'd when the process exits. Tests do not hold long
-    // connections.
+    if (canConnect) await reset();
   });
 
   beforeEach(async () => {
@@ -77,9 +84,7 @@ describe('Setup flow — integration', () => {
     // so the intent is obvious and RESTART IDENTITY covers it too.
     // `sites` cascades into `settings`, `agent_roles` and
     // `agent_autonomy_grants` (the Setup Impact seeds — task G.6).
-    await db.execute(
-      sql`TRUNCATE TABLE lumibase_admin_backup_codes, lumibase_audit_log, lumibase_system_state, lumibase_users, lumibase_sites RESTART IDENTITY CASCADE`,
-    );
+    await reset();
   });
 
   function makeService() {

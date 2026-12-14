@@ -1,5 +1,6 @@
 import type { Database } from '@lumibase/database';
 import type { RuntimeContext } from '@lumibase/runtime';
+import type { CloudflareSendEmailBinding } from './services/email/transport';
 
 /**
  * Cloudflare Worker bindings. Configure in `wrangler.toml`.
@@ -92,6 +93,20 @@ export interface Bindings {
   LUMIBASE_MAIL_ENABLED?: string;
   /** Comma-separated cc list for security notifications (legacy name kept). */
   LUMIBASE_SECURITY_RECIPIENTS?: string;
+  /**
+   * Cloudflare Email Sending binding (`[[send_email]] name = "EMAIL"`). When
+   * present on the Workers runtime, all mail goes through it instead of
+   * MailChannels; `LUMIBASE_MAIL_FROM` must use a domain onboarded to Email
+   * Sending.
+   */
+  EMAIL?: CloudflareSendEmailBinding;
+  /**
+   * Public origin of Studio (e.g. `https://studio.example.com`), where links to
+   * Studio pages in email point (instance password reset). Set it when Studio
+   * is served from a different origin than the API; otherwise
+   * `LUMIBASE_PUBLIC_URL` is used.
+   */
+  LUMIBASE_STUDIO_URL?: string;
   // ── Web Push / VAPID (push-noti feature) ────────────────────────────────
   /** VAPID application server public key (base64url, raw 65-byte P-256 point). */
   VAPID_PUBLIC_KEY?: string;
@@ -112,6 +127,18 @@ export interface Bindings {
   CF_ACCESS_AUDIENCE?: string;
   /** Secret key for signing internal Custom JWTs (for frontend users) */
   JWT_SECRET?: string;
+  /**
+   * Id of the `TOKEN_SIGNING_KEY_<id>` (EC P-256 private JWK) that signs session
+   * tokens as ES256. Unset: session tokens are HS256 with `JWT_SECRET`, and any
+   * configured signing key is only published at `/.well-known/jwks.json`. Read
+   * through `runtime.signingKeys`, never directly.
+   */
+  TOKEN_SIGNING_ACTIVE_KEY_ID?: string;
+  /**
+   * `accept` (default): HS256 session tokens still verify, for the migration
+   * to ES256. `reject`: only ES256 sessions verify; needs an active signing key.
+   */
+  SESSION_TOKEN_HS256?: string;
   /**
    * Session-token TTL for the `studio` realm (staff/CMS). Accepts a
    * compact duration (`12h`, `30m`, `7d`) or a number of seconds.
@@ -197,16 +224,50 @@ export interface Bindings {
   LUMIBASE_DELIVER_RATE_LIMIT?: string;
   /** Inbound deployment webhook IP rate limit (req/min). Default 600; `0` = off. */
   LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT?: string;
+  /** Public chat-agent routes (Slack / signed webhook) IP rate limit (req/min). Default 600; `0` = off. */
+  LUMIBASE_CHAT_AGENT_RATE_LIMIT?: string;
+  /** Aggregation window (s) for chat-agent signature-rejection audit rows. Default 300; `0` = a row per rejection. */
+  LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS?: string;
   /** Authenticated API rate limit (req/min per principal). Default 600; `0` = off. */
   LUMIBASE_API_RATE_LIMIT?: string;
+  /** AI generation quota (F3): admitted generation calls per site per clock hour. Default 300; `0` admits none. */
+  AI_SITE_REQUESTS_PER_HOUR?: string;
+  /** AI generation quota (F3): generation calls in flight per site. Default 4; minimum 1. */
+  AI_SITE_MAX_CONCURRENT?: string;
+  /** AI generation quota (F3): estimated input+output tokens per site per UTC day. Default 5000000; `0` admits none. */
+  AI_SITE_TOKENS_PER_DAY?: string;
+  /** AI generation quota (F3): generation calls per user / API key per site per clock hour. Default 120; `0` admits none. */
+  AI_PRINCIPAL_REQUESTS_PER_HOUR?: string;
   /** /api/v1/ai/* rate limit per client IP per site, req/min (default 300; `0` = off). Runs before auth (#564). */
   LUMIBASE_AI_IP_RATE_LIMIT?: string;
+  /** ActivityPub inbox (`POST /api/ap/inbox`) rate limit per client IP, req/min (default 300; `0` = off). */
+  LUMIBASE_AP_INBOX_RATE_LIMIT?: string;
+  /** Outbound ActivityPub actor/key fetches per remote host per minute, a politeness ceiling (default 300; `0` = no cap). */
+  LUMIBASE_AP_FETCH_PER_HOST?: string;
+  /** Outbound ActivityPub fetches for unverified inbox requests, whole deployment, per minute (default 1000; `0` = no cap). */
+  LUMIBASE_AP_FETCH_GLOBAL?: string;
+  /** ActivityPub followers per site (default 20000; `0` = no cap). */
+  LUMIBASE_AP_MAX_FOLLOWERS?: string;
+  /** ActivityPub followers per site from one domain, subdomains included (default 1000; `0` = no cap). */
+  LUMIBASE_AP_MAX_FOLLOWERS_PER_HOST?: string;
+  /** Member magic links per email address per UTC day (default 10; `0` = no cap). */
+  LUMIBASE_MAGIC_LINK_PER_EMAIL_DAILY?: string;
+  /** Member magic links per site per hour (default 500; `0` = no cap). */
+  LUMIBASE_MAGIC_LINK_PER_SITE_HOURLY?: string;
   /** Debounce window (seconds) for API-key `lastUsedAt` writes. Default 60; `0` = touch every request. */
   LUMIBASE_APIKEY_TOUCH_INTERVAL?: string;
   /** Max JSON request body in bytes for the app-level guard. Default 1 MiB. */
   LUMIBASE_MAX_JSON_BODY?: string;
   /** Sync flow run ceiling in ms when no queue worker (default 30000). */
   LUMIBASE_FLOW_SYNC_TIMEOUT?: string;
+  /** `true` keeps a Bloom filter of each site's account emails for bulk existence checks (#1183). Default off. */
+  LUMIBASE_ACCOUNT_FILTER?: string;
+  /** Most members one site's account filter is sized for (default 10000000; about 12 MB at 1%). */
+  LUMIBASE_ACCOUNT_FILTER_CAPACITY?: string;
+  /** Target false-positive rate of the account filter, between 0 and 1 (default 0.01). */
+  LUMIBASE_ACCOUNT_FILTER_ERROR_RATE?: string;
+  /** Hours between full rebuilds of a site's account filter (default 24). */
+  LUMIBASE_ACCOUNT_FILTER_REBUILD_HOURS?: string;
   /** Max items per bulk() batch (default 500). */
   LUMIBASE_BULK_MAX?: string;
   /** Set to 'true' to disable the general API rate limiter (CWE-400). */
@@ -297,10 +358,45 @@ export interface Bindings {
   DECISION_SITE_MAX_CONCURRENT?: string;
   /** Platform ceiling: estimated tokens per site per UTC day, retries included (default 2,000,000). */
   DECISION_SITE_TOKENS_PER_DAY?: string;
+  /**
+   * Platform ceiling: retrieval document-embedding provider calls per site per
+   * clock hour (default 2000, `0` admits none). A site may only tighten it
+   * (`aiEmbedding.requestsPerHour`). See `services/embedding-quota.ts`.
+   */
+  AI_SITE_EMBEDDING_REQUESTS_PER_HOUR?: string;
+  /**
+   * Platform ceiling: estimated document-embedding input tokens per site per
+   * UTC day (default 5,000,000, `0` admits none). A site may only tighten it
+   * (`aiEmbedding.budgetPerDay`).
+   */
+  AI_SITE_EMBEDDING_TOKENS_PER_DAY?: string;
   /** Dedup window (s) for refused-decision audit rows (default 300; `0` = one row per refusal) (#564). */
   DECISION_REFUSAL_AUDIT_WINDOW_SECONDS?: string;
   /** Days a draft review run (and its feedback) is kept before the hourly purge (default 180). */
   DECISION_REVIEW_RETENTION_DAYS?: string;
+  // ── Content Environments (services/environments/limits.ts, #853) ────────
+  // Platform ceilings. A site may lower `maxPerSite` / `maxItemsPerFork` in its
+  // own settings (`environments.*`), never raise them. Invalid → default.
+  /** Non-archived environments per origin site (default 3, 1–100). */
+  ENVIRONMENTS_MAX_PER_SITE?: string;
+  /** Non-archived environments across all sites of one organization (default 20, 1–10000). */
+  ENVIRONMENTS_MAX_PER_ORGANIZATION?: string;
+  /** Items one fork may copy (default 50000, 1–1000000). */
+  ENVIRONMENTS_MAX_ITEMS_PER_FORK?: string;
+  /** File metadata rows one fork copies, whatever its content scope (default 100000, 1–10000000). */
+  ENVIRONMENTS_MAX_FILES_PER_FORK?: string;
+  /** Schema, access, config and folder rows one fork copies (default 20000, 1–1000000). */
+  ENVIRONMENTS_MAX_SCHEMA_ROWS_PER_FORK?: string;
+  /** Environments a site may create per hour, deleted ones included (default 10, 1–1000). */
+  ENVIRONMENTS_FORKS_PER_SITE_PER_HOUR?: string;
+  /** Promote / merge dry runs in flight per origin site (default 2, 1–100). */
+  ENVIRONMENTS_MAX_CONCURRENT_DRY_RUNS?: string;
+  /** Merge runs per environment that keep their undo data (default 20, 1–10000). */
+  ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS?: string;
+  /** Days a merge run keeps its undo data (default 30, 1–3650). */
+  ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS?: string;
+  /** Days a promote / merge / undo run row is kept at all (default 365, 1–36500). */
+  ENVIRONMENTS_MERGE_RUN_RETENTION_DAYS?: string;
   // ── Custom domains / Cloudflare for SaaS (services/domains/*) ───────────
   /** API token with `SSL and Certificates: Edit` on the SaaS zone. */
   CLOUDFLARE_API_TOKEN?: string;

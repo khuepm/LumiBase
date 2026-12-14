@@ -1,5 +1,8 @@
 import type {
+  AIProviderResolver,
+  AuthHooks,
   AuthorizeDecision,
+  DatabaseResolver,
   EntitlementResolver,
   EntitlementSnapshot,
   ExternalActionToolSource,
@@ -96,6 +99,21 @@ export const defaultFeatureGate: FeatureGate<RuntimeContext> = Object.freeze({
   list: () => NO_FEATURES_ANSWER,
   isEnabled: () => NOT_ENABLED,
 });
+/**
+ * Never consulted: with no resolver registered, model calls resolve from
+ * instance configuration in `services/ai-provider-resolution.ts`, which checks
+ * registration first. Reaching it is a wiring bug, so it says so.
+ */
+export const defaultAIProviderResolver: AIProviderResolver<RuntimeContext> = {
+  resolve: () => Promise.reject(new Error('AI provider resolution uses instance configuration when no resolver is registered.')),
+};
+/** Always the runtime's own database. No lookup, no I/O. */
+export const defaultDatabaseResolver: DatabaseResolver<RuntimeContext> = Object.freeze({
+  resolve: () => 'default' as const,
+});
+
+/** No hook: every sign-up, sign-in and token proceeds unchanged. */
+export const defaultAuthHooks: AuthHooks<RuntimeContext> = Object.freeze({});
 
 export const DEFAULT_PLATFORM_SEAMS: PlatformSeams = Object.freeze({
   entitlements: defaultEntitlementResolver,
@@ -103,4 +121,7 @@ export const DEFAULT_PLATFORM_SEAMS: PlatformSeams = Object.freeze({
   externalActions: defaultExternalActionToolSource,
   tenantState: defaultTenantStateGuard,
   features: defaultFeatureGate,
+  aiProviders: defaultAIProviderResolver,
+  authHooks: defaultAuthHooks,
+  database: defaultDatabaseResolver,
 });

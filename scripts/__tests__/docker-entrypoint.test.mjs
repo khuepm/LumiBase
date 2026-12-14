@@ -14,6 +14,8 @@ import {
   applyDefaultCorsOrigin,
   corsOriginsHaveNoHost,
   encryptionKeyProblem,
+  jwtSecretProblem,
+  MIN_JWT_SECRET_LENGTH,
   exitsAfterPreflight,
   healthPort,
   loadSecretFiles,
@@ -125,6 +127,17 @@ test('exitsAfterPreflight matches the MIGRATION_MODE contract', () => {
   assert.equal(exitsAfterPreflight({ MIGRATION_MODE: 'apply' }), false);
   assert.equal(exitsAfterPreflight({ MIGRATION_MODE: 'preflight', SKIP_MIGRATIONS: 'true' }), false);
   assert.equal(exitsAfterPreflight({ MIGRATION_MODE: 'dry-run', RUN_MIGRATION_PREFLIGHT: 'false' }), false);
+});
+
+test('jwtSecretProblem uses the server floor, in production only', () => {
+  const serverFloor = Number(productionTs.match(/export const MIN_JWT_SECRET_LENGTH = (\d+);/)?.[1]);
+  assert.equal(MIN_JWT_SECRET_LENGTH, serverFloor, 'floor drifted from production.ts');
+  const prod = { NODE_ENV: 'production' };
+  assert.match(jwtSecretProblem({ ...prod, JWT_SECRET: 'j'.repeat(31) }), /at least 32 characters in production \(it is 31\)/);
+  assert.match(jwtSecretProblem({ ...prod, JWT_SECRET: ` ${'j'.repeat(31)} ` }), /it is 31/);
+  assert.equal(jwtSecretProblem({ ...prod, JWT_SECRET: 'j'.repeat(32) }), undefined);
+  assert.equal(jwtSecretProblem({ JWT_SECRET: 'short' }), undefined, 'not checked outside production');
+  assert.equal(jwtSecretProblem(prod), undefined, 'missing is reported elsewhere');
 });
 
 test('missingProductionVars only applies in production', () => {

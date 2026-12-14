@@ -1,11 +1,11 @@
 ---
-version: 71
-lastUpdated: 2026-12-03T22:14:53.674Z
+version: 92
+lastUpdated: 2026-12-14T15:13:42.159Z
 sourceLang: en
-contentHash: c253b5e093017c7a
-codeVerified: 2026-12-03T22:14:53.674Z
-codeVerifiedHash: c253b5e093017c7a
-codeVerifiedClaims: 768
+contentHash: d443644d485a80f1
+codeVerified: 2026-12-14T15:13:42.159Z
+codeVerifiedHash: d443644d485a80f1
+codeVerifiedClaims: 902
 ---
 
 # Hono API Specification — LumiBase
@@ -76,6 +76,8 @@ Error response:
 | `LAST_OWNER` | 409 | At least one owner must remain |
 | `REQUESTER_REVOKED` | 409 | Requester no longer holds live organization authority |
 | `APPROVAL_ALREADY_DECIDED` | 409 | A conflicting approval decision is already committed |
+| `POOLED_ACCOUNT_STUDIO_ROLE` | 409 | An account of a site's identity pool cannot hold a role with Studio access (#1202) |
+| `SITE_HAS_END_USERS` | 409 | The site already has default-pool end users, so it cannot be given an identity pool (`members` = count) (#1202) |
 
 > **Deprecation signalling.** A retiring endpoint returns the IETF `Deprecation`
 > and `Sunset` response headers (RFC 8594) plus a `Link rel="deprecation"` to the
@@ -172,7 +174,8 @@ GET /api/v1/items/articles?filter[status][_eq]=published&filter[views][_gte]=100
 - Values are coerced: `true`/`false` → boolean, `null` → null, clean integers/decimals →
   number (leading-zero strings like `007` stay strings), everything else → string.
 - Array operators (`_in`, `_nin`, `_between`) accept comma-separated values:
-  `filter[status][_in]=published,scheduled`.
+  `filter[status][_in]=published,scheduled`. An `_in` / `_nin` list holds at most
+  1000 values; a longer one is refused with `400 INVALID_FILTER`.
 - Logical groups use an index segment: `filter[_and][0][status][_eq]=published`.
 
 **2. JSON form** — better for complex/programmatic filters and the SDK:
@@ -195,19 +198,27 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `POST` | `/api/v1/auth/register` | public | Self-service subscriber sign-up (generic 202, anti-enumeration, rate-limited) |
 | `POST` | `/api/v1/auth/verify-email` | public | Activate a self-service account from the emailed token |
 | `POST` | `/api/v1/auth/resend-verification` | public | Re-send the activation email (generic 202, rate-limited) |
-| `POST` | `/api/v1/auth/forgot-password` | public | Email a password-reset link (generic 202, rate-limited) |
-| `POST` | `/api/v1/auth/reset-password` | public | Consume a reset token, set new password, revoke refresh tokens |
+| `POST` | `/api/v1/auth/forgot-password` | public | Email a password-reset link to an account with access to this site (generic 202, rate-limited) |
+| `POST` | `/api/v1/auth/reset-password` | public | Consume a reset token, set new password, revoke refresh tokens on every site |
 | `POST` | `/api/v1/auth/accept-invite` | public | Set an invited teammate's first password from the invite link and activate the account (single use) |
+| `POST` | `/api/v1/auth/site-invite` | public | Preview or accept the join link an existing account gets when a site invites it; only `accept` adds the membership |
 | `POST` | `/api/v1/auth/refresh` | public | Rotate the refresh token (cookie or body) → fresh access JWT + new refresh token |
 | `POST` | `/api/v1/auth/logout` | public | Revoke the presented refresh token's family + clear the cookie |
-| `POST` | `/api/v1/auth/verify-totp` | public | Second leg of a two-step Studio login — exchange an MFA challenge token + TOTP (or recovery) code for a session |
+| `GET` | `/.well-known/jwks.json` | public | Public keys (JWK Set) for verifying ES256 session tokens; `404` when no signing key is configured — see [Token signing keys](../operations/token-signing-keys.md) |
+| `POST` | `/api/v1/auth/verify-totp` | public | Second leg of a two-step login (Studio, or `frontend` on a site with `auth.frontendMfa` on) — exchange an MFA challenge token + TOTP (or recovery) code for a session |
+| `POST` | `/api/v1/auth/email-otp/send` | public | Email a six-digit code for a `frontend` challenge whose `methods` include `email_otp` → `202` |
+| `POST` | `/api/v1/auth/verify-email-otp` | public | Finish a `frontend` challenge with the emailed code (spends the challenge) → session, `amr: ["pwd","otp"]` |
+| `POST` | `/api/v1/auth/otp/request` | public | Passwordless sign-in code for the frontend realm (`auth.frontendMfa.passwordless`); generic `202` |
+| `POST` | `/api/v1/auth/otp/verify` | public | Redeem the passwordless code → `frontend` session, `amr: ["email_otp"]` |
+| `POST` | `/api/v1/auth/magic-link/request` | public | Email a one-time sign-in link to `redirectUrl` (one of the site's `auth.frontendMfa.origins`); generic `202` |
+| `POST` | `/api/v1/auth/magic-link/verify` | public | Redeem the link token → `frontend` session, `amr: ["email_link"]` |
 | `GET` | `/api/v1/auth/me` | bearer | Get current user profile |
 | `GET` | `/api/v1/me/tfa` | bearer | TOTP enrollment status (`{ enabled, enrolledAt, recoveryCodesRemaining }`) |
 | `POST` | `/api/v1/me/tfa/setup` | bearer | Begin enrollment (password step-up) → one-time `secret` + `otpauthUrl` |
 | `POST` | `/api/v1/me/tfa/confirm` | bearer | Confirm enrollment with a live code → single-use recovery codes + `session` (TFA-verified token pair, first factor only) |
 | `POST` | `/api/v1/me/tfa/recovery-codes` | bearer | Regenerate recovery codes (password + TOTP code) |
 | `DELETE` | `/api/v1/me/tfa` | bearer | Disable TOTP (password + either a TOTP code or a recovery code); revokes sessions and bumps `tokenVersion` |
-| `POST` | `/api/v1/auth/passkey/options` | public | Passkey authentication options: with `challengeToken` = second factor, without = passwordless staff sign-in → `{ ceremonyId, options }` |
+| `POST` | `/api/v1/auth/passkey/options` | public | Passkey authentication options: with `challengeToken` = second factor, without = passwordless staff sign-in, with `realm: "frontend"` = passwordless sign-in to this site's frontend → `{ ceremonyId, options }` |
 | `POST` | `/api/v1/auth/passkey/verify` | public | Finish a passkey ceremony → same session payload as login (`amr` contains `webauthn`, `tfaVerified`) |
 | `GET` | `/api/v1/me/passkeys` | bearer | The caller's passkeys + `recoveryCodesRemaining`, `totpEnabled`, `available` |
 | `POST` | `/api/v1/me/passkeys/registration-options` | bearer | Begin passkey registration (password step-up) → `{ ceremonyId, options }` |
@@ -215,10 +226,11 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `PATCH` | `/api/v1/me/passkeys/:id` | bearer | Rename a passkey |
 | `DELETE` | `/api/v1/me/passkeys/:id` | bearer | Remove a passkey (password); the last second factor revokes sessions and bumps `tokenVersion` |
 | `POST` | `/api/v1/me/passkeys/recovery-codes` | bearer | Regenerate recovery codes (password + a passkey-opened session) |
-| `POST` | `/api/v1/me/change-password` | bearer | Verify current password, set new hash, revoke refresh tokens + bump `tokenVersion` |
+| `POST` | `/api/v1/me/change-password` | bearer | Verify current password, set new hash, revoke refresh tokens on every site + bump `tokenVersion` |
 | `GET` | `/api/v1/me/sessions` | bearer | List the caller's active sessions (live refresh tokens, redacted) |
 | `DELETE` | `/api/v1/me/sessions/:id` | bearer | Revoke one of the caller's sessions |
 | `DELETE` | `/api/v1/me/sessions` | bearer | Revoke all of the caller's sessions; `?scope=others` keeps the current session |
+| `GET` | `/api/v1/me/metadata` | bearer | The caller's `publicMetadata` on this site |
 | `GET` | `/api/v1/me/security-history` | bearer | The caller's own security events (sign-ins, new devices, password/MFA changes, revocations), redacted; `?cursor=&limit=&scope=site\|account` — see [Security history](../security/security-history.md) |
 | `GET` | `/api/v1/me/security-history/export` | bearer | Download the same history; `?format=json\|csv&scope=` (max 5,000 rows, 10 exports / 15 min) |
 | `GET` | `/api/v1/auth/social/providers` | public | Social login providers enabled for the site |
@@ -294,6 +306,12 @@ AEAD envelope, so enrollment requires `ENCRYPTION_KEY` in production;
 recovery codes are stored as PBKDF2 hashes. Set `LUMIBASE_TOTP_ISSUER` to
 control the label shown in authenticator apps (default `LumiBase`).
 
+`confirm` refuses with `400 INVALID_CODE` (wrong code, retry with the same
+secret), `410 SETUP_EXPIRED` (no pending setup), `409 SETUP_SUPERSEDED` (the
+secret belongs to a setup that was started again since) or
+`409 TFA_ALREADY_ENABLED` (already confirmed, for example by a parallel or
+retried request).
+
 Key availability is reported explicitly rather than as a `500`: `setup` returns
 `503 ENCRYPTION_NOT_CONFIGURED` when the deployment has no active key, and
 verify / regenerate return `409 TFA_KEY_UNAVAILABLE` when the key that wrapped
@@ -308,6 +326,27 @@ and the challenge can be finished with `POST /auth/passkey/options` +
 `POST /auth/passkey/verify` instead of `verify-totp`. The same two endpoints
 without a `challengeToken` give a passwordless staff sign-in. See
 [Passkeys](../security/passkeys.md).
+
+**Frontend second factors and passwordless sign-in.** Off unless the site sets
+`auth.frontendMfa` (`mode`: `off` · `optional` · `required` · `risk`; see
+[User management §4g](../security/user-management.md)). Then a `frontend`
+sign-in can answer the same `mfa_required` challenge, whose `methods` may
+include `email_otp`, finished with `POST /auth/email-otp/send` +
+`POST /auth/verify-email-otp`; TOTP and site passkeys finish it as above. Error
+codes added by these paths:
+
+| Code | Status | When |
+|---|---|---|
+| `AUTH_POLICY_UNAVAILABLE` | 503 | A frontend path could not read `auth.frontendMfa` (fail closed) |
+| `MFA_NOT_SUPPORTED` | 403 | The challenge's realm or the site's mode does not allow this factor |
+| `INVALID_CODE` | 401 | Wrong, expired or used emailed code |
+| `PASSWORDLESS_DISABLED` | 404 | The site has not turned on `passwordless` |
+| `PASSWORDLESS_NOT_ALLOWED` | 403 | The account has Studio access on this site, a second factor enrolled, or belongs to more than this site (another site, an organization, the bootstrap account) |
+| `REDIRECT_NOT_ALLOWED` | 400 | `redirectUrl` is not on one of the site's origins |
+| `MAGIC_LINK_INVALID` | 401 | Unknown, expired or used sign-in link |
+| `PASSKEY_NOT_ENABLED` | 403 | Frontend passkeys are off for this site |
+| `PASSKEY_REALM_MISMATCH` | 403 | A frontend passkey for an account that signs in through the Studio |
+| `SETTING_INVALID` | 400 | `POST /settings` with an `auth.frontendMfa` value that does not validate |
 
 **Consent management** (`:type` ∈ `marketing` · `analytics` · `personalization` · `functional` · `sale_share`):
 
@@ -341,6 +380,18 @@ with `JWT_SECRET`. Marketing sends (`EmailModuleService.send({ category: 'market
 filter recipients against `email_suppressions` before dispatch. Unsubscribe/suppression
 changes audit `email_unsubscribed` / `email_suppressed` / `email_unsuppressed`.
 
+**Hosted auth pages** (sites without a web frontend; see
+[User management §4h](../security/user-management.md#4h-hosted-auth-pages-sites-without-a-web-frontend)):
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/hosted-auth/verify-email?site=…#token=…` | public | Email-verification page (HTML); `404` unless the site setting `auth.hostedPages.enabled` is `true` |
+| `GET` | `/api/v1/hosted-auth/reset-password?site=…#token=…` | public | Password-reset page (HTML); same gate |
+| `GET` | `/api/v1/hosted-auth/hosted-auth.js` | public | Page script; calls `POST /api/v1/auth/verify-email` / `reset-password` |
+
+The site comes from the host when it is a site domain (a different `?site=` answers `400`),
+otherwise from `?site=`.
+
 **Preferences & save action.** `PATCH /api/v1/me/preferences` shallow-merges a
 validated patch into `users.preferences` (other sections like `language` /
 `keybindings` are preserved). Send `{ "saveAction": "stay" | "return" |
@@ -355,9 +406,11 @@ manifest and chosen per site. Full guide: [Release flags](../features/release-fl
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| `GET` | `/api/v1/release-flags` | member | `{ key, enabled }[]` of released flags only for the active site; site admins get every flag plus stage, `releasedBy`, `enabledBy`, `siteValue`, owner and `removeBy` |
-| `PUT` | `/api/v1/release-flags/site` | site-admin | Body `{ flags: { "<key>": true \| false \| null } }`; `null` clears the choice. `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE` |
-| `GET` | `/api/v1/release-flags/manifest` | bootstrap admin | Accepted manifest, trusted key ids, pull configuration and last pull result |
+| `GET` | `/api/v1/release-flags` | member | `{ key, enabled }[]` of released flags only for the active site; site admins get every flag plus stage, `releasedBy`, `enabledBy` (`release` / `site` / `organization` / `site-default`), `siteValue`, `organizationValue`, owner and `removeBy` |
+| `PUT` | `/api/v1/release-flags/site` | site-admin | Body `{ flags: { "<key>": true \| false \| null } }`; `null` clears the choice. Switches that predate the registry (`content-os.*`, `ai-decisions.flows`/`drift`) are written to their original settings object (`contentOs`, `aiDecisions`). `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE` |
+| `GET` | `/api/v1/orgs/{orgId}/release-flags` | org member (`org:read`) | Flags an organization can default: release state, `siteDefault`, `organizationValue`. Roles without `org:settings:write` see released flags only |
+| `PUT` | `/api/v1/orgs/{orgId}/release-flags` | org owner/admin (`org:settings:write`), person only | Body `{ flags: { "<key>": true \| false \| null } }`; `null` clears the default. A site's own choice still wins. `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE` / `NOT_ORGANIZATION_DEFAULT`; `403` for organization keys |
+| `GET` | `/api/v1/release-flags/manifest` | bootstrap admin | Accepted manifest, trusted key ids, pull configuration, last pull result in this process (`lastPull`) and the deployment-wide pull history (`pullHistory`) |
 | `PUT` | `/api/v1/release-flags/manifest` | bootstrap admin | Body `{ keyId, payload, signature }` (Ed25519 over the base64-decoded payload). `422` / `409` `MANIFEST_REJECTED` with a `reason` |
 | `POST` | `/api/v1/release-flags/manifest/pull` | bootstrap admin | Fetch from `LUMIBASE_RELEASE_MANIFEST_URL` now. `409 PULL_NOT_CONFIGURED`, `502 PULL_FAILED` |
 
@@ -375,6 +428,17 @@ client can leave out UI for modules that are not installed. Guide:
 | `GET` | `/api/v1/system/features` | member | `{ data: { features: string[] } }` — feature names, sorted, without duplicates. Always `{ "features": [] }` unless the deployment registers a feature gate. `Cache-Control: private, no-store` |
 
 The list describes additions only. No built-in endpoint is switched by it.
+
+### In-app upgrade
+
+A running instance cannot replace itself: these endpoints check that an upgrade is safe and ask the
+operator's deploy hook to roll the deployment. Full guide: [Upgrade operations](../operations/upgrades.md#in-app-upgrade-button).
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/system/upgrade/preflight` | bootstrap admin (no API key) | In-app upgrade preflight (#898): current and target version, `minimumSafeUpgradeVersion`, pending migrations, `migrationWarning`, who runs migrations, provider configuration, `checks[]`, `canUpgrade`, latest request |
+| `POST` | `/api/v1/system/upgrade` | bootstrap admin (no API key) | Body `{ targetVersion, backupAcknowledged: true, retry? }`. Calls the configured upgrade hook once per target version; `202` new request, `200` + `meta.idempotent` for one already recorded. `422 BACKUP_NOT_ACKNOWLEDGED`, `409 TARGET_MISMATCH` / `PREFLIGHT_FAILED` / `PREVIOUS_ATTEMPT_FAILED`, `502 UPGRADE_HOOK_FAILED`; audited at instance scope |
+| `GET` | `/api/v1/system/upgrade` | bootstrap admin (no API key) | Latest upgrade request; `completed` once the deployment reports the target version, `overdue` after 30 minutes |
 
 ### Email identity policy
 
@@ -440,25 +504,113 @@ Every applied change writes an audit event (`email_identity_mode_changed` /
   or SCIM account whose email came from the IdP, or a self-registration that
   never verified) answers `409 INVITEE_EMAIL_UNVERIFIED` and is not bound. The
   same rule applies to `POST /api/v1/orgs/:orgId/members` invited by `email`.
-- SCIM `POST /scim/v2/Users` links an account that belongs only to other
-  sites to the token's site and answers it as a create (`201`) only when the
-  account's mailbox is proven, by the same rule as invites (#856, #912). Every
-  other match answers one generic `409` with `scimType: "uniqueness"` and binds
-  nothing: an account already in this site, a strict-site collision, or an
-  account whose mailbox is unproven (an SSO JIT or SCIM account from another
-  IdP, or an unverified self-registration). The body is the same in all these
-  cases, so it does not say that the account exists on another site.
-  `userName` is trimmed; a value that is not a single `local@domain` token
-  answers `400` with `scimType: "invalidValue"`.
-- SCIM `PUT`, `PATCH` and `DELETE /scim/v2/Users/:id` on an account that is
-  also a member of another site do not change the account itself. `userName`
-  and name changes are ignored, and the response returns the stored values.
-  `active: false` and `DELETE` remove the account's membership of the token's
-  site and leave it active on its other sites. An account that belongs only to
-  the token's site is updated and suspended as before.
+  A proven account that is not in the site yet is still not bound by the
+  invite: its owner is emailed a join link and is added only on accepting it
+  (`POST /api/v1/auth/site-invite`). Only an existing member, and a pending
+  invitation that reaches nothing beyond the site (no other site's
+  membership, no organization membership), are bound directly; a pending
+  invitation from another site gets a join link too. Invite mail goes to the
+  account's stored address, never the alias typed.
+- SCIM `POST /scim/v2/Users` only creates new accounts. An address that
+  resolves to any existing account answers one generic `409` with
+  `scimType: "uniqueness"` and binds nothing: an account already in this site,
+  an account of another site (proven or not), or a strict-site collision. A
+  SCIM token never puts an existing account into its site: its owner joins
+  only by accepting a join link. The `409` for an address the site cannot list
+  does say that an account exists elsewhere; only a site administrator can
+  mint a SCIM token. `userName` is trimmed; a value that is not a single
+  `local@domain` token answers `400` with `scimType: "invalidValue"`.
+- SCIM `POST /scim/v2/Groups` only groups users of the token's site. A
+  `members[].value` that is not one answers `400` with
+  `scimType: "invalidValue"`, and nothing is created; the group never adds a
+  site membership.
+- SCIM `PUT`, `PATCH` and `DELETE /scim/v2/Users/:id` on an account that
+  reaches beyond the token's site (a member of another site, an organization
+  member, or the bootstrap admin) do not change the account itself.
+  `userName` and name changes are ignored, and the response returns the
+  stored values. `active: false` and `DELETE` remove the account's membership
+  of the token's site and leave the account active. An account that belongs
+  only to the token's site is updated and suspended as before.
 - `POST /api/v1/admin/security/unlock-user`, `/admin/security/recover` and
   `/admin/security/forgot-path` resolve the account under the instance mode in
   the same way as login.
+
+### Identity pools
+
+An instance may keep several end-user populations apart (#1202, ADR-011
+amendment). Each account belongs to one identity pool; email, canonical email,
+`external_id` and a social identity's `(issuer, subject)` are unique per pool.
+Staff always live in the default pool (`__default__`, created by migration
+`0080`). A site with `end_user_pool_id` set keeps its end users in that pool;
+a site without one behaves exactly as before.
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/admin/identity-pools` | bootstrap admin | List pools → `{ data: [{ id, name, isDefault, policy, createdAt, updatedAt }] }` |
+| `POST` | `/api/v1/admin/identity-pools` | bootstrap admin | Create a pool — body `{ name, policy? }` → `201` |
+| `PATCH` | `/api/v1/admin/identity-pools/:id` | bootstrap admin | Rename or set the policy — body `{ name?, policy? }`; a policy on the default pool → `409 DEFAULT_POOL_POLICY`; unknown id → `404` |
+| `PUT` | `/api/v1/admin/identity-pools/sites/:siteId` | bootstrap admin | Set a site's end-user pool — body `{ poolId: string \| null }` (`null` or `"__default__"` = default pool); `409 POOL_IN_USE` with `members` while the site has end users of another pool; `409 SITE_HAS_END_USERS` with `members` when assigning a pool to a site whose default-pool members include end users (a role without Studio access, or none); `403 LIMIT_EXCEEDED` (`dimension: identity.enabled`) when the deployment's entitlements do not include Identity |
+
+`policy` is `{ password?, lockout?, session? }`: `password` takes the instance
+password-policy keys, `lockout` takes `userMaxFailedAttempts` (3–20) and
+`userLockoutDurationSeconds` (60–86400), and `session` takes `accessTtlSeconds`
+and `refreshTtlSeconds`. Each value is merged with the instance policy by the
+stricter one. Unknown keys answer `400`. All four routes answer `403 FORBIDDEN`
+to anyone but the bootstrap admin (never an API key), and each change is audited
+(`identity_pool_created`, `identity_pool_updated`, `site_identity_pool_changed`).
+Create pools and assign them to sites only after every instance runs the
+version with migration `0080`: an older instance reads accounts without a pool,
+and nothing records which versions are still running.
+
+Effects on the public auth routes:
+
+- `POST /api/v1/auth/login`, `/register`, `/forgot-password`,
+  `/reset-password`, `/resend-verification`, `/otp/*`, `/magic-link/*` and
+  `/passkey/options` accept an optional `realm` (`"studio"` | `"frontend"`;
+  any other value → `400`). On a pooled site, `studio` reads the default pool
+  and `frontend` or no realm reads the site's pool. On a site without a pool
+  the realm is ignored. `/register` accepts `realm` but never reads it: it
+  always creates an end user (in the site's pool on a pooled site).
+- An account outside the default pool always gets `aud: frontend` and only its
+  role on that site. Giving it a Studio role (`PATCH /users/:id`,
+  `POST /roles/:id/users`) or turning on `appAccess` for a role it holds
+  (`PATCH /roles/:id`) answers `409 POOLED_ACCOUNT_STUDIO_ROLE`.
+- A trusted external issuer of a pooled site provisions by role: a Studio role
+  (or none) is a default-pool staff account, matched by `external_id`; a role
+  without Studio access is an account of the site's pool.
+- Verification, reset, MFA challenge and passwordless link tokens carry a
+  `poolId` claim outside the default pool and are refused for an account of
+  another pool. Default-pool tokens are unchanged.
+- `GET /api/v1/auth/password-policy` on a pooled site returns the merged rules
+  of the site's pool; `?realm=studio` returns the instance rules. Sent with
+  `Cache-Control: private, max-age=60` and `Vary: X-Lumi-Site`.
+
+### Account existence check
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `POST` | `/api/v1/admin/account-existence/check` | bootstrap admin | Which of 1 to 1000 addresses belong to a member of the active site — body `{ emails: string[] }` |
+
+```jsonc
+// POST /api/v1/admin/account-existence/check  { "emails": ["a@example.com", "b@example.com"] }  →  200
+{ "data": [{ "email": "a@example.com", "exists": true },
+           { "email": "b@example.com", "exists": false }],
+  "meta": { "source": "filter" } }
+```
+
+- Results keep the request order. Addresses are matched under the instance's
+  email identity mode, and deleted accounts count as absent. Accounts that
+  belong only to other sites are reported as absent.
+- `exists: false` does not mean the address is free to register: a deleted
+  account keeps its address, and so does an account on another site.
+- `meta.source` is `filter` when the [account filter](../features/caching.md#account-filter)
+  answered the misses, and `database` when every address was looked up.
+- The answer reveals who has an account, so only the bootstrap admin signed in
+  as a user may call it, never an API key (`403 FORBIDDEN`). It allows 60
+  requests per minute (`429 RATE_LIMITED`) and refuses with
+  `503 RATE_LIMIT_UNAVAILABLE` when the limiter is down.
+- Each call writes an `account_existence_checked` audit event with counts, not
+  addresses.
 
 ### External JWT authentication
 
@@ -675,7 +827,7 @@ items, secrets, or access control (use `/api/v1/access/*` for the latter).
 |--------|------|-------------|
 | `GET` | `/api/v1/config/export?scope=all\|schema\|settings\|webhooks` | Export the config manifest |
 | `POST` | `/api/v1/config/import?dryRun=true&mode=<mode>` | Validate + diff a manifest (no write) |
-| `POST` | `/api/v1/config/import?mode=<mode>&allowDestructive=true` | Apply a manifest in one transaction |
+| `POST` | `/api/v1/config/import?mode=<mode>&allowDestructive=true` | Apply a manifest in one transaction. Settings the platform owns (`environment.*`) or that would raise a platform limit are never written or deleted, in any mode; they are listed in `warnings[]` (`{ code, key, message }`, code `SETTING_RESERVED` or `SETTING_LIMIT_EXCEEDS_PLATFORM`), also on a dry run |
 
 `mode` ∈ `merge` (create/update only — never deletes), `replace-managed` (also
 deletes resources within the manifest's `managedScopes`), `replace-all` (full
@@ -1025,6 +1177,41 @@ identical body. Responses: `Cache-Control: private, no-store`,
 
 ---
 
+## 3d. Content Environments (#853)
+
+Fork a site into an isolated child site, then promote schema and content back.
+Behind the `content-environments` release flag (every route `404` while off),
+the control-plane guard and `requireSiteAdmin()` on the request's site (the
+origin). Staff users only: an API key is refused with `403 STAFF_USER_REQUIRED`.
+The environment is always loaded under the request's site, so another site's
+key is `404 NOT_FOUND`. Guide: [Content Environments](../features/content-environments.md).
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/api/v1/environments` | Environments of this site: `{ data: [{ id, key, name, status, statusReason, siteId, originSiteId, contentScope, progress, forkedAt, mergedAt, createdAt, updatedAt }] }`. `siteId` is the child site. |
+| `POST` | `/api/v1/environments` | Fork `{ key, name, contentScope }` → `202` with `status: "forking"`. `contentScope`: `{ mode: "none" }`, `{ mode: "all" }` or `{ mode: "collections", collections }`. `400 VALIDATION`, `400 UNKNOWN_COLLECTION`, `409 ENVIRONMENT_KEY_TAKEN`, `409 ENVIRONMENT_LIMIT_REACHED` (`ENVIRONMENTS_MAX_PER_SITE`, default 3; setting `environments.maxPerSite` may only lower it), `409 ENVIRONMENT_ORGANIZATION_LIMIT_REACHED` (`ENVIRONMENTS_MAX_PER_ORGANIZATION`, default 20), `409 ENVIRONMENT_TOO_LARGE` (`ENVIRONMENTS_MAX_ITEMS_PER_FORK`, default 50 000, lowered by setting `environments.maxItemsPerFork`; `ENVIRONMENTS_MAX_FILES_PER_FORK`; `ENVIRONMENTS_MAX_SCHEMA_ROWS_PER_FORK`), `429 ENVIRONMENT_RATE_LIMITED` (`ENVIRONMENTS_FORKS_PER_SITE_PER_HOUR` per site, `ENVIRONMENTS_FORKS_PER_ORGANIZATION_PER_HOUR` per organization, default 30; with `Retry-After`), `409 ENVIRONMENT_NESTING_UNSUPPORTED` |
+| `GET` | `/api/v1/environments/:key` | Detail plus `originChanged`, `changedItems` (capped at 1 000) and `truncated` |
+| `DELETE` | `/api/v1/environments/:key` | Delete the child site. `409 ENVIRONMENT_BUSY` while merging or while a fork step holds the lease |
+| `POST` | `/api/v1/environments/:key/retry` | Resume a `failed` fork from its cursor (`202`). `409 ENVIRONMENT_NOT_RETRYABLE` |
+| `POST` | `/api/v1/environments/:key/promote/schema` | `{ dryRun = true, resolutions?, confirmRiskyChange?, migrationPlans? }` → `{ data: { dryRun, plan, mergeRunId?, applied? } }`. `plan.entries[]`: `{ kind, key, collection, action, renameFrom?, changes?, risk, requires?, reason? }`, `action` one of `unchanged`, `origin-only`, `create`, `update`, `rename`, `delete`, `conflict`, `blocked`. Apply errors (`422`, `details.blockers`): `UNRESOLVED_CONFLICTS`, `RISKY_CHANGE_UNCONFIRMED`, `MIGRATION_PLAN_REQUIRED`, `MIGRATION_PLAN_UNSUPPORTED` (unknown strategy, or none for the new type), `MIGRATION_FAILED` (a stored value does not convert: `details.items`, nothing written), `COLLECTION_RENAME_UNSUPPORTED`, `ENCRYPTED_FIELD_RENAME_UNSUPPORTED`, `ENCRYPTION_CHANGE_UNSUPPORTED`, `RELATION_IDENTITY_CHANGED`. `409 ENVIRONMENT_BUSY`, `409 ENVIRONMENT_NOT_READY`, `409 MERGE_LOCK_LOST` |
+| `POST` | `/api/v1/environments/:key/promote/content` | `{ dryRun = true, items?: [{ collection, itemId }] }` → `{ data: { dryRun, plan, mergeRunId?, outcomes?, counts? } }`. `plan.items[]`: `{ collection, itemId, action, reason?, changedFields? }`, `action` one of `unchanged`, `origin-only`, `promote`, `create`, `delete`, `conflict`, `skip`, `blocked`; `plan.truncated` past 2 000 items. `outcomes[]`: `{ collection, itemId, action, outcome, reason?, revisionId? }`, `outcome` one of `promoted`, `created`, `deleted`, `conflict`, `skipped`, `failed`, `unchanged`. Reasons: `ORIGIN_CHANGED`, `ORIGIN_DELETED`, `ITEM_ID_EXISTS`, `SCHEMA_NOT_PROMOTED`, `DEPENDENCY_NOT_PROMOTED`, `EXTERNAL_REFERENCE`, or the ItemService error code. `409 ENVIRONMENT_BUSY`, `409 ENVIRONMENT_NOT_READY`, `409 MERGE_LOCK_LOST` (the lock was taken over; the run stopped before its next write), `429 ENVIRONMENT_DRY_RUN_BUSY` (`ENVIRONMENTS_MAX_CONCURRENT_DRY_RUNS` dry runs already in flight). An apply with more than `ENVIRONMENTS_SYNC_APPLY_MAX_WRITES` writes (default 100) answers `202` with `{ mergeRunId, async: true, status: "running", progress: { done, total } }` and continues in the background (lease + minute tick, the creator's permissions re-checked at every step); poll `GET …/merge-runs/:id`. The lock stays held until it ends. |
+| `POST` | `/api/v1/environments/:key/merge` | Three-way merge. `{ dryRun = true, items?, resolutions?: { "<collection>/<itemId>": { "<field>" \| "<field>:<locale>" \| "$item": "origin" \| "environment" \| { custom } } } }` → same shape as content promote; plan items may also be `action: "merge"` and carry `auto[]`, `conflicts[]` (`{ key, field, locale?, reason?, base?, origin?, env?, redacted? }`, `reason` one of `BOTH_CHANGED`, `PINNED`, `BASE_MISSING`; `redacted` `encrypted` or `hidden` withholds the values), `itemConflict` (`ENV_DELETED_ORIGIN_CHANGED`, `ORIGIN_DELETED_ENV_CHANGED`) and `unresolved[]`; `plan.unresolved` counts items still open. Outcomes add `merged` (reasons `NOTHING_TO_WRITE`, `KEPT_ORIGIN`, `TOOK_ENVIRONMENT_DELETE`) and `revertible`. `422 UNRESOLVED_CONFLICTS` (with `details.items`) and zero writes while any conflict has no resolution. `409 ENVIRONMENT_BUSY`, `409 ENVIRONMENT_NOT_READY`, `409 MERGE_LOCK_LOST`, `429 ENVIRONMENT_DRY_RUN_BUSY`. Large applies answer `202` as for content promote |
+| `GET` | `/api/v1/environments/:key/merge-runs` | Applied promotes, merges and undos, newest first, paged: `?limit=` 1–100 (default 20), `?before=<runId>` for the next page → `{ data, meta: { limit, nextCursor } }`. Summary rows: `{ id, siteId, environmentId, kind, status, plan, revertible, counts, error, startedBy, startedAt, finishedAt, progress }` (`progress`: `{ done, total }` items written by an apply, `null` for schema and revert runs) (`plan` without its per-item list); `kind` one of `schema`, `content`, `merge`, `revert`; `status` one of `running`, `succeeded`, `failed`, `reverted`; `plan.undoExpired` once its undo data was dropped. `400 VALIDATION` |
+| `GET` | `/api/v1/environments/:key/merge-runs/:id` | One run in full: the same fields plus the whole `plan` and `outcomes` (each with `revertible`). Undo data never leaves the server. `404 NOT_FOUND`, also for a run of another environment or site |
+| `POST` | `/api/v1/environments/:key/merge-runs/:id/revert` | Undo a succeeded merge run, or the part a failed one wrote before it stopped → `{ data: { revertRunId, outcomes, counts } }`; `outcome` one of `reverted`, `conflict` (`ORIGIN_CHANGED`, `ORIGIN_DELETED`: edited since, left alone), `skipped` (`DELETE_NOT_REVERTIBLE`, `NOTHING_WRITTEN`, `NO_UNDO_DATA`), `failed`. `404 NOT_FOUND`, `409 NOT_REVERTIBLE` (schema or content run, already reverted, or undo data expired: `details.reason: "UNDO_EXPIRED"`, see `ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS` / `ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS`), `409 ENVIRONMENT_BUSY`, `409 MERGE_LOCK_LOST` |
+
+Content writes go through the caller's origin item service with `If-Match` set
+to the planned origin `version`; a write that loses the race is reported as a
+`conflict`. Revisions written by a promote carry
+`sources: [{ type: "environment", environmentId, mergeRunId }]`.
+
+The child site carries the platform setting `environment.origin`;
+`POST /api/v1/settings` and `DELETE /api/v1/settings/:key` answer
+`403 SETTING_RESERVED` for any `environment.*` key. Public delivery of an
+environment answers `X-Robots-Tag: noindex, nofollow`.
+
+---
+
 ## 4. Permissions, Roles & Policies
 
 | Method | Path | Description |
@@ -1054,6 +1241,7 @@ identical body. Responses: `Cache-Control: private, no-store`,
 |--------|------|-------------|
 | `GET/POST` | `/api/v1/users` | List / create users |
 | `GET/PATCH/DELETE` | `/api/v1/users/:id` | Get / update / delete user |
+| `GET`/`PATCH` | `/api/v1/users/:id/metadata` | Read / replace a member's `publicMetadata` and `privateMetadata` on this site (site admin) |
 | `POST` | `/api/v1/users/invite` | Send invitation email |
 | `POST` | `/api/v1/users/:id/impersonate` | Impersonate (admin only) |
 | `GET` | `/api/v1/users/:id/sessions` | List active sessions |
@@ -1320,7 +1508,7 @@ X-Lumi-Site: <siteId>
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/api/v1/ai/chat` | Send natural-language instruction to AI Copilot |
+| `POST` | `/api/v1/ai/chat` | Send natural-language instruction to AI Copilot. `403 FORBIDDEN` before the body is read for publishable API keys, `frontend`-audience sessions, unresolved principals and roles with no permission. `429` / `503` from the per-site generation quota (below), refused before the turn is stored |
 | `GET` | `/api/v1/ai/approvals` | List pending HITL approvals |
 | `POST` | `/api/v1/ai/approvals/:id/decide` | Approve or reject a pending action |
 | `GET` | `/api/v1/ai/conversations` | List conversation history |
@@ -1345,6 +1533,8 @@ X-Lumi-Site: <siteId>
 | `POST` | `/api/v1/ai/automation/actions/:id/feedback` | Accept / override / reject the decision behind an action (admin) |
 | `POST` | `/api/v1/ai/automation/actions/:id/revert` | Restore the value before an applied action (admin) |
 | `GET` | `/api/v1/ai/automation/metrics?from=&to=` | Shadow precision and coverage in the auto-action zone (admin) |
+
+**Generation quota.** Every paid generation call other than a decision — the Copilot turn (`POST /api/v1/ai/chat`, synchronous and async), the generation skills from the Copilot, MCP `tools/call` and agent runs, `POST /api/v1/intents/compile`, `POST /api/v1/agent/constitution/compile` and the LLM judge (`POST /api/v1/agent/constitution/:id/dry-run` answers a refusal with the same `429`/`503`; in the publish gate it stays a blocking evaluator error, fail closed) — is charged to a per-site quota before the provider is called: calls per site per hour (`AI_SITE_REQUESTS_PER_HOUR`, default 300), calls per user or API key per site per hour (`AI_PRINCIPAL_REQUESTS_PER_HOUR`, default 120), calls in flight (`AI_SITE_MAX_CONCURRENT`, default 4) and estimated tokens per UTC day (`AI_SITE_TOKENS_PER_DAY`, default 5,000,000, settled with the provider-reported usage). A site may tighten them in its `aiGeneration` setting, never raise them. Over a limit → `429 AI_GENERATION_QUOTA_EXCEEDED` / `AI_GENERATION_PRINCIPAL_QUOTA_EXCEEDED` / `AI_GENERATION_CONCURRENCY_LIMITED` / `AI_GENERATION_BUDGET_EXCEEDED` with `Retry-After` (and `retryAfterSeconds` in the error); counters unavailable → `503 AI_GENERATION_QUOTA_UNAVAILABLE` (fail closed). On MCP and in agent runs the refusal is the tool result's `code`. Counters are separate from the decision quota, which is not charged here. No provider configured (`echo`): nothing is charged.
 
 **Chat request:**
 ```json
@@ -1462,7 +1652,7 @@ Each admitted call, and each call refused after this first step, writes one `ai_
 
 **Refusals are audited in aggregate (#564).** A `403 FORBIDDEN` from step 1 does not write one event per request, so a flood of refused requests cannot flood the audit log. Refusals are counted per site, refusal reason and subject: the principal (type and ID), or a keyed hash of the client IP when there is no principal. The first refusal in each `DECISION_REFUSAL_AUDIT_WINDOW_SECONDS` window (default 300 s) writes an event with `refusal.count: 1`. Later refusals in the same window write again only at counts 10, 100, 1000, and so on. The first event of the next window carries `refusal.previousWindowCount`, the exact count of the window before. If no refusal follows, the last event's count is a lower bound, and the metric `lumibase_ai_decision_refusals_total{reason,principal,audit}` has the exact number of every refusal. If the counter store is unavailable, every refusal writes an event (evidence is never dropped). `0` turns aggregation off. Each refusal event has `metadata.refusal` (`reason`, `count`, `dedup`: `first` / `checkpoint` / `unbounded`, `windowStart`, `windowSeconds`) and `clientIpHash`: HMAC-SHA256 of the site and IP keyed by `JWT_SECRET`, 16 hex characters, or `null` when the IP is unknown. The `ip` column stays empty. Rotating `JWT_SECRET` changes the hashes. `refusal.reason` is one of `publishable_api_key`, `frontend_session`, `unclassified_caller`, `capability_missing`, `principal_unresolved`, `principal_site_mismatch`, `principal_not_found`, `principal_inactive`, `principal_not_member`, `api_key_revoked`, `api_key_expired`, `dev_principal_forbidden`, `principal_denied`, `other`. A key of another site is reported as `principal_not_found`.
 
-**Abuse bounds for `/api/v1/ai/*` (#564).** Every request under `/api/v1/ai` counts against a per-client-IP, per-site limit, `LUMIBASE_AI_IP_RATE_LIMIT` (default 300 per minute, 60-second window, `0` = off). It runs after the site check and before authentication, so a blocked request costs no token or API-key check, no quota reservation, no provider call and no audit event. Over the limit → `429 RATE_LIMITED` with `Retry-After` (listed in `Access-Control-Expose-Headers`); the counter is `lumibase_ai_ip_rate_limited_total`. If the limiter store is unavailable, the request passes, or gets `503 RATE_LIMIT_UNAVAILABLE` when `LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true` (the same rule as the other limiters). The limit is skipped when the client IP cannot be resolved. On Docker behind a reverse proxy, the proxy must **overwrite** `CF-Connecting-IP` with the real client IP: the CMS trusts that header as sent, so a client-supplied value must never pass through.
+**Abuse bounds for `/api/v1/ai/*` (#564).** Every request under `/api/v1/ai` counts against a per-client-IP, per-site limit, `LUMIBASE_AI_IP_RATE_LIMIT` (default 300 per minute, 60-second window, `0` = off). It runs after the site check and before authentication, so a blocked request costs no token or API-key check, no quota reservation, no provider call and no audit event. Over the limit → `429 RATE_LIMITED` with `Retry-After` (listed in `Access-Control-Expose-Headers`); the counter is `lumibase_ai_ip_rate_limited_total`. If the limiter store is unavailable, the request passes, or gets `503 RATE_LIMIT_UNAVAILABLE` when `LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true` (the same rule as the other limiters). The limit is skipped when the client IP cannot be resolved. On Docker the client IP is the TCP socket peer; behind a reverse proxy, list the proxy in `LUMIBASE_TRUSTED_PROXIES` so the client is read from its `X-Forwarded-For` (right to left, skipping listed proxies). From any other peer `X-Forwarded-For` is ignored, and `CF-Connecting-IP` is ignored on Docker from every peer.
 
 As an outer defence, add a Cloudflare WAF rate-limiting rule in front of the Worker or the Docker origin: expression `(http.request.uri.path wildcard "/api/v1/ai/*")` (optionally `and http.request.method eq "POST"`), counting by IP, for example 120 requests per 1 minute, action **Block** for 1 minute (block, not a challenge, because callers are APIs). The CMS limits stay in force behind it.
 
@@ -1582,6 +1772,29 @@ key is a shared deployment resource. See
 | `POST` | `/api/v1/push/test` | Dispatch a one-off `test` notification to the active site (both transports). |
 | `POST` | `/api/v1/push/subscriptions` | Upsert a browser subscription: `{ endpoint, keys: { p256dh, auth } }`. |
 | `DELETE` | `/api/v1/push/subscriptions` | Remove a subscription by `{ endpoint }`. |
+
+---
+
+## 9c. Field co-editing
+
+Rich-text fields edited by several people at once (#854). Behind the release
+flag `co-editing` (stage `dark`): off unless the instance released it
+(manifest, or `LUMIBASE_RELEASE_FLAGS=co-editing=on`) and the site opted in
+with `PUT /api/v1/release-flags/site` (every route answers `404` while off). Studio users only: API keys, frontend sessions and anonymous
+callers get `403`. Full guide: [Field co-editing](../features/co-editing.md).
+
+`doc` is `collection/item/version|~/field/locale|~` (`formatCoEditDocKey`).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/v1/coedit/state?doc=&sv=` | Document state (base64 Yjs update), or only what state vector `sv` is missing; plus `generation`, `stateVector`, `canEdit`, `pending` (`{ updates, bytes, overdue }`), `checkpointError` and a 60-second, single-use doc `grant` for the realtime room. Needs unmasked read access to the field. A reader gets generation `0` until someone who may change the field joined. `409 NOT_COEDITABLE` when the stored value is over the structure limits (edit it with the normal save). |
+| `POST` | `/api/v1/coedit/updates` | `{ doc, generation, updateId, update }` → `{ status, duplicate, generation, checkpointed, itemBehind, checkpointError? }`. Stored before it is acknowledged and relayed; a repeated `updateId` is stored once (`duplicate: true`). Needs update access to the field. Header `X-Lumi-Realtime-Session` skips the echo. `409 GENERATION_CHANGED` (with `generation`), `413 TOO_LARGE` (the content alone is over the size limit and the update grows it; a full document is otherwise compacted), `409 NOT_COEDITABLE` (the stored value is over the structure limits), `400 INVALID_UPDATE`, `422 VALIDATION` (the document cannot be converted to rich text; the field's own rules are checked by the checkpoint), `429 RATE_LIMITED` (300 updates per user and document per minute, or a recovery compaction less than 60 seconds after the last one; with `Retry-After`). When the update made a checkpoint due, `generation` is the one after it. |
+| `POST` | `/api/v1/coedit/checkpoint` | `{ doc }`. Folds pending updates into the item (or content version) with one revision listing `contributors`. `409 CHECKPOINT_CONFLICT`, `409 CHECKPOINT_REFUSED`, `422 VALIDATION` |
+| `POST` | `/api/v1/coedit/reset` | `{ doc }`. Drops the pending updates and starts a new generation from the stored value. Needs update access, and a document that can no longer be saved whose pending updates are all yours (or an admin). Recorded in the activity log (`coedit.reset`). `409 RESET_NOT_ALLOWED` |
+
+Realtime frames on the studio socket: client `doc.join` (`{ doc, grant }`),
+`doc.leave`, `doc.awareness`; server `doc.joined`, `doc.left`, `doc.update`,
+`doc.reset`, `doc.awareness`, `doc.error`.
 
 ---
 
@@ -1705,7 +1918,8 @@ setup / on site-create by the reconciler. Sign bundles with the
 
 A direct `POST /extensions` (or `PATCH /extensions/:id` with a new bundle)
 carries the signature metadata in the body: `bundleSha256` (64 hex),
-`signature` (base64), `publisherKeyId` and `signatureAlg` (`ed25519`). It is
+`signature` (base64), `publisherKeyId` and `signatureAlg` (`ed25519`, or
+`ed25519+ml-dsa-65` for a hybrid publisher key — ADR-017). It is
 verified on install and stored on the row, and every later load verifies
 against it. A change to any of these fields re-verifies like a new bundle.
 Without them, a site under the `require` policy answers
@@ -1755,6 +1969,68 @@ Site-admin scope (`requireSiteAdmin`). Backed by the shared EmailService
 exactly one of `templateKey` or `inline: { subject, html?, text? }` `}`.
 Returns `502 DELIVERY_FAILED`, `404 NOT_FOUND` (template), or
 `503 EMAIL_NOT_CONFIGURED` (degraded mode).
+
+### Memberships & newsletters (epic #672)
+
+Guide: [features/memberships.md](../features/memberships.md). Admin routes are site-admin only (`requireSiteAdmin`) and sit on the Studio plane; Portal routes are public or need a `frontend` member session.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET/PATCH` | `/api/v1/members/settings` | Portal switch, `allowSelfSignup`, `redirectUris` (exact-match magic-link landings), `defaultNewsletterIds`, `signupCopy` per locale, `senderName` |
+| `GET/POST` | `/api/v1/members` | List (`?limit&offset&search&segmentId&filter&sort`, `{ data, meta: { total, limit, offset } }`) / create `{ email, name?, status, tierId?, tierExpiresAt?, labels?, note?, newsletterIds? }`. `409 MEMBER_EXISTS`, `400 TIER_REQUIRED` / `TIER_STATUS_MISMATCH` |
+| `GET/PATCH/DELETE` | `/api/v1/members/:id` | One member; a status/tier change re-syncs the tier policy on the member's account and bumps the permission version |
+| `PUT` | `/api/v1/members/:id/newsletters/:newsletterId` | `{ subscribed }` toggle |
+| `GET/POST` | `/api/v1/members/tiers` | Tiers (`memberCount`) / create `{ key, name, kind, prices?, currency?, benefits?, externalIds? }`; each tier gets a `member-tier:<key>` policy |
+| `PATCH/DELETE` | `/api/v1/members/tiers/:id` | Update (key and kind are immutable); delete only without members (`409 TIER_IN_USE`) |
+| `GET/PUT` | `/api/v1/members/tiers/:id/access` | Read grants of the tier policy / grant `{ collection, publishedOnly?, fields? }` (read only) |
+| `DELETE` | `/api/v1/members/tiers/:id/access/:collection` | Revoke |
+| `GET/POST` | `/api/v1/members/segments` | Saved segments with a live `count` / create `{ name, description?, filter }` |
+| `POST` | `/api/v1/members/segments/preview` | `{ filter, limit? }` → `{ count, sample }` without saving |
+| `GET/PATCH/DELETE` | `/api/v1/members/segments/:id` | One segment |
+| `GET/POST` | `/api/v1/members/newsletters` | Newsletters (`subscriberCount`) / create `{ key, name, senderEmail?, audience, subscribeOnSignup, trackOpens, trackClicks, layoutKey? }` |
+| `PATCH/DELETE` | `/api/v1/members/newsletters/:id` | Update; delete archives a newsletter that has sends |
+| `GET` | `/api/v1/members/newsletters/:id/audience` | `?segmentId` → `{ count }` |
+| `GET/POST` | `/api/v1/members/newsletters/:id/sends` | Issues / send an item `{ collection, itemId, segmentId?, publish?, compose? }` → `202`. `409 ALREADY_SENT` / `SENDER_DOMAIN_UNVERIFIED` / `NEWSLETTER_ARCHIVED`, `503 EMAIL_NOT_CONFIGURED` |
+| `GET` | `/api/v1/members/sends/:id` | Status and counters (`recipients, sent, failed, skipped, opened, clicked`) |
+| `POST` | `/api/v1/members/sends/:id/cancel` | Cancel a queued or sending issue |
+| `GET` | `/api/v1/members/sequences/templates` | `welcome`, `onboarding`, `win-back` |
+| `POST` | `/api/v1/members/sequences/from-template` | `{ template, key?, segmentId?, fromEmail?, fromName? }` → a draft sequence |
+| `GET/POST` | `/api/v1/members/sequences` | Sequences with enrolment counts / create `{ key, name, trigger, triggerOptions, steps[], status }` |
+| `GET/PATCH/DELETE` | `/api/v1/members/sequences/:id` | One sequence |
+| `GET` | `/api/v1/members/sequences/:id/enrollments` | Enrolments (`stepIndex`, `status`, `nextRunAt`, `stoppedReason`) |
+| `POST` | `/api/v1/members/sequences/:id/enroll` | `{ memberId }`; `409 SEQUENCE_NOT_ACTIVE` |
+| `POST` | `/api/v1/members/signup-card/install` | Install the `signup_card` block template (idempotent) |
+| `GET/POST` | `/api/v1/email/sending-domains` | Domains with DNS records + status / add `{ domain }` (2048-bit DKIM) |
+| `GET/DELETE` | `/api/v1/email/sending-domains/:id` | One domain |
+| `POST` | `/api/v1/email/sending-domains/:id/check` | Look up SPF / DKIM / DMARC (alignment) now |
+| `POST` | `/api/v1/email/sending-domains/:id/rotate` | Start a DKIM rotation; `409 ROTATION_IN_PROGRESS` |
+
+Member Portal (`404 PORTAL_DISABLED` until enabled):
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/portal/config?locale=` | public | Newsletters, active tiers, resolved signup copy |
+| `GET` | `/api/v1/portal/signup-card?locale=` | public | Resolved signup-card copy |
+| `POST` | `/api/v1/portal/magic-link` | public | `{ email, name?, newsletters?, redirectUri?, intent, locale? }` → `202` (anti-enumeration); `400 REDIRECT_NOT_ALLOWED`, `429 RATE_LIMITED` |
+| `POST` | `/api/v1/portal/magic-link/verify` | public | `{ token }` → `frontend` session (same shape as `/auth/login`); `400 MAGIC_LINK_INVALID`, `409 PASSWORD_LOGIN_REQUIRED` for a staff account |
+| `GET/PATCH/DELETE` | `/api/v1/portal/me` | member | Profile; `{ name?, newsletters?: { [id]: boolean }, unsubscribeAll? }`; leave |
+| `POST` | `/api/v1/portal/me/tier` | member | `{ tier, interval?, returnUrl? }` → `{ status: 'switched' }` (free tier) or `{ status: 'checkout', checkoutUrl }`; `402 PAYMENT_PROVIDER_NOT_CONFIGURED` |
+| `GET` | `/api/v1/portal/comments?collection=&item=` | reader (member session or the `public` role) | Approved comments + the reader's own held ones. `404 COMMENTS_DISABLED` unless comments are open on the collection; `404` when the caller cannot read the item (#725) |
+| `POST` | `/api/v1/portal/comments` | member; anyone when `access = 'open'` | `{ collection, itemId, body, parentId?, name?, website? }` (honeypot `website`). Screened: blocked terms, links, duplicates → `pending`. `401 MEMBERS_ONLY`, `403 PAID_MEMBERS_ONLY`, `404 PARENT_NOT_FOUND`, `429 RATE_LIMITED` |
+| `PATCH/DELETE` | `/api/v1/portal/comments/:id` | author | Edit within `editWindowMinutes` (`409 EDIT_WINDOW_CLOSED`), delete |
+| `GET` | `/api/v1/comments?status=&collection=&before=` | site-admin | Moderation queue with `flags`, `memberEmail`; `meta.counts` per status |
+| `POST` | `/api/v1/comments/moderate` | site-admin | `{ ids, status: pending \| approved \| rejected \| spam }` |
+| `DELETE` | `/api/v1/comments/:id` | site-admin | Delete (and its replies) |
+| `GET/PUT` | `/api/v1/comments/settings` | site-admin | `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes`, `anonymousPerItemHourly`, `anonymousPerSiteHourly`, `anonymousPendingCap` |
+| `GET/PUT` | `/api/v1/activitypub/settings` | site-admin | `enabled`, `baseUrl` (https origin), `handle`, `displayName`, `summary`, `iconUrl`, `collections` (`[{ collection, titleField, summaryField?, contentField?, urlTemplate, mode: summary \| full }]`), `maxFollowersPerDomain` (null = deployment default), `uncappedFollowerDomains`. Enabling creates the actor key (#724). Read-only: `followerLimit` (refusals by a follower cap), `deploymentFollowerCaps` |
+| `GET` / `DELETE` | `/api/v1/activitypub/followers[/:id]` | site-admin | Followers / remove one |
+| `POST` | `/api/v1/activitypub/sync` | site-admin | Publish pending `Create` / `Update` / `Delete` now |
+| `GET` | `/.well-known/webfinger?resource=acct:handle@host` | public | JRD pointing at the actor; `404` while disabled |
+| `GET` | `/api/ap/actor`, `/api/ap/outbox[?page=]`, `/api/ap/followers`, `/api/ap/objects/:collection/:id` | public | `application/activity+json`; `404` while disabled |
+| `POST` | `/api/ap/inbox` | HTTP Signature | Signed `Follow` / `Undo` / `Delete`; the signer must be the activity's actor. `401` otherwise, `413` over 256 KiB |
+| `GET/POST` | `/api/v1/portal/email/unsubscribe?token=` | public | Member unsubscribe. `GET` only renders a confirmation form and changes nothing (mail scanners prefetch links); `POST` is the only mutation: RFC 8058 one-click (`List-Unsubscribe=One-Click` → `200`, empty) or the form (→ confirmation page) |
+| `GET` | `/api/v1/portal/email/o?t=` | public | Open pixel (opt-in tracking) |
+| `GET` | `/api/v1/portal/email/c?t=` | public | Click redirect to the signed URL only |
 
 ---
 
@@ -2043,7 +2319,7 @@ Public (no session; signature-verified; the site and integration are in the path
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/events` | Slack Events API: `url_verification`; `app_mention` → turn as the linked user, reply in the thread (`chat.postMessage`, bot token). Acks at once; idempotent by `event_id` |
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/commands` | Slash command → ephemeral "Working on it…", answer via `response_url` |
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/interactions` | Approve / Reject buttons → `POST /ai/approvals/:id/decide` as the clicking user's link |
-| `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/messages` | `{ userId, text, threadId? }` → synchronous Copilot result (`+ threadId`). Optional `X-Lumibase-Delivery` makes it idempotent (`409 DUPLICATE_DELIVERY`) |
+| `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/messages` | `{ userId, text, threadId? }` → synchronous Copilot result (`+ threadId`). The same signed request sent again is `409 DUPLICATE_DELIVERY`; optional `X-Lumibase-Delivery` also dedupes a retry signed again |
 | `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/approvals/:approvalId/decide` | `{ userId, decision: approved\|rejected }` → decided as the linked user |
 
 Signatures: Slack `X-Slack-Signature: v0=hex(HMAC-SHA256(secret, "v0:" + ts + ":" + body))`
@@ -2052,6 +2328,16 @@ with `X-Lumibase-Timestamp`. Both refuse a timestamp more than 300 s away.
 Errors: `401 INVALID_SIGNATURE`, `403 WRONG_WORKSPACE` (Slack `team_id` differs),
 `403 USER_NOT_LINKED` (webhook), `404 NOT_FOUND` (unknown, disabled, other-provider
 or other-site integration), `500 SECRET_UNAVAILABLE`.
+Every public chat-agent request first passes a per-client-IP limiter
+(`LUMIBASE_CHAT_AGENT_RATE_LIMIT`, default 600 req/min, keyed by IP only): over it
+the route answers `429 RATE_LIMITED` with `Retry-After` before the integration is
+loaded or its secret decrypted (skipped when the client IP is unknown; per proxy address
+behind an untrusted reverse proxy); a limiter outage follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`
+(`503 RATE_LIMIT_UNAVAILABLE` when `true`). Rejected signatures are audited per
+integration, reason and window (`LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS`, default
+300): the first and then the 10th, 100th, … rejection write a
+`chat_agent_signature_rejected` row with `metadata.rejection.count`; the metric
+`lumibase_chat_agent_signature_rejections_total` has the exact total.
 
 ---
 

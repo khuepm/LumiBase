@@ -16,9 +16,9 @@
  *   - design.md §6.5 (extract helper for SetupService reuse)
  */
 
-import { pbkdf2 as pbkdf2Js } from '@noble/hashes/pbkdf2';
-import { scrypt as scryptJs } from '@noble/hashes/scrypt';
-import { sha256 } from '@noble/hashes/sha2';
+import { pbkdf2 as pbkdf2Js } from '@noble/hashes/pbkdf2.js';
+import { scrypt as scryptJs } from '@noble/hashes/scrypt.js';
+import { sha256 } from '@noble/hashes/sha2.js';
 
 const PBKDF2_ITERATIONS = 100_000;
 /** Upper bound for `PASSWORD_PBKDF2_ITERATIONS` (#994). */

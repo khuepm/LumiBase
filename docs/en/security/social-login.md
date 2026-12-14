@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 5
-lastUpdated: 2026-11-15T15:27:03.886Z
-contentHash: 7c4a46aa0a7cbab5
-codeVerified: 2026-11-15T15:27:03.886Z
-codeVerifiedHash: 7c4a46aa0a7cbab5
+version: 6
+lastUpdated: 2026-12-04T06:40:08.535Z
+contentHash: 59fe955cdf93aca1
+codeVerified: 2026-12-04T06:40:08.535Z
+codeVerifiedHash: 59fe955cdf93aca1
 codeVerifiedClaims: 44
 ---
 
@@ -88,6 +88,7 @@ account. On `exchange`:
 | Same, but the account has not verified its address (`invited`) | `409 LINK_REQUIRES_VERIFIED_ACCOUNT` |
 | Same, but the account has Studio access on any site (or is the bootstrap admin) | `409 LINK_REQUIRES_SIGN_IN` — sign in normally, then link from the account. |
 | The provider shared no email | `422 SOCIAL_EMAIL_MISSING` |
+| The account was removed from this site by a site admin or SCIM | `403 MEMBERSHIP_REMOVED` — a login never re-creates the membership; a site admin has to add the member back. |
 
 Email matching follows the instance email-identity mode
 (`apps/cms/src/modules/email-identity/service.ts`): in `root` mode an alias
@@ -228,7 +229,10 @@ standard `{ errors: [{ code, message }] }` body: `SOCIAL_CODE_INVALID`,
 - **Shared, by design:** `lumibase_user_identities`, like `lumibase_users`, is
   identity-global — a Google account is the same person on every site. Signing
   in on site B with an identity first used on site A adds a `subscriber`
-  membership on B; it never carries A's role over.
+  membership on B; it never carries A's role over. A membership a site admin
+  or SCIM removed is recorded in `lumibase_user_site_removals` and is not
+  re-created by a later login (`403 MEMBERSHIP_REMOVED`); a login also never
+  changes the role of an existing membership.
 - **Verified by:** the two-site route test (a state or code from site A is
   refused on site B) and the AAD test in
   `apps/cms/src/modules/social-auth/__tests__/config-service.test.ts`.

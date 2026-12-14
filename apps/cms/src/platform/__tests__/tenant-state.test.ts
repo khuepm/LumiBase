@@ -4,7 +4,7 @@ import type { TenantMode, TenantRef, TenantState, TenantStateGuard } from '@lumi
 import type { Database } from '@lumibase/database';
 import { MemoryCacheProvider, type Job, type QueueProvider, type RuntimeContext } from '@lumibase/runtime';
 import type { AppEnv } from '../../env';
-import { withDeliveryTenantState, withTenantState } from '../../middleware/tenant-state';
+import { readOrWriteByMethod, withDeliveryTenantState, withTenantState } from '../../middleware/tenant-state';
 import { withTenantExists } from '../../middleware/tenant-exists';
 import { deliverPathSiteId } from '../../modules/activation/delivery-mark';
 import { CDC_DISPATCH_QUEUE, registerCdcDispatchWorker } from '../../modules/cdc/change-feed/dispatcher';
@@ -21,6 +21,7 @@ import { isPlatformSeamRegistered, platform, registerPlatformSeams, resetPlatfor
 import {
   backgroundTenantState,
   batchForOpenSites,
+  openSiteScope,
   sitePass,
   siteWorkGate,
   tenantStateFor,
@@ -678,6 +679,62 @@ describe('tenant state — sweep helpers', () => {
     });
     expect(reads).toBe(4);
     expect(rows).toEqual([{ siteId: 'site_a' }]);
+  });
+
+  /** A control db whose site table holds `ids`; counts the statements sent. */
+  function siteTable(ids: string[]) {
+    let selects = 0;
+    const db = {
+      select: () => {
+        selects += 1;
+        return { from: () => ({ where: async () => ids.map((id) => ({ id })) }) };
+      },
+    } as unknown as Database;
+    return { db, selects: () => selects };
+  }
+
+  it('openSiteScope: without a gate the pass scope is returned as is, without a statement', async () => {
+    const untouchable = new Proxy({}, { get: () => { throw new Error('database touched'); } }) as Database;
+    const scope = { exclude: ['site_r'] };
+    expect(await openSiteScope(undefined, 'write', untouchable, scope)).toBe(scope);
+    expect(await openSiteScope(undefined, 'write', untouchable, undefined)).toBeUndefined();
+    const runtime = { cache: new MemoryCacheProvider() } as unknown as RuntimeContext;
+    const ungated = siteWorkGate({ runtime, db: untouchable });
+    expect(await openSiteScope(ungated, 'write', untouchable, scope)).toBe(scope);
+  });
+
+  it('openSiteScope: an unscoped pass leaves out the closed sites', async () => {
+    const table = siteTable(['site_a', 'site_b', 'site_c']);
+    expect(await openSiteScope(closed(['site_b']), 'write', table.db, undefined)).toEqual({ exclude: ['site_b'] });
+    expect(table.selects()).toBe(1);
+  });
+
+  it('openSiteScope: a default-database pass keeps its exclusions and adds the closed sites', async () => {
+    const table = siteTable(['site_a', 'site_b']);
+    expect(await openSiteScope(closed(['site_b']), 'write', table.db, { exclude: ['site_r'] })).toEqual({
+      exclude: ['site_r', 'site_b'],
+    });
+  });
+
+  it('openSiteScope: a routed pass narrows its include list without reading the site table', async () => {
+    const table = siteTable([]);
+    const gate = closed(['site_b']);
+    expect(await openSiteScope(gate, 'write', table.db, { include: ['site_a', 'site_b'] })).toEqual({ include: ['site_a'] });
+    expect(table.selects()).toBe(0);
+    expect(gate.allows).toHaveBeenCalledTimes(2);
+  });
+
+  it('openSiteScope: nothing closed returns the same scope', async () => {
+    const scope = { exclude: ['site_r'] };
+    expect(await openSiteScope(closed([]), 'write', siteTable(['site_a']).db, scope)).toBe(scope);
+  });
+});
+
+describe('tenant state — ActivityPub surface kind', () => {
+  it('reads are `read`, the inbox POST is `write`', () => {
+    const kindOf = (method: string) => readOrWriteByMethod({ req: { method } } as unknown as Parameters<typeof readOrWriteByMethod>[0]);
+    expect(['GET', 'HEAD', 'OPTIONS', 'get'].map(kindOf)).toEqual(['read', 'read', 'read', 'read']);
+    expect(['POST', 'PUT', 'DELETE'].map(kindOf)).toEqual(['write', 'write', 'write']);
   });
 });
 

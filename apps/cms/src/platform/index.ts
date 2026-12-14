@@ -8,6 +8,7 @@
  */
 export { isPlatformSeamRegistered, platform, registerPlatformSeams, resetPlatformSeamsForTests } from './registry';
 export {
+  defaultDatabaseResolver,
   defaultEntitlementResolver,
   defaultFeatureGate,
   defaultTenantStateGuard,
@@ -15,6 +16,8 @@ export {
   unlimitedSnapshot,
 } from './defaults';
 export { featureEnabledFor, listFeaturesFor } from './features';
+export { attachSiteDatabases, backgroundSiteDb, jobDbFor } from './database';
+export type { SiteDbResolver } from './database';
 export { backgroundUsageSource, recordUsage, runInUsageScope, runWithUsageScope, usageEnabled } from './usage';
 export type { UsageInput, UsageScopeSource } from './usage';
 export {

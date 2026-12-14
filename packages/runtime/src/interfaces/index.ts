@@ -29,6 +29,12 @@ export type { JobOptions, Job, QueueProvider } from './queue';
 export type { TransformOptions, MediaProcessor } from './media';
 export type { KeyStatus, KeyMeta, ResolvedKey, KeyProvider } from './keys';
 export type {
+  PrivateSigningJwk,
+  PublicSigningJwk,
+  SigningAlgorithm,
+  SigningKeyProvider,
+} from './signing-keys';
+export type {
   RealtimePlane,
   RealtimeTargetLike,
   RealtimeEventLike,
@@ -37,3 +43,10 @@ export type {
 export type { RuntimeContext } from './runtime';
 export type { ClamdClient } from './clamd';
 export type { RateLimiterProvider, RateLimitConsumeResult } from './rate-limiter';
+export type {
+  MembershipCheck,
+  MembershipFilterInfo,
+  MembershipFilterProvider,
+  MembershipFilterSpec,
+} from './membership-filter';
+export { hasMembershipFilter, MembershipRebuildLostError } from './membership-filter';

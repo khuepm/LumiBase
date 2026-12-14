@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Puzzle, Download, Search, Check, ExternalLink, ShieldAlert, ShieldCheck, Info, X, User, ArrowBigUp, Upload } from 'lucide-react';
 import { useState } from 'react';
 import { getApiClient } from '@/lib/api';
+import { reloadExtensions } from '@/lib/extension-loader';
 
 interface PublishedExtension {
   id: string;
@@ -20,6 +21,31 @@ interface PublishedExtension {
   voteCount?: number;
   /** Whether the current user has upvoted. */
   hasVoted?: boolean;
+}
+
+/** Largest page the catalog endpoint serves. */
+const CATALOG_PAGE_SIZE = 50;
+/** Stops a misbehaving server from paging forever (5,000 listings). */
+const CATALOG_MAX_PAGES = 100;
+
+/**
+ * Read every page of the catalog. The endpoint returns 12 listings unless
+ * asked for more, so a single request silently hid the rest.
+ */
+export async function fetchWholeCatalog(
+  request: (path: string) => Promise<{ data: PublishedExtension[] }>,
+): Promise<PublishedExtension[]> {
+  const all: PublishedExtension[] = [];
+  for (let page = 1; page <= CATALOG_MAX_PAGES; page += 1) {
+    const resp = (await request(
+      `/api/v1/marketplace/extensions?page=${page}&perPage=${CATALOG_PAGE_SIZE}`,
+    )) as { data: PublishedExtension[]; totalPages?: number };
+    const rows = resp.data ?? [];
+    all.push(...rows);
+    const totalPages = typeof resp.totalPages === 'number' ? resp.totalPages : 1;
+    if (rows.length === 0 || page >= totalPages) break;
+  }
+  return all;
 }
 
 interface ExtensionDetail extends PublishedExtension {
@@ -128,6 +154,7 @@ function PublishDialog({
             <span className="mb-1 block text-muted-foreground">Signature alg</span>
             <select value={form.signatureAlg} onChange={set('signatureAlg')} aria-label="Signature algorithm" className="w-full rounded-md border bg-background px-2 py-1.5">
               <option value="ed25519">ed25519</option>
+              <option value="ed25519+ml-dsa-65">ed25519+ml-dsa-65</option>
               <option value="rsa-pss-sha256">rsa-pss-sha256</option>
             </select>
           </label>
@@ -303,10 +330,7 @@ export function MarketplacePage() {
   // Fetch published extensions from marketplace
   const marketplaceQuery = useQuery({
     queryKey: ['marketplace-extensions'],
-    queryFn: async () => {
-      const resp = await client.rawRequest<PublishedExtension[]>('/api/v1/marketplace/extensions');
-      return resp.data;
-    },
+    queryFn: () => fetchWholeCatalog((path) => client.rawRequest<PublishedExtension[]>(path)),
   });
 
   // Fetch single extension detail if selected
@@ -330,6 +354,8 @@ export function MarketplacePage() {
       qc.invalidateQueries({ queryKey: ['extensions'] });
       qc.invalidateQueries({ queryKey: ['marketplace-extensions'] });
       setSelectedSlug(null);
+      // Make the new extension usable without a page reload.
+      void reloadExtensions();
     },
   });
 

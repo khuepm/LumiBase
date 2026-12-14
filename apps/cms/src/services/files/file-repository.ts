@@ -28,6 +28,7 @@ export type FileContentPatch = Partial<
     | 'version'
     | 'scanStatus'
     | 'folder'
+    | 'filenameDisk'
   >
 >;
 

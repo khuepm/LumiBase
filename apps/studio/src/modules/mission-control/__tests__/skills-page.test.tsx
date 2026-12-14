@@ -414,7 +414,7 @@ describe('skills API fetchers', () => {
         body: 'Keep titles short.',
         source: 'studio',
       });
-      expect((createInit.headers as Record<string, string>)['X-Lumi-Client']).toBe('studio');
+      expect(new Headers(createInit.headers).get('X-Lumi-Client')).toBe('studio');
 
       const [patchUrl, patchInit] = fetchMock.mock.calls[1] as [string, RequestInit];
       expect(patchUrl).toBe('/api/v1/agent/skills/skill_1');

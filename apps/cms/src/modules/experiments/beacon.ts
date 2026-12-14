@@ -9,6 +9,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../../env';
 import { scopedDbFor } from '../../middleware/db';
+import { prepareSiteDatabase } from '../../middleware/db-routing';
 import { shouldRecord } from '../pageviews/bot-filter';
 import { parseConsentHeader } from '../personalisation/context';
 import { VISITOR_RE, visitorHash } from './delivery';
@@ -74,6 +75,7 @@ experimentEventsPublicRouter.post('/:site_id', async (c) => {
   if (!parsed.success) {
     return c.json({ errors: parsed.error.issues.map((i) => ({ code: 'INVALID_BODY', message: `${i.path.join('.') || 'body'}: ${i.message}` })) }, 400);
   }
+  await prepareSiteDatabase(c, siteId);
   const repo = new ExperimentRepository(scopedDbFor(c, siteId), siteId);
   try {
     const running = new Map<string, Awaited<ReturnType<ExperimentRepository['runningByKey']>>>();

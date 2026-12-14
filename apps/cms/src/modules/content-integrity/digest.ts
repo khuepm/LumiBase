@@ -21,6 +21,7 @@ import {
   auditLog, collections, items, notifications, roles, settings, sites, userSites, users, type Database,
 } from '@lumibase/database';
 import type { RealtimeProvider } from '@lumibase/runtime';
+import { inSiteScope, type SiteScope } from '../../platform/site-scope';
 import { CONTENT_INTEGRITY_EVENT, CONTENT_INTEGRITY_SETTING, parseContentIntegrityPolicy } from './monitor';
 
 /** `notifications.collection` marker for digest rows (also the 7-day dedupe key). */
@@ -143,6 +144,8 @@ export interface WeeklyDigestDeps {
   realtime?: RealtimeProvider;
   /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
   tenantGate?: SiteWorkGate;
+  /** The sites this pass may touch (#1110); omitted, every site as before. */
+  scope?: SiteScope;
 }
 
 export async function runWeeklyContentDigest(deps: WeeklyDigestDeps): Promise<{ sent: number } | null> {
@@ -150,6 +153,7 @@ export async function runWeeklyContentDigest(deps: WeeklyDigestDeps): Promise<{ 
     const now = deps.now ?? Date.now();
     let sent = 0;
     for (const { id: siteId } of await deps.db.select({ id: sites.id }).from(sites)) {
+      if (!inSiteScope(siteId, deps.scope)) continue;
       if (deps.tenantGate && !(await deps.tenantGate.allows(siteId, 'write'))) continue;
       const [setting] = await deps.db
         .select({ value: settings.value })

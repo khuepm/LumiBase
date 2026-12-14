@@ -5,6 +5,7 @@ import { and, eq, isNotNull, lte } from 'drizzle-orm';
 import { sitePass, type SiteWorkGate } from '../platform/tenant-state';
 import { FLOW_EVENTS_QUEUE, type FlowEventJob } from './flow-dispatch';
 import { queueAccepts } from './queue-routing';
+import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 
 /**
  * Scheduled flow runner (visual-flow-builder Req 2).
@@ -135,6 +136,8 @@ export interface FlowSchedulerDeps {
   queue?: QueueProvider;
   /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
   tenantGate?: SiteWorkGate;
+  /** Sites this pass may touch (#1110); `undefined` = every site, as before. */
+  scope?: SiteScope;
 }
 
 /**
@@ -157,6 +160,7 @@ export async function runDueScheduledFlows(deps: FlowSchedulerDeps, now = new Da
         eq(flows.triggerType, 'schedule'),
         isNotNull(flows.nextRunAt),
         lte(flows.nextRunAt, now),
+        siteScopeWhere(flows.siteId, deps.scope),
       ),
     );
 

@@ -127,6 +127,9 @@ test('readiness switches to /health/ready once search and storage are configured
   const cm = find(docs, 'ConfigMap');
   assert.equal(cm.data.MEILISEARCH_HOST, 'http://lb-lumibase-meilisearch:7700');
   assert.equal(cm.data.S3_ENDPOINT, 'https://s3.example.com');
+  // Unset region / path-style leave the image defaults (us-east-1, path-style).
+  assert.equal(cm.data.S3_REGION, undefined);
+  assert.equal(cm.data.S3_FORCE_PATH_STYLE, undefined);
   // Credentials go to the Secret, never the ConfigMap.
   assert.ok(!JSON.stringify(cm).includes('example-secret'));
   assert.ok(!JSON.stringify(cm).includes('AKIAEXAMPLE'));
@@ -134,6 +137,20 @@ test('readiness switches to /health/ready once search and storage are configured
     assert.ok(envOf(cms, name)?.valueFrom?.secretKeyRef, `${name} must come from a Secret`);
   }
   assert.ok(find(docs, 'StatefulSet', 'lb-lumibase-meilisearch'));
+});
+
+test('s3.region and s3.forcePathStyle reach the ConfigMap (#1162)', { skip }, () => {
+  const docs = mustRender([
+    ...BASE,
+    '--set', 's3.endpoint=https://ns.compat.objectstorage.us-phoenix-1.oraclecloud.com',
+    '--set', 's3.region=us-phoenix-1',
+    '--set', 's3.forcePathStyle=false',
+    '--set', 's3.accessKey=AKIAEXAMPLE',
+    '--set', 's3.secretKey=example-secret',
+  ]);
+  const cm = find(docs, 'ConfigMap');
+  assert.equal(cm.data.S3_REGION, 'us-phoenix-1');
+  assert.equal(cm.data.S3_FORCE_PATH_STYLE, 'false');
 });
 
 test('CMS pods are non-root with a read-only root filesystem and no capabilities', { skip }, () => {

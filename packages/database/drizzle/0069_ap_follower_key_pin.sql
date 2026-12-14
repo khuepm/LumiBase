@@ -1,0 +1,15 @@
+-- 0069_ap_follower_key_pin — pin a follower's public key (epic #672 N08
+-- follow-up).
+--
+-- An Undo or Delete from a follower used to fetch the signer's key, drawing
+-- on "known follower" fetch budgets that anyone who knows a host's follower
+-- list could spend with forged requests under the followers' key ids. The
+-- key that verified the Follow is now stored with key_id, and a request
+-- signed with that key id is verified against it without any fetch.
+-- Rows from before stay null and keep the budgeted fetch until their next
+-- Follow stores the key.
+--
+-- Additive. Re-runnable (IF NOT EXISTS). No new table, so rls-policies.sql is
+-- unchanged (lumibase_ap_followers is already in its site_isolation list).
+-- Rollback: ALTER TABLE "lumibase_ap_followers" DROP COLUMN IF EXISTS "public_key_pem";
+ALTER TABLE "lumibase_ap_followers" ADD COLUMN IF NOT EXISTS "public_key_pem" text;

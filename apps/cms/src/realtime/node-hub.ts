@@ -25,6 +25,8 @@ import type { RealtimeEventLike } from '@lumibase/runtime';
 import type { InProcessRealtimeHub } from '@lumibase/runtime/docker';
 import { canSubscribe, shouldDeliver, toWireMessage } from './fan-out';
 import { nextPresence, presenceEntries, visiblePresence, type PresenceState } from './presence';
+import { CoEditRelay, isDocMessage } from './coedit-relay';
+import { isRealtimeTicket } from './ticket';
 
 const REALTIME_PATH = '/api/v1/realtime';
 const HEARTBEAT_INTERVAL_MS = 30_000;
@@ -72,6 +74,12 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
   const secretKey = new TextEncoder().encode(jwtSecret);
   const wss = new WebSocketServer({ noServer: true });
   const sessions = new Set<NodeSession>();
+  // Field co-editing (#854): updates are stored over HTTP, then relayed here.
+  const coedit = new CoEditRelay<NodeSession>({
+    siteIdOf: (s) => s.siteId,
+    secret: () => secretKey,
+    send: (s, data) => send(s.ws, data),
+  });
 
   /** Count live public sessions for a subject (per-site). */
   function subjectConnectionCount(siteId: string, subjectId: string): number {
@@ -163,6 +171,10 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
   }
 
   function deliver(session: NodeSession, event: RealtimeEvent): void {
+    if (event.doc) {
+      coedit.deliver(event, [session]);
+      return;
+    }
     if (
       !shouldDeliver(event, {
         plane: session.plane,
@@ -199,6 +211,13 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
     const msg = parseClientMessage(parsed);
     if (!msg) {
       send(session.ws, { type: 'error', code: 'INVALID_MESSAGE', message: 'Unknown message' });
+      return;
+    }
+
+    if (isDocMessage(msg)) {
+      // The relay checks plane, grant and membership before it looks at any
+      // other session, and then only at the document's members.
+      void coedit.onMessage(session, msg);
       return;
     }
 
@@ -261,6 +280,7 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
 
   function teardown(session: NodeSession): void {
     session.unsubscribeHub();
+    coedit.drop(session);
     const wasPresent = sessions.delete(session);
     try {
       session.ws.terminate();
@@ -316,6 +336,9 @@ async function verifyTicket(ticket: string, secretKey: Uint8Array): Promise<Tick
   try {
     const { payload } = await jwtVerify(ticket, secretKey, { algorithms: ['HS256'] });
     const p = payload as Record<string, unknown>;
+    // Only a realtime ticket opens a socket — not a doc grant, an access token
+    // or any other JWT signed with the same secret.
+    if (!isRealtimeTicket(p)) return null;
     const plane = p.plane === 'public' ? 'public' : 'studio';
     return {
       siteId: String(p.siteId ?? ''),

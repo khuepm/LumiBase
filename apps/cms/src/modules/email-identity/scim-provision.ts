@@ -1,38 +1,29 @@
 /**
- * SCIM `POST /Users` find-or-create, scoped to the token's site (#862).
- *
- * `users` is instance-global, so a plain insert collides with an account that
- * only belongs to *another* site. Answering that with `409 uniqueness` let any
- * site's SCIM token probe whether an address exists anywhere on the instance.
- * The outcome now depends only on this site's own membership:
+ * SCIM `POST /Users` create, scoped to the token's site.
  *
  *   - no account resolves to the address → create it and its membership;
- *   - an account resolves, is not a member of this site and its mailbox is
- *     proven (`isInviteBindable`, #856 — the same rule as `inviteUserToSite`)
- *     → provision the membership and answer as a create; the existing
- *     account's profile is not overwritten by this site's IdP;
- *   - an account resolves but its mailbox is not proven (an SSO JIT / SCIM
- *     account whose email came from some IdP, or an unverified
- *     self-registration) → it is NOT bound, and the answer is the same generic
- *     `CONFLICT` as below — the response never says "exists on another site"
- *     or "unverified";
- *   - the account is already a member of this site, or another alias of a
- *     member collides on a `strict` site → `CONFLICT` (RFC 7644 §3.3 409).
+ *   - any account resolves → `CONFLICT` (RFC 7644 §3.3 409 `uniqueness`),
+ *     whether it is already a member of this site, belongs elsewhere, or is
+ *     another alias of a member of a `strict` site. One code on purpose.
  *
- * Residual signal (documented, accepted): a `CONFLICT` for an address this
- * site cannot list via `GET /Users` implies an unproven account exists
- * elsewhere. Binding it instead would hand this site's role to whoever the
- * other IdP asserted that address for, so refusing is the safer side.
+ * #862 used to bind a proven account that belonged to another site and
+ * answer as a create, so the response would not reveal accounts outside this
+ * site. That let any site's SCIM token (minted by any site admin) put
+ * someone else's account into its site and read its full row — the same
+ * missing-consent flaw as `POST /users/invite`. An account joins another site
+ * only by its owner accepting a join link (`services/auth/site-join`), which
+ * SCIM cannot send. The cost is the probe #862 closed: a `CONFLICT` for an
+ * address `GET /Users` does not list says an account exists elsewhere. Only a
+ * site admin can mint a SCIM token, and that is the safer side.
  *
  * Lookup is identity-aware (`emailLookup`), so under `root` an alias resolves
  * to its account here exactly as it does at login.
  */
 
-import { and, eq } from 'drizzle-orm';
 import { userSites, users, type Database } from '@lumibase/database';
 
-import { isInviteBindable } from './invite';
 import { emailLookup, isEmailIdentityConflict } from './service';
+import { DEFAULT_IDENTITY_POOL_ID, poolColumn, resolvePoolForSite } from '../../services/auth/identity-pool';
 
 export type ScimUserRow = typeof users.$inferSelect;
 
@@ -47,36 +38,24 @@ export interface ScimProvisionInput {
 }
 
 export type ScimProvisionResult =
-  | { readonly ok: true; readonly user: ScimUserRow; readonly created: boolean }
+  | { readonly ok: true; readonly user: ScimUserRow; readonly created: true }
   /**
-   * Generic refusal: already a member of this site, a strict-site alias
-   * collision, or an existing account whose mailbox is not proven. One code on
-   * purpose, so the response does not tell these apart.
+   * Generic refusal: an account already resolves to the address (a member of
+   * this site, of another site, or a strict-site alias). One code on purpose.
    */
   | { readonly ok: false; readonly code: 'CONFLICT' };
 
 /** Generic refusal (see {@link ScimProvisionResult}). */
 class ProvisionRefused extends Error {}
 
-async function attempt(db: Database, input: ScimProvisionInput): Promise<{ user: ScimUserRow; created: boolean }> {
-  const { where } = await emailLookup(db, input.userName);
+async function attempt(db: Database, input: ScimProvisionInput): Promise<{ user: ScimUserRow; created: true }> {
+  // SCIM provisions the site's end users: into the site's own identity pool
+  // when it has one (#1202), the default pool otherwise.
+  const poolId = (await resolvePoolForSite(db, input.siteId)) ?? DEFAULT_IDENTITY_POOL_ID;
+  const { where } = await emailLookup(db, input.userName, poolId);
   return db.transaction(async (tx) => {
     const [existing] = await tx.select().from(users).where(where).limit(1);
-    if (existing) {
-      const [membership] = await tx
-        .select({ userId: userSites.userId })
-        .from(userSites)
-        .where(and(eq(userSites.siteId, input.siteId), eq(userSites.userId, existing.id)))
-        .limit(1);
-      if (membership) throw new ProvisionRefused();
-      // #856: never bind an account whose mailbox is unproven to this site.
-      if (!(await isInviteBindable(tx, existing.id))) throw new ProvisionRefused();
-      await tx
-        .insert(userSites)
-        .values({ userId: existing.id, siteId: input.siteId })
-        .onConflictDoNothing({ target: [userSites.userId, userSites.siteId] });
-      return { user: existing, created: false };
-    }
+    if (existing) throw new ProvisionRefused();
 
     const [row] = await tx
       .insert(users)
@@ -86,6 +65,7 @@ async function attempt(db: Database, input: ScimProvisionInput): Promise<{ user:
         firstName: input.givenName ?? null,
         lastName: input.familyName ?? null,
         status: input.active === false ? 'suspended' : 'active',
+        ...poolColumn(poolId),
       })
       .returning();
     if (!row) throw new Error('scim: user insert returned no row');
@@ -93,7 +73,7 @@ async function attempt(db: Database, input: ScimProvisionInput): Promise<{ user:
       .insert(userSites)
       .values({ userId: row.id, siteId: input.siteId })
       .onConflictDoNothing({ target: [userSites.userId, userSites.siteId] });
-    return { user: row, created: true };
+    return { user: row, created: true as const };
   });
 }
 

@@ -30,7 +30,16 @@
  */
 
 import { and, asc, count, eq, sql } from 'drizzle-orm';
-import { roles, userIdentities, userSites, users, LEGACY_EXTERNAL_ID_ISSUER, type Database } from '@lumibase/database';
+import {
+  DEFAULT_IDENTITY_POOL_ID,
+  roles,
+  userIdentities,
+  userSites,
+  users,
+  LEGACY_EXTERNAL_ID_ISSUER,
+  type Database,
+} from '@lumibase/database';
+import { insertMembershipUnlessRemoved } from '../../services/site-membership-removal';
 import { emailLookup, isEmailIdentityConflict } from '../email-identity/service';
 import { normalizeEmail } from '../login-guard/email-normalize';
 import { SocialAuthError } from './errors';
@@ -61,7 +70,11 @@ export interface IdentityRepo {
   }): Promise<AccountRow | null>;
   /** `false` when `(issuer, subject)` is already taken. */
   insertIdentity(userId: string, profile: SocialProfile): Promise<boolean>;
-  /** Add a subscriber membership on `siteId` when the account has none there. */
+  /**
+   * Add a subscriber membership on `siteId` when the account has none there.
+   * Refuses (`403 MEMBERSHIP_REMOVED`) when a site admin or SCIM removed the
+   * account from the site — only an admin re-add restores it.
+   */
   ensureMembership(userId: string, siteId: string): Promise<void>;
   /** Set first/last name and avatar ONLY where the account has none. */
   fillMissingProfile(userId: string, profile: SocialProfile): Promise<AccountRow | null>;
@@ -94,7 +107,12 @@ function assertActive(user: AccountRow): void {
 
 export async function resolveSocialLogin(
   repo: IdentityRepo,
-  input: { siteId: string; profile: SocialProfile },
+  input: {
+    siteId: string;
+    profile: SocialProfile;
+    /** Called before a brand-new account is created; throw to refuse. */
+    beforeSignUp?: (profile: SocialProfile) => Promise<void>;
+  },
 ): Promise<SocialLoginOutcome> {
   const { siteId, profile } = input;
 
@@ -151,6 +169,7 @@ export async function resolveSocialLogin(
   }
 
   // 3. Brand-new account.
+  await input.beforeSignUp?.(profile);
   const created = await repo.createAccount({ siteId, profile });
   if (!created) {
     throw new SocialAuthError(
@@ -262,6 +281,12 @@ function isUniqueViolation(err: unknown): boolean {
 export function drizzleIdentityRepo(
   db: Database,
   resolveSubscriberRole: (siteId: string) => Promise<string>,
+  /**
+   * Identity pool every lookup is confined to (#1202): `(issuer, subject)` and
+   * the email match only ever resolve to accounts of this pool, and a new
+   * account is created in it.
+   */
+  poolId: string = DEFAULT_IDENTITY_POOL_ID,
 ): IdentityRepo {
   const identityCols = {
     id: userIdentities.id,
@@ -277,7 +302,7 @@ export function drizzleIdentityRepo(
       const [row] = await db
         .select(identityCols)
         .from(userIdentities)
-        .where(and(eq(userIdentities.issuer, issuer), eq(userIdentities.subject, subject)))
+        .where(and(eq(userIdentities.poolId, poolId), eq(userIdentities.issuer, issuer), eq(userIdentities.subject, subject)))
         .limit(1);
       return row ?? null;
     },
@@ -288,7 +313,7 @@ export function drizzleIdentityRepo(
     },
 
     async findUserByEmail(email) {
-      const { where } = await emailLookup(db, normalizeEmail(email));
+      const { where } = await emailLookup(db, normalizeEmail(email), poolId);
       const [row] = await db.select().from(users).where(where).limit(1);
       return row ?? null;
     },
@@ -316,6 +341,7 @@ export function drizzleIdentityRepo(
               avatar: profile.avatar,
               // The provider verified the address; no password is set.
               status: 'active',
+              ...(poolId === DEFAULT_IDENTITY_POOL_ID ? {} : { poolId }),
             })
             .returning();
           if (!created) return null;
@@ -338,7 +364,9 @@ export function drizzleIdentityRepo(
       const inserted = await db
         .insert(userIdentities)
         .values({ userId, issuer: profile.issuer, subject: profile.subject, emailAtLink: profile.email })
-        .onConflictDoNothing({ target: [userIdentities.issuer, userIdentities.subject] })
+        // `pool_id` is the account's (trigger, migration 0080); the unique key
+        // is `(pool_id, issuer, subject)`.
+        .onConflictDoNothing({ target: [userIdentities.poolId, userIdentities.issuer, userIdentities.subject] })
         .returning({ id: userIdentities.id });
       return inserted.length > 0;
     },
@@ -352,10 +380,8 @@ export function drizzleIdentityRepo(
       if (member) return;
       const roleId = await resolveSubscriberRole(siteId);
       try {
-        await db
-          .insert(userSites)
-          .values({ userId, siteId, roleId })
-          .onConflictDoNothing({ target: [userSites.userId, userSites.siteId] });
+        // Never re-creates a membership a site admin or SCIM removed.
+        if (await insertMembershipUnlessRemoved(db, userId, siteId, roleId)) return;
       } catch (err) {
         // A strict site already has another account for this mailbox (#794).
         if (isEmailIdentityConflict(err)) {
@@ -367,6 +393,18 @@ export function drizzleIdentityRepo(
         }
         throw err;
       }
+      // Not inserted: a concurrent login created it, or the removal record blocks it.
+      const [now] = await db
+        .select({ userId: userSites.userId })
+        .from(userSites)
+        .where(and(eq(userSites.userId, userId), eq(userSites.siteId, siteId)))
+        .limit(1);
+      if (now) return;
+      throw new SocialAuthError(
+        'MEMBERSHIP_REMOVED',
+        403,
+        'You were removed from this site. Ask a site admin to add you back.',
+      );
     },
 
     async fillMissingProfile(userId, profile) {

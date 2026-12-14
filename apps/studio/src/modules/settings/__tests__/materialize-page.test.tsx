@@ -12,6 +12,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 vi.mock('@/lib/api', () => ({
   getActiveToken: () => 'token',
   getActiveSite: () => 'site_1',
+  // Pages call the CMS through `studioFetch`; pass it to the `fetch` stub.
+  studioFetch: (path: string, init?: RequestInit) => fetch(path, init),
   getApiClient: () => ({
     schema: {
       listCollections: vi.fn().mockResolvedValue({ data: [{ name: 'articles', label: 'Articles' }] }),

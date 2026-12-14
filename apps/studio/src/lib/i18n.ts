@@ -42,12 +42,18 @@ export async function initI18n() {
       interpolation: {
         escapeValue: false, // React already escapes
       },
+      // Re-render translated components when the CMS bundle arrives, so the
+      // first paint need not wait for it (see below).
+      react: { bindI18nStore: 'added' },
       resources: {}, // We will load dynamically or inject
     });
   registerContentBundles(i18n);
   applyDocumentLanguage(initialLanguage);
 
-  await loadUiTranslations(i18n);
+  // Not awaited: the Studio renders from the bundled locales, and waiting
+  // here held the router — and with it the site, permissions and extension
+  // requests — behind one more round trip to the CMS on every boot.
+  void loadUiTranslations(i18n);
 }
 
 /**

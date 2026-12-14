@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
-import { getTableName } from 'drizzle-orm';
+import { getTableName, type SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import type { Database } from '@lumibase/database';
 
 import type { AppEnv } from '../../env';
@@ -9,11 +10,13 @@ import { scimRouter } from '../scim';
 /**
  * SCIM `/Users` writes and the email identity contract (#862).
  *
- * `users` is instance-global: before #862 a `POST /Users` for an address whose
- * account belonged only to another site answered `409 uniqueness`, so any
- * site's SCIM token could probe the whole instance. The outcome now depends
- * only on this site's membership. `userName` is trimmed and validated so a
- * padded address is never stored (and then missed by every lookup).
+ * `users` is instance-global. `POST /Users` creates new accounts only: an
+ * address that resolves to any existing account answers `409 uniqueness`, so
+ * a site's SCIM token never puts someone else's account into its site (#862
+ * linked it instead, without its owner's consent). PUT/PATCH/DELETE never
+ * rewrite an account that reaches beyond the site. `userName` is trimmed and
+ * validated so a padded address is never stored (and then missed by every
+ * lookup).
  *
  * The DB is a table-keyed fake: canned rows per table, captured writes.
  */
@@ -39,11 +42,27 @@ interface Writes {
   updates: Array<{ table: string; values: Record<string, unknown> }>;
 }
 
-function makeFakeDb(opts: { existingUser?: UserRow; memberOfSite?: boolean }) {
+function makeFakeDb(opts: {
+  existingUser?: UserRow;
+  memberOfSite?: boolean;
+  /** The account is also a member of another site. */
+  onOtherSite?: boolean;
+  /** The account belongs to an organization (inherited owner/admin reach). */
+  inOrganization?: boolean;
+  sitePool?: string;
+}) {
   const writes: Writes = { inserts: [], updates: [] };
+  /** Every predicate a `users` read was given, for the pool assertions (#1202). */
+  const userWheres: unknown[] = [];
 
-  function rowsFor(name: string): unknown[] {
+  function rowsFor(name: string, projection: Record<string, unknown> | undefined): unknown[] {
+    // `reachesBeyondSite` reads other sites' memberships as `{ siteId }`.
+    if (name === 'lumibase_user_sites' && projection && Object.keys(projection).join() === 'siteId') {
+      return opts.onOtherSite ? [{ siteId: 'site_b' }] : [];
+    }
     switch (name) {
+      case 'lumibase_organization_members':
+        return opts.inOrganization ? [{ organizationId: 'org_1' }] : [];
       case 'lumibase_scim_tokens':
         return [{ id: 'tok_1', siteId: SITE, label: 'okta', expiresAt: null, revokedAt: null }];
       case 'lumibase_system_state':
@@ -52,21 +71,26 @@ function makeFakeDb(opts: { existingUser?: UserRow; memberOfSite?: boolean }) {
         return opts.existingUser ? [opts.existingUser] : [];
       case 'lumibase_user_sites':
         return opts.memberOfSite ? [{ userId: opts.existingUser?.id }] : [];
+      case 'lumibase_sites':
+        return [{ endUserPoolId: opts.sitePool ?? null }];
       default:
         return [];
     }
   }
 
   const api = {
-    select() {
+    select(projection?: Record<string, unknown>) {
       return {
         from(table: unknown) {
           const name = getTableName(table as never);
-          return {
-            where() {
-              return { limit: async () => rowsFor(name) };
+          const chain = {
+            innerJoin: () => chain,
+            where(predicate: unknown) {
+              if (name === 'lumibase_users') userWheres.push(predicate);
+              return { limit: async () => rowsFor(name, projection) };
             },
           };
+          return chain;
         },
       };
     },
@@ -111,7 +135,7 @@ function makeFakeDb(opts: { existingUser?: UserRow; memberOfSite?: boolean }) {
     },
   } as unknown as Database;
 
-  return { db, writes };
+  return { db, writes, userWheres };
 }
 
 function buildApp(db: Database): Hono<AppEnv> {
@@ -158,20 +182,15 @@ describe('SCIM POST /Users — no cross-tenant account enumeration (#862)', () =
     );
   });
 
-  it('links a proven account that belongs only to another site instead of answering 409', async () => {
+  it("never puts another site's proven account into this site: 409, nothing written", async () => {
     const { db, writes } = makeFakeDb({ existingUser: provenForeignUser, memberOfSite: false });
     const res = await post(buildApp(db), { userName: 'Alice@Example.com', name: { givenName: 'Mallory' } });
 
-    expect(res.status).toBe(201);
-    const body = (await res.json()) as { id: string };
-    expect(body.id).toBe('usr_other_site');
-    // Membership provisioned on this site; the global account is not
-    // re-created and its profile is not overwritten by this site's IdP.
-    expect(writes.inserts.filter((w) => w.table === 'lumibase_users')).toHaveLength(0);
-    expect(writes.inserts.find((w) => w.table === 'lumibase_user_sites')?.values).toMatchObject({
-      userId: 'usr_other_site',
-      siteId: SITE,
-    });
+    // Its owner never agreed to join, and the row (profile included) must not
+    // come back to this site's IdP.
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { scimType: string; id?: string }).id).toBeUndefined();
+    expect(writes.inserts).toHaveLength(0);
     expect(writes.updates.filter((w) => w.table === 'lumibase_users')).toHaveLength(0);
   });
 
@@ -196,6 +215,34 @@ describe('SCIM POST /Users — no cross-tenant account enumeration (#862)', () =
     expect(res.status).toBe(409);
     expect(((await res.json()) as { scimType: string }).scimType).toBe('uniqueness');
     expect(writes.inserts.filter((w) => w.table === 'lumibase_user_sites')).toHaveLength(0);
+  });
+});
+
+describe('SCIM PUT/PATCH/DELETE never rewrite an account that reaches beyond the site', () => {
+  const patchEmail = (db: Database) =>
+    buildApp(db).request('/scim/v2/Users/usr_other_site', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
+      body: JSON.stringify({ Operations: [{ op: 'replace', path: 'userName', value: 'mallory@example.com' }] }),
+    });
+
+  it.each([
+    ['a member of another site', { onOtherSite: true }],
+    ['an organization member (inherited owner/admin reach)', { inOrganization: true }],
+  ])('PATCH userName on %s leaves the global account alone', async (_label, reach) => {
+    const { db, writes } = makeFakeDb({ existingUser: foreignUser, memberOfSite: true, ...reach });
+    await patchEmail(db);
+    expect(writes.updates.filter((w) => w.table === 'lumibase_users')).toHaveLength(0);
+  });
+
+  it('DELETE on an organization member does not suspend the global account', async () => {
+    const { db, writes } = makeFakeDb({ existingUser: foreignUser, memberOfSite: true, inOrganization: true });
+    await buildApp(db)
+      .request('/scim/v2/Users/usr_other_site', {
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${TOKEN}` },
+      });
+    expect(writes.updates.filter((w) => w.table === 'lumibase_users')).toHaveLength(0);
   });
 });
 
@@ -242,5 +289,33 @@ describe('SCIM userName is trimmed and validated (#862)', () => {
 
     expect(res.status).toBe(400);
     expect(writes.updates.filter((w) => w.table === 'lumibase_users')).toHaveLength(0);
+  });
+});
+
+describe('SCIM provisioning and identity pools (#1202)', () => {
+  const lookupParams = (where: unknown) => new PgDialect().sqlToQuery(where as SQL).params;
+
+  it('a site without a pool reads and writes the default pool, without naming it', async () => {
+    const { db, writes, userWheres } = makeFakeDb({});
+    const res = await post(buildApp(db), { userName: 'bob@example.com' });
+    expect(res.status).toBe(201);
+    expect(lookupParams(userWheres[0])[0]).toBe('__default__');
+    const insert = writes.inserts.find((w) => w.table === 'lumibase_users')!;
+    expect(insert.values).not.toHaveProperty('poolId');
+  });
+
+  it("a pooled site provisions into the site's pool and only looks there", async () => {
+    const { db, writes, userWheres } = makeFakeDb({ sitePool: 'pool_1' });
+    const res = await post(buildApp(db), { userName: 'bob@example.com' });
+    expect(res.status).toBe(201);
+    expect(lookupParams(userWheres[0])[0]).toBe('pool_1');
+    expect(writes.inserts.find((w) => w.table === 'lumibase_users')!.values.poolId).toBe('pool_1');
+  });
+
+  it('GET /Users/:id on a pooled site is confined to the site pool', async () => {
+    const { db, userWheres } = makeFakeDb({ sitePool: 'pool_1' });
+    await buildApp(db).request('/scim/v2/Users/usr_x', { headers: { authorization: `Bearer ${TOKEN}` } });
+    expect(userWheres.length).toBeGreaterThan(0);
+    expect(userWheres.every((w) => lookupParams(w).includes('pool_1'))).toBe(true);
   });
 });

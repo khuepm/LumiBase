@@ -1,3 +1,4 @@
+import type { EnvironmentLimitsEnv } from './services/environments/limits';
 import { serve } from '@hono/node-server';
 import type { Server as HttpServer } from 'node:http';
 // Node-only entry: `@lumibase/runtime/node` carries `createRuntime` (which
@@ -9,7 +10,8 @@ import { createRuntime, leaderLockedCallback } from '@lumibase/runtime/node';
 import { getSharedRealtimeHub } from '@lumibase/runtime/docker';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import type { Sql } from 'postgres';
-import { schema } from '@lumibase/database';
+import { schema, type Database } from '@lumibase/database';
+import type { SiteDatabasePass } from './platform/database';
 import cron, { type ScheduledTask } from 'node-cron';
 import { loadSecretFiles, validateProductionConfig } from './config/production';
 import { runScheduledRotation } from './modules/audit/scheduled';
@@ -202,6 +204,8 @@ async function main() {
   let retentionTask: ScheduledTask | undefined;
   let revisionRetentionTask: ScheduledTask | undefined;
   let uploadExpiryTask: ScheduledTask | undefined;
+  let coeditRetentionTask: ScheduledTask | undefined;
+  let accountFilterTask: ScheduledTask | undefined;
   let videoSweepTask: ScheduledTask | undefined;
   let malwareScanSweepTask: ScheduledTask | undefined;
   let deploymentPollTask: ScheduledTask | undefined;
@@ -209,6 +213,10 @@ async function main() {
   let goalDispatchTask: ScheduledTask | undefined;
   let importTask: ScheduledTask | undefined;
   let localeJobTask: ScheduledTask | undefined;
+  let environmentForkTask: ScheduledTask | undefined;
+  let membersTask: ScheduledTask | undefined;
+  let activityPubTask: ScheduledTask | undefined;
+  let releasePullTask: ScheduledTask | undefined;
   let loadGuardTimer: ReturnType<typeof setInterval> | undefined;
 
   if (runWorkers) {
@@ -249,8 +257,22 @@ async function main() {
   // Tenant state gate (platform extension point) for every consumer and sweep
   // below that works for one site at a time. Allows everything, without a
   // lookup, unless a deployment entry registered a guard.
-  const { siteWorkGate } = await import('./platform/tenant-state');
+  const { openSiteScope, siteWorkGate } = await import('./platform/tenant-state');
   const tenantGate = siteWorkGate({ runtime, db: rotatorDb });
+
+  // Per-site database (#1110). Queue consumers call `jobDbFor(deps.db, siteId)`
+  // per job; every cron task below runs through `perDatabase`, once per
+  // database with the sites that database serves (`forEachSiteDatabase`).
+  // With no database resolver registered both are `rotatorDb` for every site:
+  // one pass, no scope, no extra statement — exactly the code before #1110.
+  const { attachSiteDatabases, forEachSiteDatabase } = await import('./platform/database');
+  attachSiteDatabases({ db: rotatorDb, runtime });
+  const perDatabase = <T>(tag: string, run: (pass: SiteDatabasePass) => Promise<T>): Promise<T[]> =>
+    forEachSiteDatabase(rotatorDb, run, { tag });
+  // What still runs on the default database for every site, said out loud.
+  const { warnUnroutedDatabasePaths } = await import('./platform/routing-coverage');
+  const { isPlatformSeamRegistered } = await import('./platform/registry');
+  warnUnroutedDatabasePaths({ registered: isPlatformSeamRegistered('database'), runtime: 'docker' });
 
   // Hourly cron. `runScheduledRotation` is best-effort and never throws, so the
   // callback is safe to fire-and-forget; the returned promise only logs the
@@ -264,19 +286,34 @@ async function main() {
       'audit-rotation',
       3_300_000,
       async () => {
-        await runScheduledRotation(rotatorDb);
-        void runScheduledRefreshTokenPrune(rotatorDb);
+        await perDatabase('audit-rotation', (pass) =>
+          runScheduledRotation(pass.db, console, { scope: pass.scope }),
+        ).catch((err) => console.error('[audit-rotation] failed', formatSafeError(err)));
+        void perDatabase('refresh-token-prune', (pass) =>
+          runScheduledRefreshTokenPrune(pass.db, { scope: pass.scope }),
+        ).catch((err) => console.error('[refresh-token-prune] failed', formatSafeError(err)));
         // Unregistered presigned uploads older than a day (#993).
-        void import('./services/files/orphan-sweep').then(({ runScheduledOrphanSweep }) =>
-          runScheduledOrphanSweep({ db: rotatorDb, storage: runtime.storage }),
-        );
+        void import('./services/files/orphan-sweep')
+          .then(({ runScheduledOrphanSweep }) =>
+            perDatabase('orphan-sweep', (pass) =>
+              runScheduledOrphanSweep({ db: pass.db, storage: runtime.storage, scope: pass.scope }),
+            ),
+          )
+          .catch((err) => console.error('[orphan-sweep] failed', formatSafeError(err)));
         // Weekly "what went live" digest to site admins (#989).
-        void import('./modules/content-integrity/digest').then(({ runWeeklyContentDigest }) =>
-          runWeeklyContentDigest({ db: rotatorDb, realtime: runtime.realtime, tenantGate }),
-        );
-        void runScheduledReviewRunPurge(rotatorDb, process.env.DECISION_REVIEW_RETENTION_DAYS);
+        void import('./modules/content-integrity/digest')
+          .then(({ runWeeklyContentDigest }) =>
+            perDatabase('content-digest', (pass) =>
+              runWeeklyContentDigest({ db: pass.db, realtime: runtime.realtime, scope: pass.scope, tenantGate }),
+            ),
+          )
+          .catch((err) => console.error('[content-digest] failed', formatSafeError(err)));
+        void perDatabase('review-run-purge', (pass) =>
+          runScheduledReviewRunPurge(pass.db, process.env.DECISION_REVIEW_RETENTION_DAYS, console, { scope: pass.scope }),
+        ).catch((err) => console.error('[review-run-purge] failed', formatSafeError(err)));
         // Opt-in anonymous usage telemetry. Off unless the operator enabled it
         // AND named an endpoint; when off it touches neither DB nor network.
+        // Counts the default database only (#1110: a report, not site work).
         void Promise.all([import('./modules/activation/telemetry'), import('./routes/system')])
           .then(([{ runScheduledTelemetry }, { resolveBuildMetadata }]) =>
             runScheduledTelemetry({
@@ -301,7 +338,9 @@ async function main() {
       'pageview-flush',
       240_000,
       async () => {
-        await runScheduledPageviewFlush(rotatorDb, runtime);
+        await perDatabase('pageview-flush', (pass) =>
+          runScheduledPageviewFlush(pass.db, runtime, console, { scope: pass.scope }),
+        ).catch((err) => console.error('[pageview-flush] failed', formatSafeError(err)));
       },
       lockOpts,
     ),
@@ -351,6 +390,8 @@ async function main() {
   const { registerContentIndexingWorker } = await import(
     './services/content-indexing-worker'
   );
+  const { retrievalIndexerFor } = await import('./services/retrieval-indexer');
+  const retrieval = retrievalIndexerFor({ db: rotatorDb, search: runtime.search, env: process.env, runtime });
   registerContentIndexingWorker({
     // Re-read the item before applying a snapshot, so a retried job cannot
     // resurrect a deleted item or overwrite a newer one (#857).
@@ -358,6 +399,8 @@ async function main() {
     search: runtime.search,
     queue: runtime.queue,
     tenantGate,
+    // Retrieval chunk index (ADR-016), opt-in with LUMIBASE_RETRIEVAL_INDEX.
+    ...(retrieval ? { retrieval } : {}),
   });
 
   // ── ISR revalidation dispatch (high-load-cache-readiness task 9.4) ────────
@@ -385,39 +428,46 @@ async function main() {
   const { ExtensionEnvelopeSender, SandboxCdcSubscriberLoader } = await import(
     './modules/cdc/change-feed/extension-sender'
   );
-  const cdcSubscriptionStore = new DrizzleSubscriptionDispatchStore(rotatorDb);
   const { DrizzleRetentionStore, pruneChangeFeed, readRetentionDays } = await import(
     './modules/cdc/change-feed/retention'
   );
+  // The dispatcher deps over one database. Built once for the default db; for
+  // a database a resolver routes sites to, the worker builds them per job or
+  // sweep pass (#1110), so the outbox is read where the site wrote it.
+  const cdcDepsFor = (cdcDb: Database) => {
+    const subscriptions = new DrizzleSubscriptionDispatchStore(cdcDb);
+    return {
+      subscriptions,
+      prune: async (siteId: string) => {
+        await pruneChangeFeed(
+          {
+            store: new DrizzleRetentionStore(cdcDb),
+            retentionDays: await readRetentionDays(cdcDb, siteId),
+          },
+          siteId,
+        );
+      },
+      buildDispatcher: () =>
+        new CdcDispatcher({
+          eventStore: new DrizzleCdcEventStore(cdcDb),
+          subscriptions,
+          deliveryLog: new DrizzleDeliveryLog(cdcDb),
+          senders: {
+            webhook: createWebhookEnvelopeSender(cdcDb),
+            extension: new ExtensionEnvelopeSender({
+              loader: new SandboxCdcSubscriberLoader(cdcDb, process.env as Record<string, unknown>),
+            }),
+          },
+          cache: runtime.cache,
+        }),
+    };
+  };
   registerCdcDispatchWorker({
     queue: runtime.queue,
     tenantGate,
-    subscriptions: cdcSubscriptionStore,
-    prune: async (siteId) => {
-      await pruneChangeFeed(
-        {
-          store: new DrizzleRetentionStore(rotatorDb),
-          retentionDays: await readRetentionDays(rotatorDb, siteId),
-        },
-        siteId,
-      );
-    },
-    buildDispatcher: () =>
-      new CdcDispatcher({
-        eventStore: new DrizzleCdcEventStore(rotatorDb),
-        subscriptions: cdcSubscriptionStore,
-        deliveryLog: new DrizzleDeliveryLog(rotatorDb),
-        senders: {
-          webhook: createWebhookEnvelopeSender(rotatorDb),
-          extension: new ExtensionEnvelopeSender({
-            loader: new SandboxCdcSubscriberLoader(
-              rotatorDb,
-              process.env as Record<string, unknown>,
-            ),
-          }),
-        },
-        cache: runtime.cache,
-      }),
+    ...cdcDepsFor(rotatorDb),
+    db: rotatorDb,
+    forDatabase: cdcDepsFor,
   });
 
   // ── Flow event trigger (visual-flow-builder Req 1) ───────────────────────
@@ -469,7 +519,9 @@ async function main() {
       'veto-sweep',
       240_000,
       async () => {
-        await sweepDueVetoCommits(vetoWorkerDeps).catch((err) => {
+        await perDatabase('veto-sweep', (pass) =>
+          sweepDueVetoCommits({ ...vetoWorkerDeps, db: pass.db, scope: pass.scope }),
+        ).catch((err) => {
           console.error('[veto-sweep] failed', formatSafeError(err));
         });
       },
@@ -490,15 +542,20 @@ async function main() {
       'backend-template-effects-sweep',
       240_000,
       async () => {
-        await reconcileBackendTemplateInstallations({
-          db: rotatorDb,
-          cache: runtime.cache,
-          edgeCache: runtime.edgeCache,
-          queue: runtime.queue,
-          tenantGate,
-        })
-          .then((summary) => {
-            if (summary.scanned > 0) console.log('[backend-template-effects-sweep] pass', JSON.stringify(summary));
+        await perDatabase('backend-template-effects-sweep', (pass) =>
+          reconcileBackendTemplateInstallations({
+            db: pass.db,
+            cache: runtime.cache,
+            edgeCache: runtime.edgeCache,
+            queue: runtime.queue,
+            scope: pass.scope,
+            tenantGate,
+          }),
+        )
+          .then((summaries) => {
+            for (const summary of summaries) {
+              if (summary.scanned > 0) console.log('[backend-template-effects-sweep] pass', JSON.stringify(summary));
+            }
           })
           .catch((err) => {
             console.error('[backend-template-effects-sweep] failed', formatSafeError(err));
@@ -525,9 +582,11 @@ async function main() {
       'approval-claim-sweep',
       240_000,
       async () => {
-        await sweepStaleApprovalClaims({ db: rotatorDb })
-          .then((released) => {
-            for (const claim of released) {
+        await perDatabase('approval-claim-sweep', (pass) =>
+          sweepStaleApprovalClaims({ db: pass.db, scope: pass.scope }),
+        )
+          .then((passes) => {
+            for (const claim of passes.flat()) {
               console.warn(
                 '[approval-claim-sweep] quarantined abandoned claim',
                 JSON.stringify({
@@ -564,9 +623,9 @@ async function main() {
       'agent-run-stale-sweep',
       240_000,
       async () => {
-        await sweepStaleRuns({ db: rotatorDb })
-          .then((swept) => {
-            for (const run of swept) {
+        await perDatabase('agent-run-stale-sweep', (pass) => sweepStaleRuns({ db: pass.db, scope: pass.scope }))
+          .then((passes) => {
+            for (const run of passes.flat()) {
               console.warn(
                 '[agent-run-stale-sweep] quarantined abandoned run',
                 JSON.stringify({ runId: run.runId, siteId: run.siteId, goalId: run.goalId }),
@@ -595,9 +654,9 @@ async function main() {
       'agent-question-sweep',
       240_000,
       async () => {
-        await sweepExpiredQuestions({ db: rotatorDb })
-          .then((expired) => {
-            for (const question of expired) {
+        await perDatabase('agent-question-sweep', (pass) => sweepExpiredQuestions({ db: pass.db, scope: pass.scope }))
+          .then((passes) => {
+            for (const question of passes.flat()) {
               console.warn('[agent-question-sweep] question expired', JSON.stringify(question));
             }
           })
@@ -625,7 +684,9 @@ async function main() {
       'content-scheduler',
       50_000,
       async () => {
-        await runSchedulerTick(schedulerDeps).catch((err) => {
+        await perDatabase('content-scheduler', (pass) =>
+          runSchedulerTick({ ...schedulerDeps, db: pass.db, scope: pass.scope }),
+        ).catch((err) => {
           console.error('[content-scheduler] tick failed', formatSafeError(err));
         });
       },
@@ -639,7 +700,9 @@ async function main() {
       'retention-sweep',
       3_300_000,
       async () => {
-        await sweepRetention(schedulerDeps).catch((err) => {
+        await perDatabase('retention-sweep', (pass) =>
+          sweepRetention({ ...schedulerDeps, db: pass.db, scope: pass.scope }),
+        ).catch((err) => {
           console.error('[retention-sweep] failed', formatSafeError(err));
         });
       },
@@ -654,7 +717,9 @@ async function main() {
       'revision-retention',
       3_300_000,
       async () => {
-        await sweepRevisionRetention({ db: rotatorDb, tenantGate }).catch((err) => {
+        await perDatabase('revision-retention', (pass) =>
+          sweepRevisionRetention({ db: pass.db, scope: pass.scope, tenantGate }),
+        ).catch((err) => {
           console.error('[revision-retention] failed', formatSafeError(err));
         });
       },
@@ -673,7 +738,9 @@ async function main() {
       'video-sweep',
       270_000,
       async () => {
-        await sweepVideos({ db: rotatorDb, env: process.env as Record<string, unknown> }).catch((err) => {
+        await perDatabase('video-sweep', (pass) =>
+          sweepVideos({ db: pass.db, env: process.env as Record<string, unknown>, scope: pass.scope }),
+        ).catch((err) => {
           console.error('[video-sweep] failed', formatSafeError(err));
         });
       },
@@ -690,12 +757,15 @@ async function main() {
       'malware-scan-sweep',
       270_000,
       async () => {
-        await sweepPendingScans({
-          db: rotatorDb,
-          storage: runtime.storage,
-          clamd: runtime.clamd,
-          env: process.env as Record<string, unknown>,
-        }).catch((err) => {
+        await perDatabase('malware-scan-sweep', (pass) =>
+          sweepPendingScans({
+            db: pass.db,
+            storage: runtime.storage,
+            clamd: runtime.clamd,
+            env: process.env as Record<string, unknown>,
+            scope: pass.scope,
+          }),
+        ).catch((err) => {
           console.error('[malware-scan-sweep] failed', formatSafeError(err));
         });
       },
@@ -712,9 +782,59 @@ async function main() {
       'upload-expiry',
       3_300_000,
       async () => {
-        await sweepExpiredUploads({ db: rotatorDb, storage: runtime.storage }).catch((err) => {
+        await perDatabase('upload-expiry', (pass) =>
+          sweepExpiredUploads({ db: pass.db, storage: runtime.storage, scope: pass.scope }),
+        ).catch((err) => {
           console.error('[upload-expiry] failed', formatSafeError(err));
         });
+      },
+      lockOpts,
+    ),
+  );
+
+  // Field co-editing retention (#854): removes co-edit documents whose field
+  // or content version is gone, and drops the history of idle ones. Hourly at :29.
+  const { sweepCoEditRetention } = await import('./services/coedit-retention');
+  coeditRetentionTask = cron.schedule(
+    '29 * * * *',
+    leaderLockedCallback(
+      'coedit-retention',
+      3_300_000,
+      async () => {
+        await perDatabase('coedit-retention', (pass) => sweepCoEditRetention({ db: pass.db, scope: pass.scope }))
+          .then((summaries) => {
+            for (const summary of summaries) {
+              if (summary.expired > 0 || summary.reseeded > 0) console.log('[coedit-retention] pass', JSON.stringify(summary));
+            }
+          })
+          .catch((err) => {
+            console.error('[coedit-retention] failed', formatSafeError(err));
+          });
+      },
+      lockOpts,
+    ),
+  );
+
+  // Per-site account filters (#1183): builds, rebuilds and syncs them. Hourly at
+  // :37; returns at once unless LUMIBASE_ACCOUNT_FILTER=true.
+  const { sweepAccountFilters } = await import('./modules/account-filter/sweep');
+  accountFilterTask = cron.schedule(
+    '37 * * * *',
+    leaderLockedCallback(
+      'account-filter',
+      3_300_000,
+      async () => {
+        await perDatabase('account-filter', (pass) =>
+          sweepAccountFilters({ db: pass.db, runtime, env: process.env, scope: pass.scope }),
+        )
+          .then((summaries) => {
+            for (const summary of summaries) {
+              if (summary.rebuilt > 0 || summary.failed > 0) console.log('[account-filter] pass', JSON.stringify(summary));
+            }
+          })
+          .catch((err) => {
+            console.error('[account-filter] failed', formatSafeError(err));
+          });
       },
       lockOpts,
     ),
@@ -761,7 +881,9 @@ async function main() {
       'import-resume',
       55_000,
       async () => {
-        await runImportTick(importDeps, { budgetMs: 50_000 }).catch((err) => {
+        await perDatabase('import-resume', (pass) =>
+          runImportTick({ ...importDeps, db: pass.db }, { budgetMs: 50_000, scope: pass.scope }),
+        ).catch((err) => {
           console.error('[import] tick failed', formatSafeError(err));
         });
       },
@@ -780,13 +902,134 @@ async function main() {
       'locale-generation-resume',
       55_000,
       async () => {
-        await runLocaleJobTick({ ...localeJobDeps(rotatorDb, process.env as unknown as Bindings), tenantGate }, { budgetMs: 50_000 }).catch((err) => {
+        await perDatabase('locale-generation-resume', (pass) =>
+          runLocaleJobTick({ ...localeJobDeps(pass.db, process.env as unknown as Bindings), tenantGate }, {
+            budgetMs: 50_000,
+            scope: pass.scope,
+          }),
+        ).catch((err) => {
           console.error('[locale-generation] tick failed', formatSafeError(err));
         });
       },
       lockOpts,
     ),
   );
+
+  // ── Content Environments fork (#853) ────────────────────────────────────
+  // Same shape as imports: POST /environments drives the first steps; this
+  // tick resumes forks whose lease expired. Gated data-side: a fork row only
+  // exists once the `content-environments` release flag let a site create it.
+  const { runEnvironmentForkTick } = await import('./services/environments/fork');
+  const { environmentLimitsFromEnv } = await import('./services/environments/limits');
+  environmentForkTask = cron.schedule(
+    '* * * * *',
+    leaderLockedCallback(
+      'environment-fork-resume',
+      55_000,
+      async () => {
+        await perDatabase('environments', async (pass) =>
+          runEnvironmentForkTick(
+            { db: pass.db, keyProvider: runtime.keys, encryptionKey: process.env.ENCRYPTION_KEY },
+            {
+              budgetMs: 50_000,
+              limits: environmentLimitsFromEnv(process.env as unknown as EnvironmentLimitsEnv),
+              cache: runtime.cache,
+              env: process.env as Record<string, unknown>,
+              scope: await openSiteScope(tenantGate, 'write', rotatorDb, pass.scope),
+            },
+          ),
+        ).catch((err) => {
+          console.error('[environments] fork tick failed', formatSafeError(err));
+        });
+      },
+      lockOpts,
+    ),
+  );
+
+  // ── Members (epic #672) ─────────────────────────────────────────────────
+  // Newsletter batches (resume after the creating request), segment-triggered
+  // sequence enrolment, due sequence steps and DKIM rotation. Leader-locked:
+  // every unit of work is also claimed with a row lease, so a second process
+  // could not double-send, but one runner keeps the per-minute budget honest.
+  const { runMembersTick, membersTickDeps } = await import('./modules/members/tick');
+  membersTask = cron.schedule(
+    '* * * * *',
+    leaderLockedCallback(
+      'members-tick',
+      55_000,
+      async () => {
+        await perDatabase('members', async (pass) =>
+          runMembersTick(
+            {
+              ...membersTickDeps(pass.db, process.env as unknown as Bindings, runtime.keys),
+              scope: await openSiteScope(tenantGate, 'write', rotatorDb, pass.scope),
+            },
+            { budgetMs: 50_000 },
+          ),
+        ).catch((err) => {
+          console.error('[members] tick failed', formatSafeError(err));
+        });
+      },
+      lockOpts,
+    ),
+  );
+
+  // ActivityPub (#724): publish item changes to the Fediverse and deliver
+  // signed activities. Leader-locked; deliveries are also claimed with a lease.
+  const { runActivityPubTick } = await import('./modules/activitypub/federation');
+  activityPubTask = cron.schedule(
+    '* * * * *',
+    leaderLockedCallback(
+      'activitypub-tick',
+      55_000,
+      async () => {
+        await perDatabase('activitypub', async (pass) =>
+          runActivityPubTick({
+            db: pass.db,
+            keys: runtime.keys,
+            budgetMs: 45_000,
+            scope: await openSiteScope(tenantGate, 'write', rotatorDb, pass.scope),
+          }),
+        ).catch((err) => {
+          console.error('[activitypub] tick failed', formatSafeError(err));
+        });
+      },
+      lockOpts,
+    ),
+  );
+
+  // ── Release manifest pull (#897) ────────────────────────────────────────
+  // Opt-in (LUMIBASE_RELEASE_MANIFEST_URL). Once at start, then a minute tick
+  // that pulls only when LUMIBASE_RELEASE_MANIFEST_REFRESH_S has passed since
+  // the last attempt by any replica — so an idle instance still picks up a
+  // new manifest without waiting for a request to evaluate flags. A failed
+  // pull keeps the accepted manifest; nothing here can turn a feature off.
+  const { releaseEnvFromRecord, runScheduledReleasePull } = await import('./modules/release-flags/service');
+  const releasePullDeps = () => ({
+    systemDb: rotatorDb,
+    env: releaseEnvFromRecord(process.env),
+    cache: runtime.cache,
+  });
+  if (releasePullDeps().env.LUMIBASE_RELEASE_MANIFEST_URL) {
+    // Not awaited: an unreachable release server must not delay the start
+    // (the fetch has its own 5 s timeout).
+    void runScheduledReleasePull(releasePullDeps()).then((result) => {
+      if (result.status === 'pulled') {
+        console.log('[release-flags] startup pull', JSON.stringify(result.outcome));
+      }
+    });
+    releasePullTask = cron.schedule(
+      '* * * * *',
+      leaderLockedCallback(
+        'release-manifest-pull',
+        50_000,
+        async () => {
+          await runScheduledReleasePull(releasePullDeps());
+        },
+        lockOpts,
+      ),
+    );
+  }
 
   const { runGoalDispatchTick } = await import('./services/goal-dispatch-service');
   const goalDispatchDeps = { db: rotatorDb, queue: runtime.queue, tenantGate };
@@ -796,10 +1039,14 @@ async function main() {
       'goal-dispatch',
       50_000,
       async () => {
-        await runGoalDispatchTick(goalDispatchDeps)
-          .then((summary) => {
-            if (summary.dispatched > 0 || summary.blocked > 0 || summary.completed > 0) {
-              console.log('[goal-dispatch] pass', JSON.stringify(summary));
+        await perDatabase('goal-dispatch', (pass) =>
+          runGoalDispatchTick({ ...goalDispatchDeps, db: pass.db, scope: pass.scope }),
+        )
+          .then((summaries) => {
+            for (const summary of summaries) {
+              if (summary.dispatched > 0 || summary.blocked > 0 || summary.completed > 0) {
+                console.log('[goal-dispatch] pass', JSON.stringify(summary));
+              }
             }
           })
           .catch((err) => {
@@ -825,7 +1072,9 @@ async function main() {
       'deployment-poll',
       25_000,
       async () => {
-        await sweepAllSites(deployPollerDeps).catch((err) => {
+        await perDatabase('deployment-poll', (pass) =>
+          sweepAllSites({ ...deployPollerDeps, db: pass.db, scope: pass.scope }),
+        ).catch((err) => {
           console.error('[deployment-poll] sweep failed', formatSafeError(err));
         });
       },
@@ -846,7 +1095,9 @@ async function main() {
       'flow-schedule',
       50_000,
       async () => {
-        await runDueScheduledFlows({ db: rotatorDb, queue: runtime.queue, tenantGate }).catch((err) => {
+        await perDatabase('flow-schedule', (pass) =>
+          runDueScheduledFlows({ db: pass.db, queue: runtime.queue, scope: pass.scope, tenantGate }),
+        ).catch((err) => {
           console.error('[flow-schedule] tick failed', formatSafeError(err));
         });
       },
@@ -900,6 +1151,8 @@ async function main() {
     retentionTask?.stop();
     revisionRetentionTask?.stop();
     uploadExpiryTask?.stop();
+    coeditRetentionTask?.stop();
+    accountFilterTask?.stop();
     videoSweepTask?.stop();
     malwareScanSweepTask?.stop();
     deploymentPollTask?.stop();
@@ -907,6 +1160,10 @@ async function main() {
     goalDispatchTask?.stop();
     importTask?.stop();
     localeJobTask?.stop();
+    environmentForkTask?.stop();
+    membersTask?.stop();
+    activityPubTask?.stop();
+    releasePullTask?.stop();
     extensionDevClient?.stop();
     if (runHttp) {
       pressureLimiter.stop();

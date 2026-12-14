@@ -117,6 +117,27 @@ export function applyDefaultCorsOrigin(env, publicUrl) {
   return publicUrl;
 }
 
+/** Same floor as `MIN_JWT_SECRET_LENGTH` in apps/cms/src/config/production.ts. */
+export const MIN_JWT_SECRET_LENGTH = 32;
+
+/**
+ * The server refuses a production start with a `JWT_SECRET` shorter than
+ * {@link MIN_JWT_SECRET_LENGTH} characters. Checked here as well so the
+ * container stops before migrations run, not after.
+ * @returns {string | undefined} the problem, or undefined when acceptable
+ */
+export function jwtSecretProblem(env) {
+  if (!isProduction(env)) return undefined;
+  const value = env.JWT_SECRET?.trim();
+  if (!value) return undefined; // reported as missing by missingProductionVars
+  if (value.length >= MIN_JWT_SECRET_LENGTH) return undefined;
+  return (
+    `JWT_SECRET must be at least ${MIN_JWT_SECRET_LENGTH} characters in production ` +
+    `(it is ${value.length}). Generate one with \`openssl rand -base64 48\`. ` +
+    'Replacing it signs every user out, because existing tokens stop verifying.'
+  );
+}
+
 /**
  * Why the server would reject `ENCRYPTION_KEY`, or `undefined` when it would
  * accept it (or is not in production, where the server does not check it).

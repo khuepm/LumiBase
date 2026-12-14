@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ShellServerSwitcher } from '@/components/shell-server-switcher';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useOnline, useOnReconnect } from '@/lib/online';
 import {
   shouldShowSetupStateError,
   useSetupStateQuery,
@@ -93,6 +95,14 @@ export function SetupStateGate({ children }: SetupStateGateProps) {
     if (query.isSuccess) setHasFailed(false);
   }, [query.isError, query.isSuccess]);
 
+  // One retry when the device regains its network (not a polling loop: a
+  // down backend still waits for "Try again").
+  const { refetch } = query;
+  const retryOnReconnect = useCallback(() => {
+    void refetch();
+  }, [refetch]);
+  useOnReconnect(retryOnReconnect, hasFailed || query.isError);
+
   // If the token query param appears later (e.g. user pastes a fresh URL),
   // pick it up so the prompt unblocks without a manual reload.
   useEffect(() => {
@@ -176,13 +186,15 @@ interface SetupRetryScreenProps {
 }
 
 function SetupRetryScreen({ onRetry, isRetrying = false }: SetupRetryScreenProps) {
+  const online = useOnline();
   return (
     <GateShell>
       <div role="alert" className="space-y-4">
-        <h1 className="text-lg font-semibold">Couldn’t reach the server</h1>
+        <h1 className="text-lg font-semibold">{online ? 'Couldn’t reach the server' : 'You’re offline'}</h1>
         <p className="text-sm text-muted-foreground">
-          We couldn’t check whether this instance has been set up yet. Make
-          sure the LumiBase backend is running, then try again.
+          {online
+            ? 'We couldn’t check whether this instance has been set up yet. Make sure the LumiBase backend is running, then try again.'
+            : 'This device has no network connection. Studio will reconnect on its own when the connection is back.'}
         </p>
         <button
           type="button"
@@ -199,6 +211,8 @@ function SetupRetryScreen({ onRetry, isRetrying = false }: SetupRetryScreenProps
           ) : null}
           {isRetrying ? 'Checking…' : 'Try again'}
         </button>
+        {/* Shell only: a wrong server must not be a dead end. */}
+        <ShellServerSwitcher className="border-t border-border pt-4" />
       </div>
     </GateShell>
   );

@@ -1,6 +1,9 @@
 import { CheckCircle2, LogIn, UserPlus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 
+import { getApiBaseUrl } from '@/lib/api-base';
+import { JoinSiteView } from './join-site-view';
+
 /**
  * Public "Accept invitation" page (`/accept-invite?token=…`).
  *
@@ -8,6 +11,9 @@ import { useState, type FormEvent } from 'react';
  * never sign in. The invite email links here; the page sets the first password
  * through `POST /api/v1/auth/accept-invite`, which activates the account, then
  * sends the invitee to the login screen (the response carries the admin path).
+ *
+ * `mode=join` is the consent link an existing account gets when a site invites
+ * it ({@link JoinSiteView}): no password, just a confirmation.
  */
 
 const INPUT_CLASS =
@@ -25,6 +31,11 @@ function readToken(): string {
   return new URLSearchParams(window.location.search).get('token') ?? '';
 }
 
+function readMode(): string | null {
+  if (typeof window === 'undefined') return null;
+  return new URLSearchParams(window.location.search).get('mode');
+}
+
 function errorMessage(body: unknown): string {
   const errors = (body as { errors?: AcceptInviteError[] } | null)?.errors;
   const first = Array.isArray(errors) ? errors[0] : undefined;
@@ -34,6 +45,20 @@ function errorMessage(body: unknown): string {
 
 export function AcceptInvitePage() {
   const [token] = useState(readToken);
+  const [mode] = useState(readMode);
+  if (token && mode === 'join') {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-muted/30 px-4 py-12">
+        <section className="w-full max-w-sm rounded-md border border-border bg-background p-6 shadow-sm">
+          <JoinSiteView token={token} />
+        </section>
+      </main>
+    );
+  }
+  return <SetPasswordView token={token} />;
+}
+
+function SetPasswordView({ token }: { token: string }) {
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [password, setPassword] = useState('');
@@ -51,7 +76,7 @@ export function AcceptInvitePage() {
     setStatus('submitting');
     setMessage(null);
     try {
-      const response = await fetch('/api/v1/auth/accept-invite', {
+      const response = await fetch(`${getApiBaseUrl()}/api/v1/auth/accept-invite`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({

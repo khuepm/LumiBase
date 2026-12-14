@@ -15,13 +15,37 @@
  * mode, alias-aware, so without that check an invite for `victim@corp.com`
  * handed the site role to whichever account claimed a matching address,
  * e.g. an SSO JIT account created from an IdP `email` claim nobody verified.
+ *
+ * Even a proven account is no longer bound on the inviter's word alone.
+ * Accounts are instance-global, so binding one let any site administrator put
+ * someone else's account into their own site. Only a pending invitation
+ * placeholder (nobody owns it yet; accepting proves the mailbox) and an
+ * account already in the site are bound here. Any other account comes back
+ * with `bound: false`: the caller emails its owner a join link
+ * (`services/auth/site-join`) and the membership is created when they accept.
+ * Such a result carries no profile fields of the account.
+ *
+ * A placeholder is bound only while it reaches nothing beyond the inviting
+ * site ({@link reachesBeyondSite}). One that another site already invited is
+ * someone else's pending invitation: binding it handed this site's invite
+ * email (and the site-editable template that renders the accept link) control
+ * of an account that, once activated, also opens the other site. It gets a
+ * join link like any other existing account.
+ *
+ * Every result carries `mailTo`, the address the account itself is stored
+ * under. Mail goes there, never to the address the inviter typed: under the
+ * `root` email-identity mode `a+x@corp.com` resolves to `a@corp.com`'s
+ * account, and a link sent to the typed alias reaches whoever holds that
+ * literal address at a provider that does not fold `+` tags.
  */
 
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { LEGACY_EXTERNAL_ID_ISSUER, userIdentities, userSites, users, type Database } from '@lumibase/database';
 
+import { reachesBeyondSite } from '../../services/auth/account-reach';
 import { emailLookup, isEmailIdentityConflict } from './service';
+import { poolColumn, poolForSiteRole } from '../../services/auth/identity-pool';
 
 export interface InvitedUser {
   readonly id: string;
@@ -32,7 +56,19 @@ export interface InvitedUser {
 }
 
 export type InviteResult =
-  | { readonly ok: true; readonly user: InvitedUser; readonly created: boolean }
+  | {
+      readonly ok: true;
+      readonly user: InvitedUser;
+      readonly created: boolean;
+      /**
+       * `false` when the address belongs to an existing account that is not in
+       * the site yet: nothing was bound, and the owner must accept a join link.
+       * `user` then holds only the id and the address the inviter typed.
+       */
+      readonly bound: boolean;
+      /** Stored address of the account: where any invite mail must go. */
+      readonly mailTo: string;
+    }
   /** The mailbox is already a member of this `strict` site under another alias. */
   | { readonly ok: false; readonly code: 'EMAIL_IDENTITY_CONFLICT' }
   /**
@@ -133,20 +169,67 @@ const publicColumns = {
   status: users.status,
 };
 
+export interface InviteInput {
+  readonly siteId: string;
+  readonly email: string;
+  readonly roleId?: string;
+  /**
+   * Cross-site reads for {@link reachesBeyondSite} (`systemDbFor(c)`).
+   * Without it a placeholder that is not in the site yet is never bound.
+   */
+  readonly systemDb?: Pick<Database, 'select'>;
+}
+
 async function attempt(
   db: Database,
-  input: { siteId: string; email: string; roleId?: string },
-): Promise<{ user: InvitedUser; created: boolean }> {
-  const { where } = await emailLookup(db, input.email);
+  input: InviteInput,
+): Promise<{ user: InvitedUser; created: boolean; bound: boolean; mailTo: string }> {
+  // Identity pool of the invitee (#1202): a Studio role is staff (default
+  // pool); a non-Studio role on a site with its own pool is an end user.
+  const poolId = await poolForSiteRole(db, input.siteId, input.roleId);
+  const { where } = await emailLookup(db, input.email, poolId);
   return db.transaction(async (tx) => {
-    const [existing] = await tx.select(publicColumns).from(users).where(where).limit(1);
+    const [existing] = await tx
+      .select({ ...publicColumns, externalId: users.externalId, hasPassword: sql<boolean>`${users.passwordHash} IS NOT NULL` })
+      .from(users)
+      .where(where)
+      .limit(1);
     if (existing && !(await isInviteBindable(tx, existing.id))) throw new InviteeEmailUnverified();
-    let user = existing;
+    if (existing) {
+      const [member] = await tx
+        .select({ userId: userSites.userId })
+        .from(userSites)
+        .where(and(eq(userSites.userId, existing.id), eq(userSites.siteId, input.siteId)))
+        .limit(1);
+      const bindable =
+        member !== undefined ||
+        (isPendingInvitePlaceholder(existing) &&
+          input.systemDb !== undefined &&
+          !(await reachesBeyondSite(input.systemDb, existing.id, input.siteId)));
+      if (!bindable) {
+        // Someone else's account: consent first. Echo only what the inviter
+        // already knows, never the owner's profile.
+        return {
+          user: { id: existing.id, email: input.email, firstName: null, lastName: null, status: 'invited' },
+          created: false,
+          bound: false,
+          mailTo: existing.email,
+        };
+      }
+    }
+    let user: InvitedUser | undefined = existing
+      ? { id: existing.id, email: existing.email, firstName: existing.firstName, lastName: existing.lastName, status: existing.status }
+      : undefined;
     let created = false;
     if (!user) {
       [user] = await tx
         .insert(users)
-        .values({ email: input.email, externalId: `${INVITE_PLACEHOLDER_PREFIX}${nanoid()}`, status: 'invited' })
+        .values({
+          email: input.email,
+          externalId: `${INVITE_PLACEHOLDER_PREFIX}${nanoid()}`,
+          status: 'invited',
+          ...poolColumn(poolId),
+        })
         .returning(publicColumns);
       created = true;
     }
@@ -157,18 +240,15 @@ async function attempt(
       .insert(userSites)
       .values({ userId: user.id, siteId: input.siteId, roleId: input.roleId })
       .onConflictDoNothing({ target: [userSites.userId, userSites.siteId] });
-    return { user, created };
+    return { user, created, bound: true, mailTo: user.email };
   });
 }
 
-export async function inviteUserToSite(
-  db: Database,
-  input: { siteId: string; email: string; roleId?: string },
-): Promise<InviteResult> {
+export async function inviteUserToSite(db: Database, input: InviteInput): Promise<InviteResult> {
   for (let tries = 0; ; tries += 1) {
     try {
-      const { user, created } = await attempt(db, input);
-      return { ok: true, user, created };
+      const { user, created, bound, mailTo } = await attempt(db, input);
+      return { ok: true, user, created, bound, mailTo };
     } catch (err) {
       if (err instanceof InviteeEmailUnverified) return { ok: false, code: 'INVITEE_EMAIL_UNVERIFIED' };
       if (!isEmailIdentityConflict(err)) throw err;

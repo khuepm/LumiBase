@@ -1,11 +1,12 @@
 import type { Context } from 'hono';
 import { isTenantMode, type TenantMode, type TenantRef, type TenantState } from '@lumibase/contracts/platform';
-import type { Database } from '@lumibase/database';
+import { sites, type Database } from '@lumibase/database';
 import type { RuntimeContext } from '@lumibase/runtime';
 import type { AppEnv } from '../env';
 import { siteOrganizationId } from '../services/domains/site-organization-cache';
 import { activeTenantState } from './defaults';
 import { isPlatformSeamRegistered, platform } from './registry';
+import { siteScopeWhere, type SiteScope } from './site-scope';
 import { backgroundSeamContext, reportSeamFailure, seamContextFor, tenantRefFor } from './request';
 import type { CmsSeamContext } from './types';
 
@@ -278,6 +279,37 @@ export async function batchForOpenSites<T extends { siteId: string }>(
     if (closed.size === before) return rows;
   }
   return rows.filter((row) => !closed.has(row.siteId));
+}
+
+/**
+ * `scope` without the sites that are not accepting `kind` work, for a tick
+ * that already honours a {@link SiteScope} (#1110) but picks its rows inside
+ * its own modules — newsletters, sequences, ActivityPub, environment forks.
+ * Narrowing the scope keeps every one of those queries unchanged.
+ *
+ * Without a gate this returns `scope` itself, without a lookup. With one, the
+ * candidate sites are the `include` list when there is one, else the rows of
+ * `controlDb`'s site table inside `scope` (one query per pass), and each is
+ * asked about once.
+ */
+export async function openSiteScope(
+  gate: SiteWorkGate | undefined,
+  kind: SiteWorkKind,
+  controlDb: Database,
+  scope: SiteScope | undefined,
+): Promise<SiteScope | undefined> {
+  if (!gate || gate === UNGATED) return scope;
+  const candidates = scope && 'include' in scope
+    ? [...scope.include]
+    : (await controlDb.select({ id: sites.id }).from(sites).where(siteScopeWhere(sites.id, scope))).map((row) => row.id);
+  const open = sitePass(gate, kind);
+  const closed: string[] = [];
+  for (const siteId of candidates) {
+    if (!(await open(siteId))) closed.push(siteId);
+  }
+  if (closed.length === 0) return scope;
+  if (scope && 'include' in scope) return { include: scope.include.filter((siteId) => !closed.includes(siteId)) };
+  return { exclude: [...(scope?.exclude ?? []), ...closed] };
 }
 
 /**

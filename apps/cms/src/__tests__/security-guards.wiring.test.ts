@@ -122,7 +122,19 @@ describe('security guard wiring — withAuth bypass list (middleware/auth.ts)', 
   });
 
   it('pins the session-token audience so single-purpose tokens cannot be replayed', () => {
-    expect(source).toMatch(/audience:\s*\[TOKEN_AUDIENCE\.studio,\s*TOKEN_AUDIENCE\.frontend\]/);
+    expect(source).toMatch(/await verifySessionToken\(bearerToken,/);
+    const verifier = read('services/auth/session-token.ts');
+    expect(verifier).toMatch(
+      /SESSION_AUDIENCES = \[TOKEN_AUDIENCE\.studio,\s*TOKEN_AUDIENCE\.frontend\]/,
+    );
+    // Every branch (ES256 by kid, HS256) pins both the audience and the algorithm.
+    const calls = verifier.split('await jwtVerify(').slice(1);
+    expect(calls).toHaveLength(2);
+    for (const call of calls) {
+      const args = call.slice(0, call.indexOf('});') + 1 || undefined);
+      expect(args).toMatch(/audience: SESSION_AUDIENCES/);
+      expect(args).toMatch(/algorithms: \[/);
+    }
   });
 });
 

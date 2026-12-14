@@ -22,19 +22,40 @@
 // import, it belongs in a subpath, not in this file. `import type` is fine —
 // types are erased.
 export * from './interfaces';
-export { createCloudflareRuntime, createCloudflareKeyProvider } from './adapters/cloudflare';
-export { CloudflareRealtimeProvider, CloudflareEdgeCacheProvider, CloudflareCacheProvider } from './adapters/cloudflare';
+export {
+  createCloudflareRuntime,
+  createCloudflareKeyProvider,
+  createCloudflareSigningKeyProvider,
+} from './adapters/cloudflare';
+export {
+  CloudflareRealtimeProvider,
+  CloudflareEdgeCacheProvider,
+  CloudflareCacheProvider,
+  CloudflareMembershipFilter,
+} from './adapters/cloudflare';
 export {
   EnvKeyProvider,
   collectKeys,
   resolveActiveKeyId,
 } from './adapters/shared-keys';
+export {
+  EnvSigningKeyProvider,
+  SIGNING_ACTIVE_ID_VAR,
+  SIGNING_KEY_PREFIX,
+  parseSigningKey,
+} from './adapters/shared-signing-keys';
 // Worker-safe: `scoped-sql` imports `postgres` as a type only.
 export { createSiteScopedSql, isSiteScopedSql, scopedSiteIdOf, unscopedSqlOf, SITE_SCOPED_SQL } from './scoped-sql';
 export { MemoryCacheProvider } from './memory-cache';
 export { MemoryRateLimiter } from './memory-rate-limiter';
 export { RedisRateLimiter } from './adapters/redis-rate-limiter';
-export { CacheBackedRateLimiter } from './adapters/cache-rate-limiter';
+export {
+  CacheBackedRateLimiter,
+  rateLimiterFallbackStatus,
+  resetRateLimiterFallbackStatus,
+  type RateLimiterFallbackStatus,
+} from './adapters/cache-rate-limiter';
+export { bitPosition, bloomParameters, hashMember, popcount } from './bloom';
 export { createNegativeCache, createSwrCache, withProcessCache } from './cache-helpers';
 export type {
   NegativeCache,

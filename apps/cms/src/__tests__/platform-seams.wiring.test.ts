@@ -116,7 +116,20 @@ describe('platform seams — site → organization cache invalidation', () => {
         return /\.delete\(sites\)/.test(code) || /update\(sites\)\s*\.set\(\{[^}]*organizationId/.test(code);
       })
       .map((file) => relative(srcRoot, file));
-    expect(writers).toEqual([join('services', 'organization-operations.ts')]);
+    expect(writers.sort()).toEqual([
+      join('services', 'environments', 'environment-service.ts'),
+      join('services', 'organization-operations.ts'),
+    ]);
+  });
+
+  it('deleting a Content Environment invalidates the child site after the delete (#853)', () => {
+    const source = read('services/environments/environment-service.ts');
+    const start = source.indexOf('async delete(key: string)');
+    expect(start).toBeGreaterThan(-1);
+    const body = source.slice(start, source.indexOf('\n  }\n', start));
+    const del = body.indexOf('.delete(sites)');
+    expect(del).toBeGreaterThan(-1);
+    expect(body.indexOf('invalidateSiteOrganization(', del)).toBeGreaterThan(del);
   });
 });
 
@@ -137,11 +150,12 @@ describe('platform seams — package entry points', () => {
     }
   });
 
-  it('the Workers entry still exports the handler and both Durable Objects', () => {
+  it('the Workers entry still exports the handler and every Durable Object', () => {
     const entry = read('cloudflare.ts');
     expect(entry).toMatch(/export default Sentry\.withSentry\(/);
     expect(entry).toContain("export { SiteRoom } from './realtime/site-room';");
     expect(entry).toContain("export { PageviewCounter } from './pageviews/counter-do';");
+    expect(entry).toContain("export { MembershipFilter } from './membership-filter/filter-do';");
   });
 
   it('the contracts package exports the seam contracts', () => {
@@ -205,6 +219,9 @@ describe('platform seams — tenant state mounts (index.ts)', () => {
     "app.use('/api/v1/pageviews/:site_id/hit', withPublicTenantState(pathParamSiteId('site_id'), 'read'));": 'read',
     "app.use('/api/v1/commerce-webhooks/:site_id/:provider', withPublicTenantState(pathParamSiteId('site_id'), 'write'));": 'write',
     "app.use('/api/v1/experiment-events/:site_id', withPublicTenantState(pathParamSiteId('site_id'), 'read'));": 'read',
+    "app.use('/.well-known/webfinger', withPublicTenantState(hostSiteId, 'read'));": 'read',
+    "app.use('/.well-known/webfinger/*', withPublicTenantState(hostSiteId, 'read'));": 'read',
+    "app.use('/api/ap/*', withPublicTenantState(hostSiteId, readOrWriteByMethod));": 'read (GET) / write (POST)',
   };
   /** Public surfaces gated inside their router or handler, where the site is learned. */
   const GATED_IN_HANDLER: Record<string, string[]> = {
@@ -233,6 +250,14 @@ describe('platform seams — tenant state mounts (index.ts)', () => {
     "app.route('/scim/v2', scimRouter);",
     "app.route('/api/v1/email', emailPublicRouter);",
     "app.route('/.well-known/oauth-protected-resource', protectedResourceRouter);",
+    // Member mail links: a recipient's one-click unsubscribe (RFC 8058) must
+    // work in every mode, like the CAN-SPAM route above; open and click only
+    // record what was already sent.
+    "app.route('/api/v1/portal/email', memberEmailPublicRouter);",
+    // Pages only: their script calls `/api/v1/auth/*`, which every mode serves.
+    "app.route('/api/v1/hosted-auth', hostedAuthRouter);",
+    // Instance-level public keys: no tenant, no database.
+    "app.route('/.well-known/jwks.json', jwksRouter);",
   ];
 
   it('every public mount is gated with its kind, or listed as ungated', () => {
@@ -248,7 +273,7 @@ describe('platform seams — tenant state mounts (index.ts)', () => {
     const gatedPrefixes = [
       '/api/v1/deliver', '/api/v1/chat-agent', '/api/v1/integrations/git', '/api/v1/pageviews',
       '/api/v1/commerce-webhooks', '/api/v1/experiment-events', '/api/v1/deployments/webhook',
-      '/api/v1/video', '/api/v1/shares',
+      '/api/v1/video', '/api/v1/shares', '/.well-known/webfinger', '/api/ap',
     ];
     const ungatedPrefixes = UNGATED_PUBLIC.map((mount) => /'([^']+)'/.exec(mount)![1]!);
     const unclassified = publicRoutes.filter(
@@ -363,6 +388,8 @@ describe('platform seams — tenant state gate on background work', () => {
     'video-sweep': 'settles pipeline state of assets that already exist',
     'malware-scan-sweep': 'a security control; pending files are scanned in every mode',
     'upload-expiry': 'releases storage held by abandoned uploads',
+    'coedit-retention': 'prunes co-editing update history past its retention; nothing a tenant sees changes',
+    'account-filter': 'rebuilds an instance-level account-existence filter; acts for no site',
   };
 
   it('every Workers cron sweep is gated or listed as running in every mode', async () => {
@@ -381,11 +408,21 @@ describe('platform seams — tenant state gate on background work', () => {
       expect(workerCall, `${tag}: cloudflare-cron-parity.ts`).toBe(true);
       // Docker passes either an inline object or a deps constant that carries it.
       const inline = new RegExp(`\\b${fn}\\(\\{[^;]*\\btenantGate\\b[^;]*\\}\\)`).test(code(serve));
-      const viaDeps = [...code(serve).matchAll(new RegExp(`\\b${fn}\\((\\w+)\\)`, 'g'))].some((m) =>
+      const viaDeps = [...code(serve).matchAll(new RegExp(`\\b${fn}\\((?:\\{ \\.\\.\\.)?(\\w+)\\b`, 'g'))].some((m) =>
         new RegExp(`const ${m[1]} = \\{[^;]*\\btenantGate\\b[^;]*\\};`).test(serve));
       const viaRegistration = fn === 'runCdcDispatchSweep'
         && /registerCdcDispatchWorker\(\{\s*queue: runtime\.queue,\s*tenantGate,/.test(serve);
       expect(inline || viaDeps || viaRegistration, `${tag}: serve.ts`).toBe(true);
+    }
+  });
+
+  it('the 2.5.0 ticks run on the pass scope narrowed to sites accepting writes, on both entry points', () => {
+    for (const [source, controlDb] of [[serve, 'rotatorDb'], [worker, 'db']] as const) {
+      const narrowed = `scope: await openSiteScope(tenantGate, 'write', ${controlDb}, pass.scope)`;
+      for (const fn of ['runEnvironmentForkTick', 'runMembersTick', 'runActivityPubTick']) {
+        const call = new RegExp(`\\b${fn}\\([\\s\\S]*?\\n\\s*\\)`).exec(source)?.[0] ?? '';
+        expect(call, fn).toContain(narrowed);
+      }
     }
   });
 

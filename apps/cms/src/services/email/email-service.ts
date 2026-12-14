@@ -5,7 +5,8 @@
  * and resolves the right transport for the runtime, mirroring the decision
  * tree the security-only `EmailChannelFactory.fromEnv` used before:
  *
- *   1. `LUMIBASE_RUNTIME === 'cloudflare'` → MailChannels HTTP transport.
+ *   1. `LUMIBASE_RUNTIME === 'cloudflare'` → the Cloudflare Email Sending
+ *      `send_email` binding (`EMAIL`) when bound, else MailChannels HTTP.
  *   2. otherwise → SMTP via `LUMIBASE_SMTP_URL` (nodemailer); `null` if unset.
  *
  * `fromEnv` returns `null` in degraded mode (no transport available on this
@@ -23,8 +24,9 @@ import { USAGE_KINDS } from '@lumibase/contracts/platform';
 import { recordUsage } from '../../platform/usage';
 import type { DeliveryResult } from '../../modules/notifications/types';
 import {
-  MailchannelsTransport,
+  cloudflareRuntimeTransport,
   NodemailerTransport,
+  type DkimSigningKey,
   type EmailMessage,
   type EmailTransport,
 } from './transport';
@@ -44,6 +46,10 @@ export interface OutboundEmail {
   readonly subject: string;
   readonly html?: string;
   readonly text?: string;
+  /** Extra headers, e.g. RFC 8058 `List-Unsubscribe` + `List-Unsubscribe-Post`. */
+  readonly headers?: Readonly<Record<string, string>>;
+  /** DKIM key of a verified custom sending domain. */
+  readonly dkim?: DkimSigningKey;
 }
 
 export class EmailService {
@@ -71,6 +77,8 @@ export class EmailService {
       subject: email.subject,
       html: email.html,
       text: email.text,
+      ...(email.headers ? { headers: email.headers } : {}),
+      ...(email.dkim ? { dkim: email.dkim } : {}),
     };
     const result = await this.transport.send(message);
     if (result.ok) {
@@ -102,7 +110,7 @@ export class EmailService {
     const runtime = readStringEnv(env, 'LUMIBASE_RUNTIME') ?? 'docker';
 
     if (runtime === 'cloudflare') {
-      return new EmailService(new MailchannelsTransport(), { from, replyTo });
+      return new EmailService(cloudflareRuntimeTransport(env), { from, replyTo });
     }
 
     const smtpUrl = readStringEnv(env, 'LUMIBASE_SMTP_URL');

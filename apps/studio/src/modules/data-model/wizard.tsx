@@ -1,6 +1,8 @@
+import type { CollectionResource } from '@lumibase/sdk';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
+import { IconPicker } from '@/components/icon-picker';
 import { getApiClient } from '@/lib/api';
 
 type Step = 1 | 2 | 3 | 4 | 5;
@@ -37,12 +39,43 @@ const STORAGE_MODE_INFO: Record<StorageMode, { badge: string; text: string }> = 
   },
 };
 
+/** Data Model → New collection: the wizard as a page of its own. */
 export function CollectionWizardPage() {
+  const navigate = useNavigate();
+  return (
+    <div className="mx-auto max-w-2xl">
+      <CollectionWizard
+        onCreated={(collection) =>
+          navigate({ to: '/data-model/$name', params: { name: collection.name } })
+        }
+        onCancel={() => navigate({ to: '/data-model' })}
+      />
+    </div>
+  );
+}
+
+/**
+ * The create-collection steps, without a page around them. The host decides
+ * what follows: the page above navigates, `CreateCollectionPanel` hands the new
+ * collection back to the screen that needed one.
+ */
+export function CollectionWizard({
+  onCreated,
+  onCancel,
+  headingLevel: Heading = 'h1',
+  headingId,
+}: {
+  onCreated: (collection: CollectionResource) => void;
+  onCancel: () => void;
+  headingLevel?: 'h1' | 'h2';
+  headingId?: string;
+}) {
   const [step, setStep] = useState<Step>(1);
   const [name, setName] = useState('');
   const [label, setLabel] = useState('');
   const [pluralLabel, setPluralLabel] = useState('');
   const [icon, setIcon] = useState('');
+  const iconLabelId = useId();
   const [color, setColor] = useState('');
   const [hidden, setHidden] = useState(false);
   const [singleton, setSingleton] = useState(false);
@@ -57,7 +90,6 @@ export function CollectionWizardPage() {
   const [auditFields, setAuditFields] = useState(true);
   const [permissionDefault, setPermissionDefault] = useState<PermissionDefault>('inherit');
 
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const client = getApiClient();
   const storageWarning =
@@ -123,7 +155,7 @@ export function CollectionWizardPage() {
     },
     onSuccess: (collection) => {
       queryClient.invalidateQueries({ queryKey: ['collections'] });
-      navigate({ to: '/data-model/$name', params: { name: collection.name } });
+      onCreated(collection);
     },
   });
 
@@ -131,9 +163,9 @@ export function CollectionWizardPage() {
   const canNext = step === 1 ? nameValid : step === 2 ? !storageWarning : true;
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6">
+    <div className="space-y-6">
       <header>
-        <h1 className="text-2xl font-semibold">New collection</h1>
+        <Heading id={headingId} className="text-2xl font-semibold">New collection</Heading>
         <p className="text-sm text-muted-foreground">
           Step {step} of 5 — {STEPS.find((s) => s.id === step)?.label.toLowerCase()}
         </p>
@@ -190,15 +222,10 @@ export function CollectionWizardPage() {
           </label>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <label className="block">
-              <span className="mb-1 block text-sm font-medium">Icon</span>
-              <input
-                value={icon}
-                onChange={(e) => setIcon(e.target.value)}
-                placeholder="newspaper"
-                className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-              />
-            </label>
+            <div className="block">
+              <span id={iconLabelId} className="mb-1 block text-sm font-medium">Icon</span>
+              <IconPicker value={icon} onChange={setIcon} aria-labelledby={iconLabelId} />
+            </div>
             <label className="block">
               <span className="mb-1 block text-sm font-medium">Color</span>
               <input
@@ -387,7 +414,7 @@ export function CollectionWizardPage() {
       <div className="flex justify-between">
         <button
           type="button"
-          onClick={() => (step > 1 ? setStep((step - 1) as Step) : navigate({ to: '/data-model' }))}
+          onClick={() => (step > 1 ? setStep((step - 1) as Step) : onCancel())}
           className="rounded-md border px-4 py-2 text-sm"
         >
           {step === 1 ? 'Cancel' : 'Back'}

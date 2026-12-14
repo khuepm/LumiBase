@@ -13,6 +13,7 @@ import { migrationJournal, pendingMigrations, schema as dbSchema, sites, userSit
 import { createSiteScopedSql } from '@lumibase/runtime';
 import { count, eq, is } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
+import { OPTIONAL_EXTENSION_TABLES } from '@lumibase/database';
 import { PgTable, getTableConfig } from 'drizzle-orm/pg-core';
 import type { Context } from 'hono';
 import { DbRlsConfigError, resolveDbRlsMode, type DbRlsMode } from '../../config/db-rls';
@@ -114,7 +115,8 @@ export async function schemaDrift(sql: Sql): Promise<SchemaDrift> {
   for (const [table, cols] of expectedColumns()) {
     const have = actual.get(table);
     if (!have) {
-      drift.missingTables.push(table);
+      // Created only where its extension exists (pgvector, migration 0076).
+      if (!OPTIONAL_EXTENSION_TABLES.includes(table)) drift.missingTables.push(table);
       continue;
     }
     const missing = cols.filter((col) => !have.has(col));

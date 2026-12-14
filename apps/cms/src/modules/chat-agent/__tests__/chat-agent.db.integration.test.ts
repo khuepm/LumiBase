@@ -1,3 +1,4 @@
+import { MemoryCacheProvider } from '@lumibase/runtime';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import { and, eq, sql } from 'drizzle-orm';
@@ -78,7 +79,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#711 chat agent — DB integration', () =
     const hono = new Hono<AppEnv>();
     hono.use('*', async (c, next) => {
       c.set('db', db);
-      c.set('runtime', {} as never);
+      c.set('runtime', { cache: new MemoryCacheProvider() } as never);
       if (c.req.path.startsWith('/api/v1/chat-agent/integrations')) {
         c.set('siteId', siteId);
         c.set('auth', auth);

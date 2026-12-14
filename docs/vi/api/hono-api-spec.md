@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 70
-lastUpdated: 2026-12-03T22:14:53.674Z
+version: 91
+lastUpdated: 2026-12-14T15:13:42.159Z
 sourceLang: en
 translatedFrom: en
-sourceHash: c253b5e093017c7a
+sourceHash: d443644d485a80f1
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T22:14:53.674Z
-codeVerifiedHash: c253b5e093017c7a
-codeVerifiedClaims: 768
+codeVerified: 2026-12-14T15:13:42.159Z
+codeVerifiedHash: d443644d485a80f1
+codeVerifiedClaims: 902
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -82,6 +82,8 @@ Phản hồi lỗi:
 | `LAST_OWNER` | 409 | Phải giữ ít nhất một owner |
 | `REQUESTER_REVOKED` | 409 | Bên yêu cầu không còn quyền organization hiện tại |
 | `APPROVAL_ALREADY_DECIDED` | 409 | Quyết định phê duyệt trái ngược đã được commit |
+| `POOLED_ACCOUNT_STUDIO_ROLE` | 409 | Tài khoản thuộc identity pool của một site không thể giữ role có quyền Studio (#1202) |
+| `SITE_HAS_END_USERS` | 409 | Site đã có người dùng cuối ở pool mặc định nên không thể gán identity pool (`members` = số lượng) (#1202) |
 
 > **Tín hiệu Deprecation.** Một điểm cuối sắp ngưng hoạt động sẽ trả về các header response IETF `Deprecation` và `Sunset` (RFC 8594) cộng với `Link rel="deprecation"` dẫn tới changelog. Phía client nên log các header này và chuyển đổi trước ngày `Sunset`. Xem `docs/en/security/owasp-api-top-10-audit.md` (API9).
 
@@ -153,7 +155,7 @@ GET /api/v1/items/articles?filter[status][_eq]=published&filter[views][_gte]=100
 
 - Lồng nhau ánh xạ trực tiếp: `filter[field][_op]=value`.
 - Giá trị được ép kiểu: `true`/`false` → boolean, `null` → null, số nguyên/thập phân sạch → number (chuỗi có số 0 ở đầu như `007` giữ nguyên chuỗi), mọi thứ khác → string.
-- Toán tử mảng (`_in`, `_nin`, `_between`) chấp nhận các giá trị phân cách bằng dấu phẩy: `filter[status][_in]=published,scheduled`.
+- Toán tử mảng (`_in`, `_nin`, `_between`) chấp nhận các giá trị phân cách bằng dấu phẩy: `filter[status][_in]=published,scheduled`. Một danh sách `_in` / `_nin` chứa tối đa 1000 giá trị; dài hơn thì bị từ chối với `400 INVALID_FILTER`.
 - Các nhóm logic dùng chỉ số phân đoạn: `filter[_and][0][status][_eq]=published`.
 
 **2. Dạng JSON (JSON form)** — tốt hơn cho các bộ lọc phức tạp/lập trình và SDK:
@@ -174,19 +176,27 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `POST` | `/api/v1/auth/register` | public | Đăng ký subscriber tự phục vụ (generic 202, chống liệt kê tài khoản, giới hạn tốc độ) |
 | `POST` | `/api/v1/auth/verify-email` | public | Kích hoạt tài khoản tự phục vụ từ token gửi qua email |
 | `POST` | `/api/v1/auth/resend-verification` | public | Gửi lại email kích hoạt (generic 202, giới hạn tốc độ) |
-| `POST` | `/api/v1/auth/forgot-password` | public | Gửi email link đặt lại mật khẩu (generic 202, giới hạn tốc độ) |
-| `POST` | `/api/v1/auth/reset-password` | public | Sử dụng token đặt lại, thiết lập mật khẩu mới, thu hồi các refresh token |
+| `POST` | `/api/v1/auth/forgot-password` | public | Gửi email link đặt lại mật khẩu cho tài khoản có quyền truy cập site này (generic 202, giới hạn tốc độ) |
+| `POST` | `/api/v1/auth/reset-password` | public | Sử dụng token đặt lại, thiết lập mật khẩu mới, thu hồi các refresh token trên mọi site |
 | `POST` | `/api/v1/auth/accept-invite` | public | Đặt mật khẩu đầu tiên cho đồng đội được mời từ link trong email mời và kích hoạt tài khoản (dùng một lần) |
+| `POST` | `/api/v1/auth/site-invite` | public | Xem trước hoặc chấp nhận link tham gia mà một tài khoản đã có nhận được khi một site mời nó; chỉ `accept` mới thêm membership |
 | `POST` | `/api/v1/auth/refresh` | public | Xoay vòng (rotate) refresh token (cookie hoặc body) → access JWT mới + refresh token mới |
 | `POST` | `/api/v1/auth/logout` | public | Thu hồi họ (family) refresh token được xuất trình + xóa cookie |
-| `POST` | `/api/v1/auth/verify-totp` | public | Chặng thứ hai của login Studio hai bước — đổi MFA challenge token + TOTP code (hoặc recovery code) lấy một session |
+| `GET` | `/.well-known/jwks.json` | public | Khoá công khai (JWK Set) để kiểm token phiên ES256; `404` khi chưa cấu hình khoá ký — xem [Khoá ký token](../operations/token-signing-keys.md) |
+| `POST` | `/api/v1/auth/verify-totp` | public | Chặng thứ hai của login hai bước (Studio, hoặc `frontend` trên site đã bật `auth.frontendMfa`) — đổi MFA challenge token + TOTP code (hoặc recovery code) lấy một session |
+| `POST` | `/api/v1/auth/email-otp/send` | public | Gửi mã sáu chữ số qua email cho challenge `frontend` có `methods` chứa `email_otp` → `202` |
+| `POST` | `/api/v1/auth/verify-email-otp` | public | Hoàn tất challenge `frontend` bằng mã đã gửi (tiêu challenge) → session, `amr: ["pwd","otp"]` |
+| `POST` | `/api/v1/auth/otp/request` | public | Mã đăng nhập không mật khẩu cho realm frontend (`auth.frontendMfa.passwordless`); `202` chung |
+| `POST` | `/api/v1/auth/otp/verify` | public | Đổi mã không mật khẩu → session `frontend`, `amr: ["email_otp"]` |
+| `POST` | `/api/v1/auth/magic-link/request` | public | Gửi link đăng nhập dùng một lần tới `redirectUrl` (một trong các `auth.frontendMfa.origins` của site); `202` chung |
+| `POST` | `/api/v1/auth/magic-link/verify` | public | Đổi token của link → session `frontend`, `amr: ["email_link"]` |
 | `GET` | `/api/v1/auth/me` | bearer | Lấy thông tin người dùng hiện tại |
 | `GET` | `/api/v1/me/tfa` | bearer | Trạng thái enroll TOTP (`{ enabled, enrolledAt, recoveryCodesRemaining }`) |
 | `POST` | `/api/v1/me/tfa/setup` | bearer | Bắt đầu enroll (step-up mật khẩu) → `secret` + `otpauthUrl` dùng một lần |
 | `POST` | `/api/v1/me/tfa/confirm` | bearer | Xác nhận enroll bằng một code sống → recovery code dùng-một-lần + `session` (cặp token đã xác minh 2FA, chỉ với yếu tố đầu tiên) |
 | `POST` | `/api/v1/me/tfa/recovery-codes` | bearer | Tạo lại recovery code (mật khẩu + TOTP code) |
 | `DELETE` | `/api/v1/me/tfa` | bearer | Tắt TOTP (mật khẩu + một TOTP code hoặc một recovery code); thu hồi session và tăng `tokenVersion` |
-| `POST` | `/api/v1/auth/passkey/options` | public | Options xác thực passkey: có `challengeToken` = yếu tố thứ hai, không có = đăng nhập staff không mật khẩu → `{ ceremonyId, options }` |
+| `POST` | `/api/v1/auth/passkey/options` | public | Options xác thực passkey: có `challengeToken` = yếu tố thứ hai, không có = đăng nhập staff không mật khẩu, có `realm: "frontend"` = đăng nhập không mật khẩu vào frontend của site này → `{ ceremonyId, options }` |
 | `POST` | `/api/v1/auth/passkey/verify` | public | Hoàn tất nghi thức passkey → cùng payload session với login (`amr` chứa `webauthn`, `tfaVerified`) |
 | `GET` | `/api/v1/me/passkeys` | bearer | Các passkey của người gọi + `recoveryCodesRemaining`, `totpEnabled`, `available` |
 | `POST` | `/api/v1/me/passkeys/registration-options` | bearer | Bắt đầu đăng ký passkey (step-up mật khẩu) → `{ ceremonyId, options }` |
@@ -194,10 +204,11 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `PATCH` | `/api/v1/me/passkeys/:id` | bearer | Đổi tên passkey |
 | `DELETE` | `/api/v1/me/passkeys/:id` | bearer | Xóa passkey (mật khẩu); yếu tố thứ hai cuối cùng sẽ thu hồi session và tăng `tokenVersion` |
 | `POST` | `/api/v1/me/passkeys/recovery-codes` | bearer | Tạo lại recovery code (mật khẩu + phiên mở bằng passkey) |
-| `POST` | `/api/v1/me/change-password` | bearer | Xác nhận mật khẩu hiện tại, đặt hash mới, thu hồi refresh token + tăng `tokenVersion` |
+| `POST` | `/api/v1/me/change-password` | bearer | Xác nhận mật khẩu hiện tại, đặt hash mới, thu hồi refresh token trên mọi site + tăng `tokenVersion` |
 | `GET` | `/api/v1/me/sessions` | bearer | Liệt kê các phiên hoạt động của người gọi (live refresh tokens, đã ẩn thông tin nhạy cảm) |
 | `DELETE` | `/api/v1/me/sessions/:id` | bearer | Thu hồi một phiên làm việc của người gọi |
 | `DELETE` | `/api/v1/me/sessions` | bearer | Thu hồi tất cả các phiên làm việc của người gọi; `?scope=others` giữ lại phiên hiện tại |
+| `GET` | `/api/v1/me/metadata` | bearer | `publicMetadata` của người gọi trên site này |
 | `GET` | `/api/v1/me/security-history` | bearer | Các sự kiện bảo mật của chính người gọi (đăng nhập, thiết bị mới, đổi mật khẩu/MFA, thu hồi phiên), đã che bớt; `?cursor=&limit=&scope=site\|account` — xem [Lịch sử bảo mật](../security/security-history.md) |
 | `GET` | `/api/v1/me/security-history/export` | bearer | Tải về cùng lịch sử đó; `?format=json\|csv&scope=` (tối đa 5.000 dòng, 10 lần xuất / 15 phút) |
 | `GET` | `/api/v1/auth/social/providers` | public | Các provider đăng nhập mạng xã hội đang bật cho site |
@@ -267,6 +278,12 @@ production đòi `ENCRYPTION_KEY`; recovery code được lưu dưới dạng ha
 Đặt `LUMIBASE_TOTP_ISSUER` để điều khiển nhãn hiện trong app authenticator (mặc
 định `LumiBase`).
 
+`confirm` từ chối bằng `400 INVALID_CODE` (mã sai, thử lại với cùng secret),
+`410 SETUP_EXPIRED` (không có setup nào đang chờ), `409 SETUP_SUPERSEDED`
+(secret thuộc về một lần setup đã được bắt đầu lại sau đó) hoặc
+`409 TFA_ALREADY_ENABLED` (đã xác nhận rồi, ví dụ bởi một request song song
+hoặc gửi lại).
+
 Tình trạng khoá được báo tường minh chứ không phải `500`: `setup` trả
 `503 ENCRYPTION_NOT_CONFIGURED` khi deployment không có khoá active nào, còn
 verify / regenerate trả `409 TFA_KEY_UNAVAILABLE` khi khoá đã bọc chính seed đó
@@ -281,6 +298,27 @@ challenge có thể hoàn tất bằng `POST /auth/passkey/options` +
 `POST /auth/passkey/verify` thay cho `verify-totp`. Cùng hai endpoint đó khi
 không có `challengeToken` cho đăng nhập staff không mật khẩu. Xem
 [Passkey](../security/passkeys.md).
+
+**Yếu tố thứ hai và đăng nhập không mật khẩu cho frontend.** Tắt, trừ khi site
+đặt `auth.frontendMfa` (`mode`: `off` · `optional` · `required` · `risk`; xem
+[Quản lý người dùng §4g](../security/user-management.md)). Khi đó đăng nhập
+`frontend` có thể trả cùng challenge `mfa_required`, với `methods` có thể chứa
+`email_otp`, hoàn tất bằng `POST /auth/email-otp/send` +
+`POST /auth/verify-email-otp`; TOTP và passkey của site hoàn tất như ở trên. Mã
+lỗi mà các đường này thêm vào:
+
+| Mã | Status | Khi nào |
+|---|---|---|
+| `AUTH_POLICY_UNAVAILABLE` | 503 | Một đường frontend không đọc được `auth.frontendMfa` (fail closed) |
+| `MFA_NOT_SUPPORTED` | 403 | Realm của challenge hoặc mode của site không cho phép yếu tố này |
+| `INVALID_CODE` | 401 | Mã email sai, hết hạn hoặc đã dùng |
+| `PASSWORDLESS_DISABLED` | 404 | Site chưa bật `passwordless` |
+| `PASSWORDLESS_NOT_ALLOWED` | 403 | Tài khoản được vào Studio trên site này, đã enroll yếu tố thứ hai, hoặc thuộc nhiều hơn site này (site khác, một tổ chức, tài khoản bootstrap) |
+| `REDIRECT_NOT_ALLOWED` | 400 | `redirectUrl` không nằm trên một trong các origin của site |
+| `MAGIC_LINK_INVALID` | 401 | Link đăng nhập không tồn tại, hết hạn hoặc đã dùng |
+| `PASSKEY_NOT_ENABLED` | 403 | Passkey frontend đang tắt với site này |
+| `PASSKEY_REALM_MISMATCH` | 403 | Passkey frontend của một tài khoản đăng nhập qua Studio |
+| `SETTING_INVALID` | 400 | `POST /settings` với giá trị `auth.frontendMfa` không hợp lệ |
 
 **Quản lý chấp thuận (Consent management)** (`:type` ∈ `marketing` · `analytics` · `personalization` · `functional` · `sale_share`):
 
@@ -309,6 +347,17 @@ Mỗi thay đổi sẽ ghi lại một sự kiện audit `consent_granted` / `co
 
 Token hủy đăng ký là một HS256 JWT không lưu trạng thái (`{ siteId, email }`, không hết hạn) được ký bằng `JWT_SECRET`. Việc gửi email Marketing (`EmailModuleService.send({ category: 'marketing' })`) sẽ lọc người nhận đối chiếu với `email_suppressions` trước khi gửi. Việc hủy đăng ký / chặn gửi ghi nhận audit `email_unsubscribed` / `email_suppressed` / `email_unsuppressed`.
 
+**Trang auth hosted** (site không có frontend web; xem
+[Quản lý người dùng §4h](../security/user-management.md#4h-trang-auth-do-instance-phục-vụ-site-không-có-frontend-web)):
+
+| Method | Path | Auth | Mô tả |
+|--------|------|------|-------|
+| `GET` | `/api/v1/hosted-auth/verify-email?site=…#token=…` | public | Trang xác thực email (HTML); `404` trừ khi setting site `auth.hostedPages.enabled` là `true` |
+| `GET` | `/api/v1/hosted-auth/reset-password?site=…#token=…` | public | Trang đặt lại mật khẩu (HTML); cùng điều kiện |
+| `GET` | `/api/v1/hosted-auth/hosted-auth.js` | public | Script của trang; gọi `POST /api/v1/auth/verify-email` / `reset-password` |
+
+Site lấy từ host khi host là domain của một site (`?site=` khác trả `400`), nếu không thì từ `?site=`.
+
 **Tùy chọn & hành động lưu.** `PATCH /api/v1/me/preferences` gộp nông bản vá đã xác thực vào `users.preferences` (các phần khác như `language` / `keybindings` được giữ nguyên). Gửi `{ "saveAction": "stay" | "return" | "create_new" }` để đặt điều hướng sau khi lưu của trình chỉnh sửa Studio; gửi `{ "saveAction": null }` để quay về mặc định của site (`sites.default_save_action`, đặt qua `PATCH /api/v1/site`). Enum không hợp lệ → 400.
 
 ### Release flags
@@ -319,9 +368,11 @@ bằng một manifest có chữ ký, và được chọn bật theo từng site.
 
 | Method | Path | Auth | Mô tả |
 |--------|------|------|-------------|
-| `GET` | `/api/v1/release-flags` | member | `{ key, enabled }[]` chỉ gồm flag đã phát hành của site đang chọn; admin của site nhận mọi flag cùng stage, `releasedBy`, `enabledBy`, `siteValue`, owner và `removeBy` |
-| `PUT` | `/api/v1/release-flags/site` | site-admin | Body `{ flags: { "<key>": true \| false \| null } }`; `null` xoá lựa chọn. `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE` |
-| `GET` | `/api/v1/release-flags/manifest` | bootstrap admin | Manifest đã chấp nhận, các key id được tin cậy, cấu hình pull và kết quả lần pull gần nhất |
+| `GET` | `/api/v1/release-flags` | member | `{ key, enabled }[]` chỉ gồm flag đã phát hành của site đang chọn; admin của site nhận mọi flag cùng stage, `releasedBy`, `enabledBy` (`release` / `site` / `organization` / `site-default`), `siteValue`, `organizationValue`, owner và `removeBy` |
+| `PUT` | `/api/v1/release-flags/site` | site-admin | Body `{ flags: { "<key>": true \| false \| null } }`; `null` xoá lựa chọn. Các công tắc có trước registry (`content-os.*`, `ai-decisions.flows`/`drift`) được ghi vào object settings gốc (`contentOs`, `aiDecisions`). `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE` |
+| `GET` | `/api/v1/orgs/{orgId}/release-flags` | thành viên org (`org:read`) | Các flag mà organization đặt mặc định được: trạng thái phát hành, `siteDefault`, `organizationValue`. Vai trò không có `org:settings:write` chỉ thấy flag đã phát hành |
+| `PUT` | `/api/v1/orgs/{orgId}/release-flags` | owner/admin của org (`org:settings:write`), chỉ người | Body `{ flags: { "<key>": true \| false \| null } }`; `null` xoá mặc định. Lựa chọn riêng của site vẫn thắng. `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE` / `NOT_ORGANIZATION_DEFAULT`; `403` với key organization |
+| `GET` | `/api/v1/release-flags/manifest` | bootstrap admin | Manifest đã chấp nhận, các key id được tin cậy, cấu hình pull, kết quả lần pull gần nhất trong process này (`lastPull`) và lịch sử pull chung của deployment (`pullHistory`) |
 | `PUT` | `/api/v1/release-flags/manifest` | bootstrap admin | Body `{ keyId, payload, signature }` (Ed25519 trên payload sau khi giải base64). `422` / `409` `MANIFEST_REJECTED` kèm `reason` |
 | `POST` | `/api/v1/release-flags/manifest/pull` | bootstrap admin | Tải ngay từ `LUMIBASE_RELEASE_MANIFEST_URL`. `409 PULL_NOT_CONFIGURED`, `502 PULL_FAILED` |
 
@@ -339,6 +390,17 @@ bỏ qua UI của các module chưa được cài. Hướng dẫn:
 | `GET` | `/api/v1/system/features` | member | `{ data: { features: string[] } }` — tên các tính năng, đã sắp xếp, không trùng lặp. Luôn là `{ "features": [] }` trừ khi deployment đăng ký một feature gate. `Cache-Control: private, no-store` |
 
 Danh sách chỉ mô tả phần bổ sung. Không endpoint có sẵn nào được bật tắt theo nó.
+
+### Nâng cấp trong ứng dụng
+
+Một instance đang chạy không tự thay thế chính nó được: các endpoint này kiểm tra việc nâng cấp có an toàn
+không và nhờ deploy hook của operator triển khai bản mới. Hướng dẫn đầy đủ: [Vận hành nâng cấp](../operations/upgrades.md#nút-upgrade-trong-ứng-dụng).
+
+| Method | Path | Auth | Mô tả |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/system/upgrade/preflight` | bootstrap admin (không API key) | Preflight cho nâng cấp trong ứng dụng (#898): phiên bản hiện tại và đích, `minimumSafeUpgradeVersion`, migration chưa áp dụng, `migrationWarning`, ai chạy migration, cấu hình provider, `checks[]`, `canUpgrade`, yêu cầu gần nhất |
+| `POST` | `/api/v1/system/upgrade` | bootstrap admin (không API key) | Body `{ targetVersion, backupAcknowledged: true, retry? }`. Gọi upgrade hook đã cấu hình một lần cho mỗi phiên bản đích; `202` khi tạo yêu cầu mới, `200` + `meta.idempotent` khi yêu cầu đã được ghi. `422 BACKUP_NOT_ACKNOWLEDGED`, `409 TARGET_MISMATCH` / `PREFLIGHT_FAILED` / `PREVIOUS_ATTEMPT_FAILED`, `502 UPGRADE_HOOK_FAILED`; ghi audit ở cấp instance |
+| `GET` | `/api/v1/system/upgrade` | bootstrap admin (không API key) | Yêu cầu nâng cấp gần nhất; `completed` khi deployment báo đúng phiên bản đích, `overdue` sau 30 phút |
 
 ### Chính sách định danh email
 
@@ -405,25 +467,114 @@ Mỗi thay đổi được áp dụng đều ghi một audit event (`email_ident
   đăng ký chưa xác minh) trả `409 INVITEE_EMAIL_UNVERIFIED` và không được gắn.
   Quy tắc này cũng áp dụng cho `POST /api/v1/orgs/:orgId/members` khi mời bằng
   `email`.
-- SCIM `POST /scim/v2/Users` liên kết một tài khoản chỉ thuộc các site khác
-  vào site của token và trả như một lần tạo mới (`201`) chỉ khi hộp thư của
-  tài khoản đã được chứng minh, theo cùng quy tắc với lời mời (#856, #912). Mọi
-  kết quả khớp khác trả một `409` chung với `scimType: "uniqueness"` và không
-  gắn gì: tài khoản đã ở site này, xung đột trên site strict, hoặc tài khoản
-  có hộp thư chưa được chứng minh (tài khoản SSO JIT hoặc SCIM từ IdP khác,
-  hoặc tài khoản tự đăng ký chưa xác minh). Body giống nhau trong mọi trường
-  hợp này, nên không cho biết tài khoản tồn tại trên site khác.
-  `userName` được trim; giá trị không phải một token `local@domain` duy nhất
-  trả `400` với `scimType: "invalidValue"`.
-- SCIM `PUT`, `PATCH` và `DELETE /scim/v2/Users/:id` trên một tài khoản đồng
-  thời là thành viên của site khác không thay đổi chính tài khoản đó. Thay đổi
-  `userName` và tên bị bỏ qua, và response trả về giá trị đang lưu.
-  `active: false` và `DELETE` gỡ tư cách thành viên của tài khoản ở site của
-  token và giữ tài khoản hoạt động trên các site khác. Tài khoản chỉ thuộc
-  site của token vẫn được cập nhật và tạm ngưng như trước.
+  Một tài khoản đã chứng minh hộp thư nhưng chưa ở trong site vẫn không được
+  lời mời gắn vào: chủ tài khoản được gửi email một link tham gia và chỉ được
+  thêm khi chấp nhận nó (`POST /api/v1/auth/site-invite`). Chỉ thành viên hiện
+  có, và lời mời đang chờ không vươn ra ngoài site (không có membership ở site
+  khác, không là thành viên organization), mới được gắn trực tiếp; lời mời
+  đang chờ của site khác cũng nhận link tham gia. Email mời gửi tới địa chỉ
+  đang lưu của tài khoản, không bao giờ tới alias được gõ.
+- SCIM `POST /scim/v2/Users` chỉ tạo tài khoản mới. Một địa chỉ resolve tới
+  bất kỳ tài khoản nào đã có trả một `409` chung với `scimType: "uniqueness"`
+  và không gắn gì: tài khoản đã ở site này, tài khoản của site khác (đã chứng
+  minh hộp thư hay chưa), hoặc xung đột trên site strict. Token SCIM không bao
+  giờ đưa một tài khoản đã có vào site của nó: chủ tài khoản chỉ tham gia khi
+  chấp nhận link tham gia. `409` cho một địa chỉ mà site không liệt kê được có
+  cho biết một tài khoản tồn tại ở nơi khác; chỉ quản trị viên site mới tạo
+  được token SCIM. `userName` được trim; giá trị không phải một token
+  `local@domain` duy nhất trả `400` với `scimType: "invalidValue"`.
+- SCIM `POST /scim/v2/Groups` chỉ nhóm người dùng của site của token. Một
+  `members[].value` không phải người dùng đó trả `400` với
+  `scimType: "invalidValue"` và không tạo gì; group không bao giờ thêm
+  membership của site.
+- SCIM `PUT`, `PATCH` và `DELETE /scim/v2/Users/:id` trên một tài khoản vươn ra
+  ngoài site của token (thành viên site khác, thành viên organization, hoặc
+  bootstrap admin) không thay đổi chính tài khoản đó. Thay đổi `userName` và
+  tên bị bỏ qua, và response trả về giá trị đang lưu. `active: false` và
+  `DELETE` gỡ tư cách thành viên của tài khoản ở site của token và giữ tài
+  khoản hoạt động. Tài khoản chỉ thuộc site của token vẫn được cập nhật và tạm
+  ngưng như trước.
 - `POST /api/v1/admin/security/unlock-user`, `/admin/security/recover` và
   `/admin/security/forgot-path` resolve tài khoản theo mode của instance giống
   như login.
+
+### Identity pools
+
+Một instance có thể tách riêng nhiều tập người dùng cuối (#1202, amendment của
+ADR-011). Mỗi tài khoản thuộc một identity pool; email, email chuẩn hoá,
+`external_id` và `(issuer, subject)` của định danh mạng xã hội là duy nhất
+theo pool. Staff luôn ở pool mặc định (`__default__`, do migration `0080`
+tạo). Site có `end_user_pool_id` giữ người dùng cuối của nó trong pool đó;
+site không có thì hoạt động y hệt như trước.
+
+| Method | Path | Auth | Mô tả |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/admin/identity-pools` | bootstrap admin | Liệt kê pool → `{ data: [{ id, name, isDefault, policy, createdAt, updatedAt }] }` |
+| `POST` | `/api/v1/admin/identity-pools` | bootstrap admin | Tạo pool — body `{ name, policy? }` → `201` |
+| `PATCH` | `/api/v1/admin/identity-pools/:id` | bootstrap admin | Đổi tên hoặc đặt policy — body `{ name?, policy? }`; đặt policy cho pool mặc định → `409 DEFAULT_POOL_POLICY`; id không tồn tại → `404` |
+| `PUT` | `/api/v1/admin/identity-pools/sites/:siteId` | bootstrap admin | Đặt pool người dùng cuối của site — body `{ poolId: string \| null }` (`null` hoặc `"__default__"` = pool mặc định); `409 POOL_IN_USE` kèm `members` khi site còn người dùng cuối của pool khác; `409 SITE_HAS_END_USERS` kèm `members` khi gán pool cho site mà thành viên ở pool mặc định có người dùng cuối (role không có quyền Studio, hoặc không có role); `403 LIMIT_EXCEEDED` (`dimension: identity.enabled`) khi quyền lợi của bản triển khai không gồm Identity |
+
+`policy` là `{ password?, lockout?, session? }`: `password` nhận các key của
+policy mật khẩu instance, `lockout` nhận `userMaxFailedAttempts` (3–20) và
+`userLockoutDurationSeconds` (60–86400), còn `session` nhận `accessTtlSeconds`
+và `refreshTtlSeconds`. Mỗi giá trị được gộp với policy của instance bằng giá
+trị chặt hơn. Key lạ trả `400`. Cả bốn route trả `403 FORBIDDEN` cho bất kỳ ai
+không phải bootstrap admin (không bao giờ là API key), và mỗi thay đổi đều được
+audit (`identity_pool_created`, `identity_pool_updated`,
+`site_identity_pool_changed`). Chỉ tạo pool và gán pool cho site sau khi mọi
+instance đã chạy phiên bản có migration `0080`: instance cũ đọc tài khoản
+không theo pool, và không có gì ghi lại phiên bản nào còn chạy.
+
+Ảnh hưởng tới các route public auth:
+
+- `POST /api/v1/auth/login`, `/register`, `/forgot-password`,
+  `/reset-password`, `/resend-verification`, `/otp/*`, `/magic-link/*` và
+  `/passkey/options` nhận một `realm` tuỳ chọn (`"studio"` | `"frontend"`;
+  giá trị khác → `400`). Trên site có pool, `studio` đọc pool mặc định còn
+  `frontend` hoặc không có realm thì đọc pool của site. Trên site không có
+  pool, realm bị bỏ qua. `/register` nhận `realm` nhưng không bao giờ đọc nó:
+  luôn tạo người dùng cuối (vào pool của site trên site có pool).
+- Tài khoản ngoài pool mặc định luôn nhận `aud: frontend` và chỉ role của nó
+  trên site đó. Gán role Studio cho nó (`PATCH /users/:id`,
+  `POST /roles/:id/users`) hoặc bật `appAccess` cho role nó đang giữ
+  (`PATCH /roles/:id`) trả `409 POOLED_ACCOUNT_STUDIO_ROLE`.
+- External issuer tin cậy của site có pool cấp tài khoản theo role: role
+  Studio (hoặc không có role) là tài khoản staff ở pool mặc định, khớp theo
+  `external_id`; role không có quyền Studio là tài khoản của pool của site.
+- Token xác minh, đặt lại mật khẩu, thử thách MFA và link không mật khẩu mang
+  claim `poolId` khi nằm ngoài pool mặc định và bị từ chối với tài khoản của
+  pool khác. Token của pool mặc định không đổi.
+- `GET /api/v1/auth/password-policy` trên site có pool trả về quy tắc đã gộp
+  của pool của site; `?realm=studio` trả về quy tắc của instance. Gửi kèm
+  `Cache-Control: private, max-age=60` và `Vary: X-Lumi-Site`.
+
+### Kiểm tra tài khoản tồn tại
+
+| Phương thức | Đường dẫn | Auth | Mô tả |
+|--------|------|------|-------------|
+| `POST` | `/api/v1/admin/account-existence/check` | bootstrap admin | Địa chỉ nào trong 1 đến 1000 địa chỉ thuộc về một thành viên của site đang chọn — body `{ emails: string[] }` |
+
+```jsonc
+// POST /api/v1/admin/account-existence/check  { "emails": ["a@example.com", "b@example.com"] }  →  200
+{ "data": [{ "email": "a@example.com", "exists": true },
+           { "email": "b@example.com", "exists": false }],
+  "meta": { "source": "filter" } }
+```
+
+- Kết quả giữ đúng thứ tự trong request. Địa chỉ được so khớp theo chế độ định
+  danh email của instance, và tài khoản đã xoá được tính là không tồn tại. Tài
+  khoản chỉ thuộc site khác được báo là không tồn tại.
+- `exists: false` không có nghĩa là địa chỉ còn trống để đăng ký: tài khoản đã
+  xoá vẫn giữ địa chỉ của nó, và tài khoản ở site khác cũng vậy.
+- `meta.source` là `filter` khi [account filter](../features/caching.md#account-filter)
+  trả lời các địa chỉ không tồn tại, và là `database` khi mọi địa chỉ đều được
+  tra trong database.
+- Câu trả lời tiết lộ ai có tài khoản, nên chỉ bootstrap admin đăng nhập với tư
+  cách người dùng mới gọi được, không bao giờ là API key (`403 FORBIDDEN`). Giới
+  hạn 60 request mỗi phút (`429 RATE_LIMITED`) và từ chối bằng
+  `503 RATE_LIMIT_UNAVAILABLE` khi bộ giới hạn ngừng hoạt động.
+- Mỗi lần gọi ghi một audit event `account_existence_checked` chỉ có số lượng,
+  không có địa chỉ.
 
 ### Xác thực External JWT
 
@@ -605,7 +756,7 @@ Xuất / diff / áp dụng **cấu hình schema** của một site — collectio
 |--------|------|-------------|
 | `GET` | `/api/v1/config/export?scope=all\|schema\|settings\|webhooks` | Xuất config manifest |
 | `POST` | `/api/v1/config/import?dryRun=true&mode=<mode>` | Xác thực + diff manifest (không ghi) |
-| `POST` | `/api/v1/config/import?mode=<mode>&allowDestructive=true` | Áp dụng manifest trong một transaction |
+| `POST` | `/api/v1/config/import?mode=<mode>&allowDestructive=true` | Áp dụng manifest trong một transaction. Setting do nền tảng sở hữu (`environment.*`) hoặc sẽ nâng giới hạn của nền tảng không bao giờ được ghi hay xoá, ở mọi mode; chúng được liệt kê trong `warnings[]` (`{ code, key, message }`, code `SETTING_RESERVED` hoặc `SETTING_LIMIT_EXCEEDS_PLATFORM`), cả khi dry run |
 
 `mode` ∈ `merge` (chỉ tạo/cập nhật — không bao giờ xóa), `replace-managed` (xóa cả tài nguyên nằm trong `managedScopes` của manifest), `replace-all` (đồng bộ hoàn toàn — xóa bất kỳ thứ gì không có trong manifest). Các thay đổi phá hủy rủi ro cao (xóa collection/field đang có dữ liệu, đổi kiểu dữ liệu trường, mở rộng `onDelete` của quan hệ sang `cascade`) bị từ chối trừ khi `allowDestructive=true`.
 
@@ -886,6 +1037,41 @@ Response: `Cache-Control: private, no-store`, `X-Robots-Tag: noindex, nofollow`,
 
 ---
 
+## 3d. Content Environments (#853)
+
+Fork một site thành một site con cô lập, rồi promote schema và nội dung về lại.
+Nằm sau release flag `content-environments` (mọi route trả `404` khi tắt),
+control-plane guard và `requireSiteAdmin()` trên site của request (origin). Chỉ
+staff user: API key bị từ chối với `403 STAFF_USER_REQUIRED`. Environment luôn
+được nạp dưới site của request, nên key của site khác là `404 NOT_FOUND`. Hướng
+dẫn: [Content Environments](../features/content-environments.md).
+
+| Method | Path | Mô tả |
+|---|---|---|
+| `GET` | `/api/v1/environments` | Các environment của site này: `{ data: [{ id, key, name, status, statusReason, siteId, originSiteId, contentScope, progress, forkedAt, mergedAt, createdAt, updatedAt }] }`. `siteId` là site con. |
+| `POST` | `/api/v1/environments` | Fork `{ key, name, contentScope }` → `202` với `status: "forking"`. `contentScope`: `{ mode: "none" }`, `{ mode: "all" }` hoặc `{ mode: "collections", collections }`. `400 VALIDATION`, `400 UNKNOWN_COLLECTION`, `409 ENVIRONMENT_KEY_TAKEN`, `409 ENVIRONMENT_LIMIT_REACHED` (`ENVIRONMENTS_MAX_PER_SITE`, mặc định 3; setting `environments.maxPerSite` chỉ được hạ xuống), `409 ENVIRONMENT_ORGANIZATION_LIMIT_REACHED` (`ENVIRONMENTS_MAX_PER_ORGANIZATION`, mặc định 20), `409 ENVIRONMENT_TOO_LARGE` (`ENVIRONMENTS_MAX_ITEMS_PER_FORK`, mặc định 50 000, hạ được bằng setting `environments.maxItemsPerFork`; `ENVIRONMENTS_MAX_FILES_PER_FORK`; `ENVIRONMENTS_MAX_SCHEMA_ROWS_PER_FORK`), `429 ENVIRONMENT_RATE_LIMITED` (`ENVIRONMENTS_FORKS_PER_SITE_PER_HOUR` theo site, `ENVIRONMENTS_FORKS_PER_ORGANIZATION_PER_HOUR` theo organization, mặc định 30; kèm `Retry-After`), `409 ENVIRONMENT_NESTING_UNSUPPORTED` |
+| `GET` | `/api/v1/environments/:key` | Chi tiết kèm `originChanged`, `changedItems` (tối đa 1 000) và `truncated` |
+| `DELETE` | `/api/v1/environments/:key` | Xoá site con. `409 ENVIRONMENT_BUSY` khi đang merging hoặc khi một bước fork đang giữ lease |
+| `POST` | `/api/v1/environments/:key/retry` | Chạy tiếp một fork `failed` từ cursor của nó (`202`). `409 ENVIRONMENT_NOT_RETRYABLE` |
+| `POST` | `/api/v1/environments/:key/promote/schema` | `{ dryRun = true, resolutions?, confirmRiskyChange?, migrationPlans? }` → `{ data: { dryRun, plan, mergeRunId?, applied? } }`. `plan.entries[]`: `{ kind, key, collection, action, renameFrom?, changes?, risk, requires?, reason? }`, `action` là một trong `unchanged`, `origin-only`, `create`, `update`, `rename`, `delete`, `conflict`, `blocked`. Lỗi khi áp dụng (`422`, `details.blockers`): `UNRESOLVED_CONFLICTS`, `RISKY_CHANGE_UNCONFIRMED`, `MIGRATION_PLAN_REQUIRED`, `MIGRATION_PLAN_UNSUPPORTED` (strategy không biết, hoặc không có cho kiểu mới), `MIGRATION_FAILED` (một giá trị đã lưu không chuyển được: `details.items`, không ghi gì), `COLLECTION_RENAME_UNSUPPORTED`, `ENCRYPTED_FIELD_RENAME_UNSUPPORTED`, `ENCRYPTION_CHANGE_UNSUPPORTED`, `RELATION_IDENTITY_CHANGED`. `409 ENVIRONMENT_BUSY`, `409 ENVIRONMENT_NOT_READY`, `409 MERGE_LOCK_LOST` |
+| `POST` | `/api/v1/environments/:key/promote/content` | `{ dryRun = true, items?: [{ collection, itemId }] }` → `{ data: { dryRun, plan, mergeRunId?, outcomes?, counts? } }`. `plan.items[]`: `{ collection, itemId, action, reason?, changedFields? }`, `action` là một trong `unchanged`, `origin-only`, `promote`, `create`, `delete`, `conflict`, `skip`, `blocked`; `plan.truncated` khi vượt 2 000 item. `outcomes[]`: `{ collection, itemId, action, outcome, reason?, revisionId? }`, `outcome` là một trong `promoted`, `created`, `deleted`, `conflict`, `skipped`, `failed`, `unchanged`. Lý do: `ORIGIN_CHANGED`, `ORIGIN_DELETED`, `ITEM_ID_EXISTS`, `SCHEMA_NOT_PROMOTED`, `DEPENDENCY_NOT_PROMOTED`, `EXTERNAL_REFERENCE`, hoặc mã lỗi của ItemService. `409 ENVIRONMENT_BUSY`, `409 ENVIRONMENT_NOT_READY`, `409 MERGE_LOCK_LOST` (khoá đã bị tiếp quản; run dừng trước lần ghi kế tiếp), `429 ENVIRONMENT_DRY_RUN_BUSY` (đã có `ENVIRONMENTS_MAX_CONCURRENT_DRY_RUNS` dry run đang chạy). Lần áp dụng có hơn `ENVIRONMENTS_SYNC_APPLY_MAX_WRITES` lần ghi (mặc định 100) trả `202` với `{ mergeRunId, async: true, status: "running", progress: { done, total } }` và chạy tiếp ở nền (lease + tick mỗi phút, quyền của người tạo được kiểm lại ở mỗi bước); poll `GET …/merge-runs/:id`. Khoá được giữ tới khi nó kết thúc. |
+| `POST` | `/api/v1/environments/:key/merge` | Merge ba chiều. `{ dryRun = true, items?, resolutions?: { "<collection>/<itemId>": { "<field>" \| "<field>:<locale>" \| "$item": "origin" \| "environment" \| { custom } } } }` → cùng dạng với content promote; item trong plan có thể có thêm `action: "merge"` và mang `auto[]`, `conflicts[]` (`{ key, field, locale?, reason?, base?, origin?, env?, redacted? }`, `reason` là một trong `BOTH_CHANGED`, `PINNED`, `BASE_MISSING`; `redacted` `encrypted` hoặc `hidden` giữ lại các giá trị), `itemConflict` (`ENV_DELETED_ORIGIN_CHANGED`, `ORIGIN_DELETED_ENV_CHANGED`) và `unresolved[]`; `plan.unresolved` đếm số item còn mở. Outcome có thêm `merged` (lý do `NOTHING_TO_WRITE`, `KEPT_ORIGIN`, `TOOK_ENVIRONMENT_DELETE`) và `revertible`. `422 UNRESOLVED_CONFLICTS` (kèm `details.items`) và không ghi gì khi còn conflict chưa có resolution. `409 ENVIRONMENT_BUSY`, `409 ENVIRONMENT_NOT_READY`, `409 MERGE_LOCK_LOST`, `429 ENVIRONMENT_DRY_RUN_BUSY`. Lần áp dụng lớn trả `202` như content promote |
+| `GET` | `/api/v1/environments/:key/merge-runs` | Các lần promote, merge và hoàn tác đã áp dụng, mới nhất trước, theo trang: `?limit=` 1–100 (mặc định 20), `?before=<runId>` cho trang kế → `{ data, meta: { limit, nextCursor } }`. Dòng tóm tắt: `{ id, siteId, environmentId, kind, status, plan, revertible, counts, error, startedBy, startedAt, finishedAt, progress }` (`progress`: `{ done, total }` số item một lần áp dụng đã ghi, `null` với run schema và revert) (`plan` không có danh sách theo item); `kind` là một trong `schema`, `content`, `merge`, `revert`; `status` là một trong `running`, `succeeded`, `failed`, `reverted`; `plan.undoExpired` khi dữ liệu hoàn tác đã bị bỏ. `400 VALIDATION` |
+| `GET` | `/api/v1/environments/:key/merge-runs/:id` | Một run đầy đủ: cùng các field cộng `plan` trọn vẹn và `outcomes` (mỗi cái mang `revertible`). Dữ liệu hoàn tác không bao giờ rời server. `404 NOT_FOUND`, kể cả với run của environment hay site khác |
+| `POST` | `/api/v1/environments/:key/merge-runs/:id/revert` | Hoàn tác một merge run đã thành công, hoặc phần mà một run thất bại đã ghi trước khi dừng → `{ data: { revertRunId, outcomes, counts } }`; `outcome` là một trong `reverted`, `conflict` (`ORIGIN_CHANGED`, `ORIGIN_DELETED`: đã bị sửa từ đó, không bị đụng), `skipped` (`DELETE_NOT_REVERTIBLE`, `NOTHING_WRITTEN`, `NO_UNDO_DATA`), `failed`. `404 NOT_FOUND`, `409 NOT_REVERTIBLE` (run schema hoặc content, đã hoàn tác, hoặc dữ liệu hoàn tác đã hết hạn: `details.reason: "UNDO_EXPIRED"`, xem `ENVIRONMENTS_MERGE_UNDO_KEEP_RUNS` / `ENVIRONMENTS_MERGE_UNDO_RETENTION_DAYS`), `409 ENVIRONMENT_BUSY`, `409 MERGE_LOCK_LOST` |
+
+Ghi nội dung đi qua item service của người gọi ở origin với `If-Match` là
+`version` của origin lúc lập kế hoạch; lần ghi thua cuộc đua được báo là
+`conflict`. Revision do promote ghi mang
+`sources: [{ type: "environment", environmentId, mergeRunId }]`.
+
+Site con mang setting của nền tảng `environment.origin`;
+`POST /api/v1/settings` và `DELETE /api/v1/settings/:key` trả
+`403 SETTING_RESERVED` cho mọi key `environment.*`. Delivery công khai của một
+environment trả `X-Robots-Tag: noindex, nofollow`.
+
+---
+
 ## 4. Permissions, Roles & Policies
 
 | Phương thức | Đường dẫn | Mô tả |
@@ -915,6 +1101,7 @@ Response: `Cache-Control: private, no-store`, `X-Robots-Tag: noindex, nofollow`,
 |--------|------|-------------|
 | `GET/POST` | `/api/v1/users` | Liệt kê / tạo người dùng |
 | `GET/PATCH/DELETE` | `/api/v1/users/:id` | Lấy / cập nhật / xóa người dùng |
+| `GET`/`PATCH` | `/api/v1/users/:id/metadata` | Đọc / thay `publicMetadata` và `privateMetadata` của một thành viên trên site này (quản trị site) |
 | `POST` | `/api/v1/users/invite` | Gửi email mời |
 | `POST` | `/api/v1/users/:id/impersonate` | Mạo danh (chỉ admin) |
 | `GET` | `/api/v1/users/:id/sessions` | Liệt kê các phiên hoạt động |
@@ -1151,7 +1338,7 @@ X-Lumi-Site: <siteId>
 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
-| `POST` | `/api/v1/ai/chat` | Gửi câu lệnh ngôn ngữ tự nhiên tới AI Copilot |
+| `POST` | `/api/v1/ai/chat` | Gửi câu lệnh ngôn ngữ tự nhiên tới AI Copilot. `403 FORBIDDEN` trước khi đọc body với publishable API key, session audience `frontend`, principal không resolve được và role không có permission nào. `429` / `503` từ quota generation theo site (bên dưới), từ chối trước khi lưu lượt |
 | `GET` | `/api/v1/ai/approvals` | Liệt kê các phê duyệt HITL đang chờ |
 | `POST` | `/api/v1/ai/approvals/:id/decide` | Phê duyệt hoặc từ chối một hành động đang chờ |
 | `GET` | `/api/v1/ai/conversations` | Liệt kê lịch sử hội thoại |
@@ -1176,6 +1363,8 @@ X-Lumi-Site: <siteId>
 | `POST` | `/api/v1/ai/automation/actions/:id/feedback` | Accept / override / reject quyết định đằng sau một hành động (admin) |
 | `POST` | `/api/v1/ai/automation/actions/:id/revert` | Khôi phục giá trị trước một hành động đã áp dụng (admin) |
 | `GET` | `/api/v1/ai/automation/metrics?from=&to=` | Precision và coverage ở chế độ shadow trong vùng tự động (admin) |
+
+**Quota generation.** Mọi lệnh gọi generation trả phí ngoài decision — lượt Copilot (`POST /api/v1/ai/chat`, đồng bộ và async), các skill generation từ Copilot, MCP `tools/call` và agent run, `POST /api/v1/intents/compile`, `POST /api/v1/agent/constitution/compile` và LLM judge (`POST /api/v1/agent/constitution/:id/dry-run` trả lời từ chối bằng cùng `429`/`503`; trong publish gate nó vẫn là lỗi evaluator chặn, fail closed) — đều bị tính vào quota theo site trước khi gọi provider: số lệnh gọi mỗi site mỗi giờ (`AI_SITE_REQUESTS_PER_HOUR`, mặc định 300), số lệnh gọi mỗi user hoặc API key trên mỗi site mỗi giờ (`AI_PRINCIPAL_REQUESTS_PER_HOUR`, mặc định 120), số lệnh gọi đang chạy (`AI_SITE_MAX_CONCURRENT`, mặc định 4) và số token ước lượng mỗi ngày UTC (`AI_SITE_TOKENS_PER_DAY`, mặc định 5.000.000, quyết toán theo usage provider trả về). Site có thể siết các giới hạn này qua setting `aiGeneration`, không thể nâng lên. Vượt giới hạn → `429 AI_GENERATION_QUOTA_EXCEEDED` / `AI_GENERATION_PRINCIPAL_QUOTA_EXCEEDED` / `AI_GENERATION_CONCURRENCY_LIMITED` / `AI_GENERATION_BUDGET_EXCEEDED` kèm `Retry-After` (và `retryAfterSeconds` trong lỗi); không dùng được bộ đếm → `503 AI_GENERATION_QUOTA_UNAVAILABLE` (fail closed). Trên MCP và trong agent run, lý do từ chối là `code` của kết quả tool. Bộ đếm tách riêng với quota decision, và decision không bị tính ở đây. Không cấu hình provider (`echo`): không tính gì.
 
 **Request chat:**
 ```json
@@ -1293,7 +1482,7 @@ Mỗi lần gọi được nhận, và mỗi lần gọi bị từ chối sau b�
 
 **Lần từ chối được ghi audit gộp (#564).** Một `403 FORBIDDEN` ở bước 1 không ghi một event cho mỗi request, nên một loạt request bị từ chối không thể làm ngập audit log. Lần từ chối được đếm theo site, lý do từ chối và chủ thể: principal (loại và ID), hoặc hash có khoá của IP client khi không có principal. Lần từ chối đầu tiên trong mỗi cửa sổ `DECISION_REFUSAL_AUDIT_WINDOW_SECONDS` (mặc định 300 giây) ghi một event với `refusal.count: 1`. Các lần từ chối sau trong cùng cửa sổ chỉ ghi lại khi bộ đếm đạt 10, 100, 1000, v.v. Event đầu tiên của cửa sổ kế tiếp mang `refusal.previousWindowCount`, số đếm chính xác của cửa sổ trước. Nếu không có lần từ chối nào tiếp theo, số đếm của event cuối là cận dưới, còn metric `lumibase_ai_decision_refusals_total{reason,principal,audit}` có số chính xác của mọi lần từ chối. Nếu kho bộ đếm không dùng được, mọi lần từ chối đều ghi event (không bao giờ bỏ bằng chứng). `0` tắt việc gộp. Mỗi event từ chối có `metadata.refusal` (`reason`, `count`, `dedup`: `first` / `checkpoint` / `unbounded`, `windowStart`, `windowSeconds`) và `clientIpHash`: HMAC-SHA256 của site và IP với khoá `JWT_SECRET`, 16 ký tự hex, hoặc `null` khi không biết IP. Cột `ip` để trống. Đổi `JWT_SECRET` thì hash đổi theo. `refusal.reason` là một trong `publishable_api_key`, `frontend_session`, `unclassified_caller`, `capability_missing`, `principal_unresolved`, `principal_site_mismatch`, `principal_not_found`, `principal_inactive`, `principal_not_member`, `api_key_revoked`, `api_key_expired`, `dev_principal_forbidden`, `principal_denied`, `other`. Key của site khác được báo là `principal_not_found`.
 
-**Giới hạn chống lạm dụng cho `/api/v1/ai/*` (#564).** Mọi request dưới `/api/v1/ai` được tính vào giới hạn theo IP client và theo site, `LUMIBASE_AI_IP_RATE_LIMIT` (mặc định 300 mỗi phút, cửa sổ 60 giây, `0` = tắt). Nó chạy sau bước kiểm tra site và trước xác thực, nên request bị chặn không tốn kiểm tra token hay API key, không giữ chỗ quota, không gọi provider và không ghi audit event. Vượt giới hạn → `429 RATE_LIMITED` kèm `Retry-After` (có trong `Access-Control-Expose-Headers`); bộ đếm là `lumibase_ai_ip_rate_limited_total`. Nếu kho của limiter không dùng được, request được cho qua, hoặc nhận `503 RATE_LIMIT_UNAVAILABLE` khi `LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true` (cùng quy tắc với các limiter khác). Giới hạn được bỏ qua khi không xác định được IP client. Trên Docker sau reverse proxy, proxy phải **ghi đè** `CF-Connecting-IP` bằng IP thật của client: CMS tin header này đúng như được gửi, nên không bao giờ được để giá trị do client gửi đi qua.
+**Giới hạn chống lạm dụng cho `/api/v1/ai/*` (#564).** Mọi request dưới `/api/v1/ai` được tính vào giới hạn theo IP client và theo site, `LUMIBASE_AI_IP_RATE_LIMIT` (mặc định 300 mỗi phút, cửa sổ 60 giây, `0` = tắt). Nó chạy sau bước kiểm tra site và trước xác thực, nên request bị chặn không tốn kiểm tra token hay API key, không giữ chỗ quota, không gọi provider và không ghi audit event. Vượt giới hạn → `429 RATE_LIMITED` kèm `Retry-After` (có trong `Access-Control-Expose-Headers`); bộ đếm là `lumibase_ai_ip_rate_limited_total`. Nếu kho của limiter không dùng được, request được cho qua, hoặc nhận `503 RATE_LIMIT_UNAVAILABLE` khi `LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true` (cùng quy tắc với các limiter khác). Giới hạn được bỏ qua khi không xác định được IP client. Trên Docker, IP client là TCP socket peer; sau reverse proxy, khai báo proxy trong `LUMIBASE_TRUSTED_PROXIES` để client được đọc từ `X-Forwarded-For` của nó (từ phải sang trái, bỏ qua các proxy có trong danh sách). Từ mọi peer khác, `X-Forwarded-For` bị bỏ qua, và trên Docker `CF-Connecting-IP` bị bỏ qua với mọi peer.
 
 Làm lớp phòng thủ bên ngoài, thêm một rule rate limiting của Cloudflare WAF trước Worker hoặc origin Docker: biểu thức `(http.request.uri.path wildcard "/api/v1/ai/*")` (tuỳ chọn thêm `and http.request.method eq "POST"`), đếm theo IP, ví dụ 120 request mỗi 1 phút, hành động **Block** trong 1 phút (chặn, không phải challenge, vì caller là API). Các giới hạn của CMS vẫn có hiệu lực phía sau.
 
@@ -1407,6 +1596,29 @@ Web Push (VAPID) + realtime trong ứng dụng cho các sự kiện agent. Giớ
 
 ---
 
+## 9c. Cùng chỉnh sửa field
+
+Field rich-text được nhiều người sửa cùng lúc (#854). Nằm sau release flag
+`co-editing` (stage `dark`): tắt trừ khi instance đã phát hành nó (manifest,
+hoặc `LUMIBASE_RELEASE_FLAGS=co-editing=on`) và site đã bật nó bằng
+`PUT /api/v1/release-flags/site` (mọi route trả `404` khi tắt). Chỉ dành cho người dùng Studio: API key, phiên frontend và người gọi ẩn
+danh nhận `403`. Hướng dẫn đầy đủ: [Cùng chỉnh sửa field](../features/co-editing.md).
+
+`doc` là `collection/item/version|~/field/locale|~` (`formatCoEditDocKey`).
+
+| Method | Path | Mô tả |
+|--------|------|-------|
+| `GET` | `/api/v1/coedit/state?doc=&sv=` | Trạng thái tài liệu (update Yjs dạng base64), hoặc chỉ phần mà state vector `sv` còn thiếu; kèm `generation`, `stateVector`, `canEdit`, `pending` (`{ updates, bytes, overdue }`), `checkpointError` và một doc `grant` 60 giây, dùng một lần, cho phòng realtime. Cần quyền đọc field, không bị che. Người chỉ đọc nhận generation `0` cho tới khi có người được sửa field tham gia. `409 NOT_COEDITABLE` khi giá trị đã lưu vượt giới hạn cấu trúc (sửa bằng cách lưu bình thường). |
+| `POST` | `/api/v1/coedit/updates` | `{ doc, generation, updateId, update }` → `{ status, duplicate, generation, checkpointed, itemBehind, checkpointError? }`. Được lưu trước khi xác nhận và chuyển tiếp; `updateId` lặp lại chỉ được lưu một lần (`duplicate: true`). Cần quyền cập nhật field. Header `X-Lumi-Realtime-Session` tránh gửi ngược lại. `409 GENERATION_CHANGED` (kèm `generation`), `413 TOO_LARGE` (riêng nội dung đã vượt giới hạn kích thước và update làm nó lớn hơn; nếu không, tài liệu đầy sẽ được nén), `409 NOT_COEDITABLE` (giá trị đã lưu vượt giới hạn cấu trúc), `400 INVALID_UPDATE`, `422 VALIDATION` (tài liệu không chuyển được thành rich text; các luật của chính field do checkpoint kiểm tra), `429 RATE_LIMITED` (300 update mỗi người trên mỗi tài liệu mỗi phút, hoặc một lần nén khôi phục chưa tới 60 giây sau lần trước; kèm `Retry-After`). Khi update làm checkpoint tới hạn, `generation` là generation sau checkpoint đó. |
+| `POST` | `/api/v1/coedit/checkpoint` | `{ doc }`. Gộp các update đang chờ vào item (hoặc content version) cùng một revision liệt kê `contributors`. `409 CHECKPOINT_CONFLICT`, `409 CHECKPOINT_REFUSED`, `422 VALIDATION` |
+| `POST` | `/api/v1/coedit/reset` | `{ doc }`. Bỏ các update đang chờ và bắt đầu một generation mới từ giá trị đã lưu. Cần quyền cập nhật, và một tài liệu không còn lưu được mà toàn bộ update đang chờ là của bạn (hoặc admin). Được ghi vào activity log (`coedit.reset`). `409 RESET_NOT_ALLOWED` |
+
+Frame realtime trên socket studio: client `doc.join` (`{ doc, grant }`),
+`doc.leave`, `doc.awareness`; server `doc.joined`, `doc.left`, `doc.update`,
+`doc.reset`, `doc.awareness`, `doc.error`.
+
+---
+
 ## 10. Settings
 
 | Phương thức | Đường dẫn | Mô tả |
@@ -1493,7 +1705,7 @@ Gắn tại `/api/v1/admin/erasure`. Hủy mã hóa (bỏ DEK từng bản ghi) 
 
 **Ký tên & các extension chính thức.** Mọi đường dẫn cài đặt/tải (marketplace install, CRUD chung `POST /extensions`, điểm cuối gắn động, và điều phối hook) đều định tuyến qua một trình xác minh dùng chung. Chữ ký Ed25519 đính kèm được kiểm tra đối chiếu với key nhà xuất bản từ `MARKETPLACE_PUBLIC_KEYS` (env) gộp với bảng `lumibase_publisher_keys` (**DB ghi đè env** cho `official`/`revoked`). `isOfficial` được suy ra ở phía server (tên trong namespace `lumibase-` **và** chữ ký bởi key chính thức) — không bao giờ lấy từ khai báo manifest. Các extension chính thức hoạt động theo chế độ **fail-closed**: gói không thể xác minh sẽ không bao giờ tải. Việc thực thi phía thứ ba tuân theo `LUMIBASE_EXT_SIGNATURE_POLICY` (mặc định `require`, hoặc `warn`). Namespace `lumibase-` được bảo lưu: cộng đồng `/marketplace/submit` sẽ từ chối nó, và các extension chính thức có `autoInstall`/`enabledByDefault` sẽ được cài đặt trong quá trình setup / khi tạo site bởi reconciler. Ký gói với `@lumibase/extension-cli` (`lumibase-ext keygen|sign|verify`).
 
-Một lần `POST /extensions` trực tiếp (hoặc `PATCH /extensions/:id` với bundle mới) mang metadata chữ ký trong body: `bundleSha256` (64 ký tự hex), `signature` (base64), `publisherKeyId` và `signatureAlg` (`ed25519`). Metadata này được xác minh lúc cài và lưu trên dòng dữ liệu, và mọi lần tải sau đều xác minh theo nó. Thay đổi bất kỳ trường nào trong số này sẽ được xác minh lại như một bundle mới. Nếu thiếu, site theo chính sách `require` trả `400 SIGNATURE_REQUIRED` và nêu tên các trường còn thiếu (B228).
+Một lần `POST /extensions` trực tiếp (hoặc `PATCH /extensions/:id` với bundle mới) mang metadata chữ ký trong body: `bundleSha256` (64 ký tự hex), `signature` (base64), `publisherKeyId` và `signatureAlg` (`ed25519`, hoặc `ed25519+ml-dsa-65` với publisher key lai — ADR-017). Metadata này được xác minh lúc cài và lưu trên dòng dữ liệu, và mọi lần tải sau đều xác minh theo nó. Thay đổi bất kỳ trường nào trong số này sẽ được xác minh lại như một bundle mới. Nếu thiếu, site theo chính sách `require` trả `400 SIGNATURE_REQUIRED` và nêu tên các trường còn thiếu (B228).
 
 ---
 
@@ -1528,6 +1740,68 @@ Phạm vi site-admin (`requireSiteAdmin`). Được hỗ trợ bởi EmailServic
 | `POST` | `/api/v1/email/test` | Gửi một email thử nghiệm đơn lẻ |
 
 Body `POST /api/v1/email/send`: `{ to[], cc?, replyTo?, variables?, ` và chính xác một trong `templateKey` hoặc `inline: { subject, html?, text? }` `}`. Trả về `502 DELIVERY_FAILED`, `404 NOT_FOUND` (template), hoặc `503 EMAIL_NOT_CONFIGURED` (chế độ suy giảm).
+
+### Memberships & newsletters (epic #672)
+
+Hướng dẫn: [features/memberships.md](../features/memberships.md). Route admin chỉ dành cho site-admin (`requireSiteAdmin`) và nằm trên Studio plane; route Portal là công khai hoặc cần session member `frontend`.
+
+| Phương thức | Đường dẫn | Mô tả |
+|--------|------|-------------|
+| `GET/PATCH` | `/api/v1/members/settings` | Công tắc Portal, `allowSelfSignup`, `redirectUris` (landing của magic link, khớp chính xác), `defaultNewsletterIds`, `signupCopy` theo locale, `senderName` |
+| `GET/POST` | `/api/v1/members` | Liệt kê (`?limit&offset&search&segmentId&filter&sort`, `{ data, meta: { total, limit, offset } }`) / tạo `{ email, name?, status, tierId?, tierExpiresAt?, labels?, note?, newsletterIds? }`. `409 MEMBER_EXISTS`, `400 TIER_REQUIRED` / `TIER_STATUS_MISMATCH` |
+| `GET/PATCH/DELETE` | `/api/v1/members/:id` | Một member; đổi status/tier sẽ đồng bộ lại policy của tier trên tài khoản member và tăng permission version |
+| `PUT` | `/api/v1/members/:id/newsletters/:newsletterId` | Bật tắt `{ subscribed }` |
+| `GET/POST` | `/api/v1/members/tiers` | Tier (`memberCount`) / tạo `{ key, name, kind, prices?, currency?, benefits?, externalIds? }`; mỗi tier có một policy `member-tier:<key>` |
+| `PATCH/DELETE` | `/api/v1/members/tiers/:id` | Cập nhật (key và kind không đổi được); chỉ xoá khi không còn member (`409 TIER_IN_USE`) |
+| `GET/PUT` | `/api/v1/members/tiers/:id/access` | Các grant đọc của policy tier / cấp `{ collection, publishedOnly?, fields? }` (chỉ read) |
+| `DELETE` | `/api/v1/members/tiers/:id/access/:collection` | Thu hồi |
+| `GET/POST` | `/api/v1/members/segments` | Segment đã lưu với `count` trực tiếp / tạo `{ name, description?, filter }` |
+| `POST` | `/api/v1/members/segments/preview` | `{ filter, limit? }` → `{ count, sample }` mà không lưu |
+| `GET/PATCH/DELETE` | `/api/v1/members/segments/:id` | Một segment |
+| `GET/POST` | `/api/v1/members/newsletters` | Newsletter (`subscriberCount`) / tạo `{ key, name, senderEmail?, audience, subscribeOnSignup, trackOpens, trackClicks, layoutKey? }` |
+| `PATCH/DELETE` | `/api/v1/members/newsletters/:id` | Cập nhật; xoá sẽ archive một newsletter đã có lần gửi |
+| `GET` | `/api/v1/members/newsletters/:id/audience` | `?segmentId` → `{ count }` |
+| `GET/POST` | `/api/v1/members/newsletters/:id/sends` | Các issue / gửi một item `{ collection, itemId, segmentId?, publish?, compose? }` → `202`. `409 ALREADY_SENT` / `SENDER_DOMAIN_UNVERIFIED` / `NEWSLETTER_ARCHIVED`, `503 EMAIL_NOT_CONFIGURED` |
+| `GET` | `/api/v1/members/sends/:id` | Trạng thái và bộ đếm (`recipients, sent, failed, skipped, opened, clicked`) |
+| `POST` | `/api/v1/members/sends/:id/cancel` | Huỷ một issue đang chờ hoặc đang gửi |
+| `GET` | `/api/v1/members/sequences/templates` | `welcome`, `onboarding`, `win-back` |
+| `POST` | `/api/v1/members/sequences/from-template` | `{ template, key?, segmentId?, fromEmail?, fromName? }` → một sequence draft |
+| `GET/POST` | `/api/v1/members/sequences` | Sequence kèm số ghi danh / tạo `{ key, name, trigger, triggerOptions, steps[], status }` |
+| `GET/PATCH/DELETE` | `/api/v1/members/sequences/:id` | Một sequence |
+| `GET` | `/api/v1/members/sequences/:id/enrollments` | Ghi danh (`stepIndex`, `status`, `nextRunAt`, `stoppedReason`) |
+| `POST` | `/api/v1/members/sequences/:id/enroll` | `{ memberId }`; `409 SEQUENCE_NOT_ACTIVE` |
+| `POST` | `/api/v1/members/signup-card/install` | Cài block template `signup_card` (idempotent) |
+| `GET/POST` | `/api/v1/email/sending-domains` | Domain kèm record DNS + trạng thái / thêm `{ domain }` (DKIM 2048-bit) |
+| `GET/DELETE` | `/api/v1/email/sending-domains/:id` | Một domain |
+| `POST` | `/api/v1/email/sending-domains/:id/check` | Tra SPF / DKIM / DMARC (alignment) ngay |
+| `POST` | `/api/v1/email/sending-domains/:id/rotate` | Bắt đầu xoay DKIM; `409 ROTATION_IN_PROGRESS` |
+
+Member Portal (`404 PORTAL_DISABLED` cho tới khi bật):
+
+| Phương thức | Đường dẫn | Auth | Mô tả |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/portal/config?locale=` | public | Newsletter, tier đang hoạt động, copy signup đã giải |
+| `GET` | `/api/v1/portal/signup-card?locale=` | public | Copy signup card đã giải |
+| `POST` | `/api/v1/portal/magic-link` | public | `{ email, name?, newsletters?, redirectUri?, intent, locale? }` → `202` (chống dò tài khoản); `400 REDIRECT_NOT_ALLOWED`, `429 RATE_LIMITED` |
+| `POST` | `/api/v1/portal/magic-link/verify` | public | `{ token }` → session `frontend` (cùng hình dạng với `/auth/login`); `400 MAGIC_LINK_INVALID`, `409 PASSWORD_LOGIN_REQUIRED` với tài khoản staff |
+| `GET/PATCH/DELETE` | `/api/v1/portal/me` | member | Hồ sơ; `{ name?, newsletters?: { [id]: boolean }, unsubscribeAll? }`; rời đi |
+| `POST` | `/api/v1/portal/me/tier` | member | `{ tier, interval?, returnUrl? }` → `{ status: 'switched' }` (free tier) hoặc `{ status: 'checkout', checkoutUrl }`; `402 PAYMENT_PROVIDER_NOT_CONFIGURED` |
+| `GET` | `/api/v1/portal/comments?collection=&item=` | người đọc (phiên member hoặc role `public`) | Bình luận đã duyệt + bình luận đang bị giữ của chính người đọc. `404 COMMENTS_DISABLED` trừ khi collection mở bình luận; `404` khi người gọi không đọc được item (#725) |
+| `POST` | `/api/v1/portal/comments` | member; bất kỳ ai khi `access = 'open'` | `{ collection, itemId, body, parentId?, name?, website? }` (honeypot `website`). Được sàng lọc: từ bị chặn, link, trùng lặp → `pending`. `401 MEMBERS_ONLY`, `403 PAID_MEMBERS_ONLY`, `404 PARENT_NOT_FOUND`, `429 RATE_LIMITED` |
+| `PATCH/DELETE` | `/api/v1/portal/comments/:id` | tác giả | Sửa trong `editWindowMinutes` (`409 EDIT_WINDOW_CLOSED`), xoá |
+| `GET` | `/api/v1/comments?status=&collection=&before=` | site-admin | Hàng chờ kiểm duyệt kèm `flags`, `memberEmail`; `meta.counts` theo status |
+| `POST` | `/api/v1/comments/moderate` | site-admin | `{ ids, status: pending \| approved \| rejected \| spam }` |
+| `DELETE` | `/api/v1/comments/:id` | site-admin | Xoá (cùng các trả lời của nó) |
+| `GET/PUT` | `/api/v1/comments/settings` | site-admin | `enabled`, `access`, `moderation`, `collections`, `blockedTerms`, `maxLinks`, `editWindowMinutes`, `anonymousPerItemHourly`, `anonymousPerSiteHourly`, `anonymousPendingCap` |
+| `GET/PUT` | `/api/v1/activitypub/settings` | site-admin | `enabled`, `baseUrl` (origin https), `handle`, `displayName`, `summary`, `iconUrl`, `collections` (`[{ collection, titleField, summaryField?, contentField?, urlTemplate, mode: summary \| full }]`), `maxFollowersPerDomain` (null = mặc định của deployment), `uncappedFollowerDomains`. Bật sẽ tạo khoá của actor (#724). Chỉ đọc: `followerLimit` (số lần bị giới hạn follower từ chối), `deploymentFollowerCaps` |
+| `GET` / `DELETE` | `/api/v1/activitypub/followers[/:id]` | site-admin | Danh sách follower / xoá một follower |
+| `POST` | `/api/v1/activitypub/sync` | site-admin | Đăng ngay các `Create` / `Update` / `Delete` đang chờ |
+| `GET` | `/.well-known/webfinger?resource=acct:handle@host` | public | JRD trỏ tới actor; `404` khi đang tắt |
+| `GET` | `/api/ap/actor`, `/api/ap/outbox[?page=]`, `/api/ap/followers`, `/api/ap/objects/:collection/:id` | public | `application/activity+json`; `404` khi đang tắt |
+| `POST` | `/api/ap/inbox` | HTTP Signature | `Follow` / `Undo` / `Delete` có chữ ký; người ký phải là actor của activity. Ngược lại `401`, `413` khi quá 256 KiB |
+| `GET/POST` | `/api/v1/portal/email/unsubscribe?token=` | public | Huỷ đăng ký của member. `GET` chỉ hiển thị form xác nhận và không thay đổi gì (trình quét email tải trước link); `POST` là thao tác thay đổi duy nhất: one-click RFC 8058 (`List-Unsubscribe=One-Click` → `200`, rỗng) hoặc form (→ trang xác nhận) |
+| `GET` | `/api/v1/portal/email/o?t=` | public | Pixel mở thư (theo dõi phải bật) |
+| `GET` | `/api/v1/portal/email/c?t=` | public | Redirect click chỉ tới URL đã ký |
 
 ---
 
@@ -1803,7 +2077,7 @@ Public (không session; xác minh chữ ký; site và integration nằm trong pa
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/events` | Slack Events API: `url_verification`; `app_mention` → một lượt với tư cách user đã liên kết, trả lời trong thread (`chat.postMessage`, bot token). Phản hồi ngay; idempotent theo `event_id` |
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/commands` | Slash command → "Working on it…" (ephemeral), câu trả lời gửi qua `response_url` |
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/interactions` | Nút Approve / Reject → `POST /ai/approvals/:id/decide` với tư cách liên kết của người bấm |
-| `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/messages` | `{ userId, text, threadId? }` → kết quả Copilot đồng bộ (`+ threadId`). `X-Lumibase-Delivery` (tuỳ chọn) làm request idempotent (`409 DUPLICATE_DELIVERY`) |
+| `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/messages` | `{ userId, text, threadId? }` → kết quả Copilot đồng bộ (`+ threadId`). Cùng một request đã ký gửi lại nhận `409 DUPLICATE_DELIVERY`; `X-Lumibase-Delivery` (tuỳ chọn) cũng chống trùng một lần retry được ký lại |
 | `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/approvals/:approvalId/decide` | `{ userId, decision: approved\|rejected }` → quyết định với tư cách user đã liên kết |
 
 Chữ ký: Slack `X-Slack-Signature: v0=hex(HMAC-SHA256(secret, "v0:" + ts + ":" + body))`
@@ -1812,6 +2086,16 @@ kèm `X-Lumibase-Timestamp`. Cả hai từ chối timestamp lệch quá 300 giâ
 Lỗi: `401 INVALID_SIGNATURE`, `403 WRONG_WORKSPACE` (`team_id` của Slack khác),
 `403 USER_NOT_LINKED` (webhook), `404 NOT_FOUND` (integration không tồn tại, đã
 tắt, khác provider hoặc thuộc site khác), `500 SECRET_UNAVAILABLE`.
+Mọi request chat-agent public đi qua bộ giới hạn theo IP client trước
+(`LUMIBASE_CHAT_AGENT_RATE_LIMIT`, mặc định 600 req/phút, khoá chỉ theo IP): vượt
+ngưỡng thì route trả `429 RATE_LIMITED` kèm `Retry-After` trước khi nạp integration
+hay giải mã secret (bỏ qua khi không biết IP client; tính theo địa chỉ proxy khi đứng sau
+reverse proxy không được tin cậy); khi bộ giới hạn lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`
+(`503 RATE_LIMIT_UNAVAILABLE` khi là `true`). Chữ ký bị từ chối được ghi audit theo
+integration, lý do và cửa sổ (`LUMIBASE_CHAT_AGENT_AUDIT_WINDOW_SECONDS`, mặc định
+300): lần từ chối đầu tiên rồi lần thứ 10, 100, … ghi một dòng
+`chat_agent_signature_rejected` có `metadata.rejection.count`; metric
+`lumibase_chat_agent_signature_rejections_total` giữ tổng chính xác.
 
 ---
 

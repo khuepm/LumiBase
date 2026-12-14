@@ -41,6 +41,12 @@ export interface RequestContextBundle {
   readonly user?: RequestContextUser | null;
   readonly membership?: RequestContextMembership | null;
   readonly accessBundle?: PermissionBundle;
+  /**
+   * Id of the active site's `administrator` system role (null when the site
+   * has none), read with the membership row so an organization owner's
+   * inherited access needs no extra round trip. Undefined when not resolved.
+   */
+  readonly siteAdministratorRoleId?: string | null;
 }
 
 declare module '../env' {

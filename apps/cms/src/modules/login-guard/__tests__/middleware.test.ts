@@ -75,7 +75,7 @@ function makeFakeDb(initial: { rows?: UsersRow[] } = {}): {
       // (`email_canonical = $1 OR (email_canonical IS NULL AND lower(email) = $2)`),
       // so the bound email sits inside nested SQL / Param chunks — walk them.
       const findEmail = (node: unknown): string | undefined => {
-        if (typeof node === 'string') return node;
+        if (typeof node === 'string') return node === '__default__' ? undefined : node;
         if (!node || typeof node !== 'object') return undefined;
         const n = node as { queryChunks?: unknown[]; value?: unknown; encoder?: unknown };
         if (Array.isArray(n.queryChunks)) {
@@ -85,8 +85,9 @@ function makeFakeDb(initial: { rows?: UsersRow[] } = {}): {
           }
           return undefined;
         }
-        // Drizzle `Param` (bound value): has `value` + `encoder`.
-        if ('encoder' in n && typeof n.value === 'string') return n.value;
+        // Drizzle `Param` (bound value): has `value` + `encoder`. The
+        // identity pool (#1202) is bound first; skip it to reach the email.
+        if ('encoder' in n && typeof n.value === 'string' && n.value !== '__default__') return n.value;
         return undefined;
       };
       if (nextSelection && 'mode' in nextSelection) {

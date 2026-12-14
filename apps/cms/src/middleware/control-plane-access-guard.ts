@@ -16,6 +16,8 @@ export const CONTROL_PLANE_PATHS = [
   '/api/v1/ai/automation',
   '/api/v1/cdc',
   '/api/v1/domains',
+  // Content Environments (#853): fork a site, promote schema/content back.
+  '/api/v1/environments',
   '/api/v1/flows',
   // Git integration: manage repo connections, OAuth, and GitOps sync (creates
   // agent goals) — admin-only. The PUBLIC webhook + OAuth-callback routes are
@@ -32,6 +34,8 @@ export const CONTROL_PLANE_PATHS = [
   '/api/v1/policies',
   '/api/v1/roles',
   '/api/v1/settings',
+  // In-app upgrade (#898); the router also requires the bootstrap admin.
+  '/api/v1/system/upgrade',
   '/api/v1/teams',
   '/api/v1/users',
   '/api/v1/utils/cache',

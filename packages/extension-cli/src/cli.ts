@@ -7,7 +7,7 @@ import { verify } from './commands/verify';
 /**
  * `lumibase-ext` — extension signing + local development toolchain.
  *
- *   lumibase-ext keygen --key-id <id> [--out ./keys] [--official]
+ *   lumibase-ext keygen --key-id <id> [--out ./keys] [--official] [--hybrid]
  *   lumibase-ext sign   --bundle <path> --key <path> --key-id <id>
  *   lumibase-ext verify --bundle <path> --pub <path>
  *   lumibase-ext dev    [--dir .] [--port 4790] [--site <id>]   (hot reload; local dev only)

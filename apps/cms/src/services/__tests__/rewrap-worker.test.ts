@@ -47,7 +47,12 @@ function makeDb(itemRows: Record<string, unknown>[]) {
     update() {
       return {
         set(data: Record<string, unknown>) {
-          return { where: () => { updates.push({ id: 'captured', data: data.data as Record<string, unknown> }); return Promise.resolve(undefined); } };
+          return {
+            where: () => {
+              updates.push({ id: 'captured', data: data.data as Record<string, unknown> });
+              return { returning: () => Promise.resolve([{ id: 'captured' }]) };
+            },
+          };
         },
       };
     },

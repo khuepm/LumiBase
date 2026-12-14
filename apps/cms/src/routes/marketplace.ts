@@ -41,7 +41,7 @@ function permissionCtx(c: Context<AppEnv>) {
     siteId: c.get("siteId"),
     roleId: auth?.roleId ?? null,
     user: auth ? { id: auth.userId ?? null, email: auth.email ?? null, roles: auth.roles ?? [], ...(auth.raw ?? {}) } : null,
-    ip: c.get("ip") ?? c.req.header("cf-connecting-ip") ?? c.req.header("x-forwarded-for") ?? null,
+    ip: c.get("ip") ?? null,
     headers,
     apiKey: auth?.apiKey ?? null,
   };
@@ -629,8 +629,8 @@ export const publishSchema = z.object({
   extensionId: z.string(),
   marketplaceSlug: z.string().regex(/^[a-z0-9-]+$/),
   publisher: z.string().min(1),
-  signature: z.string().min(1),
-  signatureAlg: z.enum(["ed25519", "rsa-pss-sha256"]).default("ed25519"),
+  signature: z.string().min(1).max(8192),
+  signatureAlg: z.enum(["ed25519", "ed25519+ml-dsa-65", "rsa-pss-sha256"]).default("ed25519"),
   publisherKeyId: z.string().min(1),
   bundleSha256: z.string().regex(/^[0-9a-f]{64}$/),
 });

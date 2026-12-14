@@ -1,12 +1,13 @@
 import type { RuntimeContext } from '../../interfaces';
 import { CloudflareCacheProvider, type KVNamespace } from './cache';
+import { CloudflareMembershipFilter } from './membership-filter';
 import { CloudflareEdgeCacheProvider } from './edge-cache';
 import { CloudflareStorageProvider, type R2Bucket } from './storage';
 import { CloudflareDatabaseProvider, type Hyperdrive } from './database';
 import { CloudflareSearchProvider } from './search';
 import { CloudflareQueueProvider, type CloudflareQueue } from './queue';
 import { CloudflareMediaProcessor } from './media';
-import { createCloudflareKeyProvider } from './keys';
+import { createCloudflareKeyProvider, createCloudflareSigningKeyProvider } from './keys';
 import { CloudflareRealtimeProvider, type DurableObjectNamespaceLike } from './realtime';
 import { CacheBackedRateLimiter } from '../cache-rate-limiter';
 import { MemoryRateLimiter } from '../../memory-rate-limiter';
@@ -14,13 +15,14 @@ import { MemoryRateLimiter } from '../../memory-rate-limiter';
 export { CloudflareRealtimeProvider } from './realtime';
 export { CloudflareCacheProvider } from './cache';
 export { CloudflareEdgeCacheProvider } from './edge-cache';
+export { CloudflareMembershipFilter } from './membership-filter';
 export { CloudflarePageviewCounter } from './counter';
 export { CloudflareStorageProvider } from './storage';
 export { CloudflareDatabaseProvider } from './database';
 export { CloudflareSearchProvider } from './search';
 export { CloudflareQueueProvider } from './queue';
 export { CloudflareMediaProcessor } from './media';
-export { createCloudflareKeyProvider } from './keys';
+export { createCloudflareKeyProvider, createCloudflareSigningKeyProvider } from './keys';
 export { CacheBackedRateLimiter } from '../cache-rate-limiter';
 
 /**
@@ -58,6 +60,8 @@ interface CloudflareEnv {
   SITE_ROOM?: DurableObjectNamespaceLike;
   /** PageviewCounter Durable Object namespace — atomic hot-counter/HLL backend. */
   PAGEVIEW_COUNTER?: DurableObjectNamespaceLike;
+  /** MembershipFilter Durable Object namespace — Bloom filter bits (#1183). */
+  MEMBERSHIP_FILTER?: DurableObjectNamespaceLike;
 }
 
 /**
@@ -143,7 +147,11 @@ export function createCloudflareRuntime(env: Record<string, unknown>): RuntimeCo
     queue: new CloudflareQueueProvider(collectQueues(env)),
     media: new CloudflareMediaProcessor(cfEnv.MEDIA_BASE_URL ?? ''),
     keys: createCloudflareKeyProvider(env),
+    signingKeys: createCloudflareSigningKeyProvider(env),
     realtime: new CloudflareRealtimeProvider(cfEnv.SITE_ROOM),
+    ...(cfEnv.MEMBERSHIP_FILTER
+      ? { membershipFilter: new CloudflareMembershipFilter(cfEnv.MEMBERSHIP_FILTER) }
+      : {}),
     runtime: 'cloudflare',
   };
 }

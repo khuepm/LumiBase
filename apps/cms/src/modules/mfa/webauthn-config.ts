@@ -46,7 +46,7 @@ function isLoopback(hostname: string): boolean {
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname === '::1';
 }
 
-function normalizeOrigin(value: string): string | null {
+export function normalizeOrigin(value: string): string | null {
   try {
     const u = new URL(value);
     if (u.protocol !== 'https:' && !(u.protocol === 'http:' && isLoopback(u.hostname))) return null;

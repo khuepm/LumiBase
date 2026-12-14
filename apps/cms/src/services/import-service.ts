@@ -36,6 +36,7 @@ import { resolvePrincipalCapabilities } from './governed-capabilities';
 import { itemServiceForPrincipal } from './item-service-factory';
 import { ItemServiceError, type ItemService } from './item-service';
 import type { CompiledField } from './schema-service';
+import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 
 export type ImportMode = 'create' | 'upsert';
 export type ImportStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out';
@@ -667,7 +668,11 @@ export async function driveImportJob(deps: ImportStepDeps, jobId: string, budget
  *    import cannot hold the tick until it finishes while other jobs wait (and
  *    run into their own timeout).
  */
-export async function runImportTick(deps: ImportStepDeps, opts: { budgetMs?: number; limit?: number } = {}): Promise<number> {
+export async function runImportTick(
+  deps: ImportStepDeps,
+  // `scope`: sites this pass may touch (#1110); `undefined` = every site.
+  opts: { budgetMs?: number; limit?: number; scope?: SiteScope } = {},
+): Promise<number> {
   const now = deps.now?.() ?? new Date();
   const due = await batchForOpenSites(deps.tenantGate, 'write', (excluded) => {
     const ranked = deps.db
@@ -684,6 +689,7 @@ export async function runImportTick(deps: ImportStepDeps, opts: { budgetMs?: num
         and(
           inArray(importJobs.status, ['queued', 'running']),
           or(isNull(importJobs.leaseUntil), lt(importJobs.leaseUntil, now)),
+          siteScopeWhere(importJobs.siteId, opts.scope),
           excluded.length > 0 ? notInArray(importJobs.siteId, [...excluded]) : undefined,
         ),
       )

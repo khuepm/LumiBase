@@ -1,6 +1,6 @@
-import { boolean, index, jsonb, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { boolean, foreignKey, index, jsonb, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 import { nanoid } from 'nanoid';
-import { sites, users } from './core';
+import { DEFAULT_IDENTITY_POOL_ID, sites, users } from './core';
 
 const id = () => text('id').$defaultFn(() => nanoid()).primaryKey();
 
@@ -21,6 +21,12 @@ const id = () => text('id').$defaultFn(() => nanoid()).primaryKey();
  * Migration 0033 backfills every existing `users.external_id` here under the
  * legacy issuer {@link LEGACY_EXTERNAL_ID_ISSUER}, so the table is a complete
  * list of an account's non-password login methods.
+ *
+ * Identity pools (#1202): `(issuer, subject)` is unique per pool, so the same
+ * Google account can sign in to two pools as two unrelated accounts.
+ * `pool_id` is a copy of the account's pool, written by a trigger on insert
+ * (writers never set it) and held equal by the `(user_id, pool_id)` foreign key
+ * to `users (id, pool_id)`.
  */
 export const userIdentities = pgTable(
   'lumibase_user_identities',
@@ -35,10 +41,15 @@ export const userIdentities = pgTable(
     subject: text('subject').notNull(),
     /** Email the provider asserted when the identity was linked; nullable. */
     emailAtLink: text('email_at_link'),
+    /** The account's identity pool (#1202). Filled by a trigger from `users.pool_id`. */
+    poolId: text('pool_id').default(DEFAULT_IDENTITY_POOL_ID).notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => ({
-    issuerSubjectUnique: uniqueIndex('user_identities_issuer_subject_unique').on(t.issuer, t.subject),
+    userPoolFk: foreignKey({ columns: [t.userId, t.poolId], foreignColumns: [users.id, users.poolId],
+      name: 'lumibase_user_identities_user_pool_fk' }).onDelete('cascade'),
+    /** `(issuer, subject)` per identity pool (#1202); name kept from the global index (migration 0080). */
+    issuerSubjectUnique: uniqueIndex('user_identities_issuer_subject_unique').on(t.poolId, t.issuer, t.subject),
     userIdx: index('user_identities_user_idx').on(t.userId),
   }),
 );
