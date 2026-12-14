@@ -15,7 +15,7 @@ vi.mock('../../middleware/db-routing', () => ({ prepareSiteDatabase: async () =>
 const { hostedAuthRouter, returnLink } = await import('../hosted-auth');
 const { withSecurityHeaders } = await import('../../middleware/security-headers');
 
-function seed(opts: { enabled?: boolean; returnUrl?: string } = {}) {
+function seed(opts: { enabled?: boolean; returnUrl?: string; appName?: string } = {}) {
   const mini = createMiniDb();
   mini.seed(sites, [
     { id: 'wordai', organizationId: 'org', name: 'WordAI', defaultLanguage: 'vi', branding: { brandColor: '#112233' } },
@@ -23,18 +23,24 @@ function seed(opts: { enabled?: boolean; returnUrl?: string } = {}) {
   ]);
   mini.seed(siteDomains, [
     { siteId: 'wordai', hostname: 'wordai.lumibase.dev', kind: 'subdomain', status: 'active', isPrimary: true, verification: {} },
+    // Claimed before labels were reserved: must never route.
+    { siteId: 'other', hostname: 'api.lumibase.dev', kind: 'subdomain', status: 'active', isPrimary: false, verification: {} },
   ]);
   mini.seed(settings, [
-    { siteId: 'wordai', key: 'auth.hostedPages', value: { enabled: opts.enabled ?? true, ...(opts.returnUrl ? { returnUrl: opts.returnUrl } : {}) } },
+    { siteId: 'wordai', key: 'auth.hostedPages', value: { enabled: opts.enabled ?? true, ...(opts.returnUrl ? { returnUrl: opts.returnUrl } : {}), ...(opts.appName ? { appName: opts.appName } : {}) } },
   ]);
   state.db = mini.db as Database;
 }
 
-function app() {
+function app(opts: { ip?: string; blocked?: boolean } = {}) {
   const a = new Hono<AppEnv>();
   a.use('*', withSecurityHeaders());
   a.use('*', async (c, next) => {
-    c.set('runtime', { cache: new MemoryCacheProvider() } as unknown as AppEnv['Variables']['runtime']);
+    const rateLimiter = {
+      consume: async () => ({ allowed: !opts.blocked, remaining: 0, resetAt: Math.ceil(Date.now() / 1000) + 60 }),
+    };
+    c.set('runtime', { cache: new MemoryCacheProvider(), rateLimiter } as unknown as AppEnv['Variables']['runtime']);
+    if (opts.ip) c.set('ip', opts.ip);
     await next();
   });
   a.route('/api/v1/hosted-auth', hostedAuthRouter);
@@ -78,6 +84,41 @@ describe('hosted auth pages', () => {
     expect((await app().request('/api/v1/hosted-auth/verify-email', { headers: { host: 'wordai.lumibase.dev' } })).status).toBe(404);
   });
 
+  it('a platform host never routes to a site, even with an old domain row', async () => {
+    const res = await app().request('/api/v1/hosted-auth/verify-email?site=wordai', { headers: { host: 'api.lumibase.dev' } });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('"site":"wordai"');
+  });
+
+  it('the 404 is the same English page whether the site exists or not', async () => {
+    seed({ enabled: false });
+    const off = await app().request('/api/v1/hosted-auth/verify-email?site=wordai', { headers: { host: 'api.lumibase.dev' } });
+    const unknown = await app().request('/api/v1/hosted-auth/verify-email?site=nope', { headers: { host: 'api.lumibase.dev' } });
+    expect(off.status).toBe(404);
+    expect(unknown.status).toBe(404);
+    expect(await off.text()).toBe(await unknown.text());
+  });
+
+  it('a database error answers 5xx, not 404', async () => {
+    const failing = new Proxy({}, { get: () => () => { throw new Error('db down'); } });
+    state.db = failing;
+    const res = await app().request('/api/v1/hosted-auth/verify-email?site=wordai', { headers: { host: 'api.lumibase.dev' } });
+    expect(res.status).toBeGreaterThanOrEqual(500);
+  });
+
+  it('limits ?site= lookups per client IP', async () => {
+    const res = await app({ ip: '203.0.113.7', blocked: true }).request('/api/v1/hosted-auth/verify-email?site=wordai', { headers: { host: 'api.lumibase.dev' } });
+    expect(res.status).toBe(429);
+    // The site host itself is a cache hit after the first visit; not limited here.
+    expect((await app({ ip: '203.0.113.7' }).request('/api/v1/hosted-auth/verify-email?site=wordai', { headers: { host: 'api.lumibase.dev' } })).status).toBe(200);
+  });
+
+  it('keeps $ patterns in the app name literal', async () => {
+    seed({ returnUrl: 'wordai://cb', appName: "A$&B$'C" });
+    const html = await (await app().request('/api/v1/hosted-auth/reset-password', { headers: { host: 'wordai.lumibase.dev' } })).text();
+    expect(html).toContain('Mở A$&amp;B$&#39;C');
+  });
+
   it('answers 400 with no site at all', async () => {
     expect((await app().request('/api/v1/hosted-auth/verify-email', { headers: { host: 'api.lumibase.dev' } })).status).toBe(400);
     expect((await app().request('/api/v1/hosted-auth/verify-email?site=..%2Fx', { headers: { host: 'api.lumibase.dev' } })).status).toBe(400);
@@ -97,6 +138,7 @@ describe('hosted auth pages', () => {
     const js = await res.text();
     expect(js).toContain("'/auth/verify-email'");
     expect(js).toContain('history.replaceState');
+    expect(js).toContain("$('lb-retry')");
   });
 
   it('returnLink adds the event', () => {

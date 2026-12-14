@@ -4,6 +4,11 @@
  * (CSP `script-src 'self'`). It reads the token from the URL fragment, removes
  * it from the address bar and history, and calls the public auth endpoints of
  * the same origin with `X-Lumi-Site`. Plain ES2017, no dependencies.
+ *
+ * The token stays in memory after it leaves the address bar, so a request
+ * that fails on the network, a 5xx or a 429 can be retried on the same page
+ * (the verify page shows a "Try again" button; the reset form can be sent
+ * again). A reload would no longer have it.
  */
 export const HOSTED_AUTH_SCRIPT = `(function () {
   'use strict';
@@ -52,17 +57,29 @@ export const HOSTED_AUTH_SCRIPT = `(function () {
     }, function () { return { status: 0, body: {} }; });
   }
 
+  /** Network failure, server error or rate limit: the same token may work later. */
+  function retryable(res) { return res.status === 0 || res.status === 429 || res.status >= 500; }
+
   if (cfg.page === 'verify-email') {
     if (!token) { $('lb-status').hidden = true; showError(t.invalidLink); return; }
-    post('/auth/verify-email', { token: token }).then(function (res) {
-      var status = res.body && res.body.data && res.body.data.status;
-      if (res.status === 200 && (status === 'verified' || status === 'already_verified')) {
-        showDone(status === 'verified' ? t.verifyDone : t.verifyAlready);
-      } else {
+    var retry = $('lb-retry');
+    var verify = function () {
+      retry.hidden = true;
+      clearError();
+      $('lb-status').hidden = false;
+      post('/auth/verify-email', { token: token }).then(function (res) {
+        var status = res.body && res.body.data && res.body.data.status;
+        if (res.status === 200 && (status === 'verified' || status === 'already_verified')) {
+          showDone(status === 'verified' ? t.verifyDone : t.verifyAlready);
+          return;
+        }
         $('lb-status').hidden = true;
         showError(messageFor(res));
-      }
-    });
+        if (retryable(res)) retry.hidden = false;
+      });
+    };
+    retry.addEventListener('click', verify);
+    verify();
     return;
   }
 

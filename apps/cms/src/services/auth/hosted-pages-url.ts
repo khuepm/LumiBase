@@ -19,6 +19,7 @@
  */
 import { and, eq } from 'drizzle-orm';
 import { siteDomains, type Database } from '@lumibase/database';
+import { isPlatformHost, type PlatformHostEnv } from '../domains/platform-hosts';
 import { loadHostedPagesPolicy } from './hosted-pages-settings';
 
 export const HOSTED_AUTH_BASE_PATH = '/api/v1/hosted-auth';
@@ -63,14 +64,15 @@ export function buildHostedAuthUrl(origin: string, page: HostedAuthPage, siteId:
 export async function resolveHostedAuthOrigin(
   db: Database,
   siteId: string,
-  env: { readonly LUMIBASE_PUBLIC_URL?: string } | undefined,
+  env: PlatformHostEnv | undefined,
 ): Promise<string | null> {
   try {
     const rows = await db
       .select({ hostname: siteDomains.hostname, kind: siteDomains.kind, isPrimary: siteDomains.isPrimary })
       .from(siteDomains)
       .where(and(eq(siteDomains.siteId, siteId), eq(siteDomains.status, 'active')));
-    const host = pickHostedAuthHost(rows);
+    // A row on a platform host (predating the reserved list) never serves a site.
+    const host = pickHostedAuthHost(rows.filter((r) => !isPlatformHost(r.hostname, env)));
     if (host) return `https://${host}`;
   } catch {
     // Fall through to the instance origin.
@@ -87,7 +89,7 @@ export async function resolveHostedAuthOrigin(
 export async function hostedAuthLink(opts: {
   db: Database;
   siteId: string;
-  env: { readonly LUMIBASE_PUBLIC_URL?: string } | undefined;
+  env: PlatformHostEnv | undefined;
   page: HostedAuthPage;
   token: string;
 }): Promise<string | null> {
