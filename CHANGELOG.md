@@ -25,9 +25,15 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Studio: "Agent request failed: 401" once the access token expired.** The Agent Harness page, Mission Control and several Settings, Automation, Presets, Insights and content version screens called the API with a bare `fetch` and the stored access token. When that short-lived token expired they failed with 401 while the rest of Studio kept working. They now go through the shared Studio client (new `studioFetch` helper), which refreshes the token and retries once, and signs out only when the refresh fails too.
 
 - **Site domains stopped resolving after a day.** The host → site cache entry of a custom domain or free
-  subdomain expires after 24 hours and nothing rewrote it, so the domain stopped routing to its site. A
-  cache miss now reads `lumibase_site_domains` and refills the cache; unknown hosts are cached as unknown
-  for a minute.
+  subdomain expired after 24 hours and nothing rewrote it, so the domain stopped routing to its site. The
+  entry no longer expires (it is deleted with the domain). If it is missing from the cache, a site on the
+  default database is found again in `lumibase_site_domains`, within a per-IP lookup budget; unknown hosts
+  are cached as unknown for a minute. A site on its own database relies on the cache entry; rewrite a lost
+  one with `POST /api/v1/domains/:id/verify`.
+
+- **A site could claim a platform host as its free subdomain.** Labels such as `api`, `studio`, `docs`
+  and `www` (`RESERVED_SUBDOMAIN_LABELS`) and the hosts of `LUMIBASE_PUBLIC_URL` / `LUMIBASE_STUDIO_URL`
+  are now refused when a domain is created, and host routing ignores them even if an older row exists.
 
 ## [2.5.0] - 2026-12-13
 

@@ -1,14 +1,14 @@
 ---
-version: 38
-lastUpdated: 2026-12-13T18:26:12.358Z
+version: 39
+lastUpdated: 2026-12-14T04:03:40.831Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 2b86ddb60fbf2423
+sourceHash: 1ebd5e00be09f77c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T18:26:12.358Z
-codeVerifiedHash: 2b86ddb60fbf2423
-codeVerifiedClaims: 212
+codeVerified: 2026-12-14T04:03:40.831Z
+codeVerifiedHash: 1ebd5e00be09f77c
+codeVerifiedClaims: 214
 ---
 
 # User Management Best Practices
@@ -890,7 +890,7 @@ dùng được):
 | Trường | Ý nghĩa |
 |---|---|
 | `enabled` | Bắt buộc. `true` thì email trỏ tới các trang hosted. |
-| `returnUrl` | Tuỳ chọn. Nút "Mở app" hiện sau khi xong, kèm thêm `event=email_verified` hoặc `event=password_reset`. Là URL `https` (`http` chỉ cho loopback) hoặc URL scheme riêng của app; `javascript:`, `data:`, `file:` và các scheme cục bộ khác của trình duyệt bị từ chối. Không bao giờ mang token: app đăng nhập lại qua `/auth/login`. |
+| `returnUrl` | Tuỳ chọn. Nút "Mở app" hiện sau khi xong, kèm thêm `event=email_verified` hoặc `event=password_reset`. Kiểm tra theo allowlist: URL `https` (`http` chỉ cho loopback), hoặc URL scheme riêng của app dạng `myapp://…` (hoặc scheme reverse-DNS như `com.example.app:/…`). Scheme nội bộ của trình duyệt và scheme handler của hệ điều hành (`javascript:`, `file:`, `ms-msdt:`, `search-ms:`, `intent:` …) bị từ chối. Không bao giờ mang token: app đăng nhập lại qua `/auth/login`. |
 | `appName` | Tuỳ chọn, 1–60 ký tự. Tên hiện trên trang; mặc định là display title của site. |
 
 **Trang nằm ở đâu.** `GET /api/v1/hosted-auth/verify-email` và
@@ -909,7 +909,11 @@ server; script của trang xoá nó khỏi thanh địa chỉ.
 `X-Lumi-Site`, nên rate limit, password policy, kiểm tra identity pool và quyền
 vào site cùng audit event của các endpoint đó áp dụng y nguyên. Host là domain
 của một site chỉ phục vụ trang của site đó (`?site=` trỏ site khác trả `400`);
-site chưa bật trang trả `404`. Trang theo `defaultLanguage` của site (tiếng
+site chưa bật trang trả `404`,
+cùng một trang tiếng Anh như với site id không tồn tại. Trang mở bằng `?site=`
+trên host dùng chung bị tính vào giới hạn nhỏ theo IP (vượt quá trả `429`). Sau
+lỗi mạng, lỗi server hoặc `429`, trang xác nhận có nút "Thử lại" dùng lại cùng
+token. Trang theo `defaultLanguage` của site (tiếng
 Việt hoặc tiếng Anh) và `branding.brandColor`.
 
 **Phạm vi.** Chỉ hai email của site thay đổi. Email đặt lại mật khẩu cho tài
@@ -922,9 +926,15 @@ mã gửi qua email ở §4g (`/auth/otp/*`), cách này không cần trang nào
 Site nhận `<label>.lumibase.dev` bằng
 `POST /api/v1/domains` `{ "kind": "subdomain", "hostname": "<label>" }`
 (admin của site). Dòng trong `lumibase_site_domains` active ngay và map host
-về site; không cần deploy hay đổi cấu hình cho từng site. Middleware tenant đọc
-mapping host từ cache và, khi entry trong cache đã hết hạn, đọc từ
-`lumibase_site_domains` rồi ghi lại cache. Một deployment phục vụ các host này
+về site; không cần deploy hay đổi cấu hình cho từng site. Mapping host được cache không hết hạn và bị xoá cùng domain. Khi cache không
+có, middleware tenant đọc `lumibase_site_domains` trên database mặc định rồi
+ghi lại cache, trong giới hạn số lần tra cứu theo IP. Site chạy trên database
+riêng (database routing) chỉ dựa vào mapping trong cache; nếu mất, ghi lại bằng
+`POST /api/v1/domains/:id/verify`. Các label dành riêng (`api`, `studio`,
+`docs`, `www` …, `RESERVED_SUBDOMAIN_LABELS` trong `@lumibase/contracts`) và
+host của `LUMIBASE_PUBLIC_URL`, `LUMIBASE_STUDIO_URL` không thể được nhận (lỗi
+validation, hoặc `409 DOMAIN_RESERVED`) và không bao giờ route về một site.
+Một deployment phục vụ các host này
 khi có bản ghi DNS wildcard cho hậu tố free domain
 (`LUMIBASE_FREE_DOMAIN_SUFFIX`) trỏ về API. Trên Cloudflare Workers route
 `*.<suffix>/api/*` đã bao luôn các trang hosted.
