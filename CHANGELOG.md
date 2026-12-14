@@ -10,6 +10,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **`VOYAGE_API_BASE_URL`**: Voyage embeddings and rerank can use a key issued by MongoDB Atlas (`https://ai.mongodb.com/v1`). Only that host and `api.voyageai.com` are accepted, and the Atlas endpoint is its own egress destination (`mongodb-atlas`), so an existing `voyage` transfer grant does not cover it.
 
 - **Hosted auth pages** for sites without a web frontend (desktop and mobile apps). The site setting
   `auth.hostedPages` (`{ enabled, returnUrl?, appName? }`) makes the verification and password-reset
