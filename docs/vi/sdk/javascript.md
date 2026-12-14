@@ -1,14 +1,14 @@
 ---
-version: 8
-lastUpdated: 2026-11-16T02:07:12.243Z
+version: 9
+lastUpdated: 2026-12-14T15:56:57.547Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 2bc0c8e592654208
+sourceHash: 99bda8a3b7617447
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-17T19:25:58.420Z
-codeVerifiedHash: 2bc0c8e592654208
-codeVerifiedClaims: 8
+codeVerified: 2026-12-14T15:56:57.547Z
+codeVerifiedHash: 99bda8a3b7617447
+codeVerifiedClaims: 36
 ---
 
 <!-- check-parity: allow code-fences -->
@@ -37,9 +37,10 @@ Có hai điều cần biết trước khi xem ví dụ, vì chúng khác với p
    riêng biệt mà bạn truyền vào `request` — một command là một hàm nhận client và
    trả về một promise. Cách này giữ cho bundle tree-shake được: bạn chỉ import
    những command mình dùng.
-2. **Không có `login()`.** Client nhận một `token` mà bạn đã có. Hãy lấy nó qua
-   luồng auth của bạn (Logto, hoặc `dev:<logtoId>` ở chế độ dev) rồi truyền vào.
-   Client có thể refresh nó một cách âm thầm nếu bạn cũng cung cấp `refreshToken`.
+2. **Client giữ một phiên.** Truyền vào một `token` bạn đã có (API key, JWT của
+   phiên, hoặc `dev:<logtoId>` ở chế độ dev), hoặc `''` rồi đăng nhập người dùng
+   bằng [plugin `auth()`](#đăng-nhập-người-dùng-cuối-qua-auth). Client có thể
+   refresh phiên một cách âm thầm nếu nó cũng có `refreshToken`.
 
 Một plugin tiện lợi, `legacyRest()`, gộp toàn bộ bề mặt REST thành các namespace
 theo nhóm, nếu bạn không muốn import từng command một.
@@ -74,7 +75,7 @@ const articles = await client.request(
 | Option | Type | Bắt buộc | Mô tả |
 |--------|------|----------|-------------|
 | `url` | `string` | Có | Base URL của API, ví dụ `https://api.lumibase.dev` |
-| `token` | `string` | Có | Bearer token (Logto access token, hoặc `dev:<logtoId>` ở chế độ dev) |
+| `token` | `string` | Có | Bearer token: JWT của phiên, API key (`lbk_…`) hoặc `dev:<logtoId>` ở chế độ dev. `''` thì không gửi header `Authorization` cho đến khi `setSession()` trao cho client một phiên |
 | `siteId` | `string` | Có | Id tenant đang hoạt động; gửi dưới dạng `X-Lumi-Site` |
 | `fetcher` | `typeof fetch` | Không | Ghi đè fetch (polyfill cho Node/Workers); mặc định là `globalThis.fetch` |
 | `headers` | `Record<string, string>` | Không | Header thêm cho mọi request |
@@ -88,7 +89,8 @@ const articles = await client.request(
 |--------|-------------|
 | `rawRequest<T>(path, init?)` | Một lệnh gọi HTTP; trả về `{ data, meta? }` |
 | `request<Output>(command)` | Chạy một hàm command với client này |
-| `with(plugin)` | Trả về client đã được mở rộng bằng các thành phần của plugin |
+| `with(plugin)` | Trả về client đã được mở rộng bằng các thành phần của plugin; khi nối nhiều plugin, kiểu vẫn giữ các thành phần của mọi plugin trước đó |
+| `setSession(session \| null)` | Nạp `{ token, refreshToken? }` sau khi đăng nhập, hoặc bỏ phiên bằng `null` |
 | `url`, `token`, `siteId`, `fetcher` | Cấu hình đã được resolve |
 
 Refresh là single-flight: một loạt `401` song song chỉ kích hoạt một lần refresh, không phải một lần cho mỗi request.
@@ -115,6 +117,79 @@ Các namespace được phơi ra: `schema` (`collections`, `fields`, `relations`
 `presets`, `translations`, `tm`, `settings`, `uploads`, `site`, `domains`,
 `users`, `teams`, `folders`, `files`, `webhooks`, `activity`, `extensions`,
 `deployments`, `realtime`.
+
+---
+
+## Đăng nhập người dùng cuối qua `auth()`
+
+App xây trên LumiBase đăng nhập người dùng bằng tài khoản của chính site đó
+(`/api/v1/auth/*`, trong `packages/sdk/src/rest/auth.ts`). Khởi tạo client với
+`token` rỗng — client không gửi header `Authorization` nào cho đến khi có phiên —
+rồi thêm plugin `auth()`:
+
+```typescript
+import { createLumiClient, legacyRest, auth } from '@lumibase/sdk'
+
+const lumi = createLumiClient({ url, siteId: 'wordai', token: '' })
+  .with(legacyRest())
+  .with(auth({ onSession: (session) => save(session) })) // null khi đăng xuất
+
+await lumi.auth.register({ email, password, firstName })   // gửi email chứa link xác minh
+await lumi.auth.verifyEmail(tokenFromTheLink)
+
+const result = await lumi.auth.login({ email, password })
+if (result.status === 'mfa_required') {
+  // result.methods: 'totp' | 'email_otp' | 'webauthn'
+  await lumi.auth.verifyTotp({ challengeToken: result.challengeToken, code })
+}
+
+await lumi.items('lessons').list()        // chạy với quyền của người dùng đã đăng nhập
+const me = await lumi.auth.currentUser()  // { userId, email, roles, isFrontendUser, siteId }
+await lumi.auth.logout(refreshToken)      // revoke phía server, bỏ phiên khỏi client
+```
+
+Các hàm đăng nhập của plugin (`login`, `verifyTotp`, `verifyEmailOtp`,
+`refresh`) nạp phiên mới vào client bằng `setSession()`, nên các lệnh gọi sau
+gửi access token mới và một `401` sẽ refresh bằng refresh token mới. `logout`
+bỏ phiên khỏi client kể cả khi lệnh gọi lên server thất bại.
+
+| Hàm | Endpoint | Trả về |
+|--------|----------|---------|
+| `register(input)` | `POST /auth/register` | `{ status: 'pending_verification' }`, dù email đã có tài khoản hay chưa |
+| `verifyEmail(token)` | `POST /auth/verify-email` | `{ status: 'verified' \| 'already_verified' }` |
+| `resendVerification(email)` | `POST /auth/resend-verification` | `{ status }` |
+| `login({ email, password, realm? })` | `POST /auth/login` | `{ status: 'authenticated', session }` hoặc `{ status: 'mfa_required', challengeToken, expiresIn, methods }` |
+| `verifyTotp({ challengeToken, code \| recoveryCode })` | `POST /auth/verify-totp` | phiên đăng nhập |
+| `sendEmailOtp(challengeToken)`, `verifyEmailOtp({ challengeToken, code })` | `POST /auth/email-otp/send`, `POST /auth/verify-email-otp` | `{ status }`, rồi phiên đăng nhập |
+| `refresh(refreshToken)` | `POST /auth/refresh` | cặp token đã rotate |
+| `logout(refreshToken?)` | `POST /auth/logout` | — |
+| `currentUser()` | `GET /auth/me` | người gọi |
+| `forgotPassword(email)`, `resetPassword({ token, password })` | `POST /auth/forgot-password`, `POST /auth/reset-password` | `{ status }` |
+| `passwordPolicy()` | `GET /auth/password-policy` | quy tắc mật khẩu của site |
+
+Mỗi hàm cũng có dạng command (`login`, `register`, `verifyEmail`,
+`getCurrentUser`, `refreshSession`, …) để dùng với `client.request(...)`.
+Command trả về đúng câu trả lời của server và không bao giờ đổi phiên của client.
+
+Lỗi được reject dưới dạng `LumiError` mang mã của server, ví dụ
+`INVALID_CREDENTIALS` (401), `ACCOUNT_DISABLED` (403, email chưa được xác minh),
+`TENANT_ACCESS_DENIED` (403, tài khoản chưa là thành viên của site này),
+`REGISTRATION_DISABLED`, `PASSWORD_POLICY` (400, nêu từng quy tắc) và
+`RATE_LIMITED` (429).
+
+Lưu ý:
+
+- **Giữ token ở đâu.** Với app render phía server (Next.js, Remix…), hãy gọi các
+  hàm này từ code server và giữ cặp token trong cookie `httpOnly`; đừng bao giờ
+  để refresh token trong `localStorage`. `onSession` và `onTokensRefreshed` của
+  client trao cho bạn mọi cặp token mới để lưu.
+- **Tài khoản thuộc về site.** Một phiên chỉ dùng được trên site đã cấp nó. Trên
+  site có identity pool riêng, cùng một email là một tài khoản tách biệt với các
+  site khác; `realm: 'studio'` đăng nhập staff ở đó thay vì người dùng cuối.
+- **`legacyRest()` giữ `auth.me()`**, hàm này trả về envelope `{ data }`. Hai
+  plugin gộp vào cùng một namespace `auth` theo bất kỳ thứ tự nào.
+- Passkey (`webauthn`) cần một nghi thức WebAuthn trên trình duyệt và chưa được
+  bọc sẵn: gọi `/api/v1/auth/passkey/*` bằng `rawRequest`.
 
 ---
 
