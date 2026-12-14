@@ -1,10 +1,10 @@
 ---
-version: 10
-lastUpdated: 2026-12-14T20:04:43.625Z
+version: 11
+lastUpdated: 2026-12-14T20:04:54.122Z
 sourceLang: en
-contentHash: 937559ad11f5762d
-codeVerified: 2026-12-14T20:04:43.625Z
-codeVerifiedHash: 937559ad11f5762d
+contentHash: ca93c4e07c7aedb4
+codeVerified: 2026-12-14T20:04:54.122Z
+codeVerifiedHash: ca93c4e07c7aedb4
 codeVerifiedClaims: 112
 ---
 
@@ -486,6 +486,14 @@ health, metrics, `/api/v1/system`, `/api/v1/ops`, `/api/v1/utils` and
 provider rather than one site's content.
 `apps/cms/src/__tests__/platform-seams.wiring.test.ts` pins this list: a new
 public mount fails the test until it is gated or listed here.
+
+Suspending a site purges no cache. The CMS's own delivery edge cache is read
+inside the delivery routes, after the check, so the CMS never serves a
+suspended site from it. A shared cache in front of the CMS is another matter:
+cacheable delivery responses carry `s-maxage` and a `Cache-Tag` that starts with
+`deliver:<siteId>`, and such a cache keeps answering from what it holds until it
+expires. A deployment that suspends a site and must stop its pages at once
+purges that tag at its CDN.
 
 Realtime sockets are checked when the ticket is issued, not while they are open:
 on both runtimes, a socket opened before a site was suspended stays open until

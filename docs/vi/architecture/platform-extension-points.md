@@ -1,13 +1,13 @@
 ---
-version: 10
-lastUpdated: 2026-12-14T20:04:43.625Z
+version: 11
+lastUpdated: 2026-12-14T20:04:54.122Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 937559ad11f5762d
+sourceHash: ca93c4e07c7aedb4
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T20:04:43.625Z
-codeVerifiedHash: 937559ad11f5762d
+codeVerified: 2026-12-14T20:04:54.122Z
+codeVerifiedHash: ca93c4e07c7aedb4
 codeVerifiedClaims: 112
 ---
 
@@ -489,6 +489,14 @@ một identity provider chứ không phải nội dung của một site.
 `apps/cms/src/__tests__/platform-seams.wiring.test.ts` ghim danh sách này: một
 mount công khai mới làm test thất bại cho đến khi nó được chặn hoặc được liệt kê
 ở đây.
+
+Đình chỉ một site không xoá cache nào. Edge cache delivery của chính CMS được
+đọc bên trong các route delivery, sau bước kiểm tra, nên CMS không bao giờ phục vụ
+một site bị đình chỉ từ đó. Một cache dùng chung đứng trước CMS thì khác:
+response delivery cache được mang `s-maxage` và một `Cache-Tag` bắt đầu bằng
+`deliver:<siteId>`, và cache đó tiếp tục trả lời từ những gì nó giữ cho tới khi
+hết hạn. Deployment nào đình chỉ một site và cần chặn các trang của nó ngay lập
+tức thì purge tag đó ở CDN của mình.
 
 Socket realtime được kiểm tra khi cấp ticket, không phải trong lúc đang mở: trên
 cả hai runtime, một socket mở trước khi site bị đình chỉ vẫn mở cho tới khi nó
