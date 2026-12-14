@@ -1,11 +1,11 @@
 ---
-version: 8
-lastUpdated: 2026-12-14T15:13:41.868Z
+version: 9
+lastUpdated: 2026-12-14T16:13:25.254Z
 sourceLang: en
-contentHash: 3e70cdd92b63f4b5
-codeVerified: 2026-12-14T15:13:41.868Z
-codeVerifiedHash: 3e70cdd92b63f4b5
-codeVerifiedClaims: 108
+contentHash: bc2af160d03cc9a0
+codeVerified: 2026-12-14T16:13:25.254Z
+codeVerifiedHash: bc2af160d03cc9a0
+codeVerifiedClaims: 112
 ---
 
 # Platform extension points
@@ -459,6 +459,7 @@ first, so a standard build asks nothing and looks nothing up.
 | Authenticated API (REST, GraphQL, MCP), `GET` / `HEAD` / `OPTIONS` | served | served | `403 TENANT_SUSPENDED` |
 | Authenticated API, any other method | served | `403 TENANT_READ_ONLY` | `403 TENANT_SUSPENDED` |
 | `/api/v1/auth/*` | served | served | served |
+| `POST /api/v1/auth/register`, `POST /api/v1/auth/site-invite` (they add someone to the site) | served | `403 TENANT_READ_ONLY` | `403 TENANT_SUSPENDED` |
 | `/api/v1/me/data-export` | served | served | served |
 | `/api/v1/me/*`, any method | served | served | `403 TENANT_SUSPENDED` |
 | `POST /api/v1/realtime/ticket`, `POST /api/v1/realtime/audience-ticket` | served | served | `403 TENANT_SUSPENDED` |

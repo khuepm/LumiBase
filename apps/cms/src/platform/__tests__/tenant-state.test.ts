@@ -285,6 +285,14 @@ describe('tenant state — routes that stay available', () => {
     ['/api/v1/auth/login', 'POST', true, true],
     ['/api/v1/auth/refresh', 'POST', true, true],
     ['/api/v1/auth/logout', 'POST', true, true],
+    ['/api/v1/auth/forgot-password', 'POST', true, true],
+    ['/api/v1/auth/reset-password', 'POST', true, true],
+    // Under `/auth`, but they add someone to the site rather than sign an
+    // existing account in: a self-registration creates a subscriber account
+    // and membership, a site invite creates a membership. Writes like any other.
+    ['/api/v1/auth/register', 'POST', false, false],
+    ['/api/v1/auth/register/', 'POST', false, false],
+    ['/api/v1/auth/site-invite', 'POST', false, false],
     ['/api/v1/me/data-export', 'GET', true, true],
     ['/api/v1/me', 'GET', true, false],
     ['/api/v1/me', 'PATCH', true, false],

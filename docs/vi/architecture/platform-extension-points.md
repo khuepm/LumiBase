@@ -1,14 +1,14 @@
 ---
-version: 8
-lastUpdated: 2026-12-14T15:13:41.868Z
+version: 9
+lastUpdated: 2026-12-14T16:13:25.254Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 3e70cdd92b63f4b5
+sourceHash: bc2af160d03cc9a0
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T15:13:41.868Z
-codeVerifiedHash: 3e70cdd92b63f4b5
-codeVerifiedClaims: 108
+codeVerified: 2026-12-14T16:13:25.254Z
+codeVerifiedHash: bc2af160d03cc9a0
+codeVerifiedClaims: 112
 ---
 
 # Điểm mở rộng nền tảng
@@ -460,6 +460,7 @@ trước, nên một bản build chuẩn không hỏi gì và không tra cứu g
 | API có xác thực (REST, GraphQL, MCP), `GET` / `HEAD` / `OPTIONS` | phục vụ | phục vụ | `403 TENANT_SUSPENDED` |
 | API có xác thực, mọi method khác | phục vụ | `403 TENANT_READ_ONLY` | `403 TENANT_SUSPENDED` |
 | `/api/v1/auth/*` | phục vụ | phục vụ | phục vụ |
+| `POST /api/v1/auth/register`, `POST /api/v1/auth/site-invite` (thêm một người vào site) | phục vụ | `403 TENANT_READ_ONLY` | `403 TENANT_SUSPENDED` |
 | `/api/v1/me/data-export` | phục vụ | phục vụ | phục vụ |
 | `/api/v1/me/*`, mọi method | phục vụ | phục vụ | `403 TENANT_SUSPENDED` |
 | `POST /api/v1/realtime/ticket`, `POST /api/v1/realtime/audience-ticket` | phục vụ | phục vụ | `403 TENANT_SUSPENDED` |

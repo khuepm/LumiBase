@@ -31,6 +31,16 @@ const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /** Sign-in, token refresh, sign-out, password reset. Served in every mode. */
 const AUTH_PREFIX = '/api/v1/auth';
+/**
+ * Under {@link AUTH_PREFIX}, but they add someone to the site rather than sign
+ * an existing account in: self-registration creates a subscriber account and
+ * its membership, a site invite creates a membership. Not exempt — refused
+ * like any other write while the site is not `active`.
+ */
+const AUTH_SITE_WRITES: ReadonlySet<string> = new Set([
+  '/api/v1/auth/register',
+  '/api/v1/auth/site-invite',
+]);
 /** The caller's own account. Served, writes included, while `read_only`. */
 const ME_PREFIX = '/api/v1/me';
 /** The caller's own data export. Served in every mode. */
@@ -59,7 +69,8 @@ function under(path: string, prefix: string): boolean {
  */
 export function modeAllowsApiRequest(mode: TenantMode, method: string, path: string): boolean {
   if (mode === 'active') return true;
-  if (under(path, AUTH_PREFIX) || under(path, DATA_EXPORT_PREFIX)) return true;
+  const exemptAuth = under(path, AUTH_PREFIX) && !AUTH_SITE_WRITES.has(path.replace(/\/+$/, ''));
+  if (exemptAuth || under(path, DATA_EXPORT_PREFIX)) return true;
   if (mode === 'suspended') return false;
   return SAFE_METHODS.has(method.toUpperCase()) || under(path, ME_PREFIX) || READ_SHAPED_POSTS.has(path);
 }
