@@ -10,6 +10,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **`VOYAGE_API_BASE_URL`**: Voyage embeddings and rerank can use a key issued by MongoDB Atlas (`https://ai.mongodb.com/v1`). Only that host and `api.voyageai.com` are accepted, and the Atlas endpoint is its own egress destination (`mongodb-atlas`), so an existing `voyage` transfer grant does not cover it.
 
 - **Hosted auth pages** for sites without a web frontend (desktop and mobile apps). The site setting
   `auth.hostedPages` (`{ enabled, returnUrl?, appName? }`) makes the verification and password-reset
@@ -21,6 +22,10 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   searchable grid of every lucide icon instead of a text box. It still stores the icon name (`newspaper`);
   an existing name lucide does not know is kept and marked "unknown icon". The icon catalogue loads in its
   own chunk only when the picker is shown (#1181).
+- **Retrieval evaluation: experiment E7 (MongoDB Atlas Vector Search).** `eval:retrieval` gains `E7`
+  (hybrid) and `E7v` (vector-only ANN), the analogues of E5 and E4, on an eval-only store with the same
+  embeddings as pgvector. Needs `MONGODB_URI`; the runner creates the Atlas indexes and drops its data.
+  Evidence for ADR-016 R06 only — MongoDB is not a production datastore.
 
 ### Changed
 - **CMS: Hono 5.** `apps/cms` moves from `hono` 4.13 to `^5.0.1`. No API or response changes. `c.req.json()`
@@ -33,6 +38,15 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Release:** a tag release now applies the database migrations to production before it deploys the CMS Worker. The new job `migrate-production-database` runs the published image's migrator over SSH through `scripts/release/production-migrate.sh`, which dumps the database before applying anything. The Worker deploy waits for that job and does not run if it fails. Set-up: `docs/en/deployment/cloudflare.md`, section Production database migrations.
 
 ### Fixed
+
+- **Astro starter: `css-what` raised to `^8.1.0`.** `astro` reaches `css-what@7` through `svgo`, which three
+  moderate advisories cover ([GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4),
+  [GHSA-2xp8-p559-r942](https://github.com/advisories/GHSA-2xp8-p559-r942),
+  [GHSA-9j36-46c5-8qff](https://github.com/advisories/GHSA-9j36-46c5-8qff)), and no `astro` or `svgo` release
+  carries the fix yet. The template now declares the override for both npm and pnpm, so `npm audit` and
+  `pnpm audit` are clean on a new project. Projects already created need the same override in their
+  `package.json` and a reinstall.
+
 - **Studio: "Agent request failed: 401" once the access token expired.** The Agent Harness page, Mission Control and several Settings, Automation, Presets, Insights and content version screens called the API with a bare `fetch` and the stored access token. When that short-lived token expired they failed with 401 while the rest of Studio kept working. They now go through the shared Studio client (new `studioFetch` helper), which refreshes the token and retries once, and signs out only when the refresh fails too.
 
 - **Site domains stopped resolving after a day.** The host → site cache entry of a custom domain or free
