@@ -47,7 +47,7 @@ export interface CandidateVerdict {
 }
 
 const LATENCY_KIND: Record<string, 'lexical' | 'hybrid' | 'rerank'> = {
-  E2: 'rerank', 'E2.5': 'hybrid', E3: 'hybrid', E4: 'hybrid', E5: 'hybrid', E6: 'rerank',
+  E2: 'rerank', 'E2.5': 'hybrid', E3: 'hybrid', E4: 'hybrid', E5: 'hybrid', E6: 'rerank', E7: 'hybrid', E7v: 'hybrid',
 };
 
 /** Pure: the verdict for every candidate in the report. */
