@@ -1,10 +1,10 @@
 ---
-version: 10
-lastUpdated: 2026-12-14T15:40:28.355Z
+version: 11
+lastUpdated: 2026-12-14T15:46:45.641Z
 sourceLang: en
-contentHash: 918dd986de397f1f
-codeVerified: 2026-12-14T15:40:28.355Z
-codeVerifiedHash: 918dd986de397f1f
+contentHash: 10225b5625cb7e4d
+codeVerified: 2026-12-14T15:46:45.641Z
+codeVerifiedHash: 10225b5625cb7e4d
 codeVerifiedClaims: 88
 ---
 
@@ -830,8 +830,8 @@ behaviour and no user store:
   of a pool another site also uses, are refused with `SHARED_WITH_OTHER_SITES`
   and nothing changes: they would change the other sites too. The other sites
   are not named.
-- `users.provision` writes the account and its membership of the site in one
-  transaction: an account in a pool signs in only on a site it is a member of,
+- `users.provision` writes the account, its membership of the site and its
+  metadata in one transaction: an account in a pool signs in only on a site it is a member of,
   so the site of the service is the account's home site.
 - `users.hardDelete` runs the cleanup of `users.delete` (credentials, API keys
   the account created) and removes the row, in one transaction; memberships,

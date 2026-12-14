@@ -503,13 +503,15 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
               .returning({ id: users.id });
             if (!created) throw new Error('identity service: user insert returned no row');
             await tx.insert(userSites).values({ userId: created.id, siteId, roleId });
+            // In the transaction: a failed metadata write must not leave an
+            // account behind that a retry would then find as EMAIL_TAKEN.
+            if (metadata?.success) await writeUserMetadata(tx as unknown as Database, siteId, created.id, metadata.data);
             return created.id;
           });
         } catch (err) {
           if (isUniqueViolation(err) || isEmailIdentityConflict(err)) return taken();
           throw err;
         }
-        if (metadata?.success) await writeUserMetadata(db(), siteId, createdId, metadata.data);
         await noteRequestMembers(c, [createdId]);
         await audit('user_registered', { userId: createdId, roleId, poolId: pool, selfService: false }, data.email);
         emit({ type: 'user.created', userId: createdId, method: passwordHash ? 'password' : 'invite' });

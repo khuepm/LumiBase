@@ -1,13 +1,13 @@
 ---
-version: 10
-lastUpdated: 2026-12-14T15:40:28.355Z
+version: 11
+lastUpdated: 2026-12-14T15:46:45.641Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 918dd986de397f1f
+sourceHash: 10225b5625cb7e4d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T15:40:28.355Z
-codeVerifiedHash: 918dd986de397f1f
+codeVerified: 2026-12-14T15:46:45.641Z
+codeVerifiedHash: 10225b5625cb7e4d
 codeVerifiedClaims: 88
 ---
 
@@ -826,8 +826,8 @@ và không có kho người dùng riêng:
   vậy, và `pools.update` trên pool mà site khác cũng dùng, bị từ chối với
   `SHARED_WITH_OTHER_SITES` và không có gì thay đổi: chúng sẽ thay đổi cả các site
   kia. Các site kia không được nêu tên.
-- `users.provision` ghi tài khoản và membership của nó trên site trong cùng một
-  transaction: tài khoản trong một pool chỉ đăng nhập được trên site mà nó là
+- `users.provision` ghi tài khoản, membership của nó trên site và metadata trong
+  cùng một transaction: tài khoản trong một pool chỉ đăng nhập được trên site mà nó là
   thành viên, nên site của service là site gốc (home site) của tài khoản.
 - `users.hardDelete` chạy bước dọn dẹp của `users.delete` (thông tin xác thực,
   API key do tài khoản tạo) rồi xoá dòng, trong một transaction; membership,

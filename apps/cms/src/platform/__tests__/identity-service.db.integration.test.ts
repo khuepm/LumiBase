@@ -37,6 +37,17 @@ vi.mock('../../modules/audit/logger', () => ({
 vi.mock('../../services/auth/auth-events', () => ({ emitAuthEvent: () => {} }));
 vi.mock('../../services/auth/password-policy', () => ({ checkNewPassword: async () => null }));
 vi.mock('../../modules/account-filter/service', () => ({ noteRequestMembers: async () => undefined }));
+vi.mock('../../services/auth/user-metadata', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/auth/user-metadata')>();
+  return {
+    ...actual,
+    // A metadata write that fails after the account insert (`{ boom: true }`).
+    writeUserMetadata: async (...args: Parameters<typeof actual.writeUserMetadata>) => {
+      if ((args[3].privateMetadata as Record<string, unknown> | undefined)?.boom) throw new Error('metadata write failed');
+      return actual.writeUserMetadata(...args);
+    },
+  };
+});
 
 const { identityService } = await import('../identity');
 
@@ -140,6 +151,17 @@ describe.skipIf(!hasDbIntegrationUrl)('Identity service — DB integration', () 
 
     expect((await as(SITE_A, (s) => s.users.findByEmail(`mai@${DOMAIN}`)))?.id).toBe(res.data.id);
     expect(await as(SITE_A, (s) => s.users.provision({ email: `mai@${DOMAIN}` }))).toMatchObject({ ok: false, error: { code: 'EMAIL_TAKEN' } });
+  });
+
+  it('provision is all or nothing: a failed metadata write leaves no account and no membership', async () => {
+    await poolOf(SITE_A);
+    await expect(as(SITE_A, (s) => s.users.provision({ email: `half@${DOMAIN}`, privateMetadata: { boom: true } }))).rejects.toThrow(
+      /metadata write failed/,
+    );
+    expect(await db.select().from(users).where(eq(users.email, `half@${DOMAIN}`))).toEqual([]);
+    expect(await db.select().from(userSites).where(eq(userSites.siteId, SITE_A))).toEqual([]);
+    // So a retry is not refused with EMAIL_TAKEN.
+    expect(await as(SITE_A, (s) => s.users.provision({ email: `half@${DOMAIN}`, privateMetadata: { ok: 1 } }))).toMatchObject({ ok: true });
   });
 
   it('site B cannot read or change site A pool or end user', async () => {
