@@ -1,10 +1,10 @@
 ---
-version: 9
-lastUpdated: 2026-12-14T15:56:57.547Z
+version: 10
+lastUpdated: 2026-12-14T16:40:57.165Z
 sourceLang: en
-contentHash: 99bda8a3b7617447
-codeVerified: 2026-12-14T15:56:57.547Z
-codeVerifiedHash: 99bda8a3b7617447
+contentHash: fc806ab8f1990479
+codeVerified: 2026-12-14T16:40:57.165Z
+codeVerifiedHash: fc806ab8f1990479
 codeVerifiedClaims: 36
 ---
 
@@ -73,7 +73,7 @@ const articles = await client.request(
 | `siteId` | `string` | Yes | Active tenant id; sent as `X-Lumi-Site` |
 | `fetcher` | `typeof fetch` | No | Override fetch (Node/Workers polyfills); defaults to `globalThis.fetch` |
 | `headers` | `Record<string, string>` | No | Extra headers on every request |
-| `onUnauthorized` | `() => void` | No | Fires once on a `401`, before the `LumiError` throws — clear the stale token and route to login. With auto-refresh on, it fires only after a refresh attempt also fails |
+| `onUnauthorized` | `() => void` | No | Fires once on a `401`, before the `LumiError` throws — clear the stale token and route to login. With auto-refresh on, it fires only after a refresh attempt also fails. It does not fire when a sign-in route refuses a credential (a wrong password or code) |
 | `refreshToken` | `string` | No | Rotating refresh token. A `401` then triggers one `POST /api/v1/auth/refresh` and retries the original request once |
 | `onTokensRefreshed` | `(tokens) => void` | No | Called after a successful silent refresh with the rotated pair, so the host can persist them — the old refresh token is now revoked |
 
@@ -85,6 +85,7 @@ The returned `LumiClient`:
 | `request<Output>(command)` | Runs a command function against this client |
 | `with(plugin)` | Returns the client extended by a plugin's members; chained plugins keep every earlier plugin's members in the type |
 | `setSession(session \| null)` | Adopt `{ token, refreshToken? }` after a sign-in, or drop the session with `null` |
+| `refreshToken` | The refresh token the client holds now, or `undefined`. Read-only; it rotates on every refresh |
 | `url`, `token`, `siteId`, `fetcher` | The resolved configuration |
 
 Refresh is single-flight: a burst of parallel `401`s triggers one refresh, not one per request.
@@ -139,13 +140,14 @@ if (result.status === 'mfa_required') {
 
 await lumi.items('lessons').list()        // runs as the signed-in user
 const me = await lumi.auth.currentUser()  // { userId, email, roles, isFrontendUser, siteId }
-await lumi.auth.logout(refreshToken)      // revokes it server-side, drops the session
+await lumi.auth.logout()                  // revokes the refresh token server-side, drops the session
 ```
 
 The plugin's sign-in methods (`login`, `verifyTotp`, `verifyEmailOtp`,
 `refresh`) adopt the new session on the client with `setSession()`, so later
 calls send the new access token and a `401` refreshes with the new refresh
-token. `logout` drops the session even when the server call fails.
+token. `logout` drops the session even when the server call fails. Without an
+argument it revokes the refresh token the client holds (`lumi.refreshToken`).
 
 | Method | Endpoint | Returns |
 |--------|----------|---------|
@@ -171,12 +173,20 @@ yet), `TENANT_ACCESS_DENIED` (403, the account is not a member of this site),
 `REGISTRATION_DISABLED`, `PASSWORD_POLICY` (400, names each rule) and
 `RATE_LIMITED` (429).
 
+A `401` from a sign-in route (`login`, `verifyTotp`, `verifyEmailOtp`, …) is
+about the credential you sent, not about the session. The client does not
+refresh and send it again, and does not call `onUnauthorized`. A second-factor
+challenge works once: after a wrong code, call `login` again for a new one.
+
 Notes:
 
 - **Where to keep tokens.** In a server-rendered app (Next.js, Remix…), call
   these from server code and keep the pair in `httpOnly` cookies; never put a
   refresh token in `localStorage`. `onSession` and the client's
   `onTokensRefreshed` hand you every new pair to persist.
+- **One client per user.** A client holds one session and `auth()` changes it
+  in place. On a server, create the client inside the request; a client shared
+  between requests would serve one user's session to another.
 - **Accounts belong to the site.** A session works only on the site that issued
   it. On a site with its own identity pool the same email is a separate account
   from other sites'; `realm: 'studio'` signs staff in there instead of end users.

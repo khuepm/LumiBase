@@ -133,6 +133,8 @@ function toErrorBody(status: number, body: unknown): LumiErrorBody {
 export interface LumiClient<TSchema extends DefaultSchema = DefaultSchema> {
   url: string;
   token: string;
+  /** The refresh token the client holds now, if any. It rotates on every refresh. */
+  readonly refreshToken?: string;
   siteId: string;
   fetcher: typeof fetch;
   rawRequest: <T>(path: string, init?: RequestInit) => Promise<LumiResponse<T>>;
@@ -157,6 +159,43 @@ export interface LumiClient<TSchema extends DefaultSchema = DefaultSchema> {
   with<Extension>(plugin: (client: LumiClient<TSchema>) => Extension): this & Extension;
 }
 
+const REFRESH_PATH = "/api/v1/auth/refresh";
+
+/**
+ * Auth routes that carry their own credential (a password, a one-time code, a
+ * challenge or refresh token) and need no session. A 401 from one of them is
+ * about that credential — a wrong password, a wrong code — not about an
+ * expired session, so the client must not refresh and send it again: the
+ * failed attempt would count twice against the lockout, and a single-use
+ * challenge would answer the second try with a different error.
+ */
+const OWN_CREDENTIAL_PATHS = new Set(
+  [
+    "login",
+    "register",
+    "verify-email",
+    "resend-verification",
+    "forgot-password",
+    "reset-password",
+    "accept-invite",
+    "refresh",
+    "logout",
+    "verify-totp",
+    "passkey/options",
+    "passkey/verify",
+    "email-otp/send",
+    "verify-email-otp",
+    "otp/request",
+    "otp/verify",
+    "magic-link/request",
+    "magic-link/verify",
+  ].map((name) => `/api/v1/auth/${name}`),
+);
+
+function carriesOwnCredential(path: string): boolean {
+  return OWN_CREDENTIAL_PATHS.has(path.split(/[?#]/, 1)[0] ?? path);
+}
+
 export function createLumiClient<TSchema extends DefaultSchema = DefaultSchema>(
   opts: LumiClientOptions,
 ): LumiClient<TSchema> {
@@ -168,13 +207,19 @@ export function createLumiClient<TSchema extends DefaultSchema = DefaultSchema>(
   let currentRefreshToken = opts.refreshToken;
   // Single-flight guard so a burst of parallel 401s triggers ONE refresh.
   let refreshInFlight: Promise<boolean> | null = null;
+  // Bumped by `setSession`. A refresh or a 401 that belongs to an earlier
+  // session must not touch the one the client holds now: a refresh landing
+  // after a sign-out would bring the session back, and after a sign-in as
+  // someone else it would put the previous user's token on the client.
+  let sessionEpoch = 0;
 
   async function attemptRefresh(): Promise<boolean> {
     if (!currentRefreshToken) return false;
     if (!refreshInFlight) {
+      const epoch = sessionEpoch;
       refreshInFlight = (async () => {
         try {
-          const res = await fetcher(`${base}/api/v1/auth/refresh`, {
+          const res = await fetcher(`${base}${REFRESH_PATH}`, {
             method: "POST",
             headers: {
               "content-type": "application/json",
@@ -188,6 +233,7 @@ export function createLumiClient<TSchema extends DefaultSchema = DefaultSchema>(
             | { data?: { token?: string; refreshToken?: string; refreshTokenExpiresAt?: string } }
             | null)?.data;
           if (!data?.token || !data.refreshToken) return false;
+          if (epoch !== sessionEpoch) return false;
           currentToken = data.token;
           currentRefreshToken = data.refreshToken;
           try {
@@ -203,11 +249,23 @@ export function createLumiClient<TSchema extends DefaultSchema = DefaultSchema>(
         } catch {
           return false;
         } finally {
-          refreshInFlight = null;
+          // `setSession` already cleared the guard for the session that replaced this one.
+          if (epoch === sessionEpoch) refreshInFlight = null;
         }
       })();
     }
     return refreshInFlight;
+  }
+
+  /**
+   * Whether a 401 means the session the client holds is over, which is what
+   * `onUnauthorized` reports. Not when the request was sent under a session
+   * that has since been replaced, and not when a sign-in route refused a
+   * credential. A refused refresh does end the session.
+   */
+  function sessionEnded(path: string, epoch: number): boolean {
+    if (epoch !== sessionEpoch) return false;
+    return !carriesOwnCredential(path) || path.split(/[?#]/, 1)[0] === REFRESH_PATH;
   }
 
   function buildHeaders(init: RequestInit): Headers {
@@ -231,12 +289,19 @@ export function createLumiClient<TSchema extends DefaultSchema = DefaultSchema>(
     init: RequestInit = {},
     retried = false,
   ): Promise<Response> {
+    const epoch = sessionEpoch;
     const res = await fetcher(`${base}${path}`, { ...init, headers: buildHeaders(init) });
     if (res.ok) return res;
-    if (res.status === 401 && !retried && currentRefreshToken && (await attemptRefresh())) {
+    if (
+      res.status === 401 &&
+      !retried &&
+      currentRefreshToken &&
+      !carriesOwnCredential(path) &&
+      (await attemptRefresh())
+    ) {
       return rawFetch(path, init, true);
     }
-    if (res.status === 401 && opts.onUnauthorized) {
+    if (res.status === 401 && opts.onUnauthorized && sessionEnded(path, epoch)) {
       try {
         opts.onUnauthorized();
       } catch {
@@ -252,25 +317,27 @@ export function createLumiClient<TSchema extends DefaultSchema = DefaultSchema>(
     retried = false,
   ): Promise<LumiResponse<T>> {
     const headers = buildHeaders(init);
+    const epoch = sessionEpoch;
 
     const res = await fetcher(`${base}${path}`, { ...init, headers });
     const text = await res.text();
     const body = parseResponseBody(text);
 
     if (!res.ok) {
-      // Silent refresh + single retry. Skip for the refresh call itself and
+      // Silent refresh + single retry. Skip for routes that carry their own
+      // credential (the refresh call itself, sign-in, second factor…) and
       // when no refresh token is configured (legacy behaviour preserved).
       if (
         res.status === 401 &&
         !retried &&
         currentRefreshToken &&
-        path !== "/api/v1/auth/refresh"
+        !carriesOwnCredential(path)
       ) {
         if (await attemptRefresh()) {
           return rawRequest<T>(path, init, true);
         }
       }
-      if (res.status === 401 && opts.onUnauthorized) {
+      if (res.status === 401 && opts.onUnauthorized && sessionEnded(path, epoch)) {
         // Best-effort: a throwing handler must not mask the LumiError.
         try {
           opts.onUnauthorized();
@@ -288,6 +355,9 @@ export function createLumiClient<TSchema extends DefaultSchema = DefaultSchema>(
     get token() {
       return currentToken;
     },
+    get refreshToken() {
+      return currentRefreshToken;
+    },
     siteId: opts.siteId,
     fetcher,
     rawRequest,
@@ -295,6 +365,8 @@ export function createLumiClient<TSchema extends DefaultSchema = DefaultSchema>(
     setSession(session: { token: string; refreshToken?: string } | null) {
       currentToken = session?.token ?? "";
       currentRefreshToken = session?.refreshToken;
+      sessionEpoch += 1;
+      refreshInFlight = null;
     },
     async request<Output>(command: (client: LumiClient<TSchema>) => Promise<Output>): Promise<Output> {
       return command(this as unknown as LumiClient<TSchema>);

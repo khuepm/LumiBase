@@ -1,13 +1,13 @@
 ---
-version: 9
-lastUpdated: 2026-12-14T15:56:57.547Z
+version: 10
+lastUpdated: 2026-12-14T16:40:57.165Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 99bda8a3b7617447
+sourceHash: fc806ab8f1990479
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T15:56:57.547Z
-codeVerifiedHash: 99bda8a3b7617447
+codeVerified: 2026-12-14T16:40:57.165Z
+codeVerifiedHash: fc806ab8f1990479
 codeVerifiedClaims: 36
 ---
 
@@ -79,7 +79,7 @@ const articles = await client.request(
 | `siteId` | `string` | Có | Id tenant đang hoạt động; gửi dưới dạng `X-Lumi-Site` |
 | `fetcher` | `typeof fetch` | Không | Ghi đè fetch (polyfill cho Node/Workers); mặc định là `globalThis.fetch` |
 | `headers` | `Record<string, string>` | Không | Header thêm cho mọi request |
-| `onUnauthorized` | `() => void` | Không | Chạy một lần khi gặp `401`, trước khi `LumiError` được throw — hãy xoá token cũ và điều hướng về login. Khi bật auto-refresh, nó chỉ chạy sau khi lần thử refresh cũng thất bại |
+| `onUnauthorized` | `() => void` | Không | Chạy một lần khi gặp `401`, trước khi `LumiError` được throw — hãy xoá token cũ và điều hướng về login. Khi bật auto-refresh, nó chỉ chạy sau khi lần thử refresh cũng thất bại. Nó không chạy khi một route đăng nhập từ chối thông tin xác thực (sai mật khẩu hoặc sai mã) |
 | `refreshToken` | `string` | Không | Refresh token có rotation. Khi đó một `401` sẽ kích hoạt một `POST /api/v1/auth/refresh` và retry request gốc một lần |
 | `onTokensRefreshed` | `(tokens) => void` | Không | Được gọi sau một lần refresh âm thầm thành công, kèm cặp token đã rotate, để host lưu lại — refresh token cũ giờ đã bị revoke |
 
@@ -91,6 +91,7 @@ const articles = await client.request(
 | `request<Output>(command)` | Chạy một hàm command với client này |
 | `with(plugin)` | Trả về client đã được mở rộng bằng các thành phần của plugin; khi nối nhiều plugin, kiểu vẫn giữ các thành phần của mọi plugin trước đó |
 | `setSession(session \| null)` | Nạp `{ token, refreshToken? }` sau khi đăng nhập, hoặc bỏ phiên bằng `null` |
+| `refreshToken` | Refresh token client đang giữ, hoặc `undefined`. Chỉ đọc; nó xoay vòng sau mỗi lần refresh |
 | `url`, `token`, `siteId`, `fetcher` | Cấu hình đã được resolve |
 
 Refresh là single-flight: một loạt `401` song song chỉ kích hoạt một lần refresh, không phải một lần cho mỗi request.
@@ -145,13 +146,14 @@ if (result.status === 'mfa_required') {
 
 await lumi.items('lessons').list()        // chạy với quyền của người dùng đã đăng nhập
 const me = await lumi.auth.currentUser()  // { userId, email, roles, isFrontendUser, siteId }
-await lumi.auth.logout(refreshToken)      // revoke phía server, bỏ phiên khỏi client
+await lumi.auth.logout()                  // revoke refresh token phía server, bỏ phiên khỏi client
 ```
 
 Các hàm đăng nhập của plugin (`login`, `verifyTotp`, `verifyEmailOtp`,
 `refresh`) nạp phiên mới vào client bằng `setSession()`, nên các lệnh gọi sau
 gửi access token mới và một `401` sẽ refresh bằng refresh token mới. `logout`
-bỏ phiên khỏi client kể cả khi lệnh gọi lên server thất bại.
+bỏ phiên khỏi client kể cả khi lệnh gọi lên server thất bại. Không truyền tham
+số thì nó revoke refresh token client đang giữ (`lumi.refreshToken`).
 
 | Hàm | Endpoint | Trả về |
 |--------|----------|---------|
@@ -177,12 +179,20 @@ Lỗi được reject dưới dạng `LumiError` mang mã của server, ví dụ
 `REGISTRATION_DISABLED`, `PASSWORD_POLICY` (400, nêu từng quy tắc) và
 `RATE_LIMITED` (429).
 
+Một `401` từ route đăng nhập (`login`, `verifyTotp`, `verifyEmailOtp`, …) nói
+về thông tin xác thực bạn vừa gửi, không phải về phiên. Client không refresh
+rồi gửi lại, và không gọi `onUnauthorized`. Một challenge xác thực hai lớp chỉ
+dùng được một lần: sau khi nhập sai mã, hãy gọi lại `login` để lấy challenge mới.
+
 Lưu ý:
 
 - **Giữ token ở đâu.** Với app render phía server (Next.js, Remix…), hãy gọi các
   hàm này từ code server và giữ cặp token trong cookie `httpOnly`; đừng bao giờ
   để refresh token trong `localStorage`. `onSession` và `onTokensRefreshed` của
   client trao cho bạn mọi cặp token mới để lưu.
+- **Mỗi người dùng một client.** Một client giữ một phiên và `auth()` đổi phiên
+  đó tại chỗ. Trên server, hãy tạo client bên trong request; một client dùng
+  chung giữa các request sẽ đưa phiên của người này cho người khác.
 - **Tài khoản thuộc về site.** Một phiên chỉ dùng được trên site đã cấp nó. Trên
   site có identity pool riêng, cùng một email là một tài khoản tách biệt với các
   site khác; `realm: 'studio'` đăng nhập staff ở đó thay vì người dùng cuối.

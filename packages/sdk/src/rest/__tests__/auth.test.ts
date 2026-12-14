@@ -164,6 +164,200 @@ describe("auth() plugin", () => {
   });
 });
 
+describe("a 401 from a sign-in route is not an expired session", () => {
+  const refused = (code: string) => () => json(401, { errors: [{ code, message: "no" }] });
+
+  it("does not refresh, retry or report the session as ended when the client holds one", async () => {
+    const { fetcher, calls } = server({
+      "POST /api/v1/auth/login": refused("INVALID_CREDENTIALS"),
+      "POST /api/v1/auth/verify-totp": refused("INVALID_CODE"),
+      "POST /api/v1/auth/verify-email-otp": refused("INVALID_CODE"),
+      "POST /api/v1/auth/refresh": () => json(200, { data: session(2) }),
+    });
+    let unauthorized = 0;
+    const refreshed: string[] = [];
+    const lumi = createLumiClient({
+      url: "https://cms.example.test",
+      token: "access-1",
+      refreshToken: "refresh-1",
+      siteId: "wordai",
+      fetcher,
+      onUnauthorized: () => (unauthorized += 1),
+      onTokensRefreshed: (t) => refreshed.push(t.refreshToken),
+    }).with(auth());
+
+    const attempts = [
+      () => lumi.auth.login({ email: "b@example.test", password: "bad" }),
+      () => lumi.auth.verifyTotp({ challengeToken: "ch", code: "000000" }),
+      () => lumi.auth.verifyEmailOtp({ challengeToken: "ch", code: "000000" }),
+    ];
+    for (const attempt of attempts) {
+      const err = await attempt().catch((e: unknown) => e);
+      expect((err as LumiError).status).toBe(401);
+    }
+    // One request per attempt: the refused credential is never sent twice.
+    expect(calls.map((c) => new URL(c.url).pathname)).toEqual([
+      "/api/v1/auth/login",
+      "/api/v1/auth/verify-totp",
+      "/api/v1/auth/verify-email-otp",
+    ]);
+    expect(unauthorized).toBe(0);
+    expect(refreshed).toEqual([]);
+    expect(lumi.token).toBe("access-1");
+  });
+
+  it("does not call onUnauthorized for a wrong password before any session exists", async () => {
+    const { fetcher } = server({ "POST /api/v1/auth/login": refused("INVALID_CREDENTIALS") });
+    let unauthorized = 0;
+    const lumi = createLumiClient({
+      url: "https://cms.example.test",
+      token: "",
+      siteId: "wordai",
+      fetcher,
+      onUnauthorized: () => (unauthorized += 1),
+    }).with(auth());
+    await lumi.auth.login({ email: "a@example.test", password: "bad" }).catch(() => undefined);
+    expect(unauthorized).toBe(0);
+  });
+
+  it("still reports a refused refresh, and an expired session on any other route", async () => {
+    const { fetcher } = server({
+      "POST /api/v1/auth/refresh": refused("INVALID_REFRESH_TOKEN"),
+      "GET /api/v1/auth/me": refused("UNAUTHENTICATED"),
+    });
+    let unauthorized = 0;
+    const lumi = createLumiClient({
+      url: "https://cms.example.test",
+      token: "access-1",
+      siteId: "wordai",
+      fetcher,
+      onUnauthorized: () => (unauthorized += 1),
+    }).with(auth());
+    await lumi.auth.refresh("revoked").catch(() => undefined);
+    expect(unauthorized).toBe(1);
+    await lumi.auth.currentUser().catch(() => undefined);
+    expect(unauthorized).toBe(2);
+  });
+});
+
+describe("a silent refresh that lands after the session changed", () => {
+  function slowRefresh() {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const harness = server({
+      "POST /api/v1/auth/logout": () => json(200, { data: { status: "logged_out" } }),
+      "POST /api/v1/auth/login": () => json(200, { data: session(7) }),
+      "GET /api/v1/auth/me": (_, call) =>
+        call.auth === "Bearer access-7"
+          ? json(200, { data: { userId: "u7", email: "b@example.test", roles: [], isFrontendUser: true, siteId: "wordai" } })
+          : json(401, { errors: [{ code: "UNAUTHENTICATED", message: "no" }] }),
+    });
+    const fetcher = (async (url: string, init?: RequestInit) => {
+      if (new URL(url).pathname === "/api/v1/auth/refresh") {
+        await gate;
+        return json(200, { data: session(2) });
+      }
+      return harness.fetcher(url, init);
+    }) as unknown as typeof fetch;
+    return { fetcher, release, calls: harness.calls };
+  }
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("does not bring a signed-out session back", async () => {
+    const { fetcher, release } = slowRefresh();
+    let unauthorized = 0;
+    const refreshed: string[] = [];
+    const lumi = createLumiClient({
+      url: "https://cms.example.test",
+      token: "access-1",
+      refreshToken: "refresh-1",
+      siteId: "wordai",
+      fetcher,
+      onUnauthorized: () => (unauthorized += 1),
+      onTokensRefreshed: (t) => refreshed.push(t.refreshToken),
+    }).with(auth());
+
+    const pending = lumi.auth.currentUser().catch((e: unknown) => e); // 401, refresh in flight
+    await tick();
+    await lumi.auth.logout();
+    release();
+    expect(((await pending) as LumiError).status).toBe(401);
+    expect(lumi.token).toBe("");
+    expect(lumi.refreshToken).toBeUndefined();
+    // The abandoned session's tokens are not handed out, and its 401 is not this session's.
+    expect(refreshed).toEqual([]);
+    expect(unauthorized).toBe(0);
+  });
+
+  it("does not put the previous user's token on a client that signed in as someone else", async () => {
+    const { fetcher, release } = slowRefresh();
+    const lumi = createLumiClient({
+      url: "https://cms.example.test",
+      token: "access-1",
+      refreshToken: "refresh-1",
+      siteId: "wordai",
+      fetcher,
+    }).with(auth());
+
+    const pending = lumi.auth.currentUser().catch(() => undefined);
+    await tick();
+    await lumi.auth.login({ email: "b@example.test", password: "x" });
+    release();
+    await pending;
+    expect(lumi.token).toBe("access-7");
+    expect(lumi.refreshToken).toBe("refresh-7");
+    // The new session refreshes on its own: it does not wait on the old one's refresh.
+    expect((await lumi.auth.currentUser()).userId).toBe("u7");
+  });
+});
+
+describe("sign-out and persistence", () => {
+  it("revokes the refresh token the client holds when none is passed", async () => {
+    const { fetcher, calls } = server({
+      "POST /api/v1/auth/login": () => json(200, { data: session(1) }),
+      "POST /api/v1/auth/logout": () => json(200, { data: { status: "logged_out" } }),
+    });
+    const lumi = createLumiClient({ url: "https://cms.example.test", token: "", siteId: "wordai", fetcher }).with(auth());
+    await lumi.auth.login({ email: "a@example.test", password: "x" });
+    await lumi.auth.logout();
+    expect(calls.at(-1)!.body).toEqual({ refreshToken: "refresh-1" });
+    await lumi.auth.login({ email: "a@example.test", password: "x" });
+    await lumi.auth.logout("refresh-other");
+    expect(calls.at(-1)!.body).toEqual({ refreshToken: "refresh-other" });
+  });
+
+  it("adopts the rotated pair on refresh()", async () => {
+    const { fetcher } = server({ "POST /api/v1/auth/refresh": () => json(200, { data: session(2) }) });
+    const sessions: Array<AuthSession | null> = [];
+    const lumi = createLumiClient({ url: "https://cms.example.test", token: "access-1", siteId: "wordai", fetcher }).with(
+      auth({ onSession: (s) => sessions.push(s) }),
+    );
+    await lumi.auth.refresh("refresh-1");
+    expect(lumi.token).toBe("access-2");
+    expect(lumi.refreshToken).toBe("refresh-2");
+    expect(sessions.map((s) => s?.refreshToken)).toEqual(["refresh-2"]);
+  });
+
+  it("completes sign-in and sign-out when onSession throws", async () => {
+    const { fetcher } = server({
+      "POST /api/v1/auth/login": () => json(200, { data: session(1) }),
+      "POST /api/v1/auth/logout": () => json(200, { data: { status: "logged_out" } }),
+    });
+    const lumi = createLumiClient({ url: "https://cms.example.test", token: "", siteId: "wordai", fetcher }).with(
+      auth({
+        onSession: () => {
+          throw new Error("storage is full");
+        },
+      }),
+    );
+    const result = await lumi.auth.login({ email: "a@example.test", password: "x" });
+    expect(result.status).toBe("authenticated");
+    expect(lumi.token).toBe("access-1");
+    await expect(lumi.auth.logout()).resolves.toBeUndefined();
+    expect(lumi.token).toBe("");
+  });
+});
+
 describe("plugin order", () => {
   it("keeps both auth namespaces whichever plugin comes first", () => {
     const { fetcher } = server({});

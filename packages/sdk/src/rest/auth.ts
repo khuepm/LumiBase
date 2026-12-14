@@ -169,7 +169,12 @@ export const verifyEmailOtp = (input: { challengeToken: string; code: string }) 
 export const refreshSession = (refreshToken: string) => (client: LumiClient) =>
   post<Pick<AuthSession, "token" | "refreshToken" | "refreshTokenExpiresAt">>(client, "/refresh", { refreshToken });
 
-/** End the session: revokes the refresh token (pass it) server-side. */
+/**
+ * End the session server-side by revoking the refresh token. The server
+ * revokes only a token it is given: without one (and without the refresh
+ * cookie) it answers `logged_out` and the session stays valid. The `auth()`
+ * plugin's `logout()` passes the client's own refresh token by default.
+ */
 export const logout = (refreshToken?: string) => (client: LumiClient) =>
   post<AuthFlowStatus<"logged_out">>(client, "/logout", refreshToken ? { refreshToken } : {});
 
@@ -214,6 +219,7 @@ export interface AuthApi {
   /**
    * Signs out: revokes the refresh token server-side, then drops the session
    * from the client — also when the server call fails (e.g. already expired).
+   * Without an argument it revokes the refresh token the client holds.
    */
   logout: (refreshToken?: string) => Promise<void>;
   /** The signed-in caller (the data, unwrapped — `legacyRest()`'s `auth.me()` returns the envelope). */
@@ -229,9 +235,18 @@ export interface AuthApi {
  */
 export function auth(options: AuthPluginOptions = {}) {
   return (client: LumiClient): { auth: AuthApi } => {
+    // A throwing persist handler must not turn a completed sign-in or
+    // sign-out into a failure (same rule as the client's `onTokensRefreshed`).
+    const notify = (session: AuthSession | null) => {
+      try {
+        options.onSession?.(session);
+      } catch {
+        /* ignore */
+      }
+    };
     const adopt = <S extends { token: string; refreshToken: string }>(session: S): S => {
       client.setSession({ token: session.token, refreshToken: session.refreshToken });
-      options.onSession?.(session as unknown as AuthSession);
+      notify(session as unknown as AuthSession);
       return session;
     };
     // Merge, never replace: `legacyRest()` also has an `auth` namespace
@@ -254,10 +269,10 @@ export function auth(options: AuthPluginOptions = {}) {
         refresh: async (refreshToken) => adopt(await refreshSession(refreshToken)(client)),
         logout: async (refreshToken) => {
           try {
-            await logout(refreshToken)(client);
+            await logout(refreshToken ?? client.refreshToken)(client);
           } finally {
             client.setSession(null);
-            options.onSession?.(null);
+            notify(null);
           }
         },
         currentUser: () => getCurrentUser()(client),
