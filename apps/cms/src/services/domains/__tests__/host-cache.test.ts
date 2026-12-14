@@ -47,4 +47,22 @@ describe('resolveHostSite', () => {
     expect(await resolveHostSite(cache, 'acme.lumibase.dev', async () => 'acme')).toBe('acme');
     expect(cache.set).not.toHaveBeenCalled();
   });
+
+  it('writes the mapping without an expiry', async () => {
+    const cache = new MemoryCacheProvider();
+    const set = vi.spyOn(cache, 'set');
+    await putHostMapping(cache, 'acme.lumibase.dev', 'acme');
+    expect(set).toHaveBeenCalledWith(hostKey('acme.lumibase.dev'), 'acme');
+  });
+
+  it('skips the lookup, and caches nothing, when the lookup budget is spent', async () => {
+    const cache = new MemoryCacheProvider();
+    const lookup = vi.fn(async () => 'acme');
+    expect(await resolveHostSite(cache, 'acme.lumibase.dev', lookup, async () => false)).toBeNull();
+    expect(lookup).not.toHaveBeenCalled();
+    expect((await cache.getEntry(hostKey('acme.lumibase.dev'))).state).toBe('miss');
+    // A cached mapping needs no budget.
+    await putHostMapping(cache, 'acme.lumibase.dev', 'acme');
+    expect(await resolveHostSite(cache, 'acme.lumibase.dev', lookup, async () => false)).toBe('acme');
+  });
 });
