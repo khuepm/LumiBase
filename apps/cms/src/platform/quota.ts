@@ -41,7 +41,8 @@ import type { CmsSeamContext } from './types';
  * A refusal is `403` with the shared `LIMIT_EXCEEDED` body, plus `current` and
  * the resolver's optional `upgradeUrl`. An allowed decision may carry a
  * warning (the soft limit), relayed in `X-Lumi-Entitlement-Warning` and never
- * a refusal. A resolver that throws is logged and the write proceeds.
+ * a refusal. A resolver that throws, or does not answer within
+ * {@link QUOTA_AUTHORIZE_TIMEOUT_MS}, is logged and the write proceeds.
  */
 
 /** What a count dimension needs to be asked about one write. */
@@ -131,6 +132,27 @@ async function lockDimension(db: Database, tenant: TenantRef, dimension: string)
   await db.execute(sql`select pg_advisory_xact_lock(hashtextextended(${lockKey(tenant, dimension)}, 0))`);
 }
 
+/**
+ * How long a count-dimension `authorize` may take. It is asked while the
+ * dimension's advisory lock and a pooled connection are held, so a resolver
+ * that hangs would stall every creation of that dimension for the
+ * organization, each waiter holding a connection. Past this bound the answer
+ * is abandoned and the write proceeds (fail open, logged), like a resolver
+ * that throws.
+ */
+export const QUOTA_AUTHORIZE_TIMEOUT_MS = 3_000;
+
+function withAuthorizeTimeout<T>(pending: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`EntitlementResolver.authorize did not answer within ${QUOTA_AUTHORIZE_TIMEOUT_MS} ms`)),
+      QUOTA_AUTHORIZE_TIMEOUT_MS,
+    );
+  });
+  return Promise.race([pending, expired]).finally(() => clearTimeout(timer));
+}
+
 async function authorizeCount(
   ctx: CmsSeamContext,
   surface: EntitlementSurface,
@@ -139,13 +161,13 @@ async function authorizeCount(
   current: number,
 ): Promise<AuthorizeDecision> {
   try {
-    const decision = await platform().entitlements.authorize(ctx, {
+    const decision = await withAuthorizeTimeout(Promise.resolve(platform().entitlements.authorize(ctx, {
       tenant,
       dimension: check.dimension,
       amount: check.amount ?? 1,
       surface,
       current,
-    });
+    })));
     if (!decision || typeof decision !== 'object' || typeof decision.allowed !== 'boolean') {
       throw new TypeError('EntitlementResolver.authorize returned a malformed decision');
     }

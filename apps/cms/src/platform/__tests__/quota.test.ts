@@ -14,7 +14,7 @@ import type { AppEnv } from '../../env';
 import { withEntitlementWarnings } from '../../middleware/entitlement';
 import { unlimitedSnapshot } from '../defaults';
 import { registerPlatformSeams, resetPlatformSeamsForTests } from '../registry';
-import { NO_QUOTA, QuotaExceededError, quotaGate, quotaGateFor, type QuotaCheck } from '../quota';
+import { NO_QUOTA, QUOTA_AUTHORIZE_TIMEOUT_MS, QuotaExceededError, quotaGate, quotaGateFor, type QuotaCheck } from '../quota';
 
 /**
  * Count-dimension gate (#1113), without a database: what the gate asks, what
@@ -132,6 +132,24 @@ describe('quota gate — a resolver registered', () => {
       registerPlatformSeams({ entitlements: resolverAnswering(answer).resolver });
       const gate = quotaGate({ ctx, surface: 'rest', systemDb: () => recordingDb().db, organizationOf: async () => 'org_1' });
       expect(await gate.admit(check(), async () => 'written')).toBe('written');
+    }
+  });
+
+  it('a resolver that never answers is abandoned after QUOTA_AUTHORIZE_TIMEOUT_MS: the lock is not held indefinitely (fail open)', async () => {
+    vi.useFakeTimers();
+    try {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      registerPlatformSeams({ entitlements: resolverAnswering(() => new Promise<AuthorizeDecision>(() => undefined)).resolver });
+      const gate = quotaGate({ ctx, surface: 'rest', systemDb: () => recordingDb().db, organizationOf: async () => 'org_1' });
+      let settled: unknown = 'pending';
+      void gate.admit(check(), async () => 'written').then((v) => { settled = v; });
+      await vi.advanceTimersByTimeAsync(QUOTA_AUTHORIZE_TIMEOUT_MS - 1);
+      expect(settled).toBe('pending');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toBe('written');
+      expect(errors).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
     }
   });
 
