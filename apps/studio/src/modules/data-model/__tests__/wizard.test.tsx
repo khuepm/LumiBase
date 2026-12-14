@@ -61,9 +61,12 @@ describe('CollectionWizardPage', () => {
     fireEvent.change(screen.getByLabelText(/plural label/i), {
       target: { value: 'Posts' },
     });
-    fireEvent.change(screen.getByLabelText(/icon/i), {
+    fireEvent.click(screen.getByRole('button', { name: /^icon$/i }));
+    fireEvent.change(await screen.findByRole('searchbox', { name: /search icons/i }), {
       target: { value: 'newspaper' },
     });
+    fireEvent.click(screen.getByRole('option', { name: 'newspaper' }));
+    expect(screen.queryByRole('dialog', { name: /choose an icon/i })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/color/i), {
       target: { value: '#2563eb' },
     });

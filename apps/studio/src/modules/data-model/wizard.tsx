@@ -1,7 +1,8 @@
 import type { CollectionResource } from '@lumibase/sdk';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
+import { IconPicker } from '@/components/icon-picker';
 import { getApiClient } from '@/lib/api';
 
 type Step = 1 | 2 | 3 | 4 | 5;
@@ -74,6 +75,7 @@ export function CollectionWizard({
   const [label, setLabel] = useState('');
   const [pluralLabel, setPluralLabel] = useState('');
   const [icon, setIcon] = useState('');
+  const iconLabelId = useId();
   const [color, setColor] = useState('');
   const [hidden, setHidden] = useState(false);
   const [singleton, setSingleton] = useState(false);
@@ -220,15 +222,10 @@ export function CollectionWizard({
           </label>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <label className="block">
-              <span className="mb-1 block text-sm font-medium">Icon</span>
-              <input
-                value={icon}
-                onChange={(e) => setIcon(e.target.value)}
-                placeholder="newspaper"
-                className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-              />
-            </label>
+            <div className="block">
+              <span id={iconLabelId} className="mb-1 block text-sm font-medium">Icon</span>
+              <IconPicker value={icon} onChange={setIcon} aria-labelledby={iconLabelId} />
+            </div>
             <label className="block">
               <span className="mb-1 block text-sm font-medium">Color</span>
               <input
