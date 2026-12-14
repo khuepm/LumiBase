@@ -743,7 +743,9 @@ const fileCreateSchema = z.object({
   filenameDisk: z.string(),
   filenameDownload: z.string(),
   mime: z.string(),
-  filesize: z.number(),
+  // A byte count: it feeds the `storage.bytes` count (#1113), which a
+  // negative or fractional size would drive below what is actually stored.
+  filesize: z.number().int().nonnegative(),
   width: z.number().optional().nullable(),
   height: z.number().optional().nullable(),
   folder: z.string().optional().nullable(),
