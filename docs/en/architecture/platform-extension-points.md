@@ -1,11 +1,11 @@
 ---
-version: 7
-lastUpdated: 2026-12-13T13:48:04.258Z
+version: 8
+lastUpdated: 2026-12-14T15:05:22.497Z
 sourceLang: en
-contentHash: 60c7563920e6b615
-codeVerified: 2026-12-13T13:48:04.258Z
-codeVerifiedHash: 60c7563920e6b615
-codeVerifiedClaims: 76
+contentHash: 3b1f0ddc3749676a
+codeVerified: 2026-12-14T15:05:22.497Z
+codeVerifiedHash: 3b1f0ddc3749676a
+codeVerifiedClaims: 84
 ---
 
 # Platform extension points
@@ -30,7 +30,8 @@ Three properties hold for every seam:
 
 This page covers the registry, the composable entry points, the cached
 site-to-organization lookup, the entitlement resolver, the usage emitter, the
-external-action tool source, the auth hooks, and the database resolver.
+external-action tool source, the auth hooks, the database resolver, and the
+identity service.
 
 ## Where things live
 
@@ -50,6 +51,8 @@ external-action tool source, the auth hooks, and the database resolver.
 | Database resolver contract | `packages/contracts/src/platform/database.ts` |
 | Per-request database routing | `apps/cms/src/middleware/db-routing.ts` |
 | Per-site database for queue jobs | `apps/cms/src/platform/database.ts` |
+| Identity service contract | `packages/contracts/src/platform/identity.ts` |
+| Identity service | `apps/cms/src/platform/identity/index.ts`, imported as `@lumibase/cms/identity` |
 
 The contracts package has no runtime dependencies, so the runtime handle in
 `SeamContext` is a type parameter. The CMS pins it to `RuntimeContext`.
@@ -85,6 +88,7 @@ defaults. `isPlatformSeamRegistered(name)` reports whether a seam was supplied.
 | `@lumibase/cms/cloudflare` | The Workers handler (`fetch`, `scheduled`, `queue`) and the `SiteRoom`, `PageviewCounter` and `MembershipFilter` Durable Object classes |
 | `@lumibase/cms/node` | `startNodeServer()` — importing it starts nothing |
 | `@lumibase/cms/platform` | The registry and the request helpers |
+| `@lumibase/cms/identity` | The [identity service](#identity-service) |
 
 ### Cloudflare Workers
 
@@ -745,6 +749,104 @@ Guidelines:
 - Do not put a connection string in an error message. The CMS removes URL
   credentials before logging, but only from URLs it recognises.
 
+## Identity service
+
+The seams above point outward: the CMS calls code a deployment registered. The
+identity service points inward: code that wraps the CMS calls it to manage a
+site's identity pool and that pool's end users, instead of importing CMS
+internals that change between releases. Nothing is registered, so a stock build
+is unaffected.
+
+```ts
+import { identityErrorBody, identityService } from '@lumibase/cms/identity';
+
+app.post('/members', async (c) => {
+  // Your own authorization first: the service trusts its caller.
+  const result = await identityService(c).users.provision({ email: 'ada@example.com' });
+  return result.ok ? c.json({ data: result.data }, 201) : c.json(identityErrorBody(result.error), result.error.status);
+});
+```
+
+`identityService(c)` takes the context of a request that went through the CMS
+middleware chain, so the site, its database and the runtime adapters are already
+resolved. It throws when the request has no site.
+
+### Scope
+
+Every call is confined to the site of `c`:
+
+- a pool is reachable only when it is the site's end-user pool
+  (`sites.end_user_pool_id`);
+- an account is reachable only when it is in that pool **and** a member of the
+  site.
+
+Anything else answers exactly like something that does not exist: `null` from a
+read, `NOT_FOUND` from a write. Accounts of the default pool are never reachable,
+not even members of the site: they are shared by the whole instance (staff, and
+end users of sites without a pool).
+
+### Operations
+
+| Call | Does | Writes |
+|---|---|---|
+| `pools.list()` | The site's pool (at most one today) | — |
+| `pools.get(poolId)` | The pool, or `null` | — |
+| `pools.create({ name, policy? })` | Creates a pool and assigns it to the site | Audit `identity_pool_created`, `site_identity_pool_changed` |
+| `pools.update(poolId, { name?, policy? })` | Renames the pool or changes its policy | Audit `identity_pool_updated` |
+| `pools.detach(poolId)` | Stops using the pool on the site; the pool row stays | Audit `site_identity_pool_changed` |
+| `users.provision(input)` | Creates an `active` account in the site's pool, with or without a password, a role and metadata | Audit `user_registered`; event `user.created` |
+| `users.get(userId)` | The account, or `null` | — |
+| `users.findByEmail(email)` | Lookup in the site's pool under the instance email identity mode | — |
+| `users.disable(userId)` | `active` → `suspended`, and ends every session | Audit `user_status_changed`; event `session.revoked` (`access_lost`) |
+| `users.enable(userId)` | `suspended` → `active` | Audit `user_status_changed` |
+| `users.revokeSessions(userId)` | Ends every session | Audit `sessions_revoked`; event `session.revoked` (`sign_out`) |
+| `users.delete(userId)` | The self-service account deletion, on the owner's behalf | Audit `account_deleted`; event `session.revoked` (`access_lost`) |
+
+Every operation reuses what core already does; the service adds no auth
+behaviour and no user store:
+
+- `pools.create` applies the checks of `PUT /api/v1/admin/identity-pools/sites/:siteId`:
+  refused with `SITE_HAS_END_USERS` while the site has end users in the default
+  pool, and it asks the entitlement resolver for `identity.enabled` first
+  (`LIMIT_EXCEEDED` when refused). It is also refused with `SITE_HAS_POOL` when
+  the site already has a pool: replacing a pool is not part of the service.
+- `pools.detach` is refused with `POOL_IN_USE` while the site has members in the
+  pool. To lock out a pool's end users, disable them.
+- `users.provision` checks the password against the instance policy tightened by
+  the pool's, and refuses a role with Studio access (`ROLE_NOT_ALLOWED`). Without
+  `roleId` the account gets the site's Subscriber role. It does not run the
+  `beforeSignUp` hook, like invites and SCIM. A passwordless account signs in
+  with the frontend methods the site enables (email code, magic link, social).
+- Ending sessions bumps the account's token generation, so outstanding access
+  tokens stop working, and revokes refresh tokens on every database that can
+  hold one, as a password change does.
+- `users.enable` does not turn an `invited` account into an `active` one: that
+  would skip email verification (`INVALID_STATE`). `deleted` is terminal
+  (`ACCOUNT_DELETED`).
+- Audit entries carry `via: 'identity-service'`. The actor is the signed-in
+  principal of the request, or `identityService(c, { actorEmail })`.
+
+### Results and errors
+
+Reads return the value or `null`. Writes return `{ ok: true, data }` or
+`{ ok: false, error }`, where `error` has a `code`, a `message`, the HTTP
+`status` a route should answer with, and optional `details` (`members` for the
+pool conflicts, `dimension` and `limit` for `LIMIT_EXCEEDED`, `rules` for
+`PASSWORD_POLICY`). `identityErrorBody(error)` turns it into the CMS error body,
+`{ errors: [...] }`. The codes are listed in `IDENTITY_ERROR_CODES`.
+
+An account is returned without its password hash or any credential:
+`id`, `poolId`, `email`, `firstName`, `lastName`, `status`, `hasPassword`,
+`roleId`, `createdAt`, `updatedAt`.
+
+### Versioning
+
+`IDENTITY_SERVICE_VERSION` (also `service.version`) names the version of this
+surface; it is `1`. A change to a name or a signature bumps it; adding an
+optional input field does not. `apps/cms/src/__tests__/platform-seams.wiring.test.ts`
+pins the exported names, the operations and the version, so such a change cannot
+land without the bump. A host built against one version should check it at boot.
+
 ## Multi-tenancy
 
 - **Isolated per tenant:** the site-to-organization cache entry (keyed by site
@@ -770,3 +872,10 @@ asserts the same for each routed queue consumer, and
 `apps/cms/src/__tests__/database-routing.app.test.ts` repeats the failure case
 through the full middleware stack. These tests use instrumented stand-ins that
 record where each statement was sent. They do not run against PostgreSQL.
+
+For the identity service, `apps/cms/src/platform/__tests__/identity-service.test.ts`
+runs its scoping queries against a stand-in that evaluates every `WHERE` clause,
+and asserts that a pool or an account of site A cannot be read or changed with
+site B's service, that an account in a pool shared with another site is not
+reachable without a membership, and that default-pool accounts are never
+reachable.

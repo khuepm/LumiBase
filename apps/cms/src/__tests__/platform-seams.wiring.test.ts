@@ -138,10 +138,11 @@ describe('platform seams — package entry points', () => {
     exports: Record<string, string>;
   };
 
-  it('exports the app, both runtime entries and the registry', () => {
+  it('exports the app, both runtime entries, the registry and the identity service', () => {
     expect(Object.keys(pkg.exports)).toEqual(
-      expect.arrayContaining(['.', './app', './cloudflare', './node', './platform']),
+      expect.arrayContaining(['.', './app', './cloudflare', './node', './platform', './identity']),
     );
+    expect(pkg.exports['./identity']).toBe('./src/platform/identity/index.ts');
   });
 
   it('every exported path exists', () => {
@@ -192,5 +193,36 @@ describe('platform seams — usage emitter mount (index.ts)', () => {
   it('both agent-run consumers pass the runtime so queued runs report usage', () => {
     expect(read('cloudflare-agent-queue.ts')).toMatch(/env: workerEnv, runtime,/);
     expect(read('serve.ts')).toMatch(/registerAgentRunWorker\(\{[\s\S]*?\n\s+runtime,\n\s+\}\);/);
+  });
+});
+
+describe('platform seams — identity service surface (@lumibase/cms/identity)', () => {
+  // A host compiles against these names. Changing one (or a signature in
+  // `@lumibase/contracts/platform` → `identity.ts`) is a new version: bump
+  // IDENTITY_SERVICE_VERSION, then update the pins below and the docs.
+  it('pins the runtime exports and the version', async () => {
+    const surface = await import('../platform/identity');
+    expect(Object.keys(surface).sort()).toEqual(['IDENTITY_SERVICE_VERSION', 'identityErrorBody', 'identityService']);
+    expect(surface.IDENTITY_SERVICE_VERSION).toBe(1);
+  });
+
+  it('pins the operations of a service', () => {
+    const contract = readFileSync(resolve(appRoot, '../../packages/contracts/src/platform/identity.ts'), 'utf8');
+    const ops = (name: string) => {
+      const start = contract.indexOf(`export interface ${name} {`);
+      expect(start, name).toBeGreaterThan(-1);
+      const body = contract.slice(start, contract.indexOf('\n}', start));
+      return [...body.matchAll(/^  (\w+)\(/gm)].map((m) => m[1]);
+    };
+    expect(ops('IdentityPoolOperations')).toEqual(['list', 'get', 'create', 'update', 'detach']);
+    expect(ops('IdentityUserOperations')).toEqual([
+      'provision', 'get', 'findByEmail', 'disable', 'enable', 'revokeSessions', 'delete',
+    ]);
+  });
+
+  it('the facade stays a facade: no CF binding, no own user table, no new token signing', () => {
+    const code = read('platform/identity/index.ts').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+    expect(code).not.toMatch(/c\.env\.(DB|KV|R2|QUEUE|CACHE)\b/);
+    expect(code).not.toMatch(/pgTable\(|signSessionToken|SignJWT/);
   });
 });

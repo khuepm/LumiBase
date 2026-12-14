@@ -10,6 +10,12 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **Identity service (`@lumibase/cms/identity`)**, a versioned facade (`IDENTITY_SERVICE_VERSION = 1`) for code
+  that wraps the CMS: create, read, update and detach a site's identity pool; provision end users of that pool
+  with or without a password, disable, enable, sign out everywhere and delete them; look them up by id or email.
+  Every call is confined to the request's site and reuses core's existing checks, sessions, audit entries and auth
+  events — no new auth behaviour. Nothing changes for a stock build. See
+  `docs/en/architecture/platform-extension-points.md` → Identity service (#1241).
 - **`VOYAGE_API_BASE_URL`**: Voyage embeddings and rerank can use a key issued by MongoDB Atlas (`https://ai.mongodb.com/v1`). Only that host and `api.voyageai.com` are accepted, and the Atlas endpoint is its own egress destination (`mongodb-atlas`), so an existing `voyage` transfer grant does not cover it.
 
 - **Hosted auth pages** for sites without a web frontend (desktop and mobile apps). The site setting

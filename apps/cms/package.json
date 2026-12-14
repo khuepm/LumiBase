@@ -11,6 +11,7 @@
     "./cloudflare": "./src/cloudflare.ts",
     "./node": "./src/node.ts",
     "./platform": "./src/platform/index.ts",
+    "./identity": "./src/platform/identity/index.ts",
     "./package.json": "./package.json"
   },
   "bin": {

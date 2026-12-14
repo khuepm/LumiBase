@@ -1,0 +1,546 @@
+/**
+ * Identity service, exported as `@lumibase/cms/identity`.
+ *
+ * A thin, versioned facade over the identity code core already has, for a
+ * deployment that wraps the CMS and manages a site's end users from its own
+ * routes or jobs. It adds no auth behaviour and no user store of its own:
+ *
+ *   - pools are the rows of `lumibase_identity_pools`, assigned to a site
+ *     through `sites.end_user_pool_id`, with the checks of
+ *     `routes/admin-identity-pools.ts` (end users stranded, pool in use, the
+ *     `identity.enabled` entitlement);
+ *   - accounts are `lumibase_users` rows of the site's pool with a membership
+ *     of the site, written the way registration writes them;
+ *   - sign-out is the `tokenVersion` bump plus refresh-token revocation that a
+ *     password change uses, on every database that can hold a session;
+ *   - deletion is the self-service deletion (`services/account-deletion.ts`);
+ *   - every change writes the existing audit entries and auth events.
+ *
+ * Scope is one site: the site of the request context the service is created
+ * from. A pool or account of another site answers as if it did not exist.
+ * Only END USERS of the site's own pool are reachable: an account of the
+ * default pool is instance-wide (staff, or end users of sites without a pool)
+ * and is never managed from one site's scope.
+ *
+ * Authorization is the caller's: the service trusts the code that calls it, as
+ * it trusts a registered seam. Mount the routes that use it behind your own
+ * checks.
+ */
+
+import type { Context } from 'hono';
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { DEFAULT_IDENTITY_POOL_ID, identityPools, roles, sites, userSites, users, type Database } from '@lumibase/database';
+import {
+  ENTITLEMENT_DIMENSIONS,
+  IDENTITY_SERVICE_VERSION,
+  type AuthEvent,
+  type IdentityError,
+  type IdentityPoolView,
+  type IdentityResult,
+  type IdentityService,
+  type IdentityUserStatus,
+  type IdentityUserView,
+  type ProvisionIdentityUserInput,
+} from '@lumibase/contracts/platform';
+import { CreateIdentityPoolSchema, UpdateIdentityPoolSchema, parseIdentityPoolPolicy } from '@lumibase/contracts/schemas';
+
+import type { AppEnv } from '../../env';
+import { systemDbFor } from '../../middleware/db';
+import { noteRequestMembers } from '../../modules/account-filter/service';
+import { AuditLogger } from '../../modules/audit/logger';
+import { isEmailIdentityConflict } from '../../modules/email-identity/service';
+import { isUniqueViolation } from '../../modules/members/errors';
+import { executeAccountDeletion, findDeletionBlockers, AccountNoLongerActiveError } from '../../services/account-deletion';
+import { emitAuthEvent } from '../../services/auth/auth-events';
+import { ensureSubscriberRole } from '../../services/auth/frontend-role';
+import { findUserByEmail, poolColumn, resolvePoolForSite } from '../../services/auth/identity-pool';
+import { hashPassword, targetPasswordPolicy } from '../../services/auth/password';
+import { checkNewPassword } from '../../services/auth/password-policy';
+import { revokeAllRefreshTokensEverywhere } from '../../services/auth/refresh-token';
+import { sessionDatabases } from '../../services/auth/session-databases';
+import { userMetadataPatchSchema, writeUserMetadata } from '../../services/auth/user-metadata';
+import { authorizeEntitlement } from '../request';
+
+export { IDENTITY_SERVICE_VERSION, identityErrorBody } from '@lumibase/contracts/platform';
+export type {
+  CreateIdentityPoolInput,
+  IdentityError,
+  IdentityErrorCode,
+  IdentityPoolOperations,
+  IdentityPoolView,
+  IdentityResult,
+  IdentityService,
+  IdentityUserOperations,
+  IdentityUserStatus,
+  IdentityUserView,
+  ProvisionIdentityUserInput,
+  UpdateIdentityPoolInput,
+} from '@lumibase/contracts/platform';
+
+export interface IdentityServiceOptions {
+  /** Email recorded as the actor of audit entries. Defaults to the request's signed-in principal. */
+  actorEmail?: string | null;
+}
+
+/** Marks audit entries written through the service. */
+const VIA = 'identity-service';
+
+const MEMBER_STATUSES = new Set<IdentityUserStatus>(['active', 'invited', 'suspended', 'deleted']);
+
+const ProvisionSchema = z
+  .object({
+    email: z.string().trim().email().max(320),
+    password: z.string().min(1).max(1024).optional(),
+    firstName: z.string().max(200).nullable().optional(),
+    lastName: z.string().max(200).nullable().optional(),
+    roleId: z.string().min(1).optional(),
+    publicMetadata: z.record(z.string(), z.unknown()).optional(),
+    privateMetadata: z.record(z.string(), z.unknown()).optional(),
+  })
+  .strict();
+
+type UserRow = Pick<
+  typeof users.$inferSelect,
+  'id' | 'poolId' | 'email' | 'firstName' | 'lastName' | 'status' | 'passwordHash' | 'createdAt' | 'updatedAt'
+>;
+
+const userColumns = {
+  id: users.id,
+  poolId: users.poolId,
+  email: users.email,
+  firstName: users.firstName,
+  lastName: users.lastName,
+  status: users.status,
+  passwordHash: users.passwordHash,
+  createdAt: users.createdAt,
+  updatedAt: users.updatedAt,
+};
+
+function fail(code: IdentityError['code'], status: IdentityError['status'], message: string, details?: Record<string, unknown>): { ok: false; error: IdentityError } {
+  return { ok: false, error: { code, status, message, ...(details ? { details } : {}) } };
+}
+
+function ok<T>(data: T): { ok: true; data: T } {
+  return { ok: true, data };
+}
+
+function validation(issues: ReadonlyArray<{ message: string; path: PropertyKey[] }>) {
+  return fail('VALIDATION', 400, issues.map((i) => `${i.path.map(String).join('.') || 'input'}: ${i.message}`).join('; '), {
+    issues: issues.map((i) => ({ message: i.message, path: i.path.map(String) })),
+  });
+}
+
+const notFound = (what: 'pool' | 'user') =>
+  fail('NOT_FOUND', 404, what === 'pool' ? 'Identity pool not found.' : 'User not found.');
+
+function poolView(row: typeof identityPools.$inferSelect): IdentityPoolView {
+  return { id: row.id, name: row.name, policy: parseIdentityPoolPolicy(row.policy), createdAt: row.createdAt, updatedAt: row.updatedAt };
+}
+
+function userView(row: UserRow, roleId: string | null): IdentityUserView {
+  return {
+    id: row.id,
+    poolId: row.poolId,
+    email: row.email,
+    firstName: row.firstName ?? null,
+    lastName: row.lastName ?? null,
+    status: MEMBER_STATUSES.has(row.status as IdentityUserStatus) ? (row.status as IdentityUserStatus) : 'suspended',
+    hasPassword: row.passwordHash !== null && row.passwordHash !== undefined,
+    roleId,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+/** True when `err` is the pool-compatibility refusal of migration 0080. */
+function isPoolCompatibilityViolation(err: unknown): boolean {
+  for (let e: unknown = err, depth = 0; e && typeof e === 'object' && depth < 4; depth += 1) {
+    const rec = e as Record<string, unknown>;
+    if (rec.code === '23514' && rec.constraint_name === 'user_sites_pool_compatible') return true;
+    e = rec.cause;
+  }
+  return false;
+}
+
+/** Members of `siteId` whose account is in `poolId`. */
+async function membersInPool(db: Database, siteId: string, poolId: string): Promise<number> {
+  const members = await db.select({ userId: userSites.userId }).from(userSites).where(eq(userSites.siteId, siteId));
+  if (members.length === 0) return 0;
+  const accounts = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(inArray(users.id, members.map((m) => m.userId)), eq(users.poolId, poolId)));
+  return accounts.length;
+}
+
+/**
+ * Default-pool members of `siteId` without Studio access (no role, or a role
+ * without `app_access`): the site's end users, which a pool would strand.
+ */
+async function defaultPoolEndUsers(db: Database, siteId: string): Promise<number> {
+  const members = await db
+    .select({ userId: userSites.userId, roleId: userSites.roleId })
+    .from(userSites)
+    .where(eq(userSites.siteId, siteId));
+  if (members.length === 0) return 0;
+  const inDefault = new Set(
+    (await db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(inArray(users.id, members.map((m) => m.userId)), eq(users.poolId, DEFAULT_IDENTITY_POOL_ID))))
+      .map((u) => u.id),
+  );
+  const roleIds = [...new Set(members.map((m) => m.roleId).filter((r): r is string => typeof r === 'string'))];
+  const studio = new Set(
+    roleIds.length === 0
+      ? []
+      : (await db
+          .select({ id: roles.id })
+          .from(roles)
+          .where(and(eq(roles.siteId, siteId), inArray(roles.id, roleIds), eq(roles.appAccess, true))))
+          .map((r) => r.id),
+  );
+  return members.filter((m) => inDefault.has(m.userId) && !(m.roleId && studio.has(m.roleId))).length;
+}
+
+/**
+ * The identity service for the site of `c`. `c` is the context of a request
+ * that went through the CMS middleware chain (runtime, tenant, db), so the
+ * site, its database and the runtime adapters are resolved.
+ */
+export function identityService(c: Context<AppEnv>, options: IdentityServiceOptions = {}): IdentityService {
+  const siteId = c.get('siteId');
+  if (!siteId) throw new Error('identityService() needs a request with a resolved site.');
+  const db = (): Database => c.get('db');
+  const systemDb = (): Database => systemDbFor(c);
+  const actorEmail = (): string | null => options.actorEmail ?? c.get('auth')?.email ?? null;
+
+  const audit = async (event: string, metadata: Record<string, unknown>, targetEmail?: string): Promise<void> => {
+    await new AuditLogger({ db: db(), siteId }).write({
+      event,
+      actorEmail: actorEmail(),
+      ...(targetEmail ? { targetEmail } : {}),
+      requestId: c.get('requestId') ?? null,
+      metadata: { ...metadata, siteId, via: VIA },
+    });
+  };
+  const emit = (event: AuthEvent): void => emitAuthEvent(c, event, siteId);
+
+  const sitePool = (): Promise<string | null> => resolvePoolForSite(systemDb(), siteId);
+
+  async function readPool(poolId: string): Promise<typeof identityPools.$inferSelect | null> {
+    if ((await sitePool()) !== poolId) return null;
+    const [row] = await systemDb().select().from(identityPools).where(eq(identityPools.id, poolId)).limit(1);
+    return row ?? null;
+  }
+
+  /** The account and its role, when it is an end user of this site's pool. */
+  async function readUser(userId: string, knownPool?: string | null): Promise<{ row: UserRow; roleId: string | null } | null> {
+    const pool = knownPool === undefined ? await sitePool() : knownPool;
+    if (!pool) return null;
+    const [member] = await db()
+      .select({ roleId: userSites.roleId })
+      .from(userSites)
+      .where(and(eq(userSites.siteId, siteId), eq(userSites.userId, userId)))
+      .limit(1);
+    if (!member) return null;
+    const [row] = await db()
+      .select(userColumns)
+      .from(users)
+      .where(and(eq(users.id, userId), eq(users.poolId, pool)))
+      .limit(1);
+    return row ? { row, roleId: member.roleId ?? null } : null;
+  }
+
+  async function view(userId: string): Promise<IdentityUserView> {
+    const found = await readUser(userId);
+    if (!found) throw new Error('identity service: account vanished after a write');
+    return userView(found.row, found.roleId);
+  }
+
+  /** Bump the session generation and revoke refresh tokens on every database holding a session. */
+  async function endSessions(userId: string): Promise<void> {
+    const sessionDbs = await sessionDatabases(c, userId, siteId);
+    await db()
+      .update(users)
+      .set({ tokenVersion: sql`${users.tokenVersion} + 1`, updatedAt: new Date() })
+      .where(eq(users.id, userId));
+    for (const sessions of sessionDbs) await revokeAllRefreshTokensEverywhere(sessions, userId);
+  }
+
+  async function changeStatus(
+    userId: string,
+    from: 'active' | 'suspended',
+    to: 'active' | 'suspended',
+  ): Promise<IdentityResult<IdentityUserView>> {
+    const found = await readUser(userId);
+    if (!found) return notFound('user');
+    const status = found.row.status;
+    if (status === 'deleted') return fail('ACCOUNT_DELETED', 409, 'This account was deleted.');
+    if (status === to) return ok(userView(found.row, found.roleId));
+    if (status !== from) return fail('INVALID_STATE', 409, `Only an account that is ${from} can become ${to}.`, { status });
+    const [updated] = await db()
+      .update(users)
+      .set({ status: to, updatedAt: new Date() })
+      .where(and(eq(users.id, userId), eq(users.status, from)))
+      .returning({ id: users.id });
+    if (!updated) return fail('INVALID_STATE', 409, 'The account changed state concurrently.');
+    if (to === 'suspended') {
+      await endSessions(userId);
+      emit({ type: 'session.revoked', userId, scope: 'all', reason: 'access_lost' });
+    }
+    await audit('user_status_changed', { userId, previous: from, current: to }, found.row.email);
+    return ok(await view(userId));
+  }
+
+  return {
+    version: IDENTITY_SERVICE_VERSION,
+    siteId,
+
+    pools: {
+      async list() {
+        const pool = await sitePool();
+        if (!pool) return [];
+        const row = await readPool(pool);
+        return row ? [poolView(row)] : [];
+      },
+
+      async get(poolId) {
+        const row = await readPool(poolId);
+        return row ? poolView(row) : null;
+      },
+
+      async create(input) {
+        const parsed = CreateIdentityPoolSchema.safeParse(input);
+        if (!parsed.success) return validation(parsed.error.issues);
+        const current = await sitePool();
+        if (current) {
+          return fail('SITE_HAS_POOL', 409, 'This site already has its own identity pool.', { poolId: current });
+        }
+        const endUsers = await defaultPoolEndUsers(systemDb(), siteId);
+        if (endUsers > 0) {
+          return fail(
+            'SITE_HAS_END_USERS',
+            409,
+            'This site already has end users in the default identity pool; they cannot be moved to another pool.',
+            { members: endUsers },
+          );
+        }
+        const decision = await authorizeEntitlement(c, {
+          siteId,
+          dimension: ENTITLEMENT_DIMENSIONS.identityEnabled,
+          surface: 'rest',
+        });
+        if (!decision.allowed) {
+          return fail('LIMIT_EXCEEDED', 403, 'Identity is not enabled for this organization.', {
+            dimension: decision.dimension,
+            limit: decision.limit,
+            retryable: decision.retryable,
+            ...(decision.helpUrl === undefined ? {} : { helpUrl: decision.helpUrl }),
+          });
+        }
+        let row: typeof identityPools.$inferSelect | undefined;
+        try {
+          row = await systemDb().transaction(async (tx) => {
+            const [created] = await tx
+              .insert(identityPools)
+              .values({ name: parsed.data.name, policy: parsed.data.policy })
+              .returning();
+            if (!created) throw new Error('identity pool insert returned no row');
+            await tx.update(sites).set({ endUserPoolId: created.id, updatedAt: new Date() }).where(eq(sites.id, siteId));
+            return created;
+          });
+        } catch (err) {
+          // A default-pool end user joined between the check and the write.
+          if (isPoolCompatibilityViolation(err)) {
+            return fail('SITE_HAS_END_USERS', 409, 'This site gained end users in the default identity pool.');
+          }
+          throw err;
+        }
+        await audit('identity_pool_created', { poolId: row.id, name: row.name, policy: parsed.data.policy });
+        await audit('site_identity_pool_changed', { previous: null, current: row.id });
+        return ok(poolView(row));
+      },
+
+      async update(poolId, input) {
+        const parsed = UpdateIdentityPoolSchema.safeParse(input);
+        if (!parsed.success) return validation(parsed.error.issues);
+        const previous = await readPool(poolId);
+        if (!previous) return notFound('pool');
+        const [row] = await systemDb()
+          .update(identityPools)
+          .set({
+            ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
+            ...(parsed.data.policy !== undefined ? { policy: parsed.data.policy } : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(identityPools.id, poolId))
+          .returning();
+        if (!row) return notFound('pool');
+        await audit('identity_pool_updated', {
+          poolId,
+          previous: { name: previous.name, policy: parseIdentityPoolPolicy(previous.policy) },
+          current: { name: row.name, policy: parseIdentityPoolPolicy(row.policy) },
+        });
+        return ok(poolView(row));
+      },
+
+      async detach(poolId) {
+        if (!(await readPool(poolId))) return notFound('pool');
+        const inUse = (members: number) =>
+          fail('POOL_IN_USE', 409, 'This site has end-user members in the pool. Delete them before detaching it.', { members });
+        const members = await membersInPool(systemDb(), siteId, poolId);
+        if (members > 0) return inUse(members);
+        try {
+          await systemDb().update(sites).set({ endUserPoolId: null, updatedAt: new Date() }).where(eq(sites.id, siteId));
+        } catch (err) {
+          if (isPoolCompatibilityViolation(err)) return inUse(await membersInPool(systemDb(), siteId, poolId));
+          throw err;
+        }
+        await audit('site_identity_pool_changed', { previous: poolId, current: null });
+        return ok({ siteId, poolId: null });
+      },
+    },
+
+    users: {
+      async provision(input: ProvisionIdentityUserInput) {
+        const parsed = ProvisionSchema.safeParse(input);
+        if (!parsed.success) return validation(parsed.error.issues);
+        const data = parsed.data;
+        const metadata =
+          data.publicMetadata !== undefined || data.privateMetadata !== undefined
+            ? userMetadataPatchSchema.safeParse({
+                ...(data.publicMetadata !== undefined ? { publicMetadata: data.publicMetadata } : {}),
+                ...(data.privateMetadata !== undefined ? { privateMetadata: data.privateMetadata } : {}),
+              })
+            : null;
+        if (metadata && !metadata.success) return validation(metadata.error.issues);
+
+        const pool = await sitePool();
+        if (!pool) return fail('NO_IDENTITY_POOL', 409, 'This site has no identity pool of its own; create one first.');
+
+        let roleId: string;
+        if (data.roleId !== undefined) {
+          const [role] = await db()
+            .select({ id: roles.id, appAccess: roles.appAccess })
+            .from(roles)
+            .where(and(eq(roles.id, data.roleId), eq(roles.siteId, siteId)))
+            .limit(1);
+          // Pooled accounts are end users: never a role with Studio access.
+          if (!role || role.appAccess) {
+            return fail('ROLE_NOT_ALLOWED', 400, 'The role must be one of this site\'s roles without Studio access.');
+          }
+          roleId = role.id;
+        } else {
+          roleId = await ensureSubscriberRole(db(), siteId);
+        }
+
+        let passwordHash: string | null = null;
+        if (data.password !== undefined) {
+          const failure = await checkNewPassword(c, data.password, {
+            userInputs: [data.email, data.firstName, data.lastName],
+            poolId: pool,
+          });
+          if (failure) return fail('PASSWORD_POLICY', 400, failure.message, { rules: failure.rules });
+          passwordHash = await hashPassword(data.password, targetPasswordPolicy(c.env as unknown as Record<string, unknown>));
+        }
+
+        const taken = () => fail('EMAIL_TAKEN', 409, 'An account with this email already exists in the pool.');
+        if (await findUserByEmail(db(), pool, data.email)) return taken();
+
+        let createdId: string | undefined;
+        try {
+          createdId = await db().transaction(async (tx) => {
+            const [created] = await tx
+              .insert(users)
+              .values({
+                email: data.email,
+                passwordHash,
+                firstName: data.firstName ?? null,
+                lastName: data.lastName ?? null,
+                status: 'active',
+                ...poolColumn(pool),
+              })
+              .returning({ id: users.id });
+            if (!created) throw new Error('identity service: user insert returned no row');
+            await tx.insert(userSites).values({ userId: created.id, siteId, roleId });
+            return created.id;
+          });
+        } catch (err) {
+          if (isUniqueViolation(err) || isEmailIdentityConflict(err)) return taken();
+          throw err;
+        }
+        if (metadata?.success) await writeUserMetadata(db(), siteId, createdId, metadata.data);
+        await noteRequestMembers(c, [createdId]);
+        await audit('user_registered', { userId: createdId, roleId, poolId: pool, selfService: false }, data.email);
+        emit({ type: 'user.created', userId: createdId, method: passwordHash ? 'password' : 'invite' });
+        return ok(await view(createdId));
+      },
+
+      async get(userId) {
+        const found = await readUser(userId);
+        return found ? userView(found.row, found.roleId) : null;
+      },
+
+      async findByEmail(email) {
+        const pool = await sitePool();
+        if (!pool) return null;
+        const row = await findUserByEmail(db(), pool, email);
+        if (!row) return null;
+        const found = await readUser(row.id, pool);
+        return found ? userView(found.row, found.roleId) : null;
+      },
+
+      disable: (userId) => changeStatus(userId, 'active', 'suspended'),
+
+      enable: (userId) => changeStatus(userId, 'suspended', 'active'),
+
+      async revokeSessions(userId) {
+        const found = await readUser(userId);
+        if (!found) return notFound('user');
+        if (found.row.status === 'deleted') return fail('ACCOUNT_DELETED', 409, 'This account was deleted.');
+        await endSessions(userId);
+        await audit('sessions_revoked', { userId, scope: 'all' }, found.row.email);
+        emit({ type: 'session.revoked', userId, scope: 'all', reason: 'sign_out' });
+        return ok({ userId, revoked: true as const });
+      },
+
+      async delete(userId) {
+        const found = await readUser(userId);
+        if (!found) return notFound('user');
+        if (found.row.status === 'deleted') return fail('ACCOUNT_DELETED', 409, 'This account was already deleted.');
+        const blockers = await findDeletionBlockers(systemDb(), { id: userId, isBootstrap: false });
+        if (blockers.length > 0) {
+          return fail('INVALID_STATE', 409, 'The account still administers something and cannot be deleted.', { blockers });
+        }
+        // Refresh tokens are site data: revoke them on every database first,
+        // the deletion itself then revokes what is left on the default one.
+        const sessionDbs = await sessionDatabases(c, userId, siteId);
+        let result: Awaited<ReturnType<typeof executeAccountDeletion>>;
+        try {
+          result = await executeAccountDeletion(systemDb(), userId, new Date(), ['active', 'invited', 'suspended']);
+        } catch (err) {
+          if (err instanceof AccountNoLongerActiveError) return fail('ACCOUNT_DELETED', 409, 'This account was already deleted.');
+          throw err;
+        }
+        for (const sessions of sessionDbs) await revokeAllRefreshTokensEverywhere(sessions, userId);
+        await audit(
+          'account_deleted',
+          {
+            userId,
+            selfService: false,
+            revokedRefreshTokens: result.revokedRefreshTokens,
+            removedPasskeys: result.removedPasskeys,
+            removedTotp: result.removedTotp,
+            removedRecoveryCodes: result.removedRecoveryCodes,
+            revokedApiKeys: result.revokedApiKeys,
+          },
+          found.row.email,
+        );
+        emit({ type: 'session.revoked', userId, scope: 'all', reason: 'access_lost' });
+        return ok({ userId, deleted: true as const });
+      },
+    },
+  };
+}
