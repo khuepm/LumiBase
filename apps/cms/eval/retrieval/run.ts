@@ -19,7 +19,8 @@
  *                 hash results are never Gate A evidence.
  *
  * E2 and E2.5 need VOYAGE_API_KEY (models: VOYAGE_EMBEDDING_MODEL,
- * VOYAGE_RERANK_MODEL). They call Voyage through the single provider
+ * VOYAGE_RERANK_MODEL). A key issued by MongoDB Atlas (AI Model APIs) also
+ * needs VOYAGE_API_BASE_URL=https://ai.mongodb.com/v1. They call Voyage through the single provider
  * resolution path and send fixture content only.
  *
  * E7/E7v (ADR-016 R06, run alongside Gate A as evidence only) write to
@@ -47,6 +48,7 @@ import { syncItemChunks, type ChunkEmbedder, type IndexableField } from '../../s
 import type { RetrievalPolicy } from '../../src/services/retrieval-policy';
 import { fieldReadable, RetrievalService, type RetrievalMode } from '../../src/services/retrieval-service';
 import { PgVectorStore } from '../../src/services/retrieval-vector-store';
+import { voyageDestinationId } from '../../src/services/embedding-service';
 import type { VectorCandidateSource } from '../../src/services/retrieval-service';
 import { MongoVectorStore } from './mongo-store';
 import { MemorySearch, tokens } from '../../src/services/__tests__/helpers/memory-search';
@@ -148,9 +150,13 @@ const voyageEnv: Record<string, unknown> = {
   EMBEDDING_PROVIDER: 'voyage',
   RERANK_PROVIDER: 'voyage',
   VOYAGE_API_KEY: process.env.VOYAGE_API_KEY,
+  ...(process.env.VOYAGE_API_BASE_URL ? { VOYAGE_API_BASE_URL: process.env.VOYAGE_API_BASE_URL } : {}),
   ...(process.env.VOYAGE_EMBEDDING_MODEL ? { EMBEDDING_MODEL: process.env.VOYAGE_EMBEDDING_MODEL } : {}),
   ...(process.env.VOYAGE_RERANK_MODEL ? { RERANK_MODEL: process.env.VOYAGE_RERANK_MODEL } : {}),
 };
+
+/** B179 destination of the configured Voyage endpoint; the grant below names it. */
+const VOYAGE_DESTINATION = voyageDestinationId(process.env.VOYAGE_API_BASE_URL);
 
 /** Deterministic hashed bag of words; exercises the semantic path without a key. Not a model. */
 function hashEmbedder(dimensions: number): ChunkEmbedder & { embedQuery(q: string): number[] } {
@@ -164,7 +170,7 @@ function hashEmbedder(dimensions: number): ChunkEmbedder & { embedQuery(q: strin
     const norm = Math.hypot(...v) || 1;
     return v.map((x) => x / norm);
   };
-  return { model: 'hash-bow', dimensions, destinationId: 'voyage', embed: async (texts) => texts.map(embedQuery), embedQuery };
+  return { model: 'hash-bow', dimensions, destinationId: VOYAGE_DESTINATION, embed: async (texts) => texts.map(embedQuery), embedQuery };
 }
 
 function policy(siteId: string, transfer: boolean): RetrievalPolicy {
@@ -175,9 +181,10 @@ function policy(siteId: string, transfer: boolean): RetrievalPolicy {
     grants: [
       { siteId, dataClass: 'none', action: 'index' },
       { siteId, dataClass: 'internal', action: 'index' },
-      // Fixture content only: the eval grants transfer to Voyage for E2/E2.5.
+      // Fixture content only: the eval grants transfer to the Voyage endpoint in
+      // use (`voyage`, or `mongodb-atlas` for an Atlas-issued key) for E2/E2.5.
       ...(transfer
-        ? (['none', 'internal'] as const).map((dataClass) => ({ siteId, dataClass, action: 'transfer' as const, destinationId: 'voyage' }))
+        ? (['none', 'internal'] as const).map((dataClass) => ({ siteId, dataClass, action: 'transfer' as const, destinationId: VOYAGE_DESTINATION }))
         : []),
     ],
   };

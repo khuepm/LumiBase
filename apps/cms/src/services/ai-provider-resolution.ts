@@ -38,6 +38,7 @@ import { createDecisionProvider, type ConfiguredDecisionProvider } from './decis
 import { siteOrganizationId } from './domains/site-organization-cache';
 import {
   createEmbeddingProvider,
+  voyageDestinationId,
   type EmbedOptions,
   type EmbeddingProvider,
 } from './embedding-service';
@@ -214,6 +215,11 @@ export async function resolveModelRoute(scope: AiCallScope, operation: ModelOper
 
 type EffectiveEnv = { env: Record<string, string | undefined>; route: ModelRoute | null };
 
+/** Egress destination (B179) of an instance-configured provider: where the payload actually goes. */
+function destinationOf(provider: string, env: Record<string, string | undefined>): string {
+  return provider === 'voyage' ? voyageDestinationId(env.VOYAGE_API_BASE_URL) : provider;
+}
+
 /** The route one resolution chose (no further resolver call). */
 function routeFrom(resolved: EffectiveEnv, operation: ModelOperation): ModelRoute | null {
   if (resolved.route) return resolved.route;
@@ -224,12 +230,12 @@ function routeFrom(resolved: EffectiveEnv, operation: ModelOperation): ModelRout
     const embedding = createEmbeddingProvider(env);
     if (!embedding) return null;
     provider ||= embedding.model === 'echo' ? 'echo' : env.LLM_PROVIDER === 'workers-ai' ? 'workers-ai' : 'openai';
-    return { provider, model: embedding.model, destinationId: provider, credentialRef: CREDENTIAL_VARIABLES[provider] ?? '' };
+    return { provider, model: embedding.model, destinationId: destinationOf(provider, env), credentialRef: CREDENTIAL_VARIABLES[provider] ?? '' };
   }
   if (operation === 'reranking') {
     const rerank = createRerankProvider(env);
     if (!rerank || !provider) return null;
-    return { provider, model: rerank.model, destinationId: provider, credentialRef: CREDENTIAL_VARIABLES[provider] ?? '' };
+    return { provider, model: rerank.model, destinationId: destinationOf(provider, env), credentialRef: CREDENTIAL_VARIABLES[provider] ?? '' };
   }
   const configured = createConfiguredLLMProvider(env);
   if (!configured) return null;
