@@ -23,6 +23,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   own chunk only when the picker is shown (#1181).
 
 ### Changed
+- **CMS: Hono 5.** `apps/cms` moves from `hono` 4.13 to `^5.0.1`. No API or response changes. `c.req.json()`
+  now returns `unknown`, so the four handlers that read fields from an unparsed body
+  (`POST /api-keys`, `POST /auth/verify-email`, `PUT /collections/:name/fields/:field`, `POST /collections/diff`)
+  state the body type. None of the other v5 breaking changes apply: the CMS uses no runtime adapter
+  from `hono/*` (Node serving is `@hono/node-server`, which supports v5), no signed cookies, no `app.mount()`,
+  and no route shape v5 rejects. A non-`Error` value thrown in a handler now reaches the error handler
+  as a 500 instead of escaping `app.fetch()`. The starters and examples stay on `hono ^4`.
 - **Release:** a tag release now applies the database migrations to production before it deploys the CMS Worker. The new job `migrate-production-database` runs the published image's migrator over SSH through `scripts/release/production-migrate.sh`, which dumps the database before applying anything. The Worker deploy waits for that job and does not run if it fails. Set-up: `docs/en/deployment/cloudflare.md`, section Production database migrations.
 
 ### Fixed
