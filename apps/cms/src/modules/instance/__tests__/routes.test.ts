@@ -64,6 +64,10 @@ describe('instance plane — trust boundary', () => {
       expect(await res.json()).toEqual({ errors: [{ code: 'NOT_FOUND', message: 'Route not found.' }] });
     }
     expect(h.touched.count).toBe(0);
+    // Not even a header tells a configured plane from an absent one.
+    const unset = await harness().call({ env: {}, headers: { 'idempotency-key': 'key-12345678' } });
+    const wrong = await h.call({ token: 'wrong-token-wrong-token-wrong-token-1234', headers: { 'idempotency-key': 'key-12345678' } });
+    expect([...wrong.headers]).toEqual([...unset.headers]);
     // The denial line names the event, never the presented or configured secret.
     const lines = warn.mock.calls.map((c) => String(c[0])).join('\n');
     expect(lines).toContain('instance_access_denied');

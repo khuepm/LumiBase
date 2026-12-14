@@ -71,7 +71,6 @@ function rateLimitBucket(ip: string, authorization: InstanceAuthorization): stri
 const gate: MiddlewareHandler<InstanceEnv> = async (c, next) => {
   const authorization = await authorizeInstanceRequest(c.env, c.req.header('authorization'));
   if (!authorization.configured) return notFound(c);
-  c.header('Cache-Control', 'no-store');
 
   const max = rateLimitOf(c.env?.LUMIBASE_INSTANCE_RATE_LIMIT);
   const ip = c.get('ip') ?? 'unknown';
@@ -93,6 +92,9 @@ const gate: MiddlewareHandler<InstanceEnv> = async (c, next) => {
     }));
     return notFound(c);
   }
+  // Only now: a header on the denial 404 would tell a configured plane from an
+  // absent one.
+  c.header('Cache-Control', 'no-store');
   c.set('instanceCredentialFingerprint', authorization.credentialFingerprint);
   console.log(JSON.stringify({
     ts: new Date().toISOString(), level: 'info', event: 'instance_access',
