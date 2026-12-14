@@ -29,6 +29,7 @@ import { DEFAULT_IDENTITY_POOL_ID } from '../../services/auth/identity-pool';
 import { createOrganizationWithOwner } from '../../services/organization-operations';
 import { provisionSite, SiteProvisioningConflict } from '../../services/site-provisioning';
 import { activeSubdomainValues, insertSiteDomain, isSiteDomainTaken } from '../../services/domains/site-domain-rows';
+import { isPlatformHost, type PlatformHostEnv } from '../../services/domains/platform-hosts';
 
 export const INSTANCE_PROVISION_AUDIT_EVENT = 'instance_organization_provisioned';
 
@@ -37,6 +38,7 @@ export type ProvisionRefusalCode =
   | 'ORGANIZATION_SLUG_TAKEN'
   | 'SITE_ID_TAKEN'
   | 'DOMAIN_TAKEN'
+  | 'DOMAIN_RESERVED'
   | 'OWNER_NOT_ELIGIBLE'
   | 'CONFLICT';
 
@@ -45,6 +47,7 @@ const REFUSALS: Record<ProvisionRefusalCode, { status: 409 | 422; message: strin
   ORGANIZATION_SLUG_TAKEN: { status: 409, message: 'An organization with this slug already exists.' },
   SITE_ID_TAKEN: { status: 409, message: 'A site with this id already exists.' },
   DOMAIN_TAKEN: { status: 409, message: 'That subdomain is already in use.' },
+  DOMAIN_RESERVED: { status: 409, message: 'That domain is reserved for the platform.' },
   OWNER_NOT_ELIGIBLE: {
     status: 409,
     message: 'An account with this email exists but cannot be made an owner: its mailbox is not verified or the account is not active.',
@@ -91,6 +94,11 @@ export interface ProvisionRequest {
   readonly credentialFingerprint: string;
   /** Suffix a subdomain label expands under (`LUMIBASE_FREE_DOMAIN_SUFFIX`). */
   readonly freeDomainSuffix: string;
+  /**
+   * The instance's own hosts (`LUMIBASE_PUBLIC_URL`, `LUMIBASE_STUDIO_URL`, the
+   * free suffix): a subdomain that lands on one is refused, as in `POST /domains`.
+   */
+  readonly platformHosts?: PlatformHostEnv;
   readonly ip?: string | null;
   readonly userAgent?: string | null;
   readonly requestId?: string | null;
@@ -179,6 +187,12 @@ async function attempt(db: Database, req: ProvisionRequest, fingerprint: string)
       if (receipt.fingerprint !== fingerprint) throw new ProvisionRefusal('IDEMPOTENCY_KEY_REUSED');
       const result = receipt.response as InstanceOrganizationProvisionResult;
       return { created: false, status: receipt.responseStatus, result, effects: await replayEffects(tx, result) };
+    }
+
+    // Same rule as `POST /domains`: a site never claims a host the platform
+    // serves itself (a self-hosted `cms.<suffix>` is not a reserved label).
+    if (input.subdomain && isPlatformHost(`${input.subdomain}.${req.freeDomainSuffix}`, req.platformHosts)) {
+      throw new ProvisionRefusal('DOMAIN_RESERVED');
     }
 
     // An organization owner is staff: the instance's default identity pool

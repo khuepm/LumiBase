@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 91
-lastUpdated: 2026-12-14T15:16:52.947Z
+version: 92
+lastUpdated: 2026-12-14T16:13:18.231Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 5f2610c454ed1582
+sourceHash: 65aa3985b3d9d606
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T15:16:52.947Z
-codeVerifiedHash: 5f2610c454ed1582
-codeVerifiedClaims: 908
+codeVerified: 2026-12-14T16:13:18.231Z
+codeVerifiedHash: 65aa3985b3d9d606
+codeVerifiedClaims: 914
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -672,6 +672,7 @@ Mã lỗi organization bổ sung gồm `400 VALIDATION`, `400 SCOPE_NOT_ALLOWED`
 | Cùng key, payload khác | `422 IDEMPOTENCY_KEY_REUSED` |
 | Thiếu key hoặc key sai định dạng | `400 IDEMPOTENCY_KEY_REQUIRED` |
 | Slug do bên gọi chọn, site id hoặc subdomain đã được dùng (kể cả request đồng thời commit trước) | `409 ORGANIZATION_SLUG_TAKEN` / `409 SITE_ID_TAKEN` / `409 DOMAIN_TAKEN`; không tạo gì |
+| Subdomain trùng một host của chính instance (`LUMIBASE_PUBLIC_URL`, `LUMIBASE_STUDIO_URL`), như `POST /domains` từ chối | `409 DOMAIN_RESERVED`; không tạo gì |
 | Email owner khớp một tài khoản chưa chứng minh hộp thư, hoặc không ở trạng thái active | `409 OWNER_NOT_ELIGIBLE` |
 | Vượt giới hạn theo IP (`LUMIBASE_INSTANCE_RATE_LIMIT`, mặc định 30/phút) | `429 RATE_LIMITED`; `503 RATE_LIMIT_UNAVAILABLE` khi limiter không trả lời được. Khi không biết IP client, người giữ credential và mọi người khác được tính vào hai bucket riêng |
 

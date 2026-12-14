@@ -1,11 +1,11 @@
 ---
-version: 92
-lastUpdated: 2026-12-14T15:16:52.947Z
+version: 93
+lastUpdated: 2026-12-14T16:13:18.231Z
 sourceLang: en
-contentHash: 5f2610c454ed1582
-codeVerified: 2026-12-14T15:16:52.947Z
-codeVerifiedHash: 5f2610c454ed1582
-codeVerifiedClaims: 908
+contentHash: 65aa3985b3d9d606
+codeVerified: 2026-12-14T16:13:18.231Z
+codeVerifiedHash: 65aa3985b3d9d606
+codeVerifiedClaims: 914
 ---
 
 # Hono API Specification — LumiBase
@@ -728,6 +728,7 @@ Organization errors additionally include `400 VALIDATION`, `400 SCOPE_NOT_ALLOWE
 | Same key, different payload | `422 IDEMPOTENCY_KEY_REUSED` |
 | Missing or malformed key | `400 IDEMPOTENCY_KEY_REQUIRED` |
 | Caller-chosen slug, site id or subdomain already used (including a concurrent request that committed first) | `409 ORGANIZATION_SLUG_TAKEN` / `409 SITE_ID_TAKEN` / `409 DOMAIN_TAKEN`; nothing is created |
+| Subdomain that lands on a host of the instance itself (`LUMIBASE_PUBLIC_URL`, `LUMIBASE_STUDIO_URL`), as `POST /domains` refuses | `409 DOMAIN_RESERVED`; nothing is created |
 | Owner email matches an account whose mailbox is unproven, or that is not active | `409 OWNER_NOT_ELIGIBLE` |
 | Over the per-IP limit (`LUMIBASE_INSTANCE_RATE_LIMIT`, default 30/min) | `429 RATE_LIMITED`; `503 RATE_LIMIT_UNAVAILABLE` when the limiter cannot answer. Without a known client IP, holders of the credential and everyone else count against two separate buckets |
 

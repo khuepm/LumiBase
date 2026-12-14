@@ -17,7 +17,6 @@
  * never reaches a log line, an audit row or the database; audit rows carry an
  * 8-hex-char SHA-256 prefix that identifies it.
  */
-import { FREE_DOMAIN_SUFFIX } from '@lumibase/contracts/schemas';
 import { InstanceOrganizationProvisionSchema } from '@lumibase/contracts';
 import { USAGE_KINDS } from '@lumibase/contracts/platform';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
@@ -27,6 +26,7 @@ import { systemDbFor, withSystemDb } from '../../middleware/db';
 import { consumeRateLimit } from '../../middleware/rate-limit-helper';
 import { recordUsage } from '../../platform/usage';
 import { putHostMapping } from '../../services/domains/host-cache';
+import { freeDomainSuffix } from '../../services/domains/platform-hosts';
 import { finalizeSiteProvisioning } from '../../services/site-provisioning';
 import { sendTeammateInvite } from '../email/invite';
 import { inviteAcceptUrl } from '../email-identity/invite-link';
@@ -129,7 +129,8 @@ instanceRouter.post('/organizations', withSystemDb() as unknown as MiddlewareHan
     input,
     idempotencyKey,
     credentialFingerprint: c.get('instanceCredentialFingerprint'),
-    freeDomainSuffix: c.env?.LUMIBASE_FREE_DOMAIN_SUFFIX ?? FREE_DOMAIN_SUFFIX,
+    freeDomainSuffix: freeDomainSuffix(c.env),
+    platformHosts: c.env,
     ip: c.get('ip') ?? null,
     userAgent: c.get('userAgent') ?? null,
     requestId: c.get('requestId') ?? null,

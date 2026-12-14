@@ -372,6 +372,27 @@ describe.skipIf(!hasDbIntegrationUrl)('instance-plane provisioning (real Postgre
     expect(await counts()).toEqual(before);
   });
 
+  it('refuses a subdomain that is a host of the instance itself, like POST /domains, before any write', async () => {
+    // Self-hosted shape: the CMS is served at `cms.<free suffix>`; `cms` is not a reserved label.
+    const env = {
+      LUMIBASE_INSTANCE_TOKEN: TOKEN, LUMIBASE_FREE_DOMAIN_SUFFIX: SUFFIX, LUMIBASE_INSTANCE_RATE_LIMIT: '100000',
+      LUMIBASE_PUBLIC_URL: `https://cms.${SUFFIX}`, LUMIBASE_STUDIO_URL: `https://edit.${SUFFIX}/app`,
+    } as AppEnv['Bindings'];
+    const cacheSet = vi.spyOn(cache, 'set');
+    const before = await counts();
+    for (const label of ['cms', 'EDIT']) {
+      const res = await app.request('/api/v1/instance/organizations', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json', 'idempotency-key': `${P}-key-platform-${label}` },
+        body: JSON.stringify(body(`platform-${label.toLowerCase()}`, { subdomain: label })),
+      }, env);
+      expect(res.status, label).toBe(409);
+      expect(await errorCode(res)).toBe('DOMAIN_RESERVED');
+    }
+    expect(await counts()).toEqual(before);
+    expect(cacheSet).not.toHaveBeenCalledWith(hostKey(`cms.${SUFFIX}`), expect.anything());
+  });
+
   it('race: concurrent requests without a slug for one name → all succeed with distinct slugs', async () => {
     const results = await Promise.all([0, 1, 2, 3].map((i) => post(`${P}-key-dr-${i}`, {
       organization: { name: 'I1108 Race Name' }, site: { id: `${P}-dr-${i}-site`, name: `Main ${i}` }, owner: { email: EMAIL(`dr-${i}`) },
