@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 90
-lastUpdated: 2026-12-13T18:26:59.559Z
+version: 91
+lastUpdated: 2026-12-14T15:49:52.053Z
 sourceLang: en
 translatedFrom: en
-sourceHash: df08a4bb558b96ca
+sourceHash: 277c2aae88255308
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T18:35:03.566Z
-codeVerifiedHash: df08a4bb558b96ca
+codeVerified: 2026-12-14T15:49:52.053Z
+codeVerifiedHash: 277c2aae88255308
 codeVerifiedClaims: 900
 ---
 
@@ -82,6 +82,12 @@ Phản hồi lỗi:
 | `APPROVAL_ALREADY_DECIDED` | 409 | Quyết định phê duyệt trái ngược đã được commit |
 | `POOLED_ACCOUNT_STUDIO_ROLE` | 409 | Tài khoản thuộc identity pool của một site không thể giữ role có quyền Studio (#1202) |
 | `SITE_HAS_END_USERS` | 409 | Site đã có người dùng cuối ở pool mặc định nên không thể gán identity pool (`members` = số lượng) (#1202) |
+| `LIMIT_EXCEEDED` | 429 / 403 | Entitlement resolver đã đăng ký từ chối: `429` với dimension theo request (`api.requests`, `delivery.requests`), `403` với dimension đếm (`sites`, `seats`, `hostnames`, `storage.bytes`, `agent.runs`) kèm `dimension`, `limit`, `retryable`, `current` và `helpUrl` / `upgradeUrl` tuỳ chọn. Không bao giờ xuất hiện khi không có resolver nào được đăng ký. Xem [Platform extension points](../architecture/platform-extension-points.md#dimension-đếm) |
+
+> **Giới hạn mềm.** Khi có entitlement resolver được đăng ký, response có thể kèm
+> `X-Lumi-Entitlement-Warning: <dimension>; code=<code>[; limit=<n>][; current=<n>]`
+> khi một dimension đếm sắp chạm giới hạn. Request vẫn thành công; header chỉ để
+> thông báo.
 
 > **Tín hiệu Deprecation.** Một điểm cuối sắp ngưng hoạt động sẽ trả về các header response IETF `Deprecation` và `Sunset` (RFC 8594) cộng với `Link rel="deprecation"` dẫn tới changelog. Phía client nên log các header này và chuyển đổi trước ngày `Sunset`. Xem `docs/en/security/owasp-api-top-10-audit.md` (API9).
 

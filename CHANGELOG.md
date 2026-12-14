@@ -10,6 +10,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **Entitlement checks for count dimensions (#1113).** With an entitlement resolver registered, the CMS asks it before creating a site (`sites`), adding an organization member (`seats`), adding a hostname (`hostnames`), accepting an upload (`storage.bytes`, TUS creation and presigned registration) and starting an agent run (`agent.runs`), passing what the organization holds as `current`. The count and the write run under one per-organization, per-dimension advisory lock, so two concurrent creations at `limit - 1` cannot both succeed. A refusal is `403 LIMIT_EXCEEDED` with `dimension`, `limit`, `current` and the resolver's optional `upgradeUrl`, the same on REST and on MCP tool results (GraphQL has no entry point for these); a resolver warning is relayed in `X-Lumi-Entitlement-Warning`. With nothing registered nothing is counted, locked or asked. See [Platform extension points](docs/en/architecture/platform-extension-points.md#count-dimensions). No migration.
 - **`VOYAGE_API_BASE_URL`**: Voyage embeddings and rerank can use a key issued by MongoDB Atlas (`https://ai.mongodb.com/v1`). Only that host and `api.voyageai.com` are accepted, and the Atlas endpoint is its own egress destination (`mongodb-atlas`), so an existing `voyage` transfer grant does not cover it.
 
 - **Hosted auth pages** for sites without a web frontend (desktop and mobile apps). The site setting

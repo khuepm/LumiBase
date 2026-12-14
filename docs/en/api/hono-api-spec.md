@@ -1,10 +1,10 @@
 ---
-version: 91
-lastUpdated: 2026-12-13T18:26:59.559Z
+version: 92
+lastUpdated: 2026-12-14T15:49:52.053Z
 sourceLang: en
-contentHash: df08a4bb558b96ca
-codeVerified: 2026-12-13T18:35:03.566Z
-codeVerifiedHash: df08a4bb558b96ca
+contentHash: 277c2aae88255308
+codeVerified: 2026-12-14T15:49:52.053Z
+codeVerifiedHash: 277c2aae88255308
 codeVerifiedClaims: 900
 ---
 
@@ -76,6 +76,12 @@ Error response:
 | `APPROVAL_ALREADY_DECIDED` | 409 | A conflicting approval decision is already committed |
 | `POOLED_ACCOUNT_STUDIO_ROLE` | 409 | An account of a site's identity pool cannot hold a role with Studio access (#1202) |
 | `SITE_HAS_END_USERS` | 409 | The site already has default-pool end users, so it cannot be given an identity pool (`members` = count) (#1202) |
+| `LIMIT_EXCEEDED` | 429 / 403 | A registered entitlement resolver refused: `429` for a request dimension (`api.requests`, `delivery.requests`), `403` for a count dimension (`sites`, `seats`, `hostnames`, `storage.bytes`, `agent.runs`) with `dimension`, `limit`, `retryable`, `current` and optional `helpUrl` / `upgradeUrl`. Never returned when no resolver is registered. See [Platform extension points](../architecture/platform-extension-points.md#count-dimensions) |
+
+> **Soft limits.** With an entitlement resolver registered, a response may carry
+> `X-Lumi-Entitlement-Warning: <dimension>; code=<code>[; limit=<n>][; current=<n>]`
+> when a count dimension is close to its limit. The request succeeded; the
+> header is informational.
 
 > **Deprecation signalling.** A retiring endpoint returns the IETF `Deprecation`
 > and `Sunset` response headers (RFC 8594) plus a `Link rel="deprecation"` to the

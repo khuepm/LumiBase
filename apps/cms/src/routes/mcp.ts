@@ -32,6 +32,7 @@ import { mcpResourceContext } from '../middleware/mcp-oauth';
 import { backendTemplateToolsFor } from './backend-templates';
 import { BACKEND_TEMPLATE_TOOL_NAMES } from '@lumibase/contracts/backend-templates';
 import { DECISION_CAPABILITY, satisfiesCapability } from '../services/effective-capability-service';
+import { quotaGateFor } from '../platform/quota';
 import { MCP_SCOPES, bearerChallenge, narrowCapabilitiesByScopes, scopesForCapabilities } from '../services/mcp-oauth';
 
 /**
@@ -102,7 +103,8 @@ async function handleMcp(c: Context<AppEnv>) {
       return c.json({ errors: [{ code: 'MCP_DISABLED', message: 'Enable contentOs.mcp.allowOrganizationTools for this organization.' }] }, 404);
     }
     organizationPort = new OrganizationHarness({ db: authorizationDb, organizationId: target, requester,
-      env: c.env, runtime: c.get('runtime'), requestId: c.get('requestId'), actorEmail: auth.email });
+      env: c.env, runtime: c.get('runtime'), requestId: c.get('requestId'), actorEmail: auth.email,
+      quota: quotaGateFor(c, 'mcp') });
     if (orgCall || !siteId) {
       const response = await new McpService(organizationPort, { organizationId: target }).handle(body, []);
       return response === null ? c.body(null, 202) : c.json(response);
@@ -134,6 +136,7 @@ async function handleMcp(c: Context<AppEnv>) {
   const templateToolNames = new Set<string>(BACKEND_TEMPLATE_TOOL_NAMES);
   const harness = new AISecureHarness({
     retrieval: retrievalServiceForRequest(c),
+    quota: quotaGateFor(c, 'mcp'),
     db,
     siteId,
     organizationId,

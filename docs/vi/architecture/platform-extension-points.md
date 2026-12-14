@@ -1,14 +1,14 @@
 ---
-version: 7
-lastUpdated: 2026-12-13T13:48:04.258Z
+version: 8
+lastUpdated: 2026-12-14T15:49:51.806Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 60c7563920e6b615
+sourceHash: 9a14fa0614ad06b2
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T13:48:04.258Z
-codeVerifiedHash: 60c7563920e6b615
-codeVerifiedClaims: 76
+codeVerified: 2026-12-14T15:49:51.806Z
+codeVerifiedHash: 9a14fa0614ad06b2
+codeVerifiedClaims: 90
 ---
 
 # Điểm mở rộng nền tảng
@@ -215,9 +215,84 @@ một lần cho mỗi request và giữ trên context. Để hỏi về một h�
 Chưa route có sẵn nào tham khảo snapshot. Các helper tồn tại để công việc về sau
 làm được điều đó mà không phải đổi hợp đồng.
 
+### Dimension đếm
+
+Năm dimension đếm những gì một organization đang giữ, thay vì những gì nó gửi
+request. CMS hỏi `authorize` cho chúng ở tầng service, ngay trước thao tác ghi sẽ
+tiêu thụ chúng, qua `apps/cms/src/platform/quota.ts`:
+
+| Dimension | `amount` | `current` (CMS tự đếm) | Hỏi trước |
+|---|---|---|---|
+| `sites` | 1 | số site của organization | `POST /api/v1/orgs/:orgId/sites`; MCP của organization `org:create_site` (lúc gửi yêu cầu và lúc thực thi sau khi được duyệt) |
+| `seats` | 1 | số thành viên của organization | `POST /api/v1/orgs/:orgId/members` khi thêm thành viên mới (đổi vai trò thì không hỏi); MCP của organization `org:invite_org_member` (lúc gửi yêu cầu và lúc thực thi sau khi được duyệt) |
+| `hostnames` | 1 | số hostname của các site trong organization, mọi trạng thái | `POST /api/v1/domains`, trước khi hỏi Cloudflare bất cứ điều gì |
+| `storage.bytes` | số byte của lượt upload | số byte file đã lưu cộng độ dài khai báo của các upload đang dở | `POST /api/v1/files/tus` (tạo phiên) và `POST /api/v1/files` (đăng ký một upload presigned) |
+| `agent.runs` | 1 | số run chưa kết thúc (`queued`, `running`, `awaiting_approval`, `waiting_user`) | mọi run mới: `POST /api/v1/agent/goals` với `execution: "async"`, `POST /api/v1/agent/generate-app`, các route AI và mọi lần gọi tool MCP của site |
+
+GraphQL không có lối nào tạo ra các tài nguyên này, nên ở đó không có gì để hỏi.
+`ENTITLEMENT_DIMENSIONS` đặt tên các khoá và `COUNT_DIMENSIONS` liệt kê chúng.
+
+Khi có resolver được đăng ký, mỗi lần kiểm tra chạy trên một transaction của
+database system: một advisory lock theo phạm vi transaction cho organization và
+dimension, phép đếm, `authorize` kèm `current`, rồi chính thao tác ghi. Hai lần
+tạo đồng thời ở mức `limit - 1` bị lock xếp hàng, nên lần thứ hai đếm cả lần thứ
+nhất và bị từ chối. Bên đang chờ không giữ kết nối thứ hai, nên một pool nhỏ
+không thể deadlock vì nó. Site không thuộc organization nào được đếm riêng.
+
+`authorize` phải trả lời câu hỏi mà không tự đếm gì: CMS có thể hỏi nhiều lần cho
+một hành động (một yêu cầu MCP của organization được hỏi lúc gửi và lại được hỏi
+lúc được duyệt). Mức tiêu thụ vẫn được báo qua usage emitter như trước.
+
+Khi không có resolver nào được đăng ký, không phần nào ở trên chạy: không tra cứu,
+không lock, không đếm, không transaction. Thao tác ghi chạy trên handle của chính
+request y như trước; `quota-dimensions.db.integration.test.ts` ghi lại các câu
+lệnh để chứng minh điều đó.
+
+Từ chối là HTTP `403` (dimension theo request vẫn là `429`), với `current` và
+`upgradeUrl` tuỳ chọn của resolver được thêm vào body dùng chung:
+
+```json
+{
+  "errors": [
+    {
+      "code": "LIMIT_EXCEEDED",
+      "dimension": "sites",
+      "limit": 3,
+      "retryable": false,
+      "current": 3,
+      "upgradeUrl": "https://billing.example.com/upgrade"
+    }
+  ]
+}
+```
+
+`current` là con số của chính resolver khi nó trả về, nếu không thì là số CMS
+đếm. Không có gì được ghi sau một lần từ chối: không site, không thành viên (kể
+cả tài khoản được mời), không hostname, không phiên upload hay dòng file, không
+goal và không run. Trên MCP, kết quả tool là `isError: true` với
+`code: "LIMIT_EXCEEDED"` và cùng mảng `errors` trong `structuredContent`; một
+approval bị từ chối lúc thực thi vẫn ở trạng thái `pending`.
+
+Một quyết định cho phép có thể kèm `warning` — giới hạn mềm, ở ngưỡng do resolver
+chọn. CMS không bao giờ từ chối vì nó và chuyển tiếp nó trong response header
+`X-Lumi-Entitlement-Warning`, mỗi cảnh báo một mục:
+
+```
+X-Lumi-Entitlement-Warning: sites; code=LIMIT_APPROACHING; limit=5; current=4
+```
+
+Code và dimension nằm ngoài `[A-Za-z0-9_.:-]{1,64}` bị bỏ đi.
+
+Khi một database resolver đưa các site của cùng một organization sang nhiều
+database, phép đếm chỉ thấy các site của database nó chạy trên đó; deployment
+như vậy đo các dimension này từ usage event. Thay nội dung file, khôi phục một
+version của file, retry một run và các run do goal dispatch khởi chạy nền chưa
+hỏi (B259).
+
 ### Định dạng từ chối
 
-Khi `authorize` trả về `allowed: false`, middleware trả lời HTTP 429:
+Khi `authorize` trả về `allowed: false` cho một dimension theo request,
+middleware trả lời HTTP 429 (dimension đếm trả lời 403, ở trên):
 
 ```json
 {

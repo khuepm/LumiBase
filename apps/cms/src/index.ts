@@ -23,7 +23,7 @@ import { withStudioAccess } from './middleware/studio-access';
 import { withAdminChangeAudit } from './middleware/admin-change-audit';
 import { withControlPlaneAccessGuard } from './middleware/control-plane-access-guard';
 import { withFileUploadPolicy } from './middleware/file-upload-policy';
-import { apiSurface, withEntitlement } from './middleware/entitlement';
+import { apiSurface, withEntitlement, withEntitlementWarnings } from './middleware/entitlement';
 import { withUsage } from './middleware/usage';
 import { withSecurityHeaders } from './middleware/security-headers';
 import { withTenant } from './middleware/tenant';
@@ -329,6 +329,10 @@ api.use('*', withTenant(), withDb(), withTenantExists(), withAiIpRateLimit(), wi
 // guards reject is never put to the resolver, and the chain line above stays
 // exactly as the security-guards wiring test pins it.
 api.use('*', withEntitlement({ dimension: ENTITLEMENT_DIMENSIONS.apiRequests, surface: apiSurface }));
+// Soft-limit warnings of count dimensions (sites, seats, hostnames, storage,
+// agent runs) checked by the handlers below (#1113). A pass-through with no
+// resolver registered.
+api.use('*', withEntitlementWarnings());
 // Admin-plane change audit (#988): one `admin_change` audit row per successful
 // mutation under an admin prefix (extensions, pages, flows, webhooks, settings,
 // schema, access, users, domains, keys, …). After the guard chain, so denied

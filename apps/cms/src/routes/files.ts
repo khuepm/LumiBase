@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { AppEnv, Bindings } from '../env';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import { validateUploadFilename } from '@lumibase/contracts/schemas';
-import { USAGE_KINDS } from '@lumibase/contracts/platform';
+import { ENTITLEMENT_DIMENSIONS, USAGE_KINDS } from '@lumibase/contracts/platform';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { purgeEdgeByTag } from '@lumibase/runtime';
 import { recordUsage } from '../platform/usage';
@@ -56,6 +56,10 @@ import {
   parseUploadMetadata,
 } from '../services/files/tus/protocol';
 import { TusService } from '../services/files/tus/tus-service';
+import { DrizzleUploadSessionRepository } from '../services/files/tus/session-repo';
+import { DrizzleFileRepository } from '../services/files/file-repository';
+import { isQuotaExceededError, quotaGateFor } from '../platform/quota';
+import { countStorageBytes } from '../platform/quota-usage';
 import type { UploadSession } from '../services/files/tus/session-repo';
 import { resolveUploadPolicy } from '../services/upload-policy-service';
 import {
@@ -93,6 +97,8 @@ function forbidden(c: Context<AppEnv>, action: FilesAction) {
 
 function handleError(c: Context<AppEnv>, err: unknown) {
   if (err instanceof FileAssetError) return fail(c, err.status, err.code, err.message, err.details);
+  // A count dimension refused (#1113): the shared `LIMIT_EXCEEDED` body.
+  if (isQuotaExceededError(err)) return c.json(err.body(), err.status);
   if (err instanceof z.ZodError) {
     return c.json({ errors: err.issues.map((i) => ({ code: 'VALIDATION', message: `${i.path.join('.')}: ${i.message}` })) }, 400);
   }
@@ -412,14 +418,23 @@ filesRouter.post('/tus', async (c) => {
     const allFolders = g.folders.length ? g.folders : await g.ctx.repo.listFolders();
     if (decl.folder && !allFolders.some((f) => f.id === decl.folder)) return fail(c, 400, 'FOLDER_NOT_FOUND', 'Folder not found.');
     if (!canPlaceInFolder(g.access, decl.folder, g.folders, userId)) return forbidden(c, 'create');
-    const session = await tusService(g.ctx).create({
-      length,
-      filename: decl.filename,
-      mime: decl.mime,
-      folder: decl.folder,
-      userId,
-      metadata: Object.fromEntries(Object.entries(meta).filter(([k]) => ['alt', 'caption', 'title', 'credit'].includes(k))),
-    });
+    // Count dimension (#1113): the declared length is what this upload will
+    // store. With a resolver registered the session row is written under the
+    // storage lock, so a concurrent creation counts it as in progress.
+    const session = await quotaGateFor(c, 'rest').admit(
+      { dimension: ENTITLEMENT_DIMENSIONS.storageBytes, amount: length, siteId: g.ctx.siteId, count: countStorageBytes },
+      (tx) => (tx
+        ? new TusService({ repo: new DrizzleUploadSessionRepository(tx, g.ctx.siteId), storage: g.ctx.storage })
+        : tusService(g.ctx)
+      ).create({
+        length,
+        filename: decl.filename,
+        mime: decl.mime,
+        folder: decl.folder,
+        userId,
+        metadata: Object.fromEntries(Object.entries(meta).filter(([k]) => ['alt', 'caption', 'title', 'credit'].includes(k))),
+      }),
+    );
     return new Response(null, {
       status: 201,
       headers: tusHeaders({ Location: uploadLocation(c, session.id), 'Upload-Expires': session.expiresAt.toUTCString() }),
@@ -770,13 +785,19 @@ filesRouter.post('/', async (c) => {
     const svc = service(g.ctx);
     let row: Awaited<ReturnType<typeof g.ctx.repo.insert>>;
     try {
-      row = await g.ctx.repo.insert({
-        ...input,
-        folder,
-        uploadedBy: userId,
-        storage: 'r2',
-        scanStatus: svc.initialScanStatus(),
-      });
+      // Count dimension (#1113): the registered bytes, checked under the
+      // storage lock with the file row written on the same transaction. A
+      // refusal gives the claim back like any failed registration.
+      row = await quotaGateFor(c, 'rest').admit(
+        { dimension: ENTITLEMENT_DIMENSIONS.storageBytes, amount: input.filesize, siteId: g.ctx.siteId, count: countStorageBytes },
+        (tx) => (tx ? new DrizzleFileRepository(tx, g.ctx.siteId) : g.ctx.repo).insert({
+          ...input,
+          folder,
+          uploadedBy: userId,
+          storage: 'r2',
+          scanStatus: svc.initialScanStatus(),
+        }),
+      );
     } catch (err) {
       // Give the claim back so the client can retry the registration.
       await claims.unregister(g.ctx.siteId, input.filenameDisk).catch(() => undefined);

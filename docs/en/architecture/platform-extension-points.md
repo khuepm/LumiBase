@@ -1,11 +1,11 @@
 ---
-version: 7
-lastUpdated: 2026-12-13T13:48:04.258Z
+version: 8
+lastUpdated: 2026-12-14T15:49:51.806Z
 sourceLang: en
-contentHash: 60c7563920e6b615
-codeVerified: 2026-12-13T13:48:04.258Z
-codeVerifiedHash: 60c7563920e6b615
-codeVerifiedClaims: 76
+contentHash: 9a14fa0614ad06b2
+codeVerified: 2026-12-14T15:49:51.806Z
+codeVerifiedHash: 9a14fa0614ad06b2
+codeVerifiedClaims: 90
 ---
 
 # Platform extension points
@@ -212,9 +212,86 @@ action, call `authorizeEntitlement(c, { dimension, amount, surface })`.
 No built-in route consults the snapshot yet. The helpers exist so later work can
 do so without changing the contract.
 
+### Count dimensions
+
+Five dimensions count what an organization holds rather than what it requests.
+The CMS asks `authorize` for them at the service layer, immediately before the
+write that would consume them, through `apps/cms/src/platform/quota.ts`:
+
+| Dimension | `amount` | `current` (counted by the CMS) | Asked before |
+|---|---|---|---|
+| `sites` | 1 | sites of the organization | `POST /api/v1/orgs/:orgId/sites`; organization MCP `org:create_site` (on the request and on the approved execution) |
+| `seats` | 1 | members of the organization | `POST /api/v1/orgs/:orgId/members` when it adds a member (a role change asks nothing); organization MCP `org:invite_org_member` (on the request and on the approved execution) |
+| `hostnames` | 1 | hostnames of the organization's sites, any status | `POST /api/v1/domains`, before Cloudflare is asked for anything |
+| `storage.bytes` | bytes of the upload | stored file bytes plus the declared length of uploads in progress | `POST /api/v1/files/tus` (creation) and `POST /api/v1/files` (registering a presigned upload) |
+| `agent.runs` | 1 | runs that have not finished (`queued`, `running`, `awaiting_approval`, `waiting_user`) | every new run: `POST /api/v1/agent/goals` with `execution: "async"`, `POST /api/v1/agent/generate-app`, the AI routes and every site MCP tool call |
+
+GraphQL has no entry point that creates any of these, so nothing is asked
+there. `ENTITLEMENT_DIMENSIONS` names the keys and `COUNT_DIMENSIONS` lists them.
+
+With a resolver registered, each check runs on one transaction of the system
+database: a transaction-scoped advisory lock for the organization and the
+dimension, the count, `authorize` with `current`, then the write itself. Two
+concurrent creations at `limit - 1` are serialised by the lock, so the second
+one counts the first and is refused. A waiter holds no second connection, so
+a small pool cannot deadlock on it. A site without an organization is counted
+on its own.
+
+`authorize` must answer the question without counting anything itself: the
+CMS may ask more than once for one action (an organization MCP request is
+asked when it is made and again when it is approved). Consumption is reported
+through the usage emitter, as before.
+
+With no resolver registered nothing of this runs: no lookup, no lock, no
+count, no transaction. The write runs on the request's own handle exactly as
+before; `quota-dimensions.db.integration.test.ts` records the statements to
+prove it.
+
+A refusal is HTTP `403` (request dimensions stay `429`), with `current` and the
+resolver's optional `upgradeUrl` added to the shared body:
+
+```json
+{
+  "errors": [
+    {
+      "code": "LIMIT_EXCEEDED",
+      "dimension": "sites",
+      "limit": 3,
+      "retryable": false,
+      "current": 3,
+      "upgradeUrl": "https://billing.example.com/upgrade"
+    }
+  ]
+}
+```
+
+`current` is the resolver's own figure when it returns one, else the CMS
+count. Nothing is written after a refusal: no site, no member (not even the
+invited account), no hostname, no upload session or file row, no goal and no
+run. On MCP the tool result is `isError: true` with `code: "LIMIT_EXCEEDED"`
+and the same `errors` array in `structuredContent`; an approval refused at
+execution stays `pending`.
+
+An allowed decision may carry a `warning` — the soft limit, at a threshold the
+resolver chooses. The CMS never refuses because of it and relays it in the
+`X-Lumi-Entitlement-Warning` response header, one entry per warning:
+
+```
+X-Lumi-Entitlement-Warning: sites; code=LIMIT_APPROACHING; limit=5; current=4
+```
+
+Codes and dimensions outside `[A-Za-z0-9_.:-]{1,64}` are dropped.
+
+With a database resolver routing one organization's sites to several databases,
+a count sees the sites of the database it runs on; such a deployment meters
+those dimensions from usage events. Replacing a file's content, restoring a
+file version, retrying a run and the runs that goal dispatch starts in the
+background do not ask yet (B259).
+
 ### Refusal format
 
-When `authorize` returns `allowed: false`, the middleware answers HTTP 429:
+When `authorize` returns `allowed: false` for a request dimension, the
+middleware answers HTTP 429 (count dimensions answer 403, above):
 
 ```json
 {
