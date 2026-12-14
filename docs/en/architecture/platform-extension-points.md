@@ -1,10 +1,10 @@
 ---
 version: 9
-lastUpdated: 2026-12-14T16:13:25.254Z
+lastUpdated: 2026-12-14T20:02:23.924Z
 sourceLang: en
-contentHash: bc2af160d03cc9a0
-codeVerified: 2026-12-14T16:13:25.254Z
-codeVerifiedHash: bc2af160d03cc9a0
+contentHash: 11de9092f12b5e69
+codeVerified: 2026-12-14T20:02:23.924Z
+codeVerifiedHash: 11de9092f12b5e69
 codeVerifiedClaims: 112
 ---
 
@@ -621,8 +621,10 @@ record, expire or quarantine what already exists, or act for no single site.
 ### Failure handling
 
 A guard that throws, or answers with something that is not a state, is logged
-with `seam: 'tenantState'` and treated as `active`. Restricting a tenant is the
-guard's decision, never a side effect of its failure.
+with `seam: 'tenantState'` and treated as `active`. So is a guard that has not
+answered within `TENANT_STATE_TIMEOUT_MS` (3 seconds), on every surface: the
+request, the queue job or the sweep goes on as if the site were `active`.
+Restricting a tenant is the guard's decision, never a side effect of its failure.
 
 ### Writing a guard
 

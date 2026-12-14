@@ -1,13 +1,13 @@
 ---
 version: 9
-lastUpdated: 2026-12-14T16:13:25.254Z
+lastUpdated: 2026-12-14T20:02:23.924Z
 sourceLang: en
 translatedFrom: en
-sourceHash: bc2af160d03cc9a0
+sourceHash: 11de9092f12b5e69
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T16:13:25.254Z
-codeVerifiedHash: bc2af160d03cc9a0
+codeVerified: 2026-12-14T20:02:23.924Z
+codeVerifiedHash: 11de9092f12b5e69
 codeVerifiedClaims: 112
 ---
 
@@ -625,8 +625,10 @@ cho riêng site nào.
 ### Xử lý lỗi
 
 Guard ném lỗi, hoặc trả về thứ không phải một state, sẽ được ghi log với
-`seam: 'tenantState'` và được coi là `active`. Hạn chế một tenant là quyết định
-của guard, không bao giờ là hệ quả phụ của việc nó lỗi.
+`seam: 'tenantState'` và được coi là `active`. Guard không trả lời trong
+`TENANT_STATE_TIMEOUT_MS` (3 giây) cũng vậy, trên mọi bề mặt: request, job trong
+queue hoặc sweep tiếp tục như thể site đang `active`. Hạn chế một tenant là quyết
+định của guard, không bao giờ là hệ quả phụ của việc nó lỗi.
 
 ### Viết một guard
 

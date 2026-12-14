@@ -13,7 +13,8 @@
  * state is always `active` and nothing is looked up.
  *
  * What each mode means is decided by the CMS, not by the guard: the guard only
- * names the mode. A guard that fails is treated as `active`.
+ * names the mode. A guard that fails, or does not answer within a few seconds
+ * (`TENANT_STATE_TIMEOUT_MS` in the CMS), is treated as `active`.
  */
 
 import type { SeamContext, TenantRef } from './index';

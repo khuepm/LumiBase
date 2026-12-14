@@ -18,8 +18,9 @@ import type { CmsSeamContext } from './types';
  * work — so every surface applies the same rule and one matrix test covers it.
  *
  *  - With no guard registered, no helper here performs I/O or allocates.
- *  - A guard that throws, or answers with something that is not a state, is
- *    logged and treated as `active`. Restricting a tenant is the guard's call,
+ *  - A guard that throws, answers with something that is not a state, or does
+ *    not answer within `TENANT_STATE_TIMEOUT_MS`, is logged and treated as
+ *    `active`. Restricting a tenant is the guard's call,
  *    never a side effect of its failure.
  */
 
@@ -140,12 +141,29 @@ function normalise(answer: unknown): TenantState {
   return typeof reasonCode === 'string' && REASON_CODE.test(reasonCode) ? { mode, reasonCode } : { mode };
 }
 
+/**
+ * How long the CMS waits for `getState`. A guard that has not answered by then
+ * is treated like one that threw: logged and read as `active`, so a stalled
+ * state store cannot stall every request and every queue consumer with it.
+ */
+export const TENANT_STATE_TIMEOUT_MS = 3_000;
+
 async function ask(ctx: CmsSeamContext, tenant: TenantRef): Promise<TenantState> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return normalise(await platform().tenantState.getState(ctx, tenant));
+    const answer = platform().tenantState.getState(ctx, tenant);
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`TenantStateGuard.getState did not answer within ${TENANT_STATE_TIMEOUT_MS} ms`)),
+        TENANT_STATE_TIMEOUT_MS,
+      );
+    });
+    return normalise(await Promise.race([answer, late]));
   } catch (err) {
     reportSeamFailure('tenantState', 'getState', ctx.requestId, err);
     return activeTenantState();
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 

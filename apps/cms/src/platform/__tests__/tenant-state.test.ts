@@ -24,6 +24,7 @@ import {
   openSiteScope,
   sitePass,
   siteWorkGate,
+  TENANT_STATE_TIMEOUT_MS,
   tenantStateFor,
   type SiteWorkGate,
   type SiteWorkKind,
@@ -649,6 +650,39 @@ describe('tenant state — asking the guard', () => {
         expect(error.mock.calls[0]![1]).toMatchObject({ seam: 'tenantState', operation: 'getState' });
       });
     }
+
+    it('a guard that never answers restricts nothing once TENANT_STATE_TIMEOUT_MS has passed', async () => {
+      vi.useFakeTimers();
+      try {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        registerPlatformSeams({ tenantState: { getState: () => new Promise<TenantState>(() => undefined) } });
+        const harness = buildApp();
+        const write = request(harness.app, 'DELETE', '/api/v1/items/posts/1', 'site_a');
+        const delivery = request(harness.app, 'GET', '/api/v1/deliver/page/site_a/home');
+        const work = gateIn('active').allows('site_a', 'write');
+        await vi.advanceTimersByTimeAsync(TENANT_STATE_TIMEOUT_MS);
+        expect((await write).status).toBe(200);
+        expect((await delivery).status).toBe(200);
+        expect(await work).toBe(true);
+        expect(error).toHaveBeenCalledTimes(3);
+        expect(error.mock.calls[0]![1]).toMatchObject({ seam: 'tenantState', operation: 'getState' });
+        // No timer outlives an answered request.
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a guard that answers in time leaves no timer behind', async () => {
+      vi.useFakeTimers();
+      try {
+        registerPlatformSeams({ tenantState: guardFor({ site_a: { mode: 'read_only' } }).guard });
+        expect(await gateIn('read_only').allows('site_a', 'write')).toBe(false);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });
 
