@@ -10,7 +10,7 @@
  * provider, model and credential for a call.
  */
 
-import { VOYAGE_API_BASE } from './embedding-service';
+import { voyageApiBase } from './embedding-service';
 
 export interface RerankResult {
   /** Index into the `documents` passed to {@link RerankProvider.rerank}. */
@@ -30,6 +30,8 @@ export interface RerankProviderEnv {
   RERANK_PROVIDER?: string;
   RERANK_MODEL?: string;
   VOYAGE_API_KEY?: string;
+  /** Same endpoint setting as embeddings (`voyageApiBase`). */
+  VOYAGE_API_BASE_URL?: string;
 }
 
 export const VOYAGE_DEFAULT_RERANK_MODEL = 'rerank-3-lite';
@@ -39,17 +41,19 @@ export class VoyageRerankProvider implements RerankProvider {
   /** Tokens reported by the last call, for usage reporting. */
   lastUsageTokens = 0;
   private readonly apiKey: string;
+  private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
 
-  constructor(opts: { apiKey: string; model?: string; fetchImpl?: typeof fetch }) {
+  constructor(opts: { apiKey: string; model?: string; baseUrl?: string; fetchImpl?: typeof fetch }) {
     this.apiKey = opts.apiKey;
+    this.baseUrl = voyageApiBase(opts.baseUrl);
     this.model = opts.model ?? VOYAGE_DEFAULT_RERANK_MODEL;
     this.fetchImpl = opts.fetchImpl ?? fetch;
   }
 
   async rerank(query: string, documents: string[], topK?: number): Promise<RerankResult[]> {
     if (documents.length === 0) return [];
-    const res = await this.fetchImpl(`${VOYAGE_API_BASE}/rerank`, {
+    const res = await this.fetchImpl(`${this.baseUrl}/rerank`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}` },
       body: JSON.stringify({
@@ -90,6 +94,7 @@ export function createRerankProvider(env: RerankProviderEnv): RerankProvider | n
     if (!env.VOYAGE_API_KEY) throw new Error('Rerank configuration requires VOYAGE_API_KEY');
     return new VoyageRerankProvider({
       apiKey: env.VOYAGE_API_KEY,
+      ...(env.VOYAGE_API_BASE_URL ? { baseUrl: env.VOYAGE_API_BASE_URL } : {}),
       ...(env.RERANK_MODEL ? { model: env.RERANK_MODEL } : {}),
     });
   }

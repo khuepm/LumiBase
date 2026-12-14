@@ -77,6 +77,8 @@ export interface EmbeddingProviderEnv {
   /** Output size for providers that support several (Voyage). */
   EMBEDDING_DIMENSIONS?: string;
   VOYAGE_API_KEY?: string;
+  /** Voyage endpoint; see {@link voyageApiBase}. Unset: Voyage AI itself. */
+  VOYAGE_API_BASE_URL?: string;
   LLM_PROVIDER?: string;
   LUMIBASE_ENV?: string;
   OPENAI_API_KEY?: string;
@@ -233,6 +235,40 @@ export class WorkersAIEmbeddingProvider implements EmbeddingProvider {
 // ---------------------------------------------------------------------------
 
 export const VOYAGE_API_BASE = 'https://api.voyageai.com/v1';
+/**
+ * Hosts a Voyage key may be sent to: Voyage AI, and MongoDB Atlas, which
+ * issues keys for the same models under "AI Model APIs". An Atlas-issued key
+ * is refused by api.voyageai.com, so such a deployment sets
+ * `VOYAGE_API_BASE_URL=https://ai.mongodb.com/v1`. Any other host is refused:
+ * the key and the content would leave for an endpoint nobody reviewed.
+ */
+export const VOYAGE_API_HOSTS: readonly string[] = ['api.voyageai.com', 'ai.mongodb.com'];
+
+/**
+ * The B179 egress destination of a Voyage call. Atlas serves the same models,
+ * but the content then goes to MongoDB, so a transfer grant for `voyage` does
+ * not cover it: the site needs a grant naming `mongodb-atlas`.
+ */
+export function voyageDestinationId(baseUrl: string | undefined): 'voyage' | 'mongodb-atlas' {
+  return new URL(voyageApiBase(baseUrl)).hostname === 'ai.mongodb.com' ? 'mongodb-atlas' : 'voyage';
+}
+
+/** The Voyage API base for a `VOYAGE_API_BASE_URL` value (`https://<allowed host>/v1`). */
+export function voyageApiBase(value: string | undefined): string {
+  const raw = value?.trim();
+  if (!raw) return VOYAGE_API_BASE;
+  let url: URL | undefined;
+  try {
+    url = new URL(raw);
+  } catch {
+    url = undefined;
+  }
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.port || url.search || url.hash
+    || !VOYAGE_API_HOSTS.includes(url.hostname) || (url.pathname !== '/v1' && url.pathname !== '/v1/')) {
+    throw new Error(`VOYAGE_API_BASE_URL must be one of ${VOYAGE_API_HOSTS.map((h) => `https://${h}/v1`).join(', ')}`);
+  }
+  return `${url.origin}/v1`;
+}
 export const VOYAGE_DEFAULT_EMBEDDING_MODEL = 'voyage-4-lite';
 /** Output sizes the Voyage 4 series accepts (`output_dimension`). */
 export const VOYAGE_EMBEDDING_DIMENSIONS: readonly number[] = [256, 512, 1024, 2048];
@@ -241,6 +277,8 @@ export interface VoyageEmbeddingOptions {
   apiKey: string;
   model?: string;
   dimensions?: number;
+  /** `VOYAGE_API_BASE_URL`; validated by {@link voyageApiBase}. */
+  baseUrl?: string;
   /** Test hook. */
   fetchImpl?: typeof fetch;
 }
@@ -251,6 +289,7 @@ export class VoyageEmbeddingProvider implements EmbeddingProvider {
   /** Tokens reported by the last call, for usage reporting. */
   lastUsageTokens = 0;
   private readonly apiKey: string;
+  private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
 
   constructor(opts: VoyageEmbeddingOptions) {
@@ -259,6 +298,7 @@ export class VoyageEmbeddingProvider implements EmbeddingProvider {
       throw new Error(`EMBEDDING_MODEL_UNKNOWN: Voyage does not offer ${dimensions}-dimension output`);
     }
     this.apiKey = opts.apiKey;
+    this.baseUrl = voyageApiBase(opts.baseUrl);
     this.model = opts.model ?? VOYAGE_DEFAULT_EMBEDDING_MODEL;
     this.dimensions = dimensions;
     this.fetchImpl = opts.fetchImpl ?? fetch;
@@ -266,7 +306,7 @@ export class VoyageEmbeddingProvider implements EmbeddingProvider {
 
   async embed(texts: string[], options: EmbedOptions = {}): Promise<number[][]> {
     if (texts.length === 0) return [];
-    const res = await this.fetchImpl(`${VOYAGE_API_BASE}/embeddings`, {
+    const res = await this.fetchImpl(`${this.baseUrl}/embeddings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}` },
       body: JSON.stringify({
@@ -347,6 +387,7 @@ function createExplicitEmbeddingProvider(name: string, env: EmbeddingProviderEnv
       if (!env.VOYAGE_API_KEY) throw new Error('Embedding configuration requires VOYAGE_API_KEY');
       return new VoyageEmbeddingProvider({
         apiKey: env.VOYAGE_API_KEY,
+        ...(env.VOYAGE_API_BASE_URL ? { baseUrl: env.VOYAGE_API_BASE_URL } : {}),
         ...(env.EMBEDDING_MODEL ? { model: env.EMBEDDING_MODEL } : {}),
         ...(parseDimensions(env.EMBEDDING_DIMENSIONS) !== undefined
           ? { dimensions: parseDimensions(env.EMBEDDING_DIMENSIONS)! } : {}),

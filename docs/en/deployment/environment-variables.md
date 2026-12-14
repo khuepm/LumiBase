@@ -1,10 +1,10 @@
 ---
-version: 47
-lastUpdated: 2026-12-13T13:48:04.789Z
+version: 48
+lastUpdated: 2026-12-14T13:06:08.074Z
 sourceLang: en
-contentHash: b635bc17bebbe6ab
-codeVerified: 2026-12-13T13:48:04.789Z
-codeVerifiedHash: b635bc17bebbe6ab
+contentHash: ed3bbc31a65d132f
+codeVerified: 2026-12-14T13:06:08.074Z
+codeVerifiedHash: ed3bbc31a65d132f
 codeVerifiedClaims: 154
 ---
 
@@ -258,6 +258,7 @@ Configured separately from `LLM_PROVIDER`. Every model call — generation, deci
 | `EMBEDDING_MODEL` | ✗ | Embedding model, e.g. `voyage-4-lite` (Voyage default). |
 | `EMBEDDING_DIMENSIONS` | ✗ | Output size for Voyage: `256`, `512`, `1024` (default) or `2048`. |
 | `VOYAGE_API_KEY` | If `voyage` embedding or rerank | Voyage AI API key. |
+| `VOYAGE_API_BASE_URL` | No | Voyage endpoint for embeddings and rerank. Default `https://api.voyageai.com/v1`. A key issued by MongoDB Atlas (AI Model APIs) works only at `https://ai.mongodb.com/v1`, so set that value for such a key. Any other host is refused at configuration, so the key and content never go to an endpoint outside these two. With the Atlas endpoint the egress destination is `mongodb-atlas`, not `voyage`: a site needs a transfer grant naming `mongodb-atlas`. |
 | `RERANK_PROVIDER` | ✗ | `voyage` or `none` (default). |
 | `RERANK_MODEL` | ✗ | Rerank model, e.g. `rerank-3-lite` (Voyage default). |
 | `LUMIBASE_RETRIEVAL_INDEX` | ✗ | `true` turns on the retrieval chunk index, kept by the `content-indexing` consumer, and relevance-based samples in `aiContentAssist`. Needs MeiliSearch. Default off. |

@@ -1,10 +1,10 @@
 ---
-version: 7
+version: 8
 sourceLang: en
-lastUpdated: 2026-12-10T16:47:55.685Z
-contentHash: a0291118260b4e8e
-codeVerified: 2026-12-10T17:51:30.622Z
-codeVerifiedHash: a0291118260b4e8e
+lastUpdated: 2026-12-14T12:27:15.819Z
+contentHash: 6c27bfe7294d59ed
+codeVerified: 2026-12-14T12:27:15.819Z
+codeVerifiedHash: 6c27bfe7294d59ed
 codeVerifiedClaims: 16
 ---
 
@@ -131,6 +131,11 @@ against vendor docs, with access dates, before any of them drives a choice.
    fails. **MongoDB (option D) is deferred**: tried only if R06 names a concrete
    problem C cannot solve. No production datastore is added by this ADR.
    Startup credits count toward R&D budget, never toward steady-state TCO.
+
+   *Amended 2026-12-14 (owner):* E7 (MongoDB, same embeddings) now runs
+   alongside Gate A, on startup credits counted as R&D budget, as evidence
+   only — see [R06](adr-016-r06.md#e7--mongodb-atlas-vector-search). MongoDB is
+   still not a production datastore.
 6. **Data egress is deny-by-default (B179 — owner approved 2026-11-26).**
    - A transfer grant matches site, data class and destination across operations.
    - Read access does not imply permission to index or to send content to a
@@ -210,7 +215,7 @@ against vendor docs, with access dates, before any of them drives a choice.
    | E2 | E1 + Voyage rerank | always |
    | E2.5 | Meili hybrid + Voyage embeddings (`userProvided`) | always |
    | E3–E6 | pgvector exact / HNSW / hybrid / + rerank | if Gate A fails |
-   | E7 | MongoDB, same embeddings | if R06 needs it |
+   | E7 | MongoDB, same embeddings | alongside Gate A, evidence only (amended 2026-12-14) |
 
    The matrix may stop at E2 or E2.5. Whatever is chosen is scale-tested at the
    expected workload, including a concurrent CMS CRUD load.
