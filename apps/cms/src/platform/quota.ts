@@ -11,7 +11,7 @@ import {
 } from '@lumibase/contracts/platform';
 import type { Database } from '@lumibase/database';
 import type { AppEnv } from '../env';
-import { systemDbFor } from '../middleware/db';
+import { systemDbFor, systemDbForSite } from '../middleware/db';
 import { allowedDecision } from './defaults';
 import { isPlatformSeamRegistered, platform } from './registry';
 import { reportSeamFailure, seamContextFor, tenantRefFor } from './request';
@@ -110,8 +110,12 @@ export const NO_QUOTA: QuotaGate = Object.freeze({
 export interface QuotaGateDeps {
   ctx: CmsSeamContext;
   surface: EntitlementSurface;
-  /** The system database `admit` opens its transaction on. */
-  systemDb: () => Database;
+  /**
+   * The system database `admit` opens its transaction on: the one that serves
+   * `siteId` (with a database resolver, the site's own database — the write is
+   * site data and must land there), the default one on the organization plane.
+   */
+  systemDb: (siteId: string | null) => Database | Promise<Database>;
   /** The owning organization of a site, when the check does not carry it. */
   organizationOf: (siteId: string) => Promise<string | null>;
   /** Receives a soft-limit warning. */
@@ -183,7 +187,8 @@ export function quotaGate(deps: QuotaGateDeps): QuotaGate {
     active: true,
     async admit(check, write) {
       const tenant = await tenantOf(check);
-      return deps.systemDb().transaction(async (tx) => {
+      const systemDb = await deps.systemDb(check.siteId);
+      return systemDb.transaction(async (tx) => {
         const db = tx as unknown as Database;
         await lockDimension(db, tenant, check.dimension);
         await decide(db, tenant, check);
@@ -207,7 +212,7 @@ export function quotaGateFor(c: AppContext, surface: EntitlementSurface): QuotaG
   return quotaGate({
     ctx: seamContextFor(c),
     surface,
-    systemDb: () => systemDbFor(c),
+    systemDb: (siteId) => (siteId ? systemDbForSite(c, siteId) : systemDbFor(c)),
     organizationOf: async (siteId) => (await tenantRefFor(c, siteId)).organizationId,
     onWarning: (warning) => {
       const warnings = c.get('entitlementWarnings') ?? [];
