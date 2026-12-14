@@ -5,6 +5,7 @@ import { isPlatformSeamRegistered } from '../platform/registry';
 import {
   modeAllowsApiRequest,
   modeAllowsPublic,
+  organizationTenantState,
   tenantStateFor,
   type PublicSurfaceKind,
 } from '../platform/tenant-state';
@@ -88,6 +89,21 @@ function isOrganizationMcp(c: AppContext): boolean {
 export async function organizationTenantStateRefusal(c: AppContext): Promise<Response | null> {
   if (!isPlatformSeamRegistered('tenantState')) return null;
   const state = await tenantStateFor(c, null);
+  if (state.mode === 'active' || modeAllowsApiRequest(state.mode, c.req.method, c.req.path)) return null;
+  return c.json(tenantStateDenialBody({ mode: state.mode, reasonCode: state.reasonCode }), 403);
+}
+
+/**
+ * The refusal for an `org:*` MCP tool call whose target organization the
+ * guard restricts, or `null`. `withTenantState()` only sees the request's
+ * site; the tool names its organization in the body (or through the
+ * organization key), and that can be another organization than the site's.
+ * Called once the caller's role in that organization is verified, so the
+ * caller is told the mode. The same method rule as the organization plane.
+ */
+export async function organizationToolTenantRefusal(c: AppContext, organizationId: string): Promise<Response | null> {
+  if (!isPlatformSeamRegistered('tenantState')) return null;
+  const state = await organizationTenantState(c, organizationId);
   if (state.mode === 'active' || modeAllowsApiRequest(state.mode, c.req.method, c.req.path)) return null;
   return c.json(tenantStateDenialBody({ mode: state.mode, reasonCode: state.reasonCode }), 403);
 }

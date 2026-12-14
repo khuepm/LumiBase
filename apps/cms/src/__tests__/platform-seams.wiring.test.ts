@@ -236,6 +236,8 @@ describe('platform seams — tenant state mounts (index.ts)', () => {
     'routes/shares.ts': ["siteServed: (siteId) => publicSiteServed(c, siteId, 'read'),"],
     'routes/files.ts': ['const tenantRefusal = await signedUploadTenantRefusal(c, payload.siteId);'],
     'middleware/organization-access-guard.ts': ['const refusal = await organizationTenantStateRefusal(c);'],
+    // `org:*` tools name their organization in the body, not through the site.
+    'routes/mcp.ts': ['const refusal = await organizationToolTenantRefusal(c, target);'],
   };
   /** Public mounts left ungated on purpose; each is listed in the docs' mode table. */
   const UNGATED_PUBLIC = [
@@ -300,7 +302,7 @@ describe('platform seams — tenant state mounts (index.ts)', () => {
     for (const body of bodies) {
       expect(body.trimStart().startsWith("if (!isPlatformSeamRegistered('tenantState')) return next();")).toBe(true);
     }
-    for (const helper of ['organizationTenantStateRefusal', 'signedUploadTenantRefusal', 'publicSiteServed']) {
+    for (const helper of ['organizationTenantStateRefusal', 'organizationToolTenantRefusal', 'signedUploadTenantRefusal', 'publicSiteServed']) {
       const body = middleware.split(`export async function ${helper}(`)[1]?.split('{').slice(1).join('{') ?? '';
       expect(body.trimStart().startsWith("if (!isPlatformSeamRegistered('tenantState')) return"), helper).toBe(true);
     }

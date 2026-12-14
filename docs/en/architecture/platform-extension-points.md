@@ -1,10 +1,10 @@
 ---
-version: 9
-lastUpdated: 2026-12-14T20:02:23.924Z
+version: 10
+lastUpdated: 2026-12-14T20:04:43.625Z
 sourceLang: en
-contentHash: 11de9092f12b5e69
-codeVerified: 2026-12-14T20:02:23.924Z
-codeVerifiedHash: 11de9092f12b5e69
+contentHash: 937559ad11f5762d
+codeVerified: 2026-12-14T20:04:43.625Z
+codeVerifiedHash: 937559ad11f5762d
 codeVerifiedClaims: 112
 ---
 
@@ -504,6 +504,7 @@ the body is read.
 |---|---|---|
 | Authenticated chain | `withTenantState()` | Directly after `withSiteMembership()`, before `withRateLimit()` |
 | Organization plane | `organizationTenantStateRefusal(c)` | In `withOrganizationAccessGuard`, once the organization is verified; for organization MCP, in `withTenantState()` |
+| Organization MCP tools (`org:*`) called on a site's request | `organizationToolTenantRefusal(c, organizationId)` | In the MCP route, once the caller's role in the organization the tool names is verified: the chain only asked about the site, which can belong to another organization |
 | Public delivery | `withDeliveryTenantState(deliverPathSiteId)` | After `withDb()` and the delivery rate limiter |
 | Other public surfaces with the site in the path | `withPublicTenantState(resolveSiteId, kind)` | After `withDb()` and the surface's rate limiter, before its router |
 | Public routes that learn the site in the handler | `publicSiteServed(c, siteId, kind)`, `signedUploadTenantRefusal(c, siteId)` | Share links, the video routes and the signed byte upload, once the token or signed payload names the site |

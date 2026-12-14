@@ -194,6 +194,16 @@ export function tenantStateFor(c: AppContext, siteId?: string | null): Promise<T
   return state;
 }
 
+/**
+ * The state of one organization, for an organization-plane call that names
+ * the organization itself rather than through the request's site — an
+ * `org:*` MCP tool. The caller verifies membership first. Never rejects.
+ */
+export function organizationTenantState(c: AppContext, organizationId: string): Promise<TenantState> {
+  if (!isPlatformSeamRegistered('tenantState')) return ACTIVE_ANSWER;
+  return ask(seamContextFor(c), { siteId: null, organizationId });
+}
+
 /** The state of `siteId`, for work outside a request. Never rejects. */
 export async function backgroundTenantState(input: {
   runtime: RuntimeContext;

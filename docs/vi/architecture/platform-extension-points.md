@@ -1,13 +1,13 @@
 ---
-version: 9
-lastUpdated: 2026-12-14T20:02:23.924Z
+version: 10
+lastUpdated: 2026-12-14T20:04:43.625Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 11de9092f12b5e69
+sourceHash: 937559ad11f5762d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T20:02:23.924Z
-codeVerifiedHash: 11de9092f12b5e69
+codeVerified: 2026-12-14T20:04:43.625Z
+codeVerifiedHash: 937559ad11f5762d
 codeVerifiedClaims: 112
 ---
 
@@ -507,6 +507,7 @@ body mới phân biệt được đọc với ghi và phép kiểm tra chạy tr
 |---|---|---|
 | Chuỗi có xác thực | `withTenantState()` | Ngay sau `withSiteMembership()`, trước `withRateLimit()` |
 | Mặt phẳng organization | `organizationTenantStateRefusal(c)` | Trong `withOrganizationAccessGuard`, sau khi organization đã được xác minh; với MCP của organization, trong `withTenantState()` |
+| Tool MCP của organization (`org:*`) gọi trong một request của site | `organizationToolTenantRefusal(c, organizationId)` | Trong route MCP, sau khi vai trò của người gọi trong organization mà tool nêu tên đã được xác minh: chuỗi middleware chỉ hỏi về site, mà site đó có thể thuộc một organization khác |
 | Delivery công khai | `withDeliveryTenantState(deliverPathSiteId)` | Sau `withDb()` và rate limiter của delivery |
 | Các bề mặt công khai khác có site trong đường dẫn | `withPublicTenantState(resolveSiteId, kind)` | Sau `withDb()` và rate limiter của bề mặt, trước router của nó |
 | Route công khai chỉ biết site trong handler | `publicSiteServed(c, siteId, kind)`, `signedUploadTenantRefusal(c, siteId)` | Link chia sẻ, các route video và upload byte có chữ ký, khi token hoặc payload có chữ ký đã chỉ ra site |
