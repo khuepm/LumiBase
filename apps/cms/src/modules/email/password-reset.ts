@@ -17,6 +17,7 @@ import type { Database } from '@lumibase/database';
 import { sites } from '@lumibase/database';
 import { eq } from 'drizzle-orm';
 import type { AppEnv } from '../../env';
+import { hostedAuthLink } from '../../services/auth/hosted-pages-url';
 import { EmailService } from '../../services/email/email-service';
 import { normalizeOrigin } from '../mfa/webauthn-config';
 import { EmailModuleService } from './service';
@@ -56,9 +57,12 @@ export async function sendPasswordResetEmail(opts: {
     // Best-effort; fall through with defaults.
   }
 
-  const resetUrl = siteUrl
-    ? `${siteUrl}/reset-password?token=${encodeURIComponent(opts.token)}`
-    : '';
+  // A site that turned on the hosted pages (`auth.hostedPages`, e.g. a desktop
+  // app with no web frontend) links to them; otherwise the site's own frontend.
+  const hosted = await hostedAuthLink({ db: opts.db, siteId: opts.siteId, env: opts.env, page: 'reset-password', token: opts.token })
+    .catch(() => null);
+  const resetUrl = hosted
+    ?? (siteUrl ? `${siteUrl}/reset-password?token=${encodeURIComponent(opts.token)}` : '');
 
   const service = new EmailModuleService({ db: opts.db, siteId: opts.siteId, emailService });
   const vars = {

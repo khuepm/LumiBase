@@ -252,6 +252,11 @@ const ROUTER_DB_CLASS: Record<string, { class: RouterClass; file?: string; note?
   '/api/ap': { class: 'request-scoped', note: 'ActivityPub actor/outbox/inbox (#724): public, tenant from Host; inbox acts only on verified HTTP Signatures' },
   '/api/v1/shares': { class: 'self-scoped', file: 'routes/shares.ts' },
   '/api/v1/email': { class: 'self-scoped', file: 'routes/email-public.ts' },
+  '/api/v1/hosted-auth': {
+    class: 'self-scoped',
+    file: 'routes/hosted-auth.ts',
+    note: 'hosted auth pages: site from the host (system-db hostname lookup) or ?site=; scopedDbFor for that site only',
+  },
   '/api/v1/portal/email': {
     class: 'self-scoped',
     file: 'modules/members/email-public-routes.ts',

@@ -15,6 +15,7 @@ import {
   isHostnameLive,
 } from '../services/domains/cloudflare-saas';
 import { deleteHostMapping, putHostMapping } from '../services/domains/host-cache';
+import { isPlatformHost } from '../services/domains/platform-hosts';
 
 /**
  * Custom domains & free `*.lumibase.dev` subdomains (Enterprise feature).
@@ -82,6 +83,16 @@ domainsRouter.post('/', async (c) => {
   // Resolve the final FQDN. Subdomain labels expand under the free suffix.
   const hostname =
     input.kind === 'subdomain' ? `${input.hostname}.${freeSuffix(c)}` : input.hostname;
+
+  // Reserved labels are refused by the schema; this also covers the hosts of
+  // this instance's own public and Studio URLs (a self-hosted `cms.acme.com`),
+  // so a site can never take over a host the platform serves itself.
+  if (isPlatformHost(hostname, c.env)) {
+    return c.json(
+      { errors: [{ code: 'DOMAIN_RESERVED', message: 'That domain is reserved for the platform.' }] },
+      409,
+    );
+  }
 
   // Build the insert. Free subdomains are live immediately; custom domains
   // either provision via Cloudflare or fall back to manual DNS instructions.
@@ -165,8 +176,9 @@ domainsRouter.post('/:id/verify', async (c) => {
   if (!row) return c.json({ errors: [{ code: 'NOT_FOUND', message: 'Domain not found.' }] }, 404);
 
   if (row.kind === 'subdomain') {
-    // Free subdomains are always live; just (re)write the KV mapping.
-    if (cache) await putHostMapping(cache, row.hostname, siteId);
+    // Free subdomains are always live; just (re)write the KV mapping. A row on
+    // a reserved label (claimed before the list existed) is not routed.
+    if (cache && !isPlatformHost(row.hostname, c.env)) await putHostMapping(cache, row.hostname, siteId);
     return c.json({ data: toResource(row) });
   }
 
