@@ -8646,3 +8646,67 @@ paths:
         '403': { description: '`FORBIDDEN`: not the bootstrap admin, or an API key' }
         '429': { description: '`RATE_LIMITED`, with `Retry-After`' }
         '503': { description: '`RATE_LIMIT_UNAVAILABLE`' }
+  /instance/organizations:
+    post:
+      tags: [Instance]
+      summary: Create an organization with its first site and owner, idempotently (instance plane, ADR-013 §6) (#1108)
+      description: |
+        Not a tenant route: no `X-Lumi-Site`, no session, no API key. Answers
+        `404` unless `LUMIBASE_INSTANCE_TOKEN` is configured and sent as the
+        bearer credential. Creation only; nothing under `/instance` reads,
+        updates or deletes. See `docs/en/api/hono-api-spec.md` →
+        "Instance-plane provisioning".
+      security: []
+      parameters:
+        - name: Authorization
+          in: header
+          required: true
+          schema: { type: string }
+          description: '`Bearer <LUMIBASE_INSTANCE_TOKEN>`'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, pattern: '^[\x21-\x7e]{8,128}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [organization, site, owner]
+              properties:
+                organization:
+                  type: object
+                  additionalProperties: false
+                  required: [name]
+                  properties:
+                    name: { type: string, minLength: 1, maxLength: 255 }
+                    slug:
+                      type: string
+                      maxLength: 64
+                      pattern: '^[a-z0-9][a-z0-9_-]*$'
+                      description: Optional; derived from `name` when omitted. Never one of `RESERVED_ORGANIZATION_SLUGS`.
+                site:
+                  type: object
+                  additionalProperties: false
+                  required: [name]
+                  properties:
+                    id: { type: string, maxLength: 64, pattern: '^[A-Za-z0-9_-]+$' }
+                    name: { type: string, minLength: 1, maxLength: 255 }
+                owner:
+                  type: object
+                  additionalProperties: false
+                  required: [email]
+                  properties:
+                    email: { type: string, format: email, maxLength: 254 }
+                subdomain: { type: string, maxLength: 63, description: Bare DNS label for a free subdomain }
+                inviteOrigin: { type: string, format: uri, maxLength: 2048 }
+      responses:
+        '201': { description: '`{ data: { organization: { id, slug, name }, site: { id, name }, owner: { userId, email, role, created }, subdomain: { id, hostname } | null }, meta?: { effects: "pending" } }`; `Idempotency-Replayed: true` on a replay' }
+        '400': { description: '`IDEMPOTENCY_KEY_REQUIRED` or `VALIDATION` (including a reserved slug)' }
+        '404': { description: '`NOT_FOUND`: credential not configured or wrong' }
+        '409': { description: '`ORGANIZATION_SLUG_TAKEN`, `SITE_ID_TAKEN`, `DOMAIN_TAKEN`, `OWNER_NOT_ELIGIBLE` or `CONFLICT`' }
+        '422': { description: '`IDEMPOTENCY_KEY_REUSED`' }
+        '429': { description: '`RATE_LIMITED`, with `Retry-After`' }
+        '503': { description: '`RATE_LIMIT_UNAVAILABLE`' }
