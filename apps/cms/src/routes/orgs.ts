@@ -171,7 +171,8 @@ orgsRouter.post('/:orgId/sites/:siteId/transfer', guard('org:sites:transfer'), a
   const input = OrgSiteTransferSchema.safeParse(await c.req.json().catch(() => null));
   if (!input.success) return c.json({ errors: [{ code: 'VALIDATION' }] }, 400);
   const result = await systemDbFor(c).transaction((tx) => executeOrganizationMutation(
-    tx, c.req.param('orgId'), 'transfer_site', { ...input.data, siteId: c.req.param('siteId') }, organizationActorFromAuth(c.get('auth'))));
+    tx, c.req.param('orgId'), 'transfer_site', { ...input.data, siteId: c.req.param('siteId') }, organizationActorFromAuth(c.get('auth')),
+    quotaGateFor(c, 'rest')));
   // The site now belongs to another organization: drop the cached owner. After
   // the commit, and best-effort — the entry expires on its own TTL regardless.
   await invalidateSiteOrganization(c.get('runtime')?.cache, c.req.param('siteId')).catch(() => undefined);

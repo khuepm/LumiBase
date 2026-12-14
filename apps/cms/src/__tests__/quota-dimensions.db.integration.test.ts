@@ -243,6 +243,29 @@ describe.skipIf(!hasDbIntegrationUrl)('count dimensions (real PostgreSQL)', () =
       expect(await siteCount()).toBe(2);
     });
 
+    it('a transfer into an organization at its limit is refused: the site stays where it was', async () => {
+      // Without this, an owner of two organizations creates sites in a fresh
+      // one (its own limit) and moves them in: the target's limit never applies.
+      const OTHER_ORG = 'org_q1113_from';
+      const MOVING = 'site_q1113_moving';
+      await db.insert(organizations).values({ id: OTHER_ORG, slug: OTHER_ORG, name: 'From org' });
+      try {
+        await db.insert(organizationMembers).values({ userId: OWNER, organizationId: OTHER_ORG, role: 'owner' });
+        await provisionSite(db, { id: MOVING, name: 'Moving', organizationId: OTHER_ORG });
+        limits = { sites: 1 };
+        const res = await orgApp()(`/orgs/${OTHER_ORG}/sites/${MOVING}/transfer`, { toOrganizationId: ORG });
+        expect(res.status).toBe(403);
+        expect(await res.json()).toEqual(denial('sites', 1, 1));
+        expect(asked.at(-1)).toMatchObject({ dimension: 'sites', current: 1, tenant: { organizationId: ORG } });
+        const [moving] = await db.select({ organizationId: sites.organizationId }).from(sites).where(eq(sites.id, MOVING));
+        expect(moving!.organizationId).toBe(OTHER_ORG);
+      } finally {
+        await db.delete(sites).where(eq(sites.id, MOVING));
+        await db.delete(organizationMembers).where(eq(organizationMembers.organizationId, OTHER_ORG));
+        await db.delete(organizations).where(eq(organizations.id, OTHER_ORG));
+      }
+    });
+
     it('a warning at the threshold reaches the header and refuses nothing', async () => {
       limits = { sites: 5 };
       warnAt = { sites: 2 };

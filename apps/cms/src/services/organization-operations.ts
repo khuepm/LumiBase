@@ -134,6 +134,14 @@ export async function executeOrganizationMutation(
       eq(organizationMembers.userId, (actor as Extract<OrganizationActor, { type: 'user' }>).userId),
       inArray(organizationMembers.organizationId, [orgId, input.toOrganizationId]), eq(organizationMembers.role, 'owner')));
     if (new Set(memberships.map((m) => m.organizationId)).size !== new Set([orgId, input.toOrganizationId]).size) organizationFail('NOT_FOUND', 404);
+    // Count dimension `sites` (#1113): the site joins the target organization,
+    // asked under both organization locks taken above. Without it, sites made
+    // in another organization could be moved past the target's limit.
+    if (quota.active && input.toOrganizationId !== orgId) {
+      await quota.checkOn(db as Database, {
+        dimension: ENTITLEMENT_DIMENSIONS.sites, siteId: null, organizationId: input.toOrganizationId, count: countSites,
+      });
+    }
     const [moved] = await db.update(sites).set({ organizationId: input.toOrganizationId, updatedAt: new Date() })
       .where(and(eq(sites.id, input.siteId), eq(sites.organizationId, orgId))).returning();
     if (!moved) organizationFail('NOT_FOUND', 404);
