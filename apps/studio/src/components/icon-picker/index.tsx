@@ -59,7 +59,7 @@ export function IconPicker({
           aria-controls={open ? panelId : undefined}
           aria-labelledby={labelledBy}
           onClick={() => (open ? close() : setOpen(true))}
-          className="flex w-full min-w-0 items-center gap-2 rounded-md border bg-background px-3 py-2 text-left text-sm disabled:opacity-50"
+          className="flex w-full min-w-0 items-center gap-2 rounded-md border bg-background px-3 py-2 text-start text-sm disabled:opacity-50"
         >
           {value ? (
             <Suspense
@@ -91,7 +91,7 @@ export function IconPicker({
       {open && (
         <Suspense
           fallback={
-            <div className="absolute left-0 z-20 mt-1 w-[min(22rem,calc(100vw-2rem))] rounded-md border bg-background p-4 text-sm text-muted-foreground shadow-lg">
+            <div className="absolute start-0 z-20 mt-1 w-[min(22rem,calc(100vw-2rem))] rounded-md border bg-background p-4 text-sm text-muted-foreground shadow-lg">
               Loading icons…
             </div>
           }

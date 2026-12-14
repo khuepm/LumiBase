@@ -62,7 +62,7 @@ export function IconValue({ name }: { name: string }) {
         <span className="h-4 w-4 shrink-0 rounded-sm border border-dashed" />
       )}
       <span className="truncate">{name}</span>
-      {!known && <span className="ml-auto shrink-0 text-xs text-muted-foreground">unknown icon</span>}
+      {!known && <span className="ms-auto shrink-0 text-xs text-muted-foreground">unknown icon</span>}
     </>
   );
 }

@@ -142,6 +142,21 @@ describe('IconPicker', () => {
     expect(search()).toHaveFocus();
   });
 
+  it('mirrors the left and right arrow keys in an RTL layout', async () => {
+    render(
+      <div dir="rtl" style={{ direction: 'rtl' }}>
+        <Harness />
+      </div>,
+    );
+    await open();
+    fireEvent.keyDown(search(), { key: 'ArrowDown' });
+    const options = screen.getAllByRole('option');
+    fireEvent.keyDown(options[0]!, { key: 'ArrowLeft' });
+    expect(options[1]).toHaveFocus();
+    fireEvent.keyDown(options[1]!, { key: 'ArrowRight' });
+    expect(options[0]).toHaveFocus();
+  });
+
   it('closes on a click outside', async () => {
     render(<Harness />);
     await open();

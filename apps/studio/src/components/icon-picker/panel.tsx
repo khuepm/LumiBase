@@ -66,9 +66,11 @@ export default function IconPickerPanel({
     const all = options();
     const index = all.indexOf(document.activeElement as HTMLButtonElement);
     if (index < 0) return;
+    // The grid mirrors in RTL, so the next cell sits to the left there.
+    const forward = gridRef.current && getComputedStyle(gridRef.current).direction === 'rtl' ? -1 : 1;
     const step: Record<string, number> = {
-      ArrowRight: 1,
-      ArrowLeft: -1,
+      ArrowRight: forward,
+      ArrowLeft: -forward,
       ArrowDown: COLUMNS,
       ArrowUp: -COLUMNS,
     };
@@ -109,11 +111,11 @@ export default function IconPickerPanel({
           onClose();
         }
       }}
-      className="absolute left-0 z-20 mt-1 w-[min(22rem,calc(100vw-2rem))] rounded-md border bg-background p-2 shadow-lg"
+      className="absolute start-0 z-20 mt-1 w-[min(22rem,calc(100vw-2rem))] rounded-md border bg-background p-2 shadow-lg"
     >
       <div className="relative">
         <Search
-          className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+          className="pointer-events-none absolute start-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
           aria-hidden="true"
         />
         <input
@@ -125,7 +127,7 @@ export default function IconPickerPanel({
           placeholder="Search icons"
           aria-label="Search icons"
           aria-controls={`${id}-grid`}
-          className="w-full rounded-md border bg-background py-1.5 pl-8 pr-2 text-sm"
+          className="w-full rounded-md border bg-background py-1.5 ps-8 pe-2 text-sm"
         />
       </div>
       <p className="mt-2 px-1 text-xs text-muted-foreground" aria-live="polite">
