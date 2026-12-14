@@ -168,6 +168,7 @@ const SCOPED_DB_CALLERS: Record<string, { class: 'prepared' | 'request-site' | '
   'routes/deliver.ts': { class: 'prepared' },
   'routes/preview-delivery.ts': { class: 'prepared' },
   'routes/email-public.ts': { class: 'prepared' },
+  'routes/hosted-auth.ts': { class: 'prepared', note: 'hosted auth pages: prepareSiteDatabase for the page site, then scopedDbFor' },
   'routes/video-public.ts': { class: 'prepared' },
   'middleware/environment-noindex.ts': { class: 'prepared' },
   'modules/members/email-public-routes.ts': { class: 'prepared' },

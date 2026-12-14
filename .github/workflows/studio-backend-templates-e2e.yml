@@ -12,7 +12,7 @@ on:
       - 'apps/studio/src/modules/data-model/templates/**'
       - 'apps/studio/src/lib/api.ts'
       - 'apps/studio/e2e/backend-templates.e2e.mjs'
-      - '.github/e2e-tools/**'
+      - 'scripts/e2e-tools/**'
       - '.github/workflows/studio-backend-templates-e2e.yml'
   push:
     branches:
@@ -60,13 +60,13 @@ jobs:
 
       # Playwright is not a workspace dependency; the e2e script resolves it
       # with require(), so putting it on NODE_PATH is enough. It is installed
-      # from .github/e2e-tools/package-lock.json with `npm ci`, so the package
+      # from scripts/e2e-tools/package-lock.json with `npm ci`, so the package
       # is pinned by hash (Scorecard PinnedDependencies), not by version alone.
       - name: Install Playwright + Chromium
         run: |
-          npm ci --prefix .github/e2e-tools --ignore-scripts --no-audit --no-fund
-          .github/e2e-tools/node_modules/.bin/playwright install --with-deps chromium
-          echo "NODE_PATH=$GITHUB_WORKSPACE/.github/e2e-tools/node_modules" >> "$GITHUB_ENV"
+          npm ci --prefix scripts/e2e-tools --ignore-scripts --no-audit --no-fund
+          scripts/e2e-tools/node_modules/.bin/playwright install --with-deps chromium
+          echo "NODE_PATH=$GITHUB_WORKSPACE/scripts/e2e-tools/node_modules" >> "$GITHUB_ENV"
 
       - name: Backend templates e2e
         working-directory: apps/studio

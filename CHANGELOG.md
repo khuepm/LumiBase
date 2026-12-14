@@ -9,11 +9,35 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
+### Added
+
+- **Hosted auth pages** for sites without a web frontend (desktop and mobile apps). The site setting
+  `auth.hostedPages` (`{ enabled, returnUrl?, appName? }`) makes the verification and password-reset
+  emails link to `GET /api/v1/hosted-auth/verify-email` and `/reset-password`, served on the site's own
+  domain or free `*.lumibase.dev` subdomain. The pages call the existing public `/auth/*` endpoints, and
+  `returnUrl` may be an app URL scheme (`myapp://…`) to reopen the app afterwards. See
+  `docs/en/security/user-management.md` §4h.
+- **Studio: visual icon picker for collections.** The Icon field of Data model → New collection is now a
+  searchable grid of every lucide icon instead of a text box. It still stores the icon name (`newspaper`);
+  an existing name lucide does not know is kept and marked "unknown icon". The icon catalogue loads in its
+  own chunk only when the picker is shown (#1181).
+
 ### Changed
 - **Release:** a tag release now applies the database migrations to production before it deploys the CMS Worker. The new job `migrate-production-database` runs the published image's migrator over SSH through `scripts/release/production-migrate.sh`, which dumps the database before applying anything. The Worker deploy waits for that job and does not run if it fails. Set-up: `docs/en/deployment/cloudflare.md`, section Production database migrations.
 
 ### Fixed
 - **Studio: "Agent request failed: 401" once the access token expired.** The Agent Harness page, Mission Control and several Settings, Automation, Presets, Insights and content version screens called the API with a bare `fetch` and the stored access token. When that short-lived token expired they failed with 401 while the rest of Studio kept working. They now go through the shared Studio client (new `studioFetch` helper), which refreshes the token and retries once, and signs out only when the refresh fails too.
+
+- **Site domains stopped resolving after a day.** The host → site cache entry of a custom domain or free
+  subdomain expired after 24 hours and nothing rewrote it, so the domain stopped routing to its site. The
+  entry no longer expires (it is deleted with the domain). If it is missing from the cache, a site on the
+  default database is found again in `lumibase_site_domains`, within a per-IP lookup budget; unknown hosts
+  are cached as unknown for a minute. A site on its own database relies on the cache entry; rewrite a lost
+  one with `POST /api/v1/domains/:id/verify`.
+
+- **A site could claim a platform host as its free subdomain.** Labels such as `api`, `studio`, `docs`
+  and `www` (`RESERVED_SUBDOMAIN_LABELS`) and the hosts of `LUMIBASE_PUBLIC_URL` / `LUMIBASE_STUDIO_URL`
+  are now refused when a domain is created, and host routing ignores them even if an older row exists.
 
 ## [2.5.0] - 2026-12-13
 

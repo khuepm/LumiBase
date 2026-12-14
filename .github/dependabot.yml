@@ -62,8 +62,11 @@ updates:
   # Keep GitHub Actions pinned to current, maintained versions.
   # Playwright for the Studio RTL e2e, installed with `npm ci` from its own
   # lockfile outside the pnpm workspace (Scorecard PinnedDependencies).
+  # Kept out of `.github/`: Dependabot's npm updater cannot open a PR that
+  # changes files there (create_pull_request answered 400 "invalid or
+  # unauthorized changes" on every run while it lived in .github/e2e-tools).
   - package-ecosystem: "npm"
-    directory: "/.github/e2e-tools"
+    directory: "/scripts/e2e-tools"
     schedule:
       interval: "weekly"
       day: "monday"
