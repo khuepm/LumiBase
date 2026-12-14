@@ -8,7 +8,12 @@ import { DefaultSchema } from "./types";
 export interface LumiClientOptions {
   /** Base URL of the API, e.g. `http://127.0.0.1:1989` or `https://api.lumibase.dev`. */
   url: string;
-  /** Bearer token (Logto access token, or `dev:<logtoId>` in dev mode). */
+  /**
+   * Bearer token: a session JWT, an API key (`lbk_…`), or `dev:<logtoId>` in
+   * dev mode. Pass `""` for a client that has no session yet (an app before
+   * its user signs in): no `Authorization` header is sent until
+   * {@link LumiClient.setSession} gives it one.
+   */
   token: string;
   /** Active tenant id. Sent as `X-Lumi-Site`. */
   siteId: string;
@@ -138,7 +143,18 @@ export interface LumiClient<TSchema extends DefaultSchema = DefaultSchema> {
    */
   rawFetch: (path: string, init?: RequestInit) => Promise<Response>;
   request: <Output>(command: (client: LumiClient<TSchema>) => Promise<Output>) => Promise<Output>;
-  with: <Extension>(plugin: (client: LumiClient<TSchema>) => Extension) => LumiClient<TSchema> & Extension;
+  /**
+   * Adopt a session (after sign-in) or drop it (`null`, after sign-out).
+   * Later requests send the new access token, and a 401 refreshes with the
+   * new refresh token. Does not call `onTokensRefreshed`: the caller already
+   * holds the pair it passes in.
+   */
+  setSession: (session: { token: string; refreshToken?: string } | null) => void;
+  /**
+   * Add a plugin's methods to this client. Chains keep every earlier plugin's
+   * methods in the type: `createLumiClient(…).with(legacyRest()).with(auth())`.
+   */
+  with<Extension>(plugin: (client: LumiClient<TSchema>) => Extension): this & Extension;
 }
 
 export function createLumiClient<TSchema extends DefaultSchema = DefaultSchema>(
@@ -199,7 +215,8 @@ export function createLumiClient<TSchema extends DefaultSchema = DefaultSchema>(
     for (const [key, value] of Object.entries(opts.headers ?? {})) {
       headers.set(key, value);
     }
-    headers.set("authorization", `Bearer ${currentToken}`);
+    // No session yet: send no bearer at all rather than a malformed `Bearer `.
+    if (currentToken) headers.set("authorization", `Bearer ${currentToken}`);
     headers.set("x-lumi-site", opts.siteId);
     // FormData sets its own multipart boundary; never override it.
     const isForm = typeof FormData !== "undefined" && init.body instanceof FormData;
@@ -275,6 +292,10 @@ export function createLumiClient<TSchema extends DefaultSchema = DefaultSchema>(
     fetcher,
     rawRequest,
     rawFetch: (path: string, init?: RequestInit) => rawFetch(path, init),
+    setSession(session: { token: string; refreshToken?: string } | null) {
+      currentToken = session?.token ?? "";
+      currentRefreshToken = session?.refreshToken;
+    },
     async request<Output>(command: (client: LumiClient<TSchema>) => Promise<Output>): Promise<Output> {
       return command(this as unknown as LumiClient<TSchema>);
     },

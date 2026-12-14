@@ -1,0 +1,270 @@
+/**
+ * End-user authentication (`/api/v1/auth/*`) for apps built on LumiBase:
+ * sign-up, email verification, sign-in (with the second-factor step when the
+ * site asks for one), session refresh, sign-out and password reset.
+ *
+ * Two ways to use it:
+ *
+ * - Command factories `(client) => Promise<T>`, like the rest of the REST
+ *   module: `await lumi.request(login({ email, password }))`. They return what
+ *   the server answered and change nothing on the client.
+ * - The `auth()` plugin: `createLumiClient({ url, siteId, token: "" }).with(auth())`
+ *   adds `lumi.auth.*`. Its sign-in methods also adopt the new session on the
+ *   client (and `logout` drops it), so the next `lumi.items(…)` call runs as
+ *   the signed-in user and refreshes silently on a 401.
+ *
+ * Every call carries the client's site (`X-Lumi-Site`): accounts, sessions and
+ * memberships belong to a site (and, on Enterprise, to its identity pool).
+ * Persisting tokens is the app's job — `onSession` and the client's
+ * `onTokensRefreshed` hand over every new pair. Keep refresh tokens out of
+ * `localStorage`; an httpOnly cookie set by your server is the safe place.
+ */
+
+import type { LumiClient } from "../client";
+
+/** Which accounts a sign-in addresses on a site with its own identity pool. */
+export type AuthRealm = "studio" | "frontend";
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  firstName: string | null;
+  lastName: string | null;
+  avatar: string | null;
+  [key: string]: unknown;
+}
+
+/** A signed-in session. `token` is the access JWT; `refreshToken` rotates on every refresh. */
+export interface AuthSession {
+  token: string;
+  refreshToken: string;
+  refreshTokenExpiresAt?: string;
+  user?: AuthUser;
+  [key: string]: unknown;
+}
+
+export type SecondFactorMethod = "totp" | "webauthn" | "email_otp";
+
+/** Sign-in needs a second factor: finish it with the `challengeToken`. */
+export interface MfaChallenge {
+  status: "mfa_required";
+  challengeToken: string;
+  /** Seconds the challenge stays valid. */
+  expiresIn: number;
+  /**
+   * Factors this account can use: `totp` → {@link verifyTotp}, `email_otp` →
+   * {@link sendEmailOtp} + {@link verifyEmailOtp}, `webauthn` → passkey flow
+   * (`/api/v1/auth/passkey/*`, needs a browser WebAuthn ceremony).
+   */
+  methods: Array<SecondFactorMethod | (string & {})>;
+}
+
+/** Result of {@link login}: a session, or a second-factor challenge. */
+export type LoginResult =
+  | { status: "authenticated"; session: AuthSession }
+  | MfaChallenge;
+
+export interface RegisterInput {
+  email: string;
+  /** Checked against the site's password policy ({@link getPasswordPolicy}). */
+  password: string;
+  firstName?: string;
+  lastName?: string;
+}
+
+export interface LoginInput {
+  email: string;
+  password: string;
+  /** Only on sites with their own identity pool: `studio` signs in staff, `frontend` (default) end users. */
+  realm?: AuthRealm;
+}
+
+/** The caller as the server sees them (`GET /api/v1/auth/me`). */
+export interface CurrentUser {
+  userId: string;
+  email: string;
+  roles: string[];
+  /** `true` for an app's end user, `false` for staff and API keys. */
+  isFrontendUser: boolean;
+  siteId: string;
+  externalId?: string | null;
+  [key: string]: unknown;
+}
+
+export interface PasswordPolicy {
+  minLength: number;
+  maxLength: number;
+  requireLowercase: boolean;
+  requireUppercase: boolean;
+  requireDigit: boolean;
+  requireSpecial: boolean;
+  specialChars: string;
+  minStrength: number;
+  breachCheck: boolean;
+  [key: string]: unknown;
+}
+
+/** Statuses the server answers flows with; unknown future values pass through. */
+export type AuthFlowStatus<S extends string> = { status: S | (string & {}); [key: string]: unknown };
+
+const AUTH = "/api/v1/auth";
+
+function post<T>(client: LumiClient, path: string, body: unknown): Promise<T> {
+  return client.rawRequest<T>(`${AUTH}${path}`, { method: "POST", body: JSON.stringify(body) }).then((r) => r.data);
+}
+
+function toLoginResult(data: AuthSession | MfaChallenge): LoginResult {
+  if ((data as MfaChallenge).status === "mfa_required") return data as MfaChallenge;
+  return { status: "authenticated", session: data as AuthSession };
+}
+
+/**
+ * Create an end-user account. The server always answers the same way, whether
+ * or not the address already has an account (no account enumeration), and
+ * emails a verification link to the site's URL + `/verify-email?token=…`.
+ * Fails with `REGISTRATION_DISABLED` when the site closed sign-up, and with a
+ * `400` naming each password rule that was not met.
+ */
+export const register = (input: RegisterInput) => (client: LumiClient) =>
+  post<AuthFlowStatus<"pending_verification">>(client, "/register", input);
+
+/** Activate an account with the token from the verification link. */
+export const verifyEmail = (token: string) => (client: LumiClient) =>
+  post<AuthFlowStatus<"verified" | "already_verified">>(client, "/verify-email", { token });
+
+/** Send the verification email again (same answer whether or not the address exists). */
+export const resendVerification = (email: string) => (client: LumiClient) =>
+  post<AuthFlowStatus<string>>(client, "/resend-verification", { email });
+
+/**
+ * Sign in with email and password. Resolves with the session, or with an
+ * {@link MfaChallenge} when the account or site requires a second factor.
+ * Wrong credentials reject with a `LumiError` (`INVALID_CREDENTIALS`, 401); an
+ * unverified or disabled account with `ACCOUNT_DISABLED` (403); an account that
+ * is not a member of this site with `TENANT_ACCESS_DENIED` (403).
+ */
+export const login = (input: LoginInput) => async (client: LumiClient): Promise<LoginResult> =>
+  toLoginResult(await post<AuthSession | MfaChallenge>(client, "/login", input));
+
+/** Finish a sign-in with an authenticator code, or a recovery code. */
+export const verifyTotp =
+  (input: { challengeToken: string; code?: string; recoveryCode?: string }) => (client: LumiClient) =>
+    post<AuthSession>(client, "/verify-totp", input);
+
+/** Email a one-time sign-in code for an `email_otp` challenge. */
+export const sendEmailOtp = (challengeToken: string) => (client: LumiClient) =>
+  post<AuthFlowStatus<string>>(client, "/email-otp/send", { challengeToken });
+
+/** Finish a sign-in with the emailed one-time code. */
+export const verifyEmailOtp = (input: { challengeToken: string; code: string }) => (client: LumiClient) =>
+  post<AuthSession>(client, "/verify-email-otp", input);
+
+/**
+ * Exchange a refresh token for a new pair. The old refresh token stops
+ * working; presenting it again is treated as theft and ends the whole session
+ * family. The client already does this on a 401 when created with
+ * `refreshToken` — call it yourself only to refresh ahead of time (e.g. in
+ * Next.js middleware).
+ */
+export const refreshSession = (refreshToken: string) => (client: LumiClient) =>
+  post<Pick<AuthSession, "token" | "refreshToken" | "refreshTokenExpiresAt">>(client, "/refresh", { refreshToken });
+
+/** End the session: revokes the refresh token (pass it) server-side. */
+export const logout = (refreshToken?: string) => (client: LumiClient) =>
+  post<AuthFlowStatus<"logged_out">>(client, "/logout", refreshToken ? { refreshToken } : {});
+
+/** The signed-in caller. Rejects with a 401 `LumiError` when the session is missing or expired. */
+export const getCurrentUser = () => (client: LumiClient) =>
+  client.rawRequest<CurrentUser>(`${AUTH}/me`).then((r) => r.data);
+
+/** Email a password-reset link (same answer whether or not the address exists). */
+export const forgotPassword = (email: string, realm?: AuthRealm) => (client: LumiClient) =>
+  post<AuthFlowStatus<string>>(client, "/forgot-password", realm ? { email, realm } : { email });
+
+/** Set a new password with the token from the reset link. */
+export const resetPassword = (input: { token: string; password: string; realm?: AuthRealm }) => (client: LumiClient) =>
+  post<AuthFlowStatus<"reset">>(client, "/reset-password", input);
+
+/** The site's password rules, to validate a sign-up form before submitting it. */
+export const getPasswordPolicy = () => (client: LumiClient) =>
+  client.rawRequest<PasswordPolicy>(`${AUTH}/password-policy`).then((r) => r.data);
+
+export interface AuthPluginOptions {
+  /**
+   * Called with every session the plugin adopts (sign-in, second factor,
+   * {@link AuthApi.refresh}) and with `null` on sign-out: persist it here.
+   * Silent refreshes on a 401 go to the client's `onTokensRefreshed` instead.
+   */
+  onSession?: (session: AuthSession | null) => void;
+}
+
+export interface AuthApi {
+  register: (input: RegisterInput) => ReturnType<ReturnType<typeof register>>;
+  verifyEmail: (token: string) => ReturnType<ReturnType<typeof verifyEmail>>;
+  resendVerification: (email: string) => ReturnType<ReturnType<typeof resendVerification>>;
+  /** Signs in and, unless a second factor is required, adopts the session. */
+  login: (input: LoginInput) => Promise<LoginResult>;
+  /** Completes a TOTP challenge and adopts the session. */
+  verifyTotp: (input: { challengeToken: string; code?: string; recoveryCode?: string }) => Promise<AuthSession>;
+  sendEmailOtp: (challengeToken: string) => ReturnType<ReturnType<typeof sendEmailOtp>>;
+  /** Completes an email-code challenge and adopts the session. */
+  verifyEmailOtp: (input: { challengeToken: string; code: string }) => Promise<AuthSession>;
+  /** Rotates the session now with the given refresh token and adopts the new pair. */
+  refresh: (refreshToken: string) => Promise<Pick<AuthSession, "token" | "refreshToken" | "refreshTokenExpiresAt">>;
+  /**
+   * Signs out: revokes the refresh token server-side, then drops the session
+   * from the client — also when the server call fails (e.g. already expired).
+   */
+  logout: (refreshToken?: string) => Promise<void>;
+  /** The signed-in caller (the data, unwrapped — `legacyRest()`'s `auth.me()` returns the envelope). */
+  currentUser: () => Promise<CurrentUser>;
+  forgotPassword: (email: string, realm?: AuthRealm) => ReturnType<ReturnType<typeof forgotPassword>>;
+  resetPassword: (input: { token: string; password: string; realm?: AuthRealm }) => ReturnType<ReturnType<typeof resetPassword>>;
+  passwordPolicy: () => Promise<PasswordPolicy>;
+}
+
+/**
+ * Client plugin: `createLumiClient({ url, siteId, token: "" }).with(auth())`.
+ * See the module comment for how sessions are adopted.
+ */
+export function auth(options: AuthPluginOptions = {}) {
+  return (client: LumiClient): { auth: AuthApi } => {
+    const adopt = <S extends { token: string; refreshToken: string }>(session: S): S => {
+      client.setSession({ token: session.token, refreshToken: session.refreshToken });
+      options.onSession?.(session as unknown as AuthSession);
+      return session;
+    };
+    // Merge, never replace: `legacyRest()` also has an `auth` namespace
+    // (`auth.me()`), and the two plugins may be added in either order.
+    const existing = (client as unknown as { auth?: object }).auth;
+    return {
+      auth: {
+        ...existing,
+        register: (input) => register(input)(client),
+        verifyEmail: (token) => verifyEmail(token)(client),
+        resendVerification: (email) => resendVerification(email)(client),
+        login: async (input) => {
+          const result = await login(input)(client);
+          if (result.status === "authenticated") adopt(result.session);
+          return result;
+        },
+        verifyTotp: async (input) => adopt(await verifyTotp(input)(client)),
+        sendEmailOtp: (challengeToken) => sendEmailOtp(challengeToken)(client),
+        verifyEmailOtp: async (input) => adopt(await verifyEmailOtp(input)(client)),
+        refresh: async (refreshToken) => adopt(await refreshSession(refreshToken)(client)),
+        logout: async (refreshToken) => {
+          try {
+            await logout(refreshToken)(client);
+          } finally {
+            client.setSession(null);
+            options.onSession?.(null);
+          }
+        },
+        currentUser: () => getCurrentUser()(client),
+        forgotPassword: (email, realm) => forgotPassword(email, realm)(client),
+        resetPassword: (input) => resetPassword(input)(client),
+        passwordPolicy: () => getPasswordPolicy()(client),
+      },
+    };
+  };
+}

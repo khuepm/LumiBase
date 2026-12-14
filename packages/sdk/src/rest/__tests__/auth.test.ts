@@ -1,0 +1,183 @@
+import { describe, expect, expectTypeOf, it } from "vitest";
+
+import type { AuthRealm as ContractAuthRealm } from "@lumibase/contracts/schemas";
+
+import { createLumiClient, LumiError } from "../../client";
+import { legacyRest } from "../legacy";
+import { auth, getCurrentUser, login, register, type AuthRealm, type AuthSession } from "../auth";
+
+type Call = { url: string; method: string; body: unknown; auth: string | null; site: string | null };
+
+function server(routes: Record<string, (body: any, call: Call) => Response>) {
+  const calls: Call[] = [];
+  const fetcher = (async (url: string, init: RequestInit = {}) => {
+    const h = new Headers(init.headers);
+    const call: Call = {
+      url,
+      method: init.method ?? "GET",
+      body: init.body ? JSON.parse(String(init.body)) : undefined,
+      auth: h.get("authorization"),
+      site: h.get("x-lumi-site"),
+    };
+    calls.push(call);
+    const path = new URL(url).pathname;
+    const route = routes[`${call.method} ${path}`];
+    return route ? route(call.body, call) : json(404, { errors: [{ code: "NOT_FOUND", message: path }] });
+  }) as unknown as typeof fetch;
+  return { fetcher, calls };
+}
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+const session = (n: number): AuthSession => ({
+  token: `access-${n}`,
+  refreshToken: `refresh-${n}`,
+  refreshTokenExpiresAt: "2027-03-14T00:00:00.000Z",
+  user: { id: "u1", email: "a@example.test", firstName: "A", lastName: null, avatar: null },
+});
+
+describe("auth commands", () => {
+  it("sends no bearer before sign-in, and the site on every call", async () => {
+    const { fetcher, calls } = server({
+      "POST /api/v1/auth/register": () => json(202, { data: { status: "pending_verification" } }),
+    });
+    const c = createLumiClient({ url: "https://cms.example.test/", token: "", siteId: "wordai", fetcher });
+    const out = await c.request(register({ email: "a@example.test", password: "Pw-123456789!", firstName: "A" }));
+    expect(out.status).toBe("pending_verification");
+    expect(calls[0]).toMatchObject({
+      url: "https://cms.example.test/api/v1/auth/register",
+      method: "POST",
+      auth: null,
+      site: "wordai",
+      body: { email: "a@example.test", password: "Pw-123456789!", firstName: "A" },
+    });
+  });
+
+  it("normalises login into a session or a second-factor challenge", async () => {
+    let mfa = false;
+    const { fetcher } = server({
+      "POST /api/v1/auth/login": () =>
+        json(200, { data: mfa ? { status: "mfa_required", challengeToken: "ch", expiresIn: 300, methods: ["totp"] } : session(1) }),
+    });
+    const c = createLumiClient({ url: "https://cms.example.test", token: "", siteId: "wordai", fetcher });
+    const ok = await c.request(login({ email: "a@example.test", password: "x" }));
+    expect(ok.status).toBe("authenticated");
+    if (ok.status === "authenticated") expect(ok.session.token).toBe("access-1");
+    mfa = true;
+    const challenged = await c.request(login({ email: "a@example.test", password: "x" }));
+    expect(challenged).toEqual({ status: "mfa_required", challengeToken: "ch", expiresIn: 300, methods: ["totp"] });
+    // Commands never change the client's session.
+    expect(c.token).toBe("");
+  });
+
+  it("rejects with the server's error code", async () => {
+    const { fetcher } = server({
+      "POST /api/v1/auth/login": () => json(401, { errors: [{ code: "INVALID_CREDENTIALS", message: "Invalid email or password." }] }),
+    });
+    const c = createLumiClient({ url: "https://cms.example.test", token: "", siteId: "wordai", fetcher });
+    const err = await c.request(login({ email: "a@example.test", password: "bad" })).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LumiError);
+    expect((err as LumiError).status).toBe(401);
+    expect((err as LumiError).body.errors[0].code).toBe("INVALID_CREDENTIALS");
+  });
+});
+
+describe("auth() plugin", () => {
+  it("adopts the session on sign-in, refreshes it on a 401, and drops it on sign-out", async () => {
+    let live = "access-1";
+    const { fetcher, calls } = server({
+      "POST /api/v1/auth/login": () => json(200, { data: session(1) }),
+      "POST /api/v1/auth/refresh": (body) =>
+        body.refreshToken === "refresh-1" ? ((live = "access-2"), json(200, { data: session(2) })) : json(401, { errors: [{ code: "INVALID_REFRESH_TOKEN", message: "no" }] }),
+      "GET /api/v1/auth/me": (_, call) =>
+        call.auth === `Bearer ${live}` ? json(200, { data: { userId: "u1", email: "a@example.test", roles: ["sub"], isFrontendUser: true, siteId: "wordai" } }) : json(401, { errors: [{ code: "UNAUTHENTICATED", message: "no" }] }),
+      "GET /api/v1/items/lessons": (_, call) =>
+        call.auth === `Bearer ${live}` ? json(200, { data: [], meta: {} }) : json(401, { errors: [{ code: "UNAUTHENTICATED", message: "no" }] }),
+      "POST /api/v1/auth/logout": () => json(200, { data: { status: "logged_out" } }),
+    });
+    const sessions: Array<AuthSession | null> = [];
+    const refreshed: string[] = [];
+    const lumi = createLumiClient({
+      url: "https://cms.example.test",
+      token: "",
+      siteId: "wordai",
+      fetcher,
+      onTokensRefreshed: (t) => refreshed.push(t.refreshToken),
+    })
+      .with(legacyRest())
+      .with(auth({ onSession: (s) => sessions.push(s) }));
+
+    const result = await lumi.auth.login({ email: "a@example.test", password: "x" });
+    expect(result.status).toBe("authenticated");
+    expect(lumi.token).toBe("access-1");
+    expect(sessions[0]?.refreshToken).toBe("refresh-1");
+    expect((await lumi.auth.currentUser()).isFrontendUser).toBe(true);
+    // legacyRest()'s auth.me() survives next to the plugin, still returning the envelope.
+    expect((await lumi.auth.me()).data.siteId).toBe("wordai");
+
+    // The access token expires server-side: the adopted refresh token renews it.
+    live = "expired";
+    calls.length = 0;
+    // `refresh-1` is the client's refresh token, so this 401 refreshes once and retries.
+    await lumi.items("lessons").list();
+    expect(calls.map((c) => `${c.method} ${new URL(c.url).pathname}`)).toEqual([
+      "GET /api/v1/items/lessons",
+      "POST /api/v1/auth/refresh",
+      "GET /api/v1/items/lessons",
+    ]);
+    expect(lumi.token).toBe("access-2");
+    expect(refreshed).toEqual(["refresh-2"]);
+
+    await lumi.auth.logout("refresh-2");
+    expect(lumi.token).toBe("");
+    expect(sessions.at(-1)).toBeNull();
+    calls.length = 0;
+    await lumi.request(getCurrentUser()).catch(() => undefined);
+    expect(calls[0]!.auth).toBeNull();
+  });
+
+  it("does not adopt anything while a second factor is pending, then adopts the verified session", async () => {
+    const { fetcher, calls } = server({
+      "POST /api/v1/auth/login": () => json(200, { data: { status: "mfa_required", challengeToken: "ch", expiresIn: 300, methods: ["totp", "email_otp"] } }),
+      "POST /api/v1/auth/verify-totp": (body) => (body.code === "123456" ? json(200, { data: session(5) }) : json(401, { errors: [{ code: "INVALID_CODE", message: "no" }] })),
+    });
+    const lumi = createLumiClient({ url: "https://cms.example.test", token: "", siteId: "wordai", fetcher }).with(auth());
+    const r = await lumi.auth.login({ email: "a@example.test", password: "x" });
+    expect(r.status).toBe("mfa_required");
+    expect(lumi.token).toBe("");
+    if (r.status !== "mfa_required") throw new Error("expected a challenge");
+    await expect(lumi.auth.verifyTotp({ challengeToken: r.challengeToken, code: "000000" })).rejects.toBeInstanceOf(LumiError);
+    expect(lumi.token).toBe("");
+    await lumi.auth.verifyTotp({ challengeToken: r.challengeToken, code: "123456" });
+    expect(lumi.token).toBe("access-5");
+    expect(calls.at(-1)!.body).toEqual({ challengeToken: "ch", code: "123456" });
+  });
+
+  it("drops the local session even when the server refuses the sign-out", async () => {
+    const { fetcher } = server({
+      "POST /api/v1/auth/login": () => json(200, { data: session(1) }),
+      "POST /api/v1/auth/logout": () => json(500, { errors: [{ code: "INTERNAL", message: "boom" }] }),
+    });
+    const lumi = createLumiClient({ url: "https://cms.example.test", token: "", siteId: "wordai", fetcher }).with(auth());
+    await lumi.auth.login({ email: "a@example.test", password: "x" });
+    await expect(lumi.auth.logout("refresh-1")).rejects.toBeInstanceOf(LumiError);
+    expect(lumi.token).toBe("");
+  });
+});
+
+describe("plugin order", () => {
+  it("keeps both auth namespaces whichever plugin comes first", () => {
+    const { fetcher } = server({});
+    const a = createLumiClient({ url: "https://x.test", token: "", siteId: "s", fetcher }).with(auth()).with(legacyRest());
+    const b = createLumiClient({ url: "https://x.test", token: "", siteId: "s", fetcher }).with(legacyRest()).with(auth());
+    for (const c of [a, b]) {
+      expect(typeof c.auth.me).toBe("function");
+      expect(typeof c.auth.login).toBe("function");
+    }
+  });
+});
+
+describe("auth types mirror @lumibase/contracts", () => {
+  it("AuthRealm", () => {
+    expectTypeOf<AuthRealm>().toEqualTypeOf<ContractAuthRealm>();
+  });
+});
