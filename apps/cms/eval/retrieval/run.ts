@@ -7,7 +7,9 @@
  *   --strategies  comma list of E0, E1, E2, E2.5 (Meilisearch) and E3, E4, E5,
  *                 E6 (pgvector: exact, HNSW, hybrid, hybrid + rerank; need
  *                 DATABASE_URL on a server where migration 0076 created the
- *                 chunk table). Default E0,E1.
+ *                 chunk table), E7 and E7v (MongoDB Atlas Vector Search: hybrid
+ *                 and ANN vector-only — the analogues of E5 and E4, same
+ *                 embeddings; need MONGODB_URI). Default E0,E1.
  *   --split       tuning | held-out | all (default tuning)
  *   --engine      meili (default; MEILI_HOST, MEILI_API_KEY) | memory (offline
  *                 smoke only — not valid evidence for Gate A)
@@ -20,6 +22,13 @@
  * VOYAGE_RERANK_MODEL). They call Voyage through the single provider
  * resolution path and send fixture content only.
  *
+ * E7/E7v (ADR-016 R06, run alongside Gate A as evidence only) write to
+ * MONGODB_DB (default `lumibase_eval`), collection `retrieval_chunks`. The
+ * runner creates the `vectorSearch` and `search` indexes, waits until they are
+ * queryable, and drops the eval data (and the emptied collection) at the end.
+ * Atlas M0/Flex or the `mongodb/mongodb-atlas-local` image both work. The URI
+ * is never printed or written to the report.
+ *
  * Every strategy runs the real RetrievalService against the same fixture
  * corpus, principal and queries. The held-out split is refused while the
  * dataset review status is not `reviewed`.
@@ -29,6 +38,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createDb, sites, type Database } from '@lumibase/database';
 import { inArray, sql } from 'drizzle-orm';
+import { MongoClient } from 'mongodb';
 import { MeiliSearchProvider } from '@lumibase/runtime/docker';
 import type { SearchProvider } from '@lumibase/runtime';
 import { backgroundAiScope, resolveEmbeddingProvider, resolveModelRoute } from '../../src/services/ai-provider-resolution';
@@ -37,6 +47,8 @@ import { syncItemChunks, type ChunkEmbedder, type IndexableField } from '../../s
 import type { RetrievalPolicy } from '../../src/services/retrieval-policy';
 import { fieldReadable, RetrievalService, type RetrievalMode } from '../../src/services/retrieval-service';
 import { PgVectorStore } from '../../src/services/retrieval-vector-store';
+import type { VectorCandidateSource } from '../../src/services/retrieval-service';
+import { MongoVectorStore } from './mongo-store';
 import { MemorySearch, tokens } from '../../src/services/__tests__/helpers/memory-search';
 import { aggregate, byCategory, scoreQuery, type QueryCase, type QueryScore } from './metrics';
 
@@ -75,7 +87,12 @@ const engine = arg('engine', 'meili');
 const outDir = arg('out', join(here, 'results'));
 const embedderKind = arg('embedder', 'voyage');
 const PG_STRATEGIES = new Set(['E3', 'E4', 'E5', 'E6']);
+/** MongoDB Atlas Vector Search (ADR-016 E7): hybrid (E5 analogue) and ANN vector-only (E4 analogue). */
+const MONGO_STRATEGIES = new Set(['E7', 'E7v']);
 let pgDb: Database | null = null;
+let mongoClient: MongoClient | null = null;
+let mongoStore: MongoVectorStore | null = null;
+const MONGODB_DB = process.env.MONGODB_DB || 'lumibase_eval';
 
 if (split !== 'tuning' && dataset.review.status !== 'reviewed') {
   console.error(`Refusing to score the "${split}" split: dataset ${dataset.version} review status is "${dataset.review.status}".`);
@@ -187,9 +204,12 @@ function searchEngine(): SearchProvider {
 /** Index settings applied once per index, as the queue consumer does. */
 const configured = new Set<string>();
 
+/** A chunk store the runner indexes into and RetrievalService reads from (pgvector or MongoDB). */
+type ChunkStore = VectorCandidateSource & Pick<PgVectorStore, 'syncItem'>;
+
 async function indexCorpus(
   search: SearchProvider | undefined,
-  store: PgVectorStore | undefined,
+  store: ChunkStore | undefined,
   embedder: ChunkEmbedder | null,
   transfer: boolean,
 ) {
@@ -204,6 +224,7 @@ async function indexCorpus(
     }
   }
   if (search && engine === 'meili') await waitForMeili();
+  if (store && store === mongoStore) await mongoStore.waitUntilSearchable([siteOf('A'), siteOf('B')], embedder?.dimensions ?? null);
 }
 
 function e0(): string[] {
@@ -220,7 +241,7 @@ async function runStrategy(name: string, queries: QueryCase[]): Promise<{ scores
   if (name === 'E0') {
     return { scores: queries.map((q) => scoreQuery(q, e0(), dataset.k, 0)), notes };
   }
-  const semantic = name === 'E2.5' || PG_STRATEGIES.has(name);
+  const semantic = name === 'E2.5' || PG_STRATEGIES.has(name) || MONGO_STRATEGIES.has(name);
   const reranks = name === 'E2' || name === 'E6';
   const usesProvider = semantic || reranks;
   const hash = embedderKind === 'hash';
@@ -238,8 +259,9 @@ async function runStrategy(name: string, queries: QueryCase[]): Promise<{ scores
   }
   if (embedder) notes.push(`embedding ${embedder.model}@${embedder.dimensions}`);
   const pg = PG_STRATEGIES.has(name);
-  const search = pg ? undefined : searchEngine();
-  if (embedder && !pg && engine === 'meili') {
+  const mongo = MONGO_STRATEGIES.has(name);
+  const search = pg || mongo ? undefined : searchEngine();
+  if (embedder && search && engine === 'meili') {
     // Meilisearch before 1.11 gates user-provided vectors behind an experimental flag.
     const host = (process.env.MEILI_HOST ?? 'http://localhost:7700').replace(/\/+$/, '');
     await fetch(`${host}/experimental-features`, {
@@ -248,7 +270,19 @@ async function runStrategy(name: string, queries: QueryCase[]): Promise<{ scores
       body: JSON.stringify({ vectorStore: true }),
     }).catch(() => undefined);
   }
-  let store: PgVectorStore | undefined;
+  let store: ChunkStore | undefined;
+  if (mongo) {
+    if (!process.env.MONGODB_URI) throw new Error(`${name} needs MONGODB_URI (MongoDB Atlas or mongodb-atlas-local)`);
+    if (!embedder) throw new Error(`${name}: no embedder`);
+    if (!mongoStore) {
+      mongoClient = new MongoClient(process.env.MONGODB_URI, { appName: 'lumibase-retrieval-eval' });
+      await mongoClient.connect();
+      mongoStore = new MongoVectorStore(mongoClient, MONGODB_DB);
+    }
+    await mongoStore.ensureIndexes(embedder.dimensions);
+    notes.push(`engine mongodb atlas vector search (db ${MONGODB_DB}; lexical similarity stableTfl)`);
+    store = mongoStore;
+  }
   if (pg) {
     if (!process.env.DATABASE_URL) throw new Error(`${name} needs DATABASE_URL (pgvector)`);
     pgDb ??= createDb(process.env.DATABASE_URL);
@@ -269,7 +303,8 @@ async function runStrategy(name: string, queries: QueryCase[]): Promise<{ scores
     ...(hash && embedder ? { queryEmbedding: { destinationId: embedder.destinationId, provider: embedder } } : {}),
     loadFields: async () => ({ collectionId: 'fixture', fields: FIELDS }),
   });
-  const mode: RetrievalMode = name === 'E2.5' || name === 'E5' || name === 'E6' ? 'hybrid' : name === 'E3' || name === 'E4' ? 'vector' : 'lexical';
+  const mode: RetrievalMode = name === 'E2.5' || name === 'E5' || name === 'E6' || name === 'E7' ? 'hybrid'
+    : name === 'E3' || name === 'E4' || name === 'E7v' ? 'vector' : 'lexical';
   const scores: QueryScore[] = [];
   for (const q of queries) {
     const started = performance.now();
@@ -310,13 +345,18 @@ for (const name of strategies) {
   const o = overall;
   console.log(`${name.padEnd(5)} recall@${dataset.k}=${o.recall} mrr=${o.mrr} ndcg=${o.ndcg} noAnswerReturned=${o.noAnswerReturned} forbidden=${o.forbiddenReturned} leaks=${o.leaks} staleFirst=${o.staleAboveCurrent} p95=${o.p95LatencyMs?.toFixed(1)}ms`);
 }
+const runSiteIds = (names: string[]) => names.flatMap((name) => {
+  currentStrategy = name;
+  return [false, true].flatMap((c) => { control = c; return [siteOf('A'), siteOf('B')]; });
+});
 const usedDb = pgDb as Database | null;
 if (usedDb) {
-  const ids = strategies.flatMap((name) => {
-    currentStrategy = name;
-    return [false, true].flatMap((c) => { control = c; return [siteOf('A'), siteOf('B')]; });
-  });
-  await usedDb.delete(sites).where(inArray(sites.id, ids));
+  await usedDb.delete(sites).where(inArray(sites.id, runSiteIds(strategies.filter((s) => !MONGO_STRATEGIES.has(s)))));
+}
+const usedMongo = mongoStore as MongoVectorStore | null;
+if (usedMongo) {
+  await usedMongo.dropSites(runSiteIds(strategies.filter((s) => MONGO_STRATEGIES.has(s))));
+  await (mongoClient as MongoClient | null)?.close();
 }
 mkdirSync(outDir, { recursive: true });
 const file = join(outDir, `${new Date().toISOString().slice(0, 10)}-${split}-${engine}-${strategies.join('_')}.json`);
