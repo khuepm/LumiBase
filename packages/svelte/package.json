@@ -64,7 +64,7 @@
     }
   },
   "devDependencies": {
-    "jsdom": "^31.0.1",
+    "jsdom": "^31.1.0",
     "svelte": "^5.59.2",
     "tsup": "^9.0.0",
     "typescript": "^5.6.2",
