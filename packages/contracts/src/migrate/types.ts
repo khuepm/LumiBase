@@ -1,11 +1,11 @@
 /**
  * Source-neutral model for content migrations (#728). Each source adapter
- * (Contentful today; Sanity, WordPress, Strapi next) parses its export into
+ * (Contentful and MongoDB today; Sanity, WordPress, Strapi next) parses its export into
  * this shape; planning, field mapping and entry transformation are shared.
  */
 import type { RichTextDocument } from '../richtext/index';
 
-export type MigrationSourceName = 'contentful';
+export type MigrationSourceName = 'contentful' | 'mongodb';
 
 /** Field kinds every adapter maps its source types onto. */
 export type SourceFieldKind =
