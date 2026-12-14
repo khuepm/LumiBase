@@ -1,10 +1,10 @@
 ---
-version: 9
-lastUpdated: 2026-12-14T15:17:59.464Z
+version: 10
+lastUpdated: 2026-12-14T15:40:28.355Z
 sourceLang: en
-contentHash: 7a94c00ebe0647d3
-codeVerified: 2026-12-14T15:17:59.464Z
-codeVerifiedHash: 7a94c00ebe0647d3
+contentHash: 918dd986de397f1f
+codeVerified: 2026-12-14T15:40:28.355Z
+codeVerifiedHash: 918dd986de397f1f
 codeVerifiedClaims: 88
 ---
 
@@ -818,9 +818,18 @@ behaviour and no user store:
   `roleId` the account gets the site's Subscriber role. It does not run the
   `beforeSignUp` hook, like invites and SCIM. A passwordless account signs in
   with the frontend methods the site enables (email code, magic link, social).
-- Ending sessions bumps the account's token generation, so outstanding access
-  tokens stop working, and revokes refresh tokens on every database that can
-  hold one, as a password change does.
+- Ending sessions bumps the account's token generation, so an outstanding
+  access token is refused on its next request rather than at expiry (the auth
+  middleware reads the account on every request), and revokes refresh tokens on
+  every database that can hold one, as a password change does. `users.disable`
+  resolves those databases before it writes anything, so a database that cannot
+  be reached fails the call with nothing changed.
+- A pool can be assigned to several sites, so an account can be a member of
+  several of them. `users.disable`, `users.enable`, `users.revokeSessions`,
+  `users.delete` and `users.hardDelete` of such an account, and `pools.update`
+  of a pool another site also uses, are refused with `SHARED_WITH_OTHER_SITES`
+  and nothing changes: they would change the other sites too. The other sites
+  are not named.
 - `users.provision` writes the account and its membership of the site in one
   transaction: an account in a pool signs in only on a site it is a member of,
   so the site of the service is the account's home site.

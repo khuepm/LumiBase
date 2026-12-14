@@ -1,13 +1,13 @@
 ---
-version: 9
-lastUpdated: 2026-12-14T15:17:59.464Z
+version: 10
+lastUpdated: 2026-12-14T15:40:28.355Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 7a94c00ebe0647d3
+sourceHash: 918dd986de397f1f
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T15:17:59.464Z
-codeVerifiedHash: 7a94c00ebe0647d3
+codeVerified: 2026-12-14T15:40:28.355Z
+codeVerifiedHash: 918dd986de397f1f
 codeVerifiedClaims: 88
 ---
 
@@ -815,8 +815,17 @@ và không có kho người dùng riêng:
   `beforeSignUp`, giống lời mời và SCIM. Tài khoản không mật khẩu đăng nhập bằng
   các cách frontend mà site bật (mã email, magic link, mạng xã hội).
 - Kết thúc phiên tăng thế hệ token của tài khoản, nên access token đang lưu hành
-  ngừng hoạt động, và thu hồi refresh token trên mọi database có thể giữ phiên,
-  như khi đổi mật khẩu.
+  bị từ chối ngay ở request kế tiếp chứ không phải khi hết hạn (auth middleware
+  đọc tài khoản ở mỗi request), và thu hồi refresh token trên mọi database có thể
+  giữ phiên, như khi đổi mật khẩu. `users.disable` xác định các database đó trước
+  khi ghi bất cứ gì, nên một database không truy cập được làm lời gọi thất bại mà
+  không có gì thay đổi.
+- Một pool có thể được gán cho nhiều site, nên một tài khoản có thể là thành viên
+  của nhiều site trong số đó. `users.disable`, `users.enable`,
+  `users.revokeSessions`, `users.delete` và `users.hardDelete` trên tài khoản như
+  vậy, và `pools.update` trên pool mà site khác cũng dùng, bị từ chối với
+  `SHARED_WITH_OTHER_SITES` và không có gì thay đổi: chúng sẽ thay đổi cả các site
+  kia. Các site kia không được nêu tên.
 - `users.provision` ghi tài khoản và membership của nó trên site trong cùng một
   transaction: tài khoản trong một pool chỉ đăng nhập được trên site mà nó là
   thành viên, nên site của service là site gốc (home site) của tài khoản.

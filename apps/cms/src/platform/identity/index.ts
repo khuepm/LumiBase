@@ -262,6 +262,25 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
     return row ? { row, roleId: member.roleId ?? null } : null;
   }
 
+  /**
+   * A pool may be assigned to several sites (an instance admin's choice), and
+   * then one account can be a member of several of them. A change to such an
+   * account (or pool) is a change to the other sites too, which this site's
+   * scope does not cover: it is refused, without naming the other sites.
+   */
+  const shared = () =>
+    fail('SHARED_WITH_OTHER_SITES', 409, 'Other sites use this too; it cannot be changed from one site\'s scope.');
+
+  async function memberElsewhere(userId: string): Promise<boolean> {
+    const memberships = await systemDb().select({ siteId: userSites.siteId }).from(userSites).where(eq(userSites.userId, userId));
+    return memberships.some((m) => m.siteId !== siteId);
+  }
+
+  async function poolElsewhere(poolId: string): Promise<boolean> {
+    const assigned = await systemDb().select({ id: sites.id }).from(sites).where(eq(sites.endUserPoolId, poolId));
+    return assigned.some((a) => a.id !== siteId);
+  }
+
   async function view(userId: string): Promise<IdentityUserView> {
     const found = await readUser(userId);
     if (!found) throw new Error('identity service: account vanished after a write');
@@ -294,6 +313,7 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
     if (status === 'deleted') return fail('ACCOUNT_DELETED', 409, 'This account was deleted.');
     if (status === to) return ok(userView(found.row, found.roleId));
     if (status !== from) return fail('INVALID_STATE', 409, `Only an account that is ${from} can become ${to}.`, { status });
+    if (await memberElsewhere(userId)) return shared();
     // Resolved before the status write: suspended with sessions still alive
     // would never be repaired, since a retry answers ok without revoking.
     const sessionDbs = to === 'suspended' ? await sessionDatabases(c, userId, siteId) : null;
@@ -385,6 +405,7 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
         if (!parsed.success) return validation(parsed.error.issues);
         const previous = await readPool(poolId);
         if (!previous) return notFound('pool');
+        if (await poolElsewhere(poolId)) return shared();
         const [row] = await systemDb()
           .update(identityPools)
           .set({
@@ -517,6 +538,7 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
         const found = await readUser(userId);
         if (!found) return notFound('user');
         if (found.row.status === 'deleted') return fail('ACCOUNT_DELETED', 409, 'This account was deleted.');
+        if (await memberElsewhere(userId)) return shared();
         await endSessions(userId);
         await audit('sessions_revoked', { userId, scope: 'all' }, found.row.email);
         emit({ type: 'session.revoked', userId, scope: 'all', reason: 'sign_out' });
@@ -527,6 +549,7 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
         const found = await readUser(userId);
         if (!found) return notFound('user');
         if (found.row.status === 'deleted') return fail('ACCOUNT_DELETED', 409, 'This account was already deleted.');
+        if (await memberElsewhere(userId)) return shared();
         const blockers = await findDeletionBlockers(systemDb(), { id: userId, isBootstrap: false });
         if (blockers.length > 0) {
           return fail('INVALID_STATE', 409, 'The account still administers something and cannot be deleted.', { blockers });
@@ -564,6 +587,7 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
         const found = await readUser(userId, pool);
         if (!found || !pool) return notFound('user');
         const wasDeleted = found.row.status === 'deleted';
+        if (await memberElsewhere(userId)) return shared();
         const blockers = await findDeletionBlockers(systemDb(), { id: userId, isBootstrap: false });
         if (blockers.length > 0) {
           return fail('INVALID_STATE', 409, 'The account still administers something and cannot be deleted.', { blockers });

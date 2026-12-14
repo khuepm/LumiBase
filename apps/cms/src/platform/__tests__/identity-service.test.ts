@@ -443,6 +443,37 @@ describe('tenant isolation', () => {
     expect(await as('site-a', (s) => s.users.get('other'))).toBeNull();
   });
 
+  it('a shared pool: site A cannot change an account that is also a member of site B, nor the pool itself', async () => {
+    // pool-a is assigned to site C too; `shared` signs in on both A and C.
+    seedSite('site-c', 'pool-a');
+    seedUser('shared', 'pool-a', 'site-a');
+    memory.seed(userSites, { userId: 'shared', siteId: 'site-c', roleId: 'subscriber-site-c' });
+    memory.seed(refreshTokens, { id: 'rt-c', userId: 'shared', siteId: 'site-c', revokedAt: null });
+
+    // Reads stay: it is site A's end user too.
+    expect(await as('site-a', (s) => s.users.get('shared'))).toMatchObject({ id: 'shared' });
+    for (const op of ['disable', 'revokeSessions', 'delete', 'hardDelete'] as const) {
+      expect(await as<unknown>('site-a', (s) => s.users[op]('shared'))).toMatchObject({
+        ok: false,
+        error: { code: 'SHARED_WITH_OTHER_SITES', status: 409 },
+      });
+    }
+    userRow('shared').status = 'suspended';
+    expect(await as('site-a', (s) => s.users.enable('shared'))).toMatchObject({ ok: false, error: { code: 'SHARED_WITH_OTHER_SITES' } });
+    expect(userRow('shared')).toMatchObject({ status: 'suspended', tokenVersion: 0 });
+    expect(memory.rows(refreshTokens).find((t) => t.id === 'rt-c')!.revokedAt).toBeNull();
+    expect(h.deletions).toHaveLength(0);
+
+    // The pool's name and policy are site C's too.
+    expect(await as('site-a', (s) => s.pools.update('pool-a', { name: 'renamed by A' }))).toMatchObject({
+      ok: false,
+      error: { code: 'SHARED_WITH_OTHER_SITES', status: 409 },
+    });
+    expect(memory.rows(identityPools).find((p) => p.id === 'pool-a')!.name).toBe('Pool pool-a');
+    expect(h.events).toHaveLength(0);
+    expect(h.audit).toHaveLength(0);
+  });
+
   it('default-pool accounts are never reachable, even when they are members of the site', async () => {
     seedUser('staff-a', '__default__', 'site-a');
     expect(await as('site-a', (s) => s.users.get('staff-a'))).toBeNull();

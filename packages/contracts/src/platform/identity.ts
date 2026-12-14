@@ -89,6 +89,7 @@ export const IDENTITY_ERROR_CODES = [
   'ROLE_NOT_ALLOWED',
   'ACCOUNT_DELETED',
   'ACCOUNT_REFERENCED',
+  'SHARED_WITH_OTHER_SITES',
   'INVALID_STATE',
 ] as const;
 
@@ -130,6 +131,13 @@ export interface IdentityPoolOperations {
   detach(poolId: string): Promise<IdentityResult<{ siteId: string; poolId: null }>>;
 }
 
+/**
+ * A pool can be assigned to several sites, so one account can be a member of
+ * several of them. `disable`, `enable`, `revokeSessions`, `delete` and
+ * `hardDelete` of such an account, and `pools.update` of a pool another site
+ * also uses, are refused with `SHARED_WITH_OTHER_SITES` (409), nothing
+ * changed: they would change the other sites too.
+ */
 export interface IdentityUserOperations {
   /** Create an active end user in the site's pool, with or without a password. */
   provision(input: ProvisionIdentityUserInput): Promise<IdentityResult<IdentityUserView>>;

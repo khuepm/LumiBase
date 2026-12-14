@@ -160,6 +160,32 @@ describe.skipIf(!hasDbIntegrationUrl)('Identity service — DB integration', () 
     expect(row).toEqual({ status: 'active', tokenVersion: 0 });
   });
 
+  it('a pool shared with site B: site A cannot change a member of both, nor the pool', async () => {
+    const pool = await poolOf(SITE_A);
+    await db.update(sites).set({ endUserPoolId: pool }).where(eq(sites.id, SITE_B));
+    const res = await as(SITE_A, (s) => s.users.provision({ email: `both@${DOMAIN}` }));
+    if (!res.ok) throw new Error('provision failed');
+    const id = res.data.id;
+    await db.insert(userSites).values({ userId: id, siteId: SITE_B });
+
+    for (const op of ['disable', 'revokeSessions', 'delete', 'hardDelete'] as const) {
+      expect(await as<unknown>(SITE_A, (s) => s.users[op](id))).toMatchObject({ ok: false, error: { code: 'SHARED_WITH_OTHER_SITES' } });
+    }
+    expect(await as(SITE_A, (s) => s.pools.update(pool, { name: 'IDSV renamed' }))).toMatchObject({
+      ok: false,
+      error: { code: 'SHARED_WITH_OTHER_SITES' },
+    });
+    const [row] = await db.select({ status: users.status, tokenVersion: users.tokenVersion }).from(users).where(eq(users.id, id));
+    expect(row).toEqual({ status: 'active', tokenVersion: 0 });
+    expect(await db.select().from(userSites).where(eq(userSites.userId, id))).toHaveLength(2);
+
+    // Once site B no longer has it, site A manages it again.
+    await db.delete(userSites).where(eq(userSites.siteId, SITE_B));
+    await db.update(sites).set({ endUserPoolId: null }).where(eq(sites.id, SITE_B));
+    expect(await as(SITE_A, (s) => s.users.disable(id))).toMatchObject({ ok: true, data: { status: 'suspended' } });
+    expect(await as(SITE_A, (s) => s.pools.update(pool, { name: 'IDSV renamed' }))).toMatchObject({ ok: true });
+  });
+
   it('disable bumps the generation and revokes refresh tokens; enable restores', async () => {
     await poolOf(SITE_A);
     const res = await as(SITE_A, (s) => s.users.provision({ email: `s@${DOMAIN}` }));
