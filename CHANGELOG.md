@@ -11,6 +11,10 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ### Added
 
+- **`lumibase migrate mongodb`**: migrate MongoDB-backed content (Payload CMS, older Strapi, custom apps) from a
+  directory of `mongoexport --jsonArray` files (`--dir`) or a live database (`MONGODB_URI` + `--db`), with the schema
+  inferred from the documents, ObjectId references as links, upload collections as files, and rich text or nested
+  objects kept as JSON with a warning. See `docs/en/features/content-migration.md`.
 - **Hosted auth pages** for sites without a web frontend (desktop and mobile apps). The site setting
   `auth.hostedPages` (`{ enabled, returnUrl?, appName? }`) makes the verification and password-reset
   emails link to `GET /api/v1/hosted-auth/verify-email` and `/reset-password`, served on the site's own
