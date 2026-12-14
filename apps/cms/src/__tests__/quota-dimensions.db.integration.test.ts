@@ -376,6 +376,39 @@ describe.skipIf(!hasDbIntegrationUrl)('count dimensions (real PostgreSQL)', () =
       expect([a.status, b.status].sort()).toEqual([201, 403]);
       expect(await sessions()).toBe(1);
     });
+    it('replacing a file\'s bytes asks for the growth: a refused replace leaves the file as it was', async () => {
+      // Without this, a 1-byte file registered under the limit is replaced by
+      // bytes of any size, over and over: the limit never applies.
+      const key = `sites/${SITE}/files/grow.txt`;
+      await storage.put(key, Buffer.from('a'));
+      const [file] = await db.insert(files).values({
+        siteId: SITE, filenameDisk: key, filenameDownload: 'grow.txt', mime: 'text/plain', filesize: 1,
+      }).returning();
+      limits = { 'storage.bytes': 1000 };
+      const res = await siteApp()(`/files/${file!.id}/content`, {
+        method: 'PUT', headers: { 'content-type': 'text/plain' }, body: 'x'.repeat(2000),
+      });
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual(denial('storage.bytes', 1000, 1));
+      expect(asked.at(-1)).toMatchObject({ dimension: 'storage.bytes', amount: 1999, current: 1 });
+      const [after] = await db.select().from(files).where(eq(files.id, file!.id));
+      expect(after!.filesize).toBe(1);
+      expect(after!.version).toBe(file!.version);
+    });
+
+    it('a replace that does not grow the file is not asked about', async () => {
+      const key = `sites/${SITE}/files/shrink.txt`;
+      await storage.put(key, Buffer.from('a'.repeat(50)));
+      const [file] = await db.insert(files).values({
+        siteId: SITE, filenameDisk: key, filenameDownload: 'shrink.txt', mime: 'text/plain', filesize: 50,
+      }).returning();
+      limits = { 'storage.bytes': 0 };
+      const res = await siteApp()(`/files/${file!.id}/content`, {
+        method: 'PUT', headers: { 'content-type': 'text/plain' }, body: 'y'.repeat(10),
+      });
+      expect(res.status).toBe(200);
+      expect(asked.filter((r) => r.dimension === 'storage.bytes')).toHaveLength(0);
+    });
   });
 
   // ─── agent.runs ─────────────────────────────────────────────────────────────

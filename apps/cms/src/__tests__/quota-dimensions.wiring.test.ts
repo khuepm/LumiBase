@@ -54,7 +54,9 @@ describe('count dimensions — call sites', () => {
   it('hostnames, storage and agent runs are admitted through the gate', () => {
     expect(read('routes/domains.ts')).toMatch(/quotaGateFor\(c, 'rest'\)\.admit\(\s*\{ dimension: ENTITLEMENT_DIMENSIONS\.hostnames/);
     const files = read('routes/files.ts');
-    expect(files.match(/quotaGateFor\(c, 'rest'\)\.admit\(\s*\{ dimension: ENTITLEMENT_DIMENSIONS\.storageBytes/g)).toHaveLength(2);
+    expect(files.match(/quotaGateFor\(c, 'rest'\)\.admit\(\s*\{ dimension: ENTITLEMENT_DIMENSIONS\.storageBytes/g)).toHaveLength(3);
+    // Replace and version restore ask for their growth (TUS, registration, replace).
+    expect(files.match(/await replaceGated\(c, g\.ctx, /g)).toHaveLength(2);
     expect(read('services/agent-run-service.ts')).toMatch(/this\.quota\.admit\(\s*\{ dimension: ENTITLEMENT_DIMENSIONS\.agentRuns/);
     expect(read('routes/agent.ts')).toMatch(/quotaGateFor\(c, 'rest'\)\.admit\(\s*\{ dimension: ENTITLEMENT_DIMENSIONS\.agentRuns/);
   });
