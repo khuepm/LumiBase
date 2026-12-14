@@ -467,9 +467,16 @@ function statusOf(doc: Json, useStatusField: boolean): Status {
 
 const isUploadDoc = (doc: Json) => typeof doc.filename === 'string' && typeof doc.mimeType === 'string';
 
+/** Drop trailing slashes without a regex (a `/\/+$/` scan is quadratic on many slashes). */
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end--;
+  return value.slice(0, end);
+}
+
 function assetUrl(doc: Json, base: string | undefined): string | undefined {
   const url = str(doc.url);
-  const trimmed = base?.replace(/\/+$/, '');
+  const trimmed = base === undefined ? undefined : trimTrailingSlashes(base);
   if (url && /^https?:\/\//i.test(url)) return url;
   if (url && url.startsWith('//')) return `https:${url}`;
   if (url && trimmed) return `${trimmed}${url.startsWith('/') ? '' : '/'}${url}`;
