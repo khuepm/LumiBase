@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 47
-lastUpdated: 2026-12-13T13:48:04.789Z
+version: 48
+lastUpdated: 2026-12-14T13:06:08.074Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b635bc17bebbe6ab
+sourceHash: ed3bbc31a65d132f
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T13:48:04.789Z
-codeVerifiedHash: b635bc17bebbe6ab
+codeVerified: 2026-12-14T13:06:08.074Z
+codeVerifiedHash: ed3bbc31a65d132f
 codeVerifiedClaims: 154
 ---
 
@@ -264,6 +264,7 @@ Cấu hình tách khỏi `LLM_PROVIDER`. Mọi lời gọi model — generation,
 | `EMBEDDING_MODEL` | ✗ | Model embedding, ví dụ `voyage-4-lite` (mặc định của Voyage). |
 | `EMBEDDING_DIMENSIONS` | ✗ | Số chiều đầu ra cho Voyage: `256`, `512`, `1024` (mặc định) hoặc `2048`. |
 | `VOYAGE_API_KEY` | Nếu embedding hoặc rerank là `voyage` | API key của Voyage AI. |
+| `VOYAGE_API_BASE_URL` | Không | Endpoint Voyage cho embedding và rerank. Mặc định `https://api.voyageai.com/v1`. Key do MongoDB Atlas cấp (AI Model APIs) chỉ dùng được ở `https://ai.mongodb.com/v1`, nên đặt giá trị đó khi dùng key loại này. Mọi host khác bị từ chối ngay lúc cấu hình, nên key và nội dung không bao giờ đi tới endpoint nào ngoài hai endpoint này. Với endpoint Atlas, đích đến egress là `mongodb-atlas` chứ không phải `voyage`: site cần một quyền transfer ghi rõ `mongodb-atlas`. |
 | `RERANK_PROVIDER` | ✗ | `voyage` hoặc `none` (mặc định). |
 | `RERANK_MODEL` | ✗ | Model rerank, ví dụ `rerank-3-lite` (mặc định của Voyage). |
 | `LUMIBASE_RETRIEVAL_INDEX` | ✗ | `true` bật chỉ mục chunk cho retrieval, do consumer `content-indexing` duy trì, và cho `aiContentAssist` lấy mẫu theo độ liên quan. Cần MeiliSearch. Mặc định tắt. |

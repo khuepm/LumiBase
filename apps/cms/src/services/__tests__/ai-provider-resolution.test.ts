@@ -19,10 +19,10 @@ import {
   resolveRerankProvider,
   type AiCallScope,
 } from '../ai-provider-resolution';
-import { VoyageEmbeddingProvider } from '../embedding-service';
+import { createEmbeddingProvider, VoyageEmbeddingProvider, voyageApiBase, voyageDestinationId } from '../embedding-service';
 import type { GenerationBudget } from '../generation-quota';
 import { publicLLMFailure } from '../llm-provider';
-import { VoyageRerankProvider } from '../rerank-service';
+import { createRerankProvider, VoyageRerankProvider } from '../rerank-service';
 
 const SRC = join(__dirname, '..', '..');
 
@@ -301,6 +301,50 @@ describe('Voyage adapters (R04)', () => {
     });
     await expect(failing.rerank('q', ['a'])).rejects.toThrow('Voyage Rerank API error 401');
     await expect(failing.rerank('q', ['a'])).rejects.not.toThrow('secret-key');
+  });
+
+  it('sends Voyage calls to VOYAGE_API_BASE_URL only when it names an allowed host', async () => {
+    expect(voyageApiBase(undefined)).toBe('https://api.voyageai.com/v1');
+    expect(voyageApiBase(' ')).toBe('https://api.voyageai.com/v1');
+    expect(voyageApiBase('https://ai.mongodb.com/v1/')).toBe('https://ai.mongodb.com/v1');
+    for (const bad of [
+      'http://ai.mongodb.com/v1', 'https://evil.example/v1', 'https://ai.mongodb.com.evil.example/v1',
+      'https://user:pw@ai.mongodb.com/v1', 'https://ai.mongodb.com:8443/v1', 'https://ai.mongodb.com/v2',
+      'https://ai.mongodb.com/v1?x=1', 'not a url',
+    ]) {
+      expect(() => voyageApiBase(bad), bad).toThrow('VOYAGE_API_BASE_URL must be one of');
+    }
+
+    const urls: string[] = [];
+    const record = (body: unknown) => (async (url: RequestInfo | URL) => {
+      urls.push(String(url));
+      return jsonResponse(body);
+    }) as typeof fetch;
+    const embed = new VoyageEmbeddingProvider({
+      apiKey: 'k', baseUrl: 'https://ai.mongodb.com/v1',
+      fetchImpl: record({ data: [{ index: 0, embedding: Array.from({ length: 1024 }, () => 0) }] }),
+    });
+    await embed.embed(['a']);
+    const rerank = new VoyageRerankProvider({
+      apiKey: 'k', baseUrl: 'https://ai.mongodb.com/v1', fetchImpl: record({ data: [{ index: 0, relevance_score: 1 }] }),
+    });
+    await rerank.rerank('q', ['a']);
+    expect(urls).toEqual(['https://ai.mongodb.com/v1/embeddings', 'https://ai.mongodb.com/v1/rerank']);
+
+    // The factories read the variable, so a bad value fails configuration instead of sending the key.
+    const badEnv = { VOYAGE_API_KEY: 'k', VOYAGE_API_BASE_URL: 'https://evil.example/v1' };
+    expect(() => createEmbeddingProvider({ ...badEnv, EMBEDDING_PROVIDER: 'voyage' })).toThrow('VOYAGE_API_BASE_URL');
+    expect(() => createRerankProvider({ ...badEnv, RERANK_PROVIDER: 'voyage' })).toThrow('VOYAGE_API_BASE_URL');
+
+    // B179: Atlas is a different egress destination, so a grant for `voyage` does not cover it.
+    expect(voyageDestinationId(undefined)).toBe('voyage');
+    expect(voyageDestinationId('https://api.voyageai.com/v1')).toBe('voyage');
+    expect(voyageDestinationId('https://ai.mongodb.com/v1')).toBe('mongodb-atlas');
+    const atlasEnv = { EMBEDDING_PROVIDER: 'voyage', RERANK_PROVIDER: 'voyage', VOYAGE_API_KEY: 'k', VOYAGE_API_BASE_URL: 'https://ai.mongodb.com/v1' };
+    expect((await resolveModelRoute(scope(atlasEnv), 'document-embedding'))?.destinationId).toBe('mongodb-atlas');
+    expect((await resolveModelRoute(scope(atlasEnv), 'reranking'))?.destinationId).toBe('mongodb-atlas');
+    const directEnv = { EMBEDDING_PROVIDER: 'voyage', VOYAGE_API_KEY: 'k' };
+    expect((await resolveModelRoute(scope(directEnv), 'query-embedding'))?.destinationId).toBe('voyage');
   });
 
   it('explicit embedding configuration never falls back', async () => {
