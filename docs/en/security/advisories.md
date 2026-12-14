@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-12-12T19:29:53.900Z
-contentHash: 93430e7d0b2fd3cd
-codeVerified: 2026-12-12T19:29:53.900Z
-codeVerifiedHash: 93430e7d0b2fd3cd
+version: 3
+lastUpdated: 2026-12-14T04:27:04.788Z
+contentHash: d9ee2d0b0470aa31
+codeVerified: 2026-12-14T04:27:04.788Z
+codeVerifiedHash: d9ee2d0b0470aa31
 codeVerifiedClaims: 2
 ---
 
@@ -77,6 +77,7 @@ curl -s -d '{"package":{"ecosystem":"npm","name":"@lumibase/sdk"}}' \
 
 | Advisory | CVE | Severity | Affected | Patched | Published |
 |----------|-----|----------|----------|---------|-----------|
+| [GHSA-hvhg-5rfv-j5f5](https://github.com/khuepm/lumibase/security/advisories/GHSA-hvhg-5rfv-j5f5) — site administrators can add existing accounts to their site without the owner's consent | Requested | High (CVSS 8.7) | `< 2.5.0` | `2.5.0` | 2026-12-14 |
 | [GHSA-2vp9-4v9v-fgqh](https://github.com/khuepm/lumibase/security/advisories/GHSA-2vp9-4v9v-fgqh) — cross-tenant account takeover through password reset | Requested | High (CVSS 8.1) | `>= 0.21.0, <= 2.4.0` | `2.4.1` | 2026-12-12 |
 
 Maintainers add a row here in the same pull request that publishes the advisory
