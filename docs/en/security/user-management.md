@@ -1,10 +1,10 @@
 ---
-version: 38
-lastUpdated: 2026-12-13T18:26:12.358Z
+version: 39
+lastUpdated: 2026-12-14T02:38:24.649Z
 sourceLang: en
-contentHash: 2b86ddb60fbf2423
-codeVerified: 2026-12-13T18:26:12.358Z
-codeVerifiedHash: 2b86ddb60fbf2423
+contentHash: 29b1010d24635049
+codeVerified: 2026-12-14T02:38:24.649Z
+codeVerifiedHash: 29b1010d24635049
 codeVerifiedClaims: 212
 ---
 
@@ -902,7 +902,10 @@ the page script removes it from the address bar.
 `X-Lumi-Site`, so the rate limits, password policy, identity-pool and
 site-access checks and audit events of those endpoints apply unchanged. A host
 that is a site's domain only serves that site's pages (`?site=` naming another
-site answers `400`); a site that has not turned the pages on answers `404`.
+site answers `400`). `?site=` picks the site only on a shared host: the host of
+`LUMIBASE_PUBLIC_URL`, `api.<free suffix>` (`api.lumibase.dev`) or
+`localhost`; any other host that is not a site's domain answers `400`. A site
+that has not turned the pages on answers `404`.
 The pages follow the site's `defaultLanguage` (Vietnamese or English) and
 `branding.brandColor`.
 

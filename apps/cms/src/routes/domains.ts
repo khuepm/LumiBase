@@ -1,4 +1,4 @@
-import { siteDomains } from '@lumibase/database';
+import { siteDomains, type Database } from '@lumibase/database';
 import {
   DomainCreateSchema,
   FREE_DOMAIN_SUFFIX,
@@ -6,7 +6,7 @@ import {
   type DomainVerificationRecord,
 } from '@lumibase/contracts/schemas';
 import { and, eq } from 'drizzle-orm';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../env';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import {
@@ -15,6 +15,7 @@ import {
   isHostnameLive,
 } from '../services/domains/cloudflare-saas';
 import { deleteHostMapping, putHostMapping } from '../services/domains/host-cache';
+import { systemDbFor } from '../middleware/db';
 
 /**
  * Custom domains & free `*.lumibase.dev` subdomains (Enterprise feature).
@@ -32,6 +33,19 @@ import { deleteHostMapping, putHostMapping } from '../services/domains/host-cach
  */
 export const domainsRouter = new Hono<AppEnv>();
 domainsRouter.use('*', requireSiteAdmin());
+
+/**
+ * `site_domains` is the hostname → site registry, read before the request's
+ * site is known (tenant middleware, hosted auth pages), so it is CONTROL PLANE
+ * (`CONTROL_PLANE_TABLES`): one copy, on the default database, for every site.
+ * Writing it through the request db would put a routed site's (#1110) domains
+ * in that site's own database, where the hostname lookup never sees them, and
+ * would let two databases each hold the same hostname. Every statement below
+ * still names the request's site explicitly.
+ */
+function domainsDb(c: Context<AppEnv>): Database {
+  return systemDbFor(c);
+}
 
 type DomainRow = typeof siteDomains.$inferSelect;
 
@@ -59,14 +73,14 @@ function freeSuffix(c: { env: AppEnv['Bindings'] }): string {
 
 domainsRouter.get('/', async (c) => {
   const siteId = c.get('siteId');
-  const db = c.get('db');
+  const db = domainsDb(c);
   const rows = await db.select().from(siteDomains).where(eq(siteDomains.siteId, siteId));
   return c.json({ data: rows.map(toResource) });
 });
 
 domainsRouter.post('/', async (c) => {
   const siteId = c.get('siteId');
-  const db = c.get('db');
+  const db = domainsDb(c);
   const cache = c.get('runtime')?.cache;
 
   const body = await c.req.json().catch(() => ({}));
@@ -157,7 +171,7 @@ domainsRouter.post('/', async (c) => {
 /** Poll Cloudflare and advance the domain's status; write KV when it goes live. */
 domainsRouter.post('/:id/verify', async (c) => {
   const siteId = c.get('siteId');
-  const db = c.get('db');
+  const db = domainsDb(c);
   const cache = c.get('runtime')?.cache;
   const id = c.req.param('id');
 
@@ -208,7 +222,7 @@ domainsRouter.post('/:id/verify', async (c) => {
 /** Promote a domain to the site's canonical (primary) hostname. */
 domainsRouter.post('/:id/primary', async (c) => {
   const siteId = c.get('siteId');
-  const db = c.get('db');
+  const db = domainsDb(c);
   const id = c.req.param('id');
 
   const row = await loadDomain(db, siteId, id);
@@ -236,7 +250,7 @@ domainsRouter.post('/:id/primary', async (c) => {
 
 domainsRouter.delete('/:id', async (c) => {
   const siteId = c.get('siteId');
-  const db = c.get('db');
+  const db = domainsDb(c);
   const cache = c.get('runtime')?.cache;
   const id = c.req.param('id');
 

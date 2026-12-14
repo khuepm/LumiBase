@@ -1,13 +1,13 @@
 ---
-version: 38
-lastUpdated: 2026-12-13T18:26:12.358Z
+version: 39
+lastUpdated: 2026-12-14T02:38:24.649Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 2b86ddb60fbf2423
+sourceHash: 29b1010d24635049
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T18:26:12.358Z
-codeVerifiedHash: 2b86ddb60fbf2423
+codeVerified: 2026-12-14T02:38:24.649Z
+codeVerifiedHash: 29b1010d24635049
 codeVerifiedClaims: 212
 ---
 
@@ -908,8 +908,10 @@ server; script của trang xoá nó khỏi thanh địa chỉ.
 `POST /api/v1/auth/verify-email` hoặc `POST /api/v1/auth/reset-password` kèm
 `X-Lumi-Site`, nên rate limit, password policy, kiểm tra identity pool và quyền
 vào site cùng audit event của các endpoint đó áp dụng y nguyên. Host là domain
-của một site chỉ phục vụ trang của site đó (`?site=` trỏ site khác trả `400`);
-site chưa bật trang trả `404`. Trang theo `defaultLanguage` của site (tiếng
+của một site chỉ phục vụ trang của site đó (`?site=` trỏ site khác trả `400`).
+`?site=` chỉ chọn site trên host dùng chung: host của `LUMIBASE_PUBLIC_URL`,
+`api.<free suffix>` (`api.lumibase.dev`) hoặc `localhost`; mọi host khác không
+phải domain của một site trả `400`. Site chưa bật trang trả `404`. Trang theo `defaultLanguage` của site (tiếng
 Việt hoặc tiếng Anh) và `branding.brandColor`.
 
 **Phạm vi.** Chỉ hai email của site thay đổi. Email đặt lại mật khẩu cho tài
