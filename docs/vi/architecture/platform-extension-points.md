@@ -1,14 +1,14 @@
 ---
-version: 8
-lastUpdated: 2026-12-14T15:49:51.806Z
+version: 9
+lastUpdated: 2026-12-14T20:20:51.005Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 9a14fa0614ad06b2
+sourceHash: ac5d5af893b80919
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T15:49:51.806Z
-codeVerifiedHash: 9a14fa0614ad06b2
-codeVerifiedClaims: 90
+codeVerified: 2026-12-14T20:20:51.005Z
+codeVerifiedHash: ac5d5af893b80919
+codeVerifiedClaims: 96
 ---
 
 # Điểm mở rộng nền tảng
@@ -223,21 +223,25 @@ tiêu thụ chúng, qua `apps/cms/src/platform/quota.ts`:
 
 | Dimension | `amount` | `current` (CMS tự đếm) | Hỏi trước |
 |---|---|---|---|
-| `sites` | 1 | số site của organization | `POST /api/v1/orgs/:orgId/sites`; MCP của organization `org:create_site` (lúc gửi yêu cầu và lúc thực thi sau khi được duyệt) |
+| `sites` | 1 | số site của organization | `POST /api/v1/orgs/:orgId/sites`; MCP của organization `org:create_site` (lúc gửi yêu cầu và lúc thực thi sau khi được duyệt); chuyển một site, hỏi organization đích (`POST /api/v1/orgs/:orgId/sites/:siteId/transfer` và `org:transfer_site` sau khi được duyệt) |
 | `seats` | 1 | số thành viên của organization | `POST /api/v1/orgs/:orgId/members` khi thêm thành viên mới (đổi vai trò thì không hỏi); MCP của organization `org:invite_org_member` (lúc gửi yêu cầu và lúc thực thi sau khi được duyệt) |
 | `hostnames` | 1 | số hostname của các site trong organization, mọi trạng thái | `POST /api/v1/domains`, trước khi hỏi Cloudflare bất cứ điều gì |
-| `storage.bytes` | số byte của lượt upload | số byte file đã lưu cộng độ dài khai báo của các upload đang dở | `POST /api/v1/files/tus` (tạo phiên) và `POST /api/v1/files` (đăng ký một upload presigned) |
+| `storage.bytes` | số byte của lượt upload, hoặc phần tăng thêm của một lần thay nội dung | số byte file đã lưu cộng độ dài khai báo của các upload đang dở | `POST /api/v1/files/tus` (tạo phiên), `POST /api/v1/files` (đăng ký một upload presigned; `filesize` phải là số nguyên không âm), và `PUT /api/v1/files/:id/content` hoặc `POST /api/v1/files/:id/versions/:versionId/restore` khi byte mới lớn hơn file |
 | `agent.runs` | 1 | số run chưa kết thúc (`queued`, `running`, `awaiting_approval`, `waiting_user`) | mọi run mới: `POST /api/v1/agent/goals` với `execution: "async"`, `POST /api/v1/agent/generate-app`, các route AI và mọi lần gọi tool MCP của site |
 
 GraphQL không có lối nào tạo ra các tài nguyên này, nên ở đó không có gì để hỏi.
 `ENTITLEMENT_DIMENSIONS` đặt tên các khoá và `COUNT_DIMENSIONS` liệt kê chúng.
 
 Khi có resolver được đăng ký, mỗi lần kiểm tra chạy trên một transaction của
-database system: một advisory lock theo phạm vi transaction cho organization và
+kết nối system thuộc database phục vụ site (database mặc định ở tầng
+organization, hoặc khi không có database resolver): một advisory lock theo phạm vi transaction cho organization và
 dimension, phép đếm, `authorize` kèm `current`, rồi chính thao tác ghi. Hai lần
 tạo đồng thời ở mức `limit - 1` bị lock xếp hàng, nên lần thứ hai đếm cả lần thứ
 nhất và bị từ chối. Bên đang chờ không giữ kết nối thứ hai, nên một pool nhỏ
-không thể deadlock vì nó. Site không thuộc organization nào được đếm riêng.
+không thể deadlock vì nó. `authorize` được hỏi trong lúc giữ lock, nên một câu
+trả lời lâu hơn 3 giây (`QUOTA_AUTHORIZE_TIMEOUT_MS`) bị bỏ qua, được ghi log, và
+thao tác ghi tiếp tục — cùng kiểu fail-open như một resolver ném lỗi. Site không
+thuộc organization nào được đếm riêng.
 
 `authorize` phải trả lời câu hỏi mà không tự đếm gì: CMS có thể hỏi nhiều lần cho
 một hành động (một yêu cầu MCP của organization được hỏi lúc gửi và lại được hỏi
@@ -285,9 +289,8 @@ Code và dimension nằm ngoài `[A-Za-z0-9_.:-]{1,64}` bị bỏ đi.
 
 Khi một database resolver đưa các site của cùng một organization sang nhiều
 database, phép đếm chỉ thấy các site của database nó chạy trên đó; deployment
-như vậy đo các dimension này từ usage event. Thay nội dung file, khôi phục một
-version của file, retry một run và các run do goal dispatch khởi chạy nền chưa
-hỏi (B259).
+như vậy đo các dimension này từ usage event. Retry một run và các run do goal
+dispatch khởi chạy nền chưa hỏi (B259).
 
 ### Định dạng từ chối
 

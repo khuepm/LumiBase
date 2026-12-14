@@ -1,11 +1,11 @@
 ---
-version: 8
-lastUpdated: 2026-12-14T15:49:51.806Z
+version: 9
+lastUpdated: 2026-12-14T20:20:51.005Z
 sourceLang: en
-contentHash: 9a14fa0614ad06b2
-codeVerified: 2026-12-14T15:49:51.806Z
-codeVerifiedHash: 9a14fa0614ad06b2
-codeVerifiedClaims: 90
+contentHash: ac5d5af893b80919
+codeVerified: 2026-12-14T20:20:51.005Z
+codeVerifiedHash: ac5d5af893b80919
+codeVerifiedClaims: 96
 ---
 
 # Platform extension points
@@ -220,22 +220,25 @@ write that would consume them, through `apps/cms/src/platform/quota.ts`:
 
 | Dimension | `amount` | `current` (counted by the CMS) | Asked before |
 |---|---|---|---|
-| `sites` | 1 | sites of the organization | `POST /api/v1/orgs/:orgId/sites`; organization MCP `org:create_site` (on the request and on the approved execution) |
+| `sites` | 1 | sites of the organization | `POST /api/v1/orgs/:orgId/sites`; organization MCP `org:create_site` (on the request and on the approved execution); a site transfer, asked of the target organization (`POST /api/v1/orgs/:orgId/sites/:siteId/transfer` and the approved `org:transfer_site`) |
 | `seats` | 1 | members of the organization | `POST /api/v1/orgs/:orgId/members` when it adds a member (a role change asks nothing); organization MCP `org:invite_org_member` (on the request and on the approved execution) |
 | `hostnames` | 1 | hostnames of the organization's sites, any status | `POST /api/v1/domains`, before Cloudflare is asked for anything |
-| `storage.bytes` | bytes of the upload | stored file bytes plus the declared length of uploads in progress | `POST /api/v1/files/tus` (creation) and `POST /api/v1/files` (registering a presigned upload) |
+| `storage.bytes` | bytes of the upload, or the growth of a replace | stored file bytes plus the declared length of uploads in progress | `POST /api/v1/files/tus` (creation), `POST /api/v1/files` (registering a presigned upload; `filesize` must be a non-negative integer), and `PUT /api/v1/files/:id/content` or `POST /api/v1/files/:id/versions/:versionId/restore` when the new bytes are larger than the file |
 | `agent.runs` | 1 | runs that have not finished (`queued`, `running`, `awaiting_approval`, `waiting_user`) | every new run: `POST /api/v1/agent/goals` with `execution: "async"`, `POST /api/v1/agent/generate-app`, the AI routes and every site MCP tool call |
 
 GraphQL has no entry point that creates any of these, so nothing is asked
 there. `ENTITLEMENT_DIMENSIONS` names the keys and `COUNT_DIMENSIONS` lists them.
 
 With a resolver registered, each check runs on one transaction of the system
-database: a transaction-scoped advisory lock for the organization and the
+connection of the database that serves the site (the default database on the
+organization plane, or with no database resolver): a transaction-scoped advisory lock for the organization and the
 dimension, the count, `authorize` with `current`, then the write itself. Two
 concurrent creations at `limit - 1` are serialised by the lock, so the second
 one counts the first and is refused. A waiter holds no second connection, so
-a small pool cannot deadlock on it. A site without an organization is counted
-on its own.
+a small pool cannot deadlock on it. `authorize` is asked while the lock is held,
+so an answer that takes longer than 3 seconds (`QUOTA_AUTHORIZE_TIMEOUT_MS`) is
+abandoned, logged, and the write proceeds — the same fail-open as a resolver
+that throws. A site without an organization is counted on its own.
 
 `authorize` must answer the question without counting anything itself: the
 CMS may ask more than once for one action (an organization MCP request is
@@ -284,9 +287,8 @@ Codes and dimensions outside `[A-Za-z0-9_.:-]{1,64}` are dropped.
 
 With a database resolver routing one organization's sites to several databases,
 a count sees the sites of the database it runs on; such a deployment meters
-those dimensions from usage events. Replacing a file's content, restoring a
-file version, retrying a run and the runs that goal dispatch starts in the
-background do not ask yet (B259).
+those dimensions from usage events. Retrying a run and the runs that goal
+dispatch starts in the background do not ask yet (B259).
 
 ### Refusal format
 
