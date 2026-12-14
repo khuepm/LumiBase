@@ -79,6 +79,7 @@ vi.mock('../../services/account-deletion', async (importOriginal) => ({
 }));
 
 const { authRouter } = await import('../auth');
+const { withAuth } = await import('../../middleware/auth');
 const { identityService } = await import('../../platform/identity');
 
 const JWT_SECRET = 'test-secret-for-identity-service-0123456789';
@@ -110,6 +111,14 @@ const post = (siteId: string, path: string, body: unknown) => {
     { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) },
     ENV,
   );
+};
+
+/** `GET /auth/me` behind the real `withAuth`, with an access token. */
+const me = (siteId: string, token: string) => {
+  const app = withContext(siteId, new Hono<AppEnv>());
+  app.use('/api/v1/auth/me', withAuth());
+  app.route('/api/v1/auth', authRouter);
+  return app.request('/api/v1/auth/me', { headers: { authorization: `Bearer ${token}` } }, ENV);
 };
 
 /** Run `fn` with the identity service of `siteId`, as a host route would. */
@@ -201,6 +210,28 @@ describe('identity service — account lifecycle on the auth surface', () => {
     // The new session carries the bumped generation, so tokens from before the
     // deactivation stay dead.
     expect(decodeJwt((await json(again)).data!.token!)).toMatchObject({ userId: id, tokenVersion: 1 });
+  });
+
+  it('disable → an access token issued before it is refused on the next request, not at expiry; enable does not revive it', async () => {
+    const id = await provision();
+    const token = (await json(await signIn())).data!.token!;
+    expect((await me('site-home', token)).status).toBe(200);
+
+    expect(await host('site-home', (s) => s.users.disable(id))).toMatchObject({ ok: true });
+    // withAuth reads the account on every request: suspended, and the token's
+    // generation is behind the bumped tokenVersion.
+    expect((await me('site-home', token)).status).toBe(401);
+
+    expect(await host('site-home', (s) => s.users.enable(id))).toMatchObject({ ok: true });
+    expect((await me('site-home', token)).status).toBe(401);
+  });
+
+  it('revokeSessions → an issued access token is refused on the next request', async () => {
+    const id = await provision();
+    const token = (await json(await signIn())).data!.token!;
+    expect((await me('site-home', token)).status).toBe(200);
+    expect(await host('site-home', (s) => s.users.revokeSessions(id))).toMatchObject({ ok: true });
+    expect((await me('site-home', token)).status).toBe(401);
   });
 
   it('revokeSessions → the refresh token is dead, the account can sign in again', async () => {

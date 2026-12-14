@@ -57,6 +57,17 @@ function compilePredicate(table: PgTable, cond: SQL | undefined): (row: Row) => 
       const negate = /not/i.test(list[2]!);
       return (row: Row) => values.includes(row[listKey]) !== negate;
     }
+    const cmp = /^"[^"]+"\."([^"]+)" (>|<) \$(\d+)$/.exec(part.trim());
+    if (cmp) {
+      const cmpKey = byColumn.get(cmp[1]!);
+      if (!cmpKey) throw new Error(`mini-drizzle-db: unknown column ${cmp[1]}`);
+      // Timestamps arrive as ISO strings in params and as Dates in rows.
+      const scalar = (v: unknown) => (v instanceof Date || typeof v === 'string' ? new Date(v as string).getTime() : Number(v));
+      const bound = scalar(params[Number(cmp[3]) - 1]);
+      return cmp[2] === '>'
+        ? (row: Row) => row[cmpKey] != null && scalar(row[cmpKey]) > bound
+        : (row: Row) => row[cmpKey] != null && scalar(row[cmpKey]) < bound;
+    }
     const m = /^"[^"]+"\."([^"]+)" (= \$(\d+)|is null|is not null)$/i.exec(part.trim());
     if (!m) throw new Error(`mini-drizzle-db: unsupported predicate: ${part}`);
     const key = byColumn.get(m[1]!);
