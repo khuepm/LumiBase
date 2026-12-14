@@ -91,6 +91,17 @@ describe('POST /auth/refresh keeps the second factor', () => {
     expect(isSessionTfaVerified({ raw: claims } as AuthPrincipal)).toBe(true);
   });
 
+  it.each([
+    [['pwd', 'otp']],
+    [['webauthn']],
+  ])('a frontend family upgraded to the Studio on renewal drops its factor (%j)', async (amr) => {
+    h.rotate.mockResolvedValue({ ...outcome(amr), audience: 'frontend' });
+    const claims = await refresh();
+    expect(claims.aud).toBe('studio');
+    expect(claims.tfaVerified).toBeUndefined();
+    expect(isSessionTfaVerified({ raw: claims } as AuthPrincipal)).toBe(false);
+  });
+
   it('does not invent a second factor for a password-only family', async () => {
     h.rotate.mockResolvedValue(outcome(['pwd']));
     const claims = await refresh();

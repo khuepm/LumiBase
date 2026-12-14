@@ -1,14 +1,14 @@
 ---
-version: 2
-lastUpdated: 2026-11-19T20:13:26.504Z
+version: 3
+lastUpdated: 2026-12-13T17:11:22.833Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 5cf4663bdf7f640c
+sourceHash: aa734125ee7fe3d5
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-19T20:13:26.504Z
-codeVerifiedHash: 5cf4663bdf7f640c
-codeVerifiedClaims: 4
+codeVerified: 2026-12-13T17:11:22.833Z
+codeVerifiedHash: aa734125ee7fe3d5
+codeVerifiedClaims: 8
 ---
 
 # Cloudflare Deployment
@@ -104,5 +104,48 @@ wrangler pages deploy apps/docs/dist --project-name lumibase-docs
 
 - Không triển khai production với `LUMIBASE_DEV_AUTH="true"` hoặc `JWT_SECRET` phát triển; `pnpm release:check` sẽ chặn các giá trị này trước `wrangler deploy`.
 - Giữ các migration của Durable Object trong các mục `[[migrations]]` cấp cao nhất trong `wrangler.toml`.
-- Chạy các migration của database trước khi công khai bản build API mới nếu mã phụ thuộc vào các thay đổi schema.
+- Chạy các migration của database trước khi công khai bản build API mới nếu mã phụ thuộc vào các thay đổi schema. Release bằng tag làm việc này tự động; xem [Production database migrations](#production-database-migrations).
 - Giữ việc triển khai docs và Worker riêng biệt để các thay đổi chỉ liên quan đến tài liệu không buộc phải triển khai lại API.
+
+## Production database migrations
+
+Worker không có bước khởi động, nên không tự migrate database của mình như entrypoint Docker. Khi push một tag `v*`, `release.yml` chạy job `migrate-production-database` sau khi image Docker đã publish và trước `deploy-cloudflare-worker-cms`. Bước deploy Worker chờ job này, nên một bản release không bao giờ chạy code trên schema cũ hơn.
+
+Job mở một phiên SSH tới một máy kết nối được PostgreSQL production và gửi đúng một lệnh, `migrate <version>`. Trên máy đó, `scripts/release/production-migrate.sh` là forced command của khóa:
+
+1. Script pull `ghcr.io/khuepm/lumibase-cms:<version>` và chạy migrator của chính image đó ở chế độ `preflight`.
+2. Không có gì chờ áp thì dừng ở đây.
+3. Nếu có, script ghi một bản `pg_dump` vào `BACKUP_DIR` (giữ `BACKUP_KEEP` bản mới nhất), chạy `apply`, rồi chạy preflight lần nữa để chắc không còn gì chờ áp.
+
+Bất kỳ bước nào lỗi thì job fail, và Worker không được deploy. Thông tin đăng nhập database nằm lại trên máy đó, trong `/etc/lumibase-migrate/env`; GitHub chỉ giữ khóa.
+
+### Set it up
+
+Trên máy chạy migration, với quyền root:
+
+```bash
+useradd --create-home --shell /bin/bash lumibase-migrate
+usermod -aG docker lumibase-migrate
+install -m 0755 scripts/release/production-migrate.sh /usr/local/bin/lumibase-production-migrate
+install -d -m 0700 -o lumibase-migrate -g lumibase-migrate /etc/lumibase-migrate /data/backups/pre-migrate
+```
+
+Ghi `/etc/lumibase-migrate/env` (quyền `0600`, chủ sở hữu `lumibase-migrate`) với `DATABASE_URL` là chuỗi kết nối của user sở hữu schema. Phần đầu script liệt kê các khóa tùy chọn. Sau đó thêm một dòng vào `~lumibase-migrate/.ssh/authorized_keys`:
+
+```text
+command="/usr/local/bin/lumibase-production-migrate",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty ssh-ed25519 AAAA… lumibase-release-migrate
+```
+
+Trong environment `production` của repository, đặt ba secret:
+
+| Secret | Giá trị |
+| --- | --- |
+| `PROD_MIGRATE_SSH_KEY` | Khóa riêng (private key) của dòng trên |
+| `PROD_MIGRATE_SSH_TARGET` | `lumibase-migrate@<host>` |
+| `PROD_MIGRATE_SSH_KNOWN_HOSTS` | Khóa của máy, lấy bằng `ssh-keyscan -t ed25519 <host>`; đối chiếu fingerprint với máy trước khi lưu |
+
+Khi đã đặt `CLOUDFLARE_API_TOKEN` mà thiếu một trong các secret này, job sẽ fail thay vì để Worker deploy mà thiếu migration. Để chạy tay đúng bước này, ví dụ sau khi khôi phục backup:
+
+```bash
+ssh -i <key> lumibase-migrate@<host> "migrate 2.5.0"
+```

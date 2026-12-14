@@ -94,7 +94,7 @@ export interface LLMChatOptions {
 }
 
 /** Output cap of Copilot calls; decision mode passes its own per-request cap. */
-const DEFAULT_CHAT_MAX_OUTPUT_TOKENS = 1024;
+export const DEFAULT_CHAT_MAX_OUTPUT_TOKENS = 1024;
 
 // ---------------------------------------------------------------------------
 // Errors — classified where they happen, so callers never guess from JS types
@@ -133,8 +133,24 @@ export class LLMAttachmentsUnsupportedError extends Error {
   }
 }
 
+/**
+ * The AI provider resolution seam (ADR-016, #1035) could not produce a route:
+ * the resolver threw, returned an incomplete route, or named a credential that
+ * is not configured. The call is aborted; no other provider is tried.
+ */
+export class AIProviderResolutionError extends Error {
+  readonly code = 'AI_PROVIDER_RESOLUTION_FAILED';
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'AIProviderResolutionError';
+  }
+}
+
 export function publicLLMFailure(error: unknown): { code: string; message: string; status: 413 | 422 | 502 | 503 } | null {
   if (error instanceof LLMContextLimitError) return { code: error.code, message: error.message, status: 413 };
+  if (error instanceof AIProviderResolutionError) {
+    return { code: error.code, message: 'The model provider for this site could not be resolved. Check the AI provider configuration.', status: 503 };
+  }
   if (error instanceof LLMAttachmentsUnsupportedError) return { code: error.code, message: error.message, status: 422 };
   if (error instanceof LLMHttpError && error.status === 429) {
     return { code: 'LLM_RATE_LIMIT', message: 'Model provider rate limit reached. Retry after the provider limit resets.', status: 503 };
@@ -1220,6 +1236,24 @@ export interface ConfiguredLLM {
 }
 
 /**
+ * Whether the environment names a real (paid) provider with its credentials.
+ * `false` exactly when `createLLMProvider` answers with the `EchoProvider`
+ * fallback, which calls no model.
+ */
+export function hasConfiguredLLMProvider(env: LLMProviderEnv): boolean {
+  const name = env.LLM_PROVIDER;
+  if (!name || name === 'echo') return false;
+  return (
+    (name === 'openai' && Boolean(env.OPENAI_API_KEY)) ||
+    ((name === 'anthropic' || name === 'claude') && Boolean(env.ANTHROPIC_API_KEY)) ||
+    (name === 'gemini' && Boolean(env.GEMINI_API_KEY)) ||
+    (name === 'nvidia' && Boolean(env.NVIDIA_API_KEY)) ||
+    (name === 'vertex' && Boolean(env.VERTEX_ACCESS_TOKEN) && Boolean(env.VERTEX_PROJECT_ID)) ||
+    (name === 'workers-ai' && Boolean(env.WORKERS_AI_ACCOUNT_ID) && Boolean(env.WORKERS_AI_API_TOKEN))
+  );
+}
+
+/**
  * Resolves a real LLM provider from the environment, or `null` when none is
  * configured. Unlike `createLLMProvider`, this never falls back to the echo
  * provider — generation skills use it to fail loudly (LLM_NOT_CONFIGURED)
@@ -1227,16 +1261,7 @@ export interface ConfiguredLLM {
  */
 export function createConfiguredLLMProvider(env: LLMProviderEnv): ConfiguredLLM | null {
   const name = env.LLM_PROVIDER;
-  if (!name || name === 'echo') return null;
-
-  const hasCredentials =
-    (name === 'openai' && Boolean(env.OPENAI_API_KEY)) ||
-    ((name === 'anthropic' || name === 'claude') && Boolean(env.ANTHROPIC_API_KEY)) ||
-    (name === 'gemini' && Boolean(env.GEMINI_API_KEY)) ||
-    (name === 'nvidia' && Boolean(env.NVIDIA_API_KEY)) ||
-    (name === 'vertex' && Boolean(env.VERTEX_ACCESS_TOKEN) && Boolean(env.VERTEX_PROJECT_ID)) ||
-    (name === 'workers-ai' && Boolean(env.WORKERS_AI_ACCOUNT_ID) && Boolean(env.WORKERS_AI_API_TOKEN));
-  if (!hasCredentials) return null;
+  if (!name || !hasConfiguredLLMProvider(env)) return null;
 
   const inputPrice = Number(env.LLM_PRICE_INPUT_PER_MTOK);
   const outputPrice = Number(env.LLM_PRICE_OUTPUT_PER_MTOK);

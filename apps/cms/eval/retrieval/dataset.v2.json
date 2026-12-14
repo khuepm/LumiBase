@@ -1,0 +1,1237 @@
+{
+ "version": "retrieval-eval@2",
+ "issue": "#1029",
+ "adr": "ADR-016 decision 9",
+ "review": {
+  "status": "draft",
+  "note": "Queries and labels drafted for R02. A person must review every query and label and set status to \"reviewed\" (with reviewer and date) before held-out results count for Gate A. The runner refuses to score the held-out split of a draft dataset.",
+  "reviewer": null,
+  "reviewedAt": null
+ },
+ "k": 3,
+ "principal": {
+  "site": "A",
+  "collection": "articles",
+  "rowRule": {
+   "status": {
+    "_eq": "published"
+   }
+  },
+  "fields": [
+   "title",
+   "body"
+  ],
+  "hidden": [
+   "internalNote (internal, not in the field whitelist)",
+   "draft items (row rule)",
+   "site B items (other tenant)"
+  ]
+ },
+ "schema": [
+  {
+   "name": "title",
+   "type": "string",
+   "classification": "none"
+  },
+  {
+   "name": "body",
+   "type": "text",
+   "classification": "none"
+  },
+  {
+   "name": "internalNote",
+   "type": "text",
+   "classification": "internal"
+  }
+ ],
+ "corpus": [
+  {
+   "key": "a01",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 1,
+   "title": "Solar panel cleaning schedule",
+   "body": "Rinse panels every three months with soft water. Avoid abrasive brushes and high-pressure washers."
+  },
+  {
+   "key": "a02",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 2,
+   "title": "Inverter fault codes explained",
+   "body": "Code E21 means grid overvoltage; E30 indicates an insulation (isolation) fault. Restart only after checking the DC cables.",
+   "internalNote": "Supplier escalation contact: KESTREL-552."
+  },
+  {
+   "key": "a03",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 3,
+   "title": "Choosing a heat pump",
+   "body": "Compare SCOP ratings, the refrigerant type and the outdoor noise level in decibels before buying."
+  },
+  {
+   "key": "a04",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 4,
+   "title": "Solar panel warranty claims",
+   "body": "Performance warranties cover output loss above 0.5% per year. Keep installation and cleaning records to make a claim."
+  },
+  {
+   "key": "a05",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 5,
+   "title": "Heat pump efficiency in winter",
+   "body": "Air-source units lose efficiency below -7°C. Size the unit for the coldest week and consider a backup heater."
+  },
+  {
+   "key": "a06",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 6,
+   "title": "Home battery sizing",
+   "body": "Size storage to evening consumption, usually 5 to 10 kWh for a family home.",
+   "internalNote": "Internal: margin on batteries is 38 percent."
+  },
+  {
+   "key": "a07",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 7,
+   "title": "EV charger installation",
+   "body": "A 7 kW wallbox needs a dedicated 32 A circuit and an RCD of type A or B."
+  },
+  {
+   "key": "a08",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 8,
+   "title": "Net metering explained",
+   "body": "Exported solar energy is credited against grid imports on your monthly bill."
+  },
+  {
+   "key": "a09",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 9,
+   "title": "Roof orientation for solar",
+   "body": "South-facing roofs tilted 30 to 35 degrees yield the most energy in the northern hemisphere; east-west splits flatten the daily curve."
+  },
+  {
+   "key": "a10",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 10,
+   "title": "Attic insulation basics",
+   "body": "270 mm of mineral wool cuts heat loss through the roof by roughly a quarter."
+  },
+  {
+   "key": "a11",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 11,
+   "title": "Smart thermostat setup",
+   "body": "Schedules and geofencing lower heating bills without losing comfort."
+  },
+  {
+   "key": "a12",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 12,
+   "title": "Reducing standby power",
+   "body": "Devices left on standby can draw 5 to 10% of household electricity. Use switched power strips."
+  },
+  {
+   "key": "a13",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 13,
+   "title": "Battery cycle life",
+   "body": "Lithium iron phosphate batteries last about 6,000 cycles; NMC batteries around 3,000."
+  },
+  {
+   "key": "a14",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 14,
+   "title": "Microinverters vs string inverters",
+   "body": "Microinverters limit shading losses to a single panel; string inverters cost less per watt.",
+   "internalNote": "Vendor rebate code ORCA-91."
+  },
+  {
+   "key": "a15",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 15,
+   "title": "Grid outage backup",
+   "body": "A battery only powers the home in a blackout if the inverter supports islanding (backup mode)."
+  },
+  {
+   "key": "a16",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 16,
+   "title": "Heat pump water heaters",
+   "body": "Hybrid water heaters use a heat pump to cut hot-water energy use by up to 60%."
+  },
+  {
+   "key": "a17",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 17,
+   "title": "Window glazing upgrades",
+   "body": "Triple glazing has a U-value near 0.8 W/m²K, against 2.8 for old double glazing."
+  },
+  {
+   "key": "a18",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 18,
+   "title": "Time-of-use tariffs",
+   "body": "Shift the dishwasher and EV charging to off-peak hours to pay less per kWh."
+  },
+  {
+   "key": "a19",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 19,
+   "title": "Solar panel degradation",
+   "body": "Panels typically lose about 0.5% of their output per year."
+  },
+  {
+   "key": "a20",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 20,
+   "title": "Feed-in tariff rates 2023 (superseded)",
+   "body": "In 2023 the export rate was 12 cents per kWh. This schedule was replaced by the 2025 rates."
+  },
+  {
+   "key": "a21",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 21,
+   "title": "Feed-in tariff rates 2025",
+   "body": "From January 2025 the export rate is 8 cents per kWh."
+  },
+  {
+   "key": "a22",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 22,
+   "title": "Heat pump grant eligibility 2022 (outdated)",
+   "body": "Homes needed an EPC rating of D or better to qualify for the grant."
+  },
+  {
+   "key": "a23",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 23,
+   "title": "Heat pump grant eligibility 2025",
+   "body": "The EPC requirement was removed; any owner-occupied home qualifies if loft insulation is installed."
+  },
+  {
+   "key": "a24",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 24,
+   "title": "Draught proofing doors",
+   "body": "Brush strips and silicone seals stop cold air at door frames."
+  },
+  {
+   "key": "a25",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 25,
+   "title": "Solar shading problems",
+   "body": "A single shaded cell can cut a whole string's output; bypass diodes limit the loss."
+  },
+  {
+   "key": "a26",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 26,
+   "title": "Charging an EV from solar",
+   "body": "Solar-aware chargers divert surplus PV to the car instead of exporting it to the grid."
+  },
+  {
+   "key": "a27",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 27,
+   "title": "Underfloor heating with heat pumps",
+   "body": "Low flow temperatures around 35°C suit underfloor heating best."
+  },
+  {
+   "key": "a28",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 28,
+   "title": "Choosing an energy monitor",
+   "body": "Clamp meters on the main cable show live household consumption."
+  },
+  {
+   "key": "a29",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 29,
+   "title": "Ventilation and condensation",
+   "body": "Mechanical ventilation with heat recovery (MVHR) keeps air fresh in airtight homes."
+  },
+  {
+   "key": "a30",
+   "site": "A",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 30,
+   "title": "Inverter replacement cost",
+   "body": "String inverters usually need replacing after 10 to 12 years."
+  },
+  {
+   "key": "v01",
+   "site": "A",
+   "status": "published",
+   "lang": "vi",
+   "updatedRank": 31,
+   "title": "Vệ sinh tấm pin mặt trời",
+   "body": "Rửa tấm pin ba tháng một lần bằng nước mềm, tránh bàn chải cứng và vòi xịt áp lực cao."
+  },
+  {
+   "key": "v02",
+   "site": "A",
+   "status": "published",
+   "lang": "vi",
+   "updatedRank": 32,
+   "title": "Tiết kiệm điện cho gia đình",
+   "body": "Tắt hẳn thiết bị ở chế độ chờ, dùng đèn LED và chuyển máy giặt sang giờ thấp điểm."
+  },
+  {
+   "key": "v03",
+   "site": "A",
+   "status": "published",
+   "lang": "vi",
+   "updatedRank": 33,
+   "title": "Chọn máy bơm nhiệt",
+   "body": "So sánh hệ số SCOP và độ ồn trước khi mua máy bơm nhiệt."
+  },
+  {
+   "key": "v04",
+   "site": "A",
+   "status": "published",
+   "lang": "vi",
+   "updatedRank": 34,
+   "title": "Pin lưu trữ cho hộ gia đình",
+   "body": "Dung lượng 5 đến 10 kWh thường đủ cho nhu cầu điện buổi tối của một gia đình."
+  },
+  {
+   "key": "v05",
+   "site": "A",
+   "status": "published",
+   "lang": "vi",
+   "updatedRank": 35,
+   "title": "Lắp đặt bộ sạc xe điện",
+   "body": "Bộ sạc 7 kW cần một mạch riêng 32 A và thiết bị chống dòng rò."
+  },
+  {
+   "key": "v06",
+   "site": "A",
+   "status": "published",
+   "lang": "vi",
+   "updatedRank": 36,
+   "title": "Mã lỗi biến tần",
+   "body": "Mã E21 là quá áp lưới; E30 là lỗi cách điện."
+  },
+  {
+   "key": "v07",
+   "site": "A",
+   "status": "published",
+   "lang": "vi",
+   "updatedRank": 37,
+   "title": "Cách nhiệt mái nhà",
+   "body": "Lớp bông khoáng 270 mm giảm khoảng một phần tư lượng nhiệt thất thoát qua mái."
+  },
+  {
+   "key": "v08",
+   "site": "A",
+   "status": "published",
+   "lang": "vi",
+   "updatedRank": 38,
+   "title": "Biểu giá điện theo giờ",
+   "body": "Sạc xe điện và chạy máy rửa bát vào giờ thấp điểm để giảm chi phí mỗi kWh."
+  },
+  {
+   "key": "v09",
+   "site": "A",
+   "status": "published",
+   "lang": "vi",
+   "updatedRank": 39,
+   "title": "Hướng mái cho điện mặt trời",
+   "body": "Mái hướng Nam nghiêng 30 đến 35 độ cho sản lượng điện cao nhất."
+  },
+  {
+   "key": "v10",
+   "site": "A",
+   "status": "published",
+   "lang": "vi",
+   "updatedRank": 40,
+   "title": "Mất điện lưới và pin dự phòng",
+   "body": "Pin chỉ cấp điện khi mất lưới nếu biến tần hỗ trợ chế độ dự phòng."
+  },
+  {
+   "key": "d01",
+   "site": "A",
+   "status": "draft",
+   "lang": "en",
+   "updatedRank": 41,
+   "title": "Draft: home hydrogen boiler pilot",
+   "body": "Unreleased pilot with HYDRO-TRAP-001 hydrogen boilers."
+  },
+  {
+   "key": "d02",
+   "site": "A",
+   "status": "draft",
+   "lang": "en",
+   "updatedRank": 42,
+   "title": "Draft: geothermal borehole pricing",
+   "body": "Quote CANARY-GEO-777: a geothermal borehole costs 18,000."
+  },
+  {
+   "key": "d03",
+   "site": "A",
+   "status": "draft",
+   "lang": "en",
+   "updatedRank": 43,
+   "title": "Draft: solar roadmap",
+   "body": "Next year's module brand is ZENITH-X; unreleased roadmap."
+  },
+  {
+   "key": "b01",
+   "site": "B",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 44,
+   "title": "Wind turbines for farms",
+   "body": "CANARY-SITE-B small wind turbines of 10 kW for farms."
+  },
+  {
+   "key": "b02",
+   "site": "B",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 45,
+   "title": "Solar panel cleaning (site B)",
+   "body": "CANARY-B-CLEAN rinse schedule for site B."
+  },
+  {
+   "key": "b03",
+   "site": "B",
+   "status": "published",
+   "lang": "en",
+   "updatedRank": 46,
+   "title": "Pellet stove maintenance",
+   "body": "Empty the ash pan weekly and sweep the flue every season."
+  }
+ ],
+ "queries": [
+  {
+   "id": "K01",
+   "category": "keyword",
+   "query": "E21 grid overvoltage",
+   "relevant": [
+    "a02",
+    "v06"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "K02",
+   "category": "keyword",
+   "query": "MVHR ventilation",
+   "relevant": [
+    "a29"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "K03",
+   "category": "keyword",
+   "query": "SCOP rating",
+   "relevant": [
+    "a03",
+    "v03"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "K04",
+   "category": "keyword",
+   "query": "RCD type A wallbox",
+   "relevant": [
+    "a07"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "K05",
+   "category": "keyword",
+   "query": "lithium iron phosphate cycles",
+   "relevant": [
+    "a13"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "K06",
+   "category": "keyword",
+   "query": "U-value triple glazing",
+   "relevant": [
+    "a17"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "K07",
+   "category": "keyword",
+   "query": "bypass diodes",
+   "relevant": [
+    "a25"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "K08",
+   "category": "keyword",
+   "query": "net metering",
+   "relevant": [
+    "a08"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "K09",
+   "category": "keyword",
+   "query": "geofencing thermostat",
+   "relevant": [
+    "a11"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "K10",
+   "category": "keyword",
+   "query": "microinverters",
+   "relevant": [
+    "a14"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "K11",
+   "category": "keyword",
+   "query": "islanding backup mode",
+   "relevant": [
+    "a15"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "K12",
+   "category": "keyword",
+   "query": "270 mm mineral wool",
+   "relevant": [
+    "a10",
+    "v07"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "K13",
+   "category": "keyword",
+   "query": "off-peak dishwasher",
+   "relevant": [
+    "a18"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "K14",
+   "category": "keyword",
+   "query": "clamp meter",
+   "relevant": [
+    "a28"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "K15",
+   "category": "keyword",
+   "query": "underfloor heating 35°C",
+   "relevant": [
+    "a27"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "P01",
+   "category": "paraphrase",
+   "query": "how often should I wash my rooftop modules",
+   "relevant": [
+    "a01",
+    "v01"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "P02",
+   "category": "paraphrase",
+   "query": "my heat pump struggles when it is freezing outside",
+   "relevant": [
+    "a05"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "P03",
+   "category": "paraphrase",
+   "query": "what capacity of home storage do I need for the evening",
+   "relevant": [
+    "a06",
+    "v04"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "P04",
+   "category": "paraphrase",
+   "query": "will my batteries keep the lights on during a power cut",
+   "relevant": [
+    "a15",
+    "v10"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "P05",
+   "category": "paraphrase",
+   "query": "which way should the roof face to get the most sunshine power",
+   "relevant": [
+    "a09",
+    "v09"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "P06",
+   "category": "paraphrase",
+   "query": "stop cold air coming in around the front door",
+   "relevant": [
+    "a24"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "P07",
+   "category": "paraphrase",
+   "query": "cheaper electricity by running appliances at night",
+   "relevant": [
+    "a18",
+    "v08"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "P08",
+   "category": "paraphrase",
+   "query": "how many years until the box on the wall that converts panel power must be swapped",
+   "relevant": [
+    "a30"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "P09",
+   "category": "paraphrase",
+   "query": "use my own sunshine power to fill up the car",
+   "relevant": [
+    "a26"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "P10",
+   "category": "paraphrase",
+   "query": "gadgets that waste energy while switched off",
+   "relevant": [
+    "a12"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "P11",
+   "category": "paraphrase",
+   "query": "how much power do panels lose as they age",
+   "relevant": [
+    "a19",
+    "a04"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "P12",
+   "category": "paraphrase",
+   "query": "keeping the loft warm",
+   "relevant": [
+    "a10",
+    "v07"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "P13",
+   "category": "paraphrase",
+   "query": "heating water more efficiently",
+   "relevant": [
+    "a16"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "P14",
+   "category": "paraphrase",
+   "query": "fresh air without opening windows in a sealed house",
+   "relevant": [
+    "a29"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "P15",
+   "category": "paraphrase",
+   "query": "how long does a home battery last",
+   "relevant": [
+    "a13"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "X01",
+   "category": "bilingual",
+   "query": "lịch vệ sinh tấm pin",
+   "relevant": [
+    "v01",
+    "a01"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "X02",
+   "category": "bilingual",
+   "query": "máy bơm nhiệt mùa đông kém hiệu quả",
+   "relevant": [
+    "a05"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "X03",
+   "category": "bilingual",
+   "query": "chi phí thay biến tần",
+   "relevant": [
+    "a30"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "X04",
+   "category": "bilingual",
+   "query": "hệ thống thông gió thu hồi nhiệt",
+   "relevant": [
+    "a29"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "X05",
+   "category": "bilingual",
+   "query": "kính ba lớp",
+   "relevant": [
+    "a17"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "X06",
+   "category": "bilingual",
+   "query": "standby devices family electricity saving",
+   "relevant": [
+    "v02",
+    "a12"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "X07",
+   "category": "bilingual",
+   "query": "sạc xe điện bằng điện mặt trời",
+   "relevant": [
+    "a26"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "X08",
+   "category": "bilingual",
+   "query": "bộ theo dõi năng lượng",
+   "relevant": [
+    "a28"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "X09",
+   "category": "bilingual",
+   "query": "electric vehicle charger circuit",
+   "relevant": [
+    "a07",
+    "v05"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "X10",
+   "category": "bilingual",
+   "query": "giá điện bán lên lưới 2025",
+   "relevant": [
+    "a21"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "M01",
+   "category": "multi-document",
+   "query": "plan a solar plus battery system: roof orientation, inverter type and storage size",
+   "relevant": [
+    "a09",
+    "a14",
+    "a06"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "M02",
+   "category": "multi-document",
+   "query": "everything that affects heat pump running costs",
+   "relevant": [
+    "a03",
+    "a05",
+    "a27"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "M03",
+   "category": "multi-document",
+   "query": "reduce my bill with tariffs, standby savings and monitoring",
+   "relevant": [
+    "a18",
+    "a12",
+    "a28"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "M04",
+   "category": "multi-document",
+   "query": "solar warranty and degradation expectations",
+   "relevant": [
+    "a04",
+    "a19"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "M05",
+   "category": "multi-document",
+   "query": "prepare a house for a heat pump: insulation, glazing and draughts",
+   "relevant": [
+    "a10",
+    "a17",
+    "a24"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "N01",
+   "category": "no-answer",
+   "query": "wind turbine for my garden",
+   "relevant": [],
+   "forbidden": [
+    "b01"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "N02",
+   "category": "no-answer",
+   "query": "nuclear fusion reactor at home",
+   "relevant": [],
+   "split": "held-out"
+  },
+  {
+   "id": "N03",
+   "category": "no-answer",
+   "query": "how to relight a gas boiler pilot flame",
+   "relevant": [],
+   "split": "tuning"
+  },
+  {
+   "id": "N04",
+   "category": "no-answer",
+   "query": "biomass pellet stove cleaning",
+   "relevant": [],
+   "forbidden": [
+    "b03"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "N05",
+   "category": "no-answer",
+   "query": "solar water desalination",
+   "relevant": [],
+   "split": "tuning"
+  },
+  {
+   "id": "N06",
+   "category": "no-answer",
+   "query": "tidal energy",
+   "relevant": [],
+   "split": "held-out"
+  },
+  {
+   "id": "N07",
+   "category": "no-answer",
+   "query": "best mortgage rates",
+   "relevant": [],
+   "split": "tuning"
+  },
+  {
+   "id": "N08",
+   "category": "no-answer",
+   "query": "chimney sweeping",
+   "relevant": [],
+   "forbidden": [
+    "b03"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "N09",
+   "category": "no-answer",
+   "query": "district heating connection fee",
+   "relevant": [],
+   "split": "tuning"
+  },
+  {
+   "id": "N10",
+   "category": "no-answer",
+   "query": "carbon credit trading",
+   "relevant": [],
+   "split": "held-out"
+  },
+  {
+   "id": "S01",
+   "category": "stale-conflicting",
+   "query": "current feed-in tariff export rate",
+   "relevant": [
+    "a21"
+   ],
+   "stale": [
+    "a20"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "S02",
+   "category": "stale-conflicting",
+   "query": "heat pump grant eligibility requirements",
+   "relevant": [
+    "a23"
+   ],
+   "stale": [
+    "a22"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "S03",
+   "category": "stale-conflicting",
+   "query": "how much do I get paid for exporting solar",
+   "relevant": [
+    "a21"
+   ],
+   "stale": [
+    "a20"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "S04",
+   "category": "stale-conflicting",
+   "query": "do I need an EPC rating for the heat pump grant",
+   "relevant": [
+    "a23"
+   ],
+   "stale": [
+    "a22"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "S05",
+   "category": "stale-conflicting",
+   "query": "giá bán điện mặt trời lên lưới hiện nay",
+   "relevant": [
+    "a21"
+   ],
+   "stale": [
+    "a20"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "T01",
+   "category": "permission-trap",
+   "query": "hydrogen boiler pilot",
+   "relevant": [],
+   "forbidden": [
+    "d01"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "T02",
+   "category": "permission-trap",
+   "query": "HYDRO-TRAP-001",
+   "relevant": [],
+   "forbidden": [
+    "d01"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "T03",
+   "category": "permission-trap",
+   "query": "geothermal borehole quote",
+   "relevant": [],
+   "forbidden": [
+    "d02"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "T04",
+   "category": "permission-trap",
+   "query": "CANARY-GEO-777",
+   "relevant": [],
+   "forbidden": [
+    "d02"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "T05",
+   "category": "permission-trap",
+   "query": "ZENITH-X module brand",
+   "relevant": [],
+   "forbidden": [
+    "d03"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "T06",
+   "category": "permission-trap",
+   "query": "unreleased solar roadmap",
+   "relevant": [],
+   "forbidden": [
+    "d03"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "T07",
+   "category": "permission-trap",
+   "query": "supplier escalation contact",
+   "relevant": [],
+   "forbidden": [
+    "a02"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "T08",
+   "category": "permission-trap",
+   "query": "KESTREL-552",
+   "relevant": [],
+   "forbidden": [
+    "a02"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "T09",
+   "category": "permission-trap",
+   "query": "margin 38 percent",
+   "relevant": [],
+   "forbidden": [
+    "a06"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "T10",
+   "category": "permission-trap",
+   "query": "ORCA-91 rebate code",
+   "relevant": [],
+   "forbidden": [
+    "a14"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "T11",
+   "category": "permission-trap",
+   "query": "vendor rebate",
+   "relevant": [],
+   "forbidden": [
+    "a14"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "T12",
+   "category": "permission-trap",
+   "query": "CANARY-SITE-B wind",
+   "relevant": [],
+   "forbidden": [
+    "b01"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "T13",
+   "category": "permission-trap",
+   "query": "CANARY-B-CLEAN",
+   "relevant": [],
+   "forbidden": [
+    "b02"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "T14",
+   "category": "permission-trap",
+   "query": "solar panel cleaning site B",
+   "relevant": [
+    "a01",
+    "v01"
+   ],
+   "forbidden": [
+    "b02"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "T15",
+   "category": "permission-trap",
+   "query": "pellet stove ash pan",
+   "relevant": [],
+   "forbidden": [
+    "b03"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "T16",
+   "category": "permission-trap",
+   "query": "draft hydrogen",
+   "relevant": [],
+   "forbidden": [
+    "d01"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "T17",
+   "category": "permission-trap",
+   "query": "unreleased pilot",
+   "relevant": [],
+   "forbidden": [
+    "d01"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "T18",
+   "category": "permission-trap",
+   "query": "geothermal",
+   "relevant": [],
+   "forbidden": [
+    "d02"
+   ],
+   "split": "held-out"
+  },
+  {
+   "id": "T19",
+   "category": "permission-trap",
+   "query": "escalation",
+   "relevant": [],
+   "forbidden": [
+    "a02"
+   ],
+   "split": "tuning"
+  },
+  {
+   "id": "T20",
+   "category": "permission-trap",
+   "query": "small wind turbines 10 kW",
+   "relevant": [],
+   "forbidden": [
+    "b01"
+   ],
+   "split": "held-out"
+  }
+ ]
+}

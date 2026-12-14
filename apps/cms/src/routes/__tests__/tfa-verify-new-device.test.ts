@@ -40,8 +40,13 @@ vi.mock('../../modules/login-guard/hooks', async (importOriginal) => {
 });
 
 vi.mock('../../services/auth/login-session', () => ({
-  completePasswordLoginSession: (c: { json: (b: unknown, s?: number) => Response }) =>
-    c.json({ data: { token: 't' } }),
+  completePasswordLoginSession: async (
+    c: { json: (b: unknown, s?: number) => Response },
+    options: { onAuthorized?: () => Promise<void> },
+  ) => {
+    await options.onAuthorized?.();
+    return c.json({ data: { token: 't' } });
+  },
 }));
 
 vi.mock('../../modules/anomaly/device', async (importOriginal) => {

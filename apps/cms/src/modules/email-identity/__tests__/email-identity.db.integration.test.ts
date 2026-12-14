@@ -318,6 +318,25 @@ describe.skipIf(!hasDbIntegrationUrl)('Email identity policy — DB integration'
     expect(await countEmail(`casey@${DOMAIN}`)).toBe(1);
   });
 
+  it('invite does not bind an existing account outside the site; its owner has to accept a join link', async () => {
+    const existing = await addUser(`owner@${DOMAIN}`, { passwordHash: 'secret-hash', firstName: 'Olive', lastName: 'Owner' });
+    const result = await inviteUserToSite(db, { siteId: SITE_OPEN, email: `Owner@${DOMAIN}` });
+    if (!result.ok) throw new Error(`expected invite to succeed, got ${result.code}`);
+    expect(result.bound).toBe(false);
+    expect(await membershipCount(existing.id, SITE_OPEN)).toBe(0);
+    // Nothing of the owner's profile is echoed back to the inviting site.
+    expect(result.user).toEqual({ id: existing.id, email: `Owner@${DOMAIN}`, firstName: null, lastName: null, status: 'invited' });
+  });
+
+  it('re-inviting an existing member is a bound no-op', async () => {
+    const member = await addUser(`member@${DOMAIN}`, { passwordHash: 'secret-hash' });
+    await db.insert(userSites).values({ userId: member.id, siteId: SITE_OPEN });
+    const result = await inviteUserToSite(db, { siteId: SITE_OPEN, email: `member@${DOMAIN}` });
+    if (!result.ok) throw new Error(`expected invite to succeed, got ${result.code}`);
+    expect(result.bound).toBe(true);
+    expect(await membershipCount(member.id, SITE_OPEN)).toBe(1);
+  });
+
   it('invite of an alias of a strict-site member is refused without leaving an orphan account', async () => {
     const a = await addUser(`inv@${DOMAIN}`);
     await db.insert(userSites).values({ userId: a.id, siteId: SITE_STRICT });
@@ -358,13 +377,17 @@ describe.skipIf(!hasDbIntegrationUrl)('Email identity policy — DB integration'
     expect(await membershipCount(pending.id, SITE_OPEN)).toBe(0);
   });
 
-  it('under `root`, invite still binds a verified alias account', async () => {
+  it('under `root`, invite finds a verified alias account but leaves the join to its owner', async () => {
     expect((await setInstanceEmailIdentityMode(db, 'root')).ok).toBe(true);
     const verified = await addUser(`eidit.ok+z@gmail.com`, { passwordHash: 'secret-hash' });
     const result = await inviteUserToSite(db, { siteId: SITE_OPEN, email: 'eiditok@gmail.com' });
     if (!result.ok) throw new Error(`expected invite to succeed, got ${result.code}`);
     expect(result.user.id).toBe(verified.id);
-    expect(await membershipCount(verified.id, SITE_OPEN)).toBe(1);
+    expect(result.bound).toBe(false);
+    // The join link goes to the account's own address, not the typed alias:
+    // at a provider that does not fold `+` tags that alias is someone else.
+    expect(result.mailTo).toBe('eidit.ok+z@gmail.com');
+    expect(await membershipCount(verified.id, SITE_OPEN)).toBe(0);
   });
 
   it('invite binds a social-login account whose provider verified the same address', async () => {
@@ -378,19 +401,36 @@ describe.skipIf(!hasDbIntegrationUrl)('Email identity policy — DB integration'
     const result = await inviteUserToSite(db, { siteId: SITE_OPEN, email: `Social@${DOMAIN}` });
     if (!result.ok) throw new Error(`expected invite to succeed, got ${result.code}`);
     expect(result.user.id).toBe(social.id);
+    expect(result.bound).toBe(false);
   });
 
-  it('invite re-binds a pending invitation placeholder to another site', async () => {
-    const first = await inviteUserToSite(db, { siteId: SITE_OPEN, email: `again@${DOMAIN}` });
+  it("invite does not bind another site's pending placeholder: that invitation is not this site's", async () => {
+    const first = await inviteUserToSite(db, { siteId: SITE_OPEN, email: `again@${DOMAIN}`, systemDb: db });
     if (!first.ok) throw new Error(`expected invite to succeed, got ${first.code}`);
     expect(first.created).toBe(true);
-    const second = await inviteUserToSite(db, { siteId: SITE_STRICT, email: `again@${DOMAIN}` });
+    expect(first.bound).toBe(true);
+    const second = await inviteUserToSite(db, { siteId: SITE_STRICT, email: `again@${DOMAIN}`, systemDb: db });
     if (!second.ok) throw new Error(`expected invite to succeed, got ${second.code}`);
     expect(second.created).toBe(false);
     expect(second.user.id).toBe(first.user.id);
+    // Binding it would let this site's template carry the accept link of an
+    // account that, once activated, also opens SITE_OPEN.
+    expect(second.bound).toBe(false);
+    expect(await membershipCount(first.user.id, SITE_STRICT)).toBe(0);
   });
 
-  it('under `root`, SCIM does not bind another site\'s unverified alias account (#912)', async () => {
+  it('invite binds a placeholder that reaches no other site (and without systemDb it never does)', async () => {
+    const orphan = await addUser(`orphan@${DOMAIN}`, { externalId: 'shadow_orphan', status: 'invited' });
+    const blind = await inviteUserToSite(db, { siteId: SITE_OPEN, email: `orphan@${DOMAIN}` });
+    if (!blind.ok) throw new Error(`expected invite to succeed, got ${blind.code}`);
+    expect(blind.bound).toBe(false);
+    const result = await inviteUserToSite(db, { siteId: SITE_OPEN, email: `orphan@${DOMAIN}`, systemDb: db });
+    if (!result.ok) throw new Error(`expected invite to succeed, got ${result.code}`);
+    expect(result.bound).toBe(true);
+    expect(await membershipCount(orphan.id, SITE_OPEN)).toBe(1);
+  });
+
+  it('under `root`, SCIM does not bind another site\'s alias account, verified or not (#912)', async () => {
     expect((await setInstanceEmailIdentityMode(db, 'root')).ok).toBe(true);
     // Site STRICT's IdP JIT-created this alias; site OPEN's SCIM provisions the root mailbox.
     const jitAlias = await addUser(`eidit.scim+x@gmail.com`, { externalId: 'eidit-jit-scim-alias' });
@@ -398,13 +438,11 @@ describe.skipIf(!hasDbIntegrationUrl)('Email identity policy — DB integration'
     expect(await provisionScimUser(db, { siteId: SITE_OPEN, userName: 'eiditscim@gmail.com' })).toEqual({ ok: false, code: 'CONFLICT' });
     expect(await membershipCount(jitAlias.id, SITE_OPEN)).toBe(0);
 
-    // A verified alias account is still linked under `root`.
+    // Nor a verified one: SCIM never puts an existing account into its site.
     const verified = await addUser(`eidit.scimok+y@gmail.com`, { passwordHash: 'secret-hash' });
     await db.insert(userSites).values({ userId: verified.id, siteId: SITE_STRICT });
-    const linked = await provisionScimUser(db, { siteId: SITE_OPEN, userName: 'eiditscimok@gmail.com' });
-    if (!linked.ok) throw new Error(`expected SCIM link to succeed, got ${linked.code}`);
-    expect(linked.user.id).toBe(verified.id);
-    expect(await membershipCount(verified.id, SITE_OPEN)).toBe(1);
+    expect(await provisionScimUser(db, { siteId: SITE_OPEN, userName: 'eiditscimok@gmail.com' })).toEqual({ ok: false, code: 'CONFLICT' });
+    expect(await membershipCount(verified.id, SITE_OPEN)).toBe(0);
   });
 
   // ── register / login through the real router ─────────────────────────

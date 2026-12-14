@@ -27,9 +27,10 @@ vi.mock('../modules/audit/logger', async (importOriginal) => ({
  * that class, in the shape of item-service-rbac-context.test.ts (B72: the
  * dynamic-import construction form must be caught too).
  *
- * Entry points may call `createDecisionProvider` themselves (routes/ai.ts
- * today, routes/ai-review.ts in #530) as long as the same file also calls
- * `authorizeDecision` and `runGovernedDecision`.
+ * Entry points resolve a provider with `resolveDecisionProvider` (the single
+ * AI provider resolution path, #1035) or, in fixtures, `createDecisionProvider`
+ * — routes/ai.ts, routes/ai-review.ts (#530) — as long as the same file also
+ * calls `authorizeDecision` and `runGovernedDecision`.
  */
 function listSourceFiles(dir: string): string[] {
   const out: string[] = [];
@@ -119,7 +120,9 @@ const RULES: Array<{ label: string; test: (source: string) => boolean; allowed: 
   },
 ];
 
-const CREATE = /\bcreateDecisionProvider\s*\(/;
+const CREATE = /\b(?:create|resolve)DecisionProvider\s*\(/;
+/** The resolution seam builds providers for entry points; it decides nothing itself. */
+const RESOLUTION_FILE = 'services/ai-provider-resolution.ts';
 const AUTHORIZE = /\bauthorizeDecision\s*\(/;
 const GOVERNED = /\brunGovernedDecision\s*\(/;
 
@@ -154,7 +157,7 @@ function ungovernedEntryPoints(
   systemEntryPoints: string[] = SYSTEM_ENTRY_POINTS,
 ): string[] {
   return files
-    .filter(({ rel }) => rel !== PROVIDER_FILE && rel !== GOVERNANCE_FILE)
+    .filter(({ rel }) => rel !== PROVIDER_FILE && rel !== GOVERNANCE_FILE && rel !== RESOLUTION_FILE)
     .filter(({ rel, source }) => {
       if (!CREATE.test(source)) return false;
       if (systemEntryPoints.includes(rel)) return !GOVERNED.test(source);
@@ -186,11 +189,16 @@ const CALLER_CLASS_RESOLVERS = [
  * `authorizeDecision`; the last rule below fails if one starts to.
  */
 const CALLER_CLASS_NON_DECISION = ['services/agent-run-worker.ts', 'services/ai-chat-run-worker.ts'];
+/**
+ * Read-only consumers: refuse a Copilot chat turn from the grant's class
+ * (like `authorizeDecision`), and never write a class themselves.
+ */
+const CALLER_CLASS_READERS = ['services/copilot-chat-authorization.ts'];
 const RESOLVER_CALL = /\bresolveRequestCapabilities\s*\(|\bresolvePrincipalCapabilities\s*\(|\.\s*resolveGrant\s*\(/;
 
 function callerClassOffenders(
   files: Array<{ rel: string; source: string }>,
-  allowed: string[] = [...CALLER_CLASS_RESOLVERS, ...CALLER_CLASS_NON_DECISION],
+  allowed: string[] = [...CALLER_CLASS_RESOLVERS, ...CALLER_CLASS_NON_DECISION, ...CALLER_CLASS_READERS],
 ): string[] {
   return files
     .filter(({ rel, source }) => !allowed.includes(rel) && CALLER_CLASS.test(source))
@@ -208,6 +216,15 @@ function grantsNotFromResolver(files: Array<{ rel: string; source: string }>): s
 describe('decision caller class wiring (#562)', () => {
   it('only the capability resolvers (and the documented non-decision producers) mention callerClass', () => {
     expect(callerClassOffenders(sources)).toEqual([]);
+  });
+
+  it('the read-only consumers never assign a caller class', () => {
+    for (const rel of CALLER_CLASS_READERS) {
+      const file = sources.find((s) => s.rel === rel);
+      expect(file, rel).toBeDefined();
+      expect(/callerClass\s*:\s*['"]/.test(file!.source), rel).toBe(false);
+      expect(/\.\.\.\s*\w+\s*,\s*callerClass/.test(file!.source), rel).toBe(false);
+    }
   });
 
   it('the non-decision producers never call authorizeDecision', () => {

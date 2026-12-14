@@ -73,6 +73,12 @@ class_name = "SiteRoom"
 name = "PAGEVIEW_COUNTER"
 class_name = "PageviewCounter"
 
+# Bloom filter bits for the per-site account filter (#1183). Idle unless
+# LUMIBASE_ACCOUNT_FILTER = "true".
+[[durable_objects.bindings]]
+name = "MEMBERSHIP_FILTER"
+class_name = "MembershipFilter"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["SiteRoom"]
@@ -82,6 +88,10 @@ new_sqlite_classes = ["SiteRoom"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["PageviewCounter"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["MembershipFilter"]
 
 # ─── Cron Triggers ────────────────────────────────────────────────────────────
 # Audit-log retention rotation (admin-setup-wizard task 11.4; Req 15.5;
@@ -228,6 +238,8 @@ dead_letter_queue = "lumibase-encryption-envelope-migration-local-dlq"
 name = "lumibase-cms-staging"
 
 [env.staging.vars]
+# Release-flag audience (#897): a manifest issued for this channel names it.
+LUMIBASE_INSTANCE_ID = "lumibase-staging"
 LUMIBASE_RUNTIME = "cloudflare"
 LUMIBASE_ENV = "staging"
 LUMIBASE_VERSION = "unknown"
@@ -267,6 +279,10 @@ class_name = "SiteRoom"
 name = "PAGEVIEW_COUNTER"
 class_name = "PageviewCounter"
 
+[[env.staging.durable_objects.bindings]]
+name = "MEMBERSHIP_FILTER"
+class_name = "MembershipFilter"
+
 [[env.staging.migrations]]
 tag = "v1"
 new_sqlite_classes = ["SiteRoom"]
@@ -274,6 +290,10 @@ new_sqlite_classes = ["SiteRoom"]
 [[env.staging.migrations]]
 tag = "v2"
 new_sqlite_classes = ["PageviewCounter"]
+
+[[env.staging.migrations]]
+tag = "v3"
+new_sqlite_classes = ["MembershipFilter"]
 
 # [[env.staging.hyperdrive]]
 # binding = "HYPERDRIVE"
@@ -368,7 +388,17 @@ crons = ["0 * * * *", "*/5 * * * *"]
 [env.production]
 name = "lumibase-cms-production"
 
+# Run the Worker next to the database, not next to the visitor. Production
+# Postgres is on a VM in Phoenix (reached through Hyperdrive + a Cloudflare
+# Tunnel) and one API request makes ~25 sequential queries: at the edge
+# nearest a user in Asia every query crossed the Pacific and a request took
+# ~4 s. Azure westus3 is Phoenix. Move this hint with the database.
+[env.production.placement]
+region = "azure:westus3"
+
 [env.production.vars]
+# Release-flag audience (#897): a manifest issued for this channel names it.
+LUMIBASE_INSTANCE_ID = "lumibase-production"
 LUMIBASE_ENV = "production"
 # Selects the Cloudflare runtime adapter (KV/R2/Hyperdrive) instead of the
 # default Docker adapter (Redis/MinIO/Postgres). Without this the Worker tries
@@ -384,6 +414,14 @@ LUMIBASE_DEV_AUTH = "false"
 # Worker, so it must be listed here or browser requests are blocked.
 # Production rejects "*"; adjust to your real Studio/consumer domains.
 CORS_ALLOWED_ORIGINS = "https://studio.lumibase.dev"
+# Studio runs on a different origin than this Worker, so links to Studio pages
+# in email (instance password reset) need it spelled out. LUMIBASE_PUBLIC_URL
+# stays unset: member email links, Git webhooks and the MCP resource URI must
+# keep using the API origin.
+LUMIBASE_STUDIO_URL = "https://studio.lumibase.dev"
+# Sender for all mail. Its domain must be onboarded to Cloudflare Email Sending
+# (`wrangler email sending enable mail.lumibase.dev`); see the EMAIL binding below.
+LUMIBASE_MAIL_FROM = "no-reply@mail.lumibase.dev"
 # ─── Custom domains / Cloudflare for SaaS (routes/domains.ts) ─────────────────
 # Free subdomains and operator-owned custom domains both resolve via the
 # tenant middleware (Host header → KV `site-host:<fqdn>`). The zone id below
@@ -429,6 +467,10 @@ class_name = "SiteRoom"
 name = "PAGEVIEW_COUNTER"
 class_name = "PageviewCounter"
 
+[[env.production.durable_objects.bindings]]
+name = "MEMBERSHIP_FILTER"
+class_name = "MembershipFilter"
+
 [[env.production.migrations]]
 tag = "v1"
 new_sqlite_classes = ["SiteRoom"]
@@ -436,6 +478,10 @@ new_sqlite_classes = ["SiteRoom"]
 [[env.production.migrations]]
 tag = "v2"
 new_sqlite_classes = ["PageviewCounter"]
+
+[[env.production.migrations]]
+tag = "v3"
+new_sqlite_classes = ["MembershipFilter"]
 
 [[env.production.hyperdrive]]
 binding = "HYPERDRIVE"
@@ -527,6 +573,11 @@ max_batch_timeout = 1
 max_retries = 2
 dead_letter_queue = "lumibase-encryption-envelope-migration-production-dlq"
 
+# Cloudflare Email Sending (services/email/transport.ts). Without this binding
+# the Worker falls back to MailChannels, which refuses unauthenticated sends.
+[[env.production.send_email]]
+name = "EMAIL"
+
 [env.production.triggers]
 crons = ["0 * * * *", "*/5 * * * *", "* * * * *"]
 
@@ -536,6 +587,8 @@ crons = ["0 * * * *", "*/5 * * * *", "* * * * *"]
 name = "lumibase-cms-dev"
 
 [env.dev.vars]
+# Release-flag audience (#897): a manifest issued for this channel names it.
+LUMIBASE_INSTANCE_ID = "lumibase-dev"
 LUMIBASE_RUNTIME = "cloudflare"
 LUMIBASE_ENV = "staging"
 LUMIBASE_VERSION = "unknown"
@@ -573,6 +626,10 @@ class_name = "SiteRoom"
 name = "PAGEVIEW_COUNTER"
 class_name = "PageviewCounter"
 
+[[env.dev.durable_objects.bindings]]
+name = "MEMBERSHIP_FILTER"
+class_name = "MembershipFilter"
+
 [[env.dev.migrations]]
 tag = "v1"
 new_sqlite_classes = ["SiteRoom"]
@@ -580,6 +637,10 @@ new_sqlite_classes = ["SiteRoom"]
 [[env.dev.migrations]]
 tag = "v2"
 new_sqlite_classes = ["PageviewCounter"]
+
+[[env.dev.migrations]]
+tag = "v3"
+new_sqlite_classes = ["MembershipFilter"]
 
 
 [[env.dev.queues.producers]]
@@ -659,6 +720,8 @@ crons = []
 name = "lumibase-cms-demo"
 
 [env.demo.vars]
+# Release-flag audience (#897): a manifest issued for this channel names it.
+LUMIBASE_INSTANCE_ID = "lumibase-demo"
 LUMIBASE_RUNTIME = "cloudflare"
 LUMIBASE_ENV = "staging"
 LUMIBASE_VERSION = "unknown"
@@ -696,6 +759,10 @@ class_name = "SiteRoom"
 name = "PAGEVIEW_COUNTER"
 class_name = "PageviewCounter"
 
+[[env.demo.durable_objects.bindings]]
+name = "MEMBERSHIP_FILTER"
+class_name = "MembershipFilter"
+
 [[env.demo.migrations]]
 tag = "v1"
 new_sqlite_classes = ["SiteRoom"]
@@ -703,6 +770,10 @@ new_sqlite_classes = ["SiteRoom"]
 [[env.demo.migrations]]
 tag = "v2"
 new_sqlite_classes = ["PageviewCounter"]
+
+[[env.demo.migrations]]
+tag = "v3"
+new_sqlite_classes = ["MembershipFilter"]
 
 
 [[env.demo.queues.producers]]

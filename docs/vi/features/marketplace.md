@@ -1,11 +1,11 @@
 ---
-version: 4
-lastUpdated: 2026-11-16T15:30:00.700Z
+version: 6
+lastUpdated: 2026-12-10T16:45:56.044Z
 sourceLang: vi
-contentHash: 291ea9be1c38e004
-codeVerified: 2026-11-16T15:30:00.700Z
-codeVerifiedHash: 291ea9be1c38e004
-codeVerifiedClaims: 32
+contentHash: 9422f08b9b7aa88f
+codeVerified: 2026-12-10T16:45:56.044Z
+codeVerifiedHash: 9422f08b9b7aa88f
+codeVerifiedClaims: 34
 ---
 
 # Marketplace cho Extensions
@@ -19,7 +19,7 @@ LumiBase Marketplace cho phép publish và install extension đã được **ký
 | Column | Mục đích |
 |--------|----------|
 | `signature` | Detached signature (base64) trên SHA-256 của bundle |
-| `signatureAlg` | Algorithm: `ed25519` hoặc `rsa-pss-sha256` |
+| `signatureAlg` | Algorithm: `ed25519`, `ed25519+ml-dsa-65` (lai, xem [Hybrid signatures](#hybrid-signatures-post-quantum)) hoặc `rsa-pss-sha256` (được nhận diện nhưng verify luôn trả `unsupported-alg`) |
 | `publisherKeyId` | Key ID dùng để sign — lookup vào registry |
 | `publisher` | Tên organization/author |
 | `marketplaceSlug` | Slug để build public detail URL |
@@ -57,6 +57,19 @@ Env map được parse lại mỗi lần resolve key, không cache lâu dài (c�
 Ngoài env, key còn được đăng ký trong bảng `lumibase_publisher_keys` (`keyId` duy nhất, `publicKeyPem`, `publisher`, `official`, `revoked`). Khi resolve một `publisherKeyId`, dòng trong DB được ưu tiên hơn env, nên một env var bị sửa không thể đánh dấu key là official hay gỡ revoke cho nó. Key chỉ có trong env luôn được coi là third-party (`official: false`, `revoked: false`); key đã revoke luôn verify thất bại. Key official của LumiBase được seed vào bảng này lúc setup.
 
 Implementation: `apps/cms/src/services/extension-verifier.ts`.
+
+### Hybrid signatures (post-quantum)
+
+Một publisher key có thể là **key lai** (ADR-017): `publicKeyPem` chứa hai block `PUBLIC KEY` trong cùng một chuỗi, một Ed25519 và một ML-DSA-65 (FIPS 204). Bundle ký bằng key lai mang `signatureAlg` là `ed25519+ml-dsa-65` và `signature` có dạng `<base64 Ed25519>.<base64 ML-DSA-65>`; cả hai nửa đều ký trên bytes thô của bundle và bundle chỉ verify khi **cả hai** đều đúng.
+
+```bash
+lumibase-ext keygen --key-id vendor-acme-2027-01 --hybrid
+lumibase-ext sign --bundle ./dist/index.mjs --key ./keys/vendor-acme-2027-01.key.pem --key-id vendor-acme-2027-01
+```
+
+`sign` tự chọn thuật toán theo file key. Thuật toán phải khớp với key: key lai chỉ verify chữ ký `ed25519+ml-dsa-65`, và key chỉ có Ed25519 chỉ verify `ed25519` — lệch nhau trả `unsupported-alg`. Nhờ vậy không thể cắt nửa ML-DSA-65 rồi gắn lại nhãn `ed25519`. Chuyển một publisher sang chữ ký lai nghĩa là đăng ký một `keyId` mới và ký lại bundle; key Ed25519 cũ vẫn dùng được cho tới khi bị revoke.
+
+Chữ ký lai dài khoảng 4,5 nghìn ký tự base64 và key công khai lai khoảng 2,8 nghìn; cả hai vẫn nằm trong các cột text hiện có. Implementation: `packages/contracts/src/extensions/hybrid.ts`.
 
 ## API endpoints
 

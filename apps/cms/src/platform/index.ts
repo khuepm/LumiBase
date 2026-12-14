@@ -7,7 +7,9 @@
  * `@lumibase/contracts/platform`.
  */
 export { isPlatformSeamRegistered, platform, registerPlatformSeams, resetPlatformSeamsForTests } from './registry';
-export { defaultEntitlementResolver, defaultUsageEmitter, unlimitedSnapshot } from './defaults';
+export { defaultDatabaseResolver, defaultEntitlementResolver, defaultUsageEmitter, unlimitedSnapshot } from './defaults';
+export { attachSiteDatabases, backgroundSiteDb, jobDbFor } from './database';
+export type { SiteDbResolver } from './database';
 export { backgroundUsageSource, recordUsage, runInUsageScope, runWithUsageScope, usageEnabled } from './usage';
 export type { UsageInput, UsageScopeSource } from './usage';
 export {

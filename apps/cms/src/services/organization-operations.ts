@@ -1,7 +1,7 @@
 import type { AuthPrincipal } from '../env';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { apiKeys, organizationMembers, organizations, sites, users, type Database } from '@lumibase/database';
+import { DEFAULT_IDENTITY_POOL_ID, apiKeys, organizationMembers, organizations, sites, users, type Database } from '@lumibase/database';
 import { canOrg, classifyTokenPrefix, OrgKeyCreateSchema, OrgMemberUpsertSchema,
   OrgSiteCreateSchema, OrgSiteTransferSchema, type OrgAction, type OrgRole } from '@lumibase/contracts';
 import { createPlaintextToken } from './api-key-token';
@@ -110,7 +110,10 @@ export async function executeOrganizationMutation(
   if (operation === 'invite_org_member') {
     const input = parse(OrgMemberUpsertSchema, args);
     // #794: identity-aware lookup (case-insensitive; alias-aware under `root` mode).
-    const lookup = input.userId ? eq(users.id, input.userId) : (await emailLookup(db, input.email ?? '')).where;
+    // Organization members are staff: default identity pool (#1202).
+    const lookup = input.userId
+      ? and(eq(users.id, input.userId), eq(users.poolId, DEFAULT_IDENTITY_POOL_ID))
+      : (await emailLookup(db, input.email ?? '', DEFAULT_IDENTITY_POOL_ID)).where;
     const [user] = await db.select({ id: users.id }).from(users).where(lookup).limit(1);
     let userId = user?.id;
     let createdHere = false;

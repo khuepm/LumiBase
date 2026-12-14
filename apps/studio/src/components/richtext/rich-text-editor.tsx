@@ -5,6 +5,10 @@ import { TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { Subscript } from '@tiptap/extension-subscript';
 import { Superscript } from '@tiptap/extension-superscript';
 import { Placeholder } from '@tiptap/extensions';
+import Collaboration from '@tiptap/extension-collaboration';
+import CollaborationCaret from '@tiptap/extension-collaboration-caret';
+import type * as Y from 'yjs';
+import type { Awareness } from 'y-protocols/awareness';
 import {
   Asterisk,
   AtSign,
@@ -75,6 +79,19 @@ export interface RichTextEditorProps {
   /** Content locale, for `lang` / `dir`. */
   locale?: string;
   dir?: 'ltr' | 'rtl' | 'auto';
+  /**
+   * Field co-editing (#854): bind the editor to a shared Yjs document instead
+   * of `value`. The document is the source of truth; `onChange` still reports
+   * each state so the form can show and validate it. Undo/redo then only
+   * undoes this editor's own changes.
+   */
+  collaboration?: RichTextCollaboration;
+}
+
+export interface RichTextCollaboration {
+  readonly ydoc: Y.Doc;
+  readonly awareness: Awareness;
+  readonly user: { name: string; color: string };
 }
 
 type Panel = null | 'link' | 'ref' | 'markdown-import' | 'markdown-export';
@@ -97,11 +114,13 @@ const MARK_BUTTONS: Array<{ mark: RichTextMark; label: string; icon: ReactNode; 
 ];
 
 /** Build the TipTap extension list for a field's allowed features. */
-export function buildExtensions(options: RichTextFieldOptions) {
+export function buildExtensions(options: RichTextFieldOptions, collaboration?: RichTextCollaboration) {
   const f = resolveFeatures(options);
   const levels = f.headingLevels.length ? [...f.headingLevels] : undefined;
   return [
     StarterKit.configure({
+      // Collaboration brings its own per-user undo history.
+      ...(collaboration ? { undoRedo: false } : {}),
       heading: levels ? { levels } : false,
       bold: f.marks.has('bold') ? {} : false,
       italic: f.marks.has('italic') ? {} : false,
@@ -135,6 +154,13 @@ export function buildExtensions(options: RichTextFieldOptions) {
     LbFootnote,
     LbCustom,
     Placeholder.configure({ placeholder: options.placeholder ?? 'Write, or type / for blocks…' }),
+    ...(collaboration
+      ? [
+          // `field: 'default'` = COEDIT_FRAGMENT, the fragment the CMS seeds and projects.
+          Collaboration.configure({ document: collaboration.ydoc, field: 'default' }),
+          CollaborationCaret.configure({ provider: { awareness: collaboration.awareness }, user: collaboration.user }),
+        ]
+      : []),
   ];
 }
 
@@ -214,11 +240,11 @@ function focusFirstToolbarButton(el: HTMLDivElement | null) {
   el?.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus();
 }
 
-export default function RichTextEditor({ value, onChange, options = {}, disabled, label, locale, dir = 'auto' }: RichTextEditorProps) {
+export default function RichTextEditor({ value, onChange, options = {}, disabled, label, locale, dir = 'auto', collaboration }: RichTextEditorProps) {
   const features = useMemo(() => resolveFeatures(options), [options]);
   // Extensions are fixed for the editor's lifetime; options rarely change while editing.
   const optionsKey = JSON.stringify(options);
-  const extensions = useMemo(() => buildExtensions(options), [optionsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const extensions = useMemo(() => buildExtensions(options, collaboration), [optionsKey, collaboration]); // eslint-disable-line react-hooks/exhaustive-deps
   const plugins = useRichTextPlugins();
   const customBlocks = useMemo(() => customBlocksFor(plugins, options.customBlocks), [plugins, options.customBlocks]);
   const openPicker = useMediaPicker();
@@ -271,7 +297,8 @@ export default function RichTextEditor({ value, onChange, options = {}, disabled
   const editor = useEditor(
     {
       extensions,
-      content: richTextToEditorJson(value ?? null),
+      // A co-edited field takes its content from the shared document.
+      ...(collaboration ? {} : { content: richTextToEditorJson(value ?? null) }),
       editable: !disabled,
       immediatelyRender: true,
       shouldRerenderOnTransaction: false,
@@ -341,12 +368,12 @@ export default function RichTextEditor({ value, onChange, options = {}, disabled
 
   // An outside change (locale switch, raw JSON edit, reload) replaces the content.
   useEffect(() => {
-    if (!editor) return;
+    if (!editor || collaboration) return;
     const key = JSON.stringify(value ?? null);
     if (key === lastEmitted.current) return;
     lastEmitted.current = key;
     editor.commands.setContent(richTextToEditorJson(value ?? null), { emitUpdate: false });
-  }, [editor, value]);
+  }, [editor, value, collaboration]);
 
   useEffect(() => {
     editor?.setEditable(!disabled);

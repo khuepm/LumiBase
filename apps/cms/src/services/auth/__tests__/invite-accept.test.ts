@@ -12,6 +12,13 @@ describe('invite accept token', () => {
     expect(await verifyInviteAcceptToken(token, SECRET)).toEqual({ userId: 'u1', siteId: 's1' });
   });
 
+  it('carries the beyond-site marker only when minted with it', async () => {
+    const wide = await signInviteAcceptToken({ userId: 'u1', siteId: 's1', beyondSite: true }, SECRET);
+    expect(await verifyInviteAcceptToken(wide, SECRET)).toEqual({ userId: 'u1', siteId: 's1', beyondSite: true });
+    const narrow = await signInviteAcceptToken({ userId: 'u1', siteId: 's1', beyondSite: false }, SECRET);
+    expect(await verifyInviteAcceptToken(narrow, SECRET)).toEqual({ userId: 'u1', siteId: 's1' });
+  });
+
   it('rejects another secret, another audience and garbage', async () => {
     const token = await signInviteAcceptToken({ userId: 'u1', siteId: 's1' }, SECRET);
     expect(await verifyInviteAcceptToken(token, 'other-secret')).toBeNull();

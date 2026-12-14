@@ -100,7 +100,7 @@ describe('Cloudflare agent queue entrypoint (B10)', () => {
     // The export is the dispatcher (B118); it routes agent-runs batches here.
     expect(entry).toContain('queue: processCloudflareQueue');
     expect(entry).toContain("controller.cron === '* * * * *'");
-    expect(entry).toContain('sweepStaleRuns({ db })');
+    expect(entry).toContain('sweepStaleRuns({ db: pass.db, scope: pass.scope })');
     const config = readFileSync(resolve(root, 'wrangler.toml'), 'utf8');
     for (const name of ['local', 'staging', 'production', 'dev', 'demo']) {
       const prefix = name === 'local' ? '' : `env.${name}.`;

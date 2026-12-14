@@ -1,6 +1,6 @@
 {
   "name": "@lumibase/visual-editing",
-  "version": "2.3.1",
+  "version": "2.5.0",
   "description": "Click-to-edit overlay and origin-validated postMessage bridge between a LumiBase Studio preview pane and your frontend.",
   "license": "Apache-2.0",
   "type": "module",
@@ -45,13 +45,13 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "esbuild": "^0.28.2",
     "fast-check": "^4.11.0",
     "jsdom": "^31.0.1",
     "tsup": "^9.0.0",
     "typescript": "^5.6.2",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "files": [
     "dist"

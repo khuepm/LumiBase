@@ -1,7 +1,8 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { eq } from 'drizzle-orm';
-import { collections, fields, sites, type Database } from '@lumibase/database';
+import { and, eq } from 'drizzle-orm';
+import { collections, fields, settings, sites, type Database } from '@lumibase/database';
+import { ENVIRONMENT_MARKER_KEY } from '../environments/isolation';
 import { ConfigExportService } from '../config-export-service';
 import { ConfigImportService } from '../config-import-service';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
@@ -86,5 +87,51 @@ describe.skipIf(!hasDbIntegrationUrl)('ConfigImportService — DB integration', 
     expect(result.valid).toBe(true);
     const after = await new ConfigExportService({ db, siteId: SITE }).export();
     expect(after.fields.find((f) => f.field === 'title')).toBeUndefined();
+  });
+
+  // #853 security hardening: config import is a settings writer like any other.
+  // It never writes or deletes a platform-owned key (the environment marker)
+  // and never raises a platform limit, in any mode.
+  const marker = async () =>
+    (await db.select().from(settings).where(and(eq(settings.siteId, SITE), eq(settings.key, ENVIRONMENT_MARKER_KEY))))[0];
+  const manifestWith = (extra: Array<{ key: string; value: unknown; scope?: string }>) => ({
+    version: 'lumibase.config@v1',
+    collections: [{ name: 'articles', label: 'Articles' }],
+    fields: [{ collection: 'articles', field: 'title', type: 'string', interface: 'input' }],
+    relations: [],
+    webhooks: [],
+    settings: extra,
+  });
+
+  it('replace-all never deletes the environment marker', async () => {
+    await db.insert(settings).values({ siteId: SITE, key: ENVIRONMENT_MARKER_KEY, value: { originSiteId: 'site_origin', key: 'staging' }, scope: 'system' });
+    const result = await new ConfigImportService({ db, siteId: SITE }).apply(manifestWith([]), 'replace-all', { allowDestructive: true });
+    expect(result.valid).toBe(true);
+    expect((await marker())?.value).toEqual({ originSiteId: 'site_origin', key: 'staging' });
+  });
+
+  it('never forges or rewrites the marker, nor raises a platform limit; ordinary settings still import', async () => {
+    const service = new ConfigImportService({ db, siteId: SITE });
+    const first = await service.apply(
+      manifestWith([
+        { key: ENVIRONMENT_MARKER_KEY, value: { originSiteId: 'forged' }, scope: 'site' },
+        { key: 'environments.maxPerSite', value: { value: 100_000 }, scope: 'site' },
+        { key: 'site.theme', value: { color: 'green' }, scope: 'site' },
+      ]),
+      'merge',
+    );
+    expect(first.valid).toBe(true);
+    expect(first.warnings?.map((w) => [w.code, w.key])).toEqual([
+      ['SETTING_RESERVED', ENVIRONMENT_MARKER_KEY],
+      ['SETTING_LIMIT_EXCEEDS_PLATFORM', 'environments.maxPerSite'],
+    ]);
+    expect(await marker()).toBeUndefined();
+    const keys = (await db.select({ key: settings.key }).from(settings).where(eq(settings.siteId, SITE))).map((r) => r.key);
+    expect(keys).toContain('site.theme');
+    expect(keys).not.toContain('environments.maxPerSite');
+
+    await db.insert(settings).values({ siteId: SITE, key: ENVIRONMENT_MARKER_KEY, value: { originSiteId: 'site_origin' }, scope: 'system' });
+    await service.apply(manifestWith([{ key: ENVIRONMENT_MARKER_KEY, value: { originSiteId: 'rewritten' }, scope: 'site' }, { key: 'site.theme', value: { color: 'green' }, scope: 'site' }]), 'merge');
+    expect((await marker())?.value).toEqual({ originSiteId: 'site_origin' });
   });
 });

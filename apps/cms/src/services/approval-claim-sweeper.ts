@@ -1,5 +1,6 @@
 import { activity, agentApprovals, type Database } from '@lumibase/database';
 import { and, asc, eq, lt } from 'drizzle-orm';
+import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 
 /**
  * Releases approval claims abandoned by a dead process (#453).
@@ -59,6 +60,8 @@ const SWEEP_BATCH_SIZE = 100;
 
 export interface ApprovalClaimSweepDeps {
   db: Database;
+  /** Sites this pass may touch (#1110); `undefined` = every site. */
+  scope?: SiteScope;
 }
 
 export interface QuarantinedClaim {
@@ -92,7 +95,13 @@ export async function sweepStaleApprovalClaims(
       decidedBy: agentApprovals.decidedBy,
     })
     .from(agentApprovals)
-    .where(and(eq(agentApprovals.status, 'deciding'), lt(agentApprovals.decidedAt, deadline)))
+    .where(
+      and(
+        eq(agentApprovals.status, 'deciding'),
+        lt(agentApprovals.decidedAt, deadline),
+        siteScopeWhere(agentApprovals.siteId, deps.scope),
+      ),
+    )
     .orderBy(asc(agentApprovals.decidedAt))
     .limit(SWEEP_BATCH_SIZE);
 

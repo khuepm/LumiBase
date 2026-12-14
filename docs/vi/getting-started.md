@@ -1,13 +1,13 @@
 ---
-version: 10
-lastUpdated: 2026-11-15T18:05:23.927Z
+version: 11
+lastUpdated: 2026-12-04T05:51:18.747Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 7f3f8abe9f146aab
+sourceHash: 14bbb0e0c1a2accf
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T18:05:23.927Z
-codeVerifiedHash: 7f3f8abe9f146aab
+codeVerified: 2026-12-04T05:51:18.747Z
+codeVerifiedHash: 14bbb0e0c1a2accf
 codeVerifiedClaims: 8
 ---
 
@@ -43,7 +43,7 @@ hay `lumibase doctor`. Trường hợp duy nhất `-D` là đúng: một repo c�
 để chạy `lumibase types --check` trong CI và không bao giờ import client — ở đó
 CLI là công cụ build, không phải code chạy lúc runtime.
 
-> **Package:** [`create-lumibase`](../../packages/create-lumibase) ·
+> **Package:** [`create-lumibase`](https://github.com/khuepm/lumibase/tree/main/packages/create-lumibase) ·
 > **Published as:** `create-lumibase` trên npm ·
 > **Node:** `>= 22`
 
@@ -170,7 +170,7 @@ my-blog/
         └── migrate.ts       # migration runner
 ```
 
-Tài nguyên mẫu `posts` tuân theo [các quy tắc không thể thương lượng](../../CLAUDE.md)
+Tài nguyên mẫu `posts` tuân theo [các quy tắc không thể thương lượng](https://github.com/khuepm/lumibase/blob/main/CLAUDE.md)
 của dự án: ID dùng `nanoid()`, một cột `site_id` trên mọi bảng domain, bao bọc
 response trong `{ data }` / `{ errors }`, và xác thực request bằng Zod.
 

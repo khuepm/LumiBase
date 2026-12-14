@@ -28,18 +28,29 @@ const PUBLIC_AUTH_PATHS = new Set([
   '/api/v1/auth/verify-totp',
   '/api/v1/auth/passkey/options',
   '/api/v1/auth/passkey/verify',
+  // Frontend email codes and sign-in links (#145).
+  '/api/v1/auth/email-otp/send',
+  '/api/v1/auth/verify-email-otp',
+  '/api/v1/auth/otp/request',
+  '/api/v1/auth/otp/verify',
+  '/api/v1/auth/magic-link/request',
+  '/api/v1/auth/magic-link/verify',
 ]);
 
 export const STUDIO_ACCESS_PATH_PREFIXES = [
   '/api/v1/access',
+  '/api/v1/activitypub',
   '/api/v1/admin',
   '/api/v1/agent',
   '/api/v1/api-keys',
   '/api/v1/collections',
+  '/api/v1/comments',
   // Studio home dashboard layout (#691) — Studio-only surface.
   '/api/v1/dashboard',
   '/api/v1/domains',
   '/api/v1/extensions',
+  // Members admin (epic #672); the member-facing Portal is `/api/v1/portal`.
+  '/api/v1/members',
   // Admin switch for the live OpenAPI document (#745). Prefix-matched on
   // `/openapi/…` only — `/api/v1/openapi.json` is NOT under it, so the
   // document itself stays reachable by the realms the site allows.
@@ -213,7 +224,7 @@ async function resolveAccessBundle(
       siteId: c.get('siteId'),
       roleId: auth.roleId ?? null,
       user: { id: auth.userId ?? null, email: auth.email ?? null, roles: auth.roles ?? [], ...(auth.raw ?? {}) },
-      ip: c.get('ip') ?? c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
+      ip: c.get('ip') ?? null,
       headers: collectHeaders(c.req.raw.headers),
       apiKey: auth.apiKey ?? null,
     },

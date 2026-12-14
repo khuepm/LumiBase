@@ -1,0 +1,63 @@
+{
+  "onboarding": {
+    "stepOf": "Bước {{current}}/{{total}}",
+    "welcome": {
+      "title": "Chào mừng đến với LumiBase Studio",
+      "lead": "Ứng dụng này là trang quản trị cho LumiBase Content OS của bạn. Trước khi đăng nhập, hãy cho ứng dụng biết máy chủ LumiBase cần quản lý.",
+      "pointServer": "Kết nối tới máy chủ LumiBase của bạn — tự host hoặc cloud.",
+      "pointSignIn": "Đăng nhập bằng tài khoản quản trị trên máy chủ đó.",
+      "pointKeychain": "Phiên đăng nhập được lưu trong keychain của hệ điều hành trên thiết bị này.",
+      "start": "Bắt đầu"
+    },
+    "server": {
+      "title": "Kết nối tới máy chủ",
+      "lead": "Nhập địa chỉ LumiBase CMS của bạn (máy chủ API, không phải trang web Studio).",
+      "label": "URL máy chủ",
+      "placeholder": "https://cms.example.com",
+      "recent": "Máy chủ gần đây",
+      "forget": "Xoá {{url}} khỏi danh sách gần đây",
+      "submit": "Kiểm tra kết nối",
+      "checking": "Đang kiểm tra…",
+      "back": "Quay lại"
+    },
+    "admin": {
+      "title": "Đường dẫn quản trị (admin path)",
+      "lead": "Studio của máy chủ này chỉ truy cập được qua admin path riêng đã chọn khi setup, nên ứng dụng cần biết đường dẫn này một lần.",
+      "label": "Admin path",
+      "placeholder": "/lumi-7f3a9c",
+      "hint": "Dán URL quản trị đã lưu ở cuối bước setup, hoặc chỉ phần đường dẫn. Giá trị chỉ lưu trên thiết bị này và được đối chiếu với máy chủ sau khi bạn đăng nhập.",
+      "invalid": "Nhập admin path từ bước setup, ví dụ /lumi-7f3a9c (4–64 ký tự chữ thường, số hoặc dấu gạch ngang).",
+      "submit": "Tiếp tục"
+    },
+    "errors": {
+      "empty": "Hãy nhập URL máy chủ LumiBase.",
+      "invalid": "Địa chỉ này có vẻ không hợp lệ.",
+      "unsupportedScheme": "Chỉ hỗ trợ địa chỉ http:// và https://.",
+      "insecure": "{{url}} dùng http:// không mã hoá, mật khẩu và phiên đăng nhập sẽ bị gửi dạng văn bản thô. Hãy dùng https:// (http:// chỉ được phép với localhost).",
+      "offline": "Thiết bị đang mất mạng. Hãy kết nối mạng — ứng dụng sẽ tự kiểm tra lại {{url}} ngay khi có mạng.",
+      "unreachable": "Không kết nối được tới {{url}}. Kiểm tra lại địa chỉ và mạng. Nếu là máy chủ tự host, máy chủ cũng phải cho phép origin của ứng dụng này trong CORS_ALLOWED_ORIGINS:",
+      "timeout": "{{url}} không phản hồi kịp. Kiểm tra lại địa chỉ và mạng.",
+      "protected": "{{url}} nằm sau một lớp đăng nhập hoặc access gateway (HTTP {{status}}), nên ứng dụng không gọi thẳng được CMS. Hãy mở truy cập công khai cho /health và /api trên host đó, hoặc dùng địa chỉ API trực tiếp của máy chủ.",
+      "notLumibase": "{{url}} có phản hồi nhưng không phải LumiBase CMS. Nếu bạn nhập địa chỉ web của Studio, hãy dùng địa chỉ máy chủ API (ví dụ https://api.example.com).",
+      "serverError": "{{url}} là máy chủ LumiBase nhưng đang trả lỗi (HTTP {{status}}). Thử lại sau hoặc xem log của máy chủ."
+    },
+    "connected": {
+      "title": "Đã tìm thấy máy chủ",
+      "lead": "LumiBase đang chạy tại:",
+      "degraded": "Máy chủ báo trạng thái suy giảm (degraded). Một số tính năng có thể chưa dùng được cho tới khi máy chủ hồi phục.",
+      "continue": "Tiếp tục đăng nhập",
+      "change": "Dùng máy chủ khác",
+      "server": "Máy chủ",
+      "adminPath": "Admin path",
+      "needsSetup": "Máy chủ này chưa được setup. Trình hướng dẫn setup sẽ tạo tài khoản quản trị đầu tiên và chọn admin path.",
+      "startSetup": "Bắt đầu setup"
+    },
+    "copy": "Sao chép",
+    "copied": "Đã sao chép"
+  },
+  "switcher": {
+    "connectedTo": "Máy chủ: {{url}}",
+    "change": "Đổi máy chủ",
+    "offlineHint": "Không thể đổi máy chủ khi đang mất mạng, nên phiên đăng nhập được giữ nguyên."
+  }
+}

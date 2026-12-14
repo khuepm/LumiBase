@@ -4,6 +4,7 @@ import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq, isNotNull, lte } from 'drizzle-orm';
 import { FLOW_EVENTS_QUEUE, type FlowEventJob } from './flow-dispatch';
 import { queueAccepts } from './queue-routing';
+import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 
 /**
  * Scheduled flow runner (visual-flow-builder Req 2).
@@ -132,6 +133,8 @@ export function nextCronRun(expr: string, from: Date): Date | null {
 export interface FlowSchedulerDeps {
   db: Database;
   queue?: QueueProvider;
+  /** Sites this pass may touch (#1110); `undefined` = every site, as before. */
+  scope?: SiteScope;
 }
 
 /**
@@ -154,6 +157,7 @@ export async function runDueScheduledFlows(deps: FlowSchedulerDeps, now = new Da
         eq(flows.triggerType, 'schedule'),
         isNotNull(flows.nextRunAt),
         lte(flows.nextRunAt, now),
+        siteScopeWhere(flows.siteId, deps.scope),
       ),
     );
 

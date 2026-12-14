@@ -50,6 +50,12 @@ async function strictSeatHeldByAlias(db: Database, userId: string, siteId: strin
 }
 
 /** Project with a site-membership read on an authorization DB (explicit IDs). */
+/** The site's `administrator` system role id, as a scalar subquery. */
+export function siteAdministratorRoleExpression(siteId: string) {
+  return sql<string | null>`(SELECT r.id FROM lumibase_roles r
+    WHERE r.site_id = ${siteId} AND r.system_key = 'administrator' LIMIT 1)`;
+}
+
 export function organizationRoleExpression(userId: string, siteId: string) {
   return sql<OrgRole | null>`(SELECT om.role FROM lumibase_organization_members om
     JOIN lumibase_sites os ON os.organization_id = om.organization_id

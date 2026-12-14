@@ -1,13 +1,13 @@
 ---
 title: Caching
 description: Edge HTTP cache, application CacheProvider, and cache-penetration defences
-version: 13
-lastUpdated: 2026-11-29T15:16:57.597Z
+version: 15
+lastUpdated: 2026-12-12T19:06:15.684Z
 sourceLang: en
-contentHash: cd9f5d1442479d09
-codeVerified: 2026-11-29T15:16:57.597Z
-codeVerifiedHash: cd9f5d1442479d09
-codeVerifiedClaims: 18
+contentHash: 8cba38fa1fe623f9
+codeVerified: 2026-12-12T19:06:15.684Z
+codeVerifiedHash: 8cba38fa1fe623f9
+codeVerifiedClaims: 24
 ---
 
 # Caching
@@ -125,13 +125,9 @@ Three defences are stacked on public read paths (`GET /api/v1/deliver/*`, schema
 
 ### Why not a Bloom filter?
 
-Deferred for P0/P1:
+Not used for cache penetration. Junk URLs are answered by tombstones, whose memory stays small under the IP rate limit and the 30s TTL, and content changes far more often than a filter could be rebuilt.
 
-- Dual-runtime: RedisBloom has no Cloudflare KV equivalent; a KV bitmap would be read-modify-write and eventually consistent (~60s), which can produce correctness bugs (false “absent” for a just-created resource).
-- Deletes force a full filter rebuild (standard Bloom filters cannot remove members).
-- With the IP rate limit and 30s TTL, per-IP live tombstone memory is small.
-
-**Re-open when:** measured tombstone memory exceeds 5% of Redis `maxmemory`, or a Docker-only deployment drops the KV constraint, or a lookup set exceeds ~10⁷ keys.
+One lookup does use it: bulk account checks over very large sites. See [Account filter](#account-filter).
 
 ### Observability
 
@@ -170,3 +166,36 @@ Cache penetration keys follow the same shared-vs-isolated split as the rest of t
 All six network model adapters share a 20-second upstream deadline through response-body consumption. Caller cancellation and shorter decision deadlines still apply. Ordinary chat sends one request. An upstream outage returns a failure without switching providers or executing a tool. Explicit echo configuration and missing-credential fallback retain the normal harness authorization checks. Generation skills require a configured provider.
 
 Run `pnpm -F @lumibase/cms bench:model-routing` to measure local serialization, parsing and fallback overhead with synthetic provider responses. The workload emits p50/p95/p99, attempt/error counts, synthetic usage and estimated USD from explicit fixture prices. Each scenario must stay below 100 ms local p95, send exactly one upstream attempt per configured-provider request, and send zero for echo. Use `apps/cms/eval/permission-cache/bench.ts` against disposable PostgreSQL for separate cache-hit/miss capability-resolution measurements. These baselines describe local overhead and test prices. Production provider latency and invoices require independent measurements.
+
+## Account filter
+
+`POST /api/v1/admin/account-existence/check` answers which of up to 1000 email addresses belong to a member of the active site. With `LUMIBASE_ACCOUNT_FILTER=true`, each site keeps a Bloom filter of its members' canonical addresses (`users.email_canonical`):
+
+- A filter miss means the address is not a member, and no account query runs for it.
+- A filter hit means "maybe". All hits of a request are confirmed in one database query, so a false positive costs a lookup and never a wrong answer.
+
+This saves work only when most checked addresses are **not** members, such as screening an import list. If most of them exist, leave it off: the indexed query alone does the same work.
+
+| Runtime | Where the bits live | Requirement |
+|---------|---------------------|-------------|
+| Docker | Redis `BF.*` commands | Redis 8 or Redis Stack. On plain Redis 7, which the bundled Compose file runs, the filter reports itself unavailable and the database answers |
+| Cloudflare | `MembershipFilter` Durable Object, 16 MiB of bits per object, split across objects beyond that | The `MEMBERSHIP_FILTER` binding. Addresses are hashed in the Worker; the object never receives them |
+
+**When the filter is not used.** The database answers every address when the feature is off, the backend is missing or failing, no filter is built yet, the instance's email identity mode changed since the build, or the hourly sweep has not synced the filter for 3 hours. `meta.source` in the response says which path answered.
+
+**How it stays current.** Requests that add a member or change an address update the filter after the database commit. An hourly sweep (`sweepAccountFilters`; minute 37 on Docker, the hourly Cron Trigger on Workers) adds anything that was missed, and rebuilds the filter when it is missing, older than `LUMIBASE_ACCOUNT_FILTER_REBUILD_HOURS`, or too full. A rebuild fills a new filter beside the live one, writes new members to both, then swaps. If an update fails, for example during a Redis outage, that member can read as absent until the next sweep, so treat the result as a screening aid. Account creation is still guarded by the unique indexes.
+
+**Deleted accounts and removed members.** They read as absent at once, because every hit is confirmed in the database. A Bloom filter cannot drop a single address, so theirs stay in it, costing a lookup when checked, until the next rebuild leaves them out.
+
+**Sizing.** A filter is sized for twice the site's membership at build time, up to `LUMIBASE_ACCOUNT_FILTER_CAPACITY`. At 1% it needs about 9.6 bits per member: 10 million members take about 12 MB. Measured at 10 million members with a 1% target: 1.01% false positives on the Durable Object adapter and 0.50% on Redis 8, with no false negatives.
+
+Environments without Cron Triggers (`dev` and `demo` in `wrangler.toml`) never build a filter, so the database answers there.
+
+| Metric | Meaning |
+|--------|---------|
+| `lumibase_account_filter_checks_total` | Addresses checked, by `result`: `miss` (no account query), `hit` (confirmed), `false_positive` (refuted by the database), `fallback` (no usable filter) |
+| `lumibase_account_filter_write_failures_total` | Updates that failed and wait for the sweep |
+| `lumibase_account_filter_fill_ratio_max` | Fullest filter at the last sweep. Above 0.5 the error rate exceeds its target; raise the capacity |
+| `lumibase_account_filter_oldest_build_timestamp_seconds` | Build time of the oldest filter |
+
+A high share of `hit` means most checked accounts exist and the filter is not earning its memory.

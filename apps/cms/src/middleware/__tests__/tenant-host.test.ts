@@ -1,8 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { CacheProvider } from '@lumibase/runtime';
 import type { AppEnv } from '../../env';
-import { withTenant } from '../tenant';
+
+const lookup = vi.hoisted(() => ({ fn: vi.fn(async (_db: unknown, _host: string): Promise<string | null> => null) }));
+vi.mock('../../services/domains/host-lookup', () => ({
+  lookupActiveDomainSite: (db: unknown, host: string) => lookup.fn(db, host),
+}));
+vi.mock('../db', () => ({ systemDbFor: () => ({}) }));
+
+const { withTenant } = await import('../tenant');
 
 /** Minimal in-memory CacheProvider for the tenant lookup. */
 function makeCache(seed: Record<string, string> = {}): CacheProvider {
@@ -28,11 +35,15 @@ function makeCache(seed: Record<string, string> = {}): CacheProvider {
   };
 }
 
-function buildApp(cache: CacheProvider): Hono<AppEnv> {
+function buildApp(cache: CacheProvider, opts: { ip?: string; blocked?: boolean } = {}): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
     // Stub the runtime so `c.get('runtime').cache` resolves.
-    c.set('runtime', { cache } as AppEnv['Variables']['runtime']);
+    const rateLimiter = {
+      consume: async () => ({ allowed: !opts.blocked, remaining: 0, resetAt: Math.ceil(Date.now() / 1000) + 60 }),
+    };
+    c.set('runtime', { cache, rateLimiter } as unknown as AppEnv['Variables']['runtime']);
+    if (opts.ip) c.set('ip', opts.ip);
     await next();
   });
   app.use('*', withTenant());
@@ -41,6 +52,38 @@ function buildApp(cache: CacheProvider): Hono<AppEnv> {
 }
 
 describe('withTenant — host resolution', () => {
+  beforeEach(() => {
+    lookup.fn.mockReset();
+    lookup.fn.mockResolvedValue(null);
+  });
+
+  it('never routes a platform host, even with a cached mapping or a domain row', async () => {
+    lookup.fn.mockResolvedValue('site-thief');
+    const app = buildApp(makeCache({ 'site-host:api.lumibase.dev': 'site-thief' }));
+    const res = await app.request('/api/v1/ping', { headers: { host: 'api.lumibase.dev' } }, { LUMIBASE_DEV_AUTH: 'false' });
+    expect(res.status).toBe(400);
+    expect(lookup.fn).not.toHaveBeenCalled();
+  });
+
+  it('refills a missing mapping from site_domains', async () => {
+    lookup.fn.mockResolvedValue('site-wordai');
+    const res = await buildApp(makeCache()).request('/api/v1/ping', { headers: { host: 'wordai.lumibase.dev' } });
+    expect(await res.json()).toEqual({ siteId: 'site-wordai' });
+  });
+
+  it('skips the database lookup once the client IP spent its budget', async () => {
+    lookup.fn.mockResolvedValue('site-wordai');
+    const app = buildApp(makeCache(), { ip: '203.0.113.9', blocked: true });
+    const res = await app.request('/api/v1/ping', { headers: { host: 'wordai.lumibase.dev' } }, { LUMIBASE_DEV_AUTH: 'false' });
+    expect(res.status).toBe(400);
+    expect(lookup.fn).not.toHaveBeenCalled();
+  });
+
+  it('does not look up a Host value that is not a hostname', async () => {
+    await buildApp(makeCache()).request('/api/v1/ping', { headers: { host: 'x_y' } }, { LUMIBASE_DEV_AUTH: 'false' });
+    expect(lookup.fn).not.toHaveBeenCalled();
+  });
+
   it('resolves a custom domain via the site-host KV mapping', async () => {
     const app = buildApp(makeCache({ 'site-host:cms.acme.com': 'site-acme' }));
     const res = await app.request('/api/v1/ping', { headers: { host: 'cms.acme.com' } });

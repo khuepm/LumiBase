@@ -1,8 +1,11 @@
 ---
-version: 1
-lastUpdated: 2026-06-23T09:48:37.000Z
+version: 2
+lastUpdated: 2026-12-04T05:51:16.770Z
 sourceLang: vi
-contentHash: 576e46902420aee8
+contentHash: 146b5766392a329f
+codeVerified: 2026-12-04T05:51:16.770Z
+codeVerifiedHash: 146b5766392a329f
+codeVerifiedClaims: 4
 ---
 
 # LumiBase AI-Native Vision — Tái định nghĩa CMS cho kỷ nguyên AI
@@ -235,7 +238,7 @@ Bất biến kế thừa nguyên vẹn từ harness hiện tại (không thươn
 - ✅ Flows engine (trigger webhook/event/schedule/manual) — nền cho reconciler.
 - ✅ Artifact-first app generation MVP + evaluation gates.
 
-Đã đóng các khoảng cách (Content OS spec — xem [`.kiro/specs/content-os/tasks.md`](../../.kiro/specs/content-os/tasks.md)):
+Đã đóng các khoảng cách (Content OS spec — xem [`.kiro/specs/content-os/tasks.md`](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/content-os/tasks.md)):
 
 - ✅ 5 core skills nối LLM thật, lỗi provider trả lỗi tường minh (không fallback stub).
 - ✅ SLO/desired-state: `content_intents` + drift detection + reconciliation loop trên Flows.
@@ -253,7 +256,7 @@ Rollout: bốn flag per site `contentOs.reconciler / vetoWindow / agentReview / 
 
 ## 8. Lộ trình 5 phase
 
-> **Spec triển khai chi tiết** (requirements EARS, design, task checklist): [`.kiro/specs/content-os/`](../../.kiro/specs/content-os/requirements.md)
+> **Spec triển khai chi tiết** (requirements EARS, design, task checklist): [`.kiro/specs/content-os/`](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/content-os/requirements.md)
 
 Mỗi phase ship được độc lập, phase sau xây trên phase trước. Quy ước nhãn theo [roadmap/tasks.md](./roadmap/tasks.md).
 

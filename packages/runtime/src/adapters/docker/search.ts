@@ -29,6 +29,9 @@ export class MeiliSearchProvider implements SearchProvider {
       limit: options?.limit ?? 20,
       offset: options?.offset ?? 0,
       attributesToRetrieve: options?.attributesToRetrieve,
+      ...(options?.vector ? { vector: options.vector } : {}),
+      ...(options?.hybrid ? { hybrid: options.hybrid } : {}),
+      ...(options?.showRankingScore ? { showRankingScore: true } : {}),
     });
     return {
       hits: result.hits as T[],
@@ -49,6 +52,6 @@ export class MeiliSearchProvider implements SearchProvider {
 
   async configureIndex(collection: string, settings: SearchIndexSettings): Promise<void> {
     const index = this.client.index(collection);
-    await index.updateSettings(settings);
+    await index.updateSettings(settings as Parameters<typeof index.updateSettings>[0]);
   }
 }

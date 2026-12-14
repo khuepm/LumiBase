@@ -66,7 +66,9 @@ const cache = new MemoryCacheProvider();
 function buildApp(auth?: { userId: string; email: string }, siteId = 'site_a') {
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
-    c.set('db', {} as Database);
+    // Only the identity-pool reads (#1202) reach the db here: a site with no
+    // pool and an account in the default pool.
+    c.set('db', { select: () => ({ from: () => ({ where: () => ({ limit: async () => [] }) }) }) } as unknown as Database);
     c.set('siteId', siteId);
     c.set('runtime', { cache, keys: {} } as never);
     if (auth) c.set('auth', { ...auth, roles: ['role_subscriber'], raw: {} } as never);

@@ -1,4 +1,4 @@
-import { scimTokens, users, userSites } from '@lumibase/database';
+import { DEFAULT_IDENTITY_POOL_ID, scimTokens, users, userSites } from '@lumibase/database';
 import { and, eq, isNull, or } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
@@ -53,7 +53,8 @@ async function requireScimTokenAdmin(c: Context<AppEnv>): Promise<Response | nul
 
   const predicates = [];
   if (userId) predicates.push(eq(users.id, userId));
-  if (externalId) predicates.push(eq(users.externalId, externalId));
+  // Staff principals by external id live in the default identity pool (#1202).
+  if (externalId) predicates.push(and(eq(users.externalId, externalId), eq(users.poolId, DEFAULT_IDENTITY_POOL_ID)));
 
   const [membership] = await c
     .get('db')

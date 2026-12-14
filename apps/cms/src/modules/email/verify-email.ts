@@ -19,6 +19,7 @@ import type { Database } from '@lumibase/database';
 import { sites } from '@lumibase/database';
 import { eq } from 'drizzle-orm';
 import type { AppEnv } from '../../env';
+import { hostedAuthLink } from '../../services/auth/hosted-pages-url';
 import { EmailService } from '../../services/email/email-service';
 import { EmailModuleService } from './service';
 
@@ -60,9 +61,12 @@ export async function sendVerificationEmail(opts: {
   // The frontend owns the verification page; it reads `?token=` and calls
   // POST /api/v1/auth/verify-email. When the site has no public URL
   // configured we still send the token so an operator can wire a link.
-  const verifyUrl = siteUrl
-    ? `${siteUrl}/verify-email?token=${encodeURIComponent(opts.token)}`
-    : '';
+  // A site that turned on the hosted pages (`auth.hostedPages`, e.g. a desktop
+  // app with no web frontend) links to them; otherwise the site's own frontend.
+  const hosted = await hostedAuthLink({ db: opts.db, siteId: opts.siteId, env: opts.env, page: 'verify-email', token: opts.token })
+    .catch(() => null);
+  const verifyUrl = hosted
+    ?? (siteUrl ? `${siteUrl}/verify-email?token=${encodeURIComponent(opts.token)}` : '');
 
   const service = new EmailModuleService({ db: opts.db, siteId: opts.siteId, emailService });
   const vars = {

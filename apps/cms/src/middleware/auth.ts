@@ -1,12 +1,14 @@
 import { classifyTokenPrefix } from '@lumibase/contracts';
-import { isOrganizationPath, isMcpPath, organizationRoleForSite, organizationRoleExpression } from '../services/organization-access';
+import { isOrganizationPath, isMcpPath, organizationRoleForSite, organizationRoleExpression, siteAdministratorRoleExpression } from '../services/organization-access';
 import { auditSecurityGuardDenied } from './security-audit';
 import type { MiddlewareHandler } from 'hono';
-import { apiKeys, users, userSites } from '@lumibase/database';
+import { DEFAULT_IDENTITY_POOL_ID, apiKeys, users, userSites, type Database } from '@lumibase/database';
 import { and, eq, sql } from 'drizzle-orm';
-import { systemDbFor } from './db';
+import { systemDbFor, systemDbForSite } from './db';
+import { isDatabaseUnavailableError } from './db-routing';
 import { isSessionLive } from '../services/auth/refresh-token';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { claimsOwnSigningKey, acceptsHs256Sessions, verifySessionToken } from '../services/auth/session-token';
 import type { AppEnv, AuthPrincipal } from '../env';
 import { runDetached } from '../lib/detached';
 import { AuditLogger } from '../modules/audit/logger';
@@ -23,6 +25,7 @@ import {
 import { mergeRequestContext } from './request-context';
 import { mcpResourceContext } from './mcp-oauth';
 import { isSocialAuthPublicPath } from '../modules/social-auth/paths';
+import { isPortalCommentAnonymousPost, isPortalPublicPath } from '../modules/members/portal-paths';
 import { scopesFromClaims } from '../services/mcp-oauth';
 
 const JWKS_CACHE = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
@@ -58,23 +61,6 @@ const getJwks = (certsUrl: string) => {
   }
   return jwks;
 };
-
-// Verify Custom JWT (HS256).
-//
-// The `audience` is pinned to the two SESSION realms (M5): a single-purpose
-// `email-verify` / `password-reset` JWT — signed with the same JWT_SECRET —
-// therefore cannot be replayed as a session token even if its claim shape
-// later changes. Tokens with no `aud` (minted before per-realm audiences
-// existed) are rejected here and the holder simply re-authenticates.
-async function verifyCustomJwt(token: string, secret: string): Promise<any> {
-  const encoder = new TextEncoder();
-  const secretKey = encoder.encode(secret);
-  const { payload } = await jwtVerify(token, secretKey, {
-    algorithms: ['HS256'],
-    audience: [TOKEN_AUDIENCE.studio, TOKEN_AUDIENCE.frontend],
-  });
-  return payload;
-}
 
 async function sha256Hex(input: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
@@ -114,10 +100,25 @@ async function auditApiKeyUseDenied(
   // The write goes through the system connection (B130): the key's site
   // differs from the request's site scope, so under LUMIBASE_DB_RLS=enforce
   // the scoped request db would fail the policy's WITH CHECK.
-  await new AuditLogger({ db: systemDbFor(c), siteId: row.siteId }).write({
+  //
+  // The row belongs to the key's site, so it goes to that site's database
+  // (#1110). If that database cannot be resolved the row is dropped with a
+  // logged error — never written to the default database — and the request
+  // is still denied below.
+  let auditDb: Database;
+  try {
+    auditDb = row.siteId ? await systemDbForSite(c, row.siteId) : systemDbFor(c);
+  } catch (err) {
+    if (!isDatabaseUnavailableError(err)) throw err;
+    console.error('[auth] api_key_use_denied audit row dropped: the key site database is unavailable', {
+      requestId: c.get('requestId'),
+    });
+    return;
+  }
+  await new AuditLogger({ db: auditDb, siteId: row.siteId }).write({
     event: 'api_key_use_denied',
     actorEmail: null,
-    ip: c.get('ip') ?? c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
+    ip: c.get('ip') ?? null,
     userAgent: c.get('userAgent') ?? c.req.header('user-agent') ?? null,
     requestId: c.get('requestId') ?? null,
     metadata: {
@@ -161,9 +162,24 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
     path === '/api/v1/auth/verify-totp' ||
     path === '/api/v1/auth/passkey/options' ||
     path === '/api/v1/auth/passkey/verify' ||
+    // Frontend email codes and sign-in links (#145): carry a challenge token,
+    // an emailed code or a one-time link token.
+    path === '/api/v1/auth/email-otp/send' ||
+    path === '/api/v1/auth/verify-email-otp' ||
+    path === '/api/v1/auth/otp/request' ||
+    path === '/api/v1/auth/otp/verify' ||
+    path === '/api/v1/auth/magic-link/request' ||
+    path === '/api/v1/auth/magic-link/verify' ||
     // Social login (#736): start / provider callback / one-time code exchange.
     // Self-authenticating via server-side state + PKCE; see modules/social-auth.
     isSocialAuthPublicPath(path) ||
+    // Member Portal (epic #672): catalog, signup-card copy, magic-link request
+    // and redeem. Exact paths; each handler is safe with `auth === undefined`
+    // (portal switch, per-IP brake, single-use hashed token).
+    isPortalPublicPath(path) ||
+    // Reader comments (#725): an anonymous post on an `open` site. Only
+    // without a credential; the handler runs the item check as `public`.
+    isPortalCommentAnonymousPost(path, c.req.method, !!c.req.header('authorization')) ||
     path === '/api/v1/realtime' ||
     path.startsWith('/api/v1/files/upload/') ||
     // Flow webhook trigger authenticates with a per-flow token inside the
@@ -254,7 +270,9 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
           isBootstrap: users.isBootstrap,
         })
         .from(users)
-        .where(sql`lower(${users.email}) = ${email.toLowerCase()}`)
+        // Cloudflare Access gates the Studio: staff, so the default identity
+        // pool (#1202) — never an end-user account of a pooled site.
+        .where(and(sql`lower(${users.email}) = ${email.toLowerCase()}`, eq(users.poolId, DEFAULT_IDENTITY_POOL_ID)))
         .limit(1);
 
       if (!user || user.status !== 'active') {
@@ -316,12 +334,17 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
     scheme?.toLowerCase() === 'bearer' && token ? token : undefined;
 
   if (bearerToken) {
-    const tokenHash = await sha256Hex(bearerToken);
-    const [apiKey] = await (isOrganizationPath(path) || classifyTokenPrefix(bearerToken) === 'organization' ? systemDbFor(c) : c.get('db'))
-      .select()
-      .from(apiKeys)
-      .where(eq(apiKeys.tokenHash, tokenHash))
-      .limit(1);
+    // Every API key is minted with a `lbk_`, `lbk_pub_` or `lbo_` prefix
+    // (`createPlaintextToken`, since the first key), so a token without one —
+    // a session JWT — cannot match a row. Skipping the lookup saves a database
+    // round trip on every Studio request.
+    const [apiKey] = classifyTokenPrefix(bearerToken) === 'unknown'
+      ? []
+      : await (isOrganizationPath(path) || classifyTokenPrefix(bearerToken) === 'organization' ? systemDbFor(c) : c.get('db'))
+        .select()
+        .from(apiKeys)
+        .where(eq(apiKeys.tokenHash, await sha256Hex(bearerToken)))
+        .limit(1);
 
     if (apiKey) {
       const now = new Date();
@@ -412,7 +435,7 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
             .update(apiKeys)
             .set({
               lastUsedAt: now,
-              lastUsedIp: c.get('ip') ?? c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? null,
+              lastUsedIp: c.get('ip') ?? null,
               lastUsedUserAgent: c.get('userAgent') ?? c.req.header('user-agent') ?? null,
             })
             .where(eq(apiKeys.id, apiKey.id)),
@@ -441,7 +464,10 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
     // internal custom JWT. `skip` → the token isn't for any trusted issuer of
     // this site, so fall through to the custom-JWT branch; `rejected` →
     // fail-closed (the issuer matched but the token is invalid / unauthorized).
-    const ext = await tryExternalJwt(c, bearerToken);
+    // Our own ES256 tokens carry an `iss` too, so they are recognised first.
+    const ext = (await claimsOwnSigningKey(c, bearerToken))
+      ? ({ kind: 'skip' } as const)
+      : await tryExternalJwt(c, bearerToken);
     if (ext.kind === 'authenticated') {
       const principal: AuthPrincipal = {
         type: 'user',
@@ -510,7 +536,11 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
     }
 
     try {
-      const payload = await verifyCustomJwt(bearerToken, jwtSecret);
+      const payload = await verifySessionToken(bearerToken, {
+        secret: jwtSecret,
+        signingKeys: c.get('runtime')?.signingKeys,
+        acceptHs256: acceptsHs256Sessions(c.env),
+      });
       const tokenSiteId = typeof payload.siteId === 'string' ? payload.siteId : null;
       const requestSiteId = c.get('siteId');
       const orgPath = isOrganizationPath(path);
@@ -527,19 +557,49 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
       }
 
       const userId = String(payload.userId);
-      const [user] = await c
-        .get('db')
-        .select({
-          id: users.id,
-          externalId: users.externalId,
-          email: users.email,
-          status: users.status,
-          isBootstrap: users.isBootstrap,
-          tokenVersion: users.tokenVersion,
-        })
-        .from(users)
-        .where(eq(users.id, userId))
-        .limit(1);
+      // Per-session revocation (#730): a login/refresh token carries `sid`,
+      // its refresh-token family. Once that session is revoked ("sign out
+      // this device", "sign out other devices", reuse detection) it has no
+      // live refresh row and its access token dies now, not at `exp`.
+      // System handle: a Studio token may act on a sibling site whose RLS
+      // scope would hide the family row; the random `sid` is the only key.
+      // Tokens minted before `sid` existed skip the check until they expire.
+      const sessionId = typeof payload.sid === 'string' ? payload.sid : null;
+      // The family row is the token site's data, on that site's database
+      // when a resolver routes it (#1110); an unresolvable site is a 503.
+      const sessionDb = () => (tokenSiteId ? systemDbForSite(c, tokenSiteId) : systemDbFor(c));
+      // The user row, the session family and the site membership do not
+      // depend on each other, so they are read together: one database round
+      // trip instead of three on every authenticated request. The checks
+      // below still run in the original order and fail the same way; a
+      // rejected token only costs reads that are then discarded.
+      const [[user], sessionLive, [membership]] = await Promise.all([
+        c
+          .get('db')
+          .select({
+            id: users.id,
+            externalId: users.externalId,
+            email: users.email,
+            status: users.status,
+            isBootstrap: users.isBootstrap,
+            tokenVersion: users.tokenVersion,
+          })
+          .from(users)
+          .where(eq(users.id, userId))
+          .limit(1),
+        sessionId ? (async () => isSessionLive(await sessionDb(), sessionId))() : Promise.resolve(true),
+        orgPath
+          ? Promise.resolve([])
+          : systemDbFor(c)
+            .select({
+              roleId: userSites.roleId,
+              organizationRole: organizationRoleExpression(userId, requestSiteId),
+              administratorRoleId: siteAdministratorRoleExpression(requestSiteId),
+            })
+            .from(userSites)
+            .where(and(eq(userSites.userId, userId), eq(userSites.siteId, requestSiteId)))
+            .limit(1),
+      ]);
       if (!user || user.status !== 'active') {
         return c.json(
           { errors: [{ code: 'UNAUTHENTICATED', message: 'Invalid bearer token.' }] },
@@ -558,26 +618,13 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
         );
       }
 
-      // Per-session revocation (#730): a login/refresh token carries `sid`,
-      // its refresh-token family. Once that session is revoked ("sign out
-      // this device", "sign out other devices", reuse detection) it has no
-      // live refresh row and its access token dies now, not at `exp`.
-      // System handle: a Studio token may act on a sibling site whose RLS
-      // scope would hide the family row; the random `sid` is the only key.
-      // Tokens minted before `sid` existed skip the check until they expire.
-      const sessionId = typeof payload.sid === 'string' ? payload.sid : null;
-      if (sessionId && !(await isSessionLive(systemDbFor(c), sessionId))) {
+      if (!sessionLive) {
         return c.json(
           { errors: [{ code: 'UNAUTHENTICATED', message: 'Session revoked. Please sign in again.' }] },
           401,
         );
       }
 
-      const [membership] = orgPath ? [] : await systemDbFor(c)
-        .select({ roleId: userSites.roleId, organizationRole: organizationRoleExpression(user.id, requestSiteId) })
-        .from(userSites)
-        .where(and(eq(userSites.userId, userId), eq(userSites.siteId, requestSiteId)))
-        .limit(1);
       const inherited = !orgPath && studioSession && (!membership || tokenSiteId !== requestSiteId)
         ? await organizationRoleForSite(systemDbFor(c), user.id, requestSiteId) : null;
       if ((!orgPath && tokenSiteId !== requestSiteId && !inherited) || (!orgPath && !membership && !user.isBootstrap && !inherited)) {
@@ -602,6 +649,7 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
         },
         organizationRole: membership?.organizationRole ?? (inherited || null),
         membership: membership ? { roleId: membership.roleId ?? null } : null,
+        ...(membership ? { siteAdministratorRoleId: membership.administratorRoleId ?? null } : {}),
       });
 
       const principal: AuthPrincipal = {
@@ -679,6 +727,8 @@ const ANONYMOUS_ALLOWED_PREFIXES = [
   // listed the `public` realm; the anonymous caller then sees only what the
   // `public` role may read.
   '/api/v1/openapi.json',
+  // Reader comments (#725): the thread of an item the `public` role may read.
+  '/api/v1/portal/comments',
 ];
 
 /** Only side-effect-free methods are ever eligible for the anonymous realm. */

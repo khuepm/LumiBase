@@ -42,6 +42,9 @@ import {
   type StoredChangeEvent,
 } from './feed-reader';
 import { WebhookSender, type WebhookSendOutcome } from './webhook-sender';
+import { isEnvironmentSite } from '../../../services/environments/isolation';
+import { forEachSiteDatabase, jobDbFor } from '../../../platform/database';
+import { inSiteScope, type SiteScope } from '../../../platform/site-scope';
 
 export const CDC_DISPATCH_QUEUE = 'cdc-dispatch';
 export const DISPATCH_BATCH_SIZE = 100;
@@ -137,7 +140,7 @@ export function buildEnvelope(
 ): CdcEventEnvelope {
   return {
     id: event.id,
-    type: cdcEventType((event.resource as CdcResource | undefined) ?? 'item', event.operation),
+    type: cdcEventType((event.resource as CdcResource | undefined) ?? 'item', event.operation, event.collection),
     schemaVersion: event.schemaVersion ?? CDC_FEED_SCHEMA_VERSION,
     siteId: event.siteId,
     collection: event.collection,
@@ -485,6 +488,11 @@ export function createWebhookEnvelopeSender(db: Database): EnvelopeSender {
       if (!sub.webhookId) {
         return { ok: false, httpStatus: null, errorMessage: 'Subscription has no webhook' };
       }
+      // Content Environments (#853): an environment never delivers webhooks
+      // (fork copies them without a secret; this is the second line).
+      if (await isEnvironmentSite(db, sub.siteId)) {
+        return { ok: false, httpStatus: null, errorMessage: 'Environment sites do not deliver webhooks' };
+      }
       const target = await loadWebhookTarget(db, sub.siteId, sub.webhookId);
       if (!target) {
         return { ok: false, httpStatus: null, errorMessage: 'Webhook missing or has no secret' };
@@ -503,7 +511,18 @@ export interface CdcDispatchWorkerDeps {
   /** Retention prune, run per site on each sweep tick (Req 6.1). */
   prune?: (siteId: string) => Promise<void>;
   sweepIntervalMs?: number;
+  /**
+   * The default system db the ports above run on (#1110). With
+   * `forDatabase`, a job runs on its site's own database and the sweep runs
+   * once per database; without both, everything runs on the ports as built.
+   */
+  db?: Database;
+  /** The same sweep ports, built over another (routed) database. */
+  forDatabase?: (db: Database) => CdcSweepDeps;
 }
+
+/** The ports one sweep pass needs. */
+export type CdcSweepDeps = Pick<CdcDispatchWorkerDeps, 'buildDispatcher' | 'subscriptions' | 'prune'>;
 
 /**
  * One correctness-backstop pass: dispatch, then prune, every site with an
@@ -513,12 +532,16 @@ export interface CdcDispatchWorkerDeps {
  * at-least-once, so overlapping passes are safe.
  */
 export async function runCdcDispatchSweep(
-  deps: Pick<CdcDispatchWorkerDeps, 'buildDispatcher' | 'subscriptions' | 'prune'>,
+  deps: CdcSweepDeps & {
+    /** Sites this pass may touch (#1110); `undefined` = every site, as before. */
+    scope?: SiteScope;
+  },
 ): Promise<void> {
   try {
     const sites = await deps.subscriptions.listActiveSiteIds();
     const dispatcher = deps.buildDispatcher();
     for (const siteId of sites) {
+      if (!inSiteScope(siteId, deps.scope)) continue;
       await dispatcher.dispatchSite(siteId);
       await deps.prune?.(siteId);
     }
@@ -534,13 +557,37 @@ export async function runCdcDispatchSweep(
  * stop handle for graceful shutdown/tests.
  */
 export function registerCdcDispatchWorker(deps: CdcDispatchWorkerDeps): () => void {
+  const { db: defaultDb, forDatabase } = deps;
+  const routed = defaultDb !== undefined && forDatabase !== undefined;
+
   deps.queue.process<{ siteId: string }>(CDC_DISPATCH_QUEUE, async (job) => {
     const siteId = (job.data as { siteId?: string })?.siteId;
     if (!siteId) return;
-    await deps.buildDispatcher().dispatchSite(siteId);
+    if (!routed) {
+      await deps.buildDispatcher().dispatchSite(siteId);
+      return;
+    }
+    // The site's own database, or a rejection the queue retries (#1110).
+    const db = await jobDbFor(defaultDb, siteId);
+    const ports = db === defaultDb ? deps : forDatabase(db);
+    await ports.buildDispatcher().dispatchSite(siteId);
   });
 
-  const interval = setInterval(() => runCdcDispatchSweep(deps), deps.sweepIntervalMs ?? SWEEP_INTERVAL_MS);
+  const sweep = routed
+    ? async () => {
+        try {
+          await forEachSiteDatabase(
+            defaultDb,
+            (pass) => runCdcDispatchSweep({ ...(pass.isDefault ? deps : forDatabase(pass.db)), scope: pass.scope }),
+            { tag: 'cdc-dispatch' },
+          );
+        } catch (err) {
+          // eslint-disable-next-line no-console
+          console.error('[cdc-dispatch] sweep failed:', err instanceof Error ? err.message : err);
+        }
+      }
+    : () => runCdcDispatchSweep(deps);
+  const interval = setInterval(sweep, deps.sweepIntervalMs ?? SWEEP_INTERVAL_MS);
   // Don't hold the process open just for the sweep.
   (interval as unknown as { unref?: () => void }).unref?.();
 

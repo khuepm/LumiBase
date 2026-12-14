@@ -2,10 +2,12 @@ import { Hono } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import {
   Counter,
+  Gauge,
   Histogram,
   Registry,
   collectDefaultMetrics,
 } from 'prom-client';
+import { rateLimiterFallbackStatus } from '@lumibase/runtime';
 import type { AppEnv } from '../env';
 
 // ---------------------------------------------------------------------------
@@ -42,6 +44,31 @@ if (canCollectDefaultMetrics()) {
 // ---------------------------------------------------------------------------
 // Custom metrics
 // ---------------------------------------------------------------------------
+
+/**
+ * Release-manifest pulls by outcome (#897): `accepted` (a newer manifest was
+ * stored), `unchanged` (the same one again), `failed` (fetch or verification).
+ */
+export const releaseManifestPullsTotal = new Counter({
+  name: 'lumibase_release_manifest_pulls_total',
+  help: 'Release manifest pulls by outcome',
+  labelNames: ['outcome'] as const,
+  registers: [register],
+});
+
+/** Consecutive failed release-manifest pulls (0 after a success). */
+export const releaseManifestConsecutiveFailures = new Gauge({
+  name: 'lumibase_release_manifest_consecutive_failures',
+  help: 'Consecutive failed release manifest pulls',
+  registers: [register],
+});
+
+/** Unix time of the last successful release-manifest pull. */
+export const releaseManifestLastSuccess = new Gauge({
+  name: 'lumibase_release_manifest_last_success_timestamp_seconds',
+  help: 'Unix time of the last successful release manifest pull',
+  registers: [register],
+});
 
 /** Total HTTP requests processed. */
 export const httpRequestsTotal = new Counter({
@@ -174,10 +201,88 @@ export const aiDecisionRefusalsTotal = new Counter({
   registers: [register],
 });
 
+/** AI embedding calls refused by the per-site embedding budget, by code and operation. */
+export const aiEmbeddingRefusalsTotal = new Counter({
+  name: 'lumibase_ai_embedding_refusals_total',
+  help: 'AI embedding calls refused by the per-site embedding budget, by code and operation',
+  labelNames: ['code', 'operation'] as const,
+  registers: [register],
+});
+
+/** Retrieval items whose vectors a budget refusal deferred, by what happened to the deferral. */
+export const retrievalEmbeddingDeferralsTotal = new Counter({
+  name: 'lumibase_retrieval_embedding_deferrals_total',
+  help: 'Retrieval items whose embedding was deferred by the budget: requeued, deduplicated, dropped or exhausted',
+  labelNames: ['outcome'] as const,
+  registers: [register],
+});
+
+/**
+ * Rate-limit checks answered by the per-isolate memory fallback of the
+ * cache-backed limiter (Cloudflare without a counter binding, or a failing
+ * counter). Non-zero means limits on this isolate are NOT shared across
+ * isolates. The paid AI surface does not depend on it: the generation and
+ * decision quotas use the counter directly and fail closed.
+ */
+export const rateLimiterMemoryFallbackTotal = new Gauge({
+  name: 'lumibase_rate_limiter_memory_fallback_total',
+  help: 'Rate-limit checks answered by the per-isolate in-memory fallback (budgets not shared across isolates)',
+  registers: [register],
+  collect() {
+    this.set(rateLimiterFallbackStatus().memoryFallbackCount);
+  },
+});
+
+/**
+ * Rejected signatures on the public chat-agent routes (#711), by provider,
+ * reason and audit disposition (`written` / `suppressed` / `unbounded`, as for
+ * decision refusals). Audit rows are aggregated per integration and window, so
+ * this counter carries the exact total.
+ */
+export const chatAgentSignatureRejectionsTotal = new Counter({
+  name: 'lumibase_chat_agent_signature_rejections_total',
+  help: 'Rejected request signatures on the public chat-agent routes, by provider, reason and audit disposition',
+  labelNames: ['provider', 'reason', 'audit'] as const,
+  registers: [register],
+});
+
 /** Requests answered 429 by the per-IP limiter on /api/v1/ai/* (#564). */
 export const aiIpRateLimitedTotal = new Counter({
   name: 'lumibase_ai_ip_rate_limited_total',
   help: 'Requests to /api/v1/ai/* refused by the per-client-IP rate limit',
+  registers: [register],
+});
+
+/**
+ * Addresses checked against the per-site account filter (#1183): `miss` was
+ * answered without an account lookup, `hit` was confirmed, `false_positive` was
+ * refuted by the database, `fallback` had no usable filter.
+ */
+export const accountFilterChecksTotal = new Counter({
+  name: 'lumibase_account_filter_checks_total',
+  help: 'Account existence checks by how the account filter answered',
+  labelNames: ['result'] as const,
+  registers: [register],
+});
+
+/** New members that could not be added to the account filter; the hourly sweep adds them. */
+export const accountFilterWriteFailuresTotal = new Counter({
+  name: 'lumibase_account_filter_write_failures_total',
+  help: 'Failed additions to the account filter',
+  registers: [register],
+});
+
+/** Fullest account filter at the last sweep; above 0.5 its error rate exceeds the target. */
+export const accountFilterFillRatio = new Gauge({
+  name: 'lumibase_account_filter_fill_ratio_max',
+  help: 'Highest share of bits set across account filters at the last sweep',
+  registers: [register],
+});
+
+/** Build time of the oldest account filter at the last sweep. */
+export const accountFilterOldestBuild = new Gauge({
+  name: 'lumibase_account_filter_oldest_build_timestamp_seconds',
+  help: 'Unix time the oldest live account filter was built',
   registers: [register],
 });
 

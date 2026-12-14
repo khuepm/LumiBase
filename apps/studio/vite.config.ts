@@ -49,9 +49,15 @@ Object.assign(process.env, viteBuildMetadata);
 export default defineConfig({
   plugins: [
     react(),
-    // Dev-only: auto-detect UI extensions from the source `extensions/` folder
-    // (the lumibase-ai/extensions submodule). No-op in production builds.
-    devExtensionsPlugin({ extensionsRoot: path.resolve(repoRoot, 'extensions') }),
+    // Dev-only: auto-detect UI extensions from a local checkout of
+    // lumibase-ai/extensions (LUMIBASE_DEV_EXTENSIONS_ROOT, default
+    // `../lumibase-extensions` next to this repo). No-op in production builds.
+    devExtensionsPlugin({
+      extensionsRoot: path.resolve(
+        repoRoot,
+        process.env.LUMIBASE_DEV_EXTENSIONS_ROOT || '../lumibase-extensions',
+      ),
+    }),
   ],
   define: {
     'import.meta.env.VITE_LUMIBASE_VERSION': JSON.stringify(viteBuildMetadata.VITE_LUMIBASE_VERSION),

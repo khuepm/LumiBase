@@ -85,18 +85,19 @@ describe.skipIf(!hasDbIntegrationUrl)('Erasure / retention / SAR — DB integrat
   });
 
   it('SAR export returns decrypted subject data + provenance and audits sar_exported (Req 13)', async () => {
-    await svc().create(COLLECTION, { data: { patientId: 'p-2', ssn: '222' } });
+    await svc().create(COLLECTION, { data: { patientId: 'p-2', ssn: 'SSN-SAR-CANARY-7319' } });
 
     const { records, count } = await svc().exportSubject(COLLECTION, { patientId: 'p-2' });
     expect(count).toBe(1);
-    expect((records[0]!.data as Record<string, unknown>).ssn).toBe('222');
+    expect((records[0]!.data as Record<string, unknown>).ssn).toBe('SSN-SAR-CANARY-7319');
     expect(records[0]!.provenance).toBeTruthy();
 
     // Decrypting the phi field wrote a Field_Access_Log row — without the value (Req 5.4, 13.2).
     const access = await db.select().from(fieldAccessLog).where(eq(fieldAccessLog.siteId, SITE));
     expect(access.length).toBeGreaterThanOrEqual(1);
     expect(access[0]!.fields).toContain('ssn');
-    expect(JSON.stringify(access[0]!)).not.toContain('222');
+    // A distinctive value: a bare '222' also matched random nanoid ids in the audit row.
+    expect(JSON.stringify(access[0]!)).not.toContain('SSN-SAR-CANARY-7319');
   });
 
   it('retention sweep applies hard_delete past maxAgeDays and audits retention_applied (Req 12)', async () => {

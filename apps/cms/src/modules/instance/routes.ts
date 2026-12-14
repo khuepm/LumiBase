@@ -177,11 +177,18 @@ instanceRouter.post('/organizations', withSystemDb() as unknown as MiddlewareHan
     // so this never mails a link for an account that already has a login.
     // Detached: it outlives the response, so a failure is logged, not flagged.
     runDetached(ctx, (async () => {
-      const acceptUrl = await inviteAcceptUrl({
-        db, env: c.env, requestUrl: c.req.url, origin: input.inviteOrigin,
+      // `db` is already the system connection, so it serves the cross-site
+      // reads too.
+      const accept = await inviteAcceptUrl({
+        db, systemDb: db, env: c.env, requestUrl: c.req.url, origin: input.inviteOrigin,
         siteId: result.site.id, userId: result.owner.userId,
       });
-      if (acceptUrl) await sendTeammateInvite({ db, siteId: result.site.id, env: c.env, email: result.owner.email, acceptUrl });
+      if (accept) {
+        await sendTeammateInvite({
+          db, siteId: result.site.id, env: c.env, email: result.owner.email,
+          acceptUrl: accept.url, builtInOnly: accept.builtInOnly,
+        });
+      }
     })().catch((err: unknown) => effectFailed('owner_invite', err)));
   }
 

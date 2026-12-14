@@ -7,6 +7,8 @@ import { reconcileOfficialExtensions } from './official-extension-reconciler';
 import { forgetNegative, negativeSiteKey } from './negative-cache';
 import { invalidateSiteExists } from './domains/site-exists-cache';
 import { invalidateSiteOrganization } from './domains/site-organization-cache';
+import { databaseRoutingEnabled } from '../middleware/db-routing';
+import { backgroundSiteDb } from '../platform/database';
 
 type ProvisionDb = Pick<Database, 'select' | 'insert'>;
 export class SiteProvisioningConflict extends Error {}
@@ -90,8 +92,23 @@ export async function provisionSite(db: ProvisionDb, input: {
   }).onConflictDoNothing({ target: [userSites.userId, userSites.siteId] });
   return { site, administratorRoleId, memberRoleId };
 }
+/**
+ * Post-commit steps of a new site. `db` is the default system db: the site
+ * registry rows above are control plane. The site's extensions are its data,
+ * so with a database resolver registered they are written on the database the
+ * resolver chooses for the new site (#1110); if it cannot be resolved the
+ * step is skipped with a logged error (it is idempotent and reruns on the
+ * next reconcile), never written to the default database.
+ */
 export async function finalizeSiteProvisioning(db: Database, env: AppEnv['Bindings'], runtime: RuntimeContext | undefined, siteId: string) {
-  await reconcileOfficialExtensions(db, env, siteId).catch(() => undefined);
+  let siteDb: Database | null = db;
+  if (databaseRoutingEnabled()) {
+    siteDb = runtime
+      ? await backgroundSiteDb({ db, runtime, env: env as unknown as Record<string, unknown> })(siteId).catch(() => null)
+      : null;
+    if (!siteDb) console.error('[site-provisioning] extensions not reconciled: the new site database is unavailable (no fallback)');
+  }
+  if (siteDb) await reconcileOfficialExtensions(siteDb, env, siteId).catch(() => undefined);
   if (runtime?.cache) {
     await Promise.all([
       forgetNegative(runtime.cache, negativeSiteKey(siteId)),

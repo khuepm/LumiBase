@@ -43,7 +43,8 @@ import {
   AlertTriangle,
   Sparkles,
 } from 'lucide-react';
-import { getActiveToken, getActiveSite } from '@/lib/api';
+import { AUTH_EVENT_TYPES } from '@lumibase/contracts/platform';
+import { studioFetch } from '@/lib/api';
 import { flowNodeTypes } from './flow-node-types';
 import { RunHistoryPanel, type FlowRunDetail } from './run-history-panel';
 
@@ -91,12 +92,10 @@ const OP_PRESENTATION: Record<string, { label: string; icon: typeof Globe; color
 };
 
 function flowsApi(path: string, init?: RequestInit) {
-  return fetch(`/api/v1/flows${path}`, {
+  return studioFetch(`/api/v1/flows${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${getActiveToken()}`,
-      'X-Lumi-Site': getActiveSite(),
       ...(init?.headers ?? {}),
     },
   }).then(async (r) => {
@@ -554,6 +553,24 @@ export function FlowEditor() {
                 </div>
               )}
               {triggerType === 'event' && (
+                <div className="space-y-2">
+                  <div>
+                    <label className="text-[10px] font-medium text-muted-foreground">Auth event (empty = content changes)</label>
+                    <select
+                      value={String(triggerOptions.authEvent ?? '')}
+                      onChange={(e) => setTriggerOption('authEvent', e.target.value || undefined)}
+                      aria-label="Auth event"
+                      className="w-full rounded-md border bg-background px-2 py-1 text-xs outline-none focus:border-primary mt-1"
+                    >
+                      <option value="">None</option>
+                      {AUTH_EVENT_TYPES.map((type) => (
+                        <option key={type} value={type}>{type}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+              {triggerType === 'event' && !triggerOptions.authEvent && (
                 <div className="space-y-2">
                   <div>
                     <label className="text-[10px] font-medium text-muted-foreground">Collection (empty = all)</label>

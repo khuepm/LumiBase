@@ -29,7 +29,7 @@ import { ReleaseUpdateNotice } from '@/components/release-update-notice';
 import { ConnectionStatusDot } from '@/components/connection-status-dot';
 import { MissionControlBadge, ModuleNavItem, type ModuleDef } from '@/components/module-nav-item';
 import { SearchPalette } from '@/components/search-palette';
-import { clearActiveToken, getApiClient, hasActiveToken, logout } from '@/lib/api';
+import { ACTIVE_SITE_EVENT, clearActiveToken, getApiClient, hasActiveToken, logout } from '@/lib/api';
 import { VersionInfoFooter } from '@/components/version-info-footer';
 import { SiteLanguageSync } from '@/components/site-language';
 import { UiLanguagePicker } from '@/components/ui-language-picker';
@@ -80,6 +80,9 @@ function orderedModules(order: string[]): ModuleDef[] {
 // sortable list loads, so the sidebar never blanks.
 const SortableModuleNav = lazy(() => import('@/components/sortable-module-nav').then((m) => ({ default: m.SortableModuleNav })));
 const CommandPalette = lazy(() => import('@/components/command-palette').then((m) => ({ default: m.CommandPalette })));
+// Content Environments banner (#853): renders nothing on an ordinary site, so
+// its query helpers stay out of the boot chunk.
+const EnvironmentBanner = lazy(() => import('@/components/environment-banner').then((m) => ({ default: m.EnvironmentBanner })));
 
 /**
  * The modules surfaced directly in the mobile Bottom Nav (app-shell spec
@@ -140,6 +143,30 @@ export function AppShell({ children }: AppShellProps) {
   // request per endpoint (#757).
   const prefsQuery = useQuery({ ...mePreferencesQueryOptions(), enabled: hasActiveToken() });
   const permissionsQuery = useQuery({ ...permissionsQueryOptions(), enabled: hasActiveToken() });
+
+  // Installed UI extensions (dashboard panels, field interfaces, modules) are
+  // loaded once the shell knows the principal may read them, and again when
+  // the active site changes: each site has its own set. Without this an
+  // installed extension never appears. The permission bundle answers the
+  // access question, so boot makes no extra permission request (#757).
+  const permissionBundle = permissionsQuery.data;
+  const canReadExtensions = permissionBundle
+    ? permissionBundle.admin === true || Boolean(permissionBundle.byKey?.['extensions::read'])
+    : null;
+  // Imported on demand: the loader (signature and intent code included)
+  // stays out of the initial chunk. The download starts with the shell, not
+  // after the permission bundle, so the two travel together on boot.
+  useEffect(() => {
+    void import('@/lib/extension-loader');
+  }, []);
+  useEffect(() => {
+    if (canReadExtensions === null) return;
+    const loader = import('@/lib/extension-loader');
+    void loader.then((m) => m.loadExtensions({ readAllowed: canReadExtensions }));
+    const onSiteChange = () => void loader.then((m) => m.reloadExtensions());
+    window.addEventListener(ACTIVE_SITE_EVENT, onSiteChange);
+    return () => window.removeEventListener(ACTIVE_SITE_EVENT, onSiteChange);
+  }, [canReadExtensions]);
   const [moduleOrder, setModuleOrder] = useState(DEFAULT_MODULE_ORDER);
   const [expandedNav, setExpandedNav] = useState(false);
   const [editingNav, setEditingNav] = useState(false);
@@ -320,6 +347,9 @@ export function AppShell({ children }: AppShellProps) {
           </div>
         </header>
 
+        <Suspense fallback={null}>
+          <EnvironmentBanner />
+        </Suspense>
         <main
           id="main-content"
           tabIndex={-1}

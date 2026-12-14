@@ -33,6 +33,18 @@ export interface PermissionHelpers {
   filterFields: (collection: string, action: PermissionAction, fields: string[]) => string[];
 }
 
+/**
+ * Whether the principal may change the data model. Mirrors the server's
+ * `requireSchemaPermission` (`apps/cms/src/routes/schema-permissions.ts`), whose
+ * grants are stored as `schema::schema:<action>` — not a `PermissionAction`.
+ */
+export function canManageSchema(
+  bundle: PermissionBundle | undefined,
+  action: 'read' | 'create' | 'update' | 'delete',
+): boolean {
+  return !!bundle && (bundle.admin || !!bundle.byKey[`schema::schema:${action}`]);
+}
+
 const ALL = ['*'];
 
 export function usePermissions(): PermissionHelpers {

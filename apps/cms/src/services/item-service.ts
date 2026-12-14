@@ -39,7 +39,12 @@ import {
   type RealtimeProvider,
 } from '@lumibase/runtime';
 import { buildSearchDocument } from './search-document';
-import { searchSnapshotHash, type SearchIndexJob } from './content-indexing-worker';
+import {
+  RETRIEVAL_RECONCILE_JOB,
+  retrievalReconcileJobs,
+  searchSnapshotHash,
+  type SearchIndexJob,
+} from './content-indexing-worker';
 import {
   GEO_OPERATORS,
   GeoFilterError,
@@ -59,6 +64,7 @@ import {
 } from './filter-guard';
 import { PermissionService, type CompiledPermission, type PermissionAction } from './permission-service';
 import { applyFieldMask, evaluate, type MagicContext } from './permission-dsl';
+import { sqlInList } from './sql-in-list';
 import type { PolicyRule } from '@lumibase/contracts';
 import { diffFields, type Change } from '@lumibase/contracts';
 import { isZonedDateTimeField, normalizeZonedDateTime, ZonedDateTimeError } from '@lumibase/contracts/field';
@@ -125,6 +131,7 @@ import {
   type TreeConfig,
   type TreeQuery,
 } from './tree-service';
+import { isEnvironmentSite } from './environments/isolation';
 
 const BULK_INSERT_CHUNK = 100;
 
@@ -234,6 +241,11 @@ export interface ItemWriteOptions {
    * fails. Omit for the legacy last-write-wins behaviour.
    */
   expectedVersions?: number[];
+  /**
+   * Everyone whose edits this write folds in (#854 co-editing checkpoint),
+   * recorded on the revision as `contributors`. Omit for an ordinary write.
+   */
+  revisionContributors?: string[];
 }
 
 /** Out-parameter for `detail`: values the caller needs that projection may drop. */
@@ -583,6 +595,28 @@ function castOrThrow(raw: unknown, kind: CastKind, key: string, op: string): SQL
 }
 
 /**
+ * Most values one `_in` / `_nin` filter list may hold. Each value is a bound
+ * parameter (PostgreSQL takes at most 65,535 per statement) and a caller-chosen
+ * list must not make the query arbitrarily large: longer lists are refused as
+ * INVALID_FILTER (400) before any SQL is built.
+ */
+export const MAX_FILTER_IN_VALUES = 1000;
+
+function assertInListSize(raw: readonly unknown[], op: string): void {
+  if (raw.length > MAX_FILTER_IN_VALUES) {
+    throw new ItemServiceError('INVALID_FILTER', `Operator "${op}" accepts at most ${MAX_FILTER_IN_VALUES} values.`);
+  }
+}
+
+/** `_in` / `_nin` take an array; anything else is a client error, not a SQL error. */
+function asFilterArray(raw: unknown, op: string): unknown[] {
+  if (!Array.isArray(raw)) throw new ItemServiceError('INVALID_FILTER', `Operator "${op}" expects an array.`);
+  assertInListSize(raw, op);
+  return raw;
+}
+
+
+/**
  * Typed comparison clause. Returns `undefined` for a text comparison so the
  * caller keeps the original (byte-identical) SQL for backward compatibility.
  */
@@ -596,6 +630,7 @@ function typedComparison(key: string, op: string, input: unknown, types?: FieldT
     if (!Array.isArray(raw) || raw.length === 0) {
       throw new ItemServiceError('INVALID_FILTER', `Operator "${op}" expects a non-empty array.`);
     }
+    assertInListSize(raw, op);
     const values = sql.join(
       raw.map((v) => castOrThrow(v, kind, key, op)),
       sql`, `,
@@ -724,10 +759,10 @@ export function buildFilter(
           clauses.push(sql`${expr} <> ${raw}`);
           break;
         case '_in':
-          clauses.push(sql`${expr} = any(${raw as unknown[]})`);
+          clauses.push(sqlInList(expr, asFilterArray(raw, op), false));
           break;
         case '_nin':
-          clauses.push(sql`${expr} <> all(${raw as unknown[]})`);
+          clauses.push(sqlInList(expr, asFilterArray(raw, op), true));
           break;
         case '_gt':
           clauses.push(sql`${expr} > ${raw}`);
@@ -786,6 +821,12 @@ export function buildSort(sort?: string[], types?: FieldTypeMap): SQL[] {
 
 export class ItemService {
   private readonly schemaService: SchemaService;
+  /**
+   * Set while a bulk operation runs: item ids whose retrieval reconcile is
+   * left to one `retrieval:reconcile` job per collection (embedded together),
+   * instead of one per `search:index` job.
+   */
+  private retrievalBatch: Map<string, string[]> | null = null;
   private readonly permissions: PermissionService | null;
   private readonly cryptoService: CryptoService | null;
   /** KEK provider for envelope mode (wrap/unwrap per-record DEKs). */
@@ -1238,6 +1279,40 @@ export class ItemService {
     return fields ? projectFields(expanded ?? masked as ItemRow, fields) : expanded ?? masked;
   }
 
+  /**
+   * The top-level fields the caller may read, per item, for many items of one
+   * collection in ONE query (Content Environments merge dry runs, #853). Same
+   * row rule and field mask as {@link detail}; an item the caller cannot read
+   * (or that does not exist) is absent from the map. Values are never
+   * decrypted or returned — only which keys survive the mask.
+   */
+  async readableFieldNames(collectionName: string, ids: readonly string[]): Promise<Map<string, Set<string>>> {
+    const out = new Map<string, Set<string>>();
+    if (ids.length === 0) return out;
+    const perm = await this.perm(collectionName, 'read');
+    const permClause = this.permissions?.whereFor(perm) ?? undefined;
+    const coll = await this.resolveCollection(collectionName);
+    const rows = await this.deps.db
+      .select({ id: items.id, data: items.data })
+      .from(items)
+      .where(
+        and(
+          scopeSite(items.siteId, this.deps.siteId),
+          eq(items.collectionId, coll.id),
+          inArray(items.id, [...new Set(ids)]),
+          isNull(items.deletedAt),
+          permClause,
+          publicationStateClause(this.deps.publicationState),
+        ),
+      );
+    const knownFields = (await this.schemaService.getCompiled(collectionName))?.fields.map((f) => f.name) ?? [];
+    for (const row of rows) {
+      const masked = perm && this.permissions ? this.permissions.maskItem(perm, row as unknown as ItemRow, knownFields) : row;
+      out.set(row.id, new Set(Object.keys((masked.data as Record<string, unknown> | null) ?? {})));
+    }
+    return out;
+  }
+
   async create(
     collectionName: string,
     payload: {
@@ -1249,6 +1324,15 @@ export class ItemService {
       /** Tree collections (#749): parent item id; null/absent = root. */
       parentId?: string | null;
     },
+    opts: {
+      /**
+       * Create under this exact id instead of the collection's generated key.
+       * Content Environments (#853): an item created in an environment is
+       * promoted to its origin with the SAME id (design §14.9), whatever the
+       * key type. Taken ids answer `409 ITEM_ID_EXISTS` as usual.
+       */
+      fixedId?: string;
+    } = {},
   ) {
     const coll = await this.resolveCollection(collectionName);
     const tree = parseTreeConfig(coll.meta);
@@ -1328,12 +1412,12 @@ export class ItemService {
     this.assertPermissionValidation(perm, finalCreateSnapshot);
     // Allocate the record id up front so AAD-bound encryption can reference it
     // before the row is flushed (Req 2.3). Matches the schema's nanoid default.
-    const recordId = primaryKey.id ?? nanoid();
+    const recordId = opts.fixedId ?? primaryKey.id ?? nanoid();
     const { publishAt, unpublishAt } = normalizePublishWindow(payload.publishAt, payload.unpublishAt);
     const cryptoOut: CryptoRecordOpts = {};
     const encryptedData = await this.processCrypto(collectionName, data, 'encrypt', recordId, true, false, undefined, cryptoOut);
-    if (primaryKey.id) {
-      await this.assertItemIdAvailable(primaryKey.id);
+    if (primaryKey.id || opts.fixedId) {
+      await this.assertItemIdAvailable(recordId);
     }
     const integrityFields = (await this.schemaService.getCompiled(collectionName))?.fields;
     const row = await runSiteTransaction(this.deps.db, this.deps.siteId, async (tx) => {
@@ -1614,6 +1698,7 @@ export class ItemService {
         constitutionHash: this.provenance.constitutionHash ?? null,
         sources: this.provenance.sources ?? null,
         confidence: this.provenance.confidence ?? null,
+        contributors: opts.revisionContributors?.length ? opts.revisionContributors : null,
       });
       await tx.insert(activity).values({
         siteId: this.deps.siteId,
@@ -2269,7 +2354,24 @@ export class ItemService {
         413,
       );
     }
+    if (op === 'delete' || payload.length === 0 || this.retrievalBatch) {
+      return this.bulkOps(collectionName, op, payload);
+    }
+    this.retrievalBatch = new Map();
+    try {
+      return await this.bulkOps(collectionName, op, payload);
+    } finally {
+      const batch = this.retrievalBatch;
+      this.retrievalBatch = null;
+      await this.enqueueRetrievalBatch(batch);
+    }
+  }
 
+  private async bulkOps(
+    collectionName: string,
+    op: 'create' | 'update' | 'delete',
+    payload: Array<Record<string, unknown>>,
+  ) {
     if (op === 'create' && payload.length > 0) {
       return this.bulkCreate(collectionName, payload);
     }
@@ -2436,9 +2538,15 @@ export class ItemService {
     return rows;
   }
 
+  /**
+   * Revision history of an item. With a principal, requires `read` on the
+   * item itself (row rule included; a trashed item's history stays readable)
+   * and field-masks each snapshot, so history never shows more than the item.
+   */
   async listRevisions(collectionName: string, itemId: string) {
     const coll = await this.resolveCollection(collectionName);
-    return this.deps.db
+    if (this.permissions) await this.assertItemAccess(collectionName, itemId, 'read', { includeDeleted: true });
+    const rows = await this.deps.db
       .select()
       .from(revisions)
       .where(
@@ -2449,6 +2557,21 @@ export class ItemService {
         ),
       )
       .orderBy(desc(revisions.createdAt));
+    if (!this.permissions) return rows;
+    return Promise.all(rows.map(async (row) => ({ ...row, delta: await this.maskRevisionDelta(collectionName, row.delta) })));
+  }
+
+  /** Field-mask the `before` / `after` snapshots of a revision delta. */
+  private async maskRevisionDelta(collectionName: string, delta: unknown): Promise<unknown> {
+    if (!delta || typeof delta !== 'object') return delta;
+    const out: Record<string, unknown> = { ...(delta as Record<string, unknown>) };
+    for (const key of ['before', 'after'] as const) {
+      const snap = out[key];
+      if (snap && typeof snap === 'object' && !Array.isArray(snap)) {
+        out[key] = await this.maskForRead(collectionName, snap as Record<string, unknown>);
+      }
+    }
+    return out;
   }
 
   async revertRevision(collectionName: string, itemId: string, revisionId: string) {
@@ -2554,6 +2677,49 @@ export class ItemService {
     const data: Record<string, unknown> = {};
     for (const key of keys) data[key] = key in snapshot ? snapshot[key] : null;
     return (await this.patch(collectionName, itemId, { data })) as ItemRow;
+  }
+
+  /**
+   * Assert the active principal may `action` this specific item: the
+   * collection-level grant AND the item-level permission rule must match a
+   * live row. Throws FORBIDDEN (403) / NOT_FOUND (404) like `detail`/`patch`.
+   * Used by side stores keyed by item (content versions) that never go
+   * through the CRUD path themselves.
+   */
+  async assertItemAccess(
+    collectionName: string,
+    id: string,
+    action: 'read' | 'update',
+    opts: { includeDeleted?: boolean } = {},
+  ): Promise<void> {
+    const perm = await this.perm(collectionName, action);
+    const permClause = this.permissions?.whereFor(perm) ?? undefined;
+    const coll = await this.resolveCollection(collectionName);
+    const [row] = await this.deps.db
+      .select({ id: items.id })
+      .from(items)
+      .where(
+        and(
+          scopeSite(items.siteId, this.deps.siteId),
+          eq(items.collectionId, coll.id),
+          eq(items.id, id),
+          opts.includeDeleted ? undefined : isNull(items.deletedAt),
+          permClause,
+        ),
+      )
+      .limit(1);
+    if (!row) throw new ItemServiceError('NOT_FOUND', `Item "${id}" not found.`, 404);
+  }
+
+  /** Throw FORBIDDEN when `data` names a field the caller may not update. */
+  async assertWritableData(collectionName: string, data: Record<string, unknown>): Promise<void> {
+    const perm = await this.perm(collectionName, 'update');
+    assertWritablePermissionFields(perm, await this.getKnownWritableFields(collectionName), data);
+  }
+
+  /** Field-mask a data object with the caller's `read` permission (public). */
+  async maskDataForRead(collectionName: string, data: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.maskForRead(collectionName, data);
   }
 
   /** Field-mask a data object with the caller's `read` permission. */
@@ -2854,6 +3020,12 @@ export class ItemService {
           data,
           dataHash: await searchSnapshotHash(storedData),
         };
+        if (this.retrievalBatch) {
+          job.retrievalBatched = true;
+          const ids = this.retrievalBatch.get(collectionName) ?? [];
+          ids.push(id);
+          this.retrievalBatch.set(collectionName, ids);
+        }
         await this.deps.queue.enqueue('content-indexing', 'search:index', job);
       } else if (this.deps.search) {
         await this.deps.search.index(searchIndexName(this.deps.siteId, collectionName), [
@@ -2863,6 +3035,31 @@ export class ItemService {
     } catch (err) {
       // Search indexing is non-critical — log and continue.
       console.error('[item-service] search index failed', { collectionName, id, err: formatSafeError(err) });
+    }
+  }
+
+  /** One `retrieval:reconcile` job per collection and 100 ids (`MAX_RECONCILE_BATCH`) of a bulk write. */
+  private async enqueueRetrievalBatch(batch: Map<string, string[]> | null): Promise<void> {
+    if (!batch || !queueAccepts(this.deps.queue, 'content-indexing')) return;
+    for (const [collectionName, ids] of batch) {
+      for (const job of retrievalReconcileJobs(this.deps.siteId, collectionName, ids)) {
+        try {
+          await this.deps.queue.enqueue('content-indexing', RETRIEVAL_RECONCILE_JOB, job);
+        } catch (err) {
+          // The items' `search:index` jobs already left retrieval to this job:
+          // fall back to one job per item so none is left unindexed.
+          console.error('[item-service] retrieval batch enqueue failed; enqueueing per item', {
+            collectionName, items: job.ids.length, err: formatSafeError(err),
+          });
+          for (const id of job.ids) {
+            try {
+              await this.deps.queue.enqueue('content-indexing', RETRIEVAL_RECONCILE_JOB, { ...job, ids: [id] });
+            } catch (itemErr) {
+              console.error('[item-service] retrieval enqueue failed', { collectionName, id, err: formatSafeError(itemErr) });
+            }
+          }
+        }
+      }
     }
   }
 
@@ -2979,6 +3176,8 @@ export class ItemService {
     data: Record<string, unknown>,
   ): Promise<void> {
     if (!this.deps.encryptionKey) return;
+    // Content Environments (#853): an environment never syncs out.
+    if (await isEnvironmentSite(this.deps.db, this.deps.siteId)) return;
     try {
       const sync = new FirebaseSyncService({
         db: this.deps.db,
@@ -2989,6 +3188,48 @@ export class ItemService {
     } catch (err) {
       console.error('[item-service] firebase sync failed', { collection, itemId, err: formatSafeError(err) });
     }
+  }
+
+  /**
+   * Names of the collection's encrypted fields (empty when none, or when the
+   * collection is unknown). Content Environments (#853) snapshots these as
+   * hashes, never in clear.
+   */
+  async encryptedFieldNames(collectionName: string): Promise<Set<string>> {
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    return new Set(compiled?.fields.filter((f) => f.encrypted).map((f) => f.name) ?? []);
+  }
+
+  /**
+   * Plaintext of a stored row's `data`, decrypted with THIS site's AAD and the
+   * row's own wrapped DEK. Internal: no masking, no `read_decrypted` check, no
+   * access audit — only for system copies between sites that never return the
+   * value to a caller (Content Environments fork/promote, #853). Fails closed
+   * (`DECRYPTION_FAILED`) rather than copying ciphertext.
+   */
+  async decryptStoredData(
+    collectionName: string,
+    recordId: string,
+    data: Record<string, unknown>,
+    dekWrapped: string | null,
+  ): Promise<Record<string, unknown>> {
+    return this.processCrypto(collectionName, data, 'decrypt', recordId, true, false, false, { dekWrapped });
+  }
+
+  /**
+   * Encrypt plaintext `data` for storage under THIS site (AAD carries the site
+   * id, so ciphertext of one site never decrypts in another). Returns the
+   * wrapped DEK to store when the site writes envelope records. Companion of
+   * {@link decryptStoredData}; same internal-only contract.
+   */
+  async encryptDataForStorage(
+    collectionName: string,
+    recordId: string,
+    data: Record<string, unknown>,
+  ): Promise<{ data: Record<string, unknown>; dekWrapped: string | null }> {
+    const out: CryptoRecordOpts = {};
+    const encrypted = await this.processCrypto(collectionName, data, 'encrypt', recordId, true, false, undefined, out);
+    return { data: encrypted, dekWrapped: out.wrappedDek ?? null };
   }
 
   private async processCrypto(

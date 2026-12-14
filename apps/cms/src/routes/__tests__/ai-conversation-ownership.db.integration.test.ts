@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import { eq, sql } from 'drizzle-orm';
-import { aiConversations, aiMessages, apiKeys, sites, users, type Database } from '@lumibase/database';
+import { aiConversations, aiMessages, apiKeyRoles, apiKeys, roles, sites, userSites, users, type Database } from '@lumibase/database';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
 import type { AppEnv, AuthPrincipal } from '../../env';
 import { aiRouter } from '../ai';
@@ -23,6 +23,9 @@ const ALICE = 'usr_579_alice';
 const MALLORY = 'usr_579_mallory';
 const KEY_A = 'key_579_a';
 const KEY_B = 'key_579_b';
+// `POST /ai/chat` needs a member with a permission before it calls the model,
+// so the attacker principals hold a real role: the test is about ownership.
+const MEMBER_ROLE = 'role_579_member';
 
 type Caller = { userId?: string; apiKeyId?: string };
 
@@ -63,6 +66,9 @@ describe.skipIf(!hasDbIntegrationUrl)('#579 conversation ownership — DB integr
       { id: KEY_A, siteId: SITE, name: 'key A', prefix: 'lbk_579a', tokenHash: 'hash_579_a' },
       { id: KEY_B, siteId: SITE, name: 'key B', prefix: 'lbk_579b', tokenHash: 'hash_579_b' },
     ]);
+    await db.insert(roles).values({ id: MEMBER_ROLE, siteId: SITE, name: 'Member', adminAccess: true, appAccess: true });
+    await db.insert(userSites).values({ userId: MALLORY, siteId: SITE, roleId: MEMBER_ROLE });
+    await db.insert(apiKeyRoles).values({ siteId: SITE, apiKeyId: KEY_A, roleId: MEMBER_ROLE });
     const [keyConv] = await db
       .insert(aiConversations)
       .values({ siteId: SITE, userId: null, apiKeyId: KEY_B, title: 'Key B private' })

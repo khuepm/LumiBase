@@ -1,13 +1,13 @@
 ---
-version: 1
-lastUpdated: 2026-07-25T08:17:41.283Z
+version: 2
+lastUpdated: 2026-12-04T05:51:19.074Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: a3533e728f9d8446
-mtEngine: claude
-syncStatus: machine-translated
-codeVerified: 2026-07-25T08:17:41.283Z
-codeVerifiedHash: a3533e728f9d8446
+sourceHash: b2afefcba7199438
+mtEngine: manual
+syncStatus: human-translated
+codeVerified: 2026-12-04T05:51:19.074Z
+codeVerifiedHash: b2afefcba7199438
 codeVerifiedClaims: 10
 ---
 
@@ -31,22 +31,22 @@ This proposal references several other screens/features — some of which **do n
 
 | Spec | Scope | Status | Documents |
 |------|-------|--------|-----------|
-| **collection-create-modes** | Mode selector, Default_Field_Catalogue, Localize_Dropdown, Localize_Field, Flexible view | `[Proposal]` | [requirements](../../../.kiro/specs/collection-create-modes/requirements.md) · [design](../../../.kiro/specs/collection-create-modes/design.md) · [tasks](../../../.kiro/specs/collection-create-modes/tasks.md) |
-| **db-view-introspection** | Auto-discover DB columns, the ⚠ marker, bootstrap-on-click into a `fields` record, Type_Map | ⚠ GAP | [requirements](../../../.kiro/specs/db-view-introspection/requirements.md) · [design](../../../.kiro/specs/db-view-introspection/design.md) · [tasks](../../../.kiro/specs/db-view-introspection/tasks.md) |
-| **tenant-localization-config** | Tenant_Locales source of truth + Settings → Languages UI + editing Admin_Path | ⚠ GAP | [requirements](../../../.kiro/specs/tenant-localization-config/requirements.md) · [design](../../../.kiro/specs/tenant-localization-config/design.md) · [tasks](../../../.kiro/specs/tenant-localization-config/tasks.md) |
+| **collection-create-modes** | Mode selector, Default_Field_Catalogue, Localize_Dropdown, Localize_Field, Flexible view | `[Proposal]` | [requirements](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/collection-create-modes/requirements.md) · [design](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/collection-create-modes/design.md) · [tasks](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/collection-create-modes/tasks.md) |
+| **db-view-introspection** | Auto-discover DB columns, the ⚠ marker, bootstrap-on-click into a `fields` record, Type_Map | ⚠ GAP | [requirements](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/db-view-introspection/requirements.md) · [design](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/db-view-introspection/design.md) · [tasks](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/db-view-introspection/tasks.md) |
+| **tenant-localization-config** | Tenant_Locales source of truth + Settings → Languages UI + editing Admin_Path | ⚠ GAP | [requirements](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/tenant-localization-config/requirements.md) · [design](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/tenant-localization-config/design.md) · [tasks](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/tenant-localization-config/tasks.md) |
 
 ## Current codebase state (verified)
 
 | Component | Status | Location |
 |---|---|---|
-| Collection creation wizard (5 steps) | ✅ | [`apps/studio/src/modules/data-model/wizard.tsx`](../../../apps/studio/src/modules/data-model/wizard.tsx) |
-| Field inspector (Field/Interface/Display/Validation/Conditions/Layout/Storage tabs) | ✅ | [`apps/studio/src/modules/data-model/field-inspector.tsx`](../../../apps/studio/src/modules/data-model/field-inspector.tsx) |
-| `collections` table (has `storage_mode`, `primary_key_type`) | ✅ | [`packages/database/src/schema/cms.ts:47`](../../../packages/database/src/schema/cms.ts) |
-| `fields` table (all metadata in one row: interface/display/options/validation/conditions/classification) | ✅ | [`packages/database/src/schema/cms.ts:88`](../../../packages/database/src/schema/cms.ts) |
-| Field upsert endpoint `PUT /collections/:name/fields/:field` | ✅ | [`apps/cms/src/routes/collections.ts:210`](../../../apps/cms/src/routes/collections.ts) |
-| Site config `GET/PATCH /api/v1/site` + `sites.default_language` | ✅ | [`apps/cms/src/routes/site.ts`](../../../apps/cms/src/routes/site.ts) · [`packages/database/src/schema/core.ts:36`](../../../packages/database/src/schema/core.ts) |
-| `translations` table (ui/field/content namespaces) | ✅ | [`packages/database/src/schema/platform.ts:97`](../../../packages/database/src/schema/platform.ts) |
-| **Available locales / Tenant_Locales** | ⚠ GAP | No table or API; falls back to a hard-coded `['en','vi']` in [`translations/index.tsx`](../../../apps/studio/src/modules/translations/index.tsx) |
+| Collection creation wizard (5 steps) | ✅ | [`apps/studio/src/modules/data-model/wizard.tsx`](https://github.com/khuepm/lumibase/blob/main/apps/studio/src/modules/data-model/wizard.tsx) |
+| Field inspector (Field/Interface/Display/Validation/Conditions/Layout/Storage tabs) | ✅ | [`apps/studio/src/modules/data-model/field-inspector.tsx`](https://github.com/khuepm/lumibase/blob/main/apps/studio/src/modules/data-model/field-inspector.tsx) |
+| `collections` table (has `storage_mode`, `primary_key_type`) | ✅ | [`packages/database/src/schema/cms.ts:47`](https://github.com/khuepm/lumibase/blob/main/packages/database/src/schema/cms.ts) |
+| `fields` table (all metadata in one row: interface/display/options/validation/conditions/classification) | ✅ | [`packages/database/src/schema/cms.ts:88`](https://github.com/khuepm/lumibase/blob/main/packages/database/src/schema/cms.ts) |
+| Field upsert endpoint `PUT /collections/:name/fields/:field` | ✅ | [`apps/cms/src/routes/collections.ts:210`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/routes/collections.ts) |
+| Site config `GET/PATCH /api/v1/site` + `sites.default_language` | ✅ | [`apps/cms/src/routes/site.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/routes/site.ts) · [`packages/database/src/schema/core.ts:36`](https://github.com/khuepm/lumibase/blob/main/packages/database/src/schema/core.ts) |
+| `translations` table (ui/field/content namespaces) | ✅ | [`packages/database/src/schema/platform.ts:97`](https://github.com/khuepm/lumibase/blob/main/packages/database/src/schema/platform.ts) |
+| **Available locales / Tenant_Locales** | ⚠ GAP | No table or API; falls back to a hard-coded `['en','vi']` in [`translations/index.tsx`](https://github.com/khuepm/lumibase/blob/main/apps/studio/src/modules/translations/index.tsx) |
 | **Field-level content localization** (`text-localized` / `item_translations`) | ⚠ GAP | Only UI/label translations exist, not multilingual item-level values → needs an ADR |
 | **DB introspection / ⚠ marker / field bootstrap** | ⚠ GAP | Absent; fields are only read from the `fields` table |
 | **Editing Admin_Path after setup** | ⚠ GAP | Only settable at `/setup/path`, not editable from settings |
@@ -73,7 +73,7 @@ Phase 4: collection-create-modes — DB_View_Mode + Flexible_View_Mode (needs a 
 
 ## Definition of Done
 
-Three rows (#33–#35) have been recorded in the Setup Impact Registry [`.kiro/specs/admin-setup-wizard/setup-impact.md`](../../../.kiro/specs/admin-setup-wizard/setup-impact.md) as required by [`.kiro/steering/definition-of-done.md`](../../../.kiro/steering/definition-of-done.md).
+Three rows (#33–#35) have been recorded in the Setup Impact Registry [`.kiro/specs/admin-setup-wizard/setup-impact.md`](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/admin-setup-wizard/setup-impact.md) as required by [`.kiro/steering/definition-of-done.md`](https://github.com/khuepm/lumibase/blob/main/.kiro/steering/definition-of-done.md).
 
 ## External references
 

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Puzzle, Upload, Trash2, Power, Code } from 'lucide-react';
 import { useState } from 'react';
 import { getApiClient } from '@/lib/api';
+import { reloadExtensions } from '@/lib/extension-loader';
 import type { ExtensionResource } from '@lumibase/sdk';
 
 export function ExtensionsPage() {
@@ -20,12 +21,18 @@ export function ExtensionsPage() {
   const toggleMutation = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
       client.extensions.update(id, { enabled }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['extensions'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['extensions'] });
+      void reloadExtensions();
+    },
   });
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => client.extensions.delete(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['extensions'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['extensions'] });
+      void reloadExtensions();
+    },
   });
 
   // Mock install from bundle URL

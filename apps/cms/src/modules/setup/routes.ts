@@ -19,7 +19,7 @@
  */
 
 import { Hono, type Context } from 'hono';
-import { users } from '@lumibase/database';
+import { DEFAULT_IDENTITY_POOL_ID, users } from '@lumibase/database';
 import { z } from 'zod';
 import { DEFAULT_PASSWORD_POLICY, SetupInviteRoleSchema } from '@lumibase/contracts/schemas';
 import {
@@ -35,7 +35,7 @@ import { emailLookup } from '../email-identity/service';
 import { inviteAcceptUrl } from '../email-identity/invite-link';
 import { sendTeammateInvite } from '../email/invite';
 import { DEFAULT_SITE_ID } from './site-constants';
-import { withSystemDb } from '../../middleware/db';
+import { systemDbFor, withSystemDb } from '../../middleware/db';
 import { consumeRateLimit } from '../../middleware/rate-limit-helper';
 import {
   SetupService,
@@ -45,6 +45,7 @@ import {
 import { STANDARD_LOCKOUT_POLICY, lockoutPolicySchema } from './policy-codec';
 import { OFFICIAL_KEY_ID } from './official-extensions';
 import { REQUIRE_SETUP_TOKEN_ENV, SETUP_TOKEN_ENV, isSetupTokenRequired, operatorSetupToken } from './setup-token';
+import { extractClientIp } from '../login-guard/ip-extract';
 
 // ── input schema ────────────────────────────────────────────────────────
 
@@ -225,19 +226,6 @@ function readStringEnv(env: AppEnv['Bindings'], key: string): string | undefined
   return typeof v === 'string' && v.length > 0 ? v : undefined;
 }
 
-// ── client IP extraction (mirrors design §6.1) ─────────────────────────
-
-function extractClientIp(req: Request): string {
-  const cf = req.headers.get('cf-connecting-ip');
-  if (cf) return cf;
-  const xff = req.headers.get('x-forwarded-for');
-  if (xff) {
-    const first = xff.split(',')[0]?.trim();
-    if (first) return first;
-  }
-  return 'unknown';
-}
-
 // ── error → HTTP mapping ───────────────────────────────────────────────
 
 function errorToHttp(error: SetupServiceError): { status: number; body: { errors: Array<{ code: string; message?: string; details?: unknown }> } } {
@@ -352,7 +340,7 @@ export const setupRouter = new Hono<AppEnv>();
 setupRouter.use('*', withSystemDb());
 
 setupRouter.get('/state', async (c) => {
-  const ip = extractClientIp(c.req.raw);
+  const ip = extractClientIp(c);
   if (!(await checkStateRateLimit(c.get('runtime')?.rateLimiter, ip))) {
     return c.json(
       { errors: [{ code: 'RATE_LIMITED' }] },
@@ -386,7 +374,7 @@ setupRouter.post('/complete', async (c) => {
   const receivedAt = new Date();
   // Rate-brake *before* parsing the body or hashing a password, so a
   // blocked request costs nothing (CWE-770; analog of Strapi #26494).
-  const ip = extractClientIp(c.req.raw);
+  const ip = extractClientIp(c);
   if (!(await checkCompleteRateLimit(c.get('runtime')?.rateLimiter, ip))) {
     return c.json(
       { errors: [{ code: 'RATE_LIMITED' }] },
@@ -470,18 +458,28 @@ async function sendSetupInvites(c: Context<AppEnv>, emails: readonly string[], i
   const db = c.get('db');
   for (const email of emails) {
     try {
-      const { where } = await emailLookup(db, email);
+      // Setup invites are staff of the default site: default identity pool (#1202).
+      const { where } = await emailLookup(db, email, DEFAULT_IDENTITY_POOL_ID);
       const [user] = await db.select({ id: users.id, email: users.email }).from(users).where(where).limit(1);
       if (!user) continue;
-      const acceptUrl = await inviteAcceptUrl({
+      const accept = await inviteAcceptUrl({
         db,
+        systemDb: systemDbFor(c),
         env: c.env,
         requestUrl: c.req.url,
         origin: c.req.header('origin'),
         siteId: DEFAULT_SITE_ID,
         userId: user.id,
       });
-      await sendTeammateInvite({ db, siteId: DEFAULT_SITE_ID, env: c.env, email: user.email, invitedBy, acceptUrl });
+      await sendTeammateInvite({
+        db,
+        siteId: DEFAULT_SITE_ID,
+        env: c.env,
+        email: user.email,
+        invitedBy,
+        acceptUrl: accept?.url ?? null,
+        builtInOnly: accept?.builtInOnly ?? false,
+      });
     } catch {
       // Best-effort: one failed mail must not stop the others.
     }

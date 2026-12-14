@@ -44,6 +44,7 @@ import type {
   DecisionAuditRecord,
   DecisionRefusalReason,
 } from './decision-governance';
+import { countBoundedRefusal, isRefusalCheckpoint } from './bounded-refusal-counter';
 import { readBound } from './decision-provider';
 import { principalRefFromAuth } from './effective-capability-service';
 
@@ -120,20 +121,10 @@ export function refusalDedupKey(parts: {
   return `${DECISION_REFUSAL_KEY_PREFIX}:${parts.siteId}:${parts.window}:${parts.kind}:${parts.subjectHash}:${parts.reason}`;
 }
 
-/** 10, 100, 1000, … */
-export function isRefusalCheckpoint(n: number): boolean {
-  if (!Number.isSafeInteger(n) || n < 10) return false;
-  let rest = n;
-  while (rest % 10 === 0) rest /= 10;
-  return rest === 1;
-}
+export { isRefusalCheckpoint };
 
 function refusalReasonOf(reason: string | undefined): DecisionRefusalReason {
   return reason && KNOWN_REASONS.has(reason) ? (reason as DecisionRefusalReason) : 'other';
-}
-
-function isCount(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 }
 
 async function hashOrNull(siteId: string, value: string | null, secret: string | null): Promise<string | null> {
@@ -176,32 +167,22 @@ export async function recordDecisionRefusal(
             principal.type === 'user' ? principal.userId : principal.type === 'api_key' ? principal.apiKeyId : 'dev',
             store.hashSecret,
           );
-      const nowMs = (store.now ?? Date.now)();
-      const window = Math.floor(nowMs / (windowSeconds * 1000));
-      const ttl = 2 * windowSeconds + 60;
-      const key = (w: number) => refusalDedupKey({ siteId: audit.siteId, window: w, kind, subjectHash: subject, reason });
-      const n: unknown = await store.cache.increment(key(window), 1, { ttl });
-      if (isCount(n)) {
-        const windowStart = new Date(window * windowSeconds * 1000).toISOString();
-        if (n === 1) {
-          summary = { reason, count: 1, dedup: 'first', windowStart, windowSeconds };
-          disposition = 'written';
-          try {
-            const previous: unknown = await store.cache.increment(key(window - 1), 0, { ttl });
-            if (isCount(previous)) summary.previousWindowCount = previous;
-          } catch {
-            // The row is still written; only the carry-over is missing.
-          }
-        } else if (isRefusalCheckpoint(n)) {
-          summary = { reason, count: n, dedup: 'checkpoint', windowStart, windowSeconds };
-          disposition = 'written';
-        } else {
-          disposition = 'suppressed';
-        }
+      const counted = await countBoundedRefusal({
+        cache: store.cache,
+        windowSeconds,
+        key: (window) => refusalDedupKey({ siteId: audit.siteId, window, kind, subjectHash: subject, reason }),
+        ...(store.now ? { now: store.now } : {}),
+      });
+      if (counted.dedup === 'suppressed') {
+        disposition = 'suppressed';
+      } else if (counted.dedup !== 'unbounded') {
+        summary = { reason, count: counted.count, dedup: counted.dedup, windowStart: counted.windowStart, windowSeconds };
+        if (counted.previousWindowCount !== undefined) summary.previousWindowCount = counted.previousWindowCount;
+        disposition = 'written';
       }
     }
   } catch {
-    // Counter or hash failure: fall through and write the row unbounded.
+    // Hash failure: fall through and write the row unbounded.
     summary = { reason, count: 1, dedup: 'unbounded', windowStart: null, windowSeconds };
     disposition = 'unbounded';
   }

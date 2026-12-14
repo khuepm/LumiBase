@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { AuthRealmSchema } from './identity-pool';
+
 export const TotpCodeSchema = z
   .string()
   .trim()
@@ -101,6 +103,14 @@ export const PasskeyStepUpSchema = z.object({
  */
 export const PasskeyLoginOptionsSchema = z.object({
   challengeToken: z.string().min(1).optional(),
+  /**
+   * Passwordless only (#145): `frontend` runs the usernameless ceremony against
+   * the site's own relying party (`auth.frontendMfa`) and only matches passkeys
+   * registered on this site. `studio` = the Studio sign-in. Omitted = the
+   * Studio sign-in, as before, except on a site with its own identity pool
+   * (#1202), where a request naming no realm is `frontend`.
+   */
+  realm: AuthRealmSchema.optional(),
 });
 
 /** `POST /auth/passkey/verify` — finish either authentication ceremony. */
@@ -109,6 +119,59 @@ export const PasskeyLoginVerifySchema = z.object({
   response: WebAuthnCredentialJsonSchema,
   challengeToken: z.string().min(1).optional(),
 });
+
+// ── Frontend email codes and magic links (#145) ────────────────────────────
+
+/** A six-digit code sent by email. */
+export const EmailOtpCodeSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{6}$/, 'Code must be 6 digits.');
+
+/** `POST /auth/email-otp/send` — email a code for the second factor of a login. */
+export const EmailOtpSendSchema = z.object({
+  challengeToken: z.string().min(1),
+});
+
+/** `POST /auth/verify-email-otp` — finish a login with the emailed code. */
+export const EmailOtpVerifySchema = z.object({
+  challengeToken: z.string().min(1),
+  code: EmailOtpCodeSchema,
+});
+
+/** `POST /auth/otp/request` — passwordless sign-in code (frontend realm). */
+export const PasswordlessOtpRequestSchema = z.object({
+  email: z.string().trim().email().max(320),
+  /** Identity pools (#1202): read on a site with its own pool only. */
+  realm: AuthRealmSchema.optional(),
+});
+
+/** `POST /auth/otp/verify`. */
+export const PasswordlessOtpVerifySchema = z.object({
+  email: z.string().trim().email().max(320),
+  code: EmailOtpCodeSchema,
+  realm: AuthRealmSchema.optional(),
+});
+
+/** `POST /auth/magic-link/request` — `redirectUrl` must be on one of the site's origins. */
+export const MagicLinkLoginRequestSchema = z.object({
+  email: z.string().trim().email().max(320),
+  redirectUrl: z.string().min(1).max(2000),
+  realm: AuthRealmSchema.optional(),
+});
+
+/** `POST /auth/magic-link/verify`. */
+export const MagicLinkLoginVerifySchema = z.object({
+  token: z.string().min(16).max(200),
+  realm: AuthRealmSchema.optional(),
+});
+
+export type EmailOtpSendInput = z.infer<typeof EmailOtpSendSchema>;
+export type EmailOtpVerifyInput = z.infer<typeof EmailOtpVerifySchema>;
+export type PasswordlessOtpRequestInput = z.infer<typeof PasswordlessOtpRequestSchema>;
+export type PasswordlessOtpVerifyInput = z.infer<typeof PasswordlessOtpVerifySchema>;
+export type MagicLinkLoginRequestInput = z.infer<typeof MagicLinkLoginRequestSchema>;
+export type MagicLinkLoginVerifyInput = z.infer<typeof MagicLinkLoginVerifySchema>;
 
 export type PasskeyRegistrationOptionsInput = z.infer<typeof PasskeyRegistrationOptionsSchema>;
 export type PasskeyRegisterInput = z.infer<typeof PasskeyRegisterSchema>;

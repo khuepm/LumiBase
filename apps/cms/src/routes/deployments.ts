@@ -11,6 +11,7 @@ import {
 } from '@lumibase/contracts';
 import type { AppEnv } from '../env';
 import { scopedDbFor } from '../middleware/db';
+import { prepareSiteDatabase } from '../middleware/db-routing';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import { withTenant } from '../middleware/tenant';
 import { DeploymentError, DeploymentService } from '../services/deployment/deployment-service';
@@ -451,6 +452,8 @@ async function handleDeploymentWebhook(
   // NOT from a request header — the provider proves authenticity by signing the
   // body with this shared secret. Absence means inbound webhooks are not
   // configured for this provider, so every request is rejected.
+  // Site from the path: choose its database before the first read (#1110).
+  await prepareSiteDatabase(c, siteId);
   const secret = await webhookSecret(c, providerKey, siteId);
   if (!(await provider.verifyWebhook({ headers, rawBody }, secret))) {
     return c.json({ errors: [{ code: 'INVALID_SIGNATURE' }] }, 401);

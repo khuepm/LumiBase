@@ -1,11 +1,11 @@
 ---
-version: 2
-lastUpdated: 2026-11-19T20:13:26.504Z
+version: 3
+lastUpdated: 2026-12-13T17:11:22.833Z
 sourceLang: en
-contentHash: 5cf4663bdf7f640c
-codeVerified: 2026-11-19T20:13:26.504Z
-codeVerifiedHash: 5cf4663bdf7f640c
-codeVerifiedClaims: 4
+contentHash: aa734125ee7fe3d5
+codeVerified: 2026-12-13T17:11:22.833Z
+codeVerifiedHash: aa734125ee7fe3d5
+codeVerifiedClaims: 8
 ---
 
 # Cloudflare Deployment
@@ -101,5 +101,48 @@ wrangler pages deploy apps/docs/dist --project-name lumibase-docs
 
 - Do not deploy production with `LUMIBASE_DEV_AUTH="true"` or the development `JWT_SECRET`; `pnpm release:check` blocks these values before `wrangler deploy`.
 - Keep Durable Object migrations in top-level `[[migrations]]` entries in `wrangler.toml`.
-- Run database migrations before exposing a new API build if the code depends on schema changes.
+- Run database migrations before exposing a new API build if the code depends on schema changes. A tag release does this for you; see [Production database migrations](#production-database-migrations).
 - Keep the docs and Worker deploys separate so documentation-only changes do not force an API rollout.
+
+## Production database migrations
+
+A Worker has no startup step, so it cannot migrate its own database the way the Docker entrypoint does. When a `v*` tag is pushed, `release.yml` runs the job `migrate-production-database` after the Docker image is published and before `deploy-cloudflare-worker-cms`. The Worker deploy waits for it, so a release never serves code against an older schema.
+
+The job opens an SSH session to a host that can reach the production PostgreSQL and sends one command, `migrate <version>`. On that host, `scripts/release/production-migrate.sh` is the key's forced command:
+
+1. It pulls `ghcr.io/khuepm/lumibase-cms:<version>` and runs the image's own migrator in `preflight`.
+2. When nothing is pending it stops there.
+3. Otherwise it writes a `pg_dump` to `BACKUP_DIR` (the newest `BACKUP_KEEP` are kept), runs `apply`, and checks with a second preflight that nothing is left.
+
+Any failure fails the job, and the Worker is not deployed. The database credentials stay on the host, in `/etc/lumibase-migrate/env`; GitHub holds only the key.
+
+### Set it up
+
+On the migration host, as root:
+
+```bash
+useradd --create-home --shell /bin/bash lumibase-migrate
+usermod -aG docker lumibase-migrate
+install -m 0755 scripts/release/production-migrate.sh /usr/local/bin/lumibase-production-migrate
+install -d -m 0700 -o lumibase-migrate -g lumibase-migrate /etc/lumibase-migrate /data/backups/pre-migrate
+```
+
+Write `/etc/lumibase-migrate/env` (mode `0600`, owned by `lumibase-migrate`) with `DATABASE_URL` set to the schema owner's connection string. The header of the script lists the optional keys. Then add one line to `~lumibase-migrate/.ssh/authorized_keys`:
+
+```text
+command="/usr/local/bin/lumibase-production-migrate",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty ssh-ed25519 AAAA… lumibase-release-migrate
+```
+
+In the repository's `production` environment, set three secrets:
+
+| Secret | Value |
+| --- | --- |
+| `PROD_MIGRATE_SSH_KEY` | The private key of that line |
+| `PROD_MIGRATE_SSH_TARGET` | `lumibase-migrate@<host>` |
+| `PROD_MIGRATE_SSH_KNOWN_HOSTS` | The host's key, from `ssh-keyscan -t ed25519 <host>`; compare its fingerprint with the host before saving it |
+
+When `CLOUDFLARE_API_TOKEN` is set but one of these secrets is missing, the job fails instead of letting the Worker deploy without its migrations. To run the same step by hand, for example after restoring a backup:
+
+```bash
+ssh -i <key> lumibase-migrate@<host> "migrate 2.5.0"
+```

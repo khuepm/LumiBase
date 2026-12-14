@@ -5,6 +5,8 @@
  * connections — so the outcome is decided by the database, not by a mock.
  */
 import { Hono } from 'hono';
+import postgres, { type Sql } from 'postgres';
+import { drizzle } from 'drizzle-orm/postgres-js';
 import { and, eq, inArray, like, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -12,9 +14,10 @@ import {
   type Database,
 } from '@lumibase/database';
 import { MemoryCacheProvider, MemoryRateLimiter } from '@lumibase/runtime';
-import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
+import { connectDbIntegration, dbIntegrationUrl, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
+import { createRlsTestDatabase, type RlsTestDatabase } from '../../../test-utils/rls-roles';
 import type { AppEnv } from '../../../env';
-import { hostKey } from '../../../services/domains/host-cache';
+import { getHostMapping, hostKey } from '../../../services/domains/host-cache';
 import { INSTANCE_PROVISION_AUDIT_EVENT } from '../provisioning';
 import { instanceRouter } from '../routes';
 import { instanceCredentialFingerprint } from '../token';
@@ -124,7 +127,9 @@ describe.skipIf(!hasDbIntegrationUrl)('instance-plane provisioning (real Postgre
     const [domain] = await db.select().from(siteDomains).where(eq(siteDomains.siteId, out.site.id));
     expect(domain).toMatchObject({ kind: 'subdomain', status: 'active', hostname: `i1108-create.${SUFFIX}` });
     // Host routing learns the subdomain after the commit, through the shared host cache.
-    expect(cacheSet).toHaveBeenCalledWith(hostKey(`i1108-create.${SUFFIX}`), out.site.id, expect.anything());
+    expect(cacheSet).toHaveBeenCalledWith(hostKey(`i1108-create.${SUFFIX}`), out.site.id);
+    // …and the mapping reads back as the site id (B255).
+    expect(await getHostMapping(cache, `i1108-create.${SUFFIX}`)).toBe(out.site.id);
 
     const audits = await db.select().from(auditLog).where(and(
       eq(auditLog.event, INSTANCE_PROVISION_AUDIT_EVENT), eq(sql`${auditLog.metadata}->>'organizationId'`, out.organization.id)));
@@ -166,7 +171,7 @@ describe.skipIf(!hasDbIntegrationUrl)('instance-plane provisioning (real Postgre
     // Intact rows: a replay re-runs the idempotent cache repair.
     const intact = vi.spyOn(cache, 'set');
     expect((await post(`${P}-key-stale`, payload)).status).toBe(201);
-    expect(intact).toHaveBeenCalledWith(hostKey(hostname), first.site.id, expect.anything());
+    expect(intact).toHaveBeenCalledWith(hostKey(hostname), first.site.id);
     intact.mockRestore();
 
     // The site is deleted (its domain row cascades) and the hostname is
@@ -212,7 +217,7 @@ describe.skipIf(!hasDbIntegrationUrl)('instance-plane provisioning (real Postgre
     const retry = await post(`${P}-key-effect`, payload);
     expect(retry.status).toBe(201);
     expect(((await retry.json()) as { meta?: unknown }).meta).toBeUndefined();
-    expect(set).toHaveBeenLastCalledWith(hostKey(hostname), json.data.site.id, expect.anything());
+    expect(set).toHaveBeenLastCalledWith(hostKey(hostname), json.data.site.id);
     expect(warn.mock.calls.filter((call) => String(call[0]).includes('instance_provisioning_effect_failed'))).toEqual([]);
     set.mockRestore();
     warn.mockRestore();
@@ -361,12 +366,67 @@ describe.skipIf(!hasDbIntegrationUrl)('instance-plane provisioning (real Postgre
     }
     expect(await counts()).toEqual(before);
   });
+});
 
-  it('keeps the receipt table closed to the application role (RLS forced, no policy)', async () => {
-    const [flags] = await db.execute(sql`
+/**
+ * The receipt table under production roles (`rls-policies.sql` applied): a
+ * NOBYPASSRLS application role sees and writes nothing, while the BYPASSRLS
+ * system role, which the provisioning route runs on, provisions end to end.
+ */
+describe.skipIf(!hasDbIntegrationUrl)('instance-plane provisioning under production RLS roles', () => {
+  let fx: RlsTestDatabase | undefined;
+  let appSql: Sql | undefined;
+  let sysSql: Sql | undefined;
+  let harness: Database | undefined;
+
+  beforeAll(async () => {
+    // Fails loudly (instead of skipping) when DATABASE_URL is set but unreachable (#427).
+    harness = await connectDbIntegration('instance-provisioning-rls');
+    fx = await createRlsTestDatabase(dbIntegrationUrl!);
+    appSql = postgres(fx.appUrl, { max: 2, prepare: false, onnotice: () => {} });
+    sysSql = postgres(fx.sysUrl, { max: 5, prepare: false, onnotice: () => {} });
+  }, 180_000);
+  afterAll(async () => {
+    await appSql?.end({ timeout: 5 });
+    await sysSql?.end({ timeout: 5 });
+    await fx?.drop();
+    await (harness as unknown as { $client?: Sql } | undefined)?.$client?.end({ timeout: 5 });
+  });
+
+  it('is written by the system role and invisible to the application role (RLS forced, no policy)', async () => {
+    const sysDb = drizzle(sysSql!) as unknown as Database;
+    const app = new Hono<AppEnv>();
+    app.use('*', async (c, next) => {
+      c.set('ip', '203.0.113.10'); c.set('requestId', 'req_i1108_rls');
+      c.set('db', sysDb);
+      c.set('runtime', { cache: new MemoryCacheProvider(), rateLimiter: new MemoryRateLimiter() } as never);
+      await next();
+    });
+    app.route('/api/v1/instance', instanceRouter);
+    const res = await app.request('/api/v1/instance/organizations', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json', 'idempotency-key': `${P}-rls-key` },
+      body: JSON.stringify({
+        organization: { slug: `${P}-rls`, name: 'Org rls' },
+        site: { id: `${P}-rls-site`, name: 'Site rls' },
+        owner: { email: EMAIL('rls') },
+      }),
+    }, { LUMIBASE_INSTANCE_TOKEN: TOKEN, LUMIBASE_FREE_DOMAIN_SUFFIX: SUFFIX } as AppEnv['Bindings']);
+    expect(res.status).toBe(201);
+
+    const [flags] = await sysSql!`
       SELECT relrowsecurity AS enabled, relforcerowsecurity AS forced,
              (SELECT count(*)::int FROM pg_policies WHERE tablename = 'lumibase_instance_provisionings') AS policies
-        FROM pg_class WHERE relname = 'lumibase_instance_provisionings'`);
+        FROM pg_class WHERE relname = 'lumibase_instance_provisionings'`;
     expect(flags).toEqual({ enabled: true, forced: true, policies: 0 });
+    const sysRows = await sysSql!`SELECT id FROM lumibase_instance_provisionings WHERE idempotency_key = ${`${P}-rls-key`}`;
+    expect(sysRows).toHaveLength(1);
+    const appRows = await appSql!`SELECT id FROM lumibase_instance_provisionings`;
+    expect(appRows).toHaveLength(0);
+    await expect(appSql!`
+      INSERT INTO lumibase_instance_provisionings
+        (id, idempotency_key, fingerprint, organization_id, site_id, owner_user_id, credential_fingerprint, response_status, response)
+      SELECT 'forged', 'forged-key', 'f', organization_id, site_id, owner_user_id, 'x', 201, '{}'::jsonb
+        FROM (SELECT 'none' AS organization_id, 'none' AS site_id, 'none' AS owner_user_id) v`).rejects.toThrow(/row-level security/);
   });
 });

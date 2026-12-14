@@ -1,4 +1,4 @@
-import { classifyCacheValue, negativeCacheWireValue } from '../../cache-entry';
+import { classifyCacheValue, decodeCacheWire, negativeCacheWireValue } from '../../cache-entry';
 import type {
   CacheEvent,
   CacheEntry,
@@ -130,8 +130,8 @@ export class CloudflareCacheProvider implements CacheProvider, UniqueCounterProv
 
   async getEntry<T>(key: string): Promise<CacheEntry<T>> {
     try {
-      const val = await this.kv.get(key, 'json');
-      const classified = classifyCacheValue<T>(val);
+      const raw = await this.kv.get(key, 'text');
+      const classified = classifyCacheValue<T>(raw === null ? null : decodeCacheWire(raw));
       if (classified.state === 'negative') {
         this.emit({ op: 'getEntry', result: 'negative', backend: 'kv' });
       } else if (classified.state === 'hit') {

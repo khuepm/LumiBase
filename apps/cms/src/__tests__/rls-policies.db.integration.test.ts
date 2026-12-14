@@ -43,7 +43,11 @@ function parseTables(source: string): string[] {
   return [...block.matchAll(/'(lumibase_[a-z_]+)'/g)].map((m) => m[1]!);
 }
 
-const TABLES = parseTables(RLS_SQL);
+/** Tables the file skips when their extension is absent (`optional text[]`). */
+const OPTIONAL = [...(/optional text\[\] := ARRAY\[([\s\S]*?)\];/.exec(RLS_SQL)?.[1] ?? '').matchAll(/'(lumibase_[a-z_]+)'/g)]
+  .map((m) => m[1]!);
+/** Required tables; the optional ones are covered by retrieval-pgvector.db.integration.test.ts. */
+const TABLES = parseTables(RLS_SQL).filter((t) => !OPTIONAL.includes(t));
 const NULLABLE_SITE_TABLE = 'lumibase_extensions';
 
 /**

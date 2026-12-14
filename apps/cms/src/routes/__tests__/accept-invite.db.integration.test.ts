@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import { eq, inArray } from 'drizzle-orm';
-import { organizations, sites, userSites, users, type Database } from '@lumibase/database';
+import { organizationMembers, organizations, sites, userSites, users, type Database } from '@lumibase/database';
 import { MemoryCacheProvider, MemoryRateLimiter } from '@lumibase/runtime';
 
 import type { AppEnv } from '../../env';
@@ -10,7 +10,7 @@ import { authRouter } from '../auth';
 import { withTenant } from '../../middleware/tenant';
 import { hashPassword, verifyPassword } from '../../services/auth/password';
 import { provisionSite } from '../../services/site-provisioning';
-import { signInviteAcceptToken } from '../../services/auth/invite-accept';
+import { signInviteAcceptToken, verifyInviteAcceptToken } from '../../services/auth/invite-accept';
 import { signPasswordResetToken } from '../../services/auth/password-reset';
 import { inviteAcceptUrl } from '../../modules/email-identity/invite-link';
 
@@ -26,6 +26,7 @@ import { inviteAcceptUrl } from '../../modules/email-identity/invite-link';
 
 const ORG = 'org_accept_invite';
 const SITE = 'site_accept_invite';
+const OTHER_SITE = 'site_accept_invite_other';
 const USER = 'user_accept_invite';
 const ADDRESS = 'accept-invite@example.test';
 const SECRET = 'accept-invite-signing-test-only';
@@ -37,7 +38,7 @@ describe.skipIf(!hasDbIntegrationUrl)('POST /auth/accept-invite (Postgres)', () 
   let ipSeq = 0;
 
   const clean = async (): Promise<void> => {
-    await db.delete(sites).where(inArray(sites.id, [SITE]));
+    await db.delete(sites).where(inArray(sites.id, [SITE, OTHER_SITE]));
     await db.delete(organizations).where(eq(organizations.id, ORG));
     await db.delete(users).where(eq(users.id, USER));
   };
@@ -91,6 +92,7 @@ describe.skipIf(!hasDbIntegrationUrl)('POST /auth/accept-invite (Postgres)', () 
     await clean();
     await db.insert(organizations).values({ id: ORG, slug: ORG, name: 'Accept invite' });
     await provisionSite(db, { id: SITE, name: 'Accept invite site', organizationId: ORG });
+    await provisionSite(db, { id: OTHER_SITE, name: 'Other site', organizationId: ORG });
   });
 
   afterAll(async () => {
@@ -157,19 +159,94 @@ describe.skipIf(!hasDbIntegrationUrl)('POST /auth/accept-invite (Postgres)', () 
     await insertPlaceholder();
     const base = {
       db,
+      systemDb: db,
       env: { JWT_SECRET: SECRET, CORS_ALLOWED_ORIGINS: 'https://studio.example.test' },
       requestUrl: 'https://api.example.test/api/v1/users/invite',
       siteId: SITE,
       userId: USER,
     };
 
-    const url = await inviteAcceptUrl({ ...base, origin: 'https://studio.example.test' });
-    expect(url).toMatch(/^https:\/\/studio\.example\.test\/accept-invite\?token=/);
+    const link = await inviteAcceptUrl({ ...base, origin: 'https://studio.example.test' });
+    expect(link?.url).toMatch(/^https:\/\/studio\.example\.test\/accept-invite\?token=/);
+    // Site-only placeholder: the site's own template may carry the link.
+    expect(link?.builtInOnly).toBe(false);
+
+    // Once the account also belongs to another site, the link is built-in mail only.
+    await db.insert(userSites).values({ userId: USER, siteId: OTHER_SITE });
+    expect((await inviteAcceptUrl({ ...base, origin: 'https://studio.example.test' }))?.builtInOnly).toBe(true);
+    await db.delete(userSites).where(eq(userSites.siteId, OTHER_SITE));
 
     expect(await inviteAcceptUrl({ ...base, origin: 'https://evil.example.test' })).toBeNull();
     expect(await inviteAcceptUrl({ ...base, origin: undefined })).toBeNull();
 
     await db.update(users).set({ status: 'active', passwordHash: 'x' }).where(eq(users.id, USER));
     expect(await inviteAcceptUrl({ ...base, origin: 'https://studio.example.test' })).toBeNull();
+  });
+
+  /**
+   * Every way an account reaches beyond the site (`reachesBeyondSite`): the
+   * link must skip the site's own template, and a link minted while the
+   * account was site-only must stop working once it reaches further.
+   */
+  const reaches: Array<[string, () => Promise<void>]> = [
+    ['a membership on another site', async () => {
+      await db.insert(userSites).values({ userId: USER, siteId: OTHER_SITE });
+    }],
+    ['an organization membership', async () => {
+      await db.insert(organizationMembers).values({ userId: USER, organizationId: ORG, role: 'member' });
+    }],
+    ['the bootstrap account', async () => {
+      await db.update(users).set({ isBootstrap: true }).where(eq(users.id, USER));
+    }],
+  ];
+
+  describe.each(reaches)('an account that reaches beyond the site through %s', (_label, reachFurther) => {
+    // One bootstrap account per instance: lend the slot for the test, then give it back.
+    let lentBootstrap: string | undefined;
+    beforeEach(async () => {
+      const [holder] = await db.select({ id: users.id }).from(users).where(eq(users.isBootstrap, true)).limit(1);
+      lentBootstrap = holder && holder.id !== USER ? holder.id : undefined;
+      if (lentBootstrap) await db.update(users).set({ isBootstrap: false }).where(eq(users.id, lentBootstrap));
+    });
+    afterEach(async () => {
+      await db.update(users).set({ isBootstrap: false }).where(eq(users.id, USER));
+      if (lentBootstrap) await db.update(users).set({ isBootstrap: true }).where(eq(users.id, lentBootstrap));
+    });
+
+    it('gets a built-in-mail-only link whose token says so, and can accept it', async () => {
+      await insertPlaceholder();
+      await reachFurther();
+      const link = await inviteAcceptUrl({
+        db,
+        systemDb: db,
+        env: { JWT_SECRET: SECRET, CORS_ALLOWED_ORIGINS: 'https://studio.example.test' },
+        requestUrl: 'https://api.example.test/api/v1/users/invite',
+        siteId: SITE,
+        userId: USER,
+        origin: 'https://studio.example.test',
+      });
+      expect(link?.builtInOnly).toBe(true);
+      const token = new URL(link!.url).searchParams.get('token')!;
+      expect(await verifyInviteAcceptToken(token, SECRET)).toEqual({ userId: USER, siteId: SITE, beyondSite: true });
+
+      const accepted = await post('accept-invite', { token, password: PASSWORD });
+      expect(accepted.status).toBe(200);
+      expect((await readUser())?.status).toBe('active');
+    });
+
+    it('refuses a link minted while the account was site-only', async () => {
+      await insertPlaceholder();
+      // Minted while the account was site-only: it may have passed through the
+      // site's own template, so it no longer opens an account that reaches further.
+      const siteOnly = await signInviteAcceptToken({ userId: USER, siteId: SITE }, SECRET);
+      await reachFurther();
+
+      const refused = await post('accept-invite', { token: siteOnly, password: PASSWORD });
+      expect(refused.status).toBe(400);
+      expect(((await refused.json()) as { errors: Array<{ code: string }> }).errors[0]?.code).toBe('INVALID_TOKEN');
+      const after = await readUser();
+      expect(after?.status).toBe('invited');
+      expect(after?.passwordHash).toBeNull();
+    });
   });
 });

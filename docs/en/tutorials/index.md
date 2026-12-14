@@ -1,9 +1,9 @@
 ---
 title: Tutorials
-version: 3
-lastUpdated: 2026-11-19T09:00:27.639Z
+version: 4
+lastUpdated: 2026-12-04T05:46:13.653Z
 sourceLang: en
-contentHash: 739848d92528082c
+contentHash: b79e407dfb46d743
 ---
 
 # Tutorials
@@ -56,7 +56,7 @@ assumes no prior LumiBase knowledge and lists its prerequisites up front.
   (**newest on top**) and the exact contracts it relies on. Match your LumiBase version to
   the top-most row that applies.
 - When a release breaks a contract, we bump that one tutorial's table and re-verify —
-  enforced by the [Definition of Done](../../../.kiro/steering/definition-of-done.md) §5
+  enforced by the [Definition of Done](https://github.com/khuepm/lumibase/blob/main/.kiro/steering/definition-of-done.md) §5
   (Tutorial impact). We **don't** create a fresh copy per version.
 
 > Looking for how to scaffold a brand-new LumiBase project instead? See

@@ -1,3 +1,4 @@
+import { MemoryCacheProvider } from '@lumibase/runtime';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import { and, eq, sql } from 'drizzle-orm';
@@ -131,6 +132,8 @@ describe.skipIf(!hasDbIntegrationUrl)('#709 multimodal Copilot — DB integratio
       c.set('siteId', SITE);
       c.set('auth', auth);
       c.set('runtime', {
+        // The AI generation quota's counter (F3); a paid call without one fails closed.
+        cache: new MemoryCacheProvider(),
         storage,
         // A queue that accepts everything: a turn with files must still run inline.
         queue: { enqueue: vi.fn(async () => undefined) },

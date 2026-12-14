@@ -2,8 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useState } from 'react';
 import { Save, ShieldAlert } from 'lucide-react';
 import { LumiError } from '@lumibase/sdk';
-import { getActiveSite, getActiveToken, getApiClient } from '@/lib/api';
-import { getApiBaseUrl } from '@/lib/api-base';
+import { getApiClient, studioFetch } from '@/lib/api';
 
 /**
  * Settings → Content integrity (#989).
@@ -83,12 +82,9 @@ export function settingFromForm(form: IntegrityForm, previous: unknown): { value
 }
 
 async function fetchDigest(): Promise<Digest> {
-  const res = await fetch(`${getApiBaseUrl()}/api/v1/admin/security/content-integrity/digest?days=7`, {
+  const res = await studioFetch(`/api/v1/admin/security/content-integrity/digest?days=7`, {
     headers: {
       Accept: 'application/json',
-      'X-Lumi-Site': getActiveSite(),
-      'X-Lumi-Client': 'studio',
-      Authorization: `Bearer ${getActiveToken()}`,
     },
   });
   if (!res.ok) throw new Error(res.status === 403 ? 'The digest is available to site admins.' : 'Failed to load the digest.');

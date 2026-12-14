@@ -24,6 +24,7 @@ import { nanoid } from 'nanoid';
 import { AuditLogger } from '../audit/logger';
 import { findOrCreateInvitedAccount } from '../email-identity/invite';
 import { emailLookup, isEmailIdentityConflict } from '../email-identity/service';
+import { DEFAULT_IDENTITY_POOL_ID } from '../../services/auth/identity-pool';
 import { createOrganizationWithOwner } from '../../services/organization-operations';
 import { provisionSite, SiteProvisioningConflict } from '../../services/site-provisioning';
 import { activeSubdomainValues, insertSiteDomain, isSiteDomainTaken } from '../../services/domains/site-domain-rows';
@@ -158,8 +159,10 @@ async function attempt(db: Database, req: ProvisionRequest, fingerprint: string)
       return { created: false, status: receipt.responseStatus, result, effects: await replayEffects(tx, result) };
     }
 
-    const { where } = await emailLookup(tx, input.owner.email);
-    const account = await findOrCreateInvitedAccount(tx, input.owner.email, where);
+    // An organization owner is staff: the instance's default identity pool
+    // (#1202), never a site's end-user pool.
+    const { where } = await emailLookup(tx, input.owner.email, DEFAULT_IDENTITY_POOL_ID);
+    const account = await findOrCreateInvitedAccount(tx, input.owner.email, where, DEFAULT_IDENTITY_POOL_ID);
     // A linked account must be one that can actually act as an owner. The
     // mailbox rule is #856 (never bind an address nobody proved); a suspended
     // account would hold an owner role it cannot exercise.

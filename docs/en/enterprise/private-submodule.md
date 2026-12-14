@@ -1,38 +1,63 @@
 ---
-version: 2
-lastUpdated: 2026-10-13T22:13:20.685Z
+version: 4
+lastUpdated: 2026-12-03T22:03:17.991Z
 sourceLang: en
-contentHash: f27564d1ea68bc13
+contentHash: 2923ff88d57dd286
+codeVerified: 2026-12-03T22:03:17.991Z
+codeVerifiedHash: 2923ff88d57dd286
+codeVerifiedClaims: 10
 ---
 
 # Private enterprise app via git submodule
 
-This guide sets up `apps/enterprise/` as a **private-only** app: its source
-lives in a separate private repo and is mounted into the public monorepo as a
-git submodule. The public repo only ever stores a commit pointer — never the
-source.
+This guide is a **recipe** for mounting a private-only app into the public
+monorepo as a git submodule: its source lives in a separate private repo, and
+the public repo only ever stores a commit pointer — never the source. The
+examples call the app `apps/enterprise/` and the package `@lumibase/enterprise`;
+use your own names.
 
 > Why submodule (not a private npm registry)? The `@lumibase/*` packages are
 > `private: true` and consumed via `workspace:*`. A submodule keeps that intact:
-> when checked out, the enterprise app is just another `apps/*` workspace.
+> when checked out, the private app is just another `apps/*` workspace.
 
 ## As configured in this repo
 
-This is already wired up (`.gitmodules` → submodule `apps/enterprise`):
+**No private app is mounted in this repository.** There is no `apps/enterprise`
+submodule pointer: it was removed in commit `73ecf25f` (2026-07-29). None of
+the submodules declared in `.gitmodules` is an enterprise app, and the sections
+below do not describe them.
 
-- **Private repo:** `https://github.com/lumibase-ai/enterprise-core.git`
-- **Tracked branch:** `feat/custom-domains-docs` (this repo's default branch — it
-  has no `main`)
-- **Path:** `apps/enterprise/` (matched by the `apps/*` workspace glob)
+A downstream deployment that adds its own code does not need a submodule in
+this repository. It composes the CMS from outside, in its own repository, and
+depends on this one:
 
-Verified behaviour when the submodule is **absent** (public checkout / CI):
-`pnpm install --frozen-lockfile` succeeds and simply skips the empty
-`apps/enterprise/` directory (workspace drops from 18 → 17 projects, no error).
-So `actions/checkout@v5` with its default `submodules: false` needs no change —
-public CI installs cleanly without ever touching the private repo.
+- `@lumibase/cms` exports composable entry points in `apps/cms/package.json`:
+  `@lumibase/cms/app` (the Hono app), `@lumibase/cms/cloudflare` (the Workers
+  handler and Durable Object classes), `@lumibase/cms/node`
+  (`startNodeServer()`, which starts nothing on import) and
+  `@lumibase/cms/platform`.
+- `@lumibase/cms/platform` (`apps/cms/src/platform/index.ts`) exports
+  `registerPlatformSeams()`. The deployment's own entry file calls it once, at
+  module scope and before the first request, with its seam implementations
+  (the seams are the fields of `PlatformSeams` in
+  `apps/cms/src/platform/types.ts`), then exports the Workers handler
+  or calls `startNodeServer()`. Seams it does not register run on the built-in
+  defaults; the built-in entries (`apps/cms/src/cloudflare.ts`,
+  `apps/cms/src/serve.ts`) never register anything.
+- The contracts those implementations satisfy are in `@lumibase/contracts/platform`.
 
-Sections 1–2 below are the generic recipe (already executed for this repo);
-keep them for reference or when re-homing the submodule.
+Full reference, with entry-file examples for Workers and Node:
+[Platform extension points](../architecture/platform-extension-points.md).
+
+The dependency points one way. Code outside this repository may import it;
+nothing under `apps/` or `packages/` may import a `@lumibase/*` package that is
+not a member of this workspace. `pnpm imports:check`
+(`scripts/check-workspace-imports.mjs`) enforces that in CI and in the
+pre-commit hook, through `pnpm check:all`.
+
+Use the recipe below only if you choose to mount private source inside a fork
+or a private copy of the monorepo. Sections 1–8 are generic; nothing in them is
+executed in this repository.
 
 ## Threat model / boundary rules
 
@@ -170,10 +195,10 @@ core code:
 
 > ⚠️ **Gotcha that will break your Pages deploys.** Cloudflare Pages' Git
 > integration clones **submodules by default** when it builds. It has no
-> credentials for the private `enterprise-core` repo, so every Pages project
-> fails at the *Building* stage — verified: `lumibase-docs`, `lumibase-landing`,
-> and `lumibase-marketplace` all flipped success → failure at the exact commit
-> that introduced the submodule, and were green on its parent.
+> credentials for a private submodule, so every Pages project built from the
+> repository fails at the *Building* stage. When this layout was last used here,
+> every Pages project went from success to failure at the commit that added the
+> submodule, and was green on its parent.
 
 **Fix — a dashboard toggle, not a repo file** (there is no `wrangler.toml` /
 `.cloudflare` setting for this). For **each** affected Pages project:
@@ -183,8 +208,8 @@ core code:
 3. Disable **"Include submodules when cloning"**.
 4. Save, then **Retry deployment** on the failed build.
 
-This is safe because none of the Pages apps import `@lumibase/enterprise`
-(guard it the same way as §7 if you want CI to enforce it):
+This is safe as long as none of the Pages apps import the private app (guard it
+the same way as §7 if you want CI to enforce it):
 
 ```bash
 # fails if any Pages app references the enterprise submodule
