@@ -14,13 +14,14 @@
  * database (cache purge, host mapping, invite email) are the caller's job,
  * after the commit.
  */
-import { instanceProvisionings, siteDomains, sites, type Database } from '@lumibase/database';
-import type {
-  InstanceOrganizationProvisionInput,
-  InstanceOrganizationProvisionResult,
+import { instanceProvisionings, organizations, siteDomains, sites, type Database } from '@lumibase/database';
+import {
+  organizationSlugFromName,
+  type InstanceOrganizationProvisionInput,
+  type InstanceOrganizationProvisionResult,
 } from '@lumibase/contracts';
 import { and, eq, sql } from 'drizzle-orm';
-import { nanoid } from 'nanoid';
+import { customAlphabet, nanoid } from 'nanoid';
 import { AuditLogger } from '../audit/logger';
 import { findOrCreateInvitedAccount } from '../email-identity/invite';
 import { emailLookup, isEmailIdentityConflict } from '../email-identity/service';
@@ -106,7 +107,7 @@ export interface ProvisionRequest {
  */
 export async function provisioningFingerprint(input: InstanceOrganizationProvisionInput): Promise<string> {
   const canonical = JSON.stringify([
-    input.organization.slug, input.organization.name,
+    input.organization.slug ?? null, input.organization.name,
     input.site.id ?? null, input.site.name,
     input.owner.email,
     input.subdomain ?? null,
@@ -127,6 +128,27 @@ function pgField(err: unknown, field: 'code' | 'constraint_name' | 'table_name')
 type Attempt = { created: boolean; status: number; result: InstanceOrganizationProvisionResult; effects: ProvisionEffects };
 
 type ReadDb = Pick<Database, 'select'>;
+
+/** Lowercase so a suffixed slug still matches the slug rule. */
+const slugSuffix = customAlphabet('abcdefghijklmnopqrstuvwxyz0123456789', 6);
+
+/**
+ * Slug for a request that sent none: the one derived from the name when it
+ * is free, else that base with a random suffix (`acme-k3x9q2`). A name with
+ * nothing usable, or one whose slug is reserved, gets `org-<suffix>`. The read
+ * is only a hint: two requests can still pick the same free base, and the
+ * unique index then lets one commit while the other is retried with a fresh
+ * suffix ({@link provisionOrganization}).
+ */
+async function derivedSlug(db: ReadDb, name: string): Promise<string> {
+  const base = organizationSlugFromName(name);
+  if (base) {
+    const [taken] = await db.select({ id: organizations.id }).from(organizations)
+      .where(eq(organizations.slug, base)).limit(1);
+    if (!taken) return base;
+  }
+  return `${base ?? 'org'}-${slugSuffix()}`;
+}
 
 /** Re-derive, from the current rows, which repairs a replay of `result` may still perform. */
 async function replayEffects(db: ReadDb, result: InstanceOrganizationProvisionResult): Promise<ProvisionEffects> {
@@ -171,7 +193,8 @@ async function attempt(db: Database, req: ProvisionRequest, fingerprint: string)
     }
     const owner = account.user;
 
-    const organization = await createOrganizationWithOwner(tx, input.organization, owner.id);
+    const slug = input.organization.slug ?? await derivedSlug(tx, input.organization.name);
+    const organization = await createOrganizationWithOwner(tx, { name: input.organization.name, slug }, owner.id);
     const { site } = await provisionSite(tx, {
       id: input.site.id, name: input.site.name, organizationId: organization.id, creatorUserId: owner.id,
     });
@@ -228,7 +251,7 @@ async function attempt(db: Database, req: ProvisionRequest, fingerprint: string)
   });
 }
 
-function refusalFor(err: unknown): ProvisionRefusalCode | 'retry' | null {
+function refusalFor(err: unknown, slugDerived: boolean): ProvisionRefusalCode | 'retry' | null {
   if (err instanceof ProvisionRefusal) return err.code;
   if (err instanceof SiteProvisioningConflict) return 'SITE_ID_TAKEN';
   if (isSiteDomainTaken(err)) return 'DOMAIN_TAKEN';
@@ -237,15 +260,21 @@ function refusalFor(err: unknown): ProvisionRefusalCode | 'retry' | null {
   if (isEmailIdentityConflict(err)) return 'retry';
   if (pgField(err, 'code') !== '23505') return null;
   if (pgField(err, 'constraint_name') === 'instance_provisionings_key_unique') return 'retry';
-  if (pgField(err, 'table_name') === 'lumibase_organizations') return 'ORGANIZATION_SLUG_TAKEN';
+  // A slug the caller chose is used exactly; one the server derived lost a
+  // race for its base and is retried with a suffix.
+  if (pgField(err, 'table_name') === 'lumibase_organizations') return slugDerived ? 'retry' : 'ORGANIZATION_SLUG_TAKEN';
   return 'CONFLICT';
 }
+
+/** Second and third attempts; each re-reads, so a lost race resolves on the next try. */
+const MAX_RETRIES = 2;
 
 /**
  * Create the organization, or return the receipt of the request that already
  * did. Concurrent requests for one slug: the unique index on
  * `organizations.slug` lets exactly one transaction commit; the others roll
- * back completely and get `ORGANIZATION_SLUG_TAKEN`.
+ * back completely and get `ORGANIZATION_SLUG_TAKEN`. Without a caller-chosen
+ * slug, the loser is retried with a suffixed slug instead.
  */
 export async function provisionOrganization(db: Database, req: ProvisionRequest): Promise<ProvisionOutcome> {
   const fingerprint = await provisioningFingerprint(req.input);
@@ -253,9 +282,9 @@ export async function provisionOrganization(db: Database, req: ProvisionRequest)
     try {
       return { ok: true, ...(await attempt(db, req, fingerprint)) };
     } catch (err) {
-      const refusal = refusalFor(err);
+      const refusal = refusalFor(err, req.input.organization.slug === undefined);
       if (refusal === null) throw err;
-      if (refusal === 'retry' && tries < 1) continue;
+      if (refusal === 'retry' && tries < MAX_RETRIES) continue;
       const code = refusal === 'retry' ? 'CONFLICT' : refusal;
       return { ok: false, code, ...REFUSALS[code] };
     }

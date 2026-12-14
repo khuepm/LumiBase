@@ -331,6 +331,58 @@ describe.skipIf(!hasDbIntegrationUrl)('instance-plane provisioning (real Postgre
     expect(await counts()).toMatchObject({ organizations: 2, sites: 2, users: 1, members: 2 });
   });
 
+  it('derives the slug from the name when none is sent, and suffixes it when the base is taken', async () => {
+    const first = await post(`${P}-key-derive-1`, {
+      organization: { name: 'I1108 Dérivé Co' }, site: { id: `${P}-derive-1-site`, name: 'Main' }, owner: { email: EMAIL('derive-1') },
+    });
+    expect(first.status).toBe(201);
+    expect((await data(first)).organization.slug).toBe(`${P}-derive-co`);
+
+    const second = await post(`${P}-key-derive-2`, {
+      organization: { name: 'I1108 Derive Co' }, site: { id: `${P}-derive-2-site`, name: 'Main' }, owner: { email: EMAIL('derive-2') },
+    });
+    expect(second.status).toBe(201);
+    const secondSlug = (await data(second)).organization.slug;
+    expect(secondSlug).toMatch(new RegExp(`^${P}-derive-co-[a-z0-9]{6}$`));
+
+    // A replay returns the stored slug, never a newly derived one.
+    const replay = await post(`${P}-key-derive-2`, {
+      organization: { name: 'I1108 Derive Co' }, site: { id: `${P}-derive-2-site`, name: 'Main' }, owner: { email: EMAIL('derive-2') },
+    });
+    expect(replay.headers.get('idempotency-replayed')).toBe('true');
+    expect((await data(replay)).organization.slug).toBe(secondSlug);
+  });
+
+  it('never suffixes a caller-chosen slug: taken → 409, nothing created', async () => {
+    expect((await post(`${P}-key-chosen-1`, body('chosen'))).status).toBe(201);
+    const before = await counts();
+    const res = await post(`${P}-key-chosen-2`, { ...body('chosen'), site: { id: `${P}-chosen-2-site`, name: 'Other' }, owner: { email: EMAIL('chosen-2') } });
+    expect(res.status).toBe(409);
+    expect(await errorCode(res)).toBe('ORGANIZATION_SLUG_TAKEN');
+    expect(await counts()).toEqual(before);
+  });
+
+  it('refuses a reserved slug with 400 before any write', async () => {
+    const before = await counts();
+    for (const slug of ['api', 'default', 'studio']) {
+      const res = await post(`${P}-key-reserved-${slug}`, { ...body('reserved'), organization: { slug, name: 'Reserved' } });
+      expect(res.status, slug).toBe(400);
+      expect(await errorCode(res)).toBe('VALIDATION');
+    }
+    expect(await counts()).toEqual(before);
+  });
+
+  it('race: concurrent requests without a slug for one name → all succeed with distinct slugs', async () => {
+    const results = await Promise.all([0, 1, 2, 3].map((i) => post(`${P}-key-dr-${i}`, {
+      organization: { name: 'I1108 Race Name' }, site: { id: `${P}-dr-${i}-site`, name: `Main ${i}` }, owner: { email: EMAIL(`dr-${i}`) },
+    })));
+    expect(results.map((r) => r.status)).toEqual([201, 201, 201, 201]);
+    const slugs = await Promise.all(results.map(async (r) => (await data(r)).organization.slug));
+    expect(new Set(slugs).size).toBe(4);
+    expect(slugs).toContain(`${P}-race-name`);
+    expect((await counts()).organizations).toBe(4);
+  });
+
   it('is atomic: a failure in the last step leaves no user, organization, site or audit row', async () => {
     expect((await post(`${P}-key-taken-1`, body('taken-1', { subdomain: 'i1108-taken' }))).status).toBe(201);
     const before = await counts();

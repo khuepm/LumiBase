@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 90
-lastUpdated: 2026-12-13T18:26:59.559Z
+version: 91
+lastUpdated: 2026-12-14T15:16:52.947Z
 sourceLang: en
 translatedFrom: en
-sourceHash: df08a4bb558b96ca
+sourceHash: 5f2610c454ed1582
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T18:35:03.566Z
-codeVerifiedHash: df08a4bb558b96ca
-codeVerifiedClaims: 900
+codeVerified: 2026-12-14T15:16:52.947Z
+codeVerifiedHash: 5f2610c454ed1582
+codeVerifiedClaims: 908
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -661,7 +661,9 @@ Mã lỗi organization bổ sung gồm `400 VALIDATION`, `400 SCOPE_NOT_ALLOWED`
 }
 ```
 
-`site.id`, `subdomain` và `inviteOrigin` là tùy chọn; field lạ bị từ chối. Response là `201` với `{ data: { organization: { id, slug, name }, site: { id, name }, owner: { userId, email, role: "owner", created }, subdomain: { id, hostname } | null } }`.
+`organization.slug`, `site.id`, `subdomain` và `inviteOrigin` là tùy chọn; field lạ bị từ chối.
+
+`organization.slug` theo cùng quy tắc với `POST /orgs` (chữ thường, chữ số, `-` và `_`, bắt đầu bằng chữ hoặc số, tối đa 64 ký tự) và không được là tên dành riêng: mọi nhãn subdomain miễn phí dành riêng (`api`, `admin`, `studio`, `www` …) cùng `default`, `instance`, `lumibase`, `new`, `null`, `org`, `orgs`, `organization`, `organizations`, `owner`, `platform`, `settings`, `setup`, `signup`, `site`, `sites`, `system` và `undefined` (`RESERVED_ORGANIZATION_SLUGS` trong `@lumibase/contracts`). Slug dành riêng hoặc sai định dạng trả `400 VALIDATION`. Slug do bên gọi gửi được dùng nguyên văn, không bao giờ bị sửa. Khi không gửi, server suy ra slug từ `name` (bỏ dấu, ký tự khác thành `-`, tối đa 48 ký tự: `Công ty Đà Lạt` → `cong-ty-da-lat`) và thêm hậu tố ngẫu nhiên 6 ký tự (`acme-k3x9q2`) khi slug đó đã bị dùng, là tên dành riêng hoặc rỗng. Lần gửi lại trả về slug đã lưu từ lần đầu. Response là `201` với `{ data: { organization: { id, slug, name }, site: { id, name }, owner: { userId, email, role: "owner", created }, subdomain: { id, hostname } | null } }`.
 
 | Trường hợp | Response |
 |---|---|
@@ -669,7 +671,7 @@ Mã lỗi organization bổ sung gồm `400 VALIDATION`, `400 SCOPE_NOT_ALLOWED`
 | Cùng key, cùng payload | `201` với kết quả đã lưu và `Idempotency-Replayed: true`; không tạo thêm gì. `inviteOrigin` không nằm trong phép so payload, nên có thể gửi lại key với origin khác hoặc không có origin |
 | Cùng key, payload khác | `422 IDEMPOTENCY_KEY_REUSED` |
 | Thiếu key hoặc key sai định dạng | `400 IDEMPOTENCY_KEY_REQUIRED` |
-| Slug, site id hoặc subdomain đã được dùng (kể cả request đồng thời commit trước) | `409 ORGANIZATION_SLUG_TAKEN` / `409 SITE_ID_TAKEN` / `409 DOMAIN_TAKEN`; không tạo gì |
+| Slug do bên gọi chọn, site id hoặc subdomain đã được dùng (kể cả request đồng thời commit trước) | `409 ORGANIZATION_SLUG_TAKEN` / `409 SITE_ID_TAKEN` / `409 DOMAIN_TAKEN`; không tạo gì |
 | Email owner khớp một tài khoản chưa chứng minh hộp thư, hoặc không ở trạng thái active | `409 OWNER_NOT_ELIGIBLE` |
 | Vượt giới hạn theo IP (`LUMIBASE_INSTANCE_RATE_LIMIT`, mặc định 30/phút) | `429 RATE_LIMITED`; `503 RATE_LIMIT_UNAVAILABLE` khi limiter không trả lời được. Khi không biết IP client, người giữ credential và mọi người khác được tính vào hai bucket riêng |
 

@@ -1,11 +1,11 @@
 ---
-version: 91
-lastUpdated: 2026-12-13T18:26:59.559Z
+version: 92
+lastUpdated: 2026-12-14T15:16:52.947Z
 sourceLang: en
-contentHash: df08a4bb558b96ca
-codeVerified: 2026-12-13T18:35:03.566Z
-codeVerifiedHash: df08a4bb558b96ca
-codeVerifiedClaims: 900
+contentHash: 5f2610c454ed1582
+codeVerified: 2026-12-14T15:16:52.947Z
+codeVerifiedHash: 5f2610c454ed1582
+codeVerifiedClaims: 908
 ---
 
 # Hono API Specification — LumiBase
@@ -717,7 +717,9 @@ Organization errors additionally include `400 VALIDATION`, `400 SCOPE_NOT_ALLOWE
 }
 ```
 
-`site.id`, `subdomain` and `inviteOrigin` are optional; unknown fields are rejected. The response is `201` with `{ data: { organization: { id, slug, name }, site: { id, name }, owner: { userId, email, role: "owner", created }, subdomain: { id, hostname } | null } }`.
+`organization.slug`, `site.id`, `subdomain` and `inviteOrigin` are optional; unknown fields are rejected.
+
+`organization.slug` follows the `POST /orgs` rule (lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 64 characters) and may not be a reserved name: every reserved free-subdomain label (`api`, `admin`, `studio`, `www` …) plus `default`, `instance`, `lumibase`, `new`, `null`, `org`, `orgs`, `organization`, `organizations`, `owner`, `platform`, `settings`, `setup`, `signup`, `site`, `sites`, `system` and `undefined` (`RESERVED_ORGANIZATION_SLUGS` in `@lumibase/contracts`). A reserved or malformed slug is `400 VALIDATION`. A slug the caller sends is used exactly and never altered. Without one, the server derives it from `name` (accents folded, other characters become `-`, at most 48 characters: `Công ty Đà Lạt` → `cong-ty-da-lat`) and appends a random 6-character suffix (`acme-k3x9q2`) when that slug is taken, reserved or empty. A replay returns the slug stored the first time. The response is `201` with `{ data: { organization: { id, slug, name }, site: { id, name }, owner: { userId, email, role: "owner", created }, subdomain: { id, hostname } | null } }`.
 
 | Case | Response |
 |---|---|
@@ -725,7 +727,7 @@ Organization errors additionally include `400 VALIDATION`, `400 SCOPE_NOT_ALLOWE
 | Same key, same payload | `201` with the stored result and `Idempotency-Replayed: true`; nothing new is created. `inviteOrigin` is not part of the payload comparison, so the key can be replayed with another or no origin |
 | Same key, different payload | `422 IDEMPOTENCY_KEY_REUSED` |
 | Missing or malformed key | `400 IDEMPOTENCY_KEY_REQUIRED` |
-| Slug, site id or subdomain already used (including a concurrent request that committed first) | `409 ORGANIZATION_SLUG_TAKEN` / `409 SITE_ID_TAKEN` / `409 DOMAIN_TAKEN`; nothing is created |
+| Caller-chosen slug, site id or subdomain already used (including a concurrent request that committed first) | `409 ORGANIZATION_SLUG_TAKEN` / `409 SITE_ID_TAKEN` / `409 DOMAIN_TAKEN`; nothing is created |
 | Owner email matches an account whose mailbox is unproven, or that is not active | `409 OWNER_NOT_ELIGIBLE` |
 | Over the per-IP limit (`LUMIBASE_INSTANCE_RATE_LIMIT`, default 30/min) | `429 RATE_LIMITED`; `503 RATE_LIMIT_UNAVAILABLE` when the limiter cannot answer. Without a known client IP, holders of the credential and everyone else count against two separate buckets |
 
