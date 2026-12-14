@@ -1,11 +1,11 @@
 ---
-version: 8
-lastUpdated: 2026-12-14T15:05:22.497Z
+version: 9
+lastUpdated: 2026-12-14T15:17:59.464Z
 sourceLang: en
-contentHash: 3b1f0ddc3749676a
-codeVerified: 2026-12-14T15:05:22.497Z
-codeVerifiedHash: 3b1f0ddc3749676a
-codeVerifiedClaims: 84
+contentHash: 7a94c00ebe0647d3
+codeVerified: 2026-12-14T15:17:59.464Z
+codeVerifiedHash: 7a94c00ebe0647d3
+codeVerifiedClaims: 88
 ---
 
 # Platform extension points
@@ -801,6 +801,7 @@ end users of sites without a pool).
 | `users.enable(userId)` | `suspended` → `active` | Audit `user_status_changed` |
 | `users.revokeSessions(userId)` | Ends every session | Audit `sessions_revoked`; event `session.revoked` (`sign_out`) |
 | `users.delete(userId)` | The self-service account deletion, on the owner's behalf | Audit `account_deleted`; event `session.revoked` (`access_lost`) |
+| `users.hardDelete(userId)` | Removes the account row, after the same cleanup as `delete` | Audit `account_deleted` (`hard: true`); event `session.revoked` (`access_lost`) unless already deleted |
 
 Every operation reuses what core already does; the service adds no auth
 behaviour and no user store:
@@ -820,6 +821,15 @@ behaviour and no user store:
 - Ending sessions bumps the account's token generation, so outstanding access
   tokens stop working, and revokes refresh tokens on every database that can
   hold one, as a password change does.
+- `users.provision` writes the account and its membership of the site in one
+  transaction: an account in a pool signs in only on a site it is a member of,
+  so the site of the service is the account's home site.
+- `users.hardDelete` runs the cleanup of `users.delete` (credentials, API keys
+  the account created) and removes the row, in one transaction; memberships,
+  metadata and the remaining credentials go with the row. It accepts an account
+  that is already deleted. While another row still references the account
+  (content it authored, a file it uploaded) it is refused with
+  `ACCOUNT_REFERENCED` and nothing changes; use `users.delete` then.
 - `users.enable` does not turn an `invited` account into an `active` one: that
   would skip email verification (`INVALID_STATE`). `deleted` is terminal
   (`ACCOUNT_DELETED`).
@@ -878,4 +888,7 @@ runs its scoping queries against a stand-in that evaluates every `WHERE` clause,
 and asserts that a pool or an account of site A cannot be read or changed with
 site B's service, that an account in a pool shared with another site is not
 reachable without a membership, and that default-pool accounts are never
-reachable.
+reachable. `apps/cms/src/platform/__tests__/identity-service.db.integration.test.ts`
+repeats the site-scope check and the pool, provisioning and deletion statements
+against PostgreSQL, and `apps/cms/src/routes/__tests__/identity-service-auth.test.ts`
+drives sign-in and refresh through the auth routes after each lifecycle call.

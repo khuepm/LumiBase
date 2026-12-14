@@ -216,7 +216,7 @@ describe('platform seams — identity service surface (@lumibase/cms/identity)',
     };
     expect(ops('IdentityPoolOperations')).toEqual(['list', 'get', 'create', 'update', 'detach']);
     expect(ops('IdentityUserOperations')).toEqual([
-      'provision', 'get', 'findByEmail', 'disable', 'enable', 'revokeSessions', 'delete',
+      'provision', 'get', 'findByEmail', 'disable', 'enable', 'revokeSessions', 'delete', 'hardDelete',
     ]);
   });
 

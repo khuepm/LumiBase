@@ -185,7 +185,7 @@ describe('pools', () => {
     seedSite('site-a', null);
     const created = await as('site-a', (s) => s.pools.create({ name: 'Customers', policy: { session: { accessTtlSeconds: 600 } } }));
     expect(created.ok).toBe(true);
-    if (!created.ok) return;
+    if (!created.ok) throw new Error('create failed');
     expect(created.data).toMatchObject({ name: 'Customers', policy: { session: { accessTtlSeconds: 600 } } });
     expect(siteRow('site-a').endUserPoolId).toBe(created.data.id);
     expect(h.asked).toEqual([{ siteId: 'site-a', dimension: 'identity.enabled', surface: 'rest' }]);
@@ -273,7 +273,7 @@ describe('users', () => {
       s.users.provision({ email: 'new@example.test', password: 'correct horse battery', firstName: 'Ada', publicMetadata: { plan: 'x' } }),
     );
     expect(res.ok).toBe(true);
-    if (!res.ok) return;
+    if (!res.ok) throw new Error('provision failed');
     expect(res.data).toMatchObject({
       email: 'new@example.test',
       poolId: 'pool-a',
@@ -402,7 +402,7 @@ describe('tenant isolation', () => {
   it('an end user of site A is unreachable from site B', async () => {
     expect(await as('site-b', (s) => s.users.get('end-a'))).toBeNull();
     expect(await as('site-b', (s) => s.users.findByEmail('end-a@example.test'))).toBeNull();
-    for (const op of ['disable', 'enable', 'revokeSessions', 'delete'] as const) {
+    for (const op of ['disable', 'enable', 'revokeSessions', 'delete', 'hardDelete'] as const) {
       expect(await as<unknown>('site-b', (s) => s.users[op]('end-a'))).toMatchObject({ ok: false, error: { code: 'NOT_FOUND', status: 404 } });
     }
     expect(userRow('end-a')).toMatchObject({ status: 'active', tokenVersion: 0 });

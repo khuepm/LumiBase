@@ -1,14 +1,14 @@
 ---
-version: 8
-lastUpdated: 2026-12-14T15:05:22.497Z
+version: 9
+lastUpdated: 2026-12-14T15:17:59.464Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 3b1f0ddc3749676a
+sourceHash: 7a94c00ebe0647d3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T15:05:22.497Z
-codeVerifiedHash: 3b1f0ddc3749676a
-codeVerifiedClaims: 84
+codeVerified: 2026-12-14T15:17:59.464Z
+codeVerifiedHash: 7a94c00ebe0647d3
+codeVerifiedClaims: 88
 ---
 
 # Điểm mở rộng nền tảng
@@ -797,6 +797,7 @@ các site không có pool).
 | `users.enable(userId)` | `suspended` → `active` | Audit `user_status_changed` |
 | `users.revokeSessions(userId)` | Kết thúc mọi phiên | Audit `sessions_revoked`; sự kiện `session.revoked` (`sign_out`) |
 | `users.delete(userId)` | Xoá tài khoản như self-service, thay mặt chủ tài khoản | Audit `account_deleted`; sự kiện `session.revoked` (`access_lost`) |
+| `users.hardDelete(userId)` | Xoá hẳn dòng tài khoản, sau cùng bước dọn dẹp như `delete` | Audit `account_deleted` (`hard: true`); sự kiện `session.revoked` (`access_lost`) trừ khi đã bị xoá từ trước |
 
 Mọi thao tác dùng lại những gì core đã làm; service không thêm hành vi auth nào
 và không có kho người dùng riêng:
@@ -816,6 +817,15 @@ và không có kho người dùng riêng:
 - Kết thúc phiên tăng thế hệ token của tài khoản, nên access token đang lưu hành
   ngừng hoạt động, và thu hồi refresh token trên mọi database có thể giữ phiên,
   như khi đổi mật khẩu.
+- `users.provision` ghi tài khoản và membership của nó trên site trong cùng một
+  transaction: tài khoản trong một pool chỉ đăng nhập được trên site mà nó là
+  thành viên, nên site của service là site gốc (home site) của tài khoản.
+- `users.hardDelete` chạy bước dọn dẹp của `users.delete` (thông tin xác thực,
+  API key do tài khoản tạo) rồi xoá dòng, trong một transaction; membership,
+  metadata và các thông tin xác thực còn lại bị xoá theo dòng. Nó nhận cả tài
+  khoản đã bị xoá. Khi còn dòng khác tham chiếu tới tài khoản (nội dung nó viết,
+  file nó upload) thì bị từ chối với `ACCOUNT_REFERENCED` và không có gì thay
+  đổi; khi đó hãy dùng `users.delete`.
 - `users.enable` không biến tài khoản `invited` thành `active`: làm vậy sẽ bỏ qua
   bước xác minh email (`INVALID_STATE`). `deleted` là trạng thái cuối
   (`ACCOUNT_DELETED`).
@@ -875,4 +885,7 @@ chạy các truy vấn giới hạn phạm vi của nó trên một bản thay t
 mệnh đề `WHERE`, và khẳng định rằng pool hay tài khoản của site A không thể đọc
 hoặc sửa bằng service của site B, rằng tài khoản trong pool dùng chung với site
 khác không truy cập được nếu không là thành viên, và rằng tài khoản của pool mặc
-định không bao giờ truy cập được.
+định không bao giờ truy cập được. `apps/cms/src/platform/__tests__/identity-service.db.integration.test.ts`
+lặp lại phép kiểm tra phạm vi site cùng các câu lệnh pool, provision và xoá trên
+PostgreSQL, còn `apps/cms/src/routes/__tests__/identity-service-auth.test.ts`
+chạy đăng nhập và refresh qua các route auth sau mỗi thao tác vòng đời.

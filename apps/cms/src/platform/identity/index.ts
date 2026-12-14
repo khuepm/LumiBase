@@ -153,6 +153,15 @@ function userView(row: UserRow, roleId: string | null): IdentityUserView {
   };
 }
 
+/** True when `err` is a foreign-key violation (a row still references the account). */
+function isForeignKeyViolation(err: unknown): boolean {
+  for (let e: unknown = err, depth = 0; e && typeof e === 'object' && depth < 4; depth += 1) {
+    if ((e as Record<string, unknown>).code === '23503') return true;
+    e = (e as Record<string, unknown>).cause;
+  }
+  return false;
+}
+
 /** True when `err` is the pool-compatibility refusal of migration 0080. */
 function isPoolCompatibilityViolation(err: unknown): boolean {
   for (let e: unknown = err, depth = 0; e && typeof e === 'object' && depth < 4; depth += 1) {
@@ -540,6 +549,62 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
         );
         emit({ type: 'session.revoked', userId, scope: 'all', reason: 'access_lost' });
         return ok({ userId, deleted: true as const });
+      },
+
+      async hardDelete(userId) {
+        const pool = await sitePool();
+        const found = await readUser(userId, pool);
+        if (!found || !pool) return notFound('user');
+        const wasDeleted = found.row.status === 'deleted';
+        const blockers = await findDeletionBlockers(systemDb(), { id: userId, isBootstrap: false });
+        if (blockers.length > 0) {
+          return fail('INVALID_STATE', 409, 'The account still administers something and cannot be deleted.', { blockers });
+        }
+        const sessionDbs = await sessionDatabases(c, userId, siteId);
+        let result: Awaited<ReturnType<typeof executeAccountDeletion>> | null = null;
+        try {
+          // One transaction: the credential cleanup of `delete` (API keys the
+          // account created must not outlive it with a nulled creator), then
+          // the row. A reference that blocks the row rolls back both.
+          result = await systemDb().transaction(async (tx) => {
+            const cleaned = wasDeleted
+              ? null
+              : await executeAccountDeletion(tx as unknown as Database, userId, new Date(), ['active', 'invited', 'suspended']);
+            const removed = await tx
+              .delete(users)
+              .where(and(eq(users.id, userId), eq(users.poolId, pool)))
+              .returning({ id: users.id });
+            if (removed.length === 0) throw new AccountNoLongerActiveError();
+            return cleaned;
+          });
+        } catch (err) {
+          if (err instanceof AccountNoLongerActiveError) return notFound('user');
+          if (isForeignKeyViolation(err)) {
+            return fail('ACCOUNT_REFERENCED', 409, 'Other records still reference this account; delete it instead.');
+          }
+          throw err;
+        }
+        for (const sessions of sessionDbs) await revokeAllRefreshTokensEverywhere(sessions, userId);
+        await audit(
+          'account_deleted',
+          {
+            userId,
+            selfService: false,
+            hard: true,
+            ...(result
+              ? {
+                  revokedRefreshTokens: result.revokedRefreshTokens,
+                  removedPasskeys: result.removedPasskeys,
+                  removedTotp: result.removedTotp,
+                  removedRecoveryCodes: result.removedRecoveryCodes,
+                  revokedApiKeys: result.revokedApiKeys,
+                }
+              : {}),
+          },
+          found.row.email,
+        );
+        if (!wasDeleted) emit({ type: 'session.revoked', userId, scope: 'all', reason: 'access_lost' });
+        return ok({ userId, removed: true as const });
       },
     },
   };

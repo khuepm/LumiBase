@@ -6,7 +6,7 @@
  *   - `select(fields?).from(t).where(c)[.orderBy()][.limit(n)]`, where a
  *     `count(*)` field returns the matching row count;
  *   - `insert(t).values(v)[.onConflictDoUpdate()][.returning()]`;
- *   - `update(t).set(v).where(c)[.returning()]`;
+ *   - `update(t).set(v).where(c)[.returning()]`, where a SQL value is read as `column + 1`;
  *   - `delete(t).where(c)[.returning()]`;
  *   - `transaction(fn)` (no isolation — runs `fn` against the same store).
  *
@@ -192,7 +192,13 @@ export function createMiniDb(): MiniDb {
           let pred: (row: Row) => boolean = () => true;
           const run = () => {
             const hit = rows(table).filter(pred);
-            for (const r of hit) Object.assign(r, patch);
+            for (const r of hit) {
+              for (const [key, value] of Object.entries(patch)) {
+                // The only SQL expression these writes use is `column + 1`
+                // (the session-generation bump).
+                r[key] = isSQLWrapper(value) ? Number(r[key] ?? 0) + 1 : value;
+              }
+            }
             return hit.map((r) => ({ ...r }));
           };
           const chain = {

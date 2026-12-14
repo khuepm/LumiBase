@@ -12,7 +12,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ### Added
 - **Identity service (`@lumibase/cms/identity`)**, a versioned facade (`IDENTITY_SERVICE_VERSION = 1`) for code
   that wraps the CMS: create, read, update and detach a site's identity pool; provision end users of that pool
-  with or without a password, disable, enable, sign out everywhere and delete them; look them up by id or email.
+  with or without a password, disable, enable, sign out everywhere, delete (soft) and hard-delete them; look them up by id or email.
   Every call is confined to the request's site and reuses core's existing checks, sessions, audit entries and auth
   events — no new auth behaviour. Nothing changes for a stock build. See
   `docs/en/architecture/platform-extension-points.md` → Identity service (#1241).

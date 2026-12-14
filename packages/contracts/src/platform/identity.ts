@@ -88,6 +88,7 @@ export const IDENTITY_ERROR_CODES = [
   'EMAIL_TAKEN',
   'ROLE_NOT_ALLOWED',
   'ACCOUNT_DELETED',
+  'ACCOUNT_REFERENCED',
   'INVALID_STATE',
 ] as const;
 
@@ -143,6 +144,14 @@ export interface IdentityUserOperations {
   revokeSessions(userId: string): Promise<IdentityResult<{ userId: string; revoked: true }>>;
   /** The self-service deletion: soft delete, every credential destroyed. Terminal. */
   delete(userId: string): Promise<IdentityResult<{ userId: string; deleted: true }>>;
+  /**
+   * Remove the account row itself (memberships, metadata and credentials go
+   * with it), after the same cleanup as {@link delete}, in one transaction.
+   * Also accepts an account already deleted. Refused with
+   * `ACCOUNT_REFERENCED`, and nothing changes, while rows that keep a
+   * reference to the account (content it authored, files it uploaded) exist.
+   */
+  hardDelete(userId: string): Promise<IdentityResult<{ userId: string; removed: true }>>;
 }
 
 /** The service for one site. */
