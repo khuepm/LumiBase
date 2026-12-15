@@ -1,11 +1,11 @@
 ---
 sourceLang: en
-version: 3
-lastUpdated: 2026-12-15T01:54:20.624Z
-contentHash: 5bc122b355402cf5
-codeVerified: 2026-12-15T01:54:20.624Z
-codeVerifiedHash: 5bc122b355402cf5
-codeVerifiedClaims: 70
+version: 4
+lastUpdated: 2026-12-15T01:59:18.529Z
+contentHash: 4df824d3ba45a4b5
+codeVerified: 2026-12-15T01:59:18.529Z
+codeVerifiedHash: 4df824d3ba45a4b5
+codeVerifiedClaims: 72
 ---
 
 # End-user authentication in the SDK
@@ -297,6 +297,14 @@ const claims = await verifyAccessToken(token, {
   clock skew by default, capped at 5 minutes. Failures throw
   `TokenVerificationError` with a `code` (`TOKEN_EXPIRED`,
   `TOKEN_AUDIENCE_INVALID`, `TOKEN_KID_UNKNOWN`, …).
+- A token without a `kid` is refused (`TOKEN_MALFORMED`): the CMS always
+  names the signing key.
+- Local verification proves who signed the token and that it has not
+  expired; it cannot see a sign-out, a password change or a revoked session
+  until the token's `exp`. End-user access tokens live `FRONTEND_SESSION_TTL`,
+  **30 days by default** — shorten it on the CMS (the client's refresh keeps
+  users signed in), or ask the CMS (`GET /api/v1/auth/me`), which checks the
+  session on every call, wherever a signed-out user must lose access at once.
 
 The CMS publishes keys only when ES256 session signing is on:
 `TOKEN_SIGNING_KEY_<id>` (an EC P-256 JWK) and `TOKEN_SIGNING_ACTIVE_KEY_ID`,

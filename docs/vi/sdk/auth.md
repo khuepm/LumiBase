@@ -1,14 +1,14 @@
 ---
 sourceLang: en
-version: 3
-lastUpdated: 2026-12-15T01:54:20.624Z
+version: 4
+lastUpdated: 2026-12-15T01:59:18.529Z
 translatedFrom: en
-sourceHash: 5bc122b355402cf5
+sourceHash: 4df824d3ba45a4b5
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T01:54:20.624Z
-codeVerifiedHash: 5bc122b355402cf5
-codeVerifiedClaims: 70
+codeVerified: 2026-12-15T01:59:18.529Z
+codeVerifiedHash: 4df824d3ba45a4b5
+codeVerifiedClaims: 72
 ---
 
 # Xác thực người dùng cuối trong SDK
@@ -302,6 +302,14 @@ const claims = await verifyAccessToken(token, {
   hồ mặc định 30 giây, tối đa 5 phút. Khi thất bại sẽ ném
   `TokenVerificationError` kèm `code` (`TOKEN_EXPIRED`,
   `TOKEN_AUDIENCE_INVALID`, `TOKEN_KID_UNKNOWN`, …).
+- Token không có `kid` bị từ chối (`TOKEN_MALFORMED`): CMS luôn ghi tên key
+  đã ký.
+- Kiểm tra tại chỗ chứng minh ai đã ký token và token chưa hết hạn; nó không
+  thấy được việc đăng xuất, đổi mật khẩu hay phiên bị thu hồi cho tới `exp`
+  của token. Access token của người dùng cuối sống theo `FRONTEND_SESSION_TTL`,
+  **mặc định 30 ngày** — hãy rút ngắn nó trên CMS (cơ chế làm mới của client
+  vẫn giữ người dùng đăng nhập), hoặc hỏi CMS (`GET /api/v1/auth/me`), nơi kiểm
+  tra phiên ở mỗi lần gọi, ở những chỗ người đã đăng xuất phải mất quyền ngay.
 
 CMS chỉ công bố key khi bật ký phiên ES256: `TOKEN_SIGNING_KEY_<id>` (một JWK
 EC P-256) và `TOKEN_SIGNING_ACTIVE_KEY_ID`, với `LUMIBASE_PUBLIC_URL` làm
