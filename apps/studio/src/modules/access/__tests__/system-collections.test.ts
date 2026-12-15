@@ -94,7 +94,7 @@ describe('access system collection grouping', () => {
 
   it('offers the page builder grant in the content group, after project collections (#986)', () => {
     const content = buildAccessCollectionGroups(['posts', 'articles'], false).find((group) => group.id === 'content');
-    expect(content?.options.map((option) => option.name)).toEqual(['articles', 'posts', 'lumibase_pages']);
+    expect(content?.options.map((option) => option.name)).toEqual(['articles', 'posts', 'lumibase_form_submissions', 'lumibase_forms', 'lumibase_pages']);
     expect(content?.options.at(-1)).toMatchObject({ label: 'Delivery pages (page builder)', fromSystemContract: true, sensitive: false });
   });
 

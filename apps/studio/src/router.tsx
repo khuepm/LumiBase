@@ -71,6 +71,7 @@ const KeyboardSettingsPage = lazy(() => import('./modules/settings/keyboard-page
 const DateTimeSettingsPage = lazy(() => import('./modules/settings/date-time-page').then((m) => ({ default: m.DateTimeSettingsPage })));
 const MaterializePage = lazy(() => import('./modules/settings/materialize-page').then((m) => ({ default: m.MaterializePage })));
 const TranslationMemoryPage = lazy(() => import('./modules/translations/tm-page').then((m) => ({ default: m.TranslationMemoryPage })));
+const FormsPage = lazy(() => import('./modules/forms/forms-page').then((m) => ({ default: m.FormsPage })));
 const AudiencePage = lazy(() => import('./modules/audience/audience-page').then((m) => ({ default: m.AudiencePage })));
 const LocaleGeneratorPage = lazy(() => import('./modules/translations/locale-generator-page').then((m) => ({ default: m.LocaleGeneratorPage })));
 const ActivityPage = lazy(() => import('./modules/settings/activity-page').then((m) => ({ default: m.ActivityPage })));
@@ -844,6 +845,13 @@ const localeGeneratorRoute = createRoute({
   component: withSuspense(LocaleGeneratorPage),
 });
 
+// Public forms (epic #870).
+const formsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'forms',
+  component: withSuspense(FormsPage),
+});
+
 // Memberships & newsletters (epic #672).
 const audienceRoute = createRoute({
   getParentRoute: () => settingsRoute,
@@ -1046,6 +1054,12 @@ const adminPathLocaleGeneratorRoute = createRoute({
   getParentRoute: () => adminPathSettingsRoute,
   path: 'locale-generator',
   component: withSuspense(LocaleGeneratorPage),
+});
+
+const adminPathFormsRoute = createRoute({
+  getParentRoute: () => adminPathSettingsRoute,
+  path: 'forms',
+  component: withSuspense(FormsPage),
 });
 
 const adminPathAudienceRoute = createRoute({
@@ -1592,6 +1606,7 @@ const routeTree = rootRoute.addChildren([
       translationMemoryRoute,
       localeGeneratorRoute,
       audienceRoute,
+      formsRoute,
       activityRoute,
       encryptionSettingsRoute,
       securitySettingsRoute,
@@ -1686,6 +1701,7 @@ const routeTree = rootRoute.addChildren([
       adminPathTranslationMemoryRoute,
       adminPathLocaleGeneratorRoute,
       adminPathAudienceRoute,
+      adminPathFormsRoute,
       adminPathActivityRoute,
       adminPathEncryptionSettingsRoute,
       adminPathSecuritySettingsRoute,
