@@ -1,13 +1,13 @@
 ---
-version: 2
-lastUpdated: 2026-11-12T07:04:33.596Z
+version: 3
+lastUpdated: 2026-12-15T20:29:21.529Z
 sourceLang: en
 translatedFrom: en
-sourceHash: fe8311b22d94c903
+sourceHash: 05b2f55df6c65383
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-12T07:04:33.596Z
-codeVerifiedHash: fe8311b22d94c903
+codeVerified: 2026-12-15T20:29:21.529Z
+codeVerifiedHash: 05b2f55df6c65383
 codeVerifiedClaims: 14
 ---
 
@@ -23,6 +23,7 @@ Cờ này là opt-in. Với mặc định `LUMIBASE_DB_RLS=off`, deployment hi�
 - **Phạm vi organization và bảng lõi.** `lumibase_sites` được nhìn thấy theo ID site hoặc organization; `lumibase_api_keys` dùng phạm vi site hoặc organization của key. Cặp policy restrictive/permissive dựa vào `app.site_id` hoặc `lumibase.organization_id` chỉ tồn tại trong transaction. API vẫn kiểm tra membership trước khi đọc organization. Cần áp dụng lại file policy RLS sau nâng cấp; `pnpm db:migrate` không tự áp dụng file này.
 - **Router chỉ biết site trong handler** (`/api/v1/deliver`, share công khai, `/api/v1/pageviews/:site_id/hit`, `/api/v1/email/unsubscribe`, git webhook và môi trường preview) dựng db bằng `scopedDbFor(c, siteId)`.
 - **System connection.** Worker, cron, queue consumer và route hệ thống (setup, recovery, SCIM, git OAuth callback, admin-path guard, các lệnh ghi audit xuyên site) chạy xuyên site hoặc chạy trước khi có site. Chúng dùng connection thứ hai trên một role có `BYPASSRLS`: `DATABASE_SYSTEM_URL` (Docker) hoặc binding `HYPERDRIVE_SYSTEM` (Workers).
+- **Read replica.** Kết nối tới [read replica](../operations/read-replicas.md) có cùng phạm vi theo từng câu lệnh, và `withRls()` kiểm tra nó như kết nối chính. Streaming (physical) replication sao chép role, row-level security và policy, nên policy có hiệu lực trên standby mà không cần thiết lập gì. Logical replication không sao chép thứ nào, và server như vậy không bao giờ được dùng. Replica phải kết nối bằng app role: với `enforce`, role bỏ qua RLS bị từ chối.
 - **Fail closed.** `withRls()` kiểm tra db của request đã được scope theo đúng site của request, nếu không thì trả `503 RLS_UNAVAILABLE`. Thiếu system connection khi `enforce` thì trả `503 RLS_MISCONFIGURED`, và giá trị cờ không hợp lệ cũng vậy. Trên Docker thì process từ chối khởi động.
 
 ## Bật tính năng

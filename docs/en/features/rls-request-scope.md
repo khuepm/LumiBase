@@ -1,10 +1,10 @@
 ---
-version: 2
-lastUpdated: 2026-11-12T07:04:33.596Z
+version: 3
+lastUpdated: 2026-12-15T20:29:21.529Z
 sourceLang: en
-contentHash: fe8311b22d94c903
-codeVerified: 2026-11-12T07:04:33.596Z
-codeVerifiedHash: fe8311b22d94c903
+contentHash: 05b2f55df6c65383
+codeVerified: 2026-12-15T20:29:21.529Z
+codeVerifiedHash: 05b2f55df6c65383
 codeVerifiedClaims: 14
 ---
 
@@ -20,6 +20,7 @@ The flag is opt-in. With the default `LUMIBASE_DB_RLS=off` nothing changes for e
 - **Organization and core scope.** `lumibase_sites` is visible by its site id or its organization id; `lumibase_api_keys` uses the key's site or organization scope. The restrictive/permissive policy pair uses `app.site_id` or transaction-local `lumibase.organization_id`. Organization reads still require membership checks in the API. Reapply the RLS policy file after upgrade; `pnpm db:migrate` does not apply it.
 - **Routers that learn the site in the handler** (`/api/v1/deliver`, public shares, `/api/v1/pageviews/:site_id/hit`, `/api/v1/email/unsubscribe`, the git webhook and preview environments) build their db with `scopedDbFor(c, siteId)`.
 - **System connection.** Workers, cron, queue consumers and system routes (setup, recovery, SCIM, git OAuth callback, admin-path guard, cross-site audit writes) cross sites or run before a site exists. They use a second connection on a role with `BYPASSRLS`: `DATABASE_SYSTEM_URL` (Docker) or the `HYPERDRIVE_SYSTEM` binding (Workers).
+- **Read replica.** A [read replica](../operations/read-replicas.md) connection gets the same per-statement scope, and `withRls()` checks it like the main connection. Streaming (physical) replication copies roles, row-level security and policies, so the policies hold on the standby without any setup. Logical replication copies none of them, and such a server is never used. The replica must connect with the app role: under `enforce` a role that bypasses RLS is refused.
 - **Fail closed.** `withRls()` asserts that the request db is scoped to the request site and answers `503 RLS_UNAVAILABLE` otherwise. A missing system connection under `enforce` answers `503 RLS_MISCONFIGURED`, and an invalid flag value does too. On Docker the process refuses to start instead.
 
 ## Enable it
