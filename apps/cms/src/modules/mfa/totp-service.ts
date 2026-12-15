@@ -9,7 +9,7 @@ import {
   users,
   type Database,
 } from '@lumibase/database';
-import type { CacheProvider, KeyProvider } from '@lumibase/runtime';
+import { CounterUnavailableError, type CacheProvider, type KeyProvider } from '@lumibase/runtime';
 import { hashPassword, verifyPassword } from '../../services/auth/password';
 import { encryptTotpSecret, decryptTotpSecret } from '../../services/auth/totp-vault';
 import {
@@ -336,8 +336,9 @@ export const MFA_CHALLENGE_MAX_ATTEMPTS = 5;
 /**
  * Take one second-factor attempt of challenge `jti`. `false` once the
  * challenge was completed or its attempts are used up: the client must sign
- * in again. Counts atomically (`increment`); a cache that cannot count falls
- * back to the single-use rule ({@link consumeMfaChallengeJti}).
+ * in again. Counts atomically (`increment`). A deployment with no counter
+ * ({@link CounterUnavailableError}) falls back to the single-use rule
+ * ({@link consumeMfaChallengeJti}); a counter that fails refuses the attempt.
  */
 export async function takeMfaChallengeAttempt(
   cache: CacheProvider,
@@ -348,8 +349,14 @@ export async function takeMfaChallengeAttempt(
   let attempt: number;
   try {
     attempt = await cache.increment(challengeAttemptsKey(jti), 1, { ttl: CHALLENGE_CONSUMED_TTL });
-  } catch {
-    return consumeMfaChallengeJti(cache, jti);
+  } catch (err) {
+    // No counter on this deployment (Workers without the counter Durable
+    // Object): one attempt per challenge, as before #1250.
+    if (isCounterUnavailable(err)) return consumeMfaChallengeJti(cache, jti);
+    // The counter exists but failed (Redis down or reconnecting). Its get/set
+    // fail the same way and are swallowed — a miss and a no-op — so the
+    // single-use rule would let every attempt through. Refuse instead.
+    return false;
   }
   if (attempt > maxAttempts) {
     await cache.set(challengeConsumedKey(jti), '1', { ttl: CHALLENGE_CONSUMED_TTL });
@@ -367,11 +374,15 @@ export async function completeMfaChallenge(cache: CacheProvider, jti: string): P
   let claims: number;
   try {
     claims = await cache.increment(challengeClaimKey(jti), 1, { ttl: CHALLENGE_CONSUMED_TTL });
-  } catch {
-    // Counted with get/set when the cache cannot increment: the attempt was
-    // already single-use (`takeMfaChallengeAttempt` fell back the same way).
-    await cache.set(challengeConsumedKey(jti), '1', { ttl: CHALLENGE_CONSUMED_TTL });
-    return true;
+  } catch (err) {
+    // No counter on this deployment: the attempt was already single-use
+    // (`takeMfaChallengeAttempt` fell back the same way).
+    if (isCounterUnavailable(err)) {
+      await cache.set(challengeConsumedKey(jti), '1', { ttl: CHALLENGE_CONSUMED_TTL });
+      return true;
+    }
+    // The counter failed: no claim can be proven, so no session.
+    return false;
   }
   await cache.set(challengeConsumedKey(jti), '1', { ttl: CHALLENGE_CONSUMED_TTL });
   return claims === 1;
@@ -412,6 +423,10 @@ function pendingSetupKey(userId: string): string {
 
 function challengeConsumedKey(jti: string): string {
   return `mfa-challenge:${jti}`;
+}
+
+function isCounterUnavailable(err: unknown): boolean {
+  return err instanceof CounterUnavailableError || (err instanceof Error && err.name === 'CounterUnavailableError');
 }
 
 function challengeAttemptsKey(jti: string): string {

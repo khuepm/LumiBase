@@ -1,13 +1,13 @@
 ---
-version: 40
-lastUpdated: 2026-12-15T02:09:21.884Z
+version: 41
+lastUpdated: 2026-12-15T02:58:56.424Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e1a7d3d527872fc8
+sourceHash: 44a77ca7be967d07
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T02:09:21.884Z
-codeVerifiedHash: e1a7d3d527872fc8
+codeVerified: 2026-12-15T02:58:56.424Z
+codeVerifiedHash: 44a77ca7be967d07
 codeVerifiedClaims: 216
 ---
 
@@ -671,7 +671,10 @@ phép 5 lần thử yếu tố thứ hai: một mã sai dùng một lần và đ
 cho mỗi challenge, kể cả khi hai mã đúng được gửi cùng lúc). Số lần thử được đếm
 trong cache provider theo `jti` của challenge, nên một token bị chặn bắt cũng
 không replay được (`takeMfaChallengeAttempt` / `completeMfaChallenge` trong
-`apps/cms/src/modules/mfa/totp-service.ts`). `verify-totp` là public path (caller chưa có session) nên nó nằm trong
+`apps/cms/src/modules/mfa/totp-service.ts`). Khi bộ đếm lỗi (Redis ngừng hoặc
+đang kết nối lại), lần thử bị từ chối với `401 INVALID_TOKEN`; chỉ một bản triển
+khai hoàn toàn không có bộ đếm (Workers không có Durable Object bộ đếm) mới quay
+về một lần thử cho mỗi challenge. `verify-totp` là public path (caller chưa có session) nên nó nằm trong
 các tập public của `withAuth`, `site-membership` và `studio-access` — handler
 lấy `userId`/`siteId` từ challenge đã ký, không bao giờ từ input của client,
 và kiểm lại `siteId` của challenge với tenant đã resolve. Số lần thử bị giới

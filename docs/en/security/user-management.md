@@ -1,10 +1,10 @@
 ---
-version: 40
-lastUpdated: 2026-12-15T02:09:21.884Z
+version: 41
+lastUpdated: 2026-12-15T02:58:56.424Z
 sourceLang: en
-contentHash: e1a7d3d527872fc8
-codeVerified: 2026-12-15T02:09:21.884Z
-codeVerifiedHash: e1a7d3d527872fc8
+contentHash: 44a77ca7be967d07
+codeVerified: 2026-12-15T02:58:56.424Z
+codeVerifiedHash: 44a77ca7be967d07
 codeVerifiedClaims: 216
 ---
 
@@ -662,7 +662,10 @@ the fifth wrong one spends it, and a right one spends it at once (only one
 session per challenge, even for two right codes sent together). Attempts are
 counted in the cache provider under the challenge's `jti`, so a captured token
 cannot be replayed (`takeMfaChallengeAttempt` / `completeMfaChallenge` in
-`apps/cms/src/modules/mfa/totp-service.ts`). `verify-totp`
+`apps/cms/src/modules/mfa/totp-service.ts`). A counter that fails (Redis down
+or reconnecting) refuses the attempt with `401 INVALID_TOKEN`; only a
+deployment with no counter at all (Workers without the counter Durable Object)
+falls back to one attempt per challenge. `verify-totp`
 is a public path (the caller has no session yet) and is therefore listed in
 the `withAuth`, `site-membership`, and `studio-access` public sets — the
 handler derives `userId`/`siteId` from the signed challenge, never from
