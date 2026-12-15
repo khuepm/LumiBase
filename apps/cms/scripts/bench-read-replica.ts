@@ -10,7 +10,10 @@
  *
  *      docker compose -f docker/docker-compose.replica.yml up -d --wait
  *      DATABASE_URL=postgresql://lumibase:lumibase@localhost:55872/lumibase \
+ *      LUMIBASE_TEST_REPLICA_URL=postgresql://lumibase:lumibase@localhost:55873/lumibase \
  *        pnpm -F @lumibase/cms exec tsx scripts/bench-read-replica.ts
+ *
+ *    Without LUMIBASE_TEST_REPLICA_URL only the primary is measured.
  *
  * 2. Deployed. Run it from the region you want to measure against a running CMS:
  *
@@ -42,7 +45,8 @@ interface Row {
   p50: number;
   p95: number;
   p99: number;
-  servedBy: Record<string, number>;
+  /** Simulated mode only: item reads by connection and reason. */
+  servedBy: string;
 }
 
 const pct = (sorted: number[], p: number) => sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)]!;
@@ -50,7 +54,6 @@ const round = (n: number) => Math.round(n * 10) / 10;
 
 async function measure(config: string, scenario: string, send: Send, n = N, concurrency = C): Promise<Row> {
   const ms: number[] = [];
-  const servedBy: Record<string, number> = {};
   let started = 0;
   await Promise.all(
     Array.from({ length: concurrency }, async () => {
@@ -61,13 +64,11 @@ async function measure(config: string, scenario: string, send: Send, n = N, conc
         await res.arrayBuffer();
         ms.push(performance.now() - t0);
         if (!res.ok) throw new Error(`${scenario}: HTTP ${res.status}`);
-        const by = res.headers.get('x-lumibase-db') ?? 'primary';
-        servedBy[by] = (servedBy[by] ?? 0) + 1;
       }
     }),
   );
   ms.sort((a, b) => a - b);
-  return { config, scenario, p50: round(pct(ms, 50)), p95: round(pct(ms, 95)), p99: round(pct(ms, 99)), servedBy };
+  return { config, scenario, p50: round(pct(ms, 50)), p95: round(pct(ms, 95)), p99: round(pct(ms, 99)), servedBy: '—' };
 }
 
 function print(rows: Row[], header: Record<string, unknown>) {
@@ -75,8 +76,7 @@ function print(rows: Row[], header: Record<string, unknown>) {
   console.log('| Configuration | Scenario | p50 (ms) | p95 (ms) | p99 (ms) | Served by |');
   console.log('|---|---|---|---|---|---|');
   for (const r of rows) {
-    const by = Object.entries(r.servedBy).map(([k, v]) => `${k} ${v}`).join(', ');
-    console.log(`| ${r.config} | ${r.scenario} | ${r.p50} | ${r.p95} | ${r.p99} | ${by} |`);
+    console.log(`| ${r.config} | ${r.scenario} | ${r.p50} | ${r.p95} | ${r.p99} | ${r.servedBy} |`);
   }
 }
 
@@ -99,6 +99,32 @@ async function deployed(baseUrl: string) {
   print(rows, { mode: 'deployed', n: N, concurrency: C });
 }
 
+/** Replay lag the primary reports while 8 connections update items for 10 seconds. */
+async function lagUnderLoad(adminUrl: string, ownerUrl: string) {
+  const { default: postgres } = await import('postgres');
+  const admin = postgres(adminUrl, { max: 1, prepare: false });
+  const writer = postgres(ownerUrl, { max: 8, prepare: false });
+  const samples: number[] = [];
+  let updates = 0;
+  const end = Date.now() + 10_000;
+  const load = Array.from({ length: 8 }, async (_, n) => {
+    while (Date.now() < end) {
+      await writer`UPDATE lumibase_items SET data = data || jsonb_build_object('n', ${updates}::int), updated_at = now()
+                   WHERE id = ${`replica_site_a_${(updates * 8 + n) % ITEMS}`}`;
+      updates += 1;
+    }
+  });
+  while (Date.now() < end) {
+    const [row] = await admin`SELECT coalesce(extract(epoch FROM replay_lag) * 1000, 0)::float8 AS ms FROM pg_stat_replication`;
+    if (row) samples.push(row.ms as number);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  await Promise.all(load);
+  await Promise.all([admin.end(), writer.end()]);
+  samples.sort((a, b) => a - b);
+  return { updatesPerSecond: Math.round(updates / 10), p50Ms: round(pct(samples, 50)), p95Ms: round(pct(samples, 95)), maxMs: round(samples.at(-1)!) };
+}
+
 async function simulated() {
   const adminUrl = process.env.DATABASE_URL;
   if (!adminUrl) throw new Error('DATABASE_URL (superuser on the replica test primary) is required');
@@ -107,6 +133,8 @@ async function simulated() {
   const { PostgresDatabaseProvider } = await import('@lumibase/runtime/docker');
   const { createRlsTestDatabase } = await import('../src/test-utils/rls-roles');
   const { startLatencyProxy } = await import('../src/__tests__/helpers/latency-proxy');
+  const { dbReadsTotal } = await import('../src/routes/metrics');
+  const { resetReadRouting } = await import('../src/services/read-routing');
   const { COLLECTION, READER, SITE_A, WRITER, createFixtureApp, itemId, seedItemReadFixture } = await import(
     '../src/__tests__/helpers/item-read-fixture'
   );
@@ -114,14 +142,27 @@ async function simulated() {
   const log = console.log;
   const fx = await createRlsTestDatabase(adminUrl);
   const far = await startLatencyProxy(adminUrl, 0);
+  const replicaUrl = process.env.LUMIBASE_TEST_REPLICA_URL;
+  const near = replicaUrl ? await startLatencyProxy(replicaUrl, REPLICA_RTT) : null;
+  /** Run one scenario and note which connection served its reads. */
+  const measured = async (...args: Parameters<typeof measure>) => {
+    dbReadsTotal.reset();
+    const row = await measure(...args);
+    const served = (await dbReadsTotal.get()).values.filter((v) => v.value > 0);
+    if (served.length) row.servedBy = served.map((v) => `${v.labels.connection} (${v.labels.reason}) ${v.value}`).join(', ');
+    rows.push(row);
+  };
   const rows: Row[] = [];
   try {
     await seedItemReadFixture(fx.ownerUrl, ITEMS);
 
-    const run = async (config: string, primaryRtt: number) => {
+    const run = async (config: string, primaryRtt: number, withReplica = false) => {
       far.setRtt(primaryRtt);
       // The system role bypasses RLS: the LUMIBASE_DB_RLS=off setup.
-      const provider = new PostgresDatabaseProvider(far.rewrite(fx.sysUrl));
+      const provider = new PostgresDatabaseProvider(far.rewrite(fx.sysUrl), undefined, {
+        url: withReplica && near ? near.rewrite(fx.sysUrl) : undefined,
+      });
+      resetReadRouting();
       const app = createFixtureApp(provider);
       const path = `/api/v1/items/${COLLECTION}`;
       let i = 0;
@@ -132,9 +173,9 @@ async function simulated() {
       console.log = () => {}; // the request logger prints one line per request
       try {
         for (let w = 0; w < 4 * C; w += 1) await Promise.all([list(), get()]);
-        rows.push(await measure(config, 'list', list));
-        rows.push(await measure(config, 'get', get));
-        rows.push(await measure(config, 'patch', patch, Math.min(N, 40), 1));
+        await measured(config, 'list', list);
+        await measured(config, 'get', get);
+        await measured(config, 'patch', patch, Math.min(N, 40), 1);
       } finally {
         console.log = log;
         await provider.close();
@@ -143,6 +184,11 @@ async function simulated() {
 
     await run('primary near', REPLICA_RTT);
     await run('primary far', PRIMARY_RTT);
+    let lag: unknown = 'not measured';
+    if (near) {
+      await run('primary far, replica near', PRIMARY_RTT, true);
+      lag = await lagUnderLoad(adminUrl, fx.ownerUrl);
+    }
     print(rows, {
       mode: 'SIMULATED latency on one machine — not a regional measurement',
       n: N,
@@ -150,12 +196,14 @@ async function simulated() {
       items: ITEMS,
       primaryRttMs: PRIMARY_RTT,
       replicaRttMs: REPLICA_RTT,
+      replayLagUnderLoad: lag,
       node: process.version,
       cpu: cpus()[0]?.model,
     });
   } finally {
     console.log = log;
     await far.close();
+    await near?.close();
     await fx.drop();
   }
 }

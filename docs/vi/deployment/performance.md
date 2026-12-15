@@ -1,13 +1,13 @@
 ---
-version: 2
-lastUpdated: 2026-12-15T20:03:24.420Z
+version: 3
+lastUpdated: 2026-12-15T21:33:19.665Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e1df7156978edce6
+sourceHash: 4a24caa5fdb6fd81
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T20:03:24.420Z
-codeVerifiedHash: e1df7156978edce6
+codeVerified: 2026-12-15T21:33:19.665Z
+codeVerifiedHash: 4a24caa5fdb6fd81
 codeVerifiedClaims: 8
 ---
 
@@ -110,6 +110,7 @@ Một lượt đọc item có xác thực không được cache, nên độ tr�
 ```bash
 docker compose -f docker/docker-compose.replica.yml up -d --wait
 DATABASE_URL=postgresql://lumibase:lumibase@localhost:55872/lumibase \
+LUMIBASE_TEST_REPLICA_URL=postgresql://lumibase:lumibase@localhost:55873/lumibase \
   pnpm -F @lumibase/cms exec tsx scripts/bench-read-replica.ts
 ```
 
@@ -126,4 +127,28 @@ Số liệu nền, trước khi có hỗ trợ read replica (2026-12-16, Apple M
 | 80 ms | get | 428.8 | 528.5 | 712.0 |
 | 80 ms | update | 2739.8 | 3724.3 | 7055.1 |
 
-Với khoảng cách 80 ms, một danh sách tốn khoảng sáu lượt đi về nối tiếp và một item khoảng năm lượt. Phần lớn là xác thực và kiểm tra quyền truy cập, không phải truy vấn nội dung.
+Với khoảng cách 80 ms, một danh sách tốn khoảng bảy lượt đi về nối tiếp và một item khoảng năm lượt. Client của database cần hai lượt đi về cho một truy vấn có tham số, nên một danh sách dùng khoảng bốn lượt cho hai truy vấn nội dung của nó.
+
+### Khi có read replica
+
+Cùng script đó với một [read replica](../operations/read-replicas.md), chạy sau đó trong cùng ngày khi máy rảnh hơn. Hãy so các dòng trong bảng này với nhau, không so với số liệu nền ở trên.
+
+| Thời gian đi về tới primary | Tới replica | Kịch bản | p50 (ms) | p95 (ms) | p99 (ms) |
+|---|---|---|---|---|---|
+| 2 ms | — | list | 35.0 | 45.1 | 62.0 |
+| 2 ms | — | get | 24.3 | 36.2 | 56.1 |
+| 2 ms | — | update | 110.0 | 301.6 | 393.5 |
+| 80 ms | — | list | 529.7 | 598.4 | 782.3 |
+| 80 ms | — | get | 388.0 | 517.4 | 755.4 |
+| 80 ms | — | update | 2682.9 | 2863.0 | 3916.5 |
+| 80 ms | 2 ms | list | 186.8 | 202.7 | 386.7 |
+| 80 ms | 2 ms | get | 182.1 | 190.4 | 203.3 |
+| 80 ms | 2 ms | update | 2674.7 | 2842.7 | 3751.4 |
+
+- **Đọc:** khi primary cách 80 ms và replica ở gần, trung vị của danh sách giảm 65% thời gian và của một item giảm 53%. Replica phục vụ toàn bộ 600 lượt đọc này.
+- **Phần còn lại:** khoảng 180 ms, tức hai lượt đi về. Xác thực và kiểm tra quyền truy cập vẫn hỏi primary.
+- **Ghi:** không đổi (2.675 ms so với 2.683 ms). Mọi lệnh ghi vẫn đi tới primary.
+- **Ở gần primary thì không được lợi gì:** khi primary gần ngang replica, hãy để trống kết nối đọc.
+- **Độ trễ replication** ở khoảng 1.400 lệnh cập nhật mỗi giây: p50 4,3 ms, p95 15,2 ms, tối đa 98 ms, với cả hai server trên một máy.
+
+Chưa đo: hai vùng thật, database được quản lý, Cloudflare Workers với Hyperdrive, và `LUMIBASE_DB_RLS=enforce`, vốn thêm lượt đi về cho mỗi câu lệnh.

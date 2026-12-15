@@ -1,10 +1,10 @@
 ---
-version: 2
-lastUpdated: 2026-12-15T20:03:24.420Z
+version: 3
+lastUpdated: 2026-12-15T21:33:19.665Z
 sourceLang: en
-contentHash: e1df7156978edce6
-codeVerified: 2026-12-15T20:03:24.420Z
-codeVerifiedHash: e1df7156978edce6
+contentHash: 4a24caa5fdb6fd81
+codeVerified: 2026-12-15T21:33:19.665Z
+codeVerifiedHash: 4a24caa5fdb6fd81
 codeVerifiedClaims: 8
 ---
 
@@ -112,6 +112,7 @@ An authenticated item read is not cached, so its latency follows the distance be
 ```bash
 docker compose -f docker/docker-compose.replica.yml up -d --wait
 DATABASE_URL=postgresql://lumibase:lumibase@localhost:55872/lumibase \
+LUMIBASE_TEST_REPLICA_URL=postgresql://lumibase:lumibase@localhost:55873/lumibase \
   pnpm -F @lumibase/cms exec tsx scripts/bench-read-replica.ts
 ```
 
@@ -128,4 +129,28 @@ Baseline, before any read replica support (2026-12-16, Apple M3, Node 24, Postgr
 | 80 ms | get | 428.8 | 528.5 | 712.0 |
 | 80 ms | update | 2739.8 | 3724.3 | 7055.1 |
 
-With 80 ms of distance, a list costs about six sequential round trips and a single item about five. Most of them are authentication and access checks, not content queries.
+With 80 ms of distance, a list costs about seven sequential round trips and a single item about five. The database client takes two round trips for a query with parameters, so a list spends about four of them on its two content queries.
+
+### With a read replica
+
+The same script with a [read replica](../operations/read-replicas.md), later the same day on a quieter machine. Compare rows within this table, not with the baseline above.
+
+| Round-trip time to the primary | To the replica | Scenario | p50 (ms) | p95 (ms) | p99 (ms) |
+|---|---|---|---|---|---|
+| 2 ms | — | list | 35.0 | 45.1 | 62.0 |
+| 2 ms | — | get | 24.3 | 36.2 | 56.1 |
+| 2 ms | — | update | 110.0 | 301.6 | 393.5 |
+| 80 ms | — | list | 529.7 | 598.4 | 782.3 |
+| 80 ms | — | get | 388.0 | 517.4 | 755.4 |
+| 80 ms | — | update | 2682.9 | 2863.0 | 3916.5 |
+| 80 ms | 2 ms | list | 186.8 | 202.7 | 386.7 |
+| 80 ms | 2 ms | get | 182.1 | 190.4 | 203.3 |
+| 80 ms | 2 ms | update | 2674.7 | 2842.7 | 3751.4 |
+
+- **Reads:** with the primary 80 ms away and the replica near, the median list took 65% less time and the median single item 53% less. The replica served all 600 of these reads.
+- **What remains:** about 180 ms, two round trips. Sign-in and access checks still ask the primary.
+- **Writes:** no change (2,675 ms against 2,683 ms). Every write still goes to the primary.
+- **Near the primary there is nothing to gain:** when the primary is as close as the replica, leave the read connection unset.
+- **Replication lag** under about 1,400 updates per second: p50 4.3 ms, p95 15.2 ms, maximum 98 ms, with both servers on one machine.
+
+Not measured: two real regions, a managed database, Cloudflare Workers with Hyperdrive, and `LUMIBASE_DB_RLS=enforce`, which adds round trips to each statement.
