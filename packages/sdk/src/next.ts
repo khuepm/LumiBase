@@ -24,7 +24,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createAuthClient, type AuthClientOptions, type Session } from "./auth/client";
 import { tryDecodeClaims } from "./auth/encoding";
 import type { AuthStorage } from "./auth/storage";
-import { verifyAccessToken, type AccessTokenClaims, type VerifyAccessTokenOptions } from "./auth/verify";
+import { TokenVerificationError, verifyAccessToken, type AccessTokenClaims, type VerifyAccessTokenOptions } from "./auth/verify";
 
 export const DEFAULT_SESSION_COOKIE = "lumibase-session";
 
@@ -221,22 +221,32 @@ export function createAuthMiddleware(options: AuthMiddlewareOptions) {
       }
     }
 
+    let signedIn = record !== null;
     if (record && options.verify) {
       try {
         await verifyAccessToken(record.session.accessToken, { ...options.verify, fetcher: options.fetcher });
-      } catch {
-        record = null;
-        changed = "delete";
+      } catch (err) {
+        signedIn = false;
+        // Only a token the verifier rejected ends the session. A JWKS that cannot
+        // be reached (or a verifier misconfiguration) says nothing about the
+        // token: keep the cookie, and let protected paths fail closed below.
+        const code = err instanceof TokenVerificationError ? err.code : "JWKS_UNAVAILABLE";
+        if (code !== "JWKS_UNAVAILABLE" && code !== "VERIFIER_MISCONFIGURED") {
+          record = null;
+          changed = "delete";
+        }
       }
     }
 
-    if (!record && options.isProtected?.(request)) {
+    if (!signedIn && options.isProtected?.(request)) {
       const target = request.nextUrl.clone();
       target.pathname = options.signInPath ?? "/sign-in";
       target.search = "";
       target.searchParams.set("next", request.nextUrl.pathname + request.nextUrl.search);
       const redirect = NextResponse.redirect(target);
       if (changed === "delete") redirect.cookies.delete(cookieName);
+      // A refresh already rotated the token: the browser must get the new one.
+      else if (changed === "set" && record) redirect.cookies.set(cookieName, JSON.stringify(record), cookieAttributes(JSON.stringify(record), options));
       return redirect;
     }
 

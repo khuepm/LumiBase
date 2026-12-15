@@ -57,7 +57,9 @@ export function fakeCms(options: FakeCmsOptions = {}) {
   /** Force the next answer for a path (status + body). */
   const overrides = new Map<string, { status: number; body: unknown }>();
 
-  const id = (p: string) => `${p}_${++seq}`;
+  // Unique across instances: `@lumibase/sdk/next` de-duplicates refreshes by token in module state.
+  const tag = Math.random().toString(36).slice(2, 8);
+  const id = (p: string) => `${p}_${tag}${++seq}`;
 
   function addUser(email: string, password = "Secret-pass-1", extra: Partial<User> = {}): User {
     const user: User = { id: id("usr"), email, password, verified: true, totp: false, passkeys: [], tokenVersion: 0, ...extra };

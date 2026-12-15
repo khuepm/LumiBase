@@ -123,6 +123,48 @@ describe("@lumibase/sdk/next", () => {
       const bad = await mw(request("/", record(forged, "rt", null)));
       expect(bad.headers.get("set-cookie")).toContain(`${DEFAULT_SESSION_COOKIE}=;`);
     });
+
+    it("middleware keeps the session cookie when the JWKS cannot be reached", async () => {
+      // A JWKS outage says nothing about the token: signing everybody out would
+      // turn a CMS blip into a forced re-login. Protected paths still fail closed.
+      const down = vi.fn(async () => new Response("unavailable", { status: 503 })) as unknown as typeof fetch;
+      const mw = createAuthMiddleware({
+        url: BASE,
+        siteId: SITE,
+        verify: { ...verify(), jwksUrl: `${BASE}/outage/jwks.json` },
+        fetcher: down,
+        isProtected: (r) => r.nextUrl.pathname.startsWith("/account"),
+      });
+      const open = await mw(request("/", record(token, "rt", null)));
+      expect(open.headers.get("set-cookie")).toBeNull();
+      const guarded = await mw(request("/account", record(token, "rt", null)));
+      expect(guarded.status).toBe(307);
+      expect(guarded.headers.get("set-cookie")).toBeNull();
+
+      // A refresh that already rotated the token must reach the browser even
+      // when the request is then redirected, or its next request reuses the old one.
+      const cms = fakeCms();
+      cms.addUser("a@example.test");
+      const client = createAuthClient({ url: BASE, siteId: SITE, fetcher: cms.fetcher, storage: memoryStorage(), crossTab: false });
+      const r = await client.signIn.password({ email: "a@example.test", password: "Secret-pass-1" });
+      if (r.status !== "signed_in") throw new Error();
+      const routed = (async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input instanceof Request ? input.url : input).includes("/outage/") ? down(input, init) : cms.fetcher(input, init)) as typeof fetch;
+      const refreshing = createAuthMiddleware({
+        url: BASE,
+        siteId: SITE,
+        verify: { ...verify(), jwksUrl: `${BASE}/outage/jwks.json` },
+        fetcher: routed,
+        isProtected: () => true,
+      });
+      const expiring = record(r.session.accessToken, r.session.refreshToken, Math.floor(Date.now() / 1000) + 10);
+      const redirected = await refreshing(request("/account", expiring));
+      expect(redirected.status).toBe(307);
+      expect(cms.stats.refreshes).toBe(1);
+      const set = redirected.cookies.get(DEFAULT_SESSION_COOKIE)!;
+      expect(JSON.parse(set.value).session.refreshToken).not.toBe(r.session.refreshToken);
+      expect(set.httpOnly).toBe(true);
+    });
   });
 
   it("getUser without verify asks the CMS, and returns null when signed out", async () => {
