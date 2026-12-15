@@ -35,7 +35,7 @@ vi.mock('../../modules/audit/logger', () => ({
   },
 }));
 vi.mock('../../services/auth/auth-events', () => ({ emitAuthEvent: () => {} }));
-vi.mock('../../services/auth/password-policy', () => ({ checkNewPassword: async () => null }));
+vi.mock('../../services/auth/password-policy', () => ({ checkNewPassword: async () => null, checkMigratedPassword: async () => null }));
 vi.mock('../../modules/account-filter/service', () => ({ noteRequestMembers: async () => undefined }));
 vi.mock('../../services/auth/user-metadata', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/auth/user-metadata')>();
@@ -50,6 +50,8 @@ vi.mock('../../services/auth/user-metadata', async (importOriginal) => {
 });
 
 const { identityService } = await import('../identity');
+const { passwordNeedsRehash, targetPasswordPolicy, verifyPassword } = await import('../../services/auth/password');
+const { isResetTokenStale, signPasswordResetToken, verifyPasswordResetToken } = await import('../../services/auth/password-reset');
 
 const DOMAIN = 'idsv.test';
 const SITE_A = 'site_idsv_a';
@@ -70,7 +72,7 @@ describe.skipIf(!hasDbIntegrationUrl)('Identity service — DB integration', () 
     await db.delete(identityPools).where(like(identityPools.name, 'IDSV%'));
   }
 
-  async function as<T>(siteId: string, fn: (s: IdentityService) => Promise<T>): Promise<T> {
+  async function as<T>(siteId: string, fn: (s: IdentityService) => Promise<T>, env: Record<string, unknown> = {}): Promise<T> {
     let out = { error: new Error('route did not run') } as { value: T } | { error: unknown };
     const app = new Hono<AppEnv>();
     app.get('/', async (c) => {
@@ -85,7 +87,7 @@ describe.skipIf(!hasDbIntegrationUrl)('Identity service — DB integration', () 
       }
       return c.json({});
     });
-    await app.request('/', {}, { JWT_SECRET: 'x'.repeat(32) });
+    await app.request('/', {}, { JWT_SECRET: 'x'.repeat(32), ...env });
     if ('error' in out) throw out.error;
     return out.value;
   }
@@ -258,5 +260,106 @@ describe.skipIf(!hasDbIntegrationUrl)('Identity service — DB integration', () 
     // Rolled back as a whole: not even the soft deletion happened.
     const [kept] = await db.select({ status: users.status }).from(users).where(eq(users.id, author.data.id));
     expect(kept!.status).toBe('active');
+  });
+  // ── #1250 item 16: hash migration ─────────────────────────────────────────
+
+  /** A passwordless end user of `siteId` (provisioned without a password). */
+  async function passwordless(siteId: string, local: string): Promise<string> {
+    const res = await as(siteId, (s) => s.users.provision({ email: `${local}@${DOMAIN}` }));
+    if (!res.ok) throw new Error(`provision failed: ${res.error.code}`);
+    return res.data.id;
+  }
+
+  // The service only reads bindings (no socket, no CF binding): the same
+  // statements run under Workers-shaped and Node-shaped (Docker) bindings.
+  const RUNTIMES: Array<[string, Record<string, unknown>]> = [
+    ['Workers bindings', {}],
+    ['Docker bindings', { incoming: { socket: { remoteAddress: '127.0.0.1' } } }],
+  ];
+
+  for (const [runtime, env] of RUNTIMES) {
+    it(`setInitialPassword sets a usable hash at the target policy and voids earlier reset links (${runtime})`, async () => {
+      const pool = await poolOf(SITE_A);
+      const id = await passwordless(SITE_A, `mig-${runtime.split(' ')[0]!.toLowerCase()}`);
+      const resetBefore = await signPasswordResetToken({ userId: id, siteId: SITE_A, poolId: pool }, 'x'.repeat(32));
+      await new Promise((r) => setTimeout(r, 5));
+      const [before] = await db.select({ tokenVersion: users.tokenVersion }).from(users).where(eq(users.id, id));
+
+      const res = await as(SITE_A, (s) => s.users.setInitialPassword(id, { password: 'from-the-old-provider', origin: 'migration' }), env);
+      expect(res).toEqual({ ok: true, data: { userId: id, set: true } });
+
+      const [row] = await db.select().from(users).where(eq(users.id, id));
+      expect(row!.passwordHash).not.toContain('from-the-old-provider');
+      expect(await verifyPassword('from-the-old-provider', row!.passwordHash!)).toBe(true);
+      expect(passwordNeedsRehash(row!.passwordHash!, targetPasswordPolicy(env))).toBe(false);
+      expect(row!.tokenVersion).toBe(before!.tokenVersion);
+      const claims = await verifyPasswordResetToken(resetBefore, 'x'.repeat(32));
+      expect(claims).not.toBeNull();
+      expect(isResetTokenStale(claims!.issuedAt, row!.passwordChangedAt)).toBe(true);
+      expect(await as(SITE_A, (s) => s.users.get(id))).toMatchObject({ hasPassword: true });
+    });
+  }
+
+  it('setInitialPassword: two concurrent calls set exactly one password', async () => {
+    await poolOf(SITE_A);
+    const id = await passwordless(SITE_A, 'race');
+    const results = await Promise.all(
+      ['first-password', 'second-password', 'third-password'].map((password) =>
+        as(SITE_A, (s) => s.users.setInitialPassword(id, { password, origin: 'migration' })),
+      ),
+    );
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.filter((r) => !r.ok).map((r) => (r.ok ? null : r.error.code))).toEqual(['PASSWORD_ALREADY_SET', 'PASSWORD_ALREADY_SET']);
+    const [row] = await db.select({ hash: users.passwordHash }).from(users).where(eq(users.id, id));
+    const matches = await Promise.all(['first-password', 'second-password', 'third-password'].map((p) => verifyPassword(p, row!.hash!)));
+    expect(matches.filter(Boolean)).toHaveLength(1);
+  });
+
+  it('setInitialPassword: set then nulled is PASSWORD_ALREADY_SET; another pool is NOT_FOUND; suspended is INVALID_STATE', async () => {
+    await poolOf(SITE_A);
+    await poolOf(SITE_B);
+    const id = await passwordless(SITE_A, 'nulled');
+    expect((await as(SITE_A, (s) => s.users.setInitialPassword(id, { password: 'p1', origin: 'migration' }))).ok).toBe(true);
+    await db.update(users).set({ passwordHash: null }).where(eq(users.id, id));
+    expect(await as(SITE_A, (s) => s.users.setInitialPassword(id, { password: 'p2', origin: 'migration' }))).toMatchObject({
+      ok: false,
+      error: { code: 'PASSWORD_ALREADY_SET', status: 409 },
+    });
+    const [kept] = await db.select({ hash: users.passwordHash }).from(users).where(eq(users.id, id));
+    expect(kept!.hash).toBeNull();
+
+    const other = await passwordless(SITE_B, 'otherpool');
+    expect(await as(SITE_A, (s) => s.users.setInitialPassword(other, { password: 'p', origin: 'migration' }))).toMatchObject({
+      ok: false,
+      error: { code: 'NOT_FOUND' },
+    });
+
+    const suspended = await passwordless(SITE_A, 'suspended');
+    expect((await as(SITE_A, (s) => s.users.disable(suspended))).ok).toBe(true);
+    expect(await as(SITE_A, (s) => s.users.setInitialPassword(suspended, { password: 'p', origin: 'migration' }))).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_STATE' },
+    });
+    const locked = await passwordless(SITE_A, 'locked');
+    await db.update(users).set({ lockedUntil: new Date(Date.now() + 60_000) }).where(eq(users.id, locked));
+    expect(await as(SITE_A, (s) => s.users.setInitialPassword(locked, { password: 'p', origin: 'migration' }))).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_STATE' },
+    });
+  });
+
+  it('provision is idempotent on externalId, also when two calls race', async () => {
+    await poolOf(SITE_A);
+    const input = { email: `ext@${DOMAIN}`, externalId: 'idp|idsv-1' };
+    const results = await Promise.all([1, 2, 3].map(() => as(SITE_A, (s) => s.users.provision(input))));
+    expect(results.every((r) => r.ok)).toBe(true);
+    const ids = new Set(results.map((r) => (r.ok ? r.data.id : null)));
+    expect(ids.size).toBe(1);
+    const rows = await db.select({ id: users.id, externalId: users.externalId }).from(users).where(eq(users.externalId, 'idp|idsv-1'));
+    expect(rows).toHaveLength(1);
+    expect(await as(SITE_A, (s) => s.users.provision({ email: `ext2@${DOMAIN}`, externalId: 'idp|idsv-1' }))).toMatchObject({
+      ok: false,
+      error: { code: 'EXTERNAL_ID_TAKEN' },
+    });
   });
 });
