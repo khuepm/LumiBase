@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-12-15T03:55:32.649Z
-contentHash: 6c2f190ecc1e0903
-codeVerified: 2026-12-15T03:55:32.649Z
-codeVerifiedHash: 6c2f190ecc1e0903
+version: 3
+lastUpdated: 2026-12-15T06:46:44.075Z
+contentHash: bc308cb91c73f70d
+codeVerified: 2026-12-15T06:46:44.075Z
+codeVerifiedHash: bc308cb91c73f70d
 codeVerifiedClaims: 14
 ---
 
@@ -35,7 +35,8 @@ compiled examples: `packages/sdk/examples/oidc-spa.ts`,
 
 - **Discovery.** Metadata comes from `<issuer>/.well-known/openid-configuration`
   (or the `metadata` option). Its `issuer` must equal yours exactly, and every
-  endpoint must be `https` (loopback `http` is allowed for local development).
+  endpoint must be `https` (`http` is allowed only to `localhost`, `127.0.0.1`
+  or `[::1]`, for local development; `allowInsecureHttp` lifts that).
 - **Code flow + PKCE S256 only.** No implicit or hybrid flow: a callback with
   tokens in the URL fragment is refused. A provider that lists
   `code_challenge_methods_supported` without `S256` is refused.
@@ -62,7 +63,11 @@ compiled examples: `packages/sdk/examples/oidc-spa.ts`,
   `signOut()` with RP-initiated logout.
 - For refresh tokens, allow `offline_access` (the client asks for it
   automatically when the provider lists it in `scopes_supported`), and turn on
-  refresh-token rotation if the provider offers it.
+  refresh-token rotation if the provider offers it. A refresh token is a
+  long-lived credential in the browser: with some providers an
+  `offline_access` token also outlives the provider's login session and its
+  logout, and only revocation (which `signOut()` does) ends it. Pass `scope`
+  without `offline_access` if you do not want one.
 
 ## Quickstart: web SPA
 
@@ -89,13 +94,16 @@ if (oidc.isRedirectCallback()) {
 
 oidc.onAuthStateChange((event, session) => console.log(event, session?.claims.email))
 const items = await oidc.fetch('https://api.example.com/items').then((r) => r.json())
-await oidc.signOut() // revoke, drop, then the provider's logout page
+await oidc.signOut() // drop, revoke, then the provider's logout page
 ```
 
 `signUp()` is `signIn()` with `prompt=create`, sent only when the provider
 lists `create` in `prompt_values_supported` (or does not list prompts at all).
 The session is kept in `localStorage` by default; pass `storage` to change
-that.
+that. Any script running on your origin can read it, refresh token included,
+so an XSS bug hands the session over: keep a strict Content Security Policy
+and no untrusted third-party scripts, or pass a memory storage (the user then
+signs in again on each page load).
 
 ## Quickstart: React
 
@@ -126,8 +134,10 @@ export function App() {
 
 `<OidcCallback/>` redeems the code once, even under React StrictMode, then
 calls `onSignedIn(session, returnTo)` or, by default,
-`location.replace(returnTo ?? '/')`. On failure it shows the error and a
-"Try again" button.
+`location.replace(returnTo)` when `returnTo` is a path (or URL) on this origin,
+else `/`. `onSignedIn` gets `returnTo` exactly as the app passed it to
+`signIn()`; if that value can come from a query string, check it before you
+navigate. On failure it shows the error and a "Try again" button.
 
 ## Quickstart: Next.js (App Router)
 
@@ -162,7 +172,9 @@ import { OidcCallback } from '@lumibase/sdk/react'
 
 export default function Callback() {
   const router = useRouter()
-  return <OidcCallback onSignedIn={(_session, returnTo) => router.replace(returnTo ?? '/')} />
+  // returnTo is what the app passed to signIn(): keep it to a path on this app.
+  const safe = (to: string | null) => (to && to.startsWith('/') && !/^\/[\/\\]/.test(to) ? to : '/')
+  return <OidcCallback onSignedIn={(_session, returnTo) => router.replace(safe(returnTo))} />
 }
 ```
 
@@ -276,9 +288,11 @@ All four read the client from `<OidcProvider>` / `<AuthProvider>` or from the
 - **Expiry** is judged from `expires_in` on this device's clock. Without a
   refresh token the session ends with its access token.
 - A refreshed ID token is verified again and must name the same `sub`.
-- **`signOut()`** revokes the refresh token (RFC 7009, when the provider has a
-  `revocation_endpoint`), drops the local session, then, when the provider
-  advertises `end_session_endpoint`, opens RP-initiated logout with
+- **`signOut()`** takes the refresh lock, re-reads storage (another tab may
+  have rotated the refresh token), drops the local session, revokes the latest
+  refresh token (RFC 7009, when the provider has a `revocation_endpoint`;
+  it waits at most 5 s), then, when the provider advertises
+  `end_session_endpoint`, opens RP-initiated logout with
   `id_token_hint`, `client_id`, `post_logout_redirect_uri` and `state`. It
   resolves with that URL (or `null`). `revoke: false` and
   `endProviderSession: false` skip either step.

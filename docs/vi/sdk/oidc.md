@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-12-15T03:55:32.649Z
+version: 3
+lastUpdated: 2026-12-15T06:46:44.075Z
 translatedFrom: en
-sourceHash: 6c2f190ecc1e0903
+sourceHash: bc308cb91c73f70d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T03:55:32.649Z
-codeVerifiedHash: 6c2f190ecc1e0903
+codeVerified: 2026-12-15T06:46:44.075Z
+codeVerifiedHash: bc308cb91c73f70d
 codeVerifiedClaims: 14
 ---
 
@@ -38,8 +38,9 @@ ví dụ được biên dịch: `packages/sdk/examples/oidc-spa.ts`,
 
 - **Discovery.** Metadata lấy từ `<issuer>/.well-known/openid-configuration`
   (hoặc tùy chọn `metadata`). `issuer` trong đó phải trùng khớp chính xác với
-  của bạn, và mọi endpoint phải là `https` (cho phép `http` loopback khi phát
-  triển local).
+  của bạn, và mọi endpoint phải là `https` (chỉ cho phép `http` tới
+  `localhost`, `127.0.0.1` hoặc `[::1]`, khi phát triển local;
+  `allowInsecureHttp` bỏ giới hạn này).
 - **Chỉ code flow + PKCE S256.** Không có implicit hay hybrid flow: callback
   mang token trong URL fragment bị từ chối. Provider liệt kê
   `code_challenge_methods_supported` mà không có `S256` bị từ chối.
@@ -68,7 +69,11 @@ ví dụ được biên dịch: `packages/sdk/examples/oidc-spa.ts`,
   bạn dùng `signOut()` với RP-initiated logout.
 - Để có refresh token, cho phép `offline_access` (client tự xin scope này khi
   provider liệt kê nó trong `scopes_supported`), và bật xoay vòng refresh
-  token nếu provider có hỗ trợ.
+  token nếu provider có hỗ trợ. Refresh token là một credential sống lâu nằm
+  trong trình duyệt: với một số provider, token `offline_access` còn sống lâu
+  hơn phiên đăng nhập của provider và cả lần logout ở đó, chỉ thu hồi (việc
+  `signOut()` làm) mới chấm dứt nó. Truyền `scope` không có `offline_access`
+  nếu bạn không muốn có refresh token.
 
 ## Bắt đầu nhanh: web SPA
 
@@ -95,12 +100,16 @@ if (oidc.isRedirectCallback()) {
 
 oidc.onAuthStateChange((event, session) => console.log(event, session?.claims.email))
 const items = await oidc.fetch('https://api.example.com/items').then((r) => r.json())
-await oidc.signOut() // revoke, drop, then the provider's logout page
+await oidc.signOut() // drop, revoke, then the provider's logout page
 ```
 
 `signUp()` là `signIn()` kèm `prompt=create`, chỉ gửi khi provider liệt kê
 `create` trong `prompt_values_supported` (hoặc hoàn toàn không liệt kê
 prompt). Mặc định phiên được giữ trong `localStorage`; truyền `storage` để đổi.
+Mọi script chạy trên origin của bạn đều đọc được nó, kể cả refresh token, nên
+một lỗi XSS là trao luôn phiên đăng nhập: giữ Content Security Policy chặt và
+không dùng script bên thứ ba không tin cậy, hoặc truyền một storage trong bộ
+nhớ (khi đó người dùng đăng nhập lại mỗi lần tải trang).
 
 ## Bắt đầu nhanh: React
 
@@ -131,8 +140,10 @@ export function App() {
 
 `<OidcCallback/>` đổi code đúng một lần, kể cả dưới React StrictMode, rồi gọi
 `onSignedIn(session, returnTo)` hoặc, mặc định,
-`location.replace(returnTo ?? '/')`. Khi thất bại nó hiện lỗi và một nút
-"Try again".
+`location.replace(returnTo)` khi `returnTo` là một path (hoặc URL) trên origin
+này, nếu không thì `/`. `onSignedIn` nhận `returnTo` đúng như app đã truyền vào
+`signIn()`; nếu giá trị đó có thể đến từ query string, hãy kiểm tra trước khi
+điều hướng. Khi thất bại nó hiện lỗi và một nút "Try again".
 
 ## Bắt đầu nhanh: Next.js (App Router)
 
@@ -167,7 +178,9 @@ import { OidcCallback } from '@lumibase/sdk/react'
 
 export default function Callback() {
   const router = useRouter()
-  return <OidcCallback onSignedIn={(_session, returnTo) => router.replace(returnTo ?? '/')} />
+  // returnTo is what the app passed to signIn(): keep it to a path on this app.
+  const safe = (to: string | null) => (to && to.startsWith('/') && !/^\/[\/\\]/.test(to) ? to : '/')
+  return <OidcCallback onSignedIn={(_session, returnTo) => router.replace(safe(returnTo))} />
 }
 ```
 
@@ -284,8 +297,10 @@ prop `oidc` / `auth`.
 - **Hết hạn** được tính từ `expires_in` theo đồng hồ của thiết bị này. Không
   có refresh token thì phiên kết thúc cùng access token.
 - ID token được làm mới sẽ được xác minh lại và phải cùng `sub`.
-- **`signOut()`** thu hồi refresh token (RFC 7009, khi provider có
-  `revocation_endpoint`), bỏ phiên local, rồi, khi provider công bố
+- **`signOut()`** lấy refresh lock, đọc lại storage (tab khác có thể đã xoay
+  vòng refresh token), bỏ phiên local, thu hồi refresh token mới nhất
+  (RFC 7009, khi provider có `revocation_endpoint`; chờ tối đa 5 s), rồi, khi
+  provider công bố
   `end_session_endpoint`, mở RP-initiated logout với `id_token_hint`,
   `client_id`, `post_logout_redirect_uri` và `state`. Nó trả về URL đó (hoặc
   `null`). `revoke: false` và `endProviderSession: false` bỏ qua từng bước.
