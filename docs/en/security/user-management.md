@@ -1,11 +1,11 @@
 ---
-version: 39
-lastUpdated: 2026-12-14T04:03:40.831Z
+version: 40
+lastUpdated: 2026-12-15T02:09:21.884Z
 sourceLang: en
-contentHash: 1ebd5e00be09f77c
-codeVerified: 2026-12-14T04:03:40.831Z
-codeVerifiedHash: 1ebd5e00be09f77c
-codeVerifiedClaims: 214
+contentHash: e1a7d3d527872fc8
+codeVerified: 2026-12-15T02:09:21.884Z
+codeVerifiedHash: e1a7d3d527872fc8
+codeVerifiedClaims: 216
 ---
 
 # User Management Best Practices
@@ -656,8 +656,13 @@ The client posts that token plus a code to `POST /auth/verify-totp`, which
 returns the normal login payload with `amr: ["pwd", "totp"]`.
 
 The challenge token is a 5-minute HS256 JWT on the `mfa-challenge` audience,
-so `withAuth` will never accept it as a session; its `jti` is recorded in the
-cache provider on use, so a captured token cannot be replayed. `verify-totp`
+so `withAuth` will never accept it as a session. Each challenge allows 5
+second-factor attempts: a wrong code uses one and leaves the challenge usable,
+the fifth wrong one spends it, and a right one spends it at once (only one
+session per challenge, even for two right codes sent together). Attempts are
+counted in the cache provider under the challenge's `jti`, so a captured token
+cannot be replayed (`takeMfaChallengeAttempt` / `completeMfaChallenge` in
+`apps/cms/src/modules/mfa/totp-service.ts`). `verify-totp`
 is a public path (the caller has no session yet) and is therefore listed in
 the `withAuth`, `site-membership`, and `studio-access` public sets — the
 handler derives `userId`/`siteId` from the signed challenge, never from
@@ -802,8 +807,9 @@ The challenge is the same `mfa_required` response as the Studio's.
 `methods` lists the user's `totp`, `webauthn` (a passkey registered on this
 site, with `passkeys: true`). `email_otp` is listed only for a user with neither
 (with `emailOtp: true`, or always under `required`): the emailed code never
-stands in for an enrolled factor. Each is finished on its own endpoint, and each spends the
-challenge (one second factor per challenge):
+stands in for an enrolled factor. Each is finished on its own endpoint, and they share
+the challenge's 5 attempts: a wrong factor uses one, a right one spends the challenge
+(one session per challenge, §4f):
 
 - `totp`: `POST /api/v1/auth/verify-totp`, as in §4f. TOTP stays per user, so
   a subscriber enrols it through the same `/me/tfa/*` endpoints.
