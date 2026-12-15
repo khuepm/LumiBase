@@ -20,6 +20,9 @@ const ALLOWED: Record<string, string> = {
   'middleware/rls.ts': 'asserts its site scope',
   'modules/ops/diagnostics.ts': 'probes it for the operator',
   'services/read-database.ts': 'the select-only type',
+  'services/read-routing.ts': 'decides per request whether the replica may serve an item read',
+  'services/item-service.ts': 'selects the item rows of list and detail from it',
+  'routes/items.ts': 'passes it from the routing to the two read handlers',
 };
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -66,5 +69,18 @@ describe('background work resolves the primary (#930)', () => {
     const code = (rel: string) => sources.find((s) => s.rel === rel)!.code;
     expect(code('serve.ts')).toMatch(/const rotatorDb = drizzle\(runtime\.database\.getSystemConnection\(\)/);
     expect(code('cloudflare-system-db.ts')).toMatch(/HYPERDRIVE_SYSTEM/);
+  });
+
+  it('a route handler uses the replica only for a GET (#928)', () => {
+    let uses = 0;
+    for (const { rel, code } of sources) {
+      for (const match of code.matchAll(/\bserveItemRead\(/g)) {
+        if (rel === 'services/read-routing.ts') continue;
+        uses += 1;
+        const handlers = [...code.slice(0, match.index).matchAll(/\w+\.(get|post|put|patch|delete|all|on|use)\(\s*['"`]/g)];
+        expect(handlers.at(-1)?.[1], `${rel}: serveItemRead() outside a GET handler`).toBe('get');
+      }
+    }
+    expect(uses).toBe(2);
   });
 });

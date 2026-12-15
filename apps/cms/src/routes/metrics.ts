@@ -87,6 +87,14 @@ export const httpRequestDuration = new Histogram({
   registers: [register],
 });
 
+/** Item reads by serving connection, counted only with a read replica configured (#928). */
+export const dbReadsTotal = new Counter({
+  name: 'lumibase_db_reads_total',
+  help: 'Item reads by the database connection that served them and the reason',
+  labelNames: ['connection', 'reason'] as const,
+  registers: [register],
+});
+
 /** Cache operations counter (op/result/backend — Req 13). */
 export const cacheOperationsTotal = new Counter({
   name: 'lumibase_cache_operations_total',

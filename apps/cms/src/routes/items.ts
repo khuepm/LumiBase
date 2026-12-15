@@ -12,6 +12,8 @@ import {
 import { expectedVersionsFrom, formatItemEtag, parseIfMatch } from '../services/item-etag';
 import type { TreeQuery } from '../services/tree-service';
 import { itemServiceForRequest, permissionServiceForRequest } from '../services/item-service-factory';
+import { serveItemRead } from '../services/read-routing';
+import type { ReadDatabase } from '../services/read-database';
 import { ContentVersionError, ContentVersionService } from '../services/content-version-service';
 import { DependentsError, DependentsService, type ResolveAction } from '../services/dependents-service';
 import { formatSafeError } from '@lumibase/contracts/utils';
@@ -141,7 +143,8 @@ export function requestItemOptions(
   return out;
 }
 
-const buildService = (c: Context<AppEnv>) => itemServiceForRequest(c, requestItemOptions(c));
+const buildService = (c: Context<AppEnv>, readDb?: ReadDatabase) =>
+  itemServiceForRequest(c, { ...requestItemOptions(c), ...(readDb ? { readDb } : {}) });
 
 const toError = (err: unknown) => {
   if (err instanceof ItemServiceError || err instanceof ContentVersionError) {
@@ -177,7 +180,7 @@ itemsRouter.get('/:collection', async (c) => {
     const fields = parsed.data.fields ? parsed.data.fields.split(',') : undefined;
     const deep = parseDeepQueryParams(searchParams);
     const sort = parsed.data.sort ? parsed.data.sort.split(',') : undefined;
-    const result = await buildService(c).list(c.req.param('collection'), {
+    const result = await serveItemRead(c, (readDb) => buildService(c, readDb).list(c.req.param('collection'), {
       fields,
       deep,
       filter,
@@ -188,7 +191,7 @@ itemsRouter.get('/:collection', async (c) => {
       withTotal: parsed.data.meta !== 'none',
       tree,
       modifiedSincePublish: parsed.data.modifiedSincePublish === 'true',
-    });
+    }));
     return c.json(result);
   } catch (err) {
     const { status, body } = toError(err);
@@ -369,7 +372,9 @@ itemsRouter.get('/:collection/:id', async (c) => {
   const deep = parseDeepQueryParams(searchParams);
   try {
     const meta: ItemDetailMeta = {};
-    const data = await buildService(c).detail(c.req.param('collection'), c.req.param('id'), fields, deep, meta);
+    const data = await serveItemRead(c, (readDb) =>
+      buildService(c, readDb).detail(c.req.param('collection'), c.req.param('id'), fields, deep, meta),
+    );
     setItemEtag(c, meta.version);
     return c.json({ data });
   } catch (err) {

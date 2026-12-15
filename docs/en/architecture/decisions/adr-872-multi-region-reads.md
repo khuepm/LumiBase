@@ -1,8 +1,11 @@
 ---
-version: 1
-lastUpdated: 2026-12-15T19:48:36.755Z
+version: 2
+lastUpdated: 2026-12-15T20:48:14.741Z
 sourceLang: en
-contentHash: a407765b1970af64
+contentHash: b1f7a14db977afc0
+codeVerified: 2026-12-15T20:48:14.741Z
+codeVerifiedHash: b1f7a14db977afc0
+codeVerifiedClaims: 10
 ---
 
 # ADR-872: Multi-region data — read replicas with bounded staleness
@@ -68,7 +71,7 @@ Everything else stays on the primary:
 
 After a mutating request, the principal's item reads go to the primary for a window (`LUMIBASE_DB_READ_YOUR_WRITES_MS`, default 15 seconds). The window is never shorter than the maximum accepted lag plus the probe interval. A shorter configured value is raised, because otherwise the guarantee would not hold.
 
-The marker is kept in the shared cache when that cache gives strongly consistent reads (Redis). Workers KV does not: a key written in one place can stay invisible for a minute. There, a response header (`X-LumiBase-Read-After`) carries the marker and the client sends it back. A signed-in client that does not send the header is always served by the primary, so the failure mode is "no speed-up", not "stale read".
+The marker is kept in the shared cache when that cache gives strongly consistent reads (Redis). Workers KV does not: a key written in one place can stay invisible for a minute. There, a response header (`X-LumiBase-Read-After`) carries the marker and the client sends it back. A signed-in client that does not send the header is always served by the primary, so the failure mode is "no speed-up", not "stale read". On Workers the guarantee therefore covers the client that wrote; another client of the same user follows the "another principal" row above.
 
 Comparing log sequence numbers (LSN) per principal would be exact. It is recorded as a future option, not chosen now: the commit LSN has to be read in the writing session, and transaction-pooled connections such as Hyperdrive do not give the request that session after the commit.
 

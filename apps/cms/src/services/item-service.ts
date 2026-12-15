@@ -1,3 +1,4 @@
+import type { SelectDatabase } from './read-database';
 import {
   activity,
   contentIntents,
@@ -346,6 +347,13 @@ export interface ItemProvenance {
 
 export interface ItemServiceDeps {
   db: Database;
+  /**
+   * Where `list` and `detail` select item rows from, when not `db` (#928). Only
+   * {@link serveItemRead} (`read-routing.ts`) supplies it. Schema, permissions,
+   * relation metadata and audit rows always use `db`: they fill shared caches
+   * or write.
+   */
+  readDb?: SelectDatabase;
   /** Optional cache used by SchemaService for compiled manifests. */
   cache?: CacheProvider;
   /**
@@ -1189,7 +1197,7 @@ export class ItemService {
     const limit = Math.min(params.limit ?? 25, 200);
     const offset = params.offset ?? 0;
 
-    const rows = await this.deps.db
+    const rows = await this.itemRows
       .select()
       .from(items)
       .where(where)
@@ -1208,7 +1216,7 @@ export class ItemService {
     const withTotal = params.withTotal ?? true;
     let total: number | undefined;
     if (withTotal) {
-      const totals = await this.deps.db
+      const totals = await this.itemRows
         .select({ count: sql<number>`count(*)::int` })
         .from(items)
         .where(where);
@@ -1255,7 +1263,7 @@ export class ItemService {
     const perm = await this.perm(collectionName, 'read');
     const permClause = this.permissions?.whereFor(perm) ?? undefined;
     const coll = await this.resolveCollection(collectionName);
-    const [row] = await this.deps.db
+    const [row] = await this.itemRows
       .select()
       .from(items)
       .where(
@@ -1909,6 +1917,11 @@ export class ItemService {
     return tree;
   }
 
+  /** The database the item rows of `list` and `detail` come from. */
+  private get itemRows(): SelectDatabase {
+    return this.deps.readDb ?? this.deps.db;
+  }
+
   /**
    * Tree read scope for {@link list}. The anchor (parent / node) must be
    * readable under the caller's row rules — otherwise 404, the same answer as
@@ -1931,7 +1944,7 @@ export class ItemService {
         ? { where: isNull(items.parentId), order: siblingOrder }
         : { where: undefined, order: [asc(depthExpression()), ...siblingOrder] };
     }
-    const [anchor] = await this.deps.db
+    const [anchor] = await this.itemRows
       .select({ id: items.id, path: items.path })
       .from(items)
       .where(
@@ -2911,7 +2924,7 @@ export class ItemService {
     permissionClause?: SQL,
   ): Promise<ItemRow[]> {
     if (values.length === 0) return [];
-    return (await this.deps.db
+    return (await this.itemRows
       .select()
       .from(items)
       .where(
@@ -2933,7 +2946,7 @@ export class ItemService {
     const relatedCollection = await this.resolveCollection(collectionName);
     const relatedPerm = await this.perm(collectionName, 'read');
     const relatedPermClause = this.permissions?.whereFor(relatedPerm) ?? undefined;
-    const relatedRows = await this.deps.db
+    const relatedRows = await this.itemRows
       .select()
       .from(items)
       .where(

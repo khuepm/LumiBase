@@ -29,6 +29,7 @@ return removed`;
 const INVALIDATE_CHUNK = 500;
 
 export class RedisCacheProvider implements CacheProvider, UniqueCounterProvider, MemberSetProvider {
+  readonly strongReads = true;
   private client: Redis;
 
   onEvent?: (e: CacheEvent) => void;

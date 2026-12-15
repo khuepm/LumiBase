@@ -1,11 +1,14 @@
 ---
-version: 1
-lastUpdated: 2026-12-15T19:48:36.755Z
+version: 2
+lastUpdated: 2026-12-15T20:48:14.741Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a407765b1970af64
+sourceHash: b1f7a14db977afc0
 mtEngine: manual
 syncStatus: human-translated
+codeVerified: 2026-12-15T20:48:14.741Z
+codeVerifiedHash: b1f7a14db977afc0
+codeVerifiedClaims: 10
 ---
 
 # ADR-872: Dữ liệu đa vùng — read replica với độ trễ có giới hạn
@@ -71,7 +74,7 @@ Mọi thứ khác ở lại primary:
 
 Sau một request có thay đổi dữ liệu, các lượt đọc item của principal đó đi tới primary trong một khoảng thời gian (`LUMIBASE_DB_READ_YOUR_WRITES_MS`, mặc định 15 giây). Cửa sổ này không bao giờ ngắn hơn độ trễ tối đa được chấp nhận cộng chu kỳ probe. Giá trị cấu hình ngắn hơn sẽ được nâng lên, vì nếu không thì cam kết không còn đúng.
 
-Dấu mốc được giữ trong cache dùng chung khi cache đó cho phép đọc nhất quán mạnh (Redis). Workers KV không làm được: một key ghi ở nơi này có thể chưa thấy ở nơi khác trong cả phút. Ở đó, một header của response (`X-LumiBase-Read-After`) mang dấu mốc và client gửi nó trở lại. Client đã đăng nhập mà không gửi header thì luôn được primary phục vụ, nên khi thiếu header hệ quả là "không nhanh hơn", không phải "đọc dữ liệu cũ".
+Dấu mốc được giữ trong cache dùng chung khi cache đó cho phép đọc nhất quán mạnh (Redis). Workers KV không làm được: một key ghi ở nơi này có thể chưa thấy ở nơi khác trong cả phút. Ở đó, một header của response (`X-LumiBase-Read-After`) mang dấu mốc và client gửi nó trở lại. Client đã đăng nhập mà không gửi header thì luôn được primary phục vụ, nên khi thiếu header hệ quả là "không nhanh hơn", không phải "đọc dữ liệu cũ". Vì vậy trên Workers cam kết áp dụng cho client đã ghi; một client khác của cùng người dùng theo dòng "principal khác" ở bảng trên.
 
 So sánh log sequence number (LSN) theo từng principal sẽ cho kết quả chính xác. Cách đó được ghi lại như một lựa chọn tương lai, chưa chọn lúc này: LSN của commit phải được đọc trong chính phiên đã ghi, mà các kết nối pool theo transaction như Hyperdrive không giữ phiên đó cho request sau khi commit.
 
