@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-12-15T01:47:28.524Z
-contentHash: bfc204c4ba6b0d89
-codeVerified: 2026-12-15T01:47:28.524Z
-codeVerifiedHash: bfc204c4ba6b0d89
+version: 3
+lastUpdated: 2026-12-15T01:54:20.624Z
+contentHash: 5bc122b355402cf5
+codeVerified: 2026-12-15T01:54:20.624Z
+codeVerifiedHash: 5bc122b355402cf5
 codeVerifiedClaims: 70
 ---
 
@@ -169,8 +169,10 @@ a rotated token is presented again. So:
   does not bring the old session back: the pair it produced is revoked.
 
 **Tabs.** Sign-in, refresh and sign-out reach the other tabs through
-`BroadcastChannel`, or `storage` events where it is missing. Pass
-`crossTab: false` to opt out.
+`BroadcastChannel`, or `storage` events where it is missing. On by default in
+a browser only: Node, Bun and Deno share one `BroadcastChannel` per process, so
+on a server per-request clients would share one user's session — leave
+`crossTab` off there. Pass `crossTab: false` to opt out in a browser.
 
 **Clock skew.** Expiry is judged on the server's clock: the client learns the
 offset from each new token's `iat`, so a device clock that is minutes off

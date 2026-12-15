@@ -359,3 +359,23 @@ describe("auth.fetch", () => {
     expect(cms.calls.at(-1)!.body).toEqual({ a: 1 });
   });
 });
+
+describe("auth client — servers", () => {
+  it("per-request clients in one server process never share a session (no cross-tab channel off the browser)", async () => {
+    // Node, Bun and Deno ship a global BroadcastChannel: joining it by default
+    // put every client of a site in a process on one channel, so request B
+    // adopted the session request A signed in with.
+    expect(typeof (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel).toBe("function");
+    const cms = fakeCms();
+    cms.addUser("alice@example.test");
+    const requestA = createAuthClient({ url: BASE, siteId: SITE, fetcher: cms.fetcher, storage: memoryStorage() });
+    const requestB = createAuthClient({ url: BASE, siteId: SITE, fetcher: cms.fetcher, storage: memoryStorage() });
+    await Promise.all([requestA.ready, requestB.ready]);
+    await requestA.signIn.password({ email: "alice@example.test", password: "Secret-pass-1" });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(requestA.getState().status).toBe("signed_in");
+    expect(requestB.getState()).toEqual({ status: "signed_out", session: null });
+    requestA.close();
+    requestB.close();
+  });
+});

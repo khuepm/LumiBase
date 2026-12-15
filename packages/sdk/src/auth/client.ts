@@ -135,7 +135,12 @@ export interface AuthClientOptions {
   refreshMarginSeconds?: number;
   /** Keep a timer that refreshes ahead of expiry. Default: on in a browser, off elsewhere. */
   autoRefresh?: boolean;
-  /** Sync sign-in, refresh and sign-out across tabs. Default `true`. */
+  /**
+   * Sync sign-in, refresh and sign-out across tabs. Default: on in a browser,
+   * off elsewhere. Node, Bun and Deno have a process-wide `BroadcastChannel`:
+   * turning this on there puts every client of the site in the process on one
+   * channel, so per-request clients would share one user's session.
+   */
   crossTab?: boolean;
   /** Cross-tab lock. Default: Web Locks, else in-process. */
   lock?: LockFn;
@@ -530,7 +535,7 @@ export function createAuthClient(options: AuthClientOptions) {
     const stored = await readStored();
     if (stored) skewMs = stored.skewMs ?? 0;
     setState(stored?.session ?? null);
-    if (options.crossTab !== false) {
+    if (options.crossTab ?? isBrowser()) {
       channel = openSyncChannel(
         `lumibase-auth:${storageKey}`,
         {

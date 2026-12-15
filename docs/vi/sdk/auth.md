@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-12-15T01:47:28.524Z
+version: 3
+lastUpdated: 2026-12-15T01:54:20.624Z
 translatedFrom: en
-sourceHash: bfc204c4ba6b0d89
+sourceHash: 5bc122b355402cf5
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T01:47:28.524Z
-codeVerifiedHash: bfc204c4ba6b0d89
+codeVerified: 2026-12-15T01:54:20.624Z
+codeVerifiedHash: 5bc122b355402cf5
 codeVerifiedClaims: 70
 ---
 
@@ -171,8 +171,11 @@ token đã xoay được trình lại. Vì vậy:
   khoản khác) sẽ không đem phiên cũ quay lại: cặp token nó tạo ra bị thu hồi.
 
 **Các tab.** Đăng nhập, làm mới và đăng xuất được truyền tới các tab khác qua
-`BroadcastChannel`, hoặc qua sự kiện `storage` nơi không có nó. Truyền
-`crossTab: false` để tắt.
+`BroadcastChannel`, hoặc qua sự kiện `storage` nơi không có nó. Mặc định chỉ
+bật trong trình duyệt: Node, Bun và Deno dùng chung một `BroadcastChannel` cho
+cả process, nên trên server các client theo từng request sẽ dùng chung phiên của
+một người dùng — hãy để `crossTab` tắt ở đó. Truyền `crossTab: false` để tắt
+trong trình duyệt.
 
 **Lệch đồng hồ.** Thời điểm hết hạn được tính theo đồng hồ của server: client
 học độ lệch từ `iat` của mỗi token mới, nên thiết bị lệch đồng hồ vài phút
