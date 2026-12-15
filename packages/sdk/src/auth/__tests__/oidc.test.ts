@@ -71,6 +71,23 @@ describe("OIDC: discovery", () => {
     await expectOidcError(client(hmacOnly).signIn(), "OIDC_DISCOVERY_INVALID");
   });
 
+  it("allows plain http only to a loopback host, not to a host that merely starts like one", async () => {
+    for (const evil of [
+      "http://localhost.evil.example/token",
+      "http://127.0.0.1.evil.example/token",
+      "http://localhost@evil.example/token",
+      "http://127.0.0.1:80@evil.example/token",
+      "http://localhostevil.example/token",
+    ]) {
+      const idp = await fakeIdp({ metadata: { token_endpoint: evil } });
+      await expectOidcError(client(idp).signIn(), "OIDC_DISCOVERY_INVALID");
+    }
+    for (const ok of ["http://localhost/token", "http://localhost:8080/token", "http://127.0.0.1:9000/t", "http://[::1]:8080/t"]) {
+      const idp = await fakeIdp({ metadata: { revocation_endpoint: ok } });
+      await expect(client(idp).discover()).resolves.toMatchObject({ revocation_endpoint: ok });
+    }
+  });
+
   it("fetches discovery once and retries after a failure", async () => {
     const idp = await fakeIdp();
     let fail = true;

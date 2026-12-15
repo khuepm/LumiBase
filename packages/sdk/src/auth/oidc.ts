@@ -270,8 +270,16 @@ function isAllowedEndpoint(value: unknown, allowHttp: boolean): value is string 
   if (lower.startsWith("https://")) return true;
   if (!lower.startsWith("http://")) return false;
   if (allowHttp) return true;
+  // Loopback only: compare the whole host, not a prefix, so neither
+  // `localhost.evil.example` nor `localhost@evil.example` (userinfo) passes.
   const rest = lower.slice("http://".length);
-  return rest.startsWith("localhost") || rest.startsWith("127.0.0.1") || rest.startsWith("[::1]");
+  const end = rest.search(/[/?#\\]/);
+  const authority = end === -1 ? rest : rest.slice(0, end);
+  if (authority.includes("@")) return false;
+  const host = authority.startsWith("[") ? authority.slice(0, authority.indexOf("]") + 1) : authority.split(":")[0]!;
+  const port = authority.slice(host.length);
+  if (port !== "" && !/^:\d{1,5}$/.test(port)) return false;
+  return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
 }
 
 export function encodeForm(params: Record<string, string | undefined>): string {
