@@ -1,14 +1,14 @@
 ---
-version: 2
-lastUpdated: 2026-12-15T20:48:14.030Z
+version: 3
+lastUpdated: 2026-12-15T21:13:05.967Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 3c737903f0eb0100
+sourceHash: c404d979f4da2c07
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T20:48:14.030Z
-codeVerifiedHash: 3c737903f0eb0100
-codeVerifiedClaims: 10
+codeVerified: 2026-12-15T21:13:05.967Z
+codeVerifiedHash: c404d979f4da2c07
+codeVerifiedClaims: 18
 ---
 
 # Read replica
@@ -51,6 +51,7 @@ Query caching phải tắt. Kết quả được cache còn cũ hơn độ trễ
 | `healthy` | Là standby của primary, trong mức trễ chấp nhận được |
 | `lagging` | Trễ hơn `LUMIBASE_DB_READ_MAX_LAG_MS` |
 | `unreachable` | Không kết nối được, hoặc không trả lời trong 2 giây |
+| `primary-unreachable` | Primary không trả lời, nên không đánh giá được replica |
 | `not-standby` | Server nhận lệnh ghi: là primary, standby đã promote hoặc logical replica |
 | `wrong-database` | Là standby của cluster khác, hoặc tên database khác |
 | `role-mismatch` | Với `LUMIBASE_DB_RLS=enforce` role bỏ qua RLS, hoặc với `off` policy đã cài mà role không bỏ qua chúng |
@@ -96,3 +97,65 @@ Quản trị viên có thể gửi `x-lumibase-read-primary: 1` để đọc m�
 | `override` | Quản trị viên yêu cầu primary |
 
 Trên Workers, mỗi isolate giữ kết quả kiểm tra riêng. Isolate nhận ít hơn một request mỗi vài giây sẽ chủ yếu trả lời từ primary.
+
+## Health
+
+`GET /health` kiểm tra replica và cho người gọi được xem chi tiết thấy `readReplica` (`state`, `lagMs`, `checkedAt`) cùng `region`. Một replica hỏng hai lần kiểm tra liên tiếp làm `status` thành `degraded`. `GET /health/ready` bỏ qua replica, nên orchestrator không khởi động lại hay rút instance vì nó.
+
+Sau khi độ trễ vượt giới hạn, replica chỉ được dùng lại khi độ trễ xuống dưới một nửa giới hạn. Nhờ vậy nó không bị bật tắt liên tục.
+
+Hãy cảnh báo khi `lumibase_db_replica_usable == 0` trong vài phút, và theo dõi `lumibase_db_replica_lag_seconds`.
+
+## Runbook: replica hỏng hoặc bị trễ
+
+Không có việc gì phải làm gấp: việc đọc item dùng primary. Hãy kiểm tra primary có chịu được phần tải thêm hay không.
+
+1. Đọc trạng thái trong `/health` hoặc ops diagnostics.
+2. `unreachable`: kiểm tra standby có đang chạy và CMS có kết nối tới được không.
+3. `lagging`: xem việc replay trên standby, và kết thúc truy vấn đang chặn nó nếu có:
+   ```sql
+   SELECT now() - pg_last_xact_replay_timestamp() AS lag;
+   SELECT pid, now() - query_start AS running, left(query, 80) FROM pg_stat_activity WHERE state = 'active' ORDER BY query_start;
+   ```
+4. Trên primary, xác nhận standby đang kết nối: `SELECT client_addr, state, replay_lag FROM pg_stat_replication;`
+5. Nếu không cứu được standby, bỏ `DATABASE_READ_URL` (hoặc gỡ binding `HYPERDRIVE_READ`), deploy lại, rồi dựng standby mới.
+
+LumiBase tự dùng lại replica. Không cần khởi động lại.
+
+Một đường mạng âm thầm làm rơi gói tin có thể để lại kết nối chết trong pool nhiều phút sau khi đã hồi phục. Hãy khởi động lại CMS nếu replica vẫn `unreachable` trong khi `psql` kết nối được.
+
+## Runbook: mất primary
+
+LumiBase không bao giờ tự promote standby. Khi primary ngừng, lệnh ghi thất bại và `/health/ready` trả 503. Việc đọc item cũng thất bại, vì đăng nhập và quyền cần primary. Trong thời gian đó, request có phiên hợp lệ nhận 401, nên người dùng đang đăng nhập có thể phải đăng nhập lại.
+
+Streaming replication mặc định là bất đồng bộ: **các lệnh ghi chưa tới standby sẽ mất.** Hãy quyết định chờ primary hay promote.
+
+1. **Dừng hẳn primary cũ.** Bảo đảm nó không thể nhận lệnh ghi nữa: dừng server và cơ chế tự khởi động lại, hoặc chặn mạng của nó. Hai server cùng nhận lệnh ghi thì không thể gộp lại.
+2. Ghi lại vị trí cuối cùng của standby:
+   ```sql
+   SELECT pg_last_wal_replay_lsn(), pg_last_xact_replay_timestamp();
+   ```
+3. Promote nó: `SELECT pg_promote(true, 60);`. Sau đó `SELECT pg_is_in_recovery();` phải trả về `f`.
+4. Trỏ CMS sang server vừa promote: `DATABASE_URL` và `DATABASE_SYSTEM_URL` (Docker), hoặc origin của các config `HYPERDRIVE` và `HYPERDRIVE_SYSTEM`. Role, mật khẩu và policy RLS đã có sẵn ở đó.
+5. Bỏ `DATABASE_READ_URL` / `HYPERDRIVE_READ`. Nếu quên, phép kiểm tra replica báo `not-standby` và không dùng nó.
+6. Khởi động lại hoặc deploy lại mọi tiến trình CMS và worker.
+7. Kiểm tra `GET /health/ready` (200), đăng nhập, đọc một item và lưu một item.
+8. Dựng standby mới từ server vừa promote bằng `pg_basebackup`, rồi đặt lại kết nối đọc.
+
+Với database được quản lý, dùng chức năng promote của nhà cung cấp thay cho bước 1 đến 3.
+
+### Biên bản diễn tập
+
+Chạy ngày 2026-12-16 với `docker/docker-compose.replica.yml` (PostgreSQL 16, một máy, 20 item mỗi site, `LUMIBASE_DB_RLS=enforce`) và CMS chạy trên đó. Nó chứng minh các bước, không chứng minh thời gian của một lần failover thật.
+
+| Bước | Kết quả |
+|---|---|
+| Hoạt động bình thường | Danh sách 200, lưu 200, `/health` `healthy`, replica `healthy` |
+| Dừng standby | Danh sách 200, lưu 200, `/health` `degraded`, `/health/ready` 200 |
+| Bật lại standby | Replica `healthy` trở lại mà không cần khởi động lại CMS |
+| Dừng primary | Lưu thất bại, `/health/ready` 503 |
+| `SELECT pg_promote(true, 60)` trên standby | `t`, sau đó `pg_is_in_recovery()` là `f` |
+| Chạy CMS với cả hai URL trỏ tới server vừa promote và không có kết nối đọc | Danh sách 200, lưu 200, `/health/ready` 200, `/health` `healthy` |
+| Tìm ba chỉnh sửa thực hiện trước khi primary dừng | Còn đủ cả ba (standby đã bắt kịp) |
+
+Chưa bao gồm: primary hỏng khi standby đang trễ, mạng bị chia cắt, database được quản lý, và việc dựng lại standby.

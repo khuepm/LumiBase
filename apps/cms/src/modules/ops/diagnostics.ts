@@ -18,8 +18,8 @@ import { PgTable, getTableConfig } from 'drizzle-orm/pg-core';
 import type { Context } from 'hono';
 import { DbRlsConfigError, resolveDbRlsMode, type DbRlsMode } from '../../config/db-rls';
 import type { AppEnv } from '../../env';
-import { resolveReadReplicaConfig } from '../../config/read-replica';
-import { probeReplica, type ReplicaState } from '../../services/replica-probe';
+import { checkReadReplica } from '../../services/read-routing';
+import type { ReplicaState } from '../../services/replica-probe';
 import { collectHealth, type HealthResponse } from '../../routes/health';
 import { releaseOf } from './capture';
 import { rootSqlState, sanitizeError, type SanitizedError } from './sanitize';
@@ -65,14 +65,14 @@ async function probe<T>(fn: () => Promise<T>, timeoutMs = PROBE_TIMEOUT_MS): Pro
   }
 }
 
-function connections(c: Context<AppEnv>): { app: Sql; system: Sql; hasSystem: boolean; read: Sql | null } | null {
+function connections(c: Context<AppEnv>): { app: Sql; system: Sql; hasSystem: boolean; hasRead: boolean } | null {
   const db = c.get('runtime')?.database;
   if (!db) return null;
   return {
     app: db.getConnection() as Sql,
     system: db.getSystemConnection() as Sql,
     hasSystem: db.hasSystemConnection?.() ?? false,
-    read: db.hasReadConnection?.() ? ((db.getReadConnection?.() as Sql | undefined) ?? null) : null,
+    hasRead: db.hasReadConnection?.() ?? false,
   };
 }
 
@@ -213,6 +213,10 @@ const REPLICA_FINDINGS: Record<Exclude<ReplicaState, 'healthy'>, { message: stri
     message: 'The read replica does not answer, so item reads use the primary.',
     fix: 'Check DATABASE_READ_URL / HYPERDRIVE_READ, the network path and that the standby is running.',
   },
+  'primary-unreachable': {
+    message: 'The primary did not answer the replica check, so the replica cannot be judged and is not used.',
+    fix: 'Check DATABASE_URL / HYPERDRIVE first; see the runbook in docs/en/operations/read-replicas.md.',
+  },
   'not-standby': {
     message: 'The read connection is not a streaming standby (pg_is_in_recovery() is false), so it is not used.',
     fix: 'Point DATABASE_READ_URL / HYPERDRIVE_READ at a physical streaming replica of the primary, or unset it.',
@@ -264,7 +268,7 @@ export async function collectDiagnostics(c: Context<AppEnv>): Promise<Diagnostic
       policiesInstalled: null,
       tables: {},
     },
-    readReplica: { configured: Boolean(conns?.read), state: null, lagMs: null },
+    readReplica: { configured: conns?.hasRead ?? false, state: null, lagMs: null },
     migrations: null,
     schemaDrift: null,
     opsErrorCapture: { tableExists: null, last24h: null },
@@ -303,16 +307,7 @@ export async function collectDiagnostics(c: Context<AppEnv>): Promise<Diagnostic
       return { exists, last24h: (n[0] as { n: number }).n };
     }),
     probe(() => collectHealth(c), 8000),
-    probe(async () =>
-      conns.read && mode
-        ? probeReplica({
-            primary: conns.app,
-            replica: conns.read,
-            rlsMode: mode,
-            maxLagMs: resolveReadReplicaConfig(env).maxLagMs,
-          })
-        : null,
-    ),
+    probe(async () => (mode ? checkReadReplica(c) : null)),
   ]);
 
   if (appRole.ok) diag.rls.appRole = appRole.value;

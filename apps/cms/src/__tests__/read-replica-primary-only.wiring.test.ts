@@ -18,7 +18,7 @@ const ALLOWED: Record<string, string> = {
   'env.ts': 'declares the bindings and the request variable',
   'middleware/db.ts': 'builds the replica db of a request',
   'middleware/rls.ts': 'asserts its site scope',
-  'modules/ops/diagnostics.ts': 'probes it for the operator',
+  'modules/ops/diagnostics.ts': 'reports it to the operator',
   'services/read-database.ts': 'the select-only type',
   'services/read-routing.ts': 'decides per request whether the replica may serve an item read',
   'services/item-service.ts': 'selects the item rows of list and detail from it',

@@ -1,14 +1,14 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T19:31:38.009Z
+version: 4
+lastUpdated: 2026-12-15T21:13:09.506Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 7a98f61c28cbf540
+sourceHash: e30ce3a5f6f717d0
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T19:31:38.009Z
-codeVerifiedHash: 7a98f61c28cbf540
-codeVerifiedClaims: 12
+codeVerified: 2026-12-15T21:13:09.506Z
+codeVerifiedHash: e30ce3a5f6f717d0
+codeVerifiedClaims: 16
 ---
 
 # Observability — Metrics, Logs, Dashboards, Tracing
@@ -41,6 +41,9 @@ Implementation: `apps/cms/src/routes/metrics.ts` + the `withMetrics()` middlewar
 | `lumibase_realtime_connections_total` | counter | `site` |
 | `lumibase_webhook_dispatch_total` | counter | `target`, `status` |
 | `lumibase_db_query_duration_seconds` | histogram | `operation` |
+| `lumibase_db_reads_total` | counter | `connection`, `reason` |
+| `lumibase_db_replica_usable` | gauge | — |
+| `lumibase_db_replica_lag_seconds` | gauge | — |
 | `lumibase_http_errors_total` | counter | `method`, `path`, `code` |
 | `lumibase_active_connections` | gauge | — |
 | `lumibase_cache_hits_total` | counter | `provider` |
@@ -187,6 +190,8 @@ Config: `docker/prometheus/prometheus.yml`, `docker/grafana/provisioning/`, `doc
 `GET /health/live` returns `200` without probing any dependency, so use it for liveness (the Docker image HEALTHCHECK and the Helm chart's liveness/startup probes). `GET /health` always returns `200` but waits on the dependency probes: with the database or queue down it takes up to 3 s, so keep it for diagnostics. `GET /health/ready` returns `503` when any dependency probe is unhealthy, so orchestrators can use it for readiness.
 
 Probe timeout: 750ms per dependency.
+
+The response also has `region` (`name` from `LUMIBASE_REGION`, `colo` on Workers) and, when a [read replica](../operations/read-replicas.md) is configured, `readReplica` with `state`, `lagMs` and `checkedAt`. A replica that cannot be used makes `/health` `degraded`. It does not change `/health/ready`, because reads fall back to the primary. With `METRICS_TOKEN` set, only callers with the token see these fields.
 
 ## Alerting
 

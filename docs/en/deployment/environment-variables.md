@@ -1,11 +1,11 @@
 ---
-version: 49
-lastUpdated: 2026-12-15T20:20:01.858Z
+version: 50
+lastUpdated: 2026-12-15T21:13:06.735Z
 sourceLang: en
-contentHash: ad2f72dc959643f3
-codeVerified: 2026-12-15T20:20:01.858Z
-codeVerifiedHash: ad2f72dc959643f3
-codeVerifiedClaims: 158
+contentHash: f3fb6c92877bef2b
+codeVerified: 2026-12-15T21:13:06.735Z
+codeVerifiedHash: f3fb6c92877bef2b
+codeVerifiedClaims: 160
 ---
 
 # Environment Variables Reference
@@ -139,6 +139,7 @@ rather than a typed error.
 | `DATABASE_READ_POOL_MAX` | ✗ | Maximum connections per process to the read replica (default: `10`) |
 | `LUMIBASE_DB_READ_MAX_LAG_MS` | ✗ | Replica lag above which item reads use the primary (default: `5000`) |
 | `LUMIBASE_DB_READ_YOUR_WRITES_MS` | ✗ | How long a user or API key reads from the primary after its own write (default: `15000`). Raised when it is shorter than the maximum lag plus 6 seconds |
+| `LUMIBASE_REGION` | ✗ | Label of the region this deployment runs in (e.g. `eu-west`), shown to operators in `/health` |
 
 For Cloudflare Workers, use the `HYPERDRIVE` binding (see [Cloudflare Bindings](#cloudflare-bindings)).
 

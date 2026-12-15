@@ -11,10 +11,11 @@ import {
   withReadYourWrites,
 } from '../read-routing';
 
-const probe = vi.hoisted(() => ({ state: 'healthy', calls: 0 }));
+const probe = vi.hoisted(() => ({ state: 'healthy', calls: 0, maxLagMs: 0 }));
 vi.mock('../replica-probe', () => ({
-  probeReplica: async () => {
+  probeReplica: async (deps: { maxLagMs: number }) => {
     probe.calls += 1;
+    probe.maxLagMs = deps.maxLagMs;
     return { state: probe.state, lagMs: 0, checkedAt: Date.now() };
   },
 }));
@@ -141,6 +142,19 @@ describe('item read routing (#928)', () => {
     await t.ready();
     expect((await t.read('a')).served).toBe('primary');
     expect(t.log.at(-1)).toEqual({ connection: 'primary', reason: 'replica_unhealthy' });
+  });
+
+  it('a replica that fell behind must catch up well inside the limit before it is used again', async () => {
+    probe.state = 'lagging';
+    const t = setup();
+    await t.ready();
+    expect(probe.maxLagMs).toBe(5_000);
+    await vi.advanceTimersByTimeAsync(3_000);
+    probe.state = 'healthy';
+    await t.read('a');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(probe.maxLagMs).toBe(2_500);
+    expect((await t.read('a')).served).toBe('replica');
   });
 
   it('the override header works for administrators only', async () => {

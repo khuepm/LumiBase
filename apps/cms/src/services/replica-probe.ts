@@ -20,6 +20,8 @@ export type ReplicaState =
   | 'lagging'
   /** No connection, or no answer within the time limit. */
   | 'unreachable'
+  /** The primary did not answer, so nothing can be said about the replica. */
+  | 'primary-unreachable'
   /** Not in recovery: a primary, a promoted standby or a logical replica. */
   | 'not-standby'
   /** A standby of another database or another cluster. */
@@ -57,6 +59,9 @@ async function within<T>(work: PromiseLike<T>, ms: number): Promise<T> {
     clearTimeout(timer);
   }
 }
+
+/** 42883 undefined_function, 0A000 feature_not_supported, 42501 insufficient_privilege. */
+const isUnsupported = (err: unknown) => ['42883', '0A000', '42501'].includes(rootSqlState(sanitizeError(err)) ?? '');
 
 /** `pg_control_system()` may be restricted by a provider: unknown is `null`. */
 async function clusterId(sql: ProbeSql): Promise<string | null> {
@@ -104,7 +109,10 @@ export async function probeReplica(deps: {
                  (extract(epoch FROM clock_timestamp()) * 1000)::float8 AS now_ms,
                  current_database() AS db
         `
-      )[0] as { standby: boolean; lsn: string | null; now_ms: number; db: string })();
+      )[0] as { standby: boolean; lsn: string | null; now_ms: number; db: string })().catch((err: unknown) => {
+      if (isUnsupported(err)) throw err;
+      return null;
+    });
     const roleRow = (async () =>
       (
         await replica`
@@ -115,6 +123,7 @@ export async function probeReplica(deps: {
         `
       )[0] as { standby: boolean; db: string; bypasses: boolean; policies: boolean })();
     const [p, r, primaryId, replicaId] = await Promise.all([primaryRow, roleRow, clusterId(primary), clusterId(replica)]);
+    if (!p) return status('primary-unreachable');
 
     if (!r.standby) return status('not-standby');
     if (p.standby || !p.lsn) return status('unsupported');
@@ -142,8 +151,6 @@ export async function probeReplica(deps: {
   try {
     return await within(run(), deps.timeoutMs ?? PROBE_TIMEOUT_MS);
   } catch (err) {
-    // 42883 undefined_function, 0A000 feature_not_supported, 42501 denied.
-    const unsupported = ['42883', '0A000', '42501'].includes(rootSqlState(sanitizeError(err)) ?? '');
-    return status(unsupported ? 'unsupported' : 'unreachable');
+    return status(isUnsupported(err) ? 'unsupported' : 'unreachable');
   }
 }

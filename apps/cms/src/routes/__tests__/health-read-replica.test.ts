@@ -1,0 +1,88 @@
+import { Hono } from 'hono';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryCacheProvider } from '@lumibase/runtime';
+import type { AppEnv } from '../../env';
+import { resetReadRouting } from '../../services/read-routing';
+import type { ReplicaState } from '../../services/replica-probe';
+import { healthRouter } from '../health';
+
+const probe = vi.hoisted(() => ({ answers: [] as Array<{ state: string; lagMs: number | null }>, calls: 0 }));
+vi.mock('../../services/replica-probe', () => ({
+  probeReplica: async () => {
+    probe.calls += 1;
+    const answer = probe.answers.length > 1 ? probe.answers.shift() : probe.answers[0];
+    return { ...answer, checkedAt: Date.now() };
+  },
+}));
+
+const AUTH = { headers: { authorization: 'Bearer sekret' } };
+const ENV = { LUMIBASE_ENV: 'production', METRICS_TOKEN: 'sekret', LUMIBASE_REGION: 'eu-west' };
+
+function build(replica: Array<{ state: ReplicaState; lagMs: number | null }> | null) {
+  probe.answers = replica ?? [];
+  const sql = async () => [{ ok: 1 }];
+  const app = new Hono<AppEnv>();
+  app.use('*', async (c, next) => {
+    c.set('runtime', {
+      database: {
+        getConnection: () => sql,
+        getSystemConnection: () => sql,
+        hasReadConnection: () => replica !== null,
+        getReadConnection: () => sql,
+      },
+      cache: new MemoryCacheProvider(),
+      search: { getIndex: async () => ({}) },
+      storage: { list: async () => [] },
+      queue: { enqueue: async () => 'job' },
+    } as never);
+    await next();
+  });
+  app.route('/health', healthRouter);
+  return {
+    detail: async () => (await (await app.request('/health', AUTH, ENV)).json()) as Record<string, unknown>,
+    anonymous: async () => (await (await app.request('/health', {}, ENV)).json()) as Record<string, unknown>,
+    ready: async () => app.request('/health/ready', AUTH, ENV),
+  };
+}
+
+describe('health with a read replica (#931)', () => {
+  beforeEach(() => {
+    resetReadRouting();
+    probe.calls = 0;
+  });
+
+  it('no replica: not mentioned, and the region label is shown', async () => {
+    const body = await build(null).detail();
+    expect(body).toMatchObject({ status: 'healthy', region: { name: 'eu-west', colo: null } });
+    expect(body).not.toHaveProperty('readReplica');
+    expect(probe.calls).toBe(0);
+  });
+
+  it('healthy: reports state, lag and the time of the check', async () => {
+    const body = await build([{ state: 'healthy', lagMs: 120 }]).detail();
+    expect(body).toMatchObject({ status: 'healthy', readReplica: { state: 'healthy', lagMs: 120, checkedAt: expect.any(String) } });
+    expect(probe.calls).toBe(1);
+  });
+
+  it.each([
+    ['lagging', 9_000],
+    ['unreachable', null],
+  ] as const)('%s: degraded, but still ready', async (state, lagMs) => {
+    const t = build([{ state, lagMs }]);
+    expect(await t.detail()).toMatchObject({ status: 'degraded', readReplica: { state, lagMs }, services: { database: 'healthy' } });
+    const callsBefore = probe.calls;
+    const ready = await t.ready();
+    expect(ready.status).toBe(200);
+    expect(probe.calls).toBe(callsBefore); // readiness never waits for the replica
+  });
+
+  it('one failed check is repeated before it counts', async () => {
+    const t = build([{ state: 'unreachable', lagMs: null }, { state: 'healthy', lagMs: 0 }]);
+    expect((await t.detail()).status).toBe('healthy');
+    expect(probe.calls).toBe(2);
+  });
+
+  it('an anonymous caller learns nothing about the replica or the region', async () => {
+    expect(await build([{ state: 'unreachable', lagMs: null }]).anonymous()).toEqual({ status: 'degraded' });
+  });
+});

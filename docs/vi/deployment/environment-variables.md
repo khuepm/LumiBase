@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 49
-lastUpdated: 2026-12-15T20:20:01.858Z
+version: 50
+lastUpdated: 2026-12-15T21:13:06.735Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ad2f72dc959643f3
+sourceHash: f3fb6c92877bef2b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T20:20:01.858Z
-codeVerifiedHash: ad2f72dc959643f3
-codeVerifiedClaims: 158
+codeVerified: 2026-12-15T21:13:06.735Z
+codeVerifiedHash: f3fb6c92877bef2b
+codeVerifiedClaims: 160
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -144,6 +144,7 @@ closed với `500` chứ không phải một lỗi có mã.
 | `DATABASE_READ_POOL_MAX` | ✗ | Số kết nối tối đa của mỗi tiến trình tới read replica (mặc định: `10`) |
 | `LUMIBASE_DB_READ_MAX_LAG_MS` | ✗ | Độ trễ replica mà vượt quá thì việc đọc item dùng primary (mặc định: `5000`) |
 | `LUMIBASE_DB_READ_YOUR_WRITES_MS` | ✗ | Thời gian một người dùng hoặc API key đọc từ primary sau khi chính họ ghi (mặc định: `15000`). Được nâng lên nếu ngắn hơn độ trễ tối đa cộng 6 giây |
+| `LUMIBASE_REGION` | ✗ | Nhãn vùng mà deployment này chạy (ví dụ `eu-west`), hiện cho người vận hành trong `/health` |
 
 Với Cloudflare Workers, dùng binding `HYPERDRIVE` (xem [Binding Cloudflare](#binding-cloudflare)).
 

@@ -54,6 +54,8 @@ export interface Bindings {
   LUMIBASE_DB_READ_MAX_LAG_MS?: string;
   /** How long (ms) a principal reads from the primary after its own write. Default 15000. */
   LUMIBASE_DB_READ_YOUR_WRITES_MS?: string;
+  /** Label of the region this deployment runs in, shown in `/health` (#931). */
+  LUMIBASE_REGION?: string;
   /** @deprecated Use `c.get('runtime').cache` (CacheProvider) instead of accessing KV directly. */
   CONFIG_CACHE?: KVNamespace;
   /** @deprecated Use `c.get('runtime').storage` (StorageProvider) instead of accessing R2 directly. */

@@ -1,11 +1,11 @@
 ---
-version: 3
+version: 4
 sourceLang: en
-lastUpdated: 2026-12-15T20:48:14.030Z
-contentHash: 3c737903f0eb0100
-codeVerified: 2026-12-15T20:48:14.030Z
-codeVerifiedHash: 3c737903f0eb0100
-codeVerifiedClaims: 10
+lastUpdated: 2026-12-15T21:13:05.967Z
+contentHash: c404d979f4da2c07
+codeVerified: 2026-12-15T21:13:05.967Z
+codeVerifiedHash: c404d979f4da2c07
+codeVerifiedClaims: 18
 ---
 
 # Read replicas
@@ -48,6 +48,7 @@ Query caching must be off. A cached result is older than the replication lag, an
 | `healthy` | A standby of the primary, within the accepted lag |
 | `lagging` | Behind by more than `LUMIBASE_DB_READ_MAX_LAG_MS` |
 | `unreachable` | No connection, or no answer within 2 seconds |
+| `primary-unreachable` | The primary did not answer, so the replica cannot be judged |
 | `not-standby` | The server accepts writes: a primary, a promoted standby or a logical replica |
 | `wrong-database` | A standby of another cluster, or another database name |
 | `role-mismatch` | With `LUMIBASE_DB_RLS=enforce` the role bypasses RLS, or with `off` the policies are installed and the role does not bypass them |
@@ -93,3 +94,65 @@ An administrator can send `x-lumibase-read-primary: 1` to read from the primary 
 | `override` | An administrator asked for the primary |
 
 On Workers each isolate keeps its own check result. An isolate that gets less than one request every few seconds answers mostly from the primary.
+
+## Health
+
+`GET /health` checks the replica and shows `readReplica` (`state`, `lagMs`, `checkedAt`) and `region` to a caller that may see the detail. A replica that fails two checks in a row makes `status` `degraded`. `GET /health/ready` ignores the replica, so an orchestrator does not restart or drain instances because of it.
+
+After the lag has passed the limit, the replica is used again only when the lag is below half the limit. This stops it from switching back and forth.
+
+Alert on `lumibase_db_replica_usable == 0` for a few minutes, and watch `lumibase_db_replica_lag_seconds`.
+
+## Runbook: the replica is down or lagging
+
+No action is urgent: item reads use the primary. Check that the primary can carry the extra load.
+
+1. Read the state in `/health` or the ops diagnostics.
+2. `unreachable`: check that the standby runs and that the CMS can reach it.
+3. `lagging`: look at replay on the standby, and end a query that blocks it if there is one:
+   ```sql
+   SELECT now() - pg_last_xact_replay_timestamp() AS lag;
+   SELECT pid, now() - query_start AS running, left(query, 80) FROM pg_stat_activity WHERE state = 'active' ORDER BY query_start;
+   ```
+4. On the primary, confirm that the standby is connected: `SELECT client_addr, state, replay_lag FROM pg_stat_replication;`
+5. If the standby is beyond repair, unset `DATABASE_READ_URL` (or remove the `HYPERDRIVE_READ` binding), redeploy, and build a new standby.
+
+LumiBase starts using the replica again by itself. No restart is needed.
+
+A network path that drops packets silently can leave dead connections in the pool for several minutes after it recovers. Restart the CMS if the replica stays `unreachable` while `psql` reaches it.
+
+## Runbook: the primary is lost
+
+LumiBase never promotes a standby. While the primary is down, writes fail and `/health/ready` answers 503. Item reads fail too, because sign-in and permissions need the primary. A request with a valid session is answered with 401 during that time, so signed-in users may have to sign in again.
+
+Streaming replication is asynchronous by default: **writes that had not reached the standby are lost.** Decide whether to wait for the primary or to promote.
+
+1. **Stop the old primary for good.** Make sure it cannot accept a write again: stop the server and its automatic restart, or block its network. Two servers that accept writes cannot be merged.
+2. Note the last position of the standby:
+   ```sql
+   SELECT pg_last_wal_replay_lsn(), pg_last_xact_replay_timestamp();
+   ```
+3. Promote it: `SELECT pg_promote(true, 60);`. Then `SELECT pg_is_in_recovery();` must return `f`.
+4. Point the CMS at the promoted server: `DATABASE_URL` and `DATABASE_SYSTEM_URL` (Docker), or the origins of the `HYPERDRIVE` and `HYPERDRIVE_SYSTEM` configs. Roles, passwords and RLS policies are already there.
+5. Unset `DATABASE_READ_URL` / `HYPERDRIVE_READ`. If you forget, the replica check reports `not-standby` and does not use it.
+6. Restart or redeploy every CMS process and worker.
+7. Check `GET /health/ready` (200), sign in, read an item and save an item.
+8. Build a new standby from the promoted server with `pg_basebackup`, then set the read connection again.
+
+With a managed database, use the provider's own promotion instead of steps 1 to 3.
+
+### Drill record
+
+Run on 2026-12-16 with `docker/docker-compose.replica.yml` (PostgreSQL 16, one machine, 20 items per site, `LUMIBASE_DB_RLS=enforce`) and the CMS running against it. It proves the steps, not the timing of a real failover.
+
+| Step | Result |
+|---|---|
+| Normal operation | List 200, save 200, `/health` `healthy`, replica `healthy` |
+| Stop the standby | List 200, save 200, `/health` `degraded`, `/health/ready` 200 |
+| Start the standby | Replica `healthy` again without a CMS restart |
+| Stop the primary | Save fails, `/health/ready` 503 |
+| `SELECT pg_promote(true, 60)` on the standby | `t`, then `pg_is_in_recovery()` is `f` |
+| Start the CMS with both URLs on the promoted server and no read connection | List 200, save 200, `/health/ready` 200, `/health` `healthy` |
+| Look for the three edits made before the primary stopped | All three present (the standby had caught up) |
+
+Not covered: a primary that fails while the standby is behind, a network partition, managed databases, and rebuilding the standby.

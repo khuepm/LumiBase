@@ -78,6 +78,10 @@ describe('probeReplica (#927)', () => {
     expect(Date.now() - t0).toBeLessThan(2_000);
   });
 
+  it('does not blame the replica when the primary is the one that fails', async () => {
+    expect((await run({ fail: Object.assign(new Error('no'), { code: 'ECONNREFUSED' }) }, {})).state).toBe('primary-unreachable');
+  });
+
   it('a server without the WAL functions is unsupported', async () => {
     expect((await run({}, { fail: Object.assign(new Error('no'), { code: '42883' }) })).state).toBe('unsupported');
   });

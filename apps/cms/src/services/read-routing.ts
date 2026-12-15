@@ -32,8 +32,8 @@ import { REPLICA_PROBE_INTERVAL_MS, resolveReadReplicaConfig } from '../config/r
 import type { AppEnv } from '../env';
 import { runDetached } from '../lib/detached';
 import { isSiteAdmin } from '../middleware/site-admin';
-import { dbClientOf } from '../middleware/db';
-import { dbReadsTotal } from '../routes/metrics';
+import { dbClientOf, readReplicaSql } from '../middleware/db';
+import { dbReadsTotal, dbReplicaLagSeconds, dbReplicaUsable } from '../routes/metrics';
 import type { ReadDatabase } from './read-database';
 import { probeReplica, type ProbeSql, type ReplicaStatus } from './replica-probe';
 
@@ -85,30 +85,56 @@ export function resetReadRouting(): void {
   monitor.suspendedUntil = 0;
 }
 
-/** Last known verdict, for health reporting. */
+/** Last known verdict. */
 export function lastReplicaStatus(): ReplicaStatus | null {
   return monitor.status;
 }
 
-/** Probe now and store the verdict. `null` without a replica on this request. */
-export async function refreshReplicaStatus(c: Ctx): Promise<ReplicaStatus | null> {
-  const readDb = c.get('readDb');
-  if (!readDb) return null;
+/** Probe now and store the verdict for the next reads. */
+async function refreshReplicaStatus(
+  c: Ctx,
+  sql: { primary: ProbeSql; replica: ProbeSql },
+  timeoutMs?: number,
+): Promise<ReplicaStatus> {
   const startedAt = Date.now();
   monitor.probingSince = startedAt;
+  const { maxLagMs } = resolveReadReplicaConfig(c.env);
   try {
     const status = await probeReplica({
-      primary: rawSql(c.get('db')),
-      replica: rawSql(readDb),
+      ...sql,
       rlsMode: resolveDbRlsMode(c.env),
-      maxLagMs: resolveReadReplicaConfig(c.env).maxLagMs,
+      // Hysteresis: a replica that fell behind is used again only once it is
+      // well inside the limit, so a lag around the limit does not flap.
+      maxLagMs: monitor.status?.state === 'lagging' ? maxLagMs / 2 : maxLagMs,
+      timeoutMs,
     });
     // A slower, older probe must not overwrite a newer verdict.
-    if (!monitor.status || monitor.status.checkedAt <= status.checkedAt) monitor.status = status;
+    if (!monitor.status || monitor.status.checkedAt <= status.checkedAt) {
+      monitor.status = status;
+      dbReplicaUsable.set(status.state === 'healthy' ? 1 : 0);
+      if (status.lagMs !== null) dbReplicaLagSeconds.set(status.lagMs / 1000);
+    }
     return status;
   } finally {
     if (monitor.probingSince === startedAt) monitor.probingSince = 0;
   }
+}
+
+/** Two of these fit in the time `/health` gives its slowest probe. */
+const HEALTH_REPLICA_TIMEOUT_MS = 1_200;
+
+/**
+ * Probe for `/health` and the ops diagnostics; `null` without a replica. One
+ * failed probe is repeated before it counts, so a single lost packet does not
+ * report a degraded deployment.
+ */
+export async function checkReadReplica(c: Ctx): Promise<ReplicaStatus | null> {
+  const database = c.get('runtime')?.database;
+  const replica = database && readReplicaSql(c);
+  if (!replica) return null;
+  const sql = { primary: database.getConnection() as ProbeSql, replica: replica as unknown as ProbeSql };
+  const first = await refreshReplicaStatus(c, sql, HEALTH_REPLICA_TIMEOUT_MS);
+  return first.state === 'healthy' ? first : refreshReplicaStatus(c, sql, HEALTH_REPLICA_TIMEOUT_MS);
 }
 
 const rawSql = (db: object): ProbeSql =>
@@ -124,7 +150,8 @@ function currentVerdict(c: Ctx): ReplicaStatus | null {
   const probing = monitor.probingSince !== 0 && now - monitor.probingSince < PROBE_ABANDONED_MS;
   if (age >= REPLICA_PROBE_INTERVAL_MS / 2 && !probing) {
     monitor.probingSince = now;
-    runDetached(c, refreshReplicaStatus(c).catch(() => undefined));
+    const sql = { primary: rawSql(c.get('db')), replica: rawSql(c.get('readDb')!) };
+    runDetached(c, refreshReplicaStatus(c, sql).catch(() => undefined));
   }
   return age < REPLICA_PROBE_INTERVAL_MS ? monitor.status : null;
 }

@@ -14,7 +14,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   optional streaming standby. Item lists and single items (`GET /api/v1/items/…`) are served from it while it is
   healthy; after a write, the caller's own reads stay on the primary for 15 seconds. Permissions, writes, exports,
   GraphQL and workers always use the primary. `lumibase_db_reads_total` and the request log show what served a read,
-  and the ops diagnostics report the replica's state and lag. Without a replica nothing changes. See
+  and `/health` and the ops diagnostics report the replica's state and lag (a dead replica never fails
+  `/health/ready`). `LUMIBASE_REGION` labels the deployment in `/health`. Without a replica nothing changes. See
   `docs/en/operations/read-replicas.md`.
 - **SDK**: the client sends back the `X-LumiBase-Read-After` header of a server with a read replica, so that it always
   sees its own writes.

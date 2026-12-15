@@ -127,9 +127,14 @@ const DB_CONSTRUCTION_ALLOWLIST: Record<string, { class: DbClass; tokens: Token[
     tokens: ['getConnection()', 'getSystemConnection()'],
     reason: '`SELECT 1` connectivity probe of both connections; reads no tenant data.',
   },
+  'apps/cms/src/services/read-routing.ts': {
+    class: 'probe',
+    tokens: ['getConnection()'],
+    reason: 'Replica check for /health and diagnostics: WAL positions and the role; reads no tenant data.',
+  },
   'apps/cms/src/modules/ops/diagnostics.ts': {
     class: 'probe',
-    tokens: ['drizzle(', 'getConnection()', 'getSystemConnection()', 'getReadConnection'],
+    tokens: ['drizzle(', 'getConnection()', 'getSystemConnection()'],
     reason:
       'Ops diagnostics (operator token): role/policy/migration/schema metadata on both connections, and the ' +
       'site probe, which replays GET /site on the app connection (site-scoped via createSiteScopedSql when ' +
