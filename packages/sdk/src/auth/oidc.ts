@@ -256,6 +256,7 @@ export class OidcError extends AuthError {
 
 const PENDING_TTL_MS = 10 * 60_000;
 const MAX_PENDING = 5;
+const REVOKE_TIMEOUT_MS = 5_000;
 const ASYMMETRIC: readonly AsymmetricAlgorithm[] = ["ES256", "ES384", "ES512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512"];
 
 function trimTrailingSlashes(value: string): string {
@@ -702,16 +703,30 @@ export function createOidcClient(options: OidcClientOptions) {
     return s.expiresAt !== null && now() >= s.expiresAt - margin;
   }
 
+  /** Best effort, and bounded: a provider that never answers must not hold up a sign-out. */
   async function revoke(m: OidcProviderMetadata, token: string, hint: "refresh_token" | "access_token"): Promise<void> {
     if (!m.revocation_endpoint) return;
+    const abort = typeof AbortController === "function" ? new AbortController() : null;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const giveUp = new Promise<void>((resolve) => {
+      timeout = setTimeout(() => {
+        abort?.abort();
+        resolve();
+      }, REVOKE_TIMEOUT_MS);
+    });
+    const request = fetcher(m.revocation_endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: encodeForm({ token, token_type_hint: hint, client_id: options.clientId }),
+      ...(abort ? { signal: abort.signal } : {}),
+    }).then(
+      () => undefined,
+      () => undefined, // the token dies with its TTL
+    );
     try {
-      await fetcher(m.revocation_endpoint, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: encodeForm({ token, token_type_hint: hint, client_id: options.clientId }),
-      });
-    } catch {
-      /* best effort: the token dies with its TTL */
+      await Promise.race([request, giveUp]);
+    } finally {
+      clearTimeout(timeout);
     }
   }
 
@@ -1121,9 +1136,9 @@ export function createOidcClient(options: OidcClientOptions) {
       return info as Record<string, unknown> & { sub: string };
     },
     /**
-     * Sign out: revoke the refresh token (when the provider can), drop the
-     * local session, then end the provider's session with RP-initiated logout
-     * when it advertises `end_session_endpoint`. Resolves with that URL (or
+     * Sign out: drop the local session, revoke the latest refresh token (when
+     * the provider can; waits at most 5 s), then end the provider's session
+     * with RP-initiated logout when it advertises `end_session_endpoint`. Resolves with that URL (or
      * `null`); in a browser it navigates there.
      */
     async signOut(input: OidcSignOutOptions = {}): Promise<{ url: string | null }> {
@@ -1145,8 +1160,10 @@ export function createOidcClient(options: OidcClientOptions) {
           adoptExternal(stored, "TOKEN_REFRESHED");
         }
         const latest = session;
-        if (m && latest?.refreshToken && input.revoke !== false) await revoke(m, latest.refreshToken, "refresh_token");
+        // Signed out on this device first: a slow or unreachable provider
+        // must not leave the session in storage (a shared computer).
         await drop();
+        if (m && latest?.refreshToken && input.revoke !== false) await revoke(m, latest.refreshToken, "refresh_token");
         return latest;
       });
       if (!m || !current || input.endProviderSession === false || !m.end_session_endpoint) return { url: null };

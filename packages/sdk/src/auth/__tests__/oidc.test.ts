@@ -494,6 +494,36 @@ describe("OIDC: sign-out, userinfo, fetch", () => {
     expect(opened.at(-1)).toEqual(["sign_out", url]);
   });
 
+  it("a revocation endpoint that never answers neither keeps the user signed in nor blocks sign-out", async () => {
+    vi.useFakeTimers({ now: 1_800_000_000_000 });
+    const idp = await fakeIdp({ now: () => Date.now() });
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.endsWith("/revoke")) {
+        return new Promise<Response>((_, reject) =>
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))),
+        );
+      }
+      return idp.fetcher(input, init);
+    }) as typeof fetch;
+    const storage = memoryStorage();
+    const storageKey = `lumibase.oidc.hang-${++seq}`;
+    const oidc = client(idp, { fetcher, storage, storageKey, now: () => Date.now() });
+    await oidc.signIn();
+    let done = false;
+    const out = oidc.signOut().then((r) => {
+      done = true;
+      return r;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    // Signed out on this device at once, whatever the provider does.
+    expect(oidc.getState().status).toBe("signed_out");
+    expect(storage.data.has(storageKey)).toBe(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(done).toBe(true);
+    expect((await out).url).toContain("/logout?");
+  });
+
   it("without end_session_endpoint, sign-out is local only", async () => {
     const idp = await fakeIdp({ metadata: { end_session_endpoint: undefined } });
     const oidc = client(idp);
