@@ -17,6 +17,7 @@ import { items, type Database } from '@lumibase/database';
 import type { AppEnv } from '../env';
 import { withDb } from '../middleware/db';
 import { withRls } from '../middleware/rls';
+import { ReadReplicaWriteError } from '../services/read-database';
 import { probeReplica } from '../services/replica-probe';
 import { connectDbIntegration, dbIntegrationUrl, hasDbIntegrationUrl, hasReplicaIntegrationUrl } from './helpers/db-harness';
 import { createReplicaTestDatabase, type ReplicaTestDatabase } from './helpers/replica-fixture';
@@ -82,6 +83,28 @@ describe.skipIf(!hasDbIntegrationUrl)('RLS on the read replica (#929)', () => {
     it('an unscoped statement on the replica sees nothing', async () => {
       const [row] = await provider.getReadConnection()`SELECT count(*)::int AS n FROM lumibase_items`;
       expect(row?.n).toBe(0);
+    });
+
+    it('a write through the replica db fails with a named error, and PostgreSQL refuses it as well (#930)', async () => {
+      const app = new Hono<AppEnv>();
+      let error: unknown;
+      app.use('*', async (c, next) => {
+        c.set('runtime', { database: provider } as unknown as AppEnv['Variables']['runtime']);
+        c.set('siteId', SITE_A);
+        await next();
+      });
+      app.use('*', withDb(), withRls());
+      app.get('/', (c) => {
+        try {
+          (c.get('readDb') as unknown as Database).delete(items);
+        } catch (err) {
+          error = err;
+        }
+        return c.json({});
+      });
+      expect((await app.request('/', {}, ENFORCE)).status).toBe(200);
+      expect(error).toBeInstanceOf(ReadReplicaWriteError);
+      await expect(provider.getReadConnection()`DELETE FROM lumibase_items`).rejects.toMatchObject({ code: '25006' });
     });
 
     it('the probe refuses a replica role that bypasses RLS, which would leak, and accepts the app role', async () => {
