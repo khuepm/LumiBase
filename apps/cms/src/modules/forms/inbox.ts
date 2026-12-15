@@ -108,13 +108,21 @@ export class SubmissionInbox {
     return Object.fromEntries(rows.map((r) => [r.status, Number(r.n)]));
   }
 
-  async setStatus(form: FormDefinition, id: string, status: FormSubmissionStatus): Promise<void> {
+  /** Returns whether the submission still has to be routed. */
+  async setStatus(form: FormDefinition, id: string, status: FormSubmissionStatus): Promise<boolean> {
     const updated = await this.deps.db
       .update(formSubmissions)
-      .set({ status })
+      .set({
+        status,
+        // A submission caught as spam was never routed, so nobody was told about it.
+        ...(status !== 'spam' && form.settings.notifyEmails.length > 0
+          ? { notifyStatus: sql`case when ${formSubmissions.dispatchedAt} is null and ${formSubmissions.notifyStatus} = 'none' then 'pending' else ${formSubmissions.notifyStatus} end` }
+          : {}),
+      })
       .where(and(this.where(form), eq(formSubmissions.id, id)))
-      .returning({ id: formSubmissions.id });
+      .returning({ dispatchedAt: formSubmissions.dispatchedAt });
     if (updated.length === 0) throw new FormError('NOT_FOUND', 404, 'Submission not found.');
+    return status !== 'spam' && updated[0]!.dispatchedAt === null;
   }
 
   async remove(form: FormDefinition, id: string): Promise<void> {

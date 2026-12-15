@@ -94,6 +94,7 @@ export async function acceptSubmission(deps: SubmitDeps, form: FormDefinition, i
       ipHash: deps.ipHash,
       userAgentHash: deps.userAgentHash,
       idempotencyKey: input.idempotencyKey ?? null,
+      notifyStatus: !spam && form.settings.notifyEmails.length > 0 ? 'pending' : 'none',
     });
   } catch (err) {
     if (!input.idempotencyKey || !isUniqueViolation(err)) throw err;

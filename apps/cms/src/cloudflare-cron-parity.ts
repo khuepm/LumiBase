@@ -1,3 +1,4 @@
+import type { Bindings } from './env';
 import type { Database } from '@lumibase/database';
 import type { RuntimeContext } from '@lumibase/runtime';
 import { formatSafeError } from '@lumibase/contracts/utils';
@@ -165,12 +166,25 @@ const revisionRetention: Sweep = async ({ db, scope }) => {
   return sweepRevisionRetention({ db, scope });
 };
 
+/**
+ * Form submissions whose request could not finish routing, and due email
+ * retries (#922). Docker runs it every minute. Overlap is safe: each row is
+ * claimed with a lease.
+ */
+const formRouting: Sweep = async ({ db, runtime, env, scope }) => {
+  const { sweepFormRouting } = await import('./modules/forms/routing');
+  const { EmailService } = await import('./services/email/email-service');
+  const emailService = EmailService.fromEnv((env ?? {}) as unknown as Bindings);
+  return sweepFormRouting({ db, emailService, queue: runtime.queue, cache: runtime.cache, scope });
+};
+
 /** Sweeps Docker runs every minute or faster. */
 export const MINUTE_SWEEPS: Record<string, Sweep> = {
   'content-scheduler': contentScheduler,
   'goal-dispatch': goalDispatch,
   'deployment-poll': deploymentPoll,
   'cdc-dispatch': cdcDispatch,
+  'form-routing': formRouting,
 };
 
 /** Sweeps Docker runs every five minutes. */

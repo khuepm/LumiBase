@@ -19,11 +19,15 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { FORM_SUBMISSION_STATUSES, FormCreateSchema } from '@lumibase/contracts/schemas';
 import type { AppEnv } from '../../env';
+import { formatSafeError } from '@lumibase/contracts/utils';
+import { runDetached } from '../../lib/detached';
+import { EmailService } from '../../services/email/email-service';
 import { AuditLogger } from '../audit/logger';
 import { formRight, requireSubmissionRight } from './access';
 import { formCapabilities } from './capabilities';
 import { FormError, formErrorResponse } from './errors';
 import { EXPORT_LIMIT, SubmissionInbox, toCsv } from './inbox';
+import { routeSubmission } from './routing';
 import { FormPatchSchema, FormService, type FormDefinition } from './service';
 
 type C = Context<AppEnv>;
@@ -56,6 +60,18 @@ export async function auditForm(c: C, event: string, metadata: Record<string, un
     requestId: c.get('requestId') ?? null,
     metadata: { ...metadata, actorId: c.get('auth')?.userId ?? c.get('auth')?.apiKeyId ?? null },
   });
+}
+
+/** Route a stored submission after the response (#922). The minute sweep is the backstop. */
+export function startRouting(c: C, submissionId: string): void {
+  const runtime = c.get('runtime');
+  const deps = { db: c.get('db'), emailService: EmailService.fromEnv(c.env ?? ({} as AppEnv['Bindings'])), queue: runtime?.queue, cache: runtime?.cache };
+  runDetached(
+    c,
+    routeSubmission(deps, c.get('siteId'), submissionId).catch((err) => {
+      console.error('[forms] routing failed', { submissionId, err: formatSafeError(err) });
+    }),
+  );
 }
 
 const body = (c: C) => c.req.json().catch(() => null) as Promise<unknown>;
@@ -182,7 +198,8 @@ formsRouter.patch(
     const form = await (await formService(c)).get(c.req.param('id')!);
     await requireSubmissionRight(c, form, 'update');
     const id = c.req.param('submissionId')!;
-    await inbox(c).setStatus(form, id, status);
+    // Out of spam: what the first pass skipped happens now.
+    if (await inbox(c).setStatus(form, id, status)) startRouting(c, id);
     return c.json({ data: { id, status } });
   }),
 );

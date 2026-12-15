@@ -21,7 +21,7 @@ import { clientHashSecret, hashClientIdentifier } from '../../services/client-ip
 import { extractClientIp } from '../login-guard/ip-extract';
 import { challengeConfig, verifyChallenge } from './challenge';
 import { FormError, zodFormIssues } from './errors';
-import { formService, handle } from './routes';
+import { formService, handle, startRouting } from './routes';
 import type { FormDefinition } from './service';
 import { acceptSubmission, toPublicForm } from './submit';
 
@@ -108,5 +108,7 @@ export const postSubmission: Handler<AppEnv> = handle(async (c) => {
     form,
     input.data,
   );
+  // The visitor's answer is stored; everything else happens after this response.
+  if (result.route) startRouting(c, result.id);
   return c.json({ data: { id: result.id } }, 201);
 });
