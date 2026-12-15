@@ -16,7 +16,8 @@
     "./auth": "./src/auth/index.ts",
     "./server": "./src/server.ts",
     "./react": "./src/react.ts",
-    "./next": "./src/next.ts"
+    "./next": "./src/next.ts",
+    "./oidc": "./src/oidc.ts"
   },
   "publishConfig": {
     "access": "public",
@@ -48,6 +49,11 @@
         "types": "./dist/next.d.ts",
         "import": "./dist/next.js",
         "require": "./dist/next.cjs"
+      },
+      "./oidc": {
+        "types": "./dist/oidc.d.ts",
+        "import": "./dist/oidc.js",
+        "require": "./dist/oidc.cjs"
       }
     }
   },
@@ -63,7 +69,9 @@
     "@seriousme/openapi-schema-validator": "^2.12.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19",
+    "axe-core": "^4.14.1",
     "graphql": "^17.1.0",
+    "jsdom": "^31.2.0",
     "next": "16.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -104,6 +112,8 @@
     "auth",
     "authentication",
     "passkeys",
-    "jwt"
+    "jwt",
+    "oidc",
+    "pkce"
   ]
 }

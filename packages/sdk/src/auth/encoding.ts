@@ -15,8 +15,12 @@ export function base64UrlToBytes(input: string): Uint8Array<ArrayBuffer> {
 }
 
 export function bytesToBase64Url(input: ArrayBuffer | ArrayBufferView): string {
-  const bytes =
-    input instanceof ArrayBuffer ? new Uint8Array(input) : new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  // `ArrayBuffer.isView`, not `instanceof ArrayBuffer`: a buffer from another
+  // realm (an iframe, jsdom, a polyfilled crypto) fails `instanceof` and would
+  // otherwise encode as an empty string.
+  const bytes = ArrayBuffer.isView(input)
+    ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+    : new Uint8Array(input);
   let binary = "";
   for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!);
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");

@@ -9,13 +9,16 @@
  *
  * The hooks only read client state (`useSyncExternalStore`), so the same
  * session is shared by every component and every tab. They hold no auth logic.
+ *
+ * Hosted login (OIDC + PKCE): `<OidcProvider client={createOidcClient(…)}>`,
+ * `useOidc()`, `<OidcCallback/>`. Prebuilt, unstyled components: `<SignIn/>`,
+ * `<SignUp/>`, `<UserButton/>`, `<OrganizationSwitcher/>` (theme: `authThemeCss`).
  */
 
-import { createContext, createElement, useContext, useSyncExternalStore, type ReactNode } from "react";
+import { createElement, useContext, useSyncExternalStore, type ReactNode } from "react";
 
 import type { AuthClient, AuthState, Session, SessionUser } from "./auth/client";
-
-const AuthContext = createContext<AuthClient | null>(null);
+import { AuthContext } from "./react/context";
 
 const SERVER_STATE: AuthState = { status: "loading", session: null };
 
@@ -52,3 +55,21 @@ export function useSession(client?: AuthClient): Session | null {
 export function useUser(client?: AuthClient): SessionUser | null {
   return useAuth(client).user;
 }
+
+export { OidcProvider, OidcCallback, useOidc, type UseOidcResult, type OidcCallbackProps } from "./react/oidc";
+export {
+  SignIn,
+  SignUp,
+  UserButton,
+  OrganizationSwitcher,
+  authThemeCss,
+  readOrganizations,
+  type AuthLabels,
+  type Organization,
+  type OrganizationClaims,
+  type SignInProps,
+  type SignUpProps,
+  type UserButtonProps,
+  type OrganizationSwitcherProps,
+  type UserButtonMenuItem,
+} from "./react/components";
