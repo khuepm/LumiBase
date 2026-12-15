@@ -7,16 +7,23 @@
  *   PATCH  /:id             update; `settings` is merged key by key
  *   DELETE /:id             delete the form and its submissions
  *
+ *   GET    /:id/submissions              inbox; `?reveal=true` shows personal data (audited)
+ *   GET    /:id/submissions/export       `?format=csv|json`, same masking
+ *   PATCH  /:id/submissions/:submissionId  `{ status }`
+ *   DELETE /:id/submissions/:submissionId
+ *
  * Rights: `access.ts`. The public endpoints live in `public-routes.ts`.
  */
 
 import { Hono, type Context } from 'hono';
-import { FormCreateSchema } from '@lumibase/contracts/schemas';
+import { z } from 'zod';
+import { FORM_SUBMISSION_STATUSES, FormCreateSchema } from '@lumibase/contracts/schemas';
 import type { AppEnv } from '../../env';
 import { AuditLogger } from '../audit/logger';
-import { formRight } from './access';
+import { formRight, requireSubmissionRight } from './access';
 import { formCapabilities } from './capabilities';
 import { FormError, formErrorResponse } from './errors';
+import { EXPORT_LIMIT, SubmissionInbox, toCsv } from './inbox';
 import { FormPatchSchema, FormService, type FormDefinition } from './service';
 
 type C = Context<AppEnv>;
@@ -113,6 +120,81 @@ formsRouter.delete(
     const form = await authorised(c, svc, 'delete');
     const { submissions } = await svc.remove(form.id);
     await auditForm(c, 'form_deleted', { formId: form.id, key: form.key, submissions });
+    return c.json({ data: null });
+  }),
+);
+
+// ── Submissions ──────────────────────────────────────────────────────────────
+
+const flag = z.enum(['true', 'false']).default('false').transform((v) => v === 'true');
+const ListQuery = z.object({
+  status: z.enum(FORM_SUBMISSION_STATUSES).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  cursor: z.string().max(200).optional(),
+  reveal: flag,
+});
+const ExportQuery = z.object({ format: z.enum(['csv', 'json']).default('csv'), status: z.enum(FORM_SUBMISSION_STATUSES).optional(), reveal: flag });
+
+const inbox = (c: C) => new SubmissionInbox({ db: c.get('db'), siteId: c.get('siteId'), keys: c.get('runtime')?.keys });
+
+/** The form, when the caller may read its submissions (and reveal them, if asked). */
+async function inboxForm(c: C, reveal: boolean): Promise<FormDefinition> {
+  const form = await (await formService(c)).get(c.req.param('id')!);
+  await requireSubmissionRight(c, form, 'read');
+  if (reveal) await requireSubmissionRight(c, form, 'read_decrypted');
+  return form;
+}
+
+formsRouter.get(
+  '/:id/submissions',
+  handle(async (c) => {
+    const query = ListQuery.parse(c.req.query());
+    const form = await inboxForm(c, query.reveal);
+    const { rows, nextCursor } = await inbox(c).list(form, query);
+    if (query.reveal && rows.length > 0) {
+      await auditForm(c, 'form_submissions_revealed', { formId: form.id, key: form.key, submissionIds: rows.map((r) => r.id) });
+    }
+    c.header('Cache-Control', 'no-store');
+    return c.json({ data: rows, meta: { nextCursor, counts: await inbox(c).counts(form) } });
+  }),
+);
+
+formsRouter.get(
+  '/:id/submissions/export',
+  handle(async (c) => {
+    const query = ExportQuery.parse(c.req.query());
+    const form = await inboxForm(c, query.reveal);
+    const { rows, nextCursor } = await inbox(c).list(form, { ...query, limit: EXPORT_LIMIT });
+    await auditForm(c, 'form_submissions_exported', { formId: form.id, key: form.key, count: rows.length, format: query.format, revealed: query.reveal });
+    c.header('Cache-Control', 'no-store');
+    c.header('Content-Disposition', `attachment; filename="${form.key}-submissions.${query.format}"`);
+    if (query.format === 'json') return c.json({ data: rows, meta: { truncated: nextCursor !== null } });
+    if (nextCursor) c.header('X-LumiBase-Truncated', String(EXPORT_LIMIT));
+    c.header('Content-Type', 'text/csv; charset=utf-8');
+    return c.body(toCsv(form, rows));
+  }),
+);
+
+formsRouter.patch(
+  '/:id/submissions/:submissionId',
+  handle(async (c) => {
+    const { status } = z.strictObject({ status: z.enum(FORM_SUBMISSION_STATUSES) }).parse(await body(c));
+    const form = await (await formService(c)).get(c.req.param('id')!);
+    await requireSubmissionRight(c, form, 'update');
+    const id = c.req.param('submissionId')!;
+    await inbox(c).setStatus(form, id, status);
+    return c.json({ data: { id, status } });
+  }),
+);
+
+formsRouter.delete(
+  '/:id/submissions/:submissionId',
+  handle(async (c) => {
+    const form = await (await formService(c)).get(c.req.param('id')!);
+    await requireSubmissionRight(c, form, 'delete');
+    const id = c.req.param('submissionId')!;
+    await inbox(c).remove(form, id);
+    await auditForm(c, 'form_submission_deleted', { formId: form.id, key: form.key, submissionId: id });
     return c.json({ data: null });
   }),
 );

@@ -5,6 +5,7 @@ import { CryptoService, type CryptoContext } from './crypto-service';
 import { parseEnvelope } from './crypto/envelope-codec';
 import { unwrapDek, wrapDek } from './crypto/envelope-encryption';
 import { SchemaService } from './schema-service';
+import { rewrapSubmissions } from '../modules/forms/privacy';
 import {
   rewriteRowColumns,
   rewriteWithRetry,
@@ -156,11 +157,30 @@ export async function runRewrap(
   // A row lost to a concurrent write ends the run with `done: false`; the
   // caller polls again (the scan restarts and skips rows already rewrapped).
   const maxBatches = opts.maxBatches ?? 1000;
+  const items = await rewrapAllItems(deps, maxBatches, opts.batchSize);
+  // Form submissions (#923). Their own budget: a site with many items must not starve them.
+  let { scanned, rewrapped } = items;
+  let cursor: string | null = null;
+  for (let i = 0; i < maxBatches; i++) {
+    const res = await rewrapSubmissions(deps, { cursor, batchSize: opts.batchSize });
+    scanned += res.scanned;
+    rewrapped += res.rewrapped;
+    cursor = res.nextCursor;
+    if (cursor === null) return { scanned, rewrapped, done: items.done };
+  }
+  return { scanned, rewrapped, done: false };
+}
+
+async function rewrapAllItems(
+  deps: RewrapDeps,
+  maxBatches: number,
+  batchSize: number | undefined,
+): Promise<{ scanned: number; rewrapped: number; done: boolean }> {
   let cursor: string | null = null;
   let scanned = 0;
   let rewrapped = 0;
   for (let i = 0; i < maxBatches; i++) {
-    const res = await rewrapBatch(deps, { cursor, batchSize: opts.batchSize });
+    const res = await rewrapBatch(deps, { cursor, batchSize });
     scanned += res.scanned;
     rewrapped += res.rewrapped;
     if (res.conflicts > 0) return { scanned, rewrapped, done: false };

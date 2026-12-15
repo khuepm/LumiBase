@@ -81,8 +81,9 @@ function answerSchema(field: FormField): ZodTypeAny {
   return schema;
 }
 
-/** Blank answers count as "not answered". */
-function blankToUndefined(value: unknown): unknown {
+/** Surrounding spaces are noise, and a blank answer counts as "not answered". */
+function cleanAnswer(value: unknown, field: FormField): unknown {
+  if (typeof value === 'string' && value.trim() !== '' && !field.options.choices) return value.trim();
   if (value === null || (typeof value === 'string' && value.trim() === '')) return undefined;
   if (Array.isArray(value) && value.length === 0) return undefined;
   return value;
@@ -94,7 +95,7 @@ export function buildSubmissionSchema(form: { fields: readonly FormField[] }): z
   for (const field of form.fields) {
     const answer = answerSchema(field);
     shape[field.name] = z.preprocess(
-      blankToUndefined,
+      (value) => cleanAnswer(value, field),
       field.required
         ? z.any().superRefine((v, ctx) => {
             if (v === undefined) ctx.addIssue({ code: 'custom', message: 'Required' });

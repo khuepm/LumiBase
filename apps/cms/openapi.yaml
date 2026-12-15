@@ -8496,6 +8496,32 @@ paths:
     get: { tags: [Forms], summary: One form, responses: { '200': { description: OK }, '404': { description: NOT_FOUND } } }
     patch: { tags: [Forms], summary: Update a form; settings are merged key by key, responses: { '200': { description: OK }, '404': { description: NOT_FOUND }, '409': { description: KEY_TAKEN }, '422': { description: The form cannot be opened on this deployment } } }
     delete: { tags: [Forms], summary: Delete a form and its submissions, responses: { '200': { description: OK }, '404': { description: NOT_FOUND } } }
+  /forms/{id}/submissions:
+    parameters: [{ $ref: '#/components/parameters/SiteHeader' }, { name: id, in: path, required: true, schema: { type: string } }]
+    get:
+      tags: [Forms]
+      summary: Submissions of a form, newest first (right `read` on lumibase_form_submissions, #923)
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [received, processed, spam] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: reveal, in: query, description: Show personal data; needs `read_decrypted` and is audited, schema: { type: string, enum: ['true', 'false'], default: 'false' } }
+      responses: { '200': { description: 'Submissions; meta.nextCursor and meta.counts per status' }, '403': { description: FORBIDDEN }, '404': { description: NOT_FOUND } }
+  /forms/{id}/submissions/export:
+    get:
+      tags: [Forms]
+      summary: Export up to 10,000 submissions as CSV or JSON (audited)
+      parameters:
+        - { $ref: '#/components/parameters/SiteHeader' }
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: format, in: query, schema: { type: string, enum: [csv, json], default: csv } }
+        - { name: status, in: query, schema: { type: string, enum: [received, processed, spam] } }
+        - { name: reveal, in: query, schema: { type: string, enum: ['true', 'false'], default: 'false' } }
+      responses: { '200': { description: CSV file or JSON }, '403': { description: FORBIDDEN } }
+  /forms/{id}/submissions/{submissionId}:
+    parameters: [{ $ref: '#/components/parameters/SiteHeader' }, { name: id, in: path, required: true, schema: { type: string } }, { name: submissionId, in: path, required: true, schema: { type: string } }]
+    patch: { tags: [Forms], summary: 'Set the status: received, processed or spam', responses: { '200': { description: OK }, '404': { description: NOT_FOUND } } }
+    delete: { tags: [Forms], summary: Delete one submission (audited), responses: { '200': { description: OK }, '404': { description: NOT_FOUND } } }
   /forms/{formId}/public:
     get:
       tags: [Forms]
