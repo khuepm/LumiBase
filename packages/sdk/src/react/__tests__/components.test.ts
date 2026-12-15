@@ -338,3 +338,27 @@ describe("theme", () => {
     expect(authThemeCss).not.toMatch(/@import|url\(/);
   });
 });
+
+describe("<OidcCallback/>: default navigation after sign-in", () => {
+  it("goes only to a path on this origin: never javascript:, data: or another site", async () => {
+    const { callbackTarget } = await import("../oidc");
+    const here = "https://app.example.test/callback?code=x&state=y";
+    expect(callbackTarget("/dashboard?tab=1#top", here)).toBe("/dashboard?tab=1#top");
+    expect(callbackTarget("https://app.example.test/account", here)).toBe("https://app.example.test/account");
+    expect(callbackTarget(null, here)).toBe("/");
+    for (const evil of [
+      "javascript:alert(document.domain)",
+      " javascript:alert(1)",
+      "JaVaScRiPt:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "https://evil.example/",
+      "//evil.example/",
+      "/\\evil.example/",
+      "\\\\evil.example",
+      "/\tjavascript:alert(1)",
+      "http://app.example.test/downgrade",
+    ]) {
+      expect(callbackTarget(evil, here), evil).toBe("/");
+    }
+  });
+});

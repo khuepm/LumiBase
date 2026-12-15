@@ -38,11 +38,37 @@ function redeem(client: OidcClient, href: string) {
   return p;
 }
 
+/**
+ * @internal Where `<OidcCallback/>` goes by default: `returnTo` when it is a
+ * path (or a URL) on this page's origin, else `/`. `returnTo` is whatever the
+ * app passed to `signIn()`, which apps often take from a query string; sending
+ * it to `location.replace` unchecked would be an open redirect, and a
+ * `javascript:` value would run script on this origin.
+ */
+export function callbackTarget(returnTo: string | null, currentHref: string): string {
+  const fallback = "/";
+  if (typeof returnTo !== "string" || returnTo.length === 0 || /[\\\u0000-\u001f\u007f]/.test(returnTo)) return fallback;
+  try {
+    const here = new URL(currentHref);
+    const target = new URL(returnTo, here);
+    if (target.origin !== here.origin) return fallback;
+    // A path stays a path; an absolute URL was already checked to be this origin.
+    if (returnTo.startsWith("/")) return returnTo.startsWith("//") ? fallback : target.pathname + target.search + target.hash;
+    return /^https?:\/\//i.test(returnTo) ? target.href : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export interface OidcCallbackProps {
   client?: OidcClient;
   /** The callback URL. Default: the current page. */
   url?: string;
-  /** Called once signed in. Default: `location.replace(returnTo ?? "/")`. */
+  /**
+   * Called once signed in. Default: `location.replace(returnTo)` when it is a
+   * path on this origin, else `/`. Your own handler gets `returnTo` as the app
+   * passed it to `signIn()`: check it before navigating.
+   */
   onSignedIn?: (session: OidcSession, returnTo: string | null) => void;
   onError?: (error: unknown) => void;
   /** Shown while the code is redeemed. */
@@ -69,7 +95,7 @@ export function OidcCallback(props: OidcCallbackProps) {
         if (!active) return;
         const done = handlers.current.onSignedIn;
         if (done) done(session, returnTo);
-        else if (typeof window !== "undefined") window.location.replace(returnTo ?? "/");
+        else if (typeof window !== "undefined") window.location.replace(callbackTarget(returnTo, window.location.href));
       },
       (err: unknown) => {
         if (!active) return;
