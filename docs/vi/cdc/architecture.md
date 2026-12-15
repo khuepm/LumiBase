@@ -1,14 +1,14 @@
 ---
 title: CDC Architecture Overview
-version: 3
-lastUpdated: 2026-08-23T18:54:43.575Z
+version: 4
+lastUpdated: 2026-12-15T17:29:15.859Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 7c1f8005b11fbad9
+sourceHash: a708d4b6f41e1e5b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-08-23T18:32:01.625Z
-codeVerifiedHash: 6d4cc679dc7f37e1
+codeVerified: 2026-12-15T17:29:15.859Z
+codeVerifiedHash: a708d4b6f41e1e5b
 codeVerifiedClaims: 8
 ---
 
@@ -21,7 +21,7 @@ Hệ thống ClickHouse CDC là một subsystem nhiều tầng của LumiBase CM
 1. **Pipeline Registry** — Nơi lưu cấu hình cho các định nghĩa CDC pipeline, được persist trong PostgreSQL với tham số kết nối đã mã hoá.
 2. **CDC Connectors** — Ba chiến lược replication cắm-thay-được (Debezium+Kafka, ClickHouse Materialized Engine, Airbyte) nằm sau một interface `CdcConnector` chung.
 3. **Cache Invalidator** — Một consumer của CDC event, tự động refresh Redis cache khi các table cấu hình đổi.
-4. **Studio CDC Panel** — Một UI quản lý bằng React trong app Studio, để CRUD pipeline, monitor, và setup có hướng dẫn.
+4. **Studio Data sync** — Một UI quản lý bằng React trong app Studio (**Settings → Tích hợp → Đồng bộ dữ liệu**), để tạo, bắt đầu, tạm dừng, theo dõi và xóa pipeline.
 5. **AI Flow Engine** — Một tầng tự động hoá sinh ra cấu hình deploy và điều phối việc provision.
 6. **Health Monitor** — Một subsystem phát metric và cảnh báo, theo dõi sức khoẻ pipeline và kích hoạt notification.
 
@@ -51,9 +51,9 @@ graph TB
     end
 
     subgraph "Studio App"
-        UI[CDC Management Panel]
-        WIZ[Pipeline Wizard]
-        DASH[Metrics Dashboard]
+        UI[Data sync]
+        WIZ[Setup wizard]
+        DASH[Sync activity]
     end
 
     subgraph "AI Flow Engine"

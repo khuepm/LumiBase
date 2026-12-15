@@ -1,11 +1,11 @@
 ---
 title: CDC Architecture Overview
-version: 3
-lastUpdated: 2026-08-23T18:54:43.575Z
+version: 4
+lastUpdated: 2026-12-15T17:29:15.859Z
 sourceLang: en
-contentHash: 7c1f8005b11fbad9
-codeVerified: 2026-08-23T18:32:01.625Z
-codeVerifiedHash: 6d4cc679dc7f37e1
+contentHash: a708d4b6f41e1e5b
+codeVerified: 2026-12-15T17:29:15.859Z
+codeVerifiedHash: a708d4b6f41e1e5b
 codeVerifiedClaims: 8
 ---
 
@@ -18,7 +18,7 @@ The ClickHouse CDC system is a multi-layered subsystem of the LumiBase CMS (`app
 1. **Pipeline Registry** — Configuration store for CDC pipeline definitions, persisted in PostgreSQL with encrypted connection parameters.
 2. **CDC Connectors** — Three pluggable replication strategies (Debezium+Kafka, ClickHouse Materialized Engine, Airbyte) behind a common `CdcConnector` interface.
 3. **Cache Invalidator** — A CDC event consumer that automatically refreshes Redis cache when configuration tables change.
-4. **Studio CDC Panel** — A React management UI in the Studio app for pipeline CRUD, monitoring, and guided setup.
+4. **Studio Data sync** — A React management UI in the Studio app (**Settings → Integrations → Data sync**) for creating, starting, pausing, monitoring, and deleting pipelines.
 5. **AI Flow Engine** — An automation layer that generates deployment configurations and orchestrates provisioning.
 6. **Health Monitor** — A metrics emission and alerting subsystem that tracks pipeline health and triggers notifications.
 
@@ -48,9 +48,9 @@ graph TB
     end
 
     subgraph "Studio App"
-        UI[CDC Management Panel]
-        WIZ[Pipeline Wizard]
-        DASH[Metrics Dashboard]
+        UI[Data sync]
+        WIZ[Setup wizard]
+        DASH[Sync activity]
     end
 
     subgraph "AI Flow Engine"
