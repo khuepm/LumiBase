@@ -7,7 +7,7 @@ import { ErasureService } from '../../../services/erasure-service';
 import { runRewrap } from '../../../services/rewrap-worker';
 import { sweepRetention } from '../../../services/scheduler-worker';
 import { openAnswers } from '../crypto';
-import { csvCell } from '../inbox';
+import { SubmissionInbox, csvCell } from '../inbox';
 import { exportSubmissions, subjectEmail } from '../privacy';
 import { A, B, cleanForms, CONTACT, EDITOR, grantEditor, publicApp, seedForms, staffApp, testKeys } from './forms-harness';
 
@@ -184,8 +184,8 @@ describe.skipIf(!hasDbIntegrationUrl)('form data rights — DB integration', () 
     await send('ada@example.com', { consent: { version: 1, accepted: true } });
     await send('bob@example.com', { consent: { version: 1, accepted: true } });
     const found = await exportSubmissions({ db, siteId: A, keys }, 'ADA@example.com');
-    expect(found).toHaveLength(1);
-    expect(found[0]).toMatchObject({ form: { key: 'contact' }, data: { email: 'ada@example.com' }, consent: { accepted: true, version: 1, text: 'I agree' } });
+    expect(found.records).toHaveLength(1);
+    expect(found.records[0]).toMatchObject({ form: { key: 'contact' }, data: { email: 'ada@example.com' }, consent: { accepted: true, version: 1, text: 'I agree' } });
   });
 
   it('moves submissions to a new key in both cipher modes, and still finds the person', async () => {
@@ -194,7 +194,7 @@ describe.skipIf(!hasDbIntegrationUrl)('form data rights — DB integration', () 
     await db.insert(settings).values({ siteId: A, key: ENVELOPE_SETTINGS_KEY, value: { enabled: true }, scope: 'site' });
     const envelope = await send('ada@example.com');
     const rotated = testKeys('k2', [K1, K2]);
-    expect(await exportSubmissions({ db, siteId: A, keys: rotated }, 'ada@example.com')).toHaveLength(2);
+    expect((await exportSubmissions({ db, siteId: A, keys: rotated }, 'ada@example.com')).records).toHaveLength(2);
     expect(await runRewrap({ db, siteId: A, keyProvider: rotated })).toMatchObject({ rewrapped: 2, done: true });
     expect(await runRewrap({ db, siteId: A, keyProvider: rotated })).toMatchObject({ rewrapped: 0, done: true });
     // The old key can now be removed.
@@ -206,6 +206,70 @@ describe.skipIf(!hasDbIntegrationUrl)('form data rights — DB integration', () 
       expect(row.subjectHashes).toHaveLength(1);
       expect(row.subjectHashes[0]).toMatch(/^k2:/);
     }
-    expect(await exportSubmissions({ db, siteId: A, keys: only }, 'ada@example.com')).toHaveLength(2);
+    expect((await exportSubmissions({ db, siteId: A, keys: only }, 'ada@example.com')).records).toHaveLength(2);
+  });
+
+  it('asks for the right on answers before a form change that reaches into them', async () => {
+    const form = await make({ settings: { notifyEmails: ['ops@example.com'] } });
+    const answers = 'lumibase_form_submissions';
+    const manage = ['read', 'create', 'update', 'delete'].map((action) => ({ collection: 'lumibase_forms', action }));
+    const as = (...actions: string[]) => grantEditor(db, [...manage, ...actions.map((action) => ({ collection: answers, action }))]).then(() => staffApp(db, { userId: EDITOR, keys }));
+    const patch = (app: Awaited<ReturnType<typeof as>>, settings: Record<string, unknown>) => app('PATCH', `/${form.id}`, { settings }).then((r) => r.status);
+
+    const manager = await as();
+    expect(await patch(manager, { notifyEmails: ['ops@example.com', 'me@example.com'] })).toBe(403);
+    expect(await patch(manager, { retentionDays: 1 })).toBe(403);
+    expect((await manager('POST', '/', { ...CONTACT, key: 'mine', settings: { notifyEmails: ['me@example.com'] } })).status).toBe(403);
+    // What Studio sends on an ordinary save: the same recipients, a longer retention.
+    expect(await patch(manager, { notifyEmails: ['OPS@example.com'], retentionDays: 400, successMessage: 'Thanks' })).toBe(200);
+    await send('ada@example.com');
+    expect((await manager('DELETE', `/${form.id}`)).status).toBe(403);
+    expect(await rows()).toHaveLength(1);
+
+    expect(await patch(await as('read'), { notifyEmails: ['me@example.com'] })).toBe(200);
+    const deleter = await as('delete');
+    expect(await patch(deleter, { retentionDays: 1 })).toBe(200);
+    expect((await deleter('DELETE', `/${form.id}`)).status).toBe(200);
+  });
+
+  it('returns only the questions a grant covers', async () => {
+    const form = await make();
+    await send('ada@example.com');
+    const answers = 'lumibase_form_submissions';
+    await grantEditor(db, [{ collection: answers, action: 'read', fields: ['name', 'email'] }, { collection: answers, action: 'read_decrypted', fields: ['*', '-email'] }]);
+    const reader = staffApp(db, { userId: EDITOR, keys });
+    expect((await reader('GET', `/${form.id}/submissions`)).json.data[0].data).toEqual({ name: 'Ada', email: '[masked]' });
+    expect((await reader('GET', `/${form.id}/submissions?reveal=true`)).json.data[0].data).toEqual({ name: 'Ada' });
+    expect((await reader('GET', `/${form.id}/submissions/export`)).text).not.toContain('Hello');
+  });
+
+  it('filters by date, and continues an export that was cut short', async () => {
+    const form = await make();
+    const ids: string[] = [];
+    for (let i = 0; i < 103; i += 1) ids.push(await send(`p${i}@example.com`));
+    await db.update(formSubmissions).set({ createdAt: new Date('2026-01-05T10:00:00Z') }).where(eq(formSubmissions.id, ids[0]!));
+    const admin = staffApp(db, { keys });
+    const old = await admin('GET', `/${form.id}/submissions?from=2026-01-05T00:00:00.000Z&to=2026-01-06T00:00:00.000Z`);
+    expect(old.json.data.map((r: { id: string }) => r.id)).toEqual([ids[0]]);
+    expect((await admin('GET', `/${form.id}/submissions?to=2026-01-05T10:00:00Z`)).json.data).toHaveLength(0);
+    expect((await admin('GET', `/${form.id}/submissions?from=yesterday`)).status).toBe(400);
+
+    const inbox = new SubmissionInbox({ db, siteId: A, keys });
+    const definition = form as unknown as Parameters<typeof inbox.export>[0];
+    const first = await inbox.export(definition, { reveal: false }, 1);
+    expect(first.rows).toHaveLength(100);
+    const rest = await inbox.export(definition, { reveal: false, cursor: first.nextCursor! }, 1);
+    expect(rest).toMatchObject({ nextCursor: null });
+    expect(new Set([...first.rows, ...rest.rows].map((r) => r.id)).size).toBe(103);
+  }, 60_000);
+
+  it('lists a damaged row for the person and moves the rows after it to the new key', async () => {
+    await make();
+    const ids = [await send('ada@example.com'), await send('ada@example.com'), await send('ada@example.com')].sort();
+    await db.update(formSubmissions).set({ data: { name: 'Ada', email: 'k1:AAAA' } }).where(eq(formSubmissions.id, ids[0]!));
+    const { records } = await exportSubmissions({ db, siteId: A, keys }, 'ada@example.com');
+    expect(records.map((r) => r.unreadable)).toEqual([true, false, false]);
+    expect(records[0]!.data).toEqual({ name: 'Ada', email: '[masked]' });
+    expect(await runRewrap({ db, siteId: A, keyProvider: testKeys('k2', [K1, K2]) })).toMatchObject({ rewrapped: 2, unreadable: 1, done: true });
   });
 });

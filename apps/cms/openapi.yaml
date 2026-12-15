@@ -8516,11 +8516,14 @@ paths:
   /forms/{id}/submissions/export:
     get:
       tags: [Forms]
-      summary: Export up to 10,000 submissions as CSV or JSON (audited)
+      summary: Export submissions as CSV or JSON (audited). A large export stops early and names its continuation in X-LumiBase-Next-Cursor
       parameters:
         - { $ref: '#/components/parameters/SiteHeader' }
         - { name: id, in: path, required: true, schema: { type: string } }
         - { name: format, in: query, schema: { type: string, enum: [csv, json], default: csv } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: cursor, in: query, schema: { type: string } }
         - { name: status, in: query, schema: { type: string, enum: [received, processed, spam] } }
         - { name: reveal, in: query, schema: { type: string, enum: ['true', 'false'], default: 'false' } }
       responses: { '200': { description: CSV file or JSON }, '403': { description: FORBIDDEN } }

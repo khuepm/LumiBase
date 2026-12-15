@@ -1,5 +1,5 @@
 import type { Context } from 'hono';
-import { FORM_SUBMISSIONS_PERMISSION_COLLECTION, FORMS_PERMISSION_COLLECTION } from '@lumibase/contracts/schemas';
+import { FORM_SUBMISSIONS_PERMISSION_COLLECTION, FORMS_PERMISSION_COLLECTION, type FormSettings } from '@lumibase/contracts/schemas';
 import type { AppEnv } from '../../env';
 import { isSiteAdmin } from '../../middleware/site-admin';
 import { buildRequestPermissionContext, permissionServiceForRequest } from '../../services/item-service-factory';
@@ -23,11 +23,17 @@ interface FormSubject {
   status: string;
 }
 
-/** A predicate over forms, or `null` when the caller has no such right at all. */
-async function resolveRight(c: Context<AppEnv>, collection: string, action: FormAction | SubmissionAction): Promise<((form: FormSubject) => boolean) | null> {
+interface Right {
+  allows: (form: FormSubject) => boolean;
+  /** Field whitelist of the grant. */
+  fields: string[];
+}
+
+/** What the caller may do, or `null` when they have no such right at all. */
+async function resolveRight(c: Context<AppEnv>, collection: string, action: FormAction | SubmissionAction): Promise<Right | null> {
   const auth = c.get('auth');
   if (!auth || auth.type === 'anonymous') return null;
-  if (await isSiteAdmin(c)) return () => true;
+  if (await isSiteAdmin(c)) return { allows: () => true, fields: ['*'] };
   const perm = await permissionServiceForRequest(c).canAccess(collection, action);
   if (!perm) return null;
   const headers: Record<string, string> = {};
@@ -35,7 +41,10 @@ async function resolveRight(c: Context<AppEnv>, collection: string, action: Form
     headers[key.toLowerCase()] = value;
   });
   const ctx = buildRequestPermissionContext({ auth, siteId: c.get('siteId'), headers, ip: c.get('ip') ?? null });
-  return (form) => evaluate(perm.rule ?? undefined, { id: form.id, key: form.key, name: form.name, status: form.status }, ctx);
+  return {
+    allows: (form) => evaluate(perm.rule ?? undefined, { id: form.id, key: form.key, name: form.name, status: form.status }, ctx),
+    fields: perm.fields,
+  };
 }
 
 const denied = () => new FormError('FORBIDDEN', 403, 'You do not have access to this form action.');
@@ -43,13 +52,22 @@ const denied = () => new FormError('FORBIDDEN', 403, 'You do not have access to 
 export async function formRight(c: Context<AppEnv>, action: FormAction): Promise<(form: FormSubject) => boolean> {
   const right = await resolveRight(c, FORMS_PERMISSION_COLLECTION, action);
   if (!right) throw denied();
-  return right;
+  return right.allows;
 }
 
-export async function requireSubmissionRight(c: Context<AppEnv>, form: FormSubject, action: SubmissionAction): Promise<void> {
-  if (!(await hasSubmissionRight(c, form, action))) throw denied();
+/** Throws unless the caller holds the right; returns the fields it covers. */
+export async function requireSubmissionRight(c: Context<AppEnv>, form: FormSubject, action: SubmissionAction): Promise<string[]> {
+  const right = await resolveRight(c, FORM_SUBMISSIONS_PERMISSION_COLLECTION, action);
+  if (!right?.allows(form)) throw denied();
+  return right.fields;
 }
 
-export async function hasSubmissionRight(c: Context<AppEnv>, form: FormSubject, action: SubmissionAction): Promise<boolean> {
-  return (await resolveRight(c, FORM_SUBMISSIONS_PERMISSION_COLLECTION, action))?.(form) ?? false;
+/**
+ * Settings that reach into the submissions need the right on submissions too:
+ * a new recipient reads every later answer, and a shorter retention deletes.
+ */
+export async function requireSettingsRights(c: Context<AppEnv>, form: FormSubject, before: FormSettings | null, after: Partial<FormSettings>): Promise<void> {
+  const known = new Set((before?.notifyEmails ?? []).map((e) => e.toLowerCase()));
+  if (after.notifyEmails?.some((e) => !known.has(e.toLowerCase()))) await requireSubmissionRight(c, form, 'read');
+  if (before && after.retentionDays !== undefined && after.retentionDays < before.retentionDays) await requireSubmissionRight(c, form, 'delete');
 }

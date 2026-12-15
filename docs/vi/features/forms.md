@@ -1,13 +1,13 @@
 ---
-version: 1
-lastUpdated: 2026-12-15T21:15:39.903Z
+version: 2
+lastUpdated: 2026-12-15T21:38:15.463Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 8ec2116c9aadf71c
+sourceHash: c7f332a60153e245
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T21:15:39.903Z
-codeVerifiedHash: 8ec2116c9aadf71c
+codeVerified: 2026-12-15T21:38:15.463Z
+codeVerifiedHash: c7f332a60153e245
 codeVerifiedClaims: 24
 ---
 
@@ -32,8 +32,15 @@ email, địa chỉ web, số, có/không, ngày, một lựa chọn hoặc nhi�
 bằng chính đoạn mã kiểm tra item. Nội dung đồng ý có phiên bản: sửa nội dung sẽ tạo phiên bản mới, còn câu
 trả lời cũ giữ phiên bản mà người đó đã đồng ý.
 
+Một câu hỏi có thể kèm mẫu kiểm tra (biểu thức chính quy). Mẫu chạy trên máy chủ với những gì người lạ gõ
+vào, nên mẫu có thể chạy chậm sẽ bị từ chối: hãy bắt đầu bằng `^`, dùng nhiều nhất hai phép lặp không giới
+hạn (`+`, `*`), và đừng lặp một nhóm mà bên trong đã có phép lặp. Câu trả lời cho câu hỏi đó dài tối đa 200 ký tự.
+
 Phần còn lại do hai quyền quản lý. `lumibase_forms` cho việc dựng biểu mẫu. `lumibase_form_submissions`
-cho việc đọc câu trả lời, và hành động `read_decrypted` của nó cho việc xem dữ liệu cá nhân.
+cho việc đọc câu trả lời, và hành động `read_decrypted` của nó cho việc xem dữ liệu cá nhân. Một số thay đổi
+trên biểu mẫu tác động tới câu trả lời nên cần thêm quyền thứ hai: thêm người nhận cần `read`; rút ngắn thời
+hạn lưu giữ và xoá một biểu mẫu đã có câu trả lời cần `delete`. Người dựng biểu mẫu vẫn quyết định câu hỏi
+nào là dữ liệu cá nhân, nên chỉ cấp `lumibase_forms` cho người bạn tin tưởng giao việc đó.
 
 ## 2. Hiển thị biểu mẫu trên website
 
@@ -122,9 +129,10 @@ Client không báo thời gian điền thì không bị đánh dấu spam vì l�
 Khách truy cập nhận phản hồi trước. Sau đó, một lần cho mỗi câu trả lời không phải spam:
 
 - **Email** tới những người ghi trên biểu mẫu. Chỉ nhân viên sửa được danh sách đó, dữ liệu cá nhân bị ẩn
-  trong thư, và địa chỉ đã từ chối nhận thư được bỏ qua. Email lỗi được thử năm lần, và hộp thư hiện lỗi.
+  trong thư, và địa chỉ đã từ chối nhận thư được bỏ qua. Mỗi câu trả lời gửi một email riêng. Email lỗi được thử năm lần, và hộp thư hiện lỗi.
 - **Flow** có trigger *Form submission* sẽ chạy. Lần chạy thấy `event.form.key` và `event.data`, với dữ
-  liệu cá nhân là `[masked]`. Xem [Flows](./flows-automation.md).
+  liệu cá nhân là `[masked]`. Sau sự cố, một flow có thể chạy hai lần cho cùng một câu trả lời; dùng
+  `event.submissionId` để nhận ra. Xem [Flows](./flows-automation.md).
 - **Change Feed** nhận một event `form.submission.created`. Webhook hoặc pull consumer chỉ nhận được khi
   ghi `form:<key>` trong danh sách collection của mình. Xem [Change Feed](./cdc-change-feed.md).
 
@@ -142,8 +150,12 @@ khi môi trường đó cho phép thông báo.
 - **Lưu giữ.** Câu trả lời bị xoá sau thời hạn của biểu mẫu, mặc định 365 ngày, còn spam tối đa 30 ngày.
 - **Yêu cầu xoá và truy cập.** `POST /api/v1/admin/erasure` và `POST /api/v1/admin/sar/export` tìm một người theo
   địa chỉ email trên mọi biểu mẫu của site; dùng scope `forms:submissions`. Chỉ câu hỏi có kiểm tra địa
-  chỉ email mới được tìm: địa chỉ gõ trong ô văn bản tự do sẽ không được tìm thấy.
-- **Xoay khoá.** `POST /api/v1/admin/encryption/keys/rewrap` bao gồm cả câu trả lời. Giữ khoá cũ cho tới khi nó chạy xong:
+  chỉ email mới được tìm: địa chỉ gõ trong ô văn bản tự do sẽ không được tìm thấy, câu trả lời lưu trước
+  khi câu hỏi có kiểm tra email cũng vậy. Việc xoá sẽ xoá các câu trả lời. Bản sao đã che trong Change Feed
+  (mặc định 7 ngày) và trong các lần chạy flow vẫn có thể chứa văn bản tự do, và hết hạn theo thời hạn riêng.
+  Yêu cầu truy cập lớn kết thúc bằng `nextCursor`; gửi lại giá trị đó trong `cursor` để lấy phần còn lại.
+- **Xoay khoá.** `POST /api/v1/admin/encryption/keys/rewrap` bao gồm cả câu trả lời. Giữ khoá cũ cho tới khi nó chạy xong
+  và báo `unreadable: 0`:
   việc tìm theo email cần đúng khoá đã lưu câu trả lời.
 
 ## 6. Biểu mẫu dưới dạng mã

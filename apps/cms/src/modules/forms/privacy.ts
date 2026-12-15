@@ -1,12 +1,13 @@
-import { and, arrayOverlaps, asc, desc, eq, gt, sql, type SQL } from 'drizzle-orm';
+import { and, arrayOverlaps, asc, eq, gt, sql, type SQL } from 'drizzle-orm';
 import { formConsentVersions, formDefinitions, formSubmissions, type Database } from '@lumibase/database';
 import type { KeyProvider } from '@lumibase/runtime';
+import { formatSafeError } from '@lumibase/contracts/utils';
 import { siteScopeWhere, type SiteScope } from '../../platform/site-scope';
 import { CryptoService } from '../../services/crypto-service';
 import { parseEnvelope } from '../../services/crypto/envelope-codec';
 import { unwrapDek, wrapDek } from '../../services/crypto/envelope-encryption';
 import { AuditLogger } from '../audit/logger';
-import { activeSubjectHashes, formCryptoCollection, openAnswers, sensitiveNames, subjectHashCandidates } from './crypto';
+import { activeSubjectHashes, formCryptoCollection, maskAnswers, openAnswers, sensitiveNames, subjectHashCandidates } from './crypto';
 
 /**
  * Data rights on submissions (#923): retention, erasure, subject access and
@@ -73,25 +74,47 @@ export async function eraseSubmissions(deps: { db: Database; siteId: string; key
   return gone.length;
 }
 
-/** Everything the site holds on this address in its forms, in clear. */
-export async function exportSubmissions(deps: { db: Database; siteId: string; keys: KeyProvider }, email: string) {
-  const rows = await deps.db
-    .select({ row: formSubmissions, formKey: formDefinitions.key, formName: formDefinitions.name, consentText: formConsentVersions.text, consentVersion: formConsentVersions.version })
-    .from(formSubmissions)
-    .innerJoin(formDefinitions, eq(formDefinitions.id, formSubmissions.formId))
-    .leftJoin(formConsentVersions, eq(formConsentVersions.id, formSubmissions.consentVersionId))
-    .where(await bySubject(deps.keys, deps.siteId, email))
-    .orderBy(desc(formSubmissions.createdAt));
-  return Promise.all(
-    rows.map(async ({ row, formKey, formName, consentText, consentVersion }) => ({
-      id: row.id,
-      form: { key: formKey, name: formName },
-      submittedAt: row.createdAt.toISOString(),
-      status: row.status,
-      data: await openAnswers(deps.keys, row),
-      consent: row.consentAccepted === null ? null : { accepted: row.consentAccepted, version: consentVersion, text: consentText },
-    })),
-  );
+const SAR_PAGE = 50;
+const SAR_MAX_BYTES = 10 * 1024 * 1024;
+
+/**
+ * What the site holds on this address in its forms, in clear. Anyone can send a
+ * form under somebody's address, so one call is bounded: it continues at
+ * `nextCursor`. A row that cannot be decrypted is listed as `unreadable`
+ * instead of failing the person's whole request.
+ */
+export async function exportSubmissions(deps: { db: Database; siteId: string; keys: KeyProvider }, email: string, opts: { cursor?: string; maxBytes?: number } = {}) {
+  const person = await bySubject(deps.keys, deps.siteId, email);
+  const records = [];
+  let cursor = opts.cursor;
+  let bytes = 0;
+  for (;;) {
+    const rows = await deps.db
+      .select({ row: formSubmissions, formKey: formDefinitions.key, formName: formDefinitions.name, consentText: formConsentVersions.text, consentVersion: formConsentVersions.version })
+      .from(formSubmissions)
+      .innerJoin(formDefinitions, eq(formDefinitions.id, formSubmissions.formId))
+      .leftJoin(formConsentVersions, eq(formConsentVersions.id, formSubmissions.consentVersionId))
+      .where(and(person, cursor ? gt(formSubmissions.id, cursor) : undefined))
+      .orderBy(asc(formSubmissions.id))
+      .limit(SAR_PAGE);
+    for (const { row, formKey, formName, consentText, consentVersion } of rows) {
+      const data = await openAnswers(deps.keys, row).catch(() => null);
+      const record = {
+        id: row.id,
+        form: { key: formKey, name: formName },
+        submittedAt: row.createdAt.toISOString(),
+        status: row.status,
+        data: data ?? maskAnswers(row),
+        unreadable: data === null,
+        consent: row.consentAccepted === null ? null : { accepted: row.consentAccepted, version: consentVersion, text: consentText },
+      };
+      records.push(record);
+      bytes += JSON.stringify(record).length;
+    }
+    cursor = rows.at(-1)?.row.id;
+    if (rows.length < SAR_PAGE || cursor === undefined) return { records, nextCursor: null };
+    if (bytes >= (opts.maxBytes ?? SAR_MAX_BYTES)) return { records, nextCursor: cursor };
+  }
 }
 
 /** Rows with a value, a wrapped data key or a subject hash under another key. */
@@ -115,7 +138,7 @@ function staleWhere(activeKeyId: string): SQL {
 export async function rewrapSubmissions(
   deps: { db: Database; siteId: string; keyProvider: KeyProvider },
   opts: { cursor?: string | null; batchSize?: number } = {},
-): Promise<{ scanned: number; rewrapped: number; nextCursor: string | null }> {
+): Promise<{ scanned: number; rewrapped: number; unreadable: number; nextCursor: string | null }> {
   const { db, siteId, keyProvider: keys } = deps;
   const batchSize = Math.min(opts.batchSize ?? 100, 500);
   const { keyId: active } = await keys.getActiveKey();
@@ -131,6 +154,7 @@ export async function rewrapSubmissions(
     return !legacy && keyId === active;
   };
   let rewrapped = 0;
+  let unreadable = 0;
   for (const row of rows) {
     const data = { ...(row.data as Record<string, unknown>) };
     const names = sensitiveNames(row).filter((n) => typeof data[n] === 'string');
@@ -138,7 +162,15 @@ export async function rewrapSubmissions(
     const staleHashes = row.subjectHashes.some((h) => !h.startsWith(`${active}:`));
     if (values.every(onActive) && !staleHashes) continue;
 
-    const plain = await openAnswers(keys, row);
+    let plain: Record<string, unknown>;
+    try {
+      plain = await openAnswers(keys, row);
+    } catch (err) {
+      // One damaged row must not keep the rows after it on the old key.
+      unreadable += 1;
+      console.error('[forms] submission cannot be moved to the active key', { submissionId: row.id, err: formatSafeError(err) });
+      continue;
+    }
     // The definition may have changed since; a value is an address of this row
     // when its hash is among the stored ones.
     const emails: string[] = [];
@@ -158,5 +190,5 @@ export async function rewrapSubmissions(
     await db.update(formSubmissions).set({ data, dekWrapped, subjectHashes }).where(and(eq(formSubmissions.siteId, siteId), eq(formSubmissions.id, row.id)));
     rewrapped += 1;
   }
-  return { scanned: rows.length, rewrapped, nextCursor: rows.length < batchSize ? null : rows.at(-1)!.id };
+  return { scanned: rows.length, rewrapped, unreadable, nextCursor: rows.length < batchSize ? null : rows.at(-1)!.id };
 }

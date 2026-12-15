@@ -18,6 +18,7 @@ import { resolveCorsOrigin } from '../../config/cors';
 import { consumeRateLimit } from '../../middleware/rate-limit-helper';
 import { readCappedJson } from '../../services/read-capped-body';
 import { clientHashSecret, hashClientIdentifier } from '../../services/client-ip-hash';
+import { ipBucket } from '../activitypub/federation';
 import { extractClientIp } from '../login-guard/ip-extract';
 import { challengeConfig, verifyChallenge } from './challenge';
 import { FormError, zodFormIssues } from './errors';
@@ -96,7 +97,7 @@ export const postSubmission: Handler<AppEnv> = handle(async (c) => {
   }
   const siteId = c.get('siteId');
   const ip = extractClientIp(c);
-  await enforceLimit(c, `rl:forms:ip:${ip}`, limitFrom(c.env?.LUMIBASE_FORMS_RATE_LIMIT, DEFAULT_IP_LIMIT));
+  await enforceLimit(c, `rl:forms:ip:${ipBucket(ip)}`, limitFrom(c.env?.LUMIBASE_FORMS_RATE_LIMIT, DEFAULT_IP_LIMIT));
 
   const body = await readCappedJson(c.req.raw, FORM_BODY_LIMIT);
   if (body.tooLarge) throw new FormError('PAYLOAD_TOO_LARGE', 413, 'The submission is too large.');

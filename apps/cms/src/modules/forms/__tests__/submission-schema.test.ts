@@ -67,7 +67,18 @@ describe('form definition', () => {
 
   it('refuses patterns that can backtrack without bound', () => {
     for (const p of ['(a+)+$', '(a|a)*', '((a{1,3}))+', '(a)\\1']) expect(isUnsafeFormPattern(p), p).toBe(true);
-    for (const p of ['^[A-Z]{2}\\d+$', '^(foo|bar)$', '[(+]+', '\\(a+\\)+']) expect(isUnsafeFormPattern(p), p).toBe(false);
+    for (const p of ['^[A-Z]{2}\\d+$', '^(foo|bar)$', '[(+]+', '^\\(a+\\)+']) expect(isUnsafeFormPattern(p), p).toBe(false);
+  });
+
+  it('refuses repetitions that are slow side by side, and keeps everyday patterns', () => {
+    const slow = ['^[a-z]+[a-z]+[a-z]+[a-z]+$', '^a*a*a*a*$', 'a+a+b', `^${'a?'.repeat(40)}a{40}$`, `^${'(a|a)'.repeat(24)}$`, '^(a|aa){30}$', '^(a{1,9}){9}$'];
+    for (const p of slow) expect(isUnsafeFormPattern(p), p).toBe(true);
+    const everyday = ['^\\+?[0-9 ().-]{6,20}$', '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', '^[A-Z]{2}\\d{2}[A-Z0-9]{11,30}$', '^(\\d{3}-){2}\\d{4}$', '^(0|\\+84)\\d{9}$', '^[A-Za-z]+( [A-Za-z]+)?$', '{x}'];
+    for (const p of everyday) expect(isUnsafeFormPattern(p), p).toBe(false);
+    const f = (i: number) => ({ name: `q${i}`, label: 'Q', type: 'string', interface: 'input', validation: { rules: [{ rule: 'regex', options: 'a+b' }] } });
+    const form = (n: number) => FormCreateSchema.safeParse({ key: 'k', name: 'K', fields: Array.from({ length: n }, (_, i) => f(i)) }).success;
+    expect(form(5)).toBe(true);
+    expect(form(51)).toBe(false);
   });
 
   it('refuses mismatched interfaces, duplicate names and unsafe redirects', () => {

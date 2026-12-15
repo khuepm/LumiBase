@@ -1,10 +1,10 @@
 ---
-version: 92
-lastUpdated: 2026-12-15T21:15:40.168Z
+version: 93
+lastUpdated: 2026-12-15T21:38:17.047Z
 sourceLang: en
-contentHash: 6afd705f7f147382
-codeVerified: 2026-12-15T21:15:40.168Z
-codeVerifiedHash: 6afd705f7f147382
+contentHash: 9dd76c79f8a43078
+codeVerified: 2026-12-15T21:38:17.047Z
+codeVerifiedHash: 9dd76c79f8a43078
 codeVerifiedClaims: 916
 ---
 
@@ -1874,7 +1874,7 @@ hard-deletes `items` + `revisions` while **preserving** the tamper-evident
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET`  | `/api/v1/admin/field-access-log` | Query decrypted-read audit of `pii`/`phi` fields (never values). |
-| `POST` | `/api/v1/admin/sar/export` | Subject Access Request: export one subject's decrypted records + provenance. Forces a `field_access_log` entry (Req 13.2). |
+| `POST` | `/api/v1/admin/sar/export` | Subject Access Request: export one subject's decrypted records + provenance. Forces a `field_access_log` entry (Req 13.2). The scope `forms:submissions` is paged: send `nextCursor` back as `cursor`. |
 
 ---
 
@@ -1971,7 +1971,7 @@ Guide: [features/forms.md](../features/forms.md). `:formId` is the id or the key
 | `PATCH` | `/api/v1/forms/:id` | staff | Change a form. A changed consent text becomes a new version |
 | `DELETE` | `/api/v1/forms/:id` | staff | Delete a form and its answers (audited) |
 | `GET` | `/api/v1/forms/:id/submissions` | staff | Answers, newest first: `?status=&from=&to=&cursor=&limit=`. Personal data is `[masked]`; `?reveal=true` needs `read_decrypted` and is audited |
-| `GET` | `/api/v1/forms/:id/submissions/export` | staff | `?format=csv` or `json`, up to 10,000 answers, same filters and masking (audited) |
+| `GET` | `/api/v1/forms/:id/submissions/export` | staff | `?format=csv` or `json`, same filters and masking (audited). A large export stops early; continue with `?cursor=` from the header `X-LumiBase-Next-Cursor` |
 | `PATCH` | `/api/v1/forms/:id/submissions/:submissionId` | staff | `{ status }`: `received`, `processed` or `spam` |
 | `DELETE` | `/api/v1/forms/:id/submissions/:submissionId` | staff | Delete one answer (audited) |
 | `POST` | `/api/v1/forms/block/install` | site admin | Add the `form_embed` block collection (idempotent) |

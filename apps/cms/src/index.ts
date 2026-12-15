@@ -182,7 +182,7 @@ const corsMiddleware = cors({
   allowHeaders: ['Authorization', 'Content-Type', 'X-Lumi-Site', 'X-Lumi-Client', 'X-Request-Id', 'X-Lumi-Share-Password', 'X-LumiBase-Refresh', 'X-Confirm-Delete', 'If-Match', 'Prefer', 'X-Lumi-Realtime-Session', ...TUS_REQUEST_HEADERS],
   // TUS (#704): resumable-upload clients read Location / Upload-Offset, and
   // Studio reads X-Lumi-File-Id from the completing PATCH.
-  exposeHeaders: ['X-Request-Id', 'Retry-After', 'ETag', ...TUS_EXPOSE_HEADERS, 'X-Lumi-File-Id'],
+  exposeHeaders: ['X-Request-Id', 'Retry-After', 'ETag', ...TUS_EXPOSE_HEADERS, 'X-Lumi-File-Id', 'X-LumiBase-Next-Cursor'],
 });
 app.use('*', (c, next) => {
   // `cors()` answers every OPTIONS as a preflight. A TUS discovery request

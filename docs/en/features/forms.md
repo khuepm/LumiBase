@@ -1,10 +1,10 @@
 ---
-version: 1
-lastUpdated: 2026-12-15T21:15:39.903Z
+version: 2
+lastUpdated: 2026-12-15T21:38:15.463Z
 sourceLang: en
-contentHash: 8ec2116c9aadf71c
-codeVerified: 2026-12-15T21:15:39.903Z
-codeVerifiedHash: 8ec2116c9aadf71c
+contentHash: c7f332a60153e245
+codeVerified: 2026-12-15T21:38:15.463Z
+codeVerifiedHash: c7f332a60153e245
 codeVerifiedClaims: 24
 ---
 
@@ -29,8 +29,15 @@ address, number, yes/no, date, one choice or several choices. The server checks 
 code that checks an item. The consent text has a version: changing it makes a new version, and earlier
 answers keep the version that person agreed to.
 
+A question may carry a pattern (regular expression). It runs on the server against what strangers type, so
+a pattern that could be slow is refused: start it with `^`, use at most two open-ended repetitions
+(`+`, `*`), and do not repeat a group that itself repeats. Its answers can have at most 200 characters.
+
 Two rights control the rest. `lumibase_forms` covers building forms. `lumibase_form_submissions` covers
-reading the answers, and its action `read_decrypted` covers seeing personal data.
+reading the answers, and its action `read_decrypted` covers seeing personal data. Some form changes reach
+into the answers and need the second right as well: adding a recipient needs `read`; a shorter retention,
+and deleting a form that has answers, need `delete`. Whoever builds a form still decides which questions
+count as personal, so give `lumibase_forms` only to people you trust with that.
 
 ## 2. Show the form on your website
 
@@ -119,10 +126,11 @@ A client that does not report the time is not marked as spam for it.
 The visitor gets their response first. After that, once per answer that is not spam:
 
 - **Email** goes to the people listed on the form. Only staff can change that list, personal data is
-  hidden in the message, and suppressed addresses are skipped. A failed email is tried five times, and the
+  hidden in the message, and suppressed addresses are skipped. Each answer sends its own email. A failed email is tried five times, and the
   inbox shows the error.
 - **Flows** with the trigger *Form submission* run. The run sees `event.form.key` and `event.data`, with
-  personal data as `[masked]`. See [Flows](./flows-automation.md).
+  personal data as `[masked]`. A flow may start twice for one answer after a fault; `event.submissionId`
+  tells them apart. See [Flows](./flows-automation.md).
 - The **Change Feed** gets one `form.submission.created` event. A webhook or pull consumer receives it only
   by listing `form:<key>` in its collections. See [Change Feed](./cdc-change-feed.md).
 
@@ -141,8 +149,13 @@ when that environment allows notifications.
   30 days at most.
 - **Erasure and access requests.** `POST /api/v1/admin/erasure` and `POST /api/v1/admin/sar/export` find a person
   by email address across the forms of the site; use the scope `forms:submissions`. Only questions that
-  check for an email address are searched: an address typed into a free text is not found.
-- **Key rotation.** `POST /api/v1/admin/encryption/keys/rewrap` covers submissions. Keep the old key until it has finished:
+  check for an email address are searched: an address typed into a free text is not found, nor is an
+  answer stored before its question checked for an email address. Erasure deletes the submissions. The
+  masked copies in the Change Feed (7 days by default) and in flow runs can still hold free text, and
+  expire with their own retention. A large access request ends with `nextCursor`; send it back as
+  `cursor` for the rest.
+- **Key rotation.** `POST /api/v1/admin/encryption/keys/rewrap` covers submissions. Keep the old key until it has finished
+  and reports `unreadable: 0`:
   the search by email needs the key that stored the answer.
 
 ## 6. Forms as code

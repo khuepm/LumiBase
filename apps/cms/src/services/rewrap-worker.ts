@@ -153,22 +153,25 @@ export async function rewrapBatch(
 export async function runRewrap(
   deps: RewrapDeps,
   opts: { batchSize?: number; maxBatches?: number } = {},
-): Promise<{ scanned: number; rewrapped: number; done: boolean }> {
+): Promise<{ scanned: number; rewrapped: number; unreadable: number; done: boolean }> {
   // A row lost to a concurrent write ends the run with `done: false`; the
   // caller polls again (the scan restarts and skips rows already rewrapped).
   const maxBatches = opts.maxBatches ?? 1000;
   const items = await rewrapAllItems(deps, maxBatches, opts.batchSize);
   // Form submissions (#923). Their own budget: a site with many items must not starve them.
   let { scanned, rewrapped } = items;
+  // Submissions no configured key can open. They stay as they are; keep the old key if this is not 0.
+  let unreadable = 0;
   let cursor: string | null = null;
   for (let i = 0; i < maxBatches; i++) {
     const res = await rewrapSubmissions(deps, { cursor, batchSize: opts.batchSize });
     scanned += res.scanned;
     rewrapped += res.rewrapped;
+    unreadable += res.unreadable;
     cursor = res.nextCursor;
-    if (cursor === null) return { scanned, rewrapped, done: items.done };
+    if (cursor === null) return { scanned, rewrapped, unreadable, done: items.done };
   }
-  return { scanned, rewrapped, done: false };
+  return { scanned, rewrapped, unreadable, done: false };
 }
 
 async function rewrapAllItems(

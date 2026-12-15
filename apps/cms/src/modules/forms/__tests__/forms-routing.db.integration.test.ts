@@ -70,6 +70,22 @@ describe.skipIf(!hasDbIntegrationUrl)('form routing — DB integration', () => {
     expect(await reader.listAfter(A, null, { collections: ['form:contact'] }, 10, later)).toHaveLength(1);
   });
 
+  it('keeps a submission for another try when a flow job could not be enqueued', async () => {
+    await make();
+    await db.insert(flows).values({ siteId: A, name: 'all', triggerType: 'event', status: 'active', triggerOptions: { formSubmission: '*' }, graph: { nodes: [], edges: [] } } as typeof flows.$inferInsert);
+    const id = await store();
+    const enqueue = vi.fn(async (..._args: unknown[]): Promise<void> => {
+      throw new Error('queue down');
+    });
+    const queue = { enqueue, process: () => undefined } as never;
+    await expect(routeSubmission(deps({ queue }), A, id)).rejects.toThrow('queue down');
+    expect((await row(id)).dispatchedAt).toBeNull();
+    enqueue.mockImplementation(async () => undefined);
+    const later = () => new Date(Date.now() + 6 * 60_000);
+    expect(await routeSubmission(deps({ queue, now: later }), A, id)).toBe(true);
+    expect((await row(id)).dispatchedAt).not.toBeNull();
+  });
+
   it('starts the flows that listen for this form, with masked answers', async () => {
     await make();
     const flow = (name: string, triggerOptions: Record<string, unknown>) =>

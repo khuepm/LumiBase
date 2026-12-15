@@ -43,42 +43,75 @@ export const FORM_MAX_FIELDS = 100;
 export const FORM_MAX_CHOICES = 500;
 /** Longest value accepted for a text answer, whatever the field says. */
 export const FORM_TEXT_LIMIT = 10_000;
-/** Longest value a `regex` rule is run against (bounds a slow pattern). */
-export const FORM_REGEX_INPUT_LIMIT = 1_000;
+/** Longest value accepted for an answer with a `regex` rule (bounds a slow pattern). */
+export const FORM_REGEX_INPUT_LIMIT = 200;
 const FORM_REGEX_MAX_LENGTH = 200;
+/** Highest `formPatternCost` of one pattern, and of all patterns of a form together. */
+const FORM_REGEX_MAX_COST = 1_000_000;
+const FORM_REGEX_MAX_TOTAL_COST = 2_000_000;
 
 /**
- * Patterns that can backtrack exponentially: a quantified group that itself
- * contains a quantifier or an alternation, or a back-reference. Conservative on
- * purpose, because the pattern runs against anonymous input.
+ * Upper estimate of the steps a backtracking engine needs for this pattern on
+ * an input of `FORM_REGEX_INPUT_LIMIT` characters: the product of every choice
+ * it can revisit. `Infinity` for a repeated group that itself has choices, and
+ * for back-references. The pattern runs against anonymous input on the thread
+ * that serves every site, so the estimate errs on the high side.
  */
-export function isUnsafeFormPattern(pattern: string): boolean {
-  if (pattern.length > FORM_REGEX_MAX_LENGTH) return true;
-  if (/\\[1-9]|\\k</.test(pattern)) return true;
-  const stack: boolean[] = [];
-  let inClass = false;
+export function formPatternCost(pattern: string): number {
+  if (pattern.length > FORM_REGEX_MAX_LENGTH || /\\[1-9]|\\k</.test(pattern)) return Infinity;
+  const groups: Array<{ cost: number; branches: number }> = [{ cost: 1, branches: 1 }];
+  /** Choices inside the atom that was just read; `null` when there is none to repeat. */
+  let atom: number | null = null;
   for (let i = 0; i < pattern.length; i += 1) {
     const ch = pattern[i]!;
+    const top = groups[groups.length - 1]!;
     if (ch === '\\') {
       i += 1;
-      continue;
-    }
-    if (inClass) {
-      if (ch === ']') inClass = false;
-      continue;
-    }
-    if (ch === '[') inClass = true;
-    else if (ch === '(') stack.push(false);
-    else if (ch === '|' || ch === '*' || ch === '+' || ch === '{') {
-      if (stack.length > 0) stack[stack.length - 1] = true;
+      atom = 1;
+    } else if (ch === '[') {
+      for (i += 1; i < pattern.length && pattern[i] !== ']'; i += 1) if (pattern[i] === '\\') i += 1;
+      atom = 1;
+    } else if (ch === '(') {
+      groups.push({ cost: 1, branches: 1 });
+      i += /^\((?:\?(?:[:=!]|<[=!]|<[^>]*>))?/.exec(pattern.slice(i))![0].length - 1;
+      atom = null;
     } else if (ch === ')') {
-      const risky = stack.pop() ?? false;
-      const next = pattern[i + 1];
-      if (risky && (next === '*' || next === '+' || next === '{')) return true;
-      if (risky && stack.length > 0) stack[stack.length - 1] = true;
+      groups.pop();
+      const outer = groups[groups.length - 1];
+      if (!outer) return Infinity;
+      atom = top.cost * top.branches;
+      outer.cost *= atom;
+    } else if (ch === '|') {
+      top.branches += 1;
+      atom = null;
+    } else {
+      const bounds = ch === '{' ? /^\{(\d+)(,(\d*))?\}/.exec(pattern.slice(i)) : null;
+      if (!bounds && ch !== '*' && ch !== '+' && ch !== '?') {
+        atom = 1;
+        continue;
+      }
+      if (atom === null) continue;
+      const min = bounds ? Number(bounds[1]) : ch === '+' ? 1 : 0;
+      const max = bounds ? (bounds[2] === undefined ? min : bounds[3] ? Number(bounds[3]) : Infinity) : ch === '?' ? 1 : Infinity;
+      if (bounds) i += bounds[0].length - 1;
+      // A lazy `?` changes the order of the choices, not their number.
+      if (pattern[i + 1] === '?') i += 1;
+      if (atom > 1 && max > 1) {
+        if (max === Infinity) return Infinity;
+        top.cost *= atom ** (max - 1);
+      }
+      top.cost *= Math.min(Math.max(max, max - min + 1, 1), FORM_REGEX_INPUT_LIMIT);
+      atom = null;
     }
   }
-  return false;
+  const { cost, branches } = groups[0]!;
+  // Without a leading `^` the engine starts again at every character.
+  return cost * branches * (pattern.startsWith('^') && branches === 1 ? 1 : FORM_REGEX_INPUT_LIMIT);
+}
+
+/** Whether a pattern may not run against public input. */
+export function isUnsafeFormPattern(pattern: string): boolean {
+  return formPatternCost(pattern) > FORM_REGEX_MAX_COST;
 }
 
 const FormRuleSchema = z
@@ -107,7 +140,7 @@ const FormRuleSchema = z
       ctx.addIssue({
         code: 'custom',
         path: ['options'],
-        message: 'This pattern can be too slow on public input. Remove nested repetition and back-references.',
+        message: 'This pattern can be too slow on public input. Start it with ^, use at most two open-ended repetitions, and no nested repetition or back-reference.',
       });
     }
   });
@@ -182,6 +215,10 @@ const FormFieldsSchema = z
       if (seen.has(f.name)) ctx.addIssue({ code: 'custom', path: [i, 'name'], message: `Duplicate field "${f.name}".` });
       seen.add(f.name);
     });
+    const patterns = fields.flatMap((f) => f.validation.rules).filter((r) => r.rule === 'regex');
+    if (patterns.reduce((sum, r) => sum + formPatternCost(String(r.options)), 0) > FORM_REGEX_MAX_TOTAL_COST) {
+      ctx.addIssue({ code: 'custom', message: 'The patterns of this form are too slow together. Simplify or remove some.' });
+    }
   });
 
 const httpUrl = z

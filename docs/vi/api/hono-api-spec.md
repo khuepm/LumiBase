@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 91
-lastUpdated: 2026-12-15T21:15:40.168Z
+version: 92
+lastUpdated: 2026-12-15T21:38:17.047Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 6afd705f7f147382
+sourceHash: 9dd76c79f8a43078
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T21:15:40.168Z
-codeVerifiedHash: 6afd705f7f147382
+codeVerified: 2026-12-15T21:38:17.047Z
+codeVerifiedHash: 9dd76c79f8a43078
 codeVerifiedClaims: 916
 ---
 
@@ -1675,7 +1675,7 @@ Gắn tại `/api/v1/admin/erasure`. Hủy mã hóa (bỏ DEK từng bản ghi) 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
 | `GET`  | `/api/v1/admin/field-access-log` | Truy vấn audit đọc đã giải mã của các trường `pii`/`phi` (không bao giờ lưu giá trị). |
-| `POST` | `/api/v1/admin/sar/export` | Yêu cầu truy cập của chủ thể: xuất các bản ghi đã giải mã + nguồn gốc của một chủ thể. Bắt buộc tạo một mục `field_access_log` (Req 13.2). |
+| `POST` | `/api/v1/admin/sar/export` | Yêu cầu truy cập của chủ thể: xuất các bản ghi đã giải mã + nguồn gốc của một chủ thể. Bắt buộc tạo một mục `field_access_log` (Req 13.2). Scope `forms:submissions` được phân trang: gửi lại `nextCursor` trong `cursor`. |
 
 ---
 
@@ -1742,7 +1742,7 @@ Hướng dẫn: [features/forms.md](../features/forms.md). `:formId` là id ho�
 | `PATCH` | `/api/v1/forms/:id` | nhân viên | Sửa biểu mẫu. Nội dung đồng ý đã sửa trở thành phiên bản mới |
 | `DELETE` | `/api/v1/forms/:id` | nhân viên | Xoá biểu mẫu cùng các câu trả lời (có audit) |
 | `GET` | `/api/v1/forms/:id/submissions` | nhân viên | Câu trả lời, mới nhất trước: `?status=&from=&to=&cursor=&limit=`. Dữ liệu cá nhân là `[masked]`; `?reveal=true` cần `read_decrypted` và có audit |
-| `GET` | `/api/v1/forms/:id/submissions/export` | nhân viên | `?format=csv` hoặc `json`, tối đa 10.000 câu trả lời, cùng bộ lọc và cách che (có audit) |
+| `GET` | `/api/v1/forms/:id/submissions/export` | nhân viên | `?format=csv` hoặc `json`, cùng bộ lọc và cách che (có audit). Tệp lớn dừng sớm; lấy tiếp bằng `?cursor=` với giá trị ở header `X-LumiBase-Next-Cursor` |
 | `PATCH` | `/api/v1/forms/:id/submissions/:submissionId` | nhân viên | `{ status }`: `received`, `processed` hoặc `spam` |
 | `DELETE` | `/api/v1/forms/:id/submissions/:submissionId` | nhân viên | Xoá một câu trả lời (có audit) |
 | `POST` | `/api/v1/forms/block/install` | site admin | Thêm collection block `form_embed` (idempotent) |

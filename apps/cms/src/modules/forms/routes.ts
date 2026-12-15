@@ -8,7 +8,7 @@
  *   DELETE /:id             delete the form and its submissions
  *
  *   GET    /:id/submissions              inbox; `?reveal=true` shows personal data (audited)
- *   GET    /:id/submissions/export       `?format=csv|json`, same masking
+ *   GET    /:id/submissions/export       `?format=csv|json`, same filters and masking; a large export continues at `cursor`
  *   PATCH  /:id/submissions/:submissionId  `{ status }`
  *   DELETE /:id/submissions/:submissionId
  *
@@ -21,14 +21,15 @@ import { FORM_SUBMISSION_STATUSES, FormCreateSchema } from '@lumibase/contracts/
 import type { AppEnv } from '../../env';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { requireSiteAdmin } from '../../middleware/site-admin';
+import { applyFieldMask } from '../../services/permission-dsl';
 import { SchemaService } from '../../services/schema-service';
 import { runDetached } from '../../lib/detached';
 import { EmailService } from '../../services/email/email-service';
 import { AuditLogger } from '../audit/logger';
-import { formRight, requireSubmissionRight } from './access';
+import { formRight, requireSettingsRights, requireSubmissionRight } from './access';
 import { formCapabilities } from './capabilities';
 import { FormError, formErrorResponse } from './errors';
-import { EXPORT_LIMIT, SubmissionInbox, toCsv } from './inbox';
+import { SubmissionInbox, toCsv } from './inbox';
 import { installFormBlock } from './form-block';
 import { purgeCachedForms } from './public-cache';
 import { routeSubmission } from './routing';
@@ -100,6 +101,7 @@ formsRouter.post(
     const can = await formRight(c, 'create');
     const input = FormCreateSchema.parse(await body(c));
     if (!can({ id: '', ...input })) throw new FormError('FORBIDDEN', 403, 'You may not create this form.');
+    await requireSettingsRights(c, { id: '', ...input }, null, input.settings);
     const form = await (await formService(c)).create(input);
     await auditForm(c, 'form_created', { formId: form.id, key: form.key });
     return c.json({ data: form }, 201);
@@ -138,6 +140,7 @@ formsRouter.patch(
     const patch = FormPatchSchema.parse(await body(c));
     // A row rule also holds for the result: an editor cannot rename a form out of reach.
     if (!(await formRight(c, 'update'))({ ...form, ...patch, id: form.id })) throw new FormError('FORBIDDEN', 403, 'You may not make this change.');
+    await requireSettingsRights(c, form, form.settings, patch.settings ?? {});
     const updated = await svc.update(form.id, patch);
     await purgeCachedForms(c.get('runtime'), c.get('siteId'));
     await auditForm(c, 'form_updated', { formId: form.id, key: updated.key, changed: Object.keys(patch) });
@@ -150,6 +153,8 @@ formsRouter.delete(
   handle(async (c) => {
     const svc = await formService(c);
     const form = await authorised(c, svc, 'delete');
+    // The answers go with the form, so deleting them must be allowed as well.
+    if (Object.keys(await inbox(c).counts(form)).length > 0) await requireSubmissionRight(c, form, 'delete');
     const { submissions } = await svc.remove(form.id);
     await purgeCachedForms(c.get('runtime'), c.get('siteId'));
     await auditForm(c, 'form_deleted', { formId: form.id, key: form.key, submissions });
@@ -160,30 +165,41 @@ formsRouter.delete(
 // ── Submissions ──────────────────────────────────────────────────────────────
 
 const flag = z.enum(['true', 'false']).default('false').transform((v) => v === 'true');
-const ListQuery = z.object({
+const instant = z.string().datetime({ offset: true }).transform((v) => new Date(v)).optional();
+const FilterQuery = z.object({
   status: z.enum(FORM_SUBMISSION_STATUSES).optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(50),
+  from: instant,
+  to: instant,
   cursor: z.string().max(200).optional(),
   reveal: flag,
 });
-const ExportQuery = z.object({ format: z.enum(['csv', 'json']).default('csv'), status: z.enum(FORM_SUBMISSION_STATUSES).optional(), reveal: flag });
+const ListQuery = FilterQuery.extend({ limit: z.coerce.number().int().min(1).max(100).default(50) });
+const ExportQuery = FilterQuery.extend({ format: z.enum(['csv', 'json']).default('csv') });
 
 const inbox = (c: C) => new SubmissionInbox({ db: c.get('db'), siteId: c.get('siteId'), keys: c.get('runtime')?.keys });
 
-/** The form, when the caller may read its submissions (and reveal them, if asked). */
-async function inboxForm(c: C, reveal: boolean): Promise<FormDefinition> {
+/** The form and the readable fields, when the caller may read its submissions (and reveal them, if asked). */
+async function inboxForm(c: C, reveal: boolean): Promise<{ form: FormDefinition; fields: string[] }> {
   const form = await (await formService(c)).get(c.req.param('id')!);
-  await requireSubmissionRight(c, form, 'read');
-  if (reveal) await requireSubmissionRight(c, form, 'read_decrypted');
-  return form;
+  const names = form.fields.map((f) => f.name);
+  let fields = await requireSubmissionRight(c, form, 'read');
+  if (reveal) {
+    const clear = await requireSubmissionRight(c, form, 'read_decrypted');
+    // Both grants must cover a field. Two full grants keep `*`, which also covers removed questions.
+    if (!(clear.length === 1 && clear[0] === '*')) {
+      const open = new Set(applyFieldMask(names, clear));
+      fields = applyFieldMask(names, fields).filter((n) => open.has(n));
+    }
+  }
+  return { form, fields };
 }
 
 formsRouter.get(
   '/:id/submissions',
   handle(async (c) => {
     const query = ListQuery.parse(c.req.query());
-    const form = await inboxForm(c, query.reveal);
-    const { rows, nextCursor } = await inbox(c).list(form, query);
+    const { form, fields } = await inboxForm(c, query.reveal);
+    const { rows, nextCursor } = await inbox(c).list(form, { ...query, fields });
     if (query.reveal && rows.length > 0) {
       await auditForm(c, 'form_submissions_revealed', { formId: form.id, key: form.key, submissionIds: rows.map((r) => r.id) });
     }
@@ -196,13 +212,13 @@ formsRouter.get(
   '/:id/submissions/export',
   handle(async (c) => {
     const query = ExportQuery.parse(c.req.query());
-    const form = await inboxForm(c, query.reveal);
-    const { rows, nextCursor } = await inbox(c).list(form, { ...query, limit: EXPORT_LIMIT });
+    const { form, fields } = await inboxForm(c, query.reveal);
+    const { rows, nextCursor } = await inbox(c).export(form, { ...query, fields });
     await auditForm(c, 'form_submissions_exported', { formId: form.id, key: form.key, count: rows.length, format: query.format, revealed: query.reveal });
     c.header('Cache-Control', 'no-store');
+    if (nextCursor) c.header('X-LumiBase-Next-Cursor', nextCursor);
     c.header('Content-Disposition', `attachment; filename="${form.key}-submissions.${query.format}"`);
-    if (query.format === 'json') return c.json({ data: rows, meta: { truncated: nextCursor !== null } });
-    if (nextCursor) c.header('X-LumiBase-Truncated', String(EXPORT_LIMIT));
+    if (query.format === 'json') return c.json({ data: rows, meta: { nextCursor } });
     c.header('Content-Type', 'text/csv; charset=utf-8');
     return c.body(toCsv(form, rows));
   }),

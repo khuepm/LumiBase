@@ -36,7 +36,7 @@ export async function seedForms(db: Database): Promise<void> {
 }
 
 /** Replace the editor's grants on site A. */
-export async function grantEditor(db: Database, grants: Array<{ collection: string; action: string; permissions?: unknown }>): Promise<void> {
+export async function grantEditor(db: Database, grants: Array<{ collection: string; action: string; permissions?: unknown; fields?: string[] }>): Promise<void> {
   __resetPermissionProcessCacheForTests();
   await db.delete(userPolicies).where(eq(userPolicies.userId, EDITOR));
   if (grants.length === 0) return;

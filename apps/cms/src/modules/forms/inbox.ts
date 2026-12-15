@@ -1,8 +1,9 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, lt, sql } from 'drizzle-orm';
 import { formConsentVersions, formSubmissions, type Database } from '@lumibase/database';
 import type { KeyProvider } from '@lumibase/runtime';
 import type { FormSubmissionStatus } from '@lumibase/contracts/schemas';
 import { maskAnswers, openAnswers, sensitiveNames } from './crypto';
+import { applyFieldMask } from '../../services/permission-dsl';
 import { FormError } from './errors';
 import type { FormDefinition } from './service';
 
@@ -25,12 +26,20 @@ export interface SubmissionView {
 
 export interface ListOptions {
   status?: FormSubmissionStatus;
+  /** Received at or after / before this instant. */
+  from?: Date;
+  to?: Date;
   limit: number;
   cursor?: string;
   reveal: boolean;
+  /** Field whitelist of the caller's grant; everything when absent. */
+  fields?: string[];
 }
 
+/** One export file stops after this many rows or bytes; the next one continues at `nextCursor`. */
 export const EXPORT_LIMIT = 10_000;
+const EXPORT_MAX_BYTES = 10 * 1024 * 1024;
+const EXPORT_PAGE = 100;
 
 function parseCursor(cursor: string): { createdAt: string; id: string } {
   const at = cursor.indexOf('_');
@@ -61,6 +70,8 @@ export class SubmissionInbox {
         and(
           this.where(form),
           o.status ? eq(formSubmissions.status, o.status) : undefined,
+          o.from ? gte(formSubmissions.createdAt, o.from) : undefined,
+          o.to ? lt(formSubmissions.createdAt, o.to) : undefined,
           after ? sql`(${formSubmissions.createdAt}, ${formSubmissions.id}) < (${after.createdAt}::timestamptz, ${after.id})` : undefined,
         ),
       )
@@ -69,13 +80,28 @@ export class SubmissionInbox {
     const page = rows.slice(0, o.limit);
     const last = page.at(-1);
     return {
-      rows: await Promise.all(page.map((r) => this.view(r.row, r.version, o.reveal))),
+      rows: await Promise.all(page.map((r) => this.view(r.row, r.version, o))),
       nextCursor: rows.length > o.limit && last ? `${last.exact}_${last.row.id}` : null,
     };
   }
 
-  private async view(row: typeof formSubmissions.$inferSelect, version: number | null, reveal: boolean): Promise<SubmissionView> {
-    const sensitiveFields = sensitiveNames(row);
+  /** Page by page, so one export never holds more than a page of ciphertext beside its result. */
+  async export(form: FormDefinition, o: Omit<ListOptions, 'limit'>, maxBytes = EXPORT_MAX_BYTES): Promise<{ rows: SubmissionView[]; nextCursor: string | null }> {
+    const rows: SubmissionView[] = [];
+    let cursor = o.cursor;
+    let bytes = 0;
+    for (;;) {
+      const page = await this.list(form, { ...o, cursor, limit: EXPORT_PAGE });
+      rows.push(...page.rows);
+      for (const r of page.rows) bytes += JSON.stringify(r.data).length;
+      if (page.nextCursor === null || bytes >= maxBytes || rows.length >= EXPORT_LIMIT) return { rows, nextCursor: page.nextCursor };
+      cursor = page.nextCursor;
+    }
+  }
+
+  private async view(row: typeof formSubmissions.$inferSelect, version: number | null, { reveal, fields }: ListOptions): Promise<SubmissionView> {
+    const visible = new Set(applyFieldMask(Object.keys(row.data as object), fields ?? ['*']));
+    const sensitiveFields = sensitiveNames(row).filter((n) => visible.has(n));
     let data = maskAnswers(row);
     let unreadable = false;
     if (reveal && sensitiveFields.length > 0) {
@@ -88,7 +114,7 @@ export class SubmissionInbox {
     return {
       id: row.id,
       status: row.status as FormSubmissionStatus,
-      data,
+      data: Object.fromEntries(Object.entries(data).filter(([n]) => visible.has(n))),
       sensitiveFields,
       masked: sensitiveFields.length > 0 && (!reveal || unreadable),
       unreadable,

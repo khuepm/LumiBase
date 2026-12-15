@@ -84,13 +84,19 @@ export async function deleteSubmission(formId: string, id: string): Promise<void
 export async function downloadSubmissions(form: FormRow, filter: InboxFilter, format: 'csv' | 'json'): Promise<void> {
   const q = inboxQuery(filter);
   q.set('format', format);
-  const res = await getApiClient().rawFetch(`${at(form.id)}/submissions/export?${q}`);
-  const href = URL.createObjectURL(await res.blob());
-  const a = document.createElement('a');
-  a.href = href;
-  a.download = `${form.key}-submissions.${format}`;
-  a.click();
-  URL.revokeObjectURL(href);
+  // The server ends a large file early and names where the next one starts.
+  for (let part = 1; ; part += 1) {
+    const res = await getApiClient().rawFetch(`${at(form.id)}/submissions/export?${q}`);
+    const href = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = `${form.key}-submissions${part > 1 ? `-${part}` : ''}.${format}`;
+    a.click();
+    URL.revokeObjectURL(href);
+    const next = res.headers.get('X-LumiBase-Next-Cursor');
+    if (!next) return;
+    q.set('cursor', next);
+  }
 }
 
 export const isForbidden = (err: unknown): boolean => err instanceof LumiError && err.status === 403;

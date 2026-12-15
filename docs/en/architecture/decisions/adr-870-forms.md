@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 1
-lastUpdated: 2026-12-15T19:46:52.703Z
-contentHash: 2cb059a4f6f7cb5d
-codeVerified: 2026-12-15T19:46:52.703Z
-codeVerifiedHash: 2cb059a4f6f7cb5d
+version: 2
+lastUpdated: 2026-12-15T21:39:02.240Z
+contentHash: c6d34f616f2125f1
+codeVerified: 2026-12-15T21:39:02.240Z
+codeVerifiedHash: c6d34f616f2125f1
 codeVerifiedClaims: 12
 ---
 
@@ -68,7 +68,9 @@ retention sweep.
 7. **Rights are separate.** `lumibase_forms` covers definitions,
    `lumibase_form_submissions` covers submissions, and `read_decrypted` on the
    latter unmasks personal data. The names use the reserved `lumibase_` prefix,
-   so an existing grant on a collection named `forms` opens nothing.
+   so an existing grant on a collection named `forms` opens nothing. A form
+   change that reaches into submissions (a new recipient, a shorter retention,
+   deleting the form) also needs the matching right on submissions.
 
 ## Out of scope
 

@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 1
-lastUpdated: 2026-12-15T19:46:52.703Z
+version: 2
+lastUpdated: 2026-12-15T21:39:02.240Z
 translatedFrom: en
-sourceHash: 2cb059a4f6f7cb5d
+sourceHash: c6d34f616f2125f1
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T19:46:52.703Z
-codeVerifiedHash: 2cb059a4f6f7cb5d
+codeVerified: 2026-12-15T21:39:02.240Z
+codeVerifiedHash: c6d34f616f2125f1
 codeVerifiedClaims: 12
 ---
 
@@ -71,7 +71,9 @@ yêu cầu của chủ thể và lượt quét retention.
 7. **Quyền được tách riêng.** `lumibase_forms` dành cho định nghĩa,
    `lumibase_form_submissions` dành cho submission, và `read_decrypted` trên quyền
    sau sẽ hiện dữ liệu cá nhân. Hai tên này dùng tiền tố dành riêng `lumibase_`,
-   nên một quyền có sẵn trên collection tên `forms` không mở ra điều gì.
+   nên một quyền có sẵn trên collection tên `forms` không mở ra điều gì. Thay đổi
+   form có tác động tới submission (thêm người nhận, rút ngắn thời hạn lưu giữ,
+   xoá form) cần thêm quyền tương ứng trên submission.
 
 ## Out of scope
 

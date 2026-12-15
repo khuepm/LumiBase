@@ -27,6 +27,8 @@ const exportSchema = z.object({
     collection: z.string().min(1).max(128),
     filter: z.record(z.string(), z.unknown()),
   }),
+  /** `forms:submissions` only: continue a large export at the `nextCursor` of the last answer. */
+  cursor: z.string().min(1).max(64).optional(),
 });
 
 function requireAdmin(c: Context<AppEnv>) {
@@ -66,10 +68,10 @@ adminSarRouter.post('/export', async (c) => {
   }
 
   try {
-    const { records, count } =
+    const { records, count, nextCursor } =
       email && keys
-        ? await exportSubmissions({ db, siteId, keys }, email).then((found) => ({ records: found, count: found.length }))
-        : await itemServiceForRequest(c).exportSubject(collection, filter);
+        ? await exportSubmissions({ db, siteId, keys }, email, { cursor: parsed.data.cursor }).then((found) => ({ ...found, count: found.records.length }))
+        : { ...(await itemServiceForRequest(c).exportSubject(collection, filter)), nextCursor: undefined };
     await new AuditLogger({ db, siteId }).write({
       event: 'sar_exported',
       actorEmail: typeof auth?.email === 'string' ? auth.email : null,
@@ -82,6 +84,7 @@ adminSarRouter.post('/export', async (c) => {
         exportedAt: new Date().toISOString(),
         recordCount: count,
         records,
+        ...(nextCursor === undefined ? {} : { nextCursor }),
       },
     });
   } catch (err) {
