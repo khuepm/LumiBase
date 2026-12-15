@@ -352,7 +352,7 @@ describe.skipIf(!hasDbIntegrationUrl)('Identity service — DB integration', () 
     await poolOf(SITE_A);
     const input = { email: `ext@${DOMAIN}`, externalId: 'idp|idsv-1' };
     const results = await Promise.all([1, 2, 3].map(() => as(SITE_A, (s) => s.users.provision(input))));
-    expect(results.every((r) => r.ok)).toBe(true);
+    expect(results.map((r) => (r.ok ? "ok" : r.error.code + ":" + r.error.message))).toEqual(["ok", "ok", "ok"]);
     const ids = new Set(results.map((r) => (r.ok ? r.data.id : null)));
     expect(ids.size).toBe(1);
     const rows = await db.select({ id: users.id, externalId: users.externalId }).from(users).where(eq(users.externalId, 'idp|idsv-1'));

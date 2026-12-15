@@ -26,6 +26,7 @@ const h = vi.hoisted(() => ({
   sessionDbsUnavailable: false,
   migratedChecks: [] as string[],
   breached: false,
+  beforeFindByEmail: null as null | (() => void),
 }));
 
 vi.mock('../request', () => ({
@@ -77,6 +78,16 @@ vi.mock('../../services/auth/session-databases', () => ({
     return [c.get('db')];
   },
 }));
+vi.mock('../../services/auth/identity-pool', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/auth/identity-pool')>();
+  return {
+    ...actual,
+    findUserByEmail: async (...args: Parameters<typeof actual.findUserByEmail>) => {
+      h.beforeFindByEmail?.();
+      return actual.findUserByEmail(...args);
+    },
+  };
+});
 vi.mock('../../modules/account-filter/service', () => ({ noteRequestMembers: async () => undefined }));
 vi.mock('../../services/account-deletion', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../services/account-deletion')>()),
@@ -189,6 +200,7 @@ beforeEach(() => {
   h.sessionDbsUnavailable = false;
   h.migratedChecks.length = 0;
   h.breached = false;
+  h.beforeFindByEmail = null;
   memory.seed(roles, { id: 'subscriber-site-a', siteId: 'site-a', appAccess: false });
   memory.seed(roles, { id: 'editor-a', siteId: 'site-a', appAccess: true });
   memory.seed(roles, { id: 'member-a', siteId: 'site-a', appAccess: false });
@@ -625,6 +637,16 @@ describe('users.provision — idempotent on externalId', () => {
       ok: false,
       error: { code: 'EXTERNAL_ID_TAKEN' },
     });
+  });
+
+  it('an account with the same externalId committed after the replay check is returned, not EMAIL_TAKEN', async () => {
+    seedUser('ext-raced', 'pool-a', 'site-a', { email: 'raced@example.test', externalId: null });
+    // The concurrent winner "commits" between the replay check and the email check.
+    h.beforeFindByEmail = () => {
+      userRow('ext-raced').externalId = 'idp|7';
+    };
+    const res = await as('site-a', (s) => s.users.provision({ email: 'raced@example.test', externalId: 'idp|7' }));
+    expect(res).toMatchObject({ ok: true, data: { id: 'ext-raced', externalId: 'idp|7' } });
   });
 
   it('without externalId provision is unchanged: a duplicate email is EMAIL_TAKEN', async () => {

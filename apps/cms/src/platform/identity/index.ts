@@ -567,7 +567,9 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
         if (replayed) return replayed;
 
         const taken = () => fail('EMAIL_TAKEN', 409, 'An account with this email already exists in the pool.');
-        if (await findUserByEmail(db(), pool, data.email)) return taken();
+        // A concurrent call with the same externalId may have committed since
+        // the replay check: its account is this one, not a conflict.
+        if (await findUserByEmail(db(), pool, data.email)) return (await replay()) ?? taken();
 
         let createdId: string | undefined;
         try {
