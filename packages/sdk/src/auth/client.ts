@@ -510,10 +510,12 @@ export function createAuthClient(options: AuthClientOptions) {
     timer = null;
     if (!autoRefresh || closed || !session || session.expiresAt === null) return;
     // A little jitter so tabs on one timer do not all reach for the lock at once.
-    const jitter = Math.floor(Math.random() * 5000);
+    // It is ADDED to the due time so the timer fires inside the margin: firing
+    // before it finds nothing to refresh and leaves no timer armed.
+    const jitter = Math.floor(Math.random() * Math.min(5000, marginMs / 2));
     // After a failed refresh (offline, 5xx, 429) wait before the next attempt:
     // inside the margin the computed delay is 0, which would retry in a tight loop.
-    const delay = Math.max(retryAfterMs, session.expiresAt * 1000 - marginMs - serverNow() - jitter);
+    const delay = Math.max(retryAfterMs, session.expiresAt * 1000 - marginMs - serverNow() + jitter);
     timer = setTimeout(() => {
       timer = null;
       refreshInternal().then(

@@ -70,6 +70,20 @@ describe("refresh: single-flight and rotation", () => {
     expect(fam.revoked).toBe(true);
   });
 
+  it("the auto-refresh timer refreshes when the device clock drives it (fires inside the margin)", async () => {
+    // Before the fix the jitter was subtracted: the timer fired up to 5 s
+    // before the margin, found nothing to refresh, and never re-armed.
+    vi.useFakeTimers({ now: 1_800_000_000_000 });
+    const cms = fakeCms({ now: () => Date.now() });
+    cms.addUser("a@example.test");
+    const auth = client(cms, { autoRefresh: true, now: () => Date.now() });
+    await auth.signIn.password({ email: "a@example.test", password: "Secret-pass-1" });
+    await vi.advanceTimersByTimeAsync(40 * 60_000);
+    expect(cms.stats.refreshes).toBeGreaterThanOrEqual(2);
+    expect(cms.stats.reuseDetected).toBe(0);
+    auth.close();
+  });
+
   it("a refused refresh signs out; a server error keeps the session", async () => {
     let clock = 1_800_000_000_000;
     const cms = fakeCms({ now: () => clock });
