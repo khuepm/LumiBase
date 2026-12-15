@@ -21,6 +21,7 @@ import { clientHashSecret, hashClientIdentifier } from '../../services/client-ip
 import { extractClientIp } from '../login-guard/ip-extract';
 import { challengeConfig, verifyChallenge } from './challenge';
 import { FormError, zodFormIssues } from './errors';
+import { PUBLIC_FORM_CACHE_CONTROL, formsCacheTag, publicFormCacheUrl, readCachedForm, storeCachedForm } from './public-cache';
 import { formService, handle, startRouting } from './routes';
 import type { FormDefinition } from './service';
 import { acceptSubmission, toPublicForm } from './submit';
@@ -70,9 +71,21 @@ async function openForm(c: C): Promise<FormDefinition> {
 }
 
 export const getPublicForm: Handler<AppEnv> = handle(async (c) => {
+  const siteId = c.get('siteId');
+  const runtime = c.get('runtime');
+  const cacheUrl = publicFormCacheUrl(c.req.url, siteId);
+  const hit = cacheUrl ? await readCachedForm(runtime, cacheUrl) : null;
+  if (hit) return hit;
+
   c.header('Cache-Control', 'no-store');
   const form = await openForm(c);
-  return c.json({ data: toPublicForm(form, challengeConfig(c.env)) });
+  if (cacheUrl) {
+    c.header('Cache-Control', PUBLIC_FORM_CACHE_CONTROL);
+    c.header('Cache-Tag', formsCacheTag(siteId));
+  }
+  const response = c.json({ data: toPublicForm(form, challengeConfig(c.env)) });
+  if (cacheUrl) await storeCachedForm(runtime, siteId, cacheUrl, response.clone());
+  return response;
 });
 
 export const postSubmission: Handler<AppEnv> = handle(async (c) => {

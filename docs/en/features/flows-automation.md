@@ -1,13 +1,13 @@
 ---
-version: 10
-lastUpdated: 2026-12-12T20:29:50.837Z
+version: 11
+lastUpdated: 2026-12-15T21:15:47.077Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: db4d21ffdc5c2f23
+sourceHash: ad116e6fedd80c5d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-12T20:29:50.837Z
-codeVerifiedHash: db4d21ffdc5c2f23
+codeVerified: 2026-12-15T21:15:47.077Z
+codeVerifiedHash: ad116e6fedd80c5d
 codeVerifiedClaims: 16
 contentHash: a3fe5733ba13b42f
 ---
@@ -33,6 +33,7 @@ Flow status: `active` / `inactive` / `draft`. Run status: `pending` / `running` 
 | `webhook` | HTTP POST to the flow's public URL |
 | `event` | Item lifecycle: `item.create` / `item.update` / `item.delete` (collection configured in `triggerOptions`) |
 | `event` (auth) | Auth events: `user.created`, `user.verified`, `user.login`, `user.login_failed`, `session.revoked`, `mfa.enrolled`. Set `authEvent` in `triggerOptions`; the flow then never runs on item changes. The run sees `event.type` and `event.userId` |
+| `event` (form) | Submission of a [form](./forms.md) that is not spam. Set `formSubmission` in `triggerOptions` to a form key, several keys, or `*`; the flow then never runs on item changes. The run sees `event.form.key`, `event.submissionId` and `event.data`, with personal data as `[masked]` |
 | `schedule` | Cron expression — `nextRunAt` is precomputed |
 | `manual` | Admin clicks "Run" in Studio or calls `POST /api/v1/flows/:id/run` |
 

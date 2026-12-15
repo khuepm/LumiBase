@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 90
-lastUpdated: 2026-12-13T18:26:59.559Z
+version: 91
+lastUpdated: 2026-12-15T21:15:40.168Z
 sourceLang: en
 translatedFrom: en
-sourceHash: df08a4bb558b96ca
+sourceHash: 6afd705f7f147382
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T18:35:03.566Z
-codeVerifiedHash: df08a4bb558b96ca
-codeVerifiedClaims: 900
+codeVerified: 2026-12-15T21:15:40.168Z
+codeVerifiedHash: 6afd705f7f147382
+codeVerifiedClaims: 916
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1727,6 +1727,25 @@ Phạm vi site-admin (`requireSiteAdmin`). Được hỗ trợ bởi EmailServic
 | `POST` | `/api/v1/email/test` | Gửi một email thử nghiệm đơn lẻ |
 
 Body `POST /api/v1/email/send`: `{ to[], cc?, replyTo?, variables?, ` và chính xác một trong `templateKey` hoặc `inline: { subject, html?, text? }` `}`. Trả về `502 DELIVERY_FAILED`, `404 NOT_FOUND` (template), hoặc `503 EMAIL_NOT_CONFIGURED` (chế độ suy giảm).
+
+### Biểu mẫu (epic #870)
+
+Hướng dẫn: [features/forms.md](../features/forms.md). `:formId` là id hoặc khoá. Hai route công khai không bao giờ đọc token; các route nhân viên kiểm tra quyền `lumibase_forms` và `lumibase_form_submissions`.
+
+| Method | Path | Auth | Mô tả |
+|--------|------|------|-------|
+| `GET` | `/api/v1/forms/:formId/public` | public | Biểu mẫu như khách truy cập được thấy: field, nội dung và phiên bản đồng ý, lời cảm ơn, bước xác minh. Không có người nhận, thời hạn lưu giữ hay thiết lập spam. Cache được khi `?site=` ghi tên site. `404` với bản nháp, `410 FORM_CLOSED` |
+| `POST` | `/api/v1/forms/:formId/submissions` | public | Gửi câu trả lời: `{ data, consent?, challengeToken?, idempotencyKey?, elapsedMs?, website? }`. `201 { id }`; `422 VALIDATION` với `field` = `data.<name>`; `422 CONSENT_OUTDATED`, `CHALLENGE_FAILED`; `403 ORIGIN_NOT_ALLOWED`; `429 RATE_LIMITED` |
+| `GET` | `/api/v1/forms` | nhân viên | Danh sách biểu mẫu, kèm số câu trả lời theo trạng thái trong `meta.counts` |
+| `POST` | `/api/v1/forms` | nhân viên | Tạo biểu mẫu. `409 KEY_TAKEN`; `422 ENCRYPTION_UNAVAILABLE` khi mở ngay với câu hỏi cá nhân mà chưa cấu hình khoá |
+| `GET` | `/api/v1/forms/:id` | nhân viên | Một biểu mẫu |
+| `PATCH` | `/api/v1/forms/:id` | nhân viên | Sửa biểu mẫu. Nội dung đồng ý đã sửa trở thành phiên bản mới |
+| `DELETE` | `/api/v1/forms/:id` | nhân viên | Xoá biểu mẫu cùng các câu trả lời (có audit) |
+| `GET` | `/api/v1/forms/:id/submissions` | nhân viên | Câu trả lời, mới nhất trước: `?status=&from=&to=&cursor=&limit=`. Dữ liệu cá nhân là `[masked]`; `?reveal=true` cần `read_decrypted` và có audit |
+| `GET` | `/api/v1/forms/:id/submissions/export` | nhân viên | `?format=csv` hoặc `json`, tối đa 10.000 câu trả lời, cùng bộ lọc và cách che (có audit) |
+| `PATCH` | `/api/v1/forms/:id/submissions/:submissionId` | nhân viên | `{ status }`: `received`, `processed` hoặc `spam` |
+| `DELETE` | `/api/v1/forms/:id/submissions/:submissionId` | nhân viên | Xoá một câu trả lời (có audit) |
+| `POST` | `/api/v1/forms/block/install` | site admin | Thêm collection block `form_embed` (idempotent) |
 
 ### Memberships & newsletters (epic #672)
 

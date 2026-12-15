@@ -75,6 +75,7 @@
           "features/chat-agent",
           "features/locale-generator",
           "features/memberships",
+          "features/forms",
           "features/visual-editing",
           "features/personalisation",
           "features/commerce",

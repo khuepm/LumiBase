@@ -1,10 +1,10 @@
 ---
-version: 17
-lastUpdated: 2026-12-13T05:53:28.249Z
+version: 18
+lastUpdated: 2026-12-15T21:15:39.051Z
 sourceLang: vi
-contentHash: 9f108645d24a3b5d
-codeVerified: 2026-12-13T05:53:28.249Z
-codeVerifiedHash: 9f108645d24a3b5d
+contentHash: 599d710e353b3d86
+codeVerified: 2026-12-15T21:15:39.051Z
+codeVerifiedHash: 599d710e353b3d86
 codeVerifiedClaims: 4
 ---
 
@@ -82,6 +82,7 @@ Tài liệu kỹ thuật cho LumiBase — **Content Operating System (Content OS
   - [backend-templates.md](./features/backend-templates.md) — Backend templates: định dạng JSON `lumibase.template@v1` cho một content model hoàn chỉnh kèm seed pack tuỳ chọn; validation, giới hạn và digest canonical.
   - [locale-generator.md](./features/locale-generator.md) — Locale generator: thêm locale trong một bước; bản dịch máy chờ trong hàng đợi review.
   - [memberships.md](./features/memberships.md) — Memberships & newsletters: member theo tier, Portal magic link, segment tự cập nhật, newsletter, email sequence, sending domain có DKIM.
+  - [forms.md](./features/forms.md) — Biểu mẫu: trình dựng, endpoint công khai, chống spam, câu trả lời mã hoá, hộp thư, thành phần cho website.
   - [external-action-tools.md](./features/external-action-tools.md) — Tool của agent có tác động ngoài CMS, được quản trị: rủi ro khai báo, approval chỉ dành cho người, bí mật theo site.
   - [runtime-abstraction.md](./features/runtime-abstraction.md) — Lớp `@lumibase/runtime` cho phép chạy trên Cloudflare và Docker.
   - [flows-automation.md](./features/flows-automation.md) — Flows / Operations engine (workflow automation).

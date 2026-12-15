@@ -4,6 +4,7 @@ import { formCapabilities } from '../modules/forms/capabilities';
 import { AuditLogger } from '../modules/audit/logger';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import { ConfigExportService } from '../services/config-export-service';
+import { purgeCachedForms } from '../modules/forms/public-cache';
 import { ConfigImportService } from '../services/config-import-service';
 import type { ApplyMode } from '../services/config-diff';
 import type { SerializeOptions } from '../services/config-serialize';
@@ -81,6 +82,7 @@ configRouter.post('/import', async (c) => {
     requestId: c.get('requestId') ?? null,
   };
   if (result.valid) {
+    await purgeCachedForms(c.get('runtime'), c.get('siteId'));
     await audit.write({
       ...base,
       event: 'config_applied',

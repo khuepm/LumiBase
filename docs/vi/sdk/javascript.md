@@ -1,13 +1,13 @@
 ---
-version: 10
-lastUpdated: 2026-12-14T16:40:57.165Z
+version: 11
+lastUpdated: 2026-12-15T21:15:47.603Z
 sourceLang: en
 translatedFrom: en
-sourceHash: fc806ab8f1990479
+sourceHash: b4fa7d308fddd18e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T16:40:57.165Z
-codeVerifiedHash: fc806ab8f1990479
+codeVerified: 2026-12-15T21:15:47.603Z
+codeVerifiedHash: b4fa7d308fddd18e
 codeVerifiedClaims: 36
 ---
 
@@ -472,6 +472,17 @@ CMS không đọc lại được một bản nháp chưa lưu. Với lần chạ
 Gửi lại cùng `idempotencyKey` sẽ trả về lần chạy đã lưu mà không gọi provider lần thứ hai. CMS tìm lần chạy chỉ theo site, người gọi và key, không so nội dung. Vì vậy một key giữ nguyên sau khi bản nháp đổi sẽ trả về kết quả review của bản nháp cũ. Hãy dựng key từ content hash và phiên bản profile như ví dụ trên, đừng bao giờ dùng một id cố định. Với lần chạy trên item, cũng đổi key khi `getReview` báo `stale`. Key dài 8–128 ký tự. Lỗi dùng cùng các mã với `decide`, gồm 403 `DECISION_DISABLED`, 504 `DECISION_TIMEOUT` và 429 kèm `retryAfter`, cộng thêm các mã `REVIEW_*`: 409 `REVIEW_STALE`, 422 `REVIEW_FIELD_NOT_ALLOWED`, và 404 `REVIEW_PROFILE_NOT_FOUND` / `REVIEW_RUN_NOT_FOUND`. `decisionErrorCode(err)` trả về `null` khi request bị huỷ, lỗi mạng, hoặc gặp mã mà phiên bản SDK này chưa biết. Khi đó hãy đọc `err.body`. Ví dụ đầy đủ, biên dịch được từ public entry, nằm ở `packages/sdk/examples/draft-review.ts`.
 
 ---
+
+## Biểu mẫu
+
+```ts
+import { formFieldErrors, readForm, submitForm } from '@lumibase/sdk';
+
+const form = await client.request(readForm('contact'));
+const { id } = await client.request(submitForm(form.id, { name: 'Ada' }, { idempotencyKey: crypto.randomUUID() }));
+```
+
+`readForm` và `submitForm` cũng có dưới tên `forms.get` và `forms.submit`. Câu trả lời bị từ chối sẽ reject với `LumiError`: với `422`, `formFieldErrors(error)` cho một thông báo cho mỗi câu hỏi; với `429`, `error.retryAfter` là số giây cần chờ. Còn `mountForm(element, client, 'contact')` dựng trọn biểu mẫu. Hướng dẫn: [Biểu mẫu](../features/forms.md).
 
 ## Change Feed
 

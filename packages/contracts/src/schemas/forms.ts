@@ -285,6 +285,9 @@ export interface PublicForm {
   challenge: { provider: 'turnstile' | 'hcaptcha'; siteKey: string } | null;
 }
 
+/** Block collection that places a form in a page (#925). */
+export const FORM_BLOCK = 'form_embed';
+
 /** Feed event for a stored submission; a consumer must name the form to receive it. */
 export const FORM_SUBMISSION_EVENT = 'form.submission.created';
 export const FORM_EVENT_COLLECTION_PREFIX = 'form:';

@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { Hono, type MiddlewareHandler } from 'hono';
-import { EnvKeyProvider, MemoryCacheProvider, type KeyProvider } from '@lumibase/runtime';
+import { EnvKeyProvider, MemoryCacheProvider, type EdgeCacheProvider, type KeyProvider } from '@lumibase/runtime';
 import { permissions, policies, roles, sites, userPolicies, userSites, users, type Database } from '@lumibase/database';
 import type { AppEnv, AuthPrincipal } from '../../../env';
 import { __resetPermissionProcessCacheForTests } from '../../../services/permission-service';
@@ -56,6 +56,7 @@ export interface AppOptions {
   keys?: KeyProvider;
   env?: Record<string, string>;
   cache?: MemoryCacheProvider;
+  edgeCache?: EdgeCacheProvider;
   rateLimiter?: unknown;
 }
 
@@ -64,7 +65,7 @@ export function context(db: Database, o: AppOptions): MiddlewareHandler<AppEnv> 
   return async (c, next) => {
     c.set('siteId', o.siteId ?? A);
     c.set('db', db);
-    c.set('runtime', { cache, keys: o.keys, rateLimiter: o.rateLimiter } as unknown as AppEnv['Variables']['runtime']);
+    c.set('runtime', { cache, edgeCache: o.edgeCache, keys: o.keys, rateLimiter: o.rateLimiter } as unknown as AppEnv['Variables']['runtime']);
     const userId = o.userId === undefined ? ADMIN : o.userId;
     c.set('auth', (userId ? { type: 'user', userId, email: `${userId}@forms.test`, roles: [], raw: {} } : { type: 'anonymous' }) as AuthPrincipal);
     await next();

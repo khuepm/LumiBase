@@ -1,10 +1,10 @@
 ---
-version: 10
-lastUpdated: 2026-12-12T20:29:50.837Z
+version: 11
+lastUpdated: 2026-12-15T21:15:47.077Z
 sourceLang: vi
-contentHash: db4d21ffdc5c2f23
-codeVerified: 2026-12-12T20:29:50.837Z
-codeVerifiedHash: db4d21ffdc5c2f23
+contentHash: ad116e6fedd80c5d
+codeVerified: 2026-12-15T21:15:47.077Z
+codeVerifiedHash: ad116e6fedd80c5d
 codeVerifiedClaims: 16
 translatedFrom: en
 sourceHash: a3fe5733ba13b42f
@@ -33,6 +33,7 @@ Status flow: `active` / `inactive` / `draft`. Status run: `pending` / `running` 
 | `webhook` | HTTP POST đến URL public của flow |
 | `event` | Item lifecycle: `item.create` / `item.update` / `item.delete` (cấu hình collection trong `triggerOptions`) |
 | `event` (auth) | Sự kiện auth: `user.created`, `user.verified`, `user.login`, `user.login_failed`, `session.revoked`, `mfa.enrolled`. Đặt `authEvent` trong `triggerOptions`; khi đó flow không bao giờ chạy vì thay đổi item. Lượt chạy thấy `event.type` và `event.userId` |
+| `event` (form) | Câu trả lời của một [biểu mẫu](./forms.md), trừ spam. Đặt `formSubmission` trong `triggerOptions` là một khoá biểu mẫu, nhiều khoá, hoặc `*`; khi đó flow không bao giờ chạy theo thay đổi item. Lần chạy thấy `event.form.key`, `event.submissionId` và `event.data`, với dữ liệu cá nhân là `[masked]` |
 | `schedule` | Cron expression — `nextRunAt` được tính sẵn |
 | `manual` | Admin click "Run" trong Studio hoặc gọi `POST /api/v1/flows/:id/run` |
 

@@ -1,11 +1,11 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-11-15T18:17:20.023Z
-contentHash: 6655f6a1e5149cef
-codeVerified: 2026-11-15T18:17:20.023Z
-codeVerifiedHash: 6655f6a1e5149cef
-codeVerifiedClaims: 18
+version: 3
+lastUpdated: 2026-12-15T21:15:47.345Z
+contentHash: 9642742887810206
+codeVerified: 2026-12-15T21:15:47.345Z
+codeVerifiedHash: 9642742887810206
+codeVerifiedClaims: 20
 ---
 
 # Framework adapters: Vue/Nuxt, Svelte/SvelteKit, Astro
@@ -162,6 +162,10 @@ The loader pages through `readItems` (default `pageSize` 100) and stores each fu
 ### Realtime in client scripts
 
 `watchCollection(realtime, collection, handler)` from `@lumibase/astro/client` subscribes from a `<script>`. It cleans up on the returned stop, on `pagehide` and on `astro:before-swap`, because view transitions keep the document. Inside framework islands, use the Vue or Svelte adapter instead.
+
+## Forms
+
+`LumiForm` (Vue), `use:lumiForm` (Svelte) and `<lumi-form>` (Astro, after `defineLumiForm()` from `@lumibase/astro/form`) render a form built in Studio. All three wrap `mountForm` from `@lumibase/sdk`, so a form behaves the same everywhere: it renders in the browser, leaves an empty element on the server, ships no styles and needs no token. Source: `packages/sdk/src/form-element.ts`. Examples for each: [Forms](../features/forms.md).
 
 ## Extension point (visual editing)
 

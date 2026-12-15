@@ -20,6 +20,8 @@ import { z } from 'zod';
 import { FORM_SUBMISSION_STATUSES, FormCreateSchema } from '@lumibase/contracts/schemas';
 import type { AppEnv } from '../../env';
 import { formatSafeError } from '@lumibase/contracts/utils';
+import { requireSiteAdmin } from '../../middleware/site-admin';
+import { SchemaService } from '../../services/schema-service';
 import { runDetached } from '../../lib/detached';
 import { EmailService } from '../../services/email/email-service';
 import { AuditLogger } from '../audit/logger';
@@ -27,6 +29,8 @@ import { formRight, requireSubmissionRight } from './access';
 import { formCapabilities } from './capabilities';
 import { FormError, formErrorResponse } from './errors';
 import { EXPORT_LIMIT, SubmissionInbox, toCsv } from './inbox';
+import { installFormBlock } from './form-block';
+import { purgeCachedForms } from './public-cache';
 import { routeSubmission } from './routing';
 import { FormPatchSchema, FormService, type FormDefinition } from './service';
 
@@ -110,6 +114,17 @@ async function authorised(c: C, svc: FormService, action: 'read' | 'update' | 'd
   return form;
 }
 
+/** Adds the `form_embed` block collection to the site. Changing the data model is an admin's job. */
+formsRouter.post(
+  '/block/install',
+  requireSiteAdmin(),
+  handle(async (c) => {
+    const runtime = c.get('runtime');
+    const data = await installFormBlock(new SchemaService({ db: c.get('db'), siteId: c.get('siteId'), cache: runtime?.cache, queue: runtime?.queue }));
+    return c.json({ data }, data.created ? 201 : 200);
+  }),
+);
+
 formsRouter.get(
   '/:id',
   handle(async (c) => c.json({ data: await authorised(c, await formService(c), 'read') })),
@@ -124,6 +139,7 @@ formsRouter.patch(
     // A row rule also holds for the result: an editor cannot rename a form out of reach.
     if (!(await formRight(c, 'update'))({ ...form, ...patch, id: form.id })) throw new FormError('FORBIDDEN', 403, 'You may not make this change.');
     const updated = await svc.update(form.id, patch);
+    await purgeCachedForms(c.get('runtime'), c.get('siteId'));
     await auditForm(c, 'form_updated', { formId: form.id, key: updated.key, changed: Object.keys(patch) });
     return c.json({ data: updated });
   }),
@@ -135,6 +151,7 @@ formsRouter.delete(
     const svc = await formService(c);
     const form = await authorised(c, svc, 'delete');
     const { submissions } = await svc.remove(form.id);
+    await purgeCachedForms(c.get('runtime'), c.get('siteId'));
     await auditForm(c, 'form_deleted', { formId: form.id, key: form.key, submissions });
     return c.json({ data: null });
   }),
