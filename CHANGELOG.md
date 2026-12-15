@@ -14,6 +14,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   classification it already knows. `/api/v1/forms` manages them, every consent text is kept as a version, and a
   form travels with Config-as-Code (`forms`, matched by key; notification recipients stay on the instance). A
   manifest without `forms` changes no form (#920).
+  Visitors send answers to `POST /api/v1/forms/:formId/submissions`, the only new anonymous write: answers are
+  validated per field, personal data is encrypted before it is stored, and bots meet a honeypot, a minimum fill
+  time, limits per address and per form, and an optional Turnstile or hCaptcha check (#921).
 - **SDK sign-in for apps (`auth()`)**: `createLumiClient({ url, siteId, token: '' }).with(auth())` adds `lumi.auth.register`, `verifyEmail`, `login` (with the second-factor step: `verifyTotp`, `sendEmailOtp`/`verifyEmailOtp`), `refresh`, `logout`, `forgotPassword`/`resetPassword`, `currentUser` and `passwordPolicy`. Sign-in adopts the session on the client, so later calls run as the user and refresh on a 401; each method is also a plain command. The client gains `setSession()`, sends no `Authorization` header while it has no token, and `with()` now keeps every earlier plugin's members in the type. A `401` from a sign-in route (wrong password, wrong code) no longer makes the client refresh and send the request again or call `onUnauthorized`, and a silent refresh that finishes after `setSession()` no longer overwrites the newer session. `auth.logout()` without an argument revokes the refresh token the client holds, now readable as `client.refreshToken`.
 - **`VOYAGE_API_BASE_URL`**: Voyage embeddings and rerank can use a key issued by MongoDB Atlas (`https://ai.mongodb.com/v1`). Only that host and `api.voyageai.com` are accepted, and the Atlas endpoint is its own egress destination (`mongodb-atlas`), so an existing `voyage` transfer grant does not cover it.
 

@@ -135,6 +135,7 @@ import { emailRouter } from './modules/email/routes';
 import { membersRouter } from './modules/members/routes';
 import { portalRouter } from './modules/members/portal-routes';
 import { formsRouter } from './modules/forms/routes';
+import { getPublicForm, postSubmission } from './modules/forms/public-routes';
 import { commentsAdminRouter, portalCommentsRouter } from './modules/comments/routes';
 import { activityPubAdminRouter, activityPubPublicRouter, webfingerRouter } from './modules/activitypub/routes';
 import { memberEmailPublicRouter } from './modules/members/email-public-routes';
@@ -661,6 +662,12 @@ app.route('/.well-known/oauth-protected-resource', protectedResourceRouter);
 // Public keys for verifying session tokens. Instance-level and read from the
 // runtime only: no tenant, no database. 404 until a signing key is configured.
 app.route('/.well-known/jwks.json', jwksRouter);
+
+// Forms (#870), public plane: the two paths a website visitor uses. Exact paths
+// and methods, registered BEFORE the authenticated tree so no session is ever
+// read here; everything else under `/api/v1/forms` needs staff rights.
+app.get('/api/v1/forms/:formId/public', withTenant(), withDb(), withTenantExists(), getPublicForm);
+app.post('/api/v1/forms/:formId/submissions', withTenant(), withDb(), withTenantExists(), postSubmission);
 
 app.route('/api/v1', api);
 

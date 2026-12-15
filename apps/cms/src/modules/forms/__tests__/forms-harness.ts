@@ -5,6 +5,7 @@ import { EnvKeyProvider, MemoryCacheProvider, type KeyProvider } from '@lumibase
 import { permissions, policies, roles, sites, userPolicies, userSites, users, type Database } from '@lumibase/database';
 import type { AppEnv, AuthPrincipal } from '../../../env';
 import { __resetPermissionProcessCacheForTests } from '../../../services/permission-service';
+import { getPublicForm, postSubmission } from '../public-routes';
 import { formsRouter } from '../routes';
 
 /** Shared pieces of the forms DB suites: two sites, an admin, limited staff, an app. */
@@ -55,6 +56,7 @@ export interface AppOptions {
   keys?: KeyProvider;
   env?: Record<string, string>;
   cache?: MemoryCacheProvider;
+  rateLimiter?: unknown;
 }
 
 export function context(db: Database, o: AppOptions): MiddlewareHandler<AppEnv> {
@@ -62,10 +64,24 @@ export function context(db: Database, o: AppOptions): MiddlewareHandler<AppEnv> 
   return async (c, next) => {
     c.set('siteId', o.siteId ?? A);
     c.set('db', db);
-    c.set('runtime', { cache, keys: o.keys } as unknown as AppEnv['Variables']['runtime']);
+    c.set('runtime', { cache, keys: o.keys, rateLimiter: o.rateLimiter } as unknown as AppEnv['Variables']['runtime']);
     const userId = o.userId === undefined ? ADMIN : o.userId;
     c.set('auth', (userId ? { type: 'user', userId, email: `${userId}@forms.test`, roles: [], raw: {} } : { type: 'anonymous' }) as AuthPrincipal);
     await next();
+  };
+}
+
+function caller(app: Hono<AppEnv>, o: AppOptions) {
+  return async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
+    const res = await app.request(
+      `http://localhost/forms${path === '/' ? '' : path}`,
+      { method, headers: { 'content-type': 'application/json', host: 'localhost', ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) },
+      o.env ?? {},
+    );
+    const text = await res.text();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const json = (text.startsWith('{') ? JSON.parse(text) : {}) as { data?: any; meta?: any; errors?: Array<{ code: string; message: string; field?: string }> };
+    return { status: res.status, headers: res.headers, text, json };
   };
 }
 
@@ -73,15 +89,16 @@ export function staffApp(db: Database, o: AppOptions = {}) {
   const app = new Hono<AppEnv>();
   app.use('*', context(db, o));
   app.route('/forms', formsRouter);
-  return async (method: string, path: string, body?: unknown) => {
-    const res = await app.request(
-      `/forms${path === '/' ? '' : path}`,
-      { method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) },
-      o.env ?? {},
-    );
-    const text = await res.text();
-    return { status: res.status, headers: res.headers, text, json: (text.startsWith('{') ? JSON.parse(text) : {}) as { data?: any; meta?: any; errors?: Array<{ code: string; message: string; field?: string }> } }; // eslint-disable-line @typescript-eslint/no-explicit-any
-  };
+  return caller(app, o);
+}
+
+/** The public plane: no principal at all. */
+export function publicApp(db: Database, o: AppOptions = {}) {
+  const app = new Hono<AppEnv>();
+  app.use('*', context(db, { ...o, userId: null }));
+  app.get('/forms/:formId/public', getPublicForm);
+  app.post('/forms/:formId/submissions', postSubmission);
+  return caller(app, o);
 }
 
 export const CONTACT = {

@@ -8496,6 +8496,35 @@ paths:
     get: { tags: [Forms], summary: One form, responses: { '200': { description: OK }, '404': { description: NOT_FOUND } } }
     patch: { tags: [Forms], summary: Update a form; settings are merged key by key, responses: { '200': { description: OK }, '404': { description: NOT_FOUND }, '409': { description: KEY_TAKEN }, '422': { description: The form cannot be opened on this deployment } } }
     delete: { tags: [Forms], summary: Delete a form and its submissions, responses: { '200': { description: OK }, '404': { description: NOT_FOUND } } }
+  /forms/{formId}/public:
+    get:
+      tags: [Forms]
+      summary: An open form as a visitor may see it (public)
+      security: []
+      parameters: [{ $ref: '#/components/parameters/SiteHeader' }, { name: formId, in: path, required: true, description: Form id or key, schema: { type: string } }]
+      responses: { '200': { description: 'Fields, consent text with its version, success message and challenge site key' }, '404': { description: Unknown or draft form }, '410': { description: FORM_CLOSED } }
+  /forms/{formId}/submissions:
+    post:
+      tags: [Forms]
+      summary: Send one submission (public, JSON only)
+      description: Spam is answered exactly like a valid submission. A repeated `idempotencyKey` returns the first submission.
+      security: []
+      parameters: [{ $ref: '#/components/parameters/SiteHeader' }, { name: formId, in: path, required: true, description: Form id or key, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data: { type: object, additionalProperties: true, description: Answers by field name }
+                consent: { type: object, required: [version, accepted], properties: { version: { type: integer }, accepted: { type: boolean } } }
+                website: { type: string, description: Honeypot; leave empty }
+                elapsedMs: { type: number, description: Time between showing the form and sending it }
+                challengeToken: { type: string }
+                idempotencyKey: { type: string, pattern: '^[A-Za-z0-9_-]{8,128}$' }
+      responses: { '201': { description: '{ id }' }, '400': { description: Malformed body }, '403': { description: ORIGIN_NOT_ALLOWED }, '404': { description: Unknown or draft form }, '410': { description: FORM_CLOSED }, '413': { description: PAYLOAD_TOO_LARGE }, '415': { description: UNSUPPORTED_MEDIA_TYPE }, '422': { description: 'VALIDATION per field, CONSENT_REQUIRED, CONSENT_OUTDATED or CHALLENGE_FAILED' }, '429': { description: RATE_LIMITED with Retry-After }, '503': { description: 'ENCRYPTION_UNAVAILABLE, CHALLENGE_UNAVAILABLE or RATE_LIMIT_UNAVAILABLE' } }
   /activitypub/settings:
     parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
     get: { tags: [ActivityPub], summary: 'Fediverse publishing settings (site admin, #724)', responses: { '200': { description: OK } } }
