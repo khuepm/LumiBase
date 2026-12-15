@@ -498,7 +498,7 @@ export interface Variables {
    */
   readDb?: import('./services/read-database').ReadDatabase;
   /** Which connection served this request's item read, and why (#928). Set only with a replica configured. */
-  dbRead?: import('./services/read-routing').DbReadDecision;
+  dbRead?: import('./services/read-database').DbReadDecision;
   /**
    * Memoised system-role db (BYPASSRLS, unscoped). Set by `withSystemDb()` /
    * `systemDbFor(c)` in `middleware/db.ts`; only for system routes and writes

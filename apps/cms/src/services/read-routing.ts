@@ -34,31 +34,13 @@ import { runDetached } from '../lib/detached';
 import { isSiteAdmin } from '../middleware/site-admin';
 import { dbClientOf, readReplicaSql } from '../middleware/db';
 import { dbReadsTotal, dbReplicaLagSeconds, dbReplicaUsable } from '../routes/metrics';
-import type { ReadDatabase } from './read-database';
+import type { DbReadDecision, PrimaryReason, ReadDatabase } from './read-database';
 import { probeReplica, type ProbeSql, type ReplicaStatus } from './replica-probe';
 
 /** Response: "send this back". Request: epoch ms until which to read the primary. */
 export const READ_AFTER_HEADER = 'X-LumiBase-Read-After';
 /** Administrators only: serve this read from the primary. */
 export const READ_PRIMARY_HEADER = 'x-lumibase-read-primary';
-
-export type PrimaryReason =
-  | 'recent_write'
-  | 'override'
-  /** A signed-in client that did not send the header, on a cache without strong reads. */
-  | 'no_marker'
-  | 'marker_unavailable'
-  | 'replica_unknown'
-  | 'replica_unhealthy'
-  /** The replica answered "not found": confirmed on the primary. */
-  | 'not_found'
-  /** The statement failed on the replica and ran again on the primary. */
-  | 'fallback';
-
-export interface DbReadDecision {
-  connection: 'primary' | 'replica';
-  reason: PrimaryReason | 'healthy';
-}
 
 type Ctx = Context<AppEnv>;
 

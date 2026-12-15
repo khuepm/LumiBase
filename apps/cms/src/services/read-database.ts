@@ -19,6 +19,26 @@ export type ReadDatabase = Pick<Database, 'select'> & { readonly [READ_REPLICA]:
 /** What a read-only query needs; both databases satisfy it. */
 export type SelectDatabase = Pick<Database, 'select'>;
 
+// Why a read used the connection it did. Here, not in `read-routing.ts`, because
+// `env.ts` needs the type and must not import the middleware graph.
+export type PrimaryReason =
+  | 'recent_write'
+  | 'override'
+  /** A signed-in client that did not send the header, on a cache without strong reads. */
+  | 'no_marker'
+  | 'marker_unavailable'
+  | 'replica_unknown'
+  | 'replica_unhealthy'
+  /** The replica answered "not found": confirmed on the primary. */
+  | 'not_found'
+  /** The statement failed on the replica and ran again on the primary. */
+  | 'fallback';
+
+export interface DbReadDecision {
+  connection: 'primary' | 'replica';
+  reason: PrimaryReason | 'healthy';
+}
+
 export class ReadReplicaWriteError extends Error {
   readonly code = 'READ_REPLICA_WRITE';
   constructor(member: string) {
