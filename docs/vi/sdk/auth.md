@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 5
-lastUpdated: 2026-12-15T03:55:32.756Z
+version: 6
+lastUpdated: 2026-12-15T06:53:44.993Z
 translatedFrom: en
-sourceHash: e980fb8072bd4c11
+sourceHash: 227d74c062d31bb4
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T03:55:32.756Z
-codeVerifiedHash: e980fb8072bd4c11
+codeVerified: 2026-12-15T06:53:44.993Z
+codeVerifiedHash: 227d74c062d31bb4
 codeVerifiedClaims: 72
 ---
 
@@ -144,7 +144,10 @@ kết thúc mọi phiên kể cả phiên này, nên client đăng xuất tại 
 
 Đăng ký trả lời giống nhau dù địa chỉ đã có tài khoản hay chưa, và người dùng
 chỉ đăng nhập được sau khi xác minh. Đổi mật khẩu đăng xuất mọi phiên, kể cả
-phiên này. `signOut()` bỏ phiên tại chỗ ngay cả khi không liên lạc được server.
+phiên này. `signOut()` bỏ phiên tại chỗ trước, rồi thu hồi
+refresh token mới nhất trong kho lưu trữ dùng chung (kể cả token do tab khác vừa
+xoay), và bỏ cuộc sau 5 giây; bạn vẫn được đăng xuất ngay cả khi không liên lạc
+được server.
 
 ## Phiên: lưu trữ, làm mới, các tab
 

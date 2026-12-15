@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 5
-lastUpdated: 2026-12-15T03:55:32.756Z
-contentHash: e980fb8072bd4c11
-codeVerified: 2026-12-15T03:55:32.756Z
-codeVerifiedHash: e980fb8072bd4c11
+version: 6
+lastUpdated: 2026-12-15T06:53:44.993Z
+contentHash: 227d74c062d31bb4
+codeVerified: 2026-12-15T06:53:44.993Z
+codeVerifiedHash: 227d74c062d31bb4
 codeVerifiedClaims: 72
 ---
 
@@ -142,8 +142,10 @@ client signs out locally.
 
 Sign-up answers the same whether or not the address has an account, and the
 user signs in only after verifying. Changing the password signs out every
-session, this one included. `signOut()` drops the local session even when the
-server cannot be reached.
+session, this one included. `signOut()` drops the local session first, then
+revokes the latest refresh token in shared storage (one another tab rotated to
+counts), giving up after 5 s; it signs you out even when the server cannot be
+reached.
 
 ## Sessions: storage, refresh, tabs
 
