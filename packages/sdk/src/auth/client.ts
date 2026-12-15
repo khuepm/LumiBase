@@ -251,6 +251,8 @@ export function createAuthClient(options: AuthClientOptions) {
   let epoch = 0;
   let refreshing: Promise<Session | null> | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  /** Consecutive failed timer refreshes, for the retry backoff. */
+  let refreshFailures = 0;
   let channel: SyncChannel | null = null;
   let closed = false;
   const listeners = new Set<AuthChangeListener>();
@@ -498,16 +500,26 @@ export function createAuthClient(options: AuthClientOptions) {
     return tracked;
   }
 
-  function schedule() {
+  function schedule(retryAfterMs = 0) {
     if (timer) clearTimeout(timer);
     timer = null;
     if (!autoRefresh || closed || !session || session.expiresAt === null) return;
     // A little jitter so tabs on one timer do not all reach for the lock at once.
     const jitter = Math.floor(Math.random() * 5000);
-    const delay = Math.max(0, session.expiresAt * 1000 - marginMs - serverNow() - jitter);
+    // After a failed refresh (offline, 5xx, 429) wait before the next attempt:
+    // inside the margin the computed delay is 0, which would retry in a tight loop.
+    const delay = Math.max(retryAfterMs, session.expiresAt * 1000 - marginMs - serverNow() - jitter);
     timer = setTimeout(() => {
       timer = null;
-      refreshInternal().catch(() => schedule());
+      refreshInternal().then(
+        () => {
+          refreshFailures = 0;
+        },
+        () => {
+          refreshFailures += 1;
+          schedule(Math.min(1000 * 2 ** refreshFailures, 60_000) + jitter);
+        },
+      );
     }, Math.min(delay, 2_147_000_000));
     (timer as { unref?: () => void }).unref?.();
   }

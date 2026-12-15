@@ -175,6 +175,37 @@ describe("auto refresh timer", () => {
     expect(cms.stats.reuseDetected).toBe(0);
     auth.close();
   });
+
+  it("backs off after a failed refresh instead of retrying in a tight loop", async () => {
+    vi.useFakeTimers();
+    let clock = 1_800_000_000_000;
+    const cms = fakeCms({ now: () => clock });
+    cms.addUser("a@example.test");
+    let down = false;
+    let attempts = 0;
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (down && url.pathname === "/api/v1/auth/refresh") {
+        attempts += 1;
+        return new Response(JSON.stringify({ errors: [{ code: "UNAVAILABLE", message: "down" }] }), { status: 503 });
+      }
+      return cms.fetcher(input, init);
+    }) as typeof fetch;
+    const auth = client(cms, { now: () => clock, autoRefresh: true, fetcher });
+    await auth.signIn.password({ email: "a@example.test", password: "Secret-pass-1" });
+    down = true;
+    // Inside the refresh margin, with the CMS answering 503 (or the device offline).
+    clock += 14 * 60_000 + 30_000;
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    expect(attempts).toBeGreaterThanOrEqual(1);
+    expect(attempts).toBeLessThanOrEqual(20);
+    // The session is kept, and the timer recovers once the CMS answers again.
+    expect(auth.getState().status).toBe("signed_in");
+    down = false;
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(cms.stats.refreshes).toBe(1);
+    auth.close();
+  });
 });
 
 describe("cross-tab", () => {
