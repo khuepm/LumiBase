@@ -36,3 +36,4 @@ export * from './comments';
 export * from './activitypub';
 export * from './upgrades';
 export * from './coedit';
+export * from './forms';

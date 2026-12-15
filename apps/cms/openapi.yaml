@@ -8470,6 +8470,32 @@ paths:
     parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
     get: { tags: [Comments], summary: Comment settings (site admin), responses: { '200': { description: OK } } }
     put: { tags: [Comments], summary: 'Update enabled, access, moderation, collections, blockedTerms, maxLinks, editWindowMinutes, anonymousPerItemHourly, anonymousPerSiteHourly, anonymousPendingCap', responses: { '200': { description: OK } } }
+  /forms:
+    parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+    get: { tags: [Forms], summary: 'Forms the caller may read (right `read` on lumibase_forms, #920)', responses: { '200': { description: 'Forms; meta.counts = submissions per form and status' }, '403': { description: FORBIDDEN } } }
+    post:
+      tags: [Forms]
+      summary: Create a form
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, name]
+              properties:
+                key: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$', description: Stable key; the Config-as-Code identity }
+                name: { type: string, maxLength: 200 }
+                status: { type: string, enum: [draft, active, closed], default: draft }
+                fields: { type: array, maxItems: 100, items: { type: object } }
+                consent: { type: object, nullable: true, description: 'text, url, required; a changed text becomes a new version' }
+                settings: { type: object, description: 'successMessage, redirectUrl, notifyEmails, spamAction, minFillSeconds, retentionDays, requireChallenge, allowedOrigins' }
+      responses: { '201': { description: Created }, '400': { description: Invalid definition }, '409': { description: KEY_TAKEN }, '422': { description: 'FORM_EMPTY, ENCRYPTION_UNAVAILABLE or CHALLENGE_NOT_CONFIGURED when opening the form' } }
+  /forms/{id}:
+    parameters: [{ $ref: '#/components/parameters/SiteHeader' }, { name: id, in: path, required: true, schema: { type: string } }]
+    get: { tags: [Forms], summary: One form, responses: { '200': { description: OK }, '404': { description: NOT_FOUND } } }
+    patch: { tags: [Forms], summary: Update a form; settings are merged key by key, responses: { '200': { description: OK }, '404': { description: NOT_FOUND }, '409': { description: KEY_TAKEN }, '422': { description: The form cannot be opened on this deployment } } }
+    delete: { tags: [Forms], summary: Delete a form and its submissions, responses: { '200': { description: OK }, '404': { description: NOT_FOUND } } }
   /activitypub/settings:
     parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
     get: { tags: [ActivityPub], summary: 'Fediverse publishing settings (site admin, #724)', responses: { '200': { description: OK } } }

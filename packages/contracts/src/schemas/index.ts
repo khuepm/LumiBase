@@ -482,3 +482,4 @@ export {
 } from './dashboard-layout';
 
 export * from './page-layout';
+export * from './forms';

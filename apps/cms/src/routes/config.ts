@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
+import { formCapabilities } from '../modules/forms/capabilities';
 import { AuditLogger } from '../modules/audit/logger';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import { ConfigExportService } from '../services/config-export-service';
@@ -10,11 +11,11 @@ import { environmentLimitsFromEnv, type EnvironmentLimitsEnv } from '../services
 
 /**
  * Code-First Configuration API. Export / diff / apply a site's schema config
- * (collections, fields, relations, settings, webhooks) as a declarative,
+ * (collections, fields, relations, settings, webhooks, forms) as a declarative,
  * version-controllable {@link ConfigManifest}. Admin-only — mirrors the access
  * config router.
  *
- *   GET  /api/v1/config/export?scope=all|schema|settings|webhooks
+ *   GET  /api/v1/config/export?scope=all|schema|settings|webhooks|forms
  *   POST /api/v1/config/import?dryRun=true            → diff only (Phase C)
  *   POST /api/v1/config/import?mode=…&allowDestructive → apply (Phase C)
  */
@@ -24,7 +25,7 @@ export const configRouter = new Hono<AppEnv>();
 configRouter.use('*', requireSiteAdmin());
 
 function parseScope(raw: string | null): SerializeOptions['scope'] {
-  if (raw === 'schema' || raw === 'settings' || raw === 'webhooks' || raw === 'all') {
+  if (raw === 'schema' || raw === 'settings' || raw === 'webhooks' || raw === 'forms' || raw === 'all') {
     return raw;
   }
   return 'all';
@@ -54,6 +55,7 @@ configRouter.post('/import', async (c) => {
     db: c.get('db'),
     siteId: c.get('siteId'),
     cache: c.get('runtime')?.cache,
+    formCapabilities: await formCapabilities(c),
     environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined),
   });
 

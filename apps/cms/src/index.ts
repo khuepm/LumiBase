@@ -134,6 +134,7 @@ import { withMcpAuthChallenge } from './middleware/mcp-oauth';
 import { emailRouter } from './modules/email/routes';
 import { membersRouter } from './modules/members/routes';
 import { portalRouter } from './modules/members/portal-routes';
+import { formsRouter } from './modules/forms/routes';
 import { commentsAdminRouter, portalCommentsRouter } from './modules/comments/routes';
 import { activityPubAdminRouter, activityPubPublicRouter, webfingerRouter } from './modules/activitypub/routes';
 import { memberEmailPublicRouter } from './modules/members/email-public-routes';
@@ -446,6 +447,8 @@ api.route('/members', membersRouter);
 api.route('/portal/comments', portalCommentsRouter);
 api.route('/portal', portalRouter);
 api.route('/comments', commentsAdminRouter);
+// Forms (#870), staff plane: definitions and the submission inbox.
+api.route('/forms', formsRouter);
 api.route('/activitypub', activityPubAdminRouter);
 api.route('/activity', activityRouter);
 api.route('/realtime', realtimeRouter);
