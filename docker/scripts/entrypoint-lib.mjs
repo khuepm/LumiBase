@@ -20,6 +20,7 @@ import { readFileSync } from 'node:fs';
 export const SECRET_FILE_VARS = Object.freeze([
   'DATABASE_URL',
   'DATABASE_SYSTEM_URL',
+  'DATABASE_READ_URL',
   'REDIS_URL',
   'JWT_SECRET',
   'ENCRYPTION_KEY',

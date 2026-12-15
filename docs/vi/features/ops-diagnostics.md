@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-11-15T11:40:22.859Z
+version: 3
+lastUpdated: 2026-12-15T20:20:02.474Z
 translatedFrom: en
-sourceHash: aee788fe9c33d0e2
+sourceHash: 17d260c35c801ce5
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T11:40:22.859Z
-codeVerifiedHash: aee788fe9c33d0e2
+codeVerified: 2026-12-15T20:20:02.474Z
+codeVerifiedHash: 17d260c35c801ce5
 codeVerifiedClaims: 26
 ---
 
@@ -49,7 +49,7 @@ Tất cả đều là `GET`, nhận `Authorization: Bearer $LUMIBASE_OPS_TOKEN`,
 | `/api/v1/ops/errors/:requestId` | Lỗi đã ghi lại cho `requestId` mà client thấy trong body của lỗi 500 hoặc header `x-request-id`. |
 | `/api/v1/ops/sites/:siteId/probe` | Chạy đúng câu lệnh mà `GET /api/v1/site` chạy, trên kết nối mà một request sẽ dùng: dòng có tồn tại không (role system), kết nối của request có thấy nó không, có thấy dưới phạm vi RLS của site không, câu lệnh có lỗi không (đã làm sạch, kèm SQLSTATE), và số thành viên. |
 
-Mỗi finding có `code`, `severity` (`error`, `warn` hoặc `info`), `message`, và thường có `fix`, để agent hành động được mà không cần phân tích văn xuôi. Các code gồm `MIGRATIONS_PENDING`, `SCHEMA_DRIFT`, `RLS_POLICIES_WITHOUT_FLAG`, `ENFORCE_WITHOUT_SYSTEM_CONNECTION`, `SYSTEM_ROLE_CANNOT_BYPASS`, `APP_ROLE_BYPASSES_RLS_UNDER_ENFORCE`, `OPS_ERRORS_TABLE_MISSING`, `SERVICE_UNHEALTHY`, và từ probe là `SITE_NOT_FOUND`, `SITE_QUERY_FAILS` và `SITE_ROW_HIDDEN_BY_RLS`. Các quy tắc RLS giống hệt những gì `apps/cms/src/config/db-rls-startup.ts` kiểm tra khi một tiến trình Docker khởi động. Workers không có bước khởi động tiến trình, nên trên Workers route này là nơi duy nhất kiểm tra chúng.
+Mỗi finding có `code`, `severity` (`error`, `warn` hoặc `info`), `message`, và thường có `fix`, để agent hành động được mà không cần phân tích văn xuôi. Các code gồm `MIGRATIONS_PENDING`, `SCHEMA_DRIFT`, `RLS_POLICIES_WITHOUT_FLAG`, `ENFORCE_WITHOUT_SYSTEM_CONNECTION`, `SYSTEM_ROLE_CANNOT_BYPASS`, `APP_ROLE_BYPASSES_RLS_UNDER_ENFORCE`, `OPS_ERRORS_TABLE_MISSING`, `READ_REPLICA_UNUSABLE`, `SERVICE_UNHEALTHY`, và từ probe là `SITE_NOT_FOUND`, `SITE_QUERY_FAILS` và `SITE_ROW_HIDDEN_BY_RLS`. Các quy tắc RLS giống hệt những gì `apps/cms/src/config/db-rls-startup.ts` kiểm tra khi một tiến trình Docker khởi động. Workers không có bước khởi động tiến trình, nên trên Workers route này là nơi duy nhất kiểm tra chúng.
 
 ```bash
 curl -s -H "Authorization: Bearer $LUMIBASE_OPS_TOKEN" \

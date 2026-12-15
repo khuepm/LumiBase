@@ -33,3 +33,38 @@ describe('PostgresDatabaseProvider system connection (B130)', () => {
     expect((provider.getConnection() as unknown as { end: () => void }).end).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('PostgresDatabaseProvider read replica connection (#927)', () => {
+  beforeEach(() => connect.mockClear());
+
+  it('without DATABASE_READ_URL the read connection is the main pool', async () => {
+    const provider = new PostgresDatabaseProvider('postgresql://app@h/db', 'postgresql://sys@h/db');
+    expect(provider.hasReadConnection()).toBe(false);
+    expect(provider.getReadConnection()).toBe(provider.getConnection());
+    expect(connect).toHaveBeenCalledTimes(1);
+    await provider.close();
+  });
+
+  it('with DATABASE_READ_URL it builds a lazy pool of the configured size and closes it', async () => {
+    const provider = new PostgresDatabaseProvider('postgresql://app@h/db', undefined, {
+      url: 'postgresql://app@replica/db',
+      max: 4,
+    });
+    expect(provider.hasReadConnection()).toBe(true);
+    expect(connect).toHaveBeenCalledTimes(1);
+
+    const read = provider.getReadConnection() as unknown as { end: () => Promise<void> };
+    expect(read).toBe(provider.getReadConnection());
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(connect).toHaveBeenLastCalledWith('postgresql://app@replica/db', expect.objectContaining({ max: 4, connect_timeout: 3 }));
+
+    await provider.close();
+    expect(read.end).toHaveBeenCalledTimes(1);
+  });
+
+  it('never hands the replica to the system path (#930)', () => {
+    const provider = new PostgresDatabaseProvider('postgresql://app@h/db', undefined, { url: 'postgresql://app@replica/db' });
+    expect(provider.getSystemConnection()).toBe(provider.getConnection());
+    expect(provider.getSystemConnection()).not.toBe(provider.getReadConnection());
+  });
+});
