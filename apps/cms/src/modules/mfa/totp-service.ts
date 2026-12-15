@@ -326,6 +326,57 @@ export async function consumeMfaChallengeJti(cache: CacheProvider, jti: string):
   return true;
 }
 
+/**
+ * Second-factor attempts one MFA challenge (one password leg) allows (#1250,
+ * item 10). A wrong code no longer spends the challenge; the fifth wrong one
+ * does. The per-user and per-IP verify rate limits still apply on top.
+ */
+export const MFA_CHALLENGE_MAX_ATTEMPTS = 5;
+
+/**
+ * Take one second-factor attempt of challenge `jti`. `false` once the
+ * challenge was completed or its attempts are used up: the client must sign
+ * in again. Counts atomically (`increment`); a cache that cannot count falls
+ * back to the single-use rule ({@link consumeMfaChallengeJti}).
+ */
+export async function takeMfaChallengeAttempt(
+  cache: CacheProvider,
+  jti: string,
+  maxAttempts: number = MFA_CHALLENGE_MAX_ATTEMPTS,
+): Promise<boolean> {
+  if (await cache.get(challengeConsumedKey(jti))) return false;
+  let attempt: number;
+  try {
+    attempt = await cache.increment(challengeAttemptsKey(jti), 1, { ttl: CHALLENGE_CONSUMED_TTL });
+  } catch {
+    return consumeMfaChallengeJti(cache, jti);
+  }
+  if (attempt > maxAttempts) {
+    await cache.set(challengeConsumedKey(jti), '1', { ttl: CHALLENGE_CONSUMED_TTL });
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Spend challenge `jti` once its second factor verified: exactly one caller
+ * wins, so two right codes sent together open one session, not two. Call it
+ * after the factor is checked and before the session is issued.
+ */
+export async function completeMfaChallenge(cache: CacheProvider, jti: string): Promise<boolean> {
+  let claims: number;
+  try {
+    claims = await cache.increment(challengeClaimKey(jti), 1, { ttl: CHALLENGE_CONSUMED_TTL });
+  } catch {
+    // Counted with get/set when the cache cannot increment: the attempt was
+    // already single-use (`takeMfaChallengeAttempt` fell back the same way).
+    await cache.set(challengeConsumedKey(jti), '1', { ttl: CHALLENGE_CONSUMED_TTL });
+    return true;
+  }
+  await cache.set(challengeConsumedKey(jti), '1', { ttl: CHALLENGE_CONSUMED_TTL });
+  return claims === 1;
+}
+
 export async function verifyStepUpPassword(db: Db, userId: string, password: string): Promise<boolean> {
   const [user] = await db
     .select({ passwordHash: users.passwordHash })
@@ -361,4 +412,12 @@ function pendingSetupKey(userId: string): string {
 
 function challengeConsumedKey(jti: string): string {
   return `mfa-challenge:${jti}`;
+}
+
+function challengeAttemptsKey(jti: string): string {
+  return `mfa-challenge:${jti}:attempts`;
+}
+
+function challengeClaimKey(jti: string): string {
+  return `mfa-challenge:${jti}:claimed`;
 }
