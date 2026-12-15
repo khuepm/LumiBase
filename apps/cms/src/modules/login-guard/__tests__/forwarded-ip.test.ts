@@ -195,3 +195,40 @@ describe('verifySignedForwardedIp', () => {
     expect(await verifySignedForwardedIp({ ...base, url: `${URL_LOGIN}?x=1`, ip, signature })).toEqual({ ok: false, reason: 'bad_signature' });
   });
 });
+
+describe('adversarial forwarding attempts (independent review of #1251)', () => {
+  it('an injected second X-LumiBase-Client-IP (a gateway that appends) fails closed to the peer address', async () => {
+    const app = gatewayApp();
+    const signed = await signedFor(ALICE);
+    const headers = new Headers({ 'content-type': 'application/json' });
+    headers.append(FORWARDED_CLIENT_IP_HEADER, BOB);
+    for (const [k, v] of Object.entries(signed)) headers.append(k, v);
+    await app.request(URL_LOGIN, { method: 'POST', headers, body: '{}' }, configured);
+    // "BOB, ALICE" is not an IP: neither address is taken from the header.
+    expect(failures).toEqual([GATEWAY]);
+  });
+
+  it('a timestamp too far in the future is refused like a stale one', async () => {
+    const app = gatewayApp();
+    await login(app, await signedFor(ALICE, { now: Math.floor(Date.now() / 1000) + 3600 }));
+    expect(failures).toEqual([GATEWAY]);
+  });
+
+  it('a signature for the same path on another host is still that path (the host is not signed), but not for a sibling path', async () => {
+    const app = gatewayApp();
+    await login(app, await signedFor(ALICE, { url: 'http://other-host.test/auth/login' }));
+    await login(app, await signedFor(ALICE, { url: 'http://cms.test/auth/login/' }));
+    await login(app, await signedFor(ALICE, { url: 'http://cms.test/AUTH/login' }));
+    expect(failures).toEqual([ALICE, GATEWAY, GATEWAY]);
+  });
+
+  it('a clone of a registered Request carries no registration (fails closed to the peer address)', async () => {
+    const app = gatewayApp();
+    const original = forwardClientIp(
+      new Request(URL_LOGIN, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }),
+      ALICE,
+    );
+    await app.fetch(new Request(original), {});
+    expect(failures).toEqual([GATEWAY]);
+  });
+});
