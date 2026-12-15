@@ -458,6 +458,24 @@ describe("OIDC: refresh", () => {
     oidc.close();
   });
 
+  it("the auto-refresh timer re-arms when it fires before the due time by the client's clock", async () => {
+    // setImmediate stays real: WebCrypto (ID-token signature, at_hash) settles
+    // on the real event loop, so the fake clock is stepped with real turns between.
+    vi.useFakeTimers({ now: 1_800_000_000_000, toFake: ["setTimeout", "clearTimeout", "Date"] });
+    let lag = 0;
+    const idp = await fakeIdp({ now: () => Date.now() });
+    const oidc = client(idp, { autoRefresh: true, now: () => Date.now() - lag });
+    await oidc.signIn();
+    lag = 10_000;
+    for (let i = 0; i < 480; i++) {
+      await vi.advanceTimersByTimeAsync(5_000);
+      for (let j = 0; j < 5; j++) await new Promise((r) => setImmediate(r));
+    }
+    expect(idp.stats.refreshes).toBeGreaterThanOrEqual(2);
+    expect(idp.stats.reuseDetected).toBe(0);
+    oidc.close();
+  });
+
   it("without a refresh token the session ends with its access token", async () => {
     let clock = 1_800_000_000_000;
     const idp = await fakeIdp({ now: () => clock });

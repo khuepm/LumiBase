@@ -521,6 +521,9 @@ export function createAuthClient(options: AuthClientOptions) {
       refreshInternal().then(
         () => {
           refreshFailures = 0;
+          // A run that found nothing to do (the wall clock disagreed with the
+          // timer's) re-arms itself; a real refresh already did via setState.
+          if (!timer) schedule();
         },
         () => {
           refreshFailures += 1;
