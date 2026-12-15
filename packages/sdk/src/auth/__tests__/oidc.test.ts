@@ -403,6 +403,25 @@ describe("OIDC: refresh", () => {
     expect(idp.liveRefreshTokens()).toEqual([]);
   });
 
+  it("sign-out in a tab that missed a rotation revokes the CURRENT refresh token, not its stale one", async () => {
+    let clock = 1_800_000_000_000;
+    const idp = await fakeIdp({ now: () => clock });
+    const storage = sharedStorage();
+    const storageKey = `lumibase.oidc.tabs-${++seq}`;
+    const a = client(idp, { storage, storageKey, now: () => clock });
+    await a.signIn();
+    const b = client(idp, { storage, storageKey, now: () => clock });
+    await b.ready;
+    clock += 900_000;
+    await a.refreshSession();
+    const rotated = a.getState().session!.refreshToken!;
+    expect(b.getState().session!.refreshToken).not.toBe(rotated);
+    await b.signOut();
+    expect(idp.stats.revoked).toContain(rotated);
+    expect(idp.liveRefreshTokens()).toEqual([]);
+    expect(storage.data.has(storageKey)).toBe(false);
+  });
+
   it("a refreshed ID token for another user is refused", async () => {
     let clock = 1_800_000_000_000;
     const idp = await fakeIdp({ now: () => clock });

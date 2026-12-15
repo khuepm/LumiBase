@@ -1129,15 +1129,26 @@ export function createOidcClient(options: OidcClientOptions) {
     async signOut(input: OidcSignOutOptions = {}): Promise<{ url: string | null }> {
       await ready;
       if (refreshing) await refreshing.catch(() => null);
-      const current = session;
       let m: OidcProviderMetadata | null = null;
       try {
         m = await discover();
       } catch {
         m = null;
       }
-      if (m && current?.refreshToken && input.revoke !== false) await revoke(m, current.refreshToken, "refresh_token");
-      await drop();
+      // Under the refresh lock, and after a storage re-read: another tab may
+      // have rotated the refresh token without this one hearing of it (no
+      // broadcast, no Web Locks). Revoking the stale token would leave the
+      // current one alive at the provider after the user signed out.
+      const current = await lock(`lumibase-oidc-refresh:${storageKey}`, async () => {
+        const stored = await readStored();
+        if (stored && session && stored.session.claims.sub === session.claims.sub && !sameSession(stored.session, session)) {
+          adoptExternal(stored, "TOKEN_REFRESHED");
+        }
+        const latest = session;
+        if (m && latest?.refreshToken && input.revoke !== false) await revoke(m, latest.refreshToken, "refresh_token");
+        await drop();
+        return latest;
+      });
       if (!m || !current || input.endProviderSession === false || !m.end_session_endpoint) return { url: null };
       const postLogout = input.postLogoutRedirectUri ?? options.postLogoutRedirectUri;
       const url = withQuery(m.end_session_endpoint, {
