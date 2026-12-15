@@ -90,6 +90,10 @@ function SyncDetail({ siteId, pipelineId }: { siteId: string; pipelineId: string
   const remove = useMutation({
     mutationFn: onThisSite(() => deletePipeline(pipelineId)),
     onSuccess: () => {
+      // The list shows its cached rows until the refresh answers.
+      queryClient.setQueryData<PipelineSummary[]>(dataSyncKeys.list(siteId), (rows) =>
+        rows?.filter((row) => row.id !== pipelineId),
+      );
       void queryClient.invalidateQueries({ queryKey: dataSyncKeys.list(siteId) });
       void navigate({ to: '/settings/data-sync' });
     },

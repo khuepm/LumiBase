@@ -253,6 +253,21 @@ describe('detail', () => {
     expect(await screen.findByRole('link', { name: 'Set up data sync' })).toBeInTheDocument();
   });
 
+  it('does not list a deleted sync while the list is being refreshed', async () => {
+    state.respond = () => ({ pipelines: [sync(), sync({ id: 'p2', pipelineName: 'Refunds' })] });
+    renderAt('/settings/data-sync');
+    const link = await screen.findByRole('link', { name: 'Orders' }, slow);
+    state.respond = () => sync();
+    fireEvent.click(link);
+    await screen.findByRole('button', { name: 'Delete' }, slow);
+    press('Delete');
+    // The refresh never answers, as with a slow or failing server.
+    state.respond = ({ method }) => (method === 'DELETE' ? { deleted: true } : new Promise(() => {}));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete sync' }));
+    expect(await screen.findByRole('link', { name: 'Refunds' }, slow)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Orders' })).not.toBeInTheDocument();
+  });
+
   it('reports a sync of another site as not found', async () => {
     state.respond = () => { throw apiError(404, 'PIPELINE_NOT_FOUND'); };
     renderAt('/settings/data-sync/p1');
