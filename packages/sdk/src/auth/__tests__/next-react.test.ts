@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { NextRequest } from "next/server";
 
-import { createAuthMiddleware, createServerAuthClient, getUser, DEFAULT_SESSION_COOKIE, type CookieStoreLike } from "../../next";
+import { createAuthMiddleware, createServerAuthClient, getUser, safeNextPath, DEFAULT_SESSION_COOKIE, type CookieStoreLike } from "../../next";
 import { AuthProvider, useAuth } from "../../react";
 import { createAuthClient } from "../client";
 import { bytesToBase64Url } from "../encoding";
@@ -179,6 +179,32 @@ describe("@lumibase/sdk/next", () => {
     });
     await auth.signOut();
     await expect(getUser({ url: BASE, siteId: SITE, cookies: jar, fetcher: cms.fetcher })).resolves.toBeNull();
+  });
+});
+
+describe("safeNextPath", () => {
+  it("keeps same-app paths", () => {
+    expect(safeNextPath("/account?tab=keys#top")).toBe("/account?tab=keys#top");
+    expect(safeNextPath("/")).toBe("/");
+  });
+
+  it("refuses anything that leaves the app (open redirect)", () => {
+    for (const hostile of [
+      "https://evil.example/",
+      "//evil.example/path",
+      "/\\evil.example",
+      "\\evil.example",
+      "/\t/evil.example",
+      "javascript:alert(1)",
+      "account",
+      "",
+      null,
+      undefined,
+      new File([], "x"),
+    ]) {
+      expect(safeNextPath(hostile as never)).toBe("/");
+    }
+    expect(safeNextPath("https://evil.example/", "/account")).toBe("/account");
   });
 });
 

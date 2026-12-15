@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 1
-lastUpdated: 2026-12-15T01:18:50.052Z
+version: 2
+lastUpdated: 2026-12-15T01:47:28.524Z
 translatedFrom: en
-sourceHash: 9846083ababdb2a5
+sourceHash: bfc204c4ba6b0d89
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T01:18:50.052Z
-codeVerifiedHash: 9846083ababdb2a5
+codeVerified: 2026-12-15T01:47:28.524Z
+codeVerifiedHash: bfc204c4ba6b0d89
 codeVerifiedClaims: 70
 ---
 
@@ -24,7 +24,7 @@ codeVerifiedClaims: 70
 | `@lumibase/sdk` (hoặc `@lumibase/sdk/auth`) | `createAuthClient`, các storage adapter, `AuthError`, `verifyAccessToken` | trình duyệt, Node ≥ 18, Workers, Edge, Deno, Bun |
 | `@lumibase/sdk/server` | chỉ `verifyAccessToken`, `JwksCache` | mọi nơi có WebCrypto |
 | `@lumibase/sdk/react` | `AuthProvider`, `useAuth`, `useSession`, `useUser` | React ≥ 18 (peer tùy chọn) |
-| `@lumibase/sdk/next` | `createAuthMiddleware`, `createServerAuthClient`, `getUser` | Next.js ≥ 14 App Router (peer tùy chọn) |
+| `@lumibase/sdk/next` | `createAuthMiddleware`, `createServerAuthClient`, `getUser`, `safeNextPath` | Next.js ≥ 14 App Router (peer tùy chọn) |
 
 Phần lõi không có dependency nào; React và Next.js chỉ được nạp qua subpath
 riêng của chúng. Mã nguồn: `packages/sdk/src/auth/client.ts`,
@@ -192,7 +192,7 @@ client (`NETWORK_ERROR`, `NO_SESSION`, `WEBAUTHN_UNSUPPORTED`,
 ## Bắt đầu nhanh: Next.js
 
 Phiên nằm trong một cookie httpOnly trên domain của ứng dụng; JavaScript phía
-client không bao giờ thấy refresh token. Khoảng 25 dòng mã tích hợp cho đăng
+client không bao giờ thấy refresh token. Khoảng 30 dòng mã tích hợp cho đăng
 nhập bằng mật khẩu (ví dụ đầy đủ, được biên dịch trong CI, nằm ở
 `packages/sdk/examples/nextjs-password/`):
 
@@ -211,16 +211,20 @@ export const config = { matcher: ['/((?!_next/|favicon.ico).*)'] }
 'use server'
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
-import { createServerAuthClient } from '@lumibase/sdk/next'
+import { createServerAuthClient, safeNextPath } from '@lumibase/sdk/next'
 
 export async function signIn(form: FormData) {
-  const auth = createServerAuthClient({ url: process.env.LUMIBASE_URL!, siteId: process.env.LUMIBASE_SITE_ID!, cookies: await cookies() })
+  const jar = await cookies()
+  const auth = createServerAuthClient({ url: process.env.LUMIBASE_URL!, siteId: process.env.LUMIBASE_SITE_ID!, cookies: jar })
   const result = await auth.signIn
     .password({ email: String(form.get('email')), password: String(form.get('password')) })
     .catch(() => null)
   if (!result) redirect('/sign-in?error=credentials')
-  if (result.status === 'mfa_required') redirect(`/sign-in/mfa?challenge=${result.challenge.challengeToken}`)
-  redirect(String(form.get('next') || '/account'))
+  if (result.status === 'mfa_required') {
+    jar.set('lumibase-mfa', result.challenge.challengeToken, { httpOnly: true, secure: true, sameSite: 'lax', path: '/sign-in', maxAge: result.challenge.expiresIn })
+    redirect('/sign-in/mfa')
+  }
+  redirect(safeNextPath(form.get('next'), '/account'))
 }
 ```
 
@@ -237,6 +241,11 @@ export default async function Account() {
   request hiện tại, để server component trong cùng request thấy được nó. Các
   request song song mang cùng refresh token dùng chung một lần làm mới — trong
   phạm vi một instance server. Hãy giới hạn `matcher` vào request trang.
+- `next` đến từ query string, nên chỉ redirect qua
+  `safeNextPath(next, fallback)`: hàm này giữ lại đường dẫn trong app của bạn
+  và từ chối URL tuyệt đối hoặc protocol-relative (nếu không sẽ thành open
+  redirect). MFA challenge được giữ trong một cookie httpOnly ngắn hạn, không
+  nằm trong URL.
 - `getUser` không bao giờ làm mới (server component không ghi được cookie).
   Không có `verify` thì nó hỏi CMS (`GET /api/v1/auth/me`); có
   `verify: { issuer, audience, jwksUrl }` thì nó kiểm tra token tại chỗ.

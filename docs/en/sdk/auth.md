@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 1
-lastUpdated: 2026-12-15T01:18:50.052Z
-contentHash: 9846083ababdb2a5
-codeVerified: 2026-12-15T01:18:50.052Z
-codeVerifiedHash: 9846083ababdb2a5
+version: 2
+lastUpdated: 2026-12-15T01:47:28.524Z
+contentHash: bfc204c4ba6b0d89
+codeVerified: 2026-12-15T01:47:28.524Z
+codeVerifiedHash: bfc204c4ba6b0d89
 codeVerifiedClaims: 70
 ---
 
@@ -21,7 +21,7 @@ codeVerifiedClaims: 70
 | `@lumibase/sdk` (or `@lumibase/sdk/auth`) | `createAuthClient`, storage adapters, `AuthError`, `verifyAccessToken` | browser, Node ≥ 18, Workers, Edge, Deno, Bun |
 | `@lumibase/sdk/server` | `verifyAccessToken`, `JwksCache` only | anywhere with WebCrypto |
 | `@lumibase/sdk/react` | `AuthProvider`, `useAuth`, `useSession`, `useUser` | React ≥ 18 (optional peer) |
-| `@lumibase/sdk/next` | `createAuthMiddleware`, `createServerAuthClient`, `getUser` | Next.js ≥ 14 App Router (optional peer) |
+| `@lumibase/sdk/next` | `createAuthMiddleware`, `createServerAuthClient`, `getUser`, `safeNextPath` | Next.js ≥ 14 App Router (optional peer) |
 
 The core has no dependencies; React and Next.js are only loaded through their
 own subpaths. Source: `packages/sdk/src/auth/client.ts`,
@@ -190,7 +190,7 @@ one of the client's own (`NETWORK_ERROR`, `NO_SESSION`,
 ## Quickstart: Next.js
 
 The session lives in one httpOnly cookie on your app's domain; client
-JavaScript never sees the refresh token. About 25 lines of integration code
+JavaScript never sees the refresh token. About 30 lines of integration code
 for password sign-in (the full example, which compiles in CI, is
 `packages/sdk/examples/nextjs-password/`):
 
@@ -209,16 +209,20 @@ export const config = { matcher: ['/((?!_next/|favicon.ico).*)'] }
 'use server'
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
-import { createServerAuthClient } from '@lumibase/sdk/next'
+import { createServerAuthClient, safeNextPath } from '@lumibase/sdk/next'
 
 export async function signIn(form: FormData) {
-  const auth = createServerAuthClient({ url: process.env.LUMIBASE_URL!, siteId: process.env.LUMIBASE_SITE_ID!, cookies: await cookies() })
+  const jar = await cookies()
+  const auth = createServerAuthClient({ url: process.env.LUMIBASE_URL!, siteId: process.env.LUMIBASE_SITE_ID!, cookies: jar })
   const result = await auth.signIn
     .password({ email: String(form.get('email')), password: String(form.get('password')) })
     .catch(() => null)
   if (!result) redirect('/sign-in?error=credentials')
-  if (result.status === 'mfa_required') redirect(`/sign-in/mfa?challenge=${result.challenge.challengeToken}`)
-  redirect(String(form.get('next') || '/account'))
+  if (result.status === 'mfa_required') {
+    jar.set('lumibase-mfa', result.challenge.challengeToken, { httpOnly: true, secure: true, sameSite: 'lax', path: '/sign-in', maxAge: result.challenge.expiresIn })
+    redirect('/sign-in/mfa')
+  }
+  redirect(safeNextPath(form.get('next'), '/account'))
 }
 ```
 
@@ -235,6 +239,10 @@ export default async function Account() {
   both the response and the current request, so server components in the same
   request see it. Parallel requests carrying the same refresh token share one
   refresh — per server instance. Keep the `matcher` to page requests.
+- `next` comes from the query string, so redirect only through
+  `safeNextPath(next, fallback)`: it keeps paths on your app and refuses
+  absolute and protocol-relative URLs (an open redirect otherwise). The MFA
+  challenge goes in a short-lived httpOnly cookie, not in the URL.
 - `getUser` never refreshes (server components cannot write cookies). Without
   `verify` it asks the CMS (`GET /api/v1/auth/me`); with
   `verify: { issuer, audience, jwksUrl }` it checks the token locally.

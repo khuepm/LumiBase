@@ -262,6 +262,25 @@ export function createAuthMiddleware(options: AuthMiddlewareOptions) {
   };
 }
 
+/**
+ * The `?next=` path the middleware adds to the sign-in URL, safe to redirect
+ * to after sign-in: a path on this app, or `fallback`. Refuses absolute and
+ * protocol-relative URLs (`https://…`, `//…`, `/\\…`), so a crafted sign-in
+ * link cannot send the user to another site (open redirect).
+ *
+ * `redirect(safeNextPath(form.get("next"), "/account"))`
+ */
+export function safeNextPath(value: unknown, fallback = "/"): string {
+  if (typeof value !== "string" || !value.startsWith("/") || /[\\\u0000-\u001f]/.test(value)) return fallback;
+  try {
+    const base = "http://next.invalid";
+    const url = new URL(value, base);
+    return url.origin === base ? url.pathname + url.search + url.hash : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 // ── server components ──
 
 export interface ServerUser {
