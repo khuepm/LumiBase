@@ -1,10 +1,10 @@
 ---
 title: Tài liệu tham khảo SDK
-version: 2
-lastUpdated: 2026-09-21T05:45:14.986Z
+version: 3
+lastUpdated: 2026-12-15T01:18:50.634Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 8a51c4697f0696d0
+sourceHash: ecee00755807b91a
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -42,4 +42,5 @@ trong Getting Started.
 ## Hướng dẫn
 
 - [JavaScript SDK](./javascript.md) — tham khảo đầy đủ API client kèm ví dụ
+- [Xác thực người dùng cuối](./auth.md) — đăng nhập, MFA, phiên, helper cho React và Next.js, xác minh token phía server
 - [TypeGen](./typegen.md) — sinh kiểu TypeScript từ schema đang chạy của bạn
