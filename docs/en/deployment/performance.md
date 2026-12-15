@@ -1,11 +1,11 @@
 ---
-version: 1
-lastUpdated: 2026-08-02T19:04:04.473Z
+version: 2
+lastUpdated: 2026-12-15T20:03:24.420Z
 sourceLang: en
-contentHash: b0bd87080db91fc0
-codeVerified: 2026-08-02T19:04:04.473Z
-codeVerifiedHash: b0bd87080db91fc0
-codeVerifiedClaims: 6
+contentHash: e1df7156978edce6
+codeVerified: 2026-12-15T20:03:24.420Z
+codeVerifiedHash: e1df7156978edce6
+codeVerifiedClaims: 8
 ---
 
 # Performance tuning — operator guide
@@ -104,3 +104,28 @@ Look for `Index Scan` using your expression index, not `Seq Scan` on the partiti
 | `LUMIBASE_FLOW_SYNC_TIMEOUT` | `30000` | Sync flow run ceiling (ms) when no queue worker |
 
 See `docs/en/deployment/environment-variables.md` for the full list.
+
+## Distance to the database (read replica benchmark)
+
+An authenticated item read is not cached, so its latency follows the distance between the CMS and PostgreSQL. `apps/cms/scripts/bench-read-replica.ts` measures it for an item list (25 rows with a total) and a single item, plus the latency of an update.
+
+```bash
+docker compose -f docker/docker-compose.replica.yml up -d --wait
+DATABASE_URL=postgresql://lumibase:lumibase@localhost:55872/lumibase \
+  pnpm -F @lumibase/cms exec tsx scripts/bench-read-replica.ts
+```
+
+**These numbers are simulated.** The CMS and both databases run on one machine, and a TCP proxy adds a fixed round-trip time. They show how many round trips a request pays for, not what a user in another region sees. To measure a real deployment, run the same script from the region in question with `BENCH_BASE_URL`, `BENCH_TOKEN`, `BENCH_SITE` and `BENCH_COLLECTION` set.
+
+Baseline, before any read replica support (2026-12-16, Apple M3, Node 24, PostgreSQL 16, 2,000 items per site, 300 requests per read scenario at concurrency 8, updates one at a time):
+
+| Added round-trip time | Scenario | p50 (ms) | p95 (ms) | p99 (ms) |
+|---|---|---|---|---|
+| 2 ms | list | 119.2 | 241.6 | 268.3 |
+| 2 ms | get | 63.2 | 104.9 | 119.1 |
+| 2 ms | update | 222.6 | 355.7 | 433.4 |
+| 80 ms | list | 600.5 | 737.4 | 956.3 |
+| 80 ms | get | 428.8 | 528.5 | 712.0 |
+| 80 ms | update | 2739.8 | 3724.3 | 7055.1 |
+
+With 80 ms of distance, a list costs about six sequential round trips and a single item about five. Most of them are authentication and access checks, not content queries.
