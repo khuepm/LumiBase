@@ -1,10 +1,10 @@
 ---
-version: 18
-lastUpdated: 2026-12-17T06:41:30.877Z
+version: 19
+lastUpdated: 2026-12-17T06:42:33.453Z
 sourceLang: en
-contentHash: d39b5a924cb8af42
-codeVerified: 2026-12-17T06:41:30.877Z
-codeVerifiedHash: d39b5a924cb8af42
+contentHash: f9f0b97b02dde31d
+codeVerified: 2026-12-17T06:42:33.453Z
+codeVerifiedHash: f9f0b97b02dde31d
 codeVerifiedClaims: 134
 ---
 
@@ -483,7 +483,9 @@ session usable for the next attempt. A refresh runs `beforeTokenIssue` only, not
 Claims must be plain JSON and at most 2,048 bytes serialized. The names in
 `RESERVED_TOKEN_CLAIMS` — the registered JWT claims, every claim the CMS signs
 itself, and every claim a guard reads as proof of a factor or an identity — are
-dropped and logged; they can never be overwritten. The realtime `channels` claim
+dropped and logged; they can never be overwritten. `act` and `may_act` (RFC
+8693 impersonation) are reserved too: a hook is not told which session it
+renews, so an `act` added at sign-in would be lost on `/auth/refresh`. The realtime `channels` claim
 is not reserved: a hook that sets it decides which channels a frontend user may
 join.
 
@@ -983,7 +985,7 @@ reads the client IP.
 ### Acting as a user (impersonation)
 
 Core mints no impersonation token. A host that lets support staff act as an end
-user mints one itself, through an auth hook or a trusted external issuer, with
+user mints one itself, through a trusted external issuer, with
 an RFC 8693 `act` claim naming the real actor. Such a token works like the
 account's own, except that the self-service routes that change what only the
 owner may change answer `403 IMPERSONATION_FORBIDDEN`, with the refused

@@ -1,13 +1,13 @@
 ---
-version: 18
-lastUpdated: 2026-12-17T06:41:30.877Z
+version: 19
+lastUpdated: 2026-12-17T06:42:33.453Z
 sourceLang: en
 translatedFrom: en
-sourceHash: d39b5a924cb8af42
+sourceHash: f9f0b97b02dde31d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T06:41:30.877Z
-codeVerifiedHash: d39b5a924cb8af42
+codeVerified: 2026-12-17T06:42:33.453Z
+codeVerifiedHash: f9f0b97b02dde31d
 codeVerifiedClaims: 134
 ---
 
@@ -483,7 +483,9 @@ không chạy `beforeSignIn`: muốn chặn một tài khoản đã có phiên, 
 Claim phải là JSON thuần và tối đa 2.048 byte sau khi tuần tự hoá. Các tên trong
 `RESERVED_TOKEN_CLAIMS` — những claim JWT đã đăng ký, mọi claim CMS tự ký, và mọi
 claim mà một guard đọc như bằng chứng về yếu tố xác thực hay danh tính — bị bỏ và
-ghi log; không bao giờ ghi đè được chúng. Claim `channels` của realtime không nằm
+ghi log; không bao giờ ghi đè được chúng. `act` và `may_act` (impersonation
+RFC 8693) cũng bị giữ lại: hook không được biết nó gia hạn session nào, nên
+`act` thêm lúc đăng nhập sẽ mất ở `/auth/refresh`. Claim `channels` của realtime không nằm
 trong danh sách: hook nào đặt nó thì quyết định người dùng frontend được vào kênh
 nào.
 
@@ -978,8 +980,8 @@ client IP.
 ### Hành động thay người dùng (impersonation)
 
 Core không phát hành token impersonation. Host cho nhân viên hỗ trợ hành động
-thay một người dùng cuối tự phát hành token đó, qua auth hook hoặc một external
-issuer tin cậy, với claim `act` (RFC 8693) nêu tên người thực sự hành động. Token
+thay một người dùng cuối tự phát hành token đó, qua một external issuer tin
+cậy, với claim `act` (RFC 8693) nêu tên người thực sự hành động. Token
 như vậy dùng được như token của chính tài khoản, trừ các route tự phục vụ thay
 đổi những gì chỉ chủ tài khoản được đổi: chúng trả `403 IMPERSONATION_FORBIDDEN`,
 kèm `action` bị từ chối, trước khi handler chạy:

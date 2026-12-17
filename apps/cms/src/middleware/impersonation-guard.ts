@@ -2,7 +2,7 @@
  * Impersonation guard (#1250, item 24).
  *
  * A host that wraps the CMS can let support staff act AS an end user: it mints
- * (through an auth hook or a trusted external issuer) an access token for the
+ * (through a trusted external issuer) an access token for the
  * account that carries an RFC 8693 `act` claim naming the real actor. Such a
  * token may read and use the account, but never change what only its owner may
  * change: the password, second factors, linked identities, sessions, consents,
@@ -11,7 +11,9 @@
  * handler runs.
  *
  * Any `act` claim that is not `null` counts, whatever its shape: an odd value
- * fails closed. Core itself never mints `act`.
+ * fails closed. Core itself never mints `act`, and an auth hook cannot add it
+ * (`RESERVED_TOKEN_CLAIMS`): the hook is not told which session it renews, so
+ * a refreshed token would lose it.
  *
  * Email change is on the issue's list too; core has no self-service route for
  * it today. A route added for it belongs in {@link IMPERSONATION_REFUSED_ROUTES}.
