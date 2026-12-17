@@ -177,10 +177,13 @@ scimRouter.use("*", async (c, next) => {
         await db.insert(activity).values({
           siteId: token.siteId,
           action,
-          userId: "scim",
+          // `user_id` references an account; "scim" there failed the foreign
+          // key, so no SCIM write was ever audited. The token is the actor.
+          userId: null,
           collection: "scim",
           itemId: path.split("/").pop() || null,
           payload: {
+            actor: "scim",
             method,
             path,
             tokenLabel: token.label,

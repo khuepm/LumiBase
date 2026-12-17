@@ -117,6 +117,17 @@ describe.skipIf(!hasDbIntegrationUrl)('SCIM /Users — suspension source — DB 
     expect((await state(id)).status).toBe('suspended');
   });
 
+  it('every SCIM user write is audited (the actor is the token, not an account)', async () => {
+    const id = await member('audited');
+    await patchActive(id, false);
+    const rows = await db
+      .select({ userId: activity.userId, payload: activity.payload })
+      .from(activity)
+      .where(and(eq(activity.siteId, SITE), eq(activity.action, 'scim.user.patch'), eq(activity.itemId, id)));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ userId: null, payload: { actor: 'scim', tokenLabel: 'scimsrc' } });
+  });
+
   it('deactivating an account already suspended by an administrator keeps the first source', async () => {
     const id = await member('keep', { status: 'suspended', suspendedBy: 'admin' });
     await patchActive(id, false);
