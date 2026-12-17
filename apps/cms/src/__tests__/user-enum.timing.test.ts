@@ -538,6 +538,11 @@ function freshStandardPolicy(): LockoutPolicy {
   return {
     ...STANDARD_LOCKOUT_POLICY,
     notifyChannels: [...STANDARD_LOCKOUT_POLICY.notifyChannels],
+    // The failed-login stall (500 ms in the Standard preset) is a fixed sleep
+    // added to both INVALID_CREDENTIALS branches, so it cannot hide or cause a
+    // delta; it only made ~1,100 failed logins outlast the 600 s budget
+    // (≥ 550 s of sleeping alone). `login-stall.test.ts` covers the stall.
+    loginStallMs: 0,
   };
 }
 
