@@ -10,6 +10,21 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **Identity service (`@lumibase/cms/identity`)**, a versioned facade (`IDENTITY_SERVICE_VERSION = 1`) for code
+  that wraps the CMS: create, read, update and detach a site's identity pool; provision end users of that pool
+  with or without a password, disable, enable, sign out everywhere, delete (soft) and hard-delete them; look them up by id or email.
+  Every call is confined to the request's site and reuses core's existing checks, sessions, audit entries and auth
+  events — no new auth behaviour. Nothing changes for a stock build. See
+  `docs/en/architecture/platform-extension-points.md` → Identity service (#1241).
+- **Trusted client-IP forwarding** for a login page or identity gateway in front of the end-user auth API: in
+  process with `forwardClientIp(request, ip)` (`@lumibase/cms/identity`), or remotely with `X-LumiBase-Client-IP`
+  signed by `X-LumiBase-Client-IP-Signature` (HMAC-SHA256 with the new optional `LUMIBASE_CLIENT_IP_FORWARDING_SECRET`,
+  bound to method and path, 60 s). Every per-IP brake then keys on the end user, so one visitor behind the gateway
+  cannot block the others. From any other caller the headers are ignored (#1250).
+- **Identity service v2** (`IDENTITY_SERVICE_VERSION = 2`): `users.setInitialPassword(userId, { password, origin:
+  'migration' })` gives an account its first password by compare-and-set and never overwrites one
+  (`PASSWORD_ALREADY_SET`); `users.provision` is idempotent on `externalId` (`EXTERNAL_ID_TAKEN` for a conflicting
+  email); the account view carries `externalId` (#1250).
 - **Entitlement checks for count dimensions (#1113).** With an entitlement resolver registered, the CMS asks it before creating a site (`sites`), adding an organization member (`seats`), adding a hostname (`hostnames`), accepting an upload (`storage.bytes`, TUS creation and presigned registration) and starting an agent run (`agent.runs`), passing what the organization holds as `current`. The count and the write run under one per-organization, per-dimension advisory lock, so two concurrent creations at `limit - 1` cannot both succeed. A refusal is `403 LIMIT_EXCEEDED` with `dimension`, `limit`, `current` and the resolver's optional `upgradeUrl`, the same on REST and on MCP tool results (GraphQL has no entry point for these); a resolver warning is relayed in `X-Lumi-Entitlement-Warning`. With nothing registered nothing is counted, locked or asked. See [Platform extension points](docs/en/architecture/platform-extension-points.md#count-dimensions). No migration.
 - **SDK sign-in for apps (`auth()`)**: `createLumiClient({ url, siteId, token: '' }).with(auth())` adds `lumi.auth.register`, `verifyEmail`, `login` (with the second-factor step: `verifyTotp`, `sendEmailOtp`/`verifyEmailOtp`), `refresh`, `logout`, `forgotPassword`/`resetPassword`, `currentUser` and `passwordPolicy`. Sign-in adopts the session on the client, so later calls run as the user and refresh on a 401; each method is also a plain command. The client gains `setSession()`, sends no `Authorization` header while it has no token, and `with()` now keeps every earlier plugin's members in the type. A `401` from a sign-in route (wrong password, wrong code) no longer makes the client refresh and send the request again or call `onUnauthorized`, and a silent refresh that finishes after `setSession()` no longer overwrites the newer session. `auth.logout()` without an argument revokes the refresh token the client holds, now readable as `client.refreshToken`.
 - **`VOYAGE_API_BASE_URL`**: Voyage embeddings and rerank can use a key issued by MongoDB Atlas (`https://ai.mongodb.com/v1`). Only that host and `api.voyageai.com` are accepted, and the Atlas endpoint is its own egress destination (`mongodb-atlas`), so an existing `voyage` transfer grant does not cover it.
@@ -34,6 +49,11 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   Evidence for ADR-016 R06 only — MongoDB is not a production datastore.
 
 ### Changed
+- **Sign-in answers for end users of a site's own identity pool** (#1250): a locked account is answered exactly like a
+  wrong password (`401 INVALID_CREDENTIALS`, same work and body) instead of `423 ACCOUNT_LOCKED`; staff and default-pool
+  accounts are unchanged. A wrong second factor (TOTP, recovery code, email code, passkey) no longer spends the MFA
+  challenge: each challenge allows 5 attempts, and a right answer spends it. A password-only access token, and its
+  renewals, carry `amr: ["pwd"]`.
 - **CMS: Hono 5.** `apps/cms` moves from `hono` 4.13 to `^5.0.1`. No API or response changes. `c.req.json()`
   now returns `unknown`, so the four handlers that read fields from an unparsed body
   (`POST /api-keys`, `POST /auth/verify-email`, `PUT /collections/:name/fields/:field`, `POST /collections/diff`)
@@ -44,6 +64,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Release:** a tag release now applies the database migrations to production before it deploys the CMS Worker. The new job `migrate-production-database` runs the published image's migrator over SSH through `scripts/release/production-migrate.sh`, which dumps the database before applying anything. The Worker deploy waits for that job and does not run if it fails. Set-up: `docs/en/deployment/cloudflare.md`, section Production database migrations.
 
 ### Fixed
+- **Backend templates and relation fields in Studio.** A template installed under a prefix or a name map now points its relation pickers and relation displays (`options.collection`, `displayOptions.collection`) at the renamed collections; before, a prefixed install offered the items of the unprefixed collection. The many-to-one picker shows the name of a saved value at once, including a value that is not on the first page of options; it showed the first characters of the id until it was opened. Item forms and list headers show a field's label when it has one. In a collection that has its own `status` field, the list names the system column `publication`, so the two are told apart. Install a template again to get the corrected picker targets: installed backends are not changed.
+- **Official backend template `wordpress-alike` 1.0.1** replaces 1.0.0 in the bundle. Its relation fields use the `relation-m2o` picker and the `relation` display; 1.0.0 declared `select-dropdown-m2o`, an interface Studio does not have, so those fields were a text box holding an id. Collections, fields, relations and the demo pack are otherwise the same. Requests that name `version: "1.0.0"` of the official template now answer not found: use `1.0.1`. A backend installed from 1.0.0 is not changed; set the interface of its relation fields in Data model, or install 1.0.1 under a prefix.
 - **Retrieval eval runner**: with a real embedder, every query embedding was refused by the site quota (the runner has no quota accounting), so vector and hybrid strategies silently measured the lexical fallback. The runner now uses the resolved query embedder and stops on an unembedded semantic query. First real E7 tuning run recorded in ADR-016 R06.
 - **Astro starter: `css-what` raised to `^8.1.0`.** `astro` reaches `css-what@7` through `svgo`, which three
   moderate advisories cover ([GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4),
@@ -57,14 +79,21 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 - **Site domains stopped resolving after a day.** The host → site cache entry of a custom domain or free
   subdomain expired after 24 hours and nothing rewrote it, so the domain stopped routing to its site. The
-  entry no longer expires (it is deleted with the domain). If it is missing from the cache, a site on the
-  default database is found again in `lumibase_site_domains`, within a per-IP lookup budget; unknown hosts
-  are cached as unknown for a minute. A site on its own database relies on the cache entry; rewrite a lost
-  one with `POST /api/v1/domains/:id/verify`.
+  entry no longer expires (it is deleted with the domain). If it is missing from the cache, the domain is
+  found again in `lumibase_site_domains` on the default database, within a per-IP lookup budget; unknown
+  hosts are cached as unknown for a minute. A refill that read the database before a domain was deleted or
+  moved to another site is taken back instead of restoring the old mapping (per-host generation counter).
 
 - **A site could claim a platform host as its free subdomain.** Labels such as `api`, `studio`, `docs`
   and `www` (`RESERVED_SUBDOMAIN_LABELS`) and the hosts of `LUMIBASE_PUBLIC_URL` / `LUMIBASE_STUDIO_URL`
   are now refused when a domain is created, and host routing ignores them even if an older row exists.
+
+### Changed (database routing)
+- **`lumibase_site_domains` is control plane.** With a database resolver registered (#1110), the domains
+  routes now read and write site domains on the default database, where the hostname lookup reads them.
+  A deployment that already routes sites must copy those sites' `lumibase_site_domains` rows to the
+  default database. Hosted auth pages accept `?site=` only on a shared host (`LUMIBASE_PUBLIC_URL`,
+  `api.<free suffix>`, the other platform hosts, `localhost`).
 
 ## [2.5.0] - 2026-12-13
 

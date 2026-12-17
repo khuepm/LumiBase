@@ -1,11 +1,11 @@
 ---
-version: 9
-lastUpdated: 2026-12-14T20:20:51.005Z
+version: 10
+lastUpdated: 2026-12-17T11:32:39.271Z
 sourceLang: en
-contentHash: ac5d5af893b80919
-codeVerified: 2026-12-14T20:20:51.005Z
-codeVerifiedHash: ac5d5af893b80919
-codeVerifiedClaims: 96
+contentHash: cd5fc687671f80f1
+codeVerified: 2026-12-17T11:32:39.271Z
+codeVerifiedHash: cd5fc687671f80f1
+codeVerifiedClaims: 114
 ---
 
 # Platform extension points
@@ -30,7 +30,8 @@ Three properties hold for every seam:
 
 This page covers the registry, the composable entry points, the cached
 site-to-organization lookup, the entitlement resolver, the usage emitter, the
-external-action tool source, the auth hooks, and the database resolver.
+external-action tool source, the auth hooks, the database resolver, and the
+identity service.
 
 ## Where things live
 
@@ -50,6 +51,8 @@ external-action tool source, the auth hooks, and the database resolver.
 | Database resolver contract | `packages/contracts/src/platform/database.ts` |
 | Per-request database routing | `apps/cms/src/middleware/db-routing.ts` |
 | Per-site database for queue jobs | `apps/cms/src/platform/database.ts` |
+| Identity service contract | `packages/contracts/src/platform/identity.ts` |
+| Identity service | `apps/cms/src/platform/identity/index.ts`, imported as `@lumibase/cms/identity` |
 
 The contracts package has no runtime dependencies, so the runtime handle in
 `SeamContext` is a type parameter. The CMS pins it to `RuntimeContext`.
@@ -85,6 +88,7 @@ defaults. `isPlatformSeamRegistered(name)` reports whether a seam was supplied.
 | `@lumibase/cms/cloudflare` | The Workers handler (`fetch`, `scheduled`, `queue`) and the `SiteRoom`, `PageviewCounter` and `MembershipFilter` Durable Object classes |
 | `@lumibase/cms/node` | `startNodeServer()` — importing it starts nothing |
 | `@lumibase/cms/platform` | The registry and the request helpers |
+| `@lumibase/cms/identity` | The [identity service](#identity-service) |
 
 ### Cloudflare Workers
 
@@ -749,9 +753,13 @@ These tables stay on the default database for every site:
 `lumibase_users`, `lumibase_login_attempts`, `lumibase_login_baselines`,
 `lumibase_user_totp_credentials`, `lumibase_organizations`,
 `lumibase_organization_members`, `lumibase_sites`, `lumibase_user_sites`,
-`lumibase_roles`, `lumibase_policies`, `lumibase_role_policies` and
-`lumibase_api_keys`. The CMS reads them to decide which site a caller may act
-on, before or without choosing a site's database. The list is
+`lumibase_roles`, `lumibase_policies`, `lumibase_role_policies`,
+`lumibase_api_keys` and `lumibase_site_domains`. The CMS reads them to decide
+which site a caller may act on, before or without choosing a site's database.
+`lumibase_site_domains` is the hostname → site registry: the domains routes
+write it on the default database, so the tenant middleware and the hosted auth
+pages find every site's domains with one lookup, and a hostname is unique
+across all databases. The list is
 `CONTROL_PLANE_TABLES` in `apps/cms/src/platform/routing-coverage.ts`.
 
 A routed database needs copies of the control-plane rows its own foreign keys
@@ -824,6 +832,198 @@ Guidelines:
 - Do not put a connection string in an error message. The CMS removes URL
   credentials before logging, but only from URLs it recognises.
 
+## Identity service
+
+The seams above point outward: the CMS calls code a deployment registered. The
+identity service points inward: code that wraps the CMS calls it to manage a
+site's identity pool and that pool's end users, instead of importing CMS
+internals that change between releases. Nothing is registered, so a stock build
+is unaffected.
+
+```ts
+import { identityErrorBody, identityService } from '@lumibase/cms/identity';
+
+app.post('/members', async (c) => {
+  // Your own authorization first: the service trusts its caller.
+  const result = await identityService(c).users.provision({ email: 'ada@example.com' });
+  return result.ok ? c.json({ data: result.data }, 201) : c.json(identityErrorBody(result.error), result.error.status);
+});
+```
+
+`identityService(c)` takes the context of a request that went through the CMS
+middleware chain, so the site, its database and the runtime adapters are already
+resolved. It throws when the request has no site.
+
+### Scope
+
+Every call is confined to the site of `c`:
+
+- a pool is reachable only when it is the site's end-user pool
+  (`sites.end_user_pool_id`);
+- an account is reachable only when it is in that pool **and** a member of the
+  site.
+
+Anything else answers exactly like something that does not exist: `null` from a
+read, `NOT_FOUND` from a write. Accounts of the default pool are never reachable,
+not even members of the site: they are shared by the whole instance (staff, and
+end users of sites without a pool).
+
+### Operations
+
+| Call | Does | Writes |
+|---|---|---|
+| `pools.list()` | The site's pool (at most one today) | — |
+| `pools.get(poolId)` | The pool, or `null` | — |
+| `pools.create({ name, policy? })` | Creates a pool and assigns it to the site | Audit `identity_pool_created`, `site_identity_pool_changed` |
+| `pools.update(poolId, { name?, policy? })` | Renames the pool or changes its policy | Audit `identity_pool_updated` |
+| `pools.detach(poolId)` | Stops using the pool on the site; the pool row stays | Audit `site_identity_pool_changed` |
+| `users.provision(input)` | Creates an `active` account in the site's pool, with or without a password, a role and metadata | Audit `user_registered`; event `user.created` |
+| `users.get(userId)` | The account, or `null` | — |
+| `users.findByEmail(email)` | Lookup in the site's pool under the instance email identity mode | — |
+| `users.disable(userId)` | `active` → `suspended`, and ends every session | Audit `user_status_changed`; event `session.revoked` (`access_lost`) |
+| `users.enable(userId)` | `suspended` → `active` | Audit `user_status_changed` |
+| `users.revokeSessions(userId)` | Ends every session | Audit `sessions_revoked`; event `session.revoked` (`sign_out`) |
+| `users.delete(userId)` | The self-service account deletion, on the owner's behalf | Audit `account_deleted`; event `session.revoked` (`access_lost`) |
+| `users.hardDelete(userId)` | Removes the account row, after the same cleanup as `delete` | Audit `account_deleted` (`hard: true`); event `session.revoked` (`access_lost`) unless already deleted |
+| `users.setInitialPassword(userId, { password, origin: 'migration' })` | Gives an account that never had a password its first one (hash migration) | Audit `user.password_set` (`origin`) |
+
+Every operation reuses what core already does; the service adds no auth
+behaviour and no user store:
+
+- `pools.create` applies the checks of `PUT /api/v1/admin/identity-pools/sites/:siteId`:
+  refused with `SITE_HAS_END_USERS` while the site has end users in the default
+  pool, and it asks the entitlement resolver for `identity.enabled` first
+  (`LIMIT_EXCEEDED` when refused). It is also refused with `SITE_HAS_POOL` when
+  the site already has a pool: replacing a pool is not part of the service.
+- `pools.detach` is refused with `POOL_IN_USE` while the site has members in the
+  pool. To lock out a pool's end users, disable them.
+- `users.provision` checks the password against the instance policy tightened by
+  the pool's, and refuses a role with Studio access (`ROLE_NOT_ALLOWED`). Without
+  `roleId` the account gets the site's Subscriber role. It does not run the
+  `beforeSignUp` hook, like invites and SCIM. A passwordless account signs in
+  with the frontend methods the site enables (email code, magic link, social).
+- Ending sessions bumps the account's token generation, so an outstanding
+  access token is refused on its next request rather than at expiry (the auth
+  middleware reads the account on every request), and revokes refresh tokens on
+  every database that can hold one, as a password change does. `users.disable`
+  resolves those databases before it writes anything, so a database that cannot
+  be reached fails the call with nothing changed.
+- A pool can be assigned to several sites, so an account can be a member of
+  several of them. `users.disable`, `users.enable`, `users.revokeSessions`,
+  `users.delete` and `users.hardDelete` of such an account, and `pools.update`
+  of a pool another site also uses, are refused with `SHARED_WITH_OTHER_SITES`
+  and nothing changes: they would change the other sites too. The other sites
+  are not named.
+- `users.provision` writes the account, its membership of the site and its
+  metadata in one transaction: an account in a pool signs in only on a site it is a member of,
+  so the site of the service is the account's home site.
+- `users.hardDelete` runs the cleanup of `users.delete` (credentials, API keys
+  the account created) and removes the row, in one transaction; memberships,
+  metadata and the remaining credentials go with the row. It accepts an account
+  that is already deleted. While another row still references the account
+  (content it authored, a file it uploaded) it is refused with
+  `ACCOUNT_REFERENCED` and nothing changes; use `users.delete` then.
+- `users.provision` is idempotent on `externalId` (unique per pool): a call with
+  the `externalId` and email of an account of the site returns that account as
+  it is, and applies nothing else in the input; two calls that race create one
+  account. The same `externalId` with another email, or on an account the site
+  cannot reach, is refused with `EXTERNAL_ID_TAKEN`.
+- `users.setInitialPassword` is a compare-and-set: one `UPDATE` that writes only
+  while the account's `password_hash` and `password_changed_at` are both null,
+  so it never overwrites a password, not even one that was set and later
+  removed (`PASSWORD_ALREADY_SET`, 409). Of two concurrent calls, exactly one
+  sets the password. It accepts `active` and `invited` accounts; a suspended,
+  deleted or locked-out one is `INVALID_STATE`. The password is 1–1024 bytes;
+  the pool's strength rules are not applied to a migrated password, but the
+  breach check is (`PASSWORD_POLICY`, `details.reason: 'breached'`). The hash
+  uses the instance's target policy. It sets `password_changed_at`, so reset
+  links issued earlier stop working, and does not bump the token generation or
+  end any session. The audit entry carries `origin`, never the password; no
+  auth event is emitted. There is no HTTP route for it.
+- Sign-in to an account without a password hash verifies the typed password
+  against the dummy hash, as for an unknown email, so it takes as long as a
+  wrong password.
+- `users.enable` does not turn an `invited` account into an `active` one: that
+  would skip email verification (`INVALID_STATE`). `deleted` is terminal
+  (`ACCOUNT_DELETED`).
+- Audit entries carry `via: 'identity-service'`. The actor is the signed-in
+  principal of the request, or `identityService(c, { actorEmail })`.
+
+### Results and errors
+
+Reads return the value or `null`. Writes return `{ ok: true, data }` or
+`{ ok: false, error }`, where `error` has a `code`, a `message`, the HTTP
+`status` a route should answer with, and optional `details` (`members` for the
+pool conflicts, `dimension` and `limit` for `LIMIT_EXCEEDED`, `rules` for
+`PASSWORD_POLICY`). `identityErrorBody(error)` turns it into the CMS error body,
+`{ errors: [...] }`. The codes are listed in `IDENTITY_ERROR_CODES`.
+
+An account is returned without its password hash or any credential:
+`id`, `poolId`, `externalId`, `email`, `firstName`, `lastName`, `status`,
+`hasPassword`, `roleId`, `createdAt`, `updatedAt`.
+
+### Versioning
+
+`IDENTITY_SERVICE_VERSION` (also `service.version`) names the version of this
+surface; it is `2` (`2` added `users.setInitialPassword`, `externalId` and the
+codes `PASSWORD_ALREADY_SET` and `EXTERNAL_ID_TAKEN`). A change to a name or a signature bumps it; adding an
+optional input field does not. `apps/cms/src/__tests__/platform-seams.wiring.test.ts`
+pins the exported names, the operations and the version, so such a change cannot
+land without the bump. A host built against one version should check it at boot.
+
+### Trusted client-IP forwarding
+
+A login page or identity gateway in front of the end-user auth API calls the
+CMS from its own address, so every per-IP brake (login `IP_BLOCKED`, register,
+forgot-password, email OTP, magic link, MFA, passkeys) would key on that one
+address, and one abusive visitor could block every end user. A caller the CMS
+can authenticate may name the end user's address instead. Every brake reads the
+client IP through `extractClientIp`, which then returns the forwarded address;
+so does `c.get('ip')` and the audit trail.
+
+In process, register the address on the `Request` you pass to the CMS app:
+
+```ts
+import app from '@lumibase/cms/app';
+import { forwardClientIp } from '@lumibase/cms/identity';
+
+export default {
+  fetch: (request: Request, env: Env, ctx: ExecutionContext) =>
+    app.fetch(forwardClientIp(request, endUserIp(request)), env, ctx),
+};
+```
+
+The registration is kept in a `WeakMap` keyed by that `Request` object, which
+nothing outside the process can reach. Pass the same object to `app.fetch`: a
+copy carries no registration. `forwardClientIp` throws when the value is not an
+IP address.
+
+From another process, set `LUMIBASE_CLIENT_IP_FORWARDING_SECRET` on the CMS (at
+least 32 characters; unset, forwarding is off) and send two headers on each
+request:
+
+| Header | Value |
+|---|---|
+| `X-LumiBase-Client-IP` | The end user's IP address |
+| `X-LumiBase-Client-IP-Signature` | `t=<unix seconds>,v1=<hex HMAC-SHA256 of "v1\n<t>\n<METHOD>\n<path?query>\n<ip>">` |
+
+`signForwardedClientIp({ secret, ip, method, url })` from
+`@lumibase/cms/identity` builds both. The IP in the signed string is canonical
+(dotted IPv4, RFC 5952 IPv6), and the path and query are the ones the CMS
+receives. A signature is accepted for 60 seconds either side of the CMS clock
+(`FORWARDED_IP_MAX_SKEW_SECONDS`) and only for the method and path it was made
+for.
+
+From any other caller the headers change nothing: no secret configured, a
+missing, wrong, expired or malformed signature, or a value that is not an IP
+address, and the address is resolved as before (socket peer,
+`LUMIBASE_TRUSTED_PROXIES`, `CF-Connecting-IP` on Workers). The request is not
+refused; the first ignored signature is logged once per process. Both ways run
+on Workers and Node (Web Crypto only). Code:
+`apps/cms/src/modules/login-guard/forwarded-ip.ts`, mounted in
+`apps/cms/src/index.ts` before CORS and the audit context, so before anything
+reads the client IP.
+
 ## Multi-tenancy
 
 - **Isolated per tenant:** the site-to-organization cache entry (keyed by site
@@ -849,3 +1049,13 @@ asserts the same for each routed queue consumer, and
 `apps/cms/src/__tests__/database-routing.app.test.ts` repeats the failure case
 through the full middleware stack. These tests use instrumented stand-ins that
 record where each statement was sent. They do not run against PostgreSQL.
+
+For the identity service, `apps/cms/src/platform/__tests__/identity-service.test.ts`
+runs its scoping queries against a stand-in that evaluates every `WHERE` clause,
+and asserts that a pool or an account of site A cannot be read or changed with
+site B's service, that an account in a pool shared with another site is not
+reachable without a membership, and that default-pool accounts are never
+reachable. `apps/cms/src/platform/__tests__/identity-service.db.integration.test.ts`
+repeats the site-scope check and the pool, provisioning and deletion statements
+against PostgreSQL, and `apps/cms/src/routes/__tests__/identity-service-auth.test.ts`
+drives sign-in and refresh through the auth routes after each lifecycle call.

@@ -234,3 +234,8 @@ export * from './auth-hooks';
 // The one seam that fails closed instead of falling back: see `./database`.
 
 export * from './database';
+
+// ─── Identity service ─────────────────────────────────────────────────────────
+// Inward-facing: a host calls it (`@lumibase/cms/identity`); see `./identity`.
+
+export * from './identity';

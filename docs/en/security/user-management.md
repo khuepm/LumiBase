@@ -1,10 +1,10 @@
 ---
-version: 39
-lastUpdated: 2026-12-14T04:03:40.831Z
+version: 42
+lastUpdated: 2026-12-17T10:54:23.160Z
 sourceLang: en
-contentHash: 1ebd5e00be09f77c
-codeVerified: 2026-12-14T04:03:40.831Z
-codeVerifiedHash: 1ebd5e00be09f77c
+contentHash: 93af8f4674564117
+codeVerified: 2026-12-17T10:54:23.160Z
+codeVerifiedHash: 93af8f4674564117
 codeVerifiedClaims: 214
 ---
 
@@ -656,8 +656,16 @@ The client posts that token plus a code to `POST /auth/verify-totp`, which
 returns the normal login payload with `amr: ["pwd", "totp"]`.
 
 The challenge token is a 5-minute HS256 JWT on the `mfa-challenge` audience,
-so `withAuth` will never accept it as a session; its `jti` is recorded in the
-cache provider on use, so a captured token cannot be replayed. `verify-totp`
+so `withAuth` will never accept it as a session. Each challenge allows 5
+second-factor attempts: a wrong code uses one and leaves the challenge usable,
+the fifth wrong one spends it, and a right one spends it at once (only one
+session per challenge, even for two right codes sent together). Attempts are
+counted in the cache provider under the challenge's `jti`, so a captured token
+cannot be replayed (`takeMfaChallengeAttempt` / `completeMfaChallenge` in
+`apps/cms/src/modules/mfa/totp-service.ts`). A counter that fails (Redis down
+or reconnecting) refuses the attempt with `401 INVALID_TOKEN`; only a
+deployment with no counter at all (Workers without the counter Durable Object)
+falls back to one attempt per challenge. `verify-totp`
 is a public path (the caller has no session yet) and is therefore listed in
 the `withAuth`, `site-membership`, and `studio-access` public sets — the
 handler derives `userId`/`siteId` from the signed challenge, never from
@@ -802,8 +810,9 @@ The challenge is the same `mfa_required` response as the Studio's.
 `methods` lists the user's `totp`, `webauthn` (a passkey registered on this
 site, with `passkeys: true`). `email_otp` is listed only for a user with neither
 (with `emailOtp: true`, or always under `required`): the emailed code never
-stands in for an enrolled factor. Each is finished on its own endpoint, and each spends the
-challenge (one second factor per challenge):
+stands in for an enrolled factor. Each is finished on its own endpoint, and they share
+the challenge's 5 attempts: a wrong factor uses one, a right one spends the challenge
+(one session per challenge, §4f):
 
 - `totp`: `POST /api/v1/auth/verify-totp`, as in §4f. TOTP stays per user, so
   a subscriber enrols it through the same `/me/tfa/*` endpoints.
@@ -902,11 +911,13 @@ the page script removes it from the address bar.
 `X-Lumi-Site`, so the rate limits, password policy, identity-pool and
 site-access checks and audit events of those endpoints apply unchanged. A host
 that is a site's domain only serves that site's pages (`?site=` naming another
-site answers `400`); a site that has not turned the pages on answers `404`,
-the same English page as an unknown site id. Pages reached by `?site=` on a
-shared host count against a small per-IP budget (`429` beyond it). After a
-network error, a server error or a `429`, the verify page offers "Try again"
-with the same token.
+site answers `400`). `?site=` picks the site only on a shared host: the host of
+`LUMIBASE_PUBLIC_URL`, `api.<free suffix>` (`api.lumibase.dev`), the other
+platform hosts or `localhost`; any other host that is not a site's domain
+answers `400`. A site that has not turned the pages on answers `404`, the same
+English page as an unknown site id. Pages reached by `?site=` on a shared host
+count against a small per-IP budget (`429` beyond it). After a network error, a
+server error or a `429`, the verify page offers "Try again" with the same token.
 The pages follow the site's `defaultLanguage` (Vietnamese or English) and
 `branding.brandColor`.
 
@@ -924,8 +935,9 @@ host to the site; no deploy or configuration change is needed per site. The
 host mapping is cached without expiry and deleted with the domain. When it is
 missing from the cache, the tenant middleware reads `lumibase_site_domains` on
 the default database and refills the cache, within a per-IP budget of such
-lookups. A site on its own database (database routing) relies on the cached
-mapping alone; rewrite a lost one with `POST /api/v1/domains/:id/verify`.
+lookups. Site domains are control plane: they live on the default database
+even for a site on its own database (database routing), so that site is found
+the same way.
 Reserved labels (`api`, `studio`, `docs`, `www` …, `RESERVED_SUBDOMAIN_LABELS`
 in `@lumibase/contracts`) and the hosts of `LUMIBASE_PUBLIC_URL` and
 `LUMIBASE_STUDIO_URL` cannot be claimed (a validation error, or

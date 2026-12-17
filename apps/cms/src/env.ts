@@ -504,6 +504,12 @@ export interface Variables {
    */
   ip?: string;
   /**
+   * End-user client IP forwarded by an authenticated internal caller
+   * (#1250): set only by `withForwardedClientIp` (in-process registration or
+   * a valid signature). `extractClientIp` prefers it over every other signal.
+   */
+  forwardedClientIp?: string;
+  /**
    * Raw `User-Agent` header for the current request (admin-setup-wizard
    * task 11.2; Req 15.2). Populated by the `audit-context` middleware
    * alongside {@link Variables.ip} so audit entries can carry the UA

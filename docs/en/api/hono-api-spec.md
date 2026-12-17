@@ -1,10 +1,10 @@
 ---
-version: 92
-lastUpdated: 2026-12-14T15:49:52.053Z
+version: 93
+lastUpdated: 2026-12-17T11:32:33.345Z
 sourceLang: en
-contentHash: 277c2aae88255308
-codeVerified: 2026-12-14T15:49:52.053Z
-codeVerifiedHash: 277c2aae88255308
+contentHash: 588be70dd3c52022
+codeVerified: 2026-12-17T11:32:33.345Z
+codeVerifiedHash: 588be70dd3c52022
 codeVerifiedClaims: 900
 ---
 
@@ -211,7 +211,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/.well-known/jwks.json` | public | Public keys (JWK Set) for verifying ES256 session tokens; `404` when no signing key is configured — see [Token signing keys](../operations/token-signing-keys.md) |
 | `POST` | `/api/v1/auth/verify-totp` | public | Second leg of a two-step login (Studio, or `frontend` on a site with `auth.frontendMfa` on) — exchange an MFA challenge token + TOTP (or recovery) code for a session |
 | `POST` | `/api/v1/auth/email-otp/send` | public | Email a six-digit code for a `frontend` challenge whose `methods` include `email_otp` → `202` |
-| `POST` | `/api/v1/auth/verify-email-otp` | public | Finish a `frontend` challenge with the emailed code (spends the challenge) → session, `amr: ["pwd","otp"]` |
+| `POST` | `/api/v1/auth/verify-email-otp` | public | Finish a `frontend` challenge with the emailed code (a right code spends the challenge; a wrong one uses one of its 5 attempts) → session, `amr: ["pwd","otp"]` |
 | `POST` | `/api/v1/auth/otp/request` | public | Passwordless sign-in code for the frontend realm (`auth.frontendMfa.passwordless`); generic `202` |
 | `POST` | `/api/v1/auth/otp/verify` | public | Redeem the passwordless code → `frontend` session, `amr: ["email_otp"]` |
 | `POST` | `/api/v1/auth/magic-link/request` | public | Email a one-time sign-in link to `redirectUrl` (one of the site's `auth.frontendMfa.origins`); generic `202` |
@@ -290,8 +290,9 @@ return a session. It returns a challenge instead:
 ```
 
 The challenge token carries the `mfa-challenge` audience, so it cannot be
-replayed as a session JWT, and its `jti` is single-use (tracked in the cache
-provider). Verification is rate-limited per user and per IP. A successful
+replayed as a session JWT. Its `jti` allows 5 second-factor attempts (tracked
+in the cache provider): a wrong code uses one, a right one spends the challenge,
+so one challenge opens at most one session. Verification is rate-limited per user and per IP. A successful
 verify issues the access JWT with `amr: ["pwd", "totp"]`. Policy-driven
 step-up (`anomalyAction: 'require_mfa'`) uses the same challenge flow when the
 user has TOTP enrolled, and still returns `401 MFA_REQUIRED` when they do not.
