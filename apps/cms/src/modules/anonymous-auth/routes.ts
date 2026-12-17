@@ -145,8 +145,20 @@ anonymousMeRouter.get('/', async (c) => {
   return c.json({ data: { isAnonymous: user.isAnonymous, expiresAt: user.anonymousExpiresAt?.toISOString() ?? null } });
 });
 
-const upgradeKey = (siteId: string, userId: string) => `anon-upgrade:${siteId}:${userId}`;
-const pendingKey = (siteId: string, userId: string) => `${upgradeKey(siteId, userId)}:pending`;
+const pendingKey = (siteId: string, userId: string) => `anon-upgrade:${siteId}:${userId}:pending`;
+
+/**
+ * The code's cache key (and so its MAC) is bound to the ADDRESS it was sent
+ * to, not only to the guest: the pending address and the code are two cache
+ * entries, and two interleaved `/upgrade/email` calls could otherwise leave
+ * the code sent to one address next to a pending record naming another —
+ * letting a guest take an address it never received a code for.
+ */
+async function upgradeKey(siteId: string, userId: string, email: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(email.trim().toLowerCase()));
+  const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return `anon-upgrade:${siteId}:${userId}:${hex}`;
+}
 
 interface PendingUpgrade {
   email: string;
@@ -196,7 +208,7 @@ anonymousMeRouter.post('/upgrade/email', async (c) => {
     await cache.delete(pendingKey(siteId, user.id));
     return accepted;
   }
-  const code = await issueEmailOtp(cache, upgradeKey(siteId, user.id), jwtSecret, user.id);
+  const code = await issueEmailOtp(cache, await upgradeKey(siteId, user.id, email), jwtSecret, user.id);
   const pending: PendingUpgrade = { email, passwordHash };
   await cache.set(pendingKey(siteId, user.id), JSON.stringify(pending), { ttl: EMAIL_OTP_TTL_SECONDS });
   runDetached(c, sendLoginCodeEmail({ db: c.get('db'), siteId, env: c.env, email, code, builtInOnly: false }));
@@ -230,15 +242,16 @@ anonymousMeRouter.post('/upgrade/email/verify', async (c) => {
   const siteId = c.get('siteId');
   const cache = c.get('runtime').cache;
   const invalid = () => err(c, 400, 'UPGRADE_CODE_INVALID', 'This code is invalid or has expired. Request a new one.');
-  const result = await verifyEmailOtp(cache, upgradeKey(siteId, user.id), parsed.data.code, jwtSecret);
+  const pending = readPending(await cache.get<unknown>(pendingKey(siteId, user.id)));
+  if (!pending) return invalid();
+  // Checked under the pending ADDRESS's key: a code sent to another address never matches.
+  const result = await verifyEmailOtp(cache, await upgradeKey(siteId, user.id, pending.email), parsed.data.code, jwtSecret);
   if (!result.ok) {
     if (result.reason === 'unavailable') return err(c, 503, 'UPGRADE_UNAVAILABLE', 'The code could not be checked. Try again shortly.');
     return invalid();
   }
   if (result.userId !== user.id) return invalid();
-  const pending = readPending(await cache.get<unknown>(pendingKey(siteId, user.id)));
   await cache.delete(pendingKey(siteId, user.id));
-  if (!pending) return invalid();
 
   const refused = () =>
     err(c, 409, 'UPGRADE_REFUSED', 'This guest account cannot be upgraded with these details. If you already have an account, sign in to it instead.');

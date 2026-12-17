@@ -174,6 +174,39 @@ describe.skipIf(!hasDbIntegrationUrl)('anonymous accounts — DB integration', (
     expect((await db.select().from(users).where(eq(users.id, guestId)))[0]!.isAnonymous).toBe(true);
   });
 
+  it('a code proves only the address it was sent to, even when two upgrade starts interleave', async () => {
+    await enable();
+    const guestId = (await signUp()).body.data!.user.id;
+    const me = app(guestId);
+    const VICTIM = 'anon-it-victim@example.com';
+    // Interleave two starts: the victim-address start writes its pending
+    // record only after the attacker-address start has finished, so the last
+    // code sent went to the attacker's inbox while the pending address is the
+    // victim's.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const set = cache.set.bind(cache);
+    cache.set = (async (key: string, value: unknown, opts?: { ttl?: number }) => {
+      if (key.endsWith(':pending') && typeof value === 'string' && value.includes(VICTIM)) await gate;
+      return set(key, value, opts);
+    }) as typeof cache.set;
+    const victimStart = me('/api/v1/me/anonymous/upgrade/email', { email: VICTIM });
+    await new Promise((r) => setTimeout(r, 50));
+    const attackerStart = await me('/api/v1/me/anonymous/upgrade/email', { email: NEW });
+    expect(attackerStart.status).toBe(202);
+    release();
+    expect((await victimStart).status).toBe(202);
+    cache.set = set;
+
+    const attackerCode = mail.sent.find((m) => m.email === NEW)!.code;
+    const res = await me('/api/v1/me/anonymous/upgrade/email/verify', { code: attackerCode });
+    expect(res.status).toBe(400);
+    const [row] = await db.select().from(users).where(eq(users.id, guestId));
+    expect(row!.isAnonymous).toBe(true);
+    expect(row!.email).not.toBe(VICTIM);
+    await db.delete(users).where(eq(users.email, VICTIM)).catch(() => undefined);
+  });
+
   it('a weak password is refused by the password policy before any code is sent', async () => {
     await enable();
     const guestId = (await signUp()).body.data!.user.id;
