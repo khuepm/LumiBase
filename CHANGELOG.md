@@ -34,7 +34,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   and `email_verified_at` (recorded by the verification link, an accepted invite, a completed reset, an emailed code or
   link, a Member Portal sign-in link, and a provider-verified social login; cleared by a trigger when the address
   changes); a second trigger keeps `suspended_by` NULL on accounts that are not suspended. The `updateUser` AI skill
-  follows the admin route's suspension rules and reaches only members of its site.
+  follows the admin route's suspension rules and reaches only members of its site. SCIM deactivation suspends as
+  `directory_sync`, and SCIM `active: true` lifts only that source's suspension (any other stays; the resource reads
+  `active: false` and the refusal is audited). The admin status write compare-and-sets on the status and source it read.
 - **Impersonation guard**: an access token with an RFC 8693 `act` claim is refused the owner-only self-service routes
   (password, second factors, linked identities, sessions, consents, account deletion including leaving the Member
   Portal, data export) and minting or rotating an API key, with `403 IMPERSONATION_FORBIDDEN` (#1250). Auth hooks
@@ -73,6 +75,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   accepted (#1250).
 
 ### Fixed
+- **SCIM writes are audited again.** Each successful SCIM write was logged with `user_id = 'scim'`, which fails the
+  foreign key to accounts, so no SCIM write was ever recorded. The actor is now in the payload (#1250).
 - **Studio: "Agent request failed: 401" once the access token expired.** The Agent Harness page, Mission Control and several Settings, Automation, Presets, Insights and content version screens called the API with a bare `fetch` and the stored access token. When that short-lived token expired they failed with 401 while the rest of Studio kept working. They now go through the shared Studio client (new `studioFetch` helper), which refreshes the token and retries once, and signs out only when the refresh fails too.
 
 - **Site domains stopped resolving after a day.** The host → site cache entry of a custom domain or free
