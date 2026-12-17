@@ -406,6 +406,6 @@ export class SocialProviderConfigService {
     if (!generic) return null;
     const clientSecret = await this.clientSecret(provider, row);
     if (genericNeedsSecret(generic) && !clientSecret) return null;
-    return { config: { provider, clientId: row.clientId, clientSecret, generic }, allowedRedirectUris };
+    return { config: { provider, siteId: this.siteId, clientId: row.clientId, clientSecret, generic }, allowedRedirectUris };
   }
 }

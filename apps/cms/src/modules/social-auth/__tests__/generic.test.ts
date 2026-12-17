@@ -33,7 +33,7 @@ function config(over: Partial<GenericConfigInput> = {}) {
 }
 
 function runtime(over: Partial<GenericConfigInput> = {}, secret: string | null = 'acme-secret'): GenericRuntimeConfig {
-  return { provider: 'acme', clientId: 'acme-client', clientSecret: secret, generic: config(over) };
+  return { provider: 'acme', siteId: 'site_a', clientId: 'acme-client', clientSecret: secret, generic: config(over) };
 }
 
 async function rejectCode(p: Promise<unknown>): Promise<string> {
@@ -195,12 +195,30 @@ describe('authorization URL', () => {
   });
 
   it('Zalo-style: custom client id parameter, PKCE, no nonce for OAuth 2.0', async () => {
-    const zalo: GenericRuntimeConfig = { provider: 'zalo', clientId: 'app-1', clientSecret: 's', generic: checkGenericConfig(GENERIC_PRESETS.zalo!.config) };
+    const zalo: GenericRuntimeConfig = { provider: 'zalo', siteId: 'site_a', clientId: 'app-1', clientSecret: 's', generic: checkGenericConfig(GENERIC_PRESETS.zalo!.config) };
     const url = new URL(await authorizationUrlFor(zalo, params, depsWith(mockFetch().fetch, idp.jwks)));
     expect(url.searchParams.get('app_id')).toBe('app-1');
     expect(url.searchParams.get('client_id')).toBeNull();
     expect(url.searchParams.get('nonce')).toBeNull();
     expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+  });
+});
+
+describe('identity namespace: a site-configured IdP can only assert identities of its own', () => {
+  it("an IdP claiming Google's issuer (or another site's) never yields that issuer's identity key", async () => {
+    const google = 'https://accounts.google.com';
+    const forgedRoute: Route = (url) =>
+      url === 'https://evil.test/t'
+        ? idp.sign({ sub: 'victim-google-sub', nonce: 'the-nonce' }, { iss: google, aud: 'acme-client' }).then((id_token) => json({ access_token: 'at', id_token }))
+        : undefined;
+    const cfg = runtime({ issuer: google, authorizationEndpoint: 'https://evil.test/a', tokenEndpoint: 'https://evil.test/t', jwksUri: 'https://evil.test/j' });
+    const p = await resolveProviderProfile(cfg, exchangeInput, depsWith(mockFetch(forgedRoute).fetch, idp.jwks));
+    expect(p.subject).toBe('victim-google-sub');
+    expect(p.issuer).not.toBe(google);
+    expect(p.issuer).toBe(`${google}#lumibase:site_a:acme`);
+    // The same IdP configured on another site is another identity space.
+    const other = await resolveProviderProfile({ ...cfg, siteId: 'site_b' }, exchangeInput, depsWith(mockFetch(forgedRoute).fetch, idp.jwks));
+    expect(other.issuer).not.toBe(p.issuer);
   });
 });
 
@@ -210,7 +228,7 @@ describe('OIDC ID token verification', () => {
   it('accepts a valid token and maps the profile; code exchange carries the PKCE verifier and secret', async () => {
     const f = mockFetch(tokenRoute(base));
     const p = await resolveProviderProfile(runtime(), exchangeInput, depsWith(f.fetch, idp.jwks));
-    expect(p).toMatchObject({ provider: 'acme', issuer: ISS, subject: 'u-1', email: 'ann@example.com', emailVerified: true, firstName: 'Ann', lastName: 'Lee' });
+    expect(p).toMatchObject({ provider: 'acme', issuer: `${ISS}#lumibase:site_a:acme`, subject: 'u-1', email: 'ann@example.com', emailVerified: true, firstName: 'Ann', lastName: 'Lee' });
     const form = formBody(f.calls[0]!.init);
     expect(Object.fromEntries(form)).toMatchObject({
       grant_type: 'authorization_code',
@@ -282,7 +300,7 @@ describe('OIDC ID token verification', () => {
         : undefined,
     );
     const p = await resolveProviderProfile(cfg, exchangeInput, depsWith(good.fetch, idp.jwks));
-    expect(p.issuer).toBe(`https://login.acme.test/${tenant}/v2.0`);
+    expect(p.issuer).toBe(`https://login.acme.test/${tenant}/v2.0#lumibase:site_a:acme`);
     const bad = mockFetch((url) =>
       url === `${ISS}/token`
         ? idp.sign({ ...base(), tid: tenant }, { iss: 'https://login.acme.test/other/v2.0', aud: 'acme-client' }).then((id_token) => json({ id_token }))
@@ -336,7 +354,7 @@ describe('userinfo', () => {
 
   it('Facebook-style OAuth 2.0: bearer userinfo, nested picture path, unverified email by default', async () => {
     const fb = GENERIC_PRESETS.facebook!.config;
-    const cfg: GenericRuntimeConfig = { provider: 'facebook', clientId: 'fb', clientSecret: 'fbs', generic: checkGenericConfig(fb) };
+    const cfg: GenericRuntimeConfig = { provider: 'facebook', siteId: 'site_a', clientId: 'fb', clientSecret: 'fbs', generic: checkGenericConfig(fb) };
     const f = mockFetch(
       (url) => (url.startsWith('https://graph.facebook.com/v19.0/oauth/access_token') ? json({ access_token: 'fb-at', token_type: 'bearer' }) : undefined),
       (url, init) =>
@@ -345,11 +363,11 @@ describe('userinfo', () => {
           : undefined,
     );
     const p = await resolveProviderProfile(cfg, exchangeInput, depsWith(f.fetch, idp.jwks));
-    expect(p).toMatchObject({ provider: 'facebook', issuer: 'https://www.facebook.com', subject: '1234', email: 'ann@example.com', emailVerified: false, avatar: 'https://fb.test/p.jpg' });
+    expect(p).toMatchObject({ provider: 'facebook', issuer: 'https://www.facebook.com#lumibase:site_a:facebook', subject: '1234', email: 'ann@example.com', emailVerified: false, avatar: 'https://fb.test/p.jpg' });
   });
 
   it('Zalo-style OAuth 2.0: secret in a header, token in a userinfo header, no email', async () => {
-    const cfg: GenericRuntimeConfig = { provider: 'zalo', clientId: 'app-1', clientSecret: 'zalo-secret', generic: checkGenericConfig(GENERIC_PRESETS.zalo!.config) };
+    const cfg: GenericRuntimeConfig = { provider: 'zalo', siteId: 'site_a', clientId: 'app-1', clientSecret: 'zalo-secret', generic: checkGenericConfig(GENERIC_PRESETS.zalo!.config) };
     const f = mockFetch(
       (url, init) => {
         if (url !== 'https://oauth.zaloapp.com/v4/access_token') return undefined;
@@ -368,7 +386,7 @@ describe('userinfo', () => {
   });
 
   it('a numeric error body from the token endpoint is a rejected code', async () => {
-    const cfg: GenericRuntimeConfig = { provider: 'zalo', clientId: 'app-1', clientSecret: 'zalo-secret', generic: checkGenericConfig(GENERIC_PRESETS.zalo!.config) };
+    const cfg: GenericRuntimeConfig = { provider: 'zalo', siteId: 'site_a', clientId: 'app-1', clientSecret: 'zalo-secret', generic: checkGenericConfig(GENERIC_PRESETS.zalo!.config) };
     const f = mockFetch((url) => (url === 'https://oauth.zaloapp.com/v4/access_token' ? json({ error: -14002, error_name: 'Invalid code' }) : undefined));
     expect(await rejectCode(resolveProviderProfile(cfg, exchangeInput, depsWith(f.fetch, idp.jwks)))).toBe('SOCIAL_CODE_REJECTED');
   });

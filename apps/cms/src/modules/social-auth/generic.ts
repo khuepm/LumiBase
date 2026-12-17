@@ -259,6 +259,8 @@ export function genericNeedsSecret(cfg: GenericProviderConfig): boolean {
 
 export interface GenericRuntimeConfig {
   provider: string;
+  /** Site that configured the provider: part of every identity key it asserts. */
+  siteId: string;
   clientId: string;
   clientSecret: string | null;
   generic: GenericProviderConfig;
@@ -530,6 +532,30 @@ function splitFullName(full: string | null): { firstName: string | null; lastNam
   return { firstName: first, lastName: parts.length ? parts.join(' ') : null };
 }
 
+/** Separator between the verified issuer and the namespace of a generic identity key. */
+export const GENERIC_IDENTITY_NAMESPACE = '#lumibase:';
+
+/**
+ * Identity key (`user_identities.issuer`) of a generic provider: the verified
+ * issuer plus `#lumibase:<siteId>:<providerId>`.
+ *
+ * A generic provider is whatever a site admin configured — its issuer string,
+ * endpoints and keys included — so it could otherwise claim Google's issuer
+ * (or another site's IdP) and sign tokens for any `sub`, matching an existing
+ * identity of that issuer in a shared identity pool. A real issuer never has a
+ * fragment (and `checkGenericConfig` refuses one), so a namespaced key can
+ * never equal a built-in's or another site's.
+ */
+export function genericIdentityIssuer(siteId: string, provider: string, issuer: string): string {
+  return `${issuer}${GENERIC_IDENTITY_NAMESPACE}${siteId}:${provider}`;
+}
+
+/** The issuer part of an identity key (drops a generic namespace). */
+export function displayIssuer(issuer: string): string {
+  const at = issuer.indexOf(GENERIC_IDENTITY_NAMESPACE);
+  return at === -1 ? issuer : issuer.slice(0, at);
+}
+
 /** Map provider claims to a {@link SocialProfile} through the configured mapping. */
 export function mapGenericProfile(
   cfg: GenericRuntimeConfig,
@@ -547,7 +573,7 @@ export function mapGenericProfile(
   const picture = claimText(claims, m.picture, 2048);
   return {
     provider: cfg.provider,
-    issuer,
+    issuer: genericIdentityIssuer(cfg.siteId, cfg.provider, issuer),
     subject,
     email,
     // Verified ONLY on the provider's own assertion, or the explicit trust switch.

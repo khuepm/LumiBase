@@ -60,6 +60,7 @@ import { normalizeEmail } from '../login-guard/email-normalize';
 import { SocialAuthError } from './errors';
 import { placeholderEmail } from '../../services/auth/placeholder-email';
 import { isSocialProvider, providerForIssuer, type SocialProfile } from './providers';
+import { displayIssuer } from './generic';
 
 export type AccountRow = typeof users.$inferSelect;
 
@@ -336,7 +337,7 @@ export function toIdentityView(row: IdentityRow): IdentityView {
   return {
     id: row.id,
     provider: provider ?? 'external',
-    issuer: row.issuer,
+    issuer: displayIssuer(row.issuer),
     emailAtLink: row.emailAtLink,
     createdAt: row.createdAt.toISOString(),
     unlinkable: provider !== null,

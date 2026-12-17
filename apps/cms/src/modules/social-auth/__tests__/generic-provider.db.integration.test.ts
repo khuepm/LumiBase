@@ -147,7 +147,7 @@ describe.skipIf(!hasDbIntegrationUrl)('generic OIDC provider — registered at r
     expect(session.data.user.email).toBe(EMAIL);
 
     const [identity] = await db.select().from(userIdentities).where(eq(userIdentities.userId, session.data.user.id));
-    expect(identity).toMatchObject({ issuer: ISS, subject: 'fake-sub-1', provider: 'fake-idp' });
+    expect(identity).toMatchObject({ issuer: `${ISS}#lumibase:${SITE}:fake-idp`, subject: 'fake-sub-1', provider: 'fake-idp' });
 
     // 4. Replaying the same callback state is refused.
     expect((await call(a, `/api/v1/auth/social/callback/${SITE}/fake-idp?code=provider-code&state=${state}`)).status).toBe(400);
