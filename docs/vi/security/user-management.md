@@ -1,14 +1,14 @@
 ---
-version: 39
-lastUpdated: 2026-12-14T04:03:40.831Z
+version: 40
+lastUpdated: 2026-12-17T08:58:37.361Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 1ebd5e00be09f77c
+sourceHash: 34b9a8a97e228a84
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T04:03:40.831Z
-codeVerifiedHash: 1ebd5e00be09f77c
-codeVerifiedClaims: 214
+codeVerified: 2026-12-17T08:58:37.361Z
+codeVerifiedHash: 34b9a8a97e228a84
+codeVerifiedClaims: 212
 ---
 
 # User Management Best Practices
@@ -908,12 +908,14 @@ server; script của trang xoá nó khỏi thanh địa chỉ.
 `POST /api/v1/auth/verify-email` hoặc `POST /api/v1/auth/reset-password` kèm
 `X-Lumi-Site`, nên rate limit, password policy, kiểm tra identity pool và quyền
 vào site cùng audit event của các endpoint đó áp dụng y nguyên. Host là domain
-của một site chỉ phục vụ trang của site đó (`?site=` trỏ site khác trả `400`);
-site chưa bật trang trả `404`,
-cùng một trang tiếng Anh như với site id không tồn tại. Trang mở bằng `?site=`
-trên host dùng chung bị tính vào giới hạn nhỏ theo IP (vượt quá trả `429`). Sau
-lỗi mạng, lỗi server hoặc `429`, trang xác nhận có nút "Thử lại" dùng lại cùng
-token. Trang theo `defaultLanguage` của site (tiếng
+của một site chỉ phục vụ trang của site đó (`?site=` trỏ site khác trả `400`).
+`?site=` chỉ chọn site trên host dùng chung: host của `LUMIBASE_PUBLIC_URL`,
+`api.<free suffix>` (`api.lumibase.dev`), các host khác của nền tảng hoặc
+`localhost`; mọi host khác không phải domain của một site trả `400`. Site chưa
+bật trang trả `404`, cùng một trang tiếng Anh như với site id không tồn tại.
+Trang mở bằng `?site=` trên host dùng chung bị tính vào giới hạn nhỏ theo IP
+(vượt quá trả `429`). Sau lỗi mạng, lỗi server hoặc `429`, trang xác nhận có nút
+"Thử lại" dùng lại cùng token. Trang theo `defaultLanguage` của site (tiếng
 Việt hoặc tiếng Anh) và `branding.brandColor`.
 
 **Phạm vi.** Chỉ hai email của site thay đổi. Email đặt lại mật khẩu cho tài
@@ -928,9 +930,9 @@ Site nhận `<label>.lumibase.dev` bằng
 (admin của site). Dòng trong `lumibase_site_domains` active ngay và map host
 về site; không cần deploy hay đổi cấu hình cho từng site. Mapping host được cache không hết hạn và bị xoá cùng domain. Khi cache không
 có, middleware tenant đọc `lumibase_site_domains` trên database mặc định rồi
-ghi lại cache, trong giới hạn số lần tra cứu theo IP. Site chạy trên database
-riêng (database routing) chỉ dựa vào mapping trong cache; nếu mất, ghi lại bằng
-`POST /api/v1/domains/:id/verify`. Các label dành riêng (`api`, `studio`,
+ghi lại cache, trong giới hạn số lần tra cứu theo IP. Domain của site thuộc
+control plane: nằm trên database mặc định kể cả với site chạy trên database
+riêng (database routing), nên site đó cũng được tìm theo cách này. Các label dành riêng (`api`, `studio`,
 `docs`, `www` …, `RESERVED_SUBDOMAIN_LABELS` trong `@lumibase/contracts`) và
 host của `LUMIBASE_PUBLIC_URL`, `LUMIBASE_STUDIO_URL` không thể được nhận (lỗi
 validation, hoặc `409 DOMAIN_RESERVED`) và không bao giờ route về một site.

@@ -56,14 +56,21 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 - **Site domains stopped resolving after a day.** The host → site cache entry of a custom domain or free
   subdomain expired after 24 hours and nothing rewrote it, so the domain stopped routing to its site. The
-  entry no longer expires (it is deleted with the domain). If it is missing from the cache, a site on the
-  default database is found again in `lumibase_site_domains`, within a per-IP lookup budget; unknown hosts
-  are cached as unknown for a minute. A site on its own database relies on the cache entry; rewrite a lost
-  one with `POST /api/v1/domains/:id/verify`.
+  entry no longer expires (it is deleted with the domain). If it is missing from the cache, the domain is
+  found again in `lumibase_site_domains` on the default database, within a per-IP lookup budget; unknown
+  hosts are cached as unknown for a minute. A refill that read the database before a domain was deleted or
+  moved to another site is taken back instead of restoring the old mapping (per-host generation counter).
 
 - **A site could claim a platform host as its free subdomain.** Labels such as `api`, `studio`, `docs`
   and `www` (`RESERVED_SUBDOMAIN_LABELS`) and the hosts of `LUMIBASE_PUBLIC_URL` / `LUMIBASE_STUDIO_URL`
   are now refused when a domain is created, and host routing ignores them even if an older row exists.
+
+### Changed (database routing)
+- **`lumibase_site_domains` is control plane.** With a database resolver registered (#1110), the domains
+  routes now read and write site domains on the default database, where the hostname lookup reads them.
+  A deployment that already routes sites must copy those sites' `lumibase_site_domains` rows to the
+  default database. Hosted auth pages accept `?site=` only on a shared host (`LUMIBASE_PUBLIC_URL`,
+  `api.<free suffix>`, the other platform hosts, `localhost`).
 
 ## [2.5.0] - 2026-12-13
 
