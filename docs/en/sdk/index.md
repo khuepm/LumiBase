@@ -1,9 +1,9 @@
 ---
 title: SDK Reference
-version: 2
-lastUpdated: 2026-09-21T05:45:14.986Z
+version: 3
+lastUpdated: 2026-12-15T01:18:50.634Z
 sourceLang: en
-contentHash: 8a51c4697f0696d0
+contentHash: ecee00755807b91a
 ---
 
 # SDK Reference
@@ -39,4 +39,5 @@ in Getting Started.
 ## Guides
 
 - [JavaScript SDK](./javascript.md) — full client API reference with examples
+- [End-user authentication](./auth.md) — sign-in, MFA, sessions, React and Next.js helpers, server-side token verification
 - [TypeGen](./typegen.md) — generate TypeScript types from your live schema
