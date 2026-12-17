@@ -183,7 +183,10 @@ function sequencedDb(opts: { selects: unknown[][]; updates?: unknown[][] }) {
     select: () => builder,
     from: () => builder,
     where: () => builder,
-    limit: () => Promise.resolve(selects.shift() ?? []),
+    limit: () => {
+      const rows = Promise.resolve(selects.shift() ?? []);
+      return Object.assign(rows, { for: () => rows });
+    },
     insert: () => builder,
     values: (v: any) => {
       pendingInsert = v;

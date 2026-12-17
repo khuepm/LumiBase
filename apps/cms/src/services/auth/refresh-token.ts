@@ -328,7 +328,11 @@ export async function rotateRefreshToken(
           eq(refreshTokens.familyId, row.familyId),
         ),
       )
-      .limit(1);
+      .limit(1)
+      // Locked: a sign-out, revoke or rotation of the successor that has not
+      // committed yet is waited for, then read, so a successor being revoked
+      // right now is never handed out (and signed into an access token).
+      .for('update');
     if (!successor || successor.revokedAt || successor.expiresAt.getTime() <= Date.now()) return null;
     if ((successor.lastUserAgent ?? null) !== (args.userAgent ?? null)) return null;
     const token = await deriveSuccessorSecret(args.graceKey, args.rawToken);

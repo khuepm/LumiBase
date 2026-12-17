@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { refreshTokens, sites, users, type Database } from '@lumibase/database';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
 import {
@@ -193,6 +193,38 @@ describe.skipIf(!hasDbIntegrationUrl)('Refresh-token flow — DB integration', (
       const results = await Promise.all([grace(first.token, { graceSeconds: 0 }), grace(first.token, { graceSeconds: 0 })]);
       expect(results.filter((r) => r.ok)).toHaveLength(1);
       expect(results.find((r) => !r.ok)).toEqual({ ok: false, reason: 'reuse', userId: USER });
+      expect(await isSessionLive(db, first.familyId)).toBe(false);
+    });
+
+    it('never hands out a successor that a concurrent sign-out is revoking', async () => {
+      const first = await issueRefreshToken(db, { siteId: SITE, userId: USER, audience: 'frontend', userAgent: UA }, undefined);
+      const r1 = await grace(first.token);
+      expect(r1.ok).toBe(true);
+
+      // A sign-out revokes the family and has not committed yet.
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      let revoked!: () => void;
+      const revokedNow = new Promise<void>((resolve) => (revoked = resolve));
+      const signOut = db.transaction(async (tx) => {
+        await tx
+          .update(refreshTokens)
+          .set({ revokedAt: new Date() })
+          .where(and(eq(refreshTokens.familyId, first.familyId), isNull(refreshTokens.revokedAt)));
+        revoked();
+        await gate;
+      });
+      await revokedNow;
+
+      // The second tab re-presents the rotated token meanwhile.
+      const pending = grace(first.token);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      release();
+      await signOut;
+
+      // It must not come back with the successor the sign-out just revoked.
+      const out = await pending;
+      expect(out.ok).toBe(false);
       expect(await isSessionLive(db, first.familyId)).toBe(false);
     });
   });
