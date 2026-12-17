@@ -55,26 +55,28 @@ function newSecret(): string {
   return toBase64Url(crypto.getRandomValues(new Uint8Array(TOKEN_BYTES)));
 }
 
-/** Domain separation for {@link deriveSuccessorSecret}. */
-const SUCCESSOR_CONTEXT = 'lumibase:refresh-successor:v1\u0000';
+/** Purpose label of the successor subkey ({@link deriveSuccessorSecret}). */
+const SUCCESSOR_KEY_LABEL = 'lumibase:refresh-successor:v1';
+
+async function hmacSha256(key: Uint8Array<ArrayBuffer>, message: string): Promise<Uint8Array<ArrayBuffer>> {
+  const cryptoKey = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', cryptoKey, textEncoder.encode(message)));
+}
 
 /**
- * The successor secret of a rotation, derived as HMAC-SHA256(server key,
- * presented token). Deterministic so the grace window can hand the same
- * successor to a second, concurrent caller without storing the plaintext;
- * unpredictable without the server key, so holding an old token alone does
- * not reveal its successor.
+ * The successor secret of a rotation: HMAC-SHA256(subkey, presented token),
+ * where subkey = HMAC-SHA256(server key, "lumibase:refresh-successor:v1").
+ * Deterministic so the grace window can hand the same successor to a
+ * second, concurrent caller without storing the plaintext; unpredictable
+ * without the server key, so holding an old token alone does not reveal its
+ * successor. The server key (`JWT_SECRET`) also keys HS256 tokens, OTP
+ * records and other HMACs, so it is never the HMAC key here itself: the
+ * purpose subkey keeps any other HMAC over `JWT_SECRET` from doubling as an
+ * oracle for successor secrets.
  */
 export async function deriveSuccessorSecret(serverKey: string, presented: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    'raw',
-    textEncoder.encode(serverKey),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  const mac = await crypto.subtle.sign('HMAC', key, textEncoder.encode(SUCCESSOR_CONTEXT + presented));
-  return toBase64Url(new Uint8Array(mac));
+  const subkey = await hmacSha256(textEncoder.encode(serverKey), SUCCESSOR_KEY_LABEL);
+  return toBase64Url(await hmacSha256(subkey, presented));
 }
 
 export interface RefreshTtlEnv {

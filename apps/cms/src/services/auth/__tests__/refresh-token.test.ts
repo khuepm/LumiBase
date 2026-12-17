@@ -253,6 +253,20 @@ describe('refresh grace window', () => {
     expect(await deriveSuccessorSecret(KEY, RAW)).toMatch(/^[A-Za-z0-9_-]{43}$/);
   });
 
+  it('never uses the server key itself as the HMAC key (purpose subkey)', async () => {
+    const hmac = async (key: string | Uint8Array, msg: string) => {
+      const raw: Uint8Array<ArrayBuffer> = typeof key === 'string' ? new TextEncoder().encode(key) : new Uint8Array(key);
+      const k = await crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+      return new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(msg)));
+    };
+    const b64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    // JWT_SECRET also keys HS256 tokens, OTP records, preview and client
+    // hashes: the successor is keyed with HMAC(JWT_SECRET, label) instead.
+    const subkey = await hmac(KEY, 'lumibase:refresh-successor:v1');
+    expect(await deriveSuccessorSecret(KEY, RAW)).toBe(b64url(await hmac(subkey, RAW)));
+    expect(await deriveSuccessorSecret(KEY, RAW)).not.toBe(b64url(await hmac(KEY, `lumibase:refresh-successor:v1\u0000${RAW}`)));
+  });
+
   it('a rotation with the grace key mints the derived successor', async () => {
     const live = { id: 'r1', userId: 'u1', audience: 'frontend', familyId: 'fam1', revokedAt: null, expiresAt: new Date(Date.now() + 60_000) };
     const { db, calls } = sequencedDb({ selects: [[live]], updates: [[{ id: 'r1' }]] });
