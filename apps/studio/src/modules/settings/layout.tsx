@@ -3,6 +3,7 @@ import { Link, useRouterState } from '@tanstack/react-router';
 import { useState, type ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 import { getAdminBase } from '@/lib/admin-base';
+import { useDataSyncT } from '@/modules/cdc/data-sync-i18n';
 import { useEnvironmentsEnabled } from './environments-api';
 
 interface NavItem {
@@ -50,6 +51,7 @@ const NAV_GROUPS: NavGroup[] = [
     id: 'integrations',
     label: 'Integrations',
     items: [
+      { id: 'data-sync', label: 'Data sync', to: '/settings/data-sync' },
       { id: 'git', label: 'Git repositories', to: '/settings/integrations/git' },
       { id: 'webhooks', label: 'Webhooks', to: '/settings/webhooks' },
       { id: 'change-feed', label: 'Change Feed', to: '/settings/change-feed' },
@@ -95,6 +97,7 @@ export function SettingsLayout({ children }: SettingsLayoutProps) {
   const showOrganization = organization?.role === 'owner' || organization?.role === 'admin';
   // A dark feature stays out of the navigation until its release flag is on (#853).
   const showEnvironments = useEnvironmentsEnabled();
+  const dataSyncT = useDataSyncT();
 
   const adminBase = getAdminBase(location.pathname);
   const pathname = adminBase ? location.pathname.slice(adminBase.length) : location.pathname;
@@ -118,7 +121,7 @@ export function SettingsLayout({ children }: SettingsLayoutProps) {
         {NAV_GROUPS.map((group) => (
           <div key={group.id}>
             <p className="mb-1 px-2 text-xs font-medium text-muted-foreground">
-              {group.label}
+              {group.id === 'integrations' ? dataSyncT('nav.group') : group.label}
             </p>
             <ul>
               {(group.id === 'configuration' && showOrganization
@@ -136,7 +139,7 @@ export function SettingsLayout({ children }: SettingsLayoutProps) {
                         : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
                     )}
                   >
-                    {item.label}
+                    {item.id === 'data-sync' ? dataSyncT('nav.item') : item.label}
                   </Link>
                 </li>
               ))}

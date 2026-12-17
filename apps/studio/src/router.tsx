@@ -755,6 +755,27 @@ const gitIntegrationsRoute = createRoute({
   component: withSuspense(GitIntegrationsPage),
 });
 
+const dataSyncRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'data-sync',
+  component: withSuspense(CdcPipelineListPage),
+});
+
+const dataSyncNewRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'data-sync/new',
+  component: withSuspense(CdcPipelineWizardPage),
+});
+
+const dataSyncDetailRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'data-sync/$id',
+  component: withSuspense(() => {
+    const { id } = dataSyncDetailRoute.useParams();
+    return <CdcPipelineDetailPage pipelineId={id} />;
+  }),
+});
+
 const changeFeedRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: 'change-feed',
@@ -958,6 +979,27 @@ const adminPathGitIntegrationsRoute = createRoute({
   getParentRoute: () => adminPathSettingsRoute,
   path: 'integrations/git',
   component: withSuspense(GitIntegrationsPage),
+});
+
+const adminPathDataSyncRoute = createRoute({
+  getParentRoute: () => adminPathSettingsRoute,
+  path: 'data-sync',
+  component: withSuspense(CdcPipelineListPage),
+});
+
+const adminPathDataSyncNewRoute = createRoute({
+  getParentRoute: () => adminPathSettingsRoute,
+  path: 'data-sync/new',
+  component: withSuspense(CdcPipelineWizardPage),
+});
+
+const adminPathDataSyncDetailRoute = createRoute({
+  getParentRoute: () => adminPathSettingsRoute,
+  path: 'data-sync/$id',
+  component: withSuspense(() => {
+    const { id } = adminPathDataSyncDetailRoute.useParams();
+    return <CdcPipelineDetailPage pipelineId={id} />;
+  }),
 });
 
 const adminPathChangeFeedRoute = createRoute({
@@ -1327,46 +1369,54 @@ const adminPathInsightsDashboardRoute = createRoute({
   component: withSuspense(InsightsDashboardPage),
 });
 
+// Data sync lived at `/cdc` until #1254. These keep old bookmarks working,
+// with the sync id and the admin prefix preserved.
 const cdcRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/cdc',
-  component: withSuspense(CdcPipelineListPage),
+  beforeLoad: () => {
+    throw redirect({ to: '/settings/data-sync' });
+  },
 });
 
 const cdcNewRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/cdc/new',
-  component: withSuspense(CdcPipelineWizardPage),
+  beforeLoad: () => {
+    throw redirect({ to: '/settings/data-sync/new' });
+  },
 });
 
 const cdcDetailRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/cdc/$id',
-  component: withSuspense(() => {
-    const { id } = cdcDetailRoute.useParams();
-    return <CdcPipelineDetailPage pipelineId={id} />;
-  }),
+  beforeLoad: ({ params }) => {
+    throw redirect({ to: '/settings/data-sync/$id', params });
+  },
 });
 
 const adminPathCdcRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/$adminPath/cdc',
-  component: withSuspense(CdcPipelineListPage),
+  beforeLoad: ({ params }) => {
+    throw redirect({ to: '/$adminPath/settings/data-sync', params });
+  },
 });
 
 const adminPathCdcNewRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/$adminPath/cdc/new',
-  component: withSuspense(CdcPipelineWizardPage),
+  beforeLoad: ({ params }) => {
+    throw redirect({ to: '/$adminPath/settings/data-sync/new', params });
+  },
 });
 
 const adminPathCdcDetailRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/$adminPath/cdc/$id',
-  component: withSuspense(() => {
-    const { id } = adminPathCdcDetailRoute.useParams();
-    return <CdcPipelineDetailPage pipelineId={id} />;
-  }),
+  beforeLoad: ({ params }) => {
+    throw redirect({ to: '/$adminPath/settings/data-sync/$id', params });
+  },
 });
 
 const usersRoute = createRoute({
@@ -1584,6 +1634,9 @@ const routeTree = rootRoute.addChildren([
       dateTimeSettingsRoute,
       webhooksRoute,
       gitIntegrationsRoute,
+      dataSyncRoute,
+      dataSyncNewRoute,
+      dataSyncDetailRoute,
       changeFeedRoute,
       deploymentsRoute,
       emailSettingsRoute,
@@ -1678,6 +1731,9 @@ const routeTree = rootRoute.addChildren([
       adminPathDateTimeSettingsRoute,
       adminPathWebhooksRoute,
       adminPathGitIntegrationsRoute,
+      adminPathDataSyncRoute,
+      adminPathDataSyncNewRoute,
+      adminPathDataSyncDetailRoute,
       adminPathChangeFeedRoute,
       adminPathDeploymentsRoute,
       adminPathEmailSettingsRoute,

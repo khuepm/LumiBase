@@ -1,13 +1,13 @@
 ---
-version: 4
-lastUpdated: 2026-12-12T20:29:50.651Z
+version: 5
+lastUpdated: 2026-12-15T17:29:16.189Z
 sourceLang: en
 translatedFrom: en
-sourceHash: bf222ad31e963fba
+sourceHash: e5b0179177361911
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-12T20:29:50.651Z
-codeVerifiedHash: bf222ad31e963fba
+codeVerified: 2026-12-15T17:29:16.189Z
+codeVerifiedHash: e5b0179177361911
 codeVerifiedClaims: 10
 ---
 
@@ -20,7 +20,7 @@ codeVerifiedClaims: 10
 
 Một **transactional outbox + relay** do chính LumiBase cung cấp, đặt trên các mutation nội dung. Mỗi lần create/update/delete item đều append một change event bất biến; consumer đọc chúng qua một pull API phân trang bằng cursor, các webhook được ký HMAC, hoặc các extension subscriber chạy trong sandbox — đáng tin cậy, đúng thứ tự, và replay được.
 
-Cái này khác với control plane của ClickHouse CDC (`docs/vi/cdc/`), thứ provision việc replicate Postgres→ClickHouse **bên ngoài** để phân tích. Change Feed nói về việc các thay đổi nội dung *của bạn* đến được các tích hợp *của bạn*.
+Cái này khác với control plane của ClickHouse CDC (`docs/vi/cdc/`), thứ provision việc replicate Postgres→ClickHouse **bên ngoài** để phân tích và được quản lý trong Studio ở **Settings → Tích hợp → Đồng bộ dữ liệu**. Change Feed nói về việc các thay đổi nội dung *của bạn* đến được các tích hợp *của bạn*.
 
 ## 1. Kiến trúc
 

@@ -33,7 +33,6 @@ export const NAV_COMMANDS: readonly NavCommand[] = [
   { id: 'go.automation', title: 'Automation', group: 'Go to', to: '/automation/flows', keywords: ['flows', 'workflows'] },
   { id: 'go.mission-control', title: 'Mission Control', group: 'Go to', to: '/mission-control', keywords: ['inbox', 'agents', 'intents'] },
   { id: 'go.insights', title: 'Insights', group: 'Go to', to: '/insights', keywords: ['dashboards', 'analytics'] },
-  { id: 'go.cdc', title: 'CDC', group: 'Go to', to: '/cdc', keywords: ['change data capture', 'pipelines'] },
 
   // Settings sub-screens
   { id: 'set.keyboard', title: 'Settings · Keyboard shortcuts', group: 'Settings', to: '/settings/keyboard', keywords: ['keybindings', 'hotkeys'] },
@@ -41,6 +40,7 @@ export const NAV_COMMANDS: readonly NavCommand[] = [
   { id: 'set.site', title: 'Settings · Site', group: 'Settings', to: '/settings/site', keywords: ['branding', 'config'] },
   { id: 'set.translations', title: 'Settings · Translations', group: 'Settings', to: '/settings/translations', keywords: ['i18n', 'localization'] },
   { id: 'set.webhooks', title: 'Settings · Webhooks', group: 'Settings', to: '/settings/webhooks' },
+  { id: 'set.data-sync', title: 'Settings · Data sync', group: 'Settings', to: '/settings/data-sync', keywords: ['cdc', 'change data capture', 'pipelines', 'clickhouse', 'replication', 'analytics sync', 'đồng bộ dữ liệu', 'tích hợp'] },
   { id: 'set.email', title: 'Settings · Email', group: 'Settings', to: '/settings/email' },
   { id: 'set.extensions', title: 'Settings · Extensions', group: 'Settings', to: '/settings/extensions' },
   { id: 'set.marketplace', title: 'Settings · Marketplace', group: 'Settings', to: '/settings/marketplace' },

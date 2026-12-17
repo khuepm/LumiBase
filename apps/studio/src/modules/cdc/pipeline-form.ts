@@ -19,8 +19,8 @@
  *
  * To guarantee the "without discarding" half, {@link validatePipelineForm} is
  * a pure function that NEVER mutates or resets its input. It returns:
- *   - `errors`: a map keyed ONLY by the fields that failed, each with a
- *     human-readable reason; valid fields never appear here;
+ *   - `errors`: a map keyed ONLY by the fields that failed, each with the
+ *     `dataSync` message key of the reason; valid fields never appear here;
  *   - `values`: the caller's values, preserved verbatim (same reference
  *     contents), so the form can re-render with everything the user typed
  *     still in place;
@@ -93,7 +93,7 @@ export interface PipelineFormValues {
 /** Every validatable field name in the wizard form. */
 export type PipelineFormField = keyof PipelineFormValues;
 
-/** Map of field → human-readable error reason. Only invalid fields appear. */
+/** Map of field → `dataSync` message key. Only invalid fields appear. */
 export type PipelineFormErrors = Partial<Record<PipelineFormField, string>>;
 
 /**
@@ -127,6 +127,51 @@ export function usesSyncSchedule(
   connectorType: CdcConnectorType | '',
 ): boolean {
   return connectorType === 'airbyte';
+}
+
+/** The wizard step that owns each field (Data → Destination → Review). */
+export const FIELD_STEP: Readonly<Record<PipelineFormField, 1 | 2>> = {
+  pipelineName: 1,
+  sourceConnection: 1,
+  replicationTables: 1,
+  sinkConnection: 2,
+  connectorType: 2,
+  intermediaryConnection: 2,
+  syncIntervalSeconds: 2,
+  syncMode: 2,
+};
+
+/** Fields of a step in the order they are laid out, for focusing the first error. */
+export function firstInvalidField(
+  errors: PipelineFormErrors,
+  step?: 1 | 2,
+): PipelineFormField | null {
+  const order = Object.keys(FIELD_STEP) as PipelineFormField[];
+  return order.find((f) => errors[f] && (!step || FIELD_STEP[f] === step)) ?? null;
+}
+
+/** Only the errors that belong to `step`. */
+export function errorsForStep(errors: PipelineFormErrors, step: 1 | 2): PipelineFormErrors {
+  return Object.fromEntries(
+    Object.entries(errors).filter(([f]) => FIELD_STEP[f as PipelineFormField] === step),
+  );
+}
+
+/**
+ * Where a connection string points (`host:port/db`), or `null` when that can't
+ * be told without risking a credential. An unescaped `/`, `?`, `#` or `@` in a
+ * password makes a URL parser put part of it in the host, port or path, so
+ * anything that isn't plainly `scheme://[userinfo@]host[:port][/db][?…]` is
+ * refused rather than shown. The query string is never included.
+ */
+export function safeConnectionLabel(connection: string): string | null {
+  const match =
+    /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?([a-z0-9._-]+|\[[0-9a-f:]+\])(:\d{1,5})?(\/[\w.-]*)?(?:\?[^@#]*)?$/i.exec(
+      connection.trim(),
+    );
+  if (!match) return null;
+  const [, host, port = '', path = ''] = match;
+  return `${host}${port}${path === '/' ? '' : path}`;
 }
 
 /** Non-empty after trimming whitespace. */
@@ -185,28 +230,28 @@ export function validatePipelineForm(
 
   // pipeline_name — required, length-bounded.
   if (isBlank(values.pipelineName)) {
-    errors.pipelineName = 'Pipeline name is required.';
+    errors.pipelineName = 'validation.nameRequired';
   } else if (values.pipelineName.length > PIPELINE_NAME_MAX_LENGTH) {
-    errors.pipelineName = `Pipeline name must be ${PIPELINE_NAME_MAX_LENGTH} characters or fewer.`;
+    errors.pipelineName = 'validation.nameTooLong';
   }
 
   // cdc_connector_type — required, must be a known approach.
   if (!CDC_CONNECTOR_TYPES.includes(values.connectorType as CdcConnectorType)) {
-    errors.connectorType = 'Select a connector type.';
+    errors.connectorType = 'validation.engineRequired';
   }
 
   // source / sink connection — required.
   if (isBlank(values.sourceConnection)) {
-    errors.sourceConnection = 'Source database connection is required.';
+    errors.sourceConnection = 'validation.sourceRequired';
   }
   if (isBlank(values.sinkConnection)) {
-    errors.sinkConnection = 'ClickHouse sink connection is required.';
+    errors.sinkConnection = 'validation.sinkRequired';
   }
 
   // replication_tables — at least one non-blank entry.
   const nonBlankTables = values.replicationTables.filter((t) => !isBlank(t));
   if (nonBlankTables.length === 0) {
-    errors.replicationTables = 'Add at least one table to replicate.';
+    errors.replicationTables = 'validation.tablesRequired';
   }
 
   // intermediary_connection — required only for approaches that need it.
@@ -216,8 +261,8 @@ export function validatePipelineForm(
   ) {
     errors.intermediaryConnection =
       values.connectorType === 'debezium_kafka'
-        ? 'Kafka broker connection is required for the Debezium+Kafka approach.'
-        : 'Airbyte API connection is required for the Airbyte approach.';
+        ? 'validation.kafkaRequired'
+        : 'validation.airbyteRequired';
   }
 
   // sync schedule — Airbyte only.
@@ -227,7 +272,7 @@ export function validatePipelineForm(
       errors.syncIntervalSeconds = intervalError;
     }
     if (!SYNC_MODES.includes(values.syncMode as SyncMode)) {
-      errors.syncMode = 'Select a sync mode.';
+      errors.syncMode = 'validation.syncModeRequired';
     }
   }
 
@@ -240,22 +285,22 @@ export function validatePipelineForm(
 }
 
 /**
- * Validate the raw sync-interval string. Returns an error message, or `null`
+ * Validate the raw sync-interval string. Returns an error message key, or `null`
  * when the value is an integer within the accepted range. Exported so the
  * wizard can validate the single field inline as the user types.
  */
 export function validateSyncInterval(raw: string): string | null {
   if (isBlank(raw)) {
-    return 'Sync interval is required for the Airbyte approach.';
+    return 'validation.intervalRequired';
   }
   // Reject non-integer / non-numeric input explicitly so "12.5" or "abc"
   // produce a clear message rather than silently coercing.
   if (!/^-?\d+$/.test(raw.trim())) {
-    return 'Sync interval must be a whole number of seconds.';
+    return 'validation.intervalInteger';
   }
   const seconds = Number.parseInt(raw.trim(), 10);
   if (seconds < SYNC_INTERVAL_MIN_SECONDS || seconds > SYNC_INTERVAL_MAX_SECONDS) {
-    return `Sync interval must be between ${SYNC_INTERVAL_MIN_SECONDS} and ${SYNC_INTERVAL_MAX_SECONDS} seconds (5 minutes to 24 hours).`;
+    return 'validation.intervalRange';
   }
   return null;
 }

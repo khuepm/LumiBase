@@ -9,7 +9,6 @@ import {
   ShieldCheck,
   Users,
   Workflow,
-  GitBranch,
   LogOut,
   Radar,
   BarChart3,
@@ -53,7 +52,6 @@ const MODULES: ModuleDef[] = [
   { id: 'automation', label: 'Automation', icon: Workflow, to: '/automation/flows' },
   { id: 'mission-control', label: 'Mission Control', icon: Radar, to: '/mission-control' },
   { id: 'insights', label: 'Insights', icon: BarChart3, to: '/insights' },
-  { id: 'cdc', label: 'CDC', icon: GitBranch, to: '/cdc' },
   { id: 'settings', label: 'Settings', icon: Settings, to: '/settings' },
 ];
 
@@ -233,19 +231,17 @@ export function AppShell({ children }: AppShellProps) {
       ? 'mission-control'
     : appPath.startsWith('/automation')
       ? 'automation'
-      : appPath.startsWith('/cdc')
-        ? 'cdc'
-        : appPath.startsWith('/settings')
-          ? 'settings'
-          : appPath.startsWith('/access')
-            ? 'access'
-            : appPath.startsWith('/users')
-              ? 'users'
-              : appPath.startsWith('/files')
-                ? 'files'
-                : appPath.startsWith('/pages')
-                  ? 'pages'
-                  : 'content';
+      : appPath.startsWith('/settings')
+        ? 'settings'
+        : appPath.startsWith('/access')
+          ? 'access'
+          : appPath.startsWith('/users')
+            ? 'users'
+            : appPath.startsWith('/files')
+              ? 'files'
+              : appPath.startsWith('/pages')
+                ? 'pages'
+                : 'content';
 
   const handleLogout = () => {
     // Revoke server-side (best-effort), clear local tokens, then redirect.

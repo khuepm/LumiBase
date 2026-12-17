@@ -1,10 +1,10 @@
 ---
-version: 4
-lastUpdated: 2026-12-12T20:29:50.651Z
+version: 5
+lastUpdated: 2026-12-15T17:29:16.189Z
 sourceLang: en
-contentHash: bf222ad31e963fba
-codeVerified: 2026-12-12T20:29:50.651Z
-codeVerifiedHash: bf222ad31e963fba
+contentHash: e5b0179177361911
+codeVerified: 2026-12-15T17:29:16.189Z
+codeVerifiedHash: e5b0179177361911
 codeVerifiedClaims: 10
 ---
 
@@ -14,7 +14,7 @@ codeVerifiedClaims: 10
 
 A first-party **transactional outbox + relay** over LumiBase content mutations. Every item create/update/delete appends one immutable change event; consumers read them through a cursor-paginated pull API, HMAC-signed webhooks, or sandboxed extension subscribers — reliably, in order, with replay.
 
-This is distinct from the ClickHouse CDC control plane (`docs/en/cdc/`), which provisions **external** Postgres→ClickHouse replication for analytics. The Change Feed is about *your* content changes reaching *your* integrations.
+This is distinct from the ClickHouse CDC control plane (`docs/en/cdc/`), which provisions **external** Postgres→ClickHouse replication for analytics and is managed in Studio under **Settings → Integrations → Data sync**. The Change Feed is about *your* content changes reaching *your* integrations.
 
 ## 1. Architecture
 

@@ -1,12 +1,12 @@
 ---
 title: CDC Troubleshooting
-version: 1
-lastUpdated: 2026-07-28T11:32:43.008Z
+version: 2
+lastUpdated: 2026-12-15T17:29:16.017Z
 sourceLang: en
-contentHash: 554b71767fc0509f
-codeVerified: 2026-07-28T11:32:43.008Z
-codeVerifiedHash: 554b71767fc0509f
-codeVerifiedClaims: 36
+contentHash: 7b078bb2466050b7
+codeVerified: 2026-12-15T17:29:16.017Z
+codeVerifiedHash: 7b078bb2466050b7
+codeVerifiedClaims: 42
 ---
 
 # CDC Troubleshooting
@@ -21,7 +21,7 @@ curl -sS https://your-cms-host/api/v1/cdc/pipelines/$PIPELINE_ID \
   -H "X-Lumi-Site: $SITE_ID"
 ```
 
-The `status` and `statusMessage` fields describe the failure. The Studio CDC Panel shows the same information with the error timestamp, source component, description, and at least one remediation step (Requirement 6.4).
+The `status` and `statusMessage` fields describe the failure. The page of the sync in Studio (**Settings → Integrations → Data sync**) shows the same information with the time of the last status change, source component, description, and at least one remediation step (Requirement 6.4).
 
 ---
 
@@ -76,6 +76,12 @@ Applies to pipeline registration, health checks, and all approaches.
 | 408 | `CONNECTIVITY_TIMEOUT` | The connectivity check exceeded its 10-second timeout | Verify network access, security groups, and DNS to the endpoint |
 
 The connectivity check has a 10-second timeout per endpoint and reports which endpoint (source or sink) is unreachable.
+
+### Symptom: start or pause is refused with `CONNECTOR_ERROR`
+
+`POST /pipelines/:id/start`, `POST /pipelines/:id/stop`, and `GET /pipelines/:id/metrics` return `502 CONNECTOR_ERROR` for a pipeline whose engine resources the CMS did not create. Registering a pipeline only checks the connections and stores the configuration, so this applies to every newly registered pipeline. The status does not change, and no data is copied.
+
+This is a known limitation of the current version, not a configuration error: setting up the engine outside LumiBase does not clear it.
 
 ### Symptom: health check shows a service unreachable
 
