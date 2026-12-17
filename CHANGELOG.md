@@ -29,13 +29,17 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   (`suspendedBy`: `admin`, `directory_sync`, `anomaly`) and only that source lifts it — `users.enable(userId,
   { source })` now requires the source, another one is `SUSPENSION_SOURCE_MISMATCH`, and the admin route
   `PATCH /api/v1/users/:id` lifts only an `admin` suspension; `users.changeRole(userId, roleId)` changes the role of an
-  account on the site (audited, its access tokens end); the account view carries `emailVerified` and
+  account on the site to one without Studio access or admin bypass (audited, its access tokens end); the account view carries `emailVerified` and
   `emailVerifiedAt`. Migration `0081_account_state_signals` adds `suspended_by` (existing suspensions become `admin`)
   and `email_verified_at` (recorded by the verification link, an accepted invite, a completed reset, an emailed code or
-  link, and a provider-verified social login; cleared by a trigger when the address changes).
+  link, a Member Portal sign-in link, and a provider-verified social login; cleared by a trigger when the address
+  changes); a second trigger keeps `suspended_by` NULL on accounts that are not suspended. The `updateUser` AI skill
+  follows the admin route's suspension rules and reaches only members of its site.
 - **Impersonation guard**: an access token with an RFC 8693 `act` claim is refused the owner-only self-service routes
-  (password, second factors, linked identities, sessions, consents, account deletion, data export) with
-  `403 IMPERSONATION_FORBIDDEN` (#1250).
+  (password, second factors, linked identities, sessions, consents, account deletion including leaving the Member
+  Portal, data export) and minting or rotating an API key, with `403 IMPERSONATION_FORBIDDEN` (#1250). Auth hooks
+  cannot add `act` or `may_act` (now in `RESERVED_TOKEN_CLAIMS`): impersonation tokens come from a trusted external
+  issuer.
 - **`VOYAGE_API_BASE_URL`**: Voyage embeddings and rerank can use a key issued by MongoDB Atlas (`https://ai.mongodb.com/v1`). Only that host and `api.voyageai.com` are accepted, and the Atlas endpoint is its own egress destination (`mongodb-atlas`), so an existing `voyage` transfer grant does not cover it.
 
 - **Hosted auth pages** for sites without a web frontend (desktop and mobile apps). The site setting
@@ -62,11 +66,11 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Sign-in and session lifetime** (#1250): a registered account that has not verified its email yet gets
   `403 ACCOUNT_NOT_VERIFIED` after the right password (a suspended one keeps `ACCOUNT_DISABLED`). An access token is
   never valid past its session: its lifetime is capped at the expiry of the refresh token it is minted with.
+- **Release:** a tag release now applies the database migrations to production before it deploys the CMS Worker. The new job `migrate-production-database` runs the published image's migrator over SSH through `scripts/release/production-migrate.sh`, which dumps the database before applying anything. The Worker deploy waits for that job and does not run if it fails. Set-up: `docs/en/deployment/cloudflare.md`, section Production database migrations.
 
 ### Removed
 - **`POST /api/v1/users/:id/impersonate`** and the SDK's `users.impersonate`: a mock that returned a token nothing
   accepted (#1250).
-- **Release:** a tag release now applies the database migrations to production before it deploys the CMS Worker. The new job `migrate-production-database` runs the published image's migrator over SSH through `scripts/release/production-migrate.sh`, which dumps the database before applying anything. The Worker deploy waits for that job and does not run if it fails. Set-up: `docs/en/deployment/cloudflare.md`, section Production database migrations.
 
 ### Fixed
 - **Studio: "Agent request failed: 401" once the access token expired.** The Agent Harness page, Mission Control and several Settings, Automation, Presets, Insights and content version screens called the API with a bare `fetch` and the stored access token. When that short-lived token expired they failed with 401 while the rest of Studio kept working. They now go through the shared Studio client (new `studioFetch` helper), which refreshes the token and retries once, and signs out only when the refresh fails too.
