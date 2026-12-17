@@ -15,6 +15,7 @@ import { isSelfRegistrationEnabled } from '../services/auth/registration-setting
 import { ensureSubscriberRole } from '../services/auth/frontend-role';
 import {
   TOKEN_AUDIENCE,
+  capTtlAtSessionExpiry,
   sessionTtlFor,
   refreshTtlFor,
   ttlToSeconds,
@@ -1849,6 +1850,23 @@ authRouter.post('/login', async (c) => {
     );
   }
 
+  // A self-registrant that has not opened its verification link yet is
+  // `invited` with a password: told apart from a suspended account (#1250,
+  // item 4), and only after the right password, so the state of an account
+  // is never told to someone who cannot sign in to it.
+  if (user.status === 'invited' && user.passwordHash) {
+    return c.json(
+      {
+        errors: [
+          {
+            code: 'ACCOUNT_NOT_VERIFIED',
+            message: 'This account has not verified its email address yet. Verify it, then sign in.',
+          },
+        ],
+      },
+      403,
+    );
+  }
   if (user.status !== 'active') {
     return c.json(
       { errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] },
@@ -2150,6 +2168,23 @@ authRouter.post('/login', async (c) => {
   // Session lifetimes of the account's pool (#1202); none for the default pool.
   const sessionLimits = await poolSessionLimits(db, accountPoolId(user));
   const sessionId = newSessionId();
+  // Mint the rotating refresh token (new family) that silently renews the
+  // short access token below. Delivered via httpOnly cookie AND the body.
+  const refresh = await issueRefreshToken(
+    db,
+    {
+      siteId,
+      userId: user.id,
+      audience,
+      ip,
+      userAgent,
+      familyId: sessionId,
+      // Carried on rotation, so a renewed token says `pwd` too (#1250, item 12).
+      amr: ['pwd'],
+      ...(sessionLimits.refreshTtlSeconds !== undefined ? { maxTtlSeconds: sessionLimits.refreshTtlSeconds } : {}),
+    },
+    c.env,
+  );
   const token = await sessionSigner.sign(
     {
       // First, so a claim the CMS signs itself always wins.
@@ -2168,25 +2203,8 @@ authRouter.post('/login', async (c) => {
       amr: ['pwd'],
     },
     audience,
-    capTtl(sessionTtlFor(audience, c.env), sessionLimits.accessTtlSeconds),
-  );
-
-  // Mint the rotating refresh token (new family) that silently renews the
-  // short access token above. Delivered via httpOnly cookie AND the body.
-  const refresh = await issueRefreshToken(
-    db,
-    {
-      siteId,
-      userId: user.id,
-      audience,
-      ip,
-      userAgent,
-      familyId: sessionId,
-      // Carried on rotation, so a renewed token says `pwd` too (#1250, item 12).
-      amr: ['pwd'],
-      ...(sessionLimits.refreshTtlSeconds !== undefined ? { maxTtlSeconds: sessionLimits.refreshTtlSeconds } : {}),
-    },
-    c.env,
+    // Never past the session minted above (#1250, item 25).
+    capTtlAtSessionExpiry(capTtl(sessionTtlFor(audience, c.env), sessionLimits.accessTtlSeconds), refresh.expiresAt),
   );
   setRefreshCookie(c, refresh.token, audience);
   emitAuthEvent(c, { type: 'user.login', userId: user.id, sessionId, audience, amr: ['pwd'] });
@@ -2414,9 +2432,13 @@ authRouter.post('/refresh', async (c) => {
           : {}),
     },
     audience,
-    isPooledAccount(user)
-      ? capTtl(sessionTtlFor(audience, c.env), (await poolSessionLimits(db, accountPoolId(user))).accessTtlSeconds)
-      : sessionTtlFor(audience, c.env),
+    // Never past the session this renewal extends (#1250, item 25).
+    capTtlAtSessionExpiry(
+      isPooledAccount(user)
+        ? capTtl(sessionTtlFor(audience, c.env), (await poolSessionLimits(db, accountPoolId(user))).accessTtlSeconds)
+        : sessionTtlFor(audience, c.env),
+      outcome.expiresAt,
+    ),
   );
   setRefreshCookie(c, outcome.token, audience);
 

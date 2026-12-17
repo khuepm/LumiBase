@@ -40,7 +40,8 @@ export async function consumeEmailVerification(
 ): Promise<EmailVerificationOutcome> {
   const [won] = await db
     .update(users)
-    .set({ status: 'active', updatedAt: now })
+    // The link proved the mailbox (#1250, item 4).
+    .set({ status: 'active', emailVerifiedAt: now, updatedAt: now })
     .where(and(eq(users.id, userId), eq(users.status, 'invited')))
     .returning({ id: users.id });
   if (won) return 'verified';
@@ -89,6 +90,8 @@ export async function consumePasswordReset(
     .set({
       passwordHash: input.passwordHash,
       passwordChangedAt: now,
+      // The reset link was opened from the mailbox (#1250, item 4).
+      emailVerifiedAt: now,
       // Bump the session generation: every outstanding access JWT (which
       // embeds the old tokenVersion) dies immediately (CWE-613/620).
       tokenVersion: sql`${users.tokenVersion} + 1`,
@@ -133,6 +136,8 @@ export async function consumeInviteAccept(db: ConsumeDb, input: InviteAcceptCons
       passwordHash: input.passwordHash,
       passwordChangedAt: now,
       status: 'active',
+      // The invite link was opened from the mailbox (#1250, item 4).
+      emailVerifiedAt: now,
       ...(input.firstName !== undefined ? { firstName: input.firstName } : {}),
       ...(input.lastName !== undefined ? { lastName: input.lastName } : {}),
       tokenVersion: sql`${users.tokenVersion} + 1`,

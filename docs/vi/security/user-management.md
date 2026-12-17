@@ -1,14 +1,14 @@
 ---
-version: 42
-lastUpdated: 2026-12-17T10:54:23.160Z
+version: 44
+lastUpdated: 2026-12-17T11:07:46.842Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 93af8f4674564117
+sourceHash: 346ba60ba4b118bd
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T10:54:23.160Z
-codeVerifiedHash: 93af8f4674564117
-codeVerifiedClaims: 214
+codeVerified: 2026-12-17T11:07:46.842Z
+codeVerifiedHash: 346ba60ba4b118bd
+codeVerifiedClaims: 216
 ---
 
 # User Management Best Practices
@@ -1040,12 +1040,23 @@ Quyền chỉ được uỷ xuống dưới:
   `LAST_OWNER` vẫn áp dụng.
 - Trên `/api/v1/users` (`requireSiteAdmin`), `roleId` khi invite và update phải
   là một role của site đang chọn, nếu không trả `400 ROLE_NOT_IN_SITE`.
-- Admin chỉ của site (không phải owner/admin của organization) không update,
-  gỡ hay impersonate được bootstrap admin hoặc owner/admin của organization sở
-  hữu site: `403 OUTRANKS_SCOPE`.
+- Admin chỉ của site (không phải owner/admin của organization) không update hay
+  gỡ được bootstrap admin hoặc owner/admin của organization sở hữu site:
+  `403 OUTRANKS_SCOPE`.
 - `status` áp dụng cho cả tài khoản, nên admin chỉ của site chỉ đổi được nó cho
   người không thuộc site nào khác: `403 STATUS_OUTSIDE_SCOPE`. Gửi lại status
   không đổi kèm thay đổi role thì không tính là thay đổi.
+- Lệnh tạm ngưng ghi lại nguồn của nó (`suspended_by`: `admin`,
+  `directory_sync`, `anomaly`), và chỉ nguồn đó gỡ được (#1250).
+  `PATCH /api/v1/users/:id` tạm ngưng với nguồn `admin`, và kích hoạt lại tài
+  khoản do nguồn khác tạm ngưng trả `409 SUSPENSION_SOURCE_MISMATCH` kèm
+  `suspendedBy`, không gì thay đổi. SCIM tạm ngưng với nguồn `directory_sync`
+  và `active: true` của nó chỉ gỡ lệnh tạm ngưng của nguồn đó; lệnh khác được
+  giữ nguyên và resource đọc là `active: false`.
+- Không có endpoint impersonation. Token mang claim `act` (RFC 8693, do host
+  phát hành) bị từ chối các thao tác tự phục vụ chỉ dành cho chủ tài khoản với
+  `403 IMPERSONATION_FORBIDDEN`; xem
+  [Platform extension points](../architecture/platform-extension-points.md#hành-động-thay-người-dùng-impersonation).
 - `GET /api/v1/users` trả về `organizationRole` (`owner`, `admin` hoặc null) và
   `manageable` cho từng thành viên. Trang Users của Studio hiện role organization
   và không có thao tác sửa hay gỡ với thành viên mà người gọi không quản lý được.

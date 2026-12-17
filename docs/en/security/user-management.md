@@ -1,11 +1,11 @@
 ---
-version: 42
-lastUpdated: 2026-12-17T10:54:23.160Z
+version: 44
+lastUpdated: 2026-12-17T11:07:46.842Z
 sourceLang: en
-contentHash: 93af8f4674564117
-codeVerified: 2026-12-17T10:54:23.160Z
-codeVerifiedHash: 93af8f4674564117
-codeVerifiedClaims: 214
+contentHash: 346ba60ba4b118bd
+codeVerified: 2026-12-17T11:07:46.842Z
+codeVerifiedHash: 346ba60ba4b118bd
+codeVerifiedClaims: 216
 ---
 
 # User Management Best Practices
@@ -1035,12 +1035,22 @@ Authority is delegated downward only:
   Only an owner can add, change or remove an owner, and `LAST_OWNER` applies.
 - On `/api/v1/users` (`requireSiteAdmin`), the `roleId` on invite and update
   must be one of the active site's roles, or `400 ROLE_NOT_IN_SITE`.
-- A site-scoped admin (not an organization owner/admin) cannot update, remove
-  or impersonate the bootstrap admin or an owner/admin of the site's
-  organization: `403 OUTRANKS_SCOPE`.
+- A site-scoped admin (not an organization owner/admin) cannot update or remove
+  the bootstrap admin or an owner/admin of the site's organization:
+  `403 OUTRANKS_SCOPE`.
 - Account `status` is account-wide, so a site-scoped admin can change it only
   for someone who belongs to no other site: `403 STATUS_OUTSIDE_SCOPE`.
   Sending the unchanged status with a role change is not a change.
+- A suspension records its source (`suspended_by`: `admin`, `directory_sync`,
+  `anomaly`), and only that source lifts it (#1250). `PATCH /api/v1/users/:id`
+  suspends as `admin`, and re-activating an account another source suspended
+  answers `409 SUSPENSION_SOURCE_MISMATCH` with `suspendedBy`, nothing changed.
+  SCIM suspends as `directory_sync` and its `active: true` lifts only that
+  source's suspension; any other stays and the resource reads `active: false`.
+- There is no impersonation endpoint. A token that carries an RFC 8693 `act`
+  claim (minted by a host) is refused the owner-only self-service actions with
+  `403 IMPERSONATION_FORBIDDEN`; see
+  [Platform extension points](../architecture/platform-extension-points.md#acting-as-a-user-impersonation).
 - `GET /api/v1/users` returns `organizationRole` (`owner`, `admin` or null) and
   `manageable` for each member. Studio's Users page shows the organization role
   and offers no edit or remove action on members the caller cannot manage.

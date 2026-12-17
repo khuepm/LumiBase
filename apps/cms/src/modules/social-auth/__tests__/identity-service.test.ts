@@ -207,3 +207,27 @@ describe('unlink', () => {
     expect(toIdentityView(legacy)).toMatchObject({ provider: 'external', unlinkable: false });
   });
 });
+
+describe('email verified signal (#1250, item 4)', () => {
+  it('a created or linked account records the provider-verified address as proven', async () => {
+    const repo = new MemoryIdentityRepo();
+    const created = await resolveSocialLogin(repo, { siteId: 'site-a', profile: profile({ email: 'new@example.test' }) });
+    expect(repo.verified.get(created.user.id)).toBe('new@example.test');
+
+    const existing = repo.addUser({ email: 'old@example.test' });
+    await resolveSocialLogin(repo, { siteId: 'site-a', profile: profile({ subject: 'sub-2', email: 'Old@Example.test' }) });
+    expect(repo.verified.get(existing.id)).toBe('old@example.test');
+  });
+
+  it('a known identity proves the address only while the provider still asserts the account\'s own address', async () => {
+    const repo = new MemoryIdentityRepo();
+    const user = repo.addUser({ email: 'me@example.test' });
+    repo.addIdentity(user.id, profile().issuer, 'sub-k');
+    await resolveSocialLogin(repo, { siteId: 'site-a', profile: profile({ subject: 'sub-k', email: 'elsewhere@example.test' }) });
+    expect(repo.verified.has(user.id)).toBe(false);
+    await resolveSocialLogin(repo, { siteId: 'site-a', profile: profile({ subject: 'sub-k', email: 'me@example.test', emailVerified: false }) });
+    expect(repo.verified.has(user.id)).toBe(false);
+    await resolveSocialLogin(repo, { siteId: 'site-a', profile: profile({ subject: 'sub-k', email: 'me@example.test' }) });
+    expect(repo.verified.get(user.id)).toBe('me@example.test');
+  });
+});

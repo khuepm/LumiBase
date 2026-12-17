@@ -4,7 +4,9 @@ import { eq, inArray, like, sql } from 'drizzle-orm';
 import {
   files,
   identityPools,
+  policies,
   refreshTokens,
+  rolePolicies,
   roles,
   sites,
   userMetadata,
@@ -67,6 +69,7 @@ describe.skipIf(!hasDbIntegrationUrl)('Identity service — DB integration', () 
     await db.delete(userSites).where(inArray(userSites.siteId, ALL_SITES));
     await db.delete(userMetadata).where(inArray(userMetadata.siteId, ALL_SITES));
     await db.execute(sql`DELETE FROM lumibase_users WHERE lower(email) LIKE ${`%@${DOMAIN}`}`);
+    await db.delete(policies).where(inArray(policies.siteId, ALL_SITES));
     await db.delete(roles).where(inArray(roles.siteId, ALL_SITES));
     await db.delete(sites).where(inArray(sites.id, ALL_SITES));
     await db.delete(identityPools).where(like(identityPools.name, 'IDSV%'));
@@ -229,7 +232,7 @@ describe.skipIf(!hasDbIntegrationUrl)('Identity service — DB integration', () 
     expect(row!.tokenVersion).toBe(1);
     const tokens = await db.select({ revokedAt: refreshTokens.revokedAt }).from(refreshTokens).where(eq(refreshTokens.userId, id));
     expect(tokens.every((t) => t.revokedAt !== null)).toBe(true);
-    expect(await as(SITE_A, (s) => s.users.enable(id))).toMatchObject({ ok: true, data: { status: 'active' } });
+    expect(await as(SITE_A, (s) => s.users.enable(id, { source: 'admin' }))).toMatchObject({ ok: true, data: { status: 'active' } });
   });
 
   it('delete is the soft deletion; hardDelete removes the row, or refuses atomically while something references it', async () => {
@@ -361,5 +364,88 @@ describe.skipIf(!hasDbIntegrationUrl)('Identity service — DB integration', () 
       ok: false,
       error: { code: 'EXTERNAL_ID_TAKEN' },
     });
+  });
+
+  // ─── #1250 items 22, 23, 4 ──────────────────────────────────────────────────
+
+  it('suspension source: recorded, lifted only by its source, re-asserted in the write', async () => {
+    await poolOf(SITE_A);
+    const made = await as(SITE_A, (s) => s.users.provision({ email: `src@${DOMAIN}` }));
+    if (!made.ok) throw new Error('provision failed');
+    const id = made.data.id;
+    const row = async () => (await db.select({ status: users.status, suspendedBy: users.suspendedBy }).from(users).where(eq(users.id, id)))[0];
+
+    expect(await as(SITE_A, (s) => s.users.disable(id, { source: 'directory_sync' }))).toMatchObject({ ok: true, data: { suspendedBy: 'directory_sync' } });
+    expect(await row()).toEqual({ status: 'suspended', suspendedBy: 'directory_sync' });
+    expect(await as(SITE_A, (s) => s.users.enable(id, { source: 'admin' }))).toMatchObject({ ok: false, error: { code: 'SUSPENSION_SOURCE_MISMATCH' } });
+    expect(await as(SITE_A, (s) => s.users.enable(id, { source: 'directory_sync' }))).toMatchObject({ ok: true, data: { status: 'active', suspendedBy: null } });
+    expect(await row()).toEqual({ status: 'active', suspendedBy: null });
+
+    // The CHECK constraint refuses a source outside the list (on a suspended
+    // row: on any other the reset trigger keeps the column NULL).
+    await expect(db.execute(sql`UPDATE lumibase_users SET status = 'suspended', suspended_by = 'someone' WHERE id = ${id}`)).rejects.toThrow();
+    // A writer that lifts without naming the column leaves no stale source.
+    await db.execute(sql`UPDATE lumibase_users SET status = 'suspended', suspended_by = 'anomaly' WHERE id = ${id}`);
+    await db.execute(sql`UPDATE lumibase_users SET status = 'active' WHERE id = ${id}`);
+    expect(await row()).toEqual({ status: 'active', suspendedBy: null });
+  });
+
+  it('changeRole: moves only this site\'s membership and ends access tokens', async () => {
+    const pool = await poolOf(SITE_A);
+    const [member] = await db.insert(roles).values({ siteId: SITE_A, name: 'IDSV member', appAccess: false }).returning({ id: roles.id });
+    const [editor] = await db.insert(roles).values({ siteId: SITE_A, name: 'IDSV editor', appAccess: true }).returning({ id: roles.id });
+    const made = await as(SITE_A, (s) => s.users.provision({ email: `role@${DOMAIN}` }));
+    if (!made.ok) throw new Error('provision failed');
+    const before = (await db.select({ v: users.tokenVersion }).from(users).where(eq(users.id, made.data.id)))[0]!.v;
+
+    expect(await as(SITE_A, (s) => s.users.changeRole(made.data.id, editor!.id))).toMatchObject({ ok: false, error: { code: 'ROLE_NOT_ALLOWED' } });
+    expect(await as(SITE_A, (s) => s.users.changeRole(made.data.id, member!.id))).toMatchObject({ ok: true, data: { roleId: member!.id, poolId: pool } });
+    const [membership] = await db.select({ roleId: userSites.roleId }).from(userSites).where(eq(userSites.userId, made.data.id));
+    expect(membership!.roleId).toBe(member!.id);
+    expect((await db.select({ v: users.tokenVersion }).from(users).where(eq(users.id, made.data.id)))[0]!.v).toBe(before + 1);
+    // Site B cannot reach it.
+    await poolOf(SITE_B);
+    expect(await as(SITE_B, (s) => s.users.changeRole(made.data.id, member!.id))).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
+  });
+
+  it('changeRole and provision: refuse an elevated role without Studio access (admin bypass, or an elevated policy)', async () => {
+    await poolOf(SITE_A);
+    const made = await as(SITE_A, (s) => s.users.provision({ email: `elev@${DOMAIN}` }));
+    if (!made.ok) throw new Error('provision failed');
+    // `admin_access` bypasses every permission check, Studio or not.
+    const [bypass] = await db.insert(roles).values({ siteId: SITE_A, name: 'IDSV bypass', appAccess: false, adminAccess: true }).returning({ id: roles.id });
+    // A plain role whose attached policy grants the bypass or Studio access.
+    const [viaPolicy] = await db.insert(roles).values({ siteId: SITE_A, name: 'IDSV via policy', appAccess: false }).returning({ id: roles.id });
+    const [adminPolicy] = await db.insert(policies).values({ siteId: SITE_A, name: 'IDSV admin policy', adminAccess: true }).returning({ id: policies.id });
+    await db.insert(rolePolicies).values({ roleId: viaPolicy!.id, policyId: adminPolicy!.id });
+    const [viaAppPolicy] = await db.insert(roles).values({ siteId: SITE_A, name: 'IDSV via app policy', appAccess: false }).returning({ id: roles.id });
+    const [appPolicy] = await db.insert(policies).values({ siteId: SITE_A, name: 'IDSV app policy', appAccess: true }).returning({ id: policies.id });
+    await db.insert(rolePolicies).values({ roleId: viaAppPolicy!.id, policyId: appPolicy!.id });
+    const before = (await db.select({ roleId: userSites.roleId }).from(userSites).where(eq(userSites.userId, made.data.id)))[0]!.roleId;
+
+    for (const role of [bypass!, viaPolicy!, viaAppPolicy!]) {
+      expect(await as(SITE_A, (s) => s.users.changeRole(made.data.id, role.id))).toMatchObject({ ok: false, error: { code: 'ROLE_NOT_ALLOWED' } });
+    }
+    expect((await db.select({ roleId: userSites.roleId }).from(userSites).where(eq(userSites.userId, made.data.id)))[0]!.roleId).toBe(before);
+    // `provision` holds the same line.
+    for (const role of [bypass!, viaPolicy!, viaAppPolicy!]) {
+      expect(await as(SITE_A, (s) => s.users.provision({ email: `elev-${role.id}@${DOMAIN}`, roleId: role.id }))).toMatchObject({ ok: false, error: { code: 'ROLE_NOT_ALLOWED' } });
+    }
+  });
+
+  it('email verified: read from the column, cleared by the trigger when the address changes', async () => {
+    await poolOf(SITE_A);
+    const made = await as(SITE_A, (s) => s.users.provision({ email: `ver@${DOMAIN}` }));
+    if (!made.ok) throw new Error('provision failed');
+    expect(made.data).toMatchObject({ emailVerified: false, emailVerifiedAt: null });
+    const at = new Date('2026-12-01T00:00:00Z');
+    await db.update(users).set({ emailVerifiedAt: at }).where(eq(users.id, made.data.id));
+    expect(await as(SITE_A, (s) => s.users.get(made.data.id))).toMatchObject({ emailVerified: true, emailVerifiedAt: at });
+
+    // Same address in another case: still proven. Another address: not.
+    await db.update(users).set({ email: `VER@${DOMAIN}` }).where(eq(users.id, made.data.id));
+    expect(await as(SITE_A, (s) => s.users.get(made.data.id))).toMatchObject({ emailVerified: true });
+    await db.update(users).set({ email: `ver2@${DOMAIN}` }).where(eq(users.id, made.data.id));
+    expect(await as(SITE_A, (s) => s.users.get(made.data.id))).toMatchObject({ emailVerified: false, emailVerifiedAt: null });
   });
 });
