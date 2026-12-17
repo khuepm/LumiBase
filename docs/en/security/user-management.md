@@ -1,10 +1,10 @@
 ---
-version: 37
-lastUpdated: 2026-12-13T15:09:28.503Z
+version: 38
+lastUpdated: 2026-12-18T19:56:55.713Z
 sourceLang: en
-contentHash: 73639f6a0699afed
-codeVerified: 2026-12-13T15:09:28.503Z
-codeVerifiedHash: 73639f6a0699afed
+contentHash: 64a826786c306388
+codeVerified: 2026-12-18T19:56:55.713Z
+codeVerifiedHash: 64a826786c306388
 codeVerifiedClaims: 204
 ---
 
@@ -516,6 +516,12 @@ Security model (`services/auth/refresh-token.ts`, table `lumibase_refresh_tokens
 - **Reuse detection** — presenting an already-revoked token (theft signal)
   revokes the entire family, forcing a fresh login. A benign double-submit
   trips this too — the accepted cost of strict rotation.
+- **Realm never widens** — every renewal resolves roles and realm again, so a
+  role demoted out of Studio renews as `frontend`. The reverse is refused: a
+  `frontend` family (social sign-in, email code, magic link, site passkey —
+  none of them challenges a staff second factor) whose account now has Studio
+  access on the site is revoked with `401 SIGN_IN_REQUIRED`, and the user signs
+  in again at `/auth/login`.
 
 **Transport — both:** the token is set as an `httpOnly` cookie (path-scoped
 to `/api/v1/auth`) **and** returned in the body. Cookie suits browser apps;

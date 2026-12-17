@@ -1,13 +1,13 @@
 ---
-version: 37
-lastUpdated: 2026-12-13T15:09:28.503Z
+version: 38
+lastUpdated: 2026-12-18T19:56:55.713Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 73639f6a0699afed
+sourceHash: 64a826786c306388
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T15:09:28.503Z
-codeVerifiedHash: 73639f6a0699afed
+codeVerified: 2026-12-18T19:56:55.713Z
+codeVerifiedHash: 64a826786c306388
 codeVerifiedClaims: 204
 ---
 
@@ -526,6 +526,12 @@ Mô hình bảo mật (`services/auth/refresh-token.ts`, bảng
   cắp) sẽ revoke toàn bộ family, buộc phải đăng nhập lại. Một lần double-submit
   vô hại cũng kích hoạt điều này — cái giá chấp nhận được của rotation nghiêm
   ngặt.
+- **Realm không bao giờ mở rộng** — mỗi lần gia hạn đều tính lại role và realm,
+  nên một role bị hạ khỏi Studio sẽ gia hạn thành `frontend`. Chiều ngược lại
+  bị từ chối: một family `frontend` (đăng nhập social, mã qua email, magic link,
+  passkey của site — không luồng nào yêu cầu yếu tố thứ hai của staff) mà tài
+  khoản giờ có quyền vào Studio ở site đó sẽ bị revoke với
+  `401 SIGN_IN_REQUIRED`, và người dùng đăng nhập lại qua `/auth/login`.
 
 **Transport — cả hai:** token được đặt như một cookie `httpOnly` (scope theo
 path `/api/v1/auth`) **và** được trả về trong body. Cookie hợp với ứng dụng
