@@ -56,6 +56,7 @@ export const IMPERSONATION_REFUSED_ROUTES: readonly ImpersonationRefusedRoute[] 
   { method: 'POST', path: '/me/passkeys/recovery-codes', action: 'mfa' },
 
   { method: 'POST', path: '/me/identities/complete', action: 'linked_identities' },
+  { method: 'POST', path: '/me/identities/passkey-options', action: 'linked_identities' },
   { method: 'POST', path: '/me/identities/:provider/link', action: 'linked_identities' },
   { method: 'DELETE', path: '/me/identities/:id', action: 'linked_identities' },
 

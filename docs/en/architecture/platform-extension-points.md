@@ -1,10 +1,10 @@
 ---
-version: 9
-lastUpdated: 2026-12-17T13:19:44.358Z
+version: 17
+lastUpdated: 2026-12-17T14:48:08.269Z
 sourceLang: en
-contentHash: 0877d8754c8496e8
-codeVerified: 2026-12-17T13:19:44.358Z
-codeVerifiedHash: 0877d8754c8496e8
+contentHash: c44470196904d589
+codeVerified: 2026-12-17T14:48:08.269Z
+codeVerifiedHash: c44470196904d589
 codeVerifiedClaims: 194
 ---
 
@@ -1480,7 +1480,7 @@ owner may change answer `403 IMPERSONATION_FORBIDDEN`, with the refused
 |---|---|
 | `password` | `POST /me/change-password` |
 | `mfa` | `POST /me/tfa/setup`, `/me/tfa/confirm`, `/me/tfa/recovery-codes`; `DELETE /me/tfa`; `POST /me/passkeys/registration-options`, `/me/passkeys`, `/me/passkeys/recovery-codes`; `PATCH`/`DELETE /me/passkeys/:id` |
-| `linked_identities` | `POST /me/identities/complete`, `/me/identities/:provider/link`; `DELETE /me/identities/:id` |
+| `linked_identities` | `POST /me/identities/complete`, `/me/identities/:provider/link`, `/me/identities/passkey-options`; `DELETE /me/identities/:id` |
 | `sessions` | `DELETE /me/sessions`, `/me/sessions/:id` |
 | `consents` | `PUT /me/consents/:type`, `PUT /me/restriction` |
 | `account_deletion` | `POST /me/delete`, `/me/delete/passkey-options`; `DELETE /portal/me` (leave the Member Portal) |

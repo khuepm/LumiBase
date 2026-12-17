@@ -1,13 +1,13 @@
 ---
-version: 9
-lastUpdated: 2026-12-17T13:19:44.358Z
+version: 17
+lastUpdated: 2026-12-17T14:48:08.269Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 0877d8754c8496e8
+sourceHash: c44470196904d589
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T13:19:44.358Z
-codeVerifiedHash: 0877d8754c8496e8
+codeVerified: 2026-12-17T14:48:08.269Z
+codeVerifiedHash: c44470196904d589
 codeVerifiedClaims: 194
 ---
 
@@ -1479,7 +1479,7 @@ kèm `action` bị từ chối, trước khi handler chạy:
 |---|---|
 | `password` | `POST /me/change-password` |
 | `mfa` | `POST /me/tfa/setup`, `/me/tfa/confirm`, `/me/tfa/recovery-codes`; `DELETE /me/tfa`; `POST /me/passkeys/registration-options`, `/me/passkeys`, `/me/passkeys/recovery-codes`; `PATCH`/`DELETE /me/passkeys/:id` |
-| `linked_identities` | `POST /me/identities/complete`, `/me/identities/:provider/link`; `DELETE /me/identities/:id` |
+| `linked_identities` | `POST /me/identities/complete`, `/me/identities/:provider/link`, `/me/identities/passkey-options`; `DELETE /me/identities/:id` |
 | `sessions` | `DELETE /me/sessions`, `/me/sessions/:id` |
 | `consents` | `PUT /me/consents/:type`, `PUT /me/restriction` |
 | `account_deletion` | `POST /me/delete`, `/me/delete/passkey-options`; `DELETE /portal/me` (rời Member Portal) |

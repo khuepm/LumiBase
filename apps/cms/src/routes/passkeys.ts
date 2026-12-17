@@ -53,7 +53,8 @@ import {
 import { countUnusedRecoveryCodes, loadSecondFactors, loadStaffSecondFactors } from '../modules/mfa/tfa-state';
 import { checkPasskeyOptionsRateLimit, checkPasskeyVerifyRateLimit } from '../modules/mfa/rate-limit';
 import { resolveWebAuthnRp, webAuthnEnvFrom, type WebAuthnEnv, type WebAuthnRp } from '../modules/mfa/webauthn-config';
-import { verifyMfaChallengeToken } from '../services/auth/mfa-challenge';
+import { challengeAmr, verifyMfaChallengeToken } from '../services/auth/mfa-challenge';
+import { finishFederatedChallenge } from '../modules/social-auth/second-factor';
 import {
   accountPoolId,
   isPooledAccount,
@@ -364,12 +365,15 @@ async function verifySecondFactor(
     if (!allowed) return c.json({ errors: [MFA_NOT_SUPPORTED] }, 403);
   }
 
+  const federated = await finishFederatedChallenge(c, claims, user);
+  if (federated) return federated;
+
   return completePasswordLoginSession(c, {
     user,
     siteId,
     audience: claims.loginAudience,
     tfaVerified: true,
-    amr: ['pwd', 'webauthn'],
+    amr: challengeAmr(claims, 'webauthn'),
     onAuthorized: async () => {
       await recordLoginSuccess(db, {
         userId: user.id,

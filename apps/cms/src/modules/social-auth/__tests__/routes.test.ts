@@ -20,6 +20,30 @@ const h = vi.hoisted(() => ({
   repo: null as unknown as MemoryIdentityRepo,
   session: vi.fn(),
   audit: vi.fn(),
+  /** What the second-factor decision answers (real behaviour: the DB suite). */
+  step: { action: 'issue' } as { action: 'issue' } | { action: 'challenge'; methods: string[] } | { action: 'refuse' },
+  enrolled: false,
+  challenge: vi.fn(),
+}));
+
+// The factor lookups need Postgres; `social-mfa.db.integration.test.ts` runs
+// them for real. Here only the router's use of the decision is under test.
+vi.mock('../second-factor', () => ({
+  decideFederatedSignIn: async () => h.step,
+  federatedChallengeResponse: (
+    c: { json: (v: unknown) => Response },
+    user: { id: string },
+    methods: string[],
+    pending: unknown,
+  ) => {
+    h.challenge({ userId: user.id, methods, pending });
+    return c.json({ data: { status: 'mfa_required', challengeToken: 'challenge', expiresIn: 300, methods } });
+  },
+  federatedRefusal: (c: { json: (v: unknown, s: number) => Response }) =>
+    c.json({ errors: [{ code: 'MFA_REQUIRED', message: 'x' }] }, 401),
+  hasEnrolledFactor: async () => h.enrolled,
+  verifyLinkStepUp: async () => (h.enrolled ? 'totp' : null),
+  linkStepUpPasskeyOptions: async () => ({}),
 }));
 
 vi.mock('../config-service', () => ({
@@ -94,6 +118,9 @@ beforeEach(async () => {
   h.repo = new MemoryIdentityRepo();
   h.session.mockReset();
   h.audit.mockReset();
+  h.challenge.mockReset();
+  h.step = { action: 'issue' };
+  h.enrolled = false;
   extraRoutes.length = 0;
   idp = await makeIdp();
   h.runtime.set('google', {
@@ -246,6 +273,52 @@ describe('public login flow (Google)', () => {
     expect(res.status).toBe(409);
     expect(((await res.json()) as { errors: Array<{ code: string }> }).errors[0]!.code).toBe('LINK_REQUIRES_VERIFIED_ACCOUNT');
     expect(h.audit).toHaveBeenCalledWith(expect.objectContaining({ event: 'social_login_failed' }));
+  });
+});
+
+describe('second factor at exchange', () => {
+  async function signIn(app = buildApp()) {
+    const { state, verifier } = await startFlow(app, '/api/v1/auth/social/google/start');
+    const back = resultFrom(await app.request(`/api/v1/auth/social/callback/site_a/google?code=abc&state=${state}`));
+    return exchange(app, back.searchParams.get('code')!, verifier);
+  }
+
+  it('answers mfa_required instead of a session for a linked account with a factor', async () => {
+    const u = h.repo.addUser({ email: 'ann@example.com', passwordHash: 'pw' });
+    h.repo.addIdentity(u.id, 'https://accounts.google.com', 'g-1');
+    h.step = { action: 'challenge', methods: ['totp'] };
+    const res = await signIn();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      data: { status: 'mfa_required', challengeToken: 'challenge', expiresIn: 300, methods: ['totp'] },
+    });
+    expect(h.session).not.toHaveBeenCalled();
+    expect(h.challenge).toHaveBeenCalledWith({ userId: u.id, methods: ['totp'], pending: null });
+    expect(h.audit).toHaveBeenCalledWith(expect.objectContaining({ event: 'social_login_mfa_required' }));
+  });
+
+  it('holds an automatic link back until the factor is verified', async () => {
+    const u = h.repo.addUser({ email: 'ann@example.com', passwordHash: 'pw' });
+    h.step = { action: 'challenge', methods: ['totp'] };
+    const res = await signIn();
+    expect(res.status).toBe(200);
+    expect(h.repo.identities).toHaveLength(0);
+    expect(h.challenge).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: u.id,
+        pending: expect.objectContaining({ provider: 'google', profile: expect.objectContaining({ subject: 'g-1' }) }),
+      }),
+    );
+  });
+
+  it('refuses with MFA_REQUIRED when a factor is needed but none can be presented', async () => {
+    const u = h.repo.addUser({ email: 'ann@example.com', passwordHash: 'pw' });
+    h.repo.addIdentity(u.id, 'https://accounts.google.com', 'g-1');
+    h.step = { action: 'refuse' };
+    const res = await signIn();
+    expect(res.status).toBe(401);
+    expect(((await res.json()) as { errors: Array<{ code: string }> }).errors[0]!.code).toBe('MFA_REQUIRED');
+    expect(h.session).not.toHaveBeenCalled();
   });
 });
 

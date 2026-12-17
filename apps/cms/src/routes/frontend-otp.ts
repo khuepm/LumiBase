@@ -64,14 +64,17 @@ import { sendLoginCodeEmail, sendLoginLinkEmail } from '../modules/email/login-c
 import { detectNewDevice, scheduleNewDeviceNotice } from '../modules/security-history/new-device';
 import type { LoginAttemptDraft } from '../modules/anomaly/types';
 import { withResultParams } from '../modules/social-auth/redirect';
-import { verifyMfaChallengeToken, sha256Hex } from '../services/auth/mfa-challenge';
+import { challengeAmr, verifyMfaChallengeToken, sha256Hex, type MfaChallengeClaims } from '../services/auth/mfa-challenge';
+import { finishFederatedChallenge } from '../modules/social-auth/second-factor';
 import { completePasswordLoginSession } from '../services/auth/login-session';
 import { emitAuthEvent } from '../services/auth/auth-events';
 import { TOKEN_AUDIENCE } from '../services/auth/token-audience';
 import { resolveTokenRealm } from '../services/auth/token-realm';
 import { accountReach } from '../services/auth/account-reach';
 import { systemDbFor } from '../middleware/db';
+import { countSitePasskeys } from '../modules/mfa/passkey-service';
 import {
+  frontendMethods,
   frontendPolicyFor,
   isFrontendOriginUrl,
   offersEmailOtp,
@@ -146,6 +149,28 @@ function requested(c: Ctx) {
 
 // ── Second factor ─────────────────────────────────────────────────────────
 
+/**
+ * Whether the emailed code may answer this challenge: only for an account with
+ * nothing enrolled — the same rule that decides whether `email_otp` is in the
+ * challenge's `methods`. Checked by both endpoints, because the token itself
+ * does not say which methods were offered. An enrolled TOTP or passkey is never
+ * replaced by a code sent to the mailbox; after a social sign-in the provider
+ * has usually proved that very mailbox, so any enrolled factor counts (as in
+ * `decideFederatedSignIn`); after a password, the factors the frontend
+ * challenge can offer count (as in `frontendMethods`).
+ */
+async function emailOtpAnswers(
+  c: Ctx,
+  policy: FrontendMfaPolicy,
+  claims: Pick<MfaChallengeClaims, 'userId' | 'firstFactor'>,
+): Promise<boolean> {
+  const db = c.get('db');
+  const factors = await loadSecondFactors(db, claims.userId);
+  if (claims.firstFactor === 'fed') return !factors.totp && factors.passkeys === 0;
+  const sitePasskeys = policy.passkeys ? await countSitePasskeys(db, claims.userId, c.get('siteId')) : 0;
+  return frontendMethods({ policy, totp: factors.totp, sitePasskeys }).includes('email_otp');
+}
+
 frontendOtpAuthRouter.post('/email-otp/send', async (c) => {
   const jwtSecret = jwtSecretOf(c);
   if (!jwtSecret) return notConfigured(c);
@@ -160,6 +185,7 @@ frontendOtpAuthRouter.post('/email-otp/send', async (c) => {
   const loaded = await frontendPolicyFor(c, siteId);
   if (!loaded.ok) return loaded.res;
   if (!offersEmailOtp(loaded.policy)) return c.json(MFA_NOT_SUPPORTED, 403);
+  if (!(await emailOtpAnswers(c, loaded.policy, claims))) return c.json(MFA_NOT_SUPPORTED, 403);
 
   const ip = extractClientIp(c);
   const rate = await checkEmailOtpSendRateLimit(c.get('runtime').rateLimiter, ip, `mfa:${claims.userId}`);
@@ -204,6 +230,8 @@ frontendOtpAuthRouter.post('/verify-email-otp', async (c) => {
   const loaded = await frontendPolicyFor(c, siteId);
   if (!loaded.ok) return loaded.res;
   if (!offersEmailOtp(loaded.policy)) return c.json(MFA_NOT_SUPPORTED, 403);
+  // A factor enrolled after the code was sent still wins.
+  if (!(await emailOtpAnswers(c, loaded.policy, claims))) return c.json(MFA_NOT_SUPPORTED, 403);
 
   const db = c.get('db');
   const audit = new AuditLogger({ db, siteId });
@@ -227,6 +255,9 @@ frontendOtpAuthRouter.post('/verify-email-otp', async (c) => {
     return c.json({ errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] }, 403);
   }
 
+  const federated = await finishFederatedChallenge(c, claims, user);
+  if (federated) return federated;
+
   const userAgent = c.req.header('user-agent') ?? null;
   const attempt: LoginAttemptDraft = {};
   const newDevice = await detectNewDevice(db, user.id, userAgent, c.req.header('accept-language') ?? '', attempt);
@@ -235,7 +266,7 @@ frontendOtpAuthRouter.post('/verify-email-otp', async (c) => {
     siteId,
     audience: TOKEN_AUDIENCE.frontend,
     tfaVerified: true,
-    amr: ['pwd', 'otp'],
+    amr: challengeAmr(claims, 'otp'),
     onAuthorized: async () => {
       // The emailed second-factor code came to the mailbox (#1250, item 4).
       await markEmailVerified(db, user.id, user.email);

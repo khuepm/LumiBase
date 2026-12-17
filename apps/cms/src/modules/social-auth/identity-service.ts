@@ -116,6 +116,11 @@ export type SocialLoginOutcome = {
   user: AccountRow;
   /** `existing` identity, `linked` to an existing account, or account `created`. */
   via: 'existing' | 'linked' | 'created';
+  /**
+   * `linked` only: the caller's `holdAutoLink` kept the identity back (the
+   * account needs a second factor first), so nothing was written yet.
+   */
+  linkPending?: boolean;
 };
 
 function assertActive(user: AccountRow): void {
@@ -173,6 +178,12 @@ export async function resolveSocialLogin(
     profile: SocialProfile;
     /** Called before a brand-new account is created; throw to refuse. */
     beforeSignUp?: (profile: SocialProfile) => Promise<void>;
+    /**
+     * Called before an automatic link writes anything. `true` holds the link
+     * back: the outcome is `linked` + `linkPending`, and the caller attaches
+     * the identity itself once the account's second factor is verified.
+     */
+    holdAutoLink?: (user: AccountRow) => Promise<boolean>;
   },
 ): Promise<SocialLoginOutcome> {
   const { siteId, profile } = input;
@@ -224,6 +235,9 @@ export async function resolveSocialLogin(
         409,
         'An account with this email already exists. Sign in with your existing method, then link this provider from your account settings.',
       );
+    }
+    if (await input.holdAutoLink?.(existing)) {
+      return { user: existing, via: 'linked', linkPending: true };
     }
     if (!(await repo.insertIdentity(existing.id, profile))) {
       throw new SocialAuthError('IDENTITY_CONFLICT', 409, 'This sign-in was linked concurrently. Try again.');
