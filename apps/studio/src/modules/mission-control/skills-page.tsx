@@ -62,6 +62,8 @@ export function SkillsPage() {
   const [view, setView] = useState<View>({ kind: 'none' });
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [startersNote, setStartersNote] = useState<string | null>(null);
+  const [startersError, setStartersError] = useState<string | null>(null);
 
   const skillsQuery = useQuery({
     queryKey: SKILLS_KEY,
@@ -121,6 +123,24 @@ export function SkillsPage() {
     },
   });
 
+  const startersMutation = useMutation({
+    mutationFn: () => missionControlApi.installStarterSkills(),
+    onSuccess: (results) => {
+      const created = results.filter((r) => r.action === 'created').length;
+      setStartersError(null);
+      setStartersNote(
+        created > 0
+          ? `Added ${created} starter prompt${created === 1 ? '' : 's'} as drafts. Review and activate the ones you want.`
+          : 'All starter prompts are already on this site.',
+      );
+      queryClient.invalidateQueries({ queryKey: SKILLS_KEY });
+    },
+    onError: (err: Error) => {
+      setStartersNote(null);
+      setStartersError(err.message);
+    },
+  });
+
   const busy = statusMutation.isPending || deleteMutation.isPending;
 
   return (
@@ -153,6 +173,15 @@ export function SkillsPage() {
               </label>
               <button
                 type="button"
+                onClick={() => startersMutation.mutate()}
+                disabled={startersMutation.isPending}
+                title="Planner, Writer, Translator, SEO and Fact checker prompts for MCP clients. Added as drafts; existing skills are never overwritten."
+                className="rounded-md border px-3 py-1.5 text-xs hover:bg-muted disabled:opacity-50"
+              >
+                {startersMutation.isPending ? 'Adding…' : 'Add starter prompts'}
+              </button>
+              <button
+                type="button"
                 onClick={() => startCreate(BLANK_SKILL)}
                 className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90"
               >
@@ -161,6 +190,19 @@ export function SkillsPage() {
             </div>
           </div>
 
+          {startersNote && (
+            <p role="status" className="mb-3 rounded-md border bg-muted/40 p-2 text-xs">
+              {startersNote}
+            </p>
+          )}
+          {startersError && (
+            <p
+              role="alert"
+              className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive"
+            >
+              {startersError}
+            </p>
+          )}
           {skillsQuery.isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
           {skillsQuery.isError && (
             <p

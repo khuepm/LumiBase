@@ -1,11 +1,11 @@
 ---
-version: 3
-lastUpdated: 2026-11-19T04:35:27.253Z
+version: 4
+lastUpdated: 2026-12-17T11:54:15.392Z
 sourceLang: en
-contentHash: 39159c84ee68906c
-codeVerified: 2026-11-19T04:35:27.253Z
-codeVerifiedHash: 39159c84ee68906c
-codeVerifiedClaims: 26
+contentHash: cc5f26ee003ae3f0
+codeVerified: 2026-12-17T11:54:15.392Z
+codeVerifiedHash: cc5f26ee003ae3f0
+codeVerifiedClaims: 32
 ---
 
 # Site Skills
@@ -57,7 +57,7 @@ Never use "utilize"; say "use".
 
 | Key | Meaning | Default |
 |---|---|---|
-| `slug` | Identity, unique per site. Lowercase letters, digits, single hyphens; at most 64 characters. Cannot be changed. `import`, `export` and `match` are reserved. | file name |
+| `slug` | Identity, unique per site. Lowercase letters, digits, single hyphens; at most 64 characters. Cannot be changed. `import`, `export`, `match` and `starters` are reserved. | file name |
 | `name` | Display name, at most 120 characters. | first `# heading` |
 | `description` | One line, at most 500 characters. Shown in lists and as the MCP prompt description. | empty |
 | `riskClass` | `low`, `medium` or `high`. A label for review priority, shown in Studio. It does not change who may edit or activate the skill. | `low` |
@@ -67,6 +67,8 @@ Never use "utilize"; say "use".
 | `collections` | Collection names the skill is limited to. Empty means any. | any |
 | `triggers` | Keywords matched case-insensitively against the request text. Empty means "always, within scope". | always |
 | `requiredCapabilities` | Capabilities the caller must hold for the skill to be offered. | none |
+| `arguments` | Arguments of an MCP prompt template, at most 16: `name`, `name?` (optional), either followed by ` - description`. See [Prompt templates](#prompt-templates). | none |
+| `audience` | Who the skill is offered to as an MCP prompt: `admin` or `capability`. See [Prompt templates](#prompt-templates). | `admin` |
 
 The front matter is a deliberately small YAML subset: `key: value`,
 `key: [a, b]`, and `key:` followed by `- item` lines. Unknown keys are an
@@ -167,7 +169,9 @@ activate content you did not see.
 
 - The whole surface lives under `/api/v1/agent`, which the control-plane guard
   limits to admin principals. Reading a skill needs the same: the MCP
-  `prompts/*` methods apply that rule themselves (see [MCP](#mcp)).
+  `prompts/*` methods apply that rule themselves (see [MCP](#mcp)). The one
+  exception is a skill an admin shared on purpose with `audience: capability`
+  (see [Prompt templates](#prompt-templates)); over REST it stays admin-only.
 - **Every write needs a control-plane admin** — create, edit, restore, import,
   activate, archive and delete. The route checks it again after the guard, so
   it holds on any mount.
@@ -221,6 +225,7 @@ All routes are under `/api/v1/agent/skills`. `:id` accepts the id or the slug.
 | `GET` | `/:id/versions` | Version trail, newest first. |
 | `POST` | `/:id/versions/:version/restore` | Write an old version's content as a new version. |
 | `POST` | `/import` | Upsert Markdown documents by slug. Body `{ documents: [{ path?, content }], activate?, dryRun?, updateActive?, source?, sourceRef? }`, 1–100 documents. Returns one result per document (`created`, `updated`, `unchanged`, `error`) and counts in `meta`. One bad document does not abort the rest. A content change to an `active` skill is that document's error (`ACTIVE_SKILL_CHANGE`) unless `updateActive` is `true`. |
+| `POST` | `/starters` | Install the [starter prompts](#starter-prompts) the site does not have yet, as drafts. Existing slugs are never overwritten. Returns one result per starter (`created`, `unchanged`) and counts in `meta`. |
 | `GET` | `/export` | Every skill as `{ slug, filename, status, version, hash, content }`. Re-importing an export is a no-op. |
 | `POST` | `/match` | Preview. Body `{ surface, tool?, collection?, text? }`; returns `{ skills, skipped, prompt }` evaluated with the caller's capabilities. |
 
@@ -265,7 +270,9 @@ deletes; shows the version trail with restore; and has a **Test match** panel
 that calls `/match` so you can see which skills a sample request would receive.
 Saving and activating send the version you are looking at, so someone else's
 newer edit is reported instead of overwritten. **Delete** is offered only for
-skills that were never active; for the others, archive.
+skills that were never active; for the others, archive. The editor's **MCP
+prompt** group sets who a prompt is offered to and its arguments (one per line),
+and **Add starter prompts** installs the [starter prompts](#starter-prompts).
 
 ## MCP
 
@@ -273,18 +280,83 @@ With the `contentOs.mcp` flag on, the MCP endpoint advertises the `prompts`
 capability. `prompts/list` returns the active skills offered to the caller
 (`name` is the slug); `prompts/get` returns the body as a single user message.
 
-Prompts are served only to callers that could read skills over REST: a
-principal that resolves to a control-plane admin for the site. For anyone else
-— a non-admin member, a site API key — `prompts/list` is empty. On top of that,
-each skill's `surfaces` and `requiredCapabilities` still filter what an admin
-sees. A prompt the caller may not see and a prompt that does not exist answer
+Prompts are served to callers that could read skills over REST: a principal
+that resolves to a control-plane admin for the site. Anyone else — a non-admin
+member, a site API key — gets only the prompts an admin shared with
+`audience: capability`, and only while holding every capability the prompt
+requires; with none shared, `prompts/list` is empty. On top of that, each
+skill's `surfaces` and `requiredCapabilities` still filter what an admin sees.
+A prompt the caller may not see and a prompt that does not exist answer
 identically. Organization-plane calls (`org:*`) do not offer prompts.
+
+### Prompt templates
+
+A skill may declare `arguments`; `prompts/list` then lists them and
+`prompts/get` replaces each `{{name}}` in the body with the value the client
+sent.
+
+```markdown
+---
+slug: translation-pass
+name: Translation pass
+surfaces: [mcp]
+requiredCapabilities: [items:read, items:write]
+audience: capability
+arguments: [collection - Collection to translate, "locale?"]
+---
+
+Translate {{collection}} into {{locale}}. Save every translation as a draft.
+```
+
+- **Validated before interpolation, and fails closed.** The arguments are
+  checked against the declaration first: an argument the skill does not
+  declare, a missing or empty required one, a value that is not a string, or
+  one longer than 4,000 characters is a `-32602` error and nothing is rendered.
+  A skill without arguments accepts none.
+- **One pass.** Only declared names are replaced, and a value is inserted as
+  text — a value containing `{{other}}` is not expanded again. An optional
+  argument that is left out renders as an empty string. The body of a skill
+  without arguments is returned unchanged, braces included.
+- **MCP only.** A skill with arguments must have `mcp` as its only surface: in a
+  Copilot or generation run nobody would fill the placeholders in. A
+  `{{placeholder}}` that is not a declared argument is refused when the skill is
+  saved.
+- **`audience: capability`** shares the prompt with every caller that holds all
+  of its `requiredCapabilities`, admin or not. Such a skill must also be
+  MCP-only and must require at least one capability. Sharing makes the prompt
+  text readable to those callers, so keep house rules that should stay with
+  admins on the default `audience: admin`.
+
+Both fields are part of the versioned content. A skill that uses neither keeps
+the hash it had before they existed.
+
+### Starter prompts
+
+`POST /api/v1/agent/skills/starters` (Studio: **Add starter prompts**) installs
+five prompt templates, one per content role of the agent role library:
+
+| Slug | Role | Arguments | Required capabilities |
+|---|---|---|---|
+| `plan-content-work` | Planner | `goal`, `collection?` | `items:read`, `schema:read` |
+| `draft-content` | Writer | `collection`, `brief` | `items:read`, `items:write` |
+| `translate-content` | Translator | `collection`, `targetLocale`, `sourceLocale?` | `items:read`, `items:write` |
+| `review-seo` | SEO | `collection`, `focus?` | `items:read`, `items:write` |
+| `check-facts` | FactChecker | `collection`, `itemId` | `items:read` |
+
+They arrive as **drafts** with `source: package`,
+`sourceRef: lumibase/role-library@1`, `surfaces: [mcp]` and
+`audience: capability`: nothing is offered until an admin activates a prompt,
+and from then on it is an ordinary skill the site edits and versions. A slug
+that already exists is left untouched, so installing twice changes nothing.
+The set is defined in `apps/cms/src/services/site-skill-starters.ts`; nothing
+is seeded at site creation.
 
 The stdio server (`packages/mcp-server`) forwards the same prompts. At startup
 it calls `prompts/list` on the HTTP endpoint with its configured token and
 registers each prompt it gets back; every `prompts/get` is forwarded to the
 endpoint, so the access rules above are applied there, never in the stdio
-process. Nothing is registered when the endpoint is unavailable (the
+process. A template's arguments are registered with the editor and forwarded
+as sent; the endpoint validates them. Nothing is registered when the endpoint is unavailable (the
 `contentOs.mcp` flag is off), in ops-only mode (`LUMIBASE_OPS_TOKEN` without
 `LUMIBASE_TOKEN`), or for an organization
 token not pinned to a site. A skill activated after startup appears after the

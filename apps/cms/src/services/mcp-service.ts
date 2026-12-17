@@ -1,3 +1,4 @@
+import cmsPackage from '../../package.json';
 import type { HarnessExecutionResult } from './ai-harness';
 
 /**
@@ -20,13 +21,18 @@ import type { HarnessExecutionResult } from './ai-harness';
 export const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26'] as const;
 export const DEFAULT_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0];
 
-export const MCP_SERVER_INFO = { name: 'lumibase-mcp', version: '1.0.0' };
+/**
+ * `serverInfo` of `initialize`. The version is the CMS package's own, which the
+ * release tooling keeps equal to the release (`scripts/sync-version.mjs`) — it
+ * used to be a hardcoded `1.0.0` that no release ever moved.
+ */
+export const MCP_SERVER_INFO = { name: 'lumibase-mcp', version: cmsPackage.version };
 
 // JSON-RPC 2.0 error codes.
 const PARSE_ERROR = -32700;
 const INVALID_REQUEST = -32600;
 const METHOD_NOT_FOUND = -32601;
-const INVALID_PARAMS = -32602;
+export const INVALID_PARAMS = -32602;
 
 export interface JsonRpcRequest {
   jsonrpc: '2.0';
@@ -98,6 +104,8 @@ export interface McpPromptSummary {
   name: string;
   title?: string;
   description?: string;
+  /** Declared arguments of a prompt template (#345). */
+  arguments?: Array<{ name: string; description?: string; required?: boolean }>;
 }
 
 /** A playbook body returned by MCP `prompts/get`. */
@@ -124,10 +132,24 @@ export interface McpResourceContent extends McpResourceSummary {
   text: string;
 }
 
+/** A URI template projected into MCP `resources/templates/list` (#344). */
+export interface McpResourceTemplate {
+  uriTemplate: string;
+  name: string;
+  title?: string;
+  description?: string;
+  mimeType?: string;
+  /** Capability a caller needs before the template is advertised. Not sent. */
+  capability?: string;
+}
+
 export interface McpHarnessPort {
+  /** URI templates for parameterized resources (#344). */
+  listResourceTemplates?(capabilities: string[]): Promise<McpResourceTemplate[]>;
   /**
-   * Static resources contributed by granted extensions (#715). Optional: a
-   * port without them does not advertise the `resources` capability.
+   * Resources: the site's `lumibase://` content/schema resources (#344) and
+   * static ones contributed by granted extensions (#715). Optional: a port
+   * without them does not advertise the `resources` capability.
    */
   listResources?(capabilities: string[]): Promise<McpResourceSummary[]>;
   /** `null` when the resource does not exist or is not offered to this caller. */
@@ -138,8 +160,13 @@ export interface McpHarnessPort {
    * `prompts/*` answers "method not supported" exactly as before.
    */
   listPrompts?(capabilities: string[]): Promise<McpPromptSummary[]>;
-  /** `null` when the prompt does not exist or is not offered to this caller. */
-  getPrompt?(name: string, capabilities: string[]): Promise<McpPromptContent | null>;
+  /**
+   * `null` when the prompt does not exist or is not offered to this caller.
+   * `args` is the client's `arguments` object, unvalidated: the port validates
+   * it against the prompt's declaration and throws a `McpProtocolError`
+   * (`-32602`) for anything it does not accept.
+   */
+  getPrompt?(name: string, capabilities: string[], args?: Record<string, unknown>): Promise<McpPromptContent | null>;
   listTools(): Promise<McpToolSummary[]>;
   execute(
     skillName: string,
@@ -233,7 +260,14 @@ function rpcError(
 }
 
 export class McpService {
-  constructor(private readonly port: McpHarnessPort, private readonly context: { organizationId?: string } = {}) {}
+  constructor(
+    private readonly port: McpHarnessPort,
+    /**
+     * `stream`: the endpoint offers the SSE stream (`GET`), so a change to the
+     * tool list is announced with `notifications/tools/list_changed` (#347).
+     */
+    private readonly context: { organizationId?: string; stream?: boolean } = {},
+  ) {}
 
   /**
    * Handles one Streamable-HTTP POST body. Returns `null` for notifications
@@ -281,7 +315,7 @@ export class McpService {
         return {
           protocolVersion,
           capabilities: {
-            tools: { listChanged: false },
+            tools: { listChanged: this.context.stream === true },
             ...(this.port.listPrompts ? { prompts: { listChanged: false } } : {}),
             ...(this.port.listResources ? { resources: { listChanged: false } } : {}),
           },
@@ -344,6 +378,7 @@ export class McpService {
             name: prompt.name,
             ...(prompt.title ? { title: prompt.title } : {}),
             ...(prompt.description ? { description: prompt.description } : {}),
+            ...(prompt.arguments && prompt.arguments.length > 0 ? { arguments: prompt.arguments } : {}),
           })),
         };
       }
@@ -355,7 +390,11 @@ export class McpService {
         if (typeof name !== 'string' || name.length === 0) {
           throw new McpProtocolError(INVALID_PARAMS, 'params.name is required');
         }
-        const prompt = await this.port.getPrompt(name, capabilities);
+        const promptArgs = request.params?.arguments ?? {};
+        if (promptArgs === null || typeof promptArgs !== 'object' || Array.isArray(promptArgs)) {
+          throw new McpProtocolError(INVALID_PARAMS, 'params.arguments must be an object');
+        }
+        const prompt = await this.port.getPrompt(name, capabilities, promptArgs as Record<string, unknown>);
         if (!prompt) {
           // One answer for "no such prompt" and "not offered to you", so a
           // caller cannot probe for capability-gated playbooks by name.
@@ -382,6 +421,21 @@ export class McpService {
             ...(resource.title ? { title: resource.title } : {}),
             ...(resource.description ? { description: resource.description } : {}),
             ...(resource.mimeType ? { mimeType: resource.mimeType } : {}),
+          })),
+        };
+      }
+      case 'resources/templates/list': {
+        if (!this.port.listResources) {
+          throw new McpProtocolError(METHOD_NOT_FOUND, `Method not supported: ${request.method}`);
+        }
+        const templates = (await this.port.listResourceTemplates?.(capabilities)) ?? [];
+        return {
+          resourceTemplates: templates.map((template) => ({
+            uriTemplate: template.uriTemplate,
+            name: template.name,
+            ...(template.title ? { title: template.title } : {}),
+            ...(template.description ? { description: template.description } : {}),
+            ...(template.mimeType ? { mimeType: template.mimeType } : {}),
           })),
         };
       }

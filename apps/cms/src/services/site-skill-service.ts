@@ -41,6 +41,14 @@ export type SiteSkillRiskClass = (typeof SITE_SKILL_RISK_CLASSES)[number];
 export const SITE_SKILL_STATUSES = ['draft', 'active', 'archived'] as const;
 export type SiteSkillStatus = (typeof SITE_SKILL_STATUSES)[number];
 
+/**
+ * Who an MCP prompt is offered to (#345). `admin` is the rule every skill had
+ * before: only a control-plane admin reads it. `capability` shares an MCP-only
+ * prompt with any caller that holds all of its `requiredCapabilities`.
+ */
+export const SITE_SKILL_AUDIENCES = ['admin', 'capability'] as const;
+export type SiteSkillAudience = (typeof SITE_SKILL_AUDIENCES)[number];
+
 export const SITE_SKILL_SOURCES = ['studio', 'api', 'cli', 'package'] as const;
 export type SiteSkillSource = (typeof SITE_SKILL_SOURCES)[number];
 
@@ -57,7 +65,7 @@ export const MAX_SKILL_BODY_CHARS = MAX_INJECTED_CHARS;
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** Path segments of the skills API that a slug must not shadow. */
-const RESERVED_SLUGS = new Set(['import', 'export', 'match']);
+const RESERVED_SLUGS = new Set(['import', 'export', 'match', 'starters']);
 const stringList = (maxItems: number, maxLength: number) =>
   z.array(z.string().trim().min(1).max(maxLength)).max(maxItems).default([]);
 
@@ -70,6 +78,24 @@ const stringList = (maxItems: number, maxLength: number) =>
 export function normalizeSkillBody(body: string): string {
   return body.replace(/^\n+/, '').replace(/\s+$/, '');
 }
+
+/** At most this many arguments per prompt. */
+export const MAX_SKILL_ARGUMENTS = 16;
+/** Longest value one prompt argument may carry. */
+export const MAX_SKILL_ARGUMENT_CHARS = 4_000;
+const ARGUMENT_NAME = /^[a-z][a-zA-Z0-9_]{0,39}$/;
+/** `{{name}}` in a body. Only declared argument names are ever replaced. */
+const PLACEHOLDER = /\{\{\s*([a-z][a-zA-Z0-9_]{0,39})\s*\}\}/g;
+
+/** One declared argument of an MCP prompt template (#345). */
+export const siteSkillArgumentSchema = z
+  .object({
+    name: z.string().regex(ARGUMENT_NAME, 'argument name must start with a lowercase letter and use letters, digits or _'),
+    description: z.string().trim().max(200).default(''),
+    required: z.boolean().default(true),
+  })
+  .strict();
+export type SiteSkillArgument = z.infer<typeof siteSkillArgumentSchema>;
 
 export const siteSkillInputSchema = z.object({
   slug: z
@@ -87,6 +113,9 @@ export const siteSkillInputSchema = z.object({
   tools: stringList(64, 120),
   collections: stringList(64, 120),
   requiredCapabilities: stringList(16, 80),
+  /** Arguments an MCP client fills in; `{{name}}` in the body is replaced. */
+  arguments: z.array(siteSkillArgumentSchema).max(MAX_SKILL_ARGUMENTS).default([]),
+  audience: z.enum(SITE_SKILL_AUDIENCES).default('admin'),
   body: z.string().overwrite(normalizeSkillBody).min(1).max(MAX_SKILL_BODY_CHARS),
 });
 export type SiteSkillInput = z.infer<typeof siteSkillInputSchema>;
@@ -104,6 +133,8 @@ const CONTENT_KEYS = [
   'tools',
   'collections',
   'requiredCapabilities',
+  'arguments',
+  'audience',
   'body',
 ] as const satisfies ReadonlyArray<keyof SkillContent>;
 
@@ -124,7 +155,7 @@ export class SiteSkillError extends Error {
 // Document format (Markdown + front matter)
 // ---------------------------------------------------------------------------
 
-const LIST_KEYS = new Set(['triggers', 'surfaces', 'tools', 'collections', 'requiredCapabilities']);
+const LIST_KEYS = new Set(['triggers', 'surfaces', 'tools', 'collections', 'requiredCapabilities', 'arguments']);
 const KEY_ALIASES: Record<string, string> = {
   risk_class: 'riskClass',
   'risk-class': 'riskClass',
@@ -138,6 +169,7 @@ const KNOWN_KEYS = new Set([
   'description',
   'riskClass',
   'priority',
+  'audience',
   ...LIST_KEYS,
 ]);
 
@@ -258,6 +290,9 @@ export function parseSkillDocument(
     }
   }
 
+  if (Array.isArray(raw['arguments'])) {
+    raw['arguments'] = (raw['arguments'] as string[]).map(parseArgumentEntry);
+  }
   const trimmedBody = normalizeSkillBody(body);
   const heading = /^#\s+(.+)$/m.exec(trimmedBody)?.[1]?.trim();
   const candidate = {
@@ -272,7 +307,95 @@ export function parseSkillDocument(
     const where = issue.path.length > 0 ? `${issue.path.map(String).join('.')}: ` : '';
     throw new SiteSkillError('INVALID_DOCUMENT', `${where}${issue.message}`);
   }
+  assertPromptRules(parsed.data, 'INVALID_DOCUMENT');
   return parsed.data;
+}
+
+/**
+ * One `arguments` entry of a skill document: `topic`, `locale?` (optional),
+ * either followed by ` - description`. Anything else is passed through as a
+ * name so the schema reports it.
+ */
+function parseArgumentEntry(entry: string): { name: string; description?: string; required: boolean } {
+  const match = /^([^\s?]+)(\?)?(?:\s+-\s+(.*))?$/.exec(entry.trim());
+  if (!match) return { name: entry, required: true };
+  return { name: match[1]!, required: match[2] !== '?', ...(match[3] ? { description: match[3].trim() } : {}) };
+}
+
+function serializeArgumentEntry(argument: SiteSkillArgument): string {
+  return `${argument.name}${argument.required ? '' : '?'}${argument.description ? ` - ${argument.description}` : ''}`;
+}
+
+function sameSurfaces(surfaces: readonly string[], expected: readonly string[]): boolean {
+  return surfaces.length === expected.length && expected.every((surface) => surfaces.includes(surface));
+}
+
+/**
+ * Cross-field rules of a prompt template (#345). Kept out of the zod object so
+ * `omit`/`partial` still work on it; every write path (create, update, import)
+ * calls this on the merged content.
+ *
+ * A skill with arguments is a template: injected into a Copilot or generation
+ * run its `{{placeholders}}` would reach the model unfilled, so it is MCP-only.
+ * A skill shared by capability leaves the admin-only rule, so it must be
+ * MCP-only as well (never a system-slot playbook) and must name at least one
+ * capability — "shared with nobody in particular" is refused.
+ */
+export function assertPromptRules(
+  content: Pick<SkillContent, 'arguments' | 'audience' | 'surfaces' | 'requiredCapabilities' | 'body'>,
+  code = 'VALIDATION',
+): void {
+  const names = content.arguments.map((argument) => argument.name);
+  const duplicate = names.find((name, index) => names.indexOf(name) !== index);
+  if (duplicate) throw new SiteSkillError(code, `arguments: "${duplicate}" is declared more than once.`);
+  const template = content.arguments.length > 0;
+  if ((template || content.audience === 'capability') && !sameSurfaces(content.surfaces, ['mcp'])) {
+    throw new SiteSkillError(
+      code,
+      `surfaces: a skill with ${template ? 'arguments' : 'audience "capability"'} must be limited to the "mcp" surface.`,
+    );
+  }
+  if (content.audience === 'capability' && content.requiredCapabilities.length === 0) {
+    throw new SiteSkillError(code, 'requiredCapabilities: a skill with audience "capability" must require at least one capability.');
+  }
+  if (template) {
+    for (const match of content.body.matchAll(PLACEHOLDER)) {
+      if (!names.includes(match[1]!)) {
+        throw new SiteSkillError(code, `body: placeholder "{{${match[1]}}}" is not a declared argument.`);
+      }
+    }
+  }
+}
+
+/**
+ * The prompt text for one `prompts/get` (#345). Arguments are validated before
+ * anything is interpolated, and validation fails closed: an argument the skill
+ * does not declare, a missing required one, a non-string or an over-long value
+ * is an `INVALID_ARGUMENTS` error, never a best-effort render.
+ *
+ * Interpolation is one pass over the stored body and touches only declared
+ * names, so a value that itself contains `{{other}}` is inserted as text and
+ * a skill without arguments is returned byte for byte.
+ */
+export function renderSkillPrompt(
+  skill: { body: string; arguments: readonly SiteSkillArgument[] },
+  args: unknown,
+): string {
+  const shape: Record<string, z.ZodType> = {};
+  for (const argument of skill.arguments) {
+    const value = z.string().max(MAX_SKILL_ARGUMENT_CHARS);
+    shape[argument.name] = argument.required ? value.min(1) : value.optional();
+  }
+  const parsed = z.object(shape).strict().safeParse(args ?? {});
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]!;
+    const where = issue.path.length > 0 ? `${issue.path.map(String).join('.')}: ` : '';
+    throw new SiteSkillError('INVALID_ARGUMENTS', `${where}${issue.message}`);
+  }
+  if (skill.arguments.length === 0) return skill.body;
+  const values = parsed.data as Record<string, string | undefined>;
+  const declared = new Set(skill.arguments.map((argument) => argument.name));
+  return skill.body.replace(PLACEHOLDER, (whole, name: string) => (declared.has(name) ? values[name] ?? '' : whole));
 }
 
 function yamlScalar(value: string): string {
@@ -289,6 +412,10 @@ export function serializeSkillDocument(skill: SiteSkillInput): string {
   if (skill.priority !== 0) lines.push(`priority: ${skill.priority}`);
   for (const key of ['surfaces', 'tools', 'collections', 'triggers', 'requiredCapabilities'] as const) {
     if (skill[key].length > 0) lines.push(`${key}: [${skill[key].map(yamlScalar).join(', ')}]`);
+  }
+  if (skill.audience !== 'admin') lines.push(`audience: ${skill.audience}`);
+  if (skill.arguments.length > 0) {
+    lines.push(`arguments: [${skill.arguments.map((argument) => yamlScalar(serializeArgumentEntry(argument))).join(', ')}]`);
   }
   lines.push('---', '', skill.body.replace(/\s+$/, ''), '');
   return lines.join('\n');
@@ -317,8 +444,20 @@ function contentOf(input: SkillContent): SkillContent {
   return out as SkillContent;
 }
 
+/**
+ * The content a hash covers. `arguments` and `audience` (#345) are left out
+ * while they hold their defaults, so every skill written before they existed
+ * keeps the hash its version trail and run provenance already record.
+ */
+function hashedContentOf(input: SkillContent): Record<string, unknown> {
+  const out = { ...contentOf(input) } as Record<string, unknown>;
+  if (input.arguments.length === 0) delete out['arguments'];
+  if (input.audience === 'admin') delete out['audience'];
+  return out;
+}
+
 export async function computeSkillHash(input: SkillContent): Promise<string> {
-  const bytes = new TextEncoder().encode(canonicalize(contentOf(input)));
+  const bytes = new TextEncoder().encode(canonicalize(hashedContentOf(input)));
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
   return `sha256:${hex}`;
@@ -514,6 +653,8 @@ function rowContent(row: SkillRow): SkillContent {
     tools: row.tools,
     collections: row.collections,
     requiredCapabilities: row.requiredCapabilities,
+    arguments: row.arguments,
+    audience: row.audience as SiteSkillAudience,
     body: row.body,
   };
 }
@@ -623,6 +764,7 @@ export class SiteSkillService {
   }
 
   async create(input: SiteSkillInput, meta: SiteSkillWriteMeta = {}): Promise<SkillRow> {
+    assertPromptRules(input);
     const hash = await computeSkillHash(input);
     return this.write(
       async (tx) => {
@@ -674,6 +816,7 @@ export class SiteSkillService {
         for (const key of CONTENT_KEYS) {
           if (patch[key] !== undefined) (next as Record<string, unknown>)[key] = patch[key];
         }
+        assertPromptRules(next);
         const hash = await computeSkillHash(next);
         if (hash === current.hash) return { skill: current, changed: false };
 
@@ -901,6 +1044,34 @@ export class SiteSkillService {
     return results;
   }
 
+  /**
+   * Installs the starter MCP prompts (#345) this site does not have yet, as
+   * drafts. A slug that already exists is left exactly as it is — installing
+   * never overwrites a site's own skill, whatever its content or status — so
+   * the call is safe to repeat. Nothing goes live: an admin reviews and
+   * activates each prompt.
+   */
+  async installStarters(): Promise<ImportResult[]> {
+    const { starterPrompts, STARTER_PROMPTS_REF } = await import('./site-skill-starters');
+    const results: ImportResult[] = [];
+    for (const input of starterPrompts()) {
+      const existing = await this.find(input.slug);
+      if (existing) {
+        results.push({ slug: input.slug, action: 'unchanged', version: existing.version, status: existing.status });
+        continue;
+      }
+      try {
+        const row = await this.create(input, { source: 'package', sourceRef: STARTER_PROMPTS_REF });
+        results.push({ slug: row.slug, action: 'created', version: row.version, status: row.status });
+      } catch (err) {
+        // Lost a race with a concurrent install: the slug exists now, which is the goal.
+        if (!(err instanceof SiteSkillError) || err.code !== 'CONFLICT') throw err;
+        results.push({ slug: input.slug, action: 'unchanged' });
+      }
+    }
+    return results;
+  }
+
   /** The skill as a Markdown document (front matter + body). */
   toDocument(row: SkillRow): string {
     return serializeSkillDocument({ slug: row.slug, ...rowContent(row) });
@@ -924,10 +1095,24 @@ export class SiteSkillService {
     return composeSkillPrompt(active.filter((skill) => skillApplies(skill, ctx)));
   }
 
-  /** Active skills offered to an MCP client with these capabilities. */
-  async listForMcp(capabilities: readonly string[]): Promise<SkillRow[]> {
+  /**
+   * Active skills offered to an MCP client with these capabilities.
+   *
+   * A control-plane admin (`admin: true`) is offered every matching skill, as
+   * before. Anyone else is offered only skills explicitly shared by capability
+   * (#345) — and the sharing rules are re-checked on the stored row here, so a
+   * row that predates them or was written around the service is never served.
+   */
+  async listForMcp(capabilities: readonly string[], options: { admin: boolean } = { admin: true }): Promise<SkillRow[]> {
     const active = await this.list({ status: 'active' });
-    return active.filter((skill) => skillApplies(skill, { surface: 'mcp', capabilities, ignoreTriggers: true }));
+    return active.filter(
+      (skill) =>
+        skillApplies(skill, { surface: 'mcp', capabilities, ignoreTriggers: true }) &&
+        (options.admin ||
+          (skill.audience === 'capability' &&
+            skill.requiredCapabilities.length > 0 &&
+            sameSurfaces(skill.surfaces, ['mcp']))),
+    );
   }
 
   /**

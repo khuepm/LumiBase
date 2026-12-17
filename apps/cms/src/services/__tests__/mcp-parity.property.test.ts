@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import cmsPackage from '../../../package.json';
+import rootPackage from '../../../../../package.json';
 import * as fc from 'fast-check';
 import {
   McpService,
@@ -10,6 +12,7 @@ import type { HarnessExecutionResult } from '../ai-harness';
 import { governanceFor } from '../external-action-tools';
 import { resolveAutonomy } from '../autonomy-service';
 import { satisfiesCapability } from '../effective-capability-service';
+import { activeConstitutionUri, collectionSchemaUri, governedResources, itemUri } from '../mcp-resources';
 
 /**
  * Feature: content-os, Property 14: MCP parity.
@@ -293,9 +296,12 @@ describe('MCP protocol surface', () => {
       { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '1999-01-01' } },
       [],
     );
-    const result = response!.result as { protocolVersion: string; serverInfo: { name: string } };
+    const result = response!.result as { protocolVersion: string; serverInfo: { name: string; version: string } };
     expect(result.protocolVersion).toBe('2025-06-18');
     expect(result.serverInfo.name).toBe('lumibase-mcp');
+    // The release version, not a constant nobody bumps (epic #361 chore).
+    expect(result.serverInfo.version).toBe(cmsPackage.version);
+    expect(result.serverInfo.version).toBe(rootPackage.version);
   });
 
   it('notifications return null (202), unknown methods return -32601, bad calls -32602', async () => {
@@ -307,5 +313,156 @@ describe('MCP protocol surface', () => {
     expect(badParams!.error?.code).toBe(-32602);
     const invalid = await service.handle({ hello: 'world' }, []);
     expect(invalid!.error?.code).toBe(-32600);
+  });
+});
+
+/**
+ * Resource reads (#344) are governed reads: `resources/read` on a
+ * `lumibase://` URI is served by the same `execute` call a `tools/call` makes.
+ * The properties below pin that for the code the endpoint actually runs
+ * (`governedResources`): what a resource read returns is exactly the harness
+ * decision's data, the caller's capability set reaches the harness unchanged,
+ * and a URI can never address another site.
+ */
+describe('MCP parity: resource reads (#344)', () => {
+  const SITE = 'site_A1';
+  const segmentArb = fc.string({ minLength: 1, maxLength: 12 }).filter((s) => /^[a-zA-Z0-9_ .-]+$/.test(s));
+  const readArb = fc.oneof(
+    segmentArb.map((name) => ({ uri: collectionSchemaUri(SITE, name), skill: 'getCollection', args: { collection: name } })),
+    fc.tuple(segmentArb, segmentArb).map(([collection, id]) => ({
+      uri: itemUri(SITE, collection, id), skill: 'getItem', args: { collection, id },
+    })),
+    fc.constant({ uri: activeConstitutionUri(SITE), skill: 'getActiveConstitution', args: {} }),
+  );
+  const REQUIRED: Record<string, string> = {
+    getCollection: 'schema:read', getItem: 'items:read', getActiveConstitution: 'items:read', listCollections: 'schema:read',
+  };
+  /** The harness's capability rule for the read skills, as a pure function. */
+  const decide = (skill: string, args: Record<string, unknown>, caps: string[]): HarnessExecutionResult =>
+    REQUIRED[skill] && satisfiesCapability(caps, REQUIRED[skill]!)
+      ? { status: 'executed', data: { skill, args }, runId: `run_${skill}` }
+      : { status: 'denied', message: 'Insufficient capabilities' };
+
+  function resourcePort(execute: McpHarnessPort['execute']): McpHarnessPort {
+    const resources = governedResources(SITE, execute);
+    return {
+      listTools: async () => [],
+      execute,
+      listResources: (caps) => resources.list(caps),
+      listResourceTemplates: (caps) => resources.templates(caps),
+      readResource: (uri, caps) => resources.read(uri, caps),
+    };
+  }
+  const read = (service: McpService, uri: string, caps: string[]) =>
+    service.handle({ jsonrpc: '2.0', id: 1, method: 'resources/read', params: { uri } }, caps);
+
+  it('resources/read returns exactly the data of the direct harness decision', async () => {
+    await fc.assert(
+      fc.asyncProperty(readArb, capabilitiesArb, async ({ uri, skill, args }, caps) => {
+        const calls: Array<{ skill: string; args: Record<string, unknown>; caps: string[] }> = [];
+        const execute: McpHarnessPort['execute'] = async (s, a, c) => {
+          calls.push({ skill: s, args: a, caps: c });
+          return decide(s, a, c);
+        };
+        const direct = decide(skill, args, caps);
+        const response = await read(new McpService(resourcePort(execute)), uri, caps);
+
+        // One harness call, for the mapped skill, with the caller's capabilities verbatim.
+        expect(calls).toEqual([{ skill, args, caps }]);
+        if (direct.status === 'executed') {
+          const contents = (response!.result as { contents: Array<{ uri: string; mimeType: string; text: string }> }).contents;
+          expect(contents).toHaveLength(1);
+          expect(contents[0]!.uri).toBe(uri);
+          expect(contents[0]!.mimeType).toBe('application/json');
+          expect(JSON.parse(contents[0]!.text)).toEqual(direct.data);
+        } else {
+          // Denied reads answer like a resource that does not exist.
+          expect(response!.result).toBeUndefined();
+          expect(response!.error).toEqual({ code: -32602, message: `Unknown resource: ${uri}` });
+        }
+      }),
+      { numRuns: 300 },
+    );
+  });
+
+  it('a read the harness does not execute never returns content, whatever the status', async () => {
+    await fc.assert(
+      fc.asyncProperty(readArb, fc.constantFrom('pending_approval', 'waiting_user', 'denied'), async ({ uri }, status) => {
+        const service = new McpService(
+          resourcePort(async (skill) => harnessResultFor(status as 'pending_approval' | 'waiting_user' | 'denied', skill)),
+        );
+        const response = await read(service, uri, ['*']);
+        expect(response!.error?.code).toBe(-32602);
+      }),
+      { numRuns: 60 },
+    );
+  });
+
+  it('a URI naming another site, or a malformed one, never reaches the harness', async () => {
+    const foreign = fc.oneof(
+      readArb.map(({ uri }) => uri.replace(`lumibase://${SITE}/`, 'lumibase://site_B2/')),
+      readArb.map(({ uri }) => `${uri}/extra`),
+      readArb.map(({ uri }) => `${uri}?site=${SITE}`),
+      fc.constantFrom(
+        'lumibase://', `lumibase://${SITE}`, `lumibase://${SITE}/items/posts`, `lumibase://${SITE}/items/posts%2Fx/1`,
+        `lumibase://${SITE}/collections/posts`, `lumibase://${SITE}/constitution/draft`, `lumibase://${SITE}/files/1/2`,
+        `lumibase://${SITE}/items/%E0%A4%A/1`,
+      ),
+    );
+    await fc.assert(
+      fc.asyncProperty(foreign, async (uri) => {
+        let called = false;
+        const service = new McpService(
+          resourcePort(async (skill) => {
+            called = true;
+            return harnessResultFor('executed', skill);
+          }),
+        );
+        const response = await read(service, uri, ['*']);
+        expect(called).toBe(false);
+        expect(response!.error?.code).toBe(-32602);
+      }),
+      { numRuns: 200 },
+    );
+  });
+
+  it('resources/list and resources/templates/list offer only what the capabilities can read', async () => {
+    await fc.assert(
+      fc.asyncProperty(capabilitiesArb, async (caps) => {
+        const execute: McpHarnessPort['execute'] = async (skill, args, c) =>
+          skill === 'listCollections' && satisfiesCapability(c, 'schema:read')
+            ? { status: 'executed', data: { collections: [{ name: 'posts' }, { name: 'pages' }] } }
+            : decide(skill, args, c);
+        const service = new McpService(resourcePort(execute));
+        const listed = (await service.handle({ jsonrpc: '2.0', id: 1, method: 'resources/list' }, caps))!
+          .result as { resources: Array<{ uri: string }> };
+        const templates = (await service.handle({ jsonrpc: '2.0', id: 2, method: 'resources/templates/list' }, caps))!
+          .result as { resourceTemplates: Array<{ uriTemplate: string; capability?: string }> };
+
+        const schema = satisfiesCapability(caps, 'schema:read');
+        const items = satisfiesCapability(caps, 'items:read');
+        expect(listed.resources.map((r) => r.uri)).toEqual([
+          ...(schema ? [collectionSchemaUri(SITE, 'posts'), collectionSchemaUri(SITE, 'pages')] : []),
+          ...(items ? [activeConstitutionUri(SITE)] : []),
+        ]);
+        expect(templates.resourceTemplates.map((t) => t.uriTemplate)).toEqual([
+          ...(schema ? [`lumibase://${SITE}/collections/{name}/schema`] : []),
+          ...(items ? [`lumibase://${SITE}/items/{collection}/{id}`, `lumibase://${SITE}/constitution/active`] : []),
+        ]);
+        // The gating capability is server-side only.
+        expect(templates.resourceTemplates.every((t) => t.capability === undefined)).toBe(true);
+        // Every listed resource is readable by the same caller.
+        for (const resource of listed.resources) {
+          expect((await read(service, resource.uri, caps))!.error).toBeUndefined();
+        }
+      }),
+      { numRuns: 100 },
+    );
+  });
+
+  it('a port without resources does not serve resources/templates/list', async () => {
+    const service = new McpService(decisionPort((skill) => harnessResultFor('executed', skill)));
+    const response = await service.handle({ jsonrpc: '2.0', id: 1, method: 'resources/templates/list' }, ['*']);
+    expect(response!.error?.code).toBe(-32601);
   });
 });

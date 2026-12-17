@@ -10,6 +10,27 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **MCP event stream**: `GET /api/v1/mcp` with `Accept: text/event-stream` opens the SSE half of Streamable HTTP
+  (same auth and `contentOs.mcp` flag as `POST`). It sends `notifications/tools/list_changed` when the site's tool
+  registry changes — `initialize` now reports `tools.listChanged: true` — and `notifications/progress` for a run
+  that outlives a `tools/call` sent with `_meta.progressToken` (approval, execution, failure), to the caller that
+  made it. `Last-Event-ID` resumes. The stream re-reads database state every 5 seconds and closes itself after
+  5 minutes; it does not use a Durable Object, so it behaves the same on Workers and multi-node Docker. See
+  `docs/en/mcp/index.md` (#347).
+- **MCP prompt templates per site**: a Site Skill can declare `arguments` (`{{name}}` in the body). `prompts/list`
+  lists them and `prompts/get` validates the client's arguments before interpolating — an undeclared, missing,
+  non-string or over-long argument is refused and nothing is rendered. `audience: capability` shares an MCP-only
+  prompt with callers that hold all of its required capabilities (API keys included); the default stays
+  admin-only. `POST /api/v1/agent/skills/starters` (Studio: **Add starter prompts**) installs Planner, Writer,
+  Translator, SEO and FactChecker prompts as drafts and never overwrites an existing skill. The stdio server
+  forwards prompt arguments. Migration `0081_site_skill_prompt_arguments` adds two columns with constant defaults;
+  existing skills keep their hash. See `docs/en/features/site-skills.md` (#345).
+- **MCP resources** on `POST /api/v1/mcp`: `resources/list`, `resources/read` and `resources/templates/list` serve
+  `lumibase://{siteId}/collections/{name}/schema`, `lumibase://{siteId}/items/{collection}/{id}` (field-masked by the
+  caller's permissions) and `lumibase://{siteId}/constitution/active`. A resource read runs through the agent harness
+  like a `tools/call`, so the token's capabilities, OAuth scopes, the kill switch and the per-site tool switch apply.
+  Three read tools back them and also appear in `tools/list`: `getCollection`, `getItem`, `getActiveConstitution`.
+  See `docs/en/mcp/index.md` (#344).
 - **Identity service (`@lumibase/cms/identity`)**, a versioned facade (`IDENTITY_SERVICE_VERSION = 1`) for code
   that wraps the CMS: create, read, update and detach a site's identity pool; provision end users of that pool
   with or without a password, disable, enable, sign out everywhere, delete (soft) and hard-delete them; look them up by id or email.
@@ -48,6 +69,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   Evidence for ADR-016 R06 only — MongoDB is not a production datastore.
 
 ### Changed
+- `GET /api/v1/mcp` no longer answers `405`: it opens the MCP event stream. Without `Accept: text/event-stream` it
+  answers `406 NOT_ACCEPTABLE`; an organization key still gets `405`. Self-hosted reverse proxies must pass
+  `text/event-stream` through unbuffered (the response sets `X-Accel-Buffering: no`) (#347).
 - **Sign-in answers for end users of a site's own identity pool** (#1250): a locked account is answered exactly like a
   wrong password (`401 INVALID_CREDENTIALS`, same work and body) instead of `423 ACCOUNT_LOCKED`; staff and default-pool
   accounts are unchanged. A wrong second factor (TOTP, recovery code, email code, passkey) no longer spends the MFA
@@ -63,6 +87,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Release:** a tag release now applies the database migrations to production before it deploys the CMS Worker. The new job `migrate-production-database` runs the published image's migrator over SSH through `scripts/release/production-migrate.sh`, which dumps the database before applying anything. The Worker deploy waits for that job and does not run if it fails. Set-up: `docs/en/deployment/cloudflare.md`, section Production database migrations.
 
 ### Fixed
+- MCP `serverInfo.version` now reports the release version on both transports. The HTTP endpoint answered a
+  hardcoded `1.0.0` and the stdio server `0.9.0`, whatever was deployed (#361).
 - **Backend templates and relation fields in Studio.** A template installed under a prefix or a name map now points its relation pickers and relation displays (`options.collection`, `displayOptions.collection`) at the renamed collections; before, a prefixed install offered the items of the unprefixed collection. The many-to-one picker shows the name of a saved value at once, including a value that is not on the first page of options; it showed the first characters of the id until it was opened. Item forms and list headers show a field's label when it has one. In a collection that has its own `status` field, the list names the system column `publication`, so the two are told apart. Install a template again to get the corrected picker targets: installed backends are not changed.
 - **Official backend template `wordpress-alike` 1.0.1** replaces 1.0.0 in the bundle. Its relation fields use the `relation-m2o` picker and the `relation` display; 1.0.0 declared `select-dropdown-m2o`, an interface Studio does not have, so those fields were a text box holding an id. Collections, fields, relations and the demo pack are otherwise the same. Requests that name `version: "1.0.0"` of the official template now answer not found: use `1.0.1`. A backend installed from 1.0.0 is not changed; set the interface of its relation fields in Data model, or install 1.0.1 under a prefix.
 - **Retrieval eval runner**: with a real embedder, every query embedding was refused by the site quota (the runner has no quota accounting), so vector and hybrid strategies silently measured the lexical fallback. The runner now uses the resolved query embedder and stops on an unembedded semantic query. First real E7 tuning run recorded in ADR-016 R06.

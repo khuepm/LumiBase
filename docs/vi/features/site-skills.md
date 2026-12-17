@@ -1,14 +1,14 @@
 ---
-version: 3
-lastUpdated: 2026-11-19T04:35:27.253Z
+version: 4
+lastUpdated: 2026-12-17T11:54:15.392Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 39159c84ee68906c
+sourceHash: cc5f26ee003ae3f0
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-19T04:35:27.253Z
-codeVerifiedHash: 39159c84ee68906c
-codeVerifiedClaims: 26
+codeVerified: 2026-12-17T11:54:15.392Z
+codeVerifiedHash: cc5f26ee003ae3f0
+codeVerifiedClaims: 32
 ---
 
 # Site Skills
@@ -59,7 +59,7 @@ Never use "utilize"; say "use".
 
 | Key | Ý nghĩa | Mặc định |
 |---|---|---|
-| `slug` | Định danh, duy nhất trong một site. Chữ thường, chữ số, gạch nối đơn; tối đa 64 ký tự. Không đổi được. `import`, `export` và `match` là tên dành riêng. | tên file |
+| `slug` | Định danh, duy nhất trong một site. Chữ thường, chữ số, gạch nối đơn; tối đa 64 ký tự. Không đổi được. `import`, `export`, `match` và `starters` là tên dành riêng. | tên file |
 | `name` | Tên hiển thị, tối đa 120 ký tự. | `# heading` đầu tiên |
 | `description` | Một dòng, tối đa 500 ký tự. Hiện trong danh sách và làm mô tả prompt MCP. | rỗng |
 | `riskClass` | `low`, `medium` hoặc `high`. Một nhãn ưu tiên rà soát, hiện trong Studio. Nó không thay đổi ai được sửa hay kích hoạt skill. | `low` |
@@ -69,6 +69,8 @@ Never use "utilize"; say "use".
 | `collections` | Tên các collection mà skill bị giới hạn vào. Rỗng nghĩa là bất kỳ. | bất kỳ |
 | `triggers` | Từ khoá so khớp không phân biệt hoa thường với văn bản yêu cầu. Rỗng nghĩa là "luôn luôn, trong phạm vi". | luôn luôn |
 | `requiredCapabilities` | Các capability người gọi phải có thì skill mới được đưa ra. | không có |
+| `arguments` | Đối số của một prompt template MCP, tối đa 16: `name`, `name?` (tuỳ chọn), có thể kèm ` - description` phía sau. Xem [Prompt template](#prompt-template). | không có |
+| `audience` | Skill được đưa ra cho ai dưới dạng prompt MCP: `admin` hoặc `capability`. Xem [Prompt template](#prompt-template). | `admin` |
 
 Front matter là một tập con YAML cố ý giữ nhỏ: `key: value`, `key: [a, b]`, và
 `key:` theo sau là các dòng `- item`. Key lạ là lỗi chứ không bị bỏ qua — một
@@ -169,7 +171,9 @@ nội dung mình chưa thấy.
 
 - Toàn bộ bề mặt nằm dưới `/api/v1/agent`, nơi control-plane guard giới hạn cho
   principal admin. Đọc skill cũng cần đúng điều đó: các method MCP `prompts/*`
-  tự áp quy tắc này (xem [MCP](#mcp)).
+  tự áp quy tắc này (xem [MCP](#mcp)). Ngoại lệ duy nhất là skill được admin chủ
+  động chia sẻ bằng `audience: capability` (xem
+  [Prompt template](#prompt-template)); qua REST nó vẫn chỉ dành cho admin.
 - **Mọi thao tác ghi cần control-plane admin** — tạo, sửa, khôi phục, import,
   kích hoạt, lưu trữ và xoá. Route kiểm tra lại sau guard, nên quy tắc giữ
   nguyên ở bất kỳ mount nào.
@@ -222,6 +226,7 @@ Mọi route nằm dưới `/api/v1/agent/skills`. `:id` nhận id hoặc slug.
 | `GET` | `/:id/versions` | Vết phiên bản, mới nhất trước. |
 | `POST` | `/:id/versions/:version/restore` | Ghi nội dung của một phiên bản cũ thành phiên bản mới. |
 | `POST` | `/import` | Upsert tài liệu Markdown theo slug. Body `{ documents: [{ path?, content }], activate?, dryRun?, updateActive?, source?, sourceRef? }`, 1–100 tài liệu. Trả một kết quả cho mỗi tài liệu (`created`, `updated`, `unchanged`, `error`) và số đếm trong `meta`. Một tài liệu hỏng không huỷ phần còn lại. Một thay đổi nội dung với skill `active` là lỗi của tài liệu đó (`ACTIVE_SKILL_CHANGE`) trừ khi `updateActive` là `true`. |
+| `POST` | `/starters` | Cài các [prompt khởi đầu](#prompt-khởi-đầu) mà site chưa có, ở dạng draft. Slug đã tồn tại không bao giờ bị ghi đè. Trả một kết quả cho mỗi prompt (`created`, `unchanged`) và số đếm trong `meta`. |
 | `GET` | `/export` | Mọi skill dưới dạng `{ slug, filename, status, version, hash, content }`. Import lại một bản export là no-op. |
 | `POST` | `/match` | Xem trước. Body `{ surface, tool?, collection?, text? }`; trả `{ skills, skipped, prompt }` được đánh giá bằng capability của người gọi. |
 
@@ -265,7 +270,9 @@ bản kèm khôi phục; và có panel **Test match** gọi `/match` để bạn
 cầu mẫu sẽ nhận những skill nào. Lưu và kích hoạt gửi kèm phiên bản bạn đang
 xem, nên một bản sửa mới hơn của người khác được báo lại thay vì bị ghi đè.
 **Delete** chỉ được đưa ra cho skill chưa từng active; với các skill còn lại,
-hãy lưu trữ.
+hãy lưu trữ. Nhóm **MCP prompt** trong editor đặt prompt được đưa ra cho ai và
+các đối số của nó (mỗi dòng một đối số), còn **Add starter prompts** cài các
+[prompt khởi đầu](#prompt-khởi-đầu).
 
 ## MCP
 
@@ -273,18 +280,81 @@ Khi bật flag `contentOs.mcp`, endpoint MCP quảng bá capability `prompts`.
 `prompts/list` trả các skill active được đưa ra cho người gọi (`name` là slug);
 `prompts/get` trả phần thân dưới dạng một user message duy nhất.
 
-Prompt chỉ được phục vụ cho người gọi có thể đọc skill qua REST: một principal
-được resolve thành control-plane admin của site. Với mọi người khác — một member
-không phải admin, một site API key — `prompts/list` rỗng. Trên đó, `surfaces` và
-`requiredCapabilities` của từng skill vẫn lọc những gì admin thấy. Một prompt
-người gọi không được thấy và một prompt không tồn tại trả lời giống hệt nhau.
-Các lời gọi organization-plane (`org:*`) không đưa ra prompt.
+Prompt được phục vụ cho người gọi có thể đọc skill qua REST: một principal
+được resolve thành control-plane admin của site. Mọi người khác — một member
+không phải admin, một site API key — chỉ nhận các prompt mà admin đã chia sẻ
+bằng `audience: capability`, và chỉ khi đang có mọi capability mà prompt yêu
+cầu; nếu chưa prompt nào được chia sẻ thì `prompts/list` rỗng. Trên đó,
+`surfaces` và `requiredCapabilities` của từng skill vẫn lọc những gì admin thấy.
+Một prompt người gọi không được thấy và một prompt không tồn tại trả lời giống
+hệt nhau. Các lời gọi organization-plane (`org:*`) không đưa ra prompt.
+
+### Prompt template
+
+Một skill có thể khai báo `arguments`; khi đó `prompts/list` liệt kê chúng và
+`prompts/get` thay mỗi `{{name}}` trong thân bằng giá trị client gửi lên.
+
+```markdown
+---
+slug: translation-pass
+name: Translation pass
+surfaces: [mcp]
+requiredCapabilities: [items:read, items:write]
+audience: capability
+arguments: [collection - Collection to translate, "locale?"]
+---
+
+Translate {{collection}} into {{locale}}. Save every translation as a draft.
+```
+
+- **Validate trước khi nội suy, và fail closed.** Đối số được đối chiếu với
+  khai báo trước: một đối số skill không khai báo, một đối số bắt buộc bị thiếu
+  hoặc rỗng, một giá trị không phải chuỗi, hoặc dài hơn 4.000 ký tự là lỗi
+  `-32602` và không có gì được render. Skill không có đối số thì không nhận đối
+  số nào.
+- **Một lượt.** Chỉ các tên đã khai báo được thay, và giá trị được chèn dưới
+  dạng văn bản — giá trị chứa `{{other}}` không được khai triển lần nữa. Đối số
+  tuỳ chọn bị bỏ trống render thành chuỗi rỗng. Thân của skill không có đối số
+  được trả nguyên vẹn, kể cả dấu ngoặc nhọn.
+- **Chỉ MCP.** Skill có đối số phải có `mcp` là surface duy nhất: trong một lượt
+  chạy Copilot hay generation sẽ không ai điền placeholder. Một
+  `{{placeholder}}` không phải đối số đã khai báo bị từ chối khi lưu skill.
+- **`audience: capability`** chia sẻ prompt cho mọi người gọi có đủ tất cả
+  `requiredCapabilities` của nó, dù là admin hay không. Skill như vậy cũng phải
+  chỉ dành cho MCP và phải yêu cầu ít nhất một capability. Chia sẻ khiến nội
+  dung prompt đọc được với những người gọi đó, nên các quy tắc nội bộ cần giữ
+  cho admin hãy để ở mặc định `audience: admin`.
+
+Cả hai field đều thuộc nội dung được đánh phiên bản. Skill không dùng field nào
+giữ nguyên hash nó có trước khi hai field này tồn tại.
+
+### Prompt khởi đầu
+
+`POST /api/v1/agent/skills/starters` (Studio: **Add starter prompts**) cài năm
+prompt template, mỗi cái ứng với một vai trò nội dung trong thư viện agent role:
+
+| Slug | Vai trò | Đối số | Capability yêu cầu |
+|---|---|---|---|
+| `plan-content-work` | Planner | `goal`, `collection?` | `items:read`, `schema:read` |
+| `draft-content` | Writer | `collection`, `brief` | `items:read`, `items:write` |
+| `translate-content` | Translator | `collection`, `targetLocale`, `sourceLocale?` | `items:read`, `items:write` |
+| `review-seo` | SEO | `collection`, `focus?` | `items:read`, `items:write` |
+| `check-facts` | FactChecker | `collection`, `itemId` | `items:read` |
+
+Chúng được tạo ở dạng **draft** với `source: package`,
+`sourceRef: lumibase/role-library@1`, `surfaces: [mcp]` và
+`audience: capability`: không gì được đưa ra cho tới khi admin kích hoạt một
+prompt, và từ đó nó là một skill bình thường mà site tự sửa và đánh phiên bản.
+Slug đã tồn tại được giữ nguyên, nên cài hai lần không thay đổi gì. Bộ này được
+định nghĩa trong `apps/cms/src/services/site-skill-starters.ts`; không có gì
+được seed khi tạo site.
 
 Server stdio (`packages/mcp-server`) chuyển tiếp chính các prompt đó. Khi khởi
 động, nó gọi `prompts/list` tới endpoint HTTP bằng token đã cấu hình và đăng ký
 từng prompt nhận được; mọi `prompts/get` đều được chuyển tiếp tới endpoint, nên
 các quy tắc truy cập ở trên được áp dụng ở đó, không bao giờ trong tiến trình
-stdio. Không prompt nào được đăng ký khi endpoint không khả dụng (flag
+stdio. Đối số của template được đăng ký với editor và chuyển tiếp nguyên trạng;
+endpoint là nơi validate chúng. Không prompt nào được đăng ký khi endpoint không khả dụng (flag
 `contentOs.mcp` tắt), ở chế độ ops-only (`LUMIBASE_OPS_TOKEN` mà không có
 `LUMIBASE_TOKEN`), hoặc với organization token không gắn với một site. Skill
 được kích hoạt sau khi khởi động sẽ xuất hiện sau khi server stdio khởi động lại.

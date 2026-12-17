@@ -21,6 +21,7 @@ const api = vi.hoisted(() => ({
   skillVersions: vi.fn(),
   restoreSkillVersion: vi.fn(),
   matchSkills: vi.fn(),
+  installStarterSkills: vi.fn(),
 }));
 
 vi.mock('../api', () => ({ missionControlApi: api }));
@@ -52,6 +53,8 @@ function skill(overrides: Partial<SiteSkill> = {}): SiteSkill {
     tools: [],
     collections: [],
     requiredCapabilities: [],
+    arguments: [],
+    audience: 'admin',
     body: '# House style',
     version: 2,
     hash: 'sha256:aaaaaaaaaaaaaaaaaaaa',
@@ -193,6 +196,8 @@ describe('SkillsPage create', () => {
       tools: ['generate_meta'],
       collections: ['articles', 'pages'],
       requiredCapabilities: ['items:update'],
+      arguments: [],
+      audience: 'admin',
       body: 'Keep titles short.',
       changeNote: 'first cut',
     });
@@ -398,6 +403,8 @@ describe('skills API fetchers', () => {
         tools: [],
         collections: [],
         requiredCapabilities: [],
+        arguments: [],
+        audience: 'admin',
         body: 'Keep titles short.',
       });
       await real.updateSkill('skill_1', { body: 'New body' });
@@ -457,5 +464,64 @@ describe('skills API fetchers', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('MCP prompt templates (#345)', () => {
+  it('adds the starter prompts and says they arrive as drafts', async () => {
+    api.installStarterSkills.mockResolvedValue([
+      { slug: 'plan-content-work', action: 'created', version: 1, status: 'draft' },
+      { slug: 'draft-content', action: 'created', version: 1, status: 'draft' },
+      { slug: 'check-facts', action: 'unchanged', version: 3, status: 'active' },
+    ]);
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add starter prompts' }));
+    expect(await screen.findByText(/Added 2 starter prompts as drafts/)).toBeTruthy();
+    expect(api.installStarterSkills).toHaveBeenCalledTimes(1);
+    // The list is re-read so the new drafts show up.
+    await waitFor(() => expect(api.skills.mock.calls.length).toBeGreaterThan(1));
+  });
+
+  it('says so when nothing was added, and shows a server refusal verbatim', async () => {
+    api.installStarterSkills.mockResolvedValueOnce([{ slug: 'check-facts', action: 'unchanged' }]);
+    renderPage();
+    const button = await screen.findByRole('button', { name: 'Add starter prompts' });
+    fireEvent.click(button);
+    expect(await screen.findByText('All starter prompts are already on this site.')).toBeTruthy();
+
+    api.installStarterSkills.mockRejectedValueOnce(new Error('Writing Site Skills requires a control-plane admin.'));
+    fireEvent.click(button);
+    expect((await screen.findByRole('alert')).textContent).toBe('Writing Site Skills requires a control-plane admin.');
+  });
+
+  it('saves arguments and audience, and refuses a template that is not MCP-only', async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /New skill/ }));
+    const form = await screen.findByRole('form', { name: 'New skill' });
+    const field = (label: string) => within(form).getByLabelText(label) as HTMLInputElement;
+    fireEvent.change(field('Name *'), { target: { value: 'Translation pass' } });
+    fireEvent.change(field('Slug *'), { target: { value: 'translation-pass' } });
+    fireEvent.change(field('Body (Markdown) *'), { target: { value: 'Translate {{collection}} into {{locale}}.' } });
+    fireEvent.change(field('Arguments'), { target: { value: 'collection - Collection to translate\nlocale?' } });
+    fireEvent.change(field('Offered to'), { target: { value: 'capability' } });
+    fireEvent.change(field('Required capabilities'), { target: { value: 'items:read' } });
+
+    fireEvent.click(within(form).getByRole('button', { name: 'Create draft' }));
+    expect((await within(form).findByRole('alert')).textContent).toMatch(/must have "mcp" as its only surface/);
+    expect(api.createSkill).not.toHaveBeenCalled();
+
+    fireEvent.click(field('mcp'));
+    fireEvent.click(within(form).getByRole('button', { name: 'Create draft' }));
+    await waitFor(() => expect(api.createSkill).toHaveBeenCalledTimes(1));
+    expect(api.createSkill.mock.calls[0]![0]).toMatchObject({
+      slug: 'translation-pass',
+      surfaces: ['mcp'],
+      audience: 'capability',
+      requiredCapabilities: ['items:read'],
+      arguments: [
+        { name: 'collection', required: true, description: 'Collection to translate' },
+        { name: 'locale', required: false, description: '' },
+      ],
+    });
   });
 });

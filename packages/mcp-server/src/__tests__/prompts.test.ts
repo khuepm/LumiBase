@@ -6,9 +6,9 @@ import { registerPromptForwarding } from '../tools/prompts.js';
 /** stdio prompt forwarding (#712, B200). The CMS decides who sees what; this only forwards. */
 
 function fakeServer() {
-  const prompts = new Map<string, { config: Record<string, unknown>; cb: () => Promise<unknown> }>();
+  const prompts = new Map<string, { config: Record<string, unknown>; cb: (args?: unknown) => Promise<unknown> }>();
   const server = {
-    registerPrompt(name: string, config: Record<string, unknown>, cb: () => Promise<unknown>) {
+    registerPrompt(name: string, config: Record<string, unknown>, cb: (args?: unknown) => Promise<unknown>) {
       prompts.set(name, { config, cb });
     },
   };
@@ -41,6 +41,32 @@ describe('stdio prompt forwarding (#712, B200)', () => {
     const result = (await prompts.get('house-style')!.cb()) as { messages: Array<{ content: { text: string } }> };
     expect(jsonRpc).toHaveBeenLastCalledWith('prompts/get', { name: 'house-style' });
     expect(result.messages[0]!.content.text).toBe('body of house-style');
+  });
+
+  it('registers the arguments of a prompt template and forwards them untouched (#345)', async () => {
+    const { server, prompts } = fakeServer();
+    const { client, jsonRpc } = fakeClient();
+    jsonRpc.mockResolvedValueOnce({
+      prompts: [
+        {
+          name: 'translate-content',
+          arguments: [
+            { name: 'collection', description: 'Collection to translate', required: true },
+            { name: 'sourceLocale', required: false },
+            { description: 'no name' },
+          ],
+        },
+      ],
+    } as never);
+    expect(await registerPromptForwarding(server, client)).toBe(1);
+    const registered = prompts.get('translate-content')!;
+    const shape = registered.config['argsSchema'] as Record<string, { safeParse(v: unknown): { success: boolean }; description?: string }>;
+    expect(Object.keys(shape)).toEqual(['collection', 'sourceLocale']);
+    expect(shape['collection']!.description).toBe('Collection to translate');
+    expect(shape['collection']!.safeParse(undefined).success).toBe(false);
+    expect(shape['sourceLocale']!.safeParse(undefined).success).toBe(true);
+    await registered.cb({ collection: 'posts' });
+    expect(jsonRpc).toHaveBeenLastCalledWith('prompts/get', { name: 'translate-content', arguments: { collection: 'posts' } });
   });
 
   it('a prompt the server no longer offers surfaces the server error', async () => {

@@ -1,10 +1,10 @@
 ---
-version: 1
-lastUpdated: 2026-07-28T00:17:09.977Z
+version: 2
+lastUpdated: 2026-12-17T12:08:25.277Z
 sourceLang: vi
-contentHash: 0a8252d582be20fa
-codeVerified: 2026-07-28T00:17:09.977Z
-codeVerifiedHash: 0a8252d582be20fa
+contentHash: c7b91b44dd8d03c2
+codeVerified: 2026-12-17T12:08:25.277Z
+codeVerifiedHash: c7b91b44dd8d03c2
 codeVerifiedClaims: 8
 ---
 
@@ -99,7 +99,7 @@ codeVerifiedClaims: 8
 
 ## 6. realtime-subscriptions → **P3 / không hợp**
 
-**Vì sao:** MCP HTTP endpoint là **request/response một-lần**, không có server-initiated stream (SSE đã tắt). Realtime/subscription **không map** vào mô hình này.
+**Vì sao:** luồng sự kiện của MCP HTTP endpoint (`GET /api/v1/mcp`, #347) chỉ mang thay đổi danh sách tool và tiến độ run; nó đọc trạng thái theo chu kỳ chứ không đẩy sự kiện nội dung. Realtime/subscription **không map** vào mô hình này.
 
 **Kết luận:** **không đưa subscription lên MCP.** Nếu cần "agent biết item mới đổi", dùng tool **poll** `items.listSince(collection, since)` (read) thay vì subscribe. Ghi nhận để không lãng phí công.
 **Tương lai:** nếu MCP spec/triển khai hỗ trợ streaming notifications ổn định, xem lại.
