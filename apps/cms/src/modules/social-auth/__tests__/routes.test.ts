@@ -28,7 +28,7 @@ vi.mock('../config-service', () => ({
       return h.runtime.get(p) ?? null;
     }
     async enabledProviders() {
-      return [...h.runtime.keys()];
+      return [...h.runtime.keys()].map((provider) => ({ provider, kind: 'builtin', displayName: null }));
     }
   },
 }));
@@ -46,6 +46,12 @@ vi.mock('../../../services/auth/login-session', () => ({
 }));
 
 vi.mock('../../../services/auth/frontend-role', () => ({ ensureSubscriberRole: async () => 'role_subscriber' }));
+
+vi.mock('../../anonymous-auth/session-rotation', () => ({
+  endGuestSessions: async (_c: unknown, userId: string) => {
+    h.session({ revokedAllFor: userId });
+  },
+}));
 
 vi.mock('../../audit/logger', () => ({
   AuditLogger: class {
@@ -277,6 +283,24 @@ describe('Apple form_post callback', () => {
 });
 
 describe('member identities', () => {
+  it('a guest completing a link is upgraded with a rotated session: old sessions ended, new session for the same id', async () => {
+    const guest = h.repo.addUser({ email: 'anon-9@no-email.lumibase.invalid', isAnonymous: true, anonymousExpiresAt: new Date(Date.now() + 3600_000) });
+    const guestApp = buildApp({ userId: guest.id, email: guest.email });
+    const { state, verifier } = await startFlow(guestApp, '/api/v1/me/identities/google/link');
+    const back = resultFrom(await guestApp.request(`/api/v1/auth/social/callback/site_a/google?code=c&state=${state}`));
+    const res = await exchange(guestApp, back.searchParams.get('code')!, verifier, '/api/v1/me/identities/complete');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { data: { status: string; session?: { token: string; user: { id: string } } } };
+    expect(body.data.status).toBe('linked');
+    expect(body.data.session).toMatchObject({ token: 'access-token', user: { id: guest.id } });
+    const calls = h.session.mock.calls.map(([o]) => o as Record<string, unknown>);
+    // Every earlier session is ended BEFORE the new one is minted.
+    expect(calls[0]).toEqual({ revokedAllFor: guest.id });
+    expect(calls[1]).toMatchObject({ user: { id: guest.id, isAnonymous: false }, amr: ['social'] });
+    expect(h.repo.users.get(guest.id)!.tokenVersion).toBe((guest.tokenVersion ?? 0) + 1);
+  });
+
+
   it('links a provider to the signed-in account and refuses a code started by someone else', async () => {
     const owner = h.repo.addUser({ email: 'staff@corp.io', passwordHash: 'pw' });
     const other = h.repo.addUser({ email: 'mallory@corp.io', passwordHash: 'pw' });
@@ -344,8 +368,8 @@ describe('member identities', () => {
 });
 
 describe('GET /providers', () => {
-  it('lists enabled providers by name only', async () => {
+  it('lists enabled providers by id, kind and label only', async () => {
     const res = await buildApp().request('/api/v1/auth/social/providers');
-    expect(await res.json()).toEqual({ data: [{ provider: 'google' }] });
+    expect(await res.json()).toEqual({ data: [{ provider: 'google', kind: 'builtin', displayName: null }] });
   });
 });

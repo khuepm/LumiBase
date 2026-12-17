@@ -58,6 +58,8 @@ import { adminPasswordPolicyRouter } from './routes/admin-password-policy';
 import { adminIdentityPoolsRouter } from './routes/admin-identity-pools';
 import { adminAuthIssuersRouter } from './routes/admin-auth-issuers';
 import { adminSocialProvidersRouter, socialAuthRouter, socialIdentitiesRouter } from './modules/social-auth/routes';
+import { anonymousAuthRouter, anonymousMeRouter } from './modules/anonymous-auth/routes';
+import { withAnonymousAccountGuard } from './modules/anonymous-auth/guard';
 import { adminEncryptionRouter } from './routes/admin-encryption';
 import { editorialRouter } from './routes/editorial';
 import { adminErasureRouter } from './routes/admin-erasure';
@@ -368,6 +370,11 @@ api.use('*', withEntitlement({ dimension: ENTITLEMENT_DIMENSIONS.apiRequests, su
 // agent runs) checked by the handlers below (#1113). A pass-through with no
 // resolver registered.
 api.use('*', withEntitlementWarnings());
+
+// Guest (anonymous) accounts may not use sensitive actions (credentials,
+// second factors, API keys, organizations, data export). Its own mount, after
+// the guard chain, for the same reason as the entitlement check above.
+api.use('*', withAnonymousAccountGuard());
 // Admin-plane change audit (#988): one `admin_change` audit row per successful
 // mutation under an admin prefix (extensions, pages, flows, webhooks, settings,
 // schema, access, users, domains, keys, …). After the guard chain, so denied
@@ -387,6 +394,8 @@ authRouter.route('/', passkeyAuthRouter);
 authRouter.route('/', frontendOtpAuthRouter);
 // Social login (#736): public start / provider callback / code exchange.
 authRouter.route('/social', socialAuthRouter);
+// Anonymous (guest) accounts: opt-in per site (`auth.anonymous`), public sign-up.
+authRouter.route('/anonymous', anonymousAuthRouter);
 api.route('/orgs', orgsRouter);
 api.route('/auth', authRouter);
 // `/me/*` — current-user endpoints kept outside `/auth` to honour the
@@ -397,6 +406,8 @@ meRouter.route('/', tfaMeRouter);
 meRouter.route('/', passkeyMeRouter);
 // Linked social identities (#736): list / link / unlink.
 meRouter.route('/identities', socialIdentitiesRouter);
+// Guest account status and in-place upgrade (email code, optional password).
+meRouter.route('/anonymous', anonymousMeRouter);
 // Self-service account deletion (#1049): preflight, passkey step-up, delete.
 meRouter.route('/delete', accountDeletionRouter);
 api.route('/me', meRouter);

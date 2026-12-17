@@ -65,6 +65,27 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   goes through the new `CaptchaVerifier` on the runtime (`c.get('runtime').captcha`) on Workers and
   Docker. Staff sign-in (Studio, desktop and mobile apps) is not challenged. See
   `docs/en/security/captcha.md` (#1261).
+- **Generic OIDC / OAuth 2.0 social providers, configured without code.** A site admin adds any provider
+  with `PUT /api/v1/admin/social-providers/{id}`: issuer + discovery URL or explicit endpoints, scopes,
+  claim mapping (dot paths), PKCE (on by default), token auth method, and a client secret that is sealed
+  or referenced as `env:LUMIBASE_OAUTH_<NAME>` (bound to the sites listed in `LUMIBASE_OAUTH_<NAME>_SITES`,
+  or `*`). Presets for Microsoft, Facebook, LINE and Zalo
+  (`GET /api/v1/admin/social-providers/presets`). ID tokens are checked for signature, `iss`, `aud`, `azp`,
+  `exp`/`iat` (required), `nonce` and an allowed algorithm (never `none`); endpoints are SSRF-guarded and
+  responses capped at 1 MiB. Identities are keyed per site and provider, so a generic provider can never
+  assert a built-in's or another site's identity. A provider address is verified only on the provider's
+  `email_verified` claim or the admin's explicit `trustEmail` (off by default), and a generic provider
+  never links into an existing account automatically (sign in, then link); `emailOptional` providers
+  create accounts without an address. Google, Apple and GitHub are
+  unchanged. See `docs/en/security/social-login.md`.
+- **Anonymous (guest) accounts** for the frontend realm, opt-in per site (`auth.anonymous`):
+  `POST /api/v1/auth/anonymous` (rate-limited per IP, CAPTCHA token handed to the `beforeSignUp` hook)
+  creates a short-lived account with a stable id; `/api/v1/me/anonymous/upgrade/email` (+ `/verify`)
+  or linking a social provider upgrades the same account in place. Upgrading into an address another
+  account owns is refused without revealing it; guests cannot change credentials, enrol second factors,
+  create API keys or export data; expired guests are removed by an hourly job. SDK: `signInAnonymously`,
+  `anonymousStatus`, `startAnonymousUpgrade`, `verifyAnonymousUpgrade`. See
+  `docs/en/security/anonymous-accounts.md`. Migration `0084_generic_oidc_anonymous` (additive).
 - **SDK sign-in for apps (`auth()`)**: `createLumiClient({ url, siteId, token: '' }).with(auth())` adds `lumi.auth.register`, `verifyEmail`, `login` (with the second-factor step: `verifyTotp`, `sendEmailOtp`/`verifyEmailOtp`), `refresh`, `logout`, `forgotPassword`/`resetPassword`, `currentUser` and `passwordPolicy`. Sign-in adopts the session on the client, so later calls run as the user and refresh on a 401; each method is also a plain command. The client gains `setSession()`, sends no `Authorization` header while it has no token, and `with()` now keeps every earlier plugin's members in the type. A `401` from a sign-in route (wrong password, wrong code) no longer makes the client refresh and send the request again or call `onUnauthorized`, and a silent refresh that finishes after `setSession()` no longer overwrites the newer session. `auth.logout()` without an argument revokes the refresh token the client holds, now readable as `client.refreshToken`.
 - **`VOYAGE_API_BASE_URL`**: Voyage embeddings and rerank can use a key issued by MongoDB Atlas (`https://ai.mongodb.com/v1`). Only that host and `api.voyageai.com` are accepted, and the Atlas endpoint is its own egress destination (`mongodb-atlas`), so an existing `voyage` transfer grant does not cover it.
 

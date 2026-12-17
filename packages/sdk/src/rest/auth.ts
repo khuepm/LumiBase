@@ -123,6 +123,12 @@ export interface PasswordPolicy {
   [key: string]: unknown;
 }
 
+/** A guest (anonymous) account's state: `expiresAt` is when a never-upgraded guest is removed. */
+export interface AnonymousStatus {
+  isAnonymous: boolean;
+  expiresAt: string | null;
+}
+
 /** Statuses the server answers flows with; unknown future values pass through. */
 export type AuthFlowStatus<S extends string> = { status: S | (string & {}); [key: string]: unknown };
 
@@ -221,6 +227,46 @@ export const resetPassword = (input: { token: string; password: string; realm?: 
 export const getPasswordPolicy = () => (client: LumiClient) =>
   client.rawRequest<PasswordPolicy>(`${AUTH}/password-policy`).then((r) => r.data);
 
+const ME_ANONYMOUS = "/api/v1/me/anonymous";
+
+/**
+ * Create a guest (anonymous) account and sign it in — only on a site that
+ * enabled guest accounts (`ANONYMOUS_DISABLED`, 404, otherwise). The account
+ * has a stable id from the start, so everything the visitor creates stays
+ * attached when it is later upgraded. Rate-limited per network
+ * (`RATE_LIMITED`, 429); `captchaToken` is handed to the site's sign-up hook.
+ */
+export const signInAnonymously = (input: { captchaToken?: string } = {}) => (client: LumiClient) =>
+  post<AuthSession>(client, "/anonymous", input);
+
+/** Whether the signed-in account is a guest, and when a never-upgraded guest expires. */
+export const getAnonymousStatus = () => (client: LumiClient) =>
+  client.rawRequest<AnonymousStatus>(ME_ANONYMOUS).then((r) => r.data);
+
+/**
+ * Start upgrading the signed-in guest: a code is emailed to `email` (and the
+ * optional `password` is checked against the password policy). The answer is
+ * the same whether or not the address is free; when it belongs to another
+ * account no code arrives and {@link verifyAnonymousUpgrade} fails.
+ */
+export const startAnonymousUpgrade = (input: { email: string; password?: string }) => (client: LumiClient) =>
+  client
+    .rawRequest<AuthFlowStatus<"code_sent">>(`${ME_ANONYMOUS}/upgrade/email`, { method: "POST", body: JSON.stringify(input) })
+    .then((r) => r.data);
+
+/**
+ * Finish the upgrade with the emailed code. The SAME account (same user id,
+ * same data) becomes a regular one and a new session is returned — the guest
+ * session's access token stops working. `UPGRADE_REFUSED` (409) when the
+ * address now belongs to another account (accounts are never merged).
+ * To upgrade with a social provider instead, link it from the account
+ * (`POST /api/v1/me/identities/:provider/link`, then `/complete`).
+ */
+export const verifyAnonymousUpgrade = (code: string) => (client: LumiClient) =>
+  client
+    .rawRequest<AuthSession>(`${ME_ANONYMOUS}/upgrade/email/verify`, { method: "POST", body: JSON.stringify({ code }) })
+    .then((r) => r.data);
+
 export interface AuthPluginOptions {
   /**
    * Called with every session the plugin adopts (sign-in, second factor,
@@ -258,6 +304,12 @@ export interface AuthApi {
   ) => ReturnType<ReturnType<typeof forgotPassword>>;
   resetPassword: (input: { token: string; password: string; realm?: AuthRealm }) => ReturnType<ReturnType<typeof resetPassword>>;
   passwordPolicy: () => Promise<PasswordPolicy>;
+  /** Creates a guest account and adopts its session. */
+  signInAnonymously: (input?: { captchaToken?: string }) => Promise<AuthSession>;
+  anonymousStatus: () => Promise<AnonymousStatus>;
+  startAnonymousUpgrade: (input: { email: string; password?: string }) => ReturnType<ReturnType<typeof startAnonymousUpgrade>>;
+  /** Completes the upgrade and adopts the upgraded account's new session. */
+  verifyAnonymousUpgrade: (code: string) => Promise<AuthSession>;
 }
 
 /**
@@ -310,6 +362,10 @@ export function auth(options: AuthPluginOptions = {}) {
         forgotPassword: (email, realm, options) => forgotPassword(email, realm, options)(client),
         resetPassword: (input) => resetPassword(input)(client),
         passwordPolicy: () => getPasswordPolicy()(client),
+        signInAnonymously: async (input) => adopt(await signInAnonymously(input)(client)),
+        anonymousStatus: () => getAnonymousStatus()(client),
+        startAnonymousUpgrade: (input) => startAnonymousUpgrade(input)(client),
+        verifyAnonymousUpgrade: async (code) => adopt(await verifyAnonymousUpgrade(code)(client)),
       },
     };
   };

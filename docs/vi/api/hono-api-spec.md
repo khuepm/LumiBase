@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 95
-lastUpdated: 2026-12-17T14:14:48.244Z
+version: 93
+lastUpdated: 2026-12-17T14:33:47.680Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 47a8f729add3cf2c
+sourceHash: 06334a9a9498644e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T14:14:48.244Z
-codeVerifiedHash: 47a8f729add3cf2c
-codeVerifiedClaims: 914
+codeVerified: 2026-12-17T14:33:47.680Z
+codeVerifiedHash: 06334a9a9498644e
+codeVerifiedClaims: 924
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -230,14 +230,19 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/api/v1/me/security-history` | bearer | Các sự kiện bảo mật của chính người gọi (đăng nhập, thiết bị mới, đổi mật khẩu/MFA, thu hồi phiên), đã che bớt; `?cursor=&limit=&scope=site\|account` — xem [Lịch sử bảo mật](../security/security-history.md) |
 | `GET` | `/api/v1/me/security-history/export` | bearer | Tải về cùng lịch sử đó; `?format=json\|csv&scope=` (tối đa 5.000 dòng, 10 lần xuất / 15 phút) |
 | `GET` | `/api/v1/auth/social/providers` | public | Các provider đăng nhập mạng xã hội đang bật cho site |
-| `POST` | `/api/v1/auth/social/:provider/start` | public | Bắt đầu đăng nhập Google / Apple / GitHub (PKCE) → `authorizationUrl` |
+| `POST` | `/api/v1/auth/social/:provider/start` | public | Bắt đầu đăng nhập với provider có sẵn (Google / Apple / GitHub) hoặc provider OIDC / OAuth 2.0 tổng quát đã cấu hình (PKCE) → `authorizationUrl` |
 | `GET`/`POST` | `/api/v1/auth/social/callback/:siteId/:provider` | provider | Callback của provider (`POST` = `form_post` của Apple); redirect về URI trong allow-list kèm code dùng một lần |
 | `POST` | `/api/v1/auth/social/exchange` | public | Đổi code dùng một lần bằng `codeVerifier` của client → phiên (`aud: frontend`) |
 | `GET` | `/api/v1/me/identities` | bearer | Các danh tính đăng nhập đã liên kết + `hasPassword` |
 | `POST` | `/api/v1/me/identities/:provider/link` | bearer | Bắt đầu liên kết một provider với tài khoản đang đăng nhập |
 | `POST` | `/api/v1/me/identities/complete` | bearer | Hoàn tất liên kết (code dùng một lần + `codeVerifier`) |
 | `DELETE` | `/api/v1/me/identities/:id` | bearer | Huỷ liên kết một provider (không bao giờ là cách đăng nhập cuối cùng) |
+| `POST` | `/api/v1/auth/anonymous` | public | Tạo tài khoản khách (ẩn danh) và đăng nhập; bật theo từng site (`auth.anonymous`), giới hạn tần suất theo IP — xem [Tài khoản ẩn danh](../security/anonymous-accounts.md) |
+| `GET` | `/api/v1/me/anonymous` | bearer | `{ isAnonymous, expiresAt }` của tài khoản đang đăng nhập |
+| `POST` | `/api/v1/me/anonymous/upgrade/email` | bearer | Nâng cấp tài khoản khách: gửi mã tới `{ email, password? }` (cùng một `202` dù địa chỉ còn trống hay không) |
+| `POST` | `/api/v1/me/anonymous/upgrade/email/verify` | bearer | Hoàn tất nâng cấp bằng `{ code }` → vẫn tài khoản đó, phiên mới |
 | `GET` | `/api/v1/admin/social-providers` | site-admin | Cấu hình provider mạng xã hội theo site (secret chỉ ghi) |
+| `GET` | `/api/v1/admin/social-providers/presets` | site-admin | Preset provider tổng quát (Microsoft, Facebook, LINE, Zalo) |
 | `PUT`/`DELETE` | `/api/v1/admin/social-providers/:provider` | site-admin | Cấu hình / xoá một provider — xem [Social login](../security/social-login.md) |
 | `POST` | `/api/v1/users/subscriber-access` | site-admin | Cấp quyền `read` cho subscriber trên một collection (Policy DSL) |
 | `GET`/`DELETE` | `/api/v1/users/subscriber-access[/:collection]` | site-admin | Liệt kê / thu hồi quyền đọc của subscriber |

@@ -12,6 +12,7 @@ import {
 } from './environments/limits';
 import { FRONTEND_MFA_SETTING_KEY, validateFrontendMfaSetting } from './auth/frontend-mfa-settings';
 import { HOSTED_PAGES_SETTING_KEY, validateHostedPagesSetting } from './auth/hosted-pages-settings';
+import { ANONYMOUS_SETTING_KEY, validateAnonymousSetting } from '../modules/anonymous-auth/settings';
 import { CAPTCHA_SETTING_KEY, validateCaptchaSetting, type CaptchaSecretBinding } from './auth/captcha-settings';
 
 /**
@@ -72,6 +73,11 @@ export function assertSettingWritable(
   // The email links follow this one; an invalid value would silently fall back.
   if (key === HOSTED_PAGES_SETTING_KEY) {
     const checked = validateHostedPagesSetting(value);
+    if (!checked.ok) throw new SettingWriteError('SETTING_INVALID', checked.problem, 400);
+  }
+  // Guest accounts are opt-in; an invalid value would silently read as off.
+  if (key === ANONYMOUS_SETTING_KEY) {
+    const checked = validateAnonymousSetting(value);
     if (!checked.ok) throw new SettingWriteError('SETTING_INVALID', checked.problem, 400);
   }
 }

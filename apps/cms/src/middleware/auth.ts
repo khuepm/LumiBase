@@ -170,6 +170,8 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
     path === '/api/v1/auth/otp/verify' ||
     path === '/api/v1/auth/magic-link/request' ||
     path === '/api/v1/auth/magic-link/verify' ||
+    // Anonymous (guest) sign-up: rate-limited per IP, opt-in per site.
+    path === '/api/v1/auth/anonymous' ||
     // Social login (#736): start / provider callback / one-time code exchange.
     // Self-authenticating via server-side state + PKCE; see modules/social-auth.
     isSocialAuthPublicPath(path) ||
@@ -583,6 +585,8 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
             status: users.status,
             isBootstrap: users.isBootstrap,
             tokenVersion: users.tokenVersion,
+            isAnonymous: users.isAnonymous,
+            anonymousExpiresAt: users.anonymousExpiresAt,
           })
           .from(users)
           .where(eq(users.id, userId))
@@ -603,6 +607,13 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
       if (!user || user.status !== 'active') {
         return c.json(
           { errors: [{ code: 'UNAUTHENTICATED', message: 'Invalid bearer token.' }] },
+          401,
+        );
+      }
+      // A guest account past its lifetime is over, before the cleanup job runs.
+      if (user.isAnonymous && user.anonymousExpiresAt && user.anonymousExpiresAt.getTime() <= Date.now()) {
+        return c.json(
+          { errors: [{ code: 'UNAUTHENTICATED', message: 'This guest session has expired.' }] },
           401,
         );
       }
@@ -657,6 +668,7 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
         email: typeof payload.email === 'string' ? payload.email : undefined,
         roles: user.isBootstrap ? ['admin'] : [membership?.roleId ?? 'member'],
         isFrontendUser: !audienceValues(payload.aud).includes(TOKEN_AUDIENCE.studio),
+        ...(user.isAnonymous ? { isAnonymousAccount: true } : {}),
         raw: payload as Record<string, unknown>,
       };
       c.set('auth', principal);

@@ -480,6 +480,12 @@ export interface AuthPrincipal {
   /** Flag to identify if this principal is a frontend end-user (authenticated via Custom JWT) */
   isFrontendUser?: boolean;
   /**
+   * The signed-in account is an anonymous (guest) account (`users.is_anonymous`),
+   * read from the row on every request. Sensitive actions are refused to it
+   * (`modules/anonymous-auth/guard.ts`).
+   */
+  isAnonymousAccount?: boolean;
+  /**
    * Present when the principal is an OAuth access token presented to the MCP
    * resource (#346): an external-issuer JWT whose `aud` includes the MCP
    * resource URI. `scopes` narrow — never widen — the RBAC capability set.
