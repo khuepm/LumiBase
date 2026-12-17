@@ -1,12 +1,12 @@
 ---
-version: 26
-lastUpdated: 2026-12-17T12:08:24.990Z
+version: 27
+lastUpdated: 2026-12-17T12:21:26.505Z
 sourceLang: en
-codeVerified: 2026-12-17T12:08:24.990Z
-codeVerifiedHash: d5a7098cfae7cf63
+codeVerified: 2026-12-17T12:21:26.505Z
+codeVerifiedHash: 03589e6af39ea914
 codeVerifiedClaims: 50
 translatedFrom: en
-sourceHash: d5a7098cfae7cf63
+sourceHash: 03589e6af39ea914
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -38,7 +38,7 @@ Nguồn: [`apps/cms/src/routes/mcp.ts`](https://github.com/khuepm/lumibase/blob/
   **Nối lại.** Mọi sự kiện có `id`, và lúc yên lặng luồng gửi một comment kèm dòng `id` trần; id chính là con trỏ mà luồng đã tới (fingerprint của registry + mốc cao nhất của run). Kết nối lại với `Last-Event-ID` sẽ tiếp tục từ đó: thay đổi registry hay lần đổi trạng thái run xảy ra lúc mất kết nối được báo khi nối lại. Các trạng thái trung gian không được phát lại — hai lần đổi registry báo một lần, một run báo trạng thái hiện tại — và không mất gì, vì cả hai notification đều có nghĩa "hãy đọc lại". Id bị thiếu, sai định dạng, ở tương lai hoặc cũ hơn 24 giờ sẽ bắt đầu một luồng mới. Id là đầu vào không tin cậy: nó chỉ chọn notification nào của chính người gọi được gửi lại.
 
   **Giới hạn.** Độ trễ là chu kỳ poll 5 giây. Luồng tự đóng sau 5 phút và client nối lại bằng `Last-Event-ID` (`retry:` cho biết khi nào); đó cũng là thời gian dài nhất một luồng còn sống sau khi token bị thu hồi. Mỗi luồng đang mở tốn hai lượt đọc nhỏ mỗi chu kỳ. Mỗi lần poll gửi tối đa 100 lần đổi trạng thái run. Thay đổi nội dung không được đẩy (dùng `cdc_events_read`), prompts và resources không thông báo thay đổi, và không request nào được gửi tới client. Thiếu `Accept: text/event-stream` thì trả `406 NOT_ACCEPTABLE`; organization key nhận `405 METHOD_NOT_ALLOWED` (plane organization không có luồng và giữ `listChanged: false`). Server stdio không dùng luồng này.
-- **Protocol versions:** `2025-06-18` (default) và `2025-03-26`. `serverInfo = { name: 'lumibase-mcp', version: <phiên bản release> }` — phiên bản của package `@lumibase/cms`, được mỗi release tăng lên (`MCP_SERVER_INFO` trong `apps/cms/src/services/mcp-service.ts`). Server stdio báo phiên bản package của chính nó theo cùng cách.
+- **Protocol versions:** `2025-06-18` (default) và `2025-03-26`. `serverInfo = { name: 'lumibase-mcp', version: <release version> }` — phiên bản của package `@lumibase/cms`, được mỗi release tăng lên (`MCP_SERVER_INFO` trong `apps/cms/src/services/mcp-service.ts`). Server stdio báo phiên bản package của chính nó theo cùng cách.
 - **Auth → capability:** Bearer token; capability set được **resolve từ RBAC bundle sống** của token (#472), không phải từ `auth.roles`. ⇒ một MCP client **không bao giờ làm được nhiều hơn** cùng token đó qua REST — và cũng không ít hơn, điều mà cách đọc `auth.roles` cũ làm sai (role id không bao giờ khớp `items:write`). Xem [`governed-tool-contract.md`](governed-tool-contract.md) mục 4.
 - **OAuth 2.1 (#346):** endpoint còn là một OAuth protected resource cho MCP client được host. `401` mang `WWW-Authenticate: Bearer resource_metadata=…`; `/.well-known/oauth-protected-resource[/api/v1/mcp[/sites/<siteId>]]` (RFC 9728) liệt kê các trusted external issuer có `audience` chứa resource URI. Trên endpoint MCP, token external-issuer phải có resource URI trong `aud`; scope (`mcp:read`/`mcp:write`/`mcp:delete`/`mcp:admin`) chỉ thu hẹp capability set, và backstop `CONTROL_PLANE_FORBIDDEN` giữ nguyên. Endpoint theo site `POST /api/v1/mcp/sites/<siteId>` dành cho client không gửi được `X-Lumi-Site`. Xem [`../agent-setup/oauth-connector.md`](../agent-setup/oauth-connector.md).
 - **Feature gate:** cờ per-site `contentOs.mcp` (mặc định **off**). Tắt → `404 MCP_DISABLED`. (`feature-flags.ts`).
