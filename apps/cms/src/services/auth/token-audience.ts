@@ -123,6 +123,18 @@ export function assertSessionTtlConfig(env: Record<string, string | undefined>):
 let warnedFrontendTtl: string | null = null;
 
 /**
+ * A validated override in the form `jose`'s `setExpirationTime` accepts:
+ * TTL_PATTERN allows a bare number of seconds (`900`) and any whitespace
+ * before the unit, both of which jose refuses ("Invalid time period
+ * format"), so every sign-in on that setting would fail. Drop whitespace and
+ * give a bare number its `s`.
+ */
+function joseTtl(raw: string): string {
+  const compact = raw.replace(/\s+/g, '');
+  return /^\d+(\.\d+)?$/.test(compact) ? `${compact}s` : compact;
+}
+
+/**
  * Resolve the access-token TTL string (for `jose`'s `setExpirationTime`) for
  * a given login audience, honouring the env overrides. On the Node server an
  * invalid `FRONTEND_SESSION_TTL` never gets this far (start-up refuses it);
@@ -144,11 +156,11 @@ export function sessionTtlFor(
       }
       return DEFAULT_SESSION_TTL.frontend;
     }
-    return raw;
+    return joseTtl(raw);
   }
   const raw = env?.STUDIO_SESSION_TTL?.trim();
   if (!raw || !TTL_PATTERN.test(raw)) return DEFAULT_SESSION_TTL.studio;
-  return raw;
+  return joseTtl(raw);
 }
 
 /**

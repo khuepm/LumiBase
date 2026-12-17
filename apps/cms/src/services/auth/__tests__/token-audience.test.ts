@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { SignJWT } from 'jose';
 import {
   DEFAULT_REFRESH_GRACE_SECONDS,
   DEFAULT_REFRESH_TTL,
@@ -58,7 +59,7 @@ describe('sessionTtlFor', () => {
     expect(sessionTtlFor(TOKEN_AUDIENCE.studio, env)).toBe('4h');
     // The previous default stays available as an explicit override.
     expect(sessionTtlFor(TOKEN_AUDIENCE.frontend, env)).toBe('30d');
-    expect(sessionTtlFor(TOKEN_AUDIENCE.frontend, { FRONTEND_SESSION_TTL: '60' })).toBe('60');
+    expect(sessionTtlFor(TOKEN_AUDIENCE.frontend, { FRONTEND_SESSION_TTL: '60' })).toBe('60s');
   });
 
   it('falls back to 15m (and logs) for an out-of-range frontend override', () => {
@@ -71,7 +72,25 @@ describe('sessionTtlFor', () => {
   });
 
   it('accepts a bare number of seconds', () => {
-    expect(sessionTtlFor(TOKEN_AUDIENCE.studio, { STUDIO_SESSION_TTL: '3600' })).toBe('3600');
+    expect(sessionTtlFor(TOKEN_AUDIENCE.studio, { STUDIO_SESSION_TTL: '3600' })).toBe('3600s');
+  });
+
+  it('returns a lifetime jose can sign with for every accepted override', async () => {
+    // `900` is what the FRONTEND_SESSION_TTL error message itself suggests;
+    // jose's setExpirationTime refuses a bare number string and a double space.
+    const key = new TextEncoder().encode('k'.repeat(32));
+    const cases: Array<[string, Record<string, string>, number]> = [
+      [TOKEN_AUDIENCE.frontend, { FRONTEND_SESSION_TTL: '900' }, 900],
+      [TOKEN_AUDIENCE.frontend, { FRONTEND_SESSION_TTL: '15  m' }, 900],
+      [TOKEN_AUDIENCE.frontend, { FRONTEND_SESSION_TTL: '0.25h' }, 900],
+      [TOKEN_AUDIENCE.studio, { STUDIO_SESSION_TTL: '3600' }, 3600],
+    ];
+    for (const [audience, env, seconds] of cases) {
+      const ttl = sessionTtlFor(audience, env);
+      expect(ttlToSeconds(ttl)).toBe(seconds);
+      const jwt = await new SignJWT({}).setProtectedHeader({ alg: 'HS256' }).setIssuedAt(1000).setExpirationTime(ttl).sign(key);
+      expect(jwt.split('.')).toHaveLength(3);
+    }
   });
 
   it('falls back to the default on a malformed or empty override', () => {
