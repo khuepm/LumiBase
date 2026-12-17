@@ -841,6 +841,7 @@ authRouter.post('/register', async (c) => {
         // failure can't roll the registration back.
         const sendMail = sendVerificationEmail({
           db,
+          domainsDb: systemDbFor(c),
           siteId,
           env: c.env,
           email: input.email,
@@ -1063,6 +1064,7 @@ authRouter.post('/resend-verification', async (c) => {
       const token = await signVerificationToken({ userId: user.id, siteId, ...poolClaim(pool.poolId) }, jwtSecret);
       const sendMail = sendVerificationEmail({
         db,
+        domainsDb: systemDbFor(c),
         siteId,
         env: c.env,
         email: user.email,
@@ -1201,7 +1203,7 @@ authRouter.post('/forgot-password', async (c) => {
         jwtSecret,
       );
       if (reach === 'site') {
-        runDetached(c, sendPasswordResetEmail({ db, siteId, env: c.env, email: user.email, token }));
+        runDetached(c, sendPasswordResetEmail({ db, domainsDb: systemDbFor(c), siteId, env: c.env, email: user.email, token }));
       } else {
         const resetUrl = instanceResetUrl(c.env, { token, siteId });
         if (resetUrl) {

@@ -1,6 +1,6 @@
 # Backend Templates — Execution and acceptance
 
-Planning revision 2. Epic #900; specification PR #911. No runtime implementation is included.
+Planning revision 2. Epic #900; specification PR #911. This file is the plan; the v1 implementation shipped in v2.4.0 and its results are in [evidence.md](evidence.md).
 
 ## Shared verification fixture
 
