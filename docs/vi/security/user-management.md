@@ -1,14 +1,14 @@
 ---
-version: 40
-lastUpdated: 2026-12-17T04:55:07.642Z
+version: 41
+lastUpdated: 2026-12-17T05:34:17.795Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 797ca95c993becc7
+sourceHash: ec9fca9cb62f27cf
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T04:55:07.642Z
-codeVerifiedHash: 797ca95c993becc7
-codeVerifiedClaims: 214
+codeVerified: 2026-12-17T05:34:17.795Z
+codeVerifiedHash: ec9fca9cb62f27cf
+codeVerifiedClaims: 216
 ---
 
 # User Management Best Practices
@@ -430,7 +430,8 @@ cho nó.
 |-----|---------|
 | `JWT_SECRET` | Ký Custom JWT **và** token email-verify/reset. Bắt buộc. |
 | `STUDIO_SESSION_TTL`, `FRONTEND_SESSION_TTL` | TTL access-token theo từng realm, tùy chọn (mặc định `12h` / `15m`; `FRONTEND_SESSION_TTL` nhận từ `60` giây tới `30d`). |
-| `REFRESH_REUSE_GRACE_SECONDS` | Cửa sổ ân hạn refresh, tùy chọn, số giây nguyên `0`–`60` (mặc định `10`, `0` = tắt; xem §4d). |
+| `REFRESH_REUSE_GRACE_SECONDS` | Cửa sổ ân hạn refresh của realm `frontend`, tùy chọn, số giây nguyên `0`–`60` (mặc định `10`, `0` = tắt; xem §4d). |
+| `STUDIO_REFRESH_REUSE_GRACE_SECONDS` | Cửa sổ ân hạn refresh của realm `studio` (nhân viên), tùy chọn, số giây nguyên `0`–`60` (mặc định `0` = tắt: nhân viên giữ phát hiện dùng lại nghiêm ngặt; xem §4d). |
 | `STUDIO_REFRESH_TTL`, `FRONTEND_REFRESH_TTL` | TTL refresh-token / chân trời đăng nhập theo từng realm, tùy chọn (mặc định `30d` / `90d`). |
 | `REFRESH_COOKIE_SAMESITE`, `REFRESH_COOKIE_DOMAIN`, `REFRESH_COOKIE_SECURE` | Thuộc tính refresh-cookie cross-domain, tùy chọn (xem §4d). |
 | `LUMIBASE_SMTP_URL`, `LUMIBASE_MAIL_FROM` | Email xác minh gửi đi. Thiếu nó, user vẫn ở `invited` (không link nào được gửi). |
@@ -541,8 +542,8 @@ Mô hình bảo mật (`services/auth/refresh-token.ts`, bảng
 - **Phát hiện dùng lại** — trình ra một token đã bị revoke (tín hiệu bị đánh
   cắp) sẽ revoke toàn bộ family, buộc phải đăng nhập lại.
 - **Cửa sổ ân hạn** — với access token `15m`, hai tab hoặc hai instance
-  serverless thường refresh cùng lúc bằng cùng một token. Một token vừa xoay
-  chưa tới `REFRESH_REUSE_GRACE_SECONDS` giây (mặc định `10`, `0` để tắt, tối
+  serverless thường refresh cùng lúc bằng cùng một token. Một token `frontend`
+  vừa xoay chưa tới `REFRESH_REUSE_GRACE_SECONDS` giây (mặc định `10`, `0` để tắt, tối
   đa `60`) mà được trình ra lần nữa sẽ nhận **cùng** refresh token kế nhiệm mà
   bên gọi đầu tiên đã nhận, kèm một access token cho cùng session, thay vì bị
   revoke family. Mọi điều kiện phải đúng: token bị thu hồi do xoay vòng (không
@@ -550,8 +551,17 @@ Mô hình bảo mật (`services/auth/refresh-token.ts`, bảng
   revoke, request mang cùng `User-Agent` mà kế nhiệm được phát cho, và ân hạn
   chưa được dùng — nó chỉ được cấp **một lần cho mỗi lần xoay** (cột
   `grace_used_at`, migration `0081`). Mọi trường hợp khác là dùng lại, y như
-  trước. Secret của kế nhiệm được dẫn xuất từ token được trình ra bằng
-  HMAC-SHA256 với `JWT_SECRET`, nên có thể trả lại mà không cần lưu plaintext.
+  trước. Một lần đăng xuất hay revoke đang diễn ra luôn thắng: dòng kế nhiệm
+  bị khoá trước khi trả lời, nên không bao giờ trả ra một kế nhiệm đã bị
+  revoke. Realm `studio` (nhân viên) giữ phát hiện dùng lại nghiêm ngặt trừ
+  khi bật `STUDIO_REFRESH_REUSE_GRACE_SECONDS`. Secret của kế nhiệm được dẫn
+  xuất từ token được trình ra bằng HMAC-SHA256 với một khoá con theo mục đích
+  của `JWT_SECRET` (`HMAC(JWT_SECRET, "lumibase:refresh-successor:v1")`), nên
+  có thể trả lại mà không cần lưu plaintext. Đổi `JWT_SECRET` chỉ ảnh hưởng
+  các lần xoay trong vài giây trước khi đổi: trình lại token của chúng bị coi
+  là dùng lại. `User-Agent` không phải bí mật: ai giữ một token vừa xoay vài
+  giây trước và gửi cùng `User-Agent` cũng nhận được kế nhiệm, một lần. Đó là
+  cái giá của cửa sổ; đặt `0` ở nơi không bao giờ có refresh kép.
 
 **Transport — cả hai:** token được đặt như một cookie `httpOnly` (scope theo
 path `/api/v1/auth`) **và** được trả về trong body. Cookie hợp với ứng dụng
@@ -1148,7 +1158,7 @@ Các bản vá đã xác minh ship kèm feature này (xem CHANGELOG):
 - **Xoay refresh atomic (M1).** Rotation giành hàng bằng một
   `UPDATE … WHERE revoked_at IS NULL` có điều kiện; một bên thua đồng thời
   được coi là dùng lại và family bị revoke, trừ khi đó là cùng client trong
-  cửa sổ ân hạn (§4d), khi đó nó nhận kế nhiệm của bên thắng.
+  cửa sổ ân hạn `frontend` (§4d), khi đó nó nhận kế nhiệm của bên thắng.
 - **Session verify ghim audience (M5).** `verifyCustomJwt` yêu cầu
   `aud ∈ {studio, frontend}`; một JWT `email-verify`/`password-reset` một-mục
   đích không bao giờ có thể bị replay như một session token. Các token được
