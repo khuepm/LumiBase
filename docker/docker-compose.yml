@@ -138,6 +138,9 @@ services:
       LUMIBASE_AI_IP_RATE_LIMIT: ${LUMIBASE_AI_IP_RATE_LIMIT:-}
       # Reverse proxies whose X-Forwarded-For / CF-Connecting-IP are trusted (B160).
       LUMIBASE_TRUSTED_PROXIES: ${LUMIBASE_TRUSTED_PROXIES:-}
+      # Turnstile secret for a site's bot protection (auth.captcha, secretRef).
+      # Pass any LUMIBASE_CAPTCHA_SECRET_<NAME> a site names the same way.
+      LUMIBASE_CAPTCHA_SECRET: ${LUMIBASE_CAPTCHA_SECRET:-}
       # Video pipeline (#871). Unset = no transcoding; videos are stored and
       # served as uploaded. VIDEO_PROVIDER=cloudflare-stream needs CF_STREAM_*;
       # VIDEO_PROVIDER=mux needs MUX_* (signing key only for signed playback).

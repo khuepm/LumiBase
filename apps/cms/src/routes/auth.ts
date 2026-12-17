@@ -67,6 +67,8 @@ import {
   loadLockoutPolicyFromSettings,
 } from '../modules/login-guard/middleware';
 import { extractClientIp } from '../modules/login-guard/ip-extract';
+import { enforceCaptcha } from '../services/auth/captcha-guard';
+import { CAPTCHA_OFF, loadCaptchaPolicy, publicCaptchaConfig } from '../services/auth/captcha-settings';
 import {
   createCounterStore,
 } from '../modules/login-guard/counter';
@@ -745,6 +747,11 @@ authRouter.post('/register', async (c) => {
     );
   }
   const input = parsedInput.data;
+  // Bot protection (#1261), when the site turned it on. Before the
+  // password policy, the sign-up hooks and the account lookup, so the answer
+  // never depends on whether the address is taken.
+  const captcha = await enforceCaptcha(c, 'register');
+  if (!captcha.ok) return captcha.res;
   // Password policy (#733). Evaluated before the account lookup and
   // independent of it, so the response cannot reveal whether the e-mail
   // exists (anti-enumeration below still holds).
@@ -1112,13 +1119,20 @@ authRouter.get('/password-policy', async (c) => {
   const policy = pool.pooled
     ? await loadEffectivePasswordPolicy(systemDbFor(c), pool.poolId)
     : await loadPasswordPolicy(systemDbFor(c));
+  // Bot protection (#1261): what a sign-up / sign-in page needs to
+  // render the widget (provider, public site key, action per protected
+  // endpoint), or null. Never the secret or its name. Staff sign-in is out of
+  // scope, so `?realm=studio` always reads null.
+  const realm = realmParam.success ? realmParam.data : undefined;
+  const captchaPolicy = realm === 'studio' ? CAPTCHA_OFF : await loadCaptchaPolicy(c.get('db'), c.get('siteId'));
+  const captcha = captchaPolicy === 'unreadable' ? null : publicCaptchaConfig(captchaPolicy);
   // The answer varies by site (resolved from `X-Lumi-Site` or the host) and by
   // `?realm` (#1202). Shared caches must not serve one site's rules for
   // another's: `private` keeps it to the browser, and `Vary` keys the browser
   // copy on the site header (the host and the query are already in the URL).
   c.header('cache-control', 'private, max-age=60');
   c.header('vary', 'X-Lumi-Site');
-  return c.json({ data: toPublicPasswordPolicy(policy) });
+  return c.json({ data: { ...toPublicPasswordPolicy(policy), captcha } });
 });
 
 /**
@@ -1163,6 +1177,12 @@ authRouter.post('/forgot-password', async (c) => {
   const read = await readJsonBody(c, forgotPasswordSchema);
   if (!read.ok) return read.res;
   const input = read.data;
+  // Bot protection (#1261): before the account lookup, so the answer
+  // stays the same for every address. Whatever the realm: Studio never calls
+  // this endpoint, and on a site without its own pool the staff realm reaches
+  // the same accounts.
+  const captcha = await enforceCaptcha(c, 'forgot_password');
+  if (!captcha.ok) return captcha.res;
   const emailLower = normalizeEmail(input.email);
   // Identity pool of the requested realm (#1202).
   const pool = await resolveRealmPool(db, siteId, input.realm);
@@ -1669,6 +1689,14 @@ authRouter.post('/login', async (c) => {
   if (!read.ok) return read.res;
   const input = read.data;
 
+  // Bot protection (#1261), before the account lookup so the answer
+  // never depends on the email. Staff sign-in is out of scope: a staff-realm
+  // request without a token is deferred, and refused below like a wrong
+  // password if the account turns out to be an end user, so naming the realm
+  // is no way around the captcha. Studio and the native shell send no token.
+  const captcha = await enforceCaptcha(c, 'login', { deferWithoutToken: input.realm === 'studio' });
+  if (!captcha.ok) return captcha.res;
+
   // Email normalisation (admin-setup-wizard Req 7.1, design §6.5):
   // delegate to the shared `normalizeEmail` helper so the
   // sliding-window counter (`loginAttempts.emailLower`), the
@@ -1877,6 +1905,33 @@ authRouter.post('/login', async (c) => {
     appAccess = roleRow?.appAccess ?? false;
   }
   const audience = appAccess ? TOKEN_AUDIENCE.studio : TOKEN_AUDIENCE.frontend;
+
+  // An end user who skipped the captcha by naming the staff realm (#1261).
+  // Answered exactly like a wrong password: same body, same stall, counted as
+  // a failure, so the answer is no password oracle either.
+  if (captcha.decision.kind === 'deferred' && audience === TOKEN_AUDIENCE.frontend) {
+    await recordLoginFailure(
+      db,
+      counter,
+      policy,
+      {
+        email: emailLower,
+        ip,
+        reason: 'invalid_credentials',
+        userAgent,
+        userId: user.id,
+        ...poolClaim(pool.poolId),
+      },
+      new Date(),
+      notify,
+    );
+    scheduleWorkersDrain(c, dispatcher, c.env);
+    await stallLoginFailure(policy.loginStallMs);
+    return c.json(
+      { errors: [{ code: 'INVALID_CREDENTIALS', message: 'Invalid email or password.' }] },
+      401
+    );
+  }
 
   // Frontend second factors (#145). Read only for a frontend sign-in, so the
   // Studio path is untouched; a read failure refuses the sign-in (fail

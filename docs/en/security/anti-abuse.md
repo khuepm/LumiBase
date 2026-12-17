@@ -1,11 +1,11 @@
 ---
-version: 5
-lastUpdated: 2026-10-17T16:36:20.390Z
+version: 6
+lastUpdated: 2026-12-17T05:25:37.721Z
 sourceLang: en
-contentHash: 59729a48912c6d74
-codeVerified: 2026-10-17T16:36:20.390Z
-codeVerifiedHash: 59729a48912c6d74
-codeVerifiedClaims: 72
+contentHash: 015496aeeb225f21
+codeVerified: 2026-12-17T05:31:51.044Z
+codeVerifiedHash: 015496aeeb225f21
+codeVerifiedClaims: 74
 ---
 
 # Anti-Abuse Mechanisms & Best Practices
@@ -101,6 +101,12 @@ with `Retry-After`, and never let a denied request extend the window.
 - **Policy** — login thresholds live in the `settings` table
   (`login_security_policy`) with a `STANDARD_LOCKOUT_POLICY` fallback, so
   operators tune limits without redeploying.
+- **Captcha (opt-in per site)** — the `auth.captcha` site setting puts a
+  Cloudflare Turnstile check in front of end-user register, login,
+  forgot-password and passwordless send (`apps/cms/src/services/auth/captcha-guard.ts`),
+  before any account is read. A provider outage follows the site's failure
+  policy (`fail_open_with_stricter_limits` by default). See
+  [captcha.md](./captcha.md).
 
 ### 2. Enumeration & timing hardening
 
@@ -329,6 +335,7 @@ explicit — not all are bugs; several are deliberately delegated upstream.
 - [idor-testing.md](./idor-testing.md) — cross-tenant (IDOR) testing guidelines.
 - [external-jwt-auth.md](./external-jwt-auth.md) — external JWT issuer auth.
 - [user-management.md](./user-management.md) — user management & auth realms (ADR-010).
+- [captcha.md](./captcha.md) — bot protection (captcha) for end-user sign-up and sign-in.
 - [dependency-overrides.md](./dependency-overrides.md) — supply-chain / dependency hardening.
 - [../features/permissions-rbac.md](../features/permissions-rbac.md) — RBAC / field-level policy engine.
 - [../features/extensions-system.md](../features/extensions-system.md) — extension sandbox permissions.

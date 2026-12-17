@@ -134,7 +134,8 @@ describe('GET /api/v1/auth/password-policy (public rule set)', () => {
     const res = await buildApp(state).request('/api/v1/auth/password-policy');
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      data: { ...DEFAULT_PASSWORD_POLICY, maxLength: 256, specialChars: '!@#$%^&*()-_=+[]{};:,.?/' },
+      // `captcha` is the site's bot protection (#1261); null when off.
+      data: { ...DEFAULT_PASSWORD_POLICY, maxLength: 256, specialChars: '!@#$%^&*()-_=+[]{};:,.?/', captcha: null },
     });
   });
 

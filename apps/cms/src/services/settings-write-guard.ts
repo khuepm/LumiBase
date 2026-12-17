@@ -12,6 +12,7 @@ import {
 } from './environments/limits';
 import { FRONTEND_MFA_SETTING_KEY, validateFrontendMfaSetting } from './auth/frontend-mfa-settings';
 import { HOSTED_PAGES_SETTING_KEY, validateHostedPagesSetting } from './auth/hosted-pages-settings';
+import { CAPTCHA_SETTING_KEY, validateCaptchaSetting } from './auth/captcha-settings';
 
 /**
  * Keys owned by the platform, not by the site admin. `environment.origin`
@@ -51,6 +52,12 @@ export function assertSettingWritable(
   // the reader would silently treat as `off`.
   if (key === FRONTEND_MFA_SETTING_KEY) {
     const checked = validateFrontendMfaSetting(value);
+    if (!checked.ok) throw new SettingWriteError('SETTING_INVALID', checked.problem, 400);
+  }
+  // Bot protection (#1261): also refuses a secretRef outside
+  // LUMIBASE_CAPTCHA_SECRET[_X], so no other instance secret can be sent out.
+  if (key === CAPTCHA_SETTING_KEY) {
+    const checked = validateCaptchaSetting(value);
     if (!checked.ok) throw new SettingWriteError('SETTING_INVALID', checked.problem, 400);
   }
   // The email links follow this one; an invalid value would silently fall back.

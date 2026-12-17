@@ -38,6 +38,7 @@ import {
 import type { AppEnv } from '../env';
 import { runDetached } from '../lib/detached';
 import { extractClientIp } from '../modules/login-guard/ip-extract';
+import { enforceCaptcha } from '../services/auth/captcha-guard';
 import { recordLoginSuccess } from '../modules/login-guard/hooks';
 import { normalizeEmail } from '../modules/login-guard/email-normalize';
 import {
@@ -393,6 +394,7 @@ async function passwordlessRequestTarget(
   c: Ctx,
   email: string,
   poolId: string,
+  captchaAction: 'otp_request' | 'magic_link',
 ): Promise<{ ok: true; user: UserRow | null } | { ok: false; res: Response }> {
   const ip = extractClientIp(c);
   const siteId = c.get('siteId');
@@ -401,6 +403,10 @@ async function passwordlessRequestTarget(
   // per-address one: answer like every other request, and send nothing.
   const ipRate = await checkEmailOtpSendIpRateLimit(limiter, ip);
   if (!ipRate.allowed) return { ok: false, res: rateLimited(c, ipRate.retryAfterSeconds) };
+  // Bot protection (#1261), when the site turned it on: after the cheap
+  // per-IP budget, before anything reads the address or the account.
+  const captcha = await enforceCaptcha(c, captchaAction);
+  if (!captcha.ok) return { ok: false, res: captcha.res };
   const addressKey = (await sha256Hex(`${siteId}:${normalizeEmail(email)}`)).slice(0, 32);
   const addressRate = await checkEmailOtpSendSubjectRateLimit(limiter, `login:${addressKey}`);
   if (!addressRate.allowed) return { ok: true, user: null };
@@ -419,7 +425,7 @@ frontendOtpAuthRouter.post('/otp/request', async (c) => {
   if (!parsed.ok) return parsed.res;
 
   const poolId = await requestPool(c, parsed.data.realm);
-  const target = await passwordlessRequestTarget(c, parsed.data.email, poolId);
+  const target = await passwordlessRequestTarget(c, parsed.data.email, poolId, 'otp_request');
   if (!target.ok) return target.res;
   if (target.user) {
     const siteId = c.get('siteId');
@@ -483,7 +489,7 @@ frontendOtpAuthRouter.post('/magic-link/request', async (c) => {
   }
 
   const poolId = await requestPool(c, parsed.data.realm);
-  const target = await passwordlessRequestTarget(c, parsed.data.email, poolId);
+  const target = await passwordlessRequestTarget(c, parsed.data.email, poolId, 'magic_link');
   if (!target.ok) return target.res;
   if (target.user) {
     const siteId = c.get('siteId');

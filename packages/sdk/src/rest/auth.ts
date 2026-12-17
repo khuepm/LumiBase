@@ -70,6 +70,8 @@ export interface RegisterInput {
   password: string;
   firstName?: string;
   lastName?: string;
+  /** Widget token, when the site requires a captcha for `register` ({@link CaptchaConfig}). */
+  captchaToken?: string;
 }
 
 export interface LoginInput {
@@ -77,6 +79,21 @@ export interface LoginInput {
   password: string;
   /** Only on sites with their own identity pool: `studio` signs in staff, `frontend` (default) end users. */
   realm?: AuthRealm;
+  /** Widget token, when the site requires a captcha for `login` ({@link CaptchaConfig}). */
+  captchaToken?: string;
+}
+
+/**
+ * Bot protection a site asks its end users for (`PasswordPolicy.captcha`).
+ * Render the provider's widget with `siteKey` and the endpoint's action, then
+ * send the token as `captchaToken`. Each token is single use: render a new
+ * one before retrying. Only the endpoints listed in `actions` need one.
+ */
+export interface CaptchaConfig {
+  provider: "turnstile" | (string & {});
+  siteKey: string;
+  /** Endpoint id (`register`, `login`, `forgot_password`, `otp_request`, `magic_link`) → widget action. */
+  actions: Partial<Record<"register" | "login" | "forgot_password" | "otp_request" | "magic_link", string>>;
 }
 
 /** The caller as the server sees them (`GET /api/v1/auth/me`). */
@@ -101,6 +118,8 @@ export interface PasswordPolicy {
   specialChars: string;
   minStrength: number;
   breachCheck: boolean;
+  /** The site's captcha for end-user sign-up and sign-in, or null when it has none. */
+  captcha?: CaptchaConfig | null;
   [key: string]: unknown;
 }
 
@@ -183,8 +202,13 @@ export const getCurrentUser = () => (client: LumiClient) =>
   client.rawRequest<CurrentUser>(`${AUTH}/me`).then((r) => r.data);
 
 /** Email a password-reset link (same answer whether or not the address exists). */
-export const forgotPassword = (email: string, realm?: AuthRealm) => (client: LumiClient) =>
-  post<AuthFlowStatus<string>>(client, "/forgot-password", realm ? { email, realm } : { email });
+export const forgotPassword =
+  (email: string, realm?: AuthRealm, options: { captchaToken?: string } = {}) => (client: LumiClient) =>
+    post<AuthFlowStatus<string>>(client, "/forgot-password", {
+      email,
+      ...(realm ? { realm } : {}),
+      ...(options.captchaToken ? { captchaToken: options.captchaToken } : {}),
+    });
 
 /** Set a new password with the token from the reset link. */
 export const resetPassword = (input: { token: string; password: string; realm?: AuthRealm }) => (client: LumiClient) =>
@@ -224,7 +248,11 @@ export interface AuthApi {
   logout: (refreshToken?: string) => Promise<void>;
   /** The signed-in caller (the data, unwrapped — `legacyRest()`'s `auth.me()` returns the envelope). */
   currentUser: () => Promise<CurrentUser>;
-  forgotPassword: (email: string, realm?: AuthRealm) => ReturnType<ReturnType<typeof forgotPassword>>;
+  forgotPassword: (
+    email: string,
+    realm?: AuthRealm,
+    options?: { captchaToken?: string },
+  ) => ReturnType<ReturnType<typeof forgotPassword>>;
   resetPassword: (input: { token: string; password: string; realm?: AuthRealm }) => ReturnType<ReturnType<typeof resetPassword>>;
   passwordPolicy: () => Promise<PasswordPolicy>;
 }
@@ -276,7 +304,7 @@ export function auth(options: AuthPluginOptions = {}) {
           }
         },
         currentUser: () => getCurrentUser()(client),
-        forgotPassword: (email, realm) => forgotPassword(email, realm)(client),
+        forgotPassword: (email, realm, options) => forgotPassword(email, realm, options)(client),
         resetPassword: (input) => resetPassword(input)(client),
         passwordPolicy: () => getPasswordPolicy()(client),
       },

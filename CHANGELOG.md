@@ -10,6 +10,18 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **Bot protection (captcha) for end-user auth.** A site can require a Cloudflare Turnstile token
+  (`captchaToken` in the body) on `POST /auth/register`, `/auth/login`, `/auth/forgot-password`,
+  `/auth/otp/request` and `/auth/magic-link/request`: site setting `auth.captcha`, Studio
+  **Settings → Bot protection**. The token is checked before any account is read, so answers stay the
+  same for known and unknown addresses. The secret is referenced by variable name only
+  (`LUMIBASE_CAPTCHA_SECRET[_NAME]`), each token is single use, and its action and hostname are checked.
+  A provider outage follows the site's failure policy: `fail_open_with_stricter_limits` (default, a
+  tighter per-IP limit) or `fail_closed` (`503 CAPTCHA_UNAVAILABLE`). `GET /auth/password-policy`
+  returns the site key and actions as `data.captcha`, and the SDK takes `captchaToken`. Verification
+  goes through the new `CaptchaVerifier` on the runtime (`c.get('runtime').captcha`) on Workers and
+  Docker. Staff sign-in (Studio, desktop and mobile apps) is not challenged. See
+  `docs/en/security/captcha.md` (#1261).
 - **SDK sign-in for apps (`auth()`)**: `createLumiClient({ url, siteId, token: '' }).with(auth())` adds `lumi.auth.register`, `verifyEmail`, `login` (with the second-factor step: `verifyTotp`, `sendEmailOtp`/`verifyEmailOtp`), `refresh`, `logout`, `forgotPassword`/`resetPassword`, `currentUser` and `passwordPolicy`. Sign-in adopts the session on the client, so later calls run as the user and refresh on a 401; each method is also a plain command. The client gains `setSession()`, sends no `Authorization` header while it has no token, and `with()` now keeps every earlier plugin's members in the type. A `401` from a sign-in route (wrong password, wrong code) no longer makes the client refresh and send the request again or call `onUnauthorized`, and a silent refresh that finishes after `setSession()` no longer overwrites the newer session. `auth.logout()` without an argument revokes the refresh token the client holds, now readable as `client.refreshToken`.
 - **`VOYAGE_API_BASE_URL`**: Voyage embeddings and rerank can use a key issued by MongoDB Atlas (`https://ai.mongodb.com/v1`). Only that host and `api.voyageai.com` are accepted, and the Atlas endpoint is its own egress destination (`mongodb-atlas`), so an existing `voyage` transfer grant does not cover it.
 
