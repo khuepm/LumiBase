@@ -132,7 +132,10 @@ describe("<SignIn/> and <SignUp/>: hosted login (default)", () => {
     expect(el.querySelector("[style]")).toBeNull();
     await click(button(el, "Sign in"));
     expect(opened[0]!.startsWith(`${IDP}/authorize?`)).toBe(true);
-    expect(oidc.getState().status).toBe("signed_in");
+    // The code exchange and ID-token check (WebCrypto) can outlast a fixed
+    // settle under CPU load: wait for the state itself, then let React render.
+    await vi.waitFor(() => expect(oidc.getState().status).toBe("signed_in"), { timeout: 5_000, interval: 10 });
+    await settle();
     // Signed in: renders nothing by default.
     expect(el.textContent).toBe("");
   });
