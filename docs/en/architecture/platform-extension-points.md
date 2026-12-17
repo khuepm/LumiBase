@@ -1,10 +1,10 @@
 ---
-version: 13
-lastUpdated: 2026-12-15T02:09:54.705Z
+version: 14
+lastUpdated: 2026-12-17T10:54:22.873Z
 sourceLang: en
-contentHash: 5fbfba19a5029038
-codeVerified: 2026-12-15T02:09:54.705Z
-codeVerifiedHash: 5fbfba19a5029038
+contentHash: c9db3817810e7345
+codeVerified: 2026-12-17T10:54:22.873Z
+codeVerifiedHash: c9db3817810e7345
 codeVerifiedClaims: 94
 ---
 
@@ -674,9 +674,13 @@ These tables stay on the default database for every site:
 `lumibase_users`, `lumibase_login_attempts`, `lumibase_login_baselines`,
 `lumibase_user_totp_credentials`, `lumibase_organizations`,
 `lumibase_organization_members`, `lumibase_sites`, `lumibase_user_sites`,
-`lumibase_roles`, `lumibase_policies`, `lumibase_role_policies` and
-`lumibase_api_keys`. The CMS reads them to decide which site a caller may act
-on, before or without choosing a site's database. The list is
+`lumibase_roles`, `lumibase_policies`, `lumibase_role_policies`,
+`lumibase_api_keys` and `lumibase_site_domains`. The CMS reads them to decide
+which site a caller may act on, before or without choosing a site's database.
+`lumibase_site_domains` is the hostname → site registry: the domains routes
+write it on the default database, so the tenant middleware and the hosted auth
+pages find every site's domains with one lookup, and a hostname is unique
+across all databases. The list is
 `CONTROL_PLANE_TABLES` in `apps/cms/src/platform/routing-coverage.ts`.
 
 A routed database needs copies of the control-plane rows its own foreign keys

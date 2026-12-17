@@ -1,11 +1,11 @@
 ---
-version: 41
-lastUpdated: 2026-12-15T02:58:56.424Z
+version: 42
+lastUpdated: 2026-12-17T10:54:23.160Z
 sourceLang: en
-contentHash: 44a77ca7be967d07
-codeVerified: 2026-12-15T02:58:56.424Z
-codeVerifiedHash: 44a77ca7be967d07
-codeVerifiedClaims: 216
+contentHash: 93af8f4674564117
+codeVerified: 2026-12-17T10:54:23.160Z
+codeVerifiedHash: 93af8f4674564117
+codeVerifiedClaims: 214
 ---
 
 # User Management Best Practices
@@ -911,11 +911,13 @@ the page script removes it from the address bar.
 `X-Lumi-Site`, so the rate limits, password policy, identity-pool and
 site-access checks and audit events of those endpoints apply unchanged. A host
 that is a site's domain only serves that site's pages (`?site=` naming another
-site answers `400`); a site that has not turned the pages on answers `404`,
-the same English page as an unknown site id. Pages reached by `?site=` on a
-shared host count against a small per-IP budget (`429` beyond it). After a
-network error, a server error or a `429`, the verify page offers "Try again"
-with the same token.
+site answers `400`). `?site=` picks the site only on a shared host: the host of
+`LUMIBASE_PUBLIC_URL`, `api.<free suffix>` (`api.lumibase.dev`), the other
+platform hosts or `localhost`; any other host that is not a site's domain
+answers `400`. A site that has not turned the pages on answers `404`, the same
+English page as an unknown site id. Pages reached by `?site=` on a shared host
+count against a small per-IP budget (`429` beyond it). After a network error, a
+server error or a `429`, the verify page offers "Try again" with the same token.
 The pages follow the site's `defaultLanguage` (Vietnamese or English) and
 `branding.brandColor`.
 
@@ -933,8 +935,9 @@ host to the site; no deploy or configuration change is needed per site. The
 host mapping is cached without expiry and deleted with the domain. When it is
 missing from the cache, the tenant middleware reads `lumibase_site_domains` on
 the default database and refills the cache, within a per-IP budget of such
-lookups. A site on its own database (database routing) relies on the cached
-mapping alone; rewrite a lost one with `POST /api/v1/domains/:id/verify`.
+lookups. Site domains are control plane: they live on the default database
+even for a site on its own database (database routing), so that site is found
+the same way.
 Reserved labels (`api`, `studio`, `docs`, `www` …, `RESERVED_SUBDOMAIN_LABELS`
 in `@lumibase/contracts`) and the hosts of `LUMIBASE_PUBLIC_URL` and
 `LUMIBASE_STUDIO_URL` cannot be claimed (a validation error, or
