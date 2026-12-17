@@ -24,6 +24,9 @@ const h = vi.hoisted(() => ({
   deletions: [] as Array<{ userId: string; statuses: unknown }>,
   memory: null as unknown,
   sessionDbsUnavailable: false,
+  migratedChecks: [] as string[],
+  breached: false,
+  beforeFindByEmail: null as null | (() => void),
 }));
 
 vi.mock('../request', () => ({
@@ -47,6 +50,12 @@ vi.mock('../../services/auth/auth-events', () => ({
 }));
 vi.mock('../../services/auth/password-policy', () => ({
   checkNewPassword: async () => h.passwordFailure,
+  checkMigratedPassword: async (_c: unknown, password: string) => {
+    h.migratedChecks.push(password);
+    return h.breached
+      ? { code: 'PASSWORD_POLICY', message: 'Password policy not met: not_breached.', rules: [{ rule: 'not_breached', ok: false }] }
+      : null;
+  },
 }));
 vi.mock('../../services/auth/password', () => ({
   hashPassword: async (plain: string) => `hashed:${plain.length}`,
@@ -69,6 +78,16 @@ vi.mock('../../services/auth/session-databases', () => ({
     return [c.get('db')];
   },
 }));
+vi.mock('../../services/auth/identity-pool', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/auth/identity-pool')>();
+  return {
+    ...actual,
+    findUserByEmail: async (...args: Parameters<typeof actual.findUserByEmail>) => {
+      h.beforeFindByEmail?.();
+      return actual.findUserByEmail(...args);
+    },
+  };
+});
 vi.mock('../../modules/account-filter/service', () => ({ noteRequestMembers: async () => undefined }));
 vi.mock('../../services/account-deletion', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../services/account-deletion')>()),
@@ -179,6 +198,9 @@ beforeEach(() => {
   h.entitlement = { allowed: true };
   h.passwordFailure = null;
   h.sessionDbsUnavailable = false;
+  h.migratedChecks.length = 0;
+  h.breached = false;
+  h.beforeFindByEmail = null;
   memory.seed(roles, { id: 'subscriber-site-a', siteId: 'site-a', appAccess: false });
   memory.seed(roles, { id: 'editor-a', siteId: 'site-a', appAccess: true });
   memory.seed(roles, { id: 'member-a', siteId: 'site-a', appAccess: false });
@@ -484,6 +506,155 @@ describe('tenant isolation', () => {
     expect(await as('site-nopool', (s) => s.users.get('end-default'))).toBeNull();
     expect(await as('site-nopool', (s) => s.pools.list())).toEqual([]);
     expect(await as('site-nopool', (s) => s.pools.get('__default__'))).toBeNull();
+  });
+});
+
+// ─── migration (#1250, item 16) ─────────────────────────────────────────────────
+
+describe('users.setInitialPassword', () => {
+  beforeEach(() => {
+    seedSite('site-a', 'pool-a');
+    seedPool('pool-a');
+  });
+
+  const migrate = (userId: string, password = 'imported-secret', siteId = 'site-a') =>
+    as(siteId, (s) => s.users.setInitialPassword(userId, { password, origin: 'migration' }));
+
+  it('sets the first password: hash at the target policy, password_changed_at, no session bump, audit without plaintext', async () => {
+    seedUser('mig', 'pool-a', 'site-a', { passwordHash: null, passwordChangedAt: null, tokenVersion: 3 });
+    const res = await migrate('mig', 'pässwörd-from-elsewhere');
+    expect(res).toEqual({ ok: true, data: { userId: 'mig', set: true } });
+    const row = userRow('mig');
+    // The mocked hasher encodes the length: the stored value is the hash, never the plaintext.
+    expect(row.passwordHash).toBe(`hashed:${'pässwörd-from-elsewhere'.length}`);
+    expect(row.passwordChangedAt).toBeInstanceOf(Date);
+    expect(row.tokenVersion).toBe(3);
+    expect(h.events).toEqual([]);
+    expect(h.audit).toHaveLength(1);
+    expect(h.audit[0]).toMatchObject({ event: 'user.password_set', metadata: { userId: 'mig', origin: 'migration', via: 'identity-service' } });
+    expect(JSON.stringify(h.audit)).not.toContain('pässwörd');
+    expect(await as('site-a', (s) => s.users.get('mig'))).toMatchObject({ hasPassword: true });
+  });
+
+  it('two concurrent calls: exactly one sets the password', async () => {
+    seedUser('mig', 'pool-a', 'site-a', { passwordHash: null, passwordChangedAt: null });
+    const results = await Promise.all([migrate('mig', 'first-one'), migrate('mig', 'second-one')]);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.filter((r) => !r.ok).map((r) => !r.ok && r.error)).toEqual([
+      expect.objectContaining({ code: 'PASSWORD_ALREADY_SET', status: 409 }),
+    ]);
+    expect(h.audit.filter((a) => a.event === 'user.password_set')).toHaveLength(1);
+  });
+
+  it('never overwrites: an account with a password, or one whose password was set and then nulled', async () => {
+    seedUser('has', 'pool-a', 'site-a');
+    seedUser('nulled', 'pool-a', 'site-a', { passwordHash: null, passwordChangedAt: new Date(1000) });
+    expect(await migrate('has')).toMatchObject({ ok: false, error: { code: 'PASSWORD_ALREADY_SET', status: 409 } });
+    expect(await migrate('nulled')).toMatchObject({ ok: false, error: { code: 'PASSWORD_ALREADY_SET', status: 409 } });
+    expect(userRow('has').passwordHash).toBe('h');
+    expect(userRow('nulled').passwordHash).toBeNull();
+    expect(h.audit).toHaveLength(0);
+  });
+
+  it('an unknown account, another pool or another site answers NOT_FOUND', async () => {
+    seedSite('site-b', 'pool-b');
+    seedPool('pool-b');
+    seedUser('other', 'pool-b', 'site-b', { passwordHash: null, passwordChangedAt: null });
+    seedUser('staff', '__default__', 'site-a', { passwordHash: null, passwordChangedAt: null });
+    expect(await migrate('nobody')).toMatchObject({ ok: false, error: { code: 'NOT_FOUND', status: 404 } });
+    expect(await migrate('other')).toMatchObject({ ok: false, error: { code: 'NOT_FOUND', status: 404 } });
+    expect(await migrate('staff')).toMatchObject({ ok: false, error: { code: 'NOT_FOUND', status: 404 } });
+    expect(userRow('other').passwordHash).toBeNull();
+    expect(userRow('staff').passwordHash).toBeNull();
+  });
+
+  it('suspended, deleted or locked accounts answer INVALID_STATE; invited ones are allowed', async () => {
+    seedUser('susp', 'pool-a', 'site-a', { passwordHash: null, passwordChangedAt: null, status: 'suspended' });
+    seedUser('gone', 'pool-a', 'site-a', { passwordHash: null, passwordChangedAt: null, status: 'deleted' });
+    seedUser('locked', 'pool-a', 'site-a', { passwordHash: null, passwordChangedAt: null, lockedUntil: new Date(Date.now() + 60_000) });
+    seedUser('inv', 'pool-a', 'site-a', { passwordHash: null, passwordChangedAt: null, status: 'invited' });
+    expect(await migrate('susp')).toMatchObject({ ok: false, error: { code: 'INVALID_STATE', status: 409, details: { status: 'suspended' } } });
+    expect(await migrate('gone')).toMatchObject({ ok: false, error: { code: 'INVALID_STATE', details: { status: 'deleted' } } });
+    expect(await migrate('locked')).toMatchObject({ ok: false, error: { code: 'INVALID_STATE', details: { status: 'locked' } } });
+    expect(await migrate('inv')).toMatchObject({ ok: true });
+    expect(userRow('inv').status).toBe('invited');
+  });
+
+  it('skips the strength rules but applies the breach check; refuses bad input without echoing it', async () => {
+    seedUser('mig', 'pool-a', 'site-a', { passwordHash: null, passwordChangedAt: null });
+    h.breached = true;
+    const breached = await migrate('mig', 'a');
+    expect(breached).toMatchObject({ ok: false, error: { code: 'PASSWORD_POLICY', status: 400, details: { reason: 'breached' } } });
+    expect(h.migratedChecks).toEqual(['a']);
+    expect(userRow('mig').passwordHash).toBeNull();
+    h.breached = false;
+
+    const empty = await migrate('mig', '');
+    expect(empty).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
+    const long = await migrate('mig', 'é'.repeat(513)); // 1026 bytes
+    expect(long).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
+    expect(JSON.stringify(long)).not.toContain('éé');
+    const wrongOrigin = await as('site-a', (s) => s.users.setInitialPassword('mig', { password: 'x', origin: 'reset' as 'migration' }));
+    expect(wrongOrigin).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
+    // A one-character migrated password is accepted: strength is not checked.
+    expect(await migrate('mig', 'a')).toMatchObject({ ok: true });
+  });
+
+  it('refuses an account another site of a shared pool also has', async () => {
+    seedSite('site-b', 'pool-a');
+    seedUser('both', 'pool-a', 'site-a', { passwordHash: null, passwordChangedAt: null });
+    memory.seed(userSites, { userId: 'both', siteId: 'site-b', roleId: null });
+    expect(await migrate('both')).toMatchObject({ ok: false, error: { code: 'SHARED_WITH_OTHER_SITES', status: 409 } });
+    expect(userRow('both').passwordHash).toBeNull();
+  });
+});
+
+describe('users.provision — idempotent on externalId', () => {
+  beforeEach(() => {
+    seedSite('site-a', 'pool-a');
+    seedPool('pool-a');
+  });
+
+  it('a replay returns the account the first call created and changes nothing', async () => {
+    const first = await as('site-a', (s) => s.users.provision({ email: 'ext@example.test', externalId: 'idp|42' }));
+    expect(first).toMatchObject({ ok: true, data: { externalId: 'idp|42', hasPassword: false } });
+    const again = await as('site-a', (s) =>
+      s.users.provision({ email: 'EXT@example.test', externalId: 'idp|42', password: 'ignored-on-replay', firstName: 'Nope' }),
+    );
+    expect(again).toEqual(first);
+    expect(memory.rows(users).filter((u) => u.externalId === 'idp|42')).toHaveLength(1);
+    expect(h.events).toHaveLength(1);
+  });
+
+  it('the same externalId with another email, or out of this site\'s reach, is EXTERNAL_ID_TAKEN', async () => {
+    await as('site-a', (s) => s.users.provision({ email: 'ext@example.test', externalId: 'idp|42' }));
+    expect(await as('site-a', (s) => s.users.provision({ email: 'other@example.test', externalId: 'idp|42' }))).toMatchObject({
+      ok: false,
+      error: { code: 'EXTERNAL_ID_TAKEN', status: 409 },
+    });
+    seedSite('site-b', 'pool-a');
+    expect(await as('site-b', (s) => s.users.provision({ email: 'ext@example.test', externalId: 'idp|42' }))).toMatchObject({
+      ok: false,
+      error: { code: 'EXTERNAL_ID_TAKEN' },
+    });
+  });
+
+  it('an account with the same externalId committed after the replay check is returned, not EMAIL_TAKEN', async () => {
+    seedUser('ext-raced', 'pool-a', 'site-a', { email: 'raced@example.test', externalId: null });
+    // The concurrent winner "commits" between the replay check and the email check.
+    h.beforeFindByEmail = () => {
+      userRow('ext-raced').externalId = 'idp|7';
+    };
+    const res = await as('site-a', (s) => s.users.provision({ email: 'raced@example.test', externalId: 'idp|7' }));
+    expect(res).toMatchObject({ ok: true, data: { id: 'ext-raced', externalId: 'idp|7' } });
+  });
+
+  it('without externalId provision is unchanged: a duplicate email is EMAIL_TAKEN', async () => {
+    await as('site-a', (s) => s.users.provision({ email: 'dup@example.test' }));
+    expect(await as('site-a', (s) => s.users.provision({ email: 'dup@example.test' }))).toMatchObject({
+      ok: false,
+      error: { code: 'EMAIL_TAKEN' },
+    });
   });
 });
 

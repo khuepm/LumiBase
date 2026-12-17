@@ -1,11 +1,11 @@
 ---
-version: 12
-lastUpdated: 2026-12-17T10:48:47.748Z
+version: 14
+lastUpdated: 2026-12-17T10:54:22.873Z
 sourceLang: en
-contentHash: e54d14cc6be3f94f
-codeVerified: 2026-12-17T10:48:47.748Z
-codeVerifiedHash: e54d14cc6be3f94f
-codeVerifiedClaims: 88
+contentHash: c9db3817810e7345
+codeVerified: 2026-12-17T10:54:22.873Z
+codeVerifiedHash: c9db3817810e7345
+codeVerifiedClaims: 94
 ---
 
 # Platform extension points
@@ -806,6 +806,7 @@ end users of sites without a pool).
 | `users.revokeSessions(userId)` | Ends every session | Audit `sessions_revoked`; event `session.revoked` (`sign_out`) |
 | `users.delete(userId)` | The self-service account deletion, on the owner's behalf | Audit `account_deleted`; event `session.revoked` (`access_lost`) |
 | `users.hardDelete(userId)` | Removes the account row, after the same cleanup as `delete` | Audit `account_deleted` (`hard: true`); event `session.revoked` (`access_lost`) unless already deleted |
+| `users.setInitialPassword(userId, { password, origin: 'migration' })` | Gives an account that never had a password its first one (hash migration) | Audit `user.password_set` (`origin`) |
 
 Every operation reuses what core already does; the service adds no auth
 behaviour and no user store:
@@ -843,6 +844,26 @@ behaviour and no user store:
   that is already deleted. While another row still references the account
   (content it authored, a file it uploaded) it is refused with
   `ACCOUNT_REFERENCED` and nothing changes; use `users.delete` then.
+- `users.provision` is idempotent on `externalId` (unique per pool): a call with
+  the `externalId` and email of an account of the site returns that account as
+  it is, and applies nothing else in the input; two calls that race create one
+  account. The same `externalId` with another email, or on an account the site
+  cannot reach, is refused with `EXTERNAL_ID_TAKEN`.
+- `users.setInitialPassword` is a compare-and-set: one `UPDATE` that writes only
+  while the account's `password_hash` and `password_changed_at` are both null,
+  so it never overwrites a password, not even one that was set and later
+  removed (`PASSWORD_ALREADY_SET`, 409). Of two concurrent calls, exactly one
+  sets the password. It accepts `active` and `invited` accounts; a suspended,
+  deleted or locked-out one is `INVALID_STATE`. The password is 1–1024 bytes;
+  the pool's strength rules are not applied to a migrated password, but the
+  breach check is (`PASSWORD_POLICY`, `details.reason: 'breached'`). The hash
+  uses the instance's target policy. It sets `password_changed_at`, so reset
+  links issued earlier stop working, and does not bump the token generation or
+  end any session. The audit entry carries `origin`, never the password; no
+  auth event is emitted. There is no HTTP route for it.
+- Sign-in to an account without a password hash verifies the typed password
+  against the dummy hash, as for an unknown email, so it takes as long as a
+  wrong password.
 - `users.enable` does not turn an `invited` account into an `active` one: that
   would skip email verification (`INVALID_STATE`). `deleted` is terminal
   (`ACCOUNT_DELETED`).
@@ -859,16 +880,70 @@ pool conflicts, `dimension` and `limit` for `LIMIT_EXCEEDED`, `rules` for
 `{ errors: [...] }`. The codes are listed in `IDENTITY_ERROR_CODES`.
 
 An account is returned without its password hash or any credential:
-`id`, `poolId`, `email`, `firstName`, `lastName`, `status`, `hasPassword`,
-`roleId`, `createdAt`, `updatedAt`.
+`id`, `poolId`, `externalId`, `email`, `firstName`, `lastName`, `status`,
+`hasPassword`, `roleId`, `createdAt`, `updatedAt`.
 
 ### Versioning
 
 `IDENTITY_SERVICE_VERSION` (also `service.version`) names the version of this
-surface; it is `1`. A change to a name or a signature bumps it; adding an
+surface; it is `2` (`2` added `users.setInitialPassword`, `externalId` and the
+codes `PASSWORD_ALREADY_SET` and `EXTERNAL_ID_TAKEN`). A change to a name or a signature bumps it; adding an
 optional input field does not. `apps/cms/src/__tests__/platform-seams.wiring.test.ts`
 pins the exported names, the operations and the version, so such a change cannot
 land without the bump. A host built against one version should check it at boot.
+
+### Trusted client-IP forwarding
+
+A login page or identity gateway in front of the end-user auth API calls the
+CMS from its own address, so every per-IP brake (login `IP_BLOCKED`, register,
+forgot-password, email OTP, magic link, MFA, passkeys) would key on that one
+address, and one abusive visitor could block every end user. A caller the CMS
+can authenticate may name the end user's address instead. Every brake reads the
+client IP through `extractClientIp`, which then returns the forwarded address;
+so does `c.get('ip')` and the audit trail.
+
+In process, register the address on the `Request` you pass to the CMS app:
+
+```ts
+import app from '@lumibase/cms/app';
+import { forwardClientIp } from '@lumibase/cms/identity';
+
+export default {
+  fetch: (request: Request, env: Env, ctx: ExecutionContext) =>
+    app.fetch(forwardClientIp(request, endUserIp(request)), env, ctx),
+};
+```
+
+The registration is kept in a `WeakMap` keyed by that `Request` object, which
+nothing outside the process can reach. Pass the same object to `app.fetch`: a
+copy carries no registration. `forwardClientIp` throws when the value is not an
+IP address.
+
+From another process, set `LUMIBASE_CLIENT_IP_FORWARDING_SECRET` on the CMS (at
+least 32 characters; unset, forwarding is off) and send two headers on each
+request:
+
+| Header | Value |
+|---|---|
+| `X-LumiBase-Client-IP` | The end user's IP address |
+| `X-LumiBase-Client-IP-Signature` | `t=<unix seconds>,v1=<hex HMAC-SHA256 of "v1\n<t>\n<METHOD>\n<path?query>\n<ip>">` |
+
+`signForwardedClientIp({ secret, ip, method, url })` from
+`@lumibase/cms/identity` builds both. The IP in the signed string is canonical
+(dotted IPv4, RFC 5952 IPv6), and the path and query are the ones the CMS
+receives. A signature is accepted for 60 seconds either side of the CMS clock
+(`FORWARDED_IP_MAX_SKEW_SECONDS`) and only for the method and path it was made
+for.
+
+From any other caller the headers change nothing: no secret configured, a
+missing, wrong, expired or malformed signature, or a value that is not an IP
+address, and the address is resolved as before (socket peer,
+`LUMIBASE_TRUSTED_PROXIES`, `CF-Connecting-IP` on Workers). The request is not
+refused; the first ignored signature is logged once per process. Both ways run
+on Workers and Node (Web Crypto only). Code:
+`apps/cms/src/modules/login-guard/forwarded-ip.ts`, mounted in
+`apps/cms/src/index.ts` before CORS and the audit context, so before anything
+reads the client IP.
 
 ## Multi-tenancy
 

@@ -94,6 +94,11 @@ export function extractClientIp(
   c: Context<AppEnv>,
   options?: ExtractClientIpOptions,
 ): string {
+  // An end-user address from an authenticated internal caller (#1250):
+  // verified by `withForwardedClientIp`, never read from a header here.
+  const forwarded = typeof c.get === 'function' ? c.get('forwardedClientIp') : undefined;
+  if (forwarded) return forwarded;
+
   const socket = resolveSocket(c, options);
 
   // Workers: no socket, CF-Connecting-IP comes from Cloudflare's edge.

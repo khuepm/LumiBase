@@ -1,11 +1,11 @@
 ---
-version: 40
-lastUpdated: 2026-12-17T08:58:37.361Z
+version: 42
+lastUpdated: 2026-12-17T10:54:23.160Z
 sourceLang: en
-contentHash: 34b9a8a97e228a84
-codeVerified: 2026-12-17T08:58:37.361Z
-codeVerifiedHash: 34b9a8a97e228a84
-codeVerifiedClaims: 212
+contentHash: 93af8f4674564117
+codeVerified: 2026-12-17T10:54:23.160Z
+codeVerifiedHash: 93af8f4674564117
+codeVerifiedClaims: 214
 ---
 
 # User Management Best Practices
@@ -656,8 +656,16 @@ The client posts that token plus a code to `POST /auth/verify-totp`, which
 returns the normal login payload with `amr: ["pwd", "totp"]`.
 
 The challenge token is a 5-minute HS256 JWT on the `mfa-challenge` audience,
-so `withAuth` will never accept it as a session; its `jti` is recorded in the
-cache provider on use, so a captured token cannot be replayed. `verify-totp`
+so `withAuth` will never accept it as a session. Each challenge allows 5
+second-factor attempts: a wrong code uses one and leaves the challenge usable,
+the fifth wrong one spends it, and a right one spends it at once (only one
+session per challenge, even for two right codes sent together). Attempts are
+counted in the cache provider under the challenge's `jti`, so a captured token
+cannot be replayed (`takeMfaChallengeAttempt` / `completeMfaChallenge` in
+`apps/cms/src/modules/mfa/totp-service.ts`). A counter that fails (Redis down
+or reconnecting) refuses the attempt with `401 INVALID_TOKEN`; only a
+deployment with no counter at all (Workers without the counter Durable Object)
+falls back to one attempt per challenge. `verify-totp`
 is a public path (the caller has no session yet) and is therefore listed in
 the `withAuth`, `site-membership`, and `studio-access` public sets — the
 handler derives `userId`/`siteId` from the signed challenge, never from
@@ -802,8 +810,9 @@ The challenge is the same `mfa_required` response as the Studio's.
 `methods` lists the user's `totp`, `webauthn` (a passkey registered on this
 site, with `passkeys: true`). `email_otp` is listed only for a user with neither
 (with `emailOtp: true`, or always under `required`): the emailed code never
-stands in for an enrolled factor. Each is finished on its own endpoint, and each spends the
-challenge (one second factor per challenge):
+stands in for an enrolled factor. Each is finished on its own endpoint, and they share
+the challenge's 5 attempts: a wrong factor uses one, a right one spends the challenge
+(one session per challenge, §4f):
 
 - `totp`: `POST /api/v1/auth/verify-totp`, as in §4f. TOTP stays per user, so
   a subscriber enrols it through the same `/me/tfa/*` endpoints.

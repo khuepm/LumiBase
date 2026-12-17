@@ -28,7 +28,7 @@
  */
 
 import type { Context } from 'hono';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { DEFAULT_IDENTITY_POOL_ID, identityPools, roles, sites, userSites, users, type Database } from '@lumibase/database';
 import {
@@ -42,6 +42,7 @@ import {
   type IdentityUserStatus,
   type IdentityUserView,
   type ProvisionIdentityUserInput,
+  type SetInitialPasswordInput,
 } from '@lumibase/contracts/platform';
 import { CreateIdentityPoolSchema, UpdateIdentityPoolSchema, parseIdentityPoolPolicy } from '@lumibase/contracts/schemas';
 
@@ -54,15 +55,26 @@ import { isUniqueViolation } from '../../modules/members/errors';
 import { executeAccountDeletion, findDeletionBlockers, AccountNoLongerActiveError } from '../../services/account-deletion';
 import { emitAuthEvent } from '../../services/auth/auth-events';
 import { ensureSubscriberRole } from '../../services/auth/frontend-role';
+import { normalizeEmail } from '../../modules/login-guard/email-normalize';
 import { findUserByEmail, poolColumn, resolvePoolForSite } from '../../services/auth/identity-pool';
 import { hashPassword, targetPasswordPolicy } from '../../services/auth/password';
-import { checkNewPassword } from '../../services/auth/password-policy';
+import { checkMigratedPassword, checkNewPassword } from '../../services/auth/password-policy';
 import { revokeAllRefreshTokensEverywhere } from '../../services/auth/refresh-token';
 import { sessionDatabases } from '../../services/auth/session-databases';
 import { userMetadataPatchSchema, writeUserMetadata } from '../../services/auth/user-metadata';
 import { authorizeEntitlement } from '../request';
 
 export { IDENTITY_SERVICE_VERSION, identityErrorBody } from '@lumibase/contracts/platform';
+// Trusted client-IP forwarding (#1250): in process, and the signed headers a
+// remote gateway sends.
+export {
+  CLIENT_IP_FORWARDING_SECRET_ENV,
+  FORWARDED_CLIENT_IP_HEADER,
+  FORWARDED_CLIENT_IP_SIGNATURE_HEADER,
+  FORWARDED_IP_MAX_SKEW_SECONDS,
+  forwardClientIp,
+  signForwardedClientIp,
+} from '../../modules/login-guard/forwarded-ip';
 export type {
   CreateIdentityPoolInput,
   IdentityError,
@@ -75,6 +87,7 @@ export type {
   IdentityUserStatus,
   IdentityUserView,
   ProvisionIdentityUserInput,
+  SetInitialPasswordInput,
   UpdateIdentityPoolInput,
 } from '@lumibase/contracts/platform';
 
@@ -88,9 +101,28 @@ const VIA = 'identity-service';
 
 const MEMBER_STATUSES = new Set<IdentityUserStatus>(['active', 'invited', 'suspended', 'deleted']);
 
+/** Longest migrated password, in UTF-8 bytes (the length the other password inputs allow). */
+const MAX_PASSWORD_BYTES = 1024;
+
+const SetInitialPasswordSchema = z
+  .object({
+    password: z
+      .string()
+      .refine((p) => {
+        const bytes = new TextEncoder().encode(p).length;
+        return bytes >= 1 && bytes <= MAX_PASSWORD_BYTES;
+      }, `must be 1-${MAX_PASSWORD_BYTES} bytes`),
+    origin: z.literal('migration'),
+  })
+  .strict();
+
+/** States in which an account may be given its first password. */
+const PASSWORD_SETTABLE_STATUSES = ['active', 'invited'] as const;
+
 const ProvisionSchema = z
   .object({
     email: z.string().trim().email().max(320),
+    externalId: z.string().trim().min(1).max(255).optional(),
     password: z.string().min(1).max(1024).optional(),
     firstName: z.string().max(200).nullable().optional(),
     lastName: z.string().max(200).nullable().optional(),
@@ -102,17 +134,31 @@ const ProvisionSchema = z
 
 type UserRow = Pick<
   typeof users.$inferSelect,
-  'id' | 'poolId' | 'email' | 'firstName' | 'lastName' | 'status' | 'passwordHash' | 'createdAt' | 'updatedAt'
+  | 'id'
+  | 'poolId'
+  | 'externalId'
+  | 'email'
+  | 'firstName'
+  | 'lastName'
+  | 'status'
+  | 'passwordHash'
+  | 'passwordChangedAt'
+  | 'lockedUntil'
+  | 'createdAt'
+  | 'updatedAt'
 >;
 
 const userColumns = {
   id: users.id,
   poolId: users.poolId,
+  externalId: users.externalId,
   email: users.email,
   firstName: users.firstName,
   lastName: users.lastName,
   status: users.status,
   passwordHash: users.passwordHash,
+  passwordChangedAt: users.passwordChangedAt,
+  lockedUntil: users.lockedUntil,
   createdAt: users.createdAt,
   updatedAt: users.updatedAt,
 };
@@ -147,6 +193,7 @@ function userView(row: UserRow, roleId: string | null): IdentityUserView {
     lastName: row.lastName ?? null,
     status: MEMBER_STATUSES.has(row.status as IdentityUserStatus) ? (row.status as IdentityUserStatus) : 'suspended',
     hasPassword: row.passwordHash !== null && row.passwordHash !== undefined,
+    externalId: row.externalId ?? null,
     roleId,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -279,6 +326,21 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
   async function poolElsewhere(poolId: string): Promise<boolean> {
     const assigned = await systemDb().select({ id: sites.id }).from(sites).where(eq(sites.endUserPoolId, poolId));
     return assigned.some((a) => a.id !== siteId);
+  }
+
+  const alreadySet = () =>
+    fail('PASSWORD_ALREADY_SET', 409, 'This account has, or once had, a password; it is never overwritten.');
+
+  /** Why `row` may not be given a first password now, or `null` when it may. */
+  function settableState(row: UserRow): { ok: false; error: IdentityError } | null {
+    const status = row.status;
+    if (!(PASSWORD_SETTABLE_STATUSES as readonly string[]).includes(status)) {
+      return fail('INVALID_STATE', 409, 'Only an active or invited account can be given a password.', { status });
+    }
+    if (row.lockedUntil && row.lockedUntil.getTime() > Date.now()) {
+      return fail('INVALID_STATE', 409, 'The account is locked out.', { status: 'locked' });
+    }
+    return null;
   }
 
   async function view(userId: string): Promise<IdentityUserView> {
@@ -484,8 +546,30 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
           passwordHash = await hashPassword(data.password, targetPasswordPolicy(c.env as unknown as Record<string, unknown>));
         }
 
+        // Idempotent on `externalId` (#1250): a replay returns the account
+        // the first call created, and applies nothing else.
+        const replay = async (): Promise<IdentityResult<IdentityUserView> | null> => {
+          if (data.externalId === undefined) return null;
+          const [existing] = await db()
+            .select({ id: users.id, email: users.email, status: users.status })
+            .from(users)
+            .where(and(eq(users.poolId, pool), eq(users.externalId, data.externalId)))
+            .limit(1);
+          if (!existing) return null;
+          const idTaken = fail('EXTERNAL_ID_TAKEN', 409, 'Another account of the pool already has this externalId.');
+          const found = await readUser(existing.id, pool);
+          if (!found) return idTaken;
+          if (normalizeEmail(found.row.email) !== normalizeEmail(data.email)) return idTaken;
+          if (found.row.status === 'deleted') return fail('ACCOUNT_DELETED', 409, 'This account was deleted.');
+          return ok(userView(found.row, found.roleId));
+        };
+        const replayed = await replay();
+        if (replayed) return replayed;
+
         const taken = () => fail('EMAIL_TAKEN', 409, 'An account with this email already exists in the pool.');
-        if (await findUserByEmail(db(), pool, data.email)) return taken();
+        // A concurrent call with the same externalId may have committed since
+        // the replay check: its account is this one, not a conflict.
+        if (await findUserByEmail(db(), pool, data.email)) return (await replay()) ?? taken();
 
         let createdId: string | undefined;
         try {
@@ -494,6 +578,7 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
               .insert(users)
               .values({
                 email: data.email,
+                externalId: data.externalId ?? null,
                 passwordHash,
                 firstName: data.firstName ?? null,
                 lastName: data.lastName ?? null,
@@ -509,7 +594,11 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
             return created.id;
           });
         } catch (err) {
-          if (isUniqueViolation(err) || isEmailIdentityConflict(err)) return taken();
+          if (isUniqueViolation(err) || isEmailIdentityConflict(err)) {
+            // A concurrent call with the same externalId won the insert.
+            const raced = await replay();
+            return raced ?? taken();
+          }
           throw err;
         }
         await noteRequestMembers(c, [createdId]);
@@ -639,6 +728,49 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
         );
         if (!wasDeleted) emit({ type: 'session.revoked', userId, scope: 'all', reason: 'access_lost' });
         return ok({ userId, removed: true as const });
+      },
+
+      async setInitialPassword(userId: string, input: SetInitialPasswordInput) {
+        const parsed = SetInitialPasswordSchema.safeParse(input);
+        // The issues name the field and the rule, never the value.
+        if (!parsed.success) return validation(parsed.error.issues);
+        const pool = await sitePool();
+        const found = await readUser(userId, pool);
+        if (!found || !pool) return notFound('user');
+        const stateError = settableState(found.row);
+        if (stateError) return stateError;
+        if (found.row.passwordHash !== null || found.row.passwordChangedAt !== null) return alreadySet();
+        if (await memberElsewhere(userId)) return shared();
+
+        const failure = await checkMigratedPassword(c, parsed.data.password, { poolId: pool });
+        if (failure) return fail('PASSWORD_POLICY', 400, failure.message, { reason: 'breached', rules: failure.rules });
+        const passwordHash = await hashPassword(parsed.data.password, targetPasswordPolicy(c.env as unknown as Record<string, unknown>));
+
+        const now = new Date();
+        // Compare-and-set: the only write, and it can only fill an empty
+        // password. `password_changed_at` voids reset links issued before it.
+        // No `token_version` bump: the account had no password to sign in with.
+        const [written] = await db()
+          .update(users)
+          .set({ passwordHash, passwordChangedAt: now, updatedAt: now })
+          .where(
+            and(
+              eq(users.id, userId),
+              eq(users.poolId, pool),
+              isNull(users.passwordHash),
+              isNull(users.passwordChangedAt),
+              inArray(users.status, [...PASSWORD_SETTABLE_STATUSES]),
+            ),
+          )
+          .returning({ id: users.id });
+        if (!written) {
+          // Lost a race, or the account changed since the read: say which.
+          const again = await readUser(userId, pool);
+          if (!again) return notFound('user');
+          return settableState(again.row) ?? alreadySet();
+        }
+        await audit('user.password_set', { userId, origin: parsed.data.origin }, found.row.email);
+        return ok({ userId, set: true as const });
       },
     },
   };

@@ -1784,6 +1784,38 @@ authRouter.post('/login', async (c) => {
   // identical (`email_canonical = lower(email)`).
   const accountEmail = normalizeEmail(user.email);
 
+  // A locked end user of a site's own pool (#1250, item 9) is answered exactly
+  // like a wrong password: same work (a verify against the dummy hash, never
+  // the account's own, so a lockout is not a password oracle), same counters,
+  // same stall, same body. Staff and default-pool accounts are answered 423
+  // ACCOUNT_LOCKED by the LoginGuard before they get here.
+  if (pool.poolId !== DEFAULT_IDENTITY_POOL_ID && user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
+    await verifyPassword(input.password, await getDummyPasswordHash(targetPasswordPolicy(c.env as unknown as Record<string, unknown>)));
+    await recordLoginFailure(
+      db,
+      counter,
+      policy,
+      {
+        email: accountEmail,
+        ip,
+        reason: 'account_locked',
+        userAgent,
+        userId: user.id,
+        ...poolClaim(pool.poolId),
+        keepLock: true,
+      },
+      new Date(),
+      notify,
+    );
+    emitAuthEvent(c, { type: 'user.login_failed', userId: user.id, reason: 'invalid_credentials' });
+    scheduleWorkersDrain(c, dispatcher, c.env);
+    await stallLoginFailure(policy.loginStallMs);
+    return c.json(
+      { errors: [{ code: 'INVALID_CREDENTIALS', message: 'Invalid email or password.' }] },
+      401
+    );
+  }
+
   const isValid = await verifyPassword(input.password, user.passwordHash);
   if (!isValid) {
     await recordLoginFailure(
@@ -2132,6 +2164,8 @@ authRouter.post('/login', async (c) => {
       // Session id (= refresh-token family). The auth middleware rejects the
       // access token as soon as this session is revoked (#730).
       sid: sessionId,
+      // Authentication methods (RFC 8176): a password alone (#1250, item 12).
+      amr: ['pwd'],
     },
     audience,
     capTtl(sessionTtlFor(audience, c.env), sessionLimits.accessTtlSeconds),
@@ -2148,6 +2182,8 @@ authRouter.post('/login', async (c) => {
       ip,
       userAgent,
       familyId: sessionId,
+      // Carried on rotation, so a renewed token says `pwd` too (#1250, item 12).
+      amr: ['pwd'],
       ...(sessionLimits.refreshTtlSeconds !== undefined ? { maxTtlSeconds: sessionLimits.refreshTtlSeconds } : {}),
     },
     c.env,
@@ -2370,7 +2406,12 @@ authRouter.post('/refresh', async (c) => {
       ...(amrHasSecondFactor(outcome.amr)
         && !(audience === TOKEN_AUDIENCE.studio && outcome.audience !== TOKEN_AUDIENCE.studio)
         ? { tfaVerified: true, amr: outcome.amr }
-        : {}),
+        // A password-only family renews with `amr: ['pwd']` (#1250, item 12).
+        // A family whose factor does not count here, or that recorded none,
+        // carries no `amr`: a listed second factor would read as verified.
+        : outcome.amr?.length && !amrHasSecondFactor(outcome.amr)
+          ? { amr: outcome.amr }
+          : {}),
     },
     audience,
     isPooledAccount(user)

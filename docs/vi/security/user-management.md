@@ -1,14 +1,14 @@
 ---
-version: 40
-lastUpdated: 2026-12-17T08:58:37.361Z
+version: 42
+lastUpdated: 2026-12-17T10:54:23.160Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 34b9a8a97e228a84
+sourceHash: 93af8f4674564117
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T08:58:37.361Z
-codeVerifiedHash: 34b9a8a97e228a84
-codeVerifiedClaims: 212
+codeVerified: 2026-12-17T10:54:23.160Z
+codeVerifiedHash: 93af8f4674564117
+codeVerifiedClaims: 214
 ---
 
 # User Management Best Practices
@@ -665,9 +665,16 @@ Client post token đó cùng một code tới `POST /auth/verify-totp`, và nh�
 payload login thông thường với `amr: ["pwd", "totp"]`.
 
 Challenge token là một JWT HS256 sống 5 phút trên audience `mfa-challenge`,
-nên `withAuth` sẽ không bao giờ nhận nó như một session; `jti` của nó được
-ghi vào cache provider khi dùng, nên một token bị chặn bắt cũng không replay
-được. `verify-totp` là public path (caller chưa có session) nên nó nằm trong
+nên `withAuth` sẽ không bao giờ nhận nó như một session. Mỗi challenge cho
+phép 5 lần thử yếu tố thứ hai: một mã sai dùng một lần và để challenge vẫn dùng
+được, mã sai thứ năm thì tiêu nó, còn một mã đúng tiêu nó ngay (chỉ một session
+cho mỗi challenge, kể cả khi hai mã đúng được gửi cùng lúc). Số lần thử được đếm
+trong cache provider theo `jti` của challenge, nên một token bị chặn bắt cũng
+không replay được (`takeMfaChallengeAttempt` / `completeMfaChallenge` trong
+`apps/cms/src/modules/mfa/totp-service.ts`). Khi bộ đếm lỗi (Redis ngừng hoặc
+đang kết nối lại), lần thử bị từ chối với `401 INVALID_TOKEN`; chỉ một bản triển
+khai hoàn toàn không có bộ đếm (Workers không có Durable Object bộ đếm) mới quay
+về một lần thử cho mỗi challenge. `verify-totp` là public path (caller chưa có session) nên nó nằm trong
 các tập public của `withAuth`, `site-membership` và `studio-access` — handler
 lấy `userId`/`siteId` từ challenge đã ký, không bao giờ từ input của client,
 và kiểm lại `siteId` của challenge với tenant đã resolve. Số lần thử bị giới
@@ -810,8 +817,9 @@ Challenge là cùng phản hồi `mfa_required` như của Studio. `methods` li�
 `totp` của user, `webauthn` (passkey đã đăng ký trên site này, khi
 `passkeys: true`). `email_otp` chỉ được liệt kê cho user không có cả hai (khi
 `emailOtp: true`, hoặc luôn có dưới `required`): mã gửi qua email không bao giờ
-thay cho một yếu tố đã đăng ký. Mỗi loại hoàn tất ở endpoint riêng, và mỗi loại tiêu challenge
-(một yếu tố thứ hai cho mỗi challenge):
+thay cho một yếu tố đã đăng ký. Mỗi loại hoàn tất ở endpoint riêng, và chúng dùng chung
+5 lần thử của challenge: một yếu tố sai dùng một lần, một yếu tố đúng thì tiêu challenge
+(một session cho mỗi challenge, §4f):
 
 - `totp`: `POST /api/v1/auth/verify-totp`, như ở §4f. TOTP vẫn theo từng user,
   nên subscriber enroll nó qua cùng các endpoint `/me/tfa/*`.

@@ -202,8 +202,18 @@ describe('platform seams — identity service surface (@lumibase/cms/identity)',
   // IDENTITY_SERVICE_VERSION, then update the pins below and the docs.
   it('pins the runtime exports and the version', async () => {
     const surface = await import('../platform/identity');
-    expect(Object.keys(surface).sort()).toEqual(['IDENTITY_SERVICE_VERSION', 'identityErrorBody', 'identityService']);
-    expect(surface.IDENTITY_SERVICE_VERSION).toBe(1);
+    expect(Object.keys(surface).sort()).toEqual([
+      'CLIENT_IP_FORWARDING_SECRET_ENV',
+      'FORWARDED_CLIENT_IP_HEADER',
+      'FORWARDED_CLIENT_IP_SIGNATURE_HEADER',
+      'FORWARDED_IP_MAX_SKEW_SECONDS',
+      'IDENTITY_SERVICE_VERSION',
+      'forwardClientIp',
+      'identityErrorBody',
+      'identityService',
+      'signForwardedClientIp',
+    ]);
+    expect(surface.IDENTITY_SERVICE_VERSION).toBe(2);
   });
 
   it('pins the operations of a service', () => {
@@ -216,7 +226,7 @@ describe('platform seams — identity service surface (@lumibase/cms/identity)',
     };
     expect(ops('IdentityPoolOperations')).toEqual(['list', 'get', 'create', 'update', 'detach']);
     expect(ops('IdentityUserOperations')).toEqual([
-      'provision', 'get', 'findByEmail', 'disable', 'enable', 'revokeSessions', 'delete', 'hardDelete',
+      'provision', 'get', 'findByEmail', 'disable', 'enable', 'revokeSessions', 'delete', 'hardDelete', 'setInitialPassword',
     ]);
   });
 

@@ -283,3 +283,42 @@ export async function checkNewPassword(
   });
   return result.ok ? null : result.error;
 }
+
+/**
+ * The check of a password migrated from another provider (#1250): the breach
+ * check of the effective policy, and nothing else. The strength rules are not
+ * applied — the account already uses this password, and refusing it would
+ * leave it without one — but a password known from a breach is refused,
+ * exactly as {@link checkNewPassword} refuses it (fail-open when the breach
+ * check cannot run, audited the same way).
+ */
+export async function checkMigratedPassword(
+  c: Context<AppEnv>,
+  password: string,
+  opts: { poolId?: string | null } = {},
+): Promise<PasswordPolicyFailure | null> {
+  const policy = await loadEffectivePasswordPolicy(systemDbFor(c), opts.poolId);
+  if (!policy.breachCheck) return null;
+  const checker = breachCheckerOverride ?? createHibpBreachChecker();
+  const result = await checker(password);
+  if (result.status === 'unavailable') {
+    console.warn(`[password-policy] breach check unavailable (${result.reason}); accepting password (fail-open)`);
+    const db = c.get('db');
+    if (db) {
+      await new AuditLogger({ db, siteId: c.get('siteId') ?? DEFAULT_SITE_ID }).write({
+        event: 'password_breach_check_unavailable',
+        requestId: c.get('requestId') ?? null,
+        metadata: { reason: result.reason },
+      });
+    }
+    return null;
+  }
+  if (result.status === 'clean') return null;
+  const rules: PasswordRuleResult[] = [{
+    rule: 'not_breached',
+    ok: false,
+    actual: result.count,
+    message: 'This password appears in known data breaches. Choose a different one.',
+  }];
+  return { code: PASSWORD_POLICY_ERROR_CODE, message: summarizePasswordPolicyFailure(rules), rules };
+}
