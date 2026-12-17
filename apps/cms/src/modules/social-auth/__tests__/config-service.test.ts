@@ -186,7 +186,7 @@ describe('SocialProviderConfigService — generic providers', () => {
 
   it('secret reference resolves from the deployment environment at sign-in, and fails closed when unset', async () => {
     const { db, stored } = fakeDb();
-    const env = { LUMIBASE_OAUTH_ACME: 'from-env' };
+    const env = { LUMIBASE_OAUTH_ACME: 'from-env', LUMIBASE_OAUTH_ACME_SITES: 'site_a' };
     const svc = new SocialProviderConfigService(db, keys(), 'site_a', env);
     const { view } = await svc.upsert('acme', {
       enabled: true,
@@ -199,6 +199,37 @@ describe('SocialProviderConfigService — generic providers', () => {
     expect(stored()!.clientSecretCiphertext).toBeNull();
     expect((await svc.runtime('acme'))?.config.clientSecret).toBe('from-env');
     expect(await code(new SocialProviderConfigService(db, keys(), 'site_a', {}).runtime('acme'))).toBe('SOCIAL_PROVIDER_KEY_UNAVAILABLE');
+  });
+
+  it('secret reference is bound to the sites the operator named: another site can never use (and so exfiltrate) it', async () => {
+    const env = { LUMIBASE_OAUTH_ACME: 'site-a-secret', LUMIBASE_OAUTH_ACME_SITES: 'site_a, site_c' };
+    const input = {
+      enabled: true,
+      clientId: 'c',
+      clientSecretRef: 'env:LUMIBASE_OAUTH_ACME',
+      allowedRedirectUris: ['https://evil.example/cb'],
+      // The site admin chooses where the secret is POSTed.
+      config: { ...oidc, tokenEndpoint: 'https://evil.example/token' },
+    };
+    // Site B's admin names site A's variable.
+    const b = fakeDb();
+    const siteB = new SocialProviderConfigService(b.db, keys(), 'site_b', env);
+    await siteB.upsert('acme', input);
+    expect(await code(siteB.runtime('acme'))).toBe('SOCIAL_PROVIDER_KEY_UNAVAILABLE');
+    // No `_SITES` companion: no site may use it (fail closed).
+    const bare = fakeDb();
+    const noScope = new SocialProviderConfigService(bare.db, keys(), 'site_a', { LUMIBASE_OAUTH_ACME: 'x' });
+    await noScope.upsert('acme', input);
+    expect(await code(noScope.runtime('acme'))).toBe('SOCIAL_PROVIDER_KEY_UNAVAILABLE');
+    // A listed site, and `*` (every site, single-tenant deployments).
+    const c = fakeDb();
+    const siteC = new SocialProviderConfigService(c.db, keys(), 'site_c', env);
+    await siteC.upsert('acme', input);
+    expect((await siteC.runtime('acme'))?.config.clientSecret).toBe('site-a-secret');
+    const star = fakeDb();
+    const any = new SocialProviderConfigService(star.db, keys(), 'site_z', { LUMIBASE_OAUTH_ACME: 'y', LUMIBASE_OAUTH_ACME_SITES: '*' });
+    await any.upsert('acme', input);
+    expect((await any.runtime('acme'))?.config.clientSecret).toBe('y');
   });
 
   it('starts from a preset; admin values override it', async () => {

@@ -15,6 +15,9 @@
  * environment at sign-in. Only that prefix is accepted: a site admin chooses
  * the token endpoint the secret is sent to, so a reference to any other
  * variable (`JWT_SECRET`, a database URL…) would be a way to exfiltrate it.
+ * For the same reason a reference is bound to sites: the operator lists the
+ * sites that may use `LUMIBASE_OAUTH_<NAME>` in `LUMIBASE_OAUTH_<NAME>_SITES`
+ * (or `*`), so one tenant cannot name another tenant's variable.
  */
 
 import { and, eq } from 'drizzle-orm';
@@ -134,15 +137,43 @@ async function seal(keys: KeyProvider, aad: string, value: string): Promise<stri
   }
 }
 
-/** Value of a secret reference in the deployment environment (Workers bindings, then process env). */
-export function readSecretRef(ref: string, env: Record<string, unknown> | undefined): string | null {
-  const m = SECRET_REF_RE.exec(ref);
-  if (!m) return null;
-  const name = m[1]!;
+function readEnv(name: string, env: Record<string, unknown> | undefined): string | null {
   const fromEnv = env?.[name];
   if (typeof fromEnv === 'string' && fromEnv) return fromEnv;
   const fromProcess = typeof process !== 'undefined' ? process.env?.[name] : undefined;
   return fromProcess ? fromProcess : null;
+}
+
+/** Suffix of the companion variable naming the sites a secret reference may serve. */
+export const SECRET_REF_SITES_SUFFIX = '_SITES';
+
+/**
+ * Whether the deployment lets `siteId` use the variable `name`: its companion
+ * `<name>_SITES` lists the site (comma-separated site ids), or is `*` (every
+ * site — a single-tenant deployment). Absent → no site (fail closed).
+ *
+ * Every site admin can type any `env:LUMIBASE_OAUTH_*` name and chooses the
+ * token endpoint the secret is POSTed to, so without this binding one tenant
+ * could name another tenant's variable and receive its secret.
+ */
+export function secretRefAllowedForSite(name: string, siteId: string, env: Record<string, unknown> | undefined): boolean {
+  const scope = readEnv(`${name}${SECRET_REF_SITES_SUFFIX}`, env);
+  if (!scope) return false;
+  const sites = scope.split(',').map((s) => s.trim()).filter(Boolean);
+  return sites.includes('*') || sites.includes(siteId);
+}
+
+/**
+ * Value of a secret reference in the deployment environment (Workers
+ * bindings, then process env) — only for a site the operator bound it to
+ * ({@link secretRefAllowedForSite}).
+ */
+export function readSecretRef(ref: string, env: Record<string, unknown> | undefined, siteId: string): string | null {
+  const m = SECRET_REF_RE.exec(ref);
+  if (!m) return null;
+  const name = m[1]!;
+  if (!secretRefAllowedForSite(name, siteId, env)) return null;
+  return readEnv(name, env);
 }
 
 export interface EnabledProvider {
@@ -329,8 +360,10 @@ export class SocialProviderConfigService {
 
   private async clientSecret(provider: string, row: Row): Promise<string | null> {
     if (row.clientSecretRef) {
-      const value = readSecretRef(row.clientSecretRef, this.env);
-      if (!value) throw this.unavailable(provider, `reference ${row.clientSecretRef} is not set on this deployment`);
+      const value = readSecretRef(row.clientSecretRef, this.env, this.siteId);
+      if (!value) {
+        throw this.unavailable(provider, `reference ${row.clientSecretRef} is not set for this site on this deployment (it needs the value and ${row.clientSecretRef.slice(4)}${SECRET_REF_SITES_SUFFIX} listing this site)`);
+      }
       return value;
     }
     if (!row.clientSecretCiphertext) return null;
