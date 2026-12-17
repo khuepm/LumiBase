@@ -1843,7 +1843,36 @@ authRouter.post('/login', async (c) => {
     );
   }
 
-  if (user.status !== 'active') {
+  // A staff-realm request that skipped the captcha (#1261) learns nothing
+  // about the account until it is known to be staff: every other outcome past
+  // the password check (end user, not a member here, not active) is answered
+  // exactly like a wrong password, so the deferral is no password oracle.
+  const deferred = captcha.decision.kind === 'deferred';
+  const refuseDeferred = async (): Promise<Response> => {
+    await recordLoginFailure(
+      db,
+      counter,
+      policy,
+      {
+        email: accountEmail,
+        ip,
+        reason: 'invalid_credentials',
+        userAgent,
+        userId: user.id,
+        ...poolClaim(pool.poolId),
+      },
+      new Date(),
+      notify,
+    );
+    scheduleWorkersDrain(c, dispatcher, c.env);
+    await stallLoginFailure(policy.loginStallMs);
+    return c.json(
+      { errors: [{ code: 'INVALID_CREDENTIALS', message: 'Invalid email or password.' }] },
+      401
+    );
+  };
+
+  if (user.status !== 'active' && !deferred) {
     return c.json(
       { errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] },
       403,
@@ -1855,7 +1884,7 @@ authRouter.post('/login', async (c) => {
   // never fails the login, and the password itself is unchanged, so sessions
   // and tokenVersion are left alone.
   const targetPolicy = targetPasswordPolicy(c.env as unknown as Record<string, unknown>);
-  if (passwordNeedsRehash(user.passwordHash, targetPolicy)) {
+  if (user.status === 'active' && passwordNeedsRehash(user.passwordHash, targetPolicy)) {
     try {
       await db
         .update(users)
@@ -1881,6 +1910,7 @@ authRouter.post('/login', async (c) => {
     || (!membership && await organizationRoleForSite(systemDbFor(c), user.id, siteId)));
 
   if (!membership && (pooledAccount || (!user.isBootstrap && !inherited))) {
+    if (deferred) return refuseDeferred();
     return c.json(
       { errors: [{ code: 'TENANT_ACCESS_DENIED', message: 'This account is not a member of the selected site.' }] },
       403,
@@ -1907,29 +1937,12 @@ authRouter.post('/login', async (c) => {
   const audience = appAccess ? TOKEN_AUDIENCE.studio : TOKEN_AUDIENCE.frontend;
 
   // An end user who skipped the captcha by naming the staff realm (#1261).
-  // Answered exactly like a wrong password: same body, same stall, counted as
-  // a failure, so the answer is no password oracle either.
-  if (captcha.decision.kind === 'deferred' && audience === TOKEN_AUDIENCE.frontend) {
-    await recordLoginFailure(
-      db,
-      counter,
-      policy,
-      {
-        email: emailLower,
-        ip,
-        reason: 'invalid_credentials',
-        userAgent,
-        userId: user.id,
-        ...poolClaim(pool.poolId),
-      },
-      new Date(),
-      notify,
-    );
-    scheduleWorkersDrain(c, dispatcher, c.env);
-    await stallLoginFailure(policy.loginStallMs);
+  if (deferred && audience === TOKEN_AUDIENCE.frontend) return refuseDeferred();
+  // A staff account that is not active: its own answer, as without captcha.
+  if (user.status !== 'active') {
     return c.json(
-      { errors: [{ code: 'INVALID_CREDENTIALS', message: 'Invalid email or password.' }] },
-      401
+      { errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] },
+      403,
     );
   }
 

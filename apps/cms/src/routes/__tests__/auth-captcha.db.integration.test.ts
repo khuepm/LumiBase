@@ -31,6 +31,13 @@ const STAFF = 'user_captcha_staff';
 const MEMBER_EMAIL = 'member@captcha.test';
 const STAFF_EMAIL = 'staff@captcha.test';
 const NEW_EMAIL = 'nobody@captcha.test';
+// An account of the same identity pool that is not a member of this site, and a
+// suspended member: the staff-realm deferral must not answer them differently
+// from a wrong password either.
+const OUTSIDER = 'user_captcha_outsider';
+const OUTSIDER_EMAIL = 'outsider@captcha.test';
+const SUSPENDED = 'user_captcha_suspended';
+const SUSPENDED_EMAIL = 'suspended@captcha.test';
 const PASSWORD = 'Captcha-Password-1!';
 const SECRET = 'auth-captcha-integration-signing-test-only';
 const ORIGIN = 'https://shop.captcha.test';
@@ -64,10 +71,10 @@ describe.skipIf(!hasDbIntegrationUrl)('auth captcha (Postgres)', () => {
   const nextIp = () => `198.51.100.${(ipSeq++ % 250) + 1}`;
 
   const clean = async () => {
-    await db.delete(loginAttempts).where(inArray(loginAttempts.emailLower, [MEMBER_EMAIL, STAFF_EMAIL, NEW_EMAIL]));
+    await db.delete(loginAttempts).where(inArray(loginAttempts.emailLower, [MEMBER_EMAIL, STAFF_EMAIL, NEW_EMAIL, OUTSIDER_EMAIL, SUSPENDED_EMAIL]));
     await db.delete(sites).where(eq(sites.id, SITE));
     await db.delete(organizations).where(eq(organizations.id, ORG));
-    await db.delete(users).where(inArray(users.email, [MEMBER_EMAIL, STAFF_EMAIL, NEW_EMAIL]));
+    await db.delete(users).where(inArray(users.email, [MEMBER_EMAIL, STAFF_EMAIL, NEW_EMAIL, OUTSIDER_EMAIL, SUSPENDED_EMAIL]));
   };
 
   const request = (path: string, init: { method?: string; body?: unknown; ip?: string } = {}) =>
@@ -126,11 +133,14 @@ describe.skipIf(!hasDbIntegrationUrl)('auth captcha (Postgres)', () => {
     await db.insert(users).values([
       { id: MEMBER, email: MEMBER_EMAIL, passwordHash: hash, status: 'active' },
       { id: STAFF, email: STAFF_EMAIL, passwordHash: hash, status: 'active' },
+      { id: OUTSIDER, email: OUTSIDER_EMAIL, passwordHash: hash, status: 'active' },
+      { id: SUSPENDED, email: SUSPENDED_EMAIL, passwordHash: hash, status: 'suspended' },
     ]);
     const staffRole = await upsertSiteRole(db, SITE, 'member');
     await db.insert(userSites).values([
       { userId: MEMBER, siteId: SITE },
       { userId: STAFF, siteId: SITE, roleId: staffRole },
+      { userId: SUSPENDED, siteId: SITE },
     ]);
     await db.insert(settings).values({
       siteId: SITE,
@@ -217,6 +227,31 @@ describe.skipIf(!hasDbIntegrationUrl)('auth captcha (Postgres)', () => {
       expect(bypass).toEqual(wrong);
       // With a token the end user signs in as before.
       expect((await post('login', { email: MEMBER_EMAIL, password: PASSWORD, realm: 'studio', captchaToken: 'ok:login' })).status).toBe(200);
+    });
+
+    // Review of #1263: the deferral was decided only once the audience was
+    // known, after the status and membership checks. A correct password for an
+    // account outside this site (403 TENANT_ACCESS_DENIED) or a suspended one
+    // (403 ACCOUNT_DISABLED) was therefore confirmed without any captcha: a
+    // free credential-stuffing oracle for the whole identity pool.
+    it.each([
+      ['not a member of this site', OUTSIDER_EMAIL],
+      ['suspended', SUSPENDED_EMAIL],
+    ])('no password oracle through the staff realm for an account that is %s', async (_label, email) => {
+      await captchaOn();
+      const right = await text(await post('login', { email, password: PASSWORD, realm: 'studio' }));
+      const wrong = await text(await post('login', { email, password: 'Wrong-Password-1!', realm: 'studio' }));
+      const unknown = await text(await post('login', { email: NEW_EMAIL, password: PASSWORD, realm: 'studio' }));
+      expect(right.status).toBe(401);
+      expect(right).toEqual(wrong);
+      expect(right).toEqual(unknown);
+    });
+
+    it('without captcha, a suspended account still reads 403 ACCOUNT_DISABLED (unchanged)', async () => {
+      // Without the captcha deferral (setting off) the same account reads 403:
+      // the disguise only applies while the deferral is in effect.
+      await setCaptcha(null);
+      expect((await post('login', { email: SUSPENDED_EMAIL, password: PASSWORD, realm: 'studio' })).status).toBe(403);
     });
   });
 
