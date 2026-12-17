@@ -1,6 +1,6 @@
 # `@lumibase/sdk`
 
-Typed JavaScript/TypeScript client for a running [LumiBase](https://lumibase.dev) CMS — REST commands, GraphQL helper, realtime subscriptions, and TypeScript type generation.
+Typed JavaScript/TypeScript client for a running [LumiBase](https://lumibase.dev) CMS — REST commands, GraphQL helper, realtime subscriptions, end-user authentication, and TypeScript type generation.
 
 ```bash
 npm install @lumibase/sdk
@@ -39,8 +39,12 @@ const articles = await client.request(
 | Realtime | `RealtimeClient` | WebSocket subscriptions |
 | Typegen | `generateTypes` | Produce TS types from a live schema |
 | SEO helpers | `seo` exports | Delivery helpers for meta/structured data |
+| End-user auth | `createAuthClient` | Sign-in (password, email code, magic link, social, passkey), MFA, managed session with refresh and cross-tab sync |
+| Token verification | `verifyAccessToken` (`@lumibase/sdk/server`) | Verify session tokens on your server against the CMS JWKS (WebCrypto) |
+| React | `@lumibase/sdk/react` | `AuthProvider`, `useAuth`, `useSession`, `useUser` (React is an optional peer) |
+| Next.js | `@lumibase/sdk/next` | Middleware that refreshes the session cookie, server actions, `getUser` (Next.js is an optional peer) |
 
-The client is a **transport**, not a façade: you import only the commands you use. There is no `login()` — pass a Bearer token (and optional `refreshToken`) you already hold.
+The client is a **transport**, not a façade: you import only the commands you use. Pass a Bearer token you already hold, or let `createAuthClient` sign a user in and hand the client its `fetch` (`createLumiClient({ url, siteId, token: "", fetcher: auth.fetch })`).
 
 ## Requirements
 
@@ -50,6 +54,7 @@ The client is a **transport**, not a façade: you import only the commands you u
 ## Docs
 
 - [JavaScript SDK](https://docs.lumibase.dev/en/sdk/javascript)
+- [End-user authentication](https://docs.lumibase.dev/en/sdk/auth)
 - [Typegen](https://docs.lumibase.dev/en/sdk/typegen)
 - [Next.js quickstart](https://docs.lumibase.dev/en/tutorials/nextjs-quickstart)
 

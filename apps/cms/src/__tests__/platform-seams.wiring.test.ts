@@ -261,6 +261,9 @@ describe('platform seams — tenant state mounts (index.ts)', () => {
     "app.route('/api/v1/hosted-auth', hostedAuthRouter);",
     // Instance-level public keys: no tenant, no database.
     "app.route('/.well-known/jwks.json', jwksRouter);",
+    // Instance plane (#1108): instance credential, creates an organization
+    // and its first site, so there is no tenant whose state to ask yet.
+    "app.route('/api/v1/instance', instanceRouter);",
   ];
 
   it('every public mount is gated with its kind, or listed as ungated', () => {

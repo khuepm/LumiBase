@@ -25,7 +25,7 @@ import { withAdminChangeAudit } from './middleware/admin-change-audit';
 import { mountImpersonationGuard } from './middleware/impersonation-guard';
 import { withControlPlaneAccessGuard } from './middleware/control-plane-access-guard';
 import { withFileUploadPolicy } from './middleware/file-upload-policy';
-import { apiSurface, withEntitlement } from './middleware/entitlement';
+import { apiSurface, withEntitlement, withEntitlementWarnings } from './middleware/entitlement';
 import { withUsage } from './middleware/usage';
 import { withSecurityHeaders } from './middleware/security-headers';
 import { withTenant } from './middleware/tenant';
@@ -108,6 +108,7 @@ import { marketplaceRouter } from './routes/marketplace';
 import { materializeRouter } from './routes/materialize';
 import { metricsRouter, withMetrics } from './routes/metrics';
 import { searchRouter } from './routes/search';
+import { instanceRouter } from './modules/instance/routes';
 import { scimRouter } from './routes/scim';
 import { scimAdminRouter } from './routes/scim-admin';
 import { settingsRouter } from './routes/settings';
@@ -251,6 +252,12 @@ app.route('/metrics', metricsRouter);
 // static `LUMIBASE_OPS_TOKEN` inside the router (unset → 404); not a tenant
 // route, so it is mounted outside `api` (no withTenant/withAuth).
 app.route('/api/v1/ops', opsRouter);
+// Instance plane (#1108, ADR-013 §6): idempotent creation of an organization
+// with its first site. Gated by the static `LUMIBASE_INSTANCE_TOKEN` inside the
+// router (unset → 404), rate-limited before any database statement, and
+// creation-only — every other method or path under the prefix is 404. Not a
+// tenant route; the router opens the system connection itself, after the gate.
+app.route('/api/v1/instance', instanceRouter);
 // Comprehensive health check — tests DB, cache, search, storage, queue connectivity.
 app.route('/health', healthRouter);
 // Serves interactive auth testing page
@@ -357,6 +364,10 @@ api.use('*', withTenant(), withDb(), withTenantExists(), withAiIpRateLimit(), wi
 // guards reject is never put to the resolver, and the chain line above stays
 // exactly as the security-guards wiring test pins it.
 api.use('*', withEntitlement({ dimension: ENTITLEMENT_DIMENSIONS.apiRequests, surface: apiSurface }));
+// Soft-limit warnings of count dimensions (sites, seats, hostnames, storage,
+// agent runs) checked by the handlers below (#1113). A pass-through with no
+// resolver registered.
+api.use('*', withEntitlementWarnings());
 // Admin-plane change audit (#988): one `admin_change` audit row per successful
 // mutation under an admin prefix (extensions, pages, flows, webhooks, settings,
 // schema, access, users, domains, keys, …). After the guard chain, so denied

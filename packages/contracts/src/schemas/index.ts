@@ -442,6 +442,7 @@ export {
   type PageviewSettings,
 } from './pageviews-settings';
 export * from './organizations';
+export * from './instance-provisioning';
 export * from './organization-tools';
 
 export {
