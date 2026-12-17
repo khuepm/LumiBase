@@ -45,6 +45,23 @@ export function setActiveSite(siteId: string): void {
   }
 }
 
+/**
+ * Subscribe to active-site changes: this tab's `setActiveSite` and another
+ * tab's (a `storage` event). For `useSyncExternalStore` with `getActiveSite`.
+ */
+export function subscribeActiveSite(notify: () => void): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === null || e.key === STORAGE_KEY.site) notify();
+  };
+  window.addEventListener(ACTIVE_SITE_EVENT, notify);
+  window.addEventListener('storage', onStorage);
+  return () => {
+    window.removeEventListener(ACTIVE_SITE_EVENT, notify);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
 /** Routing hint only. The server still verifies the refresh token and its site.
  * A Studio access token can visit another owned site while its refresh family
  * remains bound to the site where the session was issued.

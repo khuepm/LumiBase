@@ -5,6 +5,7 @@ import { organizations } from '@lumibase/database';
 import { systemDbFor } from '../middleware/db';
 import { organizationActorFromAuth, resolveOrganizationActorRole } from '../services/organization-operations';
 import { OrganizationHarness, organizationMcpEnabled } from '../services/organization-harness';
+import { organizationToolTenantRefusal } from '../middleware/tenant-state';
 import { isFrontendAudience } from '../services/auth/token-audience';
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../env';
@@ -98,6 +99,13 @@ async function handleMcp(c: Context<AppEnv>) {
     const requester = organizationActorFromAuth(auth);
     const role = await resolveOrganizationActorRole(authorizationDb, target, requester);
     if (!role) return c.json({ errors: [{ code: 'NOT_FOUND' }] }, 404);
+    // Tenant state of the organization the tools act on. Without a site the
+    // chain already asked about the key's organization (`withTenantState`);
+    // with one it only asked about the site, which can belong to another.
+    if (siteId) {
+      const refusal = await organizationToolTenantRefusal(c, target);
+      if (refusal) return refusal;
+    }
     const [org] = await authorizationDb.select().from(organizations).where(eq(organizations.id, target)).limit(1);
     if (!org || !organizationMcpEnabled(org.settings, c.env)) {
       return c.json({ errors: [{ code: 'MCP_DISABLED', message: 'Enable contentOs.mcp.allowOrganizationTools for this organization.' }] }, 404);

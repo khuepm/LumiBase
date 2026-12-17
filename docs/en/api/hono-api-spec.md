@@ -1,10 +1,10 @@
 ---
-version: 93
-lastUpdated: 2026-12-17T11:32:33.345Z
+version: 94
+lastUpdated: 2026-12-17T12:28:04.658Z
 sourceLang: en
-contentHash: 588be70dd3c52022
-codeVerified: 2026-12-17T11:32:33.345Z
-codeVerifiedHash: 588be70dd3c52022
+contentHash: 45f0d6acc18650d6
+codeVerified: 2026-12-17T12:28:04.658Z
+codeVerifiedHash: 45f0d6acc18650d6
 codeVerifiedClaims: 900
 ---
 
@@ -62,6 +62,8 @@ Error response:
 | `RATE_LIMITED` | 429 | Rate limit exceeded — honour `Retry-After` |
 | `RATE_LIMIT_UNAVAILABLE` | 503 | Rate limiter's backing cache is unavailable and the deployment runs the throttle in **fail-closed** mode (`LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true`). Transient — retry with backoff. Not emitted in the default fail-open configuration |
 | `SITE_NOT_FOUND` | 404 | `X-Lumi-Site` header resolves to unknown tenant |
+| `TENANT_READ_ONLY` | 403 | The site is in read-only mode: `GET` / `HEAD` / `OPTIONS` are served, every other method is refused, except under `/api/v1/auth` (but not `POST /api/v1/auth/register` or `POST /api/v1/auth/site-invite`, which add someone to the site) and `/api/v1/me` and the realtime ticket routes. The guard's `reasonCode` is included only for a member or a site API key. Only emitted when the deployment registers a tenant state guard — see [Platform extension points](../architecture/platform-extension-points.md#tenant-state-guard) |
+| `TENANT_SUSPENDED` | 403 | The site is suspended: every authenticated request is refused except `/api/v1/auth` (other than `POST /api/v1/auth/register` and `POST /api/v1/auth/site-invite`) and `/api/v1/me/data-export`. Only a member or a site API key gets this code; anyone else, and every public surface, gets `404 TENANT_NOT_FOUND` instead. Only emitted when the deployment registers a tenant state guard |
 | `TOKEN_EXPIRED` | 401 | JWT has expired — refresh and retry |
 | `SKILL_DENIED` | 403 | AI skill requires a capability the session lacks |
 | `HITL_REQUIRED` | 202 | Dangerous operation gated for human approval |
@@ -76,6 +78,9 @@ Error response:
 | `APPROVAL_ALREADY_DECIDED` | 409 | A conflicting approval decision is already committed |
 | `POOLED_ACCOUNT_STUDIO_ROLE` | 409 | An account of a site's identity pool cannot hold a role with Studio access (#1202) |
 | `SITE_HAS_END_USERS` | 409 | The site already has default-pool end users, so it cannot be given an identity pool (`members` = count) (#1202) |
+| `IMPERSONATION_FORBIDDEN` | 403 | The access token carries an RFC 8693 `act` claim, and the self-service action (`action`: `password`, `mfa`, `linked_identities`, `sessions`, `consents`, `account_deletion`, `data_export`, `api_keys`) is its owner's alone (#1250) |
+| `ACCOUNT_NOT_VERIFIED` | 403 | Sign-in with the right password to an account that has not verified its email address yet; a suspended account is `ACCOUNT_DISABLED` (#1250) |
+| `SUSPENSION_SOURCE_MISMATCH` | 409 | `PATCH /users/:id` cannot re-activate an account another source (`suspendedBy`: `directory_sync`, `anomaly`) suspended (#1250) |
 | `LIMIT_EXCEEDED` | 429 / 403 | A registered entitlement resolver refused: `429` for a request dimension (`api.requests`, `delivery.requests`), `403` for a count dimension (`sites`, `seats`, `hostnames`, `storage.bytes`, `agent.runs`) with `dimension`, `limit`, `retryable`, `current` and optional `helpUrl` / `upgradeUrl`. Never returned when no resolver is registered. See [Platform extension points](../architecture/platform-extension-points.md#count-dimensions) |
 
 > **Soft limits.** With an entitlement resolver registered, a response may carry
@@ -422,6 +427,17 @@ manifest and chosen per site. Full guide: [Release flags](../features/release-fl
 The manifest endpoints refuse API keys. A gated route answers `404 NOT_FOUND`
 while its flag is off, like an unknown route.
 
+### Feature discovery
+
+Which additional features a deployment provides for the active site, so a
+client can leave out UI for modules that are not installed. Guide:
+[Platform extension points](../architecture/platform-extension-points.md#feature-gate).
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/system/features` | member | `{ data: { features: string[] } }` — feature names, sorted, without duplicates. Always `{ "features": [] }` unless the deployment registers a feature gate. `Cache-Control: private, no-store` |
+
+The list describes additions only. No built-in endpoint is switched by it.
 
 ### In-app upgrade
 
@@ -1237,7 +1253,6 @@ environment answers `X-Robots-Tag: noindex, nofollow`.
 | `GET/PATCH/DELETE` | `/api/v1/users/:id` | Get / update / delete user |
 | `GET`/`PATCH` | `/api/v1/users/:id/metadata` | Read / replace a member's `publicMetadata` and `privateMetadata` on this site (site admin) |
 | `POST` | `/api/v1/users/invite` | Send invitation email |
-| `POST` | `/api/v1/users/:id/impersonate` | Impersonate (admin only) |
 | `GET` | `/api/v1/users/:id/sessions` | List active sessions |
 | `DELETE` | `/api/v1/sessions/:id` | Revoke a session |
 | `GET/POST/PATCH/DELETE` | `/api/v1/teams` | Team CRUD |
