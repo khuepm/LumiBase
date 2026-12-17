@@ -1,14 +1,14 @@
 ---
-version: 12
-lastUpdated: 2026-12-17T11:20:05.492Z
+version: 13
+lastUpdated: 2026-12-17T11:25:20.913Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 131311ebda581057
+sourceHash: e80c8bdba64a0ec4
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T11:20:05.492Z
-codeVerifiedHash: 131311ebda581057
-codeVerifiedClaims: 122
+codeVerified: 2026-12-17T11:25:20.913Z
+codeVerifiedHash: e80c8bdba64a0ec4
+codeVerifiedClaims: 128
 ---
 
 # Điểm mở rộng nền tảng
@@ -1165,6 +1165,7 @@ các site không có pool).
 | `users.revokeSessions(userId)` | Kết thúc mọi phiên | Audit `sessions_revoked`; sự kiện `session.revoked` (`sign_out`) |
 | `users.delete(userId)` | Xoá tài khoản như self-service, thay mặt chủ tài khoản | Audit `account_deleted`; sự kiện `session.revoked` (`access_lost`) |
 | `users.hardDelete(userId)` | Xoá hẳn dòng tài khoản, sau cùng bước dọn dẹp như `delete` | Audit `account_deleted` (`hard: true`); sự kiện `session.revoked` (`access_lost`) trừ khi đã bị xoá từ trước |
+| `users.setInitialPassword(userId, { password, origin: 'migration' })` | Đặt mật khẩu đầu tiên cho tài khoản chưa từng có mật khẩu (di chuyển hash) | Audit `user.password_set` (`origin`) |
 
 Mọi thao tác dùng lại những gì core đã làm; service không thêm hành vi auth nào
 và không có kho người dùng riêng:
@@ -1202,6 +1203,26 @@ và không có kho người dùng riêng:
   khoản đã bị xoá. Khi còn dòng khác tham chiếu tới tài khoản (nội dung nó viết,
   file nó upload) thì bị từ chối với `ACCOUNT_REFERENCED` và không có gì thay
   đổi; khi đó hãy dùng `users.delete`.
+- `users.provision` idempotent theo `externalId` (duy nhất trong mỗi pool): một
+  lời gọi có `externalId` và email của một tài khoản của site trả về đúng tài
+  khoản đó như hiện có, và không áp dụng gì khác trong input; hai lời gọi chạy
+  đua nhau chỉ tạo một tài khoản. Cùng `externalId` nhưng email khác, hoặc trên
+  tài khoản mà site không với tới, bị từ chối với `EXTERNAL_ID_TAKEN`.
+- `users.setInitialPassword` là một compare-and-set: một câu `UPDATE` chỉ ghi khi
+  cả `password_hash` lẫn `password_changed_at` của tài khoản đều null, nên nó
+  không bao giờ ghi đè một mật khẩu, kể cả mật khẩu đã được đặt rồi bị gỡ
+  (`PASSWORD_ALREADY_SET`, 409). Trong hai lời gọi đồng thời, đúng một lời gọi
+  đặt được mật khẩu. Nó nhận tài khoản `active` và `invited`; tài khoản bị
+  suspend, bị xoá hoặc đang bị khoá thì là `INVALID_STATE`. Mật khẩu dài 1–1024
+  byte; các luật độ mạnh của pool không áp dụng cho mật khẩu được di chuyển,
+  nhưng kiểm tra rò rỉ (breach check) thì có (`PASSWORD_POLICY`,
+  `details.reason: 'breached'`). Hash dùng policy đích của instance. Nó đặt
+  `password_changed_at`, nên các link reset phát hành trước đó hết hiệu lực, và
+  không tăng thế hệ token hay kết thúc phiên nào. Dòng audit mang `origin`, không
+  bao giờ mang mật khẩu; không phát sự kiện auth nào. Không có route HTTP cho nó.
+- Đăng nhập vào tài khoản không có hash mật khẩu sẽ kiểm tra mật khẩu nhập vào
+  với dummy hash, như với email không tồn tại, nên mất thời gian bằng một lần sai
+  mật khẩu.
 - `users.enable` không biến tài khoản `invited` thành `active`: làm vậy sẽ bỏ qua
   bước xác minh email (`INVALID_STATE`). `deleted` là trạng thái cuối
   (`ACCOUNT_DELETED`).
@@ -1218,17 +1239,70 @@ mà route nên trả, và `details` tuỳ chọn (`members` cho các xung đột
 Danh sách mã nằm trong `IDENTITY_ERROR_CODES`.
 
 Tài khoản được trả về không kèm hash mật khẩu hay bất kỳ thông tin xác thực nào:
-`id`, `poolId`, `email`, `firstName`, `lastName`, `status`, `hasPassword`,
-`roleId`, `createdAt`, `updatedAt`.
+`id`, `poolId`, `externalId`, `email`, `firstName`, `lastName`, `status`,
+`hasPassword`, `roleId`, `createdAt`, `updatedAt`.
 
 ### Phiên bản
 
 `IDENTITY_SERVICE_VERSION` (cũng là `service.version`) là phiên bản của bề mặt
-này; hiện là `1`. Đổi một tên hay một chữ ký thì tăng nó; thêm một trường input
+này; hiện là `2` (`2` thêm `users.setInitialPassword`, `externalId` và các mã
+`PASSWORD_ALREADY_SET` và `EXTERNAL_ID_TAKEN`). Đổi một tên hay một chữ ký thì tăng nó; thêm một trường input
 tuỳ chọn thì không. `apps/cms/src/__tests__/platform-seams.wiring.test.ts` ghim
 các tên được export, các thao tác và phiên bản, nên thay đổi như vậy không thể
 merge mà không tăng phiên bản. Một host build theo một phiên bản nên kiểm tra nó
 lúc khởi động.
+
+### Chuyển tiếp client IP tin cậy
+
+Một trang đăng nhập hoặc identity gateway đứng trước end-user auth API gọi CMS từ
+địa chỉ của chính nó, nên mọi phanh theo IP (login `IP_BLOCKED`, register,
+forgot-password, email OTP, magic link, MFA, passkeys) sẽ lấy khoá theo đúng một
+địa chỉ đó, và một người truy cập lạm dụng có thể chặn mọi end user. Một caller
+mà CMS xác thực được có thể nêu địa chỉ của end user thay vào đó. Mọi phanh đều
+đọc client IP qua `extractClientIp`, hàm này khi đó trả về địa chỉ được chuyển
+tiếp; `c.get('ip')` và audit trail cũng vậy.
+
+Trong cùng process, đăng ký địa chỉ trên `Request` mà bạn truyền cho app CMS:
+
+```ts
+import app from '@lumibase/cms/app';
+import { forwardClientIp } from '@lumibase/cms/identity';
+
+export default {
+  fetch: (request: Request, env: Env, ctx: ExecutionContext) =>
+    app.fetch(forwardClientIp(request, endUserIp(request)), env, ctx),
+};
+```
+
+Việc đăng ký được giữ trong một `WeakMap` có khoá là chính object `Request` đó,
+thứ mà không gì ngoài process chạm tới được. Hãy truyền đúng object đó cho
+`app.fetch`: một bản sao không mang theo đăng ký nào. `forwardClientIp` ném lỗi
+khi giá trị không phải địa chỉ IP.
+
+Từ một process khác, đặt `LUMIBASE_CLIENT_IP_FORWARDING_SECRET` trên CMS (ít
+nhất 32 ký tự; không đặt thì tính năng chuyển tiếp tắt) và gửi hai header trên
+mỗi request:
+
+| Header | Giá trị |
+|---|---|
+| `X-LumiBase-Client-IP` | Địa chỉ IP của end user |
+| `X-LumiBase-Client-IP-Signature` | `t=<unix seconds>,v1=<hex HMAC-SHA256 of "v1\n<t>\n<METHOD>\n<path?query>\n<ip>">` |
+
+`signForwardedClientIp({ secret, ip, method, url })` trong
+`@lumibase/cms/identity` dựng cả hai. IP trong chuỗi được ký ở dạng chuẩn (IPv4
+dạng chấm, IPv6 theo RFC 5952), còn path và query là những gì CMS nhận được. Một
+chữ ký được chấp nhận trong 60 giây về mỗi phía so với đồng hồ của CMS
+(`FORWARDED_IP_MAX_SKEW_SECONDS`) và chỉ cho method và path mà nó được ký.
+
+Từ bất kỳ caller nào khác, các header này không thay đổi gì: không cấu hình
+secret, chữ ký thiếu, sai, hết hạn hoặc sai định dạng, hoặc giá trị không phải
+địa chỉ IP, thì địa chỉ được xác định như trước (socket peer,
+`LUMIBASE_TRUSTED_PROXIES`, `CF-Connecting-IP` trên Workers). Request không bị
+từ chối; chữ ký bị bỏ qua đầu tiên được ghi log một lần cho mỗi process. Cả hai
+cách đều chạy trên Workers và Node (chỉ dùng Web Crypto). Code:
+`apps/cms/src/modules/login-guard/forwarded-ip.ts`, được mount trong
+`apps/cms/src/index.ts` trước CORS và audit context, tức là trước mọi chỗ đọc
+client IP.
 
 ## Multi-tenancy
 

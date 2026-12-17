@@ -99,13 +99,16 @@ describe('POST /auth/refresh keeps the second factor', () => {
     const claims = await refresh();
     expect(claims.aud).toBe('studio');
     expect(claims.tfaVerified).toBeUndefined();
+    // Nor does it carry the factor in `amr`, which would read as verified.
+    expect(claims.amr).toBeUndefined();
     expect(isSessionTfaVerified({ raw: claims } as AuthPrincipal)).toBe(false);
   });
 
-  it('does not invent a second factor for a password-only family', async () => {
+  it('does not invent a second factor for a password-only family; it renews with amr [pwd] (#1250, item 12)', async () => {
     h.rotate.mockResolvedValue(outcome(['pwd']));
     const claims = await refresh();
     expect(claims.tfaVerified).toBeUndefined();
+    expect(claims.amr).toEqual(['pwd']);
     expect(isSessionTfaVerified({ raw: claims } as AuthPrincipal)).toBe(false);
   });
 

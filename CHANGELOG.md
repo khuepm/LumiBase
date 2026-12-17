@@ -16,6 +16,15 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   Every call is confined to the request's site and reuses core's existing checks, sessions, audit entries and auth
   events — no new auth behaviour. Nothing changes for a stock build. See
   `docs/en/architecture/platform-extension-points.md` → Identity service (#1241).
+- **Trusted client-IP forwarding** for a login page or identity gateway in front of the end-user auth API: in
+  process with `forwardClientIp(request, ip)` (`@lumibase/cms/identity`), or remotely with `X-LumiBase-Client-IP`
+  signed by `X-LumiBase-Client-IP-Signature` (HMAC-SHA256 with the new optional `LUMIBASE_CLIENT_IP_FORWARDING_SECRET`,
+  bound to method and path, 60 s). Every per-IP brake then keys on the end user, so one visitor behind the gateway
+  cannot block the others. From any other caller the headers are ignored (#1250).
+- **Identity service v2** (`IDENTITY_SERVICE_VERSION = 2`): `users.setInitialPassword(userId, { password, origin:
+  'migration' })` gives an account its first password by compare-and-set and never overwrites one
+  (`PASSWORD_ALREADY_SET`); `users.provision` is idempotent on `externalId` (`EXTERNAL_ID_TAKEN` for a conflicting
+  email); the account view carries `externalId` (#1250).
 - **Feature gate seam and feature discovery endpoint (#1107).** A deployment that adds modules on top of the CMS can register `features` with `registerPlatformSeams()` to say which of them exist for a site. `GET /api/v1/system/features` (any authenticated principal of the site) returns the list; Studio gains two optional slots (`nav.sidebar`, `nav.more`, in `apps/studio/src/lib/feature-slots.tsx`) that render registered UI only for a listed feature. Nothing built in depends on the gate, and a source-level test keeps it that way. With nothing registered the list is empty, Studio makes no extra request and renders exactly as before; a gate that fails is read as "not enabled". See [Platform extension points](docs/en/architecture/platform-extension-points.md#feature-gate). No migration.
 - **Tenant state guard seam (#1106).** A deployment entry can register `tenantState` with `registerPlatformSeams()` to put a site into `read_only` or `suspended` mode without deleting it. `read_only` serves safe methods and public delivery and answers every other request `403 TENANT_READ_ONLY` (sign-in, `/api/v1/me` and data export keep working). `suspended` answers the authenticated API `403 TENANT_SUSPENDED` (except sign-in and data export) and public delivery `404 TENANT_NOT_FOUND`, identical to an unknown site. Queue consumers and scheduled sweeps check the state before working for a site, on Docker and Workers, including the 2.5.0 members, ActivityPub and Content Environments ticks; WebFinger and ActivityPub are gated like other public surfaces (the inbox as a write). With nothing registered every site is `active`, nothing is looked up and no response changes; a guard that fails is treated as `active`. See [Platform extension points](docs/en/architecture/platform-extension-points.md#tenant-state-guard). No migration.
 - **SDK sign-in for apps (`auth()`)**: `createLumiClient({ url, siteId, token: '' }).with(auth())` adds `lumi.auth.register`, `verifyEmail`, `login` (with the second-factor step: `verifyTotp`, `sendEmailOtp`/`verifyEmailOtp`), `refresh`, `logout`, `forgotPassword`/`resetPassword`, `currentUser` and `passwordPolicy`. Sign-in adopts the session on the client, so later calls run as the user and refresh on a 401; each method is also a plain command. The client gains `setSession()`, sends no `Authorization` header while it has no token, and `with()` now keeps every earlier plugin's members in the type. A `401` from a sign-in route (wrong password, wrong code) no longer makes the client refresh and send the request again or call `onUnauthorized`, and a silent refresh that finishes after `setSession()` no longer overwrites the newer session. `auth.logout()` without an argument revokes the refresh token the client holds, now readable as `client.refreshToken`.
@@ -41,6 +50,11 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   Evidence for ADR-016 R06 only — MongoDB is not a production datastore.
 
 ### Changed
+- **Sign-in answers for end users of a site's own identity pool** (#1250): a locked account is answered exactly like a
+  wrong password (`401 INVALID_CREDENTIALS`, same work and body) instead of `423 ACCOUNT_LOCKED`; staff and default-pool
+  accounts are unchanged. A wrong second factor (TOTP, recovery code, email code, passkey) no longer spends the MFA
+  challenge: each challenge allows 5 attempts, and a right answer spends it. A password-only access token, and its
+  renewals, carry `amr: ["pwd"]`.
 - **CMS: Hono 5.** `apps/cms` moves from `hono` 4.13 to `^5.0.1`. No API or response changes. `c.req.json()`
   now returns `unknown`, so the four handlers that read fields from an unparsed body
   (`POST /api-keys`, `POST /auth/verify-email`, `PUT /collections/:name/fields/:field`, `POST /collections/diff`)

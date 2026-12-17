@@ -22,7 +22,7 @@
 import type { IdentityPoolPolicy } from '../schemas/identity-pool';
 
 /** Version of the identity service surface. */
-export const IDENTITY_SERVICE_VERSION = 1;
+export const IDENTITY_SERVICE_VERSION = 2;
 
 /** An identity pool as the service returns it. Never the default pool. */
 export interface IdentityPoolView {
@@ -46,6 +46,8 @@ export interface IdentityUserView {
   status: IdentityUserStatus;
   /** Whether the account can sign in with a password. */
   hasPassword: boolean;
+  /** Identifier the host keys the account on (unique per pool); `null` when none was given. */
+  externalId: string | null;
   /** Role of the account's membership on the site. */
   roleId: string | null;
   createdAt: Date;
@@ -64,6 +66,14 @@ export interface UpdateIdentityPoolInput {
 
 export interface ProvisionIdentityUserInput {
   email: string;
+  /**
+   * The host's own identifier for the account, unique per identity pool. When
+   * given, `provision` is idempotent on it: an account of this site with the
+   * same `externalId` and the same email is returned as it is (nothing else
+   * in the input is applied); the same `externalId` with another email, or on
+   * an account this site cannot reach, is `EXTERNAL_ID_TAKEN`.
+   */
+  externalId?: string;
   /** Checked against the instance policy tightened by the pool's. Omit for a passwordless account. */
   password?: string;
   firstName?: string | null;
@@ -91,6 +101,8 @@ export const IDENTITY_ERROR_CODES = [
   'ACCOUNT_REFERENCED',
   'SHARED_WITH_OTHER_SITES',
   'INVALID_STATE',
+  'PASSWORD_ALREADY_SET',
+  'EXTERNAL_ID_TAKEN',
 ] as const;
 
 export type IdentityErrorCode = (typeof IDENTITY_ERROR_CODES)[number];
@@ -109,6 +121,14 @@ export type IdentityResult<T> = { ok: true; data: T } | { ok: false; error: Iden
 /** Error body of a refusal in the CMS response format: `{ errors: [...] }`. */
 export function identityErrorBody(error: IdentityError): { errors: [Record<string, unknown>] } {
   return { errors: [{ code: error.code, message: error.message, ...(error.details ?? {}) }] };
+}
+
+/** Input of {@link IdentityUserOperations.setInitialPassword}. */
+export interface SetInitialPasswordInput {
+  /** Plaintext, 1–1024 bytes (UTF-8). Hashed at the instance's target policy; never stored or logged as is. */
+  password: string;
+  /** Why the password is set. Only `migration` exists: the account's password from the provider it comes from. */
+  origin: 'migration';
 }
 
 export interface IdentityPoolOperations {
@@ -160,6 +180,26 @@ export interface IdentityUserOperations {
    * reference to the account (content it authored, files it uploaded) exist.
    */
   hardDelete(userId: string): Promise<IdentityResult<{ userId: string; removed: true }>>;
+  /**
+   * Give an account that has never had a password its first one — the hash
+   * migration from another provider. Compare-and-set: it writes only while
+   * the account has no password hash and has never changed its password, so
+   * it never overwrites one, however it is called. In-process only (no HTTP
+   * route exists for it).
+   *
+   *   - `PASSWORD_ALREADY_SET` (409): the account has, or once had, a password.
+   *   - `NOT_FOUND` (404): no such end user of this site.
+   *   - `INVALID_STATE` (409): the account is not `active` or `invited`, or is
+   *     locked out.
+   *   - `PASSWORD_POLICY` (400): the password is in a known breach (when the
+   *     pool's policy checks breaches; `details.reason: 'breached'`). The
+   *     strength rules are not applied to a migrated password.
+   *   - `SHARED_WITH_OTHER_SITES` (409): see above.
+   *
+   * Sessions are left alone (no `token_version` bump): the account had no
+   * password to sign in with. Reset links issued before the call stop working.
+   */
+  setInitialPassword(userId: string, input: SetInitialPasswordInput): Promise<IdentityResult<{ userId: string; set: true }>>;
 }
 
 /** The service for one site. */

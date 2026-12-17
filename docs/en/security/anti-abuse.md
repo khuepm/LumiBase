@@ -1,11 +1,11 @@
 ---
-version: 5
-lastUpdated: 2026-10-17T16:36:20.390Z
+version: 6
+lastUpdated: 2026-12-15T02:09:21.542Z
 sourceLang: en
-contentHash: 59729a48912c6d74
-codeVerified: 2026-10-17T16:36:20.390Z
-codeVerifiedHash: 59729a48912c6d74
-codeVerifiedClaims: 72
+contentHash: eafa9f307f7cf15d
+codeVerified: 2026-12-15T02:09:21.542Z
+codeVerifiedHash: eafa9f307f7cf15d
+codeVerifiedClaims: 80
 ---
 
 # Anti-Abuse Mechanisms & Best Practices
@@ -66,6 +66,24 @@ with `Retry-After`, and never let a denied request extend the window.
   `ipLockoutDurationSeconds`.
 - **Account lockout** — `apps/cms/src/modules/login-guard/middleware.ts` blocks
   login while `users.lockedUntil > now()` and returns `423 ACCOUNT_LOCKED`.
+  An end user of a site's own identity pool is the exception: the lock is not
+  revealed, and the login handler (`apps/cms/src/routes/auth.ts`) answers
+  `401 INVALID_CREDENTIALS` exactly as for a wrong password, whatever password
+  was sent. It verifies against the dummy hash, never the account's own, so a
+  lockout is not a password oracle; the attempt is counted (reason
+  `account_locked`) without moving the lock deadline; the stall and the body
+  are the same. The IP limiter still applies first.
+- **Client IP behind a gateway** — every per-IP brake (login `IP_BLOCKED`,
+  register, forgot-password, email OTP, magic link, MFA, passkeys) keys on
+  `extractClientIp` (`apps/cms/src/modules/login-guard/ip-extract.ts`). An
+  authenticated internal caller can name the end user's address instead of its
+  own: in process with `forwardClientIp(request, ip)`, or remotely with
+  `X-LumiBase-Client-IP` signed by `X-LumiBase-Client-IP-Signature`
+  (HMAC-SHA256 with `LUMIBASE_CLIENT_IP_FORWARDING_SECRET`, bound to the method
+  and path, valid for 60 seconds). The header from any other caller, or with
+  any signature that does not verify, is ignored
+  (`apps/cms/src/modules/login-guard/forwarded-ip.ts`). See
+  [Platform extension points](../architecture/platform-extension-points.md#trusted-client-ip-forwarding).
 - **Recovery limiter** — `apps/cms/src/modules/recovery/rate-limit.ts` enforces a
   **shared** 3 requests / IP / hour budget across *both* `/recover` and
   `/forgot-path` (keyed by IP alone, so an attacker cannot double the budget by

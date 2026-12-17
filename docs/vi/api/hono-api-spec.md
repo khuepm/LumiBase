@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 92
-lastUpdated: 2026-12-14T16:13:31.598Z
+version: 93
+lastUpdated: 2026-12-17T11:25:14.726Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 49e34050848abfb4
+sourceHash: bccfff00e87e4e56
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T16:13:31.598Z
-codeVerifiedHash: 49e34050848abfb4
+codeVerified: 2026-12-17T11:25:14.726Z
+codeVerifiedHash: bccfff00e87e4e56
 codeVerifiedClaims: 902
 ---
 
@@ -185,7 +185,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/.well-known/jwks.json` | public | Khoá công khai (JWK Set) để kiểm token phiên ES256; `404` khi chưa cấu hình khoá ký — xem [Khoá ký token](../operations/token-signing-keys.md) |
 | `POST` | `/api/v1/auth/verify-totp` | public | Chặng thứ hai của login hai bước (Studio, hoặc `frontend` trên site đã bật `auth.frontendMfa`) — đổi MFA challenge token + TOTP code (hoặc recovery code) lấy một session |
 | `POST` | `/api/v1/auth/email-otp/send` | public | Gửi mã sáu chữ số qua email cho challenge `frontend` có `methods` chứa `email_otp` → `202` |
-| `POST` | `/api/v1/auth/verify-email-otp` | public | Hoàn tất challenge `frontend` bằng mã đã gửi (tiêu challenge) → session, `amr: ["pwd","otp"]` |
+| `POST` | `/api/v1/auth/verify-email-otp` | public | Hoàn tất challenge `frontend` bằng mã đã gửi (mã đúng thì tiêu challenge; mã sai dùng một trong 5 lần thử của nó) → session, `amr: ["pwd","otp"]` |
 | `POST` | `/api/v1/auth/otp/request` | public | Mã đăng nhập không mật khẩu cho realm frontend (`auth.frontendMfa.passwordless`); `202` chung |
 | `POST` | `/api/v1/auth/otp/verify` | public | Đổi mã không mật khẩu → session `frontend`, `amr: ["email_otp"]` |
 | `POST` | `/api/v1/auth/magic-link/request` | public | Gửi link đăng nhập dùng một lần tới `redirectUrl` (một trong các `auth.frontendMfa.origins` của site); `202` chung |
@@ -258,8 +258,9 @@ session. Nó trả về một challenge:
 ```
 
 Challenge token mang audience `mfa-challenge` nên không thể replay như một
-session JWT, và `jti` của nó dùng-một-lần (được theo dõi trong cache provider).
-Verify bị giới hạn tần suất theo user và theo IP. Verify thành công thì access
+session JWT. `jti` của nó cho phép 5 lần thử yếu tố thứ hai (được theo dõi
+trong cache provider): mã sai dùng một lần, mã đúng thì tiêu challenge, nên một
+challenge mở được nhiều nhất một session. Verify bị giới hạn tần suất theo user và theo IP. Verify thành công thì access
 JWT được cấp với `amr: ["pwd", "totp"]`. Step-up theo policy
 (`anomalyAction: 'require_mfa'`) dùng đúng luồng challenge này khi user đã
 enroll TOTP, và vẫn trả `401 MFA_REQUIRED` khi họ chưa enroll.

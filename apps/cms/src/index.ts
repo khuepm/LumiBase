@@ -5,6 +5,7 @@ import type { AppEnv } from './env';
 import { resolveCorsOrigin } from './config/cors';
 import { adminPathGuard } from './middleware/admin-path-guard';
 import { withAuditContext } from './middleware/audit-context';
+import { withForwardedClientIp } from './modules/login-guard/forwarded-ip';
 import { withJsonBodyLimit } from './middleware/body-limit';
 import { withAuth } from './middleware/auth';
 import { withDb, withSystemDb } from './middleware/db';
@@ -179,6 +180,9 @@ app.use('*', withRuntime());
 // Wraps everything below, so delivery and the authenticated chain are both
 // reported from this one point, after the response.
 app.use('*', withUsage());
+// Trusted client-IP forwarding (#1250): before anything reads the client IP,
+// so every per-IP brake keys on the end user behind an authenticated gateway.
+app.use('*', withForwardedClientIp());
 const corsMiddleware = cors({
   origin: (origin, c) => resolveCorsOrigin(origin, c.env),
   credentials: true,
