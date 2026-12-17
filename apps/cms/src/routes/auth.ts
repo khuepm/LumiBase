@@ -908,7 +908,7 @@ authRouter.post('/verify-email', async (c) => {
     );
   }
 
-  const body = await c.req.json().catch(() => ({}) as Record<string, unknown>);
+  const body = await c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>);
   const token =
     typeof body?.token === 'string' && body.token.length > 0
       ? body.token
