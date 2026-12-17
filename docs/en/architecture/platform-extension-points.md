@@ -1,10 +1,10 @@
 ---
-version: 20
-lastUpdated: 2026-12-17T06:43:24.898Z
+version: 21
+lastUpdated: 2026-12-17T07:09:00.593Z
 sourceLang: en
-contentHash: 5f8d49cc812e69a5
-codeVerified: 2026-12-17T06:43:24.898Z
-codeVerifiedHash: 5f8d49cc812e69a5
+contentHash: 34bc007a3b8817d1
+codeVerified: 2026-12-17T07:09:00.593Z
+codeVerifiedHash: 34bc007a3b8817d1
 codeVerifiedClaims: 138
 ---
 
@@ -878,7 +878,11 @@ behaviour and no user store:
   suspended keeps the first source. The admin route `PATCH /api/v1/users/:id`
   records `admin` and lifts only an `admin` suspension (same code). A
   suspended account without a recorded source (from before migration 0081, or
-  a writer that does not set it, such as SCIM today) reads as `admin`. A
+  the previous app version during a rollout) reads as `admin`. SCIM
+  deactivation (`active: false`, `DELETE`) suspends as `directory_sync`, and
+  `active: true` lifts only a `directory_sync` suspension: any other is left in
+  place, the resource is answered with `active: false`, and the refusal is
+  audited (`scim.user.reactivation_refused`). A
   trigger keeps `suspended_by` NULL on every account that is not suspended, so
   a writer that lifts a suspension without naming the column leaves no stale
   source behind. The `updateUser` AI skill follows the admin route's rules.

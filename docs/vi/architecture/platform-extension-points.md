@@ -1,13 +1,13 @@
 ---
-version: 20
-lastUpdated: 2026-12-17T06:43:24.898Z
+version: 21
+lastUpdated: 2026-12-17T07:09:00.593Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 5f8d49cc812e69a5
+sourceHash: 34bc007a3b8817d1
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T06:43:24.898Z
-codeVerifiedHash: 5f8d49cc812e69a5
+codeVerified: 2026-12-17T07:09:00.593Z
+codeVerifiedHash: 34bc007a3b8817d1
 codeVerifiedClaims: 138
 ---
 
@@ -873,7 +873,11 @@ và không có kho người dùng riêng:
   `users.disable` trên tài khoản đã bị tạm ngưng giữ nguồn đầu tiên. Route admin
   `PATCH /api/v1/users/:id` ghi `admin` và chỉ gỡ lệnh tạm ngưng `admin` (cùng
   mã). Tài khoản bị tạm ngưng mà không ghi nguồn (từ trước migration 0081, hoặc
-  từ nơi ghi không đặt nó, như SCIM hiện nay) được đọc là `admin`. Một trigger
+  từ phiên bản app trước trong lúc nâng cấp) được đọc là `admin`. SCIM vô
+  hiệu hoá (`active: false`, `DELETE`) tạm ngưng với nguồn `directory_sync`, và
+  `active: true` chỉ gỡ lệnh tạm ngưng `directory_sync`: lệnh khác được giữ
+  nguyên, resource được trả về với `active: false`, và lần từ chối được ghi
+  audit (`scim.user.reactivation_refused`). Một trigger
   giữ `suspended_by` là NULL trên mọi tài khoản không bị tạm ngưng, nên nơi ghi
   gỡ lệnh tạm ngưng mà không nêu cột này không để lại nguồn cũ. AI skill
   `updateUser` theo đúng quy tắc của route admin.

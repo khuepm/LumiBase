@@ -1,10 +1,10 @@
 ---
-version: 42
-lastUpdated: 2026-12-17T05:21:24.053Z
+version: 43
+lastUpdated: 2026-12-17T07:09:02.823Z
 sourceLang: en
-contentHash: b9be58e8aeaf42f3
-codeVerified: 2026-12-17T05:21:24.053Z
-codeVerifiedHash: b9be58e8aeaf42f3
+contentHash: b2c07f36a6ae95cb
+codeVerified: 2026-12-17T07:09:02.823Z
+codeVerifiedHash: b2c07f36a6ae95cb
 codeVerifiedClaims: 218
 ---
 
@@ -1042,6 +1042,8 @@ Authority is delegated downward only:
   `anomaly`), and only that source lifts it (#1250). `PATCH /api/v1/users/:id`
   suspends as `admin`, and re-activating an account another source suspended
   answers `409 SUSPENSION_SOURCE_MISMATCH` with `suspendedBy`, nothing changed.
+  SCIM suspends as `directory_sync` and its `active: true` lifts only that
+  source's suspension; any other stays and the resource reads `active: false`.
 - There is no impersonation endpoint. A token that carries an RFC 8693 `act`
   claim (minted by a host) is refused the owner-only self-service actions with
   `403 IMPERSONATION_FORBIDDEN`; see

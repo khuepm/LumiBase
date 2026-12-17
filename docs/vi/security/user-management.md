@@ -1,13 +1,13 @@
 ---
-version: 42
-lastUpdated: 2026-12-17T05:21:24.053Z
+version: 43
+lastUpdated: 2026-12-17T07:09:02.823Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b9be58e8aeaf42f3
+sourceHash: b2c07f36a6ae95cb
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T05:21:24.053Z
-codeVerifiedHash: b9be58e8aeaf42f3
+codeVerified: 2026-12-17T07:09:02.823Z
+codeVerifiedHash: b2c07f36a6ae95cb
 codeVerifiedClaims: 218
 ---
 
@@ -1048,7 +1048,9 @@ Quyền chỉ được uỷ xuống dưới:
   `directory_sync`, `anomaly`), và chỉ nguồn đó gỡ được (#1250).
   `PATCH /api/v1/users/:id` tạm ngưng với nguồn `admin`, và kích hoạt lại tài
   khoản do nguồn khác tạm ngưng trả `409 SUSPENSION_SOURCE_MISMATCH` kèm
-  `suspendedBy`, không gì thay đổi.
+  `suspendedBy`, không gì thay đổi. SCIM tạm ngưng với nguồn `directory_sync`
+  và `active: true` của nó chỉ gỡ lệnh tạm ngưng của nguồn đó; lệnh khác được
+  giữ nguyên và resource đọc là `active: false`.
 - Không có endpoint impersonation. Token mang claim `act` (RFC 8693, do host
   phát hành) bị từ chối các thao tác tự phục vụ chỉ dành cho chủ tài khoản với
   `403 IMPERSONATION_FORBIDDEN`; xem
