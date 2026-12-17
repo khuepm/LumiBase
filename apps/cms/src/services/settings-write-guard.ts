@@ -13,6 +13,7 @@ import {
 import { FRONTEND_MFA_SETTING_KEY, validateFrontendMfaSetting } from './auth/frontend-mfa-settings';
 import { HOSTED_PAGES_SETTING_KEY, validateHostedPagesSetting } from './auth/hosted-pages-settings';
 import { ANONYMOUS_SETTING_KEY, validateAnonymousSetting } from '../modules/anonymous-auth/settings';
+import { CAPTCHA_SETTING_KEY, validateCaptchaSetting, type CaptchaSecretBinding } from './auth/captcha-settings';
 
 /**
  * Keys owned by the platform, not by the site admin. `environment.origin`
@@ -40,7 +41,16 @@ export class SettingWriteError extends Error {
 export function assertSettingWritable(
   key: string,
   value: unknown,
-  opts: { deleting?: boolean; limits?: EnvironmentLimits } = {},
+  opts: {
+    deleting?: boolean;
+    limits?: EnvironmentLimits;
+    /**
+     * The writing site and the instance env: a named captcha secret must be
+     * bound to that site. Writers without one still get the format check;
+     * the verifier enforces the binding on every verification regardless.
+     */
+    captchaBinding?: CaptchaSecretBinding;
+  } = {},
 ): void {
   if (isReservedSettingKey(key)) {
     throw new SettingWriteError('SETTING_RESERVED', 'This settings key is managed by the platform.', 403);
@@ -52,6 +62,12 @@ export function assertSettingWritable(
   // the reader would silently treat as `off`.
   if (key === FRONTEND_MFA_SETTING_KEY) {
     const checked = validateFrontendMfaSetting(value);
+    if (!checked.ok) throw new SettingWriteError('SETTING_INVALID', checked.problem, 400);
+  }
+  // Bot protection (#1261): also refuses a secretRef outside
+  // LUMIBASE_CAPTCHA_SECRET[_X], so no other instance secret can be sent out.
+  if (key === CAPTCHA_SETTING_KEY) {
+    const checked = validateCaptchaSetting(value, opts.captchaBinding);
     if (!checked.ok) throw new SettingWriteError('SETTING_INVALID', checked.problem, 400);
   }
   // The email links follow this one; an invalid value would silently fall back.

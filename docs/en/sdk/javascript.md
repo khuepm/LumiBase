@@ -1,10 +1,10 @@
 ---
-version: 10
-lastUpdated: 2026-12-14T16:40:57.165Z
+version: 11
+lastUpdated: 2026-12-15T01:18:50.358Z
 sourceLang: en
-contentHash: fc806ab8f1990479
-codeVerified: 2026-12-14T16:40:57.165Z
-codeVerifiedHash: fc806ab8f1990479
+contentHash: d5875da8df0e63f9
+codeVerified: 2026-12-15T01:18:50.358Z
+codeVerifiedHash: d5875da8df0e63f9
 codeVerifiedClaims: 36
 ---
 
@@ -32,7 +32,7 @@ Two things to know before the examples, because they differ from most CMS client
    client and returns a promise. This keeps the bundle tree-shakeable: you import
    only the commands you use.
 2. **The client holds one session.** Pass a `token` you already hold (an API key,
-   a session JWT, or `dev:<logtoId>` in dev mode), or `''` and sign a user in
+   a session JWT, or `dev:<email>:<role>` in dev mode), or `''` and sign a user in
    with the [`auth()` plugin](#end-user-sign-in-via-auth). The client can
    silently refresh the session if it also has a `refreshToken`.
 
@@ -69,7 +69,7 @@ const articles = await client.request(
 | Option | Type | Required | Description |
 |--------|------|----------|-------------|
 | `url` | `string` | Yes | API base URL, e.g. `https://api.lumibase.dev` |
-| `token` | `string` | Yes | Bearer token: a session JWT, an API key (`lbk_…`) or `dev:<logtoId>` in dev mode. `''` sends no `Authorization` header until `setSession()` gives the client one |
+| `token` | `string` | Yes | Bearer token: a session JWT, an API key (`lbk_…`) or `dev:<email>:<role>` in dev mode (`LUMIBASE_DEV_AUTH=true`). `''` sends no `Authorization` header until `setSession()` gives the client one |
 | `siteId` | `string` | Yes | Active tenant id; sent as `X-Lumi-Site` |
 | `fetcher` | `typeof fetch` | No | Override fetch (Node/Workers polyfills); defaults to `globalThis.fetch` |
 | `headers` | `Record<string, string>` | No | Extra headers on every request |
@@ -116,6 +116,11 @@ Namespaces exposed: `schema` (`collections`, `fields`, `relations`), `items`,
 ---
 
 ## End-user sign-in via `auth()`
+
+> For a managed session — storage, automatic refresh, cross-tab sync, every
+> sign-in method, MFA, React hooks and Next.js helpers — use
+> `createAuthClient` instead: see [End-user authentication](./auth.md). The
+> plugin below is the lower-level option and stays as it is.
 
 Apps built on LumiBase sign their users in against the site's own accounts
 (`/api/v1/auth/*`, in `packages/sdk/src/rest/auth.ts`). Start the client with

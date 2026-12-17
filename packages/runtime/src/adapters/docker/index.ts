@@ -12,6 +12,7 @@ import { createDockerKeyProvider, createDockerSigningKeyProvider } from './keys'
 import { DockerRealtimeProvider, getSharedRealtimeHub } from './realtime';
 import { RedisRateLimiter } from '../redis-rate-limiter';
 import { clamdFromEnv } from './clamd';
+import { createCaptchaVerifier } from '../captcha';
 
 export {
   DockerRealtimeProvider,
@@ -61,8 +62,9 @@ export function createDockerRuntime(env: Record<string, unknown>): RuntimeContex
   // RedisCacheProvider and BullMQProvider.
   redis.on('error', () => {/* intentionally silent — handled per-operation */});
 
+  const cache = new RedisCacheProvider(redis);
   return {
-    cache: new RedisCacheProvider(redis),
+    cache,
     rateLimiter: new RedisRateLimiter(redis),
     edgeCache: new NoOpEdgeCacheProvider(),
     storage: new S3StorageProvider(s3Config),
@@ -79,6 +81,7 @@ export function createDockerRuntime(env: Record<string, unknown>): RuntimeContex
     signingKeys: createDockerSigningKeyProvider(env),
     clamd: clamdFromEnv(env),
     realtime: new DockerRealtimeProvider(getSharedRealtimeHub()),
+    captcha: createCaptchaVerifier(env, cache),
     // Reports itself unavailable on a Redis without the Bloom commands (Redis 7).
     membershipFilter: new RedisMembershipFilter(redis),
     runtime: 'docker',

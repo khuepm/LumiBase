@@ -1,10 +1,10 @@
 ---
-version: 93
-lastUpdated: 2026-12-17T13:41:43.967Z
+version: 94
+lastUpdated: 2026-12-17T14:33:47.680Z
 sourceLang: en
-contentHash: c8c35b13e06014e5
-codeVerified: 2026-12-17T13:41:43.967Z
-codeVerifiedHash: c8c35b13e06014e5
+contentHash: 06334a9a9498644e
+codeVerified: 2026-12-17T14:33:47.680Z
+codeVerifiedHash: 06334a9a9498644e
 codeVerifiedClaims: 924
 ---
 
@@ -200,6 +200,15 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 ---
 
 ## 1. Auth
+
+> **Captcha (#1261):** on a site whose `auth.captcha` setting is on,
+> `register`, `login`, `forgot-password`, `otp/request`, `magic-link/request`
+> and `resend-verification` need a Turnstile token in the body field `captchaToken`
+> (`403 CAPTCHA_REQUIRED` / `CAPTCHA_INVALID`; an outage follows the site's
+> failure policy: `503 CAPTCHA_UNAVAILABLE` or stricter limits).
+> `GET /api/v1/auth/password-policy` returns the site key and actions as
+> `data.captcha`. Staff sign-in (`realm: "studio"`) is not challenged. See
+> [Bot protection](../security/captcha.md).
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|

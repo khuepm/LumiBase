@@ -19,6 +19,8 @@ export interface ConfigServiceDeps {
   siteId: string;
   /** Platform ceilings a limit setting may only tighten (defaults when omitted). */
   environmentLimits?: EnvironmentLimits;
+  /** Instance env (Worker bindings / process env): checks a captcha secret's site binding on write. */
+  env?: Record<string, unknown>;
 }
 
 export class ConfigService {
@@ -34,7 +36,10 @@ export class ConfigService {
 
   async upsertSetting(input: { key: string; value: Record<string, unknown>; scope?: string }) {
     // Same rule as `POST /settings`: no platform-owned key, no raised limit.
-    assertSettingWritable(input.key, input.value, { limits: this.deps.environmentLimits });
+    assertSettingWritable(input.key, input.value, {
+      limits: this.deps.environmentLimits,
+      captchaBinding: this.deps.env ? { siteId: this.deps.siteId, env: this.deps.env } : undefined,
+    });
     const [row] = await this.deps.db
       .insert(settings)
       .values({ siteId: this.deps.siteId, key: input.key, value: input.value, scope: input.scope })

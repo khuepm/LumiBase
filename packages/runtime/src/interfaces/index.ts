@@ -50,3 +50,11 @@ export type {
   MembershipFilterSpec,
 } from './membership-filter';
 export { hasMembershipFilter, MembershipRebuildLostError } from './membership-filter';
+export type {
+  CaptchaFailureReason,
+  CaptchaTokenClaim,
+  CaptchaUnavailableReason,
+  CaptchaVerdict,
+  CaptchaVerifier,
+  CaptchaVerifyInput,
+} from './captcha';
