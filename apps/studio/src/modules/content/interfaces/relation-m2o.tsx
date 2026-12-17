@@ -43,6 +43,14 @@ export const RelationM2OInterface: InterfaceComponent<string> = ({
       }),
   });
 
+  // The saved value is read on its own: the option list loads only while the
+  // picker is open and holds one page, so it cannot be the source of the label.
+  const selectedQuery = useQuery({
+    enabled: !!collection && !!value,
+    queryKey: ['relation-m2o-selected', collection, value],
+    staleTime: 30_000,
+    queryFn: async () => (await client.items(collection as never).detail(value as string)).data,
+  });
   if (!collection) {
     return (
       <p className="text-xs text-destructive">
@@ -52,7 +60,7 @@ export const RelationM2OInterface: InterfaceComponent<string> = ({
   }
 
   const display = opts.displayField ?? 'id';
-  const selected = query.data?.data.find((r) => r.id === value);
+  const selected = query.data?.data.find((r) => r.id === value) ?? selectedQuery.data;
   const label = selected ? String(selected.data?.[display] ?? selected.id) : null;
 
   return (

@@ -171,3 +171,8 @@ export * from './tenant-state';
 // ─── Feature gate ─────────────────────────────────────────────────────────────
 
 export * from './features';
+
+// ─── Identity service ─────────────────────────────────────────────────────────
+// Inward-facing: a host calls it (`@lumibase/cms/identity`); see `./identity`.
+
+export * from './identity';

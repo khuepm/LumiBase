@@ -1,14 +1,14 @@
 ---
-version: 11
-lastUpdated: 2026-12-14T20:04:54.122Z
+version: 12
+lastUpdated: 2026-12-17T11:20:05.492Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ca93c4e07c7aedb4
+sourceHash: 131311ebda581057
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T20:04:54.122Z
-codeVerifiedHash: ca93c4e07c7aedb4
-codeVerifiedClaims: 112
+codeVerified: 2026-12-17T11:20:05.492Z
+codeVerifiedHash: 131311ebda581057
+codeVerifiedClaims: 122
 ---
 
 # Điểm mở rộng nền tảng
@@ -35,8 +35,8 @@ Ba tính chất đúng với mọi seam:
 
 Trang này trình bày registry, các entry point ghép được, phép tra cứu
 site → organization có cache, entitlement resolver, usage emitter, nguồn
-external-action tool, tenant state guard, feature gate, các auth hook, và
-database resolver.
+external-action tool, tenant state guard, feature gate, các auth hook,
+database resolver, và identity service.
 
 ## Vị trí các thành phần
 
@@ -63,6 +63,8 @@ database resolver.
 | Hợp đồng database resolver | `packages/contracts/src/platform/database.ts` |
 | Định tuyến database theo request | `apps/cms/src/middleware/db-routing.ts` |
 | Database theo site cho job trong queue | `apps/cms/src/platform/database.ts` |
+| Hợp đồng identity service | `packages/contracts/src/platform/identity.ts` |
+| Identity service | `apps/cms/src/platform/identity/index.ts`, import qua `@lumibase/cms/identity` |
 
 Gói contracts không có phụ thuộc lúc chạy, nên runtime trong `SeamContext` là một
 tham số kiểu. CMS gắn nó với `RuntimeContext`.
@@ -98,6 +100,7 @@ Quy tắc:
 | `@lumibase/cms/cloudflare` | Handler Workers (`fetch`, `scheduled`, `queue`) cùng các lớp Durable Object `SiteRoom`, `PageviewCounter` và `MembershipFilter` |
 | `@lumibase/cms/node` | `startNodeServer()` — import không khởi động gì cả |
 | `@lumibase/cms/platform` | Registry và các helper theo request |
+| `@lumibase/cms/identity` | [Identity service](#identity-service) |
 
 ### Cloudflare Workers
 
@@ -1031,9 +1034,13 @@ Các bảng sau ở lại database mặc định cho mọi site:
 `lumibase_users`, `lumibase_login_attempts`, `lumibase_login_baselines`,
 `lumibase_user_totp_credentials`, `lumibase_organizations`,
 `lumibase_organization_members`, `lumibase_sites`, `lumibase_user_sites`,
-`lumibase_roles`, `lumibase_policies`, `lumibase_role_policies` và
-`lumibase_api_keys`. CMS đọc chúng để quyết định một bên gọi được thao tác trên
-site nào, trước khi (hoặc không cần) chọn database của site. Danh sách là
+`lumibase_roles`, `lumibase_policies`, `lumibase_role_policies`,
+`lumibase_api_keys` và `lumibase_site_domains`. CMS đọc chúng để quyết định một
+bên gọi được thao tác trên site nào, trước khi (hoặc không cần) chọn database
+của site. `lumibase_site_domains` là sổ đăng ký hostname → site: các route
+domains ghi nó trên database mặc định, nên tenant middleware và trang auth
+hosted tìm được domain của mọi site bằng một lần tra, và một hostname là duy
+nhất trên mọi database. Danh sách là
 `CONTROL_PLANE_TABLES` trong `apps/cms/src/platform/routing-coverage.ts`.
 
 Một database được định tuyến cần bản sao của các dòng control plane mà khoá ngoại
@@ -1105,6 +1112,124 @@ Hướng dẫn:
 - Đừng đưa connection string vào thông điệp lỗi. CMS bỏ thông tin đăng nhập trong
   URL trước khi ghi log, nhưng chỉ với những URL nó nhận ra.
 
+## Identity service
+
+Các seam ở trên hướng ra ngoài: CMS gọi code mà một bản triển khai đã đăng ký.
+Identity service hướng vào trong: code bọc CMS gọi nó để quản lý identity pool
+của một site và người dùng cuối trong pool đó, thay vì import phần nội bộ của
+CMS vốn thay đổi giữa các bản phát hành. Không có gì được đăng ký, nên bản build
+chuẩn không bị ảnh hưởng.
+
+```ts
+import { identityErrorBody, identityService } from '@lumibase/cms/identity';
+
+app.post('/members', async (c) => {
+  // Your own authorization first: the service trusts its caller.
+  const result = await identityService(c).users.provision({ email: 'ada@example.com' });
+  return result.ok ? c.json({ data: result.data }, 201) : c.json(identityErrorBody(result.error), result.error.status);
+});
+```
+
+`identityService(c)` nhận context của một request đã đi qua chuỗi middleware của
+CMS, nên site, database của site và các adapter runtime đã được resolve sẵn. Nó
+ném lỗi khi request không có site.
+
+### Phạm vi
+
+Mọi lời gọi chỉ giới hạn trong site của `c`:
+
+- một pool chỉ truy cập được khi nó là pool người dùng cuối của site
+  (`sites.end_user_pool_id`);
+- một tài khoản chỉ truy cập được khi nó nằm trong pool đó **và** là thành viên
+  của site.
+
+Mọi thứ khác trả lời y như thứ không tồn tại: `null` khi đọc, `NOT_FOUND` khi
+ghi. Tài khoản của pool mặc định không bao giờ truy cập được, kể cả khi là thành
+viên của site: chúng dùng chung cho cả instance (staff, và người dùng cuối của
+các site không có pool).
+
+### Thao tác
+
+| Lời gọi | Làm gì | Ghi gì |
+|---|---|---|
+| `pools.list()` | Pool của site (hiện tối đa một) | — |
+| `pools.get(poolId)` | Pool, hoặc `null` | — |
+| `pools.create({ name, policy? })` | Tạo pool và gán cho site | Audit `identity_pool_created`, `site_identity_pool_changed` |
+| `pools.update(poolId, { name?, policy? })` | Đổi tên pool hoặc đổi policy | Audit `identity_pool_updated` |
+| `pools.detach(poolId)` | Thôi dùng pool trên site; dòng pool vẫn giữ | Audit `site_identity_pool_changed` |
+| `users.provision(input)` | Tạo tài khoản `active` trong pool của site, có hoặc không có mật khẩu, role và metadata | Audit `user_registered`; sự kiện `user.created` |
+| `users.get(userId)` | Tài khoản, hoặc `null` | — |
+| `users.findByEmail(email)` | Tra cứu trong pool của site theo email identity mode của instance | — |
+| `users.disable(userId)` | `active` → `suspended`, và kết thúc mọi phiên | Audit `user_status_changed`; sự kiện `session.revoked` (`access_lost`) |
+| `users.enable(userId)` | `suspended` → `active` | Audit `user_status_changed` |
+| `users.revokeSessions(userId)` | Kết thúc mọi phiên | Audit `sessions_revoked`; sự kiện `session.revoked` (`sign_out`) |
+| `users.delete(userId)` | Xoá tài khoản như self-service, thay mặt chủ tài khoản | Audit `account_deleted`; sự kiện `session.revoked` (`access_lost`) |
+| `users.hardDelete(userId)` | Xoá hẳn dòng tài khoản, sau cùng bước dọn dẹp như `delete` | Audit `account_deleted` (`hard: true`); sự kiện `session.revoked` (`access_lost`) trừ khi đã bị xoá từ trước |
+
+Mọi thao tác dùng lại những gì core đã làm; service không thêm hành vi auth nào
+và không có kho người dùng riêng:
+
+- `pools.create` áp dụng các kiểm tra của `PUT /api/v1/admin/identity-pools/sites/:siteId`:
+  bị từ chối với `SITE_HAS_END_USERS` khi site còn người dùng cuối ở pool mặc
+  định, và hỏi entitlement resolver về `identity.enabled` trước (`LIMIT_EXCEEDED`
+  khi bị từ chối). Nó cũng bị từ chối với `SITE_HAS_POOL` khi site đã có pool:
+  thay pool không thuộc phạm vi của service.
+- `pools.detach` bị từ chối với `POOL_IN_USE` khi site còn thành viên trong pool.
+  Muốn chặn người dùng cuối của một pool, hãy disable họ.
+- `users.provision` kiểm tra mật khẩu theo policy của instance được pool siết
+  thêm, và từ chối role có quyền vào Studio (`ROLE_NOT_ALLOWED`). Không có
+  `roleId` thì tài khoản nhận role Subscriber của site. Nó không chạy hook
+  `beforeSignUp`, giống lời mời và SCIM. Tài khoản không mật khẩu đăng nhập bằng
+  các cách frontend mà site bật (mã email, magic link, mạng xã hội).
+- Kết thúc phiên tăng thế hệ token của tài khoản, nên access token đang lưu hành
+  bị từ chối ngay ở request kế tiếp chứ không phải khi hết hạn (auth middleware
+  đọc tài khoản ở mỗi request), và thu hồi refresh token trên mọi database có thể
+  giữ phiên, như khi đổi mật khẩu. `users.disable` xác định các database đó trước
+  khi ghi bất cứ gì, nên một database không truy cập được làm lời gọi thất bại mà
+  không có gì thay đổi.
+- Một pool có thể được gán cho nhiều site, nên một tài khoản có thể là thành viên
+  của nhiều site trong số đó. `users.disable`, `users.enable`,
+  `users.revokeSessions`, `users.delete` và `users.hardDelete` trên tài khoản như
+  vậy, và `pools.update` trên pool mà site khác cũng dùng, bị từ chối với
+  `SHARED_WITH_OTHER_SITES` và không có gì thay đổi: chúng sẽ thay đổi cả các site
+  kia. Các site kia không được nêu tên.
+- `users.provision` ghi tài khoản, membership của nó trên site và metadata trong
+  cùng một transaction: tài khoản trong một pool chỉ đăng nhập được trên site mà nó là
+  thành viên, nên site của service là site gốc (home site) của tài khoản.
+- `users.hardDelete` chạy bước dọn dẹp của `users.delete` (thông tin xác thực,
+  API key do tài khoản tạo) rồi xoá dòng, trong một transaction; membership,
+  metadata và các thông tin xác thực còn lại bị xoá theo dòng. Nó nhận cả tài
+  khoản đã bị xoá. Khi còn dòng khác tham chiếu tới tài khoản (nội dung nó viết,
+  file nó upload) thì bị từ chối với `ACCOUNT_REFERENCED` và không có gì thay
+  đổi; khi đó hãy dùng `users.delete`.
+- `users.enable` không biến tài khoản `invited` thành `active`: làm vậy sẽ bỏ qua
+  bước xác minh email (`INVALID_STATE`). `deleted` là trạng thái cuối
+  (`ACCOUNT_DELETED`).
+- Dòng audit mang `via: 'identity-service'`. Actor là principal đã đăng nhập của
+  request, hoặc `identityService(c, { actorEmail })`.
+
+### Kết quả và lỗi
+
+Thao tác đọc trả về giá trị hoặc `null`. Thao tác ghi trả về `{ ok: true, data }`
+hoặc `{ ok: false, error }`, trong đó `error` có `code`, `message`, `status` HTTP
+mà route nên trả, và `details` tuỳ chọn (`members` cho các xung đột pool,
+`dimension` và `limit` cho `LIMIT_EXCEEDED`, `rules` cho `PASSWORD_POLICY`).
+`identityErrorBody(error)` chuyển nó thành body lỗi của CMS, `{ errors: [...] }`.
+Danh sách mã nằm trong `IDENTITY_ERROR_CODES`.
+
+Tài khoản được trả về không kèm hash mật khẩu hay bất kỳ thông tin xác thực nào:
+`id`, `poolId`, `email`, `firstName`, `lastName`, `status`, `hasPassword`,
+`roleId`, `createdAt`, `updatedAt`.
+
+### Phiên bản
+
+`IDENTITY_SERVICE_VERSION` (cũng là `service.version`) là phiên bản của bề mặt
+này; hiện là `1`. Đổi một tên hay một chữ ký thì tăng nó; thêm một trường input
+tuỳ chọn thì không. `apps/cms/src/__tests__/platform-seams.wiring.test.ts` ghim
+các tên được export, các thao tác và phiên bản, nên thay đổi như vậy không thể
+merge mà không tăng phiên bản. Một host build theo một phiên bản nên kiểm tra nó
+lúc khởi động.
+
 ## Multi-tenancy
 
 - **Cô lập theo tenant:** mục cache site → organization (khoá theo id của site),
@@ -1136,3 +1261,13 @@ này tới database của site kia, và một resolver lỗi không gửi gì t�
 `apps/cms/src/__tests__/database-routing.app.test.ts` lặp lại trường hợp lỗi qua
 toàn bộ chuỗi middleware. Các test này dùng bản thay thế có gắn ghi nhận, lưu lại
 mỗi câu lệnh được gửi đi đâu. Chúng không chạy trên PostgreSQL.
+
+Với identity service, `apps/cms/src/platform/__tests__/identity-service.test.ts`
+chạy các truy vấn giới hạn phạm vi của nó trên một bản thay thế có đánh giá mọi
+mệnh đề `WHERE`, và khẳng định rằng pool hay tài khoản của site A không thể đọc
+hoặc sửa bằng service của site B, rằng tài khoản trong pool dùng chung với site
+khác không truy cập được nếu không là thành viên, và rằng tài khoản của pool mặc
+định không bao giờ truy cập được. `apps/cms/src/platform/__tests__/identity-service.db.integration.test.ts`
+lặp lại phép kiểm tra phạm vi site cùng các câu lệnh pool, provision và xoá trên
+PostgreSQL, còn `apps/cms/src/routes/__tests__/identity-service-auth.test.ts`
+chạy đăng nhập và refresh qua các route auth sau mỗi thao tác vòng đời.
