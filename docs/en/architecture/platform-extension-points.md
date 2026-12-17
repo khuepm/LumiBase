@@ -1,11 +1,11 @@
 ---
-version: 14
-lastUpdated: 2026-12-17T11:47:12.978Z
+version: 15
+lastUpdated: 2026-12-17T12:13:59.617Z
 sourceLang: en
-contentHash: 1edbd2e37a50b2c4
-codeVerified: 2026-12-17T11:47:12.978Z
-codeVerifiedHash: 1edbd2e37a50b2c4
-codeVerifiedClaims: 172
+contentHash: e307f84ba26d8afa
+codeVerified: 2026-12-17T12:13:59.617Z
+codeVerifiedHash: e307f84ba26d8afa
+codeVerifiedClaims: 174
 ---
 
 # Platform extension points
@@ -1049,6 +1049,38 @@ reference, such as the site's `lumibase_sites` row. Keeping those copies in
 step is the deployment's job. That includes a password: an account signs in, and
 changes its password, against the `lumibase_users` row of the database that
 serves the site it is on.
+
+#### Moving site domains to the default database
+
+A deployment that routed sites before `lumibase_site_domains` became control
+plane holds those sites' domains in their own databases, where the hostname
+lookup does not read them. Copy them once with
+`packages/database/scripts/copy-site-domains-to-default.ts`:
+
+```bash
+DATABASE_SYSTEM_URL=postgres://…default… \
+SITE_DATABASE_URLS=postgres://…site-db-1…,postgres://…site-db-2… \
+pnpm -F @lumibase/database copy:site-domains            # dry run: prints the plan
+# … then the same command with --apply to write
+```
+
+- Without `--apply` nothing is written. `--site <id>` (repeatable) limits what
+  is reported and written; every site's rows are still read, so a hostname
+  another site claims is still reported.
+- A row is inserted with its id and every column. A hostname the default
+  database already has is never overwritten: for the same site it is
+  `present`; for another site it is a `CONFLICT`. A hostname two sites claim is
+  not copied (`CONFLICT` on each). A row whose site is not in the default
+  `lumibase_sites` is `MISSING`; copy the site row first. A second primary for a
+  site is inserted as non-primary.
+- The plan is made and applied in one transaction that locks
+  `lumibase_site_domains` on the default database. Source rows are not deleted.
+  Running it again is safe: copied rows read as `present`.
+- It exits `0` when nothing is left to resolve and `1` while a conflict or
+  missing site remains (`2` on bad usage when run with `tsx` directly). URLs are
+  read from the environment and printed only as `host/database`.
+
+The host cache needs nothing: a miss reads the default database.
 
 When a resolver is registered, Docker logs one notice at startup and Workers
 log it once per isolate, on the first cron run. It starts with

@@ -1,14 +1,14 @@
 ---
-version: 14
-lastUpdated: 2026-12-17T11:47:12.978Z
+version: 15
+lastUpdated: 2026-12-17T12:13:59.617Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 1edbd2e37a50b2c4
+sourceHash: e307f84ba26d8afa
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T11:47:12.978Z
-codeVerifiedHash: 1edbd2e37a50b2c4
-codeVerifiedClaims: 172
+codeVerified: 2026-12-17T12:13:59.617Z
+codeVerifiedHash: e307f84ba26d8afa
+codeVerifiedClaims: 174
 ---
 
 # Điểm mở rộng nền tảng
@@ -1049,6 +1049,38 @@ Một database được định tuyến cần bản sao của các dòng control
 của chính nó tham chiếu, như dòng `lumibase_sites` của site. Giữ các bản sao đó
 đồng bộ là việc của bản triển khai. Điều đó gồm cả mật khẩu: tài khoản đăng nhập
 và đổi mật khẩu trên dòng `lumibase_users` của database phục vụ site mà nó đang ở.
+
+#### Chuyển domain của site sang database mặc định
+
+Bản triển khai đã định tuyến site trước khi `lumibase_site_domains` thành
+control plane đang giữ domain của các site đó trong database riêng của chúng,
+nơi lượt tra hostname không đọc tới. Chép chúng một lần bằng
+`packages/database/scripts/copy-site-domains-to-default.ts`:
+
+```bash
+DATABASE_SYSTEM_URL=postgres://…default… \
+SITE_DATABASE_URLS=postgres://…site-db-1…,postgres://…site-db-2… \
+pnpm -F @lumibase/database copy:site-domains            # dry run: in ra kế hoạch
+# … rồi chạy lại đúng lệnh đó với --apply để ghi
+```
+
+- Không có `--apply` thì không ghi gì. `--site <id>` (lặp lại được) giới hạn
+  phần được báo cáo và ghi; dòng của mọi site vẫn được đọc, nên hostname mà
+  site khác cũng nhận vẫn được báo.
+- Một dòng được chèn với id và mọi cột của nó. Hostname mà database mặc định đã
+  có thì không bao giờ bị ghi đè: cùng site thì là `present`; site khác thì là
+  `CONFLICT`. Hostname hai site cùng nhận thì không được chép (`CONFLICT` ở mỗi
+  bên). Dòng có site không nằm trong `lumibase_sites` mặc định là `MISSING`;
+  hãy chép dòng site trước. Primary thứ hai của một site được chèn ở dạng
+  không-primary.
+- Kế hoạch được lập và áp dụng trong một transaction khoá
+  `lumibase_site_domains` trên database mặc định. Dòng nguồn không bị xoá.
+  Chạy lại là an toàn: các dòng đã chép hiện là `present`.
+- Script thoát `0` khi không còn gì phải xử lý và `1` khi còn conflict hoặc site
+  thiếu (`2` khi dùng sai cách, nếu chạy thẳng bằng `tsx`). URL được đọc từ biến
+  môi trường và chỉ in ra dạng `host/database`.
+
+Cache host không cần làm gì: cache miss sẽ đọc database mặc định.
 
 Khi có resolver đăng ký, Docker ghi một thông báo lúc khởi động và Workers ghi nó
 một lần cho mỗi isolate, ở lần chạy cron đầu tiên. Thông báo bắt đầu bằng

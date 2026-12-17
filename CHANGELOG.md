@@ -119,7 +119,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **`lumibase_site_domains` is control plane.** With a database resolver registered (#1110), the domains
   routes now read and write site domains on the default database, where the hostname lookup reads them.
   A deployment that already routes sites must copy those sites' `lumibase_site_domains` rows to the
-  default database. Hosted auth pages accept `?site=` only on a shared host (`LUMIBASE_PUBLIC_URL`,
+  default database: `pnpm -F @lumibase/database copy:site-domains` (dry run by default, `--apply` to
+  write; see `docs/en/architecture/platform-extension-points.md`, "Moving site domains to the default
+  database"). Hosted auth pages accept `?site=` only on a shared host (`LUMIBASE_PUBLIC_URL`,
   `api.<free suffix>`, the other platform hosts, `localhost`).
 
 ## [2.5.0] - 2026-12-13
