@@ -33,6 +33,7 @@
 import { jwtVerify, type JWTHeaderParameters, type JWTPayload, type JWTVerifyGetKey } from 'jose';
 import { z } from 'zod';
 import { resolveAndValidateOutboundUrl, validateOutboundUrl } from '../../services/ssrf-guard';
+import { readCappedText } from '../../services/read-capped-body';
 import { SocialAuthError } from './errors';
 import { timingSafeEqual } from './pkce';
 import type { ProviderDeps, SocialProfile } from './providers';
@@ -300,6 +301,25 @@ async function providerFetch(deps: ProviderDeps, url: string, init: RequestInit)
   }
 }
 
+/** Largest provider response (discovery, token, userinfo) read: 1 MiB. */
+const MAX_PROVIDER_RESPONSE_BYTES = 1024 * 1024;
+
+/**
+ * A provider response's JSON, capped while streaming (the endpoints are site
+ * admin data, so a hostile one could answer with an endless body). Null when
+ * it is too large or not JSON.
+ */
+async function readProviderJson(res: Response): Promise<unknown> {
+  if (Number(res.headers.get('content-length') ?? 0) > MAX_PROVIDER_RESPONSE_BYTES) return null;
+  const text = await readCappedText(res.body, MAX_PROVIDER_RESPONSE_BYTES).catch(() => null);
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
+
 async function discover(cfg: GenericProviderConfig, deps: ProviderDeps): Promise<Record<string, unknown>> {
   const url = cfg.discoveryUrl!;
   const hit = discoveryCache.get(url);
@@ -309,7 +329,7 @@ async function discover(cfg: GenericProviderConfig, deps: ProviderDeps): Promise
     return hit.doc;
   }
   const res = await providerFetch(deps, url, { headers: { Accept: 'application/json' } });
-  const doc = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  const doc = (await readProviderJson(res)) as Record<string, unknown> | null;
   if (!res.ok || !doc || typeof doc !== 'object') throw upstreamError('The provider discovery document could not be read.');
   // OIDC Discovery §4.3: the document's issuer MUST equal the issuer it was fetched for.
   if (doc.issuer !== cfg.issuer) throw upstreamError('The provider discovery document names a different issuer.');
@@ -425,7 +445,7 @@ async function exchangeCode(
     headers,
     body: new URLSearchParams(form).toString(),
   });
-  const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  const body = (await readProviderJson(res)) as Record<string, unknown> | null;
   // Some token endpoints answer 200 with `{ error }` (GitHub-style, or Zalo's numeric codes).
   if (!res.ok || !body || (body.error !== undefined && body.error !== null && body.error !== 0)) throw rejected();
   return body;
@@ -501,7 +521,7 @@ async function fetchUserinfo(
   else if (g.userinfoAuth === 'header') headers[g.userinfoTokenParam!] = accessToken;
   else url.searchParams.set(g.userinfoTokenParam!, accessToken);
   const res = await providerFetch(deps, url.toString(), { headers });
-  const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  const body = (await readProviderJson(res)) as Record<string, unknown> | null;
   if (!res.ok || !body || typeof body !== 'object' || Array.isArray(body)) {
     throw upstreamError('The provider userinfo endpoint answered with an error.');
   }

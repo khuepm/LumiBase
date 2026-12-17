@@ -192,6 +192,14 @@ describe('authorization URL', () => {
     expect(await rejectCode(authorizationUrlFor(other, params, depsWith(f.fetch, idp.jwks)))).toBe('SOCIAL_PROVIDER_ERROR');
   });
 
+  it('refuses an oversized provider response instead of buffering it', async () => {
+    const discoveryUrl = `${ISS}/.well-known/openid-configuration`;
+    const huge = JSON.stringify({ issuer: ISS, authorization_endpoint: `${ISS}/a`, token_endpoint: `${ISS}/token`, jwks_uri: `${ISS}/jwks`, pad: 'x'.repeat(2 * 1024 * 1024) });
+    const f = mockFetch((u) => (u === discoveryUrl ? new Response(huge, { headers: { 'content-type': 'application/json' } }) : undefined));
+    const cfg: GenericRuntimeConfig = { ...runtime(), generic: checkGenericConfig({ kind: 'oidc', discoveryUrl }) };
+    expect(await rejectCode(authorizationUrlFor(cfg, params, depsWith(f.fetch, idp.jwks)))).toBe('SOCIAL_PROVIDER_ERROR');
+  });
+
   it('ignores discovered endpoints on private networks (SSRF)', async () => {
     const discoveryUrl = `${ISS}/.well-known/openid-configuration`;
     const f = mockFetch((u) =>
