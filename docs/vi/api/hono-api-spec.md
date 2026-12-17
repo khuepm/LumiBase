@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 94
-lastUpdated: 2026-12-17T13:03:06.924Z
+version: 95
+lastUpdated: 2026-12-17T14:14:48.244Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 098c036942feb013
+sourceHash: 47a8f729add3cf2c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T13:03:06.924Z
-codeVerifiedHash: 098c036942feb013
+codeVerified: 2026-12-17T14:14:48.244Z
+codeVerifiedHash: 47a8f729add3cf2c
 codeVerifiedClaims: 914
 ---
 
@@ -178,6 +178,15 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 ---
 
 ## 1. Auth
+
+> **Captcha (#1261):** trên site có setting `auth.captcha` đang bật,
+> `register`, `login`, `forgot-password`, `otp/request`, `magic-link/request`
+> và `resend-verification` cần token Turnstile trong trường body `captchaToken`
+> (`403 CAPTCHA_REQUIRED` / `CAPTCHA_INVALID`; khi nhà cung cấp gặp sự cố thì
+> theo chính sách khi lỗi của site: `503 CAPTCHA_UNAVAILABLE` hoặc giới hạn chặt hơn).
+> `GET /api/v1/auth/password-policy` trả site key và các action trong
+> `data.captcha`. Đăng nhập của nhân sự (`realm: "studio"`) không bị yêu cầu
+> captcha. Xem [Chống bot](../security/captcha.md).
 
 | Phương thức | Đường dẫn | Auth | Mô tả |
 |--------|------|------|-------------|

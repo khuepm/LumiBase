@@ -89,7 +89,10 @@ settingsRouter.post('/', async (c) => {
   const body = await c.req.json();
   const input = settingSchema.parse(body);
   try {
-    assertSettingWritable(input.key, input.value, { limits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined) });
+    assertSettingWritable(input.key, input.value, {
+      limits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined),
+      captchaBinding: { siteId, env: c.env as unknown as Record<string, unknown> },
+    });
   } catch (err) {
     if (err instanceof SettingWriteError) return refused(c, err);
     throw err;

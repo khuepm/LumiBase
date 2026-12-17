@@ -209,7 +209,12 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
       onMember: (userId) => noteRequestMembers(c, [userId]),
     }),
     intentService: new IntentService({ db, siteId, userId: auth.userId ?? null, llm }),
-    configService: new ConfigService({ db, siteId, environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined) }),
+    configService: new ConfigService({
+      db,
+      siteId,
+      environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined),
+      env: c.env as unknown as Record<string, unknown>,
+    }),
     extensionsService: new ExtensionsService({
       db, siteId, userId: auth.userId ?? null, cache: runtime.cache, env: c.env,
       permissionCtx: buildRequestPermissionContext({ auth, siteId, headers: c.req.header(), ip: c.get('ip') ?? null }),

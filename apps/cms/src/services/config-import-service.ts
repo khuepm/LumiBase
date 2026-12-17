@@ -53,6 +53,8 @@ export interface ConfigImportServiceDeps {
   cache?: CacheProvider;
   /** Platform ceilings a limit setting may only tighten (defaults when omitted). */
   environmentLimits?: EnvironmentLimits;
+  /** Instance env (Worker bindings / process env): checks a captcha secret's site binding on write. */
+  env?: Record<string, unknown>;
 }
 
 export interface ConfigImportError {
@@ -328,7 +330,10 @@ export class ConfigImportService {
     const warnings: ConfigImportWarning[] = [];
     const settings = manifest.settings.filter((s) => {
       try {
-        assertSettingWritable(s.key, s.value, { limits: this.deps.environmentLimits });
+        assertSettingWritable(s.key, s.value, {
+      limits: this.deps.environmentLimits,
+      captchaBinding: this.deps.env ? { siteId: this.deps.siteId, env: this.deps.env } : undefined,
+    });
         return true;
       } catch (err) {
         if (err instanceof SettingWriteError) {
