@@ -249,7 +249,7 @@ describe.skipIf(!hasDbIntegrationUrl)('members — DB integration', () => {
 
     it('records the mailbox proof on an existing invited account it activates (#1250, item 4)', async () => {
       const [invited] = await db.insert(users).values({ email: addr('pending'), status: 'invited' }).returning({ id: users.id });
-      expect(await requestMagicLink(deps(), { email: addr('pending'), name: null, intent: 'signup' })).toBe('sent');
+      expect(await requestMagicLink(deps(), { email: addr('pending'), intent: 'signup' })).toBe('sent');
       const result = await verifyMagicLink(deps(), tokenFromLastMail());
       expect(result.user?.id).toBe(invited!.id);
       const [account] = await db.select({ status: users.status, at: users.emailVerifiedAt }).from(users).where(eq(users.id, invited!.id));
