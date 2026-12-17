@@ -1,12 +1,12 @@
 ---
-version: 25
-lastUpdated: 2026-12-17T11:54:15.142Z
+version: 26
+lastUpdated: 2026-12-17T12:08:24.990Z
 sourceLang: en
-codeVerified: 2026-12-17T11:54:15.142Z
-codeVerifiedHash: 64ecb6d6bc4377c8
-codeVerifiedClaims: 48
+codeVerified: 2026-12-17T12:08:24.990Z
+codeVerifiedHash: d5a7098cfae7cf63
+codeVerifiedClaims: 50
 translatedFrom: en
-sourceHash: 64ecb6d6bc4377c8
+sourceHash: d5a7098cfae7cf63
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -21,20 +21,29 @@ LumiBase phơi bày **hai bề mặt MCP**, các tool site có quản trị dùn
 
 | Bề mặt | Transport | Vị trí | Dùng cho |
 |---|---|---|---|
-| **HTTP endpoint** | Streamable HTTP (JSON-RPC 2.0, POST/response, không SSE) | `POST /api/v1/mcp` (`apps/cms/src/routes/mcp.ts`) | MCP client từ xa; tool động từ tool registry; chịu mọi guard của harness |
+| **HTTP endpoint** | Streamable HTTP (JSON-RPC 2.0 qua POST, cùng luồng sự kiện SSE trên GET) | `POST /api/v1/mcp`, `GET /api/v1/mcp` (`apps/cms/src/routes/mcp.ts`) | MCP client từ xa; tool động từ tool registry; chịu mọi guard của harness |
 | **Standalone server** | Stdio (stdin/stdout) | `packages/mcp-server/` (`bin: lumibase-mcp`) | Tích hợp editor cục bộ (Claude Code, Cursor, Windsurf); bộ tool CRUD cố định |
 
 ## 1. HTTP MCP endpoint — `POST /api/v1/mcp`
 
 Nguồn: [`apps/cms/src/routes/mcp.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/routes/mcp.ts), [`apps/cms/src/services/mcp-service.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/services/mcp-service.ts).
 
-- **Transport:** Streamable HTTP — JSON-RPC 2.0 một request/một response. `GET /api/v1/mcp` trả `405 METHOD_NOT_ALLOWED` (không có server-initiated stream/SSE); client fallback plain request/response theo spec MCP.
+- **Transport:** Streamable HTTP — JSON-RPC 2.0 một request/một response trên `POST`. `GET` mở luồng sự kiện do server khởi tạo được mô tả ngay dưới đây; client không mở nó chỉ mất các notification.
+- **Luồng sự kiện (#347):** `GET /api/v1/mcp` (và `GET /api/v1/mcp/sites/<siteId>`) với `Accept: text/event-stream` mở nửa SSE do server khởi tạo của Streamable HTTP, sau cùng chuỗi auth và cùng flag `contentOs.mcp` như `POST`. Nó mang hai notification:
+  - `notifications/tools/list_changed` khi tool registry của site thay đổi — một override trong `agentTools` được bật, tắt hoặc sửa, một tool của extension được thêm hoặc gỡ. Vì vậy `initialize` báo `tools: { listChanged: true }` trên plane site.
+  - `notifications/progress` cho một run sống lâu hơn lời gọi `tools/call` của nó. Gửi `_meta.progressToken` kèm lời gọi; khi kết quả là `pending_approval` (hoặc run vẫn đang chạy vì lý do khác), mọi lần đổi trạng thái sau đó của run — được duyệt và chạy, `succeeded`, `failed`, `cancelled` — đến kèm token đó, `message` là trạng thái và `_meta["lumibase/run"] = { runId, status, finishedAt? }`. `progress` là số mili giây từ lúc run bắt đầu đến lần đổi trạng thái, nên luôn tăng; trạng thái kết thúc còn mang `total` bằng `progress`. Chỉ principal đã thực hiện lời gọi nhận được nó. Token và khoá của principal đó được lưu trên run (`metrics.mcp` của `agentRuns`).
+
+  **Câu chuyện Workers — luồng theo từng request đọc trạng thái trong database, không dùng realtime hub.** Mỗi luồng đang mở đọc lại fingerprint của registry và các run đã thay đổi của người gọi mỗi 5 giây rồi phát những gì đã đổi (`apps/cms/src/services/mcp-stream.ts`). Cách này được chọn thay cho Durable Object `SiteRoom` vì đẩy từ hub cần một cài đặt SSE thứ hai cho mỗi runtime, cần fan-out đa node trên Docker (hub in-process chưa có, nên luồng ở node này sẽ bỏ lỡ thay đổi đi qua node khác) và cần một event log riêng cho MCP để phát lại. Đọc trạng thái thì chạy như nhau trên Workers và trên bao nhiêu node Docker cũng được, thấy thay đổi đến từ bất kỳ đường nào, và không thêm bảng nào.
+
+  **Nối lại.** Mọi sự kiện có `id`, và lúc yên lặng luồng gửi một comment kèm dòng `id` trần; id chính là con trỏ mà luồng đã tới (fingerprint của registry + mốc cao nhất của run). Kết nối lại với `Last-Event-ID` sẽ tiếp tục từ đó: thay đổi registry hay lần đổi trạng thái run xảy ra lúc mất kết nối được báo khi nối lại. Các trạng thái trung gian không được phát lại — hai lần đổi registry báo một lần, một run báo trạng thái hiện tại — và không mất gì, vì cả hai notification đều có nghĩa "hãy đọc lại". Id bị thiếu, sai định dạng, ở tương lai hoặc cũ hơn 24 giờ sẽ bắt đầu một luồng mới. Id là đầu vào không tin cậy: nó chỉ chọn notification nào của chính người gọi được gửi lại.
+
+  **Giới hạn.** Độ trễ là chu kỳ poll 5 giây. Luồng tự đóng sau 5 phút và client nối lại bằng `Last-Event-ID` (`retry:` cho biết khi nào); đó cũng là thời gian dài nhất một luồng còn sống sau khi token bị thu hồi. Mỗi luồng đang mở tốn hai lượt đọc nhỏ mỗi chu kỳ. Mỗi lần poll gửi tối đa 100 lần đổi trạng thái run. Thay đổi nội dung không được đẩy (dùng `cdc_events_read`), prompts và resources không thông báo thay đổi, và không request nào được gửi tới client. Thiếu `Accept: text/event-stream` thì trả `406 NOT_ACCEPTABLE`; organization key nhận `405 METHOD_NOT_ALLOWED` (plane organization không có luồng và giữ `listChanged: false`). Server stdio không dùng luồng này.
 - **Protocol versions:** `2025-06-18` (default) và `2025-03-26`. `serverInfo = { name: 'lumibase-mcp', version: '1.0.0' }`.
 - **Auth → capability:** Bearer token; capability set được **resolve từ RBAC bundle sống** của token (#472), không phải từ `auth.roles`. ⇒ một MCP client **không bao giờ làm được nhiều hơn** cùng token đó qua REST — và cũng không ít hơn, điều mà cách đọc `auth.roles` cũ làm sai (role id không bao giờ khớp `items:write`). Xem [`governed-tool-contract.md`](governed-tool-contract.md) mục 4.
 - **OAuth 2.1 (#346):** endpoint còn là một OAuth protected resource cho MCP client được host. `401` mang `WWW-Authenticate: Bearer resource_metadata=…`; `/.well-known/oauth-protected-resource[/api/v1/mcp[/sites/<siteId>]]` (RFC 9728) liệt kê các trusted external issuer có `audience` chứa resource URI. Trên endpoint MCP, token external-issuer phải có resource URI trong `aud`; scope (`mcp:read`/`mcp:write`/`mcp:delete`/`mcp:admin`) chỉ thu hẹp capability set, và backstop `CONTROL_PLANE_FORBIDDEN` giữ nguyên. Endpoint theo site `POST /api/v1/mcp/sites/<siteId>` dành cho client không gửi được `X-Lumi-Site`. Xem [`../agent-setup/oauth-connector.md`](../agent-setup/oauth-connector.md).
 - **Feature gate:** cờ per-site `contentOs.mcp` (mặc định **off**). Tắt → `404 MCP_DISABLED`. (`feature-flags.ts`).
 - **Methods (JSON-RPC):**
-  - `initialize` — thương lượng protocol version, trả `capabilities: { tools: { listChanged: false }, prompts: { listChanged: false }, resources: { listChanged: false } }` (plane organization không có `prompts` lẫn `resources`).
+  - `initialize` — thương lượng protocol version, trả `capabilities: { tools: { listChanged: true }, prompts: { listChanged: false }, resources: { listChanged: false } }` (plane organization không có `prompts` lẫn `resources`, và `tools.listChanged` của nó vẫn là `false`).
   - `ping`.
   - `tools/list` — liệt kê tool **đang enabled** từ `ToolRegistryService`; inputSchema suy ra từ schema canonical trong `@lumibase/contracts` (chỉ skill chưa có schema mới rơi về `{ type: 'object' }`). Mỗi tool còn có `title` (tên dễ đọc) và `annotations` (`readOnlyHint`, `destructiveHint`) suy từ registry (`toolAnnotations` trong `apps/cms/src/services/mcp-service.ts`): read-only chỉ khi tool `safe` và mọi capability đều là `:read`; destructive khi `riskPolicy` là `dangerous`. Đây chỉ là gợi ý cho client (#346), không phải đầu vào phân quyền.
   - `tools/call` — chạy qua `AISecureHarness.execute(skillName, args, capabilities, contextMessage)`. Kết quả bọc `{ content, structuredContent, isError }`.
@@ -131,7 +140,7 @@ Không phải bỏ sót — mỗi mục có lý do:
 
 | Bề mặt | Vì sao loại trừ |
 |---|---|
-| `/realtime` (SSE/WS) | MCP là request/response; không streaming. Agent dùng `cdc_events_read` để poll. |
+| `/realtime` (SSE/WS) | Luồng sự kiện MCP chỉ mang thay đổi danh sách tool và tiến độ run, không bao giờ mang sự kiện nội dung. Agent dùng `cdc_events_read` để poll. |
 | Signed media delivery URL | URL đã ký dựng ở edge bằng server secret; không có REST endpoint trả URL. `/files/presigned-url` chỉ cho upload. |
 | Binary `/files`, `/uploads` | Up/download nhị phân stream ở edge — không hợp text tool. |
 | Trigger deploy | Side-effect ra host ngoài → **dangerous**, chỉ ở governed skill `triggerDeployment` (HITL). Stdio chỉ có phần đọc. |
@@ -160,7 +169,7 @@ Versioning **không** nằm ở stdio server. Nó được phơi bày dưới d�
 
 - **MCP parity (Property 14):** quyết định `tools/call` khớp **byte-for-byte** với quyết định harness trực tiếp. Test: [`apps/cms/src/services/__tests__/mcp-parity.property.test.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/services/__tests__/mcp-parity.property.test.ts).
 - **Resource parity (#344):** `resources/read` trên URI `lumibase://` trả đúng data của quyết định harness trực tiếp cho skill đọc được ánh xạ, với tập capability của caller được truyền nguyên vẹn; cùng property test đó bao phủ điều này, và [`apps/cms/src/routes/__tests__/mcp-resources.db.integration.test.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/routes/__tests__/mcp-resources.db.integration.test.ts) so một lượt đọc resource với `tools/call` tương đương trên PostgreSQL. Server stdio không phục vụ resource.
-- **Không có bảng `mcp_servers`/`mcp_sessions` riêng** — MCP tái dùng hạ tầng agent (approvals, tool calls, permissions). Đây là quyết định kiến trúc cố ý (zero MCP-specific state).
+- **Không có bảng `mcp_servers`/`mcp_sessions` riêng** — MCP tái dùng hạ tầng agent (approvals, tool calls, permissions). Đây là quyết định kiến trúc cố ý (zero MCP-specific state). Luồng sự kiện giữ nguyên điều đó: sự kiện của nó được suy ra từ tool registry và `agentRuns`, và thứ duy nhất nó lưu là progress token trên chính run mà token thuộc về.
 - **SDK không có MCP client** — MCP không phải mối quan tâm client của SDK REST.
 - **Permission floor:** capability = RBAC bundle của token (một mô hình dùng chung với REST). Mọi mở rộng MCP phải tôn trọng sàn này.
 - **Governed tool contract:** schema, validate, gate write, decision shape và tập tool stdio được governance kiểm soát — tất cả nằm ở [`governed-tool-contract.md`](governed-tool-contract.md).
@@ -180,6 +189,7 @@ Versioning **không** nằm ở stdio server. Nó được phơi bày dưới d�
 | HTTP endpoint + gating | `apps/cms/src/routes/mcp.ts` |
 | JSON-RPC adapter + protocol versions | `apps/cms/src/services/mcp-service.ts` |
 | URI resource `lumibase://` → skill đọc | `apps/cms/src/services/mcp-resources.ts` |
+| Luồng sự kiện: con trỏ, fingerprint, tiến độ run | `apps/cms/src/services/mcp-stream.ts` |
 | Tool registry + risk/rate policy | `apps/cms/src/services/tool-registry-service.ts` |
 | Bảng agent (tools/calls/approvals) | `packages/database/src/schema/ai.ts` |
 | Standalone server + các tool | `packages/mcp-server/src/` |

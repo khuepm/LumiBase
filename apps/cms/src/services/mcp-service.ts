@@ -254,7 +254,14 @@ function rpcError(
 }
 
 export class McpService {
-  constructor(private readonly port: McpHarnessPort, private readonly context: { organizationId?: string } = {}) {}
+  constructor(
+    private readonly port: McpHarnessPort,
+    /**
+     * `stream`: the endpoint offers the SSE stream (`GET`), so a change to the
+     * tool list is announced with `notifications/tools/list_changed` (#347).
+     */
+    private readonly context: { organizationId?: string; stream?: boolean } = {},
+  ) {}
 
   /**
    * Handles one Streamable-HTTP POST body. Returns `null` for notifications
@@ -302,7 +309,7 @@ export class McpService {
         return {
           protocolVersion,
           capabilities: {
-            tools: { listChanged: false },
+            tools: { listChanged: this.context.stream === true },
             ...(this.port.listPrompts ? { prompts: { listChanged: false } } : {}),
             ...(this.port.listResources ? { resources: { listChanged: false } } : {}),
           },

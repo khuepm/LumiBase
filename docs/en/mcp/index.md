@@ -1,11 +1,11 @@
 ---
-version: 25
-lastUpdated: 2026-12-17T11:54:15.142Z
+version: 26
+lastUpdated: 2026-12-17T12:08:24.990Z
 sourceLang: en
-codeVerified: 2026-12-17T11:54:15.142Z
-codeVerifiedHash: 64ecb6d6bc4377c8
-codeVerifiedClaims: 48
-contentHash: 64ecb6d6bc4377c8
+codeVerified: 2026-12-17T12:08:24.990Z
+codeVerifiedHash: d5a7098cfae7cf63
+codeVerifiedClaims: 50
+contentHash: d5a7098cfae7cf63
 ---
 
 # Model Context Protocol (MCP) — LumiBase
@@ -18,20 +18,29 @@ LumiBase exposes **two MCP surfaces**. Governed site tools use the same site har
 
 | Surface | Transport | Location | Used for |
 |---|---|---|---|
-| **HTTP endpoint** | Streamable HTTP (JSON-RPC 2.0, POST/response, no SSE) | `POST /api/v1/mcp` (`apps/cms/src/routes/mcp.ts`) | Remote MCP clients; dynamic tools from the tool registry; subject to every harness guard |
+| **HTTP endpoint** | Streamable HTTP (JSON-RPC 2.0 over POST, plus an SSE event stream on GET) | `POST /api/v1/mcp`, `GET /api/v1/mcp` (`apps/cms/src/routes/mcp.ts`) | Remote MCP clients; dynamic tools from the tool registry; subject to every harness guard |
 | **Standalone server** | Stdio (stdin/stdout) | `packages/mcp-server/` (`bin: lumibase-mcp`) | Local editor integration (Claude Code, Cursor, Windsurf); a fixed set of CRUD tools |
 
 ## 1. The HTTP MCP endpoint — `POST /api/v1/mcp`
 
 Source: [`apps/cms/src/routes/mcp.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/routes/mcp.ts), [`apps/cms/src/services/mcp-service.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/services/mcp-service.ts).
 
-- **Transport:** Streamable HTTP — JSON-RPC 2.0, one request/one response. `GET /api/v1/mcp` returns `405 METHOD_NOT_ALLOWED` (there is no server-initiated stream/SSE); clients fall back to plain request/response per the MCP spec.
+- **Transport:** Streamable HTTP — JSON-RPC 2.0, one request/one response on `POST`. `GET` opens the server-initiated event stream described next; a client that does not open it loses nothing but the notifications.
+- **Event stream (#347):** `GET /api/v1/mcp` (and `GET /api/v1/mcp/sites/<siteId>`) with `Accept: text/event-stream` opens the server-initiated SSE half of Streamable HTTP, behind the same auth chain and the same `contentOs.mcp` flag as `POST`. It carries two notifications:
+  - `notifications/tools/list_changed` when the site's tool registry changes — an `agentTools` override enabled, disabled or edited, an extension tool added or removed. `initialize` therefore reports `tools: { listChanged: true }` on the site plane.
+  - `notifications/progress` for a run that outlives its `tools/call`. Send `_meta.progressToken` with the call; when the result is `pending_approval` (or the run is otherwise still in flight), every later status transition of that run — approved and running, `succeeded`, `failed`, `cancelled` — arrives with that token, `message` set to the status and `_meta["lumibase/run"] = { runId, status, finishedAt? }`. `progress` is the milliseconds from the run's start to the transition, so it always increases; a terminal status also carries `total` equal to `progress`. Only the principal that made the call receives it. The token and that principal's key are stored on the run (`metrics.mcp` of `agentRuns`).
+
+  **The Workers story — a per-request stream over database state, not the realtime hub.** Each open stream re-reads the registry fingerprint and the caller's changed runs every 5 seconds and emits what moved (`apps/cms/src/services/mcp-stream.ts`). It was chosen over the `SiteRoom` Durable Object because a push from the hub needs a second SSE implementation per runtime, multi-node fan-out on Docker (the in-process hub does not have it, so a stream on one node would miss a change made through another) and an MCP-specific event log to replay from. Reading state runs the same on Workers and on any number of Docker nodes, sees a change made by any path, and adds no table.
+
+  **Resumption.** Every event has an `id`, and quiet periods send a comment with a bare `id` line; the id is the cursor the stream reached (registry fingerprint + run high-water mark). A reconnect with `Last-Event-ID` continues from it: a registry change or run transition that happened while disconnected is reported on reconnect. Intermediate states are not replayed — two registry changes report once, a run reports its current status — which loses nothing, since both notifications mean "re-read". An id that is missing, malformed, in the future or more than 24 hours old starts a fresh stream. The id is untrusted input: it only selects which of the caller's own notifications are re-sent.
+
+  **Limits.** Latency is the 5-second poll interval. A stream closes itself after 5 minutes and the client reconnects with `Last-Event-ID` (`retry:` tells it when); that is also the longest a stream outlives a revoked token. Each open stream costs two small reads per interval. At most 100 run transitions are sent per poll. Content changes are not pushed (use `cdc_events_read`), prompts and resources do not announce changes, and no request is ever sent to the client. Without `Accept: text/event-stream` the answer is `406 NOT_ACCEPTABLE`; an organization key gets `405 METHOD_NOT_ALLOWED` (the organization plane has no stream and keeps `listChanged: false`). The stdio server does not consume the stream.
 - **Protocol versions:** `2025-06-18` (default) and `2025-03-26`. `serverInfo = { name: 'lumibase-mcp', version: '1.0.0' }`.
 - **Auth → capability:** Bearer token; the capability set is **resolved from the token's live RBAC bundle** (#472), not from `auth.roles`. ⇒ an MCP client can **never do more** than that same token can through REST — and never less either, which is what reading `auth.roles` got wrong (a role id can never match `items:write`). See [`governed-tool-contract.md`](governed-tool-contract.md) section 4.
 - **OAuth 2.1 (#346):** the endpoint is also an OAuth protected resource for hosted MCP clients. A `401` carries `WWW-Authenticate: Bearer resource_metadata=…`; `/.well-known/oauth-protected-resource[/api/v1/mcp[/sites/<siteId>]]` (RFC 9728) lists the trusted external issuers whose `audience` contains the resource URI. On the MCP endpoint an external-issuer token must carry the resource URI in `aud`; scopes (`mcp:read`/`mcp:write`/`mcp:delete`/`mcp:admin`) only narrow the capability set, and the `CONTROL_PLANE_FORBIDDEN` backstop is unchanged. The site-addressed endpoint `POST /api/v1/mcp/sites/<siteId>` is for clients that cannot send `X-Lumi-Site`. See [`../agent-setup/oauth-connector.md`](../agent-setup/oauth-connector.md).
 - **Feature gate:** the per-site `contentOs.mcp` flag (default **off**). Off → `404 MCP_DISABLED`. (`feature-flags.ts`).
 - **Methods (JSON-RPC):**
-  - `initialize` — negotiates the protocol version, returns `capabilities: { tools: { listChanged: false }, prompts: { listChanged: false }, resources: { listChanged: false } }` (the organization plane has neither `prompts` nor `resources`).
+  - `initialize` — negotiates the protocol version, returns `capabilities: { tools: { listChanged: true }, prompts: { listChanged: false }, resources: { listChanged: false } }` (the organization plane has neither `prompts` nor `resources`, and its `tools.listChanged` stays `false`).
   - `ping`.
   - `tools/list` — lists the **currently enabled** tools from `ToolRegistryService`; the inputSchema is derived from the canonical schemas in `@lumibase/contracts` (only a skill with no schema still falls back to `{ type: 'object' }`). Each tool also carries a `title` (human-readable name) and `annotations` (`readOnlyHint`, `destructiveHint`) derived from the registry (`toolAnnotations` in `apps/cms/src/services/mcp-service.ts`): read-only only when the tool is `safe` and every capability is `:read`; destructive when its `riskPolicy` is `dangerous`. These are client hints (#346), never an authorization input.
   - `tools/call` — runs through `AISecureHarness.execute(skillName, args, capabilities, contextMessage)`. The result is wrapped as `{ content, structuredContent, isError }`.
@@ -128,7 +137,7 @@ These are not oversights — each has a reason:
 
 | Surface | Why it is excluded |
 |---|---|
-| `/realtime` (SSE/WS) | MCP is request/response; no streaming. Agents use `cdc_events_read` to poll. |
+| `/realtime` (SSE/WS) | The MCP event stream carries tool-list changes and run progress only, never content events. Agents use `cdc_events_read` to poll. |
 | Signed media delivery URLs | Signed URLs are built at the edge with a server secret; no REST endpoint returns one. `/files/presigned-url` is upload-only. |
 | Binary `/files`, `/uploads` | Binary up/download streams at the edge — a poor fit for a text tool. |
 | Triggering a deploy | A side effect on an external host → **dangerous**; only in the governed `triggerDeployment` skill (HITL). Stdio carries the read side only. |
@@ -157,7 +166,7 @@ Versioning is **not** in the stdio server. It is exposed as **governed skills** 
 
 - **MCP parity (Property 14):** a `tools/call` decision matches a direct harness decision **byte for byte**. Test: [`apps/cms/src/services/__tests__/mcp-parity.property.test.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/services/__tests__/mcp-parity.property.test.ts).
 - **Resource parity (#344):** `resources/read` on a `lumibase://` URI returns exactly the data of the direct harness decision for the mapped read skill, with the caller's capability set passed through unchanged; the same property test covers it, and [`apps/cms/src/routes/__tests__/mcp-resources.db.integration.test.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/routes/__tests__/mcp-resources.db.integration.test.ts) compares a resource read with the equivalent `tools/call` on PostgreSQL. The stdio server does not serve resources.
-- **No separate `mcp_servers`/`mcp_sessions` tables** — MCP reuses the agent infrastructure (approvals, tool calls, permissions). This is a deliberate architectural decision (zero MCP-specific state).
+- **No separate `mcp_servers`/`mcp_sessions` tables** — MCP reuses the agent infrastructure (approvals, tool calls, permissions). This is a deliberate architectural decision (zero MCP-specific state). The event stream keeps it: its events are derived from the tool registry and `agentRuns`, and the only thing it stores is the progress token on the run it belongs to.
 - **The SDK has no MCP client** — MCP is not a concern of the REST SDK's clients.
 - **Permission floor:** capability = the token's RBAC bundle (one model shared with REST). Every MCP extension must respect this floor.
 - **Governed tool contract:** schemas, validation, the write gate, the decision shape, and which stdio tools are governed all live in [`governed-tool-contract.md`](governed-tool-contract.md).
@@ -177,6 +186,7 @@ Versioning is **not** in the stdio server. It is exposed as **governed skills** 
 | HTTP endpoint + gating | `apps/cms/src/routes/mcp.ts` |
 | JSON-RPC adapter + protocol versions | `apps/cms/src/services/mcp-service.ts` |
 | `lumibase://` resource URIs → read skills | `apps/cms/src/services/mcp-resources.ts` |
+| Event stream: cursor, fingerprint, run progress | `apps/cms/src/services/mcp-stream.ts` |
 | Tool registry + risk/rate policy | `apps/cms/src/services/tool-registry-service.ts` |
 | Agent tables (tools/calls/approvals) | `packages/database/src/schema/ai.ts` |
 | Standalone server + its tools | `packages/mcp-server/src/` |

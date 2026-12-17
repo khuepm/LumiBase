@@ -1,0 +1,359 @@
+import { agentRuns, type Database } from '@lumibase/database';
+import { and, asc, eq, sql } from 'drizzle-orm';
+import { canonicalize } from './constitution-service';
+
+/**
+ * Server-initiated half of the MCP Streamable HTTP transport (#347): the SSE
+ * stream behind `GET /api/v1/mcp`.
+ *
+ * ── The Workers story: a per-request stream over database state ─────────────
+ * The stream is NOT backed by the realtime hub (SiteRoom Durable Object /
+ * in-process Node hub). Each open stream re-reads two pieces of tenant state
+ * every {@link MCP_STREAM_POLL_MS} and emits a notification when they moved:
+ *
+ *   • the site's tool registry fingerprint → `notifications/tools/list_changed`
+ *   • `agent_runs` of this caller that changed  → `notifications/progress`
+ *
+ * Why not the hub: a push from the hub needs (a) a second SSE implementation
+ * per runtime, (b) multi-node fan-out on Docker, which the in-process hub does
+ * not have yet — a stream on node B would silently miss a change made through
+ * node A — and (c) an MCP-specific event log to replay from for
+ * `Last-Event-ID`. Reading state has none of these needs: it runs the same on
+ * Workers and on any number of Docker nodes, it sees changes made by any path
+ * (another node, a migration, a direct row edit), and it keeps the "no
+ * MCP-specific tables" invariant.
+ *
+ * ── Resumption ──────────────────────────────────────────────────────────────
+ * Because events are derived from state, the event id is simply the cursor the
+ * stream had reached: the registry fingerprint it last reported and the
+ * `updated_at` high-water mark of the runs it has reported. `Last-Event-ID`
+ * hands that cursor back and the stream continues from it — a registry change
+ * or a run transition that happened while the client was away is reported on
+ * reconnect. What is NOT replayed: intermediate states. A registry that
+ * changed twice reports once; a run that moved twice reports its current
+ * status. Both notifications mean "re-read", so nothing is lost by that.
+ *
+ * ── Limits ──────────────────────────────────────────────────────────────────
+ *   • Latency is the poll interval (5 s), not push.
+ *   • A stream closes itself after {@link MCP_STREAM_MAX_MS} (5 min); the
+ *     client reconnects with `Last-Event-ID`. This bounds how long a revoked
+ *     token keeps a stream and how much one Workers request can cost.
+ *   • Each open stream costs two small queries per interval.
+ *   • The cursor is client-supplied and untrusted: it only selects which of the
+ *     caller's own notifications are re-sent; authorization is re-derived from
+ *     the token on every connection.
+ */
+
+export const MCP_STREAM_POLL_MS = 5_000;
+export const MCP_STREAM_MAX_MS = 5 * 60_000;
+/** A cursor older than this is treated as "now": no flood from an ancient id. */
+export const MCP_STREAM_MAX_LOOKBACK_MS = 24 * 60 * 60_000;
+/** Most run transitions reported by one poll. */
+export const MCP_STREAM_RUN_BATCH = 100;
+
+const TERMINAL_RUN_STATUSES = new Set(['succeeded', 'failed', 'cancelled']);
+
+// ── Cursor (the SSE event id) ────────────────────────────────────────────────
+
+export interface McpStreamCursor {
+  /** Registry fingerprint last reported; `null` before the first read. */
+  tools: string | null;
+  /** High-water mark (epoch ms) of reported run changes. */
+  runs: number;
+}
+
+const CURSOR = /^1-([0-9a-f]{16})-(\d{1,15})$/;
+
+export function encodeCursor(cursor: McpStreamCursor & { tools: string }): string {
+  return `1-${cursor.tools}-${cursor.runs}`;
+}
+
+/** `null` for anything that is not a cursor this server issued the shape of. */
+export function decodeCursor(raw: string | null | undefined): (McpStreamCursor & { tools: string }) | null {
+  const match = typeof raw === 'string' ? CURSOR.exec(raw.trim()) : null;
+  if (!match) return null;
+  const runs = Number(match[2]);
+  return Number.isSafeInteger(runs) ? { tools: match[1]!, runs } : null;
+}
+
+// ── Registry fingerprint ─────────────────────────────────────────────────────
+
+/** The fields of a tool whose change a client should re-list for. */
+export interface FingerprintedTool {
+  name: string;
+  description: string;
+  enabled: boolean;
+  inputSchema?: Record<string, unknown>;
+  riskPolicy?: { level: string };
+}
+
+/** Order-independent 64-bit fingerprint of a tool registry's visible state. */
+export async function toolRegistryFingerprint(tools: readonly FingerprintedTool[]): Promise<string> {
+  const state = [...tools]
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    .map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      enabled: tool.enabled,
+      inputSchema: tool.inputSchema ?? {},
+      risk: tool.riskPolicy?.level ?? 'safe',
+    }));
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonicalize(state)));
+  return [...new Uint8Array(digest).slice(0, 8)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// ── Run progress ─────────────────────────────────────────────────────────────
+
+/** What a `tools/call` records on its run so the stream can report it (#347). */
+export interface McpRunWatch {
+  /** The client's `_meta.progressToken`, echoed on every progress notification. */
+  progressToken: string | number;
+  /** Stable key of the principal that made the call; see {@link mcpPrincipalKey}. */
+  principal: string;
+}
+
+/** `user:<id>` / `api_key:<id>`; `null` for a principal with no stable identity. */
+export function mcpPrincipalKey(
+  ref: { type: 'user'; userId: string } | { type: 'api_key'; apiKeyId: string } | { type: string } | null,
+): string | null {
+  if (!ref) return null;
+  if (ref.type === 'user' && 'userId' in ref) return `user:${ref.userId}`;
+  if (ref.type === 'api_key' && 'apiKeyId' in ref) return `api_key:${ref.apiKeyId}`;
+  return null;
+}
+
+/** A client `_meta.progressToken` worth storing: a short string or a safe integer. */
+export function parseProgressToken(body: unknown): string | number | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const request = body as { method?: unknown; params?: { _meta?: { progressToken?: unknown } } };
+  if (request.method !== 'tools/call') return null;
+  const token = request.params?._meta?.progressToken;
+  if (typeof token === 'string') return token.length > 0 && token.length <= 200 ? token : null;
+  return typeof token === 'number' && Number.isSafeInteger(token) ? token : null;
+}
+
+export interface RunChange {
+  runId: string;
+  status: string;
+  progressToken: string | number;
+  startedAt: Date;
+  updatedAt: Date;
+  finishedAt: Date | null;
+}
+
+/**
+ * Runs this principal started through `tools/call` with a progress token that
+ * changed after `sinceMs`, oldest change first. Compared at millisecond
+ * precision because the cursor travels as epoch ms: a microsecond tail on
+ * `updated_at` must not make a reported run look new forever.
+ */
+export async function runChangesSince(
+  db: Database,
+  siteId: string,
+  principal: string,
+  sinceMs: number,
+): Promise<RunChange[]> {
+  const rows = await db
+    .select({
+      id: agentRuns.id,
+      status: agentRuns.status,
+      metrics: agentRuns.metrics,
+      startedAt: agentRuns.startedAt,
+      updatedAt: agentRuns.updatedAt,
+      finishedAt: agentRuns.finishedAt,
+    })
+    .from(agentRuns)
+    .where(
+      and(
+        eq(agentRuns.siteId, siteId),
+        sql`${agentRuns.metrics} -> 'mcp' ->> 'principal' = ${principal}`,
+        sql`date_trunc('milliseconds', ${agentRuns.updatedAt}) > ${new Date(sinceMs).toISOString()}::timestamp`,
+      ),
+    )
+    .orderBy(asc(agentRuns.updatedAt))
+    .limit(MCP_STREAM_RUN_BATCH);
+  const changes: RunChange[] = [];
+  for (const row of rows) {
+    const token = (row.metrics as { mcp?: { progressToken?: unknown } } | null)?.mcp?.progressToken;
+    if (typeof token !== 'string' && typeof token !== 'number') continue;
+    changes.push({
+      runId: row.id,
+      status: row.status,
+      progressToken: token,
+      startedAt: row.startedAt,
+      updatedAt: row.updatedAt,
+      finishedAt: row.finishedAt,
+    });
+  }
+  return changes;
+}
+
+// ── Poll step (pure over its source) ─────────────────────────────────────────
+
+export interface McpStreamSource {
+  toolsFingerprint(): Promise<string>;
+  runChanges(sinceMs: number): Promise<RunChange[]>;
+}
+
+export interface McpNotification {
+  jsonrpc: '2.0';
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+export interface McpStreamEvent {
+  /** The cursor after this event — what `Last-Event-ID` will carry. */
+  id: string;
+  message: McpNotification;
+}
+
+function progressNotification(change: RunChange): McpNotification {
+  // MCP requires `progress` to increase with every notification of a token:
+  // milliseconds from the run's start to this change does, and needs no counter.
+  const progress = Math.max(0, change.updatedAt.getTime() - change.startedAt.getTime());
+  const terminal = TERMINAL_RUN_STATUSES.has(change.status);
+  return {
+    jsonrpc: '2.0',
+    method: 'notifications/progress',
+    params: {
+      progressToken: change.progressToken,
+      progress,
+      // `progress === total` is how a client reads "finished".
+      ...(terminal ? { total: progress } : {}),
+      message: change.status,
+      _meta: {
+        'lumibase/run': {
+          runId: change.runId,
+          status: change.status,
+          ...(change.finishedAt ? { finishedAt: change.finishedAt.toISOString() } : {}),
+        },
+      },
+    },
+  };
+}
+
+/**
+ * One poll: what to send for the state as it is now, and the cursor after it.
+ * A `cursor.tools` of `null` is a fresh stream — the current fingerprint
+ * becomes the baseline and is not reported as a change.
+ */
+export async function pollMcpStream(
+  source: McpStreamSource,
+  cursor: McpStreamCursor,
+): Promise<{ events: McpStreamEvent[]; cursor: McpStreamCursor & { tools: string } }> {
+  const events: McpStreamEvent[] = [];
+  const fingerprint = await source.toolsFingerprint();
+  const next = { tools: cursor.tools ?? fingerprint, runs: cursor.runs };
+  if (next.tools !== fingerprint) {
+    next.tools = fingerprint;
+    events.push({ id: encodeCursor(next), message: { jsonrpc: '2.0', method: 'notifications/tools/list_changed' } });
+  }
+  for (const change of await source.runChanges(cursor.runs)) {
+    next.runs = Math.max(next.runs, change.updatedAt.getTime());
+    events.push({ id: encodeCursor(next), message: progressNotification(change) });
+  }
+  return { events, cursor: next };
+}
+
+// ── SSE framing and the stream itself ────────────────────────────────────────
+
+const encoder = new TextEncoder();
+
+export function sseEvent(event: McpStreamEvent): Uint8Array {
+  return encoder.encode(`event: message\nid: ${event.id}\ndata: ${JSON.stringify(event.message)}\n\n`);
+}
+
+/**
+ * A comment keeps intermediaries from timing the connection out; the bare
+ * `id` line moves the client's last-event-id forward without dispatching an
+ * event, so a reconnect after a quiet period still resumes from here.
+ */
+export function sseHeartbeat(cursor: McpStreamCursor & { tools: string }): Uint8Array {
+  return encoder.encode(`: keep-alive\nid: ${encodeCursor(cursor)}\n\n`);
+}
+
+export interface McpStreamOptions {
+  source: McpStreamSource;
+  /** Raw `Last-Event-ID` header, if any. */
+  lastEventId?: string | null;
+  /** Aborts when the client disconnects. */
+  signal?: AbortSignal;
+  pollMs?: number;
+  maxMs?: number;
+  now?: () => number;
+  /** Resolves after `ms`, or early when `signal` aborts. Injected by tests. */
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+}
+
+function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    }
+    signal.addEventListener('abort', done, { once: true });
+  });
+}
+
+/** The cursor a connection starts from: the client's, if it is usable. */
+export function initialCursor(lastEventId: string | null | undefined, now: number): McpStreamCursor {
+  const resumed = decodeCursor(lastEventId);
+  if (!resumed || resumed.runs > now || now - resumed.runs > MCP_STREAM_MAX_LOOKBACK_MS) {
+    return { tools: null, runs: now };
+  }
+  return resumed;
+}
+
+const timing = { pollMs: MCP_STREAM_POLL_MS, maxMs: MCP_STREAM_MAX_MS };
+
+/** Test seam: shorten (or, with no argument, restore) the stream's timing. */
+export function __setMcpStreamTimingForTests(next?: { pollMs?: number; maxMs?: number }): void {
+  timing.pollMs = next?.pollMs ?? MCP_STREAM_POLL_MS;
+  timing.maxMs = next?.maxMs ?? MCP_STREAM_MAX_MS;
+}
+
+export function createMcpEventStream(options: McpStreamOptions): ReadableStream<Uint8Array> {
+  const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? defaultSleep;
+  const pollMs = options.pollMs ?? timing.pollMs;
+  const maxMs = options.maxMs ?? timing.maxMs;
+  const stop = new AbortController();
+  options.signal?.addEventListener('abort', () => stop.abort(), { once: true });
+  if (options.signal?.aborted) stop.abort();
+
+  return new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const startedAt = now();
+      let cursor = initialCursor(options.lastEventId, startedAt);
+      // Tell the client how long to wait before reconnecting after we close.
+      controller.enqueue(encoder.encode(`retry: ${pollMs}\n\n`));
+      try {
+        while (!stop.signal.aborted) {
+          const polled = await pollMcpStream(options.source, cursor);
+          if (stop.signal.aborted) break;
+          cursor = polled.cursor;
+          for (const event of polled.events) controller.enqueue(sseEvent(event));
+          if (polled.events.length === 0) controller.enqueue(sseHeartbeat(polled.cursor));
+          if (now() - startedAt >= maxMs) break;
+          await sleep(pollMs, stop.signal);
+        }
+      } catch (err) {
+        // A failed read ends this stream; the client reconnects from its cursor.
+        console.error('[mcp] event stream ended on error', err instanceof Error ? err.message : String(err));
+      } finally {
+        stop.abort();
+        try {
+          controller.close();
+        } catch {
+          // Already closed by a client cancel.
+        }
+      }
+    },
+    cancel() {
+      stop.abort();
+    },
+  });
+}

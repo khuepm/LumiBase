@@ -31,8 +31,11 @@ import { loadSiteExtensionMcp, siteExternalToolRegistry } from '../extensions/mc
 import { mcpResourceContext } from '../middleware/mcp-oauth';
 import { backendTemplateToolsFor } from './backend-templates';
 import { BACKEND_TEMPLATE_TOOL_NAMES } from '@lumibase/contracts/backend-templates';
-import { DECISION_CAPABILITY, satisfiesCapability } from '../services/effective-capability-service';
+import { DECISION_CAPABILITY, principalRefFromAuth, satisfiesCapability } from '../services/effective-capability-service';
 import { governedResources, isLumibaseResourceUri, resolveResourceRead } from '../services/mcp-resources';
+import {
+  createMcpEventStream, mcpPrincipalKey, parseProgressToken, toolRegistryFingerprint, runChangesSince,
+} from '../services/mcp-stream';
 import { MCP_SCOPES, bearerChallenge, narrowCapabilitiesByScopes, scopesForCapabilities } from '../services/mcp-oauth';
 
 /**
@@ -196,8 +199,14 @@ async function handleMcp(c: Context<AppEnv>) {
     entries.filter((entry) => satisfiesCapability(capabilities, entry.capability));
   const extensionPrompts = extensionMcp?.prompts ?? [];
   const extensionResources = extensionMcp?.resources ?? [];
+  // A `tools/call` that carries a progress token is recorded on its run with
+  // the caller's identity, so that caller's event stream can report the run's
+  // later transitions (approval, execution, failure) — #347.
+  const progressToken = parseProgressToken(body);
+  const streamPrincipal = mcpPrincipalKey(principalRefFromAuth(auth, siteId));
   const executeGoverned: McpHarnessPort['execute'] = (skillName, args, capabilities, contextMessage) =>
     harness.execute(skillName, args, capabilities, contextMessage, {
+      ...(progressToken !== null && streamPrincipal ? { mcp: { progressToken, principal: streamPrincipal } } : {}),
       // Provenance for anything this call parks (#472), so approving it later
       // re-reads the caller's grant instead of trusting the decider's.
       requestId: c.get('requestId'),
@@ -364,7 +373,9 @@ async function handleMcp(c: Context<AppEnv>) {
     if (scopedOut.length > 0) return insufficientScope(c, scopesForCapabilities(scopedOut));
   }
 
-  const response = await new McpService(port, { organizationId }).handle(body, capabilities);
+  // The SSE stream is offered on the site plane only, so only there is a
+  // tool-list change announced (`tools.listChanged`).
+  const response = await new McpService(port, { organizationId, stream: !orgKey }).handle(body, capabilities);
   if (response === null) {
     // Notification — Streamable HTTP answers 202 Accepted with no body.
     return c.body(null, 202);
@@ -414,12 +425,70 @@ function controlPlaneSkillFromCall(body: unknown): string | null {
   return name.startsWith('delete') ? name : null;
 }
 
-// The optional SSE stream of the Streamable HTTP transport is not offered;
-// clients fall back to plain request/response per the MCP spec.
-const noStream = (c: Context<AppEnv>) =>
-  c.json(
-    { errors: [{ code: 'METHOD_NOT_ALLOWED', message: 'This MCP server does not offer a server-initiated stream; POST JSON-RPC messages instead.' }] },
-    405,
-  );
-mcpRouter.get('/', noStream);
-mcpRouter.get('/sites/:siteId', noStream);
+/**
+ * Server-initiated stream of the Streamable HTTP transport (#347): an SSE
+ * response carrying `notifications/tools/list_changed` and
+ * `notifications/progress`. Same auth chain and the same `contentOs.mcp` gate
+ * as `POST`. Design, resumption and limits: `services/mcp-stream.ts`.
+ *
+ * The organization plane has no stream (its tool list is fixed), so an
+ * organization key keeps the earlier `405`.
+ */
+async function handleMcpStream(c: Context<AppEnv>) {
+  const db = c.get('db');
+  const siteId = c.get('siteId');
+  const auth = c.get('auth');
+  if (!siteId || auth?.apiKey?.scope === 'organization') {
+    return c.json(
+      { errors: [{ code: 'METHOD_NOT_ALLOWED', message: 'The organization plane does not offer a server-initiated stream; POST JSON-RPC messages instead.' }] },
+      405,
+    );
+  }
+  if (!(c.req.header('accept') ?? '').toLowerCase().includes('text/event-stream')) {
+    return c.json(
+      { errors: [{ code: 'NOT_ACCEPTABLE', message: 'GET opens the MCP event stream; send Accept: text/event-stream.' }] },
+      406,
+    );
+  }
+  const flags = await getContentOsFlags(db, siteId);
+  if (!flags.mcp) {
+    return c.json(
+      { errors: [{ code: 'MCP_DISABLED', message: 'Enable the contentOs.mcp flag for this site to use the MCP endpoint.' }] },
+      404,
+    );
+  }
+  // A principal that cannot be resolved (revoked key, removed member) gets no stream.
+  const grant = await resolveRequestCapabilities(c);
+  const principal = mcpPrincipalKey(principalRefFromAuth(auth, siteId));
+  if (!grant.allowed || !principal) {
+    return c.json({ errors: [{ code: 'FORBIDDEN', message: 'This principal cannot open the MCP event stream.' }] }, 403);
+  }
+
+  const dataAccess = itemServiceForRequest(c).extensionDataAccess();
+  const stream = createMcpEventStream({
+    lastEventId: c.req.header('last-event-id') ?? null,
+    signal: c.req.raw.signal,
+    source: {
+      // The registry as `tools/list` builds it: core skills, this site's
+      // `agent_tools` overrides and the tools of its granted extensions. Read
+      // again on every poll, so a change made by any node or path is seen.
+      toolsFingerprint: async () => {
+        const externalTools = await siteExternalToolRegistry({ db, siteId, env: c.env, dataAccess });
+        return toolRegistryFingerprint(await new ToolRegistryService(db, siteId, skillCatalog(externalTools)).listTools());
+      },
+      runChanges: (sinceMs) => runChangesSince(db, siteId, principal, sinceMs),
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      // Ask buffering reverse proxies (nginx) to pass events through as they come.
+      'x-accel-buffering': 'no',
+    },
+  });
+}
+
+mcpRouter.get('/', handleMcpStream);
+mcpRouter.get('/sites/:siteId', handleMcpStream);
