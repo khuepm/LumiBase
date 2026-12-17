@@ -255,7 +255,7 @@ describe('mode required', () => {
     expect(stub.recordLoginSuccess).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: 'email_otp' }), expect.anything());
   });
 
-  it('one second factor per challenge: a wrong code spends it', async () => {
+  it('a wrong code does not spend the challenge; the right one does (#1250, item 10)', async () => {
     const app = buildApp();
     const challengeToken = (await login(app, 'sub@example.test')).body.data!.challengeToken!;
     await post(app, '/api/v1/auth/email-otp/send', { challengeToken });
@@ -263,10 +263,31 @@ describe('mode required', () => {
     const wrong = code === '000000' ? '111111' : '000000';
     const bad = await post(app, '/api/v1/auth/verify-email-otp', { challengeToken, code: wrong });
     expect(bad.status).toBe(401);
+    expect((await bad.json() as LoginBody).errors![0]!.code).toBe('INVALID_CODE');
     expect(stub.events).toContainEqual({ type: 'user.login_failed', userId: 'usr_sub', reason: 'invalid_credentials' });
     const retry = await post(app, '/api/v1/auth/verify-email-otp', { challengeToken, code });
-    expect(retry.status).toBe(401);
-    expect((await retry.json() as LoginBody).errors![0]!.code).toBe('INVALID_TOKEN');
+    expect(retry.status).toBe(200);
+    // Spent by the success: the same challenge opens no second session.
+    await post(app, '/api/v1/auth/email-otp/send', { challengeToken });
+    const { code: again } = stub.sendLoginCodeEmail.mock.calls.at(-1)![0] as { code: string };
+    const replay = await post(app, '/api/v1/auth/verify-email-otp', { challengeToken, code: again });
+    expect(replay.status).toBe(401);
+    expect((await replay.json() as LoginBody).errors![0]!.code).toBe('INVALID_TOKEN');
+  });
+
+  it('the fifth wrong second factor spends the challenge (#1250, item 10)', async () => {
+    mini.seed(userTotpCredentials, [{ userId: 'usr_sub', secretCiphertext: 'x', secretKeyId: 'k', verifiedAt: new Date() }]);
+    const app = buildApp();
+    const challengeToken = (await login(app, 'sub@example.test')).body.data!.challengeToken!;
+    stub.verifyUserTotpCode.mockResolvedValue(false);
+    for (let i = 0; i < 5; i++) {
+      const wrong = await post(app, '/api/v1/auth/verify-totp', { challengeToken, code: '000000' });
+      expect((await wrong.json() as LoginBody).errors![0]!.code).toBe('INVALID_CODE');
+    }
+    stub.verifyUserTotpCode.mockResolvedValue(true);
+    const late = await post(app, '/api/v1/auth/verify-totp', { challengeToken, code: '123456' });
+    expect(late.status).toBe(401);
+    expect((await late.json() as LoginBody).errors![0]!.code).toBe('INVALID_TOKEN');
   });
 
   it('offers the user’s TOTP too, and verify-totp accepts the frontend challenge', async () => {

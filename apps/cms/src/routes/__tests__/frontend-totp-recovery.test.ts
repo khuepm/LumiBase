@@ -22,6 +22,7 @@ import { createMiniDb, type MiniDb } from '../../test-utils/mini-drizzle-db';
 import { hashPassword } from '../../services/auth/password';
 import { base32Decode, currentTotpStep } from '../../services/auth/totp';
 import { TOKEN_AUDIENCE } from '../../services/auth/token-audience';
+import { MFA_CHALLENGE_MAX_ATTEMPTS } from '../../modules/mfa/totp-service';
 
 /**
  * #145 — the frontend (end-user) realm's TOTP and recovery codes end to end,
@@ -348,7 +349,7 @@ describe('frontend sign-in through the TOTP challenge', () => {
     expect((await json(replayLogin)).errors![0]!.code).toBe('INVALID_CODE');
   });
 
-  it('one attempt per challenge: a wrong code spends the challenge', async () => {
+  it('a wrong code leaves the challenge usable; a right one spends it (#1250)', async () => {
     const app = buildApp();
     const enrolled = await enroll(app);
     const challengeToken = await challenge(app);
@@ -357,8 +358,25 @@ describe('frontend sign-in through the TOTP challenge', () => {
 
     expect((await send(app, 'POST', '/api/v1/auth/verify-totp', { challengeToken, code: wrong })).status).toBe(401);
     const retry = await send(app, 'POST', '/api/v1/auth/verify-totp', { challengeToken, code: good });
-    expect(retry.status).toBe(401);
-    expect((await json(retry)).errors![0]!.code).toBe('INVALID_TOKEN');
+    expect(retry.status).toBe(200);
+    const reuse = await send(app, 'POST', '/api/v1/auth/verify-totp', { challengeToken, code: good });
+    expect(reuse.status).toBe(401);
+    expect((await json(reuse)).errors![0]!.code).toBe('INVALID_TOKEN');
+  });
+
+  it('a challenge allows MFA_CHALLENGE_MAX_ATTEMPTS answers, then is spent even for the right code', async () => {
+    const app = buildApp();
+    const enrolled = await enroll(app);
+    const challengeToken = await challenge(app);
+    const good = totpAt(enrolled.secret, enrolled.step + 1);
+    const wrong = good === '000000' ? '111111' : '000000';
+
+    for (let i = 0; i < MFA_CHALLENGE_MAX_ATTEMPTS; i++) {
+      expect((await send(app, 'POST', '/api/v1/auth/verify-totp', { challengeToken, code: wrong })).status).toBe(401);
+    }
+    const late = await send(app, 'POST', '/api/v1/auth/verify-totp', { challengeToken, code: good });
+    expect(late.status).toBe(401);
+    expect((await json(late)).errors![0]!.code).toBe('INVALID_TOKEN');
   });
 });
 
