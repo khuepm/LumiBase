@@ -187,15 +187,14 @@ describe.skipIf(!hasDbIntegrationUrl)('SDK auth client against the real CMS (Pos
     await expect(
       auth.mfa.verifyTotp({ challengeToken: challenge.challenge.challengeToken, code: '000000' }),
     ).rejects.toMatchObject({ code: 'INVALID_CODE' });
-    // A challenge is single-use, also after a wrong code: start over.
+    // A wrong code leaves the challenge usable (#1250); the enrolment code's
+    // time step is spent (replay protection), so it is refused on its own.
     await expect(
       auth.mfa.verifyTotp({ challengeToken: challenge.challenge.challengeToken, code: await totp(secret) }),
-    ).rejects.toMatchObject({ code: 'INVALID_TOKEN' });
-    const retry = await auth.signIn.password(MEMBER);
-    if (retry.status !== 'mfa_required') throw new Error('expected a second-factor challenge');
-    // The enrolment code's time step is spent (replay protection): use the next one.
+    ).rejects.toMatchObject({ code: 'INVALID_CODE' });
+    // The next time step signs in on the same challenge, which a right answer spends.
     const session = await auth.mfa.verifyTotp({
-      challengeToken: retry.challenge.challengeToken,
+      challengeToken: challenge.challenge.challengeToken,
       code: await totp(secret, Date.now() + 30_000),
     });
     expect(session.accessToken).toBeTruthy();
