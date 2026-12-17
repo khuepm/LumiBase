@@ -1,10 +1,10 @@
 ---
-version: 7
-lastUpdated: 2026-12-13T13:48:04.258Z
+version: 8
+lastUpdated: 2026-12-17T06:12:38.267Z
 sourceLang: en
-contentHash: 60c7563920e6b615
-codeVerified: 2026-12-13T13:48:04.258Z
-codeVerifiedHash: 60c7563920e6b615
+contentHash: 93b0b5a63e8625ce
+codeVerified: 2026-12-17T06:12:38.267Z
+codeVerifiedHash: 93b0b5a63e8625ce
 codeVerifiedClaims: 76
 ---
 
@@ -500,8 +500,8 @@ each object it names and leaves the other alone.
 ### Auth events
 
 The CMS publishes `user.created`, `user.verified`, `user.login`,
-`user.login_failed`, `session.revoked` and `mfa.enrolled`, whether or not a hook
-is registered. They reach two places:
+`user.login_failed`, `session.revoked`, `session.refresh_grace` and
+`mfa.enrolled`, whether or not a hook is registered. They reach two places:
 
 - **Flows.** A flow with `triggerType: 'event'` and
   `triggerOptions: { "authEvent": "user.created" }` runs on that event and on
@@ -512,6 +512,10 @@ is registered. They reach two places:
 An event carries ids only: no email address, IP or token. `user.login_failed` is
 published only for an account that is a member of the site, because accounts are
 shared by the whole instance and a site must not learn about accounts elsewhere.
+`session.refresh_grace` marks a refresh answered inside the refresh grace window
+([User management §4d](../security/user-management.md)); besides the ids it
+carries the rotation's age (`graceAgeMs`) and a keyed per-site hash of the
+User-Agent (`userAgentHash`), never the User-Agent itself.
 
 ## Database resolver
 

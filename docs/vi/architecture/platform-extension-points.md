@@ -1,13 +1,13 @@
 ---
-version: 7
-lastUpdated: 2026-12-13T13:48:04.258Z
+version: 8
+lastUpdated: 2026-12-17T06:12:38.267Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 60c7563920e6b615
+sourceHash: 93b0b5a63e8625ce
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T13:48:04.258Z
-codeVerifiedHash: 60c7563920e6b615
+codeVerified: 2026-12-17T06:12:38.267Z
+codeVerifiedHash: 93b0b5a63e8625ce
 codeVerifiedClaims: 76
 ---
 
@@ -501,7 +501,8 @@ từng đối tượng được nêu tên và giữ nguyên đối tượng còn
 ### Sự kiện auth
 
 CMS phát `user.created`, `user.verified`, `user.login`, `user.login_failed`,
-`session.revoked` và `mfa.enrolled`, dù có đăng ký hook hay không. Chúng tới hai
+`session.revoked`, `session.refresh_grace` và `mfa.enrolled`, dù có đăng ký hook
+hay không. Chúng tới hai
 nơi:
 
 - **Flow.** Một flow có `triggerType: 'event'` và
@@ -513,6 +514,10 @@ nơi:
 Sự kiện chỉ mang id: không có địa chỉ email, IP hay token. `user.login_failed` chỉ
 được phát cho tài khoản là thành viên của site, vì tài khoản dùng chung toàn
 instance và một site không được biết về tài khoản ở nơi khác.
+`session.refresh_grace` đánh dấu một lần refresh được trả lời trong cửa sổ ân hạn
+refresh ([Quản lý người dùng §4d](../security/user-management.md)); ngoài các id,
+nó mang tuổi của lần xoay (`graceAgeMs`) và một hash có khoá theo từng site của
+User-Agent (`userAgentHash`), không bao giờ là chính User-Agent.
 
 ## Database resolver
 

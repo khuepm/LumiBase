@@ -10,7 +10,12 @@ import type { AppEnv } from '../../env';
  * covered against Postgres in `refresh-token.db.integration.test.ts`.
  */
 
-const h = vi.hoisted(() => ({ rotate: vi.fn() }));
+const h = vi.hoisted(() => ({ rotate: vi.fn(), audit: vi.fn(), authEvent: vi.fn() }));
+
+vi.mock('../../services/auth/auth-events', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/auth/auth-events')>();
+  return { ...actual, emitAuthEvent: (_c: unknown, event: unknown) => h.authEvent(event) };
+});
 
 vi.mock('../../services/auth/refresh-token', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/auth/refresh-token')>();
@@ -19,7 +24,8 @@ vi.mock('../../services/auth/refresh-token', async (importOriginal) => {
 
 vi.mock('../../modules/audit/logger', () => ({
   AuditLogger: class {
-    write() {
+    write(entry: unknown) {
+      h.audit(entry);
       return Promise.resolve();
     }
   },
@@ -52,10 +58,16 @@ function buildApp(): Hono<AppEnv> {
   return app;
 }
 
+const UA = 'Mozilla/5.0 (grace-route-test)';
+
 async function refresh(env: Record<string, string> = {}) {
   const res = await buildApp().request(
     '/api/v1/auth/refresh',
-    { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refreshToken: 'rt_1' }) },
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'user-agent': UA, 'x-forwarded-for': '203.0.113.9' },
+      body: JSON.stringify({ refreshToken: 'rt_1' }),
+    },
     { JWT_SECRET, ...env } as never,
   );
   expect(res.status).toBe(200);
@@ -76,7 +88,11 @@ function outcome(extra: Record<string, unknown> = {}) {
   };
 }
 
-beforeEach(() => h.rotate.mockReset());
+beforeEach(() => {
+  h.rotate.mockReset();
+  h.audit.mockReset();
+  h.authEvent.mockReset();
+});
 
 describe('POST /auth/refresh — grace window wiring', () => {
   it('passes the default 10 s window and the server key to the rotation', async () => {
@@ -110,6 +126,36 @@ describe('POST /auth/refresh — grace window wiring', () => {
     const { claims, refreshToken } = await refresh();
     expect(refreshToken).toBe('rt_2');
     expect(claims).toMatchObject({ userId: 'usr_1', sid: 'fam_1' });
+  });
+
+  it('records every grace answer: audit row and auth event, ids and a keyed UA hash only', async () => {
+    h.rotate.mockResolvedValue(outcome({ grace: true, graceAgeMs: 1234, audience: 'frontend' }));
+    await refresh();
+
+    const metadata = { siteId: 'site-a', userId: 'usr_1', sessionId: 'fam_1', realm: 'frontend', graceAgeMs: 1234, userAgentHash: expect.stringMatching(/^[0-9a-f]{16}$/) };
+    expect(h.audit).toHaveBeenCalledWith(expect.objectContaining({ event: 'refresh_grace_used', metadata }));
+    const entry = h.audit.mock.calls.find(([e]) => e.event === 'refresh_grace_used')![0];
+    // No raw User-Agent, no IP, no token anywhere in the row.
+    expect(entry.ip ?? null).toBeNull();
+    expect(entry.userAgent ?? null).toBeNull();
+    const serialized = JSON.stringify(entry);
+    for (const secret of [UA, '203.0.113.9', 'rt_1', 'rt_2']) expect(serialized).not.toContain(secret);
+
+    expect(h.authEvent).toHaveBeenCalledWith({
+      type: 'session.refresh_grace',
+      userId: 'usr_1',
+      sessionId: 'fam_1',
+      audience: 'frontend',
+      graceAgeMs: 1234,
+      userAgentHash: metadata.userAgentHash,
+    });
+  });
+
+  it('records nothing for an ordinary renewal', async () => {
+    h.rotate.mockResolvedValue(outcome());
+    await refresh();
+    expect(h.audit.mock.calls.some(([e]) => e.event === 'refresh_grace_used')).toBe(false);
+    expect(h.authEvent.mock.calls.some(([e]) => e.type === 'session.refresh_grace')).toBe(false);
   });
 
   it('leaves the studio access-token lifetime at 12h', async () => {

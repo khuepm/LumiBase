@@ -1,10 +1,10 @@
 ---
-version: 43
-lastUpdated: 2026-12-17T06:09:52.325Z
+version: 44
+lastUpdated: 2026-12-17T06:12:37.503Z
 sourceLang: en
-contentHash: 6e0f51a73a5488b5
-codeVerified: 2026-12-17T06:09:52.325Z
-codeVerifiedHash: 6e0f51a73a5488b5
+contentHash: e1942aa3ccb65378
+codeVerified: 2026-12-17T06:12:37.503Z
+codeVerifiedHash: e1942aa3ccb65378
 codeVerifiedClaims: 218
 ---
 
@@ -556,7 +556,10 @@ Security model (`services/auth/refresh-token.ts`, table `lumibase_refresh_tokens
   treated as reuse. The `User-Agent` is not a secret: whoever holds a token
   that was rotated seconds ago and sends the same `User-Agent` also receives
   the successor, once. That is the price of the window; set `0` where a
-  double refresh is never expected.
+  double refresh is never expected. Every grace answer is recorded: an audit
+  row `refresh_grace_used` and the auth event `session.refresh_grace`, with
+  the user and session ids, the realm, the rotation's age in ms and a keyed
+  per-site hash of the `User-Agent` — no token, no IP, no raw `User-Agent`.
 
 **Transport — both:** the token is set as an `httpOnly` cookie (path-scoped
 to `/api/v1/auth`) **and** returned in the body. Cookie suits browser apps;

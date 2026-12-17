@@ -265,6 +265,8 @@ export type RefreshOutcome =
        * grace answer: `token` is the successor already handed out once.
        */
       grace?: boolean;
+      /** Grace answers only: age of the rotation, database clock, whole ms. */
+      graceAgeMs?: number;
     }
   | {
       ok: false;
@@ -375,6 +377,7 @@ export async function rotateRefreshToken(
       familyId: successor.familyId,
       amr: normalizeAmr(successor.amr),
       grace: true,
+      graceAgeMs: Math.max(0, Math.round(ageMs)),
     };
   }
 

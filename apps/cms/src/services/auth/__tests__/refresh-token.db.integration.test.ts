@@ -138,6 +138,11 @@ describe.skipIf(!hasDbIntegrationUrl)('Refresh-token flow — DB integration', (
       const r1 = await grace(first.token);
       const again = await grace(first.token);
       expect(again).toMatchObject({ ok: true, grace: true, token: (r1 as { token: string }).token });
+      // The age of the rotation (database clock), for the audit trail.
+      const ageMs = (again as { graceAgeMs?: number }).graceAgeMs;
+      expect(Number.isInteger(ageMs)).toBe(true);
+      expect(ageMs).toBeGreaterThanOrEqual(0);
+      expect(ageMs).toBeLessThan(10_000);
 
       const third = await grace(first.token);
       expect(third).toEqual({ ok: false, reason: 'reuse', userId: USER });

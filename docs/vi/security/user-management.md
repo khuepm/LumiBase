@@ -1,13 +1,13 @@
 ---
-version: 43
-lastUpdated: 2026-12-17T06:09:52.325Z
+version: 44
+lastUpdated: 2026-12-17T06:12:37.503Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 6e0f51a73a5488b5
+sourceHash: e1942aa3ccb65378
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T06:09:52.325Z
-codeVerifiedHash: 6e0f51a73a5488b5
+codeVerified: 2026-12-17T06:12:37.503Z
+codeVerifiedHash: e1942aa3ccb65378
 codeVerifiedClaims: 218
 ---
 
@@ -563,7 +563,11 @@ Mô hình bảo mật (`services/auth/refresh-token.ts`, bảng
   các lần xoay trong vài giây trước khi đổi: trình lại token của chúng bị coi
   là dùng lại. `User-Agent` không phải bí mật: ai giữ một token vừa xoay vài
   giây trước và gửi cùng `User-Agent` cũng nhận được kế nhiệm, một lần. Đó là
-  cái giá của cửa sổ; đặt `0` ở nơi không bao giờ có refresh kép.
+  cái giá của cửa sổ; đặt `0` ở nơi không bao giờ có refresh kép. Mọi câu trả
+  lời ân hạn đều được ghi lại: một dòng audit `refresh_grace_used` và sự kiện
+  auth `session.refresh_grace`, với id người dùng và id phiên, realm, tuổi của
+  lần xoay tính bằng ms và một hash có khoá theo từng site của `User-Agent` —
+  không token, không IP, không `User-Agent` gốc.
 
 **Transport — cả hai:** token được đặt như một cookie `httpOnly` (scope theo
 path `/api/v1/auth`) **và** được trả về trong body. Cookie hợp với ứng dụng
