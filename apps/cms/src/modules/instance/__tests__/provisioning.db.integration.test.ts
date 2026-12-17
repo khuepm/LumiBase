@@ -200,7 +200,18 @@ describe.skipIf(!hasDbIntegrationUrl)('instance-plane provisioning (real Postgre
     const payload = body('effect', { subdomain: 'i1108-effect' });
     const hostname = `i1108-effect.${SUFFIX}`;
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const set = vi.spyOn(cache, 'set').mockRejectedValueOnce(new TypeError('cache unavailable'));
+    // Fail the host-mapping write itself, once. A plain mockRejectedValueOnce
+    // would be spent on the generation bump (`increment` writes through `set`
+    // in the memory provider), which putHostMapping treats as best effort.
+    const realSet = cache.set.bind(cache);
+    let failed = false;
+    const set = vi.spyOn(cache, 'set').mockImplementation(async (...args: Parameters<typeof cache.set>) => {
+      if (!failed && args[0] === hostKey(hostname)) {
+        failed = true;
+        throw new TypeError('cache unavailable');
+      }
+      return realSet(...args);
+    });
     const res = await post(`${P}-key-effect`, payload);
     expect(res.status).toBe(201);
     const json = (await res.json()) as { data: Result; meta?: { effects?: string } };
