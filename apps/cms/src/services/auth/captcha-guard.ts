@@ -3,7 +3,8 @@
  *
  * Applied, when the site's `auth.captcha` setting covers them, to
  * `POST /auth/register`, `/auth/login`, `/auth/forgot-password`,
- * `/auth/otp/request` and `/auth/magic-link/request`. The widget token travels
+ * `/auth/otp/request`, `/auth/magic-link/request` and
+ * `/auth/resend-verification` (it sends mail too). The widget token travels
  * in the JSON body as `captchaToken`.
  *
  * Uniform answers: the gate runs before any account is looked up and reads

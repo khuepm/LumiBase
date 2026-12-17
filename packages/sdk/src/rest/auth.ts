@@ -92,8 +92,8 @@ export interface LoginInput {
 export interface CaptchaConfig {
   provider: "turnstile" | (string & {});
   siteKey: string;
-  /** Endpoint id (`register`, `login`, `forgot_password`, `otp_request`, `magic_link`) → widget action. */
-  actions: Partial<Record<"register" | "login" | "forgot_password" | "otp_request" | "magic_link", string>>;
+  /** Endpoint id (`register`, `login`, `forgot_password`, `otp_request`, `magic_link`, `resend_verification`) → widget action. */
+  actions: Partial<Record<"register" | "login" | "forgot_password" | "otp_request" | "magic_link" | "resend_verification", string>>;
 }
 
 /** The caller as the server sees them (`GET /api/v1/auth/me`). */
@@ -152,8 +152,11 @@ export const verifyEmail = (token: string) => (client: LumiClient) =>
   post<AuthFlowStatus<"verified" | "already_verified">>(client, "/verify-email", { token });
 
 /** Send the verification email again (same answer whether or not the address exists). */
-export const resendVerification = (email: string) => (client: LumiClient) =>
-  post<AuthFlowStatus<string>>(client, "/resend-verification", { email });
+export const resendVerification = (email: string, options: { captchaToken?: string } = {}) => (client: LumiClient) =>
+  post<AuthFlowStatus<string>>(client, "/resend-verification", {
+    email,
+    ...(options.captchaToken ? { captchaToken: options.captchaToken } : {}),
+  });
 
 /**
  * Sign in with email and password. Resolves with the session, or with an
@@ -230,7 +233,7 @@ export interface AuthPluginOptions {
 export interface AuthApi {
   register: (input: RegisterInput) => ReturnType<ReturnType<typeof register>>;
   verifyEmail: (token: string) => ReturnType<ReturnType<typeof verifyEmail>>;
-  resendVerification: (email: string) => ReturnType<ReturnType<typeof resendVerification>>;
+  resendVerification: (email: string, options?: { captchaToken?: string }) => ReturnType<ReturnType<typeof resendVerification>>;
   /** Signs in and, unless a second factor is required, adopts the session. */
   login: (input: LoginInput) => Promise<LoginResult>;
   /** Completes a TOTP challenge and adopts the session. */
@@ -285,7 +288,7 @@ export function auth(options: AuthPluginOptions = {}) {
         ...existing,
         register: (input) => register(input)(client),
         verifyEmail: (token) => verifyEmail(token)(client),
-        resendVerification: (email) => resendVerification(email)(client),
+        resendVerification: (email, options) => resendVerification(email, options)(client),
         login: async (input) => {
           const result = await login(input)(client);
           if (result.status === "authenticated") adopt(result.session);

@@ -1035,6 +1035,11 @@ authRouter.post('/resend-verification', async (c) => {
   const read = await readJsonBody(c, resendVerificationSchema);
   if (!read.ok) return read.res;
   const input = read.data;
+  // Bot protection (#1261): it sends mail, so a bot that registered an
+  // address once must not resend to it from rotating IPs. Before the account
+  // lookup, so the answer stays the same for every address.
+  const captcha = await enforceCaptcha(c, 'resend_verification');
+  if (!captcha.ok) return captcha.res;
   const emailLower = normalizeEmail(input.email);
   // #794: resolve the account under the instance email identity mode
   // (`root` mode matches any +tag / Gmail-dot alias of the stored address),

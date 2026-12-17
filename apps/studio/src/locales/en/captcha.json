@@ -17,7 +17,8 @@
     "login": "Sign-in",
     "forgot_password": "Forgot password",
     "otp_request": "Email sign-in code",
-    "magic_link": "Magic link"
+    "magic_link": "Magic link",
+    "resend_verification": "Resend verification email"
   },
   "action": "action {{action}}",
   "noEndpoints": "No endpoint is protected: the captcha would never be asked for.",

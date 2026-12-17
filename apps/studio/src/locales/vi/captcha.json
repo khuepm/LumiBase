@@ -17,7 +17,8 @@
     "login": "Đăng nhập",
     "forgot_password": "Quên mật khẩu",
     "otp_request": "Mã đăng nhập qua email",
-    "magic_link": "Magic link"
+    "magic_link": "Magic link",
+    "resend_verification": "Gửi lại email xác minh"
   },
   "action": "action {{action}}",
   "noEndpoints": "Không có endpoint nào được bảo vệ: captcha sẽ không bao giờ được yêu cầu.",

@@ -20,7 +20,7 @@ import { useCaptchaT } from './captcha-i18n';
  */
 
 export const CAPTCHA_SETTING_KEY = 'auth.captcha';
-export const CAPTCHA_ACTIONS = ['register', 'login', 'forgot_password', 'otp_request', 'magic_link'] as const;
+export const CAPTCHA_ACTIONS = ['register', 'login', 'forgot_password', 'otp_request', 'magic_link', 'resend_verification'] as const;
 export type CaptchaAction = (typeof CAPTCHA_ACTIONS)[number];
 export const CAPTCHA_FAILURE_POLICIES = ['fail_open_with_stricter_limits', 'fail_closed'] as const;
 export type CaptchaFailurePolicy = (typeof CAPTCHA_FAILURE_POLICIES)[number];

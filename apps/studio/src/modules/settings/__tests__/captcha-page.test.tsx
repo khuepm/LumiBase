@@ -73,7 +73,7 @@ describe('CaptchaSettingsPage', () => {
         provider: 'turnstile',
         siteKey: '0x4AAAAAAA-site',
         secretRef: 'LUMIBASE_CAPTCHA_SECRET',
-        endpoints: ['register', 'login', 'forgot_password', 'otp_request'],
+        endpoints: ['register', 'login', 'forgot_password', 'otp_request', 'resend_verification'],
         hostnames: ['shop.example.com'],
         failurePolicy: 'fail_open_with_stricter_limits',
         degradedLimit: { maxPerWindow: 5, windowSeconds: 600 },
@@ -124,7 +124,7 @@ describe('CaptchaSettingsPage', () => {
   it('warns when no endpoint is protected', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(404, {}));
     renderPage();
-    for (const label of ['Sign-up', 'Sign-in', 'Forgot password', 'Email sign-in code', 'Magic link']) {
+    for (const label of ['Sign-up', 'Sign-in', 'Forgot password', 'Email sign-in code', 'Magic link', 'Resend verification email']) {
       fireEvent.click(await screen.findByLabelText(new RegExp(label)));
     }
     expect(screen.getByText('No endpoint is protected: the captcha would never be asked for.')).toBeTruthy();

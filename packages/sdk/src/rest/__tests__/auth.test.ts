@@ -4,7 +4,7 @@ import type { AuthRealm as ContractAuthRealm } from "@lumibase/contracts/schemas
 
 import { createLumiClient, LumiError } from "../../client";
 import { legacyRest } from "../legacy";
-import { auth, forgotPassword, getCurrentUser, getPasswordPolicy, login, register, type AuthRealm, type AuthSession } from "../auth";
+import { auth, forgotPassword, getCurrentUser, getPasswordPolicy, login, register, resendVerification, type AuthRealm, type AuthSession } from "../auth";
 
 type Call = { url: string; method: string; body: unknown; auth: string | null; site: string | null };
 
@@ -370,6 +370,7 @@ describe("captcha (bot protection)", () => {
         }),
       "POST /api/v1/auth/register": () => json(202, { data: { status: "pending_verification" } }),
       "POST /api/v1/auth/login": () => json(200, { data: session(1) }),
+      "POST /api/v1/auth/resend-verification": () => json(202, { data: { status: "sent" } }),
       "POST /api/v1/auth/forgot-password": () => json(202, { data: { status: "reset_requested" } }),
     });
     const c = createLumiClient({ url: "https://cms.example.test", token: "", siteId: "s", fetcher });
@@ -381,10 +382,14 @@ describe("captcha (bot protection)", () => {
     await c.request(login({ email: "a@example.test", password: "Pw-123456789!", captchaToken: "t2" }));
     await c.request(forgotPassword("a@example.test", undefined, { captchaToken: "t3" }));
     await c.request(forgotPassword("a@example.test"));
+    await c.request(resendVerification("a@example.test", { captchaToken: "t4" }));
+    await c.request(resendVerification("a@example.test"));
     expect(calls.slice(1).map((call) => call.body)).toEqual([
       { email: "a@example.test", password: "Pw-123456789!", captchaToken: "t1" },
       { email: "a@example.test", password: "Pw-123456789!", captchaToken: "t2" },
       { email: "a@example.test", captchaToken: "t3" },
+      { email: "a@example.test" },
+      { email: "a@example.test", captchaToken: "t4" },
       { email: "a@example.test" },
     ]);
   });

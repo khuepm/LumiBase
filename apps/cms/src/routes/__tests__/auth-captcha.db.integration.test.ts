@@ -167,6 +167,8 @@ describe.skipIf(!hasDbIntegrationUrl)('auth captcha (Postgres)', () => {
     ['otp/request', 'otp_request', (email: string) => ({ email })],
     ['magic-link/request', 'magic_link', (email: string) => ({ email, redirectUrl: `${ORIGIN}/signin` })],
     ['login', 'login', (email: string) => ({ email, password: 'Wrong-Password-1!' })],
+    // Review of #1263 (owner decision): it sends mail, so it is protected too.
+    ['resend-verification', 'resend_verification', (email: string) => ({ email })],
   ])('POST /auth/%s', (path, action, body) => {
     it('refuses a missing token with the same answer whether or not the email exists', async () => {
       await captchaOn();
@@ -199,7 +201,9 @@ describe.skipIf(!hasDbIntegrationUrl)('auth captcha (Postgres)', () => {
     });
 
     it('is not required when the site leaves this endpoint out', async () => {
-      await captchaOn({ endpoints: ['register', 'login', 'forgot_password', 'otp_request', 'magic_link'].filter((a) => a !== action) });
+      await captchaOn({
+        endpoints: ['register', 'login', 'forgot_password', 'otp_request', 'magic_link', 'resend_verification'].filter((a) => a !== action),
+      });
       expect((await post(path, body(NEW_EMAIL))).status).not.toBe(403);
     });
   });
@@ -266,6 +270,19 @@ describe.skipIf(!hasDbIntegrationUrl)('auth captcha (Postgres)', () => {
       verifier.health = 'down';
       // Without a token too: the widget cannot load during the outage.
       expect((await post('forgot-password', { email: MEMBER_EMAIL })).status).toBe(503);
+      expect((await post('resend-verification', { email: MEMBER_EMAIL })).status).toBe(503);
+    });
+
+    it('resend-verification under fail_open: the stricter per-IP budget, then 429, the same for both emails', async () => {
+      await captchaOn({ degradedLimit: { maxPerWindow: 2, windowSeconds: 600 } });
+      verifier.health = 'down';
+      const ip = '203.0.113.210';
+      expect((await post('resend-verification', { email: MEMBER_EMAIL }, ip)).status).toBe(202);
+      expect((await post('resend-verification', { email: NEW_EMAIL }, ip)).status).toBe(202);
+      const known = await post('resend-verification', { email: MEMBER_EMAIL }, ip);
+      const third = { status: known.status, body: await known.text(), retryAfter: known.headers.get('retry-after') };
+      expect(third.status).toBe(429);
+      expect(JSON.parse(third.body).errors[0].code).toBe('RATE_LIMITED');
     });
 
     it('fail_open_with_stricter_limits (default): sign-ins keep working, within the stricter per-IP limit', async () => {

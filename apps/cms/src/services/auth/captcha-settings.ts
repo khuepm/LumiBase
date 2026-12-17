@@ -7,7 +7,7 @@
  *     "provider": "turnstile",
  *     "siteKey": "0x4AAAAAAA…",                     // public, sent to the browser
  *     "secretRef": "LUMIBASE_CAPTCHA_SECRET",        // env / Worker secret NAME
- *     "endpoints": ["register", "login", "forgot_password", "otp_request", "magic_link"],
+ *     "endpoints": ["register", "login", "forgot_password", "otp_request", "magic_link", "resend_verification"],
  *     "hostnames": ["shop.example.com"],             // optional allowlist
  *     "failurePolicy": "fail_open_with_stricter_limits",   // or "fail_closed"
  *     "degradedLimit": { "maxPerWindow": 5, "windowSeconds": 600 }
@@ -31,7 +31,7 @@ import { CAPTCHA_SECRET_ENV_PREFIX, isCaptchaSecretBoundToSite, isCaptchaSecretR
 export const CAPTCHA_SETTING_KEY = 'auth.captcha';
 
 /** The protected endpoints; each id is also the captcha action the widget must use. */
-export const CAPTCHA_ACTIONS = ['register', 'login', 'forgot_password', 'otp_request', 'magic_link'] as const;
+export const CAPTCHA_ACTIONS = ['register', 'login', 'forgot_password', 'otp_request', 'magic_link', 'resend_verification'] as const;
 export type CaptchaAction = (typeof CAPTCHA_ACTIONS)[number];
 
 export const CAPTCHA_PROVIDERS = ['turnstile'] as const;

@@ -137,6 +137,7 @@ describe('auth.captcha setting', () => {
         forgot_password: 'forgot_password',
         otp_request: 'otp_request',
         magic_link: 'magic_link',
+        resend_verification: 'resend_verification',
       },
     });
     expect(publicCaptchaConfig({ ...ON, endpoints: ['register'] })?.actions).toEqual({ register: 'register' });
