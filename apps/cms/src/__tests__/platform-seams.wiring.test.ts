@@ -208,12 +208,13 @@ describe('platform seams — identity service surface (@lumibase/cms/identity)',
       'FORWARDED_CLIENT_IP_SIGNATURE_HEADER',
       'FORWARDED_IP_MAX_SKEW_SECONDS',
       'IDENTITY_SERVICE_VERSION',
+      'SUSPENSION_SOURCES',
       'forwardClientIp',
       'identityErrorBody',
       'identityService',
       'signForwardedClientIp',
     ]);
-    expect(surface.IDENTITY_SERVICE_VERSION).toBe(2);
+    expect(surface.IDENTITY_SERVICE_VERSION).toBe(3);
   });
 
   it('pins the operations of a service', () => {
@@ -226,7 +227,8 @@ describe('platform seams — identity service surface (@lumibase/cms/identity)',
     };
     expect(ops('IdentityPoolOperations')).toEqual(['list', 'get', 'create', 'update', 'detach']);
     expect(ops('IdentityUserOperations')).toEqual([
-      'provision', 'get', 'findByEmail', 'disable', 'enable', 'revokeSessions', 'delete', 'hardDelete', 'setInitialPassword',
+      'provision', 'get', 'findByEmail', 'disable', 'enable', 'changeRole', 'revokeSessions', 'delete', 'hardDelete',
+      'setInitialPassword',
     ]);
   });
 

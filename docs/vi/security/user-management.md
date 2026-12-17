@@ -1,14 +1,14 @@
 ---
-version: 41
-lastUpdated: 2026-12-15T02:58:56.424Z
+version: 42
+lastUpdated: 2026-12-17T05:21:24.053Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 44a77ca7be967d07
+sourceHash: b9be58e8aeaf42f3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T02:58:56.424Z
-codeVerifiedHash: 44a77ca7be967d07
-codeVerifiedClaims: 216
+codeVerified: 2026-12-17T05:21:24.053Z
+codeVerifiedHash: b9be58e8aeaf42f3
+codeVerifiedClaims: 218
 ---
 
 # User Management Best Practices
@@ -1038,12 +1038,21 @@ Quyền chỉ được uỷ xuống dưới:
   `LAST_OWNER` vẫn áp dụng.
 - Trên `/api/v1/users` (`requireSiteAdmin`), `roleId` khi invite và update phải
   là một role của site đang chọn, nếu không trả `400 ROLE_NOT_IN_SITE`.
-- Admin chỉ của site (không phải owner/admin của organization) không update,
-  gỡ hay impersonate được bootstrap admin hoặc owner/admin của organization sở
-  hữu site: `403 OUTRANKS_SCOPE`.
+- Admin chỉ của site (không phải owner/admin của organization) không update hay
+  gỡ được bootstrap admin hoặc owner/admin của organization sở hữu site:
+  `403 OUTRANKS_SCOPE`.
 - `status` áp dụng cho cả tài khoản, nên admin chỉ của site chỉ đổi được nó cho
   người không thuộc site nào khác: `403 STATUS_OUTSIDE_SCOPE`. Gửi lại status
   không đổi kèm thay đổi role thì không tính là thay đổi.
+- Lệnh tạm ngưng ghi lại nguồn của nó (`suspended_by`: `admin`,
+  `directory_sync`, `anomaly`), và chỉ nguồn đó gỡ được (#1250).
+  `PATCH /api/v1/users/:id` tạm ngưng với nguồn `admin`, và kích hoạt lại tài
+  khoản do nguồn khác tạm ngưng trả `409 SUSPENSION_SOURCE_MISMATCH` kèm
+  `suspendedBy`, không gì thay đổi.
+- Không có endpoint impersonation. Token mang claim `act` (RFC 8693, do host
+  phát hành) bị từ chối các thao tác tự phục vụ chỉ dành cho chủ tài khoản với
+  `403 IMPERSONATION_FORBIDDEN`; xem
+  [Platform extension points](../architecture/platform-extension-points.md#hành-động-thay-người-dùng-impersonation).
 - `GET /api/v1/users` trả về `organizationRole` (`owner`, `admin` hoặc null) và
   `manageable` cho từng thành viên. Trang Users của Studio hiện role organization
   và không có thao tác sửa hay gỡ với thành viên mà người gọi không quản lý được.

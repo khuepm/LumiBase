@@ -828,8 +828,6 @@ export function legacyRest() {
           body: JSON.stringify(patch),
         }),
       delete: (id: string) => client.rawRequest<null>(`/api/v1/users/${id}`, { method: "DELETE" }),
-      impersonate: (id: string) =>
-        client.rawRequest<{ token: string }>(`/api/v1/users/${id}/impersonate`, { method: "POST" }),
     };
 
     const teams = {

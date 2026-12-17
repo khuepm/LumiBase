@@ -118,12 +118,11 @@ describe.skipIf(!hasDbIntegrationUrl)('/users delegation (Postgres)', () => {
     expect(row?.roleId).toBe(roleA.admin);
   });
 
-  it('keeps a site admin from changing, removing or impersonating an organization owner', async () => {
+  it('keeps a site admin from changing or removing an organization owner', async () => {
     for (const [method, path, body] of [
       ['PATCH', `/${OWNER}`, { roleId: roleA.member }],
       ['PATCH', `/${OWNER}`, { status: 'suspended' }],
       ['DELETE', `/${OWNER}`, undefined],
-      ['POST', `/${OWNER}/impersonate`, undefined],
     ] as const) {
       const res = await call(SITE_ADMIN, method, path, body);
       expect(res.status, `${method} ${path}`).toBe(403);
@@ -147,6 +146,35 @@ describe.skipIf(!hasDbIntegrationUrl)('/users delegation (Postgres)', () => {
     const res = await call(SITE_ADMIN, 'PATCH', `/${MEMBER}`, { status: 'suspended' });
     expect(res.status).toBe(200);
     expect(await statusOf(MEMBER)).toBe('suspended');
+  });
+
+  it('records an administrator suspension and lifts only its own (#1250, item 22)', async () => {
+    const sourceOf = async (id: string) =>
+      (await db.select({ suspendedBy: users.suspendedBy }).from(users).where(eq(users.id, id)))[0]?.suspendedBy;
+
+    expect((await call(SITE_ADMIN, 'PATCH', `/${MEMBER}`, { status: 'suspended' })).status).toBe(200);
+    expect(await sourceOf(MEMBER)).toBe('admin');
+    expect((await call(SITE_ADMIN, 'PATCH', `/${MEMBER}`, { status: 'active' })).status).toBe(200);
+    expect(await statusOf(MEMBER)).toBe('active');
+    expect(await sourceOf(MEMBER)).toBeNull();
+
+    // A directory sync's suspension is not the administrator's to lift.
+    await db.update(users).set({ status: 'suspended', suspendedBy: 'directory_sync' }).where(eq(users.id, MEMBER));
+    const res = await call(SITE_ADMIN, 'PATCH', `/${MEMBER}`, { status: 'active' });
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { errors: Array<{ code: string; suspendedBy?: string }> };
+    expect(body.errors[0]).toMatchObject({ code: 'SUSPENSION_SOURCE_MISMATCH', suspendedBy: 'directory_sync' });
+    expect(await statusOf(MEMBER)).toBe('suspended');
+    expect(await sourceOf(MEMBER)).toBe('directory_sync');
+
+    // Re-saving the unchanged status (the Studio sends it with a role change) is not a lift.
+    expect((await call(SITE_ADMIN, 'PATCH', `/${MEMBER}`, { roleId: roleA.member, status: 'suspended' })).status).toBe(200);
+    expect(await sourceOf(MEMBER)).toBe('directory_sync');
+
+    // A suspension written before the column existed (no source) is the administrator's.
+    await db.update(users).set({ status: 'suspended', suspendedBy: null }).where(eq(users.id, MEMBER));
+    expect((await call(SITE_ADMIN, 'PATCH', `/${MEMBER}`, { status: 'active' })).status).toBe(200);
+    expect(await statusOf(MEMBER)).toBe('active');
   });
 
   it('does not limit an organization owner', async () => {

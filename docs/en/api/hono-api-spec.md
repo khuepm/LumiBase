@@ -1,11 +1,11 @@
 ---
-version: 92
-lastUpdated: 2026-12-15T02:09:22.619Z
+version: 93
+lastUpdated: 2026-12-17T05:21:19.742Z
 sourceLang: en
-contentHash: c3e11f804cb45d59
-codeVerified: 2026-12-15T02:09:22.619Z
-codeVerifiedHash: c3e11f804cb45d59
-codeVerifiedClaims: 900
+contentHash: 864b5dd4b35d3c7b
+codeVerified: 2026-12-17T05:21:19.742Z
+codeVerifiedHash: 864b5dd4b35d3c7b
+codeVerifiedClaims: 898
 ---
 
 # Hono API Specification — LumiBase
@@ -76,6 +76,9 @@ Error response:
 | `APPROVAL_ALREADY_DECIDED` | 409 | A conflicting approval decision is already committed |
 | `POOLED_ACCOUNT_STUDIO_ROLE` | 409 | An account of a site's identity pool cannot hold a role with Studio access (#1202) |
 | `SITE_HAS_END_USERS` | 409 | The site already has default-pool end users, so it cannot be given an identity pool (`members` = count) (#1202) |
+| `IMPERSONATION_FORBIDDEN` | 403 | The access token carries an RFC 8693 `act` claim, and the self-service action (`action`: `password`, `mfa`, `linked_identities`, `sessions`, `consents`, `account_deletion`, `data_export`) is its owner's alone (#1250) |
+| `ACCOUNT_NOT_VERIFIED` | 403 | Sign-in with the right password to an account that has not verified its email address yet; a suspended account is `ACCOUNT_DISABLED` (#1250) |
+| `SUSPENSION_SOURCE_MISMATCH` | 409 | `PATCH /users/:id` cannot re-activate an account another source (`suspendedBy`: `directory_sync`, `anomaly`) suspended (#1250) |
 
 > **Deprecation signalling.** A retiring endpoint returns the IETF `Deprecation`
 > and `Sunset` response headers (RFC 8594) plus a `Link rel="deprecation"` to the
@@ -1231,7 +1234,6 @@ environment answers `X-Robots-Tag: noindex, nofollow`.
 | `GET/PATCH/DELETE` | `/api/v1/users/:id` | Get / update / delete user |
 | `GET`/`PATCH` | `/api/v1/users/:id/metadata` | Read / replace a member's `publicMetadata` and `privateMetadata` on this site (site admin) |
 | `POST` | `/api/v1/users/invite` | Send invitation email |
-| `POST` | `/api/v1/users/:id/impersonate` | Impersonate (admin only) |
 | `GET` | `/api/v1/users/:id/sessions` | List active sessions |
 | `DELETE` | `/api/v1/sessions/:id` | Revoke a session |
 | `GET/POST/PATCH/DELETE` | `/api/v1/teams` | Team CRUD |

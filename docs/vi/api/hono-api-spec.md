@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 91
-lastUpdated: 2026-12-15T02:09:22.619Z
+version: 92
+lastUpdated: 2026-12-17T05:21:19.742Z
 sourceLang: en
 translatedFrom: en
-sourceHash: c3e11f804cb45d59
+sourceHash: 864b5dd4b35d3c7b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T02:09:22.619Z
-codeVerifiedHash: c3e11f804cb45d59
-codeVerifiedClaims: 900
+codeVerified: 2026-12-17T05:21:19.742Z
+codeVerifiedHash: 864b5dd4b35d3c7b
+codeVerifiedClaims: 898
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -82,6 +82,9 @@ Phản hồi lỗi:
 | `APPROVAL_ALREADY_DECIDED` | 409 | Quyết định phê duyệt trái ngược đã được commit |
 | `POOLED_ACCOUNT_STUDIO_ROLE` | 409 | Tài khoản thuộc identity pool của một site không thể giữ role có quyền Studio (#1202) |
 | `SITE_HAS_END_USERS` | 409 | Site đã có người dùng cuối ở pool mặc định nên không thể gán identity pool (`members` = số lượng) (#1202) |
+| `IMPERSONATION_FORBIDDEN` | 403 | Access token mang claim `act` (RFC 8693), và thao tác tự phục vụ (`action`: `password`, `mfa`, `linked_identities`, `sessions`, `consents`, `account_deletion`, `data_export`) chỉ chủ tài khoản được làm (#1250) |
+| `ACCOUNT_NOT_VERIFIED` | 403 | Đăng nhập đúng mật khẩu vào tài khoản chưa xác minh địa chỉ email; tài khoản bị tạm ngưng là `ACCOUNT_DISABLED` (#1250) |
+| `SUSPENSION_SOURCE_MISMATCH` | 409 | `PATCH /users/:id` không thể kích hoạt lại tài khoản do nguồn khác (`suspendedBy`: `directory_sync`, `anomaly`) tạm ngưng (#1250) |
 
 > **Tín hiệu Deprecation.** Một điểm cuối sắp ngưng hoạt động sẽ trả về các header response IETF `Deprecation` và `Sunset` (RFC 8594) cộng với `Link rel="deprecation"` dẫn tới changelog. Phía client nên log các header này và chuyển đổi trước ngày `Sunset`. Xem `docs/en/security/owasp-api-top-10-audit.md` (API9).
 
@@ -1091,7 +1094,6 @@ environment trả `X-Robots-Tag: noindex, nofollow`.
 | `GET/PATCH/DELETE` | `/api/v1/users/:id` | Lấy / cập nhật / xóa người dùng |
 | `GET`/`PATCH` | `/api/v1/users/:id/metadata` | Đọc / thay `publicMetadata` và `privateMetadata` của một thành viên trên site này (quản trị site) |
 | `POST` | `/api/v1/users/invite` | Gửi email mời |
-| `POST` | `/api/v1/users/:id/impersonate` | Mạo danh (chỉ admin) |
 | `GET` | `/api/v1/users/:id/sessions` | Liệt kê các phiên hoạt động |
 | `DELETE` | `/api/v1/sessions/:id` | Thu hồi một phiên làm việc |
 | `GET/POST/PATCH/DELETE` | `/api/v1/teams` | CRUD Team |

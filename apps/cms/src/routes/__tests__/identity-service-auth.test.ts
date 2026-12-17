@@ -203,7 +203,7 @@ describe('identity service — account lifecycle on the auth surface', () => {
     expect((await json(refused)).data?.token).toBeUndefined();
     expect((await signIn()).status).not.toBe(200);
 
-    const enabled = await host('site-home', (s) => s.users.enable(id));
+    const enabled = await host('site-home', (s) => s.users.enable(id, { source: 'admin' }));
     expect(enabled).toMatchObject({ ok: true, data: { status: 'active' } });
     const again = await signIn();
     expect(again.status).toBe(200);
@@ -222,7 +222,7 @@ describe('identity service — account lifecycle on the auth surface', () => {
     // generation is behind the bumped tokenVersion.
     expect((await me('site-home', token)).status).toBe(401);
 
-    expect(await host('site-home', (s) => s.users.enable(id))).toMatchObject({ ok: true });
+    expect(await host('site-home', (s) => s.users.enable(id, { source: 'admin' }))).toMatchObject({ ok: true });
     expect((await me('site-home', token)).status).toBe(401);
   });
 
@@ -246,7 +246,7 @@ describe('identity service — account lifecycle on the auth surface', () => {
     const id = await provision();
     expect(await host('site-home', (s) => s.users.delete(id))).toMatchObject({ ok: true });
     expect((await signIn()).status).not.toBe(200);
-    expect(await host('site-home', (s) => s.users.enable(id))).toMatchObject({ ok: false, error: { code: 'ACCOUNT_DELETED' } });
+    expect(await host('site-home', (s) => s.users.enable(id, { source: 'admin' }))).toMatchObject({ ok: false, error: { code: 'ACCOUNT_DELETED' } });
 
     expect(await host('site-home', (s) => s.users.hardDelete(id))).toEqual({ ok: true, data: { userId: id, removed: true } });
     expect(mini.rows(users).find((u) => u.id === id)).toBeUndefined();
