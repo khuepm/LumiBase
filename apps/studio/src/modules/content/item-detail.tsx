@@ -1222,7 +1222,7 @@ export function FieldsTab({
         onChangeCapture={presence && writable ? () => presence.onEdit(f.name) : undefined}
       >
         <label className="mb-1 flex items-center gap-1 text-xs font-medium text-muted-foreground">
-          <span>{f.name}</span>
+          <span title={f.label ? f.name : undefined}>{f.label || f.name}</span>
           <FieldFocusBadge info={presence?.info(f.name)} />
           {f.required && <span className="text-destructive">*</span>}
           <span className="text-[10px] uppercase">{f.interface || f.type}</span>

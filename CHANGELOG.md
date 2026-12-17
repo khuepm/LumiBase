@@ -49,6 +49,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Release:** a tag release now applies the database migrations to production before it deploys the CMS Worker. The new job `migrate-production-database` runs the published image's migrator over SSH through `scripts/release/production-migrate.sh`, which dumps the database before applying anything. The Worker deploy waits for that job and does not run if it fails. Set-up: `docs/en/deployment/cloudflare.md`, section Production database migrations.
 
 ### Fixed
+- **Backend templates and relation fields in Studio.** A template installed under a prefix or a name map now points its relation pickers and relation displays (`options.collection`, `displayOptions.collection`) at the renamed collections; before, a prefixed install offered the items of the unprefixed collection. The many-to-one picker shows the name of a saved value at once, including a value that is not on the first page of options; it showed the first characters of the id until it was opened. Item forms and list headers show a field's label when it has one. In a collection that has its own `status` field, the list names the system column `publication`, so the two are told apart. Install a template again to get the corrected picker targets: installed backends are not changed.
+- **Official backend template `wordpress-alike` 1.0.1** replaces 1.0.0 in the bundle. Its relation fields use the `relation-m2o` picker and the `relation` display; 1.0.0 declared `select-dropdown-m2o`, an interface Studio does not have, so those fields were a text box holding an id. Collections, fields, relations and the demo pack are otherwise the same. Requests that name `version: "1.0.0"` of the official template now answer not found: use `1.0.1`. A backend installed from 1.0.0 is not changed; set the interface of its relation fields in Data model, or install 1.0.1 under a prefix.
 - **Retrieval eval runner**: with a real embedder, every query embedding was refused by the site quota (the runner has no quota accounting), so vector and hybrid strategies silently measured the lexical fallback. The runner now uses the resolved query embedder and stops on an unembedded semantic query. First real E7 tuning run recorded in ADR-016 R06.
 - **Astro starter: `css-what` raised to `^8.1.0`.** `astro` reaches `css-what@7` through `svgo`, which three
   moderate advisories cover ([GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4),
@@ -62,14 +64,21 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 - **Site domains stopped resolving after a day.** The host → site cache entry of a custom domain or free
   subdomain expired after 24 hours and nothing rewrote it, so the domain stopped routing to its site. The
-  entry no longer expires (it is deleted with the domain). If it is missing from the cache, a site on the
-  default database is found again in `lumibase_site_domains`, within a per-IP lookup budget; unknown hosts
-  are cached as unknown for a minute. A site on its own database relies on the cache entry; rewrite a lost
-  one with `POST /api/v1/domains/:id/verify`.
+  entry no longer expires (it is deleted with the domain). If it is missing from the cache, the domain is
+  found again in `lumibase_site_domains` on the default database, within a per-IP lookup budget; unknown
+  hosts are cached as unknown for a minute. A refill that read the database before a domain was deleted or
+  moved to another site is taken back instead of restoring the old mapping (per-host generation counter).
 
 - **A site could claim a platform host as its free subdomain.** Labels such as `api`, `studio`, `docs`
   and `www` (`RESERVED_SUBDOMAIN_LABELS`) and the hosts of `LUMIBASE_PUBLIC_URL` / `LUMIBASE_STUDIO_URL`
   are now refused when a domain is created, and host routing ignores them even if an older row exists.
+
+### Changed (database routing)
+- **`lumibase_site_domains` is control plane.** With a database resolver registered (#1110), the domains
+  routes now read and write site domains on the default database, where the hostname lookup reads them.
+  A deployment that already routes sites must copy those sites' `lumibase_site_domains` rows to the
+  default database. Hosted auth pages accept `?site=` only on a shared host (`LUMIBASE_PUBLIC_URL`,
+  `api.<free suffix>`, the other platform hosts, `localhost`).
 
 ## [2.5.0] - 2026-12-13
 

@@ -1,13 +1,13 @@
 ---
-version: 11
-lastUpdated: 2026-12-14T15:46:45.641Z
+version: 12
+lastUpdated: 2026-12-17T10:48:47.748Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 10225b5625cb7e4d
+sourceHash: e54d14cc6be3f94f
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T15:46:45.641Z
-codeVerifiedHash: 10225b5625cb7e4d
+codeVerified: 2026-12-17T10:48:47.748Z
+codeVerifiedHash: e54d14cc6be3f94f
 codeVerifiedClaims: 88
 ---
 
@@ -671,9 +671,13 @@ Các bảng sau ở lại database mặc định cho mọi site:
 `lumibase_users`, `lumibase_login_attempts`, `lumibase_login_baselines`,
 `lumibase_user_totp_credentials`, `lumibase_organizations`,
 `lumibase_organization_members`, `lumibase_sites`, `lumibase_user_sites`,
-`lumibase_roles`, `lumibase_policies`, `lumibase_role_policies` và
-`lumibase_api_keys`. CMS đọc chúng để quyết định một bên gọi được thao tác trên
-site nào, trước khi (hoặc không cần) chọn database của site. Danh sách là
+`lumibase_roles`, `lumibase_policies`, `lumibase_role_policies`,
+`lumibase_api_keys` và `lumibase_site_domains`. CMS đọc chúng để quyết định một
+bên gọi được thao tác trên site nào, trước khi (hoặc không cần) chọn database
+của site. `lumibase_site_domains` là sổ đăng ký hostname → site: các route
+domains ghi nó trên database mặc định, nên tenant middleware và trang auth
+hosted tìm được domain của mọi site bằng một lần tra, và một hostname là duy
+nhất trên mọi database. Danh sách là
 `CONTROL_PLANE_TABLES` trong `apps/cms/src/platform/routing-coverage.ts`.
 
 Một database được định tuyến cần bản sao của các dòng control plane mà khoá ngoại
