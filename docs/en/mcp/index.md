@@ -1,11 +1,11 @@
 ---
-version: 23
-lastUpdated: 2026-12-10T16:45:33.943Z
+version: 24
+lastUpdated: 2026-12-17T11:36:23.516Z
 sourceLang: en
-codeVerified: 2026-12-10T16:45:33.943Z
-codeVerifiedHash: 61d26fb928d86431
-codeVerifiedClaims: 40
-contentHash: 61d26fb928d86431
+codeVerified: 2026-12-17T11:36:23.516Z
+codeVerifiedHash: f6d044a87255e14d
+codeVerifiedClaims: 44
+contentHash: f6d044a87255e14d
 ---
 
 # Model Context Protocol (MCP) — LumiBase
@@ -31,12 +31,21 @@ Source: [`apps/cms/src/routes/mcp.ts`](https://github.com/khuepm/lumibase/blob/m
 - **OAuth 2.1 (#346):** the endpoint is also an OAuth protected resource for hosted MCP clients. A `401` carries `WWW-Authenticate: Bearer resource_metadata=…`; `/.well-known/oauth-protected-resource[/api/v1/mcp[/sites/<siteId>]]` (RFC 9728) lists the trusted external issuers whose `audience` contains the resource URI. On the MCP endpoint an external-issuer token must carry the resource URI in `aud`; scopes (`mcp:read`/`mcp:write`/`mcp:delete`/`mcp:admin`) only narrow the capability set, and the `CONTROL_PLANE_FORBIDDEN` backstop is unchanged. The site-addressed endpoint `POST /api/v1/mcp/sites/<siteId>` is for clients that cannot send `X-Lumi-Site`. See [`../agent-setup/oauth-connector.md`](../agent-setup/oauth-connector.md).
 - **Feature gate:** the per-site `contentOs.mcp` flag (default **off**). Off → `404 MCP_DISABLED`. (`feature-flags.ts`).
 - **Methods (JSON-RPC):**
-  - `initialize` — negotiates the protocol version, returns `capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } }` (the organization plane has no `prompts`).
+  - `initialize` — negotiates the protocol version, returns `capabilities: { tools: { listChanged: false }, prompts: { listChanged: false }, resources: { listChanged: false } }` (the organization plane has neither `prompts` nor `resources`).
   - `ping`.
   - `tools/list` — lists the **currently enabled** tools from `ToolRegistryService`; the inputSchema is derived from the canonical schemas in `@lumibase/contracts` (only a skill with no schema still falls back to `{ type: 'object' }`). Each tool also carries a `title` (human-readable name) and `annotations` (`readOnlyHint`, `destructiveHint`) derived from the registry (`toolAnnotations` in `apps/cms/src/services/mcp-service.ts`): read-only only when the tool is `safe` and every capability is `:read`; destructive when its `riskPolicy` is `dangerous`. These are client hints (#346), never an authorization input.
   - `tools/call` — runs through `AISecureHarness.execute(skillName, args, capabilities, contextMessage)`. The result is wrapped as `{ content, structuredContent, isError }`.
   - `prompts/list`, `prompts/get` — the site's `active` [Site Skills](../features/site-skills.md); `name` is the slug and the body comes back as a single user message. Served only to callers that can read skills over REST, i.e. a principal that resolves to a control-plane admin for the site (`grant.allowed && grant.controlPlaneAdmin` in `routes/mcp.ts`): a non-admin member or a site API key gets an empty `prompts/list`. For an admin, each skill's `surfaces`/`requiredCapabilities` still filter further. A prompt that does not exist and one the caller may not see answer identically.
-  - Extensions (#715): an enabled extension granted `mcp:prompts` adds static prompts named `ext:<key>:<name>` (offered to callers holding the prompt's capability, default `items:read`, no admin needed; `_meta['lumibase/extension']` replaces the site-skill provenance); one granted `mcp:resources` makes `initialize` also return `resources: { listChanged: false }` and serves `resources/list`, `resources/read` (URI `lumibase-ext://<key>/<name>`). Extension tools (`ext_<key>__<tool>`, need `mcp:tools`) go through the harness as external-action tools. See [Extension System §10](../features/extensions-system.md).
+  - `resources/list`, `resources/read`, `resources/templates/list` (#344) — site content and schema as addressable context, JSON (`application/json`):
+
+    | URI | Served by skill | Capability |
+    |---|---|---|
+    | `lumibase://{siteId}/collections/{name}/schema` | `getCollection` — the collection definition and its fields | `schema:read` |
+    | `lumibase://{siteId}/items/{collection}/{id}` | `getItem` — one item, field-masked by the caller's permission bundle | `items:read` |
+    | `lumibase://{siteId}/constitution/active` | `getActiveConstitution` — `id`, `version`, `hash`, `activatedAt` of the active constitution (`{ "active": null }` when there is none); never the evaluators | `items:read` |
+
+    A resource read is a governed read, not a second data path: `governedResources` in `apps/cms/src/services/mcp-resources.ts` maps the URI to the skill above and the route hands it to `AISecureHarness.execute` — the call `tools/call` makes. So it meets the same capability floor (and OAuth scope narrowing, including the `insufficient_scope` step-up), kill switch and per-site tool switch (disabling `getItem` in `agentTools` turns item resources off), and is recorded in `agentToolCalls`. The text of a resource is exactly the `data` of that skill's decision. `{siteId}` must be the site the token is bound to; a URI naming another site never reaches the harness. A read the harness does not execute, a missing object and a malformed URI all answer the same `-32602 Unknown resource`, so a caller cannot probe for what it may not read. `resources/list` lists one schema resource per collection (callers with `schema:read`) plus the active constitution (`items:read`); items are not enumerated — address them through the template. `resources/templates/list` returns the three templates, minus those the caller has no capability for. No subscriptions (`resources/subscribe` is not offered).
+  - Extensions (#715): an enabled extension granted `mcp:prompts` adds static prompts named `ext:<key>:<name>` (offered to callers holding the prompt's capability, default `items:read`, no admin needed; `_meta['lumibase/extension']` replaces the site-skill provenance); one granted `mcp:resources` adds its static resources to `resources/list` and `resources/read` (URI `lumibase-ext://<key>/<name>`). Extension tools (`ext_<key>__<tool>`, need `mcp:tools`) go through the harness as external-action tools. See [Extension System §10](../features/extensions-system.md).
   - The stdio server (`packages/mcp-server`, `src/tools/prompts.ts`) forwards these prompts (#712): at startup it lists them from this endpoint with its own token and forwards each `prompts/get` here, so the rules above apply unchanged. Not in ops-only mode or for an organization token not pinned to a site; restart it to pick up newly activated skills.
   - `notifications/initialized`, `notifications/cancelled` → return `null` ⇒ HTTP `202 Accepted` with no body.
 - **Mapping decision → tool result** (an important invariant):
@@ -147,6 +156,7 @@ Versioning is **not** in the stdio server. It is exposed as **governed skills** 
 ## 3. Established invariants & boundaries
 
 - **MCP parity (Property 14):** a `tools/call` decision matches a direct harness decision **byte for byte**. Test: [`apps/cms/src/services/__tests__/mcp-parity.property.test.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/services/__tests__/mcp-parity.property.test.ts).
+- **Resource parity (#344):** `resources/read` on a `lumibase://` URI returns exactly the data of the direct harness decision for the mapped read skill, with the caller's capability set passed through unchanged; the same property test covers it, and [`apps/cms/src/routes/__tests__/mcp-resources.db.integration.test.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/routes/__tests__/mcp-resources.db.integration.test.ts) compares a resource read with the equivalent `tools/call` on PostgreSQL. The stdio server does not serve resources.
 - **No separate `mcp_servers`/`mcp_sessions` tables** — MCP reuses the agent infrastructure (approvals, tool calls, permissions). This is a deliberate architectural decision (zero MCP-specific state).
 - **The SDK has no MCP client** — MCP is not a concern of the REST SDK's clients.
 - **Permission floor:** capability = the token's RBAC bundle (one model shared with REST). Every MCP extension must respect this floor.
@@ -166,6 +176,7 @@ Versioning is **not** in the stdio server. It is exposed as **governed skills** 
 |---|---|
 | HTTP endpoint + gating | `apps/cms/src/routes/mcp.ts` |
 | JSON-RPC adapter + protocol versions | `apps/cms/src/services/mcp-service.ts` |
+| `lumibase://` resource URIs → read skills | `apps/cms/src/services/mcp-resources.ts` |
 | Tool registry + risk/rate policy | `apps/cms/src/services/tool-registry-service.ts` |
 | Agent tables (tools/calls/approvals) | `packages/database/src/schema/ai.ts` |
 | Standalone server + its tools | `packages/mcp-server/src/` |

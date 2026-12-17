@@ -32,6 +32,7 @@ import { mcpResourceContext } from '../middleware/mcp-oauth';
 import { backendTemplateToolsFor } from './backend-templates';
 import { BACKEND_TEMPLATE_TOOL_NAMES } from '@lumibase/contracts/backend-templates';
 import { DECISION_CAPABILITY, satisfiesCapability } from '../services/effective-capability-service';
+import { governedResources, isLumibaseResourceUri, resolveResourceRead } from '../services/mcp-resources';
 import { MCP_SCOPES, bearerChallenge, narrowCapabilitiesByScopes, scopesForCapabilities } from '../services/mcp-oauth';
 
 /**
@@ -193,6 +194,14 @@ async function handleMcp(c: Context<AppEnv>) {
     entries.filter((entry) => satisfiesCapability(capabilities, entry.capability));
   const extensionPrompts = extensionMcp?.prompts ?? [];
   const extensionResources = extensionMcp?.resources ?? [];
+  const executeGoverned: McpHarnessPort['execute'] = (skillName, args, capabilities, contextMessage) =>
+    harness.execute(skillName, args, capabilities, contextMessage, {
+      // Provenance for anything this call parks (#472), so approving it later
+      // re-reads the caller's grant instead of trusting the decider's.
+      requestId: c.get('requestId'),
+      requestedByPrincipal: approvalRequesterFromAuth(c.get('auth'), siteId),
+    });
+  const siteResources = governedResources(siteId, executeGoverned);
   const port: McpHarnessPort = {
     listPrompts: async (capabilities) => [
       ...(await promptSkills(capabilities)).map((skill) => ({
@@ -229,11 +238,19 @@ async function handleMcp(c: Context<AppEnv>) {
           }
         : null;
     },
-    listResources: async (capabilities) =>
-      offered(extensionResources, capabilities).map(({ uri, name, title, description, mimeType }) => ({
+    // `lumibase://` resources (#344) are governed reads: every one is served by
+    // `harness.execute`, the same call `tools/call` makes, so the capability
+    // floor, kill switch, tool enable switch and audit apply unchanged. A read
+    // the harness does not execute answers like a resource that does not exist.
+    listResources: async (capabilities) => [
+      ...(await siteResources.list(capabilities)),
+      ...offered(extensionResources, capabilities).map(({ uri, name, title, description, mimeType }) => ({
         uri, name, mimeType, ...(title ? { title } : {}), ...(description ? { description } : {}),
       })),
+    ],
+    listResourceTemplates: (capabilities) => siteResources.templates(capabilities),
     readResource: async (uri, capabilities) => {
+      if (isLumibaseResourceUri(uri)) return siteResources.read(uri, capabilities);
       const resource = offered(extensionResources, capabilities).find((entry) => entry.uri === uri);
       return resource
         ? {
@@ -268,13 +285,7 @@ async function handleMcp(c: Context<AppEnv>) {
       ...(organizationPort ? (await organizationPort.listTools()).filter((tool) => tool.name === 'org:get_organization' || tool.name === 'org:list_sites') : []),
       ];
     },
-    execute: (skillName, args, capabilities, contextMessage) =>
-      harness.execute(skillName, args, capabilities, contextMessage, {
-        // Provenance for anything this call parks (#472), so approving it later
-        // re-reads the caller's grant instead of trusting the decider's.
-        requestId: c.get('requestId'),
-        requestedByPrincipal: approvalRequesterFromAuth(c.get('auth'), siteId),
-      }),
+    execute: executeGoverned,
   };
 
   // Defense-in-depth admin backstop. The MCP surface is not listed in
@@ -327,7 +338,7 @@ async function handleMcp(c: Context<AppEnv>) {
     // A capability the RBAC grant HAS but the token's scopes removed is a scope
     // problem the client can fix by re-authorizing — say so with a step-up
     // challenge. A capability the grant never had stays a harness denial.
-    const skill = calledSkill(body);
+    const skill = calledSkill(body, siteId);
     const required = skill ? CORE_SKILLS[skill]?.requiredCapabilities ?? [] : [];
     const scopedOut = required.filter(
       (cap) => satisfiesCapability(grant.capabilities, cap) && !satisfiesCapability(capabilities, cap),
@@ -348,10 +359,13 @@ mcpRouter.post('/', handleMcp);
 // connectors that cannot send `X-Lumi-Site`. `withTenant` resolves it.
 mcpRouter.post('/sites/:siteId', handleMcp);
 
-/** Skill name of a `tools/call`, or `null`. */
-function calledSkill(body: unknown): string | null {
+/** Skill a `tools/call` names, or the read skill behind a `resources/read` (#344); else `null`. */
+function calledSkill(body: unknown, siteId: string): string | null {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
-  const request = body as { method?: unknown; params?: { name?: unknown } };
+  const request = body as { method?: unknown; params?: { name?: unknown; uri?: unknown } };
+  if (request.method === 'resources/read' && typeof request.params?.uri === 'string') {
+    return resolveResourceRead(request.params.uri, siteId)?.skill ?? null;
+  }
   if (request.method !== 'tools/call') return null;
   return typeof request.params?.name === 'string' ? request.params.name : null;
 }

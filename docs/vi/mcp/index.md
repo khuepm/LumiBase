@@ -1,12 +1,12 @@
 ---
-version: 23
-lastUpdated: 2026-12-10T16:45:33.943Z
+version: 24
+lastUpdated: 2026-12-17T11:36:23.516Z
 sourceLang: en
-codeVerified: 2026-12-10T16:45:33.943Z
-codeVerifiedHash: 61d26fb928d86431
-codeVerifiedClaims: 40
+codeVerified: 2026-12-17T11:36:23.516Z
+codeVerifiedHash: f6d044a87255e14d
+codeVerifiedClaims: 44
 translatedFrom: en
-sourceHash: 61d26fb928d86431
+sourceHash: f6d044a87255e14d
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -34,12 +34,21 @@ Nguồn: [`apps/cms/src/routes/mcp.ts`](https://github.com/khuepm/lumibase/blob/
 - **OAuth 2.1 (#346):** endpoint còn là một OAuth protected resource cho MCP client được host. `401` mang `WWW-Authenticate: Bearer resource_metadata=…`; `/.well-known/oauth-protected-resource[/api/v1/mcp[/sites/<siteId>]]` (RFC 9728) liệt kê các trusted external issuer có `audience` chứa resource URI. Trên endpoint MCP, token external-issuer phải có resource URI trong `aud`; scope (`mcp:read`/`mcp:write`/`mcp:delete`/`mcp:admin`) chỉ thu hẹp capability set, và backstop `CONTROL_PLANE_FORBIDDEN` giữ nguyên. Endpoint theo site `POST /api/v1/mcp/sites/<siteId>` dành cho client không gửi được `X-Lumi-Site`. Xem [`../agent-setup/oauth-connector.md`](../agent-setup/oauth-connector.md).
 - **Feature gate:** cờ per-site `contentOs.mcp` (mặc định **off**). Tắt → `404 MCP_DISABLED`. (`feature-flags.ts`).
 - **Methods (JSON-RPC):**
-  - `initialize` — thương lượng protocol version, trả `capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } }` (plane organization không có `prompts`).
+  - `initialize` — thương lượng protocol version, trả `capabilities: { tools: { listChanged: false }, prompts: { listChanged: false }, resources: { listChanged: false } }` (plane organization không có `prompts` lẫn `resources`).
   - `ping`.
   - `tools/list` — liệt kê tool **đang enabled** từ `ToolRegistryService`; inputSchema suy ra từ schema canonical trong `@lumibase/contracts` (chỉ skill chưa có schema mới rơi về `{ type: 'object' }`). Mỗi tool còn có `title` (tên dễ đọc) và `annotations` (`readOnlyHint`, `destructiveHint`) suy từ registry (`toolAnnotations` trong `apps/cms/src/services/mcp-service.ts`): read-only chỉ khi tool `safe` và mọi capability đều là `:read`; destructive khi `riskPolicy` là `dangerous`. Đây chỉ là gợi ý cho client (#346), không phải đầu vào phân quyền.
   - `tools/call` — chạy qua `AISecureHarness.execute(skillName, args, capabilities, contextMessage)`. Kết quả bọc `{ content, structuredContent, isError }`.
   - `prompts/list`, `prompts/get` — các [Site Skills](../features/site-skills.md) đang `active` của site; `name` là slug, thân trả về dưới dạng một user message. Chỉ phục vụ cho người gọi đọc được skill qua REST, tức principal được resolve thành control-plane admin của site (`grant.allowed && grant.controlPlaneAdmin` trong `routes/mcp.ts`): member không phải admin hay site API key nhận `prompts/list` rỗng. Với admin, `surfaces`/`requiredCapabilities` của từng skill vẫn lọc thêm. Prompt không tồn tại và prompt không được phép thấy trả lời giống hệt nhau.
-  - Extension (#715): extension đã bật và được cấp `mcp:prompts` thêm prompt tĩnh `ext:<key>:<name>` (cho caller có capability của prompt, mặc định `items:read`, không cần admin; `_meta['lumibase/extension']` thay cho provenance site skill); được cấp `mcp:resources` thì `initialize` có thêm `resources: { listChanged: false }` và phục vụ `resources/list`, `resources/read` (URI `lumibase-ext://<key>/<name>`). Tool của extension (`ext_<key>__<tool>`, cần `mcp:tools`) đi qua harness như external-action tool. Xem [Extension System §10](../features/extensions-system.md).
+  - `resources/list`, `resources/read`, `resources/templates/list` (#344) — nội dung và schema của site dưới dạng ngữ cảnh có địa chỉ, JSON (`application/json`):
+
+    | URI | Skill phục vụ | Capability |
+    |---|---|---|
+    | `lumibase://{siteId}/collections/{name}/schema` | `getCollection` — định nghĩa collection và các field | `schema:read` |
+    | `lumibase://{siteId}/items/{collection}/{id}` | `getItem` — một item, đã che field theo permission bundle của caller | `items:read` |
+    | `lumibase://{siteId}/constitution/active` | `getActiveConstitution` — `id`, `version`, `hash`, `activatedAt` của constitution đang active (`{ "active": null }` khi chưa có); không bao giờ trả evaluator | `items:read` |
+
+    Đọc resource là một lượt đọc có quản trị, không phải đường dữ liệu thứ hai: `governedResources` trong `apps/cms/src/services/mcp-resources.ts` ánh xạ URI sang skill ở trên và route chuyển nó cho `AISecureHarness.execute` — đúng lời gọi mà `tools/call` thực hiện. Vì vậy nó chịu cùng capability floor (và việc thu hẹp theo OAuth scope, kể cả step-up `insufficient_scope`), kill switch và công tắc tool theo site (tắt `getItem` trong `agentTools` thì resource item cũng tắt), và được ghi vào `agentToolCalls`. Nội dung text của resource chính là `data` trong quyết định của skill đó. `{siteId}` phải là site mà token gắn với; URI nêu site khác không bao giờ tới harness. Lượt đọc mà harness không thực thi, đối tượng không tồn tại và URI sai định dạng đều trả cùng một lỗi `-32602 Unknown resource`, nên caller không dò được thứ mình không được đọc. `resources/list` liệt kê một resource schema cho mỗi collection (caller có `schema:read`) cùng constitution đang active (`items:read`); item không được liệt kê — hãy định địa chỉ qua template. `resources/templates/list` trả ba template, trừ những template caller không có capability. Không có subscription (không cung cấp `resources/subscribe`).
+  - Extension (#715): extension đã bật và được cấp `mcp:prompts` thêm prompt tĩnh `ext:<key>:<name>` (cho caller có capability của prompt, mặc định `items:read`, không cần admin; `_meta['lumibase/extension']` thay cho provenance site skill); được cấp `mcp:resources` thì resource tĩnh của nó được thêm vào `resources/list` và `resources/read` (URI `lumibase-ext://<key>/<name>`). Tool của extension (`ext_<key>__<tool>`, cần `mcp:tools`) đi qua harness như external-action tool. Xem [Extension System §10](../features/extensions-system.md).
   - Server stdio (`packages/mcp-server`, `src/tools/prompts.ts`) chuyển tiếp các prompt này (#712): khi khởi động nó liệt kê chúng từ endpoint này bằng token của chính nó và chuyển tiếp từng `prompts/get` về đây, nên các quy tắc ở trên áp dụng nguyên vẹn. Không áp dụng ở chế độ ops-only hoặc với organization token không gắn với một site; khởi động lại để nhận các skill mới được kích hoạt.
   - `notifications/initialized`, `notifications/cancelled` → trả `null` ⇒ HTTP `202 Accepted` không body.
 - **Mapping quyết định → kết quả tool** (bất biến quan trọng):
@@ -150,6 +159,7 @@ Versioning **không** nằm ở stdio server. Nó được phơi bày dưới d�
 ## 3. Bất biến & ranh giới đã xác lập
 
 - **MCP parity (Property 14):** quyết định `tools/call` khớp **byte-for-byte** với quyết định harness trực tiếp. Test: [`apps/cms/src/services/__tests__/mcp-parity.property.test.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/services/__tests__/mcp-parity.property.test.ts).
+- **Resource parity (#344):** `resources/read` trên URI `lumibase://` trả đúng data của quyết định harness trực tiếp cho skill đọc được ánh xạ, với tập capability của caller được truyền nguyên vẹn; cùng property test đó bao phủ điều này, và [`apps/cms/src/routes/__tests__/mcp-resources.db.integration.test.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/routes/__tests__/mcp-resources.db.integration.test.ts) so một lượt đọc resource với `tools/call` tương đương trên PostgreSQL. Server stdio không phục vụ resource.
 - **Không có bảng `mcp_servers`/`mcp_sessions` riêng** — MCP tái dùng hạ tầng agent (approvals, tool calls, permissions). Đây là quyết định kiến trúc cố ý (zero MCP-specific state).
 - **SDK không có MCP client** — MCP không phải mối quan tâm client của SDK REST.
 - **Permission floor:** capability = RBAC bundle của token (một mô hình dùng chung với REST). Mọi mở rộng MCP phải tôn trọng sàn này.
@@ -169,6 +179,7 @@ Versioning **không** nằm ở stdio server. Nó được phơi bày dưới d�
 |---|---|
 | HTTP endpoint + gating | `apps/cms/src/routes/mcp.ts` |
 | JSON-RPC adapter + protocol versions | `apps/cms/src/services/mcp-service.ts` |
+| URI resource `lumibase://` → skill đọc | `apps/cms/src/services/mcp-resources.ts` |
 | Tool registry + risk/rate policy | `apps/cms/src/services/tool-registry-service.ts` |
 | Bảng agent (tools/calls/approvals) | `packages/database/src/schema/ai.ts` |
 | Standalone server + các tool | `packages/mcp-server/src/` |

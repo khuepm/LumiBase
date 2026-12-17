@@ -124,10 +124,24 @@ export interface McpResourceContent extends McpResourceSummary {
   text: string;
 }
 
+/** A URI template projected into MCP `resources/templates/list` (#344). */
+export interface McpResourceTemplate {
+  uriTemplate: string;
+  name: string;
+  title?: string;
+  description?: string;
+  mimeType?: string;
+  /** Capability a caller needs before the template is advertised. Not sent. */
+  capability?: string;
+}
+
 export interface McpHarnessPort {
+  /** URI templates for parameterized resources (#344). */
+  listResourceTemplates?(capabilities: string[]): Promise<McpResourceTemplate[]>;
   /**
-   * Static resources contributed by granted extensions (#715). Optional: a
-   * port without them does not advertise the `resources` capability.
+   * Resources: the site's `lumibase://` content/schema resources (#344) and
+   * static ones contributed by granted extensions (#715). Optional: a port
+   * without them does not advertise the `resources` capability.
    */
   listResources?(capabilities: string[]): Promise<McpResourceSummary[]>;
   /** `null` when the resource does not exist or is not offered to this caller. */
@@ -382,6 +396,21 @@ export class McpService {
             ...(resource.title ? { title: resource.title } : {}),
             ...(resource.description ? { description: resource.description } : {}),
             ...(resource.mimeType ? { mimeType: resource.mimeType } : {}),
+          })),
+        };
+      }
+      case 'resources/templates/list': {
+        if (!this.port.listResources) {
+          throw new McpProtocolError(METHOD_NOT_FOUND, `Method not supported: ${request.method}`);
+        }
+        const templates = (await this.port.listResourceTemplates?.(capabilities)) ?? [];
+        return {
+          resourceTemplates: templates.map((template) => ({
+            uriTemplate: template.uriTemplate,
+            name: template.name,
+            ...(template.title ? { title: template.title } : {}),
+            ...(template.description ? { description: template.description } : {}),
+            ...(template.mimeType ? { mimeType: template.mimeType } : {}),
           })),
         };
       }

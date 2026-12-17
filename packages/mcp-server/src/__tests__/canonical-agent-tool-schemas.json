@@ -469,6 +469,10 @@
       "collection"
     ]
   },
+  "getActiveConstitution": {
+    "properties": [],
+    "required": []
+  },
   "getBackendTemplate": {
     "properties": [
       "slug",
@@ -496,12 +500,30 @@
       "subscriptionId"
     ]
   },
+  "getCollection": {
+    "properties": [
+      "collection"
+    ],
+    "required": [
+      "collection"
+    ]
+  },
   "getDeploymentStatus": {
     "properties": [
       "deploymentId"
     ],
     "required": [
       "deploymentId"
+    ]
+  },
+  "getItem": {
+    "properties": [
+      "collection",
+      "id"
+    ],
+    "required": [
+      "collection",
+      "id"
     ]
   },
   "getUserAnswer": {
