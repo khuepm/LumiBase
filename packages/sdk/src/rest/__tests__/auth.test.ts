@@ -4,7 +4,16 @@ import type { AuthRealm as ContractAuthRealm } from "@lumibase/contracts/schemas
 
 import { createLumiClient, LumiError } from "../../client";
 import { legacyRest } from "../legacy";
-import { auth, getCurrentUser, login, register, type AuthRealm, type AuthSession } from "../auth";
+import {
+  auth,
+  exchangeSocialCode,
+  getCurrentUser,
+  login,
+  register,
+  startSocialSignIn,
+  type AuthRealm,
+  type AuthSession,
+} from "../auth";
 
 type Call = { url: string; method: string; body: unknown; auth: string | null; site: string | null };
 
@@ -373,5 +382,61 @@ describe("plugin order", () => {
 describe("auth types mirror @lumibase/contracts", () => {
   it("AuthRealm", () => {
     expectTypeOf<AuthRealm>().toEqualTypeOf<ContractAuthRealm>();
+  });
+});
+
+describe("social sign-in", () => {
+  const challenge = { status: "mfa_required", challengeToken: "ch", expiresIn: 300, methods: ["totp"] };
+
+  it("starts with the client's PKCE challenge and returns the provider URL", async () => {
+    const { fetcher, calls } = server({
+      "POST /api/v1/auth/social/google/start": () =>
+        json(200, { data: { authorizationUrl: "https://accounts.google.com/o?x=1", expiresIn: 600 } }),
+    });
+    const c = createLumiClient({ url: "https://cms.example.test", token: "", siteId: "wordai", fetcher });
+    const out = await c.request(
+      startSocialSignIn("google", { redirectUri: "https://app.example.test/cb", codeChallenge: "c".repeat(43), state: "s" }),
+    );
+    expect(out.authorizationUrl).toContain("accounts.google.com");
+    expect(calls[0]!.body).toEqual({
+      redirectUri: "https://app.example.test/cb",
+      codeChallenge: "c".repeat(43),
+      state: "s",
+      codeChallengeMethod: "S256",
+    });
+  });
+
+  it("surfaces the exchange's MFA challenge exactly like login", async () => {
+    let mfa = true;
+    const { fetcher, calls } = server({
+      "POST /api/v1/auth/social/exchange": () => json(200, { data: mfa ? challenge : session(2) }),
+    });
+    const c = createLumiClient({ url: "https://cms.example.test", token: "", siteId: "wordai", fetcher });
+    expect(await c.request(exchangeSocialCode({ code: "one-time", codeVerifier: "v" }))).toEqual(challenge);
+    expect(calls[0]!.body).toEqual({ code: "one-time", codeVerifier: "v" });
+    mfa = false;
+    const ok = await c.request(exchangeSocialCode({ code: "one-time-2", codeVerifier: "v" }));
+    expect(ok.status).toBe("authenticated");
+    expect(c.token).toBe("");
+  });
+
+  it("the plugin adopts nothing on a challenge, then the session once the factor is verified", async () => {
+    const seen: Array<AuthSession | null> = [];
+    const { fetcher, calls } = server({
+      "POST /api/v1/auth/social/exchange": () => json(200, { data: challenge }),
+      "POST /api/v1/auth/verify-totp": () => json(200, { data: session(3) }),
+    });
+    const lumi = createLumiClient({ url: "https://cms.example.test", token: "", siteId: "wordai", fetcher }).with(
+      auth({ onSession: (s) => seen.push(s) }),
+    );
+    const result = await lumi.auth.exchangeSocialCode({ code: "one-time", codeVerifier: "v" });
+    expect(result.status).toBe("mfa_required");
+    expect(lumi.token).toBe("");
+    expect(seen).toEqual([]);
+    if (result.status !== "mfa_required") throw new Error("expected a challenge");
+    await lumi.auth.verifyTotp({ challengeToken: result.challengeToken, code: "123456" });
+    expect(lumi.token).toBe("access-3");
+    expect(seen).toHaveLength(1);
+    expect(calls[1]!.body).toEqual({ challengeToken: "ch", code: "123456" });
   });
 });

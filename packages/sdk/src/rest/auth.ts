@@ -1,7 +1,7 @@
 /**
  * End-user authentication (`/api/v1/auth/*`) for apps built on LumiBase:
- * sign-up, email verification, sign-in (with the second-factor step when the
- * site asks for one), session refresh, sign-out and password reset.
+ * sign-up, email verification, sign-in — password or social — (with the
+ * second-factor step when the account or site asks for one), session refresh, sign-out and password reset.
  *
  * Two ways to use it:
  *
@@ -146,6 +146,40 @@ export const resendVerification = (email: string) => (client: LumiClient) =>
 export const login = (input: LoginInput) => async (client: LumiClient): Promise<LoginResult> =>
   toLoginResult(await post<AuthSession | MfaChallenge>(client, "/login", input));
 
+/** A social provider the site can enable (`/api/v1/auth/social/*`). */
+export type SocialProvider = "google" | "github" | "apple" | (string & {});
+
+export interface SocialStartInput {
+  /** Allow-listed URI of your app the provider round trip ends on (`?code=…&state=…`). */
+  redirectUri: string;
+  /** S256 challenge of a PKCE verifier your app generated and keeps until the callback. */
+  codeChallenge: string;
+  /** Echoed back on the redirect; your own CSRF state. */
+  state?: string;
+}
+
+/**
+ * Begin "Sign in with …": resolves with the provider URL to send the browser
+ * to. The provider returns to the CMS, which redirects to `redirectUri` with a
+ * one-time `code` (never a token); finish with {@link exchangeSocialCode}.
+ */
+export const startSocialSignIn = (provider: SocialProvider, input: SocialStartInput) => (client: LumiClient) =>
+  post<{ authorizationUrl: string; expiresIn: number }>(client, `/social/${encodeURIComponent(provider)}/start`, {
+    ...input,
+    codeChallengeMethod: "S256",
+  });
+
+/**
+ * Redeem the one-time `code` from the social callback with the PKCE verifier.
+ * Same result as {@link login}: a session, or an {@link MfaChallenge} when the
+ * account has a second factor (or the site requires one) — finish it with
+ * {@link verifyTotp}, {@link verifyEmailOtp} or the passkey flow exactly as
+ * after a password; that session's `amr` is `["fed", <factor>]`.
+ */
+export const exchangeSocialCode = (input: { code: string; codeVerifier: string }) =>
+  async (client: LumiClient): Promise<LoginResult> =>
+    toLoginResult(await post<AuthSession | MfaChallenge>(client, "/social/exchange", input));
+
 /** Finish a sign-in with an authenticator code, or a recovery code. */
 export const verifyTotp =
   (input: { challengeToken: string; code?: string; recoveryCode?: string }) => (client: LumiClient) =>
@@ -209,6 +243,10 @@ export interface AuthApi {
   resendVerification: (email: string) => ReturnType<ReturnType<typeof resendVerification>>;
   /** Signs in and, unless a second factor is required, adopts the session. */
   login: (input: LoginInput) => Promise<LoginResult>;
+  /** Returns the provider URL to send the browser to. */
+  startSocialSignIn: (provider: SocialProvider, input: SocialStartInput) => ReturnType<ReturnType<typeof startSocialSignIn>>;
+  /** Redeems the social callback code and, unless a second factor is required, adopts the session. */
+  exchangeSocialCode: (input: { code: string; codeVerifier: string }) => Promise<LoginResult>;
   /** Completes a TOTP challenge and adopts the session. */
   verifyTotp: (input: { challengeToken: string; code?: string; recoveryCode?: string }) => Promise<AuthSession>;
   sendEmailOtp: (challengeToken: string) => ReturnType<ReturnType<typeof sendEmailOtp>>;
@@ -260,6 +298,12 @@ export function auth(options: AuthPluginOptions = {}) {
         resendVerification: (email) => resendVerification(email)(client),
         login: async (input) => {
           const result = await login(input)(client);
+          if (result.status === "authenticated") adopt(result.session);
+          return result;
+        },
+        startSocialSignIn: (provider, input) => startSocialSignIn(provider, input)(client),
+        exchangeSocialCode: async (input) => {
+          const result = await exchangeSocialCode(input)(client);
           if (result.status === "authenticated") adopt(result.session);
           return result;
         },

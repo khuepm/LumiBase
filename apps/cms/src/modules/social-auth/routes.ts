@@ -6,11 +6,15 @@
  *   POST /:provider/start                   → provider authorization URL
  *   GET  /callback/:siteId/:provider        provider redirect (Google, GitHub)
  *   POST /callback/:siteId/:provider        provider form_post (Apple)
- *   POST /exchange                          one-time code + client verifier → session
+ *   POST /exchange                          one-time code + client verifier → session,
+ *                                           or `mfa_required` when the account has a
+ *                                           second factor (see `second-factor.ts`)
  *
  * Signed-in, mounted at `/api/v1/me/identities`:
  *   GET    /                                linked identities + hasPassword
- *   POST   /:provider/link                  → provider authorization URL (link intent)
+ *   POST   /:provider/link                  → provider authorization URL (link intent);
+ *                                           step-up proof required when a factor is enrolled
+ *   POST   /passkey-options                 passkey step-up ceremony for `link`
  *   POST   /complete                        one-time code + client verifier → link
  *   DELETE /:id                             unlink (never the last login method)
  *
@@ -61,6 +65,15 @@ import { buildAuthorizationUrl, isSocialProvider, resolveProviderProfile, type S
 import { providerDeps } from './deps';
 import { isAllowedRedirect, withResultParams } from './redirect';
 import { callbackPath } from './paths';
+import {
+  decideFederatedSignIn,
+  federatedChallengeResponse,
+  federatedRefusal,
+  hasEnrolledFactor,
+  linkStepUpPasskeyOptions,
+  verifyLinkStepUp,
+  type FederatedStep,
+} from './second-factor';
 
 export const socialAuthRouter = new Hono<AppEnv>();
 export const socialIdentitiesRouter = new Hono<AppEnv>();
@@ -98,7 +111,9 @@ async function memberPoolId(c: Context<AppEnv>, userId: string): Promise<string>
 function errorResponse(c: Context<AppEnv>, err: unknown) {
   if (err instanceof SignUpRefusedError) return hookRefusalResponse(c, err.refusal, 'SIGN_UP_DENIED');
   if (err instanceof SocialAuthError) {
-    return c.json({ errors: [{ code: err.code, message: err.message }] }, err.status);
+    // A step-up refusal names the factors the client can offer.
+    const methods = (err as SocialAuthError & { methods?: string[] }).methods;
+    return c.json({ errors: [{ code: err.code, message: err.message, ...(methods ? { methods } : {}) }] }, err.status);
   }
   console.error('[social-auth] unexpected error', formatSafeError(err));
   return c.json({ errors: [{ code: 'INTERNAL', message: 'Social sign-in failed unexpectedly.' }] }, 500);
@@ -131,6 +146,14 @@ interface StartBody {
   codeChallenge?: unknown;
   codeChallengeMethod?: unknown;
   state?: unknown;
+  /** Link step-up proof (see `verifyLinkStepUp`). */
+  code?: unknown;
+  recoveryCode?: unknown;
+  passkey?: unknown;
+}
+
+async function readStartBody(c: Context<AppEnv>): Promise<StartBody> {
+  return ((await c.req.json().catch(() => ({}))) ?? {}) as StartBody;
 }
 
 /** Shared by login `start` and member `link`: validate, persist state, build the URL. */
@@ -139,8 +162,10 @@ async function beginAuthorization(
   provider: SocialProvider,
   intent: 'login' | 'link',
   userId: string | null,
+  body: StartBody,
+  /** Link only: verifies the member's step-up; runs after the request is validated. */
+  stepUp?: () => Promise<string | null>,
 ): Promise<{ authorizationUrl: string; expiresIn: number }> {
-  const body = ((await c.req.json().catch(() => ({}))) ?? {}) as StartBody;
   if (typeof body.codeChallenge !== 'string' || !PKCE_CHALLENGE_RE.test(body.codeChallenge)) {
     throw validationError('codeChallenge must be a base64url S256 PKCE challenge (43 characters).');
   }
@@ -160,6 +185,7 @@ async function beginAuthorization(
       'redirectUri is not in this provider’s allow-list. Add it in Settings → Social login.',
     );
   }
+  const stepUpFactor = stepUp ? await stepUp() : null;
   const siteId = c.get('siteId');
   const codeVerifier = randomToken(48);
   const nonce = randomToken(32);
@@ -175,6 +201,7 @@ async function beginAuthorization(
     redirectUri: new URL(body.redirectUri as string).href,
     clientState,
     clientCodeChallenge: body.codeChallenge,
+    ...(intent === 'link' ? { stepUp: stepUpFactor } : {}),
   });
   const authorizationUrl = buildAuthorizationUrl(runtime.config, {
     callbackUri,
@@ -223,7 +250,7 @@ socialAuthRouter.post('/:provider/start', async (c) => {
   const limited = await rateLimited(c, 'social-start', START_LIMIT);
   if (limited) return limited;
   try {
-    return c.json({ data: await beginAuthorization(c, providerParam(c), 'login', null) });
+    return c.json({ data: await beginAuthorization(c, providerParam(c), 'login', null, await readStartBody(c)) });
   } catch (err) {
     return errorResponse(c, err);
   }
@@ -267,6 +294,7 @@ async function handleCallback(c: Context<AppEnv>, params: Record<string, string 
       userId: record.userId,
       clientCodeChallenge: record.clientCodeChallenge,
       profile,
+      ...(record.intent === 'link' ? { stepUp: record.stepUp ?? null } : {}),
     });
     return back({ code, intent: record.intent });
   } catch (err) {
@@ -325,6 +353,9 @@ socialAuthRouter.post('/exchange', async (c) => {
   try {
     const record = await redeem(c, 'login');
     provider = record.provider;
+    // An enrolled second factor (or a site that requires one) is asked for
+    // before any session exists; an automatic link waits for it too.
+    let step: FederatedStep | null = null;
     const outcome = await resolveSocialLogin(identityRepo(c, await loginPoolId(c)), {
       siteId: c.get('siteId'),
       profile: record.profile,
@@ -337,7 +368,28 @@ socialAuthRouter.post('/exchange', async (c) => {
         });
         if (refusal) throw new SignUpRefusedError(refusal);
       },
+      holdAutoLink: async (user) => {
+        step = await decideFederatedSignIn(c, user);
+        return step.action !== 'issue';
+      },
     });
+    const decided: FederatedStep = step ?? (await decideFederatedSignIn(c, outcome.user));
+    if (decided.action !== 'issue') {
+      await audit(
+        c,
+        'social_login_mfa_required',
+        { provider, userId: outcome.user.id, via: outcome.via, refused: decided.action === 'refuse' },
+        outcome.user.email,
+      );
+      if (outcome.via === 'created') emitAuthEvent(c, { type: 'user.created', userId: outcome.user.id, method: 'social' });
+      if (decided.action === 'refuse') return federatedRefusal(c);
+      return federatedChallengeResponse(
+        c,
+        outcome.user,
+        decided.methods,
+        outcome.linkPending ? { provider: record.provider, profile: record.profile } : null,
+      );
+    }
     await noteRequestMembers(c, [outcome.user.id]);
     const event =
       outcome.via === 'created' ? 'social_account_created' : outcome.via === 'linked' ? 'social_identity_linked' : 'social_login';
@@ -385,6 +437,14 @@ socialIdentitiesRouter.post('/complete', async (c) => {
     if (record.userId !== userId) {
       throw new SocialAuthError('SOCIAL_CODE_INVALID', 400, 'This link code was started by a different account.');
     }
+    // A factor enrolled after the link started still has to be proved.
+    if (!record.stepUp && (await hasEnrolledFactor(c.get('db'), userId))) {
+      throw new SocialAuthError(
+        'STEP_UP_REQUIRED',
+        403,
+        'Confirm with your second factor, then link this provider again.',
+      );
+    }
     const result = await linkIdentityToUser(identityRepo(c, await memberPoolId(c, userId)), { userId, profile: record.profile });
     if (result.status === 'linked') {
       await audit(c, 'social_identity_linked', {
@@ -403,7 +463,19 @@ socialIdentitiesRouter.post('/complete', async (c) => {
 socialIdentitiesRouter.post('/:provider/link', async (c) => {
   try {
     const userId = requireUser(c);
-    return c.json({ data: await beginAuthorization(c, providerParam(c), 'link', userId) });
+    const body = await readStartBody(c);
+    return c.json({
+      data: await beginAuthorization(c, providerParam(c), 'link', userId, body, () => verifyLinkStepUp(c, userId, body)),
+    });
+  } catch (err) {
+    return errorResponse(c, err);
+  }
+});
+
+socialIdentitiesRouter.post('/passkey-options', async (c) => {
+  try {
+    const userId = requireUser(c);
+    return c.json({ data: await linkStepUpPasskeyOptions(c, userId) });
   } catch (err) {
     return errorResponse(c, err);
   }

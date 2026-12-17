@@ -1,11 +1,11 @@
 ---
 sourceLang: en
-version: 6
-lastUpdated: 2026-12-04T06:40:08.535Z
-contentHash: 59fe955cdf93aca1
-codeVerified: 2026-12-04T06:40:08.535Z
-codeVerifiedHash: 59fe955cdf93aca1
-codeVerifiedClaims: 44
+version: 7
+lastUpdated: 2026-12-17T06:26:14.459Z
+contentHash: fd39959213a0c1f4
+codeVerified: 2026-12-17T06:26:14.459Z
+codeVerifiedHash: fd39959213a0c1f4
+codeVerifiedClaims: 56
 ---
 
 # Social Login for Members (Google, Apple, GitHub)
@@ -17,8 +17,9 @@ codeVerifiedClaims: 44
 > **TL;DR:** configure a provider per site in **Settings → Social login**,
 > register the shown callback URL at the provider, list your frontend's
 > redirect URIs, then run a PKCE flow: `start` → provider → our callback →
-> your redirect URI with a one-time `code` → `exchange` for a session. Social
-> login always issues a **subscriber** session (`aud: frontend`), never Studio
+> your redirect URI with a one-time `code` → `exchange` for a session (or, when
+> the account has a second factor, the same `mfa_required` challenge as a
+> password sign-in). Social login always issues a **subscriber** session (`aud: frontend`), never Studio
 > access.
 
 Module: `apps/cms/src/modules/social-auth/routes.ts` · tables
@@ -43,6 +44,9 @@ frontend                     LumiBase CMS                        provider
    │ ◄── 303 redirectUri?code=<one-time>&state=<yours>                 │
    │ POST /auth/social/exchange { code, codeVerifier } ──►             │
    │ ◄── { token, refreshToken, user }  (aud: frontend, sid set)       │
+   │   or { status: "mfa_required", challengeToken, expiresIn, methods }│
+   │ POST /auth/verify-totp | /auth/passkey/verify | /auth/verify-email-otp
+   │ ◄── { token, refreshToken, user }  (amr: ["fed", <factor>])       │
 ```
 
 - **Two PKCE pairs.** The CMS holds its own verifier for the provider token
@@ -71,7 +75,8 @@ frontend                     LumiBase CMS                        provider
   keeps that name. A provider never overwrites a name the member already has.
 - The session is minted by the same code path as password login, so it has a
   `sid` (shows up in **Active sessions**), a refresh token and the refresh
-  cookie, and `amr: ["fed"]`.
+  cookie, and `amr: ["fed"]` — or `amr: ["fed", <factor>]` after a second
+  factor (§2a).
 
 ## 2. Accounts and linking
 
@@ -83,7 +88,7 @@ account. On `exchange`:
 |---|---|
 | The provider identity is already linked | Sign in that account (it must be `active`). |
 | New identity, **no** account with this email | Create an `active` account with the site's `subscriber` role, link the identity. Requires a provider-verified email. |
-| New identity, an account with this email exists, the provider verified the email, the account verified its own address, and the account is a member-only account | Link automatically, then sign in. |
+| New identity, an account with this email exists, the provider verified the email, the account verified its own address, and the account is a member-only account | Link automatically, then sign in. If the account has a second factor, nothing is linked until it is verified (§2a). |
 | Same, but the provider did not verify the email | `403 SOCIAL_EMAIL_UNVERIFIED` |
 | Same, but the account has not verified its address (`invited`) | `409 LINK_REQUIRES_VERIFIED_ACCOUNT` |
 | Same, but the account has Studio access on any site (or is the bootstrap admin) | `409 LINK_REQUIRES_SIGN_IN` — sign in normally, then link from the account. |
@@ -98,7 +103,47 @@ matches its root mailbox, in `exact` mode only the same address matches.
 `POST /me/identities/{provider}/link` and `POST /me/identities/complete` (same
 PKCE flow, `intent=link`). The provider email does not have to match — the
 member proved control of both. An identity already linked to someone else is
-refused with `409 IDENTITY_ALREADY_LINKED`.
+refused with `409 IDENTITY_ALREADY_LINKED`. A member with a second factor
+proves it again when starting the link (§2a).
+
+### 2a. Second factor
+
+A provider assertion proves control of a mailbox or provider account — a first
+factor, like a password. It never replaces a second factor the account has
+enrolled (`apps/cms/src/modules/social-auth/second-factor.ts`):
+
+- **Sign-in.** When the account has a verified TOTP or any passkey, or the
+  site's `auth.frontendMfa.mode` is `required`, `exchange` answers exactly
+  what `/auth/login` answers after a correct password:
+  `{ data: { status: "mfa_required", challengeToken, expiresIn: 300, methods } }`
+  — no token, no refresh cookie. The challenge token is the password flow's
+  (5 minutes, single use, same verify endpoints and rate limits) and carries
+  `firstFactor: "fed"`, so the session opened by `POST /auth/verify-totp`
+  (code or recovery code), `POST /auth/passkey/verify` or
+  `POST /auth/verify-email-otp` has `amr: ["fed","totp"]`,
+  `["fed","webauthn"]` or `["fed","otp"]` and `tfaVerified: true`.
+- **Methods offered:** `totp` when TOTP is enrolled (recovery codes go to the
+  same endpoint); `webauthn` when the site has frontend passkeys on and the
+  account has a passkey for this site; `email_otp` only for an account with
+  nothing enrolled on a site that requires a factor. An enrolled factor is
+  asked for whatever the site mode. A factor that cannot be presented here
+  (for example a Studio-only passkey) answers `401 MFA_REQUIRED` — sign in
+  with the password instead.
+- **Automatic link.** When the matching account has a factor, the identity is
+  not written at `exchange`; it is attached only after the factor is
+  verified. An abandoned or failed challenge links nothing.
+- **Linking from the account.** With a factor enrolled,
+  `POST /me/identities/{provider}/link` also takes a fresh proof:
+  `code` (TOTP), `recoveryCode`, or `passkey: { ceremonyId, response }` from
+  `POST /me/identities/passkey-options`. Without it the answer is
+  `401 SECOND_FACTOR_REQUIRED` with `methods`; a wrong code `401 INVALID_CODE`.
+  `complete` refuses a flow started without a proof while the account now has
+  a factor (`403 STEP_UP_REQUIRED`).
+- **No new oracle.** The challenge, like the password one, is only ever
+  returned after a valid first factor — here a verified provider assertion
+  redeemed with the client's PKCE verifier.
+- Accounts without a factor, on sites that do not require one, see no change.
+
 
 **Unlink.** `DELETE /me/identities/{id}` removes a linked provider, but never
 the last way into the account: with no password and no other identity it
@@ -190,7 +235,16 @@ const session = await fetch(`${api}/auth/social/exchange`, {
   body: JSON.stringify({ code: params.get('code'), codeVerifier: sessionStorage.getItem('lb_pkce') }),
 }).then((r) => r.json());
 // session.data → { token, refreshToken, refreshTokenExpiresAt, user }
+// or, for an account with a second factor (§2a):
+// session.data → { status: 'mfa_required', challengeToken, expiresIn, methods }
+// → finish it exactly as after a password, e.g. POST /auth/verify-totp
+//   { challengeToken, code }.
 ```
+
+With `@lumibase/sdk`, `lumi.auth.startSocialSignIn(provider, input)` and
+`lumi.auth.exchangeSocialCode({ code, codeVerifier })` do steps 2 and 3;
+`exchangeSocialCode` resolves with the same result as `login` — a session or
+an `mfa_required` challenge — and adopts the session only in the first case.
 
 Check that the returned `state` equals the one you sent. `GET
 /auth/social/providers` lists which providers are enabled, for rendering
@@ -203,9 +257,10 @@ buttons.
 | `GET /api/v1/auth/social/providers` | public | Enabled providers (`[{ provider }]`). |
 | `POST /api/v1/auth/social/{provider}/start` | public, rate-limited | `{ redirectUri, codeChallenge, codeChallengeMethod?: "S256", state? }` → `{ authorizationUrl, expiresIn }`. |
 | `GET` / `POST /api/v1/auth/social/callback/{siteId}/{provider}` | provider | Callback (`POST` = Apple `form_post`). Redirects `303` to `redirectUri`. |
-| `POST /api/v1/auth/social/exchange` | public, rate-limited | `{ code, codeVerifier }` → session (same shape as `/auth/login`). |
+| `POST /api/v1/auth/social/exchange` | public, rate-limited | `{ code, codeVerifier }` → session or `mfa_required` challenge (same shapes as `/auth/login`). |
 | `GET /api/v1/me/identities` | session | `{ identities: [{ id, provider, issuer, emailAtLink, createdAt, unlinkable }], hasPassword }`. |
-| `POST /api/v1/me/identities/{provider}/link` | session | Same body as `start`; `intent=link`. |
+| `POST /api/v1/me/identities/{provider}/link` | session | Same body as `start`, plus `code` / `recoveryCode` / `passkey` when a second factor is enrolled; `intent=link`. |
+| `POST /api/v1/me/identities/passkey-options` | session | Passkey step-up ceremony for `link` → `{ ceremonyId, options }`. |
 | `POST /api/v1/me/identities/complete` | session | `{ code, codeVerifier }` → `{ status: "linked" \| "already_linked", identity }`. |
 | `DELETE /api/v1/me/identities/{id}` | session | Unlink (not the last login method). |
 | `GET /api/v1/admin/social-providers` | site admin | Provider configs (secrets reported as `hasClientSecret` / `hasApplePrivateKey`) + `callbackUri`. |
@@ -216,7 +271,8 @@ Errors on the redirect come back as `?error=<CODE>`: `SOCIAL_CANCELLED`,
 `SOCIAL_PROVIDER_ERROR`, `SOCIAL_CODE_REJECTED`, `SOCIAL_ID_TOKEN_INVALID`,
 `SOCIAL_PROVIDER_NOT_CONFIGURED`. Errors on `exchange` / `complete` use the
 standard `{ errors: [{ code, message }] }` body: `SOCIAL_CODE_INVALID`,
-`SOCIAL_PKCE_MISMATCH`, plus the linking codes in §2.
+`SOCIAL_PKCE_MISMATCH`, `MFA_REQUIRED`, `SECOND_FACTOR_REQUIRED`,
+`INVALID_CODE`, `STEP_UP_REQUIRED`, plus the linking codes in §2.
 
 ## 6. Multi-tenancy
 
@@ -239,8 +295,9 @@ standard `{ errors: [{ code, message }] }` body: `SOCIAL_CODE_INVALID`,
 
 ## 7. Audit events
 
-`social_login`, `social_account_created`, `social_identity_linked`
-(`automatic: true|false`), `social_identity_unlinked`, `social_login_failed`
+`social_login`, `social_account_created`, `social_login_mfa_required` (the
+exchange answered with a challenge, or `refused: true`),
+`social_identity_linked` (`automatic: true|false`), `social_identity_unlinked`, `social_login_failed`
 (with a `reason` code), `social_provider_configured` (changed field **names**
 only) and `social_provider_deleted`. No token, code or secret is written to the
 audit log.

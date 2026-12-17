@@ -27,9 +27,11 @@ import {
 } from '../modules/mfa/totp-service';
 import { checkTotpVerifyRateLimit } from '../modules/mfa/rate-limit';
 import {
+  challengeAmr,
   signMfaChallengeToken,
   verifyMfaChallengeToken,
 } from '../services/auth/mfa-challenge';
+import { finishFederatedChallenge } from '../modules/social-auth/second-factor';
 import { emitAuthEvent } from '../services/auth/auth-events';
 import { revokeAllRefreshTokens, revokeOtherSessions } from '../services/auth/refresh-token';
 import { TOKEN_AUDIENCE } from '../services/auth/token-audience';
@@ -150,19 +152,24 @@ tfaAuthRouter.post('/verify-totp', async (c) => {
     if (claims.loginAudience === TOKEN_AUDIENCE.frontend) {
       const loaded = await frontendPolicyFor(c, claims.siteId);
       if (!loaded.ok) return loaded.res;
-      allowed = frontendMfaEnabled(loaded.policy);
+      // A social sign-in challenges an enrolled TOTP whatever the site mode
+      // (`modules/social-auth/second-factor.ts`).
+      allowed = frontendMfaEnabled(loaded.policy) || claims.firstFactor === 'fed';
     }
     if (!allowed) {
       return c.json({ errors: [{ code: 'MFA_NOT_SUPPORTED', message: 'Two-factor authentication is not enabled for this login type.' }] }, 403);
     }
   }
 
+  const federated = await finishFederatedChallenge(c, claims, user);
+  if (federated) return federated;
+
   const response = await completePasswordLoginSession(c, {
     user,
     siteId: claims.siteId,
     audience: claims.loginAudience,
     tfaVerified: true,
-    amr: ['pwd', 'totp'],
+    amr: challengeAmr(claims, 'totp'),
     onAuthorized: async () => {
       await recordLoginSuccess(db, {
         userId: claims.userId,

@@ -62,7 +62,8 @@ import { sendLoginCodeEmail, sendLoginLinkEmail } from '../modules/email/login-c
 import { detectNewDevice, scheduleNewDeviceNotice } from '../modules/security-history/new-device';
 import type { LoginAttemptDraft } from '../modules/anomaly/types';
 import { withResultParams } from '../modules/social-auth/redirect';
-import { verifyMfaChallengeToken, sha256Hex } from '../services/auth/mfa-challenge';
+import { challengeAmr, verifyMfaChallengeToken, sha256Hex } from '../services/auth/mfa-challenge';
+import { finishFederatedChallenge } from '../modules/social-auth/second-factor';
 import { completePasswordLoginSession } from '../services/auth/login-session';
 import { emitAuthEvent } from '../services/auth/auth-events';
 import { TOKEN_AUDIENCE } from '../services/auth/token-audience';
@@ -224,6 +225,9 @@ frontendOtpAuthRouter.post('/verify-email-otp', async (c) => {
     return c.json({ errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] }, 403);
   }
 
+  const federated = await finishFederatedChallenge(c, claims, user);
+  if (federated) return federated;
+
   const userAgent = c.req.header('user-agent') ?? null;
   const attempt: LoginAttemptDraft = {};
   const newDevice = await detectNewDevice(db, user.id, userAgent, c.req.header('accept-language') ?? '', attempt);
@@ -232,7 +236,7 @@ frontendOtpAuthRouter.post('/verify-email-otp', async (c) => {
     siteId,
     audience: TOKEN_AUDIENCE.frontend,
     tfaVerified: true,
-    amr: ['pwd', 'otp'],
+    amr: challengeAmr(claims, 'otp'),
     onAuthorized: async () => {
       await recordLoginSuccess(db, {
         userId: user.id,

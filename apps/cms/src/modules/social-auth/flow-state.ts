@@ -42,6 +42,11 @@ export interface AuthStateRecord {
   clientState: string | null;
   /** S256 challenge of the FRONTEND's verifier; required to redeem the result. */
   clientCodeChallenge: string;
+  /**
+   * Only for `link`: the second factor the member proved when starting the
+   * link (`totp`, `recovery_code`, `webauthn`); null when the account had none.
+   */
+  stepUp?: string | null;
 }
 
 export interface ResultRecord {
@@ -51,6 +56,8 @@ export interface ResultRecord {
   userId: string | null;
   clientCodeChallenge: string;
   profile: SocialProfile;
+  /** Carried from {@link AuthStateRecord.stepUp}. */
+  stepUp?: string | null;
 }
 
 // Tenant-prefixed (DoD §2b): a state/code is only ever looked up under the

@@ -1,14 +1,14 @@
 ---
 sourceLang: en
-version: 8
-lastUpdated: 2026-12-13T13:48:05.539Z
+version: 9
+lastUpdated: 2026-12-17T06:26:14.703Z
 translatedFrom: en
-sourceHash: 29f460a516585f28
+sourceHash: f464fdf6877b2cd3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T13:48:05.539Z
-codeVerifiedHash: 29f460a516585f28
-codeVerifiedClaims: 54
+codeVerified: 2026-12-17T06:26:14.703Z
+codeVerifiedHash: f464fdf6877b2cd3
+codeVerifiedClaims: 56
 ---
 
 # Passkey (WebAuthn)
@@ -34,6 +34,7 @@ Passkey đứng cạnh TOTP; một người dùng có thể có cả hai.
 | Mật khẩu + TOTP | `/auth/login` → `POST /api/v1/auth/verify-totp` | `["pwd","totp"]` | có |
 | Mật khẩu + passkey | `/auth/login` → `POST /api/v1/auth/passkey/options` → `POST /api/v1/auth/passkey/verify` (kèm `challengeToken`) | `["pwd","webauthn"]` | có |
 | Chỉ passkey (không mật khẩu) | `POST /api/v1/auth/passkey/options` → `POST /api/v1/auth/passkey/verify` (không có `challengeToken`) | `["webauthn"]` | có |
+| Mạng xã hội + TOTP / passkey / mã qua email | `POST /api/v1/auth/social/exchange` → cùng các endpoint xác minh (kèm `challengeToken`) | `["fed","totp"]`, `["fed","webauthn"]`, `["fed","otp"]` | có |
 
 Khi người dùng Studio có bất kỳ yếu tố thứ hai nào gửi đúng mật khẩu,
 `/auth/login` trả về `{ status: "mfa_required", challengeToken, expiresIn, methods }`.
@@ -42,6 +43,12 @@ hai. Mọi đường đều tạo phiên qua cùng một hàm
 (`completePasswordLoginSession` trong `apps/cms/src/services/auth/login-session.ts`),
 nên access token mang `sid`, phiên hiện trong **Active sessions** và có thể thu
 hồi như mọi phiên khác.
+
+Đăng nhập mạng xã hội (`POST /api/v1/auth/social/exchange`) của tài khoản có
+yếu tố thứ hai trả cùng body `mfa_required`; challenge token của nó ghi nhận
+bước đầu là `fed`, nên `amr` của phiên bắt đầu bằng `fed` thay vì `pwd`. Liên
+kết provider mới vào tài khoản như vậy cũng cần một yếu tố mới. Xem
+[Đăng nhập mạng xã hội §2a](./social-login.md).
 
 `withStudioAccess` (`apps/cms/src/middleware/studio-access.ts`) coi một phiên là
 đã xác minh TFA khi `tfaVerified` là `true` hoặc `amr` chứa `webauthn`; trạng thái

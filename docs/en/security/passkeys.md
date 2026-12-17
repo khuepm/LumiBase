@@ -1,11 +1,11 @@
 ---
 sourceLang: en
-version: 8
-lastUpdated: 2026-12-13T13:48:05.539Z
-contentHash: 29f460a516585f28
-codeVerified: 2026-12-13T13:48:05.539Z
-codeVerifiedHash: 29f460a516585f28
-codeVerifiedClaims: 54
+version: 9
+lastUpdated: 2026-12-17T06:26:14.703Z
+contentHash: f464fdf6877b2cd3
+codeVerified: 2026-12-17T06:26:14.703Z
+codeVerifiedHash: f464fdf6877b2cd3
+codeVerifiedClaims: 56
 ---
 
 # Passkeys (WebAuthn)
@@ -31,6 +31,7 @@ Passkeys sit beside it; a user can hold both.
 | Password + TOTP | `/auth/login` → `POST /api/v1/auth/verify-totp` | `["pwd","totp"]` | yes |
 | Password + passkey | `/auth/login` → `POST /api/v1/auth/passkey/options` → `POST /api/v1/auth/passkey/verify` (with `challengeToken`) | `["pwd","webauthn"]` | yes |
 | Passkey only (passwordless) | `POST /api/v1/auth/passkey/options` → `POST /api/v1/auth/passkey/verify` (no `challengeToken`) | `["webauthn"]` | yes |
+| Social + TOTP / passkey / emailed code | `POST /api/v1/auth/social/exchange` → the same verify endpoints (with `challengeToken`) | `["fed","totp"]`, `["fed","webauthn"]`, `["fed","otp"]` | yes |
 
 When a Studio user with any second factor posts a correct password,
 `/auth/login` answers `{ status: "mfa_required", challengeToken, expiresIn, methods }`.
@@ -39,6 +40,12 @@ both. Every path mints the session through the same helper
 (`completePasswordLoginSession` in `apps/cms/src/services/auth/login-session.ts`),
 so the access token carries `sid` and the session shows up in
 **Active sessions** and can be revoked like any other.
+
+A social sign-in (`POST /api/v1/auth/social/exchange`) of an account with a
+second factor answers the same `mfa_required` body; its challenge token
+records the first leg as `fed`, so the session's `amr` starts with `fed`
+instead of `pwd`. Linking a new provider to such an account needs a fresh
+factor too. See [Social login §2a](./social-login.md).
 
 `withStudioAccess` (`apps/cms/src/middleware/studio-access.ts`) accepts a
 session as TFA-verified when `tfaVerified` is `true` or `amr` contains
