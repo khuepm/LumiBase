@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 1
-lastUpdated: 2026-12-17T05:25:37.484Z
+version: 2
+lastUpdated: 2026-12-17T05:51:26.145Z
 translatedFrom: en
-sourceHash: 0f0b8009e1a40daa
+sourceHash: bd1771037736aa7e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T05:31:50.069Z
-codeVerifiedHash: 0f0b8009e1a40daa
+codeVerified: 2026-12-17T05:51:26.145Z
+codeVerifiedHash: bd1771037736aa7e
 codeVerifiedClaims: 22
 ---
 
@@ -172,8 +172,8 @@ thiếu hoặc bị từ chối, và runtime không có verifier đều được
 Request không có token chỉ bị từ chối với `CAPTCHA_REQUIRED` khi nhà cung cấp
 đang hoạt động: trong lúc sự cố, widget cũng không tạo được token, nên chính
 sách khi lỗi được áp dụng thay vào đó. CMS ghi nhớ trạng thái của nhà cung cấp
-trong 30 giây (một lần xác minh thất bại đánh dấu nó là down; nếu không thì một
-lần probe nhẹ), nên một loạt request không có token tốn nhiều nhất một lần probe
+trong 60 giây, TTL ngắn nhất mà Workers KV giữ (một lần xác minh thất bại đánh
+dấu nó là down; nếu không thì một lần probe nhẹ), nên một loạt request không có token tốn nhiều nhất một lần probe
 mỗi cửa sổ. Nếu chính setting `auth.captcha` không đọc được, giới hạn mặc định
 chặt hơn được áp dụng.
 
@@ -189,9 +189,12 @@ khi lỗi.
 
 Ghi realm của nhân sự không phải là cách để người dùng cuối né captcha: trên
 site không có identity pool riêng, `realm: "studio"` chạm tới cùng các tài
-khoản, nên một lượt đăng nhập realm nhân sự không có token mà rơi vào một người
-dùng cuối (token `frontend`) được trả lời y hệt sai mật khẩu và được tính là
-một lần thất bại. Có token hợp lệ thì người dùng cuối đó đăng nhập như trước.
+khoản, nên một lượt đăng nhập realm nhân sự không có token được trả lời y hệt
+sai mật khẩu, và được tính là một lần thất bại, trừ khi tài khoản hóa ra là
+nhân sự của site này. Điều đó áp dụng cho người dùng cuối (token `frontend`),
+tài khoản không phải thành viên của site và tài khoản không ở trạng thái hoạt
+động: một mật khẩu đúng không bao giờ được xác nhận cho request đã bỏ qua
+captcha. Có token hợp lệ thì người dùng cuối đó đăng nhập như trước.
 `forgot-password` bị yêu cầu captcha bất kể realm: Studio không gọi nó.
 
 ## Kết hợp với auth hook

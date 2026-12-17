@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 1
-lastUpdated: 2026-12-17T05:25:37.484Z
-contentHash: 0f0b8009e1a40daa
-codeVerified: 2026-12-17T05:31:50.069Z
-codeVerifiedHash: 0f0b8009e1a40daa
+version: 2
+lastUpdated: 2026-12-17T05:51:26.145Z
+contentHash: bd1771037736aa7e
+codeVerified: 2026-12-17T05:51:26.145Z
+codeVerifiedHash: bd1771037736aa7e
 codeVerifiedClaims: 22
 ---
 
@@ -167,7 +167,8 @@ site's `failurePolicy` decides:
 A request without a token is refused with `CAPTCHA_REQUIRED` only while the
 provider is up: during an outage the widget cannot produce a token either, so
 the failure policy applies instead. The CMS remembers the provider's state for
-30 seconds (a failed verification marks it down; otherwise one cheap probe), so
+60 seconds, the shortest TTL Workers KV keeps (a failed verification marks it
+down; otherwise one cheap probe), so
 a stream of token-less requests costs at most one probe per window. If the
 `auth.captcha` setting itself cannot be read, the stricter default limit
 applies.
@@ -183,9 +184,12 @@ challenged and never calls the provider, whatever the failure policy.
 
 Naming the staff realm is no way around the captcha for an end user: on a site
 without its own identity pool, `realm: "studio"` reaches the same accounts, so
-a token-less staff-realm sign-in that resolves to an end user (a `frontend`
-token) is answered exactly like a wrong password and counted as a failed
-attempt. With a valid token that end user signs in as before.
+a token-less staff-realm sign-in is answered exactly like a wrong password, and
+counted as a failed attempt, unless the account turns out to be staff of this
+site. That covers an end user (a `frontend` token), an account that is not a
+member of the site and an account that is not active: a correct password is
+never confirmed to a request that skipped the captcha. With a valid token that
+end user signs in as before.
 `forgot-password` is challenged whatever the realm: Studio does not call it.
 
 ## Combining with auth hooks
