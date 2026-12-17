@@ -16,7 +16,8 @@
  * Each endpoint's captcha action is the endpoint id itself. The secret is
  * never stored here: `secretRef` names the variable that holds it, and only
  * `LUMIBASE_CAPTCHA_SECRET[_SUFFIX]` names are accepted (the value is sent to
- * the provider, so no other instance secret may be referenced).
+ * the provider, so no other instance secret may be referenced). A named secret
+ * is usable only by the sites the operator lists in `<NAME>_SITES`.
  *
  * Staff (Studio) sign-in is out of scope; see `captcha-guard.ts`.
  *
@@ -25,7 +26,7 @@
  */
 import { and, eq } from 'drizzle-orm';
 import { scopeSite, settings, type Database } from '@lumibase/database';
-import { CAPTCHA_SECRET_ENV_PREFIX, isCaptchaSecretRef } from '@lumibase/runtime';
+import { CAPTCHA_SECRET_ENV_PREFIX, isCaptchaSecretBoundToSite, isCaptchaSecretRef } from '@lumibase/runtime';
 
 export const CAPTCHA_SETTING_KEY = 'auth.captcha';
 
@@ -79,8 +80,25 @@ const MAX_HOSTNAMES = 20;
 
 export type CaptchaValidation = { ok: true; policy: CaptchaPolicy } | { ok: false; problem: string };
 
-/** Strict validation, used on write. */
-export function validateCaptchaSetting(value: unknown): CaptchaValidation {
+/** The writing site and the instance env, to check the secret's site binding on write. */
+export interface CaptchaSecretBinding {
+  siteId: string;
+  env: Record<string, unknown>;
+}
+
+/**
+ * One answer for every unusable named secret (not bound to this site, no
+ * `_SITES` list, or no such variable), and it never echoes the name, so a site
+ * admin learns nothing about the instance's other secrets.
+ */
+export const CAPTCHA_SECRET_NOT_AVAILABLE = 'auth.captcha.secretRef is not available to this site. Ask the operator to bind a captcha secret to it.';
+
+/**
+ * Strict validation, used on write. With `binding`, a named secret must also be
+ * bound to the writing site (`LUMIBASE_CAPTCHA_SECRET_<NAME>_SITES`); the
+ * verifier checks the same binding again on every verification.
+ */
+export function validateCaptchaSetting(value: unknown, binding?: CaptchaSecretBinding): CaptchaValidation {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return { ok: false, problem: 'auth.captcha must be an object.' };
   }
@@ -109,6 +127,9 @@ export function validateCaptchaSetting(value: unknown): CaptchaValidation {
       ok: false,
       problem: `auth.captcha.secretRef must name ${CAPTCHA_SECRET_ENV_PREFIX} or ${CAPTCHA_SECRET_ENV_PREFIX}_<SUFFIX> (A-Z, 0-9, _).`,
     };
+  }
+  if (binding && !isCaptchaSecretBoundToSite(binding.env, secretRef, binding.siteId)) {
+    return { ok: false, problem: CAPTCHA_SECRET_NOT_AVAILABLE };
   }
 
   let endpoints: CaptchaAction[] = [...CAPTCHA_ACTIONS];

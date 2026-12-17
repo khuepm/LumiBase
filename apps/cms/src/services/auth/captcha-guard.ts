@@ -108,6 +108,7 @@ export async function evaluateCaptcha(input: CaptchaEvaluationInput): Promise<Ca
     expectedAction: input.action,
     remoteIp: input.ip,
     allowedHostnames: policy.hostnames,
+    siteId: input.siteId,
   });
   if (verdict.outcome === 'pass') {
     await rememberHealth(input, verifier, policy, 'up');
@@ -164,8 +165,13 @@ async function degraded(
   };
 }
 
-function healthKey(verifier: CaptchaVerifier, policy: CaptchaPolicy): string {
-  return `captcha:health:${verifier.provider}:${policy.secretRef}`;
+/**
+ * Per site: a secret's binding is per site (`<NAME>_SITES`), so a site that
+ * names a secret it is not bound to (misconfigured, an outage for it alone)
+ * must not mark the provider down for the sites that may use it.
+ */
+function healthKey(input: CaptchaEvaluationInput, verifier: CaptchaVerifier, policy: CaptchaPolicy): string {
+  return `captcha:health:${input.siteId}:${verifier.provider}:${policy.secretRef}`;
 }
 
 async function providerHealth(
@@ -174,9 +180,9 @@ async function providerHealth(
   policy: CaptchaPolicy,
 ): Promise<'up' | 'down'> {
   const cache = input.runtime?.cache;
-  const remembered = cache ? await cache.get(healthKey(verifier, policy)).catch(() => null) : null;
+  const remembered = cache ? await cache.get(healthKey(input, verifier, policy)).catch(() => null) : null;
   if (remembered === 'up' || remembered === 'down') return remembered;
-  const state = await verifier.probe(policy.secretRef).catch(() => 'down' as const);
+  const state = await verifier.probe(policy.secretRef, input.siteId).catch(() => 'down' as const);
   await rememberHealth(input, verifier, policy, state);
   return state;
 }
@@ -189,7 +195,7 @@ async function rememberHealth(
 ): Promise<void> {
   const cache = input.runtime?.cache;
   if (!cache) return;
-  await cache.set(healthKey(verifier, policy), state, { ttl: HEALTH_TTL_SECONDS }).catch(() => undefined);
+  await cache.set(healthKey(input, verifier, policy), state, { ttl: HEALTH_TTL_SECONDS }).catch(() => undefined);
 }
 
 /** `captchaToken` from a JSON body Hono has already parsed (or parses now, cached). */

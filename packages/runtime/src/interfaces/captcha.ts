@@ -41,7 +41,8 @@ export interface CaptchaVerifyInput {
   /**
    * Name of the environment variable (Worker secret) that holds the provider
    * secret. Only `LUMIBASE_CAPTCHA_SECRET` and `LUMIBASE_CAPTCHA_SECRET_<X>`
-   * are honoured, so a site setting can never send another secret out.
+   * are honoured, so a site setting can never send another secret out, and
+   * only for a site bound to it (see `siteId`).
    */
   secretRef: string;
   /** The action the widget must have been rendered with for this endpoint. */
@@ -53,6 +54,11 @@ export interface CaptchaVerifyInput {
   remoteIp?: string | null;
   /** Hostnames the token may have been solved on; empty skips the check. */
   allowedHostnames?: readonly string[];
+  /**
+   * The site asking. A named secret is usable only by the sites the operator
+   * lists in `<NAME>_SITES`; for any other site the verdict is `misconfigured`.
+   */
+  siteId: string;
 }
 
 export interface CaptchaVerifier {
@@ -60,11 +66,12 @@ export interface CaptchaVerifier {
   readonly provider: string;
   verify(input: CaptchaVerifyInput): Promise<CaptchaVerdict>;
   /**
-   * Can the provider answer right now with this secret? Used when a request
+   * Can the provider answer right now with this secret, for this site (same
+   * binding rule as `verify`)? Used when a request
    * arrives without a token: a widget cannot produce one while the provider is
    * down, and the site's failure policy then decides instead of `CAPTCHA_REQUIRED`.
    */
-  probe(secretRef: string): Promise<'up' | 'down'>;
+  probe(secretRef: string, siteId: string): Promise<'up' | 'down'>;
 }
 
 /**

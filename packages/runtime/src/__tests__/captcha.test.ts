@@ -8,6 +8,7 @@ import {
   TurnstileCaptchaVerifier,
   cacheTokenClaim,
   captchaSecretResolver,
+  isCaptchaSecretBoundToSite,
   isCaptchaSecretRef,
   type CaptchaVerifyInput,
 } from '../index';
@@ -28,6 +29,7 @@ function input(over: Partial<CaptchaVerifyInput> = {}): CaptchaVerifyInput {
     expectedAction: 'login',
     remoteIp: '203.0.113.7',
     allowedHostnames: [],
+    siteId: 'site_a',
     ...over,
   };
 }
@@ -39,7 +41,7 @@ function json(body: unknown, status = 200): Response {
 function verifier(fetchImpl: typeof fetch, over: Partial<ConstructorParameters<typeof TurnstileCaptchaVerifier>[0]> = {}) {
   return new TurnstileCaptchaVerifier({
     fetch: fetchImpl,
-    resolveSecret: (ref) => (ref === SECRET_REF ? SECRET : undefined),
+    resolveSecret: (ref, siteId) => (ref === SECRET_REF && siteId === 'site_a' ? SECRET : undefined),
     timeoutMs: 200,
     ...over,
   });
@@ -60,9 +62,50 @@ describe('captcha secret references', () => {
 
   it('resolves a reference from env and refuses everything else', () => {
     const resolve = captchaSecretResolver({ LUMIBASE_CAPTCHA_SECRET: 'a', JWT_SECRET: 'b', LUMIBASE_CAPTCHA_SECRET_X: '' });
-    expect(resolve('LUMIBASE_CAPTCHA_SECRET')).toBe('a');
-    expect(resolve('JWT_SECRET')).toBeUndefined();
-    expect(resolve('LUMIBASE_CAPTCHA_SECRET_X')).toBeUndefined();
+    expect(resolve('LUMIBASE_CAPTCHA_SECRET', 'site_a')).toBe('a');
+    expect(resolve('JWT_SECRET', 'site_a')).toBeUndefined();
+    expect(resolve('LUMIBASE_CAPTCHA_SECRET_X', 'site_a')).toBeUndefined();
+  });
+
+  // Review of #1263 (owner decision): a named secret belongs to the sites the
+  // operator lists in `<NAME>_SITES`, so one tenant cannot verify against (or
+  // spend) another tenant's widget by naming its variable.
+  it('binds a named secret to the sites listed in <NAME>_SITES', () => {
+    const resolve = captchaSecretResolver({
+      LUMIBASE_CAPTCHA_SECRET_SHOP: 'shop-secret',
+      LUMIBASE_CAPTCHA_SECRET_SHOP_SITES: ' site_a , site_b ',
+      LUMIBASE_CAPTCHA_SECRET_UNBOUND: 'unbound-secret',
+    });
+    expect(resolve('LUMIBASE_CAPTCHA_SECRET_SHOP', 'site_a')).toBe('shop-secret');
+    expect(resolve('LUMIBASE_CAPTCHA_SECRET_SHOP', 'site_b')).toBe('shop-secret');
+    expect(resolve('LUMIBASE_CAPTCHA_SECRET_SHOP', 'site_c')).toBeUndefined();
+    // No `_SITES` list: a named secret is usable by no site.
+    expect(resolve('LUMIBASE_CAPTCHA_SECRET_UNBOUND', 'site_a')).toBeUndefined();
+  });
+
+  it('keeps the unnamed secret operator-wide unless LUMIBASE_CAPTCHA_SECRET_SITES narrows it', () => {
+    expect(captchaSecretResolver({ LUMIBASE_CAPTCHA_SECRET: 'a' })('LUMIBASE_CAPTCHA_SECRET', 'any_site')).toBe('a');
+    // An empty list (docker compose passes unset variables as "") is no list.
+    expect(captchaSecretResolver({ LUMIBASE_CAPTCHA_SECRET: 'a', LUMIBASE_CAPTCHA_SECRET_SITES: ' ' })('LUMIBASE_CAPTCHA_SECRET', 'any_site')).toBe('a');
+    const narrowed = captchaSecretResolver({ LUMIBASE_CAPTCHA_SECRET: 'a', LUMIBASE_CAPTCHA_SECRET_SITES: 'site_a' });
+    expect(narrowed('LUMIBASE_CAPTCHA_SECRET', 'site_a')).toBe('a');
+    expect(narrowed('LUMIBASE_CAPTCHA_SECRET', 'site_b')).toBeUndefined();
+  });
+
+  it('never treats a sites list as a secret', () => {
+    expect(isCaptchaSecretRef('LUMIBASE_CAPTCHA_SECRET_SITES')).toBe(false);
+    expect(isCaptchaSecretRef('LUMIBASE_CAPTCHA_SECRET_SHOP_SITES')).toBe(false);
+    const resolve = captchaSecretResolver({ LUMIBASE_CAPTCHA_SECRET_SHOP_SITES: 'site_a', LUMIBASE_CAPTCHA_SECRET_SHOP_SITES_SITES: 'site_a' });
+    expect(resolve('LUMIBASE_CAPTCHA_SECRET_SHOP_SITES', 'site_a')).toBeUndefined();
+  });
+
+  it('isCaptchaSecretBoundToSite answers the same question without reading the secret', () => {
+    const env = { LUMIBASE_CAPTCHA_SECRET_SHOP_SITES: 'site_a' };
+    expect(isCaptchaSecretBoundToSite(env, 'LUMIBASE_CAPTCHA_SECRET_SHOP', 'site_a')).toBe(true);
+    expect(isCaptchaSecretBoundToSite(env, 'LUMIBASE_CAPTCHA_SECRET_SHOP', 'site_b')).toBe(false);
+    expect(isCaptchaSecretBoundToSite(env, 'LUMIBASE_CAPTCHA_SECRET_OTHER', 'site_a')).toBe(false);
+    expect(isCaptchaSecretBoundToSite({}, 'LUMIBASE_CAPTCHA_SECRET', 'site_a')).toBe(true);
+    expect(isCaptchaSecretBoundToSite(env, 'JWT_SECRET', 'site_a')).toBe(false);
   });
 });
 
@@ -172,6 +215,14 @@ describe('TurnstileCaptchaVerifier', () => {
     expect(await v.verify(input())).toMatchObject({ outcome: 'pass' });
   });
 
+  it('a site the secret is not bound to is misconfigured, and nothing is sent', async () => {
+    const fetchImpl = vi.fn();
+    const v = verifier(fetchImpl as unknown as typeof fetch);
+    expect(await v.verify(input({ siteId: 'site_other' }))).toMatchObject({ outcome: 'unavailable', reason: 'misconfigured' });
+    expect(await v.probe(SECRET_REF, 'site_other')).toBe('down');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('rejects an oversized token as invalid without calling out', async () => {
     const fetchImpl = vi.fn();
     const v = verifier(fetchImpl as unknown as typeof fetch);
@@ -181,11 +232,11 @@ describe('TurnstileCaptchaVerifier', () => {
 
   it('probe: a well-formed refusal means up, an outage or a bad secret means down', async () => {
     const up = verifier((async () => json({ success: false, 'error-codes': ['invalid-input-response'] })) as unknown as typeof fetch);
-    expect(await up.probe(SECRET_REF)).toBe('up');
+    expect(await up.probe(SECRET_REF, 'site_a')).toBe('up');
     const down = verifier((async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch);
-    expect(await down.probe(SECRET_REF)).toBe('down');
+    expect(await down.probe(SECRET_REF, 'site_a')).toBe('down');
     const badSecret = verifier((async () => json({ success: false, 'error-codes': ['invalid-input-secret'] })) as unknown as typeof fetch);
-    expect(await badSecret.probe(SECRET_REF)).toBe('down');
+    expect(await badSecret.probe(SECRET_REF, 'site_a')).toBe('down');
   });
 });
 

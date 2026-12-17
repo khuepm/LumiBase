@@ -55,6 +55,7 @@ export {
   cacheTokenClaim,
   captchaSecretResolver,
   createCaptchaVerifier,
+  isCaptchaSecretBoundToSite,
   isCaptchaSecretRef,
   type TurnstileVerifierOptions,
 } from './adapters/captcha';

@@ -55,6 +55,7 @@ configRouter.post('/import', async (c) => {
     siteId: c.get('siteId'),
     cache: c.get('runtime')?.cache,
     environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined),
+    env: c.env as unknown as Record<string, unknown>,
   });
 
   let body: unknown;

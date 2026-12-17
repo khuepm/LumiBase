@@ -6,7 +6,8 @@
  * Cloudflare binding: Turnstile is an HTTP API on both runtimes.
  *
  *   - Secret: resolved from an env / Worker-secret NAME
- *     (`LUMIBASE_CAPTCHA_SECRET[_X]`, see `secret.ts`); never from the database.
+ *     (`LUMIBASE_CAPTCHA_SECRET[_X]`, see `secret.ts`) for the requesting site,
+ *     which must be bound to it; never from the database.
  *   - `remoteip`: the trusted client IP the CMS resolved (including a signed
  *     forwarded IP from a trusted gateway); omitted when unknown.
  *   - Single use: the token's SHA-256 is claimed in the runtime cache for the
@@ -36,8 +37,11 @@ const MAX_TOKEN_LENGTH = 2048;
 const DEFAULT_TIMEOUT_MS = 3_000;
 
 export interface TurnstileVerifierOptions {
-  /** Resolves a secret reference to the secret; see `captchaSecretResolver`. */
-  resolveSecret: (ref: string) => string | undefined;
+  /**
+   * Resolves a secret reference to the secret for a site; see
+   * `captchaSecretResolver` (a secret the site is not bound to is undefined).
+   */
+  resolveSecret: (ref: string, siteId: string) => string | undefined;
   /** Single-use store; see {@link cacheTokenClaim}. Omit to rely on Turnstile alone. */
   claim?: CaptchaTokenClaim;
   /** Injected for tests; defaults to the global `fetch`. */
@@ -74,7 +78,7 @@ export class TurnstileCaptchaVerifier implements CaptchaVerifier {
     if (token.length === 0 || token.length > MAX_TOKEN_LENGTH) {
       return { outcome: 'fail', reason: 'invalid', errorCodes: [] };
     }
-    const secret = this.options.resolveSecret(input.secretRef);
+    const secret = this.options.resolveSecret(input.secretRef, input.siteId);
     if (!secret) return { outcome: 'unavailable', reason: 'misconfigured', errorCodes: [] };
 
     if (this.options.claim) {
@@ -120,8 +124,8 @@ export class TurnstileCaptchaVerifier implements CaptchaVerifier {
     return { outcome: 'pass', action, hostname };
   }
 
-  async probe(secretRef: string): Promise<'up' | 'down'> {
-    const secret = this.options.resolveSecret(secretRef);
+  async probe(secretRef: string, siteId: string): Promise<'up' | 'down'> {
+    const secret = this.options.resolveSecret(secretRef, siteId);
     if (!secret) return 'down';
     const form = new URLSearchParams();
     form.set('secret', secret);

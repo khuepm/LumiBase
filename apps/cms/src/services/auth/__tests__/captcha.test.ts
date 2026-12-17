@@ -99,6 +99,34 @@ describe('auth.captcha setting', () => {
     expect(() => assertSettingWritable('auth.captcha', { enabled: true, provider: 'turnstile', siteKey: 'k' })).not.toThrow();
   });
 
+  // Review of #1263 (owner decision): a named secret is bound to the sites in
+  // `<NAME>_SITES`. Refused on write with one message, whether the variable
+  // exists, is bound elsewhere or has no list, and without echoing its name.
+  it('the write guard refuses a named secret the site is not bound to, with one uniform message', () => {
+    const value = { enabled: true, provider: 'turnstile', siteKey: 'k', secretRef: 'LUMIBASE_CAPTCHA_SECRET_SHOP' };
+    const bound = { LUMIBASE_CAPTCHA_SECRET_SHOP: 's', LUMIBASE_CAPTCHA_SECRET_SHOP_SITES: 'site_a' };
+    expect(() => assertSettingWritable('auth.captcha', value, { captchaBinding: { siteId: 'site_a', env: bound } })).not.toThrow();
+    const messages = [
+      { siteId: 'site_b', env: bound },
+      { siteId: 'site_a', env: { LUMIBASE_CAPTCHA_SECRET_SHOP: 's' } },
+      { siteId: 'site_a', env: {} },
+    ].map((captchaBinding) => {
+      try {
+        assertSettingWritable('auth.captcha', value, { captchaBinding });
+        return 'accepted';
+      } catch (err) {
+        expect(err).toBeInstanceOf(SettingWriteError);
+        return (err as Error).message;
+      }
+    });
+    expect(messages).not.toContain('accepted');
+    expect(new Set(messages).size).toBe(1);
+    expect(messages[0]).not.toContain('LUMIBASE_CAPTCHA_SECRET');
+    // The unnamed default stays usable by every site.
+    expect(() => assertSettingWritable('auth.captcha', { ...value, secretRef: 'LUMIBASE_CAPTCHA_SECRET' }, { captchaBinding: { siteId: 'site_b', env: {} } }))
+      .not.toThrow();
+  });
+
   it('exposes only the site key and the actions per endpoint to the public', () => {
     expect(publicCaptchaConfig(ON)).toEqual({
       provider: 'turnstile',
@@ -132,6 +160,7 @@ describe('evaluateCaptcha', () => {
       expectedAction: 'login',
       remoteIp: '203.0.113.9',
       allowedHostnames: ['shop.example.com'],
+      siteId: 'site_captcha',
     });
   });
 
@@ -214,6 +243,21 @@ describe('evaluateCaptcha', () => {
         expect(refusal(await evaluateCaptcha(deps({ token: undefined, runtime, verifier }))).code).toBe('CAPTCHA_REQUIRED');
       }
       expect(probes).toBe(1);
+    });
+
+    it('the remembered provider state is per site: one site\'s misconfigured secret does not mark another down', async () => {
+      const runtime = { cache: new MemoryCacheProvider(), rateLimiter: new MemoryRateLimiter() };
+      const verifier = new StaticCaptchaVerifier({ bad: { outcome: 'unavailable', reason: 'misconfigured', errorCodes: [] } });
+      // Site B names a secret it is not bound to: an outage for B only.
+      expect(await evaluateCaptcha(deps({ token: 'bad', runtime, verifier, siteId: 'site_b' }))).toEqual({ kind: 'degraded' });
+      // Site A, same secret name, provider up: a missing token is still required.
+      expect(refusal(await evaluateCaptcha(deps({ token: undefined, runtime, verifier, siteId: 'site_a' }))).code).toBe('CAPTCHA_REQUIRED');
+    });
+
+    it('passes the site to the verifier, so the secret binding is checked at verify time', async () => {
+      const verifier = new StaticCaptchaVerifier({ good: PASS });
+      await evaluateCaptcha(deps({ verifier, siteId: 'site_x' }));
+      expect(verifier.calls[0]?.siteId).toBe('site_x');
     });
 
     it('a runtime without a verifier is an outage, not a bypass', async () => {

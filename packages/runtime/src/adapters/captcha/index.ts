@@ -3,7 +3,7 @@ import type { CaptchaVerifier } from '../../interfaces/captcha';
 import { captchaSecretResolver } from './secret';
 import { TurnstileCaptchaVerifier, cacheTokenClaim } from './turnstile';
 
-export { CAPTCHA_SECRET_ENV_PREFIX, captchaSecretResolver, isCaptchaSecretRef } from './secret';
+export { CAPTCHA_SECRET_ENV_PREFIX, captchaSecretResolver, isCaptchaSecretBoundToSite, isCaptchaSecretRef } from './secret';
 export { TURNSTILE_SITEVERIFY_URL, TurnstileCaptchaVerifier, cacheTokenClaim } from './turnstile';
 export type { TurnstileVerifierOptions } from './turnstile';
 export { NoopCaptchaVerifier, StaticCaptchaVerifier } from './noop';
