@@ -1,10 +1,10 @@
 ---
-version: 93
-lastUpdated: 2026-12-17T05:31:44.977Z
+version: 94
+lastUpdated: 2026-12-17T06:53:53.133Z
 sourceLang: en
-contentHash: 790a9755c6d2265a
-codeVerified: 2026-12-17T05:31:44.977Z
-codeVerifiedHash: 790a9755c6d2265a
+contentHash: 62fc6b4aacd2d45b
+codeVerified: 2026-12-17T06:53:53.133Z
+codeVerifiedHash: 62fc6b4aacd2d45b
 codeVerifiedClaims: 900
 ---
 
@@ -191,8 +191,8 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 ## 1. Auth
 
 > **Captcha (#1261):** on a site whose `auth.captcha` setting is on,
-> `register`, `login`, `forgot-password`, `otp/request` and `magic-link/request`
-> need a Turnstile token in the body field `captchaToken`
+> `register`, `login`, `forgot-password`, `otp/request`, `magic-link/request`
+> and `resend-verification` need a Turnstile token in the body field `captchaToken`
 > (`403 CAPTCHA_REQUIRED` / `CAPTCHA_INVALID`; an outage follows the site's
 > failure policy: `503 CAPTCHA_UNAVAILABLE` or stricter limits).
 > `GET /api/v1/auth/password-policy` returns the site key and actions as

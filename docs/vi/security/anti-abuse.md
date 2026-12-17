@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 6
-lastUpdated: 2026-12-17T05:25:37.721Z
+version: 7
+lastUpdated: 2026-12-17T06:53:52.841Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 015496aeeb225f21
+sourceHash: ed128b85f3f47b7a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T05:31:51.044Z
-codeVerifiedHash: 015496aeeb225f21
+codeVerified: 2026-12-17T06:53:52.841Z
+codeVerifiedHash: ed128b85f3f47b7a
 codeVerifiedClaims: 74
 ---
 
@@ -108,8 +108,9 @@ kèm `Retry-After`, và không bao giờ để một request bị từ chối k�
   với fallback `STANDARD_LOCKOUT_POLICY`, nên operator chỉnh giới hạn mà không cần
   redeploy.
 - **Captcha (bật theo từng site)** — site setting `auth.captcha` đặt bước kiểm
-  tra Cloudflare Turnstile trước register, login, forgot-password và gửi mã
-  không mật khẩu của người dùng cuối (`apps/cms/src/services/auth/captcha-guard.ts`),
+  tra Cloudflare Turnstile trước register, login, forgot-password, gửi mã
+  không mật khẩu và gửi lại email xác minh của người dùng cuối
+  (`apps/cms/src/services/auth/captcha-guard.ts`),
   trước khi đọc bất kỳ tài khoản nào. Sự cố của nhà cung cấp đi theo chính sách
   khi lỗi của site (mặc định `fail_open_with_stricter_limits`). Xem
   [captcha.md](./captcha.md).

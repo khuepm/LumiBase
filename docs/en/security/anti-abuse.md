@@ -1,10 +1,10 @@
 ---
-version: 6
-lastUpdated: 2026-12-17T05:25:37.721Z
+version: 7
+lastUpdated: 2026-12-17T06:53:52.841Z
 sourceLang: en
-contentHash: 015496aeeb225f21
-codeVerified: 2026-12-17T05:31:51.044Z
-codeVerifiedHash: 015496aeeb225f21
+contentHash: ed128b85f3f47b7a
+codeVerified: 2026-12-17T06:53:52.841Z
+codeVerifiedHash: ed128b85f3f47b7a
 codeVerifiedClaims: 74
 ---
 
@@ -103,7 +103,8 @@ with `Retry-After`, and never let a denied request extend the window.
   operators tune limits without redeploying.
 - **Captcha (opt-in per site)** — the `auth.captcha` site setting puts a
   Cloudflare Turnstile check in front of end-user register, login,
-  forgot-password and passwordless send (`apps/cms/src/services/auth/captcha-guard.ts`),
+  forgot-password, passwordless send and resend-verification
+  (`apps/cms/src/services/auth/captcha-guard.ts`),
   before any account is read. A provider outage follows the site's failure
   policy (`fail_open_with_stricter_limits` by default). See
   [captcha.md](./captcha.md).

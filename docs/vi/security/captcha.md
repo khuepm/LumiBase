@@ -1,14 +1,14 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-12-17T05:51:26.145Z
+version: 3
+lastUpdated: 2026-12-17T06:53:52.540Z
 translatedFrom: en
-sourceHash: bd1771037736aa7e
+sourceHash: 873aedfb606c5667
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T05:51:26.145Z
-codeVerifiedHash: bd1771037736aa7e
-codeVerifiedClaims: 22
+codeVerified: 2026-12-17T06:53:52.540Z
+codeVerifiedHash: 873aedfb606c5667
+codeVerifiedClaims: 26
 ---
 
 # Chống bot (captcha) cho đăng ký và đăng nhập của người dùng cuối
@@ -31,6 +31,7 @@ render cho action này bị các endpoint khác từ chối.
 | `POST /api/v1/auth/forgot-password` | `forgot_password` |
 | `POST /api/v1/auth/otp/request` (mã đăng nhập không mật khẩu qua email) | `otp_request` |
 | `POST /api/v1/auth/magic-link/request` | `magic_link` |
+| `POST /api/v1/auth/resend-verification` (gửi lại email xác minh) | `resend_verification` |
 
 LumiBase không có endpoint đăng ký ẩn danh, nên không còn gì khác cần che.
 Các endpoint tiêu thụ token (`verify-email`, `reset-password`, `otp/verify`,
@@ -52,6 +53,8 @@ cùng một verifier chạy được trên Cloudflare Workers và trong Docker.
      Biến `LUMIBASE_CAPTCHA_SECRET_<NAME>` phải được thêm vào danh sách
      `environment` của service CMS theo cách tương tự.
    - Workers: `wrangler secret put LUMIBASE_CAPTCHA_SECRET`.
+   - Gắn mỗi secret có tên với các site của nó (xem [Secret và site](#secret-và-site)):
+     `LUMIBASE_CAPTCHA_SECRET_<NAME>_SITES=site_a,site_b`.
 3. Trong Studio, mở **Settings → Bot protection** (chỉ admin của site), bật
    bảo vệ, dán site key, rồi chọn các endpoint và chính sách khi lỗi.
 
@@ -63,7 +66,7 @@ Trang này ghi site setting `auth.captcha`:
   "provider": "turnstile",
   "siteKey": "0x4AAAAAAA...",
   "secretRef": "LUMIBASE_CAPTCHA_SECRET",
-  "endpoints": ["register", "login", "forgot_password", "otp_request", "magic_link"],
+  "endpoints": ["register", "login", "forgot_password", "otp_request", "magic_link", "resend_verification"],
   "hostnames": ["shop.example.com"],
   "failurePolicy": "fail_open_with_stricter_limits",
   "degradedLimit": { "maxPerWindow": 5, "windowSeconds": 600 }
@@ -73,8 +76,9 @@ Trang này ghi site setting `auth.captcha`:
 - `secretRef` là tên biến; bản thân secret không bao giờ vào bảng settings.
   Chỉ chấp nhận `LUMIBASE_CAPTCHA_SECRET` và `LUMIBASE_CAPTCHA_SECRET_<NAME>`,
   vì giá trị được gửi tới nhà cung cấp: admin của site không thể trỏ nó sang
-  một secret khác của instance.
-- `endpoints` mặc định là cả năm. `hostnames` không bắt buộc; khi có, token
+  một secret khác của instance, và chỉ dùng được secret đã gắn với site (xem
+  bên dưới).
+- `endpoints` mặc định là cả sáu. `hostnames` không bắt buộc; khi có, token
   được giải trên hostname khác sẽ bị từ chối.
 - Giá trị được kiểm tra khi ghi (`settings-write-guard.ts`) và kiểm tra lại khi
   đọc; giá trị không hợp lệ được đọc như đang tắt.
@@ -82,6 +86,25 @@ Trang này ghi site setting `auth.captcha`:
 Có thể ghi cùng giá trị đó bằng `POST /api/v1/settings` (`key:
 "auth.captcha"`). Nó không chứa secret, nên bản export settings mang nó theo
 một cách an toàn.
+
+### Secret và site
+
+Người vận hành quyết định site nào được dùng secret nào, nên trên một instance
+nhiều tenant, một site không thể xác minh bằng (hay tiêu tốn) widget của tenant
+khác chỉ bằng cách ghi tên biến của nó:
+
+| Secret | Dùng được bởi |
+|---|---|
+| `LUMIBASE_CAPTCHA_SECRET` (không tên) | Mọi site, trừ khi `LUMIBASE_CAPTCHA_SECRET_SITES` liệt kê site id; khi đó chỉ các site đó. |
+| `LUMIBASE_CAPTCHA_SECRET_<NAME>` | Chỉ các site id được liệt kê (phân cách bằng dấu phẩy) trong `LUMIBASE_CAPTCHA_SECRET_<NAME>_SITES`. Không có danh sách đó thì không site nào. |
+
+Danh sách rỗng được tính là không có danh sách, và tên kết thúc bằng `_SITES`
+không bao giờ là secret. Việc gắn được kiểm tra khi ghi setting (settings API,
+công cụ cấu hình AI và MCP, config import và backup restore từ chối với
+`400 SETTING_INVALID` và một thông báo duy nhất không bao giờ nêu tên biến) và
+kiểm tra lại ở mỗi lần xác minh: với site chưa được gắn, secret được coi như
+không có (sự cố chỉ của riêng site đó, xem bên dưới) và không gì được gửi tới
+nhà cung cấp.
 
 ## Tích hợp frontend
 
@@ -119,8 +142,9 @@ const { captcha } = await lumi.request(getPasswordPolicy());
 await lumi.request(login({ email, password, captchaToken: token }));
 ```
 
-`register` nhận `captchaToken` theo cùng cách, còn `forgotPassword(email,
-realm, { captchaToken })` nhận nó ở tham số thứ ba. Mỗi token chỉ dùng một lần:
+`register` nhận `captchaToken` theo cùng cách,
+`forgotPassword(email, realm, { captchaToken })` nhận nó ở tham số thứ ba, còn
+`resendVerification(email, { captchaToken })` ở tham số thứ hai. Mỗi token chỉ dùng một lần:
 render token mới (`turnstile.reset()`) trước khi thử lại một request bị từ
 chối.
 
@@ -172,8 +196,8 @@ thiếu hoặc bị từ chối, và runtime không có verifier đều được
 Request không có token chỉ bị từ chối với `CAPTCHA_REQUIRED` khi nhà cung cấp
 đang hoạt động: trong lúc sự cố, widget cũng không tạo được token, nên chính
 sách khi lỗi được áp dụng thay vào đó. CMS ghi nhớ trạng thái của nhà cung cấp
-trong 60 giây, TTL ngắn nhất mà Workers KV giữ (một lần xác minh thất bại đánh
-dấu nó là down; nếu không thì một lần probe nhẹ), nên một loạt request không có token tốn nhiều nhất một lần probe
+trong 60 giây cho mỗi site, TTL ngắn nhất mà Workers KV giữ (một lần xác minh
+thất bại đánh dấu nó là down; nếu không thì một lần probe nhẹ), nên một loạt request không có token tốn nhiều nhất một lần probe
 mỗi cửa sổ. Nếu chính setting `auth.captcha` không đọc được, giới hạn mặc định
 chặt hơn được áp dụng.
 

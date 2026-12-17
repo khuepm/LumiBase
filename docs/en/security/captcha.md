@@ -1,11 +1,11 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-12-17T05:51:26.145Z
-contentHash: bd1771037736aa7e
-codeVerified: 2026-12-17T05:51:26.145Z
-codeVerifiedHash: bd1771037736aa7e
-codeVerifiedClaims: 22
+version: 3
+lastUpdated: 2026-12-17T06:53:52.540Z
+contentHash: 873aedfb606c5667
+codeVerified: 2026-12-17T06:53:52.540Z
+codeVerifiedHash: 873aedfb606c5667
+codeVerifiedClaims: 26
 ---
 
 # Bot protection (captcha) for end-user sign-up and sign-in
@@ -27,6 +27,7 @@ token rendered for one action is refused by the others.
 | `POST /api/v1/auth/forgot-password` | `forgot_password` |
 | `POST /api/v1/auth/otp/request` (passwordless email code) | `otp_request` |
 | `POST /api/v1/auth/magic-link/request` | `magic_link` |
+| `POST /api/v1/auth/resend-verification` (sends the verification email again) | `resend_verification` |
 
 LumiBase has no anonymous sign-up endpoint, so there is nothing else to cover.
 Token-consuming endpoints (`verify-email`, `reset-password`, `otp/verify`,
@@ -48,6 +49,8 @@ same verifier runs on Cloudflare Workers and in Docker.
      A `LUMIBASE_CAPTCHA_SECRET_<NAME>` variable must be added to the CMS
      service's `environment` list the same way.
    - Workers: `wrangler secret put LUMIBASE_CAPTCHA_SECRET`.
+   - Bind each named secret to its sites (see [Secrets and sites](#secrets-and-sites)):
+     `LUMIBASE_CAPTCHA_SECRET_<NAME>_SITES=site_a,site_b`.
 3. In Studio, open **Settings → Bot protection** (site admins only), turn
    protection on, paste the site key, and choose the endpoints and the
    failure policy.
@@ -60,7 +63,7 @@ The page writes the site setting `auth.captcha`:
   "provider": "turnstile",
   "siteKey": "0x4AAAAAAA...",
   "secretRef": "LUMIBASE_CAPTCHA_SECRET",
-  "endpoints": ["register", "login", "forgot_password", "otp_request", "magic_link"],
+  "endpoints": ["register", "login", "forgot_password", "otp_request", "magic_link", "resend_verification"],
   "hostnames": ["shop.example.com"],
   "failurePolicy": "fail_open_with_stricter_limits",
   "degradedLimit": { "maxPerWindow": 5, "windowSeconds": 600 }
@@ -70,14 +73,34 @@ The page writes the site setting `auth.captcha`:
 - `secretRef` names the variable; the secret itself never enters the settings
   table. Only `LUMIBASE_CAPTCHA_SECRET` and `LUMIBASE_CAPTCHA_SECRET_<NAME>`
   are accepted, because the value is sent to the provider: a site admin cannot
-  point it at another secret of the instance.
-- `endpoints` defaults to all five. `hostnames` is optional; when set, a token
+  point it at another secret of the instance, and only a secret bound to the
+  site can be used (see below).
+- `endpoints` defaults to all six. `hostnames` is optional; when set, a token
   solved on another hostname is refused.
 - The value is validated when written (`settings-write-guard.ts`) and again
   when read, where an invalid value reads as off.
 
 The same value can be written with `POST /api/v1/settings` (`key:
 "auth.captcha"`). It holds no secret, so a settings export carries it safely.
+
+### Secrets and sites
+
+The operator decides which site may use which secret, so on a multi-tenant
+instance one site cannot verify against (or spend) another tenant's widget by
+naming its variable:
+
+| Secret | Usable by |
+|---|---|
+| `LUMIBASE_CAPTCHA_SECRET` (unnamed) | Every site, unless `LUMIBASE_CAPTCHA_SECRET_SITES` lists site ids; then only those. |
+| `LUMIBASE_CAPTCHA_SECRET_<NAME>` | Only the site ids listed (comma-separated) in `LUMIBASE_CAPTCHA_SECRET_<NAME>_SITES`. Without that list, no site. |
+
+An empty list counts as no list, and a name ending in `_SITES` is never a
+secret. The binding is checked when the setting is written (the settings API,
+the AI and MCP config tools, config import and backup restore refuse it with
+`400 SETTING_INVALID` and one message that never names the variable) and again
+on every verification: for a site that is not bound, the secret is treated as
+missing (an outage for that site alone, see below) and nothing is sent to the
+provider.
 
 ## Frontend integration
 
@@ -115,8 +138,9 @@ const { captcha } = await lumi.request(getPasswordPolicy());
 await lumi.request(login({ email, password, captchaToken: token }));
 ```
 
-`register` takes `captchaToken` the same way, and `forgotPassword(email, realm,
-{ captchaToken })` as a third argument. A token is single use: render a new one
+`register` takes `captchaToken` the same way,
+`forgotPassword(email, realm, { captchaToken })` as a third argument and
+`resendVerification(email, { captchaToken })` as a second one. A token is single use: render a new one
 (`turnstile.reset()`) before retrying a refused request.
 
 ## How a token is checked
@@ -167,8 +191,8 @@ site's `failurePolicy` decides:
 A request without a token is refused with `CAPTCHA_REQUIRED` only while the
 provider is up: during an outage the widget cannot produce a token either, so
 the failure policy applies instead. The CMS remembers the provider's state for
-60 seconds, the shortest TTL Workers KV keeps (a failed verification marks it
-down; otherwise one cheap probe), so
+60 seconds per site, the shortest TTL Workers KV keeps (a failed verification
+marks it down; otherwise one cheap probe), so
 a stream of token-less requests costs at most one probe per window. If the
 `auth.captcha` setting itself cannot be read, the stricter default limit
 applies.

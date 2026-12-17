@@ -12,10 +12,14 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ### Added
 - **Bot protection (captcha) for end-user auth.** A site can require a Cloudflare Turnstile token
   (`captchaToken` in the body) on `POST /auth/register`, `/auth/login`, `/auth/forgot-password`,
-  `/auth/otp/request` and `/auth/magic-link/request`: site setting `auth.captcha`, Studio
+  `/auth/otp/request`, `/auth/magic-link/request` and `/auth/resend-verification`: site setting
+  `auth.captcha`, Studio
   **Settings → Bot protection**. The token is checked before any account is read, so answers stay the
   same for known and unknown addresses. The secret is referenced by variable name only
-  (`LUMIBASE_CAPTCHA_SECRET[_NAME]`), each token is single use, and its action and hostname are checked.
+  (`LUMIBASE_CAPTCHA_SECRET[_NAME]`), and a named secret is usable only by the sites listed in
+  `LUMIBASE_CAPTCHA_SECRET_<NAME>_SITES` (the unnamed one by every site unless
+  `LUMIBASE_CAPTCHA_SECRET_SITES` narrows it). Each token is single use, and its action and hostname
+  are checked.
   A provider outage follows the site's failure policy: `fail_open_with_stricter_limits` (default, a
   tighter per-IP limit) or `fail_closed` (`503 CAPTCHA_UNAVAILABLE`). `GET /auth/password-policy`
   returns the site key and actions as `data.captcha`, and the SDK takes `captchaToken`. Verification
