@@ -25,6 +25,7 @@ import type { Context } from 'hono';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import { userPasskeys, type Database } from '@lumibase/database';
+import { AccountDeletionPasskeySchema } from '@lumibase/contracts/schemas';
 import type { AppEnv } from '../../env';
 import { AuditLogger } from '../audit/logger';
 import { extractClientIp } from '../login-guard/ip-extract';
@@ -287,14 +288,15 @@ export async function verifyLinkStepUp(c: Ctx, userId: string, proof: StepUpProo
   const db = c.get('db');
   const code = typeof proof.code === 'string' && proof.code ? proof.code : null;
   const recoveryCode = typeof proof.recoveryCode === 'string' && proof.recoveryCode ? proof.recoveryCode : null;
-  const passkey =
-    proof.passkey && typeof proof.passkey === 'object'
-      ? (proof.passkey as { ceremonyId?: unknown; response?: unknown })
-      : null;
 
-  if (passkey && methods.includes('webauthn')) {
-    const ceremony =
-      typeof passkey.ceremonyId === 'string' ? await consumeCeremony(c.get('runtime').cache, passkey.ceremonyId) : null;
+  if (proof.passkey !== undefined && proof.passkey !== null && methods.includes('webauthn')) {
+    // Same shape the account-deletion step-up takes (`{ ceremonyId, response }`).
+    const parsed = AccountDeletionPasskeySchema.safeParse(proof.passkey);
+    if (!parsed.success) {
+      throw new SocialAuthError('VALIDATION', 400, 'passkey must be { ceremonyId, response } from a WebAuthn assertion.');
+    }
+    const passkey = parsed.data;
+    const ceremony = await consumeCeremony(c.get('runtime').cache, passkey.ceremonyId);
     if (!ceremony || ceremony.kind !== 'stepup' || ceremony.userId !== userId || ceremony.siteId !== c.get('siteId')) {
       throw new SocialAuthError('CEREMONY_EXPIRED', 401, 'This passkey request expired. Start again.');
     }

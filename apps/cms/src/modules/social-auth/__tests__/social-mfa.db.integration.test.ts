@@ -64,6 +64,7 @@ const { socialAuthRouter, socialIdentitiesRouter } = await import('../routes');
 const { tfaAuthRouter } = await import('../../../routes/tfa');
 const { frontendOtpAuthRouter } = await import('../../../routes/frontend-otp');
 const { signMfaChallengeToken } = await import('../../../services/auth/mfa-challenge');
+const { beginPasskeyAuthentication } = await import('../../mfa/passkey-service');
 const { providerDeps } = await import('../deps');
 const { s256, randomToken } = await import('../pkce');
 
@@ -409,6 +410,22 @@ describe.skipIf(!hasDbIntegrationUrl)('social sign-in × second factor — DB in
       const done = await post(app, '/api/v1/me/identities/complete', { code: ok.code, codeVerifier: ok.verifier });
       expect(done.status).toBe(200);
       expect(((await done.json()) as Body).data).toMatchObject({ status: 'linked' });
+    });
+
+    it('answers a malformed passkey step-up as a client error, not a 500', async () => {
+      const { user } = await account('link-pk-shape');
+      await db.execute(
+        sql`INSERT INTO lumibase_user_passkeys (id, user_id, credential_id, public_key, counter, transports, name, rp_id)
+            VALUES (${'pk_' + user.id}, ${user.id}, ${'cred-' + user.id}, ${'pub'}, 0, ${'[]'}::jsonb, ${'key'}, ${'studio.example'})`,
+      );
+      const app = buildApp({ userId: user.id, email: user.email, aud: 'studio' });
+      const rp = { rpId: 'studio.example', rpName: 'Studio', origins: ['https://studio.example'] };
+      for (const response of [{}, { id: 'cred-x' }, 'not-an-object']) {
+        const { ceremonyId } = await beginPasskeyAuthentication(db, cache, { kind: 'stepup', rp, userId: user.id, siteId: SITE });
+        const res = await providerRoundTrip(app, '/api/v1/me/identities/google/link', { passkey: { ceremonyId, response } });
+        expect(res.res.status).toBe(400);
+        expect(res.body.errors![0]!.code).toBe('VALIDATION');
+      }
     });
 
     it('refuses to complete a link begun before a factor was enrolled', async () => {
