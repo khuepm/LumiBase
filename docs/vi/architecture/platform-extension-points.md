@@ -1,14 +1,14 @@
 ---
-version: 14
-lastUpdated: 2026-12-17T10:54:22.873Z
+version: 23
+lastUpdated: 2026-12-17T11:07:44.788Z
 sourceLang: en
 translatedFrom: en
-sourceHash: c9db3817810e7345
+sourceHash: feaac354ae2cd2f6
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T10:54:22.873Z
-codeVerifiedHash: c9db3817810e7345
-codeVerifiedClaims: 94
+codeVerified: 2026-12-17T11:07:44.788Z
+codeVerifiedHash: feaac354ae2cd2f6
+codeVerifiedClaims: 138
 ---
 
 # Điểm mở rộng nền tảng
@@ -483,7 +483,9 @@ không chạy `beforeSignIn`: muốn chặn một tài khoản đã có phiên, 
 Claim phải là JSON thuần và tối đa 2.048 byte sau khi tuần tự hoá. Các tên trong
 `RESERVED_TOKEN_CLAIMS` — những claim JWT đã đăng ký, mọi claim CMS tự ký, và mọi
 claim mà một guard đọc như bằng chứng về yếu tố xác thực hay danh tính — bị bỏ và
-ghi log; không bao giờ ghi đè được chúng. Claim `channels` của realtime không nằm
+ghi log; không bao giờ ghi đè được chúng. `act` và `may_act` (impersonation
+RFC 8693) cũng bị giữ lại: hook không được biết nó gia hạn session nào, nên
+`act` thêm lúc đăng nhập sẽ mất ở `/auth/refresh`. Claim `channels` của realtime không nằm
 trong danh sách: hook nào đặt nó thì quyết định người dùng frontend được vào kênh
 nào.
 
@@ -797,8 +799,9 @@ các site không có pool).
 | `users.provision(input)` | Tạo tài khoản `active` trong pool của site, có hoặc không có mật khẩu, role và metadata | Audit `user_registered`; sự kiện `user.created` |
 | `users.get(userId)` | Tài khoản, hoặc `null` | — |
 | `users.findByEmail(email)` | Tra cứu trong pool của site theo email identity mode của instance | — |
-| `users.disable(userId)` | `active` → `suspended`, và kết thúc mọi phiên | Audit `user_status_changed`; sự kiện `session.revoked` (`access_lost`) |
-| `users.enable(userId)` | `suspended` → `active` | Audit `user_status_changed` |
+| `users.disable(userId, { source? })` | `active` → `suspended`, ghi lại ai tạm ngưng (`source`, mặc định `admin`), và kết thúc mọi phiên | Audit `user_status_changed` (`source`); sự kiện `session.revoked` (`access_lost`) |
+| `users.enable(userId, { source })` | `suspended` → `active`, gỡ lệnh tạm ngưng do `source` đặt | Audit `user_status_changed` (`source`) |
+| `users.changeRole(userId, roleId)` | Chuyển membership của tài khoản trên site sang role khác không có quyền Studio, và kết thúc các access token của nó | Audit `user_role_changed` (`previous`, `current`) |
 | `users.revokeSessions(userId)` | Kết thúc mọi phiên | Audit `sessions_revoked`; sự kiện `session.revoked` (`sign_out`) |
 | `users.delete(userId)` | Xoá tài khoản như self-service, thay mặt chủ tài khoản | Audit `account_deleted`; sự kiện `session.revoked` (`access_lost`) |
 | `users.hardDelete(userId)` | Xoá hẳn dòng tài khoản, sau cùng bước dọn dẹp như `delete` | Audit `account_deleted` (`hard: true`); sự kiện `session.revoked` (`access_lost`) trừ khi đã bị xoá từ trước |
@@ -815,7 +818,9 @@ và không có kho người dùng riêng:
 - `pools.detach` bị từ chối với `POOL_IN_USE` khi site còn thành viên trong pool.
   Muốn chặn người dùng cuối của một pool, hãy disable họ.
 - `users.provision` kiểm tra mật khẩu theo policy của instance được pool siết
-  thêm, và từ chối role có quyền vào Studio (`ROLE_NOT_ALLOWED`). Không có
+  thêm, và từ chối role có quyền vào Studio hoặc quyền bỏ qua mọi kiểm tra
+  (`admin_access`), trên role hay trên policy gắn vào nó
+  (`ROLE_NOT_ALLOWED`). Không có
   `roleId` thì tài khoản nhận role Subscriber của site. Nó không chạy hook
   `beforeSignUp`, giống lời mời và SCIM. Tài khoản không mật khẩu đăng nhập bằng
   các cách frontend mà site bật (mã email, magic link, mạng xã hội).
@@ -863,6 +868,30 @@ và không có kho người dùng riêng:
 - `users.enable` không biến tài khoản `invited` thành `active`: làm vậy sẽ bỏ qua
   bước xác minh email (`INVALID_STATE`). `deleted` là trạng thái cuối
   (`ACCOUNT_DELETED`).
+- Lệnh tạm ngưng ghi nguồn của nó vào `users.suspended_by` (`SUSPENSION_SOURCES`:
+  `admin`, `directory_sync`, `anomaly`), và chỉ nguồn đó gỡ được:
+  `users.enable` với nguồn khác bị từ chối với `SUSPENSION_SOURCE_MISMATCH`
+  (409, `details.suspendedBy`) và không gì thay đổi, nên một directory sync kích
+  hoạt lại người dùng không gỡ được lệnh cấm của quản trị viên, và quản trị viên
+  không gỡ được lệnh của sync. Lệnh ghi kiểm tra lại nguồn đã đọc.
+  `users.disable` trên tài khoản đã bị tạm ngưng giữ nguồn đầu tiên. Route admin
+  `PATCH /api/v1/users/:id` ghi `admin` và chỉ gỡ lệnh tạm ngưng `admin` (cùng
+  mã); lệnh ghi status của nó compare-and-set trên status và nguồn đã đọc, như
+  service. Tài khoản bị tạm ngưng mà không ghi nguồn (từ trước migration 0081, hoặc
+  từ phiên bản app trước trong lúc nâng cấp) được đọc là `admin`. SCIM vô
+  hiệu hoá (`active: false`, `DELETE`) tạm ngưng với nguồn `directory_sync`, và
+  `active: true` chỉ gỡ lệnh tạm ngưng `directory_sync`: lệnh khác được giữ
+  nguyên, resource được trả về với `active: false`, và lần từ chối được ghi
+  audit (`scim.user.reactivation_refused`). Một trigger
+  giữ `suspended_by` là NULL trên mọi tài khoản không bị tạm ngưng, nên nơi ghi
+  gỡ lệnh tạm ngưng mà không nêu cột này không để lại nguồn cũ. AI skill
+  `updateUser` theo đúng quy tắc của route admin.
+- `users.changeRole` nhận một role của site không có quyền Studio hay quyền
+  bỏ qua kiểm tra, như `users.provision` (nếu không là `ROLE_NOT_ALLOWED`). Chỉ membership trên site
+  này thay đổi. Nó tăng token generation, nên access token mang role cũ bị từ
+  chối ở request kế tiếp; refresh token vẫn giữ, và `/auth/refresh` xác định lại
+  role khi gia hạn. Role tài khoản đang có thì không thay đổi gì. Tài khoản đã
+  xoá là `ACCOUNT_DELETED`.
 - Dòng audit mang `via: 'identity-service'`. Actor là principal đã đăng nhập của
   request, hoặc `identityService(c, { actorEmail })`.
 
@@ -877,13 +906,29 @@ Danh sách mã nằm trong `IDENTITY_ERROR_CODES`.
 
 Tài khoản được trả về không kèm hash mật khẩu hay bất kỳ thông tin xác thực nào:
 `id`, `poolId`, `externalId`, `email`, `firstName`, `lastName`, `status`,
-`hasPassword`, `roleId`, `createdAt`, `updatedAt`.
+`suspendedBy`, `emailVerified`, `emailVerifiedAt`, `hasPassword`, `roleId`,
+`createdAt`, `updatedAt`.
+
+`emailVerified` là true khi tài khoản đã chứng minh nhận được thư ở `email`
+(`users.email_verified_at`, lần chứng minh gần nhất): link xác minh, lời mời đã
+chấp nhận, lần đặt lại mật khẩu đã hoàn tất, mã hoặc link đăng nhập gửi qua
+email, mã yếu tố thứ hai gửi qua email, link đăng nhập Member Portal, hoặc đăng
+nhập mạng xã hội mà nhà cung cấp khẳng định đúng địa chỉ của tài khoản. Đó là giá trị một OIDC provider xây
+trên service có thể phát ra làm `email_verified`. Tài khoản được provision, và
+mọi tài khoản từ trước migration 0081, đọc là `false` cho tới khi chứng minh
+địa chỉ; một trigger database xoá bằng chứng mỗi khi địa chỉ thay đổi. Đăng nhập
+vào tài khoản đã đăng ký mà chưa mở link xác minh bị từ chối với
+`ACCOUNT_NOT_VERIFIED` (403, chỉ sau khi đúng mật khẩu), không phải
+`ACCOUNT_DISABLED` của tài khoản bị tạm ngưng.
 
 ### Phiên bản
 
 `IDENTITY_SERVICE_VERSION` (cũng là `service.version`) là phiên bản của bề mặt
-này; hiện là `2` (`2` thêm `users.setInitialPassword`, `externalId` và các mã
-`PASSWORD_ALREADY_SET` và `EXTERNAL_ID_TAKEN`). Đổi một tên hay một chữ ký thì tăng nó; thêm một trường input
+này; hiện là `3` (`2` thêm `users.setInitialPassword`, `externalId` và các mã
+`PASSWORD_ALREADY_SET` và `EXTERNAL_ID_TAKEN`; `3` thêm nguồn tạm ngưng cho
+`users.disable` và `users.enable` — `enable` nay bắt buộc có nó —,
+`users.changeRole`, `suspendedBy`, `emailVerified` và `emailVerifiedAt` trên
+tài khoản, `SUSPENSION_SOURCES` và mã `SUSPENSION_SOURCE_MISMATCH`). Đổi một tên hay một chữ ký thì tăng nó; thêm một trường input
 tuỳ chọn thì không. `apps/cms/src/__tests__/platform-seams.wiring.test.ts` ghim
 các tên được export, các thao tác và phiên bản, nên thay đổi như vậy không thể
 merge mà không tăng phiên bản. Một host build theo một phiên bản nên kiểm tra nó
@@ -940,6 +985,44 @@ cách đều chạy trên Workers và Node (chỉ dùng Web Crypto). Code:
 `apps/cms/src/modules/login-guard/forwarded-ip.ts`, được mount trong
 `apps/cms/src/index.ts` trước CORS và audit context, tức là trước mọi chỗ đọc
 client IP.
+
+### Hành động thay người dùng (impersonation)
+
+Core không phát hành token impersonation. Host cho nhân viên hỗ trợ hành động
+thay một người dùng cuối tự phát hành token đó, qua một external issuer tin
+cậy, với claim `act` (RFC 8693) nêu tên người thực sự hành động. Token
+như vậy dùng được như token của chính tài khoản, trừ các route tự phục vụ thay
+đổi những gì chỉ chủ tài khoản được đổi: chúng trả `403 IMPERSONATION_FORBIDDEN`,
+kèm `action` bị từ chối, trước khi handler chạy:
+
+| `action` | Route (dưới `/api/v1`) |
+|---|---|
+| `password` | `POST /me/change-password` |
+| `mfa` | `POST /me/tfa/setup`, `/me/tfa/confirm`, `/me/tfa/recovery-codes`; `DELETE /me/tfa`; `POST /me/passkeys/registration-options`, `/me/passkeys`, `/me/passkeys/recovery-codes`; `PATCH`/`DELETE /me/passkeys/:id` |
+| `linked_identities` | `POST /me/identities/complete`, `/me/identities/:provider/link`; `DELETE /me/identities/:id` |
+| `sessions` | `DELETE /me/sessions`, `/me/sessions/:id` |
+| `consents` | `PUT /me/consents/:type`, `PUT /me/restriction` |
+| `account_deletion` | `POST /me/delete`, `/me/delete/passkey-options`; `DELETE /portal/me` (rời Member Portal) |
+| `data_export` | `GET /me/data-export`, `GET /me/security-history/export` |
+| `api_keys` | `POST /api-keys`, `POST /api-keys/:id/rotate` (secret của key mới tồn tại lâu hơn phiên impersonation) |
+
+Mọi giá trị `act` khác `null` đều tính. Thao tác đọc, tuỳ chọn và đăng xuất vẫn
+dùng được. Core hiện chưa có route tự đổi email; route nào thêm cho việc đó cần
+được đưa vào danh sách. Code: `apps/cms/src/middleware/impersonation-guard.ts`,
+mount trong `apps/cms/src/index.ts` sau chuỗi auth và trước các router `/me`.
+Route giả `POST /api/v1/users/:id/impersonate`, vốn trả về một token không nơi
+nào chấp nhận, đã bị gỡ, cùng với `users.impersonate` của SDK.
+
+### Thời hạn access token
+
+Access token không bao giờ sống lâu hơn phiên của nó: mọi route ký access token
+(đăng nhập bằng bất kỳ cách nào, `/auth/refresh`, bước step-up sau khi đăng ký
+yếu tố đầu tiên) giới hạn thời hạn của nó ở thời điểm hết hạn của refresh token
+được phát cùng, nên token có phiên đã kết thúc không còn hợp lệ trong phần còn
+lại của thời hạn đã cấu hình. TTL đã cấu hình (`STUDIO_SESSION_TTL`,
+`FRONTEND_SESSION_TTL`, `accessTtlSeconds` của pool) áp dụng khi phiên dài hơn
+nó. Code: `capTtlAtSessionExpiry` trong
+`apps/cms/src/services/auth/token-audience.ts`.
 
 ## Multi-tenancy
 

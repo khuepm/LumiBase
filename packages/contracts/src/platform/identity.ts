@@ -22,7 +22,7 @@
 import type { IdentityPoolPolicy } from '../schemas/identity-pool';
 
 /** Version of the identity service surface. */
-export const IDENTITY_SERVICE_VERSION = 2;
+export const IDENTITY_SERVICE_VERSION = 3;
 
 /** An identity pool as the service returns it. Never the default pool. */
 export interface IdentityPoolView {
@@ -36,6 +36,18 @@ export interface IdentityPoolView {
 /** Account states an end user can be in. `deleted` is terminal. */
 export type IdentityUserStatus = 'active' | 'invited' | 'suspended' | 'deleted';
 
+/**
+ * Who suspended an account (#1250, item 22). A suspension is lifted only by
+ * the source that made it: a directory sync re-activating a user it had
+ * deactivated cannot lift an administrator's ban.
+ *
+ *   - `admin`: an administrator (Studio, admin API, or a host acting for one).
+ *   - `directory_sync`: a directory provider (SCIM or a host's own sync).
+ *   - `anomaly`: an automatic suspension on suspicious activity.
+ */
+export const SUSPENSION_SOURCES = ['admin', 'directory_sync', 'anomaly'] as const;
+export type SuspensionSource = (typeof SUSPENSION_SOURCES)[number];
+
 /** An end-user account as the service returns it. Never a credential. */
 export interface IdentityUserView {
   id: string;
@@ -44,6 +56,18 @@ export interface IdentityUserView {
   firstName: string | null;
   lastName: string | null;
   status: IdentityUserStatus;
+  /** Source of the current suspension; `null` unless `status` is `suspended`. */
+  suspendedBy: SuspensionSource | null;
+  /**
+   * Whether the account proved it receives mail at `email` (verification
+   * link, accepted invite, completed reset, sign-in link or code, or a social
+   * provider asserting it). What an OIDC provider on top emits as
+   * `email_verified`. `false` for accounts never proven, including every
+   * account from before the signal existed.
+   */
+  emailVerified: boolean;
+  /** When the address was proven; `null` when `emailVerified` is false. */
+  emailVerifiedAt: Date | null;
   /** Whether the account can sign in with a password. */
   hasPassword: boolean;
   /** Identifier the host keys the account on (unique per pool); `null` when none was given. */
@@ -103,6 +127,7 @@ export const IDENTITY_ERROR_CODES = [
   'INVALID_STATE',
   'PASSWORD_ALREADY_SET',
   'EXTERNAL_ID_TAKEN',
+  'SUSPENSION_SOURCE_MISMATCH',
 ] as const;
 
 export type IdentityErrorCode = (typeof IDENTITY_ERROR_CODES)[number];
@@ -121,6 +146,18 @@ export type IdentityResult<T> = { ok: true; data: T } | { ok: false; error: Iden
 /** Error body of a refusal in the CMS response format: `{ errors: [...] }`. */
 export function identityErrorBody(error: IdentityError): { errors: [Record<string, unknown>] } {
   return { errors: [{ code: error.code, message: error.message, ...(error.details ?? {}) }] };
+}
+
+/** Options of {@link IdentityUserOperations.disable}. */
+export interface DisableIdentityUserOptions {
+  /** Who suspends the account. Defaults to `admin`. */
+  source?: SuspensionSource;
+}
+
+/** Options of {@link IdentityUserOperations.enable}. */
+export interface EnableIdentityUserOptions {
+  /** The source whose suspension is lifted. Required: it must be the one that suspended the account. */
+  source: SuspensionSource;
 }
 
 /** Input of {@link IdentityUserOperations.setInitialPassword}. */
@@ -164,10 +201,29 @@ export interface IdentityUserOperations {
   get(userId: string): Promise<IdentityUserView | null>;
   /** Lookup by email within the site's pool, under the instance email identity mode. */
   findByEmail(email: string): Promise<IdentityUserView | null>;
-  /** `active` → `suspended`, and every session ends. */
-  disable(userId: string): Promise<IdentityResult<IdentityUserView>>;
-  /** `suspended` → `active`. */
-  enable(userId: string): Promise<IdentityResult<IdentityUserView>>;
+  /**
+   * `active` → `suspended`, recording `options.source` (default `admin`) as
+   * `suspendedBy`, and every session ends. An account already suspended is
+   * returned as it is, its source unchanged.
+   */
+  disable(userId: string, options?: DisableIdentityUserOptions): Promise<IdentityResult<IdentityUserView>>;
+  /**
+   * `suspended` → `active`, lifting the suspension made by `options.source`.
+   * A suspension made by another source is refused with
+   * `SUSPENSION_SOURCE_MISMATCH` (409, `details.suspendedBy`), nothing
+   * changed. An account already active is returned as it is.
+   */
+  enable(userId: string, options: EnableIdentityUserOptions): Promise<IdentityResult<IdentityUserView>>;
+  /**
+   * Change the role of the account's membership on this site (#1250,
+   * item 23). The role must be one of the site's roles without Studio access
+   * (`ROLE_NOT_ALLOWED` otherwise), as at provisioning. The account's access
+   * tokens stop working (`token_version` bump), so none keeps the old role;
+   * refresh tokens stay and renew with the new one. Audited
+   * (`user_role_changed`). Setting the role it already has changes nothing.
+   * A deleted account is `ACCOUNT_DELETED`.
+   */
+  changeRole(userId: string, roleId: string): Promise<IdentityResult<IdentityUserView>>;
   /** End every session: outstanding access tokens and every refresh token. */
   revokeSessions(userId: string): Promise<IdentityResult<{ userId: string; revoked: true }>>;
   /** The self-service deletion: soft delete, every credential destroyed. Terminal. */

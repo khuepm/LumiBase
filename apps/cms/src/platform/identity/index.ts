@@ -28,12 +28,13 @@
  */
 
 import type { Context } from 'hono';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { DEFAULT_IDENTITY_POOL_ID, identityPools, roles, sites, userSites, users, type Database } from '@lumibase/database';
+import { DEFAULT_IDENTITY_POOL_ID, identityPools, policies, rolePolicies, roles, sites, userSites, users, type Database } from '@lumibase/database';
 import {
   ENTITLEMENT_DIMENSIONS,
   IDENTITY_SERVICE_VERSION,
+  SUSPENSION_SOURCES,
   type AuthEvent,
   type IdentityError,
   type IdentityPoolView,
@@ -43,6 +44,7 @@ import {
   type IdentityUserView,
   type ProvisionIdentityUserInput,
   type SetInitialPasswordInput,
+  type SuspensionSource,
 } from '@lumibase/contracts/platform';
 import { CreateIdentityPoolSchema, UpdateIdentityPoolSchema, parseIdentityPoolPolicy } from '@lumibase/contracts/schemas';
 
@@ -59,12 +61,14 @@ import { normalizeEmail } from '../../modules/login-guard/email-normalize';
 import { findUserByEmail, poolColumn, resolvePoolForSite } from '../../services/auth/identity-pool';
 import { hashPassword, targetPasswordPolicy } from '../../services/auth/password';
 import { checkMigratedPassword, checkNewPassword } from '../../services/auth/password-policy';
+import { effectiveSuspensionSource } from '../../services/auth/suspension-source';
 import { revokeAllRefreshTokensEverywhere } from '../../services/auth/refresh-token';
 import { sessionDatabases } from '../../services/auth/session-databases';
 import { userMetadataPatchSchema, writeUserMetadata } from '../../services/auth/user-metadata';
+import { bumpPermissionVersion } from '../../services/permission-invalidation';
 import { authorizeEntitlement } from '../request';
 
-export { IDENTITY_SERVICE_VERSION, identityErrorBody } from '@lumibase/contracts/platform';
+export { IDENTITY_SERVICE_VERSION, SUSPENSION_SOURCES, identityErrorBody } from '@lumibase/contracts/platform';
 // Trusted client-IP forwarding (#1250): in process, and the signed headers a
 // remote gateway sends.
 export {
@@ -77,6 +81,8 @@ export {
 } from '../../modules/login-guard/forwarded-ip';
 export type {
   CreateIdentityPoolInput,
+  DisableIdentityUserOptions,
+  EnableIdentityUserOptions,
   IdentityError,
   IdentityErrorCode,
   IdentityPoolOperations,
@@ -88,6 +94,7 @@ export type {
   IdentityUserView,
   ProvisionIdentityUserInput,
   SetInitialPasswordInput,
+  SuspensionSource,
   UpdateIdentityPoolInput,
 } from '@lumibase/contracts/platform';
 
@@ -119,6 +126,10 @@ const SetInitialPasswordSchema = z
 /** States in which an account may be given its first password. */
 const PASSWORD_SETTABLE_STATUSES = ['active', 'invited'] as const;
 
+const DisableOptionsSchema = z.object({ source: z.enum(SUSPENSION_SOURCES).default('admin') }).strict();
+const EnableOptionsSchema = z.object({ source: z.enum(SUSPENSION_SOURCES) }).strict();
+const RoleIdSchema = z.string().min(1).max(255);
+
 const ProvisionSchema = z
   .object({
     email: z.string().trim().email().max(320),
@@ -141,6 +152,8 @@ type UserRow = Pick<
   | 'firstName'
   | 'lastName'
   | 'status'
+  | 'suspendedBy'
+  | 'emailVerifiedAt'
   | 'passwordHash'
   | 'passwordChangedAt'
   | 'lockedUntil'
@@ -156,6 +169,8 @@ const userColumns = {
   firstName: users.firstName,
   lastName: users.lastName,
   status: users.status,
+  suspendedBy: users.suspendedBy,
+  emailVerifiedAt: users.emailVerifiedAt,
   passwordHash: users.passwordHash,
   passwordChangedAt: users.passwordChangedAt,
   lockedUntil: users.lockedUntil,
@@ -192,6 +207,9 @@ function userView(row: UserRow, roleId: string | null): IdentityUserView {
     firstName: row.firstName ?? null,
     lastName: row.lastName ?? null,
     status: MEMBER_STATUSES.has(row.status as IdentityUserStatus) ? (row.status as IdentityUserStatus) : 'suspended',
+    suspendedBy: effectiveSuspensionSource(row),
+    emailVerified: row.emailVerifiedAt instanceof Date,
+    emailVerifiedAt: row.emailVerifiedAt ?? null,
     hasPassword: row.passwordHash !== null && row.passwordHash !== undefined,
     externalId: row.externalId ?? null,
     roleId,
@@ -292,6 +310,34 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
   }
 
   /** The account and its role, when it is an end user of this site's pool. */
+  /**
+   * The site role `roleId` when an end user (a pooled account) may hold it,
+   * else null. Never a role with Studio access, nor one that bypasses every
+   * permission check (`admin_access`), whether the role carries the flag
+   * itself or through a policy attached to it: the permission service reads
+   * both, for frontend sessions too.
+   */
+  async function endUserRole(roleId: string): Promise<{ id: string } | null> {
+    const [role] = await db()
+      .select({ id: roles.id, appAccess: roles.appAccess, adminAccess: roles.adminAccess })
+      .from(roles)
+      .where(and(eq(roles.id, roleId), eq(roles.siteId, siteId)))
+      .limit(1);
+    if (!role || role.appAccess || role.adminAccess) return null;
+    const attached = await db().select({ policyId: rolePolicies.policyId }).from(rolePolicies).where(eq(rolePolicies.roleId, role.id));
+    if (attached.length === 0) return { id: role.id };
+    const [elevated] = await db()
+      .select({ id: policies.id })
+      .from(policies)
+      .where(and(
+        inArray(policies.id, attached.map((p) => p.policyId)),
+        eq(policies.siteId, siteId),
+        or(eq(policies.adminAccess, true), eq(policies.appAccess, true)),
+      ))
+      .limit(1);
+    return elevated ? null : { id: role.id };
+  }
+
   async function readUser(userId: string, knownPool?: string | null): Promise<{ row: UserRow; roleId: string | null } | null> {
     const pool = knownPool === undefined ? await sitePool() : knownPool;
     if (!pool) return null;
@@ -368,28 +414,42 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
     userId: string,
     from: 'active' | 'suspended',
     to: 'active' | 'suspended',
+    source: SuspensionSource,
   ): Promise<IdentityResult<IdentityUserView>> {
     const found = await readUser(userId);
     if (!found) return notFound('user');
     const status = found.row.status;
     if (status === 'deleted') return fail('ACCOUNT_DELETED', 409, 'This account was deleted.');
+    // Already there: returned as it is. A second suspension keeps the first
+    // source, so a later sync cannot turn an administrator's ban into its own.
     if (status === to) return ok(userView(found.row, found.roleId));
     if (status !== from) return fail('INVALID_STATE', 409, `Only an account that is ${from} can become ${to}.`, { status });
+    // Lifting: only the source that suspended the account (#1250, item 22).
+    const current = effectiveSuspensionSource(found.row);
+    if (to === 'active' && current !== source) {
+      return fail('SUSPENSION_SOURCE_MISMATCH', 409, 'Another source suspended this account; only it can lift the suspension.', {
+        suspendedBy: current,
+      });
+    }
     if (await memberElsewhere(userId)) return shared();
     // Resolved before the status write: suspended with sessions still alive
     // would never be repaired, since a retry answers ok without revoking.
     const sessionDbs = to === 'suspended' ? await sessionDatabases(c, userId, siteId) : null;
+    // Compare-and-set on the source read: a suspension by another source
+    // landing between the read and here is not lifted.
+    const read = found.row.suspendedBy ?? null;
+    const sourceGuard = to === 'active' ? (read === null ? isNull(users.suspendedBy) : eq(users.suspendedBy, read)) : undefined;
     const [updated] = await db()
       .update(users)
-      .set({ status: to, updatedAt: new Date() })
-      .where(and(eq(users.id, userId), eq(users.status, from)))
+      .set({ status: to, suspendedBy: to === 'suspended' ? source : null, updatedAt: new Date() })
+      .where(and(eq(users.id, userId), eq(users.poolId, found.row.poolId), eq(users.status, from), sourceGuard))
       .returning({ id: users.id });
     if (!updated) return fail('INVALID_STATE', 409, 'The account changed state concurrently.');
     if (sessionDbs) {
       await endSessions(userId, sessionDbs);
       emit({ type: 'session.revoked', userId, scope: 'all', reason: 'access_lost' });
     }
-    await audit('user_status_changed', { userId, previous: from, current: to }, found.row.email);
+    await audit('user_status_changed', { userId, previous: from, current: to, source }, found.row.email);
     return ok(await view(userId));
   }
 
@@ -522,13 +582,8 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
 
         let roleId: string;
         if (data.roleId !== undefined) {
-          const [role] = await db()
-            .select({ id: roles.id, appAccess: roles.appAccess })
-            .from(roles)
-            .where(and(eq(roles.id, data.roleId), eq(roles.siteId, siteId)))
-            .limit(1);
-          // Pooled accounts are end users: never a role with Studio access.
-          if (!role || role.appAccess) {
+          const role = await endUserRole(data.roleId);
+          if (!role) {
             return fail('ROLE_NOT_ALLOWED', 400, 'The role must be one of this site\'s roles without Studio access.');
           }
           roleId = role.id;
@@ -621,9 +676,48 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
         return found ? userView(found.row, found.roleId) : null;
       },
 
-      disable: (userId) => changeStatus(userId, 'active', 'suspended'),
+      async disable(userId, options) {
+        const parsed = DisableOptionsSchema.safeParse(options ?? {});
+        if (!parsed.success) return validation(parsed.error.issues);
+        return changeStatus(userId, 'active', 'suspended', parsed.data.source);
+      },
 
-      enable: (userId) => changeStatus(userId, 'suspended', 'active'),
+      async enable(userId, options) {
+        const parsed = EnableOptionsSchema.safeParse(options ?? {});
+        if (!parsed.success) return validation(parsed.error.issues);
+        return changeStatus(userId, 'suspended', 'active', parsed.data.source);
+      },
+
+      async changeRole(userId, roleId) {
+        const parsedRole = RoleIdSchema.safeParse(roleId);
+        if (!parsedRole.success) return validation(parsedRole.error.issues);
+        const found = await readUser(userId);
+        if (!found) return notFound('user');
+        if (found.row.status === 'deleted') return fail('ACCOUNT_DELETED', 409, 'This account was deleted.');
+        const role = await endUserRole(parsedRole.data);
+        if (!role) {
+          return fail('ROLE_NOT_ALLOWED', 400, 'The role must be one of this site\'s roles without Studio access.');
+        }
+        const previous = found.roleId;
+        if (previous === role.id) return ok(userView(found.row, found.roleId));
+        // One transaction: a role change whose old tokens kept working would
+        // leave the old role in use until they expire.
+        await db().transaction(async (tx) => {
+          await tx
+            .update(userSites)
+            .set({ roleId: role.id })
+            .where(and(eq(userSites.siteId, siteId), eq(userSites.userId, userId)));
+          // Access tokens name the old role: end them. Refresh tokens stay and
+          // renew with the role read again (the `/auth/refresh` re-resolution).
+          await tx
+            .update(users)
+            .set({ tokenVersion: sql`${users.tokenVersion} + 1`, updatedAt: new Date() })
+            .where(and(eq(users.id, userId), eq(users.poolId, found.row.poolId)));
+        });
+        await bumpPermissionVersion(c, siteId);
+        await audit('user_role_changed', { userId, previous, current: role.id }, found.row.email);
+        return ok(await view(userId));
+      },
 
       async revokeSessions(userId) {
         const found = await readUser(userId);

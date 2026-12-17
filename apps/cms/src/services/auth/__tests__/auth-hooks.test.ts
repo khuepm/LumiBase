@@ -230,6 +230,18 @@ describe('sessions', () => {
     expect(claims.iss).toBeUndefined();
   });
 
+  it('a hook cannot mint an impersonation (`act`) claim (#1250, item 24)', async () => {
+    // The hook is not told which session it renews, so an `act` it added at
+    // sign-in could not be re-added on /auth/refresh: the impersonation
+    // session would renew as the owner and pass the impersonation guard.
+    expect(sanitizeCustomClaims({ act: { sub: 'support-7' }, plan: 'gold' })).toEqual({ claims: { plan: 'gold' }, dropped: ['act'] });
+    register({
+      beforeTokenIssue: { onFailure: 'deny', run: async () => ({ allowed: true, claims: { act: { sub: 'support-7' } } }) },
+    });
+    const claims = decodeJwt(((await (await signIn()).json()) as { data: { token: string } }).data.token);
+    expect(claims.act).toBeUndefined();
+  });
+
   it('oversized claims follow the failure policy', async () => {
     const run = async () => ({ allowed: true as const, claims: { blob: 'x'.repeat(CUSTOM_CLAIMS_MAX_BYTES) } });
     register({ beforeTokenIssue: { onFailure: 'deny', run } });

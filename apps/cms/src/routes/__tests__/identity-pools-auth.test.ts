@@ -85,7 +85,8 @@ vi.mock('../../services/auth/refresh-token', async (importOriginal) => {
     ...actual,
     issueRefreshToken: async (...args: unknown[]) => {
       stub.issueRefreshToken(...args);
-      return { token: 'refresh-token', expiresAt: new Date(Date.now() + 60_000) };
+      // A session that outlasts every access TTL here: the access token is capped at it (#1250, item 25).
+      return { token: 'refresh-token', expiresAt: new Date(Date.now() + 90 * 86_400_000) };
     },
   };
 });

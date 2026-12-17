@@ -16,7 +16,7 @@ import { organizationRoleForSite } from './organization-access';
  * through `/users`. The rules here close that:
  *
  * - A role assigned to a member must be one of the active site's roles.
- * - A site-scoped admin cannot change, remove or impersonate someone who
+ * - A site-scoped admin cannot change or remove someone who
  *   outranks the site: the bootstrap admin or an owner/admin of the site's
  *   organization. Those are managed at the organization tier
  *   (`/api/v1/orgs/:orgId/members`), where `LAST_OWNER` applies.
