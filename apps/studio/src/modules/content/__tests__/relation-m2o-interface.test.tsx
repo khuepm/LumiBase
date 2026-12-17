@@ -61,4 +61,23 @@ describe('relation-m2o picker', () => {
     expect(screen.getByRole('button').textContent).toContain('Pick a statuses…');
     expect(detail).not.toHaveBeenCalled();
   });
+
+  it('survives `collection` going from empty to set and back (hooks order)', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const withCollection = (collection: string | undefined) =>
+      ({ ...field, options: { collection, displayField: 'name' } }) as unknown as FieldResource;
+    const ui = (f: FieldResource) => (
+      <QueryClientProvider client={client}>
+        <RelationM2OInterface field={f} value={null} onChange={() => {}} />
+      </QueryClientProvider>
+    );
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { rerender } = render(ui(withCollection(undefined)));
+    expect(screen.getByText(/Missing `meta.options.collection`/)).toBeTruthy();
+    rerender(ui(withCollection('statuses')));
+    expect(screen.getByRole('button').textContent).toContain('Pick a statuses…');
+    rerender(ui(withCollection(undefined)));
+    expect(screen.getByText(/Missing `meta.options.collection`/)).toBeTruthy();
+    errors.mockRestore();
+  });
 });
