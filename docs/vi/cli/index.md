@@ -1,14 +1,14 @@
 ---
 title: LumiBase CLI
-version: 12
-lastUpdated: 2026-11-15T21:57:22.334Z
+version: 13
+lastUpdated: 2026-12-14T12:22:37.442Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 6f43a3732ad7e73f
+sourceHash: 1b23f41d7c9f9792
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T21:57:22.334Z
-codeVerifiedHash: 6f43a3732ad7e73f
+codeVerified: 2026-12-14T12:22:37.442Z
+codeVerifiedHash: 1b23f41d7c9f9792
 codeVerifiedClaims: 22
 ---
 
@@ -44,7 +44,7 @@ CLI yêu cầu Node.js 22+; launcher tại `packages/cli/bin/lumibase.js` từ c
 | `lumibase types` | Sinh type TypeScript từ một CMS đang chạy |
 | `lumibase doctor` | Báo cáo cấu hình đã resolve và thăm dò kết nối (`--security`: rà soát cấu hình theo checklist production) |
 | `lumibase skills <list\|pull\|push\|install>` | Đồng bộ Site Skills (playbook cho agent) với một site |
-| `lumibase migrate <source>` | Migrate nội dung từ CMS khác (Contentful); chỉ dry run nếu không có `--apply` |
+| `lumibase migrate <source>` | Migrate nội dung từ CMS khác (Contentful, MongoDB); chỉ dry run nếu không có `--apply` |
 
 `lumibase help` và `lumibase version` cũng được chấp nhận, cùng với `--help` / `-h` và `--version` / `-v`.
 
@@ -187,6 +187,21 @@ Không có `--apply` thì không ghi gì. `--apply` hỏi xác nhận trước k
 shell không tương tác cần `--yes`. Chạy lại là an toàn: item đã có được cập nhật,
 asset đã upload được bỏ qua. Các flag, bảng ánh xạ field và giới hạn:
 [Content migration](../features/content-migration.md).
+
+## `lumibase migrate mongodb`
+
+Chuyển các collection MongoDB (Payload CMS, Strapi bản cũ, ứng dụng tự viết) vào
+site đang kết nối. Mô hình nội dung được suy ra từ các document; tham chiếu giữa
+các collection thành link và upload collection thành file.
+
+```bash
+lumibase migrate mongodb --dir dump                          # offline: mongoexport --jsonArray files
+MONGODB_URI='mongodb://…' lumibase migrate mongodb --db cms  # live database
+```
+
+Connection string chỉ được đọc từ `MONGODB_URI`, không bao giờ từ flag. Quy tắc
+suy ra schema, ghi chú cho Payload và các flag:
+[Content migration — MongoDB](../features/content-migration.md#mongodb-payload-cms-ứng-dụng-tự-viết).
 
 ## Liên quan
 

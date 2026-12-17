@@ -1,0 +1,22 @@
+[
+  {
+    "_id": { "$oid": "65a0000000000000000000a1" },
+    "name": "Lan",
+    "email": "lan@example.com",
+    "age": { "$numberInt": "30" },
+    "score": { "$numberDouble": "1.0" },
+    "followers": { "$numberLong": "5000000000" },
+    "status": "published",
+    "joinedAt": { "$date": { "$numberLong": "1704067200000" } }
+  },
+  {
+    "_id": { "$oid": "65a0000000000000000000a2" },
+    "name": "Minh",
+    "email": "minh@example.com",
+    "age": { "$numberInt": "41" },
+    "score": { "$numberDouble": "2.5" },
+    "followers": { "$numberLong": "12" },
+    "status": "archived",
+    "joinedAt": { "$date": { "$numberLong": "1706745600000" } }
+  }
+]

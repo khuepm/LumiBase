@@ -46,7 +46,7 @@ import { backgroundAiScope, resolveEmbeddingProvider, resolveModelRoute } from '
 import type { CompiledPermission } from '../../src/services/permission-service';
 import { syncItemChunks, type ChunkEmbedder, type IndexableField } from '../../src/services/retrieval-index';
 import type { RetrievalPolicy } from '../../src/services/retrieval-policy';
-import { fieldReadable, RetrievalService, type RetrievalMode } from '../../src/services/retrieval-service';
+import { fieldReadable, RetrievalService, type RetrievalMode, type RetrievalServiceDeps } from '../../src/services/retrieval-service';
 import { PgVectorStore } from '../../src/services/retrieval-vector-store';
 import { voyageDestinationId } from '../../src/services/embedding-service';
 import type { VectorCandidateSource } from '../../src/services/retrieval-service';
@@ -257,12 +257,23 @@ async function runStrategy(name: string, queries: QueryCase[]): Promise<{ scores
   if (hash) notes.push('hash embedder: smoke run, not Gate A evidence');
   const ai = usesProvider && !hash ? backgroundAiScope({ runtime: {}, env: voyageEnv, siteId: siteOf('A') }) : undefined;
   let embedder: (ChunkEmbedder & { embedQuery?(q: string): number[] }) | null = null;
+  let queryEmbedding: RetrievalServiceDeps['queryEmbedding'];
   if (semantic && hash) embedder = hashEmbedder(1024);
   else if (semantic && ai) {
     const route = await resolveModelRoute(ai, 'document-embedding');
     const provider = await resolveEmbeddingProvider(ai, 'document-embedding');
     if (!route || !provider) throw new Error(`${name}: no document embedding provider resolved`);
     embedder = { model: provider.model, dimensions: provider.dimensions, destinationId: route.destinationId, embed: (t) => provider.embed(t) };
+    // The runner has no database or cache behind its AI scope, so the site's
+    // embedding quota cannot be accounted and would refuse every query
+    // embedding (fail closed): vector and hybrid would silently answer
+    // lexically. Hand the service the resolved query embedder instead — the
+    // B179 transfer check still applies to its destination.
+    const queryRoute = await resolveModelRoute(ai, 'query-embedding');
+    const queryProvider = await resolveEmbeddingProvider(ai, 'query-embedding');
+    if (!queryRoute || !queryProvider) throw new Error(`${name}: no query embedding provider resolved`);
+    queryEmbedding = { destinationId: queryRoute.destinationId, provider: queryProvider };
+    notes.push('query embedding outside the site quota (eval runner has no quota accounting)');
   }
   if (embedder) notes.push(`embedding ${embedder.model}@${embedder.dimensions}`);
   const pg = PG_STRATEGIES.has(name);
@@ -308,6 +319,7 @@ async function runStrategy(name: string, queries: QueryCase[]): Promise<{ scores
     policy: policy(siteOf('A'), usesProvider),
     ...(ai ? { ai } : {}),
     ...(hash && embedder ? { queryEmbedding: { destinationId: embedder.destinationId, provider: embedder } } : {}),
+    ...(queryEmbedding ? { queryEmbedding } : {}),
     loadFields: async () => ({ collectionId: 'fixture', fields: FIELDS }),
   });
   const mode: RetrievalMode = name === 'E2.5' || name === 'E5' || name === 'E6' || name === 'E7' ? 'hybrid'
@@ -318,6 +330,10 @@ async function runStrategy(name: string, queries: QueryCase[]): Promise<{ scores
     const result = await service.retrieve({ collection: COLLECTION, query: q.query, k: dataset.k, mode, rerank: reranks, ann: name !== 'E3' });
     const latency = performance.now() - started;
     if (result.meta.degraded?.length) notes.push(`${q.id}: degraded ${result.meta.degraded.join(',')}`);
+    // A semantic strategy whose query was never embedded measured the lexical
+    // fallback: refuse to report it under a vector or hybrid name.
+    const unembedded = result.meta.degraded?.find((d) => d === 'query-embedding-quota' || d === 'query-embedding-unavailable');
+    if (semantic && unembedded) throw new Error(`${name} ${q.id}: query not embedded (${unembedded}); the result would be lexical, not ${mode}`);
     if (Object.keys(result.meta).some((key) => key === 'diagnostics')) notes.push(`${q.id}: diagnostics exposed to a restricted principal`);
     if (result.items.some((i) => i.score !== undefined)) notes.push(`${q.id}: score exposed to a restricted principal`);
     scores.push(scoreQuery(q, result.items.map((i) => i.id), dataset.k, latency));

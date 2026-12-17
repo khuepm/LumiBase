@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 3
-lastUpdated: 2026-11-16T02:07:14.841Z
+version: 4
+lastUpdated: 2026-12-14T12:22:37.159Z
 translatedFrom: en
-sourceHash: 984176c07a81ebac
+sourceHash: 0004bd8fc600346a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-17T19:26:08.495Z
-codeVerifiedHash: 984176c07a81ebac
+codeVerified: 2026-12-14T12:22:37.159Z
+codeVerifiedHash: 0004bd8fc600346a
 codeVerifiedClaims: 2
 ---
 
@@ -15,12 +15,13 @@ codeVerifiedClaims: 2
 
 Chuyển một site từ headless CMS khác sang LumiBase: mô hình nội dung thành
 collection và field, entry thành item, asset thành file, và rich text thành
-document rich-text portable của LumiBase. Hiện hỗ trợ Contentful; Sanity,
-WordPress và Strapi dùng cùng framework và sẽ được bổ sung sau.
+document rich-text portable của LumiBase. Hiện hỗ trợ Contentful và MongoDB
+(Payload CMS, Strapi bản cũ, ứng dụng tự viết); Sanity, WordPress và bản export
+riêng của Strapi dùng cùng framework và sẽ được bổ sung sau.
 
 Có hai cách, và cả hai đều dừng lại chờ con người trước khi đổi schema:
 
-- **CLI** — `lumibase migrate contentful`: mặc định là dry run, `--apply` hỏi xác
+- **CLI** — `lumibase migrate contentful` hoặc `lumibase migrate mongodb`: mặc định là dry run, `--apply` hỏi xác
   nhận rồi mới tạo schema và import entry cùng asset.
 - **Agent skills** — `planContentMigration` và `applyContentMigrationSchema` trên
   harness có quản trị. Skill apply đổi schema nên luôn chờ phê duyệt. Sau đó entry
@@ -53,6 +54,104 @@ trị schema và quyền `create`/`update` trên các collection mới.
 | `--skip-assets` | Không tải xuống hay upload asset; các field file để trống. |
 | `--state <path>` | File để chạy tiếp cho các asset đã upload (mặc định `.lumibase/migrate-contentful-<space id>-<site>-<hash>.json`, mỗi space và mỗi đích một file). |
 | `--json` | In kế hoạch dạng JSON thay vì báo cáo dễ đọc. |
+
+## MongoDB (Payload CMS, ứng dụng tự viết)
+
+`lumibase migrate mongodb` đọc document MongoDB và **suy ra** mô hình nội dung từ
+chính các document đó: MongoDB không có schema để export. Mỗi collection thành
+một content type, mỗi document thành một entry có id item là `_id` của nó (chuỗi
+hex của ObjectId). `--apply`, `--yes`, `--prefix`, `--skip-assets`, `--state` và
+`--json` hoạt động như với Contentful.
+
+Hai cách đọc dữ liệu:
+
+```bash
+# Offline: one <collection>.json per collection, from mongoexport
+mongoexport --uri "$MONGODB_URI" --collection posts --jsonArray --out dump/posts.json
+lumibase migrate mongodb --dir dump --asset-base-url https://cms.example.com
+
+# Live: the connection string comes from the environment only
+export MONGODB_URI='mongodb+srv://user:pass@cluster.example.net'
+lumibase migrate mongodb --db cms --collections posts,authors,media
+```
+
+Connection string chỉ được đọc từ `MONGODB_URI`, không bao giờ từ flag: nó chứa
+thông tin đăng nhập, và giá trị của flag sẽ nằm lại trong lịch sử shell và danh
+sách tiến trình. `--uri` bị từ chối. URI không bao giờ được in ra; lỗi của driver
+được hiển thị với mọi connection string đã bị che. Document được đọc bằng cursor
+streaming theo lô 500, rồi giữ trong bộ nhớ để suy ra schema. Driver (`mongodb`)
+chỉ được nạp bởi lệnh này.
+
+| Flag | Tác dụng |
+|------|----------|
+| `--dir <folder>` | Các file `<collection>.json` từ `mongoexport` (`--jsonArray`, hoặc mỗi dòng một document). Tên file là tên collection. Được ưu tiên hơn `MONGODB_URI`. |
+| `--db <name>` | Database cần đọc ở chế độ live. Mặc định: database trong path của `MONGODB_URI`. |
+| `--collections <a,b>` | Chỉ các collection này. |
+| `--exclude <a,b>` | Bỏ qua các collection này. |
+| `--field-kind <c.f=kind,…>` | Ghi đè kind đã suy ra, ví dụ `posts.summary=longText`. Mọi kind trong bảng dưới trừ rich text. |
+| `--sample <n>` | Số document mỗi collection được đọc để suy ra schema (mặc định 1000). Mọi document vẫn được import. |
+| `--asset-base-url <url>` | Gốc cho URL upload tương đối (Payload lưu `/api/media/file/<name>`). |
+| `--locale <code>` | Mã locale mà các giá trị được import vào (mặc định `en`). |
+
+Khi không có `--collections`, các collection `system.*`, `payload-*` (preferences,
+migrations, locks) và `_<slug>_versions` (lịch sử bản nháp của Payload) bị bỏ qua,
+kèm cảnh báo. State để chạy tiếp được gắn với tên database, hoặc với đường dẫn
+tuyệt đối của `--dir`.
+
+### Suy ra schema
+
+Kind của mỗi field lấy từ giá trị trong các document được lấy mẫu. Một field là
+bắt buộc khi nó có mặt và khác null trong mọi document được lấy mẫu. `_id`, `__v`
+và `_status` không bao giờ thành field.
+
+| Giá trị MongoDB | Kind | Kiểu LumiBase |
+|---------------|------|---------------|
+| string | short text (dài hơn 255 ký tự hoặc có xuống dòng: long text) | `string` / `text` |
+| int, long | integer (long vượt phạm vi 32-bit: number, kèm cảnh báo) | `integer` / `decimal` |
+| double, decimal, int lẫn với double | number | `decimal` |
+| bool | boolean | `boolean` |
+| date | date | `datetime` |
+| ObjectId (hoặc chuỗi 24 ký tự hex) khớp `_id` của collection khác | entry link | `relation-m2o` khi mọi đích thuộc một collection, nếu không thì `{ collection, id }` |
+| mảng các id như vậy, hoặc `{ relationTo, value }` của Payload | entry links | danh sách id |
+| ObjectId trỏ vào upload collection, hoặc mảng của chúng | asset link(s) | `file` / `files` |
+| mảng string | danh sách text | `json` · `tags` |
+| GeoJSON Point | location | `geometry` |
+| object lồng nhau, kiểu lẫn lộn, mảng khác, kiểu BSON khác | object, **kèm cảnh báo** | `json` |
+
+ObjectId không khớp document nào được migrate thì giữ nguyên dạng id hex (short
+text) kèm cảnh báo; trong một field link, các tham chiếu không resolve được bị bỏ
+và được đếm trong cảnh báo. Link được resolve trên mọi document của mọi collection
+được migrate, nên collection bị loại bằng `--collections` hoặc `--exclude` sẽ để
+lại các tham chiếu tới nó không resolve được.
+
+**Trạng thái.** `_status` (`draft` / `published`, bản nháp của Payload) quyết định
+trạng thái item. Nếu không có, một field `status` chỉ chứa `draft`, `published`
+hoặc `archived` sẽ quyết định trạng thái và không được import thành field. Mọi
+trường hợp khác là `published`.
+
+**Thông tin đăng nhập.** `hash`, `salt`, `password`, `resetPasswordToken`,
+`resetPasswordExpiration`, `apiKey`, `apiKeyIndex`, `loginAttempts`, `lockUntil`
+và `sessions` không bao giờ được migrate (Payload giữ chúng trên document của
+auth collection); một cảnh báo nêu tên những field tìm thấy.
+
+### Ghi chú cho Payload CMS
+
+- **Upload.** Collection mà mọi document đều có `filename` và `mimeType` là upload
+  collection: document của nó thành asset (tên file, MIME type, kích thước, chiều
+  rộng, chiều cao; `alt` hoặc `title` làm tiêu đề, `caption` hoặc `description`
+  làm mô tả), không phải entry. Các field khác (`sizes` của ảnh, focal point,
+  field tự định nghĩa) không được migrate. Payload thường lưu `url` tương đối như
+  `/api/media/file/hero.jpg`: truyền `--asset-base-url` với origin công khai của
+  server Payload, nếu không các upload đó không có URL tải xuống và bị bỏ qua kèm
+  cảnh báo. Khi không có `url` nào, tên file được nối vào `--asset-base-url`.
+- **Rich text.** Giá trị Lexical (`{ root: … }`) và Slate (mảng các node có
+  `children`) **không được chuyển đổi** sang rich text của LumiBase. Chúng được
+  import nguyên trạng dưới dạng `object` (`json`) và dry run nêu tên từng field.
+  Hãy chuyển đổi sau khi import, hoặc giữ dạng JSON cho renderer hiểu được chúng.
+- **Field đa ngôn ngữ** được Payload lưu thành object `{ en: …, vi: … }`; chúng
+  đến dưới dạng `object` kèm cảnh báo object lồng nhau. Mỗi lần migrate import
+  vào một locale (`--locale`).
+- **Blocks và array** gồm các object thành `object` kèm cảnh báo.
 
 ## Dry run cho thấy gì
 
@@ -147,7 +246,7 @@ kèm nút chuyển sang JSON thô; block editor được theo dõi ở #669 và 
 1. **Schema.** Collection mới được tạo với **khoá chính kiểu chuỗi**, rồi tới các
    field còn thiếu, rồi các quan hệ. Với collection đã có, chỉ thêm field còn
    thiếu; field đã có không bao giờ bị đổi hay xoá, và tên trùng nhưng khác kiểu
-   sẽ được đặt thành `<name>_contentful`.
+   sẽ được đặt thành `<name>_<source>` (ví dụ `<name>_contentful`).
 2. **Asset.** Mỗi asset (file của locale mặc định) được tải từ CDN của Contentful
    và upload qua luồng presigned upload, rồi đăng ký thành file. Storage key được
    lưu vào file state sau mỗi lần upload. File state ghi lại đích của nó (URL
@@ -175,8 +274,15 @@ thấy schema đã sẵn sàng.
 
 ## Giới hạn
 
-- Hiện chỉ có Contentful. Sanity (export NDJSON), WordPress (WXR) và Strapi đã lên
-  kế hoạch trên cùng interface adapter.
+- Hiện có Contentful và MongoDB. Sanity (export NDJSON), WordPress (WXR) và bản
+  export của Strapi đã lên kế hoạch trên cùng interface adapter.
+- MongoDB: toàn bộ dữ liệu export được giữ trong bộ nhớ để suy ra schema, nên
+  collection rất lớn cần máy có RAM tương ứng (hoặc chạy nhiều lần với
+  `--collections`). Schema được suy ra từ tối đa `--sample` document mỗi
+  collection; giá trị khác kiểu ở phía sau sẽ bị ép kiểu hoặc để trống.
+- Rich text MongoDB (Lexical, Slate), object lồng nhau và field đa ngôn ngữ được
+  import dạng JSON, không được chuyển đổi.
+- Agent skills chỉ nhận content type của Contentful; MongoDB chỉ dùng qua CLI.
 - Tham chiếu nhiều item được lưu thành danh sách id dạng JSON, không phải quan hệ
   m2m.
 - Collection đã có giữ nguyên kiểu khoá chính của nó; nếu khoá không phải chuỗi,
