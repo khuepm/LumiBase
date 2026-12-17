@@ -1,11 +1,11 @@
 ---
-version: 91
-lastUpdated: 2026-12-13T18:26:59.559Z
+version: 92
+lastUpdated: 2026-12-17T05:32:57.141Z
 sourceLang: en
-contentHash: df08a4bb558b96ca
-codeVerified: 2026-12-13T18:35:03.566Z
-codeVerifiedHash: df08a4bb558b96ca
-codeVerifiedClaims: 900
+contentHash: 65ede07c9ca45a5a
+codeVerified: 2026-12-17T05:32:57.141Z
+codeVerifiedHash: 65ede07c9ca45a5a
+codeVerifiedClaims: 910
 ---
 
 # Hono API Specification — LumiBase
@@ -232,14 +232,19 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/api/v1/me/security-history` | bearer | The caller's own security events (sign-ins, new devices, password/MFA changes, revocations), redacted; `?cursor=&limit=&scope=site\|account` — see [Security history](../security/security-history.md) |
 | `GET` | `/api/v1/me/security-history/export` | bearer | Download the same history; `?format=json\|csv&scope=` (max 5,000 rows, 10 exports / 15 min) |
 | `GET` | `/api/v1/auth/social/providers` | public | Social login providers enabled for the site |
-| `POST` | `/api/v1/auth/social/:provider/start` | public | Begin Google / Apple / GitHub sign-in (PKCE) → `authorizationUrl` |
+| `POST` | `/api/v1/auth/social/:provider/start` | public | Begin sign-in with a built-in (Google / Apple / GitHub) or a configured generic OIDC / OAuth 2.0 provider (PKCE) → `authorizationUrl` |
 | `GET`/`POST` | `/api/v1/auth/social/callback/:siteId/:provider` | provider | Provider callback (`POST` = Apple `form_post`); redirects to the allow-listed URI with a one-time code |
 | `POST` | `/api/v1/auth/social/exchange` | public | Redeem the one-time code with the client `codeVerifier` → session (`aud: frontend`) |
 | `GET` | `/api/v1/me/identities` | bearer | Linked login identities + `hasPassword` |
 | `POST` | `/api/v1/me/identities/:provider/link` | bearer | Begin linking a provider to the signed-in account |
 | `POST` | `/api/v1/me/identities/complete` | bearer | Finish linking (one-time code + `codeVerifier`) |
 | `DELETE` | `/api/v1/me/identities/:id` | bearer | Unlink a provider (never the last login method) |
+| `POST` | `/api/v1/auth/anonymous` | public | Create a guest (anonymous) account and sign it in; opt-in per site (`auth.anonymous`), rate-limited per IP — see [Anonymous accounts](../security/anonymous-accounts.md) |
+| `GET` | `/api/v1/me/anonymous` | bearer | `{ isAnonymous, expiresAt }` of the signed-in account |
+| `POST` | `/api/v1/me/anonymous/upgrade/email` | bearer | Guest upgrade: email a code to `{ email, password? }` (same `202` whether or not the address is free) |
+| `POST` | `/api/v1/me/anonymous/upgrade/email/verify` | bearer | Finish the upgrade with `{ code }` → the same account, new session |
 | `GET` | `/api/v1/admin/social-providers` | site-admin | Per-site social provider configuration (secrets write-only) |
+| `GET` | `/api/v1/admin/social-providers/presets` | site-admin | Generic provider presets (Microsoft, Facebook, LINE, Zalo) |
 | `PUT`/`DELETE` | `/api/v1/admin/social-providers/:provider` | site-admin | Configure / remove a provider — see [Social login](../security/social-login.md) |
 | `POST` | `/api/v1/users/subscriber-access` | site-admin | Grant subscribers `read` on a collection (Policy DSL) |
 | `GET`/`DELETE` | `/api/v1/users/subscriber-access[/:collection]` | site-admin | List / revoke subscriber read grants |

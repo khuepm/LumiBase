@@ -15,6 +15,7 @@ const WRITERS: Record<string, string[] | 'new-site'> = {
   'modules/email-identity/scim-provision.ts': ['routes/scim.ts'],
   'modules/members/portal.ts': ['modules/members/portal-routes.ts'],
   'modules/social-auth/identity-service.ts': ['modules/social-auth/routes.ts'],
+  'modules/anonymous-auth/service.ts': ['modules/anonymous-auth/routes.ts'],
   'services/site-membership-removal.ts': ['modules/external-auth/adapter.ts', 'modules/social-auth/routes.ts'],
   'routes/auth.ts': ['routes/auth.ts'],
   // Role assignment, access import and SCIM Groups only touch existing

@@ -46,9 +46,18 @@ export interface BeforeSignUpInput {
   email: string;
   firstName: string | null;
   lastName: string | null;
-  /** How the visitor is signing up. */
-  method: 'password' | 'magic_link' | 'social';
+  /**
+   * How the visitor is signing up. `anonymous` is a guest account: `email` is
+   * empty, and the hook is the place to verify `captchaToken`.
+   */
+  method: 'password' | 'magic_link' | 'social' | 'anonymous';
   ip: string | null;
+  /**
+   * Opaque token the client sent with an anonymous sign-up (a CAPTCHA /
+   * bot-check response). The CMS never interprets it; a deployment's
+   * `beforeSignUp` hook verifies it and refuses the sign-up when invalid.
+   */
+  captchaToken?: string | null;
 }
 
 /** The account a session is about to be opened (or renewed) for. */
@@ -128,7 +137,7 @@ export type AuthEventType = (typeof AUTH_EVENT_TYPES)[number];
  * is stored in the change feed and in flow runs.
  */
 export type AuthEvent =
-  | { type: 'user.created'; userId: string; method: 'password' | 'magic_link' | 'social' | 'external_issuer' | 'invite' | 'scim' }
+  | { type: 'user.created'; userId: string; method: 'password' | 'magic_link' | 'social' | 'external_issuer' | 'invite' | 'scim' | 'anonymous' }
   | { type: 'user.verified'; userId: string }
   | { type: 'user.login'; userId: string; sessionId: string; audience: string; amr: readonly string[] }
   | { type: 'user.login_failed'; userId: string; reason: 'invalid_credentials' | 'denied_by_hook' }

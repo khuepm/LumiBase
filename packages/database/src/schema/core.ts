@@ -181,6 +181,16 @@ export const users = pgTable(
      * tokens for the user — the revocation mechanism for CWE-613/620.
      */
     tokenVersion: integer('token_version').default(0).notNull(),
+    /**
+     * Anonymous (guest) account of the frontend realm. It has a stable id but
+     * no verified address: `email` holds a reserved `.invalid` placeholder,
+     * it may not use sensitive actions, and it is deleted by the cleanup job
+     * once `anonymousExpiresAt` passes unless it was upgraded (upgrading keeps
+     * the id and clears both columns).
+     */
+    isAnonymous: boolean('is_anonymous').default(false).notNull(),
+    /** When a never-upgraded anonymous account expires; null for every other account. */
+    anonymousExpiresAt: timestamp('anonymous_expires_at'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -195,6 +205,10 @@ export const users = pgTable(
     bootstrapUnique: uniqueIndex('users_is_bootstrap_unique')
       .on(t.isBootstrap)
       .where(sql`${t.isBootstrap} = true`),
+    /** Expired never-upgraded anonymous accounts, scanned by the cleanup job (migration 0081). */
+    anonymousExpiryIdx: index('users_anonymous_expiry_idx')
+      .on(t.anonymousExpiresAt)
+      .where(sql`${t.isAnonymous}`),
     /**
      * Case-insensitive email uniqueness per identity pool (#1202; global
      * before). Within a pool an email resolves to exactly one account. This

@@ -287,6 +287,11 @@ async function main() {
         void perDatabase('refresh-token-prune', (pass) =>
           runScheduledRefreshTokenPrune(pass.db, { scope: pass.scope }),
         ).catch((err) => console.error('[refresh-token-prune] failed', formatSafeError(err)));
+        // Never-upgraded guest accounts past their lifetime. `users` is
+        // identity-global: one pass on the system connection, not per site.
+        void import('./modules/anonymous-auth/service')
+          .then(({ runScheduledAnonymousCleanup }) => runScheduledAnonymousCleanup(rotatorDb))
+          .catch((err) => console.error('[anonymous-cleanup] failed', formatSafeError(err)));
         // Unregistered presigned uploads older than a day (#993).
         void import('./services/files/orphan-sweep')
           .then(({ runScheduledOrphanSweep }) =>

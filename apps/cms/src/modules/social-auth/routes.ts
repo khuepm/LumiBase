@@ -15,7 +15,12 @@
  *   DELETE /:id                             unlink (never the last login method)
  *
  * Site admin, mounted at `/api/v1/admin/social-providers`:
- *   GET / · PUT /:provider · DELETE /:provider
+ *   GET / · GET /presets · PUT /:provider · DELETE /:provider
+ *
+ * `:provider` is a built-in (`google`, `apple`, `github`) or the id of a
+ * generic OIDC / OAuth 2.0 provider the site admin configured (`microsoft`,
+ * `line`…; see `generic.ts`). A signed-in GUEST (anonymous) account that
+ * completes a link is upgraded in place to a regular account.
  *
  * Flow: the frontend makes its own PKCE pair, calls `start` with the
  * challenge and an allow-listed `redirectUri`, and sends the browser to the
@@ -57,7 +62,8 @@ import {
   type IdentityRepo,
 } from './identity-service';
 import { PKCE_CHALLENGE_RE, randomToken, s256, verifyPkce } from './pkce';
-import { buildAuthorizationUrl, isSocialProvider, resolveProviderProfile, type SocialProvider } from './providers';
+import { authorizationUrlFor, isProviderId, resolveProviderProfile } from './providers';
+import { GENERIC_PRESETS } from './generic-presets';
 import { providerDeps } from './deps';
 import { isAllowedRedirect, withResultParams } from './redirect';
 import { callbackPath } from './paths';
@@ -72,7 +78,12 @@ const EXCHANGE_LIMIT = { maxPerWindow: 30, windowSeconds: 600 };
 // ── shared helpers ────────────────────────────────────────────────────────
 
 function configService(c: Context<AppEnv>): SocialProviderConfigService {
-  return new SocialProviderConfigService(c.get('db'), c.get('runtime').keys, c.get('siteId'));
+  return new SocialProviderConfigService(
+    c.get('db'),
+    c.get('runtime').keys,
+    c.get('siteId'),
+    c.env as unknown as Record<string, unknown> | undefined,
+  );
 }
 
 /**
@@ -116,7 +127,7 @@ async function audit(c: Context<AppEnv>, event: string, metadata: Record<string,
 }
 
 /** Absolute callback URL registered at the provider. */
-export function callbackUriFor(c: Context<AppEnv>, siteId: string, provider: SocialProvider): string {
+export function callbackUriFor(c: Context<AppEnv>, siteId: string, provider: string): string {
   const configured = c.env?.LUMIBASE_PUBLIC_URL || process.env.LUMIBASE_PUBLIC_URL;
   const origin = (configured || new URL(c.req.url).origin).replace(/\/+$/, '');
   return `${origin}${callbackPath(siteId, provider)}`;
@@ -136,7 +147,7 @@ interface StartBody {
 /** Shared by login `start` and member `link`: validate, persist state, build the URL. */
 async function beginAuthorization(
   c: Context<AppEnv>,
-  provider: SocialProvider,
+  provider: string,
   intent: 'login' | 'link',
   userId: string | null,
 ): Promise<{ authorizationUrl: string; expiresIn: number }> {
@@ -176,12 +187,11 @@ async function beginAuthorization(
     clientState,
     clientCodeChallenge: body.codeChallenge,
   });
-  const authorizationUrl = buildAuthorizationUrl(runtime.config, {
-    callbackUri,
-    state,
-    nonce,
-    codeChallenge: await s256(codeVerifier),
-  });
+  const authorizationUrl = await authorizationUrlFor(
+    runtime.config,
+    { callbackUri, state, nonce, codeChallenge: await s256(codeVerifier) },
+    providerDeps.current,
+  );
   return { authorizationUrl, expiresIn: STATE_TTL_SECONDS };
 }
 
@@ -202,9 +212,9 @@ async function rateLimited(c: Context<AppEnv>, scope: string, limit: { maxPerWin
   );
 }
 
-function providerParam(c: Context<AppEnv>): SocialProvider {
+function providerParam(c: Context<AppEnv>): string {
   const p = c.req.param('provider');
-  if (!isSocialProvider(p)) throw new SocialAuthError('UNKNOWN_PROVIDER', 404, 'Unknown sign-in provider.');
+  if (!isProviderId(p)) throw new SocialAuthError('UNKNOWN_PROVIDER', 404, 'Unknown sign-in provider.');
   return p;
 }
 
@@ -213,7 +223,7 @@ function providerParam(c: Context<AppEnv>): SocialProvider {
 socialAuthRouter.get('/providers', async (c) => {
   try {
     const providers = await configService(c).enabledProviders();
-    return c.json({ data: providers.map((provider) => ({ provider })) });
+    return c.json({ data: providers });
   } catch (err) {
     return errorResponse(c, err);
   }
@@ -321,7 +331,7 @@ async function redeem(c: Context<AppEnv>, intent: 'login' | 'link') {
 socialAuthRouter.post('/exchange', async (c) => {
   const limited = await rateLimited(c, 'social-exchange', EXCHANGE_LIMIT);
   if (limited) return limited;
-  let provider: SocialProvider | null = null;
+  let provider: string | null = null;
   try {
     const record = await redeem(c, 'login');
     provider = record.provider;
@@ -330,7 +340,8 @@ socialAuthRouter.post('/exchange', async (c) => {
       profile: record.profile,
       beforeSignUp: async (profile) => {
         const refusal = await checkSignUp(c, {
-          email: profile.email!,
+          // Empty for a provider that released no verified address (`emailOptional`).
+          email: profile.email && profile.emailVerified ? profile.email : '',
           firstName: profile.firstName ?? null,
           lastName: profile.lastName ?? null,
           method: 'social',
@@ -386,6 +397,11 @@ socialIdentitiesRouter.post('/complete', async (c) => {
       throw new SocialAuthError('SOCIAL_CODE_INVALID', 400, 'This link code was started by a different account.');
     }
     const result = await linkIdentityToUser(identityRepo(c, await memberPoolId(c, userId)), { userId, profile: record.profile });
+    if (result.upgraded) {
+      // A guest account became a regular one in place (same user id).
+      await audit(c, 'anonymous_account_upgraded', { method: 'social', provider: record.provider, userId });
+      emitAuthEvent(c, { type: 'user.verified', userId });
+    }
     if (result.status === 'linked') {
       await audit(c, 'social_identity_linked', {
         provider: record.provider,
@@ -424,6 +440,11 @@ socialIdentitiesRouter.delete('/:id', async (c) => {
 // ── site admin: provider configuration ───────────────────────────────────
 
 adminSocialProvidersRouter.use('*', requireSiteAdmin());
+
+/** Generic provider presets (Microsoft, Facebook, LINE, Zalo): plain data an admin can start from. */
+adminSocialProvidersRouter.get('/presets', (c) =>
+  c.json({ data: Object.values(GENERIC_PRESETS).map((p) => ({ id: p.id, displayName: p.displayName, notes: p.notes, config: p.config })) }),
+);
 
 adminSocialProvidersRouter.get('/', async (c) => {
   try {

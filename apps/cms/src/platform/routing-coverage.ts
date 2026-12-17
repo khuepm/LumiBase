@@ -92,6 +92,7 @@ export const CONTROL_PLANE_CRON_TASKS: readonly string[] = Object.freeze(['relea
 export const CONTROL_PLANE_CRON_WORK: Readonly<Record<string, string>> = Object.freeze({
   runScheduledTelemetry: 'anonymous usage report; counts the default database only',
   runScheduledReleasePull: 'pulls the release manifest, one per instance',
+  runScheduledAnonymousCleanup: 'deletes expired guest accounts in lumibase_users (a control-plane table)',
 });
 
 export type RoutingCoverageRuntime = 'docker' | 'cloudflare';

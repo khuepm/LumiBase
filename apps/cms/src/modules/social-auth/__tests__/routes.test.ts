@@ -28,7 +28,7 @@ vi.mock('../config-service', () => ({
       return h.runtime.get(p) ?? null;
     }
     async enabledProviders() {
-      return [...h.runtime.keys()];
+      return [...h.runtime.keys()].map((provider) => ({ provider, kind: 'builtin', displayName: null }));
     }
   },
 }));
@@ -344,8 +344,8 @@ describe('member identities', () => {
 });
 
 describe('GET /providers', () => {
-  it('lists enabled providers by name only', async () => {
+  it('lists enabled providers by id, kind and label only', async () => {
     const res = await buildApp().request('/api/v1/auth/social/providers');
-    expect(await res.json()).toEqual({ data: [{ provider: 'google' }] });
+    expect(await res.json()).toEqual({ data: [{ provider: 'google', kind: 'builtin', displayName: null }] });
   });
 });

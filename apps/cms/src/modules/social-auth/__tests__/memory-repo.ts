@@ -1,5 +1,6 @@
 import { emailRoot } from '../../email-identity/normalize';
-import type { AccountRow, IdentityRepo, IdentityRow } from '../identity-service';
+import type { AccountRow, IdentityRepo, IdentityRow, UpgradeResult } from '../identity-service';
+import { placeholderEmail } from '../../../services/auth/placeholder-email';
 import type { SocialProfile } from '../providers';
 
 /** In-memory {@link IdentityRepo}: the rule engine's oracle, matching emails by root mailbox. */
@@ -31,6 +32,8 @@ export class MemoryIdentityRepo implements IdentityRepo {
       failedCountWindowStart: null,
       passwordChangedAt: null,
       tokenVersion: 0,
+      isAnonymous: false,
+      anonymousExpiresAt: null,
       createdAt: new Date(0),
       updatedAt: new Date(0),
       ...partial,
@@ -39,8 +42,8 @@ export class MemoryIdentityRepo implements IdentityRepo {
     return row;
   }
 
-  addIdentity(userId: string, issuer: string, subject: string): IdentityRow {
-    const row = { id: `idn_${++this.seq}`, userId, issuer, subject, emailAtLink: null, createdAt: new Date(this.seq) };
+  addIdentity(userId: string, issuer: string, subject: string, provider: string | null = null): IdentityRow {
+    const row: IdentityRow = { id: `idn_${++this.seq}`, userId, issuer, subject, emailAtLink: null, provider, createdAt: new Date(this.seq) };
     this.identities.push(row);
     return row;
   }
@@ -58,17 +61,31 @@ export class MemoryIdentityRepo implements IdentityRepo {
     return user.isBootstrap || this.studio.has(user.id);
   }
   async createAccount({ siteId, profile }: { siteId: string; profile: SocialProfile }) {
-    if (await this.findUserByEmail(profile.email!)) return null;
-    const user = this.addUser({ email: profile.email!, firstName: profile.firstName, lastName: profile.lastName, avatar: profile.avatar });
+    const email = profile.email && profile.emailVerified ? profile.email : null;
+    if (email && (await this.findUserByEmail(email))) return null;
+    if (await this.findIdentity(profile.issuer, profile.subject)) return null;
+    const user = this.addUser({ email: email ?? placeholderEmail('noemail'), firstName: profile.firstName, lastName: profile.lastName, avatar: profile.avatar });
     this.memberships.add(`${user.id}|${siteId}`);
-    const idn = this.addIdentity(user.id, profile.issuer, profile.subject);
+    const idn = this.addIdentity(user.id, profile.issuer, profile.subject, profile.provider);
     idn.emailAtLink = profile.email;
     return user;
   }
   async insertIdentity(userId: string, profile: SocialProfile) {
     if (await this.findIdentity(profile.issuer, profile.subject)) return false;
-    this.addIdentity(userId, profile.issuer, profile.subject).emailAtLink = profile.email;
+    this.addIdentity(userId, profile.issuer, profile.subject, profile.provider).emailAtLink = profile.email;
     return true;
+  }
+  async upgradeAnonymous(userId: string, input: { email: string | null; identity?: SocialProfile }): Promise<UpgradeResult> {
+    const u = this.users.get(userId);
+    if (!u || !u.isAnonymous || u.status !== 'active') return 'not_anonymous';
+    if (input.email) {
+      const owner = await this.findUserByEmail(input.email);
+      if (owner && owner.id !== userId) return 'email_taken';
+    }
+    if (input.identity && (await this.findIdentity(input.identity.issuer, input.identity.subject))) return 'identity_taken';
+    this.users.set(userId, { ...u, isAnonymous: false, anonymousExpiresAt: null, ...(input.email ? { email: input.email } : {}) });
+    if (input.identity) await this.insertIdentity(userId, input.identity);
+    return 'ok';
   }
   async ensureMembership(userId: string, siteId: string) {
     this.memberships.add(`${userId}|${siteId}`);

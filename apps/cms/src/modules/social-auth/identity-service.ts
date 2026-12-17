@@ -27,6 +27,15 @@
  * Matching uses the instance email-identity mode (#794 `emailLookup`): in
  * `root` mode a provider address resolves to the account of its root mailbox,
  * in `exact` mode only the same address matches.
+ *
+ * Generic providers (configured without code) follow the same rules. Their
+ * `email_verified` comes from the configured claim, or from the admin's
+ * explicit `trustEmail` switch (off by default); a provider marked
+ * `emailOptional` (no address at all, e.g. Zalo) creates accounts with a
+ * placeholder address that is never matched or linked.
+ *
+ * Anonymous accounts (`users.is_anonymous`) are upgraded IN PLACE by linking
+ * an identity ({@link upgradeAnonymousWithIdentity}): same user id, same data.
  */
 
 import { and, asc, count, eq, sql } from 'drizzle-orm';
@@ -43,7 +52,8 @@ import { insertMembershipUnlessRemoved } from '../../services/site-membership-re
 import { emailLookup, isEmailIdentityConflict } from '../email-identity/service';
 import { normalizeEmail } from '../login-guard/email-normalize';
 import { SocialAuthError } from './errors';
-import { providerForIssuer, type SocialProfile, type SocialProvider } from './providers';
+import { placeholderEmail } from '../../services/auth/placeholder-email';
+import { providerForIssuer, type SocialProfile } from './providers';
 
 export type AccountRow = typeof users.$inferSelect;
 
@@ -53,8 +63,12 @@ export interface IdentityRow {
   issuer: string;
   subject: string;
   emailAtLink: string | null;
+  /** Configured provider id that linked it; null on legacy rows and externally managed identities. */
+  provider: string | null;
   createdAt: Date;
 }
+
+export type UpgradeResult = 'ok' | 'not_anonymous' | 'email_taken' | 'identity_taken';
 
 /** Persistence used by the rules above; Drizzle in production, in-memory in tests. */
 export interface IdentityRepo {
@@ -80,6 +94,12 @@ export interface IdentityRepo {
   fillMissingProfile(userId: string, profile: SocialProfile): Promise<AccountRow | null>;
   listIdentities(userId: string): Promise<IdentityRow[]>;
   deleteIdentity(userId: string, identityId: string): Promise<boolean>;
+  /**
+   * Turn an ANONYMOUS account into a regular one, atomically and in place
+   * (same id): set the address (or keep the placeholder when `email` is null),
+   * clear the anonymous flag and expiry, and insert `identity` when given.
+   */
+  upgradeAnonymous(userId: string, input: { email: string | null; identity?: SocialProfile }): Promise<UpgradeResult>;
 }
 
 export type SocialLoginOutcome = {
@@ -105,6 +125,37 @@ function assertActive(user: AccountRow): void {
   }
 }
 
+function assertUsableEmail(profile: SocialProfile): void {
+  if (!profile.email) {
+    throw new SocialAuthError(
+      'SOCIAL_EMAIL_MISSING',
+      422,
+      'The provider did not share an email address. Allow email access and try again.',
+    );
+  }
+  if (!profile.emailVerified) {
+    throw new SocialAuthError(
+      'SOCIAL_EMAIL_UNVERIFIED',
+      403,
+      'The provider has not verified this email address. Verify it with the provider, or sign in another way.',
+    );
+  }
+}
+
+/**
+ * One refusal for every reason an upgrade target is unusable — in particular
+ * an address that already belongs to another account — so the response never
+ * tells a guest whether some address is registered (merge is not supported:
+ * the default and only behaviour is refuse).
+ */
+export function upgradeRefused(): SocialAuthError {
+  return new SocialAuthError(
+    'UPGRADE_REFUSED',
+    409,
+    'This guest account cannot be upgraded with these details. If you already have an account, sign in to it instead.',
+  );
+}
+
 export async function resolveSocialLogin(
   repo: IdentityRepo,
   input: {
@@ -127,23 +178,21 @@ export async function resolveSocialLogin(
     return { user: updated ?? user, via: 'existing' };
   }
 
-  if (!profile.email) {
-    throw new SocialAuthError(
-      'SOCIAL_EMAIL_MISSING',
-      422,
-      'The provider did not share an email address. Allow email access and try again.',
-    );
+  if (!profile.email || !profile.emailVerified) {
+    // A provider configured as releasing no (verified) address: a new account
+    // without one, never matched or linked by email.
+    if (profile.emailOptional) {
+      await input.beforeSignUp?.(profile);
+      const created = await repo.createAccount({ siteId, profile: { ...profile, email: null, emailVerified: false } });
+      if (!created) throw new SocialAuthError('IDENTITY_CONFLICT', 409, 'This sign-in was linked concurrently. Try again.');
+      return { user: created, via: 'created' };
+    }
+    assertUsableEmail(profile);
   }
-  if (!profile.emailVerified) {
-    throw new SocialAuthError(
-      'SOCIAL_EMAIL_UNVERIFIED',
-      403,
-      'The provider has not verified this email address. Verify it with the provider, or sign in another way.',
-    );
-  }
+  const email = profile.email!;
 
   // 2. Existing account with this address.
-  const existing = await repo.findUserByEmail(profile.email);
+  const existing = await repo.findUserByEmail(email);
   if (existing) {
     if (existing.status === 'suspended' || existing.status === 'deleted') assertActive(existing);
     if (existing.status !== 'active') {
@@ -190,7 +239,7 @@ export async function resolveSocialLogin(
 export async function linkIdentityToUser(
   repo: IdentityRepo,
   input: { userId: string; profile: SocialProfile },
-): Promise<{ status: 'linked' | 'already_linked'; identity: IdentityRow | null }> {
+): Promise<{ status: 'linked' | 'already_linked'; identity: IdentityRow | null; upgraded?: boolean }> {
   const { userId, profile } = input;
   const existing = await repo.findIdentity(profile.issuer, profile.subject);
   if (existing) {
@@ -204,6 +253,10 @@ export async function linkIdentityToUser(
   const user = await repo.findUserById(userId);
   if (!user) throw new SocialAuthError('ACCOUNT_NOT_FOUND', 401, 'Account not found.');
   assertActive(user);
+  if (user.isAnonymous) {
+    await upgradeAnonymousWithIdentity(repo, { user, profile });
+    return { status: 'linked', identity: await repo.findIdentity(profile.issuer, profile.subject), upgraded: true };
+  }
   if (!(await repo.insertIdentity(userId, profile))) {
     throw new SocialAuthError('IDENTITY_ALREADY_LINKED', 409, 'This provider account is already linked to a different LumiBase account.');
   }
@@ -211,9 +264,37 @@ export async function linkIdentityToUser(
   return { status: 'linked', identity: await repo.findIdentity(profile.issuer, profile.subject) };
 }
 
+/**
+ * Upgrade an anonymous account by linking a provider identity. The account
+ * keeps its id (and so every row attached to it). The provider address
+ * becomes the account's address only when the provider verified it (or the
+ * provider is configured `trustEmail`); a provider configured `emailOptional`
+ * may upgrade without one. An address that belongs to another account is
+ * refused with {@link upgradeRefused} — never merged.
+ */
+export async function upgradeAnonymousWithIdentity(
+  repo: IdentityRepo,
+  input: { user: AccountRow; profile: SocialProfile },
+): Promise<void> {
+  const { user, profile } = input;
+  const email = profile.email && profile.emailVerified ? profile.email : null;
+  if (!email && !profile.emailOptional) assertUsableEmail(profile);
+  if (email) {
+    const owner = await repo.findUserByEmail(email);
+    if (owner && owner.id !== user.id) throw upgradeRefused();
+  }
+  const result = await repo.upgradeAnonymous(user.id, { email, identity: profile });
+  if (result === 'identity_taken') {
+    throw new SocialAuthError('IDENTITY_ALREADY_LINKED', 409, 'This provider account is already linked to a different LumiBase account.');
+  }
+  if (result === 'email_taken') throw upgradeRefused();
+  if (result === 'not_anonymous') throw new SocialAuthError('NOT_ANONYMOUS', 409, 'This account is not a guest account.');
+}
+
 export interface IdentityView {
   id: string;
-  provider: SocialProvider | 'external';
+  /** Configured provider id (`google`, `microsoft`, `line`…), or `external`. */
+  provider: string;
   issuer: string;
   emailAtLink: string | null;
   createdAt: string;
@@ -221,8 +302,13 @@ export interface IdentityView {
   unlinkable: boolean;
 }
 
+function identityProvider(row: IdentityRow): string | null {
+  if (row.issuer === LEGACY_EXTERNAL_ID_ISSUER) return null;
+  return row.provider ?? providerForIssuer(row.issuer);
+}
+
 export function toIdentityView(row: IdentityRow): IdentityView {
-  const provider = providerForIssuer(row.issuer);
+  const provider = identityProvider(row);
   return {
     id: row.id,
     provider: provider ?? 'external',
@@ -245,7 +331,7 @@ export async function unlinkIdentity(
   const identities = await repo.listIdentities(input.userId);
   const target = identities.find((i) => i.id === input.identityId);
   if (!target) throw new SocialAuthError('NOT_FOUND', 404, 'Linked identity not found.');
-  if (target.issuer === LEGACY_EXTERNAL_ID_ISSUER || !providerForIssuer(target.issuer)) {
+  if (!identityProvider(target)) {
     throw new SocialAuthError(
       'IDENTITY_MANAGED_EXTERNALLY',
       409,
@@ -269,6 +355,9 @@ export async function unlinkIdentity(
 }
 
 // ── Drizzle repository ────────────────────────────────────────────────────
+
+/** Rolls the upgrade transaction back when the identity is already linked elsewhere. */
+class IdentityTaken extends Error {}
 
 function isUniqueViolation(err: unknown): boolean {
   for (let e: unknown = err, depth = 0; e && typeof e === 'object' && depth < 4; depth += 1) {
@@ -294,6 +383,7 @@ export function drizzleIdentityRepo(
     issuer: userIdentities.issuer,
     subject: userIdentities.subject,
     emailAtLink: userIdentities.emailAtLink,
+    provider: userIdentities.provider,
     createdAt: userIdentities.createdAt,
   };
 
@@ -335,7 +425,9 @@ export function drizzleIdentityRepo(
           const [created] = await tx
             .insert(users)
             .values({
-              email: profile.email!,
+              // A provider that releases no verified address (`emailOptional`)
+              // gets an undeliverable placeholder, never the unverified value.
+              email: profile.email && profile.emailVerified ? profile.email : placeholderEmail('noemail'),
               firstName: profile.firstName,
               lastName: profile.lastName,
               avatar: profile.avatar,
@@ -351,6 +443,7 @@ export function drizzleIdentityRepo(
             issuer: profile.issuer,
             subject: profile.subject,
             emailAtLink: profile.email,
+            provider: profile.provider,
           });
           return created;
         });
@@ -363,7 +456,7 @@ export function drizzleIdentityRepo(
     async insertIdentity(userId, profile) {
       const inserted = await db
         .insert(userIdentities)
-        .values({ userId, issuer: profile.issuer, subject: profile.subject, emailAtLink: profile.email })
+        .values({ userId, issuer: profile.issuer, subject: profile.subject, emailAtLink: profile.email, provider: profile.provider })
         // `pool_id` is the account's (trigger, migration 0080); the unique key
         // is `(pool_id, issuer, subject)`.
         .onConflictDoNothing({ target: [userIdentities.poolId, userIdentities.issuer, userIdentities.subject] })
@@ -427,6 +520,44 @@ export function drizzleIdentityRepo(
         .from(userIdentities)
         .where(eq(userIdentities.userId, userId))
         .orderBy(asc(userIdentities.createdAt));
+    },
+
+    async upgradeAnonymous(userId, { email, identity }) {
+      try {
+        return await db.transaction(async (tx) => {
+          const [updated] = await tx
+            .update(users)
+            .set({
+              isAnonymous: false,
+              anonymousExpiresAt: null,
+              ...(email ? { email } : {}),
+              updatedAt: new Date(),
+            })
+            // Conditional: a concurrent upgrade or the cleanup job wins cleanly.
+            .where(and(eq(users.id, userId), eq(users.isAnonymous, true), eq(users.status, 'active')))
+            .returning({ id: users.id });
+          if (!updated) return 'not_anonymous' as const;
+          if (identity) {
+            const inserted = await tx
+              .insert(userIdentities)
+              .values({
+                userId,
+                issuer: identity.issuer,
+                subject: identity.subject,
+                emailAtLink: identity.email,
+                provider: identity.provider,
+              })
+              .onConflictDoNothing({ target: [userIdentities.poolId, userIdentities.issuer, userIdentities.subject] })
+              .returning({ id: userIdentities.id });
+            if (inserted.length === 0) throw new IdentityTaken();
+          }
+          return 'ok' as const;
+        });
+      } catch (err) {
+        if (err instanceof IdentityTaken) return 'identity_taken';
+        if (isEmailIdentityConflict(err) || isUniqueViolation(err)) return 'email_taken';
+        throw err;
+      }
     },
 
     async deleteIdentity(userId, identityId) {

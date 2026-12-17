@@ -147,3 +147,98 @@ describe('SocialProviderConfigService', () => {
     expect(await svc.runtime('google')).toBeNull();
   });
 });
+
+describe('SocialProviderConfigService — generic providers', () => {
+  const oidc = {
+    kind: 'oidc' as const,
+    issuer: 'https://idp.acme.test',
+    authorizationEndpoint: 'https://idp.acme.test/authorize',
+    tokenEndpoint: 'https://idp.acme.test/token',
+    jwksUri: 'https://idp.acme.test/jwks',
+  };
+
+  it('adds a provider by configuration only; the secret is sealed and never returned', async () => {
+    const { db, stored } = fakeDb();
+    const svc = new SocialProviderConfigService(db, keys(), 'site_a');
+    const { view } = await svc.upsert('acme', {
+      enabled: true,
+      clientId: 'acme-client',
+      clientSecret: 'acme-very-secret',
+      displayName: 'Acme SSO',
+      allowedRedirectUris: ['https://app.example.com/cb'],
+      config: oidc,
+    });
+    expect(view).toMatchObject({ provider: 'acme', kind: 'oidc', displayName: 'Acme SSO', hasClientSecret: true, clientSecretRef: null });
+    expect(view.generic).toMatchObject({ issuer: 'https://idp.acme.test', pkce: true, trustEmail: false });
+    expect(JSON.stringify(view)).not.toContain('acme-very-secret');
+    expect(JSON.stringify(stored())).not.toContain('acme-very-secret');
+    const runtime = await svc.runtime('acme');
+    expect(runtime?.config).toMatchObject({ provider: 'acme', clientId: 'acme-client', clientSecret: 'acme-very-secret' });
+    expect(runtime?.config.generic?.kind).toBe('oidc');
+  });
+
+  it('secret reference: only env:LUMIBASE_OAUTH_* — never another server secret', async () => {
+    const svc = new SocialProviderConfigService(fakeDb().db, keys(), 'site_a');
+    for (const ref of ['env:JWT_SECRET', 'env:DATABASE_URL', 'env:LUMIBASE_OAUTH_', 'LUMIBASE_OAUTH_X', 'env:lumibase_oauth_x']) {
+      expect(await code(svc.upsert('acme', { clientId: 'c', clientSecretRef: ref, config: oidc }))).toBe('VALIDATION');
+    }
+  });
+
+  it('secret reference resolves from the deployment environment at sign-in, and fails closed when unset', async () => {
+    const { db, stored } = fakeDb();
+    const env = { LUMIBASE_OAUTH_ACME: 'from-env' };
+    const svc = new SocialProviderConfigService(db, keys(), 'site_a', env);
+    const { view } = await svc.upsert('acme', {
+      enabled: true,
+      clientId: 'c',
+      clientSecretRef: 'env:LUMIBASE_OAUTH_ACME',
+      allowedRedirectUris: ['https://a.io/cb'],
+      config: oidc,
+    });
+    expect(view.clientSecretRef).toBe('env:LUMIBASE_OAUTH_ACME');
+    expect(stored()!.clientSecretCiphertext).toBeNull();
+    expect((await svc.runtime('acme'))?.config.clientSecret).toBe('from-env');
+    expect(await code(new SocialProviderConfigService(db, keys(), 'site_a', {}).runtime('acme'))).toBe('SOCIAL_PROVIDER_KEY_UNAVAILABLE');
+  });
+
+  it('starts from a preset; admin values override it', async () => {
+    const { db } = fakeDb();
+    const svc = new SocialProviderConfigService(db, keys(), 'site_a');
+    const { view } = await svc.upsert('line', {
+      clientId: 'channel-1',
+      preset: 'line',
+      config: { scopes: ['openid', 'profile'] },
+    });
+    expect(view).toMatchObject({ kind: 'oidc', displayName: 'LINE' });
+    expect(view.generic).toMatchObject({ issuer: 'https://access.line.me', scopes: ['openid', 'profile'], idTokenAlgs: ['ES256', 'HS256'] });
+    // A later update without the preset keeps the stored config.
+    const again = await svc.upsert('line', { clientId: 'channel-1', config: { trustEmail: true } });
+    expect(again.view.generic).toMatchObject({ issuer: 'https://access.line.me', scopes: ['openid', 'profile'], trustEmail: true });
+  });
+
+  it('refuses an unknown preset, a reserved id, config on a built-in, and enabling without a secret', async () => {
+    const svc = new SocialProviderConfigService(fakeDb().db, keys(), 'site_a');
+    expect(await code(svc.upsert('acme', { clientId: 'c', preset: 'nope' }))).toBe('UNKNOWN_PRESET');
+    expect(await code(svc.upsert('callback', { clientId: 'c', config: oidc }))).toBe('UNKNOWN_PROVIDER');
+    expect(await code(svc.upsert('google', { clientId: 'c', config: oidc }))).toBe('VALIDATION');
+    expect(await code(svc.upsert('acme', { clientId: 'c', config: { issuer: 'https://idp.acme.test' } }))).toBe('INVALID_PROVIDER_CONFIG');
+    expect(
+      await code(svc.upsert('acme', { enabled: true, clientId: 'c', allowedRedirectUris: ['https://a.io/cb'], config: oidc })),
+    ).toBe('PROVIDER_INCOMPLETE');
+    expect(await code(svc.upsert('acme', { clientId: 'c', config: { ...oidc, tokenEndpoint: 'http://idp.acme.test/token' } }))).toBe(
+      'INVALID_PROVIDER_CONFIG',
+    );
+  });
+
+  it('a public client (PKCE, tokenAuthMethod none) may be enabled without a secret', async () => {
+    const { db } = fakeDb();
+    const svc = new SocialProviderConfigService(db, keys(), 'site_a');
+    await svc.upsert('acme', {
+      enabled: true,
+      clientId: 'c',
+      allowedRedirectUris: ['https://a.io/cb'],
+      config: { ...oidc, tokenAuthMethod: 'none' },
+    });
+    expect((await svc.runtime('acme'))?.config.clientSecret).toBeNull();
+  });
+});
