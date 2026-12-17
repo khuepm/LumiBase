@@ -64,6 +64,8 @@ export const IMPERSONATION_REFUSED_ROUTES: readonly ImpersonationRefusedRoute[] 
 
   { method: 'POST', path: '/me/delete/passkey-options', action: 'account_deletion' },
   { method: 'POST', path: '/me/delete', action: 'account_deletion' },
+  // Member Portal: leaving the site removes the member record and its access.
+  { method: 'DELETE', path: '/portal/me', action: 'account_deletion' },
 
   { method: 'GET', path: '/me/data-export', action: 'data_export' },
   { method: 'GET', path: '/me/security-history/export', action: 'data_export' },

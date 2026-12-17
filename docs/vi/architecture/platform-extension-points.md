@@ -1,14 +1,14 @@
 ---
-version: 14
-lastUpdated: 2026-12-17T05:21:19.319Z
+version: 15
+lastUpdated: 2026-12-17T06:32:35.605Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 3e9527e14f5904c4
+sourceHash: 797e6a8dfdb99e6a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T05:21:19.319Z
-codeVerifiedHash: 3e9527e14f5904c4
-codeVerifiedClaims: 132
+codeVerified: 2026-12-17T06:32:35.605Z
+codeVerifiedHash: 797e6a8dfdb99e6a
+codeVerifiedClaims: 134
 ---
 
 # Điểm mở rộng nền tảng
@@ -986,7 +986,7 @@ kèm `action` bị từ chối, trước khi handler chạy:
 | `linked_identities` | `POST /me/identities/complete`, `/me/identities/:provider/link`; `DELETE /me/identities/:id` |
 | `sessions` | `DELETE /me/sessions`, `/me/sessions/:id` |
 | `consents` | `PUT /me/consents/:type`, `PUT /me/restriction` |
-| `account_deletion` | `POST /me/delete`, `/me/delete/passkey-options` |
+| `account_deletion` | `POST /me/delete`, `/me/delete/passkey-options`; `DELETE /portal/me` (rời Member Portal) |
 | `data_export` | `GET /me/data-export`, `GET /me/security-history/export` |
 
 Mọi giá trị `act` khác `null` đều tính. Thao tác đọc, tuỳ chọn và đăng xuất vẫn

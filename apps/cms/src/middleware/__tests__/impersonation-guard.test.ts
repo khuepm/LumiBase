@@ -114,6 +114,7 @@ describe('impersonation guard — wiring', () => {
       'routes/data-export.ts',
       'routes/restriction.ts',
       'modules/security-history/routes.ts',
+      'modules/members/portal-routes.ts',
     ].map((rel) => readFileSync(resolve(__dirname, '../..', rel), 'utf8')).join('\n');
     const mounts: Record<string, string> = {
       '/me/consents': 'consentRouter',
@@ -122,12 +123,13 @@ describe('impersonation guard — wiring', () => {
       '/me/restriction': 'restrictionRouter',
       '/me/security-history': 'securityHistoryRouter',
       '/me/identities': 'socialIdentitiesRouter',
+      '/portal': 'portalRouter',
     };
     for (const route of IMPERSONATION_REFUSED_ROUTES) {
       const prefix = Object.keys(mounts).find((p) => route.path === p || route.path.startsWith(`${p}/`));
       const router = prefix ? mounts[prefix]! : '(?:meRouter|tfaMeRouter|passkeyMeRouter)';
       const rest = prefix ? route.path.slice(prefix.length) || '/' : route.path.slice('/me'.length);
-      const re = new RegExp(`${router}\\.${route.method.toLowerCase()}\\('${rest.replace(/[/:]/g, (ch) => `\\${ch}`)}'`);
+      const re = new RegExp(`${router}\\.${route.method.toLowerCase()}\\(\\s*'${rest.replace(/[/:]/g, (ch) => `\\${ch}`)}'`);
       expect(re.test(sources), `${route.method} ${route.path}`).toBe(true);
     }
   });
@@ -151,6 +153,7 @@ describe('impersonation guard — in front of the real routers', () => {
     const { securityHistoryRouter } = await import('../../modules/security-history/routes');
     const { dataExportRouter } = await import('../../routes/data-export');
     const { restrictionRouter } = await import('../../routes/restriction');
+    const { portalRouter } = await import('../../modules/members/portal-routes');
 
     const api = new Hono<AppEnv>();
     api.use('*', async (c, next) => {
@@ -169,6 +172,7 @@ describe('impersonation guard — in front of the real routers', () => {
     api.route('/me/security-history', securityHistoryRouter);
     api.route('/me/data-export', dataExportRouter);
     api.route('/me/restriction', restrictionRouter);
+    api.route('/portal', portalRouter);
 
     for (const route of IMPERSONATION_REFUSED_ROUTES) {
       const res = await api.request(concrete(route.path), {
@@ -182,3 +186,54 @@ describe('impersonation guard — in front of the real routers', () => {
   });
 });
 
+
+describe('impersonation guard — completeness', () => {
+  /**
+   * Every state-changing self-service route (and every data export) must be
+   * either refused to an impersonation token or listed here with the reason
+   * it is harmless. A new `/me` route then cannot ship unguarded by accident.
+   */
+  const ALLOWED_TO_IMPERSONATOR: Record<string, string> = {
+    'PATCH /me/preferences': 'UI preferences',
+    'PATCH /portal/me': 'display name and newsletter subscriptions',
+    'POST /portal/me/tier': 'membership tier switch (no credential, session or data copy)',
+  };
+
+  it('every mutating /me and /portal/me route is refused or explicitly allowed', async () => {
+    const { meRouter } = await import('../../routes/auth');
+    const { tfaMeRouter } = await import('../../routes/tfa');
+    const { passkeyMeRouter } = await import('../../routes/passkeys');
+    const { socialIdentitiesRouter } = await import('../../modules/social-auth/routes');
+    const { accountDeletionRouter } = await import('../../routes/account-deletion');
+    const { consentRouter } = await import('../../routes/consent');
+    const { securityHistoryRouter } = await import('../../modules/security-history/routes');
+    const { dataExportRouter } = await import('../../routes/data-export');
+    const { restrictionRouter } = await import('../../routes/restriction');
+    const { automatedDecisionsRouter } = await import('../../routes/automated-decisions');
+    const { portalRouter } = await import('../../modules/members/portal-routes');
+
+    const api = new Hono<AppEnv>();
+    const me = new Hono<AppEnv>();
+    me.route('/', meRouter);
+    me.route('/', tfaMeRouter);
+    me.route('/', passkeyMeRouter);
+    me.route('/identities', socialIdentitiesRouter);
+    me.route('/delete', accountDeletionRouter);
+    api.route('/me', me);
+    api.route('/me/consents', consentRouter);
+    api.route('/me/security-history', securityHistoryRouter);
+    api.route('/me/data-export', dataExportRouter);
+    api.route('/me/restriction', restrictionRouter);
+    api.route('/me/automated-decisions', automatedDecisionsRouter);
+    api.route('/portal', portalRouter);
+
+    const refused = new Set(IMPERSONATION_REFUSED_ROUTES.map((r) => `${r.method} ${r.path}`));
+    const selfService = (path: string) => /^\/(me|portal\/me)(\/|$)/.test(path);
+    const sensitive = api.routes
+      .filter((r) => selfService(r.path))
+      .filter((r) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(r.method) || /export/.test(r.path))
+      .map((r) => `${r.method} ${r.path}`);
+    const uncovered = [...new Set(sensitive)].filter((k) => !refused.has(k) && !(k in ALLOWED_TO_IMPERSONATOR));
+    expect(uncovered).toEqual([]);
+  });
+});
