@@ -190,6 +190,32 @@ describe('evaluateCaptcha', () => {
       expect(await evaluateCaptcha(deps({ token: undefined, runtime, verifier }))).toEqual({ kind: 'degraded' });
     });
 
+    // Review of #1263: Workers KV refuses an `expirationTtl` under 60 s, and
+    // `CloudflareCacheProvider.set` swallows that error. A 30 s memo was
+    // therefore never stored on Cloudflare: every token-less request probed the
+    // provider (one outbound siteverify per anonymous POST), and during an
+    // outage each one waited for the probe to time out.
+    it('remembers the provider state on a cache with the Workers KV minimum TTL (one probe per window)', async () => {
+      const memory = new MemoryCacheProvider();
+      const kvLike = Object.assign(Object.create(memory) as MemoryCacheProvider, {
+        set: async (key: string, value: string, opts?: { ttl?: number }) => {
+          if (opts?.ttl !== undefined && opts.ttl < 60) return; // KV: refused, swallowed by the provider
+          await memory.set(key, value, opts);
+        },
+      });
+      const runtime = { cache: kvLike, rateLimiter: new MemoryRateLimiter() };
+      let probes = 0;
+      const verifier = new StaticCaptchaVerifier({});
+      verifier.probe = async () => {
+        probes += 1;
+        return 'up';
+      };
+      for (let i = 0; i < 3; i += 1) {
+        expect(refusal(await evaluateCaptcha(deps({ token: undefined, runtime, verifier }))).code).toBe('CAPTCHA_REQUIRED');
+      }
+      expect(probes).toBe(1);
+    });
+
     it('a runtime without a verifier is an outage, not a bypass', async () => {
       expect(await evaluateCaptcha(deps({ verifier: undefined }))).toEqual({ kind: 'degraded' });
       expect(refusal(await evaluateCaptcha(deps({ verifier: undefined, policy: { ...ON, failurePolicy: 'fail_closed' } }))).code)

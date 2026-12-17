@@ -41,8 +41,8 @@ import {
   type CaptchaPolicy,
 } from './captcha-settings';
 
-/** How long an observed provider state (up or down) is reused. */
-export const HEALTH_TTL_SECONDS = 30;
+/** How long an observed provider state (up or down) is reused. 60 s: the Workers KV minimum `expirationTtl` (a shorter TTL is refused there). */
+export const HEALTH_TTL_SECONDS = 60;
 const UNAVAILABLE_RETRY_AFTER_SECONDS = 30;
 
 export type CaptchaDecision =
