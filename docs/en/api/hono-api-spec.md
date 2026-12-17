@@ -1,11 +1,11 @@
 ---
-version: 94
-lastUpdated: 2026-12-17T11:47:32.633Z
+version: 95
+lastUpdated: 2026-12-17T13:03:06.924Z
 sourceLang: en
-contentHash: d6e6adcc0778c46b
-codeVerified: 2026-12-17T11:47:32.633Z
-codeVerifiedHash: d6e6adcc0778c46b
-codeVerifiedClaims: 912
+contentHash: 098c036942feb013
+codeVerified: 2026-12-17T13:03:06.924Z
+codeVerifiedHash: 098c036942feb013
+codeVerifiedClaims: 914
 ---
 
 # Hono API Specification — LumiBase
@@ -62,6 +62,8 @@ Error response:
 | `RATE_LIMITED` | 429 | Rate limit exceeded — honour `Retry-After` |
 | `RATE_LIMIT_UNAVAILABLE` | 503 | Rate limiter's backing cache is unavailable and the deployment runs the throttle in **fail-closed** mode (`LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true`). Transient — retry with backoff. Not emitted in the default fail-open configuration |
 | `SITE_NOT_FOUND` | 404 | `X-Lumi-Site` header resolves to unknown tenant |
+| `TENANT_READ_ONLY` | 403 | The site is in read-only mode: `GET` / `HEAD` / `OPTIONS` are served, every other method is refused, except under `/api/v1/auth` (but not `POST /api/v1/auth/register` or `POST /api/v1/auth/site-invite`, which add someone to the site) and `/api/v1/me` and the realtime ticket routes. The guard's `reasonCode` is included only for a member or a site API key. Only emitted when the deployment registers a tenant state guard — see [Platform extension points](../architecture/platform-extension-points.md#tenant-state-guard) |
+| `TENANT_SUSPENDED` | 403 | The site is suspended: every authenticated request is refused except `/api/v1/auth` (other than `POST /api/v1/auth/register` and `POST /api/v1/auth/site-invite`) and `/api/v1/me/data-export`. Only a member or a site API key gets this code; anyone else, and every public surface, gets `404 TENANT_NOT_FOUND` instead. Only emitted when the deployment registers a tenant state guard |
 | `TOKEN_EXPIRED` | 401 | JWT has expired — refresh and retry |
 | `SKILL_DENIED` | 403 | AI skill requires a capability the session lacks |
 | `HITL_REQUIRED` | 202 | Dangerous operation gated for human approval |
@@ -79,6 +81,12 @@ Error response:
 | `IMPERSONATION_FORBIDDEN` | 403 | The access token carries an RFC 8693 `act` claim, and the self-service action (`action`: `password`, `mfa`, `linked_identities`, `sessions`, `consents`, `account_deletion`, `data_export`, `api_keys`) is its owner's alone (#1250) |
 | `ACCOUNT_NOT_VERIFIED` | 403 | Sign-in with the right password to an account that has not verified its email address yet; a suspended account is `ACCOUNT_DISABLED` (#1250) |
 | `SUSPENSION_SOURCE_MISMATCH` | 409 | `PATCH /users/:id` cannot re-activate an account another source (`suspendedBy`: `directory_sync`, `anomaly`) suspended (#1250) |
+| `LIMIT_EXCEEDED` | 429 / 403 | A registered entitlement resolver refused: `429` for a request dimension (`api.requests`, `delivery.requests`), `403` for a count dimension (`sites`, `seats`, `hostnames`, `storage.bytes`, `agent.runs`) with `dimension`, `limit`, `retryable`, `current` and optional `helpUrl` / `upgradeUrl`. Never returned when no resolver is registered. See [Platform extension points](../architecture/platform-extension-points.md#count-dimensions) |
+
+> **Soft limits.** With an entitlement resolver registered, a response may carry
+> `X-Lumi-Entitlement-Warning: <dimension>; code=<code>[; limit=<n>][; current=<n>]`
+> when a count dimension is close to its limit. The request succeeded; the
+> header is informational.
 
 > **Deprecation signalling.** A retiring endpoint returns the IETF `Deprecation`
 > and `Sunset` response headers (RFC 8594) plus a `Link rel="deprecation"` to the
@@ -419,6 +427,17 @@ manifest and chosen per site. Full guide: [Release flags](../features/release-fl
 The manifest endpoints refuse API keys. A gated route answers `404 NOT_FOUND`
 while its flag is off, like an unknown route.
 
+### Feature discovery
+
+Which additional features a deployment provides for the active site, so a
+client can leave out UI for modules that are not installed. Guide:
+[Platform extension points](../architecture/platform-extension-points.md#feature-gate).
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/system/features` | member | `{ data: { features: string[] } }` — feature names, sorted, without duplicates. Always `{ "features": [] }` unless the deployment registers a feature gate. `Cache-Control: private, no-store` |
+
+The list describes additions only. No built-in endpoint is switched by it.
 
 ### In-app upgrade
 

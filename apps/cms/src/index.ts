@@ -25,11 +25,19 @@ import { withAdminChangeAudit } from './middleware/admin-change-audit';
 import { mountImpersonationGuard } from './middleware/impersonation-guard';
 import { withControlPlaneAccessGuard } from './middleware/control-plane-access-guard';
 import { withFileUploadPolicy } from './middleware/file-upload-policy';
-import { apiSurface, withEntitlement } from './middleware/entitlement';
+import { apiSurface, withEntitlement, withEntitlementWarnings } from './middleware/entitlement';
 import { withUsage } from './middleware/usage';
 import { withSecurityHeaders } from './middleware/security-headers';
 import { withTenant } from './middleware/tenant';
 import { withTenantExists } from './middleware/tenant-exists';
+import {
+  hostSiteId,
+  pathParamSiteId,
+  readOrWriteByMethod,
+  withDeliveryTenantState,
+  withPublicTenantState,
+  withTenantState,
+} from './middleware/tenant-state';
 import { withTracing } from './middleware/tracing';
 import { activityRouter } from './routes/activity';
 import { accessRouter } from './routes/access';
@@ -108,6 +116,7 @@ import { domainsRouter } from './routes/domains';
 import { hostedAuthRouter } from './routes/hosted-auth';
 import { siteRouter } from './routes/site';
 import { systemRouter } from './routes/system';
+import { systemFeaturesRouter } from './routes/system-features';
 import { shareAdminRouter, sharePublicRouter } from './routes/shares';
 import { previewAdminRouter } from './routes/preview';
 import { previewDeliveryRouter } from './routes/preview-delivery';
@@ -305,6 +314,9 @@ app.route('/api/v1/deployments/webhook', deploymentsWebhookRouter);
 // (`/oauth/:provider/callback`, `/webhook/:provider/:siteId/:integrationId`)
 // win; all other `/integrations/git/*` paths fall through to the authenticated
 // `gitRouter` below.
+// Tenant state: a signed push syncs content into the site (`write`). The OAuth
+// callback carries no site in its path and stays ungated (documented).
+app.use('/api/v1/integrations/git/webhook/:provider/:siteId/*', withPublicTenantState(pathParamSiteId('siteId'), 'write'));
 app.route('/api/v1/integrations/git', gitPublicRouter);
 
 // Video pipeline public surface (#871). PUBLIC on purpose: the provider signs
@@ -322,6 +334,11 @@ app.route('/api/v1/video', videoPublicRouter);
 // limiter runs before the integration is loaded or its secret decrypted.
 app.use('/api/v1/chat-agent/slack/*', withDb(), withChatAgentRateLimit());
 app.use('/api/v1/chat-agent/webhook/*', withDb(), withChatAgentRateLimit());
+// Tenant state (platform extension point): a chat turn or an approval decision
+// changes the site, so it is a `write` surface — refused while read_only, and a
+// suspended site reads as unknown. A pass-through with no guard registered.
+app.use('/api/v1/chat-agent/slack/:siteId/*', withPublicTenantState(pathParamSiteId('siteId'), 'write'));
+app.use('/api/v1/chat-agent/webhook/:siteId/*', withPublicTenantState(pathParamSiteId('siteId'), 'write'));
 app.route('/api/v1/chat-agent', chatAgentPublicRouter);
 
 // Authenticated + tenant-scoped surface.
@@ -330,17 +347,27 @@ const api = new Hono<AppEnv>();
 // counters) and before `withAuth` (a blocked /api/v1/ai/* request costs no JWT
 // or API-key work, no quota reservation, no provider call and no audit write).
 // It is a no-op outside /api/v1/ai.
+// `withTenantState` (platform extension point) sits directly after
+// `withSiteMembership`: only a real site is put to the guard, the caller is
+// known — so the mode and its reasonCode are told to members only, and a
+// suspended site reads as unknown to anyone else — and a request its mode
+// refuses costs no rate limit counter and no audit row. A pass-through unless a
+// deployment entry registered a guard (see platform/registry.ts).
 // RFC 9728 discovery challenge on MCP 401s (#346). Registered BEFORE the
 // authenticated chain so it wraps the 401s `withAuth` itself returns.
 api.use('/mcp', withMcpAuthChallenge());
 api.use('/mcp/*', withMcpAuthChallenge());
-api.use('*', withTenant(), withDb(), withTenantExists(), withAiIpRateLimit(), withAuth(), withSiteMembership(), withRateLimit(), requireSetupComplete(), withStudioAccess(), withControlPlaneAccessGuard(), withFileUploadPolicy(), withRls());
+api.use('*', withTenant(), withDb(), withTenantExists(), withAiIpRateLimit(), withAuth(), withSiteMembership(), withTenantState(), withRateLimit(), requireSetupComplete(), withStudioAccess(), withControlPlaneAccessGuard(), withFileUploadPolicy(), withRls());
 // Platform extension point: per-request entitlement check. A pass-through
 // unless a deployment entry registered a resolver (see platform/registry.ts).
 // Its own mount, after the guard chain: the principal is known, a request the
 // guards reject is never put to the resolver, and the chain line above stays
 // exactly as the security-guards wiring test pins it.
 api.use('*', withEntitlement({ dimension: ENTITLEMENT_DIMENSIONS.apiRequests, surface: apiSurface }));
+// Soft-limit warnings of count dimensions (sites, seats, hostnames, storage,
+// agent runs) checked by the handlers below (#1113). A pass-through with no
+// resolver registered.
+api.use('*', withEntitlementWarnings());
 // Admin-plane change audit (#988): one `admin_change` audit row per successful
 // mutation under an admin prefix (extensions, pages, flows, webhooks, settings,
 // schema, access, users, domains, keys, …). After the guard chain, so denied
@@ -549,6 +576,12 @@ api.route('/mcp', mcpRouter);
 // signature on the manifest itself.
 api.route('/release-flags', releaseFlagsRouter);
 
+// Feature discovery (platform extension point): which additional features a
+// deployment provides for the current site, so a client can leave out UI for
+// modules that are not installed. Empty unless a deployment entry registered a
+// feature gate. `/api/v1/system/version` stays on the public `systemRouter`
+// mounted above; `/features` does not match it and reaches this chain.
+api.route('/system', systemFeaturesRouter);
 // In-app upgrade (#898). Control-plane, and every route is further limited to
 // the bootstrap admin as a person (never an API key): the request asks the
 // operator's deploy hook to replace the code for every site.
@@ -625,6 +658,11 @@ app.route('/api/v1/hosted-auth', hostedAuthRouter);
 // handlers first makes them win for their disjoint paths (same mechanism as
 // the shares/email mounts above).
 app.use('/api/v1/deliver/*', withDb(), withDeliverRateLimit());
+// Platform extension point: tenant state. After `withDb` (it reads the site)
+// and the limiter, before anything is counted or served for the site. A
+// pass-through unless a guard is registered; with one, a suspended site
+// answers exactly like an unknown one.
+app.use('/api/v1/deliver/*', withDeliveryTenantState(deliverPathSiteId));
 // Platform extension point, after the limiter: pass-through unless a resolver
 // is registered. Separate mount for the same reason as the one below.
 app.use('/api/v1/deliver/*', withEntitlement({
@@ -647,14 +685,20 @@ app.route('/api/v1/deliver', deliverRouter);
 // Middleware is scoped to the beacon leaf so the authenticated
 // `/api/v1/pageviews/stats` (mounted on `api` below) doesn't run it twice.
 app.use('/api/v1/pageviews/:site_id/hit', withDb(), withRateLimit());
+// Tenant state: beacons record visits to pages that are being served (`read`).
+app.use('/api/v1/pageviews/:site_id/hit', withPublicTenantState(pathParamSiteId('site_id'), 'read'));
 app.route('/api/v1/pageviews', pageviewsPublicRouter);
 
 // Commerce provider webhooks (#764) — signed, unauthenticated, site in the URL.
 app.use('/api/v1/commerce-webhooks/:site_id/:provider', withDb(), withRateLimit());
+// Tenant state: a commerce webhook syncs catalogue data into the site (`write`).
+app.use('/api/v1/commerce-webhooks/:site_id/:provider', withPublicTenantState(pathParamSiteId('site_id'), 'write'));
 app.route('/api/v1/commerce-webhooks', commerceWebhookRouter);
 // Public experiment beacon (#763) — exposures / conversions, same shape and
 // guards as the pageview beacon (site in the URL, unauthenticated).
 app.use('/api/v1/experiment-events/:site_id', withDb(), withRateLimit());
+// Tenant state: experiment exposure beacons (`read`, like pageviews).
+app.use('/api/v1/experiment-events/:site_id', withPublicTenantState(pathParamSiteId('site_id'), 'read'));
 app.route('/api/v1/experiment-events', experimentEventsPublicRouter);
 
 // RFC 9728 Protected Resource Metadata for the MCP endpoint (#346). Public
@@ -665,8 +709,15 @@ app.route('/api/v1/experiment-events', experimentEventsPublicRouter);
 // whose HTTP Signature verifies against the signing actor's key.
 app.use('/.well-known/webfinger', withTenant(), withDb(), withTenantExists());
 app.use('/.well-known/webfinger/*', withTenant(), withDb(), withTenantExists());
+// Tenant state: WebFinger only describes the site's actor (`read`); a
+// suspended site reads as unknown. A pass-through with no guard registered.
+app.use('/.well-known/webfinger', withPublicTenantState(hostSiteId, 'read'));
+app.use('/.well-known/webfinger/*', withPublicTenantState(hostSiteId, 'read'));
 app.route('/.well-known/webfinger', webfingerRouter);
 app.use('/api/ap/*', withTenant(), withDb(), withTenantExists());
+// Tenant state: actor, outbox and followers are read with GET (`read`); the
+// inbox takes POST and changes the site's followers (`write`).
+app.use('/api/ap/*', withPublicTenantState(hostSiteId, readOrWriteByMethod));
 app.route('/api/ap', activityPubPublicRouter);
 app.use('/.well-known/oauth-protected-resource', withTenant(), withDb(), withTenantExists());
 app.use('/.well-known/oauth-protected-resource/*', withTenant(), withDb(), withTenantExists());

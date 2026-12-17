@@ -8,6 +8,9 @@ import {
 import { and, eq } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../env';
+import { ENTITLEMENT_DIMENSIONS } from '@lumibase/contracts/platform';
+import { quotaGateFor } from '../platform/quota';
+import { countHostnames } from '../platform/quota-usage';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import {
   CloudflareSaaSClient,
@@ -109,66 +112,80 @@ domainsRouter.post('/', async (c) => {
     );
   }
 
-  // Build the insert. Free subdomains are live immediately; custom domains
-  // either provision via Cloudflare or fall back to manual DNS instructions.
-  let status: DomainRow['status'] = 'active';
-  let sslStatus: string | null = null;
-  let cfHostnameId: string | null = null;
-  let records: DomainVerificationRecord[] = [];
-  let statusReason: string | null = null;
+  const taken = () =>
+    c.json({ errors: [{ code: 'DOMAIN_TAKEN', message: 'That domain is already in use.' }] }, 409);
 
-  if (input.kind === 'custom') {
-    const cfg = cloudflareSaaSConfig(c.env);
-    if (cfg) {
-      try {
-        const state = await new CloudflareSaaSClient(cfg).createCustomHostname(hostname);
-        cfHostnameId = state.cfHostnameId;
-        sslStatus = state.sslStatus;
-        records = state.records;
-        status = isHostnameLive(state) ? 'active' : 'verifying';
-      } catch (err) {
-        status = 'failed';
-        statusReason = err instanceof Error ? err.message : 'Cloudflare provisioning failed.';
+  // Count dimension (#1113): with an entitlement resolver registered, the
+  // organization's hostnames are counted and the resolver asked under a lock
+  // held until this insert commits — before Cloudflare is asked for anything.
+  // Without one, `admit` only runs the creation on the request's handle.
+  const created = await quotaGateFor(c, 'rest').admit(
+    { dimension: ENTITLEMENT_DIMENSIONS.hostnames, siteId, count: countHostnames },
+    async (tx): Promise<DomainRow | Response> => {
+      const insertDb = tx ?? db;
+      // Build the insert. Free subdomains are live immediately; custom domains
+      // either provision via Cloudflare or fall back to manual DNS instructions.
+      let status: DomainRow['status'] = 'active';
+      let sslStatus: string | null = null;
+      let cfHostnameId: string | null = null;
+      let records: DomainVerificationRecord[] = [];
+      let statusReason: string | null = null;
+
+      if (input.kind === 'custom') {
+        const cfg = cloudflareSaaSConfig(c.env);
+        if (cfg) {
+          try {
+            const state = await new CloudflareSaaSClient(cfg).createCustomHostname(hostname);
+            cfHostnameId = state.cfHostnameId;
+            sslStatus = state.sslStatus;
+            records = state.records;
+            status = isHostnameLive(state) ? 'active' : 'verifying';
+          } catch (err) {
+            status = 'failed';
+            statusReason = err instanceof Error ? err.message : 'Cloudflare provisioning failed.';
+          }
+        } else {
+          // Self-hosted: hand the operator manual DNS instructions.
+          status = 'pending_dns';
+          records = [
+            {
+              type: 'CNAME',
+              name: hostname,
+              value: c.env.LUMIBASE_SAAS_FALLBACK ?? `cname.${freeSuffix(c)}`,
+              purpose: 'Point your domain at this LumiBase instance.',
+            },
+          ];
+        }
       }
-    } else {
-      // Self-hosted: hand the operator manual DNS instructions.
-      status = 'pending_dns';
-      records = [
-        {
-          type: 'CNAME',
-          name: hostname,
-          value: c.env.LUMIBASE_SAAS_FALLBACK ?? `cname.${freeSuffix(c)}`,
-          purpose: 'Point your domain at this LumiBase instance.',
-        },
-      ];
-    }
-  }
 
-  let row: DomainRow | undefined;
-  try {
-    row = await insertSiteDomain(db, {
-      siteId,
-      hostname,
-      kind: input.kind,
-      status,
-      statusReason,
-      sslStatus,
-      cfHostnameId,
-      verification: { records },
-      verifiedAt: status === 'active' ? new Date() : null,
-    });
-  } catch (err) {
-    if (isUniqueViolation(err)) {
-      return c.json(
-        { errors: [{ code: 'DOMAIN_TAKEN', message: 'That domain is already in use.' }] },
-        409,
-      );
-    }
-    throw err;
-  }
-  if (!row) {
-    return c.json({ errors: [{ code: 'INTERNAL', message: 'Insert failed.' }] }, 500);
-  }
+      let row: DomainRow | undefined;
+      try {
+        // Inside the quota transaction a unique violation would abort it, so a
+        // taken hostname is detected with ON CONFLICT instead (same 409).
+        row = await insertSiteDomain(insertDb, {
+          siteId,
+          hostname,
+          kind: input.kind,
+          status,
+          statusReason,
+          sslStatus,
+          cfHostnameId,
+          verification: { records },
+          verifiedAt: status === 'active' ? new Date() : null,
+        }, { ignoreConflict: Boolean(tx) });
+        if (tx && !row) return taken();
+      } catch (err) {
+        if (isUniqueViolation(err)) return taken();
+        throw err;
+      }
+      if (!row) {
+        return c.json({ errors: [{ code: 'INTERNAL', message: 'Insert failed.' }] }, 500);
+      }
+      return row;
+    },
+  );
+  if (created instanceof Response) return created;
+  const row = created;
 
   if (row.status === 'active' && cache) {
     await putHostMapping(cache, row.hostname, siteId);

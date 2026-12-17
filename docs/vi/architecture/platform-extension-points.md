@@ -1,14 +1,14 @@
 ---
-version: 23
-lastUpdated: 2026-12-17T11:07:44.788Z
+version: 12
+lastUpdated: 2026-12-17T13:11:57.903Z
 sourceLang: en
 translatedFrom: en
-sourceHash: feaac354ae2cd2f6
+sourceHash: d37c2c464db97a24
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T11:07:44.788Z
-codeVerifiedHash: feaac354ae2cd2f6
-codeVerifiedClaims: 138
+codeVerified: 2026-12-17T13:11:57.903Z
+codeVerifiedHash: d37c2c464db97a24
+codeVerifiedClaims: 194
 ---
 
 # Điểm mở rộng nền tảng
@@ -25,7 +25,8 @@ Ba tính chất đúng với mọi seam:
   chuẩn chạy y hệt như trước khi có seam.
 - **CMS không bao giờ bị khoá tính năng.** Không tính năng có sẵn nào phụ thuộc
   vào việc một seam trả về câu trả lời cụ thể. Với cài đặt mặc định, mọi giới hạn
-  đều là không giới hạn.
+  đều là không giới hạn, mọi site đều `active` và không tính năng bổ sung nào
+  được liệt kê.
 - **Cài đặt lỗi không bao giờ làm hỏng request.** Nếu một cài đặt ném lỗi, CMS ghi
   log và tiếp tục như thể cài đặt mặc định đã trả lời.
   [Auth hook](#auth-hook) là một ngoại lệ: mỗi hook tự khai báo lỗi của nó dẫn
@@ -34,7 +35,8 @@ Ba tính chất đúng với mọi seam:
 
 Trang này trình bày registry, các entry point ghép được, phép tra cứu
 site → organization có cache, entitlement resolver, usage emitter, nguồn
-external-action tool, các auth hook, database resolver, và identity service.
+external-action tool, tenant state guard, feature gate, các auth hook,
+database resolver, và identity service.
 
 ## Vị trí các thành phần
 
@@ -49,6 +51,13 @@ external-action tool, các auth hook, database resolver, và identity service.
 | Usage scope và `recordUsage()` | `apps/cms/src/platform/usage.ts` |
 | Middleware usage | `apps/cms/src/middleware/usage.ts` |
 | Tra cứu site → organization | `apps/cms/src/services/domains/site-organization-cache.ts` |
+| Hợp đồng tenant state | `packages/contracts/src/platform/tenant-state.ts` |
+| Quy tắc tenant state, helper theo request và gate cho việc nền | `apps/cms/src/platform/tenant-state.ts` |
+| Middleware tenant state | `apps/cms/src/middleware/tenant-state.ts` |
+| Hợp đồng feature gate | `packages/contracts/src/platform/features.ts` |
+| Helper feature gate | `apps/cms/src/platform/features.ts` |
+| Endpoint feature discovery | `apps/cms/src/routes/system-features.ts` |
+| Feature slot của Studio | `apps/studio/src/lib/feature-slots.tsx` |
 | Hợp đồng auth hook và kiểu sự kiện | `packages/contracts/src/platform/auth-hooks.ts` |
 | Bộ chạy auth hook | `apps/cms/src/services/auth/auth-hooks.ts` |
 | Hợp đồng database resolver | `packages/contracts/src/platform/database.ts` |
@@ -218,9 +227,87 @@ một lần cho mỗi request và giữ trên context. Để hỏi về một h�
 Chưa route có sẵn nào tham khảo snapshot. Các helper tồn tại để công việc về sau
 làm được điều đó mà không phải đổi hợp đồng.
 
+### Dimension đếm
+
+Năm dimension đếm những gì một organization đang giữ, thay vì những gì nó gửi
+request. CMS hỏi `authorize` cho chúng ở tầng service, ngay trước thao tác ghi sẽ
+tiêu thụ chúng, qua `apps/cms/src/platform/quota.ts`:
+
+| Dimension | `amount` | `current` (CMS tự đếm) | Hỏi trước |
+|---|---|---|---|
+| `sites` | 1 | số site của organization | `POST /api/v1/orgs/:orgId/sites`; MCP của organization `org:create_site` (lúc gửi yêu cầu và lúc thực thi sau khi được duyệt); chuyển một site, hỏi organization đích (`POST /api/v1/orgs/:orgId/sites/:siteId/transfer` và `org:transfer_site` sau khi được duyệt) |
+| `seats` | 1 | số thành viên của organization | `POST /api/v1/orgs/:orgId/members` khi thêm thành viên mới (đổi vai trò thì không hỏi); MCP của organization `org:invite_org_member` (lúc gửi yêu cầu và lúc thực thi sau khi được duyệt) |
+| `hostnames` | 1 | số hostname của các site trong organization, mọi trạng thái | `POST /api/v1/domains`, trước khi hỏi Cloudflare bất cứ điều gì |
+| `storage.bytes` | số byte của lượt upload, hoặc phần tăng thêm của một lần thay nội dung | số byte file đã lưu cộng độ dài khai báo của các upload đang dở | `POST /api/v1/files/tus` (tạo phiên), `POST /api/v1/files` (đăng ký một upload presigned; `filesize` phải là số nguyên không âm), và `PUT /api/v1/files/:id/content` hoặc `POST /api/v1/files/:id/versions/:versionId/restore` khi byte mới lớn hơn file |
+| `agent.runs` | 1 | số run chưa kết thúc (`queued`, `running`, `awaiting_approval`, `waiting_user`) | mọi run mới: `POST /api/v1/agent/goals` với `execution: "async"`, `POST /api/v1/agent/generate-app`, các route AI và mọi lần gọi tool MCP của site |
+
+GraphQL không có lối nào tạo ra các tài nguyên này, nên ở đó không có gì để hỏi.
+`ENTITLEMENT_DIMENSIONS` đặt tên các khoá và `COUNT_DIMENSIONS` liệt kê chúng.
+
+Khi có resolver được đăng ký, mỗi lần kiểm tra chạy trên một transaction của
+kết nối system thuộc database phục vụ site (database mặc định ở tầng
+organization, hoặc khi không có database resolver): một advisory lock theo phạm vi transaction cho organization và
+dimension, phép đếm, `authorize` kèm `current`, rồi chính thao tác ghi. Hai lần
+tạo đồng thời ở mức `limit - 1` bị lock xếp hàng, nên lần thứ hai đếm cả lần thứ
+nhất và bị từ chối. Bên đang chờ không giữ kết nối thứ hai, nên một pool nhỏ
+không thể deadlock vì nó. `authorize` được hỏi trong lúc giữ lock, nên một câu
+trả lời lâu hơn 3 giây (`QUOTA_AUTHORIZE_TIMEOUT_MS`) bị bỏ qua, được ghi log, và
+thao tác ghi tiếp tục — cùng kiểu fail-open như một resolver ném lỗi. Site không
+thuộc organization nào được đếm riêng.
+
+`authorize` phải trả lời câu hỏi mà không tự đếm gì: CMS có thể hỏi nhiều lần cho
+một hành động (một yêu cầu MCP của organization được hỏi lúc gửi và lại được hỏi
+lúc được duyệt). Mức tiêu thụ vẫn được báo qua usage emitter như trước.
+
+Khi không có resolver nào được đăng ký, không phần nào ở trên chạy: không tra cứu,
+không lock, không đếm, không transaction. Thao tác ghi chạy trên handle của chính
+request y như trước; `quota-dimensions.db.integration.test.ts` ghi lại các câu
+lệnh để chứng minh điều đó.
+
+Từ chối là HTTP `403` (dimension theo request vẫn là `429`), với `current` và
+`upgradeUrl` tuỳ chọn của resolver được thêm vào body dùng chung:
+
+```json
+{
+  "errors": [
+    {
+      "code": "LIMIT_EXCEEDED",
+      "dimension": "sites",
+      "limit": 3,
+      "retryable": false,
+      "current": 3,
+      "upgradeUrl": "https://billing.example.com/upgrade"
+    }
+  ]
+}
+```
+
+`current` là con số của chính resolver khi nó trả về, nếu không thì là số CMS
+đếm. Không có gì được ghi sau một lần từ chối: không site, không thành viên (kể
+cả tài khoản được mời), không hostname, không phiên upload hay dòng file, không
+goal và không run. Trên MCP, kết quả tool là `isError: true` với
+`code: "LIMIT_EXCEEDED"` và cùng mảng `errors` trong `structuredContent`; một
+approval bị từ chối lúc thực thi vẫn ở trạng thái `pending`.
+
+Một quyết định cho phép có thể kèm `warning` — giới hạn mềm, ở ngưỡng do resolver
+chọn. CMS không bao giờ từ chối vì nó và chuyển tiếp nó trong response header
+`X-Lumi-Entitlement-Warning`, mỗi cảnh báo một mục:
+
+```
+X-Lumi-Entitlement-Warning: sites; code=LIMIT_APPROACHING; limit=5; current=4
+```
+
+Code và dimension nằm ngoài `[A-Za-z0-9_.:-]{1,64}` bị bỏ đi.
+
+Khi một database resolver đưa các site của cùng một organization sang nhiều
+database, phép đếm chỉ thấy các site của database nó chạy trên đó; deployment
+như vậy đo các dimension này từ usage event. Retry một run và các run do goal
+dispatch khởi chạy nền chưa hỏi (B259).
+
 ### Định dạng từ chối
 
-Khi `authorize` trả về `allowed: false`, middleware trả lời HTTP 429:
+Khi `authorize` trả về `allowed: false` cho một dimension theo request,
+middleware trả lời HTTP 429 (dimension đếm trả lời 403, ở trên):
 
 ```json
 {
@@ -420,6 +507,362 @@ Nó khác các seam còn lại ở hai điểm, đều có chủ ý:
 Mặc định: không có tool nào. Định dạng bản khai, quy tắc quyết định và policy
 trước khi thực thi (tuỳ chọn) được mô tả ở
 [External-action tools](../features/external-action-tools.md).
+
+## Tenant state guard
+
+Seam `tenantState` đưa một site vào một chế độ vận hành mà không xoá site và
+không phải chặn nó ở phía trước CMS — để bảo trì, di trú dữ liệu hoặc xử lý lạm
+dụng.
+
+```ts
+interface TenantStateGuard<TRuntime> {
+  getState(ctx: SeamContext<TRuntime>, tenant: TenantRef):
+    Promise<{ mode: 'active' | 'read_only' | 'suspended'; reasonCode?: string }>;
+}
+```
+
+Guard chỉ gọi tên chế độ. Mỗi chế độ có nghĩa gì là do CMS quyết định, trong
+`apps/cms/src/platform/tenant-state.ts`, nên mọi bề mặt áp cùng một quy tắc.
+Guard muốn hạn chế cả một organization thì trả cùng một chế độ cho mọi site có
+`tenant.organizationId` trùng, và cho tham chiếu chỉ có organization
+`{ siteId: null, organizationId }` mà CMS hỏi trên mặt phẳng organization
+(`/api/v1/orgs/:orgId/*` và MCP của organization).
+
+### Mặc định
+
+`defaultTenantStateGuard` luôn trả `{ mode: 'active' }` từ một giá trị dùng
+chung đã có sẵn kết quả. Các điểm gọi kiểm tra `isPlatformSeamRegistered('tenantState')`
+trước, nên một bản build chuẩn không hỏi gì và không tra cứu gì.
+
+### Mỗi chế độ làm gì
+
+| Bề mặt | `active` | `read_only` | `suspended` |
+|---|---|---|---|
+| API có xác thực (REST, GraphQL, MCP), `GET` / `HEAD` / `OPTIONS` | phục vụ | phục vụ | `403 TENANT_SUSPENDED` |
+| API có xác thực, mọi method khác | phục vụ | `403 TENANT_READ_ONLY` | `403 TENANT_SUSPENDED` |
+| `/api/v1/auth/*` | phục vụ | phục vụ | phục vụ |
+| `POST /api/v1/auth/register`, `POST /api/v1/auth/site-invite` (thêm một người vào site) | phục vụ | `403 TENANT_READ_ONLY` | `403 TENANT_SUSPENDED` |
+| `/api/v1/me/data-export` | phục vụ | phục vụ | phục vụ |
+| `/api/v1/me/*`, mọi method | phục vụ | phục vụ | `403 TENANT_SUSPENDED` |
+| `POST /api/v1/realtime/ticket`, `POST /api/v1/realtime/audience-ticket` | phục vụ | phục vụ | `403 TENANT_SUSPENDED` |
+| Upload byte có chữ ký, `PUT /api/v1/files/upload/:key` | phục vụ | `403 TENANT_READ_ONLY` | `403 TENANT_SUSPENDED` |
+| Mặt phẳng organization, `/api/v1/orgs/:orgId/*` và MCP của organization, `GET` / `HEAD` / `OPTIONS` | phục vụ | phục vụ | `403 TENANT_SUSPENDED` |
+| Mặt phẳng organization, mọi method khác | phục vụ | `403 TENANT_READ_ONLY` | `403 TENANT_SUSPENDED` |
+| Bề mặt công khai loại `read`: delivery `/api/v1/deliver/*`, link chia sẻ `/api/v1/shares/:token`, nguồn video `/api/v1/video/source/:token`, beacon pageview và experiment, WebFinger `/.well-known/webfinger`, ActivityPub `GET /api/ap/*` | phục vụ | phục vụ | `404 TENANT_NOT_FOUND` |
+| Bề mặt công khai loại `maintain`: webhook trạng thái deployment `/api/v1/deployments/webhook/*`, webhook video `/api/v1/video/webhook/:provider` | phục vụ | phục vụ | `404 TENANT_NOT_FOUND` |
+| Bề mặt công khai loại `write`: chat agent `/api/v1/chat-agent/slack/*` và `/api/v1/chat-agent/webhook/*`, webhook git `/api/v1/integrations/git/webhook/*`, webhook commerce `/api/v1/commerce-webhooks/*`, inbox ActivityPub `POST /api/ap/*` | phục vụ | `403 TENANT_READ_ONLY` | `404 TENANT_NOT_FOUND` |
+| Việc nền có ghi | chạy | bỏ qua | bỏ qua |
+| Việc nền duy trì trạng thái dẫn xuất | chạy | chạy | bỏ qua |
+| Socket realtime đã mở | mở | mở | mở |
+
+Không bị chặn, ở mọi chế độ: huỷ đăng ký email (`/api/v1/email/unsubscribe`,
+phải luôn hoạt động cho người nhận), link trong mail gửi member
+(`/api/v1/portal/email/*`: huỷ đăng ký một cú nhấp vì cùng lý do, và theo dõi
+mở/nhấp chỉ ghi nhận mail đã gửi), trang auth hosted (`/api/v1/hosted-auth/*`:
+các trang mà script gọi `/api/v1/auth/*`, vốn được phục vụ ở mọi chế độ), khoá
+công khai của token phiên (`/.well-known/jwks.json`, cấp instance, không có
+site), instance plane (`/api/v1/instance`: credential của instance tạo
+organization và site đầu tiên, nên chưa có site nào để hỏi trạng thái), OAuth
+callback của git (không mang site
+trong đường dẫn và chỉ hoàn tất một kết nối mà API có xác thực đã bắt đầu),
+SCIM (`/scim/v2`), setup, khôi phục (`/api/v1/admin/security` trước khi đăng
+nhập), health, metrics, `/api/v1/system`, `/api/v1/ops`, `/api/v1/utils` và
+`/.well-known/oauth-protected-resource`. Những bề mặt này phục vụ instance hoặc
+một identity provider chứ không phải nội dung của một site.
+`apps/cms/src/__tests__/platform-seams.wiring.test.ts` ghim danh sách này: một
+mount công khai mới làm test thất bại cho đến khi nó được chặn hoặc được liệt kê
+ở đây.
+
+Đình chỉ một site không xoá cache nào. Edge cache delivery của chính CMS được
+đọc bên trong các route delivery, sau bước kiểm tra, nên CMS không bao giờ phục vụ
+một site bị đình chỉ từ đó. Một cache dùng chung đứng trước CMS thì khác:
+response delivery cache được mang `s-maxage` và một `Cache-Tag` bắt đầu bằng
+`deliver:<siteId>`, và cache đó tiếp tục trả lời từ những gì nó giữ cho tới khi
+hết hạn. Deployment nào đình chỉ một site và cần chặn các trang của nó ngay lập
+tức thì purge tag đó ở CDN của mình.
+
+Socket realtime được kiểm tra khi cấp ticket, không phải trong lúc đang mở: trên
+cả hai runtime, một socket mở trước khi site bị đình chỉ vẫn mở cho tới khi nó
+ngắt kết nối. WebSocket server của Docker hoàn toàn không đi qua chuỗi request.
+Guard cần cắt các phiên đang chạy thì phải tự đóng chúng.
+
+Quy tắc trên API có xác thực là HTTP method, ở mọi bề mặt. GraphQL và MCP không
+có ngoại lệ: một query GraphQL gửi bằng `GET` vẫn được phục vụ khi `read_only`,
+còn mọi `POST` tới `/api/v1/graphql` hoặc `/api/v1/mcp` đều bị từ chối, vì chỉ
+body mới phân biệt được đọc với ghi và phép kiểm tra chạy trước khi body được
+đọc.
+
+### Nơi CMS gọi guard
+
+| Điểm gọi | Middleware hoặc helper | Thời điểm |
+|---|---|---|
+| Chuỗi có xác thực | `withTenantState()` | Ngay sau `withSiteMembership()`, trước `withRateLimit()` |
+| Mặt phẳng organization | `organizationTenantStateRefusal(c)` | Trong `withOrganizationAccessGuard`, sau khi organization đã được xác minh; với MCP của organization, trong `withTenantState()` |
+| Tool MCP của organization (`org:*`) gọi trong một request của site | `organizationToolTenantRefusal(c, organizationId)` | Trong route MCP, sau khi vai trò của người gọi trong organization mà tool nêu tên đã được xác minh: chuỗi middleware chỉ hỏi về site, mà site đó có thể thuộc một organization khác |
+| Delivery công khai | `withDeliveryTenantState(deliverPathSiteId)` | Sau `withDb()` và rate limiter của delivery |
+| Các bề mặt công khai khác có site trong đường dẫn | `withPublicTenantState(resolveSiteId, kind)` | Sau `withDb()` và rate limiter của bề mặt, trước router của nó |
+| Route công khai chỉ biết site trong handler | `publicSiteServed(c, siteId, kind)`, `signedUploadTenantRefusal(c, siteId)` | Link chia sẻ, các route video và upload byte có chữ ký, khi token hoặc payload có chữ ký đã chỉ ra site |
+| Queue consumer và sweep theo lịch | `siteWorkGate({ runtime, db })` | Trước khi làm việc cho một site |
+
+Các middleware và helper nằm ở `apps/cms/src/middleware/tenant-state.ts`. Trên
+chuỗi có xác thực, guard được hỏi một lần mỗi request và câu trả lời được giữ
+trên context; handler đọc nó bằng `tenantStateFor(c)`. Chỉ site có tồn tại mới
+được đưa tới guard. Request không mang site nào thì đi qua, trừ khi nó nằm trên
+mặt phẳng organization.
+
+Phép kiểm tra chạy sau `withAuth()` và `withSiteMembership()`, nên chế độ chỉ
+được cho biết với người gọi mà site được phép giải thích: một thành viên, hoặc
+một API key gắn với site. Thành viên bị từ chối nhận `403` kèm `reasonCode` của
+guard. Người gọi chưa được xác lập — ẩn danh, hoặc trên một đường dẫn tự xác
+thực bên trong router của nó — nhận site bị đình chỉ dưới dạng
+`404 TENANT_NOT_FOUND`, y hệt một site không tồn tại, và nhận lời từ chối
+`read_only` không kèm `reasonCode`. Người gọi có credential sai hoặc của site
+khác được `withAuth()` hoặc `withSiteMembership()` trả lời giống nhau ở mọi chế
+độ. Request bị từ chối vẫn không tốn bộ đếm rate limit và không ghi dòng audit
+nào.
+
+### Định dạng từ chối
+
+```json
+{
+  "errors": [
+    {
+      "code": "TENANT_READ_ONLY",
+      "message": "This site is read-only; changes are not accepted.",
+      "reasonCode": "maintenance"
+    }
+  ]
+}
+```
+
+`code` là `TENANT_READ_ONLY` hoặc `TENANT_SUSPENDED`. `reasonCode` chỉ xuất hiện
+khi guard cung cấp một giá trị gồm chữ cái, chữ số, `_`, `.`, `:` và `-`, dài
+tối đa 64 ký tự; mọi giá trị khác bị bỏ. Dựng body bằng
+`tenantStateDenialBody()` từ `@lumibase/contracts/platform`.
+
+### Bề mặt công khai
+
+Một site bị đình chỉ không được phép phân biệt được với một site không tồn tại.
+Vì vậy khi có guard được đăng ký, `withDeliveryTenantState` và
+`withPublicTenantState` tự trả lời cả hai trường hợp, bằng cùng một câu lệnh:
+
+```json
+{ "errors": [{ "code": "TENANT_NOT_FOUND", "message": "Unknown site." }] }
+```
+
+Status `404`, cùng header, không có `reasonCode`. Route handler không chạy cho
+trường hợp nào, và guard không bao giờ bị hỏi về một site không tồn tại. Id site
+sai dạng được để lại cho route. Khi không có guard nào được đăng ký, middleware
+chỉ cho đi qua và mỗi route delivery trả lời site không tồn tại như trước giờ.
+
+Mỗi bề mặt công khai được phân loại theo việc nó làm cho site trong đường dẫn:
+
+| Loại | Ý nghĩa | `read_only` |
+|---|---|---|
+| `read` | Phục vụ nội dung của site hoặc ghi nhận một lượt truy cập | phục vụ |
+| `maintain` | Callback gửi về cho một việc mà site đã bắt đầu | phục vụ |
+| `write` | Đổi nội dung của site hoặc hành động thay mặt site | `403 TENANT_READ_ONLY`, không kèm `reasonCode` |
+
+Người gọi một bề mặt công khai không được xác thực, nên không bao giờ nhận
+`reasonCode` của guard. Link chia sẻ của site bị đình chỉ được trả lời như một
+token không tồn tại (`404 NOT_FOUND`, "Share link not found."), và nguồn video
+như mọi nguồn không khả dụng khác.
+
+### Việc nền
+
+`serve.ts` dựng một gate cho mỗi process; Worker dựng một gate cho mỗi lô queue
+(`openWorkerQueueResources`) và một cho mỗi lần gọi `scheduled`, bọc trong
+`memoisedSiteWorkGate()` để mỗi site chỉ bị hỏi một lần cho mỗi loại việc trong
+lô hoặc lần gọi đó. Gate theo process không được memoise, nên nó thấy được thay
+đổi chế độ. Khi không có guard nào được đăng ký, `siteWorkGate()` trả một hằng
+dùng chung cho phép mọi thứ mà không tra cứu. Việc nền thuộc một trong hai loại:
+
+| Loại | Ý nghĩa | Consumer và sweep |
+|---|---|---|
+| `write` | Tạo hoặc đổi nội dung của site, hoặc hành động thay mặt site | `agent-runs`, `flow-runs`, `flow-events`, `agent-veto-commits`; content scheduler (publish, unpublish, release, flow theo lịch), goal dispatch, retention, revision retention, tiếp tục import, tiếp tục locale generation, bản tin nội dung hằng tuần, members tick (newsletter, sequence, sending domain), ActivityPub tick (đồng bộ và gửi), tiếp tục fork của Content Environments |
+| `maintain` | Đưa trạng thái dẫn xuất về khớp với nội dung đã có | `content-indexing`, `revalidation-dispatch`, `cdc-dispatch`, `encryption-envelope-migration`; deployment poll, backend template effects |
+
+Một job trong queue không được chạy thì bị bỏ: consumer trả về bình thường, nên
+queue xác nhận job và không thử lại, và một dòng log được ghi mà không kèm body
+của job. Sweep thì chỉ để nguyên các dòng của site đang đóng, nên chúng được xử
+lý ở lượt đầu tiên sau khi site mở lại. Sweep đọc một lô có giới hạn — content
+scheduler, goal dispatch, locale generation và sweep commit veto — dùng
+`batchForOpenSites()`, hàm này đọc lại mà không lấy các site đang đóng để dòng
+của chúng không chiếm hết lô, và hỏi mỗi site một lần mỗi lượt. Members tick,
+ActivityPub tick và tick fork environment chọn dòng bên trong module của chính
+chúng, và mọi module đó đã tôn trọng `SiteScope` theo database (#1110);
+`openSiteScope()` thu hẹp scope đó về các site đang nhận việc ghi trước khi tick
+chạy (một query vào bảng site mỗi lượt, không query nào khi lượt đã liệt kê sẵn
+các site của nó), nên không query nào của chúng phải đổi.
+
+Job bị bỏ không được chạy lại khi gỡ chế độ. Sau khi mở lại một site:
+
+- dựng lại search index của site (các job `content-indexing` bị bỏ trong lúc
+  site bị đình chỉ);
+- purge edge cache của site, hoặc publish lại những gì đã đổi: các job
+  `revalidation-dispatch` bị bỏ trong lúc site bị đình chỉ không được chạy lại,
+  nên trang đã cache có thể cũ;
+- agent run và flow run bị bỏ qua sẽ thất bại: dòng của chúng ở trạng thái
+  `queued` cho tới khi sweep run bị treo cách ly chúng, và phải khởi chạy lại.
+
+Commit veto, publish theo lịch và các việc khác do sweep điều khiển tự tiếp tục.
+
+Những việc sau chạy ở mọi chế độ: trình ghi audit log, audit rotation, dọn
+refresh token, dọn review run, pageview flush, các sweep approval, run và
+question bị treo, upload expiry, orphan sweep, malware scan sweep, video
+sweep, retention của co-editing và việc dựng lại bộ lọc account-existence. Chúng
+chỉ ghi nhận, làm hết hạn hoặc cách ly những gì đã tồn tại, hoặc không hành động
+cho riêng site nào.
+
+### Xử lý lỗi
+
+Guard ném lỗi, hoặc trả về thứ không phải một state, sẽ được ghi log với
+`seam: 'tenantState'` và được coi là `active`. Guard không trả lời trong
+`TENANT_STATE_TIMEOUT_MS` (3 giây) cũng vậy, trên mọi bề mặt: request, job trong
+queue hoặc sweep tiếp tục như thể site đang `active`. Hạn chế một tenant là quyết
+định của guard, không bao giờ là hệ quả phụ của việc nó lỗi.
+
+### Viết một guard
+
+```ts
+import type { TenantStateGuard } from '@lumibase/contracts/platform';
+import type { RuntimeContext } from '@lumibase/runtime';
+
+export const myGuard: TenantStateGuard<RuntimeContext> = {
+  async getState(ctx, tenant) {
+    const mode = await ctx.runtime.cache.get(`state:${tenant.siteId}`);
+    return mode === 'read_only' || mode === 'suspended' ? { mode } : { mode: 'active' };
+  },
+};
+```
+
+`getState` chạy ở mọi request, nên hãy trả lời từ cache. Truy cập lưu trữ qua
+`ctx.runtime`, không bao giờ qua binding của Cloudflare. `tenant.organizationId`
+là `null` khi không xác định được chủ sở hữu.
+
+CMS không giữ cache trạng thái tenant của riêng mình: câu trả lời được memoise
+theo request, theo lô queue của Worker và theo lần gọi `scheduled`, không lâu
+hơn. Vì vậy một thay đổi chế độ có hiệu lực trong vòng TTL cache của chính
+guard. Đầu vào duy nhất phía CMS được cache là tra cứu site → organization, và
+nó được vô hiệu khi site đổi organization.
+
+## Feature gate
+
+Seam `features` cho phép một deployment có thêm module trên nền CMS nói rõ
+module nào tồn tại với một tenant, để Studio bỏ qua UI của module chưa được
+cài.
+
+```ts
+interface FeatureGate<TRuntime> {
+  list(ctx: SeamContext<TRuntime>, tenant: TenantRef): Promise<readonly string[]>;
+  isEnabled(ctx: SeamContext<TRuntime>, tenant: TenantRef, feature: string): Promise<boolean>;
+}
+```
+
+Tên một tính năng gồm các đoạn chữ thường gồm chữ cái, chữ số, `-` và `_`,
+ngăn cách bằng `.` hoặc `:`, dài tối đa 64 ký tự: `reports`, `reports.export`.
+`isFeatureName()` từ `@lumibase/contracts/platform` kiểm tra điều đó.
+
+### Bất biến
+
+Không hành vi có sẵn nào được phụ thuộc vào gate, bây giờ hay về sau. Mọi thứ
+nằm trong repository này đều không bị gate; gate chỉ mô tả phần bổ sung. Nơi
+duy nhất có sẵn đọc gate là endpoint discovery, nó báo danh sách và không
+quyết định gì.
+
+`apps/cms/src/__tests__/feature-gate.architecture.test.ts` bảo đảm điều này ở
+mức mã nguồn: trong CMS chỉ `apps/cms/src/platform/` và
+`apps/cms/src/routes/system-features.ts` được tham chiếu tới gate, và trong
+Studio chỉ `apps/studio/src/lib/feature-slots.tsx` cùng các outlet trong
+`apps/studio/src/components/app-shell.tsx` được tham chiếu tới danh sách tính
+năng. Một tính năng có sẵn cần bật tắt theo site thì thuộc về
+[release flags](../features/release-flags.md) hoặc quyền hạn.
+
+### Mặc định
+
+`defaultFeatureGate`: `list` trả `[]` và `isEnabled` trả `false`, từ các giá trị
+dùng chung đã có sẵn kết quả.
+
+### Endpoint discovery
+
+`GET /api/v1/system/features` trả danh sách cho site của request:
+
+```json
+{ "data": { "features": ["reports", "reports.export"] } }
+```
+
+Endpoint nằm trên chuỗi có xác thực, nên mọi thành viên đã đăng nhập hoặc API
+key của site đều đọc được; danh sách không cấp quyền gì. Response mang
+`Cache-Control: private, no-store`. Tên sai dạng bị bỏ, tên trùng bị loại, danh
+sách được sắp xếp và cắt ở 200 mục. Khi không có gate nào được đăng ký, câu trả
+lời là `{ "features": [] }` và không có tra cứu nào.
+
+### Helper cho module bổ sung
+
+`listFeaturesFor(c)` và `featureEnabledFor(c, feature)` được export từ
+`@lumibase/cms/platform` cho các route mà deployment thêm vào. Cả hai đều xác
+định tenant của request và không bao giờ reject. `featureEnabledFor` trả
+`false` cho một tên tính năng sai dạng mà không hỏi gate.
+
+Route mà một module bổ sung mang theo phải tự kiểm tra `featureEnabledFor(c, …)`,
+hoặc cơ chế phân quyền của chính nó. Ẩn một slot trong Studio không bảo vệ gì:
+slot chỉ là UI, và server vẫn là bên quyết định.
+
+### Xử lý lỗi
+
+Gate ném lỗi, hoặc trả về thứ không phải danh sách hay boolean, sẽ được ghi log
+với `seam: 'features'` và được đọc là "không bật": danh sách rỗng và
+`isEnabled` là `false`. Endpoint vẫn trả `200`.
+
+### Slot trong Studio
+
+Studio render các slot tuỳ chọn qua `apps/studio/src/lib/feature-slots.tsx`.
+Bản build có kèm module bổ sung đăng ký UI của nó trước khi app render:
+
+```ts
+import { registerFeatureSlot } from '@/lib/feature-slots';
+
+registerFeatureSlot({ id: 'reports.nav', feature: 'reports', slot: 'nav.sidebar', component: ReportsNavItem });
+```
+
+| Slot | Nơi xuất hiện |
+|---|---|
+| `nav.sidebar` | Sidebar trên desktop, bên dưới danh sách module |
+| `nav.more` | Bảng "More" trên mobile, bên dưới lưới module |
+
+Slot chỉ hiện một phần đóng góp khi site liệt kê tính năng của nó, bên trong
+một nhóm có nhãn "Mô-đun bổ sung" (`locales/en/features.json`,
+`locales/vi/features.json`). Bản build chuẩn không đăng ký slot nào, nên Studio
+không gửi request nào tới endpoint discovery và mọi outlet không render gì.
+Điều đó vẫn đúng khi có slot được đăng ký nhưng tính năng của nó không được
+liệt kê, và khi không tải được danh sách (một `403` trong lúc site bị đình chỉ
+được đọc là danh sách rỗng). Danh sách được đọc qua API client, nên nó mang
+bearer token và API base URL mà shell desktop và mobile dựa vào.
+
+Danh sách được cache theo site và theo phiên (query key
+`['system-features', site, sessionGeneration]`), nên đổi site mà không tải lại
+trang, hoặc đăng nhập bằng người khác trong cùng tab, không bao giờ hiện danh
+sách cũ. Khi đã có slot được đăng ký, mỗi lần tải Studio tính một request vào
+entitlement `apiRequests`.
+
+### Viết một gate
+
+```ts
+import type { FeatureGate } from '@lumibase/contracts/platform';
+import type { RuntimeContext } from '@lumibase/runtime';
+
+export const myGate: FeatureGate<RuntimeContext> = {
+  async list(ctx, tenant) {
+    return installedModules(ctx.runtime, tenant.organizationId);
+  },
+  async isEnabled(ctx, tenant, feature) {
+    return (await this.list(ctx, tenant)).includes(feature);
+  },
+};
+```
+
+Giữ `list` và `isEnabled` nhất quán: tính năng mà `isEnabled` chấp nhận thì nên
+có mặt trong `list`.
 
 ## Auth hook
 
@@ -686,6 +1129,38 @@ Một database được định tuyến cần bản sao của các dòng control
 của chính nó tham chiếu, như dòng `lumibase_sites` của site. Giữ các bản sao đó
 đồng bộ là việc của bản triển khai. Điều đó gồm cả mật khẩu: tài khoản đăng nhập
 và đổi mật khẩu trên dòng `lumibase_users` của database phục vụ site mà nó đang ở.
+
+#### Chuyển domain của site sang database mặc định
+
+Bản triển khai đã định tuyến site trước khi `lumibase_site_domains` thành
+control plane đang giữ domain của các site đó trong database riêng của chúng,
+nơi lượt tra hostname không đọc tới. Chép chúng một lần bằng
+`packages/database/scripts/copy-site-domains-to-default.ts`:
+
+```bash
+DATABASE_SYSTEM_URL=postgres://…default… \
+SITE_DATABASE_URLS=postgres://…site-db-1…,postgres://…site-db-2… \
+pnpm -F @lumibase/database copy:site-domains            # dry run: in ra kế hoạch
+# … rồi chạy lại đúng lệnh đó với --apply để ghi
+```
+
+- Không có `--apply` thì không ghi gì. `--site <id>` (lặp lại được) giới hạn
+  phần được báo cáo và ghi; dòng của mọi site vẫn được đọc, nên hostname mà
+  site khác cũng nhận vẫn được báo.
+- Một dòng được chèn với id và mọi cột của nó. Hostname mà database mặc định đã
+  có thì không bao giờ bị ghi đè: cùng site thì là `present`; site khác thì là
+  `CONFLICT`. Hostname hai site cùng nhận thì không được chép (`CONFLICT` ở mỗi
+  bên). Dòng có site không nằm trong `lumibase_sites` mặc định là `MISSING`;
+  hãy chép dòng site trước. Primary thứ hai của một site được chèn ở dạng
+  không-primary.
+- Kế hoạch được lập và áp dụng trong một transaction khoá
+  `lumibase_site_domains` trên database mặc định. Dòng nguồn không bị xoá.
+  Chạy lại là an toàn: các dòng đã chép hiện là `present`.
+- Script thoát `0` khi không còn gì phải xử lý và `1` khi còn conflict hoặc site
+  thiếu (`2` khi dùng sai cách, nếu chạy thẳng bằng `tsx`). URL được đọc từ biến
+  môi trường và chỉ in ra dạng `host/database`.
+
+Cache host không cần làm gì: cache miss sẽ đọc database mặc định.
 
 Khi có resolver đăng ký, Docker ghi một thông báo lúc khởi động và Workers ghi nó
 một lần cho mỗi isolate, ở lần chạy cron đầu tiên. Thông báo bắt đầu bằng
@@ -1027,9 +1502,11 @@ nó. Code: `capTtlAtSessionExpiry` trong
 ## Multi-tenancy
 
 - **Cô lập theo tenant:** mục cache site → organization (khoá theo id của site),
-  tenant và snapshot đã ghi nhớ (giữ trên context của từng request), usage scope
-  (một cho mỗi request hoặc job, gán theo từng site), kết quả resolve database
-  (giữ cho một request, một job hoặc một lượt cron, khoá theo id của site).
+  tenant, snapshot và tenant state đã ghi nhớ (giữ trên context của từng
+  request), usage scope (một cho mỗi request hoặc job, gán theo từng site), kết
+  quả resolve database (giữ cho một request, một job hoặc một lượt cron, khoá
+  theo id của site). Tenant state guard được hỏi về từng site một; việc nền hỏi
+  về site được nêu trong job hoặc trong dòng dữ liệu.
 - **Dùng chung toàn deployment:** registry. Một lần đăng ký áp dụng cho mọi site
   trong process hoặc isolate. Cùng một đối tượng emitter nhận sự kiện của
   mọi site; mỗi sự kiện mang tenant của riêng nó.
@@ -1040,6 +1517,10 @@ và khẳng định không site nào thấy chủ sở hữu hay quyết định
 `apps/cms/src/routes/__tests__/site-organization-cache.db.integration.test.ts`
 kiểm tra việc vô hiệu hoá trên PostgreSQL. `apps/cms/src/platform/__tests__/usage.test.ts`
 kiểm tra việc gán sự kiện request và sự kiện service cho đúng site của chúng.
+`apps/cms/src/platform/__tests__/tenant-state.test.ts` chạy ma trận chế độ, method
+và bề mặt, và khẳng định một site ở một chế độ không ảnh hưởng tới site khác.
+`apps/cms/src/platform/__tests__/features.test.ts` khẳng định endpoint discovery
+liệt kê tính năng của một site và không bao giờ của site khác.
 
 Với database resolver, `apps/cms/src/middleware/__tests__/db-routing.test.ts`
 định tuyến hai site tới hai database và khẳng định không câu lệnh nào của site

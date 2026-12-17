@@ -10,6 +10,7 @@ import { OrganizationCreateSchema, OrganizationUpdateSchema, OrgSiteCreateSchema
 import type { AppEnv } from '../env';
 import { USAGE_KINDS } from '@lumibase/contracts/platform';
 import { recordUsage } from '../platform/usage';
+import { isQuotaExceededError, quotaGateFor } from '../platform/quota';
 import { withOrganizationAccessGuard as guard } from '../middleware/organization-access-guard';
 import { systemDbFor } from '../middleware/db';
 import { isFrontendAudience, audienceValues, TOKEN_AUDIENCE } from '../services/auth/token-audience';
@@ -35,6 +36,8 @@ function mergeSettings(base: Record<string, unknown>, patch: Record<string, unkn
 }
 orgsRouter.onError((error, c) => {
   if (error instanceof OrgError) return c.json({ errors: [{ code: error.code }] }, error.status);
+  // A count dimension refused (#1113): the shared `LIMIT_EXCEEDED` body.
+  if (isQuotaExceededError(error)) return c.json(error.body(), error.status);
   if (error instanceof SiteProvisioningConflict) return c.json({ errors: [{ code: 'CONFLICT' }] }, 409);
   const code = (error as { code?: string }).code;
   if (code === '23505' || code === '23503') return c.json({ errors: [{ code: 'CONFLICT' }] }, 409);
@@ -147,7 +150,7 @@ orgsRouter.post('/:orgId/sites', guard('org:sites:create'), async (c) => {
   const input = OrgSiteCreateSchema.safeParse(await c.req.json().catch(() => null));
   if (!input.success) return c.json({ errors: [{ code: 'VALIDATION' }] }, 400);
   const result = await systemDbFor(c).transaction((tx) => executeOrganizationMutation(
-    tx, c.req.param('orgId'), 'create_site', input.data, organizationActorFromAuth(c.get('auth'))));
+    tx, c.req.param('orgId'), 'create_site', input.data, organizationActorFromAuth(c.get('auth')), quotaGateFor(c, 'rest')));
   await finalizeSiteProvisioning(systemDbFor(c), c.env, c.get('runtime'), result.createdSiteId!).catch(() => undefined);
   return c.json({ data: result.data }, 201);
 });
@@ -164,7 +167,8 @@ orgsRouter.post('/:orgId/sites/:siteId/transfer', guard('org:sites:transfer'), a
   const input = OrgSiteTransferSchema.safeParse(await c.req.json().catch(() => null));
   if (!input.success) return c.json({ errors: [{ code: 'VALIDATION' }] }, 400);
   const result = await systemDbFor(c).transaction((tx) => executeOrganizationMutation(
-    tx, c.req.param('orgId'), 'transfer_site', { ...input.data, siteId: c.req.param('siteId') }, organizationActorFromAuth(c.get('auth'))));
+    tx, c.req.param('orgId'), 'transfer_site', { ...input.data, siteId: c.req.param('siteId') }, organizationActorFromAuth(c.get('auth')),
+    quotaGateFor(c, 'rest')));
   // The site now belongs to another organization: drop the cached owner. After
   // the commit, and best-effort — the entry expires on its own TTL regardless.
   await invalidateSiteOrganization(c.get('runtime')?.cache, c.req.param('siteId')).catch(() => undefined);
@@ -178,7 +182,7 @@ orgsRouter.post('/:orgId/members', guard('org:members:manage'), humanOnly, async
   const input = OrgMemberUpsertSchema.safeParse(await c.req.json().catch(() => null));
   if (!input.success) return c.json({ errors: [{ code: 'VALIDATION' }] }, 400);
   const result = await systemDbFor(c).transaction((tx) => executeOrganizationMutation(
-    tx, c.req.param('orgId'), 'invite_org_member', input.data, organizationActorFromAuth(c.get('auth'))));
+    tx, c.req.param('orgId'), 'invite_org_member', input.data, organizationActorFromAuth(c.get('auth')), quotaGateFor(c, 'rest')));
   return c.json({ data: result.data }, 201);
 });
 orgsRouter.patch('/:orgId/members/:userId', guard('org:members:manage'), humanOnly, async (c) => {

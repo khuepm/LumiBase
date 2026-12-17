@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 93
-lastUpdated: 2026-12-17T11:47:32.633Z
+version: 94
+lastUpdated: 2026-12-17T13:03:06.924Z
 sourceLang: en
 translatedFrom: en
-sourceHash: d6e6adcc0778c46b
+sourceHash: 098c036942feb013
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T11:47:32.633Z
-codeVerifiedHash: d6e6adcc0778c46b
-codeVerifiedClaims: 912
+codeVerified: 2026-12-17T13:03:06.924Z
+codeVerifiedHash: 098c036942feb013
+codeVerifiedClaims: 914
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -68,6 +68,8 @@ Phản hồi lỗi:
 | `RATE_LIMITED` | 429 | Vượt quá giới hạn tốc độ — tuân thủ `Retry-After` |
 | `RATE_LIMIT_UNAVAILABLE` | 503 | Cache phía sau của rate limiter không khả dụng và bản triển khai chạy throttle ở chế độ **fail-closed** (`LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true`). Tạm thời — thử lại với lùi thời gian (backoff). Không xuất hiện trong cấu hình mặc định fail-open |
 | `SITE_NOT_FOUND` | 404 | Header `X-Lumi-Site` trỏ tới tenant không tồn tại |
+| `TENANT_READ_ONLY` | 403 | Site đang ở chế độ chỉ đọc: `GET` / `HEAD` / `OPTIONS` được phục vụ, mọi method khác bị từ chối, trừ dưới `/api/v1/auth` (nhưng không gồm `POST /api/v1/auth/register` và `POST /api/v1/auth/site-invite`, vốn thêm một người vào site) và `/api/v1/me` và các route ticket realtime. `reasonCode` của guard chỉ có khi người gọi là thành viên hoặc API key của site. Chỉ phát ra khi deployment đăng ký một tenant state guard — xem [Điểm mở rộng nền tảng](../architecture/platform-extension-points.md#tenant-state-guard) |
+| `TENANT_SUSPENDED` | 403 | Site đang bị đình chỉ: mọi request có xác thực bị từ chối, trừ `/api/v1/auth` (ngoại trừ `POST /api/v1/auth/register` và `POST /api/v1/auth/site-invite`) và `/api/v1/me/data-export`. Chỉ thành viên hoặc API key của site nhận mã này; người khác, và mọi bề mặt công khai, nhận `404 TENANT_NOT_FOUND` thay vào đó. Chỉ phát ra khi deployment đăng ký một tenant state guard |
 | `TOKEN_EXPIRED` | 401 | JWT đã hết hạn — làm mới và thử lại |
 | `SKILL_DENIED` | 403 | AI skill yêu cầu một capability mà phiên làm việc thiếu |
 | `HITL_REQUIRED` | 202 | Thao tác nguy hiểm cần sự phê duyệt của con người (Human-In-The-Loop) |
@@ -85,6 +87,12 @@ Phản hồi lỗi:
 | `IMPERSONATION_FORBIDDEN` | 403 | Access token mang claim `act` (RFC 8693), và thao tác tự phục vụ (`action`: `password`, `mfa`, `linked_identities`, `sessions`, `consents`, `account_deletion`, `data_export`, `api_keys`) chỉ chủ tài khoản được làm (#1250) |
 | `ACCOUNT_NOT_VERIFIED` | 403 | Đăng nhập đúng mật khẩu vào tài khoản chưa xác minh địa chỉ email; tài khoản bị tạm ngưng là `ACCOUNT_DISABLED` (#1250) |
 | `SUSPENSION_SOURCE_MISMATCH` | 409 | `PATCH /users/:id` không thể kích hoạt lại tài khoản do nguồn khác (`suspendedBy`: `directory_sync`, `anomaly`) tạm ngưng (#1250) |
+| `LIMIT_EXCEEDED` | 429 / 403 | Entitlement resolver đã đăng ký từ chối: `429` với dimension theo request (`api.requests`, `delivery.requests`), `403` với dimension đếm (`sites`, `seats`, `hostnames`, `storage.bytes`, `agent.runs`) kèm `dimension`, `limit`, `retryable`, `current` và `helpUrl` / `upgradeUrl` tuỳ chọn. Không bao giờ xuất hiện khi không có resolver nào được đăng ký. Xem [Platform extension points](../architecture/platform-extension-points.md#dimension-đếm) |
+
+> **Giới hạn mềm.** Khi có entitlement resolver được đăng ký, response có thể kèm
+> `X-Lumi-Entitlement-Warning: <dimension>; code=<code>[; limit=<n>][; current=<n>]`
+> khi một dimension đếm sắp chạm giới hạn. Request vẫn thành công; header chỉ để
+> thông báo.
 
 > **Tín hiệu Deprecation.** Một điểm cuối sắp ngưng hoạt động sẽ trả về các header response IETF `Deprecation` và `Sunset` (RFC 8594) cộng với `Link rel="deprecation"` dẫn tới changelog. Phía client nên log các header này và chuyển đổi trước ngày `Sunset`. Xem `docs/en/security/owasp-api-top-10-audit.md` (API9).
 
@@ -381,6 +389,17 @@ bằng một manifest có chữ ký, và được chọn bật theo từng site.
 Các endpoint manifest từ chối API key. Route có gắn cờ trả `404 NOT_FOUND` khi
 cờ đang tắt, giống một route không tồn tại.
 
+### Feature discovery
+
+Những tính năng bổ sung mà một deployment cung cấp cho site đang chọn, để client
+bỏ qua UI của các module chưa được cài. Hướng dẫn:
+[Điểm mở rộng nền tảng](../architecture/platform-extension-points.md#feature-gate).
+
+| Method | Path | Auth | Mô tả |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/system/features` | member | `{ data: { features: string[] } }` — tên các tính năng, đã sắp xếp, không trùng lặp. Luôn là `{ "features": [] }` trừ khi deployment đăng ký một feature gate. `Cache-Control: private, no-store` |
+
+Danh sách chỉ mô tả phần bổ sung. Không endpoint có sẵn nào được bật tắt theo nó.
 
 ### Nâng cấp trong ứng dụng
 

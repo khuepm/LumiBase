@@ -11,8 +11,12 @@ export type SiteDomainRow = typeof siteDomains.$inferSelect;
 export async function insertSiteDomain(
   db: Pick<Database, 'insert'>,
   values: typeof siteDomains.$inferInsert,
+  opts: { ignoreConflict?: boolean } = {},
 ): Promise<SiteDomainRow | undefined> {
-  const [row] = await db.insert(siteDomains).values(values).returning();
+  const insert = db.insert(siteDomains).values(values);
+  // `ignoreConflict`: inside a transaction a unique violation would abort it,
+  // so a taken hostname comes back as no row instead (the caller answers 409).
+  const [row] = opts.ignoreConflict ? await insert.onConflictDoNothing().returning() : await insert.returning();
   return row;
 }
 

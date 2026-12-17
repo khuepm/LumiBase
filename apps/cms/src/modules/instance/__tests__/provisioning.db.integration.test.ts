@@ -128,7 +128,7 @@ describe.skipIf(!hasDbIntegrationUrl)('instance-plane provisioning (real Postgre
     expect(domain).toMatchObject({ kind: 'subdomain', status: 'active', hostname: `i1108-create.${SUFFIX}` });
     // Host routing learns the subdomain after the commit, through the shared host cache.
     expect(cacheSet).toHaveBeenCalledWith(hostKey(`i1108-create.${SUFFIX}`), out.site.id);
-    // …and the mapping reads back as the site id (B255).
+    // …and the mapping reads back as the site id (B260).
     expect(await getHostMapping(cache, `i1108-create.${SUFFIX}`)).toBe(out.site.id);
 
     const audits = await db.select().from(auditLog).where(and(

@@ -9,6 +9,7 @@ import { collections, items, scopeSite, type Database } from '@lumibase/database
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq } from 'drizzle-orm';
 import { buildSearchDocument } from './search-document';
+import { queuedJobAllowed, type SiteWorkGate } from '../platform/tenant-state';
 import { retrievalEmbeddingDeferralsTotal } from '../routes/metrics';
 import { MAX_RECONCILE_BATCH, sha256Hex, type ReconcileBatchResult, type RetrievalIndexerDeps } from './retrieval-index';
 import { reconcileItemsInUsageScope } from './retrieval-indexer';
@@ -101,6 +102,8 @@ export interface ContentIndexingWorkerDeps {
   db?: Database;
   search?: SearchProvider;
   queue?: QueueProvider;
+  /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+  tenantGate?: SiteWorkGate;
   /**
    * Retrieval chunk index (ADR-016, R03). When set, every job for an item also
    * reconciles that item's chunks with its current row. A failure fails the
@@ -383,6 +386,7 @@ export function registerContentIndexingWorker(
   };
 
   queue.process<SearchIndexJob | SearchRemoveJob | RetrievalReconcileJob>(CONTENT_INDEXING_QUEUE, async (job) => {
+    if (!(await queuedJobAllowed(deps.tenantGate, CONTENT_INDEXING_QUEUE, job.data.siteId, 'maintain'))) return;
     try {
       if (search && job.name === 'search:index') {
         const data = job.data as SearchIndexJob;
