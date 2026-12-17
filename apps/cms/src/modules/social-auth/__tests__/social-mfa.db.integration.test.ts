@@ -36,6 +36,15 @@ const keys = new EnvKeyProvider(new Map([['v0', Buffer.alloc(32, 9).toString('ba
 
 const h = vi.hoisted(() => ({
   runtime: new Map<string, { config: ProviderRuntimeConfig; allowedRedirectUris: string[] }>(),
+  mailed: [] as Array<{ email: string; code: string }>,
+}));
+
+// Capture the emailed code instead of sending it.
+vi.mock('../../email/login-code', () => ({
+  sendLoginCodeEmail: async (input: { email: string; code: string }) => {
+    h.mailed.push({ email: input.email, code: input.code });
+  },
+  sendLoginLinkEmail: async () => undefined,
 }));
 
 // Provider configuration is not under test here (it has its own suite); the
@@ -53,6 +62,8 @@ vi.mock('../config-service', () => ({
 
 const { socialAuthRouter, socialIdentitiesRouter } = await import('../routes');
 const { tfaAuthRouter } = await import('../../../routes/tfa');
+const { frontendOtpAuthRouter } = await import('../../../routes/frontend-otp');
+const { signMfaChallengeToken } = await import('../../../services/auth/mfa-challenge');
 const { providerDeps } = await import('../deps');
 const { s256, randomToken } = await import('../pkce');
 
@@ -100,6 +111,7 @@ describe.skipIf(!hasDbIntegrationUrl)('social sign-in × second factor — DB in
     });
     app.route('/api/v1/auth/social', socialAuthRouter);
     app.route('/api/v1/auth', tfaAuthRouter);
+    app.route('/api/v1/auth', frontendOtpAuthRouter);
     app.route('/api/v1/me/identities', socialIdentitiesRouter);
     return app;
   }
@@ -183,6 +195,7 @@ describe.skipIf(!hasDbIntegrationUrl)('social sign-in × second factor — DB in
       name: 'Social MFA IT',
     });
     h.runtime.clear();
+    h.mailed.length = 0;
     h.runtime.set('google', {
       config: { provider: 'google', clientId: 'g-client', clientSecret: 'g-secret' },
       allowedRedirectUris: [APP_CB],
@@ -302,6 +315,79 @@ describe.skipIf(!hasDbIntegrationUrl)('social sign-in × second factor — DB in
     claims = { sub: 'g-required', email: at('required') };
     const body = (await (await signIn()).json()) as Body;
     expect(body.data).toMatchObject({ status: 'mfa_required', methods: ['email_otp'] });
+  });
+
+  describe('the emailed code never stands in for an enrolled factor', () => {
+    // On a social challenge the provider has usually already proved the
+    // mailbox, so a code sent to it would be the first factor again.
+    it('a social challenge for a TOTP account cannot be finished by email', async () => {
+      await db.insert(settings).values({ siteId: SITE, key: 'auth.frontendMfa', value: { mode: 'required' } });
+      const { user } = await account('fed-email', { totp: true });
+      await linkGoogle(user.id, 'g-fed-email');
+      claims = { sub: 'g-fed-email', email: at('fed-email') };
+      const app = buildApp();
+      const body = (await (await signIn(app)).json()) as Body;
+      expect(body.data).toMatchObject({ status: 'mfa_required', methods: ['totp'] });
+      const challengeToken = body.data!.challengeToken as string;
+
+      const sent = await post(app, '/api/v1/auth/email-otp/send', { challengeToken });
+      expect(sent.status).toBe(403);
+      expect(((await sent.json()) as Body).errors![0]!.code).toBe('MFA_NOT_SUPPORTED');
+      expect(h.mailed).toHaveLength(0);
+
+      const verified = await post(app, '/api/v1/auth/verify-email-otp', { challengeToken, code: '123456' });
+      expect(verified.status).toBe(403);
+      expect(((await verified.json()) as Body).data).toBeUndefined();
+    });
+
+    it('a social challenge with only a Studio passkey enrolled cannot be finished by email', async () => {
+      await db.insert(settings).values({ siteId: SITE, key: 'auth.frontendMfa', value: { mode: 'required' } });
+      const { user } = await account('fed-staff-pk');
+      await db.execute(
+        sql`INSERT INTO lumibase_user_passkeys (id, user_id, credential_id, public_key, counter, transports, name, rp_id)
+            VALUES (${'pk_' + user.id}, ${user.id}, ${'cred-' + user.id}, ${'pub'}, 0, ${'[]'}::jsonb, ${'key'}, ${'studio.example'})`,
+      );
+      await linkGoogle(user.id, 'g-fed-staff-pk');
+      claims = { sub: 'g-fed-staff-pk', email: at('fed-staff-pk') };
+      const res = await signIn();
+      // Fails closed: no factor usable here, and email is not offered.
+      expect(res.status).toBe(401);
+      expect(((await res.json()) as Body).errors![0]!.code).toBe('MFA_REQUIRED');
+      const token = await signMfaChallengeToken(
+        { userId: user.id, siteId: SITE, loginAudience: 'frontend', firstFactor: 'fed' },
+        JWT_SECRET,
+      );
+      const sent = await post(buildApp(), '/api/v1/auth/email-otp/send', { challengeToken: token.token });
+      expect(sent.status).toBe(403);
+      expect(h.mailed).toHaveLength(0);
+    });
+
+    it('a password challenge for a TOTP account cannot be finished by email either', async () => {
+      await db.insert(settings).values({ siteId: SITE, key: 'auth.frontendMfa', value: { mode: 'required' } });
+      const { user } = await account('pwd-email', { totp: true });
+      const token = await signMfaChallengeToken({ userId: user.id, siteId: SITE, loginAudience: 'frontend' }, JWT_SECRET);
+      const app = buildApp();
+      const sent = await post(app, '/api/v1/auth/email-otp/send', { challengeToken: token.token });
+      expect(sent.status).toBe(403);
+      expect(h.mailed).toHaveLength(0);
+    });
+
+    it('a factorless account on a required site still gets the emailed code', async () => {
+      await db.insert(settings).values({ siteId: SITE, key: 'auth.frontendMfa', value: { mode: 'required' } });
+      const { user } = await account('fed-email-ok');
+      await linkGoogle(user.id, 'g-fed-email-ok');
+      claims = { sub: 'g-fed-email-ok', email: at('fed-email-ok') };
+      const app = buildApp();
+      const body = (await (await signIn(app)).json()) as Body;
+      expect(body.data).toMatchObject({ methods: ['email_otp'] });
+      const challengeToken = body.data!.challengeToken as string;
+      const sent = await post(app, '/api/v1/auth/email-otp/send', { challengeToken });
+      expect(sent.status).toBe(202);
+      await vi.waitFor(() => expect(h.mailed).toHaveLength(1));
+      const verified = await post(app, '/api/v1/auth/verify-email-otp', { challengeToken, code: h.mailed[0]!.code });
+      expect(verified.status).toBe(200);
+      expect(decodeJwt(((await verified.json()) as Body).data!.token as string).amr).toEqual(['fed', 'otp']);
+    });
   });
 
   describe('linking another provider from a signed-in account', () => {

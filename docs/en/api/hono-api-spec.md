@@ -1,10 +1,10 @@
 ---
-version: 91
-lastUpdated: 2026-12-13T18:26:59.559Z
+version: 92
+lastUpdated: 2026-12-17T06:48:50.959Z
 sourceLang: en
-contentHash: df08a4bb558b96ca
-codeVerified: 2026-12-13T18:35:03.566Z
-codeVerifiedHash: df08a4bb558b96ca
+contentHash: e3abcb37517639f0
+codeVerified: 2026-12-17T06:48:50.959Z
+codeVerifiedHash: e3abcb37517639f0
 codeVerifiedClaims: 900
 ---
 
@@ -336,7 +336,7 @@ codes added by these paths:
 | Code | Status | When |
 |---|---|---|
 | `AUTH_POLICY_UNAVAILABLE` | 503 | A frontend path could not read `auth.frontendMfa` (fail closed) |
-| `MFA_NOT_SUPPORTED` | 403 | The challenge's realm or the site's mode does not allow this factor |
+| `MFA_NOT_SUPPORTED` | 403 | The challenge's realm or the site's mode does not allow this factor, or the account has an enrolled TOTP or passkey (the emailed code never stands in for one) |
 | `INVALID_CODE` | 401 | Wrong, expired or used emailed code |
 | `PASSWORDLESS_DISABLED` | 404 | The site has not turned on `passwordless` |
 | `PASSWORDLESS_NOT_ALLOWED` | 403 | The account has Studio access on this site, a second factor enrolled, or belongs to more than this site (another site, an organization, the bootstrap account) |
