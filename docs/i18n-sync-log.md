@@ -2,6 +2,21 @@
 
 Append-only history of automated EN ⇄ VI documentation syncs. Each run records language detection, preserved content and translation actions so no source content is silently lost.
 
+## 2026-12-17T14:25:52.339Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 237
+
+Summary — up-to-date: 235, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
 ## 2026-12-17T14:13:25.476Z — mode `preserve-only` (effective `preserve-only`)
 
 Engine: `claude` · API key: absent · files scanned: 236
