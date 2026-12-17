@@ -9,6 +9,16 @@ export interface ReadPoolOptions {
 
 const DEFAULT_READ_POOL_MAX = 10;
 const READ_CONNECT_TIMEOUT_S = 3;
+const READ_RETRY_MAX_S = 1;
+
+/**
+ * Seconds before connection attempt `retries` to the replica. postgres.js
+ * decides that a host is down only when an attempt starts, and its default
+ * wait grows to 20 s: a read then waited up to 10 s for a dead replica instead
+ * of `READ_CONNECT_TIMEOUT_S`, and a replica that came back was not tried for
+ * up to 20 s. With a wait of at most one second both are bounded by it.
+ */
+export const readRetryDelaySeconds = (retries: number): number => Math.min(0.05 * 2 ** retries, READ_RETRY_MAX_S);
 
 /**
  * Docker/Node.js DatabaseProvider backed by postgres-js.
@@ -24,8 +34,9 @@ const READ_CONNECT_TIMEOUT_S = 3;
  * opens no socket until the first query.
  *
  * `read.url` (`DATABASE_READ_URL`) is an optional pool for a streaming replica
- * (#872). It connects with a short timeout: a replica that does not answer must
- * fail fast, because the read is then repeated on the primary.
+ * (#872). It connects with a short timeout and a short retry wait: a replica
+ * that does not answer must fail fast, because the read is then repeated on the
+ * primary.
  */
 export class PostgresDatabaseProvider implements DatabaseProvider {
   private sql: postgres.Sql;
@@ -73,6 +84,7 @@ export class PostgresDatabaseProvider implements DatabaseProvider {
         max: this.read.max ?? DEFAULT_READ_POOL_MAX,
         idle_timeout: 20,
         connect_timeout: READ_CONNECT_TIMEOUT_S,
+        backoff: readRetryDelaySeconds,
         prepare: false,
       });
     }
