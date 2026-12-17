@@ -1,11 +1,11 @@
 ---
 title: LumiBase CLI
-version: 12
-lastUpdated: 2026-11-15T21:57:22.334Z
+version: 13
+lastUpdated: 2026-12-14T12:22:37.442Z
 sourceLang: en
-contentHash: 6f43a3732ad7e73f
-codeVerified: 2026-11-15T21:57:22.334Z
-codeVerifiedHash: 6f43a3732ad7e73f
+contentHash: 1b23f41d7c9f9792
+codeVerified: 2026-12-14T12:22:37.442Z
+codeVerifiedHash: 1b23f41d7c9f9792
 codeVerifiedClaims: 22
 ---
 
@@ -41,7 +41,7 @@ Node.js 22+ is required for the CLI; the launcher in `packages/cli/bin/lumibase.
 | `lumibase types` | Generate TypeScript types from a running CMS |
 | `lumibase doctor` | Report resolved configuration and probe connectivity (`--security`: audit the config against the production checklist) |
 | `lumibase skills <list\|pull\|push\|install>` | Sync Site Skills (agent playbooks) with a site |
-| `lumibase migrate <source>` | Migrate content from another CMS (Contentful); dry run unless `--apply` |
+| `lumibase migrate <source>` | Migrate content from another CMS (Contentful, MongoDB); dry run unless `--apply` |
 
 `lumibase help` and `lumibase version` are also accepted, as are `--help` / `-h` and `--version` / `-v`.
 
@@ -184,6 +184,21 @@ Without `--apply` nothing is written. `--apply` asks for confirmation before it
 changes the schema; a non-interactive shell needs `--yes`. Re-running is safe:
 existing items are updated, uploaded assets are skipped. Flags, the field mapping
 and limits: [Content migration](../features/content-migration.md).
+
+## `lumibase migrate mongodb`
+
+Moves MongoDB collections (Payload CMS, older Strapi, custom apps) into the
+connected site. The content model is inferred from the documents; references
+between collections become links and upload collections become files.
+
+```bash
+lumibase migrate mongodb --dir dump                          # offline: mongoexport --jsonArray files
+MONGODB_URI='mongodb://…' lumibase migrate mongodb --db cms  # live database
+```
+
+The connection string is read from `MONGODB_URI` only, never from a flag.
+Inference rules, Payload notes and flags:
+[Content migration — MongoDB](../features/content-migration.md#mongodb-payload-cms-custom-apps).
 
 ## Related
 

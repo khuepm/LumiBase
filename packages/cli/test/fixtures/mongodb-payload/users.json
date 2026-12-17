@@ -1,0 +1,9 @@
+[
+  {
+    "_id": { "$oid": "65a0000000000000000000b1" },
+    "email": "admin@example.com",
+    "hash": "deadbeef",
+    "salt": "cafe",
+    "loginAttempts": 0
+  }
+]
