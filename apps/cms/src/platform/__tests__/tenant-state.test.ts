@@ -990,3 +990,20 @@ describe('tenant state — memoised batch gate (finding 8)', () => {
     expect(memoisedSiteWorkGate(ungated)).toBe(ungated);
   });
 });
+
+describe('tenant state — auth path matching', () => {
+  it('a trailing slash does not lift a site-scoped auth write out of read_only', async () => {
+    const { modeAllowsApiRequest } = await import('../tenant-state');
+    expect(modeAllowsApiRequest('read_only', 'POST', '/api/v1/auth/register')).toBe(false);
+    expect(modeAllowsApiRequest('read_only', 'POST', '/api/v1/auth/register///')).toBe(false);
+    expect(modeAllowsApiRequest('read_only', 'POST', '/api/v1/auth/login')).toBe(true);
+  });
+
+  it('answers in linear time on a long slash run (no polynomial regex on the path)', async () => {
+    const { modeAllowsApiRequest } = await import('../tenant-state');
+    const hostile = `/api/v1/auth/${'/'.repeat(50_000)}a`;
+    const started = performance.now();
+    expect(modeAllowsApiRequest('read_only', 'POST', hostile)).toBe(true);
+    expect(performance.now() - started).toBeLessThan(250);
+  });
+});

@@ -60,6 +60,17 @@ function under(path: string, prefix: string): boolean {
 }
 
 /**
+ * Drop trailing `/` characters in linear time. `path.replace(/\/+$/, '')` is
+ * quadratic on a long slash run followed by another character (CodeQL
+ * js/polynomial-redos), and the path is request input.
+ */
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47 /* '/' */) end -= 1;
+  return end === value.length ? value : value.slice(0, end);
+}
+
+/**
  * Whether a request on the authenticated `/api/v1` chain is served in `mode`.
  *
  * The rule is the HTTP method, on every surface: `read_only` serves safe
@@ -70,7 +81,7 @@ function under(path: string, prefix: string): boolean {
  */
 export function modeAllowsApiRequest(mode: TenantMode, method: string, path: string): boolean {
   if (mode === 'active') return true;
-  const exemptAuth = under(path, AUTH_PREFIX) && !AUTH_SITE_WRITES.has(path.replace(/\/+$/, ''));
+  const exemptAuth = under(path, AUTH_PREFIX) && !AUTH_SITE_WRITES.has(trimTrailingSlashes(path));
   if (exemptAuth || under(path, DATA_EXPORT_PREFIX)) return true;
   if (mode === 'suspended') return false;
   return SAFE_METHODS.has(method.toUpperCase()) || under(path, ME_PREFIX) || READ_SHAPED_POSTS.has(path);
