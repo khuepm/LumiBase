@@ -64,6 +64,24 @@ const wordpress: BackendTemplate = (() => {
 describe('BT03-AC04 — namespace rewrites every structural reference, never text', () => {
   const rename = Object.fromEntries(wordpress.config.collections.map((c) => [c.name, c.name.replace(/^wordpress_/, 'blog_')]));
 
+  it('a relation picker and a relation display follow the collection they point at', () => {
+    const source = JSON.parse(JSON.stringify(wordpress)) as typeof wordpress;
+    const [authors, posts] = source.config.collections.map((c) => c.name) as [string, string];
+    source.config.fields.push(
+      { collection: posts, field: 'picked', type: 'string', interface: 'relation-m2o', nullable: true, options: { collection: authors, displayField: 'name' }, display: 'relation', displayOptions: { collection: authors, displayField: 'name' } },
+      // Not a collection of the template: an option that only looks like one is left alone.
+      { collection: posts, field: 'outside', type: 'string', interface: 'relation-m2o', nullable: true, options: { collection: 'somewhere_else' } },
+    );
+    const { map } = namespaceMap(source, { map: rename });
+    const fields = applyNamespace(source, map).config.fields;
+    const picked = fields.find((f) => f.field === 'picked')!;
+    expect(picked.options).toEqual({ collection: 'blog_authors', displayField: 'name' });
+    expect(picked.displayOptions).toEqual({ collection: 'blog_authors', displayField: 'name' });
+    expect(fields.find((f) => f.field === 'outside')!.options).toEqual({ collection: 'somewhere_else' });
+    // The source document is not mutated.
+    expect(source.config.fields.find((f) => f.field === 'picked')!.options).toEqual({ collection: authors, displayField: 'name' });
+  });
+
   it('wordpress → blog', () => {
     const { map, errors } = namespaceMap(wordpress, { map: rename });
     expect(errors).toEqual([]);
