@@ -1,0 +1,62 @@
+[
+  {
+    "_id": { "$oid": "65a000000000000000000001" },
+    "title": "Hello Mongo",
+    "slug": "hello-mongo",
+    "_status": "published",
+    "author": { "$oid": "65a0000000000000000000a1" },
+    "coAuthors": [{ "$oid": "65a0000000000000000000a2" }],
+    "heroImage": { "$oid": "65a0000000000000000000f1" },
+    "gallery": [{ "$oid": "65a0000000000000000000f1" }, { "$oid": "65a0000000000000000000f2" }],
+    "related": [{ "relationTo": "posts", "value": { "$oid": "65a000000000000000000002" } }],
+    "tags": ["news", "tech"],
+    "excerpt": "First line\nsecond line",
+    "views": 10,
+    "rating": 4.5,
+    "featured": true,
+    "publishedAt": { "$date": "2024-01-02T03:04:05.000Z" },
+    "location": { "type": "Point", "coordinates": [105.85, 21.03] },
+    "meta": { "description": "SEO text" },
+    "extra": "a string",
+    "body": {
+      "root": {
+        "type": "root",
+        "children": [{ "type": "paragraph", "children": [{ "type": "text", "text": "Hi", "format": 1 }] }],
+        "direction": "ltr",
+        "format": "",
+        "indent": 0,
+        "version": 1
+      }
+    },
+    "createdAt": { "$date": "2024-01-01T00:00:00.000Z" },
+    "__v": 0
+  },
+  {
+    "_id": { "$oid": "65a000000000000000000002" },
+    "title": "Draft post",
+    "slug": "draft-post",
+    "_status": "draft",
+    "author": { "$oid": "65a0000000000000000000a2" },
+    "coAuthors": [],
+    "gallery": [],
+    "related": [],
+    "tags": [],
+    "views": 20,
+    "rating": 3,
+    "featured": false,
+    "extra": 5,
+    "body": null,
+    "createdAt": { "$date": "2024-02-01T00:00:00.000Z" },
+    "__v": 0
+  },
+  {
+    "_id": { "$oid": "65a000000000000000000003" },
+    "title": "Orphan",
+    "slug": "orphan",
+    "author": { "$oid": "65a0000000000000000000ff" },
+    "views": 30,
+    "rating": 5,
+    "featured": true,
+    "createdAt": { "$date": "2024-03-01T00:00:00.000Z" }
+  }
+]

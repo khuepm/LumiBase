@@ -17,3 +17,11 @@
 - Dependabot minor-and-patch group was `CONFLICTING` after #305 (`eslint-config-next` 16.2.12) and again after #316; Dependabot closed #303 during rebase.
 - Resolution via #318 (`cursor/resolve-dependabot-303-20f4`): merge `main`, keep bumps, regen lockfile, bump `pnpm.overrides.postcss` to `^8.5.24`.
 - Landing lint: `eslint-config-next@16` + eslintrc → circular JSON; migrate `apps/landing` to flat `eslint.config.mjs` (same pattern as consumer).
+
+## Dependency PRs (2026-12-14)
+
+- **Hono 5 (#1229):** `apps/cms` is on `hono ^5.0.1`. `c.req.json()` returns `unknown` — pass the body type (`c.req.json<T>()`) or parse with Zod before reading fields. Starters and examples are still on `hono ^4`.
+- **Scaffold smoke only runs when `packages/create-lumibase` changes**, so an advisory in a starter's dependency graph stays invisible on `main` until a PR touches that package (how #1228 went red on `css-what`; fixed by the template override in #1236). Starters do not inherit the root overrides: add `overrides` + `pnpm.overrides` in the template's `package.json.hbs`.
+- **macOS pre-commit:** the docs-drift fixture tests (`scripts/__tests__`) fail when `TMPDIR` is the `/var/...` symlink, because the scripts' main-module guard compares it with the `/private/var/...` realpath. Commit with `TMPDIR="$(cd "$TMPDIR" && pwd -P)/"`. Studio tests with 5 s timeouts also flake under heavy load; retry.
+- `tsc --noEmit` in `apps/cms` runs out of memory at the default heap locally; use `NODE_OPTIONS=--max-old-space-size=8192`.
+- `gh` must run as `khuepm` (`gh auth switch -u khuepm`); the default active account on this machine is `khuepham-tp`.

@@ -11,8 +11,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ### Added
 - **Entitlement checks for count dimensions (#1113).** With an entitlement resolver registered, the CMS asks it before creating a site (`sites`), adding an organization member (`seats`), adding a hostname (`hostnames`), accepting an upload (`storage.bytes`, TUS creation and presigned registration) and starting an agent run (`agent.runs`), passing what the organization holds as `current`. The count and the write run under one per-organization, per-dimension advisory lock, so two concurrent creations at `limit - 1` cannot both succeed. A refusal is `403 LIMIT_EXCEEDED` with `dimension`, `limit`, `current` and the resolver's optional `upgradeUrl`, the same on REST and on MCP tool results (GraphQL has no entry point for these); a resolver warning is relayed in `X-Lumi-Entitlement-Warning`. With nothing registered nothing is counted, locked or asked. See [Platform extension points](docs/en/architecture/platform-extension-points.md#count-dimensions). No migration.
+- **SDK sign-in for apps (`auth()`)**: `createLumiClient({ url, siteId, token: '' }).with(auth())` adds `lumi.auth.register`, `verifyEmail`, `login` (with the second-factor step: `verifyTotp`, `sendEmailOtp`/`verifyEmailOtp`), `refresh`, `logout`, `forgotPassword`/`resetPassword`, `currentUser` and `passwordPolicy`. Sign-in adopts the session on the client, so later calls run as the user and refresh on a 401; each method is also a plain command. The client gains `setSession()`, sends no `Authorization` header while it has no token, and `with()` now keeps every earlier plugin's members in the type. A `401` from a sign-in route (wrong password, wrong code) no longer makes the client refresh and send the request again or call `onUnauthorized`, and a silent refresh that finishes after `setSession()` no longer overwrites the newer session. `auth.logout()` without an argument revokes the refresh token the client holds, now readable as `client.refreshToken`.
 - **`VOYAGE_API_BASE_URL`**: Voyage embeddings and rerank can use a key issued by MongoDB Atlas (`https://ai.mongodb.com/v1`). Only that host and `api.voyageai.com` are accepted, and the Atlas endpoint is its own egress destination (`mongodb-atlas`), so an existing `voyage` transfer grant does not cover it.
 
+- **`lumibase migrate mongodb`**: migrate MongoDB-backed content (Payload CMS, older Strapi, custom apps) from a
+  directory of `mongoexport --jsonArray` files (`--dir`) or a live database (`MONGODB_URI` + `--db`), with the schema
+  inferred from the documents, ObjectId references as links, upload collections as files, and rich text or nested
+  objects kept as JSON with a warning. See `docs/en/features/content-migration.md`.
 - **Hosted auth pages** for sites without a web frontend (desktop and mobile apps). The site setting
   `auth.hostedPages` (`{ enabled, returnUrl?, appName? }`) makes the verification and password-reset
   emails link to `GET /api/v1/hosted-auth/verify-email` and `/reset-password`, served on the site's own
@@ -29,9 +34,25 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   Evidence for ADR-016 R06 only — MongoDB is not a production datastore.
 
 ### Changed
+- **CMS: Hono 5.** `apps/cms` moves from `hono` 4.13 to `^5.0.1`. No API or response changes. `c.req.json()`
+  now returns `unknown`, so the four handlers that read fields from an unparsed body
+  (`POST /api-keys`, `POST /auth/verify-email`, `PUT /collections/:name/fields/:field`, `POST /collections/diff`)
+  state the body type. None of the other v5 breaking changes apply: the CMS uses no runtime adapter
+  from `hono/*` (Node serving is `@hono/node-server`, which supports v5), no signed cookies, no `app.mount()`,
+  and no route shape v5 rejects. A non-`Error` value thrown in a handler now reaches the error handler
+  as a 500 instead of escaping `app.fetch()`. The starters and examples stay on `hono ^4`.
 - **Release:** a tag release now applies the database migrations to production before it deploys the CMS Worker. The new job `migrate-production-database` runs the published image's migrator over SSH through `scripts/release/production-migrate.sh`, which dumps the database before applying anything. The Worker deploy waits for that job and does not run if it fails. Set-up: `docs/en/deployment/cloudflare.md`, section Production database migrations.
 
 ### Fixed
+- **Retrieval eval runner**: with a real embedder, every query embedding was refused by the site quota (the runner has no quota accounting), so vector and hybrid strategies silently measured the lexical fallback. The runner now uses the resolved query embedder and stops on an unembedded semantic query. First real E7 tuning run recorded in ADR-016 R06.
+- **Astro starter: `css-what` raised to `^8.1.0`.** `astro` reaches `css-what@7` through `svgo`, which three
+  moderate advisories cover ([GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4),
+  [GHSA-2xp8-p559-r942](https://github.com/advisories/GHSA-2xp8-p559-r942),
+  [GHSA-9j36-46c5-8qff](https://github.com/advisories/GHSA-9j36-46c5-8qff)), and no `astro` or `svgo` release
+  carries the fix yet. The template now declares the override for both npm and pnpm, so `npm audit` and
+  `pnpm audit` are clean on a new project. Projects already created need the same override in their
+  `package.json` and a reinstall.
+
 - **Studio: "Agent request failed: 401" once the access token expired.** The Agent Harness page, Mission Control and several Settings, Automation, Presets, Insights and content version screens called the API with a bare `fetch` and the stored access token. When that short-lived token expired they failed with 401 while the rest of Studio kept working. They now go through the shared Studio client (new `studioFetch` helper), which refreshes the token and retries once, and signs out only when the refresh fails too.
 
 - **Site domains stopped resolving after a day.** The host → site cache entry of a custom domain or free

@@ -1385,7 +1385,9 @@ export function legacyRest() {
           return new WebSocket(wsUrl);
         },
       },
+      // Merged so an `auth()` plugin added earlier keeps its methods.
       auth: {
+        ...(client as unknown as { auth?: object }).auth,
         me: () =>
           client.rawRequest<{
             logtoId: string;

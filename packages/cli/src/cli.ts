@@ -23,7 +23,7 @@ ${pc.bold("Commands")}
   skills          Sync Site Skills (AI agent playbooks) with a site
   doctor          Check configuration and connectivity
                   ${pc.dim("(--security: audit the project's config against the production checklist)")}
-  migrate <source>  Migrate content from another CMS ${pc.dim("(contentful)")}
+  migrate <source>  Migrate content from another CMS ${pc.dim("(contentful, mongodb)")}
 
 ${pc.bold("Connection")}
   Resolved with precedence flag > environment > ${pc.cyan("lumibase.config.json")}.
@@ -75,6 +75,17 @@ ${pc.bold("lumibase migrate contentful")}
   --state <path>  Resume file ${pc.dim("(default: .lumibase/migrate-contentful-<space>-<site>-<hash>.json)")}
   --json          Print the plan as JSON
 
+${pc.bold("lumibase migrate mongodb")} ${pc.dim("— schema inferred from the documents; same --apply/--yes/--prefix/--skip-assets/--state/--json")}
+  --dir <folder>  <collection>.json files from ${pc.cyan("mongoexport --jsonArray")} ${pc.dim("(offline)")}
+                  ${pc.dim("or, without --dir, read a live database: connection string from MONGODB_URI (never a flag)")}
+  --db <name>     Database ${pc.dim("(default: the MONGODB_URI path)")}
+  --collections <a,b>  Only these collections ${pc.dim("(default: all but system.*, payload-*, _*_versions)")}
+  --exclude <a,b> Skip these collections
+  --field-kind <c.f=kind,…>  Override an inferred kind, e.g. posts.summary=longText
+  --sample <n>    Documents per collection read to infer the schema ${pc.dim("(default: 1000)")}
+  --asset-base-url <url>  Base for relative upload URLs, e.g. https://cms.example.com
+  --locale <code> Locale of the imported values ${pc.dim("(default: en)")}
+
 ${pc.bold("lumibase doctor --security")} ${pc.dim("— reads .env, .env.local, .dev.vars, wrangler.toml, docker-compose.yml")}
   --production    Apply the production checklist even if NODE_ENV is not production
   --env-file <a,b> Read these dotenv files instead of the defaults
@@ -90,6 +101,7 @@ ${pc.bold("Examples")}
   ${pc.dim("$")} lumibase skills install @acme/lumibase-skills
   ${pc.dim("$")} lumibase doctor
   ${pc.dim("$")} lumibase doctor --security --production
+  ${pc.dim("$")} lumibase migrate mongodb --dir ./dump --asset-base-url https://cms.example.com
 
   Docs: ${pc.cyan("https://docs.lumibase.dev")}
 `;
