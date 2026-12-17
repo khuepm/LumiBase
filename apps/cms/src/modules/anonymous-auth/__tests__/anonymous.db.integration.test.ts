@@ -125,6 +125,13 @@ describe.skipIf(!hasDbIntegrationUrl)('anonymous accounts — DB integration', (
     expect((await signUp('198.51.100.2')).res.status).toBe(200);
   });
 
+  it('without a resolvable client IP, sign-ups share one bucket instead of going unlimited', async () => {
+    await enable({ enabled: true, maxPerIpPerHour: 2 });
+    expect((await signUp('')).res.status).toBe(200);
+    expect((await signUp('')).res.status).toBe(200);
+    expect((await signUp('')).res.status).toBe(429);
+  });
+
   it('upgrades IN PLACE by emailed code + password: same id, data kept, guest flag cleared, new session', async () => {
     await enable();
     const guestId = (await signUp()).body.data!.user.id;
