@@ -87,6 +87,16 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   and `www` (`RESERVED_SUBDOMAIN_LABELS`) and the hosts of `LUMIBASE_PUBLIC_URL` / `LUMIBASE_STUDIO_URL`
   are now refused when a domain is created, and host routing ignores them even if an older row exists.
 
+### Security
+- **Social sign-in no longer reaches the Studio without the account's second factor (High; affects 2.1.0–2.5.0).**
+  A social sign-in opens a `frontend` session, but `/auth/refresh` resolved the realm again on every renewal and
+  renewed it as `studio` for an account with Studio access. Whoever held a Google, Apple or GitHub account linked to a
+  staff account got into the Studio without its TOTP or passkey, on every site without `enforceTfa`, and the session
+  carried the staff role into the content API from the first token. A renewal now narrows the realm but never widens
+  it: a `frontend` family of an account that has Studio access on the site is revoked with `401 SIGN_IN_REQUIRED`, and
+  `/auth/social/exchange` refuses a staff account of the site with `403 SOCIAL_SIGN_IN_NOT_ALLOWED` (sign in at
+  `/auth/login`). A member promoted into the Studio since signing in now signs in again once.
+
 ### Changed (database routing)
 - **`lumibase_site_domains` is control plane.** With a database resolver registered (#1110), the domains
   routes now read and write site domains on the default database, where the hostname lookup reads them.
