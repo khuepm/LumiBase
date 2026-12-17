@@ -46,6 +46,7 @@ import { emitAuthEvent } from '../../services/auth/auth-events';
 import { checkSignUp, hookRefusalResponse, SignUpRefusedError } from '../../services/auth/auth-hooks';
 import { completePasswordLoginSession } from '../../services/auth/login-session';
 import { TOKEN_AUDIENCE } from '../../services/auth/token-audience';
+import { endGuestSessions } from '../anonymous-auth/session-rotation';
 import { accountPoolId, resolveRealmPool } from '../../services/auth/identity-pool';
 import { eq } from 'drizzle-orm';
 import { users } from '@lumibase/database';
@@ -410,7 +411,24 @@ socialIdentitiesRouter.post('/complete', async (c) => {
         automatic: false,
       });
     }
-    return c.json({ data: { status: result.status, identity: result.identity ? toIdentityView(result.identity) : null } });
+    const linked = { status: result.status, identity: result.identity ? toIdentityView(result.identity) : null };
+    if (!result.upgraded) return c.json({ data: linked });
+    // Same as the email upgrade: `tokenVersion` was bumped, every guest
+    // session (refresh tokens included) ends, and a fresh session for the
+    // same id comes back with the link result.
+    await endGuestSessions(c, userId);
+    const upgradedUser = await identityRepo(c, await memberPoolId(c, userId)).findUserById(userId);
+    if (!upgradedUser) throw new SocialAuthError('ACCOUNT_NOT_FOUND', 401, 'Account not found.');
+    const sessionRes = await completePasswordLoginSession(c, {
+      user: upgradedUser,
+      siteId: c.get('siteId'),
+      audience: TOKEN_AUDIENCE.frontend,
+      amr: ['social'],
+    });
+    // A hook refused the session (or signing failed): answer that; the link itself stands.
+    if (sessionRes.status !== 200) return sessionRes;
+    const session = ((await sessionRes.json()) as { data: Record<string, unknown> }).data;
+    return c.json({ data: { ...linked, session } });
   } catch (err) {
     return errorResponse(c, err);
   }

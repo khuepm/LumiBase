@@ -556,6 +556,9 @@ export function drizzleIdentityRepo(
               isAnonymous: false,
               anonymousExpiresAt: null,
               ...(email ? { email } : {}),
+              // New session generation: the guest's access JWTs die (the
+              // route also revokes its refresh tokens and mints a new session).
+              tokenVersion: sql`${users.tokenVersion} + 1`,
               updatedAt: new Date(),
             })
             // Conditional: a concurrent upgrade or the cleanup job wins cleanly.

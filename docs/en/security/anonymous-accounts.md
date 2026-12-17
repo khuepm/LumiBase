@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-12-17T05:32:56.933Z
-contentHash: b55545df53dd0244
-codeVerified: 2026-12-17T05:32:56.933Z
-codeVerifiedHash: b55545df53dd0244
+version: 3
+lastUpdated: 2026-12-17T06:35:41.987Z
+contentHash: a61b65fc68003dc6
+codeVerified: 2026-12-17T06:35:41.987Z
+codeVerifiedHash: a61b65fc68003dc6
 codeVerifiedClaims: 16
 ---
 
@@ -129,7 +129,9 @@ Authorization: Bearer <guest token>
 
 → a **new session** for the same account, now regular
 (`amr: ["pwd", "email_otp"]` with a password, `["email_otp"]` without). The account's
-`tokenVersion` is bumped, so the guest's access tokens stop working.
+`tokenVersion` is bumped and every refresh token of the account is revoked (on
+every site), so the guest's sessions end — none can be renewed into the upgraded
+account.
 
 | Error | When |
 |---|---|
@@ -154,6 +156,12 @@ account in place:
 - an address that belongs to another account → `409 UPGRADE_REFUSED`; an
   identity linked to another account → `409 IDENTITY_ALREADY_LINKED`. Both
   leave the guest unchanged (one transaction).
+
+The session rotates like the email upgrade: `tokenVersion` is bumped, every
+refresh token of the account is revoked, and the answer carries a fresh session
+for the same account next to the link result:
+`{ status: "linked", identity, session: { token, refreshToken, refreshTokenExpiresAt, user } }`
+(`amr: ["social"]`). Switch the client to that session.
 
 ## 5. API reference
 

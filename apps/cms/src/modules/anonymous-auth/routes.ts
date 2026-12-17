@@ -48,6 +48,7 @@ import { hashPassword, targetPasswordPolicy } from '../../services/auth/password
 import { isPlaceholderEmail } from '../../services/auth/placeholder-email';
 import { loadAnonymousPolicy } from './settings';
 import { createAnonymousAccount, emailTakenByAnother, upgradeAnonymousWithEmail } from './service';
+import { endGuestSessions } from './session-rotation';
 
 export const anonymousAuthRouter = new Hono<AppEnv>();
 export const anonymousMeRouter = new Hono<AppEnv>();
@@ -268,7 +269,9 @@ anonymousMeRouter.post('/upgrade/email/verify', async (c) => {
     upgraded.user.email,
   );
   emitAuthEvent(c, { type: 'user.verified', userId: user.id });
-  // `tokenVersion` was bumped: hand back a session for the upgraded account.
+  // `tokenVersion` was bumped; end the guest's sessions (refresh tokens
+  // included), then hand back a fresh session for the upgraded account.
+  await endGuestSessions(c, user.id);
   return completePasswordLoginSession(c, {
     user: upgraded.user,
     siteId,

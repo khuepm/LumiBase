@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 8
-lastUpdated: 2026-12-17T06:23:28.055Z
-contentHash: ca98a8f380e78db5
-codeVerified: 2026-12-17T06:23:28.055Z
-codeVerifiedHash: ca98a8f380e78db5
+version: 9
+lastUpdated: 2026-12-17T06:35:43.757Z
+contentHash: 00e7f55423da436d
+codeVerified: 2026-12-17T06:35:43.757Z
+codeVerifiedHash: 00e7f55423da436d
 codeVerifiedClaims: 50
 ---
 
@@ -270,7 +270,7 @@ buttons.
 | `POST /api/v1/auth/social/exchange` | public, rate-limited | `{ code, codeVerifier }` → session (same shape as `/auth/login`). |
 | `GET /api/v1/me/identities` | session | `{ identities: [{ id, provider, issuer, emailAtLink, createdAt, unlinkable }], hasPassword }`. |
 | `POST /api/v1/me/identities/{provider}/link` | session | Same body as `start`; `intent=link`. |
-| `POST /api/v1/me/identities/complete` | session | `{ code, codeVerifier }` → `{ status: "linked" \| "already_linked", identity }`. |
+| `POST /api/v1/me/identities/complete` | session | `{ code, codeVerifier }` → `{ status: "linked" \| "already_linked", identity }`; on a guest account also `session` (the upgrade rotates the session, see anonymous accounts). |
 | `DELETE /api/v1/me/identities/{id}` | session | Unlink (not the last login method). |
 | `GET /api/v1/admin/social-providers` | site admin | Provider configs (secrets reported as `hasClientSecret` / `hasApplePrivateKey`, references by name) + `callbackUri`; built-ins first, then generic providers. |
 | `GET /api/v1/admin/social-providers/presets` | site admin | Generic provider presets. |

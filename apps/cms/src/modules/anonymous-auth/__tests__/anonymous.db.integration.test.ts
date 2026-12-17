@@ -1,8 +1,8 @@
-import { and, eq, inArray, like, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, like, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EnvKeyProvider, MemoryCacheProvider } from '@lumibase/runtime';
-import { settings, sites, userSites, users, type Database } from '@lumibase/database';
+import { refreshTokens, settings, sites, userSites, users, type Database } from '@lumibase/database';
 import type { AppEnv } from '../../../env';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
 import { PLACEHOLDER_EMAIL_DOMAIN } from '../../../services/auth/placeholder-email';
@@ -153,6 +153,12 @@ describe.skipIf(!hasDbIntegrationUrl)('anonymous accounts — DB integration', (
     expect(row).toMatchObject({ id: guestId, email: NEW, isAnonymous: false, anonymousExpiresAt: null });
     expect(row!.passwordHash).toBeTruthy();
     expect(row!.tokenVersion).toBe(1);
+    // The guest's own sessions end: its refresh token can no longer renew it.
+    const live = await db
+      .select({ id: refreshTokens.id })
+      .from(refreshTokens)
+      .where(and(eq(refreshTokens.userId, guestId), isNull(refreshTokens.revokedAt)));
+    expect(live).toHaveLength(1); // only the session the upgrade just issued
     // Membership (and everything else keyed by the id) is untouched.
     expect(await db.select().from(userSites).where(eq(userSites.userId, guestId))).toHaveLength(1);
   });
@@ -239,7 +245,7 @@ describe.skipIf(!hasDbIntegrationUrl)('anonymous accounts — DB integration', (
     const first = (await signUp('192.0.2.10')).body.data!.user.id;
     const out = await linkIdentityToUser(repo, { userId: first, profile: prof() });
     expect(out.upgraded).toBe(true);
-    expect((await db.select().from(users).where(eq(users.id, first)))[0]).toMatchObject({ id: first, email: NEW, isAnonymous: false });
+    expect((await db.select().from(users).where(eq(users.id, first)))[0]).toMatchObject({ id: first, email: NEW, isAnonymous: false, tokenVersion: 1 });
     expect((await db.select().from(userIdentities).where(eq(userIdentities.userId, first)))[0]).toMatchObject({ provider: 'acme' });
 
     // Same identity on another guest: refused, and the guest is left untouched (transaction rolled back).

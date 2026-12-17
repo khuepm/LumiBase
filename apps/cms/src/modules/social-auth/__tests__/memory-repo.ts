@@ -83,7 +83,13 @@ export class MemoryIdentityRepo implements IdentityRepo {
       if (owner && owner.id !== userId) return 'email_taken';
     }
     if (input.identity && (await this.findIdentity(input.identity.issuer, input.identity.subject))) return 'identity_taken';
-    this.users.set(userId, { ...u, isAnonymous: false, anonymousExpiresAt: null, ...(input.email ? { email: input.email } : {}) });
+    this.users.set(userId, {
+      ...u,
+      isAnonymous: false,
+      anonymousExpiresAt: null,
+      tokenVersion: (u.tokenVersion ?? 0) + 1,
+      ...(input.email ? { email: input.email } : {}),
+    });
     if (input.identity) await this.insertIdentity(userId, input.identity);
     return 'ok';
   }

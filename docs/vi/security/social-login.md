@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 8
-lastUpdated: 2026-12-17T06:23:28.055Z
+version: 9
+lastUpdated: 2026-12-17T06:35:43.757Z
 translatedFrom: en
-sourceHash: ca98a8f380e78db5
+sourceHash: 00e7f55423da436d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T06:23:28.055Z
-codeVerifiedHash: ca98a8f380e78db5
+codeVerified: 2026-12-17T06:35:43.757Z
+codeVerifiedHash: 00e7f55423da436d
 codeVerifiedClaims: 50
 ---
 
@@ -276,7 +276,7 @@ nhập.
 | `POST /api/v1/auth/social/exchange` | công khai, giới hạn tần suất | `{ code, codeVerifier }` → phiên (cùng dạng với `/auth/login`). |
 | `GET /api/v1/me/identities` | phiên | `{ identities: [{ id, provider, issuer, emailAtLink, createdAt, unlinkable }], hasPassword }`. |
 | `POST /api/v1/me/identities/{provider}/link` | phiên | Body giống `start`; `intent=link`. |
-| `POST /api/v1/me/identities/complete` | phiên | `{ code, codeVerifier }` → `{ status: "linked" \| "already_linked", identity }`. |
+| `POST /api/v1/me/identities/complete` | phiên | `{ code, codeVerifier }` → `{ status: "linked" \| "already_linked", identity }`; với tài khoản khách còn có `session` (nâng cấp xoay vòng phiên, xem tài khoản ẩn danh). |
 | `DELETE /api/v1/me/identities/{id}` | phiên | Huỷ liên kết (không phải cách đăng nhập cuối cùng). |
 | `GET /api/v1/admin/social-providers` | site admin | Cấu hình provider (secret chỉ báo qua `hasClientSecret` / `hasApplePrivateKey`, tham chiếu báo theo tên) + `callbackUri`; provider có sẵn trước, rồi tới provider tổng quát. |
 | `GET /api/v1/admin/social-providers/presets` | site admin | Preset provider tổng quát. |

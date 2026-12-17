@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-12-17T05:32:56.933Z
+version: 3
+lastUpdated: 2026-12-17T06:35:41.987Z
 translatedFrom: en
-sourceHash: b55545df53dd0244
+sourceHash: a61b65fc68003dc6
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T05:32:56.933Z
-codeVerifiedHash: b55545df53dd0244
+codeVerified: 2026-12-17T06:35:41.987Z
+codeVerifiedHash: a61b65fc68003dc6
 codeVerifiedClaims: 16
 ---
 
@@ -132,8 +132,9 @@ Authorization: Bearer <guest token>
 
 → một **phiên mới** cho cùng tài khoản đó, giờ là tài khoản thường
 (`amr: ["pwd", "email_otp"]` khi có mật khẩu, `["email_otp"]` khi không). Giá trị
-`tokenVersion` của tài khoản được tăng, nên các access token của phiên khách
-ngừng hoạt động.
+`tokenVersion` của tài khoản được tăng và mọi refresh token của tài khoản bị
+thu hồi (trên mọi site), nên các phiên khách kết thúc — không phiên nào gia hạn
+được thành tài khoản đã nâng cấp.
 
 | Lỗi | Khi nào |
 |---|---|
@@ -158,6 +159,12 @@ nâng cấp tài khoản tại chỗ:
 - địa chỉ thuộc tài khoản khác → `409 UPGRADE_REFUSED`; danh tính đã liên
   kết với tài khoản khác → `409 IDENTITY_ALREADY_LINKED`. Cả hai đều để tài
   khoản khách nguyên vẹn (một transaction).
+
+Phiên được xoay vòng như khi nâng cấp bằng email: `tokenVersion` được tăng, mọi
+refresh token của tài khoản bị thu hồi, và câu trả lời mang theo một phiên mới
+cho cùng tài khoản bên cạnh kết quả liên kết:
+`{ status: "linked", identity, session: { token, refreshToken, refreshTokenExpiresAt, user } }`
+(`amr: ["social"]`). Hãy chuyển client sang phiên đó.
 
 ## 5. Tham chiếu API
 
