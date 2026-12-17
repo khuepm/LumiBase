@@ -18,6 +18,7 @@ import {
   isHostnameLive,
 } from '../services/domains/cloudflare-saas';
 import { deleteHostMapping, putHostMapping } from '../services/domains/host-cache';
+import { insertSiteDomain } from '../services/domains/site-domain-rows';
 import { systemDbFor } from '../middleware/db';
 import { isPlatformHost } from '../services/domains/platform-hosts';
 
@@ -159,22 +160,19 @@ domainsRouter.post('/', async (c) => {
 
       let row: DomainRow | undefined;
       try {
-        const insert = insertDb
-          .insert(siteDomains)
-          .values({
-            siteId,
-            hostname,
-            kind: input.kind,
-            status,
-            statusReason,
-            sslStatus,
-            cfHostnameId,
-            verification: { records },
-            verifiedAt: status === 'active' ? new Date() : null,
-          });
         // Inside the quota transaction a unique violation would abort it, so a
         // taken hostname is detected with ON CONFLICT instead (same 409).
-        [row] = tx ? await insert.onConflictDoNothing().returning() : await insert.returning();
+        row = await insertSiteDomain(insertDb, {
+          siteId,
+          hostname,
+          kind: input.kind,
+          status,
+          statusReason,
+          sslStatus,
+          cfHostnameId,
+          verification: { records },
+          verifiedAt: status === 'active' ? new Date() : null,
+        }, { ignoreConflict: Boolean(tx) });
         if (tx && !row) return taken();
       } catch (err) {
         if (isUniqueViolation(err)) return taken();

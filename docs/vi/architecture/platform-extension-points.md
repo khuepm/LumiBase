@@ -1,13 +1,13 @@
 ---
-version: 11
-lastUpdated: 2026-12-17T12:28:11.047Z
+version: 12
+lastUpdated: 2026-12-17T13:11:57.903Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f966df053e2e9340
+sourceHash: d37c2c464db97a24
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T12:28:11.047Z
-codeVerifiedHash: f966df053e2e9340
+codeVerified: 2026-12-17T13:11:57.903Z
+codeVerifiedHash: d37c2c464db97a24
 codeVerifiedClaims: 194
 ---
 
@@ -561,7 +561,9 @@ phải luôn hoạt động cho người nhận), link trong mail gửi member
 mở/nhấp chỉ ghi nhận mail đã gửi), trang auth hosted (`/api/v1/hosted-auth/*`:
 các trang mà script gọi `/api/v1/auth/*`, vốn được phục vụ ở mọi chế độ), khoá
 công khai của token phiên (`/.well-known/jwks.json`, cấp instance, không có
-site), OAuth callback của git (không mang site
+site), instance plane (`/api/v1/instance`: credential của instance tạo
+organization và site đầu tiên, nên chưa có site nào để hỏi trạng thái), OAuth
+callback của git (không mang site
 trong đường dẫn và chỉ hoàn tất một kết nối mà API có xác thực đã bắt đầu),
 SCIM (`/scim/v2`), setup, khôi phục (`/api/v1/admin/security` trước khi đăng
 nhập), health, metrics, `/api/v1/system`, `/api/v1/ops`, `/api/v1/utils` và

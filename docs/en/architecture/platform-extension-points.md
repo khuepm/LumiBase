@@ -1,10 +1,10 @@
 ---
-version: 11
-lastUpdated: 2026-12-17T12:28:11.047Z
+version: 12
+lastUpdated: 2026-12-17T13:11:57.903Z
 sourceLang: en
-contentHash: f966df053e2e9340
-codeVerified: 2026-12-17T12:28:11.047Z
-codeVerifiedHash: f966df053e2e9340
+contentHash: d37c2c464db97a24
+codeVerified: 2026-12-17T13:11:57.903Z
+codeVerifiedHash: d37c2c464db97a24
 codeVerifiedClaims: 194
 ---
 
@@ -560,7 +560,9 @@ must keep working for recipients), member mail links (`/api/v1/portal/email/*`:
 one-click unsubscribe for the same reason, and open and click tracking that only
 records mail already sent), hosted auth pages (`/api/v1/hosted-auth/*`: pages
 whose script calls `/api/v1/auth/*`, which every mode serves), the session token
-public keys (`/.well-known/jwks.json`, instance-level, no site), the git OAuth callback (it carries no site in
+public keys (`/.well-known/jwks.json`, instance-level, no site), the instance
+plane (`/api/v1/instance`: the instance credential creates an organization and
+its first site, so there is no site yet whose state to ask), the git OAuth callback (it carries no site in
 its path and only completes a connection the authenticated API started), SCIM
 (`/scim/v2`), setup, recovery (`/api/v1/admin/security` before sign-in),
 health, metrics, `/api/v1/system`, `/api/v1/ops`, `/api/v1/utils` and
