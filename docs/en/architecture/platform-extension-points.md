@@ -1,10 +1,10 @@
 ---
-version: 17
-lastUpdated: 2026-12-17T06:40:13.463Z
+version: 18
+lastUpdated: 2026-12-17T06:41:30.877Z
 sourceLang: en
-contentHash: 90a4f7105020a6fb
-codeVerified: 2026-12-17T06:40:13.463Z
-codeVerifiedHash: 90a4f7105020a6fb
+contentHash: d39b5a924cb8af42
+codeVerified: 2026-12-17T06:41:30.877Z
+codeVerifiedHash: d39b5a924cb8af42
 codeVerifiedClaims: 134
 ---
 
@@ -906,8 +906,8 @@ An account is returned without its password hash or any credential:
 `emailVerified` is true once the account proved it receives mail at `email`
 (`users.email_verified_at`, the last proof): the verification link, an
 accepted invite, a completed password reset, an emailed sign-in code or link,
-an emailed second-factor code, or a social login whose provider asserts the
-account's own address. It is what an OIDC provider built on the service can
+an emailed second-factor code, a Member Portal sign-in link, or a social login
+whose provider asserts the account's own address. It is what an OIDC provider built on the service can
 emit as `email_verified`. A provisioned account, and every account from before
 migration 0081, reads `false` until it proves the address; a database trigger
 clears the proof whenever the address changes. Sign-in to an account that

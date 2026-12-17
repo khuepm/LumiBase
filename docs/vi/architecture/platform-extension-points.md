@@ -1,13 +1,13 @@
 ---
-version: 17
-lastUpdated: 2026-12-17T06:40:13.463Z
+version: 18
+lastUpdated: 2026-12-17T06:41:30.877Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 90a4f7105020a6fb
+sourceHash: d39b5a924cb8af42
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T06:40:13.463Z
-codeVerifiedHash: 90a4f7105020a6fb
+codeVerified: 2026-12-17T06:41:30.877Z
+codeVerifiedHash: d39b5a924cb8af42
 codeVerifiedClaims: 134
 ---
 
@@ -901,8 +901,8 @@ Tài khoản được trả về không kèm hash mật khẩu hay bất kỳ th
 `emailVerified` là true khi tài khoản đã chứng minh nhận được thư ở `email`
 (`users.email_verified_at`, lần chứng minh gần nhất): link xác minh, lời mời đã
 chấp nhận, lần đặt lại mật khẩu đã hoàn tất, mã hoặc link đăng nhập gửi qua
-email, mã yếu tố thứ hai gửi qua email, hoặc đăng nhập mạng xã hội mà nhà cung
-cấp khẳng định đúng địa chỉ của tài khoản. Đó là giá trị một OIDC provider xây
+email, mã yếu tố thứ hai gửi qua email, link đăng nhập Member Portal, hoặc đăng
+nhập mạng xã hội mà nhà cung cấp khẳng định đúng địa chỉ của tài khoản. Đó là giá trị một OIDC provider xây
 trên service có thể phát ra làm `email_verified`. Tài khoản được provision, và
 mọi tài khoản từ trước migration 0081, đọc là `false` cho tới khi chứng minh
 địa chỉ; một trigger database xoá bằng chứng mỗi khi địa chỉ thay đổi. Đăng nhập
