@@ -17,12 +17,14 @@ import {
   type SourceExport,
 } from '@lumibase/contracts/migrate';
 import { requireConnection, resolveConfig } from '../config.js';
+import { loadMongoSource } from './migrate-mongodb.js';
 import { CliError } from '../errors.js';
 import { boolFlag, stringFlag, type ParsedArgs } from '../utils/args.js';
 import { log } from '../utils/log.js';
 
 /**
- * `lumibase migrate <source> --file <export>` (#728).
+ * `lumibase migrate <source>` (#728): `contentful --file <export>`, or
+ * `mongodb --dir <folder>` / `mongodb --db <name>` with `MONGODB_URI` set.
  *
  * Dry run by default: parses the export, reads the site's schema and prints
  * the plan (collections and fields to create, conflicts, warnings). Nothing
@@ -38,7 +40,7 @@ import { log } from '../utils/log.js';
  *   destination (CMS URL + site) and is refused for any other destination.
  */
 
-export const SUPPORTED_SOURCES = ['contentful'] as const;
+export const SUPPORTED_SOURCES = ['contentful', 'mongodb'] as const;
 type Source = (typeof SUPPORTED_SOURCES)[number];
 
 export interface MigrateTarget {
@@ -148,7 +150,7 @@ function parseLocaleMap(raw: string | undefined): Record<string, string> | undef
   return map;
 }
 
-function loadExport(source: Source, file: string): SourceExport {
+function loadContentfulExport(file: string): SourceExport {
   let json: unknown;
   try {
     json = JSON.parse(readFileSync(file, 'utf8'));
@@ -184,8 +186,12 @@ export async function migrateCommand(args: ParsedArgs, options: MigrateCommandOp
       `Supported: ${SUPPORTED_SOURCES.join(', ')}. Example: lumibase migrate contentful --file space.json`,
     );
   }
-  const file = stringFlag(args, 'file');
-  if (!file) throw new CliError('Missing --file <export.json>.', 'Create it with `contentful space export --include-drafts`.');
+  const env = options.env ?? process.env;
+  let file: string | undefined;
+  if (source === 'contentful') {
+    file = stringFlag(args, 'file');
+    if (!file) throw new CliError('Missing --file <export.json>.', 'Create it with `contentful space export --include-drafts`.');
+  }
 
   const config = resolveConfig(args, { cwd, env: options.env });
   requireConnection(config);
@@ -212,7 +218,8 @@ export async function migrateCommand(args: ParsedArgs, options: MigrateCommandOp
     }
   };
 
-  const exported = loadExport(source, resolve(cwd, file));
+  const exported =
+    source === 'mongodb' ? await loadMongoSource(args, { cwd, env }) : loadContentfulExport(resolve(cwd, file ?? ''));
 
   // Current schema of the collections the plan may touch.
   const listed = (await call(() => client.schema.listCollections())).data as Array<{ name: string }>;

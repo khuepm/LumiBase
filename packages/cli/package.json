@@ -37,10 +37,11 @@
     "@lumibase/contracts": "workspace:*",
     "@lumibase/sdk": "workspace:*",
     "jiti": "^2.7.0",
+    "mongodb": "^7.0.0",
     "picocolors": "^1.1.1"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "tsup": "^9.0.0",
     "typescript": "^5.6.2",
     "vitest": "^5.1.2"
