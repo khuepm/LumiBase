@@ -5,6 +5,7 @@ import type { AppEnv } from './env';
 import { resolveCorsOrigin } from './config/cors';
 import { adminPathGuard } from './middleware/admin-path-guard';
 import { withAuditContext } from './middleware/audit-context';
+import { withForwardedClientIp } from './modules/login-guard/forwarded-ip';
 import { withJsonBodyLimit } from './middleware/body-limit';
 import { withAuth } from './middleware/auth';
 import { withDb, withSystemDb } from './middleware/db';
@@ -21,6 +22,7 @@ import { requireSetupComplete } from './middleware/setup-required';
 import { withSiteMembership } from './middleware/site-membership';
 import { withStudioAccess } from './middleware/studio-access';
 import { withAdminChangeAudit } from './middleware/admin-change-audit';
+import { mountImpersonationGuard } from './middleware/impersonation-guard';
 import { withControlPlaneAccessGuard } from './middleware/control-plane-access-guard';
 import { withFileUploadPolicy } from './middleware/file-upload-policy';
 import { apiSurface, withEntitlement } from './middleware/entitlement';
@@ -171,6 +173,9 @@ app.use('*', withRuntime());
 // Wraps everything below, so delivery and the authenticated chain are both
 // reported from this one point, after the response.
 app.use('*', withUsage());
+// Trusted client-IP forwarding (#1250): before anything reads the client IP,
+// so every per-IP brake keys on the end user behind an authenticated gateway.
+app.use('*', withForwardedClientIp());
 const corsMiddleware = cors({
   origin: (origin, c) => resolveCorsOrigin(origin, c.env),
   credentials: true,
@@ -341,6 +346,10 @@ api.use('*', withEntitlement({ dimension: ENTITLEMENT_DIMENSIONS.apiRequests, su
 // schema, access, users, domains, keys, …). After the guard chain, so denied
 // requests never reach it (the guards audit those themselves).
 api.use('*', withAdminChangeAudit());
+// Impersonation guard (#1250, item 24): a token with an RFC 8693 `act` claim
+// never changes the account's credentials, sessions, consents, existence or
+// exports its data. Before the `/me` routers: Hono runs handlers in order.
+mountImpersonationGuard(api);
 // Sub-routers must be attached to their parent BEFORE the parent is mounted
 // on `api`: Hono's `route()` copies the child's routes at call time, so
 // anything registered on `authRouter`/`meRouter` afterwards is invisible to

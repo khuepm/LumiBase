@@ -1,13 +1,13 @@
 ---
-version: 48
-lastUpdated: 2026-12-14T15:17:00.963Z
+version: 49
+lastUpdated: 2026-12-17T11:47:39.147Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e3b5bc35346b0366
+sourceHash: 9664788313474bcc
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T15:17:00.963Z
-codeVerifiedHash: e3b5bc35346b0366
+codeVerified: 2026-12-17T11:47:39.147Z
+codeVerifiedHash: 9664788313474bcc
 codeVerifiedClaims: 22
 ---
 
@@ -66,7 +66,7 @@ Migration nằm ở `packages/database/migrations/` và `packages/database/drizz
 ### `organization_members`
 - `userId`, `organizationId`, `role`, `createdAt`; PK ghép `(userId, organizationId)`. CHECK role: `owner`, `admin`, `billing`, `member`. Role dùng ma trận `canOrg` cố định, không dùng policy site. Bảng organization có RLS theo `lumibase.organization_id`.
 
-### `instance_provisionings` (`instance.ts`, migration `0081`)
+### `instance_provisionings` (`instance.ts`, migration `0082`)
 - Biên nhận của một lần cấp phát ở instance plane (ADR-013 §6): `id` text PK (nanoid), `idempotencyKey` (duy nhất), `fingerprint` (sha256 của payload đã validate), `organizationId` FK tới `organizations` với delete CASCADE, `siteId`, `ownerUserId`, `credentialFingerprint` (8 ký tự hex, không bao giờ là credential), `responseStatus`, `response` jsonb, `createdAt`. Được ghi trong cùng transaction với các dòng mà nó mô tả. Bảng platform không có site scope: RLS được bật và force mà không có policy, nên chỉ system role đọc hoặc ghi.
 
 ### `sites`

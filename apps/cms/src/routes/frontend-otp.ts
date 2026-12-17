@@ -27,6 +27,7 @@ import { Hono, type Context } from 'hono';
 import { eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import { users } from '@lumibase/database';
+import { markEmailVerified } from '../services/auth/email-verified';
 import {
   EmailOtpSendSchema,
   EmailOtpVerifySchema,
@@ -50,7 +51,7 @@ import {
   type AuthRealm,
 } from '../services/auth/identity-pool';
 import { AuditLogger } from '../modules/audit/logger';
-import { consumeMfaChallengeJti } from '../modules/mfa/totp-service';
+import { completeMfaChallenge, takeMfaChallengeAttempt } from '../modules/mfa/totp-service';
 import { loadSecondFactors } from '../modules/mfa/tfa-state';
 import {
   checkEmailOtpSendIpRateLimit,
@@ -189,10 +190,10 @@ frontendOtpAuthRouter.post('/verify-email-otp', async (c) => {
   const claims = await verifyMfaChallengeToken(parsed.data.challengeToken, jwtSecret);
   if (!claims || claims.siteId !== siteId) return c.json(INVALID_TOKEN, 401);
 
-  // One password leg, one second factor: the challenge is spent here whether
-  // or not the code is right, exactly like `/auth/verify-totp`.
+  // One attempt of the challenge (#1250, item 10), exactly like
+  // `/auth/verify-totp`: a wrong code does not spend it, a right one does.
   const cache = c.get('runtime').cache;
-  if (!(await consumeMfaChallengeJti(cache, claims.jti))) return c.json(INVALID_TOKEN, 401);
+  if (!(await takeMfaChallengeAttempt(cache, claims.jti))) return c.json(INVALID_TOKEN, 401);
 
   const ip = extractClientIp(c);
   const rate = await checkEmailOtpVerifyRateLimit(c.get('runtime').rateLimiter, ip, claims.userId);
@@ -217,6 +218,7 @@ frontendOtpAuthRouter.post('/verify-email-otp', async (c) => {
     emitAuthEvent(c, { type: 'user.login_failed', userId: claims.userId, reason: 'invalid_credentials' });
     return c.json(INVALID_CODE, 401);
   }
+  if (!(await completeMfaChallenge(cache, claims.jti))) return c.json(INVALID_TOKEN, 401);
 
   const [user] = await db.select().from(users).where(eq(users.id, claims.userId)).limit(1);
   if (user && !tokenPoolMatches(claims.poolId, user)) return c.json(INVALID_TOKEN, 401);
@@ -234,6 +236,8 @@ frontendOtpAuthRouter.post('/verify-email-otp', async (c) => {
     tfaVerified: true,
     amr: ['pwd', 'otp'],
     onAuthorized: async () => {
+      // The emailed second-factor code came to the mailbox (#1250, item 4).
+      await markEmailVerified(db, user.id, user.email);
       await recordLoginSuccess(db, {
         userId: user.id,
         email: user.email.toLowerCase(),
@@ -356,6 +360,8 @@ async function passwordlessSession(
     tokenRoles: roles,
     amr: [kind === 'email_otp' ? 'email_otp' : 'email_link'],
     onAuthorized: async () => {
+      // The code or link came to the mailbox (#1250, item 4).
+      await markEmailVerified(db, user.id, user.email);
       await recordLoginSuccess(db, {
         userId: user.id,
         email: user.email.toLowerCase(),

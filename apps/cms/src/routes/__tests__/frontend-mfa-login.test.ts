@@ -255,7 +255,7 @@ describe('mode required', () => {
     expect(stub.recordLoginSuccess).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: 'email_otp' }), expect.anything());
   });
 
-  it('one second factor per challenge: a wrong code spends it', async () => {
+  it('a wrong code does not spend the challenge; the right one does (#1250, item 10)', async () => {
     const app = buildApp();
     const challengeToken = (await login(app, 'sub@example.test')).body.data!.challengeToken!;
     await post(app, '/api/v1/auth/email-otp/send', { challengeToken });
@@ -263,10 +263,31 @@ describe('mode required', () => {
     const wrong = code === '000000' ? '111111' : '000000';
     const bad = await post(app, '/api/v1/auth/verify-email-otp', { challengeToken, code: wrong });
     expect(bad.status).toBe(401);
+    expect((await bad.json() as LoginBody).errors![0]!.code).toBe('INVALID_CODE');
     expect(stub.events).toContainEqual({ type: 'user.login_failed', userId: 'usr_sub', reason: 'invalid_credentials' });
     const retry = await post(app, '/api/v1/auth/verify-email-otp', { challengeToken, code });
-    expect(retry.status).toBe(401);
-    expect((await retry.json() as LoginBody).errors![0]!.code).toBe('INVALID_TOKEN');
+    expect(retry.status).toBe(200);
+    // Spent by the success: the same challenge opens no second session.
+    await post(app, '/api/v1/auth/email-otp/send', { challengeToken });
+    const { code: again } = stub.sendLoginCodeEmail.mock.calls.at(-1)![0] as { code: string };
+    const replay = await post(app, '/api/v1/auth/verify-email-otp', { challengeToken, code: again });
+    expect(replay.status).toBe(401);
+    expect((await replay.json() as LoginBody).errors![0]!.code).toBe('INVALID_TOKEN');
+  });
+
+  it('the fifth wrong second factor spends the challenge (#1250, item 10)', async () => {
+    mini.seed(userTotpCredentials, [{ userId: 'usr_sub', secretCiphertext: 'x', secretKeyId: 'k', verifiedAt: new Date() }]);
+    const app = buildApp();
+    const challengeToken = (await login(app, 'sub@example.test')).body.data!.challengeToken!;
+    stub.verifyUserTotpCode.mockResolvedValue(false);
+    for (let i = 0; i < 5; i++) {
+      const wrong = await post(app, '/api/v1/auth/verify-totp', { challengeToken, code: '000000' });
+      expect((await wrong.json() as LoginBody).errors![0]!.code).toBe('INVALID_CODE');
+    }
+    stub.verifyUserTotpCode.mockResolvedValue(true);
+    const late = await post(app, '/api/v1/auth/verify-totp', { challengeToken, code: '123456' });
+    expect(late.status).toBe(401);
+    expect((await late.json() as LoginBody).errors![0]!.code).toBe('INVALID_TOKEN');
   });
 
   it('offers the user’s TOTP too, and verify-totp accepts the frontend challenge', async () => {
@@ -356,6 +377,8 @@ describe('passwordless email code and sign-in link', () => {
     const claims = decodeJwt((await res.json() as LoginBody).data!.token!);
     expect(claims).toMatchObject({ aud: TOKEN_AUDIENCE.frontend, userId: 'usr_sub', amr: ['email_otp'] });
     expect(claims.tfaVerified).toBeUndefined();
+    // The code came to the mailbox: the address is proven (#1250, item 4).
+    expect(mini.rows(users).find((u) => u.id === 'usr_sub')!.emailVerifiedAt).toBeInstanceOf(Date);
     // Single use.
     expect((await post(app, '/api/v1/auth/otp/verify', { email: 'sub@example.test', code })).status).toBe(401);
   });
@@ -385,6 +408,7 @@ describe('passwordless email code and sign-in link', () => {
     const res = await post(app, '/api/v1/auth/magic-link/verify', { token });
     expect(res.status).toBe(200);
     expect(decodeJwt((await res.json() as LoginBody).data!.token!)).toMatchObject({ aud: TOKEN_AUDIENCE.frontend, amr: ['email_link'] });
+    expect(mini.rows(users).find((u) => u.id === 'usr_sub')!.emailVerifiedAt).toBeInstanceOf(Date);
     expect((await post(app, '/api/v1/auth/magic-link/verify', { token })).status).toBe(401);
   });
 
@@ -470,5 +494,41 @@ describe('an account that reaches beyond the site', () => {
     const challengeToken = (await login(app, 'sub@example.test')).body.data!.challengeToken!;
     await post(app, '/api/v1/auth/email-otp/send', { challengeToken });
     expect(stub.sendLoginCodeEmail.mock.calls[0]![0]).toMatchObject({ builtInOnly: false });
+  });
+});
+
+describe('unverified is not suspended (#1250, item 4)', () => {
+  beforeEach(() => setMode(undefined));
+
+  it('a self-registrant that has not verified gets ACCOUNT_NOT_VERIFIED, only after the right password', async () => {
+    const row = mini.rows(users).find((u) => u.id === 'usr_sub')!;
+    row.status = 'invited';
+    const app = buildApp();
+    const ok = await login(app, 'sub@example.test');
+    expect(ok.status).toBe(403);
+    expect(ok.body.errors?.[0]?.code).toBe('ACCOUNT_NOT_VERIFIED');
+    // A wrong password answers as for any account: nothing about its state.
+    const wrong = await post(app, '/api/v1/auth/login', { email: 'sub@example.test', password: 'Wrong-Horse-9' });
+    expect(wrong.status).toBe(401);
+    expect(((await wrong.json()) as LoginBody).errors?.[0]?.code).toBe('INVALID_CREDENTIALS');
+  });
+
+  it('a suspended account keeps ACCOUNT_DISABLED', async () => {
+    mini.rows(users).find((u) => u.id === 'usr_sub')!.status = 'suspended';
+    const res = await login(buildApp(), 'sub@example.test');
+    expect(res.status).toBe(403);
+    expect(res.body.errors?.[0]?.code).toBe('ACCOUNT_DISABLED');
+  });
+});
+
+describe('access token never outlives its session (#1250, item 25)', () => {
+  it('a password sign-in caps the access token at the refresh token\'s expiry', async () => {
+    setMode(undefined);
+    // The refresh stub ends the session in 60 s; the frontend access TTL is 30 d.
+    const res = await login(buildApp(), 'sub@example.test');
+    expect(res.status).toBe(200);
+    const { exp, iat } = decodeJwt(res.body.data!.token!);
+    expect(exp! - iat!).toBeLessThanOrEqual(60);
+    expect(exp! - iat!).toBeGreaterThanOrEqual(58);
   });
 });

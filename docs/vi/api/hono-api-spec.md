@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 92
-lastUpdated: 2026-12-14T16:13:18.231Z
+version: 93
+lastUpdated: 2026-12-17T11:47:32.633Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 65aa3985b3d9d606
+sourceHash: d6e6adcc0778c46b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T16:13:18.231Z
-codeVerifiedHash: 65aa3985b3d9d606
-codeVerifiedClaims: 914
+codeVerified: 2026-12-17T11:47:32.633Z
+codeVerifiedHash: d6e6adcc0778c46b
+codeVerifiedClaims: 912
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -82,6 +82,9 @@ Phản hồi lỗi:
 | `APPROVAL_ALREADY_DECIDED` | 409 | Quyết định phê duyệt trái ngược đã được commit |
 | `POOLED_ACCOUNT_STUDIO_ROLE` | 409 | Tài khoản thuộc identity pool của một site không thể giữ role có quyền Studio (#1202) |
 | `SITE_HAS_END_USERS` | 409 | Site đã có người dùng cuối ở pool mặc định nên không thể gán identity pool (`members` = số lượng) (#1202) |
+| `IMPERSONATION_FORBIDDEN` | 403 | Access token mang claim `act` (RFC 8693), và thao tác tự phục vụ (`action`: `password`, `mfa`, `linked_identities`, `sessions`, `consents`, `account_deletion`, `data_export`, `api_keys`) chỉ chủ tài khoản được làm (#1250) |
+| `ACCOUNT_NOT_VERIFIED` | 403 | Đăng nhập đúng mật khẩu vào tài khoản chưa xác minh địa chỉ email; tài khoản bị tạm ngưng là `ACCOUNT_DISABLED` (#1250) |
+| `SUSPENSION_SOURCE_MISMATCH` | 409 | `PATCH /users/:id` không thể kích hoạt lại tài khoản do nguồn khác (`suspendedBy`: `directory_sync`, `anomaly`) tạm ngưng (#1250) |
 
 > **Tín hiệu Deprecation.** Một điểm cuối sắp ngưng hoạt động sẽ trả về các header response IETF `Deprecation` và `Sunset` (RFC 8594) cộng với `Link rel="deprecation"` dẫn tới changelog. Phía client nên log các header này và chuyển đổi trước ngày `Sunset`. Xem `docs/en/security/owasp-api-top-10-audit.md` (API9).
 
@@ -183,7 +186,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/.well-known/jwks.json` | public | Khoá công khai (JWK Set) để kiểm token phiên ES256; `404` khi chưa cấu hình khoá ký — xem [Khoá ký token](../operations/token-signing-keys.md) |
 | `POST` | `/api/v1/auth/verify-totp` | public | Chặng thứ hai của login hai bước (Studio, hoặc `frontend` trên site đã bật `auth.frontendMfa`) — đổi MFA challenge token + TOTP code (hoặc recovery code) lấy một session |
 | `POST` | `/api/v1/auth/email-otp/send` | public | Gửi mã sáu chữ số qua email cho challenge `frontend` có `methods` chứa `email_otp` → `202` |
-| `POST` | `/api/v1/auth/verify-email-otp` | public | Hoàn tất challenge `frontend` bằng mã đã gửi (tiêu challenge) → session, `amr: ["pwd","otp"]` |
+| `POST` | `/api/v1/auth/verify-email-otp` | public | Hoàn tất challenge `frontend` bằng mã đã gửi (mã đúng thì tiêu challenge; mã sai dùng một trong 5 lần thử của nó) → session, `amr: ["pwd","otp"]` |
 | `POST` | `/api/v1/auth/otp/request` | public | Mã đăng nhập không mật khẩu cho realm frontend (`auth.frontendMfa.passwordless`); `202` chung |
 | `POST` | `/api/v1/auth/otp/verify` | public | Đổi mã không mật khẩu → session `frontend`, `amr: ["email_otp"]` |
 | `POST` | `/api/v1/auth/magic-link/request` | public | Gửi link đăng nhập dùng một lần tới `redirectUrl` (một trong các `auth.frontendMfa.origins` của site); `202` chung |
@@ -256,8 +259,9 @@ session. Nó trả về một challenge:
 ```
 
 Challenge token mang audience `mfa-challenge` nên không thể replay như một
-session JWT, và `jti` của nó dùng-một-lần (được theo dõi trong cache provider).
-Verify bị giới hạn tần suất theo user và theo IP. Verify thành công thì access
+session JWT. `jti` của nó cho phép 5 lần thử yếu tố thứ hai (được theo dõi
+trong cache provider): mã sai dùng một lần, mã đúng thì tiêu challenge, nên một
+challenge mở được nhiều nhất một session. Verify bị giới hạn tần suất theo user và theo IP. Verify thành công thì access
 JWT được cấp với `amr: ["pwd", "totp"]`. Step-up theo policy
 (`anomalyAction: 'require_mfa'`) dùng đúng luồng challenge này khi user đã
 enroll TOTP, và vẫn trả `401 MFA_REQUIRED` khi họ chưa enroll.
@@ -1123,7 +1127,6 @@ environment trả `X-Robots-Tag: noindex, nofollow`.
 | `GET/PATCH/DELETE` | `/api/v1/users/:id` | Lấy / cập nhật / xóa người dùng |
 | `GET`/`PATCH` | `/api/v1/users/:id/metadata` | Đọc / thay `publicMetadata` và `privateMetadata` của một thành viên trên site này (quản trị site) |
 | `POST` | `/api/v1/users/invite` | Gửi email mời |
-| `POST` | `/api/v1/users/:id/impersonate` | Mạo danh (chỉ admin) |
 | `GET` | `/api/v1/users/:id/sessions` | Liệt kê các phiên hoạt động |
 | `DELETE` | `/api/v1/sessions/:id` | Thu hồi một phiên làm việc |
 | `GET/POST/PATCH/DELETE` | `/api/v1/teams` | CRUD Team |

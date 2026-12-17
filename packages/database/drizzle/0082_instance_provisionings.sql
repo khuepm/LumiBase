@@ -1,4 +1,4 @@
--- 0081_instance_provisionings — instance-plane provisioning receipts (#1108).
+-- 0082_instance_provisionings — instance-plane provisioning receipts (#1108).
 --
 -- One new platform table; additive only, no backfill. A row is written in the
 -- same transaction as the organization, first site, owner membership and

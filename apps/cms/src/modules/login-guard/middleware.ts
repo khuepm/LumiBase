@@ -173,6 +173,9 @@ export function loginGuardMiddleware(
       email,
       ip,
       poolId: pool.poolId,
+      // End users of a site's own pool: a lock reads like a wrong password
+      // (#1250, item 9); staff and the default pool keep 423 ACCOUNT_LOCKED.
+      lockedAnswer: pool.poolId === DEFAULT_IDENTITY_POOL_ID ? 'account_locked' : 'invalid_credentials',
       now: options.now ? options.now() : new Date(),
     });
 
@@ -195,6 +198,14 @@ interface PrecheckArgs {
   readonly now: Date;
   /** Identity pool the email is looked up in (#1202). Absent = the default pool. */
   readonly poolId?: string;
+  /**
+   * How a locked account is answered (#1250, item 9). `account_locked` (the
+   * default): 423 `ACCOUNT_LOCKED` before the password is looked at.
+   * `invalid_credentials`: the lock is not revealed here; the request goes on
+   * to the IP check and then to the handler, which answers it exactly like a
+   * wrong password. Used for the end users of a site's own identity pool.
+   */
+  readonly lockedAnswer?: 'account_locked' | 'invalid_credentials';
 }
 
 /**
@@ -247,7 +258,7 @@ export async function precheckLogin(
   // request timing profile doesn't change shape based on whether the
   // body parsed cleanly. A blank email simply won't match any row.
   const lockedUntil = await selectUserLockedUntil(db, emailLower, poolId);
-  if (lockedUntil && lockedUntil.getTime() > now.getTime()) {
+  if (args.lockedAnswer !== 'invalid_credentials' && lockedUntil && lockedUntil.getTime() > now.getTime()) {
     const retryAfterSeconds = Math.max(
       1,
       Math.ceil((lockedUntil.getTime() - now.getTime()) / 1000),

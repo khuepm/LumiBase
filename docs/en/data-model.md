@@ -1,10 +1,10 @@
 ---
-version: 48
-lastUpdated: 2026-12-14T15:17:00.963Z
+version: 49
+lastUpdated: 2026-12-17T11:47:39.147Z
 sourceLang: en
-contentHash: e3b5bc35346b0366
-codeVerified: 2026-12-14T15:17:00.963Z
-codeVerifiedHash: e3b5bc35346b0366
+contentHash: 9664788313474bcc
+codeVerified: 2026-12-17T11:47:39.147Z
+codeVerifiedHash: 9664788313474bcc
 codeVerifiedClaims: 22
 ---
 
@@ -62,7 +62,7 @@ Migrations live in `packages/database/migrations/` and `packages/database/drizzl
 ### `organization_members`
 - `userId`, `organizationId`, `role`, `createdAt`; composite PK `(userId, organizationId)`. Role CHECK: `owner`, `admin`, `billing`, `member`. Roles use the fixed `canOrg` matrix, not site policies. Organization tables have RLS using `lumibase.organization_id`.
 
-### `instance_provisionings` (`instance.ts`, migration `0081`)
+### `instance_provisionings` (`instance.ts`, migration `0082`)
 - Receipt of one instance-plane provisioning (ADR-013 §6): `id` text PK (nanoid), `idempotencyKey` (unique), `fingerprint` (sha256 of the validated payload), `organizationId` FK to `organizations` with delete CASCADE, `siteId`, `ownerUserId`, `credentialFingerprint` (8 hex chars, never the credential), `responseStatus`, `response` jsonb, `createdAt`. Written in the same transaction as the rows it describes. Platform table with no site scope: RLS is enabled and forced with no policy, so only the system role reads or writes it.
 
 ### `sites`

@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 5
-lastUpdated: 2026-10-17T16:36:20.390Z
+version: 6
+lastUpdated: 2026-12-15T02:09:21.542Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 59729a48912c6d74
+sourceHash: eafa9f307f7cf15d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-10-17T16:36:20.390Z
-codeVerifiedHash: 59729a48912c6d74
-codeVerifiedClaims: 72
+codeVerified: 2026-12-15T02:09:21.542Z
+codeVerifiedHash: eafa9f307f7cf15d
+codeVerifiedClaims: 80
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -72,6 +72,24 @@ kèm `Retry-After`, và không bao giờ để một request bị từ chối k�
   `ipLockoutDurationSeconds`.
 - **Khóa tài khoản** — `apps/cms/src/modules/login-guard/middleware.ts` chặn
   login khi `users.lockedUntil > now()` và trả `423 ACCOUNT_LOCKED`.
+  Ngoại lệ là end user của identity pool riêng của một site: việc bị khoá không
+  bị lộ ra, và login handler (`apps/cms/src/routes/auth.ts`) trả
+  `401 INVALID_CREDENTIALS` y hệt như khi sai mật khẩu, bất kể mật khẩu gửi lên
+  là gì. Nó kiểm tra với dummy hash, không bao giờ với hash của chính tài khoản,
+  nên việc khoá không thành một oracle mật khẩu; lần thử vẫn được đếm (lý do
+  `account_locked`) mà không dời hạn khoá; độ trễ và body giống hệt. Bộ giới hạn
+  theo IP vẫn chạy trước.
+- **Client IP sau một gateway** — mọi phanh theo IP (login `IP_BLOCKED`,
+  register, forgot-password, email OTP, magic link, MFA, passkeys) đều lấy khoá
+  từ `extractClientIp` (`apps/cms/src/modules/login-guard/ip-extract.ts`). Một
+  caller nội bộ đã xác thực có thể nêu địa chỉ của end user thay cho địa chỉ của
+  chính nó: trong cùng process bằng `forwardClientIp(request, ip)`, hoặc từ xa
+  bằng `X-LumiBase-Client-IP` được ký bởi `X-LumiBase-Client-IP-Signature`
+  (HMAC-SHA256 với `LUMIBASE_CLIENT_IP_FORWARDING_SECRET`, gắn với method và
+  path, có hiệu lực 60 giây). Header đó từ bất kỳ caller nào khác, hoặc kèm một
+  chữ ký không xác minh được, đều bị bỏ qua
+  (`apps/cms/src/modules/login-guard/forwarded-ip.ts`). Xem
+  [Platform extension points](../architecture/platform-extension-points.md#chuyển-tiếp-client-ip-tin-cậy).
 - **Giới hạn recovery** — `apps/cms/src/modules/recovery/rate-limit.ts` áp ngân
   sách **dùng chung** 3 request / IP / giờ cho *cả* `/recover` lẫn `/forgot-path`
   (key theo IP đơn thuần, nên kẻ tấn công không thể nhân đôi ngân sách bằng cách
