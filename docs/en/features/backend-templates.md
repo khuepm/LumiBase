@@ -1,10 +1,10 @@
 ---
-version: 10
-lastUpdated: 2026-12-17T03:31:47.691Z
+version: 11
+lastUpdated: 2026-12-17T04:39:18.562Z
 sourceLang: en
-contentHash: 7ec304905af2044e
-codeVerified: 2026-12-17T03:31:47.691Z
-codeVerifiedHash: 7ec304905af2044e
+contentHash: ca1e0ad9c7d3fdd0
+codeVerified: 2026-12-17T04:39:18.562Z
+codeVerifiedHash: ca1e0ad9c7d3fdd0
 codeVerifiedClaims: 30
 ---
 
@@ -425,7 +425,7 @@ every other client.
   install requested by an agent over MCP waits in Mission Control → Inbox (see
   above).
 
-## Official template: `wordpress-alike` 1.0.0
+## Official template: `wordpress-alike` 1.0.1
 
 A blog backend modelled on familiar WordPress concepts. It ships with the CMS
 (`GET /api/v1/backend-templates/official`). The asset is
@@ -447,6 +447,13 @@ and it targets CMS `>=2.1.0 <3.0.0`.
 name, so `author.name` or `parent.title` read through it. The taxonomy
 junctions are explicit collections.
 
+- **Relation fields in Studio.** Since 1.0.1 every relation field uses the
+  `relation-m2o` picker and the `relation` display, so forms offer the related
+  records by name and lists show names. Revision 1.0.0 declared an interface
+  Studio does not have, and its relation fields were a text box holding an id.
+  A backend installed from 1.0.0 keeps that until its fields are edited in
+  Data model; the template's collections, fields and relations are otherwise
+  the same.
 - **Authors are content profiles, not login accounts.** An author cannot sign
   in, and installing the template creates no user, role or permission.
 - **Choices.** The `status` and `comment_status` choices are enforced on

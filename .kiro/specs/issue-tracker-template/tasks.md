@@ -14,6 +14,6 @@ Status: proposed; no work item is assigned or started. No GitHub epic or issues 
 | IT08 | marketplace + LumiBase | "Add to workspace" for a template: download by digest, import into the site catalog, open the Studio install review on the exact revision | R5, R6 | IT07 |
 | IT09 | marketplace + enterprise-core | Paid templates: purchase, entitlement check before download, seller payout | R5 | IT08, open question 1 |
 | IT10 | LumiBase | Done 2026-12-17: defects found in the first run — D1 picker label, D3 prefixed picker targets, D4 `status` column, D5 field label | Findings | — |
-| IT11 | LumiBase | Fix the official `wordpress-alike` relation interface (D2); it is a published 1.0.0 revision, so the fix is a new revision | Findings | — |
+| IT11 | LumiBase | Done 2026-12-17: official `wordpress-alike` 1.0.1 with the `relation-m2o` picker (D2), replacing 1.0.0 in the bundle | Findings | — |
 
 Acceptance criteria are not written yet: each work item gets its `ITxx-ACyy` list when the epic is opened, following the Backend Templates spec (`.kiro/specs/backend-templates/`). The manual test cases already name the expected behaviour per page and mark which cases wait for which work item.

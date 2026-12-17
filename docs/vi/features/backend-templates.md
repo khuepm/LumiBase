@@ -1,13 +1,13 @@
 ---
-version: 10
-lastUpdated: 2026-12-17T03:31:47.691Z
+version: 11
+lastUpdated: 2026-12-17T04:39:18.562Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 7ec304905af2044e
+sourceHash: ca1e0ad9c7d3fdd0
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T03:31:47.691Z
-codeVerifiedHash: 7ec304905af2044e
+codeVerified: 2026-12-17T04:39:18.562Z
+codeVerifiedHash: ca1e0ad9c7d3fdd0
 codeVerifiedClaims: 30
 ---
 
@@ -415,7 +415,7 @@ mọi client khác.
 - **Approval.** Cài từ Studio chạy với quyền site admin của chính bạn. Một yêu
   cầu cài từ agent qua MCP sẽ chờ ở Mission Control → Inbox (xem ở trên).
 
-## Template chính thức: `wordpress-alike` 1.0.0
+## Template chính thức: `wordpress-alike` 1.0.1
 
 Một backend blog dựng theo các khái niệm quen thuộc của WordPress. Nó đi kèm
 CMS (`GET /api/v1/backend-templates/official`). Asset là
@@ -437,6 +437,13 @@ và nó nhắm tới CMS `>=2.1.0 <3.0.0`.
 field, nên `author.name` hoặc `parent.title` đọc được qua nó. Các junction
 taxonomy là collection tường minh.
 
+- **Field quan hệ trong Studio.** Từ 1.0.1 mọi field quan hệ dùng ô chọn
+  `relation-m2o` và kiểu hiển thị `relation`, nên form cho chọn bản ghi liên
+  quan theo tên và danh sách hiện tên. Revision 1.0.0 khai báo một interface
+  mà Studio không có, và các field quan hệ của nó là một ô văn bản chứa id.
+  Backend đã cài từ 1.0.0 giữ nguyên như vậy cho tới khi các field của nó được
+  sửa trong Data model; ngoài điểm này, collection, field và relation của
+  template không đổi.
 - **Author là hồ sơ nội dung, không phải tài khoản đăng nhập.** Một author
   không thể đăng nhập, và việc cài template không tạo user, role hay
   permission nào.

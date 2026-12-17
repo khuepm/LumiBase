@@ -12,7 +12,7 @@ import { BackendTemplateInstaller } from '../installer';
 import { createSeedWriter } from '../seed-writer';
 
 /**
- * #907 (BT07) — the official `wordpress-alike` 1.0.0 template, installed for
+ * #907 (BT07) — the official `wordpress-alike` 1.0.1 template, installed for
  * real (official catalog → plan → install, with and without the demo pack)
  * into fresh sites on REAL PostgreSQL.
  */
@@ -53,7 +53,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#907 wordpress-alike — DB integration',
   async function install(siteId: string, seedPack: string | null) {
     const planner = new BackendTemplatePlanner({ db, siteId, cmsVersion: '2.2.0' });
     const { plan } = await planner.plan({
-      template: { source: 'official', slug: 'wordpress-alike', version: '1.0.0' } as never,
+      template: { source: 'official', slug: 'wordpress-alike', version: '1.0.1' } as never,
       targetSiteId: siteId,
       ...(seedPack ? { seedMode: 'pack', seedPack } : {}),
     });
@@ -70,7 +70,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#907 wordpress-alike — DB integration',
   };
 
   it('ships as a valid official template whose compatibility range is real', () => {
-    expect(wordpress).toMatchObject({ slug: 'wordpress-alike', templateVersion: '1.0.0', compatibility: { cmsVersionRange: '>=2.1.0 <3.0.0' } });
+    expect(wordpress).toMatchObject({ slug: 'wordpress-alike', templateVersion: '1.0.1', compatibility: { cmsVersionRange: '>=2.1.0 <3.0.0' } });
     expect(wordpress.config.collections.map((c) => c.name).sort()).toEqual(COLLECTIONS);
     expect(wordpressJson.description).toMatch(/no WordPress REST API compatibility/);
   });
