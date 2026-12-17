@@ -1,11 +1,11 @@
 ---
-version: 41
-lastUpdated: 2026-12-17T05:34:17.795Z
+version: 42
+lastUpdated: 2026-12-17T06:07:55.294Z
 sourceLang: en
-contentHash: ec9fca9cb62f27cf
-codeVerified: 2026-12-17T05:34:17.795Z
-codeVerifiedHash: ec9fca9cb62f27cf
-codeVerifiedClaims: 216
+contentHash: 1325ff03f3d3ac99
+codeVerified: 2026-12-17T06:07:55.294Z
+codeVerifiedHash: 1325ff03f3d3ac99
+codeVerifiedClaims: 218
 ---
 
 # User Management Best Practices
@@ -425,7 +425,7 @@ it.
 |-----|---------|
 | `JWT_SECRET` | Signs Custom JWTs **and** email-verify/reset tokens. Required. |
 | `STUDIO_SESSION_TTL`, `FRONTEND_SESSION_TTL` | Optional per-realm access-token TTL (defaults `12h` / `15m`; `FRONTEND_SESSION_TTL` accepts `60` seconds to `30d`). |
-| `REFRESH_REUSE_GRACE_SECONDS` | Optional refresh grace window of the `frontend` realm, whole seconds `0`–`60` (default `10`, `0` = off; see §4d). |
+| `FRONTEND_REFRESH_REUSE_GRACE_SECONDS` | Optional refresh grace window of the `frontend` realm, whole seconds `0`–`60` (default `10`, `0` = off; see §4d). |
 | `STUDIO_REFRESH_REUSE_GRACE_SECONDS` | Optional refresh grace window of the `studio` (staff) realm, whole seconds `0`–`60` (default `0` = off: staff keep strict reuse detection; see §4d). |
 | `STUDIO_REFRESH_TTL`, `FRONTEND_REFRESH_TTL` | Optional per-realm refresh-token TTL / login horizon (defaults `30d` / `90d`). |
 | `REFRESH_COOKIE_SAMESITE`, `REFRESH_COOKIE_DOMAIN`, `REFRESH_COOKIE_SECURE` | Optional cross-domain refresh-cookie attributes (see §4d). |
@@ -534,7 +534,7 @@ Security model (`services/auth/refresh-token.ts`, table `lumibase_refresh_tokens
   revokes the entire family, forcing a fresh login.
 - **Grace window** — with a `15m` access token, two tabs or two serverless
   instances often refresh with the same token at once. A `frontend` token
-  rotated less than `REFRESH_REUSE_GRACE_SECONDS` ago (default `10`, `0`
+  rotated less than `FRONTEND_REFRESH_REUSE_GRACE_SECONDS` ago (default `10`, `0`
   turns it off, at most `60`) that is presented again gets the **same** successor refresh
   token the first caller received, plus an access token for the same session,
   instead of a family revoke. Every condition must hold: the token was retired

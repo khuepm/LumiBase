@@ -169,7 +169,7 @@ export function sessionTtlFor(
  * successor instead of tripping reuse detection. Covers two tabs (or two
  * serverless instances) refreshing at once. `0` turns it off.
  *
- * Per realm: `REFRESH_REUSE_GRACE_SECONDS` is the frontend (subscriber)
+ * Per realm: `FRONTEND_REFRESH_REUSE_GRACE_SECONDS` is the frontend (subscriber)
  * window, default 10 s. The staff (`studio`) realm keeps strict reuse
  * detection — `STUDIO_REFRESH_REUSE_GRACE_SECONDS`, default 0 — because a
  * stolen staff token is the higher-value target and the Studio does not
@@ -179,8 +179,8 @@ export const DEFAULT_REFRESH_GRACE_SECONDS = 10;
 export const DEFAULT_STUDIO_REFRESH_GRACE_SECONDS = 0;
 export const MAX_REFRESH_GRACE_SECONDS = 60;
 
-type GraceEnvKey = 'REFRESH_REUSE_GRACE_SECONDS' | 'STUDIO_REFRESH_REUSE_GRACE_SECONDS';
-type GraceEnv = { REFRESH_REUSE_GRACE_SECONDS?: string; STUDIO_REFRESH_REUSE_GRACE_SECONDS?: string };
+type GraceEnvKey = 'FRONTEND_REFRESH_REUSE_GRACE_SECONDS' | 'STUDIO_REFRESH_REUSE_GRACE_SECONDS';
+type GraceEnv = { FRONTEND_REFRESH_REUSE_GRACE_SECONDS?: string; STUDIO_REFRESH_REUSE_GRACE_SECONDS?: string };
 
 function graceSettingError(env: GraceEnv | undefined, key: GraceEnvKey, fallback: number): string | null {
   const raw = env?.[key]?.trim();
@@ -209,9 +209,9 @@ function graceSetting(env: GraceEnv | undefined, key: GraceEnvKey, fallback: num
   return Number(raw);
 }
 
-/** Why `REFRESH_REUSE_GRACE_SECONDS` is unusable, or `null`. */
+/** Why `FRONTEND_REFRESH_REUSE_GRACE_SECONDS` is unusable, or `null`. */
 export function refreshGraceSecondsError(env?: GraceEnv): string | null {
-  return graceSettingError(env, 'REFRESH_REUSE_GRACE_SECONDS', DEFAULT_REFRESH_GRACE_SECONDS);
+  return graceSettingError(env, 'FRONTEND_REFRESH_REUSE_GRACE_SECONDS', DEFAULT_REFRESH_GRACE_SECONDS);
 }
 
 /** Why `STUDIO_REFRESH_REUSE_GRACE_SECONDS` is unusable, or `null`. */
@@ -221,7 +221,7 @@ export function studioRefreshGraceSecondsError(env?: GraceEnv): string | null {
 
 /** Resolved frontend refresh grace window in seconds (an unusable value → the default). */
 export function refreshGraceSeconds(env?: GraceEnv): number {
-  return graceSetting(env, 'REFRESH_REUSE_GRACE_SECONDS', DEFAULT_REFRESH_GRACE_SECONDS);
+  return graceSetting(env, 'FRONTEND_REFRESH_REUSE_GRACE_SECONDS', DEFAULT_REFRESH_GRACE_SECONDS);
 }
 
 /** The grace window of each realm, for `rotateRefreshToken`'s `graceSeconds`. */

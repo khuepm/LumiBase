@@ -89,17 +89,17 @@ describe('POST /auth/refresh — grace window wiring', () => {
     );
   });
 
-  it('honours REFRESH_REUSE_GRACE_SECONDS for the frontend realm, including 0 (off)', async () => {
+  it('honours FRONTEND_REFRESH_REUSE_GRACE_SECONDS for the frontend realm, including 0 (off)', async () => {
     h.rotate.mockResolvedValue(outcome());
-    await refresh({ REFRESH_REUSE_GRACE_SECONDS: '0' });
+    await refresh({ FRONTEND_REFRESH_REUSE_GRACE_SECONDS: '0' });
     expect(h.rotate.mock.calls[0]![1]).toMatchObject({ graceSeconds: { frontend: 0, studio: 0 } });
-    await refresh({ REFRESH_REUSE_GRACE_SECONDS: '25' });
+    await refresh({ FRONTEND_REFRESH_REUSE_GRACE_SECONDS: '25' });
     expect(h.rotate.mock.calls[1]![1]).toMatchObject({ graceSeconds: { frontend: 25, studio: 0 } });
   });
 
   it('keeps the staff (studio) realm out of the window unless STUDIO_REFRESH_REUSE_GRACE_SECONDS opts in', async () => {
     h.rotate.mockResolvedValue(outcome());
-    await refresh({ REFRESH_REUSE_GRACE_SECONDS: '30' });
+    await refresh({ FRONTEND_REFRESH_REUSE_GRACE_SECONDS: '30' });
     expect(h.rotate.mock.calls[0]![1]).toMatchObject({ graceSeconds: { frontend: 30, studio: 0 } });
     await refresh({ STUDIO_REFRESH_REUSE_GRACE_SECONDS: '5' });
     expect(h.rotate.mock.calls[1]![1]).toMatchObject({ graceSeconds: { frontend: 10, studio: 5 } });

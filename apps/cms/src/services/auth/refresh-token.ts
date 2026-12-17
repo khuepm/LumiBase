@@ -14,7 +14,7 @@
  *     logging out both the attacker and the legitimate holder (who must
  *     re-authenticate).
  *   - **Grace window** — the one exception: a token rotated a few seconds
- *     ago (`REFRESH_REUSE_GRACE_SECONDS`, default 10), presented again by
+ *     ago (`FRONTEND_REFRESH_REUSE_GRACE_SECONDS`, default 10), presented again by
  *     the same client while its successor is still unused, gets that same
  *     successor back, once. Two tabs or two serverless instances refreshing
  *     together no longer sign the user out. The successor's secret is derived

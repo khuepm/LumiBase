@@ -1,14 +1,14 @@
 ---
-version: 41
-lastUpdated: 2026-12-17T05:34:17.795Z
+version: 42
+lastUpdated: 2026-12-17T06:07:55.294Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ec9fca9cb62f27cf
+sourceHash: 1325ff03f3d3ac99
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T05:34:17.795Z
-codeVerifiedHash: ec9fca9cb62f27cf
-codeVerifiedClaims: 216
+codeVerified: 2026-12-17T06:07:55.294Z
+codeVerifiedHash: 1325ff03f3d3ac99
+codeVerifiedClaims: 218
 ---
 
 # User Management Best Practices
@@ -430,7 +430,7 @@ cho nó.
 |-----|---------|
 | `JWT_SECRET` | Ký Custom JWT **và** token email-verify/reset. Bắt buộc. |
 | `STUDIO_SESSION_TTL`, `FRONTEND_SESSION_TTL` | TTL access-token theo từng realm, tùy chọn (mặc định `12h` / `15m`; `FRONTEND_SESSION_TTL` nhận từ `60` giây tới `30d`). |
-| `REFRESH_REUSE_GRACE_SECONDS` | Cửa sổ ân hạn refresh của realm `frontend`, tùy chọn, số giây nguyên `0`–`60` (mặc định `10`, `0` = tắt; xem §4d). |
+| `FRONTEND_REFRESH_REUSE_GRACE_SECONDS` | Cửa sổ ân hạn refresh của realm `frontend`, tùy chọn, số giây nguyên `0`–`60` (mặc định `10`, `0` = tắt; xem §4d). |
 | `STUDIO_REFRESH_REUSE_GRACE_SECONDS` | Cửa sổ ân hạn refresh của realm `studio` (nhân viên), tùy chọn, số giây nguyên `0`–`60` (mặc định `0` = tắt: nhân viên giữ phát hiện dùng lại nghiêm ngặt; xem §4d). |
 | `STUDIO_REFRESH_TTL`, `FRONTEND_REFRESH_TTL` | TTL refresh-token / chân trời đăng nhập theo từng realm, tùy chọn (mặc định `30d` / `90d`). |
 | `REFRESH_COOKIE_SAMESITE`, `REFRESH_COOKIE_DOMAIN`, `REFRESH_COOKIE_SECURE` | Thuộc tính refresh-cookie cross-domain, tùy chọn (xem §4d). |
@@ -543,7 +543,7 @@ Mô hình bảo mật (`services/auth/refresh-token.ts`, bảng
   cắp) sẽ revoke toàn bộ family, buộc phải đăng nhập lại.
 - **Cửa sổ ân hạn** — với access token `15m`, hai tab hoặc hai instance
   serverless thường refresh cùng lúc bằng cùng một token. Một token `frontend`
-  vừa xoay chưa tới `REFRESH_REUSE_GRACE_SECONDS` giây (mặc định `10`, `0` để tắt, tối
+  vừa xoay chưa tới `FRONTEND_REFRESH_REUSE_GRACE_SECONDS` giây (mặc định `10`, `0` để tắt, tối
   đa `60`) mà được trình ra lần nữa sẽ nhận **cùng** refresh token kế nhiệm mà
   bên gọi đầu tiên đã nhận, kèm một access token cho cùng session, thay vì bị
   revoke family. Mọi điều kiện phải đúng: token bị thu hồi do xoay vòng (không
