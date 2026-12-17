@@ -16,7 +16,13 @@
  *        - the account has verified its own address (`status = 'active'`;
  *          a self-registered account stays `invited` until it clicks the link),
  *        - and the account is a frontend-realm account (no Studio role on any
- *          site, not the bootstrap admin) — staff link deliberately, signed in.
+ *          site, not the bootstrap admin) — staff link deliberately, signed in,
+ *        - the provider is a BUILT-IN one (Google, Apple, GitHub), and the
+ *          account's address is not vouched for by generic identities alone.
+ *          A generic provider is configured by a site admin, who therefore
+ *          controls what it asserts (`email_verified`, `trustEmail`); on a
+ *          pool shared by several sites that would let one site's admin sign
+ *          in as another site's users. Generic identities link signed in.
  *      Otherwise refuse with a code that tells the client to sign in with the
  *      existing method first and link from the account (`/me/identities`).
  *   3. **New identity, no matching account** → create an `active` account
@@ -53,7 +59,7 @@ import { emailLookup, isEmailIdentityConflict } from '../email-identity/service'
 import { normalizeEmail } from '../login-guard/email-normalize';
 import { SocialAuthError } from './errors';
 import { placeholderEmail } from '../../services/auth/placeholder-email';
-import { providerForIssuer, type SocialProfile } from './providers';
+import { isSocialProvider, providerForIssuer, type SocialProfile } from './providers';
 
 export type AccountRow = typeof users.$inferSelect;
 
@@ -202,7 +208,11 @@ export async function resolveSocialLogin(
         'An account with this email exists but has not verified its address. Verify it and sign in, then link this provider from your account.',
       );
     }
-    if (await repo.hasStudioAccess(existing)) {
+    if (
+      !isSocialProvider(profile.provider) ||
+      (await repo.hasStudioAccess(existing)) ||
+      (await addressVouchedOnlyByGeneric(repo, existing))
+    ) {
       throw new SocialAuthError(
         'LINK_REQUIRES_SIGN_IN',
         409,
@@ -228,6 +238,20 @@ export async function resolveSocialLogin(
     );
   }
   return { user: created, via: 'created' };
+}
+
+/**
+ * True when nothing but generic (site-configured) identities vouches for the
+ * account's address: no password and every linked identity came from a
+ * generic provider. A generic IdP is whatever a site admin configured, so it
+ * can assert any address; an account it created must not receive a built-in
+ * provider's identity automatically (pre-account-takeover), only by a
+ * signed-in link.
+ */
+async function addressVouchedOnlyByGeneric(repo: IdentityRepo, user: AccountRow): Promise<boolean> {
+  if (user.passwordHash) return false;
+  const identities = await repo.listIdentities(user.id);
+  return identities.length > 0 && identities.every((i) => i.provider !== null && !isSocialProvider(i.provider));
 }
 
 /**

@@ -25,14 +25,26 @@ const acme = (over: Parameters<typeof profile>[0] = {}) =>
   profile({ provider: 'acme', issuer: 'https://idp.acme.test', subject: 'acme-1', ...over });
 
 describe('generic providers follow the existing linking rules', () => {
-  it('auto-links to an existing verified account only when the provider verified the email', async () => {
+  it('never auto-links by email: a site admin controls what a generic IdP asserts (sign in, then link)', async () => {
     const repo = new MemoryIdentityRepo();
-    const ann = repo.addUser({ email: 'ann@example.com', passwordHash: 'h' });
+    repo.addUser({ email: 'ann@example.com', passwordHash: 'h' });
     expect(await errCode(resolveSocialLogin(repo, { siteId: 's', profile: acme({ emailVerified: false }) }))).toBe('SOCIAL_EMAIL_UNVERIFIED');
+    // Even a "verified" assertion (the claim, or trustEmail) is the IdP's word,
+    // and the IdP is whatever this site's admin configured: no automatic link
+    // into an account another site (sharing the pool) may own.
+    expect(await errCode(resolveSocialLogin(repo, { siteId: 's', profile: acme() }))).toBe('LINK_REQUIRES_SIGN_IN');
     expect(repo.identities).toHaveLength(0);
-    const linked = await resolveSocialLogin(repo, { siteId: 's', profile: acme() });
-    expect(linked).toMatchObject({ via: 'linked', user: { id: ann.id } });
-    expect(repo.identities[0]).toMatchObject({ provider: 'acme', issuer: 'https://idp.acme.test' });
+  });
+
+  it('an account whose address only a generic IdP vouched for is never auto-linked by a built-in provider', async () => {
+    const repo = new MemoryIdentityRepo();
+    // A generic IdP creates an account asserting someone else's address…
+    const squat = await resolveSocialLogin(repo, { siteId: 's', profile: acme({ email: 'victim@example.com' }) });
+    expect(squat.via).toBe('created');
+    // …the real owner later signs in with Google: refused, not linked into the squatted account.
+    const google = profile({ email: 'victim@example.com', subject: 'g-victim' });
+    expect(await errCode(resolveSocialLogin(repo, { siteId: 's', profile: google }))).toBe('LINK_REQUIRES_SIGN_IN');
+    expect(repo.identities.filter((i) => i.userId === squat.user.id)).toHaveLength(1);
   });
 
   it('an emailOptional provider creates an account with a placeholder address and never links by email', async () => {
