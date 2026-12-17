@@ -1,10 +1,10 @@
 ---
-version: 15
-lastUpdated: 2026-12-17T06:32:35.605Z
+version: 17
+lastUpdated: 2026-12-17T06:40:13.463Z
 sourceLang: en
-contentHash: 797e6a8dfdb99e6a
-codeVerified: 2026-12-17T06:32:35.605Z
-codeVerifiedHash: 797e6a8dfdb99e6a
+contentHash: 90a4f7105020a6fb
+codeVerified: 2026-12-17T06:40:13.463Z
+codeVerifiedHash: 90a4f7105020a6fb
 codeVerifiedClaims: 134
 ---
 
@@ -816,7 +816,9 @@ behaviour and no user store:
 - `pools.detach` is refused with `POOL_IN_USE` while the site has members in the
   pool. To lock out a pool's end users, disable them.
 - `users.provision` checks the password against the instance policy tightened by
-  the pool's, and refuses a role with Studio access (`ROLE_NOT_ALLOWED`). Without
+  the pool's, and refuses a role with Studio access or with the admin bypass
+  (`admin_access`), on the role or on a policy attached to it
+  (`ROLE_NOT_ALLOWED`). Without
   `roleId` the account gets the site's Subscriber role. It does not run the
   `beforeSignUp` hook, like invites and SCIM. A passwordless account signs in
   with the frontend methods the site enables (email code, magic link, social).
@@ -874,9 +876,12 @@ behaviour and no user store:
   suspended keeps the first source. The admin route `PATCH /api/v1/users/:id`
   records `admin` and lifts only an `admin` suspension (same code). A
   suspended account without a recorded source (from before migration 0081, or
-  a writer that does not set it, such as SCIM today) reads as `admin`.
-- `users.changeRole` takes a role of the site without Studio access, as
-  `users.provision` does (`ROLE_NOT_ALLOWED` otherwise). Only this site's
+  a writer that does not set it, such as SCIM today) reads as `admin`. A
+  trigger keeps `suspended_by` NULL on every account that is not suspended, so
+  a writer that lifts a suspension without naming the column leaves no stale
+  source behind. The `updateUser` AI skill follows the admin route's rules.
+- `users.changeRole` takes a role of the site without Studio access or admin
+  bypass, as `users.provision` does (`ROLE_NOT_ALLOWED` otherwise). Only this site's
   membership changes. It bumps the token generation, so an access token that
   names the old role is refused on its next request; refresh tokens stay, and
   `/auth/refresh` resolves the role again when it renews. The role the account

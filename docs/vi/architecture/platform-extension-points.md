@@ -1,13 +1,13 @@
 ---
-version: 15
-lastUpdated: 2026-12-17T06:32:35.605Z
+version: 17
+lastUpdated: 2026-12-17T06:40:13.463Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 797e6a8dfdb99e6a
+sourceHash: 90a4f7105020a6fb
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T06:32:35.605Z
-codeVerifiedHash: 797e6a8dfdb99e6a
+codeVerified: 2026-12-17T06:40:13.463Z
+codeVerifiedHash: 90a4f7105020a6fb
 codeVerifiedClaims: 134
 ---
 
@@ -812,7 +812,9 @@ và không có kho người dùng riêng:
 - `pools.detach` bị từ chối với `POOL_IN_USE` khi site còn thành viên trong pool.
   Muốn chặn người dùng cuối của một pool, hãy disable họ.
 - `users.provision` kiểm tra mật khẩu theo policy của instance được pool siết
-  thêm, và từ chối role có quyền vào Studio (`ROLE_NOT_ALLOWED`). Không có
+  thêm, và từ chối role có quyền vào Studio hoặc quyền bỏ qua mọi kiểm tra
+  (`admin_access`), trên role hay trên policy gắn vào nó
+  (`ROLE_NOT_ALLOWED`). Không có
   `roleId` thì tài khoản nhận role Subscriber của site. Nó không chạy hook
   `beforeSignUp`, giống lời mời và SCIM. Tài khoản không mật khẩu đăng nhập bằng
   các cách frontend mà site bật (mã email, magic link, mạng xã hội).
@@ -869,9 +871,12 @@ và không có kho người dùng riêng:
   `users.disable` trên tài khoản đã bị tạm ngưng giữ nguồn đầu tiên. Route admin
   `PATCH /api/v1/users/:id` ghi `admin` và chỉ gỡ lệnh tạm ngưng `admin` (cùng
   mã). Tài khoản bị tạm ngưng mà không ghi nguồn (từ trước migration 0081, hoặc
-  từ nơi ghi không đặt nó, như SCIM hiện nay) được đọc là `admin`.
-- `users.changeRole` nhận một role của site không có quyền Studio, như
-  `users.provision` (nếu không là `ROLE_NOT_ALLOWED`). Chỉ membership trên site
+  từ nơi ghi không đặt nó, như SCIM hiện nay) được đọc là `admin`. Một trigger
+  giữ `suspended_by` là NULL trên mọi tài khoản không bị tạm ngưng, nên nơi ghi
+  gỡ lệnh tạm ngưng mà không nêu cột này không để lại nguồn cũ. AI skill
+  `updateUser` theo đúng quy tắc của route admin.
+- `users.changeRole` nhận một role của site không có quyền Studio hay quyền
+  bỏ qua kiểm tra, như `users.provision` (nếu không là `ROLE_NOT_ALLOWED`). Chỉ membership trên site
   này thay đổi. Nó tăng token generation, nên access token mang role cũ bị từ
   chối ở request kế tiếp; refresh token vẫn giữ, và `/auth/refresh` xác định lại
   role khi gia hạn. Role tài khoản đang có thì không thay đổi gì. Tài khoản đã

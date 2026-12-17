@@ -310,6 +310,34 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
   }
 
   /** The account and its role, when it is an end user of this site's pool. */
+  /**
+   * The site role `roleId` when an end user (a pooled account) may hold it,
+   * else null. Never a role with Studio access, nor one that bypasses every
+   * permission check (`admin_access`), whether the role carries the flag
+   * itself or through a policy attached to it: the permission service reads
+   * both, for frontend sessions too.
+   */
+  async function endUserRole(roleId: string): Promise<{ id: string } | null> {
+    const [role] = await db()
+      .select({ id: roles.id, appAccess: roles.appAccess, adminAccess: roles.adminAccess })
+      .from(roles)
+      .where(and(eq(roles.id, roleId), eq(roles.siteId, siteId)))
+      .limit(1);
+    if (!role || role.appAccess || role.adminAccess) return null;
+    const attached = await db().select({ policyId: rolePolicies.policyId }).from(rolePolicies).where(eq(rolePolicies.roleId, role.id));
+    if (attached.length === 0) return { id: role.id };
+    const [elevated] = await db()
+      .select({ id: policies.id })
+      .from(policies)
+      .where(and(
+        inArray(policies.id, attached.map((p) => p.policyId)),
+        eq(policies.siteId, siteId),
+        or(eq(policies.adminAccess, true), eq(policies.appAccess, true)),
+      ))
+      .limit(1);
+    return elevated ? null : { id: role.id };
+  }
+
   async function readUser(userId: string, knownPool?: string | null): Promise<{ row: UserRow; roleId: string | null } | null> {
     const pool = knownPool === undefined ? await sitePool() : knownPool;
     if (!pool) return null;
@@ -554,13 +582,8 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
 
         let roleId: string;
         if (data.roleId !== undefined) {
-          const [role] = await db()
-            .select({ id: roles.id, appAccess: roles.appAccess })
-            .from(roles)
-            .where(and(eq(roles.id, data.roleId), eq(roles.siteId, siteId)))
-            .limit(1);
-          // Pooled accounts are end users: never a role with Studio access.
-          if (!role || role.appAccess) {
+          const role = await endUserRole(data.roleId);
+          if (!role) {
             return fail('ROLE_NOT_ALLOWED', 400, 'The role must be one of this site\'s roles without Studio access.');
           }
           roleId = role.id;
@@ -671,30 +694,8 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
         const found = await readUser(userId);
         if (!found) return notFound('user');
         if (found.row.status === 'deleted') return fail('ACCOUNT_DELETED', 409, 'This account was deleted.');
-        const [role] = await db()
-          .select({ id: roles.id, appAccess: roles.appAccess, adminAccess: roles.adminAccess })
-          .from(roles)
-          .where(and(eq(roles.id, parsedRole.data), eq(roles.siteId, siteId)))
-          .limit(1);
-        // Pooled accounts are end users: never a role with Studio access, nor
-        // one that bypasses every permission check (`admin_access`), whether
-        // the role carries the flag itself or through a policy attached to it
-        // (the permission service reads both).
-        const attached = role && !role.appAccess && !role.adminAccess
-          ? await db().select({ policyId: rolePolicies.policyId }).from(rolePolicies).where(eq(rolePolicies.roleId, role.id))
-          : [];
-        const elevatedPolicy = attached.length > 0
-          ? await db()
-            .select({ id: policies.id })
-            .from(policies)
-            .where(and(
-              inArray(policies.id, attached.map((p) => p.policyId)),
-              eq(policies.siteId, siteId),
-              or(eq(policies.adminAccess, true), eq(policies.appAccess, true)),
-            ))
-            .limit(1)
-          : [];
-        if (!role || role.appAccess || role.adminAccess || elevatedPolicy.length > 0) {
+        const role = await endUserRole(parsedRole.data);
+        if (!role) {
           return fail('ROLE_NOT_ALLOWED', 400, 'The role must be one of this site\'s roles without Studio access.');
         }
         const previous = found.roleId;

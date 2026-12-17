@@ -408,7 +408,7 @@ describe.skipIf(!hasDbIntegrationUrl)('Identity service — DB integration', () 
     expect(await as(SITE_B, (s) => s.users.changeRole(made.data.id, member!.id))).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
   });
 
-  it('changeRole: refuses an elevated role without Studio access (admin bypass, or an elevated policy)', async () => {
+  it('changeRole and provision: refuse an elevated role without Studio access (admin bypass, or an elevated policy)', async () => {
     await poolOf(SITE_A);
     const made = await as(SITE_A, (s) => s.users.provision({ email: `elev@${DOMAIN}` }));
     if (!made.ok) throw new Error('provision failed');
@@ -427,6 +427,10 @@ describe.skipIf(!hasDbIntegrationUrl)('Identity service — DB integration', () 
       expect(await as(SITE_A, (s) => s.users.changeRole(made.data.id, role.id))).toMatchObject({ ok: false, error: { code: 'ROLE_NOT_ALLOWED' } });
     }
     expect((await db.select({ roleId: userSites.roleId }).from(userSites).where(eq(userSites.userId, made.data.id)))[0]!.roleId).toBe(before);
+    // `provision` holds the same line.
+    for (const role of [bypass!, viaPolicy!, viaAppPolicy!]) {
+      expect(await as(SITE_A, (s) => s.users.provision({ email: `elev-${role.id}@${DOMAIN}`, roleId: role.id }))).toMatchObject({ ok: false, error: { code: 'ROLE_NOT_ALLOWED' } });
+    }
   });
 
   it('email verified: read from the column, cleared by the trigger when the address changes', async () => {
