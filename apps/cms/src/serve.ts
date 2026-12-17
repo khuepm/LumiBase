@@ -25,6 +25,7 @@ import { setRuntimeFactory } from './middleware/runtime';
 import { mountStudio } from './serve-studio';
 import { runSetupTokenStartup } from './modules/setup/startup';
 import { assertDbRlsStartup } from './config/db-rls-startup';
+import { assertSessionTtlConfig } from './services/auth/token-audience';
 import type { Bindings } from './env';
 import { nodeAutostartEnabled } from './node-autostart';
 
@@ -44,6 +45,9 @@ function parseProcessRole(): ProcessRole {
 async function main() {
   loadSecretFiles();
   validateProductionConfig();
+  // Every environment, not only production: a mistyped token lifetime must
+  // fail the start, not silently issue tokens with another lifetime.
+  assertSessionTtlConfig(process.env);
 
   // Bootstrap Node observability before importing the Hono app so optional
   // OpenTelemetry auto-instrumentations can patch supported modules early.
@@ -292,6 +296,11 @@ async function main() {
         void perDatabase('refresh-token-prune', (pass) =>
           runScheduledRefreshTokenPrune(pass.db, { scope: pass.scope }),
         ).catch((err) => console.error('[refresh-token-prune] failed', formatSafeError(err)));
+        // Never-upgraded guest accounts past their lifetime. `users` is
+        // identity-global: one pass on the system connection, not per site.
+        void import('./modules/anonymous-auth/service')
+          .then(({ runScheduledAnonymousCleanup }) => runScheduledAnonymousCleanup(rotatorDb))
+          .catch((err) => console.error('[anonymous-cleanup] failed', formatSafeError(err)));
         // Unregistered presigned uploads older than a day (#993).
         void import('./services/files/orphan-sweep')
           .then(({ runScheduledOrphanSweep }) =>

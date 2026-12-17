@@ -19,7 +19,7 @@
  */
 
 import type { CacheProvider } from '@lumibase/runtime';
-import type { SocialProfile, SocialProvider } from './providers';
+import type { SocialProfile } from './providers';
 import { randomToken } from './pkce';
 
 export const STATE_TTL_SECONDS = 600;
@@ -27,7 +27,7 @@ export const RESULT_TTL_SECONDS = 120;
 
 export interface AuthStateRecord {
   siteId: string;
-  provider: SocialProvider;
+  provider: string;
   intent: 'login' | 'link';
   /** Only for `link`: the signed-in user the identity will attach to. */
   userId: string | null;
@@ -51,7 +51,7 @@ export interface AuthStateRecord {
 
 export interface ResultRecord {
   siteId: string;
-  provider: SocialProvider;
+  provider: string;
   intent: 'login' | 'link';
   userId: string | null;
   clientCodeChallenge: string;

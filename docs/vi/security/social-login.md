@@ -1,21 +1,23 @@
 ---
 sourceLang: en
-version: 7
-lastUpdated: 2026-12-17T06:26:14.459Z
+version: 8
+lastUpdated: 2026-12-17T14:48:10.354Z
 translatedFrom: en
-sourceHash: fd39959213a0c1f4
+sourceHash: 45c827d2ac79aab9
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T06:26:14.459Z
-codeVerifiedHash: fd39959213a0c1f4
-codeVerifiedClaims: 56
+codeVerified: 2026-12-17T14:48:10.354Z
+codeVerifiedHash: 45c827d2ac79aab9
+codeVerifiedClaims: 62
 ---
 
-# Đăng nhập mạng xã hội cho thành viên (Google, Apple, GitHub)
+# Đăng nhập mạng xã hội cho thành viên (Google, Apple, GitHub và mọi provider OIDC / OAuth 2.0)
 
 > **Đối tượng:** người vận hành muốn thành viên công khai của site (realm
-> `frontend` / subscriber) đăng nhập bằng Google, Apple hoặc GitHub, và lập
-> trình viên frontend tích hợp luồng này vào website hoặc ứng dụng.
+> `frontend` / subscriber) đăng nhập bằng Google, Apple, GitHub hoặc bất kỳ
+> provider OpenID Connect / OAuth 2.0 nào khác (Microsoft, Facebook, LINE,
+> Zalo, IdP của doanh nghiệp…), và lập trình viên frontend tích hợp luồng này
+> vào website hoặc ứng dụng.
 >
 > **Tóm tắt:** cấu hình provider theo từng site trong **Settings → Social
 > login**, đăng ký callback URL hiển thị ở đó với provider, khai báo các
@@ -24,6 +26,8 @@ codeVerifiedClaims: 56
 > `exchange` để lấy phiên (hoặc, khi tài khoản có yếu tố thứ hai, cùng thử
 > thách `mfa_required` như đăng nhập mật khẩu). Đăng nhập mạng xã hội luôn cấp phiên
 > **subscriber** (`aud: frontend`), không bao giờ cấp quyền vào Studio.
+> Provider không có sẵn được thêm **chỉ bằng cấu hình** (§3, "Provider tổng
+> quát") — không cần code, không cần deploy.
 
 Module: `apps/cms/src/modules/social-auth/routes.ts` · bảng
 `lumibase_user_identities` và `lumibase_social_auth_providers` (migration
@@ -91,12 +95,14 @@ LumiBase. Khi `exchange`:
 |---|---|
 | Danh tính provider đã được liên kết | Đăng nhập vào tài khoản đó (phải ở trạng thái `active`). |
 | Danh tính mới, **chưa** có tài khoản với email này | Tạo tài khoản `active` với vai trò `subscriber` của site, liên kết danh tính. Cần email đã được provider xác minh. |
-| Danh tính mới, đã có tài khoản với email này, provider đã xác minh email, tài khoản đã tự xác minh địa chỉ, và tài khoản chỉ là thành viên | Tự động liên kết, rồi đăng nhập. Nếu tài khoản có yếu tố thứ hai, không có gì được liên kết cho tới khi yếu tố đó được xác minh (§2a). |
+| Danh tính mới, đã có tài khoản với email này, provider là provider **có sẵn** (Google, Apple, GitHub) và đã xác minh email, tài khoản đã tự xác minh địa chỉ, và tài khoản chỉ là thành viên | Tự động liên kết, rồi đăng nhập. Nếu tài khoản có yếu tố thứ hai, không có gì được liên kết cho tới khi yếu tố đó được xác minh (§2a). |
+| Như trên, nhưng provider là provider **tổng quát** (do site cấu hình), hoặc địa chỉ của tài khoản chỉ được các danh tính tổng quát bảo chứng (không có mật khẩu, mọi danh tính đã liên kết đều từ provider tổng quát) | `409 LINK_REQUIRES_SIGN_IN` — admin site kiểm soát những gì provider tổng quát khẳng định (`email_verified`, `trustEmail`), nên nó không bao giờ tự liên kết vào tài khoản đã có: đăng nhập, rồi liên kết. |
 | Như trên, nhưng provider chưa xác minh email | `403 SOCIAL_EMAIL_UNVERIFIED` |
 | Như trên, nhưng tài khoản chưa xác minh địa chỉ (`invited`) | `409 LINK_REQUIRES_VERIFIED_ACCOUNT` |
 | Như trên, nhưng tài khoản có quyền vào Studio ở bất kỳ site nào (hoặc là bootstrap admin) | `409 LINK_REQUIRES_SIGN_IN` — đăng nhập bình thường, rồi liên kết từ tài khoản. |
 | Provider không chia sẻ email | `422 SOCIAL_EMAIL_MISSING` |
 | Tài khoản đã bị site admin hoặc SCIM gỡ khỏi site này | `403 MEMBERSHIP_REMOVED` — đăng nhập không bao giờ tạo lại membership; site admin phải thêm lại thành viên. |
+| Danh tính mới từ provider tổng quát cấu hình `emailOptional` (không cung cấp địa chỉ đã xác minh, ví dụ Zalo) | Tạo tài khoản không có địa chỉ (một placeholder không gửi được thư); không bao giờ được so khớp hay liên kết qua email. |
 
 Việc so khớp email theo chế độ email-identity của instance
 (`apps/cms/src/modules/email-identity/service.ts`): ở chế độ `root` một alias
@@ -106,7 +112,10 @@ khớp với hộp thư gốc của nó, ở chế độ `exact` chỉ đúng đ
 `POST /me/identities/{provider}/link` và `POST /me/identities/complete` (cùng
 luồng PKCE, `intent=link`). Email của provider không cần khớp — thành viên đã
 chứng minh quyền kiểm soát cả hai. Danh tính đã liên kết với người khác bị từ
-chối với `409 IDENTITY_ALREADY_LINKED`. Thành viên có yếu tố thứ hai phải
+chối với `409 IDENTITY_ALREADY_LINKED`. Một tài khoản có thể giữ nhiều danh
+tính (Google, LINE, IdP doanh nghiệp…), mỗi danh tính liên kết một lần. Với
+**tài khoản khách (ẩn danh)**, hoàn tất liên kết sẽ nâng cấp tài khoản tại chỗ
+— xem [Tài khoản ẩn danh](anonymous-accounts.md). Thành viên có yếu tố thứ hai phải
 chứng minh lại yếu tố đó khi bắt đầu liên kết (§2a).
 
 ### 2a. Yếu tố thứ hai
@@ -197,6 +206,63 @@ tài khoản.
 2. **Authorization callback URL**: callback URL từ Studio.
 3. Tạo client secret; dán **Client ID** và secret vào thẻ GitHub.
 
+### Provider OIDC / OAuth 2.0 tổng quát (không cần code)
+
+Mọi provider khác được thêm bằng cấu hình: `PUT
+/api/v1/admin/social-providers/{id}` với id do bạn chọn (slug chữ thường,
+`^[a-z][a-z0-9-]{1,31}$`, không trùng provider có sẵn hay tên dành riêng).
+Module: `apps/cms/src/modules/social-auth/generic.ts`; preset trong
+`generic-presets.ts`.
+
+```json
+{
+  "enabled": true,
+  "displayName": "Acme SSO",
+  "clientId": "acme-client",
+  "clientSecretRef": "env:LUMIBASE_OAUTH_ACME",
+  "allowedRedirectUris": ["https://www.example.com/auth/callback"],
+  "config": {
+    "kind": "oidc",
+    "discoveryUrl": "https://idp.acme.example/.well-known/openid-configuration",
+    "scopes": ["openid", "email", "profile"],
+    "claims": { "subject": "sub", "email": "email", "emailVerified": "email_verified", "picture": "picture" },
+    "pkce": true,
+    "trustEmail": false
+  }
+}
+```
+
+| Trường | Ý nghĩa |
+|---|---|
+| `config.kind` | `oidc` (ID token được xác minh) hoặc `oauth2` (không có ID token; endpoint userinfo là hồ sơ). |
+| `config.issuer` / `config.discoveryUrl` | Issuer OIDC; suy ra từ discovery URL kết thúc bằng `/.well-known/openid-configuration`. Tài liệu discovery phải ghi đúng issuer đó (kiểm tra cả khi đọc từ cache). Với `oauth2`, `issuer` là id chuẩn của provider. Issuer đa tenant có thể chứa `{tenantid}` (Microsoft `common`): được thay bằng `tid` của token. Danh tính được lưu dưới khóa `<issuer>#lumibase:<siteId>:<providerId>`, nên provider tổng quát không bao giờ khẳng định được danh tính của provider có sẵn hay của site khác, kể cả khi ghi cùng issuer. Phản hồi (discovery, token, userinfo) bị giới hạn 1 MiB. |
+| `config.authorizationEndpoint`, `tokenEndpoint`, `userinfoEndpoint`, `jwksUri` | Endpoint khai báo rõ; được ưu tiên hơn endpoint từ discovery. Tất cả là `https`, không trỏ vào địa chỉ private, loopback hay metadata; được kiểm lại với DNS lúc gọi; không đi theo redirect. |
+| `config.scopes` | Scope yêu cầu (`oidc` bắt buộc có `openid`). |
+| `config.claims` | Ánh xạ claim, cho phép đường dẫn có dấu chấm: `subject` (mặc định `sub`), `email`, `emailVerified`, `name`, `givenName`, `familyName`, `picture` (ví dụ `picture.data.url`). `null` tắt một claim. |
+| `config.pkce` | PKCE S256, **bật** mặc định. |
+| `config.tokenAuthMethod` | `client_secret_post` (mặc định), `client_secret_basic`, `client_secret_header` (+ `tokenSecretHeader`), hoặc `none` (public client, bắt buộc PKCE). `clientIdParam` đổi tên `client_id` (Zalo: `app_id`). |
+| `config.userinfoAuth` | `bearer` (mặc định), `header` hoặc `query` (+ `userinfoTokenParam`). `useUserinfo` cũng đọc nó với `oidc`; `sub` của nó là bắt buộc và phải bằng của ID token. |
+| `config.idTokenAlgs` | Thuật toán ID token được chấp nhận, mặc định `RS256`, `ES256`. Không bao giờ chấp nhận `none`; `HS256` (MAC khoá bằng client secret) chỉ khi được liệt kê. `exp`, `iat` và `sub` là bắt buộc. |
+| `config.trustEmail` | **Tắt mặc định.** Một địa chỉ chỉ được coi là đã xác minh khi claim `email_verified` được ánh xạ nói vậy; chỉ bật cho provider chỉ phát hành địa chỉ đã xác minh. |
+| `config.emailOptional` | Provider không cung cấp địa chỉ (đã xác minh): tài khoản được tạo không có địa chỉ và không bao giờ được liên kết qua email. |
+| `config.authorizationParams` | Tham số authorization bổ sung (`prompt`…); không bao giờ là `state`, `nonce`, `redirect_uri`, `code_challenge`, `scope` hay client id. |
+| `clientSecret` / `clientSecretRef` | Secret được niêm phong như của provider có sẵn (chỉ ghi), **hoặc** tham chiếu dạng `env:LUMIBASE_OAUTH_<NAME>` và đọc từ môi trường deploy lúc đăng nhập. Chỉ chấp nhận tiền tố đó, nên một tham chiếu không bao giờ trỏ được tới secret khác của server. Tham chiếu gắn với site: nó chỉ được phân giải khi biến đi kèm `LUMIBASE_OAUTH_<NAME>_SITES` liệt kê id site (phân tách bằng dấu phẩy) hoặc là `*` (mọi site, deploy một tenant); nếu không, đăng nhập thất bại đóng với `SOCIAL_PROVIDER_KEY_UNAVAILABLE`. Thiếu ràng buộc này, admin của một site có thể ghi tên biến của site khác và nhận secret của nó tại token endpoint của chính mình. |
+| `preset` | Bắt đầu từ một preset; các trường của bạn ghi đè lên nó. |
+
+**Preset** (`GET /api/v1/admin/social-providers/presets`):
+
+| Preset | Loại | Ghi chú |
+|---|---|---|
+| `microsoft` | `oidc` | Endpoint đa tenant `common`, issuer `https://login.microsoftonline.com/{tenantid}/v2.0`. Không có claim `email_verified`. |
+| `facebook` | `oauth2` | Facebook Login + Graph `/me`; ảnh từ `picture.data.url`. Không có cờ `email_verified`. |
+| `line` | `oidc` | LINE Login v2.1; channel ID / channel secret; ID token `ES256` hoặc `HS256`. Không có claim `email_verified`. |
+| `zalo` | `oauth2` | `app_id`, secret trong header `secret_key`, token trong header userinfo `access_token`; không có email (`emailOptional`). |
+
+Không preset nào bật `trustEmail`: địa chỉ từ Microsoft, Facebook và LINE là
+chưa xác minh (không tự động liên kết, không đăng ký theo địa chỉ) cho tới khi
+một admin đã kiểm tra cam kết của provider bật nó. Đăng ký callback URL
+(`…/callback/{siteId}/{id}`) với provider giống như provider có sẵn.
+
 ### Redirect URI (mọi provider)
 
 Liệt kê mọi URI mà frontend sẽ yêu cầu quay về, mỗi dòng một URI. So khớp là
@@ -256,17 +322,18 @@ nhập.
 
 | Method & path | Xác thực | Mục đích |
 |---|---|---|
-| `GET /api/v1/auth/social/providers` | công khai | Các provider đang bật (`[{ provider }]`). |
+| `GET /api/v1/auth/social/providers` | công khai | Các provider đang bật (`[{ provider, kind, displayName }]`). |
 | `POST /api/v1/auth/social/{provider}/start` | công khai, giới hạn tần suất | `{ redirectUri, codeChallenge, codeChallengeMethod?: "S256", state? }` → `{ authorizationUrl, expiresIn }`. |
 | `GET` / `POST /api/v1/auth/social/callback/{siteId}/{provider}` | provider | Callback (`POST` = `form_post` của Apple). Redirect `303` về `redirectUri`. |
 | `POST /api/v1/auth/social/exchange` | công khai, giới hạn tần suất | `{ code, codeVerifier }` → phiên hoặc thử thách `mfa_required` (cùng dạng với `/auth/login`). |
 | `GET /api/v1/me/identities` | phiên | `{ identities: [{ id, provider, issuer, emailAtLink, createdAt, unlinkable }], hasPassword }`. |
 | `POST /api/v1/me/identities/{provider}/link` | phiên | Body giống `start`, thêm `code` / `recoveryCode` / `passkey` khi đã đăng ký yếu tố thứ hai; `intent=link`. |
 | `POST /api/v1/me/identities/passkey-options` | phiên | Nghi thức passkey step-up cho `link` → `{ ceremonyId, options }`. |
-| `POST /api/v1/me/identities/complete` | phiên | `{ code, codeVerifier }` → `{ status: "linked" \| "already_linked", identity }`. |
+| `POST /api/v1/me/identities/complete` | phiên | `{ code, codeVerifier }` → `{ status: "linked" \| "already_linked", identity }`; với tài khoản khách còn có `session` (nâng cấp xoay vòng phiên, xem tài khoản ẩn danh). |
 | `DELETE /api/v1/me/identities/{id}` | phiên | Huỷ liên kết (không phải cách đăng nhập cuối cùng). |
-| `GET /api/v1/admin/social-providers` | site admin | Cấu hình provider (secret chỉ báo qua `hasClientSecret` / `hasApplePrivateKey`) + `callbackUri`. |
-| `PUT /api/v1/admin/social-providers/{provider}` | site admin | `{ enabled?, clientId, clientSecret?, appleTeamId?, appleKeyId?, applePrivateKey?, allowedRedirectUris }`. |
+| `GET /api/v1/admin/social-providers` | site admin | Cấu hình provider (secret chỉ báo qua `hasClientSecret` / `hasApplePrivateKey`, tham chiếu báo theo tên) + `callbackUri`; provider có sẵn trước, rồi tới provider tổng quát. |
+| `GET /api/v1/admin/social-providers/presets` | site admin | Preset provider tổng quát. |
+| `PUT /api/v1/admin/social-providers/{provider}` | site admin | `{ enabled?, clientId, clientSecret?, clientSecretRef?, appleTeamId?, appleKeyId?, applePrivateKey?, allowedRedirectUris, displayName?, preset?, config? }` (ba trường cuối cho provider tổng quát). |
 | `DELETE /api/v1/admin/social-providers/{provider}` | site admin | Xoá cấu hình. |
 
 Lỗi trên redirect trả về dạng `?error=<CODE>`: `SOCIAL_CANCELLED`,
@@ -299,7 +366,8 @@ chuẩn `{ errors: [{ code, message }] }`: `SOCIAL_CODE_INVALID`,
 
 `social_login`, `social_account_created`, `social_login_mfa_required` (exchange
 trả về thử thách, hoặc `refused: true`),
-`social_identity_linked` (`automatic: true|false`), `social_identity_unlinked`, `social_login_failed`
+`social_identity_linked` (`automatic: true|false`), `social_identity_unlinked`,
+`anonymous_account_upgraded` (`method: "social"`), `social_login_failed`
 (kèm mã `reason`), `social_provider_configured` (chỉ **tên** các trường thay
 đổi) và `social_provider_deleted`. Không token, code hay secret nào được ghi
 vào audit log.

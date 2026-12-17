@@ -1,11 +1,11 @@
 ---
-version: 93
-lastUpdated: 2026-12-17T12:47:11.449Z
+version: 94
+lastUpdated: 2026-12-17T14:48:02.126Z
 sourceLang: en
-contentHash: 2e95c4b3ab127e14
-codeVerified: 2026-12-17T12:47:11.449Z
-codeVerifiedHash: 2e95c4b3ab127e14
-codeVerifiedClaims: 900
+contentHash: ca06dc1cc34c8651
+codeVerified: 2026-12-17T14:48:02.126Z
+codeVerifiedHash: ca06dc1cc34c8651
+codeVerifiedClaims: 924
 ---
 
 # Hono API Specification — LumiBase
@@ -81,6 +81,12 @@ Error response:
 | `IMPERSONATION_FORBIDDEN` | 403 | The access token carries an RFC 8693 `act` claim, and the self-service action (`action`: `password`, `mfa`, `linked_identities`, `sessions`, `consents`, `account_deletion`, `data_export`, `api_keys`) is its owner's alone (#1250) |
 | `ACCOUNT_NOT_VERIFIED` | 403 | Sign-in with the right password to an account that has not verified its email address yet; a suspended account is `ACCOUNT_DISABLED` (#1250) |
 | `SUSPENSION_SOURCE_MISMATCH` | 409 | `PATCH /users/:id` cannot re-activate an account another source (`suspendedBy`: `directory_sync`, `anomaly`) suspended (#1250) |
+| `LIMIT_EXCEEDED` | 429 / 403 | A registered entitlement resolver refused: `429` for a request dimension (`api.requests`, `delivery.requests`), `403` for a count dimension (`sites`, `seats`, `hostnames`, `storage.bytes`, `agent.runs`) with `dimension`, `limit`, `retryable`, `current` and optional `helpUrl` / `upgradeUrl`. Never returned when no resolver is registered. See [Platform extension points](../architecture/platform-extension-points.md#count-dimensions) |
+
+> **Soft limits.** With an entitlement resolver registered, a response may carry
+> `X-Lumi-Entitlement-Warning: <dimension>; code=<code>[; limit=<n>][; current=<n>]`
+> when a count dimension is close to its limit. The request succeeded; the
+> header is informational.
 
 > **Deprecation signalling.** A retiring endpoint returns the IETF `Deprecation`
 > and `Sunset` response headers (RFC 8594) plus a `Link rel="deprecation"` to the
@@ -195,6 +201,15 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 
 ## 1. Auth
 
+> **Captcha (#1261):** on a site whose `auth.captcha` setting is on,
+> `register`, `login`, `forgot-password`, `otp/request`, `magic-link/request`
+> and `resend-verification` need a Turnstile token in the body field `captchaToken`
+> (`403 CAPTCHA_REQUIRED` / `CAPTCHA_INVALID`; an outage follows the site's
+> failure policy: `503 CAPTCHA_UNAVAILABLE` or stricter limits).
+> `GET /api/v1/auth/password-policy` returns the site key and actions as
+> `data.captcha`. Staff sign-in (`realm: "studio"`) is not challenged. See
+> [Bot protection](../security/captcha.md).
+
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | `POST` | `/api/v1/auth/login` | public | Exchange Logto auth code or username/password for an access JWT + rotating refresh token |
@@ -237,14 +252,19 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/api/v1/me/security-history` | bearer | The caller's own security events (sign-ins, new devices, password/MFA changes, revocations), redacted; `?cursor=&limit=&scope=site\|account` — see [Security history](../security/security-history.md) |
 | `GET` | `/api/v1/me/security-history/export` | bearer | Download the same history; `?format=json\|csv&scope=` (max 5,000 rows, 10 exports / 15 min) |
 | `GET` | `/api/v1/auth/social/providers` | public | Social login providers enabled for the site |
-| `POST` | `/api/v1/auth/social/:provider/start` | public | Begin Google / Apple / GitHub sign-in (PKCE) → `authorizationUrl` |
+| `POST` | `/api/v1/auth/social/:provider/start` | public | Begin sign-in with a built-in (Google / Apple / GitHub) or a configured generic OIDC / OAuth 2.0 provider (PKCE) → `authorizationUrl` |
 | `GET`/`POST` | `/api/v1/auth/social/callback/:siteId/:provider` | provider | Provider callback (`POST` = Apple `form_post`); redirects to the allow-listed URI with a one-time code |
 | `POST` | `/api/v1/auth/social/exchange` | public | Redeem the one-time code with the client `codeVerifier` → session (`aud: frontend`) |
 | `GET` | `/api/v1/me/identities` | bearer | Linked login identities + `hasPassword` |
 | `POST` | `/api/v1/me/identities/:provider/link` | bearer | Begin linking a provider to the signed-in account |
 | `POST` | `/api/v1/me/identities/complete` | bearer | Finish linking (one-time code + `codeVerifier`) |
 | `DELETE` | `/api/v1/me/identities/:id` | bearer | Unlink a provider (never the last login method) |
+| `POST` | `/api/v1/auth/anonymous` | public | Create a guest (anonymous) account and sign it in; opt-in per site (`auth.anonymous`), rate-limited per IP — see [Anonymous accounts](../security/anonymous-accounts.md) |
+| `GET` | `/api/v1/me/anonymous` | bearer | `{ isAnonymous, expiresAt }` of the signed-in account |
+| `POST` | `/api/v1/me/anonymous/upgrade/email` | bearer | Guest upgrade: email a code to `{ email, password? }` (same `202` whether or not the address is free) |
+| `POST` | `/api/v1/me/anonymous/upgrade/email/verify` | bearer | Finish the upgrade with `{ code }` → the same account, new session |
 | `GET` | `/api/v1/admin/social-providers` | site-admin | Per-site social provider configuration (secrets write-only) |
+| `GET` | `/api/v1/admin/social-providers/presets` | site-admin | Generic provider presets (Microsoft, Facebook, LINE, Zalo) |
 | `PUT`/`DELETE` | `/api/v1/admin/social-providers/:provider` | site-admin | Configure / remove a provider — see [Social login](../security/social-login.md) |
 | `POST` | `/api/v1/users/subscriber-access` | site-admin | Grant subscribers `read` on a collection (Policy DSL) |
 | `GET`/`DELETE` | `/api/v1/users/subscriber-access[/:collection]` | site-admin | List / revoke subscriber read grants |
@@ -719,6 +739,39 @@ Organization MCP is off until `settings.contentOs.mcp.allowOrganizationTools=tru
 Approval rechecks live requester access and the human decider's authority. Execution and the receipt commit atomically. Repeating the same decision returns the existing receipt; a conflicting decision returns `409 APPROVAL_ALREADY_DECIDED`. A revoked requester cannot be approved (`409 REQUESTER_REVOKED`), but can be rejected. Deleting a transfer destination does not prevent rejecting its pending request or replaying an already committed receipt. Pending transfer execution still requires both organizations and their human owner. Disabling MCP blocks approval (`403 MCP_DISABLED`) without blocking rejection. Discovery with MCP disabled returns `404 MCP_DISABLED`. See [Organization settings](../features/organizations.md) and [MCP](../mcp/index.md).
 
 Organization errors additionally include `400 VALIDATION`, `400 SCOPE_NOT_ALLOWED`, `403 ORGANIZATION_FORBIDDEN`, `403 ORG_SIGNUP_DISABLED`, `403 SITE_NOT_IN_ORGANIZATION`, `404 NOT_FOUND`, `409 LAST_OWNER`, `409 ORGANIZATION_NOT_EMPTY`, and `409 CONFLICT`.
+
+### Instance-plane provisioning (ADR-013 §6)
+
+`POST /api/v1/instance/organizations` creates an organization with its first site in one transaction. It is not a tenant route: no `X-Lumi-Site`, no session, no API key. The caller sends `Authorization: Bearer <LUMIBASE_INSTANCE_TOKEN>` and a required `Idempotency-Key` header (8–128 visible ASCII characters). Without `LUMIBASE_INSTANCE_TOKEN` configured, or with a wrong credential, the route answers `404 NOT_FOUND`. This is the only route of the instance plane: it creates, and nothing under `/api/v1/instance` reads, updates or deletes.
+
+```json
+{
+  "organization": { "slug": "acme", "name": "Acme" },
+  "site": { "id": "acme-main", "name": "Acme" },
+  "owner": { "email": "owner@acme.example" },
+  "subdomain": "acme",
+  "inviteOrigin": "https://studio.example.com"
+}
+```
+
+`organization.slug`, `site.id`, `subdomain` and `inviteOrigin` are optional; unknown fields are rejected.
+
+`organization.slug` follows the `POST /orgs` rule (lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 64 characters) and may not be a reserved name: every reserved free-subdomain label (`api`, `admin`, `studio`, `www` …) plus `default`, `instance`, `lumibase`, `new`, `null`, `org`, `orgs`, `organization`, `organizations`, `owner`, `platform`, `settings`, `setup`, `signup`, `site`, `sites`, `system` and `undefined` (`RESERVED_ORGANIZATION_SLUGS` in `@lumibase/contracts`). A reserved or malformed slug is `400 VALIDATION`. A slug the caller sends is used exactly and never altered. Without one, the server derives it from `name` (accents folded, other characters become `-`, at most 48 characters: `Công ty Đà Lạt` → `cong-ty-da-lat`) and appends a random 6-character suffix (`acme-k3x9q2`) when that slug is taken, reserved or empty. A replay returns the slug stored the first time. The response is `201` with `{ data: { organization: { id, slug, name }, site: { id, name }, owner: { userId, email, role: "owner", created }, subdomain: { id, hostname } | null } }`.
+
+| Case | Response |
+|---|---|
+| First request with a key | `201`; user (created as a pending invitation, or an existing account linked), organization, `owner` membership, first site with its roles and the optional subdomain commit together |
+| Same key, same payload | `201` with the stored result and `Idempotency-Replayed: true`; nothing new is created. `inviteOrigin` is not part of the payload comparison, so the key can be replayed with another or no origin |
+| Same key, different payload | `422 IDEMPOTENCY_KEY_REUSED` |
+| Missing or malformed key | `400 IDEMPOTENCY_KEY_REQUIRED` |
+| Caller-chosen slug, site id or subdomain already used (including a concurrent request that committed first) | `409 ORGANIZATION_SLUG_TAKEN` / `409 SITE_ID_TAKEN` / `409 DOMAIN_TAKEN`; nothing is created |
+| Subdomain that lands on a host of the instance itself (`LUMIBASE_PUBLIC_URL`, `LUMIBASE_STUDIO_URL`), as `POST /domains` refuses | `409 DOMAIN_RESERVED`; nothing is created |
+| Owner email matches an account whose mailbox is unproven, or that is not active | `409 OWNER_NOT_ELIGIBLE` |
+| Over the per-IP limit (`LUMIBASE_INSTANCE_RATE_LIMIT`, default 30/min) | `429 RATE_LIMITED`; `503 RATE_LIMIT_UNAVAILABLE` when the limiter cannot answer. Without a known client IP, holders of the credential and everyone else count against two separate buckets |
+
+A refused request stores nothing, so its key can be reused. A new owner account has no password: when `inviteOrigin` is an origin the instance already trusts and email is configured, the owner receives the same accept-invite link as a teammate invite. Each provisioning writes one `instance_organization_provisioned` audit row with `organizationId` and a non-secret fingerprint of the credential.
+
+After the commit the route finalizes the site's caches, writes the subdomain's host mapping and sends the invite. If one of these fails, the response is still `201` and carries `meta: { effects: "pending" }`, and one `instance_provisioning_effect_failed` warning is logged. Retry with the same key to repair it. A replay re-checks the current rows first: it does not repair a site that has since been deleted, or a hostname that now belongs to another site.
 
 ---
 

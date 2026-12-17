@@ -304,6 +304,13 @@ export default Sentry.withSentry(
         perDatabase('refresh-token-prune', (pass) => runScheduledRefreshTokenPrune(pass.db, { scope: pass.scope }), sweepDeps)
           .catch(() => console.error('[refresh-token-prune] failed')),
       );
+      // Never-upgraded guest accounts past their lifetime (identity-global
+      // `users`: one pass on the system connection, not per site).
+      ctx.waitUntil(
+        import('./modules/anonymous-auth/service')
+          .then(({ runScheduledAnonymousCleanup }) => runScheduledAnonymousCleanup(db))
+          .catch(() => console.error('[anonymous-cleanup] failed')),
+      );
       // Unregistered presigned uploads older than a day (#993).
       ctx.waitUntil(
         import('./services/files/orphan-sweep')

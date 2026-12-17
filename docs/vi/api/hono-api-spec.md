@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 92
-lastUpdated: 2026-12-17T12:47:11.449Z
+version: 93
+lastUpdated: 2026-12-17T14:48:02.126Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 2e95c4b3ab127e14
+sourceHash: ca06dc1cc34c8651
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T12:47:11.449Z
-codeVerifiedHash: 2e95c4b3ab127e14
-codeVerifiedClaims: 900
+codeVerified: 2026-12-17T14:48:02.126Z
+codeVerifiedHash: ca06dc1cc34c8651
+codeVerifiedClaims: 924
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -87,6 +87,12 @@ Phản hồi lỗi:
 | `IMPERSONATION_FORBIDDEN` | 403 | Access token mang claim `act` (RFC 8693), và thao tác tự phục vụ (`action`: `password`, `mfa`, `linked_identities`, `sessions`, `consents`, `account_deletion`, `data_export`, `api_keys`) chỉ chủ tài khoản được làm (#1250) |
 | `ACCOUNT_NOT_VERIFIED` | 403 | Đăng nhập đúng mật khẩu vào tài khoản chưa xác minh địa chỉ email; tài khoản bị tạm ngưng là `ACCOUNT_DISABLED` (#1250) |
 | `SUSPENSION_SOURCE_MISMATCH` | 409 | `PATCH /users/:id` không thể kích hoạt lại tài khoản do nguồn khác (`suspendedBy`: `directory_sync`, `anomaly`) tạm ngưng (#1250) |
+| `LIMIT_EXCEEDED` | 429 / 403 | Entitlement resolver đã đăng ký từ chối: `429` với dimension theo request (`api.requests`, `delivery.requests`), `403` với dimension đếm (`sites`, `seats`, `hostnames`, `storage.bytes`, `agent.runs`) kèm `dimension`, `limit`, `retryable`, `current` và `helpUrl` / `upgradeUrl` tuỳ chọn. Không bao giờ xuất hiện khi không có resolver nào được đăng ký. Xem [Platform extension points](../architecture/platform-extension-points.md#dimension-đếm) |
+
+> **Giới hạn mềm.** Khi có entitlement resolver được đăng ký, response có thể kèm
+> `X-Lumi-Entitlement-Warning: <dimension>; code=<code>[; limit=<n>][; current=<n>]`
+> khi một dimension đếm sắp chạm giới hạn. Request vẫn thành công; header chỉ để
+> thông báo.
 
 > **Tín hiệu Deprecation.** Một điểm cuối sắp ngưng hoạt động sẽ trả về các header response IETF `Deprecation` và `Sunset` (RFC 8594) cộng với `Link rel="deprecation"` dẫn tới changelog. Phía client nên log các header này và chuyển đổi trước ngày `Sunset`. Xem `docs/en/security/owasp-api-top-10-audit.md` (API9).
 
@@ -173,6 +179,15 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 
 ## 1. Auth
 
+> **Captcha (#1261):** trên site có setting `auth.captcha` đang bật,
+> `register`, `login`, `forgot-password`, `otp/request`, `magic-link/request`
+> và `resend-verification` cần token Turnstile trong trường body `captchaToken`
+> (`403 CAPTCHA_REQUIRED` / `CAPTCHA_INVALID`; khi nhà cung cấp gặp sự cố thì
+> theo chính sách khi lỗi của site: `503 CAPTCHA_UNAVAILABLE` hoặc giới hạn chặt hơn).
+> `GET /api/v1/auth/password-policy` trả site key và các action trong
+> `data.captcha`. Đăng nhập của nhân sự (`realm: "studio"`) không bị yêu cầu
+> captcha. Xem [Chống bot](../security/captcha.md).
+
 | Phương thức | Đường dẫn | Auth | Mô tả |
 |--------|------|------|-------------|
 | `POST` | `/api/v1/auth/login` | public | Đổi mã Logto auth code hoặc username/password lấy access JWT + rotating refresh token |
@@ -215,14 +230,19 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/api/v1/me/security-history` | bearer | Các sự kiện bảo mật của chính người gọi (đăng nhập, thiết bị mới, đổi mật khẩu/MFA, thu hồi phiên), đã che bớt; `?cursor=&limit=&scope=site\|account` — xem [Lịch sử bảo mật](../security/security-history.md) |
 | `GET` | `/api/v1/me/security-history/export` | bearer | Tải về cùng lịch sử đó; `?format=json\|csv&scope=` (tối đa 5.000 dòng, 10 lần xuất / 15 phút) |
 | `GET` | `/api/v1/auth/social/providers` | public | Các provider đăng nhập mạng xã hội đang bật cho site |
-| `POST` | `/api/v1/auth/social/:provider/start` | public | Bắt đầu đăng nhập Google / Apple / GitHub (PKCE) → `authorizationUrl` |
+| `POST` | `/api/v1/auth/social/:provider/start` | public | Bắt đầu đăng nhập với provider có sẵn (Google / Apple / GitHub) hoặc provider OIDC / OAuth 2.0 tổng quát đã cấu hình (PKCE) → `authorizationUrl` |
 | `GET`/`POST` | `/api/v1/auth/social/callback/:siteId/:provider` | provider | Callback của provider (`POST` = `form_post` của Apple); redirect về URI trong allow-list kèm code dùng một lần |
 | `POST` | `/api/v1/auth/social/exchange` | public | Đổi code dùng một lần bằng `codeVerifier` của client → phiên (`aud: frontend`) |
 | `GET` | `/api/v1/me/identities` | bearer | Các danh tính đăng nhập đã liên kết + `hasPassword` |
 | `POST` | `/api/v1/me/identities/:provider/link` | bearer | Bắt đầu liên kết một provider với tài khoản đang đăng nhập |
 | `POST` | `/api/v1/me/identities/complete` | bearer | Hoàn tất liên kết (code dùng một lần + `codeVerifier`) |
 | `DELETE` | `/api/v1/me/identities/:id` | bearer | Huỷ liên kết một provider (không bao giờ là cách đăng nhập cuối cùng) |
+| `POST` | `/api/v1/auth/anonymous` | public | Tạo tài khoản khách (ẩn danh) và đăng nhập; bật theo từng site (`auth.anonymous`), giới hạn tần suất theo IP — xem [Tài khoản ẩn danh](../security/anonymous-accounts.md) |
+| `GET` | `/api/v1/me/anonymous` | bearer | `{ isAnonymous, expiresAt }` của tài khoản đang đăng nhập |
+| `POST` | `/api/v1/me/anonymous/upgrade/email` | bearer | Nâng cấp tài khoản khách: gửi mã tới `{ email, password? }` (cùng một `202` dù địa chỉ còn trống hay không) |
+| `POST` | `/api/v1/me/anonymous/upgrade/email/verify` | bearer | Hoàn tất nâng cấp bằng `{ code }` → vẫn tài khoản đó, phiên mới |
 | `GET` | `/api/v1/admin/social-providers` | site-admin | Cấu hình provider mạng xã hội theo site (secret chỉ ghi) |
+| `GET` | `/api/v1/admin/social-providers/presets` | site-admin | Preset provider tổng quát (Microsoft, Facebook, LINE, Zalo) |
 | `PUT`/`DELETE` | `/api/v1/admin/social-providers/:provider` | site-admin | Cấu hình / xoá một provider — xem [Social login](../security/social-login.md) |
 | `POST` | `/api/v1/users/subscriber-access` | site-admin | Cấp quyền `read` cho subscriber trên một collection (Policy DSL) |
 | `GET`/`DELETE` | `/api/v1/users/subscriber-access[/:collection]` | site-admin | Liệt kê / thu hồi quyền đọc của subscriber |
@@ -663,6 +683,39 @@ MCP organization tắt cho tới khi `settings.contentOs.mcp.allowOrganizationTo
 Phê duyệt kiểm tra lại quyền hiện tại của bên yêu cầu và người duyệt. Thao tác và biên nhận được commit nguyên tử. Lặp cùng quyết định trả lại biên nhận cũ; quyết định trái ngược trả `409 APPROVAL_ALREADY_DECIDED`. Không thể duyệt yêu cầu đã bị thu hồi quyền (`409 REQUESTER_REVOKED`), nhưng vẫn có thể từ chối. Xóa organization đích không chặn việc từ chối yêu cầu chuyển còn chờ hay đọc lại biên nhận đã commit. Thực thi yêu cầu chuyển còn chờ vẫn cần cả hai organization và người sở hữu chúng. Tắt MCP chặn phê duyệt (`403 MCP_DISABLED`) nhưng không chặn từ chối. Discovery khi MCP tắt trả `404 MCP_DISABLED`. Xem [Cài đặt Organization](../features/organizations.md) và [MCP](../mcp/index.md).
 
 Mã lỗi organization bổ sung gồm `400 VALIDATION`, `400 SCOPE_NOT_ALLOWED`, `403 ORGANIZATION_FORBIDDEN`, `403 ORG_SIGNUP_DISABLED`, `403 SITE_NOT_IN_ORGANIZATION`, `404 NOT_FOUND`, `409 LAST_OWNER`, `409 ORGANIZATION_NOT_EMPTY` và `409 CONFLICT`.
+
+### Cấp phát ở instance plane (ADR-013 §6)
+
+`POST /api/v1/instance/organizations` tạo một organization cùng site đầu tiên trong một transaction. Đây không phải route của tenant: không có `X-Lumi-Site`, không session, không API key. Bên gọi gửi `Authorization: Bearer <LUMIBASE_INSTANCE_TOKEN>` và header bắt buộc `Idempotency-Key` (8–128 ký tự ASCII nhìn thấy được). Khi chưa cấu hình `LUMIBASE_INSTANCE_TOKEN`, hoặc credential sai, route trả `404 NOT_FOUND`. Đây là route duy nhất của instance plane: nó tạo mới, và không có gì dưới `/api/v1/instance` đọc, sửa hay xóa.
+
+```json
+{
+  "organization": { "slug": "acme", "name": "Acme" },
+  "site": { "id": "acme-main", "name": "Acme" },
+  "owner": { "email": "owner@acme.example" },
+  "subdomain": "acme",
+  "inviteOrigin": "https://studio.example.com"
+}
+```
+
+`organization.slug`, `site.id`, `subdomain` và `inviteOrigin` là tùy chọn; field lạ bị từ chối.
+
+`organization.slug` theo cùng quy tắc với `POST /orgs` (chữ thường, chữ số, `-` và `_`, bắt đầu bằng chữ hoặc số, tối đa 64 ký tự) và không được là tên dành riêng: mọi nhãn subdomain miễn phí dành riêng (`api`, `admin`, `studio`, `www` …) cùng `default`, `instance`, `lumibase`, `new`, `null`, `org`, `orgs`, `organization`, `organizations`, `owner`, `platform`, `settings`, `setup`, `signup`, `site`, `sites`, `system` và `undefined` (`RESERVED_ORGANIZATION_SLUGS` trong `@lumibase/contracts`). Slug dành riêng hoặc sai định dạng trả `400 VALIDATION`. Slug do bên gọi gửi được dùng nguyên văn, không bao giờ bị sửa. Khi không gửi, server suy ra slug từ `name` (bỏ dấu, ký tự khác thành `-`, tối đa 48 ký tự: `Công ty Đà Lạt` → `cong-ty-da-lat`) và thêm hậu tố ngẫu nhiên 6 ký tự (`acme-k3x9q2`) khi slug đó đã bị dùng, là tên dành riêng hoặc rỗng. Lần gửi lại trả về slug đã lưu từ lần đầu. Response là `201` với `{ data: { organization: { id, slug, name }, site: { id, name }, owner: { userId, email, role: "owner", created }, subdomain: { id, hostname } | null } }`.
+
+| Trường hợp | Response |
+|---|---|
+| Request đầu tiên với một key | `201`; user (tạo ở trạng thái lời mời đang chờ, hoặc gắn tài khoản có sẵn), organization, membership `owner`, site đầu tiên cùng các role của nó và subdomain tùy chọn commit cùng nhau |
+| Cùng key, cùng payload | `201` với kết quả đã lưu và `Idempotency-Replayed: true`; không tạo thêm gì. `inviteOrigin` không nằm trong phép so payload, nên có thể gửi lại key với origin khác hoặc không có origin |
+| Cùng key, payload khác | `422 IDEMPOTENCY_KEY_REUSED` |
+| Thiếu key hoặc key sai định dạng | `400 IDEMPOTENCY_KEY_REQUIRED` |
+| Slug do bên gọi chọn, site id hoặc subdomain đã được dùng (kể cả request đồng thời commit trước) | `409 ORGANIZATION_SLUG_TAKEN` / `409 SITE_ID_TAKEN` / `409 DOMAIN_TAKEN`; không tạo gì |
+| Subdomain trùng một host của chính instance (`LUMIBASE_PUBLIC_URL`, `LUMIBASE_STUDIO_URL`), như `POST /domains` từ chối | `409 DOMAIN_RESERVED`; không tạo gì |
+| Email owner khớp một tài khoản chưa chứng minh hộp thư, hoặc không ở trạng thái active | `409 OWNER_NOT_ELIGIBLE` |
+| Vượt giới hạn theo IP (`LUMIBASE_INSTANCE_RATE_LIMIT`, mặc định 30/phút) | `429 RATE_LIMITED`; `503 RATE_LIMIT_UNAVAILABLE` khi limiter không trả lời được. Khi không biết IP client, người giữ credential và mọi người khác được tính vào hai bucket riêng |
+
+Request bị từ chối không lưu gì, nên key của nó dùng lại được. Tài khoản owner mới chưa có mật khẩu: khi `inviteOrigin` là origin mà instance đã tin cậy và email đã được cấu hình, owner nhận cùng loại link accept-invite như lời mời đồng đội. Mỗi lần cấp phát ghi một dòng audit `instance_organization_provisioned` kèm `organizationId` và fingerprint không bí mật của credential.
+
+Sau khi commit, route hoàn tất cache của site, ghi host mapping của subdomain và gửi lời mời. Nếu một bước trong số này lỗi, response vẫn là `201` và có `meta: { effects: "pending" }`, đồng thời ghi một dòng cảnh báo `instance_provisioning_effect_failed`. Gửi lại với cùng key để sửa. Lần gửi lại kiểm tra các dòng hiện tại trước: nó không sửa một site đã bị xóa, hay một hostname nay thuộc về site khác.
 
 ---
 

@@ -18,7 +18,8 @@ import { AgentArtifactService } from '../services/agent-artifact-service';
 import { AgentEvaluationService } from '../services/agent-evaluation-service';
 import { AgentMemoryService } from '../services/agent-memory-service';
 import { buildAgentNotifier } from '../modules/notifications/notify-context';
-import { safeRequestId, maskSecrets, AgentRunService, type RetryRunRefusalCode } from '../services/agent-run-service';
+import { safeRequestId, maskSecrets, AgentRunService, countActiveAgentRuns, type RetryRunRefusalCode } from '../services/agent-run-service';
+import { ENTITLEMENT_DIMENSIONS } from '@lumibase/contracts/platform';
 import { skillCatalog } from '../services/ai-harness';
 import { siteExternalToolRegistry } from '../extensions/mcp-extension-tools';
 import {
@@ -34,6 +35,7 @@ import {
 } from '../services/governed-capabilities';
 import { ToolSecretError, ToolSecretService, TOOL_SECRET_MAX_LENGTH, TOOL_SECRET_MIN_LENGTH } from '../services/tool-secret-service';
 import { ToolRegistryService } from '../services/tool-registry-service';
+import { quotaGateFor } from '../platform/quota';
 
 export const agentRouter = new Hono<AppEnv>();
 
@@ -137,7 +139,7 @@ agentRouter.post('/goals', async (c) => {
     }
   }
 
-  const [goal] = await db.insert(agentGoals).values({
+  const insertGoal = async (goalDb: typeof db) => (await goalDb.insert(agentGoals).values({
     siteId,
     createdBy: auth.userId ?? null,
     title: parsed.data.title,
@@ -147,20 +149,30 @@ agentRouter.post('/goals', async (c) => {
     priority: parsed.data.priority,
     successCriteria: parsed.data.successCriteria,
     metadata: { requestId: safeRequestId(c.get('requestId')), ...(parsed.data.execution === 'async' ? { asyncTask: maskSecrets(parsed.data.task) } : {}) },
-  }).returning();
+  }).returning())[0];
 
   if (parsed.data.execution === 'async') {
     const runService = new AgentRunService(db, siteId, queue, buildAgentNotifier(c));
-    const run = await runService.ensureRun({
-    requestId: c.get('requestId'),
-      goalId: goal!.id,
-      agentName: parsed.data.assigneeAgent,
-      title: parsed.data.title,
-      contextMessage: parsed.data.description,
-      createdBy: auth.userId ?? null,
-      budget: parsed.data.budget,
-      status: 'queued',
-    });
+    // Count dimension `agent.runs` (#1113): the goal and its run are written
+    // together under the dimension's lock, so a refusal writes neither. With
+    // no resolver registered `admit` runs them on the request's handle.
+    const { goal, run } = await quotaGateFor(c, 'rest').admit(
+      { dimension: ENTITLEMENT_DIMENSIONS.agentRuns, siteId, count: countActiveAgentRuns },
+      async (tx) => {
+        const created = await insertGoal(tx ?? db);
+        const started = await new AgentRunService(tx ?? db, siteId, queue).ensureRun({
+          requestId: c.get('requestId'),
+          goalId: created!.id,
+          agentName: parsed.data.assigneeAgent,
+          title: parsed.data.title,
+          contextMessage: parsed.data.description,
+          createdBy: auth.userId ?? null,
+          budget: parsed.data.budget,
+          status: 'queued',
+        });
+        return { goal: created, run: started };
+      },
+    );
     const payload: AgentRunJobPayload = {
       requestId: safeRequestId(c.get('requestId')) ?? undefined,
       siteId,
@@ -187,6 +199,7 @@ agentRouter.post('/goals', async (c) => {
     return c.json({ data: { goal, runId: run.runId, status: 'queued' } }, 202);
   }
 
+  const goal = await insertGoal(db);
   return c.json({ data: goal }, 201);
 });
 
@@ -1499,7 +1512,7 @@ agentRouter.post('/generate-app', async (c) => {
   const db = c.get('db');
   const siteId = c.get('siteId');
   const auth = c.get('auth');
-  const runService = new AgentRunService(db, siteId, c.get('runtime').queue);
+  const runService = new AgentRunService(db, siteId, c.get('runtime').queue, undefined, quotaGateFor(c, 'rest'));
   const artifactService = new AgentArtifactService(db, siteId);
   const evaluationService = new AgentEvaluationService(db, siteId);
 

@@ -110,7 +110,7 @@ export async function decideFederatedSignIn(c: Ctx, user: AccountRow): Promise<F
 interface PendingLink {
   siteId: string;
   userId: string;
-  provider: SocialProvider;
+  provider: string;
   profile: SocialProfile;
 }
 

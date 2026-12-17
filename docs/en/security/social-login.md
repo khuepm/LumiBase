@@ -1,18 +1,20 @@
 ---
 sourceLang: en
-version: 7
-lastUpdated: 2026-12-17T06:26:14.459Z
-contentHash: fd39959213a0c1f4
-codeVerified: 2026-12-17T06:26:14.459Z
-codeVerifiedHash: fd39959213a0c1f4
-codeVerifiedClaims: 56
+version: 8
+lastUpdated: 2026-12-17T14:48:10.354Z
+contentHash: 45c827d2ac79aab9
+codeVerified: 2026-12-17T14:48:10.354Z
+codeVerifiedHash: 45c827d2ac79aab9
+codeVerifiedClaims: 62
 ---
 
-# Social Login for Members (Google, Apple, GitHub)
+# Social Login for Members (Google, Apple, GitHub and any OIDC / OAuth 2.0 provider)
 
 > **Audience:** operators who want their site's public members (the
-> `frontend` / subscriber realm) to sign in with Google, Apple or GitHub, and
-> frontend developers wiring the flow into a website or app.
+> `frontend` / subscriber realm) to sign in with Google, Apple, GitHub or any
+> other OpenID Connect / OAuth 2.0 provider (Microsoft, Facebook, LINE, Zalo,
+> a company IdP…), and frontend developers wiring the flow into a website or
+> app.
 >
 > **TL;DR:** configure a provider per site in **Settings → Social login**,
 > register the shown callback URL at the provider, list your frontend's
@@ -20,7 +22,8 @@ codeVerifiedClaims: 56
 > your redirect URI with a one-time `code` → `exchange` for a session (or, when
 > the account has a second factor, the same `mfa_required` challenge as a
 > password sign-in). Social login always issues a **subscriber** session (`aud: frontend`), never Studio
-> access.
+> access. A provider that is not built in is added by **configuration only**
+> (§3, "Generic providers") — no code, no deploy.
 
 Module: `apps/cms/src/modules/social-auth/routes.ts` · tables
 `lumibase_user_identities` and `lumibase_social_auth_providers` (migration
@@ -88,12 +91,14 @@ account. On `exchange`:
 |---|---|
 | The provider identity is already linked | Sign in that account (it must be `active`). |
 | New identity, **no** account with this email | Create an `active` account with the site's `subscriber` role, link the identity. Requires a provider-verified email. |
-| New identity, an account with this email exists, the provider verified the email, the account verified its own address, and the account is a member-only account | Link automatically, then sign in. If the account has a second factor, nothing is linked until it is verified (§2a). |
+| New identity, an account with this email exists, the provider is a **built-in** one (Google, Apple, GitHub) and verified the email, the account verified its own address, and the account is a member-only account | Link automatically, then sign in. If the account has a second factor, nothing is linked until it is verified (§2a). |
+| Same, but the provider is a **generic** (site-configured) one, or the account's address is vouched for only by generic identities (no password, every linked identity from a generic provider) | `409 LINK_REQUIRES_SIGN_IN` — a site admin controls what a generic provider asserts (`email_verified`, `trustEmail`), so it never links into an existing account on its own: sign in, then link. |
 | Same, but the provider did not verify the email | `403 SOCIAL_EMAIL_UNVERIFIED` |
 | Same, but the account has not verified its address (`invited`) | `409 LINK_REQUIRES_VERIFIED_ACCOUNT` |
 | Same, but the account has Studio access on any site (or is the bootstrap admin) | `409 LINK_REQUIRES_SIGN_IN` — sign in normally, then link from the account. |
 | The provider shared no email | `422 SOCIAL_EMAIL_MISSING` |
 | The account was removed from this site by a site admin or SCIM | `403 MEMBERSHIP_REMOVED` — a login never re-creates the membership; a site admin has to add the member back. |
+| New identity from a generic provider configured `emailOptional` (it releases no verified address, e.g. Zalo) | Create an account without an address (an undeliverable placeholder); it is never matched or linked by email. |
 
 Email matching follows the instance email-identity mode
 (`apps/cms/src/modules/email-identity/service.ts`): in `root` mode an alias
@@ -103,7 +108,10 @@ matches its root mailbox, in `exact` mode only the same address matches.
 `POST /me/identities/{provider}/link` and `POST /me/identities/complete` (same
 PKCE flow, `intent=link`). The provider email does not have to match — the
 member proved control of both. An identity already linked to someone else is
-refused with `409 IDENTITY_ALREADY_LINKED`. A member with a second factor
+refused with `409 IDENTITY_ALREADY_LINKED`. One account may hold several
+identities (Google, LINE, a company IdP…), each linked once. On a **guest
+(anonymous) account**, completing a link upgrades the account in place — see
+[Anonymous accounts](anonymous-accounts.md). A member with a second factor
 proves it again when starting the link (§2a).
 
 ### 2a. Second factor
@@ -195,6 +203,62 @@ account email.
 3. Generate a client secret; paste the **Client ID** and secret into the
    GitHub card.
 
+### Generic OIDC / OAuth 2.0 providers (no code)
+
+Any other provider is added by configuration: `PUT
+/api/v1/admin/social-providers/{id}` with an id of your choice (a lowercase
+slug, `^[a-z][a-z0-9-]{1,31}$`, not a built-in or reserved name). Module:
+`apps/cms/src/modules/social-auth/generic.ts`; presets in `generic-presets.ts`.
+
+```json
+{
+  "enabled": true,
+  "displayName": "Acme SSO",
+  "clientId": "acme-client",
+  "clientSecretRef": "env:LUMIBASE_OAUTH_ACME",
+  "allowedRedirectUris": ["https://www.example.com/auth/callback"],
+  "config": {
+    "kind": "oidc",
+    "discoveryUrl": "https://idp.acme.example/.well-known/openid-configuration",
+    "scopes": ["openid", "email", "profile"],
+    "claims": { "subject": "sub", "email": "email", "emailVerified": "email_verified", "picture": "picture" },
+    "pkce": true,
+    "trustEmail": false
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `config.kind` | `oidc` (the ID token is verified) or `oauth2` (no ID token; the userinfo endpoint is the profile). |
+| `config.issuer` / `config.discoveryUrl` | OIDC issuer; derived from a discovery URL ending in `/.well-known/openid-configuration`. The discovery document must name the same issuer (checked on cached reads too). For `oauth2`, `issuer` is the canonical id of the provider. A multi-tenant issuer may contain `{tenantid}` (Microsoft `common`): it is replaced by the token's `tid`. Identities are stored under `<issuer>#lumibase:<siteId>:<providerId>`, so a generic provider can never assert a built-in's or another site's identity, even by naming the same issuer. Responses (discovery, token, userinfo) are capped at 1 MiB. |
+| `config.authorizationEndpoint`, `tokenEndpoint`, `userinfoEndpoint`, `jwksUri` | Explicit endpoints; they win over discovered ones. All `https`, not on private, loopback or metadata addresses; re-checked against DNS at call time; redirects are not followed. |
+| `config.scopes` | Requested scopes (`openid` is required for `oidc`). |
+| `config.claims` | Claim mapping, dot paths allowed: `subject` (default `sub`), `email`, `emailVerified`, `name`, `givenName`, `familyName`, `picture` (e.g. `picture.data.url`). `null` turns a claim off. |
+| `config.pkce` | S256 PKCE, **on** by default. |
+| `config.tokenAuthMethod` | `client_secret_post` (default), `client_secret_basic`, `client_secret_header` (+ `tokenSecretHeader`), or `none` (public client, PKCE required). `clientIdParam` renames `client_id` (Zalo: `app_id`). |
+| `config.userinfoAuth` | `bearer` (default), `header` or `query` (+ `userinfoTokenParam`). `useUserinfo` also reads it for `oidc`; its `sub` is required and must equal the ID token's. |
+| `config.idTokenAlgs` | Accepted ID-token algorithms, default `RS256`, `ES256`. `none` is never accepted; `HS256` (MAC keyed with the client secret) only when listed. `exp`, `iat` and `sub` are required. |
+| `config.trustEmail` | **Off by default.** An address counts as verified only when the mapped `email_verified` claim says so; turn this on only for a provider that releases verified addresses only. |
+| `config.emailOptional` | The provider releases no (verified) address: accounts are created without one and never linked by email. |
+| `config.authorizationParams` | Extra authorization parameters (`prompt`…); never `state`, `nonce`, `redirect_uri`, `code_challenge`, `scope` or the client id. |
+| `clientSecret` / `clientSecretRef` | The secret is sealed like the built-ins' (write-only), **or** referenced as `env:LUMIBASE_OAUTH_<NAME>` and read from the deployment environment at sign-in. Only that prefix is accepted, so a reference can never point at another server secret. A reference is bound to sites: it resolves only when the companion variable `LUMIBASE_OAUTH_<NAME>_SITES` lists the site id (comma-separated) or is `*` (every site, single-tenant deployments); otherwise sign-in fails closed with `SOCIAL_PROVIDER_KEY_UNAVAILABLE`. Without it, one site's admin could name another site's variable and receive its secret at their own token endpoint. |
+| `preset` | Start from a preset; your fields override it. |
+
+**Presets** (`GET /api/v1/admin/social-providers/presets`):
+
+| Preset | Kind | Notes |
+|---|---|---|
+| `microsoft` | `oidc` | Multi-tenant `common` endpoint, issuer `https://login.microsoftonline.com/{tenantid}/v2.0`. No `email_verified` claim. |
+| `facebook` | `oauth2` | Facebook Login + Graph `/me`; picture from `picture.data.url`. No `email_verified` flag. |
+| `line` | `oidc` | LINE Login v2.1; channel ID / channel secret; `ES256` or `HS256` ID tokens. No `email_verified` claim. |
+| `zalo` | `oauth2` | `app_id`, secret in the `secret_key` header, token in the `access_token` userinfo header; no email (`emailOptional`). |
+
+No preset turns `trustEmail` on: Microsoft, Facebook and LINE addresses are
+unverified (no automatic linking, no sign-up on the address) until an admin
+who checked the provider's guarantee does. Register the callback URL
+(`…/callback/{siteId}/{id}`) at the provider like for a built-in.
+
 ### Redirect URIs (all providers)
 
 List every URI your frontend will ask to return to, one per line. Matching is
@@ -254,17 +318,18 @@ buttons.
 
 | Method & path | Auth | Purpose |
 |---|---|---|
-| `GET /api/v1/auth/social/providers` | public | Enabled providers (`[{ provider }]`). |
+| `GET /api/v1/auth/social/providers` | public | Enabled providers (`[{ provider, kind, displayName }]`). |
 | `POST /api/v1/auth/social/{provider}/start` | public, rate-limited | `{ redirectUri, codeChallenge, codeChallengeMethod?: "S256", state? }` → `{ authorizationUrl, expiresIn }`. |
 | `GET` / `POST /api/v1/auth/social/callback/{siteId}/{provider}` | provider | Callback (`POST` = Apple `form_post`). Redirects `303` to `redirectUri`. |
 | `POST /api/v1/auth/social/exchange` | public, rate-limited | `{ code, codeVerifier }` → session or `mfa_required` challenge (same shapes as `/auth/login`). |
 | `GET /api/v1/me/identities` | session | `{ identities: [{ id, provider, issuer, emailAtLink, createdAt, unlinkable }], hasPassword }`. |
 | `POST /api/v1/me/identities/{provider}/link` | session | Same body as `start`, plus `code` / `recoveryCode` / `passkey` when a second factor is enrolled; `intent=link`. |
 | `POST /api/v1/me/identities/passkey-options` | session | Passkey step-up ceremony for `link` → `{ ceremonyId, options }`. |
-| `POST /api/v1/me/identities/complete` | session | `{ code, codeVerifier }` → `{ status: "linked" \| "already_linked", identity }`. |
+| `POST /api/v1/me/identities/complete` | session | `{ code, codeVerifier }` → `{ status: "linked" \| "already_linked", identity }`; on a guest account also `session` (the upgrade rotates the session, see anonymous accounts). |
 | `DELETE /api/v1/me/identities/{id}` | session | Unlink (not the last login method). |
-| `GET /api/v1/admin/social-providers` | site admin | Provider configs (secrets reported as `hasClientSecret` / `hasApplePrivateKey`) + `callbackUri`. |
-| `PUT /api/v1/admin/social-providers/{provider}` | site admin | `{ enabled?, clientId, clientSecret?, appleTeamId?, appleKeyId?, applePrivateKey?, allowedRedirectUris }`. |
+| `GET /api/v1/admin/social-providers` | site admin | Provider configs (secrets reported as `hasClientSecret` / `hasApplePrivateKey`, references by name) + `callbackUri`; built-ins first, then generic providers. |
+| `GET /api/v1/admin/social-providers/presets` | site admin | Generic provider presets. |
+| `PUT /api/v1/admin/social-providers/{provider}` | site admin | `{ enabled?, clientId, clientSecret?, clientSecretRef?, appleTeamId?, appleKeyId?, applePrivateKey?, allowedRedirectUris, displayName?, preset?, config? }` (the last three for generic providers). |
 | `DELETE /api/v1/admin/social-providers/{provider}` | site admin | Remove the configuration. |
 
 Errors on the redirect come back as `?error=<CODE>`: `SOCIAL_CANCELLED`,
@@ -297,7 +362,8 @@ standard `{ errors: [{ code, message }] }` body: `SOCIAL_CODE_INVALID`,
 
 `social_login`, `social_account_created`, `social_login_mfa_required` (the
 exchange answered with a challenge, or `refused: true`),
-`social_identity_linked` (`automatic: true|false`), `social_identity_unlinked`, `social_login_failed`
+`social_identity_linked` (`automatic: true|false`), `social_identity_unlinked`,
+`anonymous_account_upgraded` (`method: "social"`), `social_login_failed`
 (with a `reason` code), `social_provider_configured` (changed field **names**
 only) and `social_provider_deleted`. No token, code or secret is written to the
 audit log.

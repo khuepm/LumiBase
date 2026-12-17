@@ -3,6 +3,6 @@
 // consumer. Examples must not import from src/.
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "noEmit": true, "lib": ["ES2022", "DOM"] },
-  "include": ["examples/**/*.ts"]
+  "compilerOptions": { "noEmit": true, "lib": ["ES2022", "DOM"], "jsx": "react-jsx" },
+  "include": ["examples/**/*.ts", "examples/**/*.tsx"]
 }

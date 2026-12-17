@@ -7,9 +7,12 @@ import { legacyRest } from "../legacy";
 import {
   auth,
   exchangeSocialCode,
+  forgotPassword,
   getCurrentUser,
+  getPasswordPolicy,
   login,
   register,
+  resendVerification,
   startSocialSignIn,
   type AuthRealm,
   type AuthSession,
@@ -364,6 +367,43 @@ describe("sign-out and persistence", () => {
     expect(lumi.token).toBe("access-1");
     await expect(lumi.auth.logout()).resolves.toBeUndefined();
     expect(lumi.token).toBe("");
+  });
+});
+
+describe("captcha (bot protection)", () => {
+  it("reads the site key and actions from the password policy, and sends captchaToken", async () => {
+    const { fetcher, calls } = server({
+      "GET /api/v1/auth/password-policy": () =>
+        json(200, {
+          data: {
+            minLength: 12,
+            captcha: { provider: "turnstile", siteKey: "0x4AAAAAAA-k", actions: { register: "register", login: "login" } },
+          },
+        }),
+      "POST /api/v1/auth/register": () => json(202, { data: { status: "pending_verification" } }),
+      "POST /api/v1/auth/login": () => json(200, { data: session(1) }),
+      "POST /api/v1/auth/resend-verification": () => json(202, { data: { status: "sent" } }),
+      "POST /api/v1/auth/forgot-password": () => json(202, { data: { status: "reset_requested" } }),
+    });
+    const c = createLumiClient({ url: "https://cms.example.test", token: "", siteId: "s", fetcher });
+    const policy = await c.request(getPasswordPolicy());
+    expect(policy.captcha?.actions.login).toBe("login");
+    expect(policy.captcha?.siteKey).toBe("0x4AAAAAAA-k");
+
+    await c.request(register({ email: "a@example.test", password: "Pw-123456789!", captchaToken: "t1" }));
+    await c.request(login({ email: "a@example.test", password: "Pw-123456789!", captchaToken: "t2" }));
+    await c.request(forgotPassword("a@example.test", undefined, { captchaToken: "t3" }));
+    await c.request(forgotPassword("a@example.test"));
+    await c.request(resendVerification("a@example.test", { captchaToken: "t4" }));
+    await c.request(resendVerification("a@example.test"));
+    expect(calls.slice(1).map((call) => call.body)).toEqual([
+      { email: "a@example.test", password: "Pw-123456789!", captchaToken: "t1" },
+      { email: "a@example.test", password: "Pw-123456789!", captchaToken: "t2" },
+      { email: "a@example.test", captchaToken: "t3" },
+      { email: "a@example.test" },
+      { email: "a@example.test", captchaToken: "t4" },
+      { email: "a@example.test" },
+    ]);
   });
 });
 
