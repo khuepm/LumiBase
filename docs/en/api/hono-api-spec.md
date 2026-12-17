@@ -1,11 +1,11 @@
 ---
-version: 91
-lastUpdated: 2026-12-13T18:26:59.559Z
+version: 94
+lastUpdated: 2026-12-17T06:43:25.264Z
 sourceLang: en
-contentHash: df08a4bb558b96ca
-codeVerified: 2026-12-13T18:35:03.566Z
-codeVerifiedHash: df08a4bb558b96ca
-codeVerifiedClaims: 900
+contentHash: 5d6bbcdc6213abfa
+codeVerified: 2026-12-17T06:43:25.264Z
+codeVerifiedHash: 5d6bbcdc6213abfa
+codeVerifiedClaims: 898
 ---
 
 # Hono API Specification — LumiBase
@@ -76,6 +76,9 @@ Error response:
 | `APPROVAL_ALREADY_DECIDED` | 409 | A conflicting approval decision is already committed |
 | `POOLED_ACCOUNT_STUDIO_ROLE` | 409 | An account of a site's identity pool cannot hold a role with Studio access (#1202) |
 | `SITE_HAS_END_USERS` | 409 | The site already has default-pool end users, so it cannot be given an identity pool (`members` = count) (#1202) |
+| `IMPERSONATION_FORBIDDEN` | 403 | The access token carries an RFC 8693 `act` claim, and the self-service action (`action`: `password`, `mfa`, `linked_identities`, `sessions`, `consents`, `account_deletion`, `data_export`, `api_keys`) is its owner's alone (#1250) |
+| `ACCOUNT_NOT_VERIFIED` | 403 | Sign-in with the right password to an account that has not verified its email address yet; a suspended account is `ACCOUNT_DISABLED` (#1250) |
+| `SUSPENSION_SOURCE_MISMATCH` | 409 | `PATCH /users/:id` cannot re-activate an account another source (`suspendedBy`: `directory_sync`, `anomaly`) suspended (#1250) |
 
 > **Deprecation signalling.** A retiring endpoint returns the IETF `Deprecation`
 > and `Sunset` response headers (RFC 8594) plus a `Link rel="deprecation"` to the
@@ -205,7 +208,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/.well-known/jwks.json` | public | Public keys (JWK Set) for verifying ES256 session tokens; `404` when no signing key is configured — see [Token signing keys](../operations/token-signing-keys.md) |
 | `POST` | `/api/v1/auth/verify-totp` | public | Second leg of a two-step login (Studio, or `frontend` on a site with `auth.frontendMfa` on) — exchange an MFA challenge token + TOTP (or recovery) code for a session |
 | `POST` | `/api/v1/auth/email-otp/send` | public | Email a six-digit code for a `frontend` challenge whose `methods` include `email_otp` → `202` |
-| `POST` | `/api/v1/auth/verify-email-otp` | public | Finish a `frontend` challenge with the emailed code (spends the challenge) → session, `amr: ["pwd","otp"]` |
+| `POST` | `/api/v1/auth/verify-email-otp` | public | Finish a `frontend` challenge with the emailed code (a right code spends the challenge; a wrong one uses one of its 5 attempts) → session, `amr: ["pwd","otp"]` |
 | `POST` | `/api/v1/auth/otp/request` | public | Passwordless sign-in code for the frontend realm (`auth.frontendMfa.passwordless`); generic `202` |
 | `POST` | `/api/v1/auth/otp/verify` | public | Redeem the passwordless code → `frontend` session, `amr: ["email_otp"]` |
 | `POST` | `/api/v1/auth/magic-link/request` | public | Email a one-time sign-in link to `redirectUrl` (one of the site's `auth.frontendMfa.origins`); generic `202` |
@@ -284,8 +287,9 @@ return a session. It returns a challenge instead:
 ```
 
 The challenge token carries the `mfa-challenge` audience, so it cannot be
-replayed as a session JWT, and its `jti` is single-use (tracked in the cache
-provider). Verification is rate-limited per user and per IP. A successful
+replayed as a session JWT. Its `jti` allows 5 second-factor attempts (tracked
+in the cache provider): a wrong code uses one, a right one spends the challenge,
+so one challenge opens at most one session. Verification is rate-limited per user and per IP. A successful
 verify issues the access JWT with `amr: ["pwd", "totp"]`. Policy-driven
 step-up (`anomalyAction: 'require_mfa'`) uses the same challenge flow when the
 user has TOTP enrolled, and still returns `401 MFA_REQUIRED` when they do not.
@@ -1230,7 +1234,6 @@ environment answers `X-Robots-Tag: noindex, nofollow`.
 | `GET/PATCH/DELETE` | `/api/v1/users/:id` | Get / update / delete user |
 | `GET`/`PATCH` | `/api/v1/users/:id/metadata` | Read / replace a member's `publicMetadata` and `privateMetadata` on this site (site admin) |
 | `POST` | `/api/v1/users/invite` | Send invitation email |
-| `POST` | `/api/v1/users/:id/impersonate` | Impersonate (admin only) |
 | `GET` | `/api/v1/users/:id/sessions` | List active sessions |
 | `DELETE` | `/api/v1/sessions/:id` | Revoke a session |
 | `GET/POST/PATCH/DELETE` | `/api/v1/teams` | Team CRUD |

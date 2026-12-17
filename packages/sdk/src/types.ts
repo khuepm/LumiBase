@@ -1586,7 +1586,7 @@ export interface UserResource {
    * organization members, not from a site.
    */
   organizationRole?: 'owner' | 'admin' | null;
-  /** Whether the caller may change, remove or impersonate this member. */
+  /** Whether the caller may change or remove this member. */
   manageable?: boolean;
 }
 

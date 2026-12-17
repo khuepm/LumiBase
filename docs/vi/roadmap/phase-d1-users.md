@@ -1,13 +1,13 @@
 ---
-version: 1
-lastUpdated: 2026-08-02T19:01:41.017Z
+version: 2
+lastUpdated: 2026-12-17T05:21:25.006Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 9d561ce21bd8e439
+sourceHash: 790c4fb32717d88e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-08-02T19:01:41.017Z
-codeVerifiedHash: 9d561ce21bd8e439
+codeVerified: 2026-12-17T05:21:25.006Z
+codeVerifiedHash: 790c4fb32717d88e
 codeVerifiedClaims: 12
 ---
 
@@ -23,7 +23,7 @@ Nền tảng quản lý người dùng ở cấp độ toàn cục (xác thực 
 - **`POST /api/v1/users/invite`**: Mời người dùng mới qua email. Nếu người dùng chưa tồn tại toàn cục, một người dùng "shadow" sẽ được tạo với một `logtoId` giả định cho đến khi họ đăng ký chính thức.
 - **`PATCH /api/v1/users/:id`**: Cập nhật thông tin chi tiết của người dùng và vai trò của họ trong site hiện tại.
 - **`DELETE /api/v1/users/:id`**: Xóa quyền truy cập của người dùng khỏi site.
-- **`POST /api/v1/users/:id/impersonate`**: Tạo token giả lập (impersonation token) dùng cho quản trị viên.
+- **`POST /api/v1/users/:id/impersonate`**: Từng tạo token giả lập (impersonation token) dùng cho quản trị viên. Đã gỡ trong #1250 (mục 21): không token nào nó trả về từng được chấp nhận.
 - **`GET/POST/PATCH/DELETE /api/v1/teams`**: Các thao tác CRUD chuẩn cho thực thể nhóm.
 - **`POST/DELETE /api/v1/teams/:id/members`**: Quản lý thành viên trong nhóm.
 

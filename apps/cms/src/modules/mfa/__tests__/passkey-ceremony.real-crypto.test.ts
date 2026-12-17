@@ -127,11 +127,13 @@ class SoftAuthenticator {
 
   async get(
     options: PublicKeyCredentialRequestOptionsJSON,
-    { origin = ORIGIN, counter }: { origin?: string; counter?: number } = {},
+    { origin = ORIGIN, counter, rpId }: { origin?: string; counter?: number; rpId?: string } = {},
   ): Promise<AuthenticationResponseJSON> {
     this.counter = counter ?? this.counter + 1;
     const authData = concat(
-      await sha256(enc.encode(options.rpId ?? RP.rpId)),
+      // `rpId` overrides what the options ask for: a replay of an assertion
+      // minted for another relying party.
+      await sha256(enc.encode(rpId ?? options.rpId ?? RP.rpId)),
       new Uint8Array([this.flags()]),
       u32(this.counter),
     );
@@ -303,6 +305,127 @@ describe('real passkey ceremonies (software authenticator, unmocked verification
       rp: RP,
     });
     const response = await auth.create(options, 'https://evil.example.net');
+    await expect(
+      svc.finishPasskeyRegistration(db, cache, { userId: 'usr_a', ceremonyId, response }),
+    ).rejects.toMatchObject({ code: 'INVALID_PASSKEY' });
+    expect(mini.rows(userPasskeys)).toHaveLength(0);
+  });
+});
+
+/**
+ * Frontend passkeys (#145) run on each site's own relying party. Two sites on
+ * unrelated hostnames — not a parent domain and a subdomain — must never
+ * accept each other's credentials, and the refusal must hold at the
+ * cryptographic layer too, not only in the row lookup.
+ */
+describe('frontend passkeys on two unrelated site RP IDs (real crypto)', () => {
+  const RP_A: WebAuthnRp = { rpId: 'shop-a.example', rpName: 'Shop A', origins: ['https://shop-a.example'] };
+  const RP_B: WebAuthnRp = { rpId: 'blog-b.example.org', rpName: 'Blog B', origins: ['https://blog-b.example.org'] };
+  const ORIGIN_A = RP_A.origins[0]!;
+  const ORIGIN_B = RP_B.origins[0]!;
+
+  async function registerOnSiteA(auth: SoftAuthenticator) {
+    const { ceremonyId, options } = await svc.beginPasskeyRegistration(db, cache, {
+      userId: 'usr_a',
+      userName: 'a@example.test',
+      displayName: 'a',
+      rp: RP_A,
+      realm: 'frontend',
+      siteId: 'site_a',
+    });
+    expect(options.rp.id).toBe(RP_A.rpId);
+    const response = await auth.create(options, ORIGIN_A);
+    return svc.finishPasskeyRegistration(db, cache, { userId: 'usr_a', ceremonyId, response });
+  }
+
+  async function loginOn(
+    rp: WebAuthnRp,
+    siteId: string,
+    auth: SoftAuthenticator,
+    sign: { origin: string; rpId?: string },
+  ) {
+    const { ceremonyId, options } = await svc.beginPasskeyAuthentication(db, cache, {
+      kind: 'login',
+      rp,
+      siteId,
+      realm: 'frontend',
+    });
+    expect(options.rpId).toBe(rp.rpId);
+    const response = await auth.get(options, sign);
+    const ceremony = await svc.consumeCeremony(cache, ceremonyId);
+    return svc.verifyPasskeyAssertion(db, ceremony!, response);
+  }
+
+  it('registers against site A’s RP ID and binds the credential to site A', async () => {
+    const auth = new SoftAuthenticator();
+    await registerOnSiteA(auth);
+    expect(mini.rows(userPasskeys)[0]).toMatchObject({ rpId: RP_A.rpId, siteId: 'site_a', credentialId: auth.id });
+  });
+
+  it('control: the credential signs in on site A', async () => {
+    const auth = new SoftAuthenticator();
+    await registerOnSiteA(auth);
+    expect(await loginOn(RP_A, 'site_a', auth, { origin: ORIGIN_A })).toMatchObject({ ok: true, userId: 'usr_a' });
+  });
+
+  it('a site-A credential answering a site-B ceremony (B’s RP ID and origin) is refused', async () => {
+    const auth = new SoftAuthenticator();
+    await registerOnSiteA(auth);
+    const result = await loginOn(RP_B, 'site_b', auth, { origin: ORIGIN_B });
+    expect(result).toMatchObject({ ok: false, reason: 'unknown_credential' });
+    expect(mini.rows(userPasskeys)[0]!.counter).toBe(0);
+  });
+
+  it('an assertion minted on site A and replayed to site B is refused', async () => {
+    const auth = new SoftAuthenticator();
+    await registerOnSiteA(auth);
+    const result = await loginOn(RP_B, 'site_b', auth, { origin: ORIGIN_A, rpId: RP_A.rpId });
+    expect(result).toMatchObject({ ok: false, reason: 'unknown_credential' });
+  });
+
+  it('site B offers no second-factor ceremony for a user whose only passkey is on site A', async () => {
+    const auth = new SoftAuthenticator();
+    await registerOnSiteA(auth);
+    await expect(
+      svc.beginPasskeyAuthentication(db, cache, {
+        kind: 'mfa',
+        rp: RP_B,
+        userId: 'usr_a',
+        siteId: 'site_b',
+        jti: 'jti-b',
+        realm: 'frontend',
+      }),
+    ).rejects.toMatchObject({ code: 'NO_PASSKEY' });
+  });
+
+  it('the signature itself is bound to site A’s RP ID: even a row re-homed to site B does not verify', async () => {
+    // Defence in depth: suppose the stored row were mis-scoped to site B (a
+    // bad migration, a manual edit). The row lookup then passes, and only the
+    // real WebAuthn check stands — the authenticator data carries
+    // SHA-256("shop-a.example"), which cannot match site B's RP ID.
+    const auth = new SoftAuthenticator();
+    await registerOnSiteA(auth);
+    const [row] = mini.rows(userPasskeys);
+    row!.rpId = RP_B.rpId;
+    row!.siteId = 'site_b';
+
+    const replayed = await loginOn(RP_B, 'site_b', auth, { origin: ORIGIN_B, rpId: RP_A.rpId });
+    expect(replayed).toMatchObject({ ok: false, reason: 'invalid', userId: 'usr_a' });
+    const wrongOrigin = await loginOn(RP_B, 'site_b', auth, { origin: ORIGIN_A, rpId: RP_B.rpId });
+    expect(wrongOrigin).toMatchObject({ ok: false, reason: 'invalid' });
+  });
+
+  it('a registration on site A answered from site B’s origin is refused', async () => {
+    const auth = new SoftAuthenticator();
+    const { ceremonyId, options } = await svc.beginPasskeyRegistration(db, cache, {
+      userId: 'usr_a',
+      userName: 'a@example.test',
+      displayName: 'a',
+      rp: RP_A,
+      realm: 'frontend',
+      siteId: 'site_a',
+    });
+    const response = await auth.create({ ...options, rp: { ...options.rp, id: RP_B.rpId } }, ORIGIN_B);
     await expect(
       svc.finishPasskeyRegistration(db, cache, { userId: 'usr_a', ceremonyId, response }),
     ).rejects.toMatchObject({ code: 'INVALID_PASSKEY' });

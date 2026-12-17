@@ -17,6 +17,8 @@ const WRITERS: Record<string, string[] | 'new-site'> = {
   'modules/social-auth/identity-service.ts': ['modules/social-auth/routes.ts'],
   'services/site-membership-removal.ts': ['modules/external-auth/adapter.ts', 'modules/social-auth/routes.ts'],
   'routes/auth.ts': ['routes/auth.ts'],
+  // Identity service (#1241): a host provisions an end user of the site's pool.
+  'platform/identity/index.ts': ['platform/identity/index.ts'],
   // Role assignment, access import and SCIM Groups only touch existing
   // members: joining a site needs the owner's consent (GHSA-hvhg-5rfv-j5f5).
   // A site being created has no filter yet; its first build reads these rows.

@@ -23,6 +23,7 @@
 
 import { z } from 'zod';
 import { and, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { markEmailVerified } from '../../services/auth/email-verified';
 import type { CacheProvider } from '@lumibase/runtime';
 import {
   memberLoginTokens,
@@ -462,9 +463,16 @@ async function ensureSubscriberAccount(
     await db.insert(userSites).values({ userId: existing.id, siteId, roleId }).onConflictDoNothing({ target: [userSites.userId, userSites.siteId] });
     if (existing.status === 'invited') {
       // Clicking the link proves the address, same as /auth/verify-email.
-      const [activated] = await db.update(users).set({ status: 'active', updatedAt: new Date() }).where(eq(users.id, existing.id)).returning();
+      const now = new Date();
+      const [activated] = await db
+        .update(users)
+        .set({ status: 'active', emailVerifiedAt: now, updatedAt: now })
+        .where(eq(users.id, existing.id))
+        .returning();
       return activated ?? existing;
     }
+    // The link came to the mailbox (#1250, item 4).
+    await markEmailVerified(db, existing.id, existing.email);
     return existing;
   }
   const [first, ...rest] = (name ?? '').trim().split(/\s+/);
@@ -472,7 +480,15 @@ async function ensureSubscriberAccount(
     const account = await db.transaction(async (tx) => {
       const [created] = await tx
         .insert(users)
-        .values({ email, firstName: first || null, lastName: rest.join(' ') || null, status: 'active', ...poolColumn(poolId) })
+        .values({
+          email,
+          firstName: first || null,
+          lastName: rest.join(' ') || null,
+          status: 'active',
+          // Created from a link that came to this mailbox (#1250, item 4).
+          emailVerifiedAt: new Date(),
+          ...poolColumn(poolId),
+        })
         .returning();
       await tx.insert(userSites).values({ userId: created!.id, siteId, roleId });
       return created!;

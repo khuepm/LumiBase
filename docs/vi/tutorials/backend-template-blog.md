@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 1
-lastUpdated: 2026-11-19T09:00:27.434Z
+version: 2
+lastUpdated: 2026-12-17T04:39:20.027Z
 translatedFrom: en
-sourceHash: 4a73874cf7ffed05
+sourceHash: 468944b3c7a2a190
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-19T09:00:27.434Z
-codeVerifiedHash: 4a73874cf7ffed05
+codeVerified: 2026-12-17T04:39:20.027Z
+codeVerifiedHash: 468944b3c7a2a190
 codeVerifiedClaims: 12
 ---
 
@@ -46,7 +46,7 @@ curl -s "$CMS/api/v1/backend-templates/official" \
   -H "Authorization: Bearer $TOKEN" -H "X-Lumi-Site: $SITE"
 ```
 
-Kết quả liệt kê `wordpress-alike` với version `1.0.0`.
+Kết quả liệt kê `wordpress-alike` với version `1.0.1`.
 
 ## 2. Xem trước việc cài (plan)
 
@@ -59,7 +59,7 @@ curl -s -X POST "$CMS/api/v1/backend-templates/plans" \
   -H "Authorization: Bearer $TOKEN" -H "X-Lumi-Site: $SITE" \
   -H "Content-Type: application/json" \
   -d '{
-    "template": { "source": "official", "slug": "wordpress-alike", "version": "1.0.0" },
+    "template": { "source": "official", "slug": "wordpress-alike", "version": "1.0.1" },
     "targetSiteId": "'"$SITE"'"
   }'
 ```
@@ -107,7 +107,7 @@ approval không ghi gì (`BINDING_MISMATCH`). Agent sau đó đọc kết quả 
 ## 5. Cùng việc đó trong Studio
 
 Mở **Data model → Backend templates** và chọn **WordPress alike** cùng
-revision **1.0.0**. Chọn site đích; không có mặc định. Để tắt nội dung demo.
+revision **1.0.1**. Chọn site đích; không có mặc định. Để tắt nội dung demo.
 Bấm **Preview**, kiểm tra các con số và danh sách collection, rồi bấm
 **Install**. Đổi bất kỳ lựa chọn nào sau khi preview sẽ tắt **Install** cho
 tới khi bạn preview lại.

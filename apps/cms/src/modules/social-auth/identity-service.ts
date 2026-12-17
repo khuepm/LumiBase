@@ -29,6 +29,7 @@
  * in `exact` mode only the same address matches.
  */
 
+import { markEmailVerified, providerProvesAddress } from '../../services/auth/email-verified';
 import { and, asc, count, eq, sql } from 'drizzle-orm';
 import {
   DEFAULT_IDENTITY_POOL_ID,
@@ -78,6 +79,8 @@ export interface IdentityRepo {
   ensureMembership(userId: string, siteId: string): Promise<void>;
   /** Set first/last name and avatar ONLY where the account has none. */
   fillMissingProfile(userId: string, profile: SocialProfile): Promise<AccountRow | null>;
+  /** Record that the account proved the mailbox of `email`, its own address (#1250, item 4). */
+  markEmailVerified(userId: string, email: string): Promise<void>;
   listIdentities(userId: string): Promise<IdentityRow[]>;
   deleteIdentity(userId: string, identityId: string): Promise<boolean>;
 }
@@ -124,6 +127,8 @@ export async function resolveSocialLogin(
     assertActive(user);
     await repo.ensureMembership(user.id, siteId);
     const updated = await repo.fillMissingProfile(user.id, profile);
+    // Only while the provider still asserts the account's own address.
+    if (providerProvesAddress(profile, user.email)) await repo.markEmailVerified(user.id, user.email);
     return { user: updated ?? user, via: 'existing' };
   }
 
@@ -165,6 +170,8 @@ export async function resolveSocialLogin(
     }
     await repo.ensureMembership(existing.id, siteId);
     const updated = await repo.fillMissingProfile(existing.id, profile);
+    // Linking requires the provider to verify this very address.
+    await repo.markEmailVerified(existing.id, existing.email);
     return { user: updated ?? existing, via: 'linked' };
   }
 
@@ -178,6 +185,8 @@ export async function resolveSocialLogin(
       'An account with this email already exists. Sign in with your existing method, then link this provider from your account settings.',
     );
   }
+  // Created from a provider-verified address.
+  await repo.markEmailVerified(created.id, created.email);
   return { user: created, via: 'created' };
 }
 
@@ -419,6 +428,10 @@ export function drizzleIdentityRepo(
         .where(eq(users.id, userId))
         .returning();
       return row ?? null;
+    },
+
+    async markEmailVerified(userId, email) {
+      await markEmailVerified(db, userId, email);
     },
 
     async listIdentities(userId) {
