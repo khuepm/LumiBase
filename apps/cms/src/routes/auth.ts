@@ -17,7 +17,7 @@ import {
   TOKEN_AUDIENCE,
   sessionTtlFor,
   refreshTtlFor,
-  refreshGraceSeconds,
+  refreshGraceSecondsByRealm,
   ttlToSeconds,
 } from '../services/auth/token-audience';
 import {
@@ -2286,7 +2286,8 @@ authRouter.post('/refresh', async (c) => {
         : {}),
       // Same client refreshing twice at once (two tabs, two serverless
       // instances) gets the same successor instead of a reuse revoke.
-      graceSeconds: refreshGraceSeconds(c.env),
+      // Frontend realm only by default; staff keep strict reuse detection.
+      graceSeconds: refreshGraceSecondsByRealm(c.env),
       graceKey: jwtSecret,
     },
     c.env,

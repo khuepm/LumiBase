@@ -7,6 +7,7 @@ import {
   frontendSessionTtlError,
   refreshGraceSeconds,
   refreshGraceSecondsError,
+  refreshGraceSecondsByRealm,
   TOKEN_AUDIENCE,
   audienceValues,
   isFrontendAudience,
@@ -170,5 +171,15 @@ describe('refresh grace window setting', () => {
     expect(refreshGraceSecondsError({ REFRESH_REUSE_GRACE_SECONDS: '61' })).toMatch(/0 \(off\) to 60/);
     expect(refreshGraceSecondsError({ REFRESH_REUSE_GRACE_SECONDS: '2.5' })).not.toBeNull();
     expect(refreshGraceSecondsError({ REFRESH_REUSE_GRACE_SECONDS: '60' })).toBeNull();
+  });
+
+  it('keeps the studio realm out of the grace window unless STUDIO_REFRESH_REUSE_GRACE_SECONDS is set', () => {
+    expect(refreshGraceSecondsByRealm()).toEqual({ frontend: 10, studio: 0 });
+    expect(refreshGraceSecondsByRealm({ REFRESH_REUSE_GRACE_SECONDS: '30' })).toEqual({ frontend: 30, studio: 0 });
+    expect(refreshGraceSecondsByRealm({ STUDIO_REFRESH_REUSE_GRACE_SECONDS: '5' })).toEqual({ frontend: 10, studio: 5 });
+    // An unusable studio value keeps the studio default (off), never the frontend one.
+    expect(refreshGraceSecondsByRealm({ STUDIO_REFRESH_REUSE_GRACE_SECONDS: 'x' })).toEqual({ frontend: 10, studio: 0 });
+    expect(() => assertSessionTtlConfig({ STUDIO_REFRESH_REUSE_GRACE_SECONDS: '61' })).toThrow(/STUDIO_REFRESH_REUSE_GRACE_SECONDS="61"/);
+    expect(() => assertSessionTtlConfig({ STUDIO_REFRESH_REUSE_GRACE_SECONDS: '0' })).not.toThrow();
   });
 });

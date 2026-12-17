@@ -112,7 +112,7 @@ export function frontendSessionTtlError(env?: { FRONTEND_SESSION_TTL?: string })
  * issuing tokens with a lifetime the operator did not choose.
  */
 export function assertSessionTtlConfig(env: Record<string, string | undefined>): void {
-  const errors = [frontendSessionTtlError(env), refreshGraceSecondsError(env)].filter(
+  const errors = [frontendSessionTtlError(env), refreshGraceSecondsError(env), studioRefreshGraceSecondsError(env)].filter(
     (e): e is string => e !== null,
   );
   if (errors.length > 0) {
@@ -156,25 +156,68 @@ export function sessionTtlFor(
  * replaced may be presented again by the same client and receive the same
  * successor instead of tripping reuse detection. Covers two tabs (or two
  * serverless instances) refreshing at once. `0` turns it off.
+ *
+ * Per realm: `REFRESH_REUSE_GRACE_SECONDS` is the frontend (subscriber)
+ * window, default 10 s. The staff (`studio`) realm keeps strict reuse
+ * detection — `STUDIO_REFRESH_REUSE_GRACE_SECONDS`, default 0 — because a
+ * stolen staff token is the higher-value target and the Studio does not
+ * refresh from several tabs at once the way a subscriber site does.
  */
 export const DEFAULT_REFRESH_GRACE_SECONDS = 10;
+export const DEFAULT_STUDIO_REFRESH_GRACE_SECONDS = 0;
 export const MAX_REFRESH_GRACE_SECONDS = 60;
 
-/** Why `REFRESH_REUSE_GRACE_SECONDS` is unusable, or `null`. */
-export function refreshGraceSecondsError(env?: { REFRESH_REUSE_GRACE_SECONDS?: string }): string | null {
-  const raw = env?.REFRESH_REUSE_GRACE_SECONDS?.trim();
+type GraceEnvKey = 'REFRESH_REUSE_GRACE_SECONDS' | 'STUDIO_REFRESH_REUSE_GRACE_SECONDS';
+type GraceEnv = { REFRESH_REUSE_GRACE_SECONDS?: string; STUDIO_REFRESH_REUSE_GRACE_SECONDS?: string };
+
+function graceSettingError(env: GraceEnv | undefined, key: GraceEnvKey, fallback: number): string | null {
+  const raw = env?.[key]?.trim();
   if (!raw) return null;
   if (!/^\d+$/.test(raw) || Number(raw) > MAX_REFRESH_GRACE_SECONDS) {
-    return `REFRESH_REUSE_GRACE_SECONDS="${raw}" must be a whole number of seconds from 0 (off) to ${MAX_REFRESH_GRACE_SECONDS} (default ${DEFAULT_REFRESH_GRACE_SECONDS}).`;
+    return `${key}="${raw}" must be a whole number of seconds from 0 (off) to ${MAX_REFRESH_GRACE_SECONDS} (default ${fallback}).`;
   }
   return null;
 }
 
-/** Resolved refresh grace window in seconds (an unusable value → the default). */
-export function refreshGraceSeconds(env?: { REFRESH_REUSE_GRACE_SECONDS?: string }): number {
-  const raw = env?.REFRESH_REUSE_GRACE_SECONDS?.trim();
-  if (!raw || refreshGraceSecondsError(env)) return DEFAULT_REFRESH_GRACE_SECONDS;
+const warnedGrace = new Map<GraceEnvKey, string>();
+
+function graceSetting(env: GraceEnv | undefined, key: GraceEnvKey, fallback: number): number {
+  const raw = env?.[key]?.trim();
+  if (!raw) return fallback;
+  const error = graceSettingError(env, key, fallback);
+  if (error) {
+    // Workers have no start-up hook (the Node server refuses to start), so
+    // say once that the value is ignored, as for FRONTEND_SESSION_TTL.
+    if (warnedGrace.get(key) !== raw) {
+      warnedGrace.set(key, raw);
+      console.error(`[auth] ${error} Using ${fallback}.`);
+    }
+    return fallback;
+  }
   return Number(raw);
+}
+
+/** Why `REFRESH_REUSE_GRACE_SECONDS` is unusable, or `null`. */
+export function refreshGraceSecondsError(env?: GraceEnv): string | null {
+  return graceSettingError(env, 'REFRESH_REUSE_GRACE_SECONDS', DEFAULT_REFRESH_GRACE_SECONDS);
+}
+
+/** Why `STUDIO_REFRESH_REUSE_GRACE_SECONDS` is unusable, or `null`. */
+export function studioRefreshGraceSecondsError(env?: GraceEnv): string | null {
+  return graceSettingError(env, 'STUDIO_REFRESH_REUSE_GRACE_SECONDS', DEFAULT_STUDIO_REFRESH_GRACE_SECONDS);
+}
+
+/** Resolved frontend refresh grace window in seconds (an unusable value → the default). */
+export function refreshGraceSeconds(env?: GraceEnv): number {
+  return graceSetting(env, 'REFRESH_REUSE_GRACE_SECONDS', DEFAULT_REFRESH_GRACE_SECONDS);
+}
+
+/** The grace window of each realm, for `rotateRefreshToken`'s `graceSeconds`. */
+export function refreshGraceSecondsByRealm(env?: GraceEnv): { frontend: number; studio: number } {
+  return {
+    frontend: refreshGraceSeconds(env),
+    studio: graceSetting(env, 'STUDIO_REFRESH_REUSE_GRACE_SECONDS', DEFAULT_STUDIO_REFRESH_GRACE_SECONDS),
+  };
 }
 
 /**

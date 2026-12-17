@@ -196,6 +196,20 @@ describe.skipIf(!hasDbIntegrationUrl)('Refresh-token flow — DB integration', (
       expect(await isSessionLive(db, first.familyId)).toBe(false);
     });
 
+    it('a realm whose window is 0 (studio by default) keeps strict reuse detection', async () => {
+      const perRealm = { graceSeconds: { frontend: 10, studio: 0 } };
+      const staff = await issueRefreshToken(db, { siteId: SITE, userId: USER, audience: 'studio', userAgent: UA }, undefined);
+      const results = await Promise.all([grace(staff.token, perRealm), grace(staff.token, perRealm)]);
+      expect(results.filter((r) => r.ok)).toHaveLength(1);
+      expect(results.find((r) => !r.ok)).toEqual({ ok: false, reason: 'reuse', userId: USER });
+      expect(await isSessionLive(db, staff.familyId)).toBe(false);
+
+      // The frontend realm, same settings, still gets its grace answer.
+      const sub = await issueRefreshToken(db, { siteId: SITE, userId: USER, audience: 'frontend', userAgent: UA }, undefined);
+      const r1 = await grace(sub.token, perRealm);
+      expect(await grace(sub.token, perRealm)).toMatchObject({ ok: true, grace: true, token: (r1 as { token: string }).token });
+    });
+
     it('never hands out a successor that a concurrent sign-out is revoking', async () => {
       const first = await issueRefreshToken(db, { siteId: SITE, userId: USER, audience: 'frontend', userAgent: UA }, undefined);
       const r1 = await grace(first.token);

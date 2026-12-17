@@ -267,6 +267,18 @@ describe('refresh grace window', () => {
     expect(await deriveSuccessorSecret(KEY, RAW)).not.toBe(b64url(await hmac(KEY, `lumibase:refresh-successor:v1\u0000${RAW}`)));
   });
 
+  it('a realm with no window mints a random successor and treats re-presentation as reuse', async () => {
+    const perRealm = { ...args, graceSeconds: { frontend: 10, studio: 0 } };
+    const live = { id: 'r1', userId: 'u1', audience: 'studio', familyId: 'fam1', revokedAt: null, expiresAt: new Date(Date.now() + 60_000) };
+    const rotated = sequencedDb({ selects: [[live]], updates: [[{ id: 'r1' }]] });
+    const out = await rotateRefreshToken(rotated.db, perRealm, undefined);
+    expect(out.ok && out.token).not.toBe(await deriveSuccessorSecret(KEY, RAW));
+
+    const { retired, successor } = await scenario({ retired: { audience: 'studio' }, successor: { audience: 'studio' } });
+    const again = sequencedDb({ selects: [[retired], [successor]], updates: [[{ id: 'r1' }]] });
+    expect(await rotateRefreshToken(again.db, perRealm, undefined)).toMatchObject({ ok: false, reason: 'reuse' });
+  });
+
   it('a rotation with the grace key mints the derived successor', async () => {
     const live = { id: 'r1', userId: 'u1', audience: 'frontend', familyId: 'fam1', revokedAt: null, expiresAt: new Date(Date.now() + 60_000) };
     const { db, calls } = sequencedDb({ selects: [[live]], updates: [[{ id: 'r1' }]] });

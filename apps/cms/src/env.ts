@@ -154,12 +154,19 @@ export interface Bindings {
    */
   FRONTEND_SESSION_TTL?: string;
   /**
-   * Refresh grace window, whole seconds `0`..`60` (default `10`, `0` = off):
+   * Frontend (subscriber) refresh grace window, whole seconds `0`..`60`
+   * (default `10`, `0` = off):
    * a refresh token rotated less than this long ago, presented again by the
    * same client, returns the same successor instead of revoking the session
    * as reuse. Once per rotation.
    */
   REFRESH_REUSE_GRACE_SECONDS?: string;
+  /**
+   * The same grace window for the staff (`studio`) realm, `0`..`60`, default
+   * `0` (off): staff refresh tokens keep strict reuse detection unless an
+   * operator opts in here. `REFRESH_REUSE_GRACE_SECONDS` is the frontend one.
+   */
+  STUDIO_REFRESH_REUSE_GRACE_SECONDS?: string;
   /**
    * Refresh-token TTL for the `studio` realm — the "stay logged in"
    * horizon over which a short access token is silently renewed. Defaults

@@ -290,17 +290,24 @@ export async function rotateRefreshToken(
      */
     frontendMaxTtlSeconds?: number;
     /**
-     * Refresh grace window, seconds (0 or absent = off). Needs `graceKey`:
-     * without a server key the successor is random and cannot be re-issued.
+     * Refresh grace window, seconds (0 or absent = off): one number for every
+     * realm, or one per token audience (an audience not listed has none).
+     * Needs `graceKey`: without a server key the successor is random and
+     * cannot be re-issued.
      */
-    graceSeconds?: number;
+    graceSeconds?: number | Partial<Record<string, number>>;
     /** Server key the successor secret is derived with (the JWT secret). */
     graceKey?: string;
   },
   env: RefreshTtlEnv | undefined,
 ): Promise<RefreshOutcome> {
   const tokenHash = await hashRefreshToken(args.rawToken);
-  const graceMs = args.graceKey && args.graceSeconds && args.graceSeconds > 0 ? args.graceSeconds * 1000 : 0;
+  /** The window for a token of `audience`, ms; 0 = strict reuse detection. */
+  function graceMsFor(audience: string): number {
+    if (!args.graceKey) return 0;
+    const seconds = typeof args.graceSeconds === 'number' ? args.graceSeconds : args.graceSeconds?.[audience];
+    return seconds && seconds > 0 ? seconds * 1000 : 0;
+  }
 
   /**
    * The grace answer for a token that is already rotated, or null when the
@@ -318,6 +325,7 @@ export async function rotateRefreshToken(
    */
   type TokenRow = typeof refreshTokens.$inferSelect;
   async function graceAnswer(tx: Database, row: TokenRow): Promise<RefreshOutcome | null> {
+    const graceMs = graceMsFor(row.audience);
     if (!graceMs || !args.graceKey || !row.replacedBy || !row.revokedAt || row.graceUsedAt) return null;
     if (Date.now() - row.revokedAt.getTime() > graceMs) return null;
     const [successor] = await tx
@@ -421,7 +429,7 @@ export async function rotateRefreshToken(
           ? { maxTtlSeconds: args.frontendMaxTtlSeconds }
           : {}),
         // Derived, so the grace window can hand it to a concurrent caller.
-        ...(graceMs && args.graceKey ? { secret: await deriveSuccessorSecret(args.graceKey, args.rawToken) } : {}),
+        ...(graceMsFor(row.audience) && args.graceKey ? { secret: await deriveSuccessorSecret(args.graceKey, args.rawToken) } : {}),
       },
       env,
     );
