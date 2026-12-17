@@ -6,6 +6,7 @@ import type { AppEnv } from '../env';
 import { organizationScopedDbFor, systemDbFor } from './db';
 import { isFrontendAudience } from '../services/auth/token-audience';
 import { auditSecurityGuardDenied } from './security-audit';
+import { organizationTenantStateRefusal } from './tenant-state';
 
 export async function resolveOrganizationRole(c: Context<AppEnv>, organizationId: string): Promise<OrgRole | null> {
   const auth = c.get('auth');
@@ -33,6 +34,10 @@ export const withOrganizationAccessGuard = (action: OrgAction): MiddlewareHandle
     return c.json({ errors: [{ code: 'ORGANIZATION_FORBIDDEN' }] }, 403);
   }
   c.set('organization', { id: orgId, role });
+  // Platform extension point: an organization the tenant state guard restricts
+  // is refused here, once it is verified (a pass-through with no guard).
+  const refusal = await organizationTenantStateRefusal(c);
+  if (refusal) return refusal;
   c.set('db', organizationScopedDbFor(c, orgId));
   return next();
 };

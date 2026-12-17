@@ -1,4 +1,4 @@
--- 0081_generic_oidc_anonymous — generic OIDC/OAuth2 social providers and
+-- 0084_generic_oidc_anonymous — generic OIDC/OAuth2 social providers and
 -- anonymous (guest) accounts of the frontend realm.
 --
 --   * lumibase_social_auth_providers: `kind` (builtin | oidc | oauth2),

@@ -116,6 +116,9 @@ export const RESERVED_TOKEN_CLAIMS: readonly string[] = Object.freeze([
   'tfaVerified', 'amr', 'acr', 'mfa', 'mfaVerified',
   'dev', 'isBootstrap', 'anonymous', 'apiKey', 'mcpOAuth',
   'subject', 'citizenId', 'citizenID',
+  // RFC 8693 actor (impersonation, #1250): the hook is not told which session
+  // it renews, so it could not keep `act` on a refreshed token.
+  'act', 'may_act',
   '__proto__', 'constructor', 'prototype',
 ]);
 
@@ -127,6 +130,7 @@ export const AUTH_EVENT_TYPES = [
   'user.login',
   'user.login_failed',
   'session.revoked',
+  'session.refresh_grace',
   'mfa.enrolled',
 ] as const;
 
@@ -148,6 +152,25 @@ export type AuthEvent =
       sessionId?: string;
       scope: 'one' | 'others' | 'all';
       reason: 'sign_out' | 'user_request' | 'password_changed' | 'factor_changed' | 'token_reuse' | 'access_lost';
+    }
+  | {
+      /**
+       * A refresh token rotated moments ago was presented again and answered
+       * with the same successor (refresh grace window) instead of a reuse
+       * revoke. Normally two tabs refreshing together; repeated, it is worth a
+       * look — anyone holding the old token with the same User-Agent gets it.
+       */
+      type: 'session.refresh_grace';
+      userId: string;
+      sessionId: string;
+      audience: string;
+      /** Age of the rotation when it was presented again, database clock, ms. */
+      graceAgeMs: number;
+      /**
+       * Keyed per-site hash of the User-Agent (16 hex), never the raw value;
+       * `null` when the request sent none.
+       */
+      userAgentHash: string | null;
     }
   | { type: 'mfa.enrolled'; userId: string; method: 'totp' | 'webauthn' };
 

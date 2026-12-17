@@ -1,11 +1,11 @@
 ---
-version: 92
-lastUpdated: 2026-12-17T05:32:57.141Z
+version: 93
+lastUpdated: 2026-12-17T13:41:43.967Z
 sourceLang: en
-contentHash: 65ede07c9ca45a5a
-codeVerified: 2026-12-17T05:32:57.141Z
-codeVerifiedHash: 65ede07c9ca45a5a
-codeVerifiedClaims: 910
+contentHash: c8c35b13e06014e5
+codeVerified: 2026-12-17T13:41:43.967Z
+codeVerifiedHash: c8c35b13e06014e5
+codeVerifiedClaims: 924
 ---
 
 # Hono API Specification — LumiBase
@@ -62,6 +62,8 @@ Error response:
 | `RATE_LIMITED` | 429 | Rate limit exceeded — honour `Retry-After` |
 | `RATE_LIMIT_UNAVAILABLE` | 503 | Rate limiter's backing cache is unavailable and the deployment runs the throttle in **fail-closed** mode (`LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true`). Transient — retry with backoff. Not emitted in the default fail-open configuration |
 | `SITE_NOT_FOUND` | 404 | `X-Lumi-Site` header resolves to unknown tenant |
+| `TENANT_READ_ONLY` | 403 | The site is in read-only mode: `GET` / `HEAD` / `OPTIONS` are served, every other method is refused, except under `/api/v1/auth` (but not `POST /api/v1/auth/register` or `POST /api/v1/auth/site-invite`, which add someone to the site) and `/api/v1/me` and the realtime ticket routes. The guard's `reasonCode` is included only for a member or a site API key. Only emitted when the deployment registers a tenant state guard — see [Platform extension points](../architecture/platform-extension-points.md#tenant-state-guard) |
+| `TENANT_SUSPENDED` | 403 | The site is suspended: every authenticated request is refused except `/api/v1/auth` (other than `POST /api/v1/auth/register` and `POST /api/v1/auth/site-invite`) and `/api/v1/me/data-export`. Only a member or a site API key gets this code; anyone else, and every public surface, gets `404 TENANT_NOT_FOUND` instead. Only emitted when the deployment registers a tenant state guard |
 | `TOKEN_EXPIRED` | 401 | JWT has expired — refresh and retry |
 | `SKILL_DENIED` | 403 | AI skill requires a capability the session lacks |
 | `HITL_REQUIRED` | 202 | Dangerous operation gated for human approval |
@@ -76,6 +78,15 @@ Error response:
 | `APPROVAL_ALREADY_DECIDED` | 409 | A conflicting approval decision is already committed |
 | `POOLED_ACCOUNT_STUDIO_ROLE` | 409 | An account of a site's identity pool cannot hold a role with Studio access (#1202) |
 | `SITE_HAS_END_USERS` | 409 | The site already has default-pool end users, so it cannot be given an identity pool (`members` = count) (#1202) |
+| `IMPERSONATION_FORBIDDEN` | 403 | The access token carries an RFC 8693 `act` claim, and the self-service action (`action`: `password`, `mfa`, `linked_identities`, `sessions`, `consents`, `account_deletion`, `data_export`, `api_keys`) is its owner's alone (#1250) |
+| `ACCOUNT_NOT_VERIFIED` | 403 | Sign-in with the right password to an account that has not verified its email address yet; a suspended account is `ACCOUNT_DISABLED` (#1250) |
+| `SUSPENSION_SOURCE_MISMATCH` | 409 | `PATCH /users/:id` cannot re-activate an account another source (`suspendedBy`: `directory_sync`, `anomaly`) suspended (#1250) |
+| `LIMIT_EXCEEDED` | 429 / 403 | A registered entitlement resolver refused: `429` for a request dimension (`api.requests`, `delivery.requests`), `403` for a count dimension (`sites`, `seats`, `hostnames`, `storage.bytes`, `agent.runs`) with `dimension`, `limit`, `retryable`, `current` and optional `helpUrl` / `upgradeUrl`. Never returned when no resolver is registered. See [Platform extension points](../architecture/platform-extension-points.md#count-dimensions) |
+
+> **Soft limits.** With an entitlement resolver registered, a response may carry
+> `X-Lumi-Entitlement-Warning: <dimension>; code=<code>[; limit=<n>][; current=<n>]`
+> when a count dimension is close to its limit. The request succeeded; the
+> header is informational.
 
 > **Deprecation signalling.** A retiring endpoint returns the IETF `Deprecation`
 > and `Sunset` response headers (RFC 8594) plus a `Link rel="deprecation"` to the
@@ -205,7 +216,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/.well-known/jwks.json` | public | Public keys (JWK Set) for verifying ES256 session tokens; `404` when no signing key is configured — see [Token signing keys](../operations/token-signing-keys.md) |
 | `POST` | `/api/v1/auth/verify-totp` | public | Second leg of a two-step login (Studio, or `frontend` on a site with `auth.frontendMfa` on) — exchange an MFA challenge token + TOTP (or recovery) code for a session |
 | `POST` | `/api/v1/auth/email-otp/send` | public | Email a six-digit code for a `frontend` challenge whose `methods` include `email_otp` → `202` |
-| `POST` | `/api/v1/auth/verify-email-otp` | public | Finish a `frontend` challenge with the emailed code (spends the challenge) → session, `amr: ["pwd","otp"]` |
+| `POST` | `/api/v1/auth/verify-email-otp` | public | Finish a `frontend` challenge with the emailed code (a right code spends the challenge; a wrong one uses one of its 5 attempts) → session, `amr: ["pwd","otp"]` |
 | `POST` | `/api/v1/auth/otp/request` | public | Passwordless sign-in code for the frontend realm (`auth.frontendMfa.passwordless`); generic `202` |
 | `POST` | `/api/v1/auth/otp/verify` | public | Redeem the passwordless code → `frontend` session, `amr: ["email_otp"]` |
 | `POST` | `/api/v1/auth/magic-link/request` | public | Email a one-time sign-in link to `redirectUrl` (one of the site's `auth.frontendMfa.origins`); generic `202` |
@@ -289,8 +300,9 @@ return a session. It returns a challenge instead:
 ```
 
 The challenge token carries the `mfa-challenge` audience, so it cannot be
-replayed as a session JWT, and its `jti` is single-use (tracked in the cache
-provider). Verification is rate-limited per user and per IP. A successful
+replayed as a session JWT. Its `jti` allows 5 second-factor attempts (tracked
+in the cache provider): a wrong code uses one, a right one spends the challenge,
+so one challenge opens at most one session. Verification is rate-limited per user and per IP. A successful
 verify issues the access JWT with `amr: ["pwd", "totp"]`. Policy-driven
 step-up (`anomalyAction: 'require_mfa'`) uses the same challenge flow when the
 user has TOTP enrolled, and still returns `401 MFA_REQUIRED` when they do not.
@@ -420,6 +432,17 @@ manifest and chosen per site. Full guide: [Release flags](../features/release-fl
 The manifest endpoints refuse API keys. A gated route answers `404 NOT_FOUND`
 while its flag is off, like an unknown route.
 
+### Feature discovery
+
+Which additional features a deployment provides for the active site, so a
+client can leave out UI for modules that are not installed. Guide:
+[Platform extension points](../architecture/platform-extension-points.md#feature-gate).
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/system/features` | member | `{ data: { features: string[] } }` — feature names, sorted, without duplicates. Always `{ "features": [] }` unless the deployment registers a feature gate. `Cache-Control: private, no-store` |
+
+The list describes additions only. No built-in endpoint is switched by it.
 
 ### In-app upgrade
 
@@ -707,6 +730,39 @@ Organization MCP is off until `settings.contentOs.mcp.allowOrganizationTools=tru
 Approval rechecks live requester access and the human decider's authority. Execution and the receipt commit atomically. Repeating the same decision returns the existing receipt; a conflicting decision returns `409 APPROVAL_ALREADY_DECIDED`. A revoked requester cannot be approved (`409 REQUESTER_REVOKED`), but can be rejected. Deleting a transfer destination does not prevent rejecting its pending request or replaying an already committed receipt. Pending transfer execution still requires both organizations and their human owner. Disabling MCP blocks approval (`403 MCP_DISABLED`) without blocking rejection. Discovery with MCP disabled returns `404 MCP_DISABLED`. See [Organization settings](../features/organizations.md) and [MCP](../mcp/index.md).
 
 Organization errors additionally include `400 VALIDATION`, `400 SCOPE_NOT_ALLOWED`, `403 ORGANIZATION_FORBIDDEN`, `403 ORG_SIGNUP_DISABLED`, `403 SITE_NOT_IN_ORGANIZATION`, `404 NOT_FOUND`, `409 LAST_OWNER`, `409 ORGANIZATION_NOT_EMPTY`, and `409 CONFLICT`.
+
+### Instance-plane provisioning (ADR-013 §6)
+
+`POST /api/v1/instance/organizations` creates an organization with its first site in one transaction. It is not a tenant route: no `X-Lumi-Site`, no session, no API key. The caller sends `Authorization: Bearer <LUMIBASE_INSTANCE_TOKEN>` and a required `Idempotency-Key` header (8–128 visible ASCII characters). Without `LUMIBASE_INSTANCE_TOKEN` configured, or with a wrong credential, the route answers `404 NOT_FOUND`. This is the only route of the instance plane: it creates, and nothing under `/api/v1/instance` reads, updates or deletes.
+
+```json
+{
+  "organization": { "slug": "acme", "name": "Acme" },
+  "site": { "id": "acme-main", "name": "Acme" },
+  "owner": { "email": "owner@acme.example" },
+  "subdomain": "acme",
+  "inviteOrigin": "https://studio.example.com"
+}
+```
+
+`organization.slug`, `site.id`, `subdomain` and `inviteOrigin` are optional; unknown fields are rejected.
+
+`organization.slug` follows the `POST /orgs` rule (lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 64 characters) and may not be a reserved name: every reserved free-subdomain label (`api`, `admin`, `studio`, `www` …) plus `default`, `instance`, `lumibase`, `new`, `null`, `org`, `orgs`, `organization`, `organizations`, `owner`, `platform`, `settings`, `setup`, `signup`, `site`, `sites`, `system` and `undefined` (`RESERVED_ORGANIZATION_SLUGS` in `@lumibase/contracts`). A reserved or malformed slug is `400 VALIDATION`. A slug the caller sends is used exactly and never altered. Without one, the server derives it from `name` (accents folded, other characters become `-`, at most 48 characters: `Công ty Đà Lạt` → `cong-ty-da-lat`) and appends a random 6-character suffix (`acme-k3x9q2`) when that slug is taken, reserved or empty. A replay returns the slug stored the first time. The response is `201` with `{ data: { organization: { id, slug, name }, site: { id, name }, owner: { userId, email, role: "owner", created }, subdomain: { id, hostname } | null } }`.
+
+| Case | Response |
+|---|---|
+| First request with a key | `201`; user (created as a pending invitation, or an existing account linked), organization, `owner` membership, first site with its roles and the optional subdomain commit together |
+| Same key, same payload | `201` with the stored result and `Idempotency-Replayed: true`; nothing new is created. `inviteOrigin` is not part of the payload comparison, so the key can be replayed with another or no origin |
+| Same key, different payload | `422 IDEMPOTENCY_KEY_REUSED` |
+| Missing or malformed key | `400 IDEMPOTENCY_KEY_REQUIRED` |
+| Caller-chosen slug, site id or subdomain already used (including a concurrent request that committed first) | `409 ORGANIZATION_SLUG_TAKEN` / `409 SITE_ID_TAKEN` / `409 DOMAIN_TAKEN`; nothing is created |
+| Subdomain that lands on a host of the instance itself (`LUMIBASE_PUBLIC_URL`, `LUMIBASE_STUDIO_URL`), as `POST /domains` refuses | `409 DOMAIN_RESERVED`; nothing is created |
+| Owner email matches an account whose mailbox is unproven, or that is not active | `409 OWNER_NOT_ELIGIBLE` |
+| Over the per-IP limit (`LUMIBASE_INSTANCE_RATE_LIMIT`, default 30/min) | `429 RATE_LIMITED`; `503 RATE_LIMIT_UNAVAILABLE` when the limiter cannot answer. Without a known client IP, holders of the credential and everyone else count against two separate buckets |
+
+A refused request stores nothing, so its key can be reused. A new owner account has no password: when `inviteOrigin` is an origin the instance already trusts and email is configured, the owner receives the same accept-invite link as a teammate invite. Each provisioning writes one `instance_organization_provisioned` audit row with `organizationId` and a non-secret fingerprint of the credential.
+
+After the commit the route finalizes the site's caches, writes the subdomain's host mapping and sends the invite. If one of these fails, the response is still `201` and carries `meta: { effects: "pending" }`, and one `instance_provisioning_effect_failed` warning is logged. Retry with the same key to repair it. A replay re-checks the current rows first: it does not repair a site that has since been deleted, or a hostname that now belongs to another site.
 
 ---
 
@@ -1235,7 +1291,6 @@ environment answers `X-Robots-Tag: noindex, nofollow`.
 | `GET/PATCH/DELETE` | `/api/v1/users/:id` | Get / update / delete user |
 | `GET`/`PATCH` | `/api/v1/users/:id/metadata` | Read / replace a member's `publicMetadata` and `privateMetadata` on this site (site admin) |
 | `POST` | `/api/v1/users/invite` | Send invitation email |
-| `POST` | `/api/v1/users/:id/impersonate` | Impersonate (admin only) |
 | `GET` | `/api/v1/users/:id/sessions` | List active sessions |
 | `DELETE` | `/api/v1/sessions/:id` | Revoke a session |
 | `GET/POST/PATCH/DELETE` | `/api/v1/teams` | Team CRUD |

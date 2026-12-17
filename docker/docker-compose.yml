@@ -138,6 +138,8 @@ services:
       LUMIBASE_AI_IP_RATE_LIMIT: ${LUMIBASE_AI_IP_RATE_LIMIT:-}
       # Reverse proxies whose X-Forwarded-For / CF-Connecting-IP are trusted (B160).
       LUMIBASE_TRUSTED_PROXIES: ${LUMIBASE_TRUSTED_PROXIES:-}
+      # Shared secret of a gateway that signs the end-user client IP (#1250). Unset = off.
+      LUMIBASE_CLIENT_IP_FORWARDING_SECRET: ${LUMIBASE_CLIENT_IP_FORWARDING_SECRET:-}
       # Video pipeline (#871). Unset = no transcoding; videos are stored and
       # served as uploaded. VIDEO_PROVIDER=cloudflare-stream needs CF_STREAM_*;
       # VIDEO_PROVIDER=mux needs MUX_* (signing key only for signed playback).

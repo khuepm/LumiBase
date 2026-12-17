@@ -9,6 +9,8 @@ export class MemoryIdentityRepo implements IdentityRepo {
   identities: IdentityRow[] = [];
   memberships = new Set<string>();
   studio = new Set<string>();
+  /** Address each account last proved (`markEmailVerified`). */
+  verified = new Map<string, string>();
   private seq = 0;
 
   addUser(partial: Partial<AccountRow> & { email: string }): AccountRow {
@@ -107,6 +109,9 @@ export class MemoryIdentityRepo implements IdentityRepo {
     };
     this.users.set(userId, next);
     return next;
+  }
+  async markEmailVerified(userId: string, email: string) {
+    if (this.users.get(userId)?.email === email) this.verified.set(userId, email);
   }
   async listIdentities(userId: string) {
     return this.identities.filter((i) => i.userId === userId);

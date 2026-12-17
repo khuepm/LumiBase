@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 3
-lastUpdated: 2026-12-17T06:35:41.987Z
-contentHash: a61b65fc68003dc6
-codeVerified: 2026-12-17T06:35:41.987Z
-codeVerifiedHash: a61b65fc68003dc6
+version: 4
+lastUpdated: 2026-12-17T13:41:50.025Z
+contentHash: 987d5d433800b50f
+codeVerified: 2026-12-17T13:41:50.025Z
+codeVerifiedHash: 987d5d433800b50f
 codeVerifiedClaims: 16
 ---
 
@@ -24,7 +24,7 @@ codeVerifiedClaims: 16
 
 Module: `apps/cms/src/modules/anonymous-auth/` · columns
 `lumibase_users.is_anonymous` and `anonymous_expires_at` (migration
-`packages/database/drizzle/0081_generic_oidc_anonymous.sql`).
+`packages/database/drizzle/0084_generic_oidc_anonymous.sql`).
 
 ---
 
