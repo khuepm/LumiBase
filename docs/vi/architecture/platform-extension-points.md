@@ -1,13 +1,13 @@
 ---
-version: 21
-lastUpdated: 2026-12-17T07:09:00.593Z
+version: 22
+lastUpdated: 2026-12-17T07:11:58.799Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 34bc007a3b8817d1
+sourceHash: 89f625acf3b219bb
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T07:09:00.593Z
-codeVerifiedHash: 34bc007a3b8817d1
+codeVerified: 2026-12-17T07:11:58.799Z
+codeVerifiedHash: 89f625acf3b219bb
 codeVerifiedClaims: 138
 ---
 
@@ -872,7 +872,8 @@ và không có kho người dùng riêng:
   không gỡ được lệnh của sync. Lệnh ghi kiểm tra lại nguồn đã đọc.
   `users.disable` trên tài khoản đã bị tạm ngưng giữ nguồn đầu tiên. Route admin
   `PATCH /api/v1/users/:id` ghi `admin` và chỉ gỡ lệnh tạm ngưng `admin` (cùng
-  mã). Tài khoản bị tạm ngưng mà không ghi nguồn (từ trước migration 0081, hoặc
+  mã); lệnh ghi status của nó compare-and-set trên status và nguồn đã đọc, như
+  service. Tài khoản bị tạm ngưng mà không ghi nguồn (từ trước migration 0081, hoặc
   từ phiên bản app trước trong lúc nâng cấp) được đọc là `admin`. SCIM vô
   hiệu hoá (`active: false`, `DELETE`) tạm ngưng với nguồn `directory_sync`, và
   `active: true` chỉ gỡ lệnh tạm ngưng `directory_sync`: lệnh khác được giữ

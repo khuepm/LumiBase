@@ -1,10 +1,10 @@
 ---
-version: 21
-lastUpdated: 2026-12-17T07:09:00.593Z
+version: 22
+lastUpdated: 2026-12-17T07:11:58.799Z
 sourceLang: en
-contentHash: 34bc007a3b8817d1
-codeVerified: 2026-12-17T07:09:00.593Z
-codeVerifiedHash: 34bc007a3b8817d1
+contentHash: 89f625acf3b219bb
+codeVerified: 2026-12-17T07:11:58.799Z
+codeVerifiedHash: 89f625acf3b219bb
 codeVerifiedClaims: 138
 ---
 
@@ -876,7 +876,8 @@ behaviour and no user store:
   administrator's ban, and an administrator cannot lift a sync's. The write
   re-checks the source it read. `users.disable` of an account that is already
   suspended keeps the first source. The admin route `PATCH /api/v1/users/:id`
-  records `admin` and lifts only an `admin` suspension (same code). A
+  records `admin` and lifts only an `admin` suspension (same code); its status
+  write compare-and-sets the status and source it read, like the service. A
   suspended account without a recorded source (from before migration 0081, or
   the previous app version during a rollout) reads as `admin`. SCIM
   deactivation (`active: false`, `DELETE`) suspends as `directory_sync`, and

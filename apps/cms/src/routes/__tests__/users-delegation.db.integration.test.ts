@@ -46,6 +46,42 @@ describe.skipIf(!hasDbIntegrationUrl)('/users delegation (Postgres)', () => {
     await db.delete(users).where(inArray(users.id, ALL_USERS));
   };
 
+  /** The db the next request uses; `racing(...)` injects a concurrent write. */
+  let requestDb: Database | undefined;
+
+  /**
+   * `db`, except that its next `update(users)` first runs `race` on the real
+   * db: another writer landing between the route's read and its write.
+   */
+  function racing(race: () => Promise<unknown>): Database {
+    let armed = true;
+    return new Proxy(db, {
+      get(target, prop, receiver) {
+        if (prop !== 'update') return Reflect.get(target, prop, receiver);
+        return (table: unknown) => {
+          if (table !== users || !armed) return target.update(table as typeof users);
+          armed = false;
+          const calls: Array<[PropertyKey, unknown[]]> = [];
+          const recorder: object = new Proxy({}, {
+            get(_, method) {
+              if (method === 'then') {
+                return (resolve: (v: unknown) => void, reject: (e: unknown) => void) =>
+                  race()
+                    .then(() => calls.reduce<unknown>((builder, [m, args]) => (builder as Record<PropertyKey, (...a: unknown[]) => unknown>)[m]!(...args), target.update(users)))
+                    .then(resolve, reject);
+              }
+              return (...args: unknown[]) => {
+                calls.push([method, args]);
+                return recorder;
+              };
+            },
+          });
+          return recorder;
+        };
+      },
+    });
+  }
+
   const call = (actor: string, method: string, path: string, body?: unknown): Promise<Response> =>
     Promise.resolve(
       app.request(`/api/v1/users${path}`, {
@@ -65,7 +101,7 @@ describe.skipIf(!hasDbIntegrationUrl)('/users delegation (Postgres)', () => {
     db = await connectDbIntegration('users-delegation');
     app = new Hono<AppEnv>();
     app.use('*', async (c, next) => {
-      c.set('db', db);
+      c.set('db', requestDb ?? db);
       c.set('systemDb', db);
       c.set('runtime', { cache: new MemoryCacheProvider(), rateLimiter: new MemoryRateLimiter() } as never);
       c.set('siteId', c.req.header('X-Lumi-Site') ?? '');
@@ -79,6 +115,7 @@ describe.skipIf(!hasDbIntegrationUrl)('/users delegation (Postgres)', () => {
   });
 
   beforeEach(async () => {
+    requestDb = undefined;
     await clean();
     await db.insert(organizations).values({ id: ORG, slug: ORG, name: 'Delegation' });
     const a = await provisionSite(db, { id: SITE_A, name: 'Site A', organizationId: ORG });
@@ -175,6 +212,34 @@ describe.skipIf(!hasDbIntegrationUrl)('/users delegation (Postgres)', () => {
     await db.update(users).set({ status: 'suspended', suspendedBy: null }).where(eq(users.id, MEMBER));
     expect((await call(SITE_ADMIN, 'PATCH', `/${MEMBER}`, { status: 'active' })).status).toBe(200);
     expect(await statusOf(MEMBER)).toBe('active');
+  });
+
+  it('suspending compare-and-sets: a directory sync suspension landing first keeps its source', async () => {
+    const sourceOf = async () => (await db.select({ suspendedBy: users.suspendedBy }).from(users).where(eq(users.id, MEMBER)))[0]?.suspendedBy;
+    requestDb = racing(() => db.update(users).set({ status: 'suspended', suspendedBy: 'directory_sync' }).where(eq(users.id, MEMBER)));
+    const res = await call(SITE_ADMIN, 'PATCH', `/${MEMBER}`, { status: 'suspended' });
+    // The account is suspended, as asked; the first source stays.
+    expect(res.status).toBe(200);
+    expect(await statusOf(MEMBER)).toBe('suspended');
+    expect(await sourceOf()).toBe('directory_sync');
+  });
+
+  it('lifting compare-and-sets: an account re-suspended by an anomaly in between stays suspended', async () => {
+    await db.update(users).set({ status: 'suspended', suspendedBy: 'admin' }).where(eq(users.id, MEMBER));
+    requestDb = racing(() => db.update(users).set({ status: 'suspended', suspendedBy: 'anomaly' }).where(eq(users.id, MEMBER)));
+    const res = await call(SITE_ADMIN, 'PATCH', `/${MEMBER}`, { status: 'active' });
+    expect(res.status).toBe(409);
+    expect(await errorCode(res)).toBe('SUSPENSION_SOURCE_MISMATCH');
+    expect(await statusOf(MEMBER)).toBe('suspended');
+  });
+
+  it('a status change compare-and-sets on the status it read', async () => {
+    // Read `active`; a concurrent writer moves the account to `invited` first.
+    requestDb = racing(() => db.update(users).set({ status: 'invited' }).where(eq(users.id, MEMBER)));
+    const res = await call(SITE_ADMIN, 'PATCH', `/${MEMBER}`, { status: 'suspended' });
+    expect(res.status).toBe(409);
+    expect(await errorCode(res)).toBe('INVALID_STATE');
+    expect(await statusOf(MEMBER)).toBe('invited');
   });
 
   it('does not limit an organization owner', async () => {

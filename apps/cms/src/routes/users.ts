@@ -1,5 +1,5 @@
 import { users, userSites, scopeSite } from '@lumibase/database';
-import { and, eq, isNull, ne, or } from 'drizzle-orm';
+import { and, eq, isNull, ne } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { noteRequestMembers } from '../modules/account-filter/service';
@@ -325,12 +325,15 @@ usersRouter.patch('/:id', async (c) => {
   let statusChange = false;
   let liftsSuspension = false;
   let liftedSource: ReturnType<typeof effectiveSuspensionSource> = null;
+  // The row as read, for the compare-and-set of a status change.
+  let read: { status: string; suspendedBy: typeof users.$inferSelect["suspendedBy"] } | undefined;
   if (input.status !== undefined) {
     const [current] = await db
       .select({ status: users.status, suspendedBy: users.suspendedBy })
       .from(users)
       .where(eq(users.id, id))
       .limit(1);
+    read = current;
     statusChange = current?.status !== input.status;
     if (current && statusChange && current.status === 'suspended') {
       liftedSource = effectiveSuspensionSource(current);
@@ -379,31 +382,44 @@ usersRouter.patch('/:id', async (c) => {
       return c.json({ errors: [{ code: 'VALIDATION', message: 'Accounts are deleted by their owner, not by a status change.' }] }, 400);
     }
     // And it is terminal: an admin cannot quietly reactivate a deleted account.
+    // A change compare-and-sets on the status and source it read (#1250, item
+    // 22), as `users.disable`/`enable` do: a writer landing in between is
+    // never overwritten. An unchanged status keeps the source it has.
+    const casOnRead = statusChange && read
+      ? [
+        eq(users.status, read.status),
+        read.suspendedBy === null ? isNull(users.suspendedBy) : eq(users.suspendedBy, read.suspendedBy),
+      ]
+      : [];
     const [updated] = await db.update(users)
       .set({
         status: input.status,
         // The source of a suspension made here; cleared when one is lifted.
-        // An unchanged status keeps the source it has.
         ...(statusChange && input.status === 'suspended' ? { suspendedBy: 'admin' as const } : {}),
         ...(liftsSuspension ? { suspendedBy: null } : {}),
         updatedAt: new Date(),
       })
-      .where(and(
-        eq(users.id, id),
-        ne(users.status, 'deleted'),
-        // Compare-and-set: a suspension by another source landing since the
-        // check above is not lifted.
-        ...(liftsSuspension ? [or(isNull(users.suspendedBy), eq(users.suspendedBy, 'admin'))] : []),
-      ))
+      .where(and(eq(users.id, id), ne(users.status, 'deleted'), ...casOnRead))
       .returning({ id: users.id });
-    if (!updated && liftsSuspension) {
-      const [now] = await db.select({ status: users.status }).from(users).where(eq(users.id, id)).limit(1);
-      if (now?.status !== 'deleted') {
-        return c.json({ errors: [{ code: SUSPENSION_SOURCE_MISMATCH, message: 'This account was suspended again by another source.' }] }, 409);
-      }
-    }
     if (!updated) {
-      return c.json({ errors: [{ code: 'ACCOUNT_DELETED', message: 'This account was deleted by its owner.' }] }, 409);
+      const [now] = await db
+        .select({ status: users.status, suspendedBy: users.suspendedBy })
+        .from(users)
+        .where(eq(users.id, id))
+        .limit(1);
+      if (!now || now.status === 'deleted') {
+        return c.json({ errors: [{ code: 'ACCOUNT_DELETED', message: 'This account was deleted by its owner.' }] }, 409);
+      }
+      // Already where the administrator asked (a suspension by another
+      // source landed first): done, and that first source stays.
+      if (now.status === input.status) return c.json({ data: { id } });
+      const source = effectiveSuspensionSource(now);
+      if (source !== null && source !== 'admin') {
+        return c.json({
+          errors: [{ code: SUSPENSION_SOURCE_MISMATCH, message: 'This account was suspended again by another source.', suspendedBy: source }],
+        }, 409);
+      }
+      return c.json({ errors: [{ code: 'INVALID_STATE', message: 'The account changed state concurrently; read it again.' }] }, 409);
     }
   }
 
