@@ -13,11 +13,15 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Generic OIDC / OAuth 2.0 social providers, configured without code.** A site admin adds any provider
   with `PUT /api/v1/admin/social-providers/{id}`: issuer + discovery URL or explicit endpoints, scopes,
   claim mapping (dot paths), PKCE (on by default), token auth method, and a client secret that is sealed
-  or referenced as `env:LUMIBASE_OAUTH_<NAME>`. Presets for Microsoft, Facebook, LINE and Zalo
+  or referenced as `env:LUMIBASE_OAUTH_<NAME>` (bound to the sites listed in `LUMIBASE_OAUTH_<NAME>_SITES`,
+  or `*`). Presets for Microsoft, Facebook, LINE and Zalo
   (`GET /api/v1/admin/social-providers/presets`). ID tokens are checked for signature, `iss`, `aud`, `azp`,
-  `exp`, `nonce` and an allowed algorithm (never `none`); endpoints are SSRF-guarded. A provider address is
-  verified only on the provider's `email_verified` claim or the admin's explicit `trustEmail` (off by
-  default); `emailOptional` providers create accounts without an address. Google, Apple and GitHub are
+  `exp`/`iat` (required), `nonce` and an allowed algorithm (never `none`); endpoints are SSRF-guarded and
+  responses capped at 1 MiB. Identities are keyed per site and provider, so a generic provider can never
+  assert a built-in's or another site's identity. A provider address is verified only on the provider's
+  `email_verified` claim or the admin's explicit `trustEmail` (off by default), and a generic provider
+  never links into an existing account automatically (sign in, then link); `emailOptional` providers
+  create accounts without an address. Google, Apple and GitHub are
   unchanged. See `docs/en/security/social-login.md`.
 - **Anonymous (guest) accounts** for the frontend realm, opt-in per site (`auth.anonymous`):
   `POST /api/v1/auth/anonymous` (rate-limited per IP, CAPTCHA token handed to the `beforeSignUp` hook)

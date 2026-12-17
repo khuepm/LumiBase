@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 7
-lastUpdated: 2026-12-17T05:32:56.668Z
+version: 8
+lastUpdated: 2026-12-17T06:23:28.055Z
 translatedFrom: en
-sourceHash: 9da72062555e4f3e
+sourceHash: ca98a8f380e78db5
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T05:32:56.668Z
-codeVerifiedHash: 9da72062555e4f3e
+codeVerified: 2026-12-17T06:23:28.055Z
+codeVerifiedHash: ca98a8f380e78db5
 codeVerifiedClaims: 50
 ---
 
@@ -91,7 +91,8 @@ LumiBase. Khi `exchange`:
 |---|---|
 | Danh tính provider đã được liên kết | Đăng nhập vào tài khoản đó (phải ở trạng thái `active`). |
 | Danh tính mới, **chưa** có tài khoản với email này | Tạo tài khoản `active` với vai trò `subscriber` của site, liên kết danh tính. Cần email đã được provider xác minh. |
-| Danh tính mới, đã có tài khoản với email này, provider đã xác minh email, tài khoản đã tự xác minh địa chỉ, và tài khoản chỉ là thành viên | Tự động liên kết, rồi đăng nhập. |
+| Danh tính mới, đã có tài khoản với email này, provider là provider **có sẵn** (Google, Apple, GitHub) và đã xác minh email, tài khoản đã tự xác minh địa chỉ, và tài khoản chỉ là thành viên | Tự động liên kết, rồi đăng nhập. |
+| Như trên, nhưng provider là provider **tổng quát** (do site cấu hình), hoặc địa chỉ của tài khoản chỉ được các danh tính tổng quát bảo chứng (không có mật khẩu, mọi danh tính đã liên kết đều từ provider tổng quát) | `409 LINK_REQUIRES_SIGN_IN` — admin site kiểm soát những gì provider tổng quát khẳng định (`email_verified`, `trustEmail`), nên nó không bao giờ tự liên kết vào tài khoản đã có: đăng nhập, rồi liên kết. |
 | Như trên, nhưng provider chưa xác minh email | `403 SOCIAL_EMAIL_UNVERIFIED` |
 | Như trên, nhưng tài khoản chưa xác minh địa chỉ (`invited`) | `409 LINK_REQUIRES_VERIFIED_ACCOUNT` |
 | Như trên, nhưng tài khoản có quyền vào Studio ở bất kỳ site nào (hoặc là bootstrap admin) | `409 LINK_REQUIRES_SIGN_IN` — đăng nhập bình thường, rồi liên kết từ tài khoản. |
@@ -191,18 +192,18 @@ Module: `apps/cms/src/modules/social-auth/generic.ts`; preset trong
 | Trường | Ý nghĩa |
 |---|---|
 | `config.kind` | `oidc` (ID token được xác minh) hoặc `oauth2` (không có ID token; endpoint userinfo là hồ sơ). |
-| `config.issuer` / `config.discoveryUrl` | Issuer OIDC; suy ra từ discovery URL kết thúc bằng `/.well-known/openid-configuration`. Tài liệu discovery phải ghi đúng issuer đó. Với `oauth2`, `issuer` là id chuẩn lưu trên các danh tính đã liên kết. Issuer đa tenant có thể chứa `{tenantid}` (Microsoft `common`): được thay bằng `tid` của token. |
+| `config.issuer` / `config.discoveryUrl` | Issuer OIDC; suy ra từ discovery URL kết thúc bằng `/.well-known/openid-configuration`. Tài liệu discovery phải ghi đúng issuer đó (kiểm tra cả khi đọc từ cache). Với `oauth2`, `issuer` là id chuẩn của provider. Issuer đa tenant có thể chứa `{tenantid}` (Microsoft `common`): được thay bằng `tid` của token. Danh tính được lưu dưới khóa `<issuer>#lumibase:<siteId>:<providerId>`, nên provider tổng quát không bao giờ khẳng định được danh tính của provider có sẵn hay của site khác, kể cả khi ghi cùng issuer. Phản hồi (discovery, token, userinfo) bị giới hạn 1 MiB. |
 | `config.authorizationEndpoint`, `tokenEndpoint`, `userinfoEndpoint`, `jwksUri` | Endpoint khai báo rõ; được ưu tiên hơn endpoint từ discovery. Tất cả là `https`, không trỏ vào địa chỉ private, loopback hay metadata; được kiểm lại với DNS lúc gọi; không đi theo redirect. |
 | `config.scopes` | Scope yêu cầu (`oidc` bắt buộc có `openid`). |
 | `config.claims` | Ánh xạ claim, cho phép đường dẫn có dấu chấm: `subject` (mặc định `sub`), `email`, `emailVerified`, `name`, `givenName`, `familyName`, `picture` (ví dụ `picture.data.url`). `null` tắt một claim. |
 | `config.pkce` | PKCE S256, **bật** mặc định. |
 | `config.tokenAuthMethod` | `client_secret_post` (mặc định), `client_secret_basic`, `client_secret_header` (+ `tokenSecretHeader`), hoặc `none` (public client, bắt buộc PKCE). `clientIdParam` đổi tên `client_id` (Zalo: `app_id`). |
-| `config.userinfoAuth` | `bearer` (mặc định), `header` hoặc `query` (+ `userinfoTokenParam`). `useUserinfo` cũng đọc nó với `oidc`; `sub` của nó phải bằng của ID token. |
-| `config.idTokenAlgs` | Thuật toán ID token được chấp nhận, mặc định `RS256`, `ES256`. Không bao giờ chấp nhận `none`; `HS256` (MAC khoá bằng client secret) chỉ khi được liệt kê. |
+| `config.userinfoAuth` | `bearer` (mặc định), `header` hoặc `query` (+ `userinfoTokenParam`). `useUserinfo` cũng đọc nó với `oidc`; `sub` của nó là bắt buộc và phải bằng của ID token. |
+| `config.idTokenAlgs` | Thuật toán ID token được chấp nhận, mặc định `RS256`, `ES256`. Không bao giờ chấp nhận `none`; `HS256` (MAC khoá bằng client secret) chỉ khi được liệt kê. `exp`, `iat` và `sub` là bắt buộc. |
 | `config.trustEmail` | **Tắt mặc định.** Một địa chỉ chỉ được coi là đã xác minh khi claim `email_verified` được ánh xạ nói vậy; chỉ bật cho provider chỉ phát hành địa chỉ đã xác minh. |
 | `config.emailOptional` | Provider không cung cấp địa chỉ (đã xác minh): tài khoản được tạo không có địa chỉ và không bao giờ được liên kết qua email. |
 | `config.authorizationParams` | Tham số authorization bổ sung (`prompt`…); không bao giờ là `state`, `nonce`, `redirect_uri`, `code_challenge`, `scope` hay client id. |
-| `clientSecret` / `clientSecretRef` | Secret được niêm phong như của provider có sẵn (chỉ ghi), **hoặc** tham chiếu dạng `env:LUMIBASE_OAUTH_<NAME>` và đọc từ môi trường deploy lúc đăng nhập. Chỉ chấp nhận tiền tố đó, nên một tham chiếu không bao giờ trỏ được tới secret khác của server. |
+| `clientSecret` / `clientSecretRef` | Secret được niêm phong như của provider có sẵn (chỉ ghi), **hoặc** tham chiếu dạng `env:LUMIBASE_OAUTH_<NAME>` và đọc từ môi trường deploy lúc đăng nhập. Chỉ chấp nhận tiền tố đó, nên một tham chiếu không bao giờ trỏ được tới secret khác của server. Tham chiếu gắn với site: nó chỉ được phân giải khi biến đi kèm `LUMIBASE_OAUTH_<NAME>_SITES` liệt kê id site (phân tách bằng dấu phẩy) hoặc là `*` (mọi site, deploy một tenant); nếu không, đăng nhập thất bại đóng với `SOCIAL_PROVIDER_KEY_UNAVAILABLE`. Thiếu ràng buộc này, admin của một site có thể ghi tên biến của site khác và nhận secret của nó tại token endpoint của chính mình. |
 | `preset` | Bắt đầu từ một preset; các trường của bạn ghi đè lên nó. |
 
 **Preset** (`GET /api/v1/admin/social-providers/presets`):

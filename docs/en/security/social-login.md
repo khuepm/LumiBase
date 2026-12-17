@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 7
-lastUpdated: 2026-12-17T05:32:56.668Z
-contentHash: 9da72062555e4f3e
-codeVerified: 2026-12-17T05:32:56.668Z
-codeVerifiedHash: 9da72062555e4f3e
+version: 8
+lastUpdated: 2026-12-17T06:23:28.055Z
+contentHash: ca98a8f380e78db5
+codeVerified: 2026-12-17T06:23:28.055Z
+codeVerifiedHash: ca98a8f380e78db5
 codeVerifiedClaims: 50
 ---
 
@@ -86,7 +86,8 @@ account. On `exchange`:
 |---|---|
 | The provider identity is already linked | Sign in that account (it must be `active`). |
 | New identity, **no** account with this email | Create an `active` account with the site's `subscriber` role, link the identity. Requires a provider-verified email. |
-| New identity, an account with this email exists, the provider verified the email, the account verified its own address, and the account is a member-only account | Link automatically, then sign in. |
+| New identity, an account with this email exists, the provider is a **built-in** one (Google, Apple, GitHub) and verified the email, the account verified its own address, and the account is a member-only account | Link automatically, then sign in. |
+| Same, but the provider is a **generic** (site-configured) one, or the account's address is vouched for only by generic identities (no password, every linked identity from a generic provider) | `409 LINK_REQUIRES_SIGN_IN` — a site admin controls what a generic provider asserts (`email_verified`, `trustEmail`), so it never links into an existing account on its own: sign in, then link. |
 | Same, but the provider did not verify the email | `403 SOCIAL_EMAIL_UNVERIFIED` |
 | Same, but the account has not verified its address (`invited`) | `409 LINK_REQUIRES_VERIFIED_ACCOUNT` |
 | Same, but the account has Studio access on any site (or is the bootstrap admin) | `409 LINK_REQUIRES_SIGN_IN` — sign in normally, then link from the account. |
@@ -185,18 +186,18 @@ slug, `^[a-z][a-z0-9-]{1,31}$`, not a built-in or reserved name). Module:
 | Field | Meaning |
 |---|---|
 | `config.kind` | `oidc` (the ID token is verified) or `oauth2` (no ID token; the userinfo endpoint is the profile). |
-| `config.issuer` / `config.discoveryUrl` | OIDC issuer; derived from a discovery URL ending in `/.well-known/openid-configuration`. The discovery document must name the same issuer. For `oauth2`, `issuer` is the canonical id stored on linked identities. A multi-tenant issuer may contain `{tenantid}` (Microsoft `common`): it is replaced by the token's `tid`. |
+| `config.issuer` / `config.discoveryUrl` | OIDC issuer; derived from a discovery URL ending in `/.well-known/openid-configuration`. The discovery document must name the same issuer (checked on cached reads too). For `oauth2`, `issuer` is the canonical id of the provider. A multi-tenant issuer may contain `{tenantid}` (Microsoft `common`): it is replaced by the token's `tid`. Identities are stored under `<issuer>#lumibase:<siteId>:<providerId>`, so a generic provider can never assert a built-in's or another site's identity, even by naming the same issuer. Responses (discovery, token, userinfo) are capped at 1 MiB. |
 | `config.authorizationEndpoint`, `tokenEndpoint`, `userinfoEndpoint`, `jwksUri` | Explicit endpoints; they win over discovered ones. All `https`, not on private, loopback or metadata addresses; re-checked against DNS at call time; redirects are not followed. |
 | `config.scopes` | Requested scopes (`openid` is required for `oidc`). |
 | `config.claims` | Claim mapping, dot paths allowed: `subject` (default `sub`), `email`, `emailVerified`, `name`, `givenName`, `familyName`, `picture` (e.g. `picture.data.url`). `null` turns a claim off. |
 | `config.pkce` | S256 PKCE, **on** by default. |
 | `config.tokenAuthMethod` | `client_secret_post` (default), `client_secret_basic`, `client_secret_header` (+ `tokenSecretHeader`), or `none` (public client, PKCE required). `clientIdParam` renames `client_id` (Zalo: `app_id`). |
-| `config.userinfoAuth` | `bearer` (default), `header` or `query` (+ `userinfoTokenParam`). `useUserinfo` also reads it for `oidc`; its `sub` must equal the ID token's. |
-| `config.idTokenAlgs` | Accepted ID-token algorithms, default `RS256`, `ES256`. `none` is never accepted; `HS256` (MAC keyed with the client secret) only when listed. |
+| `config.userinfoAuth` | `bearer` (default), `header` or `query` (+ `userinfoTokenParam`). `useUserinfo` also reads it for `oidc`; its `sub` is required and must equal the ID token's. |
+| `config.idTokenAlgs` | Accepted ID-token algorithms, default `RS256`, `ES256`. `none` is never accepted; `HS256` (MAC keyed with the client secret) only when listed. `exp`, `iat` and `sub` are required. |
 | `config.trustEmail` | **Off by default.** An address counts as verified only when the mapped `email_verified` claim says so; turn this on only for a provider that releases verified addresses only. |
 | `config.emailOptional` | The provider releases no (verified) address: accounts are created without one and never linked by email. |
 | `config.authorizationParams` | Extra authorization parameters (`prompt`…); never `state`, `nonce`, `redirect_uri`, `code_challenge`, `scope` or the client id. |
-| `clientSecret` / `clientSecretRef` | The secret is sealed like the built-ins' (write-only), **or** referenced as `env:LUMIBASE_OAUTH_<NAME>` and read from the deployment environment at sign-in. Only that prefix is accepted, so a reference can never point at another server secret. |
+| `clientSecret` / `clientSecretRef` | The secret is sealed like the built-ins' (write-only), **or** referenced as `env:LUMIBASE_OAUTH_<NAME>` and read from the deployment environment at sign-in. Only that prefix is accepted, so a reference can never point at another server secret. A reference is bound to sites: it resolves only when the companion variable `LUMIBASE_OAUTH_<NAME>_SITES` lists the site id (comma-separated) or is `*` (every site, single-tenant deployments); otherwise sign-in fails closed with `SOCIAL_PROVIDER_KEY_UNAVAILABLE`. Without it, one site's admin could name another site's variable and receive its secret at their own token endpoint. |
 | `preset` | Start from a preset; your fields override it. |
 
 **Presets** (`GET /api/v1/admin/social-providers/presets`):
