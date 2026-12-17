@@ -108,6 +108,8 @@ const SITE_DATA_SYSTEM_CALLERS: Record<string, string> = {
   'routes/files.ts': 'systemDbForSite(c, payload.siteId)',
   'modules/security-history/routes.ts': 'systemDbsForSites(c, [...ids])',
   'services/auth/session-databases.ts': 'systemDbsForSites(c, [siteId,',
+  // Count dimensions (#1113): the gate's lock, count and write are site data.
+  'platform/quota.ts': 'systemDbForSite(c, siteId)',
 };
 
 describe('request path — system-role statements on site data are routed (B249)', () => {

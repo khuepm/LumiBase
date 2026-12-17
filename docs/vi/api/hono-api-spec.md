@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 94
-lastUpdated: 2026-12-17T11:47:06.741Z
+version: 93
+lastUpdated: 2026-12-17T12:28:04.658Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 01b4c07351320822
+sourceHash: 45f0d6acc18650d6
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T11:47:06.741Z
-codeVerifiedHash: 01b4c07351320822
+codeVerified: 2026-12-17T12:28:04.658Z
+codeVerifiedHash: 45f0d6acc18650d6
 codeVerifiedClaims: 900
 ---
 
@@ -87,6 +87,12 @@ Phản hồi lỗi:
 | `IMPERSONATION_FORBIDDEN` | 403 | Access token mang claim `act` (RFC 8693), và thao tác tự phục vụ (`action`: `password`, `mfa`, `linked_identities`, `sessions`, `consents`, `account_deletion`, `data_export`, `api_keys`) chỉ chủ tài khoản được làm (#1250) |
 | `ACCOUNT_NOT_VERIFIED` | 403 | Đăng nhập đúng mật khẩu vào tài khoản chưa xác minh địa chỉ email; tài khoản bị tạm ngưng là `ACCOUNT_DISABLED` (#1250) |
 | `SUSPENSION_SOURCE_MISMATCH` | 409 | `PATCH /users/:id` không thể kích hoạt lại tài khoản do nguồn khác (`suspendedBy`: `directory_sync`, `anomaly`) tạm ngưng (#1250) |
+| `LIMIT_EXCEEDED` | 429 / 403 | Entitlement resolver đã đăng ký từ chối: `429` với dimension theo request (`api.requests`, `delivery.requests`), `403` với dimension đếm (`sites`, `seats`, `hostnames`, `storage.bytes`, `agent.runs`) kèm `dimension`, `limit`, `retryable`, `current` và `helpUrl` / `upgradeUrl` tuỳ chọn. Không bao giờ xuất hiện khi không có resolver nào được đăng ký. Xem [Platform extension points](../architecture/platform-extension-points.md#dimension-đếm) |
+
+> **Giới hạn mềm.** Khi có entitlement resolver được đăng ký, response có thể kèm
+> `X-Lumi-Entitlement-Warning: <dimension>; code=<code>[; limit=<n>][; current=<n>]`
+> khi một dimension đếm sắp chạm giới hạn. Request vẫn thành công; header chỉ để
+> thông báo.
 
 > **Tín hiệu Deprecation.** Một điểm cuối sắp ngưng hoạt động sẽ trả về các header response IETF `Deprecation` và `Sunset` (RFC 8594) cộng với `Link rel="deprecation"` dẫn tới changelog. Phía client nên log các header này và chuyển đổi trước ngày `Sunset`. Xem `docs/en/security/owasp-api-top-10-audit.md` (API9).
 

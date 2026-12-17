@@ -542,6 +542,12 @@ export interface Variables {
     state: Promise<import('@lumibase/contracts/platform').TenantState>;
   };
   /**
+   * Soft-limit warnings from count-dimension checks of this request
+   * (`platform/quota.ts`), sent by `withEntitlementWarnings`. Unset unless a
+   * resolver answered a check with a warning.
+   */
+  entitlementWarnings?: import('@lumibase/contracts/platform').EntitlementWarning[];
+  /**
    * Internal response-type marker for observability/log enrichment.
    * Currently used by `adminPathGuard` (admin-setup-wizard Req 5.2) to
    * tag a request as serving the Studio HTML/asset bundle vs. a regular
