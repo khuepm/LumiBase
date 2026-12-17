@@ -32,7 +32,9 @@ export const TemplateRefSchema = z
  * Collection names in the target. `map` renames individual collections;
  * `prefix` is prepended to every other one. Only structural references are
  * rewritten (collection names in collections, fields, relations and seed
- * records) — never text that happens to contain the old name.
+ * records, plus the target collection a field's `options.collection` and
+ * `displayOptions.collection` point at) — never text that happens to contain
+ * the old name.
  */
 export const TemplateNamespaceSchema = z
   .object({

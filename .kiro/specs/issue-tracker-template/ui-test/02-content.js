@@ -1,6 +1,6 @@
 const { open, login } = require('./lib.js'); const fs = require('fs');
 const BASE = (process.env.STUDIO_BASE || 'http://127.0.0.1:2026/qa-tracker-desk') + ''; const results = [];
-const step = async (id, name, fn) => { try { const note = await fn(); results.push({ id, name, ok: true, note: note || '' }); console.log('PASS', id, name, note || ''); } catch (e) { results.push({ id, name, ok: false, note: e.message.split('\n')[0] }); console.log('FAIL', id, name, e.message.split('\n')[0]); } };
+const step = async (id, name, fn) => { try { const note = await fn(); results.push({ id, name, ok: true, note: note || '' }); console.log('PASS', id, name, note || ''); } catch (e) { results.push({ id, name, ok: false, note: e.message.split('\n')[0] }); process.exitCode = 1; console.log('FAIL', id, name, e.message.split('\n')[0]); } };
 (async () => {
   const { b, p, errs } = await open(2); const statusPicker = () => p.locator('main [data-field="workflow_status"] button:has(svg.lucide-chevron-down)').first(); const shot = n => p.screenshot({ path: `${process.env.SHOTS || __dirname + '/shots'}/${n}.png`, fullPage: true });
   await login(p);
