@@ -10,7 +10,9 @@
  * Two rules every implementation can rely on:
  *
  *  - Nothing registered means nothing changes. Each seam has a built-in default
- *    that is a no-op; for entitlements that default is "unlimited".
+ *    that is a no-op; for entitlements that default is "unlimited", for the
+ *    tenant state it is "active", for the feature gate it is "no additional
+ *    features".
  *  - The CMS never turns an implementation failure into a refusal. A seam that
  *    throws is logged and the request proceeds as if the default had answered.
  *    An implementation that wants to refuse while its own backing store is
@@ -162,6 +164,13 @@ export * from './auth-hooks';
 // The one seam that fails closed instead of falling back: see `./database`.
 
 export * from './database';
+// ─── Tenant state ─────────────────────────────────────────────────────────────
+
+export * from './tenant-state';
+
+// ─── Feature gate ─────────────────────────────────────────────────────────────
+
+export * from './features';
 
 // ─── Identity service ─────────────────────────────────────────────────────────
 // Inward-facing: a host calls it (`@lumibase/cms/identity`); see `./identity`.

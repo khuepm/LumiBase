@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 93
-lastUpdated: 2026-12-17T06:43:25.264Z
+version: 94
+lastUpdated: 2026-12-17T11:47:06.741Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 5d6bbcdc6213abfa
+sourceHash: 01b4c07351320822
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T06:43:25.264Z
-codeVerifiedHash: 5d6bbcdc6213abfa
-codeVerifiedClaims: 898
+codeVerified: 2026-12-17T11:47:06.741Z
+codeVerifiedHash: 01b4c07351320822
+codeVerifiedClaims: 900
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -68,6 +68,8 @@ Phản hồi lỗi:
 | `RATE_LIMITED` | 429 | Vượt quá giới hạn tốc độ — tuân thủ `Retry-After` |
 | `RATE_LIMIT_UNAVAILABLE` | 503 | Cache phía sau của rate limiter không khả dụng và bản triển khai chạy throttle ở chế độ **fail-closed** (`LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true`). Tạm thời — thử lại với lùi thời gian (backoff). Không xuất hiện trong cấu hình mặc định fail-open |
 | `SITE_NOT_FOUND` | 404 | Header `X-Lumi-Site` trỏ tới tenant không tồn tại |
+| `TENANT_READ_ONLY` | 403 | Site đang ở chế độ chỉ đọc: `GET` / `HEAD` / `OPTIONS` được phục vụ, mọi method khác bị từ chối, trừ dưới `/api/v1/auth` (nhưng không gồm `POST /api/v1/auth/register` và `POST /api/v1/auth/site-invite`, vốn thêm một người vào site) và `/api/v1/me` và các route ticket realtime. `reasonCode` của guard chỉ có khi người gọi là thành viên hoặc API key của site. Chỉ phát ra khi deployment đăng ký một tenant state guard — xem [Điểm mở rộng nền tảng](../architecture/platform-extension-points.md#tenant-state-guard) |
+| `TENANT_SUSPENDED` | 403 | Site đang bị đình chỉ: mọi request có xác thực bị từ chối, trừ `/api/v1/auth` (ngoại trừ `POST /api/v1/auth/register` và `POST /api/v1/auth/site-invite`) và `/api/v1/me/data-export`. Chỉ thành viên hoặc API key của site nhận mã này; người khác, và mọi bề mặt công khai, nhận `404 TENANT_NOT_FOUND` thay vào đó. Chỉ phát ra khi deployment đăng ký một tenant state guard |
 | `TOKEN_EXPIRED` | 401 | JWT đã hết hạn — làm mới và thử lại |
 | `SKILL_DENIED` | 403 | AI skill yêu cầu một capability mà phiên làm việc thiếu |
 | `HITL_REQUIRED` | 202 | Thao tác nguy hiểm cần sự phê duyệt của con người (Human-In-The-Loop) |
@@ -381,6 +383,17 @@ bằng một manifest có chữ ký, và được chọn bật theo từng site.
 Các endpoint manifest từ chối API key. Route có gắn cờ trả `404 NOT_FOUND` khi
 cờ đang tắt, giống một route không tồn tại.
 
+### Feature discovery
+
+Những tính năng bổ sung mà một deployment cung cấp cho site đang chọn, để client
+bỏ qua UI của các module chưa được cài. Hướng dẫn:
+[Điểm mở rộng nền tảng](../architecture/platform-extension-points.md#feature-gate).
+
+| Method | Path | Auth | Mô tả |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/system/features` | member | `{ data: { features: string[] } }` — tên các tính năng, đã sắp xếp, không trùng lặp. Luôn là `{ "features": [] }` trừ khi deployment đăng ký một feature gate. `Cache-Control: private, no-store` |
+
+Danh sách chỉ mô tả phần bổ sung. Không endpoint có sẵn nào được bật tắt theo nó.
 
 ### Nâng cấp trong ứng dụng
 
