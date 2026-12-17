@@ -42,6 +42,19 @@ describe.skipIf(!url)('account state signals migration 0081 (real PostgreSQL)', 
         expect((await tx`SELECT suspended_by FROM lumibase_users WHERE id = 'ok'`)[0]!.suspended_by).toBeNull();
         await expect(tx.savepoint((sp) => sp`UPDATE lumibase_users SET suspended_by = 'nobody' WHERE id = 'ok'`)).rejects.toThrow(/users_suspended_by_check/);
 
+        // A writer that lifts a suspension without naming the column (the
+        // previous app version, SCIM) leaves no stale source behind: a later
+        // suspension that names none reads as an administrator's, not as the
+        // earlier source's.
+        await tx`UPDATE lumibase_users SET suspended_by = 'directory_sync' WHERE id = 'ok'`;
+        await tx`UPDATE lumibase_users SET status = 'active' WHERE id = 'ok'`;
+        expect((await tx`SELECT suspended_by FROM lumibase_users WHERE id = 'ok'`)[0]!.suspended_by).toBeNull();
+        await tx`UPDATE lumibase_users SET status = 'suspended' WHERE id = 'ok'`;
+        expect((await tx`SELECT suspended_by FROM lumibase_users WHERE id = 'ok'`)[0]!.suspended_by).toBeNull();
+        // A source on a row that is not suspended never sticks.
+        await tx`UPDATE lumibase_users SET status = 'active', suspended_by = 'anomaly' WHERE id = 'ok'`;
+        expect((await tx`SELECT suspended_by FROM lumibase_users WHERE id = 'ok'`)[0]!.suspended_by).toBeNull();
+
         // A proof is for one address.
         await tx`UPDATE lumibase_users SET email_verified_at = now() WHERE id = 'new'`;
         await tx`UPDATE lumibase_users SET email = 'NEW@x.test' WHERE id = 'new'`;

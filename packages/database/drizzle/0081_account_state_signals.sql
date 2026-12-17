@@ -21,6 +21,12 @@
 -- by the sites of its identity pool); every write that sets them is confined to
 -- an account of the writer's site and pool, as the status writes are.
 --
+-- A second trigger keeps suspended_by NULL on every row that is not
+-- suspended. A writer that lifts a suspension without naming the column (the
+-- previous app version, SCIM) would otherwise leave the old source behind, and
+-- a later suspension that names none would read as that source's instead of
+-- an administrator's.
+--
 -- Rolling upgrade: both columns are nullable with no default (catalogue-only
 -- change). The previous app version never names them: a suspension it writes
 -- has suspended_by NULL, which this version reads as `admin`.
@@ -29,6 +35,8 @@
 -- Rollback:
 --   DROP TRIGGER IF EXISTS lumibase_users_email_verified_reset ON lumibase_users;
 --   DROP FUNCTION IF EXISTS lumibase_users_email_verified_reset();
+--   DROP TRIGGER IF EXISTS lumibase_users_suspended_by_reset ON lumibase_users;
+--   DROP FUNCTION IF EXISTS lumibase_users_suspended_by_reset();
 --   ALTER TABLE lumibase_users DROP CONSTRAINT IF EXISTS users_suspended_by_check;
 --   ALTER TABLE lumibase_users DROP COLUMN IF EXISTS suspended_by;
 --   ALTER TABLE lumibase_users DROP COLUMN IF EXISTS email_verified_at;
@@ -58,3 +66,18 @@ DROP TRIGGER IF EXISTS lumibase_users_email_verified_reset ON "lumibase_users";
 CREATE TRIGGER lumibase_users_email_verified_reset
   BEFORE UPDATE OF email ON "lumibase_users"
   FOR EACH ROW EXECUTE FUNCTION lumibase_users_email_verified_reset();
+--> statement-breakpoint
+CREATE OR REPLACE FUNCTION lumibase_users_suspended_by_reset() RETURNS trigger AS $$
+BEGIN
+  IF NEW.status IS DISTINCT FROM 'suspended' THEN
+    NEW.suspended_by := NULL;
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+--> statement-breakpoint
+DROP TRIGGER IF EXISTS lumibase_users_suspended_by_reset ON "lumibase_users";
+--> statement-breakpoint
+CREATE TRIGGER lumibase_users_suspended_by_reset
+  BEFORE INSERT OR UPDATE OF status, suspended_by ON "lumibase_users"
+  FOR EACH ROW EXECUTE FUNCTION lumibase_users_suspended_by_reset();

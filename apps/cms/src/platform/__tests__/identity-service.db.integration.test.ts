@@ -381,8 +381,13 @@ describe.skipIf(!hasDbIntegrationUrl)('Identity service — DB integration', () 
     expect(await as(SITE_A, (s) => s.users.enable(id, { source: 'directory_sync' }))).toMatchObject({ ok: true, data: { status: 'active', suspendedBy: null } });
     expect(await row()).toEqual({ status: 'active', suspendedBy: null });
 
-    // The CHECK constraint refuses a source outside the list.
-    await expect(db.execute(sql`UPDATE lumibase_users SET suspended_by = 'someone' WHERE id = ${id}`)).rejects.toThrow();
+    // The CHECK constraint refuses a source outside the list (on a suspended
+    // row: on any other the reset trigger keeps the column NULL).
+    await expect(db.execute(sql`UPDATE lumibase_users SET status = 'suspended', suspended_by = 'someone' WHERE id = ${id}`)).rejects.toThrow();
+    // A writer that lifts without naming the column leaves no stale source.
+    await db.execute(sql`UPDATE lumibase_users SET status = 'suspended', suspended_by = 'anomaly' WHERE id = ${id}`);
+    await db.execute(sql`UPDATE lumibase_users SET status = 'active' WHERE id = ${id}`);
+    expect(await row()).toEqual({ status: 'active', suspendedBy: null });
   });
 
   it('changeRole: moves only this site\'s membership and ends access tokens', async () => {
