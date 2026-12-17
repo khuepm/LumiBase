@@ -186,8 +186,8 @@ describe.skipIf(!hasDbIntegrationUrl)('anonymous accounts — DB integration', (
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     const set = cache.set.bind(cache);
-    cache.set = (async (key: string, value: unknown, opts?: { ttl?: number }) => {
-      if (key.endsWith(':pending') && typeof value === 'string' && value.includes(VICTIM)) await gate;
+    cache.set = (async (key: string, value: string, opts?: { ttl?: number }) => {
+      if (key.endsWith(':pending') && value.includes(VICTIM)) await gate;
       return set(key, value, opts);
     }) as typeof cache.set;
     const victimStart = me('/api/v1/me/anonymous/upgrade/email', { email: VICTIM });
