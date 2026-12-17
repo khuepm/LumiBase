@@ -70,6 +70,37 @@ describe("refresh: single-flight and rotation", () => {
     expect(fam.revoked).toBe(true);
   });
 
+  it("the auto-refresh timer refreshes when the device clock drives it (fires inside the margin)", async () => {
+    // Before the fix the jitter was subtracted: the timer fired up to 5 s
+    // before the margin, found nothing to refresh, and never re-armed.
+    vi.useFakeTimers({ now: 1_800_000_000_000 });
+    const cms = fakeCms({ now: () => Date.now() });
+    cms.addUser("a@example.test");
+    const auth = client(cms, { autoRefresh: true, now: () => Date.now() });
+    await auth.signIn.password({ email: "a@example.test", password: "Secret-pass-1" });
+    await vi.advanceTimersByTimeAsync(40 * 60_000);
+    expect(cms.stats.refreshes).toBeGreaterThanOrEqual(2);
+    expect(cms.stats.reuseDetected).toBe(0);
+    auth.close();
+  });
+
+  it("the auto-refresh timer re-arms when it fires before the due time by the client's clock", async () => {
+    // Timers run on a monotonic clock, expiry on the wall clock: a clock step
+    // back (NTP) or an early timer makes the refresh a no-op. The timer must
+    // still be armed afterwards, or the session silently stops refreshing.
+    vi.useFakeTimers({ now: 1_800_000_000_000 });
+    let lag = 0;
+    const cms = fakeCms({ now: () => Date.now() });
+    cms.addUser("a@example.test");
+    const auth = client(cms, { autoRefresh: true, now: () => Date.now() - lag });
+    await auth.signIn.password({ email: "a@example.test", password: "Secret-pass-1" });
+    lag = 10_000;
+    await vi.advanceTimersByTimeAsync(40 * 60_000);
+    expect(cms.stats.refreshes).toBeGreaterThanOrEqual(2);
+    expect(cms.stats.reuseDetected).toBe(0);
+    auth.close();
+  });
+
   it("a refused refresh signs out; a server error keeps the session", async () => {
     let clock = 1_800_000_000_000;
     const cms = fakeCms({ now: () => clock });
@@ -271,6 +302,57 @@ describe("cross-tab", () => {
     expect(cms.stats.refreshes).toBe(1);
     expect(cms.stats.reuseDetected).toBe(0);
     expect(s!.refreshToken).toBe(a.getState().session!.refreshToken);
+  });
+
+  it("sign-out revokes the refresh token another tab rotated to, not this tab's stale one", async () => {
+    // No messages: B never hears of A's rotation, only the shared storage tells.
+    const logouts: string[] = [];
+    let clock = 1_800_000_000_000;
+    const cms = fakeCms({ now: () => clock });
+    cms.addUser("a@example.test");
+    const spy = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/api/v1/auth/logout")) logouts.push(JSON.parse(String(init?.body)).refreshToken);
+      return cms.fetcher(input, init);
+    }) as typeof fetch;
+    const storage = sharedStorage();
+    const storageKey = `lumibase.auth.test-${++channelSeq}`;
+    const make = () => client(cms, { storage, storageKey, crossTab: false, now: () => clock, fetcher: spy });
+    const a = make();
+    await a.signIn.password({ email: "a@example.test", password: "Secret-pass-1" });
+    const b = make();
+    await b.ready;
+    const stale = b.getState().session!.refreshToken;
+    clock += 15 * 60_000;
+    await a.refreshSession();
+    const rotated = a.getState().session!.refreshToken;
+    expect(rotated).not.toBe(stale);
+    expect(b.getState().session!.refreshToken).toBe(stale);
+
+    await b.signOut();
+    expect(logouts).toEqual([rotated]);
+    expect(b.getState().status).toBe("signed_out");
+    expect(storage.data.size).toBe(0);
+  });
+
+  it("a hung revocation cannot keep the session: the local session is dropped first", async () => {
+    vi.useFakeTimers();
+    const cms = fakeCms();
+    cms.addUser("a@example.test");
+    const hung = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/api/v1/auth/logout")) {
+        return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+      }
+      return cms.fetcher(input, init);
+    }) as typeof fetch;
+    const storage = sharedStorage();
+    const auth = client(cms, { storage, fetcher: hung });
+    await auth.signIn.password({ email: "a@example.test", password: "Secret-pass-1" });
+    const out = auth.signOut();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(auth.getState().status).toBe("signed_out"); // dropped while revocation hangs
+    expect(storage.data.size).toBe(0);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(out).resolves.toBeUndefined();
   });
 
   it("falls back to storage events without BroadcastChannel", async () => {

@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 4
-lastUpdated: 2026-12-15T01:59:18.529Z
-contentHash: 4df824d3ba45a4b5
-codeVerified: 2026-12-15T01:59:18.529Z
-codeVerifiedHash: 4df824d3ba45a4b5
+version: 6
+lastUpdated: 2026-12-15T06:53:44.993Z
+contentHash: 227d74c062d31bb4
+codeVerified: 2026-12-15T06:53:44.993Z
+codeVerifiedHash: 227d74c062d31bb4
 codeVerifiedClaims: 72
 ---
 
@@ -20,7 +20,8 @@ codeVerifiedClaims: 72
 |--------|-------------------|---------|
 | `@lumibase/sdk` (or `@lumibase/sdk/auth`) | `createAuthClient`, storage adapters, `AuthError`, `verifyAccessToken` | browser, Node ≥ 18, Workers, Edge, Deno, Bun |
 | `@lumibase/sdk/server` | `verifyAccessToken`, `JwksCache` only | anywhere with WebCrypto |
-| `@lumibase/sdk/react` | `AuthProvider`, `useAuth`, `useSession`, `useUser` | React ≥ 18 (optional peer) |
+| `@lumibase/sdk/oidc` | `createOidcClient`: hosted login through any OIDC provider (code flow + PKCE) — see [Hosted login](./oidc.md) | browser, React Native / Expo |
+| `@lumibase/sdk/react` | `AuthProvider`, `useAuth`, `useSession`, `useUser`; `OidcProvider`, `useOidc`, `<SignIn/>`, `<SignUp/>`, `<UserButton/>`, `<OrganizationSwitcher/>` | React ≥ 18 (optional peer) |
 | `@lumibase/sdk/next` | `createAuthMiddleware`, `createServerAuthClient`, `getUser`, `safeNextPath` | Next.js ≥ 14 App Router (optional peer) |
 
 The core has no dependencies; React and Next.js are only loaded through their
@@ -85,8 +86,9 @@ emits `SIGNED_IN`.
   (per call or on `createAuthClient`) picks which accounts a sign-in addresses.
   Passwordless passkey sign-in defaults to `frontend`.
 
-New sign-in methods are added under `auth.signIn.*`; a hosted-login method
-(OIDC + PKCE) will be one more entry there.
+New sign-in methods are added under `auth.signIn.*`. Hosted login through an
+OIDC provider is a separate client, `createOidcClient` — see
+[Hosted login (OIDC + PKCE)](./oidc.md).
 
 ## Second factor
 
@@ -140,8 +142,10 @@ client signs out locally.
 
 Sign-up answers the same whether or not the address has an account, and the
 user signs in only after verifying. Changing the password signs out every
-session, this one included. `signOut()` drops the local session even when the
-server cannot be reached.
+session, this one included. `signOut()` drops the local session first, then
+revokes the latest refresh token in shared storage (one another tab rotated to
+counts), giving up after 5 s; it signs you out even when the server cannot be
+reached.
 
 ## Sessions: storage, refresh, tabs
 
@@ -273,6 +277,10 @@ function Header() {
 they read the client with `useSyncExternalStore`, so every component and every
 tab sees the same session. On the server they render `loading`.
 
+Prebuilt, unstyled components (`<SignIn/>`, `<SignUp/>`, `<UserButton/>`,
+`<OrganizationSwitcher/>`) work with this client in `mode="embedded"` and with
+the OIDC client by default: see [Hosted login](./oidc.md#components).
+
 ## Verifying tokens on your server
 
 ```ts
@@ -314,7 +322,9 @@ a token is to ask the CMS (`GET /api/v1/auth/me`).
 
 ## Mobile apps (OIDC + PKCE)
 
-There is no hosted login yet, so a native app signs in against the same API:
+With an OIDC provider, use `createOidcClient` and the system auth session:
+see [Quickstart: React Native / Expo](./oidc.md#quickstart-react-native--expo).
+Against the CMS's own sign-in routes, a native app uses the same API:
 
 - Use `createAuthClient` with a storage adapter over the platform's secure
   store (Keychain / Keystore, e.g. Expo SecureStore) — never plain
@@ -327,15 +337,16 @@ There is no hosted login yet, so a native app signs in against the same API:
   handled by the SDK.
 - Passkeys: pass a `webauthn` adapter that calls the platform passkey API and
   returns the JSON forms.
-- When hosted login (OIDC authorization code + PKCE) lands, it becomes one more
-  `auth.signIn.*` method; sessions, refresh and MFA stay as they are.
+- Keep one client per session: `createAuthClient` and `createOidcClient`
+  keep separate sessions under separate storage keys.
 
 ## Not served by the CMS yet
 
 The SDK only calls routes that exist. Not available today:
 
 - hosted login for end users (an OIDC authorization / token endpoint pair) —
-  planned, not in this release;
+  planned, not in this release. Until then `createOidcClient` signs users in
+  through an external OIDC provider ([Hosted login](./oidc.md));
 - enrolling email codes as a per-user factor: email codes are a site policy
   (`auth.frontendMfa.emailOtp`), not something a user turns on;
 - changing the account's email address.

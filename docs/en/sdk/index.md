@@ -1,9 +1,9 @@
 ---
 title: SDK Reference
-version: 3
-lastUpdated: 2026-12-15T01:18:50.634Z
+version: 4
+lastUpdated: 2026-12-15T03:55:33.092Z
 sourceLang: en
-contentHash: ecee00755807b91a
+contentHash: 72c423936571768c
 ---
 
 # SDK Reference
@@ -40,4 +40,5 @@ in Getting Started.
 
 - [JavaScript SDK](./javascript.md) — full client API reference with examples
 - [End-user authentication](./auth.md) — sign-in, MFA, sessions, React and Next.js helpers, server-side token verification
+- [Hosted login (OIDC + PKCE) and components](./oidc.md) — sign in through any OIDC provider (web, Next.js, React Native / Expo); `<SignIn/>`, `<SignUp/>`, `<UserButton/>`, `<OrganizationSwitcher/>`
 - [TypeGen](./typegen.md) — generate TypeScript types from your live schema

@@ -1,10 +1,10 @@
 ---
 title: Tài liệu tham khảo SDK
-version: 3
-lastUpdated: 2026-12-15T01:18:50.634Z
+version: 4
+lastUpdated: 2026-12-15T03:55:33.092Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ecee00755807b91a
+sourceHash: 72c423936571768c
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -43,4 +43,5 @@ trong Getting Started.
 
 - [JavaScript SDK](./javascript.md) — tham khảo đầy đủ API client kèm ví dụ
 - [Xác thực người dùng cuối](./auth.md) — đăng nhập, MFA, phiên, helper cho React và Next.js, xác minh token phía server
+- [Đăng nhập hosted (OIDC + PKCE) và component](./oidc.md) — đăng nhập qua bất kỳ OIDC provider nào (web, Next.js, React Native / Expo); `<SignIn/>`, `<SignUp/>`, `<UserButton/>`, `<OrganizationSwitcher/>`
 - [TypeGen](./typegen.md) — sinh kiểu TypeScript từ schema đang chạy của bạn

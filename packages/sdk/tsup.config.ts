@@ -9,6 +9,7 @@ export default defineConfig({
     server: "src/server.ts",
     react: "src/react.ts",
     next: "src/next.ts",
+    oidc: "src/oidc.ts",
   },
   format: ["cjs", "esm"],
   dts: true,

@@ -200,6 +200,8 @@ function isWireSession(value: unknown): value is WireSession {
   return !!v && typeof v.token === "string" && v.token.length > 0 && typeof v.refreshToken === "string" && v.refreshToken.length > 0;
 }
 
+const REVOKE_TIMEOUT_MS = 5_000;
+
 function sameSession(a: Session | null, b: Session | null): boolean {
   return (a?.refreshToken ?? null) === (b?.refreshToken ?? null) && (a?.accessToken ?? null) === (b?.accessToken ?? null);
 }
@@ -405,6 +407,40 @@ export function createAuthClient(options: AuthClientOptions) {
     return { res, body: parseBody(await res.text()) };
   }
 
+  /** Adopt a rotation of this user's session that another tab wrote to shared storage. */
+  async function refreshFromStorage(): Promise<void> {
+    const stored = await readStored();
+    if (stored && session && subjectOf(stored.session) === subjectOf(session) && !sameSession(stored.session, session)) {
+      adoptExternal(stored, "TOKEN_REFRESHED");
+    }
+  }
+
+  /** Best effort and bounded: a server that never answers must not hold up a sign-out. */
+  async function revokeBounded(refreshToken: string): Promise<void> {
+    const abort = typeof AbortController === "function" ? new AbortController() : null;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const giveUp = new Promise<void>((resolve) => {
+      timeout = setTimeout(() => {
+        abort?.abort();
+        resolve();
+      }, REVOKE_TIMEOUT_MS);
+    });
+    const request = send("/api/v1/auth/logout", {
+      method: "POST",
+      headers: headers({ "content-type": "application/json" }),
+      body: JSON.stringify({ refreshToken }),
+      ...(abort ? { signal: abort.signal } : {}),
+    }).then(
+      () => undefined,
+      () => undefined, // the token dies with its TTL
+    );
+    try {
+      await Promise.race([request, giveUp]);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   /** Public endpoint (carries its own credential, or none). */
   async function call<T>(path: string, body?: unknown, method = "POST"): Promise<T> {
     const h = headers();
@@ -511,15 +547,20 @@ export function createAuthClient(options: AuthClientOptions) {
     timer = null;
     if (!autoRefresh || closed || !session || session.expiresAt === null) return;
     // A little jitter so tabs on one timer do not all reach for the lock at once.
-    const jitter = Math.floor(Math.random() * 5000);
+    // It is ADDED to the due time so the timer fires inside the margin: firing
+    // before it finds nothing to refresh and leaves no timer armed.
+    const jitter = Math.floor(Math.random() * Math.min(5000, marginMs / 2));
     // After a failed refresh (offline, 5xx, 429) wait before the next attempt:
     // inside the margin the computed delay is 0, which would retry in a tight loop.
-    const delay = Math.max(retryAfterMs, session.expiresAt * 1000 - marginMs - serverNow() - jitter);
+    const delay = Math.max(retryAfterMs, session.expiresAt * 1000 - marginMs - serverNow() + jitter);
     timer = setTimeout(() => {
       timer = null;
       refreshInternal().then(
         () => {
           refreshFailures = 0;
+          // A run that found nothing to do (the wall clock disagreed with the
+          // timer's) re-arms itself; a real refresh already did via setState.
+          if (!timer) schedule();
         },
         () => {
           refreshFailures += 1;
@@ -914,18 +955,29 @@ export function createAuthClient(options: AuthClientOptions) {
       }
       // Let an in-flight refresh land first so we revoke the token that is live now.
       if (refreshing) await refreshing.catch(() => null);
-      const current = session;
-      try {
-        if (current && scope === "global") await authed("/api/v1/me/sessions?scope=all", undefined, "DELETE");
-        else if (current) await call("/api/v1/auth/logout", { refreshToken: current.refreshToken });
-      } catch (err) {
-        if (scope === "global") {
+      if (scope === "global") {
+        await refreshFromStorage();
+        try {
+          if (session) await authed("/api/v1/me/sessions?scope=all", undefined, "DELETE");
+        } catch (err) {
           await drop();
           throw err;
         }
-        /* local sign-out: the token dies with its TTL; the session is dropped below */
+        await drop();
+        return;
       }
-      await drop();
+      // Local: another tab may have rotated the refresh token without this one
+      // hearing of it (no broadcast, no Web Locks). Revoking our stale copy
+      // would leave the live token alive. Re-read storage under the refresh
+      // lock, drop the local session first, then revoke the latest token,
+      // bounded so an unreachable server cannot keep the user signed in.
+      const latest = await lock(`lumibase-auth-refresh:${storageKey}`, async () => {
+        await refreshFromStorage();
+        const current = session;
+        await drop();
+        return current;
+      });
+      if (latest) await revokeBounded(latest.refreshToken);
     },
     mfa,
     password,

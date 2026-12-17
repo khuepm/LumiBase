@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 4
-lastUpdated: 2026-12-15T01:59:18.529Z
+version: 6
+lastUpdated: 2026-12-15T06:53:44.993Z
 translatedFrom: en
-sourceHash: 4df824d3ba45a4b5
+sourceHash: 227d74c062d31bb4
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T01:59:18.529Z
-codeVerifiedHash: 4df824d3ba45a4b5
+codeVerified: 2026-12-15T06:53:44.993Z
+codeVerifiedHash: 227d74c062d31bb4
 codeVerifiedClaims: 72
 ---
 
@@ -23,7 +23,8 @@ codeVerifiedClaims: 72
 |--------|-------------|-----------|
 | `@lumibase/sdk` (hoặc `@lumibase/sdk/auth`) | `createAuthClient`, các storage adapter, `AuthError`, `verifyAccessToken` | trình duyệt, Node ≥ 18, Workers, Edge, Deno, Bun |
 | `@lumibase/sdk/server` | chỉ `verifyAccessToken`, `JwksCache` | mọi nơi có WebCrypto |
-| `@lumibase/sdk/react` | `AuthProvider`, `useAuth`, `useSession`, `useUser` | React ≥ 18 (peer tùy chọn) |
+| `@lumibase/sdk/oidc` | `createOidcClient`: đăng nhập hosted qua bất kỳ OIDC provider nào (code flow + PKCE) — xem [Đăng nhập hosted](./oidc.md) | trình duyệt, React Native / Expo |
+| `@lumibase/sdk/react` | `AuthProvider`, `useAuth`, `useSession`, `useUser`; `OidcProvider`, `useOidc`, `<SignIn/>`, `<SignUp/>`, `<UserButton/>`, `<OrganizationSwitcher/>` | React ≥ 18 (peer tùy chọn) |
 | `@lumibase/sdk/next` | `createAuthMiddleware`, `createServerAuthClient`, `getUser`, `safeNextPath` | Next.js ≥ 14 App Router (peer tùy chọn) |
 
 Phần lõi không có dependency nào; React và Next.js chỉ được nạp qua subpath
@@ -88,8 +89,9 @@ sự kiện `SIGNED_IN` được phát.
   (theo từng lệnh hoặc đặt trên `createAuthClient`) chọn nhóm tài khoản mà lần
   đăng nhập nhắm tới. Đăng nhập passkey không mật khẩu mặc định là `frontend`.
 
-Phương thức đăng nhập mới được thêm dưới `auth.signIn.*`; đăng nhập qua trang
-hosted (OIDC + PKCE) sẽ là thêm một mục ở đó.
+Phương thức đăng nhập mới được thêm dưới `auth.signIn.*`. Đăng nhập hosted
+qua một OIDC provider là một client riêng, `createOidcClient` — xem
+[Đăng nhập hosted (OIDC + PKCE)](./oidc.md).
 
 ## Yếu tố xác thực thứ hai
 
@@ -142,7 +144,10 @@ kết thúc mọi phiên kể cả phiên này, nên client đăng xuất tại 
 
 Đăng ký trả lời giống nhau dù địa chỉ đã có tài khoản hay chưa, và người dùng
 chỉ đăng nhập được sau khi xác minh. Đổi mật khẩu đăng xuất mọi phiên, kể cả
-phiên này. `signOut()` bỏ phiên tại chỗ ngay cả khi không liên lạc được server.
+phiên này. `signOut()` bỏ phiên tại chỗ trước, rồi thu hồi
+refresh token mới nhất trong kho lưu trữ dùng chung (kể cả token do tab khác vừa
+xoay), và bỏ cuộc sau 5 giây; bạn vẫn được đăng xuất ngay cả khi không liên lạc
+được server.
 
 ## Phiên: lưu trữ, làm mới, các tab
 
@@ -277,6 +282,11 @@ function Header() {
 thực nào; chúng đọc client qua `useSyncExternalStore`, nên mọi component và mọi
 tab đều thấy cùng một phiên. Trên server chúng render trạng thái `loading`.
 
+Các component dựng sẵn, không kèm style (`<SignIn/>`, `<SignUp/>`,
+`<UserButton/>`, `<OrganizationSwitcher/>`) chạy với client này ở
+`mode="embedded"` và mặc định với OIDC client: xem
+[Đăng nhập hosted](./oidc.md#các-component).
+
 ## Xác minh token trên server của bạn
 
 ```ts
@@ -319,8 +329,9 @@ issuer. Trước đó phiên dùng HS256, `/.well-known/jwks.json` trả 404
 
 ## Ứng dụng di động (OIDC + PKCE)
 
-Hiện chưa có trang đăng nhập hosted, nên ứng dụng native đăng nhập qua chính
-API này:
+Với một OIDC provider, dùng `createOidcClient` và phiên xác thực của hệ thống:
+xem [Bắt đầu nhanh: React Native / Expo](./oidc.md#bắt-đầu-nhanh-react-native--expo).
+Với các route đăng nhập của chính CMS, ứng dụng native dùng cùng API này:
 
 - Dùng `createAuthClient` với một storage adapter trên kho bảo mật của nền tảng
   (Keychain / Keystore, ví dụ Expo SecureStore) — không bao giờ dùng
@@ -333,15 +344,17 @@ API này:
   PKCE và `state` do SDK xử lý.
 - Passkey: truyền một `webauthn` adapter gọi API passkey của nền tảng và trả
   về dạng JSON.
-- Khi đăng nhập hosted (OIDC authorization code + PKCE) ra mắt, nó sẽ là thêm
-  một phương thức `auth.signIn.*`; phiên, làm mới và MFA giữ nguyên.
+- Mỗi phiên chỉ một client: `createAuthClient` và `createOidcClient` giữ hai
+  phiên riêng dưới hai storage key riêng.
 
 ## CMS chưa phục vụ
 
 SDK chỉ gọi những route đang tồn tại. Hiện chưa có:
 
 - đăng nhập hosted cho người dùng cuối (cặp endpoint OIDC authorization /
-  token) — đã lên kế hoạch, không nằm trong bản phát hành này;
+  token) — đã lên kế hoạch, không nằm trong bản phát hành này. Trong lúc chờ,
+  `createOidcClient` đăng nhập người dùng qua một OIDC provider bên ngoài
+  ([Đăng nhập hosted](./oidc.md));
 - đăng ký mã email như một yếu tố riêng của từng người dùng: mã email là chính
   sách của site (`auth.frontendMfa.emailOtp`), không phải thứ người dùng tự bật;
 - đổi địa chỉ email của tài khoản.
