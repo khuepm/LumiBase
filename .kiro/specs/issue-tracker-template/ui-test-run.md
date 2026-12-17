@@ -28,7 +28,7 @@ The scripts need `playwright` resolvable (`NODE_PATH`, as in the `studio-backend
 
 ## Results
 
-17 steps: 16 pass, 1 fail. The failure is a Studio defect (D1), not a template or test defect.
+First run (before the fixes): 17 steps, 16 pass, 1 fail. The failure was a Studio defect (D1), not a template or test defect. Second run, same day, after the fixes for D1, D3, D4 and D5: 17 of 17 pass, and the prefixed form offers "Pick a t2_projects…". The table is the first run.
 
 | Step | What it checks | Result |
 |---|---|---|
@@ -50,7 +50,7 @@ The scripts need `playwright` resolvable (`NODE_PATH`, as in the `studio-backend
 | UI-16 | A second `DEMO-9` is refused: "key: value must be unique in "issues"." (`409`) | pass |
 | UI-17 | An issue without its required fields is refused | pass |
 
-`03-prefix.js` (no step id, a reproduction): installing the same revision with the prefix `t2_` succeeds, and the new-item form of `t2_issues` offers "Pick a projects…", "Pick a statuses…" — the unprefixed collections. This reproduces D3.
+`03-prefix.js` (no step id, a reproduction): installing the same revision with the prefix `t2_` succeeds, and the new-item form of `t2_issues` offers "Pick a projects…", "Pick a statuses…" — the unprefixed collections. This reproduced D3 in the first run; in the second run the pickers name the `t2_` collections.
 
 ## Not covered by this run
 

@@ -1,13 +1,13 @@
 ---
-version: 9
-lastUpdated: 2026-11-29T02:51:07.754Z
+version: 10
+lastUpdated: 2026-12-17T03:31:47.691Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 723e3e829eebc347
+sourceHash: 7ec304905af2044e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T02:51:07.754Z
-codeVerifiedHash: 723e3e829eebc347
+codeVerified: 2026-12-17T03:31:47.691Z
+codeVerifiedHash: 7ec304905af2044e
 codeVerifiedClaims: 30
 ---
 
@@ -233,8 +233,11 @@ nhất được ghi là dòng plan (`lumibase_backend_template_plans`, gắn v�
   plan (xem bên dưới).
 - **Namespace.** `prefix` được thêm vào trước mọi tên collection, và `map` đổi
   tên từng collection. Chỉ các tham chiếu cấu trúc được viết lại: tên collection
-  trong collection, field, relation, junction và seed record. Mô tả, ghi chú,
-  options, display template và giá trị seed giữ nguyên văn bản.
+  trong collection, field, relation, junction và seed record, và collection mà
+  ô chọn quan hệ hoặc phần hiển thị quan hệ trỏ tới (`options.collection`,
+  `displayOptions.collection`) khi đó là một collection của template. Mô tả,
+  ghi chú, mọi option khác, display template và giá trị seed giữ nguyên văn
+  bản.
 - **Chỉ tạo mới.** Collection đích cùng tên là `409 NAME_CONFLICT`, kể cả khi
   schema giống hệt, và response liệt kê các xung đột. Template không bao giờ gộp
   vào, hay thay thế, collection có sẵn; hãy chọn một namespace. Các collection

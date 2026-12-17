@@ -24,7 +24,7 @@ Lưu ý: kết quả mong đợi của các testcase xóa (B06, D12, H03, H05) v
 | A05 | Preview lại với gói `demo` → **Install** | Báo "Installed in <site>", 14 collection, 42 bản ghi mẫu; có nút "Open <collection>" cho từng collection | Sẵn sàng · Tự động UI-06 |
 | A06 | Cài lại đúng template đó vào cùng site, không đặt tiền tố → Preview | Báo các collection đã tồn tại, gợi ý chọn tiền tố; không ghi gì vào site | Sẵn sàng · Tự động UI-07 |
 | A07 | Cài lại với tiền tố `t2_`, không dữ liệu mẫu | Cài thành công 14 collection tên `t2_...`, 0 bản ghi; 14 collection cũ không đổi | Sẵn sàng · Tự động (03-prefix) |
-| A08 | Sau A07, mở form tạo mới của `t2_issues`, bấm ô chọn Project | Danh sách phải lấy từ `t2_projects` | **Lỗi đã biết D3**: ô chọn trỏ về `projects` |
+| A08 | Sau A07, mở form tạo mới của `t2_issues`, bấm ô chọn Project | Danh sách lấy từ `t2_projects` (ô ghi "Pick a t2_projects…") | Sẵn sàng · Tự động (03-prefix) · D3 đã sửa |
 | A09 | Bấm **Install** hai lần liên tiếp thật nhanh | Chỉ có một lần cài; không có collection trùng | Sẵn sàng |
 | A10 | Tải lại trang giữa lúc đang cài, rồi bấm **Resume** | Tiếp tục đúng lần cài cũ, không tạo lần cài thứ hai | Sẵn sàng |
 | A11 | Chờ quá 15 phút sau Preview rồi mới bấm Install | Bị từ chối vì bản xem trước hết hạn; phải Preview lại | Sẵn sàng |
@@ -54,13 +54,13 @@ Lưu ý: kết quả mong đợi của các testcase xóa (B06, D12, H03, H05) v
 | C05 | Lọc issue chưa gán sprint | Còn DEMO-6, DEMO-7 | Sẵn sàng |
 | C06 | Mở DEMO-6, chọn sprint "Sprint 2", lưu | Issue vào sprint; C04 giờ cho 5 issue | Sẵn sàng |
 | C07 | Kéo thả một dòng để đổi thứ tự ưu tiên | Thứ tự mới được lưu vào `rank` và giữ sau khi tải lại | Chờ IT04 |
-| C08 | Cột trạng thái của issue trong danh sách | Hiện trạng thái công việc (To do, Done…) | **Lỗi đã biết D4** nếu đặt tên field là `status`; template dùng `workflow_status` để tránh |
+| C08 | Tạo một collection có field tên `status`, mở danh sách của nó | Cột trạng thái xuất bản của hệ thống mang tiêu đề `publication`, không trùng với field `status` | Sẵn sàng · D4 đã sửa, chưa có test tự động |
 
 ## D. Trang 3 — Chi tiết issue
 
 | ID | Bước | Kết quả mong đợi | Trạng thái |
 |---|---|---|---|
-| D01 | Mở DEMO-4 | Form hiện đủ trường; các ô quan hệ hiện tên ("In review", "Ana Example") | **Lỗi đã biết D1** · Tự động UI-11 (đang lỗi): ô chỉ hiện 8 ký tự đầu của id cho tới khi bấm mở |
+| D01 | Mở DEMO-4 | Form hiện đủ trường; các ô quan hệ hiện tên ("In review", "Ana Example") | Sẵn sàng · Tự động UI-11 · D1 đã sửa |
 | D02 | Sửa summary, lưu, tải lại | Giữ giá trị mới | Sẵn sàng · Tự động UI-12 |
 | D03 | Đổi trạng thái In review → Done bằng ô chọn, lưu, tải lại | Giữ trạng thái mới | Sẵn sàng · Tự động UI-13 |
 | D04 | Tab Revisions | Liệt kê các lần sửa ở D02, D03 | Sẵn sàng · Tự động UI-14 |
@@ -72,7 +72,7 @@ Lưu ý: kết quả mong đợi của các testcase xóa (B06, D12, H03, H05) v
 | D10 | Content → issue_links → tạo liên kết "blocks" giữa hai issue | Lưu được | Sẵn sàng |
 | D11 | Trên form của DEMO-4 thấy ngay danh sách issue con, bình luận, liên kết | Có ba danh sách liên quan ngay trên form | Chờ IT05 |
 | D12 | Xóa DEMO-4 | Bình luận, nhãn và liên kết của nó bị xóa theo (cascade); DEMO-8 mất parent | Sẵn sàng |
-| D13 | Tên trường trên form | Hiện nhãn dễ đọc ("Status") | **Lỗi đã biết D5**: form hiện tên kỹ thuật `workflow_status` |
+| D13 | Tên trường trên form của issue | Trường `workflow_status` hiện nhãn "Status" | Sẵn sàng · D5 đã sửa |
 | D14 | Mã issue tự tăng theo dự án khi tạo mới | Không phải gõ tay | Chờ IT06 |
 
 ## E. Trang 4 — Bảng Kanban
@@ -136,13 +136,13 @@ Lưu ý: kết quả mong đợi của các testcase xóa (B06, D12, H03, H05) v
 
 | Nhóm | Số testcase | Sẵn sàng | Có lỗi đã biết | Chờ tính năng |
 |---|---|---|---|---|
-| A Cài template | 14 | 13 | 1 | 0 |
+| A Cài template | 14 | 14 | 0 | 0 |
 | B Dự án | 6 | 6 | 0 | 0 |
-| C Backlog | 8 | 6 | 1 | 1 |
-| D Chi tiết issue | 14 | 10 | 2 | 2 |
+| C Backlog | 8 | 7 | 0 | 1 |
+| D Chi tiết issue | 14 | 12 | 0 | 2 |
 | E Bảng Kanban | 7 | 0 | 0 | 7 |
 | F Sprint/Epic/Phiên bản | 9 | 7 | 0 | 2 |
 | G Bộ lọc/Bảng điều khiển | 4 | 2 | 0 | 2 |
 | H Quản trị | 5 | 5 | 0 | 0 |
 | I Marketplace | 7 | 0 | 0 | 7 |
-| **Tổng** | **74** | **49** | **4** | **21** |
+| **Tổng** | **74** | **53** | **0** | **21** |

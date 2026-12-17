@@ -12,7 +12,7 @@ This is an original issue tracker. It does not use the name, look, assets or wor
 |---|---|---|---|---|
 | P1 | Projects | List projects; key, lead, description, state | yes (list + form) | — |
 | P2 | Backlog | List issues, filter, order by rank, assign to a sprint | partly (table, filters, sort) | drag-to-rank on the list (IT04) |
-| P3 | Issue detail | Type, status, priority, assignee, description, sub-tasks, links, comments, history | partly (form, relation pickers, revisions) | related lists on the form (IT05); picker label defect (D1) |
+| P3 | Issue detail | Type, status, priority, assignee, description, sub-tasks, links, comments, history | partly (form, relation pickers, revisions) | related lists on the form (IT05) |
 | P4 | Board | Columns by status, drag a card to change status, filter by sprint / assignee | no | board layout (IT03) |
 | P5 | Sprints | Create, start, complete a sprint; see its issues | data only | start / complete actions (IT06) |
 | P6 | Epics | Group issues by epic, see progress | data only | progress roll-up (IT06) |
@@ -33,7 +33,7 @@ This is an original issue tracker. It does not use the name, look, assets or wor
 
 ## R2 — Template carries presentation (new, `lumibase.template@v2` or an additive v1 section)
 
-A template MUST be able to declare, next to the model: saved filters (bookmarks), dashboard panels, a per-collection default layout (table / tree / board) with its options, and navigation entries for the pages above. All of it stays declarative JSON: no code, SQL, webhooks, secrets or permissions grants. Installing remains atomic, create-only and site-scoped; a namespace prefix MUST rewrite collection references inside presentation and inside `options.collection` / `displayOptions.collection` (v1 rewrites structural references only — see D3).
+A template MUST be able to declare, next to the model: saved filters (bookmarks), dashboard panels, a per-collection default layout (table / tree / board) with its options, and navigation entries for the pages above. All of it stays declarative JSON: no code, SQL, webhooks, secrets or permissions grants. Installing remains atomic, create-only and site-scoped; a namespace prefix MUST rewrite collection references inside presentation, as it already does for `options.collection` / `displayOptions.collection` (D3).
 
 ## R3 — Board layout
 
@@ -55,13 +55,13 @@ A template is a JSON file (import / export) and a row in the site catalog (draft
 
 Recorded while installing the draft template in Studio against PostgreSQL 16. Evidence: `ui-test-run.md`.
 
-| ID | Finding | Where | Severity |
-|---|---|---|---|
-| D1 | The many-to-one picker shows the first 8 characters of the id for a saved value until the picker is opened; the label is read from the option list, which loads only when open and holds 25 rows | `apps/studio/src/modules/content/interfaces/relation-m2o.tsx` | medium |
-| D2 | The official `wordpress-alike` template declares the interface `select-dropdown-m2o`, which Studio does not register, so its relation fields render as a text input holding a raw id | `apps/cms/src/services/backend-templates/official/wordpress-alike.template.json` | medium |
-| D3 | A namespace prefix does not rewrite `options.collection` / `displayOptions.collection`, so a prefixed install has pickers that point at the unprefixed name | planner namespace rewrite | medium (not yet reproduced in a test; follows from the v1 rule "structural references only") |
-| D4 | A field named `status` is hidden in the list behind the system publication status column | `apps/studio/src/modules/content/items-list.tsx` | low |
-| D5 | The field `label` from the template is not shown on the form; the form shows the field name | item form | low |
+| ID | Finding | Where | Severity | State |
+|---|---|---|---|---|
+| D1 | The many-to-one picker shows the first 8 characters of the id for a saved value until the picker is opened; the label is read from the option list, which loads only when open and holds 25 rows | `apps/studio/src/modules/content/interfaces/relation-m2o.tsx` | medium | fixed 2026-12-17: the saved value is read on its own |
+| D2 | The official `wordpress-alike` template declares the interface `select-dropdown-m2o`, which Studio does not register, so its relation fields render as a text input holding a raw id | `apps/cms/src/services/backend-templates/official/wordpress-alike.template.json` | medium | open (IT11): needs a new revision of an official template |
+| D3 | A namespace prefix does not rewrite `options.collection` / `displayOptions.collection`, so a prefixed install has pickers that point at the unprefixed name | `applyNamespace` in `packages/contracts/src/backend-templates/plan.ts` | medium | fixed 2026-12-17: both keys follow the renamed collection; installed backends are not changed |
+| D4 | In a collection with its own `status` field, the list has a system column with the same header (the publication status). Restated: the first report said the field was hidden; it was only outside the five columns the list shows | `apps/studio/src/modules/content/items-list.tsx` | low | fixed 2026-12-17: the system column is headed `publication` in such a collection. Not covered by a test |
+| D5 | The field `label` from the template is not shown on the form; the form shows the field name | item form and list header | low | fixed 2026-12-17: the label is shown when the field has one |
 
 ## Open questions
 

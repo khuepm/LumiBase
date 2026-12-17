@@ -1,10 +1,10 @@
 ---
-version: 9
-lastUpdated: 2026-11-29T02:51:07.754Z
+version: 10
+lastUpdated: 2026-12-17T03:31:47.691Z
 sourceLang: en
-contentHash: 723e3e829eebc347
-codeVerified: 2026-11-29T02:51:07.754Z
-codeVerifiedHash: 723e3e829eebc347
+contentHash: 7ec304905af2044e
+codeVerified: 2026-12-17T03:31:47.691Z
+codeVerifiedHash: 7ec304905af2044e
 codeVerifiedClaims: 30
 ---
 
@@ -234,8 +234,10 @@ scoped to the target site), and it expires after 15 minutes. Code:
 - **Namespace.** `prefix` is prepended to every collection name, and `map`
   renames individual collections. Only structural references are rewritten:
   collection names in collections, fields, relations, junctions and seed
-  records. Descriptions, notes, options, display templates and seed values keep
-  their text.
+  records, and the collection a relation picker or relation display points at
+  (`options.collection`, `displayOptions.collection`) when it is a collection
+  of the template. Descriptions, notes, every other option, display templates
+  and seed values keep their text.
 - **Create-only.** A target collection with the same name is
   `409 NAME_CONFLICT`, even when its schema is identical, and the response
   lists the conflicts. Templates never merge into, or replace, existing

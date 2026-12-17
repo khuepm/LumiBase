@@ -202,6 +202,11 @@ export function ItemsListPage() {
     [fields, perms, collection],
   );
 
+  // Every item has a system publication status. A collection that also has its
+  // own `status` field would show two columns with the same header, so the
+  // system one is named for what it is.
+  const hasStatusField = useMemo(() => fields.some((f) => f.name === 'status'), [fields]);
+
   // Filter builder should only offer fields the user can read.
   const filterableFields = useMemo(
     () => fields.filter((f) => perms.fieldAllowed(collection, 'read', f.name)),
@@ -486,11 +491,11 @@ export function ItemsListPage() {
                     />
                   </th>
                   <SortableTh label="id" field="id" sort={sort} onClick={toggleSort} />
-                  <SortableTh label="status" field="status" sort={sort} onClick={toggleSort} />
+                  <SortableTh label={hasStatusField ? 'publication' : 'status'} field="status" sort={sort} onClick={toggleSort} />
                   {visibleFields.map((f) => (
                     <SortableTh
                       key={f.id}
-                      label={f.name}
+                      label={f.label || f.name}
                       field={f.name}
                       sort={sort}
                       onClick={toggleSort}

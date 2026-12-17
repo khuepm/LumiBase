@@ -120,14 +120,23 @@ export function namespaceMap(
 
 /**
  * Returns a copy of the template with every structural collection reference
- * renamed. Field names, descriptions, notes, options, display templates and
- * seed values are untouched.
+ * renamed. That includes the collection a relation picker or relation display
+ * points at (`options.collection`, `displayOptions.collection`) when it names
+ * a collection of the template: left alone, a prefixed install would offer
+ * the items of another backend. Field names, descriptions, notes, every other
+ * option, display templates and seed values are untouched.
  */
 export function applyNamespace(template: BackendTemplate, map: Record<string, string>): BackendTemplate {
   const t = JSON.parse(JSON.stringify(template)) as BackendTemplate;
   const rename = (name: string) => map[name] ?? name;
   for (const c of t.config.collections) c.name = rename(c.name);
-  for (const f of t.config.fields) f.collection = rename(f.collection);
+  for (const f of t.config.fields) {
+    f.collection = rename(f.collection);
+    for (const bag of [f.options, f.displayOptions]) {
+      const target = bag?.collection;
+      if (bag && typeof target === 'string' && Object.hasOwn(map, target)) bag.collection = map[target];
+    }
+  }
   for (const r of t.config.relations) {
     r.manyCollection = rename(r.manyCollection);
     r.oneCollection = rename(r.oneCollection);
