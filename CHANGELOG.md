@@ -25,6 +25,23 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   'migration' })` gives an account its first password by compare-and-set and never overwrites one
   (`PASSWORD_ALREADY_SET`); `users.provision` is idempotent on `externalId` (`EXTERNAL_ID_TAKEN` for a conflicting
   email); the account view carries `externalId` (#1250).
+- **Identity service v3** (`IDENTITY_SERVICE_VERSION = 3`, #1250): a suspension records its source
+  (`suspendedBy`: `admin`, `directory_sync`, `anomaly`) and only that source lifts it — `users.enable(userId,
+  { source })` now requires the source, another one is `SUSPENSION_SOURCE_MISMATCH`, and the admin route
+  `PATCH /api/v1/users/:id` lifts only an `admin` suspension; `users.changeRole(userId, roleId)` changes the role of an
+  account on the site to one without Studio access or admin bypass (audited, its access tokens end); the account view carries `emailVerified` and
+  `emailVerifiedAt`. Migration `0081_account_state_signals` adds `suspended_by` (existing suspensions become `admin`)
+  and `email_verified_at` (recorded by the verification link, an accepted invite, a completed reset, an emailed code or
+  link, a Member Portal sign-in link, and a provider-verified social login; cleared by a trigger when the address
+  changes); a second trigger keeps `suspended_by` NULL on accounts that are not suspended. The `updateUser` AI skill
+  follows the admin route's suspension rules and reaches only members of its site. SCIM deactivation suspends as
+  `directory_sync`, and SCIM `active: true` lifts only that source's suspension (any other stays; the resource reads
+  `active: false` and the refusal is audited). The admin status write compare-and-sets on the status and source it read.
+- **Impersonation guard**: an access token with an RFC 8693 `act` claim is refused the owner-only self-service routes
+  (password, second factors, linked identities, sessions, consents, account deletion including leaving the Member
+  Portal, data export) and minting or rotating an API key, with `403 IMPERSONATION_FORBIDDEN` (#1250). Auth hooks
+  cannot add `act` or `may_act` (now in `RESERVED_TOKEN_CLAIMS`): impersonation tokens come from a trusted external
+  issuer.
 - **Feature gate seam and feature discovery endpoint (#1107).** A deployment that adds modules on top of the CMS can register `features` with `registerPlatformSeams()` to say which of them exist for a site. `GET /api/v1/system/features` (any authenticated principal of the site) returns the list; Studio gains two optional slots (`nav.sidebar`, `nav.more`, in `apps/studio/src/lib/feature-slots.tsx`) that render registered UI only for a listed feature. Nothing built in depends on the gate, and a source-level test keeps it that way. With nothing registered the list is empty, Studio makes no extra request and renders exactly as before; a gate that fails is read as "not enabled". See [Platform extension points](docs/en/architecture/platform-extension-points.md#feature-gate). No migration.
 - **Tenant state guard seam (#1106).** A deployment entry can register `tenantState` with `registerPlatformSeams()` to put a site into `read_only` or `suspended` mode without deleting it. `read_only` serves safe methods and public delivery and answers every other request `403 TENANT_READ_ONLY` (sign-in, `/api/v1/me` and data export keep working). `suspended` answers the authenticated API `403 TENANT_SUSPENDED` (except sign-in and data export) and public delivery `404 TENANT_NOT_FOUND`, identical to an unknown site. Queue consumers and scheduled sweeps check the state before working for a site, on Docker and Workers, including the 2.5.0 members, ActivityPub and Content Environments ticks; WebFinger and ActivityPub are gated like other public surfaces (the inbox as a write). With nothing registered every site is `active`, nothing is looked up and no response changes; a guard that fails is treated as `active`. See [Platform extension points](docs/en/architecture/platform-extension-points.md#tenant-state-guard). No migration.
 - **SDK sign-in for apps (`auth()`)**: `createLumiClient({ url, siteId, token: '' }).with(auth())` adds `lumi.auth.register`, `verifyEmail`, `login` (with the second-factor step: `verifyTotp`, `sendEmailOtp`/`verifyEmailOtp`), `refresh`, `logout`, `forgotPassword`/`resetPassword`, `currentUser` and `passwordPolicy`. Sign-in adopts the session on the client, so later calls run as the user and refresh on a 401; each method is also a plain command. The client gains `setSession()`, sends no `Authorization` header while it has no token, and `with()` now keeps every earlier plugin's members in the type. A `401` from a sign-in route (wrong password, wrong code) no longer makes the client refresh and send the request again or call `onUnauthorized`, and a silent refresh that finishes after `setSession()` no longer overwrites the newer session. `auth.logout()` without an argument revokes the refresh token the client holds, now readable as `client.refreshToken`.
@@ -55,6 +72,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   accounts are unchanged. A wrong second factor (TOTP, recovery code, email code, passkey) no longer spends the MFA
   challenge: each challenge allows 5 attempts, and a right answer spends it. A password-only access token, and its
   renewals, carry `amr: ["pwd"]`.
+- **Sign-in and session lifetime** (#1250): a registered account that has not verified its email yet gets
+  `403 ACCOUNT_NOT_VERIFIED` after the right password (a suspended one keeps `ACCOUNT_DISABLED`). An access token is
+  never valid past its session: its lifetime is capped at the expiry of the refresh token it is minted with.
 - **CMS: Hono 5.** `apps/cms` moves from `hono` 4.13 to `^5.0.1`. No API or response changes. `c.req.json()`
   now returns `unknown`, so the four handlers that read fields from an unparsed body
   (`POST /api-keys`, `POST /auth/verify-email`, `PUT /collections/:name/fields/:field`, `POST /collections/diff`)
@@ -64,9 +84,15 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   as a 500 instead of escaping `app.fetch()`. The starters and examples stay on `hono ^4`.
 - **Release:** a tag release now applies the database migrations to production before it deploys the CMS Worker. The new job `migrate-production-database` runs the published image's migrator over SSH through `scripts/release/production-migrate.sh`, which dumps the database before applying anything. The Worker deploy waits for that job and does not run if it fails. Set-up: `docs/en/deployment/cloudflare.md`, section Production database migrations.
 
+### Removed
+- **`POST /api/v1/users/:id/impersonate`** and the SDK's `users.impersonate`: a mock that returned a token nothing
+  accepted (#1250).
+
 ### Fixed
 - **Backend templates and relation fields in Studio.** A template installed under a prefix or a name map now points its relation pickers and relation displays (`options.collection`, `displayOptions.collection`) at the renamed collections; before, a prefixed install offered the items of the unprefixed collection. The many-to-one picker shows the name of a saved value at once, including a value that is not on the first page of options; it showed the first characters of the id until it was opened. Item forms and list headers show a field's label when it has one. In a collection that has its own `status` field, the list names the system column `publication`, so the two are told apart. Install a template again to get the corrected picker targets: installed backends are not changed.
 - **Official backend template `wordpress-alike` 1.0.1** replaces 1.0.0 in the bundle. Its relation fields use the `relation-m2o` picker and the `relation` display; 1.0.0 declared `select-dropdown-m2o`, an interface Studio does not have, so those fields were a text box holding an id. Collections, fields, relations and the demo pack are otherwise the same. Requests that name `version: "1.0.0"` of the official template now answer not found: use `1.0.1`. A backend installed from 1.0.0 is not changed; set the interface of its relation fields in Data model, or install 1.0.1 under a prefix.
+- **SCIM writes are audited again.** Each successful SCIM write was logged with `user_id = 'scim'`, which fails the
+  foreign key to accounts, so no SCIM write was ever recorded. The actor is now in the payload (#1250).
 - **Retrieval eval runner**: with a real embedder, every query embedding was refused by the site quota (the runner has no quota accounting), so vector and hybrid strategies silently measured the lexical fallback. The runner now uses the resolved query embedder and stops on an unembedded semantic query. First real E7 tuning run recorded in ADR-016 R06.
 - **Astro starter: `css-what` raised to `^8.1.0`.** `astro` reaches `css-what@7` through `svgo`, which three
   moderate advisories cover ([GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4),

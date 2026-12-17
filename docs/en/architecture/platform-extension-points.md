@@ -1,11 +1,11 @@
 ---
-version: 13
-lastUpdated: 2026-12-17T11:25:20.913Z
+version: 14
+lastUpdated: 2026-12-17T11:47:12.978Z
 sourceLang: en
-contentHash: e80c8bdba64a0ec4
-codeVerified: 2026-12-17T11:25:20.913Z
-codeVerifiedHash: e80c8bdba64a0ec4
-codeVerifiedClaims: 128
+contentHash: 1edbd2e37a50b2c4
+codeVerified: 2026-12-17T11:47:12.978Z
+codeVerifiedHash: 1edbd2e37a50b2c4
+codeVerifiedClaims: 172
 ---
 
 # Platform extension points
@@ -842,7 +842,9 @@ session usable for the next attempt. A refresh runs `beforeTokenIssue` only, not
 Claims must be plain JSON and at most 2,048 bytes serialized. The names in
 `RESERVED_TOKEN_CLAIMS` — the registered JWT claims, every claim the CMS signs
 itself, and every claim a guard reads as proof of a factor or an identity — are
-dropped and logged; they can never be overwritten. The realtime `channels` claim
+dropped and logged; they can never be overwritten. `act` and `may_act` (RFC
+8693 impersonation) are reserved too: a hook is not told which session it
+renews, so an `act` added at sign-in would be lost on `/auth/refresh`. The realtime `channels` claim
 is not reserved: a hook that sets it decides which channels a frontend user may
 join.
 
@@ -1160,8 +1162,9 @@ end users of sites without a pool).
 | `users.provision(input)` | Creates an `active` account in the site's pool, with or without a password, a role and metadata | Audit `user_registered`; event `user.created` |
 | `users.get(userId)` | The account, or `null` | — |
 | `users.findByEmail(email)` | Lookup in the site's pool under the instance email identity mode | — |
-| `users.disable(userId)` | `active` → `suspended`, and ends every session | Audit `user_status_changed`; event `session.revoked` (`access_lost`) |
-| `users.enable(userId)` | `suspended` → `active` | Audit `user_status_changed` |
+| `users.disable(userId, { source? })` | `active` → `suspended`, records who suspended it (`source`, default `admin`), and ends every session | Audit `user_status_changed` (`source`); event `session.revoked` (`access_lost`) |
+| `users.enable(userId, { source })` | `suspended` → `active`, lifting the suspension `source` made | Audit `user_status_changed` (`source`) |
+| `users.changeRole(userId, roleId)` | Moves the account's membership of the site to another role without Studio access, and ends its access tokens | Audit `user_role_changed` (`previous`, `current`) |
 | `users.revokeSessions(userId)` | Ends every session | Audit `sessions_revoked`; event `session.revoked` (`sign_out`) |
 | `users.delete(userId)` | The self-service account deletion, on the owner's behalf | Audit `account_deleted`; event `session.revoked` (`access_lost`) |
 | `users.hardDelete(userId)` | Removes the account row, after the same cleanup as `delete` | Audit `account_deleted` (`hard: true`); event `session.revoked` (`access_lost`) unless already deleted |
@@ -1178,7 +1181,9 @@ behaviour and no user store:
 - `pools.detach` is refused with `POOL_IN_USE` while the site has members in the
   pool. To lock out a pool's end users, disable them.
 - `users.provision` checks the password against the instance policy tightened by
-  the pool's, and refuses a role with Studio access (`ROLE_NOT_ALLOWED`). Without
+  the pool's, and refuses a role with Studio access or with the admin bypass
+  (`admin_access`), on the role or on a policy attached to it
+  (`ROLE_NOT_ALLOWED`). Without
   `roleId` the account gets the site's Subscriber role. It does not run the
   `beforeSignUp` hook, like invites and SCIM. A passwordless account signs in
   with the frontend methods the site enables (email code, magic link, social).
@@ -1226,6 +1231,31 @@ behaviour and no user store:
 - `users.enable` does not turn an `invited` account into an `active` one: that
   would skip email verification (`INVALID_STATE`). `deleted` is terminal
   (`ACCOUNT_DELETED`).
+- A suspension records its source in `users.suspended_by` (`SUSPENSION_SOURCES`:
+  `admin`, `directory_sync`, `anomaly`), and only that source lifts it:
+  `users.enable` with another source is refused with
+  `SUSPENSION_SOURCE_MISMATCH` (409, `details.suspendedBy`) and nothing
+  changes, so a directory sync re-activating a user cannot lift an
+  administrator's ban, and an administrator cannot lift a sync's. The write
+  re-checks the source it read. `users.disable` of an account that is already
+  suspended keeps the first source. The admin route `PATCH /api/v1/users/:id`
+  records `admin` and lifts only an `admin` suspension (same code); its status
+  write compare-and-sets the status and source it read, like the service. A
+  suspended account without a recorded source (from before migration 0081, or
+  the previous app version during a rollout) reads as `admin`. SCIM
+  deactivation (`active: false`, `DELETE`) suspends as `directory_sync`, and
+  `active: true` lifts only a `directory_sync` suspension: any other is left in
+  place, the resource is answered with `active: false`, and the refusal is
+  audited (`scim.user.reactivation_refused`). A
+  trigger keeps `suspended_by` NULL on every account that is not suspended, so
+  a writer that lifts a suspension without naming the column leaves no stale
+  source behind. The `updateUser` AI skill follows the admin route's rules.
+- `users.changeRole` takes a role of the site without Studio access or admin
+  bypass, as `users.provision` does (`ROLE_NOT_ALLOWED` otherwise). Only this site's
+  membership changes. It bumps the token generation, so an access token that
+  names the old role is refused on its next request; refresh tokens stay, and
+  `/auth/refresh` resolves the role again when it renews. The role the account
+  already has changes nothing. A deleted account is `ACCOUNT_DELETED`.
 - Audit entries carry `via: 'identity-service'`. The actor is the signed-in
   principal of the request, or `identityService(c, { actorEmail })`.
 
@@ -1240,13 +1270,29 @@ pool conflicts, `dimension` and `limit` for `LIMIT_EXCEEDED`, `rules` for
 
 An account is returned without its password hash or any credential:
 `id`, `poolId`, `externalId`, `email`, `firstName`, `lastName`, `status`,
-`hasPassword`, `roleId`, `createdAt`, `updatedAt`.
+`suspendedBy`, `emailVerified`, `emailVerifiedAt`, `hasPassword`, `roleId`,
+`createdAt`, `updatedAt`.
+
+`emailVerified` is true once the account proved it receives mail at `email`
+(`users.email_verified_at`, the last proof): the verification link, an
+accepted invite, a completed password reset, an emailed sign-in code or link,
+an emailed second-factor code, a Member Portal sign-in link, or a social login
+whose provider asserts the account's own address. It is what an OIDC provider built on the service can
+emit as `email_verified`. A provisioned account, and every account from before
+migration 0081, reads `false` until it proves the address; a database trigger
+clears the proof whenever the address changes. Sign-in to an account that
+registered and has not opened its verification link is refused with
+`ACCOUNT_NOT_VERIFIED` (403, only after the right password), not the
+`ACCOUNT_DISABLED` of a suspended account.
 
 ### Versioning
 
 `IDENTITY_SERVICE_VERSION` (also `service.version`) names the version of this
-surface; it is `2` (`2` added `users.setInitialPassword`, `externalId` and the
-codes `PASSWORD_ALREADY_SET` and `EXTERNAL_ID_TAKEN`). A change to a name or a signature bumps it; adding an
+surface; it is `3` (`2` added `users.setInitialPassword`, `externalId` and the
+codes `PASSWORD_ALREADY_SET` and `EXTERNAL_ID_TAKEN`; `3` added the suspension
+source on `users.disable` and `users.enable` — `enable` now requires it —,
+`users.changeRole`, `suspendedBy`, `emailVerified` and `emailVerifiedAt` on the
+account, `SUSPENSION_SOURCES` and the code `SUSPENSION_SOURCE_MISMATCH`). A change to a name or a signature bumps it; adding an
 optional input field does not. `apps/cms/src/__tests__/platform-seams.wiring.test.ts`
 pins the exported names, the operations and the version, so such a change cannot
 land without the bump. A host built against one version should check it at boot.
@@ -1303,6 +1349,43 @@ on Workers and Node (Web Crypto only). Code:
 `apps/cms/src/modules/login-guard/forwarded-ip.ts`, mounted in
 `apps/cms/src/index.ts` before CORS and the audit context, so before anything
 reads the client IP.
+
+### Acting as a user (impersonation)
+
+Core mints no impersonation token. A host that lets support staff act as an end
+user mints one itself, through a trusted external issuer, with
+an RFC 8693 `act` claim naming the real actor. Such a token works like the
+account's own, except that the self-service routes that change what only the
+owner may change answer `403 IMPERSONATION_FORBIDDEN`, with the refused
+`action`, before their handler runs:
+
+| `action` | Routes (under `/api/v1`) |
+|---|---|
+| `password` | `POST /me/change-password` |
+| `mfa` | `POST /me/tfa/setup`, `/me/tfa/confirm`, `/me/tfa/recovery-codes`; `DELETE /me/tfa`; `POST /me/passkeys/registration-options`, `/me/passkeys`, `/me/passkeys/recovery-codes`; `PATCH`/`DELETE /me/passkeys/:id` |
+| `linked_identities` | `POST /me/identities/complete`, `/me/identities/:provider/link`; `DELETE /me/identities/:id` |
+| `sessions` | `DELETE /me/sessions`, `/me/sessions/:id` |
+| `consents` | `PUT /me/consents/:type`, `PUT /me/restriction` |
+| `account_deletion` | `POST /me/delete`, `/me/delete/passkey-options`; `DELETE /portal/me` (leave the Member Portal) |
+| `data_export` | `GET /me/data-export`, `GET /me/security-history/export` |
+| `api_keys` | `POST /api-keys`, `POST /api-keys/:id/rotate` (a new key secret outlives the impersonation) |
+
+Any `act` value other than `null` counts. Reads, preferences and sign-out stay
+available. Core has no self-service email change today; a route added for it
+belongs in the list. Code: `apps/cms/src/middleware/impersonation-guard.ts`,
+mounted in `apps/cms/src/index.ts` after the auth chain and before the `/me`
+routers. The mock `POST /api/v1/users/:id/impersonate`, which returned a token
+nothing accepted, is removed, and with it the SDK's `users.impersonate`.
+
+### Access-token lifetime
+
+An access token never outlives its session: every route that signs one (sign-in
+by any method, `/auth/refresh`, the step-up after enrolling a first factor)
+caps its lifetime at the expiry of the refresh token it is minted with, so a
+token whose session has ended is not valid for the rest of its configured
+lifetime. The configured TTL (`STUDIO_SESSION_TTL`, `FRONTEND_SESSION_TTL`, a
+pool's `accessTtlSeconds`) applies whenever the session outlasts it. Code:
+`capTtlAtSessionExpiry` in `apps/cms/src/services/auth/token-audience.ts`.
 
 ## Multi-tenancy
 

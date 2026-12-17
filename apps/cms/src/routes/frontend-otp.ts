@@ -27,6 +27,7 @@ import { Hono, type Context } from 'hono';
 import { eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import { users } from '@lumibase/database';
+import { markEmailVerified } from '../services/auth/email-verified';
 import {
   EmailOtpSendSchema,
   EmailOtpVerifySchema,
@@ -235,6 +236,8 @@ frontendOtpAuthRouter.post('/verify-email-otp', async (c) => {
     tfaVerified: true,
     amr: ['pwd', 'otp'],
     onAuthorized: async () => {
+      // The emailed second-factor code came to the mailbox (#1250, item 4).
+      await markEmailVerified(db, user.id, user.email);
       await recordLoginSuccess(db, {
         userId: user.id,
         email: user.email.toLowerCase(),
@@ -357,6 +360,8 @@ async function passwordlessSession(
     tokenRoles: roles,
     amr: [kind === 'email_otp' ? 'email_otp' : 'email_link'],
     onAuthorized: async () => {
+      // The code or link came to the mailbox (#1250, item 4).
+      await markEmailVerified(db, user.id, user.email);
       await recordLoginSuccess(db, {
         userId: user.id,
         email: user.email.toLowerCase(),

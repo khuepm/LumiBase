@@ -4,6 +4,7 @@ import {
   DEFAULT_SESSION_TTL,
   TOKEN_AUDIENCE,
   audienceValues,
+  capTtlAtSessionExpiry,
   isFrontendAudience,
   refreshTtlFor,
   sessionTtlFor,
@@ -101,5 +102,21 @@ describe('ttlToSeconds', () => {
   it('returns 0 for an unparseable value', () => {
     expect(ttlToSeconds('abc')).toBe(0);
     expect(ttlToSeconds('')).toBe(0);
+  });
+});
+
+describe('capTtlAtSessionExpiry (#1250, item 25)', () => {
+  const now = Date.UTC(2026, 11, 17);
+  it('keeps the TTL when the session outlasts it', () => {
+    expect(capTtlAtSessionExpiry('15m', new Date(now + 3600_000), now)).toBe('15m');
+    expect(capTtlAtSessionExpiry('15m', new Date(now + 900_000), now)).toBe('15m');
+  });
+  it('shortens it to what is left of the session', () => {
+    expect(capTtlAtSessionExpiry('30d', new Date(now + 60_000), now)).toBe('60s');
+    expect(capTtlAtSessionExpiry('12h', new Date(now + 90_500), now)).toBe('90s');
+  });
+  it('never signs a token without a lifetime, even for a session at its very end', () => {
+    expect(capTtlAtSessionExpiry('15m', new Date(now + 200), now)).toBe('1s');
+    expect(capTtlAtSessionExpiry('15m', new Date(now - 5_000), now)).toBe('1s');
   });
 });
