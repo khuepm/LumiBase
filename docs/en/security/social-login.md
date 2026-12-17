@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 6
-lastUpdated: 2026-12-04T06:40:08.535Z
-contentHash: 59fe955cdf93aca1
-codeVerified: 2026-12-04T06:40:08.535Z
-codeVerifiedHash: 59fe955cdf93aca1
+version: 7
+lastUpdated: 2026-12-17T11:52:29.324Z
+contentHash: d4c814a0d05f2bdb
+codeVerified: 2026-12-17T11:52:29.324Z
+codeVerifiedHash: d4c814a0d05f2bdb
 codeVerifiedClaims: 44
 ---
 
@@ -82,6 +82,7 @@ account. On `exchange`:
 | Situation | Result |
 |---|---|
 | The provider identity is already linked | Sign in that account (it must be `active`). |
+| Same, but the account has Studio access on **this** site (or is the bootstrap admin) | `403 SOCIAL_SIGN_IN_NOT_ALLOWED` — a staff account signs in at `/auth/login`, where its second factor is challenged. Its linked identity still signs it in on sites where it is a member only. |
 | New identity, **no** account with this email | Create an `active` account with the site's `subscriber` role, link the identity. Requires a provider-verified email. |
 | New identity, an account with this email exists, the provider verified the email, the account verified its own address, and the account is a member-only account | Link automatically, then sign in. |
 | Same, but the provider did not verify the email | `403 SOCIAL_EMAIL_UNVERIFIED` |

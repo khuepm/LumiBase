@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 6
-lastUpdated: 2026-12-04T06:40:08.535Z
+version: 7
+lastUpdated: 2026-12-17T11:52:29.324Z
 translatedFrom: en
-sourceHash: 59fe955cdf93aca1
+sourceHash: d4c814a0d05f2bdb
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T06:40:08.535Z
-codeVerifiedHash: 59fe955cdf93aca1
+codeVerified: 2026-12-17T11:52:29.324Z
+codeVerifiedHash: d4c814a0d05f2bdb
 codeVerifiedClaims: 44
 ---
 
@@ -86,6 +86,7 @@ LumiBase. Khi `exchange`:
 | Tình huống | Kết quả |
 |---|---|
 | Danh tính provider đã được liên kết | Đăng nhập vào tài khoản đó (phải ở trạng thái `active`). |
+| Như trên, nhưng tài khoản có quyền vào Studio ở **site này** (hoặc là bootstrap admin) | `403 SOCIAL_SIGN_IN_NOT_ALLOWED` — tài khoản staff đăng nhập qua `/auth/login`, nơi yếu tố thứ hai của nó được yêu cầu. Danh tính đã liên kết vẫn đăng nhập được ở những site mà tài khoản chỉ là thành viên. |
 | Danh tính mới, **chưa** có tài khoản với email này | Tạo tài khoản `active` với vai trò `subscriber` của site, liên kết danh tính. Cần email đã được provider xác minh. |
 | Danh tính mới, đã có tài khoản với email này, provider đã xác minh email, tài khoản đã tự xác minh địa chỉ, và tài khoản chỉ là thành viên | Tự động liên kết, rồi đăng nhập. |
 | Như trên, nhưng provider chưa xác minh email | `403 SOCIAL_EMAIL_UNVERIFIED` |
