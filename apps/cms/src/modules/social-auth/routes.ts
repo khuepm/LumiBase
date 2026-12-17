@@ -41,6 +41,7 @@ import { emitAuthEvent } from '../../services/auth/auth-events';
 import { checkSignUp, hookRefusalResponse, SignUpRefusedError } from '../../services/auth/auth-hooks';
 import { completePasswordLoginSession } from '../../services/auth/login-session';
 import { TOKEN_AUDIENCE } from '../../services/auth/token-audience';
+import { resolveTokenRealm } from '../../services/auth/token-realm';
 import { accountPoolId, resolveRealmPool } from '../../services/auth/identity-pool';
 import { eq } from 'drizzle-orm';
 import { users } from '@lumibase/database';
@@ -338,6 +339,20 @@ socialAuthRouter.post('/exchange', async (c) => {
         if (refusal) throw new SignUpRefusedError(refusal);
       },
     });
+    // A staff account of this site signs in through `/auth/login`, where its
+    // second factor is challenged, never around it with a provider account
+    // alone. The session below is `frontend`, but it would carry the staff
+    // role into the content API, and `/auth/refresh` used to renew it into the
+    // Studio realm without a factor. Same rule as the
+    // passwordless sign-in (`passwordlessEligibility`).
+    const realm = await resolveTokenRealm(c, outcome.user, c.get('siteId'));
+    if (realm?.audience === TOKEN_AUDIENCE.studio) {
+      throw new SocialAuthError(
+        'SOCIAL_SIGN_IN_NOT_ALLOWED',
+        403,
+        'This account signs in through the Studio with its password and second factor.',
+      );
+    }
     await noteRequestMembers(c, [outcome.user.id]);
     const event =
       outcome.via === 'created' ? 'social_account_created' : outcome.via === 'linked' ? 'social_identity_linked' : 'social_login';

@@ -2345,6 +2345,22 @@ authRouter.post('/refresh', async (c) => {
       403,
     );
   }
+  // A renewal may narrow the realm (a role demoted out of Studio renews as
+  // `frontend`), never widen it. A `frontend` family was opened by a sign-in
+  // that challenges no staff factor (social, email code, magic link, site
+  // passkey); renewing it as `studio` handed Studio access, and the staff
+  // role, to a session that never proved the account's second factor. A
+  // member promoted since signing in ends this session and signs in again at
+  // `/auth/login`, where that factor is challenged.
+  if (realm.audience === TOKEN_AUDIENCE.studio && outcome.audience !== TOKEN_AUDIENCE.studio) {
+    await revokeRefreshToken(db, outcome.token, siteId);
+    emitAuthEvent(c, { type: 'session.revoked', userId: outcome.userId, scope: 'one', reason: 'access_lost' });
+    clearRefreshCookie(c);
+    return c.json(
+      { errors: [{ code: 'SIGN_IN_REQUIRED', message: 'This account now signs in through the Studio. Sign in again.' }] },
+      401,
+    );
+  }
   const { roles: tokenRoles, audience } = realm;
 
   const token = await sessionSigner.sign(
