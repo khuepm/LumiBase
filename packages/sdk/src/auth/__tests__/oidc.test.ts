@@ -464,15 +464,39 @@ describe("OIDC: refresh", () => {
     vi.useFakeTimers({ now: 1_800_000_000_000, toFake: ["setTimeout", "clearTimeout", "Date"] });
     let lag = 0;
     const idp = await fakeIdp({ now: () => Date.now() });
-    const oidc = client(idp, { autoRefresh: true, now: () => Date.now() - lag });
+    // Each fake-clock step waits for the work it started, not for a fixed
+    // number of real turns: under CPU load WebCrypto can need many turns, and
+    // a refresh still in flight when the clock jumps again misses its window.
+    let inflight = 0;
+    let awaitingState = false;
+    const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
+      inflight += 1;
+      if (String(input instanceof Request ? input.url : input).endsWith("/token")) awaitingState = true;
+      try {
+        return await idp.fetcher(input, init);
+      } finally {
+        inflight -= 1;
+      }
+    }) as typeof fetch;
+    const oidc = client(idp, { autoRefresh: true, now: () => Date.now() - lag, fetcher });
+    const unsubscribe = oidc.subscribe(() => {
+      awaitingState = false;
+    });
+    const settle = async () => {
+      for (let i = 0; i < 20_000 && (i < 5 || inflight > 0 || awaitingState); i++) {
+        await new Promise((r) => setImmediate(r));
+      }
+    };
     await oidc.signIn();
+    await settle();
     lag = 10_000;
     for (let i = 0; i < 480; i++) {
       await vi.advanceTimersByTimeAsync(5_000);
-      for (let j = 0; j < 5; j++) await new Promise((r) => setImmediate(r));
+      await settle();
     }
     expect(idp.stats.refreshes).toBeGreaterThanOrEqual(2);
     expect(idp.stats.reuseDetected).toBe(0);
+    unsubscribe();
     oidc.close();
   });
 
