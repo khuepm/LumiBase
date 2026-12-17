@@ -275,7 +275,7 @@ describe('refresh grace window', () => {
     expect(out.ok && out.token).not.toBe(await deriveSuccessorSecret(KEY, RAW));
 
     const { retired, successor } = await scenario({ retired: { audience: 'studio' }, successor: { audience: 'studio' } });
-    const again = sequencedDb({ selects: [[retired], [successor]], updates: [[{ id: 'r1' }]] });
+    const again = sequencedDb({ selects: [[retired], [successor], [{ ageMs: 2_000 }]], updates: [[{ id: 'r1' }]] });
     expect(await rotateRefreshToken(again.db, perRealm, undefined)).toMatchObject({ ok: false, reason: 'reuse' });
   });
 
@@ -290,7 +290,7 @@ describe('refresh grace window', () => {
 
   it('hands the same successor back once, inside the window, to the same client', async () => {
     const { derived, retired, successor } = await scenario();
-    const { db, calls } = sequencedDb({ selects: [[retired], [successor]], updates: [[{ id: 'r1' }]] });
+    const { db, calls } = sequencedDb({ selects: [[retired], [successor], [{ ageMs: 2_000 }]], updates: [[{ id: 'r1' }]] });
     const out = await rotateRefreshToken(db, args, undefined);
     expect(out).toMatchObject({ ok: true, grace: true, token: derived, familyId: 'fam1', userId: 'u1', audience: 'frontend' });
     // Only the one-shot marker is written: no family revoke, no new row.
@@ -303,7 +303,7 @@ describe('refresh grace window', () => {
     const liveAtSelect = { ...retired, revokedAt: null, replacedBy: null };
     const { db, calls } = sequencedDb({
       // Looked live, then re-read after the winner committed.
-      selects: [[liveAtSelect], [retired], [successor]],
+      selects: [[liveAtSelect], [retired], [successor], [{ ageMs: 2_000 }]],
       updates: [[], [{ id: 'r1' }]],
     });
     const out = await rotateRefreshToken(db, args, undefined);
@@ -313,16 +313,17 @@ describe('refresh grace window', () => {
 
   const reuseCases: Array<[string, () => Promise<{ selects: unknown[][]; args?: Record<string, unknown> }>]> = [
     ['after the window', async () => {
-      const { retired, successor } = await scenario({ retired: { revokedAt: new Date(Date.now() - 11_000) } });
-      return { selects: [[retired], [successor]] };
+      // The age comes from the database clock, not from `revokedAt` here.
+      const { retired, successor } = await scenario();
+      return { selects: [[retired], [successor], [{ ageMs: 10_001 }]] };
     }],
     ['when the grace was already used (once per rotation)', async () => {
       const { retired, successor } = await scenario({ retired: { graceUsedAt: new Date() } });
-      return { selects: [[retired], [successor]] };
+      return { selects: [[retired], [successor], [{ ageMs: 2_000 }]] };
     }],
     ['from a different client', async () => {
       const { retired, successor } = await scenario({ successor: { lastUserAgent: 'curl/8' } });
-      return { selects: [[retired], [successor]] };
+      return { selects: [[retired], [successor], [{ ageMs: 2_000 }]] };
     }],
     ['for a successor in another family', async () => {
       // The family is part of the successor lookup, so another family's row
@@ -332,7 +333,7 @@ describe('refresh grace window', () => {
     }],
     ['once the successor was itself used or revoked', async () => {
       const { retired, successor } = await scenario({ successor: { revokedAt: new Date() } });
-      return { selects: [[retired], [successor]] };
+      return { selects: [[retired], [successor], [{ ageMs: 2_000 }]] };
     }],
     ['for a token revoked by sign-out (no successor)', async () => {
       const { retired } = await scenario({ retired: { replacedBy: null } });
@@ -340,15 +341,15 @@ describe('refresh grace window', () => {
     }],
     ['for a successor not derived from this token (step-up, random secret)', async () => {
       const { retired, successor } = await scenario({ successor: { tokenHash: await hashRefreshToken('random') } });
-      return { selects: [[retired], [successor]] };
+      return { selects: [[retired], [successor], [{ ageMs: 2_000 }]] };
     }],
     ['when the window is off', async () => {
       const { retired, successor } = await scenario();
-      return { selects: [[retired], [successor]], args: { graceSeconds: 0 } };
+      return { selects: [[retired], [successor], [{ ageMs: 2_000 }]], args: { graceSeconds: 0 } };
     }],
     ['without a server key', async () => {
       const { retired, successor } = await scenario();
-      return { selects: [[retired], [successor]], args: { graceKey: undefined } };
+      return { selects: [[retired], [successor], [{ ageMs: 2_000 }]], args: { graceKey: undefined } };
     }],
   ];
 
@@ -365,7 +366,7 @@ describe('refresh grace window', () => {
 
   it('is reuse when the one-shot marker was claimed by a concurrent caller', async () => {
     const { retired, successor } = await scenario();
-    const { db, calls } = sequencedDb({ selects: [[retired], [successor]], updates: [[]] });
+    const { db, calls } = sequencedDb({ selects: [[retired], [successor], [{ ageMs: 2_000 }]], updates: [[]] });
     const out = await rotateRefreshToken(db, args, undefined);
     expect(out).toEqual({ ok: false, reason: 'reuse', userId: 'u1' });
     expect(calls.updates.at(-1)).toHaveProperty('revokedAt');

@@ -1,13 +1,13 @@
 ---
-version: 42
-lastUpdated: 2026-12-17T06:07:55.294Z
+version: 43
+lastUpdated: 2026-12-17T06:09:52.325Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 1325ff03f3d3ac99
+sourceHash: 6e0f51a73a5488b5
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T06:07:55.294Z
-codeVerifiedHash: 1325ff03f3d3ac99
+codeVerified: 2026-12-17T06:09:52.325Z
+codeVerifiedHash: 6e0f51a73a5488b5
 codeVerifiedClaims: 218
 ---
 
@@ -551,7 +551,9 @@ Mô hình bảo mật (`services/auth/refresh-token.ts`, bảng
   revoke, request mang cùng `User-Agent` mà kế nhiệm được phát cho, và ân hạn
   chưa được dùng — nó chỉ được cấp **một lần cho mỗi lần xoay** (cột
   `grace_used_at`, migration `0081`). Mọi trường hợp khác là dùng lại, y như
-  trước. Một lần đăng xuất hay revoke đang diễn ra luôn thắng: dòng kế nhiệm
+  trước. Cửa sổ được đo bằng đồng hồ của database, nên lệch giờ giữa các
+  instance ứng dụng không làm xê dịch nó. Một lần đăng xuất hay revoke đang
+  diễn ra luôn thắng: dòng kế nhiệm
   bị khoá trước khi trả lời, nên không bao giờ trả ra một kế nhiệm đã bị
   revoke. Realm `studio` (nhân viên) giữ phát hiện dùng lại nghiêm ngặt trừ
   khi bật `STUDIO_REFRESH_REUSE_GRACE_SECONDS`. Secret của kế nhiệm được dẫn

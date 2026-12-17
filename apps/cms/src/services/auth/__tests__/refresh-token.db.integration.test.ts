@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { refreshTokens, sites, users, type Database } from '@lumibase/database';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
@@ -208,6 +208,35 @@ describe.skipIf(!hasDbIntegrationUrl)('Refresh-token flow — DB integration', (
       const sub = await issueRefreshToken(db, { siteId: SITE, userId: USER, audience: 'frontend', userAgent: UA }, undefined);
       const r1 = await grace(sub.token, perRealm);
       expect(await grace(sub.token, perRealm)).toMatchObject({ ok: true, grace: true, token: (r1 as { token: string }).token });
+    });
+
+    it('measures the window with the database clock, not the app instance clock', async () => {
+      const first = await issueRefreshToken(db, { siteId: SITE, userId: USER, audience: 'frontend', userAgent: UA }, undefined);
+      const r1 = await grace(first.token);
+      expect(r1.ok).toBe(true);
+
+      // The instance answering the second request runs 30 s ahead (skew
+      // between serverless instances). By the database the rotation is fresh.
+      const realNow = Date.now.bind(Date);
+      const skew = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 30_000);
+      try {
+        expect(await grace(first.token)).toMatchObject({ ok: true, grace: true, token: (r1 as { token: string }).token });
+      } finally {
+        skew.mockRestore();
+      }
+
+      // And an instance running behind cannot stretch an expired window.
+      const second = await issueRefreshToken(db, { siteId: SITE, userId: USER, audience: 'frontend', userAgent: UA }, undefined);
+      expect((await grace(second.token)).ok).toBe(true);
+      await db.execute(
+        sql`UPDATE lumibase_refresh_tokens SET revoked_at = revoked_at - interval '11 seconds' WHERE family_id = ${second.familyId} AND replaced_by IS NOT NULL`,
+      );
+      const behind = vi.spyOn(Date, 'now').mockImplementation(() => realNow() - 30_000);
+      try {
+        expect(await grace(second.token)).toEqual({ ok: false, reason: 'reuse', userId: USER });
+      } finally {
+        behind.mockRestore();
+      }
     });
 
     it('never hands out a successor that a concurrent sign-out is revoking', async () => {

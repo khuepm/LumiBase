@@ -1,10 +1,10 @@
 ---
-version: 42
-lastUpdated: 2026-12-17T06:07:55.294Z
+version: 43
+lastUpdated: 2026-12-17T06:09:52.325Z
 sourceLang: en
-contentHash: 1325ff03f3d3ac99
-codeVerified: 2026-12-17T06:07:55.294Z
-codeVerifiedHash: 1325ff03f3d3ac99
+contentHash: 6e0f51a73a5488b5
+codeVerified: 2026-12-17T06:09:52.325Z
+codeVerifiedHash: 6e0f51a73a5488b5
 codeVerifiedClaims: 218
 ---
 
@@ -542,7 +542,9 @@ Security model (`services/auth/refresh-token.ts`, table `lumibase_refresh_tokens
   has not been used or revoked, the request carries the same `User-Agent` the
   successor was issued to, and the grace was not used yet — it is granted
   **once per rotation** (column `grace_used_at`, migration `0081`). Anything
-  else is reuse, exactly as before. A sign-out or revoke that is still in
+  else is reuse, exactly as before. The window is measured with the
+  database clock, so clock skew between app instances does not move it. A
+  sign-out or revoke that is still in
   progress wins: the successor row is locked before the answer, so a
   revoked successor is never handed out. The `studio` (staff) realm keeps
   strict reuse detection unless `STUDIO_REFRESH_REUSE_GRACE_SECONDS` opts in.

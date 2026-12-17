@@ -26,7 +26,7 @@
  */
 
 import { refreshTokens, type Database } from '@lumibase/database';
-import { and, eq, gt, inArray, isNull, lt, min, ne, or } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, lt, min, ne, or, sql } from 'drizzle-orm';
 import { TOKEN_AUDIENCE, refreshTtlFor, ttlToSeconds } from './token-audience';
 import { siteScopeWhere, type SiteScope } from '../../platform/site-scope';
 
@@ -327,7 +327,6 @@ export async function rotateRefreshToken(
   async function graceAnswer(tx: Database, row: TokenRow): Promise<RefreshOutcome | null> {
     const graceMs = graceMsFor(row.audience);
     if (!graceMs || !args.graceKey || !row.replacedBy || !row.revokedAt || row.graceUsedAt) return null;
-    if (Date.now() - row.revokedAt.getTime() > graceMs) return null;
     const [successor] = await tx
       .select()
       .from(refreshTokens)
@@ -344,6 +343,20 @@ export async function rotateRefreshToken(
       // right now is never handed out (and signed into an access token).
       .for('update');
     if (!successor || successor.revokedAt || successor.expiresAt.getTime() <= Date.now()) return null;
+    // The window is measured with the database clock, on both ends: the
+    // rotation stamped `revoked_at` with it (see the claim below), and the age
+    // is read here, after the lock above was granted. App instances (several
+    // serverless isolates, several Node replicas) may disagree on the time;
+    // the database is the one clock they share. `clock_timestamp()`, not
+    // `now()`: `now()` is the transaction's start, which falls before a wait
+    // for the lock and would stretch the window by that wait.
+    const [aged] = await tx
+      .select({ ageMs: sql<number>`extract(epoch from ((clock_timestamp() at time zone 'UTC') - ${refreshTokens.revokedAt})) * 1000` })
+      .from(refreshTokens)
+      .where(eq(refreshTokens.id, row.id))
+      .limit(1);
+    const ageMs = Number(aged?.ageMs);
+    if (!aged || !Number.isFinite(ageMs) || ageMs > graceMs) return null;
     if ((successor.lastUserAgent ?? null) !== (args.userAgent ?? null)) return null;
     const token = await deriveSuccessorSecret(args.graceKey, args.rawToken);
     if ((await hashRefreshToken(token)) !== successor.tokenHash) return null;
@@ -402,7 +415,9 @@ export async function rotateRefreshToken(
     // and report reuse instead of minting a second live successor.
     const claimed = await tx
       .update(refreshTokens)
-      .set({ revokedAt: new Date() })
+      // Database clock (UTC wall time, like every `timestamp` column here):
+      // the grace window is measured against it.
+      .set({ revokedAt: sql`(clock_timestamp() at time zone 'UTC')` })
       .where(and(eq(refreshTokens.id, row.id), isNull(refreshTokens.revokedAt)))
       .returning({ id: refreshTokens.id });
 
