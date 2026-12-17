@@ -6,7 +6,7 @@
  * account that carries an RFC 8693 `act` claim naming the real actor. Such a
  * token may read and use the account, but never change what only its owner may
  * change: the password, second factors, linked identities, sessions, consents,
- * the account's existence and a copy of its data. Those routes answer
+ * the account's existence, a copy of its data and new API key secrets. Those routes answer
  * `403 IMPERSONATION_FORBIDDEN` (with the `action` refused) before their
  * handler runs.
  *
@@ -31,7 +31,8 @@ export type ImpersonationRefusedAction =
   | 'sessions'
   | 'consents'
   | 'account_deletion'
-  | 'data_export';
+  | 'data_export'
+  | 'api_keys';
 
 export interface ImpersonationRefusedRoute {
   readonly method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -71,6 +72,11 @@ export const IMPERSONATION_REFUSED_ROUTES: readonly ImpersonationRefusedRoute[] 
 
   { method: 'GET', path: '/me/data-export', action: 'data_export' },
   { method: 'GET', path: '/me/security-history/export', action: 'data_export' },
+
+  // A new or rotated API key is a credential without `act` that outlives the
+  // impersonation (relevant when the account is a site administrator).
+  { method: 'POST', path: '/api-keys', action: 'api_keys' },
+  { method: 'POST', path: '/api-keys/:id/rotate', action: 'api_keys' },
 ];
 
 /** True when the principal's token carries an `act` claim (RFC 8693 §4.1). */

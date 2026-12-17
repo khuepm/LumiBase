@@ -1,11 +1,11 @@
 ---
-version: 19
-lastUpdated: 2026-12-17T06:42:33.453Z
+version: 20
+lastUpdated: 2026-12-17T06:43:24.898Z
 sourceLang: en
-contentHash: f9f0b97b02dde31d
-codeVerified: 2026-12-17T06:42:33.453Z
-codeVerifiedHash: f9f0b97b02dde31d
-codeVerifiedClaims: 134
+contentHash: 5f8d49cc812e69a5
+codeVerified: 2026-12-17T06:43:24.898Z
+codeVerifiedHash: 5f8d49cc812e69a5
+codeVerifiedClaims: 138
 ---
 
 # Platform extension points
@@ -1000,6 +1000,7 @@ owner may change answer `403 IMPERSONATION_FORBIDDEN`, with the refused
 | `consents` | `PUT /me/consents/:type`, `PUT /me/restriction` |
 | `account_deletion` | `POST /me/delete`, `/me/delete/passkey-options`; `DELETE /portal/me` (leave the Member Portal) |
 | `data_export` | `GET /me/data-export`, `GET /me/security-history/export` |
+| `api_keys` | `POST /api-keys`, `POST /api-keys/:id/rotate` (a new key secret outlives the impersonation) |
 
 Any `act` value other than `null` counts. Reads, preferences and sign-out stay
 available. Core has no self-service email change today; a route added for it

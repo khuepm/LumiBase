@@ -1,14 +1,14 @@
 ---
-version: 19
-lastUpdated: 2026-12-17T06:42:33.453Z
+version: 20
+lastUpdated: 2026-12-17T06:43:24.898Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f9f0b97b02dde31d
+sourceHash: 5f8d49cc812e69a5
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T06:42:33.453Z
-codeVerifiedHash: f9f0b97b02dde31d
-codeVerifiedClaims: 134
+codeVerified: 2026-12-17T06:43:24.898Z
+codeVerifiedHash: 5f8d49cc812e69a5
+codeVerifiedClaims: 138
 ---
 
 # Điểm mở rộng nền tảng
@@ -995,6 +995,7 @@ kèm `action` bị từ chối, trước khi handler chạy:
 | `consents` | `PUT /me/consents/:type`, `PUT /me/restriction` |
 | `account_deletion` | `POST /me/delete`, `/me/delete/passkey-options`; `DELETE /portal/me` (rời Member Portal) |
 | `data_export` | `GET /me/data-export`, `GET /me/security-history/export` |
+| `api_keys` | `POST /api-keys`, `POST /api-keys/:id/rotate` (secret của key mới tồn tại lâu hơn phiên impersonation) |
 
 Mọi giá trị `act` khác `null` đều tính. Thao tác đọc, tuỳ chọn và đăng xuất vẫn
 dùng được. Core hiện chưa có route tự đổi email; route nào thêm cho việc đó cần

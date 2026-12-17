@@ -44,7 +44,7 @@ describe('impersonation guard', () => {
   it('covers every sensitive self-service action the issue names', () => {
     const actions = new Set(IMPERSONATION_REFUSED_ROUTES.map((r) => r.action));
     expect([...actions].sort()).toEqual(
-      ['account_deletion', 'consents', 'data_export', 'linked_identities', 'mfa', 'password', 'sessions'].sort(),
+      ['account_deletion', 'api_keys', 'consents', 'data_export', 'linked_identities', 'mfa', 'password', 'sessions'].sort(),
     );
   });
 
@@ -115,6 +115,7 @@ describe('impersonation guard — wiring', () => {
       'routes/restriction.ts',
       'modules/security-history/routes.ts',
       'modules/members/portal-routes.ts',
+      'routes/api-keys.ts',
     ].map((rel) => readFileSync(resolve(__dirname, '../..', rel), 'utf8')).join('\n');
     const mounts: Record<string, string> = {
       '/me/consents': 'consentRouter',
@@ -124,6 +125,7 @@ describe('impersonation guard — wiring', () => {
       '/me/security-history': 'securityHistoryRouter',
       '/me/identities': 'socialIdentitiesRouter',
       '/portal': 'portalRouter',
+      '/api-keys': 'apiKeysRouter',
     };
     for (const route of IMPERSONATION_REFUSED_ROUTES) {
       const prefix = Object.keys(mounts).find((p) => route.path === p || route.path.startsWith(`${p}/`));
@@ -154,6 +156,7 @@ describe('impersonation guard — in front of the real routers', () => {
     const { dataExportRouter } = await import('../../routes/data-export');
     const { restrictionRouter } = await import('../../routes/restriction');
     const { portalRouter } = await import('../../modules/members/portal-routes');
+    const { apiKeysRouter } = await import('../../routes/api-keys');
 
     const api = new Hono<AppEnv>();
     api.use('*', async (c, next) => {
@@ -173,6 +176,7 @@ describe('impersonation guard — in front of the real routers', () => {
     api.route('/me/data-export', dataExportRouter);
     api.route('/me/restriction', restrictionRouter);
     api.route('/portal', portalRouter);
+    api.route('/api-keys', apiKeysRouter);
 
     for (const route of IMPERSONATION_REFUSED_ROUTES) {
       const res = await api.request(concrete(route.path), {
@@ -235,5 +239,24 @@ describe('impersonation guard — completeness', () => {
       .map((r) => `${r.method} ${r.path}`);
     const uncovered = [...new Set(sensitive)].filter((k) => !refused.has(k) && !(k in ALLOWED_TO_IMPERSONATOR));
     expect(uncovered).toEqual([]);
+  });
+});
+
+describe('impersonation guard — API keys', () => {
+  it('refuses minting or rotating an API key: a key is a credential without `act` that outlives the impersonation', async () => {
+    const { apiKeysRouter } = await import('../../routes/api-keys');
+    const api = new Hono<AppEnv>();
+    api.use('*', async (c, next) => {
+      c.set('auth', { userId: 'u1', raw: { act: { sub: 'support-agent-7' } } });
+      await next();
+    });
+    mountImpersonationGuard(api);
+    api.route('/api-keys', apiKeysRouter);
+    for (const path of ['/api-keys', '/api-keys/k1/rotate']) {
+      const res = await api.request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      expect(res.status, path).toBe(403);
+      const body = (await res.json()) as { errors: Array<{ code: string; action: string }> };
+      expect(body.errors[0]).toMatchObject({ code: IMPERSONATION_FORBIDDEN, action: 'api_keys' });
+    }
   });
 });

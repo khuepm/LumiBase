@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 92
-lastUpdated: 2026-12-17T05:21:19.742Z
+version: 93
+lastUpdated: 2026-12-17T06:43:25.264Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 864b5dd4b35d3c7b
+sourceHash: 5d6bbcdc6213abfa
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T05:21:19.742Z
-codeVerifiedHash: 864b5dd4b35d3c7b
+codeVerified: 2026-12-17T06:43:25.264Z
+codeVerifiedHash: 5d6bbcdc6213abfa
 codeVerifiedClaims: 898
 ---
 
@@ -82,7 +82,7 @@ Phản hồi lỗi:
 | `APPROVAL_ALREADY_DECIDED` | 409 | Quyết định phê duyệt trái ngược đã được commit |
 | `POOLED_ACCOUNT_STUDIO_ROLE` | 409 | Tài khoản thuộc identity pool của một site không thể giữ role có quyền Studio (#1202) |
 | `SITE_HAS_END_USERS` | 409 | Site đã có người dùng cuối ở pool mặc định nên không thể gán identity pool (`members` = số lượng) (#1202) |
-| `IMPERSONATION_FORBIDDEN` | 403 | Access token mang claim `act` (RFC 8693), và thao tác tự phục vụ (`action`: `password`, `mfa`, `linked_identities`, `sessions`, `consents`, `account_deletion`, `data_export`) chỉ chủ tài khoản được làm (#1250) |
+| `IMPERSONATION_FORBIDDEN` | 403 | Access token mang claim `act` (RFC 8693), và thao tác tự phục vụ (`action`: `password`, `mfa`, `linked_identities`, `sessions`, `consents`, `account_deletion`, `data_export`, `api_keys`) chỉ chủ tài khoản được làm (#1250) |
 | `ACCOUNT_NOT_VERIFIED` | 403 | Đăng nhập đúng mật khẩu vào tài khoản chưa xác minh địa chỉ email; tài khoản bị tạm ngưng là `ACCOUNT_DISABLED` (#1250) |
 | `SUSPENSION_SOURCE_MISMATCH` | 409 | `PATCH /users/:id` không thể kích hoạt lại tài khoản do nguồn khác (`suspendedBy`: `directory_sync`, `anomaly`) tạm ngưng (#1250) |
 

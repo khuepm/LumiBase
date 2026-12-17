@@ -1,10 +1,10 @@
 ---
-version: 93
-lastUpdated: 2026-12-17T05:21:19.742Z
+version: 94
+lastUpdated: 2026-12-17T06:43:25.264Z
 sourceLang: en
-contentHash: 864b5dd4b35d3c7b
-codeVerified: 2026-12-17T05:21:19.742Z
-codeVerifiedHash: 864b5dd4b35d3c7b
+contentHash: 5d6bbcdc6213abfa
+codeVerified: 2026-12-17T06:43:25.264Z
+codeVerifiedHash: 5d6bbcdc6213abfa
 codeVerifiedClaims: 898
 ---
 
@@ -76,7 +76,7 @@ Error response:
 | `APPROVAL_ALREADY_DECIDED` | 409 | A conflicting approval decision is already committed |
 | `POOLED_ACCOUNT_STUDIO_ROLE` | 409 | An account of a site's identity pool cannot hold a role with Studio access (#1202) |
 | `SITE_HAS_END_USERS` | 409 | The site already has default-pool end users, so it cannot be given an identity pool (`members` = count) (#1202) |
-| `IMPERSONATION_FORBIDDEN` | 403 | The access token carries an RFC 8693 `act` claim, and the self-service action (`action`: `password`, `mfa`, `linked_identities`, `sessions`, `consents`, `account_deletion`, `data_export`) is its owner's alone (#1250) |
+| `IMPERSONATION_FORBIDDEN` | 403 | The access token carries an RFC 8693 `act` claim, and the self-service action (`action`: `password`, `mfa`, `linked_identities`, `sessions`, `consents`, `account_deletion`, `data_export`, `api_keys`) is its owner's alone (#1250) |
 | `ACCOUNT_NOT_VERIFIED` | 403 | Sign-in with the right password to an account that has not verified its email address yet; a suspended account is `ACCOUNT_DISABLED` (#1250) |
 | `SUSPENSION_SOURCE_MISMATCH` | 409 | `PATCH /users/:id` cannot re-activate an account another source (`suspendedBy`: `directory_sync`, `anomaly`) suspended (#1250) |
 
