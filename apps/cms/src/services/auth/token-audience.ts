@@ -61,46 +61,127 @@ export function isFrontendAudience(aud: unknown): boolean {
 }
 
 /**
- * Per-realm session-token lifetimes. The two realms have different risk and
- * UX profiles, so they no longer share one TTL:
+ * Per-realm ACCESS-token lifetimes. The two realms have different risk and
+ * UX profiles, so they do not share one TTL:
  *
- *   - `studio` (staff/CMS) — short by default; a stolen staff token is the
- *     higher-value target, and staff re-auth within a working day is cheap.
- *   - `frontend` (subscribers) — long by default; forcing visitors to log
- *     in daily is bad UX and brings little security benefit.
+ *   - `studio` (staff/CMS) — `12h`; a stolen staff token is the higher-value
+ *     target, and staff re-auth within a working day is cheap.
+ *   - `frontend` (subscribers) — `15m`. A resource server that verifies the
+ *     token locally (JWKS) cannot see a sign-out or a revoked session until
+ *     the token expires, so this is the window a sign-out takes to reach
+ *     every API. Staying signed in is the refresh token's job (see
+ *     {@link DEFAULT_REFRESH_TTL}), not the access token's. Up to v2.5 the
+ *     default was `30d`.
  *
  * Operators override via `STUDIO_SESSION_TTL` / `FRONTEND_SESSION_TTL`.
- * These are plain session TTLs (no refresh token yet), so the value is the
- * forced re-login interval.
  */
 export const DEFAULT_SESSION_TTL = {
   studio: '12h',
-  frontend: '30d',
+  frontend: '15m',
 } as const;
+
+/** Bounds for `FRONTEND_SESSION_TTL`, seconds: 1 minute .. 30 days. */
+export const FRONTEND_SESSION_TTL_BOUNDS = { min: 60, max: 30 * 86400 } as const;
 
 /** Accepts `<number>` (seconds) or `<number><unit>` where unit ∈ s/m/h/d/w/y. */
 const TTL_PATTERN = /^\d+(\.\d+)?\s*(s|m|h|d|w|y)?$/i;
 
 /**
- * Resolve the session TTL string (for `jose`'s `setExpirationTime`) for a
- * given login audience, honouring the env overrides. An absent or
- * malformed override falls back to the realm default so a typo in the
- * environment can never break login.
+ * Why `FRONTEND_SESSION_TTL` is unusable, or `null` when it is unset or valid.
+ * The Node server refuses to start on a non-null answer
+ * ({@link assertSessionTtlConfig}); on Workers, which have no start-up hook,
+ * {@link sessionTtlFor} falls back to the default and logs the reason.
+ */
+export function frontendSessionTtlError(env?: { FRONTEND_SESSION_TTL?: string }): string | null {
+  const raw = env?.FRONTEND_SESSION_TTL?.trim();
+  if (!raw) return null;
+  const { min, max } = FRONTEND_SESSION_TTL_BOUNDS;
+  if (!TTL_PATTERN.test(raw)) {
+    return `FRONTEND_SESSION_TTL="${raw}" is not a duration. Use seconds (900) or a number with a unit s/m/h/d (15m, 1h); allowed range ${min}s..${max / 86400}d.`;
+  }
+  const seconds = ttlToSeconds(raw);
+  if (seconds < min || seconds > max) {
+    return `FRONTEND_SESSION_TTL="${raw}" (${seconds}s) is outside the allowed range ${min}s..${max / 86400}d (default ${DEFAULT_SESSION_TTL.frontend}).`;
+  }
+  return null;
+}
+
+/**
+ * Start-up check for the session-lifetime settings. Throws one error naming
+ * every unusable setting, so a typo fails the deploy instead of silently
+ * issuing tokens with a lifetime the operator did not choose.
+ */
+export function assertSessionTtlConfig(env: Record<string, string | undefined>): void {
+  const errors = [frontendSessionTtlError(env), refreshGraceSecondsError(env)].filter(
+    (e): e is string => e !== null,
+  );
+  if (errors.length > 0) {
+    throw new Error(`Invalid session configuration:\n- ${errors.join('\n- ')}`);
+  }
+}
+
+let warnedFrontendTtl: string | null = null;
+
+/**
+ * Resolve the access-token TTL string (for `jose`'s `setExpirationTime`) for
+ * a given login audience, honouring the env overrides. On the Node server an
+ * invalid `FRONTEND_SESSION_TTL` never gets this far (start-up refuses it);
+ * elsewhere an absent or unusable override falls back to the realm default
+ * so a typo can never break sign-in.
  */
 export function sessionTtlFor(
   audience: string,
   env?: { STUDIO_SESSION_TTL?: string; FRONTEND_SESSION_TTL?: string },
 ): string {
-  const isFrontend = audience === TOKEN_AUDIENCE.frontend;
-  const fallback = isFrontend ? DEFAULT_SESSION_TTL.frontend : DEFAULT_SESSION_TTL.studio;
-  const raw = (isFrontend ? env?.FRONTEND_SESSION_TTL : env?.STUDIO_SESSION_TTL)?.trim();
-  if (!raw || !TTL_PATTERN.test(raw)) return fallback;
+  if (audience === TOKEN_AUDIENCE.frontend) {
+    const raw = env?.FRONTEND_SESSION_TTL?.trim();
+    if (!raw) return DEFAULT_SESSION_TTL.frontend;
+    const error = frontendSessionTtlError(env);
+    if (error) {
+      if (warnedFrontendTtl !== raw) {
+        warnedFrontendTtl = raw;
+        console.error(`[auth] ${error} Using ${DEFAULT_SESSION_TTL.frontend}.`);
+      }
+      return DEFAULT_SESSION_TTL.frontend;
+    }
+    return raw;
+  }
+  const raw = env?.STUDIO_SESSION_TTL?.trim();
+  if (!raw || !TTL_PATTERN.test(raw)) return DEFAULT_SESSION_TTL.studio;
   return raw;
 }
 
 /**
+ * Refresh grace window, seconds: how long after a rotation the token it
+ * replaced may be presented again by the same client and receive the same
+ * successor instead of tripping reuse detection. Covers two tabs (or two
+ * serverless instances) refreshing at once. `0` turns it off.
+ */
+export const DEFAULT_REFRESH_GRACE_SECONDS = 10;
+export const MAX_REFRESH_GRACE_SECONDS = 60;
+
+/** Why `REFRESH_REUSE_GRACE_SECONDS` is unusable, or `null`. */
+export function refreshGraceSecondsError(env?: { REFRESH_REUSE_GRACE_SECONDS?: string }): string | null {
+  const raw = env?.REFRESH_REUSE_GRACE_SECONDS?.trim();
+  if (!raw) return null;
+  if (!/^\d+$/.test(raw) || Number(raw) > MAX_REFRESH_GRACE_SECONDS) {
+    return `REFRESH_REUSE_GRACE_SECONDS="${raw}" must be a whole number of seconds from 0 (off) to ${MAX_REFRESH_GRACE_SECONDS} (default ${DEFAULT_REFRESH_GRACE_SECONDS}).`;
+  }
+  return null;
+}
+
+/** Resolved refresh grace window in seconds (an unusable value → the default). */
+export function refreshGraceSeconds(env?: { REFRESH_REUSE_GRACE_SECONDS?: string }): number {
+  const raw = env?.REFRESH_REUSE_GRACE_SECONDS?.trim();
+  if (!raw || refreshGraceSecondsError(env)) return DEFAULT_REFRESH_GRACE_SECONDS;
+  return Number(raw);
+}
+
+/**
  * Per-realm REFRESH-token lifetimes — the real "stay logged in" window.
- * Longer than the access TTL above: the access JWT is the short working
+ * Unchanged by the shorter frontend access TTL: a client renews the access
+ * token silently, so users are not signed out more often. Longer than the
+ * access TTL above: the access JWT is the short working
  * credential, the refresh token (rotating, revocable) silently renews it
  * up to this horizon. Overridable via `STUDIO_REFRESH_TTL` /
  * `FRONTEND_REFRESH_TTL`.

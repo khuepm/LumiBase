@@ -1,13 +1,13 @@
 ---
-version: 39
-lastUpdated: 2026-12-14T04:03:40.831Z
+version: 40
+lastUpdated: 2026-12-17T04:55:07.642Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 1ebd5e00be09f77c
+sourceHash: 797ca95c993becc7
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T04:03:40.831Z
-codeVerifiedHash: 1ebd5e00be09f77c
+codeVerified: 2026-12-17T04:55:07.642Z
+codeVerifiedHash: 797ca95c993becc7
 codeVerifiedClaims: 214
 ---
 
@@ -303,18 +303,33 @@ Custom JWT mang một claim `aud` được ghim tại thời điểm ký
 | `aud` | Ý nghĩa | Chạm được Studio? | Access TTL | Refresh TTL |
 |-------|---------|-------------------|-----------|-------------|
 | `studio` | bootstrap admin hoặc một role có `appAccess` | ✅ (vẫn phụ thuộc `appAccess`/TFA) | `12h` (`STUDIO_SESSION_TTL`) | `30d` (`STUDIO_REFRESH_TTL`) |
-| `frontend` | subscriber / role không có appAccess | ❌ **bị `withStudioAccess` từ chối cứng** | `30d` (`FRONTEND_SESSION_TTL`) | `90d` (`FRONTEND_REFRESH_TTL`) |
+| `frontend` | subscriber / role không có appAccess | ❌ **bị `withStudioAccess` từ chối cứng** | `15m` (`FRONTEND_SESSION_TTL`) | `90d` (`FRONTEND_REFRESH_TTL`) |
 | `email-verify` | token link đăng ký dùng một lần | n/a (không phải session token) | 24h (link) | — |
 | `password-reset` | token link đặt lại mật khẩu dùng một lần | n/a (không phải session token) | 1h (link) | — |
 | `mfa-challenge` | token step-up dùng một lần, giữa mật khẩu và TOTP (§4f) | n/a (không phải session token) | 5m | — |
 
 **TTL theo từng realm** (`sessionTtlFor` / `refreshTtlFor`): hai realm không
-còn dùng chung một vòng đời — session của staff ngắn (mục tiêu giá trị cao,
-re-auth rẻ), session của subscriber dài (UX tốt hơn, rủi ro thấp). Access JWT
-là credential làm việc; refresh token (§4d) âm thầm gia hạn nó cho tới chân
-trời refresh. Các giá trị override chấp nhận một duration gọn (`12h`, `30d`)
-hoặc một số giây; một giá trị sai định dạng sẽ rơi về mặc định để một lỗi gõ
-không làm hỏng đăng nhập.
+dùng chung một vòng đời. Access JWT là credential làm việc; refresh token
+(§4d) âm thầm gia hạn nó cho tới chân trời refresh, và chính refresh token
+giữ cho user luôn đăng nhập. Access token của subscriber sống `15m`: một
+dịch vụ kiểm token cục bộ từ JWKS không thấy việc đăng xuất hay một session
+bị thu hồi cho tới khi token hết hạn, nên đây là thời gian để một lần đăng
+xuất lan tới mọi API. Subscriber vẫn đăng nhập suốt chân trời refresh `90d`
+như trước.
+
+Các giá trị override chấp nhận một duration gọn (`15m`, `12h`) hoặc một số
+giây. `FRONTEND_SESSION_TTL` phải nằm trong khoảng `60` giây tới `30d`: server
+Node từ chối khởi động với `Invalid session configuration` nêu rõ giá trị, còn
+một bản triển khai Workers (không có bước khởi động) ghi log cùng thông báo đó
+và dùng `15m`. Một `STUDIO_SESSION_TTL` sai định dạng rơi về `12h`.
+
+**Nâng cấp từ v2.5 trở về trước**, khi mặc định của frontend là `30d`: các
+access token đã phát giữ nguyên `exp` của chúng và còn hiệu lực tới khi hết
+hạn, nên không ai bị đăng xuất vì lần nâng cấp; mọi token phát sau đó sống
+`15m` và được refresh token gia hạn. Để giữ hành vi cũ, đặt
+`FRONTEND_SESSION_TTL=30d`. `accessTtlSeconds` của một identity pool (§2c) chỉ
+có thể rút ngắn vòng đời, nên một giá trị pool trên `900` không còn tác dụng
+với mặc định mới.
 
 Bức tường audience là **defense-in-depth**: kể cả khi một role bị cấu hình
 sai để cấp `appAccess`, một token `frontend` vẫn bị từ chối trước khi bundle
@@ -414,7 +429,8 @@ cho nó.
 | Env | Mục đích |
 |-----|---------|
 | `JWT_SECRET` | Ký Custom JWT **và** token email-verify/reset. Bắt buộc. |
-| `STUDIO_SESSION_TTL`, `FRONTEND_SESSION_TTL` | TTL access-token theo từng realm, tùy chọn (mặc định `12h` / `30d`). |
+| `STUDIO_SESSION_TTL`, `FRONTEND_SESSION_TTL` | TTL access-token theo từng realm, tùy chọn (mặc định `12h` / `15m`; `FRONTEND_SESSION_TTL` nhận từ `60` giây tới `30d`). |
+| `REFRESH_REUSE_GRACE_SECONDS` | Cửa sổ ân hạn refresh, tùy chọn, số giây nguyên `0`–`60` (mặc định `10`, `0` = tắt; xem §4d). |
 | `STUDIO_REFRESH_TTL`, `FRONTEND_REFRESH_TTL` | TTL refresh-token / chân trời đăng nhập theo từng realm, tùy chọn (mặc định `30d` / `90d`). |
 | `REFRESH_COOKIE_SAMESITE`, `REFRESH_COOKIE_DOMAIN`, `REFRESH_COOKIE_SECURE` | Thuộc tính refresh-cookie cross-domain, tùy chọn (xem §4d). |
 | `LUMIBASE_SMTP_URL`, `LUMIBASE_MAIL_FROM` | Email xác minh gửi đi. Thiếu nó, user vẫn ở `invited` (không link nào được gửi). |
@@ -504,7 +520,7 @@ ghi một cảnh báo. Link không bao giờ được dựng từ `Host` hay `Or
 
 ## 4d. Gia hạn session âm thầm (refresh tokens)
 
-Access JWT (`12h`/`30d`) là một credential làm việc ngắn (hơn); một **refresh
+Access JWT (`12h`/`15m`) là một credential làm việc ngắn; một **refresh
 token** xoay vòng, được server theo dõi sẽ gia hạn nó mà không cần nhập lại
 credential, lên tới chân trời refresh của realm (mặc định `studio` 30d /
 `frontend` 90d, env `STUDIO_REFRESH_TTL` / `FRONTEND_REFRESH_TTL`).
@@ -523,9 +539,19 @@ Mô hình bảo mật (`services/auth/refresh-token.ts`, bảng
 - **Xoay vòng (rotation)** — mỗi lần refresh revoke hàng được trình ra và phát
   một kế nhiệm trong cùng `familyId` (dùng một lần).
 - **Phát hiện dùng lại** — trình ra một token đã bị revoke (tín hiệu bị đánh
-  cắp) sẽ revoke toàn bộ family, buộc phải đăng nhập lại. Một lần double-submit
-  vô hại cũng kích hoạt điều này — cái giá chấp nhận được của rotation nghiêm
-  ngặt.
+  cắp) sẽ revoke toàn bộ family, buộc phải đăng nhập lại.
+- **Cửa sổ ân hạn** — với access token `15m`, hai tab hoặc hai instance
+  serverless thường refresh cùng lúc bằng cùng một token. Một token vừa xoay
+  chưa tới `REFRESH_REUSE_GRACE_SECONDS` giây (mặc định `10`, `0` để tắt, tối
+  đa `60`) mà được trình ra lần nữa sẽ nhận **cùng** refresh token kế nhiệm mà
+  bên gọi đầu tiên đã nhận, kèm một access token cho cùng session, thay vì bị
+  revoke family. Mọi điều kiện phải đúng: token bị thu hồi do xoay vòng (không
+  phải do đăng xuất), kế nhiệm thuộc cùng family và chưa được dùng hay bị
+  revoke, request mang cùng `User-Agent` mà kế nhiệm được phát cho, và ân hạn
+  chưa được dùng — nó chỉ được cấp **một lần cho mỗi lần xoay** (cột
+  `grace_used_at`, migration `0081`). Mọi trường hợp khác là dùng lại, y như
+  trước. Secret của kế nhiệm được dẫn xuất từ token được trình ra bằng
+  HMAC-SHA256 với `JWT_SECRET`, nên có thể trả lại mà không cần lưu plaintext.
 
 **Transport — cả hai:** token được đặt như một cookie `httpOnly` (scope theo
 path `/api/v1/auth`) **và** được trả về trong body. Cookie hợp với ứng dụng
@@ -1121,7 +1147,8 @@ Các bản vá đã xác minh ship kèm feature này (xem CHANGELOG):
   `/register`; một race đăng ký bị thua sẽ hiện ra như cùng một `202` chung.
 - **Xoay refresh atomic (M1).** Rotation giành hàng bằng một
   `UPDATE … WHERE revoked_at IS NULL` có điều kiện; một bên thua đồng thời
-  được coi là dùng lại và family bị revoke.
+  được coi là dùng lại và family bị revoke, trừ khi đó là cùng client trong
+  cửa sổ ân hạn (§4d), khi đó nó nhận kế nhiệm của bên thắng.
 - **Session verify ghim audience (M5).** `verifyCustomJwt` yêu cầu
   `aud ∈ {studio, frontend}`; một JWT `email-verify`/`password-reset` một-mục
   đích không bao giờ có thể bị replay như một session token. Các token được

@@ -17,6 +17,7 @@ import {
   TOKEN_AUDIENCE,
   sessionTtlFor,
   refreshTtlFor,
+  refreshGraceSeconds,
   ttlToSeconds,
 } from '../services/auth/token-audience';
 import {
@@ -2283,6 +2284,10 @@ authRouter.post('/refresh', async (c) => {
       ...(siteSessionLimits.refreshTtlSeconds !== undefined
         ? { frontendMaxTtlSeconds: siteSessionLimits.refreshTtlSeconds }
         : {}),
+      // Same client refreshing twice at once (two tabs, two serverless
+      // instances) gets the same successor instead of a reuse revoke.
+      graceSeconds: refreshGraceSeconds(c.env),
+      graceKey: jwtSecret,
     },
     c.env,
   );
@@ -2346,6 +2351,14 @@ authRouter.post('/refresh', async (c) => {
     );
   }
   const { roles: tokenRoles, audience } = realm;
+
+  // A grace answer skipped the hook above: the presented token was no longer
+  // live, so it named no session. Ask again for the successor's session.
+  if (outcome.grace && hasTokenHook()) {
+    const custom = await refreshClaims(c, outcome.token);
+    if (!custom.ok) return hookRefusalResponse(c, custom.refusal, 'SIGN_IN_DENIED');
+    customClaims = custom.value;
+  }
 
   const token = await sessionSigner.sign(
     {

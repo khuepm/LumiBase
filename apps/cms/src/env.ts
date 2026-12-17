@@ -146,11 +146,20 @@ export interface Bindings {
    */
   STUDIO_SESSION_TTL?: string;
   /**
-   * Session-token TTL for the `frontend` realm (subscribers). Accepts a
-   * compact duration (`30d`, `12h`) or a number of seconds. Defaults to
-   * `30d`. Invalid values fall back to the default.
+   * Access-token TTL for the `frontend` realm (subscribers). Accepts a
+   * compact duration (`15m`, `1h`) or a number of seconds, from `60` to
+   * `30d`. Defaults to `15m` (`30d` up to v2.5). The Node server refuses
+   * to start on an invalid value; Workers log it and use the default. The
+   * refresh token (`FRONTEND_REFRESH_TTL`) is what keeps a user signed in.
    */
   FRONTEND_SESSION_TTL?: string;
+  /**
+   * Refresh grace window, whole seconds `0`..`60` (default `10`, `0` = off):
+   * a refresh token rotated less than this long ago, presented again by the
+   * same client, returns the same successor instead of revoking the session
+   * as reuse. Once per rotation.
+   */
+  REFRESH_REUSE_GRACE_SECONDS?: string;
   /**
    * Refresh-token TTL for the `studio` realm — the "stay logged in"
    * horizon over which a short access token is silently renewed. Defaults

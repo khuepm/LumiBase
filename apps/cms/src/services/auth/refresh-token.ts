@@ -12,8 +12,14 @@
  *   - **Reuse detection** — presenting an already-revoked token is the
  *     classic stolen-token signal, so the entire `familyId` is revoked,
  *     logging out both the attacker and the legitimate holder (who must
- *     re-authenticate). A benign double-submit trips this too; that is the
- *     accepted cost of strict rotation.
+ *     re-authenticate).
+ *   - **Grace window** — the one exception: a token rotated a few seconds
+ *     ago (`REFRESH_REUSE_GRACE_SECONDS`, default 10), presented again by
+ *     the same client while its successor is still unused, gets that same
+ *     successor back, once. Two tabs or two serverless instances refreshing
+ *     together no longer sign the user out. The successor's secret is derived
+ *     from the presented token with a server key (HMAC), so it can be handed
+ *     out again without ever being stored.
  *
  * Web Crypto only (`crypto.subtle` / `randomUUID` / `getRandomValues`) so it
  * runs unchanged on both Cloudflare Workers and Node.
@@ -47,6 +53,28 @@ export async function hashRefreshToken(plaintext: string): Promise<string> {
 
 function newSecret(): string {
   return toBase64Url(crypto.getRandomValues(new Uint8Array(TOKEN_BYTES)));
+}
+
+/** Domain separation for {@link deriveSuccessorSecret}. */
+const SUCCESSOR_CONTEXT = 'lumibase:refresh-successor:v1\u0000';
+
+/**
+ * The successor secret of a rotation, derived as HMAC-SHA256(server key,
+ * presented token). Deterministic so the grace window can hand the same
+ * successor to a second, concurrent caller without storing the plaintext;
+ * unpredictable without the server key, so holding an old token alone does
+ * not reveal its successor.
+ */
+export async function deriveSuccessorSecret(serverKey: string, presented: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    textEncoder.encode(serverKey),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const mac = await crypto.subtle.sign('HMAC', key, textEncoder.encode(SUCCESSOR_CONTEXT + presented));
+  return toBase64Url(new Uint8Array(mac));
 }
 
 export interface RefreshTtlEnv {
@@ -133,6 +161,8 @@ interface IssueArgs {
    * policy). Only ever shortens the instance lifetime.
    */
   maxTtlSeconds?: number;
+  /** Plaintext to use instead of a random one (rotation's derived successor). */
+  secret?: string;
 }
 
 /**
@@ -171,7 +201,7 @@ export async function issueRefreshToken(
   args: IssueArgs,
   env: RefreshTtlEnv | undefined,
 ): Promise<IssuedRefreshToken> {
-  const token = newSecret();
+  const token = args.secret ?? newSecret();
   const tokenHash = await hashRefreshToken(token);
   const familyId = args.familyId ?? crypto.randomUUID();
   const instanceTtl = ttlToSeconds(refreshTtlFor(args.audience, env));
@@ -228,6 +258,11 @@ export type RefreshOutcome =
       familyId: string;
       /** Authentication methods recorded on the family (#987); `null` if none. */
       amr: string[] | null;
+      /**
+       * True when the presented token had just been rotated and this is the
+       * grace answer: `token` is the successor already handed out once.
+       */
+      grace?: boolean;
     }
   | {
       ok: false;
@@ -252,10 +287,69 @@ export async function rotateRefreshToken(
      * policy of the site's identity pool). Studio tokens keep the instance TTL.
      */
     frontendMaxTtlSeconds?: number;
+    /**
+     * Refresh grace window, seconds (0 or absent = off). Needs `graceKey`:
+     * without a server key the successor is random and cannot be re-issued.
+     */
+    graceSeconds?: number;
+    /** Server key the successor secret is derived with (the JWT secret). */
+    graceKey?: string;
   },
   env: RefreshTtlEnv | undefined,
 ): Promise<RefreshOutcome> {
   const tokenHash = await hashRefreshToken(args.rawToken);
+  const graceMs = args.graceKey && args.graceSeconds && args.graceSeconds > 0 ? args.graceSeconds * 1000 : 0;
+
+  /**
+   * The grace answer for a token that is already rotated, or null when the
+   * presentation is reuse. Every condition must hold:
+   *   - the token was retired by a rotation (it has a successor), not by a
+   *     sign-out or a family revoke, less than the window ago;
+   *   - its grace was not used yet (claimed atomically below: once per
+   *     rotation);
+   *   - the successor is in the same family and still live and unused;
+   *   - the caller is the client the successor was issued to (same
+   *     User-Agent; the IP is not compared, serverless egress varies);
+   *   - the successor's secret is the one derived from this token, which also
+   *     rules out a successor minted with a random secret (step-up, or a
+   *     rotation made without the grace key).
+   */
+  type TokenRow = typeof refreshTokens.$inferSelect;
+  async function graceAnswer(tx: Database, row: TokenRow): Promise<RefreshOutcome | null> {
+    if (!graceMs || !args.graceKey || !row.replacedBy || !row.revokedAt || row.graceUsedAt) return null;
+    if (Date.now() - row.revokedAt.getTime() > graceMs) return null;
+    const [successor] = await tx
+      .select()
+      .from(refreshTokens)
+      .where(
+        and(
+          eq(refreshTokens.id, row.replacedBy),
+          eq(refreshTokens.siteId, args.siteId),
+          eq(refreshTokens.familyId, row.familyId),
+        ),
+      )
+      .limit(1);
+    if (!successor || successor.revokedAt || successor.expiresAt.getTime() <= Date.now()) return null;
+    if ((successor.lastUserAgent ?? null) !== (args.userAgent ?? null)) return null;
+    const token = await deriveSuccessorSecret(args.graceKey, args.rawToken);
+    if ((await hashRefreshToken(token)) !== successor.tokenHash) return null;
+    const marked = await tx
+      .update(refreshTokens)
+      .set({ graceUsedAt: new Date() })
+      .where(and(eq(refreshTokens.id, row.id), isNull(refreshTokens.graceUsedAt)))
+      .returning({ id: refreshTokens.id });
+    if (marked.length === 0) return null;
+    return {
+      ok: true,
+      userId: successor.userId,
+      audience: successor.audience,
+      token,
+      expiresAt: successor.expiresAt,
+      familyId: successor.familyId,
+      amr: normalizeAmr(successor.amr),
+      grace: true,
+    };
+  }
 
   return db.transaction(async (tx) => {
     const [row] = await tx
@@ -267,8 +361,10 @@ export async function rotateRefreshToken(
     if (!row) return { ok: false, reason: 'invalid' } as const;
 
     // Reuse of an already-dead token → revoke the whole chain (theft
-    // response).
+    // response), unless it is the grace re-presentation of a fresh rotation.
     if (row.revokedAt) {
+      const grace = await graceAnswer(tx as unknown as Database, row);
+      if (grace) return grace;
       await revokeFamily(tx, args.siteId, row.familyId);
       return { ok: false, reason: 'reuse', userId: row.userId } as const;
     }
@@ -285,9 +381,11 @@ export async function rotateRefreshToken(
     // makes rotation single-winner. Two concurrent `/refresh` calls with the
     // same token both pass the SELECT above, but the second UPDATE blocks on
     // the first's row lock and then matches zero rows once it commits — so
-    // only one caller rotates. The loser is a parallel use of a live token
-    // (the classic stolen-token-alongside-the-victim signal) → revoke the
-    // family and report reuse instead of minting a second live successor.
+    // only one caller rotates. The loser is a parallel use of a live token:
+    // the same client racing itself gets the winner's successor (grace
+    // window, re-read after the winner committed); anything else is the
+    // classic stolen-token-alongside-the-victim signal → revoke the family
+    // and report reuse instead of minting a second live successor.
     const claimed = await tx
       .update(refreshTokens)
       .set({ revokedAt: new Date() })
@@ -295,6 +393,9 @@ export async function rotateRefreshToken(
       .returning({ id: refreshTokens.id });
 
     if (claimed.length === 0) {
+      const [current] = await tx.select().from(refreshTokens).where(eq(refreshTokens.id, row.id)).limit(1);
+      const grace = current ? await graceAnswer(tx as unknown as Database, current) : null;
+      if (grace) return grace;
       await revokeFamily(tx, args.siteId, row.familyId);
       return { ok: false, reason: 'reuse', userId: row.userId } as const;
     }
@@ -313,6 +414,8 @@ export async function rotateRefreshToken(
         ...(args.frontendMaxTtlSeconds !== undefined && row.audience === TOKEN_AUDIENCE.frontend
           ? { maxTtlSeconds: args.frontendMaxTtlSeconds }
           : {}),
+        // Derived, so the grace window can hand it to a concurrent caller.
+        ...(graceMs && args.graceKey ? { secret: await deriveSuccessorSecret(args.graceKey, args.rawToken) } : {}),
       },
       env,
     );

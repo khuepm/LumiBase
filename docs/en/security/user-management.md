@@ -1,10 +1,10 @@
 ---
-version: 39
-lastUpdated: 2026-12-14T04:03:40.831Z
+version: 40
+lastUpdated: 2026-12-17T04:55:07.642Z
 sourceLang: en
-contentHash: 1ebd5e00be09f77c
-codeVerified: 2026-12-14T04:03:40.831Z
-codeVerifiedHash: 1ebd5e00be09f77c
+contentHash: 797ca95c993becc7
+codeVerified: 2026-12-17T04:55:07.642Z
+codeVerifiedHash: 797ca95c993becc7
 codeVerifiedClaims: 214
 ---
 
@@ -297,18 +297,33 @@ Custom JWTs carry an `aud` claim pinned at sign time
 | `aud` | Meaning | Can reach Studio? | Access TTL | Refresh TTL |
 |-------|---------|-------------------|-----------|-------------|
 | `studio` | bootstrap admin or a role with `appAccess` | ✅ (still subject to `appAccess`/TFA) | `12h` (`STUDIO_SESSION_TTL`) | `30d` (`STUDIO_REFRESH_TTL`) |
-| `frontend` | subscribers / appAccess-less roles | ❌ **hard-rejected by `withStudioAccess`** | `30d` (`FRONTEND_SESSION_TTL`) | `90d` (`FRONTEND_REFRESH_TTL`) |
+| `frontend` | subscribers / appAccess-less roles | ❌ **hard-rejected by `withStudioAccess`** | `15m` (`FRONTEND_SESSION_TTL`) | `90d` (`FRONTEND_REFRESH_TTL`) |
 | `email-verify` | one-shot registration link token | n/a (not a session token) | 24h (link) | — |
 | `password-reset` | one-shot password-reset link token | n/a (not a session token) | 1h (link) | — |
 | `mfa-challenge` | one-shot step-up token between password and TOTP (§4f) | n/a (not a session token) | 5m | — |
 
-**Per-realm TTL** (`sessionTtlFor` / `refreshTtlFor`): the two realms no
-longer share one lifetime — staff sessions are short (higher-value target,
-cheap to re-auth), subscriber sessions are long (better UX, low risk). The
-access JWT is the working credential; the refresh token (§4d) silently
-renews it up to the refresh horizon. Overrides accept a compact duration
-(`12h`, `30d`) or a number of seconds; a malformed value falls back to the
-default so a typo can't break login.
+**Per-realm TTL** (`sessionTtlFor` / `refreshTtlFor`): the two realms do
+not share one lifetime. The access JWT is the working credential; the
+refresh token (§4d) silently renews it up to the refresh horizon, which is
+what keeps a user signed in. A subscriber's access token lives `15m`: a
+service that verifies it locally from the JWKS cannot see a sign-out or a
+revoked session until the token expires, so this is how long a sign-out
+takes to reach every API. Subscribers stay signed in for the `90d` refresh
+horizon as before.
+
+Overrides accept a compact duration (`15m`, `12h`) or a number of seconds.
+`FRONTEND_SESSION_TTL` must lie between `60` seconds and `30d`: the Node
+server refuses to start with `Invalid session configuration` naming the
+value, and a Workers deployment (no start-up step) logs the same message and
+uses `15m`. A malformed `STUDIO_SESSION_TTL` falls back to `12h`.
+
+**Upgrading from v2.5 or earlier**, where the frontend default was `30d`:
+access tokens already issued keep their own `exp` and stay valid until it
+passes, so nobody is signed out by the upgrade; every token issued afterwards
+lives `15m` and is renewed by the refresh token. To keep the old behaviour,
+set `FRONTEND_SESSION_TTL=30d`. An identity pool's `accessTtlSeconds` (§2c)
+only ever shortens the lifetime, so a pool value above `900` no longer has an
+effect under the new default.
 
 The audience wall is **defense-in-depth**: even if a role were
 misconfigured to grant `appAccess`, a `frontend` token is rejected before
@@ -409,7 +424,8 @@ it.
 | Env | Purpose |
 |-----|---------|
 | `JWT_SECRET` | Signs Custom JWTs **and** email-verify/reset tokens. Required. |
-| `STUDIO_SESSION_TTL`, `FRONTEND_SESSION_TTL` | Optional per-realm access-token TTL (defaults `12h` / `30d`). |
+| `STUDIO_SESSION_TTL`, `FRONTEND_SESSION_TTL` | Optional per-realm access-token TTL (defaults `12h` / `15m`; `FRONTEND_SESSION_TTL` accepts `60` seconds to `30d`). |
+| `REFRESH_REUSE_GRACE_SECONDS` | Optional refresh grace window, whole seconds `0`–`60` (default `10`, `0` = off; see §4d). |
 | `STUDIO_REFRESH_TTL`, `FRONTEND_REFRESH_TTL` | Optional per-realm refresh-token TTL / login horizon (defaults `30d` / `90d`). |
 | `REFRESH_COOKIE_SAMESITE`, `REFRESH_COOKIE_DOMAIN`, `REFRESH_COOKIE_SECURE` | Optional cross-domain refresh-cookie attributes (see §4d). |
 | `LUMIBASE_SMTP_URL`, `LUMIBASE_MAIL_FROM` | Outbound verification email. Without it, the user stays `invited` (no link sent). |
@@ -496,7 +512,7 @@ logs a warning. The link is never built from the request's `Host` or `Origin`.
 
 ## 4d. Silent session renewal (refresh tokens)
 
-The access JWT (`12h`/`30d`) is a short(er) working credential; a rotating,
+The access JWT (`12h`/`15m`) is a short working credential; a rotating,
 server-tracked **refresh token** renews it without re-entering credentials,
 up to the realm's refresh horizon (default `studio` 30d / `frontend` 90d,
 env `STUDIO_REFRESH_TTL` / `FRONTEND_REFRESH_TTL`).
@@ -514,8 +530,20 @@ Security model (`services/auth/refresh-token.ts`, table `lumibase_refresh_tokens
 - **Rotation** — every refresh revokes the presented row and issues a
   successor in the same `familyId` (one-time use).
 - **Reuse detection** — presenting an already-revoked token (theft signal)
-  revokes the entire family, forcing a fresh login. A benign double-submit
-  trips this too — the accepted cost of strict rotation.
+  revokes the entire family, forcing a fresh login.
+- **Grace window** — with a `15m` access token, two tabs or two serverless
+  instances often refresh with the same token at once. A token rotated less
+  than `REFRESH_REUSE_GRACE_SECONDS` ago (default `10`, `0` turns it off,
+  at most `60`) that is presented again gets the **same** successor refresh
+  token the first caller received, plus an access token for the same session,
+  instead of a family revoke. Every condition must hold: the token was retired
+  by a rotation (not by a sign-out), the successor is in the same family and
+  has not been used or revoked, the request carries the same `User-Agent` the
+  successor was issued to, and the grace was not used yet — it is granted
+  **once per rotation** (column `grace_used_at`, migration `0081`). Anything
+  else is reuse, exactly as before. The successor's secret is derived from the
+  presented token with HMAC-SHA256 under `JWT_SECRET`, so it can be returned
+  again without the plaintext being stored.
 
 **Transport — both:** the token is set as an `httpOnly` cookie (path-scoped
 to `/api/v1/auth`) **and** returned in the body. Cookie suits browser apps;
@@ -1113,7 +1141,8 @@ Verified fixes shipped with this feature (see CHANGELOG):
   a lost registration race surfaces as the same generic `202`.
 - **Atomic refresh rotation (M1).** Rotation claims the row with a
   conditional `UPDATE … WHERE revoked_at IS NULL`; a concurrent loser is
-  treated as reuse and the family is revoked.
+  treated as reuse and the family is revoked, unless it is the same client
+  inside the grace window (§4d), which gets the winner's successor.
 - **Audience-pinned session verify (M5).** `verifyCustomJwt` requires
   `aud ∈ {studio, frontend}`; a single-purpose `email-verify`/`password-reset`
   JWT can never be replayed as a session token. Tokens minted before
