@@ -465,6 +465,8 @@ async function verifyGenericIdToken(
       ...(templated ? {} : { issuer: g.issuer }),
       audience: cfg.clientId,
       algorithms: g.idTokenAlgs,
+      // OIDC Core §2: `exp` and `iat` are REQUIRED (jose only checks them when present).
+      requiredClaims: ['exp', 'iat', 'sub'],
       clockTolerance: 60,
     }));
   } catch (err) {
@@ -612,7 +614,8 @@ export async function resolveGenericProfile(
     const info = await fetchUserinfo(cfg, ep.userinfoEndpoint, accessToken, deps);
     if (g.kind === 'oidc') {
       // OIDC Core §5.3.2: the userinfo `sub` MUST match the ID token's.
-      if (info.sub !== undefined && String(info.sub) !== String(claims.sub)) {
+      // A response without `sub` is bound to nothing but the access token: refused too.
+      if (info.sub === undefined || info.sub === null || String(info.sub) !== String(claims.sub)) {
         throw new SocialAuthError('SOCIAL_ID_TOKEN_INVALID', 401, 'The provider userinfo does not belong to the signed-in user.');
       }
       // The signed ID token wins; userinfo only fills what it lacks.

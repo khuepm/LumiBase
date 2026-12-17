@@ -284,6 +284,17 @@ describe('OIDC ID token verification', () => {
     expect(await rejectCode(resolveProviderProfile(runtime(), exchangeInput, depsWith(f.fetch, idp.jwks)))).toBe('SOCIAL_ID_TOKEN_INVALID');
   });
 
+  it('refuses an ID token without exp or iat (OIDC Core 2: both REQUIRED)', async () => {
+    const cfg = runtime({ idTokenAlgs: ['HS256'] });
+    const key = new TextEncoder().encode('acme-secret');
+    const noExp = () => new SignJWT(base()).setProtectedHeader({ alg: 'HS256' }).setIssuer(ISS).setAudience('acme-client').setIssuedAt().sign(key);
+    const noIat = () => new SignJWT(base()).setProtectedHeader({ alg: 'HS256' }).setIssuer(ISS).setAudience('acme-client').setExpirationTime('5m').sign(key);
+    for (const tok of [noExp, noIat]) {
+      const f = mockFetch(tokenRoute(tok));
+      expect(await rejectCode(resolveProviderProfile(cfg, exchangeInput, depsWith(f.fetch, idp.jwks)))).toBe('SOCIAL_ID_TOKEN_INVALID');
+    }
+  });
+
   it('refuses an HS256 token (client-secret MAC) unless the admin allowed HS256 — alg confusion', async () => {
     const hs = () =>
       new SignJWT(base())
@@ -355,6 +366,12 @@ describe('email_verified', () => {
 describe('userinfo', () => {
   it('OIDC + userinfo: refuses userinfo for another subject', async () => {
     const f = mockFetch(tokenRoute(() => ({ sub: 'u-1', nonce: 'the-nonce' })), (url) => (url === `${ISS}/userinfo` ? json({ sub: 'u-2', email: 'x@example.com' }) : undefined));
+    const cfg = runtime({ userinfoEndpoint: `${ISS}/userinfo`, useUserinfo: true });
+    expect(await rejectCode(resolveProviderProfile(cfg, exchangeInput, depsWith(f.fetch, idp.jwks)))).toBe('SOCIAL_ID_TOKEN_INVALID');
+  });
+
+  it('OIDC + userinfo: refuses a userinfo response without sub (OIDC Core 5.3.2)', async () => {
+    const f = mockFetch(tokenRoute(() => ({ sub: 'u-1', nonce: 'the-nonce' })), (url) => (url === `${ISS}/userinfo` ? json({ email: 'x@example.com', email_verified: true }) : undefined));
     const cfg = runtime({ userinfoEndpoint: `${ISS}/userinfo`, useUserinfo: true });
     expect(await rejectCode(resolveProviderProfile(cfg, exchangeInput, depsWith(f.fetch, idp.jwks)))).toBe('SOCIAL_ID_TOKEN_INVALID');
   });
