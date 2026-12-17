@@ -303,7 +303,11 @@ async function providerFetch(deps: ProviderDeps, url: string, init: RequestInit)
 async function discover(cfg: GenericProviderConfig, deps: ProviderDeps): Promise<Record<string, unknown>> {
   const url = cfg.discoveryUrl!;
   const hit = discoveryCache.get(url);
-  if (hit && Date.now() - hit.at < DISCOVERY_TTL_MS) return hit.doc;
+  // The cache is shared by every site naming this URL: the issuer check is per config, on every read.
+  if (hit && Date.now() - hit.at < DISCOVERY_TTL_MS) {
+    if (hit.doc.issuer !== cfg.issuer) throw upstreamError('The provider discovery document names a different issuer.');
+    return hit.doc;
+  }
   const res = await providerFetch(deps, url, { headers: { Accept: 'application/json' } });
   const doc = (await res.json().catch(() => null)) as Record<string, unknown> | null;
   if (!res.ok || !doc || typeof doc !== 'object') throw upstreamError('The provider discovery document could not be read.');

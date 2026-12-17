@@ -176,6 +176,22 @@ describe('authorization URL', () => {
     expect(await rejectCode(authorizationUrlFor(cfg, params, depsWith(evil.fetch, idp.jwks)))).toBe('SOCIAL_PROVIDER_ERROR');
   });
 
+  it('a cached discovery document is still checked against each config\'s issuer', async () => {
+    const discoveryUrl = `${ISS}/.well-known/openid-configuration`;
+    const f = mockFetch((u) =>
+      u === discoveryUrl ? json({ issuer: ISS, authorization_endpoint: `${ISS}/a`, token_endpoint: `${ISS}/token`, jwks_uri: `${ISS}/jwks` }) : undefined,
+    );
+    const first: GenericRuntimeConfig = { ...runtime(), generic: checkGenericConfig({ kind: 'oidc', discoveryUrl }) };
+    await authorizationUrlFor(first, params, depsWith(f.fetch, idp.jwks));
+    // Another site names the same document with a different issuer: the cache must not skip the check.
+    const other: GenericRuntimeConfig = {
+      ...runtime(),
+      siteId: 'site_b',
+      generic: checkGenericConfig({ kind: 'oidc', discoveryUrl, issuer: 'https://other.test' }),
+    };
+    expect(await rejectCode(authorizationUrlFor(other, params, depsWith(f.fetch, idp.jwks)))).toBe('SOCIAL_PROVIDER_ERROR');
+  });
+
   it('ignores discovered endpoints on private networks (SSRF)', async () => {
     const discoveryUrl = `${ISS}/.well-known/openid-configuration`;
     const f = mockFetch((u) =>
