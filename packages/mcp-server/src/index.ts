@@ -1,4 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import packageJson from '../package.json';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { LumiBaseClient, configFromEnv } from './client.js';
 import { registerAllTools } from './tools/index.js';
@@ -11,7 +12,9 @@ async function main() {
 
   const server = new McpServer({
     name: 'lumibase',
-    version: '0.9.0',
+    // The published package's own version (bundled at build time); it used
+    // to be a hardcoded `0.9.0` that no release ever moved.
+    version: packageJson.version,
   });
 
   registerAllTools(server, client, config);

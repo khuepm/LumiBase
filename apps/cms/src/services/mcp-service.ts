@@ -1,3 +1,4 @@
+import cmsPackage from '../../package.json';
 import type { HarnessExecutionResult } from './ai-harness';
 
 /**
@@ -20,7 +21,12 @@ import type { HarnessExecutionResult } from './ai-harness';
 export const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26'] as const;
 export const DEFAULT_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0];
 
-export const MCP_SERVER_INFO = { name: 'lumibase-mcp', version: '1.0.0' };
+/**
+ * `serverInfo` of `initialize`. The version is the CMS package's own, which the
+ * release tooling keeps equal to the release (`scripts/sync-version.mjs`) — it
+ * used to be a hardcoded `1.0.0` that no release ever moved.
+ */
+export const MCP_SERVER_INFO = { name: 'lumibase-mcp', version: cmsPackage.version };
 
 // JSON-RPC 2.0 error codes.
 const PARSE_ERROR = -32700;

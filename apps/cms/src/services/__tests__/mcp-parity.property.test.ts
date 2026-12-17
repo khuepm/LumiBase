@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import cmsPackage from '../../../package.json';
+import rootPackage from '../../../../../package.json';
 import * as fc from 'fast-check';
 import {
   McpService,
@@ -294,9 +296,12 @@ describe('MCP protocol surface', () => {
       { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '1999-01-01' } },
       [],
     );
-    const result = response!.result as { protocolVersion: string; serverInfo: { name: string } };
+    const result = response!.result as { protocolVersion: string; serverInfo: { name: string; version: string } };
     expect(result.protocolVersion).toBe('2025-06-18');
     expect(result.serverInfo.name).toBe('lumibase-mcp');
+    // The release version, not a constant nobody bumps (epic #361 chore).
+    expect(result.serverInfo.version).toBe(cmsPackage.version);
+    expect(result.serverInfo.version).toBe(rootPackage.version);
   });
 
   it('notifications return null (202), unknown methods return -32601, bad calls -32602', async () => {
