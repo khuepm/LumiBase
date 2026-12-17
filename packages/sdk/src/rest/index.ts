@@ -49,6 +49,7 @@ export * from "./decisions";
 export * from "./reviews";
 export * from "./members";
 export * from "./coedit";
+export * from "./auth";
 
 /**
  * Full-text search via `GET /api/v1/search`. Omit `params.collection` for a

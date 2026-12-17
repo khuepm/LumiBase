@@ -339,7 +339,7 @@ apiKeysRouter.post('/', async (c) => {
     );
   }
 
-  const body = await c.req.json().catch(() => null);
+  const body = await c.req.json<{ scope?: unknown } | null>().catch(() => null);
   if (body?.scope === 'organization') return c.json({ errors: [{ code: 'SCOPE_NOT_ALLOWED' }] }, 400);
   const parsed = createApiKey.safeParse(body);
   if (!parsed.success) {
