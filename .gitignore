@@ -57,5 +57,5 @@ docs/.i18n/parity-report.json
 # lumibase-ai/extensions; keep a stray old checkout from being re-added.
 /extensions/
 
-# Redis snapshots written by local test runs (never commit)
+# Local Redis snapshots
 *.rdb

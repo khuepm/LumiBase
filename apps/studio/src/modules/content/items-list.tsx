@@ -202,6 +202,16 @@ export function ItemsListPage() {
     [fields, perms, collection],
   );
 
+  // Every item has a system publication status. A collection that also has its
+  // own `status` field would show two columns with the same header, so the
+  // system one is named for what it is.
+  // A field *labelled* "Status" (e.g. `workflow_status`) reads the same in the
+  // uppercase header, so the label counts too.
+  const hasStatusField = useMemo(
+    () => fields.some((f) => f.name === 'status' || f.label?.trim().toLowerCase() === 'status'),
+    [fields],
+  );
+
   // Filter builder should only offer fields the user can read.
   const filterableFields = useMemo(
     () => fields.filter((f) => perms.fieldAllowed(collection, 'read', f.name)),
@@ -486,16 +496,23 @@ export function ItemsListPage() {
                     />
                   </th>
                   <SortableTh label="id" field="id" sort={sort} onClick={toggleSort} />
-                  <SortableTh label="status" field="status" sort={sort} onClick={toggleSort} />
-                  {visibleFields.map((f) => (
-                    <SortableTh
-                      key={f.id}
-                      label={f.name}
-                      field={f.name}
-                      sort={sort}
-                      onClick={toggleSort}
-                    />
-                  ))}
+                  <SortableTh label={hasStatusField ? 'publication' : 'status'} field="status" sort={sort} onClick={toggleSort} />
+                  {visibleFields.map((f) =>
+                    f.name === 'status' ? (
+                      // The API resolves the `status` sort key to the system
+                      // column, so a same-named field cannot be sorted on its
+                      // own; a plain header keeps the arrow on one column only.
+                      <th key={f.id} className="px-4 py-2 font-medium">{f.label || f.name}</th>
+                    ) : (
+                      <SortableTh
+                        key={f.id}
+                        label={f.label || f.name}
+                        field={f.name}
+                        sort={sort}
+                        onClick={toggleSort}
+                      />
+                    ),
+                  )}
                   <SortableTh label="updated" field="updated_at" sort={sort} onClick={toggleSort} />
                 </tr>
               </thead>

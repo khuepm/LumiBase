@@ -26,7 +26,8 @@
     "migrate:preflight": "tsx scripts/migrate.ts preflight",
     "migrate:dry-run": "tsx scripts/migrate.ts dry-run",
     "migrate:version": "tsx scripts/migrate.ts version",
-    "recover:organization-owner": "tsx scripts/recover-organization-owner.ts"
+    "recover:organization-owner": "tsx scripts/recover-organization-owner.ts",
+    "copy:site-domains": "tsx scripts/copy-site-domains-to-default.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

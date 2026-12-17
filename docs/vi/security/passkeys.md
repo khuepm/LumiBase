@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 9
-lastUpdated: 2026-12-17T06:26:14.703Z
+version: 10
+lastUpdated: 2026-12-17T12:47:17.355Z
 translatedFrom: en
-sourceHash: f464fdf6877b2cd3
+sourceHash: b9484f502725b3f1
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T06:26:14.703Z
-codeVerifiedHash: f464fdf6877b2cd3
+codeVerified: 2026-12-17T12:47:17.355Z
+codeVerifiedHash: b9484f502725b3f1
 codeVerifiedClaims: 56
 ---
 
@@ -30,7 +30,7 @@ Passkey đứng cạnh TOTP; một người dùng có thể có cả hai.
 
 | Cách đăng nhập | Endpoint | `amr` của phiên | `tfaVerified` |
 |---|---|---|---|
-| Chỉ mật khẩu | `POST /api/v1/auth/login` | — | không |
+| Chỉ mật khẩu | `POST /api/v1/auth/login` | `["pwd"]` | không |
 | Mật khẩu + TOTP | `/auth/login` → `POST /api/v1/auth/verify-totp` | `["pwd","totp"]` | có |
 | Mật khẩu + passkey | `/auth/login` → `POST /api/v1/auth/passkey/options` → `POST /api/v1/auth/passkey/verify` (kèm `challengeToken`) | `["pwd","webauthn"]` | có |
 | Chỉ passkey (không mật khẩu) | `POST /api/v1/auth/passkey/options` → `POST /api/v1/auth/passkey/verify` (không có `challengeToken`) | `["webauthn"]` | có |
@@ -121,8 +121,9 @@ Cả hai endpoint xác thực là đường công khai, được liệt kê cạ
   `ceremonyId` ngẫu nhiên. Bước verify giành quyền bằng bộ đếm nguyên tử rồi xóa
   nó, nên một nghi thức chỉ dùng được một lần; nếu cache không đếm được, verify
   thất bại theo hướng đóng. Khi là yếu tố thứ hai, nghi thức gắn với người dùng,
-  site và `jti` của challenge token, và `jti` bị tiêu khi dùng, đúng như
-  `/auth/verify-totp`.
+  site và `jti` của challenge token, và `jti` đếm số lần thử đúng như
+  `/auth/verify-totp`: một assertion thất bại dùng một trong 5 lần thử của
+  challenge (bắt đầu một nghi thức mới để thử lại), một assertion hợp lệ thì tiêu nó.
 - **Bộ đếm đi lùi.** Bộ đếm chữ ký đã lưu phải tăng nghiêm ngặt khi một trong
   hai phía khác 0 (authenticator không giữ bộ đếm luôn báo 0 và được chấp nhận).
   Đi lùi bị từ chối với `401 INVALID_PASSKEY` và ghi audit

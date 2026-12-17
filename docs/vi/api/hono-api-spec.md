@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 91
-lastUpdated: 2026-12-17T06:48:50.959Z
+version: 92
+lastUpdated: 2026-12-17T12:47:11.449Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e3abcb37517639f0
+sourceHash: 2e95c4b3ab127e14
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T06:48:50.959Z
-codeVerifiedHash: e3abcb37517639f0
+codeVerified: 2026-12-17T12:47:11.449Z
+codeVerifiedHash: 2e95c4b3ab127e14
 codeVerifiedClaims: 900
 ---
 
@@ -68,6 +68,8 @@ Phản hồi lỗi:
 | `RATE_LIMITED` | 429 | Vượt quá giới hạn tốc độ — tuân thủ `Retry-After` |
 | `RATE_LIMIT_UNAVAILABLE` | 503 | Cache phía sau của rate limiter không khả dụng và bản triển khai chạy throttle ở chế độ **fail-closed** (`LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true`). Tạm thời — thử lại với lùi thời gian (backoff). Không xuất hiện trong cấu hình mặc định fail-open |
 | `SITE_NOT_FOUND` | 404 | Header `X-Lumi-Site` trỏ tới tenant không tồn tại |
+| `TENANT_READ_ONLY` | 403 | Site đang ở chế độ chỉ đọc: `GET` / `HEAD` / `OPTIONS` được phục vụ, mọi method khác bị từ chối, trừ dưới `/api/v1/auth` (nhưng không gồm `POST /api/v1/auth/register` và `POST /api/v1/auth/site-invite`, vốn thêm một người vào site) và `/api/v1/me` và các route ticket realtime. `reasonCode` của guard chỉ có khi người gọi là thành viên hoặc API key của site. Chỉ phát ra khi deployment đăng ký một tenant state guard — xem [Điểm mở rộng nền tảng](../architecture/platform-extension-points.md#tenant-state-guard) |
+| `TENANT_SUSPENDED` | 403 | Site đang bị đình chỉ: mọi request có xác thực bị từ chối, trừ `/api/v1/auth` (ngoại trừ `POST /api/v1/auth/register` và `POST /api/v1/auth/site-invite`) và `/api/v1/me/data-export`. Chỉ thành viên hoặc API key của site nhận mã này; người khác, và mọi bề mặt công khai, nhận `404 TENANT_NOT_FOUND` thay vào đó. Chỉ phát ra khi deployment đăng ký một tenant state guard |
 | `TOKEN_EXPIRED` | 401 | JWT đã hết hạn — làm mới và thử lại |
 | `SKILL_DENIED` | 403 | AI skill yêu cầu một capability mà phiên làm việc thiếu |
 | `HITL_REQUIRED` | 202 | Thao tác nguy hiểm cần sự phê duyệt của con người (Human-In-The-Loop) |
@@ -82,6 +84,9 @@ Phản hồi lỗi:
 | `APPROVAL_ALREADY_DECIDED` | 409 | Quyết định phê duyệt trái ngược đã được commit |
 | `POOLED_ACCOUNT_STUDIO_ROLE` | 409 | Tài khoản thuộc identity pool của một site không thể giữ role có quyền Studio (#1202) |
 | `SITE_HAS_END_USERS` | 409 | Site đã có người dùng cuối ở pool mặc định nên không thể gán identity pool (`members` = số lượng) (#1202) |
+| `IMPERSONATION_FORBIDDEN` | 403 | Access token mang claim `act` (RFC 8693), và thao tác tự phục vụ (`action`: `password`, `mfa`, `linked_identities`, `sessions`, `consents`, `account_deletion`, `data_export`, `api_keys`) chỉ chủ tài khoản được làm (#1250) |
+| `ACCOUNT_NOT_VERIFIED` | 403 | Đăng nhập đúng mật khẩu vào tài khoản chưa xác minh địa chỉ email; tài khoản bị tạm ngưng là `ACCOUNT_DISABLED` (#1250) |
+| `SUSPENSION_SOURCE_MISMATCH` | 409 | `PATCH /users/:id` không thể kích hoạt lại tài khoản do nguồn khác (`suspendedBy`: `directory_sync`, `anomaly`) tạm ngưng (#1250) |
 
 > **Tín hiệu Deprecation.** Một điểm cuối sắp ngưng hoạt động sẽ trả về các header response IETF `Deprecation` và `Sunset` (RFC 8594) cộng với `Link rel="deprecation"` dẫn tới changelog. Phía client nên log các header này và chuyển đổi trước ngày `Sunset`. Xem `docs/en/security/owasp-api-top-10-audit.md` (API9).
 
@@ -183,7 +188,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/.well-known/jwks.json` | public | Khoá công khai (JWK Set) để kiểm token phiên ES256; `404` khi chưa cấu hình khoá ký — xem [Khoá ký token](../operations/token-signing-keys.md) |
 | `POST` | `/api/v1/auth/verify-totp` | public | Chặng thứ hai của login hai bước (Studio, hoặc `frontend` trên site đã bật `auth.frontendMfa`) — đổi MFA challenge token + TOTP code (hoặc recovery code) lấy một session |
 | `POST` | `/api/v1/auth/email-otp/send` | public | Gửi mã sáu chữ số qua email cho challenge `frontend` có `methods` chứa `email_otp` → `202` |
-| `POST` | `/api/v1/auth/verify-email-otp` | public | Hoàn tất challenge `frontend` bằng mã đã gửi (tiêu challenge) → session, `amr: ["pwd","otp"]` |
+| `POST` | `/api/v1/auth/verify-email-otp` | public | Hoàn tất challenge `frontend` bằng mã đã gửi (mã đúng thì tiêu challenge; mã sai dùng một trong 5 lần thử của nó) → session, `amr: ["pwd","otp"]` |
 | `POST` | `/api/v1/auth/otp/request` | public | Mã đăng nhập không mật khẩu cho realm frontend (`auth.frontendMfa.passwordless`); `202` chung |
 | `POST` | `/api/v1/auth/otp/verify` | public | Đổi mã không mật khẩu → session `frontend`, `amr: ["email_otp"]` |
 | `POST` | `/api/v1/auth/magic-link/request` | public | Gửi link đăng nhập dùng một lần tới `redirectUrl` (một trong các `auth.frontendMfa.origins` của site); `202` chung |
@@ -256,8 +261,9 @@ session. Nó trả về một challenge:
 ```
 
 Challenge token mang audience `mfa-challenge` nên không thể replay như một
-session JWT, và `jti` của nó dùng-một-lần (được theo dõi trong cache provider).
-Verify bị giới hạn tần suất theo user và theo IP. Verify thành công thì access
+session JWT. `jti` của nó cho phép 5 lần thử yếu tố thứ hai (được theo dõi
+trong cache provider): mã sai dùng một lần, mã đúng thì tiêu challenge, nên một
+challenge mở được nhiều nhất một session. Verify bị giới hạn tần suất theo user và theo IP. Verify thành công thì access
 JWT được cấp với `amr: ["pwd", "totp"]`. Step-up theo policy
 (`anomalyAction: 'require_mfa'`) dùng đúng luồng challenge này khi user đã
 enroll TOTP, và vẫn trả `401 MFA_REQUIRED` khi họ chưa enroll.
@@ -377,6 +383,17 @@ bằng một manifest có chữ ký, và được chọn bật theo từng site.
 Các endpoint manifest từ chối API key. Route có gắn cờ trả `404 NOT_FOUND` khi
 cờ đang tắt, giống một route không tồn tại.
 
+### Feature discovery
+
+Những tính năng bổ sung mà một deployment cung cấp cho site đang chọn, để client
+bỏ qua UI của các module chưa được cài. Hướng dẫn:
+[Điểm mở rộng nền tảng](../architecture/platform-extension-points.md#feature-gate).
+
+| Method | Path | Auth | Mô tả |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/system/features` | member | `{ data: { features: string[] } }` — tên các tính năng, đã sắp xếp, không trùng lặp. Luôn là `{ "features": [] }` trừ khi deployment đăng ký một feature gate. `Cache-Control: private, no-store` |
+
+Danh sách chỉ mô tả phần bổ sung. Không endpoint có sẵn nào được bật tắt theo nó.
 
 ### Nâng cấp trong ứng dụng
 
@@ -1090,7 +1107,6 @@ environment trả `X-Robots-Tag: noindex, nofollow`.
 | `GET/PATCH/DELETE` | `/api/v1/users/:id` | Lấy / cập nhật / xóa người dùng |
 | `GET`/`PATCH` | `/api/v1/users/:id/metadata` | Đọc / thay `publicMetadata` và `privateMetadata` của một thành viên trên site này (quản trị site) |
 | `POST` | `/api/v1/users/invite` | Gửi email mời |
-| `POST` | `/api/v1/users/:id/impersonate` | Mạo danh (chỉ admin) |
 | `GET` | `/api/v1/users/:id/sessions` | Liệt kê các phiên hoạt động |
 | `DELETE` | `/api/v1/sessions/:id` | Thu hồi một phiên làm việc |
 | `GET/POST/PATCH/DELETE` | `/api/v1/teams` | CRUD Team |

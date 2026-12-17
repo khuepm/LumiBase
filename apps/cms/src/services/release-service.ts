@@ -16,7 +16,8 @@
  * §4.4 + open question §11.2.)
  */
 
-import { and, asc, desc, eq, isNotNull, lte, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, lte, ne, notInArray } from 'drizzle-orm';
+import { batchForOpenSites, type SiteWorkGate } from '../platform/tenant-state';
 import {
   collections,
   items,
@@ -590,11 +591,11 @@ function summarize(outcomes: PublishOutcome[]): string {
  * from the shared content-scheduler tick.
  */
 export async function sweepDueReleases(
-  deps: { db: Database; scope?: SiteScope },
+  deps: { db: Database; scope?: SiteScope; tenantGate?: SiteWorkGate },
   now = new Date(),
   publishFn?: (siteId: string, releaseId: string) => Promise<void>,
 ): Promise<number> {
-  const due = await deps.db
+  const due = await batchForOpenSites(deps.tenantGate, 'write', (excluded) => deps.db
     .select({ id: releases.id, siteId: releases.siteId, maintenanceWindow: releases.maintenanceWindow })
     .from(releases)
     .where(
@@ -604,10 +605,11 @@ export async function sweepDueReleases(
         lte(releases.publishAt, now),
         // Only the sites this pass may touch (#1110); nothing when unscoped.
         siteScopeWhere(releases.siteId, deps.scope),
+        excluded.length > 0 ? notInArray(releases.siteId, [...excluded]) : undefined,
       ),
     )
     .orderBy(asc(releases.publishAt))
-    .limit(100);
+    .limit(100));
   if (due.length === 0) return 0;
 
   let count = 0;

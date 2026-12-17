@@ -80,7 +80,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#909 backend templates — tenant isolati
       permissionCtx: { userId, siteId: site, roleId: `role_${site}`, ip: null, headers: {} },
     });
     const { plan } = await new BackendTemplatePlanner({ db, siteId: site, userId, cmsVersion: '2.2.0' }).plan({
-      template: { source: 'official', slug: 'wordpress-alike', version: '1.0.0' } as never,
+      template: { source: 'official', slug: 'wordpress-alike', version: '1.0.1' } as never,
       targetSiteId: site,
       seedMode: 'pack',
       seedPack: 'demo',

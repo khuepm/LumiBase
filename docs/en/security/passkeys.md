@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 9
-lastUpdated: 2026-12-17T06:26:14.703Z
-contentHash: f464fdf6877b2cd3
-codeVerified: 2026-12-17T06:26:14.703Z
-codeVerifiedHash: f464fdf6877b2cd3
+version: 10
+lastUpdated: 2026-12-17T12:47:17.355Z
+contentHash: b9484f502725b3f1
+codeVerified: 2026-12-17T12:47:17.355Z
+codeVerifiedHash: b9484f502725b3f1
 codeVerifiedClaims: 56
 ---
 
@@ -27,7 +27,7 @@ Passkeys sit beside it; a user can hold both.
 
 | Sign-in path | Endpoints | Session `amr` | `tfaVerified` |
 |---|---|---|---|
-| Password only | `POST /api/v1/auth/login` | — | no |
+| Password only | `POST /api/v1/auth/login` | `["pwd"]` | no |
 | Password + TOTP | `/auth/login` → `POST /api/v1/auth/verify-totp` | `["pwd","totp"]` | yes |
 | Password + passkey | `/auth/login` → `POST /api/v1/auth/passkey/options` → `POST /api/v1/auth/passkey/verify` (with `challengeToken`) | `["pwd","webauthn"]` | yes |
 | Passkey only (passwordless) | `POST /api/v1/auth/passkey/options` → `POST /api/v1/auth/passkey/verify` (no `challengeToken`) | `["webauthn"]` | yes |
@@ -118,8 +118,9 @@ Both auth endpoints are public paths, listed beside `/auth/verify-totp` in the
   random `ceremonyId`. Verify claims it with an atomic counter and deletes it,
   so a ceremony can be redeemed once; if the cache cannot count, verify fails
   closed. As a second factor the ceremony is bound to the challenge token's
-  user, site and `jti`, and the `jti` is spent on use exactly as in
-  `/auth/verify-totp`.
+  user, site and `jti`, and the `jti` counts attempts exactly as in
+  `/auth/verify-totp`: a failed assertion uses one of the challenge's 5
+  attempts (begin a new ceremony to retry), a verified one spends it.
 - **Counter regression.** The stored signature counter must strictly increase
   once either side is non-zero (authenticators that keep no counter report 0
   forever and are accepted). A regression is rejected with `401 INVALID_PASSKEY`

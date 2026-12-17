@@ -504,6 +504,12 @@ export interface Variables {
    */
   ip?: string;
   /**
+   * End-user client IP forwarded by an authenticated internal caller
+   * (#1250): set only by `withForwardedClientIp` (in-process registration or
+   * a valid signature). `extractClientIp` prefers it over every other signal.
+   */
+  forwardedClientIp?: string;
+  /**
    * Raw `User-Agent` header for the current request (admin-setup-wizard
    * task 11.2; Req 15.2). Populated by the `audit-context` middleware
    * alongside {@link Variables.ip} so audit entries can carry the UA
@@ -527,6 +533,14 @@ export interface Variables {
    * `entitlementsFor(c)` in `platform/request.ts`; unset until something asks.
    */
   entitlements?: Promise<import('@lumibase/contracts/platform').EntitlementSnapshot>;
+  /**
+   * Memoised tenant state of this request. Set lazily by `tenantStateFor(c)`
+   * in `platform/tenant-state.ts`; unset until something asks.
+   */
+  tenantState?: {
+    siteId: string | null;
+    state: Promise<import('@lumibase/contracts/platform').TenantState>;
+  };
   /**
    * Internal response-type marker for observability/log enrichment.
    * Currently used by `adminPathGuard` (admin-setup-wizard Req 5.2) to

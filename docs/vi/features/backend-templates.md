@@ -1,13 +1,13 @@
 ---
-version: 9
-lastUpdated: 2026-11-29T02:51:07.754Z
+version: 11
+lastUpdated: 2026-12-17T04:39:18.562Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 723e3e829eebc347
+sourceHash: ca1e0ad9c7d3fdd0
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T02:51:07.754Z
-codeVerifiedHash: 723e3e829eebc347
+codeVerified: 2026-12-17T04:39:18.562Z
+codeVerifiedHash: ca1e0ad9c7d3fdd0
 codeVerifiedClaims: 30
 ---
 
@@ -233,8 +233,11 @@ nhất được ghi là dòng plan (`lumibase_backend_template_plans`, gắn v�
   plan (xem bên dưới).
 - **Namespace.** `prefix` được thêm vào trước mọi tên collection, và `map` đổi
   tên từng collection. Chỉ các tham chiếu cấu trúc được viết lại: tên collection
-  trong collection, field, relation, junction và seed record. Mô tả, ghi chú,
-  options, display template và giá trị seed giữ nguyên văn bản.
+  trong collection, field, relation, junction và seed record, và collection mà
+  ô chọn quan hệ hoặc phần hiển thị quan hệ trỏ tới (`options.collection`,
+  `displayOptions.collection`) khi đó là một collection của template. Mô tả,
+  ghi chú, mọi option khác, display template và giá trị seed giữ nguyên văn
+  bản.
 - **Chỉ tạo mới.** Collection đích cùng tên là `409 NAME_CONFLICT`, kể cả khi
   schema giống hệt, và response liệt kê các xung đột. Template không bao giờ gộp
   vào, hay thay thế, collection có sẵn; hãy chọn một namespace. Các collection
@@ -412,7 +415,7 @@ mọi client khác.
 - **Approval.** Cài từ Studio chạy với quyền site admin của chính bạn. Một yêu
   cầu cài từ agent qua MCP sẽ chờ ở Mission Control → Inbox (xem ở trên).
 
-## Template chính thức: `wordpress-alike` 1.0.0
+## Template chính thức: `wordpress-alike` 1.0.1
 
 Một backend blog dựng theo các khái niệm quen thuộc của WordPress. Nó đi kèm
 CMS (`GET /api/v1/backend-templates/official`). Asset là
@@ -434,6 +437,13 @@ và nó nhắm tới CMS `>=2.1.0 <3.0.0`.
 field, nên `author.name` hoặc `parent.title` đọc được qua nó. Các junction
 taxonomy là collection tường minh.
 
+- **Field quan hệ trong Studio.** Từ 1.0.1 mọi field quan hệ dùng ô chọn
+  `relation-m2o` và kiểu hiển thị `relation`, nên form cho chọn bản ghi liên
+  quan theo tên và danh sách hiện tên. Revision 1.0.0 khai báo một interface
+  mà Studio không có, và các field quan hệ của nó là một ô văn bản chứa id.
+  Backend đã cài từ 1.0.0 giữ nguyên như vậy cho tới khi các field của nó được
+  sửa trong Data model; ngoài điểm này, collection, field và relation của
+  template không đổi.
 - **Author là hồ sơ nội dung, không phải tài khoản đăng nhập.** Một author
   không thể đăng nhập, và việc cài template không tạo user, role hay
   permission nào.
