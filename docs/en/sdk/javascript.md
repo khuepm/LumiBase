@@ -1,11 +1,11 @@
 ---
-version: 8
-lastUpdated: 2026-11-16T02:07:12.243Z
+version: 10
+lastUpdated: 2026-12-14T16:40:57.165Z
 sourceLang: en
-contentHash: 2bc0c8e592654208
-codeVerified: 2026-11-17T19:25:58.420Z
-codeVerifiedHash: 2bc0c8e592654208
-codeVerifiedClaims: 8
+contentHash: fc806ab8f1990479
+codeVerified: 2026-12-14T16:40:57.165Z
+codeVerifiedHash: fc806ab8f1990479
+codeVerifiedClaims: 36
 ---
 
 # LumiBase JavaScript SDK
@@ -31,9 +31,10 @@ Two things to know before the examples, because they differ from most CMS client
    functions you pass to `request` — a command is a function that takes the
    client and returns a promise. This keeps the bundle tree-shakeable: you import
    only the commands you use.
-2. **There is no `login()`.** The client takes a `token` you already hold. Obtain
-   it through your auth flow (Logto, or `dev:<logtoId>` in dev mode) and pass it
-   in. The client can silently refresh it if you also supply a `refreshToken`.
+2. **The client holds one session.** Pass a `token` you already hold (an API key,
+   a session JWT, or `dev:<logtoId>` in dev mode), or `''` and sign a user in
+   with the [`auth()` plugin](#end-user-sign-in-via-auth). The client can
+   silently refresh the session if it also has a `refreshToken`.
 
 A convenience plugin, `legacyRest()`, bundles the whole REST surface into grouped
 namespaces if you would rather not import commands individually.
@@ -68,11 +69,11 @@ const articles = await client.request(
 | Option | Type | Required | Description |
 |--------|------|----------|-------------|
 | `url` | `string` | Yes | API base URL, e.g. `https://api.lumibase.dev` |
-| `token` | `string` | Yes | Bearer token (Logto access token, or `dev:<logtoId>` in dev mode) |
+| `token` | `string` | Yes | Bearer token: a session JWT, an API key (`lbk_…`) or `dev:<logtoId>` in dev mode. `''` sends no `Authorization` header until `setSession()` gives the client one |
 | `siteId` | `string` | Yes | Active tenant id; sent as `X-Lumi-Site` |
 | `fetcher` | `typeof fetch` | No | Override fetch (Node/Workers polyfills); defaults to `globalThis.fetch` |
 | `headers` | `Record<string, string>` | No | Extra headers on every request |
-| `onUnauthorized` | `() => void` | No | Fires once on a `401`, before the `LumiError` throws — clear the stale token and route to login. With auto-refresh on, it fires only after a refresh attempt also fails |
+| `onUnauthorized` | `() => void` | No | Fires once on a `401`, before the `LumiError` throws — clear the stale token and route to login. With auto-refresh on, it fires only after a refresh attempt also fails. It does not fire when a sign-in route refuses a credential (a wrong password or code) |
 | `refreshToken` | `string` | No | Rotating refresh token. A `401` then triggers one `POST /api/v1/auth/refresh` and retries the original request once |
 | `onTokensRefreshed` | `(tokens) => void` | No | Called after a successful silent refresh with the rotated pair, so the host can persist them — the old refresh token is now revoked |
 
@@ -82,7 +83,9 @@ The returned `LumiClient`:
 |--------|-------------|
 | `rawRequest<T>(path, init?)` | One HTTP call; returns `{ data, meta? }` |
 | `request<Output>(command)` | Runs a command function against this client |
-| `with(plugin)` | Returns the client extended by a plugin's members |
+| `with(plugin)` | Returns the client extended by a plugin's members; chained plugins keep every earlier plugin's members in the type |
+| `setSession(session \| null)` | Adopt `{ token, refreshToken? }` after a sign-in, or drop the session with `null` |
+| `refreshToken` | The refresh token the client holds now, or `undefined`. Read-only; it rotates on every refresh |
 | `url`, `token`, `siteId`, `fetcher` | The resolved configuration |
 
 Refresh is single-flight: a burst of parallel `401`s triggers one refresh, not one per request.
@@ -109,6 +112,88 @@ Namespaces exposed: `schema` (`collections`, `fields`, `relations`), `items`,
 `presets`, `translations`, `tm`, `settings`, `uploads`, `site`, `domains`,
 `users`, `teams`, `folders`, `files`, `webhooks`, `activity`, `extensions`,
 `deployments`, `realtime`.
+
+---
+
+## End-user sign-in via `auth()`
+
+Apps built on LumiBase sign their users in against the site's own accounts
+(`/api/v1/auth/*`, in `packages/sdk/src/rest/auth.ts`). Start the client with
+an empty `token` — it sends no `Authorization` header until there is a session —
+and add the `auth()` plugin:
+
+```typescript
+import { createLumiClient, legacyRest, auth } from '@lumibase/sdk'
+
+const lumi = createLumiClient({ url, siteId: 'wordai', token: '' })
+  .with(legacyRest())
+  .with(auth({ onSession: (session) => save(session) })) // null on sign-out
+
+await lumi.auth.register({ email, password, firstName })   // emails a verification link
+await lumi.auth.verifyEmail(tokenFromTheLink)
+
+const result = await lumi.auth.login({ email, password })
+if (result.status === 'mfa_required') {
+  // result.methods: 'totp' | 'email_otp' | 'webauthn'
+  await lumi.auth.verifyTotp({ challengeToken: result.challengeToken, code })
+}
+
+await lumi.items('lessons').list()        // runs as the signed-in user
+const me = await lumi.auth.currentUser()  // { userId, email, roles, isFrontendUser, siteId }
+await lumi.auth.logout()                  // revokes the refresh token server-side, drops the session
+```
+
+The plugin's sign-in methods (`login`, `verifyTotp`, `verifyEmailOtp`,
+`refresh`) adopt the new session on the client with `setSession()`, so later
+calls send the new access token and a `401` refreshes with the new refresh
+token. `logout` drops the session even when the server call fails. Without an
+argument it revokes the refresh token the client holds (`lumi.refreshToken`).
+
+| Method | Endpoint | Returns |
+|--------|----------|---------|
+| `register(input)` | `POST /auth/register` | `{ status: 'pending_verification' }`, whether or not the email already has an account |
+| `verifyEmail(token)` | `POST /auth/verify-email` | `{ status: 'verified' \| 'already_verified' }` |
+| `resendVerification(email)` | `POST /auth/resend-verification` | `{ status }` |
+| `login({ email, password, realm? })` | `POST /auth/login` | `{ status: 'authenticated', session }` or `{ status: 'mfa_required', challengeToken, expiresIn, methods }` |
+| `verifyTotp({ challengeToken, code \| recoveryCode })` | `POST /auth/verify-totp` | the session |
+| `sendEmailOtp(challengeToken)`, `verifyEmailOtp({ challengeToken, code })` | `POST /auth/email-otp/send`, `POST /auth/verify-email-otp` | `{ status }`, then the session |
+| `refresh(refreshToken)` | `POST /auth/refresh` | the rotated pair |
+| `logout(refreshToken?)` | `POST /auth/logout` | — |
+| `currentUser()` | `GET /auth/me` | the caller |
+| `forgotPassword(email)`, `resetPassword({ token, password })` | `POST /auth/forgot-password`, `POST /auth/reset-password` | `{ status }` |
+| `passwordPolicy()` | `GET /auth/password-policy` | the site's password rules |
+
+Each method also exists as a command (`login`, `register`, `verifyEmail`,
+`getCurrentUser`, `refreshSession`, …) for `client.request(...)`. Commands
+return what the server answered and never change the client's session.
+
+Failures reject with `LumiError` carrying the server's code, for example
+`INVALID_CREDENTIALS` (401), `ACCOUNT_DISABLED` (403, the email is not verified
+yet), `TENANT_ACCESS_DENIED` (403, the account is not a member of this site),
+`REGISTRATION_DISABLED`, `PASSWORD_POLICY` (400, names each rule) and
+`RATE_LIMITED` (429).
+
+A `401` from a sign-in route (`login`, `verifyTotp`, `verifyEmailOtp`, …) is
+about the credential you sent, not about the session. The client does not
+refresh and send it again, and does not call `onUnauthorized`. A second-factor
+challenge works once: after a wrong code, call `login` again for a new one.
+
+Notes:
+
+- **Where to keep tokens.** In a server-rendered app (Next.js, Remix…), call
+  these from server code and keep the pair in `httpOnly` cookies; never put a
+  refresh token in `localStorage`. `onSession` and the client's
+  `onTokensRefreshed` hand you every new pair to persist.
+- **One client per user.** A client holds one session and `auth()` changes it
+  in place. On a server, create the client inside the request; a client shared
+  between requests would serve one user's session to another.
+- **Accounts belong to the site.** A session works only on the site that issued
+  it. On a site with its own identity pool the same email is a separate account
+  from other sites'; `realm: 'studio'` signs staff in there instead of end users.
+- **`legacyRest()` keeps `auth.me()`**, which returns the `{ data }` envelope.
+  The two plugins merge into one `auth` namespace in either order.
+- Passkeys (`webauthn`) need a browser WebAuthn ceremony and are not wrapped yet:
+  call `/api/v1/auth/passkey/*` with `rawRequest`.
 
 ---
 

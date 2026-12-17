@@ -9,6 +9,9 @@ import { loadHostedPagesPolicy, type HostedPagesPolicy } from '../services/auth/
 import { HOSTED_AUTH_BASE_PATH, originOf, type HostedAuthPage } from '../services/auth/hosted-pages-url';
 import { resolveHostSite } from '../services/domains/host-cache';
 import { lookupActiveDomainSite } from '../services/domains/host-lookup';
+import { allowUnauthenticatedLookup } from '../services/domains/host-lookup-brake';
+import { isPlatformHost, isPlausibleHostname } from '../services/domains/platform-hosts';
+import { siteExists } from '../services/domains/site-exists-cache';
 import { isValidSiteId } from '../services/identifier-guard';
 import { HOSTED_AUTH_SCRIPT } from './hosted-auth-script';
 
@@ -54,6 +57,7 @@ const TEXT = {
     disabled: 'This account is not active.',
     rateLimited: 'Too many attempts. Wait a moment and try again.',
     failed: 'Something went wrong. Try again.',
+    retry: 'Try again',
     openApp: 'Open {app}',
     closeTab: 'You can close this tab.',
     notFoundTitle: 'Page not available',
@@ -78,6 +82,7 @@ const TEXT = {
     disabled: 'Tài khoản này không hoạt động.',
     rateLimited: 'Thử quá nhiều lần. Hãy đợi một lát rồi thử lại.',
     failed: 'Đã có lỗi. Hãy thử lại.',
+    retry: 'Thử lại',
     openApp: 'Mở {app}',
     closeTab: 'Bạn có thể đóng tab này.',
     notFoundTitle: 'Trang không khả dụng',
@@ -147,13 +152,13 @@ function shell(opts: { lang: Lang; title: string; brandColor: string; body: stri
     + `</style></head><body><main>${opts.body}</main></body></html>`;
 }
 
-function htmlResponse(c: Context<AppEnv>, html: string, status: 200 | 400 | 404): Response {
+function htmlResponse(c: Context<AppEnv>, html: string, status: 200 | 400 | 404 | 429): Response {
   c.header('Cache-Control', 'no-store');
   c.header('X-Robots-Tag', 'noindex, nofollow');
   return c.html(html, status);
 }
 
-function messagePage(c: Context<AppEnv>, lang: Lang, title: string, message: string, status: 400 | 404): Response {
+function messagePage(c: Context<AppEnv>, lang: Lang, title: string, message: string, status: 400 | 404 | 429): Response {
   const body = `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>`;
   return htmlResponse(c, shell({ lang, title, brandColor: '#2f6feb', body }), status);
 }
@@ -164,7 +169,7 @@ function requestHost(c: Context<AppEnv>): string {
 }
 
 type SiteResolution =
-  | { ok: true; siteId: string }
+  | { ok: true; siteId: string; byHost: boolean }
   | { ok: false; reason: 'mismatch' | 'unknown' };
 
 /**
@@ -179,6 +184,9 @@ type SiteResolution =
  */
 function isSharedHost(c: Context<AppEnv>, host: string): boolean {
   if (LOCAL_HOSTS.has(host)) return true;
+  // Platform hosts (reserved labels under the free suffix, the public and
+  // Studio URLs) are named by configuration and never route to a site.
+  if (host && isPlatformHost(host, c.env)) return true;
   const suffix = (c.env?.LUMIBASE_FREE_DOMAIN_SUFFIX ?? FREE_DOMAIN_SUFFIX).trim().toLowerCase();
   if (suffix && host === `api.${suffix}`) return true;
   const proc = typeof process !== 'undefined' ? process.env : undefined;
@@ -190,24 +198,31 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
 
 /**
  * The site a page belongs to: the host's own site when the host is a site
- * domain, otherwise `?site=` on a shared host ({@link isSharedHost}). A host
- * that routes to one site never serves another site's page, whatever the query
- * says, and a host that is neither serves no page.
+ * domain, otherwise `?site=` on a shared host ({@link isSharedHost}: the
+ * shared API host, the instance's public origin and the other platform hosts,
+ * which never route to a site). A host that routes to one site never serves
+ * another site's page, whatever the query says, and a host that is neither
+ * serves no page.
  */
 async function resolvePageSite(c: Context<AppEnv>): Promise<SiteResolution> {
   const querySite = c.req.query('site') ?? '';
   const host = requestHost(c);
   const cache = c.get('runtime')?.cache;
   let hostSite: string | null = null;
-  if (host && cache) {
-    hostSite = await resolveHostSite(cache, host, (h) => lookupActiveDomainSite(systemDbFor(c), h));
+  if (host && cache && isPlausibleHostname(host) && !isPlatformHost(host, c.env)) {
+    hostSite = await resolveHostSite(
+      cache,
+      host,
+      (h) => lookupActiveDomainSite(systemDbFor(c), h, c.env),
+      () => allowUnauthenticatedLookup(c),
+    );
   }
   if (hostSite) {
     if (querySite && querySite !== hostSite) return { ok: false, reason: 'mismatch' };
-    return { ok: true, siteId: hostSite };
+    return { ok: true, siteId: hostSite, byHost: true };
   }
   if (!isSharedHost(c, host)) return { ok: false, reason: 'unknown' };
-  if (querySite && isValidSiteId(querySite)) return { ok: true, siteId: querySite };
+  if (querySite && isValidSiteId(querySite)) return { ok: true, siteId: querySite, byHost: false };
   return { ok: false, reason: 'unknown' };
 }
 
@@ -250,7 +265,8 @@ function pageBody(page: HostedAuthPage, view: SiteView, t: Strings): { title: st
   };
   const done = `<div id="lb-done" hidden><p id="lb-done-text" class="msg"></p>`
     + (open
-      ? `<a class="btn" href="${escapeHtml(open)}">${escapeHtml(t.openApp.replace('{app}', view.name))}</a>`
+      // A function replacement: `$&` or `$'` in the name stays literal.
+      ? `<a class="btn" href="${escapeHtml(open)}">${escapeHtml(t.openApp.replace('{app}', () => view.name))}</a>`
       : '')
     + `<p class="muted">${escapeHtml(t.closeTab)}</p></div>`;
   const title = page === 'verify-email' ? t.verifyTitle : t.resetTitle;
@@ -265,6 +281,7 @@ function pageBody(page: HostedAuthPage, view: SiteView, t: Strings): { title: st
   const body = `<p class="site">${escapeHtml(view.name)}</p><h1>${escapeHtml(title)}</h1>`
     + content
     + `<p id="lb-error" class="msg err" role="alert" hidden></p>`
+    + (page === 'verify-email' ? `<button id="lb-retry" type="button" hidden>${escapeHtml(t.retry)}</button>` : '')
     + done
     + `<script type="application/json" id="lb-config">${jsonForHtml(config)}</script>`
     + `<script src="${HOSTED_AUTH_BASE_PATH}/hosted-auth.js" defer></script>`;
@@ -276,12 +293,20 @@ async function servePage(c: Context<AppEnv>, page: HostedAuthPage): Promise<Resp
   if (!resolved.ok) {
     return messagePage(c, 'en', TEXT.en.badSiteTitle, TEXT.en.badSite, 400);
   }
-  const view = await loadSiteView(c, resolved.siteId).catch(() => null);
-  // An unknown site and a site with the pages off answer alike.
-  if (!view || !view.policy.enabled) {
-    const lang = view?.lang ?? 'en';
-    return messagePage(c, lang, TEXT[lang].notFoundTitle, TEXT[lang].notFound, 404);
+  const notFound = () => messagePage(c, 'en', TEXT.en.notFoundTitle, TEXT.en.notFound, 404);
+  if (!resolved.byHost) {
+    // `?site=` is the caller's choice: a per-IP budget and the cached
+    // existence check keep made-up ids from reaching a site database.
+    if (!(await allowUnauthenticatedLookup(c))) {
+      return messagePage(c, 'en', TEXT.en.badSiteTitle, TEXT.en.rateLimited, 429);
+    }
+    if (!(await siteExists(systemDbFor(c), c.get('runtime')?.cache, resolved.siteId))) return notFound();
   }
+  // Database errors are not caught: they answer 5xx, not a misleading 404.
+  const view = await loadSiteView(c, resolved.siteId);
+  // An unknown site and a site with the pages off answer alike, in English,
+  // so the answer does not reveal which site ids exist.
+  if (!view || !view.policy.enabled) return notFound();
   const t = TEXT[view.lang];
   const { title, body } = pageBody(page, view, t);
   return htmlResponse(c, shell({ lang: view.lang, title, brandColor: view.brandColor, body }), 200);

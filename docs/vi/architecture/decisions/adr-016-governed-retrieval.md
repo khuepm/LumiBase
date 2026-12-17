@@ -1,13 +1,13 @@
 ---
-version: 7
+version: 8
 sourceLang: en
-lastUpdated: 2026-12-10T16:47:55.685Z
+lastUpdated: 2026-12-14T12:27:15.819Z
 translatedFrom: en
-sourceHash: a0291118260b4e8e
+sourceHash: 6c27bfe7294d59ed
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-10T17:51:30.622Z
-codeVerifiedHash: a0291118260b4e8e
+codeVerified: 2026-12-14T12:27:15.819Z
+codeVerifiedHash: 6c27bfe7294d59ed
 codeVerifiedClaims: 16
 ---
 
@@ -133,6 +133,11 @@ trước khi bất kỳ thông tin nào được dùng để ra quyết định.
    vấn đề cụ thể mà C không giải quyết được. ADR này không thêm datastore nào
    vào production. Startup credits được tính vào ngân sách R&D, không bao giờ
    tính vào TCO ở trạng thái ổn định.
+
+   *Sửa đổi 2026-12-14 (owner):* E7 (MongoDB, cùng embedding) nay chạy song
+   song với Gate A, bằng startup credits tính vào ngân sách R&D, chỉ để làm
+   bằng chứng — xem [R06](adr-016-r06.md#e7--mongodb-atlas-vector-search).
+   MongoDB vẫn không phải là datastore production.
 6. **Data egress mặc định là từ chối (B179 — owner duyệt ngày 26-11-2026).**
    - Quyền gửi khớp theo site, loại dữ liệu và đích nhận cho mọi tác vụ.
    - Quyền đọc không đồng nghĩa với quyền index hay gửi nội dung cho bên thứ
@@ -211,7 +216,7 @@ trước khi bất kỳ thông tin nào được dùng để ra quyết định.
    | E2 | E1 + Voyage rerank | luôn |
    | E2.5 | Meili hybrid + Voyage embedding (`userProvided`) | luôn |
    | E3–E6 | pgvector exact / HNSW / hybrid / + rerank | nếu Gate A không đạt |
-   | E7 | MongoDB, cùng embedding | nếu R06 cần |
+   | E7 | MongoDB, cùng embedding | song song với Gate A, chỉ làm bằng chứng (sửa đổi 2026-12-14) |
 
    Ma trận có thể dừng ở E2 hoặc E2.5. Phương án nào được chọn cũng phải chạy
    scale test ở workload dự kiến, kể cả khi có tải CRUD đồng thời của CMS.

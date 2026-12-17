@@ -3,6 +3,8 @@ import { isOrganizationPath, isMcpPath } from '../services/organization-access';
 import type { AppEnv } from '../env';
 import { resolveHostSite } from '../services/domains/host-cache';
 import { lookupActiveDomainSite } from '../services/domains/host-lookup';
+import { allowUnauthenticatedLookup } from '../services/domains/host-lookup-brake';
+import { isPlatformHost, isPlausibleHostname } from '../services/domains/platform-hosts';
 import { systemDbFor } from './db';
 import { isValidSiteId } from '../services/identifier-guard';
 import { mcpSiteIdFromPath } from '../services/mcp-oauth';
@@ -83,9 +85,18 @@ export const withTenant = (): MiddlewareHandler<AppEnv> => async (c, next) => {
 
   // (2) Exact host → site mapping (custom domains + free subdomains).
   const cache = c.get('runtime')?.cache;
-  if (host && cache) {
-    // A cache miss falls back to `site_domains` (the mapping expires daily).
-    const byHost = await resolveHostSite(cache, host, (h) => lookupActiveDomainSite(systemDbFor(c), h));
+  // Platform hosts (`api.lumibase.dev`, the instance's own public URL …) never
+  // route to a site, even if an old mapping or row says otherwise; neither does
+  // a Host value that is not a hostname.
+  if (host && cache && isPlausibleHostname(host) && !isPlatformHost(host, c.env)) {
+    // A cache miss falls back to `site_domains`, behind a per-IP lookup budget
+    // (this runs before any rate limit, on a caller-chosen Host).
+    const byHost = await resolveHostSite(
+      cache,
+      host,
+      (h) => lookupActiveDomainSite(systemDbFor(c), h, c.env),
+      () => allowUnauthenticatedLookup(c),
+    );
     if (byHost) {
       c.set('siteId', byHost);
       return next();

@@ -1,0 +1,19 @@
+[
+  {
+    "_id": { "$oid": "65a0000000000000000000f1" },
+    "filename": "hero.jpg",
+    "mimeType": "image/jpeg",
+    "filesize": 1234,
+    "width": 800,
+    "height": 600,
+    "url": "/api/media/file/hero.jpg",
+    "alt": "Hero image"
+  },
+  {
+    "_id": { "$oid": "65a0000000000000000000f2" },
+    "filename": "chart.png",
+    "mimeType": "image/png",
+    "filesize": 99,
+    "url": "https://cdn.example.com/chart.png"
+  }
+]

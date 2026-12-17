@@ -257,7 +257,7 @@ collectionsRouter.get('/:name/fields', async (c) => {
 collectionsRouter.put('/:name/fields/:field', async (c) => {
   const denied = await requireSchemaPermission(c, 'schema:update');
   if (denied) return denied;
-  const parsed = fieldInputSchema.safeParse({ ...(await c.req.json()), name: c.req.param('field') });
+  const parsed = fieldInputSchema.safeParse({ ...(await c.req.json<Record<string, unknown>>()), name: c.req.param('field') });
   if (!parsed.success) {
     return c.json(
       { errors: parsed.error.issues.map((i) => ({ code: 'VALIDATION', message: i.message })) },
@@ -388,7 +388,7 @@ collectionsRouter.get('/:name/index-advice', async (c) => {
 collectionsRouter.post('/diff', async (c) => {
   const denied = await requireSchemaPermission(c, 'schema:read');
   if (denied) return denied;
-  const body = await c.req.json();
+  const body = await c.req.json<{ name?: string }>();
   const { name } = body;
   if (!name) {
     return c.json({ errors: [{ code: 'VALIDATION', message: 'name is required' }] }, 400);

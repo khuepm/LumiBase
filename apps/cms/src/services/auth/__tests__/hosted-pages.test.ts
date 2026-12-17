@@ -53,6 +53,16 @@ describe('auth.hostedPages setting', () => {
     'not a url',
     '/relative/path',
     'wordai://auth/ callback',
+    'ms-msdt:/id PCWDiagnostic',
+    'ms-msdt://x',
+    'search-ms://query=x',
+    'search-ms:query=x',
+    'intent://scan/#Intent;scheme=zxing;end',
+    'ms-settings://privacy',
+    'chrome-extension://abc/page.html',
+    'mailto://x@example.com',
+    'wordai:callback',
+    'x:/a',
     `https://example.com/${'a'.repeat(600)}`,
   ])('refuses the return URL %s', (url) => {
     expect(normalizeReturnUrl(url)).toBeNull();

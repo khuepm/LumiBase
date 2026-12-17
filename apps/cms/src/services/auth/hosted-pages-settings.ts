@@ -13,10 +13,12 @@
  *     "appName": "WordAI"                     // optional: label on the pages
  *   }
  *
- * `returnUrl` may be an `https:` URL (http on loopback only) or an app's own
- * URL scheme (`wordai:`), which is how a desktop app is reopened after the
- * person finishes in the browser. Script-capable and local schemes
- * (`javascript:`, `data:`, `file:`, …) are refused. The pages add
+ * `returnUrl` is checked against an allowlist: an `https:` URL, `http:` on
+ * loopback only, or an app's own URL scheme in authority form
+ * (`wordai://auth/callback`), which is how a desktop app is reopened after the
+ * person finishes in the browser. Browser-internal, script-capable and OS
+ * handler schemes (`javascript:`, `file:`, `ms-msdt:`, `search-ms:`,
+ * `intent:` …) never qualify as app schemes. The pages add
  * `event=email_verified` or `event=password_reset` to it and never a token:
  * the app signs in through the normal API afterwards.
  *
@@ -47,13 +49,30 @@ const KNOWN_KEYS = new Set(['enabled', 'returnUrl', 'appName']);
 const MAX_RETURN_URL = 512;
 const MAX_APP_NAME = 60;
 /**
- * Schemes a browser either runs or resolves locally. An app scheme is any
- * other RFC 3986 scheme; these stay refused even though they parse.
+ * An app scheme is a custom scheme used in authority form (`name://…`) or a
+ * reverse-DNS private-use scheme (`com.example.app:/…`), the shapes desktop
+ * and mobile apps register. These names fit that shape but
+ * belong to browsers or operating systems, so they never qualify.
  */
-const FORBIDDEN_SCHEMES = new Set([
-  'javascript:', 'data:', 'vbscript:', 'file:', 'blob:', 'about:', 'filesystem:',
-  'chrome:', 'view-source:', 'ftp:', 'ws:', 'wss:', 'mailto:', 'tel:', 'sms:',
+const SYSTEM_SCHEMES = new Set([
+  'javascript', 'data', 'vbscript', 'file', 'blob', 'about', 'filesystem', 'chrome',
+  'chrome-extension', 'moz-extension', 'edge', 'opera', 'view-source', 'ftp', 'ws', 'wss',
+  'mailto', 'tel', 'sms', 'intent', 'android-app', 'search', 'search-ms', 'shell', 'res',
+  'jar', 'smb', 'nfs', 'afp', 'telnet', 'ssh', 'ldap', 'ldaps', 'gopher', 'resource',
 ]);
+/** OS protocol-handler families (`ms-msdt:`, `ms-settings:`, `x-apple-…:`). */
+const SYSTEM_SCHEME_PREFIXES = ['ms-', 'microsoft-', 'windows-', 'x-apple', 'x-help', 'itms', 'apple-'];
+/** Custom scheme name: letters first, 2–40 characters. */
+const APP_SCHEME = /^[a-z][a-z0-9+.-]{1,39}$/;
+
+function isAppScheme(scheme: string, raw: string): boolean {
+  if (!APP_SCHEME.test(scheme)) return false;
+  if (SYSTEM_SCHEMES.has(scheme)) return false;
+  if (SYSTEM_SCHEME_PREFIXES.some((p) => scheme.startsWith(p))) return false;
+  const rest = raw.slice(scheme.length + 1);
+  // `name://…`, or a reverse-DNS private-use scheme (`com.example.app:/cb`, RFC 8252 §7.1).
+  return rest.startsWith('//') || (scheme.includes('.') && rest.startsWith('/'));
+}
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
@@ -73,10 +92,13 @@ export function normalizeReturnUrl(raw: string): string | null {
   } catch {
     return null;
   }
-  const scheme = url.protocol.toLowerCase();
-  if (FORBIDDEN_SCHEMES.has(scheme)) return null;
-  if (scheme === 'http:' && !LOOPBACK.has(url.hostname)) return null;
-  if ((scheme === 'https:' || scheme === 'http:') && (url.username || url.password)) return null;
+  const scheme = url.protocol.toLowerCase().replace(/:$/, '');
+  if (scheme === 'https' || scheme === 'http') {
+    if (scheme === 'http' && !LOOPBACK.has(url.hostname)) return null;
+    if (url.username || url.password) return null;
+  } else if (!isAppScheme(scheme, value.toLowerCase())) {
+    return null;
+  }
   url.hash = '';
   return url.toString();
 }

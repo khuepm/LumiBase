@@ -1,11 +1,11 @@
 ---
 version: 39
-lastUpdated: 2026-12-14T02:38:24.649Z
+lastUpdated: 2026-12-14T04:03:40.831Z
 sourceLang: en
-contentHash: 29b1010d24635049
-codeVerified: 2026-12-14T02:38:24.649Z
-codeVerifiedHash: 29b1010d24635049
-codeVerifiedClaims: 212
+contentHash: 1ebd5e00be09f77c
+codeVerified: 2026-12-14T04:03:40.831Z
+codeVerifiedHash: 1ebd5e00be09f77c
+codeVerifiedClaims: 214
 ---
 
 # User Management Best Practices
@@ -884,7 +884,7 @@ itself (written through `POST /api/v1/settings`, which answers
 | Field | Meaning |
 |---|---|
 | `enabled` | Required. `true` points the emails at the hosted pages. |
-| `returnUrl` | Optional. The "Open the app" button shown after success, with `event=email_verified` or `event=password_reset` added. An `https` URL (`http` on loopback only) or the app's own URL scheme; `javascript:`, `data:`, `file:` and other browser-local schemes are refused. It never carries a token: the app signs in through `/auth/login` afterwards. |
+| `returnUrl` | Optional. The "Open the app" button shown after success, with `event=email_verified` or `event=password_reset` added. Checked against an allowlist: an `https` URL (`http` on loopback only), or the app's own URL scheme in the form `myapp://…` (or a reverse-DNS scheme such as `com.example.app:/…`). Browser-internal and operating-system handler schemes (`javascript:`, `file:`, `ms-msdt:`, `search-ms:`, `intent:` …) are refused. It never carries a token: the app signs in through `/auth/login` afterwards. |
 | `appName` | Optional, 1–60 characters. The name on the pages; defaults to the site's display title. |
 
 **Where the pages live.** `GET /api/v1/hosted-auth/verify-email` and
@@ -903,9 +903,12 @@ the page script removes it from the address bar.
 site-access checks and audit events of those endpoints apply unchanged. A host
 that is a site's domain only serves that site's pages (`?site=` naming another
 site answers `400`). `?site=` picks the site only on a shared host: the host of
-`LUMIBASE_PUBLIC_URL`, `api.<free suffix>` (`api.lumibase.dev`) or
-`localhost`; any other host that is not a site's domain answers `400`. A site
-that has not turned the pages on answers `404`.
+`LUMIBASE_PUBLIC_URL`, `api.<free suffix>` (`api.lumibase.dev`), the other
+platform hosts or `localhost`; any other host that is not a site's domain
+answers `400`. A site that has not turned the pages on answers `404`, the same
+English page as an unknown site id. Pages reached by `?site=` on a shared host
+count against a small per-IP budget (`429` beyond it). After a network error, a
+server error or a `429`, the verify page offers "Try again" with the same token.
 The pages follow the site's `defaultLanguage` (Vietnamese or English) and
 `branding.brandColor`.
 
@@ -920,8 +923,16 @@ A site claims `<label>.lumibase.dev` with
 `POST /api/v1/domains` `{ "kind": "subdomain", "hostname": "<label>" }`
 (site admin). The row in `lumibase_site_domains` is active at once and maps the
 host to the site; no deploy or configuration change is needed per site. The
-tenant middleware reads the host mapping from the cache and, when the cached
-entry has expired, from `lumibase_site_domains`, refilling the cache. A
+host mapping is cached without expiry and deleted with the domain. When it is
+missing from the cache, the tenant middleware reads `lumibase_site_domains` on
+the default database and refills the cache, within a per-IP budget of such
+lookups. Site domains are control plane: they live on the default database
+even for a site on its own database (database routing), so that site is found
+the same way.
+Reserved labels (`api`, `studio`, `docs`, `www` …, `RESERVED_SUBDOMAIN_LABELS`
+in `@lumibase/contracts`) and the hosts of `LUMIBASE_PUBLIC_URL` and
+`LUMIBASE_STUDIO_URL` cannot be claimed (a validation error, or
+`409 DOMAIN_RESERVED`) and never route to a site. A
 deployment serves these hosts once a wildcard DNS record for the free-domain
 suffix (`LUMIBASE_FREE_DOMAIN_SUFFIX`) points at the API. On Cloudflare Workers
 the route `*.<suffix>/api/*` already covers the hosted pages.

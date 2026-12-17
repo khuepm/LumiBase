@@ -279,6 +279,8 @@ export {
 
 export {
   FREE_DOMAIN_SUFFIX,
+  RESERVED_SUBDOMAIN_LABELS,
+  isReservedSubdomainLabel,
   DOMAIN_KINDS,
   DOMAIN_STATUSES,
   DomainKindSchema,
