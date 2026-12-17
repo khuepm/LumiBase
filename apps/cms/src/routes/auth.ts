@@ -8,6 +8,7 @@ import { roles, sites, systemState, userSiteRemovals, users, userSites } from '@
 import type { AppEnv } from '../env';
 import { runDetached } from '../lib/detached';
 import { emitAuthEvent } from '../services/auth/auth-events';
+import { clientHashSecret, hashClientIdentifier } from '../services/client-ip-hash';
 import { authorizeSession, checkSignUp, customClaimsFor, hasTokenHook, hookRefusalResponse } from '../services/auth/auth-hooks';
 import { readPublicMetadata } from '../services/auth/user-metadata';
 import { hashPassword, passwordNeedsRehash, passwordPolicyKey, targetPasswordPolicy, verifyPassword, type PasswordHashPolicy } from '../services/auth/password';
@@ -18,6 +19,7 @@ import {
   capTtlAtSessionExpiry,
   sessionTtlFor,
   refreshTtlFor,
+  refreshGraceSecondsByRealm,
   ttlToSeconds,
 } from '../services/auth/token-audience';
 import {
@@ -2339,6 +2341,11 @@ authRouter.post('/refresh', async (c) => {
       ...(siteSessionLimits.refreshTtlSeconds !== undefined
         ? { frontendMaxTtlSeconds: siteSessionLimits.refreshTtlSeconds }
         : {}),
+      // Same client refreshing twice at once (two tabs, two serverless
+      // instances) gets the same successor instead of a reuse revoke.
+      // Frontend realm only by default; staff keep strict reuse detection.
+      graceSeconds: refreshGraceSecondsByRealm(c.env),
+      graceKey: jwtSecret,
     },
     c.env,
   );
@@ -2403,6 +2410,14 @@ authRouter.post('/refresh', async (c) => {
   }
   const { roles: tokenRoles, audience } = realm;
 
+  // A grace answer skipped the hook above: the presented token was no longer
+  // live, so it named no session. Ask again for the successor's session.
+  if (outcome.grace && hasTokenHook()) {
+    const custom = await refreshClaims(c, outcome.token);
+    if (!custom.ok) return hookRefusalResponse(c, custom.refusal, 'SIGN_IN_DENIED');
+    customClaims = custom.value;
+  }
+
   const token = await sessionSigner.sign(
     {
       // First, so a claim the CMS signs itself always wins.
@@ -2441,6 +2456,28 @@ authRouter.post('/refresh', async (c) => {
     ),
   );
   setRefreshCookie(c, outcome.token, audience);
+
+  // Every grace answer is on the record: normally two tabs refreshing at
+  // once, but whoever holds a token rotated seconds ago and sends the same
+  // User-Agent is answered too. Ids, the age and a keyed per-site hash of the
+  // User-Agent only: no token, no IP, no raw User-Agent.
+  if (outcome.grace) {
+    const userAgentHash = userAgent ? await hashClientIdentifier(siteId, `ua:${userAgent}`, clientHashSecret(c.env)) : null;
+    const graceAgeMs = outcome.graceAgeMs ?? 0;
+    await new AuditLogger({ db, siteId }).write({
+      event: 'refresh_grace_used',
+      requestId: c.get('requestId') ?? null,
+      metadata: { siteId, userId: outcome.userId, sessionId: outcome.familyId, realm: outcome.audience, graceAgeMs, userAgentHash },
+    });
+    emitAuthEvent(c, {
+      type: 'session.refresh_grace',
+      userId: outcome.userId,
+      sessionId: outcome.familyId,
+      audience: outcome.audience,
+      graceAgeMs,
+      userAgentHash,
+    });
+  }
 
   return c.json({
     data: {

@@ -121,7 +121,7 @@ export async function processCloudflareContentIndexingQueue(
   }
   // The item row is re-read before a snapshot is applied (#857), so a retried
   // job can never resurrect a deleted item or overwrite a newer version.
-  const { db, runtime } = openWorkerQueueResources(env, 'Content indexing queue');
+  const { db, runtime, tenantGate } = openWorkerQueueResources(env, 'Content indexing queue');
   const queue = runtime.queue;
   // Infra misconfiguration: throw before claiming anything so Cloudflare retries the batch.
   if (!canHandleMessages(queue)) throw new Error('Content indexing queue requires the Cloudflare queue provider.');
@@ -131,6 +131,7 @@ export async function processCloudflareContentIndexingQueue(
       // The provider exists even without a host; only use it when one is configured.
       search: env.MEILISEARCH_HOST ? runtime.search : undefined,
       queue,
+      tenantGate,
       // Retrieval chunk index (ADR-016), opt-in with LUMIBASE_RETRIEVAL_INDEX.
       ...((() => {
         const retrieval = retrievalIndexerFor({
@@ -152,9 +153,9 @@ export async function processCloudflareRevalidationQueue(
 ): Promise<void> {
   const messages = ackHealthProbes(batch.messages);
   if (messages.length === 0) return;
-  const { db, runtime } = openWorkerQueueResources(env, 'Revalidation queue');
+  const { db, runtime, tenantGate } = openWorkerQueueResources(env, 'Revalidation queue');
   const queue = runtime.queue;
   if (!canHandleMessages(queue)) throw new Error('Revalidation queue requires the Cloudflare queue provider.');
-  registerRevalidationWorker({ db, queue });
+  registerRevalidationWorker({ db, queue, tenantGate });
   await drain(batch, messages, queue, REVALIDATION_DISPATCH_QUEUE, revalidationMessage, 'revalidation-queue');
 }

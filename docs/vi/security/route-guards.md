@@ -1,14 +1,14 @@
 ---
-version: 7
-lastUpdated: 2026-11-19T19:39:17.847Z
+version: 9
+lastUpdated: 2026-12-03T22:14:53.461Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 6e9459c969d4e881
+sourceHash: 016155f8d8fe25ba
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-19T19:39:17.847Z
-codeVerifiedHash: 6e9459c969d4e881
-codeVerifiedClaims: 30
+codeVerified: 2026-12-03T22:14:53.461Z
+codeVerifiedHash: 016155f8d8fe25ba
+codeVerifiedClaims: 32
 ---
 
 # Route guards — the `/api/v1` security chain
@@ -28,6 +28,7 @@ Mỗi lớp trả lời một câu hỏi, theo thứ tự:
 | `withTenant` | Request này dành cho site nào? (`X-Lumi-Site`) | 400 |
 | `withAuth` | Ai đang gọi? (CF Access / JWT tùy chỉnh / API key / dev token) | 401 `UNAUTHENTICATED` |
 | `withSiteMembership` | Principal này có được phép trên **site đó** không? (thành viên `user_sites`; API key đã được khớp site bởi `withAuth`) | 403 `TENANT_FORBIDDEN` |
+| `withTenantState` | Site có đang nhận request này không? Gắn ngay sau `withSiteMembership`, trước `withRateLimit`, nên chỉ thành viên mới được cho biết chế độ và `reasonCode` của nó; người khác nhận site bị đình chỉ dưới dạng `404 TENANT_NOT_FOUND`. Chỉ cho đi qua, trừ khi deployment đã đăng ký một tenant state guard; xem [Điểm mở rộng nền tảng](../architecture/platform-extension-points.md#tenant-state-guard). | 403 `TENANT_READ_ONLY` / `TENANT_SUSPENDED`, hoặc 404 `TENANT_NOT_FOUND` |
 | `withStudioAccess` | Principal này có được dùng bề mặt Studio không? (`appAccess`, TFA) | 403 `APP_ACCESS_DENIED` / `TFA_REQUIRED` |
 | `withControlPlaneAccessGuard` | Đây có phải đường dẫn quản trị hệ thống không? Nếu vậy đòi hỏi một principal admin ngay cả khi route quên kiểm tra của chính nó. Principal admin là role có tên đúng `admin`/`administrator`, hoặc một **user** đã đăng nhập có role cấp quyền admin trong site đang dùng (`access.admin`); API key, principal ẩn danh và session audience `frontend` không bao giờ đủ điều kiện qua bundle. Một ngoại lệ: `GET /api/v1/permissions/me` cho qua mọi principal đã xác thực, vì nó chỉ trả bundle quyền của chính người gọi. | 403 `CONTROL_PLANE_FORBIDDEN` |
 | `withRls` | Kiểm tra đứng sau lớp chốt Postgres RLS: với `LUMIBASE_DB_RLS=enforce` nó trả `503 RLS_UNAVAILABLE` khi db của request chưa được scope theo site của request. Bản thân scope do `withDb` áp (B130). | — |
@@ -95,6 +96,10 @@ Các test hành vi đi kèm:
   hiệu lực trên các route content, file, flow, AI và MCP với mọi client (#987).
 - `routes/__tests__/pages-access.test.ts` — grant `lumibase_pages` và giới hạn
   phạm vi theo rule dòng trên page builder (#986).
+- `platform/__tests__/tenant-state.test.ts` — ma trận chế độ, method và bề mặt
+  của `withTenantState`; một site bị đình chỉ trả lời delivery công khai, các bề
+  mặt công khai khác và người gọi không phải thành viên y hệt một site không tồn
+  tại.
 
 ## Lịch sử sự cố (tại sao các quy tắc này tồn tại)
 

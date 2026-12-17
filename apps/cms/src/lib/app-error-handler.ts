@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import type { AppEnv } from '../env';
 import { databaseUnavailableResponse, isDatabaseUnavailableError } from '../middleware/db-routing';
+import { isQuotaExceededError, quotaExceededResponse } from '../platform/quota';
 import { captureOpsError } from '../modules/ops/capture';
 
 type ValidationError = { code: 'VALIDATION'; message: string };
@@ -60,6 +61,10 @@ export function appErrorHandler(err: Error, c: Context<AppEnv>): Response {
   // row — that write would land on the default database.
   if (isDatabaseUnavailableError(err)) {
     return databaseUnavailableResponse(c);
+  }
+  // A count dimension refused (#1113): the shared `LIMIT_EXCEEDED` body.
+  if (isQuotaExceededError(err)) {
+    return quotaExceededResponse(c, err);
   }
   const requestId = c.get('requestId');
   console.error('[lumibase-cms] unhandled error', { requestId, err: formatSafeError(err) });
