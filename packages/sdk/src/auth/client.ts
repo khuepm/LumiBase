@@ -29,6 +29,7 @@ import type { AuthFlowStatus, AuthRealm, CurrentUser } from "../rest/auth";
 import { bytesToBase64Url, tryDecodeClaims } from "./encoding";
 import { AuthError } from "./errors";
 import { defaultStorage, type AuthStorage } from "./storage";
+import { trimTrailingSlashes } from "../trim-slashes";
 import { defaultLock, openSyncChannel, type BroadcastChannelCtor, type LockFn, type SyncChannel, type SyncMessage } from "./sync";
 import {
   browserWebAuthn,
@@ -237,7 +238,7 @@ function currentHref(): string | undefined {
 export type AuthClient = ReturnType<typeof createAuthClient>;
 
 export function createAuthClient(options: AuthClientOptions) {
-  const base = options.url.replace(/\/+$/, "");
+  const base = trimTrailingSlashes(options.url);
   const baseOrigin = new URL(base).origin;
   const fetcher = options.fetcher ?? ((input: FetchInput, init?: RequestInit) => globalThis.fetch(input, init));
   const storage = options.storage ?? defaultStorage();

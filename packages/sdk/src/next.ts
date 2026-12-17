@@ -23,6 +23,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { createAuthClient, type AuthClientOptions, type Session } from "./auth/client";
 import { tryDecodeClaims } from "./auth/encoding";
+import { trimTrailingSlashes } from "./trim-slashes";
 import type { AuthStorage } from "./auth/storage";
 import { TokenVerificationError, verifyAccessToken, type AccessTokenClaims, type VerifyAccessTokenOptions } from "./auth/verify";
 
@@ -144,7 +145,7 @@ async function refreshOnce(
   const result = (async (): Promise<RefreshOutcome> => {
     try {
       const fetcher = options.fetcher ?? globalThis.fetch;
-      const res = await fetcher(`${options.url.replace(/\/+$/, "")}/api/v1/auth/refresh`, {
+      const res = await fetcher(`${trimTrailingSlashes(options.url)}/api/v1/auth/refresh`, {
         method: "POST",
         headers: { "content-type": "application/json", accept: "application/json", "x-lumi-site": options.siteId },
         body: JSON.stringify({ refreshToken: key }),
@@ -320,7 +321,7 @@ export async function getUser(options: GetUserOptions): Promise<ServerUser | nul
   }
   try {
     const fetcher = options.fetcher ?? globalThis.fetch;
-    const res = await fetcher(`${options.url.replace(/\/+$/, "")}/api/v1/auth/me`, {
+    const res = await fetcher(`${trimTrailingSlashes(options.url)}/api/v1/auth/me`, {
       headers: { authorization: `Bearer ${token}`, accept: "application/json", "x-lumi-site": options.siteId },
       cache: "no-store",
     });

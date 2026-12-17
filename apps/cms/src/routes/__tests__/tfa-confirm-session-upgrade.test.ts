@@ -136,7 +136,8 @@ beforeEach(() => {
   svc.bundle.mockResolvedValue(enforceTfa);
   svc.stepUpSessionFamily.mockResolvedValue({
     token: 'rt_stepped_up',
-    expiresAt: new Date(Date.now() + 60_000),
+    // Outlasts the access TTLs below: the token is capped at the session (#1250, item 25).
+    expiresAt: new Date(Date.now() + 3_600_000),
     familyId: 'fam-current',
     audience: 'studio',
     amr: ['pwd', 'totp'],
