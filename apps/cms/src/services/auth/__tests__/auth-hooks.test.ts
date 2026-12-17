@@ -143,6 +143,77 @@ describe('sessions', () => {
     expect(events).toEqual([{ type: 'user.login_failed', userId: 'usr_1', reason: 'denied_by_hook' }]);
   });
 
+  describe('beforeSignIn that fails', () => {
+    const failing: Array<[string, () => Promise<never>]> = [
+      ['throws', () => Promise.reject(new Error('risk service down'))],
+      ['times out', () => new Promise<never>(() => undefined)],
+    ];
+
+    it.each(failing)('a hook that %s fails closed under onFailure "deny": 503, no session', async (_name, run) => {
+      register({ beforeSignIn: { onFailure: 'deny', timeoutMs: 20, run } });
+      const inserted: unknown[] = [];
+      const onAuthorized = vi.fn(async () => undefined);
+      const res = await signIn(inserted, onAuthorized);
+
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({
+        errors: [{ code: 'AUTH_HOOK_UNAVAILABLE', message: 'This request could not be checked. Please try again.' }],
+      });
+      expect(res.headers.get('set-cookie')).toBeNull();
+      expect(inserted).toEqual([]);
+      expect(onAuthorized).not.toHaveBeenCalled();
+      expect(events).toEqual([{ type: 'user.login_failed', userId: 'usr_1', reason: 'denied_by_hook' }]);
+      // The failure is reported, never swallowed.
+      expect(console.error).toHaveBeenCalled();
+    });
+
+    it.each(failing)('a hook that %s fails open under onFailure "allow": the session is issued as without a hook', async (_name, run) => {
+      register({ beforeSignIn: { onFailure: 'allow', timeoutMs: 20, run } });
+      const inserted: unknown[] = [];
+      const onAuthorized = vi.fn(async () => undefined);
+      const res = await signIn(inserted, onAuthorized);
+
+      expect(res.status).toBe(200);
+      const claims = decodeJwt(((await res.json()) as { data: { token: string } }).data.token);
+      expect(claims).toMatchObject({ aud: 'frontend', userId: 'usr_1', siteId: 'site-a' });
+      expect(inserted).toHaveLength(1);
+      expect(onAuthorized).toHaveBeenCalledTimes(1);
+      expect(events).not.toContainEqual(expect.objectContaining({ type: 'user.login_failed' }));
+      expect(console.error).toHaveBeenCalled();
+    });
+
+    it('a timed-out hook is cut off at its own timeout and its signal is aborted', async () => {
+      let aborted = false;
+      register({
+        beforeSignIn: {
+          onFailure: 'deny',
+          timeoutMs: 20,
+          run: ({ signal }) =>
+            new Promise<never>(() => {
+              signal.addEventListener('abort', () => (aborted = true));
+            }),
+        },
+      });
+      const started = Date.now();
+      expect((await signIn()).status).toBe(503);
+      expect(aborted).toBe(true);
+      expect(Date.now() - started).toBeLessThan(2_000);
+    });
+
+    it('a hook that fails open still lets a later token hook refuse', async () => {
+      register({
+        beforeSignIn: { onFailure: 'allow', timeoutMs: 20, run: () => Promise.reject(new Error('down')) },
+        beforeTokenIssue: { onFailure: 'deny', run: async () => ({ allowed: false, code: 'NO_TOKEN', message: 'No token.' }) },
+      });
+      const res = await signIn();
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as { errors: Array<{ code: string; reason: string }> }).errors[0]).toMatchObject({
+        code: 'SIGN_IN_DENIED',
+        reason: 'NO_TOKEN',
+      });
+    });
+  });
+
   it('custom claims reach the token and never replace one the CMS owns', async () => {
     const hostile = Object.fromEntries(RESERVED_TOKEN_CLAIMS.map((name) => [name, 'forged']));
     register({
@@ -157,6 +228,18 @@ describe('sessions', () => {
     expect(JSON.stringify(claims)).not.toContain('forged');
     expect(claims.sub).toBeUndefined();
     expect(claims.iss).toBeUndefined();
+  });
+
+  it('a hook cannot mint an impersonation (`act`) claim (#1250, item 24)', async () => {
+    // The hook is not told which session it renews, so an `act` it added at
+    // sign-in could not be re-added on /auth/refresh: the impersonation
+    // session would renew as the owner and pass the impersonation guard.
+    expect(sanitizeCustomClaims({ act: { sub: 'support-7' }, plan: 'gold' })).toEqual({ claims: { plan: 'gold' }, dropped: ['act'] });
+    register({
+      beforeTokenIssue: { onFailure: 'deny', run: async () => ({ allowed: true, claims: { act: { sub: 'support-7' } } }) },
+    });
+    const claims = decodeJwt(((await (await signIn()).json()) as { data: { token: string } }).data.token);
+    expect(claims.act).toBeUndefined();
   });
 
   it('oversized claims follow the failure policy', async () => {

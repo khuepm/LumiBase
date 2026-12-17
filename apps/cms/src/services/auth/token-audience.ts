@@ -278,3 +278,16 @@ export function ttlToSeconds(ttl: string): number {
   const unit = (m[2] ?? 's').toLowerCase();
   return Math.floor(parseFloat(m[1]) * (UNIT_SECONDS[unit] ?? 1));
 }
+
+/**
+ * Cap an access-token TTL at the end of its session (#1250, item 25): the
+ * session is the refresh token the access token was minted with, so a token
+ * never stays valid after its session has expired. Returns `ttl` unchanged
+ * when the session outlasts it, else the seconds left (at least 1). Separate
+ * from the configured TTL, whatever its default.
+ */
+export function capTtlAtSessionExpiry(ttl: string, sessionExpiresAt: Date, now: number = Date.now()): string {
+  const left = Math.floor((sessionExpiresAt.getTime() - now) / 1000);
+  if (left >= ttlToSeconds(ttl)) return ttl;
+  return `${Math.max(1, left)}s`;
+}

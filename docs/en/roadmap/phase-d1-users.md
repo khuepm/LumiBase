@@ -1,10 +1,10 @@
 ---
-version: 1
-lastUpdated: 2026-08-02T19:01:41.017Z
+version: 2
+lastUpdated: 2026-12-17T05:21:25.006Z
 sourceLang: en
-contentHash: 9d561ce21bd8e439
-codeVerified: 2026-08-02T19:01:41.017Z
-codeVerifiedHash: 9d561ce21bd8e439
+contentHash: 790c4fb32717d88e
+codeVerified: 2026-12-17T05:21:25.006Z
+codeVerifiedHash: 790c4fb32717d88e
 codeVerifiedClaims: 12
 ---
 
@@ -20,7 +20,7 @@ The platform manages users at a global level (identity via Logto) and binds them
 - **`POST /api/v1/users/invite`**: Invites a new user by email. If the user doesn't exist globally, a "shadow" user is created with a dummy `logtoId` until they formally register.
 - **`PATCH /api/v1/users/:id`**: Updates user details and their role within the current site.
 - **`DELETE /api/v1/users/:id`**: Removes a user's access from the site.
-- **`POST /api/v1/users/:id/impersonate`**: Generates a mock impersonation token for admin use.
+- **`POST /api/v1/users/:id/impersonate`**: Generated a mock impersonation token for admin use. Removed in #1250 (item 21): no token it returned was ever accepted.
 - **`GET/POST/PATCH/DELETE /api/v1/teams`**: Standard CRUD for team entities.
 - **`POST/DELETE /api/v1/teams/:id/members`**: Manages team composition.
 

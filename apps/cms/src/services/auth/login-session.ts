@@ -4,6 +4,7 @@ import { roles, userSites, users } from '@lumibase/database';
 import type { AppEnv, AuthPrincipal } from '../../env';
 import {
   TOKEN_AUDIENCE,
+  capTtlAtSessionExpiry,
   sessionTtlFor,
 } from './token-audience';
 import {
@@ -135,12 +136,7 @@ export async function completePasswordLoginSession(
   // Session lifetimes of the account's identity pool (#1202): only ever
   // shorter than the instance's; none for the default pool.
   const limits = isPooledAccount(options.user) ? await poolSessionLimits(db, accountPoolId(options.user)) : {};
-  const token = await signer.sign(
-    jwtPayload,
-    options.audience,
-    capTtl(sessionTtlFor(options.audience, c.env), limits.accessTtlSeconds),
-  );
-
+  // The session first: the access token never outlives it (#1250, item 25).
   const refresh = await issueRefreshToken(
     db,
     {
@@ -155,6 +151,11 @@ export async function completePasswordLoginSession(
       ...(limits.refreshTtlSeconds !== undefined ? { maxTtlSeconds: limits.refreshTtlSeconds } : {}),
     },
     c.env,
+  );
+  const token = await signer.sign(
+    jwtPayload,
+    options.audience,
+    capTtlAtSessionExpiry(capTtl(sessionTtlFor(options.audience, c.env), limits.accessTtlSeconds), refresh.expiresAt),
   );
   setRefreshCookie(c, refresh.token, options.audience);
   emitAuthEvent(
@@ -268,7 +269,8 @@ export async function upgradeSessionAfterFirstFactor(
   const token = await signer.sign(
     payload,
     family.audience,
-    capTtl(sessionTtlFor(family.audience, c.env), limits.accessTtlSeconds),
+    // Never past the session it renews (#1250, item 25).
+    capTtlAtSessionExpiry(capTtl(sessionTtlFor(family.audience, c.env), limits.accessTtlSeconds), family.expiresAt),
   );
   setRefreshCookie(c, family.token, family.audience);
 

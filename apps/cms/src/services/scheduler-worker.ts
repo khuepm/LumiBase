@@ -1,6 +1,7 @@
-import { and, asc, eq, gt, isNotNull, isNull, lte, ne, or } from 'drizzle-orm';
+import { and, asc, eq, gt, isNotNull, isNull, lte, ne, notInArray, or } from 'drizzle-orm';
 import { collections, items, settings, scopeSite, type Database } from '@lumibase/database';
 import type { QueueProvider } from '@lumibase/runtime';
+import { batchForOpenSites, type SiteWorkGate } from '../platform/tenant-state';
 import { nextItemVersion } from './item-etag';
 import { dispatchRevalidation, parseTargets } from './revalidation';
 import { AuditLogger } from '../modules/audit/logger';
@@ -29,6 +30,8 @@ export const SCHEDULER_QUEUE = 'content-scheduler';
 export interface SchedulerDeps {
   db: Database;
   queue?: QueueProvider;
+  /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+  tenantGate?: SiteWorkGate;
   /**
    * Sites this pass may touch (#1110). `undefined` = every site, exactly as
    * before; set per database by `forEachSiteDatabase`.
@@ -83,7 +86,7 @@ async function collectionNames(db: Database, siteId: string, ids: string[]): Pro
  * items in their Publish_Window to `published` and revalidates per collection.
  */
 export async function sweepDuePublish(deps: SchedulerDeps, now = new Date()): Promise<number> {
-  const due = await deps.db
+  const due = await batchForOpenSites(deps.tenantGate, 'write', (excluded) => deps.db
     .select({ id: items.id, siteId: items.siteId, collectionId: items.collectionId })
     .from(items)
     .where(
@@ -95,10 +98,11 @@ export async function sweepDuePublish(deps: SchedulerDeps, now = new Date()): Pr
         // Respect any unpublish bound that has not yet elapsed.
         or(isNull(items.unpublishAt), gt(items.unpublishAt, now)),
         siteScopeWhere(items.siteId, deps.scope),
+        excluded.length > 0 ? notInArray(items.siteId, [...excluded]) : undefined,
       ),
     )
     .orderBy(asc(items.publishAt))
-    .limit(200);
+    .limit(200));
 
   if (due.length === 0) return 0;
 
@@ -130,7 +134,7 @@ export async function sweepDuePublish(deps: SchedulerDeps, now = new Date()): Pr
  * items to the collection's unpublish target (archived|draft).
  */
 export async function sweepDueUnpublish(deps: SchedulerDeps, now = new Date()): Promise<number> {
-  const due = await deps.db
+  const due = await batchForOpenSites(deps.tenantGate, 'write', (excluded) => deps.db
     .select({ id: items.id, siteId: items.siteId, collectionId: items.collectionId })
     .from(items)
     .where(
@@ -140,10 +144,11 @@ export async function sweepDueUnpublish(deps: SchedulerDeps, now = new Date()): 
         isNotNull(items.unpublishAt),
         lte(items.unpublishAt, now),
         siteScopeWhere(items.siteId, deps.scope),
+        excluded.length > 0 ? notInArray(items.siteId, [...excluded]) : undefined,
       ),
     )
     .orderBy(asc(items.unpublishAt))
-    .limit(200);
+    .limit(200));
 
   if (due.length === 0) return 0;
 
@@ -187,7 +192,10 @@ export async function runSchedulerTick(deps: SchedulerDeps, now = new Date()): P
   // Scheduled flows: enqueue due cron flows on the same tick (executed by the
   // flow-events consumer). Idempotent — next_run_at advances before enqueue.
   // See .kiro/specs/visual-flow-builder Req 2.
-  const flowsEnqueued = await runDueScheduledFlows({ db: deps.db, queue: deps.queue, scope: deps.scope }, now);
+  const flowsEnqueued = await runDueScheduledFlows(
+    { db: deps.db, queue: deps.queue, scope: deps.scope, tenantGate: deps.tenantGate },
+    now,
+  );
   return { published, unpublished, releasesPublished, flowsEnqueued };
 }
 
@@ -233,6 +241,7 @@ export async function sweepRetention(deps: SchedulerDeps, now = new Date()): Pro
   for (const row of rows) {
     const policies = parsePolicies(row.value);
     if (policies.length === 0) continue;
+    if (deps.tenantGate && !(await deps.tenantGate.allows(row.siteId, 'write'))) continue;
     // System context: retention sweep is a scheduled flow with no user
     // principal; it runs with system privileges over the whole site.
     const svc = itemServiceForSystem({ db: deps.db, siteId: row.siteId }, 'scheduler');

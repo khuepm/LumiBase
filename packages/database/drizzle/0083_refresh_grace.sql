@@ -1,4 +1,4 @@
--- 0081_refresh_grace — refresh grace window marker on rotated tokens.
+-- 0083_refresh_grace — refresh grace window marker on rotated tokens.
 --
 -- With a 15-minute frontend access token, two tabs (or two serverless
 -- instances) often refresh with the same refresh token at the same moment.

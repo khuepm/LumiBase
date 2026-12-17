@@ -1,10 +1,10 @@
 ---
-version: 2
-lastUpdated: 2026-09-01T19:24:38.140Z
+version: 3
+lastUpdated: 2026-12-17T05:21:25.228Z
 sourceLang: vi
-contentHash: 6098c0e82c5fc62c
-codeVerified: 2026-09-01T19:24:38.140Z
-codeVerifiedHash: 6098c0e82c5fc62c
+contentHash: ae4147998ab9b3b7
+codeVerified: 2026-12-17T05:21:25.228Z
+codeVerifiedHash: ae4147998ab9b3b7
 codeVerifiedClaims: 46
 ---
 
@@ -142,7 +142,7 @@ Mục tiêu: tạo/quản lý collection & field qua API + UI.
 
 ## Phase D — Users, Files, Settings (DONE)
 
-- [x] `[BE]` `/users`, `/users/invite`, `/users/:id/impersonate`, sessions.
+- [x] `[BE]` `/users`, `/users/invite`, `/users/:id/impersonate` (đã gỡ trong #1250), sessions.
 - [x] `[BE]` `/teams`, `/team_members`.
 - [x] `[BE]` Files: presigned R2/S3 upload, `/files`, `/assets/:id` transform, `/media` (StorageProvider abstraction).
 - [x] `[BE]` Settings storage + cache + `settings.changed` event.

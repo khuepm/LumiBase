@@ -5,10 +5,10 @@ import { settings, siteDomains, sites, type Database } from '@lumibase/database'
 import { createMiniDb } from '../../test-utils/mini-drizzle-db';
 import type { AppEnv } from '../../env';
 
-const state = vi.hoisted(() => ({ db: null as unknown }));
+const state = vi.hoisted(() => ({ db: null as unknown, systemDb: null as unknown }));
 vi.mock('../../middleware/db', () => ({
   scopedDbFor: () => state.db,
-  systemDbFor: () => state.db,
+  systemDbFor: () => state.systemDb ?? state.db,
 }));
 vi.mock('../../middleware/db-routing', () => ({ prepareSiteDatabase: async () => undefined }));
 
@@ -30,9 +30,10 @@ function seed(opts: { enabled?: boolean; returnUrl?: string; appName?: string } 
     { siteId: 'wordai', key: 'auth.hostedPages', value: { enabled: opts.enabled ?? true, ...(opts.returnUrl ? { returnUrl: opts.returnUrl } : {}), ...(opts.appName ? { appName: opts.appName } : {}) } },
   ]);
   state.db = mini.db as Database;
+  state.systemDb = null;
 }
 
-function app(opts: { ip?: string; blocked?: boolean } = {}) {
+function app(opts: { ip?: string; blocked?: boolean } = {}, env: Partial<AppEnv['Bindings']> = {}) {
   const a = new Hono<AppEnv>();
   a.use('*', withSecurityHeaders());
   a.use('*', async (c, next) => {
@@ -44,7 +45,7 @@ function app(opts: { ip?: string; blocked?: boolean } = {}) {
     await next();
   });
   a.route('/api/v1/hosted-auth', hostedAuthRouter);
-  return a;
+  return { request: (path: string, init?: RequestInit) => a.request(path, init, env) };
 }
 
 describe('hosted auth pages', () => {
@@ -144,5 +145,37 @@ describe('hosted auth pages', () => {
   it('returnLink adds the event', () => {
     expect(returnLink('wordai://cb', 'email_verified')).toBe('wordai://cb?event=email_verified');
     expect(returnLink(null, 'email_verified')).toBeNull();
+  });
+
+  it('honours ?site= only on a shared host', async () => {
+    // A host that is no site domain and not shared serves no page.
+    expect((await app().request('/api/v1/hosted-auth/verify-email?site=wordai', { headers: { host: 'evil.example.com' } })).status).toBe(400);
+    // The instance public origin is shared.
+    const env = { LUMIBASE_PUBLIC_URL: 'https://cms.example.com/' };
+    expect((await app({}, env).request('/api/v1/hosted-auth/verify-email?site=wordai', { headers: { host: 'cms.example.com' } })).status).toBe(200);
+    // So is a local development host.
+    expect((await app().request('/api/v1/hosted-auth/verify-email?site=wordai', { headers: { host: 'localhost:1989' } })).status).toBe(200);
+  });
+
+  it('a site domain the lookup cannot place never serves the site the query names', async () => {
+    // Site `other` has the pages on too, so a fall-through would render it.
+    const mini = createMiniDb();
+    mini.seed(sites, [
+      { id: 'wordai', organizationId: 'org', name: 'WordAI', branding: {} },
+      { id: 'other', organizationId: 'org', name: 'Other', branding: {} },
+    ]);
+    mini.seed(siteDomains, [
+      { siteId: 'wordai', hostname: 'wordai.lumibase.dev', kind: 'subdomain', status: 'active', isPrimary: true, verification: {} },
+    ]);
+    mini.seed(settings, [
+      { siteId: 'other', key: 'auth.hostedPages', value: { enabled: true } },
+    ]);
+    state.db = mini.db as Database;
+    // The default database holds no row for the host (as when a domain was
+    // written to a routed site's own database before #1222).
+    state.systemDb = createMiniDb().db as Database;
+    const res = await app().request('/api/v1/hosted-auth/reset-password?site=other', { headers: { host: 'wordai.lumibase.dev' } });
+    expect(res.status).toBe(400);
+    expect(await res.text()).not.toContain('"site":"other"');
   });
 });

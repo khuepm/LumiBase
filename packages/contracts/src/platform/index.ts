@@ -10,7 +10,9 @@
  * Two rules every implementation can rely on:
  *
  *  - Nothing registered means nothing changes. Each seam has a built-in default
- *    that is a no-op; for entitlements that default is "unlimited".
+ *    that is a no-op; for entitlements that default is "unlimited", for the
+ *    tenant state it is "active", for the feature gate it is "no additional
+ *    features".
  *  - The CMS never turns an implementation failure into a refusal. A seam that
  *    throws is logged and the request proceeds as if the default had answered.
  *    An implementation that wants to refuse while its own backing store is
@@ -69,11 +71,25 @@ export interface AuthorizeRequest {
   /** How much is about to be consumed. Defaults to 1. */
   amount?: number;
   surface: EntitlementSurface;
+  /**
+   * Count dimensions only ({@link COUNT_DIMENSIONS}): what the organization
+   * holds right now, counted by the CMS while it holds the lock that
+   * serialises this dimension for the organization. A resolver compares
+   * `current + amount` with its limit. Absent on request dimensions.
+   */
+  current?: number;
 }
 
+/**
+ * Allowed, but close to the limit: the soft-limit signal. The threshold is the
+ * resolver's to choose; the CMS only relays the warning (response header
+ * {@link ENTITLEMENT_WARNING_HEADER}) and never refuses because of it.
+ */
 export interface EntitlementWarning {
   code: string;
   dimension: string;
+  limit?: number;
+  current?: number;
 }
 
 export interface EntitlementDenial {
@@ -85,6 +101,10 @@ export interface EntitlementDenial {
   retryable: boolean;
   /** Optional help link supplied by the implementation; the CMS never invents one. */
   helpUrl?: string;
+  /** Count dimensions: what the organization holds, as the resolver saw it. */
+  current?: number;
+  /** Optional upgrade link supplied by the implementation; the CMS never invents one. */
+  upgradeUrl?: string;
 }
 
 export type AuthorizeDecision =
@@ -110,7 +130,57 @@ export const ENTITLEMENT_DIMENSIONS = {
    * No sign-in path asks, so losing it never signs end users out.
    */
   identityEnabled: 'identity.enabled',
+  /** Count: sites in the organization. Asked before a site is created. */
+  sites: 'sites',
+  /** Count: members of the organization. Asked before a new member is added. */
+  seats: 'seats',
+  /** Count: hostnames (custom domains and free subdomains) of the organization's sites. */
+  hostnames: 'hostnames',
+  /**
+   * Count, in bytes: stored files of the organization's sites plus uploads in
+   * progress. `amount` is the size of the upload being accepted.
+   */
+  storageBytes: 'storage.bytes',
+  /** Count: agent runs of the organization's sites that have not finished. */
+  agentRuns: 'agent.runs',
 } as const;
+
+/**
+ * Dimensions the CMS counts itself and refuses with `403` (request dimensions
+ * refuse with `429`). For these, `authorize` receives `current`.
+ */
+export const COUNT_DIMENSIONS: ReadonlySet<string> = new Set([
+  ENTITLEMENT_DIMENSIONS.sites,
+  ENTITLEMENT_DIMENSIONS.seats,
+  ENTITLEMENT_DIMENSIONS.hostnames,
+  ENTITLEMENT_DIMENSIONS.storageBytes,
+  ENTITLEMENT_DIMENSIONS.agentRuns,
+]);
+
+/**
+ * Response header carrying soft-limit warnings, one entry per warning:
+ * `<dimension>; code=<code>[; limit=<n>][; current=<n>]`, comma-separated.
+ */
+export const ENTITLEMENT_WARNING_HEADER = 'X-Lumi-Entitlement-Warning';
+
+const WARNING_TOKEN = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+/**
+ * The header value for `warnings`, or `null` when none can be sent. Codes and
+ * dimensions outside `[A-Za-z0-9_.:-]{1,64}` are dropped so a resolver cannot
+ * inject header syntax.
+ */
+export function entitlementWarningHeader(warnings: readonly EntitlementWarning[]): string | null {
+  const entries = warnings
+    .filter((w) => WARNING_TOKEN.test(w.dimension) && WARNING_TOKEN.test(w.code))
+    .map((w) => [
+      w.dimension,
+      `code=${w.code}`,
+      ...(Number.isFinite(w.limit) ? [`limit=${w.limit}`] : []),
+      ...(Number.isFinite(w.current) ? [`current=${w.current}`] : []),
+    ].join('; '));
+  return entries.length > 0 ? entries.join(', ') : null;
+}
 
 /** The limit for `dimension`; a key the snapshot does not carry is unlimited. */
 export function limitFor(snapshot: EntitlementSnapshot, dimension: string): LimitValue {
@@ -126,6 +196,8 @@ export interface EntitlementDenialBody {
       limit: number;
       retryable: boolean;
       helpUrl?: string;
+      current?: number;
+      upgradeUrl?: string;
     },
   ];
 }
@@ -139,6 +211,8 @@ export function entitlementDenialBody(denial: EntitlementDenial): EntitlementDen
         limit: denial.limit,
         retryable: denial.retryable,
         ...(denial.helpUrl === undefined ? {} : { helpUrl: denial.helpUrl }),
+        ...(typeof denial.current === 'number' && Number.isFinite(denial.current) ? { current: denial.current } : {}),
+        ...(denial.upgradeUrl === undefined ? {} : { upgradeUrl: denial.upgradeUrl }),
       },
     ],
   };
@@ -162,3 +236,15 @@ export * from './auth-hooks';
 // The one seam that fails closed instead of falling back: see `./database`.
 
 export * from './database';
+// ─── Tenant state ─────────────────────────────────────────────────────────────
+
+export * from './tenant-state';
+
+// ─── Feature gate ─────────────────────────────────────────────────────────────
+
+export * from './features';
+
+// ─── Identity service ─────────────────────────────────────────────────────────
+// Inward-facing: a host calls it (`@lumibase/cms/identity`); see `./identity`.
+
+export * from './identity';

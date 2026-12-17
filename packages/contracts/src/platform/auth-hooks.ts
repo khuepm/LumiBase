@@ -107,6 +107,9 @@ export const RESERVED_TOKEN_CLAIMS: readonly string[] = Object.freeze([
   'tfaVerified', 'amr', 'acr', 'mfa', 'mfaVerified',
   'dev', 'isBootstrap', 'anonymous', 'apiKey', 'mcpOAuth',
   'subject', 'citizenId', 'citizenID',
+  // RFC 8693 actor (impersonation, #1250): the hook is not told which session
+  // it renews, so it could not keep `act` on a refreshed token.
+  'act', 'may_act',
   '__proto__', 'constructor', 'prototype',
 ]);
 

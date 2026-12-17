@@ -159,7 +159,9 @@ describe('POST /auth/refresh — grace window wiring', () => {
   });
 
   it('leaves the studio access-token lifetime at 12h', async () => {
-    h.rotate.mockResolvedValue(outcome());
+    // A session that outlasts the TTL: the token is never capped below it
+    // here (#1250 caps an access token at its session's end).
+    h.rotate.mockResolvedValue(outcome({ expiresAt: new Date(Date.now() + 30 * 24 * 3600_000) }));
     const { claims } = await refresh();
     expect(claims.aud).toBe('studio');
     expect((claims.exp ?? 0) - (claims.iat ?? 0)).toBe(12 * 3600);

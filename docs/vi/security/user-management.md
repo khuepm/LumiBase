@@ -1,14 +1,14 @@
 ---
-version: 44
-lastUpdated: 2026-12-17T06:12:37.503Z
+version: 45
+lastUpdated: 2026-12-17T13:19:46.630Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e1942aa3ccb65378
+sourceHash: da239049ae67fbb6
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T06:12:37.503Z
-codeVerifiedHash: e1942aa3ccb65378
-codeVerifiedClaims: 218
+codeVerified: 2026-12-17T13:19:46.630Z
+codeVerifiedHash: da239049ae67fbb6
+codeVerifiedClaims: 220
 ---
 
 # User Management Best Practices
@@ -550,7 +550,7 @@ Mô hình bảo mật (`services/auth/refresh-token.ts`, bảng
   phải do đăng xuất), kế nhiệm thuộc cùng family và chưa được dùng hay bị
   revoke, request mang cùng `User-Agent` mà kế nhiệm được phát cho, và ân hạn
   chưa được dùng — nó chỉ được cấp **một lần cho mỗi lần xoay** (cột
-  `grace_used_at`, migration `0081`). Mọi trường hợp khác là dùng lại, y như
+  `grace_used_at`, migration `0083`). Mọi trường hợp khác là dùng lại, y như
   trước. Cửa sổ được đo bằng đồng hồ của database, nên lệch giờ giữa các
   instance ứng dụng không làm xê dịch nó. Một lần đăng xuất hay revoke đang
   diễn ra luôn thắng: dòng kế nhiệm
@@ -707,9 +707,16 @@ Client post token đó cùng một code tới `POST /auth/verify-totp`, và nh�
 payload login thông thường với `amr: ["pwd", "totp"]`.
 
 Challenge token là một JWT HS256 sống 5 phút trên audience `mfa-challenge`,
-nên `withAuth` sẽ không bao giờ nhận nó như một session; `jti` của nó được
-ghi vào cache provider khi dùng, nên một token bị chặn bắt cũng không replay
-được. `verify-totp` là public path (caller chưa có session) nên nó nằm trong
+nên `withAuth` sẽ không bao giờ nhận nó như một session. Mỗi challenge cho
+phép 5 lần thử yếu tố thứ hai: một mã sai dùng một lần và để challenge vẫn dùng
+được, mã sai thứ năm thì tiêu nó, còn một mã đúng tiêu nó ngay (chỉ một session
+cho mỗi challenge, kể cả khi hai mã đúng được gửi cùng lúc). Số lần thử được đếm
+trong cache provider theo `jti` của challenge, nên một token bị chặn bắt cũng
+không replay được (`takeMfaChallengeAttempt` / `completeMfaChallenge` trong
+`apps/cms/src/modules/mfa/totp-service.ts`). Khi bộ đếm lỗi (Redis ngừng hoặc
+đang kết nối lại), lần thử bị từ chối với `401 INVALID_TOKEN`; chỉ một bản triển
+khai hoàn toàn không có bộ đếm (Workers không có Durable Object bộ đếm) mới quay
+về một lần thử cho mỗi challenge. `verify-totp` là public path (caller chưa có session) nên nó nằm trong
 các tập public của `withAuth`, `site-membership` và `studio-access` — handler
 lấy `userId`/`siteId` từ challenge đã ký, không bao giờ từ input của client,
 và kiểm lại `siteId` của challenge với tenant đã resolve. Số lần thử bị giới
@@ -852,8 +859,9 @@ Challenge là cùng phản hồi `mfa_required` như của Studio. `methods` li�
 `totp` của user, `webauthn` (passkey đã đăng ký trên site này, khi
 `passkeys: true`). `email_otp` chỉ được liệt kê cho user không có cả hai (khi
 `emailOtp: true`, hoặc luôn có dưới `required`): mã gửi qua email không bao giờ
-thay cho một yếu tố đã đăng ký. Mỗi loại hoàn tất ở endpoint riêng, và mỗi loại tiêu challenge
-(một yếu tố thứ hai cho mỗi challenge):
+thay cho một yếu tố đã đăng ký. Mỗi loại hoàn tất ở endpoint riêng, và chúng dùng chung
+5 lần thử của challenge: một yếu tố sai dùng một lần, một yếu tố đúng thì tiêu challenge
+(một session cho mỗi challenge, §4f):
 
 - `totp`: `POST /api/v1/auth/verify-totp`, như ở §4f. TOTP vẫn theo từng user,
   nên subscriber enroll nó qua cùng các endpoint `/me/tfa/*`.
@@ -950,12 +958,14 @@ server; script của trang xoá nó khỏi thanh địa chỉ.
 `POST /api/v1/auth/verify-email` hoặc `POST /api/v1/auth/reset-password` kèm
 `X-Lumi-Site`, nên rate limit, password policy, kiểm tra identity pool và quyền
 vào site cùng audit event của các endpoint đó áp dụng y nguyên. Host là domain
-của một site chỉ phục vụ trang của site đó (`?site=` trỏ site khác trả `400`);
-site chưa bật trang trả `404`,
-cùng một trang tiếng Anh như với site id không tồn tại. Trang mở bằng `?site=`
-trên host dùng chung bị tính vào giới hạn nhỏ theo IP (vượt quá trả `429`). Sau
-lỗi mạng, lỗi server hoặc `429`, trang xác nhận có nút "Thử lại" dùng lại cùng
-token. Trang theo `defaultLanguage` của site (tiếng
+của một site chỉ phục vụ trang của site đó (`?site=` trỏ site khác trả `400`).
+`?site=` chỉ chọn site trên host dùng chung: host của `LUMIBASE_PUBLIC_URL`,
+`api.<free suffix>` (`api.lumibase.dev`), các host khác của nền tảng hoặc
+`localhost`; mọi host khác không phải domain của một site trả `400`. Site chưa
+bật trang trả `404`, cùng một trang tiếng Anh như với site id không tồn tại.
+Trang mở bằng `?site=` trên host dùng chung bị tính vào giới hạn nhỏ theo IP
+(vượt quá trả `429`). Sau lỗi mạng, lỗi server hoặc `429`, trang xác nhận có nút
+"Thử lại" dùng lại cùng token. Trang theo `defaultLanguage` của site (tiếng
 Việt hoặc tiếng Anh) và `branding.brandColor`.
 
 **Phạm vi.** Chỉ hai email của site thay đổi. Email đặt lại mật khẩu cho tài
@@ -970,9 +980,9 @@ Site nhận `<label>.lumibase.dev` bằng
 (admin của site). Dòng trong `lumibase_site_domains` active ngay và map host
 về site; không cần deploy hay đổi cấu hình cho từng site. Mapping host được cache không hết hạn và bị xoá cùng domain. Khi cache không
 có, middleware tenant đọc `lumibase_site_domains` trên database mặc định rồi
-ghi lại cache, trong giới hạn số lần tra cứu theo IP. Site chạy trên database
-riêng (database routing) chỉ dựa vào mapping trong cache; nếu mất, ghi lại bằng
-`POST /api/v1/domains/:id/verify`. Các label dành riêng (`api`, `studio`,
+ghi lại cache, trong giới hạn số lần tra cứu theo IP. Domain của site thuộc
+control plane: nằm trên database mặc định kể cả với site chạy trên database
+riêng (database routing), nên site đó cũng được tìm theo cách này. Các label dành riêng (`api`, `studio`,
 `docs`, `www` …, `RESERVED_SUBDOMAIN_LABELS` trong `@lumibase/contracts`) và
 host của `LUMIBASE_PUBLIC_URL`, `LUMIBASE_STUDIO_URL` không thể được nhận (lỗi
 validation, hoặc `409 DOMAIN_RESERVED`) và không bao giờ route về một site.
@@ -1072,12 +1082,23 @@ Quyền chỉ được uỷ xuống dưới:
   `LAST_OWNER` vẫn áp dụng.
 - Trên `/api/v1/users` (`requireSiteAdmin`), `roleId` khi invite và update phải
   là một role của site đang chọn, nếu không trả `400 ROLE_NOT_IN_SITE`.
-- Admin chỉ của site (không phải owner/admin của organization) không update,
-  gỡ hay impersonate được bootstrap admin hoặc owner/admin của organization sở
-  hữu site: `403 OUTRANKS_SCOPE`.
+- Admin chỉ của site (không phải owner/admin của organization) không update hay
+  gỡ được bootstrap admin hoặc owner/admin của organization sở hữu site:
+  `403 OUTRANKS_SCOPE`.
 - `status` áp dụng cho cả tài khoản, nên admin chỉ của site chỉ đổi được nó cho
   người không thuộc site nào khác: `403 STATUS_OUTSIDE_SCOPE`. Gửi lại status
   không đổi kèm thay đổi role thì không tính là thay đổi.
+- Lệnh tạm ngưng ghi lại nguồn của nó (`suspended_by`: `admin`,
+  `directory_sync`, `anomaly`), và chỉ nguồn đó gỡ được (#1250).
+  `PATCH /api/v1/users/:id` tạm ngưng với nguồn `admin`, và kích hoạt lại tài
+  khoản do nguồn khác tạm ngưng trả `409 SUSPENSION_SOURCE_MISMATCH` kèm
+  `suspendedBy`, không gì thay đổi. SCIM tạm ngưng với nguồn `directory_sync`
+  và `active: true` của nó chỉ gỡ lệnh tạm ngưng của nguồn đó; lệnh khác được
+  giữ nguyên và resource đọc là `active: false`.
+- Không có endpoint impersonation. Token mang claim `act` (RFC 8693, do host
+  phát hành) bị từ chối các thao tác tự phục vụ chỉ dành cho chủ tài khoản với
+  `403 IMPERSONATION_FORBIDDEN`; xem
+  [Platform extension points](../architecture/platform-extension-points.md#hành-động-thay-người-dùng-impersonation).
 - `GET /api/v1/users` trả về `organizationRole` (`owner`, `admin` hoặc null) và
   `manageable` cho từng thành viên. Trang Users của Studio hiện role organization
   và không có thao tác sửa hay gỡ với thành viên mà người gọi không quản lý được.

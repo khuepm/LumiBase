@@ -1,11 +1,11 @@
 ---
-version: 44
-lastUpdated: 2026-12-17T06:12:37.503Z
+version: 45
+lastUpdated: 2026-12-17T13:19:46.630Z
 sourceLang: en
-contentHash: e1942aa3ccb65378
-codeVerified: 2026-12-17T06:12:37.503Z
-codeVerifiedHash: e1942aa3ccb65378
-codeVerifiedClaims: 218
+contentHash: da239049ae67fbb6
+codeVerified: 2026-12-17T13:19:46.630Z
+codeVerifiedHash: da239049ae67fbb6
+codeVerifiedClaims: 220
 ---
 
 # User Management Best Practices
@@ -541,7 +541,7 @@ Security model (`services/auth/refresh-token.ts`, table `lumibase_refresh_tokens
   by a rotation (not by a sign-out), the successor is in the same family and
   has not been used or revoked, the request carries the same `User-Agent` the
   successor was issued to, and the grace was not used yet — it is granted
-  **once per rotation** (column `grace_used_at`, migration `0081`). Anything
+  **once per rotation** (column `grace_used_at`, migration `0083`). Anything
   else is reuse, exactly as before. The window is measured with the
   database clock, so clock skew between app instances does not move it. A
   sign-out or revoke that is still in
@@ -700,8 +700,16 @@ The client posts that token plus a code to `POST /auth/verify-totp`, which
 returns the normal login payload with `amr: ["pwd", "totp"]`.
 
 The challenge token is a 5-minute HS256 JWT on the `mfa-challenge` audience,
-so `withAuth` will never accept it as a session; its `jti` is recorded in the
-cache provider on use, so a captured token cannot be replayed. `verify-totp`
+so `withAuth` will never accept it as a session. Each challenge allows 5
+second-factor attempts: a wrong code uses one and leaves the challenge usable,
+the fifth wrong one spends it, and a right one spends it at once (only one
+session per challenge, even for two right codes sent together). Attempts are
+counted in the cache provider under the challenge's `jti`, so a captured token
+cannot be replayed (`takeMfaChallengeAttempt` / `completeMfaChallenge` in
+`apps/cms/src/modules/mfa/totp-service.ts`). A counter that fails (Redis down
+or reconnecting) refuses the attempt with `401 INVALID_TOKEN`; only a
+deployment with no counter at all (Workers without the counter Durable Object)
+falls back to one attempt per challenge. `verify-totp`
 is a public path (the caller has no session yet) and is therefore listed in
 the `withAuth`, `site-membership`, and `studio-access` public sets — the
 handler derives `userId`/`siteId` from the signed challenge, never from
@@ -846,8 +854,9 @@ The challenge is the same `mfa_required` response as the Studio's.
 `methods` lists the user's `totp`, `webauthn` (a passkey registered on this
 site, with `passkeys: true`). `email_otp` is listed only for a user with neither
 (with `emailOtp: true`, or always under `required`): the emailed code never
-stands in for an enrolled factor. Each is finished on its own endpoint, and each spends the
-challenge (one second factor per challenge):
+stands in for an enrolled factor. Each is finished on its own endpoint, and they share
+the challenge's 5 attempts: a wrong factor uses one, a right one spends the challenge
+(one session per challenge, §4f):
 
 - `totp`: `POST /api/v1/auth/verify-totp`, as in §4f. TOTP stays per user, so
   a subscriber enrols it through the same `/me/tfa/*` endpoints.
@@ -946,11 +955,13 @@ the page script removes it from the address bar.
 `X-Lumi-Site`, so the rate limits, password policy, identity-pool and
 site-access checks and audit events of those endpoints apply unchanged. A host
 that is a site's domain only serves that site's pages (`?site=` naming another
-site answers `400`); a site that has not turned the pages on answers `404`,
-the same English page as an unknown site id. Pages reached by `?site=` on a
-shared host count against a small per-IP budget (`429` beyond it). After a
-network error, a server error or a `429`, the verify page offers "Try again"
-with the same token.
+site answers `400`). `?site=` picks the site only on a shared host: the host of
+`LUMIBASE_PUBLIC_URL`, `api.<free suffix>` (`api.lumibase.dev`), the other
+platform hosts or `localhost`; any other host that is not a site's domain
+answers `400`. A site that has not turned the pages on answers `404`, the same
+English page as an unknown site id. Pages reached by `?site=` on a shared host
+count against a small per-IP budget (`429` beyond it). After a network error, a
+server error or a `429`, the verify page offers "Try again" with the same token.
 The pages follow the site's `defaultLanguage` (Vietnamese or English) and
 `branding.brandColor`.
 
@@ -968,8 +979,9 @@ host to the site; no deploy or configuration change is needed per site. The
 host mapping is cached without expiry and deleted with the domain. When it is
 missing from the cache, the tenant middleware reads `lumibase_site_domains` on
 the default database and refills the cache, within a per-IP budget of such
-lookups. A site on its own database (database routing) relies on the cached
-mapping alone; rewrite a lost one with `POST /api/v1/domains/:id/verify`.
+lookups. Site domains are control plane: they live on the default database
+even for a site on its own database (database routing), so that site is found
+the same way.
 Reserved labels (`api`, `studio`, `docs`, `www` …, `RESERVED_SUBDOMAIN_LABELS`
 in `@lumibase/contracts`) and the hosts of `LUMIBASE_PUBLIC_URL` and
 `LUMIBASE_STUDIO_URL` cannot be claimed (a validation error, or
@@ -1067,12 +1079,22 @@ Authority is delegated downward only:
   Only an owner can add, change or remove an owner, and `LAST_OWNER` applies.
 - On `/api/v1/users` (`requireSiteAdmin`), the `roleId` on invite and update
   must be one of the active site's roles, or `400 ROLE_NOT_IN_SITE`.
-- A site-scoped admin (not an organization owner/admin) cannot update, remove
-  or impersonate the bootstrap admin or an owner/admin of the site's
-  organization: `403 OUTRANKS_SCOPE`.
+- A site-scoped admin (not an organization owner/admin) cannot update or remove
+  the bootstrap admin or an owner/admin of the site's organization:
+  `403 OUTRANKS_SCOPE`.
 - Account `status` is account-wide, so a site-scoped admin can change it only
   for someone who belongs to no other site: `403 STATUS_OUTSIDE_SCOPE`.
   Sending the unchanged status with a role change is not a change.
+- A suspension records its source (`suspended_by`: `admin`, `directory_sync`,
+  `anomaly`), and only that source lifts it (#1250). `PATCH /api/v1/users/:id`
+  suspends as `admin`, and re-activating an account another source suspended
+  answers `409 SUSPENSION_SOURCE_MISMATCH` with `suspendedBy`, nothing changed.
+  SCIM suspends as `directory_sync` and its `active: true` lifts only that
+  source's suspension; any other stays and the resource reads `active: false`.
+- There is no impersonation endpoint. A token that carries an RFC 8693 `act`
+  claim (minted by a host) is refused the owner-only self-service actions with
+  `403 IMPERSONATION_FORBIDDEN`; see
+  [Platform extension points](../architecture/platform-extension-points.md#acting-as-a-user-impersonation).
 - `GET /api/v1/users` returns `organizationRole` (`owner`, `admin` or null) and
   `manageable` for each member. Studio's Users page shows the organization role
   and offers no edit or remove action on members the caller cannot manage.

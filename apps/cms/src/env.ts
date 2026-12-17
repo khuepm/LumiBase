@@ -230,6 +230,15 @@ export interface Bindings {
    * → the plane answers 404 everywhere.
    */
   LUMIBASE_OPS_TOKEN?: string;
+  /**
+   * Instance-plane credential (#1108, ADR-013 §6): static bearer secret
+   * (≥ 32 chars) that may create an organization with its first site through
+   * `POST /api/v1/instance/organizations` — creation only. Unset or shorter
+   * → the plane answers 404 everywhere.
+   */
+  LUMIBASE_INSTANCE_TOKEN?: string;
+  /** Requests/min/IP on the instance plane (default 30; the limiter cannot be turned off). */
+  LUMIBASE_INSTANCE_RATE_LIMIT?: string;
   /** Delivery API shared-cache lifetime in seconds (`0` disables public caching). Default 60. */
   LUMIBASE_DELIVER_SMAXAGE?: string;
   /** Delivery API stale-while-revalidate window in seconds. Default 300. */
@@ -520,6 +529,12 @@ export interface Variables {
    */
   ip?: string;
   /**
+   * End-user client IP forwarded by an authenticated internal caller
+   * (#1250): set only by `withForwardedClientIp` (in-process registration or
+   * a valid signature). `extractClientIp` prefers it over every other signal.
+   */
+  forwardedClientIp?: string;
+  /**
    * Raw `User-Agent` header for the current request (admin-setup-wizard
    * task 11.2; Req 15.2). Populated by the `audit-context` middleware
    * alongside {@link Variables.ip} so audit entries can carry the UA
@@ -543,6 +558,20 @@ export interface Variables {
    * `entitlementsFor(c)` in `platform/request.ts`; unset until something asks.
    */
   entitlements?: Promise<import('@lumibase/contracts/platform').EntitlementSnapshot>;
+  /**
+   * Memoised tenant state of this request. Set lazily by `tenantStateFor(c)`
+   * in `platform/tenant-state.ts`; unset until something asks.
+   */
+  tenantState?: {
+    siteId: string | null;
+    state: Promise<import('@lumibase/contracts/platform').TenantState>;
+  };
+  /**
+   * Soft-limit warnings from count-dimension checks of this request
+   * (`platform/quota.ts`), sent by `withEntitlementWarnings`. Unset unless a
+   * resolver answered a check with a warning.
+   */
+  entitlementWarnings?: import('@lumibase/contracts/platform').EntitlementWarning[];
   /**
    * Internal response-type marker for observability/log enrichment.
    * Currently used by `adminPathGuard` (admin-setup-wizard Req 5.2) to

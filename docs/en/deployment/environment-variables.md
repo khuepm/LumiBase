@@ -1,11 +1,11 @@
 ---
-version: 48
-lastUpdated: 2026-12-14T13:06:08.074Z
+version: 49
+lastUpdated: 2026-12-14T15:17:01.401Z
 sourceLang: en
-contentHash: ed3bbc31a65d132f
-codeVerified: 2026-12-14T13:06:08.074Z
-codeVerifiedHash: ed3bbc31a65d132f
-codeVerifiedClaims: 154
+contentHash: 85567b8ee74ec688
+codeVerified: 2026-12-14T15:17:01.401Z
+codeVerifiedHash: 85567b8ee74ec688
+codeVerifiedClaims: 160
 ---
 
 # Environment Variables Reference
@@ -134,6 +134,8 @@ rather than a typed error.
 | `DATABASE_SSL` | ✗ | `true` to require SSL for DB connection |
 | `LUMIBASE_DB_RLS` | ✗ | Request-path RLS scope: `off` (default) or `enforce`. Any other value fails closed (startup error on Docker, `503 RLS_MISCONFIGURED` on Workers). See [Request-path RLS scope](../features/rls-request-scope.md) |
 | `LUMIBASE_OPS_TOKEN` | ✗ | Static bearer secret (≥ 32 chars) for the read-only ops diagnostics plane `/api/v1/ops/*` and error capture lookup. Unset or shorter: the plane answers 404 everywhere. See [Ops diagnostics](../features/ops-diagnostics.md) |
+| `LUMIBASE_INSTANCE_TOKEN` | ✗ | Static bearer secret (≥ 32 chars) of the instance operator. Authorizes one operation: `POST /api/v1/instance/organizations` (create an organization with its first site; creation only). Unset or shorter: the instance plane answers 404 everywhere. See [ADR-013 §6](../architecture/decisions/adr-013-organization-plane.md) |
+| `LUMIBASE_INSTANCE_RATE_LIMIT` | ✗ | Requests per minute per IP on the instance plane (default: `30`). `0` or an invalid value falls back to the default; this limiter cannot be turned off, and it answers `503` when the rate limiter is unavailable. The client IP comes from `CF-Connecting-IP`. Without it (for example on Docker with no Cloudflare in front) the IP is unknown: callers holding the instance credential then share one bucket and everyone else shares another, so anonymous traffic cannot use up the operator's budget |
 | `DATABASE_SYSTEM_URL` | With `LUMIBASE_DB_RLS=enforce` (Docker) | Connection string of the system role (`BYPASSRLS`) used by workers, cron and system routes. Unset: those paths use `DATABASE_URL`. Also read from `DATABASE_SYSTEM_URL_FILE` |
 
 For Cloudflare Workers, use the `HYPERDRIVE` binding (see [Cloudflare Bindings](#cloudflare-bindings)).
