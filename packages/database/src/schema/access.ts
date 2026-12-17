@@ -385,7 +385,7 @@ export const refreshTokens = pgTable(
     amr: jsonb('amr').$type<string[]>(),
     /**
      * When this (rotated) token was presented again inside the refresh grace
-     * window and handed its successor once more (migration 0081). Set at most
+     * window and handed its successor once more (migration 0083). Set at most
      * once: a second re-presentation is reuse. NULL = grace never used.
      */
     graceUsedAt: timestamp('grace_used_at'),
