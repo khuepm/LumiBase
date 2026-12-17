@@ -4,7 +4,9 @@ import { eq, inArray, like, sql } from 'drizzle-orm';
 import {
   files,
   identityPools,
+  policies,
   refreshTokens,
+  rolePolicies,
   roles,
   sites,
   userMetadata,
@@ -67,6 +69,7 @@ describe.skipIf(!hasDbIntegrationUrl)('Identity service — DB integration', () 
     await db.delete(userSites).where(inArray(userSites.siteId, ALL_SITES));
     await db.delete(userMetadata).where(inArray(userMetadata.siteId, ALL_SITES));
     await db.execute(sql`DELETE FROM lumibase_users WHERE lower(email) LIKE ${`%@${DOMAIN}`}`);
+    await db.delete(policies).where(inArray(policies.siteId, ALL_SITES));
     await db.delete(roles).where(inArray(roles.siteId, ALL_SITES));
     await db.delete(sites).where(inArray(sites.id, ALL_SITES));
     await db.delete(identityPools).where(like(identityPools.name, 'IDSV%'));
@@ -398,6 +401,27 @@ describe.skipIf(!hasDbIntegrationUrl)('Identity service — DB integration', () 
     // Site B cannot reach it.
     await poolOf(SITE_B);
     expect(await as(SITE_B, (s) => s.users.changeRole(made.data.id, member!.id))).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
+  });
+
+  it('changeRole: refuses an elevated role without Studio access (admin bypass, or an elevated policy)', async () => {
+    await poolOf(SITE_A);
+    const made = await as(SITE_A, (s) => s.users.provision({ email: `elev@${DOMAIN}` }));
+    if (!made.ok) throw new Error('provision failed');
+    // `admin_access` bypasses every permission check, Studio or not.
+    const [bypass] = await db.insert(roles).values({ siteId: SITE_A, name: 'IDSV bypass', appAccess: false, adminAccess: true }).returning({ id: roles.id });
+    // A plain role whose attached policy grants the bypass or Studio access.
+    const [viaPolicy] = await db.insert(roles).values({ siteId: SITE_A, name: 'IDSV via policy', appAccess: false }).returning({ id: roles.id });
+    const [adminPolicy] = await db.insert(policies).values({ siteId: SITE_A, name: 'IDSV admin policy', adminAccess: true }).returning({ id: policies.id });
+    await db.insert(rolePolicies).values({ roleId: viaPolicy!.id, policyId: adminPolicy!.id });
+    const [viaAppPolicy] = await db.insert(roles).values({ siteId: SITE_A, name: 'IDSV via app policy', appAccess: false }).returning({ id: roles.id });
+    const [appPolicy] = await db.insert(policies).values({ siteId: SITE_A, name: 'IDSV app policy', appAccess: true }).returning({ id: policies.id });
+    await db.insert(rolePolicies).values({ roleId: viaAppPolicy!.id, policyId: appPolicy!.id });
+    const before = (await db.select({ roleId: userSites.roleId }).from(userSites).where(eq(userSites.userId, made.data.id)))[0]!.roleId;
+
+    for (const role of [bypass!, viaPolicy!, viaAppPolicy!]) {
+      expect(await as(SITE_A, (s) => s.users.changeRole(made.data.id, role.id))).toMatchObject({ ok: false, error: { code: 'ROLE_NOT_ALLOWED' } });
+    }
+    expect((await db.select({ roleId: userSites.roleId }).from(userSites).where(eq(userSites.userId, made.data.id)))[0]!.roleId).toBe(before);
   });
 
   it('email verified: read from the column, cleared by the trigger when the address changes', async () => {

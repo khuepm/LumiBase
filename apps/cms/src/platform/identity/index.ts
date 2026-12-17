@@ -28,9 +28,9 @@
  */
 
 import type { Context } from 'hono';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { DEFAULT_IDENTITY_POOL_ID, identityPools, roles, sites, userSites, users, type Database } from '@lumibase/database';
+import { DEFAULT_IDENTITY_POOL_ID, identityPools, policies, rolePolicies, roles, sites, userSites, users, type Database } from '@lumibase/database';
 import {
   ENTITLEMENT_DIMENSIONS,
   IDENTITY_SERVICE_VERSION,
@@ -672,12 +672,29 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
         if (!found) return notFound('user');
         if (found.row.status === 'deleted') return fail('ACCOUNT_DELETED', 409, 'This account was deleted.');
         const [role] = await db()
-          .select({ id: roles.id, appAccess: roles.appAccess })
+          .select({ id: roles.id, appAccess: roles.appAccess, adminAccess: roles.adminAccess })
           .from(roles)
           .where(and(eq(roles.id, parsedRole.data), eq(roles.siteId, siteId)))
           .limit(1);
-        // Pooled accounts are end users: never a role with Studio access.
-        if (!role || role.appAccess) {
+        // Pooled accounts are end users: never a role with Studio access, nor
+        // one that bypasses every permission check (`admin_access`), whether
+        // the role carries the flag itself or through a policy attached to it
+        // (the permission service reads both).
+        const attached = role && !role.appAccess && !role.adminAccess
+          ? await db().select({ policyId: rolePolicies.policyId }).from(rolePolicies).where(eq(rolePolicies.roleId, role.id))
+          : [];
+        const elevatedPolicy = attached.length > 0
+          ? await db()
+            .select({ id: policies.id })
+            .from(policies)
+            .where(and(
+              inArray(policies.id, attached.map((p) => p.policyId)),
+              eq(policies.siteId, siteId),
+              or(eq(policies.adminAccess, true), eq(policies.appAccess, true)),
+            ))
+            .limit(1)
+          : [];
+        if (!role || role.appAccess || role.adminAccess || elevatedPolicy.length > 0) {
           return fail('ROLE_NOT_ALLOWED', 400, 'The role must be one of this site\'s roles without Studio access.');
         }
         const previous = found.roleId;
