@@ -1,11 +1,11 @@
 ---
-version: 39
-lastUpdated: 2026-12-14T04:03:40.831Z
+version: 40
+lastUpdated: 2026-12-17T08:58:37.361Z
 sourceLang: en
-contentHash: 1ebd5e00be09f77c
-codeVerified: 2026-12-14T04:03:40.831Z
-codeVerifiedHash: 1ebd5e00be09f77c
-codeVerifiedClaims: 214
+contentHash: 34b9a8a97e228a84
+codeVerified: 2026-12-17T08:58:37.361Z
+codeVerifiedHash: 34b9a8a97e228a84
+codeVerifiedClaims: 212
 ---
 
 # User Management Best Practices
