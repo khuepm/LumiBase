@@ -26,7 +26,7 @@ export const MCP_SERVER_INFO = { name: 'lumibase-mcp', version: '1.0.0' };
 const PARSE_ERROR = -32700;
 const INVALID_REQUEST = -32600;
 const METHOD_NOT_FOUND = -32601;
-const INVALID_PARAMS = -32602;
+export const INVALID_PARAMS = -32602;
 
 export interface JsonRpcRequest {
   jsonrpc: '2.0';
@@ -98,6 +98,8 @@ export interface McpPromptSummary {
   name: string;
   title?: string;
   description?: string;
+  /** Declared arguments of a prompt template (#345). */
+  arguments?: Array<{ name: string; description?: string; required?: boolean }>;
 }
 
 /** A playbook body returned by MCP `prompts/get`. */
@@ -152,8 +154,13 @@ export interface McpHarnessPort {
    * `prompts/*` answers "method not supported" exactly as before.
    */
   listPrompts?(capabilities: string[]): Promise<McpPromptSummary[]>;
-  /** `null` when the prompt does not exist or is not offered to this caller. */
-  getPrompt?(name: string, capabilities: string[]): Promise<McpPromptContent | null>;
+  /**
+   * `null` when the prompt does not exist or is not offered to this caller.
+   * `args` is the client's `arguments` object, unvalidated: the port validates
+   * it against the prompt's declaration and throws a `McpProtocolError`
+   * (`-32602`) for anything it does not accept.
+   */
+  getPrompt?(name: string, capabilities: string[], args?: Record<string, unknown>): Promise<McpPromptContent | null>;
   listTools(): Promise<McpToolSummary[]>;
   execute(
     skillName: string,
@@ -358,6 +365,7 @@ export class McpService {
             name: prompt.name,
             ...(prompt.title ? { title: prompt.title } : {}),
             ...(prompt.description ? { description: prompt.description } : {}),
+            ...(prompt.arguments && prompt.arguments.length > 0 ? { arguments: prompt.arguments } : {}),
           })),
         };
       }
@@ -369,7 +377,11 @@ export class McpService {
         if (typeof name !== 'string' || name.length === 0) {
           throw new McpProtocolError(INVALID_PARAMS, 'params.name is required');
         }
-        const prompt = await this.port.getPrompt(name, capabilities);
+        const promptArgs = request.params?.arguments ?? {};
+        if (promptArgs === null || typeof promptArgs !== 'object' || Array.isArray(promptArgs)) {
+          throw new McpProtocolError(INVALID_PARAMS, 'params.arguments must be an object');
+        }
+        const prompt = await this.port.getPrompt(name, capabilities, promptArgs as Record<string, unknown>);
         if (!prompt) {
           // One answer for "no such prompt" and "not offered to you", so a
           // caller cannot probe for capability-gated playbooks by name.

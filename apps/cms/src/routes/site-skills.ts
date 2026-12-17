@@ -162,6 +162,22 @@ siteSkillsRouter.post('/import', async (c) => {
   }
 });
 
+/**
+ * Install the starter MCP prompts (#345) the site does not have yet, as drafts.
+ * Existing slugs are never overwritten, so repeating the call changes nothing.
+ */
+siteSkillsRouter.post('/starters', async (c) => {
+  const { service, canWrite } = await context(c);
+  if (!canWrite) return forbidden(c);
+  try {
+    const results = await service.installStarters();
+    const count = (action: string) => results.filter((r) => r.action === action).length;
+    return c.json({ data: results, meta: { created: count('created'), unchanged: count('unchanged') } });
+  } catch (err) {
+    return handleError(c, err);
+  }
+});
+
 /** Every skill as a Markdown document — the `lumibase skills pull` path. */
 siteSkillsRouter.get('/export', async (c) => {
   const filter = statusFilter(c);

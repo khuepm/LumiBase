@@ -23,9 +23,9 @@ import { IntentService } from '../services/intent-service';
 import { itemServiceForRequest, buildRequestPermissionContext } from '../services/item-service-factory';
 import { aiScopeFor, resolveBudgetedConfiguredLLM } from '../services/ai-provider-resolution';
 import { generationBudgetForRequest } from '../services/generation-quota';
-import { McpService, toolAnnotations, toolTitle, type McpHarnessPort } from '../services/mcp-service';
+import { INVALID_PARAMS, McpProtocolError, McpService, toolAnnotations, toolTitle, type McpHarnessPort } from '../services/mcp-service';
 import { SchemaService } from '../services/schema-service';
-import { SiteSkillService } from '../services/site-skill-service';
+import { SiteSkillError, SiteSkillService, renderSkillPrompt } from '../services/site-skill-service';
 import { ToolRegistryService } from '../services/tool-registry-service';
 import { loadSiteExtensionMcp, siteExternalToolRegistry } from '../extensions/mcp-extension-tools';
 import { mcpResourceContext } from '../middleware/mcp-oauth';
@@ -180,14 +180,16 @@ async function handleMcp(c: Context<AppEnv>) {
   // can pull this site's house rules the same way the built-in Copilot gets
   // them. Read-only. Skill bodies are control-plane data — REST serves them
   // only behind `withControlPlaneAccessGuard` — and `/mcp` is not a
-  // control-plane path, so the same rule is applied here: only a resolved
-  // control-plane admin gets prompts. Anyone else sees an empty list and the
-  // same "Unknown prompt" error as for a name that does not exist. The
-  // per-skill surface/capability filter still applies on top.
+  // control-plane path, so the same rule is applied here: a resolved
+  // control-plane admin gets every matching prompt. Anyone else gets only the
+  // prompts an admin explicitly shared by capability (`audience: capability`,
+  // MCP-only, at least one required capability — #345), and only while holding
+  // every capability the prompt requires. A prompt the caller is not offered
+  // answers the same "Unknown prompt" as a name that does not exist.
   const siteSkills = new SiteSkillService({ db, siteId });
   const mayReadSkills = grant.allowed && grant.controlPlaneAdmin;
   const promptSkills = async (capabilities: readonly string[]) =>
-    mayReadSkills ? siteSkills.listForMcp(capabilities) : [];
+    grant.allowed ? siteSkills.listForMcp(capabilities, { admin: mayReadSkills }) : [];
   // Extension prompts/resources are the extension author's static text, not
   // site control-plane data, so they follow the caller's capability alone.
   const offered = <T extends { capability: string }>(entries: readonly T[], capabilities: readonly string[]) =>
@@ -208,6 +210,9 @@ async function handleMcp(c: Context<AppEnv>) {
         name: skill.slug,
         title: skill.name,
         description: skill.description,
+        arguments: skill.arguments.map(({ name, description, required }) => ({
+          name, required, ...(description ? { description } : {}),
+        })),
       })),
       ...offered(extensionPrompts, capabilities).map((prompt) => ({
         name: prompt.name,
@@ -215,19 +220,32 @@ async function handleMcp(c: Context<AppEnv>) {
         ...(prompt.description ? { description: prompt.description } : {}),
       })),
     ],
-    getPrompt: async (name, capabilities) => {
+    getPrompt: async (name, capabilities, args) => {
       const skill = (await promptSkills(capabilities)).find((entry) => entry.slug === name);
       if (skill) {
+        let text: string;
+        try {
+          // Validated against the skill's declared arguments before anything
+          // is interpolated; an undeclared argument fails closed.
+          text = renderSkillPrompt(skill, args);
+        } catch (err) {
+          if (err instanceof SiteSkillError) throw new McpProtocolError(INVALID_PARAMS, `Invalid prompt arguments: ${err.message}`);
+          throw err;
+        }
         return {
           name: skill.slug,
           title: skill.name,
           description: skill.description,
-          text: skill.body,
+          text,
           version: skill.version,
           hash: skill.hash,
         };
       }
       const prompt = offered(extensionPrompts, capabilities).find((entry) => entry.name === name);
+      // Extension prompts are static text and declare no arguments.
+      if (prompt && args && Object.keys(args).length > 0) {
+        throw new McpProtocolError(INVALID_PARAMS, 'Invalid prompt arguments: this prompt takes no arguments');
+      }
       return prompt
         ? {
             name: prompt.name,

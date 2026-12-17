@@ -10,6 +10,14 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **MCP prompt templates per site**: a Site Skill can declare `arguments` (`{{name}}` in the body). `prompts/list`
+  lists them and `prompts/get` validates the client's arguments before interpolating — an undeclared, missing,
+  non-string or over-long argument is refused and nothing is rendered. `audience: capability` shares an MCP-only
+  prompt with callers that hold all of its required capabilities (API keys included); the default stays
+  admin-only. `POST /api/v1/agent/skills/starters` (Studio: **Add starter prompts**) installs Planner, Writer,
+  Translator, SEO and FactChecker prompts as drafts and never overwrites an existing skill. The stdio server
+  forwards prompt arguments. Migration `0081_site_skill_prompt_arguments` adds two columns with constant defaults;
+  existing skills keep their hash. See `docs/en/features/site-skills.md` (#345).
 - **MCP resources** on `POST /api/v1/mcp`: `resources/list`, `resources/read` and `resources/templates/list` serve
   `lumibase://{siteId}/collections/{name}/schema`, `lumibase://{siteId}/items/{collection}/{id}` (field-masked by the
   caller's permissions) and `lumibase://{siteId}/constitution/active`. A resource read runs through the agent harness

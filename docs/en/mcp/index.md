@@ -1,11 +1,11 @@
 ---
-version: 24
-lastUpdated: 2026-12-17T11:36:23.516Z
+version: 25
+lastUpdated: 2026-12-17T11:54:15.142Z
 sourceLang: en
-codeVerified: 2026-12-17T11:36:23.516Z
-codeVerifiedHash: f6d044a87255e14d
-codeVerifiedClaims: 44
-contentHash: f6d044a87255e14d
+codeVerified: 2026-12-17T11:54:15.142Z
+codeVerifiedHash: 64ecb6d6bc4377c8
+codeVerifiedClaims: 48
+contentHash: 64ecb6d6bc4377c8
 ---
 
 # Model Context Protocol (MCP) — LumiBase
@@ -35,7 +35,7 @@ Source: [`apps/cms/src/routes/mcp.ts`](https://github.com/khuepm/lumibase/blob/m
   - `ping`.
   - `tools/list` — lists the **currently enabled** tools from `ToolRegistryService`; the inputSchema is derived from the canonical schemas in `@lumibase/contracts` (only a skill with no schema still falls back to `{ type: 'object' }`). Each tool also carries a `title` (human-readable name) and `annotations` (`readOnlyHint`, `destructiveHint`) derived from the registry (`toolAnnotations` in `apps/cms/src/services/mcp-service.ts`): read-only only when the tool is `safe` and every capability is `:read`; destructive when its `riskPolicy` is `dangerous`. These are client hints (#346), never an authorization input.
   - `tools/call` — runs through `AISecureHarness.execute(skillName, args, capabilities, contextMessage)`. The result is wrapped as `{ content, structuredContent, isError }`.
-  - `prompts/list`, `prompts/get` — the site's `active` [Site Skills](../features/site-skills.md); `name` is the slug and the body comes back as a single user message. Served only to callers that can read skills over REST, i.e. a principal that resolves to a control-plane admin for the site (`grant.allowed && grant.controlPlaneAdmin` in `routes/mcp.ts`): a non-admin member or a site API key gets an empty `prompts/list`. For an admin, each skill's `surfaces`/`requiredCapabilities` still filter further. A prompt that does not exist and one the caller may not see answer identically.
+  - `prompts/list`, `prompts/get` — the site's `active` [Site Skills](../features/site-skills.md); `name` is the slug and the body comes back as a single user message. A principal that resolves to a control-plane admin for the site (`grant.allowed && grant.controlPlaneAdmin` in `routes/mcp.ts`) is offered every matching skill; each skill's `surfaces`/`requiredCapabilities` still filter further. A non-admin member or a site API key is offered only skills an admin shared with `audience: capability` (MCP-only, at least one required capability) and only while holding every capability the skill requires — otherwise its `prompts/list` is empty. A prompt that does not exist and one the caller may not see answer identically. Prompt templates (#345): a skill may declare `arguments`; `prompts/list` lists them and `prompts/get` validates the client's `arguments` against the declaration before interpolating `{{name}}` — an undeclared, missing, non-string or over-long argument is `-32602` and nothing is rendered (`renderSkillPrompt` in `apps/cms/src/services/site-skill-service.ts`). A starter set for the Planner, Writer, Translator, SEO and FactChecker roles installs as drafts with `POST /api/v1/agent/skills/starters`. See [Site Skills → Prompt templates](../features/site-skills.md#prompt-templates).
   - `resources/list`, `resources/read`, `resources/templates/list` (#344) — site content and schema as addressable context, JSON (`application/json`):
 
     | URI | Served by skill | Capability |

@@ -1,12 +1,12 @@
 ---
-version: 24
-lastUpdated: 2026-12-17T11:36:23.516Z
+version: 25
+lastUpdated: 2026-12-17T11:54:15.142Z
 sourceLang: en
-codeVerified: 2026-12-17T11:36:23.516Z
-codeVerifiedHash: f6d044a87255e14d
-codeVerifiedClaims: 44
+codeVerified: 2026-12-17T11:54:15.142Z
+codeVerifiedHash: 64ecb6d6bc4377c8
+codeVerifiedClaims: 48
 translatedFrom: en
-sourceHash: f6d044a87255e14d
+sourceHash: 64ecb6d6bc4377c8
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -38,7 +38,7 @@ Nguồn: [`apps/cms/src/routes/mcp.ts`](https://github.com/khuepm/lumibase/blob/
   - `ping`.
   - `tools/list` — liệt kê tool **đang enabled** từ `ToolRegistryService`; inputSchema suy ra từ schema canonical trong `@lumibase/contracts` (chỉ skill chưa có schema mới rơi về `{ type: 'object' }`). Mỗi tool còn có `title` (tên dễ đọc) và `annotations` (`readOnlyHint`, `destructiveHint`) suy từ registry (`toolAnnotations` trong `apps/cms/src/services/mcp-service.ts`): read-only chỉ khi tool `safe` và mọi capability đều là `:read`; destructive khi `riskPolicy` là `dangerous`. Đây chỉ là gợi ý cho client (#346), không phải đầu vào phân quyền.
   - `tools/call` — chạy qua `AISecureHarness.execute(skillName, args, capabilities, contextMessage)`. Kết quả bọc `{ content, structuredContent, isError }`.
-  - `prompts/list`, `prompts/get` — các [Site Skills](../features/site-skills.md) đang `active` của site; `name` là slug, thân trả về dưới dạng một user message. Chỉ phục vụ cho người gọi đọc được skill qua REST, tức principal được resolve thành control-plane admin của site (`grant.allowed && grant.controlPlaneAdmin` trong `routes/mcp.ts`): member không phải admin hay site API key nhận `prompts/list` rỗng. Với admin, `surfaces`/`requiredCapabilities` của từng skill vẫn lọc thêm. Prompt không tồn tại và prompt không được phép thấy trả lời giống hệt nhau.
+  - `prompts/list`, `prompts/get` — các [Site Skills](../features/site-skills.md) đang `active` của site; `name` là slug, thân trả về dưới dạng một user message. Principal được resolve thành control-plane admin của site (`grant.allowed && grant.controlPlaneAdmin` trong `routes/mcp.ts`) được đưa ra mọi skill khớp; `surfaces`/`requiredCapabilities` của từng skill vẫn lọc thêm. Member không phải admin hay site API key chỉ được đưa ra các skill mà admin đã chia sẻ bằng `audience: capability` (chỉ MCP, ít nhất một capability bắt buộc) và chỉ khi đang có mọi capability skill yêu cầu — nếu không thì `prompts/list` của họ rỗng. Prompt không tồn tại và prompt không được phép thấy trả lời giống hệt nhau. Prompt template (#345): skill có thể khai báo `arguments`; `prompts/list` liệt kê chúng và `prompts/get` validate `arguments` của client theo khai báo trước khi nội suy `{{name}}` — đối số không khai báo, bị thiếu, không phải chuỗi hoặc quá dài là `-32602` và không có gì được render (`renderSkillPrompt` trong `apps/cms/src/services/site-skill-service.ts`). Bộ khởi đầu cho các vai trò Planner, Writer, Translator, SEO và FactChecker được cài ở dạng draft bằng `POST /api/v1/agent/skills/starters`. Xem [Site Skills → Prompt template](../features/site-skills.md#prompt-template).
   - `resources/list`, `resources/read`, `resources/templates/list` (#344) — nội dung và schema của site dưới dạng ngữ cảnh có địa chỉ, JSON (`application/json`):
 
     | URI | Skill phục vụ | Capability |
