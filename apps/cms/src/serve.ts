@@ -25,6 +25,7 @@ import { setRuntimeFactory } from './middleware/runtime';
 import { mountStudio } from './serve-studio';
 import { runSetupTokenStartup } from './modules/setup/startup';
 import { assertDbRlsStartup } from './config/db-rls-startup';
+import { assertSessionTtlConfig } from './services/auth/token-audience';
 import type { Bindings } from './env';
 import { nodeAutostartEnabled } from './node-autostart';
 
@@ -44,6 +45,9 @@ function parseProcessRole(): ProcessRole {
 async function main() {
   loadSecretFiles();
   validateProductionConfig();
+  // Every environment, not only production: a mistyped token lifetime must
+  // fail the start, not silently issue tokens with another lifetime.
+  assertSessionTtlConfig(process.env);
 
   // Bootstrap Node observability before importing the Hono app so optional
   // OpenTelemetry auto-instrumentations can patch supported modules early.
