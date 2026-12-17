@@ -157,6 +157,8 @@ export interface McpHarnessPort {
 export interface McpToolDecision {
   organizationId?: string;
   status: HarnessExecutionResult['status'];
+  /** A count dimension refused (`LIMIT_EXCEEDED`): the REST `errors` array, unchanged. */
+  errors?: HarnessExecutionResult['errors'];
   /**
    * Machine-readable denial reason, e.g. `VALIDATION`, `AUTONOMY_SHADOW`. Lets a
    * client branch on "fix your arguments" vs "you are not allowed" without
@@ -216,6 +218,7 @@ export function toToolDecision(result: HarnessExecutionResult): McpToolDecision 
 
   if (result.runId) decision.runId = result.runId;
   if (result.message) decision.message = result.message;
+  if (result.errors) decision.errors = result.errors;
   return decision;
 }
 

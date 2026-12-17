@@ -21,6 +21,7 @@
  * set from the table and a second concurrent DELETE simply finds fewer rows.
  */
 import { and, sql } from 'drizzle-orm';
+import { sitePass, type SiteWorkGate } from '../platform/tenant-state';
 import { collections, type Database } from '@lumibase/database';
 import { AuditLogger } from '../modules/audit/logger';
 import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
@@ -48,6 +49,8 @@ export function parseRevisionRetention(meta: unknown): RevisionRetentionPolicy |
 
 export interface RevisionRetentionDeps {
   db: Database;
+  /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+  tenantGate?: SiteWorkGate;
   /** Sites this pass may touch (#1110); `undefined` = every site. */
   scope?: SiteScope;
 }
@@ -119,9 +122,11 @@ export async function sweepRevisionRetention(
       ),
     );
   let pruned = 0;
+  const open = sitePass(deps.tenantGate, 'write');
   for (const coll of rows) {
     const policy = parseRevisionRetention(coll.meta);
     if (!policy) continue;
+    if (!(await open(coll.siteId))) continue;
     const count = await pruneCollectionRevisions(deps.db, coll.siteId, coll.id, policy, now);
     if (count > 0) {
       await new AuditLogger({ db: deps.db, siteId: coll.siteId }).write({

@@ -1,13 +1,13 @@
 ---
-version: 47
-lastUpdated: 2026-12-13T05:13:01.606Z
+version: 49
+lastUpdated: 2026-12-17T11:47:39.147Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 0cc8ce25742a32ec
+sourceHash: 9664788313474bcc
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T05:13:01.606Z
-codeVerifiedHash: 0cc8ce25742a32ec
+codeVerified: 2026-12-17T11:47:39.147Z
+codeVerifiedHash: 9664788313474bcc
 codeVerifiedClaims: 22
 ---
 
@@ -48,6 +48,7 @@ Các file schema được chia theo domain:
 | `activation.ts` | `lumibase_activation_milestones`, `lumibase_telemetry_state` |
 | `personalisation.ts` | `lumibase_audiences`, `lumibase_content_variants`, `lumibase_variant_exposures` |
 | `experiments.ts` | `lumibase_experiments`, `lumibase_experiment_arms`, `lumibase_experiment_participants` |
+| `instance.ts` | `lumibase_instance_provisionings` |
 
 Migration nằm ở `packages/database/migrations/` và `packages/database/drizzle/`.
 
@@ -64,6 +65,9 @@ Migration nằm ở `packages/database/migrations/` và `packages/database/drizz
 
 ### `organization_members`
 - `userId`, `organizationId`, `role`, `createdAt`; PK ghép `(userId, organizationId)`. CHECK role: `owner`, `admin`, `billing`, `member`. Role dùng ma trận `canOrg` cố định, không dùng policy site. Bảng organization có RLS theo `lumibase.organization_id`.
+
+### `instance_provisionings` (`instance.ts`, migration `0082`)
+- Biên nhận của một lần cấp phát ở instance plane (ADR-013 §6): `id` text PK (nanoid), `idempotencyKey` (duy nhất), `fingerprint` (sha256 của payload đã validate), `organizationId` FK tới `organizations` với delete CASCADE, `siteId`, `ownerUserId`, `credentialFingerprint` (8 ký tự hex, không bao giờ là credential), `responseStatus`, `response` jsonb, `createdAt`. Được ghi trong cùng transaction với các dòng mà nó mô tả. Bảng platform không có site scope: RLS được bật và force mà không có policy, nên chỉ system role đọc hoặc ghi.
 
 ### `sites`
 - `organizationId` là FK bắt buộc tới `organizations`, xóa RESTRICT. Migration `0024_organizations` backfill các site hiện có vào organization `default` trước khi áp NOT NULL. Setup tạo personal organization và bootstrap owner trước khi tạo site mặc định.

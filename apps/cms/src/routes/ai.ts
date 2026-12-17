@@ -56,6 +56,7 @@ import {
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { createPendingRun, FLOW_RUNS_QUEUE } from '../services/flow-run-service';
 import { queueAccepts } from '../services/queue-routing';
+import { quotaGateFor } from '../platform/quota';
 
 /**
  * A Copilot conversation belongs to the user who started it (#579).
@@ -195,6 +196,7 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
 
   return new AISecureHarness({
     retrieval: retrievalServiceForRequest(c),
+    quota: quotaGateFor(c, 'rest'),
     db,
     siteId,
     schemaService: new SchemaService({ db, siteId, cache: runtime.cache }),
@@ -475,6 +477,7 @@ aiRouter.post('/chat', async (c) => {
 
     const harness = new AISecureHarness({
       retrieval: retrievalServiceForRequest(c),
+      quota: quotaGateFor(c, 'rest'),
       db,
       siteId,
       schemaService,
