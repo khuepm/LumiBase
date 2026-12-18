@@ -10,6 +10,12 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **MCP revision 2026-07-28** on `POST /api/v1/mcp`, next to the legacy `2025-06-18`/`2025-03-26` (dual-era, same
+  URL, same governance). A request whose `_meta` names `2026-07-28` is served statelessly: `server/discover`,
+  `resultType` and `serverInfo` on every result, `ttlMs`/`cacheScope: "private"` on list results and on
+  `resources/read` (`ttlMs: 0`). The `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers must match the body,
+  or the request is refused with `400` / `-32020` before it is read; an unknown version is `400` / `-32022`.
+  Requests without that `_meta` behave as before. See `docs/en/mcp/index.md` (#344).
 - **MCP event stream**: `GET /api/v1/mcp` with `Accept: text/event-stream` opens the SSE half of Streamable HTTP
   (same auth and `contentOs.mcp` flag as `POST`). It sends `notifications/tools/list_changed` when the site's tool
   registry changes — `initialize` now reports `tools.listChanged: true` — and `notifications/progress` for a run

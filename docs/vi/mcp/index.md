@@ -1,12 +1,12 @@
 ---
-version: 27
-lastUpdated: 2026-12-17T12:21:26.505Z
+version: 28
+lastUpdated: 2026-12-18T21:52:56.155Z
 sourceLang: en
-codeVerified: 2026-12-17T12:21:26.505Z
-codeVerifiedHash: 03589e6af39ea914
-codeVerifiedClaims: 50
+codeVerified: 2026-12-18T21:52:56.155Z
+codeVerifiedHash: 230c6c4828690d01
+codeVerifiedClaims: 52
 translatedFrom: en
-sourceHash: 03589e6af39ea914
+sourceHash: 230c6c4828690d01
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -38,13 +38,17 @@ Nguồn: [`apps/cms/src/routes/mcp.ts`](https://github.com/khuepm/lumibase/blob/
   **Nối lại.** Mọi sự kiện có `id`, và lúc yên lặng luồng gửi một comment kèm dòng `id` trần; id chính là con trỏ mà luồng đã tới (fingerprint của registry + mốc cao nhất của run). Kết nối lại với `Last-Event-ID` sẽ tiếp tục từ đó: thay đổi registry hay lần đổi trạng thái run xảy ra lúc mất kết nối được báo khi nối lại. Các trạng thái trung gian không được phát lại — hai lần đổi registry báo một lần, một run báo trạng thái hiện tại — và không mất gì, vì cả hai notification đều có nghĩa "hãy đọc lại". Id bị thiếu, sai định dạng, ở tương lai hoặc cũ hơn 24 giờ sẽ bắt đầu một luồng mới. Id là đầu vào không tin cậy: nó chỉ chọn notification nào của chính người gọi được gửi lại.
 
   **Giới hạn.** Độ trễ là chu kỳ poll 5 giây. Luồng tự đóng sau 5 phút và client nối lại bằng `Last-Event-ID` (`retry:` cho biết khi nào); đó cũng là thời gian dài nhất một luồng còn sống sau khi token bị thu hồi. Mỗi luồng đang mở tốn hai lượt đọc nhỏ mỗi chu kỳ. Mỗi lần poll gửi tối đa 100 lần đổi trạng thái run. Thay đổi nội dung không được đẩy (dùng `cdc_events_read`), prompts và resources không thông báo thay đổi, và không request nào được gửi tới client. Thiếu `Accept: text/event-stream` thì trả `406 NOT_ACCEPTABLE`; organization key nhận `405 METHOD_NOT_ALLOWED` (plane organization không có luồng và giữ `listChanged: false`). Server stdio không dùng luồng này.
-- **Protocol versions:** `2025-06-18` (default) và `2025-03-26`. `serverInfo = { name: 'lumibase-mcp', version: <release version> }` — phiên bản của package `@lumibase/cms`, được mỗi release tăng lên (`MCP_SERVER_INFO` trong `apps/cms/src/services/mcp-service.ts`). Server stdio báo phiên bản package của chính nó theo cùng cách.
+- **Protocol versions — dual-era:** endpoint nói revision hiện hành **`2026-07-28`** và các revision legacy `2025-06-18` (mặc định của `initialize`) và `2025-03-26`, trên cùng một URL (`apps/cms/src/services/mcp-protocol.ts`).
+  - **Modern (`2026-07-28`):** không có `initialize`, không có session. Mỗi request mang `_meta["io.modelcontextprotocol/protocolVersion"]` và các header `MCP-Protocol-Version`, `Mcp-Method` và, với `tools/call`, `resources/read` và `prompts/get`, `Mcp-Name` (tên tool hoặc prompt, hoặc URI của resource; chấp nhận `=?base64?…?=`). Header thiếu hoặc không bằng body là `400` với JSON-RPC `-32020` (`HeaderMismatch`), được kiểm trước khi bất cứ thứ gì đọc request; header `MCP-Protocol-Version: 2026-07-28` trên body không có `_meta` đó cũng là mismatch. Phiên bản `_meta` không biết là `400` với `-32022` và `data: { supported: ["2026-07-28"], requested }`; method không biết là `404` với `-32601`. Mọi result mang `resultType: "complete"` và `_meta["io.modelcontextprotocol/serverInfo"]`; `server/discover`, `tools/list`, `prompts/list`, `resources/list` và `resources/templates/list` thêm `ttlMs: 30000` (`60000` cho discover) và `cacheScope: "private"` — mọi danh sách phụ thuộc grant của người gọi — còn `resources/read` thêm `ttlMs: 0`. Revision này không phục vụ `ping`.
+  - **Legacy:** request không có `_meta` đó được phục vụ y như trước, kể cả lỗi JSON-RPC trên HTTP `200`. `initialize` luôn chọn legacy.
+  - Phân quyền giống nhau ở cả hai era: cùng port, harness, tập capability và backstop. `serverInfo = { name: 'lumibase-mcp', version: <release version> }` — phiên bản của package `@lumibase/cms`, được mỗi release tăng lên (`MCP_SERVER_INFO` trong `apps/cms/src/services/mcp-service.ts`). Server stdio báo phiên bản package của chính nó theo cùng cách.
 - **Auth → capability:** Bearer token; capability set được **resolve từ RBAC bundle sống** của token (#472), không phải từ `auth.roles`. ⇒ một MCP client **không bao giờ làm được nhiều hơn** cùng token đó qua REST — và cũng không ít hơn, điều mà cách đọc `auth.roles` cũ làm sai (role id không bao giờ khớp `items:write`). Xem [`governed-tool-contract.md`](governed-tool-contract.md) mục 4.
 - **OAuth 2.1 (#346):** endpoint còn là một OAuth protected resource cho MCP client được host. `401` mang `WWW-Authenticate: Bearer resource_metadata=…`; `/.well-known/oauth-protected-resource[/api/v1/mcp[/sites/<siteId>]]` (RFC 9728) liệt kê các trusted external issuer có `audience` chứa resource URI. Trên endpoint MCP, token external-issuer phải có resource URI trong `aud`; scope (`mcp:read`/`mcp:write`/`mcp:delete`/`mcp:admin`) chỉ thu hẹp capability set, và backstop `CONTROL_PLANE_FORBIDDEN` giữ nguyên. Endpoint theo site `POST /api/v1/mcp/sites/<siteId>` dành cho client không gửi được `X-Lumi-Site`. Xem [`../agent-setup/oauth-connector.md`](../agent-setup/oauth-connector.md).
 - **Feature gate:** cờ per-site `contentOs.mcp` (mặc định **off**). Tắt → `404 MCP_DISABLED`. (`feature-flags.ts`).
 - **Methods (JSON-RPC):**
   - `initialize` — thương lượng protocol version, trả `capabilities: { tools: { listChanged: true }, prompts: { listChanged: false }, resources: { listChanged: false } }` (plane organization không có `prompts` lẫn `resources`, và `tools.listChanged` của nó vẫn là `false`).
-  - `ping`.
+  - `server/discover` (chỉ modern) — `supportedVersions: ["2026-07-28"]` và cùng object `capabilities` như `initialize`.
+  - `ping` (chỉ legacy).
   - `tools/list` — liệt kê tool **đang enabled** từ `ToolRegistryService`; inputSchema suy ra từ schema canonical trong `@lumibase/contracts` (chỉ skill chưa có schema mới rơi về `{ type: 'object' }`). Mỗi tool còn có `title` (tên dễ đọc) và `annotations` (`readOnlyHint`, `destructiveHint`) suy từ registry (`toolAnnotations` trong `apps/cms/src/services/mcp-service.ts`): read-only chỉ khi tool `safe` và mọi capability đều là `:read`; destructive khi `riskPolicy` là `dangerous`. Đây chỉ là gợi ý cho client (#346), không phải đầu vào phân quyền.
   - `tools/call` — chạy qua `AISecureHarness.execute(skillName, args, capabilities, contextMessage)`. Kết quả bọc `{ content, structuredContent, isError }`.
   - `prompts/list`, `prompts/get` — các [Site Skills](../features/site-skills.md) đang `active` của site; `name` là slug, thân trả về dưới dạng một user message. Principal được resolve thành control-plane admin của site (`grant.allowed && grant.controlPlaneAdmin` trong `routes/mcp.ts`) được đưa ra mọi skill khớp; `surfaces`/`requiredCapabilities` của từng skill vẫn lọc thêm. Member không phải admin hay site API key chỉ được đưa ra các skill mà admin đã chia sẻ bằng `audience: capability` (chỉ MCP, ít nhất một capability bắt buộc) và chỉ khi đang có mọi capability skill yêu cầu — nếu không thì `prompts/list` của họ rỗng. Prompt không tồn tại và prompt không được phép thấy trả lời giống hệt nhau. Prompt template (#345): skill có thể khai báo `arguments`; `prompts/list` liệt kê chúng và `prompts/get` validate `arguments` của client theo khai báo trước khi nội suy `{{name}}` — đối số không khai báo, bị thiếu, không phải chuỗi hoặc quá dài là `-32602` và không có gì được render (`renderSkillPrompt` trong `apps/cms/src/services/site-skill-service.ts`). Bộ khởi đầu cho các vai trò Planner, Writer, Translator, SEO và FactChecker được cài ở dạng draft bằng `POST /api/v1/agent/skills/starters`. Xem [Site Skills → Prompt template](../features/site-skills.md#prompt-template).
@@ -188,6 +192,7 @@ Versioning **không** nằm ở stdio server. Nó được phơi bày dưới d�
 |---|---|
 | HTTP endpoint + gating | `apps/cms/src/routes/mcp.ts` |
 | JSON-RPC adapter + protocol versions | `apps/cms/src/services/mcp-service.ts` |
+| Protocol eras, header validation, HTTP status | `apps/cms/src/services/mcp-protocol.ts` |
 | URI resource `lumibase://` → skill đọc | `apps/cms/src/services/mcp-resources.ts` |
 | Luồng sự kiện: con trỏ, fingerprint, tiến độ run | `apps/cms/src/services/mcp-stream.ts` |
 | Tool registry + risk/rate policy | `apps/cms/src/services/tool-registry-service.ts` |
