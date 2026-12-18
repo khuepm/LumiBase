@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 31
-lastUpdated: 2026-11-08T10:34:25.799Z
+version: 32
+lastUpdated: 2026-12-19T09:27:04.652Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 2b27f43393b9230a
+sourceHash: fb58224d42620c90
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-08T10:34:25.799Z
-codeVerifiedHash: 2b27f43393b9230a
+codeVerified: 2026-12-19T09:27:04.652Z
+codeVerifiedHash: fb58224d42620c90
 codeVerifiedClaims: 456
 ---
 
@@ -1150,6 +1150,7 @@ Bản dịch có thể tái sử dụng cung cấp dữ liệu cho pipeline MT (
 
 Dashboard do người dùng xây dựng gồm các panel tổng hợp trên các collection. Truy vấn panel được thực thi an toàn: mọi trường được tham chiếu phải nằm trong danh sách trắng trường của collection và truy vấn được giới hạn trong site đang hoạt động — không có đầu vào người dùng nào tới định danh SQL.
 
+Một truy vấn panel là một lần đọc collection của nó và chỉ trả về những gì người gọi đọc được qua `/items`: không có quyền `read` trên collection thì trả `403 { errors: [{ code: 'FORBIDDEN' }] }` (trước khi cho biết collection có tồn tại hay không), các hàng được thu hẹp bằng cùng luật lọc hàng, và một trường bị quyền che không dùng được làm `field`, `groupBy`, khoá trong `filter` hay `dateRange.field` (`400 INVALID_FIELD`). Người gọi chỉ được đọc một số hàng luôn đọc từ kho item, kể cả với panel dùng nguồn materialized. Tạo, sửa và xoá dashboard và panel cần một role có quyền vào Studio (hoặc quyền admin), nếu không trả `403 FORBIDDEN`; liệt kê, đọc và hai route truy vấn mở cho mọi principal của site.
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
 | `GET` | `/api/v1/dashboards` | Liệt kê các dashboard |

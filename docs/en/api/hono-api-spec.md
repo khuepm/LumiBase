@@ -1,10 +1,10 @@
 ---
-version: 32
-lastUpdated: 2026-11-08T10:34:25.799Z
+version: 33
+lastUpdated: 2026-12-19T09:27:04.652Z
 sourceLang: en
-contentHash: 2b27f43393b9230a
-codeVerified: 2026-11-08T10:34:25.799Z
-codeVerifiedHash: 2b27f43393b9230a
+contentHash: fb58224d42620c90
+codeVerified: 2026-12-19T09:27:04.652Z
+codeVerifiedHash: fb58224d42620c90
 codeVerifiedClaims: 456
 ---
 
@@ -1314,6 +1314,16 @@ executed safely: every referenced field must be in the collection's field
 whitelist and the query is scoped to the active site — no user input reaches SQL
 identifiers.
 
+A panel query is a read of its collection and returns only what the caller could
+read through `/items`: without `read` on the collection it answers
+`403 { errors: [{ code: 'FORBIDDEN' }] }` (before saying whether the collection
+exists), the rows are narrowed by the same row rule, and a field the permission
+hides cannot be used as `field`, `groupBy`, `filter` key or `dateRange.field`
+(`400 INVALID_FIELD`). A caller limited to some rows always reads the item store,
+even for a panel on a materialized source. Creating, editing and deleting
+dashboards and panels needs a role with Studio access (or an administrator),
+else `403 FORBIDDEN`; listing, reading and the two query routes are open to every
+principal of the site.
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/v1/dashboards` | List dashboards |
