@@ -95,6 +95,15 @@ export interface GitOpsApproval {
   result: unknown;
 }
 
+export interface GitOpsExportResult {
+  status: 'no_changes' | 'opened' | 'updated';
+  base: string;
+  branch: string | null;
+  prNumber: number | null;
+  url: string | null;
+  files?: { path: string; change: 'created' | 'updated' }[];
+}
+
 export const gitApi = {
   list: () => request<GitIntegrationResource[]>(''),
   create: (payload: CreateIntegrationPayload) =>
@@ -128,6 +137,11 @@ export const gitApi = {
       `/${id}/gitops/sync`,
       { method: 'POST' },
     ),
+  gitopsExport: (id: string, body: { draft?: boolean } = {}) =>
+    request<GitOpsExportResult>(`/${id}/gitops/export`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   gitopsPlan: (id: string) =>
     request<GitOpsSchemaPlan>(`/${id}/gitops/schema/plan`, { method: 'POST' }),
   gitopsApprovals: (id: string) =>

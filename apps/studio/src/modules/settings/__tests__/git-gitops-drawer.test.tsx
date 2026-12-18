@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   gitopsApprovals: vi.fn(),
   gitopsDecide: vi.fn(),
   gitopsSync: vi.fn(),
+  gitopsExport: vi.fn(),
 }));
 vi.mock('../git-api', () => ({ gitApi: api }));
 
@@ -89,5 +90,20 @@ describe('GitOpsDrawer', () => {
         confirmDestructive: true,
       }),
     );
+  });
+
+  it('exports to the repository and reports the PR', async () => {
+    api.gitopsApprovals.mockResolvedValue([]);
+    api.gitopsExport.mockResolvedValue({
+      status: 'opened',
+      base: 'main',
+      branch: 'lumibase/sync-20261219T000000Z',
+      prNumber: 7,
+      url: null,
+      files: [{ path: 'lumibase/schema.json', change: 'updated' }],
+    });
+    renderDrawer();
+    fireEvent.click(await screen.findByText('Export to repository'));
+    expect(await screen.findByText(/Opened pull request #7 on lumibase\/sync-20261219T000000Z/)).toBeTruthy();
   });
 });
