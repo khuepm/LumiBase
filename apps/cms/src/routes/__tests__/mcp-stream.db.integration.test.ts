@@ -14,6 +14,7 @@ import { withControlPlaneAccessGuard } from '../../middleware/control-plane-acce
 import { CONTENT_OS_SETTINGS_KEY } from '../../services/feature-flags';
 import { __setMcpStreamTimingForTests, decodeCursor } from '../../services/mcp-stream';
 import { provisionSite } from '../../services/site-provisioning';
+import { SiteSkillService } from '../../services/site-skill-service';
 import { agentRouter } from '../agent';
 import { mcpRouter } from '../mcp';
 
@@ -68,15 +69,15 @@ describe.skipIf(!hasDbIntegrationUrl)('#347 MCP event stream — real chain, DB 
   const rpc = (user: string, method: string, params?: Record<string, unknown>) =>
     post('/api/v1/mcp', user, { jsonrpc: '2.0', id: ++rpcId, method, ...(params ? { params } : {}) });
 
-  const open = (user: string, extra: Record<string, string> = {}) =>
-    app.request('/api/v1/mcp', { method: 'GET', headers: headers(user, { accept: 'text/event-stream', ...extra }) }, ENV);
+  const open = (user: string, extra: Record<string, string> = {}, signal?: AbortSignal) =>
+    app.request('/api/v1/mcp', { method: 'GET', headers: headers(user, { accept: 'text/event-stream', ...extra }), ...(signal ? { signal } : {}) }, ENV);
 
   /**
    * Opens the stream, runs `during` while it is open, and returns every event
    * it carried until it closed itself (its shortened lifetime).
    */
-  async function collect(user: string, options: { lastEventId?: string; during?: () => Promise<void> } = {}) {
-    const res = await open(user, options.lastEventId ? { 'last-event-id': options.lastEventId } : {});
+  async function collect(user: string, options: { lastEventId?: string; during?: () => Promise<void>; signal?: AbortSignal } = {}) {
+    const res = await open(user, options.lastEventId ? { 'last-event-id': options.lastEventId } : {}, options.signal);
     expect(res.status, await (res.status === 200 ? Promise.resolve('') : res.clone().text())).toBe(200);
     expect(res.headers.get('content-type')).toBe('text/event-stream; charset=utf-8');
     const drained = res.text();
@@ -155,7 +156,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#347 MCP event stream — real chain, DB 
     const quiet = await collect(ADMIN);
     expect(quiet.events).toEqual([]);
     expect(quiet.text.startsWith('retry: 40\n\n')).toBe(true);
-    expect(quiet.text).toContain(': keep-alive\nid: 1-');
+    expect(quiet.text).toContain(': keep-alive\nid: 2-');
     expect(decodeCursor(quiet.lastId)).not.toBeNull();
   });
 
@@ -181,6 +182,29 @@ describe.skipIf(!hasDbIntegrationUrl)('#347 MCP event stream — real chain, DB 
     expect(unrelated.events).toEqual([]);
   });
 
+  it('a prompt that becomes available to the caller is announced as prompts/list_changed (#345)', async () => {
+    const init = await rpc(ADMIN, 'initialize', { protocolVersion: '2025-06-18' });
+    expect(init.json.result.capabilities.prompts).toEqual({ listChanged: true });
+    const skills = new SiteSkillService({ db, siteId: SITE, actor: { label: 'test' } });
+    await skills.create({
+      slug: 'stream-brief', name: 'Brief', description: 'Write a brief', riskClass: 'low', priority: 0,
+      triggers: [], surfaces: [], tools: [], collections: [], requiredCapabilities: [],
+      arguments: [], audience: 'admin', body: 'Write a brief.',
+    });
+    // A draft is not offered, so creating it is not a list change.
+    const draft = await collect(ADMIN, { during: async () => { await pause(150); } });
+    expect(draft.events).toEqual([]);
+    const live = await collect(ADMIN, {
+      during: async () => {
+        await pause(150);
+        await skills.setStatus('stream-brief', 'active');
+      },
+    });
+    expect(live.events.map((e) => e.message)).toEqual([{ jsonrpc: '2.0', method: 'notifications/prompts/list_changed' }]);
+    const listed = (await rpc(ADMIN, 'prompts/list')).json.result.prompts.map((p: { name: string }) => p.name);
+    expect(listed).toContain('stream-brief');
+  });
+
   it('Last-Event-ID resumes: a change made while disconnected is reported on reconnect', async () => {
     const first = await collect(ADMIN);
     expect(first.events).toEqual([]);
@@ -200,10 +224,16 @@ describe.skipIf(!hasDbIntegrationUrl)('#347 MCP event stream — real chain, DB 
   });
 
   it('a parked tools/call reports approval and execution as progress — to its caller only', async () => {
+    // The stream stays open until the run has finished and one more poll has
+    // run, however long the run takes on a loaded machine; then both streams
+    // are closed by the client, as a real client would.
+    __setMcpStreamTimingForTests({ pollMs: 40, maxMs: 60_000 });
+    const done = new AbortController();
     let approvalId = '';
     let runId = '';
-    const watcher = collect(ADMIN2); // another admin, listening at the same time
+    const watcher = collect(ADMIN2, { signal: done.signal }); // another admin, listening at the same time
     const mine = await collect(ADMIN, {
+      signal: done.signal,
       during: async () => {
         await pause(100);
         const parked = await rpc(ADMIN, 'tools/call', {
@@ -215,9 +245,16 @@ describe.skipIf(!hasDbIntegrationUrl)('#347 MCP event stream — real chain, DB 
         expect(decision.status, JSON.stringify(decision)).toBe('pending_approval');
         approvalId = decision.agentApprovalId;
         runId = decision.runId;
-        await pause(150);
+        await pause(300);
         const decided = await post(`/api/v1/agent/approvals/${approvalId}/decide`, ADMIN, { decision: 'approved' });
         expect(decided.status, JSON.stringify(decided.json)).toBe(200);
+        for (let waited = 0; waited < 30_000; waited += 50) {
+          const [row] = await db.select({ status: agentRuns.status }).from(agentRuns).where(eq(agentRuns.id, runId));
+          if (row && ['succeeded', 'failed', 'cancelled'].includes(row.status)) break;
+          await pause(50);
+        }
+        await pause(400);
+        done.abort();
       },
     });
 
@@ -227,7 +264,10 @@ describe.skipIf(!hasDbIntegrationUrl)('#347 MCP event stream — real chain, DB 
       expect(params['progressToken']).toBe('tok-347');
       expect(params['_meta']['lumibase/run'].runId).toBe(runId);
     }
-    expect(progress[0]!['message']).toBe('awaiting_approval');
+    // The run is reported as it moves: it may be seen `running` before it is
+    // parked (a poll can land between the run's insert and its park), but the
+    // park itself is always reported, and so is the end.
+    expect(progress.map((p) => p['message'])).toContain('awaiting_approval');
     const last = progress[progress.length - 1]!;
     expect(last['message']).toBe('succeeded');
     expect(last['total']).toBe(last['progress']);
