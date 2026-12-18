@@ -102,6 +102,21 @@ describe('PresetService.effective', () => {
     expect(await svc.effective('posts')).toBeNull();
   });
 
+  it('picks the newest when a scope holds several defaults (#1256)', async () => {
+    const row = (id: string, createdAt: string) => ({
+      ...base, id, bookmark: null, collection: 'posts', userId: 'u1', roleId: null, createdAt,
+    });
+    const rows = [
+      row('p_old', '2026-11-01T00:00:00.000Z'),
+      row('p_new', '2026-12-17T00:00:00.000Z'),
+      row('p_mid', '2026-12-01T00:00:00.000Z'),
+    ];
+    for (const order of [rows, [...rows].reverse()]) {
+      const svc = new PresetService({ db: fakeDb(roles, order), siteId: 's1', userId: 'u1', roleIds: ['r1'] });
+      expect((await svc.effective('posts'))?.id).toBe('p_new');
+    }
+  });
+
   it("never returns another user's preset", async () => {
     const db = fakeDb(roles, [
       { ...base, id: 'p_other', bookmark: null, collection: 'posts', userId: 'u2', roleId: null },

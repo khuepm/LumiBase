@@ -144,7 +144,11 @@ export class PresetService {
       if (p.sourceScope === 'role') return 1 + (p.roleDistance ?? 0);
       return Number.MAX_SAFE_INTEGER; // global
     };
-    rows.sort((a, b) => rank(a) - rank(b));
+    // Equal rank (several defaults at one scope — Studio used to insert a new
+    // user default on every change): the newest wins, so the answer is stable
+    // and is the view the user saved last.
+    const at = (p: ScopedPreset): number => new Date(p.createdAt).getTime() || 0;
+    rows.sort((a, b) => rank(a) - rank(b) || at(b) - at(a));
     return rows[0] ?? null;
   }
 
