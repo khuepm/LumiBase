@@ -1,11 +1,11 @@
 ---
-version: 94
-lastUpdated: 2026-12-17T14:48:02.126Z
+version: 95
+lastUpdated: 2026-12-18T22:00:21.453Z
 sourceLang: en
-contentHash: ca06dc1cc34c8651
-codeVerified: 2026-12-17T14:48:02.126Z
-codeVerifiedHash: ca06dc1cc34c8651
-codeVerifiedClaims: 924
+contentHash: 1500ee108f84a8a0
+codeVerified: 2026-12-18T22:00:21.453Z
+codeVerifiedHash: 1500ee108f84a8a0
+codeVerifiedClaims: 934
 ---
 
 # Hono API Specification — LumiBase
@@ -1751,6 +1751,11 @@ All routes mount under the authenticated chain; the token's roles are the capabi
 | `GET` | `/api/v1/agent/receipts` | Agent receipts (#713): read-only aggregation of runs (by status/agent, failure rate), tool calls by skill × outcome with p50 latency, approvals (status, approver, latency p50/p90/avg), vetoes, `askUser` questions, human overrides, token/USD cost, drift, incidents, autonomy grants and promotions, a daily series and the alert thresholds crossed. `?since&until` (ISO, default the last 30 days, at most 180 days; `400 VALIDATION` / `WINDOW_TOO_WIDE`). Admin (control plane). See [agent receipts](../features/agent-receipts.md) |
 | `GET` | `/api/v1/agent/receipts/export` | CSV (`text/csv`) of `?kind=runs` (default) \| `tool_calls` \| `approvals` over the same window, at most 10,000 rows (`X-Export-Rows`, `X-Export-Truncated`). Tool inputs/outputs are never exported; text cells that start with `= + - @` are prefixed with `'` |
 | `GET/PUT` | `/api/v1/agent/receipts/alerts` | Alert thresholds (`maxRunFailureRate`, `maxVetoRate`, `maxOverrideRate`, `maxApprovalLatencyP90Minutes`, `maxCostUsd`, `maxTokens`, `maxOpenDrift`, `maxIncidents`); an absent key is not checked. Stored in the `agent.receipts.alerts` setting; unknown keys or rates outside 0–1 → `400 VALIDATION` |
+| `GET` | `/api/v1/languages` | Site language registry (#1164): `{ version, defaultLanguage, languages[{ code, name, direction, enabled, fallback }], supported }`. Any member of the site. `GET /api/v1/languages/catalog` lists suggested languages; `GET /api/v1/languages/:code/usage` returns `{ items, strings }` held in that language |
+| `POST` | `/api/v1/languages` | Add a language `{ code, name?, direction?, enabled?, fallback? }`; `code` is a BCP-47 tag stored in canonical form. `201`; `400 VALIDATION` / `LANGUAGE_FALLBACK_*`; `409 LANGUAGE_DUPLICATE`. Site admin |
+| `PATCH` | `/api/v1/languages/:code` | Change `name`, `direction`, `enabled`, `fallback` (omitted keys are left alone). `404 LANGUAGE_NOT_FOUND`; `409 LANGUAGE_DEFAULT_DISABLED`; `400 LANGUAGE_FALLBACK_SELF` / `_UNKNOWN` / `_DISABLED` / `_CYCLE`. Site admin |
+| `PUT` | `/api/v1/languages/order` \| `/default` | `{ codes }` reorders (must list every language once, else `400 LANGUAGE_ORDER_MISMATCH`); `{ code }` makes a registered language the site default (`sites.default_language`). Site admin |
+| `DELETE` | `/api/v1/languages/:code` | Remove from the registry. Content is never deleted: `409 LANGUAGE_IN_USE` with `usage` while items or translation strings hold values in it, until repeated with `?confirm=true`; `409 LANGUAGE_IS_DEFAULT` for the default language. Site admin. See [translations](../features/translations-i18n.md) |
 | `POST` | `/api/v1/locale-generation/jobs` | One-shot translation generator for a new locale (#714). Body `{ locale, sourceLocale? = 'en', collections, includeUi? = true, provider? }`; adds the locale to the `locales` setting and queues a job that translates missing `translatable-text` values and `ui` strings (translation memory → glossary → MT) into the review queue. `202` with the job; `400` `VALIDATION` / `NO_TRANSLATABLE_FIELDS` / `PROVIDER_UNAVAILABLE`; `409 JOB_ACTIVE`. Control plane (site administrators). See [locale generator](../features/locale-generator.md) |
 | `GET` | `/api/v1/locale-generation/jobs[/:id]` | Jobs with `status`, `cursor`, `counters`; one job adds `review` (suggestions by state) |
 | `POST` | `/api/v1/locale-generation/jobs/:id/cancel` \| `/resume` | Cancel a queued/running job between chunks; re-queue a failed/cancelled job at its cursor (`409` otherwise) |

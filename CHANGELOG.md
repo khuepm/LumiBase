@@ -10,6 +10,19 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **Language registry** (epic #1164, LM2). The site setting `locales` is now a validated registry:
+  `{ version, languages[{ code, name, direction, enabled, fallback }], supported }`, with BCP-47 codes stored in
+  canonical form, an explicit order, a per-language fallback chain (no loops, enabled targets only) and the default
+  language (`sites.default_language`) always present and enabled. New API `GET/POST /api/v1/languages`,
+  `PATCH/DELETE /api/v1/languages/:code`, `PUT /api/v1/languages/order`, `PUT /api/v1/languages/default`,
+  `GET /api/v1/languages/:code/usage` and `GET /api/v1/languages/catalog`; reads for any member, writes for site
+  admins. Removing a language never deletes content and answers `409 LANGUAGE_IN_USE` with the counts until
+  `?confirm=true`. `POST /api/v1/settings` validates the `locales` key by the same rules. SDK `client.languages`.
+  The setup wizard seeds the registry with the language chosen at install. Decisions: ADR-1164.
+  **Upgrade:** Studio and the server no longer assume English and Vietnamese when a site has no `locales` setting;
+  such a site now has its default language only. Migration `0085_language_registry_backfill` writes
+  `[default language, en, vi]` for every existing site without the setting, so existing sites keep the languages they
+  were shown. Data only, re-runnable. Remove a language you do not use in the registry afterwards.
 - **Identity service (`@lumibase/cms/identity`)**, a versioned facade (`IDENTITY_SERVICE_VERSION = 1`) for code
   that wraps the CMS: create, read, update and detach a site's identity pool; provision end users of that pool
   with or without a password, disable, enable, sign out everywhere, delete (soft) and hard-delete them; look them up by id or email.
