@@ -803,12 +803,17 @@ export function buildFilter(
   return sql.join(clauses, sql` and `);
 }
 
-/** Compile sort tokens to ORDER BY expressions (exported for #738 tests). */
+/**
+ * Compile sort tokens to ORDER BY expressions (exported for #738 tests). The
+ * result always ends in a unique key, so the order is total.
+ */
 export function buildSort(sort?: string[], types?: FieldTypeMap): SQL[] {
-  if (!sort?.length) return [desc(items.updatedAt)];
-  return sort.map((token) => {
+  if (!sort?.length) return [desc(items.updatedAt), asc(items.id)];
+  let sortsById = false;
+  const order = sort.map((token) => {
     const dir = token.startsWith('-') ? desc : asc;
     const name = token.replace(/^[-+]/, '');
+    if (name === 'id') sortsById = true;
     // Cast_Rule for sort (json-field-search Req 9): only a top-level schema
     // field has a declared type; a sort token carries no value to infer from.
     const kind =
@@ -817,6 +822,9 @@ export function buildSort(sort?: string[], types?: FieldTypeMap): SQL[] {
     const expr = kind && kind !== 'text' ? castExpression(base, kind) : base;
     return dir(expr as never);
   });
+  // Unique tie-breaker (#1256): rows with equal sort values otherwise have no
+  // fixed order, so offset paging could repeat or skip them between pages.
+  return sortsById ? order : [...order, asc(items.id)];
 }
 
 export class ItemService {
