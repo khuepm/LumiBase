@@ -10,6 +10,11 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **MCP prompt-list change notifications**: the event stream (`GET /api/v1/mcp`) also sends
+  `notifications/prompts/list_changed` when the prompt list the caller is offered changes (a Site Skill activated,
+  archived, shared or unshared, its listed arguments edited, an extension prompt added or removed), following the
+  same rule as `prompts/list`. `initialize` now reports `prompts.listChanged: true` on the site plane. Stream ids
+  issued before this change still resume (#345).
 - **MCP revision 2026-07-28** on `POST /api/v1/mcp`, next to the legacy `2025-06-18`/`2025-03-26` (dual-era, same
   URL, same governance). A request whose `_meta` names `2026-07-28` is served statelessly: `server/discover`,
   `resultType` and `serverInfo` on every result, `ttlMs`/`cacheScope: "private"` on list results and on

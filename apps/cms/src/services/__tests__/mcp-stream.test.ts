@@ -9,8 +9,11 @@ import {
   mcpPrincipalKey,
   parseProgressToken,
   pollMcpStream,
+  promptListFingerprint,
   toolRegistryFingerprint,
+  type FingerprintedPrompt,
   type FingerprintedTool,
+  type McpStreamCursor,
   type McpStreamSource,
   type RunChange,
 } from '../mcp-stream';
@@ -35,11 +38,12 @@ function run(overrides: Partial<RunChange> = {}): RunChange {
   };
 }
 
-function source(state: { fingerprint: string; runs: RunChange[] }): McpStreamSource & { sinceSeen: number[] } {
+function source(state: { fingerprint: string; prompts?: string; runs: RunChange[] }): McpStreamSource & { sinceSeen: number[] } {
   const sinceSeen: number[] = [];
   return {
     sinceSeen,
     toolsFingerprint: async () => state.fingerprint,
+    promptsFingerprint: async () => state.prompts ?? FP_P,
     runChanges: async (sinceMs) => {
       sinceSeen.push(sinceMs);
       return state.runs.filter((r) => r.updatedAt.getTime() > sinceMs).sort((a, b) => a.updatedAt.getTime() - b.updatedAt.getTime());
@@ -49,34 +53,40 @@ function source(state: { fingerprint: string; runs: RunChange[] }): McpStreamSou
 
 const FP_A = 'aaaaaaaaaaaaaaaa';
 const FP_B = 'bbbbbbbbbbbbbbbb';
+const FP_P = 'cccccccccccccccc';
+const FP_Q = 'dddddddddddddddd';
 
 describe('cursor (the SSE event id)', () => {
   it('round-trips', () => {
     fc.assert(
-      fc.property(fc.stringMatching(/^[0-9a-f]{16}$/), fc.integer({ min: 0, max: 4_102_444_800_000 }), (tools, runs) => {
-        expect(decodeCursor(encodeCursor({ tools, runs }))).toEqual({ tools, runs });
+      fc.property(fc.stringMatching(/^[0-9a-f]{16}$/), fc.stringMatching(/^[0-9a-f]{16}$/), fc.integer({ min: 0, max: 4_102_444_800_000 }), (tools, prompts, runs) => {
+        expect(decodeCursor(encodeCursor({ tools, prompts, runs }))).toEqual({ tools, prompts, runs });
       }),
     );
   });
 
+  it('still reads a version-1 cursor, with the prompt list as a fresh baseline', () => {
+    expect(decodeCursor(`1-${FP_A}-${T0}`)).toEqual({ tools: FP_A, prompts: null, runs: T0 });
+  });
+
   it('rejects anything that is not a cursor, without throwing', () => {
-    for (const raw of [null, undefined, '', 'abc', '2-aaaaaaaaaaaaaaaa-1', '1-AAAAAAAAAAAAAAAA-1', '1-aaaaaaaaaaaaaaaa-', '1-aaaaaaaaaaaaaaaa-1e3',
+    for (const raw of [null, undefined, '', 'abc', '2-aaaaaaaaaaaaaaaa-1', '3-aaaaaaaaaaaaaaaa-aaaaaaaaaaaaaaaa-1', '1-AAAAAAAAAAAAAAAA-1', '1-aaaaaaaaaaaaaaaa-', '1-aaaaaaaaaaaaaaaa-1e3',
       `1-${FP_A}-99999999999999999999`, `1-${FP_A}-1\nid: x`, "1-aaaaaaaaaaaaaaaa-1'; DROP TABLE"]) {
       expect(decodeCursor(raw as string | null), String(raw)).toBeNull();
     }
     fc.assert(fc.property(fc.string(), (raw) => {
       const decoded = decodeCursor(raw);
-      expect(decoded === null || encodeCursor(decoded) === raw.trim()).toBe(true);
+      expect(decoded === null || decoded.prompts === null || encodeCursor({ ...decoded, prompts: decoded.prompts }) === raw.trim()).toBe(true);
     }));
   });
 
   it('a missing, future or ancient cursor starts fresh instead of replaying', () => {
-    const fresh = { tools: null, runs: T0 };
+    const fresh = { tools: null, prompts: null, runs: T0 };
     expect(initialCursor(null, T0)).toEqual(fresh);
     expect(initialCursor('garbage', T0)).toEqual(fresh);
-    expect(initialCursor(encodeCursor({ tools: FP_A, runs: T0 + 1 }), T0)).toEqual(fresh);
-    expect(initialCursor(encodeCursor({ tools: FP_A, runs: T0 - MCP_STREAM_MAX_LOOKBACK_MS - 1 }), T0)).toEqual(fresh);
-    expect(initialCursor(encodeCursor({ tools: FP_A, runs: T0 - 60_000 }), T0)).toEqual({ tools: FP_A, runs: T0 - 60_000 });
+    expect(initialCursor(encodeCursor({ tools: FP_A, prompts: FP_P, runs: T0 + 1 }), T0)).toEqual(fresh);
+    expect(initialCursor(encodeCursor({ tools: FP_A, prompts: FP_P, runs: T0 - MCP_STREAM_MAX_LOOKBACK_MS - 1 }), T0)).toEqual(fresh);
+    expect(initialCursor(encodeCursor({ tools: FP_A, prompts: FP_P, runs: T0 - 60_000 }), T0)).toEqual({ tools: FP_A, prompts: FP_P, runs: T0 - 60_000 });
   });
 });
 
@@ -105,24 +115,59 @@ describe('tool registry fingerprint', () => {
   });
 });
 
+describe('prompt list fingerprint (#345)', () => {
+  const prompts: FingerprintedPrompt[] = [
+    { name: 'brief', title: 'Brief', description: 'Write a brief', arguments: [{ name: 'topic', required: true }] },
+    { name: 'ext:seo:audit', title: 'Audit' },
+  ];
+
+  it('ignores order', async () => {
+    expect(await promptListFingerprint([prompts[1]!, prompts[0]!])).toBe(await promptListFingerprint(prompts));
+  });
+
+  it.each([
+    ['a prompt is added', (p: FingerprintedPrompt[]) => [...p, { name: 'translate' }]],
+    ['a prompt is removed', (p: FingerprintedPrompt[]) => [p[0]!]],
+    ['a title changes', (p: FingerprintedPrompt[]) => [{ ...p[0]!, title: 'Briefing' }, p[1]!]],
+    ['an argument is added', (p: FingerprintedPrompt[]) => [{ ...p[0]!, arguments: [...p[0]!.arguments!, { name: 'tone' }] }, p[1]!]],
+    ['an argument becomes optional', (p: FingerprintedPrompt[]) => [{ ...p[0]!, arguments: [{ name: 'topic', required: false }] }, p[1]!]],
+  ])('changes when %s', async (_label, mutate) => {
+    expect(await promptListFingerprint(mutate(prompts))).not.toBe(await promptListFingerprint(prompts));
+  });
+});
+
 describe('pollMcpStream', () => {
   it('a fresh stream takes the current registry as its baseline and reports nothing', async () => {
-    const polled = await pollMcpStream(source({ fingerprint: FP_A, runs: [] }), { tools: null, runs: T0 });
+    const polled = await pollMcpStream(source({ fingerprint: FP_A, runs: [] }), { tools: null, prompts: null, runs: T0 });
     expect(polled.events).toEqual([]);
-    expect(polled.cursor).toEqual({ tools: FP_A, runs: T0 });
+    expect(polled.cursor).toEqual({ tools: FP_A, prompts: FP_P, runs: T0 });
   });
 
   it('reports a registry change once, then stays quiet', async () => {
     const state = { fingerprint: FP_A, runs: [] as RunChange[] };
     const src = source(state);
-    let { cursor } = await pollMcpStream(src, { tools: null, runs: T0 });
+    let { cursor } = await pollMcpStream(src, { tools: null, prompts: null, runs: T0 });
     state.fingerprint = FP_B;
     const changed = await pollMcpStream(src, cursor);
     expect(changed.events).toEqual([
-      { id: `1-${FP_B}-${T0}`, message: { jsonrpc: '2.0', method: 'notifications/tools/list_changed' } },
+      { id: `2-${FP_B}-${FP_P}-${T0}`, message: { jsonrpc: '2.0', method: 'notifications/tools/list_changed' } },
     ]);
     cursor = changed.cursor;
     expect((await pollMcpStream(src, cursor)).events).toEqual([]);
+  });
+
+  it('reports a change of the caller\'s prompt list as prompts/list_changed (#345)', async () => {
+    const state = { fingerprint: FP_A, prompts: FP_P, runs: [] as RunChange[] };
+    const src = source(state);
+    const { cursor } = await pollMcpStream(src, { tools: null, prompts: null, runs: T0 });
+    state.prompts = FP_Q;
+    const changed = await pollMcpStream(src, cursor);
+    expect(changed.events).toEqual([
+      { id: `2-${FP_A}-${FP_Q}-${T0}`, message: { jsonrpc: '2.0', method: 'notifications/prompts/list_changed' } },
+    ]);
+    expect((await pollMcpStream(src, changed.cursor)).events).toEqual([]);
+    // A version-1 cursor has no prompt baseline: resuming from one reports nothing for prompts.
+    expect((await pollMcpStream(src, decodeCursor(`1-${FP_A}-${T0}`)!)).events).toEqual([]);
   });
 
   it('resuming from an old cursor reports the change that happened in between', async () => {
@@ -142,11 +187,11 @@ describe('pollMcpStream', () => {
       ],
     };
     const src = source(state);
-    const polled = await pollMcpStream(src, { tools: FP_A, runs: T0 });
+    const polled = await pollMcpStream(src, { tools: FP_A, prompts: FP_P, runs: T0 });
     expect(src.sinceSeen).toEqual([T0]);
     expect(polled.events).toEqual([
       {
-        id: `1-${FP_A}-${T0 + 2_000}`,
+        id: `2-${FP_A}-${FP_P}-${T0 + 2_000}`,
         message: {
           jsonrpc: '2.0',
           method: 'notifications/progress',
@@ -159,7 +204,7 @@ describe('pollMcpStream', () => {
         },
       },
       {
-        id: `1-${FP_A}-${T0 + 9_000}`,
+        id: `2-${FP_A}-${FP_P}-${T0 + 9_000}`,
         message: {
           jsonrpc: '2.0',
           method: 'notifications/progress',
@@ -186,7 +231,7 @@ describe('pollMcpStream', () => {
       run({ status: 'running', updatedAt: new Date(T0 + 5_000) }),
       run({ status: 'failed', updatedAt: new Date(T0 + 5_400), finishedAt: new Date(T0 + 5_400) }),
     ];
-    let cursor = { tools: FP_A as string | null, runs: T0 };
+    let cursor: McpStreamCursor = { tools: FP_A, prompts: FP_P, runs: T0 };
     const seen: Array<{ progress: number; total?: number; message: string }> = [];
     for (const step of steps) {
       const polled = await pollMcpStream(source({ fingerprint: FP_A, runs: [step] }), cursor);
@@ -253,11 +298,11 @@ describe('createMcpEventStream', () => {
       [
         'retry: 5000\n\n',
         // Poll 1 — baseline, nothing to report: heartbeat carrying the cursor.
-        `: keep-alive\nid: 1-${FP_A}-${T0}\n\n`,
+        `: keep-alive\nid: 2-${FP_A}-${FP_P}-${T0}\n\n`,
         // Poll 2 — the registry changed.
-        `event: message\nid: 1-${FP_B}-${T0}\ndata: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n\n`,
+        `event: message\nid: 2-${FP_B}-${FP_P}-${T0}\ndata: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n\n`,
         // Poll 3 — quiet again; 10 s have passed, so the stream closes after it.
-        `: keep-alive\nid: 1-${FP_B}-${T0}\n\n`,
+        `: keep-alive\nid: 2-${FP_B}-${FP_P}-${T0}\n\n`,
       ].join(''),
     );
   });
@@ -293,7 +338,7 @@ describe('createMcpEventStream', () => {
 
   it('a failing read ends the stream instead of hanging it', async () => {
     const stream = createMcpEventStream({
-      source: { toolsFingerprint: async () => { throw new Error('db down'); }, runChanges: async () => [] },
+      source: { toolsFingerprint: async () => { throw new Error('db down'); }, promptsFingerprint: async () => FP_P, runChanges: async () => [] },
       now: () => T0,
     });
     expect(await drain(stream)).toBe('retry: 5000\n\n');

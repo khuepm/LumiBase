@@ -12,6 +12,7 @@ import { canonicalize } from './constitution-service';
  * every {@link MCP_STREAM_POLL_MS} and emits a notification when they moved:
  *
  *   • the site's tool registry fingerprint → `notifications/tools/list_changed`
+ *   • the caller's prompt list fingerprint → `notifications/prompts/list_changed`
  *   • `agent_runs` of this caller that changed  → `notifications/progress`
  *
  * Why not the hub: a push from the hub needs (a) a second SSE implementation
@@ -58,22 +59,37 @@ const TERMINAL_RUN_STATUSES = new Set(['succeeded', 'failed', 'cancelled']);
 export interface McpStreamCursor {
   /** Registry fingerprint last reported; `null` before the first read. */
   tools: string | null;
+  /**
+   * Prompt-list fingerprint last reported; `null` before the first read, and
+   * after resuming from a version-1 cursor (issued before prompts were
+   * watched), which therefore takes the current list as its baseline.
+   */
+  prompts: string | null;
   /** High-water mark (epoch ms) of reported run changes. */
   runs: number;
 }
 
-const CURSOR = /^1-([0-9a-f]{16})-(\d{1,15})$/;
+export type ReportedCursor = McpStreamCursor & { tools: string; prompts: string };
 
-export function encodeCursor(cursor: McpStreamCursor & { tools: string }): string {
-  return `1-${cursor.tools}-${cursor.runs}`;
+const CURSOR_V1 = /^1-([0-9a-f]{16})-(\d{1,15})$/;
+const CURSOR_V2 = /^2-([0-9a-f]{16})-([0-9a-f]{16})-(\d{1,15})$/;
+
+export function encodeCursor(cursor: ReportedCursor): string {
+  return `2-${cursor.tools}-${cursor.prompts}-${cursor.runs}`;
 }
 
 /** `null` for anything that is not a cursor this server issued the shape of. */
 export function decodeCursor(raw: string | null | undefined): (McpStreamCursor & { tools: string }) | null {
-  const match = typeof raw === 'string' ? CURSOR.exec(raw.trim()) : null;
-  if (!match) return null;
-  const runs = Number(match[2]);
-  return Number.isSafeInteger(runs) ? { tools: match[1]!, runs } : null;
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  const v2 = CURSOR_V2.exec(value);
+  if (v2) {
+    const runs = Number(v2[3]);
+    return Number.isSafeInteger(runs) ? { tools: v2[1]!, prompts: v2[2]!, runs } : null;
+  }
+  const v1 = CURSOR_V1.exec(value);
+  if (!v1) return null;
+  const runs = Number(v1[2]);
+  return Number.isSafeInteger(runs) ? { tools: v1[1]!, prompts: null, runs } : null;
 }
 
 // ── Registry fingerprint ─────────────────────────────────────────────────────
@@ -87,19 +103,50 @@ export interface FingerprintedTool {
   riskPolicy?: { level: string };
 }
 
+const byName = <T extends { name: string }>(a: T, b: T) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+
+async function fingerprint(state: unknown): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonicalize(state)));
+  return [...new Uint8Array(digest).slice(0, 8)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 /** Order-independent 64-bit fingerprint of a tool registry's visible state. */
 export async function toolRegistryFingerprint(tools: readonly FingerprintedTool[]): Promise<string> {
-  const state = [...tools]
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-    .map((tool) => ({
+  return fingerprint(
+    [...tools].sort(byName).map((tool) => ({
       name: tool.name,
       description: tool.description,
       enabled: tool.enabled,
       inputSchema: tool.inputSchema ?? {},
       risk: tool.riskPolicy?.level ?? 'safe',
-    }));
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonicalize(state)));
-  return [...new Uint8Array(digest).slice(0, 8)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    })),
+  );
+}
+
+/** The fields of a listed prompt whose change a client should re-list for. */
+export interface FingerprintedPrompt {
+  name: string;
+  title?: string;
+  description?: string;
+  arguments?: ReadonlyArray<{ name: string; description?: string; required?: boolean }>;
+}
+
+/**
+ * Order-independent 64-bit fingerprint of the prompt list one caller is
+ * offered — exactly what `prompts/list` returns to it. A prompt body edit is
+ * not a list change (`prompts/get` reads it fresh); a prompt appearing,
+ * disappearing (archived, shared or unshared, a capability gained or lost) or
+ * changing its listed arguments is.
+ */
+export async function promptListFingerprint(prompts: readonly FingerprintedPrompt[]): Promise<string> {
+  return fingerprint(
+    [...prompts].sort(byName).map((prompt) => ({
+      name: prompt.name,
+      title: prompt.title ?? null,
+      description: prompt.description ?? null,
+      arguments: (prompt.arguments ?? []).map((a) => ({ name: a.name, description: a.description ?? null, required: a.required ?? false })),
+    })),
+  );
 }
 
 // ── Run progress ─────────────────────────────────────────────────────────────
@@ -192,6 +239,8 @@ export async function runChangesSince(
 
 export interface McpStreamSource {
   toolsFingerprint(): Promise<string>;
+  /** The caller's prompt-list fingerprint (see {@link promptListFingerprint}). */
+  promptsFingerprint(): Promise<string>;
   runChanges(sinceMs: number): Promise<RunChange[]>;
 }
 
@@ -240,13 +289,17 @@ function progressNotification(change: RunChange): McpNotification {
 export async function pollMcpStream(
   source: McpStreamSource,
   cursor: McpStreamCursor,
-): Promise<{ events: McpStreamEvent[]; cursor: McpStreamCursor & { tools: string } }> {
+): Promise<{ events: McpStreamEvent[]; cursor: ReportedCursor }> {
   const events: McpStreamEvent[] = [];
-  const fingerprint = await source.toolsFingerprint();
-  const next = { tools: cursor.tools ?? fingerprint, runs: cursor.runs };
-  if (next.tools !== fingerprint) {
-    next.tools = fingerprint;
+  const [tools, prompts] = await Promise.all([source.toolsFingerprint(), source.promptsFingerprint()]);
+  const next: ReportedCursor = { tools: cursor.tools ?? tools, prompts: cursor.prompts ?? prompts, runs: cursor.runs };
+  if (next.tools !== tools) {
+    next.tools = tools;
     events.push({ id: encodeCursor(next), message: { jsonrpc: '2.0', method: 'notifications/tools/list_changed' } });
+  }
+  if (next.prompts !== prompts) {
+    next.prompts = prompts;
+    events.push({ id: encodeCursor(next), message: { jsonrpc: '2.0', method: 'notifications/prompts/list_changed' } });
   }
   for (const change of await source.runChanges(cursor.runs)) {
     next.runs = Math.max(next.runs, change.updatedAt.getTime());
@@ -268,7 +321,7 @@ export function sseEvent(event: McpStreamEvent): Uint8Array {
  * `id` line moves the client's last-event-id forward without dispatching an
  * event, so a reconnect after a quiet period still resumes from here.
  */
-export function sseHeartbeat(cursor: McpStreamCursor & { tools: string }): Uint8Array {
+export function sseHeartbeat(cursor: ReportedCursor): Uint8Array {
   return encoder.encode(`: keep-alive\nid: ${encodeCursor(cursor)}\n\n`);
 }
 
@@ -302,7 +355,7 @@ function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
 export function initialCursor(lastEventId: string | null | undefined, now: number): McpStreamCursor {
   const resumed = decodeCursor(lastEventId);
   if (!resumed || resumed.runs > now || now - resumed.runs > MCP_STREAM_MAX_LOOKBACK_MS) {
-    return { tools: null, runs: now };
+    return { tools: null, prompts: null, runs: now };
   }
   return resumed;
 }
