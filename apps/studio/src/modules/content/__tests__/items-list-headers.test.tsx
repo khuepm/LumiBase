@@ -411,3 +411,83 @@ describe('items list — manual order (#1256 TB03)', () => {
     expect(document.querySelector('th[data-column="sort"]')).toBeNull();
   });
 });
+
+describe('items list — search and typed filters (#1256 TB05)', () => {
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const lastFilter = () => (list.mock.calls.at(-1)![0] as { filter?: unknown }).filter;
+  const openFilters = () => fireEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+  const rows = () => screen.getAllByTestId('filter-row');
+  const fieldSelect = (i = 0) => rows()[i]!.querySelector('select[aria-label="Field"]') as HTMLSelectElement;
+  const opSelect = (i = 0) => rows()[i]!.querySelector('select[aria-label="Operator"]') as HTMLSelectElement;
+  const six = () => [f('f0', 'a'), f('f1', 'b'), f('f2', 'c'), f('f3', 'd'), f('f4', 'e'), f('f5', 'views', 'Views', 'integer'), f('f6', 'done', undefined, 'boolean')];
+
+  it('searches the text fields, ANDed with the filters, without saving the view', async () => {
+    renderPage([f('f1', 'title'), f('f2', 'views', undefined, 'integer')]);
+    await waitFor(() => expect(headers()).toContain('title'));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'cat' } });
+    await waitFor(() =>
+      expect(lastFilter()).toEqual({ _or: [{ id: { _starts_with: 'cat' } }, { title: { _contains: 'cat' } }] }),
+    );
+    await pause(1000);
+    expect(presets.saveUserView).not.toHaveBeenCalled();
+  });
+
+  it('offers operators and a number input that fit a number field, and sends a number', async () => {
+    renderPage(six());
+    await waitFor(() => expect(headers()).toContain('a'));
+    openFilters();
+    fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
+    fireEvent.change(fieldSelect(), { target: { value: 'views' } });
+    expect([...opSelect().options].map((o) => o.value)).toContain('_gte');
+    expect([...opSelect().options].map((o) => o.value)).not.toContain('_contains');
+    fireEvent.change(opSelect(), { target: { value: '_gte' } });
+    const input = screen.getByRole('spinbutton', { name: 'Value' });
+    fireEvent.change(input, { target: { value: '10' } });
+    await waitFor(() => expect(lastFilter()).toEqual({ views: { _gte: 10 } }));
+  });
+
+  it('uses a yes/no choice for a boolean field', async () => {
+    renderPage(six());
+    await waitFor(() => expect(headers()).toContain('a'));
+    openFilters();
+    fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
+    fireEvent.change(fieldSelect(), { target: { value: 'done' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Value' }), { target: { value: 'false' } });
+    await waitFor(() => expect(lastFilter()).toEqual({ done: { _eq: false } }));
+  });
+
+  it('shows the column of a filtered hidden field and removes it with the filter', async () => {
+    renderPage(six());
+    await waitFor(() => expect(headers()).toContain('a'));
+    expect(headers()).not.toContain('Views');
+    openFilters();
+    fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
+    fireEvent.change(fieldSelect(), { target: { value: 'views' } });
+    expect(headers()).toContain('Views');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove filter' }));
+    expect(headers()).not.toContain('Views');
+  });
+
+  it('keeps the column once the user edits the columns', async () => {
+    renderPage(six());
+    await waitFor(() => expect(headers()).toContain('a'));
+    openFilters();
+    fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
+    fireEvent.change(fieldSelect(), { target: { value: 'views' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move Views up' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove filter' }));
+    expect(headers()).toContain('Views');
+  });
+
+  it('never offers an unreadable field to filter on', async () => {
+    state.unreadable.add('b');
+    renderPage(six());
+    await waitFor(() => expect(headers()).toContain('a'));
+    openFilters();
+    fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
+    const names = [...fieldSelect().options].map((o) => o.value);
+    expect(names).toContain('a');
+    expect(names).not.toContain('b');
+  });
+});
