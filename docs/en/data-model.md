@@ -1,10 +1,10 @@
 ---
-version: 50
-lastUpdated: 2026-12-18T22:02:19.157Z
+version: 51
+lastUpdated: 2026-12-18T22:24:30.112Z
 sourceLang: en
-contentHash: 7991c3ae6479ab75
-codeVerified: 2026-12-18T22:02:19.157Z
-codeVerifiedHash: 7991c3ae6479ab75
+contentHash: f079893296912c97
+codeVerified: 2026-12-18T22:24:30.112Z
+codeVerifiedHash: f079893296912c97
 codeVerifiedClaims: 22
 ---
 
@@ -32,7 +32,7 @@ Schema files are split by domain:
 | `cms.ts` | `lumibase_pages`, `lumibase_collections`, `lumibase_fields`, `lumibase_relations`, `lumibase_items`, `lumibase_revisions`, `lumibase_releases`, `lumibase_release_items`, `lumibase_activity`, `lumibase_flows`, `lumibase_flow_runs`, `lumibase_operations`, `lumibase_materialized_collections` |
 | `platform.ts` | `lumibase_folders`, `lumibase_files`, `lumibase_file_versions`, `lumibase_upload_claims`, `lumibase_upload_sessions`, `lumibase_file_captions`, `lumibase_video_assets`, `lumibase_presets`, `lumibase_dashboard_layouts`, `lumibase_translations`, `lumibase_settings`, `lumibase_webhooks`, `lumibase_extensions`, `lumibase_translation_memory`, `lumibase_glossary`, `lumibase_push_subscriptions` |
 | `coedit.ts` | `lumibase_coedit_documents`, `lumibase_coedit_updates` |
-| `realtime.ts` | `lumibase_realtime_permission_groups` |
+| `realtime.ts` | `lumibase_realtime_permission_groups`, `lumibase_realtime_relay` |
 | `ai.ts` | `lumibase_ai_approvals`, `lumibase_agent_*` |
 | `firebase-sync.ts` | `lumibase_firebase_sync_pipelines`, `lumibase_firebase_sync_log` |
 | `external-auth.ts` | `lumibase_auth_external_issuers` |
@@ -413,6 +413,10 @@ Indexes: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`.
 - `lumibase_realtime_permission_groups`: one row per permission group and collection. `id`, `siteId`, `groupKey` (fingerprint of a principal's read permissions, carried by the studio realtime ticket), `collection` (name), `permVersion` (site permission version the group was compiled under), `rule jsonb` (row rule with principal-bound variables resolved; `null` = every row), `fields jsonb` (field whitelist), `createdAt`, `lastSeenAt`. Unique `(siteId, groupKey, collection, permVersion)`; index `(siteId, collection, permVersion)`.
 - Written when a studio ticket is issued, read by the item write path to mask each realtime event per group. Rows two or more permission versions behind, or not seen for 30 days, are pruned on the next ticket.
 - Under `site_isolation` RLS (migration 0085). See [Realtime / WebSocket](./features/websockets-realtime.md).
+
+### `realtime_relay` (realtime between Docker replicas, #354)
+- `lumibase_realtime_relay`: bodies of cross-replica realtime messages too large for a Postgres `NOTIFY` payload (8000 bytes). `id` (random UUID from the transport), `siteId`, `origin` (node id of the publishing hub), `body text` (the wire message), `createdAt`. Index `(siteId, createdAt)`. `UNLOGGED`, no foreign keys; rows are removed about a minute later.
+- Used only by the Postgres `LISTEN/NOTIFY` transport of the Docker runtime. Under `site_isolation` RLS (migration 0086).
 
 ## 10. AI Copilot and Agent Harness (`ai.ts`)
 

@@ -1,11 +1,11 @@
 ---
-version: 3
-lastUpdated: 2026-12-18T22:01:48.139Z
+version: 4
+lastUpdated: 2026-12-18T22:24:27.094Z
 sourceLang: en
-contentHash: c69da31e60920044
-codeVerified: 2026-12-18T22:01:48.139Z
-codeVerifiedHash: c69da31e60920044
-codeVerifiedClaims: 6
+contentHash: eb3b735661f42a26
+codeVerified: 2026-12-18T22:24:27.094Z
+codeVerifiedHash: eb3b735661f42a26
+codeVerifiedClaims: 28
 ---
 
 # Realtime / WebSocket
@@ -158,6 +158,12 @@ Server messages:
 { "type": "error", "code": "FORBIDDEN", "message": "Read access required." }
 ```
 
+```json
+{ "type": "resync", "reason": "transport-reconnected" }
+```
+
+Docker with several replicas only (see [Multiple Docker replicas](#multiple-docker-replicas)): the replica's link to the other replicas was lost and is back, so events published elsewhere in between were not delivered. Refetch what the screen shows (lists, the open item) when you receive it.
+
 ## Presence, field focus and soft locks
 
 Presence is what a session last said about itself: the collection and item it
@@ -214,6 +220,43 @@ unsubscribe();
 realtime.disconnect();
 ```
 
+## Multiple Docker replicas
+
+On Cloudflare the `SiteRoom` Durable Object is the single fan-out point per site, so this section only applies to Docker. There each process runs its own Node hub, and the hubs fan out to each other over a transport, so a client on replica A receives a mutation made on replica B.
+
+| Transport | Used when | Source |
+| --- | --- | --- |
+| Redis pub/sub | `REDIS_URL` is set | `packages/runtime/src/adapters/docker/realtime-redis.ts` |
+| Postgres `LISTEN/NOTIFY` | no `REDIS_URL`, a database URL is set | `packages/runtime/src/adapters/docker/realtime-postgres.ts` |
+| In-process | neither, or `memory` | single replica only |
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `LUMIBASE_REALTIME_TRANSPORT` | `auto` | `auto`: Redis when `REDIS_URL` is set, else Postgres when a database URL is set, else in-process. `redis` / `postgres`: force one; it warns and stays in-process when its URL is missing, and never switches to the other. `memory`: in-process only. |
+| `LUMIBASE_REALTIME_CHANNEL_PREFIX` | `lumi:realtime:site:` | Channel prefix; set a distinct one when two deployments share one Redis or one database. |
+| `LUMIBASE_REALTIME_DATABASE_URL` | `DATABASE_SYSTEM_URL`, then `DATABASE_URL` | Postgres transport only: the connection it listens and notifies on. Must be a direct connection. |
+
+How both transports behave:
+
+- **Exactly once per subscriber.** The publishing replica delivers to its own sessions directly and drops its own message when the transport echoes it back (each hub has a node id); other replicas deliver the message once. Every role attaches the transport, so events published by a `worker` process reach the sessions held by `web` replicas.
+- **Per-site channels.** One channel per site, listened to only while the replica has sessions for that site. The receiver knows the site from the channel and rejects a message whose body names a different site.
+- **Permissions on the receiving replica.** A remote event goes through the same delivery decision (plane, target, ticket collection allowlist, permission group, subscribe filter) as a local one.
+- **Presence, focus and soft locks are cross-replica.** Each replica shares a snapshot of its sessions' presence per site and plane whenever it changes, re-announces it every 30 s, and asks for the others' snapshots when it starts serving a site and again after a reconnect. A snapshot not refreshed for 90 s (a crashed or partitioned replica) expires. Lock `since` is stamped by the replica that holds the session, so ordering across replicas relies on their clocks being in sync. `LUMIBASE_REALTIME_MAX_CONNECTIONS_PER_SUBJECT` stays per replica.
+- **Outage.** While the transport's backend is unreachable, cross-replica publishes are dropped and counted (`droppedPublishes`), never buffered; sessions on the same replica keep receiving events. The link reconnects with capped exponential backoff; nothing sent during the outage is replayed, so clients that need it use the Change Feed or notification replay. Each transition is logged once, and `GET /health` reports `realtime` (transport, state, counters) and turns `degraded` while the link is down; readiness is not affected.
+- **Resync hint after a reconnect.** When a replica regains a site's channel after losing it, it sends each of its sessions of that site one `{ "type": "resync", "reason": "transport-reconnected" }` message. The first subscribe sends none. Clients are expected to refetch what they display: the hint says that something may be missing, not what. Presence recovers on its own.
+- **Worker role.** A `worker` process that never holds a WebSocket only publishes; it opens no listening connection.
+
+Postgres `LISTEN/NOTIFY` specifics:
+
+- **Payload limit.** `NOTIFY` refuses payloads of 8000 bytes or more. A message up to 7600 bytes is sent inline. A larger one is stored in `lumibase_realtime_relay` and only its row id is notified, in the same transaction, so a replica can never receive a reference before the row exists. The receiving replica reads the row back and checks that its site and origin match the notification. Rows are removed about a minute later, on the site's next large publish. Messages above 512 KiB are not sent.
+- **Order.** A site's messages are sent one after another and delivered in arrival order, so a large message is not overtaken by a small one published after it.
+- **Connections.** Each replica that serves WebSocket sessions holds one dedicated connection for `LISTEN`, plus a pool of at most two for publishes. `LISTEN` does not work through a pooler in transaction mode (PgBouncer): point `LUMIBASE_REALTIME_DATABASE_URL` at a direct connection or a session-mode pooler.
+- **Reconnect.** When the listening connection drops, it is re-established with backoff and every site is listened to again; the sites are then reported as resumed, which triggers the resync hint above.
+
+Choosing between them: prefer Redis when it is available. It is already used by the Docker runtime for the cache and the queues, has no payload limit to work around, and keeps realtime traffic off the database. Use Postgres when a deployment has no Redis. Both are at-most-once without replay.
+
+Multi-tenancy: the transport's connection is shared by the deployment; the channels are per site, and the relay table is under `site_isolation` RLS. Covered by `packages/runtime/src/__tests__/realtime-multinode.test.ts`, `packages/runtime/src/__tests__/realtime-postgres.integration.test.ts` and `apps/cms/src/realtime/__tests__/node-hub-multinode.test.ts` (two hubs on one backend: a site-B subscriber never receives a site-A event).
+
 ## Permissions
 
 A subscriber only ever receives what the REST API would let the same user read. The server decides this at three points:
@@ -244,7 +287,7 @@ Values a rule takes from the user (`$CURRENT_USER`, `$CURRENT_ROLE`, request hea
 
 ## Current limits
 
-- Durable Object `SiteRoom` is only available on Cloudflare Workers. Docker runs the Node hub instead, with the same protocol; its presence covers the sessions on one process, so with several replicas behind a load balancer two editors on different replicas do not see each other.
+- Durable Object `SiteRoom` is only available on Cloudflare Workers. Docker runs the Node hub instead, with the same protocol; across several replicas it needs Redis or a direct Postgres connection (see [Multiple Docker replicas](#multiple-docker-replicas)). With `LUMIBASE_REALTIME_TRANSPORT=memory`, events and presence cover one process only, so two editors on different replicas do not see each other.
 - Field focus and soft locks are advisory (see above); there is no character-level co-editing of one field.
 
 See the detailed implementation plan in [Realtime WebSocket Implementation](../architecture/realtime-websocket-implementation.md).
