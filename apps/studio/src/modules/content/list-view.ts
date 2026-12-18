@@ -134,7 +134,7 @@ export interface TableLayoutV1 {
   columns: string[];
 }
 
-const COLUMN_KEY = /^[A-Za-z0-9_]{1,64}(\.[A-Za-z0-9_]{1,64})?$/;
+const COLUMN_KEY = /^(field:)?[A-Za-z0-9_]{1,64}(\.[A-Za-z0-9_]{1,64})?$/;
 const MAX_COLUMNS = 60;
 
 /** Read a table layout from stored `layoutOptions`; anything malformed → null. */
@@ -186,7 +186,7 @@ export interface AppliedView {
  * everything.
  */
 export function resolveSavedView(view: SavedViewInput, usable: ((field: string) => boolean) | null): AppliedView {
-  const ok = (key: string) => usable === null || usable(key.split('.')[0]!);
+  const ok = (key: string) => usable === null || usable(columnFieldName(key).split('.')[0]!);
 
   const rawSort = (view.layoutQuery as { sort?: Partial<SortState> } | null | undefined)?.sort;
   const sort: SortState | null =
@@ -209,4 +209,101 @@ export function resolveSavedView(view: SavedViewInput, usable: ((field: string) 
 export function usableFieldCheck(readableFieldNames: Iterable<string>): (field: string) => boolean {
   const known = new Set<string>([...SYSTEM_SORT_FIELDS, 'user_created', 'user_updated', ...readableFieldNames]);
   return (field) => known.has(field);
+}
+
+// ── Columns (TB04) ───────────────────────────────────────────────────────────
+
+/** System columns the table can show besides schema fields. */
+export const SYSTEM_COLUMNS = ['id', 'status', 'created_at', 'updated_at'] as const;
+
+/**
+ * The row's link to its item lives in the `id` cell, so that column can be
+ * moved but never hidden.
+ */
+export const PINNED_COLUMN = 'id';
+
+/** Fields shown by default (before anyone picks columns). */
+const DEFAULT_FIELD_COLUMNS = 5;
+
+const SHADOW_PREFIX = 'field:';
+
+/**
+ * Column key of a schema field. A field whose name is also a system column
+ * (a field called `status`) is keyed `field:<name>`, so both columns can be
+ * shown side by side.
+ */
+export function fieldColumnKey(name: string): string {
+  return (SYSTEM_COLUMNS as readonly string[]).includes(name) ? `${SHADOW_PREFIX}${name}` : name;
+}
+
+/** Field name (or one-level path) a column key refers to: `field:status` → `status`. */
+export function columnFieldName(key: string): string {
+  return key.startsWith(SHADOW_PREFIX) ? key.slice(SHADOW_PREFIX.length) : key;
+}
+
+/** Whether a column key is a system column (not a schema field). */
+export function isSystemColumn(key: string): boolean {
+  return (SYSTEM_COLUMNS as readonly string[]).includes(key);
+}
+
+/** Schema types that hold no value of their own (UI-only aliases). */
+const NON_DATA_TYPES = new Set(['alias']);
+
+/** Whether a field can be offered as a column at all (before permissions). */
+export function isColumnField(field: Pick<FieldResource, 'type'>): boolean {
+  return !NON_DATA_TYPES.has(field.type.toLowerCase());
+}
+
+/**
+ * Default columns: id, status, the first five visible fields, updated —
+ * the table as it looked before columns could be chosen.
+ */
+export function defaultColumns(readableFields: ReadonlyArray<Pick<FieldResource, 'name' | 'type' | 'hidden'>>): string[] {
+  const shown = readableFields
+    .filter((f) => !f.hidden && isColumnField(f))
+    .slice(0, DEFAULT_FIELD_COLUMNS)
+    .map((f) => fieldColumnKey(f.name));
+  return ['id', 'status', ...shown, 'updated_at'];
+}
+
+/**
+ * Columns to render: the saved layout restricted to what can be shown now
+ * (`available`), with the pinned `id` column put back if a layout lost it.
+ * No layout — or a layout left with nothing usable — means the defaults.
+ */
+export function effectiveColumns(
+  layout: TableLayoutV1 | null,
+  available: ReadonlySet<string>,
+  defaults: readonly string[],
+): string[] {
+  if (!layout) return [...defaults];
+  const cols = layout.columns.filter((c) => available.has(c));
+  if (cols.length === 0) return [...defaults];
+  return cols.includes(PINNED_COLUMN) ? cols : [PINNED_COLUMN, ...cols];
+}
+
+/** Move `key` to position `to` (clamped). Unknown key → unchanged copy. */
+export function moveColumn(columns: readonly string[], key: string, to: number): string[] {
+  const from = columns.indexOf(key);
+  if (from < 0) return [...columns];
+  const next = columns.filter((c) => c !== key);
+  const at = Math.max(0, Math.min(to, next.length));
+  next.splice(at, 0, key);
+  return next;
+}
+
+/** Show (append) or hide a column. The pinned column is never hidden. */
+export function toggleColumn(columns: readonly string[], key: string, show: boolean): string[] {
+  if (show) return columns.includes(key) ? [...columns] : [...columns, key];
+  if (key === PINNED_COLUMN) return [...columns];
+  return columns.filter((c) => c !== key);
+}
+
+/**
+ * Layout to store for a column list: `null` when it equals the defaults, so a
+ * view that never chose columns keeps following the schema (new fields show up).
+ */
+export function layoutFor(columns: readonly string[], defaults: readonly string[]): TableLayoutV1 | null {
+  const same = columns.length === defaults.length && columns.every((c, i) => c === defaults[i]);
+  return same ? null : { version: 1, columns: [...columns] };
 }

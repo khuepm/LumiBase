@@ -3,7 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { compileFilter, type FilterCondition } from '../filter-builder';
 import {
   ariaSort,
+  columnFieldName,
+  defaultColumns,
   defaultSort,
+  effectiveColumns,
+  fieldColumnKey,
+  layoutFor,
+  moveColumn,
+  toggleColumn,
   filterToConditions,
   isSortableField,
   nextSort,
@@ -147,5 +154,46 @@ describe('resolveSavedView', () => {
 
   it('flags a filter the builder cannot show', () => {
     expect(resolveSavedView({ filter: { _or: [] } }, usable).filterUnsupported).toBe(true);
+  });
+});
+
+describe('columns (TB04)', () => {
+  const fld = (name: string, hidden = false, type = 'string') => ({ name, hidden, type });
+
+  it('defaults to id, status, five visible data fields and updated', () => {
+    const fields = [fld('a'), fld('h', true), fld('alias', false, 'alias'), fld('b'), fld('c'), fld('d'), fld('e'), fld('g')];
+    expect(defaultColumns(fields)).toEqual(['id', 'status', 'a', 'b', 'c', 'd', 'e', 'updated_at']);
+  });
+
+  it('keys a field that shadows a system column apart from it', () => {
+    expect(fieldColumnKey('status')).toBe('field:status');
+    expect(fieldColumnKey('title')).toBe('title');
+    expect(columnFieldName('field:status')).toBe('status');
+    expect(readTableLayout({ table: { version: 1, columns: ['field:status', 'author.name'] } })?.columns).toEqual([
+      'field:status',
+      'author.name',
+    ]);
+  });
+
+  it('restricts a layout to available columns and keeps the pinned id', () => {
+    const avail = new Set(['id', 'status', 'a', 'b']);
+    const defaults = ['id', 'status', 'a'];
+    expect(effectiveColumns({ version: 1, columns: ['b', 'gone', 'a'] }, avail, defaults)).toEqual(['id', 'b', 'a']);
+    expect(effectiveColumns({ version: 1, columns: ['gone'] }, avail, defaults)).toEqual(defaults);
+    expect(effectiveColumns(null, avail, defaults)).toEqual(defaults);
+  });
+
+  it('moves, shows and hides columns', () => {
+    expect(moveColumn(['a', 'b', 'c'], 'c', 0)).toEqual(['c', 'a', 'b']);
+    expect(moveColumn(['a', 'b', 'c'], 'a', 99)).toEqual(['b', 'c', 'a']);
+    expect(moveColumn(['a', 'b'], 'x', 0)).toEqual(['a', 'b']);
+    expect(toggleColumn(['id', 'a'], 'b', true)).toEqual(['id', 'a', 'b']);
+    expect(toggleColumn(['id', 'a'], 'a', false)).toEqual(['id']);
+    expect(toggleColumn(['id', 'a'], 'id', false)).toEqual(['id', 'a']);
+  });
+
+  it('stores no layout while the columns equal the defaults', () => {
+    expect(layoutFor(['id', 'a'], ['id', 'a'])).toBeNull();
+    expect(layoutFor(['a', 'id'], ['id', 'a'])).toEqual({ version: 1, columns: ['a', 'id'] });
   });
 });
