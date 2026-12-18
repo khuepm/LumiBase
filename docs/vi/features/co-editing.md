@@ -1,14 +1,14 @@
 ---
 sourceLang: en
-version: 8
-lastUpdated: 2026-12-08T06:26:05.760Z
+version: 9
+lastUpdated: 2026-12-18T22:14:23.687Z
 translatedFrom: en
-sourceHash: a3d08c9dd4562670
+sourceHash: 14eedd31c331fee9
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T06:26:05.760Z
-codeVerifiedHash: a3d08c9dd4562670
-codeVerifiedClaims: 40
+codeVerified: 2026-12-18T22:14:23.687Z
+codeVerifiedHash: 14eedd31c331fee9
+codeVerifiedClaims: 44
 ---
 
 # Cùng chỉnh sửa field
@@ -103,6 +103,13 @@ kiểm tra rằng mọi bản sao hội tụ dù update tới theo thứ tự n�
 - Field có phân loại độ nhạy khác `none`, và field được mã hoá, không được cùng
   chỉnh sửa: tài liệu Yjs mang theo lịch sử của nó, thứ không thể che riêng cho
   từng người.
+- Khi một field từng được cùng chỉnh sửa về sau được mã hoá hoặc được gán phân
+  loại độ nhạy, các tài liệu cùng chỉnh sửa của nó (giá trị và lịch sử, lưu ở
+  dạng rõ) bị xoá ngay trong request đó, cho mọi item
+  (`apps/cms/src/services/coedit-purge.ts`), và lượt quét hằng giờ xoá những gì
+  một đường khác còn để lại. Activity log ghi lại việc này (`coedit.purged`:
+  bao nhiêu tài liệu và update chưa lưu, của ai). Người đang mở field nhận
+  `NOT_COEDITABLE` và từ đó Studio lưu field cùng với item.
 - Một giá trị đã lưu vượt giới hạn cấu trúc (hơn 20.000 phần tử và text node,
   hoặc lồng sâu quá 64 cấp; REST nhận nhiều hơn) cũng không được cùng chỉnh
   sửa: `GET /state` trả `409 NOT_COEDITABLE` và không tạo gì, và Studio sửa
@@ -113,6 +120,19 @@ kiểm tra rằng mọi bản sao hội tụ dù update tới theo thứ tự n�
   giây và được Studio gia hạn khi field còn mở. Nếu một người mất quyền đọc,
   việc gia hạn bị từ chối và phòng ngừng gửi field cho họ trong vòng một phút
   đó. Thao tác ghi được kiểm tra ở mỗi request.
+- Một thay đổi quyền không phải chờ hết phút đó. Mỗi thay đổi về role, policy,
+  dòng quyền hay liên kết của chúng (`bumpPermissionVersion`) báo cho phòng;
+  phòng yêu cầu mọi field đang mở gia hạn grant ngay (`doc.error` với
+  `DOC_GRANT_RENEW`) và loại mọi thành viên không quay lại với grant mới trong
+  10 giây (`REGRANT_GRACE_MS`). Người vừa mất quyền bị từ chối grant mới; những
+  người khác gia hạn và không bỏ lỡ gì. Nếu tín hiệu bị mất (phòng khởi động
+  lại, hoặc một bản sao Docker thứ hai trước #354), thời hạn một phút ở trên
+  vẫn áp dụng.
+- Một thao tác ghi bị từ chối (update, checkpoint hay reset trên field mà người
+  đó không được cập nhật) không ảnh hưởng gì tới những người cùng chỉnh sửa
+  khác và được ghi vào activity log (`coedit.denied`: ai, field nào, thao tác
+  nào, không bao giờ ghi nội dung), tối đa 5 lần mỗi phút cho mỗi người và tài
+  liệu.
 - Mỗi grant chỉ dùng để tham gia một lần, và cho biết người giữ nó có được sửa
   field hay không. Chỉ khi đó phòng mới chuyển tiếp con trỏ (awareness) của họ.
   Phòng phân tích từng frame awareness và chỉ chuyển tiếp mục của chính người
@@ -266,7 +286,7 @@ Frame realtime, trên socket studio sẵn có:
 | Chiều | Frame |
 |---|---|
 | Client → phòng | `{ type: 'doc.join', doc, grant }` (gửi lại với grant mới để gia hạn), `{ type: 'doc.leave', doc }`, `{ type: 'doc.awareness', doc, update }` |
-| Phòng → client | `doc.joined`, `doc.left`, `doc.update` (`{ doc, generation, update }`), `doc.reset` (`{ doc, generation }`), `doc.awareness`, `doc.error` (`DOC_FORBIDDEN`, `DOC_GRANT_EXPIRED`, `DOC_NOT_JOINED`, `DOC_LIMIT`, `DOC_INVALID`, `DOC_READ_ONLY`, `DOC_INVALID_AWARENESS`) |
+| Phòng → client | `doc.joined`, `doc.left`, `doc.update` (`{ doc, generation, update }`), `doc.reset` (`{ doc, generation }`), `doc.awareness`, `doc.error` (`DOC_FORBIDDEN`, `DOC_GRANT_EXPIRED`, `DOC_GRANT_RENEW`, `DOC_NOT_JOINED`, `DOC_LIMIT`, `DOC_INVALID`, `DOC_READ_ONLY`, `DOC_INVALID_AWARENESS`) |
 
 Bản thân socket chỉ mở được bằng realtime ticket (`typ: "realtime"`, từ
 `POST /api/v1/realtime/ticket`); doc grant hay bất kỳ token nào khác được ký
@@ -327,8 +347,10 @@ Update đang chờ của một tài liệu còn sống không bao giờ bị b�
 sửa kế tiếp, và checkpoint của người đó lưu chúng.
 
 Kiểm chứng bằng `apps/cms/src/services/__tests__/coedit-service.db.integration.test.ts`,
-`apps/cms/src/services/__tests__/coedit-retention.db.integration.test.ts` và
-`apps/cms/src/routes/__tests__/coedit.db.integration.test.ts` trên PostgreSQL,
+`apps/cms/src/services/__tests__/coedit-retention.db.integration.test.ts`,
+`apps/cms/src/routes/__tests__/coedit.db.integration.test.ts` và, với hai
+người tham gia có quyền khác nhau,
+`apps/cms/src/routes/__tests__/coedit-permissions.db.integration.test.ts` trên PostgreSQL,
 và đầu-cuối, với hai trình duyệt cùng gõ vào một field của một CMS thật, bằng
 `apps/studio/e2e/coedit.e2e.mjs` (`pnpm -F @lumibase/studio test:e2e:coedit`
 với một CMS chạy với `LUMIBASE_RELEASE_FLAGS=co-editing=on`; đặt

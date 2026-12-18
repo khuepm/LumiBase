@@ -1,11 +1,11 @@
 ---
 sourceLang: en
-version: 8
-lastUpdated: 2026-12-08T06:26:05.760Z
-contentHash: a3d08c9dd4562670
-codeVerified: 2026-12-08T06:26:05.760Z
-codeVerifiedHash: a3d08c9dd4562670
-codeVerifiedClaims: 40
+version: 9
+lastUpdated: 2026-12-18T22:14:23.687Z
+contentHash: 14eedd31c331fee9
+codeVerified: 2026-12-18T22:14:23.687Z
+codeVerifiedHash: 14eedd31c331fee9
+codeVerifiedClaims: 44
 ---
 
 # Field co-editing
@@ -101,6 +101,13 @@ replica converges whatever the delivery order.
 - Fields with a sensitivity class other than `none`, and encrypted fields, are
   not co-edited: a Yjs document carries its history, which cannot be masked per
   collaborator.
+- When a field that people co-edited is later encrypted or given a sensitivity
+  class, its co-editing documents (the value and its history, stored in clear)
+  are removed in that same request, for every item
+  (`apps/cms/src/services/coedit-purge.ts`), and the hourly sweep removes any
+  that another path left behind. The activity log records it (`coedit.purged`:
+  how many documents and unsaved updates, whose). Open editors get
+  `NOT_COEDITABLE` and Studio saves the field with the item from then on.
 - A stored value over the structure limits (more than 20,000 elements and text
   nodes, or nested deeper than 64 levels; REST accepts more) is not co-edited
   either: `GET /state` answers `409 NOT_COEDITABLE` and creates nothing, and
@@ -111,6 +118,18 @@ replica converges whatever the delivery order.
   seconds and renewed by Studio while the field is open. If a person loses read
   access, the renewal is refused and the room stops sending them the field
   within that minute. Writes are checked on every request.
+- A permission change does not wait for that minute. Every change of roles,
+  policies, permission rows or their bindings (`bumpPermissionVersion`) tells
+  the room, which asks each open field to renew its grant now
+  (`doc.error` with `DOC_GRANT_RENEW`) and drops every membership that has not
+  come back with a new grant within 10 seconds (`REGRANT_GRACE_MS`). A person
+  who lost access is refused the new grant; everyone else renews and misses
+  nothing. If the signal is lost (a room restart, or a second Docker replica
+  before #354), the one-minute expiry above still applies.
+- A refused write (an update, checkpoint or reset of a field the person may
+  not update) changes nothing for the other collaborators and is recorded in
+  the activity log (`coedit.denied`: who, which field, which operation, never
+  the content), at most 5 times a minute per person and document.
 - A grant joins once, and says whether its holder may change the field. Only
   then does the room forward their cursor (awareness). The room parses each
   awareness frame and forwards only the sender's own entry, with the name and
@@ -266,7 +285,7 @@ Realtime frames, on the existing studio socket:
 | Direction | Frame |
 |---|---|
 | Client → room | `{ type: 'doc.join', doc, grant }` (again with a fresh grant to renew), `{ type: 'doc.leave', doc }`, `{ type: 'doc.awareness', doc, update }` |
-| Room → client | `doc.joined`, `doc.left`, `doc.update` (`{ doc, generation, update }`), `doc.reset` (`{ doc, generation }`), `doc.awareness`, `doc.error` (`DOC_FORBIDDEN`, `DOC_GRANT_EXPIRED`, `DOC_NOT_JOINED`, `DOC_LIMIT`, `DOC_INVALID`, `DOC_READ_ONLY`, `DOC_INVALID_AWARENESS`) |
+| Room → client | `doc.joined`, `doc.left`, `doc.update` (`{ doc, generation, update }`), `doc.reset` (`{ doc, generation }`), `doc.awareness`, `doc.error` (`DOC_FORBIDDEN`, `DOC_GRANT_EXPIRED`, `DOC_GRANT_RENEW`, `DOC_NOT_JOINED`, `DOC_LIMIT`, `DOC_INVALID`, `DOC_READ_ONLY`, `DOC_INVALID_AWARENESS`) |
 
 The socket itself opens only with a realtime ticket (`typ: "realtime"`, from
 `POST /api/v1/realtime/ticket`); a doc grant or any other token signed with the
@@ -327,8 +346,10 @@ idle for 30 days (no checkpoint, compaction or update):
 Pending updates of a live document are never dropped: they wait for the next
 editor, whose checkpoint stores them.
 Verified by `apps/cms/src/services/__tests__/coedit-service.db.integration.test.ts`,
-`apps/cms/src/services/__tests__/coedit-retention.db.integration.test.ts` and
-`apps/cms/src/routes/__tests__/coedit.db.integration.test.ts` on PostgreSQL,
+`apps/cms/src/services/__tests__/coedit-retention.db.integration.test.ts`,
+`apps/cms/src/routes/__tests__/coedit.db.integration.test.ts` and, for two
+participants with different permissions,
+`apps/cms/src/routes/__tests__/coedit-permissions.db.integration.test.ts` on PostgreSQL,
 and end to end, with two browsers typing into the same field of a real CMS, by
 `apps/studio/e2e/coedit.e2e.mjs` (`pnpm -F @lumibase/studio test:e2e:coedit`
 against a CMS started with `LUMIBASE_RELEASE_FLAGS=co-editing=on`; set
