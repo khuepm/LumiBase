@@ -759,6 +759,19 @@ export interface RoleResource {
 export interface RoleDetail extends RoleResource {
   policies: Array<{ policyId: string; priority: number }>;
   users: Array<{ userId: string }>;
+  /**
+   * Ancestor roles reached through `parentId`, nearest first, with the
+   * policies each one contributes. Members inherit the permission rows of
+   * those policies; `adminAccess` / `appAccess` never inherit.
+   */
+  inherited?: Array<{
+    roleId: string;
+    name: string;
+    depth: number;
+    policies: Array<{ policyId: string; priority: number }>;
+  }>;
+  /** `ok`, or why the role inherits nothing (the evaluator fails closed). */
+  inheritance?: { status: 'ok' | 'cycle' | 'too_deep' | 'public_role' };
 }
 
 export interface PolicyResource {
