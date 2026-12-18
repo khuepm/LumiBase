@@ -28,4 +28,4 @@ LUMIBASE_ALLOW_ORG_SIGNUP=false
 LUMIBASE_MCP_ORG_TOOLS=on
 
 # Audit this configuration against the production checklist:
-#   npx lumibase doctor --security --production
+#   npm run doctor:production

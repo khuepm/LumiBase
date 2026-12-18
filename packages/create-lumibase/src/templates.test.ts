@@ -31,6 +31,7 @@ const repoRoot = resolve(pkgRoot, '../..');
  * manifest that is not valid JSON cannot produce an installable project.
  */
 function readTemplateManifest(template: string): {
+  scripts?: Record<string, string>;
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
 } {
@@ -84,6 +85,29 @@ describe('template manifests', () => {
     // here. If it ever leaves, the assertion above stops meaning anything.
     const template = readTemplateManifest('cloudflare');
     expect(template.devDependencies?.wrangler).toBeTruthy();
+  });
+});
+
+describe('every template installs the lumibase package', () => {
+  // The content templates import the client at runtime (asserted in
+  // site-templates/nextjs-template tests). The standalone starters have no CMS
+  // to talk to, so they carry it as the dev tool behind `npm run doctor`.
+  it.each(['default', 'cloudflare'])('%s pins lumibase as a devDependency behind `doctor`', (template) => {
+    const manifest = readTemplateManifest(template);
+    // A range would let npm pick the `latest` dist-tag instead of this release (B95).
+    expect(manifest.devDependencies?.['lumibase']).toBe('{{lumibaseVersion}}');
+    expect(manifest.dependencies?.['lumibase']).toBeUndefined();
+    expect(manifest.scripts?.['doctor']).toBe('lumibase doctor --security');
+    expect(manifest.scripts?.['doctor:production']).toBe('lumibase doctor --security --production');
+  });
+
+  it('no template is left without it', async () => {
+    const { TEMPLATES } = await import('./templates.js');
+    for (const template of TEMPLATES) {
+      const manifest = readTemplateManifest(template);
+      const range = manifest.dependencies?.['lumibase'] ?? manifest.devDependencies?.['lumibase'];
+      expect(range, `templates/${template} must depend on lumibase`).toBe('{{lumibaseVersion}}');
+    }
   });
 });
 

@@ -206,6 +206,16 @@ npx lumibase doctor --security               # development rules
 npx lumibase doctor --security --production  # the production checklist
 ```
 
+Every template installs the [`lumibase`](https://www.npmjs.com/package/lumibase)
+package. The website templates import its client at runtime; the Docker and
+Cloudflare Workers starters carry it as a devDependency so the same audit runs
+from the local install, at the version the project was scaffolded with:
+
+```bash
+npm run doctor              # development rules
+npm run doctor:production   # the production checklist
+```
+
 ## Requirements
 
 - Node.js `>= 22` (required by the CLI's `execa` 10 dependency)
