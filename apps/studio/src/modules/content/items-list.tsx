@@ -1,10 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
-import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
-import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
+import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import {
+  SortableContext,
+  arrayMove,
+  horizontalListSortingStrategy,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { ArrowDown, ArrowUp, ArrowUpDown, Bookmark, ChevronLeft, ChevronRight, ClipboardCheck, Code2, Download, Filter, GripVertical, ListTree, Upload, Lock, Plus, RefreshCw, Table2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { FieldResource } from '@lumibase/sdk';
 import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -108,7 +115,6 @@ export function ItemsListPage() {
   // rows can be dragged while that order is shown.
   const manualSort =
     (collectionQuery.data?.meta as { manualSort?: unknown } | undefined)?.manualSort === true;
-  const [dragId, setDragId] = useState<string | null>(null);
   const showTree = treeEnabled && viewMode === 'tree';
 
   // A saved filter the builder cannot show (`_or`, nesting) still filters the
@@ -342,16 +348,55 @@ export function ItemsListPage() {
     if (manualSort && sort.field === 'updated_at') setSort({ field: 'sort', dir: 'asc' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [manualSort]);
+  // Manual order (#1256 TB03): the dropped row moves at once; a failed move
+  // restores the previous order and says why.
+  const itemsKey = ['items', collection, filterPayload, sort, page, modifiedOnly] as const;
+  const [moveError, setMoveError] = useState<string | null>(null);
+  type ItemsPage = { data: ListRow[]; meta?: unknown };
   const reorderMutation = useMutation({
-    mutationFn: async ({ id, target }: { id: string; target: ReorderTarget }) =>
+    mutationFn: async ({ id, target }: { id: string; target: ReorderTarget; order: string[] }) =>
       client.items(collection as never).reorder(id, target),
+    onMutate: async ({ order }) => {
+      setMoveError(null);
+      await queryClient.cancelQueries({ queryKey: itemsKey });
+      const previous = queryClient.getQueryData<ItemsPage>(itemsKey);
+      if (previous) {
+        const byId = new Map(previous.data.map((r) => [r.id, r]));
+        queryClient.setQueryData<ItemsPage>(itemsKey, {
+          ...previous,
+          data: order.map((id) => byId.get(id)).filter((r): r is ListRow => r !== undefined),
+        });
+      }
+      return { previous };
+    },
+    onError: (err, _vars, context) => {
+      if (context?.previous) queryClient.setQueryData(itemsKey, context.previous);
+      setMoveError(err instanceof Error && err.message ? err.message : String(err));
+    },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['items', collection] }),
   });
-  const dropOn = (targetId: string) => {
-    if (!dragId || dragId === targetId) return;
-    const target = reorderTargetFor(rows.map((r) => r.id), dragId, targetId);
-    setDragId(null);
-    if (target) reorderMutation.mutate({ id: dragId, target });
+  const moveRow = (activeId: string, overId: string) => {
+    if (!manualMode || reorderMutation.isPending) return;
+    const ids = rows.map((r) => r.id);
+    const target = reorderTargetFor(ids, activeId, overId);
+    if (!target) return;
+    reorderMutation.mutate({ id: activeId, target, order: arrayMove(ids, ids.indexOf(activeId), ids.indexOf(overId)) });
+  };
+  const rowSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const onRowDragEnd = ({ active, over }: DragEndEvent) => {
+    if (over && active.id !== over.id) moveRow(String(active.id), String(over.id));
+  };
+  /** Alt+Arrow on a handle moves its row one place without a drag. */
+  const onHandleKey = (e: KeyboardEvent, id: string) => {
+    if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return false;
+    e.preventDefault();
+    const i = rows.findIndex((r) => r.id === id);
+    const neighbour = rows[e.key === 'ArrowUp' ? i - 1 : i + 1];
+    if (neighbour) moveRow(id, neighbour.id);
+    return true;
   };
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const singletonRedirect = useSingletonRedirect(
@@ -605,6 +650,17 @@ export function ItemsListPage() {
         </div>
       )}
 
+      {moveError && (
+        <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+          {tt('manualOrder.error', { message: moveError })}
+        </div>
+      )}
+      {reorderMutation.isPending && (
+        <p role="status" className="sr-only">
+          {tt('manualOrder.moving')}
+        </p>
+      )}
+
       {showTree && canRead && (
         <CollectionTreeView
           collection={collection}
@@ -623,7 +679,12 @@ export function ItemsListPage() {
           <div className={cn('overflow-hidden rounded-lg border', showMap && 'hidden')}>
             <table className="w-full text-sm">
               <thead className="bg-muted/40 text-start text-xs uppercase text-muted-foreground">
-                <DndContext sensors={headerSensors} collisionDetection={closestCenter} onDragEnd={onHeaderDragEnd}>
+                <DndContext
+                  sensors={headerSensors}
+                  collisionDetection={closestCenter}
+                  onDragEnd={onHeaderDragEnd}
+                  accessibility={{ container: typeof document === 'undefined' ? undefined : document.body }}
+                >
                 <SortableContext items={columns} strategy={horizontalListSortingStrategy}>
                 <tr>
                   <th className="w-8 px-3 py-2">
@@ -638,6 +699,14 @@ export function ItemsListPage() {
                       }}
                     />
                   </th>
+                  {manualSort && (
+                    <OrderTh
+                      label={tt('manualOrder.header')}
+                      hint={!canUpdate ? tt('manualOrder.noPermission') : manualMode ? undefined : tt('manualOrder.sortHint')}
+                      sort={sort}
+                      onSort={toggleSort}
+                    />
+                  )}
                   {columns.map((key) => {
                     const system = isSystemColumn(key);
                     const f = system ? undefined : fieldByName.get(columnFieldName(key));
@@ -662,47 +731,74 @@ export function ItemsListPage() {
                 </SortableContext>
                 </DndContext>
               </thead>
+              <DndContext
+                sensors={rowSensors}
+                collisionDetection={closestCenter}
+                onDragEnd={onRowDragEnd}
+                accessibility={{
+                  container: typeof document === 'undefined' ? undefined : document.body,
+                  screenReaderInstructions: { draggable: tt('manualOrder.instructions') },
+                }}
+              >
+              <SortableContext items={rows.map((r) => r.id)} strategy={verticalListSortingStrategy}>
               <tbody>
                 {itemsQuery.isLoading && (
-                  <tr><td colSpan={columns.length + 1} className="px-4 py-6 text-center text-muted-foreground">Loading…</td></tr>
+                  <tr><td colSpan={columns.length + (manualSort ? 2 : 1)} className="px-4 py-6 text-center text-muted-foreground">Loading…</td></tr>
                 )}
                 {!itemsQuery.isLoading && rows.length === 0 && (
-                  <tr><td colSpan={columns.length + 1} className="px-4 py-6 text-center text-muted-foreground">No items match.</td></tr>
+                  <tr><td colSpan={columns.length + (manualSort ? 2 : 1)} className="px-4 py-6 text-center text-muted-foreground">No items match.</td></tr>
                 )}
                 {rows.map((row) => (
-                  <tr
-                    key={row.id}
-                    className={cn('border-t hover:bg-muted/20', manualMode && 'cursor-grab', dragId === row.id && 'opacity-50')}
-                    draggable={manualMode}
-                    onDragStart={manualMode ? () => setDragId(row.id) : undefined}
-                    onDragOver={manualMode ? (e) => e.preventDefault() : undefined}
-                    onDrop={manualMode ? () => dropOn(row.id) : undefined}
-                    data-testid={manualMode ? 'sortable-row' : undefined}
-                  >
-                    <td className="px-3 py-2">
-                      <input
-                        type="checkbox"
-                        checked={selected.has(row.id)}
-                        onChange={(e) => {
-                          const next = new Set(selected);
-                          if (e.target.checked) next.add(row.id);
-                          else next.delete(row.id);
-                          setSelected(next);
-                        }}
-                      />
-                    </td>
-                    {columns.map((key) => (
-                      <Cell
-                        key={key}
-                        column={key}
-                        row={row}
-                        field={isSystemColumn(key) ? undefined : fieldByName.get(columnFieldName(key))}
-                        collection={collection}
-                      />
-                    ))}
-                  </tr>
+                  <SortableRow key={row.id} id={row.id} disabled={!manualMode}>
+                    {(handle) => (
+                      <>
+                        <td className="px-3 py-2">
+                          <input
+                            type="checkbox"
+                            checked={selected.has(row.id)}
+                            onChange={(e) => {
+                              const next = new Set(selected);
+                              if (e.target.checked) next.add(row.id);
+                              else next.delete(row.id);
+                              setSelected(next);
+                            }}
+                          />
+                        </td>
+                        {manualSort && (
+                          <td className="w-8 px-1 py-2 text-center">
+                            {manualMode && (
+                              <button
+                                type="button"
+                                {...handle.attributes}
+                                {...handle.listeners}
+                                onKeyDown={(e) => {
+                                  if (!onHandleKey(e, row.id)) handle.listeners?.onKeyDown?.(e);
+                                }}
+                                aria-label={tt('manualOrder.handle', { label: row.id.slice(0, 8) })}
+                                className="cursor-grab rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                data-testid="row-handle"
+                              >
+                                <GripVertical aria-hidden className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </td>
+                        )}
+                        {columns.map((key) => (
+                          <Cell
+                            key={key}
+                            column={key}
+                            row={row}
+                            field={isSystemColumn(key) ? undefined : fieldByName.get(columnFieldName(key))}
+                            collection={collection}
+                          />
+                        ))}
+                      </>
+                    )}
+                  </SortableRow>
                 ))}
               </tbody>
+              </SortableContext>
+              </DndContext>
             </table>
           </div>
 
@@ -842,6 +938,61 @@ function ColumnTh({
         )}
       </span>
     </th>
+  );
+}
+
+/** Header of the manual-order column (#1256 TB03): selects `sort` ascending. */
+function OrderTh({
+  label,
+  hint,
+  sort,
+  onSort,
+}: {
+  label: string;
+  hint?: string;
+  sort: SortState;
+  onSort: (field: string) => void;
+}) {
+  const active = sort.field === 'sort';
+  return (
+    <th scope="col" aria-sort={ariaSort(sort, 'sort')} className="w-8 px-1 py-2 font-medium" data-column="sort">
+      <button
+        type="button"
+        onClick={() => onSort('sort')}
+        title={hint}
+        className={cn(
+          'inline-flex items-center gap-0.5 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          active && 'text-foreground',
+        )}
+      >
+        <span className="sr-only">{label}</span>
+        <GripVertical aria-hidden className="h-3 w-3" />
+        {active &&
+          (sort.dir === 'asc' ? (
+            <ArrowUp aria-hidden className="h-3 w-3" data-sort-icon="asc" />
+          ) : (
+            <ArrowDown aria-hidden className="h-3 w-3" data-sort-icon="desc" />
+          ))}
+      </button>
+    </th>
+  );
+}
+
+type RowHandle = Pick<ReturnType<typeof useSortable>, 'attributes' | 'listeners'>;
+
+/** A table row that can be dragged by its handle while the manual order is shown. */
+function SortableRow({ id, disabled, children }: { id: string; disabled: boolean; children: (handle: RowHandle) => ReactNode }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled });
+  return (
+    <tr
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={cn('border-t hover:bg-muted/20', isDragging && 'relative z-10 bg-muted/60')}
+      data-testid={disabled ? undefined : 'sortable-row'}
+      data-row={id}
+    >
+      {children({ attributes, listeners })}
+    </tr>
   );
 }
 

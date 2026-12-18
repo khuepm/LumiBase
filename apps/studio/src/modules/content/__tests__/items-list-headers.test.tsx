@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({ fields: [] as unknown[], unreadable: new Set<s
 const list = vi.fn();
 const children = vi.fn();
 const getCollection = vi.fn();
+const reorder = vi.fn();
 
 vi.mock('@tanstack/react-router', () => ({
   useParams: () => ({ collection: 'tasks' }),
@@ -28,7 +29,7 @@ vi.mock('@/lib/api', () => ({
       listFields: async () => ({ data: state.fields }),
       getCollection,
     },
-    items: () => ({ list, tree: { children, move: vi.fn() } }),
+    items: () => ({ list, reorder, tree: { children, move: vi.fn() } }),
   }),
 }));
 vi.mock('@/lib/use-permissions', () => ({
@@ -341,5 +342,72 @@ describe('items list — columns (#1256 TB04)', () => {
     renderPage([f('f1', 'status', 'Workflow')]);
     await waitFor(() => expect(headers()).toContain('Workflow'));
     expect(headers()).toEqual(['', 'id', 'publication', 'Workflow', 'updated']);
+  });
+});
+
+describe('items list — manual order (#1256 TB03)', () => {
+  const item = (id: string) => ({ id, status: 'draft', updatedAt: '2026-12-01T00:00:00Z', data: { title: id } });
+  const order = () => [...document.querySelectorAll('tbody tr[data-row]')].map((r) => r.getAttribute('data-row'));
+
+  beforeEach(() => {
+    getCollection.mockResolvedValue({ data: { name: 'tasks', meta: { manualSort: true } } });
+    list.mockResolvedValue({ data: [item('r1'), item('r2'), item('r3')], meta: { total: 3 } });
+  });
+
+  it('lists by the manual order with drag handles for a user who may update', async () => {
+    granted.add('update');
+    renderPage([f('f1', 'title')]);
+    await waitFor(() => expect(screen.getAllByTestId('row-handle')).toHaveLength(3));
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ sort: ['sort'] }));
+    expect(document.querySelector('th[data-column="sort"]')?.getAttribute('aria-sort')).toBe('ascending');
+  });
+
+  it('moves a row with Alt+Arrow and shows the new order at once', async () => {
+    granted.add('update');
+    let resolve: (v: unknown) => void = () => {};
+    reorder.mockReturnValue(new Promise((r) => (resolve = r)));
+    renderPage([f('f1', 'title')]);
+    await waitFor(() => expect(screen.getAllByTestId('row-handle')).toHaveLength(3));
+    fireEvent.keyDown(screen.getAllByTestId('row-handle')[0]!, { key: 'ArrowDown', altKey: true });
+    await waitFor(() => expect(reorder).toHaveBeenCalledWith('r1', { after: 'r2' }));
+    await waitFor(() => expect(order()).toEqual(['r2', 'r1', 'r3']));
+    resolve({ data: item('r1') });
+  });
+
+  it('restores the previous order and says why when the move fails', async () => {
+    granted.add('update');
+    reorder.mockRejectedValue(new Error('Item is locked'));
+    renderPage([f('f1', 'title')]);
+    await waitFor(() => expect(screen.getAllByTestId('row-handle')).toHaveLength(3));
+    fireEvent.keyDown(screen.getAllByTestId('row-handle')[2]!, { key: 'ArrowUp', altKey: true });
+    await waitFor(() => expect(reorder).toHaveBeenCalledWith('r3', { before: 'r2' }));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Item is locked'));
+    expect(order()).toEqual(['r1', 'r2', 'r3']);
+  });
+
+  it('offers no handles without update permission', async () => {
+    renderPage([f('f1', 'title')]);
+    await waitFor(() => expect(order()).toHaveLength(3));
+    expect(screen.queryAllByTestId('row-handle')).toHaveLength(0);
+    expect(document.querySelector('th[data-column="sort"] button')?.getAttribute('title')).toContain('update permission');
+  });
+
+  it('hides the handles under any other sort, and the order header brings them back', async () => {
+    granted.add('update');
+    renderPage([f('f1', 'title')]);
+    await waitFor(() => expect(screen.getAllByTestId('row-handle')).toHaveLength(3));
+    fireEvent.click(screen.getByRole('button', { name: 'title' }));
+    await waitFor(() => expect(screen.queryAllByTestId('row-handle')).toHaveLength(0));
+    fireEvent.click(screen.getByRole('button', { name: 'Order' }));
+    await waitFor(() => expect(screen.getAllByTestId('row-handle')).toHaveLength(3));
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ sort: ['sort'] }));
+  });
+
+  it('shows no order column in a collection without manual order', async () => {
+    getCollection.mockResolvedValue({ data: { name: 'tasks', meta: {} } });
+    granted.add('update');
+    renderPage([f('f1', 'title')]);
+    await waitFor(() => expect(order()).toHaveLength(3));
+    expect(document.querySelector('th[data-column="sort"]')).toBeNull();
   });
 });
