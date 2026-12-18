@@ -1,6 +1,7 @@
 import { flows, flowRuns, type Database } from '@lumibase/database';
 import type { CacheProvider, KeyProvider, QueueProvider } from '@lumibase/runtime';
 import type { AuthEvent, AuthEventType } from '@lumibase/contracts/platform';
+import type { FORM_SUBMISSION_EVENT } from '@lumibase/contracts/schemas';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq } from 'drizzle-orm';
 import { runFlow, type FlowGraph } from './flow-service';
@@ -52,6 +53,11 @@ interface EventTriggerOptions {
    * it never runs on an auth event.
    */
   authEvent?: string | string[];
+  /**
+   * Form key(s) or id(s), or `*` for every form (#922). Same rule as `authEvent`: the
+   * flow runs on submissions of those forms only.
+   */
+  formSubmission?: string | string[];
 }
 
 function asList(v: string | string[] | undefined): string[] {
@@ -60,7 +66,7 @@ function asList(v: string | string[] | undefined): string[] {
 }
 
 function triggerMatches(options: EventTriggerOptions, collection: string, action: ItemEventAction): boolean {
-  if (asList(options.authEvent).length > 0) return false;
+  if (asList(options.authEvent).length > 0 || asList(options.formSubmission).length > 0) return false;
   const collections = asList(options.collection);
   const actions = asList(options.action);
   return (
@@ -155,6 +161,37 @@ export async function dispatchAuthEvent(deps: FlowDispatchDeps, event: AuthEvent
   } catch (err) {
     console.error('[flow-dispatch] auth event dispatch failed', { type: event.type, err: formatSafeError(err) });
   }
+}
+
+/** What a flow sees as `input.event` when a form is submitted. Personal data is masked. */
+export interface FormSubmissionEvent {
+  type: typeof FORM_SUBMISSION_EVENT;
+  submissionId: string;
+  submittedAt: string;
+  form: { id: string; key: string; name: string };
+  data: Record<string, unknown>;
+}
+
+/**
+ * Enqueue one `flow:event` job per flow that listens for this form. Throws when
+ * a job could not be enqueued: the caller keeps the submission and tries again,
+ * so a flow may start twice for one `submissionId`, but never not at all.
+ */
+export async function dispatchFormEvent(deps: FlowDispatchDeps, event: FormSubmissionEvent): Promise<void> {
+  const queue = deps.queue;
+  if (!queueAccepts(queue, FLOW_EVENTS_QUEUE)) return;
+  if (await isEnvironmentSite(deps.db, deps.siteId)) return;
+  const rows = await deps.db
+    .select()
+    .from(flows)
+    .where(and(eq(flows.siteId, deps.siteId), eq(flows.status, 'active'), eq(flows.triggerType, 'event')));
+  const matched = rows.filter((f) => {
+    const forms = asList(((f.triggerOptions ?? {}) as EventTriggerOptions).formSubmission);
+    return forms.some((ref) => ref === '*' || ref === event.form.key || ref === event.form.id);
+  });
+  await Promise.all(
+    matched.map((flow) => queue.enqueue<FlowEventJob>(FLOW_EVENTS_QUEUE, 'flow:event', { siteId: deps.siteId, flowId: flow.id, input: { event } })),
+  );
 }
 
 /**

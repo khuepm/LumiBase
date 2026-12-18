@@ -1,14 +1,14 @@
 ---
-version: 17
-lastUpdated: 2026-12-17T14:48:08.269Z
+version: 18
+lastUpdated: 2026-12-18T16:11:14.024Z
 sourceLang: en
 translatedFrom: en
-sourceHash: c44470196904d589
+sourceHash: c6b11251ac59a63c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T14:48:08.269Z
-codeVerifiedHash: c44470196904d589
-codeVerifiedClaims: 194
+codeVerified: 2026-12-18T16:11:14.024Z
+codeVerifiedHash: c6b11251ac59a63c
+codeVerifiedClaims: 198
 ---
 
 # Điểm mở rộng nền tảng
@@ -668,6 +668,10 @@ Người gọi một bề mặt công khai không được xác thực, nên kh�
 token không tồn tại (`404 NOT_FOUND`, "Share link not found."), và nguồn video
 như mọi nguồn không khả dụng khác.
 
+Biểu mẫu công khai là bề mặt `read` (`GET /api/v1/forms/:formId/public`), còn
+gửi câu trả lời là bề mặt `write` (`POST /api/v1/forms/:formId/submissions`), nên
+site `read_only` vẫn hiện biểu mẫu của nó và từ chối câu trả lời mới.
+
 ### Việc nền
 
 `serve.ts` dựng một gate cho mỗi process; Worker dựng một gate cho mỗi lô queue
@@ -679,14 +683,14 @@ dùng chung cho phép mọi thứ mà không tra cứu. Việc nền thuộc m�
 
 | Loại | Ý nghĩa | Consumer và sweep |
 |---|---|---|
-| `write` | Tạo hoặc đổi nội dung của site, hoặc hành động thay mặt site | `agent-runs`, `flow-runs`, `flow-events`, `agent-veto-commits`; content scheduler (publish, unpublish, release, flow theo lịch), goal dispatch, retention, revision retention, tiếp tục import, tiếp tục locale generation, bản tin nội dung hằng tuần, members tick (newsletter, sequence, sending domain), ActivityPub tick (đồng bộ và gửi), tiếp tục fork của Content Environments |
+| `write` | Tạo hoặc đổi nội dung của site, hoặc hành động thay mặt site | `agent-runs`, `flow-runs`, `flow-events`, `agent-veto-commits`; content scheduler (publish, unpublish, release, flow theo lịch), goal dispatch, retention, revision retention, tiếp tục import, tiếp tục locale generation, bản tin nội dung hằng tuần, members tick (newsletter, sequence, sending domain), ActivityPub tick (đồng bộ và gửi), tiếp tục fork của Content Environments, form routing (email cho nhân viên, flow và event feed của một câu trả lời) |
 | `maintain` | Đưa trạng thái dẫn xuất về khớp với nội dung đã có | `content-indexing`, `revalidation-dispatch`, `cdc-dispatch`, `encryption-envelope-migration`; deployment poll, backend template effects |
 
 Một job trong queue không được chạy thì bị bỏ: consumer trả về bình thường, nên
 queue xác nhận job và không thử lại, và một dòng log được ghi mà không kèm body
 của job. Sweep thì chỉ để nguyên các dòng của site đang đóng, nên chúng được xử
 lý ở lượt đầu tiên sau khi site mở lại. Sweep đọc một lô có giới hạn — content
-scheduler, goal dispatch, locale generation và sweep commit veto — dùng
+scheduler, goal dispatch, locale generation, sweep commit veto và form routing — dùng
 `batchForOpenSites()`, hàm này đọc lại mà không lấy các site đang đóng để dòng
 của chúng không chiếm hết lô, và hỏi mỗi site một lần mỗi lượt. Members tick,
 ActivityPub tick và tick fork environment chọn dòng bên trong module của chính

@@ -1,10 +1,10 @@
 ---
-version: 4
-lastUpdated: 2026-12-12T20:29:50.651Z
+version: 5
+lastUpdated: 2026-12-15T21:15:46.775Z
 sourceLang: en
-contentHash: bf222ad31e963fba
-codeVerified: 2026-12-12T20:29:50.651Z
-codeVerifiedHash: bf222ad31e963fba
+contentHash: b1d57a88b246d10f
+codeVerified: 2026-12-15T21:15:46.775Z
+codeVerifiedHash: b1d57a88b246d10f
 codeVerifiedClaims: 10
 ---
 
@@ -56,6 +56,7 @@ ItemService mutation ──(same request)──▶ lumibase_cdc_change_events (o
 - `payloadMode: 'reference'` (default) omits `data` — the consumer re-fetches `GET /items/:collection/:id` with its own token, so its RBAC decides what it sees. `snapshot` inlines the post-mutation record with `pii`/`phi` fields already replaced by `[masked]` **before** the event was stored.
 - **Resource kinds**: `items.*` are content-row changes (the default). Schema DDL emits `collections.*` (with `collection`/`itemId` = the collection name) and `fields.*` (`collection` = owning collection, `itemId` = field name); their `data` is the definition, stored verbatim (schema metadata carries no per-field pii/phi classification, so masking is item-only). A consumer that only wants content changes filters on the `items.` prefix. (`settings.*` is a planned follow-up — see `.kiro/specs/cdc-feed-roadmap/`.)
 - **Auth events** (`auth.user.created`, `auth.user.login`, `auth.session.revoked`, …) have `collection` = `auth:<event>` and `itemId` = the user id; `data` carries ids only, never an address or a token. They are opt-in: an empty `collections` filter means all content and schema, not these. A consumer receives them only by listing them, e.g. `collections: ["auth:user.created"]`. See [Auth events](../architecture/platform-extension-points.md#auth-events).
+- **Form submissions** (`form.submission.created`) have `collection` = `form:<key>` and `itemId` = the submission id; personal data in `data` is `[masked]`. Same rule as auth events: a consumer receives them only by listing them, e.g. `collections: ["form:contact"]`. See [Forms](./forms.md).
 - Versioning: additive fields keep `schemaVersion: 1`; renames/removals bump it, and the previous version stays serializable for at least one minor release. `EventEnvelopeSchema` in `@lumibase/contracts/schemas` is the source of truth.
 
 ## 3. Pull consumers

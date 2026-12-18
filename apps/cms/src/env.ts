@@ -247,6 +247,14 @@ export interface Bindings {
   LUMIBASE_NEGATIVE_CACHE_TTL?: string;
   /** Delivery API IP rate limit (req/min). Default 1200; `0` = off. */
   LUMIBASE_DELIVER_RATE_LIMIT?: string;
+  /** Public form submissions per minute and client IP, over all forms. Default 20; `0` = off. */
+  LUMIBASE_FORMS_RATE_LIMIT?: string;
+  /** Submissions per minute and form, from everyone together. Default 300; `0` = off. */
+  LUMIBASE_FORMS_FORM_RATE_LIMIT?: string;
+  /** Human check for forms that require it: `turnstile` or `hcaptcha`, with its site key and secret. */
+  LUMIBASE_FORMS_CHALLENGE_PROVIDER?: string;
+  LUMIBASE_FORMS_CHALLENGE_SITE_KEY?: string;
+  LUMIBASE_FORMS_CHALLENGE_SECRET?: string;
   /** Inbound deployment webhook IP rate limit (req/min). Default 600; `0` = off. */
   LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT?: string;
   /** Public chat-agent routes (Slack / signed webhook) IP rate limit (req/min). Default 600; `0` = off. */

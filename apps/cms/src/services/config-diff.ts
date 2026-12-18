@@ -16,6 +16,7 @@ import {
   type CollectionConfig,
   type ConfigManifest,
   type FieldConfig,
+  type FormConfig,
   type RelationConfig,
   type SettingConfig,
   type WebhookConfig,
@@ -49,6 +50,7 @@ export interface ConfigDiff {
   relations: ResourceDiff;
   webhooks: ResourceDiff;
   settings: ResourceDiff;
+  forms: ResourceDiff;
   /** Highest risk across every entry — apply blocks `high` unless allowed. */
   risk: DiffRisk;
   /** True when nothing would change (all-unchanged). */
@@ -106,6 +108,7 @@ export function validateManifestIntegrity(
   dupCheck(manifest.relations, stableKey.relation, 'relations');
   dupCheck(manifest.webhooks, stableKey.webhook, 'webhooks');
   dupCheck(manifest.settings, stableKey.setting, 'settings');
+  dupCheck(manifest.forms ?? [], stableKey.form, 'forms');
 
   // Known collections = manifest collections ∪ existing DB collections.
   const known = new Set<string>(existingCollections);
@@ -268,13 +271,25 @@ export function buildConfigDiff(
     () => 'low',
   );
 
-  const all = [collections, fields, relations, webhooks, settings];
+  // A form belongs to no collection, so only `replace-all` deletes one, and a
+  // manifest without `forms` touches none. Deleting a form drops what people sent.
+  const forms = diffResource<FormConfig>(
+    incoming.forms ?? [],
+    current.forms ?? [],
+    stableKey.form,
+    mode === 'replace-all' && incoming.forms ? 'replace-all' : 'merge',
+    managedScopes,
+    () => null,
+    (_p, _n, status) => (status === 'delete' ? 'high' : 'low'),
+  );
+
+  const all = [collections, fields, relations, webhooks, settings, forms];
   const risk = all
     .flatMap((r) => r.entries)
     .reduce<DiffRisk>((max, e) => (RISK_ORDER[e.risk] > RISK_ORDER[max] ? e.risk : max), 'low');
   const clean = all.every((r) => r.create === 0 && r.update === 0 && r.delete === 0);
 
-  return { collections, fields, relations, webhooks, settings, risk, clean };
+  return { collections, fields, relations, webhooks, settings, forms, risk, clean };
 }
 
 /** True if the diff contains any `high`-risk destructive change. */

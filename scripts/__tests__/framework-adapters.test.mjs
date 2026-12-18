@@ -19,7 +19,7 @@ const rootVersion = read('package.json').version;
 const ADAPTERS = {
   vue: { name: '@lumibase/vue', peer: 'vue', subpaths: ['.', './nuxt', './nuxt-plugin'] },
   svelte: { name: '@lumibase/svelte', peer: 'svelte', subpaths: ['.', './kit'] },
-  astro: { name: '@lumibase/astro', peer: null, subpaths: ['.', './loader', './client'] },
+  astro: { name: '@lumibase/astro', peer: null, subpaths: ['.', './loader', './client', './form'] },
 };
 
 for (const [dir, spec] of Object.entries(ADAPTERS)) {

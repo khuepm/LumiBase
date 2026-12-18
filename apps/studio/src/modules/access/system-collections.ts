@@ -47,6 +47,11 @@ const EXTENSION_ACCESS_TARGETS = [
  * Grouped with content — it is content, just not a schema collection.
  */
 const DELIVERY_COLLECTIONS = ['lumibase_pages'] as const;
+/**
+ * Forms (#920): building a form and reading its answers are separate rights.
+ * `read_decrypted` on the answers shows personal data.
+ */
+const FORM_COLLECTIONS = ['lumibase_forms', 'lumibase_form_submissions'] as const;
 /** Pseudo-collections gating paid AI usage (#511: `lumibase_ai_decisions` → `create`). */
 const AI_COLLECTIONS = ['lumibase_ai_decisions'] as const;
 /**
@@ -63,6 +68,7 @@ const DEPLOY_COLLECTIONS = [
 
 const SYSTEM_CONTRACT_COLLECTIONS = [
   ...DELIVERY_COLLECTIONS,
+  ...FORM_COLLECTIONS,
   ...SCHEMA_COLLECTIONS,
   ...ACCESS_COLLECTIONS,
   ...EXTENSION_ACCESS_TARGETS,
@@ -74,6 +80,8 @@ const SYSTEM_CONTRACT_COLLECTIONS = [
 /** Display labels for system pseudo-collections whose name is not self-explanatory. */
 const SYSTEM_LABELS: Record<string, string> = {
   lumibase_pages: 'Delivery pages (page builder)',
+  lumibase_forms: 'Forms',
+  lumibase_form_submissions: 'Form answers (personal data)',
   lumibase_ai_decisions: 'AI decisions',
   'lumibase_deploy:*': 'Deploy: every environment',
   'lumibase_deploy:preview': 'Deploy: preview',

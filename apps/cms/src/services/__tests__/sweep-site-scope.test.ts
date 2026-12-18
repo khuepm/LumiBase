@@ -175,12 +175,28 @@ const retentionDiscovery: Discovery = {
   row: (s) => [s, { policies: [{ collection: 'logs', maxAgeDays: 30, action: 'archive' }] }],
 };
 
+/** Form submissions past their form's retention (#923): one delete that answers the sites it touched. */
+const formRetention: Discovery = {
+  match: (t) => t.startsWith('delete from "lumibase_form_submissions"'),
+  table: 'lumibase_form_submissions',
+  row: (s) => [s, `form-${s}`],
+};
+
 describe('sweepRetention — scoped policy discovery', () => {
   for (const [label, scope, expected] of SCOPES) {
     it(label, async () => {
-      const h = harness([retentionDiscovery]);
+      const h = harness([retentionDiscovery, formRetention]);
       await sweepRetention({ db: h.db, ...(scope ? { scope } : {}) }, now);
       // The per-site collection lookup is the first thing done for a site.
+      expect(h.acted()).toEqual(expected);
+      expect(h.discoveryTexts()).toHaveLength(2);
+    });
+
+    it(`form submissions — ${label}`, async () => {
+      const h = harness([{ ...retentionDiscovery, row: (s) => [s, { policies: [] }] }, formRetention]);
+      await sweepRetention({ db: h.db, ...(scope ? { scope } : {}) }, now);
+      expect(hasScopeTerm(h.discoveryTexts()[1]!, formRetention.table)).toBe(!!scope);
+      // The audit entry is written for the sites whose rows went.
       expect(h.acted()).toEqual(expected);
     });
   }

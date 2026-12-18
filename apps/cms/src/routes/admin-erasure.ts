@@ -44,6 +44,7 @@ const buildService = (c: Context<AppEnv>) => {
   return new ErasureService({
     db: c.get('db'),
     siteId: c.get('siteId'),
+    keys: c.get('runtime')?.keys,
     userId: auth?.userId ?? null,
     actorEmail: typeof auth?.email === 'string' ? auth.email : null,
   });

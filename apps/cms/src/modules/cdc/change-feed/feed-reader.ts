@@ -13,9 +13,10 @@
  *   then skipped.
  */
 
-import { and, asc, count, desc, eq, gt, inArray, lt, ne, or, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, inArray, lt, notInArray, or, type SQL } from 'drizzle-orm';
 import { cdcChangeEvents, type Database } from '@lumibase/database';
 import {
+  CDC_NAMED_ONLY_RESOURCES,
   encodeCdcCursor,
   type CdcCursor,
   type CdcOperation,
@@ -68,6 +69,8 @@ export interface CdcEventStore {
   countAfter(siteId: string, after: CdcCursor | null): Promise<number>;
 }
 
+const isNamedOnly = (resource: string | undefined) => (CDC_NAMED_ONLY_RESOURCES as readonly string[]).includes(resource ?? 'item');
+
 export function eventKeyset(event: Pick<StoredChangeEvent, 'id' | 'occurredAt'>): CdcCursor {
   return { occurredAtMs: event.occurredAt.getTime(), eventId: event.id };
 }
@@ -91,7 +94,7 @@ export class InMemoryCdcEventStore implements CdcEventStore {
       .filter((e) => e.occurredAt.getTime() < notAfter.getTime())
       .filter((e) => (after ? compareKeyset(eventKeyset(e), after) > 0 : true))
       .filter((e) =>
-        filters.collections?.length ? filters.collections.includes(e.collection) : e.resource !== 'auth',
+        filters.collections?.length ? filters.collections.includes(e.collection) : !isNamedOnly(e.resource),
       )
       .filter((e) =>
         filters.operations?.length ? filters.operations.includes(e.operation) : true,
@@ -151,8 +154,9 @@ export class DrizzleCdcEventStore implements CdcEventStore {
       conditions.push(inArray(cdcChangeEvents.collection, filters.collections));
     } else {
       // "All collections" means content and schema. Auth events say who signed
-      // in and when, so a consumer receives them only by naming them.
-      conditions.push(ne(cdcChangeEvents.resource, 'auth'));
+      // in and when, and form events say who wrote to the site, so a consumer
+      // receives them only by naming them.
+      conditions.push(notInArray(cdcChangeEvents.resource, [...CDC_NAMED_ONLY_RESOURCES]));
     }
     if (filters.operations?.length) {
       conditions.push(inArray(cdcChangeEvents.operation, filters.operations));
