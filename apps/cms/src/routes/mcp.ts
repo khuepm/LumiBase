@@ -38,6 +38,8 @@ import {
   createMcpEventStream, mcpPrincipalKey, parseProgressToken, toolRegistryFingerprint, runChangesSince,
 } from '../services/mcp-stream';
 import { quotaGateFor } from '../platform/quota';
+import { mcpHttpStatus, validateModernHeaders } from '../services/mcp-protocol';
+import type { JsonRpcResponse } from '../services/mcp-service';
 import { MCP_SCOPES, bearerChallenge, narrowCapabilitiesByScopes, scopesForCapabilities } from '../services/mcp-oauth';
 
 /**
@@ -76,11 +78,22 @@ function insufficientScope(c: Context<AppEnv>, scopes: readonly string[]) {
   );
 }
 
+/** A JSON-RPC answer with the HTTP status its era gives it (`mcp-protocol.ts`). */
+function rpcReply(c: Context<AppEnv>, handled: { response: JsonRpcResponse | null; era: 'legacy' | 'modern' | 'unsupported' }) {
+  // Notification — Streamable HTTP answers 202 Accepted with no body.
+  if (handled.response === null) return c.body(null, 202);
+  return c.json(handled.response, mcpHttpStatus(handled.response, handled.era));
+}
+
 async function handleMcp(c: Context<AppEnv>) {
   const db = c.get('db');
   const siteId = c.get('siteId');
   const auth = c.get('auth');
   const body: unknown = await c.req.json().catch(() => undefined);
+  // 2026-07-28 "Server Validation": mirrored headers must equal the body
+  // before anything reads either (a proxy may have routed on the header).
+  const mismatch = validateModernHeaders(body, (name) => c.req.header(name));
+  if (mismatch) return c.json(mismatch, 400);
   const call = body as { method?: string; params?: { name?: unknown; arguments?: { organizationId?: unknown } } } | null;
   const orgCall = call?.method === 'tools/call' && typeof call.params?.name === 'string' && call.params.name.startsWith('org:');
   const orgKey = auth?.apiKey?.scope === 'organization';
@@ -118,8 +131,7 @@ async function handleMcp(c: Context<AppEnv>) {
       env: c.env, runtime: c.get('runtime'), requestId: c.get('requestId'), actorEmail: auth.email,
       quota: quotaGateFor(c, 'mcp') });
     if (orgCall || !siteId) {
-      const response = await new McpService(organizationPort, { organizationId: target }).handle(body, []);
-      return response === null ? c.body(null, 202) : c.json(response);
+      return rpcReply(c, await new McpService(organizationPort, { organizationId: target }).handleWithEra(body, []));
     }
   }
   const flags = await getContentOsFlags(db, siteId);
@@ -391,12 +403,7 @@ async function handleMcp(c: Context<AppEnv>) {
 
   // The SSE stream is offered on the site plane only, so only there is a
   // tool-list change announced (`tools.listChanged`).
-  const response = await new McpService(port, { organizationId, stream: !orgKey }).handle(body, capabilities);
-  if (response === null) {
-    // Notification — Streamable HTTP answers 202 Accepted with no body.
-    return c.body(null, 202);
-  }
-  return c.json(response);
+  return rpcReply(c, await new McpService(port, { organizationId, stream: !orgKey }).handleWithEra(body, capabilities));
 }
 
 mcpRouter.post('/', handleMcp);
