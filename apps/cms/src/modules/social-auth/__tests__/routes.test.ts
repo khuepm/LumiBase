@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   repo: null as unknown as MemoryIdentityRepo,
   session: vi.fn(),
   audit: vi.fn(),
+  realm: vi.fn(),
   /** What the second-factor decision answers (real behaviour: the DB suite). */
   step: { action: 'issue' } as { action: 'issue' } | { action: 'challenge'; methods: string[] } | { action: 'refuse' },
   enrolled: false,
@@ -45,6 +46,8 @@ vi.mock('../second-factor', () => ({
   verifyLinkStepUp: async () => (h.enrolled ? 'totp' : null),
   linkStepUpPasskeyOptions: async () => ({}),
 }));
+
+vi.mock('../../../services/auth/token-realm', () => ({ resolveTokenRealm: h.realm }));
 
 vi.mock('../config-service', () => ({
   SocialProviderConfigService: class {
@@ -118,6 +121,8 @@ beforeEach(async () => {
   h.repo = new MemoryIdentityRepo();
   h.session.mockReset();
   h.audit.mockReset();
+  h.realm.mockReset();
+  h.realm.mockResolvedValue({ roles: ['role_subscriber'], audience: 'frontend' });
   h.challenge.mockReset();
   h.step = { action: 'issue' };
   h.enrolled = false;
@@ -273,6 +278,54 @@ describe('public login flow (Google)', () => {
     expect(res.status).toBe(409);
     expect(((await res.json()) as { errors: Array<{ code: string }> }).errors[0]!.code).toBe('LINK_REQUIRES_VERIFIED_ACCOUNT');
     expect(h.audit).toHaveBeenCalledWith(expect.objectContaining({ event: 'social_login_failed' }));
+  });
+});
+
+describe('staff accounts sign in with their own factor, not around it', () => {
+  async function signIn(app: Hono<AppEnv>) {
+    const { state, verifier } = await startFlow(app, '/api/v1/auth/social/google/start');
+    const back = resultFrom(await app.request(`/api/v1/auth/social/callback/site_a/google?code=abc&state=${state}`));
+    return exchange(app, back.searchParams.get('code')!, verifier);
+  }
+
+  it('refuses a linked identity of an account with Studio access on this site', async () => {
+    const staff = h.repo.addUser({ email: 'ann@example.com', passwordHash: 'x' });
+    h.repo.addIdentity(staff.id, 'https://accounts.google.com', 'g-1');
+    h.repo.memberships.add(`${staff.id}|site_a`);
+    h.realm.mockResolvedValue({ roles: ['role_editor'], audience: 'studio' });
+
+    const res = await signIn(buildApp());
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { errors: Array<{ code: string }> }).errors[0]!.code).toBe('SOCIAL_SIGN_IN_NOT_ALLOWED');
+    expect(h.realm).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: staff.id }), 'site_a');
+    expect(h.session).not.toHaveBeenCalled();
+    expect(h.audit).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'social_login_failed', metadata: expect.objectContaining({ reason: 'SOCIAL_SIGN_IN_NOT_ALLOWED' }) }),
+    );
+  });
+
+  it('still signs in the same identity where the account is a member only', async () => {
+    const user = h.repo.addUser({ email: 'ann@example.com', passwordHash: 'x' });
+    h.repo.addIdentity(user.id, 'https://accounts.google.com', 'g-1');
+    h.repo.memberships.add(`${user.id}|site_a`);
+
+    const res = await signIn(buildApp());
+    expect(res.status).toBe(200);
+    expect(h.session).toHaveBeenCalledWith(expect.objectContaining({ audience: 'frontend', amr: ['fed'] }));
+  });
+
+  it('refuses a staff account before asking for its second factor', async () => {
+    const staff = h.repo.addUser({ email: 'ann@example.com', passwordHash: 'x' });
+    h.repo.addIdentity(staff.id, 'https://accounts.google.com', 'g-1');
+    h.repo.memberships.add(`${staff.id}|site_a`);
+    h.realm.mockResolvedValue({ roles: ['role_editor'], audience: 'studio' });
+    h.step = { action: 'challenge', methods: ['totp'] };
+
+    const res = await signIn(buildApp());
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { errors: Array<{ code: string }> }).errors[0]!.code).toBe('SOCIAL_SIGN_IN_NOT_ALLOWED');
+    expect(h.challenge).not.toHaveBeenCalled();
+    expect(h.session).not.toHaveBeenCalled();
   });
 });
 

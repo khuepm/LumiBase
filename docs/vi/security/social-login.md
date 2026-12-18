@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 8
-lastUpdated: 2026-12-17T14:48:10.354Z
+version: 9
+lastUpdated: 2026-12-18T20:52:31.834Z
 translatedFrom: en
-sourceHash: 45c827d2ac79aab9
+sourceHash: b903954b62126cdb
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T14:48:10.354Z
-codeVerifiedHash: 45c827d2ac79aab9
+codeVerified: 2026-12-18T20:52:31.834Z
+codeVerifiedHash: b903954b62126cdb
 codeVerifiedClaims: 62
 ---
 
@@ -94,6 +94,7 @@ LumiBase. Khi `exchange`:
 | Tình huống | Kết quả |
 |---|---|
 | Danh tính provider đã được liên kết | Đăng nhập vào tài khoản đó (phải ở trạng thái `active`). |
+| Như trên, nhưng tài khoản có quyền vào Studio ở **site này** (hoặc là bootstrap admin) | `403 SOCIAL_SIGN_IN_NOT_ALLOWED` — tài khoản staff đăng nhập qua `/auth/login`, nơi yếu tố thứ hai của nó được yêu cầu. Danh tính đã liên kết vẫn đăng nhập được ở những site mà tài khoản chỉ là thành viên. |
 | Danh tính mới, **chưa** có tài khoản với email này | Tạo tài khoản `active` với vai trò `subscriber` của site, liên kết danh tính. Cần email đã được provider xác minh. |
 | Danh tính mới, đã có tài khoản với email này, provider là provider **có sẵn** (Google, Apple, GitHub) và đã xác minh email, tài khoản đã tự xác minh địa chỉ, và tài khoản chỉ là thành viên | Tự động liên kết, rồi đăng nhập. Nếu tài khoản có yếu tố thứ hai, không có gì được liên kết cho tới khi yếu tố đó được xác minh (§2a). |
 | Như trên, nhưng provider là provider **tổng quát** (do site cấu hình), hoặc địa chỉ của tài khoản chỉ được các danh tính tổng quát bảo chứng (không có mật khẩu, mọi danh tính đã liên kết đều từ provider tổng quát) | `409 LINK_REQUIRES_SIGN_IN` — admin site kiểm soát những gì provider tổng quát khẳng định (`email_verified`, `trustEmail`), nên nó không bao giờ tự liên kết vào tài khoản đã có: đăng nhập, rồi liên kết. |
@@ -125,6 +126,10 @@ provider — một yếu tố thứ nhất, giống mật khẩu. Nó không bao
 tố thứ hai mà tài khoản đã đăng ký
 (`apps/cms/src/modules/social-auth/second-factor.ts`):
 
+- **Staff trước tiên.** Một tài khoản có quyền vào Studio ở site đó (hoặc
+  bootstrap admin) bị từ chối với `403 SOCIAL_SIGN_IN_NOT_ALLOWED` trước mọi
+  challenge: tài khoản đó đăng nhập qua `/auth/login`. Challenge bên dưới chỉ
+  dành cho tài khoản thành viên.
 - **Đăng nhập.** Khi tài khoản có TOTP đã xác minh hoặc bất kỳ passkey nào,
   hoặc `auth.frontendMfa.mode` của site là `required`, `exchange` trả đúng
   những gì `/auth/login` trả sau khi nhập đúng mật khẩu:

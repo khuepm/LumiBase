@@ -1,13 +1,13 @@
 ---
-version: 45
-lastUpdated: 2026-12-17T13:19:46.630Z
+version: 46
+lastUpdated: 2026-12-18T20:52:32.205Z
 sourceLang: en
 translatedFrom: en
-sourceHash: da239049ae67fbb6
+sourceHash: e3dc194f0212fdd0
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T13:19:46.630Z
-codeVerifiedHash: da239049ae67fbb6
+codeVerified: 2026-12-18T20:52:32.205Z
+codeVerifiedHash: e3dc194f0212fdd0
 codeVerifiedClaims: 220
 ---
 
@@ -568,6 +568,12 @@ Mô hình bảo mật (`services/auth/refresh-token.ts`, bảng
   auth `session.refresh_grace`, với id người dùng và id phiên, realm, tuổi của
   lần xoay tính bằng ms và một hash có khoá theo từng site của `User-Agent` —
   không token, không IP, không `User-Agent` gốc.
+- **Realm không bao giờ mở rộng** — mỗi lần gia hạn đều tính lại role và realm,
+  nên một role bị hạ khỏi Studio sẽ gia hạn thành `frontend`. Chiều ngược lại
+  bị từ chối: một family `frontend` (đăng nhập social, mã qua email, magic link,
+  passkey của site — không luồng nào yêu cầu yếu tố thứ hai của staff) mà tài
+  khoản giờ có quyền vào Studio ở site đó sẽ bị revoke với
+  `401 SIGN_IN_REQUIRED`, và người dùng đăng nhập lại qua `/auth/login`.
 
 **Transport — cả hai:** token được đặt như một cookie `httpOnly` (scope theo
 path `/api/v1/auth`) **và** được trả về trong body. Cookie hợp với ứng dụng

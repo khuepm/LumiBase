@@ -1,10 +1,10 @@
 ---
-version: 45
-lastUpdated: 2026-12-17T13:19:46.630Z
+version: 46
+lastUpdated: 2026-12-18T20:52:32.205Z
 sourceLang: en
-contentHash: da239049ae67fbb6
-codeVerified: 2026-12-17T13:19:46.630Z
-codeVerifiedHash: da239049ae67fbb6
+contentHash: e3dc194f0212fdd0
+codeVerified: 2026-12-18T20:52:32.205Z
+codeVerifiedHash: e3dc194f0212fdd0
 codeVerifiedClaims: 220
 ---
 
@@ -560,6 +560,12 @@ Security model (`services/auth/refresh-token.ts`, table `lumibase_refresh_tokens
   row `refresh_grace_used` and the auth event `session.refresh_grace`, with
   the user and session ids, the realm, the rotation's age in ms and a keyed
   per-site hash of the `User-Agent` — no token, no IP, no raw `User-Agent`.
+- **Realm never widens** — every renewal resolves roles and realm again, so a
+  role demoted out of Studio renews as `frontend`. The reverse is refused: a
+  `frontend` family (social sign-in, email code, magic link, site passkey —
+  none of them challenges a staff second factor) whose account now has Studio
+  access on the site is revoked with `401 SIGN_IN_REQUIRED`, and the user signs
+  in again at `/auth/login`.
 
 **Transport — both:** the token is set as an `httpOnly` cookie (path-scoped
 to `/api/v1/auth`) **and** returned in the body. Cookie suits browser apps;
