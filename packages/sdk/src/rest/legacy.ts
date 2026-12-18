@@ -322,6 +322,11 @@ export function legacyRest() {
         if (!params) return "";
         const qs = new URLSearchParams();
         if (params.fields?.length) qs.set("fields", params.fields.join(","));
+        for (const [alias, opts] of Object.entries(params.deep ?? {})) {
+          if (opts.fields?.length) qs.set(`deep[${alias}][fields]`, opts.fields.join(","));
+          if (opts.limit !== undefined) qs.set(`deep[${alias}][limit]`, String(opts.limit));
+          if (!opts.fields?.length && opts.limit === undefined) qs.set(`deep[${alias}][fields]`, "*");
+        }
         if (params.filter) qs.set("filter", JSON.stringify(params.filter));
         if (params.sort?.length) qs.set("sort", params.sort.join(","));
         if (params.limit !== undefined) qs.set("limit", String(params.limit));
