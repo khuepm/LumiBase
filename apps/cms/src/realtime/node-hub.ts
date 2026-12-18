@@ -23,7 +23,7 @@ import type { RealtimeEventLike } from '@lumibase/runtime';
 // Type-only, so nothing is emitted — but this module is Node-only anyway
 // (dynamically imported by `serve.ts`).
 import type { InProcessRealtimeHub } from '@lumibase/runtime/docker';
-import { canSubscribe, shouldDeliver, toWireMessage } from './fan-out';
+import { CLOSE_PERMISSIONS_CHANGED, PERMISSIONS_CHANGED_MESSAGE, canSubscribe, resolveDelivery } from './fan-out';
 import { nextPresence, presenceEntries, visiblePresence, type PresenceState } from './presence';
 import { CoEditRelay, isDocMessage } from './coedit-relay';
 import { isRealtimeTicket } from './ticket';
@@ -46,6 +46,9 @@ interface NodeSession {
   channels: Set<string>;
   allowedChannels: Set<string>;
   allowedCollections: Set<string>;
+  /** Permission group + version from the ticket (#353). */
+  group?: string;
+  permVersion?: number;
   unsubscribeHub: () => void;
   lastPong: number;
   msgCount: number;
@@ -148,6 +151,8 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
       channels: new Set(),
       allowedChannels: new Set(principal.channels),
       allowedCollections: new Set(principal.collections),
+      group: principal.group,
+      permVersion: principal.permVersion,
       unsubscribeHub: () => {},
       lastPong: Date.now(),
       msgCount: 0,
@@ -175,19 +180,29 @@ export function attachNodeRealtime(opts: NodeHubOptions): { close: () => void } 
       coedit.deliver(event, [session]);
       return;
     }
-    if (
-      !shouldDeliver(event, {
-        plane: session.plane,
-        userId: session.userId,
-        subjectId: session.subjectId,
-        subscriptions: session.subscriptions,
-        channels: session.channels,
-        filters: session.filters,
-      })
-    ) {
-      return;
+    const delivery = resolveDelivery(event, {
+      plane: session.plane,
+      userId: session.userId,
+      subjectId: session.subjectId,
+      subscriptions: session.subscriptions,
+      channels: session.channels,
+      filters: session.filters,
+      group: session.group,
+      permVersion: session.permVersion,
+    });
+    if (delivery.kind === 'send') {
+      send(session.ws, delivery.message);
+    } else if (delivery.kind === 'stale') {
+      // Permissions moved on since this session's ticket (#353): nothing is
+      // delivered under the old group; the client reconnects with a new one.
+      send(session.ws, PERMISSIONS_CHANGED_MESSAGE);
+      try {
+        session.ws.close(CLOSE_PERMISSIONS_CHANGED, 'permissions changed');
+      } catch {
+        /* already closed */
+      }
+      teardown(session);
     }
-    send(session.ws, toWireMessage(event));
   }
 
   function onMessage(session: NodeSession, raw: string): void {
@@ -330,6 +345,9 @@ interface TicketPrincipal {
   channels: string[];
   /** Collection read allowlist from the signed ticket ('*' = admin bypass). */
   collections: string[];
+  /** Permission group + version from the signed ticket (#353). */
+  group?: string;
+  permVersion?: number;
 }
 
 async function verifyTicket(ticket: string, secretKey: Uint8Array): Promise<TicketPrincipal | null> {
@@ -347,6 +365,8 @@ async function verifyTicket(ticket: string, secretKey: Uint8Array): Promise<Tick
       subjectId: plane === 'public' ? String(p.subjectId ?? '') : undefined,
       channels: Array.isArray(p.channels) ? (p.channels as string[]) : [],
       collections: Array.isArray(p.collections) ? (p.collections as string[]) : [],
+      group: plane === 'studio' && typeof p.grp === 'string' && p.grp ? p.grp : undefined,
+      permVersion: plane === 'studio' && typeof p.pv === 'number' && Number.isFinite(p.pv) ? p.pv : undefined,
     };
   } catch {
     return null;

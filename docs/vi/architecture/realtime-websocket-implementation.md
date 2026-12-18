@@ -1,14 +1,14 @@
 ---
-version: 2
-lastUpdated: 2026-09-01T19:25:55.469Z
+version: 3
+lastUpdated: 2026-12-18T22:01:49.724Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 08e616cc9431daf2
+sourceHash: a849caa1332f49f5
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-14T03:53:46.416Z
-codeVerifiedHash: 08e616cc9431daf2
-codeVerifiedClaims: 26
+codeVerified: 2026-12-18T22:01:49.724Z
+codeVerifiedHash: a849caa1332f49f5
+codeVerifiedClaims: 28
 ---
 
 # Realtime WebSocket Implementation
@@ -175,21 +175,30 @@ Trong `apps/cms/src/services/item-service.ts`:
 
 ### 5. Permission và field mask
 
-MVP có thể kiểm tra `read` khi subscribe. Bước hoàn chỉnh cần mask payload theo từng subscriber trước khi gửi:
+Payload được mask theo từng subscriber trước khi gửi. Durable Object không có DB context, nên quyết định được đưa ra ở nơi có context đó, còn hub chỉ định tuyến:
 
-- Lấy permission của subscriber.
-- Re-evaluate row rule với item sau mutation.
-- Nếu không match, gửi `delete` ảo.
-- Nếu match, mask fields theo permission rồi gửi `event`.
-
-Vì Durable Object không có DB context tiện lợi, có hai hướng:
-
-| Hướng | Ưu điểm | Nhược điểm |
+| Bước | Ở đâu | Điều gì xảy ra |
 | --- | --- | --- |
-| Worker pre-compute payload theo permission group rồi publish nhiều envelope | DO đơn giản, không query DB | Cần group subscriber theo permission fingerprint |
-| DO gọi Worker internal API để authorize từng event | Chính xác, dễ hiểu | Nhiều roundtrip, dễ tốn latency |
+| Cấp ticket | `POST /api/v1/realtime/ticket` | Các quyền đọc của principal (row rule và danh sách field theo từng collection) được đóng băng thành một permission group, lấy dấu vân tay và lưu vào `lumibase_realtime_permission_groups`. Ticket mang dấu vân tay (`grp`) và permission version (`pv`). |
+| Publish | `ItemService.publishRealtimeEvent` | Nạp các group của collection, đánh giá từng row rule trên item trước và sau khi ghi, mask payload bằng `maskItemForPermission`, rồi publish một envelope có `masked.variants` chứa một mục cho mỗi kết quả khác nhau. |
+| Fan-out | `resolveDelivery` trong `apps/cms/src/realtime/fan-out.ts` | Phiên nhận variant được liệt kê cho group của nó. Group không được liệt kê thì không nhận gì. |
 
-Khuyến nghị Phase 1: kiểm tra permission khi subscribe và chỉ publish payload đã qua service mask cơ bản. Phase 2: permission-aware fan-out theo subscriber.
+Kết quả theo từng group:
+
+- Row khớp sau khi ghi: `create` hoặc `update` kèm item đã mask.
+- Row từng khớp và không còn khớp: `delete` ảo, không kèm dữ liệu.
+- Row không khớp cả trước lẫn sau: không gì cả.
+
+Những tính chất thiết kế này giữ:
+
+- Fail-closed. Ticket không có group, group mà publisher không liệt kê, biến trong rule không giải được, thiếu ảnh của row hoặc tra cứu group thất bại đều kết thúc bằng việc không gửi.
+- `payload` của chính envelope luôn là `null`. Nội dung row chỉ tồn tại bên trong variant của một group.
+- Ảnh "before" chỉ dùng để quyết định tầm nhìn và không bao giờ được gửi.
+- Field mã hoá bị giữ lại khỏi mọi variant, kể cả variant của group admin.
+- Group admin-bypass là `*` dựng sẵn. Một row đã lưu không bao giờ nhận được nó.
+- Thay đổi permission làm permission version của site tăng. Group của version cũ không còn được nạp, và phiên đang giữ nó bị đóng với mã `4403` (`PERMISSIONS_CHANGED`) thay vì được phục vụ.
+
+Các biến trong rule phụ thuộc vào principal (`$CURRENT_USER`, `$CURRENT_ROLE`, `$IP`, `$HEADERS`) được giải khi lưu group. `$NOW` vẫn động và được đánh giá lúc publish.
 
 ### 6. Studio UI
 
@@ -251,7 +260,7 @@ Manual verification:
 
 - ~~Docker realtime adapter chưa có~~ — đã ship trong `realtime-audience-channels` (xem bên dưới).
 - ~~Publish và connect cần dùng chung shard resolver~~ — đã ship dưới dạng `resolveRoomName()` trong `apps/cms/src/realtime/shard-config.ts`.
-- Permission-aware per-subscriber payload masking nên được tách thành Phase 2 nếu cần ship nhanh Phase 1.
+- ~~Permission-aware per-subscriber payload masking~~ — đã ship (#353); xem mục 5.
 
 ## Audience plane (realtime cho frontend end-user)
 

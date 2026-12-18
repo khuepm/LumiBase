@@ -1,11 +1,11 @@
 ---
-version: 2
-lastUpdated: 2026-11-19T04:49:43.404Z
+version: 3
+lastUpdated: 2026-12-18T22:01:48.139Z
 sourceLang: en
-contentHash: abb915a4d020234e
-codeVerified: 2026-11-19T04:49:43.404Z
-codeVerifiedHash: abb915a4d020234e
-codeVerifiedClaims: 4
+contentHash: c69da31e60920044
+codeVerified: 2026-12-18T22:01:48.139Z
+codeVerifiedHash: c69da31e60920044
+codeVerifiedClaims: 6
 ---
 
 # Realtime / WebSocket
@@ -133,7 +133,7 @@ Server messages:
   "collection": "posts",
   "action": "update",
   "itemId": "item_123",
-  "payload": { "title": "Published" }
+  "payload": { "id": "item_123", "status": "published", "data": { "title": "Published" } }
 }
 ```
 
@@ -216,12 +216,31 @@ realtime.disconnect();
 
 ## Permissions
 
-The server must check permissions at two points:
+A subscriber only ever receives what the REST API would let the same user read. The server decides this at three points:
 
-1. On subscribe: the user needs `read` access to the collection.
-2. On publish: payloads must be masked according to field permissions before delivery.
+1. On ticket issuance: `POST /api/v1/realtime/ticket` signs into the ticket the collections the user can `read`, the user's **permission group** (a fingerprint of their read permissions: row rule and field list per collection) and the site's permission version.
+2. On subscribe: the hub accepts only a collection named in the ticket; anything else gets `SUBSCRIBE_FORBIDDEN`.
+3. On publish: the item write builds one payload per permission group. The row rule is evaluated against the item before and after the write, and the payload is reduced to the group's readable fields with the same masking the REST read uses.
 
-If a row-level rule means the user can no longer see an item after an update, the server should send a virtual `delete` event to that subscriber so the client removes the item from its local cache.
+What a subscriber receives for one write:
+
+| Could read the item before | Can read it after | Received |
+| --- | --- | --- |
+| no (or it did not exist) | yes | `create` with the masked item |
+| yes | yes | `update` with the masked item |
+| yes | no | `delete` with `payload: null` (the item left the subscriber's view) |
+| no | no | nothing, not even the item id |
+
+Rules that hold for every event:
+
+- `payload` is `{ id, status, data }`, and `data` holds only fields the subscriber may read. A `delete` never carries data.
+- Encrypted fields are never sent over realtime, whatever the field list says. Read them through the REST API.
+- Two subscribers of the same collection can receive different payloads, or one of them nothing, for the same write.
+- A subscribe `filter` is matched against the action the subscriber actually receives.
+
+When roles, policies or permissions change, the site's permission version moves. A session that still holds an older version is sent `{ "type": "error", "code": "PERMISSIONS_CHANGED" }` and closed with WebSocket code `4403` on the next event for a collection it subscribed to. Nothing is delivered under the old permissions. `RealtimeClient` reconnects with a new ticket on its own; a custom client should request a new ticket and refetch what it shows.
+
+Values a rule takes from the user (`$CURRENT_USER`, `$CURRENT_ROLE`, request headers, IP) are fixed when the ticket is issued and are refreshed when the client reconnects.
 
 ## Current limits
 
