@@ -6,6 +6,7 @@ import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq } from 'drizzle-orm';
 import { runFlow, type FlowGraph } from './flow-service';
 import { queueAccepts } from './queue-routing';
+import { queuedJobAllowed, type SiteWorkGate } from '../platform/tenant-state';
 import { isEnvironmentSite } from './environments/isolation';
 import { jobDbFor } from '../platform/database';
 
@@ -239,6 +240,8 @@ export async function processFlowEventJob(
 
 export interface FlowEventWorkerDeps {
   db: Database;
+  /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+  tenantGate?: SiteWorkGate;
   queue?: QueueProvider;
   keys?: KeyProvider;
   /** Same providers as the manual-run worker (`registerFlowRunsWorker`), B121. */
@@ -252,6 +255,7 @@ export function registerFlowEventWorker(deps: FlowEventWorkerDeps): void {
   if (!queue) return;
 
   queue.process<FlowEventJob>(FLOW_EVENTS_QUEUE, async (job) => {
+    if (!(await queuedJobAllowed(deps.tenantGate, FLOW_EVENTS_QUEUE, job.data.siteId, 'write'))) return;
     try {
       if (job.name === 'flow:event' || job.name === 'flow:scheduled') {
         await processFlowEventJob(await jobDbFor(deps.db, job.data.siteId), job.data, keys, { cache, processEnv: env });

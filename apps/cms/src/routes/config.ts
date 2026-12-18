@@ -58,6 +58,7 @@ configRouter.post('/import', async (c) => {
     cache: c.get('runtime')?.cache,
     formCapabilities: await formCapabilities(c),
     environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined),
+    env: c.env as unknown as Record<string, unknown>,
   });
 
   let body: unknown;

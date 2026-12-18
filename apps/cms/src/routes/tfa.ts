@@ -22,14 +22,17 @@ import {
   verifyStepUpPassword,
   verifyUserRecoveryCode,
   verifyUserTotpCode,
-  consumeMfaChallengeJti,
+  completeMfaChallenge,
+  takeMfaChallengeAttempt,
   TotpError,
 } from '../modules/mfa/totp-service';
 import { checkTotpVerifyRateLimit } from '../modules/mfa/rate-limit';
 import {
+  challengeAmr,
   signMfaChallengeToken,
   verifyMfaChallengeToken,
 } from '../services/auth/mfa-challenge';
+import { finishFederatedChallenge } from '../modules/social-auth/second-factor';
 import { emitAuthEvent } from '../services/auth/auth-events';
 import { revokeAllRefreshTokens, revokeOtherSessions } from '../services/auth/refresh-token';
 import { TOKEN_AUDIENCE } from '../services/auth/token-audience';
@@ -73,8 +76,9 @@ tfaAuthRouter.post('/verify-totp', async (c) => {
   }
 
   const cache = c.get('runtime').cache;
-  const consumed = await consumeMfaChallengeJti(cache, claims.jti);
-  if (!consumed) {
+  // One attempt of the challenge (#1250, item 10): a wrong code leaves it
+  // usable until its attempts run out; a right one spends it below.
+  if (!(await takeMfaChallengeAttempt(cache, claims.jti))) {
     return c.json({ errors: [{ code: 'INVALID_TOKEN', message: 'Invalid or expired challenge token.' }] }, 401);
   }
 
@@ -104,8 +108,9 @@ tfaAuthRouter.post('/verify-totp', async (c) => {
     }
   } catch (err) {
     if (err instanceof TotpError) {
-      // The challenge `jti` is already consumed above, so the client must start
-      // a new login either way. Say why, and point at the path that still works.
+      // The factor itself cannot be used (no TOTP enrolled, say): retrying
+      // with this challenge cannot succeed. Say why, and point at the path
+      // that still works.
       return c.json({ errors: [{ code: err.code, message: err.message }] }, 409);
     }
     throw err;
@@ -121,6 +126,10 @@ tfaAuthRouter.post('/verify-totp', async (c) => {
       ip,
     });
     return c.json({ errors: [{ code: 'INVALID_CODE', message: 'Invalid verification code.' }] }, 401);
+  }
+  // Exactly one right answer opens a session per challenge.
+  if (!(await completeMfaChallenge(cache, claims.jti))) {
+    return c.json({ errors: [{ code: 'INVALID_TOKEN', message: 'Invalid or expired challenge token.' }] }, 401);
   }
 
   const [user] = await db.select().from(users).where(eq(users.id, claims.userId)).limit(1);
@@ -150,19 +159,24 @@ tfaAuthRouter.post('/verify-totp', async (c) => {
     if (claims.loginAudience === TOKEN_AUDIENCE.frontend) {
       const loaded = await frontendPolicyFor(c, claims.siteId);
       if (!loaded.ok) return loaded.res;
-      allowed = frontendMfaEnabled(loaded.policy);
+      // A social sign-in challenges an enrolled TOTP whatever the site mode
+      // (`modules/social-auth/second-factor.ts`).
+      allowed = frontendMfaEnabled(loaded.policy) || claims.firstFactor === 'fed';
     }
     if (!allowed) {
       return c.json({ errors: [{ code: 'MFA_NOT_SUPPORTED', message: 'Two-factor authentication is not enabled for this login type.' }] }, 403);
     }
   }
 
+  const federated = await finishFederatedChallenge(c, claims, user);
+  if (federated) return federated;
+
   const response = await completePasswordLoginSession(c, {
     user,
     siteId: claims.siteId,
     audience: claims.loginAudience,
     tfaVerified: true,
-    amr: ['pwd', 'totp'],
+    amr: challengeAmr(claims, 'totp'),
     onAuthorized: async () => {
       await recordLoginSuccess(db, {
         userId: claims.userId,

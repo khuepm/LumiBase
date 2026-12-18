@@ -129,7 +129,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#906 backend template MCP tools — real 
   const itemCount = async () => (await db.select({ id: items.id }).from(items).where(eq(items.siteId, SITE))).length;
 
   const officialPlan = (extra: Record<string, unknown> = {}) => ({
-    template: { source: 'official', slug: 'wordpress-alike', version: '1.0.0' },
+    template: { source: 'official', slug: 'wordpress-alike', version: '1.0.1' },
     targetSiteId: SITE,
     ...extra,
   });
@@ -241,12 +241,12 @@ describe.skipIf(!hasDbIntegrationUrl)('#906 backend template MCP tools — real 
     expect({ collections: await collectionNames(), items: await itemCount() }).toEqual(before);
   });
 
-  it('BT06-AC03 — agent install: wordpress-alike 1.0.0, no seed → pending approval → approved → the exact plan installed, zero content rows', async () => {
+  it('BT06-AC03 — agent install: wordpress-alike 1.0.1, no seed → pending approval → approved → the exact plan installed, zero content rows', async () => {
     const listed = await call(ADMIN, 'listBackendTemplates', {});
     expect(listed.data.official.map((t: { slug: string }) => t.slug)).toContain('wordpress-alike');
 
     const { plan, parked } = await planAndPark(ADMIN);
-    expect(plan.binding).toMatchObject({ targetSiteId: SITE, slug: 'wordpress-alike', templateVersion: '1.0.0', seedPack: null });
+    expect(plan.binding).toMatchObject({ targetSiteId: SITE, slug: 'wordpress-alike', templateVersion: '1.0.1', seedPack: null });
     // Parked: nothing written yet, and the installation does not exist.
     expect(await collectionNames()).toEqual([]);
     expect((await call(ADMIN, 'getBackendTemplateInstallation', { installationId: plan.planId })).code).toBe('NOT_FOUND');
@@ -256,7 +256,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#906 backend template MCP tools — real 
 
     const installation = await call(ADMIN, 'getBackendTemplateInstallation', { installationId: plan.planId });
     expect(installation.data).toMatchObject({
-      planId: plan.planId, slug: 'wordpress-alike', templateVersion: '1.0.0', digest: plan.binding['digest'], seedPack: null,
+      planId: plan.planId, slug: 'wordpress-alike', templateVersion: '1.0.1', digest: plan.binding['digest'], seedPack: null,
       resources: { seedRecords: 0 },
     });
     expect(await collectionNames()).toEqual(['authors', 'categories', 'comments', 'pages', 'post_categories', 'post_tags', 'posts', 'tags']);
@@ -271,7 +271,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#906 backend template MCP tools — real 
       ['targetSiteId', (legacyId) => db.update(aiApprovals)
         .set({ arguments: sql`jsonb_set(${aiApprovals.arguments}, '{expect,targetSiteId}', '"site_elsewhere"')` })
         .where(eq(aiApprovals.id, legacyId))],
-      ['templateVersion', (_l, planId) => db.update(backendTemplatePlans).set({ templateVersion: '1.0.1' }).where(eq(backendTemplatePlans.id, planId))],
+      ['templateVersion', (_l, planId) => db.update(backendTemplatePlans).set({ templateVersion: '1.0.2' }).where(eq(backendTemplatePlans.id, planId))],
       ['digest', (_l, planId) => db.update(backendTemplatePlans).set({ digest: `sha256:${'f'.repeat(64)}` }).where(eq(backendTemplatePlans.id, planId))],
       ['seedPack', (_l, planId) => db.update(backendTemplatePlans).set({ seedPack: 'demo' }).where(eq(backendTemplatePlans.id, planId))],
       ['namespaceMap', (_l, planId) => db.update(backendTemplatePlans)
@@ -380,7 +380,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#906 backend template MCP tools — real 
   });
 
   it('BT06-AC06 — missing site: no destination → MISSING_INPUT with guidance; no default site, no plan', async () => {
-    const result = await call(ADMIN, 'planBackendTemplate', { template: { source: 'official', slug: 'wordpress-alike', version: '1.0.0' } });
+    const result = await call(ADMIN, 'planBackendTemplate', { template: { source: 'official', slug: 'wordpress-alike', version: '1.0.1' } });
     expect(result).toMatchObject({ status: 'denied', code: 'MISSING_INPUT', isError: true });
     expect(result.message).toMatch(/ask the user which site/i);
     expect(await db.select().from(backendTemplatePlans).where(eq(backendTemplatePlans.siteId, SITE))).toEqual([]);

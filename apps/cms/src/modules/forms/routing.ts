@@ -1,9 +1,10 @@
-import { and, asc, eq, isNull, lte, ne, or, type SQL } from 'drizzle-orm';
+import { and, asc, eq, isNull, lte, ne, notInArray, or, type SQL } from 'drizzle-orm';
 import { formSubmissions, type Database } from '@lumibase/database';
 import type { CacheProvider, QueueProvider } from '@lumibase/runtime';
 import { FORM_SUBMISSION_EVENT, formEventCollection } from '@lumibase/contracts/schemas';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { siteScopeWhere, type SiteScope } from '../../platform/site-scope';
+import { batchForOpenSites, type SiteWorkGate } from '../../platform/tenant-state';
 import type { EmailService } from '../../services/email/email-service';
 import { escapeHtml } from '../../services/email/render';
 import { environmentNotificationsAllowed, environmentOriginOf } from '../../services/environments/isolation';
@@ -34,6 +35,8 @@ export interface RoutingDeps {
   queue?: QueueProvider;
   cache?: CacheProvider;
   scope?: SiteScope;
+  /** The sweep leaves the submissions of a site that is not accepting writes (#1106). */
+  tenantGate?: SiteWorkGate;
   now?: () => Date;
 }
 
@@ -161,12 +164,19 @@ export async function routeSubmission(deps: RoutingDeps, siteId: string, id: str
 /** Minute backstop on both runtimes: rows the request did not finish, and due retries. */
 export async function sweepFormRouting(deps: RoutingDeps, opts: { limit?: number; budgetMs?: number } = {}): Promise<number> {
   const started = Date.now();
-  const due = await deps.db
+  // Routing mails staff and starts flows: work on the site's behalf. A site not
+  // accepting writes keeps its submissions due, and they are read past so they
+  // cannot fill the batch; they are routed on the first pass after it reopens.
+  const due = await batchForOpenSites(deps.tenantGate, 'write', (excluded) => deps.db
     .select({ id: formSubmissions.id, siteId: formSubmissions.siteId })
     .from(formSubmissions)
-    .where(and(dueWhere(deps.now?.() ?? new Date()), siteScopeWhere(formSubmissions.siteId, deps.scope)))
+    .where(and(
+      dueWhere(deps.now?.() ?? new Date()),
+      siteScopeWhere(formSubmissions.siteId, deps.scope),
+      excluded.length > 0 ? notInArray(formSubmissions.siteId, [...excluded]) : undefined,
+    ))
     .orderBy(asc(formSubmissions.routeAfter))
-    .limit(opts.limit ?? 100);
+    .limit(opts.limit ?? 100));
   let routed = 0;
   for (const row of due) {
     if (Date.now() - started > (opts.budgetMs ?? 25_000)) break;

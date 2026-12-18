@@ -8,3 +8,4 @@ export * from "./typegen";
 export * from "./realtime";
 export * from "./seo";
 export * from "./commerce";
+export * from "./auth";

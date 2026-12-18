@@ -80,6 +80,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'security', label: 'Security', to: '/settings/security' },
       { id: 'content-integrity', label: 'Content integrity', to: '/settings/content-integrity' },
       { id: 'social-login', label: 'Social login', to: '/settings/social-login' },
+      { id: 'captcha', label: 'Bot protection', to: '/settings/captcha' },
       { id: 'encryption', label: 'Encryption', to: '/settings/encryption' },
       { id: 'updates', label: 'Updates', to: '/settings/updates' },
       { id: 'release-flags', label: 'Release flags', to: '/settings/release-flags' },

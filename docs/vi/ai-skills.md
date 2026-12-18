@@ -1,14 +1,14 @@
 ---
-version: 8
-lastUpdated: 2026-11-29T02:51:05.206Z
+version: 9
+lastUpdated: 2026-12-18T16:00:56.451Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f2bca16b2177c95b
+sourceHash: 802834793dca1b86
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T02:51:05.206Z
-codeVerifiedHash: f2bca16b2177c95b
-codeVerifiedClaims: 6
+codeVerified: 2026-12-18T16:00:56.451Z
+codeVerifiedHash: 802834793dca1b86
+codeVerifiedClaims: 10
 ---
 
 # Tài liệu AI Skills phục vụ Phát triển LumiBase

@@ -146,11 +146,27 @@ export interface Bindings {
    */
   STUDIO_SESSION_TTL?: string;
   /**
-   * Session-token TTL for the `frontend` realm (subscribers). Accepts a
-   * compact duration (`30d`, `12h`) or a number of seconds. Defaults to
-   * `30d`. Invalid values fall back to the default.
+   * Access-token TTL for the `frontend` realm (subscribers). Accepts a
+   * compact duration (`15m`, `1h`) or a number of seconds, from `60` to
+   * `30d`. Defaults to `15m` (`30d` up to v2.5). The Node server refuses
+   * to start on an invalid value; Workers log it and use the default. The
+   * refresh token (`FRONTEND_REFRESH_TTL`) is what keeps a user signed in.
    */
   FRONTEND_SESSION_TTL?: string;
+  /**
+   * Frontend (subscriber) refresh grace window, whole seconds `0`..`60`
+   * (default `10`, `0` = off):
+   * a refresh token rotated less than this long ago, presented again by the
+   * same client, returns the same successor instead of revoking the session
+   * as reuse. Once per rotation.
+   */
+  FRONTEND_REFRESH_REUSE_GRACE_SECONDS?: string;
+  /**
+   * The same grace window for the staff (`studio`) realm, `0`..`60`, default
+   * `0` (off): staff refresh tokens keep strict reuse detection unless an
+   * operator opts in here. `FRONTEND_REFRESH_REUSE_GRACE_SECONDS` is the frontend one.
+   */
+  STUDIO_REFRESH_REUSE_GRACE_SECONDS?: string;
   /**
    * Refresh-token TTL for the `studio` realm — the "stay logged in"
    * horizon over which a short access token is silently renewed. Defaults
@@ -214,6 +230,15 @@ export interface Bindings {
    * → the plane answers 404 everywhere.
    */
   LUMIBASE_OPS_TOKEN?: string;
+  /**
+   * Instance-plane credential (#1108, ADR-013 §6): static bearer secret
+   * (≥ 32 chars) that may create an organization with its first site through
+   * `POST /api/v1/instance/organizations` — creation only. Unset or shorter
+   * → the plane answers 404 everywhere.
+   */
+  LUMIBASE_INSTANCE_TOKEN?: string;
+  /** Requests/min/IP on the instance plane (default 30; the limiter cannot be turned off). */
+  LUMIBASE_INSTANCE_RATE_LIMIT?: string;
   /** Delivery API shared-cache lifetime in seconds (`0` disables public caching). Default 60. */
   LUMIBASE_DELIVER_SMAXAGE?: string;
   /** Delivery API stale-while-revalidate window in seconds. Default 300. */
@@ -463,6 +488,12 @@ export interface AuthPrincipal {
   /** Flag to identify if this principal is a frontend end-user (authenticated via Custom JWT) */
   isFrontendUser?: boolean;
   /**
+   * The signed-in account is an anonymous (guest) account (`users.is_anonymous`),
+   * read from the row on every request. Sensitive actions are refused to it
+   * (`modules/anonymous-auth/guard.ts`).
+   */
+  isAnonymousAccount?: boolean;
+  /**
    * Present when the principal is an OAuth access token presented to the MCP
    * resource (#346): an external-issuer JWT whose `aud` includes the MCP
    * resource URI. `scopes` narrow — never widen — the RBAC capability set.
@@ -512,6 +543,12 @@ export interface Variables {
    */
   ip?: string;
   /**
+   * End-user client IP forwarded by an authenticated internal caller
+   * (#1250): set only by `withForwardedClientIp` (in-process registration or
+   * a valid signature). `extractClientIp` prefers it over every other signal.
+   */
+  forwardedClientIp?: string;
+  /**
    * Raw `User-Agent` header for the current request (admin-setup-wizard
    * task 11.2; Req 15.2). Populated by the `audit-context` middleware
    * alongside {@link Variables.ip} so audit entries can carry the UA
@@ -535,6 +572,20 @@ export interface Variables {
    * `entitlementsFor(c)` in `platform/request.ts`; unset until something asks.
    */
   entitlements?: Promise<import('@lumibase/contracts/platform').EntitlementSnapshot>;
+  /**
+   * Memoised tenant state of this request. Set lazily by `tenantStateFor(c)`
+   * in `platform/tenant-state.ts`; unset until something asks.
+   */
+  tenantState?: {
+    siteId: string | null;
+    state: Promise<import('@lumibase/contracts/platform').TenantState>;
+  };
+  /**
+   * Soft-limit warnings from count-dimension checks of this request
+   * (`platform/quota.ts`), sent by `withEntitlementWarnings`. Unset unless a
+   * resolver answered a check with a warning.
+   */
+  entitlementWarnings?: import('@lumibase/contracts/platform').EntitlementWarning[];
   /**
    * Internal response-type marker for observability/log enrichment.
    * Currently used by `adminPathGuard` (admin-setup-wizard Req 5.2) to

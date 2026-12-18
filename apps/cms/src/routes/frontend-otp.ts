@@ -27,6 +27,7 @@ import { Hono, type Context } from 'hono';
 import { eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import { users } from '@lumibase/database';
+import { markEmailVerified } from '../services/auth/email-verified';
 import {
   EmailOtpSendSchema,
   EmailOtpVerifySchema,
@@ -38,6 +39,7 @@ import {
 import type { AppEnv } from '../env';
 import { runDetached } from '../lib/detached';
 import { extractClientIp } from '../modules/login-guard/ip-extract';
+import { enforceCaptcha } from '../services/auth/captcha-guard';
 import { recordLoginSuccess } from '../modules/login-guard/hooks';
 import { normalizeEmail } from '../modules/login-guard/email-normalize';
 import {
@@ -50,7 +52,7 @@ import {
   type AuthRealm,
 } from '../services/auth/identity-pool';
 import { AuditLogger } from '../modules/audit/logger';
-import { consumeMfaChallengeJti } from '../modules/mfa/totp-service';
+import { completeMfaChallenge, takeMfaChallengeAttempt } from '../modules/mfa/totp-service';
 import { loadSecondFactors } from '../modules/mfa/tfa-state';
 import {
   checkEmailOtpSendIpRateLimit,
@@ -62,14 +64,17 @@ import { sendLoginCodeEmail, sendLoginLinkEmail } from '../modules/email/login-c
 import { detectNewDevice, scheduleNewDeviceNotice } from '../modules/security-history/new-device';
 import type { LoginAttemptDraft } from '../modules/anomaly/types';
 import { withResultParams } from '../modules/social-auth/redirect';
-import { verifyMfaChallengeToken, sha256Hex } from '../services/auth/mfa-challenge';
+import { challengeAmr, verifyMfaChallengeToken, sha256Hex, type MfaChallengeClaims } from '../services/auth/mfa-challenge';
+import { finishFederatedChallenge } from '../modules/social-auth/second-factor';
 import { completePasswordLoginSession } from '../services/auth/login-session';
 import { emitAuthEvent } from '../services/auth/auth-events';
 import { TOKEN_AUDIENCE } from '../services/auth/token-audience';
 import { resolveTokenRealm } from '../services/auth/token-realm';
 import { accountReach } from '../services/auth/account-reach';
 import { systemDbFor } from '../middleware/db';
+import { countSitePasskeys } from '../modules/mfa/passkey-service';
 import {
+  frontendMethods,
   frontendPolicyFor,
   isFrontendOriginUrl,
   offersEmailOtp,
@@ -144,6 +149,28 @@ function requested(c: Ctx) {
 
 // ── Second factor ─────────────────────────────────────────────────────────
 
+/**
+ * Whether the emailed code may answer this challenge: only for an account with
+ * nothing enrolled — the same rule that decides whether `email_otp` is in the
+ * challenge's `methods`. Checked by both endpoints, because the token itself
+ * does not say which methods were offered. An enrolled TOTP or passkey is never
+ * replaced by a code sent to the mailbox; after a social sign-in the provider
+ * has usually proved that very mailbox, so any enrolled factor counts (as in
+ * `decideFederatedSignIn`); after a password, the factors the frontend
+ * challenge can offer count (as in `frontendMethods`).
+ */
+async function emailOtpAnswers(
+  c: Ctx,
+  policy: FrontendMfaPolicy,
+  claims: Pick<MfaChallengeClaims, 'userId' | 'firstFactor'>,
+): Promise<boolean> {
+  const db = c.get('db');
+  const factors = await loadSecondFactors(db, claims.userId);
+  if (claims.firstFactor === 'fed') return !factors.totp && factors.passkeys === 0;
+  const sitePasskeys = policy.passkeys ? await countSitePasskeys(db, claims.userId, c.get('siteId')) : 0;
+  return frontendMethods({ policy, totp: factors.totp, sitePasskeys }).includes('email_otp');
+}
+
 frontendOtpAuthRouter.post('/email-otp/send', async (c) => {
   const jwtSecret = jwtSecretOf(c);
   if (!jwtSecret) return notConfigured(c);
@@ -158,6 +185,7 @@ frontendOtpAuthRouter.post('/email-otp/send', async (c) => {
   const loaded = await frontendPolicyFor(c, siteId);
   if (!loaded.ok) return loaded.res;
   if (!offersEmailOtp(loaded.policy)) return c.json(MFA_NOT_SUPPORTED, 403);
+  if (!(await emailOtpAnswers(c, loaded.policy, claims))) return c.json(MFA_NOT_SUPPORTED, 403);
 
   const ip = extractClientIp(c);
   const rate = await checkEmailOtpSendRateLimit(c.get('runtime').rateLimiter, ip, `mfa:${claims.userId}`);
@@ -189,10 +217,10 @@ frontendOtpAuthRouter.post('/verify-email-otp', async (c) => {
   const claims = await verifyMfaChallengeToken(parsed.data.challengeToken, jwtSecret);
   if (!claims || claims.siteId !== siteId) return c.json(INVALID_TOKEN, 401);
 
-  // One password leg, one second factor: the challenge is spent here whether
-  // or not the code is right, exactly like `/auth/verify-totp`.
+  // One attempt of the challenge (#1250, item 10), exactly like
+  // `/auth/verify-totp`: a wrong code does not spend it, a right one does.
   const cache = c.get('runtime').cache;
-  if (!(await consumeMfaChallengeJti(cache, claims.jti))) return c.json(INVALID_TOKEN, 401);
+  if (!(await takeMfaChallengeAttempt(cache, claims.jti))) return c.json(INVALID_TOKEN, 401);
 
   const ip = extractClientIp(c);
   const rate = await checkEmailOtpVerifyRateLimit(c.get('runtime').rateLimiter, ip, claims.userId);
@@ -202,6 +230,8 @@ frontendOtpAuthRouter.post('/verify-email-otp', async (c) => {
   const loaded = await frontendPolicyFor(c, siteId);
   if (!loaded.ok) return loaded.res;
   if (!offersEmailOtp(loaded.policy)) return c.json(MFA_NOT_SUPPORTED, 403);
+  // A factor enrolled after the code was sent still wins.
+  if (!(await emailOtpAnswers(c, loaded.policy, claims))) return c.json(MFA_NOT_SUPPORTED, 403);
 
   const db = c.get('db');
   const audit = new AuditLogger({ db, siteId });
@@ -217,12 +247,16 @@ frontendOtpAuthRouter.post('/verify-email-otp', async (c) => {
     emitAuthEvent(c, { type: 'user.login_failed', userId: claims.userId, reason: 'invalid_credentials' });
     return c.json(INVALID_CODE, 401);
   }
+  if (!(await completeMfaChallenge(cache, claims.jti))) return c.json(INVALID_TOKEN, 401);
 
   const [user] = await db.select().from(users).where(eq(users.id, claims.userId)).limit(1);
   if (user && !tokenPoolMatches(claims.poolId, user)) return c.json(INVALID_TOKEN, 401);
   if (!user || user.status !== 'active') {
     return c.json({ errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] }, 403);
   }
+
+  const federated = await finishFederatedChallenge(c, claims, user);
+  if (federated) return federated;
 
   const userAgent = c.req.header('user-agent') ?? null;
   const attempt: LoginAttemptDraft = {};
@@ -232,8 +266,10 @@ frontendOtpAuthRouter.post('/verify-email-otp', async (c) => {
     siteId,
     audience: TOKEN_AUDIENCE.frontend,
     tfaVerified: true,
-    amr: ['pwd', 'otp'],
+    amr: challengeAmr(claims, 'otp'),
     onAuthorized: async () => {
+      // The emailed second-factor code came to the mailbox (#1250, item 4).
+      await markEmailVerified(db, user.id, user.email);
       await recordLoginSuccess(db, {
         userId: user.id,
         email: user.email.toLowerCase(),
@@ -356,6 +392,8 @@ async function passwordlessSession(
     tokenRoles: roles,
     amr: [kind === 'email_otp' ? 'email_otp' : 'email_link'],
     onAuthorized: async () => {
+      // The code or link came to the mailbox (#1250, item 4).
+      await markEmailVerified(db, user.id, user.email);
       await recordLoginSuccess(db, {
         userId: user.id,
         email: user.email.toLowerCase(),
@@ -393,6 +431,7 @@ async function passwordlessRequestTarget(
   c: Ctx,
   email: string,
   poolId: string,
+  captchaAction: 'otp_request' | 'magic_link',
 ): Promise<{ ok: true; user: UserRow | null } | { ok: false; res: Response }> {
   const ip = extractClientIp(c);
   const siteId = c.get('siteId');
@@ -401,6 +440,10 @@ async function passwordlessRequestTarget(
   // per-address one: answer like every other request, and send nothing.
   const ipRate = await checkEmailOtpSendIpRateLimit(limiter, ip);
   if (!ipRate.allowed) return { ok: false, res: rateLimited(c, ipRate.retryAfterSeconds) };
+  // Bot protection (#1261), when the site turned it on: after the cheap
+  // per-IP budget, before anything reads the address or the account.
+  const captcha = await enforceCaptcha(c, captchaAction);
+  if (!captcha.ok) return { ok: false, res: captcha.res };
   const addressKey = (await sha256Hex(`${siteId}:${normalizeEmail(email)}`)).slice(0, 32);
   const addressRate = await checkEmailOtpSendSubjectRateLimit(limiter, `login:${addressKey}`);
   if (!addressRate.allowed) return { ok: true, user: null };
@@ -419,7 +462,7 @@ frontendOtpAuthRouter.post('/otp/request', async (c) => {
   if (!parsed.ok) return parsed.res;
 
   const poolId = await requestPool(c, parsed.data.realm);
-  const target = await passwordlessRequestTarget(c, parsed.data.email, poolId);
+  const target = await passwordlessRequestTarget(c, parsed.data.email, poolId, 'otp_request');
   if (!target.ok) return target.res;
   if (target.user) {
     const siteId = c.get('siteId');
@@ -483,7 +526,7 @@ frontendOtpAuthRouter.post('/magic-link/request', async (c) => {
   }
 
   const poolId = await requestPool(c, parsed.data.realm);
-  const target = await passwordlessRequestTarget(c, parsed.data.email, poolId);
+  const target = await passwordlessRequestTarget(c, parsed.data.email, poolId, 'magic_link');
   if (!target.ok) return target.res;
   if (target.user) {
     const siteId = c.get('siteId');

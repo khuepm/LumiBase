@@ -10,6 +10,82 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **Identity service (`@lumibase/cms/identity`)**, a versioned facade (`IDENTITY_SERVICE_VERSION = 1`) for code
+  that wraps the CMS: create, read, update and detach a site's identity pool; provision end users of that pool
+  with or without a password, disable, enable, sign out everywhere, delete (soft) and hard-delete them; look them up by id or email.
+  Every call is confined to the request's site and reuses core's existing checks, sessions, audit entries and auth
+  events — no new auth behaviour. Nothing changes for a stock build. See
+  `docs/en/architecture/platform-extension-points.md` → Identity service (#1241).
+- **Trusted client-IP forwarding** for a login page or identity gateway in front of the end-user auth API: in
+  process with `forwardClientIp(request, ip)` (`@lumibase/cms/identity`), or remotely with `X-LumiBase-Client-IP`
+  signed by `X-LumiBase-Client-IP-Signature` (HMAC-SHA256 with the new optional `LUMIBASE_CLIENT_IP_FORWARDING_SECRET`,
+  bound to method and path, 60 s). Every per-IP brake then keys on the end user, so one visitor behind the gateway
+  cannot block the others. From any other caller the headers are ignored (#1250).
+- **Identity service v2** (`IDENTITY_SERVICE_VERSION = 2`): `users.setInitialPassword(userId, { password, origin:
+  'migration' })` gives an account its first password by compare-and-set and never overwrites one
+  (`PASSWORD_ALREADY_SET`); `users.provision` is idempotent on `externalId` (`EXTERNAL_ID_TAKEN` for a conflicting
+  email); the account view carries `externalId` (#1250).
+- **Identity service v3** (`IDENTITY_SERVICE_VERSION = 3`, #1250): a suspension records its source
+  (`suspendedBy`: `admin`, `directory_sync`, `anomaly`) and only that source lifts it — `users.enable(userId,
+  { source })` now requires the source, another one is `SUSPENSION_SOURCE_MISMATCH`, and the admin route
+  `PATCH /api/v1/users/:id` lifts only an `admin` suspension; `users.changeRole(userId, roleId)` changes the role of an
+  account on the site to one without Studio access or admin bypass (audited, its access tokens end); the account view carries `emailVerified` and
+  `emailVerifiedAt`. Migration `0081_account_state_signals` adds `suspended_by` (existing suspensions become `admin`)
+  and `email_verified_at` (recorded by the verification link, an accepted invite, a completed reset, an emailed code or
+  link, a Member Portal sign-in link, and a provider-verified social login; cleared by a trigger when the address
+  changes); a second trigger keeps `suspended_by` NULL on accounts that are not suspended. The `updateUser` AI skill
+  follows the admin route's suspension rules and reaches only members of its site. SCIM deactivation suspends as
+  `directory_sync`, and SCIM `active: true` lifts only that source's suspension (any other stays; the resource reads
+  `active: false` and the refusal is audited). The admin status write compare-and-sets on the status and source it read.
+- **Impersonation guard**: an access token with an RFC 8693 `act` claim is refused the owner-only self-service routes
+  (password, second factors, linked identities, sessions, consents, account deletion including leaving the Member
+  Portal, data export) and minting or rotating an API key, with `403 IMPERSONATION_FORBIDDEN` (#1250). Auth hooks
+  cannot add `act` or `may_act` (now in `RESERVED_TOKEN_CLAIMS`): impersonation tokens come from a trusted external
+  issuer.
+- **Feature gate seam and feature discovery endpoint (#1107).** A deployment that adds modules on top of the CMS can register `features` with `registerPlatformSeams()` to say which of them exist for a site. `GET /api/v1/system/features` (any authenticated principal of the site) returns the list; Studio gains two optional slots (`nav.sidebar`, `nav.more`, in `apps/studio/src/lib/feature-slots.tsx`) that render registered UI only for a listed feature. Nothing built in depends on the gate, and a source-level test keeps it that way. With nothing registered the list is empty, Studio makes no extra request and renders exactly as before; a gate that fails is read as "not enabled". See [Platform extension points](docs/en/architecture/platform-extension-points.md#feature-gate). No migration.
+- **Tenant state guard seam (#1106).** A deployment entry can register `tenantState` with `registerPlatformSeams()` to put a site into `read_only` or `suspended` mode without deleting it. `read_only` serves safe methods and public delivery and answers every other request `403 TENANT_READ_ONLY` (sign-in, `/api/v1/me` and data export keep working). `suspended` answers the authenticated API `403 TENANT_SUSPENDED` (except sign-in and data export) and public delivery `404 TENANT_NOT_FOUND`, identical to an unknown site. Queue consumers and scheduled sweeps check the state before working for a site, on Docker and Workers, including the 2.5.0 members, ActivityPub and Content Environments ticks; WebFinger and ActivityPub are gated like other public surfaces (the inbox as a write). With nothing registered every site is `active`, nothing is looked up and no response changes; a guard that fails is treated as `active`. See [Platform extension points](docs/en/architecture/platform-extension-points.md#tenant-state-guard). No migration.
+- **Entitlement checks for count dimensions (#1113).** With an entitlement resolver registered, the CMS asks it before creating a site (`sites`), adding an organization member (`seats`), adding a hostname (`hostnames`), accepting an upload (`storage.bytes`, TUS creation and presigned registration) and starting an agent run (`agent.runs`), passing what the organization holds as `current`. The count and the write run under one per-organization, per-dimension advisory lock, so two concurrent creations at `limit - 1` cannot both succeed. A refusal is `403 LIMIT_EXCEEDED` with `dimension`, `limit`, `current` and the resolver's optional `upgradeUrl`, the same on REST and on MCP tool results (GraphQL has no entry point for these); a resolver warning is relayed in `X-Lumi-Entitlement-Warning`. With nothing registered nothing is counted, locked or asked. See [Platform extension points](docs/en/architecture/platform-extension-points.md#count-dimensions). No migration.
+- **Instance-plane provisioning of an organization with its first site (#1108).** `POST /api/v1/instance/organizations` creates (or links) the owner account, the organization, the `owner` membership, the first site with its roles and an optional free subdomain in one transaction on the system connection. It is gated by the new static credential `LUMIBASE_INSTANCE_TOKEN` (≥ 32 chars, compared in constant time): unset, the whole `/api/v1/instance` prefix answers `404`. A per-IP rate limit (`LUMIBASE_INSTANCE_RATE_LIMIT`, default 30/min, no off switch, fails closed) runs before the credential check and before any database statement. `Idempotency-Key` is required: a replay returns the stored result, the same key with another payload is `422 IDEMPOTENCY_KEY_REUSED`, and of concurrent requests for one slug exactly one commits. `organization.slug` is optional: without it the slug is derived from the name (suffixed when taken); a caller-chosen slug is used exactly and may not be a reserved name (`RESERVED_ORGANIZATION_SLUGS`). The credential is creation-only — no read, update or delete exists on the plane — and each provisioning writes an `instance_organization_provisioned` audit row in the same transaction, carrying `organizationId` and a non-secret fingerprint of the credential. ADR-013 §6 is amended accordingly (en+vi). Migration `0058_instance_provisionings` adds the receipt table `lumibase_instance_provisionings` (additive, no backfill; RLS forced with no policy — re-apply `rls-policies.sql` after migrating). See [ADR-013](docs/en/architecture/decisions/adr-013-organization-plane.md) and the [API spec](docs/en/api/hono-api-spec.md).
+
+- **SDK auth client (`createAuthClient`, #1248)**: end-user authentication with a managed session in `@lumibase/sdk`. Sign-up, sign-in by password, email code, magic link, social (PKCE + `state` check) and passkey under `auth.signIn.*`; the second factor (`auth.mfa.verifyTotp`, `verifyRecoveryCode`, `verifyPasskey`, `sendEmailCode`/`verifyEmailCode`); enrolling and removing TOTP and passkeys; password change, forgot and reset; email verification; `signOut({ scope })` and `onAuthStateChange`. Sessions go through a pluggable storage (`localStorage`, memory, cookies, or your own), refresh ahead of expiry and once on a 401 with one refresh at a time per client and across tabs (Web Locks, then a storage re-read, so a rotated refresh token is never presented twice), sync across tabs over `BroadcastChannel` with a `storage`-event fallback (in a browser only: off on servers, where Node/Bun/Deno share one channel per process), and judge expiry on the server's clock. `auth.fetch` plugs into `createLumiClient`. New `verifyAccessToken(token, { issuer, audience, jwksUrl })` checks session tokens on your server with WebCrypto against the CMS's JWKS (keys cached by `kid`, rate-limited refetch, `none`/`HS*` refused, bounded skew). Thin React hooks (`@lumibase/sdk/react`) and Next.js middleware / server helpers (`@lumibase/sdk/next`, incl. `safeNextPath` for the post-sign-in redirect) are separate subpath exports; React and Next.js are optional peers. `legacyRest().auth.me()` is typed from `CurrentUser`; its `logtoId` field is kept as deprecated because the server still sends it. See `docs/en/sdk/auth.md`.
+- **SDK hosted login and auth components (`@lumibase/sdk/oidc`, #1248)**: `createOidcClient({ issuer, clientId, redirectUri })` signs end users in through any OpenID Connect provider's hosted login page with the authorization code flow and PKCE S256 only (no implicit or hybrid flow). Discovery with an exact issuer match and `https` endpoints, single-use `state` and `nonce` (10 min), the RFC 9207 `iss` check, and the ID token verified through `verifyAccessToken`'s JWKS cache (asymmetric algorithms only, `aud`, `azp`, `exp`, `nonce`, `at_hash`). Refresh has the same safety as `createAuthClient` (single-flight, cross-tab lock and storage re-read, revoke-after-sign-out, backoff; cross-tab sync in a browser only); `signOut()` revokes the refresh token and uses RP-initiated logout when the provider offers it. Storage, crypto and the redirect are pluggable, so it runs in a browser, a Next.js client component and React Native / Expo (`openUrl` returning the auth session's URL). `@lumibase/sdk/react` adds `OidcProvider`, `useOidc`, `OidcCallback` and the prebuilt `<SignIn/>`, `<SignUp/>`, `<UserButton/>`, `<OrganizationSwitcher/>`: hosted login by default, embedded forms over `createAuthClient` with `mode="embedded"`, unstyled with an optional CSS-variables theme (`authThemeCss`), labelled and keyboard-operable, checked with axe-core; the organization switcher reads common org claims and renders nothing or plain text when there is nothing to choose. Also fixed in the unreleased auth client: the auto-refresh timer could fire just before the refresh margin and then never re-arm, and it now re-arms after any run that had nothing to refresh (a wall-clock step). Hardened before release: plain `http` endpoints are allowed only to a real loopback host (`http://localhost.evil.example` was accepted), `signOut()` drops the local session first, revokes the latest refresh token across tabs and gives up on revocation after 5 s, and `<OidcCallback/>` navigates by default only to a `returnTo` on the app's own origin. See `docs/en/sdk/oidc.md`.
+- **Bot protection (captcha) for end-user auth.** A site can require a Cloudflare Turnstile token
+  (`captchaToken` in the body) on `POST /auth/register`, `/auth/login`, `/auth/forgot-password`,
+  `/auth/otp/request`, `/auth/magic-link/request` and `/auth/resend-verification`: site setting
+  `auth.captcha`, Studio
+  **Settings → Bot protection**. The token is checked before any account is read, so answers stay the
+  same for known and unknown addresses. The secret is referenced by variable name only
+  (`LUMIBASE_CAPTCHA_SECRET[_NAME]`), and a named secret is usable only by the sites listed in
+  `LUMIBASE_CAPTCHA_SECRET_<NAME>_SITES` (the unnamed one by every site unless
+  `LUMIBASE_CAPTCHA_SECRET_SITES` narrows it). Each token is single use, and its action and hostname
+  are checked.
+  A provider outage follows the site's failure policy: `fail_open_with_stricter_limits` (default, a
+  tighter per-IP limit) or `fail_closed` (`503 CAPTCHA_UNAVAILABLE`). `GET /auth/password-policy`
+  returns the site key and actions as `data.captcha`, and the SDK takes `captchaToken`. Verification
+  goes through the new `CaptchaVerifier` on the runtime (`c.get('runtime').captcha`) on Workers and
+  Docker. Staff sign-in (Studio, desktop and mobile apps) is not challenged. See
+  `docs/en/security/captcha.md` (#1261).
+- **Generic OIDC / OAuth 2.0 social providers, configured without code.** A site admin adds any provider
+  with `PUT /api/v1/admin/social-providers/{id}`: issuer + discovery URL or explicit endpoints, scopes,
+  claim mapping (dot paths), PKCE (on by default), token auth method, and a client secret that is sealed
+  or referenced as `env:LUMIBASE_OAUTH_<NAME>` (bound to the sites listed in `LUMIBASE_OAUTH_<NAME>_SITES`,
+  or `*`). Presets for Microsoft, Facebook, LINE and Zalo
+  (`GET /api/v1/admin/social-providers/presets`). ID tokens are checked for signature, `iss`, `aud`, `azp`,
+  `exp`/`iat` (required), `nonce` and an allowed algorithm (never `none`); endpoints are SSRF-guarded and
+  responses capped at 1 MiB. Identities are keyed per site and provider, so a generic provider can never
+  assert a built-in's or another site's identity. A provider address is verified only on the provider's
+  `email_verified` claim or the admin's explicit `trustEmail` (off by default), and a generic provider
+  never links into an existing account automatically (sign in, then link); `emailOptional` providers
+  create accounts without an address. Google, Apple and GitHub are
+  unchanged. See `docs/en/security/social-login.md`.
+- **Anonymous (guest) accounts** for the frontend realm, opt-in per site (`auth.anonymous`):
+  `POST /api/v1/auth/anonymous` (rate-limited per IP, CAPTCHA token handed to the `beforeSignUp` hook)
+  creates a short-lived account with a stable id; `/api/v1/me/anonymous/upgrade/email` (+ `/verify`)
+  or linking a social provider upgrades the same account in place. Upgrading into an address another
+  account owns is refused without revealing it; guests cannot change credentials, enrol second factors,
+  create API keys or export data; expired guests are removed by an hourly job. SDK: `signInAnonymously`,
+  `anonymousStatus`, `startAnonymousUpgrade`, `verifyAnonymousUpgrade`. See
+  `docs/en/security/anonymous-accounts.md`. Migration `0084_generic_oidc_anonymous` (additive).
 - **Forms (#870).** A site can define public forms with the collection field types, validation rules and data
   classification it already knows. `/api/v1/forms` manages them, every consent text is kept as a version, and a
   form travels with Config-as-Code (`forms`, matched by key; notification recipients stay on the instance). A
@@ -52,6 +128,16 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   Evidence for ADR-016 R06 only — MongoDB is not a production datastore.
 
 ### Changed
+- **Sign-in answers for end users of a site's own identity pool** (#1250): a locked account is answered exactly like a
+  wrong password (`401 INVALID_CREDENTIALS`, same work and body) instead of `423 ACCOUNT_LOCKED`; staff and default-pool
+  accounts are unchanged. A wrong second factor (TOTP, recovery code, email code, passkey) no longer spends the MFA
+  challenge: each challenge allows 5 attempts, and a right answer spends it. A password-only access token, and its
+  renewals, carry `amr: ["pwd"]`.
+- **Sign-in and session lifetime** (#1250): a registered account that has not verified its email yet gets
+  `403 ACCOUNT_NOT_VERIFIED` after the right password (a suspended one keeps `ACCOUNT_DISABLED`). An access token is
+  never valid past its session: its lifetime is capped at the expiry of the refresh token it is minted with.
+- **Frontend access tokens now live 15 minutes (was 30 days).** The default `FRONTEND_SESSION_TTL` for the `frontend` (end-user) realm is `15m`, so a service that verifies tokens locally from `/.well-known/jwks.json` sees a sign-out or a revoked session within 15 minutes instead of up to 30 days. Users are not signed out more often: the refresh token (`FRONTEND_REFRESH_TTL`, still `90d`) renews the access token silently, which the SDK and Studio already do on a `401`. The Studio (`studio`) realm is unchanged (`12h`). `FRONTEND_SESSION_TTL` is now validated: `60` seconds to `30d`; the Node server refuses to start on any other value (`Invalid session configuration`), Workers log it and use `15m`. **Operators who need the old behaviour set `FRONTEND_SESSION_TTL=30d`.** An identity pool's `accessTtlSeconds` still only shortens the lifetime, so a pool value above `900` has no effect under the new default. Upgrade notes: access tokens issued before the upgrade keep their own `exp` and stay valid until it passes (no forced sign-out); during the 30 days after the upgrade, a signing-key rotation must wait that long or accept that those older tokens are rejected and renewed. See [User management §3 (token audiences) and §4d](docs/en/security/user-management.md).
+- **Refresh grace window (frontend realm).** `POST /auth/refresh` no longer revokes a subscriber session when the same client presents a refresh token it rotated a few seconds ago (two tabs without Web Locks, two serverless Next.js instances): within `FRONTEND_REFRESH_REUSE_GRACE_SECONDS` (default `10`, `0` = off, at most `60`) it answers with the same successor refresh token and an access token for the same session, once per rotation. It applies only when the token was retired by a rotation, its successor is in the same family and still unused, and the request carries the same `User-Agent`; outside those conditions reuse detection revokes the family exactly as before, a sign-out in progress wins (the successor row is locked first), and the window is measured with the database clock. Every grace answer writes an audit row `refresh_grace_used` and publishes the new auth event `session.refresh_grace` (user and session ids, realm, rotation age, keyed per-site User-Agent hash; no token, IP or raw User-Agent) to flows and the change feed. The staff (`studio`) realm keeps strict reuse detection unless `STUDIO_REFRESH_REUSE_GRACE_SECONDS` (`0`–`60`, default `0`) opts in. The successor's secret is derived with HMAC-SHA256 under a purpose subkey of `JWT_SECRET`, so it is never stored. Migration `0083_refresh_grace` (additive, nullable `grace_used_at` on `lumibase_refresh_tokens`; the previous version ignores it, so a rolling upgrade is safe).
 - **CMS: Hono 5.** `apps/cms` moves from `hono` 4.13 to `^5.0.1`. No API or response changes. `c.req.json()`
   now returns `unknown`, so the four handlers that read fields from an unparsed body
   (`POST /api-keys`, `POST /auth/verify-email`, `PUT /collections/:name/fields/:field`, `POST /collections/diff`)
@@ -61,7 +147,18 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   as a 500 instead of escaping `app.fetch()`. The starters and examples stay on `hono ^4`.
 - **Release:** a tag release now applies the database migrations to production before it deploys the CMS Worker. The new job `migrate-production-database` runs the published image's migrator over SSH through `scripts/release/production-migrate.sh`, which dumps the database before applying anything. The Worker deploy waits for that job and does not run if it fails. Set-up: `docs/en/deployment/cloudflare.md`, section Production database migrations.
 
+### Removed
+- **`POST /api/v1/users/:id/impersonate`** and the SDK's `users.impersonate`: a mock that returned a token nothing
+  accepted (#1250).
+### Security
+- **Social sign-in requires an enrolled second factor.** `POST /auth/social/exchange` issued a full session (`amr: ["fed"]`) to an account that had a TOTP or passkey, and automatically linked a new provider identity to an existing account on a provider-verified email, so the second factor was not asked for. It now answers such an account (and every account on a site whose `auth.frontendMfa.mode` is `required`) with the password sign-in's `mfa_required` challenge — same body, token, 5-minute TTL, single use and verify endpoints — and the session opened after the factor has `amr: ["fed", <factor>]`. An automatic link is written only after the factor is verified. Linking a provider from the account (`POST /me/identities/{provider}/link`) takes a fresh `code` / `recoveryCode` / passkey proof when a factor is enrolled (`401 SECOND_FACTOR_REQUIRED` otherwise; passkey ceremony at `POST /me/identities/passkey-options`), and `complete` refuses a flow started without one (`403 STEP_UP_REQUIRED`). Accounts without a factor are unaffected. Clients that call `exchange` must handle the challenge as after a password; `@lumibase/sdk` adds `startSocialSignIn` / `exchangeSocialCode` returning the same `LoginResult` as `login`. See `docs/en/security/social-login.md` §2a.
+- **The emailed code no longer stands in for an enrolled TOTP or passkey.** `POST /auth/email-otp/send` and `/auth/verify-email-otp` accepted any frontend challenge on a site that offers the emailed code, so a challenge whose `methods` were `["totp"]` could be finished with a code sent to the account's mailbox — after a social sign-in, often the mailbox the provider had just proved. Both endpoints now answer `403 MFA_NOT_SUPPORTED` unless `email_otp` is a method the challenge could offer (nothing enrolled; after a social sign-in, any passkey counts).
+
 ### Fixed
+- **Backend templates and relation fields in Studio.** A template installed under a prefix or a name map now points its relation pickers and relation displays (`options.collection`, `displayOptions.collection`) at the renamed collections; before, a prefixed install offered the items of the unprefixed collection. The many-to-one picker shows the name of a saved value at once, including a value that is not on the first page of options; it showed the first characters of the id until it was opened. Item forms and list headers show a field's label when it has one. In a collection that has its own `status` field, the list names the system column `publication`, so the two are told apart. Install a template again to get the corrected picker targets: installed backends are not changed.
+- **Official backend template `wordpress-alike` 1.0.1** replaces 1.0.0 in the bundle. Its relation fields use the `relation-m2o` picker and the `relation` display; 1.0.0 declared `select-dropdown-m2o`, an interface Studio does not have, so those fields were a text box holding an id. Collections, fields, relations and the demo pack are otherwise the same. Requests that name `version: "1.0.0"` of the official template now answer not found: use `1.0.1`. A backend installed from 1.0.0 is not changed; set the interface of its relation fields in Data model, or install 1.0.1 under a prefix.
+- **SCIM writes are audited again.** Each successful SCIM write was logged with `user_id = 'scim'`, which fails the
+  foreign key to accounts, so no SCIM write was ever recorded. The actor is now in the payload (#1250).
 - **Retrieval eval runner**: with a real embedder, every query embedding was refused by the site quota (the runner has no quota accounting), so vector and hybrid strategies silently measured the lexical fallback. The runner now uses the resolved query embedder and stops on an unembedded semantic query. First real E7 tuning run recorded in ADR-016 R06.
 - **Astro starter: `css-what` raised to `^8.1.0`.** `astro` reaches `css-what@7` through `svgo`, which three
   moderate advisories cover ([GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4),
@@ -75,14 +172,23 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 - **Site domains stopped resolving after a day.** The host → site cache entry of a custom domain or free
   subdomain expired after 24 hours and nothing rewrote it, so the domain stopped routing to its site. The
-  entry no longer expires (it is deleted with the domain). If it is missing from the cache, a site on the
-  default database is found again in `lumibase_site_domains`, within a per-IP lookup budget; unknown hosts
-  are cached as unknown for a minute. A site on its own database relies on the cache entry; rewrite a lost
-  one with `POST /api/v1/domains/:id/verify`.
+  entry no longer expires (it is deleted with the domain). If it is missing from the cache, the domain is
+  found again in `lumibase_site_domains` on the default database, within a per-IP lookup budget; unknown
+  hosts are cached as unknown for a minute. A refill that read the database before a domain was deleted or
+  moved to another site is taken back instead of restoring the old mapping (per-host generation counter).
 
 - **A site could claim a platform host as its free subdomain.** Labels such as `api`, `studio`, `docs`
   and `www` (`RESERVED_SUBDOMAIN_LABELS`) and the hosts of `LUMIBASE_PUBLIC_URL` / `LUMIBASE_STUDIO_URL`
   are now refused when a domain is created, and host routing ignores them even if an older row exists.
+
+### Changed (database routing)
+- **`lumibase_site_domains` is control plane.** With a database resolver registered (#1110), the domains
+  routes now read and write site domains on the default database, where the hostname lookup reads them.
+  A deployment that already routes sites must copy those sites' `lumibase_site_domains` rows to the
+  default database: `pnpm -F @lumibase/database copy:site-domains` (dry run by default, `--apply` to
+  write; see `docs/en/architecture/platform-extension-points.md`, "Moving site domains to the default
+  database"). Hosted auth pages accept `?site=` only on a shared host (`LUMIBASE_PUBLIC_URL`,
+  `api.<free suffix>`, the other platform hosts, `localhost`).
 
 ## [2.5.0] - 2026-12-13
 

@@ -146,6 +146,17 @@ describe.skipIf(!hasDbIntegrationUrl)('form routing — DB integration', () => {
     expect((await row(id)).dispatchedAt).not.toBeNull();
   });
 
+  it('leaves the submissions of a site that is not accepting writes, and routes them once it is', async () => {
+    await make();
+    const id = await store();
+    const allows = vi.fn(async (siteId: string) => siteId !== A);
+    expect(await sweepFormRouting(deps({ tenantGate: { allows } }))).toBe(0);
+    expect(allows).toHaveBeenCalledWith(A, 'write');
+    expect((await row(id)).dispatchedAt).toBeNull();
+    expect(await sweepFormRouting(deps())).toBe(1);
+    expect((await row(id)).dispatchedAt).not.toBeNull();
+  });
+
   it('never routes spam, until staff say it is not spam', async () => {
     await feed();
     const form = await make({ settings: { notifyEmails: ['ops@example.com'] } });

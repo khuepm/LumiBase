@@ -1,11 +1,15 @@
 ---
-version: 18
-lastUpdated: 2026-12-15T21:15:39.051Z
+version: 20
+lastUpdated: 2026-12-18T16:01:15.364Z
 sourceLang: vi
-contentHash: 599d710e353b3d86
-codeVerified: 2026-12-15T21:15:39.051Z
-codeVerifiedHash: 599d710e353b3d86
+contentHash: 36fd4bafe62adf69
+codeVerified: 2026-12-18T16:01:15.364Z
+codeVerifiedHash: 36fd4bafe62adf69
 codeVerifiedClaims: 4
+translatedFrom: en
+sourceHash: 06b4e56f41d2b29e
+mtEngine: manual
+syncStatus: human-translated
 ---
 
 # LumiBase Documentation
@@ -132,6 +136,7 @@ Tài liệu kỹ thuật cho LumiBase — **Content Operating System (Content OS
   - [security/idor-testing.md](./security/idor-testing.md) — Hướng dẫn kiểm thử xuyên tenant (IDOR).
   - [security/external-jwt-auth.md](./security/external-jwt-auth.md) — Xác thực nhà phát hành JWT bên ngoài.
   - [security/social-login.md](./security/social-login.md) — Đăng nhập mạng xã hội cho thành viên (Google, Apple, GitHub) và liên kết tài khoản.
+  - [security/captcha.md](./security/captcha.md) — Chống bot (captcha Cloudflare Turnstile) cho đăng ký, đăng nhập, quên mật khẩu và đăng nhập không mật khẩu của người dùng cuối.
   - [security/user-management.md](./security/user-management.md) — Quản lý người dùng & auth realms (ADR-010).
   - [security/passkeys.md](./security/passkeys.md) — Passkey (WebAuthn): đăng nhập staff không mật khẩu và yếu tố thứ hai, cấu hình RP ID / origin.
   - [security/dependency-overrides.md](./security/dependency-overrides.md) — Thắt chặt chuỗi cung ứng / ghi đè dependency.
