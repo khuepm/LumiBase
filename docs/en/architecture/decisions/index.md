@@ -1,8 +1,8 @@
 ---
-version: 9
-lastUpdated: 2026-12-10T16:46:12.550Z
+version: 10
+lastUpdated: 2026-12-18T21:44:26.591Z
 sourceLang: en
-contentHash: a72cc654fd1e9cba
+contentHash: d69188ac83fa1390
 ---
 
 # Architecture Decision Records (ADR)
@@ -30,6 +30,7 @@ LumiBase follows the [ADR pattern](https://adr.github.io/) to document significa
 | [ADR-015](./adr-015-extension-isolation.md) | Extension code isolation (out-of-process host on Node; Workers stay in process) | Accepted |
 | [ADR-016](./adr-016-governed-retrieval.md) | Governed retrieval (evidence-driven engine choice; PostgreSQL source of truth, Meili hybrid first) | Proposed |
 | [ADR-017](./adr-017-crypto-agility-post-quantum.md) | Crypto-agility and post-quantum readiness (algorithm identifiers everywhere; hybrid signatures where LumiBase owns both ends) | Accepted |
+| [ADR-1164](./adr-1164-language-management.md) | Language management (per-language map storage, `translatable` field flag, language registry in the `locales` setting, server-side fallback) | Accepted |
 
 ## Template
 
