@@ -1,10 +1,10 @@
 ---
-version: 2
-lastUpdated: 2026-12-04T05:51:19.343Z
+version: 3
+lastUpdated: 2026-12-18T21:53:17.156Z
 sourceLang: vi
-contentHash: 9998175031be7afe
-codeVerified: 2026-12-04T05:51:19.343Z
-codeVerifiedHash: 9998175031be7afe
+contentHash: 4ab6a4b24570d66d
+codeVerified: 2026-12-18T21:53:17.156Z
+codeVerifiedHash: 4ab6a4b24570d66d
 codeVerifiedClaims: 6
 ---
 
@@ -69,7 +69,8 @@ codeVerifiedClaims: 6
 ### Phase F — GitOps & Autonomy ✅ (một phần)
 - `syncFromRepo`: đọc `lumibase/intents.json` → `content_intents` (upsert) → drift scan + reconcile (`content_drifts` + `agent_goal`). Route `POST /:id/gitops/sync`.
 - Agent role `git-sync` thêm vào `ROLE_LIBRARY` + autonomy baseline L1 (seed on-connect).
-- **Follow-up:** schema (collections/fields) apply qua HITL harness; vòng lặp thực thi agent `git-sync`; auto-trigger khi merge `main`; YAML config.
+- Schema apply từ repo (#348): `lumibase/schema.json` → dry run (phạm vi schema) → approval pending trong `lumibase_ai_approvals` → người quyết định → apply + provenance `schema`. Thay đổi phá hủy cần `confirmDestructive`; không mức autonomy nào tự apply. Route `POST /:id/gitops/schema/plan`, `GET /:id/gitops/approvals`, `POST /:id/gitops/approvals/:approvalId/decide`.
+- **Follow-up:** vòng lặp thực thi agent `git-sync`; auto-trigger khi merge `main`; YAML config.
 
 ## Kịch bản kết hợp với GitHub/GitLab log
 

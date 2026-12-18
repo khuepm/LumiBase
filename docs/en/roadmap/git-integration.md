@@ -1,13 +1,13 @@
 ---
-version: 2
-lastUpdated: 2026-12-04T05:51:19.343Z
+version: 3
+lastUpdated: 2026-12-18T21:53:17.156Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 9998175031be7afe
+sourceHash: 4ab6a4b24570d66d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T05:51:19.343Z
-codeVerifiedHash: 9998175031be7afe
+codeVerified: 2026-12-18T21:53:17.156Z
+codeVerifiedHash: 4ab6a4b24570d66d
 codeVerifiedClaims: 6
 ---
 
@@ -72,7 +72,8 @@ codeVerifiedClaims: 6
 ### Phase F — GitOps & autonomy ✅ (partial)
 - `syncFromRepo`: read `lumibase/intents.json` → `content_intents` (upsert) → drift scan + reconcile (`content_drifts` + `agent_goal`). Route `POST /:id/gitops/sync`.
 - The `git-sync` agent role added to `ROLE_LIBRARY` with an L1 autonomy baseline (seeded on connect).
-- **Follow-up:** schema (collections/fields) apply through the HITL harness; the `git-sync` agent execution loop; auto-trigger on merge to `main`; YAML config.
+- Schema apply from the repo (#348): `lumibase/schema.json` → dry run (schema scope) → pending approval in `lumibase_ai_approvals` → a person decides → apply + `schema` provenance. Destructive changes need `confirmDestructive`; no autonomy level auto-applies. Routes `POST /:id/gitops/schema/plan`, `GET /:id/gitops/approvals`, `POST /:id/gitops/approvals/:approvalId/decide`.
+- **Follow-up:** the `git-sync` agent execution loop; auto-trigger on merge to `main`; YAML config.
 
 ## Scenarios built on GitHub/GitLab logs
 

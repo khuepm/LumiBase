@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 93
-lastUpdated: 2026-12-17T14:48:02.126Z
+version: 94
+lastUpdated: 2026-12-18T21:53:17.407Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ca06dc1cc34c8651
+sourceHash: abe7fa0aba72e2c0
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T14:48:02.126Z
-codeVerifiedHash: ca06dc1cc34c8651
-codeVerifiedClaims: 924
+codeVerified: 2026-12-18T21:53:17.407Z
+codeVerifiedHash: abe7fa0aba72e2c0
+codeVerifiedClaims: 930
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -2032,7 +2032,10 @@ Kết nối theo từng site tới các kho lưu trữ mã nguồn: theo dõi pu
 | `GET` | `/api/v1/integrations/git/:id/pull-requests/:number/ci` | Các lượt chạy CI cho tích hợp |
 | `POST` | `/api/v1/integrations/git/:id/pull-requests/:number/validate` | Xác thực cấu hình + gửi trạng thái commit `lumibase/content-validation` |
 | `GET` | `/api/v1/integrations/git/:id/ci-runs/:runId/logs` | Tải + cache log CI (lưu trữ blob) |
-| `POST` | `/api/v1/integrations/git/:id/gitops/sync` | Đối soát `lumibase/intents.json` vào các ý định nội dung (+ quét/đối soát sai lệch) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/sync` | Đối soát `lumibase/intents.json` vào các ý định nội dung (+ quét/đối soát sai lệch); `lumibase/schema.json` trở thành một approval schema đang chờ (`data.schema`) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/schema/plan` | Dry run: diff + rủi ro của `lumibase/schema.json` so với site (không ghi) |
+| `GET` | `/api/v1/integrations/git/:id/gitops/approvals` | Các approval schema GitOps đang chờ (`?status=all` để xem lịch sử) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/approvals/:approvalId/decide` | Approve/reject một lần apply schema; `{ decision, reason?, confirmDestructive? }` — chỉ người đã đăng nhập |
 | `GET` | `/api/v1/integrations/git/:id/provenance` | Nguồn gốc `?collection=&itemId=` — commit/PR nào đã thay đổi một mục |
 
 Public (không có phiên làm việc; xác minh chữ ký hoặc trạng thái dùng một lần):
