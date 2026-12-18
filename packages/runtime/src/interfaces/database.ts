@@ -9,5 +9,16 @@ export interface DatabaseProvider {
   getSystemConnection(): unknown;
   /** True when a dedicated system connection is configured. */
   hasSystemConnection(): boolean;
+  /**
+   * The app-role connection to a read replica (#872). Only for item reads that
+   * may be slightly stale; the caller decides whether the replica is usable.
+   * Without a replica this returns `getConnection()`.
+   *
+   * Optional so that providers written before it stay valid: a provider
+   * without these two methods has no replica.
+   */
+  getReadConnection?(): unknown;
+  /** True when a read replica connection is configured. Never opens it. */
+  hasReadConnection?(): boolean;
   close(): Promise<void>;
 }

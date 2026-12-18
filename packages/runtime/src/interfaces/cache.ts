@@ -33,6 +33,12 @@ export type CacheEvent = {
 };
 
 export interface CacheProvider {
+  /**
+   * True when a read sees every write that completed before it, from any
+   * process (Redis, in-process memory). Absent on Workers KV, where a written
+   * key can stay invisible in other locations for a minute.
+   */
+  readonly strongReads?: boolean;
   get<T = string>(key: string): Promise<T | null>;
   set(key: string, value: string, options?: CacheSetOptions): Promise<void>;
   delete(key: string): Promise<void>;

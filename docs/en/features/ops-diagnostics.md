@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-11-15T11:40:22.859Z
-contentHash: aee788fe9c33d0e2
-codeVerified: 2026-11-15T11:40:22.859Z
-codeVerifiedHash: aee788fe9c33d0e2
+version: 3
+lastUpdated: 2026-12-15T20:20:02.474Z
+contentHash: 17d260c35c801ce5
+codeVerified: 2026-12-15T20:20:02.474Z
+codeVerifiedHash: 17d260c35c801ce5
 codeVerifiedClaims: 26
 ---
 
@@ -46,7 +46,7 @@ All are `GET`, take `Authorization: Bearer $LUMIBASE_OPS_TOKEN`, answer `Cache-C
 | `/api/v1/ops/errors/:requestId` | The captured error for the `requestId` a client saw in a 500 body or the `x-request-id` header. |
 | `/api/v1/ops/sites/:siteId/probe` | Runs the statement `GET /api/v1/site` runs, on the connection a request would use: does the row exist (system role), does the request connection see it, does it under the site's RLS scope, does the statement fail (sanitized, with SQLSTATE), and the member count. |
 
-Each finding has `code`, `severity` (`error`, `warn` or `info`), `message`, and usually a `fix`, so an agent can act without parsing prose. Codes include `MIGRATIONS_PENDING`, `SCHEMA_DRIFT`, `RLS_POLICIES_WITHOUT_FLAG`, `ENFORCE_WITHOUT_SYSTEM_CONNECTION`, `SYSTEM_ROLE_CANNOT_BYPASS`, `APP_ROLE_BYPASSES_RLS_UNDER_ENFORCE`, `OPS_ERRORS_TABLE_MISSING`, `SERVICE_UNHEALTHY`, and from the probe `SITE_NOT_FOUND`, `SITE_QUERY_FAILS` and `SITE_ROW_HIDDEN_BY_RLS`. The RLS rules are the same ones `apps/cms/src/config/db-rls-startup.ts` checks when a Docker process starts. Workers have no process start, so on Workers this route is the only place they are checked.
+Each finding has `code`, `severity` (`error`, `warn` or `info`), `message`, and usually a `fix`, so an agent can act without parsing prose. Codes include `MIGRATIONS_PENDING`, `SCHEMA_DRIFT`, `RLS_POLICIES_WITHOUT_FLAG`, `ENFORCE_WITHOUT_SYSTEM_CONNECTION`, `SYSTEM_ROLE_CANNOT_BYPASS`, `APP_ROLE_BYPASSES_RLS_UNDER_ENFORCE`, `OPS_ERRORS_TABLE_MISSING`, `READ_REPLICA_UNUSABLE`, `SERVICE_UNHEALTHY`, and from the probe `SITE_NOT_FOUND`, `SITE_QUERY_FAILS` and `SITE_ROW_HIDDEN_BY_RLS`. The RLS rules are the same ones `apps/cms/src/config/db-rls-startup.ts` checks when a Docker process starts. Workers have no process start, so on Workers this route is the only place they are checked.
 
 ```bash
 curl -s -H "Authorization: Bearer $LUMIBASE_OPS_TOKEN" \

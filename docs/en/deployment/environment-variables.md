@@ -1,11 +1,11 @@
 ---
-version: 48
-lastUpdated: 2026-12-14T13:06:08.074Z
+version: 50
+lastUpdated: 2026-12-15T21:13:06.735Z
 sourceLang: en
-contentHash: ed3bbc31a65d132f
-codeVerified: 2026-12-14T13:06:08.074Z
-codeVerifiedHash: ed3bbc31a65d132f
-codeVerifiedClaims: 154
+contentHash: f3fb6c92877bef2b
+codeVerified: 2026-12-15T21:13:06.735Z
+codeVerifiedHash: f3fb6c92877bef2b
+codeVerifiedClaims: 160
 ---
 
 # Environment Variables Reference
@@ -135,6 +135,11 @@ rather than a typed error.
 | `LUMIBASE_DB_RLS` | ✗ | Request-path RLS scope: `off` (default) or `enforce`. Any other value fails closed (startup error on Docker, `503 RLS_MISCONFIGURED` on Workers). See [Request-path RLS scope](../features/rls-request-scope.md) |
 | `LUMIBASE_OPS_TOKEN` | ✗ | Static bearer secret (≥ 32 chars) for the read-only ops diagnostics plane `/api/v1/ops/*` and error capture lookup. Unset or shorter: the plane answers 404 everywhere. See [Ops diagnostics](../features/ops-diagnostics.md) |
 | `DATABASE_SYSTEM_URL` | With `LUMIBASE_DB_RLS=enforce` (Docker) | Connection string of the system role (`BYPASSRLS`) used by workers, cron and system routes. Unset: those paths use `DATABASE_URL`. Also read from `DATABASE_SYSTEM_URL_FILE` |
+| `DATABASE_READ_URL` | ✗ | Connection string of a streaming read replica for item reads (Docker). Use the same role as `DATABASE_URL`. Unset: every read uses the primary. Also read from `DATABASE_READ_URL_FILE`. See [Read replicas](../operations/read-replicas.md) |
+| `DATABASE_READ_POOL_MAX` | ✗ | Maximum connections per process to the read replica (default: `10`) |
+| `LUMIBASE_DB_READ_MAX_LAG_MS` | ✗ | Replica lag above which item reads use the primary (default: `5000`) |
+| `LUMIBASE_DB_READ_YOUR_WRITES_MS` | ✗ | How long a user or API key reads from the primary after its own write (default: `15000`). Raised when it is shorter than the maximum lag plus 6 seconds |
+| `LUMIBASE_REGION` | ✗ | Label of the region this deployment runs in (e.g. `eu-west`), shown to operators in `/health` |
 
 For Cloudflare Workers, use the `HYPERDRIVE` binding (see [Cloudflare Bindings](#cloudflare-bindings)).
 
@@ -416,6 +421,7 @@ Configure these in `apps/cms/wrangler.toml` (not environment variables):
 |---------|------|---------|
 | `HYPERDRIVE` | Hyperdrive | Pooled PostgreSQL connections |
 | `HYPERDRIVE_SYSTEM` | Hyperdrive (optional) | System role (`BYPASSRLS`) for scheduled/queue handlers and system routes; required with `LUMIBASE_DB_RLS=enforce` |
+| `HYPERDRIVE_READ` | Hyperdrive (optional) | Streaming read replica for item reads. Create its config with query caching disabled. See [Read replicas](../operations/read-replicas.md) |
 | `CONFIG_CACHE` | KV Namespace | Schema, permission, and settings cache |
 | `MEDIA` | R2 Bucket | Media/file object storage |
 | `SITE_ROOM` | Durable Object | Per-site WebSocket coordination (realtime) |

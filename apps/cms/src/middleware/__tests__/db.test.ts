@@ -19,17 +19,20 @@ function fakeSql(name: string) {
   return sql;
 }
 
-function fakeRuntime(opts: { system?: boolean } = {}) {
+function fakeRuntime(opts: { system?: boolean; read?: boolean } = {}) {
   const app = fakeSql('app');
   const sys = opts.system ? fakeSql('sys') : app;
+  const read = fakeSql('read');
   return {
     app,
     sys,
+    read,
     runtime: {
       database: {
         getConnection: () => app,
         getSystemConnection: () => sys,
         hasSystemConnection: () => Boolean(opts.system),
+        ...(opts.read ? { getReadConnection: () => read, hasReadConnection: () => true } : {}),
       },
     },
   };
@@ -248,5 +251,55 @@ describe('scopedDbFor / systemDbFor (B130)', () => {
   it('scopedDbFor without withDb throws', () => {
     const c = { get: () => undefined, env: {} } as unknown as Context<AppEnv>;
     expect(() => scopedDbFor(c, 'site-a')).toThrow(/withDb/);
+  });
+});
+
+describe('withDb read replica (#927)', () => {
+  const readDbOf = async (runtime: unknown, env: Record<string, string>, siteId?: string) => {
+    let readDb: AppEnv['Variables']['readDb'];
+    const { app, seen } = buildApp({
+      runtime,
+      siteId,
+      probe: (c) => {
+        readDb = c.get('readDb');
+      },
+    });
+    expect((await app.request('/', {}, env)).status).toBe(200);
+    return { readDb, db: seen.db };
+  };
+
+  it('is absent when no read connection is configured', async () => {
+    expect((await readDbOf(fakeRuntime().runtime, PROD, 'site-a')).readDb).toBeUndefined();
+  });
+
+  it('flag off: sits next to db, on the read connection', async () => {
+    const { runtime, read, app: appSql } = fakeRuntime({ read: true });
+    const { readDb, db } = await readDbOf(runtime, PROD, 'site-a');
+    expect(dbClientOf(readDb)).toBe(read);
+    expect(dbClientOf(db)).toBe(appSql);
+  });
+
+  it('enforce: carries the same site scope as db (#929)', async () => {
+    const { runtime, read } = fakeRuntime({ system: true, read: true });
+    const { readDb } = await readDbOf(runtime, ENFORCE, 'site-a');
+    expect(scopedSiteIdOf(dbClientOf(readDb))).toBe('site-a');
+    expect(unscopedSqlOf(dbClientOf(readDb))).toBe(read);
+  });
+
+  it('enforce without a site: no replica db at all', async () => {
+    const { runtime } = fakeRuntime({ system: true, read: true });
+    expect((await readDbOf(runtime, ENFORCE)).readDb).toBeUndefined();
+  });
+
+  it('a read connection that cannot be created leaves the request on the primary', async () => {
+    const { runtime } = fakeRuntime({ read: true });
+    runtime.database.getReadConnection = () => {
+      throw new Error('Invalid URL');
+    };
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { readDb, db } = await readDbOf(runtime, PROD, 'site-a');
+    err.mockRestore();
+    expect(readDb).toBeUndefined();
+    expect(db).toBeDefined();
   });
 });

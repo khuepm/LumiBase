@@ -117,7 +117,7 @@
       {
         "type": "category",
         "label": "Operations",
-        "items": ["operations/upgrades", "operations/encryption-keys", "operations/token-signing-keys", "operations/usage-telemetry"]
+        "items": ["operations/upgrades", "operations/read-replicas", "operations/encryption-keys", "operations/token-signing-keys", "operations/usage-telemetry"]
       },
       {
         "type": "category",

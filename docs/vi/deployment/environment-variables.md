@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 48
-lastUpdated: 2026-12-14T13:06:08.074Z
+version: 50
+lastUpdated: 2026-12-15T21:13:06.735Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ed3bbc31a65d132f
+sourceHash: f3fb6c92877bef2b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T13:06:08.074Z
-codeVerifiedHash: ed3bbc31a65d132f
-codeVerifiedClaims: 154
+codeVerified: 2026-12-15T21:13:06.735Z
+codeVerifiedHash: f3fb6c92877bef2b
+codeVerifiedClaims: 160
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -140,6 +140,11 @@ closed với `500` chứ không phải một lỗi có mã.
 | `LUMIBASE_DB_RLS` | ✗ | Scope RLS trên request path: `off` (mặc định) hoặc `enforce`. Giá trị khác thì fail closed (lỗi khởi động trên Docker, `503 RLS_MISCONFIGURED` trên Workers). Xem [Scope RLS trên request path](../features/rls-request-scope.md) |
 | `LUMIBASE_OPS_TOKEN` | ✗ | Secret bearer tĩnh (≥ 32 ký tự) cho mặt phẳng chẩn đoán vận hành chỉ-đọc `/api/v1/ops/*` và tra cứu lỗi đã ghi lại. Không đặt hoặc ngắn hơn: mặt phẳng trả 404 ở mọi nơi. Xem [Chẩn đoán vận hành](../features/ops-diagnostics.md) |
 | `DATABASE_SYSTEM_URL` | Khi `LUMIBASE_DB_RLS=enforce` (Docker) | Chuỗi kết nối của system role (`BYPASSRLS`) cho worker, cron và route hệ thống. Không đặt: các đường đó dùng `DATABASE_URL`. Cũng đọc được từ `DATABASE_SYSTEM_URL_FILE` |
+| `DATABASE_READ_URL` | ✗ | Chuỗi kết nối của read replica dạng streaming cho việc đọc item (Docker). Dùng cùng role với `DATABASE_URL`. Không đặt: mọi lượt đọc dùng primary. Cũng đọc được từ `DATABASE_READ_URL_FILE`. Xem [Read replica](../operations/read-replicas.md) |
+| `DATABASE_READ_POOL_MAX` | ✗ | Số kết nối tối đa của mỗi tiến trình tới read replica (mặc định: `10`) |
+| `LUMIBASE_DB_READ_MAX_LAG_MS` | ✗ | Độ trễ replica mà vượt quá thì việc đọc item dùng primary (mặc định: `5000`) |
+| `LUMIBASE_DB_READ_YOUR_WRITES_MS` | ✗ | Thời gian một người dùng hoặc API key đọc từ primary sau khi chính họ ghi (mặc định: `15000`). Được nâng lên nếu ngắn hơn độ trễ tối đa cộng 6 giây |
+| `LUMIBASE_REGION` | ✗ | Nhãn vùng mà deployment này chạy (ví dụ `eu-west`), hiện cho người vận hành trong `/health` |
 
 Với Cloudflare Workers, dùng binding `HYPERDRIVE` (xem [Binding Cloudflare](#binding-cloudflare)).
 
@@ -433,6 +438,7 @@ Cấu hình các binding này trong `apps/cms/wrangler.toml` (không phải bi�
 |---------|------|----------|
 | `HYPERDRIVE` | Hyperdrive | Pool kết nối PostgreSQL |
 | `HYPERDRIVE_SYSTEM` | Hyperdrive (tuỳ chọn) | System role (`BYPASSRLS`) cho handler scheduled/queue và route hệ thống; bắt buộc khi `LUMIBASE_DB_RLS=enforce` |
+| `HYPERDRIVE_READ` | Hyperdrive (tuỳ chọn) | Read replica dạng streaming cho việc đọc item. Tạo config của nó với query caching tắt. Xem [Read replica](../operations/read-replicas.md) |
 | `CONFIG_CACHE` | KV Namespace | Cache schema, permission và settings |
 | `MEDIA` | R2 Bucket | Lưu trữ object media/file |
 | `SITE_ROOM` | Durable Object | Điều phối WebSocket theo từng site (realtime) |

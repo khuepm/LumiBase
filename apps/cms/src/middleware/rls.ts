@@ -18,7 +18,8 @@
  * - invalid flag value: 503 `RLS_MISCONFIGURED`.
  * - `enforce` with a `siteId` but an unscoped `c.get('db')`: 503
  *   `RLS_UNAVAILABLE`. Something built the request db outside `withDb`, and
- *   serving the request would run its queries without the site scope.
+ *   serving the request would run its queries without the site scope. The read
+ *   replica db (`c.get('readDb')`, #929) is held to the same rule.
  *
  * Previously this middleware ran the scope statement on its own, as an
  * autocommit statement on the pool, so its value was gone before the next
@@ -50,8 +51,9 @@ export function withRls() {
 
     const siteId = c.get('siteId');
     if (mode === 'enforce' && siteId) {
-      const client = dbClientOf(c.get('db'));
-      if (!isSiteScopedSql(client) || scopedSiteIdOf(client) !== siteId) {
+      const scopedToSite = (client: unknown) => isSiteScopedSql(client) && scopedSiteIdOf(client) === siteId;
+      const readDb = c.get('readDb');
+      if (!scopedToSite(dbClientOf(c.get('db'))) || (readDb && !scopedToSite(dbClientOf(readDb)))) {
         console.error('[rls] request db is not scoped to the request site — failing closed', {
           requestId: c.get('requestId'),
         });
