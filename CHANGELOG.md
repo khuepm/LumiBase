@@ -88,7 +88,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   are now refused when a domain is created, and host routing ignores them even if an older row exists.
 
 ### Security
-- **Social sign-in no longer reaches the Studio without the account's second factor (High; affects 2.1.0–2.5.0).**
+- **Social sign-in no longer reaches the Studio without the account's second factor (Critical; affects 2.1.0–2.5.0).**
   A social sign-in opens a `frontend` session, but `/auth/refresh` resolved the realm again on every renewal and
   renewed it as `studio` for an account with Studio access. Whoever held a Google, Apple or GitHub account linked to a
   staff account got into the Studio without its TOTP or passkey, on every site without `enforceTfa`, and the session
