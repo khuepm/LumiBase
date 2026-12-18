@@ -24,8 +24,30 @@ import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { InsightsService, InsightsServiceError } from '../services/insights-service';
 import { SchemaService } from '../services/schema-service';
+import { permissionServiceForRequest } from '../services/item-service-factory';
 
 export const insightsRouter = new Hono<AppEnv>();
+
+/** The two POSTs that only run a query; every other non-GET changes a dashboard. */
+const QUERY_PATH = /\/panels\/(?:preview|[^/]+\/data)$/;
+
+/**
+ * Creating, editing and deleting dashboards and panels is Studio work: it
+ * needs a role with Studio access (or an administrator). Reads and the two
+ * query routes stay open to every principal of the site, because what a query
+ * returns is decided by that principal's own `read` permission
+ * (`InsightsService.runPanel`).
+ */
+insightsRouter.use('*', async (c, next) => {
+  if (c.req.method === 'GET' || c.req.method === 'HEAD') return next();
+  if (c.req.method === 'POST' && QUERY_PATH.test(c.req.path)) return next();
+  const bundle = await permissionServiceForRequest(c).bundle();
+  if (bundle.admin || bundle.appAccess) return next();
+  return c.json(
+    { errors: [{ code: 'FORBIDDEN', message: 'Changing dashboards requires Studio access.' }] },
+    403,
+  );
+});
 
 function buildInsights(c: Context<AppEnv>): InsightsService {
   const db = c.get('db');
@@ -35,6 +57,7 @@ function buildInsights(c: Context<AppEnv>): InsightsService {
     db,
     siteId,
     schema: new SchemaService({ db, siteId, cache: runtime.cache }),
+    permissions: permissionServiceForRequest(c),
   });
 }
 
