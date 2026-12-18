@@ -29,7 +29,7 @@ const SWEEPS: Record<string, { queries: number; run: (db: Database, scope?: Site
   },
   activitypub: { queries: 2, run: (db, scope) => runActivityPubTick({ db, budgetMs: 60_000, scope }) },
   environments: { queries: 5, run: (db, scope) => runEnvironmentForkTick({ db }, { budgetMs: 60_000, scope }) },
-  'coedit-retention': { queries: 1, run: (db, scope) => sweepCoEditRetention({ db, scope }) },
+  'coedit-retention': { queries: 2, run: (db, scope) => sweepCoEditRetention({ db, scope }) },
 };
 
 describe('2.5.0 sweeps honour the pass scope in every discovery query', () => {

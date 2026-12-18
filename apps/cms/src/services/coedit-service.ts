@@ -18,6 +18,7 @@ import * as Y from 'yjs';
 import { stableStringify } from './agent-artifact-service';
 import type { ContentVersionService } from './content-version-service';
 import { ItemServiceError, type ItemService } from './item-service';
+import { isProtectedField, purgeCoEditDocumentsOfField } from './coedit-purge';
 import { applyFieldMask } from './permission-dsl';
 import { runSiteTransaction } from './rls-transaction';
 import type { PermissionService } from './permission-service';
@@ -62,9 +63,11 @@ import type { CompiledField, SchemaService } from './schema-service';
  *
  * Authorization reuses the REST resolver (`PermissionService` + the field
  * whitelist and row rules of `ItemService`): joining needs unmasked read
- * access to the field, every update needs update access to it. Fields with a
- * sensitivity class other than `none` are not co-editable (masking a Yjs
- * document per collaborator is not possible without leaking its history).
+ * access to the field, every update needs update access to it. Encrypted
+ * fields and fields with a sensitivity class (`classification`) other than
+ * `none` are not co-editable (masking a Yjs document per collaborator is not
+ * possible without leaking its history); co-editing rows left from before
+ * such a field was protected are purged (`coedit-purge.ts`).
  */
 
 export class CoEditError extends Error {
@@ -403,9 +406,18 @@ export class CoEditService {
     if (field.type !== RICHTEXT_FIELD_TYPE || key.locale !== null) {
       throw new CoEditError('NOT_COEDITABLE', 'Only rich-text fields can be co-edited.', 400);
     }
-    const sensitivity = (field as { sensitivity?: string | null }).sensitivity ?? 'none';
-    if (sensitivity !== 'none' || field.encrypted) {
-      throw new CoEditError('NOT_COEDITABLE', 'Fields with a sensitivity class are not co-edited.', 400);
+    if (isProtectedField(field)) {
+      // Co-editing rows of this field are a plaintext copy of a value that is
+      // now protected (it was reclassified after people co-edited it). Remove
+      // them in this request; the hourly sweep is only the safety net.
+      await purgeCoEditDocumentsOfField(this.deps.db, {
+        siteId: this.deps.siteId,
+        collectionId: compiled.id,
+        collection: key.collection,
+        field: key.field,
+        userId: null,
+      }).catch((err: unknown) => console.warn('[coedit] purge of a protected field failed; the retention sweep retries', err));
+      throw new CoEditError('NOT_COEDITABLE', 'Encrypted fields and fields with a sensitivity class are not co-edited.', 400);
     }
     return { collectionId: compiled.id, field, fieldNames: compiled.fields.map((f) => f.name) };
   }
@@ -1156,6 +1168,30 @@ export class CoEditService {
     }, 'update', { create: false });
     if (bumped !== null) await this.deps.onReset?.(key, bumped);
     return result;
+  }
+
+  /**
+   * Record a refused write (`coedit.denied`, #916): a collaborator tried to
+   * change, checkpoint or reset a field they may not update. The content of
+   * the refused update is not recorded. Best-effort: a failing audit write
+   * never turns the `403` into something else.
+   */
+  async recordDenied(key: CoEditDocKey, operation: 'update' | 'checkpoint' | 'reset', meta: { ip?: string | null; userAgent?: string | null } = {}): Promise<void> {
+    try {
+      await this.deps.db.insert(activity).values({
+        siteId: this.deps.siteId,
+        action: 'coedit.denied',
+        userId: this.deps.userId,
+        collection: key.collection,
+        itemId: key.itemId,
+        ip: meta.ip ?? null,
+        userAgent: meta.userAgent ?? null,
+        comment: 'A co-editing write to a field the user may not update was refused.',
+        payload: { field: key.field, version: key.version, locale: key.locale, operation },
+      });
+    } catch (err) {
+      console.warn('[coedit] could not record a refused write', err);
+    }
   }
 
   private async isAdmin(): Promise<boolean> {
