@@ -18,7 +18,21 @@ interface Args {
 const meta: Meta<Args> = {
   title: 'Studio/Dialogs',
   parameters: {
-    queryData: [[['settings', 'locales'], { key: 'locales', value: { supported: ['en', 'vi'] } }]],
+    // The site language registry (`GET /api/v1/languages`, #1164) as `useSiteLanguages` caches it.
+    queryData: [
+      [
+        ['languages'],
+        {
+          version: 1,
+          defaultLanguage: 'en',
+          languages: [
+            { code: 'en', name: 'English', direction: 'ltr', enabled: true, fallback: [] },
+            { code: 'vi', name: 'Tiếng Việt', direction: 'ltr', enabled: true, fallback: [] },
+          ],
+          supported: ['en', 'vi'],
+        },
+      ],
+    ],
   },
   args: { onClose: fn() },
 };
