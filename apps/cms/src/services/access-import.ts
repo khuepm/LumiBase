@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ancestorChain, PARENT_REFUSAL_MESSAGES, type RoleNode } from './role-inheritance';
 import {
   apiKeyPolicies,
   apiKeyRoles,
@@ -860,6 +861,27 @@ function validateReferences(manifest: AccessExportManifest): AccessImportIssue[]
         path: `roles.${index}.parent`,
       });
     }
+  }
+  // Role inheritance (ADR-357): the imported tree must be one the evaluator
+  // would follow. A manifest with a cycle would otherwise import cleanly and
+  // then silently inherit nothing.
+  const roleNodes = new Map<string, RoleNode>(
+    manifest.roles.map((role) => [
+      role.ref,
+      { id: role.ref, parentId: role.parent ?? null, systemKey: role.systemKey },
+    ]),
+  );
+  for (const [index, role] of manifest.roles.entries()) {
+    if (!role.parent || !roleRefs.has(role.parent)) continue;
+    const chain = ancestorChain(role.ref, roleNodes);
+    if (chain.ok) continue;
+    const code =
+      chain.reason === 'cycle'
+        ? 'ROLE_PARENT_CYCLE'
+        : chain.reason === 'too_deep'
+          ? 'ROLE_PARENT_TOO_DEEP'
+          : 'ROLE_PARENT_PUBLIC';
+    errors.push({ code, message: PARENT_REFUSAL_MESSAGES[code], path: `roles.${index}.parent` });
   }
   for (const [index, binding] of manifest.bindings.rolePolicies.entries()) {
     requireRef(errors, roleRefs, binding.role, 'UNKNOWN_ROLE_REF', `bindings.rolePolicies.${index}.role`);
