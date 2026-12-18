@@ -304,8 +304,9 @@ export class McpService {
   constructor(
     private readonly port: McpHarnessPort,
     /**
-     * `stream`: the endpoint offers the SSE stream (`GET`), so a change to the
-     * tool list is announced with `notifications/tools/list_changed` (#347).
+     * `stream`: the endpoint offers change notifications — the legacy `GET`
+     * stream and the 2026-07-28 `subscriptions/listen` — so a change to the
+     * tool or prompt list is announced (#347, #345).
      */
     private readonly context: { organizationId?: string; stream?: boolean } = {},
   ) {}
@@ -359,10 +360,10 @@ export class McpService {
   }
 
   /** `ServerCapabilities`, the same for `initialize` and `server/discover`. */
-  private serverCapabilities(era: 'legacy' | 'modern'): Record<string, unknown> {
-    // Legacy announces list changes on the GET stream (#347); modern only
-    // through `subscriptions/listen`, which this endpoint does not offer yet.
-    const listChanged = era === 'legacy' && this.context.stream === true;
+  private serverCapabilities(): Record<string, unknown> {
+    // Legacy announces list changes on the GET stream, modern on a
+    // `subscriptions/listen` stream (#347); both exist on the site plane only.
+    const listChanged = this.context.stream === true;
     return {
       tools: { listChanged },
       // The stream also watches the caller's prompt list (#345).
@@ -382,7 +383,7 @@ export class McpService {
         if (era !== 'modern') throw new McpProtocolError(METHOD_NOT_FOUND, `Method not supported: ${request.method}`);
         return {
           supportedVersions: [...MODERN_PROTOCOL_VERSIONS],
-          capabilities: this.serverCapabilities(era),
+          capabilities: this.serverCapabilities(),
         };
       }
       case 'initialize': {
@@ -394,7 +395,7 @@ export class McpService {
           : DEFAULT_PROTOCOL_VERSION;
         return {
           protocolVersion,
-          capabilities: this.serverCapabilities('legacy'),
+          capabilities: this.serverCapabilities(),
           serverInfo: MCP_SERVER_INFO,
         };
       }

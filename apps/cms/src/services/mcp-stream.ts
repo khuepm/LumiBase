@@ -410,3 +410,146 @@ export function createMcpEventStream(options: McpStreamOptions): ReadableStream<
     },
   });
 }
+
+// ── 2026-07-28: `subscriptions/listen` ───────────────────────────────────────
+
+/**
+ * The notification types a client may opt in to (`SubscriptionFilter`). Only
+ * the list-changed types are honoured; `resourcesListChanged` and
+ * `resourceSubscriptions` are left out of the acknowledgement, as the
+ * revision prescribes for a type the server does not support.
+ */
+export interface McpSubscriptionFilter {
+  toolsListChanged?: boolean;
+  promptsListChanged?: boolean;
+  resourcesListChanged?: boolean;
+  resourceSubscriptions?: string[];
+}
+
+/** The subset of `requested` this server agrees to honour. */
+export function agreedSubscriptions(
+  requested: unknown,
+  supported: { tools: boolean; prompts: boolean },
+): { toolsListChanged?: true; promptsListChanged?: true } {
+  const filter = requested !== null && typeof requested === 'object' && !Array.isArray(requested)
+    ? (requested as McpSubscriptionFilter)
+    : {};
+  return {
+    ...(filter.toolsListChanged === true && supported.tools ? { toolsListChanged: true as const } : {}),
+    ...(filter.promptsListChanged === true && supported.prompts ? { promptsListChanged: true as const } : {}),
+  };
+}
+
+export interface McpListenSource {
+  toolsFingerprint(): Promise<string>;
+  promptsFingerprint(): Promise<string>;
+}
+
+export interface McpListenOptions {
+  /** JSON-RPC id of the `subscriptions/listen` request: the subscription id. */
+  id: string | number;
+  agreed: { toolsListChanged?: true; promptsListChanged?: true };
+  source: McpListenSource;
+  /** `_meta` keys added to the closing result (`serverInfo`). */
+  resultMeta?: Record<string, unknown>;
+  signal?: AbortSignal;
+  pollMs?: number;
+  maxMs?: number;
+  now?: () => number;
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+}
+
+const SUBSCRIPTION_ID = 'io.modelcontextprotocol/subscriptionId';
+
+function sseData(message: unknown): Uint8Array {
+  return encoder.encode(`event: message\ndata: ${JSON.stringify(message)}\n\n`);
+}
+
+/**
+ * The response stream of a 2026-07-28 `subscriptions/listen` request.
+ *
+ * Same state-reading design as the legacy GET stream above (5 s poll, closes
+ * itself after 5 minutes), with the revision's framing:
+ *
+ *   1. `notifications/subscriptions/acknowledged` first, with the agreed subset;
+ *   2. `notifications/tools/list_changed` / `notifications/prompts/list_changed`
+ *      only for the types agreed to, each carrying
+ *      `_meta["io.modelcontextprotocol/subscriptionId"]`;
+ *   3. at its lifetime, the listen request's result —
+ *      `{ resultType: "complete", _meta: { subscriptionId } }` — then close.
+ *
+ * There are no event ids: the revision has no `Last-Event-ID`. A client that
+ * reconnects re-lists, which a list-changed notification would ask for anyway.
+ * Progress is not sent here; the revision delivers it only on the response
+ * stream of the request it belongs to.
+ */
+export function createMcpListenStream(options: McpListenOptions): ReadableStream<Uint8Array> {
+  const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? defaultSleep;
+  const pollMs = options.pollMs ?? timing.pollMs;
+  const maxMs = options.maxMs ?? timing.maxMs;
+  const stop = new AbortController();
+  options.signal?.addEventListener('abort', () => stop.abort(), { once: true });
+  if (options.signal?.aborted) stop.abort();
+  const meta = { [SUBSCRIPTION_ID]: options.id };
+  const notify = (method: string) => sseData({ jsonrpc: '2.0', method, params: { _meta: meta } });
+
+  return new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const startedAt = now();
+      controller.enqueue(sseData({
+        jsonrpc: '2.0',
+        method: 'notifications/subscriptions/acknowledged',
+        params: { notifications: options.agreed, _meta: meta },
+      }));
+      let tools: string | null = null;
+      let prompts: string | null = null;
+      let ended = true;
+      try {
+        while (!stop.signal.aborted) {
+          const [nextTools, nextPrompts] = await Promise.all([
+            options.agreed.toolsListChanged ? options.source.toolsFingerprint() : Promise.resolve(null),
+            options.agreed.promptsListChanged ? options.source.promptsFingerprint() : Promise.resolve(null),
+          ]);
+          if (stop.signal.aborted) break;
+          let sent = false;
+          if (tools !== null && nextTools !== tools) {
+            controller.enqueue(notify('notifications/tools/list_changed'));
+            sent = true;
+          }
+          if (prompts !== null && nextPrompts !== prompts) {
+            controller.enqueue(notify('notifications/prompts/list_changed'));
+            sent = true;
+          }
+          tools = nextTools;
+          prompts = nextPrompts;
+          if (!sent) controller.enqueue(encoder.encode(':\n\n'));
+          if (now() - startedAt >= maxMs) break;
+          await sleep(pollMs, stop.signal);
+        }
+      } catch (err) {
+        // A failed read ends the subscription without a result: an abrupt end.
+        ended = false;
+        console.error('[mcp] listen stream ended on error', err instanceof Error ? err.message : String(err));
+      } finally {
+        if (ended && !options.signal?.aborted) {
+          // Graceful teardown: the listen request's own result closes it.
+          controller.enqueue(sseData({
+            jsonrpc: '2.0',
+            id: options.id,
+            result: { resultType: 'complete', _meta: { ...options.resultMeta, ...meta } },
+          }));
+        }
+        stop.abort();
+        try {
+          controller.close();
+        } catch {
+          // Already closed by a client cancel.
+        }
+      }
+    },
+    cancel() {
+      stop.abort();
+    },
+  });
+}
