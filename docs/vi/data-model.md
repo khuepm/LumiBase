@@ -1,13 +1,13 @@
 ---
-version: 49
-lastUpdated: 2026-12-17T11:47:39.147Z
+version: 50
+lastUpdated: 2026-12-18T22:00:37.836Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 9664788313474bcc
+sourceHash: 0f8e3f06917653c9
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T11:47:39.147Z
-codeVerifiedHash: 9664788313474bcc
+codeVerified: 2026-12-18T22:00:37.836Z
+codeVerifiedHash: 0f8e3f06917653c9
 codeVerifiedClaims: 22
 ---
 
@@ -277,7 +277,8 @@ Quá trình sinh SDK dùng manifest này để phát ra interface collection cơ
 ## 3. Permissions (`access.ts`)
 
 ### `roles`
-- `id`, `siteId`, `name`, `description`, `icon`, `adminAccess` boolean, `appAccess` boolean.
+- `id`, `siteId`, `name`, `description`, `icon`, `parentId`, `adminAccess` boolean, `appAccess` boolean.
+- `parentId` (không có khoá ngoại) khiến role kế thừa permission row từ policy của các role tổ tiên; cờ nâng cấp không bao giờ kế thừa. Xem [ADR-357](./architecture/decisions/adr-357-role-inheritance.md).
 - Lưu ý: `adminAccess/appAccess` là flag tương thích cũ. Công việc RBAC mới chuyển các flag này sang policy để role chỉ còn là đơn vị nhóm. Xem [Role Flag to Policy Flag Migration](./features/role-policy-flag-migration.md).
 
 ### `policies`

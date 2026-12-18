@@ -1,10 +1,10 @@
 ---
-version: 7
-lastUpdated: 2026-10-26T15:56:00.639Z
+version: 8
+lastUpdated: 2026-12-18T22:01:09.270Z
 sourceLang: vi
-contentHash: 4b8146f76f71569d
-codeVerified: 2026-10-26T15:56:00.639Z
-codeVerifiedHash: 4b8146f76f71569d
+contentHash: d3e373b7feebd675
+codeVerified: 2026-12-18T22:01:09.270Z
+codeVerifiedHash: d3e373b7feebd675
 codeVerifiedClaims: 28
 ---
 
@@ -36,7 +36,7 @@ Realm (staff / subscriber / public / integration)   ← biên giới xác thực
 
 > Ghi chú thiết kế 2026-06-03: Directus v11 đã chuyển `admin_access`, `app_access`, `enforce_tfa`, `ip_access` khỏi role và đặt trên policy. LumiBase hiện còn `roles.adminAccess/appAccess`; nên coi đây là compatibility layer và migrate về policy flags để role chỉ còn là grouping. Strategy chi tiết xem [Migration role flags sang policy flags](./role-policy-flag-migration.md).
 
-> `roles.parentId` có trong schema nhưng permission evaluator **không** đọc nó — **không có role inheritance**. Role con không nhận policy của role cha. Coi cột này là metadata grouping cho tới khi evaluator được thay đổi.
+> **Role inheritance (`roles.parentId`).** Role con nhận permission row của mọi policy gắn vào các role tổ tiên, cộng với của chính nó (cộng thêm, không ghi đè). `adminAccess`/`appAccess` **không** được kế thừa, dù từ cột role hay từ policy của tổ tiên; role `public` không bao giờ kế thừa. Chu trình hoặc chuỗi sâu hơn 8 cấp thì role không kế thừa gì (fail-closed). Chi tiết: [ADR-357](../architecture/decisions/adr-357-role-inheritance.md).
 
 ### 1.1. Realm ngoài staff: `public` và `subscriber`
 
