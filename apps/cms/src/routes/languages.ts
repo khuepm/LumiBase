@@ -11,6 +11,7 @@ import { requireSiteAdmin } from '../middleware/site-admin';
 import {
   LanguageRegistryError,
   addLanguage,
+  languageCompleteness,
   languageUsage,
   readLanguageRegistry,
   removeLanguage,
@@ -53,6 +54,15 @@ languagesRouter.get('/', async (c) => {
 /** Languages the "Add language" picker offers. Any valid BCP-47 tag may still be added. */
 languagesRouter.get('/catalog', (c) => c.json({ data: LANGUAGE_CATALOG }));
 
+/**
+ * How complete the site's content is in each language: `{ code, filled, total, percent }`
+ * over every translatable field of every live item. Site admin: it reads
+ * across collections regardless of the caller's collection permissions.
+ */
+languagesRouter.get('/completeness', requireSiteAdmin(), async (c) => {
+  return c.json({ data: await languageCompleteness(c.get('db'), c.get('siteId')) });
+});
+
 languagesRouter.post('/', async (c) => {
   const parsed = SiteLanguageCreateSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return invalid(c, parsed.error);
@@ -87,8 +97,8 @@ languagesRouter.put('/default', async (c) => {
   }
 });
 
-/** What removing the language would leave behind: items and translation strings holding values in it. */
-languagesRouter.get('/:code/usage', async (c) => {
+/** What removing the language would leave behind: items and translation strings holding values in it. Site admin. */
+languagesRouter.get('/:code/usage', requireSiteAdmin(), async (c) => {
   try {
     return c.json({ data: await languageUsage(c.get('db'), c.get('siteId'), c.req.param('code')) });
   } catch (err) {

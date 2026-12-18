@@ -37,6 +37,7 @@ describe("client.languages", () => {
     await client.languages.update("pt-BR", { enabled: false });
     await client.languages.reorder(["pt-BR", "en"]);
     await client.languages.setDefault("pt-BR");
+    await client.languages.completeness();
     await client.languages.usage("zh-Hant");
     await client.languages.remove("vi");
     await client.languages.remove("vi", { confirm: true });
@@ -47,6 +48,7 @@ describe("client.languages", () => {
       { method: "PATCH", path: "/api/v1/languages/pt-BR", body: { enabled: false } },
       { method: "PUT", path: "/api/v1/languages/order", body: { codes: ["pt-BR", "en"] } },
       { method: "PUT", path: "/api/v1/languages/default", body: { code: "pt-BR" } },
+      { method: "GET", path: "/api/v1/languages/completeness", body: undefined },
       { method: "GET", path: "/api/v1/languages/zh-Hant/usage", body: undefined },
       { method: "DELETE", path: "/api/v1/languages/vi", body: undefined },
       { method: "DELETE", path: "/api/v1/languages/vi?confirm=true", body: undefined },

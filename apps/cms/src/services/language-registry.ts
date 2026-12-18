@@ -173,15 +173,10 @@ export async function setDefaultLanguage(db: Db, siteId: string, codeInput: stri
   return readLanguageRegistry(db, siteId);
 }
 
-/** How much content and how many translation strings exist in `code`. */
-export async function languageUsage(db: Db, siteId: string, codeInput: string): Promise<LanguageUsage> {
-  const code = requireCode(codeInput);
+/** Translatable field names of the site, grouped by collection id. */
+async function translatableFieldsByCollection(db: Db, siteId: string): Promise<Map<string, string[]>> {
   const fieldRows = await db
-    .select({
-      collectionId: fields.collectionId,
-      name: fields.name,
-      interface: fields.interface,
-    })
+    .select({ collectionId: fields.collectionId, name: fields.name, interface: fields.interface })
     .from(fields)
     .where(eq(fields.siteId, siteId));
   const byCollection = new Map<string, string[]>();
@@ -189,16 +184,65 @@ export async function languageUsage(db: Db, siteId: string, codeInput: string): 
     if (!isTranslatableField(field)) continue;
     byCollection.set(field.collectionId, [...(byCollection.get(field.collectionId) ?? []), field.name]);
   }
+  return byCollection;
+}
+
+/** SQL: the item holds a non-empty value for `name` in `code`. */
+function hasLocaleValue(name: string, code: string): SQL {
+  return sql`(jsonb_typeof(${items.data} -> ${name}) = 'object' and nullif(btrim(${items.data} -> ${name} ->> ${code}), '') is not null)`;
+}
+
+/** How complete the site's content is in one language. */
+export interface LanguageCompleteness {
+  code: string;
+  /** Translatable values present in this language. */
+  filled: number;
+  /** Translatable values there could be: items × translatable fields. */
+  total: number;
+  /** `filled / total`, 0–100. 100 when the site has nothing to translate. */
+  percent: number;
+}
+
+/**
+ * Content completeness per registered language, over every translatable
+ * field of every live item of the site. One aggregate query per collection.
+ */
+export async function languageCompleteness(db: Db, siteId: string): Promise<LanguageCompleteness[]> {
+  const registry = await readLanguageRegistry(db, siteId);
+  const codes = registry.languages.map((language) => language.code);
+  const byCollection = await translatableFieldsByCollection(db, siteId);
+  const filled = new Map<string, number>(codes.map((code) => [code, 0]));
+  let total = 0;
+  for (const [collectionId, names] of byCollection) {
+    const columns: Record<string, SQL<number>> = { items: sql<number>`count(*)::int` };
+    codes.forEach((code, index) => {
+      const perField = names.map((name) => sql`(${hasLocaleValue(name, code)})::int`);
+      columns[`c${index}`] = sql<number>`coalesce(sum(${sql.join(perField, sql` + `)}), 0)::int`;
+    });
+    const [row] = await db
+      .select(columns)
+      .from(items)
+      .where(and(eq(items.siteId, siteId), eq(items.collectionId, collectionId), isNull(items.deletedAt)));
+    total += Number(row?.['items'] ?? 0) * names.length;
+    codes.forEach((code, index) => filled.set(code, filled.get(code)! + Number(row?.[`c${index}`] ?? 0)));
+  }
+  return codes.map((code) => ({
+    code,
+    filled: filled.get(code)!,
+    total,
+    percent: total === 0 ? 100 : Math.round((filled.get(code)! / total) * 100),
+  }));
+}
+
+/** How much content and how many translation strings exist in `code`. */
+export async function languageUsage(db: Db, siteId: string, codeInput: string): Promise<LanguageUsage> {
+  const code = requireCode(codeInput);
+  const byCollection = await translatableFieldsByCollection(db, siteId);
   let itemCount = 0;
   if (byCollection.size > 0) {
     const perCollection: SQL[] = [];
     for (const [collectionId, names] of byCollection) {
-      const anyField = or(
-        ...names.map(
-          (name) =>
-            sql`(jsonb_typeof(${items.data} -> ${name}) = 'object' and nullif(btrim(${items.data} -> ${name} ->> ${code}), '') is not null)`,
-        ),
-      )!;
+      const anyField = or(...names.map((name) => hasLocaleValue(name, code)))!;
       perCollection.push(and(eq(items.collectionId, collectionId), anyField)!);
     }
     const [row] = await db
