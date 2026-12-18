@@ -6,7 +6,15 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { ReactNode } from 'react';
 
 const granted = new Set<string>();
-const state = vi.hoisted(() => ({ fields: [] as unknown[], unreadable: new Set<string>(), admin: false }));
+const state = vi.hoisted(() => ({
+  fields: [] as unknown[],
+  unreadable: new Set<string>(),
+  admin: false,
+  relations: [] as unknown[],
+  related: {} as Record<string, unknown[]>,
+  deniedCollections: new Set<string>(),
+}));
+const detail = vi.fn();
 const list = vi.fn();
 const children = vi.fn();
 const getCollection = vi.fn();
@@ -26,17 +34,18 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@/lib/api', () => ({
   getApiClient: () => ({
     schema: {
-      listFields: async () => ({ data: state.fields }),
+      listFields: async (name: string) => ({ data: name === 'tasks' ? state.fields : (state.related[name] ?? []) }),
+      listRelations: async () => ({ data: state.relations }),
       getCollection,
     },
-    items: () => ({ list, reorder, tree: { children, move: vi.fn() } }),
+    items: () => ({ list, reorder, detail, tree: { children, move: vi.fn() } }),
   }),
 }));
 vi.mock('@/lib/use-permissions', () => ({
   usePermissions: () => ({
     isLoading: false,
     isAdmin: state.admin,
-    can: (_c: string, action: string) => granted.has(action),
+    can: (c: string, action: string) => !state.deniedCollections.has(c) && granted.has(action),
     fieldAllowed: (_c: string, _a: string, name: string) => !state.unreadable.has(name),
   }),
 }));
@@ -79,6 +88,9 @@ beforeEach(() => {
   presets.effective = null;
   state.unreadable.clear();
   state.admin = false;
+  state.relations = [];
+  state.related = {};
+  state.deniedCollections.clear();
   granted.clear();
   granted.add('read');
   getCollection.mockResolvedValue({ data: { name: 'tasks', meta: {} } });
@@ -489,5 +501,78 @@ describe('items list — search and typed filters (#1256 TB05)', () => {
     const names = [...fieldSelect().options].map((o) => o.value);
     expect(names).toContain('a');
     expect(names).not.toContain('b');
+  });
+});
+
+describe('items list — relation columns (#1256 TB06)', () => {
+  const author = { id: 'rel1', manyCollection: 'tasks', manyField: 'author', oneCollection: 'people', type: 'm2o', aliasField: 'author' };
+  const tags = { id: 'rel2', manyCollection: 'tasks', manyField: 'tags', oneCollection: 'tags', type: 'm2m', junctionCollection: 'tasks_tags', aliasField: 'tags' };
+  const m2oField = { ...f('f1', 'author', 'Author'), interface: 'relation-m2o', display: 'relation', displayOptions: { collection: 'people', displayField: 'name' } };
+  const lastParams = () => list.mock.calls.at(-1)![0] as { deep?: unknown };
+
+  beforeEach(() => {
+    state.relations = [author, tags];
+    state.related = { people: [f('p1', 'name', 'Name'), f('p2', 'email')], tags: [f('t1', 'label', 'Label')] };
+    list.mockResolvedValue({
+      data: [
+        { id: 'r1', status: 'draft', updatedAt: '2026-12-01T00:00:00Z', data: { title: 'x', author: { id: 'u1', name: 'Ada', email: 'a@x' }, tags: [{ id: 't1', label: 'red' }, { id: 't2', label: 'blue' }] } },
+      ],
+      meta: { total: 1 },
+    });
+  });
+
+  it('reads an m2o label with the list request, without a request per row', async () => {
+    renderPage([m2oField, f('f2', 'title')]);
+    await waitFor(() => expect(lastParams().deep).toEqual({ author: { fields: ['id', 'name'] } }));
+    await waitFor(() => expect(screen.getByText('Ada')).toBeTruthy());
+    expect(detail).not.toHaveBeenCalled();
+  });
+
+  it('adds a field of a related collection as a column', async () => {
+    renderPage([m2oField, f('f2', 'title')]);
+    await waitFor(() => expect(lastParams().deep).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Show Author › email' }));
+    expect(headers()).toContain('Author › email');
+    await waitFor(() => expect(lastParams().deep).toEqual({ author: { fields: ['email', 'id', 'name'] } }));
+    await waitFor(() => expect(screen.getByText('a@x')).toBeTruthy());
+    // Not sortable through the relation (yet): a plain header.
+    expect(screen.queryByRole('button', { name: 'Author › email' })).toBeNull();
+  });
+
+  it('shows a to-many relation as a short list with a count', async () => {
+    renderPage([m2oField, f('f2', 'title')]);
+    await waitFor(() => expect(lastParams().deep).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Show tags › Label' }));
+    await waitFor(() => expect(lastParams().deep).toEqual(expect.objectContaining({ tags: { fields: ['id', 'label'], limit: 26 } })));
+    await waitFor(() => expect(screen.getByTestId('to-many-count').textContent).toBe('(2)'));
+    expect(screen.getByText('red')).toBeTruthy();
+  });
+
+  it('offers nothing through a related collection the user cannot read, or an unreadable field', async () => {
+    state.deniedCollections.add('people');
+    state.related.tags = [f('t1', 'label', 'Label'), f('t2', 'secret')];
+    state.unreadable.add('secret');
+    renderPage([m2oField, f('f2', 'title')]);
+    await waitFor(() => expect(headers()).toContain('title'));
+    fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
+    await screen.findByRole('button', { name: 'Show tags › Label' });
+    expect(screen.queryByRole('button', { name: /Show Author ›/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Show tags › secret' })).toBeNull();
+  });
+
+  it('opens a saved relation column, and drops one whose relation is gone', async () => {
+    presets.effective = {
+      id: 'p_own',
+      sourceScope: 'user',
+      collection: 'tasks',
+      layoutQuery: {},
+      filter: {},
+      layoutOptions: { table: { version: 1, columns: ['id', 'author.name', 'gone.name'] } },
+    };
+    renderPage([m2oField, f('f2', 'title')]);
+    await waitFor(() => expect(headers()).toEqual(['', 'id', 'Author › Name']));
+    await waitFor(() => expect(screen.getByText('Ada')).toBeTruthy());
   });
 });

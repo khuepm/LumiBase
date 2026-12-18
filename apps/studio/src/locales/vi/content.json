@@ -93,7 +93,8 @@
         "updated_at": "cập nhật"
       },
       "groupSystem": "Hệ thống",
-      "groupFields": "Trường"
+      "groupFields": "Trường",
+      "groupRelation": "Liên kết"
     },
     "manualOrder": {
       "header": "Thứ tự",

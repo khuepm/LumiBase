@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import {
@@ -24,6 +24,18 @@ import { BulkRawEditor } from './bulk-raw-editor';
 import { ExportDialog } from './export-dialog';
 import { ImportDialog } from './import-dialog';
 import { resolveDisplay } from './displays/registry';
+import { RelationDisplay } from './displays/relation';
+import { readDisplayOptions } from './displays/types';
+import {
+  TO_MANY_SHOWN,
+  expandedMany,
+  expandedOne,
+  relationDeep,
+  relationSources,
+  splitRelationKey,
+  toManyCount,
+  type RelationSource,
+} from './relation-columns';
 import { FilterBuilder, compileFilter, type FilterCondition } from './filter-builder';
 import { andFilters, filterFieldOptions, searchFilter, searchableFields, syncFilterColumns } from './filter-types';
 import { MapLayout, geopointFields } from './geo/map-layout';
@@ -311,26 +323,59 @@ export function ItemsListPage() {
   const canUpdate = perms.can(collection, 'update');
   const canCreate = perms.can(collection, 'create');
 
-  const itemsQuery = useQuery({
-    queryKey: ['items', collection, filterPayload, sort, page, modifiedOnly],
-    queryFn: () =>
-      client.items(collection as never).list({
-        ...(modifiedOnly ? { modifiedSincePublish: true } : {}),
-        filter: filterPayload,
-        sort: [`${sort.dir === 'desc' ? '-' : ''}${sort.field}`],
-        limit: PAGE_SIZE,
-        offset: page * PAGE_SIZE,
-      }),
-    // Wait for the collection so a tree collection does not also fetch the flat page.
-    enabled:
-      !perms.isLoading &&
-      canRead &&
-      !collectionQuery.isLoading &&
-      !showTree &&
-      (collectionQuery.data?.singleton !== true || wantsListView(search)),
-  });
-
   const filterableFields = readableFields;
+
+  // ── Relation columns (#1256 TB06) ────────────────────────────────────────
+  // Offered through relations whose related collection the user can read
+  // (and, for m2o, whose foreign-key field they can read), with that
+  // collection's readable fields. Values come with the list request (`deep`).
+  const relationsQuery = useQuery({
+    queryKey: ['relations'],
+    queryFn: async () => (await client.schema.listRelations()).data,
+    enabled: fieldsReady && !showTree,
+    staleTime: 60_000,
+  });
+  const relationSourcesList = useMemo(
+    () =>
+      relationSources(collection, relationsQuery.data ?? []).filter(
+        (s) =>
+          perms.can(s.related, 'read') &&
+          (s.many ? perms.fieldAllowed(collection, 'read', s.base) : fieldByName.has(s.base)),
+      ),
+    [relationsQuery.data, collection, perms, fieldByName],
+  );
+  const relatedCollections = useMemo(
+    () => [...new Set(relationSourcesList.map((s) => s.related))],
+    [relationSourcesList],
+  );
+  const relatedFieldQueries = useQueries({
+    queries: relatedCollections.map((name) => ({
+      queryKey: ['fields', name],
+      queryFn: async () => (await client.schema.listFields(name)).data,
+      staleTime: 60_000,
+    })),
+  });
+  const relatedFields = useMemo(() => {
+    const out = new Map<string, FieldResource[]>();
+    relatedCollections.forEach((name, i) => {
+      const list = relatedFieldQueries[i]?.data ?? [];
+      out.set(
+        name,
+        list.filter((f) => isColumnField(f) && perms.fieldAllowed(name, 'read', f.name)),
+      );
+    });
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [relatedCollections, perms, ...relatedFieldQueries.map((q) => q.data)]);
+  const sourceByBase = useMemo(() => new Map(relationSourcesList.map((s) => [s.base, s])), [relationSourcesList]);
+  /** Field of a relation column (`author.name` → the related `name` field). */
+  const relationColumn = (key: string): { source: RelationSource; field: FieldResource } | null => {
+    const parts = splitRelationKey(key);
+    if (!parts) return null;
+    const source = sourceByBase.get(parts.base);
+    const field = source ? relatedFields.get(source.related)?.find((f) => f.name === parts.field) : undefined;
+    return source && field ? { source, field } : null;
+  };
 
   // ── Columns (#1256 TB04) ─────────────────────────────────────────────────
   // The saved layout picks and orders columns; without one the table shows
@@ -343,9 +388,17 @@ export function ItemsListPage() {
       ...readableFields
         .filter(isColumnField)
         .map((f) => ({ key: fieldColumnKey(f.name), label: f.label || f.name, group: 'field' as const })),
+      ...relationSourcesList.flatMap((s) => {
+        const baseLabel = fieldByName.get(s.base)?.label || s.base;
+        return (relatedFields.get(s.related) ?? []).map((f) => ({
+          key: `${s.base}.${f.name}`,
+          label: `${baseLabel} › ${f.label || f.name}`,
+          group: 'relation' as const,
+        }));
+      }),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [readableFields, hasStatusField, tt],
+    [readableFields, hasStatusField, tt, relationSourcesList, relatedFields, fieldByName],
   );
   const defaultCols = useMemo(() => defaultColumns(readableFields), [readableFields]);
   const columnKeys = useMemo(() => new Set(columnOptions.map((o) => o.key)), [columnOptions]);
@@ -354,6 +407,19 @@ export function ItemsListPage() {
     [tableLayout, columnKeys, defaultCols],
   );
   const [filterAddedColumns, setFilterAddedColumns] = useState<string[]>([]);
+  // An m2o field shown with the relation display reads its label from the
+  // list request too, instead of one request per related item.
+  const m2oDisplays = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const key of columns) {
+      const f = fieldByName.get(key);
+      if (f && sourceByBase.has(key) && isRelationDisplay(f)) {
+        out.set(key, readDisplayOptions<{ displayField?: string }>(f).displayField ?? 'id');
+      }
+    }
+    return out;
+  }, [columns, fieldByName, sourceByBase]);
+  const deep = useMemo(() => relationDeep(columns, relationSourcesList, m2oDisplays), [columns, relationSourcesList, m2oDisplays]);
   const setColumns = (next: string[]) => {
     touch();
     // Editing the columns keeps them: a filter no longer takes its column away.
@@ -388,6 +454,26 @@ export function ItemsListPage() {
   const hasGeo = geopointFields(filterableFields).length > 0 && !showTree;
   const showMap = hasGeo && layout === 'map';
 
+  const itemsQuery = useQuery({
+    queryKey: ['items', collection, filterPayload, sort, page, modifiedOnly, deep],
+    queryFn: () =>
+      client.items(collection as never).list({
+        ...(modifiedOnly ? { modifiedSincePublish: true } : {}),
+        ...(deep ? { deep } : {}),
+        filter: filterPayload,
+        sort: [`${sort.dir === 'desc' ? '-' : ''}${sort.field}`],
+        limit: PAGE_SIZE,
+        offset: page * PAGE_SIZE,
+      }),
+    // Wait for the collection so a tree collection does not also fetch the flat page.
+    enabled:
+      !perms.isLoading &&
+      canRead &&
+      !collectionQuery.isLoading &&
+      !showTree &&
+      (collectionQuery.data?.singleton !== true || wantsListView(search)),
+  });
+
   const total = itemsQuery.data?.meta?.total ?? 0;
   const rows = itemsQuery.data?.data ?? [];
   const manualMode = manualSort && canUpdate && sort.field === 'sort' && sort.dir === 'asc';
@@ -398,7 +484,7 @@ export function ItemsListPage() {
   }, [manualSort]);
   // Manual order (#1256 TB03): the dropped row moves at once; a failed move
   // restores the previous order and says why.
-  const itemsKey = ['items', collection, filterPayload, sort, page, modifiedOnly] as const;
+  const itemsKey = ['items', collection, filterPayload, sort, page, modifiedOnly, deep] as const;
   const [moveError, setMoveError] = useState<string | null>(null);
   type ItemsPage = { data: ListRow[]; meta?: unknown };
   const reorderMutation = useMutation({
@@ -797,7 +883,9 @@ export function ItemsListPage() {
                     // named `status`: the API resolves that sort key to the
                     // system column.
                     const sortable = system || (f !== undefined && isSortableField(f));
-                    const label = system ? systemLabel(key) : f?.label || columnFieldName(key);
+                    const label = system
+                      ? systemLabel(key)
+                      : (f?.label || columnOptions.find((o) => o.key === key)?.label || columnFieldName(key));
                     return (
                       <ColumnTh
                         key={key}
@@ -871,6 +959,8 @@ export function ItemsListPage() {
                             column={key}
                             row={row}
                             field={isSystemColumn(key) ? undefined : fieldByName.get(columnFieldName(key))}
+                            relation={relationColumn(key)}
+                            source={sourceByBase.get(key)}
                             collection={collection}
                           />
                         ))}
@@ -1090,13 +1180,20 @@ function Cell({
   column,
   row,
   field,
+  relation,
+  source,
   collection,
 }: {
   column: string;
   row: ListRow;
   field: FieldResource | undefined;
+  /** Set for a relation column (`author.name`). */
+  relation?: { source: RelationSource; field: FieldResource } | null;
+  /** Set when `field` is the base of a relation (its expanded item may be in the row). */
+  source?: RelationSource;
   collection: string;
 }): ReactNode {
+  if (relation) return <RelationCell row={row} {...relation} />;
   switch (column) {
     case 'id':
       return (
@@ -1116,13 +1213,55 @@ function Cell({
     default: {
       if (!field) return <td className="px-4 py-2" />;
       const Display = resolveDisplay(field);
+      let value = row.data?.[field.name];
+      const expanded = source && !source.many ? expandedOne(row.data, source) : undefined;
+      // The relation display takes the expanded item as is; any other
+      // display keeps the foreign key (the expansion may have replaced it).
+      if (expanded) value = isRelationDisplay(field) ? expanded : (source!.alias === field.name ? expanded.id : value);
       return (
         <td className="px-4 py-2 text-muted-foreground">
-          <Display field={field} value={row.data?.[field.name]} row={row.data ?? undefined} />
+          <Display field={field} value={value} row={row.data ?? undefined} />
         </td>
       );
     }
   }
+}
+
+/** Whether a field's list cell uses the relation display (by display key or interface). */
+function isRelationDisplay(field: FieldResource): boolean {
+  return resolveDisplay(field) === RelationDisplay;
+}
+
+/** A field of a related item: one value (m2o) or a short list with a count (to-many). */
+function RelationCell({ row, source, field }: { row: ListRow; source: RelationSource; field: FieldResource }) {
+  const Display = resolveDisplay(field);
+  if (!source.many) {
+    const item = expandedOne(row.data, source);
+    return (
+      <td className="px-4 py-2 text-muted-foreground">
+        {item ? <Display field={field} value={item[field.name]} row={item} /> : <span>—</span>}
+      </td>
+    );
+  }
+  const items = expandedMany(row.data, source);
+  return (
+    <td className="px-4 py-2 text-muted-foreground">
+      {items.length === 0 ? (
+        <span>—</span>
+      ) : (
+        <span className="inline-flex flex-wrap items-center gap-1">
+          {items.slice(0, TO_MANY_SHOWN).map((item, i) => (
+            <span key={typeof item.id === 'string' ? item.id : i} className="rounded bg-muted px-1">
+              <Display field={field} value={item[field.name]} row={item} />
+            </span>
+          ))}
+          <span className="text-[10px] text-muted-foreground" data-testid="to-many-count">
+            ({toManyCount(items.length)})
+          </span>
+        </span>
+      )}
+    </td>
+  );
 }
 
 function StatusBadge({ status }: { status: string }) {

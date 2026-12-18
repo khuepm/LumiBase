@@ -93,7 +93,8 @@
         "updated_at": "updated"
       },
       "groupSystem": "System",
-      "groupFields": "Fields"
+      "groupFields": "Fields",
+      "groupRelation": "Related"
     },
     "manualOrder": {
       "header": "Order",

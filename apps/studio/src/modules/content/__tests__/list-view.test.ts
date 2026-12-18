@@ -144,7 +144,10 @@ describe('resolveSavedView', () => {
     );
     expect(v.sort).toBeNull();
     expect(v.filters).toEqual([{ field: 'title', op: '_eq', value: 'y' }]);
-    expect(v.layout?.columns).toEqual(['title']);
+    // A relation column is kept here and dropped by `effectiveColumns` when
+    // the relation or related field is not available (TB06).
+    expect(v.layout?.columns).toEqual(['title', 'gone_rel.name']);
+    expect(effectiveColumns(v.layout, new Set(['id', 'title']), ['id'])).toEqual(['id', 'title']);
   });
 
   it('a preset from before this epic (no layout, sort only) still applies', () => {
