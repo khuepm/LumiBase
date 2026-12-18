@@ -4,7 +4,19 @@ import type { AuthRealm as ContractAuthRealm } from "@lumibase/contracts/schemas
 
 import { createLumiClient, LumiError } from "../../client";
 import { legacyRest } from "../legacy";
-import { auth, getCurrentUser, login, register, type AuthRealm, type AuthSession } from "../auth";
+import {
+  auth,
+  exchangeSocialCode,
+  forgotPassword,
+  getCurrentUser,
+  getPasswordPolicy,
+  login,
+  register,
+  resendVerification,
+  startSocialSignIn,
+  type AuthRealm,
+  type AuthSession,
+} from "../auth";
 
 type Call = { url: string; method: string; body: unknown; auth: string | null; site: string | null };
 
@@ -358,6 +370,43 @@ describe("sign-out and persistence", () => {
   });
 });
 
+describe("captcha (bot protection)", () => {
+  it("reads the site key and actions from the password policy, and sends captchaToken", async () => {
+    const { fetcher, calls } = server({
+      "GET /api/v1/auth/password-policy": () =>
+        json(200, {
+          data: {
+            minLength: 12,
+            captcha: { provider: "turnstile", siteKey: "0x4AAAAAAA-k", actions: { register: "register", login: "login" } },
+          },
+        }),
+      "POST /api/v1/auth/register": () => json(202, { data: { status: "pending_verification" } }),
+      "POST /api/v1/auth/login": () => json(200, { data: session(1) }),
+      "POST /api/v1/auth/resend-verification": () => json(202, { data: { status: "sent" } }),
+      "POST /api/v1/auth/forgot-password": () => json(202, { data: { status: "reset_requested" } }),
+    });
+    const c = createLumiClient({ url: "https://cms.example.test", token: "", siteId: "s", fetcher });
+    const policy = await c.request(getPasswordPolicy());
+    expect(policy.captcha?.actions.login).toBe("login");
+    expect(policy.captcha?.siteKey).toBe("0x4AAAAAAA-k");
+
+    await c.request(register({ email: "a@example.test", password: "Pw-123456789!", captchaToken: "t1" }));
+    await c.request(login({ email: "a@example.test", password: "Pw-123456789!", captchaToken: "t2" }));
+    await c.request(forgotPassword("a@example.test", undefined, { captchaToken: "t3" }));
+    await c.request(forgotPassword("a@example.test"));
+    await c.request(resendVerification("a@example.test", { captchaToken: "t4" }));
+    await c.request(resendVerification("a@example.test"));
+    expect(calls.slice(1).map((call) => call.body)).toEqual([
+      { email: "a@example.test", password: "Pw-123456789!", captchaToken: "t1" },
+      { email: "a@example.test", password: "Pw-123456789!", captchaToken: "t2" },
+      { email: "a@example.test", captchaToken: "t3" },
+      { email: "a@example.test" },
+      { email: "a@example.test", captchaToken: "t4" },
+      { email: "a@example.test" },
+    ]);
+  });
+});
+
 describe("plugin order", () => {
   it("keeps both auth namespaces whichever plugin comes first", () => {
     const { fetcher } = server({});
@@ -373,5 +422,61 @@ describe("plugin order", () => {
 describe("auth types mirror @lumibase/contracts", () => {
   it("AuthRealm", () => {
     expectTypeOf<AuthRealm>().toEqualTypeOf<ContractAuthRealm>();
+  });
+});
+
+describe("social sign-in", () => {
+  const challenge = { status: "mfa_required", challengeToken: "ch", expiresIn: 300, methods: ["totp"] };
+
+  it("starts with the client's PKCE challenge and returns the provider URL", async () => {
+    const { fetcher, calls } = server({
+      "POST /api/v1/auth/social/google/start": () =>
+        json(200, { data: { authorizationUrl: "https://accounts.google.com/o?x=1", expiresIn: 600 } }),
+    });
+    const c = createLumiClient({ url: "https://cms.example.test", token: "", siteId: "wordai", fetcher });
+    const out = await c.request(
+      startSocialSignIn("google", { redirectUri: "https://app.example.test/cb", codeChallenge: "c".repeat(43), state: "s" }),
+    );
+    expect(out.authorizationUrl).toContain("accounts.google.com");
+    expect(calls[0]!.body).toEqual({
+      redirectUri: "https://app.example.test/cb",
+      codeChallenge: "c".repeat(43),
+      state: "s",
+      codeChallengeMethod: "S256",
+    });
+  });
+
+  it("surfaces the exchange's MFA challenge exactly like login", async () => {
+    let mfa = true;
+    const { fetcher, calls } = server({
+      "POST /api/v1/auth/social/exchange": () => json(200, { data: mfa ? challenge : session(2) }),
+    });
+    const c = createLumiClient({ url: "https://cms.example.test", token: "", siteId: "wordai", fetcher });
+    expect(await c.request(exchangeSocialCode({ code: "one-time", codeVerifier: "v" }))).toEqual(challenge);
+    expect(calls[0]!.body).toEqual({ code: "one-time", codeVerifier: "v" });
+    mfa = false;
+    const ok = await c.request(exchangeSocialCode({ code: "one-time-2", codeVerifier: "v" }));
+    expect(ok.status).toBe("authenticated");
+    expect(c.token).toBe("");
+  });
+
+  it("the plugin adopts nothing on a challenge, then the session once the factor is verified", async () => {
+    const seen: Array<AuthSession | null> = [];
+    const { fetcher, calls } = server({
+      "POST /api/v1/auth/social/exchange": () => json(200, { data: challenge }),
+      "POST /api/v1/auth/verify-totp": () => json(200, { data: session(3) }),
+    });
+    const lumi = createLumiClient({ url: "https://cms.example.test", token: "", siteId: "wordai", fetcher }).with(
+      auth({ onSession: (s) => seen.push(s) }),
+    );
+    const result = await lumi.auth.exchangeSocialCode({ code: "one-time", codeVerifier: "v" });
+    expect(result.status).toBe("mfa_required");
+    expect(lumi.token).toBe("");
+    expect(seen).toEqual([]);
+    if (result.status !== "mfa_required") throw new Error("expected a challenge");
+    await lumi.auth.verifyTotp({ challengeToken: result.challengeToken, code: "123456" });
+    expect(lumi.token).toBe("access-3");
+    expect(seen).toHaveLength(1);
+    expect(calls[1]!.body).toEqual({ challengeToken: "ch", code: "123456" });
   });
 });

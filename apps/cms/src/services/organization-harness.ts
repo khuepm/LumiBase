@@ -8,8 +8,9 @@ import type { RuntimeContext } from '@lumibase/runtime';
 import type { HarnessExecutionResult } from './ai-harness';
 import type { McpHarnessPort } from './mcp-service';
 import { AuditLogger } from '../modules/audit/logger';
-import { executeOrganizationMutation, lockOrganization, organizationFail, OrganizationError,
+import { checkOrganizationQuota, executeOrganizationMutation, inviteAddsMember, lockOrganization, organizationFail, OrganizationError,
   resolveOrganizationActorRole, type OrganizationActor, type OrganizationMutation, type OrganizationDb } from './organization-operations';
+import { isQuotaExceededError, NO_QUOTA, type QuotaGate } from '../platform/quota';
 import { finalizeSiteProvisioning } from './site-provisioning';
 import { invalidateSiteExists } from './domains/site-exists-cache';
 import { invalidateSiteOrganization } from './domains/site-organization-cache';
@@ -38,6 +39,12 @@ export interface OrganizationHarnessContext {
   runtime?: RuntimeContext;
   requestId?: string;
   actorEmail?: string;
+  /**
+   * Count dimensions (#1113). A request for `create_site` or
+   * `invite_org_member` is checked when it is made, so the agent learns of a
+   * refusal at once; the execution after approval is checked again.
+   */
+  quota?: QuotaGate;
 }
 export class OrganizationHarness implements McpHarnessPort {
   constructor(private readonly context: OrganizationHarnessContext) {}
@@ -74,6 +81,11 @@ export class OrganizationHarness implements McpHarnessPort {
             .where(eq(organizationMembers.organizationId, organizationId));
           return { status: 'executed' as const, data };
         }
+        if (operation === 'create_site' || operation === 'invite_org_member') {
+          const quota = this.context.quota ?? NO_QUOTA;
+          const addsMember = operation === 'create_site' || !quota.active || await inviteAddsMember(tx, organizationId, input);
+          await checkOrganizationQuota(quota, tx, organizationId, operation, !addsMember);
+        }
         // Every org write is an explicit, durable human action. confirm is not an execution grant.
         await tx.insert(aiApprovals).values({ id: runId, siteId: null, organizationId,
           organizationRequester: requester, agentName: 'lumibase-mcp', skillName: name,
@@ -84,6 +96,11 @@ export class OrganizationHarness implements McpHarnessPort {
       await this.audit('organization_mcp_call', runId, { skillName: name, status: result.status, requester });
       return { ...result, organizationId, runId };
     } catch (error) {
+      if (isQuotaExceededError(error)) {
+        const body = error.body();
+        await this.audit('organization_mcp_denied', runId, { skillName: name, code: 'LIMIT_EXCEEDED', requester });
+        return { status: 'denied', code: 'LIMIT_EXCEEDED', message: error.message, errors: body.errors, organizationId, runId };
+      }
       const code = error instanceof OrganizationError ? error.code : 'INTERNAL_ERROR';
       await this.audit('organization_mcp_denied', runId, { skillName: name, code, requester });
       return { status: 'denied', code, message: code, organizationId, runId };
@@ -126,6 +143,8 @@ export function redactApprovalResult(result: unknown): unknown {
 export async function decideOrganizationApproval(input: {
   db: Database; organizationId: string; approvalId: string; decider: OrganizationActor;
   decision: 'approved' | 'rejected'; env: AppEnv['Bindings']; runtime?: RuntimeContext; requestId?: string;
+  /** Count dimensions (#1113), checked on the execution itself. */
+  quota?: QuotaGate;
 }) {
   if (input.decider.type !== 'user') organizationFail('ORGANIZATION_FORBIDDEN', 403);
   let createdSiteId: string | undefined;
@@ -164,7 +183,7 @@ export async function decideOrganizationApproval(input: {
       const requesterRole = await resolveOrganizationActorRole(tx, input.organizationId, requester.data!);
       if (!canRequest(requesterRole, operation)) organizationFail('REQUESTER_REVOKED', 409);
       if (!Object.hasOwn(OrganizationToolSchemas, row!.skillName) || readActions.has(operation)) organizationFail('VALIDATION', 400);
-      const execution = await executeOrganizationMutation(tx, input.organizationId, operation, storedArgs, input.decider);
+      const execution = await executeOrganizationMutation(tx, input.organizationId, operation, storedArgs, input.decider, input.quota);
       createdSiteId = execution.createdSiteId;
       if (operation === 'delete_site' && typeof storedArgs.siteId === 'string') deletedSiteId = storedArgs.siteId;
       if (operation === 'transfer_site' && typeof storedArgs.siteId === 'string') transferredSiteId = storedArgs.siteId;

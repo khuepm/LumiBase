@@ -35,6 +35,8 @@ const PUBLIC_AUTH_PATHS = new Set([
   '/api/v1/auth/otp/verify',
   '/api/v1/auth/magic-link/request',
   '/api/v1/auth/magic-link/verify',
+  // Anonymous (guest) sign-up.
+  '/api/v1/auth/anonymous',
 ]);
 
 export const STUDIO_ACCESS_PATH_PREFIXES = [

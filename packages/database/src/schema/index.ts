@@ -25,6 +25,7 @@ export * from './chat-agent';
 export * from './backend-templates';
 export * from './imports';
 export * from './ops';
+export * from './instance';
 export * from './activation';
 export * from './social-auth';
 export * from './locale-generation';

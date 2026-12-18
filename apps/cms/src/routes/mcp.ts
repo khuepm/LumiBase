@@ -5,6 +5,7 @@ import { organizations } from '@lumibase/database';
 import { systemDbFor } from '../middleware/db';
 import { organizationActorFromAuth, resolveOrganizationActorRole } from '../services/organization-operations';
 import { OrganizationHarness, organizationMcpEnabled } from '../services/organization-harness';
+import { organizationToolTenantRefusal } from '../middleware/tenant-state';
 import { isFrontendAudience } from '../services/auth/token-audience';
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../env';
@@ -36,6 +37,7 @@ import { governedResources, isLumibaseResourceUri, resolveResourceRead } from '.
 import {
   createMcpEventStream, mcpPrincipalKey, parseProgressToken, toolRegistryFingerprint, runChangesSince,
 } from '../services/mcp-stream';
+import { quotaGateFor } from '../platform/quota';
 import { MCP_SCOPES, bearerChallenge, narrowCapabilitiesByScopes, scopesForCapabilities } from '../services/mcp-oauth';
 
 /**
@@ -101,12 +103,20 @@ async function handleMcp(c: Context<AppEnv>) {
     const requester = organizationActorFromAuth(auth);
     const role = await resolveOrganizationActorRole(authorizationDb, target, requester);
     if (!role) return c.json({ errors: [{ code: 'NOT_FOUND' }] }, 404);
+    // Tenant state of the organization the tools act on. Without a site the
+    // chain already asked about the key's organization (`withTenantState`);
+    // with one it only asked about the site, which can belong to another.
+    if (siteId) {
+      const refusal = await organizationToolTenantRefusal(c, target);
+      if (refusal) return refusal;
+    }
     const [org] = await authorizationDb.select().from(organizations).where(eq(organizations.id, target)).limit(1);
     if (!org || !organizationMcpEnabled(org.settings, c.env)) {
       return c.json({ errors: [{ code: 'MCP_DISABLED', message: 'Enable contentOs.mcp.allowOrganizationTools for this organization.' }] }, 404);
     }
     organizationPort = new OrganizationHarness({ db: authorizationDb, organizationId: target, requester,
-      env: c.env, runtime: c.get('runtime'), requestId: c.get('requestId'), actorEmail: auth.email });
+      env: c.env, runtime: c.get('runtime'), requestId: c.get('requestId'), actorEmail: auth.email,
+      quota: quotaGateFor(c, 'mcp') });
     if (orgCall || !siteId) {
       const response = await new McpService(organizationPort, { organizationId: target }).handle(body, []);
       return response === null ? c.body(null, 202) : c.json(response);
@@ -138,6 +148,7 @@ async function handleMcp(c: Context<AppEnv>) {
   const templateToolNames = new Set<string>(BACKEND_TEMPLATE_TOOL_NAMES);
   const harness = new AISecureHarness({
     retrieval: retrievalServiceForRequest(c),
+    quota: quotaGateFor(c, 'mcp'),
     db,
     siteId,
     organizationId,
@@ -154,7 +165,12 @@ async function handleMcp(c: Context<AppEnv>) {
       onMember: (userId) => noteRequestMembers(c, [userId]),
     }),
     intentService: new IntentService({ db, siteId, userId: auth.userId ?? null, llm }),
-    configService: new ConfigService({ db, siteId, environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined) }),
+    configService: new ConfigService({
+      db,
+      siteId,
+      environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined),
+      env: c.env as unknown as Record<string, unknown>,
+    }),
     extensionsService: new ExtensionsService({
       db, siteId, userId: auth.userId ?? null, cache: runtime.cache, env: c.env,
       permissionCtx: buildRequestPermissionContext({ auth, siteId, headers: c.req.header(), ip: c.get('ip') ?? null }),

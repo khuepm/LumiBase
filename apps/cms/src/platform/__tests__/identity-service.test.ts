@@ -372,8 +372,8 @@ describe('users', () => {
     expect(await as('site-a', (s) => s.users.disable('end-a'))).toMatchObject({ ok: true, data: { status: 'suspended' } });
     expect(userRow('end-a').tokenVersion).toBe(1);
 
-    expect(await as('site-a', (s) => s.users.enable('end-a'))).toMatchObject({ ok: true, data: { status: 'active' } });
-    expect(await as('site-a', (s) => s.users.enable('end-a'))).toMatchObject({ ok: true, data: { status: 'active' } });
+    expect(await as('site-a', (s) => s.users.enable('end-a', { source: 'admin' }))).toMatchObject({ ok: true, data: { status: 'active' } });
+    expect(await as('site-a', (s) => s.users.enable('end-a', { source: 'admin' }))).toMatchObject({ ok: true, data: { status: 'active' } });
   });
 
   it('disable changes nothing when the session databases cannot be resolved, so a retry still ends every session', async () => {
@@ -392,7 +392,7 @@ describe('users', () => {
 
   it('enable does not skip email verification', async () => {
     seedUser('pending', 'pool-a', 'site-a', { status: 'invited' });
-    expect(await as('site-a', (s) => s.users.enable('pending'))).toMatchObject({ ok: false, error: { code: 'INVALID_STATE' } });
+    expect(await as('site-a', (s) => s.users.enable('pending', { source: 'admin' }))).toMatchObject({ ok: false, error: { code: 'INVALID_STATE' } });
     expect(userRow('pending').status).toBe('invited');
   });
 
@@ -415,7 +415,7 @@ describe('users', () => {
     expect(h.events.map((e) => e.event)).toEqual([{ type: 'session.revoked', userId: 'end-a', scope: 'all', reason: 'access_lost' }]);
 
     for (const op of ['delete', 'disable', 'enable', 'revokeSessions'] as const) {
-      expect(await as<unknown>('site-a', (s) => s.users[op]('end-a'))).toMatchObject({ ok: false, error: { code: 'ACCOUNT_DELETED' } });
+      expect(await as<unknown>('site-a', (s) => op === 'enable' ? s.users.enable('end-a', { source: 'admin' }) : s.users[op]('end-a'))).toMatchObject({ ok: false, error: { code: 'ACCOUNT_DELETED' } });
     }
   });
 });
@@ -445,7 +445,7 @@ describe('tenant isolation', () => {
     expect(await as('site-b', (s) => s.users.get('end-a'))).toBeNull();
     expect(await as('site-b', (s) => s.users.findByEmail('end-a@example.test'))).toBeNull();
     for (const op of ['disable', 'enable', 'revokeSessions', 'delete', 'hardDelete'] as const) {
-      expect(await as<unknown>('site-b', (s) => s.users[op]('end-a'))).toMatchObject({ ok: false, error: { code: 'NOT_FOUND', status: 404 } });
+      expect(await as<unknown>('site-b', (s) => op === 'enable' ? s.users.enable('end-a', { source: 'admin' }) : s.users[op]('end-a'))).toMatchObject({ ok: false, error: { code: 'NOT_FOUND', status: 404 } });
     }
     expect(userRow('end-a')).toMatchObject({ status: 'active', tokenVersion: 0 });
     expect(memory.rows(refreshTokens)[0]!.revokedAt).toBeNull();
@@ -481,7 +481,7 @@ describe('tenant isolation', () => {
       });
     }
     userRow('shared').status = 'suspended';
-    expect(await as('site-a', (s) => s.users.enable('shared'))).toMatchObject({ ok: false, error: { code: 'SHARED_WITH_OTHER_SITES' } });
+    expect(await as('site-a', (s) => s.users.enable('shared', { source: 'admin' }))).toMatchObject({ ok: false, error: { code: 'SHARED_WITH_OTHER_SITES' } });
     expect(userRow('shared')).toMatchObject({ status: 'suspended', tokenVersion: 0 });
     expect(memory.rows(refreshTokens).find((t) => t.id === 'rt-c')!.revokedAt).toBeNull();
     expect(h.deletions).toHaveLength(0);
@@ -658,12 +658,177 @@ describe('users.provision — idempotent on externalId', () => {
   });
 });
 
+// ─── suspension source (#1250, item 22) ───────────────────────────────────────
+
+describe('users.disable / enable — suspension source', () => {
+  beforeEach(() => {
+    seedSite('site-a', 'pool-a');
+    seedPool('pool-a');
+    seedUser('end-a', 'pool-a', 'site-a');
+  });
+
+  it('disable records admin by default, or the source given; enable clears it', async () => {
+    expect(await as('site-a', (s) => s.users.disable('end-a'))).toMatchObject({ ok: true, data: { status: 'suspended', suspendedBy: 'admin' } });
+    expect(userRow('end-a').suspendedBy).toBe('admin');
+    expect(h.audit.at(-1)).toMatchObject({ event: 'user_status_changed', metadata: { previous: 'active', current: 'suspended', source: 'admin' } });
+    expect(await as('site-a', (s) => s.users.enable('end-a', { source: 'admin' }))).toMatchObject({ ok: true, data: { status: 'active', suspendedBy: null } });
+    expect(userRow('end-a').suspendedBy).toBeNull();
+    expect(h.audit.at(-1)).toMatchObject({ metadata: { previous: 'suspended', current: 'active', source: 'admin' } });
+
+    expect(await as('site-a', (s) => s.users.disable('end-a', { source: 'directory_sync' }))).toMatchObject({
+      ok: true,
+      data: { suspendedBy: 'directory_sync' },
+    });
+  });
+
+  it('a directory sync cannot lift an administrator\'s suspension, and nothing changes', async () => {
+    await as('site-a', (s) => s.users.disable('end-a', { source: 'admin' }));
+    const auditBefore = h.audit.length;
+    const res = await as('site-a', (s) => s.users.enable('end-a', { source: 'directory_sync' }));
+    expect(res).toMatchObject({ ok: false, error: { code: 'SUSPENSION_SOURCE_MISMATCH', status: 409, details: { suspendedBy: 'admin' } } });
+    expect(userRow('end-a')).toMatchObject({ status: 'suspended', suspendedBy: 'admin' });
+    expect(h.audit).toHaveLength(auditBefore);
+  });
+
+  it('an administrator cannot lift a directory or anomaly suspension either: each source lifts its own', async () => {
+    for (const source of ['directory_sync', 'anomaly'] as const) {
+      userRow('end-a').status = 'active';
+      userRow('end-a').suspendedBy = null;
+      await as('site-a', (s) => s.users.disable('end-a', { source }));
+      expect(await as('site-a', (s) => s.users.enable('end-a', { source: 'admin' }))).toMatchObject({
+        ok: false,
+        error: { code: 'SUSPENSION_SOURCE_MISMATCH', details: { suspendedBy: source } },
+      });
+      expect(await as('site-a', (s) => s.users.enable('end-a', { source }))).toMatchObject({ ok: true, data: { status: 'active' } });
+    }
+  });
+
+  it('a second disable keeps the first source (the ban stays the administrator\'s)', async () => {
+    await as('site-a', (s) => s.users.disable('end-a', { source: 'admin' }));
+    expect(await as('site-a', (s) => s.users.disable('end-a', { source: 'directory_sync' }))).toMatchObject({
+      ok: true,
+      data: { status: 'suspended', suspendedBy: 'admin' },
+    });
+    expect(userRow('end-a').suspendedBy).toBe('admin');
+  });
+
+  it('a suspension without a recorded source (older app version) reads and lifts as admin', async () => {
+    userRow('end-a').status = 'suspended';
+    userRow('end-a').suspendedBy = null;
+    expect(await as('site-a', (s) => s.users.get('end-a'))).toMatchObject({ suspendedBy: 'admin' });
+    expect(await as('site-a', (s) => s.users.enable('end-a', { source: 'directory_sync' }))).toMatchObject({
+      ok: false,
+      error: { code: 'SUSPENSION_SOURCE_MISMATCH' },
+    });
+    expect(await as('site-a', (s) => s.users.enable('end-a', { source: 'admin' }))).toMatchObject({ ok: true });
+  });
+
+  it('refuses an unknown source', async () => {
+    expect(await as('site-a', (s) => s.users.disable('end-a', { source: 'someone' as never }))).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
+    expect(await as('site-a', (s) => s.users.enable('end-a', {} as never))).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
+    expect(userRow('end-a').status).toBe('active');
+  });
+
+  it('the source write is confined to this site: site B cannot disable or enable site A\'s end user', async () => {
+    seedSite('site-b', 'pool-b');
+    seedPool('pool-b');
+    await as('site-a', (s) => s.users.disable('end-a', { source: 'directory_sync' }));
+    expect(await as('site-b', (s) => s.users.enable('end-a', { source: 'directory_sync' }))).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
+    expect(userRow('end-a')).toMatchObject({ status: 'suspended', suspendedBy: 'directory_sync' });
+  });
+});
+
+// ─── change role (#1250, item 23) ─────────────────────────────────────────────
+
+describe('users.changeRole', () => {
+  beforeEach(() => {
+    seedSite('site-a', 'pool-a');
+    seedPool('pool-a');
+    seedUser('end-a', 'pool-a', 'site-a');
+    memory.seed(refreshTokens, { id: 'rt1', userId: 'end-a', siteId: 'site-a', revokedAt: null });
+  });
+
+  it('moves the membership to another end-user role, bumps the token generation and audits', async () => {
+    const res = await as('site-a', (s) => s.users.changeRole('end-a', 'member-a'));
+    expect(res).toMatchObject({ ok: true, data: { id: 'end-a', roleId: 'member-a' } });
+    expect(userSitesRow('end-a', 'site-a')!.roleId).toBe('member-a');
+    // Old access tokens carry the old role: they stop working.
+    expect(userRow('end-a').tokenVersion).toBe(1);
+    // Refresh tokens stay; a renewal re-resolves the role.
+    expect(memory.rows(refreshTokens)[0]!.revokedAt).toBeNull();
+    expect(h.audit.at(-1)).toMatchObject({
+      event: 'user_role_changed',
+      metadata: { userId: 'end-a', previous: 'subscriber-site-a', current: 'member-a', siteId: 'site-a', via: 'identity-service' },
+    });
+  });
+
+  it('the role it already has changes nothing', async () => {
+    expect(await as('site-a', (s) => s.users.changeRole('end-a', 'subscriber-site-a'))).toMatchObject({ ok: true, data: { roleId: 'subscriber-site-a' } });
+    expect(userRow('end-a').tokenVersion).toBe(0);
+    expect(h.audit).toHaveLength(0);
+  });
+
+  it('refuses a Studio role, another site\'s role or an unknown role, nothing changed', async () => {
+    memory.seed(roles, { id: 'member-b', siteId: 'site-b', appAccess: false });
+    for (const roleId of ['editor-a', 'member-b', 'nope']) {
+      expect(await as('site-a', (s) => s.users.changeRole('end-a', roleId))).toMatchObject({ ok: false, error: { code: 'ROLE_NOT_ALLOWED', status: 400 } });
+    }
+    expect(await as('site-a', (s) => s.users.changeRole('end-a', ''))).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
+    expect(userSitesRow('end-a', 'site-a')!.roleId).toBe('subscriber-site-a');
+    expect(userRow('end-a').tokenVersion).toBe(0);
+    expect(h.audit).toHaveLength(0);
+  });
+
+  it('is site and pool scoped: another site\'s end user, a staff account and a deleted account', async () => {
+    seedSite('site-b', 'pool-b');
+    seedPool('pool-b');
+    memory.seed(roles, { id: 'member-b', siteId: 'site-b', appAccess: false });
+    expect(await as('site-b', (s) => s.users.changeRole('end-a', 'member-b'))).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
+    seedUser('staff-a', '__default__', 'site-a');
+    expect(await as('site-a', (s) => s.users.changeRole('staff-a', 'member-a'))).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
+    userRow('end-a').status = 'deleted';
+    expect(await as('site-a', (s) => s.users.changeRole('end-a', 'member-a'))).toMatchObject({ ok: false, error: { code: 'ACCOUNT_DELETED' } });
+    expect(userSitesRow('end-a', 'site-a')!.roleId).toBe('subscriber-site-a');
+  });
+
+  it('only this site\'s membership changes when the account is also a member of another site', async () => {
+    seedSite('site-c', 'pool-a');
+    memory.seed(roles, { id: 'member-c', siteId: 'site-c', appAccess: false });
+    memory.seed(userSites, { userId: 'end-a', siteId: 'site-c', roleId: 'member-c' });
+    expect(await as('site-a', (s) => s.users.changeRole('end-a', 'member-a'))).toMatchObject({ ok: true });
+    expect(userSitesRow('end-a', 'site-c')!.roleId).toBe('member-c');
+  });
+});
+
+// ─── email verified signal (#1250, item 4) ────────────────────────────────────
+
+describe('email verified signal in the view', () => {
+  beforeEach(() => {
+    seedSite('site-a', 'pool-a');
+    seedPool('pool-a');
+  });
+
+  it('reads emailVerified from email_verified_at; never proven is false', async () => {
+    const at = new Date('2026-01-02T03:04:05Z');
+    seedUser('proven', 'pool-a', 'site-a', { emailVerifiedAt: at });
+    seedUser('unproven', 'pool-a', 'site-a', { emailVerifiedAt: null });
+    expect(await as('site-a', (s) => s.users.get('proven'))).toMatchObject({ emailVerified: true, emailVerifiedAt: at, suspendedBy: null });
+    expect(await as('site-a', (s) => s.users.get('unproven'))).toMatchObject({ emailVerified: false, emailVerifiedAt: null });
+  });
+
+  it('a provisioned account has not proven its address', async () => {
+    const res = await as('site-a', (s) => s.users.provision({ email: 'host@example.test' }));
+    expect(res).toMatchObject({ ok: true, data: { emailVerified: false, emailVerifiedAt: null } });
+  });
+});
+
 // ─── versioned surface ────────────────────────────────────────────────────────
 
 describe('versioned surface', () => {
   it('names the version on every service', async () => {
     seedSite('site-a', null);
     expect(await as('site-a', async (s) => [s.version, s.siteId])).toEqual([IDENTITY_SERVICE_VERSION, 'site-a']);
+    expect(IDENTITY_SERVICE_VERSION).toBe(3);
   });
 
   it('a request without a site is refused at creation', async () => {

@@ -40,6 +40,12 @@ export interface ShareServiceDeps {
    * without a resolver tokens are unchanged.
    */
   siteBoundTokens?: boolean;
+  /**
+   * Whether the share's site may be served publicly (tenant state, platform
+   * extension point). A share of a site it refuses is answered exactly like an
+   * unknown token. Defaults to always.
+   */
+  siteServed?: (siteId: string) => Promise<boolean>;
 }
 
 export interface CreateShareInput {
@@ -260,7 +266,9 @@ export class ShareService {
       .from(shares)
       .where(eq(shares.tokenHash, tokenHash))
       .limit(1);
-    if (!share) throw new ShareServiceError('NOT_FOUND', 'Share link not found.', 404);
+    if (!share || (this.deps.siteServed && !(await this.deps.siteServed(share.siteId)))) {
+      throw new ShareServiceError('NOT_FOUND', 'Share link not found.', 404);
+    }
     // `lumibase_shares` is not site-isolated; everything after the token
     // lookup is, so it runs scoped to the share's site (B130).
     const db = (await this.deps.scopedDb?.(share.siteId)) ?? this.deps.db;

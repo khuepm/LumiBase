@@ -148,6 +148,21 @@ export const users = pgTable(
      * back to `active`. Only `active` may authenticate.
      */
     status: text('status').default('active').notNull(),
+    /**
+     * Source of the current suspension (#1250, item 22): `admin`,
+     * `directory_sync` or `anomaly`; null when not suspended. Only the source
+     * that suspended an account lifts the suspension. A suspended row with a
+     * null source (written by an older app version) reads as `admin`.
+     */
+    suspendedBy: text('suspended_by').$type<'admin' | 'directory_sync' | 'anomaly'>(),
+    /**
+     * When the account proved it receives mail at its address (#1250, item 4):
+     * the verification link, an accepted invite, a completed reset, a sign-in
+     * link or code, or a social provider asserting `email_verified`. Null:
+     * never proven (every row from before migration 0081). Cleared when the
+     * address changes.
+     */
+    emailVerifiedAt: timestamp('email_verified_at'),
     /** `{ language, theme, timezone, defaultPresets }` */
     preferences: jsonb('preferences').default({}).notNull(),
     /** TFA enrollment metadata (non-secret; secret stored in user_totp_credentials). */
@@ -181,6 +196,16 @@ export const users = pgTable(
      * tokens for the user — the revocation mechanism for CWE-613/620.
      */
     tokenVersion: integer('token_version').default(0).notNull(),
+    /**
+     * Anonymous (guest) account of the frontend realm. It has a stable id but
+     * no verified address: `email` holds a reserved `.invalid` placeholder,
+     * it may not use sensitive actions, and it is deleted by the cleanup job
+     * once `anonymousExpiresAt` passes unless it was upgraded (upgrading keeps
+     * the id and clears both columns).
+     */
+    isAnonymous: boolean('is_anonymous').default(false).notNull(),
+    /** When a never-upgraded anonymous account expires; null for every other account. */
+    anonymousExpiresAt: timestamp('anonymous_expires_at'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -195,6 +220,10 @@ export const users = pgTable(
     bootstrapUnique: uniqueIndex('users_is_bootstrap_unique')
       .on(t.isBootstrap)
       .where(sql`${t.isBootstrap} = true`),
+    /** Expired never-upgraded anonymous accounts, scanned by the cleanup job (migration 0084). */
+    anonymousExpiryIdx: index('users_anonymous_expiry_idx')
+      .on(t.anonymousExpiresAt)
+      .where(sql`${t.isAnonymous}`),
     /**
      * Case-insensitive email uniqueness per identity pool (#1202; global
      * before). Within a pool an email resolves to exactly one account. This
@@ -208,6 +237,10 @@ export const users = pgTable(
     /** Instance-tier identity guard (#794), per pool (#1202). See `emailCanonical`. */
     emailCanonicalUnique: uniqueIndex('users_email_canonical_unique').on(t.poolId, t.emailCanonical),
     emailRootIdx: index('users_email_root_idx').on(t.emailRoot),
+    suspendedByCheck: check(
+      'users_suspended_by_check',
+      sql`${t.suspendedBy} IS NULL OR ${t.suspendedBy} IN ('admin', 'directory_sync', 'anomaly')`,
+    ),
   }),
 );
 

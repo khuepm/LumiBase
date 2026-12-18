@@ -1,0 +1,40 @@
+{
+  "title": "Bot protection",
+  "intro": "Ask your site's end users to pass a captcha challenge on sign-up, sign-in, password reset and passwordless sign-in. Staff sign-in to Studio and the desktop and mobile apps is never challenged.",
+  "loading": "Loading bot protection settings…",
+  "loadError": "Could not load the bot protection settings.",
+  "enabled": "Require a captcha on this site",
+  "provider": "Provider",
+  "providers": { "turnstile": "Cloudflare Turnstile" },
+  "siteKey": "Site key",
+  "siteKeyHint": "The public key of your Turnstile widget. Frontends read it from GET /api/v1/auth/password-policy.",
+  "secretRef": "Secret variable",
+  "secretRefHint": "The name of the environment variable or Worker secret that holds the secret key: LUMIBASE_CAPTCHA_SECRET or LUMIBASE_CAPTCHA_SECRET_<NAME>. The secret itself is never stored in LumiBase settings.",
+  "endpoints": "Protected endpoints",
+  "endpointsHint": "Each endpoint expects a token rendered with the action shown.",
+  "endpoint": {
+    "register": "Sign-up",
+    "login": "Sign-in",
+    "forgot_password": "Forgot password",
+    "otp_request": "Email sign-in code",
+    "magic_link": "Magic link",
+    "resend_verification": "Resend verification email"
+  },
+  "action": "action {{action}}",
+  "noEndpoints": "No endpoint is protected: the captcha would never be asked for.",
+  "hostnames": "Allowed hostnames (one per line, optional)",
+  "hostnamesHint": "Tokens solved on another hostname are refused. Leave empty to rely on the widget's own hostname list.",
+  "failurePolicy": "When the provider cannot answer",
+  "failurePolicies": {
+    "fail_open_with_stricter_limits": "Let requests through with stricter limits (recommended)",
+    "fail_closed": "Refuse requests until the provider is back"
+  },
+  "failurePolicyHint": "Applies when the provider times out, is unreachable or the secret is missing. Refusing locks out every sign-in during an outage.",
+  "degradedLimit": "Stricter limit while the provider is down",
+  "degradedMax": "Requests per IP and endpoint",
+  "degradedWindow": "Window (seconds)",
+  "save": "Save",
+  "saved": "Bot protection saved.",
+  "saveError": "Could not save the bot protection settings.",
+  "siteKeyRequired": "Enter the site key to turn bot protection on."
+}

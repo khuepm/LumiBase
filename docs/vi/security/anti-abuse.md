@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 6
-lastUpdated: 2026-12-15T02:09:21.542Z
+version: 8
+lastUpdated: 2026-12-17T12:59:00.570Z
 sourceLang: en
 translatedFrom: en
-sourceHash: eafa9f307f7cf15d
+sourceHash: 3c3489cbf2b42c72
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T02:09:21.542Z
-codeVerifiedHash: eafa9f307f7cf15d
-codeVerifiedClaims: 80
+codeVerified: 2026-12-17T12:59:00.570Z
+codeVerifiedHash: 3c3489cbf2b42c72
+codeVerifiedClaims: 82
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -125,6 +125,13 @@ kèm `Retry-After`, và không bao giờ để một request bị từ chối k�
 - **Policy** — ngưỡng login nằm trong bảng `settings` (`login_security_policy`)
   với fallback `STANDARD_LOCKOUT_POLICY`, nên operator chỉnh giới hạn mà không cần
   redeploy.
+- **Captcha (bật theo từng site)** — site setting `auth.captcha` đặt bước kiểm
+  tra Cloudflare Turnstile trước register, login, forgot-password, gửi mã
+  không mật khẩu và gửi lại email xác minh của người dùng cuối
+  (`apps/cms/src/services/auth/captcha-guard.ts`),
+  trước khi đọc bất kỳ tài khoản nào. Sự cố của nhà cung cấp đi theo chính sách
+  khi lỗi của site (mặc định `fail_open_with_stricter_limits`). Xem
+  [captcha.md](./captcha.md).
 
 ### 2. Chống enumeration & timing
 
@@ -337,6 +344,7 @@ không phải tất cả đều là bug; một số cố ý ủy thác cho upstr
 - [idor-testing.md](./idor-testing.md) — hướng dẫn test chéo tenant (IDOR).
 - [external-jwt-auth.md](./external-jwt-auth.md) — xác thực JWT issuer bên ngoài.
 - [user-management.md](./user-management.md) — quản lý user & auth realm (ADR-010).
+- [captcha.md](./captcha.md) — chống bot (captcha) cho đăng ký và đăng nhập của người dùng cuối.
 - [dependency-overrides.md](./dependency-overrides.md) — siết supply-chain / dependency.
 - [../features/permissions-rbac.md](../features/permissions-rbac.md) — engine RBAC / policy field-level.
 - [../features/extensions-system.md](../features/extensions-system.md) — quyền sandbox extension.

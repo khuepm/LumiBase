@@ -1,14 +1,15 @@
 ---
-version: 18
-lastUpdated: 2026-12-13T05:53:28.249Z
-sourceLang: vi
+version: 19
+lastUpdated: 2026-12-17T05:25:37.984Z
+sourceLang: en
 translatedFrom: vi
 sourceHash: 9f108645d24a3b5d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T05:53:28.249Z
-codeVerifiedHash: 9f108645d24a3b5d
+codeVerified: 2026-12-17T05:31:52.100Z
+codeVerifiedHash: a5a78366b20c8cf2
 codeVerifiedClaims: 4
+contentHash: a5a78366b20c8cf2
 ---
 
 # LumiBase Documentation
@@ -134,6 +135,7 @@ Technical documentation for LumiBase — an Edge-native **Content Operating Syst
   - [security/idor-testing.md](./security/idor-testing.md) — Cross-tenant (IDOR) testing guidelines.
   - [security/external-jwt-auth.md](./security/external-jwt-auth.md) — External JWT issuer authentication.
   - [security/social-login.md](./security/social-login.md) — Social login for members (Google, Apple, GitHub) and account linking.
+  - [security/captcha.md](./security/captcha.md) — Bot protection (Cloudflare Turnstile captcha) for end-user sign-up, sign-in, password reset and passwordless sign-in.
   - [security/user-management.md](./security/user-management.md) — User management & auth realms (ADR-010).
   - [security/passkeys.md](./security/passkeys.md) — Passkeys (WebAuthn): passwordless staff sign-in and second factor, RP ID / origin config.
   - [security/dependency-overrides.md](./security/dependency-overrides.md) — Supply-chain / dependency-override hardening.
