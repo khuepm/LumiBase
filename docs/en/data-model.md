@@ -1,10 +1,10 @@
 ---
-version: 49
-lastUpdated: 2026-12-17T11:47:39.147Z
+version: 50
+lastUpdated: 2026-12-18T22:00:37.836Z
 sourceLang: en
-contentHash: 9664788313474bcc
-codeVerified: 2026-12-17T11:47:39.147Z
-codeVerifiedHash: 9664788313474bcc
+contentHash: 0f8e3f06917653c9
+codeVerified: 2026-12-18T22:00:37.836Z
+codeVerifiedHash: 0f8e3f06917653c9
 codeVerifiedClaims: 22
 ---
 
@@ -273,7 +273,8 @@ SDK generation uses this manifest to emit base collection interfaces and `Collec
 ## 3. Permissions (`access.ts`)
 
 ### `roles`
-- `id`, `siteId`, `name`, `description`, `icon`, `adminAccess` boolean, `appAccess` boolean.
+- `id`, `siteId`, `name`, `description`, `icon`, `parentId`, `adminAccess` boolean, `appAccess` boolean.
+- `parentId` (no foreign key) makes the role inherit the permission rows of its ancestors' policies; elevation flags never inherit. See [ADR-357](./architecture/decisions/adr-357-role-inheritance.md).
 - Note: `adminAccess/appAccess` are legacy compatibility flags. New RBAC work migrates these flags to policies so roles remain grouping units. See [Role Flag to Policy Flag Migration](./features/role-policy-flag-migration.md).
 
 ### `policies`

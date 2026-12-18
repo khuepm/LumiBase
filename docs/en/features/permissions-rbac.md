@@ -1,13 +1,13 @@
 ---
-version: 7
-lastUpdated: 2026-10-26T15:56:00.639Z
+version: 8
+lastUpdated: 2026-12-18T22:01:09.270Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 4b8146f76f71569d
+sourceHash: d3e373b7feebd675
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-10-26T15:56:00.639Z
-codeVerifiedHash: 4b8146f76f71569d
+codeVerified: 2026-12-18T22:01:09.270Z
+codeVerifiedHash: d3e373b7feebd675
 codeVerifiedClaims: 28
 ---
 
@@ -41,10 +41,7 @@ Realm (staff / subscriber / public / integration)   ← authentication boundary
 
 > Design note 2026-06-03: Directus v11 moved `admin_access`, `app_access`, `enforce_tfa`, `ip_access` off the role and onto the policy. LumiBase still has `roles.adminAccess/appAccess`; treat this as a compatibility layer and migrate to policy flags so the role is only a grouping. For the detailed strategy see [Migrating role flags to policy flags](./role-policy-flag-migration.md).
 
-> `roles.parentId` exists in the schema but the permission evaluator does not
-> read it — there is **no role inheritance**. A child role does not receive its
-> parent's policies. Treat the column as grouping metadata until an evaluator
-> change lands.
+> **Role inheritance (`roles.parentId`).** A child role gets the permission rows of every policy attached to its ancestor roles, in addition to its own (additive, never an override). `adminAccess`/`appAccess` are **not** inherited, from an ancestor's role column or from its policies; the `public` role never inherits. A cycle or a chain deeper than 8 levels makes the role inherit nothing (fail-closed). Details: [ADR-357](../architecture/decisions/adr-357-role-inheritance.md).
 
 ### 1.1. Non-staff realms: `public` and `subscriber`
 

@@ -10,6 +10,19 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **Role inheritance through `roles.parentId` (#357, ADR-357).** A role now inherits the permission rows of every
+  policy attached to its ancestor roles, in addition to its own (additive; nothing is overridden). `adminAccess` and
+  `appAccess` never inherit, from an ancestor's role column or from its policies, and the `public` role never
+  inherits. An inherited policy keeps its IP guard, validity window and `enforceTfa`. A cycle or a chain deeper than
+  8 levels makes the role inherit nothing. `POST/PATCH /api/v1/roles` refuse such a parent with `400`
+  (`ROLE_PARENT_SELF`, `ROLE_PARENT_NOT_FOUND`, `ROLE_PARENT_CYCLE`, `ROLE_PARENT_TOO_DEEP`, `ROLE_PARENT_PUBLIC`),
+  access import validates the tree, and deleting a role detaches its children. `GET /api/v1/roles/:id` returns
+  `inherited` and `inheritance.status`; `GET /api/v1/permissions/me` returns `inheritedRoles`; Studio's role page
+  gains an "Inherits from" panel. **Upgrade note:** until now the evaluator ignored `parent_id`. If a site set it as
+  grouping metadata, members of the child role gain the ancestors' permission rows after upgrading. Review
+  `SELECT site_id, id, name, parent_id FROM lumibase_roles WHERE parent_id IS NOT NULL;` first. No migration.
+- Permission rows of one principal now merge in policy order (ancestors first, then `priority`), so `presets` and
+  `validation` from a later policy reliably override an earlier one; the order used to follow the database's row order.
 - **Identity service (`@lumibase/cms/identity`)**, a versioned facade (`IDENTITY_SERVICE_VERSION = 1`) for code
   that wraps the CMS: create, read, update and detach a site's identity pool; provision end users of that pool
   with or without a password, disable, enable, sign out everywhere, delete (soft) and hard-delete them; look them up by id or email.

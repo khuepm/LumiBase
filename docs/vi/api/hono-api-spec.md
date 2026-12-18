@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 93
-lastUpdated: 2026-12-17T14:48:02.126Z
+version: 94
+lastUpdated: 2026-12-18T22:00:52.228Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ca06dc1cc34c8651
+sourceHash: a9be57b066e0c35e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T14:48:02.126Z
-codeVerifiedHash: ca06dc1cc34c8651
-codeVerifiedClaims: 924
+codeVerified: 2026-12-18T22:00:52.228Z
+codeVerifiedHash: a9be57b066e0c35e
+codeVerifiedClaims: 926
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1135,7 +1135,7 @@ environment trả `X-Robots-Tag: noindex, nofollow`.
 |--------|------|-------------|
 | `GET` | `/api/v1/permissions/me` | Ma trận quyền hiệu lực của người dùng hiện tại |
 | `POST` | `/api/v1/permissions/check` | Debug: đánh giá một quy tắc policy |
-| `GET/POST/PATCH/DELETE` | `/api/v1/roles` | CRUD Role |
+| `GET/POST/PATCH/DELETE` | `/api/v1/roles` | CRUD Role. `parentId` khiến role kế thừa permission row của các tổ tiên ([ADR-357](../architecture/decisions/adr-357-role-inheritance.md)); role cha là chính nó, không thuộc site, tạo chu trình, vượt 8 cấp hoặc đặt trên role public sẽ trả `400` với `ROLE_PARENT_SELF` / `ROLE_PARENT_NOT_FOUND` / `ROLE_PARENT_CYCLE` / `ROLE_PARENT_TOO_DEEP` / `ROLE_PARENT_PUBLIC`. `GET /api/v1/roles/:id` thêm `inherited` và `inheritance.status` |
 | `GET/POST/PATCH/DELETE` | `/api/v1/policies` | CRUD Policy |
 | `GET/POST/DELETE` | `/api/v1/policies/:id/permissions` | Các quy tắc quyền trong một policy |
 | `POST` | `/api/v1/policies/:id/attach` | Gắn policy cho một role, user, hoặc team |
