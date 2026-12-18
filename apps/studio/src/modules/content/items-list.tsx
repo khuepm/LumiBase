@@ -1,13 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
-import { ArrowDown, ArrowUp, Bookmark, ChevronLeft, ChevronRight, ClipboardCheck, Code2, Download, Filter, ListTree, Upload, Lock, Plus, RefreshCw, Save, Table2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Bookmark, ChevronLeft, ChevronRight, ClipboardCheck, Code2, Download, Filter, ListTree, Upload, Lock, Plus, RefreshCw, Save, Table2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FieldResource } from '@lumibase/sdk';
 import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { usePermissions } from '@/lib/use-permissions';
 import { useRealtimeSubscription } from '@/hooks/use-realtime';
-import { deleteBookmark, getEffectivePreset, saveUserView, viewDiffers, type ScopedViewPreset } from '@/modules/presets/api';
+import { deleteBookmark, getEffectivePreset, saveUserView, updateBookmark, viewDiffers, type ScopedViewPreset, type ViewState } from '@/modules/presets/api';
 import { BookmarkSwitcher } from '@/modules/presets/bookmark-switcher';
 import { SaveBookmarkDialog } from '@/modules/presets/save-bookmark-dialog';
 import { BulkRawEditor } from './bulk-raw-editor';
@@ -20,15 +20,22 @@ import { ListLayoutToggle, type ListLayout } from './geo/list-layout-toggle';
 import { CollectionTreeView } from './tree-view';
 import { reorderTargetFor, type ReorderTarget } from './manual-order';
 import { readListSearch, rememberListSearch, writeListSearch } from './list-url-state';
+import {
+  ariaSort,
+  defaultSort,
+  isSortableField,
+  nextSort,
+  resolveSavedView,
+  usableFieldCheck,
+  writeTableLayout,
+  type SavedViewInput,
+  type SortState,
+  type TableLayoutV1,
+} from './list-view';
 import { useSingletonRedirect, wantsListView } from './singleton-redirect';
 import { BulkDuplicateButton } from './item-publication';
 
 const PAGE_SIZE = 25;
-
-interface SortState {
-  field: string;
-  dir: 'asc' | 'desc';
-}
 
 /**
  * Content module: tabular items list for a single collection.
@@ -89,29 +96,80 @@ export function ItemsListPage() {
   const [dragId, setDragId] = useState<string | null>(null);
   const showTree = treeEnabled && viewMode === 'tree';
 
-  const filterPayload = useMemo(() => compileFilter(filters), [filters]);
+  // A saved filter the builder cannot show (`_or`, nesting) still filters the
+  // list as stored, until the user edits the builder or clears it.
+  const [opaqueFilter, setOpaqueFilter] = useState<Record<string, unknown> | null>(null);
+  const filterPayload = useMemo(
+    () => (opaqueFilter as ReturnType<typeof compileFilter>) ?? compileFilter(filters),
+    [filters, opaqueFilter],
+  );
+  // Column layout of the saved view (`layoutOptions.table`); null = default columns.
+  const [tableLayout, setTableLayout] = useState<TableLayoutV1 | null>(null);
 
-  // ── Effective preset (presets-inheritance) ──────────────────────────────────
-  // Apply the effective default view (user > role-chain > global) on mount, then
-  // debounce-persist the user's default when their view drifts from it.
+  // ── Effective preset (presets-inheritance, #1256 TB01) ──────────────────────
+  // Apply the effective default view (user > role-chain > global) once it and
+  // the field list are known, then debounce-persist the user's default — only
+  // after the user changed the view themselves. Opening a list, a shared URL
+  // or a bookmark never writes a saved view.
   const appliedRef = useRef(false);
-  const effectiveRef = useRef<{ sort?: SortState; filter?: Record<string, unknown> }>({});
+  const userTouchedRef = useRef(false);
+  /** The stored default as this list would send it back (the "no change" state). */
+  const baselineRef = useRef<ViewState>({});
+  /** Stored `layoutOptions`, so keys this list does not own are written back. */
+  const storedOptionsRef = useRef<Record<string, unknown>>({});
+  /** Id of the user's own default preset, once known: later saves update it. */
+  const ownDefaultIdRef = useRef<string | null>(null);
   const effectiveQuery = useQuery({
     queryKey: ['preset-effective', collection],
     queryFn: () => getEffectivePreset(collection),
   });
 
+  const fieldsReady = fieldsQuery.data !== undefined && !perms.isLoading;
+  const resolveView = (p: SavedViewInput) =>
+    resolveSavedView(
+      p,
+      usableFieldCheck(
+        (fieldsQuery.data ?? [])
+          .filter((f) => perms.fieldAllowed(collection, 'read', f.name))
+          .map((f) => f.name),
+      ),
+    );
+  const asRecord = (v: unknown): Record<string, unknown> =>
+    v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+
+  /** Show a saved view. Never marks the view as changed by the user. */
+  const applyView = (p: SavedViewInput | null) => {
+    const v = resolveView(p ?? {});
+    setSort(v.sort ?? defaultSort(manualSort));
+    setFilters(v.filters);
+    setOpaqueFilter(v.filterUnsupported ? asRecord(p?.filter) : null);
+    if (v.filters.length > 0 || v.filterUnsupported) setShowFilters(true);
+    setTableLayout(v.layout);
+    setPage(0);
+    userTouchedRef.current = false;
+  };
+
+  /** Record what is stored as the user's starting point for "did it change?". */
+  const rememberStored = (p: ScopedViewPreset | null) => {
+    ownDefaultIdRef.current = p?.sourceScope === 'user' ? p.id : null;
+    storedOptionsRef.current = asRecord(p?.layoutOptions);
+    const v = resolveView(p ?? {});
+    baselineRef.current = {
+      layoutQuery: v.sort ? { sort: v.sort } : {},
+      filter: v.filterUnsupported ? asRecord(p?.filter) : (compileFilter(v.filters) ?? {}),
+      layoutOptions: writeTableLayout(storedOptionsRef.current, v.layout),
+    };
+  };
+
   useEffect(() => {
-    if (appliedRef.current || effectiveQuery.data === undefined) return;
+    if (appliedRef.current || effectiveQuery.data === undefined || !fieldsReady) return;
     appliedRef.current = true;
     const p = effectiveQuery.data;
-    if (p) {
-      const savedSort = (p.layoutQuery as { sort?: SortState })?.sort;
-      // A view carried in the URL (Back, shared link) wins over the saved default.
-      if (savedSort?.field && !urlHasState.current) setSort(savedSort);
-      effectiveRef.current = { sort: savedSort, filter: p.filter };
-    }
-  }, [effectiveQuery.data]);
+    rememberStored(p);
+    // A view carried in the URL (Back, shared link) wins over the saved default.
+    if (p && !urlHasState.current) applyView(p);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveQuery.data, fieldsReady]);
 
   // Mirror the list state into the URL (replace, so Back skips the tweaks).
   useEffect(() => {
@@ -127,42 +185,55 @@ export function ItemsListPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, sort, filters, modifiedOnly]);
 
-  // Debounced save of the user's DEFAULT view when it drifts from effective.
-  // Skipped while a named bookmark is active (that's a transient view, not the
-  // user's default) so switching to a bookmark never overwrites the default.
+  // The view as it would be stored (default view or bookmark).
+  const currentView = useMemo<ViewState>(
+    () => ({
+      layoutQuery: { sort },
+      filter: (filterPayload as Record<string, unknown> | undefined) ?? {},
+      layoutOptions: writeTableLayout(storedOptionsRef.current, tableLayout),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sort, filterPayload, tableLayout],
+  );
+
+  // Debounced save of the user's DEFAULT view when the user moved it away from
+  // what is stored. Skipped while a named bookmark is active (that's a
+  // transient view, not the user's default).
   useEffect(() => {
-    if (!appliedRef.current || activeBookmarkId !== null) return;
-    const current = { layoutQuery: { sort }, filter: filterPayload };
-    const baseline = { layoutQuery: { sort: effectiveRef.current.sort }, filter: effectiveRef.current.filter ?? {} };
-    if (!viewDiffers(current, baseline)) return;
+    if (!appliedRef.current || !userTouchedRef.current || activeBookmarkId !== null) return;
+    if (!viewDiffers(currentView, baselineRef.current)) return;
+    const view = currentView;
     const timer = setTimeout(() => {
-      void saveUserView({ collection, filter: filterPayload, layoutQuery: { sort } }).catch(() => {});
+      const id = ownDefaultIdRef.current;
+      // Update the user's own default in place; only the first save creates it.
+      const saved = id ? updateBookmark(id, view) : saveUserView({ collection, ...view });
+      void saved
+        .then((row) => {
+          if (row?.id) ownDefaultIdRef.current = row.id;
+          baselineRef.current = view;
+        })
+        .catch(() => {});
     }, 800);
     return () => clearTimeout(timer);
-  }, [sort, filterPayload, collection, activeBookmarkId]);
+  }, [currentView, collection, activeBookmarkId]);
 
-  // Apply a bookmark/preset's saved view (sort restored from layoutQuery).
-  const applyPreset = (p: ScopedViewPreset) => {
-    const savedSort = (p.layoutQuery as { sort?: SortState })?.sort;
-    if (savedSort?.field) setSort(savedSort);
-    setPage(0);
+  /** A change made by the user (as opposed to a view being applied). */
+  const touch = () => {
+    userTouchedRef.current = true;
   };
-  // Re-apply the effective default view (used by "Default view").
-  const applyEffective = () => {
-    const savedSort = effectiveRef.current.sort;
-    if (savedSort?.field) setSort(savedSort);
-    setPage(0);
-  };
-  // "Reset to default": drop the user's own default preset (if any), then
-  // re-resolve the effective view (falls back to role/global).
+
+  // "Reset to default": drop the user's own default preset(s), then show the
+  // view that is effective without them (role/global, or the built-in one).
   const resetToDefault = async () => {
     setActiveBookmarkId(null);
-    const own = (effectiveQuery.data?.sourceScope === 'user' && effectiveQuery.data) || null;
-    if (own) {
-      await deleteBookmark(own.id).catch(() => {});
+    let next = effectiveQuery.data ?? null;
+    // Older Studio builds stored one row per change; remove every one of them.
+    for (let i = 0; i < 25 && next?.sourceScope === 'user'; i += 1) {
+      await deleteBookmark(next.id).catch(() => {});
+      next = (await effectiveQuery.refetch()).data ?? null;
     }
-    appliedRef.current = false;
-    await effectiveQuery.refetch();
+    rememberStored(next);
+    applyView(next);
     void queryClient.invalidateQueries({ queryKey: ['preset-bookmarks', collection] });
   };
 
@@ -250,13 +321,11 @@ export function ItemsListPage() {
     wantsListView(search),
   );
 
+  // Header click: ascending → descending → the collection's default order.
   const toggleSort = (field: string) => {
+    touch();
     setPage(0);
-    setSort((prev) =>
-      prev.field === field
-        ? { field, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
-        : { field, dir: 'asc' },
-    );
+    setSort((prev) => nextSort(prev, field, defaultSort(manualSort)));
   };
 
   if (singletonRedirect) {
@@ -334,11 +403,11 @@ export function ItemsListPage() {
               activeBookmarkId={activeBookmarkId}
               onSelectDefault={() => {
                 setActiveBookmarkId(null);
-                applyEffective();
+                applyView(effectiveQuery.data ?? null);
               }}
               onSelectBookmark={(b) => {
                 setActiveBookmarkId(b.id);
-                applyPreset(b);
+                applyView(b);
               }}
               onResetToDefault={() => void resetToDefault()}
             />
@@ -361,7 +430,7 @@ export function ItemsListPage() {
             )}
           >
             <Filter className="h-3.5 w-3.5" />
-            Filters {filters.length > 0 && <span className="text-primary">({filters.length})</span>}
+            Filters {(filters.length > 0 || opaqueFilter) && <span className="text-primary">({filters.length || 1})</span>}
           </button>
           <button
             type="button"
@@ -443,10 +512,28 @@ export function ItemsListPage() {
             fields={filterableFields}
             value={filters}
             onChange={(next) => {
+              touch();
+              setOpaqueFilter(null);
               setFilters(next);
               setPage(0);
             }}
           />
+          {opaqueFilter && (
+            <p className="mt-2 text-xs text-muted-foreground" data-testid="opaque-filter-note">
+              This view has an advanced filter that cannot be edited here; it is still applied.{' '}
+              <button
+                type="button"
+                className="underline hover:text-foreground"
+                onClick={() => {
+                  touch();
+                  setOpaqueFilter(null);
+                  setPage(0);
+                }}
+              >
+                Remove it
+              </button>
+            </p>
+          )}
         </div>
       )}
 
@@ -498,11 +585,12 @@ export function ItemsListPage() {
                   <SortableTh label="id" field="id" sort={sort} onClick={toggleSort} />
                   <SortableTh label={hasStatusField ? 'publication' : 'status'} field="status" sort={sort} onClick={toggleSort} />
                   {visibleFields.map((f) =>
-                    f.name === 'status' ? (
-                      // The API resolves the `status` sort key to the system
-                      // column, so a same-named field cannot be sorted on its
-                      // own; a plain header keeps the arrow on one column only.
-                      <th key={f.id} className="px-4 py-2 font-medium">{f.label || f.name}</th>
+                    !isSortableField(f) ? (
+                      // No sort control where the order would mean nothing
+                      // (JSON, rich text, geopoint, encrypted), nor on a field
+                      // named `status`: the API resolves that sort key to the
+                      // system column.
+                      <th key={f.id} scope="col" className="px-4 py-2 font-medium">{f.label || f.name}</th>
                     ) : (
                       <SortableTh
                         key={f.id}
@@ -632,7 +720,7 @@ export function ItemsListPage() {
       {saveDialogOpen && (
         <SaveBookmarkDialog
           collection={collection}
-          view={{ filter: filterPayload, layoutQuery: { sort } }}
+          view={currentView}
           canManageShared={perms.isAdmin}
           onClose={() => setSaveDialogOpen(false)}
         />
@@ -654,17 +742,30 @@ function SortableTh({
 }) {
   const active = sort.field === field;
   return (
-    <th className="px-4 py-2 font-medium">
+    <th scope="col" aria-sort={ariaSort(sort, field)} className="px-4 py-2 font-medium">
       <button
         type="button"
         onClick={() => onClick(field)}
         className={cn(
-          'inline-flex items-center gap-1 hover:text-foreground',
+          'group inline-flex items-center gap-1 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
           active && 'text-foreground',
         )}
       >
         {label}
-        {active && (sort.dir === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
+        {active ? (
+          sort.dir === 'asc' ? (
+            <ArrowUp aria-hidden className="h-3 w-3" data-sort-icon="asc" />
+          ) : (
+            <ArrowDown aria-hidden className="h-3 w-3" data-sort-icon="desc" />
+          )
+        ) : (
+          // Neutral hint that the column sorts: shown on hover and keyboard focus.
+          <ArrowUpDown
+            aria-hidden
+            data-sort-icon="idle"
+            className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-60 group-focus-visible:opacity-60"
+          />
+        )}
       </button>
     </th>
   );

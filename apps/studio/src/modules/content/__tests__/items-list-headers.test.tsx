@@ -40,11 +40,17 @@ vi.mock('@/lib/use-permissions', () => ({
   }),
 }));
 vi.mock('@/hooks/use-realtime', () => ({ useRealtimeSubscription: () => undefined }));
-vi.mock('@/modules/presets/api', () => ({
-  getEffectivePreset: async () => null,
-  saveUserView: async () => null,
+const presets = vi.hoisted(() => ({
+  effective: null as unknown,
+  saveUserView: vi.fn(async (_v: unknown) => ({ id: 'p_new' })),
+  updateBookmark: vi.fn(async (_id: string, _v: unknown) => ({ id: 'p_own' })),
+}));
+vi.mock('@/modules/presets/api', async (orig) => ({
+  ...(await orig<typeof import('@/modules/presets/api')>()),
+  getEffectivePreset: async () => presets.effective,
+  saveUserView: presets.saveUserView,
+  updateBookmark: presets.updateBookmark,
   deleteBookmark: async () => null,
-  viewDiffers: () => false,
 }));
 vi.mock('@/modules/presets/bookmark-switcher', () => ({ BookmarkSwitcher: () => null }));
 vi.mock('@/modules/presets/save-bookmark-dialog', () => ({ SaveBookmarkDialog: () => null }));
@@ -54,7 +60,7 @@ vi.mock('../import-dialog', () => ({ ImportDialog: () => null }));
 
 import { ItemsListPage } from '../items-list';
 
-const f = (id: string, name: string, label?: string) => ({ id, name, label, type: 'string', interface: 'input', hidden: false });
+const f = (id: string, name: string, label?: string, type = 'string') => ({ id, name, label, type, interface: 'input', hidden: false });
 
 function renderPage(fields: unknown[]) {
   state.fields = fields;
@@ -69,6 +75,7 @@ function renderPage(fields: unknown[]) {
 const headers = () => screen.getAllByRole('columnheader').map((h) => h.textContent?.trim());
 
 beforeEach(() => {
+  presets.effective = null;
   granted.clear();
   granted.add('read');
   getCollection.mockResolvedValue({ data: { name: 'tasks', meta: {} } });
@@ -108,8 +115,119 @@ describe('items list — column headers', () => {
     await waitFor(() => expect(headers().length).toBeGreaterThan(4));
     fireEvent.click(screen.getByRole('button', { name: 'publication' }));
     await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ sort: ['status'] })));
-    const arrows = document.querySelectorAll('thead svg');
+    const arrows = document.querySelectorAll('thead [data-sort-icon="asc"], thead [data-sort-icon="desc"]');
     expect(arrows).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'publication' }).querySelector('svg')).not.toBeNull();
+  });
+});
+
+describe('items list — sortable headers (#1256 TB02)', () => {
+  const th = (name: string) => screen.getByRole('columnheader', { name });
+
+  it('cycles ascending → descending → default and exposes aria-sort', async () => {
+    renderPage([f('f1', 'title')]);
+    await waitFor(() => expect(headers().length).toBeGreaterThan(4));
+    expect(th('title').getAttribute('aria-sort')).toBe('none');
+    expect(th('updated').getAttribute('aria-sort')).toBe('descending');
+    // An inactive sortable header carries the neutral hover/focus icon.
+    expect(th('title').querySelector('[data-sort-icon="idle"]')).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'title' }));
+    await waitFor(() => expect(th('title').getAttribute('aria-sort')).toBe('ascending'));
+    fireEvent.click(screen.getByRole('button', { name: 'title' }));
+    await waitFor(() => expect(th('title').getAttribute('aria-sort')).toBe('descending'));
+    fireEvent.click(screen.getByRole('button', { name: 'title' }));
+    await waitFor(() => expect(th('updated').getAttribute('aria-sort')).toBe('descending'));
+    expect(th('title').getAttribute('aria-sort')).toBe('none');
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ sort: ['-updated_at'] }));
+  });
+
+  it('offers no sort control on a JSON or encrypted field', async () => {
+    renderPage([f('f1', 'title'), f('f2', 'payload', undefined, 'json'), { ...f('f3', 'secret'), encrypted: true }]);
+    await waitFor(() => expect(headers().length).toBeGreaterThan(5));
+    expect(screen.queryByRole('button', { name: 'payload' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'secret' })).toBeNull();
+    expect(th('payload').getAttribute('aria-sort')).toBeNull();
+    expect(screen.getByRole('button', { name: 'title' })).toBeTruthy();
+  });
+});
+
+describe('items list — saved views (#1256 TB01)', () => {
+  const saved = (over: Record<string, unknown> = {}) => ({
+    id: 'p_own',
+    sourceScope: 'user',
+    bookmark: null,
+    collection: 'tasks',
+    layoutQuery: { sort: { field: 'title', dir: 'asc' } },
+    layoutOptions: { cards: { size: 2 } },
+    filter: { title: { _contains: 'draft' } },
+    ...over,
+  });
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it('restores the saved filter and sort of the default view', async () => {
+    presets.effective = saved();
+    renderPage([f('f1', 'title')]);
+    await waitFor(() =>
+      expect(list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sort: ['title'], filter: { title: { _contains: 'draft' } } }),
+      ),
+    );
+    expect((screen.getByPlaceholderText('value') as HTMLInputElement).value).toBe('draft');
+  });
+
+  it('does not write the saved view back just because the list was opened', async () => {
+    presets.effective = saved();
+    renderPage([f('f1', 'title')]);
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ sort: ['title'] })));
+    await pause(1000);
+    expect(presets.saveUserView).not.toHaveBeenCalled();
+    expect(presets.updateBookmark).not.toHaveBeenCalled();
+  });
+
+  it('updates the own default in place after a user change, keeping filter and foreign layout options', async () => {
+    presets.effective = saved();
+    renderPage([f('f1', 'title'), f('f2', 'slug')]);
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ sort: ['title'] })));
+    fireEvent.click(screen.getByRole('button', { name: 'slug' }));
+    await waitFor(() => expect(presets.updateBookmark).toHaveBeenCalledTimes(1), { timeout: 2500 });
+    expect(presets.updateBookmark).toHaveBeenCalledWith('p_own', {
+      layoutQuery: { sort: { field: 'slug', dir: 'asc' } },
+      filter: { title: { _contains: 'draft' } },
+      layoutOptions: { cards: { size: 2 } },
+    });
+    expect(presets.saveUserView).not.toHaveBeenCalled();
+  });
+
+  it('creates the user default once when the effective view is inherited', async () => {
+    presets.effective = saved({ id: 'p_role', sourceScope: 'role' });
+    renderPage([f('f1', 'title'), f('f2', 'slug')]);
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ sort: ['title'] })));
+    fireEvent.click(screen.getByRole('button', { name: 'slug' }));
+    await waitFor(() => expect(presets.saveUserView).toHaveBeenCalledTimes(1), { timeout: 2500 });
+    fireEvent.click(screen.getByRole('button', { name: 'slug' }));
+    await waitFor(() => expect(presets.updateBookmark).toHaveBeenCalledWith('p_new', expect.anything()), { timeout: 2500 });
+    expect(presets.saveUserView).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens a view whose sort and filter name a deleted field', async () => {
+    presets.effective = saved({
+      layoutQuery: { sort: { field: 'gone', dir: 'asc' } },
+      filter: { gone: { _eq: 'x' } },
+    });
+    renderPage([f('f1', 'title')]);
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    await pause(50);
+    const last = list.mock.calls.at(-1)![0] as { sort: string[]; filter: unknown };
+    expect(last.sort).toEqual(['-updated_at']);
+    expect(last.filter).toBeUndefined();
+  });
+
+  it('keeps applying a filter the builder cannot show, and says so', async () => {
+    const advanced = { _or: [{ title: { _eq: 'a' } }, { title: { _eq: 'b' } }] };
+    presets.effective = saved({ filter: advanced });
+    renderPage([f('f1', 'title')]);
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ filter: advanced })));
+    expect(screen.getByTestId('opaque-filter-note')).toBeTruthy();
   });
 });
