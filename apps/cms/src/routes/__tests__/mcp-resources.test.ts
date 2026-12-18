@@ -49,6 +49,26 @@ async function call(method: string, params?: Record<string, unknown>, auth = MEM
   return { status: res.status, headers: res.headers, body: (await res.json()) as Record<string, unknown> };
 }
 
+/** A 2026-07-28 request: `_meta` version plus the mirrored headers. */
+async function modern(method: string, params: Record<string, unknown> = {}, headers: Record<string, string> = {}) {
+  const name = method === 'resources/read' ? params.uri : params.name;
+  const res = await buildApp(MEMBER, READER).request('/api/v1/mcp', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'mcp-protocol-version': '2026-07-28',
+      'mcp-method': method,
+      ...(typeof name === 'string' ? { 'mcp-name': name } : {}),
+      ...headers,
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0', id: 7, method,
+      params: { ...params, _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} } },
+    }),
+  });
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+}
+
 describe('MCP lumibase:// resources', () => {
   beforeEach(() => {
     harnessExecute.mockReset();
@@ -124,5 +144,79 @@ describe('MCP lumibase:// resources', () => {
     expect(status).toBe(403);
     expect((body.errors as Array<{ code: string }>)[0]?.code).toBe('INSUFFICIENT_SCOPE');
     expect(harnessExecute).not.toHaveBeenCalled();
+  });
+});
+
+describe('MCP resources on the 2026-07-28 revision', () => {
+  beforeEach(() => {
+    harnessExecute.mockReset();
+    harnessExecute.mockResolvedValue({ status: 'executed', data: { item: { id: 'i1', data: { title: 'Hello' } } } });
+  });
+
+  it('server/discover lists the modern revision and the resources capability', async () => {
+    const { status, body } = await modern('server/discover');
+    expect(status).toBe(200);
+    const result = body.result as Record<string, unknown>;
+    expect(result.supportedVersions).toEqual(['2026-07-28']);
+    expect((result.capabilities as Record<string, unknown>).resources).toEqual({ listChanged: false });
+    expect(result).toMatchObject({ resultType: 'complete', cacheScope: 'private', ttlMs: expect.any(Number) });
+    expect((result._meta as Record<string, unknown>)['io.modelcontextprotocol/serverInfo']).toMatchObject({ name: 'lumibase-mcp' });
+  });
+
+  it('resources/read is the same governed read, with resultType and a zero TTL', async () => {
+    const uri = 'lumibase://site_1/items/posts/i1';
+    const { status, body } = await modern('resources/read', { uri });
+    expect(status).toBe(200);
+    expect(harnessExecute).toHaveBeenCalledWith('getItem', { collection: 'posts', id: 'i1' }, expect.any(Array), undefined, expect.any(Object));
+    expect(body.result).toMatchObject({ resultType: 'complete', ttlMs: 0, cacheScope: 'private', contents: [{ uri }] });
+  });
+
+  it('list results carry cache hints scoped to the caller', async () => {
+    const { body } = await modern('resources/templates/list');
+    expect(body.result).toMatchObject({ resultType: 'complete', ttlMs: 30_000, cacheScope: 'private' });
+  });
+
+  it('a cross-site URI is still refused on the modern revision, without reaching the harness', async () => {
+    const { status, body } = await modern('resources/read', { uri: 'lumibase://site_2/items/posts/i1' });
+    expect(status).toBe(200);
+    expect((body.error as { code: number }).code).toBe(-32602);
+    expect(harnessExecute).not.toHaveBeenCalled();
+  });
+
+  it('an Mcp-Name that differs from params.uri is a 400 HeaderMismatch and reads nothing', async () => {
+    const { status, body } = await modern('resources/read', { uri: 'lumibase://site_1/items/posts/i1' }, { 'mcp-name': 'lumibase://site_1/items/posts/other' });
+    expect(status).toBe(400);
+    expect((body.error as { code: number }).code).toBe(-32020);
+    expect(harnessExecute).not.toHaveBeenCalled();
+  });
+
+  it('accepts a Base64-sentinel Mcp-Name', async () => {
+    const uri = 'lumibase://site_1/items/posts/i1';
+    const encoded = `=?base64?${btoa(uri)}?=`;
+    const { status } = await modern('resources/read', { uri }, { 'mcp-name': encoded });
+    expect(status).toBe(200);
+  });
+
+  it('an unsupported _meta version is a 400 with the supported list', async () => {
+    const res = await buildApp(MEMBER, READER).request('/api/v1/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'mcp-protocol-version': '2099-01-01', 'mcp-method': 'resources/list' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'resources/list', params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2099-01-01' } } }),
+    });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: { code: number; data: unknown } };
+    expect(body.error).toMatchObject({ code: -32022, data: { supported: ['2026-07-28'], requested: '2099-01-01' } });
+  });
+
+  it('an unknown method is a 404 with a JSON-RPC body', async () => {
+    const { status, body } = await modern('ping');
+    expect(status).toBe(404);
+    expect((body.error as { code: number }).code).toBe(-32601);
+  });
+
+  it('legacy requests keep their shape: no resultType, no cache hints', async () => {
+    const { body } = await call('resources/templates/list');
+    expect(body.result).not.toHaveProperty('resultType');
+    expect(body.result).not.toHaveProperty('ttlMs');
   });
 });

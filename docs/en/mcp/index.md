@@ -1,11 +1,11 @@
 ---
-version: 27
-lastUpdated: 2026-12-17T12:21:26.505Z
+version: 28
+lastUpdated: 2026-12-18T21:52:56.155Z
 sourceLang: en
-codeVerified: 2026-12-17T12:21:26.505Z
-codeVerifiedHash: 03589e6af39ea914
-codeVerifiedClaims: 50
-contentHash: 03589e6af39ea914
+codeVerified: 2026-12-18T21:52:56.155Z
+codeVerifiedHash: 230c6c4828690d01
+codeVerifiedClaims: 52
+contentHash: 230c6c4828690d01
 ---
 
 # Model Context Protocol (MCP) — LumiBase
@@ -35,13 +35,17 @@ Source: [`apps/cms/src/routes/mcp.ts`](https://github.com/khuepm/lumibase/blob/m
   **Resumption.** Every event has an `id`, and quiet periods send a comment with a bare `id` line; the id is the cursor the stream reached (registry fingerprint + run high-water mark). A reconnect with `Last-Event-ID` continues from it: a registry change or run transition that happened while disconnected is reported on reconnect. Intermediate states are not replayed — two registry changes report once, a run reports its current status — which loses nothing, since both notifications mean "re-read". An id that is missing, malformed, in the future or more than 24 hours old starts a fresh stream. The id is untrusted input: it only selects which of the caller's own notifications are re-sent.
 
   **Limits.** Latency is the 5-second poll interval. A stream closes itself after 5 minutes and the client reconnects with `Last-Event-ID` (`retry:` tells it when); that is also the longest a stream outlives a revoked token. Each open stream costs two small reads per interval. At most 100 run transitions are sent per poll. Content changes are not pushed (use `cdc_events_read`), prompts and resources do not announce changes, and no request is ever sent to the client. Without `Accept: text/event-stream` the answer is `406 NOT_ACCEPTABLE`; an organization key gets `405 METHOD_NOT_ALLOWED` (the organization plane has no stream and keeps `listChanged: false`). The stdio server does not consume the stream.
-- **Protocol versions:** `2025-06-18` (default) and `2025-03-26`. `serverInfo = { name: 'lumibase-mcp', version: <release version> }` — the version of the `@lumibase/cms` package, which every release bumps (`MCP_SERVER_INFO` in `apps/cms/src/services/mcp-service.ts`). The stdio server reports its own package version the same way.
+- **Protocol versions — dual-era:** the endpoint speaks the current revision **`2026-07-28`** and the legacy revisions `2025-06-18` (default of `initialize`) and `2025-03-26`, on the same URL (`apps/cms/src/services/mcp-protocol.ts`).
+  - **Modern (`2026-07-28`):** no `initialize` and no session. Every request carries `_meta["io.modelcontextprotocol/protocolVersion"]` and the headers `MCP-Protocol-Version`, `Mcp-Method` and, for `tools/call`, `resources/read` and `prompts/get`, `Mcp-Name` (the tool or prompt name or the resource URI; `=?base64?…?=` accepted). A header that is missing or does not equal the body is `400` with JSON-RPC `-32020` (`HeaderMismatch`), checked before anything reads the request; a `MCP-Protocol-Version: 2026-07-28` header on a body without that `_meta` is also a mismatch. An unknown `_meta` version is `400` with `-32022` and `data: { supported: ["2026-07-28"], requested }`; an unknown method is `404` with `-32601`. Every result carries `resultType: "complete"` and `_meta["io.modelcontextprotocol/serverInfo"]`; `server/discover`, `tools/list`, `prompts/list`, `resources/list` and `resources/templates/list` add `ttlMs: 30000` (`60000` for discover) and `cacheScope: "private"` — every list depends on the caller's grant — and `resources/read` adds `ttlMs: 0`. `ping` is not served on this revision.
+  - **Legacy:** a request without that `_meta` is served exactly as before, including JSON-RPC errors on HTTP `200`. `initialize` always selects legacy.
+  - Authorization is the same in both eras: the same port, harness, capability set and backstop serve both. `serverInfo = { name: 'lumibase-mcp', version: <release version> }` — the version of the `@lumibase/cms` package, which every release bumps (`MCP_SERVER_INFO` in `apps/cms/src/services/mcp-service.ts`). The stdio server reports its own package version the same way.
 - **Auth → capability:** Bearer token; the capability set is **resolved from the token's live RBAC bundle** (#472), not from `auth.roles`. ⇒ an MCP client can **never do more** than that same token can through REST — and never less either, which is what reading `auth.roles` got wrong (a role id can never match `items:write`). See [`governed-tool-contract.md`](governed-tool-contract.md) section 4.
 - **OAuth 2.1 (#346):** the endpoint is also an OAuth protected resource for hosted MCP clients. A `401` carries `WWW-Authenticate: Bearer resource_metadata=…`; `/.well-known/oauth-protected-resource[/api/v1/mcp[/sites/<siteId>]]` (RFC 9728) lists the trusted external issuers whose `audience` contains the resource URI. On the MCP endpoint an external-issuer token must carry the resource URI in `aud`; scopes (`mcp:read`/`mcp:write`/`mcp:delete`/`mcp:admin`) only narrow the capability set, and the `CONTROL_PLANE_FORBIDDEN` backstop is unchanged. The site-addressed endpoint `POST /api/v1/mcp/sites/<siteId>` is for clients that cannot send `X-Lumi-Site`. See [`../agent-setup/oauth-connector.md`](../agent-setup/oauth-connector.md).
 - **Feature gate:** the per-site `contentOs.mcp` flag (default **off**). Off → `404 MCP_DISABLED`. (`feature-flags.ts`).
 - **Methods (JSON-RPC):**
   - `initialize` — negotiates the protocol version, returns `capabilities: { tools: { listChanged: true }, prompts: { listChanged: false }, resources: { listChanged: false } }` (the organization plane has neither `prompts` nor `resources`, and its `tools.listChanged` stays `false`).
-  - `ping`.
+  - `server/discover` (modern only) — `supportedVersions: ["2026-07-28"]` and the same `capabilities` object as `initialize`.
+  - `ping` (legacy only).
   - `tools/list` — lists the **currently enabled** tools from `ToolRegistryService`; the inputSchema is derived from the canonical schemas in `@lumibase/contracts` (only a skill with no schema still falls back to `{ type: 'object' }`). Each tool also carries a `title` (human-readable name) and `annotations` (`readOnlyHint`, `destructiveHint`) derived from the registry (`toolAnnotations` in `apps/cms/src/services/mcp-service.ts`): read-only only when the tool is `safe` and every capability is `:read`; destructive when its `riskPolicy` is `dangerous`. These are client hints (#346), never an authorization input.
   - `tools/call` — runs through `AISecureHarness.execute(skillName, args, capabilities, contextMessage)`. The result is wrapped as `{ content, structuredContent, isError }`.
   - `prompts/list`, `prompts/get` — the site's `active` [Site Skills](../features/site-skills.md); `name` is the slug and the body comes back as a single user message. A principal that resolves to a control-plane admin for the site (`grant.allowed && grant.controlPlaneAdmin` in `routes/mcp.ts`) is offered every matching skill; each skill's `surfaces`/`requiredCapabilities` still filter further. A non-admin member or a site API key is offered only skills an admin shared with `audience: capability` (MCP-only, at least one required capability) and only while holding every capability the skill requires — otherwise its `prompts/list` is empty. A prompt that does not exist and one the caller may not see answer identically. Prompt templates (#345): a skill may declare `arguments`; `prompts/list` lists them and `prompts/get` validates the client's `arguments` against the declaration before interpolating `{{name}}` — an undeclared, missing, non-string or over-long argument is `-32602` and nothing is rendered (`renderSkillPrompt` in `apps/cms/src/services/site-skill-service.ts`). A starter set for the Planner, Writer, Translator, SEO and FactChecker roles installs as drafts with `POST /api/v1/agent/skills/starters`. See [Site Skills → Prompt templates](../features/site-skills.md#prompt-templates).
@@ -185,6 +189,7 @@ Versioning is **not** in the stdio server. It is exposed as **governed skills** 
 |---|---|
 | HTTP endpoint + gating | `apps/cms/src/routes/mcp.ts` |
 | JSON-RPC adapter + protocol versions | `apps/cms/src/services/mcp-service.ts` |
+| Protocol eras, header validation, HTTP status | `apps/cms/src/services/mcp-protocol.ts` |
 | `lumibase://` resource URIs → read skills | `apps/cms/src/services/mcp-resources.ts` |
 | Event stream: cursor, fingerprint, run progress | `apps/cms/src/services/mcp-stream.ts` |
 | Tool registry + risk/rate policy | `apps/cms/src/services/tool-registry-service.ts` |

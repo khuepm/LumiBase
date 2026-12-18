@@ -1,5 +1,9 @@
 import cmsPackage from '../../package.json';
 import type { HarnessExecutionResult } from './ai-harness';
+import {
+  LATEST_PROTOCOL_VERSION, MCP_CACHE_SCOPE, MCP_DISCOVER_TTL_MS, MCP_LIST_TTL_MS, MCP_READ_TTL_MS,
+  META_SERVER_INFO, MODERN_PROTOCOL_VERSIONS, requestEra, unsupportedVersionError, type McpEra,
+} from './mcp-protocol';
 
 /**
  * MCP server adapter (content-os task 4; Req 4.1-4.4).
@@ -17,9 +21,25 @@ import type { HarnessExecutionResult } from './ai-harness';
  * to the user (Req 4.4).
  */
 
-/** Protocol revisions this adapter accepts from clients. */
+/**
+ * Legacy revisions this adapter negotiates in `initialize`. The modern
+ * revision (2026-07-28, no `initialize`) is served per request; see
+ * `mcp-protocol.ts`.
+ */
 export const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26'] as const;
 export const DEFAULT_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0];
+/** Every revision this server speaks, newest first (`server/discover`). */
+export const ALL_PROTOCOL_VERSIONS: readonly string[] = [LATEST_PROTOCOL_VERSION, ...SUPPORTED_PROTOCOL_VERSIONS];
+
+/** Modern methods whose result is a `CacheableResult`, with its freshness. */
+const CACHEABLE_TTL_MS: Record<string, number> = {
+  'server/discover': MCP_DISCOVER_TTL_MS,
+  'tools/list': MCP_LIST_TTL_MS,
+  'prompts/list': MCP_LIST_TTL_MS,
+  'resources/list': MCP_LIST_TTL_MS,
+  'resources/templates/list': MCP_LIST_TTL_MS,
+  'resources/read': MCP_READ_TTL_MS,
+};
 
 /**
  * `serverInfo` of `initialize`. The version is the CMS package's own, which the
@@ -249,6 +269,24 @@ export function toToolDecision(result: HarnessExecutionResult): McpToolDecision 
   return decision;
 }
 
+/**
+ * A result in the 2026-07-28 shape: `resultType` (required on every result),
+ * `serverInfo` in `_meta` (SHOULD on every response), and the `ttlMs` /
+ * `cacheScope` hints on `CacheableResult` methods. Existing `_meta` keys (the
+ * prompt provenance) are kept.
+ */
+function modernResult(method: string, result: unknown): Record<string, unknown> {
+  const base = result !== null && typeof result === 'object' && !Array.isArray(result) ? (result as Record<string, unknown>) : {};
+  const meta = base._meta !== null && typeof base._meta === 'object' ? (base._meta as Record<string, unknown>) : {};
+  const ttlMs = CACHEABLE_TTL_MS[method];
+  return {
+    ...base,
+    resultType: 'complete',
+    ...(ttlMs !== undefined ? { ttlMs, cacheScope: MCP_CACHE_SCOPE } : {}),
+    _meta: { ...meta, [META_SERVER_INFO]: MCP_SERVER_INFO },
+  };
+}
+
 function ok(id: string | number | null, result: unknown): JsonRpcResponse {
   return { jsonrpc: '2.0', id, result };
 }
@@ -277,6 +315,20 @@ export class McpService {
    * (the transport answers 202 Accepted with no body).
    */
   async handle(payload: unknown, capabilities: string[]): Promise<JsonRpcResponse | null> {
+    return (await this.handleWithEra(payload, capabilities)).response;
+  }
+
+  /** {@link handle}, plus the era the request spoke (for the HTTP status). */
+  async handleWithEra(payload: unknown, capabilities: string[]): Promise<{ response: JsonRpcResponse | null; era: McpEra['era'] }> {
+    const era = requestEra(payload);
+    if (era.era === 'unsupported') {
+      const id = (payload as { id?: unknown } | null)?.id;
+      return { response: unsupportedVersionError(typeof id === 'string' || typeof id === 'number' ? id : null, era.requested), era: 'unsupported' };
+    }
+    return { response: await this.handleIn(payload, capabilities, era.era), era: era.era };
+  }
+
+  private async handleIn(payload: unknown, capabilities: string[], era: 'legacy' | 'modern'): Promise<JsonRpcResponse | null> {
     if (payload === undefined) {
       return rpcError(null, PARSE_ERROR, 'Body is not valid JSON');
     }
@@ -295,8 +347,8 @@ export class McpService {
     const id = request.id ?? null;
 
     try {
-      const result = await this.dispatch(request, capabilities);
-      return isNotification ? null : ok(id, result);
+      const result = await this.dispatch(request, capabilities, era);
+      return isNotification ? null : ok(id, era === 'modern' ? modernResult(request.method, result) : result);
     } catch (err) {
       if (isNotification) return null;
       if (err instanceof McpProtocolError) {
@@ -306,8 +358,32 @@ export class McpService {
     }
   }
 
-  private async dispatch(request: JsonRpcRequest, capabilities: string[]): Promise<unknown> {
+  /** `ServerCapabilities`, the same for `initialize` and `server/discover`. */
+  private serverCapabilities(era: 'legacy' | 'modern'): Record<string, unknown> {
+    // Legacy announces list changes on the GET stream (#347); modern only
+    // through `subscriptions/listen`, which this endpoint does not offer yet.
+    const listChanged = era === 'legacy' && this.context.stream === true;
+    return {
+      tools: { listChanged },
+      ...(this.port.listPrompts ? { prompts: { listChanged: false } } : {}),
+      ...(this.port.listResources ? { resources: { listChanged: false } } : {}),
+    };
+  }
+
+  private async dispatch(request: JsonRpcRequest, capabilities: string[], era: 'legacy' | 'modern'): Promise<unknown> {
+    // Removed in 2026-07-28: there is no handshake and no ping.
+    if (era === 'modern' && (request.method === 'ping' || request.method === 'notifications/initialized')) {
+      throw new McpProtocolError(METHOD_NOT_FOUND, `Method not supported: ${request.method}`);
+    }
     switch (request.method) {
+      case 'server/discover': {
+        // Modern only: a legacy client opens with `initialize` instead.
+        if (era !== 'modern') throw new McpProtocolError(METHOD_NOT_FOUND, `Method not supported: ${request.method}`);
+        return {
+          supportedVersions: [...MODERN_PROTOCOL_VERSIONS],
+          capabilities: this.serverCapabilities(era),
+        };
+      }
       case 'initialize': {
         const requested = request.params?.protocolVersion;
         const protocolVersion = SUPPORTED_PROTOCOL_VERSIONS.includes(
@@ -317,11 +393,7 @@ export class McpService {
           : DEFAULT_PROTOCOL_VERSION;
         return {
           protocolVersion,
-          capabilities: {
-            tools: { listChanged: this.context.stream === true },
-            ...(this.port.listPrompts ? { prompts: { listChanged: false } } : {}),
-            ...(this.port.listResources ? { resources: { listChanged: false } } : {}),
-          },
+          capabilities: this.serverCapabilities('legacy'),
           serverInfo: MCP_SERVER_INFO,
         };
       }
