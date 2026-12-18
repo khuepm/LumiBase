@@ -35,6 +35,12 @@ export interface RealtimeEventLike {
   itemId?: string;
   payload: unknown;
   actorUserId?: string;
+  /** Per-permission-group variants (#353); see `realtimeEventSchema.masked`. */
+  masked?: {
+    pv: number;
+    variants: Array<{ action: 'create' | 'update' | 'delete'; payload: unknown }>;
+    groups: Record<string, number>;
+  };
   /** Co-editing frame (#854); see `realtimeEventSchema.doc` in @lumibase/contracts. */
   doc?: { id: string; generation: number; update?: string; reset?: boolean; originSessionId?: string };
 }

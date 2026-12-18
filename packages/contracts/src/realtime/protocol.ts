@@ -180,6 +180,21 @@ export const realtimeEventSchema = z.object({
   /** Actor that triggered the mutation. Skip-echo applies to studio only. */
   actorUserId: z.string().optional(),
   /**
+   * Per-permission-group variants of a studio collection event (#353). When
+   * set, the hub ignores `action`/`payload` above and delivers to a session
+   * only the variant its ticket's permission group maps to — a group that is
+   * absent from `groups` receives nothing. `pv` is the permission version the
+   * variants were computed under; a session holding an older one is dropped so
+   * it reconnects with a fresh ticket.
+   */
+  masked: z
+    .object({
+      pv: z.number().int(),
+      variants: z.array(z.object({ action: realtimeActionSchema, payload: z.unknown() })),
+      groups: z.record(z.string(), z.number().int().nonnegative()),
+    })
+    .optional(),
+  /**
    * A co-editing frame (#854): delivered only to sessions that joined `doc`
    * with a valid grant, never through collection subscriptions. `update` is
    * set for a stored update, `reset` for a new generation.

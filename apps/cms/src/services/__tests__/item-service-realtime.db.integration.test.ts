@@ -7,14 +7,16 @@ import { ItemService } from '../item-service';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
 
 /**
- * Studio realtime broadcasts must be SIGNAL-ONLY: the fan-out reaches every
- * session subscribed to the collection without re-checking that session's
- * read grant or field mask, so the event must never carry `row.data`. This
- * asserts the published event exposes only `collection`/`action`/`itemId`
- * (payload null). Skips without DATABASE_URL (runs in CI).
+ * A studio realtime broadcast reaches every session subscribed to the
+ * collection, and the hub cannot check permissions. So the envelope itself
+ * (`payload`) must never carry `row.data`; row content exists only inside
+ * `masked.variants`, one per permission group (#353). With no group registered
+ * the only variant is the admin group's — nobody else is listed, so nobody
+ * else is served. Skips without DATABASE_URL (runs in CI).
  *
- * **Validates: realtime-subscriptions Req 2 (fan-out field masking by
- * construction — no row content on the wire).**
+ * **Validates: realtime-subscriptions Req 2 (fan-out masking — no row content
+ * outside a permission group's own variant).** The per-group behaviour is in
+ * `realtime/__tests__/masked-fanout.db.integration.test.ts`.
  */
 
 const SITE = 'site_rt_it';
@@ -29,7 +31,7 @@ class CapturingRealtime implements RealtimeProvider {
   }
 }
 
-describe.skipIf(!hasDbIntegrationUrl)('ItemService realtime broadcast — signal only', () => {
+describe.skipIf(!hasDbIntegrationUrl)('ItemService realtime broadcast — envelope carries no row data', () => {
   let db: Database;
 
   beforeAll(async () => {
@@ -53,24 +55,26 @@ describe.skipIf(!hasDbIntegrationUrl)('ItemService realtime broadcast — signal
     ]);
   });
 
-  it('publishes the change signal without row data on create/update', async () => {
+  it('keeps row data out of the envelope; only the admin group has a variant when no group is registered', async () => {
     const realtime = new CapturingRealtime();
     const svc = new ItemService({ db, siteId: SITE, realtime });
 
     const created = (await svc.create('secrets', { data: { title: 'A', salary: 999999 } })) as { id: string };
     await svc.patch('secrets', created.id, { data: { salary: 111 } });
 
-    // Every studio event carries no row content — only the change signal.
     expect(realtime.events.length).toBeGreaterThanOrEqual(2);
     for (const ev of realtime.events) {
-      const e = ev as unknown as Record<string, unknown>;
-      expect(e.plane).toBe('studio');
-      expect(e.collection).toBe('secrets');
-      expect(e.itemId).toBe(created.id);
-      // No sensitive field values anywhere in the envelope.
-      expect(e.payload ?? null).toBeNull();
-      expect(JSON.stringify(ev)).not.toContain('999999');
-      expect(JSON.stringify(ev)).not.toContain('salary');
+      const { masked, ...envelope } = ev;
+      expect(envelope.plane).toBe('studio');
+      expect(envelope.collection).toBe('secrets');
+      expect(envelope.itemId).toBe(created.id);
+      // No field values in the envelope a session could be handed directly.
+      expect(envelope.payload ?? null).toBeNull();
+      expect(JSON.stringify(envelope)).not.toContain('999999');
+      expect(JSON.stringify(envelope)).not.toContain('salary');
+      // Row content is addressed to a permission group, and only the built-in
+      // admin group exists here.
+      expect(Object.keys(masked?.groups ?? {})).toEqual(['*']);
     }
   });
 });

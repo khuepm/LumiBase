@@ -214,4 +214,61 @@ describe('attachNodeRealtime', () => {
     expect(err.code).toBe('TOO_MANY_CONNECTIONS');
     ws1.close();
   });
+
+  // ─── Per-subscriber masking (#353) ────────────────────────────────────────
+
+  describe('masked collection events', () => {
+    const masked = {
+      pv: 2,
+      variants: [
+        { action: 'update' as const, payload: { id: 'it-1', status: 'published', data: { name: 'Bob', salary: 90000 } } },
+        { action: 'update' as const, payload: { id: 'it-1', status: 'published', data: { name: 'Bob' } } },
+        { action: 'delete' as const, payload: null },
+      ],
+      groups: { '*': 0, 'g-colleague': 1, 'g-lost-access': 2 },
+    };
+    const event = { type: 'event' as const, plane: 'studio' as const, collection: 'staff', action: 'update' as const, itemId: 'it-1', payload: null, actorUserId: 'actor', masked };
+
+    async function subscriber(claims: Record<string, unknown>) {
+      const ws = await connect(await ticket({ plane: 'studio', siteId: 'site-1', collections: ['staff'], ...claims }));
+      const frames: any[] = [];
+      ws.on('message', (d) => frames.push(JSON.parse(d.toString())));
+      ws.send(JSON.stringify({ type: 'subscribe', collection: 'staff' }));
+      return { ws, frames };
+    }
+    const settle = () => new Promise((r) => setTimeout(r, 120));
+
+    it('sends each of two subscribers of one collection only its own variant', async () => {
+      const admin = await subscriber({ userId: 'root', collections: ['*'], grp: '*', pv: 2 });
+      const colleague = await subscriber({ userId: 'col', grp: 'g-colleague', pv: 2 });
+      const lost = await subscriber({ userId: 'lost', grp: 'g-lost-access', pv: 2 });
+      const hidden = await subscriber({ userId: 'hid', grp: 'g-cannot-see-row', pv: 2 });
+      const legacy = await subscriber({ userId: 'old' , pv: 2 });
+      await settle();
+
+      hub.publish('site-1', event);
+      await settle();
+
+      const events = (s: { frames: any[] }) => s.frames.filter((m) => m.type === 'event');
+      expect(events(admin)).toEqual([expect.objectContaining({ action: 'update', payload: masked.variants[0]!.payload })]);
+      expect(events(colleague)).toEqual([expect.objectContaining({ action: 'update', payload: masked.variants[1]!.payload })]);
+      expect(JSON.stringify(colleague.frames)).not.toContain('salary');
+      expect(events(lost)).toEqual([expect.objectContaining({ action: 'delete', itemId: 'it-1', payload: null })]);
+      expect(events(hidden)).toEqual([]);
+      expect(events(legacy)).toEqual([]);
+      for (const s of [admin, colleague, lost, hidden, legacy]) s.ws.close();
+    });
+
+    it('closes a session whose permission version is behind, without delivering', async () => {
+      const stale = await subscriber({ userId: 'col', grp: 'g-colleague', pv: 1 });
+      const closed = new Promise<number>((r) => stale.ws.on('close', (code) => r(code)));
+      await settle();
+
+      hub.publish('site-1', event);
+
+      expect(await closed).toBe(4403);
+      expect(stale.frames.filter((m) => m.type === 'event')).toEqual([]);
+      expect(stale.frames).toContainEqual(expect.objectContaining({ type: 'error', code: 'PERMISSIONS_CHANGED' }));
+    });
+  });
 });
