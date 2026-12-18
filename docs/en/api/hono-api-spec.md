@@ -1,11 +1,11 @@
 ---
-version: 94
-lastUpdated: 2026-12-17T14:48:02.126Z
+version: 95
+lastUpdated: 2026-12-18T21:53:17.407Z
 sourceLang: en
-contentHash: ca06dc1cc34c8651
-codeVerified: 2026-12-17T14:48:02.126Z
-codeVerifiedHash: ca06dc1cc34c8651
-codeVerifiedClaims: 924
+contentHash: abe7fa0aba72e2c0
+codeVerified: 2026-12-18T21:53:17.407Z
+codeVerifiedHash: abe7fa0aba72e2c0
+codeVerifiedClaims: 930
 ---
 
 # Hono API Specification — LumiBase
@@ -2270,7 +2270,10 @@ admin and `ENCRYPTION_KEY` (tokens are stored encrypted, never returned).
 | `GET` | `/api/v1/integrations/git/:id/pull-requests/:number/ci` | CI runs for the integration |
 | `POST` | `/api/v1/integrations/git/:id/pull-requests/:number/validate` | Validate config + post `lumibase/content-validation` commit status |
 | `GET` | `/api/v1/integrations/git/:id/ci-runs/:runId/logs` | Fetch + cache CI log (blob storage) |
-| `POST` | `/api/v1/integrations/git/:id/gitops/sync` | Reconcile `lumibase/intents.json` into content intents (+ drift scan/reconcile) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/sync` | Reconcile `lumibase/intents.json` into content intents (+ drift scan/reconcile); `lumibase/schema.json` becomes a pending schema approval (`data.schema`) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/schema/plan` | Dry run: diff + risk of `lumibase/schema.json` against the site (no writes) |
+| `GET` | `/api/v1/integrations/git/:id/gitops/approvals` | Pending GitOps schema approvals (`?status=all` for history) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/approvals/:approvalId/decide` | Approve/reject a schema apply; `{ decision, reason?, confirmDestructive? }` — signed-in person only |
 | `GET` | `/api/v1/integrations/git/:id/provenance` | Provenance `?collection=&itemId=` — which commit/PR changed an item |
 
 Public (no session; signature-verified or single-use state):

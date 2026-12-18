@@ -10,6 +10,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **GitOps schema apply from the repository, behind the approval gate (#348).** `POST /integrations/git/:id/gitops/sync`
+  now also reads `lumibase/schema.json` (the config manifest format) and turns a non-empty schema diff into a pending
+  approval instead of applying it. A signed-in person approves it in Studio (Settings → Git repositories → GitOps
+  sync) or through `POST /integrations/git/:id/gitops/approvals/:approvalId/decide`; destructive entries need
+  `confirmDestructive`, the diff must still match the site (`PLAN_STALE` otherwise), and each touched collection gets a
+  `schema` provenance row for the commit. `webhooks` and `settings` in the file are ignored. `POST
+  /integrations/git/:id/gitops/schema/plan` is the dry run.
 - **Identity service (`@lumibase/cms/identity`)**, a versioned facade (`IDENTITY_SERVICE_VERSION = 1`) for code
   that wraps the CMS: create, read, update and detach a site's identity pool; provision end users of that pool
   with or without a password, disable, enable, sign out everywhere, delete (soft) and hard-delete them; look them up by id or email.
@@ -144,6 +151,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   `/auth/login`). A member promoted into the Studio since signing in now signs in again once.
 
 ### Fixed
+- **Config import `replace-managed` now deletes the collections its diff reports.** A managed collection missing from
+  the manifest was shown as a deletion in the dry run but kept on apply. It is now deleted, still only with
+  `allowDestructive`.
 - **Backend templates and relation fields in Studio.** A template installed under a prefix or a name map now points its relation pickers and relation displays (`options.collection`, `displayOptions.collection`) at the renamed collections; before, a prefixed install offered the items of the unprefixed collection. The many-to-one picker shows the name of a saved value at once, including a value that is not on the first page of options; it showed the first characters of the id until it was opened. Item forms and list headers show a field's label when it has one. In a collection that has its own `status` field, the list names the system column `publication`, so the two are told apart. Install a template again to get the corrected picker targets: installed backends are not changed.
 - **Official backend template `wordpress-alike` 1.0.1** replaces 1.0.0 in the bundle. Its relation fields use the `relation-m2o` picker and the `relation` display; 1.0.0 declared `select-dropdown-m2o`, an interface Studio does not have, so those fields were a text box holding an id. Collections, fields, relations and the demo pack are otherwise the same. Requests that name `version: "1.0.0"` of the official template now answer not found: use `1.0.1`. A backend installed from 1.0.0 is not changed; set the interface of its relation fields in Data model, or install 1.0.1 under a prefix.
 - **SCIM writes are audited again.** Each successful SCIM write was logged with `user_id = 'scim'`, which fails the

@@ -1,14 +1,14 @@
 ---
 title: Git Integration (GitHub / GitLab)
-version: 3
-lastUpdated: 2026-10-17T16:36:19.750Z
+version: 4
+lastUpdated: 2026-12-18T21:53:16.890Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b872b017b31245db
+sourceHash: 23a194f0d548c640
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-10-17T16:36:19.750Z
-codeVerifiedHash: b872b017b31245db
+codeVerified: 2026-12-18T21:53:16.890Z
+codeVerifiedHash: 23a194f0d548c640
 codeVerifiedClaims: 10
 ---
 
@@ -61,8 +61,38 @@ từng PR (opt-in). Spec: `.kiro/specs/git-integration/`.
 `POST /:id/gitops/sync` đọc `lumibase/intents.json` từ repo, upsert từng định
 nghĩa vào `content_intents` (qua `IntentService`), rồi chạy một lượt quét drift +
 reconcile để các item ngoài policy trở thành agent goal; provenance được ghi theo
-từng intent. Việc apply schema (collection/field) qua HITL harness là bước tiếp
-theo.
+từng intent.
+
+### 5a. Schema từ repo (qua cổng HITL)
+
+Cùng lượt sync đó còn đọc `lumibase/schema.json` — định dạng config manifest
+(`version`, `collections`, `fields`, `relations`, tùy chọn `managedScopes`). File
+này **không bao giờ được apply trực tiếp**:
+
+1. File được dry-run với site trong phạm vi schema (chỉ collection, field và
+   relation). `webhooks` và `settings` trong file bị bỏ qua và liệt kê ở
+   `ignored`, nên cổng schema không thể đổi URL webhook hay một setting.
+2. Diff khác rỗng trở thành một row pending trong bảng approval của site
+   (`lumibase_ai_approvals`, `agentName = lumibase-gitops`,
+   `skillName = gitops:schema-apply`), lưu manifest, diff và hash của diff. Diff
+   sạch là no-op; sync lại cùng nội dung khi approval còn pending sẽ trả về chính
+   approval đó; trạng thái repo mới hơn sẽ thay thế nó.
+3. Một người đã đăng nhập quyết định trong Studio (Settings → Git repositories →
+   GitOps sync) hoặc qua `POST /:id/gitops/approvals/:approvalId/decide`. API key
+   và agent không được quyết định. Khi approve, hệ thống chạy lại dry run và từ
+   chối với `PLAN_STALE` nếu diff không giống hệt diff đã hiển thị, kiểm tra lại
+   người yêu cầu còn quyền ghi schema, apply trong một transaction, và ghi một
+   row provenance `schema` cho mỗi collection bị chạm tới theo commit.
+
+Manifest không có `managedScopes` chỉ có thể thêm và sửa (`merge`). Có
+`managedScopes` thì các collection và field trong các scope đó mà file không còn
+sẽ được đề xuất xóa (`replace-managed`). Các mục phá hủy — xóa collection hoặc
+field, đổi kiểu field, nới relation thành `cascade` — được liệt kê ở
+`destructive` và cần `confirmDestructive: true` khi quyết định. Không mức
+autonomy nào tự apply thay đổi schema từ Git.
+
+`POST /:id/gitops/schema/plan?ref=` trả về cùng diff và đánh giá đó mà không ghi
+gì.
 
 ## 6. Môi trường preview (opt-in)
 

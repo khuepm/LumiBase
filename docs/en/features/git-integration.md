@@ -1,11 +1,11 @@
 ---
 title: Git Integration (GitHub / GitLab)
-version: 3
-lastUpdated: 2026-10-17T16:36:19.750Z
+version: 4
+lastUpdated: 2026-12-18T21:53:16.890Z
 sourceLang: en
-contentHash: b872b017b31245db
-codeVerified: 2026-10-17T16:36:19.750Z
-codeVerifiedHash: b872b017b31245db
+contentHash: 23a194f0d548c640
+codeVerified: 2026-12-18T21:53:16.890Z
+codeVerifiedHash: 23a194f0d548c640
 codeVerifiedClaims: 10
 ---
 
@@ -57,8 +57,38 @@ environments per PR. Spec: `.kiro/specs/git-integration/`.
 `POST /:id/gitops/sync` reads `lumibase/intents.json` from the repo, upserts each
 definition into `content_intents` (via `IntentService`), then runs a drift scan +
 reconcile so out-of-policy items become agent goals; provenance is recorded per
-intent. Schema (collections/fields) apply through the HITL harness is a
-follow-up.
+intent.
+
+### 5a. Schema from the repo (HITL-gated)
+
+The same sync also reads `lumibase/schema.json` — the config manifest format
+(`version`, `collections`, `fields`, `relations`, optional `managedScopes`). It
+is **never applied directly**:
+
+1. The file is dry-run against the site in schema scope (collections, fields and
+   relations only). `webhooks` and `settings` in the file are ignored and listed
+   under `ignored`, so the schema gate cannot change a webhook URL or a setting.
+2. A non-empty diff becomes a pending row in the site's approval table
+   (`lumibase_ai_approvals`, `agentName = lumibase-gitops`,
+   `skillName = gitops:schema-apply`) holding the manifest, the diff and its
+   hash. A clean diff is a no-op; re-syncing the same content while an approval
+   is pending returns that approval; a newer repo state supersedes it.
+3. A signed-in person decides it in Studio (Settings → Git repositories →
+   GitOps sync) or with `POST /:id/gitops/approvals/:approvalId/decide`. API keys
+   and agents cannot decide. Approval re-runs the dry run and refuses with
+   `PLAN_STALE` unless the diff is identical to the one shown, re-checks that
+   the requester may still write schema, applies in one transaction, and writes
+   a `schema` provenance row per touched collection for the commit.
+
+A manifest without `managedScopes` can only add and change (`merge`). With
+`managedScopes`, collections and fields inside those scopes that are missing
+from the file are proposed for deletion (`replace-managed`). Destructive entries
+— dropping a collection or field, changing a field type, widening a relation to
+`cascade` — are listed under `destructive` and need `confirmDestructive: true`
+on the decision. No autonomy level auto-applies a schema change from Git.
+
+`POST /:id/gitops/schema/plan?ref=` returns the same diff and evaluation without
+writing anything.
 
 ## 6. Preview environments (opt-in)
 
