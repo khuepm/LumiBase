@@ -1,4 +1,6 @@
 import type { RetrievalService } from './retrieval-service';
+import type { EntitlementDenialBody } from '@lumibase/contracts/platform';
+import { isQuotaExceededError, type QuotaExceededError, type QuotaGate } from '../platform/quota';
 import { validateGroundedContent, type GroundingSource } from './grounded-content';
 import { applyContentMigrationSchema, planContentMigration, type ContentMigrationArgs } from './content-migration-service';
 import { backendTemplateSkills, type BackendTemplateToolContext } from './backend-templates/agent-tools';
@@ -45,7 +47,7 @@ import {
 import type { CacheProvider, KeyProvider, QueueProvider } from '@lumibase/runtime';
 import type { AgentNotifier } from '../modules/notifications/agent-notifications';
 import { agentAutonomousOpsTotal, agentQuestionsTotal, observeApprovalDecision } from './agent-metrics';
-import { AgentRunService, maskSecrets, runErrorMessage, type AgentRunEnvelope } from './agent-run-service';
+import { AgentRunService, maskSecrets, runErrorMessage, type AgentRunContext, type AgentRunEnvelope } from './agent-run-service';
 import {
   effectiveApprovalCapabilities,
   parseApprovalRequester,
@@ -147,6 +149,23 @@ export interface HarnessExecutionResult {
   runId?: string;
   toolCallId?: string;
   message?: string;
+  /**
+   * A count dimension refused (`code: 'LIMIT_EXCEEDED'`, #1113): the same
+   * `errors` array the REST routes answer with, so every surface carries the
+   * dimension, limit, current and the resolver's optional `upgradeUrl`.
+   */
+  errors?: EntitlementDenialBody['errors'];
+}
+
+/** The `denied` result of a run refused by the `agent.runs` count dimension (#1113). */
+function quotaDeniedResult(err: QuotaExceededError, envelope: AgentRunEnvelope): HarnessExecutionResult {
+  return {
+    status: 'denied',
+    code: 'LIMIT_EXCEEDED',
+    message: err.message,
+    errors: err.body().errors,
+    ...(envelope.goalId ? { goalId: envelope.goalId } : {}),
+  };
 }
 
 /**
@@ -198,6 +217,12 @@ export interface AISecureHarnessConfig {
    * is reached immediately. Best-effort — never blocks execution.
    */
   notify?: AgentNotifier;
+  /**
+   * Count dimension `agent.runs` (#1113). A run this harness starts is
+   * admitted through this gate; a refusal is a `denied` result with code
+   * `LIMIT_EXCEEDED` and the shared `errors` body. Defaults to no gate.
+   */
+  quota?: QuotaGate;
   /**
    * Registry of external-action tools this harness offers. Defaults to the
    * process-wide registry, so every construction site sees the same tools.
@@ -3054,7 +3079,7 @@ export class AISecureHarness {
     );
     this.skills = Object.keys(externalSkills).length > 0 ? { ...baseSkills, ...externalSkills } : baseSkills;
 
-    this.runService = new AgentRunService(this.db, this.siteId, config.queue, config.notify);
+    this.runService = new AgentRunService(this.db, this.siteId, config.queue, config.notify, config.quota);
     this.toolRegistry = new ToolRegistryService(this.db, this.siteId, this.skills);
   }
 
@@ -3345,12 +3370,20 @@ export class AISecureHarness {
       };
     }
 
-    const run = await this.runService.ensureRun({
-      ...envelope,
-      ...(this.organizationId ? { organizationId: this.organizationId } : {}),
-      title: envelope.title ?? `Run ${skillName}`,
-      contextMessage: contextMessage ?? envelope.contextMessage,
-    });
+    let run: AgentRunContext;
+    try {
+      run = await this.runService.ensureRun({
+        ...envelope,
+        ...(this.organizationId ? { organizationId: this.organizationId } : {}),
+        title: envelope.title ?? `Run ${skillName}`,
+        contextMessage: contextMessage ?? envelope.contextMessage,
+      });
+    } catch (err) {
+      // `agent.runs` refused (#1113): nothing was written; the caller gets the
+      // structured quota error, on MCP as on REST.
+      if (isQuotaExceededError(err)) return quotaDeniedResult(err, envelope);
+      throw err;
+    }
 
     // Tool-call boundary: cancellation (and freeze) wins before any new
     // tool call starts (Req 3.5).
@@ -4513,7 +4546,11 @@ export class AISecureHarness {
         agentName: record.agentName,
         title: `Approved ${record.skillName}`,
         contextMessage: record.context ?? undefined,
+      }).catch((err: unknown) => {
+        if (isQuotaExceededError(err)) return quotaDeniedResult(err, {});
+        throw err;
       });
+    if ('status' in run) return run;
     if (existingAgentApproval) {
       if (existingAgentApproval.expiresAt && existingAgentApproval.expiresAt <= new Date()) {
         return { status: 'denied', message: 'Approval expired', runId: run.runId };

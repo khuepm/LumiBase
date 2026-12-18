@@ -25,6 +25,7 @@ import { setRuntimeFactory } from './middleware/runtime';
 import { mountStudio } from './serve-studio';
 import { runSetupTokenStartup } from './modules/setup/startup';
 import { assertDbRlsStartup } from './config/db-rls-startup';
+import { assertSessionTtlConfig } from './services/auth/token-audience';
 import type { Bindings } from './env';
 import { nodeAutostartEnabled } from './node-autostart';
 
@@ -44,6 +45,9 @@ function parseProcessRole(): ProcessRole {
 async function main() {
   loadSecretFiles();
   validateProductionConfig();
+  // Every environment, not only production: a mistyped token lifetime must
+  // fail the start, not silently issue tokens with another lifetime.
+  assertSessionTtlConfig(process.env);
 
   // Bootstrap Node observability before importing the Hono app so optional
   // OpenTelemetry auto-instrumentations can patch supported modules early.
@@ -254,6 +258,11 @@ async function main() {
   // Tripwire T3 (`__tests__/rls-scope.wiring.test.ts`) keeps it that way.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rotatorDb = drizzle(runtime.database.getSystemConnection() as any, { schema });
+  // Tenant state gate (platform extension point) for every consumer and sweep
+  // below that works for one site at a time. Allows everything, without a
+  // lookup, unless a deployment entry registered a guard.
+  const { openSiteScope, siteWorkGate } = await import('./platform/tenant-state');
+  const tenantGate = siteWorkGate({ runtime, db: rotatorDb });
 
   // Per-site database (#1110). Queue consumers call `jobDbFor(deps.db, siteId)`
   // per job; every cron task below runs through `perDatabase`, once per
@@ -287,6 +296,11 @@ async function main() {
         void perDatabase('refresh-token-prune', (pass) =>
           runScheduledRefreshTokenPrune(pass.db, { scope: pass.scope }),
         ).catch((err) => console.error('[refresh-token-prune] failed', formatSafeError(err)));
+        // Never-upgraded guest accounts past their lifetime. `users` is
+        // identity-global: one pass on the system connection, not per site.
+        void import('./modules/anonymous-auth/service')
+          .then(({ runScheduledAnonymousCleanup }) => runScheduledAnonymousCleanup(rotatorDb))
+          .catch((err) => console.error('[anonymous-cleanup] failed', formatSafeError(err)));
         // Unregistered presigned uploads older than a day (#993).
         void import('./services/files/orphan-sweep')
           .then(({ runScheduledOrphanSweep }) =>
@@ -299,7 +313,7 @@ async function main() {
         void import('./modules/content-integrity/digest')
           .then(({ runWeeklyContentDigest }) =>
             perDatabase('content-digest', (pass) =>
-              runWeeklyContentDigest({ db: pass.db, realtime: runtime.realtime, scope: pass.scope }),
+              runWeeklyContentDigest({ db: pass.db, realtime: runtime.realtime, scope: pass.scope, tenantGate }),
             ),
           )
           .catch((err) => console.error('[content-digest] failed', formatSafeError(err)));
@@ -372,6 +386,7 @@ async function main() {
     // Same KeyProvider the request path uses, so deployment skills work
     // identically whether a run is executed sync or off the queue.
     keys: runtime.keys,
+    tenantGate,
     env: process.env as Record<string, string | undefined>,
     runtime,
   });
@@ -392,13 +407,14 @@ async function main() {
     db: rotatorDb,
     search: runtime.search,
     queue: runtime.queue,
+    tenantGate,
     // Retrieval chunk index (ADR-016), opt-in with LUMIBASE_RETRIEVAL_INDEX.
     ...(retrieval ? { retrieval } : {}),
   });
 
   // ── ISR revalidation dispatch (high-load-cache-readiness task 9.4) ────────
   const { registerRevalidationWorker } = await import('./services/content-invalidation');
-  registerRevalidationWorker({ db: rotatorDb, queue: runtime.queue });
+  registerRevalidationWorker({ db: rotatorDb, queue: runtime.queue, tenantGate });
 
   // ── Async audit-log batch writer (high-load-cache-readiness task 12.1) ───
   const { registerAuditLogWorker } = await import('./modules/audit/worker');
@@ -457,6 +473,7 @@ async function main() {
   };
   registerCdcDispatchWorker({
     queue: runtime.queue,
+    tenantGate,
     ...cdcDepsFor(rotatorDb),
     db: rotatorDb,
     forDatabase: cdcDepsFor,
@@ -474,6 +491,7 @@ async function main() {
     queue: runtime.queue,
     keys: runtime.keys,
     env: process.env as Record<string, string | undefined>,
+    tenantGate,
   });
 
   // ── Manual flow runs + AI chat async (high-load task 17) ────────────────
@@ -484,6 +502,7 @@ async function main() {
     queue: runtime.queue,
     keys: runtime.keys,
     env: process.env as Record<string, string | undefined>,
+    tenantGate,
   });
 
   // ── Veto-window commits (content-os task 14; Req 13.3/13.5) ─────────────
@@ -500,6 +519,7 @@ async function main() {
     cache: runtime.cache,
     search: runtime.search,
     queue: runtime.queue,
+    tenantGate,
   };
   registerVetoCommitWorker(vetoWorkerDeps);
   vetoSweepTask = cron.schedule(
@@ -538,6 +558,7 @@ async function main() {
             edgeCache: runtime.edgeCache,
             queue: runtime.queue,
             scope: pass.scope,
+            tenantGate,
           }),
         )
           .then((summaries) => {
@@ -664,7 +685,7 @@ async function main() {
   const { registerSchedulerWorker, runSchedulerTick, sweepRetention } = await import(
     './services/scheduler-worker'
   );
-  const schedulerDeps = { db: rotatorDb, queue: runtime.queue };
+  const schedulerDeps = { db: rotatorDb, queue: runtime.queue, tenantGate };
   registerSchedulerWorker(schedulerDeps);
   schedulerTask = cron.schedule(
     '* * * * *',
@@ -706,7 +727,7 @@ async function main() {
       3_300_000,
       async () => {
         await perDatabase('revision-retention', (pass) =>
-          sweepRevisionRetention({ db: pass.db, scope: pass.scope }),
+          sweepRevisionRetention({ db: pass.db, scope: pass.scope, tenantGate }),
         ).catch((err) => {
           console.error('[revision-retention] failed', formatSafeError(err));
         });
@@ -861,6 +882,7 @@ async function main() {
     config: resolveImportConfig(process.env as Record<string, string | undefined>),
     realtime: runtime.realtime,
     env: process.env as Record<string, unknown>,
+    tenantGate,
   };
   importTask = cron.schedule(
     '* * * * *',
@@ -890,7 +912,7 @@ async function main() {
       55_000,
       async () => {
         await perDatabase('locale-generation-resume', (pass) =>
-          runLocaleJobTick(localeJobDeps(pass.db, process.env as unknown as Bindings), {
+          runLocaleJobTick({ ...localeJobDeps(pass.db, process.env as unknown as Bindings), tenantGate }, {
             budgetMs: 50_000,
             scope: pass.scope,
           }),
@@ -914,7 +936,7 @@ async function main() {
       'environment-fork-resume',
       55_000,
       async () => {
-        await perDatabase('environments', (pass) =>
+        await perDatabase('environments', async (pass) =>
           runEnvironmentForkTick(
             { db: pass.db, keyProvider: runtime.keys, encryptionKey: process.env.ENCRYPTION_KEY },
             {
@@ -922,7 +944,7 @@ async function main() {
               limits: environmentLimitsFromEnv(process.env as unknown as EnvironmentLimitsEnv),
               cache: runtime.cache,
               env: process.env as Record<string, unknown>,
-              scope: pass.scope,
+              scope: await openSiteScope(tenantGate, 'write', rotatorDb, pass.scope),
             },
           ),
         ).catch((err) => {
@@ -945,8 +967,14 @@ async function main() {
       'members-tick',
       55_000,
       async () => {
-        await perDatabase('members', (pass) =>
-          runMembersTick({ ...membersTickDeps(pass.db, process.env as unknown as Bindings, runtime.keys), scope: pass.scope }, { budgetMs: 50_000 }),
+        await perDatabase('members', async (pass) =>
+          runMembersTick(
+            {
+              ...membersTickDeps(pass.db, process.env as unknown as Bindings, runtime.keys),
+              scope: await openSiteScope(tenantGate, 'write', rotatorDb, pass.scope),
+            },
+            { budgetMs: 50_000 },
+          ),
         ).catch((err) => {
           console.error('[members] tick failed', formatSafeError(err));
         });
@@ -964,8 +992,13 @@ async function main() {
       'activitypub-tick',
       55_000,
       async () => {
-        await perDatabase('activitypub', (pass) =>
-          runActivityPubTick({ db: pass.db, keys: runtime.keys, budgetMs: 45_000, scope: pass.scope }),
+        await perDatabase('activitypub', async (pass) =>
+          runActivityPubTick({
+            db: pass.db,
+            keys: runtime.keys,
+            budgetMs: 45_000,
+            scope: await openSiteScope(tenantGate, 'write', rotatorDb, pass.scope),
+          }),
         ).catch((err) => {
           console.error('[activitypub] tick failed', formatSafeError(err));
         });
@@ -1008,7 +1041,7 @@ async function main() {
   }
 
   const { runGoalDispatchTick } = await import('./services/goal-dispatch-service');
-  const goalDispatchDeps = { db: rotatorDb, queue: runtime.queue };
+  const goalDispatchDeps = { db: rotatorDb, queue: runtime.queue, tenantGate };
   goalDispatchTask = cron.schedule(
     '* * * * *',
     leaderLockedCallback(
@@ -1040,7 +1073,7 @@ async function main() {
   // and a single provider error never aborts the sweep, so re-running is a
   // no-op (idempotent).
   const { registerStatusPoller, sweepAllSites } = await import('./services/deployment/status-poller');
-  const deployPollerDeps = { db: rotatorDb, keys: runtime.keys, queue: runtime.queue };
+  const deployPollerDeps = { db: rotatorDb, keys: runtime.keys, queue: runtime.queue, tenantGate };
   registerStatusPoller(deployPollerDeps);
   deploymentPollTask = cron.schedule(
     '*/30 * * * * *',
@@ -1072,7 +1105,7 @@ async function main() {
       50_000,
       async () => {
         await perDatabase('flow-schedule', (pass) =>
-          runDueScheduledFlows({ db: pass.db, queue: runtime.queue, scope: pass.scope }),
+          runDueScheduledFlows({ db: pass.db, queue: runtime.queue, scope: pass.scope, tenantGate }),
         ).catch((err) => {
           console.error('[flow-schedule] tick failed', formatSafeError(err));
         });
@@ -1086,7 +1119,7 @@ async function main() {
   // Drains background migrations enqueued when an operator toggles
   // `encryption.envelope`. Batched, resumable, idempotent — safe to re-run.
   const { registerEnvelopeMigrationWorker } = await import('./services/envelope-migration-worker');
-  registerEnvelopeMigrationWorker({ db: rotatorDb, keyProvider: runtime.keys, queue: runtime.queue });
+  registerEnvelopeMigrationWorker({ db: rotatorDb, keyProvider: runtime.keys, queue: runtime.queue, tenantGate });
   } // runWorkers
 
   const closeServers = (onClosed: () => void) => {

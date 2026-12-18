@@ -1,14 +1,14 @@
 ---
-version: 1
-lastUpdated: 2026-07-28T00:15:09.926Z
+version: 2
+lastUpdated: 2026-12-17T05:21:24.764Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: c3fccd8c6549cd9a
-mtEngine: claude
-syncStatus: machine-translated
-codeVerified: 2026-07-28T00:15:09.926Z
-codeVerifiedHash: c3fccd8c6549cd9a
-codeVerifiedClaims: 14
+sourceHash: ed0539469aa41173
+mtEngine: manual
+syncStatus: human-translated
+codeVerified: 2026-12-17T05:21:24.764Z
+codeVerifiedHash: ed0539469aa41173
+codeVerifiedClaims: 12
 ---
 
 # User Management
@@ -24,7 +24,7 @@ codeVerifiedClaims: 14
 - **Invite user** by email (Resend), single-use token, pick the default role + policy.
 - **SSO**: redirect to Logto; on first login → auto-create the `users` row and assign the site's default role.
 - **Bulk import**: CSV / SCIM (Phase 2).
-- **Impersonate**: an admin can "view as user" (read-only; writes an activity record).
+- **Impersonate**: not in core. A host mints its own token with an RFC 8693 `act` claim; such a token is refused the owner-only self-service actions (`403 IMPERSONATION_FORBIDDEN`, #1250).
 - **Session manager**: list active sessions (Logto session API + local cache), revoke them individually.
 - **Device list**: by `userAgent` + IP + lastSeen.
 - **TFA**: supported through Logto (TOTP, WebAuthn).
@@ -46,7 +46,6 @@ codeVerifiedClaims: 14
 - `POST /users/invite`
 - `PATCH /users/:id`
 - `POST /users/:id/suspend` / `/activate`
-- `POST /users/:id/impersonate` → returns a short-lived token
 - `GET /users/:id/sessions` / `DELETE /sessions/:id`
 
 ## 6. UI

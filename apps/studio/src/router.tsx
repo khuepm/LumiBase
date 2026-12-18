@@ -67,6 +67,7 @@ const DomainsSettingsPage = lazy(() => import('./modules/settings/domains-page')
 const PreviewSettingsPage = lazy(() => import('./modules/settings/preview-page').then((m) => ({ default: m.PreviewSettingsPage })));
 const EnvironmentsSettingsPage = lazy(() => import('./modules/settings/environments-page').then((m) => ({ default: m.EnvironmentsSettingsPage })));
 const SocialLoginSettingsPage = lazy(() => import('./modules/settings/social-login-page').then((m) => ({ default: m.SocialLoginSettingsPage })));
+const CaptchaSettingsPage = lazy(() => import('./modules/settings/captcha-page').then((m) => ({ default: m.CaptchaSettingsPage })));
 const KeyboardSettingsPage = lazy(() => import('./modules/settings/keyboard-page').then((m) => ({ default: m.KeyboardSettingsPage })));
 const DateTimeSettingsPage = lazy(() => import('./modules/settings/date-time-page').then((m) => ({ default: m.DateTimeSettingsPage })));
 const MaterializePage = lazy(() => import('./modules/settings/materialize-page').then((m) => ({ default: m.MaterializePage })));
@@ -813,6 +814,12 @@ const socialLoginSettingsRoute = createRoute({
   component: withSuspense(SocialLoginSettingsPage),
 });
 
+const captchaSettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'captcha',
+  component: withSuspense(CaptchaSettingsPage),
+});
+
 const keyboardSettingsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: 'keyboard',
@@ -1016,6 +1023,12 @@ const adminPathSocialLoginSettingsRoute = createRoute({
   getParentRoute: () => adminPathSettingsRoute,
   path: 'social-login',
   component: withSuspense(SocialLoginSettingsPage),
+});
+
+const adminPathCaptchaSettingsRoute = createRoute({
+  getParentRoute: () => adminPathSettingsRoute,
+  path: 'captcha',
+  component: withSuspense(CaptchaSettingsPage),
 });
 
 const adminPathKeyboardSettingsRoute = createRoute({
@@ -1580,6 +1593,7 @@ const routeTree = rootRoute.addChildren([
       previewSettingsRoute,
       environmentsSettingsRoute,
       socialLoginSettingsRoute,
+      captchaSettingsRoute,
       keyboardSettingsRoute,
       dateTimeSettingsRoute,
       webhooksRoute,
@@ -1674,6 +1688,7 @@ const routeTree = rootRoute.addChildren([
       adminPathPreviewSettingsRoute,
       adminPathEnvironmentsSettingsRoute,
       adminPathSocialLoginSettingsRoute,
+      adminPathCaptchaSettingsRoute,
       adminPathKeyboardSettingsRoute,
       adminPathDateTimeSettingsRoute,
       adminPathWebhooksRoute,

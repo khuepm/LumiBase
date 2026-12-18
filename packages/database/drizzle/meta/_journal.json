@@ -568,6 +568,34 @@
       "when": 1799049600000,
       "tag": "0080_identity_pools",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1799136000000,
+      "tag": "0081_account_state_signals",
+      "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1799222400000,
+      "tag": "0082_instance_provisionings",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1799308800000,
+      "tag": "0083_refresh_grace",
+      "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1799395200000,
+      "tag": "0084_generic_oidc_anonymous",
+      "breakpoints": true
     }
   ]
 }

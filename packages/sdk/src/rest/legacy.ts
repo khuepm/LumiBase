@@ -1,5 +1,6 @@
 import { LumiClient } from "../client";
 import { RealtimeClient } from "../realtime";
+import type { CurrentUser } from "./auth";
 
 /** Options for item `patch` / `replace`. */
 export interface ItemWriteOptions {
@@ -828,8 +829,6 @@ export function legacyRest() {
           body: JSON.stringify(patch),
         }),
       delete: (id: string) => client.rawRequest<null>(`/api/v1/users/${id}`, { method: "DELETE" }),
-      impersonate: (id: string) =>
-        client.rawRequest<{ token: string }>(`/api/v1/users/${id}/impersonate`, { method: "POST" }),
     };
 
     const teams = {
@@ -1389,12 +1388,16 @@ export function legacyRest() {
       auth: {
         ...(client as unknown as { auth?: object }).auth,
         me: () =>
-          client.rawRequest<{
-            logtoId: string;
-            email?: string;
-            roles: string[];
-            siteId: string;
-          }>("/api/v1/auth/me"),
+          client.rawRequest<
+            CurrentUser & {
+              /**
+               * @deprecated Left over from the Logto era: the server still sends
+               * it (as `externalId ?? userId`) for old callers. Use `userId`, or
+               * `externalId` for an external identity.
+               */
+              logtoId: string;
+            }
+          >("/api/v1/auth/me"),
       },
       // Phantom type witness
       _schemaType: undefined as unknown as TSchema,

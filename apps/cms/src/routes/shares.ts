@@ -10,6 +10,7 @@ import {
   prepareSiteDatabase,
   resolvedSiteDatabase,
 } from '../middleware/db-routing';
+import { publicSiteServed } from '../middleware/tenant-state';
 import { ShareService, ShareServiceError, shareTokenSite } from '../services/share-service';
 import { formatSafeError } from '@lumibase/contracts/utils';
 
@@ -79,6 +80,8 @@ sharePublicRouter.get('/:token', async (c) => {
       db: tokenSite === null ? c.get('db') : await shareDbFor(c, tokenSite, tokenSite),
       cache: c.get('runtime').cache,
       scopedDb: (siteId) => shareDbFor(c, siteId, tokenSite),
+      // Tenant state: a suspended site's shares read as unknown tokens.
+      siteServed: (siteId) => publicSiteServed(c, siteId, 'read'),
     });
     const result = await service.read({
       token,

@@ -196,6 +196,258 @@ describe('platform seams — usage emitter mount (index.ts)', () => {
   });
 });
 
+describe('platform seams — tenant state mounts (index.ts)', () => {
+  const source = read('index.ts');
+
+  it('mounts withTenantState directly after withSiteMembership on the authenticated chain', () => {
+    const chain = source.match(/api\.use\('\*',\s*withTenant\(\),[^\n]*\);/)?.[0] ?? '';
+    // After membership: the caller is known, so the mode and its reasonCode
+    // are told to members only (#1106 review, finding 3). Before the rate
+    // limiter: a refused request costs no counter.
+    expect(chain).toContain('withTenantExists(), withAiIpRateLimit(), withAuth(), withSiteMembership(), withTenantState(), withRateLimit(),');
+  });
+
+  /**
+   * Every public (pre-auth) mount that serves or changes one site, and how
+   * tenant state gates it. A new public surface must be added here, or to
+   * UNGATED_PUBLIC with the reason the docs give.
+   */
+  const GATED_PUBLIC: Record<string, string> = {
+    "app.use('/api/v1/deliver/*', withDeliveryTenantState(deliverPathSiteId));": 'read',
+    "app.use('/api/v1/chat-agent/slack/:siteId/*', withPublicTenantState(pathParamSiteId('siteId'), 'write'));": 'write',
+    "app.use('/api/v1/chat-agent/webhook/:siteId/*', withPublicTenantState(pathParamSiteId('siteId'), 'write'));": 'write',
+    "app.use('/api/v1/integrations/git/webhook/:provider/:siteId/*', withPublicTenantState(pathParamSiteId('siteId'), 'write'));": 'write',
+    "app.use('/api/v1/pageviews/:site_id/hit', withPublicTenantState(pathParamSiteId('site_id'), 'read'));": 'read',
+    "app.use('/api/v1/commerce-webhooks/:site_id/:provider', withPublicTenantState(pathParamSiteId('site_id'), 'write'));": 'write',
+    "app.use('/api/v1/experiment-events/:site_id', withPublicTenantState(pathParamSiteId('site_id'), 'read'));": 'read',
+    "app.use('/.well-known/webfinger', withPublicTenantState(hostSiteId, 'read'));": 'read',
+    "app.use('/.well-known/webfinger/*', withPublicTenantState(hostSiteId, 'read'));": 'read',
+    "app.use('/api/ap/*', withPublicTenantState(hostSiteId, readOrWriteByMethod));": 'read (GET) / write (POST)',
+  };
+  /** Public surfaces gated inside their router or handler, where the site is learned. */
+  const GATED_IN_HANDLER: Record<string, string[]> = {
+    'routes/deployments.ts': [
+      "deploymentsWebhookRouter.post('/:provider/:siteId', withPublicTenantState(pathParamSiteId('siteId'), 'maintain'),",
+      "deploymentsWebhookRouter.post('/:provider', withTenant(), withPublicTenantState((c) => c.get('siteId'), 'maintain'),",
+    ],
+    'routes/video-public.ts': [
+      "if (!(await publicSiteServed(c, target.siteId, 'maintain'))) return tenantNotFound(c);",
+      "if (!(await publicSiteServed(c, claims.siteId, 'read'))) return gone();",
+    ],
+    'routes/shares.ts': ["siteServed: (siteId) => publicSiteServed(c, siteId, 'read'),"],
+    'routes/files.ts': ['const tenantRefusal = await signedUploadTenantRefusal(c, payload.siteId);'],
+    'middleware/organization-access-guard.ts': ['const refusal = await organizationTenantStateRefusal(c);'],
+    // `org:*` tools name their organization in the body, not through the site.
+    'routes/mcp.ts': ['const refusal = await organizationToolTenantRefusal(c, target);'],
+  };
+  /** Public mounts left ungated on purpose; each is listed in the docs' mode table. */
+  const UNGATED_PUBLIC = [
+    "app.route('/api/v1/utils', utilsRouter);",
+    "app.route('/api/v1/system', systemRouter);",
+    "app.route('/metrics', metricsRouter);",
+    "app.route('/api/v1/ops', opsRouter);",
+    "app.route('/health', healthRouter);",
+    "app.route('/test-auth', testAuthRouter);",
+    "app.route('/api/v1/setup', setupRouter);",
+    "app.route('/api/v1/admin/security', recoveryRouter);",
+    "app.route('/scim/v2', scimRouter);",
+    "app.route('/api/v1/email', emailPublicRouter);",
+    "app.route('/.well-known/oauth-protected-resource', protectedResourceRouter);",
+    // Member mail links: a recipient's one-click unsubscribe (RFC 8058) must
+    // work in every mode, like the CAN-SPAM route above; open and click only
+    // record what was already sent.
+    "app.route('/api/v1/portal/email', memberEmailPublicRouter);",
+    // Pages only: their script calls `/api/v1/auth/*`, which every mode serves.
+    "app.route('/api/v1/hosted-auth', hostedAuthRouter);",
+    // Instance-level public keys: no tenant, no database.
+    "app.route('/.well-known/jwks.json', jwksRouter);",
+    // Instance plane (#1108): instance credential, creates an organization
+    // and its first site, so there is no tenant whose state to ask yet.
+    "app.route('/api/v1/instance', instanceRouter);",
+  ];
+
+  it('every public mount is gated with its kind, or listed as ungated', () => {
+    for (const mount of Object.keys(GATED_PUBLIC)) expect(source, mount).toContain(mount);
+    for (const mount of UNGATED_PUBLIC) expect(source, mount).toContain(mount);
+    for (const [file, lines] of Object.entries(GATED_IN_HANDLER)) {
+      const text = read(file);
+      for (const line of lines) expect(text, `${file}: ${line}`).toContain(line);
+    }
+    // Every `app.route` before the authenticated `api` mount is classified.
+    const apiMount = source.indexOf("app.route('/api/v1', api);");
+    const publicRoutes = [...source.slice(0, apiMount).matchAll(/^app\.route\('([^']+)'/gm)].map((m) => m[1]!);
+    const gatedPrefixes = [
+      '/api/v1/deliver', '/api/v1/chat-agent', '/api/v1/integrations/git', '/api/v1/pageviews',
+      '/api/v1/commerce-webhooks', '/api/v1/experiment-events', '/api/v1/deployments/webhook',
+      '/api/v1/video', '/api/v1/shares', '/.well-known/webfinger', '/api/ap',
+    ];
+    const ungatedPrefixes = UNGATED_PUBLIC.map((mount) => /'([^']+)'/.exec(mount)![1]!);
+    const unclassified = publicRoutes.filter(
+      (path) => !gatedPrefixes.some((p) => path.startsWith(p)) && !ungatedPrefixes.includes(path),
+    );
+    expect(unclassified, 'classify the new public mount').toEqual([]);
+  });
+
+  it('mounts withDeliveryTenantState on delivery after withDb, before anything counts or serves the site', () => {
+    const db = source.indexOf("app.use('/api/v1/deliver/*', withDb(), withDeliverRateLimit());");
+    const mount = source.indexOf("app.use('/api/v1/deliver/*', withDeliveryTenantState(deliverPathSiteId));");
+    const entitlement = source.indexOf("app.use('/api/v1/deliver/*', withEntitlement({");
+    const milestone = source.indexOf("app.use('/api/v1/deliver/*', withDeliveryMilestone(deliverPathSiteId));");
+    const preview = source.indexOf("app.route('/api/v1/deliver/preview', previewDeliveryRouter);");
+    expect(db).toBeGreaterThan(-1);
+    expect(mount).toBeGreaterThan(db);
+    for (const later of [entitlement, milestone, preview]) expect(later).toBeGreaterThan(mount);
+  });
+
+  it('every middleware and helper is a pass-through before anything else when no guard is registered', () => {
+    const middleware = read('middleware/tenant-state.ts').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+    const bodies = middleware.split('return async (c, next) => {').slice(1);
+    expect(bodies).toHaveLength(2);
+    for (const body of bodies) {
+      expect(body.trimStart().startsWith("if (!isPlatformSeamRegistered('tenantState')) return next();")).toBe(true);
+    }
+    for (const helper of ['organizationTenantStateRefusal', 'organizationToolTenantRefusal', 'signedUploadTenantRefusal', 'publicSiteServed']) {
+      const body = middleware.split(`export async function ${helper}(`)[1]?.split('{').slice(1).join('{') ?? '';
+      expect(body.trimStart().startsWith("if (!isPlatformSeamRegistered('tenantState')) return"), helper).toBe(true);
+    }
+  });
+});
+
+describe('platform seams — tenant state gate on background work', () => {
+  const serve = read('serve.ts');
+  const cron = read('cloudflare-cron-parity.ts');
+  const worker = read('cloudflare.ts');
+
+  /** Queue consumers that work for the site named in the job. */
+  const GATED_CONSUMERS = [
+    'registerAgentRunWorker',
+    'registerContentIndexingWorker',
+    'registerRevalidationWorker',
+    'registerCdcDispatchWorker',
+    'registerFlowEventWorker',
+    'registerFlowRunsWorker',
+    'registerEnvelopeMigrationWorker',
+  ];
+  /** Consumers registered with a shared deps object; the object carries the gate. */
+  const GATED_CONSUMER_DEPS: Record<string, string> = {
+    registerVetoCommitWorker: 'vetoWorkerDeps',
+    registerSchedulerWorker: 'schedulerDeps',
+    registerStatusPoller: 'deployPollerDeps',
+  };
+  /** Consumers that run in every mode, with the reason. */
+  const UNGATED_CONSUMERS: Record<string, string> = {
+    // Audit rows are evidence of what happened, including on a suspended site
+    // (sign-in stays available there). Dropping them would lose the record.
+    registerAuditLogWorker: 'audit rows are written in every mode',
+  };
+
+  it('every Docker queue consumer is gated or listed as running in every mode', () => {
+    const registered = [...new Set([...serve.matchAll(/\b(register\w+(?:Worker|Poller))\(/g)].map((m) => m[1]!))];
+    expect(registered.length).toBeGreaterThan(5);
+    const classified = [...GATED_CONSUMERS, ...Object.keys(GATED_CONSUMER_DEPS), ...Object.keys(UNGATED_CONSUMERS)];
+    expect(registered.filter((name) => !classified.includes(name)), 'classify the new consumer').toEqual([]);
+  });
+
+  it('serve.ts passes the gate to every gated consumer', () => {
+    for (const name of GATED_CONSUMERS) {
+      const call = new RegExp(`\\b${name}\\(\\{[\\s\\S]*?\\n?\\s*\\}\\);`).exec(serve)?.[0] ?? '';
+      expect(call, name).toMatch(/\btenantGate\b/);
+    }
+    for (const [name, deps] of Object.entries(GATED_CONSUMER_DEPS)) {
+      expect(serve, name).toContain(`${name}(${deps});`);
+      expect(new RegExp(`const ${deps} = \\{[^;]*\\btenantGate\\b[^;]*\\};`).test(serve), deps).toBe(true);
+    }
+  });
+
+  it('every Workers queue consumer takes the gate from the shared batch resources', () => {
+    // Memoised per batch: each site is asked about once per kind (#1106 review, finding 8).
+    expect(read('cloudflare-queue-common.ts')).toContain('tenantGate: memoisedSiteWorkGate(siteWorkGate({ runtime, db }))');
+    const uses: Record<string, number> = {
+      'cloudflare-agent-queue.ts': 1,
+      'cloudflare-flow-queue.ts': 2,
+      'cloudflare-content-queue.ts': 2,
+      'cloudflare-envelope-queue.ts': 1,
+    };
+    for (const [file, consumers] of Object.entries(uses)) {
+      const opened = [...read(file).matchAll(/const \{[^}]*\btenantGate\b[^}]*\} = openWorkerQueueResources\(/g)];
+      expect(opened, file).toHaveLength(consumers);
+    }
+  });
+
+  /** Sweeps that work for one site at a time: each must receive the gate. */
+  const GATED_SWEEPS: Record<string, string> = {
+    'content-scheduler': 'runSchedulerTick',
+    'goal-dispatch': 'runGoalDispatchTick',
+    'deployment-poll': 'sweepAllSites',
+    'cdc-dispatch': 'runCdcDispatchSweep',
+    'veto-sweep': 'sweepDueVetoCommits',
+    'backend-template-effects-sweep': 'reconcileBackendTemplateInstallations',
+    'retention-sweep': 'sweepRetention',
+    'revision-retention': 'sweepRevisionRetention',
+  };
+  /**
+   * Sweeps that run in every mode: they only scan, expire or quarantine what
+   * already exists and produce nothing a tenant sees. Adding one here needs a
+   * reason a reviewer can check.
+   */
+  const UNGATED_SWEEPS: Record<string, string> = {
+    'video-sweep': 'settles pipeline state of assets that already exist',
+    'malware-scan-sweep': 'a security control; pending files are scanned in every mode',
+    'upload-expiry': 'releases storage held by abandoned uploads',
+    'coedit-retention': 'prunes co-editing update history past its retention; nothing a tenant sees changes',
+    'account-filter': 'rebuilds an instance-level account-existence filter; acts for no site',
+  };
+
+  it('every Workers cron sweep is gated or listed as running in every mode', async () => {
+    const { MINUTE_SWEEPS, FIVE_MINUTE_SWEEPS, HOURLY_SWEEPS } = await import('../cloudflare-cron-parity');
+    const sweeps = Object.keys({ ...MINUTE_SWEEPS, ...FIVE_MINUTE_SWEEPS, ...HOURLY_SWEEPS });
+    const classified = [...Object.keys(GATED_SWEEPS), ...Object.keys(UNGATED_SWEEPS)];
+    expect(sweeps.filter((tag) => !classified.includes(tag)), 'classify the new sweep').toEqual([]);
+    expect(classified.filter((tag) => !sweeps.includes(tag)), 'stale classification').toEqual([]);
+  });
+
+  it('both entry points hand the gate to every gated sweep', () => {
+    const code = (source: string) => source.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+    for (const [tag, fn] of Object.entries(GATED_SWEEPS)) {
+      // The gate is the first key where the object also holds a callback.
+      const workerCall = new RegExp(`\\b${fn}\\(\\{(\\s*tenantGate,|[^;]*\\btenantGate\\b[^;]*\\}\\))`).test(code(cron));
+      expect(workerCall, `${tag}: cloudflare-cron-parity.ts`).toBe(true);
+      // Docker passes either an inline object or a deps constant that carries it.
+      const inline = new RegExp(`\\b${fn}\\(\\{[^;]*\\btenantGate\\b[^;]*\\}\\)`).test(code(serve));
+      const viaDeps = [...code(serve).matchAll(new RegExp(`\\b${fn}\\((?:\\{ \\.\\.\\.)?(\\w+)\\b`, 'g'))].some((m) =>
+        new RegExp(`const ${m[1]} = \\{[^;]*\\btenantGate\\b[^;]*\\};`).test(serve));
+      const viaRegistration = fn === 'runCdcDispatchSweep'
+        && /registerCdcDispatchWorker\(\{\s*queue: runtime\.queue,\s*tenantGate,/.test(serve);
+      expect(inline || viaDeps || viaRegistration, `${tag}: serve.ts`).toBe(true);
+    }
+  });
+
+  it('the 2.5.0 ticks run on the pass scope narrowed to sites accepting writes, on both entry points', () => {
+    for (const [source, controlDb] of [[serve, 'rotatorDb'], [worker, 'db']] as const) {
+      const narrowed = `scope: await openSiteScope(tenantGate, 'write', ${controlDb}, pass.scope)`;
+      for (const fn of ['runEnvironmentForkTick', 'runMembersTick', 'runActivityPubTick']) {
+        const call = new RegExp(`\\b${fn}\\([\\s\\S]*?\\n\\s*\\)`).exec(source)?.[0] ?? '';
+        expect(call, fn).toContain(narrowed);
+      }
+    }
+  });
+
+  it('the job ticks outside the sweep tables receive the gate on both entry points', () => {
+    for (const source of [serve, worker]) {
+      expect(source).toMatch(/runLocaleJobTick\(\{ \.\.\.localeJobDeps\([^)]*\), tenantGate \}/);
+      expect(source).toMatch(/runWeeklyContentDigest\(\{[^}]*\btenantGate\b[^}]*\}\)/);
+    }
+    expect(serve).toMatch(/const importDeps = \{[^;]*\btenantGate\b[^;]*\};/);
+    expect(worker).toMatch(/runImportTick\(\s*\{[^;]*?\btenantGate\b/);
+    expect(serve).toMatch(/runDueScheduledFlows\(\{[^}]*\btenantGate\b[^}]*\}\)/);
+  });
+
+  it('builds the gate once per process on Docker and once per invocation on Workers', () => {
+    expect(serve.match(/siteWorkGate\(/g)).toHaveLength(1);
+    expect(worker.match(/siteWorkGate\(/g)).toHaveLength(1);
+  });
+});
+
 describe('platform seams — identity service surface (@lumibase/cms/identity)', () => {
   // A host compiles against these names. Changing one (or a signature in
   // `@lumibase/contracts/platform` → `identity.ts`) is a new version: bump
@@ -208,12 +460,13 @@ describe('platform seams — identity service surface (@lumibase/cms/identity)',
       'FORWARDED_CLIENT_IP_SIGNATURE_HEADER',
       'FORWARDED_IP_MAX_SKEW_SECONDS',
       'IDENTITY_SERVICE_VERSION',
+      'SUSPENSION_SOURCES',
       'forwardClientIp',
       'identityErrorBody',
       'identityService',
       'signForwardedClientIp',
     ]);
-    expect(surface.IDENTITY_SERVICE_VERSION).toBe(2);
+    expect(surface.IDENTITY_SERVICE_VERSION).toBe(3);
   });
 
   it('pins the operations of a service', () => {
@@ -226,7 +479,8 @@ describe('platform seams — identity service surface (@lumibase/cms/identity)',
     };
     expect(ops('IdentityPoolOperations')).toEqual(['list', 'get', 'create', 'update', 'detach']);
     expect(ops('IdentityUserOperations')).toEqual([
-      'provision', 'get', 'findByEmail', 'disable', 'enable', 'revokeSessions', 'delete', 'hardDelete', 'setInitialPassword',
+      'provision', 'get', 'findByEmail', 'disable', 'enable', 'changeRole', 'revokeSessions', 'delete', 'hardDelete',
+      'setInitialPassword',
     ]);
   });
 
