@@ -463,6 +463,17 @@ describe.skipIf(!hasDbIntegrationUrl)('#668 editorial UX — DB integration', ()
       expect(await order(s)).toBe('bcad');
     });
 
+    it('an explicit sort=sort list shows ties in the same order the reorder service uses (#1256)', async () => {
+      const { svc: s, reorder, ids } = await manual();
+      await db.update(items).set({ sort: 0 }).where(eq(items.siteId, SITE));
+      const explicit = async () =>
+        (await s.list(POSTS, { sort: ['sort'] })).data.map((d) => (d as { data: { title: string } }).data.title).join('');
+      expect(await explicit()).toBe(await order(s));
+      // What the Studio shows is what a drop "after c" acts on.
+      await reorder.reorder(POSTS, postsId, ids[0]!, { after: ids[2]! });
+      expect(await explicit()).toBe('bcad');
+    });
+
     it('refuses to place an item next to itself and records no revision', async () => {
       const { reorder, ids } = await manual();
       await expect(reorder.reorder(POSTS, postsId, ids[0]!, { after: ids[0]! })).rejects.toMatchObject({ code: 'INVALID_REORDER' });

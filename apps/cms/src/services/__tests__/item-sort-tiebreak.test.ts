@@ -29,4 +29,12 @@ describe('buildSort tie-breaker', () => {
     expect(text(['-id'])).toHaveLength(1);
     expect(text(['status', 'id'])).toHaveLength(2);
   });
+
+  it('breaks sort ties by creation, like the manual order and the reorder service', () => {
+    const order = text(['sort']);
+    expect(order).toHaveLength(3);
+    expect(order[0]).toMatch(/"sort" asc$/);
+    expect(order[1]).toMatch(/"created_at" asc$/);
+    expect(order[2]).toMatch(/"id" asc$/);
+  });
 });
