@@ -25,10 +25,11 @@
  * - **Audit.** One `item_duplicated` audit event names the source and the copy.
  */
 import { and, eq, or } from 'drizzle-orm';
-import { relations, scopeSite, settings, type Database } from '@lumibase/database';
+import { relations, scopeSite, type Database } from '@lumibase/database';
 import { AuditLogger } from '../modules/audit/logger';
 import { ItemServiceError, type ItemRow, type ItemService } from './item-service';
 import type { SchemaService } from './schema-service';
+import { readLanguageRegistry } from './language-registry';
 
 export type DuplicateRelationsMode = 'none' | 'reference' | 'deep';
 
@@ -215,15 +216,7 @@ export class ItemDuplicateService {
   }
 
   private async defaultLocale(): Promise<string> {
-    const [row] = await this.deps.db
-      .select({ value: settings.value })
-      .from(settings)
-      .where(and(eq(settings.key, 'locales'), scopeSite(settings.siteId, this.deps.siteId)))
-      .limit(1);
-    const value = row?.value as { default?: unknown; supported?: unknown } | undefined;
-    if (typeof value?.default === 'string') return value.default;
-    if (Array.isArray(value?.supported) && typeof value.supported[0] === 'string') return value.supported[0];
-    return 'en';
+    return (await readLanguageRegistry(this.deps.db, this.deps.siteId)).defaultLanguage;
   }
 }
 
