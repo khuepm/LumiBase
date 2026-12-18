@@ -10,6 +10,15 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **Realtime: per-subscriber masking on fan-out** (#353). A studio realtime event now carries the item
+  (`payload: { id, status, data }`) reduced to what the subscriber may read: the row rule is evaluated against the item
+  before and after the write and the fields are masked with the REST read's own mask, per permission group. A
+  subscriber who cannot see a row receives nothing for it (not even its id); a row that leaves a subscriber's view
+  arrives as a data-free `delete`; encrypted fields are never sent. After a role, policy or permission change, sessions
+  still on the old permission version get `PERMISSIONS_CHANGED` and are closed with WebSocket code `4403`
+  (`RealtimeClient` reconnects by itself). New table `lumibase_realtime_permission_groups` (migration `0085`; re-apply
+  `rls-policies.sql`). Before this, studio events were signal-only (`payload: null`) and were sent for every row of a
+  subscribed collection regardless of row rules.
 - **Identity service (`@lumibase/cms/identity`)**, a versioned facade (`IDENTITY_SERVICE_VERSION = 1`) for code
   that wraps the CMS: create, read, update and detach a site's identity pool; provision end users of that pool
   with or without a password, disable, enable, sign out everywhere, delete (soft) and hard-delete them; look them up by id or email.

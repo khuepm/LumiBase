@@ -1,14 +1,14 @@
 ---
-version: 2
-lastUpdated: 2026-11-19T04:49:43.404Z
+version: 3
+lastUpdated: 2026-12-18T22:01:48.139Z
 sourceLang: en
 translatedFrom: en
-sourceHash: abb915a4d020234e
+sourceHash: c69da31e60920044
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-19T04:49:43.404Z
-codeVerifiedHash: abb915a4d020234e
-codeVerifiedClaims: 4
+codeVerified: 2026-12-18T22:01:48.139Z
+codeVerifiedHash: c69da31e60920044
+codeVerifiedClaims: 6
 ---
 
 # Realtime / WebSocket
@@ -136,7 +136,7 @@ Server gửi:
   "collection": "posts",
   "action": "update",
   "itemId": "item_123",
-  "payload": { "title": "Published" }
+  "payload": { "id": "item_123", "status": "published", "data": { "title": "Published" } }
 }
 ```
 
@@ -219,12 +219,31 @@ realtime.disconnect();
 
 ## Permission
 
-Server phải kiểm tra quyền ở hai thời điểm:
+Subscriber chỉ nhận được đúng những gì REST API cho chính user đó đọc. Server quyết định việc này ở ba thời điểm:
 
-1. Khi subscribe: user cần quyền `read` với collection.
-2. Khi publish event: payload phải được mask theo field permissions trước khi gửi.
+1. Khi cấp ticket: `POST /api/v1/realtime/ticket` ký vào ticket các collection mà user có quyền `read`, **permission group** của user (dấu vân tay của các quyền đọc: row rule và danh sách field theo từng collection) và permission version của site.
+2. Khi subscribe: hub chỉ chấp nhận collection có tên trong ticket; mọi collection khác nhận `SUBSCRIBE_FORBIDDEN`.
+3. Khi publish: thao tác ghi item dựng một payload cho mỗi permission group. Row rule được đánh giá trên item trước và sau khi ghi, và payload được rút gọn về các field mà group được đọc bằng đúng cơ chế mask của REST read.
 
-Nếu row-level rule làm user không còn thấy item sau update, server nên gửi event dạng `delete` ảo cho subscriber đó để client xoá item khỏi cache local.
+Subscriber nhận gì cho một lần ghi:
+
+| Đọc được item trước khi ghi | Đọc được sau khi ghi | Nhận được |
+| --- | --- | --- |
+| không (hoặc item chưa tồn tại) | có | `create` kèm item đã mask |
+| có | có | `update` kèm item đã mask |
+| có | không | `delete` với `payload: null` (item rời khỏi tầm nhìn của subscriber) |
+| không | không | không gì cả, kể cả id của item |
+
+Các quy tắc đúng với mọi event:
+
+- `payload` có dạng `{ id, status, data }`, và `data` chỉ chứa các field subscriber được đọc. `delete` không bao giờ mang dữ liệu.
+- Field mã hoá không bao giờ được gửi qua realtime, bất kể danh sách field ghi gì. Hãy đọc chúng qua REST API.
+- Hai subscriber của cùng một collection có thể nhận payload khác nhau, hoặc một bên không nhận gì, cho cùng một lần ghi.
+- `filter` khi subscribe được so khớp với action mà subscriber thực sự nhận.
+
+Khi role, policy hoặc permission thay đổi, permission version của site tăng lên. Phiên còn giữ version cũ sẽ nhận `{ "type": "error", "code": "PERMISSIONS_CHANGED" }` và bị đóng với mã WebSocket `4403` ở event kế tiếp của một collection nó đã subscribe. Không có gì được gửi theo quyền cũ. `RealtimeClient` tự kết nối lại với ticket mới; client tự viết cần xin ticket mới và tải lại những gì đang hiển thị.
+
+Các giá trị mà rule lấy từ user (`$CURRENT_USER`, `$CURRENT_ROLE`, header của request, IP) được cố định lúc cấp ticket và được làm mới khi client kết nối lại.
 
 ## Giới hạn hiện tại
 

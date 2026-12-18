@@ -1,10 +1,10 @@
 ---
-version: 49
-lastUpdated: 2026-12-17T11:47:39.147Z
+version: 50
+lastUpdated: 2026-12-18T22:02:19.157Z
 sourceLang: en
-contentHash: 9664788313474bcc
-codeVerified: 2026-12-17T11:47:39.147Z
-codeVerifiedHash: 9664788313474bcc
+contentHash: 7991c3ae6479ab75
+codeVerified: 2026-12-18T22:02:19.157Z
+codeVerifiedHash: 7991c3ae6479ab75
 codeVerifiedClaims: 22
 ---
 
@@ -32,6 +32,7 @@ Schema files are split by domain:
 | `cms.ts` | `lumibase_pages`, `lumibase_collections`, `lumibase_fields`, `lumibase_relations`, `lumibase_items`, `lumibase_revisions`, `lumibase_releases`, `lumibase_release_items`, `lumibase_activity`, `lumibase_flows`, `lumibase_flow_runs`, `lumibase_operations`, `lumibase_materialized_collections` |
 | `platform.ts` | `lumibase_folders`, `lumibase_files`, `lumibase_file_versions`, `lumibase_upload_claims`, `lumibase_upload_sessions`, `lumibase_file_captions`, `lumibase_video_assets`, `lumibase_presets`, `lumibase_dashboard_layouts`, `lumibase_translations`, `lumibase_settings`, `lumibase_webhooks`, `lumibase_extensions`, `lumibase_translation_memory`, `lumibase_glossary`, `lumibase_push_subscriptions` |
 | `coedit.ts` | `lumibase_coedit_documents`, `lumibase_coedit_updates` |
+| `realtime.ts` | `lumibase_realtime_permission_groups` |
 | `ai.ts` | `lumibase_ai_approvals`, `lumibase_agent_*` |
 | `firebase-sync.ts` | `lumibase_firebase_sync_pipelines`, `lumibase_firebase_sync_log` |
 | `external-auth.ts` | `lumibase_auth_external_issuers` |
@@ -407,6 +408,11 @@ Indexes: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`.
 - `lumibase_coedit_documents`: one row per co-edited rich-text field. `id`, `siteId`, `collectionId`, `itemId`, `versionKey` (`''` = the item), `field`, `locale` (`''` = not localized), `generation`, `state bytea` (Yjs state at the last checkpoint), `projectedHash` (hash of the value that checkpoint stored), `createdAt`, `updatedAt`. Unique `(siteId, itemId, versionKey, field, locale)`; `(siteId, itemId) → items (siteId, id)` (cascade).
 - `lumibase_coedit_updates`: updates acknowledged since the last checkpoint. `id`, `siteId`, `documentId` (cascade), `generation`, `updateId` (unique per document: a retried request is stored once), `update bytea`, `userId → users (set null)`, `createdAt`.
 - Both are under `site_isolation` RLS (migration 0074). Cursors and selections are not persisted: they are only relayed by the realtime room. See [Field co-editing](./features/co-editing.md).
+
+### `realtime_permission_groups` (realtime fan-out masking, #353)
+- `lumibase_realtime_permission_groups`: one row per permission group and collection. `id`, `siteId`, `groupKey` (fingerprint of a principal's read permissions, carried by the studio realtime ticket), `collection` (name), `permVersion` (site permission version the group was compiled under), `rule jsonb` (row rule with principal-bound variables resolved; `null` = every row), `fields jsonb` (field whitelist), `createdAt`, `lastSeenAt`. Unique `(siteId, groupKey, collection, permVersion)`; index `(siteId, collection, permVersion)`.
+- Written when a studio ticket is issued, read by the item write path to mask each realtime event per group. Rows two or more permission versions behind, or not seen for 30 days, are pruned on the next ticket.
+- Under `site_isolation` RLS (migration 0085). See [Realtime / WebSocket](./features/websockets-realtime.md).
 
 ## 10. AI Copilot and Agent Harness (`ai.ts`)
 

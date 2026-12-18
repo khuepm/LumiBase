@@ -1,13 +1,13 @@
 ---
-version: 49
-lastUpdated: 2026-12-17T11:47:39.147Z
+version: 50
+lastUpdated: 2026-12-18T22:02:19.157Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 9664788313474bcc
+sourceHash: 7991c3ae6479ab75
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T11:47:39.147Z
-codeVerifiedHash: 9664788313474bcc
+codeVerified: 2026-12-18T22:02:19.157Z
+codeVerifiedHash: 7991c3ae6479ab75
 codeVerifiedClaims: 22
 ---
 
@@ -36,6 +36,7 @@ Các file schema được chia theo domain:
 | `cms.ts` | `lumibase_pages`, `lumibase_collections`, `lumibase_fields`, `lumibase_relations`, `lumibase_items`, `lumibase_revisions`, `lumibase_releases`, `lumibase_release_items`, `lumibase_activity`, `lumibase_flows`, `lumibase_flow_runs`, `lumibase_operations`, `lumibase_materialized_collections` |
 | `platform.ts` | `lumibase_folders`, `lumibase_files`, `lumibase_file_versions`, `lumibase_upload_claims`, `lumibase_upload_sessions`, `lumibase_file_captions`, `lumibase_video_assets`, `lumibase_presets`, `lumibase_dashboard_layouts`, `lumibase_translations`, `lumibase_settings`, `lumibase_webhooks`, `lumibase_extensions`, `lumibase_translation_memory`, `lumibase_glossary`, `lumibase_push_subscriptions` |
 | `coedit.ts` | `lumibase_coedit_documents`, `lumibase_coedit_updates` |
+| `realtime.ts` | `lumibase_realtime_permission_groups` |
 | `ai.ts` | `lumibase_ai_approvals`, `lumibase_agent_*` |
 | `firebase-sync.ts` | `lumibase_firebase_sync_pipelines`, `lumibase_firebase_sync_log` |
 | `external-auth.ts` | `lumibase_auth_external_issuers` |
@@ -411,6 +412,11 @@ Index: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`.
 - `lumibase_coedit_documents`: một dòng cho mỗi field rich-text được cùng chỉnh sửa. `id`, `siteId`, `collectionId`, `itemId`, `versionKey` (`''` = chính item), `field`, `locale` (`''` = không đa ngôn ngữ), `generation`, `state bytea` (trạng thái Yjs ở checkpoint gần nhất), `projectedHash` (hash của giá trị checkpoint đó đã lưu), `createdAt`, `updatedAt`. Unique `(siteId, itemId, versionKey, field, locale)`; `(siteId, itemId) → items (siteId, id)` (cascade).
 - `lumibase_coedit_updates`: các update đã được xác nhận kể từ checkpoint gần nhất. `id`, `siteId`, `documentId` (cascade), `generation`, `updateId` (unique theo tài liệu: request gửi lại chỉ được lưu một lần), `update bytea`, `userId → users (set null)`, `createdAt`.
 - Cả hai nằm dưới RLS `site_isolation` (migration 0074). Con trỏ và vùng chọn không được lưu: chúng chỉ được phòng realtime chuyển tiếp. Xem [Cùng chỉnh sửa field](./features/co-editing.md).
+
+### `realtime_permission_groups` (mask khi fan-out realtime, #353)
+- `lumibase_realtime_permission_groups`: một dòng cho mỗi permission group và collection. `id`, `siteId`, `groupKey` (dấu vân tay các quyền đọc của một principal, nằm trong ticket realtime của studio), `collection` (tên), `permVersion` (permission version của site lúc group được biên dịch), `rule jsonb` (row rule với các biến gắn với principal đã được giải; `null` = mọi row), `fields jsonb` (danh sách field cho phép), `createdAt`, `lastSeenAt`. Unique `(siteId, groupKey, collection, permVersion)`; index `(siteId, collection, permVersion)`.
+- Được ghi khi cấp ticket studio, được đường ghi item đọc để mask từng event realtime theo group. Dòng chậm từ hai permission version trở lên, hoặc không được thấy trong 30 ngày, bị dọn ở lần cấp ticket kế tiếp.
+- Nằm dưới RLS `site_isolation` (migration 0085). Xem [Realtime / WebSocket](./features/websockets-realtime.md).
 
 ## 10. AI Copilot và Agent Harness (`ai.ts`)
 
