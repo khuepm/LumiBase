@@ -109,6 +109,10 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   Evidence for ADR-016 R06 only — MongoDB is not a production datastore.
 
 ### Changed
+- `create-lumibase`: the Docker (`--template default`) and Cloudflare Workers (`--template cloudflare`) starters now
+  install the `lumibase` package as a devDependency, pinned to the scaffolder's version, with `npm run doctor` and
+  `npm run doctor:production` running `lumibase doctor --security` from the local install. Every template now
+  depends on `lumibase`; the scaffold smoke packs the release clients for all five.
 - **Sign-in answers for end users of a site's own identity pool** (#1250): a locked account is answered exactly like a
   wrong password (`401 INVALID_CREDENTIALS`, same work and body) instead of `423 ACCOUNT_LOCKED`; staff and default-pool
   accounts are unchanged. A wrong second factor (TOTP, recovery code, email code, passkey) no longer spends the MFA

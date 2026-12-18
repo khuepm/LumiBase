@@ -1,13 +1,13 @@
 ---
-version: 11
-lastUpdated: 2026-12-04T05:51:18.747Z
+version: 12
+lastUpdated: 2026-12-18T19:43:31.224Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 14bbb0e0c1a2accf
+sourceHash: 9b8138741e2aa92e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T05:51:18.747Z
-codeVerifiedHash: 14bbb0e0c1a2accf
+codeVerified: 2026-12-18T19:43:31.224Z
+codeVerifiedHash: 9b8138741e2aa92e
 codeVerifiedClaims: 8
 ---
 
@@ -158,7 +158,7 @@ lộ nó ra trình duyệt.
 my-blog/
 ├── docker-compose.yml      # Postgres + Redis
 ├── drizzle.config.ts       # → ./src/db/schema.ts
-├── package.json            # dev/build/start + db:generate/db:migrate/db:studio
+├── package.json            # dev/build/start + db:generate/db:migrate/db:studio + doctor
 ├── tsconfig.json
 ├── .env.example            # DATABASE_URL, REDIS_URL, JWT_SECRET, PORT…
 ├── .gitignore

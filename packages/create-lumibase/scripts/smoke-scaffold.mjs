@@ -53,8 +53,14 @@ const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 const TEMPLATES = ['default', 'cloudflare', 'nextjs', 'astro', 'sveltekit'];
 
-/** Templates whose generated manifest depends on the `lumibase` client. */
+/** Templates whose generated app imports the `lumibase` client at runtime. */
 const CLIENT_TEMPLATES = new Set(['nextjs', 'astro', 'sveltekit']);
+
+/**
+ * Standalone starters: no CMS client in the app, but `lumibase` is a
+ * devDependency so `npm run doctor` audits the config without `npx`.
+ */
+const TOOLING_TEMPLATES = new Set(['default', 'cloudflare']);
 
 /**
  * Templates that are built as well as typechecked, and the file a successful
@@ -185,10 +191,17 @@ function smoke({ template, pm, workdir, tarballs, next, build, audit: runAudit }
 
   // Exercise the release clients before their version exists on npm.
   // Pack real publish artifacts so exports and declaration files are checked too.
-  if (CLIENT_TEMPLATES.has(template)) {
+  if (!CLIENT_TEMPLATES.has(template) && !TOOLING_TEMPLATES.has(template)) {
+    return { label, step: 'scaffold', status: 1, output: `no lumibase pin rule for template ${template}` };
+  }
+  {
     const manifestPath = join(projectDir, 'package.json');
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-    manifest.dependencies.lumibase = tarballs.lumibase;
+    const section = CLIENT_TEMPLATES.has(template) ? 'dependencies' : 'devDependencies';
+    if (!manifest[section]?.lumibase) {
+      return { label, step: 'scaffold', status: 1, output: `package.json ${section} does not declare lumibase` };
+    }
+    manifest[section].lumibase = tarballs.lumibase;
     if (next && template === 'nextjs') manifest.dependencies.next = `^${next}`;
     const pinned = Object.fromEntries(Object.entries(tarballs).filter(([name]) => name !== 'lumibase'));
     manifest.overrides = { ...manifest.overrides, ...pinned };
@@ -267,9 +280,8 @@ function main(argv) {
 
   const failures = [];
   try {
-    const tarballs = options.templates.some((t) => CLIENT_TEMPLATES.has(t))
-      ? packReleaseClients(workdir)
-      : {};
+    // Every template installs `lumibase`, so the release clients are always packed.
+    const tarballs = packReleaseClients(workdir);
     for (const template of options.templates) {
       for (const pm of options.pms) {
         process.stdout.write(`• ${template} × ${pm} … `);
