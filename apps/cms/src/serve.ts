@@ -155,12 +155,13 @@ async function main() {
   // ── Realtime cross-replica transport (#354) ────────────────────────────────
   // Every role attaches it: a worker-role process publishes realtime events
   // (flows, digests) that must reach the WS sessions held by web replicas.
-  // With REDIS_URL unset (or LUMIBASE_REALTIME_TRANSPORT=memory) the hub stays
-  // in-process — the single-replica behaviour.
+  // Redis pub/sub when REDIS_URL is set, else Postgres LISTEN/NOTIFY on the
+  // database; LUMIBASE_REALTIME_TRANSPORT=memory keeps the hub in-process (the
+  // single-replica behaviour).
   const realtimeTransport = createRealtimeTransportFromEnv(process.env as Record<string, string | undefined>);
   if (realtimeTransport) {
     getSharedRealtimeHub().attachTransport(realtimeTransport);
-    console.log('[lumibase-cms] Realtime fan-out across replicas via Redis pub/sub');
+    console.log(`[lumibase-cms] Realtime fan-out across replicas via ${realtimeTransport.status().transport}`);
   }
 
   // ── Realtime WebSocket server (realtime-audience-channels) ──────────────────

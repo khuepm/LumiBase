@@ -1,8 +1,9 @@
 /**
  * Two Node realtime hubs ("replicas") behind one pub/sub backend (#354).
  *
- * Runs against the in-memory broker, and again against a real Redis when a
- * `redis-server` binary is on PATH (spawned on a private port).
+ * Runs against the in-memory broker, again against a real Redis when a
+ * `redis-server` binary is on PATH (spawned on a private port), and again over
+ * Postgres LISTEN/NOTIFY when `DATABASE_URL` is set.
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
@@ -10,10 +11,12 @@ import { createServer as createNetServer, type AddressInfo } from 'node:net';
 import { SignJWT } from 'jose';
 import { WebSocket } from 'ws';
 import type { PresenceEntry, ServerMessage } from '@lumibase/contracts';
+import postgres from 'postgres';
 import {
   InProcessRealtimeHub,
   RedisRealtimeTransport,
   createRealtimeTransportFromEnv,
+  type RealtimeTransport,
 } from '@lumibase/runtime/docker';
 import { MemoryPubSubBroker } from '@lumibase/runtime/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -33,7 +36,7 @@ async function until(cond: () => boolean, ms = 3000): Promise<void> {
 }
 
 async function ticket(payload: Record<string, unknown>): Promise<string> {
-  return new SignJWT(payload).setProtectedHeader({ alg: 'HS256' }).setIssuedAt().setExpirationTime('1m').sign(secretKey);
+  return new SignJWT({ typ: 'realtime', ...payload }).setProtectedHeader({ alg: 'HS256' }).setIssuedAt().setExpirationTime('1m').sign(secretKey);
 }
 
 interface Client {
@@ -57,6 +60,7 @@ const lastPresence = (c: Client): PresenceEntry[] | undefined => of(c, 'presence
 
 // ─── Backends ────────────────────────────────────────────────────────────────
 
+const PG_URL = (process.env.DATABASE_URL || '').trim();
 const redisBinary = spawnSync('sh', ['-c', 'command -v redis-server'], { encoding: 'utf8' }).stdout.trim();
 let redisProc: ChildProcess | undefined;
 let redisUrl = '';
@@ -86,7 +90,7 @@ afterAll(() => {
 });
 
 interface Backend {
-  transport(): RedisRealtimeTransport;
+  transport(): RealtimeTransport;
   /** Drop every subscriber connection and let it reconnect. */
   dropSubscribers(): void;
   cleanup(): Promise<void>;
@@ -121,6 +125,33 @@ const backends: Array<{ name: string; enabled: () => boolean; make: () => Backen
       },
       cleanup: async () => {},
     }),
+  },
+  {
+    // Postgres LISTEN/NOTIFY (#354), on the database the DB suites use. Needs
+    // migration 0086 (`lumibase_realtime_relay`) for large messages.
+    name: 'real Postgres (LISTEN/NOTIFY)',
+    enabled: () => Boolean(PG_URL),
+    make: () => {
+      const prefix = `test:${process.pid}:${Math.random().toString(36).slice(2)}:`;
+      const admin = postgres(PG_URL, { max: 1, onnotice: () => {} });
+      return {
+        // The production constructor path (real postgres.js clients).
+        transport: () =>
+          createRealtimeTransportFromEnv(
+            { LUMIBASE_REALTIME_TRANSPORT: 'postgres', DATABASE_URL: PG_URL, LUMIBASE_REALTIME_CHANNEL_PREFIX: prefix },
+            { logger: quiet },
+          )!,
+        // Kill every LISTEN backend; postgres.js re-listens with backoff.
+        dropSubscribers: () => {
+          void admin`
+            select pg_terminate_backend(pid) from pg_stat_activity
+            where pid <> pg_backend_pid() and query ilike 'listen%lumi_rt_%'`.catch(() => {});
+        },
+        cleanup: async () => {
+          await admin.end({ timeout: 2 });
+        },
+      };
+    },
   },
 ];
 

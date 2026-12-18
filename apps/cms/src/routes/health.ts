@@ -31,7 +31,7 @@ export interface HealthResponse {
   releaseManifest: ReleaseManifestHealth;
   /**
    * Realtime cross-replica transport (#354), when the runtime reports one
-   * (Docker). Informational: a disconnected Redis transport marks the overall
+   * (Docker). Informational: a disconnected transport (Redis or Postgres) marks the overall
    * status `degraded` but not unready — sessions on this replica still get
    * their events; only cross-replica delivery is down.
    */
@@ -183,7 +183,7 @@ export async function collectHealth(c: Context<AppEnv>): Promise<HealthResponse>
   } catch {
     realtime = undefined;
   }
-  const realtimeDown = realtime?.transport === 'redis' && realtime.state === 'disconnected';
+  const realtimeDown = !!realtime && realtime.transport !== 'in-process' && realtime.state === 'disconnected';
 
   const response: HealthResponse = {
     status: cacheBlocksReady || otherUnhealthy || realtimeDown ? 'degraded' : 'healthy',

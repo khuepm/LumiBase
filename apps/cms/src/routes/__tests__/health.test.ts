@@ -8,6 +8,7 @@ function buildApp(options?: {
   system?: 'up' | 'down';
   cacheValues?: Record<string, string>;
   realtimeState?: 'connected' | 'disconnected';
+  realtimeTransport?: 'redis' | 'postgres' | 'in-process';
 }) {
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
@@ -51,7 +52,7 @@ function buildApp(options?: {
               isAvailable: () => true,
               publish: async () => {},
               transportStatus: () => ({
-                transport: 'redis',
+                transport: options.realtimeTransport ?? 'redis',
                 state: options.realtimeState,
                 nodeId: 'node-a',
                 publishedRemote: 0,
@@ -182,6 +183,15 @@ describe('health routes', () => {
     // Sessions on this replica still get events: stay in rotation, say degraded.
     expect(down.status).toBe(200);
     expect(await down.json()).toMatchObject({ status: 'degraded', realtime: { state: 'disconnected' } });
+  });
+
+  it('a disconnected Postgres realtime transport degrades too; the in-process hub never does', async () => {
+    const down = await buildApp({ realtimeState: 'disconnected', realtimeTransport: 'postgres' }).request('/health/ready');
+    expect(down.status).toBe(200);
+    expect(await down.json()).toMatchObject({ status: 'degraded', realtime: { transport: 'postgres', state: 'disconnected' } });
+
+    const local = await buildApp({ realtimeState: 'disconnected', realtimeTransport: 'in-process' }).request('/health');
+    expect(await local.json()).toMatchObject({ status: 'healthy' });
   });
 
   it('omits the realtime field when the runtime reports no transport', async () => {
