@@ -194,6 +194,34 @@ components:
           type: array
           items: { type: string, enum: [studio, frontend, api_key, public] }
           description: Realms that may fetch `/openapi.json`. Default `[studio]`.
+    RefreshResult:
+      type: object
+      properties:
+        data:
+          type: object
+          required: [token, refreshToken, refreshTokenExpiresAt]
+          properties:
+            token: { type: string, description: Access JWT. }
+            refreshToken: { type: string }
+            refreshTokenExpiresAt: { type: string, format: date-time }
+    SocialSession:
+      type: object
+      required: [token, refreshToken, refreshTokenExpiresAt, user]
+      properties:
+        token: { type: string, description: 'Access JWT, `aud: frontend`, `amr: ["fed"]`.' }
+        refreshToken: { type: string }
+        refreshTokenExpiresAt: { type: string, format: date-time }
+        user: { type: object, additionalProperties: true }
+    MfaChallenge:
+      type: object
+      required: [status, challengeToken, expiresIn, methods]
+      properties:
+        status: { type: string, enum: [mfa_required] }
+        challengeToken: { type: string }
+        expiresIn: { type: integer, description: Seconds. }
+        methods:
+          type: array
+          items: { type: string }
     Error:
       type: object
       properties:
@@ -2162,6 +2190,125 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '400':
           description: Missing tenant header
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /auth/refresh:
+    post:
+      summary: Rotate the refresh token and issue a fresh access token
+      description: >-
+        Public. Reads the refresh token from the body or from the `httpOnly`
+        refresh cookie (a cookie-sourced refresh needs the `x-lumibase-refresh`
+        header). Roles and realm are resolved again on every renewal: a renewal
+        may narrow the realm (a role demoted out of Studio renews as
+        `frontend`) but never widens it. A `frontend` session of an account
+        that now has Studio access on the site is revoked with
+        `401 SIGN_IN_REQUIRED`; the user signs in again at `/auth/login`.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refreshToken: { type: string }
+      responses:
+        '200':
+          description: Renewed. A new refresh token replaces the presented one.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RefreshResult' }
+        '401':
+          description: >-
+            `NO_REFRESH_TOKEN`, `INVALID_REFRESH_TOKEN`, or `SIGN_IN_REQUIRED`
+            (a `frontend` session of an account with Studio access; the session
+            is revoked and the refresh cookie cleared).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: >-
+            `CSRF_REQUIRED` (cookie-sourced refresh without the header),
+            `ACCOUNT_DISABLED`, or `TENANT_ACCESS_DENIED`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: '`AUTH_NOT_CONFIGURED` or a signing-key error.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /auth/social/exchange:
+    post:
+      summary: Redeem a social sign-in code for a session
+      description: >-
+        Public, rate-limited. Redeems the one-time `code` from the social
+        callback with the client's PKCE `codeVerifier`. Answers a `frontend`
+        session, or the password sign-in's `mfa_required` challenge when the
+        account has a second factor. A staff account of the site (Studio
+        access, or the bootstrap admin) is refused with
+        `403 SOCIAL_SIGN_IN_NOT_ALLOWED` before any challenge: it signs in at
+        `/auth/login`. See `docs/en/security/social-login.md`.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, codeVerifier]
+              properties:
+                code: { type: string }
+                codeVerifier: { type: string }
+      responses:
+        '200':
+          description: >-
+            A session (same shape as `/auth/login`), or
+            `{ data: { status: "mfa_required", challengeToken, expiresIn, methods } }`.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    oneOf:
+                      - $ref: '#/components/schemas/SocialSession'
+                      - $ref: '#/components/schemas/MfaChallenge'
+        '400':
+          description: '`SOCIAL_CODE_INVALID`, `SOCIAL_PKCE_MISMATCH`, or a missing `code` / `codeVerifier`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: '`MFA_REQUIRED`: a second factor is required but none can be presented.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: >-
+            `SOCIAL_SIGN_IN_NOT_ALLOWED` (a staff account of this site signs in
+            at `/auth/login`), `SOCIAL_EMAIL_UNVERIFIED`, or a sign-up hook
+            refusal.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: '`LINK_REQUIRES_SIGN_IN`, `LINK_REQUIRES_VERIFIED_ACCOUNT`, or `IDENTITY_CONFLICT`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: '`SOCIAL_EMAIL_MISSING`: the provider shared no email.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: '`RATE_LIMITED`.'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
