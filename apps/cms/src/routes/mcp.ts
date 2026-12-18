@@ -24,18 +24,19 @@ import { IntentService } from '../services/intent-service';
 import { itemServiceForRequest, buildRequestPermissionContext } from '../services/item-service-factory';
 import { aiScopeFor, resolveBudgetedConfiguredLLM } from '../services/ai-provider-resolution';
 import { generationBudgetForRequest } from '../services/generation-quota';
-import { INVALID_PARAMS, McpProtocolError, McpService, toolAnnotations, toolTitle, type McpHarnessPort } from '../services/mcp-service';
+import { McpService, toolAnnotations, toolTitle, type McpHarnessPort } from '../services/mcp-service';
 import { SchemaService } from '../services/schema-service';
-import { SiteSkillError, SiteSkillService, renderSkillPrompt } from '../services/site-skill-service';
+import { SiteSkillService } from '../services/site-skill-service';
+import { mcpPromptCatalog } from '../services/mcp-prompts';
 import { ToolRegistryService } from '../services/tool-registry-service';
-import { loadSiteExtensionMcp, siteExternalToolRegistry } from '../extensions/mcp-extension-tools';
+import { loadSiteExtensionMcp, siteExternalToolRegistry, type SiteExtensionMcp } from '../extensions/mcp-extension-tools';
 import { mcpResourceContext } from '../middleware/mcp-oauth';
 import { backendTemplateToolsFor } from './backend-templates';
 import { BACKEND_TEMPLATE_TOOL_NAMES } from '@lumibase/contracts/backend-templates';
 import { DECISION_CAPABILITY, principalRefFromAuth, satisfiesCapability } from '../services/effective-capability-service';
 import { governedResources, isLumibaseResourceUri, resolveResourceRead } from '../services/mcp-resources';
 import {
-  createMcpEventStream, mcpPrincipalKey, parseProgressToken, toolRegistryFingerprint, runChangesSince,
+  createMcpEventStream, mcpPrincipalKey, parseProgressToken, promptListFingerprint, toolRegistryFingerprint, runChangesSince,
 } from '../services/mcp-stream';
 import { quotaGateFor } from '../platform/quota';
 import { mcpHttpStatus, validateModernHeaders } from '../services/mcp-protocol';
@@ -207,25 +208,18 @@ async function handleMcp(c: Context<AppEnv>) {
   // admin-or-nothing regardless of what the token was actually allowed to do.
   const grant = await resolveRequestCapabilities(c);
 
-  // Site playbooks (#712) surface as MCP prompts (#345): an external agent
-  // can pull this site's house rules the same way the built-in Copilot gets
-  // them. Read-only. Skill bodies are control-plane data — REST serves them
-  // only behind `withControlPlaneAccessGuard` — and `/mcp` is not a
-  // control-plane path, so the same rule is applied here: a resolved
-  // control-plane admin gets every matching prompt. Anyone else gets only the
-  // prompts an admin explicitly shared by capability (`audience: capability`,
-  // MCP-only, at least one required capability — #345), and only while holding
-  // every capability the prompt requires. A prompt the caller is not offered
-  // answers the same "Unknown prompt" as a name that does not exist.
-  const siteSkills = new SiteSkillService({ db, siteId });
-  const mayReadSkills = grant.allowed && grant.controlPlaneAdmin;
-  const promptSkills = async (capabilities: readonly string[]) =>
-    grant.allowed ? siteSkills.listForMcp(capabilities, { admin: mayReadSkills }) : [];
-  // Extension prompts/resources are the extension author's static text, not
-  // site control-plane data, so they follow the caller's capability alone.
+  // Site playbooks (#712) and extension prompts (#715) as MCP prompts (#345):
+  // who is offered what is decided once, in `mcpPromptCatalog`, so the event
+  // stream's `prompts/list_changed` follows exactly the same rule.
+  const prompts = mcpPromptCatalog({
+    siteSkills: new SiteSkillService({ db, siteId }),
+    allowed: grant.allowed,
+    controlPlaneAdmin: grant.allowed && grant.controlPlaneAdmin,
+    extensionPrompts: extensionMcp?.prompts ?? [],
+  });
+  // Extension resources are static manifest text, offered by capability alone.
   const offered = <T extends { capability: string }>(entries: readonly T[], capabilities: readonly string[]) =>
     entries.filter((entry) => satisfiesCapability(capabilities, entry.capability));
-  const extensionPrompts = extensionMcp?.prompts ?? [];
   const extensionResources = extensionMcp?.resources ?? [];
   // A `tools/call` that carries a progress token is recorded on its run with
   // the caller's identity, so that caller's event stream can report the run's
@@ -242,57 +236,8 @@ async function handleMcp(c: Context<AppEnv>) {
     });
   const siteResources = governedResources(siteId, executeGoverned);
   const port: McpHarnessPort = {
-    listPrompts: async (capabilities) => [
-      ...(await promptSkills(capabilities)).map((skill) => ({
-        name: skill.slug,
-        title: skill.name,
-        description: skill.description,
-        arguments: skill.arguments.map(({ name, description, required }) => ({
-          name, required, ...(description ? { description } : {}),
-        })),
-      })),
-      ...offered(extensionPrompts, capabilities).map((prompt) => ({
-        name: prompt.name,
-        ...(prompt.title ? { title: prompt.title } : {}),
-        ...(prompt.description ? { description: prompt.description } : {}),
-      })),
-    ],
-    getPrompt: async (name, capabilities, args) => {
-      const skill = (await promptSkills(capabilities)).find((entry) => entry.slug === name);
-      if (skill) {
-        let text: string;
-        try {
-          // Validated against the skill's declared arguments before anything
-          // is interpolated; an undeclared argument fails closed.
-          text = renderSkillPrompt(skill, args);
-        } catch (err) {
-          if (err instanceof SiteSkillError) throw new McpProtocolError(INVALID_PARAMS, `Invalid prompt arguments: ${err.message}`);
-          throw err;
-        }
-        return {
-          name: skill.slug,
-          title: skill.name,
-          description: skill.description,
-          text,
-          version: skill.version,
-          hash: skill.hash,
-        };
-      }
-      const prompt = offered(extensionPrompts, capabilities).find((entry) => entry.name === name);
-      // Extension prompts are static text and declare no arguments.
-      if (prompt && args && Object.keys(args).length > 0) {
-        throw new McpProtocolError(INVALID_PARAMS, 'Invalid prompt arguments: this prompt takes no arguments');
-      }
-      return prompt
-        ? {
-            name: prompt.name,
-            ...(prompt.title ? { title: prompt.title } : {}),
-            ...(prompt.description ? { description: prompt.description } : {}),
-            text: prompt.text,
-            extension: prompt.extension,
-          }
-        : null;
-    },
+    listPrompts: (capabilities) => prompts.list(capabilities),
+    getPrompt: (name, capabilities, args) => prompts.get(name, capabilities, args),
     // `lumibase://` resources (#344) are governed reads: every one is served by
     // `harness.execute`, the same call `tools/call` makes, so the capability
     // floor, kill switch, tool enable switch and audit apply unchanged. A read
@@ -488,6 +433,23 @@ async function handleMcpStream(c: Context<AppEnv>) {
   }
 
   const dataAccess = itemServiceForRequest(c).extensionDataAccess();
+  // The capability set `POST` would use, OAuth scope narrowing included, so a
+  // prompt the caller cannot list never moves its fingerprint.
+  const capabilities = auth?.oauth
+    ? narrowCapabilitiesByScopes(grant.capabilities, auth.oauth.scopes, CORE_CAPABILITY_UNIVERSE)
+    : grant.capabilities;
+  const siteSkills = new SiteSkillService({ db, siteId });
+  // One extension load serves both fingerprints of a poll.
+  let extensions: { at: number; value: Promise<SiteExtensionMcp | null> } | null = null;
+  const loadExtensions = () => {
+    if (!extensions || Date.now() - extensions.at > 1_000) {
+      extensions = {
+        at: Date.now(),
+        value: loadSiteExtensionMcp({ db, siteId, env: c.env, dataAccess }).catch(() => null),
+      };
+    }
+    return extensions.value;
+  };
   const stream = createMcpEventStream({
     lastEventId: c.req.header('last-event-id') ?? null,
     signal: c.req.raw.signal,
@@ -496,8 +458,19 @@ async function handleMcpStream(c: Context<AppEnv>) {
       // `agent_tools` overrides and the tools of its granted extensions. Read
       // again on every poll, so a change made by any node or path is seen.
       toolsFingerprint: async () => {
-        const externalTools = await siteExternalToolRegistry({ db, siteId, env: c.env, dataAccess });
+        const preloaded = await loadExtensions();
+        const externalTools = await siteExternalToolRegistry({ db, siteId, env: c.env, dataAccess, ...(preloaded ? { preloaded } : {}) });
         return toolRegistryFingerprint(await new ToolRegistryService(db, siteId, skillCatalog(externalTools)).listTools());
+      },
+      // The list `prompts/list` would return to this caller (#345).
+      promptsFingerprint: async () => {
+        const catalog = mcpPromptCatalog({
+          siteSkills,
+          allowed: grant.allowed,
+          controlPlaneAdmin: grant.allowed && grant.controlPlaneAdmin,
+          extensionPrompts: (await loadExtensions())?.prompts ?? [],
+        });
+        return promptListFingerprint(await catalog.list(capabilities));
       },
       runChanges: (sinceMs) => runChangesSince(db, siteId, principal, sinceMs),
     },

@@ -365,7 +365,8 @@ export class McpService {
     const listChanged = era === 'legacy' && this.context.stream === true;
     return {
       tools: { listChanged },
-      ...(this.port.listPrompts ? { prompts: { listChanged: false } } : {}),
+      // The stream also watches the caller's prompt list (#345).
+      ...(this.port.listPrompts ? { prompts: { listChanged } } : {}),
       ...(this.port.listResources ? { resources: { listChanged: false } } : {}),
     };
   }
