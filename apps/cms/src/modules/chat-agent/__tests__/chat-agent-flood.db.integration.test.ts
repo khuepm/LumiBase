@@ -6,7 +6,7 @@ import { auditLog, roles, sites, userSites, users, type Database } from '@lumiba
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
 import type { AppEnv, AuthPrincipal } from '../../../env';
 import { withChatAgentRateLimit } from '../../../middleware/chat-agent-rate-limit';
-import { chatAgentPublicRouter, settleChatAgentTasks } from '../routes';
+import { chatAgentPublicRouter, DEFAULT_CHAT_AGENT_AUDIT_WINDOW_SECONDS, settleChatAgentTasks } from '../routes';
 import { chatAgentRouter } from '../admin-routes';
 import { ChatIntegrationService } from '../service';
 import { signSlackRequest, signWebhookRequest } from '../signatures';
@@ -114,6 +114,11 @@ describe.skipIf(!hasDbIntegrationUrl)('F5 chat-agent signature flood — DB inte
   }
 
   beforeEach(async () => {
+    // Audit windows are cut on the wall clock. A test that started just before
+    // a boundary used to spread its rejections over two windows and count extra
+    // rows, so each test runs with the clock held in the middle of a window.
+    const windowMs = DEFAULT_CHAT_AGENT_AUDIT_WINDOW_SECONDS * 1000;
+    vi.useFakeTimers({ toFake: ['Date'], now: Math.floor(Date.now() / windowMs) * windowMs + windowMs / 2 });
     await cleanup();
     cache = new MemoryCacheProvider();
     rateLimiter = new MemoryRateLimiter();
@@ -141,6 +146,7 @@ describe.skipIf(!hasDbIntegrationUrl)('F5 chat-agent signature flood — DB inte
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
