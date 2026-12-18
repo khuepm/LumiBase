@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import * as fc from 'fast-check';
 import {
   MCP_STREAM_MAX_LOOKBACK_MS,
+  agreedSubscriptions,
   createMcpEventStream,
+  createMcpListenStream,
   decodeCursor,
   encodeCursor,
   initialCursor,
@@ -342,5 +344,82 @@ describe('createMcpEventStream', () => {
       now: () => T0,
     });
     expect(await drain(stream)).toBe('retry: 5000\n\n');
+  });
+});
+
+describe('subscriptions/listen stream (MCP 2026-07-28)', () => {
+  const SUB = 'io.modelcontextprotocol/subscriptionId';
+  const drain = async (stream: ReadableStream<Uint8Array>) => {
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return text;
+      text += decoder.decode(value);
+    }
+  };
+  const read = async (stream: ReadableStream<Uint8Array>) =>
+    (await drain(stream)).split('\n\n').filter((b) => b.startsWith('event: message')).map((b) => JSON.parse(b.slice(b.indexOf('data: ') + 6)));
+
+  it('agrees only to supported, requested list-changed types', () => {
+    expect(agreedSubscriptions({ toolsListChanged: true, promptsListChanged: true, resourcesListChanged: true, resourceSubscriptions: ['x'] }, { tools: true, prompts: true }))
+      .toEqual({ toolsListChanged: true, promptsListChanged: true });
+    expect(agreedSubscriptions({ toolsListChanged: true, promptsListChanged: false }, { tools: true, prompts: true })).toEqual({ toolsListChanged: true });
+    expect(agreedSubscriptions({ promptsListChanged: true }, { tools: true, prompts: false })).toEqual({});
+    expect(agreedSubscriptions('nonsense', { tools: true, prompts: true })).toEqual({});
+  });
+
+  it('acknowledges first, sends only agreed types with the subscription id, and closes with the listen result', async () => {
+    const state = { tools: FP_A, prompts: FP_P };
+    let clock = T0;
+    let polls = 0;
+    const messages = await read(createMcpListenStream({
+      id: 9,
+      agreed: { toolsListChanged: true },
+      source: { toolsFingerprint: async () => state.tools, promptsFingerprint: async () => state.prompts },
+      resultMeta: { 'io.modelcontextprotocol/serverInfo': { name: 'lumibase-mcp', version: 'x' } },
+      now: () => clock,
+      pollMs: 5_000,
+      maxMs: 10_000,
+      sleep: async (ms) => {
+        clock += ms;
+        polls += 1;
+        if (polls === 1) {
+          state.tools = FP_B;
+          state.prompts = FP_Q; // not agreed to: never sent
+        }
+      },
+    }));
+    expect(messages).toEqual([
+      { jsonrpc: '2.0', method: 'notifications/subscriptions/acknowledged', params: { notifications: { toolsListChanged: true }, _meta: { [SUB]: 9 } } },
+      { jsonrpc: '2.0', method: 'notifications/tools/list_changed', params: { _meta: { [SUB]: 9 } } },
+      { jsonrpc: '2.0', id: 9, result: { resultType: 'complete', _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'lumibase-mcp', version: 'x' }, [SUB]: 9 } } },
+    ]);
+  });
+
+  it('carries no event ids (the revision has no Last-Event-ID) and heartbeats with a comment', async () => {
+    const text = await drain(createMcpListenStream({
+      id: 'a', agreed: { promptsListChanged: true },
+      source: { toolsFingerprint: async () => FP_A, promptsFingerprint: async () => FP_P },
+      now: () => T0, maxMs: 0,
+    }));
+    expect(text).not.toMatch(/^id:/m);
+    expect(text).toContain(':\n\n');
+  });
+
+  it('a client that closes gets no closing result; a failed read ends without one', async () => {
+    const abort = new AbortController();
+    abort.abort();
+    const closed = await read(createMcpListenStream({
+      id: 1, agreed: { toolsListChanged: true }, signal: abort.signal,
+      source: { toolsFingerprint: async () => FP_A, promptsFingerprint: async () => FP_P },
+    }));
+    expect(closed.map((m) => m.method ?? 'result')).toEqual(['notifications/subscriptions/acknowledged']);
+    const failed = await read(createMcpListenStream({
+      id: 2, agreed: { toolsListChanged: true }, now: () => T0,
+      source: { toolsFingerprint: async () => { throw new Error('db down'); }, promptsFingerprint: async () => FP_P },
+    }));
+    expect(failed.map((m) => m.method ?? 'result')).toEqual(['notifications/subscriptions/acknowledged']);
   });
 });

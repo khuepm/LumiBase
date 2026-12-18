@@ -205,6 +205,58 @@ describe.skipIf(!hasDbIntegrationUrl)('#347 MCP event stream — real chain, DB 
     expect(listed).toContain('stream-brief');
   });
 
+  it('2026-07-28 subscriptions/listen: acknowledged first, then only the agreed list changes, tagged with the subscription id', async () => {
+    const META = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
+    const modernHeaders = (user: string, method: string) => headers(user, {
+      'content-type': 'application/json', 'mcp-protocol-version': '2026-07-28', 'mcp-method': method, accept: 'application/json, text/event-stream',
+    });
+    const discover = await app.request('/api/v1/mcp', {
+      method: 'POST', headers: modernHeaders(ADMIN, 'server/discover'),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'server/discover', params: { _meta: META } }),
+    }, ENV);
+    const discovered = (await discover.json()) as any;
+    expect(discovered.result.capabilities.tools).toEqual({ listChanged: true });
+    expect(discovered.result.capabilities.prompts).toEqual({ listChanged: true });
+
+    // The client ends this subscription (the server-side close at its lifetime
+    // is covered in mcp-stream.test.ts).
+    __setMcpStreamTimingForTests({ pollMs: 40, maxMs: 60_000 });
+    const done = new AbortController();
+    const res = await app.request('/api/v1/mcp', {
+      method: 'POST', headers: modernHeaders(ADMIN, 'subscriptions/listen'), signal: done.signal,
+      body: JSON.stringify({ jsonrpc: '2.0', id: 'sub-1', method: 'subscriptions/listen', params: { _meta: META, notifications: { toolsListChanged: true, resourcesListChanged: true } } }),
+    }, ENV);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('text/event-stream; charset=utf-8');
+    const drained = res.text();
+    await pause(300);
+    await db.insert(agentTools).values({ siteId: SITE, name: 'listItems', description: 'List items', enabled: false, owner: 'db' });
+    // A prompt change is not agreed to on this subscription: it is never sent.
+    await new SiteSkillService({ db, siteId: SITE, actor: { label: 'test' } }).create({
+      slug: 'listen-brief', name: 'Brief', description: 'x', riskClass: 'low', priority: 0, triggers: [], surfaces: [], tools: [],
+      collections: [], requiredCapabilities: [], arguments: [], audience: 'admin', body: 'x',
+    });
+    await new SiteSkillService({ db, siteId: SITE, actor: { label: 'test' } }).setStatus('listen-brief', 'active');
+    await pause(800);
+    done.abort();
+    const messages = (await drained).split('\n\n').filter((b) => b.startsWith('event: message')).map((b) => JSON.parse(b.slice(b.indexOf('data: ') + 6)));
+    const sub = { 'io.modelcontextprotocol/subscriptionId': 'sub-1' };
+    expect(messages[0]).toEqual({ jsonrpc: '2.0', method: 'notifications/subscriptions/acknowledged', params: { notifications: { toolsListChanged: true }, _meta: sub } });
+    expect(messages.slice(1)).toEqual([{ jsonrpc: '2.0', method: 'notifications/tools/list_changed', params: { _meta: sub } }]);
+  });
+
+  it('subscriptions/listen keeps the gates: legacy requests and the flag', async () => {
+    const legacy = await rpc(ADMIN, 'subscriptions/listen', { notifications: { toolsListChanged: true } });
+    expect(legacy.json.error.code).toBe(-32601);
+    await db.update(settings).set({ value: { mcp: false } }).where(and(eq(settings.siteId, SITE), eq(settings.key, CONTENT_OS_SETTINGS_KEY)));
+    const off = await app.request('/api/v1/mcp', {
+      method: 'POST',
+      headers: headers(ADMIN, { 'content-type': 'application/json', 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'subscriptions/listen' }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'subscriptions/listen', params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' }, notifications: {} } }),
+    }, ENV);
+    expect(off.status).toBe(404);
+  });
+
   it('Last-Event-ID resumes: a change made while disconnected is reported on reconnect', async () => {
     const first = await collect(ADMIN);
     expect(first.events).toEqual([]);
