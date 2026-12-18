@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { COEDIT_LIMITS } from '@lumibase/contracts/coedit';
-import { CoEditRelay, MAX_DOCS_PER_SESSION, decodeAwarenessEntry, encodeAwarenessEntry, signDocGrant, verifyDocGrant } from '../coedit-relay';
+import { CoEditRelay, MAX_DOCS_PER_SESSION, REGRANT_GRACE_MS, decodeAwarenessEntry, encodeAwarenessEntry, signDocGrant, verifyDocGrant } from '../coedit-relay';
 
 const secret = new TextEncoder().encode('coedit-relay-test-secret');
 const DOC = 'posts/item1/~/body/~';
@@ -103,6 +103,38 @@ describe('CoEditRelay', () => {
     await r.onMessage(alice, { type: 'doc.join', doc: DOC, grant: await grantFor('alice', DOC, 'site-1', clock.now) });
     r.deliver({ type: 'event', plane: 'studio', payload: null, doc: { id: DOC, generation: 1, update: 'CCC=' } }, [alice]);
     expect(alice.inbox.at(-1)).toMatchObject({ type: 'doc.update', update: 'CCC=' });
+  });
+
+  it('a regrant caps every membership to the grace: renewed sessions keep the field, the others lose it (#916)', async () => {
+    const clock = { now: 1_800_000_000_000 };
+    const r = relay(clock);
+    const alice = session('s-alice', 'alice');
+    const bob = session('s-bob', 'bob');
+    const idle = session('s-idle', 'carol'); // in the room, no co-edited field open
+    const all = [alice, bob, idle];
+    for (const s of [alice, bob]) await r.onMessage(s, { type: 'doc.join', doc: DOC, grant: await grantFor(s.userId!) });
+    await r.onMessage(bob, { type: 'doc.join', doc: OTHER_DOC, grant: await grantFor('bob', OTHER_DOC) });
+
+    expect(r.deliver({ type: 'event', plane: 'studio', payload: null, doc: { generation: 0, regrant: true } }, all)).toBe(true);
+    expect(alice.inbox.at(-1)).toMatchObject({ type: 'doc.error', doc: DOC, code: 'DOC_GRANT_RENEW' });
+    expect(bob.inbox.slice(-2).map((m) => [m.code, m.doc])).toEqual([['DOC_GRANT_RENEW', DOC], ['DOC_GRANT_RENEW', OTHER_DOC]]);
+    expect(idle.inbox).toEqual([]);
+
+    // Within the grace nothing is missed: both still receive.
+    clock.now += REGRANT_GRACE_MS - 1;
+    r.deliver({ type: 'event', plane: 'studio', payload: null, doc: { id: DOC, generation: 1, update: 'AAA=' } }, all);
+    expect(bob.inbox.at(-1)).toMatchObject({ type: 'doc.update', update: 'AAA=' });
+    // Alice renews (a grant issued after the change); Bob gets none.
+    await r.onMessage(alice, { type: 'doc.join', doc: DOC, grant: await grantFor('alice', DOC, 'site-1', clock.now) });
+    clock.now += 2;
+    r.deliver({ type: 'event', plane: 'studio', payload: null, doc: { id: DOC, generation: 1, update: 'BBB=' } }, all);
+    expect(alice.inbox.at(-1)).toMatchObject({ type: 'doc.update', update: 'BBB=' });
+    expect(bob.inbox.at(-1)).toMatchObject({ type: 'doc.error', doc: DOC, code: 'DOC_GRANT_EXPIRED' });
+    expect(JSON.stringify(bob.inbox)).not.toContain('BBB=');
+    // A regrant never extends a membership that was about to lapse anyway.
+    clock.now += COEDIT_LIMITS.grantTtlSeconds * 1000;
+    r.deliver({ type: 'event', plane: 'studio', payload: null, doc: { generation: 0, regrant: true } }, all);
+    expect(r.isMember(alice, DOC)).toBe(false);
   });
 
   it('caps documents per connection and forgets dropped sessions', async () => {
