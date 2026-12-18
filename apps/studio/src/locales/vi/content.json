@@ -67,5 +67,33 @@
       "applied": "Đã áp dụng vào {{field}}. Hãy lưu bản nháp để giữ thay đổi.",
       "earlier": "Phản hồi trước đó đã được ghi nhận ({{verdict}}), nên không có gì thay đổi."
     }
+  },
+  "dataTable": {
+    "columns": {
+      "button": "Cột",
+      "title": "Cột",
+      "shown": "Đang hiển thị",
+      "add": "Thêm cột",
+      "moveUp": "Chuyển {{label}} lên",
+      "moveDown": "Chuyển {{label}} xuống",
+      "hide": "Ẩn {{label}}",
+      "show": "Hiện {{label}}",
+      "drag": "Kéo để sắp xếp lại {{label}}",
+      "pinned": "Luôn hiển thị: cột này dẫn tới mục.",
+      "reset": "Khôi phục cột mặc định",
+      "allShown": "Mọi trường bạn được đọc đều đã hiển thị.",
+      "noFields": "Collection này chưa có trường nào bạn được đọc.",
+      "addFields": "Thêm trường trong Data model",
+      "askAdmin": "Hãy nhờ quản trị viên thêm trường hoặc cấp quyền đọc cho bạn.",
+      "system": {
+        "id": "id",
+        "status": "trạng thái",
+        "publication": "xuất bản",
+        "created_at": "tạo lúc",
+        "updated_at": "cập nhật"
+      },
+      "groupSystem": "Hệ thống",
+      "groupFields": "Trường"
+    }
   }
 }

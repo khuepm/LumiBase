@@ -1,7 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
-import { ArrowDown, ArrowUp, ArrowUpDown, Bookmark, ChevronLeft, ChevronRight, ClipboardCheck, Code2, Download, Filter, ListTree, Upload, Lock, Plus, RefreshCw, Save, Table2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import { ArrowDown, ArrowUp, ArrowUpDown, Bookmark, ChevronLeft, ChevronRight, ClipboardCheck, Code2, Download, Filter, GripVertical, ListTree, Upload, Lock, Plus, RefreshCw, Table2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { FieldResource } from '@lumibase/sdk';
 import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -20,10 +23,21 @@ import { ListLayoutToggle, type ListLayout } from './geo/list-layout-toggle';
 import { CollectionTreeView } from './tree-view';
 import { reorderTargetFor, type ReorderTarget } from './manual-order';
 import { readListSearch, rememberListSearch, writeListSearch } from './list-url-state';
+import { ColumnPicker, type ColumnOption } from './column-picker';
+import { useTableT } from './table-i18n';
 import {
+  SYSTEM_COLUMNS,
   ariaSort,
+  defaultColumns,
+  columnFieldName,
   defaultSort,
+  effectiveColumns,
+  fieldColumnKey,
+  isColumnField,
   isSortableField,
+  isSystemColumn,
+  layoutFor,
+  moveColumn,
   nextSort,
   resolveSavedView,
   usableFieldCheck,
@@ -46,6 +60,7 @@ export function ItemsListPage() {
   const { collection } = useParams({ strict: false }) as { collection: string };
   const client = getApiClient();
   const perms = usePermissions();
+  const tt = useTableT();
 
   // List state lives in the URL too (#694): Back from an item returns to the
   // same page, sort and filters. Read once on mount; written back below.
@@ -261,17 +276,14 @@ export function ItemsListPage() {
   });
 
   const fields = fieldsQuery.data ?? [];
-  // Pick at most 5 visible non-hidden fields for the table preview AND drop
-  // fields the principal cannot read (server already strips them, but we hide
-  // the columns proactively so headers/sorts don't promise data we can't show).
-  const visibleFields: FieldResource[] = useMemo(
-    () =>
-      fields
-        .filter((f) => !f.hidden)
-        .filter((f) => perms.fieldAllowed(collection, 'read', f.name))
-        .slice(0, 5),
+  // Only fields the principal can read are offered as columns (the server
+  // strips the rest anyway; hiding them here keeps headers and sorts from
+  // promising data we cannot show).
+  const readableFields: FieldResource[] = useMemo(
+    () => fields.filter((f) => perms.fieldAllowed(collection, 'read', f.name)),
     [fields, perms, collection],
   );
+  const fieldByName = useMemo(() => new Map(readableFields.map((f) => [f.name, f])), [readableFields]);
 
   // Every item has a system publication status. A collection that also has its
   // own `status` field would show two columns with the same header, so the
@@ -284,10 +296,38 @@ export function ItemsListPage() {
   );
 
   // Filter builder should only offer fields the user can read.
-  const filterableFields = useMemo(
-    () => fields.filter((f) => perms.fieldAllowed(collection, 'read', f.name)),
-    [fields, perms, collection],
+  const filterableFields = readableFields;
+
+  // ── Columns (#1256 TB04) ─────────────────────────────────────────────────
+  // The saved layout picks and orders columns; without one the table shows
+  // id, status, the first five visible fields and updated.
+  const systemLabel = (key: string) =>
+    key === 'status' && hasStatusField ? tt('columns.system.publication') : tt(`columns.system.${key}`);
+  const columnOptions: ColumnOption[] = useMemo(
+    () => [
+      ...SYSTEM_COLUMNS.map((key) => ({ key, label: systemLabel(key), group: 'system' as const })),
+      ...readableFields
+        .filter(isColumnField)
+        .map((f) => ({ key: fieldColumnKey(f.name), label: f.label || f.name, group: 'field' as const })),
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [readableFields, hasStatusField, tt],
   );
+  const defaultCols = useMemo(() => defaultColumns(readableFields), [readableFields]);
+  const columns = useMemo(
+    () => effectiveColumns(tableLayout, new Set(columnOptions.map((o) => o.key)), defaultCols),
+    [tableLayout, columnOptions, defaultCols],
+  );
+  const setColumns = (next: string[]) => {
+    touch();
+    setTableLayout(layoutFor(next, defaultCols));
+  };
+  const headerSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
+  const onHeaderDragEnd = ({ active, over }: DragEndEvent) => {
+    if (!over || active.id === over.id) return;
+    setColumns(moveColumn(columns, String(active.id), columns.indexOf(String(over.id))));
+  };
+  const labelField = readableFields.find((f) => !f.hidden && isColumnField(f))?.name;
 
   // "Map" layout is offered only when the collection has a geopoint field (#746),
   // and only in the table view (the tree view of #749 has no map).
@@ -421,6 +461,20 @@ export function ItemsListPage() {
             </button>
           </div>
 
+          {!showTree && (
+            <ColumnPicker
+              columns={columns}
+              options={columnOptions}
+              onChange={setColumns}
+              onReset={() => {
+                touch();
+                setTableLayout(null);
+              }}
+              isDefault={tableLayout === null}
+              canManageSchema={perms.isAdmin}
+              collection={collection}
+            />
+          )}
           <button
             type="button"
             onClick={() => setShowFilters((v) => !v)}
@@ -554,7 +608,7 @@ export function ItemsListPage() {
       {showTree && canRead && (
         <CollectionTreeView
           collection={collection}
-          labelField={visibleFields[0]?.name}
+          labelField={labelField}
           canCreate={canCreate}
           canUpdate={canUpdate}
         />
@@ -569,6 +623,8 @@ export function ItemsListPage() {
           <div className={cn('overflow-hidden rounded-lg border', showMap && 'hidden')}>
             <table className="w-full text-sm">
               <thead className="bg-muted/40 text-start text-xs uppercase text-muted-foreground">
+                <DndContext sensors={headerSensors} collisionDetection={closestCenter} onDragEnd={onHeaderDragEnd}>
+                <SortableContext items={columns} strategy={horizontalListSortingStrategy}>
                 <tr>
                   <th className="w-8 px-3 py-2">
                     <input
@@ -582,34 +638,36 @@ export function ItemsListPage() {
                       }}
                     />
                   </th>
-                  <SortableTh label="id" field="id" sort={sort} onClick={toggleSort} />
-                  <SortableTh label={hasStatusField ? 'publication' : 'status'} field="status" sort={sort} onClick={toggleSort} />
-                  {visibleFields.map((f) =>
-                    !isSortableField(f) ? (
-                      // No sort control where the order would mean nothing
-                      // (JSON, rich text, geopoint, encrypted), nor on a field
-                      // named `status`: the API resolves that sort key to the
-                      // system column.
-                      <th key={f.id} scope="col" className="px-4 py-2 font-medium">{f.label || f.name}</th>
-                    ) : (
-                      <SortableTh
-                        key={f.id}
-                        label={f.label || f.name}
-                        field={f.name}
-                        sort={sort}
-                        onClick={toggleSort}
+                  {columns.map((key) => {
+                    const system = isSystemColumn(key);
+                    const f = system ? undefined : fieldByName.get(columnFieldName(key));
+                    // No sort control where the order would mean nothing
+                    // (JSON, rich text, geopoint, encrypted), nor on a field
+                    // named `status`: the API resolves that sort key to the
+                    // system column.
+                    const sortable = system || (f !== undefined && isSortableField(f));
+                    const label = system ? systemLabel(key) : f?.label || columnFieldName(key);
+                    return (
+                      <ColumnTh
+                        key={key}
+                        id={key}
+                        label={label}
+                        dragLabel={tt('columns.drag', { label })}
+                        sort={sortable ? sort : null}
+                        onSort={toggleSort}
                       />
-                    ),
-                  )}
-                  <SortableTh label="updated" field="updated_at" sort={sort} onClick={toggleSort} />
+                    );
+                  })}
                 </tr>
+                </SortableContext>
+                </DndContext>
               </thead>
               <tbody>
                 {itemsQuery.isLoading && (
-                  <tr><td colSpan={visibleFields.length + 4} className="px-4 py-6 text-center text-muted-foreground">Loading…</td></tr>
+                  <tr><td colSpan={columns.length + 1} className="px-4 py-6 text-center text-muted-foreground">Loading…</td></tr>
                 )}
                 {!itemsQuery.isLoading && rows.length === 0 && (
-                  <tr><td colSpan={visibleFields.length + 4} className="px-4 py-6 text-center text-muted-foreground">No items match.</td></tr>
+                  <tr><td colSpan={columns.length + 1} className="px-4 py-6 text-center text-muted-foreground">No items match.</td></tr>
                 )}
                 {rows.map((row) => (
                   <tr
@@ -633,31 +691,15 @@ export function ItemsListPage() {
                         }}
                       />
                     </td>
-                    <td className="px-4 py-2 font-mono text-xs">
-                      <Link
-                        to="/content/$collection/$id"
-                        params={{ collection, id: row.id }}
-                        className="text-primary hover:underline"
-                      >
-                        {row.id.slice(0, 8)}…
-                      </Link>
-                    </td>
-                    <td className="px-4 py-2"><StatusBadge status={row.status} /></td>
-                    {visibleFields.map((f) => {
-                      const Display = resolveDisplay(f);
-                      return (
-                        <td key={f.id} className="px-4 py-2 text-muted-foreground">
-                          <Display
-                            field={f}
-                            value={row.data?.[f.name]}
-                            row={row.data as Record<string, unknown> | undefined}
-                          />
-                        </td>
-                      );
-                    })}
-                    <td className="px-4 py-2 text-xs text-muted-foreground">
-                      {new Date(row.updatedAt).toLocaleString()}
-                    </td>
+                    {columns.map((key) => (
+                      <Cell
+                        key={key}
+                        column={key}
+                        row={row}
+                        field={isSystemColumn(key) ? undefined : fieldByName.get(columnFieldName(key))}
+                        collection={collection}
+                      />
+                    ))}
                   </tr>
                 ))}
               </tbody>
@@ -729,46 +771,125 @@ export function ItemsListPage() {
   );
 }
 
-function SortableTh({
+/**
+ * A column header: drag the grip to move the column (pointer only; keyboard
+ * users move columns in the column picker), click the label to sort (#1256
+ * TB02/TB04). `sort: null` renders a header without a sort control.
+ */
+function ColumnTh({
+  id,
   label,
-  field,
+  dragLabel,
   sort,
-  onClick,
+  onSort,
 }: {
+  id: string;
   label: string;
-  field: string;
-  sort: SortState;
-  onClick: (field: string) => void;
+  dragLabel: string;
+  sort: SortState | null;
+  onSort: (field: string) => void;
 }) {
-  const active = sort.field === field;
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+  const active = sort?.field === id;
   return (
-    <th scope="col" aria-sort={ariaSort(sort, field)} className="px-4 py-2 font-medium">
-      <button
-        type="button"
-        onClick={() => onClick(field)}
-        className={cn(
-          'group inline-flex items-center gap-1 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-          active && 'text-foreground',
-        )}
-      >
-        {label}
-        {active ? (
-          sort.dir === 'asc' ? (
-            <ArrowUp aria-hidden className="h-3 w-3" data-sort-icon="asc" />
-          ) : (
-            <ArrowDown aria-hidden className="h-3 w-3" data-sort-icon="desc" />
-          )
+    <th
+      ref={setNodeRef}
+      scope="col"
+      aria-sort={sort ? ariaSort(sort, id) : undefined}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={cn('group/col relative px-4 py-2 font-medium', isDragging && 'z-10 bg-muted')}
+      data-column={id}
+    >
+      <span className="inline-flex items-center gap-0.5">
+        <span
+          {...attributes}
+          {...listeners}
+          role={undefined}
+          tabIndex={-1}
+          aria-hidden
+          title={dragLabel}
+          className="-ms-3 cursor-grab text-muted-foreground opacity-0 transition-opacity group-hover/col:opacity-60"
+        >
+          <GripVertical className="h-3 w-3" />
+        </span>
+        {sort ? (
+          <button
+            type="button"
+            onClick={() => onSort(id)}
+            className={cn(
+              'group inline-flex items-center gap-1 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              active && 'text-foreground',
+            )}
+          >
+            {label}
+            {active ? (
+              sort.dir === 'asc' ? (
+                <ArrowUp aria-hidden className="h-3 w-3" data-sort-icon="asc" />
+              ) : (
+                <ArrowDown aria-hidden className="h-3 w-3" data-sort-icon="desc" />
+              )
+            ) : (
+              // Neutral hint that the column sorts: shown on hover and keyboard focus.
+              <ArrowUpDown
+                aria-hidden
+                data-sort-icon="idle"
+                className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-60 group-focus-visible:opacity-60"
+              />
+            )}
+          </button>
         ) : (
-          // Neutral hint that the column sorts: shown on hover and keyboard focus.
-          <ArrowUpDown
-            aria-hidden
-            data-sort-icon="idle"
-            className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-60 group-focus-visible:opacity-60"
-          />
+          label
         )}
-      </button>
+      </span>
     </th>
   );
+}
+
+interface ListRow {
+  id: string;
+  status: string;
+  createdAt?: string;
+  updatedAt: string;
+  data?: Record<string, unknown> | null;
+}
+
+function Cell({
+  column,
+  row,
+  field,
+  collection,
+}: {
+  column: string;
+  row: ListRow;
+  field: FieldResource | undefined;
+  collection: string;
+}): ReactNode {
+  switch (column) {
+    case 'id':
+      return (
+        <td className="px-4 py-2 font-mono text-xs">
+          <Link to="/content/$collection/$id" params={{ collection, id: row.id }} className="text-primary hover:underline">
+            {row.id.slice(0, 8)}…
+          </Link>
+        </td>
+      );
+    case 'status':
+      return <td className="px-4 py-2"><StatusBadge status={row.status} /></td>;
+    case 'created_at':
+    case 'updated_at': {
+      const at = column === 'created_at' ? row.createdAt : row.updatedAt;
+      return <td className="px-4 py-2 text-xs text-muted-foreground">{at ? new Date(at).toLocaleString() : ''}</td>;
+    }
+    default: {
+      if (!field) return <td className="px-4 py-2" />;
+      const Display = resolveDisplay(field);
+      return (
+        <td className="px-4 py-2 text-muted-foreground">
+          <Display field={field} value={row.data?.[field.name]} row={row.data ?? undefined} />
+        </td>
+      );
+    }
+  }
 }
 
 function StatusBadge({ status }: { status: string }) {
