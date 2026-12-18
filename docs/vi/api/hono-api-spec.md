@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 94
-lastUpdated: 2026-12-18T21:53:17.407Z
+version: 95
+lastUpdated: 2026-12-18T22:26:37.049Z
 sourceLang: en
 translatedFrom: en
-sourceHash: abe7fa0aba72e2c0
+sourceHash: 6cb02555a06e5715
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-18T21:53:17.407Z
-codeVerifiedHash: abe7fa0aba72e2c0
-codeVerifiedClaims: 930
+codeVerified: 2026-12-18T22:26:37.049Z
+codeVerifiedHash: 6cb02555a06e5715
+codeVerifiedClaims: 932
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -2036,6 +2036,7 @@ Kết nối theo từng site tới các kho lưu trữ mã nguồn: theo dõi pu
 | `POST` | `/api/v1/integrations/git/:id/gitops/schema/plan` | Dry run: diff + rủi ro của `lumibase/schema.json` so với site (không ghi) |
 | `GET` | `/api/v1/integrations/git/:id/gitops/approvals` | Các approval schema GitOps đang chờ (`?status=all` để xem lịch sử) |
 | `POST` | `/api/v1/integrations/git/:id/gitops/approvals/:approvalId/decide` | Approve/reject một lần apply schema; `{ decision, reason?, confirmDestructive? }` — chỉ người đã đăng nhập |
+| `POST` | `/api/v1/integrations/git/:id/gitops/export` | Ghi ngược schema + intent + role/policy thành PR trên `lumibase/sync-<timestamp>`; `{ base?, draft? }` → `opened` / `updated` / `no_changes` |
 | `GET` | `/api/v1/integrations/git/:id/provenance` | Nguồn gốc `?collection=&itemId=` — commit/PR nào đã thay đổi một mục |
 
 Public (không có phiên làm việc; xác minh chữ ký hoặc trạng thái dùng một lần):
