@@ -106,6 +106,46 @@
       "setting": "Manual order",
       "settingHelp": "Editors can drag items into an order of their own. Lists and the delivery API then use that order unless another sort is chosen.",
       "settingFailed": "Saving failed."
+    },
+    "filters": {
+      "button": "Filters",
+      "field": "Field",
+      "operator": "Operator",
+      "value": "Value",
+      "choose": "Choose…",
+      "true": "Yes",
+      "false": "No",
+      "listPlaceholder": "values, separated by commas",
+      "remove": "Remove filter",
+      "add": "Add filter",
+      "noFields": "No field of this collection can be filtered by you.",
+      "ops": {
+        "_eq": "equals",
+        "_neq": "not equals",
+        "_contains": "contains",
+        "_starts_with": "starts with",
+        "_ends_with": "ends with",
+        "_in": "is one of",
+        "_nin": "is none of",
+        "_gt": ">",
+        "_gte": "≥",
+        "_lt": "<",
+        "_lte": "≤",
+        "_null": "is empty",
+        "_nnull": "is not empty",
+        "date_eq": "on",
+        "date_gt": "after",
+        "date_gte": "on or after",
+        "date_lt": "before",
+        "date_lte": "on or before",
+        "date_null": "is empty",
+        "date_nnull": "is not empty"
+      },
+      "search": "Search",
+      "searchPlaceholder": "Search {{collection}}…",
+      "clearSearch": "Clear search",
+      "searchHint": "Looks in the text fields you can read and the id. Combined with the filters below.",
+      "noSearchFields": "Searches the id only: this collection has no text field you can read."
     }
   }
 }

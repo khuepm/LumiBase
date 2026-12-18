@@ -106,6 +106,46 @@
       "setting": "Thứ tự thủ công",
       "settingHelp": "Biên tập viên có thể kéo các mục theo thứ tự riêng. Danh sách và API phân phối sẽ dùng thứ tự đó trừ khi chọn cách sắp xếp khác.",
       "settingFailed": "Lưu thất bại."
+    },
+    "filters": {
+      "button": "Bộ lọc",
+      "field": "Trường",
+      "operator": "Toán tử",
+      "value": "Giá trị",
+      "choose": "Chọn…",
+      "true": "Có",
+      "false": "Không",
+      "listPlaceholder": "các giá trị, cách nhau bằng dấu phẩy",
+      "remove": "Xóa bộ lọc",
+      "add": "Thêm bộ lọc",
+      "noFields": "Bạn không lọc được theo trường nào của collection này.",
+      "ops": {
+        "_eq": "bằng",
+        "_neq": "khác",
+        "_contains": "chứa",
+        "_starts_with": "bắt đầu bằng",
+        "_ends_with": "kết thúc bằng",
+        "_in": "là một trong",
+        "_nin": "không là",
+        "_gt": ">",
+        "_gte": "≥",
+        "_lt": "<",
+        "_lte": "≤",
+        "_null": "trống",
+        "_nnull": "không trống",
+        "date_eq": "vào ngày",
+        "date_gt": "sau",
+        "date_gte": "từ",
+        "date_lt": "trước",
+        "date_lte": "đến",
+        "date_null": "trống",
+        "date_nnull": "không trống"
+      },
+      "search": "Tìm kiếm",
+      "searchPlaceholder": "Tìm trong {{collection}}…",
+      "clearSearch": "Xóa tìm kiếm",
+      "searchHint": "Tìm trong các trường văn bản bạn được đọc và id. Kết hợp với các bộ lọc bên dưới.",
+      "noSearchFields": "Chỉ tìm theo id: collection này không có trường văn bản nào bạn được đọc."
     }
   }
 }
