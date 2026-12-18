@@ -23,6 +23,7 @@ import {
 } from '@lumibase/runtime';
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { isIP } from 'node:net';
+import { resolveRoleAncestry, type RoleNode } from './role-inheritance';
 import {
   applyFieldMask,
   compileWhere,
@@ -79,8 +80,12 @@ export interface CompiledPermission {
   presets: Record<string, unknown>;
   /** Per-action validation overrides. */
   validation: Record<string, unknown>;
-  /** Policies that contributed to this compiled permission. */
-  sources: Array<{ policyId: string; policyName: string }>;
+  /**
+   * Policies that contributed to this compiled permission. `inheritedFrom`
+   * names the ancestor role(s) a policy came through when the principal does
+   * not hold it directly (role inheritance, ADR-357).
+   */
+  sources: Array<{ policyId: string; policyName: string; inheritedFrom?: string[] }>;
 }
 
 export interface PermissionBundle {
@@ -94,8 +99,17 @@ export interface PermissionBundle {
   byKey: Record<string, CompiledPermission>;
   /** Roles assigned to the active principal for this site. */
   roles: Array<{ id: string; name: string; adminAccess: boolean; appAccess: boolean }>;
-  /** Active policy ids after IP/time guard filtering. */
-  policies: Array<{ id: string; name: string; key: string | null }>;
+  /**
+   * Ancestors of those roles reached through `roles.parentId` (ADR-357). They
+   * contribute permission rows only: never `adminAccess` / `appAccess`. Absent
+   * when the principal inherits nothing.
+   */
+  inheritedRoles?: Array<{ id: string; name: string; depth: number; via: string }>;
+  /**
+   * Active policy ids after IP/time guard filtering. `inheritedFrom` is set on
+   * a policy the principal holds only through an ancestor role.
+   */
+  policies: Array<{ id: string; name: string; key: string | null; inheritedFrom?: string[] }>;
 }
 
 export interface PermissionServiceDeps {
@@ -361,6 +375,7 @@ export class PermissionService {
             name: roles.name,
             adminAccess: roles.adminAccess,
             appAccess: roles.appAccess,
+            parentId: roles.parentId,
           })
           .from(userSites)
           .innerJoin(roles, eq(roles.id, userSites.roleId))
@@ -379,6 +394,7 @@ export class PermissionService {
             name: roles.name,
             adminAccess: roles.adminAccess,
             appAccess: roles.appAccess,
+            parentId: roles.parentId,
           })
           .from(userRoles)
           .innerJoin(roles, eq(roles.id, userRoles.roleId))
@@ -397,6 +413,7 @@ export class PermissionService {
             name: roles.name,
             adminAccess: roles.adminAccess,
             appAccess: roles.appAccess,
+            parentId: roles.parentId,
           })
           .from(apiKeyRoles)
           .innerJoin(roles, eq(roles.id, apiKeyRoles.roleId))
@@ -415,20 +432,40 @@ export class PermissionService {
             name: roles.name,
             adminAccess: roles.adminAccess,
             appAccess: roles.appAccess,
+            parentId: roles.parentId,
           })
           .from(roles)
           .where(and(scopeSite(roles.siteId, ctx.siteId), eq(roles.id, ctx.roleId)))
       : [];
 
-    const roleRows = uniqueRoles([...primaryRoleRows, ...secondaryRoleRows, ...apiKeyRoleRows, ...directRoleRows]);
+    const roleRowsWithParent = uniqueRoles([...primaryRoleRows, ...secondaryRoleRows, ...apiKeyRoleRows, ...directRoleRows]);
+    const roleRows = roleRowsWithParent.map(({ parentId: _parent, ...role }) => role);
+    const roleIds = roleRows.map((r) => r.id);
+
+    // Role inheritance (ADR-357). Only walked when a held role has a parent,
+    // so a site without a role tree pays no extra query.
+    const inheritedRoles = roleRowsWithParent.some((r) => r.parentId)
+      ? await this.resolveInheritedRoles(roleIds)
+      : [];
+    const inheritedRoleIds = inheritedRoles.map((r) => r.id);
+    const inheritedBundle = inheritedRoles.length ? { inheritedRoles } : {};
 
     // Collect policy ids from role bindings + direct user/API-key policies.
-    const roleIds = roleRows.map((r) => r.id);
     const rolePolicyRows = roleIds.length
       ? await db
           .select({ policyId: rolePolicies.policyId, priority: rolePolicies.priority })
           .from(rolePolicies)
           .where(inArray(rolePolicies.roleId, roleIds))
+      : [];
+    const inheritedPolicyRows = inheritedRoleIds.length
+      ? await db
+          .select({
+            roleId: rolePolicies.roleId,
+            policyId: rolePolicies.policyId,
+            priority: rolePolicies.priority,
+          })
+          .from(rolePolicies)
+          .where(inArray(rolePolicies.roleId, inheritedRoleIds))
       : [];
     const userPolicyRows = ctx.userId
       ? await db
@@ -453,10 +490,34 @@ export class PermissionService {
           )
       : [];
 
-    const policyOrder = [...rolePolicyRows, ...userPolicyRows, ...apiKeyPolicyRows].sort(
+    const directPolicyOrder = [...rolePolicyRows, ...userPolicyRows, ...apiKeyPolicyRows].sort(
       (a, b) => a.priority - b.priority,
     );
-    const policyIds = Array.from(new Set(policyOrder.map((p) => p.policyId)));
+    const directPolicyIds = new Set(directPolicyOrder.map((p) => p.policyId));
+
+    // A policy the principal holds only through an ancestor. It contributes
+    // permission rows and restrictions, never an elevation flag. A policy held
+    // both ways keeps its direct standing.
+    const depthOf = new Map(inheritedRoles.map((r) => [r.id, r.depth]));
+    const inheritedFrom = new Map<string, string[]>();
+    const inheritedOrder = inheritedPolicyRows
+      .filter((row) => !directPolicyIds.has(row.policyId))
+      // Farthest ancestor first, so a nearer role's presets win the merge and
+      // the principal's own policies win over every ancestor.
+      .sort(
+        (a, b) =>
+          (depthOf.get(b.roleId) ?? 0) - (depthOf.get(a.roleId) ?? 0) || a.priority - b.priority,
+      );
+    for (const row of inheritedOrder) {
+      const via = inheritedFrom.get(row.policyId) ?? [];
+      if (!via.includes(row.roleId)) via.push(row.roleId);
+      inheritedFrom.set(row.policyId, via);
+    }
+
+    const policyIds = Array.from(
+      new Set([...inheritedOrder.map((p) => p.policyId), ...directPolicyOrder.map((p) => p.policyId)]),
+    );
+    const policyRank = new Map(policyIds.map((id, index) => [id, index]));
 
     if (!policyIds.length) {
       ctx.roles = roleRows.map((r) => r.id);
@@ -467,6 +528,7 @@ export class PermissionService {
         tfaRequired: false,
         byKey: {},
         roles: roleRows,
+        ...inheritedBundle,
         policies: [],
       };
     }
@@ -476,46 +538,68 @@ export class PermissionService {
       .select()
       .from(policies)
       .where(and(scopeSite(policies.siteId, ctx.siteId), inArray(policies.id, policyIds)));
-    const activePolicies = policyMeta.filter((p) => isPolicyActive(p, ctx));
+    const activePolicies = policyMeta
+      .filter((p) => isPolicyActive(p, ctx))
+      .sort((a, b) => (policyRank.get(a.id) ?? 0) - (policyRank.get(b.id) ?? 0));
     // Any guarded candidate makes the result depend on ip/now, including one
     // that is inactive for this request.
     const bound = policyMeta.some(isPolicyContextBound) ? { contextBound: true as const } : {};
     const allowedPolicyIds = activePolicies.map((p) => p.id);
     const activePolicyNames = new Map(activePolicies.map((p) => [p.id, p.name]));
-    const activePolicyBundle = activePolicies.map((p) => ({ id: p.id, name: p.name, key: p.key }));
+    const activePolicyBundle = activePolicies.map((p) => {
+      const via = inheritedFrom.get(p.id);
+      return { id: p.id, name: p.name, key: p.key, ...(via ? { inheritedFrom: via } : {}) };
+    });
     ctx.roles = roleRows.map((r) => r.id);
     ctx.policies = allowedPolicyIds;
 
+    // Elevation flags come from what the principal holds DIRECTLY. An ancestor
+    // role's column and an inherited policy's flag are both ignored: inherited
+    // admin is the escalation shape ADR-357 rules out.
+    const directActive = activePolicies.filter((p) => !inheritedFrom.has(p.id));
     const admin =
       roleRows.some((r) => r.adminAccess) ||
-      activePolicies.some((p) => p.adminAccess);
+      directActive.some((p) => p.adminAccess);
     const appAccess =
       roleRows.some((r) => r.appAccess) ||
-      activePolicies.some((p) => p.appAccess);
+      directActive.some((p) => p.appAccess);
+    // A restriction, so it applies from every active policy, inherited or not.
     const tfaRequired = activePolicies.some((p) => p.enforceTfa);
 
     if (admin) {
-      return { admin: true, appAccess, tfaRequired, byKey: {}, roles: roleRows, policies: activePolicyBundle, ...bound };
+      return { admin: true, appAccess, tfaRequired, byKey: {}, roles: roleRows, ...inheritedBundle, policies: activePolicyBundle, ...bound };
     }
 
     if (!allowedPolicyIds.length) {
-      return { admin: false, appAccess, tfaRequired, byKey: {}, roles: roleRows, policies: [], ...bound };
+      return { admin: false, appAccess, tfaRequired, byKey: {}, roles: roleRows, ...inheritedBundle, policies: [], ...bound };
     }
 
-    const permRows = await db
-      .select()
-      .from(permissionsTable)
-      .where(
-        and(
-          scopeSite(permissionsTable.siteId, ctx.siteId),
-          inArray(permissionsTable.policyId, allowedPolicyIds),
-        ),
-      );
+    const permRows = (
+      await db
+        .select()
+        .from(permissionsTable)
+        .where(
+          and(
+            scopeSite(permissionsTable.siteId, ctx.siteId),
+            inArray(permissionsTable.policyId, allowedPolicyIds),
+          ),
+        )
+    )
+      // Merge in policy order (ancestors first, then by priority) so "later
+      // policies override earlier ones" holds for presets and validation.
+      .map((row, index) => ({ row, index }))
+      .sort(
+        (a, b) =>
+          (policyRank.get(a.row.policyId) ?? 0) - (policyRank.get(b.row.policyId) ?? 0) ||
+          a.index - b.index,
+      )
+      .map(({ row }) => row);
 
     // Group by (collection, action) and OR-merge rules + union fields/presets.
     const byKey: Record<string, CompiledPermission> = {};
     for (const row of permRows) {
       const key = `${row.collection}::${row.action}`;
+      const via = inheritedFrom.get(row.policyId);
       const incoming: CompiledPermission = {
         collection: row.collection,
         action: row.action as PermissionAction,
@@ -526,13 +610,54 @@ export class PermissionService {
         sources: [{
           policyId: row.policyId,
           policyName: activePolicyNames.get(row.policyId) ?? row.policyId,
+          ...(via ? { inheritedFrom: via } : {}),
         }],
       };
       const existing = byKey[key];
       byKey[key] = existing ? mergePermission(existing, incoming) : incoming;
     }
 
-    return { admin: false, appAccess, tfaRequired, byKey, roles: roleRows, policies: activePolicyBundle, ...bound };
+    return { admin: false, appAccess, tfaRequired, byKey, roles: roleRows, ...inheritedBundle, policies: activePolicyBundle, ...bound };
+  }
+
+  /**
+   * Ancestors of the held roles, through `roles.parentId`.
+   *
+   * Loads the site's role graph once and walks it in memory (bounded, no query
+   * loop). Scoped to the site, so a `parent_id` naming another site's role is
+   * never followed. A refused chain (cycle, too deep, public role) inherits
+   * nothing and is logged: silently granting part of a malformed tree would be
+   * the unsafe reading.
+   */
+  private async resolveInheritedRoles(
+    roleIds: string[],
+  ): Promise<NonNullable<PermissionBundle['inheritedRoles']>> {
+    const { db, ctx } = this.deps;
+    const rows = await db
+      .select({
+        id: roles.id,
+        name: roles.name,
+        parentId: roles.parentId,
+        systemKey: roles.systemKey,
+      })
+      .from(roles)
+      .where(scopeSite(roles.siteId, ctx.siteId));
+    const nodes = new Map<string, RoleNode>(
+      rows.map((r) => [r.id, { id: r.id, parentId: r.parentId ?? null, systemKey: r.systemKey }]),
+    );
+    const names = new Map(rows.map((r) => [r.id, r.name]));
+    const ancestry = resolveRoleAncestry(roleIds, nodes);
+    for (const broken of ancestry.broken) {
+      console.warn(
+        `[permission-service] role ${broken.roleId} in site ${ctx.siteId} inherits nothing: ${broken.reason}`,
+      );
+    }
+    return ancestry.inherited.map((r) => ({
+      id: r.id,
+      name: names.get(r.id) ?? r.id,
+      depth: r.depth,
+      via: r.via,
+    }));
   }
 
   private async hydrateMagicContext(bundle: PermissionBundle): Promise<void> {
