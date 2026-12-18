@@ -296,7 +296,7 @@ export function realtimeRetryDelay(times: number, baseMs = 200, maxMs = 10_000):
   return Math.round(exp / 2 + Math.random() * (exp / 2));
 }
 
-export interface RealtimeTransportEnvOptions {
+export interface RedisRealtimeTransportEnvOptions {
   logger?: Pick<Console, 'warn' | 'info'>;
   /**
    * Override client construction (tests). `lazy` is `true` for the subscriber,
@@ -305,38 +305,12 @@ export interface RealtimeTransportEnvOptions {
   createClient?: (url: string, lazy: boolean) => RealtimePubSubClient;
 }
 
-/**
- * Choose the realtime transport from the environment:
- *
- * - `LUMIBASE_REALTIME_TRANSPORT=memory` → in-process only (one replica).
- * - `LUMIBASE_REALTIME_TRANSPORT=redis` → Redis; warns loudly when `REDIS_URL`
- *   is missing and falls back to in-process.
- * - unset / `auto` → Redis when `REDIS_URL` is set, otherwise in-process.
- *
- * Returns `null` when the hub should stay in-process.
- */
-export function createRealtimeTransportFromEnv(
+/** Build the Redis transport for `url` (see `createRealtimeTransportFromEnv`). */
+export function createRedisRealtimeTransport(
+  url: string,
   env: Record<string, string | undefined>,
-  options: RealtimeTransportEnvOptions = {},
-): RedisRealtimeTransport | null {
-  const logger = options.logger ?? console;
-  const mode = (env.LUMIBASE_REALTIME_TRANSPORT || 'auto').toLowerCase();
-  const url = env.REDIS_URL;
-  if (mode === 'memory') {
-    logger.info('[realtime] transport=memory — realtime fan-out is in-process (single replica only)');
-    return null;
-  }
-  if (mode !== 'auto' && mode !== 'redis') {
-    logger.warn(`[realtime] Invalid LUMIBASE_REALTIME_TRANSPORT="${mode}" — expected auto|redis|memory; using auto`);
-  }
-  if (!url) {
-    const msg =
-      '[realtime] REDIS_URL unset — realtime fan-out is in-process; with more than one replica, ' +
-      'clients connected to another replica will miss events';
-    if (mode === 'redis') logger.warn(msg);
-    else logger.info(msg);
-    return null;
-  }
+  options: RedisRealtimeTransportEnvOptions = {},
+): RedisRealtimeTransport {
   const make =
     options.createClient ??
     ((u: string, lazy: boolean) =>
@@ -352,6 +326,6 @@ export function createRealtimeTransportFromEnv(
     // Opened on the first site subscription (see `subscribeSite`).
     subscriber: make(url, true),
     channelPrefix: env.LUMIBASE_REALTIME_CHANNEL_PREFIX || DEFAULT_REALTIME_CHANNEL_PREFIX,
-    logger,
+    logger: options.logger ?? console,
   });
 }

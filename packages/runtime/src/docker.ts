@@ -16,6 +16,8 @@ export {
   InProcessRealtimeHub,
   getSharedRealtimeHub,
   RedisRealtimeTransport,
+  PostgresRealtimeTransport,
+  PG_NOTIFY_MAX_INLINE_BYTES,
   createRealtimeTransportFromEnv,
   NoOpEdgeCacheProvider,
   RedisCacheProvider,
@@ -33,6 +35,8 @@ export type {
   RealtimeTransport,
   RealtimeTransportSink,
   RealtimePubSubClient,
+  RealtimeTransportEnvOptions,
+  PostgresRealtimeTransportOptions,
   PeerMessageHandler,
   SiteReadyInfo,
 } from './adapters/docker';

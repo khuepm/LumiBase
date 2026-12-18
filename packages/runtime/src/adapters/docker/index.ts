@@ -29,12 +29,21 @@ export type {
 } from './realtime';
 export {
   RedisRealtimeTransport,
-  createRealtimeTransportFromEnv,
+  createRedisRealtimeTransport,
   realtimeRetryDelay,
   DEFAULT_REALTIME_CHANNEL_PREFIX,
   DEFAULT_REALTIME_MAX_MESSAGE_BYTES,
 } from './realtime-redis';
 export type { RealtimePubSubClient, RedisRealtimeTransportOptions } from './realtime-redis';
+export {
+  PostgresRealtimeTransport,
+  pgRealtimeRetryDelay,
+  PG_NOTIFY_MAX_INLINE_BYTES,
+  PG_RELAY_TTL_SECONDS,
+} from './realtime-postgres';
+export type { PostgresRealtimeTransportOptions } from './realtime-postgres';
+export { createRealtimeTransportFromEnv, realtimeDatabaseUrl } from './realtime-transport';
+export type { RealtimeTransportEnvOptions } from './realtime-transport';
 export { RedisCacheProvider } from './cache';
 export { RedisMembershipFilter } from './membership-filter';
 export { NoOpEdgeCacheProvider } from './edge-cache';

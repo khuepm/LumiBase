@@ -13,11 +13,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { InProcessRealtimeHub, DockerRealtimeProvider } from '../adapters/docker/realtime';
 import {
   RedisRealtimeTransport,
-  createRealtimeTransportFromEnv,
   realtimeRetryDelay,
   DEFAULT_REALTIME_CHANNEL_PREFIX,
   type RealtimePubSubClient,
 } from '../adapters/docker/realtime-redis';
+import { createRealtimeTransportFromEnv } from '../adapters/docker/realtime-transport';
 import { MemoryPubSubBroker } from '../testing/realtime-memory-broker';
 import type { RealtimeEventLike } from '../interfaces/realtime';
 
@@ -446,7 +446,7 @@ describe('in-process fallback', () => {
 
     expect(createRealtimeTransportFromEnv({}, { logger, createClient })).toBeNull();
     expect(createRealtimeTransportFromEnv({ LUMIBASE_REALTIME_TRANSPORT: 'redis' }, { logger, createClient })).toBeNull();
-    expect(logs.some((l) => l.startsWith('warn:') && l.includes('REDIS_URL unset'))).toBe(true);
+    expect(logs.some((l) => l.startsWith('warn:') && l.includes('REDIS_URL is unset'))).toBe(true);
     expect(
       createRealtimeTransportFromEnv({ REDIS_URL: 'redis://x', LUMIBASE_REALTIME_TRANSPORT: 'memory' }, { logger, createClient }),
     ).toBeNull();

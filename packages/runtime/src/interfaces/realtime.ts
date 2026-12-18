@@ -50,9 +50,12 @@ export interface RealtimeEventLike {
  * Cloudflare `SiteRoom` is already the single fan-out point and reports none.
  */
 export interface RealtimeTransportStatus {
-  /** `in-process`: this process only. `redis`: fan-out across replicas. */
-  transport: 'in-process' | 'redis';
-  /** `local` for in-process; otherwise the Redis connection state. */
+  /**
+   * `in-process`: this process only. `redis` / `postgres`: fan-out across
+   * replicas over Redis pub/sub or Postgres `LISTEN/NOTIFY`.
+   */
+  transport: 'in-process' | 'redis' | 'postgres';
+  /** `local` for in-process; otherwise the state of the transport's link. */
   state: 'local' | 'connecting' | 'connected' | 'disconnected';
   /** This hub's node identity (used for skip-echo). */
   nodeId: string;
