@@ -9,8 +9,21 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
+_No unreleased changes yet._
+
+## [2.5.1] - 2026-12-19
+
+### Version
+- `v2.5.1`
+
+### Date
+- `2026-12-19`
+
+### Highlights
+- Security release. Upgrade from any earlier version; there is no migration.
+
 ### Security
-- **Social sign-in no longer reaches the Studio without the account's second factor (Critical; affects 2.1.0–2.5.0).**
+- **Social sign-in no longer reaches the Studio without the account's second factor ([GHSA-xmq9-28v6-283v](https://github.com/khuepm/lumibase/security/advisories/GHSA-xmq9-28v6-283v), Critical; affects 2.1.0–2.5.0).**
   A social sign-in opens a `frontend` session, but `/auth/refresh` resolved the realm again on every renewal and
   renewed it as `studio` for an account with Studio access. Whoever held a Google, Apple or GitHub account linked to a
   staff account got into the Studio without its TOTP or passkey, on every site without `enforceTfa`, and the session
@@ -18,6 +31,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   it: a `frontend` family of an account that has Studio access on the site is revoked with `401 SIGN_IN_REQUIRED`, and
   `/auth/social/exchange` refuses a staff account of the site with `403 SOCIAL_SIGN_IN_NOT_ALLOWED` (sign in at
   `/auth/login`). A member promoted into the Studio since signing in now signs in again once.
+
+### Upgrade notes
+- A member who was given Studio access after signing in with a social account, an emailed code, a magic link or a site passkey is signed out at the next token renewal and signs in again at `/auth/login`.
+- Clients that call `POST /auth/social/exchange` for a staff account now get `403 SOCIAL_SIGN_IN_NOT_ALLOWED`; staff sign in through the Studio.
+
+### Migrations
+- None
 
 ## [2.5.0] - 2026-12-13
 
