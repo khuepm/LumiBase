@@ -232,9 +232,14 @@ function CaptionEditor({ file, tracks, onChanged }: { file: FileResource; tracks
           <select
             aria-label="Track language"
             className="mt-1 w-full rounded-md border px-2 py-1"
-            value={draft.locale || locales[0]}
+            value={draft.locale || locales[0] || ''}
             onChange={(e) => setDraft((d) => ({ ...d, locale: e.target.value }))}
           >
+            {locales.length === 0 && (
+              <option value="" disabled>
+                No languages
+              </option>
+            )}
             {locales.map((l) => (
               <option key={l} value={l}>
                 {l}
@@ -273,7 +278,7 @@ function CaptionEditor({ file, tracks, onChanged }: { file: FileResource; tracks
       </div>
       <button
         type="button"
-        disabled={!openPicker || add.isPending}
+        disabled={!openPicker || add.isPending || locales.length === 0}
         onClick={() => void chooseFile()}
         className="inline-flex items-center gap-1 rounded-md border px-3 py-1.5 hover:bg-muted"
       >

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { registryOf } from '@/test/language-registry';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -12,7 +13,7 @@ vi.mock('@/lib/api', () => ({
   getApiClient: () => ({
     preview: { mintToken },
     schema: { getCollection },
-    settings: { get: getSetting },
+    languages: { get: getSetting },
   }),
 }));
 
@@ -39,7 +40,7 @@ function renderPreview() {
 
 describe('ReleasePreview', () => {
   it('mints one release token (with the chosen locale) and links every member that has a Preview URL', async () => {
-    getSetting.mockResolvedValue({ data: { supported: ['en', 'vi'] } });
+    getSetting.mockResolvedValue({ data: registryOf(['en', 'vi']) });
     getCollection.mockImplementation(async (name: string) => ({
       data: {
         name,

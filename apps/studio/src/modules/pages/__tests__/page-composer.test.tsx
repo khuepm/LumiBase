@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { registryOf } from '@/test/language-registry';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -16,7 +17,7 @@ vi.mock('@/lib/api', () => ({
     rawRequest,
     schema: { listFields, listCollections },
     preview: { getSettings },
-    settings: { get: getSetting },
+    languages: { get: getSetting },
   }),
 }));
 vi.mock('@tanstack/react-router', () => ({
@@ -42,7 +43,7 @@ function field(name: string, extra: Record<string, unknown> = {}) {
 }
 
 function setup(layoutConfig: unknown, opts: { saveError?: unknown } = {}) {
-  getSetting.mockResolvedValue({ data: { supported: ['en', 'vi'] } });
+  getSetting.mockResolvedValue({ data: registryOf(['en', 'vi']) });
   listCollections.mockResolvedValue({ data: [{ name: 'posts' }, { name: 'lumibase_users' }] });
   listFields.mockImplementation(async (name: string) => ({
     data: name === 'hero' ? [field('title', { required: true }), field('secret', { encrypted: true })] : [field('label')],

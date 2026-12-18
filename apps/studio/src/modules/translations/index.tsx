@@ -6,6 +6,7 @@ import type { TranslationResource } from '@lumibase/sdk';
 import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { initI18n } from '@/lib/i18n';
+import { useSiteLanguages } from '@/modules/content/use-site-locales';
 
 /**
  * Translations Module
@@ -17,26 +18,16 @@ export function TranslationsPage() {
   const qc = useQueryClient();
 
   const [activeTab, setActiveTab] = useState<'ui' | 'field' | 'content'>('ui');
-  const [lang, setLang] = useState('vi'); // Default to vi for editing
-  
-  // Settings for locales
-  const settingsQuery = useQuery({
-    queryKey: ['settings', 'locales'],
-    queryFn: async () => {
-      try {
-        const res = await client.settings.get('locales');
-        return res.data;
-      } catch {
-        return null; // Might not exist yet
-      }
-    },
-  });
-
-  const supportedLangs = (settingsQuery.data?.value?.supported as string[]) ?? ['en', 'vi'];
+  const { locales: supportedLangs, defaultLanguage, isLoaded: languagesLoaded } = useSiteLanguages();
+  // No language is assumed: the list opens on the site's default language once
+  // the registry is read, and the editor's own pick wins after that.
+  const [pickedLang, setLang] = useState<string | null>(null);
+  const lang = pickedLang ?? defaultLanguage ?? '';
 
   const translationsQuery = useQuery({
     queryKey: ['translations', activeTab, lang],
     queryFn: async () => (await client.translations.list({ namespace: activeTab, language: lang })).data,
+    enabled: lang !== '',
   });
 
   const translations = translationsQuery.data ?? [];
@@ -62,6 +53,11 @@ export function TranslationsPage() {
             onChange={(e) => setLang(e.target.value)}
             className="rounded-md border bg-background px-3 py-1.5 text-sm outline-none"
           >
+            {supportedLangs.length === 0 && (
+              <option value="" disabled>
+                {languagesLoaded ? 'No languages' : 'Loading…'}
+              </option>
+            )}
             {supportedLangs.map((l) => (
               <option key={l} value={l}>{l.toUpperCase()}</option>
             ))}

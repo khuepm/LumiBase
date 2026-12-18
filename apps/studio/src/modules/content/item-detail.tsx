@@ -136,7 +136,7 @@ function ItemEditor({
   const [mergeNote, setMergeNote] = useState<MergeResult | null>(null);
   // Translation mode (translation-memory-ui): the site's default is the source
   // locale; the user picks a target to translate into.
-  const { locales, isLoaded: localesLoaded } = useSiteLocalesState();
+  const { locales, isLoaded: localesLoaded, defaultLanguage } = useSiteLocalesState();
   const [targetLocale, setTargetLocale] = useState<string | null>(null);
   // Translatable fields the user set by hand (or applied a human TM match) in
   // this session — learned into TM on save when `translations.learnTm` is on.
@@ -299,7 +299,7 @@ function ItemEditor({
   // Source locale = site default (first supported); target defaults to the
   // first other locale. Both derive from the same `locales` setting the
   // translatable-text interface uses, so lists never diverge.
-  const sourceLocale = locales[0] ?? 'en';
+  const sourceLocale = defaultLanguage ?? locales[0] ?? 'en';
   // Draft-review pilot (Jev J09): the panel shows only in assisted mode; the
   // session from opening this editor to the first save is timed in baseline
   // and assisted mode alike.
