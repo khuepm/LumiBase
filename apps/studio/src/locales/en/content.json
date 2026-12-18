@@ -67,5 +67,33 @@
       "applied": "Applied to {{field}}. Save the draft to keep it.",
       "earlier": "Earlier feedback was already recorded ({{verdict}}), so nothing was changed."
     }
+  },
+  "dataTable": {
+    "columns": {
+      "button": "Columns",
+      "title": "Columns",
+      "shown": "Shown",
+      "add": "Add a column",
+      "moveUp": "Move {{label}} up",
+      "moveDown": "Move {{label}} down",
+      "hide": "Hide {{label}}",
+      "show": "Show {{label}}",
+      "drag": "Drag to reorder {{label}}",
+      "pinned": "Always shown: it links to the item.",
+      "reset": "Reset to default columns",
+      "allShown": "Every field you can read is already shown.",
+      "noFields": "This collection has no fields you can read yet.",
+      "addFields": "Add fields in Data model",
+      "askAdmin": "Ask an administrator to add fields or grant you read access.",
+      "system": {
+        "id": "id",
+        "status": "status",
+        "publication": "publication",
+        "created_at": "created",
+        "updated_at": "updated"
+      },
+      "groupSystem": "System",
+      "groupFields": "Fields"
+    }
   }
 }

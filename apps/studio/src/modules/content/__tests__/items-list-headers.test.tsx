@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { ReactNode } from 'react';
 
 const granted = new Set<string>();
-const state = vi.hoisted(() => ({ fields: [] as unknown[] }));
+const state = vi.hoisted(() => ({ fields: [] as unknown[], unreadable: new Set<string>(), admin: false }));
 const list = vi.fn();
 const children = vi.fn();
 const getCollection = vi.fn();
@@ -34,9 +34,9 @@ vi.mock('@/lib/api', () => ({
 vi.mock('@/lib/use-permissions', () => ({
   usePermissions: () => ({
     isLoading: false,
-    isAdmin: false,
+    isAdmin: state.admin,
     can: (_c: string, action: string) => granted.has(action),
-    fieldAllowed: () => true,
+    fieldAllowed: (_c: string, _a: string, name: string) => !state.unreadable.has(name),
   }),
 }));
 vi.mock('@/hooks/use-realtime', () => ({ useRealtimeSubscription: () => undefined }));
@@ -76,6 +76,8 @@ const headers = () => screen.getAllByRole('columnheader').map((h) => h.textConte
 
 beforeEach(() => {
   presets.effective = null;
+  state.unreadable.clear();
+  state.admin = false;
   granted.clear();
   granted.add('read');
   getCollection.mockResolvedValue({ data: { name: 'tasks', meta: {} } });
@@ -229,5 +231,115 @@ describe('items list — saved views (#1256 TB01)', () => {
     renderPage([f('f1', 'title')]);
     await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ filter: advanced })));
     expect(screen.getByTestId('opaque-filter-note')).toBeTruthy();
+  });
+});
+
+describe('items list — columns (#1256 TB04)', () => {
+  const six = () => ['a', 'b', 'c', 'd', 'e', 'g'].map((n, i) => f(`f${i}`, n));
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const openPicker = () => fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
+  const lastSaved = () =>
+    (presets.saveUserView.mock.calls.at(-1)?.[0] as { layoutOptions?: { table?: unknown } } | undefined)?.layoutOptions;
+
+  it('shows id, status, the first five visible fields and updated by default', async () => {
+    renderPage(six());
+    await waitFor(() => expect(headers().length).toBeGreaterThan(4));
+    expect(headers()).toEqual(['', 'id', 'status', 'a', 'b', 'c', 'd', 'e', 'updated']);
+  });
+
+  it('adds a column from the picker and saves it in the view', async () => {
+    renderPage(six());
+    await waitFor(() => expect(headers().length).toBeGreaterThan(4));
+    openPicker();
+    fireEvent.click(screen.getByRole('button', { name: 'Show g' }));
+    expect(headers()).toContain('g');
+    await waitFor(() => expect(presets.saveUserView).toHaveBeenCalled(), { timeout: 2500 });
+    expect(lastSaved()).toEqual({
+      table: { version: 1, columns: ['id', 'status', 'a', 'b', 'c', 'd', 'e', 'updated_at', 'g'] },
+    });
+  });
+
+  it('moves and hides columns with the keyboard-reachable buttons', async () => {
+    renderPage(six());
+    await waitFor(() => expect(headers().length).toBeGreaterThan(4));
+    openPicker();
+    fireEvent.click(screen.getByRole('button', { name: 'Move b up' }));
+    expect(headers().slice(3, 5)).toEqual(['b', 'a']);
+    fireEvent.click(screen.getByRole('button', { name: 'Hide c' }));
+    expect(headers()).not.toContain('c');
+    // The id column carries the row link: it can move but never be hidden.
+    expect(screen.queryByRole('button', { name: 'Hide id' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Move id down' })).toBeTruthy();
+  });
+
+  it('restores saved columns and their order, dropping fields that are gone or unreadable', async () => {
+    state.unreadable.add('b');
+    presets.effective = {
+      id: 'p_own',
+      sourceScope: 'user',
+      collection: 'tasks',
+      layoutQuery: {},
+      filter: {},
+      layoutOptions: { table: { version: 1, columns: ['g', 'id', 'b', 'gone', 'updated_at'] } },
+    };
+    renderPage(six());
+    await waitFor(() => expect(headers()).toEqual(['', 'g', 'id', 'updated']));
+    await pause(1000);
+    expect(presets.saveUserView).not.toHaveBeenCalled();
+    expect(presets.updateBookmark).not.toHaveBeenCalled();
+    // The unreadable field is not even offered.
+    openPicker();
+    expect(screen.queryByRole('button', { name: 'Show b' })).toBeNull();
+  });
+
+  it('resets to the default columns', async () => {
+    presets.effective = {
+      id: 'p_own',
+      sourceScope: 'user',
+      collection: 'tasks',
+      layoutQuery: {},
+      filter: {},
+      layoutOptions: { table: { version: 1, columns: ['g', 'id'] } },
+    };
+    renderPage(six());
+    await waitFor(() => expect(headers()).toEqual(['', 'g', 'id']));
+    openPicker();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset to default columns' }));
+    expect(headers()).toEqual(['', 'id', 'status', 'a', 'b', 'c', 'd', 'e', 'updated']);
+    await waitFor(() => expect(presets.updateBookmark).toHaveBeenCalled(), { timeout: 2500 });
+    expect(presets.updateBookmark.mock.calls.at(-1)![1]).toEqual(expect.objectContaining({ layoutOptions: {} }));
+  });
+
+  it('shows a designed empty state when every readable field is shown', async () => {
+    renderPage([f('f1', 'title')]);
+    await waitFor(() => expect(headers()).toContain('title'));
+    openPicker();
+    fireEvent.click(screen.getByRole('button', { name: 'Show created' }));
+    expect(screen.getByTestId('columns-empty').textContent).toContain('Every field you can read is already shown.');
+  });
+
+  it('explains how to get fields when the collection has none the user can read', async () => {
+    renderPage([]);
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    openPicker();
+    fireEvent.click(screen.getByRole('button', { name: 'Show created' }));
+    const empty = screen.getByTestId('columns-empty');
+    expect(empty.textContent).toContain('no fields you can read');
+    expect(empty.textContent).toContain('Ask an administrator');
+  });
+
+  it('links an admin to the data model from the empty state', async () => {
+    state.admin = true;
+    renderPage([]);
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    openPicker();
+    fireEvent.click(screen.getByRole('button', { name: 'Show created' }));
+    expect(screen.getByRole('link', { name: 'Add fields in Data model' })).toBeTruthy();
+  });
+
+  it('shows a field named like a system column next to it', async () => {
+    renderPage([f('f1', 'status', 'Workflow')]);
+    await waitFor(() => expect(headers()).toContain('Workflow'));
+    expect(headers()).toEqual(['', 'id', 'publication', 'Workflow', 'updated']);
   });
 });
