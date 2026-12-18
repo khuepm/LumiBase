@@ -1,11 +1,11 @@
 ---
-version: 29
-lastUpdated: 2026-12-18T22:13:50.790Z
+version: 30
+lastUpdated: 2026-12-18T22:25:54.726Z
 sourceLang: en
-codeVerified: 2026-12-18T22:13:50.790Z
-codeVerifiedHash: 3e9d85ba19146fe5
+codeVerified: 2026-12-18T22:25:54.726Z
+codeVerifiedHash: 7ced558c1278830f
 codeVerifiedClaims: 54
-contentHash: 3e9d85ba19146fe5
+contentHash: 7ced558c1278830f
 ---
 
 # Model Context Protocol (MCP) — LumiBase
@@ -26,7 +26,7 @@ LumiBase exposes **two MCP surfaces**. Governed site tools use the same site har
 Source: [`apps/cms/src/routes/mcp.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/routes/mcp.ts), [`apps/cms/src/services/mcp-service.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/services/mcp-service.ts).
 
 - **Transport:** Streamable HTTP — JSON-RPC 2.0, one request/one response on `POST`. `GET` opens the server-initiated event stream described next; a client that does not open it loses nothing but the notifications.
-- **Event stream (#347):** `GET /api/v1/mcp` (and `GET /api/v1/mcp/sites/<siteId>`) with `Accept: text/event-stream` opens the server-initiated SSE half of Streamable HTTP, behind the same auth chain and the same `contentOs.mcp` flag as `POST`. It carries three notifications:
+- **Event stream (#347, legacy revisions — 2026-07-28 clients use `subscriptions/listen` below):** `GET /api/v1/mcp` (and `GET /api/v1/mcp/sites/<siteId>`) with `Accept: text/event-stream` opens the server-initiated SSE half of Streamable HTTP, behind the same auth chain and the same `contentOs.mcp` flag as `POST`. It carries three notifications:
   - `notifications/tools/list_changed` when the site's tool registry changes — an `agentTools` override enabled, disabled or edited, an extension tool added or removed. `initialize` therefore reports `tools: { listChanged: true }` on the site plane.
   - `notifications/prompts/list_changed` (#345) when the prompt list **this caller** is offered changes — a Site Skill activated, archived, shared or unshared with `audience`, its listed name, description or `arguments` edited, an extension prompt added or removed, or the caller gaining or losing a capability a prompt requires. It follows exactly the rule `prompts/list` applies (`mcpPromptCatalog` in `apps/cms/src/services/mcp-prompts.ts`, OAuth scope narrowing included), so a prompt the caller may not see never moves it. Editing only a prompt's body is not a list change: `prompts/get` reads it fresh. `initialize` therefore reports `prompts: { listChanged: true }` on the site plane.
   - `notifications/progress` for a run that outlives its `tools/call`. Send `_meta.progressToken` with the call; when the result is `pending_approval` (or the run is otherwise still in flight), every later status transition of that run — approved and running, `succeeded`, `failed`, `cancelled` — arrives with that token, `message` set to the status and `_meta["lumibase/run"] = { runId, status, finishedAt? }`. `progress` is the milliseconds from the run's start to the transition, so it always increases; a terminal status also carries `total` equal to `progress`. Only the principal that made the call receives it. The token and that principal's key are stored on the run (`metrics.mcp` of `agentRuns`).
@@ -46,6 +46,7 @@ Source: [`apps/cms/src/routes/mcp.ts`](https://github.com/khuepm/lumibase/blob/m
 - **Methods (JSON-RPC):**
   - `initialize` — negotiates the protocol version, returns `capabilities: { tools: { listChanged: true }, prompts: { listChanged: true }, resources: { listChanged: false } }` (the organization plane has neither `prompts` nor `resources`, and its `tools.listChanged` stays `false`).
   - `server/discover` (modern only) — `supportedVersions: ["2026-07-28"]` and the same `capabilities` object as `initialize`.
+  - `subscriptions/listen` (modern only, #347) — the 2026-07-28 replacement for the `GET` stream. The response to this POST is an SSE stream (`text/event-stream`, `X-Accel-Buffering: no`): first `notifications/subscriptions/acknowledged` with the agreed subset of `params.notifications`, then `notifications/tools/list_changed` and `notifications/prompts/list_changed` — only the types the client asked for — each with `_meta["io.modelcontextprotocol/subscriptionId"]` equal to the request id. `toolsListChanged` and `promptsListChanged` are honoured; `resourcesListChanged` and `resourceSubscriptions` are left out of the acknowledgement. The changes are detected exactly as on the legacy stream (same fingerprints, `createMcpListenStream` in `apps/cms/src/services/mcp-stream.ts`); a quiet period sends `:` comments; after 5 minutes the server ends the subscription with the request's result `{ resultType: "complete", _meta: { subscriptionId } }` and the client opens a new one. There are no event ids and no `Last-Event-ID`, as the revision requires, and run progress is not sent on it (the revision delivers progress only on the stream of the request it belongs to, and a parked run outlives its `tools/call`). Same auth chain, `contentOs.mcp` gate and principal check as the `GET` stream; the organization plane answers `404` / `-32601`.
   - `ping` (legacy only).
   - `tools/list` — lists the **currently enabled** tools from `ToolRegistryService`; the inputSchema is derived from the canonical schemas in `@lumibase/contracts` (only a skill with no schema still falls back to `{ type: 'object' }`). Each tool also carries a `title` (human-readable name) and `annotations` (`readOnlyHint`, `destructiveHint`) derived from the registry (`toolAnnotations` in `apps/cms/src/services/mcp-service.ts`): read-only only when the tool is `safe` and every capability is `:read`; destructive when its `riskPolicy` is `dangerous`. These are client hints (#346), never an authorization input.
   - `tools/call` — runs through `AISecureHarness.execute(skillName, args, capabilities, contextMessage)`. The result is wrapped as `{ content, structuredContent, isError }`.

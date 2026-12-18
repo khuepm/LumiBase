@@ -1,12 +1,12 @@
 ---
-version: 29
-lastUpdated: 2026-12-18T22:13:50.790Z
+version: 30
+lastUpdated: 2026-12-18T22:25:54.726Z
 sourceLang: en
-codeVerified: 2026-12-18T22:13:50.790Z
-codeVerifiedHash: 3e9d85ba19146fe5
+codeVerified: 2026-12-18T22:25:54.726Z
+codeVerifiedHash: 7ced558c1278830f
 codeVerifiedClaims: 54
 translatedFrom: en
-sourceHash: 3e9d85ba19146fe5
+sourceHash: 7ced558c1278830f
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -29,7 +29,7 @@ LumiBase phơi bày **hai bề mặt MCP**, các tool site có quản trị dùn
 Nguồn: [`apps/cms/src/routes/mcp.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/routes/mcp.ts), [`apps/cms/src/services/mcp-service.ts`](https://github.com/khuepm/lumibase/blob/main/apps/cms/src/services/mcp-service.ts).
 
 - **Transport:** Streamable HTTP — JSON-RPC 2.0 một request/một response trên `POST`. `GET` mở luồng sự kiện do server khởi tạo được mô tả ngay dưới đây; client không mở nó chỉ mất các notification.
-- **Luồng sự kiện (#347):** `GET /api/v1/mcp` (và `GET /api/v1/mcp/sites/<siteId>`) với `Accept: text/event-stream` mở nửa SSE do server khởi tạo của Streamable HTTP, sau cùng chuỗi auth và cùng flag `contentOs.mcp` như `POST`. Nó mang ba notification:
+- **Luồng sự kiện (#347, các revision legacy — client 2026-07-28 dùng `subscriptions/listen` bên dưới):** `GET /api/v1/mcp` (và `GET /api/v1/mcp/sites/<siteId>`) với `Accept: text/event-stream` mở nửa SSE do server khởi tạo của Streamable HTTP, sau cùng chuỗi auth và cùng flag `contentOs.mcp` như `POST`. Nó mang ba notification:
   - `notifications/tools/list_changed` khi tool registry của site thay đổi — một override trong `agentTools` được bật, tắt hoặc sửa, một tool của extension được thêm hoặc gỡ. Vì vậy `initialize` báo `tools: { listChanged: true }` trên plane site.
   - `notifications/prompts/list_changed` (#345) khi danh sách prompt mà **chính người gọi này** được đưa ra thay đổi — một Site Skill được kích hoạt, lưu trữ, chia sẻ hoặc thôi chia sẻ qua `audience`, tên, mô tả hoặc `arguments` hiển thị trong danh sách bị sửa, một prompt của extension được thêm hoặc gỡ, hoặc người gọi có thêm hay mất một capability mà prompt yêu cầu. Nó theo đúng quy tắc mà `prompts/list` áp dụng (`mcpPromptCatalog` trong `apps/cms/src/services/mcp-prompts.ts`, kể cả thu hẹp theo scope OAuth), nên một prompt người gọi không được thấy không bao giờ làm nó thay đổi. Chỉ sửa thân prompt không phải là thay đổi danh sách: `prompts/get` đọc thân mới mỗi lần. Vì vậy `initialize` báo `prompts: { listChanged: true }` trên plane site.
   - `notifications/progress` cho một run sống lâu hơn lời gọi `tools/call` của nó. Gửi `_meta.progressToken` kèm lời gọi; khi kết quả là `pending_approval` (hoặc run vẫn đang chạy vì lý do khác), mọi lần đổi trạng thái sau đó của run — được duyệt và chạy, `succeeded`, `failed`, `cancelled` — đến kèm token đó, `message` là trạng thái và `_meta["lumibase/run"] = { runId, status, finishedAt? }`. `progress` là số mili giây từ lúc run bắt đầu đến lần đổi trạng thái, nên luôn tăng; trạng thái kết thúc còn mang `total` bằng `progress`. Chỉ principal đã thực hiện lời gọi nhận được nó. Token và khoá của principal đó được lưu trên run (`metrics.mcp` của `agentRuns`).
@@ -49,6 +49,7 @@ Nguồn: [`apps/cms/src/routes/mcp.ts`](https://github.com/khuepm/lumibase/blob/
 - **Methods (JSON-RPC):**
   - `initialize` — thương lượng protocol version, trả `capabilities: { tools: { listChanged: true }, prompts: { listChanged: true }, resources: { listChanged: false } }` (plane organization không có `prompts` lẫn `resources`, và `tools.listChanged` của nó vẫn là `false`).
   - `server/discover` (chỉ modern) — `supportedVersions: ["2026-07-28"]` và cùng object `capabilities` như `initialize`.
+  - `subscriptions/listen` (chỉ modern, #347) — thứ thay cho luồng `GET` trong revision 2026-07-28. Phản hồi của POST này là một luồng SSE (`text/event-stream`, `X-Accel-Buffering: no`): đầu tiên là `notifications/subscriptions/acknowledged` với tập con đã đồng ý của `params.notifications`, sau đó là `notifications/tools/list_changed` và `notifications/prompts/list_changed` — chỉ những loại client đã xin — mỗi notification mang `_meta["io.modelcontextprotocol/subscriptionId"]` bằng id của request. `toolsListChanged` và `promptsListChanged` được đáp ứng; `resourcesListChanged` và `resourceSubscriptions` bị bỏ khỏi acknowledgement. Thay đổi được phát hiện y như trên luồng legacy (cùng fingerprint, `createMcpListenStream` trong `apps/cms/src/services/mcp-stream.ts`); lúc yên lặng luồng gửi comment `:`; sau 5 phút server kết thúc subscription bằng result của request `{ resultType: "complete", _meta: { subscriptionId } }` và client mở subscription mới. Không có event id và không có `Last-Event-ID`, đúng như revision yêu cầu, và tiến độ run không được gửi trên luồng này (revision chỉ gửi progress trên luồng của chính request đó, mà run bị treo chờ duyệt sống lâu hơn `tools/call` của nó). Cùng chuỗi auth, cờ `contentOs.mcp` và kiểm tra principal như luồng `GET`; plane organization trả `404` / `-32601`.
   - `ping` (chỉ legacy).
   - `tools/list` — liệt kê tool **đang enabled** từ `ToolRegistryService`; inputSchema suy ra từ schema canonical trong `@lumibase/contracts` (chỉ skill chưa có schema mới rơi về `{ type: 'object' }`). Mỗi tool còn có `title` (tên dễ đọc) và `annotations` (`readOnlyHint`, `destructiveHint`) suy từ registry (`toolAnnotations` trong `apps/cms/src/services/mcp-service.ts`): read-only chỉ khi tool `safe` và mọi capability đều là `:read`; destructive khi `riskPolicy` là `dangerous`. Đây chỉ là gợi ý cho client (#346), không phải đầu vào phân quyền.
   - `tools/call` — chạy qua `AISecureHarness.execute(skillName, args, capabilities, contextMessage)`. Kết quả bọc `{ content, structuredContent, isError }`.
