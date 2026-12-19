@@ -1,4 +1,5 @@
 import { GraphQLError } from 'graphql';
+import { LocaleRequestError } from '../services/locale-resolution';
 import { ItemServiceError } from '../services/item-service';
 import { formatSafeError } from '@lumibase/contracts/utils';
 
@@ -10,6 +11,10 @@ import { formatSafeError } from '@lumibase/contracts/utils';
  */
 export function toGraphQLError(err: unknown): GraphQLError {
   if (err instanceof GraphQLError) return err;
+
+  if (err instanceof LocaleRequestError) {
+    return new GraphQLError(err.message, { extensions: { code: err.code, status: err.status } });
+  }
 
   if (err instanceof ItemServiceError) {
     return new GraphQLError(err.message, {
