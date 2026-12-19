@@ -2,11 +2,24 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { and, eq } from 'drizzle-orm';
 import { collections, scopeSite } from '@lumibase/database';
-import { searchIndexName, SEARCH_META_ATTRS } from '@lumibase/runtime';
+import { searchIndexName, SEARCH_META_ATTRS, type SearchOptions, type SearchProvider, type SearchResult } from '@lumibase/runtime';
 import type { AppEnv } from '../env';
 import { type CompiledPermission } from '../services/permission-service';
 import { permissionServiceForRequest } from '../services/item-service-factory';
-import { deriveTitle } from '../services/search-document';
+import {
+  SEARCH_L10N_ATTRS,
+  deriveTitle,
+  localeSearchAttributes,
+  localizeSearchHit,
+  stripSearchInternals,
+  type SearchLocalization,
+} from '../services/search-document';
+import { searchLocalizationFor } from '../services/search-localization';
+import { LocaleRequestError, resolveLocaleRequest } from '../services/locale-resolution';
+import { SchemaService } from '../services/schema-service';
+import { itemServiceForRequest } from '../services/item-service-factory';
+import { ItemServiceError } from '../services/item-service';
+import { requireSiteAdmin } from '../middleware/site-admin';
 import {
   FIELD_FORBIDDEN_CODE,
   meiliFilterAttributes,
@@ -43,6 +56,8 @@ const CROSS_COLLECTION_CAP = 20;
 const searchQuerySchema = z.object({
   q: z.string().min(1),
   collection: z.string().optional(),
+  // Search one language (#1164 LM7): match and return translatable fields in it.
+  locale: z.string().max(64).optional(),
   filter: z.string().optional(),
   sort: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
@@ -98,7 +113,9 @@ export function unreadableSearchAttribute(
   const refs = [...(filter ? meiliFilterAttributes(filter) : []), ...(sort ?? []).map(meiliSortAttribute)];
   for (const ref of refs) {
     if (SAFE_META_ATTRS.has(ref)) continue;
-    if (ref === SEARCH_META_ATTRS.title || !attributeReadable(permission, ref.split('.')[0] ?? ref)) return ref;
+    const head = ref.split('.')[0] ?? ref;
+    // The per-language attributes copy every field, so they are never a way around the mask.
+    if (ref === SEARCH_META_ATTRS.title || INTERNAL_ATTRS.has(head) || !attributeReadable(permission, head)) return ref;
   }
   return null;
 }
@@ -114,6 +131,8 @@ export function unreadableSearchAttribute(
  * the stored title came from a hidden field: returning the hit would leak that
  * value and make `q` a text oracle on it (#738), so the hit is dropped.
  */
+const INTERNAL_ATTRS: ReadonlySet<string> = new Set(Object.values(SEARCH_L10N_ATTRS));
+
 export function maskSearchHit(
   hit: Record<string, unknown>,
   permission: CompiledPermission,
@@ -122,6 +141,8 @@ export function maskSearchHit(
   const masked: Record<string, unknown> = {};
   const readableData: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(hit)) {
+    // Per-language indexing attributes hold copies of every field: never pass them on.
+    if (INTERNAL_ATTRS.has(key)) continue;
     if (key === 'id' || SEARCH_META_KEYS.includes(key)) {
       masked[key] = value;
       continue;
@@ -133,7 +154,8 @@ export function maskSearchHit(
   }
   const id = typeof hit.id === 'string' ? hit.id : String(hit.id ?? '');
   const storedTitle = hit[SEARCH_META_ATTRS.title];
-  if (storedTitle !== undefined && storedTitle !== deriveTitle(id, readableData)) return null;
+  const language = hit[SEARCH_L10N_ATTRS.language];
+  if (storedTitle !== undefined && storedTitle !== deriveTitle(id, readableData, typeof language === 'string' ? language : undefined)) return null;
   return masked;
 }
 
@@ -142,15 +164,85 @@ function visibleHits(
   hits: unknown[],
   permission: CompiledPermission,
   matches: (perm: CompiledPermission, item: Record<string, unknown>) => boolean,
+  localized?: { l10n: SearchLocalization; locale: string } | null,
 ): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = [];
   for (const raw of hits) {
     const hit = raw as Record<string, unknown>;
     if (!matches(permission, hit)) continue;
     const masked = maskSearchHit(hit, permission);
-    if (masked) out.push(masked);
+    if (!masked) continue;
+    // Row rule and field mask first, on the stored shape; then the reader's language.
+    out.push(localized ? localizeSearchHit(hit, masked, localized.l10n, localized.locale) : stripSearchInternals(masked));
   }
   return out;
+}
+
+/**
+ * Search options for one collection in `locale` (#1164 LM7): the query is
+ * matched against the caller's readable fields only, translatable and blocks
+ * fields through the text indexed for that language. A collection with no
+ * translatable content is searched as before.
+ */
+async function localizedSearch(
+  schemaService: SchemaService,
+  db: AppEnv['Variables']['db'],
+  siteId: string,
+  collection: string,
+  locale: string | null,
+  permission: CompiledPermission,
+): Promise<{ l10n: SearchLocalization; locale: string; attributesToSearchOn: string[] } | null> {
+  if (!locale) return null;
+  const compiled = await schemaService.getCompiled(collection);
+  if (!compiled) return null;
+  const l10n = await searchLocalizationFor(db, siteId, compiled.fields, (name) => schemaService.getCompiled(name));
+  if (!l10n) return null;
+  return {
+    l10n,
+    locale,
+    attributesToSearchOn: localeSearchAttributes(
+      l10n,
+      compiled.fields.map((f) => f.name),
+      locale,
+      (field) => attributeReadable(permission, field),
+    ),
+  };
+}
+
+const EMPTY_RESULT = { hits: [], totalHits: 0, processingTimeMs: 0 };
+
+/** The engine refused `attributesToSearchOn`: the index has no document with that leaf yet. */
+function isMissingSearchAttribute(err: unknown): boolean {
+  const e = err as { message?: unknown; code?: unknown; cause?: { code?: unknown } } | null;
+  return /invalid_search_attributes_to_search_on|is not searchable/i.test(
+    `${String(e?.message ?? '')} ${String(e?.code ?? '')} ${String(e?.cause?.code ?? '')}`,
+  );
+}
+
+/**
+ * Run one search. In a language, a collection whose index was built before
+ * per-language search (or before that language was enabled) has no text for
+ * it: the answer is no hits and `stale`, not an error, until it is reindexed.
+ */
+async function runSearch(
+  search: SearchProvider,
+  index: string,
+  q: string,
+  options: SearchOptions,
+  localized: { attributesToSearchOn: string[] } | null,
+): Promise<{ result: SearchResult<Record<string, unknown>>; stale: boolean }> {
+  if (!localized) return { result: await search.search(index, q, options), stale: false };
+  // The caller can read no searchable field of this collection.
+  if (localized.attributesToSearchOn.length === 0) return { result: EMPTY_RESULT, stale: false };
+  try {
+    return {
+      result: await search.search(index, q, { ...options, attributesToSearchOn: localized.attributesToSearchOn }),
+      stale: false,
+    };
+  } catch (err) {
+    if (!isMissingSearchAttribute(err)) throw err;
+    return { result: EMPTY_RESULT, stale: true };
+  }
 }
 
 searchRouter.get('/', async (c) => {
@@ -171,6 +263,15 @@ searchRouter.get('/', async (c) => {
   }
 
   const { q, collection, filter, sort, limit = 20, offset = 0 } = parsed.data;
+
+  // A language the site does not serve is refused before the engine is asked.
+  let locale: string | null = null;
+  try {
+    locale = (await resolveLocaleRequest(c.get('db'), c.get('siteId'), { locale: parsed.data.locale }))?.locale ?? null;
+  } catch (err) {
+    if (!(err instanceof LocaleRequestError)) throw err;
+    return c.json({ errors: [{ code: err.code, message: err.message }] }, 400);
+  }
 
   const runtime = c.get('runtime');
   const search = runtime.search;
@@ -196,6 +297,7 @@ searchRouter.get('/', async (c) => {
   };
 
   const permissionService = permissionServiceForRequest(c);
+  const schemaService = new SchemaService({ db, siteId, cache: runtime.cache });
 
   try {
     // ── Cross-collection: fan out across every collection of the site ──────
@@ -215,6 +317,7 @@ searchRouter.get('/', async (c) => {
       const names = siteCollections.slice(0, CROSS_COLLECTION_CAP).map((r) => r.name);
 
       const searched: string[] = [];
+      const needsReindex: string[] = [];
       const perCollection = await Promise.all(
         names.map(async (name) => {
           const perm = await permissionService.canAccess(name, 'read');
@@ -224,8 +327,10 @@ searchRouter.get('/', async (c) => {
           if (unreadableSearchAttribute(perm, searchOptions.filter, searchOptions.sort) !== null) return [];
           searched.push(name);
           try {
-            const r = await search.search(searchIndexName(siteId, name), q, searchOptions);
-            return visibleHits(r.hits, perm, (p, h) => permissionService.matches(p, h)).map((hit) => ({
+            const localized = await localizedSearch(schemaService, db, siteId, name, locale, perm);
+            const { result: r, stale } = await runSearch(search, searchIndexName(siteId, name), q, searchOptions, localized);
+            if (stale) needsReindex.push(name);
+            return visibleHits(r.hits, perm, (p, h) => permissionService.matches(p, h), localized).map((hit) => ({
               _collection: name,
               ...hit,
             }));
@@ -250,6 +355,8 @@ searchRouter.get('/', async (c) => {
           query: q,
           collections: searched,
           truncated,
+          ...(locale ? { locale } : {}),
+          ...(needsReindex.length > 0 ? { reindexRequired: needsReindex.sort() } : {}),
           limit,
           offset,
         },
@@ -300,9 +407,9 @@ searchRouter.get('/', async (c) => {
       );
     }
 
-    const result = await search.search(searchIndexName(siteId, collection), q, searchOptions);
-    // Enforce the row-level permission rule, then strip non-readable fields.
-    const data = visibleHits(result.hits, permission, (p, h) => permissionService.matches(p, h));
+    const localized = await localizedSearch(schemaService, db, siteId, collection, locale, permission);
+    const { result, stale } = await runSearch(search, searchIndexName(siteId, collection), q, searchOptions, localized);
+    const data = visibleHits(result.hits, permission, (p, h) => permissionService.matches(p, h), localized);
     // The engine's total counts every matching document, including rows the
     // rule hides and hits matched on a hidden field: a count oracle (#738).
     // A restricted caller gets the number of hits it can actually see.
@@ -316,6 +423,8 @@ searchRouter.get('/', async (c) => {
         query: q,
         limit,
         offset,
+        ...(locale ? { locale } : {}),
+        ...(stale ? { reindexRequired: [collection] } : {}),
       },
     });
   } catch (err) {
@@ -328,5 +437,40 @@ searchRouter.get('/', async (c) => {
       },
       503,
     );
+  }
+});
+
+const reindexSchema = z.object({
+  collection: z.string().min(1),
+  cursor: z.string().min(1).nullish(),
+  limit: z.number().int().min(1).max(500).optional(),
+});
+
+/**
+ * Send a page of a collection to the search index again (#1164 LM7). Needed
+ * after the site's languages or fallback chains change, and once for content
+ * indexed before per-language search. Site admins only. Call again with
+ * `nextCursor` until it is `null`.
+ */
+searchRouter.post('/reindex', requireSiteAdmin(), async (c) => {
+  const parsed = reindexSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ errors: parsed.error.issues.map((i) => ({ code: 'VALIDATION', message: i.message })) }, 400);
+  }
+  const runtime = c.get('runtime');
+  if (!runtime.search && !runtime.queue) {
+    return c.json({ errors: [{ code: 'SERVICE_UNAVAILABLE', message: 'Search service is not available.' }] }, 503);
+  }
+  try {
+    const data = await itemServiceForRequest(c).reindexSearch(parsed.data.collection, {
+      cursor: parsed.data.cursor ?? null,
+      limit: parsed.data.limit,
+    });
+    return c.json({ data: { collection: parsed.data.collection, ...data } });
+  } catch (err) {
+    if (err instanceof ItemServiceError) {
+      return c.json({ errors: [{ code: err.code, message: err.message }] }, err.status as 400);
+    }
+    throw err;
   }
 });
