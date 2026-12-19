@@ -1,11 +1,14 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
-import { eq, sql } from 'drizzle-orm';
-import { collections, fields, glossary, settings, sites, translationMemory, type Database } from '@lumibase/database';
+import { and, eq, sql } from 'drizzle-orm';
+import { collections, fields, glossary, items, settings, sites, translationMemory, type Database } from '@lumibase/database';
 import { MemoryCacheProvider } from '@lumibase/runtime';
 import type { AppEnv } from '../env';
 import { connectDbIntegration, hasDbIntegrationUrl } from './helpers/db-harness';
 import { tmRouter } from '../routes/translation-memory';
+import { runTranslateNode } from '../services/flow-translate';
+import { MtProviderError } from '../services/machine-translation';
+import type { MtProvider } from '../services/translation-memory';
 
 /** Translate an item's fields through a real provider client over mocked HTTP (#1164 LM11). */
 
@@ -158,9 +161,53 @@ describe.skipIf(!hasDbIntegrationUrl)('POST /api/v1/tm/translate-item (real Post
     expect(named.body.errors?.[0]?.message).toBe('Translation provider "llm" is not configured.');
   });
 
+  describe('translate Flow operation', () => {
+    const fake = (): Map<string, MtProvider> =>
+      new Map([['llm', { name: 'llm', translate: async ({ text, to }) => (to === 'fr' ? Promise.reject(new MtProviderError('llm', 'The language model returned no translation.')) : `[${to}] ${text}`) }]]);
+    const ctx = (input: Record<string, unknown> = {}) => ({ input, steps: {}, env: { db, siteId: SITE } });
+
+    beforeAll(async () => {
+      await db.insert(settings).values({
+        siteId: SITE,
+        key: 'locales',
+        value: { supported: ['en', 'vi', 'fr'], languages: [{ code: 'en' }, { code: 'vi' }, { code: 'fr' }] },
+      });
+      const [col] = await db.select({ id: collections.id }).from(collections).where(eq(collections.siteId, SITE));
+      await db.insert(items).values({
+        id: 'lm11_post',
+        siteId: SITE,
+        collectionId: col!.id,
+        data: { title: { en: 'Fresh title', vi: 'Tiêu đề cũ' }, views: 3, sku: 'ABC-1' },
+      });
+    });
+
+    it('returns translations per language and does not write the item', async () => {
+      const out = await runTranslateNode(ctx({ event: { collection: 'posts', itemId: 'lm11_post' } }), { to: ['vi'] }, fake());
+      expect(out).toMatchObject({ branch: 'translated', from: 'en', provider: 'llm', translations: { vi: { title: '[vi] Fresh title' } }, failed: [] });
+      const [row] = await db.select({ data: items.data }).from(items).where(and(eq(items.siteId, SITE), eq(items.id, 'lm11_post')));
+      expect((row!.data as { title: Record<string, string> }).title).toEqual({ en: 'Fresh title', vi: 'Tiêu đề cũ' });
+    });
+
+    it('defaults to every other language and reports the one that failed without losing the rest', async () => {
+      const out = await runTranslateNode(ctx(), { collection: 'posts', itemId: 'lm11_post' }, fake());
+      expect(out.branch).toBe('error');
+      expect(out.translations).toEqual({ vi: { title: '[vi] Fresh title' } });
+      expect(out.failed).toEqual([{ language: 'fr', code: 'MT_PROVIDER_ERROR', message: 'The language model returned no translation.' }]);
+    });
+
+    it('refuses a language outside the site, a missing item and a run with no provider', async () => {
+      expect((await runTranslateNode(ctx(), { collection: 'posts', itemId: 'lm11_post', to: 'ja' }, fake())).error?.code).toBe('VALIDATION');
+      expect((await runTranslateNode(ctx(), { collection: 'posts', itemId: 'nope', to: 'vi' }, fake())).error?.code).toBe('NOT_FOUND');
+      expect((await runTranslateNode(ctx(), { to: 'vi' }, fake())).error?.code).toBe('VALIDATION');
+      const none = await runTranslateNode(ctx(), { collection: 'posts', itemId: 'lm11_post', to: 'vi' }, new Map());
+      expect(none.branch).toBe('error');
+      expect(none.failed[0]).toMatchObject({ language: 'vi', code: 'MT_NOT_CONFIGURED' });
+    });
+  });
+
   it('passes the site style guide to a provider that takes instructions', async () => {
     await db.insert(settings).values({ siteId: SITE, key: 'translation', value: { styleGuide: 'Keep it informal.' } });
-    const { readTranslationStyleGuide } = await import('../routes/translation-memory');
+    const { readTranslationStyleGuide } = await import('../services/item-translation');
     expect(await readTranslationStyleGuide(db as never, SITE)).toBe('Keep it informal.');
     expect(await readTranslationStyleGuide(db as never, 'another_site')).toBeNull();
   });

@@ -12,7 +12,7 @@
  * provider seam, and DeepL. Nothing configured answers `503 MT_NOT_CONFIGURED`.
  */
 
-import { collections, fields, glossary, settings, translationMemory } from '@lumibase/database';
+import { glossary, translationMemory } from '@lumibase/database';
 import { TM_DEFAULT_THRESHOLD } from '@lumibase/contracts';
 import { and, count, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
@@ -24,12 +24,11 @@ import {
   MtProviderError,
   buildMtProviders,
   defaultMtProvider,
-  translateFieldValue,
-  type FieldSkipReason,
 } from '../services/machine-translation';
 import { aiScopeFor, resolveBudgetedConfiguredLLM } from '../services/ai-provider-resolution';
 import { GenerationQuotaError, generationBudgetForRequest, generationQuotaResponse } from '../services/generation-quota';
 import { publicLLMFailure } from '../services/llm-provider';
+import { UnknownCollectionError, readTranslationStyleGuide, translateItemValues } from '../services/item-translation';
 import type { Context } from 'hono';
 import type { MtProvider, TmEntry } from '../services/translation-memory';
 
@@ -61,19 +60,6 @@ export function mtFailure(c: Context<AppEnv>, error: unknown): Response | null {
   if (llm) return c.json({ errors: [{ code: llm.code, message: llm.message }] }, llm.status);
   return null;
 }
-
-/** The site's translation style guide (`translation` setting), if any. */
-export async function readTranslationStyleGuide(db: AppEnv['Variables']['db'], siteId: string): Promise<string | null> {
-  const [row] = await db
-    .select({ value: settings.value })
-    .from(settings)
-    .where(and(eq(settings.siteId, siteId), eq(settings.key, TRANSLATION_SETTING_KEY)))
-    .limit(1);
-  const guide = (row?.value as { styleGuide?: unknown } | undefined)?.styleGuide;
-  return typeof guide === 'string' && guide.trim().length > 0 ? guide : null;
-}
-
-export const TRANSLATION_SETTING_KEY = 'translation';
 
 // ── GET /tm ────────────────────────────────────────────────────────────────
 
@@ -333,61 +319,20 @@ tmRouter.post('/translate-item', async (c) => {
   if (from === to) {
     return c.json({ errors: [{ code: 'VALIDATION', message: 'from and to are the same language' }] }, 400);
   }
-  const [collectionRow] = await db
-    .select({ id: collections.id })
-    .from(collections)
-    .where(and(eq(collections.siteId, siteId), eq(collections.name, collection)))
-    .limit(1);
-  if (!collectionRow) return c.json({ errors: [{ code: 'NOT_FOUND', message: `Unknown collection: ${collection}` }] }, 404);
-  const fieldRows = await db
-    .select({ name: fields.name, type: fields.type, interface: fields.interface, translatable: fields.translatable, options: fields.options })
-    .from(fields)
-    .where(and(eq(fields.siteId, siteId), eq(fields.collectionId, collectionRow.id)));
-  const byName = new Map(fieldRows.map((row) => [row.name, row]));
-
-  const [tmRows, glossaryRows, styleGuide] = await Promise.all([
-    db
-      .select()
-      .from(translationMemory)
-      .where(and(eq(translationMemory.siteId, siteId), eq(translationMemory.sourceLang, from), eq(translationMemory.targetLang, to))),
-    db
-      .select()
-      .from(glossary)
-      .where(and(eq(glossary.siteId, siteId), eq(glossary.sourceLang, from), eq(glossary.targetLang, to))),
-    readTranslationStyleGuide(db, siteId),
-  ]);
-  const tm = tmRows.map((r) => ({ id: r.id, sourceText: r.sourceText, targetText: r.targetText, quality: r.quality, context: r.context }));
-  const glossaryHits = glossaryRows.map((g) => ({
-    term: g.term,
-    translation: g.translation,
-    rule: g.rule as 'do-not-translate' | 'prefer' | 'forbidden',
-  }));
-
   try {
-    const providers = await requestMtProviders(c);
-    const providerName = parsed.data.provider ?? defaultMtProvider(providers);
-    const service = new TranslationMemoryService(providers, { defaultProvider: providerName, tmThreshold: TM_DEFAULT_THRESHOLD });
-    const translated: Record<string, unknown> = {};
-    const skipped: Array<{ field: string; reason: FieldSkipReason | 'unknown_field' }> = [];
-    let fromMemory = 0;
-    let fromProvider = 0;
-    for (const [name, value] of Object.entries(values)) {
-      const field = byName.get(name);
-      if (!field) {
-        skipped.push({ field: name, reason: 'unknown_field' });
-        continue;
-      }
-      const result = await translateFieldValue(field as never, value, async (text, format) => {
-        const out = await service.translate({ text, from, to, tm, glossary: glossaryHits, provider: parsed.data.provider, format, styleGuide });
-        if (out.source === 'tm') fromMemory += 1;
-        else fromProvider += 1;
-        return out.text;
-      });
-      if ('skipped' in result) skipped.push({ field: name, reason: result.skipped });
-      else translated[name] = result.value;
-    }
-    return c.json({ data: { from, to, values: translated, skipped, provider: providerName, texts: { memory: fromMemory, provider: fromProvider } } });
+    const data = await translateItemValues({
+      db,
+      siteId,
+      providers: await requestMtProviders(c),
+      collection,
+      from,
+      to,
+      values,
+      provider: parsed.data.provider,
+    });
+    return c.json({ data });
   } catch (error) {
+    if (error instanceof UnknownCollectionError) return c.json({ errors: [{ code: 'NOT_FOUND', message: error.message }] }, 404);
     const failure = mtFailure(c, error);
     if (failure) return failure;
     throw error;
