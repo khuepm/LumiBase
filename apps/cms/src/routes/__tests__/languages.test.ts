@@ -16,6 +16,7 @@ const service = vi.hoisted(() => ({
   setDefaultLanguage: vi.fn(),
   readLanguageRegistry: vi.fn(),
   languageUsage: vi.fn(),
+  languageCompleteness: vi.fn(),
 }));
 vi.mock('../../services/language-registry', async (original) => ({
   ...(await original<typeof import('../../services/language-registry')>()),
@@ -64,6 +65,8 @@ describe('languagesRouter', () => {
     ['PUT', '/languages/order', { codes: ['en'] }],
     ['PUT', '/languages/default', { code: 'en' }],
     ['DELETE', '/languages/vi', undefined],
+    ['GET', '/languages/vi/usage', undefined],
+    ['GET', '/languages/completeness', undefined],
   ])('refuses %s %s for a non-admin before any service call', async (method, path, body) => {
     const res = await app().request(path, body ? json(method, body) : { method });
     expect(res.status).toBe(403);

@@ -1,14 +1,14 @@
 ---
-version: 2
-lastUpdated: 2026-12-18T22:00:20.152Z
+version: 3
+lastUpdated: 2026-12-18T22:24:59.007Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: f3e4e99f78996235
+sourceHash: 37dd8b4902dc41b5
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-18T22:00:20.152Z
-codeVerifiedHash: f3e4e99f78996235
-codeVerifiedClaims: 22
+codeVerified: 2026-12-18T22:24:59.007Z
+codeVerifiedHash: 37dd8b4902dc41b5
+codeVerifiedClaims: 24
 ---
 
 # Translations & i18n
@@ -55,14 +55,17 @@ API:
 | `PATCH` | `/api/v1/languages/:code` | Change `name`, `direction`, `enabled`, `fallback`. A key that is not sent is left alone. |
 | `PUT` | `/api/v1/languages/order` | Reorder. Body `{ codes }` must list every language exactly once. |
 | `PUT` | `/api/v1/languages/default` | Change the default language. Body `{ code }`. |
-| `GET` | `/api/v1/languages/:code/usage` | How many items and translation strings hold values in that language. |
+| `GET` | `/api/v1/languages/:code/usage` | How many items and translation strings hold values in that language. Site admin. |
+| `GET` | `/api/v1/languages/completeness` | Content completeness per language: `{ code, filled, total, percent }`. Site admin. |
 | `DELETE` | `/api/v1/languages/:code` | Remove the language from the registry. |
 
 Writes need site admin rights. Removing a language does not delete content: while the language still has content the server answers `409 LANGUAGE_IN_USE` with the counts, and removes it only when the call is repeated with `?confirm=true`. The values stay in the items.
 
 Writing the `locales` key through `POST /api/v1/settings` is checked by the same rules and answers `400 SETTING_INVALID` when the value is wrong.
 
-SDK: `client.languages.get()`, `add()`, `update()`, `reorder()`, `setDefault()`, `usage()`, `remove()`.
+SDK: `client.languages.get()`, `add()`, `update()`, `reorder()`, `setDefault()`, `usage()`, `completeness()`, `remove()`.
+
+`completeness` covers every translatable field of every item that is not deleted: `total` is the number of items times the number of translatable fields, and `filled` is the number of non-empty values in that language.
 
 MCP: the registry can be read and written through the two existing tools `get_setting` and `upsert_setting` with the key `locales`. `upsert_setting` goes through the harness, so it follows the site's autonomy level and approval step.
 
@@ -93,6 +96,7 @@ The namespace is `ui`, `field` or `content`. Every string has a `status`: `missi
 
 ## 6. Studio
 
+- **Settings → Languages**: add a language from a searchable list of suggestions or by BCP-47 code, reorder by drag and drop or with the arrow buttons, enable and disable, pick the default language, edit the fallback chain, remove. Every row shows content completeness. Before a removal the screen reports how many items and translation strings use the language. After a language is added the screen suggests running the locale generator. People who are not site admins can only view it.
 - The **Translations** module: the list of translation strings by namespace and language, the Translation memory page and the Locale generator page.
 - The item editor: Translation mode shows the source and the target language side by side, with suggestions from translation memory and a completion percentage.
 - Every language list in Studio is read from the site's registry. Studio has no built-in list of languages.
@@ -100,7 +104,6 @@ The namespace is `ui`, `field` or `content`. Every string has a `status`: `missi
 
 ## 7. Not there yet (epic #1164)
 
-- The Settings → Languages screen in Studio.
 - A `translatable` flag on fields for types other than text.
 - The `locale` and `fallback` parameters on read APIs. Today the API always returns the whole per-language map.
 - Per-language search.

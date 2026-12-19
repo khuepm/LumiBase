@@ -6,6 +6,7 @@ import {
   LanguageRegistryError,
   addLanguage,
   ensureLanguage,
+  languageCompleteness,
   languageUsage,
   readLanguageRegistry,
   removeLanguage,
@@ -152,6 +153,36 @@ describe.skipIf(!hasDbIntegrationUrl)('language registry — DB integration', ()
     expect(await languageUsage(db, SITE, 'vi')).toEqual({ items: 1, strings: 1 });
     // A language with nothing in it needs no confirmation.
     expect((await removeLanguage(db, SITE, 'fr')).registry.supported).toEqual(['en']);
+  });
+
+  it('reports completeness per language over live items of this site only', async () => {
+    expect(await languageCompleteness(db, SITE)).toEqual([{ code: 'en', filled: 0, total: 0, percent: 100 }]);
+    await addLanguage(db, SITE, { code: 'vi' });
+    await addLanguage(db, SITE, { code: 'ja', enabled: false });
+    for (const siteId of [SITE, OTHER]) {
+      const [posts] = await db.insert(collections).values({ siteId, name: 'posts' }).returning();
+      const [pages] = await db.insert(collections).values({ siteId, name: 'pages' }).returning();
+      await db.insert(fields).values([
+        { siteId, collectionId: posts!.id, name: 'title', type: 'json', interface: 'translatable-text' },
+        { siteId, collectionId: posts!.id, name: 'body', type: 'json', interface: 'translatable-text' },
+        { siteId, collectionId: posts!.id, name: 'slug', type: 'string', interface: 'input' },
+        { siteId, collectionId: pages!.id, name: 'heading', type: 'json', interface: 'translatable-text' },
+      ]);
+      await db.insert(items).values([
+        { id: `${siteId}_p1`, siteId, collectionId: posts!.id, data: { title: { en: 'A', vi: 'Á' }, body: { en: 'B' } } },
+        { id: `${siteId}_p2`, siteId, collectionId: posts!.id, data: { title: { en: 'C', vi: ' ' }, body: 'not a map' } },
+        { id: `${siteId}_p3`, siteId, collectionId: posts!.id, data: { title: { en: 'gone', vi: 'gone' } }, deletedAt: new Date() },
+        { id: `${siteId}_g1`, siteId, collectionId: pages!.id, data: { heading: { vi: 'Chào' } } },
+      ]);
+    }
+    // 2 live posts × 2 fields + 1 page × 1 field = 5 values per language.
+    expect(await languageCompleteness(db, SITE)).toEqual([
+      { code: 'en', filled: 3, total: 5, percent: 60 },
+      { code: 'vi', filled: 2, total: 5, percent: 40 },
+      { code: 'ja', filled: 0, total: 5, percent: 0 },
+    ]);
+    // The other site has only its default language registered.
+    expect(await languageCompleteness(db, OTHER)).toEqual([{ code: 'vi', filled: 2, total: 5, percent: 40 }]);
   });
 
   it('ensureLanguage registers once', async () => {

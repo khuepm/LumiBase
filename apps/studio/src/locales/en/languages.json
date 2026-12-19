@@ -1,0 +1,50 @@
+{
+  "title": "Languages",
+  "intro": "The languages this site publishes content in. Translatable fields get one value per language, and delivery falls back along each language's chain when a value is missing.",
+  "loading": "Loading languages…",
+  "loadError": "Could not load the site languages.",
+  "readOnly": "Only site administrators can change languages.",
+  "columns": { "language": "Language", "direction": "Direction", "enabled": "Enabled", "fallback": "Falls back to", "completeness": "Content" },
+  "default": "Default",
+  "makeDefault": "Make default",
+  "direction": { "ltr": "Left to right", "rtl": "Right to left" },
+  "directionOf": "Direction of {{name}}",
+  "nameOf": "Name of {{code}}",
+  "enabledOf": "{{name}} enabled",
+  "enabledHint": "A disabled language can be edited but is not served.",
+  "dragHandle": "Reorder {{name}}",
+  "moveUp": "Move {{name}} up",
+  "moveDown": "Move {{name}} down",
+  "remove": "Remove {{name}}",
+  "defaultLocked": "The default language cannot be disabled or removed. Make another language the default first.",
+  "fallback": {
+    "none": "Default language only",
+    "add": "Add fallback…",
+    "addFor": "Add a fallback for {{name}}",
+    "empty": "No other enabled language",
+    "removeOne": "Stop falling back to {{target}}",
+    "implicit": "then {{code}}"
+  },
+  "completeness": { "value": "{{percent}}% ({{filled}} of {{total}})", "nothing": "Nothing to translate yet", "label": "{{name}} content completeness" },
+  "add": {
+    "title": "Add a language",
+    "search": "Search by name or type a language code",
+    "placeholder": "e.g. French, pt-BR",
+    "custom": "Add “{{code}}” as a custom language",
+    "noMatch": "No language matches. Type a BCP-47 code such as fr or pt-BR.",
+    "allAdded": "Every suggested language is already added. Type a BCP-47 code to add another.",
+    "submit": "Add"
+  },
+  "added": "{{name}} was added.",
+  "addedGenerate": "Translate the existing content into it with the locale generator",
+  "removeDialog": {
+    "title": "Remove {{name}}?",
+    "counting": "Checking how much content uses this language…",
+    "unused": "No content uses this language.",
+    "used": "{{items}} item(s) and {{strings}} translation string(s) hold values in this language.",
+    "kept": "Removing the language does not delete them. They stay stored, but they are no longer shown in Studio or served.",
+    "confirm": "Remove language",
+    "cancel": "Cancel"
+  },
+  "saveError": "Could not save: {{message}}"
+}

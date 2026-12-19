@@ -1,11 +1,11 @@
 ---
-version: 2
-lastUpdated: 2026-12-18T22:00:20.152Z
+version: 3
+lastUpdated: 2026-12-18T22:24:59.007Z
 sourceLang: vi
-contentHash: f3e4e99f78996235
-codeVerified: 2026-12-18T22:00:20.152Z
-codeVerifiedHash: f3e4e99f78996235
-codeVerifiedClaims: 22
+contentHash: 37dd8b4902dc41b5
+codeVerified: 2026-12-18T22:24:59.007Z
+codeVerifiedHash: 37dd8b4902dc41b5
+codeVerifiedClaims: 24
 ---
 
 # Translations & i18n
@@ -52,14 +52,17 @@ API:
 | `PATCH` | `/api/v1/languages/:code` | Sửa `name`, `direction`, `enabled`, `fallback`. Khóa không gửi thì giữ nguyên. |
 | `PUT` | `/api/v1/languages/order` | Sắp xếp lại. Body `{ codes }` phải liệt kê đủ mọi ngôn ngữ, mỗi mã một lần. |
 | `PUT` | `/api/v1/languages/default` | Đổi ngôn ngữ mặc định. Body `{ code }`. |
-| `GET` | `/api/v1/languages/:code/usage` | Số item và số translation string đang có giá trị ở ngôn ngữ đó. |
+| `GET` | `/api/v1/languages/:code/usage` | Số item và số translation string đang có giá trị ở ngôn ngữ đó. Site admin. |
+| `GET` | `/api/v1/languages/completeness` | Mức hoàn thành nội dung theo từng ngôn ngữ: `{ code, filled, total, percent }`. Site admin. |
 | `DELETE` | `/api/v1/languages/:code` | Xóa ngôn ngữ khỏi danh mục. |
 
 Các lệnh ghi cần quyền site admin. Xóa ngôn ngữ không xóa nội dung: khi ngôn ngữ còn nội dung, server trả `409 LANGUAGE_IN_USE` kèm số lượng, và chỉ xóa khi gọi lại với `?confirm=true`. Giá trị vẫn nằm trong item.
 
 Ghi khóa `locales` qua `POST /api/v1/settings` cũng được kiểm tra theo cùng quy tắc và trả `400 SETTING_INVALID` nếu sai.
 
-SDK: `client.languages.get()`, `add()`, `update()`, `reorder()`, `setDefault()`, `usage()`, `remove()`.
+SDK: `client.languages.get()`, `add()`, `update()`, `reorder()`, `setDefault()`, `usage()`, `completeness()`, `remove()`.
+
+`completeness` tính trên mọi field dịch được của mọi item chưa bị xóa: `total` là số item nhân số field dịch được, `filled` là số giá trị không rỗng ở ngôn ngữ đó.
 
 MCP: danh mục đọc và ghi được qua hai tool sẵn có `get_setting` và `upsert_setting` với khóa `locales`. `upsert_setting` đi qua harness nên tuân theo mức tự chủ và bước duyệt của site.
 
@@ -90,6 +93,7 @@ Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missi
 
 ## 6. Studio
 
+- **Settings → Languages**: thêm ngôn ngữ từ danh sách gợi ý có tìm kiếm hoặc bằng mã BCP-47, kéo thả hoặc dùng nút mũi tên để sắp xếp, bật và tắt, chọn ngôn ngữ mặc định, sửa chuỗi fallback, xóa. Mỗi dòng hiển thị mức hoàn thành nội dung. Trước khi xóa, màn hình báo số item và số translation string đang dùng ngôn ngữ đó. Sau khi thêm ngôn ngữ, màn hình gợi ý chạy locale generator. Người không phải site admin chỉ xem được.
 - Module **Translations**: danh sách translation string theo namespace và ngôn ngữ, trang Translation memory và trang Locale generator.
 - Trình sửa item: chế độ Translation hiển thị ngôn ngữ nguồn và ngôn ngữ đích cạnh nhau, có gợi ý từ translation memory và phần trăm hoàn thành.
 - Mọi danh sách ngôn ngữ trong Studio đọc từ danh mục của site. Studio không có danh sách ngôn ngữ dựng sẵn.
@@ -97,7 +101,6 @@ Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missi
 
 ## 7. Chưa có (epic #1164)
 
-- Màn hình Settings → Languages trong Studio.
 - Cờ `translatable` trên field cho các kiểu ngoài text.
 - Tham số `locale` và `fallback` trên API đọc. Hiện API luôn trả về toàn bộ map theo ngôn ngữ.
 - Search theo ngôn ngữ.

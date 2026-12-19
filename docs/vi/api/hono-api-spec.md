@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 94
-lastUpdated: 2026-12-18T22:00:21.453Z
+version: 95
+lastUpdated: 2026-12-18T22:25:00.295Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 1500ee108f84a8a0
+sourceHash: 4808a255f6670140
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-18T22:00:21.453Z
-codeVerifiedHash: 1500ee108f84a8a0
-codeVerifiedClaims: 934
+codeVerified: 2026-12-18T22:25:00.295Z
+codeVerifiedHash: 4808a255f6670140
+codeVerifiedClaims: 936
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1581,7 +1581,7 @@ Tất cả các tuyến được gắn dưới chuỗi đã xác thực; các ro
 | `GET` | `/api/v1/agent/receipts` | Agent receipts (#713): tổng hợp chỉ-đọc về run (theo status/agent, tỉ lệ lỗi), tool call theo skill × kết cục kèm latency p50, approval (status, người duyệt, latency p50/p90/trung bình), veto, câu hỏi `askUser`, lần con người bác bỏ, chi phí token/USD, drift, incident, autonomy grant và thăng cấp, chuỗi theo ngày và các ngưỡng cảnh báo bị vượt. `?since&until` (ISO, mặc định 30 ngày gần nhất, tối đa 180 ngày; `400 VALIDATION` / `WINDOW_TOO_WIDE`). Admin (control plane). Xem [agent receipts](../features/agent-receipts.md) |
 | `GET` | `/api/v1/agent/receipts/export` | CSV (`text/csv`) của `?kind=runs` (mặc định) \| `tool_calls` \| `approvals` trong cùng cửa sổ, tối đa 10.000 dòng (`X-Export-Rows`, `X-Export-Truncated`). Không bao giờ xuất input/output của tool; ô văn bản bắt đầu bằng `= + - @` được thêm tiền tố `'` |
 | `GET/PUT` | `/api/v1/agent/receipts/alerts` | Ngưỡng cảnh báo (`maxRunFailureRate`, `maxVetoRate`, `maxOverrideRate`, `maxApprovalLatencyP90Minutes`, `maxCostUsd`, `maxTokens`, `maxOpenDrift`, `maxIncidents`); khoá vắng thì không kiểm. Lưu ở setting `agent.receipts.alerts`; khoá lạ hoặc tỉ lệ ngoài 0–1 → `400 VALIDATION` |
-| `GET` | `/api/v1/languages` | Danh mục ngôn ngữ của site (#1164): `{ version, defaultLanguage, languages[{ code, name, direction, enabled, fallback }], supported }`. Mọi thành viên của site. `GET /api/v1/languages/catalog` liệt kê ngôn ngữ gợi ý; `GET /api/v1/languages/:code/usage` trả `{ items, strings }` đang có ở ngôn ngữ đó |
+| `GET` | `/api/v1/languages` | Danh mục ngôn ngữ của site (#1164): `{ version, defaultLanguage, languages[{ code, name, direction, enabled, fallback }], supported }`. Mọi thành viên của site. `GET /api/v1/languages/catalog` liệt kê ngôn ngữ gợi ý; `GET /api/v1/languages/:code/usage` trả `{ items, strings }` đang có ở ngôn ngữ đó và `GET /api/v1/languages/completeness` trả `[{ code, filled, total, percent }]` trên mọi giá trị dịch được (cả hai cần site admin) |
 | `POST` | `/api/v1/languages` | Thêm ngôn ngữ `{ code, name?, direction?, enabled?, fallback? }`; `code` là tag BCP-47, được lưu ở dạng chuẩn. `201`; `400 VALIDATION` / `LANGUAGE_FALLBACK_*`; `409 LANGUAGE_DUPLICATE`. Site admin |
 | `PATCH` | `/api/v1/languages/:code` | Sửa `name`, `direction`, `enabled`, `fallback` (khóa không gửi thì giữ nguyên). `404 LANGUAGE_NOT_FOUND`; `409 LANGUAGE_DEFAULT_DISABLED`; `400 LANGUAGE_FALLBACK_SELF` / `_UNKNOWN` / `_DISABLED` / `_CYCLE`. Site admin |
 | `PUT` | `/api/v1/languages/order` \| `/default` | `{ codes }` sắp xếp lại (phải liệt kê đủ mọi ngôn ngữ, mỗi mã một lần, nếu không `400 LANGUAGE_ORDER_MISMATCH`); `{ code }` chọn một ngôn ngữ đã đăng ký làm mặc định của site (`sites.default_language`). Site admin |

@@ -1241,6 +1241,15 @@ export interface LanguageUsageResource {
   strings: number;
 }
 
+/** How complete the site's content is in one language (`GET /api/v1/languages/completeness`). */
+export interface LanguageCompletenessResource {
+  code: string;
+  filled: number;
+  total: number;
+  /** 0–100. 100 when the site has nothing to translate. */
+  percent: number;
+}
+
 export interface LanguageCatalogEntryResource {
   code: string;
   name: string;

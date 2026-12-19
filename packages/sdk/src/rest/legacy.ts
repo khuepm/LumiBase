@@ -88,6 +88,7 @@ import {
   LanguageRegistryResource,
   LanguageUsageResource,
   LanguageCatalogEntryResource,
+  LanguageCompletenessResource,
   SiteResource,
   SiteConfigUpdate,
   DomainResource,
@@ -816,6 +817,8 @@ export function legacyRest() {
           method: "PUT",
           body: JSON.stringify({ code }),
         }),
+      /** Content completeness per language. Site admin. */
+      completeness: () => client.rawRequest<LanguageCompletenessResource[]>("/api/v1/languages/completeness"),
       usage: (code: string) =>
         client.rawRequest<LanguageUsageResource>(`/api/v1/languages/${encodeURIComponent(code)}/usage`),
       /**

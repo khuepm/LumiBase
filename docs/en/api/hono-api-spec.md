@@ -1,11 +1,11 @@
 ---
-version: 95
-lastUpdated: 2026-12-18T22:00:21.453Z
+version: 96
+lastUpdated: 2026-12-18T22:25:00.295Z
 sourceLang: en
-contentHash: 1500ee108f84a8a0
-codeVerified: 2026-12-18T22:00:21.453Z
-codeVerifiedHash: 1500ee108f84a8a0
-codeVerifiedClaims: 934
+contentHash: 4808a255f6670140
+codeVerified: 2026-12-18T22:25:00.295Z
+codeVerifiedHash: 4808a255f6670140
+codeVerifiedClaims: 936
 ---
 
 # Hono API Specification — LumiBase
@@ -1751,7 +1751,7 @@ All routes mount under the authenticated chain; the token's roles are the capabi
 | `GET` | `/api/v1/agent/receipts` | Agent receipts (#713): read-only aggregation of runs (by status/agent, failure rate), tool calls by skill × outcome with p50 latency, approvals (status, approver, latency p50/p90/avg), vetoes, `askUser` questions, human overrides, token/USD cost, drift, incidents, autonomy grants and promotions, a daily series and the alert thresholds crossed. `?since&until` (ISO, default the last 30 days, at most 180 days; `400 VALIDATION` / `WINDOW_TOO_WIDE`). Admin (control plane). See [agent receipts](../features/agent-receipts.md) |
 | `GET` | `/api/v1/agent/receipts/export` | CSV (`text/csv`) of `?kind=runs` (default) \| `tool_calls` \| `approvals` over the same window, at most 10,000 rows (`X-Export-Rows`, `X-Export-Truncated`). Tool inputs/outputs are never exported; text cells that start with `= + - @` are prefixed with `'` |
 | `GET/PUT` | `/api/v1/agent/receipts/alerts` | Alert thresholds (`maxRunFailureRate`, `maxVetoRate`, `maxOverrideRate`, `maxApprovalLatencyP90Minutes`, `maxCostUsd`, `maxTokens`, `maxOpenDrift`, `maxIncidents`); an absent key is not checked. Stored in the `agent.receipts.alerts` setting; unknown keys or rates outside 0–1 → `400 VALIDATION` |
-| `GET` | `/api/v1/languages` | Site language registry (#1164): `{ version, defaultLanguage, languages[{ code, name, direction, enabled, fallback }], supported }`. Any member of the site. `GET /api/v1/languages/catalog` lists suggested languages; `GET /api/v1/languages/:code/usage` returns `{ items, strings }` held in that language |
+| `GET` | `/api/v1/languages` | Site language registry (#1164): `{ version, defaultLanguage, languages[{ code, name, direction, enabled, fallback }], supported }`. Any member of the site. `GET /api/v1/languages/catalog` lists suggested languages; `GET /api/v1/languages/:code/usage` returns `{ items, strings }` held in that language and `GET /api/v1/languages/completeness` returns `[{ code, filled, total, percent }]` over all translatable values (both site admin) |
 | `POST` | `/api/v1/languages` | Add a language `{ code, name?, direction?, enabled?, fallback? }`; `code` is a BCP-47 tag stored in canonical form. `201`; `400 VALIDATION` / `LANGUAGE_FALLBACK_*`; `409 LANGUAGE_DUPLICATE`. Site admin |
 | `PATCH` | `/api/v1/languages/:code` | Change `name`, `direction`, `enabled`, `fallback` (omitted keys are left alone). `404 LANGUAGE_NOT_FOUND`; `409 LANGUAGE_DEFAULT_DISABLED`; `400 LANGUAGE_FALLBACK_SELF` / `_UNKNOWN` / `_DISABLED` / `_CYCLE`. Site admin |
 | `PUT` | `/api/v1/languages/order` \| `/default` | `{ codes }` reorders (must list every language once, else `400 LANGUAGE_ORDER_MISMATCH`); `{ code }` makes a registered language the site default (`sites.default_language`). Site admin |

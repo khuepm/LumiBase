@@ -1,0 +1,50 @@
+{
+  "title": "Ngôn ngữ",
+  "intro": "Các ngôn ngữ mà site xuất bản nội dung. Field dịch được có một giá trị cho mỗi ngôn ngữ, và khi thiếu giá trị thì delivery đi theo chuỗi fallback của ngôn ngữ đó.",
+  "loading": "Đang tải danh sách ngôn ngữ…",
+  "loadError": "Không tải được danh sách ngôn ngữ của site.",
+  "readOnly": "Chỉ quản trị viên của site mới đổi được ngôn ngữ.",
+  "columns": { "language": "Ngôn ngữ", "direction": "Hướng chữ", "enabled": "Bật", "fallback": "Fallback về", "completeness": "Nội dung" },
+  "default": "Mặc định",
+  "makeDefault": "Đặt làm mặc định",
+  "direction": { "ltr": "Trái sang phải", "rtl": "Phải sang trái" },
+  "directionOf": "Hướng chữ của {{name}}",
+  "nameOf": "Tên của {{code}}",
+  "enabledOf": "Bật {{name}}",
+  "enabledHint": "Ngôn ngữ đang tắt vẫn sửa được nhưng không được phục vụ.",
+  "dragHandle": "Sắp xếp lại {{name}}",
+  "moveUp": "Đưa {{name}} lên",
+  "moveDown": "Đưa {{name}} xuống",
+  "remove": "Xóa {{name}}",
+  "defaultLocked": "Không thể tắt hoặc xóa ngôn ngữ mặc định. Hãy chọn ngôn ngữ khác làm mặc định trước.",
+  "fallback": {
+    "none": "Chỉ ngôn ngữ mặc định",
+    "add": "Thêm fallback…",
+    "addFor": "Thêm fallback cho {{name}}",
+    "empty": "Không còn ngôn ngữ nào đang bật",
+    "removeOne": "Bỏ fallback về {{target}}",
+    "implicit": "rồi {{code}}"
+  },
+  "completeness": { "value": "{{percent}}% ({{filled}}/{{total}})", "nothing": "Chưa có gì để dịch", "label": "Mức hoàn thành nội dung của {{name}}" },
+  "add": {
+    "title": "Thêm ngôn ngữ",
+    "search": "Tìm theo tên hoặc gõ mã ngôn ngữ",
+    "placeholder": "vd: French, pt-BR",
+    "custom": "Thêm “{{code}}” làm ngôn ngữ tùy chỉnh",
+    "noMatch": "Không có ngôn ngữ nào khớp. Hãy gõ mã BCP-47, ví dụ fr hoặc pt-BR.",
+    "allAdded": "Mọi ngôn ngữ gợi ý đã được thêm. Hãy gõ mã BCP-47 để thêm ngôn ngữ khác.",
+    "submit": "Thêm"
+  },
+  "added": "Đã thêm {{name}}.",
+  "addedGenerate": "Dịch nội dung hiện có sang ngôn ngữ này bằng locale generator",
+  "removeDialog": {
+    "title": "Xóa {{name}}?",
+    "counting": "Đang kiểm tra lượng nội dung dùng ngôn ngữ này…",
+    "unused": "Không có nội dung nào dùng ngôn ngữ này.",
+    "used": "{{items}} item và {{strings}} translation string đang có giá trị ở ngôn ngữ này.",
+    "kept": "Xóa ngôn ngữ không xóa các giá trị đó. Chúng vẫn được lưu, nhưng không còn hiển thị trong Studio hoặc được phục vụ.",
+    "confirm": "Xóa ngôn ngữ",
+    "cancel": "Hủy"
+  },
+  "saveError": "Không lưu được: {{message}}"
+}
