@@ -210,6 +210,26 @@ export const CdcFeedQuerySchema = z.object({
   wait: z.coerce.number().int().min(0).max(25).default(0),
 });
 
+/**
+ * `GET /api/v1/cdc/stream` (Server-Sent Events). Same keyset and filters as
+ * the pull API; the stream is the pull API with the connection left open.
+ */
+export const CdcStreamQuerySchema = z.object({
+  /** Resume after this event. The `Last-Event-ID` header takes precedence. */
+  cursor: CdcCursorTokenSchema.optional(),
+  /**
+   * Where to start without a cursor: `earliest` replays the retained feed
+   * first (the pull API's behaviour), `now` delivers only what happens next.
+   */
+  from: z.enum(['earliest', 'now']).default('earliest'),
+  collections: z.preprocess(csvToArray, z.array(z.string().min(1)).optional()),
+  operations: z.preprocess(csvToArray, z.array(CdcOperationSchema).optional()),
+  /** `snapshot` carries the (masked) row in `data`; `reference` leaves it out. */
+  payload: CdcPayloadModeSchema.default('snapshot'),
+  /** Seconds between keep-alive comments while the feed is idle. */
+  heartbeat: z.coerce.number().int().min(5).max(60).default(15),
+});
+
 /** Per-site settings under key `cdc_feed` (Req 1.5, 6.1). */
 export const CdcFeedSettingsSchema = z.object({
   enabled: z.boolean().default(false),
@@ -229,4 +249,5 @@ export type CdcSubscriptionPatchInput = z.infer<typeof CdcSubscriptionPatchSchem
 export type CdcAckInput = z.infer<typeof CdcAckSchema>;
 export type CdcReplayInput = z.infer<typeof CdcReplaySchema>;
 export type CdcFeedQuery = z.infer<typeof CdcFeedQuerySchema>;
+export type CdcStreamQuery = z.infer<typeof CdcStreamQuerySchema>;
 export type CdcFeedSettings = z.infer<typeof CdcFeedSettingsSchema>;
