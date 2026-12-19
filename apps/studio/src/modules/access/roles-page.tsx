@@ -4,6 +4,7 @@ import { Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import type { RoleResource } from '@lumibase/sdk';
 import { getApiClient } from '@/lib/api';
+import { SortableTh, useClientSort } from '@/components/data-table/sortable-header';
 
 /**
  * Roles list page. Shows every role in the active site plus a primary CTA to
@@ -19,6 +20,11 @@ export function RolesListPage() {
     queryKey: ['access', 'roles'],
     queryFn: async () => (await client.roles.list()).data,
   });
+  const table = useClientSort(
+    rolesQuery.data,
+    (r, field) => (field === 'adminAccess' ? r.adminAccess : field === 'appAccess' ? r.appAccess : field === 'description' ? r.description : r.name),
+    { field: 'name', dir: 'asc' },
+  );
 
   const removeRole = useMutation({
     mutationFn: (id: string) => client.roles.delete(id),
@@ -65,15 +71,15 @@ export function RolesListPage() {
           <table className="w-full text-sm">
             <thead className="bg-muted/40 text-start text-xs uppercase text-muted-foreground">
               <tr>
-                <th className="px-4 py-2 font-medium">Name</th>
-                <th className="px-4 py-2 font-medium">Admin</th>
-                <th className="px-4 py-2 font-medium">App access</th>
-                <th className="px-4 py-2 font-medium">Description</th>
+                <SortableTh field="name" sort={table.sort} onSort={table.onSort} className="px-4 py-2 font-medium">Name</SortableTh>
+                <SortableTh field="adminAccess" sort={table.sort} onSort={table.onSort} className="px-4 py-2 font-medium">Admin</SortableTh>
+                <SortableTh field="appAccess" sort={table.sort} onSort={table.onSort} className="px-4 py-2 font-medium">App access</SortableTh>
+                <SortableTh field="description" sort={table.sort} onSort={table.onSort} className="px-4 py-2 font-medium">Description</SortableTh>
                 <th className="w-10" />
               </tr>
             </thead>
             <tbody>
-              {rolesQuery.data.map((r) => (
+              {table.rows.map((r) => (
                 <tr key={r.id} className="border-t hover:bg-muted/20">
                   <td className="px-4 py-2">
                     <Link

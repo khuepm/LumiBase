@@ -1,9 +1,13 @@
 import { useId, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Activity, Clock } from 'lucide-react';
 import { getApiClient } from '@/lib/api';
+import { SortableTh } from '@/components/data-table/sortable-header';
+import { nextSort, type SortState } from '@/lib/table-sort';
 import { SecurityAuditTab } from './security-audit-tab';
+
+const ACTIVITY_DEFAULT_SORT: SortState = { field: 'created_at', dir: 'desc' };
 
 /**
  * Settings → Activity page.
@@ -118,9 +122,15 @@ function tabClass(selected: boolean): string {
 function ActivityLogTable() {
   const client = getApiClient();
 
+  // The table holds the newest 100 entries only, so its headers sort on the
+  // server (#1256 TB08): a browser sort would reorder just that window.
+  const [sort, setSort] = useState<SortState>(ACTIVITY_DEFAULT_SORT);
+  const onSort = (field: string) => setSort((prev) => nextSort(prev, field, ACTIVITY_DEFAULT_SORT));
+  const sortParam = `${sort.dir === 'desc' ? '-' : ''}${sort.field}`;
   const activityQuery = useQuery({
-    queryKey: ['activity'],
-    queryFn: async () => (await client.activity.list({ limit: 100 })).data,
+    queryKey: ['activity', sortParam],
+    queryFn: async () => (await client.activity.list({ limit: 100, sort: sortParam })).data,
+    placeholderData: keepPreviousData,
   });
 
   const activityList = activityQuery.data ?? [];
@@ -130,11 +140,11 @@ function ActivityLogTable() {
       <table className="w-full text-sm">
         <thead className="bg-muted/40 text-start text-xs uppercase text-muted-foreground border-b">
           <tr>
-            <th className="px-4 py-3">Timestamp</th>
-            <th className="px-4 py-3">User ID</th>
-            <th className="px-4 py-3">Action</th>
-            <th className="px-4 py-3">Target</th>
-            <th className="px-4 py-3">IP / Agent</th>
+            <SortableTh field="created_at" sort={sort} onSort={onSort} className="px-4 py-3">Timestamp</SortableTh>
+            <SortableTh field="user_id" sort={sort} onSort={onSort} className="px-4 py-3">User ID</SortableTh>
+            <SortableTh field="action" sort={sort} onSort={onSort} className="px-4 py-3">Action</SortableTh>
+            <SortableTh field="collection" sort={sort} onSort={onSort} className="px-4 py-3">Target</SortableTh>
+            <SortableTh field="ip" sort={sort} onSort={onSort} className="px-4 py-3">IP / Agent</SortableTh>
           </tr>
         </thead>
         <tbody>

@@ -303,11 +303,15 @@ function fakeDb(byTable: Map<unknown, unknown[]>) {
           return builder;
         },
         where: () => builder,
+        $dynamic: () => builder,
+        leftJoin: () => builder,
+        as: () => ({ id: sql`id`, v: sql`v` }),
         orderBy: () => builder,
         limit: () => builder,
         offset: () => builder,
         then: (onF?: (v: unknown[]) => unknown, onR?: (e: unknown) => unknown) => {
-          const value = projection !== undefined ? [{ count: (byTable.get(items) ?? []).length }] : byTable.get(table) ?? [];
+          const isCount = projection !== undefined && typeof projection === 'object' && 'count' in (projection as object);
+          const value = isCount ? [{ count: (byTable.get(items) ?? []).length }] : byTable.get(table) ?? [];
           return Promise.resolve(value).then(onF, onR);
         },
       };
@@ -448,5 +452,60 @@ describe('ItemService.list — hidden fields are not observable (#738)', () => {
     const res = await svc.list('posts', { fields: ['title', 'tags.name'], withTotal: false });
     expect((res.data[0] as Record<string, unknown>).tags).toEqual([]);
     expect(selects()).toBe(2);
+  });
+});
+
+describe('ItemService.list — relation sort / filter cannot reveal related values (#1256 TB07)', () => {
+  afterEach(() => vi.restoreAllMocks());
+  const m2o = { siteId: 'site-1', type: 'm2o', manyCollection: 'posts', manyField: 'author', oneCollection: 'people' };
+  const schemas = { posts: [...KNOWN, 'author'], people: ['name', 'salary'] };
+  const setup = (people: ItemRow[]) =>
+    listService(
+      [row('1', { title: 't', author: 'u1' }), ...people],
+      new Map<unknown, unknown[]>([[relations, [m2o]]]),
+      schemas,
+    );
+
+  it('refuses a hidden related field identically whatever the related data, reading only the relation metadata', async () => {
+    grant({ posts: perm(['*']), people: perm(['*', '-salary']) });
+    for (const params of [
+      { filter: { 'author.salary': { _gt: 1 } } },
+      { filter: { 'author.salary': { _null: true } } },
+      { filter: { _and: [{ title: { _eq: 't' } }, { _or: [{ 'author.salary': { _starts_with: '9' } }] }] } },
+      { filter: { 'author.salary.nested': { _eq: 1 } } },
+      { sort: ['-author.salary'] },
+    ]) {
+      const a = setup([row('u1', { name: 'A', salary: 1 })]);
+      const b = setup([row('u1', { name: 'B', salary: 999 })]);
+      const ra = await outcome(a.svc.list('posts', params as never));
+      const rb = await outcome(b.svc.list('posts', params as never));
+      expect(ra).toEqual(rb);
+      expect(ra).toMatchObject({ ok: false, code: FIELD_FORBIDDEN_CODE, status: 403 });
+      // The relations lookup only: no item of either collection was read.
+      expect(a.selects()).toBe(1);
+    }
+  });
+
+  it('refuses any relation key without read on the related collection, like a hidden field', async () => {
+    grant({ posts: perm(['*']) });
+    const { svc } = setup([]);
+    await expect(svc.list('posts', { sort: ['author.name'] })).rejects.toMatchObject({
+      code: FIELD_FORBIDDEN_CODE,
+      status: 403,
+      message: 'Field "author.name" cannot be used in a filter or sort.',
+    });
+  });
+
+  it('refuses before the relations lookup when the foreign key itself is hidden', async () => {
+    grant({ posts: perm(['title']), people: perm(['*']) });
+    const { svc, selects } = setup([]);
+    await expect(svc.list('posts', { filter: { 'author.name': { _eq: 'x' } } })).rejects.toMatchObject({ code: FIELD_FORBIDDEN_CODE });
+    expect(selects()).toBe(0);
+  });
+
+  it('lets a readable related field and structural columns through', async () => {
+    grant({ posts: perm(['*']), people: perm(['name']) });
+    const { svc } = setup([]);
+    await expect(svc.list('posts', { filter: { 'author.name': { _eq: 'A' } }, sort: ['author.created_at'] })).resolves.toBeDefined();
   });
 });
