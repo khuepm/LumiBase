@@ -344,6 +344,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   `/auth/login`). A member promoted into the Studio since signing in now signs in again once.
 
 ### Fixed
+- **Presigned uploads are accepted again** (v2.2.1 through v2.5.1). `PUT /api/v1/files/upload/:key` on a URL from
+  `POST /api/v1/files/presigned-url` was always refused with `400 UPLOAD_UNSAFE_FILENAME (path_traversal)`, and
+  `POST /api/v1/files` refused every `filenameDisk`: the upload guard checked the whole site-scoped key
+  (`sites/<siteId>/files/…`) as a filename. A key is now checked as a key (`validateUploadStorageKey`: no control or
+  bidi character, `..`, `\`, leading `/` or empty segment) and its basename as the filename; `filenameDownload` is
+  still checked as a filename, and the MIME, extension and content checks are unchanged. Studio (TUS) was not
+  affected; the SDK's `files.getPresignedUrl` flow and direct API clients were.
 - **Config import `replace-managed` now deletes the collections its diff reports.** A managed collection missing from
   the manifest was shown as a deletion in the dry run but kept on apply. It is now deleted, still only with
   `allowDestructive`.

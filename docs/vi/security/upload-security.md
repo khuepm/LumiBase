@@ -1,13 +1,13 @@
 ---
-version: 8
+version: 9
 sourceLang: en
 translatedFrom: en
 mtEngine: manual
 syncStatus: human-translated
-lastUpdated: 2026-11-29T10:10:27.806Z
-sourceHash: f6bcc7158c8ec6df
-codeVerified: 2026-11-29T10:10:27.806Z
-codeVerifiedHash: f6bcc7158c8ec6df
+lastUpdated: 2026-12-19T18:37:19.518Z
+sourceHash: c3ed797400890c93
+codeVerified: 2026-12-19T18:37:19.518Z
+codeVerifiedHash: c3ed797400890c93
 codeVerifiedClaims: 16
 ---
 
@@ -169,7 +169,18 @@ với `400 UPLOAD_UNSAFE_FILENAME`:
 - đuôi nguy hiểm ở **bất kỳ** vị trí nào (`shell.php.png`, `x.html.jpg`,
   `invoice.pdf.exe`) — xem `DANGEROUS_FILENAME_EXTENSIONS`.
 
-Đuôi cuối cùng vẫn phải khớp MIME khai báo (`415 UPLOAD_EXTENSION_MISMATCH`).
+Storage key là một đường dẫn, không phải tên file: `:key` của
+`PUT /api/v1/files/upload/:key` và `filenameDisk` của `POST /api/v1/files`
+(`sites/<siteId>/files/<ts>_<random>_<name>`). `validateUploadStorageKey` từ chối
+ký tự điều khiển và ký tự bidi, `..`, `\`, `/` ở đầu và segment rỗng ở bất kỳ
+đâu trong key, rồi áp `validateUploadFilename` cho basename (phần sau `/` cuối
+cùng). `filenameDownload` được kiểm như một tên file. Trước bản sửa này cả key
+bị kiểm như tên file, nên mọi presigned upload đều bị từ chối là `path_traversal`
+(từ v2.2.1 đến v2.5.1). `POST /api/v1/files/presigned-url` chạy cùng phép
+kiểm key, nên không bao giờ cấp URL mà bước upload sẽ từ chối.
+
+Đuôi cuối cùng vẫn phải khớp MIME khai báo (`415 UPLOAD_EXTENSION_MISMATCH`);
+với một key, đuôi của basename được dùng.
 
 ## 5. Chính sách phục vụ
 
