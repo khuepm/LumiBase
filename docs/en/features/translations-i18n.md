@@ -1,14 +1,14 @@
 ---
-version: 5
-lastUpdated: 2026-12-19T02:59:18.828Z
+version: 6
+lastUpdated: 2026-12-19T03:12:45.468Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: f6d913af752836fd
+sourceHash: d6df7ccf686d75f6
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T02:59:18.828Z
-codeVerifiedHash: f6d913af752836fd
-codeVerifiedClaims: 30
+codeVerified: 2026-12-19T03:12:45.468Z
+codeVerifiedHash: d6df7ccf686d75f6
+codeVerifiedClaims: 38
 ---
 
 # Translations & i18n
@@ -86,6 +86,51 @@ SDK: `client.languages.get()`, `add()`, `update()`, `reorder()`, `setDefault()`,
 
 MCP: the registry can be read and written through the two existing tools `get_setting` and `upsert_setting` with the key `locales`. `upsert_setting` goes through the harness, so it follows the site's autonomy level and approval step.
 
+### Reading one language: `locale` and `fallback`
+
+Without `locale`, a read API returns a `translatable` field as it is stored: the whole `{ "<code>": value }` map. This is the earlier behaviour and it has not changed.
+
+With `locale`, each `translatable` field returns one value:
+
+1. The value of the requested language, if it is not empty.
+2. If it is empty: the first language with a value in that language's fallback chain, then the site's default language.
+3. If no language has a value: `null`.
+
+| Parameter | Meaning |
+|---|---|
+| `locale=vi` | The language to read. It must be an enabled language of the site. Letter case does not matter: `fr-ca` is read as `fr-CA`. |
+| `fallback=true` or absent | Use the fallback chain from the registry, then the default language. |
+| `fallback=false` | No fallback. A language with no value returns `null`. |
+| `fallback=fr,en` | Replace the fallback chain with this list, in this order. |
+
+A language that is not in the registry, is disabled, or is malformed returns `400 LOCALE_NOT_SUPPORTED`. `fallback` without `locale` returns `400 VALIDATION`.
+
+The response says which fields fell back and from which language:
+
+```json
+{
+  "data": [{ "id": "p2", "data": { "title": "Pomme" } }],
+  "meta": {
+    "total": 1,
+    "limit": 25,
+    "offset": 0,
+    "locale": { "locale": "fr-CA", "fallback": ["fr", "en"], "fallbacks": { "p2": { "title": "fr" } } }
+  }
+}
+```
+
+`fallbacks` is keyed by item id; each value maps a field path to the language that was used. A field inside a block has a path like `body.0.data.heading`. An item that used no fallback is absent from `fallbacks`.
+
+What to know:
+
+- **Filter and sort.** A `filter` condition or a `sort` on a `translatable` field runs on the value of the requested language. The fallback chain does not apply to filtering and sorting: an item with no value in that language compares as `null`.
+- **Relations.** Related items loaded through `fields=alias.*` or `deep` are flattened to the same language, and their fallbacks are recorded under the related item's id.
+- **REST.** `GET /api/v1/items/:collection` and `GET /api/v1/items/:collection/:id` accept `locale` and `fallback`. With `locale`, `GET /items/:collection/:id` sends no `ETag`, because a flattened copy is not the basis of an `If-Match` write.
+- **GraphQL.** `<collection>` and `<collection>_by_id` accept two arguments, `locale: String` and `fallback: String`. They apply to the nested relations below as well. A `translatable` field has the type `JSON`: the map without `locale`, one value with it. The `_locale` field of each item returns `{ locale, fallbacks }`, or `null` when the query has no `locale`.
+- **Delivery.** `GET /api/v1/deliver/page/:site_id/:slug` accepts `locale` and `fallback`. The payload gains a `locale` key with the same structure as `meta.locale`. The cache key and the `ETag` use the resolved language chain, so `fr-ca` and `fr-CA` share one copy, and `fallback=false` is a different copy. An invalid language returns `400` with `Cache-Control: no-store` before every cache tier, so it does not create a new cache variant. The error message on this public endpoint does not list the site's languages.
+- **SDK.** `items(name).list({ locale, fallback })`, `items(name).detail(id, fields, { locale, fallback })`, `readItems` and `readItem` send both parameters. `fallback` accepts `false` or an array of language codes.
+- **Typegen.** For each collection with a `translatable` field, `lumibase types` also generates a `<Collection>Localized` type, in which a `translatable` field is one value. Pass that type on a read with `locale`: `list<PostsLocalized>({ locale: "vi" })`. A `translatable` field inside a block keeps its map type in the generated type.
+
 ### Multi-tenancy
 
 The registry is one `lumibase_settings` row per site. Every read, write and count is filtered by `site_id`. Nothing is shared between sites. Verification: `apps/cms/src/services/__tests__/language-registry.db.integration.test.ts` creates two sites and confirms that a change on one does not appear on the other.
@@ -124,7 +169,7 @@ The namespace is `ui`, `field` or `content`. Every string has a `status`: `missi
 ## 7. Not there yet (epic #1164)
 
 - Translation mode, translation memory and the completion percentage in the item editor count only fields whose value is a string.
-- The `locale` and `fallback` parameters on read APIs. Today the API always returns the whole per-language map.
+- `locale` on preview, search and export. Those APIs still return the whole per-language map.
 - Per-language search.
 - Bulk upsert, import and export of translation strings.
 - Real machine-translation providers and a translate button in the item editor.

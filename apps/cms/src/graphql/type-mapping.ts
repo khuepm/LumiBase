@@ -9,6 +9,7 @@ import {
 } from 'graphql';
 import { isZonedDateTimeField, isZonedDateTimeValue } from '@lumibase/contracts/field';
 import { JSONScalar, DateTimeScalar } from './scalars';
+import { isTranslatableField } from '@lumibase/contracts/schemas';
 import { isGeoPoint } from '@lumibase/contracts/field';
 import type { CompiledField } from '../services/schema-service';
 import {
@@ -130,6 +131,10 @@ export const RichTextType = new GraphQLObjectType<RichTextDocument>({
  * the value still round-trips verbatim, exactly like REST.
  */
 export function mapFieldType(field: CompiledField): GraphQLOutputType {
+  // A translatable field (#1164) is a `{ languageCode: value }` map, or one
+  // language's value when the query passes `locale`. One static type has to
+  // hold both, so it is `JSON`.
+  if (isTranslatableField(field)) return JSONScalar;
   if (isZonedDateTimeField(field)) return ZonedDateTimeType;
   switch (field.type) {
     case 'boolean':
@@ -186,6 +191,7 @@ export function mapFieldType(field: CompiledField): GraphQLOutputType {
  * non-null `GeoPoint.lat` / `lng` for the whole response.
  */
 export function resolveFieldValue(field: CompiledField, value: unknown): unknown {
+  if (isTranslatableField(field)) return value ?? null;
   if (field.type === 'geopoint') return isGeoPoint(value) ? value : null;
   if (field.type === 'richtext') return isRichTextDocument(value) ? value : null;
   return value;

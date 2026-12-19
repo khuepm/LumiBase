@@ -508,7 +508,32 @@ export interface TreeMoveResult {
   sort: number;
 }
 
-export interface ListItemsParams {
+/**
+ * Locale resolution on a read (#1164 LM6). With `locale`, each translatable
+ * field comes back as ONE value instead of a `{ languageCode: value }` map,
+ * and filter / sort on a translatable field use that language.
+ */
+export interface LocaleReadOptions {
+  /** A language enabled on the site, e.g. `"vi"`. Unknown or disabled: `400 LOCALE_NOT_SUPPORTED`. */
+  locale?: string;
+  /**
+   * What to return when `locale` has no value. Default `true`: the site's
+   * fallback chain, then the default language. `false`: `null`. A list of
+   * language codes replaces the chain. Needs `locale`.
+   */
+  fallback?: boolean | string[];
+}
+
+/** `meta.locale` of a read that resolved a locale. */
+export interface LocaleReadMeta {
+  locale: string;
+  /** Languages tried after `locale`, in order. */
+  fallback: string[];
+  /** Item id → field path → the language the value came from, for values that fell back. */
+  fallbacks: Record<string, Record<string, string>>;
+}
+
+export interface ListItemsParams extends LocaleReadOptions {
   fields?: string[];
   filter?: ItemFilter;
   sort?: string[];
@@ -733,7 +758,7 @@ export interface ListItemsResponse<
   T extends Record<string, unknown> = Record<string, unknown>,
 > {
   data: ItemRow<T>[];
-  meta: { total: number; limit: number; offset: number };
+  meta: { total: number; limit: number; offset: number; locale?: LocaleReadMeta };
 }
 
 /* ---------------- Access (Phase C) ---------------- */

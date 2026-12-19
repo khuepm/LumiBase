@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 96
-lastUpdated: 2026-12-19T02:49:30.904Z
+version: 97
+lastUpdated: 2026-12-19T03:12:52.531Z
 sourceLang: en
 translatedFrom: en
-sourceHash: fc6af108f154f4ae
+sourceHash: a691bf9d51dd5d52
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T02:49:30.904Z
-codeVerifiedHash: fc6af108f154f4ae
+codeVerified: 2026-12-19T03:12:52.531Z
+codeVerifiedHash: a691bf9d51dd5d52
 codeVerifiedClaims: 940
 ---
 
@@ -875,10 +875,10 @@ Admin cache purge (control-plane): `POST /api/v1/utils/cache/purge` với `{ tag
 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
-| `GET` | `/api/v1/items/:collection` | Liệt kê các mục (có phân trang, bộ lọc) |
+| `GET` | `/api/v1/items/:collection` | Liệt kê các mục (có phân trang, bộ lọc). `?locale=<code>&fallback=true\|false\|<code,code>` trả về mỗi field translatable dưới dạng một giá trị, lọc và sắp xếp theo ngôn ngữ đó, và thêm `meta.locale: { locale, fallback[], fallbacks: { <itemId>: { <fieldPath>: <code> } } }`; `400 LOCALE_NOT_SUPPORTED` ([Translations và i18n](../features/translations-i18n.md)) |
 | `POST` | `/api/v1/items/:collection` | Tạo mục (hoặc mảng cho hàng loạt) |
 | `GET` | `/api/v1/items/:collection/export` | Xuất collection dạng CSV hoặc JSON theo luồng ([Data export](../features/data-export.md)) |
-| `GET` | `/api/v1/items/:collection/:id` | Lấy một mục duy nhất; trả `ETag` |
+| `GET` | `/api/v1/items/:collection/:id` | Lấy một mục duy nhất; trả `ETag`. Với `?locale=` (và `fallback=` tùy chọn) field translatable là một giá trị, phản hồi thêm `meta.locale`, và không gửi `ETag` |
 | `PATCH` | `/api/v1/items/:collection/:id` | Cập nhật một phần; tôn trọng `If-Match` |
 | `PUT` | `/api/v1/items/:collection/:id` | Thay thế hoàn toàn; tôn trọng `If-Match` |
 | `DELETE` | `/api/v1/items/:collection/:id` | Xóa mục — **409 nếu bị chặn bởi phụ thuộc** |
@@ -2168,7 +2168,7 @@ Không cần header `Authorization`. Quyền được áp dụng qua role `publi
 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
-| `GET` | `/api/v1/deliver/page/:slug` | Cung cấp dữ liệu trang trong 1 roundtrip |
+| `GET` | `/api/v1/deliver/page/:slug` | Cung cấp dữ liệu trang trong 1 roundtrip. `?locale=<code>&fallback=` làm phẳng field translatable của item trong section và thêm khóa `locale` ở cấp cao nhất; khóa cache và `ETag` dùng chuỗi ngôn ngữ đã phân giải; ngôn ngữ không hỗ trợ trả về `400 LOCALE_NOT_SUPPORTED` kèm `no-store` |
 | `GET` | `/api/v1/deliver/items/:collection` | Danh sách mục công khai |
 | `GET` | `/api/v1/deliver/menu/:key` | Cấu hình menu |
 

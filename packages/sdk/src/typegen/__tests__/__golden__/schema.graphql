@@ -11,6 +11,7 @@ type Authors {
   userCreated: String
   userUpdated: String
   _data: JSON
+  _locale: JSON
   _firstPublishedAt: DateTime
   _publishedAt: DateTime
   _hasUnpublishedChanges: Boolean
@@ -28,6 +29,7 @@ type BlogPosts {
   userCreated: String
   userUpdated: String
   _data: JSON
+  _locale: JSON
   _firstPublishedAt: DateTime
   _publishedAt: DateTime
   _hasUnpublishedChanges: Boolean
@@ -60,6 +62,7 @@ type Tags {
   userCreated: String
   userUpdated: String
   _data: JSON
+  _locale: JSON
   _firstPublishedAt: DateTime
   _publishedAt: DateTime
   _hasUnpublishedChanges: Boolean
@@ -68,12 +71,12 @@ type Tags {
 
 type Query {
   _collections: [String!]!
-  authors(filter: JSON, sort: [String!], limit: Int, offset: Int, status: String, publicationState: PublicationState, modifiedSincePublish: Boolean): [Authors!]!
-  authors_by_id(id: ID!, publicationState: PublicationState): Authors
-  blog_posts(filter: JSON, sort: [String!], limit: Int, offset: Int, status: String, publicationState: PublicationState, modifiedSincePublish: Boolean): [BlogPosts!]!
-  blog_posts_by_id(id: ID!, publicationState: PublicationState): BlogPosts
-  tags(filter: JSON, sort: [String!], limit: Int, offset: Int, status: String, publicationState: PublicationState, modifiedSincePublish: Boolean): [Tags!]!
-  tags_by_id(id: ID!, publicationState: PublicationState): Tags
+  authors(filter: JSON, sort: [String!], limit: Int, offset: Int, status: String, publicationState: PublicationState, modifiedSincePublish: Boolean, locale: String, fallback: String): [Authors!]!
+  authors_by_id(id: ID!, publicationState: PublicationState, locale: String, fallback: String): Authors
+  blog_posts(filter: JSON, sort: [String!], limit: Int, offset: Int, status: String, publicationState: PublicationState, modifiedSincePublish: Boolean, locale: String, fallback: String): [BlogPosts!]!
+  blog_posts_by_id(id: ID!, publicationState: PublicationState, locale: String, fallback: String): BlogPosts
+  tags(filter: JSON, sort: [String!], limit: Int, offset: Int, status: String, publicationState: PublicationState, modifiedSincePublish: Boolean, locale: String, fallback: String): [Tags!]!
+  tags_by_id(id: ID!, publicationState: PublicationState, locale: String, fallback: String): Tags
 }
 
 enum PublicationState {

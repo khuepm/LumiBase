@@ -40,6 +40,11 @@ export type Blog_postsExpanded = Omit<Blog_posts, "author_id" | "tags"> & {
   tags?: Array<Tags | TagsExpanded>;
 };
 
+/** `Blog_posts` as read with `locale`: one value per translatable field. */
+export type Blog_postsLocalized = Omit<Blog_posts, "headline"> & {
+  headline: string | null;
+};
+
 export interface Tags {
   readonly id: number;
   label: string;
@@ -54,3 +59,9 @@ export interface LumibaseCollections {
 }
 
 export type LumibaseSchema = LumibaseCollections;
+
+export interface LumibaseLocalizedCollections {
+  authors: Authors;
+  blog_posts: Blog_postsLocalized;
+  tags: Tags;
+}

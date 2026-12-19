@@ -1,4 +1,5 @@
 import { LumiClient } from "../client";
+import { appendLocale } from "./locale-query";
 import { RealtimeClient } from "../realtime";
 import type { CurrentUser } from "./auth";
 
@@ -34,6 +35,7 @@ import {
   SchemaDiffInput,
   TypegenSchemaFilters,
   ListItemsParams,
+  LocaleReadOptions,
   ExportItemsParams,
   DuplicateItemOptions,
   RevisionComparison,
@@ -349,6 +351,7 @@ export function legacyRest() {
         if (params.status) qs.set("status", params.status);
         if (params.publicationState) qs.set("publicationState", params.publicationState);
         if (params.modifiedSincePublish) qs.set("modifiedSincePublish", "true");
+        appendLocale(qs, params);
         const s = qs.toString();
         return s ? `?${s}` : "";
       }
@@ -356,16 +359,31 @@ export function legacyRest() {
       const base = `/api/v1/items/${name}`;
 
       return {
-        list: async (params?: ListItemsParams): Promise<ListResp> => {
+        /**
+         * With `locale`, translatable fields are one value each; pass the
+         * generated `<Collection>Localized` type to have that typed:
+         * `list<PostsLocalized>({ locale: "vi" })`.
+         */
+        list: async <TData extends Record<string, unknown> = Row["data"]>(
+          params?: ListItemsParams,
+        ): Promise<ListItemsResponse<TData>> => {
           const res = await client.rawRequest<ListResp[keyof ListResp]>(
             `${base}${buildQuery(params)}`,
           );
-          return res as unknown as ListResp;
+          return res as unknown as ListItemsResponse<TData>;
         },
-        detail: (id: string, fields?: string[]) =>
-          client.rawRequest<Row>(
-            `${base}/${id}${fields?.length ? `?fields=${fields.join(",")}` : ""}`,
-          ),
+        /** `options.locale` returns translatable fields as one value; `meta.locale` names the fallbacks. */
+        detail: <TData extends Record<string, unknown> = Row["data"]>(
+          id: string,
+          fields?: string[],
+          options?: LocaleReadOptions,
+        ) => {
+          const qs = new URLSearchParams();
+          if (fields?.length) qs.set("fields", fields.join(","));
+          if (options) appendLocale(qs, options);
+          const query = qs.toString();
+          return client.rawRequest<ItemRow<TData>>(`${base}/${id}${query ? `?${query}` : ""}`);
+        },
         create: (input: {
           data: Partial<Row["data"]>;
           status?: string;

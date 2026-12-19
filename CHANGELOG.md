@@ -33,6 +33,12 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   enabled language with `options.translatableRequired: "all"`; `unique` is checked per language; a refused write
   returns `issues[{ field, code, message, locale? }]` and Studio opens the language tab that has the problem.
   **Upgrade:** a write in a language that is not in the site's registry is refused (`locale_not_supported`).
+  Reads resolve a language (LM6): `?locale=` (with `fallback=true|false|<codes>`) on items REST, GraphQL
+  (`locale` / `fallback` arguments, `_locale` field) and page delivery returns one value per translatable field,
+  filters and sorts in that language, and reports which fields fell back in `meta.locale`. Without `locale`
+  nothing changes. Delivery cache keys and ETags use the resolved language chain. SDK: `locale` / `fallback` on
+  `list`, `detail`, `readItems`, `readItem`; typegen emits `<Collection>Localized`.
+  **Upgrade:** in GraphQL a field flagged `translatable` is now typed `JSON` (it holds a language map).
   **Upgrade:** Studio and the server no longer assume English and Vietnamese when a site has no `locales` setting;
   such a site now has its default language only. Migration `0085_language_registry_backfill` writes
   `[default language, en, vi]` for every existing site without the setting, so existing sites keep the languages they

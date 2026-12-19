@@ -4,6 +4,7 @@ import type { ItemService } from '../services/item-service';
 import { itemServiceForRequest } from '../services/item-service-factory';
 import { resolveNegativeTtl } from '../services/negative-cache';
 import { SchemaService } from '../services/schema-service';
+import { resolveLocaleRequest, type LocaleRead, type LocaleRequestInput } from '../services/locale-resolution';
 import type { PublicationState } from '../services/publication-state';
 
 /**
@@ -26,6 +27,11 @@ export interface GraphQLContext {
    */
   itemsFor?: (publicationState: PublicationState | undefined) => ItemService;
   schema: SchemaService;
+  /**
+   * Check a `locale` / `fallback` request against the site's language registry
+   * (#1164 LM6). `null` when no locale is asked for.
+   */
+  resolveLocale?: (input: LocaleRequestInput) => Promise<LocaleRead | null>;
   /** SiteRoom DO namespace for subscriptions (Cloudflare only). */
   realtimeNamespace?: DurableObjectNamespace;
 }
@@ -59,6 +65,7 @@ export function buildGraphQLContext(c: Context<AppEnv>): GraphQLContext {
       cache: c.get('runtime').cache,
       negativeCacheTtl: resolveNegativeTtl(c.env),
     }),
+    resolveLocale: (input) => resolveLocaleRequest(c.get('db'), siteId, input),
     realtimeNamespace,
   };
 }
