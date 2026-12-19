@@ -668,6 +668,12 @@ export type SearchHit = SearchHitMeta & Record<string, unknown>;
 export interface SearchParams {
   /** Restrict to one collection. Omit for cross-collection (global) search. */
   collection?: string;
+  /**
+   * Search one language (#1164 LM7): translatable fields are matched and
+   * returned in it, with the site's fallback chain. Unknown or disabled:
+   * `400 LOCALE_NOT_SUPPORTED`.
+   */
+  locale?: string;
   /** MeiliSearch filter expression. */
   filter?: string;
   /** Sort directives, e.g. `["_updatedAt:desc"]`. */
@@ -690,6 +696,10 @@ export interface SearchResponse {
     collections?: string[];
     /** Cross-collection search: true when the collection set was capped. */
     truncated?: boolean;
+    /** The language searched, when the request named one. */
+    locale?: string;
+    /** Collections whose index has no text for that language yet: reindex them. */
+    reindexRequired?: string[];
   };
 }
 

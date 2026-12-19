@@ -64,6 +64,7 @@ export function search<Schema extends DefaultSchema>(query: string, params?: Sea
     const qs = new URLSearchParams();
     qs.set("q", query);
     if (params?.collection) qs.set("collection", params.collection);
+    if (params?.locale) qs.set("locale", params.locale);
     if (params?.filter) qs.set("filter", params.filter);
     if (params?.sort?.length) qs.set("sort", params.sort.join(","));
     if (params?.limit !== undefined) qs.set("limit", String(params.limit));
@@ -71,6 +72,21 @@ export function search<Schema extends DefaultSchema>(query: string, params?: Sea
 
     const res = await client.rawRequest<unknown>(`/api/v1/search?${qs.toString()}`);
     return res as unknown as SearchResponse;
+  };
+}
+
+/**
+ * Send one page of a collection to the search index again (site admins).
+ * Needed after the site's languages or fallback chains change. Call again
+ * with `nextCursor` until it is `null`.
+ */
+export function reindexSearch(collection: string, options: { cursor?: string | null; limit?: number } = {}) {
+  return async (client: LumiClient): Promise<{ collection: string; indexed: number; nextCursor: string | null }> => {
+    const res = await client.rawRequest<{ collection: string; indexed: number; nextCursor: string | null }>(
+      "/api/v1/search/reindex",
+      { method: "POST", body: JSON.stringify({ collection, ...options }) },
+    );
+    return res.data;
   };
 }
 
