@@ -34,7 +34,7 @@ const STRANGER = 'usr_export_route_stranger';
 const READER = 'usr_export_route_reader';
 
 const PRODUCT_FIELDS = (collectionId: string) => [
-  { siteId: SITE, collectionId, name: 'title', type: 'json', interface: 'translatable-text' },
+  { siteId: SITE, collectionId, name: 'title', type: 'json', interface: 'translatable-text', translatable: true },
   { siteId: SITE, collectionId, name: 'price', type: 'decimal', interface: 'input' },
   { siteId: SITE, collectionId, name: 'in_stock', type: 'boolean', interface: 'boolean' },
   { siteId: SITE, collectionId, name: 'meta', type: 'json', interface: 'input' },

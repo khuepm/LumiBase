@@ -4,10 +4,19 @@
   "loading": "Đang tải danh sách ngôn ngữ…",
   "loadError": "Không tải được danh sách ngôn ngữ của site.",
   "readOnly": "Chỉ quản trị viên của site mới đổi được ngôn ngữ.",
-  "columns": { "language": "Ngôn ngữ", "direction": "Hướng chữ", "enabled": "Bật", "fallback": "Fallback về", "completeness": "Nội dung" },
+  "columns": {
+    "language": "Ngôn ngữ",
+    "direction": "Hướng chữ",
+    "enabled": "Bật",
+    "fallback": "Fallback về",
+    "completeness": "Nội dung"
+  },
   "default": "Mặc định",
   "makeDefault": "Đặt làm mặc định",
-  "direction": { "ltr": "Trái sang phải", "rtl": "Phải sang trái" },
+  "direction": {
+    "ltr": "Trái sang phải",
+    "rtl": "Phải sang trái"
+  },
   "directionOf": "Hướng chữ của {{name}}",
   "nameOf": "Tên của {{code}}",
   "enabledOf": "Bật {{name}}",
@@ -25,7 +34,11 @@
     "removeOne": "Bỏ fallback về {{target}}",
     "implicit": "rồi {{code}}"
   },
-  "completeness": { "value": "{{percent}}% ({{filled}}/{{total}})", "nothing": "Chưa có gì để dịch", "label": "Mức hoàn thành nội dung của {{name}}" },
+  "completeness": {
+    "value": "{{percent}}% ({{filled}}/{{total}})",
+    "nothing": "Chưa có gì để dịch",
+    "label": "Mức hoàn thành nội dung của {{name}}"
+  },
   "add": {
     "title": "Thêm ngôn ngữ",
     "search": "Tìm theo tên hoặc gõ mã ngôn ngữ",
@@ -46,5 +59,29 @@
     "confirm": "Xóa ngôn ngữ",
     "cancel": "Hủy"
   },
-  "saveError": "Không lưu được: {{message}}"
+  "saveError": "Không lưu được: {{message}}",
+  "wizard": {
+    "title": "Bản dịch",
+    "intro": "Chọn các field lưu một giá trị cho mỗi ngôn ngữ. Giá trị hiện có được chuyển theo; hãy xem số lượng trước khi ghi.",
+    "close": "Đóng",
+    "noFields": "Collection này chưa có field tuỳ chỉnh. Hãy thêm field trước.",
+    "cancel": "Huỷ",
+    "review": "Xem thay đổi",
+    "counting": "Đang đếm…",
+    "apply": "Áp dụng",
+    "applying": "Đang áp dụng…",
+    "nothingToChange": "Chưa có gì thay đổi.",
+    "reviewTitle": "Những gì sẽ thay đổi (ngôn ngữ mặc định: {{language}})",
+    "enableCount": "{{count}} item được lưu giá trị dưới {{language}}.",
+    "disableCount": "{{count}} item chỉ giữ giá trị {{language}}.",
+    "losingCount": "{{count}} item trong đó có ngôn ngữ khác.",
+    "losingWarning": "Giá trị ở các ngôn ngữ khác {{language}} bị xoá khỏi những field này. Không hoàn tác được tại đây.",
+    "revisionsNote": "Item đã xoá cũng được chuyển đổi. Các revision đã lưu giữ nguyên dạng lúc lưu.",
+    "refusal": {
+      "TRANSLATABLE_TYPE_UNSUPPORTED": "Kiểu field này không dịch được.",
+      "TRANSLATABLE_RELATION": "Relation không dịch được. Hãy dùng field file có bản dịch hoặc các item riêng.",
+      "TRANSLATABLE_ENCRYPTED": "Field mã hoá và pii/phi không dịch được.",
+      "TRANSLATABLE_PRIMARY_KEY": "Field hệ thống không dịch được."
+    }
+  }
 }

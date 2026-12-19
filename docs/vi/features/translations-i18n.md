@@ -1,11 +1,11 @@
 ---
-version: 3
-lastUpdated: 2026-12-18T22:24:59.007Z
+version: 4
+lastUpdated: 2026-12-19T02:49:30.637Z
 sourceLang: vi
-contentHash: 37dd8b4902dc41b5
-codeVerified: 2026-12-18T22:24:59.007Z
-codeVerifiedHash: 37dd8b4902dc41b5
-codeVerifiedClaims: 24
+contentHash: df503cd4b0c73c69
+codeVerified: 2026-12-19T02:49:30.637Z
+codeVerifiedHash: df503cd4b0c73c69
+codeVerifiedClaims: 30
 ---
 
 # Translations & i18n
@@ -16,7 +16,20 @@ Trang này mô tả những gì đang chạy trong code. Epic #1164 (quản lý 
 
 1. **UI strings** — giao diện Studio, dịch qua bảng `lumibase_translations` (namespace `ui`) cộng với các gói ngôn ngữ đi kèm bundle.
 2. **Schema labels** — cột JSONB `translations` của `lumibase_collections` và `lumibase_fields`. Hiện chỉ sửa được bằng trình soạn JSON thô và chưa được Studio hiển thị theo ngôn ngữ.
-3. **Content** — giá trị field được lưu thành map theo ngôn ngữ ngay trong item: `data[field][locale]`, ví dụ `{ "en": "Hello", "vi": "Xin chào" }`. Field dùng interface `translatable-text` lưu theo dạng này. LumiBase không dùng collection junction.
+3. **Content** — giá trị field được lưu thành map theo ngôn ngữ ngay trong item: `data[field][locale]`, ví dụ `{ "en": "Hello", "vi": "Xin chào" }`. Field có cờ `translatable` lưu theo dạng này. LumiBase không dùng collection junction.
+
+### Cờ `translatable` trên field
+
+Cột `translatable` của `lumibase_fields` đánh dấu field lưu một giá trị cho mỗi ngôn ngữ. `type` của field mô tả giá trị của **một** ngôn ngữ: field `string` có cờ lưu map các chuỗi, field `richtext` có cờ lưu map các tài liệu rich text.
+
+- Cờ bật được trên các kiểu `string`, `text`, `richtext`, `json` và `file`. Server từ chối cờ trên relation, số, ngày giờ, boolean, field hệ thống, field mã hoá và field phân loại `pii` hoặc `phi`. Mã lỗi: `TRANSLATABLE_TYPE_UNSUPPORTED`, `TRANSLATABLE_RELATION`, `TRANSLATABLE_ENCRYPTED`, `TRANSLATABLE_PRIMARY_KEY`.
+- Field dùng interface `translatable-text` luôn có cờ. Migration `0086_fields_translatable` đặt cờ cho các field đã có và không đổi dữ liệu.
+- `POST /api/v1/collections/:name/translatable/preview` nhận `{ enable, disable }` (tên field) và trả về số item bị ghi lại cho từng field, không ghi gì. `POST /api/v1/collections/:name/translatable` áp dụng thay đổi. Cần quyền `schema:read` để xem trước và `schema:update` để áp dụng.
+- Khi bật, mỗi giá trị hiện có được bọc thành `{ [defaultLanguage]: value }`. Khi tắt, field giữ giá trị của ngôn ngữ mặc định và bỏ các ngôn ngữ khác; bản xem trước báo số item có ngôn ngữ khác trong `losingTranslations`. Item đã xoá mềm cũng được chuyển đổi. Các revision đã lưu giữ nguyên dạng lúc lưu.
+- Tắt cờ trên field `translatable-text` đổi field thành interface `input`, kiểu `string`.
+- Cập nhật field qua `PUT /api/v1/collections/:name/fields/:field` với `translatable` khác giá trị đang lưu cũng chuyển đổi dữ liệu trong cùng transaction. Không đổi tên field và đổi cờ trong cùng một lần cập nhật (`409 TRANSLATABLE_CHANGE_WITH_RENAME`).
+- Khi ghi item, giá trị của field có cờ phải là object có khoá là mã ngôn ngữ, hoặc `null`. Kiểu, rule và option của field được kiểm tra trên từng ngôn ngữ. Giá trị phẳng bị từ chối với mã `translatable_map_expected`, khoá không phải mã ngôn ngữ bị từ chối với mã `invalid_language_code`. Field trong block được kiểm tra theo cùng cách.
+- Export, nhân bản item, typegen, OpenAPI, promote giữa các environment và locale generator nhận biết field qua cờ. Typegen sinh `Partial<Record<Locale, T>>` với `T` là kiểu của một ngôn ngữ. Locale generator chỉ dịch field có giá trị là chuỗi.
 
 ## 2. Danh mục ngôn ngữ
 
@@ -94,6 +107,8 @@ Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missi
 ## 6. Studio
 
 - **Settings → Languages**: thêm ngôn ngữ từ danh sách gợi ý có tìm kiếm hoặc bằng mã BCP-47, kéo thả hoặc dùng nút mũi tên để sắp xếp, bật và tắt, chọn ngôn ngữ mặc định, sửa chuỗi fallback, xóa. Mỗi dòng hiển thị mức hoàn thành nội dung. Trước khi xóa, màn hình báo số item và số translation string đang dùng ngôn ngữ đó. Sau khi thêm ngôn ngữ, màn hình gợi ý chạy locale generator. Người không phải site admin chỉ xem được.
+- **Data Model → Fields → Translations**: chọn nhiều field của một collection để bật hoặc tắt bản dịch trong một lần. Field không bật được bị làm mờ kèm lý do. Bước xem lại hiển thị số item bị ghi lại và cảnh báo khi có bản dịch bị xoá, trước khi ghi.
+- Trình sửa item hiển thị field có cờ bằng interface của chính field đó, mỗi lần một ngôn ngữ, với một tab cho mỗi ngôn ngữ của site. Field trong block và repeater dùng cùng cách hiển thị.
 - Module **Translations**: danh sách translation string theo namespace và ngôn ngữ, trang Translation memory và trang Locale generator.
 - Trình sửa item: chế độ Translation hiển thị ngôn ngữ nguồn và ngôn ngữ đích cạnh nhau, có gợi ý từ translation memory và phần trăm hoàn thành.
 - Mọi danh sách ngôn ngữ trong Studio đọc từ danh mục của site. Studio không có danh sách ngôn ngữ dựng sẵn.
@@ -101,7 +116,8 @@ Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missi
 
 ## 7. Chưa có (epic #1164)
 
-- Cờ `translatable` trên field cho các kiểu ngoài text.
+- Kiểm tra `required` và `unique` theo từng ngôn ngữ. Hiện `required` chỉ yêu cầu có map.
+- Chế độ Translation, translation memory và phần trăm hoàn thành ở trình sửa item chỉ tính field có giá trị là chuỗi.
 - Tham số `locale` và `fallback` trên API đọc. Hiện API luôn trả về toàn bộ map theo ngôn ngữ.
 - Search theo ngôn ngữ.
 - Upsert hàng loạt, import và export translation string.

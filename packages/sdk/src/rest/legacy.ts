@@ -89,6 +89,8 @@ import {
   LanguageUsageResource,
   LanguageCatalogEntryResource,
   LanguageCompletenessResource,
+  TranslatableChangeInput,
+  TranslatableChangeResource,
   SiteResource,
   SiteConfigUpdate,
   DomainResource,
@@ -155,6 +157,18 @@ export function legacyRest() {
         client.rawRequest<CollectionResource>(`/api/v1/collections/${name}`),
       compiled: (name: string) =>
         client.rawRequest<CollectionResource>(`/api/v1/collections/${name}/compiled`),
+      /** What turning translations on/off would do, per field. Writes nothing. */
+      previewTranslatable: (name: string, change: TranslatableChangeInput) =>
+        client.rawRequest<TranslatableChangeResource>(`/api/v1/collections/${name}/translatable/preview`, {
+          method: "POST",
+          body: JSON.stringify(change),
+        }),
+      /** Turn translations on and/or off for several fields; stored values are converted. */
+      setTranslatable: (name: string, change: TranslatableChangeInput) =>
+        client.rawRequest<TranslatableChangeResource>(`/api/v1/collections/${name}/translatable`, {
+          method: "POST",
+          body: JSON.stringify(change),
+        }),
       create: (input: CollectionInput) =>
         client.rawRequest<CollectionResource>("/api/v1/collections", {
           method: "POST",

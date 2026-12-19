@@ -1,14 +1,14 @@
 ---
-version: 3
-lastUpdated: 2026-12-18T22:24:59.007Z
+version: 4
+lastUpdated: 2026-12-19T02:49:30.637Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 37dd8b4902dc41b5
+sourceHash: df503cd4b0c73c69
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-18T22:24:59.007Z
-codeVerifiedHash: 37dd8b4902dc41b5
-codeVerifiedClaims: 24
+codeVerified: 2026-12-19T02:49:30.637Z
+codeVerifiedHash: df503cd4b0c73c69
+codeVerifiedClaims: 30
 ---
 
 # Translations & i18n
@@ -19,7 +19,20 @@ This page describes what runs in the code today. Epic #1164 (language management
 
 1. **UI strings** — the Studio interface, translated through the `lumibase_translations` table (namespace `ui`) plus the language packs shipped in the bundle.
 2. **Schema labels** — the `translations` JSONB column of `lumibase_collections` and `lumibase_fields`. Today it can only be edited as raw JSON, and Studio does not yet show labels per language.
-3. **Content** — a field value is stored as a per-language map inside the item: `data[field][locale]`, for example `{ "en": "Hello", "vi": "Xin chào" }`. Fields that use the `translatable-text` interface are stored this way. LumiBase does not use junction collections.
+3. **Content** — a field value is stored as a per-language map inside the item: `data[field][locale]`, for example `{ "en": "Hello", "vi": "Xin chào" }`. Fields with the `translatable` flag are stored this way. LumiBase does not use junction collections.
+
+### The `translatable` flag on a field
+
+The `translatable` column of `lumibase_fields` marks a field that stores one value per language. The field's `type` describes the value of **one** language: a flagged `string` field stores a map of strings, a flagged `richtext` field stores a map of rich-text documents.
+
+- The flag can be set on the types `string`, `text`, `richtext`, `json` and `file`. The server refuses it on relations, numbers, dates and times, booleans, system fields, encrypted fields and fields classified `pii` or `phi`. Error codes: `TRANSLATABLE_TYPE_UNSUPPORTED`, `TRANSLATABLE_RELATION`, `TRANSLATABLE_ENCRYPTED`, `TRANSLATABLE_PRIMARY_KEY`.
+- A field that uses the `translatable-text` interface always has the flag. Migration `0086_fields_translatable` sets it on existing fields and does not change data.
+- `POST /api/v1/collections/:name/translatable/preview` takes `{ enable, disable }` (field names) and returns the number of items rewritten for each field, writing nothing. `POST /api/v1/collections/:name/translatable` applies the change. The preview needs `schema:read` and the change needs `schema:update`.
+- Turning the flag on wraps every existing value as `{ [defaultLanguage]: value }`. Turning it off keeps the default-language value and drops the other languages; the preview reports the number of items that hold other languages in `losingTranslations`. Soft-deleted items are converted too. Saved revisions keep the shape they were saved with.
+- Turning the flag off on a `translatable-text` field changes the field to the `input` interface and the `string` type.
+- A field update through `PUT /api/v1/collections/:name/fields/:field` with a `translatable` value different from the stored one also converts the data, in the same transaction. A rename and a flag change cannot go in the same update (`409 TRANSLATABLE_CHANGE_WITH_RENAME`).
+- On an item write, the value of a flagged field must be an object keyed by language code, or `null`. The type, rules and options of the field are checked on each language. A flat value is refused with the code `translatable_map_expected`, a key that is not a language code is refused with the code `invalid_language_code`. A field inside a block is checked the same way.
+- Export, item duplication, typegen, OpenAPI, promotion between environments and the locale generator recognise the field by the flag. Typegen emits `Partial<Record<Locale, T>>` where `T` is the type of one language. The locale generator translates only fields whose value is a string.
 
 ## 2. Language registry
 
@@ -97,6 +110,8 @@ The namespace is `ui`, `field` or `content`. Every string has a `status`: `missi
 ## 6. Studio
 
 - **Settings → Languages**: add a language from a searchable list of suggestions or by BCP-47 code, reorder by drag and drop or with the arrow buttons, enable and disable, pick the default language, edit the fallback chain, remove. Every row shows content completeness. Before a removal the screen reports how many items and translation strings use the language. After a language is added the screen suggests running the locale generator. People who are not site admins can only view it.
+- **Data Model → Fields → Translations**: pick several fields of a collection to turn translations on or off in one step. A field that cannot be translated is greyed out with the reason. The review step shows the number of items rewritten, and warns when translations are deleted, before anything is written.
+- The item editor shows a flagged field with the field's own interface, one language at a time, with one tab for each language of the site. Fields inside blocks and repeaters are shown the same way.
 - The **Translations** module: the list of translation strings by namespace and language, the Translation memory page and the Locale generator page.
 - The item editor: Translation mode shows the source and the target language side by side, with suggestions from translation memory and a completion percentage.
 - Every language list in Studio is read from the site's registry. Studio has no built-in list of languages.
@@ -104,7 +119,8 @@ The namespace is `ui`, `field` or `content`. Every string has a `status`: `missi
 
 ## 7. Not there yet (epic #1164)
 
-- A `translatable` flag on fields for types other than text.
+- `required` and `unique` checks per language. Today `required` only asks for the map.
+- Translation mode, translation memory and the completion percentage in the item editor count only fields whose value is a string.
 - The `locale` and `fallback` parameters on read APIs. Today the API always returns the whole per-language map.
 - Per-language search.
 - Bulk upsert, import and export of translation strings.

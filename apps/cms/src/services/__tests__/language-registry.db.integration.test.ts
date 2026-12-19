@@ -121,7 +121,7 @@ describe.skipIf(!hasDbIntegrationUrl)('language registry — DB integration', ()
     for (const siteId of [SITE, OTHER]) {
       const [posts] = await db.insert(collections).values({ siteId, name: 'posts' }).returning();
       await db.insert(fields).values([
-        { siteId, collectionId: posts!.id, name: 'title', type: 'json', interface: 'translatable-text' },
+        { siteId, collectionId: posts!.id, name: 'title', type: 'json', interface: 'translatable-text', translatable: true },
         { siteId, collectionId: posts!.id, name: 'slug', type: 'string', interface: 'input' },
       ]);
       await db.insert(items).values([
@@ -163,10 +163,10 @@ describe.skipIf(!hasDbIntegrationUrl)('language registry — DB integration', ()
       const [posts] = await db.insert(collections).values({ siteId, name: 'posts' }).returning();
       const [pages] = await db.insert(collections).values({ siteId, name: 'pages' }).returning();
       await db.insert(fields).values([
-        { siteId, collectionId: posts!.id, name: 'title', type: 'json', interface: 'translatable-text' },
-        { siteId, collectionId: posts!.id, name: 'body', type: 'json', interface: 'translatable-text' },
+        { siteId, collectionId: posts!.id, name: 'title', type: 'json', interface: 'translatable-text', translatable: true },
+        { siteId, collectionId: posts!.id, name: 'body', type: 'json', interface: 'translatable-text', translatable: true },
         { siteId, collectionId: posts!.id, name: 'slug', type: 'string', interface: 'input' },
-        { siteId, collectionId: pages!.id, name: 'heading', type: 'json', interface: 'translatable-text' },
+        { siteId, collectionId: pages!.id, name: 'heading', type: 'json', interface: 'translatable-text', translatable: true },
       ]);
       await db.insert(items).values([
         { id: `${siteId}_p1`, siteId, collectionId: posts!.id, data: { title: { en: 'A', vi: 'Á' }, body: { en: 'B' } } },

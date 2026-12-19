@@ -4,10 +4,19 @@
   "loading": "Loading languages…",
   "loadError": "Could not load the site languages.",
   "readOnly": "Only site administrators can change languages.",
-  "columns": { "language": "Language", "direction": "Direction", "enabled": "Enabled", "fallback": "Falls back to", "completeness": "Content" },
+  "columns": {
+    "language": "Language",
+    "direction": "Direction",
+    "enabled": "Enabled",
+    "fallback": "Falls back to",
+    "completeness": "Content"
+  },
   "default": "Default",
   "makeDefault": "Make default",
-  "direction": { "ltr": "Left to right", "rtl": "Right to left" },
+  "direction": {
+    "ltr": "Left to right",
+    "rtl": "Right to left"
+  },
   "directionOf": "Direction of {{name}}",
   "nameOf": "Name of {{code}}",
   "enabledOf": "{{name}} enabled",
@@ -25,7 +34,11 @@
     "removeOne": "Stop falling back to {{target}}",
     "implicit": "then {{code}}"
   },
-  "completeness": { "value": "{{percent}}% ({{filled}} of {{total}})", "nothing": "Nothing to translate yet", "label": "{{name}} content completeness" },
+  "completeness": {
+    "value": "{{percent}}% ({{filled}} of {{total}})",
+    "nothing": "Nothing to translate yet",
+    "label": "{{name}} content completeness"
+  },
   "add": {
     "title": "Add a language",
     "search": "Search by name or type a language code",
@@ -46,5 +59,29 @@
     "confirm": "Remove language",
     "cancel": "Cancel"
   },
-  "saveError": "Could not save: {{message}}"
+  "saveError": "Could not save: {{message}}",
+  "wizard": {
+    "title": "Translations",
+    "intro": "Tick the fields that hold one value per language. Existing values move with the change; review the counts before anything is written.",
+    "close": "Close",
+    "noFields": "This collection has no custom fields yet. Add a field first.",
+    "cancel": "Cancel",
+    "review": "Review changes",
+    "counting": "Counting…",
+    "apply": "Apply",
+    "applying": "Applying…",
+    "nothingToChange": "Nothing is changed yet.",
+    "reviewTitle": "What will change (default language: {{language}})",
+    "enableCount": "{{count}} item(s) get their value stored under {{language}}.",
+    "disableCount": "{{count}} item(s) keep only their {{language}} value.",
+    "losingCount": "{{count}} of them hold other languages.",
+    "losingWarning": "Values in languages other than {{language}} are deleted from these fields. This cannot be undone here.",
+    "revisionsNote": "Deleted items are converted too. Saved revisions keep the shape they were saved with.",
+    "refusal": {
+      "TRANSLATABLE_TYPE_UNSUPPORTED": "This field type cannot be translated.",
+      "TRANSLATABLE_RELATION": "Relations cannot be translated. Use a translatable file field or separate items.",
+      "TRANSLATABLE_ENCRYPTED": "Encrypted and pii/phi fields cannot be translated.",
+      "TRANSLATABLE_PRIMARY_KEY": "System fields cannot be translated."
+    }
+  }
 }

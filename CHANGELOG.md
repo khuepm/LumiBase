@@ -22,6 +22,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   Studio gains **Settings → Languages** (LM3): searchable add, drag or arrow reorder, enable/disable, default,
   fallback chain editor, removal with a usage report, and content completeness per language
   (`GET /api/v1/languages/completeness`, site admin; `GET /api/v1/languages/:code/usage` is site admin too).
+  Fields gain a **`translatable` flag** (LM4, migration `0086_fields_translatable`): allowed on `string`, `text`,
+  `richtext`, `json` and `file` fields, set automatically on `translatable-text` fields. `POST
+  /api/v1/collections/:name/translatable` (+ `/preview`) turns it on or off for several fields and converts stored
+  values both ways with an affected-item count; Studio adds **Data Model → Fields → Translations** and edits any
+  flagged field one language at a time. Export, duplicate, typegen, OpenAPI, environment promotion and the locale
+  generator read the flag instead of the interface name. **Upgrade:** a write to a translatable field must send an
+  object keyed by language code; a flat value is refused (`translatable_map_expected`).
   **Upgrade:** Studio and the server no longer assume English and Vietnamese when a site has no `locales` setting;
   such a site now has its default language only. Migration `0085_language_registry_backfill` writes
   `[default language, en, vi]` for every existing site without the setting, so existing sites keep the languages they

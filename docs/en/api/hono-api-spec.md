@@ -1,11 +1,11 @@
 ---
-version: 96
-lastUpdated: 2026-12-18T22:25:00.295Z
+version: 97
+lastUpdated: 2026-12-19T02:49:30.904Z
 sourceLang: en
-contentHash: 4808a255f6670140
-codeVerified: 2026-12-18T22:25:00.295Z
-codeVerifiedHash: 4808a255f6670140
-codeVerifiedClaims: 936
+contentHash: fc6af108f154f4ae
+codeVerified: 2026-12-19T02:49:30.904Z
+codeVerifiedHash: fc6af108f154f4ae
+codeVerifiedClaims: 940
 ---
 
 # Hono API Specification — LumiBase
@@ -847,6 +847,8 @@ Fields live under their collection. There is no separate `/api/v1/fields` route.
 | `GET` | `/api/v1/collections/:name/fields` | List fields in a collection (`schema:read`) |
 | `PUT` | `/api/v1/collections/:name/fields/:field` | Create or update a field (`schema:update`) |
 | `DELETE` | `/api/v1/collections/:name/fields/:field` | Remove a field (`schema:delete`); query `force`, `backupToRevisions`, `confirmRiskyChange` |
+| `POST` | `/api/v1/collections/:name/translatable/preview` | What turning translations on or off would do (#1164): body `{ enable?, disable? }` (field names), returns `{ collection, defaultLanguage, fields[{ field, action, changed, items, losingTranslations, refusal }] }`. Writes nothing (`schema:read`) |
+| `POST` | `/api/v1/collections/:name/translatable` | Set or clear the `translatable` flag on several fields and convert stored values: on wraps each value as `{ [defaultLanguage]: value }`, off keeps the default-language value. Refused as a whole when one field cannot be translatable (`schema:update`) |
 
 The field name comes from the path. `PUT` creates the field when it does not
 exist and updates it otherwise; send `renameFrom` to rename an existing field

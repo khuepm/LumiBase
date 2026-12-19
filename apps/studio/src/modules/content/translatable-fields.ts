@@ -1,22 +1,33 @@
 import type { FieldResource } from '@lumibase/sdk';
+import { TRANSLATABLE_TEXT_INTERFACE, isTranslatableField } from '@lumibase/contracts/field';
 
 /**
  * Translation helpers for the content editor.
  *
- * A translatable field uses the `translatable-text` interface and stores its
- * value as a per-locale map inside `item.data[fieldName]`
- * (e.g. `{ en: 'Hello', vi: 'Xin chào' }`). This is the existing convention —
- * see `interfaces/translatable-text.tsx`. These helpers centralise how we
+ * A translatable field carries the `translatable` flag and stores its value
+ * as a per-locale map inside `item.data[fieldName]`
+ * (e.g. `{ en: 'Hello', vi: 'Xin chào' }`). These helpers centralise how we
  * detect such fields and read/write a single locale so Translation mode,
  * the suggestion popover, and completion % all agree.
  */
 
-/** Interface id that marks a field as per-locale translatable. */
-export const TRANSLATABLE_INTERFACE = 'translatable-text';
+/** Interface that renders every language of a translatable string at once. */
+export const TRANSLATABLE_INTERFACE = TRANSLATABLE_TEXT_INTERFACE;
 
-/** Fields that hold a per-locale value map, in editor order. */
+/** Every field that holds a per-locale value map, in editor order. */
+export function allTranslatableFields(fields: FieldResource[]): FieldResource[] {
+  return fields.filter((f) => isTranslatableField(f));
+}
+
+/**
+ * Translatable fields whose value in one language is a string, in editor
+ * order. Translation mode, suggestions, translation memory and completion %
+ * work on text; a translatable rich-text or file field is edited in the form.
+ */
 export function translatableFields(fields: FieldResource[]): FieldResource[] {
-  return fields.filter((f) => f.interface === TRANSLATABLE_INTERFACE);
+  return allTranslatableFields(fields).filter(
+    (f) => f.type === 'string' || f.type === 'text' || f.interface === TRANSLATABLE_TEXT_INTERFACE,
+  );
 }
 
 /** Coerce a raw field value to its `{ locale: text }` map (empty when absent/scalar). */

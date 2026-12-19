@@ -176,7 +176,7 @@ export async function setDefaultLanguage(db: Db, siteId: string, codeInput: stri
 /** Translatable field names of the site, grouped by collection id. */
 async function translatableFieldsByCollection(db: Db, siteId: string): Promise<Map<string, string[]>> {
   const fieldRows = await db
-    .select({ collectionId: fields.collectionId, name: fields.name, interface: fields.interface })
+    .select({ collectionId: fields.collectionId, name: fields.name, translatable: fields.translatable })
     .from(fields)
     .where(eq(fields.siteId, siteId));
   const byCollection = new Map<string, string[]>();

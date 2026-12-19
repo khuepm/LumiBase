@@ -21,7 +21,7 @@ import type { ItemRow, ListItemsParams } from '../item-service';
 /** Unit tests for collection export (#727). */
 
 const FIELDS = [
-  { name: 'title', type: 'json', interface: 'translatable-text', hidden: false },
+  { name: 'title', type: 'json', interface: 'translatable-text', translatable: true, hidden: false },
   { name: 'price', type: 'decimal', interface: 'input', hidden: false },
   { name: 'in_stock', type: 'boolean', interface: 'boolean', hidden: false },
   { name: 'meta', type: 'json', interface: 'input', hidden: false },

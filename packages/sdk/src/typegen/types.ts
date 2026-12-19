@@ -22,6 +22,12 @@ export interface TypegenField {
    * per-locale map or a file reference from a plain scalar.
    */
   interface?: string;
+  /**
+   * The field stores one value per language (`{ en: …, vi: … }`); `type` is the
+   * type of one language. Absent in manifests from servers older than the flag,
+   * where the `translatable-text` interface is the only marker.
+   */
+  translatable?: boolean;
   required: boolean;
   nullable: boolean;
   readonly?: boolean;

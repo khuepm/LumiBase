@@ -196,7 +196,7 @@ function mapFieldTypeToTs(
   if (shape.kind === 'localized' || shape.kind === 'file' || shape.kind === 'files') {
     const wire =
       shape.kind === 'localized'
-        ? 'Partial<Record<Locale, string>>'
+        ? `Partial<Record<Locale, ${shape.value === 'richtext' ? 'RichTextDocument' : shape.value === 'json' ? 'unknown' : 'string'}>>`
         : shape.kind === 'file'
           ? 'string'
           : 'string[]';

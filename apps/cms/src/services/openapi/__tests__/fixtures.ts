@@ -79,7 +79,7 @@ export function matrixManifest(): TypegenManifest {
       field('pin', 'hash'),
       field('location', 'geometry'),
       field('kind', 'string', { enum: ['news', 'blog'] }),
-      field('headline', 'json', { interface: 'translatable-text' }),
+      field('headline', 'json', { interface: 'translatable-text', translatable: true }),
       field('cover', 'uuid', { interface: 'file' }),
       field('gallery', 'alias', { interface: 'files' }),
       field('secret_note', 'string', { encrypted: true }),
