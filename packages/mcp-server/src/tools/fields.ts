@@ -54,6 +54,10 @@ export const fieldDefinitionSchema = z.object({
   readonly: z.boolean().optional(),
   hidden: z.boolean().optional(),
   encrypted: z.boolean().optional(),
+  translatable: z
+    .boolean()
+    .optional()
+    .describe('Store one value per site language (`{ "<code>": value }`). Refused for system, relation, slug, encrypted and pii/phi fields.'),
   // Accepted by REST but missing here, so the SDK stripped them and a
   // `classification: "pii"` request returned success without classifying.
   classification: z.enum(['none', 'internal', 'pii', 'phi']).optional()
