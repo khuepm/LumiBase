@@ -13,6 +13,7 @@ import {
   searchableFields,
   syncFilterColumns,
 } from '../filter-types';
+import { pruneFilter } from '../filter-types';
 
 const fld = (name: string, type: string, extra: Partial<FieldResource> = {}) =>
   ({ id: name, name, type, interface: 'input', hidden: false, ...extra }) as unknown as FieldResource;
@@ -117,3 +118,14 @@ describe('search in the list URL', async () => {
     expect(readListSearch({ q: 'x'.repeat(500) }).search).toHaveLength(200);
   });
 });
+
+describe('pruneFilter (#1256 TB07, AC10)', () => {
+  const ok = (k: string) => k !== 'author.secret';
+  it('drops refused keys through _and and drops an _or that lost a branch', () => {
+    expect(pruneFilter({ 'author.secret': { _eq: 1 } }, ok)).toBeUndefined();
+    expect(pruneFilter({ _and: [{ 'author.secret': { _eq: 1 } }, { title: { _eq: 'x' } }] }, ok)).toEqual({ _and: [{ title: { _eq: 'x' } }] });
+    expect(pruneFilter({ _or: [{ 'author.secret': { _eq: 1 } }, { title: { _eq: 'x' } }], status: { _eq: 'draft' } }, ok)).toEqual({ status: { _eq: 'draft' } });
+    expect(pruneFilter(undefined, ok)).toBeUndefined();
+  });
+});
+

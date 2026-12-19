@@ -591,4 +591,24 @@ describe('items list — relation columns (#1256 TB06)', () => {
     await waitFor(() => expect(headers()).toEqual(['', 'id', 'Author › Name']));
     await waitFor(() => expect(screen.getByText('Ada')).toBeTruthy());
   });
+
+  it('opens a saved view that sorts and filters through a now unreadable relation field without them (AC10)', async () => {
+    state.unreadable.add('email');
+    presets.effective = {
+      id: 'p_own',
+      sourceScope: 'user',
+      collection: 'tasks',
+      layoutQuery: { sort: { field: 'author.email', dir: 'asc' } },
+      filter: { _and: [{ 'author.email': { _contains: 'a@' } }, { 'author.name': { _eq: 'Ada' } }] },
+      layoutOptions: {},
+    };
+    renderPage([m2oField, f('f2', 'title')]);
+    await waitFor(() => expect(screen.getByText('Ada')).toBeTruthy());
+    // Never sent through the unreadable related field, not even before the relations load.
+    for (const [params] of list.mock.calls as Array<[{ sort?: string[]; filter?: unknown }]>) {
+      expect(params.sort).not.toEqual(['author.email']);
+      expect(JSON.stringify(params.filter ?? {})).not.toContain('author.email');
+    }
+    expect(lastParams()).toEqual(expect.objectContaining({ sort: ['-updated_at'], filter: { _and: [{ 'author.name': { _eq: 'Ada' } }] } }));
+  });
 });

@@ -166,6 +166,31 @@ export function andFilters(...parts: Array<ItemFilter | undefined>): ItemFilter 
   return { _and: set };
 }
 
+/**
+ * Drops every condition on a field key `usable` refuses, walking `_and`/`_or`
+ * (`undefined` when nothing is left). A saved view that filters through a
+ * relation the user can no longer read then opens without that condition
+ * (AC10), instead of the API refusing the whole list.
+ */
+export function pruneFilter(filter: ItemFilter | undefined, usable: (key: string) => boolean): ItemFilter | undefined {
+  if (!filter) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(filter)) {
+    if (key === '_and' || key === '_or') {
+      if (!Array.isArray(value)) continue;
+      const parts = value
+        .map((p) => (p && typeof p === 'object' ? pruneFilter(p as ItemFilter, usable) : undefined))
+        .filter((p): p is ItemFilter => p !== undefined);
+      // An `_or` that lost a branch would match more than it did: drop it whole.
+      if (key === '_or' && parts.length !== value.length) continue;
+      if (parts.length > 0) out[key] = parts;
+    } else if (key.startsWith('_') || usable(key)) {
+      out[key] = value;
+    }
+  }
+  return Object.keys(out).length > 0 ? (out as ItemFilter) : undefined;
+}
+
 // ── Filter → column (decision 3) ─────────────────────────────────────────────
 
 export interface FilterColumnState {

@@ -37,7 +37,7 @@ import {
   type RelationSource,
 } from './relation-columns';
 import { FilterBuilder, compileFilter, type FilterCondition } from './filter-builder';
-import { andFilters, filterFieldOptions, filterKindOf, isFilterableField, searchFilter, searchableFields, syncFilterColumns } from './filter-types';
+import { andFilters, filterFieldOptions, filterKindOf, isFilterableField, pruneFilter, searchFilter, searchableFields, syncFilterColumns } from './filter-types';
 import { MapLayout, geopointFields } from './geo/map-layout';
 import { ListLayoutToggle, type ListLayout } from './geo/list-layout-toggle';
 import { CollectionTreeView } from './tree-view';
@@ -470,14 +470,38 @@ export function ItemsListPage() {
   const hasGeo = geopointFields(filterableFields).length > 0 && !showTree;
   const showMap = hasGeo && layout === 'map';
 
+  // A sort or filter through an m2o relation (TB07) the user can no longer use
+  // — related collection or field unreadable, relation gone — is left out of
+  // the request, so an old saved view still opens (AC10) instead of the API
+  // guard refusing the list. Such keys wait for the relations to load.
+  const m2oBases = useMemo(
+    () => new Set(relationSources(collection, relationsQuery.data ?? []).filter((s) => !s.many).map((s) => s.base)),
+    [collection, relationsQuery.data],
+  );
+  const relationsSettled = !relationsQuery.isLoading && relatedFieldQueries.every((q) => !q.isLoading);
+  const relationFilterNames = useMemo(() => new Set(allFilterOptions.map((o) => o.name)), [allFilterOptions]);
+  const throughRelation = (key: string) => key.includes('.') && m2oBases.has(key.split('.')[0]!);
+  const querySort = useMemo<SortState>(() => {
+    if (!throughRelation(sort.field)) return sort;
+    const rel = relationColumn(sort.field);
+    return rel && !rel.source.many && isSortableField(rel.field) ? sort : defaultSort(manualSort);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sort, m2oBases, relatedFields, relationSourcesList, manualSort]);
+  const queryFilter = useMemo(
+    () => pruneFilter(filterPayload, (key) => !throughRelation(key) || relationFilterNames.has(key)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [filterPayload, m2oBases, relationFilterNames],
+  );
+  const usesDottedKey = sort.field.includes('.') || JSON.stringify(filterPayload ?? {}).includes('.');
+
   const itemsQuery = useQuery({
-    queryKey: ['items', collection, filterPayload, sort, page, modifiedOnly, deep],
+    queryKey: ['items', collection, queryFilter, querySort, page, modifiedOnly, deep],
     queryFn: () =>
       client.items(collection as never).list({
         ...(modifiedOnly ? { modifiedSincePublish: true } : {}),
         ...(deep ? { deep } : {}),
-        filter: filterPayload,
-        sort: [`${sort.dir === 'desc' ? '-' : ''}${sort.field}`],
+        filter: queryFilter,
+        sort: [`${querySort.dir === 'desc' ? '-' : ''}${querySort.field}`],
         limit: PAGE_SIZE,
         offset: page * PAGE_SIZE,
       }),
@@ -487,6 +511,7 @@ export function ItemsListPage() {
       canRead &&
       !collectionQuery.isLoading &&
       !showTree &&
+      (!usesDottedKey || relationsSettled) &&
       (collectionQuery.data?.singleton !== true || wantsListView(search)),
   });
 
@@ -500,7 +525,7 @@ export function ItemsListPage() {
   }, [manualSort]);
   // Manual order (#1256 TB03): the dropped row moves at once; a failed move
   // restores the previous order and says why.
-  const itemsKey = ['items', collection, filterPayload, sort, page, modifiedOnly, deep] as const;
+  const itemsKey = ['items', collection, queryFilter, querySort, page, modifiedOnly, deep] as const;
   const [moveError, setMoveError] = useState<string | null>(null);
   type ItemsPage = { data: ListRow[]; meta?: unknown };
   const reorderMutation = useMutation({
