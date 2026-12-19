@@ -23,6 +23,8 @@ function emptyDb(state = { auditWrites: 0 }): Database {
   return {
     select: () => fluent,
     insert: () => insertFluent,
+    // Role-flag policy resync at the end of an apply (#358).
+    execute: () => Promise.resolve([]),
     transaction: async (cb: (tx: Database) => Promise<unknown>) => cb(emptyDb(state)),
   } as unknown as Database;
 }
