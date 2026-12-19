@@ -6,4 +6,5 @@ export function appendLocale(qs: URLSearchParams, options: LocaleReadOptions): v
   qs.set("locale", options.locale);
   if (options.fallback === false) qs.set("fallback", "false");
   else if (Array.isArray(options.fallback)) qs.set("fallback", options.fallback.join(","));
+  if (options.translations === "approved") qs.set("translations", "approved");
 }

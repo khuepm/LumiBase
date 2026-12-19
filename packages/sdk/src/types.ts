@@ -522,6 +522,8 @@ export interface LocaleReadOptions {
    * language codes replaces the chain. Needs `locale`.
    */
   fallback?: boolean | string[];
+  /** `"approved"`: return only translations whose status is `approved` (#1164 LM12). Needs `locale`. */
+  translations?: "all" | "approved";
 }
 
 /** `meta.locale` of a read that resolved a locale. */

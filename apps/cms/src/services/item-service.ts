@@ -24,7 +24,7 @@ import { SchemaService } from './schema-service';
 import { validateItem, type ValidationIssue } from './validation';
 import { isTranslatableField, type ValidationLanguages } from '@lumibase/contracts/schemas';
 import { readLanguageRegistry } from './language-registry';
-import { flattenTranslatable, localizeFilter, localizeSort, type LocaleRead } from './locale-resolution';
+import { flattenTranslatable, localeReadSource, localizeFilter, localizeSort, type LocaleRead } from './locale-resolution';
 import {
   ItemIntegrityError,
   applyFieldDefaults,
@@ -72,6 +72,19 @@ import { sqlInList } from './sql-in-list';
 import type { PolicyRule } from '@lumibase/contracts';
 import { diffFields, type Change } from '@lumibase/contracts';
 import { isZonedDateTimeField, normalizeZonedDateTime, ZonedDateTimeError } from '@lumibase/contracts/field';
+import {
+  changedLanguages,
+  changedTranslations,
+  forbiddenLanguages,
+  languageStatus,
+  nextTranslationStatus,
+  translationStatusOf,
+  translationStatusView,
+  type SettableTranslationStatus,
+  type TranslationStatus,
+  type TranslationStatusMap,
+} from '@lumibase/contracts/field';
+import { siteLanguageCodes } from './language-registry';
 import { CryptoService, DecryptionError, SingleKeyProvider, type CryptoContext } from './crypto-service';
 import {
   newEnvelopeRecordCipher,
@@ -256,6 +269,12 @@ export interface ItemWriteOptions {
    * recorded on the revision as `contributors`. Omit for an ordinary write.
    */
   revisionContributors?: string[];
+  /**
+   * Workflow status for translated values this write sets (#1164 LM12), for
+   * example `machine` for values a translation provider produced. A changed
+   * value without an entry here goes back to draft.
+   */
+  translationStatus?: Array<{ field: string; language: string; status: SettableTranslationStatus }>;
 }
 
 /** Out-parameter for `detail`: values the caller needs that projection may drop. */
@@ -318,6 +337,16 @@ export interface ItemErrorIssue {
   code: string;
   message: string;
   locale?: string;
+}
+
+/** Workflow status of an item's translations (#1164 LM12). */
+export interface ItemTranslationStatus {
+  /** `{ [field]: { [language]: status } }` for every translatable field and site language. */
+  fields: Record<string, Record<string, TranslationStatus>>;
+  /** One status per language: the least advanced among its values. */
+  languages: Record<string, TranslationStatus>;
+  /** Languages the caller may write; `null` = every language. */
+  writableLanguages: string[] | null;
 }
 
 export class ItemServiceError extends Error {
@@ -1376,6 +1405,8 @@ export class ItemService {
        * key type. Taken ids answer `409 ITEM_ID_EXISTS` as usual.
        */
       fixedId?: string;
+      /** See {@link ItemWriteOptions.translationStatus}. */
+      translationStatus?: ItemWriteOptions['translationStatus'];
     } = {},
   ) {
     const coll = await this.resolveCollection(collectionName);
@@ -1464,6 +1495,7 @@ export class ItemService {
       await this.assertItemIdAvailable(recordId);
     }
     const integrityFields = (await this.schemaService.getCompiled(collectionName))?.fields;
+    const l10n = await this.languageWrite(collectionName, perm, null, data, undefined, opts.translationStatus);
     const row = await runSiteTransaction(this.deps.db, this.deps.siteId, async (tx) => {
       const placement = tree
         ? await this.placeNewTreeItem(tx, coll.id, tree, recordId, {
@@ -1486,6 +1518,7 @@ export class ItemService {
           publishAt,
           unpublishAt,
           ...publicationStamps(null, { status, dataChanged: true }),
+          translationStatus: l10n.status,
           dekWrapped: cryptoOut.wrappedDek ?? null,
           userCreated: this.deps.userId ?? null,
           userUpdated: this.deps.userId ?? null,
@@ -1496,7 +1529,7 @@ export class ItemService {
         siteId: this.deps.siteId,
         collectionId: coll.id,
         itemId: inserted.id,
-        delta: { before: null, after: encryptedData },
+        delta: { before: null, after: encryptedData, ...(l10n.locales.length ? { locales: l10n.locales } : {}) },
         userId: this.deps.userId ?? null,
         authorType: this.provenance.authorType,
         createdByRunId: this.provenance.runId ?? null,
@@ -1672,6 +1705,14 @@ export class ItemService {
         )
       : null;
     const cryptoOut: CryptoRecordOpts = {};
+    const l10n = await this.languageWrite(
+      collectionName,
+      perm,
+      currentData,
+      finalData,
+      (rawRow as { translationStatus?: unknown }).translationStatus,
+      opts.translationStatus,
+    );
     const encryptedFinal = await this.processCrypto(collectionName, finalData, 'encrypt', id, true, false, undefined, cryptoOut);
 
     // Law Zero: human edits on intent-governed collections pin the fields
@@ -1700,6 +1741,7 @@ export class ItemService {
             publishRequested: patch.status === 'published',
           }),
           dekWrapped: cryptoOut.wrappedDek ?? null,
+          translationStatus: l10n.status,
           ...(effectiveWindow
             ? { publishAt: effectiveWindow.publishAt, unpublishAt: effectiveWindow.unpublishAt }
             : {}),
@@ -1734,7 +1776,11 @@ export class ItemService {
         siteId: this.deps.siteId,
         collectionId: coll.id,
         itemId: id,
-        delta: { before: rawRow.data as Record<string, unknown>, after: encryptedFinal },
+        delta: {
+          before: rawRow.data as Record<string, unknown>,
+          after: encryptedFinal,
+          ...(l10n.locales.length ? { locales: l10n.locales } : {}),
+        },
         userId: this.deps.userId ?? null,
         authorType: this.provenance.authorType,
         createdByRunId: this.provenance.runId ?? null,
@@ -1832,6 +1878,45 @@ export class ItemService {
     return applyHiddenValuePolicy(compiled.fields, result.data, layout).data;
   }
 
+  /**
+   * Per-language side of an item write (#1164 LM12). Refuses a change to a
+   * translation in a language the principal's permission does not cover
+   * (`403 LOCALE_FORBIDDEN`), and returns what the write records: the
+   * languages it changed and the status map after it.
+   */
+  private async languageWrite(
+    collectionName: string,
+    perm: CompiledPermission | null,
+    before: Record<string, unknown> | null,
+    after: Record<string, unknown>,
+    currentStatus?: unknown,
+    set?: ItemWriteOptions['translationStatus'],
+  ): Promise<{ locales: string[]; status: TranslationStatusMap }> {
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    const changes = changedTranslations(compiled?.fields ?? [], before, after);
+    const asked = (set ?? []).filter((entry) => !changes.some((c) => c.field === entry.field && c.language === entry.language));
+    const forbidden = forbiddenLanguages([...changes, ...asked], perm?.locales);
+    if (forbidden.length > 0) {
+      throw new ItemServiceError(
+        'LOCALE_FORBIDDEN',
+        `You may not write ${forbidden.length === 1 ? 'the language' : 'the languages'} ${forbidden.map((code) => `"${code}"`).join(', ')} in "${collectionName}".`,
+        403,
+        [...changes, ...asked]
+          .filter((change) => forbidden.includes(change.language))
+          .map((change) => ({
+            field: change.field,
+            code: 'LOCALE_FORBIDDEN',
+            locale: change.language,
+            message: `Language "${change.language}" is not writable.`,
+          })),
+      );
+    }
+    return {
+      locales: changedLanguages(changes),
+      status: nextTranslationStatus((currentStatus ?? {}) as TranslationStatusMap, changes, set ?? []),
+    };
+  }
+
   /** Per-collection languages for the search document (#1164 LM7), read once per service. */
   private readonly searchLocalizations = new Map<string, Promise<SearchLocalization | null>>();
 
@@ -1854,6 +1939,84 @@ export class ItemService {
       this.searchLocalizations.set(collectionName, pending);
     }
     return pending;
+  }
+
+  /**
+   * The workflow status of an item's translations (#1164 LM12): per field and
+   * language, one status per language, and the languages this principal may
+   * write (`null` = all).
+   */
+  async translationStatus(collectionName: string, id: string): Promise<ItemTranslationStatus> {
+    const coll = await this.resolveCollection(collectionName);
+    const readPerm = await this.perm(collectionName, 'read');
+    const [row] = await this.deps.db
+      .select({ data: items.data, translationStatus: items.translationStatus })
+      .from(items)
+      .where(
+        and(
+          scopeSite(items.siteId, this.deps.siteId),
+          eq(items.collectionId, coll.id),
+          eq(items.id, id),
+          isNull(items.deletedAt),
+          this.permissions?.whereFor(readPerm) ?? undefined,
+        ),
+      )
+      .limit(1);
+    if (!row) throw new ItemServiceError('NOT_FOUND', 'Item not found.', 404);
+    return this.translationStatusOfRow(collectionName, row.data as Record<string, unknown>, row.translationStatus);
+  }
+
+  private async translationStatusOfRow(collectionName: string, data: Record<string, unknown>, stored: unknown): Promise<ItemTranslationStatus> {
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    const languages = await siteLanguageCodes(this.deps.db, this.deps.siteId);
+    const fields = translationStatusView(compiled?.fields ?? [], data, stored as TranslationStatusMap, languages);
+    // Without a permission service (internal callers) or with admin access there is no limit.
+    const updatePerm = this.permissions ? await this.permissions.canAccess(collectionName, 'update').catch(() => null) : null;
+    return {
+      fields,
+      languages: Object.fromEntries(languages.map((language) => [language, languageStatus(fields, language)])),
+      writableLanguages: updatePerm?.locales ?? null,
+    };
+  }
+
+  /**
+   * Set the workflow status of an item's translations in one language (#1164
+   * LM12). Needs `update` on the item and write access to the language. Only
+   * values that exist are marked; the item's data and version do not change.
+   */
+  async setTranslationStatus(
+    collectionName: string,
+    id: string,
+    input: { language: string; status: SettableTranslationStatus; fields?: string[] },
+  ): Promise<ItemTranslationStatus> {
+    const coll = await this.resolveCollection(collectionName);
+    const perm = await this.perm(collectionName, 'update');
+    const where = and(
+      scopeSite(items.siteId, this.deps.siteId),
+      eq(items.collectionId, coll.id),
+      eq(items.id, id),
+      isNull(items.deletedAt),
+      this.permissions?.whereFor(perm) ?? undefined,
+    );
+    const [row] = await this.deps.db.select({ data: items.data, translationStatus: items.translationStatus }).from(items).where(where).limit(1);
+    if (!row) throw new ItemServiceError('NOT_FOUND', 'Item not found.', 404);
+    const languages = await siteLanguageCodes(this.deps.db, this.deps.siteId);
+    if (!languages.includes(input.language)) {
+      throw new ItemServiceError('VALIDATION', `"${input.language}" is not a language of this site.`, 400);
+    }
+    if (forbiddenLanguages([{ language: input.language }], perm?.locales).length > 0) {
+      throw new ItemServiceError('LOCALE_FORBIDDEN', `You may not write the language "${input.language}" in "${collectionName}".`, 403);
+    }
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    const data = row.data as Record<string, unknown>;
+    const stored = row.translationStatus as TranslationStatusMap;
+    const set = (compiled?.fields ?? [])
+      .filter((field) => !input.fields || input.fields.includes(field.name))
+      .filter((field) => translationStatusOf(stored, data, field.name, input.language) !== 'missing')
+      .map((field) => ({ field: field.name, language: input.language, status: input.status }));
+    const next = nextTranslationStatus(stored, [], set);
+    await this.deps.db.update(items).set({ translationStatus: next }).where(where);
+    return this.translationStatusOfRow(collectionName, data, next);
   }
 
   /**
@@ -1911,7 +2074,8 @@ export class ItemService {
       ? await resolveBlockTemplates(compiled.fields, (name) => this.schemaService.getCompiled(name))
       : undefined;
     for (const row of rows) {
-      row.data = flattenTranslatable(compiled.fields, row.data as Record<string, unknown>, read, row.id, blockTemplates);
+      const source = localeReadSource(compiled.fields, row.data as Record<string, unknown>, read, (row as { translationStatus?: unknown }).translationStatus);
+      row.data = flattenTranslatable(compiled.fields, source, read, row.id, blockTemplates);
     }
   }
 
@@ -2553,6 +2717,8 @@ export class ItemService {
     const knownFields = await this.getKnownWritableFields(collectionName);
 
     type Prepared = {
+      /** Languages this item's translations are written in (#1164 LM12). */
+      locales: string[];
       recordId: string;
       encryptedData: Record<string, unknown>;
       status: string;
@@ -2594,7 +2760,9 @@ export class ItemService {
       if (primaryKey.id) {
         await this.assertItemIdAvailable(primaryKey.id);
       }
+      const l10n = await this.languageWrite(collectionName, perm, null, data);
       prepared.push({
+        locales: l10n.locales,
         recordId,
         encryptedData,
         status,
@@ -2636,7 +2804,7 @@ export class ItemService {
             siteId: this.deps.siteId,
             collectionId: coll.id,
             itemId: p.recordId,
-            delta: { before: null, after: p.encryptedData },
+            delta: { before: null, after: p.encryptedData, ...(p.locales.length ? { locales: p.locales } : {}) },
             userId: this.deps.userId ?? null,
             authorType: this.provenance.authorType,
             createdByRunId: this.provenance.runId ?? null,

@@ -107,6 +107,19 @@ describe.skipIf(!hasDbIntegrationUrl)('delivery locale resolution (real PostgreS
     expect(body.locale).toEqual({ locale: 'fr', fallback: [], fallbacks: {} });
   });
 
+  it('translations=approved delivers only approved translations, with its own cache entry (#1164 LM12)', async () => {
+    await db.update(items).set({ translationStatus: { title: { en: 'approved' } } }).where(eq(items.id, 'lm6d_a'));
+    const body = (await (await deliver('?locale=fr&translations=approved')).json()) as Payload & { sections: Array<{ data: { items: Array<Record<string, unknown>> } }> };
+    // French "Abeille" is not approved, so the approved English value is used; item b has nothing approved.
+    expect(body.sections[0]!.data.items.map((i) => [i.id, i.title])).toEqual(expect.arrayContaining([['lm6d_a', 'Zebra'], ['lm6d_b', null]]));
+    expect(body.locale!.fallbacks).toEqual({ lm6d_a: { title: 'en' } });
+    expect(JSON.stringify(body)).not.toContain('translationStatus');
+    // The unfiltered read is a different cache entry and still returns French.
+    expect(titlesOf((await (await deliver('?locale=fr')).json()) as Payload)).toContain('Abeille');
+    expect((await deliver('?translations=approved')).status).toBe(400);
+    expect((await deliver('?locale=fr&translations=nonsense')).status).toBe(400);
+  });
+
   it('an unknown or disabled locale is a 400 that is never cached', async () => {
     const before = edgeCache.store.size;
     for (const query of ['?locale=de', '?locale=ja', '?locale=fr&fallback=de', '?fallback=false']) {
