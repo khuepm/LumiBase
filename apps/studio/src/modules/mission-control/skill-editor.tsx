@@ -3,6 +3,8 @@ import { useState } from 'react';
 import {
   missionControlApi,
   type SiteSkill,
+  type SiteSkillArgument,
+  type SiteSkillAudience,
   type SiteSkillContent,
   type SiteSkillRiskClass,
   type SiteSkillSurface,
@@ -19,7 +21,9 @@ import {
 /** Equal to the server's per-run injection budget, so any saved skill can be injected. */
 export const MAX_SKILL_BODY_CHARS = 12_000;
 const SLUG_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const RESERVED_SLUGS = ['import', 'export', 'match'];
+const RESERVED_SLUGS = ['import', 'export', 'match', 'starters'];
+const ARGUMENT_NAME = /^[a-z][a-zA-Z0-9_]{0,39}$/;
+const MAX_ARGUMENTS = 16;
 const SURFACES: readonly SiteSkillSurface[] = ['copilot', 'generation', 'mcp'];
 const RISK_CLASSES: readonly SiteSkillRiskClass[] = ['low', 'medium', 'high'];
 
@@ -37,6 +41,8 @@ export const BLANK_SKILL: SkillDraft = {
   tools: [],
   collections: [],
   requiredCapabilities: [],
+  arguments: [],
+  audience: 'admin',
   body: '',
 };
 
@@ -69,6 +75,29 @@ function splitList(value: string): string[] {
     .filter((entry) => entry.length > 0);
 }
 
+/**
+ * Arguments are edited one per line: `name`, `name?` (optional), either
+ * followed by ` - description` — the same form a `.skill.md` document uses.
+ */
+export function formatArguments(list: readonly SiteSkillArgument[]): string {
+  return list
+    .map((arg) => `${arg.name}${arg.required ? '' : '?'}${arg.description ? ` - ${arg.description}` : ''}`)
+    .join('\n');
+}
+
+export function parseArguments(value: string): SiteSkillArgument[] {
+  return value
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .map((line) => {
+      const match = /^([^\s?]+)(\?)?(?:\s+-\s+(.*))?$/.exec(line);
+      return match
+        ? { name: match[1]!, required: match[2] !== '?', description: (match[3] ?? '').trim() }
+        : { name: line, required: true, description: '' };
+    });
+}
+
 const inputClass = 'w-full rounded-md border bg-background px-2 py-1.5';
 
 export function SkillEditor({
@@ -95,6 +124,8 @@ export function SkillEditor({
   const [collections, setCollections] = useState(seed.collections.join(', '));
   const [triggers, setTriggers] = useState(seed.triggers.join(', '));
   const [capabilities, setCapabilities] = useState(seed.requiredCapabilities.join(', '));
+  const [audience, setAudience] = useState<SiteSkillAudience>(seed.audience ?? 'admin');
+  const [promptArguments, setPromptArguments] = useState(formatArguments(seed.arguments ?? []));
   const [body, setBody] = useState(seed.body);
   const [changeNote, setChangeNote] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -113,6 +144,8 @@ export function SkillEditor({
         tools: splitList(tools),
         collections: splitList(collections),
         requiredCapabilities: splitList(capabilities),
+        arguments: parseArguments(promptArguments),
+        audience,
         body,
       };
       const note = changeNote.trim();
@@ -152,6 +185,22 @@ export function SkillEditor({
       numericPriority > 100
     ) {
       return 'Priority must be a whole number between -100 and 100.';
+    }
+    const args = parseArguments(promptArguments);
+    if (args.length > MAX_ARGUMENTS) return `A prompt takes at most ${MAX_ARGUMENTS} arguments.`;
+    const badName = args.find((arg) => !ARGUMENT_NAME.test(arg.name));
+    if (badName) {
+      return `Argument "${badName.name}" must start with a lowercase letter and use only letters, digits or _.`;
+    }
+    const names = args.map((arg) => arg.name);
+    const duplicate = names.find((argName, index) => names.indexOf(argName) !== index);
+    if (duplicate) return `Argument "${duplicate}" is listed more than once.`;
+    const mcpOnly = surfaces.length === 1 && surfaces[0] === 'mcp';
+    if ((args.length > 0 || audience === 'capability') && !mcpOnly) {
+      return 'A prompt with arguments, or one shared by capability, must have "mcp" as its only surface.';
+    }
+    if (audience === 'capability' && splitList(capabilities).length === 0) {
+      return 'A prompt shared by capability needs at least one required capability.';
     }
     if (body.trim().length === 0) return 'Body is required.';
     if (storedLength > MAX_SKILL_BODY_CHARS) {
@@ -339,6 +388,43 @@ export function SkillEditor({
           </span>
         </div>
       </div>
+
+      <fieldset className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
+        <legend className="mb-1 text-muted-foreground">MCP prompt</legend>
+        <div>
+          <label className="block">
+            <span className="mb-1 block text-muted-foreground">Offered to</span>
+            <select
+              value={audience}
+              onChange={(e) => setAudience(e.target.value as SiteSkillAudience)}
+              className={inputClass}
+            >
+              <option value="admin">Admins only</option>
+              <option value="capability">Anyone holding the required capabilities</option>
+            </select>
+          </label>
+          <span className="mt-1 block text-muted-foreground">
+            Sharing needs &quot;mcp&quot; as the only surface and at least one required capability.
+            The prompt text becomes readable to those callers.
+          </span>
+        </div>
+        <div>
+          <label className="block">
+            <span className="mb-1 block text-muted-foreground">Arguments</span>
+            <textarea
+              value={promptArguments}
+              onChange={(e) => setPromptArguments(e.target.value)}
+              rows={3}
+              placeholder={'collection - Collection to work on\nlocale?'}
+              className="w-full rounded-md border bg-background p-2 font-mono text-xs"
+            />
+          </label>
+          <span className="mt-1 block text-muted-foreground">
+            One per line; end the name with ? when optional. Use {'{{name}}'} in the body. A prompt
+            with arguments is offered over MCP only.
+          </span>
+        </div>
+      </fieldset>
 
       <div className="block text-xs">
         <label className="block">

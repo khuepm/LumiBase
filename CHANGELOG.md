@@ -10,6 +10,44 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **MCP `subscriptions/listen`** (revision 2026-07-28): a modern POST whose response is an SSE stream —
+  `notifications/subscriptions/acknowledged` first, then `notifications/tools/list_changed` and
+  `notifications/prompts/list_changed` for the types the client opted in to, each tagged with the subscription id;
+  the server ends it after 5 minutes with the request's result. No event ids (the revision has no `Last-Event-ID`).
+  `server/discover` reports `tools.listChanged` and `prompts.listChanged` on the site plane. The legacy `GET`
+  stream is unchanged for 2025-06-18 clients (#347).
+- **MCP prompt-list change notifications**: the event stream (`GET /api/v1/mcp`) also sends
+  `notifications/prompts/list_changed` when the prompt list the caller is offered changes (a Site Skill activated,
+  archived, shared or unshared, its listed arguments edited, an extension prompt added or removed), following the
+  same rule as `prompts/list`. `initialize` now reports `prompts.listChanged: true` on the site plane. Stream ids
+  issued before this change still resume (#345).
+- **MCP revision 2026-07-28** on `POST /api/v1/mcp`, next to the legacy `2025-06-18`/`2025-03-26` (dual-era, same
+  URL, same governance). A request whose `_meta` names `2026-07-28` is served statelessly: `server/discover`,
+  `resultType` and `serverInfo` on every result, `ttlMs`/`cacheScope: "private"` on list results and on
+  `resources/read` (`ttlMs: 0`). The `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers must match the body,
+  or the request is refused with `400` / `-32020` before it is read; an unknown version is `400` / `-32022`.
+  Requests without that `_meta` behave as before. See `docs/en/mcp/index.md` (#344).
+- **MCP event stream**: `GET /api/v1/mcp` with `Accept: text/event-stream` opens the SSE half of Streamable HTTP
+  (same auth and `contentOs.mcp` flag as `POST`). It sends `notifications/tools/list_changed` when the site's tool
+  registry changes — `initialize` now reports `tools.listChanged: true` — and `notifications/progress` for a run
+  that outlives a `tools/call` sent with `_meta.progressToken` (approval, execution, failure), to the caller that
+  made it. `Last-Event-ID` resumes. The stream re-reads database state every 5 seconds and closes itself after
+  5 minutes; it does not use a Durable Object, so it behaves the same on Workers and multi-node Docker. See
+  `docs/en/mcp/index.md` (#347).
+- **MCP prompt templates per site**: a Site Skill can declare `arguments` (`{{name}}` in the body). `prompts/list`
+  lists them and `prompts/get` validates the client's arguments before interpolating — an undeclared, missing,
+  non-string or over-long argument is refused and nothing is rendered. `audience: capability` shares an MCP-only
+  prompt with callers that hold all of its required capabilities (API keys included); the default stays
+  admin-only. `POST /api/v1/agent/skills/starters` (Studio: **Add starter prompts**) installs Planner, Writer,
+  Translator, SEO and FactChecker prompts as drafts and never overwrites an existing skill. The stdio server
+  forwards prompt arguments. Migration `0085_site_skill_prompt_arguments` adds two columns with constant defaults;
+  existing skills keep their hash. See `docs/en/features/site-skills.md` (#345).
+- **MCP resources** on `POST /api/v1/mcp`: `resources/list`, `resources/read` and `resources/templates/list` serve
+  `lumibase://{siteId}/collections/{name}/schema`, `lumibase://{siteId}/items/{collection}/{id}` (field-masked by the
+  caller's permissions) and `lumibase://{siteId}/constitution/active`. A resource read runs through the agent harness
+  like a `tools/call`, so the token's capabilities, OAuth scopes, the kill switch and the per-site tool switch apply.
+  Three read tools back them and also appear in `tools/list`: `getCollection`, `getItem`, `getActiveConstitution`.
+  See `docs/en/mcp/index.md` (#344).
 - **Studio data tables (#1256).** The collection table stores its sort, filters, columns and column order in saved
   views (user > role > global; opening a list never writes one). Headers sort by type with an `id` tie-breaker and
   `aria-sort`; columns are added, hidden and reordered by mouse or keyboard; a manual-sort collection gets an Order
@@ -122,6 +160,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   Evidence for ADR-016 R06 only — MongoDB is not a production datastore.
 
 ### Changed
+- `GET /api/v1/mcp` no longer answers `405`: it opens the MCP event stream. Without `Accept: text/event-stream` it
+  answers `406 NOT_ACCEPTABLE`; an organization key still gets `405`. Self-hosted reverse proxies must pass
+  `text/event-stream` through unbuffered (the response sets `X-Accel-Buffering: no`) (#347).
 - **Sign-in answers for end users of a site's own identity pool** (#1250): a locked account is answered exactly like a
   wrong password (`401 INVALID_CREDENTIALS`, same work and body) instead of `423 ACCOUNT_LOCKED`; staff and default-pool
   accounts are unchanged. A wrong second factor (TOTP, recovery code, email code, passkey) no longer spends the MFA
@@ -164,6 +205,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   `/auth/login`). A member promoted into the Studio since signing in now signs in again once.
 
 ### Fixed
+- MCP `serverInfo.version` now reports the release version on both transports. The HTTP endpoint answered a
+  hardcoded `1.0.0` and the stdio server `0.9.0`, whatever was deployed (#361).
 - **Co-editing in the Studio item editor** (#917, epic #854). A co-edited rich-text field became read-only for the
   second editor as soon as the first one typed, because the soft lock of editorial UX applied to it; co-edited fields
   are now exempt from soft locks, and the "also working on this item" banner says which fields merge. Remote carets

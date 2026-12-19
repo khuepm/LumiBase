@@ -7,8 +7,10 @@ import {
   COPILOT_TRIGGER_TURNS,
   MAX_SKILL_BODY_CHARS,
   composeSkillPrompt,
+  assertPromptRules,
   computeSkillHash,
   copilotTriggerText,
+  renderSkillPrompt,
   parseSkillDocument,
   serializeSkillDocument,
   siteSkillInputSchema,
@@ -18,6 +20,9 @@ import {
   type MatchableSkill,
   type SiteSkillInput,
 } from '../site-skill-service';
+import { ROLE_LIBRARY } from '../agent-role-service';
+import { canonicalize } from '../constitution-service';
+import { STARTER_PROMPTS_REF, starterPrompts } from '../site-skill-starters';
 
 /**
  * Site Skills (#712) — the pure half: document format, hashing, matching and
@@ -70,6 +75,8 @@ describe('parseSkillDocument', () => {
       collections: ['posts', 'landing pages'],
       triggers: ['headline', 'intro'],
       requiredCapabilities: ['items:write'],
+      arguments: [],
+      audience: 'admin',
       body: '# House style\n\nWrite in active voice. Never use "utilize".',
     });
   });
@@ -261,5 +268,143 @@ describe('composeSkillPrompt', () => {
     const resolved = composeSkillPrompt([row('a', body)]);
     expect(resolved.prompt).toContain('a [removed tag] b [removed tag] c [removed tag] d');
     expect(resolved.prompt.match(/<\s*\/?\s*site-skill\b/gi)).toHaveLength(2);
+  });
+});
+
+/**
+ * MCP prompt templates (#345): declared arguments, the capability audience,
+ * and the starter set. Pure half; the MCP wire behaviour is covered on a real
+ * database in `routes/__tests__/site-skills-access.db.integration.test.ts`.
+ */
+const TEMPLATE_DOC = `---
+slug: translate-pass
+name: Translation pass
+riskClass: low
+surfaces: [mcp]
+requiredCapabilities: [items:read]
+audience: capability
+arguments: [collection - Collection to translate, "locale?"]
+---
+
+Translate {{collection}} into {{ locale }}.
+`;
+
+describe('prompt template documents (#345)', () => {
+  it('parses arguments and audience, and round-trips', () => {
+    const parsed = parseSkillDocument(TEMPLATE_DOC);
+    expect(parsed.audience).toBe('capability');
+    expect(parsed.arguments).toEqual([
+      { name: 'collection', description: 'Collection to translate', required: true },
+      { name: 'locale', description: '', required: false },
+    ]);
+    expect(parseSkillDocument(serializeSkillDocument(parsed))).toEqual(parsed);
+  });
+
+  it('a document without the new keys serializes without them', () => {
+    const parsed = parseSkillDocument(DOC);
+    expect(parsed).toMatchObject({ arguments: [], audience: 'admin' });
+    expect(serializeSkillDocument(parsed)).not.toMatch(/arguments|audience/);
+  });
+
+  it('hash of a skill without arguments or sharing is the pre-#345 hash', async () => {
+    const parsed = parseSkillDocument(DOC);
+    const { slug: _slug, arguments: _arguments, audience: _audience, ...legacy } = parsed;
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonicalize(legacy)));
+    const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    expect(await computeSkillHash(parsed)).toBe(`sha256:${hex}`);
+    // …and both new fields are part of the content once they are used.
+    const template = parseSkillDocument(TEMPLATE_DOC);
+    expect(await computeSkillHash({ ...template, audience: 'admin' })).not.toBe(await computeSkillHash(template));
+    expect(await computeSkillHash({ ...template, arguments: [template.arguments[0]!], body: 'Translate {{collection}}.' }))
+      .not.toBe(await computeSkillHash({ ...template, body: 'Translate {{collection}}.' }));
+  });
+
+  it.each([
+    ['arguments on a non-MCP surface', { surfaces: ['mcp', 'copilot'] }, /surfaces/],
+    ['arguments on every surface', { surfaces: [] }, /surfaces/],
+    ['capability audience without a capability', { requiredCapabilities: [] }, /requiredCapabilities/],
+    ['an undeclared placeholder', { body: 'Use {{collection}} and {{other}}' }, /"\{\{other\}\}" is not a declared argument/],
+    ['a duplicate argument', { arguments: [{ name: 'a', description: '', required: true }, { name: 'a', description: '', required: false }], body: '{{a}}' }, /more than once/],
+  ])('refuses %s', (_label, patch, message) => {
+    const template = parseSkillDocument(TEMPLATE_DOC);
+    expect(() => assertPromptRules({ ...template, ...patch } as SiteSkillInput)).toThrow(message);
+  });
+
+  it('refuses a malformed argument name and an unknown audience in a document', () => {
+    expect(() => parseSkillDocument(TEMPLATE_DOC.replace('"locale?"', '"Target Locale"'))).toThrow(SiteSkillError);
+    expect(() => parseSkillDocument(TEMPLATE_DOC.replace('audience: capability', 'audience: everyone'))).toThrow(SiteSkillError);
+    // The cross-field rules run on documents too.
+    expect(() => parseSkillDocument(TEMPLATE_DOC.replace('surfaces: [mcp]', 'surfaces: [copilot]'))).toThrow(/surfaces/);
+  });
+
+  it('a playbook without arguments may keep literal {{braces}} in its body', () => {
+    const parsed = parseSkillDocument(DOC.replace('Write in active voice.', 'Write {{name}} placeholders as is.'));
+    expect(() => assertPromptRules(parsed)).not.toThrow();
+    expect(renderSkillPrompt(parsed, undefined)).toBe(parsed.body);
+  });
+});
+
+describe('renderSkillPrompt (#345)', () => {
+  const template = parseSkillDocument(TEMPLATE_DOC);
+
+  it('interpolates declared arguments once; optional ones default to empty', () => {
+    expect(renderSkillPrompt(template, { collection: 'posts', locale: 'vi' })).toBe('Translate posts into vi.');
+    expect(renderSkillPrompt(template, { collection: 'posts' })).toBe('Translate posts into .');
+    // A value is text: it is not expanded again.
+    expect(renderSkillPrompt(template, { collection: '{{locale}}', locale: 'vi' })).toBe('Translate {{locale}} into vi.');
+  });
+
+  it.each([
+    ['a missing required argument', {}],
+    ['no arguments at all', undefined],
+    ['an empty required argument', { collection: '' }],
+    ['an undeclared argument', { collection: 'posts', role: 'admin' }],
+    ['a non-string value', { collection: ['posts'] }],
+    ['an over-long value', { collection: 'x'.repeat(4001) }],
+    ['a non-object', 'posts'],
+  ])('fails closed on %s', (_label, args) => {
+    let error: unknown;
+    try {
+      renderSkillPrompt(template, args);
+    } catch (err) {
+      error = err;
+    }
+    expect(error).toBeInstanceOf(SiteSkillError);
+    expect((error as SiteSkillError).code).toBe('INVALID_ARGUMENTS');
+  });
+
+  it('a prompt without arguments accepts none', () => {
+    const playbook = parseSkillDocument(DOC);
+    expect(renderSkillPrompt(playbook, {})).toBe(playbook.body);
+    expect(() => renderSkillPrompt(playbook, { anything: 'x' })).toThrow(SiteSkillError);
+  });
+});
+
+describe('starter prompts (#345)', () => {
+  const starters = starterPrompts();
+
+  it('covers Planner, Writer, Translator, SEO and FactChecker from the role library', () => {
+    expect(starters.map((s) => s.slug)).toEqual([
+      'plan-content-work', 'draft-content', 'translate-content', 'review-seo', 'check-facts',
+    ]);
+    const descriptions = new Set(ROLE_LIBRARY.map((role) => role.description));
+    for (const starter of starters) expect(descriptions.has(starter.description), starter.slug).toBe(true);
+    expect(STARTER_PROMPTS_REF).toMatch(/^lumibase\/role-library@\d+$/);
+  });
+
+  it('every starter is a valid, MCP-only, capability-shared template that round-trips', () => {
+    for (const starter of starters) {
+      expect(siteSkillInputSchema.parse(starter), starter.slug).toEqual(starter);
+      expect(() => assertPromptRules(starter)).not.toThrow();
+      expect(starter).toMatchObject({ surfaces: ['mcp'], audience: 'capability', riskClass: 'low' });
+      expect(starter.requiredCapabilities.length).toBeGreaterThan(0);
+      // Only capabilities a request token can hold, so the prompt can actually be offered.
+      expect(starter.requiredCapabilities.every((c) => /^(items|schema):/.test(c))).toBe(true);
+      expect(parseSkillDocument(serializeSkillDocument(starter))).toEqual(starter);
+      // Every declared argument is used, and renders with only the required ones.
+      for (const argument of starter.arguments) expect(starter.body).toContain(`{{${argument.name}}}`);
+      const required = Object.fromEntries(starter.arguments.filter((a) => a.required).map((a) => [a.name, 'x']));
+      expect(renderSkillPrompt(starter, required)).not.toMatch(/\{\{/);
+    }
   });
 });

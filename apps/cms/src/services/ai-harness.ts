@@ -1022,6 +1022,58 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
       },
     },
 
+    // ── Single-object reads (#344) ───────────────────────────────────────────
+    // The three reads behind the `lumibase://` MCP resources. They are ordinary
+    // governed skills on purpose: `resources/read` calls `execute()` with them,
+    // so a resource read meets the same capability floor, kill switch, tool
+    // enable/disable switch and audit trail as a `tools/call` does.
+    getCollection: {
+      name: 'getCollection',
+      description: 'Read one collection definition with its fields',
+      requiredCapabilities: ['schema:read'],
+      service: 'schema',
+      handler: async (args) => {
+        const schemaServiceRef = requireService(schemaService, 'SCHEMA_SERVICE');
+        const name = args['collection'] as string;
+        const collection = await schemaServiceRef.getCollection(name);
+        if (!collection) throw new Error(`NOT_FOUND: Collection "${name}" not found.`);
+        return { collection, fields: await schemaServiceRef.listFields(name) };
+      },
+    },
+
+    getItem: {
+      name: 'getItem',
+      description: 'Read one item of a collection by id',
+      requiredCapabilities: ['items:read'],
+      service: 'items',
+      handler: async (args) => {
+        // ItemService.detail applies the caller's row rule and field mask, and
+        // answers NOT_FOUND for a row the caller may not read.
+        const itemServiceRef = requireService(itemService, 'ITEM_SERVICE');
+        const item = await itemServiceRef.detail(args['collection'] as string, args['id'] as string);
+        return { item };
+      },
+    },
+
+    getActiveConstitution: {
+      name: 'getActiveConstitution',
+      description: 'Read the version and hash of the active constitution',
+      requiredCapabilities: ['items:read'],
+      service: 'agent',
+      handler: async () => {
+        // Identity only (version + hash). Evaluator bodies can hold llm_judge
+        // prompts and stay on the governance REST surface.
+        if (!db || !siteId) return { active: null };
+        const { ConstitutionService } = await import('./constitution-service');
+        const row = await new ConstitutionService({ db, siteId }).getActive();
+        return {
+          active: row
+            ? { id: row.id, version: row.version, hash: row.hash, activatedAt: row.activatedAt ?? null }
+            : null,
+        };
+      },
+    },
+
     createItem: {
       name: 'createItem',
       description: 'Create a new item in a collection',
