@@ -1,4 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { useLocalizedCollections } from '@/lib/schema-labels';
 import { Link } from '@tanstack/react-router';
 import { Database, FileText } from 'lucide-react';
 import { getApiClient } from '@/lib/api';
@@ -13,6 +15,10 @@ export function ContentIndexPage() {
     queryKey: ['collections'],
     queryFn: async () => (await client.schema.listCollections()).data,
   });
+
+  // Collection names in the interface language (#1164 LM9); the API name stays visible.
+  const stored = useMemo(() => data ?? [], [data]);
+  const collections = useLocalizedCollections(stored);
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -43,7 +49,7 @@ export function ContentIndexPage() {
 
       {data && data.length > 0 && (
         <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {data.map((c) => (
+          {collections.map((c) => (
             <li key={c.id}>
               <Link
                 to="/content/$collection"
@@ -52,8 +58,9 @@ export function ContentIndexPage() {
               >
                 <div className="flex items-center gap-2">
                   <FileText className="h-4 w-4 text-muted-foreground" />
-                  <span className="font-medium">{c.name}</span>
+                  <span className="font-medium">{c.pluralLabel || c.label || c.name}</span>
                 </div>
+                {(c.pluralLabel || c.label) && <code className="mt-1 block text-xs text-muted-foreground">{c.name}</code>}
                 {c.singleton && (
                   <span className="mt-2 inline-block rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground">
                     singleton

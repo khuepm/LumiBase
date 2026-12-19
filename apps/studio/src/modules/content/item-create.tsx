@@ -14,6 +14,7 @@ import { DraftReviewPanel } from './draft-review-panel';
 import { useReviewRollout, useReviewSession } from './use-review-pilot';
 import { useSiteLocales } from './use-site-locales';
 import { FieldRevealContext, useIntentFieldFocus } from './field-focus';
+import { useLocalizedFields } from '@/lib/schema-labels';
 
 function errorMessage(err: unknown): string {
   const e = err as { body?: { errors?: Array<{ message?: string }> }; message?: string };
@@ -42,13 +43,15 @@ export function ItemCreate({ collection, intentField }: { collection: string; in
     queryFn: async () => (await client.schema.listFields(collection)).data,
   });
 
-  const fields: FieldResource[] = useMemo(
+  const creatable: FieldResource[] = useMemo(
     () =>
       (fieldsQuery.data ?? [])
         .filter((f) => !f.hidden)
         .filter((f) => perms.fieldAllowed(collection, 'create', f.name)),
     [fieldsQuery.data, perms, collection],
   );
+  // Labels, notes, placeholders and choice labels in the interface language (#1164 LM9).
+  const fields = useLocalizedFields(creatable);
 
   // `create` intent links may name a field to focus on the empty form (#759).
   const fieldFocus = useIntentFieldFocus({
