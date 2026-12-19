@@ -130,3 +130,36 @@
     direction: ltr;
   }
 }
+
+/*
+ * Remote carets in a co-edited rich-text field (#854 CE5, #917). TipTap's
+ * CollaborationCaret inserts `.collaboration-carets__caret` at the other
+ * editor's position, with the colour set inline; without these rules the
+ * name label sits in the text flow and pushes the text apart. The caret is a
+ * zero-width line and the label hangs above it, out of the flow, so a remote
+ * cursor never moves what you are reading. Logical properties: RTL-safe.
+ */
+@layer components {
+  .collaboration-carets__caret {
+    position: relative;
+    margin-inline: -1px;
+    border-inline: 1px solid;
+    pointer-events: none;
+    word-break: normal;
+  }
+
+  .collaboration-carets__label {
+    position: absolute;
+    inset-block-start: -1.4em;
+    inset-inline-start: -1px;
+    padding: 0.1rem 0.3rem;
+    border-radius: 3px 3px 3px 0;
+    color: #fff;
+    font-size: 0.6875rem;
+    font-style: normal;
+    font-weight: 600;
+    line-height: normal;
+    white-space: nowrap;
+    user-select: none;
+  }
+}
