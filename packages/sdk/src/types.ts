@@ -504,8 +504,22 @@ export interface TreeMoveResult {
   sort: number;
 }
 
+/** Options for one relation expanded with `deep` (`deep[alias][fields]`, `deep[alias][limit]`). */
+export interface DeepRelationParams {
+  /** Related fields to return; default every readable field. */
+  fields?: string[];
+  /** Most related items per row (to-many relations). */
+  limit?: number;
+}
+
 export interface ListItemsParams {
   fields?: string[];
+  /**
+   * Expand relations by alias without projecting the item itself: each row
+   * keeps its full `data`, with `data[alias]` replaced by the related item(s).
+   * The related collection's read permission and field mask apply.
+   */
+  deep?: Record<string, DeepRelationParams>;
   filter?: ItemFilter;
   sort?: string[];
   limit?: number;

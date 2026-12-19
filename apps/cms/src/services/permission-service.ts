@@ -31,6 +31,7 @@ import {
   evaluate,
   maskItemData,
   resolveMagic,
+  type ItemsTable,
   type MagicContext,
 } from './permission-dsl';
 
@@ -313,9 +314,10 @@ export class PermissionService {
   }
 
   /** Compile the permission row's rule into a SQL WHERE-injection clause. */
-  whereFor(perm: CompiledPermission | null): SQL | undefined {
+  /** Row rule as SQL over `t` (default the items table; an alias inside a subquery). */
+  whereFor(perm: CompiledPermission | null, t?: ItemsTable): SQL | undefined {
     if (!perm) return sql`false`;
-    return compileWhere(perm.rule ?? undefined, this.deps.ctx);
+    return compileWhere(perm.rule ?? undefined, this.deps.ctx, t);
   }
 
   /** Apply the field whitelist to a fully-loaded item. */

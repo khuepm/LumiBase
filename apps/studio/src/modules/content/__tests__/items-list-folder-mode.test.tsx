@@ -46,6 +46,7 @@ vi.mock('@/hooks/use-realtime', () => ({ useRealtimeSubscription: () => undefine
 vi.mock('@/modules/presets/api', () => ({
   getEffectivePreset: async () => null,
   saveUserView: async () => null,
+  updateBookmark: async () => null,
   deleteBookmark: async () => null,
   viewDiffers: () => false,
 }));
