@@ -11,7 +11,7 @@ import { useTableT } from './table-i18n';
 export interface ColumnOption {
   key: string;
   label: string;
-  group: 'system' | 'field';
+  group: 'system' | 'field' | 'relation';
 }
 
 export interface ColumnPickerProps {
@@ -120,8 +120,10 @@ export function ColumnPicker({ columns, options, onChange, onReset, isDefault, c
                   >
                     <Plus aria-hidden className="h-3 w-3 text-muted-foreground" />
                     <span className="truncate">{o.label}</span>
-                    {o.group === 'system' && (
-                      <span className="ms-auto text-[10px] uppercase text-muted-foreground">{t('columns.groupSystem')}</span>
+                    {o.group !== 'field' && (
+                      <span className="ms-auto text-[10px] uppercase text-muted-foreground">
+                        {t(o.group === 'system' ? 'columns.groupSystem' : 'columns.groupRelation')}
+                      </span>
                     )}
                   </button>
                 </li>

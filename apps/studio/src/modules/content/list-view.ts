@@ -200,7 +200,9 @@ export function resolveSavedView(view: SavedViewInput, usable: ((field: string) 
   return {
     sort,
     filters: (rows ?? []).filter((r) => ok(r.field)),
-    layout: layout ? { version: 1, columns: layout.columns.filter(ok) } : null,
+    // A relation column (`author.name`) is checked when the table knows the
+    // relation and the related fields (`effectiveColumns`); here only plain keys.
+    layout: layout ? { version: 1, columns: layout.columns.filter((c) => c.includes('.') || ok(c)) } : null,
     filterUnsupported: rows === null,
   };
 }
