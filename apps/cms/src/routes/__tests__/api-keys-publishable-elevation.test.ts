@@ -56,7 +56,7 @@ type Written = { table: unknown };
  */
 function stubDb(scenario: Scenario, written: Written[]) {
   // A role that carries a flag has a managed flag policy with the same values
-  // (trigger `lumibase_roles_flag_policy_sync`, migration 0085): the screen
+  // (trigger `lumibase_roles_flag_policy_sync`, migration 0086): the screen
   // reads elevation from policies alone (#358), so the stub models the state
   // the database is actually in.
   const managedPolicy =

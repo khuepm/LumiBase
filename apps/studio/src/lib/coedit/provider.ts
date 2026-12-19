@@ -19,6 +19,10 @@ import { richTextToEditorJson, type RichTextDocument } from '@lumibase/contracts
  *    acknowledged it (it is then durable). A batch keeps its id until it is
  *    acknowledged, so a retry after a dropped response is stored once.
  *  - Collaborators' stored updates arrive over the socket (`doc.update`).
+ *  - When only the realtime socket is down (HTTP still works), edits are
+ *    still stored as they are typed; collaborators' updates are fetched over
+ *    HTTP every few seconds until the socket is back (`reconnecting`), so the
+ *    field keeps merging, a little later and without cursors.
  *  - Offline, edits stay in the local document and the unacknowledged queue.
  *    On reconnect the provider asks for what it is missing (its state vector)
  *    and resends its queue — Yjs makes both idempotent, so nothing is lost or
@@ -45,6 +49,8 @@ import { richTextToEditorJson, type RichTextDocument } from '@lumibase/contracts
 export type CoEditStatus =
   | 'connecting'
   | 'synced'
+  /** Saved over HTTP, but the realtime socket is down: remote edits arrive by polling. */
+  | 'reconnecting'
   | 'saving'
   | 'offline'
   | 'throttled'
@@ -117,6 +123,8 @@ export interface CoEditChannel {
   subscribe(doc: string, handler: (frame: CoEditServerFrame) => void): () => void;
   /** Called on every (re)connect after `welcome`. Returns an unsubscribe function. */
   onOpen(handler: () => void): () => void;
+  /** Called when an open connection is lost. Returns an unsubscribe function. */
+  onClose?(handler: () => void): () => void;
 }
 
 export interface CoEditProviderOptions {
@@ -143,6 +151,8 @@ const GRANT_RENEW_MARGIN_MS = 15_000;
 /** Generation of a seed the CMS serves to a reader without storing it. */
 const UNSTORED = 0;
 const MAX_BACKOFF_MS = 15_000;
+/** How often collaborators' updates are fetched over HTTP while the socket is down. */
+const LIVE_POLL_MS = 5_000;
 
 interface Batch {
   readonly id: string;
@@ -217,6 +227,9 @@ export class CoEditProvider {
   /** The full state last served for generation 0 (unstored seed). */
   private unstoredUpdate: string | null = null;
   private dirtySinceCheckpoint = false;
+  /** The socket was open at least once for this field (so losing it is worth saying). */
+  private wasLive = false;
+  private grantExpiresAt: string | null = null;
   private readonly unsubscribe: Array<() => void> = [];
   private readonly timers: NonNullable<CoEditProviderOptions['timers']>;
 
@@ -232,6 +245,8 @@ export class CoEditProvider {
     this.attach();
     this.unsubscribe.push(opts.channel.subscribe(opts.doc, (frame) => this.onFrame(frame)));
     this.unsubscribe.push(opts.channel.onOpen(() => void this.sync()));
+    const offClose = opts.channel.onClose?.(() => this.onChannelClosed());
+    if (offClose) this.unsubscribe.push(offClose);
     if (opts.user) this.awareness.setLocalStateField('user', opts.user);
     void this.sync();
   }
@@ -337,8 +352,10 @@ export class CoEditProvider {
         return;
       }
       case 'doc.error':
-        // A lapsed grant: renew it (and resync) right away.
-        if (frame.code === 'DOC_GRANT_EXPIRED') void this.sync();
+        // A lapsed grant, or permissions of the site changed and the room
+        // wants a fresh one (#916): renew it (and resync) right away. When
+        // this user lost access the renewal is refused and co-editing stops.
+        if (frame.code === 'DOC_GRANT_EXPIRED' || frame.code === 'DOC_GRANT_RENEW') void this.sync();
         return;
     }
   }
@@ -381,7 +398,7 @@ export class CoEditProvider {
     if (state.pending) this.itemBehind = state.pending.updates > 0;
     this.blockedReason = state.checkpointError?.message ?? (this.itemBehind ? this.blockedReason : null);
     this.applyRemote(state.update);
-    this.opts.channel.send({ type: 'doc.join', doc: this.opts.doc, grant: state.grant });
+    if (this.opts.channel.send({ type: 'doc.join', doc: this.opts.doc, grant: state.grant })) this.wasLive = true;
     this.sendAwareness();
     this.scheduleRenew(state.grantExpiresAt);
     this.backoff = 0;
@@ -393,14 +410,40 @@ export class CoEditProvider {
 
   private idleStatus(): CoEditStatus {
     if (this.locked) return 'locked';
-    return this.blockedReason ? 'blocked' : this.stale ? 'stale' : 'synced';
+    if (this.blockedReason) return 'blocked';
+    if (this.stale) return 'stale';
+    return this.wasLive && this.opts.channel.sessionId() === null ? 'reconnecting' : 'synced';
+  }
+
+  /** Whether the realtime socket is open now. */
+  get live(): boolean {
+    return this.opts.channel.sessionId() !== null;
   }
 
   private scheduleRenew(expiresAt: string): void {
+    this.grantExpiresAt = expiresAt;
     if (this.renewTimer) this.timers.clearTimeout(this.renewTimer);
     const now = this.opts.now?.() ?? Date.now();
-    const delay = Math.max(1_000, Date.parse(expiresAt) - now - GRANT_RENEW_MARGIN_MS);
+    let delay = Math.max(1_000, Date.parse(expiresAt) - now - GRANT_RENEW_MARGIN_MS);
+    // No socket: nothing is pushed to us, so ask for what we are missing.
+    if (!this.live) delay = Math.min(delay, LIVE_POLL_MS);
     this.renewTimer = this.timers.setTimeout(() => void this.sync(), delay);
+  }
+
+  /** The socket dropped while HTTP may still work: say so and start polling. */
+  private onChannelClosed(): void {
+    if (this.destroyed || !this.loaded || this.notCoEditableReason !== null) return;
+    if (this.grantExpiresAt) this.scheduleRenew(this.grantExpiresAt);
+    if (this.status === 'synced') this.setStatus(this.idleStatus());
+  }
+
+  /**
+   * Stop co-editing this field and hand it back to the normal save (its text
+   * is in the form value). Used by the owner when the realtime channel is
+   * unavailable: without it the field is not edited together.
+   */
+  stopCoEditing(reason: string): void {
+    this.fallBack(reason);
   }
 
   /** Run `fn` after the (growing) backoff, at least `atLeastMs`; returns the delay. */

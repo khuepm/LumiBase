@@ -95,7 +95,7 @@ export function memberRbac(
  */
 export function selectForRbac(rbac: FakePrincipalRbac) {
   // Production keeps one flag-only "managed" policy per flagged role, written
-  // by the `lumibase_roles_flag_policy_sync` trigger (migration 0085), and the
+  // by the `lumibase_roles_flag_policy_sync` trigger (migration 0086), and the
   // evaluator reads elevation from policies alone (#358). A fake that declares
   // `roles: [{ adminAccess: true }]` therefore gets the same policy here, or
   // it would model a state the database cannot be in.

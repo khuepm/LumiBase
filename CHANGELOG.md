@@ -29,7 +29,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   gains an "Inherits from" panel. **Upgrade note:** until now the evaluator ignored `parent_id`. If a site set it as
   grouping metadata, members of the child role gain the ancestors' permission rows after upgrading. Review
   `SELECT site_id, id, name, parent_id FROM lumibase_roles WHERE parent_id IS NOT NULL;` first. No migration.
-- **Policies are the only source of Admin access / App access (#358, migration `0085`).** The permission evaluator
+- **Policies are the only source of Admin access / App access (#358, migration `0086`).** The permission evaluator
   no longer ORs `roles.admin_access`/`app_access` into the result. Every role that carries a flag gets one flag-only
   managed policy (`policies.managedRoleId`) with the exact same values and no guard; the database keeps it in step on
   every write to the role (trigger `lumibase_roles_flag_policy_sync`) and restores it if any writer deletes or edits
@@ -39,10 +39,48 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   policy a role confers. **Upgrade note:** no manual step and no change in who has access. Policies from the old
   manual `backfill:role-policies` run (`legacy_role_flags_*`) are adopted when untouched. `backfill:role-policies`
   is now `verify` (post-check, must return no row) and repair; its `rollback` command is gone, because deleted managed
-  policies come back. To undo the migration use the SQL in the header of `0085_role_flag_policies.sql`. `0085` may be
+  policies come back. To undo the migration use the SQL in the header of `0086_role_flag_policies.sql`. `0086` may be
   renumbered when the epic merges.
 - Permission rows of one principal now merge in policy order (ancestors first, then `priority`), so `presets` and
   `validation` from a later policy reliably override an earlier one; the order used to follow the database's row order.
+- **MCP `subscriptions/listen`** (revision 2026-07-28): a modern POST whose response is an SSE stream —
+  `notifications/subscriptions/acknowledged` first, then `notifications/tools/list_changed` and
+  `notifications/prompts/list_changed` for the types the client opted in to, each tagged with the subscription id;
+  the server ends it after 5 minutes with the request's result. No event ids (the revision has no `Last-Event-ID`).
+  `server/discover` reports `tools.listChanged` and `prompts.listChanged` on the site plane. The legacy `GET`
+  stream is unchanged for 2025-06-18 clients (#347).
+- **MCP prompt-list change notifications**: the event stream (`GET /api/v1/mcp`) also sends
+  `notifications/prompts/list_changed` when the prompt list the caller is offered changes (a Site Skill activated,
+  archived, shared or unshared, its listed arguments edited, an extension prompt added or removed), following the
+  same rule as `prompts/list`. `initialize` now reports `prompts.listChanged: true` on the site plane. Stream ids
+  issued before this change still resume (#345).
+- **MCP revision 2026-07-28** on `POST /api/v1/mcp`, next to the legacy `2025-06-18`/`2025-03-26` (dual-era, same
+  URL, same governance). A request whose `_meta` names `2026-07-28` is served statelessly: `server/discover`,
+  `resultType` and `serverInfo` on every result, `ttlMs`/`cacheScope: "private"` on list results and on
+  `resources/read` (`ttlMs: 0`). The `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers must match the body,
+  or the request is refused with `400` / `-32020` before it is read; an unknown version is `400` / `-32022`.
+  Requests without that `_meta` behave as before. See `docs/en/mcp/index.md` (#344).
+- **MCP event stream**: `GET /api/v1/mcp` with `Accept: text/event-stream` opens the SSE half of Streamable HTTP
+  (same auth and `contentOs.mcp` flag as `POST`). It sends `notifications/tools/list_changed` when the site's tool
+  registry changes — `initialize` now reports `tools.listChanged: true` — and `notifications/progress` for a run
+  that outlives a `tools/call` sent with `_meta.progressToken` (approval, execution, failure), to the caller that
+  made it. `Last-Event-ID` resumes. The stream re-reads database state every 5 seconds and closes itself after
+  5 minutes; it does not use a Durable Object, so it behaves the same on Workers and multi-node Docker. See
+  `docs/en/mcp/index.md` (#347).
+- **MCP prompt templates per site**: a Site Skill can declare `arguments` (`{{name}}` in the body). `prompts/list`
+  lists them and `prompts/get` validates the client's arguments before interpolating — an undeclared, missing,
+  non-string or over-long argument is refused and nothing is rendered. `audience: capability` shares an MCP-only
+  prompt with callers that hold all of its required capabilities (API keys included); the default stays
+  admin-only. `POST /api/v1/agent/skills/starters` (Studio: **Add starter prompts**) installs Planner, Writer,
+  Translator, SEO and FactChecker prompts as drafts and never overwrites an existing skill. The stdio server
+  forwards prompt arguments. Migration `0085_site_skill_prompt_arguments` adds two columns with constant defaults;
+  existing skills keep their hash. See `docs/en/features/site-skills.md` (#345).
+- **MCP resources** on `POST /api/v1/mcp`: `resources/list`, `resources/read` and `resources/templates/list` serve
+  `lumibase://{siteId}/collections/{name}/schema`, `lumibase://{siteId}/items/{collection}/{id}` (field-masked by the
+  caller's permissions) and `lumibase://{siteId}/constitution/active`. A resource read runs through the agent harness
+  like a `tools/call`, so the token's capabilities, OAuth scopes, the kill switch and the per-site tool switch apply.
+  Three read tools back them and also appear in `tools/list`: `getCollection`, `getItem`, `getActiveConstitution`.
+  See `docs/en/mcp/index.md` (#344).
 - **Studio data tables (#1256).** The collection table stores its sort, filters, columns and column order in saved
   views (user > role > global; opening a list never writes one). Headers sort by type with an `id` tie-breaker and
   `aria-sort`; columns are added, hidden and reordered by mouse or keyboard; a manual-sort collection gets an Order
@@ -155,6 +193,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   Evidence for ADR-016 R06 only — MongoDB is not a production datastore.
 
 ### Changed
+- `GET /api/v1/mcp` no longer answers `405`: it opens the MCP event stream. Without `Accept: text/event-stream` it
+  answers `406 NOT_ACCEPTABLE`; an organization key still gets `405`. Self-hosted reverse proxies must pass
+  `text/event-stream` through unbuffered (the response sets `X-Accel-Buffering: no`) (#347).
 - **Sign-in answers for end users of a site's own identity pool** (#1250): a locked account is answered exactly like a
   wrong password (`401 INVALID_CREDENTIALS`, same work and body) instead of `423 ACCOUNT_LOCKED`; staff and default-pool
   accounts are unchanged. A wrong second factor (TOTP, recovery code, email code, passkey) no longer spends the MFA
@@ -178,6 +219,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **`POST /api/v1/users/:id/impersonate`** and the SDK's `users.impersonate`: a mock that returned a token nothing
   accepted (#1250).
 ### Security
+- **Co-editing: field permissions inside a session** (#916, epic #854). A rich-text field with a sensitivity
+  class (`classification` other than `none`) was still co-edited when it was not encrypted (`internal`): the check
+  read a property that does not exist. It is now refused like encrypted fields. When a field is encrypted or
+  classified after people co-edited it, its co-editing documents — the value and its history in clear — are removed
+  in that request and by the hourly sweep (`coedit.purged` in the activity log). A permission change now reaches open
+  co-editing sessions within 10 seconds instead of at the end of the one-minute grant (`doc.error` with
+  `DOC_GRANT_RENEW`). A refused co-editing write is recorded (`coedit.denied`). No migration, no new setting.
 - **Social sign-in requires an enrolled second factor.** `POST /auth/social/exchange` issued a full session (`amr: ["fed"]`) to an account that had a TOTP or passkey, and automatically linked a new provider identity to an existing account on a provider-verified email, so the second factor was not asked for. It now answers such an account (and every account on a site whose `auth.frontendMfa.mode` is `required`) with the password sign-in's `mfa_required` challenge — same body, token, 5-minute TTL, single use and verify endpoints — and the session opened after the factor has `amr: ["fed", <factor>]`. An automatic link is written only after the factor is verified. Linking a provider from the account (`POST /me/identities/{provider}/link`) takes a fresh `code` / `recoveryCode` / passkey proof when a factor is enrolled (`401 SECOND_FACTOR_REQUIRED` otherwise; passkey ceremony at `POST /me/identities/passkey-options`), and `complete` refuses a flow started without one (`403 STEP_UP_REQUIRED`). Accounts without a factor are unaffected. Clients that call `exchange` must handle the challenge as after a password; `@lumibase/sdk` adds `startSocialSignIn` / `exchangeSocialCode` returning the same `LoginResult` as `login`. See `docs/en/security/social-login.md` §2a.
 - **The emailed code no longer stands in for an enrolled TOTP or passkey.** `POST /auth/email-otp/send` and `/auth/verify-email-otp` accepted any frontend challenge on a site that offers the emailed code, so a challenge whose `methods` were `["totp"]` could be finished with a code sent to the account's mailbox — after a social sign-in, often the mailbox the provider had just proved. Both endpoints now answer `403 MFA_NOT_SUPPORTED` unless `email_otp` is a method the challenge could offer (nothing enrolled; after a social sign-in, any passkey counts).
 - **Social sign-in no longer reaches the Studio without the account's second factor (Critical; affects 2.1.0–2.5.0).**
@@ -190,6 +238,14 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   `/auth/login`). A member promoted into the Studio since signing in now signs in again once.
 
 ### Fixed
+- MCP `serverInfo.version` now reports the release version on both transports. The HTTP endpoint answered a
+  hardcoded `1.0.0` and the stdio server `0.9.0`, whatever was deployed (#361).
+- **Co-editing in the Studio item editor** (#917, epic #854). A co-edited rich-text field became read-only for the
+  second editor as soon as the first one typed, because the soft lock of editorial UX applied to it; co-edited fields
+  are now exempt from soft locks, and the "also working on this item" banner says which fields merge. Remote carets
+  had no styles (the name label sat inside the text and pushed it apart); the caret is now a thin line with the name
+  above it. When the realtime socket never opens (8 s), rich-text fields fall back to the normal save with its
+  optimistic lock; when it drops mid-session the field keeps merging over HTTP every 5 s and says so.
 - Item lists sorted by the manual-order column (`sort=sort`) now break ties by creation time and id, so paging through
   items that share a `sort` value shows each one exactly once (#1256).
 - Saving a user's default list view now removes that user's older default rows for the collection, left over from

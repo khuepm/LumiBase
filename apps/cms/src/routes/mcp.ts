@@ -24,16 +24,23 @@ import { IntentService } from '../services/intent-service';
 import { itemServiceForRequest, buildRequestPermissionContext } from '../services/item-service-factory';
 import { aiScopeFor, resolveBudgetedConfiguredLLM } from '../services/ai-provider-resolution';
 import { generationBudgetForRequest } from '../services/generation-quota';
-import { McpService, toolAnnotations, toolTitle, type McpHarnessPort } from '../services/mcp-service';
+import { MCP_SERVER_INFO, McpService, toolAnnotations, toolTitle, type McpHarnessPort } from '../services/mcp-service';
 import { SchemaService } from '../services/schema-service';
 import { SiteSkillService } from '../services/site-skill-service';
+import { mcpPromptCatalog } from '../services/mcp-prompts';
 import { ToolRegistryService } from '../services/tool-registry-service';
-import { loadSiteExtensionMcp, siteExternalToolRegistry } from '../extensions/mcp-extension-tools';
+import { loadSiteExtensionMcp, siteExternalToolRegistry, type SiteExtensionMcp } from '../extensions/mcp-extension-tools';
 import { mcpResourceContext } from '../middleware/mcp-oauth';
 import { backendTemplateToolsFor } from './backend-templates';
 import { BACKEND_TEMPLATE_TOOL_NAMES } from '@lumibase/contracts/backend-templates';
-import { DECISION_CAPABILITY, satisfiesCapability } from '../services/effective-capability-service';
+import { DECISION_CAPABILITY, principalRefFromAuth, satisfiesCapability } from '../services/effective-capability-service';
+import { governedResources, isLumibaseResourceUri, resolveResourceRead } from '../services/mcp-resources';
+import {
+  agreedSubscriptions, createMcpEventStream, createMcpListenStream, mcpPrincipalKey, parseProgressToken, promptListFingerprint, toolRegistryFingerprint, runChangesSince,
+} from '../services/mcp-stream';
 import { quotaGateFor } from '../platform/quota';
+import { META_SERVER_INFO, mcpHttpStatus, requestEra, validateModernHeaders } from '../services/mcp-protocol';
+import type { JsonRpcResponse } from '../services/mcp-service';
 import { MCP_SCOPES, bearerChallenge, narrowCapabilitiesByScopes, scopesForCapabilities } from '../services/mcp-oauth';
 
 /**
@@ -72,11 +79,27 @@ function insufficientScope(c: Context<AppEnv>, scopes: readonly string[]) {
   );
 }
 
+/** A JSON-RPC answer with the HTTP status its era gives it (`mcp-protocol.ts`). */
+function rpcReply(c: Context<AppEnv>, handled: { response: JsonRpcResponse | null; era: 'legacy' | 'modern' | 'unsupported' }) {
+  // Notification — Streamable HTTP answers 202 Accepted with no body.
+  if (handled.response === null) return c.body(null, 202);
+  return c.json(handled.response, mcpHttpStatus(handled.response, handled.era));
+}
+
 async function handleMcp(c: Context<AppEnv>) {
   const db = c.get('db');
   const siteId = c.get('siteId');
   const auth = c.get('auth');
   const body: unknown = await c.req.json().catch(() => undefined);
+  // 2026-07-28 "Server Validation": mirrored headers must equal the body
+  // before anything reads either (a proxy may have routed on the header).
+  const mismatch = validateModernHeaders(body, (name) => c.req.header(name));
+  if (mismatch) return c.json(mismatch, 400);
+  // 2026-07-28 change notifications: the response is a stream, not JSON.
+  const era = requestEra(body);
+  if (era.era === 'modern' && (body as { method?: unknown } | null)?.method === 'subscriptions/listen') {
+    return handleMcpListen(c, body as { id?: unknown; params?: { notifications?: unknown } });
+  }
   const call = body as { method?: string; params?: { name?: unknown; arguments?: { organizationId?: unknown } } } | null;
   const orgCall = call?.method === 'tools/call' && typeof call.params?.name === 'string' && call.params.name.startsWith('org:');
   const orgKey = auth?.apiKey?.scope === 'organization';
@@ -114,8 +137,7 @@ async function handleMcp(c: Context<AppEnv>) {
       env: c.env, runtime: c.get('runtime'), requestId: c.get('requestId'), actorEmail: auth.email,
       quota: quotaGateFor(c, 'mcp') });
     if (orgCall || !siteId) {
-      const response = await new McpService(organizationPort, { organizationId: target }).handle(body, []);
-      return response === null ? c.body(null, 202) : c.json(response);
+      return rpcReply(c, await new McpService(organizationPort, { organizationId: target }).handleWithEra(body, []));
     }
   }
   const flags = await getContentOsFlags(db, siteId);
@@ -191,65 +213,49 @@ async function handleMcp(c: Context<AppEnv>) {
   // admin-or-nothing regardless of what the token was actually allowed to do.
   const grant = await resolveRequestCapabilities(c);
 
-  // Site playbooks (#712) surface as MCP prompts (#345): an external agent
-  // can pull this site's house rules the same way the built-in Copilot gets
-  // them. Read-only. Skill bodies are control-plane data — REST serves them
-  // only behind `withControlPlaneAccessGuard` — and `/mcp` is not a
-  // control-plane path, so the same rule is applied here: only a resolved
-  // control-plane admin gets prompts. Anyone else sees an empty list and the
-  // same "Unknown prompt" error as for a name that does not exist. The
-  // per-skill surface/capability filter still applies on top.
-  const siteSkills = new SiteSkillService({ db, siteId });
-  const mayReadSkills = grant.allowed && grant.controlPlaneAdmin;
-  const promptSkills = async (capabilities: readonly string[]) =>
-    mayReadSkills ? siteSkills.listForMcp(capabilities) : [];
-  // Extension prompts/resources are the extension author's static text, not
-  // site control-plane data, so they follow the caller's capability alone.
+  // Site playbooks (#712) and extension prompts (#715) as MCP prompts (#345):
+  // who is offered what is decided once, in `mcpPromptCatalog`, so the event
+  // stream's `prompts/list_changed` follows exactly the same rule.
+  const prompts = mcpPromptCatalog({
+    siteSkills: new SiteSkillService({ db, siteId }),
+    allowed: grant.allowed,
+    controlPlaneAdmin: grant.allowed && grant.controlPlaneAdmin,
+    extensionPrompts: extensionMcp?.prompts ?? [],
+  });
+  // Extension resources are static manifest text, offered by capability alone.
   const offered = <T extends { capability: string }>(entries: readonly T[], capabilities: readonly string[]) =>
     entries.filter((entry) => satisfiesCapability(capabilities, entry.capability));
-  const extensionPrompts = extensionMcp?.prompts ?? [];
   const extensionResources = extensionMcp?.resources ?? [];
+  // A `tools/call` that carries a progress token is recorded on its run with
+  // the caller's identity, so that caller's event stream can report the run's
+  // later transitions (approval, execution, failure) — #347.
+  const progressToken = parseProgressToken(body);
+  const streamPrincipal = mcpPrincipalKey(principalRefFromAuth(auth, siteId));
+  const executeGoverned: McpHarnessPort['execute'] = (skillName, args, capabilities, contextMessage) =>
+    harness.execute(skillName, args, capabilities, contextMessage, {
+      ...(progressToken !== null && streamPrincipal ? { mcp: { progressToken, principal: streamPrincipal } } : {}),
+      // Provenance for anything this call parks (#472), so approving it later
+      // re-reads the caller's grant instead of trusting the decider's.
+      requestId: c.get('requestId'),
+      requestedByPrincipal: approvalRequesterFromAuth(c.get('auth'), siteId),
+    });
+  const siteResources = governedResources(siteId, executeGoverned);
   const port: McpHarnessPort = {
-    listPrompts: async (capabilities) => [
-      ...(await promptSkills(capabilities)).map((skill) => ({
-        name: skill.slug,
-        title: skill.name,
-        description: skill.description,
-      })),
-      ...offered(extensionPrompts, capabilities).map((prompt) => ({
-        name: prompt.name,
-        ...(prompt.title ? { title: prompt.title } : {}),
-        ...(prompt.description ? { description: prompt.description } : {}),
-      })),
-    ],
-    getPrompt: async (name, capabilities) => {
-      const skill = (await promptSkills(capabilities)).find((entry) => entry.slug === name);
-      if (skill) {
-        return {
-          name: skill.slug,
-          title: skill.name,
-          description: skill.description,
-          text: skill.body,
-          version: skill.version,
-          hash: skill.hash,
-        };
-      }
-      const prompt = offered(extensionPrompts, capabilities).find((entry) => entry.name === name);
-      return prompt
-        ? {
-            name: prompt.name,
-            ...(prompt.title ? { title: prompt.title } : {}),
-            ...(prompt.description ? { description: prompt.description } : {}),
-            text: prompt.text,
-            extension: prompt.extension,
-          }
-        : null;
-    },
-    listResources: async (capabilities) =>
-      offered(extensionResources, capabilities).map(({ uri, name, title, description, mimeType }) => ({
+    listPrompts: (capabilities) => prompts.list(capabilities),
+    getPrompt: (name, capabilities, args) => prompts.get(name, capabilities, args),
+    // `lumibase://` resources (#344) are governed reads: every one is served by
+    // `harness.execute`, the same call `tools/call` makes, so the capability
+    // floor, kill switch, tool enable switch and audit apply unchanged. A read
+    // the harness does not execute answers like a resource that does not exist.
+    listResources: async (capabilities) => [
+      ...(await siteResources.list(capabilities)),
+      ...offered(extensionResources, capabilities).map(({ uri, name, title, description, mimeType }) => ({
         uri, name, mimeType, ...(title ? { title } : {}), ...(description ? { description } : {}),
       })),
+    ],
+    listResourceTemplates: (capabilities) => siteResources.templates(capabilities),
     readResource: async (uri, capabilities) => {
+      if (isLumibaseResourceUri(uri)) return siteResources.read(uri, capabilities);
       const resource = offered(extensionResources, capabilities).find((entry) => entry.uri === uri);
       return resource
         ? {
@@ -284,13 +290,7 @@ async function handleMcp(c: Context<AppEnv>) {
       ...(organizationPort ? (await organizationPort.listTools()).filter((tool) => tool.name === 'org:get_organization' || tool.name === 'org:list_sites') : []),
       ];
     },
-    execute: (skillName, args, capabilities, contextMessage) =>
-      harness.execute(skillName, args, capabilities, contextMessage, {
-        // Provenance for anything this call parks (#472), so approving it later
-        // re-reads the caller's grant instead of trusting the decider's.
-        requestId: c.get('requestId'),
-        requestedByPrincipal: approvalRequesterFromAuth(c.get('auth'), siteId),
-      }),
+    execute: executeGoverned,
   };
 
   // Defense-in-depth admin backstop. The MCP surface is not listed in
@@ -343,7 +343,7 @@ async function handleMcp(c: Context<AppEnv>) {
     // A capability the RBAC grant HAS but the token's scopes removed is a scope
     // problem the client can fix by re-authorizing — say so with a step-up
     // challenge. A capability the grant never had stays a harness denial.
-    const skill = calledSkill(body);
+    const skill = calledSkill(body, siteId);
     const required = skill ? CORE_SKILLS[skill]?.requiredCapabilities ?? [] : [];
     const scopedOut = required.filter(
       (cap) => satisfiesCapability(grant.capabilities, cap) && !satisfiesCapability(capabilities, cap),
@@ -351,12 +351,9 @@ async function handleMcp(c: Context<AppEnv>) {
     if (scopedOut.length > 0) return insufficientScope(c, scopesForCapabilities(scopedOut));
   }
 
-  const response = await new McpService(port, { organizationId }).handle(body, capabilities);
-  if (response === null) {
-    // Notification — Streamable HTTP answers 202 Accepted with no body.
-    return c.body(null, 202);
-  }
-  return c.json(response);
+  // The SSE stream is offered on the site plane only, so only there is a
+  // tool-list change announced (`tools.listChanged`).
+  return rpcReply(c, await new McpService(port, { organizationId, stream: !orgKey }).handleWithEra(body, capabilities));
 }
 
 mcpRouter.post('/', handleMcp);
@@ -364,10 +361,13 @@ mcpRouter.post('/', handleMcp);
 // connectors that cannot send `X-Lumi-Site`. `withTenant` resolves it.
 mcpRouter.post('/sites/:siteId', handleMcp);
 
-/** Skill name of a `tools/call`, or `null`. */
-function calledSkill(body: unknown): string | null {
+/** Skill a `tools/call` names, or the read skill behind a `resources/read` (#344); else `null`. */
+function calledSkill(body: unknown, siteId: string): string | null {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
-  const request = body as { method?: unknown; params?: { name?: unknown } };
+  const request = body as { method?: unknown; params?: { name?: unknown; uri?: unknown } };
+  if (request.method === 'resources/read' && typeof request.params?.uri === 'string') {
+    return resolveResourceRead(request.params.uri, siteId)?.skill ?? null;
+  }
   if (request.method !== 'tools/call') return null;
   return typeof request.params?.name === 'string' ? request.params.name : null;
 }
@@ -398,12 +398,151 @@ function controlPlaneSkillFromCall(body: unknown): string | null {
   return name.startsWith('delete') ? name : null;
 }
 
-// The optional SSE stream of the Streamable HTTP transport is not offered;
-// clients fall back to plain request/response per the MCP spec.
-const noStream = (c: Context<AppEnv>) =>
-  c.json(
-    { errors: [{ code: 'METHOD_NOT_ALLOWED', message: 'This MCP server does not offer a server-initiated stream; POST JSON-RPC messages instead.' }] },
-    405,
-  );
-mcpRouter.get('/', noStream);
-mcpRouter.get('/sites/:siteId', noStream);
+/**
+ * The list fingerprints a stream watches, read again on every poll so a change
+ * made by any node or path is seen:
+ *   • tools — the registry as `tools/list` builds it: core skills, this site's
+ *     `agent_tools` overrides and the tools of its granted extensions;
+ *   • prompts — the list `prompts/list` would return to this caller (#345),
+ *     with the capability set `POST` would use (OAuth scope narrowing
+ *     included), so a prompt the caller cannot list never moves it.
+ */
+function listFingerprintSources(
+  c: Context<AppEnv>,
+  siteId: string,
+  grant: Awaited<ReturnType<typeof resolveRequestCapabilities>>,
+) {
+  const db = c.get('db');
+  const auth = c.get('auth');
+  const dataAccess = itemServiceForRequest(c).extensionDataAccess();
+  const capabilities = auth?.oauth
+    ? narrowCapabilitiesByScopes(grant.capabilities, auth.oauth.scopes, CORE_CAPABILITY_UNIVERSE)
+    : grant.capabilities;
+  const siteSkills = new SiteSkillService({ db, siteId });
+  // One extension load serves both fingerprints of a poll.
+  let extensions: { at: number; value: Promise<SiteExtensionMcp | null> } | null = null;
+  const loadExtensions = () => {
+    if (!extensions || Date.now() - extensions.at > 1_000) {
+      extensions = {
+        at: Date.now(),
+        value: loadSiteExtensionMcp({ db, siteId, env: c.env, dataAccess }).catch(() => null),
+      };
+    }
+    return extensions.value;
+  };
+  return {
+    toolsFingerprint: async () => {
+      const preloaded = await loadExtensions();
+      const externalTools = await siteExternalToolRegistry({ db, siteId, env: c.env, dataAccess, ...(preloaded ? { preloaded } : {}) });
+      return toolRegistryFingerprint(await new ToolRegistryService(db, siteId, skillCatalog(externalTools)).listTools());
+    },
+    promptsFingerprint: async () => {
+      const catalog = mcpPromptCatalog({
+        siteSkills,
+        allowed: grant.allowed,
+        controlPlaneAdmin: grant.allowed && grant.controlPlaneAdmin,
+        extensionPrompts: (await loadExtensions())?.prompts ?? [],
+      });
+      return promptListFingerprint(await catalog.list(capabilities));
+    },
+  };
+}
+
+const SSE_HEADERS = {
+  'content-type': 'text/event-stream; charset=utf-8',
+  'cache-control': 'no-cache, no-transform',
+  // Ask buffering reverse proxies (nginx) to pass events through as they come.
+  'x-accel-buffering': 'no',
+} as const;
+
+/**
+ * `subscriptions/listen` (MCP 2026-07-28, #347): a POST whose response is a
+ * long-lived SSE stream of the list-changed notifications the client opted in
+ * to. Reached only for a modern request whose headers already matched the
+ * body. Same auth chain, the same `contentOs.mcp` gate and the same principal
+ * check as the legacy GET stream; the organization plane has no stream.
+ */
+async function handleMcpListen(c: Context<AppEnv>, body: { id?: unknown; params?: { notifications?: unknown } }) {
+  const siteId = c.get('siteId');
+  const auth = c.get('auth');
+  const id = typeof body.id === 'string' || typeof body.id === 'number' ? body.id : null;
+  const rpcError = (code: number, message: string, status: 200 | 403 | 404) =>
+    c.json({ jsonrpc: '2.0', id, error: { code, message } }, status);
+  if (id === null) return rpcError(-32600, 'subscriptions/listen is a request: it needs an id', 200);
+  if (!siteId || auth?.apiKey?.scope === 'organization') {
+    return rpcError(-32601, 'Method not supported: subscriptions/listen (the organization plane has no subscriptions)', 404);
+  }
+  const flags = await getContentOsFlags(c.get('db'), siteId);
+  if (!flags.mcp) {
+    return c.json(
+      { errors: [{ code: 'MCP_DISABLED', message: 'Enable the contentOs.mcp flag for this site to use the MCP endpoint.' }] },
+      404,
+    );
+  }
+  const grant = await resolveRequestCapabilities(c);
+  if (!grant.allowed || !mcpPrincipalKey(principalRefFromAuth(auth, siteId))) {
+    return c.json({ errors: [{ code: 'FORBIDDEN', message: 'This principal cannot open an MCP subscription.' }] }, 403);
+  }
+  const stream = createMcpListenStream({
+    id,
+    agreed: agreedSubscriptions(body.params?.notifications, { tools: true, prompts: true }),
+    source: listFingerprintSources(c, siteId, grant),
+    resultMeta: { [META_SERVER_INFO]: MCP_SERVER_INFO },
+    signal: c.req.raw.signal,
+  });
+  return new Response(stream, { status: 200, headers: SSE_HEADERS });
+}
+
+/**
+ * Server-initiated stream of the Streamable HTTP transport (#347): an SSE
+ * response carrying `notifications/tools/list_changed` and
+ * `notifications/progress`. Same auth chain and the same `contentOs.mcp` gate
+ * as `POST`. Design, resumption and limits: `services/mcp-stream.ts`.
+ *
+ * The organization plane has no stream (its tool list is fixed), so an
+ * organization key keeps the earlier `405`.
+ */
+async function handleMcpStream(c: Context<AppEnv>) {
+  const db = c.get('db');
+  const siteId = c.get('siteId');
+  const auth = c.get('auth');
+  if (!siteId || auth?.apiKey?.scope === 'organization') {
+    return c.json(
+      { errors: [{ code: 'METHOD_NOT_ALLOWED', message: 'The organization plane does not offer a server-initiated stream; POST JSON-RPC messages instead.' }] },
+      405,
+    );
+  }
+  if (!(c.req.header('accept') ?? '').toLowerCase().includes('text/event-stream')) {
+    return c.json(
+      { errors: [{ code: 'NOT_ACCEPTABLE', message: 'GET opens the MCP event stream; send Accept: text/event-stream.' }] },
+      406,
+    );
+  }
+  const flags = await getContentOsFlags(db, siteId);
+  if (!flags.mcp) {
+    return c.json(
+      { errors: [{ code: 'MCP_DISABLED', message: 'Enable the contentOs.mcp flag for this site to use the MCP endpoint.' }] },
+      404,
+    );
+  }
+  // A principal that cannot be resolved (revoked key, removed member) gets no stream.
+  const grant = await resolveRequestCapabilities(c);
+  const principal = mcpPrincipalKey(principalRefFromAuth(auth, siteId));
+  if (!grant.allowed || !principal) {
+    return c.json({ errors: [{ code: 'FORBIDDEN', message: 'This principal cannot open the MCP event stream.' }] }, 403);
+  }
+
+  const lists = listFingerprintSources(c, siteId, grant);
+  const stream = createMcpEventStream({
+    lastEventId: c.req.header('last-event-id') ?? null,
+    signal: c.req.raw.signal,
+    source: {
+      ...lists,
+      runChanges: (sinceMs) => runChangesSince(db, siteId, principal, sinceMs),
+    },
+  });
+  return new Response(stream, { status: 200, headers: SSE_HEADERS });
+}
+
+mcpRouter.get('/', handleMcpStream);
+mcpRouter.get('/sites/:siteId', handleMcpStream);

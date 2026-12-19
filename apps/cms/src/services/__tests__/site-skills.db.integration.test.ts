@@ -242,7 +242,7 @@ describe.skipIf(!hasDbIntegrationUrl)('Site Skills — DB integration', () => {
         await db.execute(sql.raw('DROP FUNCTION IF EXISTS lumibase_test_781_skill_reject()'));
       }
     }
-    const input = { ...HOUSE_STYLE, riskClass: 'low' as const, priority: 0, triggers: [], surfaces: [], tools: [], collections: [], requiredCapabilities: [] };
+    const input = { ...HOUSE_STYLE, riskClass: 'low' as const, priority: 0, triggers: [], surfaces: [], tools: [], collections: [], requiredCapabilities: [], arguments: [], audience: 'admin' as const };
 
     it('update: a failed skill-row write leaves no orphan version and the next write succeeds', async () => {
       await service().create(input);
@@ -279,7 +279,7 @@ describe.skipIf(!hasDbIntegrationUrl)('Site Skills — DB integration', () => {
 
   describe('guards', () => {
     it('a principal that is not a control-plane admin can read but not write', async () => {
-      await service().create({ ...HOUSE_STYLE, riskClass: 'low', priority: 0, triggers: [], surfaces: [], tools: [], collections: [], requiredCapabilities: [] });
+      await service().create({ ...HOUSE_STYLE, riskClass: 'low', priority: 0, triggers: [], surfaces: [], tools: [], collections: [], requiredCapabilities: [], arguments: [], audience: 'admin' as const });
       const { call } = app(['editor']);
       expect((await call('GET', '')).json.data).toHaveLength(1);
       for (const [method, path, body] of [

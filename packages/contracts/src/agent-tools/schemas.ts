@@ -530,6 +530,10 @@ export const AgentToolSchemas = {
     })
     .strict(),
   listCollections: z.object({}).strict(),
+  // Single-object reads behind the `lumibase://` MCP resources (#344).
+  getCollection: z.object({ collection: id.describe('Collection to read.') }).strict(),
+  getItem: z.object({ collection: id.describe('Collection the item belongs to.'), id: id.describe('Item id.') }).strict(),
+  getActiveConstitution: z.object({}).strict(),
   listRelations: z.object({}).strict(),
   listRoles: z.object({}).strict(),
   listPolicies: z.object({}).strict(),

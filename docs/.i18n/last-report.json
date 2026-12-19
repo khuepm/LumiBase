@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-19T08:36:58.974Z",
+  "generatedAt": "2026-12-19T09:16:02.973Z",
   "mode": "preserve-only",
   "effectiveMode": "preserve-only",
   "engine": "claude",
@@ -8,8 +8,8 @@
     "translated": 0,
     "preserved": 0,
     "conflicts": 0,
-    "upToDate": 236,
-    "planned": 3
+    "upToDate": 237,
+    "planned": 2
   },
   "actions": [
     {
@@ -146,13 +146,13 @@
     },
     {
       "rel": "ai-skills.md",
-      "type": "translate",
-      "reason": "source changed since last sync",
+      "type": "up-to-date",
+      "reason": "in sync",
       "enLang": "en",
       "viLang": "vi",
       "sourceLocale": "en",
       "targetLocale": "vi",
-      "willTranslate": true,
+      "willTranslate": false,
       "preservedTo": null,
       "missingPlaceholders": 0
     },

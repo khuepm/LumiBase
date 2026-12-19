@@ -203,7 +203,7 @@ beforeEach(() => {
   h.beforeFindByEmail = null;
   memory.seed(roles, { id: 'subscriber-site-a', siteId: 'site-a', appAccess: false });
   memory.seed(roles, { id: 'editor-a', siteId: 'site-a', appAccess: true });
-  // What the role-flag trigger (migration 0085) writes for a flagged role.
+  // What the role-flag trigger (migration 0086) writes for a flagged role.
   memory.seed(policies, { id: 'role_flags_editor-a', siteId: 'site-a', managedRoleId: 'editor-a', adminAccess: false, appAccess: true });
   memory.seed(roles, { id: 'member-a', siteId: 'site-a', appAccess: false });
 });

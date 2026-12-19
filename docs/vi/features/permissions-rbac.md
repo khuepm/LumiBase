@@ -1,10 +1,10 @@
 ---
-version: 9
-lastUpdated: 2026-12-19T02:39:05.672Z
+version: 10
+lastUpdated: 2026-12-19T09:16:58.303Z
 sourceLang: vi
-contentHash: 027bc5174a50f9fe
-codeVerified: 2026-12-19T02:39:05.672Z
-codeVerifiedHash: 027bc5174a50f9fe
+contentHash: 98fdcd4e42e0d16a
+codeVerified: 2026-12-19T09:16:58.303Z
+codeVerifiedHash: 98fdcd4e42e0d16a
 codeVerifiedClaims: 28
 ---
 
@@ -34,7 +34,7 @@ Realm (staff / subscriber / public / integration)   ← biên giới xác thực
 - **Policy**: đơn vị có thể tái sử dụng, gắn vào nhiều role/user, có thứ tự ưu tiên (`priority` thấp = chạy trước, sau cao override).
 - **Permission**: rule cụ thể `(collection, action)` với `permissions`, `validation`, `presets`, `fields`.
 
-> Ghi chú thiết kế 2026-06-03: Directus v11 đã chuyển `admin_access`, `app_access`, `enforce_tfa`, `ip_access` khỏi role và đặt trên policy. Từ migration `0085` (#358), LumiBase cũng vậy: bộ đánh giá quyền chỉ đọc cờ từ policy. `roles.adminAccess/appAccess` vẫn ghi được, nhưng chỉ là nơi đặt cờ: database giữ một managed policy chỉ chứa cờ (`managedRoleId`) cho mỗi role mang cờ, và từ chối sửa tay policy đó (`409 ROLE_FLAG_POLICY_MANAGED`). Chi tiết xem [Migration role flags sang policy flags](./role-policy-flag-migration.md).
+> Ghi chú thiết kế 2026-06-03: Directus v11 đã chuyển `admin_access`, `app_access`, `enforce_tfa`, `ip_access` khỏi role và đặt trên policy. Từ migration `0086` (#358), LumiBase cũng vậy: bộ đánh giá quyền chỉ đọc cờ từ policy. `roles.adminAccess/appAccess` vẫn ghi được, nhưng chỉ là nơi đặt cờ: database giữ một managed policy chỉ chứa cờ (`managedRoleId`) cho mỗi role mang cờ, và từ chối sửa tay policy đó (`409 ROLE_FLAG_POLICY_MANAGED`). Chi tiết xem [Migration role flags sang policy flags](./role-policy-flag-migration.md).
 
 > **Role inheritance (`roles.parentId`).** Role con nhận permission row của mọi policy gắn vào các role tổ tiên, cộng với của chính nó (cộng thêm, không ghi đè). `adminAccess`/`appAccess` **không** được kế thừa, dù từ cột role hay từ policy của tổ tiên; role `public` không bao giờ kế thừa. Chu trình hoặc chuỗi sâu hơn 8 cấp thì role không kế thừa gì (fail-closed). Chi tiết: [ADR-357](../architecture/decisions/adr-357-role-inheritance.md).
 

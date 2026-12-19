@@ -32,7 +32,7 @@ import { elevationOfRoles, policyBindingsOfRoles } from '../role-flag-policy';
 /**
  * Policies are the one source of `admin` / `appAccess` (#358).
  *
- * REAL PostgreSQL with migration 0085 applied, so the role-flag trigger runs.
+ * REAL PostgreSQL with migration 0086 applied, so the role-flag trigger runs.
  * The suite pins, for principals built every way a principal can be built:
  *
  *   - the evaluator's answer equals what the role columns say, in BOTH

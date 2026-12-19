@@ -4,7 +4,14 @@
  * Two Chromium contexts (two separate people: own storage, own realtime
  * socket) open the same item and type into the same `richtext` field at the
  * same time. Both editors must end up showing both people's text, and the
- * item stored in the CMS must hold it after a checkpoint.
+ * item stored in the CMS must hold it after a checkpoint. Then (#917):
+ *
+ *   - a remote cursor is drawn where the other person's caret is, out of the
+ *     text flow, and stays on its character when text is inserted before it;
+ *   - one editor goes offline for 10 s while both keep typing; after
+ *     reconnecting both show both edits, each exactly once;
+ *   - a third editor whose WebSocket can never open falls back to the normal
+ *     save: the field is a plain form field, saved with the item.
  *
  * Unlike `rtl-layout` / `backend-templates`, nothing is faked: this drives a
  * REAL CMS (PostgreSQL + Redis, release flag `co-editing` on) through the
@@ -28,6 +35,7 @@
  * Usage (from apps/studio):
  *   COEDIT_E2E_CMS=http://127.0.0.1:1999 node e2e/coedit.e2e.mjs
  *   COEDIT_E2E_OUT=/tmp/shots ...   # screenshots on failure
+ *   COEDIT_E2E_CHROMIUM=/path/to/chrome-headless-shell ...   # another Chromium build
  */
 import { mkdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -136,8 +144,22 @@ async function startStudio() {
   return { server, origin: `http://127.0.0.1:${port}` };
 }
 
-async function editor(browser, origin, token, itemId, errors) {
+async function editor(browser, origin, token, itemId, errors, { noWebSocket = false } = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  if (noWebSocket) {
+    // A network that lets HTTP through and never completes a WebSocket handshake.
+    await context.addInitScript(() => {
+      window.WebSocket = class {
+        static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
+        readyState = 0;
+        constructor() { setTimeout(() => { this.readyState = 3; this.onclose?.({ code: 1006 }); }, 50); }
+        send() {}
+        close() {}
+        addEventListener() {}
+        removeEventListener() {}
+      };
+    });
+  }
   await context.addInitScript(({ token: t, site }) => {
     localStorage.setItem('lumibase.dev.token', t);
     localStorage.setItem('lumibase.dev.site', site);
@@ -148,6 +170,12 @@ async function editor(browser, origin, token, itemId, errors) {
   page.on('console', (m) => { if (m.type() === 'error') console.log(`  [browser] ${m.text()}`); });
   try {
     await page.goto(`${origin}/content/${COLLECTION}/${itemId}`, { waitUntil: 'load' });
+    if (noWebSocket) {
+      await page.getByTestId('coedit-unavailable').waitFor({ timeout: 60_000 });
+      const field = page.locator('[contenteditable="true"]').filter({ hasText: 'Shared start.' }).first();
+      await field.waitFor({ timeout: 30_000 });
+      return { context, page, field };
+    }
     await page.getByTestId('coedit-status').waitFor({ timeout: 60_000 });
     await page.waitForFunction(
       () => document.querySelector('[data-testid="coedit-status"]')?.textContent === 'Saved · editing together',
@@ -171,16 +199,142 @@ async function typeAtEnd(field, text) {
   await field.pressSequentially(text, { delay: 15 });
 }
 
+const SYNCED = 'Saved · editing together';
+const statusIs = (side, text, timeout = 30_000) =>
+  side.page.waitForFunction((t) => document.querySelector('[data-testid="coedit-status"]')?.textContent === t, text, { timeout });
+const docJson = (side) => side.page.evaluate(() => JSON.stringify(document.querySelector('.ProseMirror')?.editor?.getJSON() ?? null));
+const count = (haystack, needle) => haystack.split(needle).length - 1;
+
+/** Wait until both editors hold the same document that satisfies `ok`; returns it. */
+async function converged(a, b, ok, what) {
+  let docA = '';
+  let docB = '';
+  for (let i = 0; i < 300; i++) {
+    [docA, docB] = await Promise.all([docJson(a), docJson(b)]);
+    if (docA === docB && ok(docA)) return docA;
+    await a.page.waitForTimeout(200);
+  }
+  throw new Error(`${what}:\nA: ${docA}\nB: ${docB}`);
+}
+
+/**
+ * Where `side` draws the other person's caret: the text of the caret's
+ * paragraph before it, and whether the name label is out of the text flow.
+ */
+const remoteCaret = (side) =>
+  side.page.evaluate(() => {
+    const caret = document.querySelector('.ProseMirror .collaboration-carets__caret');
+    if (!caret) return null;
+    const block = caret.closest('p');
+    const range = document.createRange();
+    range.setStart(block, 0);
+    range.setEndBefore(caret);
+    const label = caret.querySelector('.collaboration-carets__label');
+    return {
+      before: range.toString(),
+      labelPosition: label ? getComputedStyle(label).position : null,
+      caretWidth: caret.getBoundingClientRect().width,
+    };
+  });
+
+/** Remote cursors: position, styling, and stability under inserts before them (#917). */
+async function remoteCursorScenario(a, b) {
+  // Ana's caret at the end of her paragraph.
+  await a.page.locator('.ProseMirror p', { hasText: 'From Ana.' }).click();
+  await a.field.press('End');
+  let seen = null;
+  for (let i = 0; i < 100 && !(seen && seen.before === 'From Ana.'); i++) {
+    await b.page.waitForTimeout(200);
+    seen = await remoteCaret(b);
+  }
+  assert(seen, 'B never drew a remote caret');
+  assert(seen.before === 'From Ana.', `remote caret is after "${seen.before}", expected "From Ana."`);
+  assert(seen.labelPosition === 'absolute', `the caret's name label is in the text flow (position: ${seen.labelPosition})`);
+  assert(seen.caretWidth <= 3, `the remote caret takes ${seen.caretWidth}px of text width`);
+
+  // Ben inserts at the start of that same paragraph, before Ana's caret.
+  await b.page.locator('.ProseMirror p', { hasText: 'From Ana.' }).click();
+  await b.field.press('Home');
+  await b.field.pressSequentially('Intro: ', { delay: 15 });
+  await converged(a, b, (doc) => doc.includes('Intro: From Ana.'), 'the insert before the caret did not converge');
+  for (let i = 0; i < 100; i++) {
+    seen = await remoteCaret(b);
+    if (seen?.before === 'Intro: From Ana.') break;
+    await b.page.waitForTimeout(200);
+  }
+  assert(seen?.before === 'Intro: From Ana.', `after an insert before it, the remote caret is after "${seen?.before}"`);
+  // And Ana's own caret is where B draws it: typing lands at the end.
+  await a.field.pressSequentially(' Tail.', { delay: 15 });
+  await converged(a, b, (doc) => doc.includes('Intro: From Ana. Tail.'), 'typing at the remote caret landed elsewhere');
+}
+
+/** 10 s without network while both type; everything merges once, nothing twice (#917). */
+async function offlineScenario(a, b) {
+  await a.context.setOffline(true);
+  await a.page.locator('.ProseMirror p', { hasText: 'From Ana.' }).click();
+  await a.field.press('End');
+  await a.field.pressSequentially(' Typed-offline-1.', { delay: 20 });
+  await b.page.locator('.ProseMirror p', { hasText: 'From Ben.' }).click();
+  await b.field.press('End');
+  await b.field.pressSequentially(' Typed-online.', { delay: 20 });
+  await a.page.waitForFunction(
+    () => /Offline/.test(document.querySelector('[data-testid="coedit-status"]')?.textContent ?? ''),
+    null,
+    { timeout: 20_000 },
+  ).catch(() => { throw new Error('the offline editor never said it was offline'); });
+  await a.page.waitForTimeout(5_000);
+  await a.field.pressSequentially(' Typed-offline-2.', { delay: 20 });
+  await a.page.waitForTimeout(5_000);
+  const during = await docJson(a);
+  assert(during.includes('Typed-offline-1.') && during.includes('Typed-offline-2.'), 'offline typing was not kept in the editor');
+  await a.context.setOffline(false);
+
+  const merged = await converged(
+    a,
+    b,
+    (doc) => doc.includes('Typed-offline-2.') && doc.includes('Typed-online.'),
+    'after reconnecting the editors did not converge',
+  );
+  for (const text of ['Typed-offline-1.', 'Typed-offline-2.', 'Typed-online.']) {
+    assert(count(merged, text) === 1, `"${text}" appears ${count(merged, text)} times after the reconnect`);
+  }
+  await statusIs(a, SYNCED, 60_000);
+  await statusIs(b, SYNCED, 60_000);
+}
+
+/** No realtime channel: the field is a normal form field with the normal save (#917). */
+async function fallbackScenario(browser, origin, token, itemId, errors) {
+  const c = await editor(browser, origin, token, itemId, errors, { noWebSocket: true });
+  try {
+    assert((await c.page.getByTestId('coedit-status').count()) === 0, 'a field without realtime still shows a co-editing status');
+    await typeAtEnd(c.field, ' Saved-by-form.');
+    await c.page.getByRole('button', { name: /^Save/ }).first().click();
+    let flat = '';
+    for (let i = 0; i < 100; i++) {
+      const stored = await api('GET', `/api/v1/items/${COLLECTION}/${itemId}`, { token });
+      flat = JSON.stringify(stored.json?.data?.data?.body ?? stored.json?.data?.body ?? null);
+      if (flat.includes('Saved-by-form.')) break;
+      await c.page.waitForTimeout(200);
+    }
+    assert(flat.includes('Saved-by-form.'), `the normal save did not store the field: ${flat}`);
+  } finally {
+    await c.context.close().catch(() => {});
+  }
+}
+
 async function main() {
   const { chromium } = require('playwright');
   await mkdir(OUT, { recursive: true });
   const token = await signIn();
   const itemId = await seed(token);
   const { server, origin } = await startStudio();
-  const browser = await chromium.launch();
+  // `COEDIT_E2E_CHROMIUM`: a Chromium binary to use instead of the one this
+  // Playwright version downloads (a machine with another build in its cache).
+  const browser = await chromium.launch(process.env.COEDIT_E2E_CHROMIUM ? { executablePath: process.env.COEDIT_E2E_CHROMIUM } : {});
   const errors = [];
   let a;
   let b;
+  let step = 'two editors, same rich-text field';
   try {
     a = await editor(browser, origin, token, itemId, errors);
     b = await editor(browser, origin, token, itemId, errors);
@@ -231,8 +385,29 @@ async function main() {
     assert(flat.includes('From Ana.') && flat.includes('From Ben.'), `item body after checkpoint: ${flat}`);
     if (errors.length) throw new Error(`page errors: ${errors.join('; ')}`);
     console.log('ok   two editors, same rich-text field: both see both edits; the item stores them');
+
+    step = 'remote cursor: drawn at the other caret, out of the text flow, stable under inserts before it';
+    await remoteCursorScenario(a, b);
+    console.log(`ok   ${step}`);
+
+    step = 'offline for 10 s while typing: edits merge on reconnect, nothing duplicated';
+    await offlineScenario(a, b);
+    console.log(`ok   ${step}`);
+
+    step = 'no realtime channel: the field falls back to the normal save';
+    // The two co-editors leave first (their leave checkpoints the field): with
+    // them still typing, this editor's save would rightly meet the item's
+    // optimistic lock (412) and the stale-draft merge, which is not under test.
+    await a.context.close();
+    await b.context.close();
+    a = undefined;
+    b = undefined;
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    await fallbackScenario(browser, origin, token, itemId, errors);
+    console.log(`ok   ${step}`);
+    if (errors.length) throw new Error(`page errors: ${errors.join('; ')}`);
   } catch (err) {
-    console.log(`FAIL two editors, same rich-text field\n       - ${err instanceof Error ? err.message : String(err)}`);
+    console.log(`FAIL ${step}\n       - ${err instanceof Error ? err.message : String(err)}`);
     for (const [who, side] of [['a', a], ['b', b]]) {
       await side?.page.screenshot({ path: path.join(OUT, `coedit-fail-${who}.png`), fullPage: true }).catch(() => {});
     }
@@ -247,7 +422,7 @@ async function main() {
     console.error('\nCo-editing e2e failed.');
     process.exit(1);
   }
-  console.log('\nCo-editing e2e: 1 passed in Chromium (two contexts).');
+  console.log('\nCo-editing e2e: 4 passed in Chromium (two contexts, plus one without WebSockets).');
 }
 
 await main();

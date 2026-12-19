@@ -1,4 +1,4 @@
--- 0085_role_flag_policies — policies become the one source of the elevation
+-- 0086_role_flag_policies — policies become the one source of the elevation
 -- flags (`admin_access`, `app_access`); the role columns stay writable (#358).
 --
 -- Until now the permission evaluator granted admin / Studio access when EITHER

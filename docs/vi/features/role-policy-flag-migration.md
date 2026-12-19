@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 3
-lastUpdated: 2026-12-19T02:38:51.692Z
+version: 4
+lastUpdated: 2026-12-19T09:16:56.815Z
 sourceLang: en
 translatedFrom: en
-sourceHash: bf7e9e3af035e2d7
+sourceHash: 2ce2b28e818001e0
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T02:38:51.692Z
-codeVerifiedHash: bf7e9e3af035e2d7
+codeVerified: 2026-12-19T09:16:56.815Z
+codeVerifiedHash: 2ce2b28e818001e0
 codeVerifiedClaims: 14
 ---
 
@@ -18,7 +18,7 @@ codeVerifiedClaims: 14
 
 ## 1. Hiện trạng
 
-- Từ migration `0085_role_flag_policies`, bộ đánh giá quyền đọc `admin_access` và `app_access` **chỉ từ các policy đang hiệu lực** (`effectiveElevation` trong `apps/cms/src/services/permission-service.ts`). Nó không còn OR thêm các cột của role.
+- Từ migration `0086_role_flag_policies`, bộ đánh giá quyền đọc `admin_access` và `app_access` **chỉ từ các policy đang hiệu lực** (`effectiveElevation` trong `apps/cms/src/services/permission-service.ts`). Nó không còn OR thêm các cột của role.
 - Mỗi role mang cờ có đúng một **policy được quản lý** (managed policy) chỉ chứa cờ: `lumibase_policies.managed_role_id` trỏ tới role đó, policy giữ đúng hai giá trị cờ của role, không có dòng quyền, không có IP guard, không có khung thời gian hiệu lực và `enforce_tfa=false`.
 - Hai cột `roles.admin_access` / `roles.app_access` vẫn ghi được thêm một bản minor. Đó là nơi bạn ĐẶT cờ của role (công tắc trong Studio, `PATCH /api/v1/roles/:id`, seed, import); bộ đánh giá không quyết định quyền bằng cách đọc chúng.
 - Các màn hình realm và audience (kiểm tra realm khi đăng nhập, identity pool, xóa tài khoản, marketplace, digest content-integrity) vẫn đọc cột của role. Chúng luôn khớp với managed policy theo cách xây dựng; chuyển chúng là Phase E.
@@ -38,7 +38,7 @@ Bộ đánh giá đọc `cờ của role OR cờ của policy đang hiệu lực
 
 ### Phase B: vật chất hóa cờ của role (xong, tự động)
 
-Migration `0085` làm việc này, không cần bước tay:
+Migration `0086` làm việc này, không cần bước tay:
 
 - Trigger `lumibase_roles_flag_policy_sync` (AFTER INSERT OR UPDATE OF `admin_access`, `app_access`, `site_id`, `name` trên `lumibase_roles`) giữ managed policy đồng bộ ở mọi lần ghi role: role có cờ thì có managed policy, gắn qua `role_policies` với priority 5, cùng giá trị và không guard; role không có cờ nào thì không có policy.
 - Trigger `lumibase_policies_managed_heal` (AFTER UPDATE OR DELETE trên `lumibase_policies`) khôi phục managed policy bị một đường ghi nào đó xóa hoặc sửa.
@@ -69,7 +69,7 @@ Chỉ sau một mốc release rõ ràng:
 
 ## 4. Chiến lược SQL idempotent
 
-> **Hiện thực:** `packages/database/drizzle/0085_role_flag_policies.sql`, được kiểm tra bởi `packages/database/src/__tests__/role-flag-policies-migration.integration.test.ts` và `apps/cms/src/__tests__/upgrade-path.e2e.test.ts`. Kiểm tra và sửa: `packages/database/src/backfill/role-policies.ts`.
+> **Hiện thực:** `packages/database/drizzle/0086_role_flag_policies.sql`, được kiểm tra bởi `packages/database/src/__tests__/role-flag-policies-migration.integration.test.ts` và `apps/cms/src/__tests__/upgrade-path.e2e.test.ts`. Kiểm tra và sửa: `packages/database/src/backfill/role-policies.ts`.
 
 Migration chạy lại an toàn: guard `IF NOT EXISTS` / `duplicate_object`, `CREATE OR REPLACE`, và bước backfill không đổi dòng nào ở lần chạy thứ hai. Backfill gọi tên cột để kích hoạt trigger mà không đổi role:
 
@@ -113,7 +113,7 @@ Kiểm thử hành vi (trong CI):
 
 ## 6. Rollback
 
-Cột của role chưa từng bị đổi, và bản app trước đọc chúng, nên rollback ứng dụng không cần làm gì. Để rollback chính migration, chạy SQL ở phần đầu `0085_role_flag_policies.sql`:
+Cột của role chưa từng bị đổi, và bản app trước đọc chúng, nên rollback ứng dụng không cần làm gì. Để rollback chính migration, chạy SQL ở phần đầu `0086_role_flag_policies.sql`:
 
 ```sql
 DROP TRIGGER IF EXISTS lumibase_policies_managed_heal ON lumibase_policies;
