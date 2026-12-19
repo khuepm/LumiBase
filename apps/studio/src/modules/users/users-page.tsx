@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import type { UserResource } from '@lumibase/sdk';
+import { SortableTh, useClientSort } from '@/components/data-table/sortable-header';
 
 export function UsersPage() {
   const { t } = useTranslation();
@@ -37,6 +38,17 @@ export function UsersPage() {
     return roles.find(r => r.id === roleId)?.name ?? 'Unknown';
   };
 
+  const table = useClientSort(
+    usersQuery.data,
+    (row, field) => {
+      if (field === 'role') return row.roleId ? getRoleName(row.roleId) : null;
+      if (field === 'status') return row.status;
+      if (field === 'lastSeen') return row.lastSeenAt;
+      return [row.firstName, row.lastName].filter(Boolean).join(' ') || row.email;
+    },
+    { field: 'name', dir: 'asc' },
+  );
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -60,10 +72,10 @@ export function UsersPage() {
         <table className="w-full text-sm">
           <thead className="bg-muted/40 text-start text-xs uppercase text-muted-foreground border-b">
             <tr>
-              <th className="px-4 py-3">User</th>
-              <th className="px-4 py-3">Role</th>
-              <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3">Last Seen</th>
+              <SortableTh field="name" sort={table.sort} onSort={table.onSort} className="px-4 py-3">User</SortableTh>
+              <SortableTh field="role" sort={table.sort} onSort={table.onSort} className="px-4 py-3">Role</SortableTh>
+              <SortableTh field="status" sort={table.sort} onSort={table.onSort} className="px-4 py-3">Status</SortableTh>
+              <SortableTh field="lastSeen" sort={table.sort} onSort={table.onSort} className="px-4 py-3">Last Seen</SortableTh>
               <th className="w-24 px-4 py-3 text-end">Actions</th>
             </tr>
           </thead>
@@ -74,7 +86,7 @@ export function UsersPage() {
             {!usersQuery.isLoading && users.length === 0 && (
               <tr><td colSpan={5} className="px-4 py-8 text-center text-muted-foreground">No users found.</td></tr>
             )}
-            {users.map((row) => (
+            {table.rows.map((row) => (
               <tr key={row.id} className="border-b hover:bg-muted/10 last:border-0">
                 <td className="px-4 py-3">
                   <div className="flex items-center gap-3">
