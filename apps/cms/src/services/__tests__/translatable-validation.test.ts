@@ -106,3 +106,65 @@ describe('validateItem — translatable fields (#1164 LM4)', () => {
     expect(validateItem([plain], { title: { en: 'Hello' } }).ok).toBe(false);
   });
 });
+
+describe('validateItem — per-language rules (#1164 LM5)', () => {
+  const languages = { defaultLanguage: 'vi', enabled: ['vi', 'en'], known: ['vi', 'en', 'ja'] };
+  const issues = (result: ReturnType<typeof validateItem>) =>
+    result.ok ? [] : result.issues.map((i) => `${i.field}:${i.code}:${i.locale ?? '-'}`);
+
+  it('required asks for the default language by default', () => {
+    const title = field('title', 'string', { translatable: true, required: true });
+    expect(validateItem([title], { title: { vi: 'Chào' } }, { languages }).ok).toBe(true);
+    expect(issues(validateItem([title], { title: { en: 'Hello' } }, { languages }))).toEqual(['title.vi:required:vi']);
+    expect(issues(validateItem([title], { title: { vi: '  ', en: 'Hello' } }, { languages }))).toEqual(['title.vi:required:vi']);
+    expect(issues(validateItem([title], { title: null }, { languages }))).toEqual(['title.vi:required:vi']);
+    expect(issues(validateItem([title], {}, { languages }))).toEqual(['title.vi:required:vi']);
+  });
+
+  it('required can ask for every enabled language', () => {
+    const title = field('title', 'string', { translatable: true, required: true, options: { translatableRequired: 'all' } });
+    expect(validateItem([title], { title: { vi: 'Chào', en: 'Hello' } }, { languages }).ok).toBe(true);
+    expect(issues(validateItem([title], { title: { vi: 'Chào' } }, { languages }))).toEqual(['title.en:required:en']);
+    // `ja` is in the registry but not enabled: it is not demanded.
+    expect(issues(validateItem([title], { title: {} }, { languages }))).toEqual(['title.vi:required:vi', 'title.en:required:en']);
+  });
+
+  it('a field that is not required demands no language', () => {
+    const title = field('title', 'string', { translatable: true, options: { translatableRequired: 'all' } });
+    expect(validateItem([title], { title: {} }, { languages }).ok).toBe(true);
+  });
+
+  it('refuses a language that is not in the registry, and accepts a disabled one', () => {
+    const title = field('title', 'string', { translatable: true });
+    expect(validateItem([title], { title: { ja: 'こんにちは' } }, { languages }).ok).toBe(true);
+    expect(issues(validateItem([title], { title: { vi: 'Chào', fr: 'Salut' } }, { languages }))).toEqual([
+      'title.fr:locale_not_supported:fr',
+    ]);
+  });
+
+  it('drops an empty value left behind by a removed language', () => {
+    const title = field('title', 'string', { translatable: true });
+    const result = validateItem([title], { title: { vi: 'Chào', fr: '', de: null } }, { languages });
+    expect(result).toEqual({ ok: true, data: { title: { vi: 'Chào' } } });
+  });
+
+  it('names the language of a type or rule failure', () => {
+    const title = field('title', 'string', { translatable: true, options: { maxLength: 3 } });
+    expect(issues(validateItem([title], { title: { vi: 'Chào', en: 'Hello' } }, { languages }))).toEqual([
+      'title.vi:too_long:vi',
+      'title.en:too_long:en',
+    ]);
+  });
+
+  it('names the language of a failure inside a block', () => {
+    const body = field('body', 'blocks', { interface: 'blocks', options: { allowedBlocks: ['hero'] } });
+    const blockTemplates = new Map([['hero', [field('heading', 'string', { translatable: true, required: true })]]]);
+    const result = validateItem([body], { body: [{ type: 'hero', data: { heading: { en: 'Hi' } } }] }, { blockTemplates, languages });
+    expect(issues(result)).toEqual(['body.0.data.heading.vi:required:vi']);
+  });
+
+  it('without the site languages only the shape is checked', () => {
+    const title = field('title', 'string', { translatable: true, required: true });
+    expect(validateItem([title], { title: { fr: 'Salut' } }).ok).toBe(true);
+  });
+});

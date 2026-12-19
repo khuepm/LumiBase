@@ -50,6 +50,12 @@ export const FieldOptionParitySchema = z
     minLength: lengthBound.optional(),
     maxLength: lengthBound.min(1).optional(),
     slug: SlugPolicySchema.optional(),
+    /**
+     * Which languages a required translatable field must be filled in (#1164):
+     * `default` (the site's default language, the default) or `all` (every
+     * enabled language).
+     */
+    translatableRequired: z.enum(['default', 'all']).optional(),
   })
   .superRefine((o, ctx) => {
     if (o.minLength !== undefined && o.maxLength !== undefined && o.minLength > o.maxLength) {

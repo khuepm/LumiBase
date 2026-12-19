@@ -42,6 +42,10 @@ async function seed(db: Database, postsMeta: Record<string, unknown> = {}): Prom
     id: SITE,
     name: '668 editorial',
   });
+  // The site translates into en + vi; a write in a language outside the registry is refused (#1164).
+  await db.execute(
+    sql`INSERT INTO lumibase_settings (id, site_id, key, value) VALUES ('set_668_editorial_loc', ${SITE}, 'locales', ${JSON.stringify({ supported: ['en', 'vi'] })}::jsonb)`,
+  );
   const [posts] = await db
     .insert(collections)
     .values({ siteId: SITE, name: POSTS, label: 'Posts', meta: postsMeta })
