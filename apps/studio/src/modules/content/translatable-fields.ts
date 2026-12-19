@@ -1,5 +1,5 @@
 import type { FieldResource } from '@lumibase/sdk';
-import { TRANSLATABLE_TEXT_INTERFACE, isTranslatableField } from '@lumibase/contracts/schemas';
+import { TRANSLATABLE_TEXT_INTERFACE, isTranslatableField } from '@lumibase/contracts/field';
 
 /**
  * Translation helpers for the content editor.

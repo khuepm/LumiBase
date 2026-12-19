@@ -68,3 +68,6 @@ export * from './slug';
 // Timezone-aware datetime values (#747).
 export * from './zoned-datetime';
 export * from './geopoint';
+// Language tags and the `translatable` flag (#1164): no schema dependency.
+export * from './language-code';
+export * from '../schemas/translatable';
