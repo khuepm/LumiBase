@@ -182,8 +182,12 @@ describe.skipIf(!hasDbIntegrationUrl)('settings.* Change Feed events', () => {
       onSettingChange: (change) =>
         void changes.push(publishSettingEvent({ db, siteId: SITE, actor: { type: 'agent', id: 'run_1' } }, change)),
     });
+    // The hook is fire-and-forget, so each publish is awaited before the next write:
+    // otherwise two outbox inserts race and the feed order is not the write order.
     await config.upsertSetting({ key: 'banner', value: { text: 'hi', token: SECRET } });
+    await Promise.all(changes);
     await config.upsertSetting({ key: 'banner', value: { text: 'bye' } });
+    await Promise.all(changes);
     await config.deleteSetting('banner');
     await config.deleteSetting('banner'); // already gone: no event
     await Promise.all(changes);
