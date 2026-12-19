@@ -80,6 +80,10 @@ describe.skipIf(!hasDbIntegrationUrl)('GET /items/:collection/export — DB inte
       id: SITE,
       name: 'Export Route IT',
     });
+    // The site translates into en + vi; nothing is implied without a registry (#1164).
+    await db.execute(
+      sql`INSERT INTO lumibase_settings (id, site_id, key, value) VALUES ('set_export_route_loc', ${SITE}, 'locales', ${JSON.stringify({ supported: ['en', 'vi'] })}::jsonb)`,
+    );
     await db.insert(users).values({ id: ADMIN, email: 'export-admin@x.dev', status: 'active' }).onConflictDoNothing();
     await db.insert(users).values({ id: STRANGER, email: 'export-stranger@x.dev', status: 'active' }).onConflictDoNothing();
     const adminRole = (
