@@ -10,11 +10,12 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { ArrowDown, ArrowUp, ArrowUpDown, Bookmark, ChevronLeft, ChevronRight, ClipboardCheck, Code2, Download, Filter, GripVertical, ListTree, Upload, Lock, Plus, RefreshCw, Search, Table2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bookmark, ChevronLeft, ChevronRight, ClipboardCheck, Code2, Download, Filter, GripVertical, ListTree, Upload, Lock, Plus, RefreshCw, Search, Table2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { FieldResource } from '@lumibase/sdk';
 import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { SortButton } from '@/components/data-table/sortable-header';
 import { usePermissions } from '@/lib/use-permissions';
 import { useRealtimeSubscription } from '@/hooks/use-realtime';
 import { deleteBookmark, getEffectivePreset, saveUserView, updateBookmark, viewDiffers, type ScopedViewPreset, type ViewState } from '@/modules/presets/api';
@@ -1102,7 +1103,6 @@ function ColumnTh({
   onSort: (field: string) => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
-  const active = sort?.field === id;
   return (
     <th
       ref={setNodeRef}
@@ -1125,30 +1125,9 @@ function ColumnTh({
           <GripVertical className="h-3 w-3" />
         </span>
         {sort ? (
-          <button
-            type="button"
-            onClick={() => onSort(id)}
-            className={cn(
-              'group inline-flex items-center gap-1 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              active && 'text-foreground',
-            )}
-          >
+          <SortButton field={id} sort={sort} onSort={onSort}>
             {label}
-            {active ? (
-              sort.dir === 'asc' ? (
-                <ArrowUp aria-hidden className="h-3 w-3" data-sort-icon="asc" />
-              ) : (
-                <ArrowDown aria-hidden className="h-3 w-3" data-sort-icon="desc" />
-              )
-            ) : (
-              // Neutral hint that the column sorts: shown on hover and keyboard focus.
-              <ArrowUpDown
-                aria-hidden
-                data-sort-icon="idle"
-                className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-60 group-focus-visible:opacity-60"
-              />
-            )}
-          </button>
+          </SortButton>
         ) : (
           label
         )}

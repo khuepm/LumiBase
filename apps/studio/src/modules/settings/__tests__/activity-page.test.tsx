@@ -21,9 +21,10 @@ import type { ReactElement } from 'react';
 
 // Mock the API client so the Activity tab's `client.activity.list` is a
 // resolved no-op (this test isn't about the activity table's data).
+const activityList = vi.fn().mockResolvedValue({ data: [] });
 vi.mock('@/lib/api', () => ({
   getApiClient: () => ({
-    activity: { list: vi.fn().mockResolvedValue({ data: [] }) },
+    activity: { list: activityList },
   }),
 }));
 
@@ -92,3 +93,19 @@ describe('ActivityPage — tab switcher', () => {
     expect(screen.getByRole('button', { name: /search/i })).toBeInTheDocument();
   });
 });
+
+describe('activity log headers (#1256 TB08)', () => {
+  it('sorts on the server, newest first by default', async () => {
+    activityList.mockClear();
+    renderWithClient(<ActivityPage />);
+    await vi.waitFor(() => expect(activityList).toHaveBeenCalledWith({ limit: 100, sort: '-created_at' }));
+    expect(screen.getByRole('columnheader', { name: /Timestamp/ }).getAttribute('aria-sort')).toBe('descending');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Action' }));
+    await vi.waitFor(() => expect(activityList).toHaveBeenLastCalledWith({ limit: 100, sort: 'action' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Action' }));
+    await vi.waitFor(() => expect(activityList).toHaveBeenLastCalledWith({ limit: 100, sort: '-action' }));
+    expect(screen.getByRole('columnheader', { name: /Action/ }).getAttribute('aria-sort')).toBe('descending');
+  });
+});
+
