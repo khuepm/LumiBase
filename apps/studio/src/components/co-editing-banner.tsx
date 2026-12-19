@@ -17,6 +17,11 @@ import type { PresenceEntry } from '@/types/realtime';
 interface CoEditingBannerProps {
   /** Peers on the *same* item, excluding self — de-duped by userId. */
   coEditors: PresenceEntry[];
+  /**
+   * Rich-text fields of this item are co-edited (#854): they merge as people
+   * type, so the overwrite warning applies to the other fields only.
+   */
+  merging?: boolean;
 }
 
 /** Display name for a co-editor — prefers a `name`/`email` in meta, else userId. */
@@ -33,7 +38,7 @@ function joinNames(names: string[]): string {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
-export function CoEditingBanner({ coEditors }: CoEditingBannerProps) {
+export function CoEditingBanner({ coEditors, merging = false }: CoEditingBannerProps) {
   if (coEditors.length === 0) return null;
 
   const names = joinNames(coEditors.map(editorLabel));
@@ -54,7 +59,9 @@ export function CoEditingBanner({ coEditors }: CoEditingBannerProps) {
         </p>
         <p className="mt-0.5 text-xs text-amber-700">
           {plural ? `${names} are here too. ` : ''}
-          Saving may overwrite each other&rsquo;s changes — coordinate before you save.
+          {merging
+            ? 'Rich-text fields merge as you both type. Other fields are saved with the item and may overwrite each other — coordinate before you save.'
+            : 'Saving may overwrite each other\u2019s changes — coordinate before you save.'}
         </p>
       </div>
     </div>

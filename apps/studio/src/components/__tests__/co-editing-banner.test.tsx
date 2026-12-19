@@ -52,6 +52,17 @@ describe('CoEditingBanner', () => {
     expect(banner).toHaveTextContent('Alice, bob@example.com and Carol are here too.');
   });
 
+  it('says what merges and what does not when rich text is co-edited (#917)', () => {
+    render(<CoEditingBanner coEditors={[peer({ meta: { name: 'Alice' } })]} merging />);
+    expect(screen.getByRole('status')).toHaveTextContent('Rich-text fields merge as you both type.');
+    expect(screen.getByRole('status')).toHaveTextContent('Other fields are saved with the item');
+  });
+
+  it('keeps the overwrite warning when nothing is co-edited', () => {
+    render(<CoEditingBanner coEditors={[peer({ meta: { name: 'Alice' } })]} />);
+    expect(screen.getByRole('status')).toHaveTextContent('Saving may overwrite each other’s changes');
+  });
+
   it('is announced politely to assistive tech', () => {
     render(<CoEditingBanner coEditors={[peer({ meta: { name: 'Alice' } })]} />);
     expect(screen.getByRole('status')).toHaveAttribute('aria-live', 'polite');
