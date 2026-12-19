@@ -156,5 +156,26 @@
     "exportError": "Could not export the strings.",
     "imported": "Imported: {{created}} new, {{updated}} updated.",
     "importError": "Could not import the file."
+  },
+  "ai": {
+    "button": "Translate with AI",
+    "title": "Translate with AI",
+    "close": "Close",
+    "intro": "Translate this item's fields from one language into others. The translations fill the form so you can review them.",
+    "from": "Translate from",
+    "to": "Into",
+    "fields": "Fields",
+    "noSource": "No translatable field has content in {{name}}.",
+    "onlyEmpty": "Only fill fields that have no translation yet",
+    "notSaved": "Nothing is saved until you save the item.",
+    "translate": "Translate",
+    "cancel": "Cancel",
+    "running": "Translating…",
+    "done": "Fields translated: {{count}}",
+    "nothingToDo": "Nothing to translate",
+    "cancelled": "Cancelled",
+    "failed": "The translation failed.",
+    "retry": "Retry {{name}}",
+    "notWritable": "(you cannot edit this language)"
   }
 }

@@ -26,6 +26,7 @@ import { RevisionsPanel } from './revisions-panel';
 import { RawJsonPanel } from './raw-json-panel';
 import { VersionPanel } from './version-panel';
 import { DependentRecordsDialog, type DependentGroup } from './dependent-records-dialog';
+import { TranslateWithAiButton } from './translate-with-ai';
 import {
   isPreconditionFailed,
   saveMergingIndependentEdits,
@@ -960,6 +961,18 @@ function ItemEditor({
                 setPickedLanguage(null);
               }}
             />
+            {canUpdate && (
+              <div className="mb-3 flex justify-end">
+                <TranslateWithAiButton
+                  collection={collection}
+                  fields={editable}
+                  draft={draft ?? {}}
+                  onApply={(update) => setDraft((current) => update(current ?? {}))}
+                  languages={siteLanguages}
+                  defaultLanguage={defaultLanguage}
+                />
+              </div>
+            )}
             <TranslatableErrorsContext.Provider value={errorLocales}>
             <FieldsTab
               fields={editable}
