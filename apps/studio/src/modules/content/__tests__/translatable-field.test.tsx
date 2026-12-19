@@ -11,6 +11,8 @@ const get = vi.fn();
 vi.mock('@/lib/api', () => ({ getApiClient: () => ({ languages: { get } }) }));
 
 import { resolveInterface } from '../interfaces/registry';
+import { TranslatableErrorsContext } from '../interfaces/translatable-field';
+import { validationLocalesFrom } from '../form-layout-state';
 import { translatableFields, allTranslatableFields } from '../translatable-fields';
 
 const field = (extra: Partial<FieldResource> = {}): FieldResource =>
@@ -86,5 +88,48 @@ describe('translatable field helpers', () => {
   it('detects by the flag; text helpers skip non-text values', () => {
     expect(allTranslatableFields(fields).map((f) => f.name)).toEqual(['a', 'b', 'c']);
     expect(translatableFields(fields).map((f) => f.name)).toEqual(['a', 'c']);
+  });
+});
+
+describe('errors per language (#1164 LM5)', () => {
+  it('reads the languages of a refused write from the structured issues', () => {
+    const err = {
+      body: {
+        errors: [
+          {
+            code: 'VALIDATION',
+            message: 'title.en: required; slug.vi: taken',
+            issues: [
+              { field: 'title.en', code: 'required', message: 'x', locale: 'en' },
+              { field: 'title.en', code: 'too_long', message: 'x', locale: 'en' },
+              { field: 'body.0.data.heading.vi', code: 'required', message: 'x', locale: 'vi' },
+              { field: 'price', code: 'invalid_type', message: 'x' },
+            ],
+          },
+        ],
+      },
+    };
+    expect(validationLocalesFrom(err)).toEqual({ title: ['en'], body: ['vi'] });
+    expect(validationLocalesFrom(new Error('boom'))).toEqual({});
+    expect(validationLocalesFrom({ body: { errors: [{ code: 'VALIDATION', message: 'title: x' }] } })).toEqual({});
+  });
+
+  it('opens and marks the language tab that has the error', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const f = field({ translatable: true });
+    const Interface = resolveInterface(f);
+    render(
+      <QueryClientProvider client={client}>
+        <TranslatableErrorsContext.Provider value={{ title: ['en'] }}>
+          <Interface field={f} value={{ vi: 'Chào' }} onChange={vi.fn()} />
+        </TranslatableErrorsContext.Provider>
+      </QueryClientProvider>,
+    );
+    const en = await screen.findByRole('tab', { name: /en/i });
+    // The default language is vi, but the error is in en.
+    expect(en.getAttribute('aria-selected')).toBe('true');
+    expect(en.getAttribute('data-invalid')).toBe('true');
+    expect(en.textContent).toContain('has an error');
+    expect(screen.getByRole('tab', { name: /vi/i }).getAttribute('data-invalid')).toBeNull();
   });
 });

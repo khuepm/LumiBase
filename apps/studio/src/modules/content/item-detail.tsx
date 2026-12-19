@@ -18,7 +18,8 @@ import { useExtensionUpdates } from '@/lib/extension-loader';
 import { GroupContainer, type GroupVariant } from './interfaces/group';
 import { placedFields, resolveFormVisibility, type FormLayout } from '@lumibase/contracts/form-layout';
 import { LayoutNodes } from './form-layout-renderer';
-import { checkRequired, useFormLayout, validationErrorsFrom } from './form-layout-state';
+import { checkRequired, useFormLayout, validationErrorsFrom, validationLocalesFrom } from './form-layout-state';
+import { TranslatableErrorsContext } from './interfaces/translatable-field';
 import { RawToggle } from './interfaces/raw-toggle';
 import { ProvenanceBadge } from './provenance-badge';
 import { RevisionsPanel } from './revisions-panel';
@@ -286,6 +287,8 @@ function ItemEditor({
   // Form layout (#750): tabs / groups / dividers + conditional visibility.
   const layout = useFormLayout(collection);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  // Languages the last refused save complained about, per field (#1164 LM5).
+  const [errorLocales, setErrorLocales] = useState<Record<string, string[]>>({});
   // Fields the user can read at all — anything else is invisible (server
   // strips it from the payload, but we'd render an empty input otherwise).
   const editable: FieldResource[] = useMemo(
@@ -397,6 +400,7 @@ function ItemEditor({
     },
     onError: (err: Error) => {
       setFieldErrors(validationErrorsFrom(err, fields.map((f) => f.name)));
+      setErrorLocales(validationLocalesFrom(err));
     },
     onSuccess: (outcome) => {
       // The draft stays on screen after a save, so it is now based on the
@@ -417,6 +421,7 @@ function ItemEditor({
         setMergeNote(null);
       }
       setFieldErrors({});
+      setErrorLocales({});
       queryClient.invalidateQueries({ queryKey: ['item', collection, id] });
       queryClient.invalidateQueries({ queryKey: ['items', collection] });
       queryClient.invalidateQueries({ queryKey: ['revisions', collection, id] });
@@ -893,6 +898,7 @@ function ItemEditor({
         <section className="rounded-lg border bg-background p-4">
           {tab === 'fields' && (
             <CoEditBoundary controller={coEdit}>
+            <TranslatableErrorsContext.Provider value={errorLocales}>
             <FieldsTab
               fields={editable}
               value={draft}
@@ -905,6 +911,7 @@ function ItemEditor({
               errors={fieldErrors}
               presence={fieldPresence}
             />
+            </TranslatableErrorsContext.Provider>
             </CoEditBoundary>
           )}
           {tab === 'translation' && draft && targetLocale && (
