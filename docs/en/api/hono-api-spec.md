@@ -1,11 +1,11 @@
 ---
-version: 99
-lastUpdated: 2026-12-19T03:26:09.908Z
+version: 100
+lastUpdated: 2026-12-19T07:33:20.569Z
 sourceLang: en
-contentHash: 179d5dc239b6f799
-codeVerified: 2026-12-19T03:26:09.908Z
-codeVerifiedHash: 179d5dc239b6f799
-codeVerifiedClaims: 942
+contentHash: 869e51e951e1ee3e
+codeVerified: 2026-12-19T07:33:20.569Z
+codeVerifiedHash: 869e51e951e1ee3e
+codeVerifiedClaims: 944
 ---
 
 # Hono API Specification — LumiBase
@@ -1424,7 +1424,8 @@ See `.kiro/specs/presets-inheritance`.
 | `PATCH` | `/api/v1/tm/:id` | Edit target/quality/source (siteId-scoped, 404 cross-tenant) |
 | `DELETE` | `/api/v1/tm/:id` | Delete an entry (siteId-scoped) |
 | `POST` | `/api/v1/tm/lookup` | Best fuzzy match `{ query, sourceLang, targetLang, threshold? }` → `{ match }` |
-| `POST` | `/api/v1/tm/translate` | MT pipeline `{ text, from, to }` (TM → glossary → provider) |
+| `POST` | `/api/v1/tm/translate` | MT pipeline `{ text, from, to, provider? }` (TM → glossary → provider). `503 MT_NOT_CONFIGURED` when the site has no translation provider |
+| `POST` | `/api/v1/tm/translate-item` | `{ collection, from, to, values, provider? }` → translated field values for one language; nothing is saved |
 
 `TM_DEFAULT_THRESHOLD = 75` (`@lumibase/contracts`). Learn-TM (Studio) upserts
 human translations on save when `translations.learnTm` is enabled.

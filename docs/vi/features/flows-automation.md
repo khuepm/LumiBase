@@ -1,10 +1,10 @@
 ---
-version: 11
-lastUpdated: 2026-12-17T06:12:38.541Z
+version: 12
+lastUpdated: 2026-12-19T07:33:20.363Z
 sourceLang: vi
-contentHash: a3fd9a30c1f40985
-codeVerified: 2026-12-17T06:12:38.541Z
-codeVerifiedHash: a3fd9a30c1f40985
+contentHash: 4a83020745e09d81
+codeVerified: 2026-12-19T07:33:20.363Z
+codeVerifiedHash: 4a83020745e09d81
 codeVerifiedClaims: 16
 translatedFrom: en
 sourceHash: a3fe5733ba13b42f
@@ -49,6 +49,7 @@ Khai báo trong cột `operations.type`:
 - **`run-extension`** — gọi extension đã mount.
 - **`item.create`** / **`item.update`** / **`item.delete`** — CRUD vào CMS data.
 - **`notify`** — push notification tới user/team.
+- **`translate`** — dịch các field `translatable` của một item sang các ngôn ngữ khác của site và trả về `translations` theo từng ngôn ngữ làm output của bước; không bao giờ ghi item. Tùy chọn: `collection`, `itemId`, `from`, `to`, `fields`, `provider`. Xem [Translations & i18n](./translations-i18n.md).
 - **`ai:decision`** — quyết định có governance trên một item, chọn nhánh `true`/`false`/`unknown`/`error` (xem bên dưới).
 - **`ai:apply-tags`** / **`editorial:route`** — đọc một `ai:decision` phía trước và đề xuất một tag hoặc một hàng chờ duyệt cho item; mặc định là shadow (chỉ ghi lại), và một đề xuất live thành approval (xem [Tự động hoá Jev](./jev-automation.md)).
 - **`drift-scan`** — một chu kỳ reconciliation của Content OS cho một intent (`options.intentId`): quét drift theo rules của `content_intents` (tôn trọng pinned fields, time-box qua `options.timeBudgetMs`, cursor resume), rồi sinh reconciler goals trong budget `maxGoalsPerCycle`. Lên lịch một flow trigger `schedule` per intent theo cron của intent.

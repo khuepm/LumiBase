@@ -1,14 +1,14 @@
 ---
-version: 2
-lastUpdated: 2026-11-15T19:56:17.582Z
+version: 3
+lastUpdated: 2026-12-19T07:33:20.156Z
 sourceLang: en
 translatedFrom: en
 mtEngine: manual
 syncStatus: human-translated
-sourceHash: eaf803d4e34db9d2
-codeVerified: 2026-11-15T19:56:17.582Z
-codeVerifiedHash: eaf803d4e34db9d2
-codeVerifiedClaims: 20
+sourceHash: 9df5f437e0fbb0e8
+codeVerified: 2026-12-19T07:33:20.156Z
+codeVerifiedHash: 9df5f437e0fbb0e8
+codeVerifiedClaims: 18
 ---
 
 # Locale generator
@@ -19,7 +19,7 @@ codeVerifiedClaims: 20
 
 Với mỗi item của từng collection đã chọn, mỗi field `translatable-text` có văn bản ở locale nguồn và chưa có gì ở locale mới trở thành một suggestion. UI string là các dòng của bảng `translations` thuộc namespace `ui` chưa có dòng ở locale mới.
 
-Mỗi giá trị đi qua pipeline [translation memory](./translation-memory.md) sẵn có: translation memory trước (khớp từ ngưỡng mặc định trở lên thì dùng nguyên, `origin: tm`), rồi glossary và MT provider (`origin: mt`, ghi lại provider). Provider là cái được nêu trong request, nếu không thì Workers AI khi có binding, nếu không thì provider đầu tiên được cấu hình (`DEEPL_API_KEY`, `OPENAI_API_KEY`). Không cấu hình provider nào thì request bị từ chối với `PROVIDER_UNAVAILABLE`; provider thử nghiệm `echo` chỉ được dùng khi gọi đích danh.
+Mỗi giá trị đi qua pipeline [translation memory](./translation-memory.md) sẵn có: translation memory trước (khớp từ ngưỡng mặc định trở lên thì dùng nguyên, `origin: tm`), rồi glossary và MT provider (`origin: mt`, ghi lại provider). Provider là cái được nêu trong request, nếu không thì `llm` (mô hình ngôn ngữ của site) khi site đã cấu hình AI provider, nếu không thì `deepl` khi instance có `DEEPL_API_KEY`. Không cấu hình provider nào thì request bị từ chối với `PROVIDER_UNAVAILABLE`. Các lệnh gọi `llm` của một job được tính vào quota generation của site.
 
 ## Job
 
