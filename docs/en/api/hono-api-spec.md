@@ -1,10 +1,10 @@
 ---
-version: 95
-lastUpdated: 2026-12-19T02:42:16.444Z
+version: 96
+lastUpdated: 2026-12-19T09:17:53.327Z
 sourceLang: en
-contentHash: ca260b072383efb1
-codeVerified: 2026-12-19T02:42:16.444Z
-codeVerifiedHash: ca260b072383efb1
+contentHash: 700a3279db0b5298
+codeVerified: 2026-12-19T09:17:53.327Z
+codeVerifiedHash: 700a3279db0b5298
 codeVerifiedClaims: 924
 ---
 
@@ -106,7 +106,7 @@ Error response:
 | `limit` | `limit=25` | Items per page (max 200) |
 | `aggregate[count]` | `aggregate[count]=*` | Aggregate functions |
 | `groupBy` | `groupBy=status` | Group aggregation results |
-| `deep` | `deep[author][fields]=name,avatar` | Nested relation query params |
+| `deep` | `deep[author][fields]=name,avatar` | Nested relation query params; to-many relations also take `deep[tags][limit]` |
 
 > Full-text search is a **separate endpoint**, `GET /api/v1/search` (MeiliSearch),
 > not a list-endpoint parameter. It supports single-collection and
@@ -138,6 +138,18 @@ restricted to `[A-Za-z0-9_]` and bound as parameters (injection-safe); depth is
 capped at 8. The `_json_contains` / `_has_*` operators run against the JSONB and
 use the existing GIN index. Top-level keys and structural fields behave exactly
 as before.
+
+**Sorting and filtering through a relation.** When the first segment of a
+dotted key is a many-to-one relation of the collection, the key names a field
+of the related item instead of a JSON path: `sort=author.name`,
+`filter[author.name][_starts_with]=Ad`. One level only; to-many relations do
+not sort or filter. The user needs read access to the related collection and
+to that field, otherwise the request is refused with `403 FIELD_FORBIDDEN`
+before any query runs — the same answer as for a hidden field of the
+collection. Only related rows the user may read, in the requested
+`publicationState`, take part; an item whose related row is outside that
+scope sorts as if the field were empty and does not match. See
+[Editorial UX](../features/editorial-ux.md#sorting-and-filtering-through-a-relation).
 
 **Typed comparisons (Cast_Rule).** Item values are stored as JSONB, so a naive
 comparison is textual (`'10' > '9'` is false). `_eq`, `_neq`, `_in`, `_nin`,
@@ -281,6 +293,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/api/v1/me/automated-decisions` | bearer | Agent-authored revisions on the user's content (GDPR Art. 22) |
 | `GET` | `/api/v1/retention` | admin | Report configured retention horizons |
 | `POST` | `/api/v1/retention/run` | admin | Prune `activity` + handled `notifications` past horizons |
+| `GET` | `/api/v1/activity?limit=&offset=&sort=` | site-admin | Activity log, newest first. `sort`: `created_at`, `user_id`, `action`, `collection` or `ip`, `-` prefix for DESC; ties by newest entry, then id |
 
 Cookie-sourced `/auth/refresh` + `/auth/logout` require the
 `X-LumiBase-Refresh` header (CSRF brake). Refresh tokens are delivered both

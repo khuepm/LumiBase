@@ -207,10 +207,17 @@ export const realtimeEventSchema = z.object({
    */
   doc: z
     .object({
-      id: coEditDocIdSchema,
+      /** The document. Absent only with `regrant` (every document of the site). */
+      id: coEditDocIdSchema.optional(),
       generation: z.number().int(),
       update: z.string().optional(),
       reset: z.boolean().optional(),
+      /**
+       * Permissions of the site changed (#916): every doc grant issued before
+       * now may be stale. The room asks each member to renew at once and stops
+       * relaying to those who do not come back with a newer grant.
+       */
+      regrant: z.boolean().optional(),
       /** Realtime session that sent the update over HTTP (skip echo). */
       originSessionId: z.string().optional(),
     })

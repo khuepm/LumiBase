@@ -6804,6 +6804,18 @@ paths:
         '200': { description: Per-document results plus counts in meta }
         '403': { description: FORBIDDEN, the caller is not a control-plane admin }
 
+  /agent/skills/starters:
+    post:
+      summary: Install the starter MCP prompts the site does not have yet
+      description: >-
+        Adds the Planner, Writer, Translator, SEO and FactChecker prompt templates as drafts
+        (source package, sourceRef lumibase/role-library@1). A slug that already exists is never
+        overwritten, so the call is safe to repeat. Nothing becomes active.
+      parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+      responses:
+        '200': { description: One result per starter (created or unchanged) plus counts in meta }
+        '403': { description: FORBIDDEN, the caller is not a control-plane admin }
+
   /agent/skills/export:
     get:
       summary: Export every skill as a Markdown document

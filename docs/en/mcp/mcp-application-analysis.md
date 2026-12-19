@@ -1,13 +1,13 @@
 ---
-version: 1
-lastUpdated: 2026-07-28T00:17:09.977Z
+version: 2
+lastUpdated: 2026-12-17T12:08:25.277Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 0a8252d582be20fa
-mtEngine: claude
-syncStatus: machine-translated
-codeVerified: 2026-07-28T00:17:09.977Z
-codeVerifiedHash: 0a8252d582be20fa
+sourceHash: c7b91b44dd8d03c2
+mtEngine: manual
+syncStatus: human-translated
+codeVerified: 2026-12-17T12:08:25.277Z
+codeVerifiedHash: c7b91b44dd8d03c2
 codeVerifiedClaims: 8
 ---
 
@@ -102,7 +102,7 @@ codeVerifiedClaims: 8
 
 ## 6. realtime-subscriptions → **P3 / a poor fit**
 
-**Why:** the MCP HTTP endpoint is **one-shot request/response**, with no server-initiated stream (SSE is off). Realtime/subscriptions **do not map** onto that model.
+**Why:** the MCP HTTP endpoint's event stream (`GET /api/v1/mcp`, #347) carries tool-list changes and run progress only; it re-reads state on an interval and does not push content events. Realtime/subscriptions **do not map** onto that model.
 
 **Conclusion:** **do not put subscriptions on MCP.** If an agent needs to "know an item just changed", use a **polling** tool `items.listSince(collection, since)` (read) rather than subscribing. Recorded here so the effort is not wasted.
 **Future:** revisit if the MCP spec/implementation gains stable streaming notifications.

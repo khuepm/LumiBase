@@ -1,10 +1,10 @@
 ---
-version: 51
-lastUpdated: 2026-12-18T22:24:30.112Z
+version: 52
+lastUpdated: 2026-12-19T09:17:59.161Z
 sourceLang: en
-contentHash: f079893296912c97
-codeVerified: 2026-12-18T22:24:30.112Z
-codeVerifiedHash: f079893296912c97
+contentHash: d26a308ce817cb3e
+codeVerified: 2026-12-19T09:17:59.161Z
+codeVerifiedHash: d26a308ce817cb3e
 codeVerifiedClaims: 22
 ---
 
@@ -412,11 +412,11 @@ Indexes: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`.
 ### `realtime_permission_groups` (realtime fan-out masking, #353)
 - `lumibase_realtime_permission_groups`: one row per permission group and collection. `id`, `siteId`, `groupKey` (fingerprint of a principal's read permissions, carried by the studio realtime ticket), `collection` (name), `permVersion` (site permission version the group was compiled under), `rule jsonb` (row rule with principal-bound variables resolved; `null` = every row), `fields jsonb` (field whitelist), `createdAt`, `lastSeenAt`. Unique `(siteId, groupKey, collection, permVersion)`; index `(siteId, collection, permVersion)`.
 - Written when a studio ticket is issued, read by the item write path to mask each realtime event per group. Rows two or more permission versions behind, or not seen for 30 days, are pruned on the next ticket.
-- Under `site_isolation` RLS (migration 0085). See [Realtime / WebSocket](./features/websockets-realtime.md).
+- Under `site_isolation` RLS (migration 0086). See [Realtime / WebSocket](./features/websockets-realtime.md).
 
 ### `realtime_relay` (realtime between Docker replicas, #354)
 - `lumibase_realtime_relay`: bodies of cross-replica realtime messages too large for a Postgres `NOTIFY` payload (8000 bytes). `id` (random UUID from the transport), `siteId`, `origin` (node id of the publishing hub), `body text` (the wire message), `createdAt`. Index `(siteId, createdAt)`. `UNLOGGED`, no foreign keys; rows are removed about a minute later.
-- Used only by the Postgres `LISTEN/NOTIFY` transport of the Docker runtime. Under `site_isolation` RLS (migration 0086).
+- Used only by the Postgres `LISTEN/NOTIFY` transport of the Docker runtime. Under `site_isolation` RLS (migration 0087).
 
 ## 10. AI Copilot and Agent Harness (`ai.ts`)
 

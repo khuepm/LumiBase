@@ -1,4 +1,4 @@
--- 0086_realtime_relay — large realtime messages between Docker replicas (#354).
+-- 0087_realtime_relay — large realtime messages between Docker replicas (#354).
 --
 -- The Postgres LISTEN/NOTIFY realtime transport cannot put more than 8000 bytes
 -- in a notification. A larger message is stored here and only its id is

@@ -128,7 +128,7 @@ const backends: Array<{ name: string; enabled: () => boolean; make: () => Backen
   },
   {
     // Postgres LISTEN/NOTIFY (#354), on the database the DB suites use. Needs
-    // migration 0086 (`lumibase_realtime_relay`) for large messages.
+    // migration 0087 (`lumibase_realtime_relay`) for large messages.
     name: 'real Postgres (LISTEN/NOTIFY)',
     enabled: () => Boolean(PG_URL),
     make: () => {

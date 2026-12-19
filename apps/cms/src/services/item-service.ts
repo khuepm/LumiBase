@@ -19,7 +19,8 @@ import {
   sameItemData,
   type PublicationState,
 } from './publication-state';
-import { and, asc, desc, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
+import type { PgSelect } from 'drizzle-orm/pg-core';
 import { SchemaService } from './schema-service';
 import { validateItem, type ValidationIssue } from './validation';
 import {
@@ -58,12 +59,16 @@ import { containsPattern, endsWithPattern, startsWithPattern } from './like-patt
 import {
   FIELD_FORBIDDEN_CODE,
   MAX_FILTER_DEPTH,
+  collectFilterFields,
   findUnreadableQueryField,
   isFieldReadable,
   readableFieldSet,
+  sortTokenField,
+  topLevelField,
 } from './filter-guard';
 import { PermissionService, type CompiledPermission, type PermissionAction } from './permission-service';
-import { applyFieldMask, evaluate, type MagicContext } from './permission-dsl';
+import { applyFieldMask, evaluate, type ItemsTable, type MagicContext } from './permission-dsl';
+import { relatedRows, relationFilterClause, relationHop, relationSortExpression, type RelationHopTarget, type RelationHops } from './relation-query';
 import { sqlInList } from './sql-in-list';
 import type { PolicyRule } from '@lumibase/contracts';
 import { diffFields, type Change } from '@lumibase/contracts';
@@ -703,6 +708,7 @@ export function buildFilter(
   types?: FieldTypeMap,
   geo: GeoDialect = HAVERSINE_DIALECT,
   depth = 0,
+  hops?: RelationHops,
 ): SQL | undefined {
   if (!filter) return undefined;
   if (depth > MAX_FILTER_DEPTH) {
@@ -712,14 +718,14 @@ export function buildFilter(
 
   if (filter._and?.length) {
     const sub = filter._and
-      .map((f) => buildFilter(f, types, geo, depth + 1))
+      .map((f) => buildFilter(f, types, geo, depth + 1, hops))
       .filter((c): c is SQL => c !== undefined);
     if (sub.length) clauses.push(sql.join(sub, sql` and `));
   }
 
   if (filter._or?.length) {
     const sub = filter._or
-      .map((f) => buildFilter(f, types, geo, depth + 1))
+      .map((f) => buildFilter(f, types, geo, depth + 1, hops))
       .filter((c): c is SQL => c !== undefined);
     if (sub.length) clauses.push(sql`(${sql.join(sub, sql` or `)})`);
   }
@@ -727,6 +733,17 @@ export function buildFilter(
   for (const [key, value] of Object.entries(filter)) {
     if (key === '_and' || key === '_or') continue;
     if (!value || typeof value !== 'object') continue;
+    // One m2o hop (#1256 TB07): compare inside the related item. The inner
+    // filter gets no hops, so a key never crosses a second relation.
+    const through = relationHop(key, hops);
+    if (through) {
+      if (clauses.length >= MAX_FILTER_CLAUSES) {
+        throw new ItemServiceError('INVALID_FILTER', 'Filter has too many clauses.');
+      }
+      const inner = buildFilter({ [through.rest]: value } as ItemFilter, through.hop.types, geo, depth + 1);
+      if (inner) clauses.push(relationFilterClause(through.hop, inner));
+      continue;
+    }
     const expr = filterExpression(key, types);
     for (const [op, raw] of Object.entries(value as Record<string, unknown>)) {
       if (clauses.length >= MAX_FILTER_CLAUSES) {
@@ -809,20 +826,115 @@ export function buildFilter(
   return sql.join(clauses, sql` and `);
 }
 
-/** Compile sort tokens to ORDER BY expressions (exported for #738 tests). */
-export function buildSort(sort?: string[], types?: FieldTypeMap): SQL[] {
-  if (!sort?.length) return [desc(items.updatedAt)];
-  return sort.map((token) => {
+/**
+ * Related values for the relation tokens of a sort: one subquery per token
+ * (`select id, <value> from lumibase_items where <related rows>`), left-joined
+ * on the foreign key. Returns the join step and each token's value column.
+ */
+function relatedSortValues(
+  db: Database,
+  sort: string[] | undefined,
+  hops: RelationHops | undefined,
+): { values: ReadonlyMap<string, SQL>; join: <Q extends PgSelect>(q: Q) => Q } | undefined {
+  if (!hops || !sort?.length) return undefined;
+  const subs: Array<{ name: string; base: string; sub: ReturnType<typeof relatedValueSubquery> }> = [];
+  for (const token of sort) {
+    const name = token.replace(/^[-+]/, '');
+    const through = relationHop(name, hops);
+    if (!through || subs.some((s) => s.name === name)) continue;
+    subs.push({ name, base: through.hop.base, sub: relatedValueSubquery(db, through.hop, through.rest, `lb_sort_${subs.length}`) });
+  }
+  if (subs.length === 0) return undefined;
+  return {
+    values: new Map(subs.map((s) => [s.name, sql`${s.sub.v}`])),
+    join: (q) => {
+      let joined = q;
+      for (const s of subs) joined = joined.leftJoin(s.sub, eq(s.sub.id, sql`${items.data}->>${s.base}`)) as unknown as typeof q;
+      return joined;
+    },
+  };
+}
+
+function relatedValueSubquery(db: Database, hop: RelationHopTarget, field: string, name: string) {
+  return db
+    .select({ id: items.id, v: sql`${relatedSortValue(items, field, hop.types)}`.as('v') })
+    .from(items)
+    .where(relatedRows(hop, items))
+    .as(name);
+}
+
+/**
+ * Value of `field` on a related row (alias `t`) for a relation sort: a
+ * structural column, or the data field cast by its declared type like a
+ * top-level sort (a timezone-aware datetime by its instant).
+ */
+function relatedSortValue(t: ItemsTable, field: string, types: FieldTypeMap): SQL {
+  switch (field) {
+    case 'id':
+      return sql`${t.id}`;
+    case 'status':
+      return sql`${t.status}`;
+    case 'sort':
+      return sql`${t.sort}`;
+    case 'created_at':
+      return sql`${t.createdAt}`;
+    case 'updated_at':
+      return sql`${t.updatedAt}`;
+    case 'user_created':
+      return sql`${t.userCreated}`;
+    case 'user_updated':
+      return sql`${t.userUpdated}`;
+    default:
+      break;
+  }
+  const segments = resolveFieldPath(field);
+  if (segments.length > 1) return sql`${t.data}#>>${bindArrayLiteral(segments)}`;
+  const base = isZonedKey(field, types)
+    ? sql`coalesce(${t.data}#>>${bindArrayLiteral([field, 'instant'])}, ${t.data}->>${field})`
+    : sql`${t.data}->>${field}`;
+  const kind = castKindForFieldType(types.get(field));
+  return kind && kind !== 'text' ? castExpression(base, kind) : base;
+}
+
+/**
+ * Compile sort tokens to ORDER BY expressions (exported for #738 tests). The
+ * result always ends in a unique key, so the order is total.
+ */
+export function buildSort(
+  sort?: string[],
+  types?: FieldTypeMap,
+  hops?: RelationHops,
+  /** Joined related values by sort token name (`ItemService.list`); else a correlated subquery. */
+  joined?: ReadonlyMap<string, SQL>,
+): SQL[] {
+  if (!sort?.length) return [desc(items.updatedAt), asc(items.id)];
+  let sortsById = false;
+  const order = sort.flatMap((token) => {
     const dir = token.startsWith('-') ? desc : asc;
     const name = token.replace(/^[-+]/, '');
+    if (name === 'id') sortsById = true;
+    // The manual order (#690) breaks `sort` ties by creation, exactly like
+    // `manualSortOrder()` and the reorder service's neighbour lookup — so a
+    // row dragged "after X" in a list sorted by `sort` lands where it was shown.
+    if (name === 'sort') return [dir(items.sort), dir(items.createdAt)];
+    const value = joined?.get(name);
+    if (value) return [dir(value as never)];
+    const through = relationHop(name, hops);
+    if (through) {
+      const { hop, rest } = through;
+      return [dir(relationSortExpression(hop, (t) => relatedSortValue(t, rest, hop.types)) as never)];
+    }
     // Cast_Rule for sort (json-field-search Req 9): only a top-level schema
     // field has a declared type; a sort token carries no value to infer from.
     const kind =
       STRUCTURAL_FIELDS.has(name) || name.includes('.') ? null : castKindForFieldType(types?.get(name));
     const base = filterExpression(name, types);
     const expr = kind && kind !== 'text' ? castExpression(base, kind) : base;
-    return dir(expr as never);
+    return [dir(expr as never)];
   });
+  // Unique tie-breaker (#1256): rows with equal sort values otherwise have no
+  // fixed order, so offset paging could repeat or skip them between pages.
+  return sortsById ? order : [...order, asc(items.id)];
 }
 
 export class ItemService {
@@ -1179,6 +1291,9 @@ export class ItemService {
         403,
       );
     }
+    // One m2o hop in a filter / sort key (#1256 TB07), guarded against the
+    // related collection's read permission. Loaded only for dotted keys.
+    const hops = await this.relationHopsFor(collectionName, params.filter, params.sort);
     const permClause = this.permissions?.whereFor(perm) ?? undefined;
     // PostGIS is probed only when a geo operator is used (#746), once per isolate.
     const geo = filterUsesGeo(params.filter) ? await resolveGeoDialect(this.deps.db) : HAVERSINE_DIALECT;
@@ -1191,7 +1306,7 @@ export class ItemService {
       isNull(items.deletedAt),
       params.status ? eq(items.status, params.status) : undefined,
       params.modifiedSincePublish ? eq(items.hasUnpublishedChanges, true) : undefined,
-      buildFilter(params.filter, coll.fieldTypes, geo),
+      buildFilter(params.filter, coll.fieldTypes, geo, 0, hops),
       treeScope?.where,
       permClause,
       publicationStateClause(this.deps.publicationState),
@@ -1200,19 +1315,29 @@ export class ItemService {
     const limit = Math.min(params.limit ?? 25, 200);
     const offset = params.offset ?? 0;
 
-    const rows = await this.deps.db
-      .select()
-      .from(items)
-      .where(where)
-      .orderBy(
-        ...(treeScope && !params.sort?.length
-          ? treeScope.order
-          : !params.sort?.length && isManualSort(coll.meta)
-            ? manualSortOrder()
-            : buildSort(params.sort, coll.fieldTypes)),
-      )
-      .limit(limit)
-      .offset(offset);
+    // A relation sort joins the related values once (a hash join) rather
+    // than running one subquery per listed row (#1256 TB07).
+    const sortJoins = relatedSortValues(this.deps.db, params.sort, hops);
+    const order =
+      treeScope && !params.sort?.length
+        ? treeScope.order
+        : !params.sort?.length && isManualSort(coll.meta)
+          ? manualSortOrder()
+          : buildSort(params.sort, coll.fieldTypes, hops, sortJoins?.values);
+    const rows = sortJoins
+      ? await sortJoins
+          .join(this.deps.db.select(getTableColumns(items)).from(items).$dynamic())
+          .where(where)
+          .orderBy(...order)
+          .limit(limit)
+          .offset(offset)
+      : await this.deps.db
+          .select()
+          .from(items)
+          .where(where)
+          .orderBy(...order)
+          .limit(limit)
+          .offset(offset);
 
     // `count(*)` is opt-out (Req 5): skip the extra aggregate when the caller
     // doesn't need a total. Default preserves the historical behaviour.
@@ -1254,6 +1379,67 @@ export class ItemService {
       data,
       meta: total === undefined ? { limit, offset } : { total, limit, offset },
     };
+  }
+
+  /**
+   * Relation hops for the dotted filter / sort keys of a list request whose
+   * first segment is the foreign key of an m2o relation of this collection
+   * (#1256 TB07). The foreign key itself was already checked readable by the
+   * query-field guard. Here, before any item is read: the caller needs `read`
+   * on the related collection, and the related field must be readable under
+   * that permission — otherwise the same refusal as for a hidden field
+   * (`FIELD_FORBIDDEN`), so a sort or filter cannot reveal related values.
+   * A dotted key whose first segment is no m2o field stays a JSON path.
+   */
+  private async relationHopsFor(
+    collectionName: string,
+    filter: ItemFilter | undefined,
+    sort: string[] | undefined,
+  ): Promise<RelationHops | undefined> {
+    const refs = [...collectFilterFields(filter), ...(sort ?? []).map(sortTokenField)].filter((r) => r.includes('.'));
+    if (refs.length === 0) return undefined;
+    const bases = [...new Set(refs.map(topLevelField))];
+    const rels = await this.deps.db
+      .select()
+      .from(relations)
+      .where(
+        and(
+          scopeSite(relations.siteId, this.deps.siteId),
+          eq(relations.manyCollection, collectionName),
+          eq(relations.type, 'm2o'),
+          inArray(relations.manyField, bases),
+        ),
+      );
+    if (rels.length === 0) return undefined;
+    const hops = new Map<string, RelationHopTarget>();
+    for (const rel of rels) {
+      if (hops.has(rel.manyField) || !bases.includes(rel.manyField)) continue;
+      const related = await this.schemaService.getCompiled(rel.oneCollection);
+      if (!related) continue;
+      const forbidden = (ref: string) =>
+        new ItemServiceError(FIELD_FORBIDDEN_CODE, `Field "${ref}" cannot be used in a filter or sort.`, 403);
+      const mine = refs.filter((r) => topLevelField(r) === rel.manyField);
+      let relatedPerm: CompiledPermission | null = null;
+      if (this.permissions) {
+        relatedPerm = await this.permissions.canAccess(rel.oneCollection, 'read');
+        if (!relatedPerm) throw forbidden(mine[0]!);
+      }
+      const readable = readableFieldSet(relatedPerm, related.fields.map((f) => f.name));
+      for (const ref of mine) {
+        const field = topLevelField(ref.slice(rel.manyField.length + 1));
+        if (!STRUCTURAL_FIELDS.has(field) && !isFieldReadable(readable, field)) throw forbidden(ref);
+      }
+      const permissions = this.permissions;
+      const state = this.deps.publicationState;
+      hops.set(rel.manyField, {
+        base: rel.manyField,
+        siteId: this.deps.siteId,
+        relatedCollectionId: related.id,
+        types: buildFieldTypeMap(related.fields),
+        scope: (t) => and(permissions?.whereFor(relatedPerm, t) ?? undefined, publicationStateClause(state, new Date(), t)),
+      });
+    }
+    return hops.size > 0 ? hops : undefined;
   }
 
   async detail(

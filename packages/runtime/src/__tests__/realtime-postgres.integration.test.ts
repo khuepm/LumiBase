@@ -59,7 +59,7 @@ describe.skipIf(!PG_URL)('multi-node realtime hub — Postgres LISTEN/NOTIFY', (
 
   beforeAll(async () => {
     admin = postgres(PG_URL, { max: 2, onnotice: () => {} });
-    // Same shape as migration 0086 (this package does not run migrations).
+    // Same shape as migration 0087 (this package does not run migrations).
     await admin`
       create unlogged table if not exists lumibase_realtime_relay (
         id text primary key not null,

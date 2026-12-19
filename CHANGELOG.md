@@ -10,6 +10,57 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **MCP `subscriptions/listen`** (revision 2026-07-28): a modern POST whose response is an SSE stream —
+  `notifications/subscriptions/acknowledged` first, then `notifications/tools/list_changed` and
+  `notifications/prompts/list_changed` for the types the client opted in to, each tagged with the subscription id;
+  the server ends it after 5 minutes with the request's result. No event ids (the revision has no `Last-Event-ID`).
+  `server/discover` reports `tools.listChanged` and `prompts.listChanged` on the site plane. The legacy `GET`
+  stream is unchanged for 2025-06-18 clients (#347).
+- **MCP prompt-list change notifications**: the event stream (`GET /api/v1/mcp`) also sends
+  `notifications/prompts/list_changed` when the prompt list the caller is offered changes (a Site Skill activated,
+  archived, shared or unshared, its listed arguments edited, an extension prompt added or removed), following the
+  same rule as `prompts/list`. `initialize` now reports `prompts.listChanged: true` on the site plane. Stream ids
+  issued before this change still resume (#345).
+- **MCP revision 2026-07-28** on `POST /api/v1/mcp`, next to the legacy `2025-06-18`/`2025-03-26` (dual-era, same
+  URL, same governance). A request whose `_meta` names `2026-07-28` is served statelessly: `server/discover`,
+  `resultType` and `serverInfo` on every result, `ttlMs`/`cacheScope: "private"` on list results and on
+  `resources/read` (`ttlMs: 0`). The `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers must match the body,
+  or the request is refused with `400` / `-32020` before it is read; an unknown version is `400` / `-32022`.
+  Requests without that `_meta` behave as before. See `docs/en/mcp/index.md` (#344).
+- **MCP event stream**: `GET /api/v1/mcp` with `Accept: text/event-stream` opens the SSE half of Streamable HTTP
+  (same auth and `contentOs.mcp` flag as `POST`). It sends `notifications/tools/list_changed` when the site's tool
+  registry changes — `initialize` now reports `tools.listChanged: true` — and `notifications/progress` for a run
+  that outlives a `tools/call` sent with `_meta.progressToken` (approval, execution, failure), to the caller that
+  made it. `Last-Event-ID` resumes. The stream re-reads database state every 5 seconds and closes itself after
+  5 minutes; it does not use a Durable Object, so it behaves the same on Workers and multi-node Docker. See
+  `docs/en/mcp/index.md` (#347).
+- **MCP prompt templates per site**: a Site Skill can declare `arguments` (`{{name}}` in the body). `prompts/list`
+  lists them and `prompts/get` validates the client's arguments before interpolating — an undeclared, missing,
+  non-string or over-long argument is refused and nothing is rendered. `audience: capability` shares an MCP-only
+  prompt with callers that hold all of its required capabilities (API keys included); the default stays
+  admin-only. `POST /api/v1/agent/skills/starters` (Studio: **Add starter prompts**) installs Planner, Writer,
+  Translator, SEO and FactChecker prompts as drafts and never overwrites an existing skill. The stdio server
+  forwards prompt arguments. Migration `0085_site_skill_prompt_arguments` adds two columns with constant defaults;
+  existing skills keep their hash. See `docs/en/features/site-skills.md` (#345).
+- **MCP resources** on `POST /api/v1/mcp`: `resources/list`, `resources/read` and `resources/templates/list` serve
+  `lumibase://{siteId}/collections/{name}/schema`, `lumibase://{siteId}/items/{collection}/{id}` (field-masked by the
+  caller's permissions) and `lumibase://{siteId}/constitution/active`. A resource read runs through the agent harness
+  like a `tools/call`, so the token's capabilities, OAuth scopes, the kill switch and the per-site tool switch apply.
+  Three read tools back them and also appear in `tools/list`: `getCollection`, `getItem`, `getActiveConstitution`.
+  See `docs/en/mcp/index.md` (#344).
+- **Studio data tables (#1256).** The collection table stores its sort, filters, columns and column order in saved
+  views (user > role > global; opening a list never writes one). Headers sort by type with an `id` tie-breaker and
+  `aria-sort`; columns are added, hidden and reordered by mouse or keyboard; a manual-sort collection gets an Order
+  column with drag handles and Alt+↑/↓ (enabled under Data model → Display → Manual order); a search box and
+  type-aware filter operators and inputs; relation columns (`author.name`, to-many with a count) read with the list
+  request through `deep`. The other Studio list tables (users, roles, policies, API keys, collections, activity) share
+  the sortable header. See `docs/en/features/bookmarks-presets.md`.
+- **Sort and filter through a many-to-one relation** on item lists: `sort=author.name`,
+  `filter[author.name][_starts_with]=Ad`, one level deep. The related collection's field and row permissions and the
+  requested `publicationState` apply; an unreadable related field is refused with `403 FIELD_FORBIDDEN` before any
+  query runs, exactly like a hidden field (#1256).
+- **`GET /api/v1/activity?sort=`** sorts the activity log on the server (`created_at`, `user_id`, `action`,
+  `collection`, `ip`, `-` for descending); the SDK's `client.activity.list` takes `sort` (#1256).
 - **`settings.*` Change Feed events and a push transport** (#355). A write to a site setting now appends
   `settings.create` / `settings.update` / `settings.delete` to the Change Feed (`collection` `settings:site`, `itemId`
   = the key), from `POST`/`DELETE /settings`, the `upsertSetting`/`deleteSetting` agent skills and the dedicated config
@@ -26,7 +77,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   are shared across replicas. While the transport is down, cross-replica publishes are dropped and counted, never
   buffered; after a reconnect each affected session gets one `resync` message so the client refetches. The Postgres
   transport sends messages over the 8000-byte `NOTIFY` limit by reference through the new table
-  `lumibase_realtime_relay` (migration `0086`; re-apply `rls-policies.sql`) and needs a direct connection
+  `lumibase_realtime_relay` (migration `0087`; re-apply `rls-policies.sql`) and needs a direct connection
   (`LUMIBASE_REALTIME_DATABASE_URL`, default `DATABASE_SYSTEM_URL` then `DATABASE_URL`). `GET /health` reports
   `realtime` and turns `degraded` while the link is down. New optional `LUMIBASE_REALTIME_TRANSPORT`
   (`auto`|`redis`|`postgres`|`memory`) and `LUMIBASE_REALTIME_CHANNEL_PREFIX`. Cloudflare (`SiteRoom`) is unchanged.
@@ -37,7 +88,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   subscriber who cannot see a row receives nothing for it (not even its id); a row that leaves a subscriber's view
   arrives as a data-free `delete`; encrypted fields are never sent. After a role, policy or permission change, sessions
   still on the old permission version get `PERMISSIONS_CHANGED` and are closed with WebSocket code `4403`
-  (`RealtimeClient` reconnects by itself). New table `lumibase_realtime_permission_groups` (migration `0085`; re-apply
+  (`RealtimeClient` reconnects by itself). New table `lumibase_realtime_permission_groups` (migration `0086`; re-apply
   `rls-policies.sql`). Before this, studio events were signal-only (`payload: null`) and were sent for every row of a
   subscribed collection regardless of row rules.
 - **Identity service (`@lumibase/cms/identity`)**, a versioned facade (`IDENTITY_SERVICE_VERSION = 1`) for code
@@ -139,6 +190,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   Evidence for ADR-016 R06 only — MongoDB is not a production datastore.
 
 ### Changed
+- `GET /api/v1/mcp` no longer answers `405`: it opens the MCP event stream. Without `Accept: text/event-stream` it
+  answers `406 NOT_ACCEPTABLE`; an organization key still gets `405`. Self-hosted reverse proxies must pass
+  `text/event-stream` through unbuffered (the response sets `X-Accel-Buffering: no`) (#347).
 - **Sign-in answers for end users of a site's own identity pool** (#1250): a locked account is answered exactly like a
   wrong password (`401 INVALID_CREDENTIALS`, same work and body) instead of `423 ACCOUNT_LOCKED`; staff and default-pool
   accounts are unchanged. A wrong second factor (TOTP, recovery code, email code, passkey) no longer spends the MFA
@@ -162,6 +216,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **`POST /api/v1/users/:id/impersonate`** and the SDK's `users.impersonate`: a mock that returned a token nothing
   accepted (#1250).
 ### Security
+- **Co-editing: field permissions inside a session** (#916, epic #854). A rich-text field with a sensitivity
+  class (`classification` other than `none`) was still co-edited when it was not encrypted (`internal`): the check
+  read a property that does not exist. It is now refused like encrypted fields. When a field is encrypted or
+  classified after people co-edited it, its co-editing documents — the value and its history in clear — are removed
+  in that request and by the hourly sweep (`coedit.purged` in the activity log). A permission change now reaches open
+  co-editing sessions within 10 seconds instead of at the end of the one-minute grant (`doc.error` with
+  `DOC_GRANT_RENEW`). A refused co-editing write is recorded (`coedit.denied`). No migration, no new setting.
 - **Social sign-in requires an enrolled second factor.** `POST /auth/social/exchange` issued a full session (`amr: ["fed"]`) to an account that had a TOTP or passkey, and automatically linked a new provider identity to an existing account on a provider-verified email, so the second factor was not asked for. It now answers such an account (and every account on a site whose `auth.frontendMfa.mode` is `required`) with the password sign-in's `mfa_required` challenge — same body, token, 5-minute TTL, single use and verify endpoints — and the session opened after the factor has `amr: ["fed", <factor>]`. An automatic link is written only after the factor is verified. Linking a provider from the account (`POST /me/identities/{provider}/link`) takes a fresh `code` / `recoveryCode` / passkey proof when a factor is enrolled (`401 SECOND_FACTOR_REQUIRED` otherwise; passkey ceremony at `POST /me/identities/passkey-options`), and `complete` refuses a flow started without one (`403 STEP_UP_REQUIRED`). Accounts without a factor are unaffected. Clients that call `exchange` must handle the challenge as after a password; `@lumibase/sdk` adds `startSocialSignIn` / `exchangeSocialCode` returning the same `LoginResult` as `login`. See `docs/en/security/social-login.md` §2a.
 - **The emailed code no longer stands in for an enrolled TOTP or passkey.** `POST /auth/email-otp/send` and `/auth/verify-email-otp` accepted any frontend challenge on a site that offers the emailed code, so a challenge whose `methods` were `["totp"]` could be finished with a code sent to the account's mailbox — after a social sign-in, often the mailbox the provider had just proved. Both endpoints now answer `403 MFA_NOT_SUPPORTED` unless `email_otp` is a method the challenge could offer (nothing enrolled; after a social sign-in, any passkey counts).
 - **Social sign-in no longer reaches the Studio without the account's second factor (Critical; affects 2.1.0–2.5.0).**
@@ -174,6 +235,18 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   `/auth/login`). A member promoted into the Studio since signing in now signs in again once.
 
 ### Fixed
+- MCP `serverInfo.version` now reports the release version on both transports. The HTTP endpoint answered a
+  hardcoded `1.0.0` and the stdio server `0.9.0`, whatever was deployed (#361).
+- **Co-editing in the Studio item editor** (#917, epic #854). A co-edited rich-text field became read-only for the
+  second editor as soon as the first one typed, because the soft lock of editorial UX applied to it; co-edited fields
+  are now exempt from soft locks, and the "also working on this item" banner says which fields merge. Remote carets
+  had no styles (the name label sat inside the text and pushed it apart); the caret is now a thin line with the name
+  above it. When the realtime socket never opens (8 s), rich-text fields fall back to the normal save with its
+  optimistic lock; when it drops mid-session the field keeps merging over HTTP every 5 s and says so.
+- Item lists sorted by the manual-order column (`sort=sort`) now break ties by creation time and id, so paging through
+  items that share a `sort` value shows each one exactly once (#1256).
+- Saving a user's default list view now removes that user's older default rows for the collection, left over from
+  when Studio inserted a new default on every change. The newest one already won, so nothing visible changes (#1256).
 - **Backend templates and relation fields in Studio.** A template installed under a prefix or a name map now points its relation pickers and relation displays (`options.collection`, `displayOptions.collection`) at the renamed collections; before, a prefixed install offered the items of the unprefixed collection. The many-to-one picker shows the name of a saved value at once, including a value that is not on the first page of options; it showed the first characters of the id until it was opened. Item forms and list headers show a field's label when it has one. In a collection that has its own `status` field, the list names the system column `publication`, so the two are told apart. Install a template again to get the corrected picker targets: installed backends are not changed.
 - **Official backend template `wordpress-alike` 1.0.1** replaces 1.0.0 in the bundle. Its relation fields use the `relation-m2o` picker and the `relation` display; 1.0.0 declared `select-dropdown-m2o`, an interface Studio does not have, so those fields were a text box holding an id. Collections, fields, relations and the demo pack are otherwise the same. Requests that name `version: "1.0.0"` of the official template now answer not found: use `1.0.1`. A backend installed from 1.0.0 is not changed; set the interface of its relation fields in Data model, or install 1.0.1 under a prefix.
 - **SCIM writes are audited again.** Each successful SCIM write was logged with `user_id = 'scim'`, which fails the

@@ -1,4 +1,4 @@
--- 0085_realtime_permission_groups — per-subscriber masking on realtime fan-out (#353).
+-- 0086_realtime_permission_groups — per-subscriber masking on realtime fan-out (#353).
 --
 -- One new site-scoped table; additive only, no backfill. A row records, for one
 -- permission group (fingerprint of a principal's compiled read permissions) and

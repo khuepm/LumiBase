@@ -1,14 +1,14 @@
 ---
-version: 8
-lastUpdated: 2026-11-29T02:51:05.206Z
+version: 9
+lastUpdated: 2026-12-17T11:36:25.141Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f2bca16b2177c95b
+sourceHash: 639adcba964bbd5a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-29T02:51:05.206Z
-codeVerifiedHash: f2bca16b2177c95b
-codeVerifiedClaims: 6
+codeVerified: 2026-12-17T11:36:25.141Z
+codeVerifiedHash: 639adcba964bbd5a
+codeVerifiedClaims: 10
 ---
 
 # Tài liệu AI Skills phục vụ Phát triển LumiBase
@@ -87,6 +87,7 @@ Các kỹ năng chạy qua **điểm cuối được kiểm soát** `POST /api/v
 | Skill | Capability | Risk |
 |-------|-----------|------|
 | `listCollections` / `listItems` | `schema:read` / `items:read` | safe |
+| `getCollection` / `getItem` / `getActiveConstitution` | `schema:read` / `items:read` / `items:read` | safe |
 | `createCollection` / `createField` | `schema:create` / `schema:update` | dangerous |
 | `deleteCollection` / `deleteField` | `schema:delete` | dangerous · irreversible |
 | `createItem` / `updateItem` / `deleteItem` | `items:write`/`update`/`delete` | safe (delete via name) |
