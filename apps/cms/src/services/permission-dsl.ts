@@ -103,57 +103,61 @@ export function resolveMagic(value: unknown, ctx: MagicContext): unknown {
 
 /** ---------- SQL compilation ---------- */
 
-function fieldExpr(field: string): SQL {
+/** The items table, or an alias of it (a related collection read in a subquery, #1256). */
+export type ItemsTable = typeof items;
+
+function fieldExpr(field: string, t: ItemsTable): SQL {
   switch (STRUCTURAL_FIELDS[field]) {
     case 'id':
-      return items.id as unknown as SQL;
+      return t.id as unknown as SQL;
     case 'status':
-      return items.status as unknown as SQL;
+      return t.status as unknown as SQL;
     case 'sort':
-      return items.sort as unknown as SQL;
+      return t.sort as unknown as SQL;
     case 'user_created':
-      return items.userCreated as unknown as SQL;
+      return t.userCreated as unknown as SQL;
     case 'user_updated':
-      return items.userUpdated as unknown as SQL;
+      return t.userUpdated as unknown as SQL;
     case 'created_at':
-      return items.createdAt as unknown as SQL;
+      return t.createdAt as unknown as SQL;
     case 'updated_at':
-      return items.updatedAt as unknown as SQL;
+      return t.updatedAt as unknown as SQL;
     default:
-      return sql`${items.data}->>${field}`;
+      return sql`${t.data}->>${field}`;
   }
 }
 
 /**
  * Compile a PolicyRule subtree to a SQL clause. Empty rule (`{}`) returns
- * `undefined` so callers can short-circuit composition.
+ * `undefined` so callers can short-circuit composition. `t` is the items
+ * table the clause reads (an alias when it runs inside a correlated subquery).
  */
-export function compileWhere(rule: PolicyRule | null | undefined, ctx: MagicContext): SQL | undefined {
+export function compileWhere(rule: PolicyRule | null | undefined, ctx: MagicContext, t: ItemsTable = items): SQL | undefined {
   if (!rule) return undefined;
   if (ruleHasFailClosedCondition(rule, ctx)) return sql`false`;
   const r = rule as Record<string, unknown>;
   if (Array.isArray(r._and)) {
     const sub = (r._and as PolicyRule[])
-      .map((x) => compileWhere(x, ctx))
+      .map((x) => compileWhere(x, ctx, t))
       .filter((c): c is SQL => !!c);
     if (!sub.length) return undefined;
     return sql.join(sub, sql` and `);
   }
   if (Array.isArray(r._or)) {
     const sub = (r._or as PolicyRule[])
-      .map((x) => compileWhere(x, ctx))
+      .map((x) => compileWhere(x, ctx, t))
       .filter((c): c is SQL => !!c);
     if (!sub.length) return undefined;
     return sql`(${sql.join(sub, sql` or `)})`;
   }
   if (r._not && typeof r._not === 'object') {
-    const inner = compileWhere(r._not as PolicyRule, ctx);
+    const inner = compileWhere(r._not as PolicyRule, ctx, t);
     if (!inner) return undefined;
     return sql`(not (${inner}))`;
   }
   const clauses: SQL[] = [];
   for (const [field, op] of Object.entries(rule as Record<string, Record<string, unknown>>)) {
-    const expr = fieldExpr(field);
+    const expr = fieldExpr(field, t);
     for (const [opKey, raw] of Object.entries(op)) {
       const v = Array.isArray(raw) ? raw.map((x) => resolveMagic(x, ctx)) : resolveMagic(raw, ctx);
       if (containsUnknownMagic(v)) {

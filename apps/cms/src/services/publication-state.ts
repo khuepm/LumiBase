@@ -97,15 +97,16 @@ export function effectivePublicationState(
 export function publicationStateClause(
   state: PublicationState | undefined,
   now: Date = new Date(),
+  t: typeof items = items,
 ): SQL | undefined {
   if (state === 'live') {
     return and(
-      eq(items.status, 'published'),
-      or(isNull(items.publishAt), lte(items.publishAt, now)),
-      or(isNull(items.unpublishAt), gt(items.unpublishAt, now)),
+      eq(t.status, 'published'),
+      or(isNull(t.publishAt), lte(t.publishAt, now)),
+      or(isNull(t.unpublishAt), gt(t.unpublishAt, now)),
     );
   }
-  if (state === 'preview') return inArray(items.status, ['draft', 'published']);
+  if (state === 'preview') return inArray(t.status, ['draft', 'published']);
   return undefined;
 }
 

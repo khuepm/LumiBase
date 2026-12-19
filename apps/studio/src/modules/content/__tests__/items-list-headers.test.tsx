@@ -536,8 +536,24 @@ describe('items list — relation columns (#1256 TB06)', () => {
     expect(headers()).toContain('Author › email');
     await waitFor(() => expect(lastParams().deep).toEqual({ author: { fields: ['email', 'id', 'name'] } }));
     await waitFor(() => expect(screen.getByText('a@x')).toBeTruthy());
-    // Not sortable through the relation (yet): a plain header.
-    expect(screen.queryByRole('button', { name: 'Author › email' })).toBeNull();
+    // Sortable through the m2o relation (TB07).
+    fireEvent.click(screen.getByRole('button', { name: 'Author › email' }));
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ sort: ['author.email'] })));
+  });
+
+  it('filters through an m2o relation and never offers a to-many one', async () => {
+    renderPage([m2oField, f('f2', 'title')]);
+    await waitFor(() => expect(lastParams().deep).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
+    const select = screen.getByRole('combobox', { name: 'Field' }) as HTMLSelectElement;
+    await waitFor(() => expect([...select.options].map((o) => o.value)).toContain('author.name'));
+    expect([...select.options].map((o) => o.value)).not.toContain('tags.label');
+    fireEvent.change(select, { target: { value: 'author.name' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Value' }), { target: { value: 'Ad' } });
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ filter: { 'author.name': { _contains: 'Ad' } } })));
+    // The filtered relation field gets its column (decision 3).
+    expect(headers()).toContain('Author › Name');
   });
 
   it('shows a to-many relation as a short list with a count', async () => {
@@ -574,5 +590,25 @@ describe('items list — relation columns (#1256 TB06)', () => {
     renderPage([m2oField, f('f2', 'title')]);
     await waitFor(() => expect(headers()).toEqual(['', 'id', 'Author › Name']));
     await waitFor(() => expect(screen.getByText('Ada')).toBeTruthy());
+  });
+
+  it('opens a saved view that sorts and filters through a now unreadable relation field without them (AC10)', async () => {
+    state.unreadable.add('email');
+    presets.effective = {
+      id: 'p_own',
+      sourceScope: 'user',
+      collection: 'tasks',
+      layoutQuery: { sort: { field: 'author.email', dir: 'asc' } },
+      filter: { _and: [{ 'author.email': { _contains: 'a@' } }, { 'author.name': { _eq: 'Ada' } }] },
+      layoutOptions: {},
+    };
+    renderPage([m2oField, f('f2', 'title')]);
+    await waitFor(() => expect(screen.getByText('Ada')).toBeTruthy());
+    // Never sent through the unreadable related field, not even before the relations load.
+    for (const [params] of list.mock.calls as Array<[{ sort?: string[]; filter?: unknown }]>) {
+      expect(params.sort).not.toEqual(['author.email']);
+      expect(JSON.stringify(params.filter ?? {})).not.toContain('author.email');
+    }
+    expect(lastParams()).toEqual(expect.objectContaining({ sort: ['-updated_at'], filter: { _and: [{ 'author.name': { _eq: 'Ada' } }] } }));
   });
 });
