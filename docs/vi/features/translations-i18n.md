@@ -1,11 +1,11 @@
 ---
-version: 5
-lastUpdated: 2026-12-19T02:59:18.828Z
+version: 6
+lastUpdated: 2026-12-19T03:12:45.468Z
 sourceLang: vi
-contentHash: f6d913af752836fd
-codeVerified: 2026-12-19T02:59:18.828Z
-codeVerifiedHash: f6d913af752836fd
-codeVerifiedClaims: 30
+contentHash: d6df7ccf686d75f6
+codeVerified: 2026-12-19T03:12:45.468Z
+codeVerifiedHash: d6df7ccf686d75f6
+codeVerifiedClaims: 38
 ---
 
 # Translations & i18n
@@ -83,6 +83,51 @@ SDK: `client.languages.get()`, `add()`, `update()`, `reorder()`, `setDefault()`,
 
 MCP: danh mục đọc và ghi được qua hai tool sẵn có `get_setting` và `upsert_setting` với khóa `locales`. `upsert_setting` đi qua harness nên tuân theo mức tự chủ và bước duyệt của site.
 
+### Đọc theo một ngôn ngữ: `locale` và `fallback`
+
+Không có `locale`, API đọc trả về field `translatable` đúng như đã lưu: cả map `{ "<code>": value }`. Đây là hành vi cũ và không đổi.
+
+Có `locale`, mỗi field `translatable` trả về một giá trị duy nhất:
+
+1. Giá trị của ngôn ngữ được yêu cầu, nếu không rỗng.
+2. Nếu rỗng: ngôn ngữ đầu tiên có giá trị trong chuỗi fallback của ngôn ngữ đó, rồi tới ngôn ngữ mặc định của site.
+3. Nếu không ngôn ngữ nào có giá trị: `null`.
+
+| Tham số | Ý nghĩa |
+|---|---|
+| `locale=vi` | Ngôn ngữ cần đọc. Phải là ngôn ngữ đang bật của site. Cách viết hoa thường không quan trọng: `fr-ca` được hiểu là `fr-CA`. |
+| `fallback=true` hoặc bỏ trống | Dùng chuỗi fallback trong danh mục, rồi ngôn ngữ mặc định. |
+| `fallback=false` | Không fallback. Ngôn ngữ thiếu giá trị trả về `null`. |
+| `fallback=fr,en` | Thay chuỗi fallback bằng danh sách này, theo đúng thứ tự. |
+
+Ngôn ngữ không có trong danh mục, đang tắt, hoặc sai định dạng trả về `400 LOCALE_NOT_SUPPORTED`. `fallback` không kèm `locale` trả về `400 VALIDATION`.
+
+Phản hồi cho biết field nào đã fallback và lấy từ ngôn ngữ nào:
+
+```json
+{
+  "data": [{ "id": "p2", "data": { "title": "Pomme" } }],
+  "meta": {
+    "total": 1,
+    "limit": 25,
+    "offset": 0,
+    "locale": { "locale": "fr-CA", "fallback": ["fr", "en"], "fallbacks": { "p2": { "title": "fr" } } }
+  }
+}
+```
+
+`fallbacks` có khóa là id của item, giá trị là map từ đường dẫn field tới ngôn ngữ đã dùng. Field trong block có đường dẫn dạng `body.0.data.heading`. Item không fallback field nào thì không có trong `fallbacks`.
+
+Các điểm cần biết:
+
+- **Lọc và sắp xếp.** Điều kiện `filter` và `sort` trên field `translatable` chạy trên giá trị của ngôn ngữ được yêu cầu. Chuỗi fallback không áp dụng cho lọc và sắp xếp: item thiếu ngôn ngữ đó có giá trị `null` khi so sánh.
+- **Quan hệ.** Item liên quan lấy qua `fields=alias.*` hoặc `deep` cũng được làm phẳng theo cùng ngôn ngữ, và fallback của chúng được ghi dưới id của item liên quan.
+- **REST.** `GET /api/v1/items/:collection` và `GET /api/v1/items/:collection/:id` nhận `locale` và `fallback`. Khi có `locale`, `GET /items/:collection/:id` không gửi `ETag`, vì bản đã làm phẳng không dùng làm cơ sở cho `If-Match` khi ghi.
+- **GraphQL.** `<collection>` và `<collection>_by_id` nhận hai tham số `locale: String` và `fallback: String`. Chúng áp dụng cho cả quan hệ lồng bên dưới. Field `translatable` có kiểu `JSON`: map khi không có `locale`, một giá trị khi có. Field `_locale` của mỗi item trả về `{ locale, fallbacks }`, hoặc `null` khi truy vấn không có `locale`.
+- **Delivery.** `GET /api/v1/deliver/page/:site_id/:slug` nhận `locale` và `fallback`. Payload có thêm khóa `locale` cùng cấu trúc với `meta.locale`. Khóa cache và `ETag` dùng chuỗi ngôn ngữ đã phân giải, nên `fr-ca` và `fr-CA` dùng chung một bản, còn `fallback=false` là bản khác. Ngôn ngữ không hợp lệ trả về `400` với `Cache-Control: no-store` trước mọi tầng cache, nên không tạo ra biến thể cache mới. Thông báo lỗi ở endpoint công khai này không liệt kê các ngôn ngữ của site.
+- **SDK.** `items(name).list({ locale, fallback })`, `items(name).detail(id, fields, { locale, fallback })`, `readItems` và `readItem` gửi hai tham số này. `fallback` nhận `false` hoặc một mảng mã ngôn ngữ.
+- **Typegen.** Với mỗi collection có field `translatable`, `lumibase types` sinh thêm kiểu `<Collection>Localized`, trong đó field `translatable` là một giá trị. Truyền kiểu đó khi đọc có `locale`: `list<PostsLocalized>({ locale: "vi" })`. Field `translatable` nằm trong block vẫn giữ kiểu map trong kiểu sinh ra.
+
 ### Multi-tenancy
 
 Danh mục là một dòng `lumibase_settings` theo từng site. Mọi truy vấn đọc, ghi và đếm đều lọc theo `site_id`. Không có tài nguyên nào dùng chung giữa các site. Kiểm chứng: `apps/cms/src/services/__tests__/language-registry.db.integration.test.ts` tạo hai site và xác nhận thay đổi ở site này không xuất hiện ở site kia.
@@ -121,7 +166,7 @@ Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missi
 ## 7. Chưa có (epic #1164)
 
 - Chế độ Translation, translation memory và phần trăm hoàn thành ở trình sửa item chỉ tính field có giá trị là chuỗi.
-- Tham số `locale` và `fallback` trên API đọc. Hiện API luôn trả về toàn bộ map theo ngôn ngữ.
+- `locale` trên preview, search và export. Các API đó vẫn trả về toàn bộ map theo ngôn ngữ.
 - Search theo ngôn ngữ.
 - Upsert hàng loạt, import và export translation string.
 - Provider dịch máy thật và nút dịch trong trình sửa item.

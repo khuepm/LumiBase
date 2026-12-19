@@ -1,10 +1,10 @@
 ---
-version: 97
-lastUpdated: 2026-12-19T02:49:30.904Z
+version: 98
+lastUpdated: 2026-12-19T03:12:52.531Z
 sourceLang: en
-contentHash: fc6af108f154f4ae
-codeVerified: 2026-12-19T02:49:30.904Z
-codeVerifiedHash: fc6af108f154f4ae
+contentHash: a691bf9d51dd5d52
+codeVerified: 2026-12-19T03:12:52.531Z
+codeVerifiedHash: a691bf9d51dd5d52
 codeVerifiedClaims: 940
 ---
 
@@ -970,10 +970,10 @@ active `siteId`.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/v1/items/:collection` | List items (paginated, filterable) |
+| `GET` | `/api/v1/items/:collection` | List items (paginated, filterable). `?locale=<code>&fallback=true\|false\|<code,code>` returns each translatable field as one value, runs filter and sort on that language, and adds `meta.locale: { locale, fallback[], fallbacks: { <itemId>: { <fieldPath>: <code> } } }`; `400 LOCALE_NOT_SUPPORTED` ([Translations and i18n](../features/translations-i18n.md)) |
 | `POST` | `/api/v1/items/:collection` | Create item (or array for bulk) |
 | `GET` | `/api/v1/items/:collection/export` | Stream the collection as CSV or JSON ([Data export](../features/data-export.md)) |
-| `GET` | `/api/v1/items/:collection/:id` | Get single item; sends `ETag` |
+| `GET` | `/api/v1/items/:collection/:id` | Get single item; sends `ETag`. With `?locale=` (and optional `fallback=`) translatable fields are one value, the response adds `meta.locale`, and no `ETag` is sent |
 | `PATCH` | `/api/v1/items/:collection/:id` | Partial update; honours `If-Match` |
 | `PUT` | `/api/v1/items/:collection/:id` | Full replace; honours `If-Match` |
 | `DELETE` | `/api/v1/items/:collection/:id` | Delete item — **409 if blocked by dependents** |
@@ -2410,7 +2410,7 @@ No `Authorization` header needed. Permission applied via `public` role.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/v1/deliver/page/:slug` | 1-roundtrip page hydration |
+| `GET` | `/api/v1/deliver/page/:slug` | 1-roundtrip page hydration. `?locale=<code>&fallback=` flattens translatable fields of section items and adds a top-level `locale` key; the cache key and `ETag` use the resolved language chain; an unsupported locale is `400 LOCALE_NOT_SUPPORTED` with `no-store` |
 | `GET` | `/api/v1/deliver/items/:collection` | Public item list |
 | `GET` | `/api/v1/deliver/menu/:key` | Menu config |
 
