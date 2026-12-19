@@ -1,13 +1,13 @@
 ---
-version: 49
-lastUpdated: 2026-12-17T11:47:39.147Z
+version: 50
+lastUpdated: 2026-12-19T08:03:22.582Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 9664788313474bcc
+sourceHash: 1a48acf3c8df941a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T11:47:39.147Z
-codeVerifiedHash: 9664788313474bcc
+codeVerified: 2026-12-19T08:03:22.582Z
+codeVerifiedHash: 1a48acf3c8df941a
 codeVerifiedClaims: 22
 ---
 
@@ -162,6 +162,7 @@ Storage mode được khai báo tường minh có chủ đích:
 | `display` | text | key của display formatter |
 | `options`, `displayOptions`, `validation`, `conditions`, `translations` | jsonb |
 | `required`, `readonly`, `hidden`, `encrypted`, `versioned`, `rawEnabled` | boolean |
+| `translatable` | boolean, mặc định `false` | Giá trị được lưu theo từng ngôn ngữ trong `items.data[field][code]` |
 | `classification` | text | Mức nhạy cảm dữ liệu (Req 5): `none`/`internal`/`pii`/`phi`. `pii`/`phi` buộc phải `encrypted=true`; chi phối masking mặc định, gating `read_decrypted` và audit `field_access_log`. |
 | `sortOrder` | integer |
 | `width`, `group` | text |
@@ -190,7 +191,8 @@ Compiled schema phơi ra các system field được sinh tự động, bên cạ
 | `id` | text | duy nhất trong mỗi site |
 | `siteId`, `collectionId` | text FK |
 | `status` | text | `draft`/`published`/`archived` |
-| `data` | jsonb | giá trị đánh key theo field.name |
+| `data` | jsonb | giá trị đánh key theo field.name. Field `translatable` giữ một map theo ngôn ngữ `{ "<code>": value }` |
+| `translationStatus` | jsonb, mặc định `{}` | Trạng thái của các giá trị đã dịch, `{ "<field>": { "<code>": "machine"\|"review"\|"approved" } }` (migration `0087`). `missing` và `draft` được suy ra, không được lưu. Xem [Translations & i18n](./features/translations-i18n.md) |
 | `version` | integer, default 0 | Bộ đếm optimistic concurrency: tăng sau mỗi lần ghi làm đổi nội dung item (data, status, pin, xoá mềm kể cả cascade trong cây, crypto-shred, di chuyển item trong cây, đổi tên field làm chuyển giá trị sang key mới); rebase path của con cháu, đánh số lại sort của anh em và worker xoay khoá chỉ mã hoá lại thì không tăng. Được trả làm `ETag` của item; `If-Match` so sánh với nó. |
 | `sort` | integer |
 | `userCreated`, `userUpdated` | text FK users |
@@ -288,7 +290,7 @@ Quá trình sinh SDK dùng manifest này để phát ra interface collection cơ
 - Many-to-many với `priority`. `user_policies` cho phép gán policy trực tiếp user (override role).
 
 ### `permissions`
-- `id`, `siteId`, `policyId`, `collection`, `action` (`create`/`read`/`update`/`delete`/`share`), `permissions jsonb` (DSL rule ở mức row), `validation jsonb`, `presets jsonb`, `fields text[]` (allow list ở mức field, `*` = tất cả).
+- `id`, `siteId`, `policyId`, `collection`, `action` (`create`/`read`/`update`/`delete`/`share`), `permissions jsonb` (DSL rule ở mức row), `validation jsonb`, `presets jsonb`, `fields text[]` (allow list ở mức field, `*` = tất cả), `locales jsonb` (các ngôn ngữ mà một dòng `create`/`update` được ghi trong field translatable; `null` = mọi ngôn ngữ, migration `0087`).
 
 ### `refresh_tokens` (migration `0005`, vật lý `lumibase_refresh_tokens`)
 - `id`, `siteId`, `userId`, `audience` (`studio`/`frontend`), `tokenHash` (sha256, unique — không bao giờ lưu plaintext), `familyId` (chuỗi rotation), `replacedBy`, `expiresAt`, `revokedAt`, `lastIp`, `lastUserAgent`, `amr` (jsonb, nullable — migration `0044`), `createdAt`.

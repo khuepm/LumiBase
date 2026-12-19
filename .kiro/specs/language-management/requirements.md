@@ -215,3 +215,35 @@ Thứ tự đề xuất: LM1 → LM2 + LM4 → LM3, LM5, LM6 → phần còn l�
 ## Release
 
 Epic **không** thuộc `allowedEpics` của freeze v2.5.0 (#1139): feature PR nhắm vào nhánh `epic/1164-language-management`, không vào `main`.
+
+## Implementation status (2026-12-19)
+
+Mọi slice LM1–LM15 đã có PR vào nhánh `epic/1164-language-management`. Nguồn sự thật là code và các PR, không phải các ô đánh dấu ở trên.
+
+| Slice | PR | Setup Impact |
+|---|---|---|
+| LM1 ADR | #1272 | n/a |
+| LM2 danh mục ngôn ngữ | #1276 | 480 |
+| LM3 Studio Settings → Languages | #1295 | 481 |
+| LM4 cờ `translatable` | #1301 | 482 |
+| LM5 validation theo ngôn ngữ | #1305 | 483 |
+| LM6 đọc theo `locale` | #1306 | 484 |
+| LM7 search theo ngôn ngữ | #1307 | 485 |
+| LM8 bộ chọn ngôn ngữ và ma trận | #1308 | 486 |
+| LM9 metadata theo ngôn ngữ | #1309 | 487 |
+| LM10 translation strings | #1310 | 488 |
+| LM11 dịch máy | #1311 | 489 |
+| LM12 quyền ghi và trạng thái | #1312 | 490 |
+| LM13 ngôn ngữ của preview | #1313 | 491 |
+| LM14 ngôn ngữ giao diện Studio | #1314 | 492 |
+| LM15 docs | PR của slice này | n/a (chỉ docs) |
+
+Hoãn có lý do (ghi ở issue #1164):
+
+- Tool MCP riêng cho danh mục ngôn ngữ: agent dùng REST `/api/v1/languages`; `packages/mcp-server` thuộc epic #361.
+- Badge hoàn thành và nhãn cột ở list view của collection: `items-list.tsx` thuộc epic #1256.
+- XLIFF cho translation string.
+- Trạng thái bản dịch cho giá trị nằm trong blocks.
+- Chuyển các màn hình Studio còn viết chuỗi tiếng Anh trong component vào namespace (backlog B112/B26).
+
+Số migration (0085–0087) và ID Setup Impact (480–492) là số trống trên nhánh epic và có thể được đánh số lại khi merge `main`.

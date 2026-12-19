@@ -1,13 +1,13 @@
 ---
-version: 13
-lastUpdated: 2026-12-19T07:56:45.711Z
+version: 14
+lastUpdated: 2026-12-19T08:03:21.457Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 90cd91f892882d83
+sourceHash: aa98d4fb81838ace
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T07:56:45.711Z
-codeVerifiedHash: 90cd91f892882d83
+codeVerified: 2026-12-19T08:03:21.457Z
+codeVerifiedHash: aa98d4fb81838ace
 codeVerifiedClaims: 50
 ---
 
@@ -231,9 +231,14 @@ The namespace is `ui`, `field` or `content`. Every string has a `status`: `missi
 - Every language list in Studio is read from the site's registry. Studio has no built-in list of languages.
 - The interface supports right-to-left scripts, see [RTL layout](./studio-rtl-layout.md).
 
-## 7. Not there yet (epic #1164)
+## 7. Not there yet
+
+These parts are outside epic #1164 and have not been built:
 
 - Translation mode and translation memory work only with fields whose value is a string. The percentage inside Translation mode counts only those fields too.
 - `locale` on export. That API still returns the whole per-language map. Preview has a language switcher and a `{locale}` variable in the URL template, see [Visual editing](./visual-editing.md).
 - Import and export of translation strings as XLIFF.
 - The completion badge in a collection's list view. The matrix in the Translations module shows the same figures.
+- Dedicated MCP tools for the language registry. Agents manage the registry through REST `/api/v1/languages`.
+- Translation status for values inside blocks. Status is tracked for top-level `translatable` fields only.
+- Studio screens whose copy is still written in English in the component. See [Studio RTL layout](./studio-rtl-layout.md) for interface languages.
