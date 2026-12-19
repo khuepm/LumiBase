@@ -19,6 +19,8 @@ vi.mock('@/lib/api', () => ({
       upsertField,
       deleteField,
     },
+    languages: { get: async () => ({ data: { version: 1, defaultLanguage: 'en', languages: [], supported: [] } }) },
+    translations: { list: async () => ({ data: [] }) },
   }),
 }));
 
@@ -92,9 +94,8 @@ describe('FieldsTab', () => {
     fireEvent.click(screen.getByLabelText(/readonly/i));
     fireEvent.click(screen.getByRole('button', { name: /^full$/i }));
     fireEvent.click(screen.getByRole('button', { name: /^storage$/i }));
-    fireEvent.change(screen.getByLabelText(/translations/i), {
-      target: { value: '{ "vi": { "label": "Trang thai" } }' },
-    });
+    fireEvent.click(screen.getByRole('tab', { name: /^vi/i }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Label (VI)' }), { target: { value: 'Trang thai' } });
     fireEvent.click(screen.getByRole('button', { name: /save field/i }));
 
     await waitFor(() => {

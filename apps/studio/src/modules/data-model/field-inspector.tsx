@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { MetadataTranslationsForm, TranslationRefInput, type MetadataChoice } from './metadata-translations-form';
 import {
   AlignLeft,
   AlignJustify,
@@ -177,23 +178,30 @@ export function FieldInspector({
     state.defaultValue === undefined ? '' : stringifyJson(state.defaultValue),
   );
   const [specialDraft, setSpecialDraft] = useState(() => (state.special ?? []).join(', '));
-  const [translationsDraft, setTranslationsDraft] = useState(() =>
-    stringifyJson(state.translations ?? {}),
-  );
+  const [translations, setTranslations] = useState<Record<string, unknown>>(() => state.translations ?? {});
 
   const valid = NAME_PATTERN.test(form.name);
   const optionsJson = useMemo(() => parseJsonObject(optionsDraft), [optionsDraft]);
   const displayOptionsJson = useMemo(() => parseJsonObject(displayOptionsDraft), [displayOptionsDraft]);
   const validationJson = useMemo(() => parseJsonObject(validationDraft), [validationDraft]);
   const conditionsJson = useMemo(() => parseJsonArray(conditionsDraft), [conditionsDraft]);
-  const translationsJson = useMemo(() => parseJsonObject(translationsDraft), [translationsDraft]);
+  // Choices of the field as currently typed, so each can get a label per language.
+  const metadataChoices = useMemo<MetadataChoice[]>(() => {
+    const raw = optionsJson.ok ? (optionsJson.value as { choices?: unknown }).choices : undefined;
+    if (!Array.isArray(raw)) return [];
+    return raw.flatMap((choice) => {
+      if (typeof choice !== 'object' || choice === null) return [];
+      const { value, text } = choice as { value?: unknown; text?: unknown };
+      if (typeof value !== 'string' && typeof value !== 'number') return [];
+      return [{ value: String(value), ...(typeof text === 'string' ? { text } : {}) }];
+    });
+  }, [optionsJson]);
   const defaultValueJson = useMemo(() => parseOptionalJson(defaultValueDraft), [defaultValueDraft]);
   const jsonValid =
     optionsJson.ok &&
     displayOptionsJson.ok &&
     validationJson.ok &&
     conditionsJson.ok &&
-    translationsJson.ok &&
     defaultValueJson.ok;
   const canEditStorage = !form.locked;
   // #751 — same option validation the server runs on schema write.
@@ -219,7 +227,7 @@ export function FieldInspector({
       displayOptions: displayOptionsJson.value,
       validation: validationJson.value,
       conditions: conditionsJson.value,
-      translations: translationsJson.value,
+      translations,
     });
 
   useSaveHandler(submit, canSubmit);
@@ -404,9 +412,9 @@ export function FieldInspector({
               defaultValueJsonOk={defaultValueJson.ok}
               specialDraft={specialDraft}
               setSpecialDraft={setSpecialDraft}
-              translationsDraft={translationsDraft}
-              setTranslationsDraft={setTranslationsDraft}
-              translationsJsonOk={translationsJson.ok}
+              translations={translations}
+              setTranslations={setTranslations}
+              choices={metadataChoices}
             />
           )}
         </div>
@@ -462,12 +470,12 @@ function FieldTab({ form, setForm, valid, canEditStorage }: FieldTabProps) {
         )}
       </FormField>
 
-      <FormField label="Label" hint="Human-readable name shown in the UI.">
-        <input
+      <FormField label="Label" hint="Human-readable name shown in the UI. Names per language are on the Storage tab.">
+        <TranslationRefInput
+          label="Label"
           value={form.label ?? ''}
-          onChange={(e) => setForm({ ...form, label: e.target.value || null })}
+          onChange={(next) => setForm({ ...form, label: next || null })}
           placeholder="Field label"
-          className="w-full rounded-md border bg-background px-3 py-2 text-sm"
         />
       </FormField>
 
@@ -924,9 +932,9 @@ interface StorageTabProps {
   defaultValueJsonOk: boolean;
   specialDraft: string;
   setSpecialDraft: (v: string) => void;
-  translationsDraft: string;
-  setTranslationsDraft: (v: string) => void;
-  translationsJsonOk: boolean;
+  translations: Record<string, unknown>;
+  setTranslations: (v: Record<string, unknown>) => void;
+  choices: MetadataChoice[];
 }
 
 function StorageTab({
@@ -938,9 +946,9 @@ function StorageTab({
   defaultValueJsonOk,
   specialDraft,
   setSpecialDraft,
-  translationsDraft,
-  setTranslationsDraft,
-  translationsJsonOk,
+  translations,
+  setTranslations,
+  choices,
 }: StorageTabProps) {
   return (
     <div className="space-y-4">
@@ -1009,13 +1017,11 @@ function StorageTab({
         />
       </FormField>
 
-      <JsonTextarea
-        label="Translations"
-        hint="Per-locale label/hint overrides."
-        value={translationsDraft}
-        onChange={setTranslationsDraft}
-        valid={translationsJsonOk}
-        rows={8}
+      <MetadataTranslationsForm
+        kind="field"
+        value={translations}
+        onChange={setTranslations}
+        choices={choices}
       />
     </div>
   );
