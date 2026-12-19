@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { Languages } from 'lucide-react';
 import type { FieldResource } from '@lumibase/sdk';
-import { isEmptyTranslation, isLocaleMap } from '@lumibase/contracts/schemas';
+import { isEmptyTranslation, isLocaleMap } from '@lumibase/contracts/field';
 import { cn } from '@/lib/cn';
 import { useSiteLanguages } from '../use-site-locales';
 import type { InterfaceComponent, InterfaceProps } from './types';
@@ -63,7 +63,7 @@ export function createTranslatableField(
     return (
       <div className="space-y-2 rounded-lg border bg-muted/10 p-3" data-translatable-field={field.name}>
         <div role="tablist" aria-label={`Language of ${field.label ?? field.name}`} className="flex flex-wrap items-center gap-1">
-          <Languages aria-hidden className="mr-1 h-3.5 w-3.5 text-muted-foreground" />
+          <Languages aria-hidden className="me-1 h-3.5 w-3.5 text-muted-foreground" />
           {languages.map((language) => {
             const filled = !isEmptyTranslation(map[language.code]);
             const selected = language.code === active;
