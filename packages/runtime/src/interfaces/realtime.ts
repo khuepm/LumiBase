@@ -36,7 +36,7 @@ export interface RealtimeEventLike {
   payload: unknown;
   actorUserId?: string;
   /** Co-editing frame (#854); see `realtimeEventSchema.doc` in @lumibase/contracts. */
-  doc?: { id: string; generation: number; update?: string; reset?: boolean; originSessionId?: string };
+  doc?: { id?: string; generation: number; update?: string; reset?: boolean; regrant?: boolean; originSessionId?: string };
 }
 
 export interface RealtimeProvider {

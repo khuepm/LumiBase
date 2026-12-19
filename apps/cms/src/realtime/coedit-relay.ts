@@ -28,6 +28,12 @@ import type { ClientMessage, RealtimeEvent } from '@lumibase/contracts';
  * A session whose grant lapsed (for example because its role lost access and
  * renewal was refused) stops receiving the document within that window.
  *
+ * When permissions of the site change, the CMS publishes `doc.regrant`
+ * (`bumpPermissionVersion`): every membership then lapses within
+ * {@link REGRANT_GRACE_MS} unless its session renews, and renewing means a
+ * fresh `GET /state`, which is checked against the new permissions. A revoked
+ * collaborator is cut off in seconds instead of at the end of the grant.
+ *
  * A grant joins once (its `jti` is remembered until it expires), says whether
  * the user may change the field (`w`: only then may the session send
  * awareness) and carries the name the relay stamps on that awareness, so
@@ -39,6 +45,13 @@ import type { ClientMessage, RealtimeEvent } from '@lumibase/contracts';
  */
 
 const GRANT_TYPE = 'coedit';
+
+/**
+ * How long a membership survives a `regrant` without being renewed: enough
+ * for a client to fetch `GET /state` and re-join, short enough that a person
+ * who just lost access stops receiving the field almost at once.
+ */
+export const REGRANT_GRACE_MS = 10_000;
 
 export interface DocGrantClaims {
   readonly siteId: string;
@@ -432,7 +445,11 @@ export class CoEditRelay<S extends RelaySession> {
   deliver(event: RealtimeEvent, sessions: Iterable<S>): boolean {
     const doc = event.doc;
     if (!doc) return false;
-    if (!canonical(doc.id)) return true;
+    if (doc.regrant) {
+      for (const session of sessions) this.regrant(session);
+      return true;
+    }
+    if (!doc.id || !canonical(doc.id)) return true;
     const frame = doc.reset
       ? { type: 'doc.reset', doc: doc.id, generation: doc.generation }
       : doc.update
@@ -444,6 +461,27 @@ export class CoEditRelay<S extends RelaySession> {
       if (this.isMember(session, doc.id)) this.opts.send(session, frame);
     }
     return true;
+  }
+
+  /**
+   * Permissions changed: cap every membership of `session` to
+   * {@link REGRANT_GRACE_MS} and ask it to renew now. A session whose user
+   * lost access gets no new grant and is dropped when the grace ends; one
+   * that still has access renews within it and misses nothing.
+   */
+  private regrant(session: S): void {
+    const docs = this.members.get(session);
+    if (!docs) return;
+    const until = this.now() + REGRANT_GRACE_MS;
+    for (const [doc, member] of docs) {
+      if (member.exp > until) member.exp = until;
+      this.opts.send(session, {
+        type: 'doc.error',
+        doc,
+        code: 'DOC_GRANT_RENEW',
+        message: 'Permissions changed; renew the document grant now.',
+      });
+    }
   }
 
   /** Forget a closed session. */

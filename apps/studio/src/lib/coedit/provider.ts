@@ -337,8 +337,10 @@ export class CoEditProvider {
         return;
       }
       case 'doc.error':
-        // A lapsed grant: renew it (and resync) right away.
-        if (frame.code === 'DOC_GRANT_EXPIRED') void this.sync();
+        // A lapsed grant, or permissions of the site changed and the room
+        // wants a fresh one (#916): renew it (and resync) right away. When
+        // this user lost access the renewal is refused and co-editing stops.
+        if (frame.code === 'DOC_GRANT_EXPIRED' || frame.code === 'DOC_GRANT_RENEW') void this.sync();
         return;
     }
   }

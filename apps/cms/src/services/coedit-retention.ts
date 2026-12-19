@@ -24,7 +24,13 @@
  *     back (a deleted and re-created row would restart at 1, and an editor
  *     still holding the old lineage would merge two histories).
  *
- * Pending updates of a live document are never dropped by the sweep: a
+ * One thing is not tied to idleness: documents of a field that became
+ * encrypted or classified (`coedit-purge.ts`, #916) are removed on every pass,
+ * however recent. `SchemaService.updateField` and `CoEditService` already
+ * purge them in the request that notices; this pass is the safety net for a
+ * field protected by any other path.
+ *
+ * Other pending updates of a live document are never dropped by the sweep: a
  * checkpoint must run as a person (permissions, validation), so they wait for
  * the next editor (`CoEditService.open`).
  *
@@ -36,6 +42,7 @@
 import { COEDIT_LIMITS } from '@lumibase/contracts/coedit';
 import { activity, coeditDocuments, coeditUpdates, type Database } from '@lumibase/database';
 import { and, count, eq, max, sql } from 'drizzle-orm';
+import { purgeCoEditDocumentsOfField } from './coedit-purge';
 import { hashFieldValue, seedState } from './coedit-service';
 import { runSiteTransaction } from './rls-transaction';
 import { andSiteScope, type SiteScope } from '../platform/site-scope';
@@ -51,6 +58,8 @@ export interface CoEditRetentionSummary {
   readonly expired: number;
   /** Idle documents re-seeded to drop history. */
   readonly reseeded: number;
+  /** Documents removed because their field is now encrypted or classified. */
+  readonly purged: number;
 }
 
 type Reason = 'version-gone' | 'field-gone' | 'item-trashed';
@@ -78,6 +87,7 @@ export async function sweepCoEditRetention(
 ): Promise<CoEditRetentionSummary> {
   const cutoff = new Date(now.getTime() - idleDays * 86_400_000);
   const cutoffSql = cutoff.toISOString();
+  const purged = await purgeProtectedFields(deps);
   // Idle documents whose target is gone, or whose state is large enough to
   // be worth re-seeding. Pending updates count as activity.
   const candidates = rowsOf<{
@@ -140,7 +150,39 @@ export async function sweepCoEditRetention(
     if (outcome === 'expired') expired += 1;
     else if (outcome === 'reseeded') reseeded += 1;
   }
-  return { expired, reseeded };
+  return { expired, reseeded, purged };
+}
+
+/**
+ * Remove the documents of every field that is now encrypted or classified,
+ * idle or not: they hold a protected value in clear.
+ */
+async function purgeProtectedFields(deps: { db: Database; scope?: SiteScope }): Promise<number> {
+  const targets = rowsOf<{ site_id: string; collection_id: string; collection: string | null; field: string }>(
+    await deps.db.execute(sql`
+      SELECT DISTINCT d.site_id, d.collection_id, c.name AS collection, d.field
+        FROM lumibase_coedit_documents d
+        JOIN lumibase_fields f
+          ON f.site_id = d.site_id AND f.collection_id = d.collection_id AND f.name = d.field
+        LEFT JOIN lumibase_collections c ON c.id = d.collection_id
+       WHERE (f.encrypted = true OR f.classification <> 'none')${andSiteScope(sql`d.site_id`, deps.scope)}
+       LIMIT ${BATCH}
+    `),
+  );
+  let purged = 0;
+  for (const target of targets) {
+    const outcome = await runSiteTransaction(deps.db, target.site_id, (tx) =>
+      purgeCoEditDocumentsOfField(tx as unknown as Database, {
+        siteId: target.site_id,
+        collectionId: target.collection_id,
+        collection: target.collection,
+        field: target.field,
+        userId: null,
+      }),
+    );
+    purged += outcome.documents;
+  }
+  return purged;
 }
 
 async function handle(db: Database, doc: Candidate, cutoff: Date, now: Date): Promise<'expired' | 'reseeded' | 'kept'> {

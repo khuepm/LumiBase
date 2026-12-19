@@ -813,7 +813,7 @@ async function main() {
         await perDatabase('coedit-retention', (pass) => sweepCoEditRetention({ db: pass.db, scope: pass.scope }))
           .then((summaries) => {
             for (const summary of summaries) {
-              if (summary.expired > 0 || summary.reseeded > 0) console.log('[coedit-retention] pass', JSON.stringify(summary));
+              if (summary.expired > 0 || summary.reseeded > 0 || summary.purged > 0) console.log('[coedit-retention] pass', JSON.stringify(summary));
             }
           })
           .catch((err) => {

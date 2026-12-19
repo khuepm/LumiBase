@@ -238,6 +238,44 @@ describe('CoEditProvider (#854)', () => {
     expect(a.provider.hasUnsavedEdits).toBe(false);
   });
 
+  it('renews its grant at once when the room asks (permissions changed), and stops when the renewal is refused (#916)', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    const session = a.session;
+    const transport = session.transport();
+    let states = 0;
+    let forbidden = false;
+    const provider = new CoEditProvider({
+      doc: DOC,
+      channel: session,
+      transport: {
+        ...transport,
+        getState: async (doc, sv) => {
+          states += 1;
+          if (forbidden) throw { status: 403, body: { errors: [{ code: 'FORBIDDEN', message: 'No read access to this field.' }] } };
+          return transport.getState(doc, sv);
+        },
+      },
+      flushDelayMs: 1,
+      idleCheckpointMs: 0,
+    });
+    providers.push(provider);
+    await settle();
+    expect(provider.status).toBe('synced');
+    const before = states;
+
+    session.deliver({ type: 'doc.error', doc: DOC, code: 'DOC_GRANT_RENEW', message: 'Permissions changed' });
+    await settle();
+    expect(states).toBe(before + 1);
+    expect(provider.status).toBe('synced');
+
+    forbidden = true;
+    session.deliver({ type: 'doc.error', doc: DOC, code: 'DOC_GRANT_RENEW', message: 'Permissions changed' });
+    await settle();
+    expect(provider.status).toBe('error');
+  });
+
   it('retries a batch whose acknowledgement was lost with the same id, stored once', async () => {
     const server = new FakeServer();
     const a = client(server, 'A');
