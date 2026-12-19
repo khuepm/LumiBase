@@ -8,7 +8,7 @@ Deploy LumiBase as a Docker container on any platform that supports containers. 
 - Docker Compose v2
 - Access to a PostgreSQL 16 database
 - Access to a Redis 7 instance
-- S3-compatible object storage (MinIO, AWS S3, etc.)
+- S3-compatible object storage (RustFS, AWS S3, etc.)
 
 ## Production CMS Image
 
@@ -87,7 +87,7 @@ docker compose \
 This starts:
 - **PostgreSQL 16** on port 5432
 - **Redis 7** on port 6379
-- **MinIO** on ports 9000 (API) / 9001 (console)
+- **RustFS** on ports 9000 (API) / 9001 (console)
 - **MeiliSearch** on port 7700
 - **Imgproxy** on port 8080
 - **LumiBase CMS** on port 1989
@@ -322,7 +322,7 @@ primary_region = "iad"
 - [x] Run as non-root user (handled by `docker/Dockerfile`)
 - [x] Validate production secrets and fail startup when required values are missing
 - [x] Support Docker secret files with `*_FILE` variables such as `DATABASE_URL_FILE`
-- [x] Restrict database, Redis, MinIO, MeiliSearch, imgproxy, and Bull Board host port publishing in `docker-compose.prod.yml`
+- [x] Restrict database, Redis, RustFS, MeiliSearch, imgproxy, and Bull Board host port publishing in `docker-compose.prod.yml`
 - [x] Require `ENCRYPTION_KEY` in production for sensitive data at rest
 - [x] Configure CORS with `CORS_ALLOWED_ORIGINS` in production
 - [x] Require database TLS via `sslmode=require`, `sslmode=verify-ca`, or `sslmode=verify-full` unless `DATABASE_SSL_MODE=disable` is explicitly set for a private test stack

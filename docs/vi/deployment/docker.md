@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 6
-lastUpdated: 2026-12-03T23:10:49.932Z
+version: 7
+lastUpdated: 2026-12-19T14:13:45.810Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f2e4bf98806a1202
+sourceHash: 3ae77dcd806ed904
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T23:10:49.932Z
-codeVerifiedHash: f2e4bf98806a1202
+codeVerified: 2026-12-19T14:13:45.810Z
+codeVerifiedHash: 3ae77dcd806ed904
 codeVerifiedClaims: 24
 ---
 
@@ -29,7 +29,7 @@ thêm override `docker/docker-compose.prod.yml`. Override production dùng cho:
 - CMS API container từ image CMS đã publish.
 - PostgreSQL.
 - Redis cho cache và queue adapter.
-- MinIO cho object storage tương thích S3.
+- RustFS cho object storage tương thích S3.
 - Prometheus/Grafana nếu bật observability.
 
 ## Cấu hình
@@ -284,6 +284,37 @@ LUMIBASE_DELIVER_RATE_LIMIT=1200
 # once per window instead of on every request. 0 = write on every request.
 LUMIBASE_APIKEY_TOUCH_INTERVAL=60
 ```
+
+## Chuyển media từ MinIO sang RustFS
+
+Các file Compose giờ chạy RustFS dưới tên service `rustfs`, vì không còn pull được
+image community của MinIO. RustFS dùng một volume mới và trống (`rustfsdata`). Media
+đã upload lên MinIO không được tự động sao chép, nên các file cũ sẽ báo lỗi cho tới
+khi bạn chép sang. Volume `miniodata` cũ không bị xoá.
+
+1. Khởi động stack mới đè lên stack đang chạy bằng lệnh `up -d` thường dùng. Đừng chạy
+   `down` trước và đừng thêm `--remove-orphans`: container MinIO cũ phải tiếp tục chạy
+   để làm nguồn sao chép.
+2. Chép các object từ thư mục gốc repo. Compose network là `docker_default`, trừ khi
+   bạn đặt tên project khác.
+
+```bash
+set -a; . docker/.env; set +a
+docker run --rm --network docker_default \
+  -e RCLONE_S3_PROVIDER=Other \
+  -e RCLONE_S3_ACCESS_KEY_ID="${S3_ACCESS_KEY:-minioadmin}" \
+  -e RCLONE_S3_SECRET_ACCESS_KEY="${S3_SECRET_KEY:-minioadmin}" \
+  rclone/rclone:1.68 copy --metadata \
+  ":s3,endpoint='http://minio:9000':lumibase-media" \
+  ":s3,endpoint='http://rustfs:9000':lumibase-media"
+```
+
+3. Kiểm tra media cũ mở được, rồi xoá container MinIO cũ. Giữ volume `miniodata` cho
+   tới khi bạn chắc chắn.
+
+Stack phát triển publish port 9000 cho cả hai service. Hãy đặt `RUSTFS_API_PORT` và
+`RUSTFS_CONSOLE_PORT` sang port trống trong lúc chép. Lệnh chép dùng cùng credential
+cho cả hai phía, nên đừng đổi credential trong cùng bước này.
 
 ## Rollback
 

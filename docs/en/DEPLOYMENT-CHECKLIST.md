@@ -1,10 +1,10 @@
 ---
-version: 11
-lastUpdated: 2026-11-13T19:16:12.263Z
+version: 12
+lastUpdated: 2026-12-19T14:13:45.462Z
 sourceLang: en
-contentHash: 440989947c2b355b
-codeVerified: 2026-11-15T11:40:42.607Z
-codeVerifiedHash: 440989947c2b355b
+contentHash: f28ab33c577f4eb8
+codeVerified: 2026-12-19T14:13:45.462Z
+codeVerifiedHash: f28ab33c577f4eb8
 codeVerifiedClaims: 34
 ---
 
@@ -341,7 +341,7 @@ docker compose up -d cms
 
 ```bash
 # Start infra + split roles (compose profile `split`)
-docker compose --profile split up -d postgres redis minio minio-init meilisearch imgproxy cms-web cms-worker
+docker compose --profile split up -d postgres redis rustfs rustfs-init meilisearch imgproxy cms-web cms-worker
 
 # Scale HTTP tier (workers stay at 1 unless you add more with shared Redis locks)
 docker compose --profile split up -d --scale cms-web=3

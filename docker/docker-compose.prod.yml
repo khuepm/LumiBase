@@ -16,7 +16,7 @@ services:
   redis:
     ports: !reset []
 
-  minio:
+  rustfs:
     ports: !reset []
 
   meilisearch:

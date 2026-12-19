@@ -1,10 +1,10 @@
 ---
-version: 51
-lastUpdated: 2026-12-19T09:55:20.990Z
+version: 52
+lastUpdated: 2026-12-19T14:13:46.075Z
 sourceLang: en
-contentHash: f7ecb806819cdffa
-codeVerified: 2026-12-19T09:55:20.990Z
-codeVerifiedHash: f7ecb806819cdffa
+contentHash: f473880f11cab9dd
+codeVerified: 2026-12-19T14:13:46.075Z
+codeVerifiedHash: f473880f11cab9dd
 codeVerifiedClaims: 170
 ---
 
@@ -164,7 +164,7 @@ For Cloudflare Workers, use the `HYPERDRIVE` binding (see [Cloudflare Bindings](
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `S3_ENDPOINT` | Docker/S3 only | S3-compatible endpoint URL (e.g., MinIO: `http://localhost:9000`) |
+| `S3_ENDPOINT` | Docker/S3 only | S3-compatible endpoint URL (e.g., RustFS: `http://localhost:9000`) |
 | `S3_ACCESS_KEY` | Docker/S3 only | S3 access key |
 | `S3_SECRET_KEY` | Docker/S3 only | S3 secret key |
 | `S3_BUCKET` | Docker/S3 only | Storage bucket name (default: `lumibase-media`) |

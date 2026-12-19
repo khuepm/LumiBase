@@ -1,13 +1,13 @@
 ---
-version: 10
-lastUpdated: 2026-11-13T19:16:12.263Z
+version: 11
+lastUpdated: 2026-12-19T14:13:45.462Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 440989947c2b355b
+sourceHash: f28ab33c577f4eb8
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T11:40:42.607Z
-codeVerifiedHash: 440989947c2b355b
+codeVerified: 2026-12-19T14:13:45.462Z
+codeVerifiedHash: f28ab33c577f4eb8
 codeVerifiedClaims: 34
 ---
 
@@ -344,7 +344,7 @@ docker compose up -d cms
 
 ```bash
 # Khởi động hạ tầng + các vai trò tách biệt (profile compose `split`)
-docker compose --profile split up -d postgres redis minio minio-init meilisearch imgproxy cms-web cms-worker
+docker compose --profile split up -d postgres redis rustfs rustfs-init meilisearch imgproxy cms-web cms-worker
 
 # Scale tầng HTTP (worker giữ ở 1 trừ khi bạn thêm worker với khóa Redis chia sẻ)
 docker compose --profile split up -d --scale cms-web=3

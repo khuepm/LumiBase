@@ -299,6 +299,18 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   Evidence for ADR-016 R06 only — MongoDB is not a production datastore.
 
 ### Changed
+- **Docker: RustFS replaces MinIO as the bundled object storage.** MinIO's
+  community images can no longer be pulled (`minio/minio` and `minio/mc` are
+  gone from Docker Hub), so `docker compose up` failed on a fresh machine. The
+  `minio` and `minio-init` services are now `rustfs` (`rustfs/rustfs:1.0.4`) and
+  `rustfs-init` in every Compose file, and `S3_ENDPOINT` /
+  `IMGPROXY_S3_ENDPOINT` inside the network are `http://rustfs:9000`.
+  `MINIO_API_PORT` and `MINIO_CONSOLE_PORT` still work; `RUSTFS_API_PORT` and
+  `RUSTFS_CONSOLE_PORT` take precedence. **Upgrade step:** RustFS starts with a
+  new, empty volume (`rustfsdata`), so copy existing media as described in
+  `docs/en/deployment/docker.md` ("Moving media from MinIO to RustFS"), and
+  change `S3_ENDPOINT` if your own overrides point at `http://minio:9000`. The
+  old `miniodata` volume is not removed.
 - `GET /api/v1/mcp` no longer answers `405`: it opens the MCP event stream. Without `Accept: text/event-stream` it
   answers `406 NOT_ACCEPTABLE`; an organization key still gets `405`. Self-hosted reverse proxies must pass
   `text/event-stream` through unbuffered (the response sets `X-Accel-Buffering: no`) (#347).
