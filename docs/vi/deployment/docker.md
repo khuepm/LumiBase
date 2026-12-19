@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 7
-lastUpdated: 2026-12-19T14:13:45.810Z
+version: 8
+lastUpdated: 2026-12-19T18:39:17.123Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 3ae77dcd806ed904
+sourceHash: 50437d79d17be82e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T14:13:45.810Z
-codeVerifiedHash: 3ae77dcd806ed904
+codeVerified: 2026-12-19T18:39:17.123Z
+codeVerifiedHash: 50437d79d17be82e
 codeVerifiedClaims: 24
 ---
 
@@ -41,6 +41,14 @@ cp docker/.env.example docker/.env
 ```
 
 Cập nhật giá trị production cho database, Redis, object storage, JWT và admin authentication trước khi start stack.
+
+> **Production bắt buộc có key cho object storage.** `docker/docker-compose.prod.yml`
+> từ chối khởi động cho tới khi `S3_ACCESS_KEY` và `S3_SECRET_KEY` được đặt trong
+> `docker/.env`. RustFS đi kèm, `rustfs-init`, imgproxy và CMS đều dùng cặp key này,
+> nên đừng giữ giá trị mặc định dành cho phát triển là `minioadmin`. Bản override
+> production cũng tắt console của RustFS và không publish port nào của RustFS.
+> `rustfs-init` tạo hai bucket: `lumibase-media` cho file upload và
+> `lumibase-backups` (đổi bằng `S3_BACKUP_BUCKET`) cho `docker/scripts/backup.sh`.
 
 > **Nếu bạn chỉ thử stack này ở local, hãy đặt `DATABASE_SSL_MODE=disable`.**
 > Bản override production để default là `require`
@@ -301,20 +309,19 @@ khi bạn chép sang. Volume `miniodata` cũ không bị xoá.
 ```bash
 set -a; . docker/.env; set +a
 docker run --rm --network docker_default \
-  -e RCLONE_S3_PROVIDER=Other \
-  -e RCLONE_S3_ACCESS_KEY_ID="${S3_ACCESS_KEY:-minioadmin}" \
-  -e RCLONE_S3_SECRET_ACCESS_KEY="${S3_SECRET_KEY:-minioadmin}" \
   rclone/rclone:1.68 copy --metadata \
-  ":s3,endpoint='http://minio:9000':lumibase-media" \
-  ":s3,endpoint='http://rustfs:9000':lumibase-media"
+  ":s3,provider=Other,endpoint='http://minio:9000',access_key_id=minioadmin,secret_access_key=minioadmin:lumibase-media" \
+  ":s3,provider=Other,endpoint='http://rustfs:9000',access_key_id='${S3_ACCESS_KEY:-minioadmin}',secret_access_key='${S3_SECRET_KEY:-minioadmin}':lumibase-media"
 ```
 
 3. Kiểm tra media cũ mở được, rồi xoá container MinIO cũ. Giữ volume `miniodata` cho
    tới khi bạn chắc chắn.
 
 Stack phát triển publish port 9000 cho cả hai service. Hãy đặt `RUSTFS_API_PORT` và
-`RUSTFS_CONSOLE_PORT` sang port trống trong lúc chép. Lệnh chép dùng cùng credential
-cho cả hai phía, nên đừng đổi credential trong cùng bước này.
+`RUSTFS_CONSOLE_PORT` sang port trống trong lúc chép. Phía nguồn là container MinIO
+cũ, vốn luôn chạy với `minioadmin`. Phía đích dùng `S3_ACCESS_KEY` và `S3_SECRET_KEY`
+trong `docker/.env`, mà bản override production giờ bắt buộc phải có
+(xem [Cấu hình](#cấu-hình)).
 
 ## Rollback
 

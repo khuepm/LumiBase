@@ -1,10 +1,10 @@
 ---
-version: 7
-lastUpdated: 2026-12-19T14:13:45.810Z
+version: 8
+lastUpdated: 2026-12-19T18:39:17.123Z
 sourceLang: en
-contentHash: 3ae77dcd806ed904
-codeVerified: 2026-12-19T14:13:45.810Z
-codeVerifiedHash: 3ae77dcd806ed904
+contentHash: 50437d79d17be82e
+codeVerified: 2026-12-19T18:39:17.123Z
+codeVerifiedHash: 50437d79d17be82e
 codeVerifiedClaims: 24
 ---
 
@@ -33,6 +33,14 @@ cp docker/.env.example docker/.env
 ```
 
 Set production values for database, Redis, object storage, JWT and admin authentication before starting the stack.
+
+> **Object storage keys are required in production.** `docker/docker-compose.prod.yml`
+> refuses to start until `S3_ACCESS_KEY` and `S3_SECRET_KEY` are set in
+> `docker/.env`. The bundled RustFS, `rustfs-init`, imgproxy and the CMS all use
+> that pair, so never keep the development default `minioadmin`. The production
+> override also turns the RustFS console off and publishes no RustFS port.
+> `rustfs-init` creates two buckets: `lumibase-media` for uploads and
+> `lumibase-backups` (override with `S3_BACKUP_BUCKET`) for `docker/scripts/backup.sh`.
 
 > **If you are only trying this stack locally, set `DATABASE_SSL_MODE=disable`.**
 > The production override defaults it to `require`
@@ -286,20 +294,19 @@ return errors until you copy them. The old `miniodata` volume is not deleted.
 ```bash
 set -a; . docker/.env; set +a
 docker run --rm --network docker_default \
-  -e RCLONE_S3_PROVIDER=Other \
-  -e RCLONE_S3_ACCESS_KEY_ID="${S3_ACCESS_KEY:-minioadmin}" \
-  -e RCLONE_S3_SECRET_ACCESS_KEY="${S3_SECRET_KEY:-minioadmin}" \
   rclone/rclone:1.68 copy --metadata \
-  ":s3,endpoint='http://minio:9000':lumibase-media" \
-  ":s3,endpoint='http://rustfs:9000':lumibase-media"
+  ":s3,provider=Other,endpoint='http://minio:9000',access_key_id=minioadmin,secret_access_key=minioadmin:lumibase-media" \
+  ":s3,provider=Other,endpoint='http://rustfs:9000',access_key_id='${S3_ACCESS_KEY:-minioadmin}',secret_access_key='${S3_SECRET_KEY:-minioadmin}':lumibase-media"
 ```
 
 3. Check that old media opens, then remove the old MinIO container. Keep the
    `miniodata` volume until you are sure.
 
 The development stack publishes port 9000 for both services. Set `RUSTFS_API_PORT`
-and `RUSTFS_CONSOLE_PORT` to free ports for the copy. The copy uses the same
-credentials for both sides, so do not change them in the same step.
+and `RUSTFS_CONSOLE_PORT` to free ports for the copy. The source is the old MinIO
+container, which always ran with `minioadmin`. The destination uses `S3_ACCESS_KEY`
+and `S3_SECRET_KEY` from `docker/.env`, which the production override now requires
+(see [Configure](#configure)).
 
 ## Roll back
 

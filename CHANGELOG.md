@@ -302,7 +302,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Docker: RustFS replaces MinIO as the bundled object storage.** MinIO's
   community images can no longer be pulled (`minio/minio` and `minio/mc` are
   gone from Docker Hub), so `docker compose up` failed on a fresh machine. The
-  `minio` and `minio-init` services are now `rustfs` (`rustfs/rustfs:1.0.4`) and
+  `minio` and `minio-init` services are now `rustfs` (`rustfs/rustfs:1.0.7`) and
   `rustfs-init` in every Compose file, and `S3_ENDPOINT` /
   `IMGPROXY_S3_ENDPOINT` inside the network are `http://rustfs:9000`.
   `MINIO_API_PORT` and `MINIO_CONSOLE_PORT` still work; `RUSTFS_API_PORT` and
@@ -311,6 +311,19 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   `docs/en/deployment/docker.md` ("Moving media from MinIO to RustFS"), and
   change `S3_ENDPOINT` if your own overrides point at `http://minio:9000`. The
   old `miniodata` volume is not removed.
+  `rustfs-init` now also creates the `lumibase-backups` bucket (`S3_BACKUP_BUCKET`)
+  that `docker/scripts/backup.sh` and the backup guide write to.
+- **Docker production: object storage no longer runs with `minioadmin`.**
+  `docker-compose.prod.yml` passed the operator's `S3_ACCESS_KEY` / `S3_SECRET_KEY`
+  to imgproxy only, so the bundled storage, its init job and the CMS kept the
+  well-known development pair. All four now use the operator's pair, Compose
+  refuses to start while either key is unset, and the RustFS console is off in
+  production. **Upgrade step:** set `S3_ACCESS_KEY` and `S3_SECRET_KEY` in
+  `docker/.env` before `up -d`; when copying media from MinIO, use the
+  per-side credentials shown in `docs/en/deployment/docker.md`.
+- **Docker monitoring overlay:** the `pg-backup` service listed S3 settings with
+  `minioadmin` that its image never reads (it backs up to the `backupdata` volume
+  only). They are removed; use `docker/scripts/backup.sh` for an off-site copy.
 - `GET /api/v1/mcp` no longer answers `405`: it opens the MCP event stream. Without `Accept: text/event-stream` it
   answers `406 NOT_ACCEPTABLE`; an organization key still gets `405`. Self-hosted reverse proxies must pass
   `text/event-stream` through unbuffered (the response sets `X-Accel-Buffering: no`) (#347).

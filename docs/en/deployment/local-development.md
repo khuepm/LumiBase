@@ -1,10 +1,10 @@
 ---
-version: 6
-lastUpdated: 2026-12-12T19:32:26.740Z
+version: 7
+lastUpdated: 2026-12-19T18:39:25.332Z
 sourceLang: en
-contentHash: 4858976b2b4f39cf
-codeVerified: 2026-12-19T14:13:46.691Z
-codeVerifiedHash: 4858976b2b4f39cf
+contentHash: 152808d95e969c3c
+codeVerified: 2026-12-19T18:39:25.332Z
+codeVerifiedHash: 152808d95e969c3c
 codeVerifiedClaims: 8
 ---
 
@@ -51,7 +51,7 @@ pnpm -F @lumibase/studio exec vite --host 127.0.0.1 --port 2026
 | PostgreSQL | localhost:5432 | Database |
 | Redis | localhost:6379 | Cache + queues |
 | MeiliSearch | http://localhost:7700 | Search |
-| RustFS | http://localhost:9000 (console :9001) | S3-compatible object storage |
+| RustFS | http://localhost:9000 (console http://localhost:9001/rustfs/console/) | S3-compatible object storage |
 | imgproxy | http://localhost:8080 | Image transformation |
 
 ---
