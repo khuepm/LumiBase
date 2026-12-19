@@ -42,6 +42,8 @@ import {
 } from '@lumibase/runtime';
 import { schema, collections, items, fields as fieldsTable } from '@lumibase/database';
 import { buildSearchDocument } from '../src/services/search-document';
+import { searchLocalizationFor } from '../src/services/search-localization';
+import { SchemaService } from '../src/services/schema-service';
 import type { Database } from '@lumibase/database';
 import { rebuildRetrievalIndex } from '../src/services/retrieval-index';
 import { retrievalIndexerFor } from '../src/services/retrieval-indexer';
@@ -86,6 +88,13 @@ async function reindexCollection(
   ).map((r) => r.name);
   await search.configureIndex(indexName, defaultIndexSettings(searchableFields));
 
+  // Per-language text (#1164 LM7): null when the collection has nothing translatable.
+  const schemaService = new SchemaService({ db: db as unknown as Database, siteId });
+  const compiled = await schemaService.getCompiled(collectionName);
+  const l10n = compiled
+    ? await searchLocalizationFor(db as unknown as Database, siteId, compiled.fields, (name) => schemaService.getCompiled(name))
+    : null;
+
   let offset = 0;
   let total = 0;
   for (;;) {
@@ -104,7 +113,7 @@ async function reindexCollection(
     if (rows.length === 0) break;
 
     const docs = rows.map((r) =>
-      buildSearchDocument(collectionName, r.id, r.data as Record<string, unknown>),
+      buildSearchDocument(collectionName, r.id, r.data as Record<string, unknown>, l10n),
     );
     await search.index(indexName, docs);
     total += rows.length;

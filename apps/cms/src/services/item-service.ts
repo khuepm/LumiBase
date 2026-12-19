@@ -19,7 +19,7 @@ import {
   sameItemData,
   type PublicationState,
 } from './publication-state';
-import { and, asc, desc, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { SchemaService } from './schema-service';
 import { validateItem, type ValidationIssue } from './validation';
 import { isTranslatableField, type ValidationLanguages } from '@lumibase/contracts/schemas';
@@ -41,7 +41,8 @@ import {
   type QueueProvider,
   type RealtimeProvider,
 } from '@lumibase/runtime';
-import { buildSearchDocument } from './search-document';
+import { buildSearchDocument, type SearchLocalization } from './search-document';
+import { searchLocalizationFor } from './search-localization';
 import {
   RETRIEVAL_RECONCILE_JOB,
   retrievalReconcileJobs,
@@ -1831,6 +1832,66 @@ export class ItemService {
     return applyHiddenValuePolicy(compiled.fields, result.data, layout).data;
   }
 
+  /** Per-collection languages for the search document (#1164 LM7), read once per service. */
+  private readonly searchLocalizations = new Map<string, Promise<SearchLocalization | null>>();
+
+  private searchLocalization(collectionName: string): Promise<SearchLocalization | null> {
+    let pending = this.searchLocalizations.get(collectionName);
+    if (!pending) {
+      pending = (async () => {
+        try {
+          const compiled = await this.schemaService.getCompiled(collectionName);
+          if (!compiled) return null;
+          return await searchLocalizationFor(this.deps.db, this.deps.siteId, compiled.fields, (name) => this.schemaService.getCompiled(name));
+        } catch (err) {
+          // The item is still indexed, without per-language fields, and the
+          // languages are read again on the next write.
+          this.searchLocalizations.delete(collectionName);
+          console.error('[item-service] search languages unavailable; indexing without them', { collectionName, err: formatSafeError(err) });
+          return null;
+        }
+      })();
+      this.searchLocalizations.set(collectionName, pending);
+    }
+    return pending;
+  }
+
+  /**
+   * Send a page of a collection's items to the search index again (#1164 LM7):
+   * after the site's languages or fallback chains change, or for content
+   * indexed before per-language search. Keyset-paged by id; call again with
+   * `nextCursor` until it is `null`. Not permission-checked: the route is
+   * for site admins. Soft-deleted items are skipped.
+   */
+  async reindexSearch(
+    collectionName: string,
+    opts: { cursor?: string | null; limit?: number } = {},
+  ): Promise<{ indexed: number; nextCursor: string | null }> {
+    const coll = await this.resolveCollection(collectionName);
+    const limit = Math.min(Math.max(opts.limit ?? 200, 1), 500);
+    const rows = await this.deps.db
+      .select()
+      .from(items)
+      .where(
+        and(
+          scopeSite(items.siteId, this.deps.siteId),
+          eq(items.collectionId, coll.id),
+          isNull(items.deletedAt),
+          opts.cursor ? gt(items.id, opts.cursor) : undefined,
+        ),
+      )
+      .orderBy(asc(items.id))
+      .limit(limit);
+    for (const row of rows) {
+      const storedData = row.data;
+      const decrypted = await this.processCrypto(collectionName, row.data as Record<string, unknown>, 'decrypt', row.id, false, false, undefined, {
+        dekWrapped: (row as Record<string, unknown>).dekWrapped as string | null,
+      });
+      await this.indexItem(collectionName, row.id, decrypted, storedData);
+    }
+    return { indexed: rows.length, nextCursor: rows.length === limit ? rows[rows.length - 1]!.id : null };
+  }
+
   /** Names of the collection's translatable fields (#1164 LM6). */
   private async translatableFieldNames(collectionName: string): Promise<Set<string>> {
     const compiled = await this.schemaService.getCompiled(collectionName);
@@ -3117,6 +3178,8 @@ export class ItemService {
           data,
           dataHash: await searchSnapshotHash(storedData),
         };
+        const l10n = await this.searchLocalization(collectionName);
+        if (l10n) job.l10n = l10n;
         if (this.retrievalBatch) {
           job.retrievalBatched = true;
           const ids = this.retrievalBatch.get(collectionName) ?? [];
@@ -3126,7 +3189,7 @@ export class ItemService {
         await this.deps.queue.enqueue('content-indexing', 'search:index', job);
       } else if (this.deps.search) {
         await this.deps.search.index(searchIndexName(this.deps.siteId, collectionName), [
-          buildSearchDocument(collectionName, id, data),
+          buildSearchDocument(collectionName, id, data, await this.searchLocalization(collectionName)),
         ]);
       }
     } catch (err) {

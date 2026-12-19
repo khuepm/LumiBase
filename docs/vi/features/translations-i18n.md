@@ -1,11 +1,11 @@
 ---
-version: 6
-lastUpdated: 2026-12-19T03:12:45.468Z
+version: 7
+lastUpdated: 2026-12-19T03:26:09.675Z
 sourceLang: vi
-contentHash: d6df7ccf686d75f6
-codeVerified: 2026-12-19T03:12:45.468Z
-codeVerifiedHash: d6df7ccf686d75f6
-codeVerifiedClaims: 38
+contentHash: 62dd773b2026071a
+codeVerified: 2026-12-19T03:26:09.675Z
+codeVerifiedHash: 62dd773b2026071a
+codeVerifiedClaims: 40
 ---
 
 # Translations & i18n
@@ -126,6 +126,7 @@ Các điểm cần biết:
 - **GraphQL.** `<collection>` và `<collection>_by_id` nhận hai tham số `locale: String` và `fallback: String`. Chúng áp dụng cho cả quan hệ lồng bên dưới. Field `translatable` có kiểu `JSON`: map khi không có `locale`, một giá trị khi có. Field `_locale` của mỗi item trả về `{ locale, fallbacks }`, hoặc `null` khi truy vấn không có `locale`.
 - **Delivery.** `GET /api/v1/deliver/page/:site_id/:slug` nhận `locale` và `fallback`. Payload có thêm khóa `locale` cùng cấu trúc với `meta.locale`. Khóa cache và `ETag` dùng chuỗi ngôn ngữ đã phân giải, nên `fr-ca` và `fr-CA` dùng chung một bản, còn `fallback=false` là bản khác. Ngôn ngữ không hợp lệ trả về `400` với `Cache-Control: no-store` trước mọi tầng cache, nên không tạo ra biến thể cache mới. Thông báo lỗi ở endpoint công khai này không liệt kê các ngôn ngữ của site.
 - **SDK.** `items(name).list({ locale, fallback })`, `items(name).detail(id, fields, { locale, fallback })`, `readItems` và `readItem` gửi hai tham số này. `fallback` nhận `false` hoặc một mảng mã ngôn ngữ.
+- **Search.** `GET /api/v1/search?locale=vi` tìm và trả về field `translatable` theo một ngôn ngữ, xem [Search](./search.md).
 - **Typegen.** Với mỗi collection có field `translatable`, `lumibase types` sinh thêm kiểu `<Collection>Localized`, trong đó field `translatable` là một giá trị. Truyền kiểu đó khi đọc có `locale`: `list<PostsLocalized>({ locale: "vi" })`. Field `translatable` nằm trong block vẫn giữ kiểu map trong kiểu sinh ra.
 
 ### Multi-tenancy
@@ -166,8 +167,7 @@ Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missi
 ## 7. Chưa có (epic #1164)
 
 - Chế độ Translation, translation memory và phần trăm hoàn thành ở trình sửa item chỉ tính field có giá trị là chuỗi.
-- `locale` trên preview, search và export. Các API đó vẫn trả về toàn bộ map theo ngôn ngữ.
-- Search theo ngôn ngữ.
+- `locale` trên preview và export. Các API đó vẫn trả về toàn bộ map theo ngôn ngữ.
 - Upsert hàng loạt, import và export translation string.
 - Provider dịch máy thật và nút dịch trong trình sửa item.
 - Trạng thái và quyền ghi theo từng ngôn ngữ của nội dung.

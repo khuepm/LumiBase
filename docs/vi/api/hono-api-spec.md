@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 97
-lastUpdated: 2026-12-19T03:12:52.531Z
+version: 98
+lastUpdated: 2026-12-19T03:26:09.908Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a691bf9d51dd5d52
+sourceHash: 179d5dc239b6f799
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T03:12:52.531Z
-codeVerifiedHash: a691bf9d51dd5d52
-codeVerifiedClaims: 940
+codeVerified: 2026-12-19T03:26:09.908Z
+codeVerifiedHash: 179d5dc239b6f799
+codeVerifiedClaims: 942
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -111,7 +111,7 @@ Phản hồi lỗi:
 | `groupBy` | `groupBy=status` | Gom nhóm kết quả aggregate |
 | `deep` | `deep[author][fields]=name,avatar` | Tham số truy vấn cho quan hệ lồng nhau |
 
-> Tìm kiếm toàn văn (Full-text search) là một **điểm cuối riêng biệt**, `GET /api/v1/search` (MeiliSearch), không phải tham số của list-endpoint. Nó hỗ trợ truy vấn đơn collection lẫn xuyên collection (bỏ qua `collection`) và không phân biệt dấu tiếng Việt. Xem [features/search.md](../features/search.md).
+> Tìm kiếm toàn văn (Full-text search) là một **điểm cuối riêng biệt**, `GET /api/v1/search` (MeiliSearch), không phải tham số của list-endpoint. Nó hỗ trợ truy vấn đơn collection lẫn xuyên collection (bỏ qua `collection`) và không phân biệt dấu tiếng Việt. `locale=<code>` tìm và trả về field translatable theo một ngôn ngữ; `POST /api/v1/search/reindex` (site admin) dựng lại document của một collection theo từng trang. Xem [features/search.md](../features/search.md).
 
 ### Toán tử bộ lọc (Filter operators)
 

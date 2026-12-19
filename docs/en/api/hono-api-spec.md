@@ -1,11 +1,11 @@
 ---
-version: 98
-lastUpdated: 2026-12-19T03:12:52.531Z
+version: 99
+lastUpdated: 2026-12-19T03:26:09.908Z
 sourceLang: en
-contentHash: a691bf9d51dd5d52
-codeVerified: 2026-12-19T03:12:52.531Z
-codeVerifiedHash: a691bf9d51dd5d52
-codeVerifiedClaims: 940
+contentHash: 179d5dc239b6f799
+codeVerified: 2026-12-19T03:26:09.908Z
+codeVerifiedHash: 179d5dc239b6f799
+codeVerifiedClaims: 942
 ---
 
 # Hono API Specification — LumiBase
@@ -111,7 +111,9 @@ Error response:
 > Full-text search is a **separate endpoint**, `GET /api/v1/search` (MeiliSearch),
 > not a list-endpoint parameter. It supports single-collection and
 > cross-collection (omit `collection`) queries and is diacritics-insensitive for
-> Vietnamese. See [features/search.md](../features/search.md).
+> Vietnamese. `locale=<code>` searches and returns translatable fields in one
+> language; `POST /api/v1/search/reindex` (site admin) rebuilds a collection's
+> documents page by page. See [features/search.md](../features/search.md).
 
 ### Filter operators
 
