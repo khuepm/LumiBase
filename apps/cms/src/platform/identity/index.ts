@@ -27,6 +27,7 @@
  * checks.
  */
 
+import { elevationOfRoles } from '../../services/role-flag-policy';
 import type { Context } from 'hono';
 import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -313,29 +314,21 @@ export function identityService(c: Context<AppEnv>, options: IdentityServiceOpti
   /**
    * The site role `roleId` when an end user (a pooled account) may hold it,
    * else null. Never a role with Studio access, nor one that bypasses every
-   * permission check (`admin_access`), whether the role carries the flag
-   * itself or through a policy attached to it: the permission service reads
-   * both, for frontend sessions too.
+   * permission check (`admin_access`). Both flags are read from the policies
+   * the role confers, which is what the permission service reads, for
+   * frontend sessions too.
    */
   async function endUserRole(roleId: string): Promise<{ id: string } | null> {
     const [role] = await db()
-      .select({ id: roles.id, appAccess: roles.appAccess, adminAccess: roles.adminAccess })
+      .select({ id: roles.id })
       .from(roles)
       .where(and(eq(roles.id, roleId), eq(roles.siteId, siteId)))
       .limit(1);
-    if (!role || role.appAccess || role.adminAccess) return null;
-    const attached = await db().select({ policyId: rolePolicies.policyId }).from(rolePolicies).where(eq(rolePolicies.roleId, role.id));
-    if (attached.length === 0) return { id: role.id };
-    const [elevated] = await db()
-      .select({ id: policies.id })
-      .from(policies)
-      .where(and(
-        inArray(policies.id, attached.map((p) => p.policyId)),
-        eq(policies.siteId, siteId),
-        or(eq(policies.adminAccess, true), eq(policies.appAccess, true)),
-      ))
-      .limit(1);
-    return elevated ? null : { id: role.id };
+    if (!role) return null;
+    // One source for elevation (#358): the policies the role confers, its
+    // managed flag policy included.
+    const elevated = await elevationOfRoles(db(), siteId, [role.id]);
+    return elevated.length > 0 ? null : { id: role.id };
   }
 
   async function readUser(userId: string, knownPool?: string | null): Promise<{ row: UserRow; roleId: string | null } | null> {

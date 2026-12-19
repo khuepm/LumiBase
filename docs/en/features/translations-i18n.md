@@ -1,13 +1,13 @@
 ---
-version: 14
-lastUpdated: 2026-12-19T08:03:21.457Z
+version: 15
+lastUpdated: 2026-12-19T10:34:20.668Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: aa98d4fb81838ace
+sourceHash: b2e29920b2f262de
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T08:03:21.457Z
-codeVerifiedHash: aa98d4fb81838ace
+codeVerified: 2026-12-19T10:34:20.668Z
+codeVerifiedHash: b2e29920b2f262de
 codeVerifiedClaims: 50
 ---
 
@@ -47,7 +47,7 @@ The `translations` column of a collection and of a field holds one entry per int
 The `translatable` column of `lumibase_fields` marks a field that stores one value per language. The field's `type` describes the value of **one** language: a flagged `string` field stores a map of strings, a flagged `richtext` field stores a map of rich-text documents.
 
 - The flag can be set on the types `string`, `text`, `richtext`, `json` and `file`. The server refuses it on relations, numbers, dates and times, booleans, system fields, encrypted fields and fields classified `pii` or `phi`. Error codes: `TRANSLATABLE_TYPE_UNSUPPORTED`, `TRANSLATABLE_RELATION`, `TRANSLATABLE_ENCRYPTED`, `TRANSLATABLE_PRIMARY_KEY`.
-- A field that uses the `translatable-text` interface always has the flag. Migration `0086_fields_translatable` sets it on existing fields and does not change data.
+- A field that uses the `translatable-text` interface always has the flag. Migration `0090_fields_translatable` sets it on existing fields and does not change data.
 - `POST /api/v1/collections/:name/translatable/preview` takes `{ enable, disable }` (field names) and returns the number of items rewritten for each field, writing nothing. `POST /api/v1/collections/:name/translatable` applies the change. The preview needs `schema:read` and the change needs `schema:update`.
 - Turning the flag on wraps every existing value as `{ [defaultLanguage]: value }`. Turning it off keeps the default-language value and drops the other languages; the preview reports the number of items that hold other languages in `losingTranslations`. Soft-deleted items are converted too. Saved revisions keep the shape they were saved with.
 - Turning the flag off on a `translatable-text` field changes the field to the `input` interface and the `string` type.

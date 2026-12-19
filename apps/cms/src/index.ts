@@ -97,6 +97,7 @@ import { pushRouter } from './routes/push';
 import { realtimeRouter } from './routes/realtime';
 import { coeditRouter } from './routes/coedit';
 import { relationsRouter } from './routes/relations';
+import { gitopsAutoExport } from './modules/git-integration/auto-export';
 import { releasesRouter } from './routes/releases';
 import { rolesRouter } from './routes/roles';
 import { healthRouter } from './routes/health';
@@ -432,6 +433,10 @@ api.route('/personalisation', personalisationRouter);
 api.route('/integrations/commerce', commerceRouter);
 // A/B experiments + Insights report (#763), site admin.
 api.route('/experiments', experimentsRouter);
+// Opt-in GitOps write-back after a schema change (#349): no-op unless an
+// integration sets sync_config.autoExport and git-sync holds git:pr ≥ L1.
+api.use('/collections/*', gitopsAutoExport());
+api.use('/relations/*', gitopsAutoExport());
 api.route('/collections', collectionsRouter);
 api.route('/relations', relationsRouter);
 api.route('/pages', pagesRouter);

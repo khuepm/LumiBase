@@ -1,11 +1,11 @@
 ---
-version: 101
-lastUpdated: 2026-12-19T07:53:04.031Z
+version: 100
+lastUpdated: 2026-12-19T10:34:14.988Z
 sourceLang: en
-contentHash: 7bccf493531103ba
-codeVerified: 2026-12-19T07:53:04.031Z
-codeVerifiedHash: 7bccf493531103ba
-codeVerifiedClaims: 946
+contentHash: 1860136df91ba518
+codeVerified: 2026-12-19T10:34:14.988Z
+codeVerifiedHash: 1860136df91ba518
+codeVerifiedClaims: 956
 ---
 
 # Hono API Specification — LumiBase
@@ -106,7 +106,7 @@ Error response:
 | `limit` | `limit=25` | Items per page (max 200) |
 | `aggregate[count]` | `aggregate[count]=*` | Aggregate functions |
 | `groupBy` | `groupBy=status` | Group aggregation results |
-| `deep` | `deep[author][fields]=name,avatar` | Nested relation query params |
+| `deep` | `deep[author][fields]=name,avatar` | Nested relation query params; to-many relations also take `deep[tags][limit]` |
 
 > Full-text search is a **separate endpoint**, `GET /api/v1/search` (MeiliSearch),
 > not a list-endpoint parameter. It supports single-collection and
@@ -140,6 +140,18 @@ restricted to `[A-Za-z0-9_]` and bound as parameters (injection-safe); depth is
 capped at 8. The `_json_contains` / `_has_*` operators run against the JSONB and
 use the existing GIN index. Top-level keys and structural fields behave exactly
 as before.
+
+**Sorting and filtering through a relation.** When the first segment of a
+dotted key is a many-to-one relation of the collection, the key names a field
+of the related item instead of a JSON path: `sort=author.name`,
+`filter[author.name][_starts_with]=Ad`. One level only; to-many relations do
+not sort or filter. The user needs read access to the related collection and
+to that field, otherwise the request is refused with `403 FIELD_FORBIDDEN`
+before any query runs — the same answer as for a hidden field of the
+collection. Only related rows the user may read, in the requested
+`publicationState`, take part; an item whose related row is outside that
+scope sorts as if the field were empty and does not match. See
+[Editorial UX](../features/editorial-ux.md#sorting-and-filtering-through-a-relation).
 
 **Typed comparisons (Cast_Rule).** Item values are stored as JSONB, so a naive
 comparison is textual (`'10' > '9'` is false). `_eq`, `_neq`, `_in`, `_nin`,
@@ -283,6 +295,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/api/v1/me/automated-decisions` | bearer | Agent-authored revisions on the user's content (GDPR Art. 22) |
 | `GET` | `/api/v1/retention` | admin | Report configured retention horizons |
 | `POST` | `/api/v1/retention/run` | admin | Prune `activity` + handled `notifications` past horizons |
+| `GET` | `/api/v1/activity?limit=&offset=&sort=` | site-admin | Activity log, newest first. `sort`: `created_at`, `user_id`, `action`, `collection` or `ip`, `-` prefix for DESC; ties by newest entry, then id |
 
 Cookie-sourced `/auth/refresh` + `/auth/logout` require the
 `X-LumiBase-Refresh` header (CSRF brake). Refresh tokens are delivered both
@@ -1281,8 +1294,8 @@ environment answers `X-Robots-Tag: noindex, nofollow`.
 |--------|------|-------------|
 | `GET` | `/api/v1/permissions/me` | Effective permission matrix for current user |
 | `POST` | `/api/v1/permissions/check` | Debug: evaluate a policy rule |
-| `GET/POST/PATCH/DELETE` | `/api/v1/roles` | Role CRUD |
-| `GET/POST/PATCH/DELETE` | `/api/v1/policies` | Policy CRUD |
+| `GET/POST/PATCH/DELETE` | `/api/v1/roles` | Role CRUD. `parentId` makes the role inherit its ancestors' permission rows ([ADR-357](../architecture/decisions/adr-357-role-inheritance.md)); a parent that is the role itself, is not in the site, closes a cycle, exceeds 8 levels or is set on the public role answers `400` with `ROLE_PARENT_SELF` / `ROLE_PARENT_NOT_FOUND` / `ROLE_PARENT_CYCLE` / `ROLE_PARENT_TOO_DEEP` / `ROLE_PARENT_PUBLIC`. `GET /api/v1/roles/:id` adds `inherited` and `inheritance.status` |
+| `GET/POST/PATCH/DELETE` | `/api/v1/policies` | Policy CRUD. A policy with `managedRoleId` carries a role's Admin access / App access flags and is kept by the database: editing or deleting it, adding permission rows or users, attaching it to another role or an API key, or detaching it from its role answers `409 ROLE_FLAG_POLICY_MANAGED` |
 | `GET/POST/DELETE` | `/api/v1/policies/:id/permissions` | Permission rules in a policy |
 | `POST` | `/api/v1/policies/:id/attach` | Attach policy to a role, user, or team |
 
@@ -2282,7 +2295,11 @@ admin and `ENCRYPTION_KEY` (tokens are stored encrypted, never returned).
 | `GET` | `/api/v1/integrations/git/:id/pull-requests/:number/ci` | CI runs for the integration |
 | `POST` | `/api/v1/integrations/git/:id/pull-requests/:number/validate` | Validate config + post `lumibase/content-validation` commit status |
 | `GET` | `/api/v1/integrations/git/:id/ci-runs/:runId/logs` | Fetch + cache CI log (blob storage) |
-| `POST` | `/api/v1/integrations/git/:id/gitops/sync` | Reconcile `lumibase/intents.json` into content intents (+ drift scan/reconcile) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/sync` | Reconcile `lumibase/intents.json` into content intents (+ drift scan/reconcile); `lumibase/schema.json` becomes a pending schema approval (`data.schema`) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/schema/plan` | Dry run: diff + risk of `lumibase/schema.json` against the site (no writes) |
+| `GET` | `/api/v1/integrations/git/:id/gitops/approvals` | Pending GitOps schema approvals (`?status=all` for history) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/approvals/:approvalId/decide` | Approve/reject a schema apply; `{ decision, reason?, confirmDestructive? }` — signed-in person only |
+| `POST` | `/api/v1/integrations/git/:id/gitops/export` | Write back schema + intents + roles/policies as a PR on `lumibase/sync-<timestamp>`; `{ base?, draft? }` → `opened` / `updated` / `no_changes` |
 | `GET` | `/api/v1/integrations/git/:id/provenance` | Provenance `?collection=&itemId=` — which commit/PR changed an item |
 
 Public (no session; signature-verified or single-use state):
@@ -2541,7 +2558,8 @@ Mounted on the authenticated `api` app BEFORE the ClickHouse CDC control-plane r
 
 | Method | Path | Guard | Description |
 |---|---|---|---|
-| GET | `/cdc/events` | capability `cdc:subscribe` (admin implies) | Keyset-paginated change events. Query: `cursor`, `collections` (CSV), `operations` (CSV), `limit` (≤500), `wait` (long-poll seconds ≤25 — holds an empty first read until an event arrives). Returns `{ data, meta: { nextCursor, hasMore } }`. Envelope `type` is `<resource>.<operation>` (`items.*` content, `collections.*`/`fields.*` schema). 400 malformed cursor; 410 `CURSOR_EXPIRED` + `earliestCursor` past retention. |
+| GET | `/cdc/events` | capability `cdc:subscribe` (admin implies) | Keyset-paginated change events. Query: `cursor`, `collections` (CSV), `operations` (CSV), `limit` (≤500), `wait` (long-poll seconds ≤25 — holds an empty first read until an event arrives). Returns `{ data, meta: { nextCursor, hasMore } }`. Envelope `type` is `<resource>.<operation>` (`items.*` content, `collections.*`/`fields.*` schema, `settings.*` site settings with secrets redacted). 400 malformed cursor; 410 `CURSOR_EXPIRED` + `earliestCursor` past retention. |
+| GET | `/cdc/stream` | capability `cdc:subscribe` (admin implies) | The same feed over Server-Sent Events. Query: `cursor` (or header `Last-Event-ID`), `from` (`earliest`\|`now`), `collections` (CSV), `operations` (CSV), `payload` (`snapshot`\|`reference`), `heartbeat` (seconds, 5–60). Events: `change` (data = envelope, SSE `id` = its cursor), `end` after five minutes (reconnect), `error`. At-least-once; resume with the last id. 400 malformed cursor; 410 `CURSOR_EXPIRED` + `earliestCursor` before the stream opens. |
 | GET/POST | `/cdc/subscriptions` | site admin | List (with per-subscription lag) / create (max 50 per site → 403; duplicate name → 409; `kind=webhook` requires a webhook **with a secret** → 400). |
 | GET/PATCH/DELETE | `/cdc/subscriptions/:id` | site admin | Detail / update filters + pause/resume (invalid transition → 409) / delete (audited). |
 | POST | `/cdc/subscriptions/:id/ack` | capability `cdc:subscribe` | Commit a pull checkpoint. Forward-only — rewind → 409 `ACK_REGRESSION`. |

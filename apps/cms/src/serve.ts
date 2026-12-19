@@ -7,7 +7,7 @@ import type { Server as HttpServer } from 'node:http';
 // package root, because doing so put them in the Cloudflare Worker bundle and
 // broke Worker startup — see the note atop `packages/runtime/src/index.ts`.
 import { createRuntime, leaderLockedCallback } from '@lumibase/runtime/node';
-import { getSharedRealtimeHub } from '@lumibase/runtime/docker';
+import { createRealtimeTransportFromEnv, getSharedRealtimeHub } from '@lumibase/runtime/docker';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import type { Sql } from 'postgres';
 import { schema, type Database } from '@lumibase/database';
@@ -150,6 +150,18 @@ async function main() {
   } else {
     console.log(`[lumibase-cms] HTTP API disabled (role=${role})`);
     workerHealthServer = startWorkerHealthServer(workerHealthPort);
+  }
+
+  // ── Realtime cross-replica transport (#354) ────────────────────────────────
+  // Every role attaches it: a worker-role process publishes realtime events
+  // (flows, digests) that must reach the WS sessions held by web replicas.
+  // Redis pub/sub when REDIS_URL is set, else Postgres LISTEN/NOTIFY on the
+  // database; LUMIBASE_REALTIME_TRANSPORT=memory keeps the hub in-process (the
+  // single-replica behaviour).
+  const realtimeTransport = createRealtimeTransportFromEnv(process.env as Record<string, string | undefined>);
+  if (realtimeTransport) {
+    getSharedRealtimeHub().attachTransport(realtimeTransport);
+    console.log(`[lumibase-cms] Realtime fan-out across replicas via ${realtimeTransport.status().transport}`);
   }
 
   // ── Realtime WebSocket server (realtime-audience-channels) ──────────────────
@@ -309,6 +321,12 @@ async function main() {
             ),
           )
           .catch((err) => console.error('[orphan-sweep] failed', formatSafeError(err)));
+        // Expired, closed-PR and orphaned PR preview sites (#352).
+        void import('./modules/git-integration/preview')
+          .then(({ runScheduledPreviewSweep }) =>
+            perDatabase('preview-sweep', (pass) => runScheduledPreviewSweep({ db: pass.db, scope: pass.scope })),
+          )
+          .catch((err) => console.error('[preview-sweep] failed', formatSafeError(err)));
         // Weekly "what went live" digest to site admins (#989).
         void import('./modules/content-integrity/digest')
           .then(({ runWeeklyContentDigest }) =>
@@ -813,7 +831,7 @@ async function main() {
         await perDatabase('coedit-retention', (pass) => sweepCoEditRetention({ db: pass.db, scope: pass.scope }))
           .then((summaries) => {
             for (const summary of summaries) {
-              if (summary.expired > 0 || summary.reseeded > 0) console.log('[coedit-retention] pass', JSON.stringify(summary));
+              if (summary.expired > 0 || summary.reseeded > 0 || summary.purged > 0) console.log('[coedit-retention] pass', JSON.stringify(summary));
             }
           })
           .catch((err) => {
@@ -1193,6 +1211,11 @@ async function main() {
         await observability.shutdown();
       } catch (err) {
         console.error('[lumibase-cms] Error shutting down observability:', formatSafeError(err));
+      }
+      try {
+        await getSharedRealtimeHub().detachTransport();
+      } catch (err) {
+        console.error('[lumibase-cms] Error closing realtime transport:', formatSafeError(err));
       }
       try {
         await runtime.database.close();

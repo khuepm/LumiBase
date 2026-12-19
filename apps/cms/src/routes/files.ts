@@ -1,4 +1,5 @@
 import { patchSchema } from '../utils/patch-schema';
+import { emitSettingSaved } from '../modules/cdc/change-feed/settings-events';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv, Bindings } from '../env';
@@ -15,7 +16,7 @@ import {
   invalidateDeliverTag,
   invalidateItemsTag,
 } from '../services/content-invalidation';
-import { damSettingsUpdateSchema, saveDamSettings, type DamSettings } from '../services/files/dam-settings';
+import { DAM_SETTINGS_KEY, damSettingsUpdateSchema, saveDamSettings, type DamSettings } from '../services/files/dam-settings';
 import { canActOnFile, canPlaceInFolder, type FilesAccess, type FilesAction } from '../services/files/file-access';
 import {
   CaptionService,
@@ -595,6 +596,7 @@ filesRouter.put('/settings', requireSiteAdmin(), async (c) => {
     const ctx = await filesContext(c);
     const next: DamSettings = { ...ctx.settings, ...patch } as DamSettings;
     const saved = await saveDamSettings(c.get('db'), ctx.siteId, next);
+    emitSettingSaved(c, DAM_SETTINGS_KEY, ctx.siteId);
     return c.json({ data: saved });
   } catch (err) {
     return handleError(c, err);

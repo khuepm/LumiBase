@@ -26,7 +26,7 @@ vi.mock('../services/scheduler-worker', () => ({
   sweepRetention: vi.fn(async () => 0),
 }));
 vi.mock('../services/revision-retention', () => ({ sweepRevisionRetention: vi.fn(async () => 0) }));
-vi.mock('../services/coedit-retention', () => ({ sweepCoEditRetention: vi.fn(async () => ({ expired: 0, reseeded: 0 })) }));
+vi.mock('../services/coedit-retention', () => ({ sweepCoEditRetention: vi.fn(async () => ({ expired: 0, reseeded: 0, purged: 0 })) }));
 vi.mock('../modules/account-filter/sweep', () => ({ sweepAccountFilters: vi.fn(async () => ({ rebuilt: 0, synced: 0, failed: 0 })) }));
 vi.mock('../services/goal-dispatch-service', () => ({
   runGoalDispatchTick: vi.fn(async () => ({ sites: 0, dispatched: 0, completed: 0, skipped: 0, blocked: 0 })),

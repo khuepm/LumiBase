@@ -23,7 +23,7 @@ import { formatSafeError } from '@lumibase/contracts/utils';
 import type { AppEnv } from '../env';
 import { getLocationHint, resolveRoomName } from '../realtime/shard-config';
 import { resolveAudienceGrant } from '../realtime/audience-grant';
-import { readableCollections } from '../realtime/studio-grant';
+import { readableCollections, registerStudioGroup } from '../realtime/studio-grant';
 import { permissionServiceForRequest } from '../services/item-service-factory';
 import { REALTIME_TICKET_TYPE, isRealtimeTicket } from '../realtime/ticket';
 
@@ -54,8 +54,33 @@ realtimeRouter.post('/ticket', async (c) => {
   // bundle cannot be resolved, the ticket carries an empty allowlist and every
   // subscribe is denied — never a wide-open ticket on error.
   let collections: string[] = [];
+  // Permission group for per-subscriber masking on fan-out (#353). The group
+  // is registered BEFORE the ticket is signed; if that fails the ticket simply
+  // carries no group, and the hub delivers no item event to the session.
+  let group: string | undefined;
+  let permVersion: number | undefined;
   try {
-    collections = readableCollections(await permissionServiceForRequest(c).bundle());
+    const permissions = permissionServiceForRequest(c);
+    const bundle = await permissions.bundle();
+    collections = readableCollections(bundle);
+    try {
+      const grant = await registerStudioGroup({
+        db: c.get('db'),
+        cache: c.get('runtime').cache,
+        siteId: c.get('siteId'),
+        bundle,
+        ctx: permissions.magicContext,
+        // The version is known before the group is stored, so a ticket whose
+        // registration failed is still "current" — it is served nothing, but
+        // is not told to reconnect on every event.
+        onVersion: (v) => {
+          permVersion = v;
+        },
+      });
+      group = grant.group;
+    } catch (err) {
+      console.warn('[realtime] permission-group registration failed; ticket issued without a group', formatSafeError(err));
+    }
   } catch (err) {
     console.warn('[realtime] readable-collections resolution failed; issuing fail-closed ticket', formatSafeError(err));
   }
@@ -66,6 +91,8 @@ realtimeRouter.post('/ticket', async (c) => {
     userId: auth.userId || auth.externalId || 'anon',
     roles: auth.roles || [],
     collections,
+    ...(permVersion ? { pv: permVersion } : {}),
+    ...(group && permVersion ? { grp: group } : {}),
     siteId: c.get('siteId'),
   })
     .setProtectedHeader({ alg: 'HS256' })
@@ -204,12 +231,18 @@ realtimeRouter.get('/', async (c) => {
   // Forward the verified principal to the DO via internal query params. The DO
   // trusts these because they originate from a signed ticket, not the client.
   const url = new URL(c.req.url);
+  // Internal-only params are cleared first, so nothing the client put in the
+  // query string can stand in for a value the ticket did not carry.
+  for (const key of ['userId', 'subjectId', 'collections', 'channels', 'grp', 'pv']) url.searchParams.delete(key);
   url.searchParams.set('plane', plane);
   url.searchParams.set('siteId', siteId);
   if (plane === 'studio') {
     url.searchParams.set('userId', String(payload.userId ?? 'anon'));
     const collections = Array.isArray(payload.collections) ? (payload.collections as string[]) : [];
     url.searchParams.set('collections', collections.join(','));
+    // Permission group + version (#353), from the SIGNED ticket only.
+    if (typeof payload.pv === 'number') url.searchParams.set('pv', String(payload.pv));
+    if (typeof payload.grp === 'string' && payload.grp) url.searchParams.set('grp', payload.grp);
   } else {
     url.searchParams.set('subjectId', String(payload.subjectId ?? ''));
     const channels = Array.isArray(payload.channels) ? (payload.channels as string[]) : [];

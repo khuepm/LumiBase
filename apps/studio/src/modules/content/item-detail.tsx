@@ -66,7 +66,7 @@ import { lastListSearch } from './list-url-state';
 import { DuplicateItemButton, PublicationInfo } from './item-publication';
 import { useFocusFieldFromHash } from './focus-field';
 import { mergeDrafts, type MergeResult } from './stale-merge';
-import { CoEditBoundary, useCoEditController } from './coedit';
+import { CoEditBoundary, useCoEdit, useCoEditController } from './coedit';
 import { MergeNote, StaleDraftBanner } from './stale-draft';
 import { useRealtimeSubscription } from '@/hooks/use-realtime';
 import { buildFieldPresenceApi, FieldFocusBadge, FieldLockNotice, type FieldPresenceApi } from './field-presence';
@@ -788,7 +788,7 @@ function ItemEditor({
       </header>
 
       {/* Real-time warning when more than one person has this item open. */}
-      <CoEditingBanner coEditors={coEditors} />
+      <CoEditingBanner coEditors={coEditors} merging={coEdit.fields.size > 0} />
 
       {/* A newer version was saved elsewhere while this draft is open (#685). */}
       {newerElsewhere && !saveMutation.error ? (
@@ -1307,6 +1307,9 @@ export function FieldsTab({
   useExtensionUpdates();
   // `#field=<name>` deep links from the release validation summary (#692).
   useFocusFieldFromHash(fields.length);
+  // Fields edited through a shared document (#854): they merge, so the #685
+  // soft lock neither blocks them nor is taken for them.
+  const coEditedFields = useCoEdit()?.fields;
   if (fields.length === 0) {
     return <p className="text-sm text-muted-foreground">No editable fields.</p>;
   }
@@ -1342,7 +1345,9 @@ export function FieldsTab({
     const permitted = perms.fieldAllowed(collection, writeAction, f.name);
     // Soft lock (#685): another editor is typing here, so the field is
     // read-only for us until they leave it or we take over.
-    const lockHolder = presence?.lockedByOther(f.name) ?? null;
+    // A co-edited field is never locked: both editors type into it at once.
+    const coEdited = coEditedFields?.has(f.name) === true;
+    const lockHolder = coEdited ? null : presence?.lockedByOther(f.name) ?? null;
     const writable = permitted && !lockHolder;
     const pinned = pinnedFields.includes(f.name);
     const setCell = (next: unknown) => {
@@ -1361,8 +1366,8 @@ export function FieldsTab({
         aria-describedby={error ? errorId : undefined}
         onFocusCapture={presence ? () => presence.onFocus(f.name) : undefined}
         onBlurCapture={presence ? () => presence.onBlur(f.name) : undefined}
-        onInputCapture={presence && writable ? () => presence.onEdit(f.name) : undefined}
-        onChangeCapture={presence && writable ? () => presence.onEdit(f.name) : undefined}
+        onInputCapture={presence && writable && !coEdited ? () => presence.onEdit(f.name) : undefined}
+        onChangeCapture={presence && writable && !coEdited ? () => presence.onEdit(f.name) : undefined}
       >
         <label className="mb-1 flex items-center gap-1 text-xs font-medium text-muted-foreground">
           <span title={f.label ? f.name : undefined}>{f.label || f.name}</span>

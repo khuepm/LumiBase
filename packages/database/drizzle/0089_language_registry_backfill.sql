@@ -1,4 +1,4 @@
--- 0085_language_registry_backfill — keep the languages existing sites were shown.
+-- 0089_language_registry_backfill — keep the languages existing sites were shown.
 --
 -- Epic #1164 (ADR-1164 §3) makes the site setting `locales` the language
 -- registry and removes the hard-coded `['en', 'vi']` that Studio and five

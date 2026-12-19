@@ -134,6 +134,12 @@ DECLARE
     -- Item co-editing (#854): document state and pending updates. Requests
     -- read/write their own site only; nothing reads them across sites.
     'lumibase_coedit_documents', 'lumibase_coedit_updates',
+    -- Realtime permission groups (#353): written when a studio ticket is
+    -- issued, read by the item write path of the same site.
+    'lumibase_realtime_permission_groups',
+    -- Realtime relay (#354): large messages of the Postgres LISTEN/NOTIFY
+    -- transport. Each statement runs in a transaction with app.site_id set.
+    'lumibase_realtime_relay',
     -- Presigned upload claims (#993). Presign and register run on the request
     -- connection; the signed PUT (no tenant middleware) and the orphan sweep use
     -- the system connection, scoped by site_id.

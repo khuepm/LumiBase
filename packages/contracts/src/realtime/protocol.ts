@@ -137,6 +137,12 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('doc.reset'), doc: z.string(), generation: z.number().int() }),
   z.object({ type: z.literal('doc.awareness'), doc: z.string(), update: z.string() }),
   z.object({ type: z.literal('doc.error'), doc: z.string(), code: z.string(), message: z.string() }),
+  /**
+   * Gap hint (#354, Docker multi-replica): the server's cross-replica link was
+   * down, so events published elsewhere in the meantime were not delivered.
+   * Clients should refetch what they display (and re-request presence).
+   */
+  z.object({ type: z.literal('resync'), reason: z.literal('transport-reconnected') }),
   z.object({ type: z.literal('ping') }),
   z.object({ type: z.literal('pong') }),
 ]);
@@ -180,16 +186,38 @@ export const realtimeEventSchema = z.object({
   /** Actor that triggered the mutation. Skip-echo applies to studio only. */
   actorUserId: z.string().optional(),
   /**
+   * Per-permission-group variants of a studio collection event (#353). When
+   * set, the hub ignores `action`/`payload` above and delivers to a session
+   * only the variant its ticket's permission group maps to — a group that is
+   * absent from `groups` receives nothing. `pv` is the permission version the
+   * variants were computed under; a session holding an older one is dropped so
+   * it reconnects with a fresh ticket.
+   */
+  masked: z
+    .object({
+      pv: z.number().int(),
+      variants: z.array(z.object({ action: realtimeActionSchema, payload: z.unknown() })),
+      groups: z.record(z.string(), z.number().int().nonnegative()),
+    })
+    .optional(),
+  /**
    * A co-editing frame (#854): delivered only to sessions that joined `doc`
    * with a valid grant, never through collection subscriptions. `update` is
    * set for a stored update, `reset` for a new generation.
    */
   doc: z
     .object({
-      id: coEditDocIdSchema,
+      /** The document. Absent only with `regrant` (every document of the site). */
+      id: coEditDocIdSchema.optional(),
       generation: z.number().int(),
       update: z.string().optional(),
       reset: z.boolean().optional(),
+      /**
+       * Permissions of the site changed (#916): every doc grant issued before
+       * now may be stale. The room asks each member to renew at once and stops
+       * relaying to those who do not come back with a newer grant.
+       */
+      regrant: z.boolean().optional(),
       /** Realtime session that sent the update over HTTP (skip echo). */
       originSessionId: z.string().optional(),
     })

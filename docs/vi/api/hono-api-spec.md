@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 100
-lastUpdated: 2026-12-19T07:53:04.031Z
+version: 99
+lastUpdated: 2026-12-19T10:34:14.988Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 7bccf493531103ba
+sourceHash: 1860136df91ba518
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T07:53:04.031Z
-codeVerifiedHash: 7bccf493531103ba
-codeVerifiedClaims: 946
+codeVerified: 2026-12-19T10:34:14.988Z
+codeVerifiedHash: 1860136df91ba518
+codeVerifiedClaims: 956
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -109,7 +109,7 @@ Phản hồi lỗi:
 | `limit` | `limit=25` | Số mục mỗi trang (tối đa 200) |
 | `aggregate[count]` | `aggregate[count]=*` | Các hàm gom nhóm (aggregate) |
 | `groupBy` | `groupBy=status` | Gom nhóm kết quả aggregate |
-| `deep` | `deep[author][fields]=name,avatar` | Tham số truy vấn cho quan hệ lồng nhau |
+| `deep` | `deep[author][fields]=name,avatar` | Tham số truy vấn cho quan hệ lồng nhau; quan hệ to-many còn nhận `deep[tags][limit]` |
 
 > Tìm kiếm toàn văn (Full-text search) là một **điểm cuối riêng biệt**, `GET /api/v1/search` (MeiliSearch), không phải tham số của list-endpoint. Nó hỗ trợ truy vấn đơn collection lẫn xuyên collection (bỏ qua `collection`) và không phân biệt dấu tiếng Việt. `locale=<code>` tìm và trả về field translatable theo một ngôn ngữ; `POST /api/v1/search/reindex` (site admin) dựng lại document của một collection theo từng trang. Xem [features/search.md](../features/search.md).
 
@@ -132,6 +132,8 @@ Phản hồi lỗi:
 | `_near`, `_within_bbox` | Trường geopoint: trong bán kính `{ lat, lng, radius }` mét / trong khung `[minLng, minLat, maxLng, maxLat]` — xem [Trường geopoint](../features/geopoint.md) |
 
 **Tìm kiếm bên trong JSON.** Một key trường lọc có thể là **đường dẫn dấu chấm** vào trường JSON/JSONB lồng nhau — ví dụ `filter={"metadata.author.country":{"_eq":"VN"}}` biên dịch thành tra cứu `data #>> '{metadata,author,country}'`. Các phân đoạn đường dẫn bị giới hạn trong `[A-Za-z0-9_]` và được bind dưới dạng tham số (an toàn trước SQL injection); độ sâu tối đa là 8. Các toán tử `_json_contains` / `_has_*` chạy trên JSONB và sử dụng index GIN hiện có. Các key cấp cao nhất và các trường cấu trúc hoạt động chính xác như trước.
+
+**Sắp xếp và lọc qua quan hệ.** Khi phân đoạn đầu của key có dấu chấm là một quan hệ many-to-one của collection, key đó chỉ một field của item liên kết thay vì đường dẫn JSON: `sort=author.name`, `filter[author.name][_starts_with]=Ad`. Chỉ một cấp; quan hệ to-many không sắp xếp hay lọc được. Người dùng cần quyền đọc collection liên kết và field đó, nếu không request bị từ chối với `403 FIELD_FORBIDDEN` trước khi chạy truy vấn — cùng câu trả lời như với field bị ẩn của collection. Chỉ những dòng liên kết người dùng được đọc, trong `publicationState` được yêu cầu, mới tham gia; item có dòng liên kết nằm ngoài phạm vi đó được sắp như thể field rỗng và không khớp. Xem [Editorial UX](../features/editorial-ux.md#sorting-and-filtering-through-a-relation).
 
 **So sánh theo kiểu (Cast_Rule).** Giá trị item được lưu dạng JSONB, nên phép so sánh thô là so sánh chuỗi (`'10' > '9'` là false). Vì vậy `_eq`, `_neq`, `_in`, `_nin`, `_gt`, `_gte`, `_lt` và `_lte` ép kiểu cả hai vế theo kiểu dữ liệu:
 
@@ -259,6 +261,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/api/v1/me/automated-decisions` | bearer | Các bản sửa đổi do Agent tạo trên nội dung của người dùng (GDPR Art. 22) |
 | `GET` | `/api/v1/retention` | admin | Báo cáo khoảng thời gian lưu trữ (retention horizon) đã cấu hình |
 | `POST` | `/api/v1/retention/run` | admin | Cắt tỉa `activity` + `notifications` đã xử lý vượt quá thời gian lưu trữ |
+| `GET` | `/api/v1/activity?limit=&offset=&sort=` | site-admin | Activity log, mới nhất trước. `sort`: `created_at`, `user_id`, `action`, `collection` hoặc `ip`, tiền tố `-` cho DESC; giá trị bằng nhau xếp theo bản mới nhất, rồi id |
 
 Các endpoint `/auth/refresh` + `/auth/logout` lấy từ Cookie yêu cầu header `X-LumiBase-Refresh` (chống CSRF). Refresh token được cung cấp dưới dạng `httpOnly` cookie và trong response body; xem `docs/en/security/user-management.md` §4d để biết TTL theo từng realm và env cookie cross-domain (`REFRESH_COOKIE_SAMESITE`/`_DOMAIN`/`_SECURE`).
 
@@ -1139,8 +1142,8 @@ environment trả `X-Robots-Tag: noindex, nofollow`.
 |--------|------|-------------|
 | `GET` | `/api/v1/permissions/me` | Ma trận quyền hiệu lực của người dùng hiện tại |
 | `POST` | `/api/v1/permissions/check` | Debug: đánh giá một quy tắc policy |
-| `GET/POST/PATCH/DELETE` | `/api/v1/roles` | CRUD Role |
-| `GET/POST/PATCH/DELETE` | `/api/v1/policies` | CRUD Policy |
+| `GET/POST/PATCH/DELETE` | `/api/v1/roles` | CRUD Role. `parentId` khiến role kế thừa permission row của các tổ tiên ([ADR-357](../architecture/decisions/adr-357-role-inheritance.md)); role cha là chính nó, không thuộc site, tạo chu trình, vượt 8 cấp hoặc đặt trên role public sẽ trả `400` với `ROLE_PARENT_SELF` / `ROLE_PARENT_NOT_FOUND` / `ROLE_PARENT_CYCLE` / `ROLE_PARENT_TOO_DEEP` / `ROLE_PARENT_PUBLIC`. `GET /api/v1/roles/:id` thêm `inherited` và `inheritance.status` |
+| `GET/POST/PATCH/DELETE` | `/api/v1/policies` | CRUD Policy. Policy có `managedRoleId` mang cờ Admin access / App access của một role và do database giữ: sửa hoặc xóa nó, thêm dòng quyền hoặc user, gắn nó vào role khác hoặc API key, hay gỡ nó khỏi role của nó đều trả `409 ROLE_FLAG_POLICY_MANAGED` |
 | `GET/POST/DELETE` | `/api/v1/policies/:id/permissions` | Các quy tắc quyền trong một policy |
 | `POST` | `/api/v1/policies/:id/attach` | Gắn policy cho một role, user, hoặc team |
 
@@ -2042,7 +2045,11 @@ Kết nối theo từng site tới các kho lưu trữ mã nguồn: theo dõi pu
 | `GET` | `/api/v1/integrations/git/:id/pull-requests/:number/ci` | Các lượt chạy CI cho tích hợp |
 | `POST` | `/api/v1/integrations/git/:id/pull-requests/:number/validate` | Xác thực cấu hình + gửi trạng thái commit `lumibase/content-validation` |
 | `GET` | `/api/v1/integrations/git/:id/ci-runs/:runId/logs` | Tải + cache log CI (lưu trữ blob) |
-| `POST` | `/api/v1/integrations/git/:id/gitops/sync` | Đối soát `lumibase/intents.json` vào các ý định nội dung (+ quét/đối soát sai lệch) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/sync` | Đối soát `lumibase/intents.json` vào các ý định nội dung (+ quét/đối soát sai lệch); `lumibase/schema.json` trở thành một approval schema đang chờ (`data.schema`) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/schema/plan` | Dry run: diff + rủi ro của `lumibase/schema.json` so với site (không ghi) |
+| `GET` | `/api/v1/integrations/git/:id/gitops/approvals` | Các approval schema GitOps đang chờ (`?status=all` để xem lịch sử) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/approvals/:approvalId/decide` | Approve/reject một lần apply schema; `{ decision, reason?, confirmDestructive? }` — chỉ người đã đăng nhập |
+| `POST` | `/api/v1/integrations/git/:id/gitops/export` | Ghi ngược schema + intent + role/policy thành PR trên `lumibase/sync-<timestamp>`; `{ base?, draft? }` → `opened` / `updated` / `no_changes` |
 | `GET` | `/api/v1/integrations/git/:id/provenance` | Nguồn gốc `?collection=&itemId=` — commit/PR nào đã thay đổi một mục |
 
 Public (không có phiên làm việc; xác minh chữ ký hoặc trạng thái dùng một lần):
@@ -2287,7 +2294,8 @@ Gửi `X-Lumi-API-Version: 1` để ghim tới một phiên bản API cụ thể
 
 | Phương thức | Đường dẫn | Bảo vệ (Guard) | Mô tả |
 |---|---|---|---|
-| GET | `/cdc/events` | capability `cdc:subscribe` (admin mặc định có) | Sự kiện thay đổi được phân trang theo keyset. Query: `cursor`, `collections` (CSV), `operations` (CSV), `limit` (≤500), `wait` (giây long-poll ≤25 — giữ lượt đọc đầu tiên rỗng cho đến khi có sự kiện). Trả về `{ data, meta: { nextCursor, hasMore } }`. Phong bì `type` là `<resource>.<operation>` (`items.*` nội dung, `collections.*`/`fields.*` schema). 400 cursor sai định dạng; 410 `CURSOR_EXPIRED` + `earliestCursor` vượt quá thời gian lưu trữ. |
+| GET | `/cdc/events` | capability `cdc:subscribe` (admin mặc định có) | Sự kiện thay đổi được phân trang theo keyset. Query: `cursor`, `collections` (CSV), `operations` (CSV), `limit` (≤500), `wait` (giây long-poll ≤25 — giữ lượt đọc đầu tiên rỗng cho đến khi có sự kiện). Trả về `{ data, meta: { nextCursor, hasMore } }`. Phong bì `type` là `<resource>.<operation>` (`items.*` nội dung, `collections.*`/`fields.*` schema, `settings.*` setting của site với secret đã được che). 400 cursor sai định dạng; 410 `CURSOR_EXPIRED` + `earliestCursor` vượt quá thời gian lưu trữ. |
+| GET | `/cdc/stream` | capability `cdc:subscribe` (admin mặc định có) | Cùng feed đó qua Server-Sent Events. Query: `cursor` (hoặc header `Last-Event-ID`), `from` (`earliest`\|`now`), `collections` (CSV), `operations` (CSV), `payload` (`snapshot`\|`reference`), `heartbeat` (giây, 5–60). Sự kiện: `change` (data = phong bì, `id` SSE = cursor của nó), `end` sau năm phút (kết nối lại), `error`. At-least-once; tiếp tục bằng id cuối. 400 cursor sai định dạng; 410 `CURSOR_EXPIRED` + `earliestCursor` trước khi stream mở. |
 | GET/POST | `/cdc/subscriptions` | site admin | Liệt kê (với độ trễ từng đăng ký) / tạo (tối đa 50 mỗi site → 403; trùng tên → 409; `kind=webhook` yêu cầu một webhook **có secret** → 400). |
 | GET/PATCH/DELETE | `/cdc/subscriptions/:id` | site admin | Chi tiết / cập nhật bộ lọc + tạm dừng/tiếp tục (chuyển trạng thái không hợp lệ → 409) / xóa (có audit). |
 | POST | `/cdc/subscriptions/:id/ack` | capability `cdc:subscribe` | Commit một checkpoint pull. Chỉ tiến lên — lùi lại → 409 `ACK_REGRESSION`. |

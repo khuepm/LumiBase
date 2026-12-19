@@ -1,10 +1,10 @@
 ---
-version: 14
-lastUpdated: 2026-12-19T08:03:21.457Z
+version: 15
+lastUpdated: 2026-12-19T10:34:20.668Z
 sourceLang: vi
-contentHash: aa98d4fb81838ace
-codeVerified: 2026-12-19T08:03:21.457Z
-codeVerifiedHash: aa98d4fb81838ace
+contentHash: b2e29920b2f262de
+codeVerified: 2026-12-19T10:34:20.668Z
+codeVerifiedHash: b2e29920b2f262de
 codeVerifiedClaims: 50
 ---
 
@@ -44,7 +44,7 @@ Cột `translations` của collection và field lưu một entry cho mỗi ngôn
 Cột `translatable` của `lumibase_fields` đánh dấu field lưu một giá trị cho mỗi ngôn ngữ. `type` của field mô tả giá trị của **một** ngôn ngữ: field `string` có cờ lưu map các chuỗi, field `richtext` có cờ lưu map các tài liệu rich text.
 
 - Cờ bật được trên các kiểu `string`, `text`, `richtext`, `json` và `file`. Server từ chối cờ trên relation, số, ngày giờ, boolean, field hệ thống, field mã hoá và field phân loại `pii` hoặc `phi`. Mã lỗi: `TRANSLATABLE_TYPE_UNSUPPORTED`, `TRANSLATABLE_RELATION`, `TRANSLATABLE_ENCRYPTED`, `TRANSLATABLE_PRIMARY_KEY`.
-- Field dùng interface `translatable-text` luôn có cờ. Migration `0086_fields_translatable` đặt cờ cho các field đã có và không đổi dữ liệu.
+- Field dùng interface `translatable-text` luôn có cờ. Migration `0090_fields_translatable` đặt cờ cho các field đã có và không đổi dữ liệu.
 - `POST /api/v1/collections/:name/translatable/preview` nhận `{ enable, disable }` (tên field) và trả về số item bị ghi lại cho từng field, không ghi gì. `POST /api/v1/collections/:name/translatable` áp dụng thay đổi. Cần quyền `schema:read` để xem trước và `schema:update` để áp dụng.
 - Khi bật, mỗi giá trị hiện có được bọc thành `{ [defaultLanguage]: value }`. Khi tắt, field giữ giá trị của ngôn ngữ mặc định và bỏ các ngôn ngữ khác; bản xem trước báo số item có ngôn ngữ khác trong `losingTranslations`. Item đã xoá mềm cũng được chuyển đổi. Các revision đã lưu giữ nguyên dạng lúc lưu.
 - Tắt cờ trên field `translatable-text` đổi field thành interface `input`, kiểu `string`.

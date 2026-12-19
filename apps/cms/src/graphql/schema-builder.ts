@@ -406,11 +406,30 @@ function addRelationFields(
 }
 
 /** Builds a complete per-site GraphQL schema from the compiled collections. */
-export async function buildSiteSchema(schemaService: SchemaService): Promise<GraphQLSchema> {
+export interface BuildSiteSchemaOptions {
+  /**
+   * Leave out the Mutation and Subscription types entirely (#356, public
+   * realm). A read-only schema cannot express a write, so no validation rule
+   * or resolver check is the only thing standing between a caller and it.
+   */
+  readOnly?: boolean;
+  /**
+   * Only these collections get types and root fields. Used for the public
+   * realm, so the schema does not name collections the caller cannot read.
+   * Resolvers still check every read through `ItemService`.
+   */
+  collections?: ReadonlySet<string>;
+}
+
+export async function buildSiteSchema(
+  schemaService: SchemaService,
+  options: BuildSiteSchemaOptions = {},
+): Promise<GraphQLSchema> {
   const collectionRows = await schemaService.listCollections();
   const compiled: CompiledCollection[] = [];
   for (const row of collectionRows) {
     if (!GRAPHQL_NAME.test(row.name)) continue;
+    if (options.collections && !options.collections.has(row.name)) continue;
     const c = await schemaService.getCompiled(row.name);
     if (c) compiled.push(c);
   }
@@ -513,6 +532,8 @@ export async function buildSiteSchema(schemaService: SchemaService): Promise<Gra
         }
       },
     };
+
+    if (options.readOnly) continue;
 
     // Mutation.create_<collection>
     mutationFields[`create_${name}`] = {

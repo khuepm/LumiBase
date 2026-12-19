@@ -1,10 +1,10 @@
 ---
-version: 8
-lastUpdated: 2026-12-17T12:59:00.570Z
+version: 9
+lastUpdated: 2026-12-19T02:49:22.357Z
 sourceLang: en
-contentHash: 3c3489cbf2b42c72
-codeVerified: 2026-12-17T12:59:00.570Z
-codeVerifiedHash: 3c3489cbf2b42c72
+contentHash: a7e4708bbfc696c8
+codeVerified: 2026-12-19T02:49:22.357Z
+codeVerifiedHash: a7e4708bbfc696c8
 codeVerifiedClaims: 82
 ---
 
@@ -216,7 +216,10 @@ enforce isolation in the database so a missing `.where()` cannot leak data.
   (`LUMIBASE_GQL_DEFAULT_LIST_SIZE` when absent/variable, clamped to
   `LUMIBASE_GQL_MAX_LIST_MULTIPLIER`). Both run in every environment, validated
   before any resolver; introspection is disabled when `LUMIBASE_ENV` is
-  `production`. See [`graphql-api-spec.md`](../api/graphql-api-spec.md#abuse-guards).
+  `production`. Anonymous (public-realm) callers get a read-only schema of the
+  collections they may read, depth 8 and cost 300 (`LUMIBASE_GQL_PUBLIC_MAX_*`),
+  no introspection unless the site opened it, and no field suggestions. See
+  [`graphql-api-spec.md`](../api/graphql-api-spec.md#abuse-guards).
 - **Pagination** — list queries clamp the page size (e.g.
   `Math.min(params.limit ?? 25, 200)` in `item-service.ts`; `PANEL_MAX_LIMIT`,
   CDC feed `max(500)`), so a caller cannot request an unbounded page.

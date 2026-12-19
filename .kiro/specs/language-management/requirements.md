@@ -223,19 +223,19 @@ Mọi slice LM1–LM15 đã có PR vào nhánh `epic/1164-language-management`. 
 | Slice | PR | Setup Impact |
 |---|---|---|
 | LM1 ADR | #1272 | n/a |
-| LM2 danh mục ngôn ngữ | #1276 | 480 |
-| LM3 Studio Settings → Languages | #1295 | 481 |
-| LM4 cờ `translatable` | #1301 | 482 |
-| LM5 validation theo ngôn ngữ | #1305 | 483 |
-| LM6 đọc theo `locale` | #1306 | 484 |
-| LM7 search theo ngôn ngữ | #1307 | 485 |
-| LM8 bộ chọn ngôn ngữ và ma trận | #1308 | 486 |
-| LM9 metadata theo ngôn ngữ | #1309 | 487 |
-| LM10 translation strings | #1310 | 488 |
-| LM11 dịch máy | #1311 | 489 |
-| LM12 quyền ghi và trạng thái | #1312 | 490 |
-| LM13 ngôn ngữ của preview | #1313 | 491 |
-| LM14 ngôn ngữ giao diện Studio | #1314 | 492 |
+| LM2 danh mục ngôn ngữ | #1276 | 502 |
+| LM3 Studio Settings → Languages | #1295 | 503 |
+| LM4 cờ `translatable` | #1301 | 504 |
+| LM5 validation theo ngôn ngữ | #1305 | 505 |
+| LM6 đọc theo `locale` | #1306 | 506 |
+| LM7 search theo ngôn ngữ | #1307 | 507 |
+| LM8 bộ chọn ngôn ngữ và ma trận | #1308 | 508 |
+| LM9 metadata theo ngôn ngữ | #1309 | 509 |
+| LM10 translation strings | #1310 | 510 |
+| LM11 dịch máy | #1311 | 511 |
+| LM12 quyền ghi và trạng thái | #1312 | 512 |
+| LM13 ngôn ngữ của preview | #1313 | 513 |
+| LM14 ngôn ngữ giao diện Studio | #1314 | 514 |
 | LM15 docs | PR của slice này | n/a (chỉ docs) |
 
 Hoãn có lý do (ghi ở issue #1164):
@@ -246,4 +246,4 @@ Hoãn có lý do (ghi ở issue #1164):
 - Trạng thái bản dịch cho giá trị nằm trong blocks.
 - Chuyển các màn hình Studio còn viết chuỗi tiếng Anh trong component vào namespace (backlog B112/B26).
 
-Số migration (0085–0087) và ID Setup Impact (480–492) là số trống trên nhánh epic và có thể được đánh số lại khi merge `main`.
+Khi merge `main` (2026-12-19) các migration được đánh số lại thành 0089–0091 và các ID Setup Impact thành 502–514.

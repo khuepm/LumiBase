@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Database, Plus, Sparkles, LayoutTemplate } from 'lucide-react';
 import { getApiClient } from '@/lib/api';
+import { SortableTh, useClientSort } from '@/components/data-table/sortable-header';
 
 /**
  * Settings → Data Model: list all collections in the active site.
@@ -16,6 +17,11 @@ export function CollectionsListPage() {
       return res.data;
     },
   });
+  const table = useClientSort(
+    data,
+    (c, field) => (field === 'singleton' ? c.singleton : field === 'updated' ? c.updatedAt : c.name),
+    { field: 'name', dir: 'asc' },
+  );
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -69,13 +75,13 @@ export function CollectionsListPage() {
           <table className="w-full text-sm">
             <thead className="bg-muted/40 text-start text-xs uppercase text-muted-foreground">
               <tr>
-                <th className="px-4 py-2 font-medium">Name</th>
-                <th className="px-4 py-2 font-medium">Singleton</th>
-                <th className="px-4 py-2 font-medium">Updated</th>
+                <SortableTh field="name" sort={table.sort} onSort={table.onSort} className="px-4 py-2 font-medium">Name</SortableTh>
+                <SortableTh field="singleton" sort={table.sort} onSort={table.onSort} className="px-4 py-2 font-medium">Singleton</SortableTh>
+                <SortableTh field="updated" sort={table.sort} onSort={table.onSort} className="px-4 py-2 font-medium">Updated</SortableTh>
               </tr>
             </thead>
             <tbody>
-              {data.map((c) => (
+              {table.rows.map((c) => (
                 <tr key={c.id} className="border-t hover:bg-muted/20">
                   <td className="px-4 py-3">
                     <Link

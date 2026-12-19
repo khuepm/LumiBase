@@ -12,6 +12,7 @@ import { KeyRound, Plus, RefreshCcw, ShieldAlert, Trash2, X } from 'lucide-react
 import { useMemo, useState } from 'react';
 import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { SortableTh, useClientSort } from '@/components/data-table/sortable-header';
 
 const ACTIONS: PermissionAction[] = ['create', 'read', 'update', 'delete', 'share'];
 
@@ -38,6 +39,12 @@ export function ApiKeysPage() {
   });
 
   const keys = apiKeysQuery.data ?? [];
+  const table = useClientSort(
+    apiKeysQuery.data,
+    (key, field) =>
+      field === 'prefix' ? key.prefix : field === 'status' ? keyStatus(key) : field === 'lastUsed' ? key.lastUsedAt : key.name,
+    { field: 'name', dir: 'asc' },
+  );
   const selectedKey = keys.find((key) => key.id === selectedId) ?? keys[0] ?? null;
   const roleNames = new Map((rolesQuery.data ?? []).map((role) => [role.id, role.name]));
   const policyNames = new Map((policiesQuery.data ?? []).map((policy) => [policy.id, policy.name]));
@@ -229,15 +236,15 @@ export function ApiKeysPage() {
             <table className="w-full text-sm">
               <thead className="bg-muted/40 text-start text-xs uppercase text-muted-foreground">
                 <tr>
-                  <th className="px-4 py-2 font-medium">Name</th>
-                  <th className="px-4 py-2 font-medium">Prefix</th>
-                  <th className="px-4 py-2 font-medium">Status</th>
-                  <th className="px-4 py-2 font-medium">Last used</th>
+                  <SortableTh field="name" sort={table.sort} onSort={table.onSort} className="px-4 py-2 font-medium">Name</SortableTh>
+                  <SortableTh field="prefix" sort={table.sort} onSort={table.onSort} className="px-4 py-2 font-medium">Prefix</SortableTh>
+                  <SortableTh field="status" sort={table.sort} onSort={table.onSort} className="px-4 py-2 font-medium">Status</SortableTh>
+                  <SortableTh field="lastUsed" sort={table.sort} onSort={table.onSort} className="px-4 py-2 font-medium">Last used</SortableTh>
                   <th className="w-24" />
                 </tr>
               </thead>
               <tbody>
-                {keys.map((key) => (
+                {table.rows.map((key) => (
                   <tr
                     key={key.id}
                     className={cn('border-t hover:bg-muted/20', selectedKey?.id === key.id && 'bg-muted/30')}
@@ -419,10 +426,13 @@ export function ApiKeysPage() {
   );
 }
 
-function StatusBadge({ apiKey }: { apiKey: ApiKeyResource }) {
+function keyStatus(apiKey: ApiKeyResource): 'active' | 'expired' | 'revoked' {
   const expired = apiKey.expiresAt ? new Date(apiKey.expiresAt).getTime() < Date.now() : false;
-  const revoked = !!apiKey.revokedAt;
-  const label = revoked ? 'revoked' : expired ? 'expired' : 'active';
+  return apiKey.revokedAt ? 'revoked' : expired ? 'expired' : 'active';
+}
+
+function StatusBadge({ apiKey }: { apiKey: ApiKeyResource }) {
+  const label = keyStatus(apiKey);
   return (
     <span
       className={cn(

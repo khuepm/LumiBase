@@ -67,5 +67,86 @@
       "applied": "Applied to {{field}}. Save the draft to keep it.",
       "earlier": "Earlier feedback was already recorded ({{verdict}}), so nothing was changed."
     }
+  },
+  "dataTable": {
+    "columns": {
+      "button": "Columns",
+      "title": "Columns",
+      "shown": "Shown",
+      "add": "Add a column",
+      "moveUp": "Move {{label}} up",
+      "moveDown": "Move {{label}} down",
+      "hide": "Hide {{label}}",
+      "show": "Show {{label}}",
+      "drag": "Drag to reorder {{label}}",
+      "pinned": "Always shown: it links to the item.",
+      "reset": "Reset to default columns",
+      "allShown": "Every field you can read is already shown.",
+      "noFields": "This collection has no fields you can read yet.",
+      "addFields": "Add fields in Data model",
+      "askAdmin": "Ask an administrator to add fields or grant you read access.",
+      "system": {
+        "id": "id",
+        "status": "status",
+        "publication": "publication",
+        "created_at": "created",
+        "updated_at": "updated"
+      },
+      "groupSystem": "System",
+      "groupFields": "Fields",
+      "groupRelation": "Related"
+    },
+    "manualOrder": {
+      "header": "Order",
+      "sortHint": "Sort by the order column to drag rows.",
+      "handle": "Move item {{label}}",
+      "instructions": "To move a row, press Space, use the arrow keys, then press Space again. Alt+Arrow moves it one row.",
+      "moving": "Saving the new order…",
+      "error": "Could not move the item ({{message}}). The previous order is restored.",
+      "noPermission": "You need update permission to change the order.",
+      "setting": "Manual order",
+      "settingHelp": "Editors can drag items into an order of their own. Lists and the delivery API then use that order unless another sort is chosen.",
+      "settingFailed": "Saving failed."
+    },
+    "filters": {
+      "button": "Filters",
+      "field": "Field",
+      "operator": "Operator",
+      "value": "Value",
+      "choose": "Choose…",
+      "true": "Yes",
+      "false": "No",
+      "listPlaceholder": "values, separated by commas",
+      "remove": "Remove filter",
+      "add": "Add filter",
+      "noFields": "No field of this collection can be filtered by you.",
+      "ops": {
+        "_eq": "equals",
+        "_neq": "not equals",
+        "_contains": "contains",
+        "_starts_with": "starts with",
+        "_ends_with": "ends with",
+        "_in": "is one of",
+        "_nin": "is none of",
+        "_gt": ">",
+        "_gte": "≥",
+        "_lt": "<",
+        "_lte": "≤",
+        "_null": "is empty",
+        "_nnull": "is not empty",
+        "date_eq": "on",
+        "date_gt": "after",
+        "date_gte": "on or after",
+        "date_lt": "before",
+        "date_lte": "on or before",
+        "date_null": "is empty",
+        "date_nnull": "is not empty"
+      },
+      "search": "Search",
+      "searchPlaceholder": "Search {{collection}}…",
+      "clearSearch": "Clear search",
+      "searchHint": "Looks in the text fields you can read and the id. Combined with the filters below.",
+      "noSearchFields": "Searches the id only: this collection has no text field you can read."
+    }
   }
 }

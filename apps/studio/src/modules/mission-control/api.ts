@@ -259,6 +259,21 @@ export interface ContentOsFlagsSnapshot {
 export type SiteSkillStatus = 'draft' | 'active' | 'archived';
 export type SiteSkillRiskClass = 'low' | 'medium' | 'high';
 export type SiteSkillSurface = 'copilot' | 'generation' | 'mcp';
+/** Who an MCP prompt is offered to: control-plane admins, or callers holding its capabilities. */
+export type SiteSkillAudience = 'admin' | 'capability';
+/** One argument of an MCP prompt template; `{{name}}` in the body. */
+export interface SiteSkillArgument {
+  name: string;
+  description: string;
+  required: boolean;
+}
+/** One row of `POST /site-skills/starters`. */
+export interface SiteSkillStarterResult {
+  slug: string;
+  action: 'created' | 'unchanged';
+  version?: number;
+  status?: SiteSkillStatus;
+}
 
 /** Mirrors the skill row of apps/cms/src/services/site-skill-service.ts. */
 export interface SiteSkill {
@@ -274,6 +289,8 @@ export interface SiteSkill {
   tools: string[];
   collections: string[];
   requiredCapabilities: string[];
+  arguments: SiteSkillArgument[];
+  audience: SiteSkillAudience;
   body: string;
   version: number;
   hash: string;
@@ -295,6 +312,8 @@ export interface SiteSkillContent {
   tools: string[];
   collections: string[];
   requiredCapabilities: string[];
+  arguments: SiteSkillArgument[];
+  audience: SiteSkillAudience;
   body: string;
 }
 
@@ -489,6 +508,9 @@ export const missionControlApi = {
       body: JSON.stringify({ ...patch, source: 'studio' }),
     }),
   /** Refused (409) for a skill that has ever been active — archive it instead. */
+  /** Adds the starter MCP prompts the site does not have yet, as drafts (#345). */
+  installStarterSkills: () =>
+    agentFetch<SiteSkillStarterResult[]>(`${SKILLS}/starters`, { method: 'POST' }),
   deleteSkill: (id: string) =>
     agentFetch(`${SKILLS}/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** `version` is the version on screen; the server refuses (409) if it moved on. */

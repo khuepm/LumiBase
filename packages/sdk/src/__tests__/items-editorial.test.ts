@@ -43,6 +43,17 @@ describe("items editorial options", () => {
     expect(calls[0]!.url.searchParams.get("saveRevision")).toBe("false");
   });
 
+  it("sends deep relation options on list (#1256)", async () => {
+    const { client, calls } = setup();
+    await client.items("posts").list({ deep: { author: { fields: ["id", "name"] }, tags: { fields: ["label"], limit: 26 }, owner: {} } });
+    const q = calls[0]!.url.searchParams;
+    expect(q.get("deep[author][fields]")).toBe("id,name");
+    expect(q.get("deep[tags][fields]")).toBe("label");
+    expect(q.get("deep[tags][limit]")).toBe("26");
+    expect(q.get("deep[owner][fields]")).toBe("*");
+    expect(q.get("fields")).toBeNull();
+  });
+
   it("posts reorder targets to /reorder", async () => {
     const { client, calls } = setup();
     await client.items("posts").reorder("p1", { before: "p0" });

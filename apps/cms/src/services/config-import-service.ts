@@ -90,13 +90,21 @@ export interface ConfigApplyResult {
 export class ConfigImportService {
   constructor(private readonly deps: ConfigImportServiceDeps) {}
 
-  /** Validate + diff without writing. */
-  async dryRun(input: unknown, mode: ApplyMode = 'merge'): Promise<ConfigDryRunResult> {
+  /**
+   * Validate + diff without writing.
+   *
+   * `scope: 'schema'` restricts both sides of the diff to collections, fields
+   * and relations: webhooks and settings in the manifest are ignored, and the
+   * site's current webhooks and settings are neither compared nor deleted. The
+   * GitOps schema apply (#348) uses it so a repo file can never touch
+   * webhook URLs or settings through the schema gate.
+   */
+  async dryRun(input: unknown, mode: ApplyMode = 'merge', opts: ImportScopeOptions = {}): Promise<ConfigDryRunResult> {
     const parsed = parseConfigManifest(input);
     if (!parsed.ok) {
       return { dryRun: true, valid: false, errors: parsed.errors, diff: null };
     }
-    const { manifest, warnings } = this.importable(parsed.manifest);
+    const { manifest, warnings } = this.importable(restrictToScope(parsed.manifest, opts.scope));
     if (manifest.version !== CONFIG_MANIFEST_VERSION) {
       return {
         dryRun: true,
@@ -115,7 +123,7 @@ export class ConfigImportService {
       return { dryRun: true, valid: false, errors: integrity, diff: null };
     }
 
-    const current = serializeConfig(currentState);
+    const current = serializeConfig(currentState, opts.scope === 'schema' ? { scope: 'schema' } : {});
     const diff = buildConfigDiff(manifest, current, mode);
     return { dryRun: true, valid: true, errors: [], diff, ...(warnings.length ? { warnings } : {}) };
   }
@@ -124,9 +132,9 @@ export class ConfigImportService {
   async apply(
     input: unknown,
     mode: ApplyMode = 'merge',
-    opts: { allowDestructive?: boolean } = {},
+    opts: { allowDestructive?: boolean } & ImportScopeOptions = {},
   ): Promise<ConfigApplyResult> {
-    const pre = await this.dryRun(input, mode);
+    const pre = await this.dryRun(input, mode, { scope: opts.scope });
     if (!pre.valid || !pre.diff) {
       return { dryRun: false, valid: false, errors: pre.errors, diff: pre.diff };
     }
@@ -147,12 +155,14 @@ export class ConfigImportService {
       };
     }
 
-    const { manifest } = this.importable((parseConfigManifest(input) as { ok: true; manifest: ConfigManifest }).manifest);
+    const { manifest } = this.importable(
+      restrictToScope((parseConfigManifest(input) as { ok: true; manifest: ConfigManifest }).manifest, opts.scope),
+    );
     const db = this.deps.db as Database & {
       transaction?: <T>(cb: (tx: Database) => Promise<T>) => Promise<T>;
     };
 
-    const run = (tx: Database) => this.applyWithin(tx, manifest, mode);
+    const run = (tx: Database) => this.applyWithin(tx, manifest, mode, opts.scope ?? 'all');
     if (typeof db.transaction === 'function') {
       await db.transaction(run);
     } else {
@@ -174,7 +184,12 @@ export class ConfigImportService {
   }
 
   /** The body that runs inside the outer transaction. */
-  private async applyWithin(tx: Database, manifest: ConfigManifest, mode: ApplyMode): Promise<void> {
+  private async applyWithin(
+    tx: Database,
+    manifest: ConfigManifest,
+    mode: ApplyMode,
+    scope: ImportScope,
+  ): Promise<void> {
     const schema = new SchemaService({ db: tx, siteId: this.deps.siteId });
 
     // Current state inside the tx, for merge-union + replace deletion decisions.
@@ -253,19 +268,24 @@ export class ConfigImportService {
       await schema.updateSchema(colName, { fields, relations });
     }
 
-    // 3. Webhooks (upsert by name; delete per mode).
-    await this.applyWebhooks(tx, manifest, currentState.webhooks, mode, managedScopes);
+    if (scope === 'all') {
+      // 3. Webhooks (upsert by name; delete per mode).
+      await this.applyWebhooks(tx, manifest, currentState.webhooks, mode, managedScopes);
 
-    // 4. Settings (upsert by key; delete per mode).
-    await this.applySettings(tx, manifest, currentState.settings, mode, managedScopes);
+      // 4. Settings (upsert by key; delete per mode).
+      await this.applySettings(tx, manifest, currentState.settings, mode, managedScopes);
+    }
 
-    // 5. replace-all: delete collections absent from the manifest (relations
-    // for them were removed above when their manyCollection was processed; we
-    // additionally clear relations referencing them, then drop the collection).
-    if (mode === 'replace-all') {
+    // 5. replace-all / replace-managed (in scope): delete collections absent
+    // from the manifest (relations for them were removed above when their
+    // manyCollection was processed; we additionally clear relations
+    // referencing them, then drop the collection). Before #348 replace-managed
+    // reported these deletions in the diff but never performed them.
+    if (mode === 'replace-all' || (mode === 'replace-managed' && managedScopes !== null)) {
       const manifestCollections = new Set(manifest.collections.map((c) => c.name));
       for (const existing of currentState.collections) {
-        if (!manifestCollections.has(existing.name)) {
+        const inScope = mode === 'replace-all' || managedScopes!.has(existing.name);
+        if (inScope && !manifestCollections.has(existing.name)) {
           await tx
             .delete(relationsTable)
             .where(
@@ -385,6 +405,18 @@ export class ConfigImportService {
 }
 
 // ── pure helpers ─────────────────────────────────────────────────────────────
+
+export type ImportScope = 'all' | 'schema';
+
+export interface ImportScopeOptions {
+  /** `schema`: collections, fields and relations only (see {@link ConfigImportService.dryRun}). */
+  scope?: ImportScope;
+}
+
+function restrictToScope(manifest: ConfigManifest, scope: ImportScope | undefined): ConfigManifest {
+  if (scope !== 'schema') return manifest;
+  return { ...manifest, webhooks: [], settings: [] };
+}
 
 function withoutReservedSettings<T extends { settings: Array<{ key: string }> }>(state: T): T {
   return { ...state, settings: state.settings.filter((s) => !isReservedSettingKey(s.key)) };

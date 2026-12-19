@@ -350,6 +350,11 @@ export function legacyRest() {
         if (!params) return "";
         const qs = new URLSearchParams();
         if (params.fields?.length) qs.set("fields", params.fields.join(","));
+        for (const [alias, opts] of Object.entries(params.deep ?? {})) {
+          if (opts.fields?.length) qs.set(`deep[${alias}][fields]`, opts.fields.join(","));
+          if (opts.limit !== undefined) qs.set(`deep[${alias}][limit]`, String(opts.limit));
+          if (!opts.fields?.length && opts.limit === undefined) qs.set(`deep[${alias}][fields]`, "*");
+        }
         if (params.filter) qs.set("filter", JSON.stringify(params.filter));
         if (params.sort?.length) qs.set("sort", params.sort.join(","));
         if (params.limit !== undefined) qs.set("limit", String(params.limit));
@@ -1168,10 +1173,12 @@ export function legacyRest() {
     };
 
     const activity = {
-      list: (params?: { limit?: number; offset?: number }) => {
+      /** `sort`: `created_at`, `user_id`, `action`, `collection` or `ip`; prefix `-` for descending. */
+      list: (params?: { limit?: number; offset?: number; sort?: string }) => {
         const query = new URLSearchParams();
         if (params?.limit) query.append("limit", params.limit.toString());
         if (params?.offset) query.append("offset", params.offset.toString());
+        if (params?.sort) query.append("sort", params.sort);
         return client.rawRequest<ActivityResource[]>(`/api/v1/activity?${query.toString()}`);
       },
     };

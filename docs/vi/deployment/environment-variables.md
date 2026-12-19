@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 49
-lastUpdated: 2026-12-14T15:17:01.401Z
+version: 51
+lastUpdated: 2026-12-19T09:55:20.990Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 85567b8ee74ec688
+sourceHash: f7ecb806819cdffa
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T15:17:01.401Z
-codeVerifiedHash: 85567b8ee74ec688
-codeVerifiedClaims: 160
+codeVerified: 2026-12-19T09:55:20.990Z
+codeVerifiedHash: f7ecb806819cdffa
+codeVerifiedClaims: 170
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -153,6 +153,9 @@ Với Cloudflare Workers, dùng binding `HYPERDRIVE` (xem [Binding Cloudflare](#
 | Biến | Bắt buộc | Mô tả |
 |------|----------|-------|
 | `REDIS_URL` | Chỉ Docker | Chuỗi kết nối Redis (vd `redis://localhost:6379`) |
+| `LUMIBASE_REALTIME_TRANSPORT` | ✗ | Chỉ Docker. Cách event realtime tới các replica khác: `auto` (mặc định: Redis pub/sub khi có `REDIS_URL`, nếu không thì Postgres `LISTEN/NOTIFY`, nếu không thì trong process), `redis`, `postgres`, hoặc `memory` (trong process, một replica). Xem [Nhiều replica Docker](../features/websockets-realtime.md#nhiều-replica-docker). |
+| `LUMIBASE_REALTIME_CHANNEL_PREFIX` | ✗ | Chỉ Docker. Tiền tố channel của transport realtime (mặc định: `lumi:realtime:site:`). Đặt giá trị khác nhau khi hai deployment dùng chung một Redis hoặc một database. |
+| `LUMIBASE_REALTIME_DATABASE_URL` | ✗ | Chỉ Docker, transport realtime Postgres. Chuỗi kết nối trực tiếp cho `LISTEN/NOTIFY` (không hoạt động qua pooler ở transaction mode). Mặc định: `DATABASE_SYSTEM_URL`, rồi `DATABASE_URL`. |
 | `CACHE_TTL_SCHEMA` | ✗ | TTL cache schema, đơn vị giây (mặc định: `60`) |
 | `CACHE_TTL_PERMISSIONS` | ✗ | TTL cache permission, đơn vị giây (mặc định: `300`) |
 | `CACHE_TTL_SETTINGS` | ✗ | TTL cache settings, đơn vị giây (mặc định: `60`) |
@@ -401,6 +404,8 @@ Mọi operation GraphQL đều được validate trước khi chạy, đối chi
 | `LUMIBASE_GQL_MAX_COST` | ✗ | `1000` | Chi phí tĩnh tối đa chấp nhận cho mỗi operation. |
 | `LUMIBASE_GQL_DEFAULT_LIST_SIZE` | ✗ | `20` | Hệ số nhân chi phí cho một list field không có argument phân trang literal (hoặc là variable). |
 | `LUMIBASE_GQL_MAX_LIST_MULTIPLIER` | ✗ | `100` | Trần clamp cho hệ số nhân chi phí của một list field bất kỳ. |
+| `LUMIBASE_GQL_PUBLIC_MAX_COST` | ✗ | `300` | Chi phí tĩnh tối đa cho một operation ẩn danh (realm public). |
+| `LUMIBASE_GQL_PUBLIC_MAX_DEPTH` | ✗ | `8` | Độ sâu field tối đa cho một operation ẩn danh (realm public). |
 
 ---
 <!-- check-parity: allow inline-code -->
