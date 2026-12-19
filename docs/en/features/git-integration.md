@@ -1,11 +1,11 @@
 ---
 title: Git Integration (GitHub / GitLab)
-version: 5
-lastUpdated: 2026-12-18T22:26:36.431Z
+version: 6
+lastUpdated: 2026-12-19T02:41:01.871Z
 sourceLang: en
-contentHash: baa6802b2a81d18e
-codeVerified: 2026-12-18T22:26:36.431Z
-codeVerifiedHash: baa6802b2a81d18e
+contentHash: da5bc407383e95bb
+codeVerified: 2026-12-19T02:41:01.871Z
+codeVerifiedHash: da5bc407383e95bb
 codeVerifiedClaims: 10
 ---
 
@@ -58,6 +58,13 @@ environments per PR. Spec: `.kiro/specs/git-integration/`.
 definition into `content_intents` (via `IntentService`), then runs a drift scan +
 reconcile so out-of-policy items become agent goals; provenance is recorded per
 intent.
+
+**JSON or YAML.** Each config file the sync reads may be written as `.json`,
+`.yaml` or `.yml` (`lumibase/intents.yaml`, `lumibase/schema.yml`, …); both parse
+to the same definitions. YAML is read with the JSON schema only: no anchors or
+aliases, no custom tags, and `yes`/`no` stay strings. Files over 1 MiB are
+refused. Keep exactly one variant per file — a repo with both `intents.json` and
+`intents.yaml` is reported as an error instead of silently picking one.
 
 ### 5a. Schema from the repo (HITL-gated)
 
@@ -124,6 +131,35 @@ integration, every successful schema write under `/collections` or
 the `git-sync` role's autonomy grant for `git:pr` is at least L1 (PROPOSE). The
 grant is seeded at L1 on connect; set it to L0 to stop autonomous PRs. Each run is
 audited with actor `system`.
+
+### 5c. Auto-reconcile on merge
+
+A merge to the tracked branch runs the sync without anyone pressing a button.
+The webhook verifies the signature and the repository **before** the payload is
+read; then a GitHub `push` to `refs/heads/<branch>` or a merged pull request into
+it (GitLab: Push Hook, merged Merge Request Hook) yields the head commit, and in
+the background:
+
+- **Intents** are upserted and reconciled exactly as in `gitops/sync`; the
+  reconciler keeps honouring each intent's maintenance window.
+- **Schema** changes become a pending approval requested by the `git-sync`
+  agent role (§5a) — never applied by the trigger.
+- **Commit status** `lumibase/gitops-reconcile` is posted to the commit:
+  `success` (with a short summary such as "1 intent(s) changed; schema change
+  awaiting approval"), `failure` when a file is invalid, or `pending` when
+  skipped.
+- **Audit** `git_gitops_auto_synced` (or `git_gitops_auto_sync_skipped`) with
+  actor `system` and the commit sha.
+
+Triggers are coalesced per integration: a commit is reconciled once (a push and
+the PR-merged event for the same commit trigger one run), and merges that land
+while a run is in progress collapse into one more run for the newest commit.
+A site whose agents are frozen (kill switch: site scope or the `git-sync` role)
+is not reconciled; the commit gets a `pending` status saying so.
+
+On by default for every connected integration. Opt out with
+`sync_config.autoSync: false`; set `sync_config.branch` to track a branch other
+than the repository's default branch.
 
 ## 6. Preview environments (opt-in)
 

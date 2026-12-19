@@ -1,14 +1,14 @@
 ---
 title: Git Integration (GitHub / GitLab)
-version: 5
-lastUpdated: 2026-12-18T22:26:36.431Z
+version: 6
+lastUpdated: 2026-12-19T02:41:01.871Z
 sourceLang: en
 translatedFrom: en
-sourceHash: baa6802b2a81d18e
+sourceHash: da5bc407383e95bb
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-18T22:26:36.431Z
-codeVerifiedHash: baa6802b2a81d18e
+codeVerified: 2026-12-19T02:41:01.871Z
+codeVerifiedHash: da5bc407383e95bb
 codeVerifiedClaims: 10
 ---
 
@@ -62,6 +62,13 @@ từng PR (opt-in). Spec: `.kiro/specs/git-integration/`.
 nghĩa vào `content_intents` (qua `IntentService`), rồi chạy một lượt quét drift +
 reconcile để các item ngoài policy trở thành agent goal; provenance được ghi theo
 từng intent.
+
+**JSON hoặc YAML.** Mỗi file cấu hình mà sync đọc có thể viết dưới dạng `.json`,
+`.yaml` hoặc `.yml` (`lumibase/intents.yaml`, `lumibase/schema.yml`, …); cả hai
+đều parse ra cùng một định nghĩa. YAML chỉ được đọc theo JSON schema: không anchor
+hay alias, không tag tuỳ biến, và `yes`/`no` vẫn là chuỗi. File lớn hơn 1 MiB bị
+từ chối. Mỗi file chỉ giữ đúng một biến thể — repo có cả `intents.json` lẫn
+`intents.yaml` bị báo lỗi thay vì âm thầm chọn một.
 
 ### 5a. Schema từ repo (qua cổng HITL)
 
@@ -127,6 +134,33 @@ hoặc `/relations` sẽ lên lịch một lượt export chạy nền dưới d
 với điều kiện grant autonomy của role `git-sync` cho `git:pr` tối thiểu là L1
 (PROPOSE). Grant được seed ở L1 khi kết nối; đặt về L0 để dừng PR tự động. Mỗi
 lượt chạy được audit với actor `system`.
+
+### 5c. Tự động reconcile khi merge
+
+Một lần merge vào branch được theo dõi sẽ chạy sync mà không ai phải bấm nút.
+Webhook xác minh chữ ký và repository **trước khi** đọc payload; sau đó một
+`push` của GitHub vào `refs/heads/<branch>` hoặc một pull request đã merge vào đó
+(GitLab: Push Hook, Merge Request Hook đã merge) cho ra commit đầu, và chạy nền:
+
+- **Intent** được upsert và reconcile y như trong `gitops/sync`; reconciler vẫn
+  tôn trọng maintenance window của từng intent.
+- **Schema** thay đổi trở thành một approval đang chờ, do agent role `git-sync`
+  yêu cầu (§5a) — trigger không bao giờ tự áp dụng.
+- **Commit status** `lumibase/gitops-reconcile` được gắn vào commit: `success`
+  (kèm tóm tắt ngắn như "1 intent(s) changed; schema change awaiting approval"),
+  `failure` khi một file không hợp lệ, hoặc `pending` khi bị bỏ qua.
+- **Audit** `git_gitops_auto_synced` (hoặc `git_gitops_auto_sync_skipped`) với
+  actor `system` và sha của commit.
+
+Trigger được gộp theo từng integration: mỗi commit chỉ được reconcile một lần
+(push và sự kiện PR-merged của cùng một commit chỉ kích hoạt một lượt), và các
+lần merge đến trong lúc một lượt đang chạy được gộp thành đúng một lượt nữa cho
+commit mới nhất. Site có agent đang bị đóng băng (kill switch: scope site hoặc
+role `git-sync`) không được reconcile; commit nhận status `pending` nêu rõ lý do.
+
+Bật mặc định cho mọi integration đang kết nối. Tắt bằng
+`sync_config.autoSync: false`; đặt `sync_config.branch` để theo dõi một branch
+khác branch mặc định của repository.
 
 ## 6. Môi trường preview (opt-in)
 

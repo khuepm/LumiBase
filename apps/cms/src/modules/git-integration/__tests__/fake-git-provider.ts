@@ -35,6 +35,7 @@ export class FakeGitProvider implements GitProvider {
   readonly prs: FakePr[] = [];
   readonly writes: string[] = [];
   readonly logs = new Map<string, string>();
+  readonly statuses: { sha: string; state: string; context?: string; description?: string }[] = [];
   private seq = 0;
 
   constructor(
@@ -118,7 +119,12 @@ export class FakeGitProvider implements GitProvider {
   async getJobLogs(_repo: RepoRef, runId: string): Promise<string> {
     return this.logs.get(runId) ?? '';
   }
-  async postCommitStatus(): Promise<void> {
+  async postCommitStatus(
+    _repo: RepoRef,
+    sha: string,
+    status: { state: string; context?: string; description?: string },
+  ): Promise<void> {
+    this.statuses.push({ sha, ...status });
     this.writes.push('status');
   }
   async verifyWebhook(): Promise<WebhookVerifyResult> {

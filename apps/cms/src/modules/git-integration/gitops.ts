@@ -1,13 +1,12 @@
 /**
  * GitOps reconcile — treats the connected repo as the source of truth for
- * declarative content intents. Reads `lumibase/intents.json` (an array of
+ * declarative content intents. Reads `lumibase/intents.json` (or `.yaml`/`.yml`; an array of
  * intent definitions), upserts them via IntentService, then runs a drift scan +
  * reconcile so out-of-policy items become agent goals. Provenance is recorded
  * per synced intent.
  *
- * Scope note: this syncs INTENTS only. Schema (collections/fields) apply from
- * Git must flow through the HITL-gated SchemaService/harness and is deferred to
- * a follow-up — see `.kiro/specs/git-integration/tasks.md` task 13.
+ * Scope note: this syncs INTENTS only. The schema half (`lumibase/schema.*`)
+ * is planned in `gitops-schema.ts` and applied only through the approval gate.
  */
 import type { Database } from '@lumibase/database';
 import { contentIntents } from '@lumibase/database';
@@ -19,6 +18,7 @@ import {
 import { DriftService } from '../../services/drift-service';
 import { ReconcilerService } from '../../services/reconciler-service';
 import { GITOPS_INTENTS_PATH } from './constants';
+import { parseConfigText, readConfigFile } from './config-file';
 import { serializeIntent, stableJsonText } from './gitops-export';
 import { recordProvenance } from './provenance';
 import type { GitProvider, RepoRef } from './providers/types';
@@ -34,6 +34,8 @@ export interface GitOpsDeps {
 
 export interface GitOpsSyncResult {
   found: boolean;
+  /** Which variant was read (`.json`, `.yaml` or `.yml`). */
+  path?: string;
   applied: { name: string; action: 'created' | 'updated' | 'unchanged' }[];
   errors: string[];
   goalsCreated: number;
@@ -48,13 +50,10 @@ export interface ParsedIntentConfig {
  * Parse + validate the raw `intents.json` body into typed intent inputs (pure;
  * no DB). Invalid entries are collected into `errors` instead of throwing.
  */
-export function parseIntentConfig(raw: string): ParsedIntentConfig {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return { intents: [], errors: [`${GITOPS_INTENTS_PATH} is not valid JSON.`] };
-  }
+export function parseIntentConfig(raw: string, path: string = GITOPS_INTENTS_PATH): ParsedIntentConfig {
+  const text = parseConfigText(raw, path);
+  if (!text.ok) return { intents: [], errors: [text.error] };
+  const parsed = text.value;
   const configs = Array.isArray(parsed) ? parsed : [parsed];
   const intents: import('../../services/intent-service').IntentInput[] = [];
   const errors: string[] = [];
@@ -86,11 +85,16 @@ export async function syncFromRepo(
     goalsCreated: 0,
   };
 
-  const raw = await provider.getFileContents(repo, GITOPS_INTENTS_PATH, ref);
-  if (!raw) return result;
+  const file = await readConfigFile(provider, repo, GITOPS_INTENTS_PATH, ref);
+  if (!file.found) return result;
   result.found = true;
+  result.path = file.path;
+  if ('error' in file) {
+    result.errors.push(file.error);
+    return result;
+  }
 
-  const { intents, errors } = parseIntentConfig(raw);
+  const { intents, errors } = parseIntentConfig(file.raw, file.path);
   result.errors.push(...errors);
 
   const intentService = new IntentService({
