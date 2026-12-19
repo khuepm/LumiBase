@@ -7,7 +7,7 @@ import {
 } from '@lumibase/contracts/richtext';
 import { contentDirProps } from '@/lib/text-direction';
 import { JsonRawInterface } from './json-raw';
-import { CoEditBlockedNotice, CoEditStatusLine, useCoEditField, useCoEditSnapshot } from '../coedit';
+import { CoEditBlockedNotice, CoEditStatusLine, CoEditUnavailableNote, useCoEdit, useCoEditField, useCoEditSnapshot } from '../coedit';
 import type { CoEditProvider } from '@/lib/coedit/provider';
 import { readOptions, type InterfaceComponent } from './types';
 
@@ -134,6 +134,7 @@ export const RichTextInterface: InterfaceComponent<Value> = (props) => {
   const dirProps = contentDirProps(localized ? current?.[0] : contentLocale);
   const label = (field as { label?: string | null }).label ?? field.name;
   const coEdit = useCoEditField(field.name);
+  const realtimeUnavailable = useCoEdit()?.realtimeUnavailable === true;
 
   const write = (next: RichTextDocument | null) => {
     if (localized && current) {
@@ -191,6 +192,7 @@ export const RichTextInterface: InterfaceComponent<Value> = (props) => {
           {coEdit && !localized ? (
             <CoEditedEditor provider={coEdit} onChange={write} options={options} label={label} locale={contentLocale} dir={dirProps.dir} />
           ) : (
+          <>
           <RichTextEditor
             key={current?.[0] ?? ''}
             value={current?.[1] ?? null}
@@ -200,6 +202,8 @@ export const RichTextInterface: InterfaceComponent<Value> = (props) => {
             locale={localized ? current?.[0] : contentLocale}
             dir={dirProps.dir}
           />
+          {realtimeUnavailable && !localized && <CoEditUnavailableNote />}
+          </>
           )}
         </Suspense>
       )}

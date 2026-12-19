@@ -66,14 +66,20 @@ class FakeServer {
 
 class FakeSession implements CoEditChannel {
   online = true;
+  /** Only the realtime socket is down; HTTP (the transport) still works. */
+  socketDown = false;
+  closeHandlers = new Set<() => void>();
   id = `s-${Math.random().toString(36).slice(2, 8)}`;
   handlers = new Set<(f: CoEditServerFrame) => void>();
   openHandlers = new Set<() => void>();
   joined = false;
   constructor(private readonly server: FakeServer) { server.sessions.add(this); }
-  sessionId() { return this.online ? this.id : null; }
+  sessionId() { return this.online && !this.socketDown ? this.id : null; }
+  onClose(handler: () => void) { this.closeHandlers.add(handler); return () => this.closeHandlers.delete(handler); }
+  dropSocket() { this.socketDown = true; this.joined = false; for (const h of this.closeHandlers) h(); }
+  restoreSocket() { this.socketDown = false; for (const h of this.openHandlers) h(); }
   send(frame: Record<string, unknown>) {
-    if (!this.online) return false;
+    if (!this.online || this.socketDown) return false;
     if (frame.type === 'doc.join') this.joined = true;
     if (frame.type === 'doc.awareness') {
       this.server.awarenessSent += 1;
@@ -163,7 +169,7 @@ class FakeSession implements CoEditChannel {
 }
 
 const providers: CoEditProvider[] = [];
-function client(server: FakeServer, name = 'A', extra: { onNotCoEditable?: (reason: string) => void } = {}) {
+function client(server: FakeServer, name = 'A', extra: { onNotCoEditable?: (reason: string) => void; timers?: { setTimeout: typeof setTimeout; clearTimeout: typeof clearTimeout } } = {}) {
   const session = new FakeSession(server);
   const provider = new CoEditProvider({ doc: DOC, transport: session.transport(), channel: session, user: { name, color: '#123456' }, flushDelayMs: 1, idleCheckpointMs: 0, ...extra });
   providers.push(provider);
@@ -236,6 +242,160 @@ describe('CoEditProvider (#854)', () => {
     expect(b.value()).toEqual(para('>hello offline'));
     expect(yDocToRichText(server.doc)).toEqual(para('>hello offline'));
     expect(a.provider.hasUnsavedEdits).toBe(false);
+  });
+
+  it('renews its grant at once when the room asks (permissions changed), and stops when the renewal is refused (#916)', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    await settle();
+    const session = a.session;
+    const transport = session.transport();
+    let states = 0;
+    let forbidden = false;
+    const provider = new CoEditProvider({
+      doc: DOC,
+      channel: session,
+      transport: {
+        ...transport,
+        getState: async (doc, sv) => {
+          states += 1;
+          if (forbidden) throw { status: 403, body: { errors: [{ code: 'FORBIDDEN', message: 'No read access to this field.' }] } };
+          return transport.getState(doc, sv);
+        },
+      },
+      flushDelayMs: 1,
+      idleCheckpointMs: 0,
+    });
+    providers.push(provider);
+    await settle();
+    expect(provider.status).toBe('synced');
+    const before = states;
+
+    session.deliver({ type: 'doc.error', doc: DOC, code: 'DOC_GRANT_RENEW', message: 'Permissions changed' });
+    await settle();
+    expect(states).toBe(before + 1);
+    expect(provider.status).toBe('synced');
+
+    forbidden = true;
+    session.deliver({ type: 'doc.error', doc: DOC, code: 'DOC_GRANT_RENEW', message: 'Permissions changed' });
+    await settle();
+    expect(provider.status).toBe('error');
+  });
+
+  it('disconnected for 10 s while typing: the edits merge on reconnect, with no duplicate text (#917)', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    const b = client(server, 'B');
+    await settle();
+    const realNow = Date.now;
+    let skew = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + skew);
+    try {
+      a.session.goOffline();
+      // A keeps typing, one keystroke at a time, across the outage; every
+      // attempt to send fails and is retried with the same batch id.
+      let at = 'hello'.length;
+      for (const ch of ' offline') {
+        a.insert(at++, ch);
+        await settle(10);
+      }
+      b.insert(0, '>');
+      b.insert(1, '>');
+      await settle();
+      skew += 10_000;
+      expect(a.provider.status).toBe('offline');
+      expect(a.value()).toEqual(para('hello offline')); // nothing of B yet, nothing lost
+
+      a.session.goOnline();
+      await settle(80);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    for (const side of [a.value(), b.value(), yDocToRichText(server.doc)]) expect(side).toEqual(para('>>hello offline'));
+    expect(a.provider.hasUnsavedEdits).toBe(false);
+    expect(a.provider.status).toBe('synced');
+    // Stored once each: no update id was stored twice.
+    expect(new Set(server.stored.keys()).size).toBe(server.stored.size);
+  });
+
+  it('a remote cursor stays on its character after concurrent inserts before it (#917)', async () => {
+    const server = new FakeServer();
+    const a = client(server, 'A');
+    const b = client(server, 'B');
+    await settle();
+    const textOf = (p: CoEditProvider) => (p.ydoc.getXmlFragment(COEDIT_FRAGMENT).toArray()[0] as Y.XmlElement).toArray()[0] as Y.XmlText;
+    // A's caret sits before the second "l" of "hello" (index 3), as the editor
+    // publishes it: a pair of Yjs relative positions.
+    const caret = Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(textOf(a.provider), 3));
+    a.provider.awareness.setLocalStateField('cursor', { anchor: caret, head: caret });
+    await settle(150);
+    // Both insert before it at the same time; A also types after it.
+    b.insert(0, 'BB');
+    a.insert(1, 'A');
+    a.insert(6, '!');
+    await settle();
+    expect(b.value()).toEqual(a.value());
+
+    const seen = [...b.provider.awareness.getStates().values()].find((s) => (s.user as { name?: string })?.name === 'A');
+    expect(seen?.cursor).toBeTruthy();
+    const resolve = (p: CoEditProvider) => {
+      const abs = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON((seen!.cursor as { anchor: unknown }).anchor), p.ydoc);
+      return { index: abs!.index, next: textOf(p).toString().slice(abs!.index, abs!.index + 2) };
+    };
+    // Three characters were inserted before it: index 3 → 6, still before "lo".
+    expect(resolve(b.provider)).toEqual({ index: 6, next: 'lo' });
+    expect(resolve(a.provider)).toEqual({ index: 6, next: 'lo' });
+  });
+
+  it('with only the socket down it says so and keeps merging over HTTP, then goes back to live (#917)', async () => {
+    const server = new FakeServer();
+    // The provider's own timers, sped up 100×: the 5 s poll fires after 50 ms.
+    const fast = {
+      setTimeout: ((fn: () => void, ms?: number) => setTimeout(fn, (ms ?? 0) / 100)) as typeof setTimeout,
+      clearTimeout: ((id: ReturnType<typeof setTimeout>) => clearTimeout(id)) as typeof clearTimeout,
+    };
+    const a = client(server, 'A', { timers: fast });
+    const b = client(server, 'B');
+    await settle();
+    expect(a.provider.status).toBe('synced');
+
+    a.session.dropSocket();
+    expect(a.provider.status).toBe('reconnecting');
+    expect(a.provider.live).toBe(false);
+    // A's edits are still stored as typed; B's reach A by polling, with no socket.
+    a.insert(5, ' via http');
+    b.insert(0, '>');
+    await settle(200);
+    expect(yDocToRichText(server.doc)).toEqual(para('>hello via http'));
+    expect(a.value()).toEqual(para('>hello via http'));
+    expect(b.value()).toEqual(para('>hello via http'));
+    expect(a.provider.status).toBe('reconnecting');
+    expect(a.provider.hasUnsavedEdits).toBe(false);
+
+    a.session.restoreSocket();
+    await settle();
+    expect(a.provider.status).toBe('synced');
+    b.insert(0, '!');
+    await settle();
+    expect(a.value()).toEqual(para('!>hello via http'));
+  });
+
+  it('a field whose socket never opened is not reported as reconnecting, and can be handed back to the form (#917)', async () => {
+    const server = new FakeServer();
+    const session = new FakeSession(server);
+    session.socketDown = true;
+    const declined: string[] = [];
+    const provider = new CoEditProvider({ doc: DOC, transport: session.transport(), channel: session, flushDelayMs: 1, idleCheckpointMs: 0, onNotCoEditable: (r) => declined.push(r) });
+    providers.push(provider);
+    await settle();
+    expect(provider.status).toBe('synced'); // the owner decides what a channel that never opens means
+    provider.stopCoEditing('The realtime connection is unavailable.');
+    expect(provider.status).toBe('unsupported');
+    expect(declined).toEqual(['The realtime connection is unavailable.']);
+    const posts = server.attempts;
+    (provider.ydoc.getXmlFragment(COEDIT_FRAGMENT).toArray()[0] as Y.XmlElement).insert(0, [new Y.XmlText('x')]);
+    await settle();
+    expect(server.attempts).toBe(posts); // nothing more is sent: the form saves the field
   });
 
   it('retries a batch whose acknowledgement was lost with the same id, stored once', async () => {

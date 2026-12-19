@@ -22,6 +22,7 @@ import {
 } from '@lumibase/contracts/form-layout';
 import { invalidateDeliverTag } from './content-invalidation';
 import { blocksFieldConfigProblems } from './blocks';
+import { isProtectedField, purgeCoEditDocumentsOfField } from './coedit-purge';
 import { bumpSchemaVersion } from './schema-version';
 import { AuditLogger } from '../modules/audit/logger';
 import { OutboxWriter, type OutboxActor } from '../modules/cdc/change-feed';
@@ -771,6 +772,20 @@ export class SchemaService {
         existingClassification,
         nextClassification,
       );
+    }
+    // A field that just became encrypted or classified must not keep a
+    // plaintext copy of its value in the co-editing tables (#916).
+    if (
+      isProtectedField({ encrypted: nextEncrypted, classification: nextClassification }) &&
+      !isProtectedField({ encrypted: existing.encrypted, classification: existingClassification })
+    ) {
+      await purgeCoEditDocumentsOfField(this.deps.db, {
+        siteId: this.deps.siteId,
+        collectionId: collection.id,
+        collection: collection.name,
+        field: fieldName,
+        userId: null,
+      });
     }
     await this.invalidate(collection.name);
     await this.emitCdcSchemaEvent(
