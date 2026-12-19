@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 98
-lastUpdated: 2026-12-19T03:26:09.908Z
+version: 99
+lastUpdated: 2026-12-19T07:33:20.569Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 179d5dc239b6f799
+sourceHash: 869e51e951e1ee3e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T03:26:09.908Z
-codeVerifiedHash: 179d5dc239b6f799
-codeVerifiedClaims: 942
+codeVerified: 2026-12-19T07:33:20.569Z
+codeVerifiedHash: 869e51e951e1ee3e
+codeVerifiedClaims: 944
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1254,7 +1254,8 @@ Phạm vi được suy ra từ các cột sở hữu: `userId` được đặt �
 | `PATCH` | `/api/v1/tm/:id` | Sửa target/quality/source (phạm vi siteId, 404 cross-tenant) |
 | `DELETE` | `/api/v1/tm/:id` | Xóa một mục (phạm vi siteId) |
 | `POST` | `/api/v1/tm/lookup` | Trực quan khớp mờ tốt nhất `{ query, sourceLang, targetLang, threshold? }` → `{ match }` |
-| `POST` | `/api/v1/tm/translate` | Pipeline dịch máy `{ text, from, to }` (TM → thuật ngữ → nhà cung cấp) |
+| `POST` | `/api/v1/tm/translate` | Pipeline dịch máy `{ text, from, to, provider? }` (TM → thuật ngữ → nhà cung cấp). `503 MT_NOT_CONFIGURED` khi site chưa có nhà cung cấp dịch |
+| `POST` | `/api/v1/tm/translate-item` | `{ collection, from, to, values, provider? }` → giá trị field đã dịch cho một ngôn ngữ; không có gì được lưu |
 
 `TM_DEFAULT_THRESHOLD = 75` (`@lumibase/contracts`). Học-TM (Studio) upsert các bản dịch người dùng khi lưu nếu `translations.learnTm` được bật. Xem `.kiro/specs/translation-memory-ui`.
 

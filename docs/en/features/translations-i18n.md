@@ -1,13 +1,13 @@
 ---
-version: 10
-lastUpdated: 2026-12-19T03:58:46.701Z
+version: 11
+lastUpdated: 2026-12-19T07:33:19.685Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: fe6955f8f10fc440
+sourceHash: eb718ddfd40c2999
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T03:58:46.701Z
-codeVerifiedHash: fe6955f8f10fc440
+codeVerified: 2026-12-19T07:33:19.685Z
+codeVerifiedHash: eb718ddfd40c2999
 codeVerifiedClaims: 46
 ---
 
@@ -165,7 +165,13 @@ See [Translation memory](./translation-memory.md). The API lives under `/api/v1/
 
 The [locale generator](./locale-generator.md) translates the missing values of a new language into a review queue, trying translation memory, then the glossary, then a machine-translation provider.
 
-The three built-in providers in `apps/cms/src/services/translation-memory.ts` (DeepL, OpenAI, Workers AI) are placeholders today: they return a string prefixed with the provider name instead of a real translation. Do not use them for real content.
+There are two translation providers, both real: `llm` is the site's language model, through the same AI provider settings, quota and metering as every other AI call; `deepl` is the DeepL API when the instance has `DEEPL_API_KEY`. With no provider configured the API answers `503 MT_NOT_CONFIGURED`; there is no made-up translation. Details are in [Translation memory](./translation-memory.md).
+
+There are three ways to translate content:
+
+- **In the item editor.** The "Translate with AI" button opens a dialog to choose the source language, the target languages and the fields. Each target language is its own request to `POST /api/v1/tm/translate-item`, so each can fail, be retried or be cancelled on its own. The translations fill the form; nothing is saved until you save the item. By default only fields that have no translation yet are filled.
+- **In a Flow.** The `translate` operation translates the `translatable` fields of one item and returns `translations` per language as the step's output. It does not write the item. Options: `collection`, `itemId`, `from`, `to`, `fields`, `provider`.
+- **By an agent.** The `repairTranslation` skill translates into a version branch under the existing autonomy and provenance rules.
 
 ## 5. Translation strings
 
@@ -209,6 +215,5 @@ The namespace is `ui`, `field` or `content`. Every string has a `status`: `missi
 - Translation mode and translation memory work only with fields whose value is a string. The percentage inside Translation mode counts only those fields too.
 - `locale` on preview and export. Those APIs still return the whole per-language map.
 - Import and export of translation strings as XLIFF.
-- Real machine-translation providers and a translate button in the item editor.
 - Per-language status and write permissions for content.
 - The completion badge in a collection's list view. The matrix in the Translations module shows the same figures.

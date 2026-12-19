@@ -156,5 +156,26 @@
     "exportError": "Không export được chuỗi.",
     "imported": "Đã import: {{created}} mới, {{updated}} cập nhật.",
     "importError": "Không import được file."
+  },
+  "ai": {
+    "button": "Dịch bằng AI",
+    "title": "Dịch bằng AI",
+    "close": "Đóng",
+    "intro": "Dịch các trường của mục này từ một ngôn ngữ sang các ngôn ngữ khác. Bản dịch được điền vào biểu mẫu để bạn xem lại.",
+    "from": "Dịch từ",
+    "to": "Sang",
+    "fields": "Trường",
+    "noSource": "Không có trường dịch được nào có nội dung bằng {{name}}.",
+    "onlyEmpty": "Chỉ điền những trường chưa có bản dịch",
+    "notSaved": "Chưa có gì được lưu cho đến khi bạn lưu mục.",
+    "translate": "Dịch",
+    "cancel": "Hủy",
+    "running": "Đang dịch…",
+    "done": "Số trường đã dịch: {{count}}",
+    "nothingToDo": "Không có gì để dịch",
+    "cancelled": "Đã hủy",
+    "failed": "Dịch không thành công.",
+    "retry": "Thử lại {{name}}",
+    "notWritable": "(bạn không được sửa ngôn ngữ này)"
   }
 }

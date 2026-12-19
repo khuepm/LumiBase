@@ -91,6 +91,7 @@ import {
   TmSource,
   SettingResource,
   SiteLanguageResource,
+  ItemTranslationResource,
   LanguageRegistryResource,
   LanguageUsageResource,
   LanguageCatalogEntryResource,
@@ -842,6 +843,20 @@ export function legacyRest() {
           "/api/v1/tm/translate",
           { method: "POST", body: JSON.stringify(input) },
         ),
+      /**
+       * Translate an item's field values into one language (#1164). Returns
+       * the translations; nothing is saved. Call once per target language so
+       * each can be retried or cancelled (`signal`) on its own.
+       */
+      translateItem: (
+        input: { collection: string; from: string; to: string; values: Record<string, unknown>; provider?: string },
+        opts: { signal?: AbortSignal } = {},
+      ) =>
+        client.rawRequest<ItemTranslationResource>("/api/v1/tm/translate-item", {
+          method: "POST",
+          body: JSON.stringify(input),
+          ...(opts.signal ? { signal: opts.signal } : {}),
+        }),
     };
 
     const settings = {

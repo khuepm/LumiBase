@@ -6,7 +6,7 @@ import { localeGenerationRouter } from '../locale-generation';
 /**
  * Request validation of the locale generator (#714) that happens before any
  * database access: body shape, and the refusal to fall back silently on the
- * `echo` test provider when no MT provider is configured.
+ * missing translation provider (there is no stand-in provider, #1164 LM11).
  */
 
 function app(env: Record<string, unknown> = {}) {
@@ -29,12 +29,12 @@ describe('POST /locale-generation/jobs — pre-database checks', () => {
     expect(((await res.json()) as { errors: Array<{ code: string }> }).errors[0]!.code).toBe('VALIDATION');
   });
 
-  it('refuses to use the echo fallback implicitly when no MT provider is configured', async () => {
+  it('refuses to queue a job when no translation provider is configured', async () => {
     const res = await app().request('/jobs', post({ locale: 'ja', collections: ['posts'] }));
     expect(res.status).toBe(400);
     const body = (await res.json()) as { errors: Array<{ code: string; message: string }> };
     expect(body.errors[0]).toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
-    expect(body.errors[0]!.message).toContain('echo');
+    expect(body.errors[0]!.message).toContain('No translation provider is configured');
   });
 
   it('rejects a named provider that is not configured', async () => {

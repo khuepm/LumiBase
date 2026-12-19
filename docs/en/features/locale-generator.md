@@ -1,11 +1,11 @@
 ---
-version: 2
-lastUpdated: 2026-11-15T19:56:17.582Z
+version: 3
+lastUpdated: 2026-12-19T07:33:20.156Z
 sourceLang: en
-contentHash: eaf803d4e34db9d2
-codeVerified: 2026-11-15T19:56:17.582Z
-codeVerifiedHash: eaf803d4e34db9d2
-codeVerifiedClaims: 20
+contentHash: 9df5f437e0fbb0e8
+codeVerified: 2026-12-19T07:33:20.156Z
+codeVerifiedHash: 9df5f437e0fbb0e8
+codeVerifiedClaims: 18
 ---
 
 # Locale generator
@@ -24,9 +24,10 @@ source locale and nothing in the new locale becomes one suggestion. UI strings a
 Each value goes through the existing [translation memory](./translation-memory.md) pipeline:
 translation memory first (a hit at or above the default threshold is used as is, `origin: tm`), then
 the glossary and the MT provider (`origin: mt`, with the provider recorded). The provider is the one
-named in the request, else Workers AI when the binding exists, else the first configured provider
-(`DEEPL_API_KEY`, `OPENAI_API_KEY`). With no provider configured the request is refused with
-`PROVIDER_UNAVAILABLE`; the `echo` test provider is used only when asked for by name.
+named in the request, else `llm` (the site's language model) when the site has an AI provider
+configured, else `deepl` when the instance has `DEEPL_API_KEY`. With no provider configured the
+request is refused with `PROVIDER_UNAVAILABLE`. A job's `llm` calls count against the site's
+generation quota.
 
 ## Jobs
 

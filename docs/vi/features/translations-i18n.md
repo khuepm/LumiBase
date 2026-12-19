@@ -1,10 +1,10 @@
 ---
-version: 10
-lastUpdated: 2026-12-19T03:58:46.701Z
+version: 11
+lastUpdated: 2026-12-19T07:33:19.685Z
 sourceLang: vi
-contentHash: fe6955f8f10fc440
-codeVerified: 2026-12-19T03:58:46.701Z
-codeVerifiedHash: fe6955f8f10fc440
+contentHash: eb718ddfd40c2999
+codeVerified: 2026-12-19T07:33:19.685Z
+codeVerifiedHash: eb718ddfd40c2999
 codeVerifiedClaims: 46
 ---
 
@@ -162,7 +162,13 @@ Xem [Translation memory](./translation-memory.md). API nằm dưới `/api/v1/tm
 
 [Locale generator](./locale-generator.md) dịch các giá trị còn thiếu của một ngôn ngữ mới vào hàng đợi duyệt, theo thứ tự translation memory, glossary rồi provider dịch máy.
 
-Ba provider dựng sẵn trong `apps/cms/src/services/translation-memory.ts` (DeepL, OpenAI, Workers AI) hiện là bản giữ chỗ: chúng trả về chuỗi có tiền tố tên provider thay vì bản dịch thật. Đừng dùng chúng cho nội dung thật.
+Có hai provider dịch, cả hai đều thật: `llm` là mô hình ngôn ngữ của site, đi qua cùng cấu hình AI provider, quota và đo đếm như mọi lệnh gọi AI khác; `deepl` là DeepL API khi instance có `DEEPL_API_KEY`. Không cấu hình provider nào thì API trả về `503 MT_NOT_CONFIGURED`, không có bản dịch giả. Chi tiết ở [Translation memory](./translation-memory.md).
+
+Có ba cách dịch nội dung:
+
+- **Trong trình sửa item.** Nút "Translate with AI" mở hộp thoại để chọn ngôn ngữ nguồn, các ngôn ngữ đích và các field. Mỗi ngôn ngữ đích là một request riêng tới `POST /api/v1/tm/translate-item`, nên từng ngôn ngữ có thể lỗi, được thử lại hoặc bị hủy riêng. Bản dịch được điền vào biểu mẫu; không có gì được lưu cho đến khi bạn lưu item. Mặc định chỉ những field chưa có bản dịch được điền.
+- **Trong một Flow.** Operation `translate` dịch các field `translatable` của một item và trả về `translations` theo từng ngôn ngữ làm output của bước. Nó không ghi item. Tùy chọn: `collection`, `itemId`, `from`, `to`, `fields`, `provider`.
+- **Do agent thực hiện.** Skill `repairTranslation` dịch vào một nhánh phiên bản dưới cơ chế autonomy và provenance sẵn có.
 
 ## 5. Translation strings
 
@@ -206,6 +212,5 @@ Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missi
 - Chế độ Translation và translation memory chỉ làm việc với field có giá trị là chuỗi. Phần trăm trong chế độ Translation cũng chỉ tính các field đó.
 - `locale` trên preview và export. Các API đó vẫn trả về toàn bộ map theo ngôn ngữ.
 - Import và export translation string ở định dạng XLIFF.
-- Provider dịch máy thật và nút dịch trong trình sửa item.
 - Trạng thái và quyền ghi theo từng ngôn ngữ của nội dung.
 - Badge hoàn thành ở list view của collection. Ma trận ở module Translations hiển thị cùng số liệu.

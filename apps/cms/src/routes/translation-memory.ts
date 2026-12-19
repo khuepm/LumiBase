@@ -6,8 +6,10 @@
  *   POST /api/v1/tm/lookup    Find fuzzy matches for a source string
  *   POST /api/v1/tm/translate Run the MT pipeline (TM → glossary → provider)
  *
- * The MT provider registry is wired with stub implementations by default.
- * Real production deployments should replace them with proper API clients.
+ *   POST /api/v1/tm/translate-item  Translate an item's fields into one language (not saved)
+ *
+ * Providers are real (#1164 LM11): the site's language model through the AI
+ * provider seam, and DeepL. Nothing configured answers `503 MT_NOT_CONFIGURED`.
  */
 
 import { glossary, translationMemory } from '@lumibase/database';
@@ -16,38 +18,47 @@ import { and, count, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
+import { MtProviderUnavailableError, TranslationMemoryService, bestMatch } from '../services/translation-memory';
 import {
-  DeepLProvider,
-  OpenAiProvider,
-  TranslationMemoryService,
-  WorkersAiProvider,
-  bestMatch,
-} from '../services/translation-memory';
+  MtNotConfiguredError,
+  MtProviderError,
+  buildMtProviders,
+  defaultMtProvider,
+} from '../services/machine-translation';
+import { aiScopeFor, resolveBudgetedConfiguredLLM } from '../services/ai-provider-resolution';
+import { GenerationQuotaError, generationBudgetForRequest, generationQuotaResponse } from '../services/generation-quota';
+import { publicLLMFailure } from '../services/llm-provider';
+import { UnknownCollectionError, readTranslationStyleGuide, translateItemValues } from '../services/item-translation';
+import type { Context } from 'hono';
 import type { MtProvider, TmEntry } from '../services/translation-memory';
 
 export const tmRouter = new Hono<AppEnv>();
 
 // ── helpers ────────────────────────────────────────────────────────────────
 
-/** MT providers configured for this deployment (also used by the locale generator, #714). */
-export function buildProviders(env: AppEnv['Bindings']): Map<string, MtProvider> {
-  const map = new Map<string, MtProvider>();
+/**
+ * Translation providers this request can use (#1164 LM11): the site's
+ * language model through the AI provider seam, charged to the caller's
+ * generation quota, and DeepL when the instance has a key. Empty when nothing
+ * is configured; there is no stand-in provider.
+ */
+export async function requestMtProviders(c: Context<AppEnv>): Promise<Map<string, MtProvider>> {
+  const configured = await resolveBudgetedConfiguredLLM(aiScopeFor(c), generationBudgetForRequest(c));
+  return buildMtProviders({ env: c.env as unknown as Record<string, unknown>, llm: configured?.provider ?? null });
+}
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const e = env as any;
-  if (e.DEEPL_API_KEY) map.set('deepl', new DeepLProvider(e.DEEPL_API_KEY));
-  if (e.OPENAI_API_KEY) map.set('openai', new OpenAiProvider(e.OPENAI_API_KEY));
-  if (e.AI) map.set('workers-ai', new WorkersAiProvider(e.AI));
-
-  // Always provide a fallback echo provider so devs can exercise the route.
-  if (map.size === 0) {
-    map.set('echo', {
-      name: 'echo',
-      translate: async ({ text, to }) => `[echo:${to}] ${text}`,
-    });
+/** The answer for a translation that could not run: not configured, provider failure, or quota. */
+export function mtFailure(c: Context<AppEnv>, error: unknown): Response | null {
+  if (error instanceof MtNotConfiguredError || error instanceof MtProviderUnavailableError) {
+    return c.json({ errors: [{ code: 'MT_NOT_CONFIGURED', message: error.message }] }, 503);
   }
-
-  return map;
+  if (error instanceof MtProviderError) {
+    return c.json({ errors: [{ code: error.code, message: error.message }] }, 502);
+  }
+  if (error instanceof GenerationQuotaError) return generationQuotaResponse(c, error);
+  const llm = publicLLMFailure(error);
+  if (llm) return c.json({ errors: [{ code: llm.code, message: llm.message }] }, llm.status);
+  return null;
 }
 
 // ── GET /tm ────────────────────────────────────────────────────────────────
@@ -253,30 +264,77 @@ tmRouter.post('/translate', async (c) => {
       ),
   ]);
 
-  const providers = buildProviders(c.env);
-  const service = new TranslationMemoryService(providers, {
-    defaultProvider: providers.has('workers-ai') ? 'workers-ai' : 'echo',
-    tmThreshold: TM_DEFAULT_THRESHOLD,
-  });
+  try {
+    const providers = await requestMtProviders(c);
+    const service = new TranslationMemoryService(providers, {
+      defaultProvider: defaultMtProvider(providers),
+      tmThreshold: TM_DEFAULT_THRESHOLD,
+    });
+    const result = await service.translate({
+      text: parsed.data.text,
+      from: parsed.data.from,
+      to: parsed.data.to,
+      provider: parsed.data.provider,
+      styleGuide: await readTranslationStyleGuide(db, siteId),
+      tm: tmRows.map((r) => ({
+        id: r.id,
+        sourceText: r.sourceText,
+        targetText: r.targetText,
+        quality: r.quality,
+        context: r.context,
+      })),
+      glossary: glossaryRows.map((g) => ({
+        term: g.term,
+        translation: g.translation,
+        rule: g.rule as 'do-not-translate' | 'prefer' | 'forbidden',
+      })),
+    });
+    return c.json({ data: result });
+  } catch (error) {
+    const failure = mtFailure(c, error);
+    if (failure) return failure;
+    throw error;
+  }
+});
 
-  const result = await service.translate({
-    text: parsed.data.text,
-    from: parsed.data.from,
-    to: parsed.data.to,
-    provider: parsed.data.provider,
-    tm: tmRows.map((r) => ({
-      id: r.id,
-      sourceText: r.sourceText,
-      targetText: r.targetText,
-      quality: r.quality,
-      context: r.context,
-    })),
-    glossary: glossaryRows.map((g) => ({
-      term: g.term,
-      translation: g.translation,
-      rule: g.rule as 'do-not-translate' | 'prefer' | 'forbidden',
-    })),
-  });
+// ── POST /tm/translate-item  (fields of one item, one target language) ─────
 
-  return c.json({ data: result });
+export const translateItemSchema = z.object({
+  collection: z.string().min(1),
+  from: z.string().min(2),
+  to: z.string().min(2),
+  /** Source-language value per field, as the form holds it (saved or not). */
+  values: z.record(z.string(), z.unknown()),
+  provider: z.string().optional(),
+});
+
+tmRouter.post('/translate-item', async (c) => {
+  const siteId = c.get('siteId');
+  const db = c.get('db');
+  const parsed = translateItemSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ errors: parsed.error.issues.map((i) => ({ code: 'VALIDATION', message: i.message })) }, 400);
+  }
+  const { collection, from, to, values } = parsed.data;
+  if (from === to) {
+    return c.json({ errors: [{ code: 'VALIDATION', message: 'from and to are the same language' }] }, 400);
+  }
+  try {
+    const data = await translateItemValues({
+      db,
+      siteId,
+      providers: await requestMtProviders(c),
+      collection,
+      from,
+      to,
+      values,
+      provider: parsed.data.provider,
+    });
+    return c.json({ data });
+  } catch (error) {
+    if (error instanceof UnknownCollectionError) return c.json({ errors: [{ code: 'NOT_FOUND', message: error.message }] }, 404);
+    const failure = mtFailure(c, error);
+    if (failure) return failure;
+    throw error;
+  }
 });
