@@ -1,3 +1,4 @@
+import { LocaleRequestError, localeMetaOf, resolveLocaleRequest } from '../services/locale-resolution';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
@@ -43,6 +44,10 @@ const filterSchema: z.ZodType<unknown> = z.lazy(() =>
 
 const listQuerySchema = z.object({
   fields: z.string().optional(),
+  // Locale resolution (#1164 LM6): one flat value per translatable field.
+  locale: z.string().max(64).optional(),
+  // `true` (registry chain, default), `false`, or a comma-separated list of languages.
+  fallback: z.string().max(512).optional(),
   filter: z.string().optional(),
   sort: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
@@ -144,6 +149,9 @@ export function requestItemOptions(
 const buildService = (c: Context<AppEnv>) => itemServiceForRequest(c, requestItemOptions(c));
 
 const toError = (err: unknown) => {
+  if (err instanceof LocaleRequestError) {
+    return { status: err.status, body: { errors: [{ code: err.code, message: err.message }] } };
+  }
   if (err instanceof ItemServiceError && err.issues?.length) {
     // `issues` names each field and, for a translatable field, the language (#1164).
     return { status: err.status, body: { errors: [{ code: err.code, message: err.message, issues: err.issues }] } };
@@ -181,7 +189,9 @@ itemsRouter.get('/:collection', async (c) => {
     const fields = parsed.data.fields ? parsed.data.fields.split(',') : undefined;
     const deep = parseDeepQueryParams(searchParams);
     const sort = parsed.data.sort ? parsed.data.sort.split(',') : undefined;
+    const locale = await resolveLocaleRequest(c.get('db'), c.get('siteId'), parsed.data);
     const result = await buildService(c).list(c.req.param('collection'), {
+      locale,
       fields,
       deep,
       filter,
@@ -193,6 +203,8 @@ itemsRouter.get('/:collection', async (c) => {
       tree,
       modifiedSincePublish: parsed.data.modifiedSincePublish === 'true',
     });
+    // `meta.locale` says which language each fallen-back field came from.
+    if (locale) return c.json({ ...result, meta: { ...result.meta, locale: localeMetaOf(locale) } });
     return c.json(result);
   } catch (err) {
     const { status, body } = toError(err);
@@ -360,8 +372,14 @@ itemsRouter.get('/:collection/:id', async (c) => {
   const fields = c.req.query('fields')?.split(',');
   const deep = parseDeepQueryParams(searchParams);
   try {
-    const meta: ItemDetailMeta = {};
+    const locale = await resolveLocaleRequest(c.get('db'), c.get('siteId'), {
+      locale: c.req.query('locale'),
+      fallback: c.req.query('fallback'),
+    });
+    const meta: ItemDetailMeta = { locale };
     const data = await buildService(c).detail(c.req.param('collection'), c.req.param('id'), fields, deep, meta);
+    // A flattened read is not the basis of a write, so it carries no ETag for If-Match.
+    if (locale) return c.json({ data, meta: { locale: localeMetaOf(locale) } });
     setItemEtag(c, meta.version);
     return c.json({ data });
   } catch (err) {

@@ -156,3 +156,20 @@ function hasRichText(node: unknown): boolean {
   }
   return Array.isArray(record.content) && record.content.some(hasRichText);
 }
+
+/**
+ * The value of a translatable field for a reader (ADR-1164 §4): the first
+ * non-empty value along `chain` (requested language first, then its
+ * fallbacks). `locale` is the language the value came from, or `null` when no
+ * language of the chain has one. A value that is not a language map (saved
+ * before the field was translatable) is returned as it is.
+ */
+export function pickTranslation(value: unknown, chain: readonly string[]): { value: unknown; locale: string | null } {
+  if (value === null || value === undefined) return { value: null, locale: null };
+  if (!isLocaleMap(value)) return { value, locale: null };
+  for (const language of chain) {
+    const candidate = value[language];
+    if (!isEmptyTranslation(candidate)) return { value: candidate, locale: language };
+  }
+  return { value: null, locale: null };
+}

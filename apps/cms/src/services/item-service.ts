@@ -24,6 +24,7 @@ import { SchemaService } from './schema-service';
 import { validateItem, type ValidationIssue } from './validation';
 import { isTranslatableField, type ValidationLanguages } from '@lumibase/contracts/schemas';
 import { readLanguageRegistry } from './language-registry';
+import { flattenTranslatable, localizeFilter, localizeSort, type LocaleRead } from './locale-resolution';
 import {
   ItemIntegrityError,
   applyFieldDefaults,
@@ -176,6 +177,12 @@ export interface ListItemsParams {
    * whose data was edited after their last publish.
    */
   modifiedSincePublish?: boolean;
+  /**
+   * Resolved locale request (#1164 LM6). Translatable fields come back as one
+   * flat value, filter and sort on them use the requested language, and
+   * `locale.fallbacks` is filled with the fields that fell back.
+   */
+  locale?: LocaleRead | null;
 }
 
 export type ItemFilterOp =
@@ -253,6 +260,8 @@ export interface ItemWriteOptions {
 /** Out-parameter for `detail`: values the caller needs that projection may drop. */
 export interface ItemDetailMeta {
   version?: number;
+  /** In: resolved locale request (#1164 LM6); its `fallbacks` is filled by the read. */
+  locale?: LocaleRead | null;
 }
 
 /** A revision named in a comparison (#686). */
@@ -1185,6 +1194,18 @@ export class ItemService {
       );
     }
     const permClause = this.permissions?.whereFor(perm) ?? undefined;
+    // With a locale, a condition or sort on a translatable field reads the
+    // requested language (#1164 LM6). Done after the readable-field guard, which
+    // has already checked the field names as the caller wrote them.
+    const read = params.locale ?? null;
+    if (read) {
+      const translatable = await this.translatableFieldNames(collectionName);
+      params = {
+        ...params,
+        filter: localizeFilter(params.filter, translatable, read.locale),
+        sort: localizeSort(params.sort, translatable, read.locale),
+      };
+    }
     // PostGIS is probed only when a geo operator is used (#746), once per isolate.
     const geo = filterUsesGeo(params.filter) ? await resolveGeoDialect(this.deps.db) : HAVERSINE_DIALECT;
     const treeScope = params.tree
@@ -1251,8 +1272,9 @@ export class ItemService {
       decrypted.push(r as ItemRow);
     }
     const expanded = params.fields || params.deep
-      ? await this.expandRelationFields(collectionName, decrypted, params.fields ?? [], params.deep)
+      ? await this.expandRelationFields(collectionName, decrypted, params.fields ?? [], params.deep, read)
       : decrypted;
+    if (read) await this.flattenRows(collectionName, expanded, read);
     const data = expanded.map((r) => (params.fields ? projectFields(r, params.fields) : r));
 
     return {
@@ -1290,8 +1312,13 @@ export class ItemService {
     const knownFields = (await this.schemaService.getCompiled(collectionName))?.fields.map((f) => f.name) ?? [];
     const masked = perm && this.permissions ? this.permissions.maskItem(perm, row as ItemRow, knownFields) : row;
     masked.data = await this.processCrypto(collectionName, masked.data as Record<string, unknown>, 'decrypt', (masked as ItemRow).id, false, false, undefined, { dekWrapped: (masked as Record<string, unknown>).dekWrapped as string | null });
-    if (!fields && !deep) return masked;
-    const [expanded] = await this.expandRelationFields(collectionName, [masked as ItemRow], fields ?? [], deep);
+    const read = meta?.locale ?? null;
+    if (!fields && !deep) {
+      if (read) await this.flattenRows(collectionName, [masked as ItemRow], read);
+      return masked;
+    }
+    const [expanded] = await this.expandRelationFields(collectionName, [masked as ItemRow], fields ?? [], deep, read);
+    if (read) await this.flattenRows(collectionName, [(expanded ?? masked) as ItemRow], read);
     return fields ? projectFields(expanded ?? masked as ItemRow, fields) : expanded ?? masked;
   }
 
@@ -1802,6 +1829,29 @@ export class ItemService {
     }
     if (partial || !layout) return result.data;
     return applyHiddenValuePolicy(compiled.fields, result.data, layout).data;
+  }
+
+  /** Names of the collection's translatable fields (#1164 LM6). */
+  private async translatableFieldNames(collectionName: string): Promise<Set<string>> {
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    return new Set((compiled?.fields ?? []).filter((f) => isTranslatableField(f)).map((f) => f.name));
+  }
+
+  /**
+   * Replace each translatable value of `rows` by its value for `read`
+   * (requested language, then the fallback chain), in place. Runs after
+   * masking and decryption, so a field the caller cannot read stays absent.
+   */
+  private async flattenRows(collectionName: string, rows: ItemRow[], read: LocaleRead): Promise<void> {
+    if (rows.length === 0) return;
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    if (!compiled) return;
+    const blockTemplates = hasBlocksFields(compiled.fields)
+      ? await resolveBlockTemplates(compiled.fields, (name) => this.schemaService.getCompiled(name))
+      : undefined;
+    for (const row of rows) {
+      row.data = flattenTranslatable(compiled.fields, row.data as Record<string, unknown>, read, row.id, blockTemplates);
+    }
   }
 
   /**
@@ -2784,6 +2834,7 @@ export class ItemService {
     rows: ItemRow[],
     fields: string[],
     deep?: DeepQuery,
+    read: LocaleRead | null = null,
   ): Promise<ItemRow[]> {
     const selections = parseRelationFieldSelections(fields, deep);
     if (rows.length === 0 || selections.length === 0) return rows;
@@ -2802,15 +2853,15 @@ export class ItemService {
       const selected = selections.find((selection) => selection.alias === alias);
       if (!selected) continue;
       if (rel.type === 'm2o' && rel.manyCollection === collectionName) {
-        await this.expandManyToOne(rows, rel, selected);
+        await this.expandManyToOne(rows, rel, selected, read);
         continue;
       }
       if (rel.type === 'o2m' && rel.oneCollection === collectionName) {
-        await this.expandOneToMany(rows, rel, selected);
+        await this.expandOneToMany(rows, rel, selected, read);
         continue;
       }
       if (rel.type === 'm2m' && rel.manyCollection === collectionName) {
-        await this.expandManyToMany(rows, rel, selected);
+        await this.expandManyToMany(rows, rel, selected, read);
       }
     }
     return rows;
@@ -2820,6 +2871,7 @@ export class ItemService {
     rows: ItemRow[],
     rel: RelationMetadata,
     selected: RelationFieldSelection,
+    read: LocaleRead | null = null,
   ): Promise<void> {
     const alias = relationAlias(rel);
     const foreignIds = uniqueStrings(rows.map((row) => row.data?.[rel.manyField]));
@@ -2827,7 +2879,7 @@ export class ItemService {
       assignRelation(rows, alias, () => null);
       return;
     }
-    const byId = await this.loadRelatedByIds(rel.oneCollection, foreignIds, selected.fields);
+    const byId = await this.loadRelatedByIds(rel.oneCollection, foreignIds, selected.fields, read);
     assignRelation(rows, alias, (row) => {
       const foreignId = row.data?.[rel.manyField];
       return typeof foreignId === 'string' ? byId.get(foreignId) ?? null : null;
@@ -2838,6 +2890,7 @@ export class ItemService {
     rows: ItemRow[],
     rel: RelationMetadata,
     selected: RelationFieldSelection,
+    read: LocaleRead | null = null,
   ): Promise<void> {
     const alias = relationAlias(rel);
     const parentIds = uniqueStrings(rows.map((row) => row.id));
@@ -2863,7 +2916,7 @@ export class ItemService {
         publicationStateClause(this.deps.publicationState),
       ),
     );
-    const projected = await this.projectRelatedRows(rel.manyCollection, relatedRows, relatedPerm, selected.fields);
+    const projected = await this.projectRelatedRows(rel.manyCollection, relatedRows, relatedPerm, selected.fields, read);
     const byParent = new Map<string, Record<string, unknown>[]>();
     for (const related of relatedRows) {
       const parentId = related.data?.[rel.manyField];
@@ -2880,6 +2933,7 @@ export class ItemService {
     rows: ItemRow[],
     rel: RelationMetadata,
     selected: RelationFieldSelection,
+    read: LocaleRead | null = null,
   ): Promise<void> {
     const alias = relationAlias(rel);
     if (!rel.junctionCollection || !rel.junctionManyField || !rel.junctionOneField) {
@@ -2917,7 +2971,7 @@ export class ItemService {
     );
     const targetIds = uniqueStrings(junctionRows.map((row) => row.data?.[rel.junctionOneField!]));
     const targetById = targetIds.length > 0
-      ? await this.loadRelatedByIds(rel.oneCollection, targetIds, selected.fields)
+      ? await this.loadRelatedByIds(rel.oneCollection, targetIds, selected.fields, read)
       : new Map<string, Record<string, unknown>>();
     const bySource = new Map<string, Record<string, unknown>[]>();
     for (const junction of junctionRows) {
@@ -2969,6 +3023,7 @@ export class ItemService {
     collectionName: string,
     ids: string[],
     fields: string[],
+    read: LocaleRead | null = null,
   ): Promise<Map<string, Record<string, unknown>>> {
     const relatedCollection = await this.resolveCollection(collectionName);
     const relatedPerm = await this.perm(collectionName, 'read');
@@ -2986,7 +3041,7 @@ export class ItemService {
           publicationStateClause(this.deps.publicationState),
         ),
       );
-    return this.projectRelatedRows(collectionName, relatedRows as ItemRow[], relatedPerm, fields);
+    return this.projectRelatedRows(collectionName, relatedRows as ItemRow[], relatedPerm, fields, read);
   }
 
   private async projectRelatedRows(
@@ -2994,6 +3049,7 @@ export class ItemService {
     rows: ItemRow[],
     perm: CompiledPermission | null,
     fields: string[],
+    read: LocaleRead | null = null,
   ): Promise<Map<string, Record<string, unknown>>> {
     const knownFields = (await this.schemaService.getCompiled(collectionName))?.fields.map((f) => f.name) ?? [];
     const byId = new Map<string, Record<string, unknown>>();
@@ -3002,6 +3058,7 @@ export class ItemService {
         ? this.permissions.maskItem(perm, row, knownFields)
         : row;
       masked.data = await this.processCrypto(collectionName, masked.data as Record<string, unknown>, 'decrypt', masked.id, false, false, undefined, { dekWrapped: (masked as unknown as Record<string, unknown>).dekWrapped as string | null });
+      if (read) await this.flattenRows(collectionName, [masked], read);
       byId.set(masked.id, projectRelatedRow(masked, fields));
     }
     return byId;
