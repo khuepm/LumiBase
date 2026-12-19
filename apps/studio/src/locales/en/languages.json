@@ -143,5 +143,18 @@
     "saved": "Names saved.",
     "save": "Save names",
     "saveError": "Could not save the names."
+  },
+  "strings": {
+    "missingOnly": "Missing only",
+    "nothingMissing": "{{language}} has every string of this namespace.",
+    "referenceTitle": "The string to translate from, and its language",
+    "translate": "Translate",
+    "exportJson": "JSON",
+    "exportCsv": "CSV",
+    "import": "Import",
+    "exported": "Exported {{count}} strings.",
+    "exportError": "Could not export the strings.",
+    "imported": "Imported: {{created}} new, {{updated}} updated.",
+    "importError": "Could not import the file."
   }
 }
