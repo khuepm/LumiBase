@@ -8,7 +8,7 @@ import {
   userPolicies,
   type Database,
 } from '@lumibase/database';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import {
   detectAccessConflicts,
   type AccessPermissionInput,
@@ -58,7 +58,17 @@ export async function buildAccessConflictReport({
       enforceTfa: policies.enforceTfa,
     })
     .from(policies)
-    .where(and(scopeSite(policies.siteId, siteId), inArray(policies.id, finalPolicyIds)));
+    .where(
+      and(
+        scopeSite(policies.siteId, siteId),
+        inArray(policies.id, finalPolicyIds),
+        // A role's managed flag policy (#358) is the role's own Admin/App
+        // access, not a policy an operator chose to combine. Leaving it out
+        // keeps the report what it was while those flags lived on the role:
+        // an admin role may still take a granular policy.
+        isNull(policies.managedRoleId),
+      ),
+    );
 
   const policyNames = new Map(policyRows.map((p) => [p.id, p.name]));
   const permissionRows = await db

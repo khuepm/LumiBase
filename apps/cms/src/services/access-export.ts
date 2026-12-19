@@ -12,7 +12,7 @@ import {
   userSites,
   type Database,
 } from '@lumibase/database';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 
 export const ACCESS_EXPORT_SCHEMA = 'lumibase.access@v1';
 
@@ -92,7 +92,14 @@ export class AccessExportService {
     const { db, siteId } = this.deps;
     const [roleRows, policyRows, apiKeyRows] = await Promise.all([
       db.select().from(roles).where(scopeSite(roles.siteId, siteId)),
-      db.select().from(policies).where(scopeSite(policies.siteId, siteId)),
+      // A role's managed flag policy (#358) is derived from the role's own
+      // adminAccess/appAccess, which the manifest already carries: the target
+      // database re-creates it. Exporting it would import a second, unmanaged
+      // copy that no longer follows the role.
+      db
+        .select()
+        .from(policies)
+        .where(and(scopeSite(policies.siteId, siteId), isNull(policies.managedRoleId))),
       db.select().from(apiKeys).where(scopeSite(apiKeys.siteId, siteId)),
     ]);
 
