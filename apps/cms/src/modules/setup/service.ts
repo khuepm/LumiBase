@@ -14,7 +14,7 @@ import { ensureAdministratorMfaPolicy, finalizeSiteProvisioning, provisionSite, 
  *     option so the service stays runtime-agnostic.
  *
  *   - {@link SetupService.getCapabilities} → `GET /api/v1/setup/capabilities`
- *     Probes for the GeoIP MMDB file (filesystem `existsSync` check) and
+ *     Probes for the GeoIP MMDB file (same path as the anomaly detector) and
  *     SMTP env var. Both probes are optional and cheap so the wizard's
  *     conditional UI can update without a follow-up request.
  *
@@ -70,6 +70,7 @@ import {
   CONTENT_OS_FLAG_DEFAULTS,
   CONTENT_OS_SETTINGS_KEY,
 } from '../../services/feature-flags';
+import { isMmdbFileReadable } from '../anomaly/geo';
 import { AuditLogger } from '../audit/logger';
 import {
   serializeLockoutPolicy,
@@ -293,10 +294,10 @@ export type BackupCodesPersister = (
 ) => Promise<void>;
 
 /**
- * Capability probe for GeoIP. Default: filesystem check at the standard
- * volume path. Tests can inject a stub.
+ * Capability probe for GeoIP. Default: checks the same MMDB path the
+ * anomaly detector opens. Tests can inject a stub.
  */
-export type GeoipProbe = () => boolean;
+export type GeoipProbe = () => boolean | Promise<boolean>;
 
 export interface SetupServiceDeps {
   readonly db: Database;
@@ -371,7 +372,6 @@ export interface AuditLoggerLike {
 
 // ── service ─────────────────────────────────────────────────────────────
 
-const DEFAULT_GEOIP_PATH = '/var/lib/lumibase/geoip/GeoLite2-Country.mmdb';
 const SETUP_LOCK_TIMEOUT_MS = 5_000;
 const BACKUP_CODE_COUNT = 8;
 const BACKUP_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // strip I,O,0,1,L
@@ -406,10 +406,10 @@ export class SetupService {
    * failure must not fail the request.
    */
   async getCapabilities(): Promise<SetupCapabilities> {
-    const probe = this.deps.geoipProbe ?? defaultGeoipProbe;
+    const probe = this.deps.geoipProbe ?? isMmdbFileReadable;
     let geoipAvailable = false;
     try {
-      geoipAvailable = probe();
+      geoipAvailable = await probe();
     } catch {
       geoipAvailable = false;
     }
@@ -1403,17 +1403,6 @@ export const defaultBackupCodesPersister: BackupCodesPersister = async (
   const rows = hashes.map((codeHash) => ({ userId, codeHash }));
   await tx.insert(adminBackupCodes).values(rows);
 };
-
-function defaultGeoipProbe(): boolean {
-  try {
-    // Lazy require so Cloudflare Workers builds don't drag node:fs in.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-var-requires
-    const fs = require('node:fs') as typeof import('node:fs');
-    return fs.existsSync(DEFAULT_GEOIP_PATH);
-  } catch {
-    return false;
-  }
-}
 
 function pgErrorCode(err: unknown): string | undefined {
   return pgErrorField(err, 'code');

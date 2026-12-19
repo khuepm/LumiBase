@@ -59,3 +59,6 @@ docs/.i18n/parity-report.json
 
 # Local Redis snapshots
 *.rdb
+
+# MaxMind GeoLite2 databases: separately licensed, supplied by each operator
+*.mmdb

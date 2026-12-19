@@ -344,6 +344,17 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   `/auth/login`). A member promoted into the Studio since signing in now signs in again once.
 
 ### Fixed
+- **Setup wizard and anomaly detector now check the same GeoIP file.** The
+  wizard's `GET /api/v1/setup/capabilities` looked only at
+  `/var/lib/lumibase/geoip/GeoLite2-Country.mmdb`, while the detector opened
+  `LUMIBASE_GEOIP_PATH` or `data/geoip/GeoLite2-Country.mmdb`, so the warning
+  could clear with detection still off, or the other way round. The wizard now
+  checks the detector's path and also requires a readable regular file (a Docker
+  bind mount of a missing file creates a directory). The response shape is
+  unchanged. New `docker/docker-compose.geoip.yml` overlay mounts
+  `docker/geoip/` and sets the variable; `*.mmdb` is git-ignored. **Upgrade
+  note:** if you mounted the file at the old wizard path without
+  `LUMIBASE_GEOIP_PATH`, set it — geographic detection was not running.
 - **Config import `replace-managed` now deletes the collections its diff reports.** A managed collection missing from
   the manifest was shown as a deletion in the dry run but kept on apply. It is now deleted, still only with
   `allowDestructive`.

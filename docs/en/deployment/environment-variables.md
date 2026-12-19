@@ -1,11 +1,11 @@
 ---
-version: 51
-lastUpdated: 2026-12-19T09:55:20.990Z
+version: 52
+lastUpdated: 2026-12-19T14:15:08.970Z
 sourceLang: en
-contentHash: f7ecb806819cdffa
-codeVerified: 2026-12-19T09:55:20.990Z
-codeVerifiedHash: f7ecb806819cdffa
-codeVerifiedClaims: 170
+contentHash: e7659d73e05c0d1c
+codeVerified: 2026-12-19T14:15:08.970Z
+codeVerifiedHash: e7659d73e05c0d1c
+codeVerifiedClaims: 172
 ---
 
 # Environment Variables Reference
@@ -61,8 +61,9 @@ public/setup routes to it in production. See
 | `API_KEY_DEFAULT_TTL_DAYS` | ✗ | `90` | Lifetime of an API key created without `expiresAt` (#994). `0` restores the old never-expires default; an explicit `"expiresAt": null` always creates a non-expiring key. |
 | `FILE_UPLOAD_ALLOW_UNCATALOGUED_MIME` | ✗ | off | `true` lets `FILE_UPLOAD_ALLOWED_MIME_TYPES` admit types outside the upload catalogue, which are accepted without content sniffing (#993). Reported by `lumibase doctor --security`. |
 | `LUMIBASE_SETUP_TOKEN` | ✗ (secret) | — | Your own setup token, at least 24 characters (`openssl rand -base64 32`); a shorter value is ignored. Required to complete setup on **Cloudflare Workers** in production (`wrangler secret put LUMIBASE_SETUP_TOKEN`), which have no startup step to mint one. On Node/Docker it replaces the minted token. Remove it once setup is done. |
+| `LUMIBASE_GEOIP_PATH` | ✗ (Node/Docker only) | `data/geoip/GeoLite2-Country.mmdb` | Path to the MaxMind GeoLite2 Country database used for geographic anomaly detection. A relative path resolves from the process working directory. The setup wizard checks the same path. See [Docker Deployment](./docker.md). |
 
-With the flag on, every process that serves HTTP (`LUMIBASE_PROCESS_ROLE` `web` or
+With `LUMIBASE_REQUIRE_SETUP_TOKEN` on, every process that serves HTTP (`LUMIBASE_PROCESS_ROLE` `web` or
 `all`) mints the token as it starts, before it accepts requests, and prints it once:
 
 ```text

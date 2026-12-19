@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 6
-lastUpdated: 2026-12-03T23:10:49.932Z
+version: 7
+lastUpdated: 2026-12-19T14:15:08.197Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f2e4bf98806a1202
+sourceHash: e973c9e563c12f79
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T23:10:49.932Z
-codeVerifiedHash: f2e4bf98806a1202
-codeVerifiedClaims: 24
+codeVerified: 2026-12-19T14:15:08.197Z
+codeVerifiedHash: e973c9e563c12f79
+codeVerifiedClaims: 28
 ---
 
 <!-- check-parity: allow code-fences headings -->
@@ -106,7 +106,8 @@ Không có gì server cần nằm trên filesystem của container:
 
 Input chỉ đọc: `/app/dist`, `/app/drizzle`, `/app/studio`, các secret `*_FILE`,
 các file `ENCRYPTION_KEY_<id>`, và database GeoIP tùy chọn tại
-`/var/lib/lumibase/geoip/GeoLite2-Country.mmdb`.
+`LUMIBASE_GEOIP_PATH` (`/var/lib/lumibase/geoip/GeoLite2-Country.mmdb` khi dùng
+[overlay GeoIP](#cơ-sở-dữ-liệu-geoip-tuỳ-chọn)).
 
 Để chạy image đã publish theo cùng cách mà không dùng Compose:
 
@@ -284,6 +285,35 @@ LUMIBASE_DELIVER_RATE_LIMIT=1200
 # once per window instead of on every request. 0 = write on every request.
 LUMIBASE_APIKEY_TOUCH_INTERVAL=60
 ```
+
+## Cơ sở dữ liệu GeoIP (tuỳ chọn)
+
+Phát hiện bất thường theo địa lý đánh dấu các lần đăng nhập từ quốc gia mà người dùng
+chưa từng đăng nhập. Tính năng này cần cơ sở dữ liệu MaxMind GeoLite2 Country, vốn có
+giấy phép riêng nên LumiBase không kèm sẵn. Khi thiếu file, setup wizard hiện
+"GeoIP database is unavailable on this instance" và chỉ riêng kiểm tra này bị tắt.
+
+1. Tạo tài khoản MaxMind, chấp nhận giấy phép và tải GeoLite2 Country ở định dạng
+   `.mmdb`, không phải CSV.
+2. Lưu thành `docker/geoip/GeoLite2-Country.mmdb`. Git bỏ qua các file `.mmdb`. User
+   không phải root trong container phải đọc được file này.
+3. Thêm `docker/docker-compose.geoip.yml` làm override cuối cùng. Override production
+   xoá các volume của CMS được khai báo trước nó.
+
+```bash
+docker compose \
+  -f docker/docker-compose.yml \
+  -f docker/docker-compose.prod.yml \
+  -f docker/docker-compose.geoip.yml \
+  up -d
+```
+
+Overlay này mount thư mục và đặt `LUMIBASE_GEOIP_PATH`. Setup wizard và bộ phát hiện
+cùng đọc đường dẫn đó. Cơ sở dữ liệu chỉ được nạp một lần cho mỗi tiến trình, nên hãy
+khởi động lại CMS sau khi thêm hoặc thay file.
+
+Tính năng chỉ chạy trên runtime Node.js. Cloudflare Workers, gồm cả `pnpm dev` (chạy
+`wrangler dev`), không đọc được file, nên cảnh báo ở đó là bình thường và có thể bỏ qua.
 
 ## Rollback
 

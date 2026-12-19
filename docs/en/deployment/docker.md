@@ -1,11 +1,11 @@
 ---
-version: 6
-lastUpdated: 2026-12-03T23:10:49.932Z
+version: 7
+lastUpdated: 2026-12-19T14:15:08.197Z
 sourceLang: en
-contentHash: f2e4bf98806a1202
-codeVerified: 2026-12-03T23:10:49.932Z
-codeVerifiedHash: f2e4bf98806a1202
-codeVerifiedClaims: 24
+contentHash: e973c9e563c12f79
+codeVerified: 2026-12-19T14:15:08.197Z
+codeVerifiedHash: e973c9e563c12f79
+codeVerifiedClaims: 28
 ---
 
 # Docker Deployment
@@ -98,7 +98,8 @@ Nothing it needs is on the container filesystem:
 
 Read-only inputs: `/app/dist`, `/app/drizzle`, `/app/studio`, `*_FILE` secrets,
 `ENCRYPTION_KEY_<id>` files, and the optional GeoIP database at
-`/var/lib/lumibase/geoip/GeoLite2-Country.mmdb`.
+`LUMIBASE_GEOIP_PATH` (`/var/lib/lumibase/geoip/GeoLite2-Country.mmdb` with the
+[GeoIP overlay](#geoip-database-optional)).
 
 To run the published image the same way without Compose:
 
@@ -269,6 +270,36 @@ LUMIBASE_DELIVER_RATE_LIMIT=1200
 # once per window instead of on every request. 0 = write on every request.
 LUMIBASE_APIKEY_TOUCH_INTERVAL=60
 ```
+
+## GeoIP database (optional)
+
+Geographic anomaly detection flags sign-ins from a country the user has not
+signed in from before. It needs a MaxMind GeoLite2 Country database, which has its
+own license, so LumiBase does not ship one. Without it the setup wizard shows
+"GeoIP database is unavailable on this instance" and only this check stays off.
+
+1. Create a MaxMind account, accept the license, and download GeoLite2 Country in
+   the `.mmdb` format, not CSV.
+2. Save it as `docker/geoip/GeoLite2-Country.mmdb`. Git ignores `.mmdb` files. The
+   file must be readable by the container's non-root user.
+3. Add `docker/docker-compose.geoip.yml` as the last override. The production
+   override resets the CMS volumes declared before it.
+
+```bash
+docker compose \
+  -f docker/docker-compose.yml \
+  -f docker/docker-compose.prod.yml \
+  -f docker/docker-compose.geoip.yml \
+  up -d
+```
+
+The overlay mounts the folder and sets `LUMIBASE_GEOIP_PATH`. The setup wizard and
+the detector both read that path. The database is loaded once per process, so
+restart the CMS after you add or replace the file.
+
+This works only in the Node.js runtime. Cloudflare Workers, including `pnpm dev`
+(which runs `wrangler dev`), cannot read the file, so the warning is expected
+there and can be dismissed.
 
 ## Roll back
 
