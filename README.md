@@ -109,7 +109,7 @@ Guide: [`docs/en/getting-started.md`](./docs/en/getting-started.md) · packages:
 
 ### 2. The full Content OS platform
 
-Brings up the CMS plus everything it needs — PostgreSQL, Redis, MinIO, MeiliSearch, imgproxy — with development credentials already wired into the compose file.
+Brings up the CMS plus everything it needs — PostgreSQL, Redis, RustFS, MeiliSearch, imgproxy — with development credentials already wired into the compose file.
 
 ```bash
 git clone https://github.com/khuepm/lumibase.git && cd lumibase
@@ -145,7 +145,7 @@ set -a && source .env && set +a         # nothing auto-loads .env, including db:
 
 # infrastructure only — leave the `cms` service out so it does not take :1989
 docker compose -f docker/docker-compose.yml up -d \
-  postgres redis minio minio-init meilisearch imgproxy
+  postgres redis rustfs rustfs-init meilisearch imgproxy
 pnpm db:migrate
 
 pnpm cms:dev                            # Hono API on :1989

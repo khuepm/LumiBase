@@ -74,7 +74,7 @@ External Services:
 │         ┌────────────────────┼────────────────────┐              │
 │         │                    │                    │              │
 │  ┌──────▼──────┐  ┌─────────▼─────────┐  ┌──────▼──────┐       │
-│  │    Redis    │  │    PostgreSQL     │  │    MinIO    │       │
+│  │    Redis    │  │    PostgreSQL     │  │   RustFS    │       │
 │  │  Port 6379 │  │    Port 5432      │  │  Port 9000  │       │
 │  │  (Cache +  │  │                   │  │  (S3-compat │       │
 │  │   Queues)  │  │                   │  │   storage)  │       │
@@ -97,7 +97,7 @@ External Services:
 | CMS API | Worker (edge) | Node.js container |
 | Database | PostgreSQL via Hyperdrive | PostgreSQL 16 container |
 | Cache | Cloudflare KV | Redis 7 |
-| Object Storage | Cloudflare R2 | MinIO (S3-compatible) |
+| Object Storage | Cloudflare R2 | RustFS (S3-compatible) |
 
 ### Integrated Tooling (Docker)
 

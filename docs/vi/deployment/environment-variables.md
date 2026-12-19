@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 51
-lastUpdated: 2026-12-19T09:55:20.990Z
+version: 52
+lastUpdated: 2026-12-19T14:13:46.075Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f7ecb806819cdffa
+sourceHash: f473880f11cab9dd
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T09:55:20.990Z
-codeVerifiedHash: f7ecb806819cdffa
+codeVerified: 2026-12-19T14:13:46.075Z
+codeVerifiedHash: f473880f11cab9dd
 codeVerifiedClaims: 170
 ---
 
@@ -171,7 +171,7 @@ Với Cloudflare Workers, dùng binding `HYPERDRIVE` (xem [Binding Cloudflare](#
 
 | Biến | Bắt buộc | Mô tả |
 |------|----------|-------|
-| `S3_ENDPOINT` | Chỉ Docker/S3 | URL endpoint tương thích S3 (vd MinIO: `http://localhost:9000`) |
+| `S3_ENDPOINT` | Chỉ Docker/S3 | URL endpoint tương thích S3 (vd RustFS: `http://localhost:9000`) |
 | `S3_ACCESS_KEY` | Chỉ Docker/S3 | Access key S3 |
 | `S3_SECRET_KEY` | Chỉ Docker/S3 | Secret key S3 |
 | `S3_BUCKET` | Chỉ Docker/S3 | Tên bucket lưu trữ (mặc định: `lumibase-media`) |

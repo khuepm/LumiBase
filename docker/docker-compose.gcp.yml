@@ -31,21 +31,19 @@ services:
   redis:
     ports: !reset []
 
-  minio:
-    # MinIO root credentials double as the S3 access/secret key pair the CMS,
-    # imgproxy, and minio-init all authenticate with — keep them in sync.
+  rustfs:
+    # RustFS root credentials double as the S3 access/secret key pair the CMS,
+    # imgproxy, and rustfs-init all authenticate with — keep them in sync.
     environment:
-      MINIO_ROOT_USER: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY in .env}
-      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:?set S3_SECRET_KEY in .env}
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY in .env}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY in .env}
     ports: !reset []
 
-  minio-init:
-    # Re-alias with the production credentials so bucket creation succeeds.
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set local http://minio:9000 ${S3_ACCESS_KEY} ${S3_SECRET_KEY} &&
-      mc mb --ignore-existing local/lumibase-media
-      "
+  rustfs-init:
+    # Sign the bucket-creation request with the production credentials.
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
 
   meilisearch:
     environment:
@@ -58,7 +56,7 @@ services:
       IMGPROXY_KEY: ${IMGPROXY_KEY:?set IMGPROXY_KEY in .env}
       IMGPROXY_SALT: ${IMGPROXY_SALT:?set IMGPROXY_SALT in .env}
       IMGPROXY_USE_S3: "true"
-      IMGPROXY_S3_ENDPOINT: http://minio:9000
+      IMGPROXY_S3_ENDPOINT: http://rustfs:9000
       IMGPROXY_S3_REGION: ${S3_REGION:-us-east-1}
       AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
       AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
@@ -86,7 +84,7 @@ services:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY in .env}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?set CORS_ALLOWED_ORIGINS in .env}
       # Storage / search / image-proxy secrets (must differ from dev defaults).
-      S3_ENDPOINT: http://minio:9000
+      S3_ENDPOINT: http://rustfs:9000
       S3_ACCESS_KEY: ${S3_ACCESS_KEY}
       S3_SECRET_KEY: ${S3_SECRET_KEY}
       S3_BUCKET: lumibase-media

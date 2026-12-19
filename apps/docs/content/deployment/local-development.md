@@ -106,7 +106,7 @@ Expected output:
 | Service | URL | Credentials |
 |---------|-----|-------------|
 | CMS API | http://localhost:1989 | — |
-| MinIO Console | http://localhost:9001 | minioadmin / minioadmin |
+| RustFS Console | http://localhost:9001 | minioadmin / minioadmin |
 | MeiliSearch | http://localhost:7700 | Key: `lumibase_dev_key` |
 | Bull Board | http://localhost:3001 | — |
 | PostgreSQL | localhost:5432 | lumibase / lumibase_dev |
@@ -177,7 +177,7 @@ If you prefer running the CMS directly on your host (for faster iteration or deb
 
 ```bash
 # Start only infrastructure services
-docker compose up -d postgres redis minio meilisearch imgproxy
+docker compose up -d postgres redis rustfs rustfs-init meilisearch imgproxy
 
 # Install dependencies
 pnpm install

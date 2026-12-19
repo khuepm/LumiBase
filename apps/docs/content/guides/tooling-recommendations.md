@@ -196,14 +196,14 @@ imgproxy:
     IMGPROXY_USE_S3: "true"
     AWS_ACCESS_KEY_ID: minioadmin
     AWS_SECRET_ACCESS_KEY: minioadmin
-    IMGPROXY_S3_ENDPOINT: http://minio:9000
+    IMGPROXY_S3_ENDPOINT: http://rustfs:9000
   ports:
     - "8080:8080"
 ```
 
 **Features:**
 - Lazy processing (transforms on first request, then cached)
-- Supports reading from S3/MinIO directly
+- Supports reading from S3-compatible storage directly
 - Low memory footprint (libvips-based)
 - Automatic format negotiation (serves WebP/AVIF when supported)
 
