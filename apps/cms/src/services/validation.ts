@@ -3,8 +3,11 @@ import { checkSlug, codePointLength, type SlugPolicy } from '@lumibase/contracts
 import {
   SINGLE_CHOICE_INTERFACES,
   TEXT_LENGTH_FIELD_TYPES,
+  isEmptyTranslation,
   isLanguageCode,
   isTranslatableField,
+  requiredLanguages,
+  type ValidationLanguages,
 } from '@lumibase/contracts/schemas';
 import {
   isZonedDateTimeField,
@@ -53,6 +56,8 @@ export interface ValidationIssue {
   message: string;
   /** Path segments (array indices stay numbers) — precise for nested blocks. */
   path?: Array<string | number>;
+  /** Language the issue is about, for a translatable field (#1164). */
+  locale?: string;
 }
 
 export interface ValidateItemOptions {
@@ -79,11 +84,18 @@ export interface ValidateItemOptions {
   context?: Record<string, unknown>;
   /** Stored item data before this write (updates only) — enables `allowClear: false` (#751). */
   current?: Record<string, unknown> | null;
+  /**
+   * The site's languages (#1164). With them a translatable field refuses a
+   * language that is not in the registry and `required` is checked per
+   * language. Without them only the shape of the map is checked.
+   */
+  languages?: ValidationLanguages;
 }
 
 interface SchemaContext {
   blockTemplates: BlockTemplateMap;
   depth: number;
+  languages?: ValidationLanguages;
 }
 
 interface RuleObject {
@@ -194,15 +206,32 @@ function sanitizeLegacyRichText(value: unknown): unknown {
  * A translatable field stores one value per language (ADR-1164 §2): the
  * field's own type, rules and options describe ONE language, and the stored
  * value is an object of those keyed by language code. A language may be
- * absent or `null`; `required` asks for the map itself.
+ * absent or `null`.
+ *
+ * With the site's languages (`ctx.languages`) a key outside the registry is
+ * refused, and `required` asks for a non-empty value in the default language,
+ * or in every enabled language when `options.translatableRequired` is `all`.
+ * Without them `required` asks for the map itself. Every issue names its
+ * language in `params.locale`.
  */
 function buildTranslatableSchema(field: CompiledField, ctx: SchemaContext, skipRequired: boolean): ZodTypeAny {
   const oneLanguage = buildFieldSchema({ ...field, translatable: false, required: false }, ctx, true);
   const name = field.name;
   const required = field.required && !skipRequired;
+  const languages = ctx.languages;
+  const mustHave = required && languages ? requiredLanguages(field.options, languages) : [];
+  const known = languages ? new Set(languages.known) : null;
   const map = z.unknown().transform((value, zctx) => {
+    const missing = (language: string) =>
+      zctx.addIssue({
+        code: 'custom',
+        path: [language],
+        params: { code: 'required', locale: language },
+        message: `Field "${name}" is required in ${language}.`,
+      });
     if (value === null || value === undefined) {
-      if (required) {
+      if (required && mustHave.length > 0) mustHave.forEach(missing);
+      else if (required) {
         zctx.addIssue({ code: 'custom', params: { code: 'invalid_type' }, message: `Field "${name}" is required.` });
       }
       return value;
@@ -226,6 +255,18 @@ function buildTranslatableSchema(field: CompiledField, ctx: SchemaContext, skipR
         });
         continue;
       }
+      if (known && !known.has(language)) {
+        // An empty value for an unknown language is dropped, not refused: a
+        // language removed from the registry leaves such keys behind.
+        if (isEmptyTranslation(raw)) continue;
+        zctx.addIssue({
+          code: 'custom',
+          path: [language],
+          params: { code: 'locale_not_supported', locale: language },
+          message: `"${language}" is not a language of this site (field "${name}").`,
+        });
+        continue;
+      }
       const parsed = oneLanguage.safeParse(raw);
       if (parsed.success) {
         out[language] = parsed.data === undefined ? null : parsed.data;
@@ -236,10 +277,13 @@ function buildTranslatableSchema(field: CompiledField, ctx: SchemaContext, skipR
         zctx.addIssue({
           code: 'custom',
           path: [language, ...issue.path.filter((seg): seg is string | number => typeof seg !== 'symbol')],
-          params: { code: typeof params?.code === 'string' ? params.code : issue.code },
+          params: { code: typeof params?.code === 'string' ? params.code : issue.code, locale: language },
           message: issue.message,
         });
       }
+    }
+    for (const language of mustHave) {
+      if (isEmptyTranslation(out[language])) missing(language);
     }
     return out;
   });
@@ -387,6 +431,7 @@ export function validateItem(
   const ctx: SchemaContext = {
     blockTemplates: options.blockTemplates ?? new Map(),
     depth: options.depth ?? 0,
+    languages: options.languages,
   };
   const shape: Record<string, ZodTypeAny> = {};
   for (const f of compiledFields) {
@@ -404,9 +449,10 @@ export function validateItem(
         const path = i.path.filter((p): p is string | number => typeof p !== 'symbol');
         // Block (#748) and option-parity (#751) issues are raised as `custom`
         // with the semantic code in params.
-        const params = (i as { params?: { code?: unknown } }).params;
+        const params = (i as { params?: { code?: unknown; locale?: unknown } }).params;
         const code = typeof params?.code === 'string' ? params.code : i.code;
-        return { field: path.join('.'), code, message: i.message, path };
+        const locale = typeof params?.locale === 'string' ? params.locale : undefined;
+        return { field: path.join('.'), code, message: i.message, path, ...(locale ? { locale } : {}) };
       });
   return { ok: false, issues: [...zodIssues, ...clearIssues] };
 }
@@ -415,7 +461,7 @@ export function validateItem(
 // Dynamic zones (#748): `blocks` fields
 // ---------------------------------------------------------------------------
 
-type IssueSink = (path: Array<string | number>, message: string, code?: string) => void;
+type IssueSink = (path: Array<string | number>, message: string, code?: string, locale?: string) => void;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -438,9 +484,9 @@ function buildBlocksSchema(field: CompiledField, ctx: SchemaContext): ZodTypeAny
 
   const inner = z.unknown().transform((value, zctx) => {
     let failed = false;
-    const sink: IssueSink = (path, message, code = 'custom') => {
+    const sink: IssueSink = (path, message, code = 'custom', locale) => {
       failed = true;
-      zctx.addIssue({ code: 'custom', message, path, params: { code } });
+      zctx.addIssue({ code: 'custom', message, path, params: locale ? { code, locale } : { code } });
     };
     if (value === undefined) {
       sink([], 'Required', 'invalid_type');
@@ -491,9 +537,9 @@ function validateBlock(
     return null;
   }
   let ok = true;
-  const fail: IssueSink = (path, message, code) => {
+  const fail: IssueSink = (path, message, code, locale) => {
     ok = false;
-    sink([index, ...path], message, code);
+    sink([index, ...path], message, code, locale);
   };
 
   for (const key of Object.keys(raw)) {
@@ -556,10 +602,11 @@ function validateBlock(
   const nested = validateItem(templateFields, rawData, {
     blockTemplates: ctx.blockTemplates,
     depth: ctx.depth + 1,
+    languages: ctx.languages,
   });
   if (!nested.ok) {
     for (const issue of nested.issues) {
-      fail(['data', ...(issue.path ?? issue.field.split('.'))], issue.message, issue.code);
+      fail(['data', ...(issue.path ?? issue.field.split('.'))], issue.message, issue.code, issue.locale);
     }
     return null;
   }

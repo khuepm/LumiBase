@@ -22,6 +22,8 @@ import {
 import { and, asc, desc, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { SchemaService } from './schema-service';
 import { validateItem, type ValidationIssue } from './validation';
+import { isTranslatableField, type ValidationLanguages } from '@lumibase/contracts/schemas';
+import { readLanguageRegistry } from './language-registry';
 import {
   ItemIntegrityError,
   applyFieldDefaults,
@@ -300,8 +302,22 @@ interface CryptoRecordOpts {
   wrappedDek?: string | null;
 }
 
+/** One problem of a refused write, addressed to a field and, for a translatable field, a language. */
+export interface ItemErrorIssue {
+  field: string;
+  code: string;
+  message: string;
+  locale?: string;
+}
+
 export class ItemServiceError extends Error {
-  constructor(public code: string, message: string, public status = 400) {
+  constructor(
+    public code: string,
+    message: string,
+    public status = 400,
+    /** Per-field detail, so a client can mark the field and the language tab (#1164). */
+    public issues?: ItemErrorIssue[],
+  ) {
     super(message);
     this.name = 'ItemServiceError';
   }
@@ -1774,16 +1790,38 @@ export class ItemService {
     const blockTemplates = hasBlocksFields(compiled.fields)
       ? await resolveBlockTemplates(compiled.fields, (name) => this.schemaService.getCompiled(name))
       : undefined;
-    const result = validateItem(compiled.fields, data, { partial, layout, context, current, blockTemplates });
+    const languages = await this.validationLanguages(compiled.fields, blockTemplates);
+    const result = validateItem(compiled.fields, data, { partial, layout, context, current, blockTemplates, languages });
     if (!result.ok) {
       throw new ItemServiceError(
         'VALIDATION',
         result.issues.map((i) => `${i.field}: ${i.message}`).join('; '),
         400,
+        result.issues.map((i) => ({ field: i.field, code: i.code, message: i.message, ...(i.locale ? { locale: i.locale } : {}) })),
       );
     }
     if (partial || !layout) return result.data;
     return applyHiddenValuePolicy(compiled.fields, result.data, layout).data;
+  }
+
+  /**
+   * The site's languages, for validating translatable fields (#1164). Read
+   * only when the collection, or a block it can hold, has such a field.
+   */
+  private async validationLanguages(
+    fields: readonly CompiledField[],
+    blockTemplates?: ReadonlyMap<string, CompiledField[]>,
+  ): Promise<ValidationLanguages | undefined> {
+    const anyTranslatable =
+      fields.some((f) => isTranslatableField(f)) ||
+      [...(blockTemplates?.values() ?? [])].some((template) => template.some((f) => isTranslatableField(f)));
+    if (!anyTranslatable) return undefined;
+    const registry = await readLanguageRegistry(this.deps.db, this.deps.siteId);
+    return {
+      defaultLanguage: registry.defaultLanguage,
+      enabled: registry.languages.filter((l) => l.enabled).map((l) => l.code),
+      known: registry.languages.map((l) => l.code),
+    };
   }
 
   /**
@@ -1805,7 +1843,9 @@ export class ItemService {
       await assertManyToOneTargets(tx, scope, entries);
     } catch (err) {
       if (err instanceof ItemIntegrityError) {
-        throw new ItemServiceError(err.code, err.message, err.status);
+        throw new ItemServiceError(err.code, err.message, err.status, [
+          { field: err.field, code: err.code, message: err.message, ...(err.locale ? { locale: err.locale } : {}) },
+        ]);
       }
       throw err;
     }
@@ -3592,7 +3632,8 @@ export class ItemService {
     const blockTemplates = hasBlocksFields(compiled.fields)
       ? await resolveBlockTemplates(compiled.fields, (name) => this.schemaService.getCompiled(name))
       : undefined;
-    const result = validateItem(compiled.fields, subject, { partial: false, layout, context: subject, blockTemplates });
+    const languages = await this.validationLanguages(compiled.fields, blockTemplates);
+    const result = validateItem(compiled.fields, subject, { partial: false, layout, context: subject, blockTemplates, languages });
     return result.ok ? [] : result.issues;
   }
 

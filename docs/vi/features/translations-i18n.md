@@ -1,10 +1,10 @@
 ---
-version: 4
-lastUpdated: 2026-12-19T02:49:30.637Z
+version: 5
+lastUpdated: 2026-12-19T02:59:18.828Z
 sourceLang: vi
-contentHash: df503cd4b0c73c69
-codeVerified: 2026-12-19T02:49:30.637Z
-codeVerifiedHash: df503cd4b0c73c69
+contentHash: f6d913af752836fd
+codeVerified: 2026-12-19T02:59:18.828Z
+codeVerifiedHash: f6d913af752836fd
 codeVerifiedClaims: 30
 ---
 
@@ -28,6 +28,10 @@ Cột `translatable` của `lumibase_fields` đánh dấu field lưu một giá 
 - Khi bật, mỗi giá trị hiện có được bọc thành `{ [defaultLanguage]: value }`. Khi tắt, field giữ giá trị của ngôn ngữ mặc định và bỏ các ngôn ngữ khác; bản xem trước báo số item có ngôn ngữ khác trong `losingTranslations`. Item đã xoá mềm cũng được chuyển đổi. Các revision đã lưu giữ nguyên dạng lúc lưu.
 - Tắt cờ trên field `translatable-text` đổi field thành interface `input`, kiểu `string`.
 - Cập nhật field qua `PUT /api/v1/collections/:name/fields/:field` với `translatable` khác giá trị đang lưu cũng chuyển đổi dữ liệu trong cùng transaction. Không đổi tên field và đổi cờ trong cùng một lần cập nhật (`409 TRANSLATABLE_CHANGE_WITH_RENAME`).
+- `required` trên field có cờ yêu cầu giá trị không rỗng ở ngôn ngữ mặc định. Đặt `options.translatableRequired` thành `all` để yêu cầu mọi ngôn ngữ đang bật; giá trị mặc định là `default`. Lỗi có mã `required`.
+- `unique` trên field có cờ được kiểm tra theo từng ngôn ngữ: hai item không được có cùng giá trị ở cùng một ngôn ngữ, nhưng cùng giá trị ở hai ngôn ngữ khác nhau thì được. Lỗi là `409 RECORD_NOT_UNIQUE`.
+- Ghi giá trị ở một ngôn ngữ không có trong danh mục của site bị từ chối với mã `locale_not_supported`. Ngôn ngữ đang tắt vẫn ghi được. Giá trị rỗng của ngôn ngữ không có trong danh mục bị bỏ khỏi map.
+- Khi một lần ghi bị từ chối, phần tử lỗi có thêm mảng `issues`, mỗi phần tử gồm `field`, `code`, `message` và `locale` nếu lỗi thuộc về một ngôn ngữ. Studio dùng `locale` để mở và đánh dấu đúng tab ngôn ngữ.
 - Khi ghi item, giá trị của field có cờ phải là object có khoá là mã ngôn ngữ, hoặc `null`. Kiểu, rule và option của field được kiểm tra trên từng ngôn ngữ. Giá trị phẳng bị từ chối với mã `translatable_map_expected`, khoá không phải mã ngôn ngữ bị từ chối với mã `invalid_language_code`. Field trong block được kiểm tra theo cùng cách.
 - Export, nhân bản item, typegen, OpenAPI, promote giữa các environment và locale generator nhận biết field qua cờ. Typegen sinh `Partial<Record<Locale, T>>` với `T` là kiểu của một ngôn ngữ. Locale generator chỉ dịch field có giá trị là chuỗi.
 
@@ -116,7 +120,6 @@ Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missi
 
 ## 7. Chưa có (epic #1164)
 
-- Kiểm tra `required` và `unique` theo từng ngôn ngữ. Hiện `required` chỉ yêu cầu có map.
 - Chế độ Translation, translation memory và phần trăm hoàn thành ở trình sửa item chỉ tính field có giá trị là chuỗi.
 - Tham số `locale` và `fallback` trên API đọc. Hiện API luôn trả về toàn bộ map theo ngôn ngữ.
 - Search theo ngôn ngữ.

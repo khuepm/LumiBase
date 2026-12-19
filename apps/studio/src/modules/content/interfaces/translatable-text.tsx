@@ -2,8 +2,10 @@ import type { FieldResource } from '@lumibase/sdk';
 import { useSiteLanguages } from '../use-site-locales';
 import { cn } from '@/lib/cn';
 import { contentDirProps } from '@/lib/text-direction';
+import { useErrorLocales } from './translatable-field';
 
 export function TranslatableText({
+  field,
   value,
   onChange,
 }: {
@@ -12,6 +14,7 @@ export function TranslatableText({
   onChange: (next: unknown) => void;
 }) {
   const { locales: supportedLangs, isLoaded, isError } = useSiteLanguages();
+  const errorLocales = useErrorLocales(field.name);
 
   // The value is expected to be a Record<string, string> (e.g. { en: "Hello", vi: "Xin chào" })
   const map = (typeof value === 'object' && value !== null ? value : {}) as Record<string, string>;
@@ -40,8 +43,12 @@ export function TranslatableText({
             // the UI language is (an Arabic value in an English UI is RTL, #761).
             {...contentDirProps(lang)}
             value={map[lang] ?? ''}
+            aria-invalid={errorLocales.includes(lang) || undefined}
             onChange={(e) => updateLocale(lang, e.target.value)}
-            className="flex-1 rounded-md border bg-background px-3 py-1.5 text-sm outline-none focus:border-primary"
+            className={cn(
+              'flex-1 rounded-md border bg-background px-3 py-1.5 text-sm outline-none focus:border-primary',
+              errorLocales.includes(lang) && 'border-destructive',
+            )}
             placeholder={`Translation for ${lang.toUpperCase()}...`}
           />
         </div>

@@ -144,6 +144,10 @@ export function requestItemOptions(
 const buildService = (c: Context<AppEnv>) => itemServiceForRequest(c, requestItemOptions(c));
 
 const toError = (err: unknown) => {
+  if (err instanceof ItemServiceError && err.issues?.length) {
+    // `issues` names each field and, for a translatable field, the language (#1164).
+    return { status: err.status, body: { errors: [{ code: err.code, message: err.message, issues: err.issues }] } };
+  }
   if (err instanceof ItemServiceError || err instanceof ContentVersionError) {
     return { status: err.status, body: { errors: [{ code: err.code, message: err.message }] } };
   }

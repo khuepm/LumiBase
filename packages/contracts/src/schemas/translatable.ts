@@ -102,6 +102,29 @@ export function canBeTranslatable(field: TranslatableCandidate): boolean {
   return translatableRefusal(field) === null;
 }
 
+export type TranslatableRequiredMode = 'default' | 'all';
+
+/** The languages a write is checked against: taken from the site's registry. */
+export interface ValidationLanguages {
+  defaultLanguage: string;
+  /** Enabled languages, in registry order. */
+  enabled: readonly string[];
+  /** Every language of the registry, enabled or not. A write may use any of them. */
+  known: readonly string[];
+}
+
+/** `options.translatableRequired` of a field, defaulting to `default`. */
+export function translatableRequiredMode(options: unknown): TranslatableRequiredMode {
+  return (options as { translatableRequired?: unknown } | null | undefined)?.translatableRequired === 'all' ? 'all' : 'default';
+}
+
+/** The languages a required translatable field must be filled in. */
+export function requiredLanguages(options: unknown, languages: ValidationLanguages): string[] {
+  return translatableRequiredMode(options) === 'all'
+    ? [...new Set([languages.defaultLanguage, ...languages.enabled])]
+    : [languages.defaultLanguage];
+}
+
 /** A plain object whose keys are all language codes: the stored shape of a translatable value. */
 export function isLocaleMap(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;

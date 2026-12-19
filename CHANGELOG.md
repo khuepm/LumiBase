@@ -29,6 +29,10 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   flagged field one language at a time. Export, duplicate, typegen, OpenAPI, environment promotion and the locale
   generator read the flag instead of the interface name. **Upgrade:** a write to a translatable field must send an
   object keyed by language code; a flat value is refused (`translatable_map_expected`).
+  Translatable fields are validated **per language** (LM5): `required` asks for the default language, or every
+  enabled language with `options.translatableRequired: "all"`; `unique` is checked per language; a refused write
+  returns `issues[{ field, code, message, locale? }]` and Studio opens the language tab that has the problem.
+  **Upgrade:** a write in a language that is not in the site's registry is refused (`locale_not_supported`).
   **Upgrade:** Studio and the server no longer assume English and Vietnamese when a site has no `locales` setting;
   such a site now has its default language only. Migration `0085_language_registry_backfill` writes
   `[default language, en, vi]` for every existing site without the setting, so existing sites keep the languages they

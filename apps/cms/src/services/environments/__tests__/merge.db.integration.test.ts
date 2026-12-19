@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { auditLog, environmentMergeRuns, environments, items, revisions, type Database } from '@lumibase/database';
 import { mergeContent } from '../merge';
@@ -49,6 +49,10 @@ describe.skipIf(!hasDbIntegrationUrl)('Content Environments — three-way merge 
   });
   beforeEach(async () => {
     await h.reset();
+    // The origin translates into en + vi (#1164); a fork copies the setting.
+    await db.execute(
+      sql`INSERT INTO lumibase_settings (id, site_id, key, value) VALUES ('set_env_merge_loc', ${ORIGIN}, 'locales', ${JSON.stringify({ supported: ['en', 'vi'] })}::jsonb) ON CONFLICT DO NOTHING`,
+    );
     const s = new SchemaService({ db, siteId: ORIGIN });
     await s.createCollection({ name: 'posts', label: 'Posts', primaryKeyType: 'string' });
     await s.createField('posts', { name: 'title', type: 'string', interface: 'input' });

@@ -8,7 +8,8 @@ import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { usePermissions } from '@/lib/use-permissions';
 import { FieldsTab, requiredError } from './item-detail';
-import { checkRequired, useFormLayout, validationErrorsFrom } from './form-layout-state';
+import { checkRequired, useFormLayout, validationErrorsFrom, validationLocalesFrom } from './form-layout-state';
+import { TranslatableErrorsContext } from './interfaces/translatable-field';
 import { DraftReviewPanel } from './draft-review-panel';
 import { useReviewRollout, useReviewSession } from './use-review-pilot';
 import { useSiteLocales } from './use-site-locales';
@@ -57,6 +58,7 @@ export function ItemCreate({ collection, intentField }: { collection: string; in
   });
   const layout = useFormLayout(collection);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [errorLocales, setErrorLocales] = useState<Record<string, string[]>>({});
 
   const createMutation = useMutation({
     mutationFn: async () => {
@@ -68,6 +70,7 @@ export function ItemCreate({ collection, intentField }: { collection: string; in
     },
     onError: (err: Error) => {
       setFieldErrors(validationErrorsFrom(err, (fieldsQuery.data ?? []).map((f) => f.name)));
+      setErrorLocales(validationLocalesFrom(err));
     },
     onSuccess: (item) => {
       void queryClient.invalidateQueries({ queryKey: ['items', collection] });
@@ -120,6 +123,7 @@ export function ItemCreate({ collection, intentField }: { collection: string; in
             </p>
           )}
           <FieldRevealContext.Provider value={fieldFocus.reveal}>
+            <TranslatableErrorsContext.Provider value={errorLocales}>
             <FieldsTab
               fields={fields}
               value={draft}
@@ -131,6 +135,7 @@ export function ItemCreate({ collection, intentField }: { collection: string; in
               layout={layout}
               errors={fieldErrors}
             />
+            </TranslatableErrorsContext.Provider>
           </FieldRevealContext.Provider>
         </section>
         {/* Draft review of the unsaved form (Jev J08): only profile fields the

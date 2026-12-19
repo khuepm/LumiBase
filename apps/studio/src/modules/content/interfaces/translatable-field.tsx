@@ -1,10 +1,22 @@
-import { useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import { Languages } from 'lucide-react';
 import type { FieldResource } from '@lumibase/sdk';
 import { isEmptyTranslation, isLocaleMap } from '@lumibase/contracts/field';
 import { cn } from '@/lib/cn';
 import { useSiteLanguages } from '../use-site-locales';
 import type { InterfaceComponent, InterfaceProps } from './types';
+
+/**
+ * Field name → languages the last refused save complained about. The item form
+ * provides it; a translatable editor marks those language tabs (#1164 LM5).
+ */
+export const TranslatableErrorsContext = createContext<Readonly<Record<string, readonly string[]>>>({});
+
+/** Languages with a server-side error for this field. */
+export function useErrorLocales(fieldName: string): readonly string[] {
+  return useContext(TranslatableErrorsContext)[fieldName] ?? NO_LOCALES;
+}
+const NO_LOCALES: readonly string[] = [];
 
 /**
  * Editor for a translatable field that is not a `translatable-text` field
@@ -21,6 +33,12 @@ export function createTranslatableField(
   return function TranslatableField({ field, value, onChange, disabled }: InterfaceProps<unknown>) {
     const { languages, defaultLanguage, isLoaded, isError } = useSiteLanguages();
     const [picked, setPicked] = useState<string | null>(null);
+    const errorLocales = useErrorLocales(field.name);
+    const firstError = errorLocales[0] ?? null;
+    // A refused save opens the language that has the problem.
+    useEffect(() => {
+      if (firstError) setPicked(firstError);
+    }, [firstError]);
     const active = picked && languages.some((l) => l.code === picked) ? picked : (defaultLanguage ?? languages[0]?.code ?? null);
 
     // A value saved before the field was translatable is the default-language value.
@@ -49,17 +67,20 @@ export function createTranslatableField(
           {languages.map((language) => {
             const filled = !isEmptyTranslation(map[language.code]);
             const selected = language.code === active;
+            const invalid = errorLocales.includes(language.code);
             return (
               <button
                 key={language.code}
                 type="button"
                 role="tab"
                 aria-selected={selected}
-                title={`${language.name}${filled ? '' : ' (empty)'}`}
+                data-invalid={invalid || undefined}
+                title={`${language.name}${invalid ? ' (has an error)' : filled ? '' : ' (empty)'}`}
                 onClick={() => setPicked(language.code)}
                 className={cn(
                   'flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium uppercase',
                   selected ? 'border-primary bg-primary/10 text-foreground' : 'bg-background text-muted-foreground hover:text-foreground',
+                  invalid && 'border-destructive text-destructive',
                 )}
               >
                 {language.code}
@@ -67,7 +88,7 @@ export function createTranslatableField(
                   aria-hidden
                   className={cn('h-1.5 w-1.5 rounded-full', filled ? 'bg-emerald-500' : 'bg-muted-foreground/30')}
                 />
-                <span className="sr-only">{filled ? 'has a value' : 'empty'}</span>
+                <span className="sr-only">{filled ? 'has a value' : 'empty'}{invalid ? ', has an error' : ''}</span>
               </button>
             );
           })}
