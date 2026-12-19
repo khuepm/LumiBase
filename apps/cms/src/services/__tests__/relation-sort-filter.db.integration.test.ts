@@ -142,6 +142,21 @@ describe.skipIf(!hasDbIntegrationUrl)('#1256 TB07 relation sort / filter — DB 
     });
   });
 
+  it('applies the requested publication cohort to the related rows', async () => {
+    const ids = await seed(db);
+    await db.update(items).set({ status: 'published' }).where(eq(items.siteId, SITE));
+    await db.update(items).set({ status: 'draft' }).where(eq(items.id, ids.bob!));
+    const live = new ItemService({ db, siteId: SITE, publicationState: 'live' });
+    // A draft author is outside the live cohort: it neither matches nor orders.
+    expect(titles(await live.list('posts', { filter: { 'author.name': { _eq: 'Bob' } } }))).toEqual([]);
+    expect(titles(await live.list('posts', { filter: { 'author.name': { _eq: 'Ada' } } }))).toEqual(['p-ada']);
+    const pair = { title: { _in: ['p-ada', 'p-bob'] } };
+    expect(titles(await live.list('posts', { filter: pair, sort: ['author.age'] }))).toEqual(['p-ada', 'p-bob']);
+    // Without a cohort Bob (9) sorts before Ada (36).
+    const all = new ItemService({ db, siteId: SITE });
+    expect(titles(await all.list('posts', { filter: pair, sort: ['author.age'] }))).toEqual(['p-bob', 'p-ada']);
+  });
+
   it('pages through tied related values exactly once', async () => {
     const svc = new ItemService({ db, siteId: SITE });
     const seen: string[] = [];
