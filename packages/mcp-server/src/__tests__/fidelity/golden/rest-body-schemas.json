@@ -389,6 +389,9 @@
       "encrypted": {
         "type": "boolean"
       },
+      "translatable": {
+        "type": "boolean"
+      },
       "classification": {
         "type": "string",
         "enum": [
@@ -706,6 +709,9 @@
               "type": "boolean"
             },
             "encrypted": {
+              "type": "boolean"
+            },
+            "translatable": {
               "type": "boolean"
             },
             "classification": {
@@ -1121,6 +1127,9 @@
               "type": "boolean"
             },
             "encrypted": {
+              "type": "boolean"
+            },
+            "translatable": {
               "type": "boolean"
             },
             "classification": {
