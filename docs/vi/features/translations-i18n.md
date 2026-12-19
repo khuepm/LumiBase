@@ -1,11 +1,11 @@
 ---
-version: 9
-lastUpdated: 2026-12-19T03:52:18.159Z
+version: 10
+lastUpdated: 2026-12-19T03:58:46.701Z
 sourceLang: vi
-contentHash: a3ee8500dde0da13
-codeVerified: 2026-12-19T03:52:18.159Z
-codeVerifiedHash: a3ee8500dde0da13
-codeVerifiedClaims: 40
+contentHash: fe6955f8f10fc440
+codeVerified: 2026-12-19T03:58:46.701Z
+codeVerifiedHash: fe6955f8f10fc440
+codeVerifiedClaims: 46
 ---
 
 # Translations & i18n
@@ -168,12 +168,25 @@ Ba provider dựng sẵn trong `apps/cms/src/services/translation-memory.ts` (De
 
 | Method | Path | Mô tả |
 |---|---|---|
-| `GET` | `/api/v1/translations` | Lọc bằng `?namespace=ui&language=vi`. |
+| `GET` | `/api/v1/translations` | Lọc bằng `?namespace=ui&language=vi`. Thêm `fallback=true` để lấy key còn thiếu từ chuỗi fallback của ngôn ngữ. `?missing=vi` liệt kê các chuỗi mà ngôn ngữ đó còn thiếu. |
+| `POST` | `/api/v1/translations/bulk` | Tạo hoặc cập nhật tối đa 2000 chuỗi trong một lần gọi. |
+| `GET` | `/api/v1/translations/export` | Trả về toàn bộ chuỗi dưới dạng một tài liệu `json` hoặc `csv` (`?format=`). |
+| `POST` | `/api/v1/translations/import` | Upsert các chuỗi của một tài liệu `json` hoặc `csv`. |
 | `POST` | `/api/v1/translations` | Tạo một chuỗi. |
 | `PATCH` | `/api/v1/translations/:id` | Sửa một chuỗi. |
 | `DELETE` | `/api/v1/translations/:id` | Xóa một chuỗi. |
 
 Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missing`, `machine`, `draft`, `review` hoặc `approved`.
+
+- **Fallback**: với `language=pt-BR&fallback=true`, key mà `pt-BR` không có, hoặc có giá trị rỗng, được lấy từ ngôn ngữ kế tiếp trong chuỗi fallback của danh mục, cuối cùng là ngôn ngữ mặc định. Mỗi dòng giữ `language` của chính nó nên client biết dòng nào là fallback. `meta` trả về `language` và `fallback`. Không có `fallback`, danh sách chỉ gồm chuỗi của đúng ngôn ngữ được hỏi.
+- **Còn thiếu**: `?missing=vi` trả về các key đã có chuỗi ở một ngôn ngữ khác nhưng `vi` chưa có, có giá trị rỗng, hoặc có status `missing`. Mỗi dòng là chuỗi dùng để dịch, ưu tiên chuỗi của ngôn ngữ mặc định.
+- **Upsert hàng loạt**: body là `{ "entries": [{ "language", "namespace", "key", "value", "status" }] }`. Chuỗi được xác định bằng `language` + `namespace` + `key`. Entry không có `status` giữ status của chuỗi đã có. Một entry không hợp lệ làm cả lần gọi bị từ chối và không có gì được ghi. Response là `{ created, updated, total }`.
+- **Export**: response là `{ format, filename, count, content }`. Dạng `json` nhóm theo ngôn ngữ rồi namespace. Dạng `csv` có các cột `namespace,key,language,value,status`.
+- **Import**: body là `{ "format": "json" | "csv", "content": "…", "dryRun": false }`. JSON lồng nhau dưới một namespace được chuyển thành key có dấu chấm. `dryRun: true` kiểm tra và đếm mà không ghi. Khi có dòng sai, response `400` nêu số dòng và không có gì được import. XLIFF chưa được hỗ trợ.
+
+```json
+{ "vi": { "ui": { "save": "Lưu", "nav.home": "Trang chủ" } } }
+```
 
 ## 6. Studio
 
@@ -183,7 +196,7 @@ Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missi
 - Trình sửa item hiển thị field có cờ bằng interface của chính field đó, mỗi lần một ngôn ngữ, với một tab cho mỗi ngôn ngữ của site. Field trong block và repeater dùng cùng cách hiển thị.
 - **Ngôn ngữ của item**: phía trên form có một bộ chọn ngôn ngữ cho cả item. Chọn một ngôn ngữ ở đó, hoặc ở tab của bất kỳ field nào, sẽ đổi mọi field `translatable` sang ngôn ngữ đó. Mỗi ngôn ngữ hiển thị phần trăm field `translatable` đã có giá trị, tính trên mọi kiểu field. Vùng nhập của field dùng hướng chữ (`ltr` hoặc `rtl`) của ngôn ngữ đang chọn theo danh mục.
 - **Ngôn ngữ khi mở item**: mặc định là ngôn ngữ mặc định của site. Tùy chọn "Open items in my language" mở item bằng ngôn ngữ giao diện Studio của người dùng khi ngôn ngữ đó thuộc danh mục của site. Link có `?locale=` luôn thắng. Lựa chọn này và lựa chọn mở sẵn chế độ Translation cho từng collection được lưu trong trình duyệt, không lưu trên server.
-- Module **Translations**: danh sách translation string theo namespace và ngôn ngữ, trang Translation memory và trang Locale generator. Tab **Content** là ma trận item × ngôn ngữ của một collection: mỗi ô là phần trăm field `translatable` của item đã có giá trị ở ngôn ngữ đó, và mở trình sửa item ở ngôn ngữ đó khi được chọn.
+- Module **Translations**: danh sách translation string theo namespace và ngôn ngữ, có bộ lọc "Missing only" để chỉ xem chuỗi ngôn ngữ đang chọn còn thiếu và dịch từng chuỗi, nút export JSON và CSV, nút import một file; trang Translation memory và trang Locale generator. Tab **Content** là ma trận item × ngôn ngữ của một collection: mỗi ô là phần trăm field `translatable` của item đã có giá trị ở ngôn ngữ đó, và mở trình sửa item ở ngôn ngữ đó khi được chọn.
 - Trình sửa item: chế độ Translation hiển thị ngôn ngữ nguồn và ngôn ngữ đích cạnh nhau, có gợi ý từ translation memory và phần trăm hoàn thành.
 - Mọi danh sách ngôn ngữ trong Studio đọc từ danh mục của site. Studio không có danh sách ngôn ngữ dựng sẵn.
 - Giao diện hỗ trợ chữ viết từ phải sang trái, xem [bố cục RTL](./studio-rtl-layout.md).
@@ -192,7 +205,7 @@ Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missi
 
 - Chế độ Translation và translation memory chỉ làm việc với field có giá trị là chuỗi. Phần trăm trong chế độ Translation cũng chỉ tính các field đó.
 - `locale` trên preview và export. Các API đó vẫn trả về toàn bộ map theo ngôn ngữ.
-- Upsert hàng loạt, import và export translation string.
+- Import và export translation string ở định dạng XLIFF.
 - Provider dịch máy thật và nút dịch trong trình sửa item.
 - Trạng thái và quyền ghi theo từng ngôn ngữ của nội dung.
 - Badge hoàn thành ở list view của collection. Ma trận ở module Translations hiển thị cùng số liệu.

@@ -143,5 +143,18 @@
     "saved": "Đã lưu tên.",
     "save": "Lưu tên",
     "saveError": "Không lưu được tên."
+  },
+  "strings": {
+    "missingOnly": "Chỉ chuỗi còn thiếu",
+    "nothingMissing": "{{language}} đã có đủ chuỗi của namespace này.",
+    "referenceTitle": "Chuỗi dùng để dịch và ngôn ngữ của nó",
+    "translate": "Dịch",
+    "exportJson": "JSON",
+    "exportCsv": "CSV",
+    "import": "Import",
+    "exported": "Đã export {{count}} chuỗi.",
+    "exportError": "Không export được chuỗi.",
+    "imported": "Đã import: {{created}} mới, {{updated}} cập nhật.",
+    "importError": "Không import được file."
   }
 }
