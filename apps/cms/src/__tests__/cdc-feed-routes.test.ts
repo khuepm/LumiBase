@@ -60,6 +60,7 @@ function record(overrides: Partial<SubscriptionRecord> = {}): SubscriptionRecord
 function makeApp(overrides: Partial<CdcFeedRouteServices> = {}, opts: { frontend?: boolean } = {}) {
   const services: CdcFeedRouteServices = {
     readFeed: async () => ({ events: [], nextCursor: null, hasMore: false }),
+    headCursor: async () => null,
     subscriptions: {
       create: async () => record(),
       list: async () => [record()],
@@ -343,6 +344,7 @@ describe('cdc-feed routes — happy paths', () => {
 function makeAppServices(): CdcFeedRouteServices {
   return {
     readFeed: async () => ({ events: [], nextCursor: null, hasMore: false }),
+    headCursor: async () => null,
     subscriptions: {
       create: async () => record(),
       list: async () => [record()],
